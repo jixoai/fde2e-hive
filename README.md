@@ -8,7 +8,7 @@
 
 ## 产品定位（Owner 口述 2026-11-04）
 
-- **串联中枢**：把六个职能 Agent（Omni/Echo/Lens/Meta/Void/Moon）、三件手（CU/BU/AU）、
+- **串联中枢**：把六个职能 Agent（Omni/Echo/Lens/Meta/Void/Moon）、四件手（CU/BU/AU/VU）、
   工位（Browser）与人类组织成一家能运转的企业。
 - **知识沉淀与持续升级**：内置智能体负责沉淀企业知识，对 AI 员工持续升级。
 - **B 端采购与转发枢纽**：帮企业做各种云服务的购买，服务请求经 Hive 转发、针对性配置——
