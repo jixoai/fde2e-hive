@@ -1,0 +1,27 @@
+# 敏感与本地状态（镜像 fde2e-envoy-v1 .gitignore 惯例）
+# 敏感值（.env 本体拦，.env.example 模板入库）
+.env
+*.pids.json
+
+# 运行时数据
+hermes-data/
+runs/
+
+# SQLite 数据库与副作用文件
+*.db
+*.db-wal
+*.db-shm
+
+# Node
+node_modules/
+
+# 构建产物
+dist/
+
+# 媒体/渲染产物（可再生的不入库）
+*.mp4
+*.wav
+*.png.render
+
+# macOS
+.DS_Store
