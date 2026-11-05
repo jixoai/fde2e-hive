@@ -1,0 +1,12 @@
+=== nowatch ===
+nowatch-start { rss: 119.6, heapUsed: 12.4, heapTotal: 21.3 }
+nowatch-100 { rss: 128.9, heapUsed: 13, heapTotal: 28.3 }
+nowatch-300 { rss: 129.5, heapUsed: 13, heapTotal: 28.3 }
+nowatch-500 { rss: 129.7, heapUsed: 13.1, heapTotal: 28.5 }
+=== watch(started) ===
+watch-start { rss: 122.2, heapUsed: 12.3, heapTotal: 21 }
+watch-100 { rss: 142.3, heapUsed: 21.3, heapTotal: 43 }
+watch-300 { rss: 169.1, heapUsed: 21.1, heapTotal: 67 }
+watch-500 { rss: 168.5, heapUsed: 20.9, heapTotal: 79.8 }
+watch-500-after-stop { rss: 168.6, heapUsed: 21, heapTotal: 79.8 }
+watch-500-after-stop-2s { rss: 146.6, heapUsed: 21, heapTotal: 27 }

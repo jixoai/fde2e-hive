@@ -14,7 +14,8 @@
   "scripts": {
     "start": "node --conditions=source --experimental-strip-types src/server.ts",
     "e2e": "node --conditions=source --experimental-strip-types test/e2e.ts",
-    "setup": "bash scripts/setup-vendor.sh"
+    "setup": "bash scripts/setup-vendor.sh",
+    "bench:memory": "node --expose-gc --conditions=source --experimental-strip-types bench/memory.ts"
   },
   "devDependencies": {
     "typescript": "^7.0.2"
