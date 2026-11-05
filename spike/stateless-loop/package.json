@@ -1,0 +1,22 @@
+{
+  "name": "fde2e-stateless-loop-spike",
+  "private": true,
+  "type": "module",
+  "version": "0.0.0",
+  "description": "Experiment: a truly stateless AgentLoop MVP on pi-durable (Hive spike)",
+  "workspaces": [
+    "vendor/pi/packages/schema",
+    "vendor/pi/packages/telemetry",
+    "vendor/pi/packages/chord",
+    "vendor/pi/packages/ai",
+    "vendor/pi/packages/durable"
+  ],
+  "scripts": {
+    "start": "node --conditions=source --experimental-strip-types src/server.ts",
+    "e2e": "node --conditions=source --experimental-strip-types test/e2e.ts",
+    "setup": "bash scripts/setup-vendor.sh"
+  },
+  "devDependencies": {
+    "typescript": "^7.0.2"
+  }
+}

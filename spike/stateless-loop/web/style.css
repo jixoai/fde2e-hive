@@ -1,0 +1,330 @@
+/* Dark glass. No framework, no build step. */
+:root {
+	color-scheme: dark;
+	--bg: #0a0e14;
+	--bg-2: #0f1520;
+	--glass: rgba(255, 255, 255, 0.045);
+	--glass-strong: rgba(255, 255, 255, 0.08);
+	--border: rgba(255, 255, 255, 0.09);
+	--text: #dfe7f1;
+	--muted: #8b98ac;
+	--accent: #7dd3fc;
+	--ok: #34d399;
+	--warn: #fbbf24;
+	--err: #f87171;
+}
+
+* {
+	box-sizing: border-box;
+}
+
+html,
+body {
+	height: 100%;
+}
+
+body {
+	margin: 0;
+	font:
+		14px/1.5 ui-sans-serif,
+		-apple-system,
+		"PingFang SC",
+		"Microsoft YaHei",
+		sans-serif;
+	color: var(--text);
+	background:
+		radial-gradient(1200px 600px at 15% -10%, rgba(125, 211, 252, 0.09), transparent 60%),
+		radial-gradient(900px 500px at 110% 110%, rgba(167, 139, 250, 0.08), transparent 55%),
+		linear-gradient(180deg, var(--bg), var(--bg-2));
+	display: flex;
+	flex-direction: column;
+	height: 100vh;
+	overflow: hidden;
+}
+
+.glass {
+	background: var(--glass);
+	backdrop-filter: blur(14px);
+	border: 1px solid var(--border);
+}
+
+/* ── status bar ─────────────────────────────────────────── */
+#statusbar {
+	display: flex;
+	align-items: center;
+	gap: 14px;
+	padding: 10px 16px;
+	margin: 10px 12px 0;
+	border-radius: 12px;
+	font-size: 12px;
+	color: var(--muted);
+	flex-wrap: wrap;
+}
+
+#statusbar .field b {
+	color: var(--muted);
+	font-weight: 600;
+	margin-right: 4px;
+}
+
+#statusbar code {
+	color: var(--text);
+	background: rgba(255, 255, 255, 0.06);
+	border-radius: 6px;
+	padding: 1px 7px;
+	font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+#statusbar .grow {
+	flex: 1;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.conn {
+	font-weight: 600;
+}
+.conn-live {
+	color: var(--ok);
+}
+.conn-down {
+	color: var(--warn);
+}
+.conn-connecting {
+	color: var(--muted);
+}
+
+.banner {
+	margin: 8px 12px 0;
+	padding: 8px 14px;
+	border-radius: 10px;
+	background: rgba(251, 191, 36, 0.14);
+	border: 1px solid rgba(251, 191, 36, 0.35);
+	color: #fde68a;
+	font-size: 13px;
+}
+.banner.hidden {
+	display: none;
+}
+
+/* ── messages ───────────────────────────────────────────── */
+.messages {
+	flex: 1;
+	overflow-y: auto;
+	padding: 18px 16px 8px;
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+	scrollbar-width: thin;
+}
+
+.placeholder {
+	margin: auto;
+	color: var(--muted);
+	font-size: 13px;
+	text-align: center;
+}
+
+.row {
+	display: flex;
+}
+.row-user {
+	justify-content: flex-end;
+}
+.row-assistant,
+.row-toolresult,
+.row-note,
+.row-gap {
+	justify-content: flex-start;
+}
+
+.bubble {
+	max-width: min(72ch, 82%);
+	border-radius: 14px;
+	padding: 10px 14px;
+	border: 1px solid var(--border);
+	white-space: pre-wrap;
+	word-break: break-word;
+}
+.bubble-user {
+	background: linear-gradient(135deg, rgba(125, 211, 252, 0.2), rgba(125, 211, 252, 0.1));
+	border-color: rgba(125, 211, 252, 0.3);
+}
+.bubble-assistant {
+	background: var(--glass);
+	backdrop-filter: blur(10px);
+}
+.bubble-streaming {
+	border-style: dashed;
+	border-color: rgba(125, 211, 252, 0.4);
+}
+.bubble-aborted {
+	opacity: 0.72;
+	border-style: dotted;
+}
+.bubble-toolresult {
+	background: rgba(52, 211, 153, 0.07);
+	border-color: rgba(52, 211, 153, 0.25);
+	font-size: 13px;
+}
+.bubble-toolresult.tool-error {
+	border-color: rgba(248, 113, 113, 0.4);
+}
+
+.text {
+	overflow-wrap: anywhere;
+}
+.thinking {
+	color: var(--muted);
+	font-style: italic;
+	font-size: 13px;
+}
+.aborted-note,
+.retry-note {
+	color: var(--warn);
+	font-size: 12px;
+	margin-top: 6px;
+}
+.streaming-cursor {
+	color: var(--accent);
+	animation: blink 1s steps(1) infinite;
+}
+@keyframes blink {
+	50% {
+		opacity: 0;
+	}
+}
+
+.note {
+	color: var(--muted);
+	font-size: 12px;
+	background: rgba(255, 255, 255, 0.03);
+	border: 1px dashed var(--border);
+	border-radius: 10px;
+	padding: 6px 10px;
+	white-space: pre-wrap;
+	max-width: min(80ch, 90%);
+}
+.note-error {
+	color: var(--err);
+	border-color: rgba(248, 113, 113, 0.4);
+}
+
+.gap {
+	background: rgba(251, 191, 36, 0.1);
+	border: 1px dashed rgba(251, 191, 36, 0.45);
+	color: #fde68a;
+	border-radius: 999px;
+	padding: 4px 14px;
+	font-size: 12px;
+	cursor: pointer;
+}
+.gap:hover {
+	background: rgba(251, 191, 36, 0.2);
+}
+
+/* tool cards */
+.tool {
+	margin-top: 8px;
+	border: 1px solid var(--border);
+	border-radius: 10px;
+	background: rgba(0, 0, 0, 0.22);
+	overflow: hidden;
+	font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+	font-size: 12px;
+}
+.tool-head {
+	display: flex;
+	justify-content: space-between;
+	gap: 12px;
+	padding: 6px 10px;
+	background: rgba(255, 255, 255, 0.04);
+}
+.tool-name {
+	color: var(--accent);
+	font-weight: 600;
+}
+.tool-status {
+	text-transform: uppercase;
+	letter-spacing: 0.06em;
+}
+.tool-running .tool-status {
+	color: var(--warn);
+}
+.tool-done .tool-status {
+	color: var(--ok);
+}
+.tool-pending .tool-status {
+	color: var(--muted);
+}
+.tool-args,
+.tool-output {
+	padding: 6px 10px;
+	color: var(--muted);
+	white-space: pre-wrap;
+	word-break: break-all;
+}
+.tool-output {
+	border-top: 1px dashed var(--border);
+	color: #cbd5e1;
+}
+
+/* ── composer ───────────────────────────────────────────── */
+.composer {
+	display: flex;
+	gap: 10px;
+	align-items: flex-end;
+	margin: 8px 12px 12px;
+	padding: 10px;
+	border-radius: 14px;
+}
+.composer textarea {
+	flex: 1;
+	resize: none;
+	border: 1px solid var(--border);
+	border-radius: 10px;
+	background: rgba(0, 0, 0, 0.25);
+	color: var(--text);
+	padding: 9px 12px;
+	font: inherit;
+	outline: none;
+}
+.composer textarea:focus {
+	border-color: rgba(125, 211, 252, 0.5);
+}
+.composer button {
+	border: 1px solid rgba(125, 211, 252, 0.45);
+	background: linear-gradient(135deg, rgba(125, 211, 252, 0.32), rgba(125, 211, 252, 0.16));
+	color: var(--text);
+	border-radius: 10px;
+	padding: 10px 20px;
+	font: inherit;
+	font-weight: 600;
+	cursor: pointer;
+}
+.composer button:disabled {
+	opacity: 0.5;
+	cursor: default;
+}
+
+.toast {
+	position: fixed;
+	bottom: 84px;
+	left: 50%;
+	transform: translateX(-50%);
+	background: rgba(15, 21, 32, 0.95);
+	border: 1px solid var(--border);
+	border-radius: 10px;
+	padding: 8px 16px;
+	font-size: 12px;
+	color: var(--text);
+	max-width: 80vw;
+}
+.toast-error {
+	border-color: rgba(248, 113, 113, 0.5);
+	color: #fecaca;
+}
+.toast.hidden {
+	display: none;
+}

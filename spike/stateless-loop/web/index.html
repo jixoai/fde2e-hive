@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="zh-CN">
+	<head>
+		<meta charset="utf-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1" />
+		<title>Stateless AgentLoop — spike</title>
+		<link rel="stylesheet" href="/style.css" />
+	</head>
+	<body>
+		<header id="statusbar" class="glass">
+			<span id="conn" class="conn conn-connecting">● 连接中</span>
+			<span class="sep"></span>
+			<span class="field"><b>bootId</b> <code id="boot">…</code></span>
+			<span class="field"><b>pid</b> <code id="pid">…</code></span>
+			<span class="field"><b>模型</b> <code id="model">…</code></span>
+			<span class="field grow"><b>存储</b> <code id="storage">…</code></span>
+		</header>
+
+		<div id="banner" class="banner hidden">与服务的连接断开，正在重连…（页面状态在浏览器内存中）</div>
+
+		<main id="messages" class="messages">
+			<div class="placeholder">进程可任意杀掉，重启后会话从这里继续 —— 发一条消息试试。</div>
+		</main>
+
+		<footer class="composer glass">
+			<textarea id="text" rows="2" placeholder="输入消息，Enter 发送（Shift+Enter 换行）"></textarea>
+			<button id="send">发送</button>
+		</footer>
+		<div id="toast" class="toast hidden"></div>
+
+		<script type="module" src="/app.js"></script>
+	</body>
+</html>
