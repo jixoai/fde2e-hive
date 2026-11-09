@@ -1,0 +1,12 @@
+schema: spec-driven
+
+# Project context (optional)
+# Add only constraints that should guide OpenSpec artifacts and workflows.
+# Include constraints an agent cannot infer by reading the code.
+# Keep general project documentation and discoverable codebase facts out.
+context: |
+  FDE2E Hive（企业 SaaS 中枢，产品宇宙「公司」层）。所有 artifacts 用中文撰写。
+  纪律：一切任务走 openspec change；价格永不入 schema（只做计量，价格在合同/套餐配置层）；
+  产品名/层级一律对表主仓 .agents/docs/PRODUCT-UNIVERSE.md 与 BUSINESS-MODEL.md；
+  UI 组件禁手写，只收 shadcn/ui 官方 registry 一手源；新功能须保持可自托管
+  （企业独立 Docker 部署与 fde2e 托管同构）；时间一律 timestamptz。
