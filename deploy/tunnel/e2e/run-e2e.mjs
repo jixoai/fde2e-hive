@@ -5,8 +5,11 @@
  * 断言：200 回显 / 吊销 404 / active 配额 409 / daily 配额 409 / 审计行。
  *
  * 用法：node deploy/tunnel/e2e/run-e2e.mjs
+ * 多会话并行时用 env 覆盖回环端口/库名（默认值保持单机文档口径）：
+ *   E2E_API_PORT / E2E_SITE_PORT / E2E_TUNNEL_PORT /
+ *   E2E_FRPS_CONTROL_PORT / E2E_FRPS_VHOST_PORT / E2E_FRPS_DASHBOARD_PORT / E2E_TUNNEL_DB
  * 依赖：hive-dev-db（postgres 容器）、docker compose、本仓 pnpm workspace。
- * 清理：docker compose down -v、子进程、hive_e2e_tunnel；保留 hive-dev-db。
+ * 清理：docker compose down -v、子进程、E2E 独立库；保留 hive-dev-db。
  */
 import { spawn, execFileSync } from "node:child_process";
 import { mkdir, rm, writeFile } from "node:fs/promises";
@@ -21,10 +24,29 @@ const runtimeDir = path.join(here, "runtime");
 const composeFile = path.join(here, "docker-compose.yml");
 const reportDir = path.join(repoRoot, ".agents/reports/hive/tunnel-worker/e2e");
 
-const DB_NAME = "hive_e2e_tunnel";
+function portEnv(name, fallback) {
+  const raw = process.env[name]?.trim();
+  if (!raw) return fallback;
+  const value = Number(raw);
+  if (!Number.isInteger(value) || value < 1 || value > 65_535) {
+    throw new Error(`${name} 端口非法：${raw}`);
+  }
+  return value;
+}
+
+const API_PORT = portEnv("E2E_API_PORT", 15433);
+const SITE_PORT = portEnv("E2E_SITE_PORT", 15440);
+const TUNNEL_PORT = portEnv("E2E_TUNNEL_PORT", 15470);
+const FRPS_CONTROL_PORT = portEnv("E2E_FRPS_CONTROL_PORT", 17000);
+const FRPS_VHOST_PORT = portEnv("E2E_FRPS_VHOST_PORT", 18080);
+const FRPS_DASHBOARD_PORT = portEnv("E2E_FRPS_DASHBOARD_PORT", 17001);
+
+const DB_NAME = process.env.E2E_TUNNEL_DB?.trim() || "hive_e2e_tunnel";
+if (!/^[A-Za-z0-9_]+$/.test(DB_NAME)) throw new Error(`E2E_TUNNEL_DB 库名非法：${DB_NAME}`);
 const DB_URL = `postgres://hive:hive@127.0.0.1:15432/${DB_NAME}`;
-const API = "http://127.0.0.1:15433";
-const SITE = "http://127.0.0.1:15440";
+const API = `http://127.0.0.1:${API_PORT}`;
+const SITE = `http://127.0.0.1:${SITE_PORT}`;
+const TUNNEL = `http://127.0.0.1:${TUNNEL_PORT}`;
 const USERNAME = "e2euser";
 const PASSWORD = `E2e!${randomBytes(8).toString("hex")}`;
 const HOSTNAME = `app-${USERNAME}.site.fde2e.com`;
@@ -110,7 +132,7 @@ function siteGet(pathname) {
     const req = httpRequest(
       {
         hostname: "127.0.0.1",
-        port: 15440,
+        port: SITE_PORT,
         path: pathname,
         method: "GET",
         headers: { host: HOSTNAME },
@@ -167,7 +189,7 @@ webServer.password = "${FRPS_ADMIN_PASSWORD}"
 
 [[httpPlugins]]
 name = "tunnel-channel-auth"
-addr = "host.docker.internal:15470"
+addr = "host.docker.internal:${TUNNEL_PORT}"
 path = "/frps/plugin/${FRPS_PLUGIN_SECRET}"
 ops = ["Login", "NewProxy"]
 `;
@@ -243,25 +265,25 @@ async function main() {
     TUNNEL_SERVICE_SECRET,
     SITE_WORKER_BASE_URL: SITE,
     SITE_WORKER_SERVICE_SECRET: SERVICE_SECRET,
-    FRPS_VHOST_URL: "http://127.0.0.1:18080",
+    FRPS_VHOST_URL: `http://127.0.0.1:${FRPS_VHOST_PORT}`,
     FRPS_PLUGIN_SECRET,
     TUNNEL_MAX_ACTIVE_CHANNELS: "2",
     TUNNEL_DAILY_CREATE_LIMIT: "3",
     TUNNEL_DEFAULT_EXPIRES_DAYS: "1",
     TUNNEL_REAP_INTERVAL_MS: "0",
-    PORT: "15470",
+    PORT: String(TUNNEL_PORT),
     HOST: "0.0.0.0",
   });
   startService("site-worker", "@fde2e-hive/site-worker", {
     DATABASE_URL: DB_URL,
     SERVICE_SECRET,
     SITE_ROUTES_CACHE_TTL_MS: "0",
-    PORT: "15440",
+    PORT: String(SITE_PORT),
     HOST: "127.0.0.1",
   });
   startService("api", "@fde2e-hive/api", {
     ...baseEnv,
-    TUNNEL_WORKER_BASE_URL: "http://127.0.0.1:15470",
+    TUNNEL_WORKER_BASE_URL: TUNNEL,
     TUNNEL_WORKER_TIMEOUT_MS: "5000",
     TUNNEL_FRPS_SERVER_ADDR: "frps",
     TUNNEL_FRPS_SERVER_PORT: "7000",
@@ -272,13 +294,13 @@ async function main() {
     TUNNEL_DAILY_CREATE_LIMIT: "3",
     TUNNEL_DEFAULT_EXPIRES_DAYS: "1",
     WEB_ORIGINS: "http://localhost:15434",
-    PORT: "15433",
+    PORT: String(API_PORT),
     HOST: "127.0.0.1",
   });
 
   await waitHttp(`${API}/healthz`);
   await waitHttp(`${SITE}/healthz`);
-  await waitHttp("http://127.0.0.1:15470/healthz");
+  await waitHttp(`${TUNNEL}/healthz`);
   step("服务健康检查", "PASS", "api/site/tunnel /healthz 200");
 
   log("注册用户并创建通道（经 hive → tunnel.worker → site.worker）");
@@ -312,8 +334,8 @@ async function main() {
   log("启动 docker compose（frps + frpc + echo）");
   compose(["down", "-v"], { stdio: "ignore" });
   compose(["up", "-d"], { stdio: "inherit" });
-  await waitHttp("http://127.0.0.1:17001/healthz", undefined, 30_000);
-  step("frps 健康检查", "PASS", "127.0.0.1:17001/healthz 200");
+  await waitHttp(`http://127.0.0.1:${FRPS_DASHBOARD_PORT}/healthz`, undefined, 30_000);
+  step("frps 健康检查", "PASS", `127.0.0.1:${FRPS_DASHBOARD_PORT}/healthz 200`);
 
   let chain = null;
   const chainDeadline = Date.now() + 40_000;

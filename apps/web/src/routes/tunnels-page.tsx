@@ -203,7 +203,7 @@ export function TunnelsPage() {
             左右滑动查看全部列（「操作」固定在右侧）
           </p>
           <div className="overflow-hidden rounded-lg border">
-            <Table className="min-w-[56rem]">
+            <Table className="min-w-4xl">
               <TableHeader className="bg-muted">
                 <TableRow>
                   <TableHead>域名</TableHead>
@@ -598,7 +598,7 @@ function TunnelConfigDialog({
             <Textarea
               readOnly
               value={result.frpcToml}
-              className="min-h-72 font-mono text-xs"
+              className="min-h-72 font-mono"
               aria-label="frpc 配置"
             />
           </div>

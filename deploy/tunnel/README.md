@@ -42,6 +42,15 @@ https://<slug>-<username>.site.fde2e.com
    `FRPS_PLUGIN_PATH=/frps/plugin/<FRPS_PLUGIN_SECRET>` 与 frps 配置一致。
 8. 用 `deploy/tunnel/e2e/` 的本地 compose 先做链路验收，再上生产。
 
+### 本地 E2E 端口覆盖（多会话并行）
+
+`pnpm e2e:tunnel` 默认用 15433/15440/15470（api/site/tunnel）与 17000/18080/17001
+（frps 宿主回环 publish）。并行会话必须避开他人端口时，用 env 覆盖：
+`E2E_API_PORT` / `E2E_SITE_PORT` / `E2E_TUNNEL_PORT` / `E2E_FRPS_CONTROL_PORT` /
+`E2E_FRPS_VHOST_PORT` / `E2E_FRPS_DASHBOARD_PORT`；`E2E_TUNNEL_DB` 可换独立库名
+（默认 `hive_e2e_tunnel`，跑完自动 DROP）。示例：
+`E2E_API_PORT=15471 E2E_SITE_PORT=15472 E2E_TUNNEL_PORT=15473 pnpm e2e:tunnel`。
+
 ## 3. 配置要点
 
 - `subdomainHost = "site.fde2e.com"`；用户 frpc 用 `subdomain = "<slug>-<username>"`，
