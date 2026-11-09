@@ -279,6 +279,7 @@ function GrantCapabilityCard({ accountId }: { accountId: string | null }) {
             <Input
               id="grant-expires"
               type="datetime-local"
+              lang="zh-CN"
               value={expiresAt}
               onChange={(event) => setExpiresAt(event.target.value)}
             />

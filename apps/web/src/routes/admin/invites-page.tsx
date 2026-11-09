@@ -109,10 +109,15 @@ const STATUS_META: Record<InviteStatus, string> = {
 /**
  * 390 视口表格策略（与 accounts 页逐字一致）：受控横向滚动 + 「操作」列常驻右侧。
  * 官方 Table 自身容器（overflow-x-auto）承担横滚；此处仅给行操作列加 sticky 与不透明底
- * （group-hover 与行悬停同步），并以表级 min-w 稳定空/加载/列表三态列宽；页面级不横溢。
+ * （group-hover 用 --row-hover 不透明令牌，避免中间宽度下被覆盖列透出），并以表级 min-w
+ * 稳定空/加载/列表三态列宽；页面级不横溢。
+ * 可横滚视口（<lg 的平板/手机窗宽，此时 min-w-2xl 溢出）在 sticky 列左缘加一段指向列底色的渐隐，
+ * 让被覆盖列的残字/徽章尾缘读成「还有内容」，而不是硬切的裁切痕迹。
  */
-const STICKY_ACTIONS_HEAD = "sticky right-0 border-l bg-muted";
-const STICKY_ACTIONS_CELL = "sticky right-0 border-l bg-background group-hover:bg-muted/50";
+const STICKY_ACTIONS_HEAD =
+  "sticky right-0 border-l bg-muted max-lg:before:pointer-events-none max-lg:before:absolute max-lg:before:inset-y-0 max-lg:before:-left-4 max-lg:before:w-4 max-lg:before:bg-linear-to-r max-lg:before:from-transparent max-lg:before:to-muted";
+const STICKY_ACTIONS_CELL =
+  "sticky right-0 border-l bg-background group-hover:bg-row-hover max-lg:group-hover:before:to-row-hover max-lg:before:pointer-events-none max-lg:before:absolute max-lg:before:inset-y-0 max-lg:before:-left-4 max-lg:before:w-4 max-lg:before:bg-linear-to-r max-lg:before:from-transparent max-lg:before:to-background";
 
 function StatusBadge({ status }: { status: InviteStatus }) {
   return (
@@ -582,6 +587,7 @@ function CreateInviteDialog({
                 <Input
                   id="invite-expires-at"
                   type="datetime-local"
+                  lang="zh-CN"
                   value={values.expiresAt}
                   aria-invalid={errors.expiresAt ? true : undefined}
                   onChange={(event) =>
@@ -595,7 +601,7 @@ function CreateInviteDialog({
                 <FieldLabel htmlFor="invite-grants">预置能力（可选）</FieldLabel>
                 <Input
                   id="invite-grants"
-                  placeholder="逗号分隔，例如 chat.basic, files.read"
+                  placeholder="例如 chat.basic, files.read"
                   value={values.grants}
                   className="font-mono"
                   aria-invalid={errors.grants ? true : undefined}
@@ -603,7 +609,7 @@ function CreateInviteDialog({
                     setValues((current) => ({ ...current, grants: event.target.value }))
                   }
                 />
-                <FieldDescription>核销时自动写入账户能力集</FieldDescription>
+                <FieldDescription>逗号分隔；核销时自动写入对方账户</FieldDescription>
                 <FieldError>{errors.grants}</FieldError>
               </Field>
               <Field data-invalid={errors.note ? true : undefined}>

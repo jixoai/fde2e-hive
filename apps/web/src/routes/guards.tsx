@@ -78,22 +78,24 @@ function ErrorScreen({ message }: { message: string }) {
   return (
     <GuardFrame>
       <div className="flex flex-1 items-center justify-center p-6">
-        <Empty className="border">
-          <EmptyHeader>
-            <EmptyTitle>加载失败</EmptyTitle>
-            <EmptyDescription>{message}</EmptyDescription>
-          </EmptyHeader>
-          <EmptyContent>
-            <Button
-              variant="outline"
-              onClick={() => {
-                window.location.reload();
-              }}
-            >
-              重试
-            </Button>
-          </EmptyContent>
-        </Empty>
+        <div className="w-full max-w-3xl">
+          <Empty className="border">
+            <EmptyHeader>
+              <EmptyTitle>加载失败</EmptyTitle>
+              <EmptyDescription>{message}</EmptyDescription>
+            </EmptyHeader>
+            <EmptyContent>
+              <Button
+                variant="outline"
+                onClick={() => {
+                  window.location.reload();
+                }}
+              >
+                重试
+              </Button>
+            </EmptyContent>
+          </Empty>
+        </div>
       </div>
     </GuardFrame>
   );
@@ -133,20 +135,22 @@ export function RequireAdmin({ children }: { children: React.ReactNode }) {
     return (
       <GuardFrame>
         <div className="flex flex-1 items-center justify-center p-6">
-          <Empty className="border">
-            <EmptyHeader>
-              <EmptyMedia variant="icon">
-                <ShieldAlertIcon />
-              </EmptyMedia>
-              <EmptyTitle>需要管理员权限</EmptyTitle>
-              <EmptyDescription>当前账号没有访问管理台的权限。</EmptyDescription>
-            </EmptyHeader>
-            <EmptyContent>
-              <Button variant="outline" render={<Link to="/" />} nativeButton={false}>
-                返回账户中心
-              </Button>
-            </EmptyContent>
-          </Empty>
+          <div className="w-full max-w-3xl">
+            <Empty className="border">
+              <EmptyHeader>
+                <EmptyMedia variant="icon">
+                  <ShieldAlertIcon />
+                </EmptyMedia>
+                <EmptyTitle>需要管理员权限</EmptyTitle>
+                <EmptyDescription>当前账号没有访问管理台的权限。</EmptyDescription>
+              </EmptyHeader>
+              <EmptyContent>
+                <Button variant="outline" render={<Link to="/" />} nativeButton={false}>
+                  返回账户中心
+                </Button>
+              </EmptyContent>
+            </Empty>
+          </div>
         </div>
       </GuardFrame>
     );
@@ -156,20 +160,22 @@ export function RequireAdmin({ children }: { children: React.ReactNode }) {
 
 export function NotFoundPage() {
   return (
-    <GuardFrame>
-      <div className="flex flex-1 items-center justify-center p-6">
-        <Empty className="border">
-          <EmptyHeader>
-            <EmptyTitle>页面不存在</EmptyTitle>
-            <EmptyDescription>你访问的路径不存在或已迁移。</EmptyDescription>
-          </EmptyHeader>
-          <EmptyContent>
-            <Button variant="outline" render={<Link to="/" />} nativeButton={false}>
-              回到首页
-            </Button>
-          </EmptyContent>
-        </Empty>
-      </div>
-    </GuardFrame>
+      <GuardFrame>
+        <div className="flex flex-1 items-center justify-center p-6">
+          <div className="w-full max-w-3xl">
+            <Empty className="border">
+              <EmptyHeader>
+                <EmptyTitle>页面不存在</EmptyTitle>
+                <EmptyDescription>你访问的路径不存在或已迁移。</EmptyDescription>
+              </EmptyHeader>
+              <EmptyContent>
+                <Button variant="outline" render={<Link to="/" />} nativeButton={false}>
+                  回到首页
+                </Button>
+              </EmptyContent>
+            </Empty>
+          </div>
+        </div>
+      </GuardFrame>
   );
 }

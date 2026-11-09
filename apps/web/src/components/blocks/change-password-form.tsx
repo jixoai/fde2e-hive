@@ -118,7 +118,7 @@ export function ChangePasswordForm({
           </CardTitle>
           <CardDescription>
             {forced
-              ? "为保障账号安全，修改初始密码后才能使用其他功能"
+              ? "修改初始密码后才能使用其他功能"
               : "修改后其他设备上的会话将全部失效"}
           </CardDescription>
         </CardHeader>

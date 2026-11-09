@@ -122,10 +122,24 @@ const createdViaLabel: Record<string, string> = {
 /**
  * 390 视口表格策略（与 invites 页逐字一致）：受控横向滚动 + 「操作」列常驻右侧。
  * 官方 Table 自身容器（overflow-x-auto）承担横滚；此处仅给行操作列加 sticky 与不透明底
- * （group-hover 与行悬停同步），并以表级 min-w 稳定空/加载/列表三态列宽；页面级不横溢。
+ * （group-hover 用 --row-hover 不透明令牌，避免中间宽度下被覆盖列透出），并以表级 min-w
+ * 稳定空/加载/列表三态列宽；页面级不横溢。
+ * 可横滚视口（<lg 的平板/手机窗宽，此时 min-w-2xl 溢出）在 sticky 列左缘加一段指向列底色的渐隐，
+ * 让被覆盖列的残字/徽章尾缘读成「还有内容」，而不是硬切的裁切痕迹。
  */
-const STICKY_ACTIONS_HEAD = "sticky right-0 border-l bg-muted";
-const STICKY_ACTIONS_CELL = "sticky right-0 border-l bg-background group-hover:bg-muted/50";
+const STICKY_ACTIONS_HEAD =
+  "sticky right-0 border-l bg-muted max-lg:before:pointer-events-none max-lg:before:absolute max-lg:before:inset-y-0 max-lg:before:-left-4 max-lg:before:w-4 max-lg:before:bg-linear-to-r max-lg:before:from-transparent max-lg:before:to-muted";
+const STICKY_ACTIONS_CELL =
+  "sticky right-0 border-l bg-background group-hover:bg-row-hover max-lg:group-hover:before:to-row-hover max-lg:before:pointer-events-none max-lg:before:absolute max-lg:before:inset-y-0 max-lg:before:-left-4 max-lg:before:w-4 max-lg:before:bg-linear-to-r max-lg:before:from-transparent max-lg:before:to-background";
+
+/** 列显隐菜单的中文标签（与表头文案同源；不暴露 TanStack 内部列 id）。 */
+const COLUMN_LABELS: Record<string, string> = {
+  username: "账户",
+  banned: "状态",
+  createdVia: "注册方式",
+  capabilities: "能力",
+  createdAt: "创建时间",
+};
 
 export function AdminAccountsPage() {
   const navigate = useNavigate();
@@ -338,11 +352,10 @@ export function AdminAccountsPage() {
                 .map((column) => (
                   <DropdownMenuCheckboxItem
                     key={column.id}
-                    className="capitalize"
                     checked={column.getIsVisible()}
                     onCheckedChange={(value) => column.toggleVisibility(!!value)}
                   >
-                    {column.id}
+                    {COLUMN_LABELS[column.id] ?? column.id}
                   </DropdownMenuCheckboxItem>
                 ))}
             </DropdownMenuGroup>
