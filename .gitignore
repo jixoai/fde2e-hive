@@ -28,3 +28,6 @@ dist/
 
 # 本地报告与工作数据（不入库）
 .agents/
+
+# 隧道 E2E 运行时配置（含一次性 token，禁止入库）
+deploy/tunnel/e2e/runtime/

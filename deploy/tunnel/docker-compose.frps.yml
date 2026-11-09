@@ -1,0 +1,48 @@
+# fde2e 生产 frps（官方通道数据面）——独立于 dev frps 13600/13601
+#
+# 上线（S6，Linux 服务器）：
+#   1. 复制 .env.example 为 .env 并生成随机 token/密码（见 README）
+#   2. docker compose -f deploy/tunnel/docker-compose.frps.yml --env-file deploy/tunnel/.env up -d
+#   3. 防火墙放行 13790/tcp（控制口）；18080 仅回环，不开放
+#
+# 注意：network_mode: host 是生产形态（让 vhost 口真正只绑 127.0.0.1、plugin 走回环）。
+# macOS Docker Desktop 的 host 网络不映射宿主回环，本地联调请用 deploy/tunnel/e2e/。
+name: fde2e-tunnel
+
+services:
+  frps:
+    image: fatedier/frps:v0.62.1
+    container_name: fde2e-tunnel-frps
+    network_mode: host
+    restart: always
+    environment:
+      FRPS_BIND_PORT: "${FRPS_BIND_PORT:-13790}"
+      FRPS_PROXY_BIND_ADDR: "${FRPS_PROXY_BIND_ADDR:-127.0.0.1}"
+      FRPS_VHOST_HTTP_PORT: "${FRPS_VHOST_HTTP_PORT:-18080}"
+      FRPS_SUBDOMAIN_HOST: "${FRPS_SUBDOMAIN_HOST:-site.fde2e.com}"
+      FRPS_ADMIN_ADDR: "${FRPS_ADMIN_ADDR:-127.0.0.1}"
+      FRPS_ADMIN_PORT: "${FRPS_ADMIN_PORT:-17001}"
+      FRPS_ADMIN_USER: "${FRPS_ADMIN_USER:-admin}"
+      FRPS_ADMIN_PASSWORD: "${FRPS_ADMIN_PASSWORD:-}"
+      FRPS_PLUGIN_ADDR: "${FRPS_PLUGIN_ADDR:-127.0.0.1:15470}"
+      FRPS_PLUGIN_PATH: "${FRPS_PLUGIN_PATH:-/frps/plugin}"
+    volumes:
+      - ./frps.toml:/etc/frp/frps.toml:ro
+    command: ["-c", "/etc/frp/frps.toml"]
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "wget -q -O - http://127.0.0.1:${FRPS_ADMIN_PORT:-17001}/healthz >/dev/null || exit 1",
+        ]
+      interval: 10s
+      timeout: 3s
+      retries: 6
+    ulimits:
+      nofile:
+        soft: 65535
+        hard: 65535
+    deploy:
+      resources:
+        limits:
+          memory: 256M

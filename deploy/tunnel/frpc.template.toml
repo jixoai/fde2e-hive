@@ -1,0 +1,24 @@
+# FDE2E 官方通道 frpc 客户端模板（change tunnel-worker-service）
+#
+# 用法：把 Hive「通道管理」创建成功后展示的 frpc.toml 直接保存/粘贴；本模板只用于
+# 手工排障或 omni 向导字段对照。占位符（尖括号）必须替换，真实 token 不入库/不入文档。
+#
+# 关键点：
+#   - 不设 auth.token：frp 的 auth.token 同时是控制连接加密密钥，per-channel 令牌无法与
+#     frps 单实例全局 token 同时匹配；认证由 frps server plugin 校验 metadatas 完成
+#   - frps 用 subdomainHost=site.fde2e.com + 本文件的 subdomain 组合出完整域名
+#   - metadatas.channelId/channelToken 供 frps server plugin 做每通道鉴权
+#   - 不要填 customDomains（frp 要求 subdomainHost 非空时 customDomains 不得是其子域）
+
+serverAddr = "<FRPS_SERVER_ADDR>"
+serverPort = <FRPS_SERVER_PORT>
+transport.tls.enable = true
+metadatas.channelId = "<CHANNEL_ID>"
+metadatas.channelToken = "<CHANNEL_TOKEN>"
+
+[[proxies]]
+name = "tunnel-<CHANNEL_ID>"
+type = "http"
+localIP = "<TARGET_HOST>"          # 用户本地服务（默认 127.0.0.1）
+localPort = <TARGET_PORT>          # 用户本地服务端口（omni 默认 8788）
+subdomain = "<SLUG>-<USERNAME>"    # 例如 app-zhangsan

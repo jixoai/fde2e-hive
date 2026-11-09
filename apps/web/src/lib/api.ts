@@ -208,6 +208,66 @@ export type DomainsPage = {
   items: Domain[];
 };
 
+// —— 网络传输服务（官方通道，change tunnel-worker-service）——
+
+export type TunnelStatus = "active" | "revoked" | "expired";
+
+export type TunnelFrpc = {
+  serverAddr: string;
+  serverPort: number;
+  tls: boolean;
+  customDomain: string;
+  subdomain: string;
+  subdomainHost: string;
+  proxyName: string;
+  targetHost: string;
+  targetPort: number;
+};
+
+export type TunnelChannel = {
+  id: string;
+  userId: string;
+  username: string;
+  serviceSlug: string;
+  subdomain: string;
+  proxyName: string;
+  fqdn: string;
+  url: string;
+  targetHost: string;
+  targetPort: number;
+  status: TunnelStatus;
+  expiresAt: string;
+  createdAt: string;
+  revokedAt: string | null;
+  frpc: TunnelFrpc;
+};
+
+export type TunnelsPage = {
+  total: number;
+  page: number;
+  pageSize: number;
+  items: TunnelChannel[];
+};
+
+export type TunnelOptions = {
+  siteDomain: string;
+  serviceSlugs: string[];
+  maxActiveChannels: number;
+  dailyCreateLimit: number;
+  expiresDays: number;
+  frps: { serverAddr: string; serverPort: number; tls: boolean };
+  defaultTarget: { host: string; port: number };
+  username: string;
+  example: string;
+};
+
+export type CreateTunnelResponse = {
+  channel: TunnelChannel;
+  /** 明文令牌只在创建响应出现一次；列表永不回显 */
+  token: string;
+  frpcToml: string;
+};
+
 export type CapabilityAdminResponse = {
   items: Capability[];
   effective: Capability[];
@@ -306,6 +366,41 @@ export const api = {
     apiFetch<{ ok: true; domain: Domain }>(`/api/domains/${encodeURIComponent(id)}/release`, {
       method: "POST",
     }),
+
+  // —— 官方通道（tunnel.worker-service）——
+
+  tunnelOptions: () => apiFetch<TunnelOptions>("/api/tunnels/options"),
+
+  tunnels: (params: {
+    page: number;
+    pageSize: number;
+    status?: TunnelStatus;
+    all?: boolean;
+    userId?: string;
+  }) => {
+    const query = new URLSearchParams({ page: String(params.page), pageSize: String(params.pageSize) });
+    if (params.status) query.set("status", params.status);
+    if (params.all) query.set("all", "true");
+    if (params.userId) query.set("userId", params.userId);
+    return apiFetch<TunnelsPage>(`/api/tunnels?${query.toString()}`);
+  },
+
+  createTunnel: (input: {
+    serviceSlug: string;
+    targetHost?: string;
+    targetPort?: number;
+    expiresInDays?: number;
+  }) =>
+    apiFetch<CreateTunnelResponse>("/api/tunnels", {
+      method: "POST",
+      body: JSON.stringify(input),
+    }),
+
+  revokeTunnel: (id: string) =>
+    apiFetch<{ ok: true; revoked: boolean; channel: TunnelChannel }>(
+      `/api/tunnels/${encodeURIComponent(id)}`,
+      { method: "DELETE" },
+    ),
 
   // —— 管理面（admin 会话；非 admin 一律 403）——
 

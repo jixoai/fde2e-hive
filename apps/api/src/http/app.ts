@@ -4,6 +4,7 @@ import { createAuth } from "../auth/index.ts";
 import { createPool, DEFAULT_STATEMENT_TIMEOUT_MS } from "../db/pool.ts";
 import type { AppConfig } from "../config.ts";
 import { createSiteWorkerClient, type SiteWorkerClient } from "../domain/siteWorker.ts";
+import { createTunnelWorkerClient, type TunnelWorkerClient } from "../domain/tunnelWorker.ts";
 import type { AppDeps } from "./deps.ts";
 import { ApiError, ErrorCodes, errorResponse } from "./errors.ts";
 import { isTransientDbErrorDeep } from "./helpers.ts";
@@ -14,6 +15,7 @@ import { createAccountsRoutes } from "./routes/accounts.ts";
 import { createAdminRoutes } from "./routes/admin.ts";
 import { createAuthRoutes } from "./routes/auth.ts";
 import { createDomainRoutes } from "./routes/domains.ts";
+import { createTunnelRoutes } from "./routes/tunnels.ts";
 
 /** 应用装配：中间件次序 Origin 校验 → （各路由内）限流 → 会话 → 强改密门（design §T2.2） */
 export function createApp(deps: AppDeps): Hono<AppEnv> {
@@ -46,6 +48,7 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
   app.route("/api/auth", createAuthRoutes(deps));
   app.route("/api/accounts", createAccountsRoutes(deps));
   app.route("/api/domains", createDomainRoutes(deps));
+  app.route("/api/tunnels", createTunnelRoutes(deps));
   app.route("/api/admin", createAdminRoutes(deps));
 
   return app;
@@ -62,6 +65,7 @@ export function createDeps(
   existingPool?: Pool,
   existingInvitePool?: Pool,
   existingSiteWorker?: SiteWorkerClient,
+  existingTunnelWorker?: TunnelWorkerClient,
 ): AppDeps {
   const pool =
     existingPool ??
@@ -79,5 +83,6 @@ export function createDeps(
     limiter: new SlidingWindowLimiter(),
     registrationGate: new Semaphore(config.registrationConcurrency),
     siteWorker: existingSiteWorker ?? createSiteWorkerClient(config),
+    tunnelWorker: existingTunnelWorker ?? createTunnelWorkerClient(config),
   };
 }

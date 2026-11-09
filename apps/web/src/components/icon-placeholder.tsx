@@ -7,6 +7,7 @@
 // 新增图标时把 lucide 名加入下方 import 与 ICONS 映射即可。
 import type * as React from "react";
 import {
+  CableIcon,
   CheckIcon,
   ChevronDownIcon,
   ChevronLeftIcon,
@@ -32,6 +33,7 @@ import {
 } from "lucide-react";
 
 const ICONS = {
+  CableIcon,
   CheckIcon,
   ChevronDownIcon,
   ChevronLeftIcon,

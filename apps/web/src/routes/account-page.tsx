@@ -3,6 +3,7 @@
 import { format } from "date-fns";
 import { Link, useNavigate } from "react-router";
 import {
+  CableIcon,
   GlobeIcon,
   KeyRoundIcon,
   LayoutDashboardIcon,
@@ -119,6 +120,10 @@ export function AccountPage() {
           <Button variant="outline" render={<Link to="/domains" />} nativeButton={false}>
             <GlobeIcon data-icon="inline-start" />
             我的域名
+          </Button>
+          <Button variant="outline" render={<Link to="/tunnels" />}>
+            <CableIcon data-icon="inline-start" />
+            通道管理
           </Button>
           {account.kind !== "sub" && (
             <Button variant="outline" render={<Link to="/subaccounts" />} nativeButton={false}>

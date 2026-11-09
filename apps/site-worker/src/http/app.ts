@@ -5,6 +5,7 @@ import type { SiteWorkerConfig } from "../config.ts";
 import type { RouteStore, SiteRouteRow } from "../domain/routes.ts";
 import { renderErrorPage } from "../page.ts";
 import { createRoutesAdminApp } from "./routes/admin.ts";
+import { ChannelProxyTimeoutError, proxyChannelRequest } from "./channelProxy.ts";
 import { errorResponse } from "./serviceAuth.ts";
 
 export type SiteWorkerDeps = {
@@ -177,7 +178,6 @@ export function createSiteWorkerApp(deps: SiteWorkerDeps): Hono {
       if (HOP_BY_HOP_REQUEST.has(name.toLowerCase())) continue;
       headers.set(name, value);
     }
-    headers.set("host", targetUrl.host);
     const incomingXff = c.req.header("x-forwarded-for");
     headers.set(
       "x-forwarded-for",
@@ -187,41 +187,55 @@ export function createSiteWorkerApp(deps: SiteWorkerDeps): Hono {
     headers.set("x-forwarded-proto", c.req.header("x-forwarded-proto") ?? "http");
     headers.set("x-request-id", requestId);
 
-    const init: RequestInit & { duplex?: "half" } = {
-      method,
-      headers,
-      redirect: "manual",
-      signal: AbortSignal.timeout(deps.config.upstreamTimeoutMs),
-    };
-    if (method !== "GET" && method !== "HEAD") {
-      const body = c.req.raw.body;
-      if (body) {
-        init.body = body;
-        init.duplex = "half";
-      }
-    }
+    const body = method !== "GET" && method !== "HEAD" ? (c.req.raw.body ?? null) : null;
 
     try {
-      const upstream = await fetchImpl(targetUrl.toString(), init);
-      const responseHeaders = new Headers();
-      for (const [name, value] of upstream.headers.entries()) {
-        if (HOP_BY_HOP_RESPONSE.has(name.toLowerCase())) continue;
-        responseHeaders.set(name, value);
-      }
-      responseHeaders.set("x-site-route-version", String(route.version));
-      const noBody = upstream.status === 204 || upstream.status === 205 || upstream.status === 304;
-      return finish(
-        new Response(noBody ? null : upstream.body, {
+      let response: Response;
+      if (route.targetKind === "channel") {
+        // channel：Host 必须是原始站点 Host（frps vhost 按 Host 选 proxy）；
+        // target 只决定 TCP 连接（frps vhost 回环口）。
+        headers.set("host", parts.fqdn);
+        response = await proxyChannelRequest({
+          target: targetUrl,
+          originalHost: parts.fqdn,
+          method,
+          headers,
+          body,
+          timeoutMs: deps.config.upstreamTimeoutMs,
+          signal: c.req.raw.signal,
+        });
+      } else {
+        headers.set("host", targetUrl.host);
+        const init: RequestInit & { duplex?: "half" } = {
+          method,
+          headers,
+          redirect: "manual",
+          signal: AbortSignal.timeout(deps.config.upstreamTimeoutMs),
+        };
+        if (body) {
+          init.body = body;
+          init.duplex = "half";
+        }
+        const upstream = await fetchImpl(targetUrl.toString(), init);
+        const responseHeaders = new Headers();
+        for (const [name, value] of upstream.headers.entries()) {
+          if (HOP_BY_HOP_RESPONSE.has(name.toLowerCase())) continue;
+          responseHeaders.set(name, value);
+        }
+        const noBody = upstream.status === 204 || upstream.status === 205 || upstream.status === 304;
+        response = new Response(noBody ? null : upstream.body, {
           status: upstream.status,
           statusText: upstream.statusText,
           headers: responseHeaders,
-        }),
-        { routeVersion: route.version, targetKind: route.targetKind },
-      );
+        });
+      }
+      response.headers.set("x-site-route-version", String(route.version));
+      return finish(response, { routeVersion: route.version, targetKind: route.targetKind });
     } catch (err) {
       const isTimeout =
-        err instanceof Error &&
-        (err.name === "TimeoutError" || err.name === "AbortError" || /abort/i.test(err.message));
+        err instanceof ChannelProxyTimeoutError ||
+        (err instanceof Error &&
+          (err.name === "TimeoutError" || err.name === "AbortError" || /abort/i.test(err.message)));
       const status = isTimeout ? 504 : 502;
       void deps.store.recordEvent({
         host: parts.fqdn,

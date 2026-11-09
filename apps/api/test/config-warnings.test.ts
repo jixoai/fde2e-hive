@@ -10,6 +10,7 @@ import { configWarnings, isLoopbackHost } from "../src/config.ts";
 const BASE_ENV = {
   DATABASE_URL: "postgres://hive:hive@127.0.0.1:15432/hive",
   BETTER_AUTH_SECRET: "x".repeat(48),
+  TUNNEL_SERVICE_SECRET: "y".repeat(48),
 };
 
 describe("N5：启动配置告警（夹逼/回退 + TRUST_PROXY 部署前提）", () => {

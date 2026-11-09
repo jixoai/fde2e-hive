@@ -40,12 +40,29 @@ export type AppConfig = {
   subAccountLimit: number;
   /** 域名释放后的冷却天数（同 fqdn 防抢注） */
   domainCooldownDays: number;
+  /** hive → tunnel.worker 共享 HMAC 密钥；缺失时通道 API 返回 503 */
+  tunnelServiceSecret: string | null;
+  /** tunnel.worker 内网地址与超时 */
+  tunnelWorkerUrl: string;
+  tunnelWorkerTimeoutMs: number;
+  /** 给用户 frpc 的官方 frps 连接信息 */
+  tunnelFrpsServerAddr: string;
+  tunnelFrpsServerPort: number;
+  tunnelFrpsTls: boolean;
+  /** 创建表单默认本地目标（omni userPort） */
+  tunnelDefaultTargetHost: string;
+  tunnelDefaultTargetPort: number;
+  /** 默认有效期（天）与 UI 展示的配额镜像（权威配额在 tunnel.worker） */
+  tunnelDefaultExpiresDays: number;
+  tunnelMaxActiveChannels: number;
+  tunnelDailyCreateLimit: number;
   rateLimits: {
     loginPerIp: RateLimitPolicy;
     loginPerUsername: RateLimitPolicy;
     registerPerIp: RateLimitPolicy;
     usernameAvailablePerIp: RateLimitPolicy;
     domainApplyPerIp: RateLimitPolicy;
+    tunnelApplyPerIp: RateLimitPolicy;
   };
 };
 
@@ -56,6 +73,7 @@ export const defaultRateLimits: AppConfig["rateLimits"] = {
   registerPerIp: { limit: 5, windowMs: 60 * 60_000 },
   usernameAvailablePerIp: { limit: 60, windowMs: 60_000 },
   domainApplyPerIp: { limit: 10, windowMs: 60 * 60_000 },
+  tunnelApplyPerIp: { limit: 10, windowMs: 60 * 60_000 },
 };
 
 export const DEFAULT_DB_POOL_MAX = 20;
@@ -65,6 +83,15 @@ export const DEFAULT_SUB_ACCOUNT_LIMIT = 5;
 export const DEFAULT_DOMAIN_COOLDOWN_DAYS = 30;
 export const DEFAULT_SITE_WORKER_URL = "http://127.0.0.1:15440";
 export const DEFAULT_SITE_WORKER_TIMEOUT_MS = 5000;
+export const DEFAULT_TUNNEL_WORKER_URL = "http://127.0.0.1:15470";
+export const DEFAULT_TUNNEL_WORKER_TIMEOUT_MS = 5000;
+export const DEFAULT_TUNNEL_FRPS_SERVER_ADDR = "tunnel.fde2e.com";
+export const DEFAULT_TUNNEL_FRPS_SERVER_PORT = 13790;
+export const DEFAULT_TUNNEL_TARGET_HOST = "127.0.0.1";
+export const DEFAULT_TUNNEL_TARGET_PORT = 8788;
+export const DEFAULT_TUNNEL_EXPIRES_DAYS = 30;
+export const DEFAULT_TUNNEL_MAX_ACTIVE_CHANNELS = 5;
+export const DEFAULT_TUNNEL_DAILY_CREATE_LIMIT = 10;
 /** 共享池里给非建号路径留的余量（审计写入/会话读取/管理面等） */
 export const POOL_RESERVED_CONNECTIONS = 4;
 
@@ -129,6 +156,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   if (serviceSecret !== null && serviceSecret.length < 32) {
     throw new Error("SERVICE_SECRET 长度须 ≥32（openssl rand -base64 48）");
   }
+  const tunnelServiceSecret = env.TUNNEL_SERVICE_SECRET?.trim() || null;
+  if (tunnelServiceSecret !== null && tunnelServiceSecret.length < 32) {
+    throw new Error("TUNNEL_SERVICE_SECRET 长度须 ≥32（openssl rand -base64 48）");
+  }
   const allowedHosts = hostsEnv
     ? hostsEnv
         .split(",")
@@ -168,6 +199,49 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
       DEFAULT_DOMAIN_COOLDOWN_DAYS,
       0,
       365,
+    ),
+    tunnelServiceSecret,
+    tunnelWorkerUrl: env.TUNNEL_WORKER_BASE_URL?.trim() || DEFAULT_TUNNEL_WORKER_URL,
+    tunnelWorkerTimeoutMs: readInt(
+      env.TUNNEL_WORKER_TIMEOUT_MS,
+      DEFAULT_TUNNEL_WORKER_TIMEOUT_MS,
+      500,
+      60_000,
+    ),
+    tunnelFrpsServerAddr:
+      env.TUNNEL_FRPS_SERVER_ADDR?.trim() || DEFAULT_TUNNEL_FRPS_SERVER_ADDR,
+    tunnelFrpsServerPort: readInt(
+      env.TUNNEL_FRPS_SERVER_PORT,
+      DEFAULT_TUNNEL_FRPS_SERVER_PORT,
+      1,
+      65_535,
+    ),
+    tunnelFrpsTls: env.TUNNEL_FRPS_TLS === undefined ? true : readBool(env.TUNNEL_FRPS_TLS),
+    tunnelDefaultTargetHost:
+      env.TUNNEL_DEFAULT_TARGET_HOST?.trim() || DEFAULT_TUNNEL_TARGET_HOST,
+    tunnelDefaultTargetPort: readInt(
+      env.TUNNEL_DEFAULT_TARGET_PORT,
+      DEFAULT_TUNNEL_TARGET_PORT,
+      1,
+      65_535,
+    ),
+    tunnelDefaultExpiresDays: readInt(
+      env.TUNNEL_DEFAULT_EXPIRES_DAYS,
+      DEFAULT_TUNNEL_EXPIRES_DAYS,
+      1,
+      365,
+    ),
+    tunnelMaxActiveChannels: readInt(
+      env.TUNNEL_MAX_ACTIVE_CHANNELS,
+      DEFAULT_TUNNEL_MAX_ACTIVE_CHANNELS,
+      1,
+      100,
+    ),
+    tunnelDailyCreateLimit: readInt(
+      env.TUNNEL_DAILY_CREATE_LIMIT,
+      DEFAULT_TUNNEL_DAILY_CREATE_LIMIT,
+      1,
+      100,
     ),
     rateLimits: defaultRateLimits,
   };
@@ -222,6 +296,48 @@ export function configWarnings(env: NodeJS.ProcessEnv = process.env): string[] {
     config.siteWorkerTimeoutMs,
     "[500,60000]",
   );
+  clampNote(
+    "TUNNEL_WORKER_TIMEOUT_MS",
+    requestedInt(env.TUNNEL_WORKER_TIMEOUT_MS),
+    config.tunnelWorkerTimeoutMs,
+    "[500,60000]",
+  );
+  clampNote(
+    "TUNNEL_FRPS_SERVER_PORT",
+    requestedInt(env.TUNNEL_FRPS_SERVER_PORT),
+    config.tunnelFrpsServerPort,
+    "[1,65535]",
+  );
+  clampNote(
+    "TUNNEL_DEFAULT_TARGET_PORT",
+    requestedInt(env.TUNNEL_DEFAULT_TARGET_PORT),
+    config.tunnelDefaultTargetPort,
+    "[1,65535]",
+  );
+  clampNote(
+    "TUNNEL_DEFAULT_EXPIRES_DAYS",
+    requestedInt(env.TUNNEL_DEFAULT_EXPIRES_DAYS),
+    config.tunnelDefaultExpiresDays,
+    "[1,365]",
+  );
+  clampNote(
+    "TUNNEL_MAX_ACTIVE_CHANNELS",
+    requestedInt(env.TUNNEL_MAX_ACTIVE_CHANNELS),
+    config.tunnelMaxActiveChannels,
+    "[1,100]",
+  );
+  clampNote(
+    "TUNNEL_DAILY_CREATE_LIMIT",
+    requestedInt(env.TUNNEL_DAILY_CREATE_LIMIT),
+    config.tunnelDailyCreateLimit,
+    "[1,100]",
+  );
+  if (!config.tunnelServiceSecret) {
+    warnings.push("TUNNEL_SERVICE_SECRET 未设置：/api/tunnels 将返回 503（通道服务不可用）");
+  }
+  if (!config.tunnelFrpsServerAddr) {
+    warnings.push("TUNNEL_FRPS_SERVER_ADDR 未设置：frpc 配置的 serverAddr 为空");
+  }
   if (config.trustProxy && !isLoopbackHost(config.host)) {
     warnings.push(
       `TRUST_PROXY=true 且 HOST=${config.host} 非回环——仅当本服务只经受信反代暴露时才可如此配置；` +

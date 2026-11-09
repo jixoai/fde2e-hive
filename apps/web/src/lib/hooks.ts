@@ -17,6 +17,7 @@ import {
   type AuthResult,
   type CapabilityAdminResponse,
   type CreateSubAccountResponse,
+  type CreateTunnelResponse,
   type Domain,
   type DomainOptions,
   type DomainStatus,
@@ -30,6 +31,9 @@ import {
   type RegistrationPolicy,
   type SubAccountsPage,
   type TargetKind,
+  type TunnelOptions,
+  type TunnelStatus,
+  type TunnelsPage,
   type UsernameAvailability,
 } from "@/lib/api";
 
@@ -48,6 +52,9 @@ export const queryKeys = {
   domainOptions: ["admin", "domain-options"] as const,
   subAccounts: (params: { page: number; pageSize: number; search: string; parentAccountId: string }) =>
     ["admin", "subaccounts", params] as const,
+  tunnels: (params: { page: number; pageSize: number; status: string; all: boolean }) =>
+    ["tunnels", params] as const,
+  tunnelOptions: ["tunnels", "options"] as const,
 };
 
 function invalidateAuth(queryClient: QueryClient): void {
@@ -331,6 +338,60 @@ export function useApplyDomain() {
 
 export function useReleaseDomain() {
   return useAdminMutation((id: string) => api.releaseDomain(id));
+}
+
+// —— 官方通道 ——
+
+export function useTunnels(params: {
+  page: number;
+  pageSize: number;
+  status: TunnelStatus | "all";
+  all: boolean;
+}) {
+  return useQuery<TunnelsPage>({
+    queryKey: queryKeys.tunnels(params),
+    queryFn: () =>
+      api.tunnels({
+        page: params.page,
+        pageSize: params.pageSize,
+        status: params.status === "all" ? undefined : params.status,
+        all: params.all,
+      }),
+    placeholderData: (previous) => previous,
+  });
+}
+
+export function useTunnelOptions() {
+  return useQuery<TunnelOptions>({
+    queryKey: queryKeys.tunnelOptions,
+    queryFn: () => api.tunnelOptions(),
+    staleTime: 60_000,
+  });
+}
+
+function useTunnelMutation<TInput, TResult>(mutationFn: (input: TInput) => Promise<TResult>) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn,
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ["tunnels"] });
+    },
+  });
+}
+
+export function useCreateTunnel() {
+  return useTunnelMutation(
+    (input: {
+      serviceSlug: string;
+      targetHost?: string;
+      targetPort?: number;
+      expiresInDays?: number;
+    }): Promise<CreateTunnelResponse> => api.createTunnel(input),
+  );
+}
+
+export function useRevokeTunnel() {
+  return useTunnelMutation((id: string) => api.revokeTunnel(id));
 }
 
 export type { Invite, RegistrationMode, RegistrationPolicy };

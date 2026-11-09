@@ -33,6 +33,9 @@ export const AUTH_EVENT_TYPES = [
   "domain.apply",
   "domain.release",
   "domain.reject",
+  // 网络传输服务（change tunnel-worker-service）：通道创建/吊销事实；无价格字段
+  "tunnel.channel.create",
+  "tunnel.channel.revoke",
 ] as const;
 
 export type AuthEventType = (typeof AUTH_EVENT_TYPES)[number];

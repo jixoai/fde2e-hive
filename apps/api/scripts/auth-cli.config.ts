@@ -30,6 +30,17 @@ const config: AppConfig = {
   siteWorkerTimeoutMs: 5000,
   subAccountLimit: 5,
   domainCooldownDays: 30,
+  tunnelServiceSecret: null,
+  tunnelWorkerUrl: "http://127.0.0.1:15470",
+  tunnelWorkerTimeoutMs: 5000,
+  tunnelFrpsServerAddr: "tunnel.fde2e.com",
+  tunnelFrpsServerPort: 13790,
+  tunnelFrpsTls: true,
+  tunnelDefaultTargetHost: "127.0.0.1",
+  tunnelDefaultTargetPort: 8788,
+  tunnelDefaultExpiresDays: 30,
+  tunnelMaxActiveChannels: 5,
+  tunnelDailyCreateLimit: 10,
   rateLimits: defaultRateLimits,
 };
 

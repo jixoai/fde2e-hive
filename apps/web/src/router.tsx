@@ -35,6 +35,9 @@ const SubAccountsPage = lazy(() =>
     default: module.SubAccountsPage,
   })),
 );
+const TunnelsPage = lazy(() =>
+  import("@/routes/tunnels-page").then((module) => ({ default: module.TunnelsPage })),
+);
 
 function SuspensePage({ children }: { children: React.ReactNode }) {
   return <Suspense fallback={<FullPageLoading chrome={false} />}>{children}</Suspense>;
@@ -63,6 +66,14 @@ export const router = createBrowserRouter([
         element: (
           <SuspensePage>
             <SubAccountsPage />
+          </SuspensePage>
+        ),
+      },
+      {
+        path: "tunnels",
+        element: (
+          <SuspensePage>
+            <TunnelsPage />
           </SuspensePage>
         ),
       },

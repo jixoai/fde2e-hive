@@ -77,6 +77,19 @@ const NAV_MAIN = [
     ),
   },
   {
+    title: "通道管理",
+    url: "/tunnels",
+    icon: (
+      <IconPlaceholder
+        lucide="CableIcon"
+        tabler="IconPlugConnected"
+        hugeicons="Plug01Icon"
+        phosphor="PlugIcon"
+        remixicon="RiPlugLine"
+      />
+    ),
+  },
+  {
     title: "邀请码",
     url: "/admin/invites",
     icon: (

@@ -1,0 +1,36 @@
+# fde2e 生产 frps 配置模板（change tunnel-worker-service）
+# 真实 token/密码一律走环境变量（compose 注入），本文件只有占位模板，禁止写真实值。
+# frp 原生支持 {{ .Envs.NAME }} 模板：容器启动时按环境变量展开。
+#
+# 端口纪律（主仓 .agents/docs/PORT.md）：
+#   - 13790/TCP：控制口（公网，待登记 + 防火墙放行，S6 执行）
+#   - 18080/TCP：vhost HTTP，仅 127.0.0.1（site.worker 回环访问，不登记）
+#   - 17001/TCP：dashboard/healthz，仅 127.0.0.1
+#   - 与既有 dev frps（13600/13601）完全隔离：独立容器/独立配置/独立 vhost 口。
+
+bindAddr = "0.0.0.0"
+bindPort = {{ .Envs.FRPS_BIND_PORT }}
+# vhost 口只监听回环（生产 host 网络）；公网不可直连 18080
+proxyBindAddr = "{{ .Envs.FRPS_PROXY_BIND_ADDR }}"
+vhostHTTPPort = {{ .Envs.FRPS_VHOST_HTTP_PORT }}
+vhostHTTPTimeout = 60
+subdomainHost = "{{ .Envs.FRPS_SUBDOMAIN_HOST }}"
+
+transport.tls.force = true
+
+# 不设全局 auth.token：frp 的 auth.token 同时用作控制连接加密密钥，per-channel 令牌
+# 无法与单实例全局 token 同时匹配。per-channel 令牌由下方 server plugin 校验；
+# 传输层由 TLS 保护（frpc 模板 transport.tls.enable=true）。
+auth.method = "token"
+
+webServer.addr = "{{ .Envs.FRPS_ADMIN_ADDR }}"
+webServer.port = {{ .Envs.FRPS_ADMIN_PORT }}
+webServer.user = "{{ .Envs.FRPS_ADMIN_USER }}"
+webServer.password = "{{ .Envs.FRPS_ADMIN_PASSWORD }}"
+
+# 每通道鉴权：tunnel.worker 的 /frps/plugin/<secret>
+[[httpPlugins]]
+name = "tunnel-channel-auth"
+addr = "{{ .Envs.FRPS_PLUGIN_ADDR }}"
+path = "{{ .Envs.FRPS_PLUGIN_PATH }}"
+ops = ["Login", "NewProxy"]

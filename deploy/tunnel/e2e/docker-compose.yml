@@ -1,0 +1,53 @@
+# 本地端到端实证栈（change tunnel-worker-service §8）
+#
+# 用法（由 deploy/tunnel/e2e/run-e2e.mjs 自动生成 runtime/*.toml 并驱动）：
+#   docker compose -f deploy/tunnel/e2e/docker-compose.yml up -d
+#
+# 与生产差异（仅 E2E）：
+#   - frps 用 bridge + 宿主机回环 publish（macOS Docker Desktop 的 host 网络不映射宿主回环）
+#   - proxyBindAddr=0.0.0.0（容器内），宿主侧只 publish 到 127.0.0.1:18080
+#   - plugin 地址 host.docker.internal:15470（tunnel.worker E2E 期间监听 0.0.0.0）
+name: fde2e-tunnel-e2e
+
+services:
+  frps:
+    image: fatedier/frps:v0.62.1
+    container_name: fde2e-tunnel-e2e-frps
+    restart: "no"
+    volumes:
+      - ./runtime/frps.toml:/etc/frp/frps.toml:ro
+    command: ["-c", "/etc/frp/frps.toml"]
+    ports:
+      - "127.0.0.1:17000:7000"
+      - "127.0.0.1:18080:8080"
+      - "127.0.0.1:17001:7500"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O - http://127.0.0.1:7500/healthz >/dev/null || exit 1"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  frpc:
+    image: fatedier/frpc:v0.62.1
+    container_name: fde2e-tunnel-e2e-frpc
+    restart: "no"
+    depends_on:
+      frps:
+        condition: service_healthy
+      echo:
+        condition: service_started
+    volumes:
+      - ./runtime/frpc.toml:/etc/frp/frpc.toml:ro
+    command: ["-c", "/etc/frp/frpc.toml"]
+
+  echo:
+    image: node:24-alpine
+    container_name: fde2e-tunnel-e2e-echo
+    restart: "no"
+    volumes:
+      - ./echo-server.mjs:/app/echo-server.mjs:ro
+    command: ["node", "/app/echo-server.mjs"]
+    environment:
+      PORT: "8080"

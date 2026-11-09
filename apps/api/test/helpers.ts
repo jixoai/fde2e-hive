@@ -12,6 +12,15 @@ import {
   type SiteWorkerClient,
   type UpsertRouteInput,
 } from "../src/domain/siteWorker.ts";
+import {
+  TunnelServiceNotConfiguredError,
+  TunnelWorkerRequestError,
+  type CreateTunnelChannelInput,
+  type CreateTunnelChannelResult,
+  type RevokeTunnelChannelResult,
+  type TunnelChannel,
+  type TunnelWorkerClient,
+} from "../src/domain/tunnelWorker.ts";
 import type { Hono } from "hono";
 import type { AppDeps } from "../src/http/deps.ts";
 
@@ -40,12 +49,24 @@ export function testConfig(overrides: Partial<AppConfig> = {}): AppConfig {
     siteWorkerTimeoutMs: 2000,
     subAccountLimit: 5,
     domainCooldownDays: 30,
+    tunnelServiceSecret: "{{SECRET_tunnel_service_secret_0001}}",
+    tunnelWorkerUrl: "http://127.0.0.1:15470",
+    tunnelWorkerTimeoutMs: 2000,
+    tunnelFrpsServerAddr: "tunnel.fde2e.com",
+    tunnelFrpsServerPort: 13790,
+    tunnelFrpsTls: true,
+    tunnelDefaultTargetHost: "127.0.0.1",
+    tunnelDefaultTargetPort: 8788,
+    tunnelDefaultExpiresDays: 30,
+    tunnelMaxActiveChannels: 5,
+    tunnelDailyCreateLimit: 10,
     rateLimits: {
       loginPerIp: { ...defaultRateLimits.loginPerIp },
       loginPerUsername: { ...defaultRateLimits.loginPerUsername },
       registerPerIp: { ...defaultRateLimits.registerPerIp },
       usernameAvailablePerIp: { ...defaultRateLimits.usernameAvailablePerIp },
       domainApplyPerIp: { ...defaultRateLimits.domainApplyPerIp },
+      tunnelApplyPerIp: { ...defaultRateLimits.tunnelApplyPerIp },
     },
     ...overrides,
   };
@@ -67,11 +88,12 @@ export async function createTestApp(
   poolOptions: { connectionTimeoutMs?: number; statementTimeoutMs?: number | null } = {},
   invitePoolOptions: { connectionTimeoutMs?: number; statementTimeoutMs?: number | null } = {},
   siteWorker?: SiteWorkerClient,
+  tunnelWorker?: TunnelWorkerClient,
 ): Promise<TestApp> {
   const config = testConfig(overrides);
   const pool = createPool(config.databaseUrl, { max: config.dbPoolMax, ...poolOptions });
   const invitePool = createPool(config.databaseUrl, { max: config.invitePoolMax, ...invitePoolOptions });
-  const deps = createDeps(config, pool, invitePool, siteWorker);
+  const deps = createDeps(config, pool, invitePool, siteWorker, tunnelWorker);
   const app = createApp(deps);
   const authContext = await deps.auth.$context;
   return {
@@ -305,5 +327,117 @@ export class FakeSiteWorkerClient implements SiteWorkerClient {
       (route) =>
         (!params.status || route.status === params.status) && (!params.host || route.host === params.host),
     );
+  }
+}
+
+/**
+ * 隧道 API 测试的 fake tunnel.worker 客户端（不触网）：
+ * 记录 create/list/get/revoke 调用，可注入失败（不可用/配额/冲突/未配置）验证映射与补偿。
+ */
+export class FakeTunnelWorkerClient implements TunnelWorkerClient {
+  readonly channels = new Map<string, TunnelChannel>();
+  readonly creates: CreateTunnelChannelInput[] = [];
+  readonly revokes: string[] = [];
+  failNextCreate: "unavailable" | "quota" | "conflict" | "not_configured" | null = null;
+  failNextRevoke = false;
+  private seq = 0;
+
+  async createChannel(input: CreateTunnelChannelInput): Promise<CreateTunnelChannelResult> {
+    if (this.failNextCreate === "unavailable") {
+      this.failNextCreate = null;
+      throw new TunnelWorkerRequestError(0, "E_UNAVAILABLE", "fake tunnel.worker 不可用");
+    }
+    if (this.failNextCreate === "not_configured") {
+      this.failNextCreate = null;
+      throw new TunnelServiceNotConfiguredError();
+    }
+    if (this.failNextCreate === "quota") {
+      this.failNextCreate = null;
+      throw new TunnelWorkerRequestError(409, "E_TUNNEL_QUOTA", "通道数量已达上限", {
+        code: "E_TUNNEL_QUOTA",
+        message: "通道数量已达上限",
+        quota: "active",
+        limit: 5,
+        used: 5,
+      });
+    }
+    if (this.failNextCreate === "conflict") {
+      this.failNextCreate = null;
+      throw new TunnelWorkerRequestError(409, "E_TUNNEL_CONFLICT", "该域名已被占用", {
+        code: "E_TUNNEL_CONFLICT",
+        message: "该域名已被占用",
+        fqdn: `${input.slug}-${input.username}.site.fde2e.com`,
+      });
+    }
+    this.seq += 1;
+    const id = `00000000-0000-4000-8000-${String(this.seq).padStart(12, "0")}`;
+    const subdomain = `${input.slug}-${input.username}`;
+    const channel: TunnelChannel = {
+      id,
+      userId: input.userId,
+      username: input.username,
+      slug: input.slug,
+      subdomain,
+      proxyName: `tunnel-${id}`,
+      fqdn: `${subdomain}.site.fde2e.com`,
+      url: `https://${subdomain}.site.fde2e.com`,
+      targetHost: input.targetHost,
+      targetPort: input.targetPort,
+      status: "active",
+      expiresAt: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString(),
+      createdAt: new Date().toISOString(),
+      revokedAt: null,
+    };
+    this.creates.push(input);
+    this.channels.set(id, channel);
+    return {
+      channel,
+      token: `tok_${id}`,
+      frpc: {
+        proxyName: channel.proxyName,
+        subdomain,
+        subdomainHost: "site.fde2e.com",
+        targetHost: input.targetHost,
+        targetPort: input.targetPort,
+      },
+    };
+  }
+
+  async listChannels(params: {
+    userId?: string;
+    all?: boolean;
+    status?: "active" | "revoked" | "expired";
+  } = {}): Promise<{ total: number; items: TunnelChannel[] }> {
+    const items = [...this.channels.values()]
+      .filter((channel) => (params.all ? !params.userId || channel.userId === params.userId : channel.userId === params.userId))
+      .filter((channel) => !params.status || channel.status === params.status)
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    return { total: items.length, items };
+  }
+
+  async getChannel(id: string): Promise<TunnelChannel> {
+    const channel = this.channels.get(id);
+    if (!channel) throw new TunnelWorkerRequestError(404, "E_NOT_FOUND", "通道不存在");
+    return channel;
+  }
+
+  async revokeChannel(
+    id: string,
+    input: { actorId: string | null; reason?: string },
+  ): Promise<RevokeTunnelChannelResult> {
+    if (this.failNextRevoke) {
+      this.failNextRevoke = false;
+      throw new TunnelWorkerRequestError(0, "E_UNAVAILABLE", "fake tunnel.worker 不可用");
+    }
+    this.revokes.push(id);
+    const channel = this.channels.get(id);
+    if (!channel) throw new TunnelWorkerRequestError(404, "E_NOT_FOUND", "通道不存在");
+    const revoked = channel.status === "active";
+    const updated: TunnelChannel = revoked
+      ? { ...channel, status: "revoked", revokedAt: new Date().toISOString() }
+      : channel;
+    this.channels.set(id, updated);
+    void input;
+    return { ok: true, revoked, channel: updated };
   }
 }

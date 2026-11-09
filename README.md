@@ -45,10 +45,11 @@ mgmt 是**迁移来源与参考实现**（其工单/提案/知识/台账/审批�
 
 | 服务 | 端口 | 说明 |
 |---|---|---|
-| PostgreSQL（compose） | 127.0.0.1:15432 | 库 `hive`；测试库 `hive_test`/`hive_test_site`/`hive_test_webrtc`（测试自动建库） |
+| PostgreSQL（compose） | 127.0.0.1:15432 | 库 `hive`；测试库 `hive_test`/`hive_test_site`/`hive_test_tunnel`/`hive_test_webrtc`（测试自动建库） |
 | apps/api | 127.0.0.1:15433 | 配置经 `apps/api/.env`（复制 `.env.example`） |
 | apps/web（Vite） | 15434 | `/api` 代理到 15433 |
 | apps/site-worker | 127.0.0.1:15440 | 站点网关；配置经 `apps/site-worker/.env`（复制 `.env.example`） |
+| apps/tunnel-worker | 127.0.0.1:15470 | 官方通道控制面 + frps plugin；配置经 `apps/tunnel-worker/.env`（复制 `.env.example`） |
 | apps/webrtc-worker | 127.0.0.1:15450 | WebRTC 凭证控制面（`/v1/ice`、`/v1/turn-credentials`、`/healthz`） |
 | 公共 TURN（生产/本地验证） | 3479/udp+tcp，relay 49310-49350/udp（本地宿主 34790） | 段外媒体面例外，PORT.md 待登记 |
 
@@ -59,14 +60,17 @@ pnpm install
 docker compose -f docker-compose.dev.yml up -d db     # PG（仅宿主回环 15432）
 cp apps/api/.env.example apps/api/.env               # 填 DATABASE_URL 与 BETTER_AUTH_SECRET
 cp apps/site-worker/.env.example apps/site-worker/.env   # SERVICE_SECRET 与 api 保持一致
+cp apps/tunnel-worker/.env.example apps/tunnel-worker/.env # TUNNEL_SERVICE_SECRET 与 api 一致
 pnpm db:migrate                                      # hive 编号 SQL 迁移（幂等，可重跑）
 pnpm db:migrate:site                                 # site-worker 路由表迁移（独立记录表）
+pnpm db:migrate:tunnel                               # tunnel-worker 通道表迁移（独立记录表）
 pnpm bootstrap:admin                                 # 首个 admin（环境变量或 TTY 交互；幂等）
 pnpm dev:api                                         # http://127.0.0.1:15433
 pnpm dev:web                                         # http://localhost:15434
 pnpm dev:site-worker                                 # http://127.0.0.1:15440
 cp apps/webrtc-worker/.env.example apps/webrtc-worker/.env   # 填 DATABASE_URL/SERVICE_SECRET/TURN_SECRET
 pnpm dev:worker                                      # http://127.0.0.1:15450
+pnpm dev:tunnel-worker                               # http://127.0.0.1:15470
 ```
 
 ### 租户域名与 site-worker（change tenant-domains-and-site-worker）
@@ -82,13 +86,29 @@ pnpm dev:worker                                      # http://127.0.0.1:15450
   （多实例最迟 1s 生效，本实例写后立即失效）；未注册域名品牌化 404。
 - 生产部署（DNS-01/vhost/compose）见 `deploy/site/README.md`（S6 统一执行）。
 
+### 官方通道（change tunnel-worker-service）
+
+- 链路：`https://<slug>-<username>.site.fde2e.com` → OpenResty → site.worker（Host 路由）
+  → frps vhost（Host 透传）→ 用户 frpc → 本地服务。生产 frps 栈见 `deploy/tunnel/`。
+- hive API：`GET /api/tunnels/options`、`POST/GET /api/tunnels`、`DELETE /api/tunnels/:id`；
+  普通账号只看/管理自己的通道，admin `all=true` 看全库。
+- tunnel.worker：`POST/GET/DELETE /api/channels`（服务令牌 `TUNNEL_SERVICE_SECRET`）、
+  `POST /frps/plugin/<secret>`（frps Login/NewProxy 每通道令牌鉴权）、
+  `GET /healthz`；通道令牌只存 SHA-256，明文只在创建响应出现一次。
+- 每通道令牌只存哈希：用户 frpc 只持有自己的通道令牌（放在 `metadatas.channelToken`）；
+  frps 不设全局 token（frp 的 auth.token 同时是控制连接加密密钥），认证完全由 frps
+  server plugin 校验通道令牌完成；TLS 承担传输加密。
+- 本地全链路实证：`pnpm e2e:tunnel`（docker compose 起 frps+frpc+echo；断言 200→吊销 404
+  →配额 409→审计行；自动清理，保留 `hive-dev-db`）。
+
 ### 测试
 
 ```bash
-pnpm typecheck        # apps/api + apps/web + apps/site-worker + apps/webrtc-worker + packages/shared 均 0 错
-pnpm test             # api 全量 + site-worker 单测/集成 + worker 测试（对真 PG；自动建库 + 迁移）
+pnpm typecheck        # apps/api + apps/web + apps/site-worker + apps/tunnel-worker + apps/webrtc-worker + packages/shared 均 0 错
+pnpm test             # api + site-worker + tunnel-worker + webrtc-worker + web 全量（对真 PG；自动建库 + 迁移）
 # 隔离库（多会话并行时用独立库名，不与他人共享 hive_test）：
-# TEST_DATABASE_URL=postgres://hive:hive@127.0.0.1:15432/hive_test_site pnpm test
+# TEST_DATABASE_URL=postgres://hive:hive@127.0.0.1:15432/hive_test_site pnpm --filter @fde2e-hive/site-worker test
+# TEST_DATABASE_URL=postgres://hive:hive@127.0.0.1:15432/hive_test_tunnel pnpm --filter @fde2e-hive/tunnel-worker test
 # TEST_DATABASE_URL=postgres://hive:hive@127.0.0.1:15432/hive_test_webrtc2 pnpm test:worker
 # worker 真 coturn E2E（需先起 deploy/webrtc-worker 栈）：
 # E2E_TURN_HOST=127.0.0.1 E2E_TURN_PORT=34790 E2E_TURN_SECRET=... \
