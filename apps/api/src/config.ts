@@ -58,6 +58,24 @@ function readInt(raw: string | undefined, fallback: number, min: number, max: nu
   return Math.min(max, Math.max(min, value));
 }
 
+/** 请求值的原始形态（未夹逼）：未设＝null；不可解析＝"invalid"（复核 N5 告警用） */
+function requestedInt(raw: string | undefined): number | "invalid" | null {
+  if (raw === undefined || raw.trim() === "") return null;
+  const value = Number.parseInt(raw.trim(), 10);
+  return Number.isFinite(value) ? value : "invalid";
+}
+
+/** 回环地址判定（127.0.0.0/8、::1、localhost）——非回环＝潜在直连可达（N5 告警用） */
+export function isLoopbackHost(host: string): boolean {
+  const normalized = host.trim().toLowerCase();
+  return (
+    normalized === "localhost" ||
+    normalized === "::1" ||
+    normalized === "[::1]" ||
+    normalized.startsWith("127.")
+  );
+}
+
 /** 显式布尔开关（`true`/`1` 为真；其余一律 false——含拼写错误，绝不「猜」成信任） */
 function readBool(raw: string | undefined): boolean {
   const value = (raw ?? "").trim().toLowerCase();
@@ -123,4 +141,44 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
 /** 仓根路径（apps/api/src → 仓根），供迁移目录等定位 */
 export function repoRoot(): string {
   return fileURLToPath(new URL("../../../", import.meta.url));
+}
+
+/**
+ * 启动配置告警（复核 N5；纯函数便于测试，由 index.ts 在启动时逐条 `console.warn`）：
+ * - 池/闸值「请求值 ≠ 生效值」（夹逼/回退）必须显式可见，禁止静默降级；
+ * - `TRUST_PROXY=true` 且 `HOST` 非回环：直连可达时限流与审计 IP 可被伪造，
+ *   仅当本服务**只经受信反代暴露**时才可如此部署（README「客户端 IP 信任边界」）。
+ * 配置本身非法（缺 DATABASE_URL/secret）由 `loadConfig` 抛错拒绝启动，不在此处。
+ */
+export function configWarnings(env: NodeJS.ProcessEnv = process.env): string[] {
+  const warnings: string[] = [];
+  let config: AppConfig;
+  try {
+    config = loadConfig(env);
+  } catch {
+    return warnings; // 非法配置走 loadConfig 的拒绝启动路径
+  }
+  const clampNote = (name: string, requested: number | "invalid" | null, effective: number, range: string) => {
+    if (requested === null) return;
+    if (requested === "invalid" || requested !== effective) {
+      warnings.push(
+        `${name}=${env[name] ?? ""} 未被采纳（合法范围/上限 ${range}），生效值 ${effective}`,
+      );
+    }
+  };
+  clampNote("DB_POOL_MAX", requestedInt(env.DB_POOL_MAX), config.dbPoolMax, "[5,100]");
+  clampNote(
+    "REGISTRATION_CONCURRENCY",
+    requestedInt(env.REGISTRATION_CONCURRENCY),
+    config.registrationConcurrency,
+    "≤ (DB_POOL_MAX-4)/2",
+  );
+  clampNote("DB_INVITE_POOL_MAX", requestedInt(env.DB_INVITE_POOL_MAX), config.invitePoolMax, "[1,32]");
+  if (config.trustProxy && !isLoopbackHost(config.host)) {
+    warnings.push(
+      `TRUST_PROXY=true 且 HOST=${config.host} 非回环——仅当本服务只经受信反代暴露时才可如此配置；` +
+        "直连可达时客户端可伪造 X-Forwarded-For（限流/审计 IP 失真，部署纪律见 README）",
+    );
+  }
+  return warnings;
 }

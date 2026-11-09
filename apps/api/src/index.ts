@@ -1,8 +1,12 @@
 import { serve } from "@hono/node-server";
-import { loadConfig } from "./config.ts";
+import { configWarnings, loadConfig } from "./config.ts";
 import { createApp, createDeps } from "./http/app.ts";
 
 const config = loadConfig();
+// 启动配置告警（复核 N5）：夹逼/回退与 TRUST_PROXY 部署前提必须显式可见，禁止静默降级
+for (const warning of configWarnings()) {
+  console.warn(`[api] 配置告警：${warning}`);
+}
 const deps = createDeps(config);
 const app = createApp(deps);
 

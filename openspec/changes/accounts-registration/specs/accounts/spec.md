@@ -17,12 +17,14 @@
 - **WHEN** 访客提交有效邀请码与合法 username/密码到 `POST /api/auth/register/invite`
 - **THEN** 建号成功（`createdVia='invite'`）；邀请 `used_count+1`、核销记录落库、
   预置 `grants` 写入该账户能力集；上述任何收尾写入失败时，建号 MUST 被撤销、
-  注册整体失败（all-or-nothing）
+  注册整体失败（all-or-nothing）——补偿含回滚邀请预占与孤儿清理；连续补偿失败时
+  账号 MUST 被自动封禁
 
 #### Scenario: 邀请码不可用时拒绝
 
 - **WHEN** 邀请码不存在、已吊销、已过期或用尽
-- **THEN** 注册被拒（对外统一错误文案，防枚举）；并发重复提交同一码时仅一次成功
+- **THEN** 注册被拒（对外统一错误文案，防枚举）；并发重复提交同一码时仅一次成功；
+  依赖暂不可用（锁/连接超时等）返回 503 `E_UNAVAILABLE`，不得伪装为码无效
 
 #### Scenario: 策略关闭
 

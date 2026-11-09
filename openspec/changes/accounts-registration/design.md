@@ -153,8 +153,9 @@ INSERT INTO settings (key, value) VALUES
 `login.ok` / `login.fail` / `login.rate_limited` / `logout` / `password.change` /
 `password.reset` / `invite.create` / `invite.revoke` / `invite.redeem` /
 `account.ban` / `account.unban` / `account.create` / `capability.grant` /
-`capability.revoke` / `settings.update` / `authz.denied`。
-（`register.internal` 与 `account.create` 同点发射；`authz.denied` 带 `meta.reason`（如 `banned`）。）
+`capability.revoke` / `settings.update` / `authz.denied` / `invite.reject`。
+（`register.internal` 与 `account.create` 同点发射；`authz.denied` 带 `meta.reason`（如 `banned`）；
+`invite.reject` 覆盖四态拒绝（not_found/revoked/expired/exhausted）同事件＋`meta.reason`，不落明文码。）
 
 ## 3. 流程与事务边界（引擎落点）
 
@@ -175,7 +176,10 @@ invites 行 → 校验：存在 / `revoked_at IS NULL` / 未过期 / `used_count
 → 核销收尾事务（核销行＋`grants` 落 `account_capabilities(source='invite')`＋审计
 `invite.redeem`）。**任一步收尾失败 MUST 撤销刚建账号（级联会话）并返回 5xx**——注册对用户
 呈现 all-or-nothing；残余窗口仅「核销已提交而响应未达」（不产生未核销账号）。并发双击由
-行锁＋redemptions 唯一索引双保险。
+行锁＋redemptions 唯一索引双保险。补偿 MUST 单事务完成（删核销/能力孤儿行＋回滚
+`used_count`＋删账号）；连续补偿失败 MUST 自动封禁该账号并大声留痕。begin 阶段异常分类：
+四态拒绝＝400 `E_INVITE_INVALID`，基础设施异常（锁超时/池耗尽）＝503 `E_UNAVAILABLE`
+（引擎会吞非 `APIError` 形态的钩子错误——实现 MUST 以 `APIError` 子类透传）。
 
 ### 3.3 内部注册（管理面）
 
@@ -186,7 +190,8 @@ invites 行 → 校验：存在 / `revoked_at IS NULL` / 未过期 / `used_count
 
 ### 3.4 登录 / 强改密门 / 改密
 
-- `POST /api/auth/login {username,password}`：限流（§5）→ `auth.api.signInUsername` →
+- `POST /api/auth/login {username,password}`：限流（§5）→ `auth.api.signInUsername`
+  （username 含控制字符→400 `E_VALIDATION`，先落 `login.fail(reason=malformed)`）→
   统一失败文案「用户名或密码错误」＋审计 `login.fail` → 检查 banned → 检查初始密码有效期
   （过期拒）→ 转发会话 cookie → 返回 `{mustChangePassword, account}`。
 - 强改密门＝Hono 中间件：`mustChangePassword` 会话只放行 me/logout/password。
@@ -235,7 +240,9 @@ invites 行 → 校验：存在 / `revoked_at IS NULL` / 未过期 / `used_count
 - IP 信任边界：`TRUST_PROXY`（默认 `false`＝只信 socket 地址，忽略 XFF/X-Real-IP；
   **生产边缘部署 MUST 置 `true`**，且只取 XFF 最后一段（反代追加段），非法值回退 socket）。
 - 连接预算与并发闸：单笔建号峰值占 2 条共享池连接；建号并发闸默认 6 且 MUST ≤
-  (pool−4)/2（禁止逼近池上限）；池等待超时映射 `E_UNAVAILABLE`＋`Retry-After`。
+  (pool−4)/2（禁止逼近池上限）；共享池 `statement_timeout` 30s（CLI/迁移不受限）；池等待
+  超时/瞬时 DB 故障统一映射 503 `E_UNAVAILABLE`＋`Retry-After`（检测 MUST 遍历 `cause` 链
+  以穿透引擎包装）；启动时对「池/闸值被夹逼」「`TRUST_PROXY=true` 且非回环 HOST」打显式告警。
 - ban 与改密约束：ban/unban 与会话吊销单事务原子，请求层对 `banned` 一律 401＋审计
   `authz.denied(reason=banned)`；改密 MUST 拒绝与当前密码相同的「新」密码。
 - 审计：§2.3 全事件；`invite.create` 记录 grants；密码明文绝不入日志/审计。

@@ -19,6 +19,8 @@ export const AUTH_EVENT_TYPES = [
   "invite.create",
   "invite.revoke",
   "invite.redeem",
+  /** 码不可用四态统一拒绝事实（F7-7）：`meta.reason` = not_found|revoked|expired|exhausted */
+  "invite.reject",
   "account.ban",
   "account.unban",
   "account.create",
@@ -65,28 +67,61 @@ async function insertAuthEvent(db: Db, event: AuthEventInput, ip: string | null)
   );
 }
 
+/** 剔除 U+0000：JSONB/text 均拒绝 NUL（22P05）——来源＝攻击者可控的 username 等（复核 N3） */
+function stripNul(value: string): string {
+  return value.includes("\u0000") ? value.replaceAll("\u0000", "") : value;
+}
+
+/** meta 深度净化（NUL 剔除；深度有界防循环结构——超界原样保留，复杂对象由 JSON.stringify 定夺） */
+function sanitizeMeta(value: unknown, depth = 0): unknown {
+  if (typeof value === "string") return stripNul(value);
+  if (depth >= 8 || value === null || typeof value !== "object") return value;
+  if (value instanceof Date) return value;
+  if (Array.isArray(value)) return value.map((item) => sanitizeMeta(item, depth + 1));
+  const out: Record<string, unknown> = {};
+  for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+    out[stripNul(key)] = sanitizeMeta(item, depth + 1);
+  }
+  return out;
+}
+
 /**
- * 审计写入（fail-closed，复核 F2）：
- * - ip 先经 sanitizeIp 收口；若 INSERT 仍失败，降级 `ip=NULL` 重试一次（宁可少一个字段，不可丢整行）；
- * - 重试仍失败 → **抛出**：调用方必须让该请求 fail-closed（管理员/注册路径等），
- *   禁止「审计失败仍 200」——否则攻击者可用审计故障抹掉自己的行为痕迹。
+ * 审计写入（fail-closed，复核 F2；降级阶梯，复核 N3）：
+ * - 一级：ip 经 sanitizeIp、meta/user_agent 剔除 U+0000 后写入；
+ * - 二级：仍失败 → `ip=NULL` 重试一次（宁可少一个字段，不可丢整行）；
+ * - 三级：再失败 → 只保「事实行」（type/user_id，丢弃 meta/UA/ip）再试一次——
+ *   攻击者可控内容绝不允许让审计**整行**消失（N3：NUL username 曾致 login.fail 0 行）；
+ * - 三级仍失败 → **抛出**：调用方必须 fail-closed，禁止「审计失败仍 200」。
  */
 export async function writeAuthEvent(db: Db, event: AuthEventInput): Promise<void> {
   const ip = sanitizeIp(event.ip);
+  const normalized: AuthEventInput = {
+    type: event.type,
+    userId: event.userId,
+    userAgent: typeof event.userAgent === "string" ? stripNul(event.userAgent) : event.userAgent,
+    meta: sanitizeMeta(event.meta ?? {}) as Record<string, unknown>,
+  };
   try {
-    await insertAuthEvent(db, event, ip);
+    await insertAuthEvent(db, normalized, ip);
+    return;
   } catch (firstErr) {
-    if (ip === null) {
-      console.error("[auth_events] 审计写入失败：", firstErr);
-      throw firstErr;
-    }
-    console.error("[auth_events] 审计写入失败（降级 ip=NULL 重试一次）：", firstErr);
+    console.error("[auth_events] 审计写入失败（尝试降级重试）：", firstErr);
+  }
+  if (ip !== null) {
     try {
-      await insertAuthEvent(db, event, null);
+      await insertAuthEvent(db, normalized, null);
+      return;
     } catch (retryErr) {
-      console.error("[auth_events] 审计写入失败（重试后仍失败）：", retryErr);
-      throw retryErr;
+      console.error("[auth_events] 审计写入失败（降级 ip=NULL 后仍失败）：", retryErr);
     }
+  }
+  try {
+    // 三级降级：丢弃全部攻击者可控字段，只保证「事实行」落库
+    await insertAuthEvent(db, { type: normalized.type, userId: normalized.userId, meta: {} }, null);
+    console.error("[auth_events] 审计写入已降级为仅事实行：", { type: normalized.type, userId: normalized.userId ?? null });
+  } catch (factsErr) {
+    console.error("[auth_events] 审计写入失败（仅事实行仍失败）：", factsErr);
+    throw factsErr;
   }
 }
 

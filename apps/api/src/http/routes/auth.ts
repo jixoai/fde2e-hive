@@ -9,11 +9,14 @@ import {
   INVITE_INVALID_CODE,
   INVITE_INVALID_MESSAGE,
   InviteRejection,
+  type InviteRejectReason,
+  isInviteInfrastructureError,
   settleInviteRedemption,
 } from "../../auth/inviteRedemption.ts";
 import { PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH, verifyPassword } from "../../auth/password.ts";
 import { registrationContext, type RegistrationContextStore } from "../../auth/registrationContext.ts";
 import {
+  containsControlChars,
   normalizeUsername,
   USERNAME_MAX_LENGTH,
   USERNAME_MIN_LENGTH,
@@ -22,7 +25,8 @@ import {
   validateUsernameFormat,
 } from "../../auth/username.ts";
 import {
-  deleteAccountForCompensation,
+  banAccount,
+  compensateFailedRegistration,
   getAccountById,
   getCredentialPasswordHash,
   revokeAccountSessions,
@@ -31,7 +35,6 @@ import {
 import { writeAuthEvent } from "../../domain/audit.ts";
 import { listCapabilitiesForUser } from "../../domain/capabilities.ts";
 import { getInitialPasswordTtlHours, getRegistrationMode } from "../../domain/settings.ts";
-import { isPoolTimeoutError } from "../../db/pool.ts";
 import type { AppDeps } from "../deps.ts";
 import { ApiError, ErrorCodes } from "../errors.ts";
 import {
@@ -40,6 +43,7 @@ import {
   engineErrorCode,
   findCause,
   forwardSetCookies,
+  isTransientDbErrorDeep,
   type SessionBundle,
   type SessionUser,
   toAccountDto,
@@ -93,8 +97,13 @@ function ipBucket(ip: string | null): string {
   return ip ?? "unknown";
 }
 
-/** 建号失败映射：邀请四态统一文案 / 撞名 409 / 池超时 503 / 其余 500 */
+/** 建号失败映射：邀请四态统一文案 / 撞名 409 / 瞬态 DB 故障 503 / 其余 500 */
 function mapRegistrationError(err: unknown): unknown {
+  // 核销 begin 基础设施故障（复核 N2）：显式 503——不得落到 500，更不得伪装成 400
+  if (isInviteInfrastructureError(err)) {
+    console.error("[api] 邀请核销基础设施故障（映射 503）：", err);
+    return new ApiError(503, ErrorCodes.E_UNAVAILABLE, "服务繁忙，请稍后重试");
+  }
   const inviteRejection = findCause(err, (candidate): candidate is InviteRejection => {
     return candidate instanceof InviteRejection;
   });
@@ -115,7 +124,9 @@ function mapRegistrationError(err: unknown): unknown {
   if (code === "INVALID_USERNAME" || code === "USERNAME_TOO_SHORT" || code === "USERNAME_TOO_LONG") {
     return new ApiError(400, ErrorCodes.E_USERNAME_INVALID, "用户名不符合规则：3-30 位小写字母或数字");
   }
-  if (isPoolTimeoutError(err)) {
+  // 瞬态 DB 故障（池等待超时/锁超时/语句超时/连接故障）走 cause 链判定（复核 N1/N2）：
+  // 引擎会把 pg 错误包进 APIError.cause——直检必漏；语义是「稍后重试」而非输入非法。
+  if (isTransientDbErrorDeep(err)) {
     return new ApiError(503, ErrorCodes.E_UNAVAILABLE, "服务繁忙，请稍后重试");
   }
   console.error("[api] 注册失败（未预期）：", err);
@@ -124,29 +135,67 @@ function mapRegistrationError(err: unknown): unknown {
 
 /** 建号已提交、收尾（核销/审计）失败时的错误映射：账号已被补偿撤销，5xx 让客户端重试 */
 function mapPostRegistrationFailure(err: unknown): unknown {
-  if (isPoolTimeoutError(err)) {
+  if (isTransientDbErrorDeep(err)) {
     return new ApiError(503, ErrorCodes.E_UNAVAILABLE, "服务繁忙，请稍后重试");
   }
   return new ApiError(500, ErrorCodes.E_INTERNAL, "注册失败，请稍后重试");
 }
 
+/** 补偿自动封禁的 banReason（可查询、可人工对账） */
+export const COMPENSATION_BAN_REASON = "registration compensation failed (auto-ban)";
+
 /**
- * 建号收尾失败补偿（复核 F1，fail-closed）：撤销刚建的账号（session/account 级联删除）。
- * 不变量「账号存在 ⇒ 核销已提交」——收尾（核销提交/审计落库）任一失败都不允许留下活账号。
- * 删除本身也失败时重试一次并高声留痕（人工对账线索）。
+ * 建号收尾失败补偿（复核 F1/N4，fail-closed）：撤销刚建的账号与邀请侧副作用（单事务）。
+ * 不变量「账号存在 ⇒ 核销已提交」——收尾（核销提交/审计落库）任一失败都不允许留下可用账号。
+ * 删除本身也失败时重试一次；**重试仍失败 → 自动封禁（R2 兜底）**：账号残留时也绝不可
+ * 凭注册密码登录，并高声留痕（人工对账线索）。
  */
 async function compensateRegistration(deps: AppDeps, userId: string, cause: unknown): Promise<void> {
   for (let attempt = 1; attempt <= 2; attempt += 1) {
     try {
-      await deleteAccountForCompensation(deps.pool, userId);
-      console.error("[api] 注册收尾失败，已撤销建号（fail-closed）：", { userId, cause });
+      await compensateFailedRegistration(deps.pool, userId);
+      console.error("[api] 注册收尾失败，已撤销建号与邀请副作用（fail-closed）：", { userId, cause });
       return;
     } catch (err) {
-      console.error(`[api] 注册补偿删除第 ${attempt} 次失败：`, { userId, err });
+      console.error(`[api] 注册补偿第 ${attempt} 次失败：`, { userId, err });
       if (attempt < 2) await new Promise((resolve) => setTimeout(resolve, 50));
     }
   }
-  console.error("[api] 注册补偿删除彻底失败——存在需人工对账的账号：", { userId, cause });
+  // R2 兜底：补偿删除连续失败 → 账号可能残活。绝不留下「可凭注册密码登录的幽灵账号」：
+  // 引擎语义 ban（banned=true + 同事务吊销会话），登录即被拒。
+  try {
+    const { revokedSessions } = await banAccount(deps.pool, {
+      userId,
+      banReason: COMPENSATION_BAN_REASON,
+    });
+    await writeAuthEvent(deps.pool, {
+      type: "account.ban",
+      userId,
+      meta: { auto: true, reason: "compensation_failed", revokedSessions },
+    }).catch(() => undefined); // 审计自身故障时仅降级为 stderr（下方大声留痕）
+    console.error(
+      "[api] ！！注册补偿彻底失败，已自动封禁账号（防登录；存在需人工对账的残留数据）：",
+      { userId, cause, revokedSessions },
+    );
+  } catch (banErr) {
+    console.error("[api] ！！注册补偿与自动封禁均失败——存在可登录的幽灵账号（最高优先人工对账）：", {
+      userId,
+      cause,
+      banErr,
+    });
+  }
+}
+
+/** 从注册上下文/错误链解析「码不可用」四态：优先上下文标记，其次 cause 链实例（复核 N2/F7-7） */
+function resolveInviteRejectReason(
+  store: RegistrationContextStore,
+  err: unknown,
+): InviteRejectReason | null {
+  if (store.inviteRejection instanceof InviteRejection) return store.inviteRejection.reason;
+  const rejection = findCause(err, (candidate): candidate is InviteRejection => {
+    return candidate instanceof InviteRejection;
+  });
+  return rejection?.reason ?? null;
 }
 
 export function createAuthRoutes(deps: AppDeps): Hono<AppEnv> {
@@ -271,9 +320,20 @@ export function createAuthRoutes(deps: AppDeps): Hono<AppEnv> {
         if (store.inviteHandle) {
           await settleInviteRedemption(store.inviteHandle, null).catch(() => undefined);
         }
-        if (store.inviteRejection) {
+        const rejectReason = resolveInviteRejectReason(store, err);
+        const isInviteReject = rejectReason !== null || engineErrorCode(err) === INVITE_INVALID_CODE;
+        if (isInviteReject) {
+          // F7-7：「码不可用」四态统一拒绝事实审计（meta.reason；不含明文码）。
+          // 限流在本路由最前 → 限流下的连发轰炸到不了这里，不会刷屏。
+          await writeAuthEvent(pool, {
+            type: "invite.reject",
+            ip,
+            userAgent: userAgentOf(c),
+            meta: { reason: rejectReason ?? "unknown" },
+          });
           throw new ApiError(400, ErrorCodes.E_INVITE_INVALID, INVITE_INVALID_MESSAGE);
         }
+        // 基础设施故障（行锁超时/核销池耗尽/DB 不可用）走分类映射（503/500），不伪装成 400（复核 N2）
         throw mapRegistrationError(err);
       });
 
@@ -334,6 +394,19 @@ export function createAuthRoutes(deps: AppDeps): Hono<AppEnv> {
     }
     const body = parsed.data;
     const username = normalizeUsername(body.username);
+
+    // N3：控制字符（如 U+0000）先按输入校验拒掉（400，不得 500）。控制字符会让
+    // login.fail 的 meta 写入 JSONB 失败——先拦 + 审计写入自身剔除 NUL 且三级降级保
+    // 事实行，双保险确保「该次失败登录必留痕」。放在用户名限流桶之前（不为垃圾输入开桶）。
+    if (containsControlChars(username)) {
+      await writeAuthEvent(pool, {
+        type: "login.fail",
+        ip,
+        userAgent: userAgentOf(c),
+        meta: { username, reason: "malformed" },
+      });
+      throw new ApiError(400, ErrorCodes.E_VALIDATION, "参数校验失败：用户名包含非法字符");
+    }
 
     const userLimited = enforceRateLimit(deps, `login:user:${username}`, config.rateLimits.loginPerUsername);
     if (!userLimited.ok) {

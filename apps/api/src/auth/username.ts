@@ -82,6 +82,17 @@ export function normalizeUsername(raw: string): string {
   return raw.trim().toLowerCase();
 }
 
+/**
+ * 控制字符（C0 + DEL，复核 N3）：`\u0000` 会让 JSONB/text 写入直接报错（22P05），
+ * 其余控制字符无任何合法用途。登录路由未做 `validateUsernameFormat`（格式非法走统一 401
+ * 防枚举），必须在归一后显式拦下——否则 500 且登录失败审计整行丢失。
+ */
+const CONTROL_CHARS = /[\u0000-\u001f\u007f]/;
+
+export function containsControlChars(value: string): boolean {
+  return CONTROL_CHARS.test(value);
+}
+
 export function isReservedUsername(username: string): boolean {
   return RESERVED_USERNAMES.has(normalizeUsername(username));
 }

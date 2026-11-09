@@ -4,7 +4,12 @@ import { admin, username } from "better-auth/plugins";
 import type { Pool } from "pg";
 import type { AppConfig } from "../config.ts";
 import { hashPassword, PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH, verifyPassword } from "./password.ts";
-import { beginInviteRedemption, InviteRejection } from "./inviteRedemption.ts";
+import {
+  beginInviteRedemption,
+  InviteInfrastructureError,
+  InviteRejection,
+  isInviteRejection,
+} from "./inviteRedemption.ts";
 import { registrationContext } from "./registrationContext.ts";
 import {
   USERNAME_MAX_LENGTH,
@@ -101,9 +106,15 @@ export function createAuth(config: AppConfig, pool: Pool, invitePool: Pool = poo
                 // 核销走专用小池（复核 F6）：与引擎事务连接分离，防并发互等打满共享池
                 store.inviteHandle = await beginInviteRedemption(invitePool, store.inviteCode);
               } catch (err) {
-                // 兜底记录拒绝事实（InviteRejection 本身以 APIError 形态透传；双保险便于路由判决）
-                store.inviteRejection = err;
-                throw err;
+                // 仅「码不可用」类拒绝标记（复核 N2）：路由据此回 400 统一文案 + invite.reject 审计
+                if (isInviteRejection(err)) {
+                  store.inviteRejection = err;
+                  throw err;
+                }
+                // 其余一律是基础设施/数据库故障：引擎对非 APIError 会吞掉原始错误
+                // （sign-up.mjs → FAILED_TO_CREATE_USER，无 cause），必须包成 APIError 形态
+                // 透传，路由据此回 503 E_UNAVAILABLE（绝不伪装成 400「邀请码无效」）。
+                throw new InviteInfrastructureError(err);
               }
             }
             return { data };

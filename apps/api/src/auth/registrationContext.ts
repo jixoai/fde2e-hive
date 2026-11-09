@@ -21,8 +21,9 @@ export type RegistrationContextStore = {
   /** 邀请注册：before 钩子内建立的核销事务句柄（由路由收尾提交/回滚） */
   inviteHandle?: InviteRedemptionHandle;
   /**
-   * 邀请注册：钩子内的拒绝事实（不存在/已吊销/已过期/用尽）兜底标记。
-   * 主判定走 InviteRejection（APIError 形态，code=E_INVITE_INVALID 透传到路由）。
+   * 邀请注册：「码不可用」四态拒绝事实（复核 N2：**仅** `isInviteRejection` 命中时置位；
+   * 基础设施故障——行锁超时/核销池耗尽/DB 不可用——一律不置位，交给路由错误分类 503/500）。
+   * 路由据此回 400 统一文案，并落 `invite.reject` 审计（F7-7）。
    */
   inviteRejection?: unknown;
 };

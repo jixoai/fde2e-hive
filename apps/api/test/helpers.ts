@@ -1,6 +1,7 @@
 import { schemaCheckFor } from "@better-auth/core/db/internal";
 import { Pool } from "pg";
 import { defaultRateLimits, type AppConfig } from "../src/config.ts";
+import { createPool } from "../src/db/pool.ts";
 import { createApp, createDeps } from "../src/http/app.ts";
 import type { AppEnv } from "../src/http/middleware.ts";
 import { synthesizeEmail } from "../src/auth/index.ts";
@@ -45,10 +46,18 @@ export type TestApp = {
   close(): Promise<void>;
 };
 
-export async function createTestApp(overrides: Partial<AppConfig> = {}): Promise<TestApp> {
+/**
+ * 建测试 app。`poolOptions`/`invitePoolOptions` 可缩短连接等待（池超时回归）或加语句上限
+ * （statement_timeout 兜底回归）；默认与生产 createPool 一致（连接等待 10s、无语句上限）。
+ */
+export async function createTestApp(
+  overrides: Partial<AppConfig> = {},
+  poolOptions: { connectionTimeoutMs?: number; statementTimeoutMs?: number | null } = {},
+  invitePoolOptions: { connectionTimeoutMs?: number; statementTimeoutMs?: number | null } = {},
+): Promise<TestApp> {
   const config = testConfig(overrides);
-  const pool = new Pool({ connectionString: config.databaseUrl, max: config.dbPoolMax });
-  const invitePool = new Pool({ connectionString: config.databaseUrl, max: config.invitePoolMax });
+  const pool = createPool(config.databaseUrl, { max: config.dbPoolMax, ...poolOptions });
+  const invitePool = createPool(config.databaseUrl, { max: config.invitePoolMax, ...invitePoolOptions });
   const deps = createDeps(config, pool, invitePool);
   const app = createApp(deps);
   const authContext = await deps.auth.$context;

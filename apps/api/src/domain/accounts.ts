@@ -121,13 +121,40 @@ export async function revokeAccountSessions(db: Db, userId: string): Promise<num
 }
 
 /**
- * 建号收尾失败补偿：删除账号（session/account 由 FK ON DELETE CASCADE 连带删除）。
- * 语义目标「账号存在 ⇒ 核销已提交」（all-or-nothing，复核 F1）：核销/审计收尾失败时必须调用。
- * 返回是否确实删掉了行；异常由调用方吞掉并记录（人工对账线索）。
+ * 建号收尾失败补偿（复核 F1/N4，fail-closed，单事务）：
+ * 1. 撤销账号（session/account 由 FK ON DELETE CASCADE 连带删除）；
+ * 2. **回滚邀请预占**：摘出该 user 的核销行（DELETE … RETURNING 即行级独占）→
+ *    对应邀请 `used_count-1`（`GREATEST(…,0)` 守卫；先删行再减计数，重跑不双降，幂等）；
+ * 3. **清理孤儿行**：`invite_redemptions` / `account_capabilities` 的 `user_id` 无 FK，
+ *    删号不级联，必须按 `user_id` 显式删除（否则统计口径失真、孤儿长期积累）。
+ * 语义目标「账号存在 ⇒ 核销已提交」（all-or-nothing，spec 邀请注册核销 Scenario）：
+ * 核销/审计收尾失败时必须调用；异常向上抛（调用方可重试，彻底失败走 ban 兜底）。
  */
-export async function deleteAccountForCompensation(db: Db, userId: string): Promise<boolean> {
-  const res = await db.query(`DELETE FROM "user" WHERE id = $1`, [userId]);
-  return (res.rowCount ?? 0) > 0;
+export async function compensateFailedRegistration(pool: Pool, userId: string): Promise<void> {
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    // 回滚邀请侧：核销行存在 ⇒ 该邀请被本用户消耗过 ⇒ used_count-1（≥0 守卫）
+    const removed = await client.query<{ inviteId: string }>(
+      `DELETE FROM invite_redemptions WHERE user_id = $1 RETURNING invite_id AS "inviteId"`,
+      [userId],
+    );
+    for (const row of removed.rows) {
+      await client.query(
+        `UPDATE invites SET used_count = GREATEST(used_count - 1, 0) WHERE id = $1`,
+        [row.inviteId],
+      );
+    }
+    // 无 FK 的孤儿行显式清理
+    await client.query(`DELETE FROM account_capabilities WHERE user_id = $1`, [userId]);
+    await client.query(`DELETE FROM "user" WHERE id = $1`, [userId]);
+    await client.query("COMMIT");
+  } catch (err) {
+    await client.query("ROLLBACK").catch(() => undefined);
+    throw err;
+  } finally {
+    client.release();
+  }
 }
 
 /**

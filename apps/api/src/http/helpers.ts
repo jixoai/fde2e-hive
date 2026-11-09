@@ -1,6 +1,7 @@
 import type { Context } from "hono";
 import type { AppConfig } from "../config.ts";
 import { sanitizeIp } from "../domain/audit.ts";
+import { isPoolTimeoutError, isTransientDbError } from "../db/pool.ts";
 
 /** 会话用户（引擎 getSession 返回，含 additionalFields 扩展列） */
 export type SessionUser = {
@@ -140,4 +141,25 @@ export function findCause<T>(err: unknown, predicate: (candidate: unknown) => ca
     current = (current as { cause?: unknown }).cause;
   }
   return null;
+}
+
+/**
+ * 连接池等待超时（含引擎包装形态，复核 N1）：better-auth 会把 pg-pool 错误包进
+ * `APIError(Failed to get session/…)` 的 `cause`——必须遍历 cause 链，否则
+ * 过载路径（如 /me）拿到 500 而非 503，退避语义丢失。
+ */
+export function isPoolTimeoutDeep(err: unknown): boolean {
+  return findCause(err, (candidate): candidate is Error => {
+    return candidate instanceof Error && isPoolTimeoutError(candidate);
+  }) !== null;
+}
+
+/**
+ * 瞬态数据库故障（池超时 + 锁/语句超时 + 连接故障；含 cause 链，复核 N1/N2）：
+ * 统一映射 503 E_UNAVAILABLE + Retry-After，绝不与「输入非法」混为一谈。
+ */
+export function isTransientDbErrorDeep(err: unknown): boolean {
+  return findCause(err, (candidate): candidate is Error => {
+    return candidate instanceof Error && isTransientDbError(candidate);
+  }) !== null;
 }

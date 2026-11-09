@@ -1,10 +1,11 @@
 import { Hono } from "hono";
 import type { Pool } from "pg";
 import { createAuth } from "../auth/index.ts";
-import { createPool, isPoolTimeoutError } from "../db/pool.ts";
+import { createPool, DEFAULT_STATEMENT_TIMEOUT_MS } from "../db/pool.ts";
 import type { AppConfig } from "../config.ts";
 import type { AppDeps } from "./deps.ts";
 import { ApiError, ErrorCodes, errorResponse } from "./errors.ts";
+import { isTransientDbErrorDeep } from "./helpers.ts";
 import { originCheck, type AppEnv } from "./middleware.ts";
 import { SlidingWindowLimiter } from "./rateLimit.ts";
 import { Semaphore } from "./semaphore.ts";
@@ -17,11 +18,15 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
 
   app.onError((err, c) => {
     if (err instanceof ApiError) {
+      // 统一退避语义（复核 N1）：所有 503 E_UNAVAILABLE 都带 Retry-After——无论来自
+      // 本层瞬态判定还是路由映射（mapRegistrationError 等）。
+      if (err.status === 503) c.header("Retry-After", "5");
       return errorResponse(c, err.status, err.code, err.message, err.extra);
     }
-    // 连接预算耗尽＝暂时不可用（非内部错误）：503 + Retry-After，客户端可退避重试（复核 F6）
-    if (isPoolTimeoutError(err)) {
-      console.error("[api] 连接池等待超时：", err);
+    // 连接预算耗尽/瞬态 DB 故障＝暂时不可用（非内部错误）：503 + Retry-After，客户端可退避重试。
+    // 遍历 cause 链（复核 N1）：引擎把 pg-pool 超时包进 APIError.cause，直检必漏 → /me 等过引擎路径曾 500。
+    if (isTransientDbErrorDeep(err)) {
+      console.error("[api] 数据库暂不可用（连接池/瞬态故障）：", err);
       c.header("Retry-After", "5");
       return errorResponse(c, 503, ErrorCodes.E_UNAVAILABLE, "服务繁忙，请稍后重试");
     }
@@ -43,10 +48,16 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
 
 /**
  * 应用装配（design §T2.2）：Origin 校验 → 各路由内限流 → 会话 → 强改密门。
- * 连接预算：引擎/域共享池（max=config.dbPoolMax）＋核销专用小池（max=config.invitePoolMax）。
+ * 连接预算：引擎/域共享池（max=config.dbPoolMax，带 30s 语句上限兜底）＋核销专用小池
+ * （max=config.invitePoolMax，自带 10s 行锁 / 30s 语句 SET LOCAL）。
  */
 export function createDeps(config: AppConfig, existingPool?: Pool, existingInvitePool?: Pool): AppDeps {
-  const pool = existingPool ?? createPool(config.databaseUrl, { max: config.dbPoolMax });
+  const pool =
+    existingPool ??
+    createPool(config.databaseUrl, {
+      max: config.dbPoolMax,
+      statementTimeoutMs: DEFAULT_STATEMENT_TIMEOUT_MS,
+    });
   const invitePool =
     existingInvitePool ?? createPool(config.databaseUrl, { max: config.invitePoolMax });
   return {

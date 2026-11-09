@@ -30,15 +30,73 @@ export const INVITE_LOCK_TIMEOUT = "10s";
 /** 核销事务语句上限：兜底防止单语句挂死占用池连接 */
 export const INVITE_STATEMENT_TIMEOUT = "30s";
 
+/** 码不可用四态（F7-7 审计 `meta.reason` 的取值域；四态对外同一文案防枚举） */
+export type InviteRejectReason = "not_found" | "revoked" | "expired" | "exhausted";
+
+/** 四态判定（与 `isInviteRedeemable` 的否决顺序一致：不存在→已吊销→已过期→用尽） */
+export function inviteRejectReason(invite: InviteRow | undefined, now: Date = new Date()): InviteRejectReason {
+  if (!invite) return "not_found";
+  if (invite.revokedAt !== null) return "revoked";
+  if (invite.expiresAt !== null && invite.expiresAt.getTime() <= now.getTime()) return "expired";
+  return "exhausted";
+}
+
 /**
  * 统一文案的拒用错误：以引擎 APIError 形态抛出——引擎原样透传（不会折叠为
  * FAILED_TO_CREATE_USER，也不打 ERROR 日志），路由按 code 映射回 400 E_INVITE_INVALID。
+ * `reason` 仅用于审计（四态同事件 + meta.reason，F7-7），不影响对外文案。
  */
 export class InviteRejection extends APIError {
-  constructor() {
+  readonly reason: InviteRejectReason;
+  constructor(reason: InviteRejectReason = "not_found") {
     super("BAD_REQUEST", { code: INVITE_INVALID_CODE, message: INVITE_INVALID_MESSAGE });
     this.name = "InviteRejection";
+    this.reason = reason;
   }
+}
+
+/**
+ * 「码不可用」判定（复核 N2）：`InviteRejection` 实例，或（极端透传形态）
+ * body.code=E_INVITE_INVALID 的引擎 APIError。**基础设施故障**（行锁超时 55P03、
+ * 核销池连接超时、DB 不可用等）不在此列——必须走 503/500 分类，绝不伪装成 400「邀请码无效」。
+ */
+export function isInviteRejection(err: unknown): boolean {
+  if (err instanceof InviteRejection) return true;
+  if (typeof err !== "object" || err === null) return false;
+  const body = (err as { body?: { code?: unknown } }).body;
+  return body?.code === INVITE_INVALID_CODE;
+}
+
+/**
+ * 核销 begin 的**基础设施故障**（复核 N2）：行锁超时（55P03）、核销池连接等待超时、
+ * DB 不可用等。语义＝503 E_UNAVAILABLE（可退避重试），绝非「码不可用（400）」。
+ *
+ * 为什么必须包成 APIError 形态：引擎 `sign-up.mjs` 对钩子抛出的**非 APIError** 会
+ * 吞掉原始错误（只记日志，抛 `FAILED_TO_CREATE_USER` 且**无 cause 链**）——路由无从判定
+ * （二轮复核实测：55P03 被伪装成 400，修复前 probe7b 复现）。继承 APIError 即原样透传，
+ * 并把原始错误挂进 body.cause / Error.cause 供分类与日志。
+ */
+export class InviteInfrastructureError extends APIError {
+  readonly original: unknown;
+  constructor(original: unknown) {
+    super("SERVICE_UNAVAILABLE", {
+      code: "E_UNAVAILABLE",
+      message: "服务繁忙，请稍后重试",
+      cause: original,
+    });
+    this.name = "InviteInfrastructureError";
+    this.original = original;
+  }
+}
+
+/** 基础设施故障判定（沿 cause 链，深度有界） */
+export function isInviteInfrastructureError(err: unknown): boolean {
+  let current: unknown = err;
+  for (let depth = 0; depth < 8 && current; depth += 1) {
+    if (current instanceof InviteInfrastructureError) return true;
+    current = (current as { cause?: unknown }).cause;
+  }
+  return false;
 }
 
 export type InviteRedemptionHandle = {
@@ -73,7 +131,7 @@ export async function beginInviteRedemption(pool: Pool, rawCode: string): Promis
     );
     const invite = rows[0];
     if (!invite || !isInviteRedeemable(invite)) {
-      throw new InviteRejection();
+      throw new InviteRejection(inviteRejectReason(invite));
     }
     await client.query("UPDATE invites SET used_count = used_count + 1 WHERE id = $1", [invite.id]);
     return { client, invite, settled: false };
