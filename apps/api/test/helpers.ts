@@ -1,0 +1,209 @@
+import { schemaCheckFor } from "@better-auth/core/db/internal";
+import { Pool } from "pg";
+import { defaultRateLimits, type AppConfig } from "../src/config.ts";
+import { createApp, createDeps } from "../src/http/app.ts";
+import type { AppEnv } from "../src/http/middleware.ts";
+import { synthesizeEmail } from "../src/auth/index.ts";
+import { updateAccountFlags } from "../src/domain/accounts.ts";
+import type { Hono } from "hono";
+import type { AppDeps } from "../src/http/deps.ts";
+
+/** 测试库：与开发库同实例、独立 database（global-setup 建库并跑迁移） */
+export const TEST_DATABASE_URL =
+  process.env.TEST_DATABASE_URL ?? "postgres://hive:hive@127.0.0.1:15432/hive_test";
+
+export function testConfig(overrides: Partial<AppConfig> = {}): AppConfig {
+  return {
+    databaseUrl: TEST_DATABASE_URL,
+    secret: "test-secret-0123456789abcdef0123456789abcdef",
+    port: 15433,
+    host: "127.0.0.1",
+    webOrigins: ["http://localhost:15434"],
+    allowedHosts: ["localhost", "localhost:*", "127.0.0.1", "127.0.0.1:*"],
+    baseUrlFallback: "http://localhost",
+    isProduction: false,
+    rateLimits: {
+      loginPerIp: { ...defaultRateLimits.loginPerIp },
+      loginPerUsername: { ...defaultRateLimits.loginPerUsername },
+      registerPerIp: { ...defaultRateLimits.registerPerIp },
+      usernameAvailablePerIp: { ...defaultRateLimits.usernameAvailablePerIp },
+    },
+    ...overrides,
+  };
+}
+
+export type TestApp = {
+  app: Hono<AppEnv>;
+  pool: Pool;
+  deps: AppDeps;
+  close(): Promise<void>;
+};
+
+export async function createTestApp(overrides: Partial<AppConfig> = {}): Promise<TestApp> {
+  const config = testConfig(overrides);
+  const pool = new Pool({ connectionString: config.databaseUrl, max: 10 });
+  const deps = createDeps(config, pool);
+  const app = createApp(deps);
+  const authContext = await deps.auth.$context;
+  return {
+    app,
+    pool,
+    deps,
+    close: async () => {
+      // 等引擎运行时 schema 校验跑完（引擎在实例构建时异步触发）再关池，避免掐断产生噪声错误
+      try {
+        await schemaCheckFor(authContext.adapter as object)?.();
+      } catch {
+        // 校验结果不影响关闭
+      }
+      await pool.end();
+    },
+  };
+}
+
+/** 每个测试文件开头重置：清空域表与引擎表，恢复 settings 初值 */
+export async function resetTestDatabase(pool: Pool): Promise<void> {
+  await pool.query(
+    `TRUNCATE "user", session, account, verification, invites, invite_redemptions,
+              account_capabilities, auth_events, settings RESTART IDENTITY CASCADE`,
+  );
+  await pool.query(
+    `INSERT INTO settings (key, value) VALUES
+       ('auth.registration_mode', '"open"'),
+       ('auth.initial_password_ttl_hours', '72')`,
+  );
+}
+
+export type ApiResult = {
+  status: number;
+  body: unknown;
+  headers: Headers;
+  setCookies: string[];
+};
+
+/** 带 cookie jar 的测试客户端（Origin/IP 可注入；默认带 dev Origin 以通过 Origin 校验） */
+export class TestClient {
+  private readonly app: Hono<AppEnv>;
+  private readonly defaults: { ip?: string; origin?: string | null };
+  private readonly cookies = new Map<string, string>();
+
+  constructor(app: Hono<AppEnv>, defaults: { ip?: string; origin?: string | null } = {}) {
+    this.app = app;
+    this.defaults = defaults;
+  }
+
+  clearCookies(): void {
+    this.cookies.clear();
+  }
+
+  async request(
+    method: string,
+    path: string,
+    options: {
+      body?: unknown;
+      ip?: string;
+      origin?: string | null;
+      headers?: Record<string, string>;
+    } = {},
+  ): Promise<ApiResult> {
+    const headers = new Headers(options.headers ?? {});
+    headers.set("x-forwarded-for", options.ip ?? this.defaults.ip ?? "10.0.0.1");
+    const origin = options.origin === undefined ? (this.defaults.origin ?? "http://localhost:15434") : options.origin;
+    if (origin !== null) headers.set("origin", origin);
+    const methodUpper = method.toUpperCase();
+    const canHaveBody = methodUpper !== "GET" && methodUpper !== "HEAD";
+    if (options.body !== undefined && canHaveBody) headers.set("content-type", "application/json");
+    if (this.cookies.size > 0) {
+      headers.set(
+        "cookie",
+        [...this.cookies.entries()].map(([name, value]) => `${name}=${value}`).join("; "),
+      );
+    }
+    const res = await this.app.request(path, {
+      method,
+      headers,
+      body: options.body === undefined || !canHaveBody ? undefined : JSON.stringify(options.body),
+    });
+    const setCookies = res.headers.getSetCookie();
+    for (const setCookie of setCookies) {
+      const pair = setCookie.split(";")[0] ?? "";
+      const eq = pair.indexOf("=");
+      if (eq < 0) continue;
+      const name = pair.slice(0, eq).trim();
+      const value = pair.slice(eq + 1).trim();
+      const expired =
+        value === "" ||
+        /max-age=0/i.test(setCookie) ||
+        /expires=thu, 01 jan 1970/i.test(setCookie);
+      if (expired) this.cookies.delete(name);
+      else this.cookies.set(name, value);
+    }
+    const text = await res.text();
+    let body: unknown = null;
+    if (text) {
+      try {
+        body = JSON.parse(text);
+      } catch {
+        body = text;
+      }
+    }
+    return { status: res.status, body, headers: res.headers, setCookies };
+  }
+
+  get(path: string, options?: Parameters<TestClient["request"]>[2]) {
+    return this.request("GET", path, options);
+  }
+
+  post(path: string, body?: unknown, options?: Parameters<TestClient["request"]>[2]) {
+    return this.request("POST", path, { ...options, body });
+  }
+
+  put(path: string, body?: unknown, options?: Parameters<TestClient["request"]>[2]) {
+    return this.request("PUT", path, { ...options, body });
+  }
+
+  delete(path: string, options?: Parameters<TestClient["request"]>[2]) {
+    return this.request("DELETE", path, options);
+  }
+
+  /** 当前 cookie 名清单（断言 Set-Cookie 行为） */
+  cookieNames(): string[] {
+    return [...this.cookies.keys()];
+  }
+}
+
+/** 直建 admin（等价 bootstrap CLI 路径：引擎建号 + 角色/归属旗标） */
+export async function createAdminAccount(
+  t: TestApp,
+  username: string,
+  password = "admin-pass-123456",
+): Promise<{ id: string; username: string; password: string }> {
+  const signedUp = await t.deps.auth.api.signUpEmail({
+    body: { email: synthesizeEmail(username), password, name: username, username },
+  });
+  await updateAccountFlags(t.pool, signedUp.user.id, {
+    role: "admin",
+    createdVia: "internal",
+    createdBy: "test-bootstrap",
+    mustChangePassword: false,
+    initialPasswordExpiresAt: null,
+  });
+  return { id: signedUp.user.id, username, password };
+}
+
+export async function loginAs(
+  client: TestClient,
+  username: string,
+  password: string,
+  options?: Parameters<TestClient["request"]>[2],
+): Promise<ApiResult> {
+  return client.post("/api/auth/login", { username, password }, options);
+}
+
+export function asRecord(value: unknown): Record<string, unknown> {
+  return (value ?? {}) as Record<string, unknown>;
+}
+
+export function asArray(value: unknown): Array<Record<string, unknown>> {
+  return Array.isArray(value) ? (value as Array<Record<string, unknown>>) : [];
+}

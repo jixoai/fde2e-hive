@@ -1,0 +1,26 @@
+# Hive 开发档 PostgreSQL（隔离端口 15432，仅宿主回环）
+# 起：docker compose -f docker-compose.dev.yml up -d db
+# 停：docker compose -f docker-compose.dev.yml down   （数据卷 hive-dev-pgdata 保留）
+name: fde2e-hive-dev
+
+services:
+  db:
+    image: postgres:18
+    container_name: hive-dev-db
+    environment:
+      POSTGRES_USER: hive
+      POSTGRES_PASSWORD: hive
+      POSTGRES_DB: hive
+    ports:
+      - "127.0.0.1:15432:5432"
+    volumes:
+      # postgres:18+ 镜像要求挂载 /var/lib/postgresql（数据落其子目录，见 docker-library/postgres#1259）
+      - hive-dev-pgdata:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U hive -d hive"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+volumes:
+  hive-dev-pgdata:

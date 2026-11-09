@@ -1,0 +1,128 @@
+import { runWithTransaction } from "@better-auth/core/context";
+import { betterAuth } from "better-auth";
+import { admin, username } from "better-auth/plugins";
+import type { Pool } from "pg";
+import type { AppConfig } from "../config.ts";
+import { hashPassword, PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH, verifyPassword } from "./password.ts";
+import { beginInviteRedemption, InviteRejection } from "./inviteRedemption.ts";
+import { registrationContext } from "./registrationContext.ts";
+import {
+  USERNAME_MAX_LENGTH,
+  USERNAME_MIN_LENGTH,
+  usernameValidator,
+} from "./username.ts";
+
+/** 合成占位邮箱（design §1.5/§8-7：`.internal` 特殊用途 TLD、不可投递、不验证） */
+export const USERS_EMAIL_DOMAIN = "users.hive.internal";
+
+export function synthesizeEmail(username: string): string {
+  return `${username}@${USERS_EMAIL_DOMAIN}`;
+}
+
+export function createAuth(config: AppConfig, pool: Pool) {
+  return betterAuth({
+    secret: config.secret,
+    basePath: "/api/auth",
+    // 动态 baseURL：按请求 Host 解析（白名单防注入）；无匹配走 fallback（生产 hive.fde2e.com）
+    baseURL: {
+      allowedHosts: config.allowedHosts,
+      fallback: config.baseUrlFallback,
+      protocol: config.isProduction ? "https" : "http",
+    },
+    // 引擎与域查询共用同一连接池（Kysely/pg 适配器，支持事务）
+    database: pool,
+    trustedOrigins: config.webOrigins,
+    telemetry: { enabled: false, debug: false },
+    emailAndPassword: {
+      enabled: true,
+      autoSignIn: true, // 注册即建立会话（design §3.1）
+      requireEmailVerification: false, // 一期合成邮箱不验证
+      minPasswordLength: PASSWORD_MIN_LENGTH,
+      maxPasswordLength: PASSWORD_MAX_LENGTH,
+      password: { hash: hashPassword, verify: verifyPassword }, // Argon2id 接回（design §5）
+    },
+    user: {
+      additionalFields: {
+        // 全部服务端写入（input:false）；列名与 db/migrations/0001_ba_core.sql 一致
+        kind: { type: "string", required: false, defaultValue: "personal", input: false },
+        parentAccountId: { type: "string", required: false, input: false },
+        createdVia: { type: "string", required: false, input: false },
+        createdBy: { type: "string", required: false, input: false },
+        mustChangePassword: { type: "boolean", required: false, defaultValue: false, input: false },
+        initialPasswordExpiresAt: { type: "date", required: false, input: false },
+      },
+    },
+    session: {
+      expiresIn: 30 * 24 * 60 * 60, // 绝对 30 天（design §3.5）
+      updateAge: 7 * 24 * 60 * 60, // 滑动 7 天
+      // 禁 cookieCache：官方 advisory（GHSA-fvxx-76fc-893x）下缓存会延迟吊销，与「改密全吊销」冲突
+      cookieCache: { enabled: false },
+    },
+    advanced: {
+      cookiePrefix: "hive",
+      useSecureCookies: config.isProduction, // 本地 http 开发允许非 Secure；生产强制 Secure
+      defaultCookieAttributes: { httpOnly: true, sameSite: "lax", path: "/" },
+    },
+    plugins: [
+      username({
+        minUsernameLength: USERNAME_MIN_LENGTH,
+        maxUsernameLength: USERNAME_MAX_LENGTH,
+        usernameValidator,
+        usernameNormalization: (value) => value.toLowerCase(), // 存储小写
+        validationOrder: { username: "post-normalization" }, // 校验发生在归一之后
+        immutableUsername: true, // 域名体系安定：创建后不可改
+      }),
+      admin({ defaultRole: "user" }),
+    ],
+    databaseHooks: {
+      user: {
+        create: {
+          /**
+           * 注册域旗标 + 邀请核销统一挂点（design §3.1/§3.2/§3.3）：
+           * - 旗标经返回 `{data}` 并入建号 INSERT（同一语句，无中间态）；
+           * - 邀请模式下建立行锁核销事务（句柄交路由收尾）；抛错 = 中断建号。
+           */
+          before: async () => {
+            const store = registrationContext.getStore();
+            if (!store) return; // 非本应用注册路径（bootstrap 等）：不注入域旗标
+            const data: Record<string, unknown> = {
+              kind: store.kind ?? "personal",
+              parentAccountId: store.parentAccountId ?? null,
+              createdVia: store.mode,
+              createdBy: store.createdBy ?? null,
+              mustChangePassword: store.mustChangePassword === true,
+              initialPasswordExpiresAt: store.mustChangePassword === true
+                ? (store.initialPasswordExpiresAt ?? null)
+                : null,
+            };
+            if (store.mode === "invite") {
+              if (!store.inviteCode || store.inviteHandle) throw new InviteRejection();
+              try {
+                store.inviteHandle = await beginInviteRedemption(pool, store.inviteCode);
+              } catch (err) {
+                // 兜底记录拒绝事实（InviteRejection 本身以 APIError 形态透传；双保险便于路由判决）
+                store.inviteRejection = err;
+                throw err;
+              }
+            }
+            return { data };
+          },
+        },
+      },
+    },
+  });
+}
+
+export type HiveAuth = ReturnType<typeof createAuth>;
+
+/**
+ * 把引擎调用包进引擎适配器事务（Kysely）：user 与 credential account 一次提交，
+ * 且 `databaseHooks.user.create.before` 在事务内执行——钩子/入库任一失败整体回滚。
+ */
+export async function withAuthTransaction<T>(auth: HiveAuth, fn: () => Promise<T>): Promise<T> {
+  const ctx = await auth.$context;
+  const result = await runWithTransaction(ctx.adapter, fn);
+  // runWithTransaction 的返回类型声明为 Promise<R>（R=Promise<T>）而运行时已展开为 T；
+  // 双重 await 对具体值无副作用，此转换仅为抹平声明偏差。
+  return (await result) as T;
+}

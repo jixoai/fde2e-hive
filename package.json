@@ -1,0 +1,17 @@
+{
+  "name": "fde2e-hive",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "dev:api": "pnpm --filter @fde2e-hive/api dev",
+    "dev:web": "pnpm --filter @fde2e-hive/web dev",
+    "db:migrate": "pnpm --filter @fde2e-hive/api db:migrate",
+    "bootstrap:admin": "pnpm --filter @fde2e-hive/api bootstrap:admin",
+    "typecheck": "pnpm -r typecheck",
+    "test": "pnpm --filter @fde2e-hive/api test",
+    "test:integration": "pnpm --filter @fde2e-hive/api test"
+  }
+}
