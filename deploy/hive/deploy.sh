@@ -157,8 +157,14 @@ cat > "$REMOTE_SCRIPT" <<REMOTE
 set -euo pipefail
 ROOT='$REMOTE_ROOT'
 TAG='$TAG'
-export HIVE_IMAGE_TAG="\$TAG"
-COMPOSE=(sudo -n env "HIVE_IMAGE_TAG=\$TAG" docker compose --env-file "\$ROOT/.env" -f "\$ROOT/src/deploy/hive/docker-compose.yml")
+if [ '$SKIP_IMAGES' -eq 0 ]; then
+  REMOTE_TAG="\$TAG"
+else
+  REMOTE_TAG=\$(sudo -n sed -n 's/^HIVE_IMAGE_TAG=//p' "\$ROOT/.env" | tail -1)
+  [ -n "\$REMOTE_TAG" ] || { echo '[-] --skip-images 但 .env 无 HIVE_IMAGE_TAG'; exit 1; }
+fi
+export HIVE_IMAGE_TAG="\$REMOTE_TAG"
+COMPOSE=(sudo -n env "HIVE_IMAGE_TAG=\$REMOTE_TAG" docker compose --env-file "\$ROOT/.env" -f "\$ROOT/src/deploy/hive/docker-compose.yml")
 log() { printf '\n[remote] %s\n' "\$*"; }
 
 log "解包源码与 SPA"
@@ -195,12 +201,11 @@ sudo -n chown -R root:root "\$WWW_ROOT/web.partial"
 sudo -n mv "\$WWW_ROOT/web.partial" "\$WWW_ROOT/web"
 sudo -n rm -rf "\$WWW_ROOT/web.old"
 
-# 记录本次镜像 tag（手工 compose 命令/回滚按 .env 的 tag 走）
-sudo -n sed -i '/^HIVE_IMAGE_TAG=/d' "\$ROOT/.env"
-printf 'HIVE_IMAGE_TAG=%s\n' "\$TAG" | sudo -n tee -a "\$ROOT/.env" >/dev/null
-
 if [ '$SKIP_IMAGES' -eq 0 ]; then
-  log "构建镜像（服务器原生 amd64）"
+  # 记录本次镜像 tag（手工 compose 命令/回滚按 .env 的 tag 走）
+  sudo -n sed -i '/^HIVE_IMAGE_TAG=/d' "\$ROOT/.env"
+  printf 'HIVE_IMAGE_TAG=%s\n' "\$REMOTE_TAG" | sudo -n tee -a "\$ROOT/.env" >/dev/null
+  log "构建镜像（服务器原生 amd64，tag \$REMOTE_TAG）"
   "\${COMPOSE[@]}" build
 else
   log "跳过镜像重建（--skip-images）"
