@@ -88,6 +88,7 @@ export function normalizeUsername(raw: string): string {
  * 控制字符（C0 + DEL）：`\u0000` 会让 JSONB/text 写入直接报错（22P05），
  * 其余控制字符无任何合法用途——所有自由文本输入统一在边界拦截。
  */
+// oxlint-disable-next-line eslint/no-control-regex -- 控制字符拦截需要显式匹配 U+0000-U+001F/U+007F（业务校验，非误用）
 const CONTROL_CHARS = /[\u0000-\u001f\u007f]/;
 
 export function containsControlChars(value: string): boolean {

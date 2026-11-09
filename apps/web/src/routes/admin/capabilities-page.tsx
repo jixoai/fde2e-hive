@@ -267,7 +267,7 @@ function EffectiveCapabilitiesCard({ accountId }: { accountId: string | null }) 
               <Badge key={capability.capability} variant="outline" className="gap-1 font-mono">
                 {capability.capability}
                 {capability.inheritedFromParent && (
-                  <span className="font-sans text-[10px] text-muted-foreground">继承</span>
+                  <span className="font-sans text-muted-foreground">继承</span>
                 )}
               </Badge>
             ))}
@@ -388,7 +388,7 @@ function BulkCapabilitiesCard({ accountId }: { accountId: string | null }) {
                   />
                   <span className="font-mono">{capability}</span>
                   {inherited && (
-                    <Badge variant="outline" className="ml-auto text-[10px] text-muted-foreground">
+                    <Badge variant="outline" className="ml-auto text-muted-foreground">
                       继承
                     </Badge>
                   )}

@@ -160,7 +160,7 @@ export function SubAccountsPage() {
             左右滑动查看全部列（「操作」固定在右侧）
           </p>
           <div className="overflow-hidden rounded-lg border">
-            <Table className="min-w-[44rem]">
+            <Table className="min-w-2xl">
               <TableHeader className="bg-muted">
                 <TableRow>
                   <TableHead>子账号</TableHead>

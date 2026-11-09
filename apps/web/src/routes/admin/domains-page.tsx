@@ -190,7 +190,7 @@ export function DomainsPage() {
             左右滑动查看全部列（「操作」固定在右侧）
           </p>
           <div className="overflow-hidden rounded-lg border">
-            <Table className="min-w-[52rem]">
+            <Table className="min-w-4xl">
               <TableHeader className="bg-muted">
                 <TableRow>
                   <TableHead>域名</TableHead>
@@ -266,7 +266,7 @@ export function DomainsPage() {
                           {domain.serviceSlug}
                         </Badge>
                       </TableCell>
-                      <TableCell className="max-w-[14rem]">
+                      <TableCell className="max-w-56">
                         <div className="flex flex-col gap-1">
                           <span className="text-xs text-muted-foreground">
                             {targetKindLabel[domain.targetKind]}
@@ -284,7 +284,7 @@ export function DomainsPage() {
                             <span>释放 {format(new Date(domain.releasedAt), "yyyy-MM-dd HH:mm")}</span>
                           )}
                           {domain.status === "released" && domain.cooldownUntil && (
-                            <span className="text-amber-600 dark:text-amber-500">
+                            <span className="text-warning">
                               冷却至 {format(new Date(domain.cooldownUntil), "yyyy-MM-dd HH:mm")}
                             </span>
                           )}
