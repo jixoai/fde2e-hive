@@ -81,6 +81,7 @@ sudo docker compose ... run --rm -T --no-deps \
 - `POSTGRES_PASSWORD`、`BETTER_AUTH_SECRET`、`SERVICE_SECRET`、`TURN_SECRET` 首次部署随机生成；
   `SERVICE_SECRET` 必须 api/site-worker/webrtc-worker 同值；`TURN_SECRET` 必须 coturn/worker 同值。
 - `TURN_EXTERNAL_IP` = 服务器公网 IP（NAT 后不给则 relay 地址不可达）。
+- `HIVE_IMAGE_TAG` 由 deploy.sh 每次部署写入 `.env`（手工 `docker compose up` 与回滚按此 tag）。
 - `TRUST_PROXY=true` 仅在「只经 OpenResty 暴露」前提成立（本栈端口全部绑回环）。
 - `SITE_WORKER_BASE_URL=http://site-worker:8805`（容器网络，不是 127.0.0.1）。
 - `DB_POOL_MAX=10 / DB_INVITE_POOL_MAX=2 / REGISTRATION_CONCURRENCY=3`：2C4G 单实例连接预算。

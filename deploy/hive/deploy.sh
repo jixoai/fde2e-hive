@@ -195,6 +195,10 @@ sudo -n chown -R root:root "\$WWW_ROOT/web.partial"
 sudo -n mv "\$WWW_ROOT/web.partial" "\$WWW_ROOT/web"
 sudo -n rm -rf "\$WWW_ROOT/web.old"
 
+# 记录本次镜像 tag（手工 compose 命令/回滚按 .env 的 tag 走）
+sudo -n sed -i '/^HIVE_IMAGE_TAG=/d' "\$ROOT/.env"
+printf 'HIVE_IMAGE_TAG=%s\n' "\$TAG" | sudo -n tee -a "\$ROOT/.env" >/dev/null
+
 if [ '$SKIP_IMAGES' -eq 0 ]; then
   log "构建镜像（服务器原生 amd64）"
   "\${COMPOSE[@]}" build
