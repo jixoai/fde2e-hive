@@ -1,14 +1,29 @@
-// Wave 1 占位页：前端页面（/register /login /change-password /account /admin）由 Wave 2
-// 按 shadcn 官方 registry 一手件（base-nova blocks）收编实现，本页届时替换。
+// FDE2E Hive web —— 应用根（Wave 2：Wave 1 占位页就此替换）
+// QueryClient（TanStack Query 5）+ ThemeProvider（next-themes class 策略）+ 路由 + Toaster。
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { RouterProvider } from "react-router";
+
+import { Toaster } from "@/components/ui/sonner";
+import { ThemeProvider } from "@/components/theme-provider";
+import { router } from "@/router";
+
+const queryClient = new QueryClient({
+  defaultOptions: {
+    queries: {
+      retry: 1,
+      refetchOnWindowFocus: false,
+      staleTime: 10_000,
+    },
+  },
+});
+
 export default function App() {
   return (
-    <main className="flex min-h-svh items-center justify-center p-8">
-      <div className="flex max-w-prose flex-col gap-2 text-center">
-        <h1 className="text-2xl font-semibold tracking-tight">FDE2E Hive</h1>
-        <p className="text-muted-foreground text-sm">
-          企业 SaaS 中枢 · 前端骨架占位（Wave 1）。页面收编 shadcn base-nova 官方件后替换本页。
-        </p>
-      </div>
-    </main>
+    <QueryClientProvider client={queryClient}>
+      <ThemeProvider>
+        <RouterProvider router={router} />
+        <Toaster position="top-center" />
+      </ThemeProvider>
+    </QueryClientProvider>
   );
 }

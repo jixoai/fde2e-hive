@@ -21,6 +21,7 @@ minimumReleaseAgeExclude:
   - '@vitejs/plugin-react@6.3.0'
   - rolldown@1.2.18
   - vite@8.3.7
+  - '@hookform/resolvers@7.0.5'
 
 onlyBuiltDependencies:
   - esbuild

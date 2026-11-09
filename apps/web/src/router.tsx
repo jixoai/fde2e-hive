@@ -1,0 +1,110 @@
+// FDE2E Hive web —— 路由表（react-router 8 createBrowserRouter）
+//
+// /register、/login 公共；/、/change-password 需登录（强改密门内重定向）；/admin/* 仅 admin。
+// 管理台四页走 React.lazy 分包（公开页首屏不含管理台代码）。
+import { Suspense, lazy } from "react";
+import { Navigate, createBrowserRouter } from "react-router";
+
+import { AccountPage } from "@/routes/account-page";
+import { AdminLayout } from "@/routes/admin/admin-layout";
+import { AuthedShell } from "@/routes/authed-shell";
+import { ChangePasswordPage } from "@/routes/change-password-page";
+import { FullPageLoading, NotFoundPage, RedirectIfAuthenticated, RequireAdmin, RequireAuth } from "@/routes/guards";
+import { LoginPage } from "@/routes/login-page";
+import { RegisterPage } from "@/routes/register-page";
+
+const AdminAccountsPage = lazy(() =>
+  import("@/routes/admin/accounts-page").then((module) => ({ default: module.AdminAccountsPage })),
+);
+const AdminInvitesPage = lazy(() =>
+  import("@/routes/admin/invites-page").then((module) => ({ default: module.AdminInvitesPage })),
+);
+const AdminCapabilitiesPage = lazy(() =>
+  import("@/routes/admin/capabilities-page").then((module) => ({
+    default: module.AdminCapabilitiesPage,
+  })),
+);
+const AdminSettingsPage = lazy(() =>
+  import("@/routes/admin/settings-page").then((module) => ({ default: module.AdminSettingsPage })),
+);
+
+function SuspensePage({ children }: { children: React.ReactNode }) {
+  return <Suspense fallback={<FullPageLoading />}>{children}</Suspense>;
+}
+
+export const router = createBrowserRouter([
+  {
+    path: "/",
+    element: (
+      <RequireAuth>
+        <AuthedShell />
+      </RequireAuth>
+    ),
+    children: [
+      { index: true, element: <AccountPage /> },
+      { path: "change-password", element: <ChangePasswordPage /> },
+    ],
+  },
+  {
+    path: "/admin",
+    element: (
+      <RequireAuth>
+        <RequireAdmin>
+          <AdminLayout />
+        </RequireAdmin>
+      </RequireAuth>
+    ),
+    children: [
+      { index: true, element: <Navigate to="/admin/accounts" replace /> },
+      {
+        path: "accounts",
+        element: (
+          <SuspensePage>
+            <AdminAccountsPage />
+          </SuspensePage>
+        ),
+      },
+      {
+        path: "invites",
+        element: (
+          <SuspensePage>
+            <AdminInvitesPage />
+          </SuspensePage>
+        ),
+      },
+      {
+        path: "capabilities",
+        element: (
+          <SuspensePage>
+            <AdminCapabilitiesPage />
+          </SuspensePage>
+        ),
+      },
+      {
+        path: "settings",
+        element: (
+          <SuspensePage>
+            <AdminSettingsPage />
+          </SuspensePage>
+        ),
+      },
+    ],
+  },
+  {
+    path: "/register",
+    element: (
+      <RedirectIfAuthenticated>
+        <RegisterPage />
+      </RedirectIfAuthenticated>
+    ),
+  },
+  {
+    path: "/login",
+    element: (
+      <RedirectIfAuthenticated>
+        <LoginPage />
+      </RedirectIfAuthenticated>
+    ),
+  },
+  { path: "*", element: <NotFoundPage /> },
+]);

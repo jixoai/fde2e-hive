@@ -13,6 +13,10 @@
 @import "shadcn/tailwind.css";
 @import "@fontsource-variable/geist";
 
+/* class 策略暗色（next-themes attribute="class"；Wave 2 主题切换需要，
+   与官方 shadcn Vite 暗色模式文档同源行）。 */
+@custom-variant dark (&:is(.dark *));
+
 :root {
   --background: oklch(1 0 0);
   --foreground: oklch(0.145 0 0);
