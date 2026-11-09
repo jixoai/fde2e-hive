@@ -192,7 +192,7 @@ export function ChangePasswordForm({
               </Field>
               <Field>
                 <Button type="submit" disabled={changePassword.isPending}>
-                  {changePassword.isPending && <Spinner />}
+                  {changePassword.isPending && <Spinner data-icon="inline-start" />}
                   {forced ? "设置新密码并继续" : "确认修改"}
                 </Button>
               </Field>

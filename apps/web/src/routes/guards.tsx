@@ -142,7 +142,7 @@ export function RequireAdmin({ children }: { children: React.ReactNode }) {
               <EmptyDescription>当前账号没有访问管理台的权限。</EmptyDescription>
             </EmptyHeader>
             <EmptyContent>
-              <Button variant="outline" render={<Link to="/" />}>
+              <Button variant="outline" render={<Link to="/" />} nativeButton={false}>
                 返回账户中心
               </Button>
             </EmptyContent>
@@ -164,7 +164,7 @@ export function NotFoundPage() {
             <EmptyDescription>你访问的路径不存在或已迁移。</EmptyDescription>
           </EmptyHeader>
           <EmptyContent>
-            <Button variant="outline" render={<Link to="/" />}>
+            <Button variant="outline" render={<Link to="/" />} nativeButton={false}>
               回到首页
             </Button>
           </EmptyContent>

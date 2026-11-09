@@ -41,7 +41,7 @@ export function AuthedShell() {
           <DropdownMenu>
             <DropdownMenuTrigger
               render={
-                <Button variant="ghost" className="gap-2" aria-label="账户菜单">
+                <Button variant="ghost" aria-label="账户菜单">
                   <Avatar className="size-6">
                     <AvatarFallback>{initial}</AvatarFallback>
                   </Avatar>
@@ -50,14 +50,16 @@ export function AuthedShell() {
               }
             />
             <DropdownMenuContent align="end" className="w-48">
-              <DropdownMenuLabel className="font-normal">
-                <div className="flex flex-col gap-0.5">
-                  <span className="truncate font-medium">{account?.displayName}</span>
-                  <span className="truncate text-xs text-muted-foreground">
-                    {account?.username}
-                  </span>
-                </div>
-              </DropdownMenuLabel>
+              <DropdownMenuGroup>
+                <DropdownMenuLabel className="font-normal">
+                  <div className="flex flex-col gap-0.5">
+                    <span className="truncate font-medium">{account?.displayName}</span>
+                    <span className="truncate text-xs text-muted-foreground">
+                      {account?.username}
+                    </span>
+                  </div>
+                </DropdownMenuLabel>
+              </DropdownMenuGroup>
               <DropdownMenuSeparator />
               <DropdownMenuGroup>
                 <DropdownMenuItem render={<Link to="/" />}>
@@ -72,19 +74,21 @@ export function AuthedShell() {
                 )}
               </DropdownMenuGroup>
               <DropdownMenuSeparator />
-              <DropdownMenuItem
-                variant="destructive"
-                disabled={logout.isPending}
-                onClick={() => {
-                  void logout
-                    .mutateAsync()
-                    .then(() => navigate("/login", { replace: true }))
-                    .catch(() => navigate("/login", { replace: true }));
-                }}
-              >
-                <LogOutIcon />
-                退出登录
-              </DropdownMenuItem>
+              <DropdownMenuGroup>
+                <DropdownMenuItem
+                  variant="destructive"
+                  disabled={logout.isPending}
+                  onClick={() => {
+                    void logout
+                      .mutateAsync()
+                      .then(() => navigate("/login", { replace: true }))
+                      .catch(() => navigate("/login", { replace: true }));
+                  }}
+                >
+                  <LogOutIcon />
+                  退出登录
+                </DropdownMenuItem>
+              </DropdownMenuGroup>
             </DropdownMenuContent>
           </DropdownMenu>
         </div>

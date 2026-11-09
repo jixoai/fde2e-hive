@@ -87,7 +87,7 @@ export function RegisterPage() {
                 </EmptyDescription>
               </EmptyHeader>
               <EmptyContent>
-                <Button variant="outline" render={<Link to="/login" />}>
+                <Button variant="outline" render={<Link to="/login" />} nativeButton={false}>
                   前往登录
                 </Button>
               </EmptyContent>

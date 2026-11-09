@@ -12,6 +12,10 @@
     "bootstrap:admin": "pnpm --filter @fde2e-hive/api bootstrap:admin",
     "typecheck": "pnpm -r typecheck",
     "test": "pnpm --filter @fde2e-hive/api test",
-    "test:integration": "pnpm --filter @fde2e-hive/api test"
+    "test:integration": "pnpm --filter @fde2e-hive/api test",
+    "lint": "vp lint --deny-warnings"
+  },
+  "devDependencies": {
+    "vite-plus": "^1.4.0"
   }
 }

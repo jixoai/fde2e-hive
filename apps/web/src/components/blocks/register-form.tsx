@@ -216,7 +216,7 @@ export function RegisterForm({
                 )}
                 <FieldError errors={usernameError ? [usernameError] : undefined} />
               </Field>
-              <Field>
+              <Field data-invalid={form.formState.errors.displayName ? true : undefined}>
                 <FieldLabel htmlFor="display-name">显示名</FieldLabel>
                 <Input
                   id="display-name"
@@ -269,7 +269,7 @@ export function RegisterForm({
               </Field>
               <Field>
                 <Button type="submit" disabled={busy}>
-                  {busy && <Spinner />}
+                  {busy && <Spinner data-icon="inline-start" />}
                   {inviteMode ? "使用邀请码注册" : "创建账号"}
                 </Button>
                 <FieldDescription className="text-center">

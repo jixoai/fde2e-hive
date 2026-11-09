@@ -48,7 +48,13 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
-import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field";
+import {
+  Field,
+  FieldDescription,
+  FieldError,
+  FieldGroup,
+  FieldLabel,
+} from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "@/components/ui/input-group";
 import {
@@ -79,7 +85,6 @@ import {
   type Invite,
 } from "@/lib/hooks";
 import type { InviteStatus } from "@/lib/api";
-import { cn } from "@/lib/utils";
 
 const features = tableFeatures({ columnVisibilityFeature });
 
@@ -94,11 +99,11 @@ const inviteSchema = z.object({
 
 type InviteFormValues = z.infer<typeof inviteSchema>;
 
-const STATUS_META: Record<InviteStatus, { label: string; className: string }> = {
-  active: { label: "有效", className: "" },
-  exhausted: { label: "已用尽", className: "" },
-  expired: { label: "已过期", className: "" },
-  revoked: { label: "已吊销", className: "" },
+const STATUS_META: Record<InviteStatus, string> = {
+  active: "有效",
+  exhausted: "已用尽",
+  expired: "已过期",
+  revoked: "已吊销",
 };
 
 /**
@@ -110,11 +115,8 @@ const STICKY_ACTIONS_HEAD = "sticky right-0 border-l bg-muted";
 const STICKY_ACTIONS_CELL = "sticky right-0 border-l bg-background group-hover:bg-muted/50";
 
 function StatusBadge({ status }: { status: InviteStatus }) {
-  const meta = STATUS_META[status];
   return (
-    <Badge variant={status === "active" ? "secondary" : "outline"} className={cn(meta.className)}>
-      {meta.label}
-    </Badge>
+    <Badge variant={status === "active" ? "secondary" : "outline"}>{STATUS_META[status]}</Badge>
   );
 }
 
@@ -269,7 +271,7 @@ export function AdminInvitesPage() {
           </p>
 
           <div className="overflow-hidden rounded-lg border">
-            <Table className="min-w-[44rem]">
+            <Table className="min-w-2xl">
               <TableHeader className="bg-muted">
                 {table.getHeaderGroups().map((headerGroup) => (
                   <TableRow key={headerGroup.id}>
@@ -298,7 +300,7 @@ export function AdminInvitesPage() {
                   <TableRow>
                     <TableCell colSpan={columns.length} className="whitespace-normal">
                       <Empty className="border-0 max-md:items-start max-md:text-left">
-                        <EmptyHeader className="max-md:max-w-[17rem] max-md:items-start max-md:text-left">
+                        <EmptyHeader className="max-md:max-w-2xs max-md:items-start max-md:text-left">
                           <EmptyTitle>暂无邀请码</EmptyTitle>
                           <EmptyDescription>
                             点击右上角「创建邀请码」生成第一个邀请码（默认单次使用）。
@@ -363,7 +365,7 @@ export function AdminInvitesPage() {
               <div className="ml-auto flex items-center gap-2 lg:ml-0">
                 <Button
                   variant="outline"
-                  className="hidden size-8 lg:flex"
+                  className="hidden lg:flex"
                   size="icon"
                   onClick={() => setPage(1)}
                   disabled={page <= 1}
@@ -373,7 +375,6 @@ export function AdminInvitesPage() {
                 </Button>
                 <Button
                   variant="outline"
-                  className="size-8"
                   size="icon"
                   onClick={() => setPage((current) => Math.max(1, current - 1))}
                   disabled={page <= 1}
@@ -383,7 +384,6 @@ export function AdminInvitesPage() {
                 </Button>
                 <Button
                   variant="outline"
-                  className="size-8"
                   size="icon"
                   onClick={() => setPage((current) => Math.min(pageCount, current + 1))}
                   disabled={page >= pageCount}
@@ -393,7 +393,7 @@ export function AdminInvitesPage() {
                 </Button>
                 <Button
                   variant="outline"
-                  className="hidden size-8 lg:flex"
+                  className="hidden lg:flex"
                   size="icon"
                   onClick={() => setPage(pageCount)}
                   disabled={page >= pageCount}
@@ -511,15 +511,28 @@ function CreateInviteDialog({
                 请复制并发送给对方；对方在注册页选择「邀请注册」时使用。
               </DialogDescription>
             </DialogHeader>
-            <InputGroup>
-              <InputGroupInput readOnly value={created.code} className="font-mono" />
-              <InputGroupAddon align="inline-end">
-                <InputGroupButton aria-label="复制邀请码" onClick={() => void copyText(created.code)}>
-                  <CopyIcon />
-                  复制
-                </InputGroupButton>
-              </InputGroupAddon>
-            </InputGroup>
+            <Field>
+              <FieldLabel htmlFor="created-invite-code" className="sr-only">
+                邀请码
+              </FieldLabel>
+              <InputGroup>
+                <InputGroupInput
+                  id="created-invite-code"
+                  readOnly
+                  value={created.code}
+                  className="font-mono"
+                />
+                <InputGroupAddon align="inline-end">
+                  <InputGroupButton
+                    aria-label="复制邀请码"
+                    onClick={() => void copyText(created.code)}
+                  >
+                    <CopyIcon />
+                    复制
+                  </InputGroupButton>
+                </InputGroupAddon>
+              </InputGroup>
+            </Field>
             <DialogFooter>
               <Button
                 onClick={() => {
@@ -545,7 +558,7 @@ function CreateInviteDialog({
                 <AlertDescription>{serverError}</AlertDescription>
               </Alert>
             )}
-            <div className="flex flex-col gap-4">
+            <FieldGroup>
               <Field data-invalid={errors.maxUses ? true : undefined}>
                 <FieldLabel htmlFor="invite-max-uses">可用次数</FieldLabel>
                 <Input
@@ -606,13 +619,13 @@ function CreateInviteDialog({
                 />
                 <FieldError>{errors.note}</FieldError>
               </Field>
-            </div>
+            </FieldGroup>
             <DialogFooter>
               <Button variant="outline" onClick={() => onOpenChange(false)}>
                 取消
               </Button>
               <Button onClick={submit} disabled={createInvite.isPending}>
-                {createInvite.isPending && <Spinner />}
+                {createInvite.isPending && <Spinner data-icon="inline-start" />}
                 创建
               </Button>
             </DialogFooter>
@@ -659,7 +672,7 @@ function RevokeInviteDialog({
               });
             }}
           >
-            {revoke.isPending && <Spinner />}
+            {revoke.isPending && <Spinner data-icon="inline-start" />}
             确认吊销
           </AlertDialogAction>
         </AlertDialogFooter>

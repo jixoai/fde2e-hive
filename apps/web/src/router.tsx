@@ -42,8 +42,16 @@ export const router = createBrowserRouter([
     ),
     children: [
       { index: true, element: <AccountPage /> },
-      { path: "change-password", element: <ChangePasswordPage /> },
     ],
+  },
+  {
+    /* 改密页自带独立品牌壳（与登录/注册同构）——不挂 AuthedShell，避免双品牌头。 */
+    path: "/change-password",
+    element: (
+      <RequireAuth>
+        <ChangePasswordPage />
+      </RequireAuth>
+    ),
   },
   {
     path: "/admin",

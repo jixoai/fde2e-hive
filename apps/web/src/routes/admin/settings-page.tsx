@@ -10,7 +10,6 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Spinner } from "@/components/ui/spinner";
 import { Field, FieldDescription, FieldLabel, FieldLegend, FieldSet } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Skeleton } from "@/components/ui/skeleton";
 import type { RegistrationMode } from "@/lib/api";
@@ -113,12 +112,12 @@ export function AdminSettingsPage() {
               {MODES.map((entry) => (
                 <Field key={entry.value} orientation="horizontal">
                   <RadioGroupItem id={`mode-${entry.value}`} value={entry.value} />
-                  <Label htmlFor={`mode-${entry.value}`} className="flex flex-col items-start gap-0.5">
+                  <FieldLabel htmlFor={`mode-${entry.value}`} className="flex flex-col items-start gap-0.5">
                     <span>{entry.label}</span>
                     <span className="text-sm font-normal text-muted-foreground">
                       {entry.description}
                     </span>
-                  </Label>
+                  </FieldLabel>
                 </Field>
               ))}
             </RadioGroup>
@@ -151,7 +150,7 @@ export function AdminSettingsPage() {
 
       <div className="flex items-center gap-2">
         <Button onClick={save} disabled={!dirty || ttlInvalid || update.isPending}>
-          {update.isPending && <Spinner />}
+          {update.isPending && <Spinner data-icon="inline-start" />}
           保存修改
         </Button>
         <Button

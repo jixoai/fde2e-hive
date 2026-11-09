@@ -136,7 +136,9 @@ describe("RegisterPage（策略三态）", () => {
     vi.stubGlobal("fetch", fetchMock);
     renderWithProviders(<RegisterPage />);
     expect(await screen.findByText("注册已关闭")).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: /前往登录/ })).toBeInTheDocument();
+    /* Base UI Button（render=Link, nativeButton=false）按按钮语义渲染，仍保留 href 导航目标。 */
+    const loginAction = screen.getByRole("button", { name: /前往登录/ });
+    expect(loginAction).toHaveAttribute("href", "/login");
   });
 
   it("策略 invite → 呈现邀请码字段", async () => {

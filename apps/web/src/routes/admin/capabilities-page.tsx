@@ -24,9 +24,9 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
-import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field";
+import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
-import { Item, ItemContent, ItemDescription, ItemTitle } from "@/components/ui/item";
+import { Item, ItemContent, ItemDescription, ItemGroup, ItemTitle } from "@/components/ui/item";
 import {
   Select,
   SelectContent,
@@ -172,7 +172,7 @@ export function AdminCapabilitiesPage() {
               </EmptyHeader>
             </Empty>
           ) : (
-            <div className="flex flex-col gap-2">
+            <ItemGroup>
               {capabilitiesQuery.data?.items.map((capability) => (
                 <Item key={capability.capability} variant="outline" size="sm">
                   <ItemContent>
@@ -205,7 +205,7 @@ export function AdminCapabilitiesPage() {
                   </Button>
                 </Item>
               ))}
-            </div>
+            </ItemGroup>
           )}
         </CardContent>
       </Card>
@@ -261,7 +261,7 @@ function GrantCapabilityCard({ accountId }: { accountId: string | null }) {
         <CardDescription>已存在的同名能力将被覆盖更新（来源＝手动分配）。</CardDescription>
       </CardHeader>
       <CardContent>
-        <div className="grid gap-4 sm:grid-cols-2">
+        <FieldGroup className="grid gap-4 sm:grid-cols-2">
           <Field data-invalid={fieldError ? true : undefined}>
             <FieldLabel htmlFor="grant-capability">能力名</FieldLabel>
             <Input
@@ -284,17 +284,20 @@ function GrantCapabilityCard({ accountId }: { accountId: string | null }) {
             />
             <FieldDescription>留空表示永久有效</FieldDescription>
           </Field>
-        </div>
+        </FieldGroup>
         <div className="mt-4 flex items-center gap-2">
           <Button onClick={onGrant} disabled={!accountId || grant.isPending}>
-            {grant.isPending && <Spinner />}
-            <SparklesIcon data-icon="inline-start" />
+            {grant.isPending ? (
+              <Spinner data-icon="inline-start" />
+            ) : (
+              <SparklesIcon data-icon="inline-start" />
+            )}
             授予
           </Button>
           {!accountId && (
             <span className="text-sm text-muted-foreground">请先选择账户</span>
           )}
-          <Button variant="link" className="ml-auto" render={<Link to="/admin/accounts" />}>
+          <Button variant="link" className="ml-auto" render={<Link to="/admin/accounts" />} nativeButton={false}>
             去账户管理
           </Button>
         </div>
@@ -341,7 +344,7 @@ function RevokeCapabilityDialog({
               );
             }}
           >
-            {revoke.isPending && <Spinner />}
+            {revoke.isPending && <Spinner data-icon="inline-start" />}
             确认回收
           </AlertDialogAction>
         </AlertDialogFooter>

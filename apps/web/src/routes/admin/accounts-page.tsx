@@ -53,12 +53,13 @@ import {
   DropdownMenu,
   DropdownMenuCheckboxItem,
   DropdownMenuContent,
+  DropdownMenuGroup,
   DropdownMenuItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
-import { Field, FieldError, FieldLabel } from "@/components/ui/field";
+import { Field, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import {
   InputGroup,
@@ -171,7 +172,7 @@ export function AdminAccountsPage() {
           cell: ({ row }) =>
             row.original.banned ? (
               <Badge variant="destructive">
-                <BanIcon />
+                <BanIcon data-icon="inline-start" />
                 已禁用
               </Badge>
             ) : (
@@ -181,7 +182,7 @@ export function AdminAccountsPage() {
         columnHelper.accessor("createdVia", {
           header: "注册方式",
           cell: ({ row }) => (
-            <Badge variant="outline" className="px-1.5 text-muted-foreground">
+            <Badge variant="outline">
               {createdViaLabel[row.original.createdVia ?? ""] ?? "未知"}
             </Badge>
           ),
@@ -228,46 +229,50 @@ export function AdminAccountsPage() {
                     <ChevronDownIcon />
                   </DropdownMenuTrigger>
                   <DropdownMenuContent align="end" className="w-44">
-                    {account.banned ? (
+                    <DropdownMenuGroup>
+                      {account.banned ? (
+                        <DropdownMenuItem
+                          onClick={() => {
+                            unban.mutate(account.id, {
+                              onSuccess: () => toast.success(`已解禁 ${account.username}`),
+                              onError: (error) => toast.error(errorMessage(error)),
+                            });
+                          }}
+                        >
+                          <UnlockIcon />
+                          解禁账号
+                        </DropdownMenuItem>
+                      ) : (
+                        <DropdownMenuItem
+                          variant="destructive"
+                          onClick={() => {
+                            setBanTarget(account);
+                          }}
+                        >
+                          <BanIcon />
+                          禁用账号
+                        </DropdownMenuItem>
+                      )}
                       <DropdownMenuItem
                         onClick={() => {
-                          unban.mutate(account.id, {
-                            onSuccess: () => toast.success(`已解禁 ${account.username}`),
-                            onError: (error) => toast.error(errorMessage(error)),
-                          });
+                          setResetTarget(account);
                         }}
                       >
-                        <UnlockIcon />
-                        解禁账号
+                        <RefreshCcwIcon />
+                        重置初始密码
                       </DropdownMenuItem>
-                    ) : (
-                      <DropdownMenuItem
-                        variant="destructive"
-                        onClick={() => {
-                          setBanTarget(account);
-                        }}
-                      >
-                        <BanIcon />
-                        禁用账号
-                      </DropdownMenuItem>
-                    )}
-                    <DropdownMenuItem
-                      onClick={() => {
-                        setResetTarget(account);
-                      }}
-                    >
-                      <RefreshCcwIcon />
-                      重置初始密码
-                    </DropdownMenuItem>
+                    </DropdownMenuGroup>
                     <DropdownMenuSeparator />
-                    <DropdownMenuItem
-                      onClick={() => {
-                        navigate(`/admin/capabilities?accountId=${account.id}`);
-                      }}
-                    >
-                      <SparklesIcon />
-                      管理能力
-                    </DropdownMenuItem>
+                    <DropdownMenuGroup>
+                      <DropdownMenuItem
+                        onClick={() => {
+                          navigate(`/admin/capabilities?accountId=${account.id}`);
+                        }}
+                      >
+                        <SparklesIcon />
+                        管理能力
+                      </DropdownMenuItem>
+                    </DropdownMenuGroup>
                   </DropdownMenuContent>
                 </DropdownMenu>
               </div>
@@ -304,10 +309,11 @@ export function AdminAccountsPage() {
       </div>
 
       <div className="flex items-center gap-2">
-        <div className="relative w-full max-w-xs">
-          <SearchIcon className="absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
-          <Input
-            className="pl-8"
+        <InputGroup className="max-w-xs">
+          <InputGroupAddon>
+            <SearchIcon />
+          </InputGroupAddon>
+          <InputGroupInput
             placeholder="搜索用户名 / 显示名 / 邮箱"
             value={search}
             onChange={(event) => {
@@ -317,7 +323,7 @@ export function AdminAccountsPage() {
               });
             }}
           />
-        </div>
+        </InputGroup>
         <DropdownMenu>
           <DropdownMenuTrigger render={<Button variant="outline" size="sm" />}>
             <Columns3Icon data-icon="inline-start" />
@@ -325,19 +331,21 @@ export function AdminAccountsPage() {
             <ChevronDownIcon data-icon="inline-end" />
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="w-36">
-            {table
-              .getAllColumns()
-              .filter((column) => column.getCanHide())
-              .map((column) => (
-                <DropdownMenuCheckboxItem
-                  key={column.id}
-                  className="capitalize"
-                  checked={column.getIsVisible()}
-                  onCheckedChange={(value) => column.toggleVisibility(!!value)}
-                >
-                  {column.id}
-                </DropdownMenuCheckboxItem>
-              ))}
+            <DropdownMenuGroup>
+              {table
+                .getAllColumns()
+                .filter((column) => column.getCanHide())
+                .map((column) => (
+                  <DropdownMenuCheckboxItem
+                    key={column.id}
+                    className="capitalize"
+                    checked={column.getIsVisible()}
+                    onCheckedChange={(value) => column.toggleVisibility(!!value)}
+                  >
+                    {column.id}
+                  </DropdownMenuCheckboxItem>
+                ))}
+            </DropdownMenuGroup>
           </DropdownMenuContent>
         </DropdownMenu>
       </div>
@@ -366,7 +374,7 @@ export function AdminAccountsPage() {
           </p>
 
           <div className="overflow-hidden rounded-lg border">
-            <Table className="min-w-[44rem]">
+            <Table className="min-w-2xl">
               <TableHeader className="bg-muted">
                 {table.getHeaderGroups().map((headerGroup) => (
                   <TableRow key={headerGroup.id}>
@@ -395,7 +403,7 @@ export function AdminAccountsPage() {
                   <TableRow>
                     <TableCell colSpan={columns.length} className="whitespace-normal">
                       <Empty className="border-0 max-md:items-start max-md:text-left">
-                        <EmptyHeader className="max-md:max-w-[17rem] max-md:items-start max-md:text-left">
+                        <EmptyHeader className="max-md:max-w-2xs max-md:items-start max-md:text-left">
                           <EmptyTitle>{debouncedSearch ? "没有匹配的账户" : "暂无账户"}</EmptyTitle>
                           <EmptyDescription>
                             {debouncedSearch
@@ -464,7 +472,8 @@ export function AdminAccountsPage() {
               <div className="ml-auto flex items-center gap-2 lg:ml-0">
                 <Button
                   variant="outline"
-                  className="hidden h-8 w-8 p-0 lg:flex"
+                  size="icon"
+                  className="hidden lg:flex"
                   onClick={() => setPage(1)}
                   disabled={page <= 1}
                 >
@@ -473,7 +482,6 @@ export function AdminAccountsPage() {
                 </Button>
                 <Button
                   variant="outline"
-                  className="size-8"
                   size="icon"
                   onClick={() => setPage((current) => Math.max(1, current - 1))}
                   disabled={page <= 1}
@@ -483,7 +491,6 @@ export function AdminAccountsPage() {
                 </Button>
                 <Button
                   variant="outline"
-                  className="size-8"
                   size="icon"
                   onClick={() => setPage((current) => Math.min(pageCount, current + 1))}
                   disabled={page >= pageCount}
@@ -493,8 +500,8 @@ export function AdminAccountsPage() {
                 </Button>
                 <Button
                   variant="outline"
-                  className="hidden size-8 lg:flex"
                   size="icon"
+                  className="hidden lg:flex"
                   onClick={() => setPage(pageCount)}
                   disabled={page >= pageCount}
                 >
@@ -602,28 +609,37 @@ function CreateAccountDialog({
                 以下初始密码只显示一次，请立即复制并通过安全渠道发给对方；对方首次登录须修改密码。
               </DialogDescription>
             </DialogHeader>
-            <div className="flex flex-col gap-2">
-              <Label>用户名</Label>
-              <Input readOnly value={created.username} className="font-mono" />
-              <Label>初始密码</Label>
-              <InputGroup>
-                <InputGroupInput readOnly value={created.password} className="font-mono" />
-                <InputGroupAddon align="inline-end">
-                  <InputGroupButton
-                    aria-label="复制初始密码"
-                    onClick={() => void copyText(created.password)}
-                  >
-                    <CopyIcon />
-                    复制
-                  </InputGroupButton>
-                </InputGroupAddon>
-              </InputGroup>
+            <FieldGroup className="gap-2">
+              <Field>
+                <FieldLabel htmlFor="created-username">用户名</FieldLabel>
+                <Input id="created-username" readOnly value={created.username} className="font-mono" />
+              </Field>
+              <Field>
+                <FieldLabel htmlFor="created-password">初始密码</FieldLabel>
+                <InputGroup>
+                  <InputGroupInput
+                    id="created-password"
+                    readOnly
+                    value={created.password}
+                    className="font-mono"
+                  />
+                  <InputGroupAddon align="inline-end">
+                    <InputGroupButton
+                      aria-label="复制初始密码"
+                      onClick={() => void copyText(created.password)}
+                    >
+                      <CopyIcon />
+                      复制
+                    </InputGroupButton>
+                  </InputGroupAddon>
+                </InputGroup>
+              </Field>
               <Alert>
                 <TriangleAlertIcon />
                 <AlertTitle>仅显示一次</AlertTitle>
                 <AlertDescription>关闭本窗口后将无法再次查看该密码。</AlertDescription>
               </Alert>
-            </div>
+            </FieldGroup>
             <DialogFooter>
               <Button
                 onClick={() => {
@@ -649,7 +665,7 @@ function CreateAccountDialog({
                 <AlertDescription>{serverError}</AlertDescription>
               </Alert>
             )}
-            <div className="flex flex-col gap-4">
+            <FieldGroup>
               <Field data-invalid={fieldError ? true : undefined}>
                 <FieldLabel htmlFor="create-username">用户名</FieldLabel>
                 <Input
@@ -670,13 +686,13 @@ function CreateAccountDialog({
                   onChange={(event) => setDisplayName(event.target.value)}
                 />
               </Field>
-            </div>
+            </FieldGroup>
             <DialogFooter>
               <Button variant="outline" onClick={() => onOpenChange(false)}>
                 取消
               </Button>
               <Button onClick={submit} disabled={createAccount.isPending}>
-                {createAccount.isPending && <Spinner />}
+                {createAccount.isPending && <Spinner data-icon="inline-start" />}
                 创建
               </Button>
             </DialogFooter>
@@ -727,7 +743,7 @@ function ResetPasswordDialog({
                   });
                 }}
               >
-                {resetPassword.isPending && <Spinner />}
+                {resetPassword.isPending && <Spinner data-icon="inline-start" />}
                 生成新初始密码
               </Button>
             </DialogFooter>
@@ -740,15 +756,28 @@ function ResetPasswordDialog({
                 只显示一次，请立即复制并安全送达；对方首次登录须修改密码。
               </DialogDescription>
             </DialogHeader>
-            <InputGroup>
-              <InputGroupInput readOnly value={password} className="font-mono" />
-              <InputGroupAddon align="inline-end">
-                <InputGroupButton aria-label="复制初始密码" onClick={() => void copyText(password)}>
-                  <CopyIcon />
-                  复制
-                </InputGroupButton>
-              </InputGroupAddon>
-            </InputGroup>
+            <Field>
+              <FieldLabel htmlFor="reset-initial-password" className="sr-only">
+                新的初始密码
+              </FieldLabel>
+              <InputGroup>
+                <InputGroupInput
+                  id="reset-initial-password"
+                  readOnly
+                  value={password}
+                  className="font-mono"
+                />
+                <InputGroupAddon align="inline-end">
+                  <InputGroupButton
+                    aria-label="复制初始密码"
+                    onClick={() => void copyText(password)}
+                  >
+                    <CopyIcon />
+                    复制
+                  </InputGroupButton>
+                </InputGroupAddon>
+              </InputGroup>
+            </Field>
             <DialogFooter>
               <Button onClick={() => onOpenChange(false)}>完成</Button>
             </DialogFooter>
@@ -813,7 +842,7 @@ function BanAccountDialog({
               );
             }}
           >
-            {ban.isPending && <Spinner />}
+            {ban.isPending && <Spinner data-icon="inline-start" />}
             确认禁用
           </Button>
         </DialogFooter>

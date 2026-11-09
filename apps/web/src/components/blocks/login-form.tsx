@@ -107,7 +107,7 @@ export function LoginForm({ className, ...props }: React.ComponentProps<"div">) 
               </Field>
               <Field>
                 <Button type="submit" disabled={login.isPending}>
-                  {login.isPending && <Spinner />}
+                  {login.isPending && <Spinner data-icon="inline-start" />}
                   登录
                 </Button>
               </Field>

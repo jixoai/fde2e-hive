@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
   DropdownMenuContent,
+  DropdownMenuGroup,
   DropdownMenuLabel,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
@@ -19,11 +20,13 @@ export function ThemeToggle() {
       <DropdownMenuTrigger
         render={<Button variant="outline" size="icon" aria-label="切换主题" />}
       >
-        <SunIcon className="size-4 dark:hidden" />
-        <MoonIcon className="hidden size-4 dark:block" />
+        <SunIcon className="dark:hidden" />
+        <MoonIcon className="hidden dark:block" />
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-36">
-        <DropdownMenuLabel>主题</DropdownMenuLabel>
+        <DropdownMenuGroup>
+          <DropdownMenuLabel>主题</DropdownMenuLabel>
+        </DropdownMenuGroup>
         <DropdownMenuRadioGroup value={theme} onValueChange={setTheme}>
           <DropdownMenuRadioItem value="light">浅色</DropdownMenuRadioItem>
           <DropdownMenuRadioItem value="dark">深色</DropdownMenuRadioItem>

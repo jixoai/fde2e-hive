@@ -31,6 +31,7 @@ import {
   SidebarMenuButton,
   SidebarMenuItem,
   SidebarRail,
+  useSidebar,
 } from "@/components/ui/sidebar";
 import { useLogout } from "@/lib/hooks";
 import type { Account } from "@/lib/api";
@@ -124,6 +125,7 @@ export function NavMain({
 function NavUser({ account }: { account: Account }) {
   const logout = useLogout();
   const navigate = useNavigate();
+  const { isMobile } = useSidebar();
   const initial = (account.displayName || account.username || "A").slice(0, 1).toUpperCase();
   return (
     <SidebarMenu>
@@ -145,26 +147,28 @@ function NavUser({ account }: { account: Account }) {
               hugeicons="UnfoldMoreIcon"
               phosphor="CaretUpDownIcon"
               remixicon="RiArrowUpDownLine"
-              className="ml-auto size-4"
+              className="ml-auto"
             />
           </DropdownMenuTrigger>
           <DropdownMenuContent
             className="w-fit"
-            side="right"
+            side={isMobile ? "bottom" : "right"}
             align="end"
             sideOffset={4}
           >
-            <DropdownMenuLabel className="p-0 font-normal">
-              <div className="flex items-center gap-2 px-1 py-1.5 text-left text-sm">
-                <Avatar>
-                  <AvatarFallback>{initial}</AvatarFallback>
-                </Avatar>
-                <div className="grid flex-1 text-left text-sm leading-tight">
-                  <span className="truncate font-medium">{account.displayName}</span>
-                  <span className="truncate text-xs">{account.username}</span>
+            <DropdownMenuGroup>
+              <DropdownMenuLabel className="p-0 font-normal">
+                <div className="flex items-center gap-2 px-1 py-1.5 text-left text-sm">
+                  <Avatar>
+                    <AvatarFallback>{initial}</AvatarFallback>
+                  </Avatar>
+                  <div className="grid flex-1 text-left text-sm leading-tight">
+                    <span className="truncate font-medium">{account.displayName}</span>
+                    <span className="truncate text-xs">{account.username}</span>
+                  </div>
                 </div>
-              </div>
-            </DropdownMenuLabel>
+              </DropdownMenuLabel>
+            </DropdownMenuGroup>
             <DropdownMenuSeparator />
             <DropdownMenuGroup>
               <DropdownMenuItem render={<Link to="/" />}>

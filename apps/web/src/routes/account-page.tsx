@@ -15,16 +15,28 @@ import {
   EmptyMedia,
   EmptyTitle,
 } from "@/components/ui/empty";
-import { Item, ItemContent, ItemDescription, ItemTitle } from "@/components/ui/item";
+import { Item, ItemContent, ItemDescription, ItemGroup, ItemTitle } from "@/components/ui/item";
+import { Separator } from "@/components/ui/separator";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useLogout, useMe } from "@/lib/hooks";
 
-function InfoRow({ label, value }: { label: string; value: React.ReactNode }) {
+function InfoRow({
+  label,
+  value,
+  first = false,
+}: {
+  label: string;
+  value: React.ReactNode;
+  first?: boolean;
+}) {
   return (
-    <div className="flex items-center justify-between gap-4 py-2 text-sm">
-      <span className="text-muted-foreground">{label}</span>
-      <span className="text-right font-medium">{value}</span>
-    </div>
+    <>
+      {!first && <Separator />}
+      <div className="flex items-center justify-between gap-4 py-2 text-sm">
+        <span className="text-muted-foreground">{label}</span>
+        <span className="text-right font-medium">{value}</span>
+      </div>
+    </>
   );
 }
 
@@ -94,12 +106,12 @@ export function AccountPage() {
         </div>
         <div className="flex items-center gap-2">
           {isAdmin && (
-            <Button variant="outline" render={<Link to="/admin" />}>
+            <Button variant="outline" render={<Link to="/admin" />} nativeButton={false}>
               <LayoutDashboardIcon data-icon="inline-start" />
               管理台
             </Button>
           )}
-          <Button variant="outline" render={<Link to="/change-password" />}>
+          <Button variant="outline" render={<Link to="/change-password" />} nativeButton={false}>
             <KeyRoundIcon data-icon="inline-start" />
             修改密码
           </Button>
@@ -135,8 +147,8 @@ export function AccountPage() {
           <CardTitle className="text-base">账户信息</CardTitle>
           <CardDescription>用户名创建后不可修改（域名体系同源）。</CardDescription>
         </CardHeader>
-        <CardContent className="divide-y">
-          <InfoRow label="用户名" value={account.username ?? "-"} />
+        <CardContent className="flex flex-col">
+          <InfoRow first label="用户名" value={account.username ?? "-"} />
           <InfoRow label="显示名" value={account.displayName} />
           <InfoRow
             label="邮箱"
@@ -182,7 +194,7 @@ export function AccountPage() {
               </EmptyHeader>
             </Empty>
           ) : (
-            <div className="flex flex-col gap-2">
+            <ItemGroup>
               {capabilities.map((capability) => (
                 <Item key={capability.capability} variant="outline" size="sm">
                   <ItemContent>
@@ -202,7 +214,7 @@ export function AccountPage() {
                   </Badge>
                 </Item>
               ))}
-            </div>
+            </ItemGroup>
           )}
         </CardContent>
       </Card>
