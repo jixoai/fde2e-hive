@@ -16,6 +16,7 @@ Internet
  │    └─ target_kind=channel → http://frps:18080（compose 网络，不发布宿主）
  │         → frps → 用户 frpc（TLS + 每通道令牌）→ 用户本地服务
  ├─ https://webrtc.worker.fde2e.com → 127.0.0.1:8806  fde2e-hive-webrtc-worker
+ ├─ https://tunnel.worker.fde2e.com → 127.0.0.1:8807/healthz（仅健康检查；管理/插件接口不公网）
  ├─ https://webrtc.fde2e.com        → /v1/ice、/v1/turn-credentials → 8806（失败回退静态 STUN）
  ├─ tunnel.fde2e.com:13790/tcp      → fde2e-hive-frps 控制口（frpc 登录；TLS 强制）
  └─ TURN 3479/tcp+udp，relay 49310-49350/udp → fde2e-hive-turn（coturn，use-auth-secret）
