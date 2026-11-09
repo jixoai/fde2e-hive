@@ -15,12 +15,20 @@ import { normalizeInviteCode } from "./tokens.ts";
  *   （与预占同事务）；建号失败 → ROLLBACK（预占撤销）。
  * - 并发双击：行锁串行化 + `invite_redemptions (invite_id, user_id)` 唯一索引双保险，
  *   只有先到者能通过校验（后来者在锁释放后重读见 used_count 已满 → 拒）。
- * - 说明（如实边界）：建号本身在引擎自己的事务里（引擎不暴露其事务连接给原生 SQL），
- *   两事务的次序保证「预占/核销绝不先于建号提交」——任何建号失败路径都会回滚预占；
- *   残余窗口＝建号已提交而核销 COMMIT 未达（极端进程崩溃），方向为「少记一次核销」。
+ * - **连接与事务预算（复核 F6）**：核销用调用方传入的**专用小池**（与引擎共享池分离），
+ *   避免「引擎事务连接 + 核销行锁连接」同时占用时并发 ≥6 路互等打满共享池；
+ *   行锁等待设 `lock_timeout` 有界——绝不无限期持有连接。
+ * - **失败语义（复核 F1，fail-closed）**：核销收尾失败时本函数回滚预占并抛出；调用方
+ *   （路由）必须撤销本次刚建的账号并返回 5xx——**不存在「建号成功但核销未记」的 2xx 路径**。
+ *   残余窗口仅剩「核销已提交而响应未达」（客户端不知情，重试被 used_count 拦住且不产生新号）。
  */
 export const INVITE_INVALID_CODE = "E_INVITE_INVALID";
 export const INVITE_INVALID_MESSAGE = "邀请码无效或不可用";
+
+/** 行锁等待上限：超时即失败（路由按失败补偿），绝不无限期持有连接 */
+export const INVITE_LOCK_TIMEOUT = "10s";
+/** 核销事务语句上限：兜底防止单语句挂死占用池连接 */
+export const INVITE_STATEMENT_TIMEOUT = "30s";
 
 /**
  * 统一文案的拒用错误：以引擎 APIError 形态抛出——引擎原样透传（不会折叠为
@@ -49,11 +57,16 @@ export function isInviteRedeemable(invite: InviteRow, now: Date = new Date()): b
   return invite.usedCount < invite.maxUses;
 }
 
+/**
+ * 预占（建号前）：从**核销专用池**取连接，行锁 + 有界等待，四态校验通过后预占 used_count。
+ */
 export async function beginInviteRedemption(pool: Pool, rawCode: string): Promise<InviteRedemptionHandle> {
   const code = normalizeInviteCode(rawCode);
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
+    await client.query(`SET LOCAL lock_timeout = '${INVITE_LOCK_TIMEOUT}'`);
+    await client.query(`SET LOCAL statement_timeout = '${INVITE_STATEMENT_TIMEOUT}'`);
     const { rows } = await client.query<InviteRow>(
       `SELECT ${INVITE_COLUMNS} FROM invites WHERE code = $1 FOR UPDATE`,
       [code],
@@ -73,6 +86,8 @@ export async function beginInviteRedemption(pool: Pool, rawCode: string): Promis
 
 /**
  * 收尾：outcome 为 null → 回滚（建号失败路径）；否则写核销记录 + grants（source='invite'）后提交。
+ * 失败（含 grants 写入失败）→ 回滚预占并**抛出**（fail-closed：调用方须撤销刚建账号并回 5xx，
+ * 见 routes/auth.ts 的补偿逻辑）——核销记录与 grants 属同一事务，不会出现「记了核销没记 grants」。
  */
 export async function settleInviteRedemption(
   handle: InviteRedemptionHandle,

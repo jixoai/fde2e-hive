@@ -63,11 +63,32 @@ pnpm dev:web                                         # http://localhost:15434
 ```bash
 pnpm typecheck        # apps/api + apps/web 均 0 错
 pnpm test             # 集成测试矩阵（对真 PG：自动建 hive_test + 迁移）
+# 隔离库（多会话并行时用独立库名，不与他人共享 hive_test）：
+# TEST_DATABASE_URL=postgres://hive:hive@127.0.0.1:15432/hive_test_fix pnpm test
 ```
 
 集成测试覆盖：三模式注册（开放/邀请/内部）＋ 邀请四态拒用与并发双击 ＋ 强改密门全放行路径
 ＋ 改密吊销他端会话 ＋ 初始密码过期/重置 ＋ 登录限流（IP/用户名两档）＋ 策略切换
-（open/invite/closed）＋ 引擎原生端点不暴露负例 ＋ 越权/未登录负例。
+（open/invite/closed）＋ 引擎原生端点不暴露负例 ＋ 越权/未登录负例；
+安全回归批（2026-11-09 对抗式复核修复）：IP 信任边界（畸形 XFF 不再炸核销/丢审计、轮换
+XFF 不可绕限流）＋ 建号收尾失败 fail-closed（撤号 + 5xx，不变量「2xx 注册必有核销与审计行」）
+＋ ban 会话层兜底与原子性 ＋ 改密拒同密码 ＋ 20 路并发突发（无 500/无挂起）。
+
+### 客户端 IP 信任边界（部署必读）
+
+- 默认 `TRUST_PROXY=false`：只采信 socket 地址，X-Forwarded-For / X-Real-IP 一律忽略。
+- **生产边缘部署（OpenResty 反代）必须显式 `TRUST_PROXY=true`**，且反代需以
+  `$proxy_add_x_forwarded_for` 追加客户端地址（本服务取 XFF **最后一段**，前缀段永不采信）；
+  直连暴露时误开会放开 IP 伪造面（限流/审计随之失真）。
+- 非法/畸形 IP 一律落 NULL（不写 inet 列、不外流），审计与限流对畸形值不敏感。
+
+### 连接预算（部署必读）
+
+单笔建号在引擎事务内同时占「事务连接 + 事务外预检读连接」（约 2 条共享池），故：
+
+- 共享池 `DB_POOL_MAX`（默认 20）；邀请核销专用池 `DB_INVITE_POOL_MAX`（默认 4，行锁串行化独立池）；
+- 建号并发闸 `REGISTRATION_CONCURRENCY`（默认 6，自动被限制 ≤ `(DB_POOL_MAX-4)/2`）——
+  超出并发在闸门排队推进；**不要**把闸值调到池上限附近，否则并发建号会自锁死。
 
 ### 前端 UI 纪律（shadcn 官方一手件）
 

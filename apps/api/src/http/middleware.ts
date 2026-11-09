@@ -1,11 +1,10 @@
 import type { Context } from "hono";
 import { createMiddleware } from "hono/factory";
-import type { HiveAuth } from "../auth/index.ts";
 import type { AppConfig } from "../config.ts";
-import type { Db } from "../db/pool.ts";
 import { writeAuthEvent } from "../domain/audit.ts";
+import type { AppDeps } from "./deps.ts";
 import { ApiError, ErrorCodes, errorResponse } from "./errors.ts";
-import { clientIp, type SessionBundle, userAgentOf } from "./helpers.ts";
+import { clientIp, type SessionBundle, type SessionUser, userAgentOf } from "./helpers.ts";
 
 export type AppEnv = {
   Variables: {
@@ -50,11 +49,36 @@ export function originCheck(config: AppConfig) {
   });
 }
 
-/** 会话解析（引擎 getSession；cookie 一把钥匙） */
-export function sessionMiddleware(auth: HiveAuth) {
+/**
+ * 会话解析（引擎 getSession；cookie 一把钥匙）。
+ * **ban 兜底（复核 F4）**：被禁账号的请求一律拒（含 /me）——引擎会话层不校验封禁，
+ * 唯一防线不能只是 ban 时的 `DELETE FROM session`（多实例/崩溃/竞态窗口下会话可能存活）。
+ * 语义与引擎一致：`banExpires` 已过即视为到期解禁（引擎在建会话时会自动清理）。
+ */
+export function isSessionBanned(user: SessionUser, now: Date = new Date()): boolean {
+  if (user.banned !== true) return false;
+  if (user.banExpires) {
+    const expires = user.banExpires instanceof Date ? user.banExpires : new Date(String(user.banExpires));
+    if (!Number.isNaN(expires.getTime()) && expires.getTime() <= now.getTime()) return false;
+  }
+  return true;
+}
+
+export function sessionMiddleware(deps: AppDeps) {
+  const { auth, pool, config } = deps;
   return createMiddleware<AppEnv>(async (c, next) => {
     const session = (await auth.api.getSession({ headers: c.req.raw.headers })) as SessionBundle | null;
     if (!session) throw new ApiError(401, ErrorCodes.E_UNAUTHENTICATED, "请先登录");
+    if (isSessionBanned(session.user)) {
+      await writeAuthEvent(pool, {
+        type: "authz.denied",
+        userId: session.user.id,
+        ip: clientIp(c, config),
+        userAgent: userAgentOf(c),
+        meta: { reason: "banned", method: c.req.method, path: c.req.path },
+      });
+      throw new ApiError(401, ErrorCodes.E_ACCOUNT_BANNED, "账号已被禁用，请联系管理员");
+    }
     c.set("session", session);
     await next();
   });
@@ -95,7 +119,7 @@ export function mustChangeGate() {
 }
 
 /** 管理面守卫：非 admin → 403 且记审计（spec「非管理员拒绝」） */
-export function adminGuard(deps: { db: Db }) {
+export function adminGuard(deps: Pick<AppDeps, "pool" | "config">) {
   return createMiddleware<AppEnv>(async (c, next) => {
     const session = c.get("session");
     const roles = String(session.user.role ?? "")
@@ -103,10 +127,10 @@ export function adminGuard(deps: { db: Db }) {
       .map((role) => role.trim())
       .filter((role) => role.length > 0);
     if (!roles.includes("admin")) {
-      await writeAuthEvent(deps.db, {
+      await writeAuthEvent(deps.pool, {
         type: "authz.denied",
         userId: session.user.id,
-        ip: clientIp(c),
+        ip: clientIp(c, deps.config),
         userAgent: userAgentOf(c),
         meta: { method: c.req.method, path: c.req.path, requiredRole: "admin" },
       });

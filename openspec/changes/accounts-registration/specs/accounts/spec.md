@@ -16,7 +16,8 @@
 
 - **WHEN** 访客提交有效邀请码与合法 username/密码到 `POST /api/auth/register/invite`
 - **THEN** 建号成功（`createdVia='invite'`）；邀请 `used_count+1`、核销记录落库、
-  预置 `grants` 写入该账户能力集，且上述写入与建号在同一事务内
+  预置 `grants` 写入该账户能力集；上述任何收尾写入失败时，建号 MUST 被撤销、
+  注册整体失败（all-or-nothing）
 
 #### Scenario: 邀请码不可用时拒绝
 
@@ -42,7 +43,7 @@
 
 - **WHEN** 持有初始密码的用户登录成功
 - **THEN** 除 `GET /api/auth/me`、`POST /api/auth/logout`、`POST /api/auth/password`
-  之外的接口一律返回 403 `E_PASSWORD_CHANGE_REQUIRED`，直至改密成功
+  之外的**需登录业务接口**一律返回 403 `E_PASSWORD_CHANGE_REQUIRED`，直至改密成功
 
 #### Scenario: 初始密码过期
 

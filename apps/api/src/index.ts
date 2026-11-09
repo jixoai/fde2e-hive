@@ -14,7 +14,9 @@ for (const signal of ["SIGINT", "SIGTERM"] as const) {
   process.on(signal, () => {
     console.log(`[api] ${signal} → 关闭中`);
     server.close(() => {
-      void deps.pool.end().finally(() => process.exit(0));
+      void Promise.allSettled([deps.pool.end(), deps.invitePool.end()]).finally(() =>
+        process.exit(0),
+      );
     });
   });
 }

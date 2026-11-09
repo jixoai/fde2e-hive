@@ -3,7 +3,13 @@
  * 注意：本文件改动需重跑 auth generate 并人工审读产物，固化为 db/migrations/0001_ba_core.sql。
  */
 import { createAuth } from "../src/auth/index.ts";
-import { defaultRateLimits, type AppConfig } from "../src/config.ts";
+import {
+  DEFAULT_DB_POOL_MAX,
+  DEFAULT_INVITE_POOL_MAX,
+  DEFAULT_REGISTRATION_CONCURRENCY,
+  defaultRateLimits,
+  type AppConfig,
+} from "../src/config.ts";
 import { createPool } from "../src/db/pool.ts";
 
 const config: AppConfig = {
@@ -15,6 +21,10 @@ const config: AppConfig = {
   allowedHosts: ["localhost"],
   baseUrlFallback: "http://localhost",
   isProduction: false,
+  trustProxy: false,
+  dbPoolMax: DEFAULT_DB_POOL_MAX,
+  invitePoolMax: DEFAULT_INVITE_POOL_MAX,
+  registrationConcurrency: DEFAULT_REGISTRATION_CONCURRENCY,
   rateLimits: defaultRateLimits,
 };
 

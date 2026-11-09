@@ -19,7 +19,7 @@ export function synthesizeEmail(username: string): string {
   return `${username}@${USERS_EMAIL_DOMAIN}`;
 }
 
-export function createAuth(config: AppConfig, pool: Pool) {
+export function createAuth(config: AppConfig, pool: Pool, invitePool: Pool = pool) {
   return betterAuth({
     secret: config.secret,
     basePath: "/api/auth",
@@ -98,7 +98,8 @@ export function createAuth(config: AppConfig, pool: Pool) {
             if (store.mode === "invite") {
               if (!store.inviteCode || store.inviteHandle) throw new InviteRejection();
               try {
-                store.inviteHandle = await beginInviteRedemption(pool, store.inviteCode);
+                // 核销走专用小池（复核 F6）：与引擎事务连接分离，防并发互等打满共享池
+                store.inviteHandle = await beginInviteRedemption(invitePool, store.inviteCode);
               } catch (err) {
                 // 兜底记录拒绝事实（InviteRejection 本身以 APIError 形态透传；双保险便于路由判决）
                 store.inviteRejection = err;

@@ -153,7 +153,8 @@ INSERT INTO settings (key, value) VALUES
 `login.ok` / `login.fail` / `login.rate_limited` / `logout` / `password.change` /
 `password.reset` / `invite.create` / `invite.revoke` / `invite.redeem` /
 `account.ban` / `account.unban` / `account.create` / `capability.grant` /
-`capability.revoke` / `settings.update`。
+`capability.revoke` / `settings.update` / `authz.denied`。
+（`register.internal` 与 `account.create` 同点发射；`authz.denied` 带 `meta.reason`（如 `banned`）。）
 
 ## 3. 流程与事务边界（引擎落点）
 
@@ -170,9 +171,11 @@ INSERT INTO settings (key, value) VALUES
 `POST /api/auth/register/invite {inviteCode,username,password,displayName?}` → 事务要点：
 核销放引擎 `databaseHooks.user.create.before`（同库/同连接池）——`SELECT … FOR UPDATE` 锁
 invites 行 → 校验：存在 / `revoked_at IS NULL` / 未过期 / `used_count < max_uses`
-（对外统一文案「邀请码无效或不可用」以防枚举）→ 预占（`used_count+1` 同事务）→ 建号成功
-后写 `invite_redemptions`＋`grants` 落 `account_capabilities(source='invite')`＋审计
-`invite.redeem`；钩子抛错即回滚建号。并发双击由行锁＋redemptions 唯一索引双保险。
+（对外统一文案「邀请码无效或不可用」以防枚举）→ 预占（`used_count+1`）→ 建号（引擎事务）
+→ 核销收尾事务（核销行＋`grants` 落 `account_capabilities(source='invite')`＋审计
+`invite.redeem`）。**任一步收尾失败 MUST 撤销刚建账号（级联会话）并返回 5xx**——注册对用户
+呈现 all-or-nothing；残余窗口仅「核销已提交而响应未达」（不产生未核销账号）。并发双击由
+行锁＋redemptions 唯一索引双保险。
 
 ### 3.3 内部注册（管理面）
 
@@ -212,13 +215,15 @@ invites 行 → 校验：存在 / `revoked_at IS NULL` / 未过期 / `used_count
 公共：`GET /api/auth/registration-policy`、`POST /api/auth/register/open`、
 `POST /api/auth/register/invite`、`POST /api/auth/login`、`POST /api/auth/logout`、
 `GET /api/auth/me`（账户信息＋capabilities＋mustChangePassword）、
-`POST /api/auth/password`、`GET /api/auth/username-available?username=`（注册预检，宽松限流）。
+`POST /api/auth/password`、`GET /api/auth/username-available?username=`（注册预检，宽松限流）、
+`GET /api/auth/initial-password-ttl`（初始密码有效期回显，供前端提示语；非敏感）。
 管理（admin 会话）：`POST/GET /api/admin/accounts`、
 `POST /api/admin/accounts/:id/ban|unban|reset-initial-password`、
 `POST/GET /api/admin/invites`、`POST /api/admin/invites/:id/revoke`、
 `POST/DELETE /api/admin/accounts/:id/capabilities`、`GET/PUT /api/admin/settings/auth`。
 
-错误约定：HTTP 状态码 + `{ code, message }`；`code` 机器可读（`E_*`），`message` 中文人话。
+错误约定：HTTP 状态码 + `{ code, message }`；`code` 机器可读（`E_*`），`message` 中文人话；
+资源/依赖暂不可用＝`E_UNAVAILABLE`（503，带 `Retry-After`）。
 
 ## 5. 安全基线（一期最小集）
 
@@ -227,6 +232,12 @@ invites 行 → 校验：存在 / `revoked_at IS NULL` / 未过期 / `used_count
 - CSRF：SameSite=Lax ＋ 非 GET 请求 Origin/Referer 校验（回环/同源放行，跨源 403）。
 - 限流：Hono 层内存滑动窗口（登录 10 次/15 分钟/IP＋5 次/15 分钟/用户名；注册 5 次/小时/IP；
   username-available 宽松）。单实例够用；多实例化时替换共享存储。
+- IP 信任边界：`TRUST_PROXY`（默认 `false`＝只信 socket 地址，忽略 XFF/X-Real-IP；
+  **生产边缘部署 MUST 置 `true`**，且只取 XFF 最后一段（反代追加段），非法值回退 socket）。
+- 连接预算与并发闸：单笔建号峰值占 2 条共享池连接；建号并发闸默认 6 且 MUST ≤
+  (pool−4)/2（禁止逼近池上限）；池等待超时映射 `E_UNAVAILABLE`＋`Retry-After`。
+- ban 与改密约束：ban/unban 与会话吊销单事务原子，请求层对 `banned` 一律 401＋审计
+  `authz.denied(reason=banned)`；改密 MUST 拒绝与当前密码相同的「新」密码。
 - 审计：§2.3 全事件；`invite.create` 记录 grants；密码明文绝不入日志/审计。
 - 错误不泄露账号存在性：登录失败统一文案；注册撞名例外（开放注册需要明确反馈）。
 - **依赖治理（采用 better-auth 的前提）**：锁精确补丁版本；跟踪 GitHub security advisories

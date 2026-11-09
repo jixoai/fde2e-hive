@@ -18,6 +18,8 @@ export const ErrorCodes = {
   E_ORIGIN_FORBIDDEN: "E_ORIGIN_FORBIDDEN",
   E_NOT_FOUND: "E_NOT_FOUND",
   E_CONFLICT: "E_CONFLICT",
+  /** 依赖/连接预算暂时不可用（可退避重试；复核 F6 池超时映射） */
+  E_UNAVAILABLE: "E_UNAVAILABLE",
   E_INTERNAL: "E_INTERNAL",
 } as const;
 

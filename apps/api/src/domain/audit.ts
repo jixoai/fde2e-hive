@@ -1,3 +1,4 @@
+import { isIP } from "node:net";
 import { dbQuery, type Db } from "../db/pool.ts";
 
 /**
@@ -37,33 +38,55 @@ export type AuthEventInput = {
   meta?: Record<string, unknown>;
 };
 
-const IP_SHAPE = /^[0-9a-fA-F:.]{2,45}$/;
-
-/** inet 列只接受形状合法的地址；其余（伪造/畸形 XFF）落 null，不得因审计写入失败中断主流程 */
+/**
+ * IP 收口（唯一判定点，复核 F1/F2）：只接受 `node:net` 严格校验通过的合法 IPv4/IPv6；
+ * 形状像 IP 但非法的值（如 `1.2.3.4.5`）一律落 null。
+ * 目的：畸形值绝不允许进入 `inet` 列（否则 INSERT 抛 22P02 丢事件或炸核销事务）。
+ */
 export function sanitizeIp(ip: string | null | undefined): string | null {
-  if (!ip) return null;
+  if (ip === null || ip === undefined) return null;
   const candidate = ip.trim();
-  if (!IP_SHAPE.test(candidate)) return null;
-  return candidate;
+  if (candidate.length === 0) return null;
+  return isIP(candidate) === 0 ? null : candidate;
 }
 
-/** 审计写入：任何失败只记录到 stderr，绝不影响认证主流程；调用方 await 以保证测试可见 */
+async function insertAuthEvent(db: Db, event: AuthEventInput, ip: string | null): Promise<void> {
+  await dbQuery(
+    db,
+    `INSERT INTO auth_events (user_id, type, ip, user_agent, meta)
+     VALUES ($1, $2, $3, $4, $5)`,
+    [
+      event.userId ?? null,
+      event.type,
+      ip,
+      event.userAgent ?? null,
+      JSON.stringify(event.meta ?? {}),
+    ],
+  );
+}
+
+/**
+ * 审计写入（fail-closed，复核 F2）：
+ * - ip 先经 sanitizeIp 收口；若 INSERT 仍失败，降级 `ip=NULL` 重试一次（宁可少一个字段，不可丢整行）；
+ * - 重试仍失败 → **抛出**：调用方必须让该请求 fail-closed（管理员/注册路径等），
+ *   禁止「审计失败仍 200」——否则攻击者可用审计故障抹掉自己的行为痕迹。
+ */
 export async function writeAuthEvent(db: Db, event: AuthEventInput): Promise<void> {
+  const ip = sanitizeIp(event.ip);
   try {
-    await dbQuery(
-      db,
-      `INSERT INTO auth_events (user_id, type, ip, user_agent, meta)
-       VALUES ($1, $2, $3, $4, $5)`,
-      [
-        event.userId ?? null,
-        event.type,
-        sanitizeIp(event.ip),
-        event.userAgent ?? null,
-        JSON.stringify(event.meta ?? {}),
-      ],
-    );
-  } catch (err) {
-    console.error("[auth_events] 审计写入失败：", err);
+    await insertAuthEvent(db, event, ip);
+  } catch (firstErr) {
+    if (ip === null) {
+      console.error("[auth_events] 审计写入失败：", firstErr);
+      throw firstErr;
+    }
+    console.error("[auth_events] 审计写入失败（降级 ip=NULL 重试一次）：", firstErr);
+    try {
+      await insertAuthEvent(db, event, null);
+    } catch (retryErr) {
+      console.error("[auth_events] 审计写入失败（重试后仍失败）：", retryErr);
+      throw retryErr;
+    }
   }
 }
 

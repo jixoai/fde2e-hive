@@ -1,4 +1,6 @@
 import type { Context } from "hono";
+import type { AppConfig } from "../config.ts";
+import { sanitizeIp } from "../domain/audit.ts";
 
 /** 会话用户（引擎 getSession 返回，含 additionalFields 扩展列） */
 export type SessionUser = {
@@ -71,19 +73,25 @@ export function forwardSetCookies(c: Context, headers: Headers): void {
 }
 
 /**
- * IP 提取：优先 X-Forwarded-For（生产由 OpenResty 反代注入）→ X-Real-IP → socket。
- * 开发/测试直连时回退 `127.0.0.1` 仅用于限流分桶，不作为安全依据。
+ * 客户端 IP 解析（信任边界唯一收口；复核 F1/F3）：
+ * - `trustProxy=false`（默认）：只信 socket 地址；X-Forwarded-For / X-Real-IP 一律忽略
+ *   ——客户端无法用轮换 header 绕过限流，也无法把畸形势力值塞进审计/核销写入；
+ * - `trustProxy=true`（**仅生产边缘部署**，前提＝本服务只经受信反代暴露）：取 XFF 的
+ *   **最后一段**——受信反代（OpenResty `$proxy_add_x_forwarded_for`）追加的那一段；
+ *   客户端可写的前缀段永不采信。最后一段非法（边缘行为异常）→ 回退 socket 地址。
+ * - 严格校验：结果要么是 `node:net` 认可的合法 IPv4/IPv6，要么是 null（畸形值绝不外流）。
  */
-export function clientIp(c: Context): string {
-  const xff = c.req.header("x-forwarded-for");
-  if (xff) {
-    const first = xff.split(",")[0]?.trim();
-    if (first) return first;
+export function clientIp(c: Context, config: Pick<AppConfig, "trustProxy">): string | null {
+  if (config.trustProxy) {
+    const xff = c.req.header("x-forwarded-for");
+    if (xff) {
+      const segments = xff.split(",");
+      const last = sanitizeIp(segments[segments.length - 1] ?? null);
+      if (last) return last;
+    }
   }
-  const real = c.req.header("x-real-ip");
-  if (real?.trim()) return real.trim();
   const env = c.env as { incoming?: { socket?: { remoteAddress?: string } } } | undefined;
-  return env?.incoming?.socket?.remoteAddress ?? "127.0.0.1";
+  return sanitizeIp(env?.incoming?.socket?.remoteAddress ?? null);
 }
 
 export function userAgentOf(c: Context): string | null {

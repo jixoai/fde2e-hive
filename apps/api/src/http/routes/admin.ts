@@ -7,9 +7,11 @@ import { registrationContext } from "../../auth/registrationContext.ts";
 import { generateInitialPassword, generateInviteCode } from "../../auth/tokens.ts";
 import { validateUsernameFormat, usernameErrorMessages } from "../../auth/username.ts";
 import {
+  banAccount,
   getAccountById,
   listAccounts,
   revokeAccountSessions,
+  unbanAccount,
   updateAccountFlags,
   usernameExists,
 } from "../../domain/accounts.ts";
@@ -35,6 +37,7 @@ import { adminGuard, type AppEnv, mustChangeGate, sessionMiddleware } from "../m
 import { validationHook } from "../validate.ts";
 
 const CAPABILITY_PATTERN = /^[a-z][a-z0-9]*(?:[._-][a-z0-9]+)*$/;
+const CAPABILITY_MAX_LENGTH = 64;
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** 非 uuid 形状的邀请 id 直接按不存在处理（避免 uuid 强转 500） */
@@ -60,7 +63,15 @@ const inviteCreateSchema = z.object({
   note: z.string().max(200, "备注过长").optional(),
   maxUses: z.number().int("使用次数须为整数").min(1).max(100).optional(),
   expiresAt: z.string().datetime({ offset: true }).optional(),
-  grants: z.array(z.string().regex(CAPABILITY_PATTERN, "能力名不合法")).max(50, "预置能力过多").optional(),
+  grants: z
+    .array(
+      z
+        .string()
+        .regex(CAPABILITY_PATTERN, "能力名不合法")
+        .max(CAPABILITY_MAX_LENGTH, "能力名过长"), // 与手动授权 schema 对齐（复核 F7-6）
+    )
+    .max(50, "预置能力过多")
+    .optional(),
 });
 
 const settingsSchema = z.object({
@@ -69,7 +80,7 @@ const settingsSchema = z.object({
 });
 
 const capabilityGrantSchema = z.object({
-  capability: z.string().regex(CAPABILITY_PATTERN, "能力名不合法").max(64),
+  capability: z.string().regex(CAPABILITY_PATTERN, "能力名不合法").max(CAPABILITY_MAX_LENGTH),
   expiresAt: z.string().datetime({ offset: true }).optional(),
 });
 
@@ -84,11 +95,11 @@ export function inviteStatus(invite: InviteRow, now: Date = new Date()): InviteD
 
 export function createAdminRoutes(deps: AppDeps): Hono<AppEnv> {
   const app = new Hono<AppEnv>();
-  const { auth, pool } = deps;
+  const { auth, pool, config } = deps;
 
-  app.use("*", sessionMiddleware(auth));
+  app.use("*", sessionMiddleware(deps));
   app.use("*", mustChangeGate());
-  app.use("*", adminGuard({ db: pool }));
+  app.use("*", adminGuard(deps));
 
   app.get("/accounts", async (c) => {
     const page = Number(c.req.query("page") ?? "1") || 1;
@@ -138,42 +149,54 @@ export function createAdminRoutes(deps: AppDeps): Hono<AppEnv> {
       if (!parent) throw new ApiError(400, ErrorCodes.E_VALIDATION, "参数校验失败：父账号不存在");
     }
 
-    const created = await withAuthTransaction(auth, () =>
-      registrationContext.run(
-        {
-          mode: "internal",
-          createdBy: operator.id,
-          mustChangePassword: true,
-          initialPasswordExpiresAt,
-          kind,
-          parentAccountId: body.parentAccountId ?? null,
-        },
-        () =>
-          auth.api.createUser({
-            body: {
-              email: synthesizeEmail(check.username),
-              password: initialPassword,
-              name: displayName,
-              // admin createUser 无 username 顶层参数：经 data 透传（username 插件字段）
-              data: { username: check.username },
+    const created = await deps.registrationGate
+      .run(() =>
+        withAuthTransaction(auth, () =>
+          registrationContext.run(
+            {
+              mode: "internal",
+              createdBy: operator.id,
+              mustChangePassword: true,
+              initialPasswordExpiresAt,
+              kind,
+              parentAccountId: body.parentAccountId ?? null,
             },
-            headers: c.req.raw.headers,
-          }),
-      ),
-    ).catch((err: unknown) => {
-      const code = engineErrorCode(err);
-      if (code === "USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL" || code === "USERNAME_IS_ALREADY_TAKEN") {
-        throw new ApiError(409, ErrorCodes.E_USERNAME_TAKEN, "该用户名已被占用，请更换");
-      }
-      console.error("[api] 内部开号失败（未预期）：", err);
-      throw new ApiError(500, ErrorCodes.E_INTERNAL, "创建账号失败，请稍后重试");
-    });
+            () =>
+              auth.api.createUser({
+                body: {
+                  email: synthesizeEmail(check.username),
+                  password: initialPassword,
+                  name: displayName,
+                  // admin createUser 无 username 顶层参数：经 data 透传（username 插件字段）
+                  data: { username: check.username },
+                },
+                headers: c.req.raw.headers,
+              }),
+          ),
+        ),
+      )
+      .catch((err: unknown) => {
+        const code = engineErrorCode(err);
+        if (code === "USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL" || code === "USERNAME_IS_ALREADY_TAKEN") {
+          throw new ApiError(409, ErrorCodes.E_USERNAME_TAKEN, "该用户名已被占用，请更换");
+        }
+        console.error("[api] 内部开号失败（未预期）：", err);
+        throw new ApiError(500, ErrorCodes.E_INTERNAL, "创建账号失败，请稍后重试");
+      });
 
     const account = (await getAccountById(pool, created.user.id)) ?? created.user;
+    // 注册事实（design §2.3 `register.internal`）：内部开号同时记注册事件与账号事件（复核 F7-1）
+    await writeAuthEvent(pool, {
+      type: "register.internal",
+      userId: created.user.id,
+      ip: clientIp(c, config),
+      userAgent: userAgentOf(c),
+      meta: { username: check.username, operatorId: operator.id },
+    });
     await writeAuthEvent(pool, {
       type: "account.create",
       userId: created.user.id,
-      ip: clientIp(c),
+      ip: clientIp(c, config),
       userAgent: userAgentOf(c),
       meta: {
         username: check.username,
@@ -190,6 +213,7 @@ export function createAdminRoutes(deps: AppDeps): Hono<AppEnv> {
     });
   });
 
+  /** 封禁（复核 F4）：旗标更新与会话吊销单事务原子——不再依赖「引擎 ban + 事后 DELETE」两段式 */
   app.post("/accounts/:id/ban", async (c) => {
     const operator = c.get("session").user;
     const id = c.req.param("id");
@@ -200,19 +224,20 @@ export function createAdminRoutes(deps: AppDeps): Hono<AppEnv> {
     if (!account) throw new ApiError(404, ErrorCodes.E_NOT_FOUND, "账号不存在");
     const raw = await c.req.raw.clone().json().catch(() => ({}));
     const reason = typeof (raw as { reason?: unknown }).reason === "string" ? (raw as { reason: string }).reason : undefined;
-    await auth.api
-      .banUser({ body: { userId: id, banReason: reason }, headers: c.req.raw.headers })
-      .catch((err: unknown) => {
-        console.error("[api] 禁用失败（未预期）：", err);
-        throw new ApiError(500, ErrorCodes.E_INTERNAL, "禁用账号失败，请稍后重试");
-      });
-    await revokeAccountSessions(pool, id);
+    let revokedSessions = 0;
+    try {
+      const result = await banAccount(pool, { userId: id, banReason: reason ?? null });
+      revokedSessions = result.revokedSessions;
+    } catch (err) {
+      console.error("[api] 禁用失败（未预期）：", err);
+      throw new ApiError(500, ErrorCodes.E_INTERNAL, "禁用账号失败，请稍后重试");
+    }
     await writeAuthEvent(pool, {
       type: "account.ban",
       userId: id,
-      ip: clientIp(c),
+      ip: clientIp(c, config),
       userAgent: userAgentOf(c),
-      meta: { operatorId: operator.id, reason: reason ?? null },
+      meta: { operatorId: operator.id, reason: reason ?? null, revokedSessions },
     });
     return c.json({ ok: true });
   });
@@ -222,14 +247,14 @@ export function createAdminRoutes(deps: AppDeps): Hono<AppEnv> {
     const id = c.req.param("id");
     const account = await getAccountById(pool, id);
     if (!account) throw new ApiError(404, ErrorCodes.E_NOT_FOUND, "账号不存在");
-    await auth.api.unbanUser({ body: { userId: id }, headers: c.req.raw.headers }).catch((err: unknown) => {
+    await unbanAccount(pool, id).catch((err: unknown) => {
       console.error("[api] 解禁失败（未预期）：", err);
       throw new ApiError(500, ErrorCodes.E_INTERNAL, "解禁账号失败，请稍后重试");
     });
     await writeAuthEvent(pool, {
       type: "account.unban",
       userId: id,
-      ip: clientIp(c),
+      ip: clientIp(c, config),
       userAgent: userAgentOf(c),
       meta: { operatorId: operator.id },
     });
@@ -260,7 +285,7 @@ export function createAdminRoutes(deps: AppDeps): Hono<AppEnv> {
     await writeAuthEvent(pool, {
       type: "password.reset",
       userId: id,
-      ip: clientIp(c),
+      ip: clientIp(c, config),
       userAgent: userAgentOf(c),
       meta: { operatorId: operator.id, initialPasswordExpiresAt: initialPasswordExpiresAt.toISOString() },
     });
@@ -290,7 +315,7 @@ export function createAdminRoutes(deps: AppDeps): Hono<AppEnv> {
     await writeAuthEvent(pool, {
       type: "capability.grant",
       userId: id,
-      ip: clientIp(c),
+      ip: clientIp(c, config),
       userAgent: userAgentOf(c),
       meta: { capability: body.capability, operatorId: operator.id },
     });
@@ -306,7 +331,7 @@ export function createAdminRoutes(deps: AppDeps): Hono<AppEnv> {
     await writeAuthEvent(pool, {
       type: "capability.revoke",
       userId: id,
-      ip: clientIp(c),
+      ip: clientIp(c, config),
       userAgent: userAgentOf(c),
       meta: { capability, operatorId: operator.id },
     });
@@ -331,7 +356,7 @@ export function createAdminRoutes(deps: AppDeps): Hono<AppEnv> {
     await writeAuthEvent(pool, {
       type: "invite.create",
       userId: operator.id,
-      ip: clientIp(c),
+      ip: clientIp(c, config),
       userAgent: userAgentOf(c),
       meta: { inviteId: invite.id, maxUses: invite.maxUses, grants: invite.grants },
     });
@@ -362,7 +387,7 @@ export function createAdminRoutes(deps: AppDeps): Hono<AppEnv> {
     await writeAuthEvent(pool, {
       type: "invite.revoke",
       userId: operator.id,
-      ip: clientIp(c),
+      ip: clientIp(c, config),
       userAgent: userAgentOf(c),
       meta: { inviteId: id },
     });
@@ -394,7 +419,7 @@ export function createAdminRoutes(deps: AppDeps): Hono<AppEnv> {
     await writeAuthEvent(pool, {
       type: "settings.update",
       userId: operator.id,
-      ip: clientIp(c),
+      ip: clientIp(c, config),
       userAgent: userAgentOf(c),
       meta: {
         registrationMode: body.registrationMode ?? null,

@@ -22,6 +22,12 @@ export function testConfig(overrides: Partial<AppConfig> = {}): AppConfig {
     allowedHosts: ["localhost", "localhost:*", "127.0.0.1", "127.0.0.1:*"],
     baseUrlFallback: "http://localhost",
     isProduction: false,
+    // 测试默认模拟「受信反代边缘」姿态：XFF 末段即客户端地址（与既有用例的逐 IP 分桶一致）。
+    // 信任边界专项用例显式覆盖 trustProxy=false 与畸形 XFF（见 ip-trust.test.ts）。
+    trustProxy: true,
+    dbPoolMax: 20,
+    invitePoolMax: 4,
+    registrationConcurrency: 6,
     rateLimits: {
       loginPerIp: { ...defaultRateLimits.loginPerIp },
       loginPerUsername: { ...defaultRateLimits.loginPerUsername },
@@ -41,8 +47,9 @@ export type TestApp = {
 
 export async function createTestApp(overrides: Partial<AppConfig> = {}): Promise<TestApp> {
   const config = testConfig(overrides);
-  const pool = new Pool({ connectionString: config.databaseUrl, max: 10 });
-  const deps = createDeps(config, pool);
+  const pool = new Pool({ connectionString: config.databaseUrl, max: config.dbPoolMax });
+  const invitePool = new Pool({ connectionString: config.databaseUrl, max: config.invitePoolMax });
+  const deps = createDeps(config, pool, invitePool);
   const app = createApp(deps);
   const authContext = await deps.auth.$context;
   return {
@@ -57,6 +64,7 @@ export async function createTestApp(overrides: Partial<AppConfig> = {}): Promise
         // 校验结果不影响关闭
       }
       await pool.end();
+      await invitePool.end();
     },
   };
 }
@@ -81,13 +89,16 @@ export type ApiResult = {
   setCookies: string[];
 };
 
-/** 带 cookie jar 的测试客户端（Origin/IP 可注入；默认带 dev Origin 以通过 Origin 校验） */
+/** 带 cookie jar 的测试客户端（Origin/IP/socket 可注入；默认带 dev Origin 以通过 Origin 校验） */
 export class TestClient {
   private readonly app: Hono<AppEnv>;
-  private readonly defaults: { ip?: string; origin?: string | null };
+  private readonly defaults: { ip?: string; origin?: string | null; env?: unknown };
   private readonly cookies = new Map<string, string>();
 
-  constructor(app: Hono<AppEnv>, defaults: { ip?: string; origin?: string | null } = {}) {
+  constructor(
+    app: Hono<AppEnv>,
+    defaults: { ip?: string; origin?: string | null; env?: unknown } = {},
+  ) {
     this.app = app;
     this.defaults = defaults;
   }
@@ -119,11 +130,15 @@ export class TestClient {
         [...this.cookies.entries()].map(([name, value]) => `${name}=${value}`).join("; "),
       );
     }
-    const res = await this.app.request(path, {
-      method,
-      headers,
-      body: options.body === undefined || !canHaveBody ? undefined : JSON.stringify(options.body),
-    });
+    const res = await this.app.request(
+      path,
+      {
+        method,
+        headers,
+        body: options.body === undefined || !canHaveBody ? undefined : JSON.stringify(options.body),
+      },
+      (this.defaults.env ?? undefined) as never,
+    );
     const setCookies = res.headers.getSetCookie();
     for (const setCookie of setCookies) {
       const pair = setCookie.split(";")[0] ?? "";

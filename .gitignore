@@ -25,3 +25,6 @@ dist/
 
 # macOS
 .DS_Store
+
+# 本地报告与工作数据（不入库）
+.agents/
