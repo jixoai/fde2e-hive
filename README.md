@@ -29,6 +29,9 @@ mgmt 是**迁移来源与参考实现**（其工单/提案/知识/台账/审批�
 ## 开发（dev）
 
 > 变更规格：`openspec/changes/accounts-registration/`（design.md 为准）。
+> WebRTC 二期（公共 TURN + 凭证控制面）：`openspec/changes/webrtc-worker-service/`
+> ——`apps/webrtc-worker` ＋ `deploy/webrtc-worker/`（TURN 3479 / relay 49310-49350
+> 待主仓 PORT.md 登记；与一期 STUN 3478、omni 内部 TURN 3480 隔离）。
 > 认证引擎 = better-auth（锁精确版本 1.7.18，无 `^`）＋ Hive 自建域表；核心表 SQL
 > 由引擎生成后**人工审读固化**进编号迁移（`db/migrations/0001_ba_core.sql`）。
 
@@ -42,10 +45,12 @@ mgmt 是**迁移来源与参考实现**（其工单/提案/知识/台账/审批�
 
 | 服务 | 端口 | 说明 |
 |---|---|---|
-| PostgreSQL（compose） | 127.0.0.1:15432 | 库 `hive`；测试库 `hive_test`/`hive_test_site`（测试自动建库） |
+| PostgreSQL（compose） | 127.0.0.1:15432 | 库 `hive`；测试库 `hive_test`/`hive_test_site`/`hive_test_webrtc`（测试自动建库） |
 | apps/api | 127.0.0.1:15433 | 配置经 `apps/api/.env`（复制 `.env.example`） |
 | apps/web（Vite） | 15434 | `/api` 代理到 15433 |
 | apps/site-worker | 127.0.0.1:15440 | 站点网关；配置经 `apps/site-worker/.env`（复制 `.env.example`） |
+| apps/webrtc-worker | 127.0.0.1:15450 | WebRTC 凭证控制面（`/v1/ice`、`/v1/turn-credentials`、`/healthz`） |
+| 公共 TURN（生产/本地验证） | 3479/udp+tcp，relay 49310-49350/udp（本地宿主 34790） | 段外媒体面例外，PORT.md 待登记 |
 
 ### 起法
 
@@ -60,6 +65,8 @@ pnpm bootstrap:admin                                 # 首个 admin（环境变�
 pnpm dev:api                                         # http://127.0.0.1:15433
 pnpm dev:web                                         # http://localhost:15434
 pnpm dev:site-worker                                 # http://127.0.0.1:15440
+cp apps/webrtc-worker/.env.example apps/webrtc-worker/.env   # 填 DATABASE_URL/SERVICE_SECRET/TURN_SECRET
+pnpm dev:worker                                      # http://127.0.0.1:15450
 ```
 
 ### 租户域名与 site-worker（change tenant-domains-and-site-worker）
@@ -78,11 +85,19 @@ pnpm dev:site-worker                                 # http://127.0.0.1:15440
 ### 测试
 
 ```bash
-pnpm typecheck        # apps/api + apps/web + apps/site-worker + packages/shared 均 0 错
-pnpm test             # api 全量 + site-worker 单测/集成（对真 PG；自动建库 + 迁移）
+pnpm typecheck        # apps/api + apps/web + apps/site-worker + apps/webrtc-worker + packages/shared 均 0 错
+pnpm test             # api 全量 + site-worker 单测/集成 + worker 测试（对真 PG；自动建库 + 迁移）
 # 隔离库（多会话并行时用独立库名，不与他人共享 hive_test）：
 # TEST_DATABASE_URL=postgres://hive:hive@127.0.0.1:15432/hive_test_site pnpm test
+# TEST_DATABASE_URL=postgres://hive:hive@127.0.0.1:15432/hive_test_webrtc2 pnpm test:worker
+# worker 真 coturn E2E（需先起 deploy/webrtc-worker 栈）：
+# E2E_TURN_HOST=127.0.0.1 E2E_TURN_PORT=34790 E2E_TURN_SECRET=... \
+# E2E_TURN_RELAY_MIN=49310 E2E_TURN_RELAY_MAX=49350 pnpm test:worker
 ```
+
+worker 测试覆盖：服务令牌签名冻结向量（窗口/重放/篡改）＋凭证数学（对照独立 HMAC）＋
+配额（并发/日额度/过期/封禁）＋审计 fail-closed ＋`/v1/ice` 两态 ＋healthz 探针注入 ＋
+管理 API；`E2E_TURN_*` 启用时跑真 coturn（凭证 → Allocate → relay 端口段断言 → 释放）。
 
 集成测试覆盖：三模式注册（开放/邀请/内部）＋ 邀请四态拒用与并发双击 ＋ 强改密门全放行路径
 ＋ 改密吊销他端会话 ＋ 初始密码过期/重置 ＋ 登录限流（IP/用户名两档）＋ 策略切换
@@ -144,7 +159,8 @@ apps/api/src/auth/   引擎实例（插件/钩子）+ 薄封装路由 + 强改�
 apps/api/src/db/     连接池与迁移 runner（schema_migrations，逐文件单事务）
 apps/api/src/domain/ Hive 域表访问（invites/redemptions/capabilities/auth_events/settings）
 apps/api/src/http/   路由装配与中间件（Origin → 限流 → 会话 → 强改密门）
-db/migrations/       编号 SQL：0001 引擎核心表（生成固化）＋ 0002 Hive 域表
+db/migrations/       编号 SQL：0001 引擎核心表（生成固化）＋ 0002 Hive 域表＋
+                     0003 租户域名（S2）＋ 0004 WebRTC 二期控制面（凭证/配额/审计）
 ```
 
 ### 依赖升级与安全巡检纪律（常设）
