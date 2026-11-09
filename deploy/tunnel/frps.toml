@@ -3,14 +3,14 @@
 # frp 原生支持 {{ .Envs.NAME }} 模板：容器启动时按环境变量展开。
 #
 # 端口纪律（主仓 .agents/docs/PORT.md）：
-#   - 13790/TCP：控制口（公网，待登记 + 防火墙放行，S6 执行）
-#   - 18080/TCP：vhost HTTP，仅 127.0.0.1（site.worker 回环访问，不登记）
+#   - 13790/TCP：控制口（公网，SWAS 已放行，PORT.md 已登记）
+#   - 18080/TCP：vhost HTTP，仅 compose 网络内（frps:18080，不发布宿主；site.worker 直连）
 #   - 17001/TCP：dashboard/healthz，仅 127.0.0.1
 #   - 与既有 dev frps（13600/13601）完全隔离：独立容器/独立配置/独立 vhost 口。
 
 bindAddr = "0.0.0.0"
 bindPort = {{ .Envs.FRPS_BIND_PORT }}
-# vhost 口只监听回环（生产 host 网络）；公网不可直连 18080
+# vhost 口：生产容器内监听 0.0.0.0，但 compose 不发布宿主（公网不可直连 18080）
 proxyBindAddr = "{{ .Envs.FRPS_PROXY_BIND_ADDR }}"
 vhostHTTPPort = {{ .Envs.FRPS_VHOST_HTTP_PORT }}
 vhostHTTPTimeout = 60

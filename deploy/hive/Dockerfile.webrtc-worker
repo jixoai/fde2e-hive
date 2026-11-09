@@ -11,7 +11,10 @@ ARG NPM_REGISTRY=""
 
 WORKDIR /app
 
-RUN corepack enable
+# 锁定 pnpm 12.6.0（pnpm-lock.yaml 由该版本生成；不锁定则 corepack 拉取最新 pnpm，
+# 新版 peer 解析更严，会判定既有 lock 缺条目而拒绝 --frozen-lockfile）
+RUN corepack enable \
+    && corepack prepare pnpm@12.6.0 --activate
 
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 COPY apps/api/package.json apps/api/package.json

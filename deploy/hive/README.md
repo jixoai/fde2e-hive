@@ -1,7 +1,7 @@
 # FDE2E Hive 生产部署（deploy/hive · S6 上线）
 
 > 目标：把 hive 基础平台上线到 fde2e-cloud（阿里云轻量·上海，2C4G）。
-> 组件：PostgreSQL 17 + hive API + hive Web(SPA) + site.worker + webrtc.worker + 公共 TURN(coturn)。
+> 组件：PostgreSQL 17 + hive API + hive Web(SPA) + site.worker + webrtc.worker + tunnel.worker + 公共 TURN(coturn) + 生产 frps（官方通道）。
 > 纪律：只新增容器/回环端口/vhost；不触碰 omni/skills/console/relay/mgmt/bugsink 与 1Panel/frps。
 
 ## 0. 拓扑
@@ -13,12 +13,15 @@ Internet
  │    └─ /api/    → 127.0.0.1:8804  fde2e-hive-api
  ├─ https://site.worker.fde2e.com   → 127.0.0.1:8805  fde2e-hive-site-worker
  ├─ https://<label>.site.fde2e.com  → 127.0.0.1:8805（Host 透传，site_routes 反向代理）
+ │    └─ target_kind=channel → http://frps:18080（compose 网络，不发布宿主）
+ │         → frps → 用户 frpc（TLS + 每通道令牌）→ 用户本地服务
  ├─ https://webrtc.worker.fde2e.com → 127.0.0.1:8806  fde2e-hive-webrtc-worker
  ├─ https://webrtc.fde2e.com        → /v1/ice、/v1/turn-credentials → 8806（失败回退静态 STUN）
+ ├─ tunnel.fde2e.com:13790/tcp      → fde2e-hive-frps 控制口（frpc 登录；TLS 强制）
  └─ TURN 3479/tcp+udp，relay 49310-49350/udp → fde2e-hive-turn（coturn，use-auth-secret）
 ```
 
-容器与端口（全部只发布到宿主回环，TURN 除外）：
+容器与端口（全部只发布到宿主回环，TURN 与 frps 控制口除外）：
 
 | 容器 | 镜像 | 宿主端口 | mem_limit |
 |---|---|---|---|
@@ -26,7 +29,11 @@ Internet
 | `fde2e-hive-api` | fde2e/hive-api:<tag> | 127.0.0.1:8804 | 192m |
 | `fde2e-hive-site-worker` | fde2e/hive-site-worker:<tag> | 127.0.0.1:8805 | 96m |
 | `fde2e-hive-webrtc-worker` | fde2e/hive-webrtc-worker:<tag> | 127.0.0.1:8806 | 96m |
+| `fde2e-hive-tunnel-worker` | fde2e/hive-tunnel-worker:<tag> | 127.0.0.1:8807 | 96m |
+| `fde2e-hive-frps` | fatedier/frps:v0.62.1 | 0.0.0.0:13790（控制口）；127.0.0.1:17001（dashboard） | 64m |
 | `fde2e-hive-turn` | fde2e/omni-coturn:latest | 3479/tcp+udp，49310-49350/udp | 96m |
+
+frps vhost（18080）**不发布宿主**：只在 compose 网络内由 site.worker 访问（`http://frps:18080`）。
 
 宿主目录：
 
@@ -54,7 +61,7 @@ bash deploy/hive/deploy.sh
 2. 本地 `pnpm --filter @fde2e-hive/web build` 产出静态 dist；
 3. tar-over-ssh 上传源码与 dist（服务器无 rsync）；
 4. 服务器原生 amd64 `docker compose build`（node:24-bookworm-slim；可传 `NPM_REGISTRY`）；
-5. 起 PG → 跑 `0001-0004` 与 site-worker 路由表迁移 → 起全栈 → 容器健康断言；
+5. 起 PG → 跑 `0001-0004`、site-worker 路由表与 tunnel 通道表迁移 → 起全栈 → 容器健康断言；
 6. bootstrap admin（`node --env-file=/run/secrets/admin-initial`，凭据不进 argv）；
 7. `curl 127.0.0.1:8804/8805/8806/healthz` 断言。
 
@@ -85,6 +92,10 @@ sudo docker compose ... run --rm -T --no-deps \
 - `TRUST_PROXY=true` 仅在「只经 OpenResty 暴露」前提成立（本栈端口全部绑回环）。
 - `SITE_WORKER_BASE_URL=http://site-worker:8805`（容器网络，不是 127.0.0.1）。
 - `DB_POOL_MAX=10 / DB_INVITE_POOL_MAX=2 / REGISTRATION_CONCURRENCY=3`：2C4G 单实例连接预算。
+- 官方通道（S6b）：`TUNNEL_SERVICE_SECRET`（api↔tunnel.worker HMAC）、`FRPS_PLUGIN_SECRET`
+  （frps plugin 路径段，与 tunnel.worker 同值）、`FRPS_ADMIN_PASSWORD`（dashboard 仅回环）、
+  `HIVE_TUNNEL_PORT=8807`、`TUNNEL_FRPS_SERVER_ADDR=tunnel.fde2e.com`、`TUNNEL_FRPS_SERVER_PORT=13790`。
+  deploy.sh 对既有 `.env` 幂等补全这些键（已存在不改）；密钥只在服务器生成。
 
 ## 3. DNS
 
@@ -143,6 +154,10 @@ aliyun swas-open CreateFirewallRule --RegionId cn-shanghai \
 aliyun swas-open CreateFirewallRule --RegionId cn-shanghai \
   --InstanceId "$SWAS_INSTANCE_ID" --RuleProtocol Udp --Port "49310/49350" \
   --Remark "hive TURN relay range"
+# 官方通道 frps 控制口（S6b；18080/17001/8807 不放行）
+aliyun swas-open CreateFirewallRule --RegionId cn-shanghai \
+  --InstanceId "$SWAS_INSTANCE_ID" --RuleProtocol Tcp --Port 13790 \
+  --Remark "hive official tunnel frps control (tunnel.fde2e.com)"
 ```
 
 ## 6. 上线验收（生产 smoke）
@@ -155,6 +170,11 @@ curl -fsS https://webrtc.worker.fde2e.com/healthz            # db/coturn 探针
 curl -fsS https://webrtc.fde2e.com/v1/ice                    # 匿名仅 STUN
 curl -i https://unregistered.site.fde2e.com/                 # 品牌化 404
 ```
+
+服务器本机（回环）：`curl -fsS 127.0.0.1:8807/healthz`（tunnel.worker）、
+`curl -fsS 127.0.0.1:17001/healthz`（frps）。官方通道全链验收见
+`.agents/reports/hive/platform/report.html`（S6b：创建通道 → 本机 frpc 接入 13790 →
+`https://<slug>-<username>.site.fde2e.com` 200 且 Host 保真 → 吊销 404 → 配额/审计只读断言）。
 
 TURN 数据面（外网机器）：用 `deploy/webrtc-worker/request-token.mjs` 生成服务签名头，向
 `https://webrtc.worker.fde2e.com/v1/turn-credentials` 取临时凭证，再用凭证对
@@ -184,16 +204,30 @@ TURN 数据面（外网机器）：用 `deploy/webrtc-worker/request-token.mjs` 
 ## 9. 运维注意
 
 - 健康语义：api `/healthz`（进程）；site `/healthz`（进程）；webrtc `/healthz`（DB + coturn 探针）；
+  tunnel.worker `/healthz`（DB）；frps `/healthz`（进程，127.0.0.1:17001）；
   coturn 健康检查=真实 TURN Allocate + Refresh 释放。
 - worker 的 `TURN_PROBE_HOST=coturn`（容器名）；对外 ICE 使用 `webrtc.fde2e.com:3479`。
-- 日志：`docker logs fde2e-hive-api`（不含密钥/body）；site-worker 每请求 JSON 行（含 host/状态/耗时）。
-- 内存：2C4G 已高水位（omni 常驻 ~1.3G）；五容器 mem_limit 合计 608m，实测空闲 ~150-250m，
+- 日志：`docker logs fde2e-hive-api`（不含密钥/body）；site-worker 每请求 JSON 行（含 host/状态/耗时）；
+  frps 日志不含通道令牌明文（认证只在 plugin，令牌只存哈希）。
+- 内存：2C4G 已高水位（omni 常驻 ~1.3G）；七容器 mem_limit 合计 768m，实测空闲 ~200-300m，
   依赖 4.6G swap 兜底。部署前后用 `docker stats --no-stream` 留证；出现 OOM 先查谁超限。
+- **构建内存纪律（2026-11-10 S6b 实证）**：2C4G 上并行构建三镜像会触发全局 OOM，内核曾误杀
+  omni-app 的 hermes 进程（容器自动重启，服务未受损）。`deploy.sh` 已内置
+  `COMPOSE_PARALLEL_LIMIT=1` 串行构建；手工 `docker compose build` 也必须加同样限制。
 - 时钟：TURN 临时凭证 username 前缀是绝对过期时间，worker 与 coturn 必须 NTP 同步。
 - 密钥轮换：改 `.env` 后 `docker compose up -d` 重建相关容器；`TURN_SECRET` 轮换会使存量凭证立即失效。
 
-## 10. S6b（后续 tunnel 部署）前置
+## 10. S6b（官方通道上线，已交付 2026-11-10）
 
-本目录只覆盖「服务器上的生产位」。开发机隧道/自服务域名（`pnpm tunnel:expose`）与
-`local-<scope>-hive.fde2e.com` 的接入属 S6b：需要主仓 `tunnel:expose` 片段 + frpc 热载，
-不改变本栈端口（8804-8806 为宿主回环，可直接被 frpc HTTP 代理指向）。
+本目录覆盖「服务器上的生产位」。S6b 已落地：
+
+- `tunnel-worker`（127.0.0.1:8807，96m）与 `frps`（13790/tcp 控制口，64m）作为本栈服务上线；
+  frps vhost 18080 只在 compose 网络（不发布宿主），plugin 指向 `tunnel-worker:8807`；
+  tunnel 迁移写入 hive 同库（`tunnel_channels` / `tunnel_events`）。
+- SWAS 放行 13790/tcp；`tunnel.fde2e.com` 由 `*.fde2e.com` 泛解析覆盖。
+- 生产全链 E2E：创建一次性通道 → 本机 frpc（TLS + 通道令牌）接入 13790 →
+  `https://chat-<username>.site.fde2e.com` 经真实边缘 200（Host 保真）→ 吊销 404；
+  错误令牌被 plugin 拒绝；配额/审计只读断言。证据见
+  `.agents/reports/hive/platform/report.html`。
+- 开发机隧道/自服务域名（`pnpm tunnel:expose` 与 `local-<scope>-hive.fde2e.com`）不在本栈范围内，
+  不改变本栈端口（8804-8807 为宿主回环，可直接被 frpc HTTP 代理指向）。

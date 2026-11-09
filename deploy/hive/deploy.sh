@@ -97,6 +97,7 @@ if ! ssh -o BatchMode=yes "$SERVER_ALIAS" "sudo -n test -s '$REMOTE_ROOT/.env'";
     printf 'HIVE_API_PORT=8804\n'
     printf 'HIVE_SITE_PORT=8805\n'
     printf 'HIVE_WEBRTC_PORT=8806\n'
+    printf 'HIVE_TUNNEL_PORT=8807\n'
     printf 'DB_POOL_MAX=10\n'
     printf 'DB_INVITE_POOL_MAX=2\n'
     printf 'REGISTRATION_CONCURRENCY=3\n'
@@ -145,7 +146,7 @@ SRC_TAR="$TMPDIR_DEPLOY/hive-src.tar.gz"
 WEB_TAR="$TMPDIR_DEPLOY/hive-web.tar.gz"
 COPYFILE_DISABLE=1 tar -C "$REPO_ROOT" -czf "$SRC_TAR" \
   --exclude='node_modules' --exclude='apps/*/node_modules' --exclude='*/dist' --exclude='._*' \
-  package.json pnpm-lock.yaml pnpm-workspace.yaml .dockerignore apps packages db deploy/hive
+  package.json pnpm-lock.yaml pnpm-workspace.yaml .dockerignore apps packages db deploy/hive deploy/tunnel
 COPYFILE_DISABLE=1 tar -C "$REPO_ROOT/apps/web/dist" -czf "$WEB_TAR" --exclude='._*' .
 scp -q "$SRC_TAR" "$SERVER_ALIAS:/tmp/fde2e-hive-src-$TAG.tar.gz"
 scp -q "$WEB_TAR" "$SERVER_ALIAS:/tmp/fde2e-hive-web-$TAG.tar.gz"
@@ -166,6 +167,27 @@ fi
 export HIVE_IMAGE_TAG="\$REMOTE_TAG"
 COMPOSE=(sudo -n env "HIVE_IMAGE_TAG=\$REMOTE_TAG" docker compose --env-file "\$ROOT/.env" -f "\$ROOT/src/deploy/hive/docker-compose.yml")
 log() { printf '\n[remote] %s\n' "\$*"; }
+
+# 官方通道（S6b）环境键：幂等补全；密钥只在服务器生成（不回显、不入库）
+log "补全官方通道环境键（已存在不改）"
+ENV_FILE="\$ROOT/.env"
+ensure_env() {
+  if ! sudo -n grep -q "^\$1=" "\$ENV_FILE"; then
+    printf '%s=%s\n' "\$1" "\$2" | sudo -n tee -a "\$ENV_FILE" >/dev/null
+  fi
+}
+ensure_env HIVE_TUNNEL_PORT 8807
+ensure_env TUNNEL_SERVICE_SECRET "\$(openssl rand -hex 32)"
+ensure_env FRPS_PLUGIN_SECRET "\$(openssl rand -hex 24)"
+ensure_env FRPS_ADMIN_PASSWORD "\$(openssl rand -hex 16)"
+ensure_env FRPS_BIND_PORT 13790
+ensure_env FRPS_ADMIN_PORT 17001
+ensure_env FRPS_SUBDOMAIN_HOST site.fde2e.com
+ensure_env TUNNEL_FRPS_SERVER_ADDR tunnel.fde2e.com
+ensure_env TUNNEL_FRPS_SERVER_PORT 13790
+ensure_env TUNNEL_MAX_ACTIVE_CHANNELS 5
+ensure_env TUNNEL_DAILY_CREATE_LIMIT 10
+ensure_env TUNNEL_DEFAULT_EXPIRES_DAYS 30
 
 log "解包源码与 SPA"
 sudo -n rm -rf "\$ROOT/src.partial"
@@ -202,6 +224,8 @@ sudo -n mv "\$WWW_ROOT/web.partial" "\$WWW_ROOT/web"
 sudo -n rm -rf "\$WWW_ROOT/web.old"
 
 if [ '$SKIP_IMAGES' -eq 0 ]; then
+  # 2C4G 高水位纪律：并行 build 会触发全局 OOM（2026-11-10 S6b 实测误杀 omni-app），串行构建。
+  export COMPOSE_PARALLEL_LIMIT=1
   # 记录本次镜像 tag（手工 compose 命令/回滚按 .env 的 tag 走）
   sudo -n sed -i '/^HIVE_IMAGE_TAG=/d' "\$ROOT/.env"
   printf 'HIVE_IMAGE_TAG=%s\n' "\$REMOTE_TAG" | sudo -n tee -a "\$ROOT/.env" >/dev/null
@@ -220,15 +244,16 @@ for i in \$(seq 1 60); do
 done
 [ "\${st:-}" = healthy ] || { sudo -n docker logs --tail 50 fde2e-hive-pg; exit 1; }
 
-log "迁移（hive 0001-0004 + site-worker 路由表；幂等）"
+log "迁移（hive 0001-0004 + site-worker 路由表 + tunnel 通道表；幂等）"
 "\${COMPOSE[@]}" run --rm -T --no-deps api node apps/api/src/cli/migrate.ts </dev/null
 "\${COMPOSE[@]}" run --rm -T --no-deps site-worker node apps/site-worker/src/cli/migrate.ts </dev/null
+"\${COMPOSE[@]}" run --rm -T --no-deps tunnel-worker node apps/tunnel-worker/src/cli/migrate.ts </dev/null
 
 log "启动全栈"
 "\${COMPOSE[@]}" up -d --remove-orphans
 
 log "等待容器健康"
-for svc in fde2e-hive-api fde2e-hive-site-worker fde2e-hive-webrtc-worker fde2e-hive-turn; do
+for svc in fde2e-hive-api fde2e-hive-site-worker fde2e-hive-webrtc-worker fde2e-hive-turn fde2e-hive-tunnel-worker fde2e-hive-frps; do
   ok=0
   for i in \$(seq 1 45); do
     st=\$(sudo -n docker inspect -f '{{.State.Health.Status}}' "\$svc" 2>/dev/null || true)
@@ -257,11 +282,16 @@ curl -fsS --max-time 5 http://127.0.0.1:8805/healthz
 printf '\n'
 curl -fsS --max-time 5 http://127.0.0.1:8806/healthz
 printf '\n'
+curl -fsS --max-time 5 http://127.0.0.1:8807/healthz
+printf '\n'
+curl -fsS --max-time 5 http://127.0.0.1:17001/healthz
+printf '\n'
 
 log "部署摘要"
 "\${COMPOSE[@]}" ps
 sudo -n docker stats --no-stream --format 'table {{.Name}}\t{{.MemUsage}}\t{{.MemPerc}}' \\
-  fde2e-hive-pg fde2e-hive-api fde2e-hive-site-worker fde2e-hive-webrtc-worker fde2e-hive-turn
+  fde2e-hive-pg fde2e-hive-api fde2e-hive-site-worker fde2e-hive-webrtc-worker fde2e-hive-turn \\
+  fde2e-hive-tunnel-worker fde2e-hive-frps
 rm -f '/tmp/fde2e-hive-src-$TAG.tar.gz' '/tmp/fde2e-hive-web-$TAG.tar.gz'
 REMOTE
 
@@ -269,5 +299,9 @@ scp -q "$REMOTE_SCRIPT" "$SERVER_ALIAS:/tmp/fde2e-hive-remote-$TAG.sh"
 log "6/8 远程构建/迁移/启动（日志流式）"
 ssh -o BatchMode=yes "$SERVER_ALIAS" "bash /tmp/fde2e-hive-remote-$TAG.sh; rc=\$?; rm -f /tmp/fde2e-hive-remote-$TAG.sh; exit \$rc"
 
-log "7/8 部署完成（镜像 tag ${TAG}）"
+if [ "$SKIP_IMAGES" -eq 0 ]; then
+  log "7/8 部署完成（镜像 tag ${TAG}）"
+else
+  log "7/8 部署完成（--skip-images：沿用 .env 的 HIVE_IMAGE_TAG；本次构建 tag ${TAG} 仅用于源码/SPA 打包）"
+fi
 log "8/8 后续：OpenResty vhost/证书按 deploy/hive/README.md §4 执行；凭据文件 $REMOTE_ROOT/secrets/admin-initial（600）"

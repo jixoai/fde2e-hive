@@ -1,4 +1,7 @@
-# fde2e 生产 frps（官方通道数据面）——独立于 dev frps 13600/13601
+# fde2e 生产 frps（官方通道数据面）——独立栈备选，独立于 dev frps 13600/13601
+#
+# 注意：S6b 实际生产落位在 deploy/hive/docker-compose.yml 的 frps 服务（bridge，与
+# site.worker 同网络，vhost 不发布宿主）。本文件保留给「不并入 hive compose」的部署形态。
 #
 # 上线（S6，Linux 服务器）：
 #   1. 复制 .env.example 为 .env 并生成随机 token/密码（见 README）

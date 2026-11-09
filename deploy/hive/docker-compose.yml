@@ -1,4 +1,4 @@
-# FDE2E Hive 生产栈（PG + hive API + site.worker + webrtc.worker + 公共 TURN）
+# FDE2E Hive 生产栈（PG + hive API + site.worker + webrtc.worker + tunnel.worker + TURN + frps）
 #
 # 运行目录约定（服务器）：compose 从仓库源码检出运行，env 与数据在固定宿主路径：
 #   /opt/fde2e/hive/.env            600（本文件由 deploy.sh 生成/复用；勿入库）
@@ -7,9 +7,13 @@
 #   /opt/fde2e/hive/web/            SPA dist（OpenResty 直接静态服务）
 #   /opt/fde2e/hive/src/            源码检出（docker compose build 上下文）
 #
-# 端口（仅回环；公网只经 OpenResty 443）：
+# 端口（仅回环；公网只经 OpenResty 443 与 frps 13790）：
 #   127.0.0.1:5433  PG     127.0.0.1:8804  api
 #   127.0.0.1:8805  site   127.0.0.1:8806  webrtc
+#   127.0.0.1:8807  tunnel.worker（frps plugin 走容器网络 tunnel-worker:8807）
+#   0.0.0.0:13790   frps 控制口（frpc 登录；TLS 强制；SWAS 防火墙放行）
+#   127.0.0.1:17001 frps dashboard/healthz（仅回环）
+#   18080           frps vhost（**不发布宿主**；仅 compose 网络内 frps:18080，site.worker 反向代理）
 #   3479/tcp+udp    公共 TURN 监听（SWAS 防火墙放行）
 #   49310-49350/udp TURN relay（与 omni 内部 49210-49250 隔离）
 #
@@ -87,6 +91,18 @@ services:
       SITE_WORKER_TIMEOUT_MS: "5000"
       SUB_ACCOUNT_LIMIT: "5"
       DOMAIN_COOLDOWN_DAYS: "30"
+      # 官方通道（tunnel.worker；S6b）。frpc 展示地址＝公网 13790（TLS 强制）。
+      TUNNEL_WORKER_BASE_URL: http://tunnel-worker:8807
+      TUNNEL_WORKER_TIMEOUT_MS: "5000"
+      TUNNEL_SERVICE_SECRET: ${TUNNEL_SERVICE_SECRET:?TUNNEL_SERVICE_SECRET 未设置}
+      TUNNEL_FRPS_SERVER_ADDR: ${TUNNEL_FRPS_SERVER_ADDR:-tunnel.fde2e.com}
+      TUNNEL_FRPS_SERVER_PORT: "${TUNNEL_FRPS_SERVER_PORT:-13790}"
+      TUNNEL_FRPS_TLS: "true"
+      TUNNEL_DEFAULT_TARGET_HOST: ${TUNNEL_DEFAULT_TARGET_HOST:-127.0.0.1}
+      TUNNEL_DEFAULT_TARGET_PORT: "${TUNNEL_DEFAULT_TARGET_PORT:-8788}"
+      TUNNEL_MAX_ACTIVE_CHANNELS: "${TUNNEL_MAX_ACTIVE_CHANNELS:-5}"
+      TUNNEL_DAILY_CREATE_LIMIT: "${TUNNEL_DAILY_CREATE_LIMIT:-10}"
+      TUNNEL_DEFAULT_EXPIRES_DAYS: "${TUNNEL_DEFAULT_EXPIRES_DAYS:-30}"
     mem_limit: 192m
     security_opt:
       - no-new-privileges:true
@@ -124,6 +140,50 @@ services:
       - no-new-privileges:true
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8805/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+  # 官方通道控制面（S6b）：hive → tunnel.worker → site.worker 路由 + frps plugin 每通道鉴权。
+  # 与 hive 同库（tunnel_channels/tunnel_events，独立迁移表）；frps vhost 走容器网络 frps:18080。
+  tunnel-worker:
+    image: fde2e/hive-tunnel-worker:${HIVE_IMAGE_TAG:-local}
+    build:
+      context: ../..
+      dockerfile: deploy/hive/Dockerfile.tunnel-worker
+      args:
+        NPM_REGISTRY: ${NPM_REGISTRY:-}
+    container_name: fde2e-hive-tunnel-worker
+    restart: unless-stopped
+    depends_on:
+      pg:
+        condition: service_healthy
+      site-worker:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${HIVE_TUNNEL_PORT:-8807}:8807"
+    environment:
+      NODE_ENV: production
+      HOST: 0.0.0.0
+      PORT: "8807"
+      DATABASE_URL: postgres://hive:${POSTGRES_PASSWORD:?}@pg:5432/hive
+      TUNNEL_SERVICE_SECRET: ${TUNNEL_SERVICE_SECRET:?}
+      SITE_WORKER_BASE_URL: http://site-worker:8805
+      SITE_WORKER_SERVICE_SECRET: ${SERVICE_SECRET:?}
+      SITE_WORKER_TIMEOUT_MS: "5000"
+      # site.worker 在 compose 网络内反向代理到 frps vhost（不发布宿主）
+      FRPS_VHOST_URL: http://frps:18080
+      FRPS_PLUGIN_SECRET: ${FRPS_PLUGIN_SECRET:?FRPS_PLUGIN_SECRET 未设置}
+      TUNNEL_MAX_ACTIVE_CHANNELS: "${TUNNEL_MAX_ACTIVE_CHANNELS:-5}"
+      TUNNEL_DAILY_CREATE_LIMIT: "${TUNNEL_DAILY_CREATE_LIMIT:-10}"
+      TUNNEL_DEFAULT_EXPIRES_DAYS: "${TUNNEL_DEFAULT_EXPIRES_DAYS:-30}"
+      TUNNEL_REAP_INTERVAL_MS: "60000"
+    mem_limit: 96m
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8807/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
       interval: 30s
       timeout: 5s
       retries: 3
@@ -218,6 +278,53 @@ services:
       timeout: 5s
       retries: 3
       start_period: 15s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  # 生产 frps（官方通道数据面，S6b）：控制口 13790 公网；vhost 只在 compose 网络内
+  # （frps:18080，不发布宿主）；dashboard/healthz 仅回环；server plugin 指向 tunnel-worker。
+  # 与 dev frps（13600/13601）完全隔离：独立容器/配置/vhost 口。
+  frps:
+    image: fatedier/frps:v0.62.1
+    container_name: fde2e-hive-frps
+    restart: unless-stopped
+    depends_on:
+      tunnel-worker:
+        condition: service_healthy
+    ports:
+      - "${FRPS_BIND_PORT:-13790}:13790"
+      - "127.0.0.1:${FRPS_ADMIN_PORT:-17001}:17001"
+    environment:
+      # 容器内固定监听口；宿主口由上面 ports 的 ${FRPS_BIND_PORT}/${FRPS_ADMIN_PORT} 决定
+      FRPS_BIND_PORT: "13790"
+      FRPS_PROXY_BIND_ADDR: "0.0.0.0"
+      FRPS_VHOST_HTTP_PORT: "18080"
+      FRPS_SUBDOMAIN_HOST: ${FRPS_SUBDOMAIN_HOST:-site.fde2e.com}
+      FRPS_ADMIN_ADDR: "0.0.0.0"
+      FRPS_ADMIN_PORT: "17001"
+      FRPS_ADMIN_USER: ${FRPS_ADMIN_USER:-admin}
+      FRPS_ADMIN_PASSWORD: ${FRPS_ADMIN_PASSWORD:?FRPS_ADMIN_PASSWORD 未设置}
+      FRPS_PLUGIN_ADDR: tunnel-worker:8807
+      FRPS_PLUGIN_PATH: /frps/plugin/${FRPS_PLUGIN_SECRET:?FRPS_PLUGIN_SECRET 未设置}
+    volumes:
+      - ../tunnel/frps.toml:/etc/frp/frps.toml:ro
+    command: ["-c", "/etc/frp/frps.toml"]
+    mem_limit: 64m
+    security_opt:
+      - no-new-privileges:true
+    ulimits:
+      nofile:
+        soft: 65535
+        hard: 65535
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O - http://127.0.0.1:17001/healthz >/dev/null || exit 1"]
+      interval: 10s
+      timeout: 3s
+      retries: 6
+      start_period: 5s
     logging:
       driver: json-file
       options:
