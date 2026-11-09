@@ -28,6 +28,21 @@ function InfoRow({ label, value }: { label: string; value: React.ReactNode }) {
   );
 }
 
+/** 角色值中文化（服务端枚举 → 界面文案；未知枚举原样保留） */
+const ROLE_LABELS: Record<string, string> = {
+  admin: "管理员",
+  user: "普通用户",
+};
+
+function roleLabel(role: string | null | undefined): string {
+  const roles = String(role ?? "")
+    .split(",")
+    .map((entry) => entry.trim())
+    .filter(Boolean);
+  if (roles.length === 0) return ROLE_LABELS.user;
+  return roles.map((entry) => ROLE_LABELS[entry] ?? entry).join("、");
+}
+
 export function AccountPage() {
   const me = useMe();
   const logout = useLogout();
@@ -145,7 +160,7 @@ export function AccountPage() {
                   : "开放注册"
             }
           />
-          <InfoRow label="角色" value={account.role ?? "user"} />
+          <InfoRow label="角色" value={roleLabel(account.role)} />
           <InfoRow label="创建时间" value={format(new Date(account.createdAt), "yyyy-MM-dd HH:mm")} />
         </CardContent>
       </Card>

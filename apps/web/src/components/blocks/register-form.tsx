@@ -281,7 +281,8 @@ export function RegisterForm({
         </CardContent>
       </Card>
       <FieldDescription className="px-6 text-center">
-        注册即表示同意平台服务条款；用户名创建后不可修改。
+        注册即表示同意平台服务条款；
+        <span className="whitespace-nowrap">用户名创建后不可修改</span>。
       </FieldDescription>
     </div>
   );

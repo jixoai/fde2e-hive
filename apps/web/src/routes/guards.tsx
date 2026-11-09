@@ -3,10 +3,13 @@
 // RequireAuth：未登录 → /login（带 from）；mustChangePassword=true → 强制 /change-password
 // （design §1.4 强改密门的客户端对偶；服务端 403 E_PASSWORD_CHANGE_REQUIRED 兜底）。
 // RequireAdmin：非 admin → 403 空态（spec「非管理员拒绝」）。
+// 守卫页统一品牌框架（P2 修复）：加载/失败/403/404 均带品牌头部（BrandMark 单源）；
+// 加载骨架含页面框架（标题＋副标题＋主按钮＋卡片块），亮暗与两种视口结构一致。
 import type * as React from "react";
 import { Link, Navigate, useLocation } from "react-router";
 import { ShieldAlertIcon } from "lucide-react";
 
+import { BrandMark } from "@/components/blocks/brand-mark";
 import { Button } from "@/components/ui/button";
 import {
   Empty,
@@ -19,38 +22,80 @@ import {
 import { Skeleton } from "@/components/ui/skeleton";
 import { useMe } from "@/lib/hooks";
 
-export function FullPageLoading() {
+/** 守卫页统一框架：品牌头部（与登录/注册/管理台侧栏同标识同尺寸）＋内容区 */
+function GuardFrame({ children }: { children: React.ReactNode }) {
   return (
-    <main className="flex min-h-svh items-center justify-center p-6">
-      <div className="flex w-full max-w-sm flex-col gap-3" role="status" aria-label="加载中">
-        <Skeleton className="h-6 w-32" />
-        <Skeleton className="h-4 w-full" />
-        <Skeleton className="h-4 w-2/3" />
+    <div className="flex min-h-svh flex-col">
+      <header className="flex h-16 shrink-0 items-center border-b px-4 lg:px-6">
+        <Link to="/" className="flex items-center gap-2 font-medium">
+          <BrandMark />
+          <span>FDE2E Hive</span>
+        </Link>
+      </header>
+      {children}
+    </div>
+  );
+}
+
+/** 页面框架骨架（统一形态）：标题＋副标题＋主按钮位＋卡片块 */
+function PageFrameSkeleton() {
+  return (
+    <div className="flex flex-col gap-4" role="status" aria-label="加载中">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-col gap-2">
+          <Skeleton className="h-7 w-32" />
+          <Skeleton className="h-4 w-64" />
+        </div>
+        <Skeleton className="h-8 w-24" />
       </div>
-    </main>
+      <Skeleton className="h-44 w-full rounded-xl" />
+      <Skeleton className="h-32 w-full rounded-xl" />
+    </div>
+  );
+}
+
+/**
+ * 全页加载骨架（会话/守卫门）。chrome=false 供已带壳页面（如管理台内容区）内联使用。
+ */
+export function FullPageLoading({ chrome = true }: { chrome?: boolean }) {
+  if (!chrome) {
+    return (
+      <div className="mx-auto flex w-full max-w-3xl flex-1 flex-col p-4 pt-4 lg:p-6">
+        <PageFrameSkeleton />
+      </div>
+    );
+  }
+  return (
+    <GuardFrame>
+      <div className="mx-auto flex w-full max-w-3xl flex-1 flex-col p-4 pt-4 lg:p-6">
+        <PageFrameSkeleton />
+      </div>
+    </GuardFrame>
   );
 }
 
 function ErrorScreen({ message }: { message: string }) {
   return (
-    <main className="flex min-h-svh items-center justify-center p-6">
-      <Empty className="border">
-        <EmptyHeader>
-          <EmptyTitle>加载失败</EmptyTitle>
-          <EmptyDescription>{message}</EmptyDescription>
-        </EmptyHeader>
-        <EmptyContent>
-          <Button
-            variant="outline"
-            onClick={() => {
-              window.location.reload();
-            }}
-          >
-            重试
-          </Button>
-        </EmptyContent>
-      </Empty>
-    </main>
+    <GuardFrame>
+      <div className="flex flex-1 items-center justify-center p-6">
+        <Empty className="border">
+          <EmptyHeader>
+            <EmptyTitle>加载失败</EmptyTitle>
+            <EmptyDescription>{message}</EmptyDescription>
+          </EmptyHeader>
+          <EmptyContent>
+            <Button
+              variant="outline"
+              onClick={() => {
+                window.location.reload();
+              }}
+            >
+              重试
+            </Button>
+          </EmptyContent>
+        </Empty>
+      </div>
+    </GuardFrame>
   );
 }
 
@@ -86,22 +131,24 @@ export function RequireAdmin({ children }: { children: React.ReactNode }) {
     .map((role) => role.trim());
   if (!roles.includes("admin")) {
     return (
-      <main className="flex min-h-svh items-center justify-center p-6">
-        <Empty className="border">
-          <EmptyHeader>
-            <EmptyMedia variant="icon">
-              <ShieldAlertIcon />
-            </EmptyMedia>
-            <EmptyTitle>需要管理员权限</EmptyTitle>
-            <EmptyDescription>当前账号没有访问管理台的权限。</EmptyDescription>
-          </EmptyHeader>
-          <EmptyContent>
-            <Button variant="outline" render={<Link to="/" />}>
-              返回账户中心
-            </Button>
-          </EmptyContent>
-        </Empty>
-      </main>
+      <GuardFrame>
+        <div className="flex flex-1 items-center justify-center p-6">
+          <Empty className="border">
+            <EmptyHeader>
+              <EmptyMedia variant="icon">
+                <ShieldAlertIcon />
+              </EmptyMedia>
+              <EmptyTitle>需要管理员权限</EmptyTitle>
+              <EmptyDescription>当前账号没有访问管理台的权限。</EmptyDescription>
+            </EmptyHeader>
+            <EmptyContent>
+              <Button variant="outline" render={<Link to="/" />}>
+                返回账户中心
+              </Button>
+            </EmptyContent>
+          </Empty>
+        </div>
+      </GuardFrame>
     );
   }
   return <>{children}</>;
@@ -109,18 +156,20 @@ export function RequireAdmin({ children }: { children: React.ReactNode }) {
 
 export function NotFoundPage() {
   return (
-    <main className="flex min-h-svh items-center justify-center p-6">
-      <Empty className="border">
-        <EmptyHeader>
-          <EmptyTitle>页面不存在</EmptyTitle>
-          <EmptyDescription>你访问的路径不存在或已迁移。</EmptyDescription>
-        </EmptyHeader>
-        <EmptyContent>
-          <Button variant="outline" render={<Link to="/" />}>
-            回到首页
-          </Button>
-        </EmptyContent>
-      </Empty>
-    </main>
+    <GuardFrame>
+      <div className="flex flex-1 items-center justify-center p-6">
+        <Empty className="border">
+          <EmptyHeader>
+            <EmptyTitle>页面不存在</EmptyTitle>
+            <EmptyDescription>你访问的路径不存在或已迁移。</EmptyDescription>
+          </EmptyHeader>
+          <EmptyContent>
+            <Button variant="outline" render={<Link to="/" />}>
+              回到首页
+            </Button>
+          </EmptyContent>
+        </Empty>
+      </div>
+    </GuardFrame>
   );
 }

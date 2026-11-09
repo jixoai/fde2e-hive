@@ -101,6 +101,14 @@ const STATUS_META: Record<InviteStatus, { label: string; className: string }> = 
   revoked: { label: "已吊销", className: "" },
 };
 
+/**
+ * 390 视口表格策略（与 accounts 页逐字一致）：受控横向滚动 + 「操作」列常驻右侧。
+ * 官方 Table 自身容器（overflow-x-auto）承担横滚；此处仅给行操作列加 sticky 与不透明底
+ * （group-hover 与行悬停同步），并以表级 min-w 稳定空/加载/列表三态列宽；页面级不横溢。
+ */
+const STICKY_ACTIONS_HEAD = "sticky right-0 border-l bg-muted";
+const STICKY_ACTIONS_CELL = "sticky right-0 border-l bg-background group-hover:bg-muted/50";
+
 function StatusBadge({ status }: { status: InviteStatus }) {
   const meta = STATUS_META[status];
   return (
@@ -232,7 +240,9 @@ export function AdminInvitesPage() {
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h1 className="cn-font-heading text-lg font-semibold">邀请码</h1>
-          <p className="text-sm text-muted-foreground">共 {total} 个邀请码</p>
+          <p className="text-sm text-muted-foreground">
+            {query.isError ? "列表暂不可用" : `共 ${total} 个邀请码`}
+          </p>
         </div>
         <Button size="sm" onClick={() => setCreateOpen(true)}>
           <PlusIcon data-icon="inline-start" />
@@ -252,135 +262,150 @@ export function AdminInvitesPage() {
         </Alert>
       )}
 
-      <div className="overflow-x-auto rounded-lg border">
-        <Table>
-          <TableHeader className="bg-muted">
-            {table.getHeaderGroups().map((headerGroup) => (
-              <TableRow key={headerGroup.id}>
-                {headerGroup.headers.map((header) => (
-                  <TableHead key={header.id} colSpan={header.colSpan}>
-                    {header.isPlaceholder ? null : <FlexRender header={header} />}
-                  </TableHead>
-                ))}
-              </TableRow>
-            ))}
-          </TableHeader>
-          <TableBody>
-            {query.isPending && items.length === 0 ? (
-              Array.from({ length: 4 }).map((_, index) => (
-                <TableRow key={`skeleton-${index}`}>
-                  <TableCell colSpan={columns.length}>
-                    <Skeleton className="h-6 w-full" />
-                  </TableCell>
-                </TableRow>
-              ))
-            ) : table.getRowModel().rows.length === 0 ? (
-              <TableRow>
-                <TableCell colSpan={columns.length}>
-                  <Empty className="border-0">
-                    <EmptyHeader>
-                      <EmptyTitle>暂无邀请码</EmptyTitle>
-                      <EmptyDescription>
-                        点击右上角「创建邀请码」生成第一个邀请码（默认单次使用）。
-                      </EmptyDescription>
-                    </EmptyHeader>
-                  </Empty>
-                </TableCell>
-              </TableRow>
-            ) : (
-              table.getRowModel().rows.map((row) => (
-                <TableRow key={row.id}>
-                  {row.getVisibleCells().map((cell) => (
-                    <TableCell key={cell.id}>
-                      <FlexRender cell={cell} />
-                    </TableCell>
-                  ))}
-                </TableRow>
-              ))
-            )}
-          </TableBody>
-        </Table>
-      </div>
+      {!query.isError && (
+        <>
+          <p className="text-xs text-muted-foreground md:hidden">
+            左右滑动查看全部列（「操作」固定在右侧）
+          </p>
 
-      <div className="flex items-center justify-between px-1">
-        <div className="hidden flex-1 text-sm text-muted-foreground lg:flex">
-          {query.isFetching && items.length > 0 ? (
-            <span className="inline-flex items-center gap-1">
-              <Spinner className="size-3" /> 刷新中
-            </span>
-          ) : (
-            `共 ${total} 条`
-          )}
-        </div>
-        <div className="flex w-full items-center gap-8 lg:w-fit">
-          <div className="hidden items-center gap-2 lg:flex">
-            <span className="text-sm font-medium">每页</span>
-            <Select
-              value={`${pageSize}`}
-              onValueChange={(value) => setPageSize(Number(value))}
-              items={[10, 20, 50].map((size) => ({ label: `${size}`, value: `${size}` }))}
-            >
-              <SelectTrigger size="sm" className="w-20">
-                <SelectValue placeholder={pageSize} />
-              </SelectTrigger>
-              <SelectContent side="top">
-                <SelectGroup>
-                  {[10, 20, 50].map((size) => (
-                    <SelectItem key={size} value={`${size}`}>
-                      {size}
-                    </SelectItem>
-                  ))}
-                </SelectGroup>
-              </SelectContent>
-            </Select>
+          <div className="overflow-hidden rounded-lg border">
+            <Table className="min-w-[44rem]">
+              <TableHeader className="bg-muted">
+                {table.getHeaderGroups().map((headerGroup) => (
+                  <TableRow key={headerGroup.id}>
+                    {headerGroup.headers.map((header) => (
+                      <TableHead
+                        key={header.id}
+                        colSpan={header.colSpan}
+                        className={header.column.id === "actions" ? STICKY_ACTIONS_HEAD : undefined}
+                      >
+                        {header.isPlaceholder ? null : <FlexRender header={header} />}
+                      </TableHead>
+                    ))}
+                  </TableRow>
+                ))}
+              </TableHeader>
+              <TableBody>
+                {query.isPending && items.length === 0 ? (
+                  Array.from({ length: 4 }).map((_, index) => (
+                    <TableRow key={`skeleton-${index}`}>
+                      <TableCell colSpan={columns.length}>
+                        <Skeleton className="h-6 w-full" />
+                      </TableCell>
+                    </TableRow>
+                  ))
+                ) : table.getRowModel().rows.length === 0 ? (
+                  <TableRow>
+                    <TableCell colSpan={columns.length} className="whitespace-normal">
+                      <Empty className="border-0 max-md:items-start max-md:text-left">
+                        <EmptyHeader className="max-md:max-w-[17rem] max-md:items-start max-md:text-left">
+                          <EmptyTitle>暂无邀请码</EmptyTitle>
+                          <EmptyDescription>
+                            点击右上角「创建邀请码」生成第一个邀请码（默认单次使用）。
+                          </EmptyDescription>
+                        </EmptyHeader>
+                      </Empty>
+                    </TableCell>
+                  </TableRow>
+                ) : (
+                  table.getRowModel().rows.map((row) => (
+                    <TableRow key={row.id} className="group">
+                      {row.getVisibleCells().map((cell) => (
+                        <TableCell
+                          key={cell.id}
+                          className={cell.column.id === "actions" ? STICKY_ACTIONS_CELL : undefined}
+                        >
+                          <FlexRender cell={cell} />
+                        </TableCell>
+                      ))}
+                    </TableRow>
+                  ))
+                )}
+              </TableBody>
+            </Table>
           </div>
-          <div className="flex w-fit items-center justify-center text-sm font-medium">
-            第 {page} / {pageCount} 页
+
+          <div className="flex items-center justify-between px-1">
+            <div className="hidden flex-1 text-sm text-muted-foreground lg:flex">
+              {query.isFetching && items.length > 0 ? (
+                <span className="inline-flex items-center gap-1">
+                  <Spinner className="size-3" /> 刷新中
+                </span>
+              ) : (
+                `共 ${total} 条`
+              )}
+            </div>
+            <div className="flex w-full items-center gap-8 lg:w-fit">
+              <div className="hidden items-center gap-2 lg:flex">
+                <span className="text-sm font-medium">每页</span>
+                <Select
+                  value={`${pageSize}`}
+                  onValueChange={(value) => setPageSize(Number(value))}
+                  items={[10, 20, 50].map((size) => ({ label: `${size}`, value: `${size}` }))}
+                >
+                  <SelectTrigger size="sm" className="w-20">
+                    <SelectValue placeholder={pageSize} />
+                  </SelectTrigger>
+                  <SelectContent side="top">
+                    <SelectGroup>
+                      {[10, 20, 50].map((size) => (
+                        <SelectItem key={size} value={`${size}`}>
+                          {size}
+                        </SelectItem>
+                      ))}
+                    </SelectGroup>
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="flex w-fit items-center justify-center text-sm font-medium">
+                第 {page} / {pageCount} 页
+              </div>
+              <div className="ml-auto flex items-center gap-2 lg:ml-0">
+                <Button
+                  variant="outline"
+                  className="hidden size-8 lg:flex"
+                  size="icon"
+                  onClick={() => setPage(1)}
+                  disabled={page <= 1}
+                >
+                  <span className="sr-only">首页</span>
+                  <ChevronsLeftIcon />
+                </Button>
+                <Button
+                  variant="outline"
+                  className="size-8"
+                  size="icon"
+                  onClick={() => setPage((current) => Math.max(1, current - 1))}
+                  disabled={page <= 1}
+                >
+                  <span className="sr-only">上一页</span>
+                  <ChevronLeftIcon />
+                </Button>
+                <Button
+                  variant="outline"
+                  className="size-8"
+                  size="icon"
+                  onClick={() => setPage((current) => Math.min(pageCount, current + 1))}
+                  disabled={page >= pageCount}
+                >
+                  <span className="sr-only">下一页</span>
+                  <ChevronRightIcon />
+                </Button>
+                <Button
+                  variant="outline"
+                  className="hidden size-8 lg:flex"
+                  size="icon"
+                  onClick={() => setPage(pageCount)}
+                  disabled={page >= pageCount}
+                >
+                  <span className="sr-only">末页</span>
+                  <ChevronsRightIcon />
+                </Button>
+              </div>
+            </div>
           </div>
-          <div className="ml-auto flex items-center gap-2 lg:ml-0">
-            <Button
-              variant="outline"
-              className="hidden size-8 lg:flex"
-              size="icon"
-              onClick={() => setPage(1)}
-              disabled={page <= 1}
-            >
-              <span className="sr-only">首页</span>
-              <ChevronsLeftIcon />
-            </Button>
-            <Button
-              variant="outline"
-              className="size-8"
-              size="icon"
-              onClick={() => setPage((current) => Math.max(1, current - 1))}
-              disabled={page <= 1}
-            >
-              <span className="sr-only">上一页</span>
-              <ChevronLeftIcon />
-            </Button>
-            <Button
-              variant="outline"
-              className="size-8"
-              size="icon"
-              onClick={() => setPage((current) => Math.min(pageCount, current + 1))}
-              disabled={page >= pageCount}
-            >
-              <span className="sr-only">下一页</span>
-              <ChevronRightIcon />
-            </Button>
-            <Button
-              variant="outline"
-              className="hidden size-8 lg:flex"
-              size="icon"
-              onClick={() => setPage(pageCount)}
-              disabled={page >= pageCount}
-            >
-              <span className="sr-only">末页</span>
-              <ChevronsRightIcon />
-            </Button>
-          </div>
-        </div>
-      </div>
+        </>
+      )}
 
       <CreateInviteDialog
         open={createOpen}

@@ -29,7 +29,7 @@ const AdminSettingsPage = lazy(() =>
 );
 
 function SuspensePage({ children }: { children: React.ReactNode }) {
-  return <Suspense fallback={<FullPageLoading />}>{children}</Suspense>;
+  return <Suspense fallback={<FullPageLoading chrome={false} />}>{children}</Suspense>;
 }
 
 export const router = createBrowserRouter([

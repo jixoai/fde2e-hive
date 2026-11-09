@@ -1,11 +1,11 @@
 // FDE2E Hive web —— /login 页（收编 shadcn 官方 block login-03 的 page 壳）
 //
 // 官方出处：https://ui.shadcn.com/r/styles/base-nova/login-03.json（page.tsx）
-// 机械适配：IconPlaceholder → lucide 单色（ShapesIcon）；import 路径改本仓别名。
+// 机械适配：IconPlaceholder → 本仓品牌标识单源 BrandMark（lucide ShapesIcon 单色）；import 路径改本仓别名。
 // 业务接线：登录表单（统一失败文案/限流提示/强改密跳转）＋按注册策略显隐注册入口。
 import { Link } from "react-router";
-import { ShapesIcon } from "lucide-react";
 
+import { BrandMark } from "@/components/blocks/brand-mark";
 import { LoginForm } from "@/components/blocks/login-form";
 import { useRegistrationPolicy } from "@/lib/hooks";
 
@@ -17,9 +17,7 @@ export function LoginPage() {
     <div className="flex min-h-svh flex-col items-center justify-center gap-6 bg-muted p-6 md:p-10">
       <div className="flex w-full max-w-sm flex-col gap-6">
         <Link to="/" className="flex items-center gap-2 self-center font-medium">
-          <div className="flex size-6 items-center justify-center rounded-md bg-primary text-primary-foreground">
-            <ShapesIcon className="size-4" />
-          </div>
+          <BrandMark />
           FDE2E Hive
         </Link>
         <LoginForm />
