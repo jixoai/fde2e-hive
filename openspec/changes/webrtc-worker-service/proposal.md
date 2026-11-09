@@ -18,14 +18,14 @@ WebRTC 二期（S4）需要一条**公共 TURN 数据面**（独立 coturn 栈�
     按 `account` / `sub` 签发 coturn REST 临时凭证（`username=<expiry>:<sub>`，
     `password=base64(HMAC-SHA1(TURN_SECRET, username))`）；TTL 默认 3600s 可配。
   - 配额：并发有效凭证数 + 24h 滚动日额度（`usage_quotas` / `turn_credentials`，
-    迁移 `0003`）；封禁账号拒绝签发（403）；超额 429 + `Retry-After`。
+    迁移 `0004`）；封禁账号拒绝签发（403）；超额 429 + `Retry-After`。
   - 审计 `turn.credential.issue` / `turn.credential.denied` / 配额与封禁管理动作
     （`webrtc_events`，**不含密码/凭证明文**）。
   - `GET /v1/ice`：无鉴权仅返回公共 STUN（保持一期响应形态与缓存语义）；携服务令牌 +
     `account` 时返回 STUN + 带临时凭证的 TURN。
   - `GET /healthz`：DB 存活 + coturn 可达探针（STUN Binding，UDP）。
   - 管理 API（服务令牌）：配额读写、封禁/解封、用量统计、活跃凭证查询。
-- **新增迁移 `db/migrations/0003_webrtc_worker.sql`**：`turn_credentials` /
+- **新增迁移 `db/migrations/0004_webrtc_worker.sql`**：`turn_credentials` /
   `usage_quotas` / `webrtc_events`（无价格字段；时间一律 timestamptz）。
 - **新增 `deploy/webrtc-worker/`**：公共 TURN 独立栈（coturn `--use-auth-secret`、
   监听 `3479/udp+tcp`、relay `49310-49350/udp`，与一期 STUN 3478、omni 内部 TURN

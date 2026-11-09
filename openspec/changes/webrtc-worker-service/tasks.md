@@ -8,9 +8,9 @@
 - [x] **T1.1 工作区骨架**：新增 `apps/webrtc-worker`（Node 24+TS+Hono、同 workspace、
   tsconfig/vitest/package scripts），根脚本接入 typecheck/test。
   - 验收：`pnpm --filter @fde2e-hive/webrtc-worker typecheck` 0 错；可起进程。
-- [x] **T1.2 迁移 0003**：`db/migrations/0003_webrtc_worker.sql`（`turn_credentials` /
+- [x] **T1.2 迁移 0004**：`db/migrations/0004_webrtc_worker.sql`（`turn_credentials` /
   `usage_quotas` / `webrtc_events` + 索引；无价格字段）。
-  - 验收：空库 0001→0003 一次成功、重跑幂等；hive 既有测试不受影响。
+  - 验收：空库 0001→0004 一次成功、重跑幂等；hive 既有测试不受影响。
 - [x] **T1.3 配置与 DB 层**：env 解析（必填/范围/夹逼）、连接池、迁移 CLI、配置告警。
   - 验收：缺 `SERVICE_SECRET`/`TURN_SECRET` 拒绝启动；非法 TTL/配额回退并告警。
 

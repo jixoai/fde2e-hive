@@ -2,7 +2,7 @@
 
 一期 `feat-webrtc-public-stun` 只有公共 STUN（3478，无 relay/无凭证）。本目录交付二期
 （S4）的**公共 TURN 数据面**部署资产；凭证控制面代码在 `apps/webrtc-worker`（同仓库，
-迁移 `db/migrations/0003_webrtc_worker.sql`）。
+迁移 `db/migrations/0004_webrtc_worker.sql`）。
 
 ## 1. 拓扑与隔离
 

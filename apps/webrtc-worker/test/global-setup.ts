@@ -11,7 +11,7 @@ function databaseNameOf(url: string): string {
 }
 
 /**
- * 全局 setup：建测试库（若不存在）+ 跑迁移链（0001→0003）。
+ * 全局 setup：建测试库（若不存在）+ 跑迁移链（0001→0004）。
  * 连接维护库（同实例的 hive）建库，再用测试库跑迁移。
  */
 export default async function globalSetup(): Promise<void> {

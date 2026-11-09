@@ -1,4 +1,4 @@
--- 0003_webrtc_worker.sql — WebRTC 二期控制面（webrtc-worker-service）
+-- 0004_webrtc_worker.sql — WebRTC 二期控制面（webrtc-worker-service）
 -- 归属：自建；价格永不入 schema（配额只做计数，价格在合同/套餐层）；时间一律 timestamptz。
 -- 与账户表无外键：account_id/sub 为跨服务不透明标识（hive user.id），保持服务解耦。
 

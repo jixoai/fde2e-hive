@@ -101,10 +101,10 @@ SIGNATURE      = 0c8e9d8af66ef536d4862aa4f5c654700d64ec1612d4f0175acb15695351de8
 
 > 该 secret 为**测试向量专用假值**；生产 `SERVICE_SECRET` 由部署方生成，禁止使用本值。
 
-## 3. 数据模型（迁移 0003）
+## 3. 数据模型（迁移 0004）
 
 ```sql
--- 0003_webrtc_worker.sql — WebRTC 二期控制面（价格永不入 schema；时间一律 timestamptz）
+-- 0004_webrtc_worker.sql — WebRTC 二期控制面（价格永不入 schema；时间一律 timestamptz）
 
 CREATE TABLE usage_quotas (                    -- 每账号（含子账号）配额与封禁态
   account_id       text PRIMARY KEY,
@@ -437,7 +437,8 @@ environment:
 - 未来 hive API 增加 `GET /api/webrtc/credentials`（登录会话）→ 服务端以
   `account=user.id` 调 worker → 返回 `iceServers`；浏览器不接触 `SERVICE_SECRET`。
   该路由属于后续 change（不在本期，避免把公共媒体凭证面与业务会话面耦合进首个落点）。
-- 迁移 0003 与 hive 现有迁移同链（`pnpm db:migrate` 一次应用 0001→0003）；
+- 迁移 0004 与 hive 现有迁移同链（`pnpm db:migrate` 一次应用 0001→0004；0003 为 S2
+  租户域名迁移，互不依赖）；
   worker 自带 `pnpm --filter @fde2e-hive/webrtc-worker db:migrate` 供独立部署。
 
 ## 10. 观测与审计
