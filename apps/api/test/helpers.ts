@@ -6,6 +6,12 @@ import { createApp, createDeps } from "../src/http/app.ts";
 import type { AppEnv } from "../src/http/middleware.ts";
 import { synthesizeEmail } from "../src/auth/index.ts";
 import { updateAccountFlags } from "../src/domain/accounts.ts";
+import {
+  SiteWorkerRequestError,
+  type SiteRoute,
+  type SiteWorkerClient,
+  type UpsertRouteInput,
+} from "../src/domain/siteWorker.ts";
 import type { Hono } from "hono";
 import type { AppDeps } from "../src/http/deps.ts";
 
@@ -29,11 +35,17 @@ export function testConfig(overrides: Partial<AppConfig> = {}): AppConfig {
     dbPoolMax: 20,
     invitePoolMax: 4,
     registrationConcurrency: 6,
+    serviceSecret: "test-service-secret-0123456789abcdef0123456789abcdef",
+    siteWorkerUrl: "http://127.0.0.1:15440",
+    siteWorkerTimeoutMs: 2000,
+    subAccountLimit: 5,
+    domainCooldownDays: 30,
     rateLimits: {
       loginPerIp: { ...defaultRateLimits.loginPerIp },
       loginPerUsername: { ...defaultRateLimits.loginPerUsername },
       registerPerIp: { ...defaultRateLimits.registerPerIp },
       usernameAvailablePerIp: { ...defaultRateLimits.usernameAvailablePerIp },
+      domainApplyPerIp: { ...defaultRateLimits.domainApplyPerIp },
     },
     ...overrides,
   };
@@ -54,11 +66,12 @@ export async function createTestApp(
   overrides: Partial<AppConfig> = {},
   poolOptions: { connectionTimeoutMs?: number; statementTimeoutMs?: number | null } = {},
   invitePoolOptions: { connectionTimeoutMs?: number; statementTimeoutMs?: number | null } = {},
+  siteWorker?: SiteWorkerClient,
 ): Promise<TestApp> {
   const config = testConfig(overrides);
   const pool = createPool(config.databaseUrl, { max: config.dbPoolMax, ...poolOptions });
   const invitePool = createPool(config.databaseUrl, { max: config.invitePoolMax, ...invitePoolOptions });
-  const deps = createDeps(config, pool, invitePool);
+  const deps = createDeps(config, pool, invitePool, siteWorker);
   const app = createApp(deps);
   const authContext = await deps.auth.$context;
   return {
@@ -82,7 +95,7 @@ export async function createTestApp(
 export async function resetTestDatabase(pool: Pool): Promise<void> {
   await pool.query(
     `TRUNCATE "user", session, account, verification, invites, invite_redemptions,
-              account_capabilities, auth_events, settings RESTART IDENTITY CASCADE`,
+              account_capabilities, auth_events, settings, user_domains RESTART IDENTITY CASCADE`,
   );
   await pool.query(
     `INSERT INTO settings (key, value) VALUES
@@ -230,4 +243,67 @@ export function asRecord(value: unknown): Record<string, unknown> {
 
 export function asArray(value: unknown): Array<Record<string, unknown>> {
   return Array.isArray(value) ? (value as Array<Record<string, unknown>>) : [];
+}
+
+/**
+ * 域名 API 测试的 fake site-worker 客户端（不触网）：
+ * 记录 upsert/revoke 调用，可注入下一次失败（不可用/冲突）验证 fail-closed 补偿。
+ */
+export class FakeSiteWorkerClient implements SiteWorkerClient {
+  readonly routes = new Map<string, SiteRoute>();
+  readonly upserts: UpsertRouteInput[] = [];
+  readonly revokes: string[] = [];
+  failNextUpsert: "unavailable" | "conflict" | null = null;
+  failNextRevoke = false;
+
+  async upsertRoute(input: UpsertRouteInput): Promise<SiteRoute> {
+    if (this.failNextUpsert === "unavailable") {
+      this.failNextUpsert = null;
+      throw new SiteWorkerRequestError(0, "E_UNAVAILABLE", "fake site-worker 不可用");
+    }
+    if (this.failNextUpsert === "conflict") {
+      this.failNextUpsert = null;
+      throw new SiteWorkerRequestError(409, "E_ROUTE_CONFLICT", "fake 路由冲突");
+    }
+    this.upserts.push(input);
+    const existing = this.routes.get(input.host);
+    const route: SiteRoute = {
+      host: input.host,
+      targetKind: input.targetKind,
+      target: input.target,
+      status: "active",
+      version: existing ? existing.version + 1 : 1,
+      domainId: input.domainId ?? null,
+      createdAt: existing?.createdAt ?? new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+      revokedAt: null,
+    };
+    this.routes.set(input.host, route);
+    return route;
+  }
+
+  async revokeRoute(host: string): Promise<{ revoked: boolean; route: SiteRoute | null }> {
+    if (this.failNextRevoke) {
+      this.failNextRevoke = false;
+      throw new SiteWorkerRequestError(0, "E_UNAVAILABLE", "fake site-worker 不可用");
+    }
+    this.revokes.push(host);
+    const existing = this.routes.get(host) ?? null;
+    if (!existing) return { revoked: false, route: null };
+    const route: SiteRoute = {
+      ...existing,
+      status: "revoked",
+      version: existing.version + 1,
+      revokedAt: new Date().toISOString(),
+    };
+    this.routes.set(host, route);
+    return { revoked: true, route };
+  }
+
+  async listRoutes(params: { status?: "active" | "revoked"; host?: string } = {}): Promise<SiteRoute[]> {
+    return [...this.routes.values()].filter(
+      (route) =>
+        (!params.status || route.status === params.status) && (!params.host || route.host === params.host),
+    );
+  }
 }

@@ -25,6 +25,11 @@ const config: AppConfig = {
   dbPoolMax: DEFAULT_DB_POOL_MAX,
   invitePoolMax: DEFAULT_INVITE_POOL_MAX,
   registrationConcurrency: DEFAULT_REGISTRATION_CONCURRENCY,
+  serviceSecret: null,
+  siteWorkerUrl: "http://127.0.0.1:15440",
+  siteWorkerTimeoutMs: 5000,
+  subAccountLimit: 5,
+  domainCooldownDays: 30,
   rateLimits: defaultRateLimits,
 };
 

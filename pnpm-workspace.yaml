@@ -1,5 +1,6 @@
 packages:
   - "apps/*"
+  - "packages/*"
 
 # pnpm 10+ 默认阻断依赖构建脚本；显式批准（白名单）本仓需要的原生构建
 minimumReleaseAgeExclude:

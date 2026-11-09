@@ -30,25 +30,41 @@ export type AppConfig = {
    * 无闸时并发 ≥ 池上限会自锁死。默认 6，且强制 ≤ floor((dbPoolMax-4)/2) 以永留裕量。
    */
   registrationConcurrency: number;
+  /** hive ↔ site-worker 共享 HMAC 密钥；缺失时域名同步接口返回 503（明确未配置） */
+  serviceSecret: string | null;
+  /** site-worker 内网地址（服务令牌调用的 base URL） */
+  siteWorkerUrl: string;
+  /** 服务互联调用超时（毫秒） */
+  siteWorkerTimeoutMs: number;
+  /** 每个父账号可拥有的子账号上限 */
+  subAccountLimit: number;
+  /** 域名释放后的冷却天数（同 fqdn 防抢注） */
+  domainCooldownDays: number;
   rateLimits: {
     loginPerIp: RateLimitPolicy;
     loginPerUsername: RateLimitPolicy;
     registerPerIp: RateLimitPolicy;
     usernameAvailablePerIp: RateLimitPolicy;
+    domainApplyPerIp: RateLimitPolicy;
   };
 };
 
-/** 设计 §5 基线：登录 10/15min/IP + 5/15min/用户名；注册 5/h/IP；预检宽松 */
+/** 设计 §5 基线：登录 10/15min/IP + 5/15min/用户名；注册 5/h/IP；预检宽松；域名申请 10/h/IP */
 export const defaultRateLimits: AppConfig["rateLimits"] = {
   loginPerIp: { limit: 10, windowMs: 15 * 60_000 },
   loginPerUsername: { limit: 5, windowMs: 15 * 60_000 },
   registerPerIp: { limit: 5, windowMs: 60 * 60_000 },
   usernameAvailablePerIp: { limit: 60, windowMs: 60_000 },
+  domainApplyPerIp: { limit: 10, windowMs: 60 * 60_000 },
 };
 
 export const DEFAULT_DB_POOL_MAX = 20;
 export const DEFAULT_INVITE_POOL_MAX = 4;
 export const DEFAULT_REGISTRATION_CONCURRENCY = 6;
+export const DEFAULT_SUB_ACCOUNT_LIMIT = 5;
+export const DEFAULT_DOMAIN_COOLDOWN_DAYS = 30;
+export const DEFAULT_SITE_WORKER_URL = "http://127.0.0.1:15440";
+export const DEFAULT_SITE_WORKER_TIMEOUT_MS = 5000;
 /** 共享池里给非建号路径留的余量（审计写入/会话读取/管理面等） */
 export const POOL_RESERVED_CONNECTIONS = 4;
 
@@ -109,6 +125,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   );
   const registrationConcurrency = Math.min(requestedConcurrency, maxSafeConcurrency);
   const hostsEnv = env.BETTER_AUTH_ALLOWED_HOSTS?.trim();
+  const serviceSecret = env.SERVICE_SECRET?.trim() || null;
+  if (serviceSecret !== null && serviceSecret.length < 32) {
+    throw new Error("SERVICE_SECRET 长度须 ≥32（openssl rand -base64 48）");
+  }
   const allowedHosts = hostsEnv
     ? hostsEnv
         .split(",")
@@ -134,6 +154,21 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     dbPoolMax,
     invitePoolMax: readInt(env.DB_INVITE_POOL_MAX, DEFAULT_INVITE_POOL_MAX, 1, 32),
     registrationConcurrency,
+    serviceSecret,
+    siteWorkerUrl: env.SITE_WORKER_BASE_URL?.trim() || DEFAULT_SITE_WORKER_URL,
+    siteWorkerTimeoutMs: readInt(
+      env.SITE_WORKER_TIMEOUT_MS,
+      DEFAULT_SITE_WORKER_TIMEOUT_MS,
+      500,
+      60_000,
+    ),
+    subAccountLimit: readInt(env.SUB_ACCOUNT_LIMIT, DEFAULT_SUB_ACCOUNT_LIMIT, 1, 100),
+    domainCooldownDays: readInt(
+      env.DOMAIN_COOLDOWN_DAYS,
+      DEFAULT_DOMAIN_COOLDOWN_DAYS,
+      0,
+      365,
+    ),
     rateLimits: defaultRateLimits,
   };
 }
@@ -174,6 +209,19 @@ export function configWarnings(env: NodeJS.ProcessEnv = process.env): string[] {
     "≤ (DB_POOL_MAX-4)/2",
   );
   clampNote("DB_INVITE_POOL_MAX", requestedInt(env.DB_INVITE_POOL_MAX), config.invitePoolMax, "[1,32]");
+  clampNote("SUB_ACCOUNT_LIMIT", requestedInt(env.SUB_ACCOUNT_LIMIT), config.subAccountLimit, "[1,100]");
+  clampNote(
+    "DOMAIN_COOLDOWN_DAYS",
+    requestedInt(env.DOMAIN_COOLDOWN_DAYS),
+    config.domainCooldownDays,
+    "[0,365]",
+  );
+  clampNote(
+    "SITE_WORKER_TIMEOUT_MS",
+    requestedInt(env.SITE_WORKER_TIMEOUT_MS),
+    config.siteWorkerTimeoutMs,
+    "[500,60000]",
+  );
   if (config.trustProxy && !isLoopbackHost(config.host)) {
     warnings.push(
       `TRUST_PROXY=true 且 HOST=${config.host} 非回环——仅当本服务只经受信反代暴露时才可如此配置；` +

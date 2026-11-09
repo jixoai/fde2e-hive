@@ -3,14 +3,17 @@ import type { Pool } from "pg";
 import { createAuth } from "../auth/index.ts";
 import { createPool, DEFAULT_STATEMENT_TIMEOUT_MS } from "../db/pool.ts";
 import type { AppConfig } from "../config.ts";
+import { createSiteWorkerClient, type SiteWorkerClient } from "../domain/siteWorker.ts";
 import type { AppDeps } from "./deps.ts";
 import { ApiError, ErrorCodes, errorResponse } from "./errors.ts";
 import { isTransientDbErrorDeep } from "./helpers.ts";
 import { originCheck, type AppEnv } from "./middleware.ts";
 import { SlidingWindowLimiter } from "./rateLimit.ts";
 import { Semaphore } from "./semaphore.ts";
+import { createAccountsRoutes } from "./routes/accounts.ts";
 import { createAdminRoutes } from "./routes/admin.ts";
 import { createAuthRoutes } from "./routes/auth.ts";
+import { createDomainRoutes } from "./routes/domains.ts";
 
 /** 应用装配：中间件次序 Origin 校验 → （各路由内）限流 → 会话 → 强改密门（design §T2.2） */
 export function createApp(deps: AppDeps): Hono<AppEnv> {
@@ -41,6 +44,8 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
   // 所有 /api/* 走 Origin/Referer 校验（非 GET）；引擎原生端点一律不挂载 → 404
   app.use("/api/*", originCheck(deps.config));
   app.route("/api/auth", createAuthRoutes(deps));
+  app.route("/api/accounts", createAccountsRoutes(deps));
+  app.route("/api/domains", createDomainRoutes(deps));
   app.route("/api/admin", createAdminRoutes(deps));
 
   return app;
@@ -50,8 +55,14 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
  * 应用装配（design §T2.2）：Origin 校验 → 各路由内限流 → 会话 → 强改密门。
  * 连接预算：引擎/域共享池（max=config.dbPoolMax，带 30s 语句上限兜底）＋核销专用小池
  * （max=config.invitePoolMax，自带 10s 行锁 / 30s 语句 SET LOCAL）。
+ * `existingSiteWorker` 供测试注入 fake；缺省按配置构造真实 HMAC 客户端。
  */
-export function createDeps(config: AppConfig, existingPool?: Pool, existingInvitePool?: Pool): AppDeps {
+export function createDeps(
+  config: AppConfig,
+  existingPool?: Pool,
+  existingInvitePool?: Pool,
+  existingSiteWorker?: SiteWorkerClient,
+): AppDeps {
   const pool =
     existingPool ??
     createPool(config.databaseUrl, {
@@ -67,5 +78,6 @@ export function createDeps(config: AppConfig, existingPool?: Pool, existingInvit
     auth: createAuth(config, pool, invitePool),
     limiter: new SlidingWindowLimiter(),
     registrationGate: new Semaphore(config.registrationConcurrency),
+    siteWorker: existingSiteWorker ?? createSiteWorkerClient(config),
   };
 }

@@ -1,6 +1,6 @@
 // FDE2E Hive web —— 登录态外壳（官方底座件组合：Button/DropdownMenu/Separator/Avatar）
 // 顶栏＝品牌 + 主题切换 + 用户菜单（账户中心 / 管理台[admin] / 登出）。
-import { Link, Outlet, useNavigate } from "react-router";
+import { Link, Outlet, useLocation, useNavigate } from "react-router";
 import { CircleUserRoundIcon, LayoutDashboardIcon, LogOutIcon } from "lucide-react";
 
 import { BrandMark } from "@/components/blocks/brand-mark";
@@ -22,6 +22,8 @@ export function AuthedShell() {
   const me = useMe();
   const logout = useLogout();
   const navigate = useNavigate();
+  const { pathname } = useLocation();
+  const wide = pathname === "/domains" || pathname === "/subaccounts";
   const account = me.data?.account;
   const isAdmin = String(account?.role ?? "")
     .split(",")
@@ -93,7 +95,13 @@ export function AuthedShell() {
           </DropdownMenu>
         </div>
       </header>
-      <main className="mx-auto flex w-full max-w-3xl flex-1 flex-col p-4 lg:p-6">
+      <main
+        className={
+          wide
+            ? "mx-auto flex w-full max-w-6xl flex-1 flex-col p-4 lg:p-6"
+            : "mx-auto flex w-full max-w-3xl flex-1 flex-col p-4 lg:p-6"
+        }
+      >
         <Outlet />
       </main>
     </div>

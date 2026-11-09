@@ -27,6 +27,14 @@ const AdminCapabilitiesPage = lazy(() =>
 const AdminSettingsPage = lazy(() =>
   import("@/routes/admin/settings-page").then((module) => ({ default: module.AdminSettingsPage })),
 );
+const DomainsPage = lazy(() =>
+  import("@/routes/admin/domains-page").then((module) => ({ default: module.DomainsPage })),
+);
+const SubAccountsPage = lazy(() =>
+  import("@/routes/admin/subaccounts-page").then((module) => ({
+    default: module.SubAccountsPage,
+  })),
+);
 
 function SuspensePage({ children }: { children: React.ReactNode }) {
   return <Suspense fallback={<FullPageLoading chrome={false} />}>{children}</Suspense>;
@@ -42,6 +50,22 @@ export const router = createBrowserRouter([
     ),
     children: [
       { index: true, element: <AccountPage /> },
+      {
+        path: "domains",
+        element: (
+          <SuspensePage>
+            <DomainsPage />
+          </SuspensePage>
+        ),
+      },
+      {
+        path: "subaccounts",
+        element: (
+          <SuspensePage>
+            <SubAccountsPage />
+          </SuspensePage>
+        ),
+      },
     ],
   },
   {
@@ -93,6 +117,22 @@ export const router = createBrowserRouter([
         element: (
           <SuspensePage>
             <AdminSettingsPage />
+          </SuspensePage>
+        ),
+      },
+      {
+        path: "domains",
+        element: (
+          <SuspensePage>
+            <DomainsPage />
+          </SuspensePage>
+        ),
+      },
+      {
+        path: "subaccounts",
+        element: (
+          <SuspensePage>
+            <SubAccountsPage />
           </SuspensePage>
         ),
       },

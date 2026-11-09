@@ -1,5 +1,6 @@
 import type { HiveAuth } from "../auth/index.ts";
 import type { AppConfig } from "../config.ts";
+import type { SiteWorkerClient } from "../domain/siteWorker.ts";
 import type { Pool } from "pg";
 import type { SlidingWindowLimiter } from "./rateLimit.ts";
 import type { Semaphore } from "./semaphore.ts";
@@ -14,4 +15,6 @@ export type AppDeps = {
   limiter: SlidingWindowLimiter;
   /** 建号并发闸（复核 F6：防「事务连接 + 读连接」自锁死） */
   registrationGate: Semaphore;
+  /** site-worker 服务客户端（HMAC 签名；测试可注入 fake） */
+  siteWorker: SiteWorkerClient;
 };

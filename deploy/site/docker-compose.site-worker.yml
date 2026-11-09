@@ -1,0 +1,37 @@
+# site-worker 容器片段（S6 统一执行；不自动启动生产）
+#
+# 用法（在服务器部署目录，凭据来自服务器侧 env 文件，不入库）：
+#   docker compose -f docker-compose.site-worker.yml --env-file /etc/fde2e-site-worker.env up -d --build
+#
+# 端口：只绑回环 15440，由 OpenResty 443 反代（见 deploy/site/nginx/site.fde2e.com.conf）。
+# 数据库：可与 hive 共用同一 PostgreSQL（表名隔离），也可独立库；生产建议独立库。
+services:
+  site-worker:
+    build:
+      context: ../..
+      dockerfile: deploy/site/Dockerfile.site-worker
+    image: fde2e-hive-site-worker:local
+    container_name: fde2e-site-worker
+    restart: always
+    ports:
+      - "127.0.0.1:15440:15440"
+    environment:
+      DATABASE_URL: ${SITE_WORKER_DATABASE_URL}
+      SERVICE_SECRET: ${SERVICE_SECRET}
+      PORT: 15440
+      HOST: 0.0.0.0
+      SITE_ROUTES_CACHE_TTL_MS: ${SITE_ROUTES_CACHE_TTL_MS:-1000}
+      UPSTREAM_TIMEOUT_MS: ${UPSTREAM_TIMEOUT_MS:-30000}
+    mem_limit: 256m
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:15440/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s

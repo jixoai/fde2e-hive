@@ -42,9 +42,10 @@ mgmt 是**迁移来源与参考实现**（其工单/提案/知识/台账/审批�
 
 | 服务 | 端口 | 说明 |
 |---|---|---|
-| PostgreSQL（compose） | 127.0.0.1:15432 | 库 `hive`；测试库 `hive_test`（测试自动建库） |
+| PostgreSQL（compose） | 127.0.0.1:15432 | 库 `hive`；测试库 `hive_test`/`hive_test_site`（测试自动建库） |
 | apps/api | 127.0.0.1:15433 | 配置经 `apps/api/.env`（复制 `.env.example`） |
 | apps/web（Vite） | 15434 | `/api` 代理到 15433 |
+| apps/site-worker | 127.0.0.1:15440 | 站点网关；配置经 `apps/site-worker/.env`（复制 `.env.example`） |
 
 ### 起法
 
@@ -52,19 +53,35 @@ mgmt 是**迁移来源与参考实现**（其工单/提案/知识/台账/审批�
 pnpm install
 docker compose -f docker-compose.dev.yml up -d db     # PG（仅宿主回环 15432）
 cp apps/api/.env.example apps/api/.env               # 填 DATABASE_URL 与 BETTER_AUTH_SECRET
-pnpm db:migrate                                      # 编号 SQL 迁移（幂等，可重跑）
+cp apps/site-worker/.env.example apps/site-worker/.env   # SERVICE_SECRET 与 api 保持一致
+pnpm db:migrate                                      # hive 编号 SQL 迁移（幂等，可重跑）
+pnpm db:migrate:site                                 # site-worker 路由表迁移（独立记录表）
 pnpm bootstrap:admin                                 # 首个 admin（环境变量或 TTY 交互；幂等）
 pnpm dev:api                                         # http://127.0.0.1:15433
 pnpm dev:web                                         # http://localhost:15434
+pnpm dev:site-worker                                 # http://127.0.0.1:15440
 ```
+
+### 租户域名与 site-worker（change tenant-domains-and-site-worker）
+
+- 域名形态：`https://<service>-<username>.site.fde2e.com`；service 白名单与 username 规则
+  单源在 `packages/shared`（hive 与 site-worker 共用）。
+- hive API：`GET /api/domains/options`、`POST/GET /api/domains`、
+  `POST /api/domains/:id/release`；子账号 `POST/GET /api/accounts/sub`；
+  能力整套分配 `GET/PUT /api/admin/accounts/:id/capabilities`。
+- 服务互联：`SERVICE_SECRET` HMAC（`x-hive-ts`/`x-hive-sign`；method+path+body hash+时间窗）。
+  未配置时域名申请/释放返回 503（fail-closed）。
+- site-worker：Host 解析 → `site_routes`（active）→ 反向代理；路由缓存默认 1s TTL
+  （多实例最迟 1s 生效，本实例写后立即失效）；未注册域名品牌化 404。
+- 生产部署（DNS-01/vhost/compose）见 `deploy/site/README.md`（S6 统一执行）。
 
 ### 测试
 
 ```bash
-pnpm typecheck        # apps/api + apps/web 均 0 错
-pnpm test             # 集成测试矩阵（对真 PG：自动建 hive_test + 迁移）
+pnpm typecheck        # apps/api + apps/web + apps/site-worker + packages/shared 均 0 错
+pnpm test             # api 全量 + site-worker 单测/集成（对真 PG；自动建库 + 迁移）
 # 隔离库（多会话并行时用独立库名，不与他人共享 hive_test）：
-# TEST_DATABASE_URL=postgres://hive:hive@127.0.0.1:15432/hive_test_fix pnpm test
+# TEST_DATABASE_URL=postgres://hive:hive@127.0.0.1:15432/hive_test_site pnpm test
 ```
 
 集成测试覆盖：三模式注册（开放/邀请/内部）＋ 邀请四态拒用与并发双击 ＋ 强改密门全放行路径

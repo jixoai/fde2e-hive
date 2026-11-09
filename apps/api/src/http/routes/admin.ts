@@ -20,9 +20,11 @@ import {
   grantCapability,
   listCapabilitiesForUserAdmin,
   listCapabilitiesForUsers,
+  listEffectiveCapabilities,
   revokeCapability,
 } from "../../domain/capabilities.ts";
 import { createInvite, getInviteById, listInvites, revokeInvite, type InviteRow } from "../../domain/invites.ts";
+import { withTransaction } from "../../db/pool.ts";
 import {
   getInitialPasswordTtlHours,
   getRegistrationMode,
@@ -82,6 +84,18 @@ const settingsSchema = z.object({
 const capabilityGrantSchema = z.object({
   capability: z.string().regex(CAPABILITY_PATTERN, "能力名不合法").max(CAPABILITY_MAX_LENGTH),
   expiresAt: z.string().datetime({ offset: true }).optional(),
+});
+
+/** 整套替换（PUT 语义）：未列出的直接能力被回收，列出的被授予/更新 */
+const capabilityReplaceSchema = z.object({
+  grants: z
+    .array(
+      z.object({
+        capability: z.string().regex(CAPABILITY_PATTERN, "能力名不合法").max(CAPABILITY_MAX_LENGTH),
+        expiresAt: z.string().datetime({ offset: true }).optional(),
+      }),
+    )
+    .max(100, "能力过多"),
 });
 
 export type InviteDto = InviteRow & { status: "active" | "revoked" | "expired" | "exhausted" };
@@ -292,12 +306,89 @@ export function createAdminRoutes(deps: AppDeps): Hono<AppEnv> {
     return c.json({ initialPassword, mustChangePassword: true });
   });
 
-  app.get("/accounts/:id/capabilities", async (c) => {
-    const id = c.req.param("id");
+  async function capabilityPayload(id: string) {
     const account = await getAccountById(pool, id);
     if (!account) throw new ApiError(404, ErrorCodes.E_NOT_FOUND, "账号不存在");
-    return c.json({ items: await listCapabilitiesForUserAdmin(pool, id) });
+    const items = await listCapabilitiesForUserAdmin(pool, id);
+    const effective = await listEffectiveCapabilities(pool, {
+      userId: id,
+      kind: account.kind,
+      parentAccountId: account.parentAccountId,
+    });
+    return {
+      items,
+      effective,
+      parentAccountId: account.parentAccountId,
+      inheritedFromParent: account.kind === "sub" && account.parentAccountId !== null,
+    };
+  }
+
+  app.get("/accounts/:id/capabilities", async (c) => {
+    return c.json(await capabilityPayload(c.req.param("id")));
   });
+
+  /** 整套替换（change tenant-domains-and-site-worker §3.3）：幂等、逐项 diff 审计 */
+  app.put(
+    "/accounts/:id/capabilities",
+    zValidator("json", capabilityReplaceSchema, validationHook),
+    async (c) => {
+      const operator = c.get("session").user;
+      const id = c.req.param("id");
+      const account = await getAccountById(pool, id);
+      if (!account) throw new ApiError(404, ErrorCodes.E_NOT_FOUND, "账号不存在");
+      const body = c.req.valid("json");
+
+      const desired = new Map<string, Date | null>();
+      for (const grant of body.grants) {
+        if (desired.has(grant.capability)) {
+          throw new ApiError(400, ErrorCodes.E_VALIDATION, `参数校验失败：能力重复 ${grant.capability}`);
+        }
+        desired.set(grant.capability, grant.expiresAt ? new Date(grant.expiresAt) : null);
+      }
+
+      const existing = await listCapabilitiesForUserAdmin(pool, id);
+      const existingByCapability = new Map(existing.map((row) => [row.capability, row]));
+      const toRevoke = existing.filter((row) => !desired.has(row.capability));
+      const toGrant = [...desired.entries()].filter(([capability, expiresAt]) => {
+        const current = existingByCapability.get(capability);
+        if (!current) return true;
+        const currentTs = current.expiresAt ? current.expiresAt.getTime() : null;
+        const nextTs = expiresAt ? expiresAt.getTime() : null;
+        return currentTs !== nextTs || current.source !== "manual";
+      });
+
+      await withTransaction(pool, async (client) => {
+        for (const row of toRevoke) {
+          await revokeCapability(client, id, row.capability);
+          await writeAuthEvent(client, {
+            type: "capability.revoke",
+            userId: id,
+            ip: clientIp(c, config),
+            userAgent: userAgentOf(c),
+            meta: { capability: row.capability, operatorId: operator.id, via: "put" },
+          });
+        }
+        for (const [capability, expiresAt] of toGrant) {
+          await grantCapability(client, {
+            userId: id,
+            capability,
+            source: "manual",
+            grantedBy: operator.id,
+            expiresAt,
+          });
+          await writeAuthEvent(client, {
+            type: "capability.grant",
+            userId: id,
+            ip: clientIp(c, config),
+            userAgent: userAgentOf(c),
+            meta: { capability, operatorId: operator.id, via: "put" },
+          });
+        }
+      });
+
+      return c.json(await capabilityPayload(id));
+    },
+  );
 
   app.post("/accounts/:id/capabilities", zValidator("json", capabilityGrantSchema, validationHook), async (c) => {
     const operator = c.get("session").user;

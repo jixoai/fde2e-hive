@@ -147,6 +147,8 @@ export async function compensateFailedRegistration(pool: Pool, userId: string): 
     }
     // 无 FK 的孤儿行显式清理
     await client.query(`DELETE FROM account_capabilities WHERE user_id = $1`, [userId]);
+    // 租户域名行同样无 FK：删号补偿必须显式清理（避免 active 域名指向幽灵账号）
+    await client.query(`DELETE FROM user_domains WHERE user_id = $1`, [userId]);
     await client.query(`DELETE FROM "user" WHERE id = $1`, [userId]);
     await client.query("COMMIT");
   } catch (err) {

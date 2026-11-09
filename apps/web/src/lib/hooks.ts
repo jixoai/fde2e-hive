@@ -15,7 +15,12 @@ import {
   type AccountsPage,
   type AuthSettings,
   type AuthResult,
-  type Capability,
+  type CapabilityAdminResponse,
+  type CreateSubAccountResponse,
+  type Domain,
+  type DomainOptions,
+  type DomainStatus,
+  type DomainsPage,
   type Invite,
   type InvitesPage,
   type MeResponse,
@@ -23,6 +28,8 @@ import {
   type RegisterOpenInput,
   type RegistrationMode,
   type RegistrationPolicy,
+  type SubAccountsPage,
+  type TargetKind,
   type UsernameAvailability,
 } from "@/lib/api";
 
@@ -36,6 +43,11 @@ export const queryKeys = {
   adminInvites: (page: number, pageSize: number) => ["admin", "invites", { page, pageSize }] as const,
   adminCapabilities: (accountId: string) => ["admin", "capabilities", accountId] as const,
   adminSettings: ["admin", "settings"] as const,
+  domains: (params: { page: number; pageSize: number; status: string; all: boolean }) =>
+    ["admin", "domains", params] as const,
+  domainOptions: ["admin", "domain-options"] as const,
+  subAccounts: (params: { page: number; pageSize: number; search: string; parentAccountId: string }) =>
+    ["admin", "subaccounts", params] as const,
 };
 
 function invalidateAuth(queryClient: QueryClient): void {
@@ -156,10 +168,14 @@ export function useChangePassword() {
 
 // —— 管理面 hooks ——
 
-export function useAdminAccounts(params: { page: number; pageSize: number; search: string }) {
+export function useAdminAccounts(
+  params: { page: number; pageSize: number; search: string },
+  enabled = true,
+) {
   return useQuery<AccountsPage>({
     queryKey: queryKeys.adminAccounts(params.page, params.pageSize, params.search),
     queryFn: () => api.adminAccounts(params),
+    enabled,
     placeholderData: (previous) => previous,
   });
 }
@@ -173,7 +189,7 @@ export function useAdminInvites(params: { page: number; pageSize: number }) {
 }
 
 export function useAdminCapabilities(accountId: string | null) {
-  return useQuery<{ items: Capability[] }>({
+  return useQuery<CapabilityAdminResponse>({
     queryKey: queryKeys.adminCapabilities(accountId ?? ""),
     queryFn: () => api.adminCapabilities(accountId as string),
     enabled: accountId !== null,
@@ -184,6 +200,48 @@ export function useAdminSettings() {
   return useQuery<AuthSettings>({
     queryKey: queryKeys.adminSettings,
     queryFn: () => api.adminSettings(),
+  });
+}
+
+/** 子账号列表（主账号看自己的孩子；admin 看全部） */
+export function useSubAccounts(params: {
+  page: number;
+  pageSize: number;
+  search: string;
+  parentAccountId: string;
+}) {
+  return useQuery<SubAccountsPage>({
+    queryKey: queryKeys.subAccounts(params),
+    queryFn: () => api.subAccounts({ ...params, parentAccountId: params.parentAccountId || undefined }),
+    placeholderData: (previous) => previous,
+  });
+}
+
+/** 域名列表（all=true 仅 admin 有效） */
+export function useDomains(params: {
+  page: number;
+  pageSize: number;
+  status: DomainStatus | "all";
+  all: boolean;
+}) {
+  return useQuery<DomainsPage>({
+    queryKey: queryKeys.domains(params),
+    queryFn: () =>
+      api.domains({
+        page: params.page,
+        pageSize: params.pageSize,
+        status: params.status === "all" ? undefined : params.status,
+        all: params.all,
+      }),
+    placeholderData: (previous) => previous,
+  });
+}
+
+export function useDomainOptions() {
+  return useQuery<DomainOptions>({
+    queryKey: queryKeys.domainOptions,
+    queryFn: () => api.domainOptions(),
+    staleTime: 60_000,
   });
 }
 
@@ -242,6 +300,37 @@ export function useAdminRevokeInvite() {
 
 export function useAdminUpdateSettings() {
   return useAdminMutation(api.adminUpdateSettings);
+}
+
+export function useAdminPutCapabilities() {
+  return useAdminMutation(
+    (input: {
+      accountId: string;
+      grants: Array<{ capability: string; expiresAt?: string }>;
+    }) => api.adminPutCapabilities(input.accountId, { grants: input.grants }),
+  );
+}
+
+export function useCreateSubAccount() {
+  return useAdminMutation(
+    (input: {
+      username: string;
+      displayName?: string;
+      parentAccountId?: string;
+    }): Promise<CreateSubAccountResponse> => api.createSubAccount(input),
+  );
+}
+
+export function useApplyDomain() {
+  return useAdminMutation(
+    (input: { serviceSlug: string; targetKind: TargetKind; target: string }): Promise<{
+      domain: Domain;
+    }> => api.applyDomain(input),
+  );
+}
+
+export function useReleaseDomain() {
+  return useAdminMutation((id: string) => api.releaseDomain(id));
 }
 
 export type { Invite, RegistrationMode, RegistrationPolicy };

@@ -3,9 +3,9 @@
 // 组合层：官方 Card/Item/Select/Alert/Field 族 + TanStack Query 接线。
 // 契约：GET/POST /api/admin/accounts/:id/capabilities、DELETE .../:capability；
 //   支持从账户列表行操作带 ?accountId= 直达（accounts 页「管理能力」）。
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { format } from "date-fns";
-import { SparklesIcon, Trash2Icon } from "lucide-react";
+import { SaveIcon, SparklesIcon, Trash2Icon } from "lucide-react";
 import { Link, useSearchParams } from "react-router";
 import { toast } from "sonner";
 
@@ -23,6 +23,7 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
@@ -42,6 +43,7 @@ import {
   useAdminAccounts,
   useAdminCapabilities,
   useAdminGrantCapability,
+  useAdminPutCapabilities,
   useAdminRevokeCapability,
   useDebouncedValue,
 } from "@/lib/hooks";
@@ -210,6 +212,10 @@ export function AdminCapabilitiesPage() {
         </CardContent>
       </Card>
 
+      <EffectiveCapabilitiesCard accountId={accountId} />
+
+      <BulkCapabilitiesCard accountId={accountId} key={accountId ?? "none"} />
+
       <GrantCapabilityCard accountId={accountId} key={accountId ?? "none"} />
 
       <RevokeCapabilityDialog
@@ -220,6 +226,208 @@ export function AdminCapabilitiesPage() {
         }}
       />
     </div>
+  );
+}
+
+function EffectiveCapabilitiesCard({ accountId }: { accountId: string | null }) {
+  const query = useAdminCapabilities(accountId);
+  const effective = query.data?.effective ?? [];
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle className="text-base">有效能力（can(x)）</CardTitle>
+        <CardDescription>
+          子账号的有效能力＝父账号生效能力 ∪ 自身能力（同名以自身为准）；前端统一用
+          <span className="mx-1 font-mono text-xs">can(cap)</span>
+          判断，不区分账号类型。
+        </CardDescription>
+      </CardHeader>
+      <CardContent>
+        {!accountId ? (
+          <p className="text-sm text-muted-foreground">先选择账户。</p>
+        ) : query.isPending ? (
+          <div className="flex items-center gap-2 text-sm text-muted-foreground">
+            <Spinner /> 加载有效能力…
+          </div>
+        ) : query.isError ? (
+          <Alert variant="destructive">
+            <AlertTitle>有效能力加载失败</AlertTitle>
+            <AlertDescription>
+              {errorMessage(query.error)}
+              <Button variant="outline" size="sm" className="ml-2" onClick={() => void query.refetch()}>
+                重试
+              </Button>
+            </AlertDescription>
+          </Alert>
+        ) : effective.length === 0 ? (
+          <p className="text-sm text-muted-foreground">该账户当前没有生效能力。</p>
+        ) : (
+          <div className="flex flex-wrap gap-1.5">
+            {effective.map((capability) => (
+              <Badge key={capability.capability} variant="outline" className="gap-1 font-mono">
+                {capability.capability}
+                {capability.inheritedFromParent && (
+                  <span className="font-sans text-[10px] text-muted-foreground">继承</span>
+                )}
+              </Badge>
+            ))}
+          </div>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
+
+/**
+ * 整套保存（PUT 语义）：勾选集合＝直接能力全集；未勾选会被回收。
+ * 已勾选的既有能力保留原有效期（避免整套保存意外清掉到期时间）。
+ */
+function BulkCapabilitiesCard({ accountId }: { accountId: string | null }) {
+  const query = useAdminCapabilities(accountId);
+  const put = useAdminPutCapabilities();
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [custom, setCustom] = useState("");
+  const [fieldError, setFieldError] = useState<string | null>(null);
+
+  const ownItems = useMemo(() => query.data?.items ?? [], [query.data]);
+  const effectiveItems = useMemo(() => query.data?.effective ?? [], [query.data]);
+
+  useEffect(() => {
+    setSelected(new Set(ownItems.map((item) => item.capability)));
+  }, [accountId, ownItems]);
+
+  const names = useMemo(
+    () =>
+      [...new Set([...ownItems, ...effectiveItems].map((item) => item.capability))].sort(),
+    [ownItems, effectiveItems],
+  );
+
+  const toggle = (capability: string, checked: boolean) => {
+    setSelected((previous) => {
+      const next = new Set(previous);
+      if (checked) next.add(capability);
+      else next.delete(capability);
+      return next;
+    });
+  };
+
+  const addCustom = () => {
+    const normalized = custom.trim();
+    if (!CAPABILITY_PATTERN.test(normalized)) {
+      setFieldError("能力名不合法（小写字母开头，可含 . _ -）");
+      return;
+    }
+    setFieldError(null);
+    setSelected((previous) => new Set(previous).add(normalized));
+    setCustom("");
+  };
+
+  const save = () => {
+    // 能力清单未加载成功时禁止整套保存：空集合 PUT 会回收全部直接能力（危险操作）
+    if (!accountId || !query.data) return;
+    const expiryByCapability = new Map(
+      ownItems
+        .filter((item) => item.expiresAt)
+        .map((item) => [item.capability, item.expiresAt as string]),
+    );
+    const grants = [...selected].sort().map((capability) => ({
+      capability,
+      expiresAt: expiryByCapability.get(capability),
+    }));
+    put.mutate(
+      { accountId, grants },
+      {
+        onSuccess: () => toast.success(`已保存 ${grants.length} 项能力`),
+        onError: (error) => toast.error(errorMessage(error)),
+      },
+    );
+  };
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle className="text-base">整套保存</CardTitle>
+        <CardDescription>
+          勾选＝该账户的直接能力全集；未勾选的能力会被回收，已勾选项保留原有效期。
+          继承自父账号的能力无需勾选也会继续生效。
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="flex flex-col gap-3">
+        {!accountId ? (
+          <p className="text-sm text-muted-foreground">先选择账户。</p>
+        ) : query.isPending ? (
+          <div className="flex items-center gap-2 text-sm text-muted-foreground">
+            <Spinner /> 加载能力…
+          </div>
+        ) : query.isError ? (
+          <Alert variant="destructive">
+            <AlertTitle>能力清单加载失败</AlertTitle>
+            <AlertDescription>
+              为避免误清空能力，整套保存已禁用。
+              <Button variant="outline" size="sm" className="ml-2" onClick={() => void query.refetch()}>
+                重试
+              </Button>
+            </AlertDescription>
+          </Alert>
+        ) : names.length === 0 ? (
+          <p className="text-sm text-muted-foreground">暂无能力，可在下方添加自定义能力。</p>
+        ) : (
+          <div className="grid gap-2 sm:grid-cols-2">
+            {names.map((capability) => {
+              const inherited = effectiveItems.some(
+                (item) => item.capability === capability && item.inheritedFromParent,
+              );
+              return (
+                <label
+                  key={capability}
+                  className="flex items-center gap-2 rounded-md border px-3 py-2 text-sm"
+                >
+                  <Checkbox
+                    checked={selected.has(capability)}
+                    onCheckedChange={(checked) => toggle(capability, checked === true)}
+                  />
+                  <span className="font-mono">{capability}</span>
+                  {inherited && (
+                    <Badge variant="outline" className="ml-auto text-[10px] text-muted-foreground">
+                      继承
+                    </Badge>
+                  )}
+                </label>
+              );
+            })}
+          </div>
+        )}
+
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
+          <Field data-invalid={fieldError ? true : undefined} className="flex-1">
+            <FieldLabel htmlFor="bulk-capability">添加自定义能力</FieldLabel>
+            <Input
+              id="bulk-capability"
+              className="font-mono"
+              placeholder="例如 chat.basic"
+              value={custom}
+              aria-invalid={fieldError ? true : undefined}
+              onChange={(event) => setCustom(event.target.value)}
+            />
+            <FieldError>{fieldError}</FieldError>
+          </Field>
+          <Button variant="outline" onClick={addCustom}>
+            加入清单
+          </Button>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <Button onClick={save} disabled={!accountId || !query.data || put.isPending}>
+            {put.isPending && <Spinner />}
+            <SaveIcon data-icon="inline-start" />
+            保存（{selected.size} 项）
+          </Button>
+          <span className="text-xs text-muted-foreground">
+            保存后未勾选的直接能力立即回收，继承能力不受影响。
+          </span>
+        </div>
+      </CardContent>
+    </Card>
   );
 }
 

@@ -34,7 +34,7 @@ import {
   usernameExists,
 } from "../../domain/accounts.ts";
 import { writeAuthEvent } from "../../domain/audit.ts";
-import { listCapabilitiesForUser } from "../../domain/capabilities.ts";
+import { listEffectiveCapabilities } from "../../domain/capabilities.ts";
 import { getInitialPasswordTtlHours, getRegistrationMode } from "../../domain/settings.ts";
 import type { AppDeps } from "../deps.ts";
 import { ApiError, ErrorCodes } from "../errors.ts";
@@ -510,7 +510,12 @@ export function createAuthRoutes(deps: AppDeps): Hono<AppEnv> {
   app.get("/me", sessionMiddleware(deps), mustChangeGate(), async (c) => {
     const session = c.get("session");
     const account = await getAccountById(pool, session.user.id);
-    const capabilities = await listCapabilitiesForUser(pool, session.user.id);
+    // 有效能力（can 语义）：子账号＝父∪自身，自身同名覆盖（change tenant-domains §3.3）
+    const capabilities = await listEffectiveCapabilities(pool, {
+      userId: session.user.id,
+      kind: account?.kind ?? session.user.kind,
+      parentAccountId: account?.parentAccountId ?? session.user.parentAccountId,
+    });
     const dto = toAccountDto((account ?? session.user) as SessionUser);
     return c.json({
       account: dto,
@@ -520,6 +525,8 @@ export function createAuthRoutes(deps: AppDeps): Hono<AppEnv> {
         source: capability.source,
         grantedAt: capability.grantedAt,
         expiresAt: capability.expiresAt,
+        inheritedFromParent: capability.inheritedFromParent,
+        inheritedFromUserId: capability.inheritedFromUserId,
       })),
     });
   });

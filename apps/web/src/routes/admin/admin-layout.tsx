@@ -23,6 +23,8 @@ import { useMe } from "@/lib/hooks";
 
 const PAGE_TITLES: Array<{ prefix: string; title: string }> = [
   { prefix: "/admin/accounts", title: "账户管理" },
+  { prefix: "/admin/subaccounts", title: "子账号" },
+  { prefix: "/admin/domains", title: "域名管理" },
   { prefix: "/admin/invites", title: "邀请码" },
   { prefix: "/admin/capabilities", title: "功能分配" },
   { prefix: "/admin/settings", title: "注册策略" },

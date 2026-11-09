@@ -24,10 +24,15 @@ export const AUTH_EVENT_TYPES = [
   "account.ban",
   "account.unban",
   "account.create",
+  "account.sub.create",
   "capability.grant",
   "capability.revoke",
   "settings.update",
   "authz.denied",
+  // 域名体系（change tenant-domains-and-site-worker）：无价格字段，只记事实与拒绝原因
+  "domain.apply",
+  "domain.release",
+  "domain.reject",
 ] as const;
 
 export type AuthEventType = (typeof AUTH_EVENT_TYPES)[number];

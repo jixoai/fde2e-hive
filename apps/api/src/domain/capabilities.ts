@@ -56,6 +56,50 @@ export async function listCapabilitiesForUserAdmin(db: Db, userId: string): Prom
   );
 }
 
+export type EffectiveCapabilityRow = CapabilityRow & {
+  /** true＝来自父账号（子账号继承）；false＝账号自身直接分配 */
+  inheritedFromParent: boolean;
+  inheritedFromUserId: string | null;
+};
+
+/**
+ * 有效能力（can 语义，design §3.3）：
+ * - 主账号：= 自身生效能力；
+ * - 子账号：= 父账号生效能力 ∪ 自身生效能力；同名 capability 以子账号自身行为准
+ *   （自身行存在且未过期即覆盖父行；自身行过期则不覆盖，父行继续生效）。
+ *
+ * 只返回未过期行（`expires_at IS NULL OR > now()`）；父账号封禁/不存在时自然无继承
+ * （父能力行仍在表里——封禁语义只禁止父账号登录，不收回已授予能力；若要随封禁收回，
+ * 属另一个「能力失效策略」决策，本 change 不引入）。
+ */
+export async function listEffectiveCapabilities(
+  db: Db,
+  input: { userId: string; kind?: string | null; parentAccountId?: string | null },
+): Promise<EffectiveCapabilityRow[]> {
+  const own = await listCapabilitiesForUser(db, input.userId);
+  if (input.kind !== "sub" || !input.parentAccountId) {
+    return own.map((row) => ({ ...row, inheritedFromParent: false, inheritedFromUserId: null }));
+  }
+  const inherited = await listCapabilitiesForUser(db, input.parentAccountId);
+  const merged = new Map<string, EffectiveCapabilityRow>();
+  for (const row of inherited) {
+    merged.set(row.capability, {
+      ...row,
+      inheritedFromParent: true,
+      inheritedFromUserId: input.parentAccountId,
+    });
+  }
+  // 自身行优先覆盖同名父行
+  for (const row of own) {
+    merged.set(row.capability, {
+      ...row,
+      inheritedFromParent: false,
+      inheritedFromUserId: null,
+    });
+  }
+  return [...merged.values()].sort((a, b) => a.capability.localeCompare(b.capability));
+}
+
 export async function grantCapability(
   db: Db,
   input: {

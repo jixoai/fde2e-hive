@@ -51,6 +51,32 @@ const NAV_MAIN = [
     ),
   },
   {
+    title: "子账号",
+    url: "/admin/subaccounts",
+    icon: (
+      <IconPlaceholder
+        lucide="UsersIcon"
+        tabler="IconUsers"
+        hugeicons="UserMultipleIcon"
+        phosphor="UsersIcon"
+        remixicon="RiGroupLine"
+      />
+    ),
+  },
+  {
+    title: "域名管理",
+    url: "/admin/domains",
+    icon: (
+      <IconPlaceholder
+        lucide="GlobeIcon"
+        tabler="IconWorld"
+        hugeicons="GlobeIcon"
+        phosphor="GlobeIcon"
+        remixicon="RiGlobalLine"
+      />
+    ),
+  },
+  {
     title: "邀请码",
     url: "/admin/invites",
     icon: (

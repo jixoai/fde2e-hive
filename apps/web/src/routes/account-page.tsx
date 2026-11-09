@@ -1,15 +1,20 @@
 // FDE2E Hive web —— /（账户中心最小页）
-// me 信息 / 能力清单（/api/auth/me 回声）/ 登出；子账号为空态占位（design §1.5）。
+// me 信息 / 有效能力清单（含继承标记）/ 域名与子账号入口 / 登出。
 import { format } from "date-fns";
 import { Link, useNavigate } from "react-router";
-import { KeyRoundIcon, LayoutDashboardIcon, LogOutIcon, UsersIcon } from "lucide-react";
+import {
+  GlobeIcon,
+  KeyRoundIcon,
+  LayoutDashboardIcon,
+  LogOutIcon,
+  UsersIcon,
+} from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import {
   Empty,
-  EmptyContent,
   EmptyDescription,
   EmptyHeader,
   EmptyMedia,
@@ -111,6 +116,16 @@ export function AccountPage() {
               管理台
             </Button>
           )}
+          <Button variant="outline" render={<Link to="/domains" />} nativeButton={false}>
+            <GlobeIcon data-icon="inline-start" />
+            我的域名
+          </Button>
+          {account.kind !== "sub" && (
+            <Button variant="outline" render={<Link to="/subaccounts" />} nativeButton={false}>
+              <UsersIcon data-icon="inline-start" />
+              子账号
+            </Button>
+          )}
           <Button variant="outline" render={<Link to="/change-password" />} nativeButton={false}>
             <KeyRoundIcon data-icon="inline-start" />
             修改密码
@@ -162,6 +177,12 @@ export function AccountPage() {
             }
           />
           <InfoRow label="账号类型" value={account.kind === "sub" ? "子账号" : "个人账号"} />
+          {account.kind === "sub" && (
+            <InfoRow
+              label="父账号"
+              value={<span className="font-mono text-xs">{account.parentAccountId ?? "-"}</span>}
+            />
+          )}
           <InfoRow
             label="注册方式"
             value={
@@ -205,12 +226,14 @@ export function AccountPage() {
                         : "永久有效"}
                     </ItemDescription>
                   </ItemContent>
-                  <Badge variant="secondary">
-                    {capability.source === "invite"
-                      ? "邀请码"
-                      : capability.source === "plan"
-                        ? "套餐"
-                        : "手动分配"}
+                  <Badge variant={capability.inheritedFromParent ? "outline" : "secondary"}>
+                    {capability.inheritedFromParent
+                      ? "继承自主账号"
+                      : capability.source === "invite"
+                        ? "邀请码"
+                        : capability.source === "plan"
+                          ? "套餐"
+                          : "手动分配"}
                   </Badge>
                 </Item>
               ))}
@@ -219,28 +242,22 @@ export function AccountPage() {
         </CardContent>
       </Card>
 
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-base">子账号</CardTitle>
-          <CardDescription>子账号（域名/配额容器）将在后续版本开放。</CardDescription>
-        </CardHeader>
-        <CardContent>
-          <Empty className="border border-dashed">
-            <EmptyHeader>
-              <EmptyMedia variant="icon">
-                <UsersIcon />
-              </EmptyMedia>
-              <EmptyTitle>暂无子账号</EmptyTitle>
-              <EmptyDescription>你还没有创建任何子账号（敬请期待）。</EmptyDescription>
-            </EmptyHeader>
-            <EmptyContent>
-              <Button variant="outline" disabled>
-                创建子账号（即将开放）
-              </Button>
-            </EmptyContent>
-          </Empty>
-        </CardContent>
-      </Card>
+      {account.kind !== "sub" && (
+        <Card>
+          <CardHeader>
+            <CardTitle className="text-base">子账号</CardTitle>
+            <CardDescription>
+              子账号拥有独立用户名与登录凭证，能力默认继承主账号；每个主账号可开通数量由部署配置上限决定。
+            </CardDescription>
+          </CardHeader>
+          <CardContent>
+            <Button variant="outline" render={<Link to="/subaccounts" />} nativeButton={false}>
+              <UsersIcon data-icon="inline-start" />
+              管理子账号
+            </Button>
+          </CardContent>
+        </Card>
+      )}
     </div>
   );
 }

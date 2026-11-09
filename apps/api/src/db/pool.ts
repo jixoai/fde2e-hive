@@ -94,3 +94,22 @@ export async function dbQuery<R extends Record<string, unknown>>(
   const res = await db.query<R>(text, values);
   return res.rows;
 }
+
+/** 单连接事务（BEGIN/COMMIT/ROLLBACK；异常自动回滚并原样抛出） */
+export async function withTransaction<T>(
+  pool: Pool,
+  fn: (client: PoolClient) => Promise<T>,
+): Promise<T> {
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const result = await fn(client);
+    await client.query("COMMIT");
+    return result;
+  } catch (err) {
+    await client.query("ROLLBACK").catch(() => undefined);
+    throw err;
+  } finally {
+    client.release();
+  }
+}

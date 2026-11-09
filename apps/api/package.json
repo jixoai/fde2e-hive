@@ -17,6 +17,7 @@
   },
   "dependencies": {
     "@better-auth/core": "1.7.18",
+    "@fde2e-hive/shared": "workspace:*",
     "@hono/node-server": "2.1.6",
     "@hono/zod-validator": "0.9.1",
     "@node-rs/argon2": "2.2.2",

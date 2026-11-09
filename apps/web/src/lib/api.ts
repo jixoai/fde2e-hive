@@ -87,6 +87,9 @@ export type Capability = {
   source: string;
   grantedAt?: string;
   expiresAt: string | null;
+  /** 子账号继承自父账号（/me 与能力管理返回） */
+  inheritedFromParent?: boolean;
+  inheritedFromUserId?: string | null;
 };
 
 export type MeResponse = {
@@ -149,6 +152,69 @@ export type ResetInitialPasswordResponse = {
   mustChangePassword: boolean;
 };
 
+// —— 子账号（change tenant-domains-and-site-worker）——
+
+export type SubAccount = Account & { parentUsername: string | null };
+
+export type SubAccountsPage = {
+  total: number;
+  page: number;
+  pageSize: number;
+  limit: number;
+  items: SubAccount[];
+};
+
+export type CreateSubAccountResponse = {
+  account: Account;
+  initialPassword: string;
+  generated: boolean;
+  parentAccountId: string;
+};
+
+// —— 租户域名 ——
+
+export type TargetKind = "channel" | "upstream";
+export type DomainStatus = "active" | "released";
+
+export type DomainOptions = {
+  siteDomain: string;
+  serviceSlugs: string[];
+  targetKinds: TargetKind[];
+  cooldownDays: number;
+  maxTargetLength: number;
+  username: string;
+  example: string;
+};
+
+export type Domain = {
+  id: string;
+  userId: string;
+  username: string | null;
+  serviceSlug: string;
+  fqdn: string;
+  url: string;
+  targetKind: TargetKind;
+  target: string;
+  status: DomainStatus;
+  createdAt: string;
+  releasedAt: string | null;
+  cooldownUntil: string | null;
+};
+
+export type DomainsPage = {
+  total: number;
+  page: number;
+  pageSize: number;
+  items: Domain[];
+};
+
+export type CapabilityAdminResponse = {
+  items: Capability[];
+  effective: Capability[];
+  parentAccountId: string | null;
+  inheritedFromParent: boolean;
+};
+
 // —— 端点 ——
 
 export type RegisterOpenInput = { username: string; password: string; displayName?: string };
@@ -187,6 +253,60 @@ export const api = {
       body: JSON.stringify(input),
     }),
 
+  // —— 子账号（主账号或 admin；子账号自身 403）——
+
+  subAccounts: (params: {
+    page: number;
+    pageSize: number;
+    search?: string;
+    parentAccountId?: string;
+  }) => {
+    const query = new URLSearchParams({ page: String(params.page), pageSize: String(params.pageSize) });
+    if (params.search) query.set("search", params.search);
+    if (params.parentAccountId) query.set("parentAccountId", params.parentAccountId);
+    return apiFetch<SubAccountsPage>(`/api/accounts/sub?${query.toString()}`);
+  },
+
+  createSubAccount: (input: {
+    username: string;
+    displayName?: string;
+    password?: string;
+    parentAccountId?: string;
+  }) =>
+    apiFetch<CreateSubAccountResponse>("/api/accounts/sub", {
+      method: "POST",
+      body: JSON.stringify(input),
+    }),
+
+  // —— 租户域名 ——
+
+  domainOptions: () => apiFetch<DomainOptions>("/api/domains/options"),
+
+  domains: (params: {
+    page: number;
+    pageSize: number;
+    status?: DomainStatus;
+    all?: boolean;
+    userId?: string;
+  }) => {
+    const query = new URLSearchParams({ page: String(params.page), pageSize: String(params.pageSize) });
+    if (params.status) query.set("status", params.status);
+    if (params.all) query.set("all", "true");
+    if (params.userId) query.set("userId", params.userId);
+    return apiFetch<DomainsPage>(`/api/domains?${query.toString()}`);
+  },
+
+  applyDomain: (input: { serviceSlug: string; targetKind: TargetKind; target: string }) =>
+    apiFetch<{ domain: Domain }>("/api/domains", {
+      method: "POST",
+      body: JSON.stringify(input),
+    }),
+
+  releaseDomain: (id: string) =>
+    apiFetch<{ ok: true; domain: Domain }>(`/api/domains/${encodeURIComponent(id)}/release`, {
+      method: "POST",
+    }),
+
   // —— 管理面（admin 会话；非 admin 一律 403）——
 
   adminAccounts: (params: { page: number; pageSize: number; search?: string }) =>
@@ -220,7 +340,18 @@ export const api = {
     ),
 
   adminCapabilities: (id: string) =>
-    apiFetch<{ items: Capability[] }>(`/api/admin/accounts/${encodeURIComponent(id)}/capabilities`),
+    apiFetch<CapabilityAdminResponse>(
+      `/api/admin/accounts/${encodeURIComponent(id)}/capabilities`,
+    ),
+
+  adminPutCapabilities: (
+    id: string,
+    input: { grants: Array<{ capability: string; expiresAt?: string }> },
+  ) =>
+    apiFetch<CapabilityAdminResponse>(
+      `/api/admin/accounts/${encodeURIComponent(id)}/capabilities`,
+      { method: "PUT", body: JSON.stringify(input) },
+    ),
 
   adminGrantCapability: (id: string, input: { capability: string; expiresAt?: string }) =>
     apiFetch<{ capability: Capability }>(

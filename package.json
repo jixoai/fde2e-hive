@@ -8,11 +8,13 @@
   "scripts": {
     "dev:api": "pnpm --filter @fde2e-hive/api dev",
     "dev:web": "pnpm --filter @fde2e-hive/web dev",
+    "dev:site-worker": "pnpm --filter @fde2e-hive/site-worker dev",
     "db:migrate": "pnpm --filter @fde2e-hive/api db:migrate",
+    "db:migrate:site": "pnpm --filter @fde2e-hive/site-worker db:migrate",
     "bootstrap:admin": "pnpm --filter @fde2e-hive/api bootstrap:admin",
     "typecheck": "pnpm -r typecheck",
-    "test": "pnpm --filter @fde2e-hive/api test",
-    "test:integration": "pnpm --filter @fde2e-hive/api test",
+    "test": "pnpm --filter @fde2e-hive/api test && pnpm --filter @fde2e-hive/site-worker test",
+    "test:integration": "pnpm --filter @fde2e-hive/api test && pnpm --filter @fde2e-hive/site-worker test",
     "lint": "vp lint --deny-warnings"
   },
   "devDependencies": {
