@@ -1,0 +1,28 @@
+# webrtc.worker 可选容器镜像（生产也可用 systemd 直跑 Node，见 README §3.4）
+#
+# 构建（仓根为上下文）：
+#   docker build -f deploy/webrtc-worker/Dockerfile.worker -t fde2e/webrtc-worker:latest .
+#
+# 注意：worker 需要与 hive 同一个 PostgreSQL；容器部署时 DATABASE_URL 指向可达的库。
+
+FROM node:24-alpine
+
+ENV NODE_ENV=production
+# 容器内必须绑 0.0.0.0（Docker 端口映射到容器 eth0，而非容器回环）；
+# 宿主侧仍用 -p 127.0.0.1:15450:15450 限制为仅本机可经 OpenResty 反代。
+ENV HOST=0.0.0.0
+WORKDIR /app
+
+RUN corepack enable
+
+# 只装 worker 自身依赖（workspace 过滤；lockfile 冻结）
+COPY pnpm-workspace.yaml package.json pnpm-lock.yaml ./
+COPY apps/webrtc-worker/package.json apps/webrtc-worker/package.json
+RUN pnpm install --filter @fde2e-hive/webrtc-worker --prod --frozen-lockfile
+
+COPY apps/webrtc-worker apps/webrtc-worker
+COPY db/migrations db/migrations
+
+WORKDIR /app/apps/webrtc-worker
+EXPOSE 15450
+CMD ["node", "src/index.ts"]

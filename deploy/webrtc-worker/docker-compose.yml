@@ -1,0 +1,60 @@
+# 公共 TURN 数据面（webrtc-worker-service · WebRTC 二期 S4）
+#
+# 独立栈：与一期 webrtc-stun（3478）及 omni 内部 coturn（3480 / 49210-49250）
+# 不同容器、不同端口、不同 secret、不同故障域。
+#
+# 使用（在 deploy/webrtc-worker/ 目录）：
+#   cp .env.example .env && chmod 600 .env   # 填 TURN_SECRET / TURN_EXTERNAL_IP
+#   docker compose up -d --no-build
+#   docker compose ps
+#
+# 镜像：fde2e/omni-coturn:latest（含 turn-healthcheck；构建命令见 README §3.2）。
+# 本地验证可用 TURN_HOST_PORT=34790 覆盖宿主监听口（relay 段不变）。
+
+name: webrtc-turn
+
+services:
+  coturn:
+    image: fde2e/omni-coturn:latest
+    container_name: webrtc-turn
+    restart: unless-stopped
+    command:
+      - -n
+      - --realm=${TURN_REALM:-fde2e.com}
+      - --server-name=webrtc-turn
+      - --listening-port=3479
+      - --min-port=49310
+      - --max-port=49350
+      - --use-auth-secret
+      # 缺值时 coturn 自身启动即报错（compose 解析期仍可通过 config 校验）
+      - --static-auth-secret=${TURN_SECRET:-}
+      - --lt-cred-mech
+      - --fingerprint
+      - --no-tls
+      - --no-multicast-peers
+      - --total-quota=${TURN_TOTAL_QUOTA:-500}
+      - --user-quota=${TURN_USER_QUOTA:-12}
+      - --stale-nonce=600
+      - --external-ip=${TURN_EXTERNAL_IP:-}
+      - --log-file=stdout
+      - --simple-log
+    ports:
+      - "${TURN_HOST_PORT:-3479}:3479/udp"
+      - "${TURN_HOST_PORT:-3479}:3479/tcp"
+      - "49310-49350:49310-49350/udp"
+    environment:
+      # 容器内探针：走与真实客户端相同的 REST 临时凭证路径（TURN_SECRET 自铸）
+      TURN_HOST: 127.0.0.1
+      TURN_PORT: "3479"
+      TURN_SECRET: ${TURN_SECRET:-}
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/turn-healthcheck"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
