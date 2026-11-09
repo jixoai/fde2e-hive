@@ -1,0 +1,225 @@
+# FDE2E Hive 生产栈（PG + hive API + site.worker + webrtc.worker + 公共 TURN）
+#
+# 运行目录约定（服务器）：compose 从仓库源码检出运行，env 与数据在固定宿主路径：
+#   /opt/fde2e/hive/.env            600（本文件由 deploy.sh 生成/复用；勿入库）
+#   /opt/fde2e/hive/pgdata/         PostgreSQL 数据（bind mount）
+#   /opt/fde2e/hive/secrets/        600（admin 初始凭据 / Owner 邀请码）
+#   /opt/fde2e/hive/web/            SPA dist（OpenResty 直接静态服务）
+#   /opt/fde2e/hive/src/            源码检出（docker compose build 上下文）
+#
+# 端口（仅回环；公网只经 OpenResty 443）：
+#   127.0.0.1:5433  PG     127.0.0.1:8804  api
+#   127.0.0.1:8805  site   127.0.0.1:8806  webrtc
+#   3479/tcp+udp    公共 TURN 监听（SWAS 防火墙放行）
+#   49310-49350/udp TURN relay（与 omni 内部 49210-49250 隔离）
+#
+# 纪律：不动既有 omni/skills/console/relay/mgmt/bugsink 容器；不新增段外端口。
+
+name: fde2e-hive
+
+services:
+  pg:
+    image: postgres:17-alpine
+    container_name: fde2e-hive-pg
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${HIVE_PG_PORT:-5433}:5432"
+    environment:
+      POSTGRES_USER: hive
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD 未设置（/opt/fde2e/hive/.env）}
+      POSTGRES_DB: hive
+      # 小规格服务器：压低共享缓冲/连接数，128m 上限内稳定运行
+      PGDATA: /var/lib/postgresql/data/pgdata
+    command:
+      - postgres
+      - -c
+      - shared_buffers=32MB
+      - -c
+      - max_connections=40
+      - -c
+      - work_mem=1MB
+      - -c
+      - maintenance_work_mem=16MB
+      - -c
+      - log_min_messages=warning
+    volumes:
+      - /opt/fde2e/hive/pgdata:/var/lib/postgresql/data
+    shm_size: 64m
+    mem_limit: 128m
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U hive -d hive"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+
+  api:
+    image: fde2e/hive-api:${HIVE_IMAGE_TAG:-local}
+    build:
+      context: ../..
+      dockerfile: deploy/hive/Dockerfile.api
+      args:
+        NPM_REGISTRY: ${NPM_REGISTRY:-}
+    container_name: fde2e-hive-api
+    restart: unless-stopped
+    depends_on:
+      pg:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${HIVE_API_PORT:-8804}:8804"
+    environment:
+      NODE_ENV: production
+      HOST: 0.0.0.0
+      PORT: "8804"
+      DATABASE_URL: postgres://hive:${POSTGRES_PASSWORD:?}@pg:5432/hive
+      BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:?BETTER_AUTH_SECRET 未设置}
+      BETTER_AUTH_URL: ${BETTER_AUTH_URL:-https://hive.fde2e.com}
+      BETTER_AUTH_ALLOWED_HOSTS: ${BETTER_AUTH_ALLOWED_HOSTS:-hive.fde2e.com}
+      WEB_ORIGINS: ${WEB_ORIGINS:-https://hive.fde2e.com}
+      TRUST_PROXY: "true"
+      DB_POOL_MAX: "${DB_POOL_MAX:-10}"
+      DB_INVITE_POOL_MAX: "${DB_INVITE_POOL_MAX:-2}"
+      REGISTRATION_CONCURRENCY: "${REGISTRATION_CONCURRENCY:-3}"
+      SERVICE_SECRET: ${SERVICE_SECRET:?SERVICE_SECRET 未设置}
+      SITE_WORKER_BASE_URL: http://site-worker:8805
+      SITE_WORKER_TIMEOUT_MS: "5000"
+      SUB_ACCOUNT_LIMIT: "5"
+      DOMAIN_COOLDOWN_DAYS: "30"
+    mem_limit: 192m
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8804/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+
+  site-worker:
+    image: fde2e/hive-site-worker:${HIVE_IMAGE_TAG:-local}
+    build:
+      context: ../..
+      dockerfile: deploy/hive/Dockerfile.site-worker
+      args:
+        NPM_REGISTRY: ${NPM_REGISTRY:-}
+    container_name: fde2e-hive-site-worker
+    restart: unless-stopped
+    depends_on:
+      pg:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${HIVE_SITE_PORT:-8805}:8805"
+    environment:
+      NODE_ENV: production
+      HOST: 0.0.0.0
+      PORT: "8805"
+      DATABASE_URL: postgres://hive:${POSTGRES_PASSWORD:?}@pg:5432/hive
+      SERVICE_SECRET: ${SERVICE_SECRET:?}
+      SITE_ROUTES_CACHE_TTL_MS: "1000"
+      UPSTREAM_TIMEOUT_MS: "30000"
+    mem_limit: 96m
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8805/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+  webrtc-worker:
+    image: fde2e/hive-webrtc-worker:${HIVE_IMAGE_TAG:-local}
+    build:
+      context: ../..
+      dockerfile: deploy/hive/Dockerfile.webrtc-worker
+      args:
+        NPM_REGISTRY: ${NPM_REGISTRY:-}
+    container_name: fde2e-hive-webrtc-worker
+    restart: unless-stopped
+    depends_on:
+      pg:
+        condition: service_healthy
+      coturn:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${HIVE_WEBRTC_PORT:-8806}:8806"
+    environment:
+      NODE_ENV: production
+      HOST: 0.0.0.0
+      PORT: "8806"
+      DATABASE_URL: postgres://hive:${POSTGRES_PASSWORD:?}@pg:5432/hive
+      SERVICE_SECRET: ${SERVICE_SECRET:?}
+      TURN_SECRET: ${TURN_SECRET:?TURN_SECRET 未设置}
+      TURN_HOST: ${TURN_HOST:-webrtc.fde2e.com}
+      TURN_PORT: "${TURN_PORT:-3479}"
+      TURN_REALM: ${TURN_REALM:-fde2e.com}
+      TURN_STUN_URL: stun:webrtc.fde2e.com:3478
+      TURN_TTL_SECONDS: "3600"
+      TURN_DEFAULT_CONCURRENT_LIMIT: "8"
+      TURN_DEFAULT_DAILY_LIMIT: "200"
+      SERVICE_SIGNATURE_WINDOW_SECONDS: "300"
+      TURN_PROBE_HOST: coturn
+      TURN_PROBE_PORT: "3479"
+      TURN_PROBE_TIMEOUT_MS: "1500"
+      TRUST_PROXY: "true"
+      DB_POOL_MAX: "6"
+    mem_limit: 96m
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8806/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 7s
+      retries: 3
+      start_period: 20s
+
+  # 公共 TURN 数据面（use-auth-secret + worker 签发临时凭证）。
+  # 与一期 STUN（3478，coturn-webrtc-stun）及 omni 内部 TURN（3480/49210-49250）
+  # 不同容器/端口/secret/故障域；启停本服务不影响它们。
+  coturn:
+    image: fde2e/omni-coturn:latest
+    container_name: fde2e-hive-turn
+    restart: unless-stopped
+    command:
+      - -n
+      - --realm=${TURN_REALM:-fde2e.com}
+      - --server-name=webrtc-turn
+      - --listening-port=3479
+      - --min-port=49310
+      - --max-port=49350
+      - --use-auth-secret
+      - --static-auth-secret=${TURN_SECRET:?TURN_SECRET 未设置}
+      - --lt-cred-mech
+      - --fingerprint
+      - --no-tls
+      - --no-multicast-peers
+      - --total-quota=${TURN_TOTAL_QUOTA:-500}
+      - --user-quota=${TURN_USER_QUOTA:-12}
+      - --stale-nonce=600
+      - --external-ip=${TURN_EXTERNAL_IP:?TURN_EXTERNAL_IP 未设置}
+      - --log-file=stdout
+      - --simple-log
+    ports:
+      - "3479:3479/udp"
+      - "3479:3479/tcp"
+      - "49310-49350:49310-49350/udp"
+    environment:
+      TURN_HOST: 127.0.0.1
+      TURN_PORT: "3479"
+      TURN_SECRET: ${TURN_SECRET:?}
+    mem_limit: 96m
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/turn-healthcheck"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"

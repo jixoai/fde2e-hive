@@ -1,0 +1,198 @@
+# FDE2E Hive 生产部署（deploy/hive · S6 上线）
+
+> 目标：把 hive 基础平台上线到 fde2e-cloud（阿里云轻量·上海，2C4G）。
+> 组件：PostgreSQL 17 + hive API + hive Web(SPA) + site.worker + webrtc.worker + 公共 TURN(coturn)。
+> 纪律：只新增容器/回环端口/vhost；不触碰 omni/skills/console/relay/mgmt/bugsink 与 1Panel/frps。
+
+## 0. 拓扑
+
+```
+Internet
+ ├─ https://hive.fde2e.com          → OpenResty 443
+ │    ├─ /        SPA dist（/www/hive/web）
+ │    └─ /api/    → 127.0.0.1:8804  fde2e-hive-api
+ ├─ https://site.worker.fde2e.com   → 127.0.0.1:8805  fde2e-hive-site-worker
+ ├─ https://<label>.site.fde2e.com  → 127.0.0.1:8805（Host 透传，site_routes 反向代理）
+ ├─ https://webrtc.worker.fde2e.com → 127.0.0.1:8806  fde2e-hive-webrtc-worker
+ ├─ https://webrtc.fde2e.com        → /v1/ice、/v1/turn-credentials → 8806（失败回退静态 STUN）
+ └─ TURN 3479/tcp+udp，relay 49310-49350/udp → fde2e-hive-turn（coturn，use-auth-secret）
+```
+
+容器与端口（全部只发布到宿主回环，TURN 除外）：
+
+| 容器 | 镜像 | 宿主端口 | mem_limit |
+|---|---|---|---|
+| `fde2e-hive-pg` | postgres:17-alpine | 127.0.0.1:5433 | 128m |
+| `fde2e-hive-api` | fde2e/hive-api:<tag> | 127.0.0.1:8804 | 192m |
+| `fde2e-hive-site-worker` | fde2e/hive-site-worker:<tag> | 127.0.0.1:8805 | 96m |
+| `fde2e-hive-webrtc-worker` | fde2e/hive-webrtc-worker:<tag> | 127.0.0.1:8806 | 96m |
+| `fde2e-hive-turn` | fde2e/omni-coturn:latest | 3479/tcp+udp，49310-49350/udp | 96m |
+
+宿主目录：
+
+```
+/opt/fde2e/hive/
+├─ .env                 600  root（密钥；deploy.sh 首建生成，绝不覆盖）
+├─ secrets/             700  root
+│   ├─ admin-initial    600（ADMIN_USERNAME / ADMIN_PASSWORD / ADMIN_DISPLAY_NAME）
+│   └─ owner-invite     600（S6 验收后留下的 Owner 邀请码）
+├─ pgdata/              700  uid/gid 70（postgres 容器）
+├─ web/                 755  SPA dist（OpenResty /www/hive/web）
+└─ src/                 755  源码检出（compose 构建上下文）
+```
+
+## 1. 首次部署
+
+```bash
+# 在仓库根（本工作树）执行；读取主仓 .env.team 的 SERVER_SSH_ALIAS / SERVER_IP
+bash deploy/hive/deploy.sh
+```
+
+脚本语义（幂等）：
+
+1. 建目录、首建 `/opt/fde2e/hive/.env`（600，随机密钥）与 `secrets/admin-initial`（600）；
+2. 本地 `pnpm --filter @fde2e-hive/web build` 产出静态 dist；
+3. tar-over-ssh 上传源码与 dist（服务器无 rsync）；
+4. 服务器原生 amd64 `docker compose build`（node:24-bookworm-slim；可传 `NPM_REGISTRY`）；
+5. 起 PG → 跑 `0001-0004` 与 site-worker 路由表迁移 → 起全栈 → 容器健康断言；
+6. bootstrap admin（`node --env-file=/run/secrets/admin-initial`，凭据不进 argv）；
+7. `curl 127.0.0.1:8804/8805/8806/healthz` 断言。
+
+选项：`--skip-web`（复用 `apps/web/dist`）、`--skip-images`（只同步源码/产物并重启）。
+
+手工分步（等价）：
+
+```bash
+sudo docker compose --env-file /opt/fde2e/hive/.env \
+  -f /opt/fde2e/hive/src/deploy/hive/docker-compose.yml build
+sudo docker compose ... up -d pg
+sudo docker compose ... run --rm -T --no-deps api node apps/api/src/cli/migrate.ts </dev/null
+sudo docker compose ... run --rm -T --no-deps site-worker node apps/site-worker/src/cli/migrate.ts </dev/null
+sudo docker compose ... up -d
+sudo docker compose ... run --rm -T --no-deps \
+  -v /opt/fde2e/hive/secrets:/run/secrets:ro \
+  api node --env-file=/run/secrets/admin-initial apps/api/src/cli/bootstrap-admin.ts </dev/null
+```
+
+## 2. 环境变量（/opt/fde2e/hive/.env，600）
+
+字段与生成方式见 `env.example`。要点：
+
+- `POSTGRES_PASSWORD`、`BETTER_AUTH_SECRET`、`SERVICE_SECRET`、`TURN_SECRET` 首次部署随机生成；
+  `SERVICE_SECRET` 必须 api/site-worker/webrtc-worker 同值；`TURN_SECRET` 必须 coturn/worker 同值。
+- `TURN_EXTERNAL_IP` = 服务器公网 IP（NAT 后不给则 relay 地址不可达）。
+- `TRUST_PROXY=true` 仅在「只经 OpenResty 暴露」前提成立（本栈端口全部绑回环）。
+- `SITE_WORKER_BASE_URL=http://site-worker:8805`（容器网络，不是 127.0.0.1）。
+- `DB_POOL_MAX=10 / DB_INVITE_POOL_MAX=2 / REGISTRATION_CONCURRENCY=3`：2C4G 单实例连接预算。
+
+## 3. DNS
+
+- `hive.fde2e.com`、`site.fde2e.com`、`webrtc.worker.fde2e.com` 由既有 `* A` 泛解析覆盖。
+- `*.site.fde2e.com` 与 `*.worker.fde2e.com` 的泛解析已实测（`dig @223.5.5.5` 多级均返回边缘 IP）。
+- 注意：TLS 通配证书只覆盖**一级**子域；租户域名形态固定 `<service>-<username>.site.fde2e.com`。
+
+## 4. OpenResty vhost 与证书
+
+vhost 模板在本目录 `nginx/`（目标：服务器 `${OPENRESTY_CONF_DIR}`，通常是
+`/opt/1panel/apps/openresty/openresty/conf/conf.d/`）：
+
+| 模板 | 目标文件 | 证书 |
+|---|---|---|
+| `hive.fde2e.com.conf` | `conf.d/hive.fde2e.com.conf` | `*.fde2e.com` → `/www/alpha/_ssl/` |
+| `site.fde2e.com.conf` | `conf.d/site.fde2e.com.conf` | `*.site.fde2e.com` → `/www/site/_ssl/`（新签） |
+| `webrtc.worker.fde2e.com.conf` | `conf.d/webrtc.worker.fde2e.com.conf` | `*.worker.fde2e.com` → `/www/worker/_ssl/`（已存在） |
+| `webrtc.fde2e.com.conf` | `conf.d/webrtc.fde2e.com.conf`（覆盖既有，先备份） | `*.fde2e.com` |
+
+证书签发（acme.sh DNS-01；服务器 `/root/.acme.sh`，Ali 凭据已存 account.conf）：
+
+```bash
+sudo /root/.acme.sh/acme.sh --issue --dns dns_ali -d '*.site.fde2e.com' --keylength ec-256
+sudo install -d -m 700 /opt/1panel/apps/openresty/openresty/www/site/_ssl
+sudo /root/.acme.sh/acme.sh --install-cert -d '*.site.fde2e.com' --ecc \
+  --key-file       /opt/1panel/apps/openresty/openresty/www/site/_ssl/privkey.pem \
+  --fullchain-file /opt/1panel/apps/openresty/openresty/www/site/_ssl/fullchain.pem \
+  --reloadcmd      'docker exec 1Panel-openresty-uerE nginx -s reload'
+```
+
+落地与 reload（先 -t 后 reload；改动前备份既有同名文件）：
+
+```bash
+sudo cp conf.d/webrtc.fde2e.com.conf conf.d/webrtc.fde2e.com.conf.bak-$(date +%Y%m%d-%H%M%S)
+sudo install -m 644 nginx/*.conf /opt/1panel/apps/openresty/openresty/conf/conf.d/
+sudo docker exec 1Panel-openresty-uerE nginx -t && sudo docker exec 1Panel-openresty-uerE nginx -s reload
+```
+
+静态根：`/opt/1panel/apps/openresty/openresty/www/hive/web`（容器 `/www/hive/web`）。deploy.sh
+在替换 `/opt/fde2e/hive/web` 后会自动同步到该静态根（cp + 原子目录交换）。
+
+## 5. 防火墙（SWAS）
+
+公共 TURN 需要放行（先登记后使用，PORT.md 段外媒体面例外）：
+
+- `3479/tcp`、`3479/udp`
+- `49310/49350/udp`（SWAS 端口段格式用斜杠）
+
+```bash
+aliyun swas-open CreateFirewallRule --RegionId cn-shanghai \
+  --InstanceId "$SWAS_INSTANCE_ID" --RuleProtocol Udp --Port 3479 \
+  --Remark "hive public TURN (webrtc-worker)"
+aliyun swas-open CreateFirewallRule --RegionId cn-shanghai \
+  --InstanceId "$SWAS_INSTANCE_ID" --RuleProtocol Tcp --Port 3479 \
+  --Remark "hive public TURN TCP fallback"
+aliyun swas-open CreateFirewallRule --RegionId cn-shanghai \
+  --InstanceId "$SWAS_INSTANCE_ID" --RuleProtocol Udp --Port "49310/49350" \
+  --Remark "hive TURN relay range"
+```
+
+## 6. 上线验收（生产 smoke）
+
+```bash
+curl -fsS https://hive.fde2e.com/healthz                     # {"ok":true}
+curl -fsS https://hive.fde2e.com/api/auth/registration-policy
+curl -fsS https://site.worker.fde2e.com/healthz              # {"ok":true}
+curl -fsS https://webrtc.worker.fde2e.com/healthz            # db/coturn 探针
+curl -fsS https://webrtc.fde2e.com/v1/ice                    # 匿名仅 STUN
+curl -i https://unregistered.site.fde2e.com/                 # 品牌化 404
+```
+
+TURN 数据面（外网机器）：用 `deploy/webrtc-worker/request-token.mjs` 生成服务签名头，向
+`https://webrtc.worker.fde2e.com/v1/turn-credentials` 取临时凭证，再用凭证对
+`webrtc.fde2e.com:3479` 做 Allocate（relay 必须落在 49310-49350）。
+
+## 7. 备份
+
+- 数据：`pg_dump -U hive hive`（容器内）→ gzip → 30 天轮转；pgdata 可直接整目录冷备。
+- 配置：`/opt/fde2e/hive/.env`、`secrets/`、compose 与 vhost 模板随仓库/服务器文档留档。
+- 恢复：停 api/site/webrtc → `pg_restore` 或替换 pgdata → 起栈 → healthz 断言。
+
+示例 cron（服务器 root）：
+
+```cron
+20 3 * * * cd /opt/fde2e/hive && docker compose --env-file .env -f src/deploy/hive/docker-compose.yml exec -T pg \
+  pg_dump -U hive hive | gzip > /opt/fde2e/backup/hive/hive-$(date +\%F).sql.gz
+```
+
+## 8. 回滚
+
+1. 应用：`HIVE_IMAGE_TAG=<上一 tag> docker compose ... up -d`（镜像仍在本地；否则回滚源码 tag 重建）。
+2. vhost：还原 `conf.d/*.conf.bak-*` → `nginx -t` → reload。
+3. 证书：旧证书文件保留；`acme.sh --install-cert` 可重装。
+4. 全停：`docker compose ... down`（保留 pgdata/卷）。
+5. 防火墙规则删除：`aliyun swas-open DeleteFirewallRule --RegionId cn-shanghai --InstanceId ... --RuleId ...`。
+
+## 9. 运维注意
+
+- 健康语义：api `/healthz`（进程）；site `/healthz`（进程）；webrtc `/healthz`（DB + coturn 探针）；
+  coturn 健康检查=真实 TURN Allocate + Refresh 释放。
+- worker 的 `TURN_PROBE_HOST=coturn`（容器名）；对外 ICE 使用 `webrtc.fde2e.com:3479`。
+- 日志：`docker logs fde2e-hive-api`（不含密钥/body）；site-worker 每请求 JSON 行（含 host/状态/耗时）。
+- 内存：2C4G 已高水位（omni 常驻 ~1.3G）；五容器 mem_limit 合计 608m，实测空闲 ~150-250m，
+  依赖 4.6G swap 兜底。部署前后用 `docker stats --no-stream` 留证；出现 OOM 先查谁超限。
+- 时钟：TURN 临时凭证 username 前缀是绝对过期时间，worker 与 coturn 必须 NTP 同步。
+- 密钥轮换：改 `.env` 后 `docker compose up -d` 重建相关容器；`TURN_SECRET` 轮换会使存量凭证立即失效。
+
+## 10. S6b（后续 tunnel 部署）前置
+
+本目录只覆盖「服务器上的生产位」。开发机隧道/自服务域名（`pnpm tunnel:expose`）与
+`local-<scope>-hive.fde2e.com` 的接入属 S6b：需要主仓 `tunnel:expose` 片段 + frpc 热载，
+不改变本栈端口（8804-8806 为宿主回环，可直接被 frpc HTTP 代理指向）。

@@ -84,7 +84,8 @@ pnpm dev:tunnel-worker                               # http://127.0.0.1:15470
   未配置时域名申请/释放返回 503（fail-closed）。
 - site-worker：Host 解析 → `site_routes`（active）→ 反向代理；路由缓存默认 1s TTL
   （多实例最迟 1s 生效，本实例写后立即失效）；未注册域名品牌化 404。
-- 生产部署（DNS-01/vhost/compose）见 `deploy/site/README.md`（S6 统一执行）。
+- 生产部署（PG + api + web + site-worker + webrtc-worker + 公共 TURN，DNS-01/vhost/防火墙/回滚）
+  见 `deploy/hive/README.md`（S6 统一执行）；站点子域模板另见 `deploy/site/README.md`。
 
 ### 官方通道（change tunnel-worker-service）
 
