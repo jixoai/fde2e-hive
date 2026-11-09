@@ -33,6 +33,13 @@ export const INVITE_STATEMENT_TIMEOUT = "30s";
 /** 码不可用四态（F7-7 审计 `meta.reason` 的取值域；四态对外同一文案防枚举） */
 export type InviteRejectReason = "not_found" | "revoked" | "expired" | "exhausted";
 
+/**
+ * `invite.reject` 审计的 reason 取值：四态 + 防御性 `unknown`。
+ * `unknown` 仅在「引擎只透传 E_INVITE_INVALID、拒用实例已丢失」的不可达兜底路径出现
+ * （正常核销路径必带实例）——类型内显式收编，避免审计字段越出联合类型。
+ */
+export type InviteRejectAuditReason = InviteRejectReason | "unknown";
+
 /** 四态判定（与 `isInviteRedeemable` 的否决顺序一致：不存在→已吊销→已过期→用尽） */
 export function inviteRejectReason(invite: InviteRow | undefined, now: Date = new Date()): InviteRejectReason {
   if (!invite) return "not_found";

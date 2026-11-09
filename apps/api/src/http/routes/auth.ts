@@ -9,6 +9,7 @@ import {
   INVITE_INVALID_CODE,
   INVITE_INVALID_MESSAGE,
   InviteRejection,
+  type InviteRejectAuditReason,
   type InviteRejectReason,
   isInviteInfrastructureError,
   settleInviteRedemption,
@@ -56,7 +57,7 @@ import {
   sessionMiddleware,
 } from "../middleware.ts";
 import type { RateLimitPolicy } from "../../config.ts";
-import { validationHook } from "../validate.ts";
+import { safeText, validationHook } from "../validate.ts";
 
 const passwordSchema = z
   .string()
@@ -66,11 +67,19 @@ const passwordSchema = z
 const registerSchema = z.object({
   username: z.string().min(1, "请输入用户名").max(64, "用户名过长"),
   password: passwordSchema,
-  displayName: z.string().max(64, "显示名过长").optional(),
+  // 通用文本防护（F-R3-2）：控制字符（如 U+0000）→ 400 E_VALIDATION，不得落到 PG 报 22021/500
+  displayName: safeText({ max: 64, label: "显示名", tooLongMessage: "显示名过长" }).optional(),
 });
 
 const inviteRegisterSchema = registerSchema.extend({
-  inviteCode: z.string().min(1, "请输入邀请码").max(64, "邀请码过长"),
+  // 通用文本防护（F-R3-1）：控制字符邀请码 → 400 E_VALIDATION，不得被核销异常分类误判成 503
+  inviteCode: safeText({
+    min: 1,
+    max: 64,
+    label: "邀请码",
+    requiredMessage: "请输入邀请码",
+    tooLongMessage: "邀请码过长",
+  }),
 });
 
 const loginSchema = z.object({
@@ -325,11 +334,13 @@ export function createAuthRoutes(deps: AppDeps): Hono<AppEnv> {
         if (isInviteReject) {
           // F7-7：「码不可用」四态统一拒绝事实审计（meta.reason；不含明文码）。
           // 限流在本路由最前 → 限流下的连发轰炸到不了这里，不会刷屏。
+          // `unknown` 为类型内防御兜底（仅引擎透传 E_INVITE_INVALID 且实例丢失时可达）。
+          const auditReason: InviteRejectAuditReason = rejectReason ?? "unknown";
           await writeAuthEvent(pool, {
             type: "invite.reject",
             ip,
             userAgent: userAgentOf(c),
-            meta: { reason: rejectReason ?? "unknown" },
+            meta: { reason: auditReason },
           });
           throw new ApiError(400, ErrorCodes.E_INVITE_INVALID, INVITE_INVALID_MESSAGE);
         }

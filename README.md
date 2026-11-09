@@ -103,6 +103,13 @@ XFF 不可绕限流）＋ 建号收尾失败 fail-closed（撤号 + 5xx，不变
 - **启动告警（自查）**：启动时对「池/闸请求值 ≠ 生效值（夹逼/回退）」与
   「`TRUST_PROXY=true` 且 `HOST` 非回环」逐一 `console.warn`——见启动日志 `[api] 配置告警`。
 
+### 运维注意（注册补偿自动封禁账号）
+
+- `banReason = registration compensation failed (auto-ban)` 的账号**只对账、不 unban**：自动封禁
+  发生在补偿删除连续失败之后，账号可能残留「邀请已烧/孤儿行」（`invite_redemptions`、
+  `account_capabilities`）。如需解封，必须先按 `userId` 完成残留对账与清理再操作——直接 unban
+  会复活为可凭注册密码登录的幽灵账号。
+
 ### 前端 UI 纪律（shadcn 官方一手件）
 
 - `apps/web` 已就位 shadcn **base-nova** 官方底座：`components.json`（style=base-nova）+
