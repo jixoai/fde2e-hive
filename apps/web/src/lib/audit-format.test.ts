@@ -24,28 +24,36 @@ function event(patch: Partial<AuditEvent> = {}): AuditEvent {
   };
 }
 
-describe("auditIpLabel", () => {
+describe("auditIpLabel（一级视图只给「本机 / 外部网络」，原始地址留在技术信息）", () => {
   it("无值返回 null（一级视图不铺占位）", () => {
     expect(auditIpLabel(null)).toBeNull();
     expect(auditIpLabel("")).toBeNull();
     expect(auditIpLabel("   ")).toBeNull();
   });
 
-  it.each(["127.0.0.1", "127.0.0.1/32", "127.8.9.10", "::1", "localhost"])(
-    "回环地址 %s → 「本机」",
-    (ip) => {
-      expect(auditIpLabel(ip)).toBe("本机");
-    },
-  );
-
-  it("CIDR 掩码被去掉，保留真实地址", () => {
-    expect(auditIpLabel("203.0.113.9/24")).toBe("203.0.113.9");
-    expect(auditIpLabel("203.0.113.9/32")).toBe("203.0.113.9");
+  it.each([
+    "127.0.0.1",
+    "127.0.0.1/32",
+    "127.8.9.10",
+    "::1",
+    "::1/128",
+    "localhost",
+    // IPv4-mapped IPv6：按映射后的 IPv4 判定，仍属本机
+    "::ffff:127.0.0.1",
+    "::FFFF:127.0.0.1/128",
+  ])("回环地址 %s → 「本机」", (ip) => {
+    expect(auditIpLabel(ip)).toBe("本机");
   });
 
-  it("普通地址原样返回", () => {
-    expect(auditIpLabel("203.0.113.9")).toBe("203.0.113.9");
-    expect(auditIpLabel("2001:db8::1")).toBe("2001:db8::1");
+  it.each([
+    "203.0.113.9",
+    "203.0.113.9/24",
+    "203.0.113.9/32",
+    "2001:db8::1",
+    // IPv4-mapped IPv6 的非回环地址仍是外部网络（不泄漏原始地址）
+    "::ffff:203.0.113.9",
+  ])("非回环地址 %s → 「外部网络」（不铺原始 IP）", (ip) => {
+    expect(auditIpLabel(ip)).toBe("外部网络");
   });
 });
 
@@ -87,6 +95,14 @@ describe("formatAuditRelative（相对时间）", () => {
     vi.setSystemTime(new Date("2026-11-11T12:00:00.000Z"));
     expect(formatAuditRelative("2026-11-11T09:00:00.000Z")).toContain("小时前");
     expect(formatAuditRelative("2026-11-08T12:00:00.000Z")).toContain("天前");
+  });
+
+  it("注入基准时间后按基准计算（页面 60s 刷新的可测形态）", () => {
+    const base = new Date("2026-11-11T12:00:00.000Z").getTime();
+    expect(formatAuditRelative("2026-11-11T09:00:00.000Z", base)).toContain("3 小时前");
+    expect(formatAuditRelative("2026-11-11T09:00:00.000Z", base + 60 * 60 * 1000)).toContain(
+      "4 小时前",
+    );
   });
 
   it("非法时间返回破折号", () => {

@@ -3,7 +3,7 @@
 // 单一展示层：`/audit` 页与总览「最近活动」共用。类型全集见
 // apps/api/src/domain/audit.ts AUTH_EVENT_TYPES；未知类型显示「其他事件」，
 // 原始 type 只在详情「技术信息」区出现（一级视图不铺原始枚举）。
-import { format, formatDistanceToNow } from "date-fns";
+import { format, formatDistance } from "date-fns";
 import { zhCN } from "date-fns/locale";
 
 import type { AuditEvent } from "@/lib/api";
@@ -157,13 +157,24 @@ export function auditActorLabel(event: AuditEvent): string {
   return username ? username : "未命名账号";
 }
 
-/** 来源 IP 人话：回环地址显示「本机」，其余去掉 CIDR 掩码；无值返回 null。 */
+/** 回环判定（含 IPv4-mapped IPv6：`::ffff:127.0.0.1` 仍是本机）。 */
+function isLoopbackAddress(address: string): boolean {
+  const normalized = address.toLowerCase();
+  if (normalized === "::1" || normalized === "localhost") return true;
+  const ipv4 = normalized.startsWith("::ffff:") ? normalized.slice("::ffff:".length) : normalized;
+  return ipv4.startsWith("127.");
+}
+
+/**
+ * 来源人话（一级视图）：回环地址→「本机」，其余只说明「外部网络」。
+ * **原始 IP 属技术标识**（PII/可追踪地址），只在详情「技术信息」展示——
+ * 列表与卡片不得铺出完整地址（spec console-ux 技术标识收进技术详情）。
+ */
 export function auditIpLabel(ip: string | null): string | null {
   if (!ip) return null;
   const address = ip.split("/")[0]?.trim() ?? "";
   if (!address) return null;
-  if (address === "::1" || address === "localhost" || address.startsWith("127.")) return "本机";
-  return address;
+  return isLoopbackAddress(address) ? "本机" : "外部网络";
 }
 
 /** 时间显示（本地时区，秒级；审计是事实流，精确到秒即可读） */
@@ -173,9 +184,12 @@ export function formatAuditTime(value: string): string {
   return format(date, "yyyy-MM-dd HH:mm:ss");
 }
 
-/** 相对时间（事件流扫读用；精确时间保留在详情）。 */
-export function formatAuditRelative(value: string): string {
+/**
+ * 相对时间（事件流扫读用；精确时间保留在详情）。
+ * `now` 可注入：页面每 60s 用最新时间重算一次，避免长停留页面显示过期相对时间。
+ */
+export function formatAuditRelative(value: string, now: number = Date.now()): string {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return "—";
-  return formatDistanceToNow(date, { addSuffix: true, locale: zhCN });
+  return formatDistance(date, new Date(now), { addSuffix: true, locale: zhCN });
 }

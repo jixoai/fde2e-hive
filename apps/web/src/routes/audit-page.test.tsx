@@ -1,9 +1,13 @@
-// FDE2E Hive web —— 审计日志页单测（列表/筛选/四态/详情/管理员全站）
+// FDE2E Hive web —— 审计日志页单测（列表/筛选/四态/详情/作用域真源）
+//
+// 作用域只来自 `useScope()`（顶栏切换器）；页面内不再有第二套「全站」开关。
+// 403 重试按当前作用域分流：全站 → 切回我的资产再拉；我的资产 → 只重试并说明无权限。
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 
 import { AuditPage } from "@/routes/audit-page";
+import { ScopeProvider, useScope, type Scope } from "@/lib/scope";
 
 const fetchMock = vi.fn<typeof fetch>();
 
@@ -14,27 +18,6 @@ function jsonResponse(body: unknown, status = 200): Response {
     status,
     headers: { "Content-Type": "application/json" },
   });
-}
-
-function meBody(role: string | null = "user") {
-  return {
-    account: {
-      id: "user-1",
-      username: "alice",
-      displayName: "Alice",
-      email: "alice@example.test",
-      role,
-      banned: false,
-      kind: "personal",
-      parentAccountId: null,
-      createdVia: "open",
-      mustChangePassword: false,
-      initialPasswordExpiresAt: null,
-      createdAt: "2026-10-01T00:00:00.000Z",
-    },
-    mustChangePassword: false,
-    capabilities: [],
-  };
 }
 
 function event(overrides: Record<string, unknown> = {}) {
@@ -49,7 +32,7 @@ function event(overrides: Record<string, unknown> = {}) {
   };
 }
 
-/** 按 URL 路由响应；返回调用记录便于断言 query 参数 */
+/** 按 URL 路由响应；返回调用记录便于断言 query 参数。 */
 function stubFetch(handler: FetchHandler) {
   fetchMock.mockImplementation((input, init) => {
     const url = String(input);
@@ -58,13 +41,40 @@ function stubFetch(handler: FetchHandler) {
   vi.stubGlobal("fetch", fetchMock);
 }
 
-function renderPage() {
+/** 只取审计请求（排除其它可能的 /api 调用）。 */
+function auditCalls(): string[] {
+  return fetchMock.mock.calls
+    .map((call) => String(call[0]))
+    .filter((url) => url.startsWith("/api/audit"));
+}
+
+/** 作用域探针：模拟顶栏切换器改 `useScope()`（页面不应再有第二个开关）。 */
+function ScopeProbe() {
+  const { scope, setScope } = useScope();
+  return (
+    <div>
+      <span data-testid="scope-probe">{scope}</span>
+      <button type="button" onClick={() => setScope("mine")}>
+        切到我的资产
+      </button>
+      <button type="button" onClick={() => setScope("all")}>
+        切到全站
+      </button>
+    </div>
+  );
+}
+
+function renderPage({ isAdmin = false, scope = "mine" }: { isAdmin?: boolean; scope?: Scope } = {}) {
+  window.localStorage.setItem("hive.console.scope", scope);
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
   return render(
     <QueryClientProvider client={queryClient}>
-      <AuditPage />
+      <ScopeProvider isAdmin={isAdmin}>
+        <ScopeProbe />
+        <AuditPage />
+      </ScopeProvider>
     </QueryClientProvider>,
   );
 }
@@ -72,47 +82,45 @@ function renderPage() {
 afterEach(() => {
   fetchMock.mockReset();
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+  window.localStorage.clear();
 });
 
 describe("AuditPage", () => {
-  it("成功态：渲染事件类型/操作者/IP/摘要与总数", async () => {
-    stubFetch((url) => {
-      if (url.startsWith("/api/auth/me")) return jsonResponse(meBody());
-      return jsonResponse({
-        total: 2,
-        items: [
-          event(),
-          event({
-            id: "102",
-            type: "login.fail",
-            actor: null,
-            ip: null,
-            meta: { reason: "malformed" },
-            createdAt: "2026-11-09T08:00:00.000Z",
-          }),
-        ],
-      });
-    });
+  it("成功态：一级视图只给操作者人话与「外部网络」，原始 IP / 事件 id 不铺到列表", async () => {
+    stubFetch(() => jsonResponse({ total: 2, items: [
+      event(),
+      event({
+        id: "102",
+        type: "login.fail",
+        actor: null,
+        ip: null,
+        meta: { reason: "malformed" },
+        createdAt: "2026-11-09T08:00:00.000Z",
+      }),
+    ] }));
+
     renderPage();
 
     await waitFor(() => expect(screen.getByText("共 2 条")).toBeInTheDocument());
-    // 表格与 390 卡片列表同源渲染（jsdom 不应用响应式断点，故用 getAll）
     expect(screen.getAllByText("申请域名").length).toBeGreaterThan(0);
     expect(screen.getAllByText("登录失败").length).toBeGreaterThan(0);
     expect(screen.getAllByText("alice").length).toBeGreaterThan(0);
-    expect(screen.getAllByText("203.0.113.7").length).toBeGreaterThan(0);
+    // B3.1：一级视图只显示人话来源，原始 IP 仅在详情「技术信息」出现。
+    expect(screen.getAllByText("外部网络").length).toBeGreaterThan(0);
+    expect(screen.queryByText("203.0.113.7")).not.toBeInTheDocument();
     expect(screen.getAllByText("app-alice.site.fde2e.com").length).toBeGreaterThan(0);
     expect(screen.getAllByText("系统").length).toBeGreaterThan(0);
-    // 非 admin：无全站开关，明确只有本人
+    // 非 admin：页面内没有第二个「全站」开关，说明文案给出当前作用域。
     expect(screen.queryByText("全站事件（管理员）")).not.toBeInTheDocument();
-    expect(screen.getByText("仅显示你本人发起的操作。")).toBeInTheDocument();
+    expect(screen.getByText(/当前作用域：我的资产/)).toBeInTheDocument();
+    // 数据真源＝作用域：我的资产请求不带 all=1。
+    expect(auditCalls().length).toBeGreaterThan(0);
+    expect(auditCalls().every((url) => !url.includes("all=1"))).toBe(true);
   });
 
   it("空态：暂无审计记录 + 关键操作会记录提示", async () => {
-    stubFetch((url) => {
-      if (url.startsWith("/api/auth/me")) return jsonResponse(meBody());
-      return jsonResponse({ total: 0, items: [] });
-    });
+    stubFetch(() => jsonResponse({ total: 0, items: [] }));
     renderPage();
 
     await waitFor(() => expect(screen.getByText("暂无审计记录")).toBeInTheDocument());
@@ -120,10 +128,7 @@ describe("AuditPage", () => {
   });
 
   it("筛选：时间范围与类型进入查询串（page 重置为 1）", async () => {
-    stubFetch((url) => {
-      if (url.startsWith("/api/auth/me")) return jsonResponse(meBody());
-      return jsonResponse({ total: 1, items: [event()] });
-    });
+    stubFetch(() => jsonResponse({ total: 1, items: [event()] }));
     renderPage();
     await waitFor(() => expect(screen.getByText("共 1 条")).toBeInTheDocument());
 
@@ -132,80 +137,145 @@ describe("AuditPage", () => {
     });
 
     await waitFor(() => {
-      const auditCalls = fetchMock.mock.calls
-        .map((call) => String(call[0]))
-        .filter((url) => url.startsWith("/api/audit"));
-      expect(auditCalls.some((url) => url.includes("since="))).toBe(true);
+      expect(auditCalls().some((url) => url.includes("since="))).toBe(true);
     });
-    const lastAuditCall = fetchMock.mock.calls
-      .map((call) => String(call[0]))
-      .filter((url) => url.startsWith("/api/audit"))
-      .at(-1);
+    const lastAuditCall = auditCalls().at(-1);
     expect(lastAuditCall).toContain("page=1");
     expect(lastAuditCall).toContain("pageSize=20");
   });
 
   it("错误态：500 显示失败与重试", async () => {
-    stubFetch((url) => {
-      if (url.startsWith("/api/auth/me")) return jsonResponse(meBody());
-      return jsonResponse({ code: "E_INTERNAL", message: "服务异常" }, 500);
-    });
+    stubFetch(() => jsonResponse({ code: "E_INTERNAL", message: "服务异常" }, 500));
     renderPage();
 
     await waitFor(() => expect(screen.getByText("审计日志加载失败")).toBeInTheDocument());
     expect(screen.getByRole("button", { name: /重试/ })).toBeInTheDocument();
   });
 
-  it("权限态：403 显示需要管理员权限，不渲染事件表", async () => {
-    stubFetch((url) => {
-      if (url.startsWith("/api/auth/me")) return jsonResponse(meBody());
-      return jsonResponse({ code: "E_FORBIDDEN", message: "需要管理员权限" }, 403);
-    });
+  it("403（我的资产）：说明无权限且只重试，不冒充管理员权限问题", async () => {
+    stubFetch(() => jsonResponse({ code: "E_FORBIDDEN", message: "无权读取审计日志" }, 403));
     renderPage();
 
-    await waitFor(() => expect(screen.getByText("需要管理员权限")).toBeInTheDocument());
-    expect(screen.getByText("当前账号没有访问全站审计的权限。")).toBeInTheDocument();
-    expect(screen.queryByText("事件流")).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.getByText("没有权限查看审计日志")).toBeInTheDocument());
+    expect(screen.getByText(/请联系管理员/)).toBeInTheDocument();
+    // 已在本人作用域：不提供「切到全站/管理员」误导按钮。
+    expect(screen.queryByRole("button", { name: "查看我的资产" })).not.toBeInTheDocument();
+    expect(screen.queryByText("需要管理员权限")).not.toBeInTheDocument();
+
+    const before = auditCalls().length;
+    fireEvent.click(screen.getByRole("button", { name: /重试/ }));
+    await waitFor(() => expect(auditCalls().length).toBeGreaterThan(before));
+    expect(auditCalls().at(-1)).not.toContain("all=1");
   });
 
-  it("详情 Sheet：展示事件 id 与脱敏后的 meta JSON", async () => {
+  it("403（E_TOKEN_SCOPE）：区分令牌凭据与管理员权限，不给作用域切换按钮", async () => {
+    stubFetch(() =>
+      jsonResponse({ code: "E_TOKEN_SCOPE", message: "该操作仅限网页会话" }, 403),
+    );
+    renderPage({ isAdmin: true, scope: "all" });
+
+    await waitFor(() => expect(screen.getByText("请使用网页会话登录")).toBeInTheDocument());
+    expect(screen.queryByText("需要管理员权限")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "查看我的资产" })).not.toBeInTheDocument();
+  });
+
+  it("403（全站）：点「查看我的资产」确实切到 mine 并发出不带 all=1 的请求", async () => {
     stubFetch((url) => {
-      if (url.startsWith("/api/auth/me")) return jsonResponse(meBody());
-      return jsonResponse({
-        total: 1,
-        items: [
-          event({
-            id: "777",
-            meta: { fqdn: "app-alice.site.fde2e.com", tokenId: "tok-1" },
-          }),
-        ],
-      });
+      if (url.includes("all=1")) {
+        return jsonResponse({ code: "E_FORBIDDEN", message: "需要管理员权限" }, 403);
+      }
+      return jsonResponse({ total: 0, items: [] });
     });
+    renderPage({ isAdmin: true, scope: "all" });
+
+    await waitFor(() => expect(screen.getByText("需要管理员权限")).toBeInTheDocument());
+    expect(auditCalls().at(-1)).toContain("all=1");
+
+    fireEvent.click(screen.getByRole("button", { name: "查看我的资产" }));
+
+    await waitFor(() => expect(screen.getByTestId("scope-probe")).toHaveTextContent("mine"));
+    await waitFor(() => {
+      const last = auditCalls().at(-1);
+      expect(last).toBeDefined();
+      expect(last).not.toContain("all=1");
+    });
+    // 页面文案同步到新作用域，不再是「需要管理员权限」阻塞态。
+    await waitFor(() => expect(screen.getByText(/当前作用域：我的资产/)).toBeInTheDocument());
+  });
+
+  it("详情 Sheet：一级视图不含原始 IP，技术信息给出事件 id 与来源地址", async () => {
+    stubFetch(() =>
+      jsonResponse({
+        total: 1,
+        items: [event({ id: "777", meta: { fqdn: "app-alice.site.fde2e.com", tokenId: "tok-1" } })],
+      }),
+    );
     renderPage();
     await waitFor(() => expect(screen.getByText("共 1 条")).toBeInTheDocument());
 
-    fireEvent.click(screen.getAllByRole("button", { name: "查看事件 777" })[0]!);
+    // aria-label 不暴露原始 event id（只给行号）；一级视图不铺原始 IP。
+    expect(screen.queryByRole("button", { name: /777/ })).not.toBeInTheDocument();
+    expect(screen.queryAllByText(/203\.0\.113\.7/).length).toBe(0);
+    fireEvent.click(screen.getAllByRole("button", { name: "查看第 1 行事件详情" })[0]!);
 
     await waitFor(() => expect(screen.getByText("审计事件详情")).toBeInTheDocument());
     expect(screen.getByText("777")).toBeInTheDocument();
+    // 原始地址只出现在「技术信息」区；人话区仍是「外部网络」。
+    expect(screen.getByText("203.0.113.7")).toBeInTheDocument();
+    expect(screen.getAllByText("外部网络").length).toBeGreaterThan(0);
+    expect(screen.getByText("技术信息")).toBeInTheDocument();
     expect(screen.getAllByText(/tok-1/).length).toBeGreaterThan(0);
   });
 
-  it("admin：可见全站开关，勾选后带 all=1 查询", async () => {
-    stubFetch((url) => {
-      if (url.startsWith("/api/auth/me")) return jsonResponse(meBody("admin"));
-      return jsonResponse({ total: 0, items: [] });
-    });
-    renderPage();
+  it("admin：初始全站请求带 all=1，切到我的资产后最后一次请求不带 all=1", async () => {
+    stubFetch(() => jsonResponse({ total: 0, items: [] }));
+    renderPage({ isAdmin: true, scope: "all" });
 
-    await waitFor(() => expect(screen.getByText("全站事件（管理员）")).toBeInTheDocument());
-    fireEvent.click(screen.getByRole("checkbox", { name: /全站事件/ }));
+    await waitFor(() => expect(auditCalls().length).toBeGreaterThan(0));
+    expect(auditCalls()[0]).toContain("all=1");
+    expect(screen.getByText(/当前作用域：全站事件/)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "切到我的资产" }));
 
     await waitFor(() => {
-      const auditCalls = fetchMock.mock.calls
-        .map((call) => String(call[0]))
-        .filter((url) => url.startsWith("/api/audit"));
-      expect(auditCalls.some((url) => url.includes("all=1"))).toBe(true);
+      const last = auditCalls().at(-1);
+      expect(last).toBeDefined();
+      expect(last).not.toContain("all=1");
     });
+    expect(auditCalls().filter((url) => url.includes("all=1")).length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByText(/当前作用域：我的资产/)).toBeInTheDocument();
+  });
+
+  it("相对时间每 60s 刷新且卸载时清理定时器", async () => {
+    const base = new Date("2026-11-11T12:00:00.000Z").getTime();
+    const nowSpy = vi.spyOn(Date, "now").mockReturnValue(base);
+    const setIntervalSpy = vi.spyOn(window, "setInterval");
+    const clearIntervalSpy = vi.spyOn(window, "clearInterval");
+
+    stubFetch(() =>
+      jsonResponse({
+        total: 1,
+        items: [event({ createdAt: new Date(base - 60_000).toISOString(), ip: null })],
+      }),
+    );
+    const { unmount } = renderPage();
+
+    await waitFor(() =>
+      expect(screen.getAllByText(/1 分钟前/).length).toBeGreaterThan(0),
+    );
+
+    const tick = setIntervalSpy.mock.calls.find((call) => call[1] === 60_000)?.[0];
+    expect(tick).toBeTypeOf("function");
+
+    nowSpy.mockReturnValue(base + 60_000);
+    act(() => {
+      tick?.();
+    });
+    await waitFor(() =>
+      expect(screen.getAllByText(/2 分钟前/).length).toBeGreaterThan(0),
+    );
+
+    unmount();
+    expect(clearIntervalSpy).toHaveBeenCalled();
   });
 });

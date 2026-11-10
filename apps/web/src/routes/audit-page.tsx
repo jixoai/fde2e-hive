@@ -1,13 +1,16 @@
 // FDE2E Hive web —— 审计日志 `/audit`（change hive-console-redesign §审计页 / tasks G3.1）
 //
-// 组合层只用 shadcn 官方底座件：Card/Table/Badge/Button/Input/Label/Select/Checkbox/
+// 组合层只用 shadcn 官方底座件：PageHeader/Card/Table/Badge/Button/Input/Label/Select/
 // Collapsible/Sheet/Empty/Skeleton/Separator。数据源＝`GET /api/audit`（只读；普通用户本人，
-// admin 默认全站）。
+// admin 按顶栏作用域取全站）。
 //
-// 一级视图只放人话（基线 §5）：操作者只显示用户名、来源 IP 人话化（回环→「本机」）；
+// 一级视图只放人话（基线 §5）：操作者只显示用户名、来源只显示「本机 / 外部网络」；
 // 「对象 / 结果」有值才出列；事件 id / 原始类型 / subject id / 原始 IP 全部收进详情 Sheet
-// 的「技术信息」区。表格时间用相对时间（精确时间保留在详情）。
-import { useMemo, useState } from "react";
+// 的「技术信息」区。表格时间用相对时间（精确时间保留在详情），并每 60s 重算一次。
+//
+// 作用域真源唯一（spec console-ux「作用域切换器与真源唯一」）：数据来源只由顶栏
+// `ScopeSwitcher` 经 `useScope()` 决定，页面内不再提供第二个「全站」开关。
+import { useEffect, useMemo, useState } from "react";
 import {
   ChevronDownIcon,
   ChevronLeftIcon,
@@ -18,11 +21,11 @@ import {
   ShieldAlertIcon,
 } from "lucide-react";
 
+import { PageHeader } from "@/components/blocks/page-header";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
-import { Checkbox } from "@/components/ui/checkbox";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import {
   Empty,
@@ -72,7 +75,8 @@ import {
   formatAuditRelative,
   formatAuditTime,
 } from "@/lib/audit-format";
-import { useAudit, useMe } from "@/lib/hooks";
+import { useAudit } from "@/lib/hooks";
+import { useScope } from "@/lib/scope";
 
 const PAGE_SIZES = [10, 20, 50] as const;
 
@@ -110,9 +114,11 @@ function FactCell({ event }: { event: AuditEvent }) {
 
 function EventDetailSheet({
   event,
+  now,
   onOpenChange,
 }: {
   event: AuditEvent | null;
+  now: number;
   onOpenChange: (open: boolean) => void;
 }) {
   const fact = event ? auditSummaryFact(event) : null;
@@ -133,7 +139,7 @@ function EventDetailSheet({
                 <dd>
                   {formatAuditTime(event.createdAt)}
                   <span className="ml-2 text-xs text-muted-foreground">
-                    （{formatAuditRelative(event.createdAt)}）
+                    （{formatAuditRelative(event.createdAt, now)}）
                   </span>
                 </dd>
               </div>
@@ -235,27 +241,77 @@ function AuditEmptyState({ filtered, onReset }: { filtered: boolean; onReset: ()
   );
 }
 
-function AuditErrorState({ error, onRetry }: { error: unknown; onRetry: () => void }) {
-  const status = error instanceof ApiError ? error.status : null;
-  const code = error instanceof ApiError ? error.code : null;
+function ErrorCodeDetails({ code }: { code: string }) {
+  return (
+    <Collapsible className="mt-2">
+      <CollapsibleTrigger className="inline-flex items-center gap-1 text-xs underline-offset-4 hover:underline">
+        技术详情
+        <ChevronDownIcon className="size-3" />
+      </CollapsibleTrigger>
+      <CollapsibleContent className="mt-1 font-mono text-xs">错误码：{code}</CollapsibleContent>
+    </Collapsible>
+  );
+}
+
+/**
+ * 审计错误态：403 按**当前作用域**分流重试动作（B2）——
+ * 全站 → 切回「我的资产」（`setScope`）后由查询键变化自动重拉；
+ * 已是我的资产 → 只重试并说明无权限；`E_TOKEN_SCOPE` 是凭据形态问题，不走作用域切换。
+ */
+function AuditErrorState({
+  error,
+  scope,
+  onSwitchToMine,
+  onRetry,
+}: {
+  error: unknown;
+  scope: "mine" | "all";
+  onSwitchToMine: () => void;
+  onRetry: () => void;
+}) {
+  const apiError = error instanceof ApiError ? error : null;
+  const status = apiError?.status ?? null;
+  const code = apiError?.code ?? null;
+
   if (status === 403) {
+    const tokenScope = code === "E_TOKEN_SCOPE";
+    const needsAdmin = !tokenScope && scope === "all";
+    const title = tokenScope
+      ? "请使用网页会话登录"
+      : needsAdmin
+        ? "需要管理员权限"
+        : "没有权限查看审计日志";
+    const description = tokenScope
+      ? "审计日志只接受网页会话凭据；请退出后用浏览器登录控制台再试。"
+      : needsAdmin
+        ? "全站审计仅管理员可读；可切回「我的资产」，查看你本人发起的操作。"
+        : "当前账号没有读取审计记录的权限；如需开通请联系管理员。";
     return (
       <Empty className="border">
         <EmptyHeader>
           <EmptyMedia variant="icon">
             <ShieldAlertIcon />
           </EmptyMedia>
-          <EmptyTitle>需要管理员权限</EmptyTitle>
-          <EmptyDescription>当前账号没有访问全站审计的权限。</EmptyDescription>
+          <EmptyTitle>{title}</EmptyTitle>
+          <EmptyDescription>{description}</EmptyDescription>
         </EmptyHeader>
         <EmptyContent>
-          <Button variant="outline" onClick={onRetry}>
-            以本人范围重试
-          </Button>
+          {needsAdmin ? (
+            <Button variant="outline" onClick={onSwitchToMine}>
+              查看我的资产
+            </Button>
+          ) : (
+            <Button variant="outline" onClick={onRetry}>
+              <RefreshCcwIcon data-icon="inline-start" />
+              重试
+            </Button>
+          )}
+          {code ? <ErrorCodeDetails code={code} /> : null}
         </EmptyContent>
       </Empty>
     );
   }
+
   return (
     <Alert variant="destructive">
       <AlertTitle>审计日志加载失败</AlertTitle>
@@ -265,28 +321,27 @@ function AuditErrorState({ error, onRetry }: { error: unknown; onRetry: () => vo
           <RefreshCcwIcon data-icon="inline-start" />
           重试
         </Button>
-        {code ? (
-          <Collapsible className="mt-2">
-            <CollapsibleTrigger className="inline-flex items-center gap-1 text-xs underline-offset-4 hover:underline">
-              技术详情
-              <ChevronDownIcon className="size-3" />
-            </CollapsibleTrigger>
-            <CollapsibleContent className="mt-1 font-mono text-xs">
-              错误码：{code}
-            </CollapsibleContent>
-          </Collapsible>
-        ) : null}
+        {code ? <ErrorCodeDetails code={code} /> : null}
       </AlertDescription>
     </Alert>
   );
 }
 
+/** 相对时间每分钟重算一次（长停留页面不显示过期描述；卸载即清理定时器）。 */
+function useMinuteTick(): number {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 60_000);
+    return () => window.clearInterval(timer);
+  }, []);
+  return now;
+}
+
 export function AuditPage() {
-  const me = useMe();
-  const isAdmin = String(me.data?.account.role ?? "")
-    .split(",")
-    .map((role) => role.trim())
-    .includes("admin");
+  // 作用域唯一真源＝顶栏切换器（useScope）；页面不维护第二份选择，也不自带「全站」开关。
+  const { scope, setScope, isAdmin } = useScope();
+  const allEvents = scope === "all";
+  const now = useMinuteTick();
 
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
@@ -295,14 +350,13 @@ export function AuditPage() {
   const [rangeAnchor, setRangeAnchor] = useState(() => Date.now());
   const [since, setSince] = useState("");
   const [until, setUntil] = useState("");
-  /**
-   * admin 默认全站（审计页的意图是看全站）；显式取消后只看本人。
-   * `null`＝未手动切换，跟随角色默认值。
-   */
-  const [allChoice, setAllChoice] = useState<boolean | null>(null);
   const [selected, setSelected] = useState<AuditEvent | null>(null);
 
-  const allEvents = isAdmin && (allChoice ?? true);
+  // 作用域切换后回到第一页：旧页码属于旧作用域的浏览位置，直接沿用会落到空页。
+  useEffect(() => {
+    setPage(1);
+  }, [scope]);
+
   const sinceQuery = useMemo(() => {
     if (range === "24h") return new Date(rangeAnchor - DAY_MS).toISOString();
     if (range === "7d") return new Date(rangeAnchor - 7 * DAY_MS).toISOString();
@@ -318,29 +372,29 @@ export function AuditPage() {
     until: untilQuery,
     all: allEvents,
   });
-  const filtered = type !== "" || range !== "all" || (isAdmin && allChoice === false);
+  const filtered = type !== "" || range !== "all";
   const total = query.data?.total ?? 0;
   const items = useMemo(() => query.data?.items ?? [], [query.data]);
   const pageCount = Math.max(1, Math.ceil(total / pageSize));
   const showFactColumn = items.some((event) => auditSummaryFact(event) !== null);
+  const scopeLabel = allEvents
+    ? "全站事件（含所有账号）"
+    : "我的资产（仅显示你本人发起的操作）";
 
   const resetFilters = () => {
     setType("");
     setRange("all");
     setSince("");
     setUntil("");
-    setAllChoice(null);
     setPage(1);
   };
 
   return (
     <div className="flex flex-col gap-4">
-      <div>
-        <h1 className="cn-font-heading text-xl font-semibold tracking-tight">审计日志</h1>
-        <p className="text-sm text-muted-foreground">
-          关键操作的事实记录，只读不可修改；管理员默认查看全站事件，可切换为只看本人。
-        </p>
-      </div>
+      <PageHeader
+        title="审计日志"
+        description={`关键操作的事实记录，只读不可修改。当前作用域：${scopeLabel}${isAdmin ? "；可在顶栏切换。" : "。"}`}
+      />
 
       <Card>
         <CardContent className="flex flex-col gap-3">
@@ -401,27 +455,6 @@ export function AuditPage() {
               </SelectContent>
             </Select>
 
-            {isAdmin ? (
-              <>
-                <Label htmlFor="audit-all" className="cursor-pointer">
-                  <Checkbox
-                    id="audit-all"
-                    checked={allEvents}
-                    onCheckedChange={(checked) => {
-                      setAllChoice(checked === true);
-                      setPage(1);
-                    }}
-                  />
-                  全站事件（管理员）
-                </Label>
-                <span className="text-xs text-muted-foreground">
-                  默认全站；取消后只看本人操作。
-                </span>
-              </>
-            ) : (
-              <span className="text-xs text-muted-foreground">仅显示你本人发起的操作。</span>
-            )}
-
             <Button
               variant="ghost"
               size="sm"
@@ -472,10 +505,12 @@ export function AuditPage() {
       ) : query.isError ? (
         <AuditErrorState
           error={query.error}
-          onRetry={() => {
-            if (allChoice === false) setAllChoice(null);
-            void query.refetch();
+          scope={scope}
+          onSwitchToMine={() => {
+            setScope("mine");
+            setPage(1);
           }}
+          onRetry={() => void query.refetch()}
         />
       ) : total === 0 ? (
         <AuditEmptyState filtered={filtered} onReset={resetFilters} />
@@ -502,13 +537,13 @@ export function AuditPage() {
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {items.map((event) => (
+                  {items.map((event, index) => (
                     <TableRow key={event.id}>
                       <TableCell
                         className="text-xs whitespace-nowrap text-muted-foreground"
                         title={formatAuditTime(event.createdAt)}
                       >
-                        {formatAuditRelative(event.createdAt)}
+                        {formatAuditRelative(event.createdAt, now)}
                       </TableCell>
                       <TableCell>
                         <TypeBadge type={event.type} />
@@ -526,7 +561,7 @@ export function AuditPage() {
                         <Button
                           variant="ghost"
                           size="sm"
-                          aria-label={`查看事件 ${event.id}`}
+                          aria-label={`查看第 ${index + 1} 行事件详情`}
                           onClick={() => setSelected(event)}
                         >
                           <EyeIcon />
@@ -539,7 +574,7 @@ export function AuditPage() {
             </div>
 
             <ItemGroup className="md:hidden">
-              {items.map((event) => {
+              {items.map((event, index) => {
                 const fact = auditSummaryFact(event);
                 return (
                   <Item key={event.id} variant="outline">
@@ -550,7 +585,7 @@ export function AuditPage() {
                           className="text-xs text-muted-foreground"
                           title={formatAuditTime(event.createdAt)}
                         >
-                          {formatAuditRelative(event.createdAt)}
+                          {formatAuditRelative(event.createdAt, now)}
                         </span>
                       </div>
                       {fact ? <ItemTitle>{fact}</ItemTitle> : null}
@@ -561,7 +596,7 @@ export function AuditPage() {
                     <Button
                       variant="ghost"
                       size="sm"
-                      aria-label={`查看事件 ${event.id}`}
+                      aria-label={`查看第 ${index + 1} 行事件详情`}
                       onClick={() => setSelected(event)}
                     >
                       <EyeIcon data-icon="inline-start" />
@@ -631,7 +666,11 @@ export function AuditPage() {
         </Card>
       )}
 
-      <EventDetailSheet event={selected} onOpenChange={(open) => !open && setSelected(null)} />
+      <EventDetailSheet
+        event={selected}
+        now={now}
+        onOpenChange={(open) => !open && setSelected(null)}
+      />
     </div>
   );
 }
