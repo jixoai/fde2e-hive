@@ -49,7 +49,7 @@ describe("cli search", () => {
     const empty = await runCliCaptured(["cli", "search"], { env: box.env });
     expect(empty.exitCode).toBe(0);
     expect(empty.stdout.trim()).toBe("[]");
-    const noHit = await runCliCaptured(["cli", "search", "zzzzz-绝不存在-zzzzz"], { env: box.env });
+    const noHit = await runCliCaptured(["cli", "search", "zzzzz-qqqqq-xxxxx"], { env: box.env });
     expect(JSON.parse(noHit.stdout)).toEqual([]);
   });
 

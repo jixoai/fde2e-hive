@@ -138,12 +138,15 @@ pnpm dev:tunnel-worker                               # http://127.0.0.1:15470
 - 规格在 `openspec/changes/hive-cli/`（proposal / design / tasks / specs）；实现另立实施记录。
 - 先决件 ① API 令牌（better-auth `apiKey` 插件 + `/api/tokens` 包装路由）**已落地**；
   ② 机器可读 **操作目录已落地**：`apps/api/src/spec/operations.ts` → committed
-  `openapi/hive.openapi.json`（OpenAPI 3.1）——契约与更新流程见 `openapi/README.md`，
+  `openapi/hive.openapi.json`（OpenAPI 3.1，**43 操作**）——契约与更新流程见 `openapi/README.md`，
   双门＝`pnpm spec:check`（emit 漂移门 + 目录↔实际注册路由完整性门）。
+- **`hive auth login` 全链已可用**：网页面 `/cli/authorize`（会话批准，回环回跳白名单）
+  ＋ `POST /api/cli/token`（issue/exchange 双模式，PKCE S256、一次性 code、30 天 scoped 令牌）；
+  `0006_cli_auth_codes.sql` 承载一次性授权码。
 - **`apps/cli`（包 `@fde2e-hive/cli`，bin=`hive`）已落地**（波 C+D+G）：生成式命令树
   （`openapi/hive.openapi.json` → `src/commands/_generated/`，禁手改＋`generate --check` 漂移门）、
   手写命令（auth/settings/cli search/schema/complete）、输出与 UX 契约（JSON 默认、stdout/stderr
-  纪律、错误块、退出码 0/1/2/130）、97 例测试。安装/link/首用/契约细节见 `apps/cli/README.md`；
+  纪律、错误块、退出码 0/1/2/130）、101 例测试。安装/link/首用/契约细节见 `apps/cli/README.md`；
   产品派发（`hive <product>`、exit 127）＝波 E。
 
 ### 测试

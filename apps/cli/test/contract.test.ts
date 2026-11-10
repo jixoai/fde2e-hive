@@ -88,10 +88,12 @@ describe("生成命令 ↔ OpenAPI 契约", () => {
     const usages = index.map((entry) => entry.path.join(" "));
     for (const usage of [
       "accounts me",
+      "capabilities list",
       "tokens create",
       "tokens list",
       "tokens revoke",
       "tunnels create",
+      "tunnels show",
       "tunnels revoke",
       "turn credentials get",
       "domains release",

@@ -9,6 +9,7 @@ import { AccountPage } from "@/routes/account-page";
 import { AdminLayout } from "@/routes/admin/admin-layout";
 import { AuthedShell } from "@/routes/authed-shell";
 import { ChangePasswordPage } from "@/routes/change-password-page";
+import { CliAuthorizePage } from "@/routes/cli-authorize-page";
 import { FullPageLoading, NotFoundPage, RedirectIfAuthenticated, RequireAdmin, RequireAuth } from "@/routes/guards";
 import { LoginPage } from "@/routes/login-page";
 import { RegisterPage } from "@/routes/register-page";
@@ -96,6 +97,15 @@ export const router = createBrowserRouter([
     element: (
       <RequireAuth>
         <ChangePasswordPage />
+      </RequireAuth>
+    ),
+  },
+  {
+    /* 命令行授权页（change hive-cli §5.3）：CLI 打开的独立页，需登录会话；不挂 AuthedShell。 */
+    path: "/cli/authorize",
+    element: (
+      <RequireAuth>
+        <CliAuthorizePage />
       </RequireAuth>
     ),
   },

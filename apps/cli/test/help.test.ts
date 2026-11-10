@@ -21,21 +21,33 @@ describe("--help 三层可发现（stdout，退出 0）", () => {
     const result = await runCliCaptured(["--help"], { env: box.env });
     expect(result.exitCode).toBe(0);
     expect(result.stderr).toBe("");
-    for (const name of ["accounts", "admin", "auth", "cli", "complete", "domains", "schema", "settings", "tokens", "tunnels", "turn"]) {
+    for (const name of ["accounts", "admin", "auth", "capabilities", "cli", "complete", "domains", "schema", "settings", "tokens", "tunnels", "turn"]) {
       expect(result.stdout).toContain(name);
     }
     expect(result.stdout).toContain("--dry-run");
     expect(result.stdout).toContain("--quiet");
   });
 
-  test("group help：hive tunnels 列出子命令", async () => {
+  test("group help：hive tunnels 列出子命令（含 show）", async () => {
     const box = sandbox();
     const result = await runCliCaptured(["tunnels", "--help"], { env: box.env });
     expect(result.exitCode).toBe(0);
-    for (const leaf of ["create", "list", "options", "revoke"]) {
+    for (const leaf of ["create", "list", "options", "revoke", "show"]) {
       expect(result.stdout).toContain(leaf);
     }
     expect(result.stdout).toContain("--dry-run");
+  });
+
+  test("两条薄路由生成叶可发现：hive capabilities list / hive tunnels show <id>", async () => {
+    const box = sandbox();
+    const capabilities = await runCliCaptured(["capabilities", "list", "--help"], { env: box.env });
+    expect(capabilities.exitCode).toBe(0);
+    expect(capabilities.stdout).toContain("account:read");
+
+    const show = await runCliCaptured(["tunnels", "show", "--help"], { env: box.env });
+    expect(show.exitCode).toBe(0);
+    expect(show.stdout).toContain("<id>");
+    expect(show.stdout).toContain("--dry-run");
   });
 
   test("leaf help：生成叶含字段旗标/scope/示例；-h 亦可", async () => {

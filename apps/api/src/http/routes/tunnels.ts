@@ -24,6 +24,7 @@ import {
   mustChangeGate,
   rateLimitedResponse,
   sessionMiddleware,
+  tokenScopeGate,
 } from "../middleware.ts";
 import { validationHook } from "../validate.ts";
 
@@ -272,6 +273,33 @@ export function createTunnelRoutes(deps: AppDeps): Hono<AppEnv> {
       pageSize: size,
       items: result.items.slice(offset, offset + size).map((channel) => toChannelPayload(deps, channel)),
     });
+  });
+
+  /**
+   * 单通道详情（change hive-cli tasks A6 薄路由；`hive tunnels show <id>`）。
+   *
+   * 属主或 admin 可见；**无权限与不存在统一 404 文案**（不泄露他人通道存在性）；
+   * 非法 UUID 同样 404（与 DELETE 的入参口径一致）。响应永不含通道令牌。
+   */
+  app.get("/:id", tokenScopeGate("tunnels:read"), async (c) => {
+    const session = c.get("session");
+    const user = session.user;
+    const id = c.req.param("id");
+    if (!UUID_PATTERN.test(id)) {
+      throw new ApiError(404, ErrorCodes.E_NOT_FOUND, "通道不存在");
+    }
+
+    let channel: TunnelChannel;
+    try {
+      channel = await tunnelWorker.getChannel(id);
+    } catch (err) {
+      throw mapTunnelError(err);
+    }
+    if (channel.userId !== user.id && !isAdmin(user)) {
+      // 统一 404：不区分「别人的通道」与「不存在」
+      throw new ApiError(404, ErrorCodes.E_NOT_FOUND, "通道不存在");
+    }
+    return c.json({ channel: toChannelPayload(deps, channel) });
   });
 
   app.delete("/:id", async (c) => {

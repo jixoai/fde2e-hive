@@ -298,6 +298,30 @@ export type CapabilityAdminResponse = {
   inheritedFromParent: boolean;
 };
 
+// —— CLI 浏览器授权（/cli/authorize；后端 POST /api/cli/token 双模式，change hive-cli §5.3）——
+
+export type CliAuthorizeDecision = "approve" | "deny";
+
+export type CliAuthorizeInput = {
+  state: string;
+  codeChallenge: string;
+  method?: "S256";
+  redirectUri: string;
+  deviceName?: string;
+  decision: CliAuthorizeDecision;
+};
+
+export type CliAuthorizeResponse = {
+  decision: CliAuthorizeDecision;
+  /** 一次性授权码（仅 approve 时出现；回跳 URL 携带） */
+  code: string | null;
+  /** 拒绝时的错误码（回跳 URL 携带 error=access_denied） */
+  error: "access_denied" | null;
+  redirectUri: string;
+  state: string;
+  expiresAt: string | null;
+};
+
 // —— 端点 ——
 
 export type RegisterOpenInput = { username: string; password: string; displayName?: string };
@@ -428,6 +452,14 @@ export const api = {
   // —— 公共 TURN 自助凭证（只签当前登录账号；无参数）——
 
   webrtcIce: () => apiFetch<WebrtcIceResponse>("/api/webrtc/ice"),
+
+  // —— CLI 浏览器授权（会话批准 → 一次性 code → CLI 换票；同一后端操作双模式）——
+
+  cliAuthorize: (input: CliAuthorizeInput) =>
+    apiFetch<CliAuthorizeResponse>("/api/cli/token", {
+      method: "POST",
+      body: JSON.stringify(input),
+    }),
 
   // —— 管理面（admin 会话；非 admin 一律 403）——
 

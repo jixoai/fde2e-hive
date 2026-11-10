@@ -1213,6 +1213,52 @@
         }
       ]
     },
+    "capabilitiesList": {
+      "operationId": "capabilitiesList",
+      "command": [
+        "capabilities",
+        "list"
+      ],
+      "usage": "hive capabilities list",
+      "method": "GET",
+      "path": "/api/capabilities",
+      "summary": "当前账号有效能力集（子账号含父账号继承标注）",
+      "audience": "user",
+      "scopes": [
+        "account:read"
+      ],
+      "destructive": false,
+      "args": [],
+      "flags": [],
+      "responseStatus": 200,
+      "errors": [
+        {
+          "status": 401,
+          "codes": [
+            "E_UNAUTHENTICATED",
+            "E_ACCOUNT_BANNED"
+          ]
+        },
+        {
+          "status": 403,
+          "codes": [
+            "E_PASSWORD_CHANGE_REQUIRED"
+          ]
+        },
+        {
+          "status": 500,
+          "codes": [
+            "E_INTERNAL"
+          ]
+        },
+        {
+          "status": 503,
+          "codes": [
+            "E_UNAVAILABLE"
+          ]
+        }
+      ]
+    },
     "domainsCreate": {
       "operationId": "domainsCreate",
       "command": [
@@ -2008,6 +2054,65 @@
             "E_ORIGIN_FORBIDDEN",
             "E_FORBIDDEN",
             "E_PASSWORD_CHANGE_REQUIRED"
+          ]
+        },
+        {
+          "status": 404,
+          "codes": [
+            "E_NOT_FOUND"
+          ]
+        },
+        {
+          "status": 500,
+          "codes": [
+            "E_INTERNAL"
+          ]
+        },
+        {
+          "status": 503,
+          "codes": [
+            "E_UNAVAILABLE"
+          ]
+        }
+      ]
+    },
+    "tunnelsShow": {
+      "operationId": "tunnelsShow",
+      "command": [
+        "tunnels",
+        "show"
+      ],
+      "usage": "hive tunnels show",
+      "method": "GET",
+      "path": "/api/tunnels/{id}",
+      "summary": "单通道详情（属主或 admin；无权限与不存在统一 404）",
+      "audience": "user",
+      "scopes": [
+        "tunnels:read"
+      ],
+      "destructive": false,
+      "args": [
+        {
+          "name": "id",
+          "required": true,
+          "description": "通道 ID"
+        }
+      ],
+      "flags": [],
+      "responseStatus": 200,
+      "errors": [
+        {
+          "status": 401,
+          "codes": [
+            "E_UNAUTHENTICATED",
+            "E_ACCOUNT_BANNED"
+          ]
+        },
+        {
+          "status": 403,
+          "codes": [
+            "E_PASSWORD_CHANGE_REQUIRED",
+            "E_TOKEN_SCOPE"
           ]
         },
         {

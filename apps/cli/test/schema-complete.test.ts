@@ -92,7 +92,7 @@ describe("hive complete", () => {
     expect(result.stderr).toBe("");
     expect(result.stdout).toContain("_hive_complete()");
     expect(result.stdout).toContain("complete -F _hive_complete hive");
-    expect(result.stdout).toContain('"tunnels") candidates="create list options revoke"');
+    expect(result.stdout).toContain('"tunnels") candidates="create list options revoke show"');
     expect(result.stdout).toContain("--dry-run");
     expect(result.stdout).toContain("auth");
     expect(result.stdout).not.toContain("introspect");

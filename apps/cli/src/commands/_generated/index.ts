@@ -19,6 +19,7 @@ import { operation as adminInvitesList } from "./_operations/adminInvitesList.ts
 import { operation as adminInvitesRevoke } from "./_operations/adminInvitesRevoke.ts";
 import { operation as adminSettingsAuthGet } from "./_operations/adminSettingsAuthGet.ts";
 import { operation as adminSettingsAuthSet } from "./_operations/adminSettingsAuthSet.ts";
+import { operation as capabilitiesList } from "./_operations/capabilitiesList.ts";
 import { operation as domainsCreate } from "./_operations/domainsCreate.ts";
 import { operation as domainsList } from "./_operations/domainsList.ts";
 import { operation as domainsOptions } from "./_operations/domainsOptions.ts";
@@ -30,6 +31,7 @@ import { operation as tunnelsCreate } from "./_operations/tunnelsCreate.ts";
 import { operation as tunnelsList } from "./_operations/tunnelsList.ts";
 import { operation as tunnelsOptions } from "./_operations/tunnelsOptions.ts";
 import { operation as tunnelsRevoke } from "./_operations/tunnelsRevoke.ts";
+import { operation as tunnelsShow } from "./_operations/tunnelsShow.ts";
 import { operation as turnCredentialsGet } from "./_operations/turnCredentialsGet.ts";
 import type { GeneratedOperation } from "../../lib/runtime/types.ts";
 
@@ -51,6 +53,7 @@ export const GENERATED_OPERATIONS: readonly GeneratedOperation[] = [
   adminInvitesRevoke,
   adminSettingsAuthGet,
   adminSettingsAuthSet,
+  capabilitiesList,
   domainsCreate,
   domainsList,
   domainsOptions,
@@ -62,5 +65,6 @@ export const GENERATED_OPERATIONS: readonly GeneratedOperation[] = [
   tunnelsList,
   tunnelsOptions,
   tunnelsRevoke,
+  tunnelsShow,
   turnCredentialsGet,
 ];

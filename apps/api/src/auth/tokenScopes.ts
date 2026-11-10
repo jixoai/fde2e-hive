@@ -31,6 +31,16 @@ export function isTokenScope(value: string): value is TokenScope {
 /** 首版令牌「全权」默认集＝白名单全集（create 未给 scopes 时使用） */
 export const DEFAULT_TOKEN_SCOPES: readonly TokenScope[] = TOKEN_SCOPES;
 
+/**
+ * CLI 浏览器授权签发的令牌 scope（change hive-cli §5.3「scope 固定集合」）。
+ *
+ * 最小完备集＝个人面白名单全集：`hive auth login` 换来的凭据要能运行 CLI 的全部个人命令
+ * （accounts/capabilities/domains/tunnels/turn/tokens），任一缺项都会让某条命令立刻 403。
+ * **admin 面不在此集合内**（个人令牌永不可达，见 middleware.adminGuard）。
+ * 服务端固定写入，不接受客户端在授权/换票请求里指定 scope。
+ */
+export const CLI_TOKEN_SCOPES: readonly TokenScope[] = TOKEN_SCOPES;
+
 /** scopes（`资源:动作`）→ statements（`{资源: [动作…]}`，引擎存储形态，去重保序） */
 export function scopesToStatements(scopes: readonly TokenScope[]): Record<string, string[]> {
   const statements: Record<string, string[]> = {};

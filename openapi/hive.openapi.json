@@ -27,6 +27,9 @@
       "name": "capabilities"
     },
     {
+      "name": "cli"
+    },
+    {
       "name": "credentials"
     },
     {
@@ -4369,6 +4372,382 @@
         }
       }
     },
+    "/api/capabilities": {
+      "get": {
+        "operationId": "capabilitiesList",
+        "tags": [
+          "capabilities"
+        ],
+        "summary": "当前账号有效能力集（子账号含父账号继承标注）",
+        "x-hive-audience": "user",
+        "x-hive-name": "list",
+        "x-hive-scopes": [
+          "account:read"
+        ],
+        "responses": {
+          "200": {
+            "description": "有效能力（can 语义：子账号＝父∪自身，自身同名覆盖）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "total": {
+                      "type": "integer"
+                    },
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "userId": {
+                            "type": "string"
+                          },
+                          "capability": {
+                            "type": "string",
+                            "description": "能力名"
+                          },
+                          "source": {
+                            "type": "string",
+                            "enum": [
+                              "manual",
+                              "invite",
+                              "plan"
+                            ]
+                          },
+                          "grantedBy": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "description": "授予人"
+                          },
+                          "grantedAt": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "expiresAt": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "format": "date-time"
+                          },
+                          "inheritedFromParent": {
+                            "type": "boolean",
+                            "description": "是否来自父账号继承"
+                          },
+                          "inheritedFromUserId": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "description": "继承来源账号（父）"
+                          }
+                        },
+                        "required": [
+                          "userId",
+                          "capability",
+                          "source",
+                          "grantedAt",
+                          "inheritedFromParent"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "total",
+                    "items"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "错误响应（E_UNAUTHENTICATED / E_ACCOUNT_BANNED）",
+            "x-hive-error-codes": [
+              "E_UNAUTHENTICATED",
+              "E_ACCOUNT_BANNED"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "错误响应（E_PASSWORD_CHANGE_REQUIRED）",
+            "x-hive-error-codes": [
+              "E_PASSWORD_CHANGE_REQUIRED"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "错误响应（E_INTERNAL）",
+            "x-hive-error-codes": [
+              "E_INTERNAL"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "错误响应（E_UNAVAILABLE）",
+            "x-hive-error-codes": [
+              "E_UNAVAILABLE"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/cli/token": {
+      "post": {
+        "operationId": "cliToken",
+        "tags": [
+          "cli"
+        ],
+        "summary": "CLI 授权签发（会话）/ 授权码换票（公开，PKCE S256）",
+        "x-hive-audience": "public",
+        "x-hive-name": "token",
+        "x-hive-scopes": [],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "state": {
+                    "type": "string",
+                    "description": "签发模式：CSRF nonce（原样回显）"
+                  },
+                  "codeChallenge": {
+                    "type": "string",
+                    "description": "签发模式：PKCE S256 challenge（43-128）"
+                  },
+                  "method": {
+                    "type": "string",
+                    "description": "签发模式：PKCE 方法（仅 S256）",
+                    "enum": [
+                      "S256"
+                    ]
+                  },
+                  "redirectUri": {
+                    "type": "string",
+                    "description": "签发模式必填：回环回跳地址（http://127.0.0.1|localhost:<port>）；换票模式可选校验"
+                  },
+                  "deviceName": {
+                    "type": "string",
+                    "description": "设备展示名（令牌名为 cli-<deviceName>）"
+                  },
+                  "decision": {
+                    "type": "string",
+                    "description": "签发模式：批准/拒绝（缺省 approve）",
+                    "enum": [
+                      "approve",
+                      "deny"
+                    ]
+                  },
+                  "code": {
+                    "type": "string",
+                    "description": "换票模式：一次性授权码（明文仅批准响应一次）"
+                  },
+                  "codeVerifier": {
+                    "type": "string",
+                    "description": "换票模式：PKCE S256 verifier（32-128）"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "签发模式返回一次性 code（deny 时 error=access_denied）；换票模式返回一次性明文令牌",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "decision": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "enum": [
+                        "approve",
+                        "deny"
+                      ]
+                    },
+                    "code": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "description": "一次性授权码（仅签发响应出现一次）"
+                    },
+                    "error": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "enum": [
+                        "access_denied"
+                      ]
+                    },
+                    "redirectUri": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "state": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "expiresAt": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "format": "date-time"
+                    },
+                    "token": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "description": "一次性明文 API 令牌（仅换票响应出现一次）"
+                    },
+                    "tokenId": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "name": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "scopes": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "description": "令牌 scope（服务端固定集合）"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "错误响应（E_VALIDATION）",
+            "x-hive-error-codes": [
+              "E_VALIDATION"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "错误响应（E_UNAUTHENTICATED / E_ACCOUNT_BANNED）",
+            "x-hive-error-codes": [
+              "E_UNAUTHENTICATED",
+              "E_ACCOUNT_BANNED"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "错误响应（E_ORIGIN_FORBIDDEN / E_PASSWORD_CHANGE_REQUIRED / E_TOKEN_BANNED）",
+            "x-hive-error-codes": [
+              "E_ORIGIN_FORBIDDEN",
+              "E_PASSWORD_CHANGE_REQUIRED",
+              "E_TOKEN_BANNED"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "错误响应（E_RATE_LIMITED）",
+            "x-hive-error-codes": [
+              "E_RATE_LIMITED"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "错误响应（E_INTERNAL）",
+            "x-hive-error-codes": [
+              "E_INTERNAL"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "错误响应（E_UNAVAILABLE）",
+            "x-hive-error-codes": [
+              "E_UNAVAILABLE"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/domains": {
       "get": {
         "operationId": "domainsList",
@@ -6481,6 +6860,244 @@
       }
     },
     "/api/tunnels/{id}": {
+      "get": {
+        "operationId": "tunnelsShow",
+        "tags": [
+          "tunnels"
+        ],
+        "summary": "单通道详情（属主或 admin；无权限与不存在统一 404）",
+        "x-hive-audience": "user",
+        "x-hive-name": "show",
+        "x-hive-scopes": [
+          "tunnels:read"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "通道 ID",
+            "schema": {
+              "type": "string",
+              "description": "通道 ID",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "通道详情（永不含通道令牌）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "channel": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "format": "uuid"
+                        },
+                        "userId": {
+                          "type": "string"
+                        },
+                        "username": {
+                          "type": "string"
+                        },
+                        "serviceSlug": {
+                          "type": "string",
+                          "enum": [
+                            "app",
+                            "web",
+                            "docs",
+                            "portal",
+                            "console",
+                            "chat",
+                            "blog",
+                            "shop",
+                            "status"
+                          ]
+                        },
+                        "subdomain": {
+                          "type": "string"
+                        },
+                        "proxyName": {
+                          "type": "string"
+                        },
+                        "fqdn": {
+                          "type": "string"
+                        },
+                        "url": {
+                          "type": "string"
+                        },
+                        "targetHost": {
+                          "type": "string"
+                        },
+                        "targetPort": {
+                          "type": "number"
+                        },
+                        "status": {
+                          "type": "string",
+                          "enum": [
+                            "active",
+                            "revoked",
+                            "expired"
+                          ]
+                        },
+                        "expiresAt": {
+                          "type": "string",
+                          "format": "date-time"
+                        },
+                        "createdAt": {
+                          "type": "string",
+                          "format": "date-time"
+                        },
+                        "revokedAt": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "format": "date-time"
+                        },
+                        "frpc": {
+                          "type": "object",
+                          "properties": {
+                            "serverAddr": {
+                              "type": "string"
+                            },
+                            "serverPort": {
+                              "type": "number"
+                            },
+                            "tls": {
+                              "type": "boolean"
+                            },
+                            "customDomain": {
+                              "type": "string"
+                            },
+                            "subdomain": {
+                              "type": "string"
+                            },
+                            "subdomainHost": {
+                              "type": "string"
+                            },
+                            "proxyName": {
+                              "type": "string"
+                            },
+                            "targetHost": {
+                              "type": "string"
+                            },
+                            "targetPort": {
+                              "type": "number"
+                            }
+                          },
+                          "required": [
+                            "serverAddr",
+                            "serverPort",
+                            "tls",
+                            "customDomain",
+                            "subdomain",
+                            "subdomainHost",
+                            "proxyName",
+                            "targetHost",
+                            "targetPort"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "userId",
+                        "username",
+                        "serviceSlug",
+                        "subdomain",
+                        "proxyName",
+                        "fqdn",
+                        "url",
+                        "targetHost",
+                        "targetPort",
+                        "status",
+                        "expiresAt",
+                        "createdAt",
+                        "frpc"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "channel"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "错误响应（E_UNAUTHENTICATED / E_ACCOUNT_BANNED）",
+            "x-hive-error-codes": [
+              "E_UNAUTHENTICATED",
+              "E_ACCOUNT_BANNED"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "错误响应（E_PASSWORD_CHANGE_REQUIRED / E_TOKEN_SCOPE）",
+            "x-hive-error-codes": [
+              "E_PASSWORD_CHANGE_REQUIRED",
+              "E_TOKEN_SCOPE"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "错误响应（E_NOT_FOUND）",
+            "x-hive-error-codes": [
+              "E_NOT_FOUND"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "错误响应（E_INTERNAL）",
+            "x-hive-error-codes": [
+              "E_INTERNAL"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "错误响应（E_UNAVAILABLE）",
+            "x-hive-error-codes": [
+              "E_UNAVAILABLE"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
       "delete": {
         "operationId": "tunnelsRevoke",
         "tags": [

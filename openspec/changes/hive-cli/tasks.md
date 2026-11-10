@@ -24,8 +24,15 @@
       - 验收：目录 unit test：每操作有 scopes；中间件按目录校验（存在性断言）
       > 波 C+D+G（2026-11-10）：目录 25 条非 public/internal 操作已按 tokenScopes.ts v1 白名单映射
       > （`资源:动作`；admin 面 `admin:*`＝个人令牌永不可达）；spec:check 双绿。
-- [ ] A6 `GET /api/capabilities`、`GET /api/tunnels/:id` 两条薄路由（CLI 树用）
+- [x] A6 `GET /api/capabilities`、`GET /api/tunnels/:id` 两条薄路由（CLI 树用）
       - 验收：用例（继承标注、owner/admin 可见性、404/403 负例）
+      > 波 C+D+G 遗留收口（2026-11-10）：完成。`GET /api/capabilities`＝有效能力集（复用
+        `listEffectiveCapabilities`，子账号继承标注；令牌需 account:read）；`GET /api/tunnels/:id`＝
+        属主/admin 可见、无权限与不存在统一 404、令牌需 tunnels:read。操作目录 40→43，两命令随
+        `pnpm spec:emit` + CLI generate 自动出现（`hive capabilities list` / `hive tunnels show <id>`）。
+        同批落地 CLI 登录先决件：`POST /api/cli/token`（issue/exchange 双模式，PKCE S256、一次性 code、
+        审计 `cli.authorize`/`cli.token.exchange` 无明文、限流、no-store）＋迁移
+        `0006_cli_auth_codes.sql`，网页面 `/cli/authorize`（apps/web）。测试：api 14 例专项＋web 8 例。
 
 ## B. 后端：操作目录与 OpenAPI 产出（生成输入）
 
@@ -72,10 +79,11 @@
 ## D. 手写命令
 
 - [x] D1 `hive auth login` 路径 A：回环 127.0.0.1 随机口（`--callback-port` 可指定）、
-      PKCE+state、`--no-browser`；超时 120s；非 TTY 报错指引；服务端两端点
-      `POST /api/cli/authorize`（会话）＋ `POST /api/cli/token`（code+verifier → 一次性 key）
+      PKCE+state、`--no-browser`；超时 120s；非 TTY 报错指引；服务端单端点
+      `POST /api/cli/token`（issue＝会话签发 code / exchange＝code+verifier → 一次性 key；
+      双模式以 body 判型，鉴权面互不混淆）
       - 验收：单测（state 不匹配拒绝、code 重放拒绝、端口占用回退随机口）；e2e 场景 YAML
-      > 波 C+D+G（2026-11-10）：完成（回环 127.0.0.1 随机口/--callback-port 占用回退、PKCE S256+state、--no-browser、默认 120s 超时、非 TTY 指引；state 不符/兑换失败不落盘有测试。服务端 /api/cli/token 与网页面 /cli/authorize 为波 A/网页面先决件——本波按契约对接并留 README 契约说明；e2e 场景 YAML 归波 H）
+      > 波 C+D+G（2026-11-10）：完成（回环 127.0.0.1 随机口/--callback-port 占用回退、PKCE S256+state、--no-browser、默认 120s 超时、非 TTY 指引；state 不符/兑换失败不落盘有测试。服务端 `/api/cli/token`（issue/exchange 双模式）与网页面 `/cli/authorize` 已于同日落地（见 A6 注；迁移 0006、api/web 专项测试全绿）——`hive auth login` 全链可用；e2e 场景 YAML 归波 H）
 - [x] D2 `hive auth login` 路径 B（`--token` / `--token -` 读 stdin / TTY 掩码输入）；
       立即 whoami 校验后落盘（目录 0700/文件 0600、原子写）
       - 验收：单测（非 TTY 无 token → 报错；`--token -` 管道成功；文件权限断言）

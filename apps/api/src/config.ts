@@ -72,6 +72,10 @@ export type AppConfig = {
     webrtcIcePerUser: RateLimitPolicy;
     /** 令牌管理面 `POST/GET/DELETE /api/tokens`：按用户独立桶（创建/吊销有副作用，防连点） */
     tokensManagePerUser: RateLimitPolicy;
+    /** CLI 授权签发（会话批准 `/api/cli/token` issue 模式）：按用户分桶，防批量刷码 */
+    cliAuthorizePerUser: RateLimitPolicy;
+    /** CLI 授权码换票（公开 `POST /api/cli/token` exchange 模式）：按 IP 分桶，防 code 暴力猜测 */
+    cliTokenPerIp: RateLimitPolicy;
   };
 };
 
@@ -92,6 +96,8 @@ export const defaultRateLimits: AppConfig["rateLimits"] = {
   authIntrospectPerIp: { limit: 60, windowMs: 60_000 },
   webrtcIcePerUser: { limit: 20, windowMs: 60_000 },
   tokensManagePerUser: { limit: 20, windowMs: 60_000 },
+  cliAuthorizePerUser: { limit: 10, windowMs: 60_000 },
+  cliTokenPerIp: { limit: 20, windowMs: 60_000 },
 };
 
 export const DEFAULT_DB_POOL_MAX = 20;

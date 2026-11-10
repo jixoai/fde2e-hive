@@ -665,6 +665,26 @@ export const OPERATIONS: OperationSpec[] = defineOperations([
     ],
   },
 
+  // ---- 有效能力（会话；change hive-cli tasks A6 薄路由） -------------------
+  {
+    operationId: "capabilitiesList",
+    method: "GET",
+    path: "/api/capabilities",
+    summary: "当前账号有效能力集（子账号含父账号继承标注）",
+    name: "list",
+    tags: ["capabilities"],
+    audience: "user",
+    scopes: ["account:read"],
+    response: {
+      description: "有效能力（can 语义：子账号＝父∪自身，自身同名覆盖）",
+      fields: [
+        int("total", { required: true }),
+        arr("items", { type: "object", fields: EFFECTIVE_CAPABILITY_FIELDS }, { required: true }),
+      ],
+    },
+    errors: [...SESSION_ERRORS],
+  },
+
   // ---- 子账号（会话） ------------------------------------------------------
   {
     operationId: "accountsSubList",
@@ -957,6 +977,30 @@ export const OPERATIONS: OperationSpec[] = defineOperations([
       error(401, ErrorCodes.E_ACCOUNT_BANNED),
       error(403, ErrorCodes.E_FORBIDDEN),
       error(403, ErrorCodes.E_PASSWORD_CHANGE_REQUIRED),
+      error(500, ErrorCodes.E_INTERNAL),
+      error(503, ErrorCodes.E_UNAVAILABLE),
+    ],
+  },
+  {
+    operationId: "tunnelsShow",
+    method: "GET",
+    path: "/api/tunnels/:id",
+    summary: "单通道详情（属主或 admin；无权限与不存在统一 404）",
+    name: "show",
+    tags: ["tunnels"],
+    audience: "user",
+    scopes: ["tunnels:read"],
+    pathParams: [str("id", { required: true, format: "uuid", description: "通道 ID" })],
+    response: {
+      description: "通道详情（永不含通道令牌）",
+      fields: [obj("channel", TUNNEL_CHANNEL_FIELDS, { required: true })],
+    },
+    errors: [
+      error(401, ErrorCodes.E_UNAUTHENTICATED),
+      error(401, ErrorCodes.E_ACCOUNT_BANNED),
+      error(403, ErrorCodes.E_PASSWORD_CHANGE_REQUIRED),
+      error(403, ErrorCodes.E_TOKEN_SCOPE),
+      error(404, ErrorCodes.E_NOT_FOUND),
       error(500, ErrorCodes.E_INTERNAL),
       error(503, ErrorCodes.E_UNAVAILABLE),
     ],
@@ -1423,5 +1467,52 @@ export const OPERATIONS: OperationSpec[] = defineOperations([
       ],
     },
     errors: [ORIGIN_ERROR, ...TOKEN_ERRORS],
+  },
+
+  // ---- CLI 浏览器授权（change hive-cli §5.3 路径 A；tasks A6 先决件） -------
+  {
+    operationId: "cliToken",
+    method: "POST",
+    path: "/api/cli/token",
+    summary: "CLI 授权签发（会话）/ 授权码换票（公开，PKCE S256）",
+    name: "token",
+    tags: ["cli"],
+    audience: "public",
+    body: [
+      str("state", { description: "签发模式：CSRF nonce（原样回显）" }),
+      str("codeChallenge", { description: "签发模式：PKCE S256 challenge（43-128）" }),
+      str("method", { enum: ["S256"], description: "签发模式：PKCE 方法（仅 S256）" }),
+      str("redirectUri", { description: "签发模式必填：回环回跳地址（http://127.0.0.1|localhost:<port>）；换票模式可选校验" }),
+      str("deviceName", { description: "设备展示名（令牌名为 cli-<deviceName>）" }),
+      str("decision", { enum: ["approve", "deny"], description: "签发模式：批准/拒绝（缺省 approve）" }),
+      str("code", { description: "换票模式：一次性授权码（明文仅批准响应一次）" }),
+      str("codeVerifier", { description: "换票模式：PKCE S256 verifier（32-128）" }),
+    ],
+    response: {
+      description: "签发模式返回一次性 code（deny 时 error=access_denied）；换票模式返回一次性明文令牌",
+      fields: [
+        str("decision", { nullable: true, enum: ["approve", "deny"] }),
+        str("code", { nullable: true, description: "一次性授权码（仅签发响应出现一次）" }),
+        str("error", { nullable: true, enum: ["access_denied"] }),
+        str("redirectUri", { nullable: true }),
+        str("state", { nullable: true }),
+        str("expiresAt", { nullable: true, format: "date-time" }),
+        str("token", { nullable: true, description: "一次性明文 API 令牌（仅换票响应出现一次）" }),
+        str("tokenId", { nullable: true }),
+        str("name", { nullable: true }),
+        arr("scopes", { type: "string", description: "令牌 scope（服务端固定集合）" }),
+      ],
+    },
+    errors: [
+      ORIGIN_ERROR,
+      error(400, ErrorCodes.E_VALIDATION),
+      error(401, ErrorCodes.E_UNAUTHENTICATED),
+      error(401, ErrorCodes.E_ACCOUNT_BANNED),
+      error(403, ErrorCodes.E_PASSWORD_CHANGE_REQUIRED),
+      error(403, ErrorCodes.E_TOKEN_BANNED),
+      error(429, ErrorCodes.E_RATE_LIMITED),
+      error(500, ErrorCodes.E_INTERNAL),
+      error(503, ErrorCodes.E_UNAVAILABLE),
+    ],
   },
 ]);

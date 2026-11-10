@@ -16,6 +16,8 @@ import { createAccountsRoutes } from "./routes/accounts.ts";
 import { createAdminRoutes } from "./routes/admin.ts";
 import { createAuthRoutes } from "./routes/auth.ts";
 import { createAuthWorkerApp } from "./routes/authWorker.ts";
+import { createCapabilityRoutes } from "./routes/capabilities.ts";
+import { createCliRoutes } from "./routes/cli.ts";
 import { createDomainRoutes } from "./routes/domains.ts";
 import { createTunnelRoutes } from "./routes/tunnels.ts";
 import { createTokenRoutes } from "./routes/tokens.ts";
@@ -40,6 +42,8 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
   app.use("/api/*", originCheck(deps.config));
   app.route("/api/auth", createAuthRoutes(deps));
   app.route("/api/accounts", createAccountsRoutes(deps));
+  app.route("/api/capabilities", createCapabilityRoutes(deps));
+  app.route("/api/cli", createCliRoutes(deps));
   app.route("/api/domains", createDomainRoutes(deps));
   app.route("/api/tunnels", createTunnelRoutes(deps));
   app.route("/api/tokens", createTokenRoutes(deps));

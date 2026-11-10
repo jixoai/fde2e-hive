@@ -118,7 +118,8 @@ export function RequireAuth({ children }: { children: React.ReactNode }) {
   if (me.isPending) return <FullPageLoading />;
   if (me.isError) return <ErrorScreen message={me.error instanceof Error ? me.error.message : "网络异常"} />;
   if (!me.data) {
-    return <Navigate to="/login" replace state={{ from: location.pathname }} />;
+    // 保留 query（/cli/authorize?port&state&challenge… 等授权回跳参数登录后仍需在场）
+    return <Navigate to="/login" replace state={{ from: `${location.pathname}${location.search}` }} />;
   }
   if (me.data.mustChangePassword && location.pathname !== "/change-password") {
     return <Navigate to="/change-password" replace />;

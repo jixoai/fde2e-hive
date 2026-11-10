@@ -49,6 +49,13 @@ export const AUTH_EVENT_TYPES = [
    */
   "token.create",
   "token.revoke",
+  /**
+   * CLI 浏览器授权（change hive-cli §5.3 路径 A）：批准/拒绝事实。meta 只含设备名/回跳主机/
+   * scope 等非凭据字段；一次性 code 明文与其哈希 MUST NOT 入审计。
+   */
+  "cli.authorize",
+  /** CLI 授权码换票事实（对象＝签发的 API 令牌元数据；无明文 token/code） */
+  "cli.token.exchange",
 ] as const;
 
 export type AuthEventType = (typeof AUTH_EVENT_TYPES)[number];

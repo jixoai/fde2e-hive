@@ -79,6 +79,8 @@ export function testConfig(overrides: Partial<AppConfig> = {}): AppConfig {
       authIntrospectPerIp: { ...defaultRateLimits.authIntrospectPerIp },
       webrtcIcePerUser: { ...defaultRateLimits.webrtcIcePerUser },
       tokensManagePerUser: { ...defaultRateLimits.tokensManagePerUser },
+      cliAuthorizePerUser: { ...defaultRateLimits.cliAuthorizePerUser },
+      cliTokenPerIp: { ...defaultRateLimits.cliTokenPerIp },
     },
     ...overrides,
   };
@@ -130,7 +132,8 @@ export async function createTestApp(
 export async function resetTestDatabase(pool: Pool): Promise<void> {
   await pool.query(
     `TRUNCATE "user", session, account, verification, invites, invite_redemptions,
-              account_capabilities, auth_events, settings, user_domains, apikey RESTART IDENTITY CASCADE`,
+              account_capabilities, auth_events, settings, user_domains, apikey,
+              cli_auth_codes RESTART IDENTITY CASCADE`,
   );
   await pool.query(
     `INSERT INTO settings (key, value) VALUES

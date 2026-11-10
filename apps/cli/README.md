@@ -62,9 +62,19 @@ API 字段占用 CLI 保留名＝生成期报错（点名操作与字段）。
 
 - **路径 A（默认）**：回环授权——仅监听 `127.0.0.1` 随机端口（`--callback-port` 可指定，占用即回退随机口）、
   `state`+PKCE(S256)、默认 120s 超时（`--timeout`）、`--no-browser` 仅打印授权 URL。
-  浏览器须打开 `${HIVE_WEB_URL:-apiBase}/cli/authorize?port&state&challenge&method=S256`（本波不实现网页面）；
-  批准后回跳 `http://127.0.0.1:<port>/callback?code&state`，CLI 以 `code+codeVerifier` 调
-  `POST {apiBase}/api/cli/token` 换取一次性令牌（服务端契约：响应 `{token, tokenId?, name?, scopes?, expiresAt?}`）。
+  浏览器打开 `${HIVE_WEB_URL:-apiBase}/cli/authorize?port&state&challenge&method=S256`（网页面已上线：
+  展示设备/回跳地址/账号/请求能力，可批准或取消）；批准后回跳
+  `http://127.0.0.1:<port>/callback?code&state`（取消回跳 `?error=access_denied&state`），CLI 以
+  `code+codeVerifier` 调 `POST {apiBase}/api/cli/token` 换取一次性令牌。
+- **服务端授权契约**（单一操作 `POST /api/cli/token`，两模式）：
+  - **issue（网页面，需登录会话）**：`{state, codeChallenge, method:"S256", redirectUri, deviceName?, decision?}`
+    → `{decision, code, error, redirectUri, state, expiresAt}`。`redirectUri` 仅接受回环
+    （`http://127.0.0.1:<port>` / `http://localhost:<port>`，任意端口，无 query/fragment；防开放重定向）；
+    code 5 分钟一次性（库内只存 sha256 哈希），`decision:"deny"` 时返回 `error:"access_denied"` 且不签发。
+  - **exchange（CLI，公开）**：`{code, codeVerifier}` → `{token, tokenId?, name?, scopes?, expiresAt?}`；
+    PKCE S256 恒时比较，code 原子消费（重放/过期 401），此刻才创建 API 令牌——`name=cli-<device>`、
+    scope＝个人面白名单全集（admin 永不授予）、默认 30 天；封禁/强改密 403，响应 `no-store`。
+    审计写 `cli.authorize` / `cli.token.exchange`（只含 tokenId/设备名/回跳主机等元数据，无明文）。
 - **路径 B（粘贴兜底）**：`--token <t>` / `--token -`（stdin 一行）/ TTY 下 `--token` 缺值掩码输入；
   两条路径都在**落盘前**以 whoami（`GET /api/auth/me`，取自操作目录单一信源）校验，失败不留痕。
 - **非 TTY 且未给 token**：立即 exit 1，指引 `--token -` 或 `HIVE_API_TOKEN`（CI 推荐），MUST NOT 等待。
@@ -93,7 +103,7 @@ API 字段占用 CLI 保留名＝生成期报错（点名操作与字段）。
 
 ```bash
 pnpm --filter @fde2e-hive/cli typecheck
-pnpm --filter @fde2e-hive/cli test            # 97 例（生成器/契约/帮助/搜索/schema/补全/settings/auth/whoami/输出纪律/spawn）
+pnpm --filter @fde2e-hive/cli test            # 101 例（生成器/契约/帮助/搜索/schema/补全/settings/auth/whoami/输出纪律/spawn）
 pnpm --filter @fde2e-hive/cli build           # vite → dist（懒加载命令分包）
 pnpm --filter @fde2e-hive/cli generate        # 重生成 _generated/（committed；禁手改）
 pnpm --filter @fde2e-hive/cli generate --check  # 漂移门（含 untracked；CI 用）
@@ -106,9 +116,9 @@ pnpm --filter @fde2e-hive/cli generate --check  # 漂移门（含 untracked；CI
 ## 已知限制与待办
 
 - 产品派发（`hive <product>` / `hive products …` / exit 127 / 凭据不注入子进程）＝波 E；`bin/hive` 中预留薄壳位。
-- 网页面 `/cli/authorize` 与 `POST /api/cli/token`＝先决件（change hive-cli：网页面 + 波 A 网页面契约），CLI 已按契约对接。
-- `hive capabilities list` / `hive tunnels show <id>` 待 `GET /api/capabilities`、`GET /api/tunnels/:id`
-  两条薄路由入目录后自动生成（tasks.md A6）。
+- 浏览器授权全链已可用：网页面 `/cli/authorize`（apps/web）＋后端 `POST /api/cli/token`
+  （issue/exchange 双模式，迁移 `0006_cli_auth_codes.sql`）；`hive capabilities list` /
+  `hive tunnels show <id>` 已随两条薄路由（`GET /api/capabilities`、`GET /api/tunnels/:id`）生成。
 - 文档链接 `https://hive.fde2e.com/cli` 为占位（splash/help 展示用；正式文档页随部署排期）。
 - 补全覆盖 bash/zsh（当前词 + 该层子命令/旗标；旗标穿插场景的补全有限）；fish/powershell＝P2。
 - `--json` 为**保留名**（JSON 已是默认输出形态，注册它会破坏「输出形态可演进」的空间）；
