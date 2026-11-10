@@ -1,4 +1,10 @@
-# Proposal: hive-console-ux-v2（控制台产品体验重构 — OpenDesign 主导）
+# Proposal: hive-console-ux-v2（控制台产品体验打磨 — OpenDesign 主导）
+
+> **范围校准（Owner 2026-11-11 第二轮走查）**：「产品截图质量比想象中好，参考 Cloudflare 已经有
+> 不错的效果，已有 70–80% 满意度」→ 本 change 定位为**细节与效果打磨（polish）**，不是大改版：
+> 保留现有壳层/IA/材质与组件基座；design.md 中的「IA 重排」降级为**顺带修正项**（导航命名与
+> 标题口径），主战场＝语义色彩、状态/空/错模板、表格决策列、危险护栏、数据可读化、微交互、
+> 移动端修复。新增「打磨」工单见 tasks.md §P（P0 问题清单，按 FINDINGS.md 证据逐条）。
 
 ## Why
 

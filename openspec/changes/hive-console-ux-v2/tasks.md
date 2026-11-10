@@ -89,3 +89,30 @@
 - [ ] F4 `pnpm lint --deny-warnings` + `typecheck` + `build` 全绿
 - [ ] F5 HTML 报告（`.agents/reports/hive/console-ux-v2/`）+ 公网链接 + E2E-REPORTS 索引
 - [ ] F6 交叉复核：vision（视觉）+ reviewer（代码/交互），0 阻塞项后交付
+
+## P. 打磨工单（Wave 0/polish；依据 FINDINGS.md 实测证据；Owner 2026-11-11 校准为 polish 定位）
+
+> 文件边界互斥分组，可并行；每条要求 before/after 成对截图（1440+390）+ 绿门（lint/typecheck/test）。
+
+- [ ] P1 设计令牌层与共享件：语义色板（实算对比度）、`lib/status.ts` + `StatusBadge` 单源、
+      三态模板（空/错/加载）、`lib/errors` 分型、PageHeader 层级、DataPagination 0 行不渲染
+      - 验收：色板对比度表；共享件单测；Wave 2 采用清单
+- [ ] P2 令牌/邀请码/能力：创建令牌默认最小权限 + 作用域分组/预设 + 危险项警示；邀请码表格
+      决策列（用量进度/相对时间/搜索）；预置能力改为可发现选择；能力保存变更摘要确认
+      - 验收：默认值截图；回收语义确认流程截图
+- [ ] P3 账户/账户管理：`/account` 390 横向溢出修复（scrollWidth==390）、危险动作收进安全组、
+      删除重复导航按钮、admin 能力自相矛盾修复、`/users` 行菜单危险分级 + 能力列语义 +
+      作用域空操作处置（显式说明或隐藏）
+      - 验收：390 scrollWidth 实测；行菜单分组截图；作用域两态对照
+- [ ] P4 审计/通道/域名：审计改事件流（id→技术详情、IP 语义、摘要列处置、admin 默认全站、
+      时间快捷区间）；通道错误态整块替换（不渲染空表头、错误码折叠、术语统一）；域名空表
+      不渲染分页、术语人话化
+      - 验收：错误态截图（模拟 worker 不可用）；审计行摘要截图
+- [ ] P5 总览/登录/注册策略：总览上手路径（零值→引导，有数据→指标卡）、动作去重、删「待接入」
+      占位；登录页产品语境 + 找回路径人话；设置页栅格/保存/脏态统一
+      - 验收：新账户视角截图；设置页 dirty 态截图
+- [ ] P6（Wave 2）跨页统一采用：StatusBadge/三态模板/错误分型/format/术语字典替换全站手搓块；
+      表格「决策列」模式铺开；sticky 操作列视觉断裂修复；`/webrtc`、`/subaccounts` 打磨
+      - 验收：重复块归零 grep 证据；UNCOVERED=0 审计表
+- [ ] P7 OpenDesign 打磨方向评审：3 套方向原型 → vision 评审 + Owner 选向 → 落成 Design Spec
+      - 验收：预览链接 + 选向记录
