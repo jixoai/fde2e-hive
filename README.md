@@ -136,18 +136,23 @@ pnpm dev:tunnel-worker                               # http://127.0.0.1:15470
   派发各产品 CLI（`hive-<product>` / 注册表 / 项目 node_modules；透传 stdio 与退出码）；
   体验与接口契约对齐 Cloudflare `cf`（JSON 默认输出、`hive cli search`、`hive schema`）。
 - 规格在 `openspec/changes/hive-cli/`（proposal / design / tasks / specs）；实现另立实施记录。
-- 先决件 ① API 令牌（better-auth `apiKey` 插件 + `/api/tokens` 包装路由）；② 机器可读
-  **操作目录已落地**：`apps/api/src/spec/operations.ts` → committed
+- 先决件 ① API 令牌（better-auth `apiKey` 插件 + `/api/tokens` 包装路由）**已落地**；
+  ② 机器可读 **操作目录已落地**：`apps/api/src/spec/operations.ts` → committed
   `openapi/hive.openapi.json`（OpenAPI 3.1）——契约与更新流程见 `openapi/README.md`，
-  双门＝`pnpm spec:check`（emit 漂移门 + 目录↔实际注册路由完整性门）。拟落地包
-  `apps/cli`（bin=`hive`）。
+  双门＝`pnpm spec:check`（emit 漂移门 + 目录↔实际注册路由完整性门）。
+- **`apps/cli`（包 `@fde2e-hive/cli`，bin=`hive`）已落地**（波 C+D+G）：生成式命令树
+  （`openapi/hive.openapi.json` → `src/commands/_generated/`，禁手改＋`generate --check` 漂移门）、
+  手写命令（auth/settings/cli search/schema/complete）、输出与 UX 契约（JSON 默认、stdout/stderr
+  纪律、错误块、退出码 0/1/2/130）、97 例测试。安装/link/首用/契约细节见 `apps/cli/README.md`；
+  产品派发（`hive <product>`、exit 127）＝波 E。
 
 ### 测试
 
 ```bash
-pnpm typecheck        # apps/api + apps/web + apps/site-worker + apps/tunnel-worker + apps/webrtc-worker + packages/shared 均 0 错
-pnpm test             # api + site-worker + tunnel-worker + webrtc-worker + web 全量（对真 PG；自动建库 + 迁移）
+pnpm typecheck        # apps/cli + apps/api + apps/web + apps/site-worker + apps/tunnel-worker + apps/webrtc-worker + packages/shared 均 0 错
+pnpm test             # cli（零外部依赖）+ api + site-worker + tunnel-worker + webrtc-worker + web 全量（后四者对真 PG；自动建库 + 迁移）
 pnpm spec:check       # 操作目录 → OpenAPI 漂移门 + 目录↔实际注册路由完整性门（零外部依赖）
+pnpm --filter @fde2e-hive/cli generate --check   # CLI 生成物漂移门（含 untracked）
 pnpm spec:test        # 操作目录/OpenAPI 套件的 node --test（幂等/负例/完整性门）
 # 隔离库（多会话并行时用独立库名，不与他人共享 hive_test）：
 # TEST_DATABASE_URL=postgres://hive:hive@127.0.0.1:15432/hive_test_site pnpm --filter @fde2e-hive/site-worker test

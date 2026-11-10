@@ -18,16 +18,17 @@
     "db:migrate:tunnel": "pnpm --filter @fde2e-hive/tunnel-worker db:migrate",
     "bootstrap:admin": "pnpm --filter @fde2e-hive/api bootstrap:admin",
     "typecheck": "pnpm -r typecheck",
-    "test": "pnpm --filter @fde2e-hive/api test && pnpm --filter @fde2e-hive/site-worker test && pnpm --filter @fde2e-hive/tunnel-worker test && pnpm --filter @fde2e-hive/webrtc-worker test && pnpm --filter @fde2e-hive/web test",
+    "test": "pnpm --filter @fde2e-hive/cli test && pnpm --filter @fde2e-hive/api test && pnpm --filter @fde2e-hive/site-worker test && pnpm --filter @fde2e-hive/tunnel-worker test && pnpm --filter @fde2e-hive/webrtc-worker test && pnpm --filter @fde2e-hive/web test",
     "test:api": "pnpm --filter @fde2e-hive/api test",
     "test:worker": "pnpm --filter @fde2e-hive/webrtc-worker test",
     "test:tunnel-worker": "pnpm --filter @fde2e-hive/tunnel-worker test",
-    "test:integration": "pnpm --filter @fde2e-hive/api test && pnpm --filter @fde2e-hive/site-worker test && pnpm --filter @fde2e-hive/tunnel-worker test && pnpm --filter @fde2e-hive/webrtc-worker test && pnpm --filter @fde2e-hive/web test",
+    "test:integration": "pnpm --filter @fde2e-hive/cli test && pnpm --filter @fde2e-hive/api test && pnpm --filter @fde2e-hive/site-worker test && pnpm --filter @fde2e-hive/tunnel-worker test && pnpm --filter @fde2e-hive/webrtc-worker test && pnpm --filter @fde2e-hive/web test",
     "e2e:tunnel": "node deploy/tunnel/e2e/run-e2e.mjs",
     "spec:emit": "node scripts/emit-openapi.ts",
     "spec:check": "node scripts/emit-openapi.ts --check && node scripts/check-spec-coverage.mjs",
     "spec:test": "node --test scripts/tests/",
-    "lint": "vp lint --deny-warnings"
+    "lint": "vp lint --deny-warnings",
+    "test:cli": "pnpm --filter @fde2e-hive/cli test"
   },
   "devDependencies": {
     "vite-plus": "^1.4.0"
