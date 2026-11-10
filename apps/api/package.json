@@ -16,6 +16,7 @@
     "test:watch": "vitest"
   },
   "dependencies": {
+    "@better-auth/api-key": "1.7.18",
     "@better-auth/core": "1.7.18",
     "@fde2e-hive/shared": "workspace:*",
     "@hono/node-server": "2.1.6",
