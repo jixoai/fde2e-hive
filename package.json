@@ -28,6 +28,7 @@
     "spec:check": "node scripts/emit-openapi.ts --check && node scripts/check-spec-coverage.mjs",
     "spec:test": "node --test scripts/tests/",
     "lint": "vp lint --deny-warnings",
+    "audit:contrast": "node tools/audit/contrast-check.mjs",
     "test:cli": "pnpm --filter @fde2e-hive/cli test"
   },
   "devDependencies": {

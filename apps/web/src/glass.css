@@ -241,7 +241,9 @@
   --color-info-line: oklch(0.58 0.1 255);
   --color-neutral-soft: oklch(1 0 0 / 7%);
   --color-neutral-soft-foreground: oklch(0.72 0 0);
-  --color-neutral-line: oklch(0.56 0 0);
+  /* 暗色 soft 底（1 0 0 / 7% 叠卡面 ≈ #2d2d2d）上描边需 ≥3:1：0.56 实算 2.97；
+   * 取 0.58（3.21:1），由 `pnpm audit:contrast` 断言。 */
+  --color-neutral-line: oklch(0.58 0 0);
 }
 
 /* ==================================================================
