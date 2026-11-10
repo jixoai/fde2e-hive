@@ -1,4 +1,4 @@
-// FDE2E Hive web —— 总览页单测（身份/指标/配额取现有端点；最近活动复用 RecentActivity）
+// FDE2E Hive web —— 总览页单测（身份一行/上手路径/指标升格/配额分型；最近活动人话且可点）
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { screen } from "@testing-library/react";
 
@@ -19,13 +19,25 @@ const TUNNEL_OPTIONS = {
   example: "web-alice.site.fde2e.com",
 };
 
-function handler(overrides: { domainTotal?: number; tokenTotal?: number } = {}): ApiHandler {
+function handler(
+  overrides: {
+    domainTotal?: number;
+    tokenTotal?: number;
+    tunnelTotal?: number;
+    activeTotal?: number;
+  } = {},
+): ApiHandler {
   return (url) => {
     if (url.startsWith("/api/auth/me")) return json(makeMe());
     if (url.startsWith("/api/tunnels/options")) return json(TUNNEL_OPTIONS);
     if (url.startsWith("/api/tunnels")) {
       const status = new URL(url, "http://localhost").searchParams.get("status");
-      return json({ total: status === "active" ? 1 : 2, page: 1, pageSize: 1, items: [] });
+      return json({
+        total: status === "active" ? (overrides.activeTotal ?? 1) : (overrides.tunnelTotal ?? 2),
+        page: 1,
+        pageSize: 1,
+        items: [],
+      });
     }
     if (url.startsWith("/api/domains")) {
       return json({ total: overrides.domainTotal ?? 0, page: 1, pageSize: 1, items: [] });
@@ -61,38 +73,57 @@ afterEach(() => {
 });
 
 describe("DashboardPage", () => {
-  it("渲染身份、现有端点指标与配额；最近活动显示审计事件", async () => {
+  it("身份一行（技术信息折叠）+ 有值指标升格 + 配额分型 + 最近活动可点", async () => {
     mountApi(handler());
     renderPage(<DashboardPage />, { route: "/" });
 
     expect(await screen.findByText("欢迎回来，Alice")).toBeInTheDocument();
-    expect(screen.getByText("身份与能力")).toBeInTheDocument();
 
-    /* 指标：域名 0（空态引导）/ 通道 2 / 子账号 3 / 令牌 0（空态引导） */
-    expect(await screen.findByText("还没有域名 · 申请域名")).toBeInTheDocument();
-    expect(screen.getByText("2")).toBeInTheDocument();
+    /* 身份一行：人话角色 + 作用域；原始标识在「技术信息」里 */
+    expect(screen.getByText("普通用户")).toBeInTheDocument();
+    expect(screen.getByText("作用域：我的资产")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "技术信息" })).toBeInTheDocument();
+
+    /* 指标：只有有值的资源升格（通道 2 / 子账号 3）；零值收敛成一句「尚未创建」 */
+    expect(await screen.findByText("2")).toBeInTheDocument();
     expect(screen.getByText("3")).toBeInTheDocument();
-    expect(screen.getByText("还没有令牌 · 创建令牌")).toBeInTheDocument();
+    expect(screen.getByText(/尚未创建：/)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "域名" })).toHaveAttribute("href", "/domains");
+    expect(screen.getByRole("link", { name: "API 令牌" })).toHaveAttribute("href", "/tokens");
 
-    /* 配额：生效通道 1 / 5，24h 创建上限；子账号 3 / 5 */
+    /* 配额：生效通道 1 / 5，24h 创建上限；子账号 3 / 5；无 TURN 占位 */
     expect(await screen.findByLabelText("生效通道配额")).toBeInTheDocument();
     expect(screen.getByText("1 / 5")).toBeInTheDocument();
     expect(screen.getByText(/24 小时滚动最多创建 10 条/)).toBeInTheDocument();
     expect(screen.getByText("3 / 5")).toBeInTheDocument();
     expect(screen.getByText(/每个主账号最多开通 5 个子账号/)).toBeInTheDocument();
+    expect(screen.queryByText(/TURN/)).toBeNull();
+    expect(screen.queryByText("三步接入")).toBeNull();
 
-    /* 无数据源：TURN 日额度保持显式「待接入」；最近活动复用主线组件渲染真实事件 */
-    expect(screen.getByText("TURN 日额度 · 待接入")).toBeInTheDocument();
+    /* 最近活动：人话事件 + 每条指向审计日志 */
     expect(await screen.findByText("登录成功")).toBeInTheDocument();
     expect(screen.getByText("查看审计日志").closest("a")).toHaveAttribute("href", "/audit");
   });
 
   it("非空指标直接给计数（不再显示空态引导）", async () => {
-    mountApi(handler({ domainTotal: 4, tokenTotal: 2 }));
+    mountApi(handler({ domainTotal: 4, tokenTotal: 6 }));
     renderPage(<DashboardPage />, { route: "/" });
 
     expect(await screen.findByText("4")).toBeInTheDocument();
-    expect(screen.queryByText("还没有域名 · 申请域名")).not.toBeInTheDocument();
-    expect(screen.queryByText("还没有令牌 · 创建令牌")).not.toBeInTheDocument();
+    expect(screen.getByText("6")).toBeInTheDocument();
+    expect(screen.getByText("2")).toBeInTheDocument();
+    expect(screen.queryByText("三步接入")).not.toBeInTheDocument();
+  });
+
+  it("新账户（三项核心资源全 0）→ 三步接入取代统计卡", async () => {
+    mountApi(handler({ domainTotal: 0, tokenTotal: 0, tunnelTotal: 0, activeTotal: 0 }));
+    renderPage(<DashboardPage />, { route: "/" });
+
+    expect(await screen.findByText("三步接入")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "去申请域名" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "去创建通道" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "去创建令牌" })).toBeInTheDocument();
+    expect(screen.queryByText("关键指标")).toBeNull();
+    expect(screen.queryByText(/TURN/)).toBeNull();
   });
 });

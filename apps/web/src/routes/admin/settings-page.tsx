@@ -1,13 +1,31 @@
 // FDE2E Hive web —— 管理组 · 注册策略（design §2.3 /settings；spec console-ux）
 //
-// 组合层：PageHeader + 官方 Card/Field/RadioGroup/Input。契约 GET/PUT
+// 组合层：PageHeader + 官方 Card/Field/RadioGroup/Input/AlertDialog。契约 GET/PUT
 //   /api/admin/settings/auth：注册模式三态（open 开放 / invite 邀请 / closed 关闭）
-//   + 初始密码有效期（TTL 小时，1-720）。dirty 追踪、保存成功 Toast、范围校验就地提示。
-import { useEffect, useState } from "react";
+//   + 初始密码有效期（TTL 小时，1-720）。
+//
+// 产品骨架（console-ux-v2 §D11）：
+//   - 全宽栅格：左侧表单、右侧「变更摘要」，与宽表页同一内容宽度（不再独用 max-w-3xl 窄栏）。
+//   - 三种注册模式的「影响」全部就地可见，选择前即可对比。
+//   - 吸底保存栏：dirty 提示 + 保存/还原紧贴表单；SPA 内导航与浏览器关闭均有离开确认。
+import { useCallback, useEffect, useState } from "react";
+import { RotateCcwIcon } from "lucide-react";
 import { toast } from "sonner";
+import { useBeforeUnload, useBlocker } from "react-router";
 
 import { ErrorState } from "@/components/blocks/error-state";
 import { PageHeader } from "@/components/blocks/page-header";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -26,10 +44,11 @@ import {
 } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
+import { Separator } from "@/components/ui/separator";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
 import type { RegistrationMode } from "@/lib/api";
-import { errorMessage } from "@/lib/errors";
+import { errorInfo, errorMessage } from "@/lib/errors";
 import { useAdminSettings, useAdminUpdateSettings } from "@/lib/hooks";
 
 const PAGE_TITLE = "注册策略";
@@ -61,6 +80,19 @@ const MODES: Array<{
   },
 ];
 
+const TTL_PRESETS = [24, 72, 168] as const;
+
+/** 小时 → 人话（72 → 3 天；36 → 1.5 天）。 */
+function describeHours(hours: number): string {
+  if (!Number.isFinite(hours) || hours < 1) return "—";
+  const days = hours / 24;
+  return `${Number.isInteger(days) ? days : days.toFixed(1)} 天`;
+}
+
+function modeLabel(mode: RegistrationMode): string {
+  return MODES.find((entry) => entry.value === mode)?.label ?? mode;
+}
+
 export function AdminSettingsPage() {
   const settings = useAdminSettings();
   const update = useAdminUpdateSettings();
@@ -74,35 +106,67 @@ export function AdminSettingsPage() {
     }
   }, [settings.data]);
 
+  const dirty = settings.data
+    ? mode !== settings.data.registrationMode || ttlHours !== settings.data.initialPasswordTtlHours
+    : false;
+  const ttlInvalid = !Number.isInteger(ttlHours) || ttlHours < 1 || ttlHours > 720;
+
+  /* 离开确认：SPA 内导航（useBlocker）+ 浏览器刷新/关闭（useBeforeUnload）。 */
+  const blocker = useBlocker(dirty);
+  const warnBeforeUnload = useCallback(
+    (event: BeforeUnloadEvent) => {
+      if (!dirty) return;
+      event.preventDefault();
+      event.returnValue = "";
+    },
+    [dirty],
+  );
+  useBeforeUnload(warnBeforeUnload);
+
   if (settings.isPending) {
     return (
       <>
         <PageHeader title={PAGE_TITLE} description={PAGE_DESC} />
-        <div className="flex max-w-3xl flex-col gap-4">
+        <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_22rem]">
+          <div className="flex flex-col gap-4">
+            <Skeleton className="h-72 w-full rounded-xl" />
+            <Skeleton className="h-48 w-full rounded-xl" />
+          </div>
           <Skeleton className="h-56 w-full rounded-xl" />
-          <Skeleton className="h-32 w-full rounded-xl" />
         </div>
       </>
     );
   }
 
   if (settings.isError) {
+    const info = errorInfo(settings.error);
     return (
       <>
         <PageHeader title={PAGE_TITLE} description={PAGE_DESC} />
         <ErrorState
           title="注册策略暂时无法加载"
-          message={errorMessage(settings.error)}
+          message={info.message}
+          hint={info.hint}
+          code={info.code}
           onRetry={() => void settings.refetch()}
         />
       </>
     );
   }
 
-  const dirty =
-    mode !== settings.data.registrationMode || ttlHours !== settings.data.initialPasswordTtlHours;
-  const ttlInvalid = !Number.isInteger(ttlHours) || ttlHours < 1 || ttlHours > 720;
   const activeMode = MODES.find((entry) => entry.value === mode) ?? MODES[0];
+  const currentMode = settings.data.registrationMode;
+  const currentTtl = settings.data.initialPasswordTtlHours;
+
+  const pendingChanges: string[] = [];
+  if (mode !== currentMode) {
+    pendingChanges.push(`注册模式：${modeLabel(currentMode)} → ${activeMode.label}`);
+  }
+  if (ttlHours !== currentTtl) {
+    pendingChanges.push(
+      `初始密码有效期：${currentTtl} 小时（${describeHours(currentTtl)}） → ${ttlHours} 小时（${describeHours(ttlHours)}）`,
+    );
+  }
 
   const save = () => {
     if (ttlInvalid) return;
@@ -115,94 +179,189 @@ export function AdminSettingsPage() {
     );
   };
 
+  const reset = () => {
+    setMode(currentMode);
+    setTtlHours(currentTtl);
+  };
+
   return (
     <>
-      <PageHeader title={PAGE_TITLE} description={PAGE_DESC} />
-      <div className="flex max-w-3xl flex-col gap-4">
-        <Card>
-          <CardHeader>
-            <CardTitle>注册模式</CardTitle>
-            <CardDescription>
-              当前生效：
-              {MODES.find((entry) => entry.value === settings.data.registrationMode)?.label}
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="flex flex-col gap-4">
-            <FieldSet>
-              <FieldLegend variant="label">选择注册方式</FieldLegend>
-              <RadioGroup
-                value={mode}
-                onValueChange={(value) => setMode(value as RegistrationMode)}
-                className="flex flex-col gap-3"
-              >
-                {MODES.map((entry) => (
-                  <Field key={entry.value} orientation="horizontal">
-                    <RadioGroupItem id={`mode-${entry.value}`} value={entry.value} />
-                    <FieldLabel
-                      htmlFor={`mode-${entry.value}`}
-                      className="flex flex-col items-start gap-0.5"
+      <PageHeader
+        title={PAGE_TITLE}
+        description={PAGE_DESC}
+        actions={<Badge variant="outline">仅管理员可见</Badge>}
+      />
+
+      <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_22rem]">
+        <div className="flex flex-col gap-4">
+          <Card>
+            <CardHeader>
+              <CardTitle>注册模式</CardTitle>
+              <CardDescription>当前生效：{modeLabel(currentMode)}</CardDescription>
+            </CardHeader>
+            <CardContent>
+              <FieldSet>
+                <FieldLegend variant="label">选择注册方式</FieldLegend>
+                <RadioGroup
+                  value={mode}
+                  onValueChange={(value) => setMode(value as RegistrationMode)}
+                  className="flex flex-col gap-3"
+                >
+                  {MODES.map((entry) => (
+                    <Field
+                      key={entry.value}
+                      orientation="horizontal"
+                      className="items-start rounded-lg border p-3 transition-colors hover:bg-muted/30"
                     >
-                      <span>{entry.label}</span>
-                      <span className="text-sm font-normal text-muted-foreground">
-                        {entry.description}
-                      </span>
-                    </FieldLabel>
-                  </Field>
+                      <RadioGroupItem id={`mode-${entry.value}`} value={entry.value} className="mt-0.5" />
+                      <FieldLabel
+                        htmlFor={`mode-${entry.value}`}
+                        className="flex flex-col items-start gap-1"
+                      >
+                        <span>{entry.label}</span>
+                        <span className="text-sm font-normal text-muted-foreground">
+                          {entry.description}
+                        </span>
+                        <span className="text-xs font-normal text-muted-foreground">
+                          影响：{entry.impact}
+                        </span>
+                      </FieldLabel>
+                    </Field>
+                  ))}
+                </RadioGroup>
+              </FieldSet>
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader>
+              <CardTitle>初始密码有效期</CardTitle>
+              <CardDescription>内部账号首次登录强改密的时限（小时）。</CardDescription>
+            </CardHeader>
+            <CardContent className="flex flex-col gap-4">
+              <Field data-invalid={ttlInvalid ? true : undefined} className="max-w-64">
+                <FieldLabel htmlFor="ttl-hours">有效期（小时）</FieldLabel>
+                <Input
+                  id="ttl-hours"
+                  type="number"
+                  min={1}
+                  max={720}
+                  value={ttlHours}
+                  aria-invalid={ttlInvalid ? true : undefined}
+                  onChange={(event) => setTtlHours(Number(event.target.value))}
+                />
+                <FieldDescription>
+                  范围 1-720 小时，超期未改密将无法登录。当前设置 ={" "}
+                  {ttlInvalid ? "—" : describeHours(ttlHours)}。
+                </FieldDescription>
+                <FieldError>
+                  {ttlInvalid ? "请输入 1-720 之间的整数（小时）" : null}
+                </FieldError>
+              </Field>
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-xs text-muted-foreground">常用值</span>
+                {TTL_PRESETS.map((hours) => (
+                  <Button
+                    key={hours}
+                    type="button"
+                    size="xs"
+                    variant={ttlHours === hours ? "secondary" : "outline"}
+                    aria-pressed={ttlHours === hours}
+                    onClick={() => setTtlHours(hours)}
+                  >
+                    {hours} 小时（{describeHours(hours)}）
+                  </Button>
                 ))}
-              </RadioGroup>
-            </FieldSet>
-            <div className="rounded-lg border bg-muted/40 p-3 text-sm">
-              <span className="font-medium">影响：</span>
-              <span className="text-muted-foreground">{activeMode.impact}</span>
-            </div>
-          </CardContent>
-        </Card>
+              </div>
+            </CardContent>
+          </Card>
+        </div>
 
-        <Card>
+        <Card className="xl:sticky xl:top-4">
           <CardHeader>
-            <CardTitle>初始密码有效期</CardTitle>
-            <CardDescription>内部账号首次登录强改密的时限（小时）。</CardDescription>
+            <CardTitle>变更摘要</CardTitle>
+            <CardDescription>保存后立即对新注册生效。</CardDescription>
           </CardHeader>
-          <CardContent>
-            <Field data-invalid={ttlInvalid ? true : undefined} className="max-w-64">
-              <FieldLabel htmlFor="ttl-hours">有效期（小时）</FieldLabel>
-              <Input
-                id="ttl-hours"
-                type="number"
-                min={1}
-                max={720}
-                value={ttlHours}
-                aria-invalid={ttlInvalid ? true : undefined}
-                onChange={(event) => setTtlHours(Number(event.target.value))}
-              />
-              <FieldDescription>范围 1-720 小时（默认 72 小时 = 3 天），超期未改密将无法登录。</FieldDescription>
-              <FieldError>
-                {ttlInvalid ? "请输入 1-720 之间的整数（小时）" : null}
-              </FieldError>
-            </Field>
+          <CardContent className="flex flex-col gap-3 text-sm">
+            <div className="flex flex-col gap-1">
+              <span className="text-muted-foreground">当前生效</span>
+              <div className="flex flex-wrap items-center gap-2">
+                <Badge variant="secondary">{modeLabel(currentMode)}</Badge>
+                <span className="text-muted-foreground">
+                  初始密码 {currentTtl} 小时（{describeHours(currentTtl)}）
+                </span>
+              </div>
+            </div>
+            <Separator />
+            {pendingChanges.length > 0 ? (
+              <div className="flex flex-col gap-1">
+                <span className="font-medium">待保存的修改</span>
+                <ul className="flex list-disc flex-col gap-1 pl-4 text-muted-foreground">
+                  {pendingChanges.map((change) => (
+                    <li key={change}>{change}</li>
+                  ))}
+                </ul>
+              </div>
+            ) : (
+              <p className="text-muted-foreground">没有待保存的修改。</p>
+            )}
+            <Separator />
+            <p className="text-xs text-muted-foreground">
+              此页仅管理员可见；每次保存都会记录到审计日志（更新注册策略）。
+            </p>
           </CardContent>
         </Card>
+      </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <Button onClick={save} disabled={!dirty || ttlInvalid || update.isPending}>
+      <div className="sticky bottom-4 z-10 flex flex-wrap items-center gap-3 rounded-xl border bg-card/95 p-3 backdrop-blur">
+        <div className="flex min-w-0 flex-col gap-0.5">
+          <span className="text-sm font-medium" aria-live="polite">
+            {dirty ? "有未保存的修改" : "所有修改已保存"}
+          </span>
+          <span className="text-xs text-muted-foreground">
+            {dirty ? "保存后立即对新注册生效；离开前请先保存。" : "当前表单与已生效配置一致。"}
+          </span>
+        </div>
+        <div className="ml-auto flex items-center gap-2">
+          <Button variant="outline" disabled={!dirty || update.isPending} onClick={reset}>
+            <RotateCcwIcon data-icon="inline-start" />
+            还原
+          </Button>
+          <Button
+            disabled={!dirty || ttlInvalid || update.isPending}
+            onClick={save}
+          >
             {update.isPending && <Spinner data-icon="inline-start" />}
             保存修改
           </Button>
-          <Button
-            variant="outline"
-            disabled={!dirty || update.isPending}
-            onClick={() => {
-              setMode(settings.data.registrationMode);
-              setTtlHours(settings.data.initialPasswordTtlHours);
-            }}
-          >
-            还原
-          </Button>
-          {dirty ? (
-            <span className="text-xs text-muted-foreground">有未保存的修改</span>
-          ) : null}
         </div>
       </div>
+
+      <AlertDialog
+        open={blocker.state === "blocked"}
+        onOpenChange={(open) => {
+          if (!open && blocker.state === "blocked") blocker.reset();
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>放弃未保存的修改？</AlertDialogTitle>
+            <AlertDialogDescription>
+              注册策略的修改尚未保存，离开后这些修改将丢失。
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>继续编辑</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={() => {
+                if (blocker.state === "blocked") blocker.proceed();
+              }}
+            >
+              放弃修改并离开
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </>
   );
 }

@@ -1,8 +1,10 @@
 // FDE2E Hive web —— 审计事件展示映射（类型中文名 / 语义徽章 / 一句话摘要）
 //
 // 单一展示层：`/audit` 页与总览「最近活动」共用。类型全集见
-// apps/api/src/domain/audit.ts AUTH_EVENT_TYPES；未知类型原样显示（新事件先可见，后补文案）。
-import { format } from "date-fns";
+// apps/api/src/domain/audit.ts AUTH_EVENT_TYPES；未知类型显示「其他事件」，
+// 原始 type 只在详情「技术信息」区出现（一级视图不铺原始枚举）。
+import { format, formatDistanceToNow } from "date-fns";
+import { zhCN } from "date-fns/locale";
 
 import type { AuditEvent } from "@/lib/api";
 
@@ -62,9 +64,25 @@ export const AUDIT_TYPE_FILTERS: ReadonlyArray<{ label: string; prefix: string }
   { label: "越权拒绝", prefix: "authz" },
 ];
 
-/** 常见 `meta.reason` 机器码 → 中文（未知码原样保留，不隐藏事实） */
+/** 能力/权限标识 → 人话（与令牌作用域白名单同源）；未知标识不进一级摘要。 */
+const CAPABILITY_LABELS: Record<string, string> = {
+  "account:read": "读取账户信息",
+  "audit:read": "读取审计日志",
+  "domains:read": "读取域名",
+  "tunnels:read": "读取通道",
+  "turn:read": "领取 TURN 凭证",
+  "tokens:read": "读取 API 令牌",
+  "domains:write": "管理域名",
+  "tunnels:write": "管理通道",
+  "tokens:write": "管理 API 令牌",
+  "chat.basic": "基础对话",
+  "files.read": "读取文件",
+};
+
+/** 常见 `meta.reason` 机器码 → 中文；未知码不进一级摘要（原始值仍保留在详情 meta）。 */
 const REASON_LABELS: Record<string, string> = {
   malformed: "凭据格式不合法",
+  invalid_credentials: "用户名或密码错误",
   banned: "账号已被禁用",
   password_change: "密码已修改",
   initial_password_expired: "初始密码已过期",
@@ -86,7 +104,7 @@ const REASON_LABELS: Record<string, string> = {
 };
 
 export function auditTypeLabel(type: string): string {
-  return AUDIT_TYPE_META[type]?.label ?? type;
+  return AUDIT_TYPE_META[type]?.label ?? "其他事件";
 }
 
 export function auditTypeTone(type: string): AuditTone {
@@ -95,38 +113,69 @@ export function auditTypeTone(type: string): AuditTone {
 
 export function auditReasonLabel(reason: unknown): string | null {
   if (typeof reason !== "string" || reason.trim() === "") return null;
-  return REASON_LABELS[reason] ?? reason;
+  return REASON_LABELS[reason] ?? null;
 }
 
 /**
  * 一句话摘要（只用服务端脱敏后的 meta 事实字段）：
- * 优先对象标识（域名/通道/能力/令牌/账号/邀请码/CLI 设备），其次原因。
+ * 优先可读对象（域名/通道名/能力人话/令牌名/账号/设备），其次原因；
+ * 长 id（tokenId/inviteId）与未知枚举不进一级摘要（原始 meta 仍在详情）。
+ * 无事实时返回 `null`——表格据此「有值才显示」，不铺占位破折号。
  */
-export function auditSummary(event: AuditEvent): string {
+export function auditSummaryFact(event: AuditEvent): string | null {
   const meta = event.meta ?? {};
   const facts: string[] = [];
   const fqdn = meta.fqdn;
   if (typeof fqdn === "string" && fqdn) facts.push(fqdn);
   const capability = meta.capability;
-  if (typeof capability === "string" && capability) facts.push(`能力 ${capability}`);
+  if (typeof capability === "string") {
+    const label = CAPABILITY_LABELS[capability];
+    if (label) facts.push(`能力 ${label}`);
+  }
   const tokenName = meta.name;
-  const tokenId = meta.tokenId;
   if (typeof tokenName === "string" && tokenName) facts.push(`令牌 ${tokenName}`);
-  else if (typeof tokenId === "string" && tokenId) facts.push(`令牌 ${tokenId}`);
   const username = meta.username;
   if (typeof username === "string" && username) facts.push(`账号 ${username}`);
-  const inviteId = meta.inviteId;
-  if (typeof inviteId === "string" && inviteId) facts.push(`邀请码 ${inviteId}`);
   const deviceName = meta.deviceName;
   const redirectHost = meta.redirectHost;
   if (typeof deviceName === "string" && deviceName) facts.push(`设备 ${deviceName}`);
   else if (typeof redirectHost === "string" && redirectHost) facts.push(`回跳 ${redirectHost}`);
   const reason = auditReasonLabel(meta.reason);
   if (reason) facts.push(`原因：${reason}`);
-  return facts.length > 0 ? facts.join(" · ") : "—";
+  return facts.length > 0 ? facts.join(" · ") : null;
+}
+
+/** 兼容旧调用（总览「最近活动」）：无事实时保留破折号占位。 */
+export function auditSummary(event: AuditEvent): string {
+  return auditSummaryFact(event) ?? "—";
+}
+
+/** 操作者人话标签：系统事件与未命名账号都不把 subject id 铺到一级视图。 */
+export function auditActorLabel(event: AuditEvent): string {
+  if (!event.actor) return "系统";
+  const username = event.actor.username?.trim();
+  return username ? username : "未命名账号";
+}
+
+/** 来源 IP 人话：回环地址显示「本机」，其余去掉 CIDR 掩码；无值返回 null。 */
+export function auditIpLabel(ip: string | null): string | null {
+  if (!ip) return null;
+  const address = ip.split("/")[0]?.trim() ?? "";
+  if (!address) return null;
+  if (address === "::1" || address === "localhost" || address.startsWith("127.")) return "本机";
+  return address;
 }
 
 /** 时间显示（本地时区，秒级；审计是事实流，精确到秒即可读） */
 export function formatAuditTime(value: string): string {
-  return format(new Date(value), "yyyy-MM-dd HH:mm:ss");
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "—";
+  return format(date, "yyyy-MM-dd HH:mm:ss");
+}
+
+/** 相对时间（事件流扫读用；精确时间保留在详情）。 */
+export function formatAuditRelative(value: string): string {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "—";
+  return formatDistanceToNow(date, { addSuffix: true, locale: zhCN });
 }

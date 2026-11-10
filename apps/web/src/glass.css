@@ -5,7 +5,8 @@
  *   1. CJK 字体栈覆写（拉丁落 Geist，中文落 PingFang/雅黑 UI 版）；
  *   2. 品牌 teal 阶 `--color-brand-*`（锚点＝vendor `--brand` 同值 oklch(0.78 0.13 166)；
  *      值照 omni app.css，暗色翻面照其收窄层）；
- *   3. 语义族 danger / success / warning（值照 omni；正文档下移深档保 AA）；
+ *   3. 语义族 danger / success / warning / info（含 -soft / -soft-foreground / -line
+ *      三层用途；success 色相 150 与品牌 teal 166 分离）；
  *   4. 层叠阶 `--layer-*`、`--row-hover`、长列表性能收窄。
  *
  * 红线：全站材质只出自 vendor——本文件**不自造** blur / rim / glow，也不复制 vendor
@@ -16,7 +17,9 @@
  * → vendor/solid-glass.css → 本文件。
  */
 
-@theme {
+/* `static`：设计令牌即使暂无工具类引用也全部发射（令牌层要可被 JS/评审直接读取；
+ * 默认的按需裁剪会让 `--color-surface-card` 这类尚未接入工具类的令牌在亮色下「不存在」）。 */
+@theme static {
   /* ============ CJK 字体栈 ============
    * vendor 的字体栈缺中文与 Windows 等宽档；此处按家族纪律补齐（同 omni 收窄层）：
    * 中文落 PingFang SC / Hiragino Sans GB / 雅黑 **UI 版**（非 UI 版小字号发虚）；
@@ -44,10 +47,17 @@
   --color-brand-800: oklch(0.45 0.08 166);
   --color-brand-900: oklch(0.38 0.07 166);
 
-  /* ============ 语义族 danger / success / warning ============
-   * 独立于品牌色（错误≠强调）。色值＝Tailwind v4 内置调色板 OKLCH 原值（照抄 omni）。
-   * 正文档一律走深档：danger-600/700、success-700、warning-700（均 ≥4.5:1 AA）；
-   * 500 及更浅档仅限图标/底色/边框（非文本门槛 3:1）。暗色翻面见 .dark 块。 */
+  /* ============ 语义族 danger / success / warning / info ============
+   * 独立于品牌色（状态≠强调）。四族形状同 Tailwind v4 OKLCH 调色板，但 success 的
+   * 色相定在 150——品牌 teal 是 166，状态绿与品牌强调在色相环上分开 16°，扫读时
+   * 「正常」不会被误读成品牌色。
+   *
+   * 每族三层用途（`tone` ∈ success|warning|danger|info；neutral 走 muted 族）：
+   *   - `--color-<tone>`：正文/图标。亮色走 700 档、暗色提亮到 800 档，均 ≥4.5:1；
+   *   - `<tone>-soft` / `<tone>-soft-foreground`：徽章/提示条软底与软底上的文字（≥4.5:1）；
+   *   - `<tone>-line`：边框/描边，对页面卡与软底均 ≥3:1（非文本门槛）。
+   * 500 及更浅档仅限图标/底色/边框；暗色翻面见 .dark 块。全部取值由
+   * `tools` 外的对比度实算脚本核过（暗色卡面 #1d1d1d / 亮色卡面 #eff1f5）。 */
   --color-danger-50: oklch(97.1% 0.013 17.38);
   --color-danger-100: oklch(93.6% 0.032 17.717);
   --color-danger-200: oklch(88.5% 0.062 18.334);
@@ -58,18 +68,24 @@
   --color-danger-700: oklch(50.5% 0.213 27.518);
   --color-danger-800: oklch(44.4% 0.177 26.899);
   --color-danger-900: oklch(39.6% 0.141 25.723);
-  --color-danger: oklch(57.7% 0.245 27.325);
-  --color-success-50: oklch(97.9% 0.021 166.113);
-  --color-success-100: oklch(95% 0.052 163.051);
-  --color-success-200: oklch(90.5% 0.093 164.15);
-  --color-success-300: oklch(84.5% 0.143 164.978);
-  --color-success-400: oklch(76.5% 0.177 163.223);
-  --color-success-500: oklch(69.6% 0.17 162.48);
-  --color-success-600: oklch(59.6% 0.145 163.225);
-  --color-success-700: oklch(50.8% 0.118 165.612);
-  --color-success-800: oklch(43.2% 0.095 166.913);
-  --color-success-900: oklch(37.8% 0.077 168.94);
-  --color-success: oklch(50.8% 0.118 165.612);
+  --color-danger: oklch(0.52 0.19 25);
+  --color-danger-soft: oklch(0.945 0.04 22);
+  --color-danger-soft-foreground: oklch(0.47 0.17 22);
+  --color-danger-line: oklch(0.62 0.17 22);
+  --color-success-50: oklch(0.97 0.025 150);
+  --color-success-100: oklch(0.94 0.045 150);
+  --color-success-200: oklch(0.89 0.075 150);
+  --color-success-300: oklch(0.83 0.105 150);
+  --color-success-400: oklch(0.76 0.135 150);
+  --color-success-500: oklch(0.68 0.145 150);
+  --color-success-600: oklch(0.59 0.13 150);
+  --color-success-700: oklch(0.51 0.115 150);
+  --color-success-800: oklch(0.44 0.1 150);
+  --color-success-900: oklch(0.38 0.085 150);
+  --color-success: oklch(0.48 0.12 150);
+  --color-success-soft: oklch(0.94 0.045 150);
+  --color-success-soft-foreground: oklch(0.44 0.11 150);
+  --color-success-line: oklch(0.6 0.11 150);
   --color-warning-50: oklch(98.7% 0.022 95.277);
   --color-warning-100: oklch(96.2% 0.059 95.617);
   --color-warning-200: oklch(92.4% 0.12 95.746);
@@ -80,14 +96,44 @@
   --color-warning-700: oklch(55.5% 0.163 48.998);
   --color-warning-800: oklch(47.3% 0.137 46.201);
   --color-warning-900: oklch(41.4% 0.112 45.904);
-  /* 亮色正文档 AA 修正（G4 axe 实测）：
-   * - warning-700 在烟灰面板底上 4.3:1 → 文本改用 warning-800（≥4.5:1）。
-   *   （`--destructive` 不是 `@theme` 命名空间变量，修正写在文件下方的 `:root` 块。）
-   * 暗色沿用 vendor/.dark 的亮档反相（实测已达标）。 */
-  --color-warning: oklch(47.3% 0.137 46.201);
+  --color-warning: oklch(0.47 0.12 70);
+  --color-warning-soft: oklch(0.945 0.055 82);
+  --color-warning-soft-foreground: oklch(0.46 0.12 70);
+  --color-warning-line: oklch(0.58 0.12 70);
+  --color-info-50: oklch(0.97 0.02 255);
+  --color-info-100: oklch(0.94 0.04 255);
+  --color-info-200: oklch(0.88 0.07 255);
+  --color-info-300: oklch(0.81 0.11 255);
+  --color-info-400: oklch(0.72 0.15 255);
+  --color-info-500: oklch(0.62 0.18 255);
+  --color-info-600: oklch(0.55 0.19 255);
+  --color-info-700: oklch(0.48 0.18 255);
+  --color-info-800: oklch(0.42 0.15 255);
+  --color-info-900: oklch(0.37 0.12 255);
+  --color-info: oklch(0.47 0.17 255);
+  --color-info-soft: oklch(0.94 0.04 255);
+  --color-info-soft-foreground: oklch(0.45 0.16 255);
+  --color-info-line: oklch(0.61 0.14 255);
+  /* neutral（无色彩信号）：徽章/图标与官方 outline 同族，不给「好/坏」暗示。 */
+  --color-neutral-soft: oklch(0.3 0.02 265 / 7%);
+  --color-neutral-soft-foreground: oklch(0.47 0 0);
+  --color-neutral-line: oklch(0.56 0 0);
+
+  /* 卡面不透明等价色（Wave 2 粘性列修法）：表格在 `bg-card` 卡内，卡面是
+   * 60%（亮）/46%（暗）半透明玻璃；粘性表头/操作列必须有**与卡面同值的不透明底**，
+   * 否则会像一块独立深色矩形（基线 §0.3）。`--color-surface-card` = 卡面合成后的
+   * sRGB 等价色；`--color-row-hover` = 卡面叠 8% 行悬停后的合成色（原先给的是半透明值，
+   * 与注释「不透明等价色」不符，此处改为实色）。 */
+  --color-surface-card: oklch(0.955 0.004 265);
+
+  /* ============ 内容栅格单源（Wave 2 落 PageFrame/ListPageLayout 用） ============
+   * 基线实测：内容区宽 1144px（x=288 侧栏之后）；唯一例外 /settings 表单 768px。
+   * 统一为两类——宽表页 `max-w-page-wide`、窄表单页 `max-w-page-narrow`。 */
+  --container-page-wide: 71.5rem; /* 1144px */
+  --container-page-narrow: 48rem; /* 768px */
 
   /* 表格行悬停合成色（不透明等价色；粘性列用——半透明底会被覆盖列透出） */
-  --color-row-hover: var(--row-hover);
+  --color-row-hover: oklch(0.91 0.005 265);
 }
 
 /* ==================================================================
@@ -120,6 +166,8 @@
  * ================================================================== */
 .dark {
   --row-hover: oklch(1 0 0 / 8%);
+  --color-row-hover: oklch(0.3 0 0);
+  --color-surface-card: oklch(0.23 0 0);
 
   /* 品牌 teal：暗底上 400~600 承担强调文字（400 对深底 10.26:1） */
   --color-brand-50: oklch(0.28 0.045 166);
@@ -133,29 +181,67 @@
   --color-brand-800: oklch(0.45 0.08 166);
   --color-brand-900: oklch(0.38 0.07 166);
 
-  /* 语义族：淡底翻成深色纸上的淡墨，正文档提亮到可读 */
+  /* 语义族：淡底翻成深色纸上的淡墨，正文档提亮到可读（全部档位成对给出，
+   * 避免「暗色只用一半档位」的漂移）。文本/边框取值由对比度脚本核过。 */
   --color-danger-50: oklch(0.27 0.05 22);
-  --color-danger-100: oklch(0.33 0.075 22);
-  --color-danger-200: oklch(0.4 0.1 22);
-  --color-danger-300: oklch(0.48 0.13 22);
+  --color-danger-100: oklch(0.3 0.06 22);
+  --color-danger-200: oklch(0.35 0.075 22);
+  --color-danger-300: oklch(0.42 0.1 22);
+  --color-danger-400: oklch(0.52 0.13 22);
+  --color-danger-500: oklch(0.62 0.16 22);
   --color-danger-600: oklch(0.72 0.16 22);
   --color-danger-700: oklch(0.8 0.13 22);
   --color-danger-800: oklch(0.86 0.11 22);
-  --color-danger: oklch(0.72 0.16 22);
-  --color-success-50: oklch(0.27 0.045 166);
-  --color-success-100: oklch(0.32 0.06 166);
-  --color-success-200: oklch(0.38 0.08 166);
-  --color-success-300: oklch(0.46 0.1 166);
-  --color-success-700: oklch(0.8 0.13 166);
-  --color-success-800: oklch(0.86 0.11 166);
-  --color-success: oklch(0.8 0.13 166);
+  --color-danger-900: oklch(0.91 0.08 22);
+  --color-danger: oklch(0.78 0.14 22);
+  --color-danger-soft: oklch(0.3 0.06 22);
+  --color-danger-soft-foreground: oklch(0.78 0.14 22);
+  --color-danger-line: oklch(0.59 0.14 22);
+  --color-success-50: oklch(0.26 0.04 150);
+  --color-success-100: oklch(0.29 0.05 150);
+  --color-success-200: oklch(0.34 0.07 150);
+  --color-success-300: oklch(0.41 0.09 150);
+  --color-success-400: oklch(0.5 0.11 150);
+  --color-success-500: oklch(0.6 0.13 150);
+  --color-success-600: oklch(0.7 0.14 150);
+  --color-success-700: oklch(0.8 0.14 150);
+  --color-success-800: oklch(0.86 0.12 150);
+  --color-success-900: oklch(0.91 0.09 150);
+  --color-success: oklch(0.84 0.14 150);
+  --color-success-soft: oklch(0.29 0.05 150);
+  --color-success-soft-foreground: oklch(0.84 0.14 150);
+  --color-success-line: oklch(0.57 0.11 150);
   --color-warning-50: oklch(0.27 0.04 70);
-  --color-warning-100: oklch(0.33 0.055 70);
-  --color-warning-200: oklch(0.4 0.08 70);
-  --color-warning-300: oklch(0.48 0.1 70);
+  --color-warning-100: oklch(0.3 0.055 75);
+  --color-warning-200: oklch(0.35 0.07 78);
+  --color-warning-300: oklch(0.42 0.09 78);
+  --color-warning-400: oklch(0.52 0.11 78);
+  --color-warning-500: oklch(0.62 0.12 78);
+  --color-warning-600: oklch(0.72 0.13 78);
   --color-warning-700: oklch(0.83 0.13 78);
   --color-warning-800: oklch(0.88 0.11 78);
-  --color-warning: oklch(0.83 0.13 78);
+  --color-warning-900: oklch(0.92 0.08 80);
+  --color-warning: oklch(0.86 0.13 78);
+  --color-warning-soft: oklch(0.3 0.055 75);
+  --color-warning-soft-foreground: oklch(0.86 0.13 78);
+  --color-warning-line: oklch(0.58 0.1 75);
+  --color-info-50: oklch(0.27 0.045 255);
+  --color-info-100: oklch(0.3 0.055 255);
+  --color-info-200: oklch(0.35 0.07 255);
+  --color-info-300: oklch(0.42 0.09 255);
+  --color-info-400: oklch(0.52 0.11 255);
+  --color-info-500: oklch(0.62 0.13 255);
+  --color-info-600: oklch(0.72 0.14 255);
+  --color-info-700: oklch(0.82 0.12 255);
+  --color-info-800: oklch(0.87 0.1 255);
+  --color-info-900: oklch(0.91 0.08 255);
+  --color-info: oklch(0.82 0.1 250);
+  --color-info-soft: oklch(0.3 0.055 255);
+  --color-info-soft-foreground: oklch(0.82 0.1 250);
+  --color-info-line: oklch(0.58 0.1 255);
+  --color-neutral-soft: oklch(1 0 0 / 7%);
+  --color-neutral-soft-foreground: oklch(0.72 0 0);
+  --color-neutral-line: oklch(0.56 0 0);
 }
 
 /* ==================================================================

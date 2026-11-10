@@ -1,5 +1,6 @@
 // FDE2E Hive web —— 服务端分页页脚（design §3.2「分页」）
 //
+// 0 行时整件返回 null（空表不渲染分页噪声）。
 // 左＝范围计数（弱化）；右＝每页大小（官方 Select）+ 页导航（官方 Pagination 容器）。
 // 页码是**真实链接**（可中键新开 / 复制），左键点击拦截为客户端切换；「首/末页」在 <lg
 // 隐藏（design：≤lg 隐藏首页/末页）。上一页 / 下一页用官方 Button（含真实 disabled 语义）。
@@ -53,6 +54,9 @@ export function DataPagination({
   onPageSizeChange: (pageSize: number) => void;
 }) {
   const pageSizeId = useId();
+  /* 0 行不渲染（基线 §10：空表还渲染「共 0 条 / 每页 20 / ‹ 1 ›」＝纯噪声）。
+   * useId 必须在早退之前调用，保证 hook 顺序稳定。 */
+  if (total <= 0) return null;
   const pageCount = Math.max(1, Math.ceil(total / pageSize));
   const current = Math.min(page, pageCount);
   const from = total === 0 ? 0 : (current - 1) * pageSize + 1;

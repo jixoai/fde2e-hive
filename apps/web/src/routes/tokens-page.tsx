@@ -11,6 +11,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { format } from "date-fns";
 import {
+  BookOpenIcon,
+  ChevronDownIcon,
   CopyIcon,
   KeyRoundIcon,
   PlusIcon,
@@ -34,7 +36,9 @@ import { Toolbar } from "@/components/blocks/toolbar";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import {
   Dialog,
   DialogContent,
@@ -77,6 +81,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { Textarea } from "@/components/ui/textarea";
 import { useIsMobile } from "@/hooks/use-mobile";
 import {
   api,
@@ -89,27 +94,99 @@ import { errorMessage } from "@/lib/errors";
 import { useCreateToken, useRevokeToken, useTokens } from "@/lib/hooks";
 import { useListQueryState } from "@/lib/list-params";
 import { useScope } from "@/lib/scope";
+import { cn } from "@/lib/utils";
 
 const STATUS_VALUES = ["active", "expired"] as const;
 
 const STICKY_ACTIONS_HEAD = "sticky right-0 border-l bg-muted";
 const STICKY_ACTIONS_CELL = "sticky right-0 border-l bg-background group-hover:bg-row-hover";
 
-/** scope 白名单（与后端 auth/tokenScopes.ts 一一对应；展示中文说明 + 技术标识）。 */
-const SCOPE_OPTIONS: ReadonlyArray<{ value: string; label: string }> = [
-  { value: "account:read", label: "读取账户信息" },
-  { value: "domains:read", label: "读取域名" },
-  { value: "domains:write", label: "管理域名" },
-  { value: "tunnels:read", label: "读取通道" },
-  { value: "tunnels:write", label: "管理通道" },
-  { value: "turn:read", label: "领取 TURN 凭证" },
-  { value: "tokens:read", label: "读取 API 令牌" },
-  { value: "tokens:write", label: "管理 API 令牌" },
+type ScopeGroup = "read" | "write";
+
+type ScopeOption = {
+  value: string;
+  label: string;
+  description: string;
+  group: ScopeGroup;
+};
+
+/**
+ * scope 白名单（与后端 auth/tokenScopes.ts 一一对应）：人话标签 + 一句用途。
+ * 读/写分组是**权限风险**的分界线——写权限可修改或删除资源，必须显式揭示。
+ */
+const SCOPE_OPTIONS: ReadonlyArray<ScopeOption> = [
+  { value: "account:read", label: "读取账户信息", description: "读取账户资料与身份", group: "read" },
+  { value: "audit:read", label: "读取审计日志", description: "查看自己的操作记录", group: "read" },
+  { value: "domains:read", label: "读取域名", description: "查看域名列表与状态", group: "read" },
+  {
+    value: "tunnels:read",
+    label: "读取通道",
+    description: "查看通道列表与连接配置",
+    group: "read",
+  },
+  {
+    value: "turn:read",
+    label: "领取 TURN 凭证",
+    description: "申请临时 TURN 凭证（计入日额度）",
+    group: "read",
+  },
+  {
+    value: "tokens:read",
+    label: "读取 API 令牌",
+    description: "查看令牌列表与元数据",
+    group: "read",
+  },
+  { value: "domains:write", label: "管理域名", description: "申请或释放域名", group: "write" },
+  { value: "tunnels:write", label: "管理通道", description: "创建或吊销通道", group: "write" },
+  { value: "tokens:write", label: "管理 API 令牌", description: "创建或吊销令牌", group: "write" },
 ];
 
-const DEFAULT_SCOPES = SCOPE_OPTIONS.map((option) => option.value);
+const READ_SCOPES = SCOPE_OPTIONS.filter((option) => option.group === "read").map(
+  (option) => option.value,
+);
+const WRITE_SCOPES = SCOPE_OPTIONS.filter((option) => option.group === "write").map(
+  (option) => option.value,
+);
+const ALL_SCOPES = SCOPE_OPTIONS.map((option) => option.value);
+
+/** 常用预设（按工作类型取最小集；「CI 只读」是默认，绝不含写权限）。 */
+const SCOPE_PRESETS: ReadonlyArray<{
+  id: string;
+  label: string;
+  description: string;
+  scopes: ReadonlyArray<string>;
+}> = [
+  { id: "ci-read", label: "CI 只读", description: "只读全部资源，不含任何写权限", scopes: READ_SCOPES },
+  {
+    id: "deploy",
+    label: "部署",
+    description: "读写域名与通道，不碰令牌",
+    scopes: ["account:read", "domains:read", "domains:write", "tunnels:read", "tunnels:write"],
+  },
+  { id: "full", label: "全权", description: "包含全部管理类写权限", scopes: ALL_SCOPES },
+];
+
+/** 安全默认＝只读最小集（写权限需用户显式勾选，且提交前二次确认）。 */
+const DEFAULT_SCOPES = READ_SCOPES;
 const DEFAULT_EXPIRES_DAYS = 30;
 const MAX_EXPIRES_DAYS = 90;
+
+const SCOPE_GROUP_META: Record<ScopeGroup, { label: string; description: string }> = {
+  read: { label: "读取类", description: "只能查看，不改变任何资源" },
+  write: { label: "管理类", description: "可修改或删除资源，请谨慎授予" },
+};
+
+const TOKEN_USAGE_SNIPPET = `# 以令牌身份调用 Hive API（不需要登录会话）
+curl -H "Authorization: Bearer <令牌明文>" \\
+  https://<你的 Hive 域名>/api/auth/me`;
+
+function sameScopeSet(candidate: ReadonlyArray<string>, selected: ReadonlySet<string>): boolean {
+  return candidate.length === selected.size && candidate.every((value) => selected.has(value));
+}
+
+function scopeLabel(value: string): string {
+  return SCOPE_OPTIONS.find((option) => option.value === value)?.label ?? value;
+}
 
 const statusLabel = {
   active: "生效中",
@@ -206,7 +283,7 @@ export function TokensPage() {
       description={
         isFiltered
           ? "换个关键词，或清除筛选后重试。"
-          : "令牌用于脚本/CI 免登录调用 Hive API；创建后明文仅显示一次。"
+          : "创建一枚令牌，按脚本需要授予最小作用域，然后放进 CI 的密钥存储。"
       }
       action={
         isFiltered ? (
@@ -233,7 +310,7 @@ export function TokensPage() {
     <div className="flex flex-col gap-4">
       <PageHeader
         title="API 令牌"
-        description="用于脚本与 CI 免登录调用 Hive API；明文只在创建时显示一次，之后只能看到前缀。"
+        description="用于脚本与 CI 免登录调用 Hive API；令牌按账号隔离，可随时吊销。"
         actions={
           <Button onClick={() => setCreateOpen(true)}>
             <PlusIcon data-icon="inline-start" />
@@ -383,36 +460,7 @@ export function TokensPage() {
                 {query.isPending && items.length === 0 ? (
                   <TableSkeletonRows columns={7} />
                 ) : filtered.length === 0 ? (
-                  <TableStateRow columns={7}>
-                    <EmptyState
-                      className="border-0"
-                      icon={<KeyRoundIcon />}
-                      title={isFiltered ? "没有匹配的令牌" : "还没有 API 令牌"}
-                      description={
-                        isFiltered
-                          ? "换个关键词，或清除筛选后重试。"
-                          : "令牌用于脚本/CI 免登录调用 Hive API；创建后明文仅显示一次。"
-                      }
-                      action={
-                        isFiltered ? (
-                          <Button
-                            variant="outline"
-                            onClick={() => {
-                              list.setSearchInput("");
-                              list.setStatus("all");
-                            }}
-                          >
-                            清除筛选
-                          </Button>
-                        ) : (
-                          <Button onClick={() => setCreateOpen(true)}>
-                            <PlusIcon data-icon="inline-start" />
-                            创建令牌
-                          </Button>
-                        )
-                      }
-                    />
-                  </TableStateRow>
+                  <TableStateRow columns={7}>{emptyView}</TableStateRow>
                 ) : (
                   filtered.map((token) => {
                     const status = tokenStatus(token, now);
@@ -475,6 +523,40 @@ export function TokensPage() {
               ? `筛选结果 ${filtered.length} 枚，共 ${items.length} 枚令牌`
               : `共 ${items.length} 枚令牌`}
           </p>
+
+          <Card>
+            <CardHeader>
+              <CardTitle className="flex items-center gap-2">
+                <BookOpenIcon aria-hidden="true" />
+                使用说明与安全边界
+              </CardTitle>
+              <CardDescription>
+                令牌让脚本以你的身份访问 Hive API；按用途单独创建，权限只给到够用为止。
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="flex flex-col gap-4">
+              <div className="flex flex-col gap-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-sm font-medium">在脚本或 CI 中携带令牌</span>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => void copyText(TOKEN_USAGE_SNIPPET, "已复制调用示例")}
+                  >
+                    <CopyIcon data-icon="inline-start" />
+                    复制
+                  </Button>
+                </div>
+                <Textarea readOnly rows={5} value={TOKEN_USAGE_SNIPPET} aria-label="令牌调用示例" />
+              </div>
+              <div className="flex flex-col gap-1.5 text-sm text-muted-foreground">
+                <p>令牌只能调用作用域覆盖的接口：读取类可查看，管理类可修改。</p>
+                <p>每套脚本或 CI 单独创建一枚；泄漏后立即吊销，吊销即刻返回 401。</p>
+                <p>把令牌放进 CI Secret 或环境变量，不要写进仓库或日志。</p>
+                <p>到期后自动失效；需要继续使用时重新创建并替换旧令牌。</p>
+              </div>
+            </CardContent>
+          </Card>
         </>
       )}
 
@@ -537,6 +619,12 @@ function CreateTokenDialog({
   const [scopesError, setScopesError] = useState<string | null>(null);
   const [expiresError, setExpiresError] = useState<string | null>(null);
   const [serverError, setServerError] = useState<string | null>(null);
+  /** 含写权限时切换到同弹层内的二次确认步（只读令牌不打断流程）。 */
+  const [stage, setStage] = useState<"form" | "confirm">("form");
+  const [pendingInput, setPendingInput] = useState<{ name: string; days: number } | null>(null);
+
+  const selectedSet = useMemo(() => new Set(scopes), [scopes]);
+  const selectedWrite = scopes.filter((value) => WRITE_SCOPES.includes(value));
 
   const reset = () => {
     setName("");
@@ -546,12 +634,39 @@ function CreateTokenDialog({
     setScopesError(null);
     setExpiresError(null);
     setServerError(null);
+    setStage("form");
+    setPendingInput(null);
   };
 
   const toggleScope = (scopeValue: string, checked: boolean) => {
     setScopes((current) =>
       checked ? [...current, scopeValue] : current.filter((value) => value !== scopeValue),
     );
+  };
+
+  const applyPreset = (preset: ReadonlyArray<string>) => {
+    setScopes([...preset]);
+    setScopesError(null);
+  };
+
+  const doCreate = (input: { name: string; days: number }) => {
+    setServerError(null);
+    const payload: CreateTokenInput = {
+      name: input.name,
+      scopes,
+      expiresInDays: input.days,
+    };
+    create.mutate(payload, {
+      onSuccess: (result) => {
+        toast.success(`已创建令牌 ${result.apiKey.name ?? input.name}`);
+        reset();
+        onCreated(result);
+      },
+      onError: (error) => {
+        setServerError(errorMessage(error));
+        setStage("form");
+      },
+    });
   };
 
   const submit = () => {
@@ -585,20 +700,13 @@ function CreateTokenDialog({
 
     if (!valid) return;
 
-    setServerError(null);
-    const input: CreateTokenInput = {
-      name: trimmed,
-      scopes,
-      expiresInDays: days,
-    };
-    create.mutate(input, {
-      onSuccess: (result) => {
-        toast.success(`已创建令牌 ${result.apiKey.name ?? trimmed}`);
-        reset();
-        onCreated(result);
-      },
-      onError: (error) => setServerError(errorMessage(error)),
-    });
+    /* 写权限令牌＝可修改/删除资源：先给变更摘要，用户确认后才创建。 */
+    if (selectedWrite.length > 0) {
+      setPendingInput({ name: trimmed, days });
+      setStage("confirm");
+      return;
+    }
+    doCreate({ name: trimmed, days });
   };
 
   return (
@@ -610,97 +718,230 @@ function CreateTokenDialog({
       }}
     >
       <DialogContent className="sm:max-w-lg">
-        <DialogHeader>
-          <DialogTitle>创建 API 令牌</DialogTitle>
-          <DialogDescription>
-            令牌以你的账户身份调用 Hive API；创建后明文只显示一次，请立即妥善保存。
-          </DialogDescription>
-        </DialogHeader>
-
-        <div className="flex flex-col gap-4">
-          {serverError ? (
-            <Alert variant="destructive">
-              <AlertTitle>创建失败</AlertTitle>
-              <AlertDescription>{serverError}</AlertDescription>
-            </Alert>
-          ) : null}
-
-          <Field data-invalid={nameError ? true : undefined}>
-            <FieldLabel htmlFor="token-name">名称</FieldLabel>
-            <Input
-              id="token-name"
-              placeholder="例如：CI 部署"
-              maxLength={64}
-              value={name}
-              aria-invalid={nameError ? true : undefined}
-              onChange={(event) => setName(event.target.value)}
-            />
-            {nameError ? (
-              <FieldError>{nameError}</FieldError>
-            ) : (
-              <FieldDescription>用于识别令牌用途；吊销时需键入此名称。</FieldDescription>
-            )}
-          </Field>
-
-          <Field data-invalid={scopesError ? true : undefined}>
-            <FieldLabel>作用域</FieldLabel>
-            <div className="flex flex-col gap-2" role="group" aria-label="作用域">
-              {SCOPE_OPTIONS.map((option) => (
-                <label
-                  key={option.value}
-                  className="flex items-center gap-2 rounded-md border px-3 py-2 text-sm"
-                >
-                  <Checkbox
-                    aria-label={option.label}
-                    checked={scopes.includes(option.value)}
-                    onCheckedChange={(checked) => toggleScope(option.value, checked === true)}
-                  />
-                  <span>{option.label}</span>
-                  <span className="ml-auto font-mono text-xs text-muted-foreground">
-                    {option.value}
-                  </span>
-                </label>
-              ))}
+        {stage === "confirm" ? (
+          <>
+            <DialogHeader>
+              <DialogTitle>创建含写权限的令牌？</DialogTitle>
+              <DialogDescription>
+                令牌「{pendingInput?.name}」将获得 {selectedWrite.length} 项管理类权限。
+              </DialogDescription>
+            </DialogHeader>
+            <div className="flex flex-col gap-3">
+              <Alert variant="destructive">
+                <TriangleAlertIcon />
+                <AlertTitle>写权限会改变你的资源</AlertTitle>
+                <AlertDescription>
+                  任何持有该令牌的脚本都能修改或删除你的域名、通道或令牌（
+                  {selectedWrite.map(scopeLabel).join("、")}
+                  ）；请只放进受控环境，泄漏后立即吊销。
+                </AlertDescription>
+              </Alert>
+              <div className="rounded-lg border bg-muted/40 p-3 text-sm">
+                <p className="text-muted-foreground">
+                  将授予 {scopes.length} 项作用域（{selectedWrite.length} 项写权限），
+                  {pendingInput?.days ?? DEFAULT_EXPIRES_DAYS} 天后过期。
+                </p>
+              </div>
             </div>
-            {scopesError ? (
-              <FieldError>{scopesError}</FieldError>
-            ) : (
-              <FieldDescription>默认授予全部作用域；按最小权限原则可只勾选所需项。</FieldDescription>
-            )}
-          </Field>
+            <DialogFooter>
+              <Button
+                variant="outline"
+                onClick={() => setStage("form")}
+                disabled={create.isPending}
+              >
+                返回修改
+              </Button>
+              <Button
+                variant="destructive"
+                onClick={() => {
+                  if (pendingInput) doCreate(pendingInput);
+                }}
+                disabled={create.isPending}
+              >
+                {create.isPending ? <Spinner data-icon="inline-start" /> : null}
+                仍要创建
+              </Button>
+            </DialogFooter>
+          </>
+        ) : (
+          <>
+          <DialogHeader>
+            <DialogTitle>创建 API 令牌</DialogTitle>
+            <DialogDescription>
+              令牌以你的账户身份调用 Hive API；默认只授予读取类权限，按需再追加。
+            </DialogDescription>
+          </DialogHeader>
 
-          <Field data-invalid={expiresError ? true : undefined}>
-            <FieldLabel htmlFor="token-expires">过期天数</FieldLabel>
-            <Input
-              id="token-expires"
-              type="number"
-              min={1}
-              max={MAX_EXPIRES_DAYS}
-              inputMode="numeric"
-              className="font-mono"
-              value={expiresInDays}
-              aria-invalid={expiresError ? true : undefined}
-              onChange={(event) => setExpiresInDays(event.target.value)}
-            />
-            {expiresError ? (
-              <FieldError>{expiresError}</FieldError>
-            ) : (
-              <FieldDescription>
-                默认 {DEFAULT_EXPIRES_DAYS} 天，上限 {MAX_EXPIRES_DAYS} 天；到期后令牌自动失效。
-              </FieldDescription>
-            )}
-          </Field>
-        </div>
+          <div className="flex max-h-96 flex-col gap-4 overflow-y-auto pr-1 sm:max-h-128">
+            {serverError ? (
+              <Alert variant="destructive">
+                <AlertTitle>创建失败</AlertTitle>
+                <AlertDescription>{serverError}</AlertDescription>
+              </Alert>
+            ) : null}
 
-        <DialogFooter>
-          <Button variant="outline" onClick={() => onOpenChange(false)}>
-            取消
-          </Button>
-          <Button onClick={submit} disabled={create.isPending}>
-            {create.isPending ? <Spinner data-icon="inline-start" /> : null}
-            创建令牌
-          </Button>
-        </DialogFooter>
+            <Field data-invalid={nameError ? true : undefined}>
+              <FieldLabel htmlFor="token-name">名称</FieldLabel>
+              <Input
+                id="token-name"
+                placeholder="例如：CI 部署"
+                maxLength={64}
+                value={name}
+                aria-invalid={nameError ? true : undefined}
+                onChange={(event) => setName(event.target.value)}
+              />
+              {nameError ? (
+                <FieldError>{nameError}</FieldError>
+              ) : (
+                <FieldDescription>用于识别令牌用途；吊销时需键入此名称。</FieldDescription>
+              )}
+            </Field>
+
+            <Field data-invalid={scopesError ? true : undefined}>
+              <FieldLabel>作用域</FieldLabel>
+              <div className="flex flex-wrap gap-2" role="group" aria-label="作用域预设">
+                {SCOPE_PRESETS.map((preset) => {
+                  const active = sameScopeSet(preset.scopes, selectedSet);
+                  return (
+                    <Button
+                      key={preset.id}
+                      type="button"
+                      size="sm"
+                      variant={active ? "default" : "outline"}
+                      aria-pressed={active}
+                      title={preset.description}
+                      onClick={() => applyPreset(preset.scopes)}
+                    >
+                      {preset.label}
+                    </Button>
+                  );
+                })}
+              </div>
+
+              {(["read", "write"] as const).map((group) => (
+                <div key={group} className="flex flex-col gap-2">
+                  <div className="flex flex-wrap items-baseline justify-between gap-2">
+                    <span className="text-xs font-medium text-muted-foreground">
+                      {SCOPE_GROUP_META[group].label}
+                      <span className="ml-1 font-normal">
+                        （{SCOPE_OPTIONS.filter((option) => option.group === group).length} 项）
+                      </span>
+                    </span>
+                    <span className="text-xs text-muted-foreground">
+                      {SCOPE_GROUP_META[group].description}
+                    </span>
+                  </div>
+                  <div className="flex flex-col gap-2" role="group" aria-label={SCOPE_GROUP_META[group].label}>
+                    {SCOPE_OPTIONS.filter((option) => option.group === group).map((option) => (
+                      <label
+                        key={option.value}
+                        className={cn(
+                          "flex items-start gap-2 rounded-md border px-3 py-2 text-sm",
+                          option.group === "write" && "border-destructive/40",
+                        )}
+                      >
+                        <Checkbox
+                          className="mt-0.5"
+                          aria-label={option.label}
+                          checked={scopes.includes(option.value)}
+                          onCheckedChange={(checked) => toggleScope(option.value, checked === true)}
+                        />
+                        <span className="flex min-w-0 flex-col gap-0.5">
+                          <span className="flex flex-wrap items-center gap-1.5">
+                            <span className="font-medium">{option.label}</span>
+                            {option.group === "write" ? (
+                              <Badge variant="destructive">写权限</Badge>
+                            ) : null}
+                          </span>
+                          <span className="text-xs text-muted-foreground">
+                            {option.description}
+                          </span>
+                        </span>
+                      </label>
+                    ))}
+                  </div>
+                </div>
+              ))}
+
+              <p className="text-xs text-muted-foreground">
+                将授予 {scopes.length} / {ALL_SCOPES.length} 项作用域
+                {selectedWrite.length > 0
+                  ? `，其中 ${selectedWrite.length} 项可修改或删除资源`
+                  : "（不含写权限）"}
+                。
+              </p>
+
+              <Collapsible>
+                <CollapsibleTrigger className="inline-flex items-center gap-1 text-xs text-muted-foreground underline-offset-4 hover:text-foreground hover:underline">
+                  查看技术标识（供脚本对照）
+                  <ChevronDownIcon aria-hidden="true" className="size-3.5" />
+                </CollapsibleTrigger>
+                <CollapsibleContent>
+                  <dl className="mt-2 grid grid-cols-1 gap-1 rounded-md border bg-muted/40 p-3 text-xs sm:grid-cols-2">
+                    {SCOPE_OPTIONS.map((option) => (
+                      <div key={option.value} className="flex items-baseline justify-between gap-2">
+                        <dt className="text-muted-foreground">{option.label}</dt>
+                        <dd className="font-mono text-foreground">{option.value}</dd>
+                      </div>
+                    ))}
+                  </dl>
+                </CollapsibleContent>
+              </Collapsible>
+
+              {scopesError ? (
+                <FieldError>{scopesError}</FieldError>
+              ) : (
+                <FieldDescription>
+                  默认只勾选读取类；勾选管理类会让令牌获得写权限，创建前会再次确认。
+                </FieldDescription>
+              )}
+            </Field>
+
+            {selectedWrite.length > 0 ? (
+              <Alert variant="destructive">
+                <TriangleAlertIcon />
+                <AlertTitle>已选择 {selectedWrite.length} 项管理类权限</AlertTitle>
+                <AlertDescription>
+                  持有此令牌的脚本可以修改或删除你的资源（
+                  {selectedWrite.map(scopeLabel).join("、")}）。仅在确需时授予。
+                </AlertDescription>
+              </Alert>
+            ) : null}
+
+            <Field data-invalid={expiresError ? true : undefined}>
+              <FieldLabel htmlFor="token-expires">过期天数</FieldLabel>
+              <Input
+                id="token-expires"
+                type="number"
+                min={1}
+                max={MAX_EXPIRES_DAYS}
+                inputMode="numeric"
+                className="font-mono"
+                value={expiresInDays}
+                aria-invalid={expiresError ? true : undefined}
+                onChange={(event) => setExpiresInDays(event.target.value)}
+              />
+              {expiresError ? (
+                <FieldError>{expiresError}</FieldError>
+              ) : (
+                <FieldDescription>
+                  默认 {DEFAULT_EXPIRES_DAYS} 天，上限 {MAX_EXPIRES_DAYS} 天；到期后令牌自动失效。
+                </FieldDescription>
+              )}
+            </Field>
+          </div>
+
+          <DialogFooter>
+            <Button variant="outline" onClick={() => onOpenChange(false)}>
+              取消
+            </Button>
+            <Button onClick={submit} disabled={create.isPending}>
+              {create.isPending ? <Spinner data-icon="inline-start" /> : null}
+              创建令牌
+            </Button>
+          </DialogFooter>
+          </>
+        )}
       </DialogContent>
     </Dialog>
   );

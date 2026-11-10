@@ -1,7 +1,10 @@
 // FDE2E Hive web —— 管理组 · 注册策略页单测（三态渲染/dirty 保存/范围校验就地提示/错误可重试）
+//
+// 页面用 `useBlocker` 做脏态离开确认 → 必须以 data router（createMemoryRouter）挂载。
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { RouterProvider, createMemoryRouter } from "react-router";
 
 import { AdminSettingsPage } from "@/routes/admin/settings-page";
 import type { AuthSettings } from "@/lib/api";
@@ -21,9 +24,10 @@ function renderPage() {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
+  const router = createMemoryRouter([{ path: "/", element: <AdminSettingsPage /> }]);
   return render(
     <QueryClientProvider client={queryClient}>
-      <AdminSettingsPage />
+      <RouterProvider router={router} />
     </QueryClientProvider>,
   );
 }

@@ -9,6 +9,7 @@
 import { useState } from "react";
 import { format } from "date-fns";
 import {
+  ChevronDownIcon,
   CopyIcon,
   ExternalLinkIcon,
   GlobeIcon,
@@ -29,6 +30,7 @@ import { Toolbar } from "@/components/blocks/toolbar";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import {
   Dialog,
   DialogContent,
@@ -78,9 +80,20 @@ const STATUS_VALUES = ["active", "released"] as const;
 const STICKY_ACTIONS_HEAD = "sticky right-0 border-l bg-muted";
 const STICKY_ACTIONS_CELL = "sticky right-0 border-l bg-background group-hover:bg-row-hover";
 
+/** 目标类型人话标签；原始枚举值只在对话框的「技术说明」折叠区出现。 */
 const targetKindLabel: Record<TargetKind, string> = {
-  channel: "通道（channel）",
-  upstream: "直连（upstream）",
+  channel: "经通道转发",
+  upstream: "直连地址",
+};
+
+const targetKindHint: Record<TargetKind, string> = {
+  upstream: "直连：把域名访问直接转发到你填写的服务地址（本机或内网服务）。",
+  channel: "经通道：填写一个通道站点地址；通道域名变化时按新地址重新申请。",
+};
+
+const targetKindPlaceholder: Record<TargetKind, string> = {
+  upstream: "http://127.0.0.1:8080",
+  channel: "https://app-alice.site.fde2e.com",
 };
 
 function formatTime(value: string): string {
@@ -334,14 +347,17 @@ export function DomainsPage() {
             </Table>
           </div>
 
-          <DataPagination
-            page={list.page}
-            pageSize={list.pageSize}
-            total={total}
-            hrefFor={list.hrefFor}
-            onPageChange={list.setPage}
-            onPageSizeChange={list.setPageSize}
-          />
+          {/* 空表不渲染分页控件（基线 §10：0 条时「共 0 条 · 每页 20 · ‹1›」是纯噪声）。 */}
+          {total > 0 ? (
+            <DataPagination
+              page={list.page}
+              pageSize={list.pageSize}
+              total={total}
+              hrefFor={list.hrefFor}
+              onPageChange={list.setPage}
+              onPageSizeChange={list.setPageSize}
+            />
+          ) : null}
         </>
       )}
 
@@ -524,16 +540,26 @@ function ApplyDomainDialog({
                   </SelectGroup>
                 </SelectContent>
               </Select>
-              <FieldDescription>
-                两种类型都按 http(s) 上游代理；后续接入通道后，channel 类型将自动解析到隧道站点。
-              </FieldDescription>
+              <FieldDescription>{targetKindHint[targetKind]}</FieldDescription>
+              <Collapsible>
+                <CollapsibleTrigger className="inline-flex items-center gap-1 text-xs text-muted-foreground underline-offset-4 hover:underline">
+                  技术说明
+                  <ChevronDownIcon className="size-3" />
+                </CollapsibleTrigger>
+                <CollapsibleContent className="mt-1 flex flex-col gap-1 text-xs text-muted-foreground">
+                  <span className="font-mono">targetKind={targetKind}</span>
+                  <span>
+                    当前网关对两种类型都按 http(s) 地址代理；channel 为后续通道自动解析预留。
+                  </span>
+                </CollapsibleContent>
+              </Collapsible>
             </Field>
             <Field data-invalid={fieldError ? true : undefined}>
               <FieldLabel htmlFor="domain-target">目标地址</FieldLabel>
               <Input
                 id="domain-target"
                 className="font-mono"
-                placeholder="http://127.0.0.1:8080"
+                placeholder={targetKindPlaceholder[targetKind]}
                 value={target}
                 aria-invalid={fieldError ? true : undefined}
                 onChange={(event) => setTarget(event.target.value)}

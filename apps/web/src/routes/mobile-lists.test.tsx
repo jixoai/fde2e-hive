@@ -142,7 +142,7 @@ describe("390 断点卡片化", () => {
     mountApi(handler);
     renderPage(<AdminInvitesPage />, { route: "/invites", isAdmin: true });
 
-    expect(await screen.findByText("HIVE-AAAA-0001")).toBeInTheDocument();
+    expect(await screen.findByText("HIVE-••••-0001")).toBeInTheDocument();
     expect(screen.getByRole("list")).toBeInTheDocument();
     expect(screen.queryByRole("table")).toBeNull();
     expect(screen.getByText("使用 1 / 3")).toBeInTheDocument();

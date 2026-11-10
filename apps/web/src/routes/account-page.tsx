@@ -1,21 +1,43 @@
-// FDE2E Hive web —— /（账户中心最小页）
-// me 信息 / 有效能力清单（含继承标记）/ 域名与子账号入口 / 登出。
+// FDE2E Hive web —— 我的账户（design §5.12 / spec console-ux）
+//
+// 归属地语义：这里是「我的身份 / 我的权限 / 我的凭证」，不是导航快捷入口。
+// 结构：身份卡（含子账号入口）→ 权限与能力（管理员隐含能力＋显式能力）→ 安全设置
+//   （改密 / 登出，登出需确认）→ 技术信息折叠（账户 ID、系统邮箱、原始角色）→ 最近活动。
+// 导航 100% 由侧栏承担；本页不再复制侧栏入口。破坏性动作一律不与导航同排。
+import { useState } from "react";
 import { format } from "date-fns";
 import { Link, useNavigate } from "react-router";
 import {
-  CableIcon,
-  GlobeIcon,
+  ChevronDownIcon,
   KeyRoundIcon,
-  LayoutDashboardIcon,
   LogOutIcon,
-  RadioTowerIcon,
+  ShieldCheckIcon,
   UsersIcon,
 } from "lucide-react";
 
 import { RecentActivity } from "@/components/blocks/recent-activity";
+import { PageHeader } from "@/components/blocks/page-header";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import {
+  Card,
+  CardAction,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import {
   Empty,
   EmptyDescription,
@@ -26,6 +48,7 @@ import {
 import { Item, ItemContent, ItemDescription, ItemGroup, ItemTitle } from "@/components/ui/item";
 import { Separator } from "@/components/ui/separator";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Spinner } from "@/components/ui/spinner";
 import { useLogout, useMe } from "@/lib/hooks";
 
 function InfoRow({
@@ -41,14 +64,14 @@ function InfoRow({
     <>
       {!first && <Separator />}
       <div className="flex items-center justify-between gap-4 py-2 text-sm">
-        <span className="text-muted-foreground">{label}</span>
-        <span className="text-right font-medium">{value}</span>
+        <span className="shrink-0 text-muted-foreground">{label}</span>
+        <span className="min-w-0 text-right font-medium break-words">{value}</span>
       </div>
     </>
   );
 }
 
-/** 角色值中文化（服务端枚举 → 界面文案；未知枚举原样保留） */
+/** 角色值中文化（服务端枚举 → 界面文案）。未知角色归为「自定义角色」，不直出原始枚举。 */
 const ROLE_LABELS: Record<string, string> = {
   admin: "管理员",
   user: "普通用户",
@@ -60,13 +83,27 @@ function roleLabel(role: string | null | undefined): string {
     .map((entry) => entry.trim())
     .filter(Boolean);
   if (roles.length === 0) return ROLE_LABELS.user;
-  return roles.map((entry) => ROLE_LABELS[entry] ?? entry).join("、");
+  const labels = roles.map((entry) => ROLE_LABELS[entry]);
+  if (labels.some((label) => label === undefined)) return "自定义角色";
+  return labels.join("、");
 }
+
+/** 管理员角色实际覆盖的控制台管理面（与 middleware.adminGuard 的 admin 面一致）。 */
+const ADMIN_ROLE_AREAS = ["账户管理", "邀请码", "能力分配", "注册策略"];
+
+/** 能力来源文案（服务端 source 枚举 → 人话）。 */
+const CAPABILITY_SOURCE_LABELS: Record<string, string> = {
+  invite: "邀请码",
+  plan: "套餐",
+  manual: "手动分配",
+};
 
 export function AccountPage() {
   const me = useMe();
   const logout = useLogout();
   const navigate = useNavigate();
+  const [logoutOpen, setLogoutOpen] = useState(false);
+  const [techOpen, setTechOpen] = useState(false);
 
   if (me.isPending) {
     return (
@@ -103,59 +140,19 @@ export function AccountPage() {
       ? new Date(account.initialPasswordExpiresAt)
       : null;
 
+  const signOut = () => {
+    void logout
+      .mutateAsync()
+      .then(() => navigate("/login", { replace: true }))
+      .catch(() => navigate("/login", { replace: true }));
+  };
+
   return (
     <div className="flex flex-col gap-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="cn-font-heading text-xl font-semibold tracking-tight">账户中心</h1>
-          <p className="text-sm text-muted-foreground">
-            管理你的 Hive 身份、能力与登录状态。
-          </p>
-        </div>
-        <div className="flex items-center gap-2">
-          {isAdmin && (
-            <Button variant="outline" render={<Link to="/admin" />} nativeButton={false}>
-              <LayoutDashboardIcon data-icon="inline-start" />
-              管理台
-            </Button>
-          )}
-          <Button variant="outline" render={<Link to="/domains" />} nativeButton={false}>
-            <GlobeIcon data-icon="inline-start" />
-            我的域名
-          </Button>
-          <Button variant="outline" render={<Link to="/tunnels" />}>
-            <CableIcon data-icon="inline-start" />
-            通道管理
-          </Button>
-          <Button variant="outline" render={<Link to="/webrtc" />} nativeButton={false}>
-            <RadioTowerIcon data-icon="inline-start" />
-            我的 WebRTC
-          </Button>
-          {account.kind !== "sub" && (
-            <Button variant="outline" render={<Link to="/subaccounts" />} nativeButton={false}>
-              <UsersIcon data-icon="inline-start" />
-              子账号
-            </Button>
-          )}
-          <Button variant="outline" render={<Link to="/change-password" />} nativeButton={false}>
-            <KeyRoundIcon data-icon="inline-start" />
-            修改密码
-          </Button>
-          <Button
-            variant="destructive"
-            disabled={logout.isPending}
-            onClick={() => {
-              void logout
-                .mutateAsync()
-                .then(() => navigate("/login", { replace: true }))
-                .catch(() => navigate("/login", { replace: true }));
-            }}
-          >
-            <LogOutIcon data-icon="inline-start" />
-            退出登录
-          </Button>
-        </div>
-      </div>
+      <PageHeader
+        title="我的账户"
+        description="查看你的 Hive 身份、角色权限与登录安全设置。"
+      />
 
       {ttlHint && (
         <Card className="border-destructive/40">
@@ -164,36 +161,37 @@ export function AccountPage() {
             <CardDescription>
               初始密码将于 {format(ttlHint, "yyyy-MM-dd HH:mm")} 过期，请尽快修改。
             </CardDescription>
+            <CardAction>
+              <Button
+                variant="outline"
+                size="sm"
+                render={<Link to="/change-password" />}
+                nativeButton={false}
+              >
+                修改密码
+              </Button>
+            </CardAction>
           </CardHeader>
         </Card>
       )}
 
       <Card>
         <CardHeader>
-          <CardTitle className="text-base">账户信息</CardTitle>
-          <CardDescription>用户名创建后不可修改（域名体系同源）。</CardDescription>
+          <CardTitle className="text-base">身份信息</CardTitle>
+          <CardDescription>用户名创建后不可修改（与域名体系同源）。</CardDescription>
         </CardHeader>
         <CardContent className="flex flex-col">
-          <InfoRow first label="用户名" value={account.username ?? "-"} />
+          <InfoRow first label="用户名" value={<span className="font-mono">{account.username ?? "-"}</span>} />
           <InfoRow label="显示名" value={account.displayName} />
           <InfoRow
-            label="邮箱"
+            label="角色"
             value={
-              <span className="text-muted-foreground">
-                {account.email}
-                <Badge variant="outline" className="ml-2">
-                  占位
-                </Badge>
-              </span>
+              <Badge variant={isAdmin ? "secondary" : "outline"}>
+                {roleLabel(account.role)}
+              </Badge>
             }
           />
           <InfoRow label="账号类型" value={account.kind === "sub" ? "子账号" : "个人账号"} />
-          {account.kind === "sub" && (
-            <InfoRow
-              label="父账号"
-              value={<span className="font-mono text-xs">{account.parentAccountId ?? "-"}</span>}
-            />
-          )}
           <InfoRow
             label="注册方式"
             value={
@@ -204,25 +202,66 @@ export function AccountPage() {
                   : "开放注册"
             }
           />
-          <InfoRow label="角色" value={roleLabel(account.role)} />
           <InfoRow label="创建时间" value={format(new Date(account.createdAt), "yyyy-MM-dd HH:mm")} />
+          {account.kind !== "sub" && (
+            <InfoRow
+              label="子账号"
+              value={
+                <Button
+                  variant="outline"
+                  size="sm"
+                  render={<Link to="/subaccounts" />}
+                  nativeButton={false}
+                >
+                  <UsersIcon data-icon="inline-start" />
+                  管理子账号
+                </Button>
+              }
+            />
+          )}
         </CardContent>
       </Card>
 
       <Card>
         <CardHeader>
-          <CardTitle className="text-base">功能能力</CardTitle>
-          <CardDescription>由管理员或邀请码分配；来源随行展示。</CardDescription>
+          <CardTitle className="text-base">权限与能力</CardTitle>
+          <CardDescription>
+            角色决定可进入的管理面，功能能力决定可用的产品功能，二者相互独立。
+          </CardDescription>
         </CardHeader>
-        <CardContent>
+        <CardContent className="flex flex-col gap-3">
+          {isAdmin && (
+            <div className="flex flex-col gap-2 rounded-lg border bg-muted/40 p-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <ShieldCheckIcon className="size-4 text-muted-foreground" aria-hidden />
+                <span className="text-sm font-medium">管理员角色</span>
+                <Badge variant="secondary">隐含管理权限</Badge>
+              </div>
+              <p className="text-xs text-muted-foreground">
+                来自账户角色 admin，无需逐项分配；以下为角色本身覆盖的管理面。
+              </p>
+              <div className="flex flex-wrap gap-1.5">
+                {ADMIN_ROLE_AREAS.map((area) => (
+                  <Badge key={area} variant="outline">
+                    {area}
+                  </Badge>
+                ))}
+              </div>
+            </div>
+          )}
+
           {capabilities.length === 0 ? (
             <Empty className="border border-dashed">
               <EmptyHeader>
                 <EmptyMedia variant="icon">
                   <KeyRoundIcon />
                 </EmptyMedia>
-                <EmptyTitle>暂无功能分配</EmptyTitle>
-                <EmptyDescription>当管理员为你分配能力后，会显示在这里。</EmptyDescription>
+                <EmptyTitle>{isAdmin ? "暂无额外功能分配" : "暂无功能分配"}</EmptyTitle>
+                <EmptyDescription>
+                  {isAdmin
+                    ? "如某个产品功能提示缺少能力，请由平台在「能力分配」中授予。"
+                    : "联系管理员在「能力分配」中授予后，即可使用对应功能。"}
+                </EmptyDescription>
               </EmptyHeader>
             </Empty>
           ) : (
@@ -230,7 +269,7 @@ export function AccountPage() {
               {capabilities.map((capability) => (
                 <Item key={capability.capability} variant="outline" size="sm">
                   <ItemContent>
-                    <ItemTitle className="font-mono">{capability.capability}</ItemTitle>
+                    <ItemTitle className="font-mono break-all">{capability.capability}</ItemTitle>
                     <ItemDescription>
                       {capability.expiresAt
                         ? `有效期至 ${format(new Date(capability.expiresAt), "yyyy-MM-dd HH:mm")}`
@@ -240,11 +279,7 @@ export function AccountPage() {
                   <Badge variant={capability.inheritedFromParent ? "outline" : "secondary"}>
                     {capability.inheritedFromParent
                       ? "继承自主账号"
-                      : capability.source === "invite"
-                        ? "邀请码"
-                        : capability.source === "plan"
-                          ? "套餐"
-                          : "手动分配"}
+                      : (CAPABILITY_SOURCE_LABELS[capability.source] ?? "手动分配")}
                   </Badge>
                 </Item>
               ))}
@@ -253,24 +288,90 @@ export function AccountPage() {
         </CardContent>
       </Card>
 
-      <RecentActivity />
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-base">安全设置</CardTitle>
+          <CardDescription>修改登录密码，或结束当前设备上的登录会话。</CardDescription>
+        </CardHeader>
+        <CardContent>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              variant="outline"
+              render={<Link to="/change-password" />}
+              nativeButton={false}
+            >
+              <KeyRoundIcon data-icon="inline-start" />
+              修改密码
+            </Button>
+            <Button variant="destructive" onClick={() => setLogoutOpen(true)}>
+              <LogOutIcon data-icon="inline-start" />
+              退出登录
+            </Button>
+          </div>
+        </CardContent>
+      </Card>
 
-      {account.kind !== "sub" && (
+      <Collapsible open={techOpen} onOpenChange={setTechOpen}>
         <Card>
           <CardHeader>
-            <CardTitle className="text-base">子账号</CardTitle>
-            <CardDescription>
-              子账号拥有独立用户名与登录凭证，能力默认继承主账号；每个主账号可开通数量由部署配置上限决定。
-            </CardDescription>
+            <CardTitle className="text-base">技术信息</CardTitle>
+            <CardDescription>系统生成的标识与邮箱；排查问题时使用。</CardDescription>
+            <CardAction>
+              <CollapsibleTrigger
+                render={<Button variant="ghost" size="sm" />}
+                aria-label="展开或收起技术信息"
+              >
+                {techOpen ? "收起" : "展开"}
+                <ChevronDownIcon data-icon="inline-end" />
+              </CollapsibleTrigger>
+            </CardAction>
           </CardHeader>
-          <CardContent>
-            <Button variant="outline" render={<Link to="/subaccounts" />} nativeButton={false}>
-              <UsersIcon data-icon="inline-start" />
-              管理子账号
-            </Button>
-          </CardContent>
+          <CollapsibleContent>
+            <CardContent>
+              <dl className="grid gap-x-4 gap-y-2 rounded-lg border bg-muted/40 p-3 text-sm sm:grid-cols-[8rem_minmax(0,1fr)]">
+                <dt className="text-muted-foreground">账户 ID</dt>
+                <dd className="font-mono break-all">{account.id}</dd>
+                <dt className="text-muted-foreground">系统邮箱</dt>
+                <dd className="font-mono break-all">{account.email}</dd>
+                <dt className="text-muted-foreground">角色标识</dt>
+                <dd className="font-mono break-all">{account.role || "user"}</dd>
+                {account.kind === "sub" && account.parentAccountId ? (
+                  <>
+                    <dt className="text-muted-foreground">父账号 ID</dt>
+                    <dd className="font-mono break-all">{account.parentAccountId}</dd>
+                  </>
+                ) : null}
+              </dl>
+            </CardContent>
+          </CollapsibleContent>
         </Card>
-      )}
+      </Collapsible>
+
+      <RecentActivity />
+
+      <AlertDialog
+        open={logoutOpen}
+        onOpenChange={(open) => {
+          if (!open && logout.isPending) return;
+          setLogoutOpen(open);
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>退出登录？</AlertDialogTitle>
+            <AlertDialogDescription>
+              将结束当前设备上的登录会话，下次访问需要重新输入用户名与密码。
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>取消</AlertDialogCancel>
+            <AlertDialogAction variant="destructive" disabled={logout.isPending} onClick={signOut}>
+              {logout.isPending && <Spinner data-icon="inline-start" />}
+              退出登录
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }

@@ -5,11 +5,15 @@
 //   .../reset-initial-password、POST /api/admin/accounts（内部代开）；能力分配走 /capabilities。
 //   服务端仅支持搜索 + 分页 + createdAt 倒序，故**不**渲染表头排序（design §3.2 禁客户端假排序）；
 //   状态 / 注册方式筛选为**本页内**客户端筛选（口径已在页脚标注）。
+// 作用域（spec console-ux「作用域切换器与真源唯一」）：本页是 admin 的全站账号治理视图（design §5.8）；
+//   `GET /api/admin/accounts` 不接受作用域参数、DTO 也不含创建者字段——账户没有「我的」子集。
+//   故页面固定全站并在页头显式声明，个人身份入口指向 /account，避免顶栏作用域切换在本页
+//   成为无可见后果的空操作。
 // 危险操作分级（§3.1）：禁用账户＝可逆确认（含影响面，无需键入）；重置密码＝type-to-confirm 用户名
 //   （半可逆·吊销全部会话），结果一次性明文（仅显示一次）。
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { format } from "date-fns";
-import { useNavigate, useSearchParams } from "react-router";
+import { Link, useNavigate, useSearchParams } from "react-router";
 import {
   BanIcon,
   ChevronDownIcon,
@@ -21,6 +25,7 @@ import {
   CopyIcon,
   EllipsisIcon,
   EyeIcon,
+  InfoIcon,
   RefreshCcwIcon,
   SearchIcon,
   SparklesIcon,
@@ -62,6 +67,7 @@ import {
   DropdownMenuContent,
   DropdownMenuGroup,
   DropdownMenuItem,
+  DropdownMenuLabel,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
@@ -112,6 +118,7 @@ import {
   useAdminUnbanAccount,
   useDebouncedValue,
 } from "@/lib/hooks";
+import { useScope } from "@/lib/scope";
 
 const features = tableFeatures({ columnVisibilityFeature });
 
@@ -138,6 +145,39 @@ const kindLabel: Record<string, string> = {
   personal: "个人账号",
   sub: "子账号",
 };
+
+/** 角色枚举中文化（主视图与详情共用；未知角色归为「自定义角色」，不直出原始值）。 */
+const ROLE_LABELS: Record<string, string> = {
+  admin: "管理员",
+  user: "普通用户",
+};
+
+function isAdminRole(role: string | null | undefined): boolean {
+  return String(role ?? "")
+    .split(",")
+    .map((part) => part.trim())
+    .includes("admin");
+}
+
+function roleLabel(role: string | null | undefined): string {
+  const roles = String(role ?? "")
+    .split(",")
+    .map((part) => part.trim())
+    .filter(Boolean);
+  if (roles.length === 0) return ROLE_LABELS.user;
+  const labels = roles.map((entry) => ROLE_LABELS[entry]);
+  if (labels.some((label) => label === undefined)) return "自定义角色";
+  return labels.join("、");
+}
+
+/** 能力数摘要（0 显示「无」，不整列裸 `-`）。 */
+function capabilitySummary(account: AdminAccount) {
+  const count = account.capabilities.length;
+  if (count === 0) {
+    return <span className="text-muted-foreground">无</span>;
+  }
+  return <Badge variant="secondary">{count} 项</Badge>;
+}
 
 /** 状态徽章单源（表格列与 390 卡片共用）。 */
 function statusBadge(account: AdminAccount) {
@@ -171,8 +211,9 @@ const VIA_OPTIONS: Array<{ label: string; value: ViaFilter }> = [
 const COLUMN_LABELS: Record<string, string> = {
   username: "账户",
   banned: "状态",
-  createdVia: "注册方式",
+  role: "角色",
   capabilities: "能力",
+  createdVia: "注册方式",
   createdAt: "创建时间",
 };
 
@@ -189,6 +230,7 @@ const STICKY_ACTIONS_CELL =
 export function AdminAccountsPage() {
   const navigate = useNavigate();
   const isMobile = useIsMobile();
+  const { scope } = useScope();
   const [searchParams, setSearchParams] = useSearchParams();
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
@@ -246,8 +288,9 @@ export function AdminAccountsPage() {
         >
           <EllipsisIcon />
         </DropdownMenuTrigger>
-        <DropdownMenuContent align="end" className="w-44">
+        <DropdownMenuContent align="end" className="w-52">
           <DropdownMenuGroup>
+            <DropdownMenuLabel>账户</DropdownMenuLabel>
             <DropdownMenuItem onClick={() => setDetailTarget(account)}>
               <EyeIcon />
               查看详情
@@ -259,6 +302,7 @@ export function AdminAccountsPage() {
           </DropdownMenuGroup>
           <DropdownMenuSeparator />
           <DropdownMenuGroup>
+            <DropdownMenuLabel>危险操作 · 需二次确认</DropdownMenuLabel>
             {account.banned ? (
               <DropdownMenuItem
                 onClick={() => {
@@ -277,7 +321,7 @@ export function AdminAccountsPage() {
                 禁用账户
               </DropdownMenuItem>
             )}
-            <DropdownMenuItem onClick={() => setResetTarget(account)}>
+            <DropdownMenuItem variant="destructive" onClick={() => setResetTarget(account)}>
               <RefreshCcwIcon />
               重置密码
             </DropdownMenuItem>
@@ -307,32 +351,27 @@ export function AdminAccountsPage() {
         header: "状态",
         cell: ({ row }) => statusBadge(row.original),
       }),
-      columnHelper.accessor("createdVia", {
-        header: "注册方式",
-        cell: ({ row }) => (
-          <Badge variant="outline">
-            {createdViaLabel[row.original.createdVia ?? ""] ?? "未知"}
-          </Badge>
-        ),
+      columnHelper.accessor("role", {
+        header: "角色",
+        cell: ({ row }) =>
+          isAdminRole(row.original.role) ? (
+            <Badge variant="secondary">管理员</Badge>
+          ) : (
+            <span className="text-muted-foreground">{roleLabel(row.original.role)}</span>
+          ),
       }),
       columnHelper.display({
         id: "capabilities",
         header: "能力",
-        cell: ({ row }) =>
-          row.original.capabilities.length === 0 ? (
-            <span className="text-muted-foreground">-</span>
-          ) : (
-            <div className="flex flex-wrap gap-1">
-              {row.original.capabilities.slice(0, 2).map((capability) => (
-                <Badge key={capability.capability} variant="outline" className="font-mono">
-                  {capability.capability}
-                </Badge>
-              ))}
-              {row.original.capabilities.length > 2 && (
-                <Badge variant="outline">+{row.original.capabilities.length - 2}</Badge>
-              )}
-            </div>
-          ),
+        cell: ({ row }) => capabilitySummary(row.original),
+      }),
+      columnHelper.accessor("createdVia", {
+        header: "注册方式",
+        cell: ({ row }) => (
+          <span className="text-muted-foreground">
+            {createdViaLabel[row.original.createdVia ?? ""] ?? "未知"}
+          </span>
+        ),
       }),
       columnHelper.accessor("createdAt", {
         header: "创建时间",
@@ -393,7 +432,7 @@ export function AdminAccountsPage() {
     <>
       <PageHeader
         title="账户管理"
-        description="管理全站账户：查看详情、禁用与解禁、重置密码与能力分配。"
+        description="全站账号视图：管理所有账户的详情、状态、角色、能力与登录凭证。"
         actions={
           <Button onClick={() => setCreateOpen(true)}>
             <UserPlusIcon data-icon="inline-start" />
@@ -402,13 +441,34 @@ export function AdminAccountsPage() {
         }
       />
 
+      {/* 作用域语义说明（design §5.8：本页 Job＝全站账号治理）。
+          账号管理没有「我的」子集，故页面固定全站；此处显式声明，避免顶栏开关成为无后果的空操作。 */}
+      <Alert>
+        <InfoIcon />
+        <AlertTitle>{scope === "all" ? "当前作用域：全站" : "本页固定为全站视图"}</AlertTitle>
+        <AlertDescription>
+          {scope === "all" ? (
+            "顶栏作用域为「全站」，与账户管理的全站数据一致。"
+          ) : (
+            <>
+              顶栏当前为「我的资产」；账户管理是管理员的全站治理视图，展示范围不随作用域变化。
+              查看本人身份与能力请前往{" "}
+              <Link to="/account" className="underline underline-offset-4">
+                我的账户
+              </Link>
+              。
+            </>
+          )}
+        </AlertDescription>
+      </Alert>
+
       <Toolbar>
         <InputGroup className="max-w-xs">
           <InputGroupAddon>
             <SearchIcon />
           </InputGroupAddon>
           <InputGroupInput
-            placeholder="搜索用户名 / 显示名 / 邮箱"
+            placeholder="搜索用户名 / 显示名"
             aria-label="搜索账户"
             value={search}
             onChange={(event) => {
@@ -508,21 +568,21 @@ export function AdminAccountsPage() {
                         <ItemDescription>{account.displayName}</ItemDescription>
                         <div className="flex flex-wrap items-center gap-1.5">
                           {statusBadge(account)}
+                          {isAdminRole(account.role) ? (
+                            <Badge variant="secondary">管理员</Badge>
+                          ) : (
+                            <span className="text-xs text-muted-foreground">
+                              {roleLabel(account.role)}
+                            </span>
+                          )}
                           <Badge variant="outline">
-                            {createdViaLabel[account.createdVia ?? ""] ?? "未知"}
+                            {account.capabilities.length === 0
+                              ? "无能力"
+                              : `${account.capabilities.length} 项能力`}
                           </Badge>
-                          {account.capabilities.slice(0, 2).map((capability) => (
-                            <Badge
-                              key={capability.capability}
-                              variant="outline"
-                              className="font-mono"
-                            >
-                              {capability.capability}
-                            </Badge>
-                          ))}
-                          {account.capabilities.length > 2 ? (
-                            <Badge variant="outline">+{account.capabilities.length - 2}</Badge>
-                          ) : null}
+                          <span className="text-xs text-muted-foreground">
+                            {createdViaLabel[account.createdVia ?? ""] ?? "未知"}
+                          </span>
                         </div>
                         <p className="text-xs text-muted-foreground">
                           创建 {format(new Date(account.createdAt), "yyyy-MM-dd HH:mm")}
@@ -795,11 +855,17 @@ function AccountDetailDialog({
               <span className="font-mono">{target.username ?? "—"}</span>
             </DetailRow>
             <DetailRow label="显示名">{target.displayName || "—"}</DetailRow>
-            <DetailRow label="邮箱">
+            <DetailRow label="邮箱（系统生成）">
               <span className="font-mono">{target.email || "—"}</span>
             </DetailRow>
-            <DetailRow label="类型">{kindLabel[target.kind] ?? target.kind}</DetailRow>
-            <DetailRow label="角色">{target.role || "普通用户"}</DetailRow>
+            <DetailRow label="类型">{kindLabel[target.kind] ?? "账号"}</DetailRow>
+            <DetailRow label="角色">
+              {isAdminRole(target.role) ? (
+                <Badge variant="secondary">管理员</Badge>
+              ) : (
+                roleLabel(target.role)
+              )}
+            </DetailRow>
             <DetailRow label="注册方式">
               {createdViaLabel[target.createdVia ?? ""] ?? "未知"}
             </DetailRow>

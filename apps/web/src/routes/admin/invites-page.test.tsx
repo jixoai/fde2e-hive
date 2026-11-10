@@ -71,8 +71,10 @@ describe("AdminInvitesPage", () => {
     vi.stubGlobal("fetch", fetchMock);
     renderPage();
 
-    expect(await screen.findByText("HIVE-AAAA-0001")).toBeInTheDocument();
-    expect(screen.getByText("HIVE-BBBB-0002")).toBeInTheDocument();
+    /* 邀请码默认打码（首尾段可见），完整码通过复制按钮的 aria-label 提供 */
+    expect(await screen.findByText("HIVE-••••-0001")).toBeInTheDocument();
+    expect(screen.getByText("HIVE-••••-0002")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "复制邀请码 HIVE-AAAA-0001" })).toBeInTheDocument();
     expect(screen.getByText("有效")).toBeInTheDocument();
     expect(screen.getByText("已吊销")).toBeInTheDocument();
   });
@@ -112,7 +114,7 @@ describe("AdminInvitesPage", () => {
     vi.stubGlobal("fetch", fetchMock);
     renderPage();
 
-    await screen.findByText("HIVE-AAAA-0001");
+    await screen.findByText("HIVE-••••-0001");
     fireEvent.click(screen.getByRole("button", { name: /创建邀请码/ }));
 
     const dialog = await screen.findByRole("dialog");
@@ -130,6 +132,9 @@ describe("AdminInvitesPage", () => {
 
     expect(await screen.findByText("还没有邀请码")).toBeInTheDocument();
     expect(screen.getAllByRole("button", { name: /创建邀请码/ }).length).toBeGreaterThan(0);
+    /* 空表不渲染分页控件 */
+    expect(screen.queryByRole("button", { name: "下一页" })).not.toBeInTheDocument();
+    expect(screen.queryByText(/第 \d+ \/ \d+ 页/)).not.toBeInTheDocument();
   });
 
   it("错误态：可重试", async () => {

@@ -5,10 +5,11 @@
 // 业务接线（允许的组合层）：RHF + zod resolver；字段按 Hive 契约改为 username/password；
 //   官方 Alert 呈现统一失败文案（design §5「错误不泄露账号存在性」）与限流提示；
 //   成功后按 mustChangePassword 跳转（design §3.4）。官方 Card 骨架逐字保留。
+//   口径补充：用户名说明（域名前缀关系）与「忘记密码 → 联系管理员重置」人话指引。
 import { useState } from "react";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useForm } from "react-hook-form";
-import { Link, useLocation, useNavigate } from "react-router";
+import { useLocation, useNavigate } from "react-router";
 import { z } from "zod";
 
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -65,7 +66,7 @@ export function LoginForm({ className, ...props }: React.ComponentProps<"div">) 
       <Card>
         <CardHeader className="text-center">
           <CardTitle className="text-xl">欢迎回来</CardTitle>
-          <CardDescription>使用 Hive 账号登录</CardDescription>
+          <CardDescription>使用 Hive 用户名登录</CardDescription>
         </CardHeader>
         <CardContent>
           <form onSubmit={onSubmit} noValidate>
@@ -84,9 +85,13 @@ export function LoginForm({ className, ...props }: React.ComponentProps<"div">) 
                   placeholder="例如 zhangsan"
                   autoComplete="username"
                   required
+                  aria-describedby="username-hint"
                   aria-invalid={form.formState.errors.username ? true : undefined}
                   {...form.register("username")}
                 />
+                <FieldDescription id="username-hint">
+                  用户名不是邮箱；它同时是域名的一部分（形如 app-你的用户名.site.fde2e.com）。
+                </FieldDescription>
                 <FieldError
                   errors={form.formState.errors.username ? [form.formState.errors.username] : undefined}
                 />
@@ -98,9 +103,13 @@ export function LoginForm({ className, ...props }: React.ComponentProps<"div">) 
                   type="password"
                   autoComplete="current-password"
                   required
+                  aria-describedby="password-hint"
                   aria-invalid={form.formState.errors.password ? true : undefined}
                   {...form.register("password")}
                 />
+                <FieldDescription id="password-hint">
+                  忘记密码？请联系管理员重置初始密码，重置后首次登录需要立即修改。
+                </FieldDescription>
                 <FieldError
                   errors={form.formState.errors.password ? [form.formState.errors.password] : undefined}
                 />
@@ -115,9 +124,6 @@ export function LoginForm({ className, ...props }: React.ComponentProps<"div">) 
           </form>
         </CardContent>
       </Card>
-      <FieldDescription className="px-6 text-center">
-        <Link to="/register">注册新账号</Link>
-      </FieldDescription>
     </div>
   );
 }

@@ -109,7 +109,7 @@ describe("TokensPage", () => {
       within(plaintextDialog).getByRole("button", { name: "复制令牌" }),
     ).toBeInTheDocument();
 
-    /* 创建请求体：默认全权作用域 + 默认 30 天 */
+    /* 创建请求体：默认最小权限（只读，无任何写作用域）+ 默认 30 天 */
     const post = JSON.parse(bodies[0] ?? "{}") as {
       name: string;
       scopes: string[];
@@ -117,7 +117,10 @@ describe("TokensPage", () => {
     };
     expect(post.name).toBe("新令牌");
     expect(post.expiresInDays).toBe(30);
-    expect(post.scopes).toHaveLength(8);
+    expect(post.scopes).toHaveLength(6);
+    expect(post.scopes).not.toContain("domains:write");
+    expect(post.scopes).not.toContain("tunnels:write");
+    expect(post.scopes).not.toContain("tokens:write");
 
     /* verify：只带 Authorization、不带 cookie */
     fireEvent.click(

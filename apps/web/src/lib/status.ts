@@ -1,0 +1,81 @@
+// FDE2E Hive web —— 状态语义单源（design §6「StatusBadge」/ spec console-ux）
+//
+// 一切「后端状态值 → 中文标签 + 色调」只在这里映射；页面禁止自写三元/switch 与
+// 颜色类。颜色本体在 glass.css 的语义族（success / warning / danger / info /
+// neutral），本文件只决定语气，不决定材质。
+//
+// 约定：
+// - label 一律人话（「已吊销」而不是 revoked）；未知值回退「未知状态」，原始值放
+//   description 供 tooltip/技术详情使用，不在一级视图直出英文枚举。
+// - 新增后端状态：只补对应 kind 的表项并补一条映射；缺表项会在类型检查期暴露。
+
+export type StatusTone = "success" | "warning" | "danger" | "info" | "neutral";
+
+export type StatusKind = "domain" | "tunnel" | "token" | "account" | "invite" | "capability";
+
+export type StatusMeta = {
+  tone: StatusTone;
+  label: string;
+  /** 一句话解释（tooltip / 详情用），不是标签本身。 */
+  description?: string;
+};
+
+const STATUS: Record<StatusKind, Record<string, StatusMeta>> = {
+  domain: {
+    active: { tone: "success", label: "生效中", description: "域名正在对外提供服务。" },
+    released: { tone: "neutral", label: "已释放", description: "已停止解析；同一域名可能有冷却期。" },
+  },
+  tunnel: {
+    active: { tone: "success", label: "生效中", description: "通道在线，公网可访问。" },
+    revoked: { tone: "danger", label: "已吊销", description: "已主动吊销，公网立即断开。" },
+    expired: { tone: "warning", label: "已过期", description: "已到有效期，需重新创建。" },
+  },
+  token: {
+    active: { tone: "success", label: "生效中", description: "令牌可用。" },
+    expired: { tone: "warning", label: "已过期", description: "已到有效期，调用会返回 401。" },
+    revoked: { tone: "danger", label: "已吊销", description: "已主动吊销，立即失效。" },
+  },
+  account: {
+    active: { tone: "success", label: "正常", description: "账号可正常登录与使用。" },
+    banned: { tone: "danger", label: "已禁用", description: "账号已被禁用，无法登录。" },
+    pending: { tone: "warning", label: "待处理", description: "账号尚未完成开通流程。" },
+    "must-change-password": {
+      tone: "warning",
+      label: "待改初始密码",
+      description: "首次登录需先修改初始密码。",
+    },
+  },
+  invite: {
+    active: { tone: "success", label: "有效", description: "仍可用于注册。" },
+    exhausted: { tone: "warning", label: "已用尽", description: "可用次数已用完。" },
+    expired: { tone: "warning", label: "已过期", description: "已到有效期。" },
+    revoked: { tone: "danger", label: "已吊销", description: "已主动吊销，不可再使用。" },
+  },
+  capability: {
+    granted: { tone: "success", label: "已授予", description: "能力当前生效。" },
+    active: { tone: "success", label: "生效中", description: "能力当前生效。" },
+    expired: { tone: "warning", label: "已过期", description: "已到有效期，不再生效。" },
+    inherited: { tone: "info", label: "继承", description: "来自父账号的继承能力。" },
+    revoked: { tone: "danger", label: "已回收", description: "已从账号移除。" },
+  },
+};
+
+const UNKNOWN: StatusMeta = {
+  tone: "neutral",
+  label: "未知状态",
+  description: "服务端返回了前端尚未识别的状态值。",
+};
+
+/**
+ * 后端状态值 → { tone, label }。
+ * `value` 允许 null/undefined（列表 DTO 的可选字段），统一回退 neutral。
+ */
+export function toneFor(kind: StatusKind, value: string | null | undefined): StatusMeta {
+  if (!value) return UNKNOWN;
+  return STATUS[kind][value] ?? { ...UNKNOWN, description: `原始状态：${value}` };
+}
+
+/** 该 kind 的已知状态值（筛选下拉/测试用；不含未知回退）。 */
+export function knownStatuses(kind: StatusKind): string[] {
+  return Object.keys(STATUS[kind]);
+}

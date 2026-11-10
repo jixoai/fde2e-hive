@@ -4,8 +4,9 @@
 // 契约：GET/POST /api/admin/invites、POST /api/admin/invites/:id/revoke；状态四态
 //   active/revoked/expired/exhausted 由服务端计算随行返回。
 // 行操作收敛为单一「⋯ 更多操作」菜单（design §3.2），吊销＝可逆确认（无需键入，§3.1）。
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { format } from "date-fns";
+import { useCallback, useMemo, useState } from "react";
+import { format, formatDistanceStrict } from "date-fns";
+import { zhCN } from "date-fns/locale";
 import {
   ChevronDownIcon,
   ChevronLeftIcon,
@@ -16,7 +17,9 @@ import {
   CopyIcon,
   MoreHorizontalIcon,
   PlusIcon,
+  SearchIcon,
   TicketIcon,
+  XIcon,
 } from "lucide-react";
 import { toast } from "sonner";
 import {
@@ -76,6 +79,7 @@ import {
   ItemTitle,
 } from "@/components/ui/item";
 import { Label } from "@/components/ui/label";
+import { Progress } from "@/components/ui/progress";
 import {
   Select,
   SelectContent,
@@ -86,6 +90,7 @@ import {
 } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
+import { Switch } from "@/components/ui/switch";
 import {
   Table,
   TableBody,
@@ -100,12 +105,14 @@ import { useIsMobile } from "@/hooks/use-mobile";
 import { ApiError } from "@/lib/api";
 import { errorMessage } from "@/lib/errors";
 import {
+  useAdminAccounts,
   useAdminCreateInvite,
   useAdminInvites,
   useAdminRevokeInvite,
   type Invite,
 } from "@/lib/hooks";
 import type { InviteStatus } from "@/lib/api";
+import { useListQueryState } from "@/lib/list-params";
 
 const features = tableFeatures({ columnVisibilityFeature });
 
@@ -115,10 +122,11 @@ const inviteSchema = z.object({
   note: z.string().max(200, "备注最长 200 字"),
   maxUses: z.number().int("使用次数须为整数").min(1, "至少 1 次").max(100, "最多 100 次"),
   expiresAt: z.string(),
-  grants: z.string(),
 });
 
 type InviteFormValues = z.infer<typeof inviteSchema>;
+
+const STATUS_VALUES = ["active", "exhausted", "expired", "revoked"] as const;
 
 const STATUS_META: Record<InviteStatus, string> = {
   active: "有效",
@@ -127,14 +135,41 @@ const STATUS_META: Record<InviteStatus, string> = {
   revoked: "已吊销",
 };
 
+/** 已知能力的人话标签（其余回退原始标识；能力目录端点就绪前的本地字典）。 */
+const CAPABILITY_LABELS: Record<string, string> = {
+  "chat.basic": "基础对话",
+  "files.read": "读取文件",
+};
+
+function capabilityLabel(capability: string): string {
+  return CAPABILITY_LABELS[capability] ?? capability;
+}
+
+/** 打码：保留首尾段，中间段以 •••• 占位（防肩窥；复制仍取完整码）。 */
+function maskInviteCode(code: string): string {
+  const parts = code.split("-");
+  if (parts.length > 2) {
+    return [parts[0], ...parts.slice(1, -1).map(() => "••••"), parts[parts.length - 1]].join("-");
+  }
+  return code.length > 8 ? `${code.slice(0, 4)}••••${code.slice(-4)}` : code;
+}
+
+/** 过期时间＝相对时间（决策信息）；无过期时间显式写「不过期」。 */
+function expiresLabel(value: string | null, now: number): { text: string; expired: boolean } {
+  if (!value) return { text: "不过期", expired: false };
+  const ts = new Date(value).getTime();
+  if (!Number.isFinite(ts)) return { text: "时间未知", expired: false };
+  if (ts <= now) return { text: `已过期 ${formatDistanceStrict(ts, now, { locale: zhCN })}`, expired: true };
+  return { text: `剩余 ${formatDistanceStrict(ts, now, { locale: zhCN })}`, expired: false };
+}
+
 /** 列显隐菜单的中文标签（不暴露 TanStack 内部列 id）。 */
 const COLUMN_LABELS: Record<string, string> = {
   code: "邀请码",
   status: "状态",
-  usage: "使用",
-  expiresAt: "过期时间",
-  note: "备注",
-  grants: "预置能力",
+  usage: "用量进度",
+  expiresAt: "过期",
+  createdAt: "创建时间",
 };
 
 /**
@@ -164,21 +199,36 @@ async function copyText(text: string) {
 
 export function AdminInvitesPage() {
   const isMobile = useIsMobile();
-  const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(20);
+  const list = useListQueryState({
+    basePath: "/invites",
+    statusValues: STATUS_VALUES,
+    searchable: true,
+  });
   const [columnVisibility, setColumnVisibility] = useState<ColumnVisibilityState>({});
+  const [revealCodes, setRevealCodes] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
   const [revokeTarget, setRevokeTarget] = useState<Invite | null>(null);
 
-  useEffect(() => {
-    setPage(1);
-  }, [pageSize]);
-
-  const query = useAdminInvites({ page, pageSize });
+  const query = useAdminInvites({ page: list.page, pageSize: list.pageSize });
   const items = useMemo(() => query.data?.items ?? [], [query.data]);
   const total = query.data?.total ?? 0;
-  const pageCount = Math.max(1, Math.ceil(total / pageSize));
+  const pageCount = Math.max(1, Math.ceil(total / list.pageSize));
   const revoke = useAdminRevokeInvite();
+  const now = Date.now();
+
+  const isFiltered = list.search.trim().length > 0 || list.status !== "all";
+  /* 后端列表暂不支持 search/status 参数：筛选作用于**当前页**，页脚已显式标注范围。 */
+  const filtered = useMemo(() => {
+    const needle = list.search.trim().toLowerCase();
+    return items.filter((invite) => {
+      if (list.status !== "all" && invite.status !== list.status) return false;
+      if (!needle) return true;
+      const haystack = [invite.code, invite.note ?? "", invite.grants.join(" ")]
+        .join(" ")
+        .toLowerCase();
+      return haystack.includes(needle);
+    });
+  }, [items, list.search, list.status]);
 
   /* 行操作＝**一个** `⋯` 菜单（design §3.2）；表格与 390 卡片共用同一份动作。 */
   const renderRowActions = useCallback(
@@ -218,19 +268,40 @@ export function AdminInvitesPage() {
       columnHelper.accessor("code", {
         header: "邀请码",
         enableHiding: false,
-        cell: ({ row }) => (
-          <div className="flex items-center gap-1">
-            <span className="font-mono text-sm">{row.original.code}</span>
-            <Button
-              variant="ghost"
-              size="icon-xs"
-              aria-label={`复制邀请码 ${row.original.code}`}
-              onClick={() => void copyText(row.original.code)}
-            >
-              <CopyIcon />
-            </Button>
-          </div>
-        ),
+        cell: ({ row }) => {
+          const invite = row.original;
+          return (
+            <div className="flex flex-col gap-1">
+              <div className="flex items-center gap-1">
+                <span className="font-mono text-sm">
+                  {revealCodes ? invite.code : maskInviteCode(invite.code)}
+                </span>
+                <Button
+                  variant="ghost"
+                  size="icon-xs"
+                  aria-label={`复制邀请码 ${invite.code}`}
+                  onClick={() => void copyText(invite.code)}
+                >
+                  <CopyIcon />
+                </Button>
+              </div>
+              {invite.note ? (
+                <span className="max-w-56 truncate text-xs text-muted-foreground">
+                  {invite.note}
+                </span>
+              ) : null}
+              {invite.grants.length > 0 ? (
+                <div className="flex flex-wrap gap-1">
+                  {invite.grants.map((grant) => (
+                    <Badge key={grant} variant="outline" className="font-mono">
+                      {capabilityLabel(grant)}
+                    </Badge>
+                  ))}
+                </div>
+              ) : null}
+            </div>
+          );
+        },
       }),
       columnHelper.display({
         id: "status",
@@ -239,45 +310,38 @@ export function AdminInvitesPage() {
       }),
       columnHelper.display({
         id: "usage",
-        header: "使用",
-        cell: ({ row }) => (
-          <span className="tabular-nums text-muted-foreground">
-            {row.original.usedCount} / {row.original.maxUses}
-          </span>
-        ),
+        header: "用量进度",
+        cell: ({ row }) => {
+          const { usedCount, maxUses } = row.original;
+          const percent = maxUses > 0 ? Math.min(100, Math.round((usedCount / maxUses) * 100)) : 0;
+          return (
+            <div className="flex w-28 flex-col gap-1">
+              <span className="text-xs tabular-nums text-muted-foreground">
+                {usedCount} / {maxUses}
+              </span>
+              <Progress value={percent} aria-label={`已用 ${usedCount} / ${maxUses}`} />
+            </div>
+          );
+        },
       }),
       columnHelper.accessor("expiresAt", {
-        header: "过期时间",
-        cell: ({ row }) =>
-          row.original.expiresAt ? (
-            <span className="text-muted-foreground">
-              {format(new Date(row.original.expiresAt), "yyyy-MM-dd HH:mm")}
+        header: "过期",
+        cell: ({ row }) => {
+          const expiry = expiresLabel(row.original.expiresAt, now);
+          return (
+            <span className={expiry.expired ? "text-destructive" : "text-muted-foreground"}>
+              {expiry.text}
             </span>
-          ) : (
-            <span className="text-muted-foreground">不过期</span>
-          ),
+          );
+        },
       }),
-      columnHelper.accessor("note", {
-        header: "备注",
+      columnHelper.accessor("createdAt", {
+        header: "创建时间",
         cell: ({ row }) => (
-          <span className="text-muted-foreground">{row.original.note || "-"}</span>
+          <span className="whitespace-nowrap text-muted-foreground">
+            {format(new Date(row.original.createdAt), "yyyy-MM-dd HH:mm")}
+          </span>
         ),
-      }),
-      columnHelper.display({
-        id: "grants",
-        header: "预置能力",
-        cell: ({ row }) =>
-          row.original.grants.length === 0 ? (
-            <span className="text-muted-foreground">-</span>
-          ) : (
-            <div className="flex flex-wrap gap-1">
-              {row.original.grants.map((grant) => (
-                <Badge key={grant} variant="outline" className="font-mono">
-                  {grant}
-                </Badge>
-              ))}
-            </div>
-          ),
       }),
       columnHelper.display({
         id: "actions",
@@ -286,11 +350,11 @@ export function AdminInvitesPage() {
         cell: ({ row }) => <div className="flex justify-end">{renderRowActions(row.original)}</div>,
       }),
     ]);
-  }, [renderRowActions]);
+  }, [renderRowActions, revealCodes, now]);
 
   const table = useTable({
     features,
-    data: items,
+    data: filtered,
     columns,
     state: { columnVisibility },
     getRowId: (row) => row.id,
@@ -299,17 +363,41 @@ export function AdminInvitesPage() {
 
   const rows = table.getRowModel().rows;
 
+  const clearFilters = () => {
+    list.setSearchInput("");
+    list.setStatus("all");
+  };
+
   /* 空态（表格整行与 390 卡片分支共用同一文案与动作）。 */
   const emptyView = (
     <Empty className="border-0 max-md:items-start max-md:text-left">
       <EmptyHeader className="max-md:max-w-2xs max-md:items-start max-md:text-left">
         <EmptyTitle>还没有邀请码</EmptyTitle>
-        <EmptyDescription>创建邀请码后复制发给他人在注册页使用。</EmptyDescription>
+        <EmptyDescription>
+          创建邀请码后复制发给他人在注册页使用；每个码可设置可用次数、过期时间与预置能力。
+        </EmptyDescription>
       </EmptyHeader>
       <EmptyContent className="max-md:items-start">
         <Button size="sm" onClick={() => setCreateOpen(true)}>
           <PlusIcon data-icon="inline-start" />
           创建邀请码
+        </Button>
+      </EmptyContent>
+    </Empty>
+  );
+
+  /* 筛选无果：解释范围（搜索作用于当前页）并给出清除入口。 */
+  const filteredEmptyView = (
+    <Empty className="border-0 max-md:items-start max-md:text-left">
+      <EmptyHeader className="max-md:max-w-2xs max-md:items-start max-md:text-left">
+        <EmptyTitle>当前页没有匹配的邀请码</EmptyTitle>
+        <EmptyDescription>
+          搜索与状态筛选作用于已加载的当前页；可清除筛选，或翻页继续查找。
+        </EmptyDescription>
+      </EmptyHeader>
+      <EmptyContent className="max-md:items-start">
+        <Button variant="outline" size="sm" onClick={clearFilters}>
+          清除筛选
         </Button>
       </EmptyContent>
     </Empty>
@@ -329,8 +417,51 @@ export function AdminInvitesPage() {
       />
 
       <Toolbar>
-        <span className="text-sm text-muted-foreground">
-          {query.isError ? "列表暂不可用" : `共 ${total} 个邀请码`}
+        <InputGroup className="max-w-xs">
+          <InputGroupAddon>
+            <SearchIcon />
+          </InputGroupAddon>
+          <InputGroupInput
+            placeholder="搜索邀请码 / 备注 / 能力"
+            aria-label="搜索邀请码"
+            value={list.searchInput}
+            onChange={(event) => list.setSearchInput(event.target.value)}
+          />
+        </InputGroup>
+        <Select
+          value={list.status}
+          onValueChange={(value) => list.setStatus(value as InviteStatus | "all")}
+          items={[
+            { label: "全部状态", value: "all" },
+            ...STATUS_VALUES.map((status) => ({ label: STATUS_META[status], value: status })),
+          ]}
+        >
+          <SelectTrigger className="w-32" aria-label="筛选邀请码状态">
+            <SelectValue placeholder="全部状态" />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectGroup>
+              <SelectItem value="all">全部状态</SelectItem>
+              {STATUS_VALUES.map((status) => (
+                <SelectItem key={status} value={status}>
+                  {STATUS_META[status]}
+                </SelectItem>
+              ))}
+            </SelectGroup>
+          </SelectContent>
+        </Select>
+        <div className="flex items-center gap-2">
+          <Switch id="invite-reveal" checked={revealCodes} onCheckedChange={setRevealCodes} />
+          <Label htmlFor="invite-reveal" className="text-sm font-normal text-muted-foreground">
+            显示完整码
+          </Label>
+        </div>
+        <span className="ml-auto text-sm text-muted-foreground" aria-live="polite">
+          {query.isError
+            ? "列表暂不可用"
+            : isFiltered
+              ? `共 ${total} 个 · 本页命中 ${filtered.length} 个`
+              : `共 ${total} 个邀请码`}
         </span>
         {/* 列显隐只作用于表格；390 卡片固定展示主字段，故窄屏隐藏该控件。 */}
         <div className="hidden md:block">
@@ -373,31 +504,52 @@ export function AdminInvitesPage() {
             query.isPending && items.length === 0 ? (
               <MobileCardSkeleton />
             ) : rows.length === 0 ? (
-              emptyView
+              isFiltered ? filteredEmptyView : emptyView
             ) : (
               <MobileCardList>
                 {rows.map((row) => {
                   const invite = row.original;
+                  const expiry = expiresLabel(invite.expiresAt, now);
+                  const percent =
+                    invite.maxUses > 0
+                      ? Math.min(100, Math.round((invite.usedCount / invite.maxUses) * 100))
+                      : 0;
                   return (
                     <Item role="listitem" key={row.id} variant="outline">
                       <ItemContent>
-                        <ItemTitle className="font-mono">{invite.code}</ItemTitle>
+                        <ItemTitle className="font-mono">
+                          {revealCodes ? invite.code : maskInviteCode(invite.code)}
+                        </ItemTitle>
                         <ItemDescription>{invite.note || "无备注"}</ItemDescription>
                         <div className="flex flex-wrap items-center gap-1.5">
                           <StatusBadge status={invite.status} />
-                          <span className="text-xs tabular-nums text-muted-foreground">
-                            使用 {invite.usedCount} / {invite.maxUses}
+                          <span
+                            className={
+                              expiry.expired
+                                ? "text-xs text-destructive"
+                                : "text-xs text-muted-foreground"
+                            }
+                          >
+                            {expiry.text}
                           </span>
                           <span className="text-xs text-muted-foreground">
-                            {invite.expiresAt
-                              ? `过期 ${format(new Date(invite.expiresAt), "yyyy-MM-dd HH:mm")}`
-                              : "不过期"}
+                            创建 {format(new Date(invite.createdAt), "yyyy-MM-dd HH:mm")}
                           </span>
                           {invite.grants.map((grant) => (
                             <Badge key={grant} variant="outline" className="font-mono">
-                              {grant}
+                              {capabilityLabel(grant)}
                             </Badge>
                           ))}
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <Progress
+                            value={percent}
+                            aria-label={`已用 ${invite.usedCount} / ${invite.maxUses}`}
+                            className="flex-1"
+                          />
+                          <span className="text-xs tabular-nums text-muted-foreground">
+                            使用 {invite.usedCount} / {invite.maxUses}
+                          </span>
                         </div>
                       </ItemContent>
                       <ItemActions>
@@ -450,7 +602,7 @@ export function AdminInvitesPage() {
                   ) : rows.length === 0 ? (
                     <TableRow>
                       <TableCell colSpan={columns.length} className="whitespace-normal">
-                        {emptyView}
+                        {isFiltered ? filteredEmptyView : emptyView}
                       </TableCell>
                     </TableRow>
                   ) : (
@@ -474,88 +626,95 @@ export function AdminInvitesPage() {
             </div>
           )}
 
-          <div className="flex items-center justify-between px-1">
-            <div className="hidden flex-1 text-sm text-muted-foreground lg:flex" aria-live="polite">
-              {query.isFetching && items.length > 0 ? (
-                <span className="inline-flex items-center gap-1">
-                  <Spinner className="size-3" /> 刷新中
-                </span>
-              ) : (
-                `第 ${total === 0 ? 0 : (page - 1) * pageSize + 1}-${Math.min(page * pageSize, total)} 条，共 ${total} 条`
-              )}
+          {/* 空表不渲染分页控件（0 行时页码是纯噪声）。 */}
+          {total > 0 ? (
+            <div className="flex items-center justify-between px-1">
+              <div className="hidden flex-1 text-sm text-muted-foreground lg:flex" aria-live="polite">
+                {query.isFetching && items.length > 0 ? (
+                  <span className="inline-flex items-center gap-1">
+                    <Spinner className="size-3" /> 刷新中
+                  </span>
+                ) : (
+                  <>
+                    第 {(list.page - 1) * list.pageSize + 1}-
+                    {Math.min(list.page * list.pageSize, total)} 条，共 {total} 条
+                    {isFiltered ? `（本页命中 ${filtered.length} 条）` : null}
+                  </>
+                )}
+              </div>
+              <div className="flex w-full items-center gap-8 lg:w-fit">
+                <div className="hidden items-center gap-2 lg:flex">
+                  <Label htmlFor="invites-rows-per-page" className="text-sm font-medium">
+                    每页
+                  </Label>
+                  <Select
+                    value={`${list.pageSize}`}
+                    onValueChange={(value) => list.setPageSize(Number(value))}
+                    items={[10, 20, 50].map((size) => ({ label: `${size}`, value: `${size}` }))}
+                  >
+                    <SelectTrigger size="sm" className="w-20" id="invites-rows-per-page">
+                      <SelectValue placeholder={list.pageSize} />
+                    </SelectTrigger>
+                    <SelectContent side="top">
+                      <SelectGroup>
+                        {[10, 20, 50].map((size) => (
+                          <SelectItem key={size} value={`${size}`}>
+                            {size}
+                          </SelectItem>
+                        ))}
+                      </SelectGroup>
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div
+                  className="flex w-fit items-center justify-center text-sm font-medium"
+                  aria-live="polite"
+                >
+                  第 {list.page} / {pageCount} 页
+                </div>
+                <div className="ml-auto flex items-center gap-2 lg:ml-0">
+                  <Button
+                    variant="outline"
+                    size="icon"
+                    className="hidden lg:flex"
+                    onClick={() => list.setPage(1)}
+                    disabled={list.page <= 1}
+                  >
+                    <span className="sr-only">首页</span>
+                    <ChevronsLeftIcon />
+                  </Button>
+                  <Button
+                    variant="outline"
+                    size="icon"
+                    onClick={() => list.setPage(Math.max(1, list.page - 1))}
+                    disabled={list.page <= 1}
+                  >
+                    <span className="sr-only">上一页</span>
+                    <ChevronLeftIcon />
+                  </Button>
+                  <Button
+                    variant="outline"
+                    size="icon"
+                    onClick={() => list.setPage(Math.min(pageCount, list.page + 1))}
+                    disabled={list.page >= pageCount}
+                  >
+                    <span className="sr-only">下一页</span>
+                    <ChevronRightIcon />
+                  </Button>
+                  <Button
+                    variant="outline"
+                    size="icon"
+                    className="hidden lg:flex"
+                    onClick={() => list.setPage(pageCount)}
+                    disabled={list.page >= pageCount}
+                  >
+                    <span className="sr-only">末页</span>
+                    <ChevronsRightIcon />
+                  </Button>
+                </div>
+              </div>
             </div>
-            <div className="flex w-full items-center gap-8 lg:w-fit">
-              <div className="hidden items-center gap-2 lg:flex">
-                <Label htmlFor="invites-rows-per-page" className="text-sm font-medium">
-                  每页
-                </Label>
-                <Select
-                  value={`${pageSize}`}
-                  onValueChange={(value) => setPageSize(Number(value))}
-                  items={[10, 20, 50].map((size) => ({ label: `${size}`, value: `${size}` }))}
-                >
-                  <SelectTrigger size="sm" className="w-20" id="invites-rows-per-page">
-                    <SelectValue placeholder={pageSize} />
-                  </SelectTrigger>
-                  <SelectContent side="top">
-                    <SelectGroup>
-                      {[10, 20, 50].map((size) => (
-                        <SelectItem key={size} value={`${size}`}>
-                          {size}
-                        </SelectItem>
-                      ))}
-                    </SelectGroup>
-                  </SelectContent>
-                </Select>
-              </div>
-              <div
-                className="flex w-fit items-center justify-center text-sm font-medium"
-                aria-live="polite"
-              >
-                第 {page} / {pageCount} 页
-              </div>
-              <div className="ml-auto flex items-center gap-2 lg:ml-0">
-                <Button
-                  variant="outline"
-                  size="icon"
-                  className="hidden lg:flex"
-                  onClick={() => setPage(1)}
-                  disabled={page <= 1}
-                >
-                  <span className="sr-only">首页</span>
-                  <ChevronsLeftIcon />
-                </Button>
-                <Button
-                  variant="outline"
-                  size="icon"
-                  onClick={() => setPage((current) => Math.max(1, current - 1))}
-                  disabled={page <= 1}
-                >
-                  <span className="sr-only">上一页</span>
-                  <ChevronLeftIcon />
-                </Button>
-                <Button
-                  variant="outline"
-                  size="icon"
-                  onClick={() => setPage((current) => Math.min(pageCount, current + 1))}
-                  disabled={page >= pageCount}
-                >
-                  <span className="sr-only">下一页</span>
-                  <ChevronRightIcon />
-                </Button>
-                <Button
-                  variant="outline"
-                  size="icon"
-                  className="hidden lg:flex"
-                  onClick={() => setPage(pageCount)}
-                  disabled={page >= pageCount}
-                >
-                  <span className="sr-only">末页</span>
-                  <ChevronsRightIcon />
-                </Button>
-              </div>
-            </div>
-          </div>
+          ) : null}
         </>
       )}
 
@@ -572,7 +731,18 @@ export function AdminInvitesPage() {
         title="吊销邀请码？"
         description={
           <>
-            邀请码「{revokeTarget?.code}」将立即失效，已核销的注册不受影响。吊销后无法恢复。
+            <span className="block">
+              邀请码 <span className="font-mono text-foreground">{revokeTarget?.code}</span>{" "}
+              将立即失效；尚未注册的人再打开邀请链接会提示无效。
+            </span>
+            <span className="block">
+              已用 {revokeTarget?.usedCount ?? 0} / {revokeTarget?.maxUses ?? 0} 次
+              {revokeTarget?.expiresAt
+                ? `；原过期时间 ${format(new Date(revokeTarget.expiresAt), "yyyy-MM-dd HH:mm")}`
+                : "；不过期"}
+              。已通过它注册的账户不受影响。
+            </span>
+            <span className="block font-medium text-foreground">吊销后无法恢复。</span>
           </>
         }
         confirmLabel="吊销邀请码"
@@ -606,17 +776,52 @@ function CreateInviteDialog({
     note: "",
     maxUses: 1,
     expiresAt: "",
-    grants: "",
   });
+  const [grants, setGrants] = useState<string[]>([]);
+  const [grantInput, setGrantInput] = useState("");
+  const [grantError, setGrantError] = useState<string | null>(null);
   const [errors, setErrors] = useState<Partial<Record<keyof InviteFormValues, string>>>({});
   const [serverError, setServerError] = useState<string | null>(null);
   const [created, setCreated] = useState<Invite | null>(null);
 
+  /* 能力建议＝现有账户已持有能力的并集（管理员可见数据；端点缺能力目录时的可发现来源）。 */
+  const accountsQuery = useAdminAccounts({ page: 1, pageSize: 50, search: "" }, open);
+  const capabilitySuggestions = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const account of accountsQuery.data?.items ?? []) {
+      for (const item of account.capabilities ?? []) {
+        counts.set(item.capability, (counts.get(item.capability) ?? 0) + 1);
+      }
+    }
+    return [...counts.entries()]
+      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+      .map(([name, count]) => ({ name, count }));
+  }, [accountsQuery.data]);
+
   const reset = () => {
-    setValues({ note: "", maxUses: 1, expiresAt: "", grants: "" });
+    setValues({ note: "", maxUses: 1, expiresAt: "" });
+    setGrants([]);
+    setGrantInput("");
+    setGrantError(null);
     setErrors({});
     setServerError(null);
     setCreated(null);
+  };
+
+  const addGrant = () => {
+    const candidate = grantInput.trim();
+    if (!candidate) return;
+    if (!CAPABILITY_PATTERN.test(candidate)) {
+      setGrantError(`能力名不合法：${candidate}（小写字母开头，可含 . _ -）`);
+      return;
+    }
+    setGrants((current) => (current.includes(candidate) ? current : [...current, candidate]));
+    setGrantInput("");
+    setGrantError(null);
+  };
+
+  const removeGrant = (capability: string) => {
+    setGrants((current) => current.filter((item) => item !== capability));
   };
 
   const submit = () => {
@@ -630,23 +835,25 @@ function CreateInviteDialog({
       setErrors(next);
       return;
     }
-    const grants = parsed.data.grants
-      .split(",")
-      .map((grant) => grant.trim())
-      .filter((grant) => grant.length > 0);
-    const invalidGrant = grants.find((grant) => !CAPABILITY_PATTERN.test(grant));
-    if (invalidGrant) {
-      setErrors({ grants: `能力名不合法：${invalidGrant}（小写字母开头，可含 . _ -）` });
-      return;
+    /* 输入框里尚未「添加」的能力一并提交，避免用户以为已生效。 */
+    const submittedGrants = [...grants];
+    const typedGrant = grantInput.trim();
+    if (typedGrant) {
+      if (!CAPABILITY_PATTERN.test(typedGrant)) {
+        setGrantError(`能力名不合法：${typedGrant}（小写字母开头，可含 . _ -）`);
+        return;
+      }
+      if (!submittedGrants.includes(typedGrant)) submittedGrants.push(typedGrant);
     }
     setErrors({});
+    setGrantError(null);
     setServerError(null);
     createInvite.mutate(
       {
         note: parsed.data.note.trim() || undefined,
         maxUses: parsed.data.maxUses,
         expiresAt: parsed.data.expiresAt ? new Date(parsed.data.expiresAt).toISOString() : undefined,
-        grants: grants.length > 0 ? grants : undefined,
+        grants: submittedGrants.length > 0 ? submittedGrants : undefined,
       },
       {
         onSuccess: (result) => {
@@ -765,20 +972,106 @@ function CreateInviteDialog({
                 <FieldDescription>留空表示不过期</FieldDescription>
                 <FieldError>{errors.expiresAt}</FieldError>
               </Field>
-              <Field data-invalid={errors.grants ? true : undefined}>
+              <Field data-invalid={grantError ? true : undefined}>
                 <FieldLabel htmlFor="invite-grants">预置能力（可选）</FieldLabel>
-                <Input
-                  id="invite-grants"
-                  placeholder="例如 chat.basic, files.read"
-                  value={values.grants}
-                  className="font-mono"
-                  aria-invalid={errors.grants ? true : undefined}
-                  onChange={(event) =>
-                    setValues((current) => ({ ...current, grants: event.target.value }))
-                  }
-                />
-                <FieldDescription>逗号分隔；核销时自动写入对方账户</FieldDescription>
-                <FieldError>{errors.grants}</FieldError>
+                <div className="flex flex-col gap-2 rounded-md border p-2">
+                  {grants.length > 0 ? (
+                    <div className="flex flex-wrap gap-1">
+                      {grants.map((capability) => (
+                        <Badge key={capability} variant="secondary" className="gap-1 pr-1">
+                          <span>{capabilityLabel(capability)}</span>
+                          <span className="font-mono text-xs text-muted-foreground">
+                            {capability}
+                          </span>
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon-xs"
+                            aria-label={`移除 ${capability}`}
+                            onClick={() => removeGrant(capability)}
+                          >
+                            <XIcon />
+                          </Button>
+                        </Badge>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="text-xs text-muted-foreground">
+                      尚未选择；可从下方现有能力中选择，或手动输入。
+                    </p>
+                  )}
+                  <div className="flex gap-2">
+                    <Input
+                      id="invite-grants"
+                      list="invite-capability-options"
+                      placeholder={
+                        capabilitySuggestions.length > 0 ? "选择或输入能力名" : "例如 chat.basic"
+                      }
+                      value={grantInput}
+                      className="font-mono"
+                      aria-invalid={grantError ? true : undefined}
+                      onChange={(event) => {
+                        setGrantInput(event.target.value);
+                        setGrantError(null);
+                      }}
+                      onKeyDown={(event) => {
+                        if (event.key === "Enter") {
+                          event.preventDefault();
+                          addGrant();
+                        }
+                      }}
+                    />
+                    <datalist id="invite-capability-options">
+                      {capabilitySuggestions.map((suggestion) => (
+                        <option key={suggestion.name} value={suggestion.name}>
+                          {capabilityLabel(suggestion.name)}（{suggestion.count} 个账户已持有）
+                        </option>
+                      ))}
+                    </datalist>
+                    <Button type="button" variant="outline" onClick={addGrant}>
+                      <PlusIcon data-icon="inline-start" />
+                      添加
+                    </Button>
+                  </div>
+                  {capabilitySuggestions.length > 0 ? (
+                    <div className="flex flex-wrap gap-1">
+                      {capabilitySuggestions
+                        .filter((suggestion) => !grants.includes(suggestion.name))
+                        .slice(0, 6)
+                        .map((suggestion) => (
+                          <Button
+                            key={suggestion.name}
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            onClick={() =>
+                              setGrants((current) =>
+                                current.includes(suggestion.name)
+                                  ? current
+                                  : [...current, suggestion.name],
+                              )
+                            }
+                          >
+                            <PlusIcon data-icon="inline-start" />
+                            {capabilityLabel(suggestion.name)}
+                            <span className="font-mono text-xs text-muted-foreground">
+                              {suggestion.name}
+                            </span>
+                          </Button>
+                        ))}
+                    </div>
+                  ) : null}
+                </div>
+                <FieldDescription>
+                  {accountsQuery.isPending
+                    ? "正在加载现有能力…"
+                    : accountsQuery.isError
+                      ? "现有能力暂时无法加载，可手动输入；核销时自动写入对方账户。"
+                      : capabilitySuggestions.length > 0
+                        ? "从现有能力中选择，或手动输入；核销时自动写入对方账户。"
+                        : "暂无现成能力可推荐，可手动输入；核销时自动写入对方账户。"}
+                </FieldDescription>
+                <FieldError>{grantError}</FieldError>
               </Field>
               <Field data-invalid={errors.note ? true : undefined}>
                 <FieldLabel htmlFor="invite-note">备注（可选）</FieldLabel>

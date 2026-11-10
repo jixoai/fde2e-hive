@@ -1,28 +1,32 @@
-// FDE2E Hive web —— 总览 `/`（design §2.3 总览行：身份条 + 指标卡组 + 配额用量 + 最近活动 + 快捷动作）
+// FDE2E Hive web —— 总览 `/`（产品骨架：身份一行 → 上手路径 / 关键指标 → 配额 → 最近活动）
+//
+// 首屏优先级（console-ux-v2 §D1）：
+//   ① 身份一行：名字 + 角色人话 + 作用域 + 能力摘要；用户名/账户 id/原始能力标识折叠进「技术信息」。
+//   ② 上手路径：域名/通道/令牌全为 0 时给 1-2-3 引导；任一有数据即退场，交给关键指标。
+//   ③ 关键指标：只给**有值**的资源升格成卡片；零值收敛成一行「尚未创建」；取数失败给就地重试。
+//   ④ 配额与用量：生效通道/子账号带口径与上限；「无数据 = 0」与「取数失败」分型呈现。
+//   ⑤ 最近活动：人话摘要，每条可点进审计日志。
+//   动作入口只保留页头一处（底部「快捷动作」已按去重要求移除）。
 //
 // 数据纪律：**只**用现有端点（`/api/auth/me`、`/api/domains`、`/api/tunnels`、
 // `/api/accounts/sub`、`/api/tokens`、`/api/tunnels/options`、`/api/audit`）。无数据源的区块
-// （TURN 日额度）一律渲染官方 Empty 并标注「待接入」——**不造**假指标、不自动签发 TURN 凭证
-// （领取会消耗配额，总览加载不能有副作用）。「最近活动」复用主线 `RecentActivity`
-// （`GET /api/audit?pageSize=5`，只读，登录用户自身事件）。
-//
-// 作用域：指标按顶栏作用域取数（`全站` 仅 admin）；令牌与 TURN 是个人资产，卡片显式说明。
+// （TURN 日额度）不在总览占位——相关说明归 WebRTC 页；**不造**假指标、不自动签发 TURN 凭证。
 import type * as React from "react";
 import { format } from "date-fns";
 import {
   CableIcon,
+  ChevronDownIcon,
+  ChevronRightIcon,
   GlobeIcon,
   KeyRoundIcon,
-  RadioTowerIcon,
   RefreshCcwIcon,
-  UserRoundIcon,
+  ScrollTextIcon,
   UsersIcon,
 } from "lucide-react";
 import { Link } from "react-router";
 
 import { ErrorState } from "@/components/blocks/error-state";
 import { PageHeader } from "@/components/blocks/page-header";
-import { RecentActivity } from "@/components/blocks/recent-activity";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -33,6 +37,7 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import {
   Empty,
   EmptyDescription,
@@ -40,11 +45,22 @@ import {
   EmptyMedia,
   EmptyTitle,
 } from "@/components/ui/empty";
+import {
+  Item,
+  ItemActions,
+  ItemContent,
+  ItemDescription,
+  ItemGroup,
+  ItemMedia,
+  ItemTitle,
+} from "@/components/ui/item";
 import { Progress } from "@/components/ui/progress";
 import { Separator } from "@/components/ui/separator";
 import { Skeleton } from "@/components/ui/skeleton";
-import { errorMessage } from "@/lib/errors";
+import { auditSummary, auditTypeLabel, auditTypeTone } from "@/lib/audit-format";
+import { errorInfo } from "@/lib/errors";
 import {
+  useAudit,
   useDomains,
   useMe,
   useSubAccounts,
@@ -52,6 +68,7 @@ import {
   useTunnelOptions,
   useTunnels,
 } from "@/lib/hooks";
+import { createdViaLabel } from "@/lib/labels";
 import { useScope } from "@/lib/scope";
 
 const KIND_LABEL: Record<string, string> = {
@@ -59,29 +76,32 @@ const KIND_LABEL: Record<string, string> = {
   sub: "子账号",
 };
 
+const RECENT_LIMIT = 5;
+
 function formatTime(value: string): string {
   return format(new Date(value), "yyyy-MM-dd HH:mm");
 }
 
-/** 指标卡（加载骨架 / 错误重试 / 真实数字 + 空态引导）。 */
-function StatCard({
+/** 角色枚举 → 人话（原始 role 值只出现在「技术信息」）。 */
+function roleLabel(role: string | null | undefined): string {
+  const parts = String(role ?? "")
+    .split(",")
+    .map((part) => part.trim())
+    .filter(Boolean);
+  return parts.includes("admin") ? "管理员" : "普通用户";
+}
+
+/** 有值资源的指标卡（口径/上限写在卡内）。 */
+function MetricCard({
   title,
   icon,
   value,
-  isLoading,
-  isError,
-  onRetry,
   hint,
-  emptyAction,
 }: {
   title: string;
   icon: React.ReactNode;
-  value: number | undefined;
-  isLoading: boolean;
-  isError: boolean;
-  onRetry: () => void;
-  hint?: React.ReactNode;
-  emptyAction?: React.ReactNode;
+  value: number;
+  hint: React.ReactNode;
 }) {
   return (
     <Card size="sm">
@@ -89,24 +109,136 @@ function StatCard({
         <CardDescription>{title}</CardDescription>
         <CardAction>{icon}</CardAction>
       </CardHeader>
-      <CardContent className="flex flex-col gap-1.5">
-        {isLoading ? (
-          <Skeleton className="h-8 w-20" />
-        ) : isError ? (
-          <Button variant="outline" size="sm" aria-label={`重试加载${title}统计`} onClick={onRetry}>
-            <RefreshCcwIcon data-icon="inline-start" />
-            加载失败，重试
-          </Button>
-        ) : (
-          <span className="text-2xl font-semibold tabular-nums">{value ?? "—"}</span>
-        )}
-        {!isLoading && !isError ? (
-          value === 0 && emptyAction ? emptyAction : hint ? (
-            <span className="text-xs text-muted-foreground">{hint}</span>
-          ) : null
-        ) : null}
+      <CardContent className="flex flex-col gap-1">
+        <span className="text-2xl font-semibold tabular-nums">{value}</span>
+        <span className="text-xs text-muted-foreground">{hint}</span>
       </CardContent>
     </Card>
+  );
+}
+
+/** 取数失败的指标位：与「0」明确区分，就地重试。 */
+function MetricErrorCard({ title, onRetry }: { title: string; onRetry: () => void }) {
+  return (
+    <Card size="sm">
+      <CardHeader>
+        <CardDescription>{title}</CardDescription>
+        <CardAction>
+          <RefreshCcwIcon className="text-muted-foreground" />
+        </CardAction>
+      </CardHeader>
+      <CardContent className="flex flex-col items-start gap-2">
+        <span className="text-sm text-muted-foreground">暂时无法加载</span>
+        <Button variant="outline" size="xs" onClick={onRetry} aria-label={`重试加载${title}统计`}>
+          重试
+        </Button>
+      </CardContent>
+    </Card>
+  );
+}
+
+/** 配额行：加载骨架 / 取数失败（重试）/ 已用量与上限。 */
+function QuotaRow({
+  label,
+  used,
+  limit,
+  isPending,
+  isError,
+  onRetry,
+  caption,
+}: {
+  label: string;
+  used: number | undefined;
+  limit: number | undefined;
+  isPending: boolean;
+  isError: boolean;
+  onRetry: () => void;
+  caption: React.ReactNode;
+}) {
+  if (isPending) {
+    return (
+      <div className="flex flex-col gap-2" aria-label={`${label}配额加载中`}>
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-sm font-medium">{label}</span>
+          <Skeleton className="h-4 w-12" />
+        </div>
+        <Skeleton className="h-2 w-full" />
+        <Skeleton className="h-3 w-40" />
+      </div>
+    );
+  }
+  if (isError) {
+    return (
+      <div className="flex flex-col gap-2">
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-sm font-medium">{label}</span>
+          <span className="text-sm text-muted-foreground">取数失败</span>
+        </div>
+        <Button variant="outline" size="xs" className="self-start" onClick={onRetry}>
+          <RefreshCcwIcon data-icon="inline-start" />
+          重试
+        </Button>
+        <p className="text-xs text-muted-foreground">这不是 0：配额暂时读不到，重试后再看占用。</p>
+      </div>
+    );
+  }
+  const safeLimit = limit && limit > 0 ? limit : 1;
+  return (
+    <div className="flex flex-col gap-2">
+      <div className="flex items-center justify-between gap-2 text-sm">
+        <span className="font-medium">{label}</span>
+        <span className="tabular-nums text-muted-foreground">
+          {used ?? 0} / {limit ?? "—"}
+        </span>
+      </div>
+      <Progress value={used ?? 0} max={safeLimit} aria-label={`${label}配额`} />
+      <p className="text-xs text-muted-foreground">{caption}</p>
+    </div>
+  );
+}
+
+/** 上手路径的单步（官方 Item 组合：序号 + 说明 + 动作）。 */
+function OnboardingStep({
+  index,
+  title,
+  description,
+  to,
+  action,
+  primary,
+}: {
+  index: number;
+  title: string;
+  description: React.ReactNode;
+  to: string;
+  action: string;
+  primary?: boolean;
+}) {
+  return (
+    <Item variant="outline">
+      <ItemMedia>
+        <Badge
+          variant="secondary"
+          className="size-6 justify-center rounded-full px-0 tabular-nums"
+          aria-hidden="true"
+        >
+          {index}
+        </Badge>
+      </ItemMedia>
+      <ItemContent>
+        <ItemTitle>{title}</ItemTitle>
+        <ItemDescription>{description}</ItemDescription>
+      </ItemContent>
+      <ItemActions>
+        <Button
+          variant={primary ? "default" : "outline"}
+          size="sm"
+          render={<Link to={to} />}
+          nativeButton={false}
+        >
+          {action}
+        </Button>
+      </ItemActions>
+    </Item>
   );
 }
 
@@ -132,10 +264,9 @@ export function DashboardPage() {
     !isSub,
   );
   const tunnelOptions = useTunnelOptions();
+  const recent = useAudit({ page: 1, pageSize: RECENT_LIMIT });
 
   const capabilities = me.data?.capabilities ?? [];
-  const shownCapabilities = capabilities.slice(0, 5);
-  const remainingCapabilities = capabilities.length - shownCapabilities.length;
 
   const domainTotal = domains.data?.total;
   const tunnelTotal = tunnelsTotal.data?.total;
@@ -147,174 +278,246 @@ export function DashboardPage() {
   const dailyCreateLimit = tunnelOptions.data?.dailyCreateLimit;
   const subLimit = subAccounts.data?.limit;
 
+  /* 新账户（三项核心资源都确认为 0）才出上手路径；任一取数失败都不冒充「空」。 */
+  const statsSettled = domains.isSuccess && tunnelsTotal.isSuccess && tokens.isSuccess;
+  const showOnboarding =
+    statsSettled && domainTotal === 0 && tunnelTotal === 0 && tokenTotal === 0;
+
+  const zeroAssets: Array<{ label: string; to: string }> = [];
+  if (domainTotal === 0) zeroAssets.push({ label: "域名", to: "/domains" });
+  if (tunnelTotal === 0) zeroAssets.push({ label: "通道", to: "/tunnels" });
+  if (!isSub && subTotal === 0) zeroAssets.push({ label: "子账号", to: "/subaccounts" });
+  if (tokenTotal === 0) zeroAssets.push({ label: "API 令牌", to: "/tokens" });
+
+  const scopeExplanation = all
+    ? "当前统计全站所有账户的域名、通道与子账号（仅管理员可切换作用域）。"
+    : "当前统计你名下的资源；管理员可在顶栏切换到「全站」查看所有账户。";
+
+  const recentItems = recent.data?.items ?? [];
+  const recentError = recent.isError ? errorInfo(recent.error) : null;
+
   return (
-    <div className="flex flex-col gap-4">
+    <div className="flex flex-col gap-5">
       <PageHeader
         title={`欢迎回来，${account?.displayName ?? "朋友"}`}
-        description={`当前以「${scopeLabel}」作用域查看域名、通道与身份；数据来自 Hive 现有接口。`}
+        description="这是你的 Hive 控制台：管理域名、通道、子账号与 API 令牌。"
         actions={
-          <>
-            <Button render={<Link to="/domains" />} nativeButton={false}>
-              <GlobeIcon />
-              申请域名
-            </Button>
-            <Button variant="outline" render={<Link to="/tunnels" />} nativeButton={false}>
-              <CableIcon />
-              创建通道
-            </Button>
-          </>
+          showOnboarding ? undefined : (
+            <>
+              <Button render={<Link to="/domains" />} nativeButton={false}>
+                <GlobeIcon />
+                申请域名
+              </Button>
+              <Button variant="outline" render={<Link to="/tunnels" />} nativeButton={false}>
+                <CableIcon />
+                创建通道
+              </Button>
+            </>
+          )
         }
       />
 
-      {/* ① 身份条：账户 / 类型 / 角色 / 作用域 + 能力摘要 */}
-      <Card>
-        <CardHeader>
-          <CardTitle>身份与能力</CardTitle>
-          <CardDescription>
-            登录主体、当前数据作用域与已生效能力；能力由管理员或邀请码分配。
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="flex flex-col gap-3">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="text-base font-semibold">{account?.displayName ?? "—"}</span>
-            <Badge variant="secondary" className="font-mono">
-              {account?.username ?? "—"}
-            </Badge>
-            <Badge variant="outline">{KIND_LABEL[account?.kind ?? ""] ?? "账号"}</Badge>
-            <Badge variant="outline">作用域：{scopeLabel}</Badge>
-            {account?.role ? <Badge variant="outline">角色：{account.role}</Badge> : null}
-          </div>
-          <p className="text-sm text-muted-foreground">
-            {account?.email ?? "—"} · 加入于{" "}
-            {account ? formatTime(account.createdAt) : "—"}
-          </p>
-          <Separator />
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="text-sm text-muted-foreground">能力</span>
-            {capabilities.length === 0 ? (
-              <span className="text-sm text-muted-foreground">
-                暂未分配能力，分配后会显示在这里。
-              </span>
-            ) : (
-              <>
-                {shownCapabilities.map((capability) => (
-                  <Badge
-                    key={capability.capability}
-                    variant={capability.inheritedFromParent ? "outline" : "secondary"}
-                    className="font-mono"
-                  >
-                    {capability.capability}
-                    {capability.inheritedFromParent ? " · 继承" : ""}
-                  </Badge>
-                ))}
-                {remainingCapabilities > 0 ? (
-                  <span className="text-sm text-muted-foreground">
-                    等 {remainingCapabilities} 项
-                  </span>
-                ) : null}
-              </>
-            )}
-          </div>
-        </CardContent>
-      </Card>
+      {/* ① 身份一行：人话身份 + 作用域；内部标识折叠进「技术信息」 */}
+      <section aria-label="身份与作用域" className="flex flex-col gap-1.5">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+          <h2 className="text-base font-semibold">{account?.displayName ?? "—"}</h2>
+          <Badge variant="secondary">{roleLabel(account?.role)}</Badge>
+          <span className="text-sm text-muted-foreground">作用域：{scopeLabel}</span>
+          <span className="text-sm text-muted-foreground" aria-hidden="true">
+            ·
+          </span>
+          <span className="text-sm text-muted-foreground">
+            {capabilities.length > 0 ? `${capabilities.length} 项能力` : "尚未分配能力"}
+          </span>
+          <Collapsible>
+            <CollapsibleTrigger render={<Button variant="ghost" size="xs" />}>
+              技术信息
+              <ChevronDownIcon data-icon="inline-end" />
+            </CollapsibleTrigger>
+            <CollapsibleContent>
+              <dl className="mt-3 grid gap-x-4 gap-y-2 rounded-lg border bg-muted/40 p-3 text-sm sm:grid-cols-[7rem_minmax(0,1fr)]">
+                <dt className="text-muted-foreground">用户名</dt>
+                <dd className="font-mono break-all">{account?.username ?? "—"}</dd>
+                <dt className="text-muted-foreground">账户 ID</dt>
+                <dd className="font-mono break-all">{account?.id ?? "—"}</dd>
+                <dt className="text-muted-foreground">邮箱</dt>
+                <dd className="break-all">{account?.email ?? "—"}</dd>
+                <dt className="text-muted-foreground">账号类型</dt>
+                <dd>
+                  {KIND_LABEL[account?.kind ?? ""] ?? "账号"} · 注册方式：
+                  {createdViaLabel(account?.createdVia)}
+                </dd>
+                <dt className="text-muted-foreground">角色标识</dt>
+                <dd className="font-mono break-all">{account?.role ?? "—"}</dd>
+                <dt className="text-muted-foreground">能力标识</dt>
+                <dd className="font-mono break-all">
+                  {capabilities.length > 0
+                    ? capabilities.map((capability) => capability.capability).join("、")
+                    : "未分配"}
+                </dd>
+                <dt className="text-muted-foreground">加入时间</dt>
+                <dd>{account ? formatTime(account.createdAt) : "—"}</dd>
+              </dl>
+            </CollapsibleContent>
+          </Collapsible>
+        </div>
+        <p className="text-sm text-muted-foreground">{scopeExplanation}</p>
+      </section>
 
-      {/* ② 指标卡组 */}
-      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        <StatCard
-          title="域名"
-          icon={<GlobeIcon className="text-muted-foreground" />}
-          value={domainTotal}
-          isLoading={domains.isPending}
-          isError={domains.isError}
-          onRetry={() => void domains.refetch()}
-          emptyAction={
-            <Link className="text-xs text-primary underline-offset-4 hover:underline" to="/domains">
-              还没有域名 · 申请域名
-            </Link>
-          }
-        />
-        <StatCard
-          title="通道"
-          icon={<CableIcon className="text-muted-foreground" />}
-          value={tunnelTotal}
-          isLoading={tunnelsTotal.isPending}
-          isError={tunnelsTotal.isError}
-          onRetry={() => void tunnelsTotal.refetch()}
-          emptyAction={
-            <Link className="text-xs text-primary underline-offset-4 hover:underline" to="/tunnels">
-              还没有通道 · 创建通道
-            </Link>
-          }
-        />
-        <StatCard
-          title="子账号"
-          icon={<UsersIcon className="text-muted-foreground" />}
-          value={isSub ? undefined : subTotal}
-          isLoading={!isSub && subAccounts.isPending}
-          isError={!isSub && subAccounts.isError}
-          onRetry={() => void subAccounts.refetch()}
-          hint={isSub ? "子账号不可再嵌套开通" : undefined}
-          emptyAction={
-            <Link
-              className="text-xs text-primary underline-offset-4 hover:underline"
-              to="/subaccounts"
-            >
-              还没有子账号 · 开通子账号
-            </Link>
-          }
-        />
-        <StatCard
-          title="API 令牌"
-          icon={<KeyRoundIcon className="text-muted-foreground" />}
-          value={tokenTotal}
-          isLoading={tokens.isPending}
-          isError={tokens.isError}
-          onRetry={() => void tokens.refetch()}
-          hint={all ? "个人令牌（按账号隔离）" : undefined}
-          emptyAction={
-            <Link className="text-xs text-primary underline-offset-4 hover:underline" to="/tokens">
-              还没有令牌 · 创建令牌
-            </Link>
-          }
-        />
-      </div>
+      {/* ② 上手路径（仅新账户） */}
+      {showOnboarding ? (
+        <Card>
+          <CardHeader>
+            <CardTitle>三步接入</CardTitle>
+            <CardDescription>
+              按顺序完成以下步骤，把本机服务接入公网并调用 Hive API。已有数据后这里会自动换成关键指标。
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="flex flex-col gap-3">
+            <ItemGroup>
+              <OnboardingStep
+                index={1}
+                title="申请域名"
+                description="为服务申请一个专属子域名（形如 app-用户名.site.fde2e.com），用户通过它访问你的服务。"
+                to="/domains"
+                action="去申请域名"
+                primary
+              />
+              <OnboardingStep
+                index={2}
+                title="创建通道"
+                description={
+                  maxChannels !== undefined
+                    ? `创建通道并复制配置，把本机服务接入公网；最多 ${maxChannels} 条同时生效${
+                        dailyCreateLimit !== undefined
+                          ? `，24 小时最多创建 ${dailyCreateLimit} 条`
+                          : ""
+                      }。`
+                    : "创建通道并复制配置，把本机服务接入公网；上限由部署配置决定。"
+                }
+                to="/tunnels"
+                action="去创建通道"
+              />
+              <OnboardingStep
+                index={3}
+                title="创建 API 令牌"
+                description="供脚本或 CLI 调用 Hive API；明文只在创建时显示一次，请立即保存。"
+                to="/tokens"
+                action="去创建令牌"
+              />
+            </ItemGroup>
+            <p className="text-xs text-muted-foreground">
+              需要给同事开账号？可在
+              <Link className="mx-1 underline underline-offset-4 hover:text-foreground" to="/subaccounts">
+                子账号
+              </Link>
+              中开通
+              {subLimit !== undefined ? `（每个主账号最多 ${subLimit} 个）` : ""}。
+            </p>
+          </CardContent>
+        </Card>
+      ) : (
+        /* ③ 关键指标：只给有值的资源升格成卡片 */
+        <section aria-label="关键指标" className="flex flex-col gap-3">
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <h2 className="text-sm font-medium">关键指标</h2>
+            <span className="text-xs text-muted-foreground">口径：{scopeLabel}内的资源数量</span>
+          </div>
+          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+            {domains.isPending ? (
+              <Skeleton className="h-24 w-full rounded-xl" />
+            ) : domains.isError ? (
+              <MetricErrorCard title="域名" onRetry={() => void domains.refetch()} />
+            ) : domainTotal && domainTotal > 0 ? (
+              <MetricCard
+                title="域名"
+                icon={<GlobeIcon className="text-muted-foreground" />}
+                value={domainTotal}
+                hint="用于访问你接入的服务"
+              />
+            ) : null}
+            {tunnelsTotal.isPending ? (
+              <Skeleton className="h-24 w-full rounded-xl" />
+            ) : tunnelsTotal.isError ? (
+              <MetricErrorCard title="通道" onRetry={() => void tunnelsTotal.refetch()} />
+            ) : tunnelTotal && tunnelTotal > 0 ? (
+              <MetricCard
+                title="通道"
+                icon={<CableIcon className="text-muted-foreground" />}
+                value={tunnelTotal}
+                hint={
+                  maxChannels !== undefined ? `最多 ${maxChannels} 条同时生效` : "把本机服务接入公网"
+                }
+              />
+            ) : null}
+            {isSub ? null : subAccounts.isPending ? (
+              <Skeleton className="h-24 w-full rounded-xl" />
+            ) : subAccounts.isError ? (
+              <MetricErrorCard title="子账号" onRetry={() => void subAccounts.refetch()} />
+            ) : subTotal && subTotal > 0 ? (
+              <MetricCard
+                title="子账号"
+                icon={<UsersIcon className="text-muted-foreground" />}
+                value={subTotal}
+                hint={subLimit !== undefined ? `上限 ${subLimit} 个` : "为团队开通的账号"}
+              />
+            ) : null}
+            {tokens.isPending ? (
+              <Skeleton className="h-24 w-full rounded-xl" />
+            ) : tokens.isError ? (
+              <MetricErrorCard title="API 令牌" onRetry={() => void tokens.refetch()} />
+            ) : tokenTotal && tokenTotal > 0 ? (
+              <MetricCard
+                title="API 令牌"
+                icon={<KeyRoundIcon className="text-muted-foreground" />}
+                value={tokenTotal}
+                hint={all ? "个人令牌（按账号隔离）" : "供脚本与 CLI 调用 API"}
+              />
+            ) : null}
+          </div>
+          {zeroAssets.length > 0 ? (
+            <p className="text-xs text-muted-foreground">
+              尚未创建：
+              {zeroAssets.map((asset, index) => (
+                <span key={asset.to}>
+                  {index > 0 ? "、" : ""}
+                  <Link className="underline underline-offset-4 hover:text-foreground" to={asset.to}>
+                    {asset.label}
+                  </Link>
+                </span>
+              ))}
+              。可从右上角操作或侧栏开始。
+            </p>
+          ) : null}
+        </section>
+      )}
 
-      <div className="grid gap-4 lg:grid-cols-2">
-        {/* ③ 配额与用量 */}
+      <div className="grid items-start gap-4 lg:grid-cols-2">
+        {/* ④ 配额与用量：无数据 = 0；取数失败 = 就地重试（不再用破折号含混） */}
         <Card>
           <CardHeader>
             <CardTitle>配额与用量</CardTitle>
             <CardDescription>
-              上限来自部署配置；24 小时滚动额度按滚动窗口重置。
+              上限由部署配置决定；24 小时额度按滚动窗口重置。
             </CardDescription>
           </CardHeader>
           <CardContent className="flex flex-col gap-5">
-            {tunnelOptions.isError ? (
-              <ErrorState
-                title="通道配额暂时无法加载"
-                message={errorMessage(tunnelOptions.error)}
-                onRetry={() => void tunnelOptions.refetch()}
-              />
-            ) : (
-              <div className="flex flex-col gap-2">
-                <div className="flex items-center justify-between gap-2 text-sm">
-                  <span className="font-medium">生效通道</span>
-                  <span className="tabular-nums text-muted-foreground">
-                    {activeTunnels ?? "—"} / {maxChannels ?? "—"}
-                  </span>
-                </div>
-                <Progress
-                  value={activeTunnels ?? 0}
-                  max={maxChannels ?? 1}
-                  aria-label="生效通道配额"
-                />
-                <p className="text-xs text-muted-foreground">
-                  {dailyCreateLimit !== undefined
-                    ? `24 小时滚动最多创建 ${dailyCreateLimit} 条；到期自动吊销。`
-                    : "创建上限来自部署配置。"}
-                </p>
-              </div>
-            )}
+            <QuotaRow
+              label="生效通道"
+              used={activeTunnels}
+              limit={maxChannels}
+              isPending={tunnelOptions.isPending || tunnelsActive.isPending}
+              isError={tunnelOptions.isError || tunnelsActive.isError}
+              onRetry={() => {
+                void tunnelsActive.refetch();
+                void tunnelOptions.refetch();
+              }}
+              caption={
+                dailyCreateLimit !== undefined
+                  ? `24 小时滚动最多创建 ${dailyCreateLimit} 条；到期自动吊销。`
+                  : "创建上限来自部署配置。"
+              }
+            />
 
             <Separator />
 
@@ -323,82 +526,97 @@ export function DashboardPage() {
                 <span className="text-sm font-medium">子账号</span>
                 <p className="text-xs text-muted-foreground">子账号不可再嵌套开通子账号。</p>
               </div>
-            ) : subAccounts.isError ? (
-              <ErrorState
-                title="子账号配额暂时无法加载"
-                message={errorMessage(subAccounts.error)}
-                onRetry={() => void subAccounts.refetch()}
-              />
             ) : (
-              <div className="flex flex-col gap-2">
-                <div className="flex items-center justify-between gap-2 text-sm">
-                  <span className="font-medium">子账号</span>
-                  <span className="tabular-nums text-muted-foreground">
-                    {subTotal ?? "—"} / {subLimit ?? "—"}
-                  </span>
-                </div>
-                <Progress value={subTotal ?? 0} max={subLimit ?? 1} aria-label="子账号配额" />
-                <p className="text-xs text-muted-foreground">
-                  每个主账号最多开通 {subLimit ?? "—"} 个子账号。
-                </p>
-              </div>
+              <QuotaRow
+                label="子账号"
+                used={subTotal}
+                limit={subLimit}
+                isPending={subAccounts.isPending}
+                isError={subAccounts.isError}
+                onRetry={() => void subAccounts.refetch()}
+                caption={`每个主账号最多开通 ${subLimit ?? "—"} 个子账号。`}
+              />
             )}
-
-            <Separator />
-
-            <Empty className="border">
-              <EmptyHeader>
-                <EmptyMedia variant="icon">
-                  <RadioTowerIcon />
-                </EmptyMedia>
-                <EmptyTitle>TURN 日额度 · 待接入</EmptyTitle>
-                <EmptyDescription>
-                  暂无只读配额端点；TURN 凭证领取会消耗额度，总览不会自动签发。请到 WebRTC
-                  页按需领取后查看配额。
-                </EmptyDescription>
-              </EmptyHeader>
-            </Empty>
           </CardContent>
         </Card>
 
-        {/* ④ 最近活动（复用主线 RecentActivity，数据源 GET /api/audit?pageSize=5） */}
-        <RecentActivity />
-      </div>
-
-      {/* ⑤ 快捷动作 */}
-      <Card>
-        <CardHeader>
-          <CardTitle>快捷动作</CardTitle>
-          <CardDescription>从最常见的四件事开始。</CardDescription>
-        </CardHeader>
-        <CardContent>
-          <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
-            <Button variant="outline" render={<Link to="/domains" />} nativeButton={false}>
-              <GlobeIcon data-icon="inline-start" />
-              申请域名
-            </Button>
-            <Button variant="outline" render={<Link to="/tunnels" />} nativeButton={false}>
-              <CableIcon data-icon="inline-start" />
-              创建通道
-            </Button>
-            <Button variant="outline" render={<Link to="/tokens" />} nativeButton={false}>
-              <KeyRoundIcon data-icon="inline-start" />
-              创建令牌
-            </Button>
-            {isSub ? (
-              <Button variant="outline" render={<Link to="/account" />} nativeButton={false}>
-                <UserRoundIcon data-icon="inline-start" />
-                我的账户
+        {/* ⑤ 最近活动：人话摘要，每条可点进审计日志 */}
+        <Card>
+          <CardHeader>
+            <CardTitle>最近活动</CardTitle>
+            <CardDescription>你账户的关键操作记录；点击任意一条查看完整审计日志。</CardDescription>
+            <CardAction>
+              <Button variant="ghost" size="sm" render={<Link to="/audit" />} nativeButton={false}>
+                查看审计日志
               </Button>
+            </CardAction>
+          </CardHeader>
+          <CardContent>
+            {recent.isPending ? (
+              <div className="flex flex-col gap-2" aria-label="最近活动加载中">
+                {Array.from({ length: 3 }, (_, index) => (
+                  <Skeleton key={index} className="h-12 w-full" />
+                ))}
+              </div>
+            ) : recent.isError && recentError ? (
+              <ErrorState
+                title="最近活动暂时无法加载"
+                message={recentError.message}
+                hint={recentError.hint}
+                code={recentError.code}
+                onRetry={() => void recent.refetch()}
+              />
+            ) : recentItems.length === 0 ? (
+              <Empty className="border">
+                <EmptyHeader>
+                  <EmptyMedia variant="icon">
+                    <ScrollTextIcon />
+                  </EmptyMedia>
+                  <EmptyTitle>暂无活动记录</EmptyTitle>
+                  <EmptyDescription>关键操作会记录在审计日志里。</EmptyDescription>
+                </EmptyHeader>
+              </Empty>
             ) : (
-              <Button variant="outline" render={<Link to="/subaccounts" />} nativeButton={false}>
-                <UsersIcon data-icon="inline-start" />
-                开通子账号
-              </Button>
+              <ItemGroup>
+                {recentItems.map((event) => {
+                  const summary = auditSummary(event);
+                  return (
+                    <Item
+                      key={event.id}
+                      variant="outline"
+                      size="sm"
+                      render={<Link to="/audit" />}
+                      className="hover:bg-muted/50"
+                    >
+                      <ItemMedia variant="icon">
+                        <ScrollTextIcon className="text-muted-foreground" />
+                      </ItemMedia>
+                      <ItemContent>
+                        <ItemTitle>
+                          <Badge variant={auditTypeTone(event.type)}>
+                            {auditTypeLabel(event.type)}
+                          </Badge>
+                          {summary !== "—" ? (
+                            <span className="truncate text-muted-foreground">{summary}</span>
+                          ) : null}
+                        </ItemTitle>
+                        <ItemDescription>
+                          {formatTime(event.createdAt)}
+                          {" · "}
+                          {event.actor?.username ?? "系统"}
+                        </ItemDescription>
+                      </ItemContent>
+                      <ItemActions>
+                        <ChevronRightIcon className="text-muted-foreground" aria-hidden="true" />
+                      </ItemActions>
+                    </Item>
+                  );
+                })}
+              </ItemGroup>
             )}
-          </div>
-        </CardContent>
-      </Card>
+          </CardContent>
+        </Card>
+      </div>
     </div>
   );
 }

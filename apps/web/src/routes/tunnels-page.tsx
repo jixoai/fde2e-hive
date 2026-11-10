@@ -10,6 +10,8 @@ import { useEffect, useState } from "react";
 import { format } from "date-fns";
 import {
   CableIcon,
+  ChevronDownIcon,
+  CloudOffIcon,
   CopyIcon,
   ExternalLinkIcon,
   PlusIcon,
@@ -17,12 +19,12 @@ import {
   Trash2Icon,
   TriangleAlertIcon,
 } from "lucide-react";
+import { Link } from "react-router";
 import { toast } from "sonner";
 
 import { ConfirmDestructive } from "@/components/blocks/confirm-destructive";
 import { DataPagination } from "@/components/blocks/data-pagination";
 import { EmptyState } from "@/components/blocks/empty-state";
-import { ErrorState } from "@/components/blocks/error-state";
 import { PageHeader } from "@/components/blocks/page-header";
 import { RowActions } from "@/components/blocks/row-actions";
 import { TableSkeletonRows, TableStateRow } from "@/components/blocks/table-states";
@@ -30,6 +32,7 @@ import { Toolbar } from "@/components/blocks/toolbar";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import {
   Dialog,
   DialogContent,
@@ -39,6 +42,14 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { DropdownMenuItem, DropdownMenuSeparator } from "@/components/ui/dropdown-menu";
+import {
+  Empty,
+  EmptyContent,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyMedia,
+  EmptyTitle,
+} from "@/components/ui/empty";
 import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import {
@@ -106,6 +117,69 @@ function StatusBadge({ status }: { status: TunnelStatus }) {
   );
 }
 
+/** 创建通道的错误人话化：E_UNAVAILABLE 不把「隧道服务」原句铺到正文。 */
+function tunnelErrorMessage(error: unknown): string {
+  if (error instanceof ApiError && error.code === "E_UNAVAILABLE") {
+    return "通道服务暂时不可用，请稍后重试。";
+  }
+  return errorMessage(error);
+}
+
+/**
+ * 通道页专用错误态（基线 §3）：整块替换内容区（含筛选/表头），
+ * 人话标题 + 影响面 + 重试主按钮 + 状态/联系入口，错误码与原句折叠进「技术详情」。
+ */
+function TunnelsErrorState({ error, onRetry }: { error: unknown; onRetry: () => void }) {
+  const apiError = error instanceof ApiError ? error : null;
+  const unavailable =
+    apiError?.code === "E_UNAVAILABLE" || (apiError !== null && apiError.status >= 500);
+  const title = unavailable ? "通道服务暂时不可用" : "通道加载失败";
+  const description = unavailable
+    ? "创建、查看与吊销通道暂时不可用；你已有的通道和本机 frpc 配置不受影响，服务恢复后即可继续使用。"
+    : "暂时无法读取通道列表。请检查网络后重试；若持续失败请联系管理员。";
+  const rawMessage = error instanceof Error ? error.message : null;
+
+  return (
+    <div className="flex flex-col gap-4 rounded-xl border border-dashed p-6">
+      <Empty className="border-0 p-0">
+        <EmptyHeader>
+          <EmptyMedia variant="icon">
+            <CloudOffIcon />
+          </EmptyMedia>
+          <EmptyTitle>{title}</EmptyTitle>
+          <EmptyDescription>{description}</EmptyDescription>
+        </EmptyHeader>
+        <EmptyContent>
+          <div className="flex flex-wrap items-center justify-center gap-2">
+            <Button onClick={onRetry}>
+              <RefreshCcwIcon data-icon="inline-start" />
+              重试
+            </Button>
+            <Button variant="outline" render={<Link to="/" />} nativeButton={false}>
+              查看总览
+            </Button>
+          </div>
+        </EmptyContent>
+      </Empty>
+      <div className="flex flex-col gap-2 border-t pt-3 text-xs text-muted-foreground">
+        <p>服务恢复状态可到总览查看；持续不可用请联系管理员。</p>
+        {apiError || rawMessage ? (
+          <Collapsible>
+            <CollapsibleTrigger className="inline-flex items-center gap-1 underline-offset-4 hover:underline">
+              技术详情
+              <ChevronDownIcon className="size-3" />
+            </CollapsibleTrigger>
+            <CollapsibleContent className="mt-1 flex flex-col gap-1 font-mono">
+              {apiError ? <span>错误码：{apiError.code}</span> : null}
+              {rawMessage ? <span className="break-all">原始信息：{rawMessage}</span> : null}
+            </CollapsibleContent>
+          </Collapsible>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
 export function TunnelsPage() {
   const { scope } = useScope();
   const showOwner = scope === "all";
@@ -132,7 +206,7 @@ export function TunnelsPage() {
     <div className="flex flex-col gap-4">
       <PageHeader
         title="通道"
-        description="创建通道后复制 frpc 配置即可把本机服务接入公网；到期自动吊销。"
+        description="创建通道后按提示在本机运行 frpc，即可把本机服务接入公网；到期自动吊销。"
         actions={
           <Button onClick={() => setCreateOpen(true)}>
             <PlusIcon data-icon="inline-start" />
@@ -141,53 +215,48 @@ export function TunnelsPage() {
         }
       />
 
-      <Toolbar>
-        <Select
-          value={list.status}
-          onValueChange={(value) => list.setStatus(value as TunnelStatus | "all")}
-          items={[
-            { label: "全部状态", value: "all" },
-            { label: "生效中", value: "active" },
-            { label: "已吊销", value: "revoked" },
-            { label: "已过期", value: "expired" },
-          ]}
-        >
-          <SelectTrigger className="w-36" aria-label="筛选通道状态">
-            <SelectValue placeholder="全部状态" />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectGroup>
-              <SelectItem value="all">全部状态</SelectItem>
-              <SelectItem value="active">生效中</SelectItem>
-              <SelectItem value="revoked">已吊销</SelectItem>
-              <SelectItem value="expired">已过期</SelectItem>
-            </SelectGroup>
-          </SelectContent>
-        </Select>
-        <Button
-          variant="outline"
-          className="ml-auto"
-          onClick={() => void query.refetch()}
-          disabled={query.isFetching}
-        >
-          {query.isFetching ? (
-            <Spinner data-icon="inline-start" />
-          ) : (
-            <RefreshCcwIcon data-icon="inline-start" />
-          )}
-          刷新
-        </Button>
-      </Toolbar>
-
       {query.isError ? (
-        <ErrorState
-          title="通道暂时无法加载"
-          message={errorMessage(query.error)}
-          code={query.error instanceof ApiError ? query.error.code : null}
-          onRetry={() => void query.refetch()}
-        />
+        <TunnelsErrorState error={query.error} onRetry={() => void query.refetch()} />
       ) : (
         <>
+          <Toolbar>
+            <Select
+              value={list.status}
+              onValueChange={(value) => list.setStatus(value as TunnelStatus | "all")}
+              items={[
+                { label: "全部状态", value: "all" },
+                { label: "生效中", value: "active" },
+                { label: "已吊销", value: "revoked" },
+                { label: "已过期", value: "expired" },
+              ]}
+            >
+              <SelectTrigger className="w-36" aria-label="筛选通道状态">
+                <SelectValue placeholder="全部状态" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectGroup>
+                  <SelectItem value="all">全部状态</SelectItem>
+                  <SelectItem value="active">生效中</SelectItem>
+                  <SelectItem value="revoked">已吊销</SelectItem>
+                  <SelectItem value="expired">已过期</SelectItem>
+                </SelectGroup>
+              </SelectContent>
+            </Select>
+            <Button
+              variant="outline"
+              className="ml-auto"
+              onClick={() => void query.refetch()}
+              disabled={query.isFetching}
+            >
+              {query.isFetching ? (
+                <Spinner data-icon="inline-start" />
+              ) : (
+                <RefreshCcwIcon data-icon="inline-start" />
+              )}
+              刷新
+            </Button>
+          </Toolbar>
+
           <div className="overflow-hidden rounded-lg border">
             <Table className="md:min-w-4xl">
               <TableCaption className="sr-only">通道列表</TableCaption>
@@ -330,14 +399,16 @@ export function TunnelsPage() {
             </Table>
           </div>
 
-          <DataPagination
-            page={list.page}
-            pageSize={list.pageSize}
-            total={total}
-            hrefFor={list.hrefFor}
-            onPageChange={list.setPage}
-            onPageSizeChange={list.setPageSize}
-          />
+          {total > 0 ? (
+            <DataPagination
+              page={list.page}
+              pageSize={list.pageSize}
+              total={total}
+              hrefFor={list.hrefFor}
+              onPageChange={list.setPage}
+              onPageSizeChange={list.setPageSize}
+            />
+          ) : null}
         </>
       )}
 
@@ -358,8 +429,8 @@ export function TunnelsPage() {
         title="吊销通道？"
         description={
           <>
-            将立即吊销「{revokeTarget?.fqdn}」的网关路由（公网请求返回 404），并拒绝该通道的后续
-            frpc 登录；请同时停止本机 frpc。此操作不可撤销。
+            将立即关闭「{revokeTarget?.fqdn}」的公网访问（域名请求返回 404），并拒绝该通道的后续
+            连接；请同时停止本机的 frpc 客户端。此操作不可撤销。
           </>
         }
         confirmLabel="吊销通道"
@@ -432,12 +503,12 @@ function CreateTunnelDialog({
     }
     const host = targetHost.trim();
     if (!/^[a-zA-Z0-9.-]+$/.test(host) || host.includes("..")) {
-      setFieldError("本地目标须为主机名或 IP（不含 http:// 或端口）");
+      setFieldError("本机服务地址只填主机名或 IP（不要带 http:// 和端口）");
       return;
     }
     const port = Number.parseInt(targetPort.trim(), 10);
     if (!Number.isInteger(port) || port < 1 || port > 65_535) {
-      setFieldError("本地端口须为 1–65535 的整数");
+      setFieldError("本机服务端口须为 1–65535 的整数");
       return;
     }
     setFieldError(null);
@@ -457,7 +528,7 @@ function CreateTunnelDialog({
             );
             return;
           }
-          setServerError(errorMessage(error));
+          setServerError(tunnelErrorMessage(error));
         },
       },
     );
@@ -475,15 +546,15 @@ function CreateTunnelDialog({
         <DialogHeader>
           <DialogTitle>创建通道</DialogTitle>
           <DialogDescription>
-            通道把本机服务接入 <span className="font-mono">&lt;service&gt;-&lt;username&gt;.site.fde2e.com</span>
-            ；创建后按提示在本机运行 frpc。
+            通道把本机服务接入公网；域名按「服务名-用户名」自动生成，创建后按提示在本机运行 frpc
+            即可生效。
           </DialogDescription>
         </DialogHeader>
 
         {optionsQuery.isError ? (
           <Alert variant="destructive">
             <AlertTitle>通道选项暂时无法加载</AlertTitle>
-            <AlertDescription>{errorMessage(optionsQuery.error)}</AlertDescription>
+            <AlertDescription>{tunnelErrorMessage(optionsQuery.error)}</AlertDescription>
           </Alert>
         ) : optionsQuery.isPending || !options ? (
           <div className="flex items-center gap-2 text-sm text-muted-foreground">
@@ -501,8 +572,12 @@ function CreateTunnelDialog({
               <span className="text-xs text-muted-foreground">完整域名预览</span>
               <span className="break-all font-mono text-sm">{preview}</span>
               <span className="text-xs text-muted-foreground">
-                官方通道服务器 {options.frps.serverAddr}:{options.frps.serverPort}
-                {options.frps.tls ? "（TLS）" : ""}；每账号最多 {options.maxActiveChannels} 条生效通道。
+                每账号最多 {options.maxActiveChannels} 条生效通道，24 小时内最多创建{" "}
+                {options.dailyCreateLimit} 条；默认 {options.expiresDays} 天后到期自动吊销。
+              </span>
+              <span className="text-xs text-muted-foreground">
+                通道服务器 {options.frps.serverAddr}:{options.frps.serverPort}
+                {options.frps.tls ? "（TLS 加密）" : ""}。
               </span>
             </div>
             <Field>
@@ -526,9 +601,9 @@ function CreateTunnelDialog({
                 </SelectContent>
               </Select>
             </Field>
-            <div className="grid gap-4 sm:grid-cols-[1fr_8rem]">
-              <Field data-invalid={fieldError ? true : undefined}>
-                <FieldLabel htmlFor="tunnel-target-host">本地目标主机</FieldLabel>
+            <div className="grid gap-4 sm:grid-cols-3">
+              <Field className="sm:col-span-2" data-invalid={fieldError ? true : undefined}>
+                <FieldLabel htmlFor="tunnel-target-host">本机服务地址</FieldLabel>
                 <Input
                   id="tunnel-target-host"
                   className="font-mono"
@@ -537,9 +612,12 @@ function CreateTunnelDialog({
                   aria-invalid={fieldError ? true : undefined}
                   onChange={(event) => setTargetHost(event.target.value)}
                 />
+                <FieldDescription>
+                  127.0.0.1 表示这台电脑；服务跑在同一台机器上保持默认即可。
+                </FieldDescription>
               </Field>
               <Field data-invalid={fieldError ? true : undefined}>
-                <FieldLabel htmlFor="tunnel-target-port">本地端口</FieldLabel>
+                <FieldLabel htmlFor="tunnel-target-port">本机服务端口</FieldLabel>
                 <Input
                   id="tunnel-target-port"
                   inputMode="numeric"
@@ -549,13 +627,12 @@ function CreateTunnelDialog({
                   aria-invalid={fieldError ? true : undefined}
                   onChange={(event) => setTargetPort(event.target.value)}
                 />
+                <FieldDescription>
+                  8788 是 Hive 示例服务的默认端口；填你服务实际监听的端口。
+                </FieldDescription>
               </Field>
             </div>
             <FieldError>{fieldError}</FieldError>
-            <FieldDescription>
-              24 小时内最多创建 {options.dailyCreateLimit} 条；默认有效期 {options.expiresDays} 天，
-              到期后路由自动吊销。
-            </FieldDescription>
           </div>
         )}
 
