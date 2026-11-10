@@ -59,10 +59,11 @@ function SuspensePage({ children }: { children: React.ReactNode }) {
   return <Suspense fallback={<FullPageLoading chrome={false} />}>{children}</Suspense>;
 }
 
-/** 管理组页面（仅 admin；非 admin 落「权限不足」归位态）。 */
+/** 管理组页面（仅 admin；非 admin 落「权限不足」就地态）。
+ *  就地嵌在 AppShell 内容区 → RequireAdmin 传 inline（不重复品牌头）。 */
 function AdminOnly({ children }: { children: React.ReactNode }) {
   return (
-    <RequireAdmin>
+    <RequireAdmin variant="inline">
       <SuspensePage>{children}</SuspensePage>
     </RequireAdmin>
   );

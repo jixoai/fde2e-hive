@@ -90,7 +90,7 @@ describe("AdminAccountsPage", () => {
     expect(url).toContain("pageSize=20");
   });
 
-  it("禁用账户：可逆确认（含影响面，无需键入）→ POST /ban", async () => {
+  it("禁用账户：原因必填（拒空/纯空白）→ 携带原因 POST /ban", async () => {
     fetchMock.mockImplementation((input) => {
       const url = String(input);
       if (url.includes("/ban")) return Promise.resolve(json({ ok: true }));
@@ -105,10 +105,28 @@ describe("AdminAccountsPage", () => {
     const dialog = await screen.findByRole("alertdialog");
     expect(within(dialog).getByText("禁用账户？")).toBeInTheDocument();
     expect(within(dialog).getByText(/吊销/)).toBeInTheDocument();
-    fireEvent.click(within(dialog).getByRole("button", { name: "禁用账户" }));
+
+    const confirm = within(dialog).getByRole("button", { name: "禁用账户" }) as HTMLButtonElement;
+    // 原因为空 → 不可提交
+    expect(confirm.disabled).toBe(true);
+
+    const reason = within(dialog).getByRole("textbox");
+    // 纯空白 → 仍不可提交（trim 非空校验）
+    fireEvent.change(reason, { target: { value: "   " } });
+    expect(confirm.disabled).toBe(true);
+
+    fireEvent.change(reason, { target: { value: "违反使用条款" } });
+    await waitFor(() => expect(confirm.disabled).toBe(false));
+
+    fireEvent.click(confirm);
 
     await waitFor(() => {
-      expect(calledUrls().some((url) => url.includes("/api/admin/accounts/u1/ban"))).toBe(true);
+      const banCall = fetchMock.mock.calls.find((call) =>
+        String(call[0]).includes("/api/admin/accounts/u1/ban"),
+      );
+      if (!banCall) throw new Error("未发出 /ban 请求");
+      const body = JSON.parse(String((banCall[1] as RequestInit).body));
+      expect(body).toEqual({ reason: "违反使用条款" });
     });
   });
 

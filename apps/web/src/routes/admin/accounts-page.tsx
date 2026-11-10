@@ -607,7 +607,7 @@ export function AdminAccountsPage() {
           if (!open) setDetailTarget(null);
         }}
       />
-      {/* 禁用账户：可逆（解禁）→ 含影响面的确认对话框，无需键入（design §3.1）。 */}
+      {/* 禁用账户：可逆（解禁）→ 含影响面说明＋**原因必填**的确认对话框，无需键入（design §3.1）。 */}
       <ConfirmDestructive
         open={banTarget !== null}
         onOpenChange={(open) => {
@@ -620,11 +620,15 @@ export function AdminAccountsPage() {
           </>
         }
         confirmLabel="禁用账户"
+        requireReason
+        reasonLabel="禁用原因"
+        reasonHint="必填；随审计事件记录，供后续追溯。"
+        reasonPlaceholder="例如：违反使用条款 / 安全风险待查"
         pending={ban.isPending}
-        onConfirm={() => {
+        onConfirm={(reason) => {
           if (!banTarget) return;
           ban.mutate(
-            { id: banTarget.id },
+            { id: banTarget.id, reason },
             {
               onSuccess: () => {
                 toast.success(`已禁用 ${banTarget.username}`);

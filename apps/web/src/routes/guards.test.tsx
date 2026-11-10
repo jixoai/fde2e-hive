@@ -81,13 +81,34 @@ describe("RequireAuth", () => {
 });
 
 describe("RequireAdmin", () => {
-  it("非 admin → 403 空态", async () => {
+  it("非 admin → 403 空态（默认 page 变体带品牌头）", async () => {
     renderGuarded({ ...ME, account: { ...ME.account, role: "user" } }, 200, true);
     expect(await screen.findByText("需要管理员权限")).toBeInTheDocument();
+    expect(screen.getByText("FDE2E Hive")).toBeInTheDocument();
   });
 
   it("admin → 放行", async () => {
     renderGuarded(ME, 200, true);
     expect(await screen.findByText("admin-content")).toBeInTheDocument();
+  });
+
+  it("inline 变体：就地渲染 403 空态，不重复品牌头（避免与 AppShell 顶栏双头）", async () => {
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValue(meResponse({ ...ME, account: { ...ME.account, role: "user" } }));
+    vi.stubGlobal("fetch", fetchMock);
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={["/users"]}>
+          <RequireAdmin variant="inline">
+            <div>admin-content</div>
+          </RequireAdmin>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByText("需要管理员权限")).toBeInTheDocument();
+    expect(screen.queryByText("FDE2E Hive")).not.toBeInTheDocument();
   });
 });
