@@ -28,8 +28,11 @@ mgmt 是**迁移来源与参考实现**（其工单/提案/知识/台账/审批�
 
 ## 开发（dev）
 
-> 变更规格：`openspec/changes/accounts-registration/`（design.md 为准）。
-> WebRTC 二期（公共 TURN + 凭证控制面）：`openspec/changes/webrtc-worker-service/`
+> 控制台产品化（以 Cloudflare 为标杆；统一壳层 + 作用域切换器 + solid-glass 材质收编 +
+> 审计/令牌新面）：`openspec/changes/hive-console-redesign/`（design.md 为准，含
+> `console-ux` / `audit-log` / `api-tokens` 三份 spec delta）。
+> 变更规格：`openspec/changes/archive/2026-11-10-accounts-registration/`（design.md 为准）。
+> WebRTC 二期（公共 TURN + 凭证控制面）：`openspec/changes/archive/2026-11-10-webrtc-worker-service/`
 > ——`apps/webrtc-worker` ＋ `deploy/webrtc-worker/`（TURN 3479 / relay 49310-49350
 > 待主仓 PORT.md 登记；与一期 STUN 3478、omni 内部 TURN 3480 隔离）。
 > 认证引擎 = better-auth（锁精确版本 1.7.18，无 `^`）＋ Hive 自建域表；核心表 SQL
