@@ -1,0 +1,139 @@
+// FDE2E Hive web —— 列表页查询态（page / pageSize / status / search）＝URL 单一真相
+//
+// design §3.2：状态筛选与搜索回写 URL（可分享 / 可回退）；搜索防抖 400ms。
+// 页面只消费本 hook 给出的值——刷新、浏览器回退、分享链接都能还原同一列表视图。
+import { useCallback, useEffect, useRef, useState } from "react";
+import { useSearchParams } from "react-router";
+
+import { useDebouncedValue } from "@/lib/hooks";
+
+/** 每页条数档位（后端 pageSize 直传）。 */
+export const PAGE_SIZE_OPTIONS = [10, 20, 50] as const;
+export const DEFAULT_PAGE_SIZE = 20;
+
+function parsePage(raw: string | null): number {
+  const value = Number(raw);
+  return Number.isInteger(value) && value > 0 ? value : 1;
+}
+
+function parsePageSize(raw: string | null): number {
+  const value = Number(raw);
+  return (PAGE_SIZE_OPTIONS as readonly number[]).includes(value) ? value : DEFAULT_PAGE_SIZE;
+}
+
+export type ListQueryState<Status extends string> = {
+  page: number;
+  pageSize: number;
+  status: Status | "all";
+  /** 已回写 URL 的搜索词（用于请求） */
+  search: string;
+  /** 搜索框即时值（防抖前，用于输入） */
+  searchInput: string;
+  setPage: (page: number) => void;
+  setPageSize: (pageSize: number) => void;
+  setStatus: (status: Status | "all") => void;
+  setSearchInput: (value: string) => void;
+  /** 分页链接的真实 URL（可中键新开 / 复制） */
+  hrefFor: (page: number, pageSize: number) => string;
+};
+
+/**
+ * 列表查询态与 URL 双向同步。默认值不入 URL（`status=all` / `page=1` / 默认每页数均省略），
+ * 保持链接干净可分享。
+ */
+export function useListQueryState<Status extends string>(options: {
+  basePath: string;
+  statusValues: readonly Status[];
+  /** 启用搜索（输入框 + URL 回写）。默认关闭。 */
+  searchable?: boolean;
+}): ListQueryState<Status> {
+  const { basePath, statusValues, searchable = false } = options;
+  const [params, setParams] = useSearchParams();
+
+  const commit = useCallback(
+    (patch: Record<string, string | null>, opts?: { replace?: boolean; resetPage?: boolean }) => {
+      const next = new URLSearchParams(params);
+      if (opts?.resetPage) next.delete("page");
+      for (const [key, value] of Object.entries(patch)) {
+        if (value === null || value === "") next.delete(key);
+        else next.set(key, value);
+      }
+      setParams(next, { replace: opts?.replace ?? false });
+    },
+    [params, setParams],
+  );
+
+  const rawStatus = params.get("status");
+  const status: Status | "all" =
+    rawStatus !== null && (statusValues as readonly string[]).includes(rawStatus)
+      ? (rawStatus as Status)
+      : "all";
+  const search = params.get("search") ?? "";
+
+  const setPage = useCallback(
+    (next: number) => commit({ page: next <= 1 ? null : String(next) }),
+    [commit],
+  );
+  const setPageSize = useCallback(
+    (next: number) =>
+      commit({ pageSize: next === DEFAULT_PAGE_SIZE ? null : String(next) }, { resetPage: true }),
+    [commit],
+  );
+  const setStatus = useCallback(
+    (next: Status | "all") => commit({ status: next === "all" ? null : next }, { resetPage: true }),
+    [commit],
+  );
+
+  const [searchInput, setSearchInput] = useState(() => params.get("search") ?? "");
+  const debouncedSearch = useDebouncedValue(searchInput.trim(), 400);
+
+  /* URL → 输入框：外部导航（回退 / 分享链接）令两者重新对齐。 */
+  useEffect(() => {
+    if (!searchable) return;
+    const urlSearch = params.get("search") ?? "";
+    setSearchInput((current) => (current.trim() === urlSearch ? current : urlSearch));
+  }, [params, searchable]);
+
+  /* 输入框 → URL：防抖值变化时回写（replace，不污染历史）。 */
+  useEffect(() => {
+    if (!searchable) return;
+    if (debouncedSearch === (params.get("search") ?? "")) return;
+    commit({ search: debouncedSearch }, { replace: true, resetPage: true });
+  }, [debouncedSearch, params, searchable, commit]);
+
+  const hrefFor = useCallback(
+    (nextPage: number, nextPageSize: number) => {
+      const next = new URLSearchParams(params);
+      if (nextPage <= 1) next.delete("page");
+      else next.set("page", String(nextPage));
+      if (nextPageSize === DEFAULT_PAGE_SIZE) next.delete("pageSize");
+      else next.set("pageSize", String(nextPageSize));
+      const query = next.toString();
+      return query ? `${basePath}?${query}` : basePath;
+    },
+    [params, basePath],
+  );
+
+  return {
+    page: parsePage(params.get("page")),
+    pageSize: parsePageSize(params.get("pageSize")),
+    status,
+    search,
+    searchInput,
+    setPage,
+    setPageSize,
+    setStatus,
+    setSearchInput,
+    hrefFor,
+  };
+}
+
+/** 依赖变化时把分页重置到第 1 页（如作用域切换）——避免落在越界页。 */
+export function useResetPageOnChange(key: unknown, setPage: (page: number) => void): void {
+  const previous = useRef(key);
+  useEffect(() => {
+    if (previous.current === key) return;
+    previous.current = key;
+    setPage(1);
+  }, [key, setPage]);
+}
