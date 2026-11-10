@@ -86,7 +86,7 @@ describe("AdminInvitesPage", () => {
     vi.stubGlobal("fetch", fetchMock);
     renderPage();
 
-    const triggers = await screen.findAllByRole("button", { name: "更多操作" });
+    const triggers = await screen.findAllByRole("button", { name: /更多操作/ });
     fireEvent.pointerDown(triggers[0], { button: 0, ctrlKey: false });
     fireEvent.click(triggers[0]);
     fireEvent.click(await screen.findByRole("menuitem", { name: "吊销邀请码" }));

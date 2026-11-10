@@ -22,7 +22,9 @@ export default function App() {
     <QueryClientProvider client={queryClient}>
       <ThemeProvider>
         <RouterProvider router={router} />
-        <Toaster position="top-center" />
+        {/* Toast 回执经 aria-live 播报（sonner 的 polite 区域＝role=status 语义）；
+            容器与关闭钮文案本地化，避免读屏出现英文。 */}
+        <Toaster position="top-center" containerAriaLabel="通知" />
       </ThemeProvider>
     </QueryClientProvider>
   );

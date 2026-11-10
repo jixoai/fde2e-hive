@@ -1,0 +1,130 @@
+// FDE2E Hive web —— 壳层键盘与可访问性单测（G4）
+//
+// 覆盖：① 跳过导航链接是 DOM 首个可聚焦元素且落点是 `<main id="main">`；
+// ② `?` 打开快捷键说明（输入态不劫持）；③ 顶栏图标按钮都有可访问名；
+// ④ 表格页的 caption/scope 与 390 卡片的 role=list 由 mobile-lists 用例覆盖。
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { MemoryRouter } from "react-router";
+
+import { AppShell } from "@/routes/app-shell";
+import { Toaster } from "@/components/ui/sonner";
+import { json, makeMe, mountApi } from "@/test/list-harness";
+
+function renderShell() {
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  });
+  return render(
+    <QueryClientProvider client={queryClient}>
+      <MemoryRouter initialEntries={["/"]}>
+        <AppShell />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  window.localStorage.clear();
+});
+
+describe("AppShell 键盘与可访问性", () => {
+  it("跳过导航链接是首个可聚焦元素，落点 main 可聚焦", async () => {
+    mountApi((url) => {
+      if (url.startsWith("/api/auth/me")) return json(makeMe({ role: "admin" }));
+      throw new Error(`unexpected request: ${url}`);
+    });
+    renderShell();
+
+    const main = await screen.findByRole("main");
+    expect(main).toHaveAttribute("id", "main");
+    expect(main).toHaveAttribute("tabindex", "-1");
+
+    const skip = screen.getByRole("link", { name: "跳到主要内容" });
+    expect(skip).toHaveAttribute("href", "#main");
+    const focusables = Array.from(
+      document.querySelectorAll<HTMLElement>(
+        'a[href], button:not([tabindex="-1"]), input, select, textarea, [tabindex]:not([tabindex="-1"])',
+      ),
+    );
+    expect(focusables[0]).toBe(skip);
+  });
+
+  it("? 打开快捷键说明；输入框内按 ? 不触发", async () => {
+    mountApi((url) => {
+      if (url.startsWith("/api/auth/me")) return json(makeMe({ role: "admin" }));
+      throw new Error(`unexpected request: ${url}`);
+    });
+    renderShell();
+    await screen.findByRole("main");
+
+    fireEvent.keyDown(document.body, { key: "?" });
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog).toBeInTheDocument();
+    expect(screen.getByText("键盘快捷键")).toBeInTheDocument();
+
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    /* 输入态不劫持：焦点在 input 时 `?` 是正常字符输入。 */
+    const input = document.createElement("input");
+    document.body.appendChild(input);
+    input.focus();
+    fireEvent.keyDown(input, { key: "?" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    input.remove();
+  });
+
+  it("⌘K 打开命令面板：输入具 combobox 语义，Esc 关闭", async () => {
+    mountApi((url) => {
+      if (url.startsWith("/api/auth/me")) return json(makeMe({ role: "admin" }));
+      throw new Error(`unexpected request: ${url}`);
+    });
+    renderShell();
+    await screen.findByRole("main");
+
+    fireEvent.keyDown(document.body, { key: "k", metaKey: true });
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog).toBeInTheDocument();
+
+    const combobox = screen.getByRole("combobox");
+    expect(combobox).toHaveAttribute("aria-expanded", "true");
+    expect(combobox.getAttribute("aria-controls")).toBeTruthy();
+
+    fireEvent.keyDown(combobox, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  it("顶栏图标按钮都有可访问名（aria-label 或可见文本）", async () => {
+    mountApi((url) => {
+      if (url.startsWith("/api/auth/me")) return json(makeMe({ role: "admin" }));
+      throw new Error(`unexpected request: ${url}`);
+    });
+    renderShell();
+    await screen.findByRole("main");
+
+    const iconOnlyLabels = [
+      "展开或收起侧栏",
+      "打开命令面板",
+      "通知",
+      "切换主题",
+      "账户菜单",
+    ];
+    for (const name of iconOnlyLabels) {
+      expect(screen.getByRole("button", { name })).toBeInTheDocument();
+    }
+    for (const button of screen.getAllByRole("button")) {
+      const accessibleName = button.getAttribute("aria-label") ?? button.textContent?.trim() ?? "";
+      expect(accessibleName.length).toBeGreaterThan(0);
+    }
+  });
+
+  it("Toast 区域以 aria-live=polite 播报（role=status 语义）且中文标注", () => {
+    render(<Toaster containerAriaLabel="通知" />);
+    const region = screen.getByLabelText(/通知/);
+    expect(region).toHaveAttribute("aria-live", "polite");
+    expect(region).toHaveAttribute("aria-relevant", "additions text");
+  });
+});

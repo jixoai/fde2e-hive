@@ -89,7 +89,7 @@ export function DataPagination({
           </Select>
         </div>
 
-        <Pagination className="mx-0 w-auto">
+        <Pagination className="mx-0 w-auto" aria-label="分页">
           <PaginationContent>
             <PaginationItem>
               <Button

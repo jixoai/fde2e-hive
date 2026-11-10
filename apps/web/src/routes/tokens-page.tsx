@@ -8,7 +8,7 @@
 // 数据契约：`GET /api/tokens` 一次返回本人全量令牌（后端无分页/all 参数），因此搜索与状态
 // 筛选在**完整数据集**上做（真实筛选，不是假筛选）；作用域 `all` 是导航维度，令牌按账号隔离，
 // 页面显式说明（不伪造全站令牌）。
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { format } from "date-fns";
 import {
   CopyIcon,
@@ -26,6 +26,7 @@ import { toast } from "sonner";
 import { ConfirmDestructive } from "@/components/blocks/confirm-destructive";
 import { EmptyState } from "@/components/blocks/empty-state";
 import { ErrorState } from "@/components/blocks/error-state";
+import { MobileCardList, MobileCardSkeleton } from "@/components/blocks/mobile-card-list";
 import { PageHeader } from "@/components/blocks/page-header";
 import { RowActions } from "@/components/blocks/row-actions";
 import { TableSkeletonRows, TableStateRow } from "@/components/blocks/table-states";
@@ -52,6 +53,13 @@ import {
   InputGroupInput,
 } from "@/components/ui/input-group";
 import {
+  Item,
+  ItemActions,
+  ItemContent,
+  ItemDescription,
+  ItemTitle,
+} from "@/components/ui/item";
+import {
   Select,
   SelectContent,
   SelectGroup,
@@ -63,11 +71,13 @@ import { Spinner } from "@/components/ui/spinner";
 import {
   Table,
   TableBody,
+  TableCaption,
   TableCell,
   TableHead,
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { useIsMobile } from "@/hooks/use-mobile";
 import {
   api,
   ApiError,
@@ -141,6 +151,7 @@ function StatusBadge({ status }: { status: TokenStatus }) {
 
 export function TokensPage() {
   const { scope } = useScope();
+  const isMobile = useIsMobile();
   const list = useListQueryState({ basePath: "/tokens", statusValues: STATUS_VALUES, searchable: true });
   const query = useTokens();
   const [createOpen, setCreateOpen] = useState(false);
@@ -163,6 +174,60 @@ export function TokensPage() {
 
   const isFiltered = list.search.trim().length > 0 || list.status !== "all";
   const forbidden = query.error instanceof ApiError && query.error.status === 403;
+
+  /* 行操作＝**一个** `⋯` 菜单（design §3.2）；表格与 390 卡片共用同一份动作。 */
+  const renderRowActions = useCallback(
+    (token: ApiToken, size: "icon-sm" | "icon-lg" = "icon-sm") => (
+      <RowActions label={`令牌 ${token.name ?? token.id} 的更多操作`} size={size}>
+        {token.start ? (
+          <>
+            <DropdownMenuItem onClick={() => void copyText(token.start ?? "", "已复制令牌前缀")}>
+              <CopyIcon />
+              复制前缀
+            </DropdownMenuItem>
+            <DropdownMenuSeparator />
+          </>
+        ) : null}
+        <DropdownMenuItem variant="destructive" onClick={() => setRevokeTarget(token)}>
+          <Trash2Icon />
+          吊销令牌
+        </DropdownMenuItem>
+      </RowActions>
+    ),
+    [],
+  );
+
+  /* 空态（表格整行与 390 卡片分支共用同一文案与动作）。 */
+  const emptyView = (
+    <EmptyState
+      className="border-0"
+      icon={<KeyRoundIcon />}
+      title={isFiltered ? "没有匹配的令牌" : "还没有 API 令牌"}
+      description={
+        isFiltered
+          ? "换个关键词，或清除筛选后重试。"
+          : "令牌用于脚本/CI 免登录调用 Hive API；创建后明文仅显示一次。"
+      }
+      action={
+        isFiltered ? (
+          <Button
+            variant="outline"
+            onClick={() => {
+              list.setSearchInput("");
+              list.setStatus("all");
+            }}
+          >
+            清除筛选
+          </Button>
+        ) : (
+          <Button onClick={() => setCreateOpen(true)}>
+            <PlusIcon data-icon="inline-start" />
+            创建令牌
+          </Button>
+        )
+      }
+    />
+  );
 
   return (
     <div className="flex flex-col gap-4">
@@ -250,20 +315,66 @@ export function TokensPage() {
         />
       ) : (
         <>
-          <p className="text-xs text-muted-foreground md:hidden">
-            左右滑动查看全部列（「操作」固定在右侧）
-          </p>
+          {isMobile ? (
+            /* 390 断点：卡片列表（官方 Item 行；作用域/到期/最近使用一次看全）。 */
+            query.isPending && items.length === 0 ? (
+              <MobileCardSkeleton />
+            ) : filtered.length === 0 ? (
+              emptyView
+            ) : (
+              <MobileCardList>
+                {filtered.map((token) => {
+                  const status = tokenStatus(token, now);
+                  return (
+                    <Item role="listitem" key={token.id} variant="outline">
+                      <ItemContent>
+                        <ItemTitle>{token.name ?? "未命名令牌"}</ItemTitle>
+                        <ItemDescription>
+                          {token.start ? `${token.start}…` : "无前缀"}
+                        </ItemDescription>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <StatusBadge status={status} />
+                          <span className="text-xs text-muted-foreground">
+                            {token.expiresAt ? `到期 ${formatTime(token.expiresAt)}` : "不过期"}
+                          </span>
+                        </div>
+                        <div className="flex flex-wrap gap-1">
+                          {token.scopes.length === 0 ? (
+                            <span className="text-xs text-muted-foreground">无作用域</span>
+                          ) : (
+                            token.scopes.map((scopeValue) => (
+                              <Badge key={scopeValue} variant="outline" className="font-mono">
+                                {scopeValue}
+                              </Badge>
+                            ))
+                          )}
+                        </div>
+                        <p className="text-xs text-muted-foreground">
+                          创建 {formatTime(token.createdAt)} ·{" "}
+                          {token.lastRequest
+                            ? `最近使用 ${formatTime(token.lastRequest)}`
+                            : "从未使用"}
+                        </p>
+                      </ItemContent>
+                      <ItemActions>{renderRowActions(token, "icon-lg")}</ItemActions>
+                    </Item>
+                  );
+                })}
+              </MobileCardList>
+            )
+          ) : (
           <div className="overflow-hidden rounded-lg border">
             <Table className="min-w-4xl">
+              <TableCaption className="sr-only">API 令牌列表</TableCaption>
               <TableHeader className="bg-muted">
                 <TableRow>
-                  <TableHead>名称</TableHead>
-                  <TableHead>前缀</TableHead>
-                  <TableHead>作用域</TableHead>
-                  <TableHead>创建时间</TableHead>
-                  <TableHead>最近使用</TableHead>
-                  <TableHead>到期</TableHead>
-                  <TableHead className={STICKY_ACTIONS_HEAD}>
+                  <TableHead scope="col">名称</TableHead>
+                  <TableHead scope="col">前缀</TableHead>
+                  <TableHead scope="col">作用域</TableHead>
+                  <TableHead scope="col">创建时间</TableHead>
+                  <TableHead scope="col">最近使用</TableHead>
+                  <TableHead scope="col">到期</TableHead>
+                  <TableHead scope="col" className={STICKY_ACTIONS_HEAD}>
                     <span className="block text-right">操作</span>
                   </TableHead>
                 </TableRow>
@@ -349,30 +460,7 @@ export function TokensPage() {
                           </div>
                         </TableCell>
                         <TableCell className={STICKY_ACTIONS_CELL}>
-                          <div className="flex justify-end">
-                            <RowActions label={`令牌 ${token.name ?? token.id} 的更多操作`}>
-                              {token.start ? (
-                                <>
-                                  <DropdownMenuItem
-                                    onClick={() =>
-                                      void copyText(token.start ?? "", "已复制令牌前缀")
-                                    }
-                                  >
-                                    <CopyIcon />
-                                    复制前缀
-                                  </DropdownMenuItem>
-                                  <DropdownMenuSeparator />
-                                </>
-                              ) : null}
-                              <DropdownMenuItem
-                                variant="destructive"
-                                onClick={() => setRevokeTarget(token)}
-                              >
-                                <Trash2Icon />
-                                吊销令牌
-                              </DropdownMenuItem>
-                            </RowActions>
-                          </div>
+                          <div className="flex justify-end">{renderRowActions(token)}</div>
                         </TableCell>
                       </TableRow>
                     );
@@ -381,6 +469,7 @@ export function TokensPage() {
               </TableBody>
             </Table>
           </div>
+          )}
           <p className="px-1 text-sm text-muted-foreground" aria-live="polite">
             {isFiltered
               ? `筛选结果 ${filtered.length} 枚，共 ${items.length} 枚令牌`
@@ -555,13 +644,14 @@ function CreateTokenDialog({
 
           <Field data-invalid={scopesError ? true : undefined}>
             <FieldLabel>作用域</FieldLabel>
-            <div className="flex flex-col gap-2">
+            <div className="flex flex-col gap-2" role="group" aria-label="作用域">
               {SCOPE_OPTIONS.map((option) => (
                 <label
                   key={option.value}
                   className="flex items-center gap-2 rounded-md border px-3 py-2 text-sm"
                 >
                   <Checkbox
+                    aria-label={option.label}
                     checked={scopes.includes(option.value)}
                     onCheckedChange={(checked) => toggleScope(option.value, checked === true)}
                   />

@@ -55,6 +55,7 @@ import { Spinner } from "@/components/ui/spinner";
 import {
   Table,
   TableBody,
+  TableCaption,
   TableCell,
   TableHead,
   TableHeader,
@@ -185,20 +186,30 @@ export function DomainsPage() {
         />
       ) : (
         <>
-          <p className="text-xs text-muted-foreground md:hidden">
-            左右滑动查看全部列（「操作」固定在右侧）
-          </p>
           <div className="overflow-hidden rounded-lg border">
-            <Table className="min-w-4xl">
+            <Table className="md:min-w-4xl">
+              <TableCaption className="sr-only">域名列表</TableCaption>
               <TableHeader className="bg-muted">
                 <TableRow>
-                  <TableHead>域名</TableHead>
-                  {showOwner ? <TableHead>所有者</TableHead> : null}
-                  <TableHead>服务</TableHead>
-                  <TableHead>目标</TableHead>
-                  <TableHead>状态</TableHead>
-                  <TableHead>时间</TableHead>
-                  <TableHead className={STICKY_ACTIONS_HEAD}>
+                  <TableHead scope="col">域名</TableHead>
+                  {showOwner ? (
+                    <TableHead scope="col" className="max-md:hidden">
+                      所有者
+                    </TableHead>
+                  ) : null}
+                  <TableHead scope="col" className="max-md:hidden">
+                    服务
+                  </TableHead>
+                  <TableHead scope="col" className="max-md:hidden">
+                    目标
+                  </TableHead>
+                  <TableHead scope="col" className="max-md:hidden">
+                    状态
+                  </TableHead>
+                  <TableHead scope="col" className="max-md:hidden">
+                    时间
+                  </TableHead>
+                  <TableHead scope="col" className={STICKY_ACTIONS_HEAD}>
                     <span className="block text-right">操作</span>
                   </TableHead>
                 </TableRow>
@@ -234,18 +245,35 @@ export function DomainsPage() {
                 ) : (
                   items.map((domain) => (
                     <TableRow key={domain.id} className="group">
-                      <TableCell className="font-mono text-sm">{domain.fqdn}</TableCell>
+                      <TableCell className="font-mono text-sm">
+                        <div className="flex flex-col gap-1">
+                          <span className="break-all md:whitespace-nowrap">{domain.fqdn}</span>
+                          {/* 窄屏列删减：服务并入主列，避免为次要列横滚。 */}
+                          <Badge variant="outline" className="w-fit font-mono md:hidden">
+                            {domain.serviceSlug}
+                          </Badge>
+                          {showOwner ? (
+                            <span className="text-xs text-muted-foreground md:hidden">
+                              {domain.username ?? domain.userId}
+                            </span>
+                          ) : null}
+                          {/* 状态也是窄屏主字段：并入主列，窄屏表格只剩「域名 + 操作」两列。 */}
+                          <span className="md:hidden">
+                            <StatusBadge status={domain.status} />
+                          </span>
+                        </div>
+                      </TableCell>
                       {showOwner ? (
-                        <TableCell className="text-muted-foreground">
+                        <TableCell className="text-muted-foreground max-md:hidden">
                           {domain.username ?? domain.userId}
                         </TableCell>
                       ) : null}
-                      <TableCell>
+                      <TableCell className="max-md:hidden">
                         <Badge variant="outline" className="font-mono">
                           {domain.serviceSlug}
                         </Badge>
                       </TableCell>
-                      <TableCell className="max-w-56">
+                      <TableCell className="max-w-56 max-md:hidden">
                         <div className="flex flex-col gap-1">
                           <span className="text-xs text-muted-foreground">
                             {targetKindLabel[domain.targetKind]}
@@ -253,10 +281,10 @@ export function DomainsPage() {
                           <span className="truncate font-mono text-xs">{domain.target}</span>
                         </div>
                       </TableCell>
-                      <TableCell>
+                      <TableCell className="max-md:hidden">
                         <StatusBadge status={domain.status} />
                       </TableCell>
-                      <TableCell className="text-muted-foreground">
+                      <TableCell className="text-muted-foreground max-md:hidden">
                         <div className="flex flex-col gap-1 text-xs">
                           <span>创建 {formatTime(domain.createdAt)}</span>
                           {domain.releasedAt ? (

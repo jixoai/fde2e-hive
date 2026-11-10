@@ -22,6 +22,7 @@ import { toast } from "sonner";
 import { DataPagination } from "@/components/blocks/data-pagination";
 import { EmptyState } from "@/components/blocks/empty-state";
 import { ErrorState } from "@/components/blocks/error-state";
+import { MobileCardList, MobileCardSkeleton } from "@/components/blocks/mobile-card-list";
 import { PageHeader } from "@/components/blocks/page-header";
 import { RowActions } from "@/components/blocks/row-actions";
 import { TableSkeletonRows } from "@/components/blocks/table-states";
@@ -67,6 +68,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import {
   Table,
   TableBody,
+  TableCaption,
   TableCell,
   TableHead,
   TableHeader,
@@ -164,8 +166,8 @@ function SubAccountsList({
 
   const [createOpen, setCreateOpen] = useState(false);
 
-  const renderRowActions = (account: SubAccount) => (
-    <RowActions label={`子账号 ${account.username ?? ""} 的更多操作`}>
+  const renderRowActions = (account: SubAccount, size: "icon-sm" | "icon-lg" = "icon-sm") => (
+    <RowActions label={`子账号 ${account.username ?? ""} 的更多操作`} size={size}>
       <DropdownMenuItem
         onClick={() => void copyText(account.username ?? "", "已复制用户名")}
       >
@@ -239,25 +241,30 @@ function SubAccountsList({
       ) : (
         <>
           {query.isPending && items.length === 0 ? (
-            <div className="overflow-hidden rounded-lg border">
-              <Table className="min-w-2xl">
-                <TableHeader className="bg-muted">
-                  <TableRow>
-                    <TableHead>子账号</TableHead>
-                    <TableHead>父账号</TableHead>
-                    <TableHead>注册方式</TableHead>
-                    <TableHead>状态</TableHead>
-                    <TableHead>创建时间</TableHead>
-                    <TableHead className={STICKY_ACTIONS_HEAD}>
-                      <span className="block text-right">操作</span>
-                    </TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  <TableSkeletonRows columns={columns} />
-                </TableBody>
-              </Table>
-            </div>
+            isMobile ? (
+              <MobileCardSkeleton />
+            ) : (
+              <div className="overflow-hidden rounded-lg border">
+                <Table className="min-w-2xl">
+                  <TableCaption className="sr-only">子账号列表</TableCaption>
+                  <TableHeader className="bg-muted">
+                    <TableRow>
+                      <TableHead scope="col">子账号</TableHead>
+                      <TableHead scope="col">父账号</TableHead>
+                      <TableHead scope="col">注册方式</TableHead>
+                      <TableHead scope="col">状态</TableHead>
+                      <TableHead scope="col">创建时间</TableHead>
+                      <TableHead scope="col" className={STICKY_ACTIONS_HEAD}>
+                        <span className="block text-right">操作</span>
+                      </TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    <TableSkeletonRows columns={columns} />
+                  </TableBody>
+                </Table>
+              </div>
+            )
           ) : items.length === 0 ? (
             <EmptyState
               icon={<UsersIcon />}
@@ -284,9 +291,9 @@ function SubAccountsList({
             <>
               {isMobile ? (
                 /* 390 断点：卡片列表——字段少，逐条卡片比横滚更可读（官方 Item 行） */
-                <div className="flex flex-col gap-3">
+                <MobileCardList>
                   {items.map((account) => (
-                    <Item key={account.id} variant="outline">
+                    <Item role="listitem" key={account.id} variant="outline">
                       <ItemContent>
                         <ItemTitle>{account.username}</ItemTitle>
                         <ItemDescription>{account.displayName}</ItemDescription>
@@ -303,22 +310,23 @@ function SubAccountsList({
                           </span>
                         </div>
                       </ItemContent>
-                      <ItemActions>{renderRowActions(account)}</ItemActions>
+                      <ItemActions>{renderRowActions(account, "icon-lg")}</ItemActions>
                     </Item>
                   ))}
-                </div>
+                </MobileCardList>
               ) : (
                 /* ≥md：官方表格 */
                 <div className="overflow-hidden rounded-lg border">
                   <Table className="min-w-2xl">
+                    <TableCaption className="sr-only">子账号列表</TableCaption>
                     <TableHeader className="bg-muted">
                       <TableRow>
-                        <TableHead>子账号</TableHead>
-                        <TableHead>父账号</TableHead>
-                        <TableHead>注册方式</TableHead>
-                        <TableHead>状态</TableHead>
-                        <TableHead>创建时间</TableHead>
-                        <TableHead className={STICKY_ACTIONS_HEAD}>
+                        <TableHead scope="col">子账号</TableHead>
+                        <TableHead scope="col">父账号</TableHead>
+                        <TableHead scope="col">注册方式</TableHead>
+                        <TableHead scope="col">状态</TableHead>
+                        <TableHead scope="col">创建时间</TableHead>
+                        <TableHead scope="col" className={STICKY_ACTIONS_HEAD}>
                           <span className="block text-right">操作</span>
                         </TableHead>
                       </TableRow>

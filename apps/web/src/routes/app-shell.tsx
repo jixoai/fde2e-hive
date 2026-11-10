@@ -10,6 +10,7 @@
 // 材质：侧栏／顶栏＝solid-glass 最薄的板（`.glass-panel`）；内容卡片＝`bg-card`
 // 自动上材质。内容区标 `data-glass="flat"`＝性能收窄（长列表/卡片不叠加 blur）。
 import type * as React from "react";
+import { useCallback, useState } from "react";
 import { Outlet, useLocation } from "react-router";
 
 import { AccountMenu } from "@/components/blocks/account-menu";
@@ -18,6 +19,7 @@ import { CommandPalette } from "@/components/blocks/command-palette";
 import { NotificationMenu } from "@/components/blocks/notification-menu";
 import { ROUTE_META, matchNavItem } from "@/components/blocks/nav-items";
 import { ScopeSwitcher } from "@/components/blocks/scope-switcher";
+import { ShortcutHelp, useShortcutHelpHotkey } from "@/components/blocks/shortcut-help";
 import { ThemeToggle } from "@/components/theme-toggle";
 import {
   Breadcrumb,
@@ -34,6 +36,9 @@ import { ScopeProvider, isAdminAccount } from "@/lib/scope";
 export function AppShell() {
   const me = useMe();
   const { pathname } = useLocation();
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const openShortcuts = useCallback(() => setShortcutsOpen(true), []);
+  useShortcutHelpHotkey(openShortcuts);
   const account = me.data?.account;
   const isAdmin = isAdminAccount(account?.role);
   const navItem = matchNavItem(pathname);
@@ -49,7 +54,7 @@ export function AppShell() {
       {/* 跳到主要内容：必须是 DOM 里**第一个**可聚焦元素（首 Tab 直达 `<main>`）。 */}
       <a
         href="#main"
-        className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus:rounded-md focus:border focus:bg-card focus:px-3 focus:py-2 focus:text-sm"
+        className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus:rounded-md focus:border focus:bg-background focus:px-3 focus:py-2 focus:text-sm focus:text-foreground focus:shadow-lg"
       >
         跳到主要内容
       </a>
@@ -62,14 +67,15 @@ export function AppShell() {
         }
       >
         <AppSidebar account={account} isAdmin={isAdmin} />
-        <SidebarInset>
+        {/* 跳到主要内容的落点＝`<main>` 本体（tabIndex=-1 使其可被聚焦，读屏从内容区起读）。 */}
+        <SidebarInset id="main" tabIndex={-1}>
           <header className="glass-panel sticky top-0 z-10 flex h-(--header-height) shrink-0 items-center gap-2">
             <div className="flex w-full items-center gap-1 px-4 lg:gap-2 lg:px-6">
-              <SidebarTrigger className="-ml-1" />
+              <SidebarTrigger className="-ml-1" aria-label="展开或收起侧栏" />
               <Separator orientation="vertical" className="mx-2 h-4 data-vertical:self-auto" />
               <ScopeSwitcher />
               <div className="ml-auto flex items-center gap-1.5">
-                <CommandPalette account={account} />
+                <CommandPalette account={account} onShowShortcuts={openShortcuts} />
                 <NotificationMenu />
                 <ThemeToggle />
                 <AccountMenu account={account} isAdmin={isAdmin} />
@@ -77,7 +83,6 @@ export function AppShell() {
             </div>
           </header>
           <div
-            id="main"
             data-glass="flat"
             className="flex flex-1 flex-col gap-4 p-4 pt-4 lg:p-6"
           >
@@ -96,6 +101,7 @@ export function AppShell() {
           </div>
         </SidebarInset>
       </SidebarProvider>
+      <ShortcutHelp open={shortcutsOpen} onOpenChange={setShortcutsOpen} />
     </ScopeProvider>
   );
 }

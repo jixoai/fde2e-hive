@@ -33,7 +33,7 @@ export function AppSidebar({ account, isAdmin }: { account: Account; isAdmin: bo
   const groups = visibleNavGroups({ isAdmin, isSub: account.kind === "sub" });
 
   return (
-    <Sidebar collapsible="icon" variant="inset">
+    <Sidebar collapsible="icon" variant="inset" role="complementary" aria-label="侧栏">
       <SidebarHeader>
         <SidebarMenu>
           <SidebarMenuItem>
@@ -47,7 +47,7 @@ export function AppSidebar({ account, isAdmin }: { account: Account; isAdmin: bo
           </SidebarMenuItem>
         </SidebarMenu>
       </SidebarHeader>
-      <SidebarContent>
+      <SidebarContent role="navigation" aria-label="主导航">
         {groups.map((group) => (
           <SidebarGroup key={group.label}>
             <SidebarGroupLabel>{group.label}</SidebarGroupLabel>

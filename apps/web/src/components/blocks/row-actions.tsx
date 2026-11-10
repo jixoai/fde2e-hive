@@ -17,13 +17,16 @@ import {
 export function RowActions({
   children,
   label = "更多操作",
+  size = "icon-sm",
 }: {
   children: React.ReactNode;
   label?: string;
+  /** 触控面（390 卡片）取官方 `icon-lg`；表格保持密集档 `icon-sm`。 */
+  size?: "icon-sm" | "icon-lg";
 }) {
   return (
     <DropdownMenu>
-      <DropdownMenuTrigger render={<Button variant="ghost" size="icon-sm" aria-label={label} />}>
+      <DropdownMenuTrigger render={<Button variant="ghost" size={size} aria-label={label} />}>
         <EllipsisIcon />
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-44">

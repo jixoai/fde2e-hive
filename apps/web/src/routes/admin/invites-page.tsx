@@ -4,7 +4,7 @@
 // 契约：GET/POST /api/admin/invites、POST /api/admin/invites/:id/revoke；状态四态
 //   active/revoked/expired/exhausted 由服务端计算随行返回。
 // 行操作收敛为单一「⋯ 更多操作」菜单（design §3.2），吊销＝可逆确认（无需键入，§3.1）。
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { format } from "date-fns";
 import {
   ChevronDownIcon,
@@ -31,6 +31,7 @@ import { z } from "zod";
 
 import { ConfirmDestructive } from "@/components/blocks/confirm-destructive";
 import { ErrorState } from "@/components/blocks/error-state";
+import { MobileCardList, MobileCardSkeleton } from "@/components/blocks/mobile-card-list";
 import { PageHeader } from "@/components/blocks/page-header";
 import { Toolbar } from "@/components/blocks/toolbar";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -67,6 +68,13 @@ import {
   InputGroupButton,
   InputGroupInput,
 } from "@/components/ui/input-group";
+import {
+  Item,
+  ItemActions,
+  ItemContent,
+  ItemDescription,
+  ItemTitle,
+} from "@/components/ui/item";
 import { Label } from "@/components/ui/label";
 import {
   Select,
@@ -81,12 +89,14 @@ import { Spinner } from "@/components/ui/spinner";
 import {
   Table,
   TableBody,
+  TableCaption,
   TableCell,
   TableHead,
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
 import { Textarea } from "@/components/ui/textarea";
+import { useIsMobile } from "@/hooks/use-mobile";
 import { ApiError } from "@/lib/api";
 import { errorMessage } from "@/lib/errors";
 import {
@@ -153,6 +163,7 @@ async function copyText(text: string) {
 }
 
 export function AdminInvitesPage() {
+  const isMobile = useIsMobile();
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
   const [columnVisibility, setColumnVisibility] = useState<ColumnVisibilityState>({});
@@ -168,6 +179,38 @@ export function AdminInvitesPage() {
   const total = query.data?.total ?? 0;
   const pageCount = Math.max(1, Math.ceil(total / pageSize));
   const revoke = useAdminRevokeInvite();
+
+  /* 行操作＝**一个** `⋯` 菜单（design §3.2）；表格与 390 卡片共用同一份动作。 */
+  const renderRowActions = useCallback(
+    (invite: Invite, size: "icon-sm" | "icon-lg" = "icon-sm") => (
+      <DropdownMenu>
+        <DropdownMenuTrigger
+          render={
+            <Button
+              variant="ghost"
+              size={size}
+              aria-label={`邀请码 ${invite.code} 的更多操作`}
+            />
+          }
+        >
+          <MoreHorizontalIcon />
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end" className="w-40">
+          <DropdownMenuGroup>
+            <DropdownMenuItem
+              variant="destructive"
+              disabled={invite.status === "revoked"}
+              onClick={() => setRevokeTarget(invite)}
+            >
+              <TicketIcon />
+              吊销邀请码
+            </DropdownMenuItem>
+          </DropdownMenuGroup>
+        </DropdownMenuContent>
+      </DropdownMenu>
+    ),
+    [],
+  );
 
   const columns = useMemo(() => {
     const columnHelper = createColumnHelper<typeof features, Invite>();
@@ -240,32 +283,10 @@ export function AdminInvitesPage() {
         id: "actions",
         header: () => <div className="text-right">操作</div>,
         enableHiding: false,
-        cell: ({ row }) => (
-          <div className="flex justify-end">
-            <DropdownMenu>
-              <DropdownMenuTrigger
-                render={<Button variant="ghost" size="icon-sm" aria-label="更多操作" />}
-              >
-                <MoreHorizontalIcon />
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="w-40">
-                <DropdownMenuGroup>
-                  <DropdownMenuItem
-                    variant="destructive"
-                    disabled={row.original.status === "revoked"}
-                    onClick={() => setRevokeTarget(row.original)}
-                  >
-                    <TicketIcon />
-                    吊销邀请码
-                  </DropdownMenuItem>
-                </DropdownMenuGroup>
-              </DropdownMenuContent>
-            </DropdownMenu>
-          </div>
-        ),
+        cell: ({ row }) => <div className="flex justify-end">{renderRowActions(row.original)}</div>,
       }),
     ]);
-  }, []);
+  }, [renderRowActions]);
 
   const table = useTable({
     features,
@@ -275,6 +296,24 @@ export function AdminInvitesPage() {
     getRowId: (row) => row.id,
     onColumnVisibilityChange: setColumnVisibility,
   });
+
+  const rows = table.getRowModel().rows;
+
+  /* 空态（表格整行与 390 卡片分支共用同一文案与动作）。 */
+  const emptyView = (
+    <Empty className="border-0 max-md:items-start max-md:text-left">
+      <EmptyHeader className="max-md:max-w-2xs max-md:items-start max-md:text-left">
+        <EmptyTitle>还没有邀请码</EmptyTitle>
+        <EmptyDescription>创建邀请码后复制发给他人在注册页使用。</EmptyDescription>
+      </EmptyHeader>
+      <EmptyContent className="max-md:items-start">
+        <Button size="sm" onClick={() => setCreateOpen(true)}>
+          <PlusIcon data-icon="inline-start" />
+          创建邀请码
+        </Button>
+      </EmptyContent>
+    </Empty>
+  );
 
   return (
     <>
@@ -293,29 +332,32 @@ export function AdminInvitesPage() {
         <span className="text-sm text-muted-foreground">
           {query.isError ? "列表暂不可用" : `共 ${total} 个邀请码`}
         </span>
-        <DropdownMenu>
-          <DropdownMenuTrigger render={<Button variant="outline" size="sm" />}>
-            <Columns3Icon data-icon="inline-start" />
-            列
-            <ChevronDownIcon data-icon="inline-end" />
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" className="w-36">
-            <DropdownMenuGroup>
-              {table
-                .getAllColumns()
-                .filter((column) => column.getCanHide())
-                .map((column) => (
-                  <DropdownMenuCheckboxItem
-                    key={column.id}
-                    checked={column.getIsVisible()}
-                    onCheckedChange={(value) => column.toggleVisibility(!!value)}
-                  >
-                    {COLUMN_LABELS[column.id] ?? column.id}
-                  </DropdownMenuCheckboxItem>
-                ))}
-            </DropdownMenuGroup>
-          </DropdownMenuContent>
-        </DropdownMenu>
+        {/* 列显隐只作用于表格；390 卡片固定展示主字段，故窄屏隐藏该控件。 */}
+        <div className="hidden md:block">
+          <DropdownMenu>
+            <DropdownMenuTrigger render={<Button variant="outline" size="sm" />}>
+              <Columns3Icon data-icon="inline-start" />
+              列
+              <ChevronDownIcon data-icon="inline-end" />
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="w-36">
+              <DropdownMenuGroup>
+                {table
+                  .getAllColumns()
+                  .filter((column) => column.getCanHide())
+                  .map((column) => (
+                    <DropdownMenuCheckboxItem
+                      key={column.id}
+                      checked={column.getIsVisible()}
+                      onCheckedChange={(value) => column.toggleVisibility(!!value)}
+                    >
+                      {COLUMN_LABELS[column.id] ?? column.id}
+                    </DropdownMenuCheckboxItem>
+                  ))}
+              </DropdownMenuGroup>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </div>
       </Toolbar>
 
       {query.isError ? (
@@ -326,75 +368,114 @@ export function AdminInvitesPage() {
         />
       ) : (
         <>
-          <p className="text-xs text-muted-foreground md:hidden">
-            左右滑动查看全部列（「操作」固定在右侧）
-          </p>
-
-          <div className="overflow-hidden rounded-lg border">
-            <Table className="min-w-2xl">
-              <TableHeader className="bg-muted">
-                {table.getHeaderGroups().map((headerGroup) => (
-                  <TableRow key={headerGroup.id}>
-                    {headerGroup.headers.map((header) => (
-                      <TableHead
-                        key={header.id}
-                        colSpan={header.colSpan}
-                        className={header.column.id === "actions" ? STICKY_ACTIONS_HEAD : undefined}
-                      >
-                        {header.isPlaceholder ? null : <FlexRender header={header} />}
-                      </TableHead>
-                    ))}
-                  </TableRow>
-                ))}
-              </TableHeader>
-              <TableBody>
-                {query.isPending && items.length === 0 ? (
-                  Array.from({ length: 4 }).map((_, index) => (
-                    <TableRow key={`skeleton-${index}`}>
-                      <TableCell colSpan={columns.length}>
-                        <Skeleton className="h-6 w-full" />
-                      </TableCell>
-                    </TableRow>
-                  ))
-                ) : table.getRowModel().rows.length === 0 ? (
-                  <TableRow>
-                    <TableCell colSpan={columns.length} className="whitespace-normal">
-                      <Empty className="border-0 max-md:items-start max-md:text-left">
-                        <EmptyHeader className="max-md:max-w-2xs max-md:items-start max-md:text-left">
-                          <EmptyTitle>还没有邀请码</EmptyTitle>
-                          <EmptyDescription>
-                            创建邀请码后复制发给他人在注册页使用。
-                          </EmptyDescription>
-                        </EmptyHeader>
-                        <EmptyContent className="max-md:items-start">
-                          <Button size="sm" onClick={() => setCreateOpen(true)}>
-                            <PlusIcon data-icon="inline-start" />
-                            创建邀请码
-                          </Button>
-                        </EmptyContent>
-                      </Empty>
-                    </TableCell>
-                  </TableRow>
-                ) : (
-                  table.getRowModel().rows.map((row) => (
-                    <TableRow key={row.id} className="group">
-                      {row.getVisibleCells().map((cell) => (
-                        <TableCell
-                          key={cell.id}
-                          className={cell.column.id === "actions" ? STICKY_ACTIONS_CELL : undefined}
+          {isMobile ? (
+            /* 390 断点：卡片列表（官方 Item 行；复制与行操作均可达）。 */
+            query.isPending && items.length === 0 ? (
+              <MobileCardSkeleton />
+            ) : rows.length === 0 ? (
+              emptyView
+            ) : (
+              <MobileCardList>
+                {rows.map((row) => {
+                  const invite = row.original;
+                  return (
+                    <Item role="listitem" key={row.id} variant="outline">
+                      <ItemContent>
+                        <ItemTitle className="font-mono">{invite.code}</ItemTitle>
+                        <ItemDescription>{invite.note || "无备注"}</ItemDescription>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <StatusBadge status={invite.status} />
+                          <span className="text-xs tabular-nums text-muted-foreground">
+                            使用 {invite.usedCount} / {invite.maxUses}
+                          </span>
+                          <span className="text-xs text-muted-foreground">
+                            {invite.expiresAt
+                              ? `过期 ${format(new Date(invite.expiresAt), "yyyy-MM-dd HH:mm")}`
+                              : "不过期"}
+                          </span>
+                          {invite.grants.map((grant) => (
+                            <Badge key={grant} variant="outline" className="font-mono">
+                              {grant}
+                            </Badge>
+                          ))}
+                        </div>
+                      </ItemContent>
+                      <ItemActions>
+                        <Button
+                          variant="ghost"
+                          size="icon-lg"
+                          aria-label={`复制邀请码 ${invite.code}`}
+                          onClick={() => void copyText(invite.code)}
                         >
-                          <FlexRender cell={cell} />
-                        </TableCell>
+                          <CopyIcon />
+                        </Button>
+                        {renderRowActions(invite, "icon-lg")}
+                      </ItemActions>
+                    </Item>
+                  );
+                })}
+              </MobileCardList>
+            )
+          ) : (
+            <div className="overflow-hidden rounded-lg border">
+              <Table className="min-w-2xl">
+                <TableCaption className="sr-only">邀请码列表</TableCaption>
+                <TableHeader className="bg-muted">
+                  {table.getHeaderGroups().map((headerGroup) => (
+                    <TableRow key={headerGroup.id}>
+                      {headerGroup.headers.map((header) => (
+                        <TableHead
+                          key={header.id}
+                          scope="col"
+                          colSpan={header.colSpan}
+                          className={
+                            header.column.id === "actions" ? STICKY_ACTIONS_HEAD : undefined
+                          }
+                        >
+                          {header.isPlaceholder ? null : <FlexRender header={header} />}
+                        </TableHead>
                       ))}
                     </TableRow>
-                  ))
-                )}
-              </TableBody>
-            </Table>
-          </div>
+                  ))}
+                </TableHeader>
+                <TableBody>
+                  {query.isPending && items.length === 0 ? (
+                    Array.from({ length: 4 }).map((_, index) => (
+                      <TableRow key={`skeleton-${index}`}>
+                        <TableCell colSpan={columns.length}>
+                          <Skeleton className="h-6 w-full" />
+                        </TableCell>
+                      </TableRow>
+                    ))
+                  ) : rows.length === 0 ? (
+                    <TableRow>
+                      <TableCell colSpan={columns.length} className="whitespace-normal">
+                        {emptyView}
+                      </TableCell>
+                    </TableRow>
+                  ) : (
+                    rows.map((row) => (
+                      <TableRow key={row.id} className="group">
+                        {row.getVisibleCells().map((cell) => (
+                          <TableCell
+                            key={cell.id}
+                            className={
+                              cell.column.id === "actions" ? STICKY_ACTIONS_CELL : undefined
+                            }
+                          >
+                            <FlexRender cell={cell} />
+                          </TableCell>
+                        ))}
+                      </TableRow>
+                    ))
+                  )}
+                </TableBody>
+              </Table>
+            </div>
+          )}
 
           <div className="flex items-center justify-between px-1">
-            <div className="hidden flex-1 text-sm text-muted-foreground lg:flex">
+            <div className="hidden flex-1 text-sm text-muted-foreground lg:flex" aria-live="polite">
               {query.isFetching && items.length > 0 ? (
                 <span className="inline-flex items-center gap-1">
                   <Spinner className="size-3" /> 刷新中
@@ -427,7 +508,10 @@ export function AdminInvitesPage() {
                   </SelectContent>
                 </Select>
               </div>
-              <div className="flex w-fit items-center justify-center text-sm font-medium">
+              <div
+                className="flex w-fit items-center justify-center text-sm font-medium"
+                aria-live="polite"
+              >
                 第 {page} / {pageCount} 页
               </div>
               <div className="ml-auto flex items-center gap-2 lg:ml-0">

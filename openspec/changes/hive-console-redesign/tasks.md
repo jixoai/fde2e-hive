@@ -64,11 +64,17 @@
 
 ## G4 — 移动断点与可达性（依赖 G2）
 
-- [ ] G4.1 390 断点系统化：卡片列表（账户/用户类）/横滚+粘性列（宽表）/主操作下移。
+- [x] G4.1 390 断点系统化：卡片列表（账户/用户类）/横滚+粘性列（宽表）/主操作下移。
       **证据**：390 全页截图组 + 无横溢（`document.scrollWidth <= innerWidth`）。
-- [ ] G4.2 键盘与 a11y：skip link、focus 归还、`aria-label` 全覆盖、对比度 AA、
+      → 2026-11-10：`/users` `/invites` `/tokens` 390 切官方 Item 卡片（useIsMobile 单分支），
+      子账号卡片统一 `ItemGroup/Item` 容器；域名/通道保留表格并删减次要列到「域名 + 操作」；
+      实测 32 组 after 组合每页 overflow=0（报告 `.agents/reports/hive/console-g4/`）。
+- [x] G4.2 键盘与 a11y：skip link、focus 归还、`aria-label` 全覆盖、对比度 AA、
       `prefers-reduced-motion`。
       **验收命令**：`pnpm --filter @fde2e-hive/web test`（新增 a11y 断言）；对比度自查表。
+      → 2026-11-10：axe 4.10.2 全站 32 组合 WCAG A/AA 0 违规（region 仅浮层 portal advisory）；
+      skip link 落点 `<main id=main tabindex=-1>`，`?`/⌘K 快捷键与输入态豁免、菜单 Esc 焦点归还、
+      Toast aria-live 断言入测试；对比度修正见 `glass.css`（destructive/warning 亮色深档）。
 
 ## G5 — 归零、审计与部署（收口）
 
