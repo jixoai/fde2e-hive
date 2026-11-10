@@ -5,6 +5,7 @@ import { createPool, DEFAULT_STATEMENT_TIMEOUT_MS } from "../db/pool.ts";
 import type { AppConfig } from "../config.ts";
 import { createSiteWorkerClient, type SiteWorkerClient } from "../domain/siteWorker.ts";
 import { createTunnelWorkerClient, type TunnelWorkerClient } from "../domain/tunnelWorker.ts";
+import { createWebrtcWorkerClient, type WebrtcWorkerClient } from "../domain/webrtcWorker.ts";
 import type { AppDeps } from "./deps.ts";
 import { apiErrorHandler } from "./errorHandler.ts";
 import { ErrorCodes, errorResponse } from "./errors.ts";
@@ -17,6 +18,7 @@ import { createAuthRoutes } from "./routes/auth.ts";
 import { createAuthWorkerApp } from "./routes/authWorker.ts";
 import { createDomainRoutes } from "./routes/domains.ts";
 import { createTunnelRoutes } from "./routes/tunnels.ts";
+import { createWebrtcRoutes } from "./routes/webrtc.ts";
 
 /** 应用装配：中间件次序 Origin 校验 → （各路由内）限流 → 会话 → 强改密门（design §T2.2） */
 export function createApp(deps: AppDeps): Hono<AppEnv> {
@@ -39,6 +41,7 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
   app.route("/api/accounts", createAccountsRoutes(deps));
   app.route("/api/domains", createDomainRoutes(deps));
   app.route("/api/tunnels", createTunnelRoutes(deps));
+  app.route("/api/webrtc", createWebrtcRoutes(deps));
   app.route("/api/admin", createAdminRoutes(deps));
 
   return app;
@@ -56,6 +59,7 @@ export function createDeps(
   existingInvitePool?: Pool,
   existingSiteWorker?: SiteWorkerClient,
   existingTunnelWorker?: TunnelWorkerClient,
+  existingWebrtcWorker?: WebrtcWorkerClient,
 ): AppDeps {
   const pool =
     existingPool ??
@@ -74,5 +78,6 @@ export function createDeps(
     registrationGate: new Semaphore(config.registrationConcurrency),
     siteWorker: existingSiteWorker ?? createSiteWorkerClient(config),
     tunnelWorker: existingTunnelWorker ?? createTunnelWorkerClient(config),
+    webrtcWorker: existingWebrtcWorker ?? createWebrtcWorkerClient(config),
   };
 }

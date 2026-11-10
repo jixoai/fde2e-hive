@@ -1,0 +1,149 @@
+// FDE2E Hive web —— 「我的 WebRTC」页单测（请求/成功渲染/倒计时标记/配额与服务错误）
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+
+import { WebrtcPage } from "@/routes/webrtc-page";
+
+const fetchMock = vi.fn<typeof fetch>();
+
+function jsonResponse(body: unknown, status = 200, headers: Record<string, string> = {}): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "Content-Type": "application/json", ...headers },
+  });
+}
+
+function renderPage() {
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  });
+  return render(
+    <QueryClientProvider client={queryClient}>
+      <WebrtcPage />
+    </QueryClientProvider>,
+  );
+}
+
+function successBody(expiresAt = new Date(Date.now() + 3600_000).toISOString()) {
+  return {
+    iceServers: [
+      { urls: ["stun:webrtc.fde2e.com:3478"] },
+      {
+        urls: [
+          "turn:webrtc.fde2e.com:3479?transport=udp",
+          "turn:webrtc.fde2e.com:3479?transport=tcp",
+        ],
+        username: "1760003600:hive-demo",
+        credential: "demo-credential",
+      },
+    ],
+    ttl: 3600,
+    expiresAt,
+    quota: { used: 3, limit: 200, concurrentUsed: 1, concurrentLimit: 8 },
+  };
+}
+
+afterEach(() => {
+  fetchMock.mockReset();
+  vi.unstubAllGlobals();
+});
+
+describe("WebrtcPage", () => {
+  it("待领取空态：不自动请求，点击后 GET /api/webrtc/ice", async () => {
+    fetchMock.mockResolvedValue(jsonResponse(successBody()));
+    vi.stubGlobal("fetch", fetchMock);
+    renderPage();
+
+    expect(screen.getByRole("button", { name: "获取临时凭证" })).toBeInTheDocument();
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "获取临时凭证" }));
+
+    await waitFor(() => {
+      expect(screen.getByLabelText("iceServers JSON")).toBeInTheDocument();
+    });
+    const called = fetchMock.mock.calls.map((call) => String(call[0]));
+    expect(called).toContain("/api/webrtc/ice");
+    const init = fetchMock.mock.calls[0]?.[1] as RequestInit;
+    expect(init.credentials).toBe("include");
+  });
+
+  it("成功态：渲染 JSON/剩余有效期/今日配额与并发提示", async () => {
+    fetchMock.mockResolvedValue(jsonResponse(successBody()));
+    vi.stubGlobal("fetch", fetchMock);
+    renderPage();
+    fireEvent.click(screen.getByRole("button", { name: "获取临时凭证" }));
+
+    await waitFor(() => {
+      expect(screen.getByText(/剩余有效期/)).toBeInTheDocument();
+    });
+    const json = screen.getByLabelText("iceServers JSON") as HTMLTextAreaElement;
+    expect(json.value).toContain("turn:webrtc.fde2e.com:3479?transport=udp");
+    expect(json.value).toContain("demo-credential");
+    expect(screen.getByText(/3 \/ 200/)).toBeInTheDocument();
+    expect(screen.getByText(/当前活跃凭证 1 \/ 8/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /复制 JSON/ })).toBeInTheDocument();
+  });
+
+  it("已过期：标记过期并提示重新获取，复制禁用", async () => {
+    fetchMock.mockResolvedValue(
+      jsonResponse(successBody(new Date(Date.now() - 60_000).toISOString())),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    renderPage();
+    fireEvent.click(screen.getByRole("button", { name: "获取临时凭证" }));
+
+    await waitFor(() => {
+      expect(screen.getAllByText("已过期").length).toBeGreaterThan(0);
+    });
+    expect(screen.getByText(/凭证已过期，请重新获取/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /复制 JSON/ })).toBeDisabled();
+  });
+
+  it("429 日额度：显示配额文案与建议等待时间", async () => {
+    fetchMock.mockResolvedValue(
+      jsonResponse({ code: "E_TURN_DAILY_QUOTA", message: "24 小时 TURN 凭证签发额度已用尽" }, 429, {
+        "Retry-After": "90",
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    renderPage();
+    fireEvent.click(screen.getByRole("button", { name: "获取临时凭证" }));
+
+    await waitFor(() => {
+      expect(screen.getByText("今日 TURN 凭证配额已用尽")).toBeInTheDocument();
+    });
+    expect(screen.getByText(/24 小时 TURN 凭证签发额度已用尽/)).toBeInTheDocument();
+    expect(screen.getByText(/约 2 分钟后可重试/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /重试/ })).toBeInTheDocument();
+  });
+
+  it("403 封禁：给出管理员提示，不显示重试倒计时", async () => {
+    fetchMock.mockResolvedValue(
+      jsonResponse({ code: "E_TURN_BANNED", message: "该账号已被封禁，无法签发 TURN 凭证" }, 403),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    renderPage();
+    fireEvent.click(screen.getByRole("button", { name: "获取临时凭证" }));
+
+    await waitFor(() => {
+      expect(screen.getByText("该账号已被禁用 WebRTC 凭证")).toBeInTheDocument();
+    });
+    expect(screen.getByText(/请联系管理员/)).toBeInTheDocument();
+  });
+
+  it("503 服务不可用：显示可重试错误", async () => {
+    fetchMock.mockResolvedValue(
+      jsonResponse({ code: "E_UNAVAILABLE", message: "WebRTC 服务暂时不可用，请稍后重试" }, 503),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    renderPage();
+    fireEvent.click(screen.getByRole("button", { name: "获取临时凭证" }));
+
+    await waitFor(() => {
+      expect(screen.getByText("WebRTC 服务暂时不可用")).toBeInTheDocument();
+    });
+    expect(screen.getByText(/若持续失败请联系管理员/)).toBeInTheDocument();
+  });
+});

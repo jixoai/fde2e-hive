@@ -268,6 +268,29 @@ export type CreateTunnelResponse = {
   frpcToml: string;
 };
 
+// —— 公共 TURN 自助凭证（change feat-hive-turn-selfservice）——
+
+export type WebrtcIceServer = {
+  urls: string[];
+  username?: string;
+  credential?: string;
+};
+
+export type WebrtcIceResponse = {
+  iceServers: WebrtcIceServer[];
+  /** 凭证剩余有效秒数 */
+  ttl: number;
+  /** 绝对到期时间（客户端倒计时以它为准） */
+  expiresAt: string;
+  quota: {
+    /** 24h 滚动日额度已用/上限（今日配额） */
+    used: number;
+    limit: number;
+    concurrentUsed: number;
+    concurrentLimit: number;
+  };
+};
+
 export type CapabilityAdminResponse = {
   items: Capability[];
   effective: Capability[];
@@ -401,6 +424,10 @@ export const api = {
       `/api/tunnels/${encodeURIComponent(id)}`,
       { method: "DELETE" },
     ),
+
+  // —— 公共 TURN 自助凭证（只签当前登录账号；无参数）——
+
+  webrtcIce: () => apiFetch<WebrtcIceResponse>("/api/webrtc/ice"),
 
   // —— 管理面（admin 会话；非 admin 一律 403）——
 

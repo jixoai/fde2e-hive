@@ -103,6 +103,9 @@ services:
       TUNNEL_MAX_ACTIVE_CHANNELS: "${TUNNEL_MAX_ACTIVE_CHANNELS:-5}"
       TUNNEL_DAILY_CREATE_LIMIT: "${TUNNEL_DAILY_CREATE_LIMIT:-10}"
       TUNNEL_DEFAULT_EXPIRES_DAYS: "${TUNNEL_DEFAULT_EXPIRES_DAYS:-30}"
+      # 公共 TURN 自助凭证（webrtc.worker；复用 SERVICE_SECRET 服务令牌，容器网络直连 8806）
+      WEBRTC_WORKER_BASE_URL: http://webrtc-worker:8806
+      WEBRTC_WORKER_TIMEOUT_MS: "5000"
     mem_limit: 192m
     security_opt:
       - no-new-privileges:true

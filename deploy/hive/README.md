@@ -100,6 +100,11 @@ sudo docker compose ... run --rm -T --no-deps \
   （frps plugin 路径段，与 tunnel.worker 同值）、`FRPS_ADMIN_PASSWORD`（dashboard 仅回环）、
   `HIVE_TUNNEL_PORT=8807`、`TUNNEL_FRPS_SERVER_ADDR=tunnel.fde2e.com`、`TUNNEL_FRPS_SERVER_PORT=13790`。
   deploy.sh 对既有 `.env` 幂等补全这些键（已存在不改）；密钥只在服务器生成。
+- 公共 TURN 自助凭证（S6c）：api 容器以 `WEBRTC_WORKER_BASE_URL=http://webrtc-worker:8806`
+  （容器网络）调用 webrtc-worker，复用既有 `SERVICE_SECRET`（与 webrtc-worker 同值，env 已存在）；
+  浏览器只访问 `GET /api/webrtc/ice`（登录态），`TURN_SECRET` 永不进入 api 容器。
+  **上线待办**：重建 api 镜像（新 tag）→ `docker compose ... up -d api` → 登录态冒烟
+  `/api/webrtc/ice`；缺 `SERVICE_SECRET` 时接口按 503 明确失败并启动告警。
 
 ## 3. DNS
 

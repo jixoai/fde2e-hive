@@ -27,6 +27,10 @@ export const ErrorCodes = {
   E_SERVICE_AUTH: "E_SERVICE_AUTH",
   /** auth worker 面：无会话、会话过期/已吊销、账号行不存在（对外统一文案） */
   E_INVALID_SESSION: "E_INVALID_SESSION",
+  /** 公共 TURN 凭证（worker 语义原样透传；无价格字段） */
+  E_TURN_BANNED: "E_TURN_BANNED",
+  E_TURN_CONCURRENT_QUOTA: "E_TURN_CONCURRENT_QUOTA",
+  E_TURN_DAILY_QUOTA: "E_TURN_DAILY_QUOTA",
   /** 依赖/连接预算暂时不可用（可退避重试；复核 F6 池超时映射） */
   E_UNAVAILABLE: "E_UNAVAILABLE",
   E_INTERNAL: "E_INTERNAL",

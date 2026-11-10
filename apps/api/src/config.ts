@@ -56,6 +56,9 @@ export type AppConfig = {
   tunnelDefaultExpiresDays: number;
   tunnelMaxActiveChannels: number;
   tunnelDailyCreateLimit: number;
+  /** hive → webrtc-worker（TURN 凭证签发）内网地址与超时；SERVICE_SECRET 复用服务互联密钥 */
+  webrtcWorkerUrl: string;
+  webrtcWorkerTimeoutMs: number;
   rateLimits: {
     loginPerIp: RateLimitPolicy;
     loginPerUsername: RateLimitPolicy;
@@ -98,6 +101,9 @@ export const DEFAULT_TUNNEL_TARGET_PORT = 8788;
 export const DEFAULT_TUNNEL_EXPIRES_DAYS = 30;
 export const DEFAULT_TUNNEL_MAX_ACTIVE_CHANNELS = 5;
 export const DEFAULT_TUNNEL_DAILY_CREATE_LIMIT = 10;
+/** 本机默认：webrtc-worker 开发监听 127.0.0.1:15450（生产容器网络为 webrtc-worker:8806） */
+export const DEFAULT_WEBRTC_WORKER_URL = "http://127.0.0.1:15450";
+export const DEFAULT_WEBRTC_WORKER_TIMEOUT_MS = 5000;
 /** 共享池里给非建号路径留的余量（审计写入/会话读取/管理面等） */
 export const POOL_RESERVED_CONNECTIONS = 4;
 
@@ -249,6 +255,13 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
       1,
       100,
     ),
+    webrtcWorkerUrl: env.WEBRTC_WORKER_BASE_URL?.trim() || DEFAULT_WEBRTC_WORKER_URL,
+    webrtcWorkerTimeoutMs: readInt(
+      env.WEBRTC_WORKER_TIMEOUT_MS,
+      DEFAULT_WEBRTC_WORKER_TIMEOUT_MS,
+      500,
+      60_000,
+    ),
     rateLimits: defaultRateLimits,
   };
 }
@@ -338,6 +351,15 @@ export function configWarnings(env: NodeJS.ProcessEnv = process.env): string[] {
     config.tunnelDailyCreateLimit,
     "[1,100]",
   );
+  clampNote(
+    "WEBRTC_WORKER_TIMEOUT_MS",
+    requestedInt(env.WEBRTC_WORKER_TIMEOUT_MS),
+    config.webrtcWorkerTimeoutMs,
+    "[500,60000]",
+  );
+  if (!config.serviceSecret) {
+    warnings.push("SERVICE_SECRET 未设置：/api/webrtc/ice 与域名同步将返回 503（服务互联不可用）");
+  }
   if (!config.tunnelServiceSecret) {
     warnings.push("TUNNEL_SERVICE_SECRET 未设置：/api/tunnels 将返回 503（通道服务不可用）");
   }

@@ -21,6 +21,13 @@ import {
   type TunnelChannel,
   type TunnelWorkerClient,
 } from "../src/domain/tunnelWorker.ts";
+import {
+  WebrtcServiceNotConfiguredError,
+  WebrtcWorkerRequestError,
+  type IssuedTurnCredential,
+  type IssueTurnCredentialInput,
+  type WebrtcWorkerClient,
+} from "../src/domain/webrtcWorker.ts";
 import type { Hono } from "hono";
 import type { AppDeps } from "../src/http/deps.ts";
 
@@ -60,6 +67,8 @@ export function testConfig(overrides: Partial<AppConfig> = {}): AppConfig {
     tunnelDefaultExpiresDays: 30,
     tunnelMaxActiveChannels: 5,
     tunnelDailyCreateLimit: 10,
+    webrtcWorkerUrl: "http://127.0.0.1:15450",
+    webrtcWorkerTimeoutMs: 2000,
     rateLimits: {
       loginPerIp: { ...defaultRateLimits.loginPerIp },
       loginPerUsername: { ...defaultRateLimits.loginPerUsername },
@@ -90,11 +99,12 @@ export async function createTestApp(
   invitePoolOptions: { connectionTimeoutMs?: number; statementTimeoutMs?: number | null } = {},
   siteWorker?: SiteWorkerClient,
   tunnelWorker?: TunnelWorkerClient,
+  webrtcWorker?: WebrtcWorkerClient,
 ): Promise<TestApp> {
   const config = testConfig(overrides);
   const pool = createPool(config.databaseUrl, { max: config.dbPoolMax, ...poolOptions });
   const invitePool = createPool(config.databaseUrl, { max: config.invitePoolMax, ...invitePoolOptions });
-  const deps = createDeps(config, pool, invitePool, siteWorker, tunnelWorker);
+  const deps = createDeps(config, pool, invitePool, siteWorker, tunnelWorker, webrtcWorker);
   const app = createApp(deps);
   const authContext = await deps.auth.$context;
   return {
@@ -440,5 +450,90 @@ export class FakeTunnelWorkerClient implements TunnelWorkerClient {
     this.channels.set(id, updated);
     void input;
     return { ok: true, revoked, channel: updated };
+  }
+}
+
+/**
+ * WebRTC 凭证 API 的 fake webrtc.worker 客户端（不触网）：
+ * 记录签发入参，按需注入 429（日/并发额度）、403（封禁）、503（不可用）与未配置错误。
+ */
+export class FakeWebrtcWorkerClient implements WebrtcWorkerClient {
+  readonly issues: IssueTurnCredentialInput[] = [];
+  failNext:
+    | "daily_quota"
+    | "concurrent_quota"
+    | "banned"
+    | "unavailable"
+    | "not_configured"
+    | null = null;
+  dailyLimit = 200;
+  dailyUsed = 0;
+  concurrentLimit = 8;
+  concurrentUsed = 0;
+
+  async issueTurnCredential(input: IssueTurnCredentialInput): Promise<IssuedTurnCredential> {
+    if (this.failNext === "daily_quota") {
+      this.failNext = null;
+      throw new WebrtcWorkerRequestError(
+        429,
+        "E_TURN_DAILY_QUOTA",
+        "24 小时 TURN 凭证签发额度已用尽",
+        null,
+        1234,
+      );
+    }
+    if (this.failNext === "concurrent_quota") {
+      this.failNext = null;
+      throw new WebrtcWorkerRequestError(
+        429,
+        "E_TURN_CONCURRENT_QUOTA",
+        "并发 TURN 凭证数已达上限，请等待现有凭证过期",
+        null,
+        42,
+      );
+    }
+    if (this.failNext === "banned") {
+      this.failNext = null;
+      throw new WebrtcWorkerRequestError(403, "E_TURN_BANNED", "该账号已被封禁，无法签发 TURN 凭证");
+    }
+    if (this.failNext === "unavailable") {
+      this.failNext = null;
+      throw new WebrtcWorkerRequestError(0, "E_UNAVAILABLE", "fake webrtc.worker 不可用");
+    }
+    if (this.failNext === "not_configured") {
+      this.failNext = null;
+      throw new WebrtcServiceNotConfiguredError();
+    }
+
+    this.issues.push(input);
+    this.dailyUsed += 1;
+    this.concurrentUsed += 1;
+    const ttlSeconds = input.ttlSeconds ?? 3600;
+    const expiresAt = new Date(Date.now() + ttlSeconds * 1000).toISOString();
+    const username = `${Math.floor(Date.now() / 1000) + ttlSeconds}:${input.sub}`;
+    const credential = `fake-turn-credential-${this.issues.length}`;
+    return {
+      username,
+      credential,
+      expiresAt,
+      ttlSeconds,
+      iceServers: [
+        { urls: ["stun:webrtc.fde2e.com:3478"] },
+        {
+          urls: [
+            "turn:webrtc.fde2e.com:3479?transport=udp",
+            "turn:webrtc.fde2e.com:3479?transport=tcp",
+          ],
+          username,
+          credential,
+        },
+      ],
+      quota: {
+        concurrentLimit: this.concurrentLimit,
+        concurrentUsed: this.concurrentUsed,
+        dailyLimit: this.dailyLimit,
+        dailyUsed: this.dailyUsed,
+      },
+    };
   }
 }

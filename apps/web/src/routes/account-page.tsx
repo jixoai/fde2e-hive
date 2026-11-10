@@ -8,6 +8,7 @@ import {
   KeyRoundIcon,
   LayoutDashboardIcon,
   LogOutIcon,
+  RadioTowerIcon,
   UsersIcon,
 } from "lucide-react";
 
@@ -124,6 +125,10 @@ export function AccountPage() {
           <Button variant="outline" render={<Link to="/tunnels" />}>
             <CableIcon data-icon="inline-start" />
             通道管理
+          </Button>
+          <Button variant="outline" render={<Link to="/webrtc" />} nativeButton={false}>
+            <RadioTowerIcon data-icon="inline-start" />
+            我的 WebRTC
           </Button>
           {account.kind !== "sub" && (
             <Button variant="outline" render={<Link to="/subaccounts" />} nativeButton={false}>

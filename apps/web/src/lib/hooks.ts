@@ -35,6 +35,7 @@ import {
   type TunnelStatus,
   type TunnelsPage,
   type UsernameAvailability,
+  type WebrtcIceResponse,
 } from "@/lib/api";
 
 export const queryKeys = {
@@ -392,6 +393,18 @@ export function useCreateTunnel() {
 
 export function useRevokeTunnel() {
   return useTunnelMutation((id: string) => api.revokeTunnel(id));
+}
+
+// —— 公共 TURN 自助凭证 ——
+
+/**
+ * 一键领取临时 TURN 凭证（显式动作，不在页面加载时自动签发——每次调用消耗一张配额）。
+ * 凭证含短期 username/credential，只存组件内存，不写入 localStorage。
+ */
+export function useWebrtcIce() {
+  return useMutation<WebrtcIceResponse, Error, void>({
+    mutationFn: () => api.webrtcIce(),
+  });
 }
 
 export type { Invite, RegistrationMode, RegistrationPolicy };

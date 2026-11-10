@@ -10,6 +10,7 @@ import { configWarnings, isLoopbackHost } from "../src/config.ts";
 const BASE_ENV = {
   DATABASE_URL: "postgres://hive:hive@127.0.0.1:15432/hive",
   BETTER_AUTH_SECRET: "x".repeat(48),
+  SERVICE_SECRET: "s".repeat(48),
   TUNNEL_SERVICE_SECRET: "y".repeat(48),
 };
 
@@ -54,8 +55,15 @@ describe("N5：启动配置告警（夹逼/回退 + TRUST_PROXY 部署前提）"
     expect(invalid.some((warning) => warning.includes("DB_POOL_MAX=abc") && warning.includes("生效值 20"))).toBe(true);
   });
 
-  it("TRUST_PROXY=true 且 HOST 非回环 → 告警；回环 → 不告警", () => {
-    const exposed = configWarnings({ ...BASE_ENV, TRUST_PROXY: "true", HOST: "0.0.0.0" });
+  it("SERVICE_SECRET 缺失 → 明确告警（WebRTC 凭证/域名同步 503）", () => {
+    const warnings = configWarnings({
+      DATABASE_URL: BASE_ENV.DATABASE_URL,
+      BETTER_AUTH_SECRET: BASE_ENV.BETTER_AUTH_SECRET,
+    });
+    expect(warnings.some((warning) => warning.includes("SERVICE_SECRET 未设置"))).toBe(true);
+  });
+
+  it("TRUST_PROXY=true 且 HOST 非回环 → 告警；回环 → 不告警", () => {    const exposed = configWarnings({ ...BASE_ENV, TRUST_PROXY: "true", HOST: "0.0.0.0" });
     expect(exposed.some((warning) => warning.includes("TRUST_PROXY=true 且 HOST=0.0.0.0 非回环"))).toBe(true);
     const loopback = configWarnings({ ...BASE_ENV, TRUST_PROXY: "true", HOST: "127.0.0.1" });
     expect(loopback.filter((warning) => warning.includes("TRUST_PROXY"))).toEqual([]);

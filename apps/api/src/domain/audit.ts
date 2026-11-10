@@ -36,6 +36,8 @@ export const AUTH_EVENT_TYPES = [
   // 网络传输服务（change tunnel-worker-service）：通道创建/吊销事实；无价格字段
   "tunnel.channel.create",
   "tunnel.channel.revoke",
+  // 公共 TURN 自助凭证（change feat-hive-turn-selfservice）：只记签发事实，无密码/明文
+  "webrtc.credential.issue",
 ] as const;
 
 export type AuthEventType = (typeof AUTH_EVENT_TYPES)[number];

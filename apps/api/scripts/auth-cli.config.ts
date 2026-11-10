@@ -41,6 +41,8 @@ const config: AppConfig = {
   tunnelDefaultExpiresDays: 30,
   tunnelMaxActiveChannels: 5,
   tunnelDailyCreateLimit: 10,
+  webrtcWorkerUrl: "http://127.0.0.1:15450",
+  webrtcWorkerTimeoutMs: 5000,
   rateLimits: defaultRateLimits,
 };
 
