@@ -19,6 +19,8 @@ import {
   type AuthResult,
   type CapabilityAdminResponse,
   type CreateSubAccountResponse,
+  type CreateTokenInput,
+  type CreateTokenResponse,
   type CreateTunnelResponse,
   type Domain,
   type DomainOptions,
@@ -33,6 +35,7 @@ import {
   type RegistrationPolicy,
   type SubAccountsPage,
   type TargetKind,
+  type TokensResponse,
   type TunnelOptions,
   type TunnelStatus,
   type TunnelsPage,
@@ -59,6 +62,7 @@ export const queryKeys = {
     ["tunnels", params] as const,
   tunnelOptions: ["tunnels", "options"] as const,
   audit: (params: AuditQuery) => ["audit", params] as const,
+  tokens: ["tokens"] as const,
 };
 
 function invalidateAuth(queryClient: QueryClient): void {
@@ -215,15 +219,19 @@ export function useAdminSettings() {
 }
 
 /** 子账号列表（主账号看自己的孩子；admin 看全部） */
-export function useSubAccounts(params: {
-  page: number;
-  pageSize: number;
-  search: string;
-  parentAccountId: string;
-}) {
+export function useSubAccounts(
+  params: {
+    page: number;
+    pageSize: number;
+    search: string;
+    parentAccountId: string;
+  },
+  enabled = true,
+) {
   return useQuery<SubAccountsPage>({
     queryKey: queryKeys.subAccounts(params),
     queryFn: () => api.subAccounts({ ...params, parentAccountId: params.parentAccountId || undefined }),
+    enabled,
     placeholderData: (previous) => previous,
   });
 }
@@ -424,6 +432,34 @@ export function useAudit(params: AuditQuery, enabled = true) {
     staleTime: 0,
     placeholderData: (previous) => previous,
   });
+}
+
+// —— API 令牌 ——
+
+/** 本人令牌列表（后端一次返回全量、按账号隔离——页面筛选/搜索在完整数据集上做，非假筛选） */
+export function useTokens() {
+  return useQuery<TokensResponse>({
+    queryKey: queryKeys.tokens,
+    queryFn: () => api.tokens(),
+  });
+}
+
+function useTokenMutation<TInput, TResult>(mutationFn: (input: TInput) => Promise<TResult>) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn,
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.tokens });
+    },
+  });
+}
+
+export function useCreateToken() {
+  return useTokenMutation<CreateTokenInput, CreateTokenResponse>(api.createToken);
+}
+
+export function useRevokeToken() {
+  return useTokenMutation<string, { ok: true; revoked: boolean }>((id) => api.revokeToken(id));
 }
 
 export type { Invite, RegistrationMode, RegistrationPolicy };

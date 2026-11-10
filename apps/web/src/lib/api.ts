@@ -352,6 +352,45 @@ export type AuditQuery = {
   all?: boolean;
 };
 
+// —— API 令牌（change hive-console-redesign G3；后端 GET/POST/DELETE /api/tokens）——
+//
+// 列表 DTO **永不含明文/哈希**（后端 SELECT 面恒定排除 key 列）；明文只在创建响应出现一次。
+// scope 取值见后端 auth/tokenScopes.ts 白名单（与创建对话框的选项表一一对应）。
+
+export type ApiToken = {
+  id: string;
+  name: string | null;
+  /** 可辨识前缀（非凭据），列表只回显它 */
+  start: string | null;
+  scopes: string[];
+  expiresAt: string | null;
+  createdAt: string;
+  lastRequest: string | null;
+};
+
+export type TokensResponse = {
+  total: number;
+  items: ApiToken[];
+};
+
+export type CreateTokenInput = {
+  name: string;
+  scopes?: string[];
+  expiresInDays?: number;
+};
+
+/** 创建响应：`token` 为一次性明文，仅此一次 */
+export type CreateTokenResponse = {
+  token: string;
+  apiKey: ApiToken;
+};
+
+export type RevokeTokenResponse = {
+  ok: true;
+  revoked: boolean;
+  apiKey: ApiToken | null;
+};
+
 // —— 端点 ——
 
 export type RegisterOpenInput = { username: string; password: string; displayName?: string };
@@ -503,6 +542,29 @@ export const api = {
     apiFetch<CliAuthorizeResponse>("/api/cli/token", {
       method: "POST",
       body: JSON.stringify(input),
+    }),
+
+  // —— API 令牌（本人令牌；后端按账号隔离，无 all 参数）——
+
+  tokens: () => apiFetch<TokensResponse>("/api/tokens"),
+
+  createToken: (input: CreateTokenInput) =>
+    apiFetch<CreateTokenResponse>("/api/tokens", {
+      method: "POST",
+      body: JSON.stringify(input),
+    }),
+
+  revokeToken: (id: string) =>
+    apiFetch<RevokeTokenResponse>(`/api/tokens/${encodeURIComponent(id)}`, { method: "DELETE" }),
+
+  /**
+   * 令牌自测（design §6 对齐 Cloudflare「页内 verify」）：用明文令牌直调 `/api/auth/me`。
+   * `credentials: "omit"` 保证**只凭令牌**验（不带同浏览器 cookie，否则会话会掩盖令牌真实状态）。
+   */
+  verifyToken: (token: string) =>
+    apiFetch<MeResponse>("/api/auth/me", {
+      headers: { Authorization: `Bearer ${token}` },
+      credentials: "omit",
     }),
 
   // —— 管理面（admin 会话；非 admin 一律 403）——

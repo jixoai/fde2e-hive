@@ -24,7 +24,6 @@ import {
   RequireAuth,
 } from "@/routes/guards";
 import { LoginPage } from "@/routes/login-page";
-import { AuditPage, TokensPage } from "@/routes/placeholder-pages";
 import { RegisterPage } from "@/routes/register-page";
 
 const AdminAccountsPage = lazy(() =>
@@ -55,6 +54,12 @@ const TunnelsPage = lazy(() =>
 const WebrtcPage = lazy(() =>
   import("@/routes/webrtc-page").then((module) => ({ default: module.WebrtcPage })),
 );
+const TokensPage = lazy(() =>
+  import("@/routes/tokens-page").then((module) => ({ default: module.TokensPage })),
+);
+const AuditPage = lazy(() =>
+  import("@/routes/audit-page").then((module) => ({ default: module.AuditPage })),
+);
 
 function SuspensePage({ children }: { children: React.ReactNode }) {
   return <Suspense fallback={<FullPageLoading chrome={false} />}>{children}</Suspense>;
@@ -84,8 +89,8 @@ export const router = createBrowserRouter([
       { path: "tunnels", element: <SuspensePage><TunnelsPage /></SuspensePage> },
       { path: "webrtc", element: <SuspensePage><WebrtcPage /></SuspensePage> },
       { path: "subaccounts", element: <SuspensePage><SubAccountsPage /></SuspensePage> },
-      { path: "tokens", element: <TokensPage /> },
-      { path: "audit", element: <AuditPage /> },
+      { path: "tokens", element: <SuspensePage><TokensPage /></SuspensePage> },
+      { path: "audit", element: <SuspensePage><AuditPage /></SuspensePage> },
       { path: "account", element: <AccountPage /> },
       { path: "users", element: <AdminOnly><AdminAccountsPage /></AdminOnly> },
       { path: "invites", element: <AdminOnly><AdminInvitesPage /></AdminOnly> },
