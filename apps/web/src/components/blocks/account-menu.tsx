@@ -1,0 +1,120 @@
+// FDE2E Hive web —— 账户菜单（顶栏与侧栏页脚共用的**同一份**菜单内容）
+//
+// 组合官方件：DropdownMenu + Avatar + Button。身份区显示用户名/显示名，动作区给
+// 「我的账户」「账户管理」（仅 admin）与「退出登录」（destructive）。
+// 单一实现两处呈现（顶栏头像菜单 / 侧栏页脚 NavUser），避免两份菜单各自漂移。
+import { Link, useNavigate } from "react-router";
+import { ChevronsUpDownIcon, CircleUserRoundIcon, LogOutIcon, UsersIcon } from "lucide-react";
+
+import { Avatar, AvatarFallback } from "@/components/ui/avatar";
+import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuGroup,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { SidebarMenuButton } from "@/components/ui/sidebar";
+import { useLogout } from "@/lib/hooks";
+import type { Account } from "@/lib/api";
+
+function initialOf(account: Account): string {
+  return (account.displayName || account.username || "?").slice(0, 1).toUpperCase();
+}
+
+function AccountMenuContent({ account, isAdmin }: { account: Account; isAdmin: boolean }) {
+  const logout = useLogout();
+  const navigate = useNavigate();
+  const initial = initialOf(account);
+  return (
+    <DropdownMenuContent className="w-56" align="end" sideOffset={4}>
+      <DropdownMenuGroup>
+        <DropdownMenuLabel className="font-normal">
+          <span className="flex items-center gap-2">
+            <Avatar className="size-7">
+              <AvatarFallback>{initial}</AvatarFallback>
+            </Avatar>
+            <span className="flex min-w-0 flex-col">
+              <span className="truncate font-medium">{account.displayName}</span>
+              <span className="truncate text-xs text-muted-foreground">{account.username}</span>
+            </span>
+          </span>
+        </DropdownMenuLabel>
+      </DropdownMenuGroup>
+      <DropdownMenuSeparator />
+      <DropdownMenuGroup>
+        <DropdownMenuItem render={<Link to="/account" />}>
+          <CircleUserRoundIcon />
+          我的账户
+        </DropdownMenuItem>
+        {isAdmin && (
+          <DropdownMenuItem render={<Link to="/users" />}>
+            <UsersIcon />
+            账户管理
+          </DropdownMenuItem>
+        )}
+      </DropdownMenuGroup>
+      <DropdownMenuSeparator />
+      <DropdownMenuGroup>
+        <DropdownMenuItem
+          variant="destructive"
+          disabled={logout.isPending}
+          onClick={() => {
+            void logout
+              .mutateAsync()
+              .then(() => navigate("/login", { replace: true }))
+              .catch(() => navigate("/login", { replace: true }));
+          }}
+        >
+          <LogOutIcon />
+          退出登录
+        </DropdownMenuItem>
+      </DropdownMenuGroup>
+    </DropdownMenuContent>
+  );
+}
+
+/** 顶栏形态：头像 + 用户名（窄屏只留头像）。 */
+export function AccountMenu({ account, isAdmin }: { account: Account; isAdmin: boolean }) {
+  const initial = initialOf(account);
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger
+        render={
+          <Button variant="ghost" aria-label="账户菜单">
+            <Avatar className="size-6">
+              <AvatarFallback>{initial}</AvatarFallback>
+            </Avatar>
+            <span className="hidden sm:inline">{account.displayName || account.username}</span>
+          </Button>
+        }
+      />
+      <AccountMenuContent account={account} isAdmin={isAdmin} />
+    </DropdownMenu>
+  );
+}
+
+/** 侧栏页脚形态（官方 sidebar-07 NavUser）。 */
+export function NavUser({ account, isAdmin }: { account: Account; isAdmin: boolean }) {
+  const initial = initialOf(account);
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger
+        render={<SidebarMenuButton size="lg" className="aria-expanded:bg-muted" />}
+      >
+        <Avatar>
+          <AvatarFallback>{initial}</AvatarFallback>
+        </Avatar>
+        <span className="grid flex-1 text-left text-sm leading-tight">
+          <span className="truncate font-medium">{account.displayName}</span>
+          <span className="truncate text-xs text-muted-foreground">{account.username}</span>
+        </span>
+        <ChevronsUpDownIcon className="ml-auto" />
+      </DropdownMenuTrigger>
+      <AccountMenuContent account={account} isAdmin={isAdmin} />
+    </DropdownMenu>
+  );
+}
