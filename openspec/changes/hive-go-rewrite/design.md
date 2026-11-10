@@ -1,123 +1,123 @@
 # Design: hive-go-rewrite
 
-## 1. 目标架构
+> **前提（Owner 2026-11-11 两次纠偏）**：
+> ①「不需要做任何迁移工作，因 hive 根本就没放出来用，直接破坏性更新全部删掉」——**greenfield**，
+> 无存量数据/无兼容义务/无迁移窗口；
+> ②「可以大胆重构，配合前端的优秀设计去做好后端接口的封装」——API 按**前端体验**设计
+> （BFF 形态），不是把现有 44 操作逐条翻译。
+> ③「要基于原始需求做技术调查，给出最优实现路径」——**生态调查先行**，能复用现成件就不自研。
+
+## 0. 方法论：需求 → 生态 → 最小自研边界
 
 ```
-server/                              # Go module: github.com/jixoai/fde2e-hive/server
-├─ cmd/hive/main.go                  # 单入口：serve | migrate | bootstrap-admin | spec | cli
-├─ internal/
-│  ├─ config/                        # env 解析（沿用现有变量名与语义）
-│  ├─ db/                            # pgx pool + 迁移 runner（兼容 schema_migrations）
-│  ├─ auth/                          # session / password(Argon2id PHC) / PAT / invite / cli-pkce
-│  ├─ domain/                        # accounts / capabilities / domains / tunnels / tokens / audit
-│  ├─ http/                          # 路由、中间件（鉴权/限流/审计 fail-closed/错误映射）
-│  ├─ worker/site/                   # Host 路由 + 1s 缓存 + 反代
-│  ├─ worker/tunnel/                 # frps server plugin（Login/NewProxy/NewWorkConn/CloseProxy）
-│  ├─ worker/webrtc/                 # TURN REST 凭证 + 配额 + ICE
-│  └─ spec/                          # 操作目录（单源）→ OpenAPI 生成 + 校验
-└─ go.mod
+① 需求重述（REQUIREMENTS.md）        —— 从 specs 提炼「产品要什么」，不看现有实现
+② 生态调查（三份 SURVEY 报告）        —— AUTH / HTTP-DB-CLI / EDGE-TUNNEL-TURN
+③ 决策记录（DECISION.md）            —— 每块：复用现成件 / 部分替代 / 最小自研（含触发条件）
+④ API 设计（BFF，与 hive-console-ux-v2 对齐）—— 按页面与交互设计端点，不按表结构
+⑤ 实现与验收                          —— 代码量 KPI + 契约测试 + 全量 E2E
 ```
 
-- **一个镜像、四个进程**：`hive serve api|site|tunnel|webrtc`；每个进程只加载自己的秘密
-  （api: DATABASE_URL/AUTH_SECRET；site: SITE_*；tunnel: FRPS_PLUGIN_SECRET/TUNNEL_*；
-  webrtc: TURN_SECRET）——**不合并为单进程**（保留 blast radius 与网络暴露面）。
-- 前端 `apps/web` 不变；静态产物仍由 OpenResty 或 site-worker 提供。
+**代码量 KPI（本 change 的核心指标）**：现状 4 个 Node 服务 14.7k 行（不含测试）。
+目标：**手写 Go ≤ 6k 行**（生成代码不计），并给出「相比逐行移植节省 X%」的量化对比。
+若某个自研块超过该域生态方案的 2 倍行数，回退到调查结论重选。
 
-## 2. 依赖选型
+## 1. 目标形态（待生态调查后定稿）
 
-| 用途 | 选型 | 理由 |
+```
+server/                      # Go module
+├─ cmd/hive/                 # 单入口多子命令（serve/api|site|tunnel|webrtc、migrate、spec、cli）
+├─ internal/{config,db,auth,domain,http,worker/*,spec}/
+└─ db/                       # 新基线 schema（0001 起，greenfield）
+```
+
+- 单镜像多进程或按需合并（**以生态调查结论为准**：若 site/tunnel/webrtc 可用现成件替代，
+  进程数进一步下降）。
+- 前端 `apps/web`：**UI 由 hive-console-ux-v2 重构，API 同步按其体验设计**。
+
+## 2. 数据库：全新基线（无迁移包袱）
+
+- **删除** `db/migrations/0001–0006`（better-auth 引擎表与适配痕迹）；**新增** 全新基线
+  `0001_baseline.sql`，按需求重述的领域模型设计：
+  - `accounts`（含 kind/parent/状态/角色/强改密标记）＋ `credentials`（密码哈希/来源/有效期）
+    ＋ `sessions`（不透明令牌哈希/过期/审计字段）＋ `api_tokens`（前缀/哈希/scope/过期/最后使用）
+    ＋ `invites`/`invite_redemptions` ＋ `capabilities`/`grants` ＋ `domains` ＋ `tunnels`
+    ＋ `turn_leases`（配额）＋ `audit_events`。
+  - 约束与索引按**查询形状**设计（控制台列表/过滤/分页 + 审计 range 查询），不为兼容让步。
+- 迁移工具：生态调查结论（goose/atlas/自研 runner）；纪律不变——编号升序、幂等、单事务。
+- 数据初始化：`hive bootstrap-admin` 建首个管理员（沿用现有 CLI 交互与首个管理员语义）。
+- **不写任何数据迁移脚本**；生产切换时旧库直接废弃重建（Owner 已授权破坏性更新）。
+
+## 3. API：按前端体验封装（BFF 形态）
+
+原则：**API 是产品体验的一部分**，不是表的投影。
+
+1. **页面即端点**：工作台要的一屏数据 → `GET /api/overview`（一次返回身份/配额/风险/最近活动），
+   而不是让前端并发 6 个 CRUD。
+2. **视图模型优于裸资源**：列表返回**可直接渲染**的字段（人话状态、人话摘要、相对时间、
+   可复制标识），后端完成「id → 名称」「枚举 → 语义」「事件 → 摘要」的翻译；原始值放
+   `technical` 子对象（前端折叠展示）。
+3. **错误即产品**：统一错误体 `{code, message(人话), hint, action, technical}`；错误码枚举
+   单源生成到前端类型与 CLI（禁自由字符串）。
+4. **实时**：审计/通道状态/通知提供 SSE（`GET /api/events`），断线语义在协议层定义（Last-Event-ID
+   或游标），前端只需订阅。
+5. **一次事务一件事**：创建类操作返回「完成态 + 需要一次性展示的凭据」；危险操作在契约层要求
+   显式确认参数（如 `confirm: "subdomain-label"`），由后端强校验（不依赖前端自觉）。
+6. **契约单源**：spec-first（生态调查定 ogen/oapi-codegen 流程）→ 生成服务端接口/客户端/CLI 命令树，
+   生成物零手改 + 漂移门；`openspec/specs/**` 同步更新为**新契约**的行为正本。
+
+> 与 `hive-console-ux-v2` 的接口清单（overview/审计可读化/通道健康/用量/令牌分页/能力目录/SSE）
+> 由本 change 发明并实现，两份 change 共享同一份契约文档（本仓 `openapi/hive.openapi.json`）。
+
+## 4. 生态调查范围与决策门
+
+| 域 | 调查对象（详见 `.agents/reports/hive/go-ecosystem-survey/`） | 决策门 |
 |---|---|---|
-| HTTP 路由 | `net/http`（Go 1.22 pattern mux）或 `chi` | 标准库足够；chi 仅在需要中间件链时引入 |
-| PG | `jackc/pgx/v5` + `pgxpool` | 事实标准，事务/COPY/类型支持完整 |
-| 密码 | `golang.org/x/crypto/argon2` | 直接校验现有 PHC 哈希 |
-| 契约 | `getkin/kin-openapi` | 请求/响应校验 + 生成物比对 |
-| frps plugin | `github.com/fatedier/frp/pkg/plugin/server`（仅类型） | 与 frps v0.62.1 协议同源 |
-| 日志 | `log/slog`（JSON） | 结构化、零依赖 |
-| 配置 | 环境变量（沿用现有名） | 与 compose/.env 完全兼容 |
-| 测试 | 标准 `testing` + `httptest` + 真实 PG（TEST_DATABASE_URL） | 与现有测试库隔离策略一致 |
+| 账号/认证/授权 | 完整 IdP（Zitadel/Kratos/authentik/Casdoor…）vs Go 库（scs/argon2/…）vs 薄自研 | 能力模型/子账号/邀请/PAT/CLI PKCE/审计 fail-closed 覆盖度 + 自研行数 |
+| HTTP/契约/DB/CLI | ogen vs oapi-codegen vs huma；sqlc vs ent/bun/pgx；goose/atlas；cobra/kong | 生成覆盖度 + 手写行数 + 许可/成熟度 |
+| 边缘/TUNNEL/TURN | Caddy/Traefik/OpenResty/frp 内建 vs 自研；pion/turn vs coturn | 「这块还需要自研吗」：替代/部分替代/保留（含回滚） |
+| 结果 | DECISION.md（一页纸决策表 + 每块的触发条件） | Owner 确认后进入实现 |
 
-构建：`CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w"`；
-镜像 `gcr.io/distroless/static-debian12` 或 `scratch`（含 CA 证书）。
+## 5. Auth 重新实现（greenfield；不再有迁移问题）
 
-## 3. 契约门（换实现不换行为）
+- 表与模型全新（见 §2）；密码：Argon2id（PHC 自描述，参数基线照 OWASP 档）；会话：不透明令牌
+  **哈希存储**（比现状更安全）+ HttpOnly/Secure/SameSite cookie。
+- 能力模型＝一等公民（`capability` 定义 + `grant` 授予/过期/来源），服务端派生有效能力集下发；
+  前端走 `can(x)`。
+- PAT/CLI PKCE/邀请核销（行锁 + 唯一索引 + 同事务 grants/审计）/强改密/封禁：按需求重述实现，
+  **不受现有实现约束**；审计 fail-closed（业务与审计同事务）。
+- 生态结论若推荐成熟 IdP（如 Zitadel/Kratos），则改为「IdP + 我们的能力层」组合；本 change
+  的决策门以 AUTH 调查报告为准。
 
-- 操作目录单源迁到 `server/internal/spec/operations.go`（44 操作 + audience/scopes 元数据）。
-- `hive spec emit` 生成 `openapi/hive.openapi.json`（committed）；`hive spec check` 比对字节。
-- CI：`hive spec check` + CLI `generate --check` + 针对 Go 二进制的契约测试
-  （每个操作：方法/路径/参数/状态码/错误码枚举）。
-- 过渡期 Node 门保留：两套生成物必须字节一致；B6 后移除 Node 门。
-- 不变量：两套服务签名（`x-hive-ts/x-hive-sign` 与 `x-fde2e-*`）、错误码枚举、限流/审计
-  fail-closed、`/v1/introspect` 的「凭据进 body + 原始路径验签」。
+## 6. 切换方式（greenfield 下的最简路径）
 
-## 4. Strangler 阶段
+- **不做双跑对拍**（无存量流量与数据）；改为：
+  1. 全量契约测试 + 领域单测（真 PG）；
+  2. staging（本机/隔离 compose）跑全量 E2E（web + CLI）＋ 压测基线；
+  3. 生产**一次性替换**（compose 换镜像 + 新库初始化 + bootstrap admin），旧的 Node 服务与
+     镜像直接删除；
+  4. 回滚＝回滚 compose 到旧镜像 + 旧库（保留一周快照，仅作保险，不作业务依赖）。
+- 前端同步上线（同一 change 系列）；CLI 同步发布新版本（走 fde2e-release 管线）。
 
-| 阶段 | 范围 | 验收 |
-|---|---|---|
-| B0 | Go 骨架 + 配置/DB/迁移 + spec 工具 + CI | `hive spec emit` 与现有 JSON 字节一致；迁移 0001–0006 幂等；`go test ./...` 绿 |
-| B1 | webrtc-worker | 契约测试全绿；coturn 真实 Allocate（临时凭证可用）；与 Node 对拍 24h 无差异 |
-| B2 | site-worker | Host 路由/缓存/反代一致；`app-hivsmoke1109.site.fde2e.com` 验收；p99 不劣于 Node |
-| B3 | tunnel-worker | frpc 真连全链路（Login/NewProxy/NewWorkConn/CloseProxy）；每通道令牌校验；吊销即时生效 |
-| B4 | api（含 auth） | 44 操作契约测试；登录/注册三模式/改密/邀请/令牌/CLI 授权 E2E；审计 fail-closed；限流；双跑对拍 |
-| B5 | CLI（建议） | 命令树与现版一致；PKCE 登录 + 令牌 + 产品命令 E2E |
-| B6 | 下线 Node + 镜像瘦身 + 文档 | 生产只跑 Go 镜像；内存/镜像/冷启动基线复测；回滚演练通过 |
-
-每阶段独立可上线、独立可回滚；上一版 Node 镜像保留 ≥2 周。
-
-## 5. Auth 迁移（最高风险）
-
-**现状事实**：better-auth 1.7.18 仅用 6 个 API 入口 + username/admin/apiKey 插件 + 邀请核销
-事务钩子；前端不直连 better-auth SDK；密码为 Argon2id PHC（m=19456,t=2,p=1,len=32）；
-会话为 `session` 表不透明 token + 签名 cookie；PAT 为 `apikey` 表哈希存储。
-
-**Go 方案**：
-
-1. **密码**：解析 PHC 字符串 → `argon2.IDKey` 校验；新哈希用同参数。**存量用户无感**。
-2. **会话**：`session` 表结构不变；新 cookie 名 `hive_session`（HttpOnly/Secure/SameSite=Lax），
-   token 为 32B CSPRNG 的 base64url；DB 存 token 原文（与现表语义一致）或哈希（更优，
-   但需一次性迁移——默认存哈希 + 启动时兼容旧行）。**切换窗口一次性全员重登**。
-3. **PAT**：先验证 better-auth 的 key 哈希算法；可复刻则存量令牌继续可用；不可复刻则
-   标记旧 key 失效并通知重发（构建 `apikey` 兼容读取层，切换时统一处理）。
-4. **邀请核销**：`SELECT … FOR UPDATE` + 同事务建号/预置 grants/核销记录；
-   失败 ROLLBACK，并发由行锁 + 唯一索引兜底（与现实现同语义）。
-5. **子账号/能力/mustChangePassword/CLI PKCE**：显式事务代码；能力集派生与 401 降级规则照抄规格。
-6. **审计 fail-closed**：业务写入与审计写入同事务；审计失败 → 5xx 且业务回滚。
-7. **兼容测试矩阵**：Node 写 → Go 读；Go 写 → Node 读（切换前）；覆盖登录/注册/改密/邀请/
-   令牌/CLI 授权/封禁/能力变更。
-
-## 6. 数据与迁移
-
-- 迁移文件与 runner 语义不变（编号升序、单事务、`schema_migrations` 幂等）。
-- Go 只执行既有迁移；新增迁移只增列/索引，不改既有语义。
-- 双写禁用：同一时刻只有一个实现写库（切换窗口用维护页/只读模式，避免双写）。
-
-## 7. 部署与回滚
+## 7. 部署与资源目标
 
 ```
-本机:  GOOS=linux go build → docker build（distroless, 二进制 COPY）
-      docker save | ssh fde2e-cloud 'docker load'
-服务器: docker compose up -d（不 build；无 node/pnpm 依赖）
+本机:  go build（CGO_ENABLED=0）→ 镜像（distroless）→ docker save | ssh | docker load
+服务器: docker compose up -d（零编译；无 node/pnpm）
 ```
-
-- 镜像 tag＝`<git-short>-<timestamp>`；compose 记录 `HIVE_IMAGE_TAG`。
-- 回滚：`HIVE_IMAGE_TAG=<上一版> docker compose up -d`（<5 分钟）。
-- 部署锁与内存预检由 `ops-deploy-hardening` 提供（先决）。
-
-## 8. 性能与资源预算
 
 | 指标 | 现状 | 目标 |
 |---|---|---|
-| hive 常驻内存 | ≈247MB | ≤90MB |
-| 镜像大小 | ≈4×400MB | 1×≈20MB |
+| hive 常驻内存 | ≈247MB（7 容器） | ≤90MB（进程数由生态结论定，目标 ≤4） |
+| 镜像 | 4×≈400MB | 1×≈20MB |
 | 冷启动 | 秒级 | <100ms |
-| 依赖运行时 | Node 24 | 无（静态二进制） |
-| 生产机编译 | 是 | **否** |
+| 生产机编译 | 是 | 否 |
 
-## 9. 风险与缓解
+## 8. 风险与缓解
 
 | 风险 | 缓解 |
 |---|---|
-| 行为回归 | 契约测试 + 双跑对拍 + 逐服务切换 + 回滚镜像 |
-| auth 切换故障 | 一次性重登 + PAT 重发预案 + 兼容矩阵 + 维护窗口 |
-| frps plugin 协议偏差 | 用官方 Go 协议类型 + e2e 真连（frpc 容器） |
-| 代理缓存语义差异 | 指纹/ETag/1s 缓存行为对拍；不做「优化性改动」 |
-| 双栈维护成本 | 过渡期 ≤1 个发布周期，B6 立即删 Node 实现 |
+| 「大胆重构」导致需求漂移 | 需求重述文档 + specs 同步更新为行为正本；每域对照验收 |
+| 生态选型踩坑（IdP 过重/库不成器） | 三份调查报告 + 决策表 + 触发条件；先做 2 天原型验证关键假设（spike） |
+| 一次性替换放大故障半径 | staging 全量 E2E + 压测 + 旧镜像/旧库一周保险 + 发布窗口 |
+| 复用现成件引入不可控依赖（许可/维护） | 决策表强制列许可与维护度；AGPL/SSPL 直接否决 |
+| 进程/容器重排影响秘密分权 | 决策表单列「秘密边界」检查项 |
