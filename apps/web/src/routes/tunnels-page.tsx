@@ -74,6 +74,8 @@ import {
   useTunnels,
 } from "@/lib/hooks";
 
+import { useScope } from "@/lib/scope";
+
 const STICKY_ACTIONS_HEAD = "sticky right-0 border-l bg-muted";
 const STICKY_ACTIONS_CELL = "sticky right-0 border-l bg-background group-hover:bg-muted/50";
 
@@ -109,10 +111,9 @@ function StatusBadge({ status }: { status: TunnelStatus }) {
 
 export function TunnelsPage() {
   const me = useMe();
-  const isAdmin = String(me.data?.account.role ?? "")
-    .split(",")
-    .map((role) => role.trim())
-    .includes("admin");
+  /* 作用域切换器（spec console-ux）：`全站` 视图才看得到「所有者」列与全库数据。 */
+  const { scope } = useScope();
+  const showOwner = scope === "all";
 
   const [page, setPage] = useState(1);
   const pageSize = 20;
@@ -125,7 +126,7 @@ export function TunnelsPage() {
     setPage(1);
   }, [status]);
 
-  const query = useTunnels({ page, pageSize, status, all: isAdmin });
+  const query = useTunnels({ page, pageSize, status, all: showOwner });
   const items = useMemo(() => query.data?.items ?? [], [query.data]);
   const total = query.data?.total ?? 0;
   const pageCount = Math.max(1, Math.ceil(total / pageSize));
@@ -142,7 +143,7 @@ export function TunnelsPage() {
           <p className="text-sm text-muted-foreground">
             {query.isError
               ? "列表暂不可用"
-              : `共 ${total} 条通道${isAdmin ? "（全站视图）" : ""}；域名形如 <service>-<username>.site.fde2e.com`}
+              : `共 ${total} 条通道${showOwner ? "（全站视图）" : ""}；域名形如 <service>-<username>.site.fde2e.com`}
           </p>
         </div>
         <Button size="sm" onClick={() => setCreateOpen(true)} disabled={!me.data?.account.username}>
@@ -207,7 +208,7 @@ export function TunnelsPage() {
               <TableHeader className="bg-muted">
                 <TableRow>
                   <TableHead>域名</TableHead>
-                  {isAdmin && <TableHead>所有者</TableHead>}
+                  {showOwner && <TableHead>所有者</TableHead>}
                   <TableHead>服务</TableHead>
                   <TableHead>本地目标</TableHead>
                   <TableHead>状态</TableHead>
@@ -221,14 +222,14 @@ export function TunnelsPage() {
                 {query.isPending && items.length === 0 ? (
                   Array.from({ length: 4 }).map((_, index) => (
                     <TableRow key={`skeleton-${index}`}>
-                      <TableCell colSpan={isAdmin ? 7 : 6}>
+                      <TableCell colSpan={showOwner ? 7 : 6}>
                         <Skeleton className="h-6 w-full" />
                       </TableCell>
                     </TableRow>
                   ))
                 ) : items.length === 0 ? (
                   <TableRow>
-                    <TableCell colSpan={isAdmin ? 7 : 6} className="whitespace-normal">
+                    <TableCell colSpan={showOwner ? 7 : 6} className="whitespace-normal">
                       <Empty className="border-0">
                         <EmptyHeader>
                           <EmptyMedia variant="icon">
@@ -268,7 +269,7 @@ export function TunnelsPage() {
                           </div>
                         </div>
                       </TableCell>
-                      {isAdmin && (
+                      {showOwner && (
                         <TableCell className="text-muted-foreground">{channel.username}</TableCell>
                       )}
                       <TableCell>

@@ -1,16 +1,29 @@
 // FDE2E Hive web —— 路由表（react-router 8 createBrowserRouter）
 //
-// /register、/login 公共；/、/change-password 需登录（强改密门内重定向）；/admin/* 仅 admin。
-// 管理台四页走 React.lazy 分包（公开页首屏不含管理台代码）。
+// **扁平 canonical 表**（spec console-ux「作用域切换器与真源唯一」/ design §2.2）：
+// 每个对象概念只有一个 canonical 路径，数据随顶栏作用域切换器变化；**不再**为同一
+// 概念维护「用户页 + 管理页」两套注册（旧 `/admin/*` 一律收敛）。
+//
+// 公共页（/login、/register）与强改密页（/change-password）走各自独立品牌壳；
+// 其余全部登录页共用 `AppShell` 一套壳。管理组页面用 `RequireAdmin` 逐路由包裹。
+//
+// 懒加载：非首屏页 `React.lazy` 分包（首屏不含管理台/列表页代码）。
 import { Suspense, lazy } from "react";
 import { Navigate, createBrowserRouter } from "react-router";
 
 import { AccountPage } from "@/routes/account-page";
-import { AdminLayout } from "@/routes/admin/admin-layout";
-import { AuthedShell } from "@/routes/authed-shell";
+import { AppShell } from "@/routes/app-shell";
 import { ChangePasswordPage } from "@/routes/change-password-page";
-import { FullPageLoading, NotFoundPage, RedirectIfAuthenticated, RequireAdmin, RequireAuth } from "@/routes/guards";
+import { DashboardPage } from "@/routes/dashboard-page";
+import {
+  FullPageLoading,
+  NotFoundPage,
+  RedirectIfAuthenticated,
+  RequireAdmin,
+  RequireAuth,
+} from "@/routes/guards";
 import { LoginPage } from "@/routes/login-page";
+import { AuditPage, TokensPage } from "@/routes/placeholder-pages";
 import { RegisterPage } from "@/routes/register-page";
 
 const AdminAccountsPage = lazy(() =>
@@ -46,119 +59,55 @@ function SuspensePage({ children }: { children: React.ReactNode }) {
   return <Suspense fallback={<FullPageLoading chrome={false} />}>{children}</Suspense>;
 }
 
+/** 管理组页面（仅 admin；非 admin 落「权限不足」归位态）。 */
+function AdminOnly({ children }: { children: React.ReactNode }) {
+  return (
+    <RequireAdmin>
+      <SuspensePage>{children}</SuspensePage>
+    </RequireAdmin>
+  );
+}
+
 export const router = createBrowserRouter([
   {
     path: "/",
     element: (
       <RequireAuth>
-        <AuthedShell />
+        <AppShell />
       </RequireAuth>
     ),
     children: [
-      { index: true, element: <AccountPage /> },
-      {
-        path: "domains",
-        element: (
-          <SuspensePage>
-            <DomainsPage />
-          </SuspensePage>
-        ),
-      },
-      {
-        path: "subaccounts",
-        element: (
-          <SuspensePage>
-            <SubAccountsPage />
-          </SuspensePage>
-        ),
-      },
-      {
-        path: "tunnels",
-        element: (
-          <SuspensePage>
-            <TunnelsPage />
-          </SuspensePage>
-        ),
-      },
-      {
-        path: "webrtc",
-        element: (
-          <SuspensePage>
-            <WebrtcPage />
-          </SuspensePage>
-        ),
-      },
+      { index: true, element: <DashboardPage /> },
+      { path: "domains", element: <SuspensePage><DomainsPage /></SuspensePage> },
+      { path: "tunnels", element: <SuspensePage><TunnelsPage /></SuspensePage> },
+      { path: "webrtc", element: <SuspensePage><WebrtcPage /></SuspensePage> },
+      { path: "subaccounts", element: <SuspensePage><SubAccountsPage /></SuspensePage> },
+      { path: "tokens", element: <TokensPage /> },
+      { path: "audit", element: <AuditPage /> },
+      { path: "account", element: <AccountPage /> },
+      { path: "users", element: <AdminOnly><AdminAccountsPage /></AdminOnly> },
+      { path: "invites", element: <AdminOnly><AdminInvitesPage /></AdminOnly> },
+      { path: "capabilities", element: <AdminOnly><AdminCapabilitiesPage /></AdminOnly> },
+      { path: "settings", element: <AdminOnly><AdminSettingsPage /></AdminOnly> },
     ],
   },
+  /* 旧管理台路径收敛（服务端 308 见 deploy/hive/nginx/hive.fde2e.com.conf；
+     这里是 SPA 内直访的兜底重定向，保持旧链接可达）。 */
+  { path: "/admin", element: <Navigate to="/users" replace /> },
+  { path: "/admin/accounts", element: <Navigate to="/users" replace /> },
+  { path: "/admin/domains", element: <Navigate to="/domains" replace /> },
+  { path: "/admin/subaccounts", element: <Navigate to="/subaccounts" replace /> },
+  { path: "/admin/invites", element: <Navigate to="/invites" replace /> },
+  { path: "/admin/capabilities", element: <Navigate to="/capabilities" replace /> },
+  { path: "/admin/settings", element: <Navigate to="/settings" replace /> },
   {
-    /* 改密页自带独立品牌壳（与登录/注册同构）——不挂 AuthedShell，避免双品牌头。 */
+    /* 改密页自带独立品牌壳（与登录/注册同构）——不挂 AppShell，避免双品牌头。 */
     path: "/change-password",
     element: (
       <RequireAuth>
         <ChangePasswordPage />
       </RequireAuth>
     ),
-  },
-  {
-    path: "/admin",
-    element: (
-      <RequireAuth>
-        <RequireAdmin>
-          <AdminLayout />
-        </RequireAdmin>
-      </RequireAuth>
-    ),
-    children: [
-      { index: true, element: <Navigate to="/admin/accounts" replace /> },
-      {
-        path: "accounts",
-        element: (
-          <SuspensePage>
-            <AdminAccountsPage />
-          </SuspensePage>
-        ),
-      },
-      {
-        path: "invites",
-        element: (
-          <SuspensePage>
-            <AdminInvitesPage />
-          </SuspensePage>
-        ),
-      },
-      {
-        path: "capabilities",
-        element: (
-          <SuspensePage>
-            <AdminCapabilitiesPage />
-          </SuspensePage>
-        ),
-      },
-      {
-        path: "settings",
-        element: (
-          <SuspensePage>
-            <AdminSettingsPage />
-          </SuspensePage>
-        ),
-      },
-      {
-        path: "domains",
-        element: (
-          <SuspensePage>
-            <DomainsPage />
-          </SuspensePage>
-        ),
-      },
-      {
-        path: "subaccounts",
-        element: (
-          <SuspensePage>
-            <SubAccountsPage />
-          </SuspensePage>
-        ),
-      },
-    ],
   },
   {
     path: "/register",

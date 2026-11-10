@@ -3,6 +3,12 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <!-- 品牌元信息（spec console-ux「品牌元信息」）：favicon.svg＝BrandMark 同构几何（单色可辨识）；
+         theme-color 亮/暗两套，与 vendor 页面底色同源（light oklch(0.925 0.007 265)≈#e4e6eb /
+         dark oklch(0.16 0 0)≈#0d0d0d）。 -->
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <meta name="theme-color" content="#e4e6eb" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#0d0d0d" media="(prefers-color-scheme: dark)" />
     <title>FDE2E Hive</title>
   </head>
   <body>
