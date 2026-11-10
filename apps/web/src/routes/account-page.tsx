@@ -49,6 +49,7 @@ import { Item, ItemContent, ItemDescription, ItemGroup, ItemTitle } from "@/comp
 import { Separator } from "@/components/ui/separator";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
+import { capabilityLabelInfo } from "@/lib/capability-labels";
 import { useLogout, useMe } from "@/lib/hooks";
 
 function InfoRow({
@@ -98,6 +99,18 @@ const CAPABILITY_SOURCE_LABELS: Record<string, string> = {
   manual: "手动分配",
 };
 
+/** 能力有效期文案：永久 / 有效期至 X / 已过期（时间解析失败不直出 Invalid Date）。 */
+function capabilityExpiryLabel(
+  expiresAt: string | null,
+  now: number,
+): { text: string; expired: boolean } {
+  if (!expiresAt) return { text: "永久有效", expired: false };
+  const ts = new Date(expiresAt).getTime();
+  if (!Number.isFinite(ts)) return { text: "有效期未知", expired: false };
+  if (ts <= now) return { text: `已过期（${format(ts, "yyyy-MM-dd HH:mm")}）`, expired: true };
+  return { text: `有效期至 ${format(ts, "yyyy-MM-dd HH:mm")}`, expired: false };
+}
+
 export function AccountPage() {
   const me = useMe();
   const logout = useLogout();
@@ -131,6 +144,7 @@ export function AccountPage() {
   }
 
   const { account, capabilities } = me.data;
+  const now = Date.now();
   const isAdmin = String(account.role ?? "")
     .split(",")
     .map((role) => role.trim())
@@ -266,23 +280,46 @@ export function AccountPage() {
             </Empty>
           ) : (
             <ItemGroup>
-              {capabilities.map((capability) => (
-                <Item key={capability.capability} variant="outline" size="sm">
-                  <ItemContent>
-                    <ItemTitle className="font-mono break-all">{capability.capability}</ItemTitle>
-                    <ItemDescription>
-                      {capability.expiresAt
-                        ? `有效期至 ${format(new Date(capability.expiresAt), "yyyy-MM-dd HH:mm")}`
-                        : "永久有效"}
-                    </ItemDescription>
-                  </ItemContent>
-                  <Badge variant={capability.inheritedFromParent ? "outline" : "secondary"}>
-                    {capability.inheritedFromParent
-                      ? "继承自主账号"
-                      : (CAPABILITY_SOURCE_LABELS[capability.source] ?? "手动分配")}
-                  </Badge>
-                </Item>
-              ))}
+              {capabilities.map((capability) => {
+                const info = capabilityLabelInfo(capability.capability);
+                const expiry = capabilityExpiryLabel(capability.expiresAt, now);
+                return (
+                  <Item
+                    key={capability.capability}
+                    role="listitem"
+                    variant="outline"
+                    size="sm"
+                    title={
+                      info.known
+                        ? `${info.label} · 技术标识 ${capability.capability}`
+                        : `未知能力 ${capability.capability}`
+                    }
+                  >
+                    <ItemContent>
+                      <ItemTitle className={info.known ? undefined : "font-mono break-all"}>
+                        {info.label}
+                        {info.known ? null : (
+                          <Badge variant="outline" className="text-muted-foreground">
+                            未知能力
+                          </Badge>
+                        )}
+                      </ItemTitle>
+                      <ItemDescription
+                        className={expiry.expired ? "text-destructive" : undefined}
+                      >
+                        {expiry.text}
+                      </ItemDescription>
+                    </ItemContent>
+                    <Badge
+                      variant={capability.inheritedFromParent ? "outline" : "secondary"}
+                    >
+                      {capability.inheritedFromParent
+                        ? "继承自主账号"
+                        : (CAPABILITY_SOURCE_LABELS[capability.source] ?? "手动分配")}
+                    </Badge>
+                  </Item>
+                );
+              })}
             </ItemGroup>
           )}
         </CardContent>

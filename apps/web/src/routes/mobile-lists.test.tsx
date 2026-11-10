@@ -181,6 +181,7 @@ describe("390 断点卡片化", () => {
             { capability: "chat.basic", source: "manual", expiresAt: null },
             { capability: "files.read", source: "invite", expiresAt: "2099-01-01T00:00:00.000Z" },
             { capability: "ops.custom", source: "manual", expiresAt: null },
+            { capability: "ops.legacy", source: "manual", expiresAt: "2020-01-01T00:00:00.000Z" },
           ],
         });
       }
@@ -192,11 +193,13 @@ describe("390 断点卡片化", () => {
     expect(await screen.findByText("基础对话")).toBeInTheDocument();
     expect(screen.getByText("读取文件")).toBeInTheDocument();
     expect(screen.getByText(/有效期至 2099-01-01/)).toBeInTheDocument();
+    expect(screen.getByText(/已过期（2020-01-01/)).toBeInTheDocument();
     /* 未知能力不伪装：原文 +「未知能力」标注。 */
     expect(screen.getByText("ops.custom")).toBeInTheDocument();
-    expect(screen.getByText("未知能力")).toBeInTheDocument();
+    expect(screen.getByText("ops.legacy")).toBeInTheDocument();
+    expect(screen.getAllByText("未知能力")).toHaveLength(2);
 
     const list = screen.getByRole("list");
-    expect(within(list).getAllByRole("listitem")).toHaveLength(3);
+    expect(within(list).getAllByRole("listitem")).toHaveLength(4);
   });
 });

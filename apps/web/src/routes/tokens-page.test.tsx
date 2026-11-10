@@ -77,7 +77,11 @@ describe("TokensPage", () => {
 
     expect(await screen.findByText("CI 部署")).toBeInTheDocument();
     expect(screen.getByText("hive_ci…")).toBeInTheDocument();
-    expect(screen.getByText("domains:read")).toBeInTheDocument();
+    /* 一级视图是人话标签；原始 scope 只作为技术标识出现在 title。 */
+    expect(screen.getByText("读取域名")).toBeInTheDocument();
+    expect(screen.getByText("读取 API 令牌")).toBeInTheDocument();
+    expect(screen.queryByText("domains:read")).toBeNull();
+    expect(screen.getByTitle("读取域名 · 技术标识 domains:read")).toBeInTheDocument();
     expect(screen.getByText("从未使用")).toBeInTheDocument();
     expect(screen.getByText("已过期")).toBeInTheDocument();
     expect(screen.getByText("共 2 枚令牌")).toBeInTheDocument();

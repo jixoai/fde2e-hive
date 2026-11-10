@@ -71,6 +71,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { capabilityLabel, capabilityLabelInfo } from "@/lib/capability-labels";
 import { Spinner } from "@/components/ui/spinner";
 import {
   Table,
@@ -112,34 +113,25 @@ type ScopeOption = {
 
 /**
  * scope 白名单（与后端 auth/tokenScopes.ts 一一对应）：人话标签 + 一句用途。
+ * 标签文本单源在 `lib/capability-labels.ts`（与「我的账户」能力清单共用），避免两页漂移。
  * 读/写分组是**权限风险**的分界线——写权限可修改或删除资源，必须显式揭示。
  */
-const SCOPE_OPTIONS: ReadonlyArray<ScopeOption> = [
-  { value: "account:read", label: "读取账户信息", description: "读取账户资料与身份", group: "read" },
-  { value: "audit:read", label: "读取审计日志", description: "查看自己的操作记录", group: "read" },
-  { value: "domains:read", label: "读取域名", description: "查看域名列表与状态", group: "read" },
-  {
-    value: "tunnels:read",
-    label: "读取通道",
-    description: "查看通道列表与连接配置",
-    group: "read",
-  },
-  {
-    value: "turn:read",
-    label: "领取 TURN 凭证",
-    description: "申请临时 TURN 凭证（计入日额度）",
-    group: "read",
-  },
-  {
-    value: "tokens:read",
-    label: "读取 API 令牌",
-    description: "查看令牌列表与元数据",
-    group: "read",
-  },
-  { value: "domains:write", label: "管理域名", description: "申请或释放域名", group: "write" },
-  { value: "tunnels:write", label: "管理通道", description: "创建或吊销通道", group: "write" },
-  { value: "tokens:write", label: "管理 API 令牌", description: "创建或吊销令牌", group: "write" },
-];
+const SCOPE_OPTION_META = [
+  { value: "account:read", description: "读取账户资料与身份", group: "read" },
+  { value: "audit:read", description: "查看自己的操作记录", group: "read" },
+  { value: "domains:read", description: "查看域名列表与状态", group: "read" },
+  { value: "tunnels:read", description: "查看通道列表与连接配置", group: "read" },
+  { value: "turn:read", description: "申请临时 TURN 凭证（计入日额度）", group: "read" },
+  { value: "tokens:read", description: "查看令牌列表与元数据", group: "read" },
+  { value: "domains:write", description: "申请或释放域名", group: "write" },
+  { value: "tunnels:write", description: "创建或吊销通道", group: "write" },
+  { value: "tokens:write", description: "创建或吊销令牌", group: "write" },
+] as const satisfies ReadonlyArray<{ value: string; description: string; group: ScopeGroup }>;
+
+const SCOPE_OPTIONS: ReadonlyArray<ScopeOption> = SCOPE_OPTION_META.map((option) => ({
+  ...option,
+  label: capabilityLabel(option.value),
+}));
 
 const READ_SCOPES = SCOPE_OPTIONS.filter((option) => option.group === "read").map(
   (option) => option.value,
@@ -185,7 +177,7 @@ function sameScopeSet(candidate: ReadonlyArray<string>, selected: ReadonlySet<st
 }
 
 function scopeLabel(value: string): string {
-  return SCOPE_OPTIONS.find((option) => option.value === value)?.label ?? value;
+  return capabilityLabel(value);
 }
 
 const statusLabel = {
@@ -226,6 +218,45 @@ function StatusBadge({ status }: { status: TokenStatus }) {
   );
 }
 
+/**
+ * 作用域徽章（桌面表格与 390 卡片共用）：一级视图只显示人话，原始标识只进 `title`
+ * （移动端无 hover，但一级人话本身已自解释；技术标识另在创建向导「技术标识」折叠可查）。
+ * 未收录的标识不伪装：原文 +「未知作用域」提示。
+ */
+function ScopeBadges({
+  scopes,
+  emptyText = "—",
+  className,
+}: {
+  scopes: ReadonlyArray<string>;
+  emptyText?: string;
+  className?: string;
+}) {
+  if (scopes.length === 0) {
+    return <span className="text-muted-foreground">{emptyText}</span>;
+  }
+  return (
+    <div className={cn("flex flex-wrap gap-1", className)}>
+      {scopes.map((value) => {
+        const info = capabilityLabelInfo(value);
+        return (
+          <Badge
+            key={value}
+            variant="outline"
+            className={cn("font-normal", !info.known && "border-dashed")}
+            title={info.known ? `${info.label} · 技术标识 ${value}` : `未知作用域 ${value}`}
+          >
+            {info.label}
+            {info.known ? null : (
+              <span className="text-xs text-muted-foreground">（未知作用域）</span>
+            )}
+          </Badge>
+        );
+      })}
+    </div>
+  );
+}
+
 export function TokensPage() {
   const { scope } = useScope();
   const isMobile = useIsMobile();
@@ -244,7 +275,10 @@ export function TokensPage() {
       const status = tokenStatus(token, now);
       if (list.status !== "all" && status !== list.status) return false;
       if (!needle) return true;
-      const haystack = `${token.name ?? ""} ${token.start ?? ""}`.toLowerCase();
+      const haystack =
+        `${token.name ?? ""} ${token.start ?? ""} ${token.scopes.join(" ")} ${token.scopes
+          .map(scopeLabel)
+          .join(" ")}`.toLowerCase();
       return haystack.includes(needle);
     });
   }, [items, list.search, list.status, now]);
@@ -325,7 +359,7 @@ export function TokensPage() {
             <SearchIcon />
           </InputGroupAddon>
           <InputGroupInput
-            placeholder="搜索名称或前缀"
+            placeholder="搜索名称、前缀或作用域"
             aria-label="搜索 API 令牌"
             value={list.searchInput}
             onChange={(event) => list.setSearchInput(event.target.value)}
@@ -415,17 +449,7 @@ export function TokensPage() {
                             {token.expiresAt ? `到期 ${formatTime(token.expiresAt)}` : "不过期"}
                           </span>
                         </div>
-                        <div className="flex flex-wrap gap-1">
-                          {token.scopes.length === 0 ? (
-                            <span className="text-xs text-muted-foreground">无作用域</span>
-                          ) : (
-                            token.scopes.map((scopeValue) => (
-                              <Badge key={scopeValue} variant="outline" className="font-mono">
-                                {scopeValue}
-                              </Badge>
-                            ))
-                          )}
-                        </div>
+                        <ScopeBadges scopes={token.scopes} emptyText="无作用域" />
                         <p className="text-xs text-muted-foreground">
                           创建 {formatTime(token.createdAt)} ·{" "}
                           {token.lastRequest
@@ -473,25 +497,7 @@ export function TokensPage() {
                           {token.start ? `${token.start}…` : "—"}
                         </TableCell>
                         <TableCell>
-                          <div className="flex max-w-56 flex-wrap gap-1">
-                            {token.scopes.length === 0 ? (
-                              <span className="text-muted-foreground">—</span>
-                            ) : (
-                              token.scopes.map((scopeValue) => (
-                                <Badge
-                                  key={scopeValue}
-                                  variant="outline"
-                                  className="font-mono"
-                                  title={
-                                    SCOPE_OPTIONS.find((option) => option.value === scopeValue)
-                                      ?.label ?? scopeValue
-                                  }
-                                >
-                                  {scopeValue}
-                                </Badge>
-                              ))
-                            )}
-                          </div>
+                          <ScopeBadges scopes={token.scopes} className="max-w-56" />
                         </TableCell>
                         <TableCell className="text-muted-foreground">
                           {formatTime(token.createdAt)}
@@ -772,163 +778,187 @@ function CreateTokenDialog({
             </DialogDescription>
           </DialogHeader>
 
-          <div className="flex max-h-96 flex-col gap-4 overflow-y-auto pr-1 sm:max-h-128">
-            {serverError ? (
-              <Alert variant="destructive">
-                <AlertTitle>创建失败</AlertTitle>
-                <AlertDescription>{serverError}</AlertDescription>
-              </Alert>
-            ) : null}
+          {/* 滚动区独立于标题/页脚，并以顶部/底部渐隐遮罩包边：任意滚动位置都不出现硬切。 */}
+          <div className="relative">
+            <div className="flex max-h-96 flex-col gap-4 overflow-y-auto px-1 py-3 sm:max-h-128">
+              {serverError ? (
+                <Alert variant="destructive">
+                  <AlertTitle>创建失败</AlertTitle>
+                  <AlertDescription>{serverError}</AlertDescription>
+                </Alert>
+              ) : null}
 
-            <Field data-invalid={nameError ? true : undefined}>
-              <FieldLabel htmlFor="token-name">名称</FieldLabel>
-              <Input
-                id="token-name"
-                placeholder="例如：CI 部署"
-                maxLength={64}
-                value={name}
-                aria-invalid={nameError ? true : undefined}
-                onChange={(event) => setName(event.target.value)}
-              />
-              {nameError ? (
-                <FieldError>{nameError}</FieldError>
-              ) : (
-                <FieldDescription>用于识别令牌用途；吊销时需键入此名称。</FieldDescription>
-              )}
-            </Field>
+              <Field data-invalid={nameError ? true : undefined}>
+                <FieldLabel htmlFor="token-name">名称</FieldLabel>
+                <Input
+                  id="token-name"
+                  placeholder="例如：CI 部署"
+                  maxLength={64}
+                  value={name}
+                  aria-invalid={nameError ? true : undefined}
+                  onChange={(event) => setName(event.target.value)}
+                />
+                {nameError ? (
+                  <FieldError>{nameError}</FieldError>
+                ) : (
+                  <FieldDescription>用于识别令牌用途；吊销时需键入此名称。</FieldDescription>
+                )}
+              </Field>
 
-            <Field data-invalid={scopesError ? true : undefined}>
-              <FieldLabel>作用域</FieldLabel>
-              <div className="flex flex-wrap gap-2" role="group" aria-label="作用域预设">
-                {SCOPE_PRESETS.map((preset) => {
-                  const active = sameScopeSet(preset.scopes, selectedSet);
-                  return (
-                    <Button
-                      key={preset.id}
-                      type="button"
-                      size="sm"
-                      variant={active ? "default" : "outline"}
-                      aria-pressed={active}
-                      title={preset.description}
-                      onClick={() => applyPreset(preset.scopes)}
-                    >
-                      {preset.label}
-                    </Button>
-                  );
-                })}
-              </div>
-
-              {(["read", "write"] as const).map((group) => (
-                <div key={group} className="flex flex-col gap-2">
-                  <div className="flex flex-wrap items-baseline justify-between gap-2">
-                    <span className="text-xs font-medium text-muted-foreground">
-                      {SCOPE_GROUP_META[group].label}
-                      <span className="ml-1 font-normal">
-                        （{SCOPE_OPTIONS.filter((option) => option.group === group).length} 项）
-                      </span>
-                    </span>
-                    <span className="text-xs text-muted-foreground">
-                      {SCOPE_GROUP_META[group].description}
-                    </span>
-                  </div>
-                  <div className="flex flex-col gap-2" role="group" aria-label={SCOPE_GROUP_META[group].label}>
-                    {SCOPE_OPTIONS.filter((option) => option.group === group).map((option) => (
-                      <label
-                        key={option.value}
-                        className={cn(
-                          "flex items-start gap-2 rounded-md border px-3 py-2 text-sm",
-                          option.group === "write" && "border-destructive/40",
-                        )}
+              <Field data-invalid={scopesError ? true : undefined}>
+                <FieldLabel>作用域</FieldLabel>
+                <div className="flex flex-wrap gap-2" role="group" aria-label="作用域预设">
+                  {SCOPE_PRESETS.map((preset) => {
+                    const active = sameScopeSet(preset.scopes, selectedSet);
+                    return (
+                      <Button
+                        key={preset.id}
+                        type="button"
+                        size="sm"
+                        variant={active ? "default" : "outline"}
+                        aria-pressed={active}
+                        title={preset.description}
+                        onClick={() => applyPreset(preset.scopes)}
                       >
-                        <Checkbox
-                          className="mt-0.5"
-                          aria-label={option.label}
-                          checked={scopes.includes(option.value)}
-                          onCheckedChange={(checked) => toggleScope(option.value, checked === true)}
-                        />
-                        <span className="flex min-w-0 flex-col gap-0.5">
-                          <span className="flex flex-wrap items-center gap-1.5">
-                            <span className="font-medium">{option.label}</span>
-                            {option.group === "write" ? (
-                              <Badge variant="destructive">写权限</Badge>
-                            ) : null}
-                          </span>
-                          <span className="text-xs text-muted-foreground">
-                            {option.description}
-                          </span>
-                        </span>
-                      </label>
-                    ))}
-                  </div>
+                        {preset.label}
+                      </Button>
+                    );
+                  })}
                 </div>
-              ))}
 
-              <p className="text-xs text-muted-foreground">
-                将授予 {scopes.length} / {ALL_SCOPES.length} 项作用域
-                {selectedWrite.length > 0
-                  ? `，其中 ${selectedWrite.length} 项可修改或删除资源`
-                  : "（不含写权限）"}
-                。
-              </p>
+                {(["read", "write"] as const).map((group) => (
+                  <div key={group} className="flex flex-col gap-2">
+                    <div className="flex flex-wrap items-baseline justify-between gap-2">
+                      <span className="text-xs font-medium text-muted-foreground">
+                        {SCOPE_GROUP_META[group].label}
+                        <span className="ml-1 font-normal">
+                          （{SCOPE_OPTIONS.filter((option) => option.group === group).length} 项）
+                        </span>
+                      </span>
+                      <span className="text-xs text-muted-foreground">
+                        {SCOPE_GROUP_META[group].description}
+                      </span>
+                    </div>
+                    <div className="flex flex-col gap-2" role="group" aria-label={SCOPE_GROUP_META[group].label}>
+                      {SCOPE_OPTIONS.filter((option) => option.group === group).map((option) => {
+                        const checked = scopes.includes(option.value);
+                        const isWrite = option.group === "write";
+                        return (
+                          <label
+                            key={option.value}
+                            className={cn(
+                              "flex items-start gap-2 rounded-md border px-3 py-2 text-sm transition-colors",
+                              isWrite && checked
+                                ? "border-destructive/60 bg-destructive/5"
+                                : "border-border",
+                            )}
+                          >
+                            <Checkbox
+                              className="mt-0.5"
+                              aria-label={option.label}
+                              checked={checked}
+                              onCheckedChange={(next) => toggleScope(option.value, next === true)}
+                            />
+                            <span className="flex min-w-0 flex-col gap-0.5">
+                              <span className="flex flex-wrap items-center gap-1.5">
+                                <span className="font-medium">{option.label}</span>
+                                {isWrite ? (
+                                  <Badge
+                                    variant={checked ? "destructive" : "outline"}
+                                    className={
+                                      checked ? undefined : "border-destructive/40 text-destructive"
+                                    }
+                                  >
+                                    写权限
+                                  </Badge>
+                                ) : null}
+                              </span>
+                              <span className="text-xs text-muted-foreground">
+                                {option.description}
+                              </span>
+                            </span>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ))}
 
-              <Collapsible>
-                <CollapsibleTrigger className="inline-flex items-center gap-1 text-xs text-muted-foreground underline-offset-4 hover:text-foreground hover:underline">
-                  查看技术标识（供脚本对照）
-                  <ChevronDownIcon aria-hidden="true" className="size-3.5" />
-                </CollapsibleTrigger>
-                <CollapsibleContent>
-                  <dl className="mt-2 grid grid-cols-1 gap-1 rounded-md border bg-muted/40 p-3 text-xs sm:grid-cols-2">
-                    {SCOPE_OPTIONS.map((option) => (
-                      <div key={option.value} className="flex items-baseline justify-between gap-2">
-                        <dt className="text-muted-foreground">{option.label}</dt>
-                        <dd className="font-mono text-foreground">{option.value}</dd>
-                      </div>
-                    ))}
-                  </dl>
-                </CollapsibleContent>
-              </Collapsible>
+                <p className="text-xs text-muted-foreground">
+                  将授予 {scopes.length} / {ALL_SCOPES.length} 项作用域
+                  {selectedWrite.length > 0
+                    ? `，其中 ${selectedWrite.length} 项可修改或删除资源`
+                    : "（不含写权限）"}
+                  。
+                </p>
 
-              {scopesError ? (
-                <FieldError>{scopesError}</FieldError>
-              ) : (
-                <FieldDescription>
-                  默认只勾选读取类；勾选管理类会让令牌获得写权限，创建前会再次确认。
-                </FieldDescription>
-              )}
-            </Field>
+                <Collapsible>
+                  <CollapsibleTrigger className="inline-flex items-center gap-1 text-xs text-muted-foreground underline-offset-4 hover:text-foreground hover:underline">
+                    查看技术标识（供脚本对照）
+                    <ChevronDownIcon aria-hidden="true" className="size-3.5" />
+                  </CollapsibleTrigger>
+                  <CollapsibleContent>
+                    <dl className="mt-2 grid grid-cols-1 gap-1 rounded-md border bg-muted/40 p-3 text-xs sm:grid-cols-2">
+                      {SCOPE_OPTIONS.map((option) => (
+                        <div key={option.value} className="flex items-baseline justify-between gap-2">
+                          <dt className="text-muted-foreground">{option.label}</dt>
+                          <dd className="font-mono text-foreground">{option.value}</dd>
+                        </div>
+                      ))}
+                    </dl>
+                  </CollapsibleContent>
+                </Collapsible>
 
-            {selectedWrite.length > 0 ? (
-              <Alert variant="destructive">
-                <TriangleAlertIcon />
-                <AlertTitle>已选择 {selectedWrite.length} 项管理类权限</AlertTitle>
-                <AlertDescription>
-                  持有此令牌的脚本可以修改或删除你的资源（
-                  {selectedWrite.map(scopeLabel).join("、")}）。仅在确需时授予。
-                </AlertDescription>
-              </Alert>
-            ) : null}
+                {scopesError ? (
+                  <FieldError>{scopesError}</FieldError>
+                ) : (
+                  <FieldDescription>
+                    默认只勾选读取类；勾选管理类会让令牌获得写权限，创建前会再次确认。
+                  </FieldDescription>
+                )}
+              </Field>
 
-            <Field data-invalid={expiresError ? true : undefined}>
-              <FieldLabel htmlFor="token-expires">过期天数</FieldLabel>
-              <Input
-                id="token-expires"
-                type="number"
-                min={1}
-                max={MAX_EXPIRES_DAYS}
-                inputMode="numeric"
-                className="font-mono"
-                value={expiresInDays}
-                aria-invalid={expiresError ? true : undefined}
-                onChange={(event) => setExpiresInDays(event.target.value)}
-              />
-              {expiresError ? (
-                <FieldError>{expiresError}</FieldError>
-              ) : (
-                <FieldDescription>
-                  默认 {DEFAULT_EXPIRES_DAYS} 天，上限 {MAX_EXPIRES_DAYS} 天；到期后令牌自动失效。
-                </FieldDescription>
-              )}
-            </Field>
+              {selectedWrite.length > 0 ? (
+                <Alert variant="destructive">
+                  <TriangleAlertIcon />
+                  <AlertTitle>已选择 {selectedWrite.length} 项管理类权限</AlertTitle>
+                  <AlertDescription>
+                    持有此令牌的脚本可以修改或删除你的资源（
+                    {selectedWrite.map(scopeLabel).join("、")}）。仅在确需时授予。
+                  </AlertDescription>
+                </Alert>
+              ) : null}
+
+              <Field data-invalid={expiresError ? true : undefined}>
+                <FieldLabel htmlFor="token-expires">过期天数</FieldLabel>
+                <Input
+                  id="token-expires"
+                  type="number"
+                  min={1}
+                  max={MAX_EXPIRES_DAYS}
+                  inputMode="numeric"
+                  className="font-mono"
+                  value={expiresInDays}
+                  aria-invalid={expiresError ? true : undefined}
+                  onChange={(event) => setExpiresInDays(event.target.value)}
+                />
+                {expiresError ? (
+                  <FieldError>{expiresError}</FieldError>
+                ) : (
+                  <FieldDescription>
+                    默认 {DEFAULT_EXPIRES_DAYS} 天，上限 {MAX_EXPIRES_DAYS} 天；到期后令牌自动失效。
+                  </FieldDescription>
+                )}
+              </Field>
+            </div>
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-x-0 top-0 h-3 bg-linear-to-b from-popover to-transparent"
+            />
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-x-0 bottom-0 h-3 bg-linear-to-t from-popover to-transparent"
+            />
           </div>
 
           <DialogFooter>
