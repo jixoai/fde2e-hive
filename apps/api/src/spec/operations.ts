@@ -347,6 +347,28 @@ const INVITE_DTO_FIELDS: FieldSpec[] = [
   str("status", { required: true, enum: ["active", "revoked", "expired", "exhausted"] }),
 ];
 
+/** API 令牌 DTO（对齐 domain/tokens.ts TokenDto；永不含明文/哈希——SELECT 面恒定排除 key 列） */
+const TOKEN_DTO_FIELDS: FieldSpec[] = [
+  str("id", { required: true, description: "令牌 ID" }),
+  str("name", { nullable: true }),
+  str("start", { nullable: true, description: "前缀（辨识用，非凭据）" }),
+  arr("scopes", { type: "string", description: "scope 列表（资源:动作，见 tokenScopes.ts 白名单）" }, { required: true }),
+  str("expiresAt", { nullable: true, format: "date-time" }),
+  str("createdAt", { required: true, format: "date-time" }),
+  str("lastRequest", { nullable: true, format: "date-time" }),
+];
+
+/** 令牌面公共错误（change hive-cli §A：机器面 scope 收敛 + 会话面同款） */
+const TOKEN_ERRORS: ErrorEntry[] = [
+  error(401, ErrorCodes.E_UNAUTHENTICATED),
+  error(401, ErrorCodes.E_ACCOUNT_BANNED),
+  error(403, ErrorCodes.E_PASSWORD_CHANGE_REQUIRED),
+  error(403, ErrorCodes.E_TOKEN_SCOPE),
+  error(429, ErrorCodes.E_RATE_LIMITED),
+  error(500, ErrorCodes.E_INTERNAL),
+  error(503, ErrorCodes.E_UNAVAILABLE),
+];
+
 /** 会话面公共错误：未登录 / 封禁兜底 / 强改密门 / 意外异常 / 瞬态 DB */
 const SESSION_ERRORS: ErrorEntry[] = [
   error(401, ErrorCodes.E_UNAUTHENTICATED),
@@ -1336,5 +1358,70 @@ export const OPERATIONS: OperationSpec[] = defineOperations([
       ],
     },
     errors: [ORIGIN_ERROR, error(400, ErrorCodes.E_VALIDATION), ...ADMIN_ERRORS],
+  },
+
+  // ---- API 令牌（机器凭据面；change hive-cli §A） --------------------------
+  {
+    operationId: "tokensCreate",
+    method: "POST",
+    path: "/api/tokens",
+    summary: "创建 API 令牌（明文 token 仅本次回显）",
+    name: "create",
+    tags: ["tokens"],
+    audience: "user",
+    scopes: ["tokens:write"],
+    body: [
+      str("name", { required: true, description: "令牌名称（1-64 字）" }),
+      arr("scopes", { type: "string", description: "scope 白名单（资源:动作）；缺省＝白名单全集" }),
+      int("expiresInDays", { description: "有效天数 1-90（缺省 30）" }),
+    ],
+    response: {
+      status: 201,
+      description: "令牌已创建（明文 token 仅此一次回显）",
+      fields: [
+        str("token", { required: true, description: "一次性明文令牌（此后任何接口不再回显）" }),
+        obj("apiKey", TOKEN_DTO_FIELDS, { required: true }),
+      ],
+    },
+    errors: [ORIGIN_ERROR, error(400, ErrorCodes.E_VALIDATION), ...TOKEN_ERRORS],
+  },
+  {
+    operationId: "tokensList",
+    method: "GET",
+    path: "/api/tokens",
+    summary: "列出本人 API 令牌（永不含明文）",
+    name: "list",
+    tags: ["tokens"],
+    audience: "user",
+    scopes: ["tokens:read"],
+    response: {
+      description: "令牌列表",
+      fields: [
+        int("total", { required: true }),
+        arr("items", { type: "object", fields: TOKEN_DTO_FIELDS }, { required: true }),
+      ],
+    },
+    errors: [...TOKEN_ERRORS],
+  },
+  {
+    operationId: "tokensRevoke",
+    method: "DELETE",
+    path: "/api/tokens/:id",
+    summary: "吊销 API 令牌（破坏性；幂等）",
+    name: "revoke",
+    tags: ["tokens"],
+    audience: "user",
+    scopes: ["tokens:write"],
+    destructive: true,
+    pathParams: [str("id", { required: true, description: "令牌 ID" })],
+    response: {
+      description: "已吊销（不存在/非属主/已吊销时 revoked:false）",
+      fields: [
+        bool("ok", { required: true }),
+        bool("revoked", { required: true }),
+        obj("apiKey", TOKEN_DTO_FIELDS, { nullable: true }),
+      ],
+    },
+    errors: [ORIGIN_ERROR, ...TOKEN_ERRORS],
   },
 ]);

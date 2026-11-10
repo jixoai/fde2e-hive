@@ -34,7 +34,7 @@ test("OPERATIONS 已通过构造期自校验且具备基本形状", () => {
   for (const op of OPERATIONS) {
     assert.match(op.path, /^\//, `${op.operationId} path 须以 / 开头`);
     assert.ok(op.tags.length >= 1, `${op.operationId} 须至少一个 tags`);
-    assert.deepEqual(op.scopes, [], `${op.operationId} scopes 缺省为空（波 A 填充）`);
+    assert.ok(Array.isArray(op.scopes), `${op.operationId} scopes 须为数组（资源:动作；白名单见 auth/tokenScopes.ts）`);
     if (op.audience !== "internal") {
       assert.ok(op.errors.length >= 1, `${op.operationId}（${op.audience}）须登记错误码`);
     }
@@ -54,6 +54,7 @@ test("破坏性操作标记（CLI --force/-f 注入依据）精确登记", () =>
     "adminAccountsResetInitialPassword",
     "adminInvitesRevoke",
     "domainsRelease",
+    "tokensRevoke",
     "tunnelsRevoke",
   ]);
 });
