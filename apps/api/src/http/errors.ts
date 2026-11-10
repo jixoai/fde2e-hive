@@ -31,6 +31,10 @@ export const ErrorCodes = {
   E_TURN_BANNED: "E_TURN_BANNED",
   E_TURN_CONCURRENT_QUOTA: "E_TURN_CONCURRENT_QUOTA",
   E_TURN_DAILY_QUOTA: "E_TURN_DAILY_QUOTA",
+  /** API 令牌机器面（change hive-cli §A；design §5.2）：封禁账号的令牌一票否决 */
+  E_TOKEN_BANNED: "E_TOKEN_BANNED",
+  /** API 令牌 scope 不覆盖所请求操作（或该操作不开放给令牌——如 admin 面/改密） */
+  E_TOKEN_SCOPE: "E_TOKEN_SCOPE",
   /** 依赖/连接预算暂时不可用（可退避重试；复核 F6 池超时映射） */
   E_UNAVAILABLE: "E_UNAVAILABLE",
   E_INTERNAL: "E_INTERNAL",

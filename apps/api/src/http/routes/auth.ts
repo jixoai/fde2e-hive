@@ -36,6 +36,7 @@ import {
 import { writeAuthEvent } from "../../domain/audit.ts";
 import { listEffectiveCapabilities } from "../../domain/capabilities.ts";
 import { getInitialPasswordTtlHours, getRegistrationMode } from "../../domain/settings.ts";
+import { listTokensForUser, revokeUserApiKeys } from "../../domain/tokens.ts";
 import type { AppDeps } from "../deps.ts";
 import { ApiError, ErrorCodes } from "../errors.ts";
 import {
@@ -55,6 +56,7 @@ import {
   mustChangeGate,
   rateLimitedResponse,
   sessionMiddleware,
+  sessionOnlyGate,
 } from "../middleware.ts";
 import type { RateLimitPolicy } from "../../config.ts";
 import { safeText, validationHook } from "../validate.ts";
@@ -531,8 +533,12 @@ export function createAuthRoutes(deps: AppDeps): Hono<AppEnv> {
     });
   });
 
-  /** 改密（design §3.4）：引擎 changePassword + revokeOtherSessions（轮换当前会话）+ 清强改密旗标 */
-  app.post("/password", sessionMiddleware(deps), mustChangeGate(), async (c) => {
+  /**
+   * 改密（design §3.4）：引擎 changePassword + revokeOtherSessions（轮换当前会话）+ 清强改密旗标
+   * + **吊销该账号全部 API 令牌**（design §5.2「改密即吊销」：把「改密全吊销会话」基线扩展到
+   * 机器凭据；复用 revokeAccountSessions 同款直删口径）。改密仅限网页会话（sessionOnlyGate）。
+   */
+  app.post("/password", sessionMiddleware(deps), sessionOnlyGate(), mustChangeGate(), async (c) => {
     const body = passwordChangeSchema.safeParse(await cloneJson(c));
     if (!body.success) {
       const issue = body.error.issues[0];
@@ -578,12 +584,27 @@ export function createAuthRoutes(deps: AppDeps): Hono<AppEnv> {
       `UPDATE "user" SET "mustChangePassword" = false, "initialPasswordExpiresAt" = NULL, "updatedAt" = now() WHERE id = $1`,
       [session.user.id],
     );
+    // 改密即吊销全部 API 令牌（design §5.2）：先吊销（机器凭据立刻失效）再留审计事实行。
+    // 与 revokeAccountSessions 同款口径：删除失败即向上抛（改密已提交，按既有语义 5xx，绝不静默放过）。
+    const revokedTokenIds = (await listTokensForUser(pool, session.user.id)).map((row) => row.id);
+    const revokedTokens = await revokeUserApiKeys(pool, session.user.id);
     await writeAuthEvent(pool, {
       type: "password.change",
       userId: session.user.id,
       ip: clientIp(c, config),
       userAgent: userAgentOf(c),
+      meta: { revokedApiTokens: revokedTokens },
     });
+    if (revokedTokenIds.length > 0) {
+      // 吊销事实行（spec「改密吊销」：审计含吊销事实；meta 只含 id，无明文凭据材料）
+      await writeAuthEvent(pool, {
+        type: "token.revoke",
+        userId: session.user.id,
+        ip: clientIp(c, config),
+        userAgent: userAgentOf(c),
+        meta: { reason: "password_change", tokenIds: revokedTokenIds, count: revokedTokens },
+      });
+    }
     forwardSetCookies(c, changed.headers);
     return c.json({ ok: true, mustChangePassword: false });
   });

@@ -18,6 +18,7 @@ import { createAuthRoutes } from "./routes/auth.ts";
 import { createAuthWorkerApp } from "./routes/authWorker.ts";
 import { createDomainRoutes } from "./routes/domains.ts";
 import { createTunnelRoutes } from "./routes/tunnels.ts";
+import { createTokenRoutes } from "./routes/tokens.ts";
 import { createWebrtcRoutes } from "./routes/webrtc.ts";
 
 /** 应用装配：中间件次序 Origin 校验 → （各路由内）限流 → 会话 → 强改密门（design §T2.2） */
@@ -41,6 +42,7 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
   app.route("/api/accounts", createAccountsRoutes(deps));
   app.route("/api/domains", createDomainRoutes(deps));
   app.route("/api/tunnels", createTunnelRoutes(deps));
+  app.route("/api/tokens", createTokenRoutes(deps));
   app.route("/api/webrtc", createWebrtcRoutes(deps));
   app.route("/api/admin", createAdminRoutes(deps));
 

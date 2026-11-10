@@ -43,6 +43,12 @@ export const AUTH_EVENT_TYPES = [
    * 口径对齐既有 login 限流 gate（`login.rate_limited`，meta 记 scope 等事实，无明文）。
    */
   "webrtc.credential.rate_limited",
+  /**
+   * API 令牌生命周期（change hive-cli §A）：只记事实与元数据（tokenId/name/scopes/expiresAt），
+   * **绝不含明文 key 或其可逆片段**（design §5.2；审计 fail-closed）。
+   */
+  "token.create",
+  "token.revoke",
 ] as const;
 
 export type AuthEventType = (typeof AUTH_EVENT_TYPES)[number];
