@@ -1,13 +1,31 @@
-// FDE2E Hive web —— 子账号（change tenant-domains-and-site-worker）
+// FDE2E Hive web —— 子账号（design §2.3 子账号为 canonical 页，作用域自适应）
 //
-// 组合层（官方件）：Card/Table/Dialog/Badge/Field/Select/Empty/Skeleton/Alert/InputGroup。
-// 契约：GET/POST /api/accounts/sub（主账号看/开自己的孩子；admin 可指定父账号并看全部）。
+// 形态：PageHeader + Toolbar（搜索回写 URL，防抖 400ms；刷新）+ 官方 Table（行操作收敛为
+// 单一 `⋯` 菜单）+ 服务端分页。390 断点＝**卡片列表**（`<md` 用官方 Item 行，见 design
+// §3.5 取舍：子账号字段少、逐条卡片比横滚更可读；域名/通道这类宽表则走横滚+粘性列）。
+//
+// 作用域：`我的资产`＝本人的子账号（admin 亦须限定到自身）；`全站`＝全库（仅 admin）。
+// 子账号访问＝权限不足态（官方 Empty + 归位动作，非裸 Alert）。
 import { useEffect, useMemo, useState } from "react";
 import { format } from "date-fns";
-import { CopyIcon, RefreshCcwIcon, SparklesIcon, UserPlusIcon, UsersIcon } from "lucide-react";
+import {
+  CopyIcon,
+  RefreshCcwIcon,
+  SearchIcon,
+  SparklesIcon,
+  UserPlusIcon,
+  UsersIcon,
+} from "lucide-react";
 import { Link } from "react-router";
 import { toast } from "sonner";
 
+import { DataPagination } from "@/components/blocks/data-pagination";
+import { EmptyState } from "@/components/blocks/empty-state";
+import { ErrorState } from "@/components/blocks/error-state";
+import { PageHeader } from "@/components/blocks/page-header";
+import { RowActions } from "@/components/blocks/row-actions";
+import { TableSkeletonRows } from "@/components/blocks/table-states";
+import { Toolbar } from "@/components/blocks/toolbar";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -19,10 +37,22 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
+import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
-import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "@/components/ui/input-group";
+import {
+  InputGroup,
+  InputGroupAddon,
+  InputGroupButton,
+  InputGroupInput,
+} from "@/components/ui/input-group";
+import {
+  Item,
+  ItemActions,
+  ItemContent,
+  ItemDescription,
+  ItemTitle,
+} from "@/components/ui/item";
 import { Label } from "@/components/ui/label";
 import {
   Select,
@@ -32,8 +62,8 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
+import { Skeleton } from "@/components/ui/skeleton";
 import {
   Table,
   TableBody,
@@ -42,248 +72,307 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { ApiError } from "@/lib/api";
+import { ApiError, type SubAccount } from "@/lib/api";
 import { errorMessage } from "@/lib/errors";
-import {
-  useAdminAccounts,
-  useCreateSubAccount,
-  useDebouncedValue,
-  useMe,
-  useSubAccounts,
-} from "@/lib/hooks";
+import { createdViaLabel } from "@/lib/labels";
+import { useListQueryState, useResetPageOnChange } from "@/lib/list-params";
+import { useAdminAccounts, useCreateSubAccount, useMe, useSubAccounts } from "@/lib/hooks";
+import { useIsMobile } from "@/hooks/use-mobile";
+import { useScope, type Scope } from "@/lib/scope";
 
 const STICKY_ACTIONS_HEAD = "sticky right-0 border-l bg-muted";
-const STICKY_ACTIONS_CELL = "sticky right-0 border-l bg-background group-hover:bg-muted/50";
+const STICKY_ACTIONS_CELL = "sticky right-0 border-l bg-background group-hover:bg-row-hover";
 const USERNAME_PATTERN = /^[a-z0-9]{3,30}$/;
 
-async function copyText(text: string) {
+async function copyText(text: string, label: string): Promise<void> {
   try {
     await navigator.clipboard.writeText(text);
-    toast.success("已复制到剪贴板");
+    toast.success(label);
   } catch {
     toast.error("复制失败，请手动选择并复制");
   }
 }
 
+function formatTime(value: string): string {
+  return format(new Date(value), "yyyy-MM-dd HH:mm");
+}
+
+function statusBadge(account: SubAccount) {
+  return account.banned ? (
+    <Badge variant="destructive">已禁用</Badge>
+  ) : (
+    <Badge variant="secondary">正常</Badge>
+  );
+}
+
 export function SubAccountsPage() {
   const me = useMe();
-  const isAdmin = String(me.data?.account.role ?? "")
-    .split(",")
-    .map((role) => role.trim())
-    .includes("admin");
-  const isSub = me.data?.account.kind === "sub";
-
-  const [page, setPage] = useState(1);
-  const pageSize = 20;
-  const [search, setSearch] = useState("");
-  const debouncedSearch = useDebouncedValue(search, 400);
-  const [createOpen, setCreateOpen] = useState(false);
-
-  useEffect(() => {
-    setPage(1);
-  }, [debouncedSearch]);
-
-  const query = useSubAccounts({
-    page,
-    pageSize,
-    search: debouncedSearch,
-    parentAccountId: "",
-  });
-  const items = useMemo(() => query.data?.items ?? [], [query.data]);
-  const total = query.data?.total ?? 0;
-  const pageCount = Math.max(1, Math.ceil(total / pageSize));
+  const { isAdmin, scope } = useScope();
 
   if (me.isPending) {
     return <SubAccountsSkeleton />;
   }
 
-  if (isSub) {
+  if (me.data?.account.kind === "sub") {
     return (
-      <Alert>
-        <AlertTitle>子账号不能管理子账号</AlertTitle>
-        <AlertDescription>当前账号是子账号；请联系主账号或管理员。</AlertDescription>
-      </Alert>
+      <EmptyState
+        icon={<UsersIcon />}
+        title="子账号不能管理子账号"
+        description="当前登录的是子账号；子账号不可再嵌套，请使用主账号或管理员账号。"
+        action={
+          <Button variant="outline" render={<Link to="/" />} nativeButton={false}>
+            返回总览
+          </Button>
+        }
+      />
     );
   }
 
+  return <SubAccountsList isAdmin={isAdmin} scope={scope} accountId={me.data?.account.id ?? ""} />;
+}
+
+/** 只读子账号列表；`我的资产` 下 admin 也须把作用域限定到自身（parentAccountId=self）。 */
+function SubAccountsList({
+  isAdmin,
+  scope,
+  accountId,
+}: {
+  isAdmin: boolean;
+  scope: Scope;
+  accountId: string;
+}) {
+  const parentAccountId = isAdmin && scope === "mine" ? accountId : "";
+  const isMobile = useIsMobile();
+
+  const list = useListQueryState({
+    basePath: "/subaccounts",
+    statusValues: [],
+    searchable: true,
+  });
+  useResetPageOnChange(`${scope}:${parentAccountId}`, list.setPage);
+
+  const query = useSubAccounts({
+    page: list.page,
+    pageSize: list.pageSize,
+    search: list.search,
+    parentAccountId,
+  });
+  const items = useMemo(() => query.data?.items ?? [], [query.data]);
+  const total = query.data?.total ?? 0;
+  const limit = query.data?.limit ?? null;
+  const columns = 6;
+
+  const [createOpen, setCreateOpen] = useState(false);
+
+  const renderRowActions = (account: SubAccount) => (
+    <RowActions label={`子账号 ${account.username ?? ""} 的更多操作`}>
+      <DropdownMenuItem
+        onClick={() => void copyText(account.username ?? "", "已复制用户名")}
+      >
+        <CopyIcon />
+        复制用户名
+      </DropdownMenuItem>
+      {isAdmin && account.username ? (
+        <DropdownMenuItem
+          render={
+            <Link to={`/capabilities?accountId=${encodeURIComponent(account.id)}`} />
+          }
+        >
+          <SparklesIcon />
+          管理能力
+        </DropdownMenuItem>
+      ) : null}
+    </RowActions>
+  );
+
   return (
     <div className="flex flex-col gap-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <h1 className="cn-font-heading text-lg font-semibold">子账号</h1>
-          <p className="text-sm text-muted-foreground">
-            {query.isError
-              ? "列表暂不可用"
-              : `${isAdmin ? "全站" : ""}共 ${total} 个子账号`}
-            {!query.isError && query.data ? ` · 每个主账号最多 ${query.data.limit} 个` : ""}
-          </p>
-        </div>
-        <Button size="sm" onClick={() => setCreateOpen(true)}>
-          <UserPlusIcon data-icon="inline-start" />
-          开通子账号
-        </Button>
-      </div>
+      <PageHeader
+        title="子账号"
+        description={
+          limit !== null
+            ? `子账号使用独立用户名与一次性初始密码；能力继承父账号。每个主账号最多 ${limit} 个。`
+            : "子账号使用独立用户名与一次性初始密码；能力继承父账号，可在管理台单独追加。"
+        }
+        actions={
+          <Button onClick={() => setCreateOpen(true)}>
+            <UserPlusIcon data-icon="inline-start" />
+            开通子账号
+          </Button>
+        }
+      />
 
-      <div className="flex flex-wrap items-center gap-2">
-        <Input
-          className="w-full max-w-xs"
-          placeholder="搜索用户名 / 显示名"
-          value={search}
-          onChange={(event) => setSearch(event.target.value)}
-        />
+      <Toolbar>
+        <InputGroup className="w-full max-w-xs">
+          <InputGroupAddon align="inline-start">
+            <SearchIcon />
+          </InputGroupAddon>
+          <InputGroupInput
+            placeholder="搜索用户名或显示名"
+            aria-label="搜索子账号"
+            value={list.searchInput}
+            onChange={(event) => list.setSearchInput(event.target.value)}
+          />
+        </InputGroup>
         <Button
           variant="outline"
-          size="sm"
+          className="ml-auto"
           onClick={() => void query.refetch()}
           disabled={query.isFetching}
         >
-          <RefreshCcwIcon data-icon="inline-start" />
+          {query.isFetching ? (
+            <Spinner data-icon="inline-start" />
+          ) : (
+            <RefreshCcwIcon data-icon="inline-start" />
+          )}
           刷新
         </Button>
-      </div>
+      </Toolbar>
 
-      {query.isError && (
-        <Alert variant="destructive">
-          <AlertTitle>子账号列表加载失败</AlertTitle>
-          <AlertDescription>
-            {errorMessage(query.error)}
-            <Button variant="outline" size="sm" className="ml-2" onClick={() => void query.refetch()}>
-              重试
-            </Button>
-          </AlertDescription>
-        </Alert>
-      )}
-
-      {!query.isError && (
+      {query.isError ? (
+        <ErrorState
+          title="子账号暂时无法加载"
+          message={errorMessage(query.error)}
+          code={query.error instanceof ApiError ? query.error.code : null}
+          onRetry={() => void query.refetch()}
+        />
+      ) : (
         <>
-          <p className="text-xs text-muted-foreground md:hidden">
-            左右滑动查看全部列（「操作」固定在右侧）
-          </p>
-          <div className="overflow-hidden rounded-lg border">
-            <Table className="min-w-2xl">
-              <TableHeader className="bg-muted">
-                <TableRow>
-                  <TableHead>子账号</TableHead>
-                  <TableHead>父账号</TableHead>
-                  <TableHead>注册方式</TableHead>
-                  <TableHead>状态</TableHead>
-                  <TableHead>创建时间</TableHead>
-                  <TableHead className={STICKY_ACTIONS_HEAD}>
-                    <div className="text-right">操作</div>
-                  </TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {query.isPending && items.length === 0 ? (
-                  Array.from({ length: 4 }).map((_, index) => (
-                    <TableRow key={`skeleton-${index}`}>
-                      <TableCell colSpan={6}>
-                        <Skeleton className="h-6 w-full" />
-                      </TableCell>
-                    </TableRow>
-                  ))
-                ) : items.length === 0 ? (
+          {query.isPending && items.length === 0 ? (
+            <div className="overflow-hidden rounded-lg border">
+              <Table className="min-w-2xl">
+                <TableHeader className="bg-muted">
                   <TableRow>
-                    <TableCell colSpan={6} className="whitespace-normal">
-                      <Empty className="border-0">
-                        <EmptyHeader>
-                          <EmptyMedia variant="icon">
-                            <UsersIcon />
-                          </EmptyMedia>
-                          <EmptyTitle>
-                            {debouncedSearch ? "没有匹配的子账号" : "还没有子账号"}
-                          </EmptyTitle>
-                          <EmptyDescription>
-                            点击右上角「开通子账号」创建第一个；子账号使用独立用户名与一次性初始密码。
-                          </EmptyDescription>
-                        </EmptyHeader>
-                      </Empty>
-                    </TableCell>
+                    <TableHead>子账号</TableHead>
+                    <TableHead>父账号</TableHead>
+                    <TableHead>注册方式</TableHead>
+                    <TableHead>状态</TableHead>
+                    <TableHead>创建时间</TableHead>
+                    <TableHead className={STICKY_ACTIONS_HEAD}>
+                      <span className="block text-right">操作</span>
+                    </TableHead>
                   </TableRow>
+                </TableHeader>
+                <TableBody>
+                  <TableSkeletonRows columns={columns} />
+                </TableBody>
+              </Table>
+            </div>
+          ) : items.length === 0 ? (
+            <EmptyState
+              icon={<UsersIcon />}
+              title={list.search.trim() ? "没有匹配的子账号" : "还没有子账号"}
+              description={
+                list.search.trim()
+                  ? "换个关键词，或清除搜索条件。"
+                  : "开通第一个子账号，它拥有独立用户名与一次性初始密码。"
+              }
+              action={
+                list.search.trim() ? (
+                  <Button variant="outline" onClick={() => list.setSearchInput("")}>
+                    清除搜索
+                  </Button>
                 ) : (
-                  items.map((account) => (
-                    <TableRow key={account.id} className="group">
-                      <TableCell>
-                        <div className="flex min-w-0 flex-col">
-                          <span className="truncate font-medium">{account.username}</span>
-                          <span className="truncate text-xs text-muted-foreground">
-                            {account.displayName}
+                  <Button onClick={() => setCreateOpen(true)}>
+                    <UserPlusIcon data-icon="inline-start" />
+                    开通子账号
+                  </Button>
+                )
+              }
+            />
+          ) : (
+            <>
+              {isMobile ? (
+                /* 390 断点：卡片列表——字段少，逐条卡片比横滚更可读（官方 Item 行） */
+                <div className="flex flex-col gap-3">
+                  {items.map((account) => (
+                    <Item key={account.id} variant="outline">
+                      <ItemContent>
+                        <ItemTitle>{account.username}</ItemTitle>
+                        <ItemDescription>{account.displayName}</ItemDescription>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <Badge variant="outline">{createdViaLabel(account.createdVia)}</Badge>
+                          {statusBadge(account)}
+                          {account.mustChangePassword ? (
+                            <Badge variant="outline" className="text-muted-foreground">
+                              待改初始密码
+                            </Badge>
+                          ) : null}
+                          <span className="text-xs text-muted-foreground">
+                            {formatTime(account.createdAt)}
                           </span>
                         </div>
-                      </TableCell>
-                      <TableCell className="text-muted-foreground">
-                        {account.parentUsername ?? account.parentAccountId ?? "—"}
-                      </TableCell>
-                      <TableCell>
-                        <Badge variant="outline" className="px-1.5 text-muted-foreground">
-                          {account.createdVia === "internal" ? "管理员代开" : account.createdVia ?? "—"}
-                        </Badge>
-                      </TableCell>
-                      <TableCell>
-                        {account.banned ? (
-                          <Badge variant="destructive">已禁用</Badge>
-                        ) : (
-                          <Badge variant="secondary">正常</Badge>
-                        )}
-                      </TableCell>
-                      <TableCell className="text-muted-foreground">
-                        {format(new Date(account.createdAt), "yyyy-MM-dd HH:mm")}
-                      </TableCell>
-                      <TableCell className={STICKY_ACTIONS_CELL}>
-                        <div className="flex justify-end">
-                          {isAdmin && (
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              render={
-                                <Link to={`/admin/capabilities?accountId=${encodeURIComponent(account.id)}`} />
-                              }
-                            >
-                              <SparklesIcon data-icon="inline-start" />
-                              管理能力
-                            </Button>
-                          )}
-                        </div>
-                      </TableCell>
-                    </TableRow>
-                  ))
-                )}
-              </TableBody>
-            </Table>
-          </div>
-
-          <div className="flex items-center justify-between px-1">
-            <div className="text-sm text-muted-foreground">
-              {query.isFetching && items.length > 0 ? (
-                <span className="inline-flex items-center gap-1">
-                  <Spinner className="size-3" /> 刷新中
-                </span>
+                      </ItemContent>
+                      <ItemActions>{renderRowActions(account)}</ItemActions>
+                    </Item>
+                  ))}
+                </div>
               ) : (
-                `第 ${total === 0 ? 0 : (page - 1) * pageSize + 1}-${Math.min(page * pageSize, total)} 条，共 ${total} 条`
+                /* ≥md：官方表格 */
+                <div className="overflow-hidden rounded-lg border">
+                  <Table className="min-w-2xl">
+                    <TableHeader className="bg-muted">
+                      <TableRow>
+                        <TableHead>子账号</TableHead>
+                        <TableHead>父账号</TableHead>
+                        <TableHead>注册方式</TableHead>
+                        <TableHead>状态</TableHead>
+                        <TableHead>创建时间</TableHead>
+                        <TableHead className={STICKY_ACTIONS_HEAD}>
+                          <span className="block text-right">操作</span>
+                        </TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {items.map((account) => (
+                        <TableRow key={account.id} className="group">
+                          <TableCell>
+                            <div className="flex min-w-0 flex-col">
+                              <span className="truncate font-medium">{account.username}</span>
+                              <span className="truncate text-xs text-muted-foreground">
+                                {account.displayName}
+                              </span>
+                            </div>
+                          </TableCell>
+                          <TableCell className="text-muted-foreground">
+                            {account.parentUsername ?? account.parentAccountId ?? "—"}
+                          </TableCell>
+                          <TableCell>
+                            <Badge variant="outline">{createdViaLabel(account.createdVia)}</Badge>
+                          </TableCell>
+                          <TableCell>
+                            <div className="flex items-center gap-2">
+                              {statusBadge(account)}
+                              {account.mustChangePassword ? (
+                                <Badge variant="outline" className="text-muted-foreground">
+                                  待改初始密码
+                                </Badge>
+                              ) : null}
+                            </div>
+                          </TableCell>
+                          <TableCell className="text-muted-foreground">
+                            {formatTime(account.createdAt)}
+                          </TableCell>
+                          <TableCell className={STICKY_ACTIONS_CELL}>
+                            <div className="flex justify-end">{renderRowActions(account)}</div>
+                          </TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                </div>
               )}
-            </div>
-            <div className="flex items-center gap-2">
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => setPage((current) => Math.max(1, current - 1))}
-                disabled={page <= 1}
-              >
-                上一页
-              </Button>
-              <span className="text-sm font-medium">
-                第 {page} / {pageCount} 页
-              </span>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => setPage((current) => Math.min(pageCount, current + 1))}
-                disabled={page >= pageCount}
-              >
-                下一页
-              </Button>
-            </div>
-          </div>
+
+              <DataPagination
+                page={list.page}
+                pageSize={list.pageSize}
+                total={total}
+                hrefFor={list.hrefFor}
+                onPageChange={list.setPage}
+                onPageSizeChange={list.setPageSize}
+              />
+            </>
+          )}
         </>
       )}
 
@@ -291,7 +380,7 @@ export function SubAccountsPage() {
         open={createOpen}
         onOpenChange={setCreateOpen}
         isAdmin={isAdmin}
-        limit={query.data?.limit ?? null}
+        limit={limit}
       />
     </div>
   );
@@ -299,10 +388,13 @@ export function SubAccountsPage() {
 
 function SubAccountsSkeleton() {
   return (
-    <div className="flex flex-col gap-4">
-      <Skeleton className="h-8 w-40" />
-      <Skeleton className="h-10 w-full" />
-      <Skeleton className="h-64 w-full rounded-xl" />
+    <div className="flex flex-col gap-4" role="status" aria-label="加载中">
+      <div className="flex flex-col gap-2">
+        <Skeleton className="h-6 w-28" />
+        <Skeleton className="h-4 w-72" />
+      </div>
+      <Skeleton className="h-8 w-full max-w-xs rounded-lg" />
+      <Skeleton className="h-64 w-full rounded-lg" />
     </div>
   );
 }
@@ -335,14 +427,15 @@ function CreateSubAccountDialog({
     [parentsQuery.data],
   );
 
-  const reset = () => {
+  useEffect(() => {
+    if (!open) return;
     setUsername("");
     setDisplayName("");
     setParentAccountId("self");
     setFieldError(null);
     setServerError(null);
     setCreated(null);
-  };
+  }, [open]);
 
   const submit = () => {
     const normalized = username.trim().toLowerCase();
@@ -381,20 +474,14 @@ function CreateSubAccountDialog({
   };
 
   return (
-    <Dialog
-      open={open}
-      onOpenChange={(next) => {
-        if (!next) reset();
-        onOpenChange(next);
-      }}
-    >
+    <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-md">
         {created ? (
           <>
             <DialogHeader>
               <DialogTitle>子账号已创建</DialogTitle>
               <DialogDescription>
-                以下初始密码只显示一次，请立即复制并通过安全渠道发给对方；对方首次登录须修改密码。
+                以下初始密码仅显示一次，请立即复制并通过安全渠道发给对方；对方首次登录须修改密码。
               </DialogDescription>
             </DialogHeader>
             <div className="flex flex-col gap-2">
@@ -406,7 +493,7 @@ function CreateSubAccountDialog({
                 <InputGroupAddon align="inline-end">
                   <InputGroupButton
                     aria-label="复制初始密码"
-                    onClick={() => void copyText(created.password)}
+                    onClick={() => void copyText(created.password, "已复制初始密码")}
                   >
                     <CopyIcon />
                     复制
@@ -419,14 +506,7 @@ function CreateSubAccountDialog({
               </Alert>
             </div>
             <DialogFooter>
-              <Button
-                onClick={() => {
-                  reset();
-                  onOpenChange(false);
-                }}
-              >
-                完成
-              </Button>
+              <Button onClick={() => onOpenChange(false)}>完成</Button>
             </DialogFooter>
           </>
         ) : (
@@ -438,14 +518,14 @@ function CreateSubAccountDialog({
                 {limit !== null ? `每个主账号最多 ${limit} 个。` : ""}
               </DialogDescription>
             </DialogHeader>
-            {serverError && (
+            {serverError ? (
               <Alert variant="destructive">
                 <AlertTitle>开通失败</AlertTitle>
                 <AlertDescription>{serverError}</AlertDescription>
               </Alert>
-            )}
+            ) : null}
             <div className="flex flex-col gap-4">
-              {isAdmin && (
+              {isAdmin ? (
                 <Field>
                   <FieldLabel htmlFor="sub-parent">父账号</FieldLabel>
                   <Select
@@ -474,7 +554,7 @@ function CreateSubAccountDialog({
                     管理员可为任意主账号开通；不选则归属当前管理员账号。
                   </FieldDescription>
                 </Field>
-              )}
+              ) : null}
               <Field data-invalid={fieldError ? true : undefined}>
                 <FieldLabel htmlFor="sub-username">用户名</FieldLabel>
                 <Input
@@ -502,8 +582,8 @@ function CreateSubAccountDialog({
                 取消
               </Button>
               <Button onClick={submit} disabled={createSubAccount.isPending}>
-                {createSubAccount.isPending && <Spinner />}
-                创建
+                {createSubAccount.isPending ? <Spinner data-icon="inline-start" /> : null}
+                开通子账号
               </Button>
             </DialogFooter>
           </>
