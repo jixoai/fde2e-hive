@@ -1,8 +1,17 @@
-// FDE2E Hive web —— 我的 WebRTC（公共 TURN 自助凭证，change feat-hive-turn-selfservice）
+// FDE2E Hive web —— 我的 WebRTC / TURN 自助（G2.3 产品级重做，change hive-console-redesign）
 //
-// 组合层（shadcn 官方底座件）：Card/Button/Alert/Empty/Progress/Textarea/Badge/Spinner。
-// 契约：GET /api/webrtc/ice（登录会话）→ iceServers/ttl/expiresAt/quota；凭证只存组件内存。
-import { useEffect, useState } from "react";
+// 行为契约（不变，spec webrtc-turn-selfservice「我的 WebRTC 页面」）：登录会话
+// `GET /api/webrtc/ice` → iceServers/ttl/expiresAt/quota；凭证只存组件内存，`no-store`
+// 语义在 UI 上体现为「临时凭证」提示；**不自动签发**（点击才请求）。
+//
+// 页面分区（design §2.3 WebRTC 行）：①临时凭证卡（状态 / 倒计时 / 到期 + iceServers JSON）
+// ②配额与用量（日额度 ＋ 并发，配口径定义）③使用说明与安全边界（omni 与通用客户端片段）。
+// 状态矩阵：待领取（空）/ 加载（同形骨架）/ 成功 / 已过期 / 错误（403 封禁、429 两码 ＋
+// Retry-After 倒计时按钮禁用、503、网络）。
+//
+// 组合层＝shadcn 官方底座件（Card/Button/Alert/Badge/Progress/Textarea/Separator/Skeleton/
+// Spinner/Empty）＋共享件（PageHeader/EmptyState/ErrorState）；不自造容器、不用硬编码色。
+import { useEffect, useMemo, useState } from "react";
 import { format } from "date-fns";
 import {
   CopyIcon,
@@ -13,18 +22,14 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 
-import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { EmptyState } from "@/components/blocks/empty-state";
+import { ErrorState } from "@/components/blocks/error-state";
+import { PageHeader } from "@/components/blocks/page-header";
+import { Alert, AlertAction, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import {
-  Empty,
-  EmptyDescription,
-  EmptyHeader,
-  EmptyMedia,
-  EmptyTitle,
-} from "@/components/ui/empty";
-import { Progress } from "@/components/ui/progress";
+import { Progress, ProgressLabel } from "@/components/ui/progress";
 import { Separator } from "@/components/ui/separator";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
@@ -32,6 +37,26 @@ import { Textarea } from "@/components/ui/textarea";
 import { ApiError, type WebrtcIceResponse } from "@/lib/api";
 import { errorMessage } from "@/lib/errors";
 import { useWebrtcIce } from "@/lib/hooks";
+
+/** 用法片段为**说明性占位**，绝不包含真实凭据（真实值由上方领取结果提供）。 */
+const OMNI_SNIPPET = `// omni：设置 → 网络 → ICE/TURN 服务器，粘贴上方复制的 iceServers JSON
+{
+  "iceServers": [
+    { "urls": ["stun:<STUN 地址>"] },
+    {
+      "urls": ["turn:<TURN 地址>?transport=udp", "turn:<TURN 地址>?transport=tcp"],
+      "username": "<临时 username>",
+      "credential": "<临时 credential>"
+    }
+  ]
+}`;
+
+const WEBRTC_SNIPPET = `const iceServers = /* 粘贴上方复制的 iceServers JSON 数组 */;
+
+const pc = new RTCPeerConnection({ iceServers });
+const offer = await pc.createOffer();
+await pc.setLocalDescription(offer);
+// 与对端交换 offer/answer 后即可建立连接`;
 
 async function copyText(text: string, label = "已复制") {
   try {
@@ -55,21 +80,68 @@ function formatWait(seconds: number): string {
   return `约 ${seconds} 秒`;
 }
 
-/** 以服务端 expiresAt 为准的秒级倒计时（到期归零，不再展示为可用凭证） */
-function useCredentialCountdown(expiresAt: string | null) {
-  const [nowMs, setNowMs] = useState(() => Date.now());
+/** 以绝对 deadline 为准的秒级倒计时（到期归零；deadline ≤ 0 恒为 0）。 */
+function useCountdown(deadlineMs: number): number {
+  const [remaining, setRemaining] = useState(() =>
+    deadlineMs > 0 ? Math.max(0, Math.ceil((deadlineMs - Date.now()) / 1000)) : 0,
+  );
   useEffect(() => {
-    setNowMs(Date.now());
-    if (!expiresAt) return;
-    const timer = window.setInterval(() => setNowMs(Date.now()), 1000);
+    if (deadlineMs <= 0) {
+      setRemaining(0);
+      return;
+    }
+    const tick = () => setRemaining(Math.max(0, Math.ceil((deadlineMs - Date.now()) / 1000)));
+    tick();
+    const timer = window.setInterval(tick, 1000);
     return () => window.clearInterval(timer);
-  }, [expiresAt]);
-  if (!expiresAt) return { remaining: 0, expired: false };
-  const remaining = Math.max(0, Math.ceil((new Date(expiresAt).getTime() - nowMs) / 1000));
-  return { remaining, expired: remaining <= 0 };
+  }, [deadlineMs]);
+  return remaining;
 }
 
-function IssueErrorAlert({
+/** 领取失败的呈现分型（何因/何改三段式；文案表见 design §5）。 */
+type ErrorView = {
+  title: string;
+  description: string;
+  /** none＝不可重试（封禁）；now＝立即可重试；wait＝Retry-After 退避中。 */
+  retry: "none" | "now" | "wait";
+};
+
+function claimErrorView(error: Error, retryAfterSec: number | null): ErrorView {
+  const code = error instanceof ApiError ? error.code : null;
+  const wait = retryAfterSec && retryAfterSec > 0 ? `（${formatWait(retryAfterSec)}后可重试）` : "";
+  switch (code) {
+    case "E_TURN_DAILY_QUOTA":
+      return {
+        title: "今日 TURN 凭证配额已用尽",
+        description: `${error.message}${wait}`,
+        retry: "wait",
+      };
+    case "E_TURN_CONCURRENT_QUOTA":
+      return {
+        title: "并发 TURN 凭证数已达上限",
+        description: `${error.message}${wait}`,
+        retry: "wait",
+      };
+    case "E_RATE_LIMITED":
+      return { title: "请求过于频繁", description: errorMessage(error), retry: "wait" };
+    case "E_TURN_BANNED":
+      return {
+        title: "该账号已被禁用 WebRTC 凭证",
+        description: `${error.message}；如有疑问请联系管理员。`,
+        retry: "none",
+      };
+    case "E_UNAVAILABLE":
+      return {
+        title: "WebRTC 服务暂时不可用",
+        description: `${error.message}；请稍后重试，若持续失败请联系管理员。`,
+        retry: "now",
+      };
+    default:
+      return { title: "凭证获取失败", description: errorMessage(error), retry: "now" };
+  }
+}
+
+function ClaimError({
   error,
   pending,
   onRetry,
@@ -80,41 +152,45 @@ function IssueErrorAlert({
 }) {
   const code = error instanceof ApiError ? error.code : null;
   const retryAfterSec = error instanceof ApiError ? error.retryAfterSec : null;
+  const view = claimErrorView(error, retryAfterSec);
 
-  const title =
-    code === "E_TURN_DAILY_QUOTA"
-      ? "今日 TURN 凭证配额已用尽"
-      : code === "E_TURN_CONCURRENT_QUOTA"
-        ? "并发 TURN 凭证数已达上限"
-        : code === "E_TURN_BANNED"
-          ? "该账号已被禁用 WebRTC 凭证"
-          : code === "E_UNAVAILABLE"
-            ? "WebRTC 服务暂时不可用"
-            : "凭证获取失败";
+  /* 退避 deadline 以「本次失败」为界（error 身份变化即重置），Retry-After 秒内按钮禁用。 */
+  const deadline = useMemo(
+    () => (view.retry === "wait" && retryAfterSec ? Date.now() + retryAfterSec * 1000 : 0),
+    [error, retryAfterSec, view.retry],
+  );
+  const wait = useCountdown(deadline);
+  const blocked = wait > 0;
 
-  const description =
-    code === "E_TURN_BANNED"
-      ? `${error.message}；如有疑问请联系管理员。`
-      : retryAfterSec && retryAfterSec > 0
-        ? `${error.message}（${formatWait(retryAfterSec)}后可重试）`
-        : code === "E_UNAVAILABLE"
-          ? `${error.message}；请稍后重试，若持续失败请联系管理员。`
-          : errorMessage(error);
+  if (view.retry === "none") {
+    return <ErrorState title={view.title} message={view.description} code={code} />;
+  }
 
   return (
     <Alert variant="destructive">
       <TriangleAlertIcon />
-      <AlertTitle>{title}</AlertTitle>
-      <AlertDescription>
-        <div className="flex flex-col gap-2">
-          <span>{description}</span>
-          <Button variant="outline" size="sm" className="w-fit" onClick={onRetry} disabled={pending}>
-            {pending ? <Spinner /> : <RefreshCcwIcon data-icon="inline-start" />}
-            重试
-          </Button>
-        </div>
-      </AlertDescription>
+      <AlertTitle>{view.title}</AlertTitle>
+      <AlertDescription>{view.description}</AlertDescription>
+      <AlertAction>
+        <Button variant="outline" size="sm" onClick={onRetry} disabled={pending || blocked}>
+          {pending ? <Spinner /> : <RefreshCcwIcon />}
+          {blocked ? `重试（${wait} 秒）` : "重试"}
+        </Button>
+      </AlertAction>
     </Alert>
+  );
+}
+
+function LoadingBlock() {
+  return (
+    <div role="status" aria-live="polite" className="flex flex-col gap-4">
+      <span className="sr-only">正在申请临时凭证…</span>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        <Skeleton className="h-6 w-16 rounded-full" />
+        <Skeleton className="h-6 w-40" />
+      </div>
+      <Skeleton className="h-56 w-full" />
+    </div>
   );
 }
 
@@ -127,21 +203,15 @@ function CredentialPanel({
   pending: boolean;
   onReissue: () => void;
 }) {
-  const { remaining, expired } = useCredentialCountdown(result.expiresAt);
-  const percentage =
-    result.quota.limit > 0
-      ? Math.min(100, Math.round((result.quota.used / result.quota.limit) * 100))
-      : 0;
-  const json = JSON.stringify(result.iceServers, null, 2);
+  const expiresAtMs = useMemo(() => new Date(result.expiresAt).getTime(), [result.expiresAt]);
+  const remaining = useCountdown(expiresAtMs);
+  const expired = remaining <= 0;
+  const json = useMemo(() => JSON.stringify(result.iceServers, null, 2), [result.iceServers]);
 
   return (
     <div className="flex flex-col gap-4">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-        {expired ? (
-          <Badge variant="destructive">已过期</Badge>
-        ) : (
-          <Badge variant="secondary">有效</Badge>
-        )}
+        <Badge variant={expired ? "destructive" : "secondary"}>{expired ? "已过期" : "有效"}</Badge>
         <span className="text-sm font-medium">
           {expired ? "凭证已过期，请重新获取" : `剩余有效期 ${formatDuration(remaining)}`}
         </span>
@@ -163,22 +233,8 @@ function CredentialPanel({
       <Separator />
 
       <div className="flex flex-col gap-2">
-        <div className="flex items-center justify-between gap-2 text-sm">
-          <span className="font-medium">今日配额</span>
-          <span className="text-muted-foreground tabular-nums">
-            {result.quota.used} / {result.quota.limit}
-          </span>
-        </div>
-        <Progress value={percentage} aria-label="今日配额使用进度" />
-        <p className="text-xs text-muted-foreground">
-          24 小时内已签发 {result.quota.used} 次（上限 {result.quota.limit}）；
-          当前活跃凭证 {result.quota.concurrentUsed} / {result.quota.concurrentLimit}。
-        </p>
-      </div>
-
-      <div className="flex flex-col gap-2">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <span className="text-sm font-medium">iceServers（可直接粘贴到客户端）</span>
+          <span className="text-sm font-medium">iceServers（可直接粘贴到 WebRTC 客户端）</span>
           <div className="flex items-center gap-2">
             <Button
               variant="outline"
@@ -201,36 +257,101 @@ function CredentialPanel({
           aria-label="iceServers JSON"
           className="min-h-56 font-mono"
         />
+        <p className="flex items-start gap-1.5 text-xs text-muted-foreground">
+          <ShieldCheckIcon className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
+          <span>
+            这是临时凭证，只在本页内存中展示、不写入浏览器存储；Hive 不保存或转发你的 TURN 密码。
+          </span>
+        </p>
       </div>
     </div>
   );
 }
 
+function QuotaPanel({ result }: { result: WebrtcIceResponse | undefined }) {
+  if (!result) {
+    return (
+      <p className="text-sm text-muted-foreground">
+        领取凭证后，这里会显示今日签发额度与并发占用的实时用量。
+      </p>
+    );
+  }
+  const { used, limit, concurrentUsed, concurrentLimit } = result.quota;
+  const dailyPercent = limit > 0 ? Math.min(100, Math.round((used / limit) * 100)) : 0;
+  const concurrentPercent =
+    concurrentLimit > 0 ? Math.min(100, Math.round((concurrentUsed / concurrentLimit) * 100)) : 0;
+
+  return (
+    <div className="flex flex-col gap-5">
+      <div className="flex flex-col gap-1.5">
+        <Progress value={dailyPercent} aria-label="今日签发额度使用进度">
+          <ProgressLabel>今日签发额度</ProgressLabel>
+          <span className="ml-auto text-sm text-muted-foreground tabular-nums">
+            {used} / {limit}
+          </span>
+        </Progress>
+        <p className="text-xs text-muted-foreground">
+          24 小时内已签发 {used} 次，上限 {limit} 次。
+        </p>
+      </div>
+      <div className="flex flex-col gap-1.5">
+        <Progress value={concurrentPercent} aria-label="并发凭证使用进度">
+          <ProgressLabel>并发凭证</ProgressLabel>
+          <span className="ml-auto text-sm text-muted-foreground tabular-nums">
+            {concurrentUsed} / {concurrentLimit}
+          </span>
+        </Progress>
+        <p className="text-xs text-muted-foreground">
+          当前活跃凭证 {concurrentUsed} 个，上限 {concurrentLimit} 个。
+        </p>
+      </div>
+    </div>
+  );
+}
+
+function SnippetBlock({ label, code }: { label: string; code: string }) {
+  return (
+    <div className="flex flex-col gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="text-sm font-medium">{label}</span>
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={() => void copyText(code, "已复制配置片段")}
+        >
+          <CopyIcon data-icon="inline-start" />
+          复制
+        </Button>
+      </div>
+      <Textarea readOnly value={code} aria-label={label} className="min-h-32 font-mono" />
+    </div>
+  );
+}
+
 export function WebrtcPage() {
-  const issue = useWebrtcIce();
-  const request = () => issue.mutate();
+  /* 解构出字段：react-query 的 mutation 结果是联合类型，直接链式取字段会窄化成 never。 */
+  const { data, error, isPending, mutate } = useWebrtcIce();
+  const request = () => mutate();
 
   return (
     <div className="flex flex-col gap-4">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <h1 className="cn-font-heading text-lg font-semibold">我的 WebRTC</h1>
-          <p className="text-sm text-muted-foreground">
-            自助领取公共 TURN 的临时凭证，供本机 omni 等 WebRTC 客户端使用。
-          </p>
-        </div>
-        {issue.data && (
-          <Button variant="outline" size="sm" onClick={request} disabled={issue.isPending}>
-            {issue.isPending ? <Spinner /> : <RefreshCcwIcon data-icon="inline-start" />}
-            重新获取
-          </Button>
-        )}
-      </div>
+      <PageHeader
+        title="我的 WebRTC"
+        description="自助领取公共 TURN 的临时凭证，供本机 omni 等 WebRTC 客户端使用。"
+        actions={
+          data ? (
+            <Button variant="outline" onClick={request} disabled={isPending}>
+              {isPending ? <Spinner /> : <RefreshCcwIcon data-icon="inline-start" />}
+              重新获取
+            </Button>
+          ) : undefined
+        }
+      />
 
       <Card>
         <CardHeader>
-          <CardTitle className="flex items-center gap-2 text-base">
-            <RadioTowerIcon className="size-4" />
+          <CardTitle className="flex items-center gap-2">
+            <RadioTowerIcon aria-hidden="true" />
             临时 TURN 凭证
           </CardTitle>
           <CardDescription>
@@ -238,55 +359,56 @@ export function WebrtcPage() {
           </CardDescription>
         </CardHeader>
         <CardContent>
-          {issue.isPending && !issue.data ? (
-            <div className="flex flex-col gap-3">
-              <div className="flex items-center gap-2 text-sm text-muted-foreground">
-                <Spinner />
-                正在向 Hive 申请临时凭证…
-              </div>
-              <Skeleton className="h-24 w-full" />
-              <Skeleton className="h-40 w-full" />
+          {isPending && !data ? (
+            <LoadingBlock />
+          ) : error && !data ? (
+            <ClaimError error={error} pending={isPending} onRetry={request} />
+          ) : data ? (
+            <div className="flex flex-col gap-4">
+              {error ? <ClaimError error={error} pending={isPending} onRetry={request} /> : null}
+              <CredentialPanel result={data} pending={isPending} onReissue={request} />
             </div>
-          ) : issue.error ? (
-            <IssueErrorAlert error={issue.error} pending={issue.isPending} onRetry={request} />
-          ) : issue.data ? (
-            <CredentialPanel result={issue.data} pending={issue.isPending} onReissue={request} />
           ) : (
-            <Empty className="border border-dashed">
-              <EmptyHeader>
-                <EmptyMedia variant="icon">
-                  <RadioTowerIcon />
-                </EmptyMedia>
-                <EmptyTitle>还没有临时凭证</EmptyTitle>
-                <EmptyDescription>
-                  点击下方按钮后，将生成仅属于当前账号的短期 TURN 凭证与 iceServers JSON。
-                  每次领取会计入 24 小时配额。
-                </EmptyDescription>
-              </EmptyHeader>
-              <Button onClick={request} disabled={issue.isPending}>
-                {issue.isPending ? <Spinner /> : <RadioTowerIcon data-icon="inline-start" />}
-                获取临时凭证
-              </Button>
-            </Empty>
+            <EmptyState
+              icon={<RadioTowerIcon />}
+              title="还没有临时凭证"
+              description="点击「获取临时凭证」，将生成仅属于当前账号的短期 TURN 凭证与 iceServers JSON。每次领取会计入 24 小时配额。"
+              action={
+                <Button onClick={request} disabled={isPending}>
+                  {isPending ? <Spinner /> : <RadioTowerIcon data-icon="inline-start" />}
+                  获取临时凭证
+                </Button>
+              }
+            />
           )}
         </CardContent>
       </Card>
 
       <Card>
         <CardHeader>
-          <CardTitle className="flex items-center gap-2 text-base">
-            <ShieldCheckIcon className="size-4" />
-            使用说明与安全边界
-          </CardTitle>
+          <CardTitle>配额与用量</CardTitle>
+          <CardDescription>
+            日额度＝24 小时滚动窗口内的签发次数上限；并发额度＝同一时刻活跃凭证数上限。
+          </CardDescription>
         </CardHeader>
-        <CardContent className="flex flex-col gap-3 text-sm text-muted-foreground">
-          <ol className="flex list-decimal flex-col gap-2 pl-5">
-            <li>点击「获取临时凭证」，得到 iceServers JSON（含 STUN 与带临时凭证的 TURN）。</li>
-            <li>把 JSON 粘贴到本机 omni 或其他 WebRTC 客户端的 ICE/TURN 配置中并使用。</li>
-            <li>凭证只在本页内存中展示，不写入浏览器存储；关闭页面后重新领取即可。</li>
-          </ol>
+        <CardContent>
+          <QuotaPanel result={data} />
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>使用说明与安全边界</CardTitle>
+          <CardDescription>
+            领取后把 iceServers JSON 配置到客户端即可；下面给出两种最小接入方式。
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="flex flex-col gap-5">
+          <SnippetBlock label="omni：设置 → 网络" code={OMNI_SNIPPET} />
           <Separator />
-          <p>
+          <SnippetBlock label="通用 WebRTC 客户端" code={WEBRTC_SNIPPET} />
+          <Separator />
+          <p className="text-sm text-muted-foreground">
             凭证由 webrtc-worker 统一签发并计入配额；Hive 只代为申请，不保存或转发你的 TURN
             密码。共享密钥只存在于服务端环境，页面与审计日志中均无明文。
           </p>
