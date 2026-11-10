@@ -31,14 +31,16 @@ describe("cli search", () => {
   });
 
   test("英文命令词查询：tunnels create 排第一", () => {
-    const hits = searchCommands("tunnel create");
+    const box = sandbox();
+    const hits = searchCommands("tunnel create", box.env);
     expect(hits[0]?.command).toBe("hive tunnels create");
   });
 
   test("隐藏命令与隐藏别名不出现在结果中", () => {
-    const hits = searchCommands("introspect");
+    const box = sandbox();
+    const hits = searchCommands("introspect", box.env);
     expect(hits.some((hit) => hit.command.includes("introspect"))).toBe(false);
-    const all = searchCommands("hive login introspect auth");
+    const all = searchCommands("hive login introspect auth", box.env);
     expect(all.every((hit) => !hit.command.includes("introspect"))).toBe(true);
     // 顶层隐藏别名 hive login 不出现（auth login 本体可见）
     expect(all.every((hit) => hit.command !== "hive login")).toBe(true);
@@ -54,7 +56,8 @@ describe("cli search", () => {
   });
 
   test("top5 上限", () => {
-    const hits = searchCommands("list");
+    const box = sandbox();
+    const hits = searchCommands("list", box.env);
     expect(hits.length).toBeLessThanOrEqual(5);
   });
 

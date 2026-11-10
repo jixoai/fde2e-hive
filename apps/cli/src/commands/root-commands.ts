@@ -10,6 +10,7 @@ export const ROOT_LOADERS: Record<string, RootLoader> = {
   auth: async () => (await import("./auth.ts")).createAuthCommand(),
   settings: async () => (await import("./settings.ts")).createSettingsCommand(),
   cli: async () => (await import("./search.ts")).createCliCommand(),
+  products: async () => (await import("./products.ts")).createProductsCommand(),
   schema: async () => (await import("./schema.ts")).createSchemaCommand(),
   complete: async () => (await import("./complete.ts")).createCompleteCommand(),
 };

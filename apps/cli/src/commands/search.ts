@@ -6,11 +6,22 @@
  * 评分＝命令名权重最高（对表 cf：boost 命令名 8），摘要/关键词次之；
  * 中文查询用字符 bigram 覆盖（如「开一条穿透通道」命中「…创建通道…」）。
  */
-import { catalogueCommands, type CatalogueCommandEntry } from "../lib/catalog.ts";
+import { catalogueCommands } from "../lib/catalog.ts";
+import { productSearchEntries } from "../lib/products.ts";
 import { writeStdoutPayload } from "../lib/ui/output.ts";
 import type { CommandContext, CommandNode } from "../lib/runtime/types.ts";
 
 export type SearchHit = { command: string; summary: string };
+
+/** 搜索条目（生成/手写目录 + 产品命令条目共用同一结构） */
+export type SearchableEntry = {
+  command: readonly string[];
+  usage: string;
+  summary: string;
+  hidden?: boolean;
+  keywords?: readonly string[];
+  operationId?: string;
+};
 
 export const SEARCH_LIMIT = 5;
 
@@ -35,7 +46,7 @@ function countGrams(haystack: string, grams: readonly string[]): number {
 }
 
 /** 单条命令的得分（可解释：命中面 × 权重；bigram 部分打折） */
-export function scoreCommand(entry: CatalogueCommandEntry, query: string): number {
+export function scoreCommand(entry: SearchableEntry, query: string): number {
   const q = normalize(query);
   if (q.length === 0) return 0;
   const commandText = normalize(entry.usage);
@@ -66,8 +77,13 @@ export function scoreCommand(entry: CatalogueCommandEntry, query: string): numbe
   return score;
 }
 
-export function searchCommands(query: string, limit: number = SEARCH_LIMIT): SearchHit[] {
-  const scored = catalogueCommands()
+export function searchCommands(
+  query: string,
+  env: Record<string, string | undefined>,
+  limit: number = SEARCH_LIMIT,
+): SearchHit[] {
+  const entries: SearchableEntry[] = [...catalogueCommands(), ...productSearchEntries(env)];
+  const scored = entries
     .filter((entry) => entry.hidden !== true)
     .map((entry) => ({ entry, score: scoreCommand(entry, query) }))
     .filter((item) => item.score > 0)
@@ -78,7 +94,7 @@ export function searchCommands(query: string, limit: number = SEARCH_LIMIT): Sea
 async function runSearch(ctx: CommandContext): Promise<number> {
   // 位置参数整体即查询（多词自然语言亦可；空查询 → 空数组）
   const query = ctx.positionals.join(" ").trim();
-  writeStdoutPayload(ctx, searchCommands(query));
+  writeStdoutPayload(ctx, searchCommands(query, ctx.env));
   return 0;
 }
 

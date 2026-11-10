@@ -105,19 +105,35 @@
 
 ## E. 聚合派发
 
-- [ ] E1 解析器（顺序：config 覆盖 → 项目 node_modules/.bin → PATH `hive-<name>` → PATH
+- [x] E1 解析器（顺序：config 覆盖 → 项目 node_modules/.bin → PATH `hive-<name>` → PATH
       注册表 bin）；内建命令优先；未命中 → 安装指引 + exit 127（stdout 空）
       - 验收：单测（五级顺序矩阵；未命中输出断言；127）
-- [ ] E2 派发执行：argv 逐字透传、stdio 继承、退出码保真、信号转发（128+signo）、
+      > 波 E（2026-11-09）：完成（`src/lib/products.ts` resolveProduct 五级；项目配置优先于全局；
+        显式配置路径不存在→127 且不静默改道；未注册产品仅认 PATH `hive-<name>` 专名 shim；
+        未命中 stdout 空 + 安装指引 + 127——products.test 解析序 3 例）
+- [x] E2 派发执行：argv 逐字透传、stdio 继承、退出码保真、信号转发（128+signo）、
       `HIVE_CLI/HIVE_CLI_VERSION/HIVE_PRODUCT` 注入、凭据默认不注入、防环哨兵、`--dry-run`
       - 验收：fixtures 假产品 CLI（`hive-echo`：stdio 回显/退出码/等待信号）；e2e 派发真
         omni（可选，本地装）
-- [ ] E3 产品注册表 `src/products/registry.ts`（首批对表 PRODUCT-UNIVERSE；内置安装指引
+      > 波 E（2026-11-09）：完成（`src/lib/runtime/dispatch.ts`；argv 逐字透传含 -v/-h；
+        真实终端 stdio inherit、测试注入流等价 pipe；退出码保真 + 128+signo；
+        SIGINT/TERM/HUP 转发；仅注入三个中性变量 + 防环深度，默认清空 HIVE_* 与凭据值；
+        `--with-token` 才注入 HIVE_API_TOKEN/HIVE_BASE_URL；`--dry-run`；防环上限 8 层。
+        fixtures＝shell 假产品，覆盖 env/stdio/exit7/SIGTERM 自杀/进程级 SIGTERM 转发；
+        真 omni e2e 归波 H（本机未装））
+- [x] E3 产品注册表 `src/products/registry.ts`（首批对表 PRODUCT-UNIVERSE；内置安装指引
       与文档链接）
       - 验收：单测（命名冲突 lint：与手写/生成 root 冲突即红）
-- [ ] E4 清单协议：`hive.product.json` 读取/校验、`hive products link|unlink|list|info`
+      > 波 E（2026-11-09）：完成（首批 Omni：bin=omni、docs=omni.fde2e.com、
+        installHint=`npm i -g fde2e-omni`、commands=start/status/config；生成器
+        lintBuiltinProducts 对生成根 ∪ 手写 root ∪ 别名做冲突门，冲突即 generate 失败）
+- [x] E4 清单协议：`hive.product.json` 读取/校验、`hive products link|unlink|list|info`
       （原子写 products.d、0600、非法清单明确报错 exit 1）
       - 验收：单测（非法 schemaVersion/缺字段/冲突用例；list 合并来源正确）
+      > 波 E（2026-11-09）：完成（zod `productManifestSchema`；link 读 bin 同目录清单并把
+        bin 固化为绝对路径、原子写 products.d 0600；unlink 幂等；list 合并内建∪清单∪配置
+        （项目优先于全局）且损坏清单 warning 跳过；info 未装 127；非法清单缺字段/未知
+        schemaVersion/name 冲突（auth）均 exit 1 不落地——products.test 覆盖）
 
 ## F. UX/输出契约
 
@@ -143,6 +159,8 @@
 - [x] F6 退出码表（0/1/2/127/130）全路径断言
       - 验收：退出码矩阵单测逐条对应 design.md §6.5
       > 波 C+D+G（2026-11-10）：部分（0/1/2/130 有断言（130 进程级 SIGINT）；127 随产品派发波 E）
+      > 波 E（2026-11-09）：补齐 127（未命中产品派发 / products info 未安装），五码全路径
+        均有断言
 
 ## G. agentic 三件套
 

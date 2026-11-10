@@ -1,19 +1,22 @@
 /**
- * CLI 运行入口（runCli）：全局旗标 → 命令树解析 → 参数严格解析 → 补全 → 派发 → 错误渲染/退出码。
+ * CLI 运行入口（runCli）：全局旗标 → 命令树解析 → 产品派发扩展点 → 参数严格解析 →
+ * 补全 → 派发 → 错误渲染/退出码。
  *
- * 退出码（design §6.5）：0 成功；1 运行失败；2 用法错误；127 产品未安装（波 E：本文件
- * resolveProductDispatch 扩展点）；130 被 SIGINT 中断（bin 层安装信号清理）。
+ * 退出码（design §6.5）：0 成功；1 运行失败；2 用法错误；127 产品未安装（未命中内建
+ * 命令的首词交给 dispatch.ts）；130 被 SIGINT 中断（bin 层安装信号清理）。
  */
 import { ApiError, DEFAULT_API_BASE_URL, resolveApiBaseUrl } from "../api.ts";
-import { readGlobalConfig } from "../config.ts";
+import { readGlobalConfig, type GlobalConfig } from "../config.ts";
 import { readCredentials } from "../credentials.ts";
 import { CliError, UsageError } from "../errors.ts";
 import { EXIT_CODES } from "../exit-codes.ts";
+import type { ProductHelpRow } from "../products.ts";
 import { renderApiError, renderFailure } from "../ui/error-block.ts";
 import { versionBrandHeader } from "../ui/notices.ts";
 import { createAsk } from "../ui/prompt.ts";
 import { createTheme } from "../ui/theme.ts";
 import { CLI_VERSION } from "../../version.ts";
+import type { DispatchSignalState } from "./dispatch.ts";
 import { createGeneratedRunner, resolveMissingInputs } from "./exec.ts";
 import { isAgentEnvironment, printNodeHelp, printRootHelp, renderNodeHelp } from "./help.ts";
 import { parseArgs } from "./parse.ts";
@@ -142,6 +145,34 @@ function displayBaseUrl(env: Record<string, string | undefined>): string {
   }
 }
 
+/** 帮助页的产品分组：损坏的配置/清单降级为空，不让 `hive --help` 失败 */
+async function loadProductHelpRows(
+  cwd: string,
+  env: Record<string, string | undefined>,
+): Promise<ProductHelpRow[]> {
+  try {
+    // 懒加载：产品目录（含 zod 校验）不进 `--version`/内建命令的启动路径
+    const [{ buildProductCatalog, productHelpRows }, { loadProjectConfig, projectProductsSection }] =
+      await Promise.all([import("../products.ts"), import("../project-config.ts")]);
+    const loaded = await loadProjectConfig(cwd);
+    let globalConfig: GlobalConfig = { schemaVersion: 1 };
+    try {
+      globalConfig = readGlobalConfig(env);
+    } catch {
+      // 配置损坏不影响帮助展示（产品行降级为注册表/清单视图）
+    }
+    const catalog = buildProductCatalog({
+      env,
+      globalConfig,
+      projectProducts: projectProductsSection(loaded),
+      cwd,
+    });
+    return productHelpRows(catalog.entries, { env, cwd });
+  } catch {
+    return [];
+  }
+}
+
 export async function runCli(io: CliIo): Promise<number> {
   const env = io.env ?? (process.env as Record<string, string | undefined>);
   const argv = [...io.argv];
@@ -162,9 +193,12 @@ export async function runCli(io: CliIo): Promise<number> {
   const ask = io.ask ?? createAsk({ stdin, stderr });
   const roots = io.roots ?? buildRoots();
   const errorIo = { stderr, theme, apiBaseUrl: displayBaseUrl(env), secrets };
+  const signalState: DispatchSignalState = { active: 0 };
 
   if (io.installSignalHandlers === true) {
     const handle = (code: number): void => {
+      // 产品派发期间信号由 dispatch 转发并等待子进程退出（退出码保真 128+signo）
+      if (signalState.active > 0) return;
       void (async () => {
         for (const hook of cleanup) {
           try {
@@ -182,21 +216,50 @@ export async function runCli(io: CliIo): Promise<number> {
 
   let commandPath: string[] = [];
   try {
-    // 1) --version（stdout 纯版本串；品牌头走 stderr）
+    // 1) 命令路径解析（生成树 + 手写树）
+    const resolution = await resolvePath(roots, argv);
+    commandPath = resolution.consumed;
+    const node = resolution.node;
+
+    // 2) 产品派发扩展点（波 E）：未命中内建命令的首词 → `hive <product> <args…>`
+    //    命中即逐字透传（-v/-h 也归产品，不被 hive 全局预设拦截）。
+    if (commandPath.length === 0) {
+      const word = firstWord(resolution.rest);
+      if (word !== undefined) {
+        const start = resolution.rest.indexOf(word);
+        // 懒加载：产品派发链路（含 zod/清单校验）不拖慢内建命令启动
+        const { runProductDispatch } = await import("./dispatch.ts");
+        return await runProductDispatch({
+          name: word,
+          // 丢掉产品名本身：`hive omni status -v` → 子进程收到 `status -v`
+          tokens: resolution.rest.slice(start + 1),
+          cwd,
+          env,
+          stdin,
+          stdout,
+          stderr,
+          version,
+          signalState,
+        });
+      }
+    }
+
+    // 3) --version（stdout 纯版本串；品牌头走 stderr）
     if (prescan.version && !prescan.help) {
       stdout.write(`${version}\n`);
       versionBrandHeader({ stderr, theme, quiet: prescan.quiet, version, noticeState });
       return EXIT_CODES.success;
     }
 
-    // 2) 命令路径解析
-    const resolution = await resolvePath(roots, argv);
-    commandPath = resolution.consumed;
-    const node = resolution.node;
-
-    // 3) --help（各层可发现；stdout，退出 0）
+    // 4) --help（各层可发现；stdout，退出 0）
     if (prescan.help) {
-      const helpIo = { stdout, theme, version, isAgent: isAgentEnvironment(env) };
+      const helpIo = {
+        stdout,
+        theme,
+        version,
+        isAgent: isAgentEnvironment(env),
+        products: commandPath.length === 0 ? await loadProductHelpRows(cwd, env) : [],
+      };
       if (commandPath.length === 0) printRootHelp(roots, helpIo);
       else printNodeHelp(node, commandPath, helpIo);
       return EXIT_CODES.success;
@@ -204,14 +267,8 @@ export async function runCli(io: CliIo): Promise<number> {
 
     const runnable = node.run !== undefined || node.operation !== undefined;
 
-    // 4) 裸 hive → splash；未知根词 → 用法错误（产品派发＝波 E）
+    // 5) 裸 hive → splash（未知首词已在第 2 步按产品派发处理）
     if (commandPath.length === 0) {
-      const word = firstWord(resolution.rest);
-      if (word !== undefined) {
-        throw new UsageError(`未知命令：hive ${word}`, {
-          hint: "运行 `hive --help` 查看可用命令。",
-        });
-      }
       printSplash({ stdout, theme, version });
       return EXIT_CODES.success;
     }

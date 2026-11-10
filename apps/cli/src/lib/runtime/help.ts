@@ -8,6 +8,7 @@
  */
 import type { OutputStreamLike, CommandNode, FlagSpec } from "./types.ts";
 import type { Theme } from "../ui/theme.ts";
+import type { ProductHelpRow } from "../products.ts";
 import { effectiveArgs, effectiveFlags } from "./tree.ts";
 
 export const DOCS_URL = "https://hive.fde2e.com/cli";
@@ -17,6 +18,8 @@ export type HelpIo = {
   theme: Theme;
   version: string;
   isAgent: boolean;
+  /** 产品命令组（内建注册表 ∪ 清单 ∪ 配置；未安装标注） */
+  products?: readonly ProductHelpRow[];
 };
 
 export const AGENT_ENV_KEYS = [
@@ -91,7 +94,7 @@ export function renderRootHelp(roots: readonly CommandNode[], io: HelpIo): strin
   lines.push(`hive v${io.version} — FDE2E Hive CLI`, "");
   lines.push("用法：");
   lines.push("  hive <命令> [参数] [选项]");
-  lines.push("  hive <产品> <命令> …     产品派发（见 hive products list；波 E）");
+  lines.push("  hive <产品> <命令> …     产品派发（逐字透传；见 hive products list）");
   lines.push("");
   lines.push("命令：");
   const sorted = [...roots]
@@ -101,6 +104,16 @@ export function renderRootHelp(roots: readonly CommandNode[], io: HelpIo): strin
     lines.push(`  ${(root.name + " ".repeat(24)).slice(0, 24)}${root.summary ?? ""}`);
   }
   lines.push("");
+  if (io.products !== undefined && io.products.length > 0) {
+    lines.push("产品命令组：");
+    for (const product of io.products) {
+      const marker = product.installed ? "" : "（未安装）";
+      lines.push(
+        `  ${(product.name + " ".repeat(24)).slice(0, 24)}${product.summary}${marker}`,
+      );
+    }
+    lines.push("");
+  }
   lines.push("全局选项：");
   lines.push("  -h, --help     显示帮助");
   lines.push("  -v, --version  显示版本（stdout 纯版本串）");

@@ -28,7 +28,7 @@ export const ALLOWED_CONFIG_KEYS = [
   "products.<name>.args",
 ] as const;
 
-const PRODUCT_NAME_PATTERN = /^[a-z][a-z0-9-]*$/;
+export const PRODUCT_NAME_PATTERN = /^[a-z][a-z0-9-]*$/;
 
 function isHttpUrl(value: string): boolean {
   try {

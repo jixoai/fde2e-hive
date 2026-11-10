@@ -189,10 +189,12 @@ describe("严格解析与保留名", () => {
     }
   });
 
-  test("未知命令/未知选项/多余位置参数 → exit 2", async () => {
+  test("未知首词按产品派发 → 127（stdout 空）；未知选项/多余位置参数 → exit 2", async () => {
     const box = sandbox();
     const unknownCommand = await runCliCaptured(["not-a-command"], { env: box.env });
-    expect(unknownCommand.exitCode).toBe(2);
+    expect(unknownCommand.exitCode).toBe(127);
+    expect(unknownCommand.stdout).toBe("");
+    expect(unknownCommand.stderr).toContain("products list");
     const unknownOption = await runCliCaptured(["tunnels", "list", "--nope"], { env: box.env });
     expect(unknownOption.exitCode).toBe(2);
     const extra = await runCliCaptured(["tunnels", "list", "surplus"], { env: box.env });

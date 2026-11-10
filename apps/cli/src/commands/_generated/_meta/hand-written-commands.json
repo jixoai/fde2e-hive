@@ -149,6 +149,61 @@
     },
     {
       "kind": "root",
+      "name": "products",
+      "summary": "产品发现与注册（聚合派发：hive <产品> <命令> …）",
+      "loader": "products",
+      "keywords": [
+        "产品",
+        "聚合",
+        "派发",
+        "products",
+        "omni",
+        "product",
+        "link",
+        "unlink"
+      ],
+      "leaves": [
+        {
+          "name": "list",
+          "summary": "列出可聚合产品（内建注册表 ∪ 本地清单 ∪ 配置；JSON）",
+          "keywords": [
+            "产品列表",
+            "已安装",
+            "list",
+            "products"
+          ]
+        },
+        {
+          "name": "info",
+          "summary": "产品详情（能力/用法/安装指引；未安装 exit 127）",
+          "keywords": [
+            "产品详情",
+            "安装",
+            "info"
+          ]
+        },
+        {
+          "name": "link",
+          "summary": "注册产品清单（读 bin 同目录 hive.product.json，原子写 products.d 0600）",
+          "keywords": [
+            "接入产品",
+            "注册",
+            "link"
+          ]
+        },
+        {
+          "name": "unlink",
+          "summary": "摘除本地产品清单（幂等）",
+          "keywords": [
+            "移除产品",
+            "注销",
+            "unlink"
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "root",
       "name": "schema",
       "summary": "操作 JSON schema 直出（含 flag ↔ path/query/body 字段映射）",
       "loader": "schema",

@@ -30,6 +30,7 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { HAND_WRITTEN_COMMANDS, type HandWrittenCommand } from "../src/commands/hand-written.ts";
 import { isReservedForField, kebabCase } from "../src/lib/global-options.ts";
+import { BUILTIN_PRODUCTS, lintBuiltinProducts } from "../src/products/registry.ts";
 import type {
   CommandArgument,
   FlagKind,
@@ -313,6 +314,18 @@ export function buildGeneratedFiles(inputs: BuildInputs): GeneratedFile[] {
   const problems = lintHandWrittenForGenerator(inputs.handWritten, generatedRootNames);
   if (problems.length > 0) {
     throw new Error(`手写注册表 lint 失败：\n- ${problems.join("\n- ")}`);
+  }
+
+  // 内置产品注册表命名冲突 lint（产品名不得占用内建命令/别名；design §3.2 命名纪律）
+  const commandNames = new Set(generatedRootNames);
+  for (const entry of inputs.handWritten) {
+    if (entry.kind !== "root") continue;
+    commandNames.add(entry.name);
+    for (const alias of entry.aliases ?? []) commandNames.add(alias.name);
+  }
+  const productProblems = lintBuiltinProducts(BUILTIN_PRODUCTS, { commandNames });
+  if (productProblems.length > 0) {
+    throw new Error(`产品注册表 lint 失败：\n- ${productProblems.join("\n- ")}`);
   }
 
   const files: GeneratedFile[] = [];

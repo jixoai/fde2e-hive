@@ -8,6 +8,7 @@
  */
 import path from "node:path";
 import { pathToFileURL } from "node:url";
+import { PRODUCT_NAME_PATTERN, type ProductConfig } from "./config.ts";
 import { ConfigError } from "./errors.ts";
 import { readFileOptional } from "./store.ts";
 
@@ -81,4 +82,49 @@ export function projectApiBaseUrl(loaded: LoadedProjectConfig | null): string | 
     throw new ConfigError(`项目配置 ${loaded.path} 的 api.baseUrl 非法（须为非空字符串）`);
   }
   return baseUrl;
+}
+
+export type ProjectProducts = {
+  /** 相对 bin 的解析基准（配置文件所在目录） */
+  dir: string;
+  products: Record<string, ProductConfig>;
+};
+
+/**
+ * 读 products 节（懒校验：只有产品派发/products 命令/产品 help 才调用）。
+ * 非法 → ConfigError 含配置文件路径与字段；不影响无关命令。
+ */
+export function projectProductsSection(loaded: LoadedProjectConfig | null): ProjectProducts | undefined {
+  if (loaded === null || loaded.config.products === undefined) return undefined;
+  const raw = loaded.config.products;
+  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
+    throw new ConfigError(`项目配置 ${loaded.path} 的 products 节非法（须为对象）`);
+  }
+  const products: Record<string, ProductConfig> = {};
+  for (const [name, rawEntry] of Object.entries(raw)) {
+    if (!PRODUCT_NAME_PATTERN.test(name)) {
+      throw new ConfigError(
+        `项目配置 ${loaded.path} 的产品名非法：${name}（须为 kebab-case）`,
+      );
+    }
+    if (rawEntry === null || typeof rawEntry !== "object" || Array.isArray(rawEntry)) {
+      throw new ConfigError(`项目配置 ${loaded.path} 的 products.${name} 非法（须为对象）`);
+    }
+    const entry = rawEntry as { bin?: unknown; args?: unknown };
+    const product: ProductConfig = {};
+    if (entry.bin !== undefined) {
+      if (typeof entry.bin !== "string" || entry.bin.length === 0) {
+        throw new ConfigError(`项目配置 ${loaded.path} 的 products.${name}.bin 非法（须为非空字符串）`);
+      }
+      product.bin = entry.bin;
+    }
+    if (entry.args !== undefined) {
+      if (!Array.isArray(entry.args) || entry.args.some((item) => typeof item !== "string")) {
+        throw new ConfigError(`项目配置 ${loaded.path} 的 products.${name}.args 非法（须为字符串数组）`);
+      }
+      product.args = entry.args as string[];
+    }
+    products[name] = product;
+  }
+  return { dir: path.dirname(loaded.path), products };
 }

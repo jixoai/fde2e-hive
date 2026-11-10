@@ -16,13 +16,15 @@ const tempDirs: string[] = [];
 function sandboxEnv(extra: Record<string, string> = {}): Record<string, string> {
   const dir = mkdtempSync(path.join(tmpdir(), "hive-cli-spawn-"));
   tempDirs.push(dir);
-  return {
-    ...Object.fromEntries(Object.entries(process.env).filter((entry): entry is [string, string] => entry[1] !== undefined)),
-    XDG_CONFIG_HOME: path.join(dir, "config"),
-    HOME: dir,
-    CI: "1",
-    ...extra,
-  };
+    return {
+      ...Object.fromEntries(Object.entries(process.env).filter((entry): entry is [string, string] => entry[1] !== undefined)),
+      XDG_CONFIG_HOME: path.join(dir, "config"),
+      HOME: dir,
+      // 空 PATH：产品派发不命中真实机器上可能安装的 omni/hive-* 命令
+      PATH: path.join(dir, "empty-path"),
+      CI: "1",
+      ...extra,
+    };
 }
 afterAll(() => {
   for (const dir of tempDirs) rmSync(dir, { recursive: true, force: true });
@@ -69,9 +71,10 @@ describe("bin/hive 进程级", () => {
     expect(bare.stdout).toContain("hive auth login");
   });
 
-  test("未知命令 exit 2；--json exit 2（strict 保留名）", async () => {
+  test("未知首词按产品派发 exit 127（安装指引）；--json exit 2（strict 保留名）", async () => {
     const unknown = await runBin(["omni", "status"]);
-    expect(unknown.code).toBe(2);
+    expect(unknown.code).toBe(127);
+    expect(unknown.stderr).toContain("npm i -g fde2e-omni");
     const reserved = await runBin(["tunnels", "list", "--json"]);
     expect(reserved.code).toBe(2);
   });
