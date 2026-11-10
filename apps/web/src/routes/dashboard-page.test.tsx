@@ -1,4 +1,4 @@
-// FDE2E Hive web —— 总览页单测（身份/指标/配额取现有端点；无数据源区块标注待接入）
+// FDE2E Hive web —— 总览页单测（身份/指标/配额取现有端点；最近活动复用 RecentActivity）
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { screen } from "@testing-library/react";
 
@@ -36,6 +36,21 @@ function handler(overrides: { domainTotal?: number; tokenTotal?: number } = {}):
     if (url.startsWith("/api/tokens")) {
       return json({ total: overrides.tokenTotal ?? 0, items: [] });
     }
+    if (url.startsWith("/api/audit")) {
+      return json({
+        total: 1,
+        items: [
+          {
+            id: "201",
+            type: "login.ok",
+            actor: { id: "user-1", username: "alice" },
+            ip: "203.0.113.7",
+            meta: {},
+            createdAt: "2026-11-09T08:00:00.000Z",
+          },
+        ],
+      });
+    }
     throw new Error(`unexpected request: ${url}`);
   };
 }
@@ -46,7 +61,7 @@ afterEach(() => {
 });
 
 describe("DashboardPage", () => {
-  it("渲染身份、现有端点指标与配额；无数据源区块标注待接入", async () => {
+  it("渲染身份、现有端点指标与配额；最近活动显示审计事件", async () => {
     mountApi(handler());
     renderPage(<DashboardPage />, { route: "/" });
 
@@ -66,9 +81,10 @@ describe("DashboardPage", () => {
     expect(screen.getByText("3 / 5")).toBeInTheDocument();
     expect(screen.getByText(/每个主账号最多开通 5 个子账号/)).toBeInTheDocument();
 
-    /* 无数据源：TURN 日额度与最近活动必须显式「待接入」，不造假 */
+    /* 无数据源：TURN 日额度保持显式「待接入」；最近活动复用主线组件渲染真实事件 */
     expect(screen.getByText("TURN 日额度 · 待接入")).toBeInTheDocument();
-    expect(screen.getByText("暂无审计记录 · 待接入")).toBeInTheDocument();
+    expect(await screen.findByText("登录成功")).toBeInTheDocument();
+    expect(screen.getByText("查看审计日志").closest("a")).toHaveAttribute("href", "/audit");
   });
 
   it("非空指标直接给计数（不再显示空态引导）", async () => {
