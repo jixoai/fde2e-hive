@@ -1,0 +1,2097 @@
+{
+  "schemaVersion": 1,
+  "generator": "apps/cli/scripts/generate.ts",
+  "operations": {
+    "authMe": {
+      "operationId": "authMe",
+      "command": [
+        "accounts",
+        "me"
+      ],
+      "usage": "hive accounts me",
+      "method": "GET",
+      "path": "/api/auth/me",
+      "summary": "当前账号（含能力回声与强改密旗标）",
+      "audience": "user",
+      "scopes": [
+        "account:read"
+      ],
+      "destructive": false,
+      "args": [],
+      "flags": [],
+      "responseStatus": 200,
+      "errors": [
+        {
+          "status": 401,
+          "codes": [
+            "E_UNAUTHENTICATED",
+            "E_ACCOUNT_BANNED"
+          ]
+        },
+        {
+          "status": 403,
+          "codes": [
+            "E_PASSWORD_CHANGE_REQUIRED"
+          ]
+        },
+        {
+          "status": 500,
+          "codes": [
+            "E_INTERNAL"
+          ]
+        },
+        {
+          "status": 503,
+          "codes": [
+            "E_UNAVAILABLE"
+          ]
+        }
+      ]
+    },
+    "accountsSubCreate": {
+      "operationId": "accountsSubCreate",
+      "command": [
+        "accounts",
+        "sub",
+        "create"
+      ],
+      "usage": "hive accounts sub create",
+      "method": "POST",
+      "path": "/api/accounts/sub",
+      "summary": "开通子账号（一次性初始密码 + 首登强改密）",
+      "audience": "user",
+      "scopes": [],
+      "destructive": false,
+      "args": [],
+      "flags": [
+        {
+          "name": "username",
+          "kind": "string",
+          "field": "username",
+          "in": "body",
+          "required": true
+        },
+        {
+          "name": "display-name",
+          "kind": "string",
+          "field": "displayName",
+          "in": "body",
+          "description": "显示名（缺省＝用户名）"
+        },
+        {
+          "name": "password",
+          "kind": "string",
+          "field": "password",
+          "in": "body",
+          "description": "初始密码（缺省＝服务端生成）"
+        },
+        {
+          "name": "parent-account-id",
+          "kind": "string",
+          "field": "parentAccountId",
+          "in": "body",
+          "description": "父账号（admin 可指定；主账号缺省＝自己）"
+        }
+      ],
+      "responseStatus": 200,
+      "errors": [
+        {
+          "status": 400,
+          "codes": [
+            "E_VALIDATION",
+            "E_USERNAME_INVALID"
+          ]
+        },
+        {
+          "status": 401,
+          "codes": [
+            "E_UNAUTHENTICATED",
+            "E_ACCOUNT_BANNED"
+          ]
+        },
+        {
+          "status": 403,
+          "codes": [
+            "E_ORIGIN_FORBIDDEN",
+            "E_FORBIDDEN",
+            "E_PASSWORD_CHANGE_REQUIRED"
+          ]
+        },
+        {
+          "status": 409,
+          "codes": [
+            "E_USERNAME_TAKEN",
+            "E_SUB_ACCOUNT_LIMIT"
+          ]
+        },
+        {
+          "status": 500,
+          "codes": [
+            "E_INTERNAL"
+          ]
+        },
+        {
+          "status": 503,
+          "codes": [
+            "E_UNAVAILABLE"
+          ]
+        }
+      ]
+    },
+    "accountsSubList": {
+      "operationId": "accountsSubList",
+      "command": [
+        "accounts",
+        "sub",
+        "list"
+      ],
+      "usage": "hive accounts sub list",
+      "method": "GET",
+      "path": "/api/accounts/sub",
+      "summary": "列出子账号（分页；admin 可指定父账号）",
+      "audience": "user",
+      "scopes": [
+        "account:read"
+      ],
+      "destructive": false,
+      "args": [],
+      "flags": [
+        {
+          "name": "parent-account-id",
+          "kind": "string",
+          "field": "parentAccountId",
+          "in": "query",
+          "description": "父账号过滤（admin 可用；主账号缺省＝自己）"
+        },
+        {
+          "name": "search",
+          "kind": "string",
+          "field": "search",
+          "in": "query",
+          "description": "用户名/显示名搜索"
+        },
+        {
+          "name": "page",
+          "kind": "integer",
+          "field": "page",
+          "in": "query",
+          "description": "页码（缺省 1）"
+        },
+        {
+          "name": "page-size",
+          "kind": "integer",
+          "field": "pageSize",
+          "in": "query",
+          "description": "每页条数（缺省 20，上限 100）"
+        }
+      ],
+      "responseStatus": 200,
+      "errors": [
+        {
+          "status": 401,
+          "codes": [
+            "E_UNAUTHENTICATED",
+            "E_ACCOUNT_BANNED"
+          ]
+        },
+        {
+          "status": 403,
+          "codes": [
+            "E_FORBIDDEN",
+            "E_PASSWORD_CHANGE_REQUIRED"
+          ]
+        },
+        {
+          "status": 500,
+          "codes": [
+            "E_INTERNAL"
+          ]
+        },
+        {
+          "status": 503,
+          "codes": [
+            "E_UNAVAILABLE"
+          ]
+        }
+      ]
+    },
+    "adminAccountsBan": {
+      "operationId": "adminAccountsBan",
+      "command": [
+        "admin",
+        "accounts",
+        "ban"
+      ],
+      "usage": "hive admin accounts ban",
+      "method": "POST",
+      "path": "/api/admin/accounts/{id}/ban",
+      "summary": "封禁账号（破坏性；原子吊销全部会话）",
+      "audience": "admin",
+      "scopes": [
+        "admin:*"
+      ],
+      "destructive": true,
+      "args": [
+        {
+          "name": "id",
+          "required": true,
+          "description": "账号 ID"
+        }
+      ],
+      "flags": [
+        {
+          "name": "reason",
+          "kind": "string",
+          "field": "reason",
+          "in": "body",
+          "description": "封禁原因（可查询、可对账）"
+        }
+      ],
+      "responseStatus": 200,
+      "errors": [
+        {
+          "status": 400,
+          "codes": [
+            "E_CONFLICT"
+          ]
+        },
+        {
+          "status": 401,
+          "codes": [
+            "E_UNAUTHENTICATED",
+            "E_ACCOUNT_BANNED"
+          ]
+        },
+        {
+          "status": 403,
+          "codes": [
+            "E_ORIGIN_FORBIDDEN",
+            "E_FORBIDDEN",
+            "E_PASSWORD_CHANGE_REQUIRED"
+          ]
+        },
+        {
+          "status": 404,
+          "codes": [
+            "E_NOT_FOUND"
+          ]
+        },
+        {
+          "status": 500,
+          "codes": [
+            "E_INTERNAL"
+          ]
+        },
+        {
+          "status": 503,
+          "codes": [
+            "E_UNAVAILABLE"
+          ]
+        }
+      ]
+    },
+    "adminAccountsCapabilitiesGet": {
+      "operationId": "adminAccountsCapabilitiesGet",
+      "command": [
+        "admin",
+        "accounts",
+        "capabilities",
+        "get"
+      ],
+      "usage": "hive admin accounts capabilities get",
+      "method": "GET",
+      "path": "/api/admin/accounts/{id}/capabilities",
+      "summary": "账号能力（直接行 + 有效集与继承标注）",
+      "audience": "admin",
+      "scopes": [
+        "admin:*"
+      ],
+      "destructive": false,
+      "args": [
+        {
+          "name": "id",
+          "required": true,
+          "description": "账号 ID"
+        }
+      ],
+      "flags": [],
+      "responseStatus": 200,
+      "errors": [
+        {
+          "status": 401,
+          "codes": [
+            "E_UNAUTHENTICATED",
+            "E_ACCOUNT_BANNED"
+          ]
+        },
+        {
+          "status": 403,
+          "codes": [
+            "E_FORBIDDEN",
+            "E_PASSWORD_CHANGE_REQUIRED"
+          ]
+        },
+        {
+          "status": 404,
+          "codes": [
+            "E_NOT_FOUND"
+          ]
+        },
+        {
+          "status": 500,
+          "codes": [
+            "E_INTERNAL"
+          ]
+        },
+        {
+          "status": 503,
+          "codes": [
+            "E_UNAVAILABLE"
+          ]
+        }
+      ]
+    },
+    "adminAccountsCapabilitiesGrant": {
+      "operationId": "adminAccountsCapabilitiesGrant",
+      "command": [
+        "admin",
+        "accounts",
+        "capabilities",
+        "grant"
+      ],
+      "usage": "hive admin accounts capabilities grant",
+      "method": "POST",
+      "path": "/api/admin/accounts/{id}/capabilities",
+      "summary": "授予单项能力",
+      "audience": "admin",
+      "scopes": [
+        "admin:*"
+      ],
+      "destructive": false,
+      "args": [
+        {
+          "name": "id",
+          "required": true,
+          "description": "账号 ID"
+        }
+      ],
+      "flags": [
+        {
+          "name": "capability",
+          "kind": "string",
+          "field": "capability",
+          "in": "body",
+          "required": true,
+          "description": "能力名（同 SET 规则）"
+        },
+        {
+          "name": "expires-at",
+          "kind": "string",
+          "field": "expiresAt",
+          "in": "body",
+          "description": "过期时间（缺省＝永久）"
+        }
+      ],
+      "responseStatus": 200,
+      "errors": [
+        {
+          "status": 400,
+          "codes": [
+            "E_VALIDATION"
+          ]
+        },
+        {
+          "status": 401,
+          "codes": [
+            "E_UNAUTHENTICATED",
+            "E_ACCOUNT_BANNED"
+          ]
+        },
+        {
+          "status": 403,
+          "codes": [
+            "E_ORIGIN_FORBIDDEN",
+            "E_FORBIDDEN",
+            "E_PASSWORD_CHANGE_REQUIRED"
+          ]
+        },
+        {
+          "status": 404,
+          "codes": [
+            "E_NOT_FOUND"
+          ]
+        },
+        {
+          "status": 500,
+          "codes": [
+            "E_INTERNAL"
+          ]
+        },
+        {
+          "status": 503,
+          "codes": [
+            "E_UNAVAILABLE"
+          ]
+        }
+      ]
+    },
+    "adminAccountsCapabilitiesRevoke": {
+      "operationId": "adminAccountsCapabilitiesRevoke",
+      "command": [
+        "admin",
+        "accounts",
+        "capabilities",
+        "revoke"
+      ],
+      "usage": "hive admin accounts capabilities revoke",
+      "method": "DELETE",
+      "path": "/api/admin/accounts/{id}/capabilities/{capability}",
+      "summary": "回收单项能力（破坏性）",
+      "audience": "admin",
+      "scopes": [
+        "admin:*"
+      ],
+      "destructive": true,
+      "args": [
+        {
+          "name": "capability",
+          "required": true,
+          "description": "能力名"
+        }
+      ],
+      "flags": [
+        {
+          "name": "id",
+          "kind": "string",
+          "field": "id",
+          "in": "path",
+          "required": true,
+          "description": "账号 ID"
+        }
+      ],
+      "responseStatus": 200,
+      "errors": [
+        {
+          "status": 401,
+          "codes": [
+            "E_UNAUTHENTICATED",
+            "E_ACCOUNT_BANNED"
+          ]
+        },
+        {
+          "status": 403,
+          "codes": [
+            "E_ORIGIN_FORBIDDEN",
+            "E_FORBIDDEN",
+            "E_PASSWORD_CHANGE_REQUIRED"
+          ]
+        },
+        {
+          "status": 404,
+          "codes": [
+            "E_NOT_FOUND"
+          ]
+        },
+        {
+          "status": 500,
+          "codes": [
+            "E_INTERNAL"
+          ]
+        },
+        {
+          "status": 503,
+          "codes": [
+            "E_UNAVAILABLE"
+          ]
+        }
+      ]
+    },
+    "adminAccountsCapabilitiesSet": {
+      "operationId": "adminAccountsCapabilitiesSet",
+      "command": [
+        "admin",
+        "accounts",
+        "capabilities",
+        "set"
+      ],
+      "usage": "hive admin accounts capabilities set",
+      "method": "PUT",
+      "path": "/api/admin/accounts/{id}/capabilities",
+      "summary": "整套替换能力（幂等；逐项 diff 审计）",
+      "audience": "admin",
+      "scopes": [
+        "admin:*"
+      ],
+      "destructive": false,
+      "args": [
+        {
+          "name": "id",
+          "required": true,
+          "description": "账号 ID"
+        }
+      ],
+      "flags": [
+        {
+          "name": "grants",
+          "kind": "array",
+          "field": "grants",
+          "in": "body",
+          "required": true,
+          "description": "目标状态（未列出的直接能力被回收）"
+        }
+      ],
+      "responseStatus": 200,
+      "errors": [
+        {
+          "status": 400,
+          "codes": [
+            "E_VALIDATION"
+          ]
+        },
+        {
+          "status": 401,
+          "codes": [
+            "E_UNAUTHENTICATED",
+            "E_ACCOUNT_BANNED"
+          ]
+        },
+        {
+          "status": 403,
+          "codes": [
+            "E_ORIGIN_FORBIDDEN",
+            "E_FORBIDDEN",
+            "E_PASSWORD_CHANGE_REQUIRED"
+          ]
+        },
+        {
+          "status": 404,
+          "codes": [
+            "E_NOT_FOUND"
+          ]
+        },
+        {
+          "status": 500,
+          "codes": [
+            "E_INTERNAL"
+          ]
+        },
+        {
+          "status": 503,
+          "codes": [
+            "E_UNAVAILABLE"
+          ]
+        }
+      ]
+    },
+    "adminAccountsCreate": {
+      "operationId": "adminAccountsCreate",
+      "command": [
+        "admin",
+        "accounts",
+        "create"
+      ],
+      "usage": "hive admin accounts create",
+      "method": "POST",
+      "path": "/api/admin/accounts",
+      "summary": "内部开号（一次性初始密码 + 首登强改密）",
+      "audience": "admin",
+      "scopes": [
+        "admin:*"
+      ],
+      "destructive": false,
+      "args": [],
+      "flags": [
+        {
+          "name": "username",
+          "kind": "string",
+          "field": "username",
+          "in": "body",
+          "required": true
+        },
+        {
+          "name": "display-name",
+          "kind": "string",
+          "field": "displayName",
+          "in": "body",
+          "description": "显示名（缺省＝用户名）"
+        },
+        {
+          "name": "password",
+          "kind": "string",
+          "field": "password",
+          "in": "body",
+          "description": "初始密码（缺省＝服务端生成）"
+        },
+        {
+          "name": "kind",
+          "kind": "string",
+          "field": "kind",
+          "in": "body",
+          "choices": [
+            "personal",
+            "sub"
+          ]
+        },
+        {
+          "name": "parent-account-id",
+          "kind": "string",
+          "field": "parentAccountId",
+          "in": "body",
+          "description": "kind=sub 时的父账号"
+        }
+      ],
+      "responseStatus": 200,
+      "errors": [
+        {
+          "status": 400,
+          "codes": [
+            "E_VALIDATION",
+            "E_USERNAME_INVALID"
+          ]
+        },
+        {
+          "status": 401,
+          "codes": [
+            "E_UNAUTHENTICATED",
+            "E_ACCOUNT_BANNED"
+          ]
+        },
+        {
+          "status": 403,
+          "codes": [
+            "E_ORIGIN_FORBIDDEN",
+            "E_FORBIDDEN",
+            "E_PASSWORD_CHANGE_REQUIRED"
+          ]
+        },
+        {
+          "status": 409,
+          "codes": [
+            "E_USERNAME_TAKEN"
+          ]
+        },
+        {
+          "status": 500,
+          "codes": [
+            "E_INTERNAL"
+          ]
+        },
+        {
+          "status": 503,
+          "codes": [
+            "E_UNAVAILABLE"
+          ]
+        }
+      ]
+    },
+    "adminAccountsList": {
+      "operationId": "adminAccountsList",
+      "command": [
+        "admin",
+        "accounts",
+        "list"
+      ],
+      "usage": "hive admin accounts list",
+      "method": "GET",
+      "path": "/api/admin/accounts",
+      "summary": "列出全部账号（含封禁原因与能力）",
+      "audience": "admin",
+      "scopes": [
+        "admin:*"
+      ],
+      "destructive": false,
+      "args": [],
+      "flags": [
+        {
+          "name": "search",
+          "kind": "string",
+          "field": "search",
+          "in": "query",
+          "description": "用户名/显示名搜索"
+        },
+        {
+          "name": "page",
+          "kind": "integer",
+          "field": "page",
+          "in": "query",
+          "description": "页码（缺省 1）"
+        },
+        {
+          "name": "page-size",
+          "kind": "integer",
+          "field": "pageSize",
+          "in": "query",
+          "description": "每页条数（缺省 20）"
+        }
+      ],
+      "responseStatus": 200,
+      "errors": [
+        {
+          "status": 401,
+          "codes": [
+            "E_UNAUTHENTICATED",
+            "E_ACCOUNT_BANNED"
+          ]
+        },
+        {
+          "status": 403,
+          "codes": [
+            "E_FORBIDDEN",
+            "E_PASSWORD_CHANGE_REQUIRED"
+          ]
+        },
+        {
+          "status": 500,
+          "codes": [
+            "E_INTERNAL"
+          ]
+        },
+        {
+          "status": 503,
+          "codes": [
+            "E_UNAVAILABLE"
+          ]
+        }
+      ]
+    },
+    "adminAccountsResetInitialPassword": {
+      "operationId": "adminAccountsResetInitialPassword",
+      "command": [
+        "admin",
+        "accounts",
+        "reset-initial-password"
+      ],
+      "usage": "hive admin accounts reset-initial-password",
+      "method": "POST",
+      "path": "/api/admin/accounts/{id}/reset-initial-password",
+      "summary": "重置初始密码（破坏性；吊销全部会话 + 重新强改密）",
+      "audience": "admin",
+      "scopes": [
+        "admin:*"
+      ],
+      "destructive": true,
+      "args": [
+        {
+          "name": "id",
+          "required": true,
+          "description": "账号 ID"
+        }
+      ],
+      "flags": [],
+      "responseStatus": 200,
+      "errors": [
+        {
+          "status": 401,
+          "codes": [
+            "E_UNAUTHENTICATED",
+            "E_ACCOUNT_BANNED"
+          ]
+        },
+        {
+          "status": 403,
+          "codes": [
+            "E_ORIGIN_FORBIDDEN",
+            "E_FORBIDDEN",
+            "E_PASSWORD_CHANGE_REQUIRED"
+          ]
+        },
+        {
+          "status": 404,
+          "codes": [
+            "E_NOT_FOUND"
+          ]
+        },
+        {
+          "status": 500,
+          "codes": [
+            "E_INTERNAL"
+          ]
+        },
+        {
+          "status": 503,
+          "codes": [
+            "E_UNAVAILABLE"
+          ]
+        }
+      ]
+    },
+    "adminAccountsUnban": {
+      "operationId": "adminAccountsUnban",
+      "command": [
+        "admin",
+        "accounts",
+        "unban"
+      ],
+      "usage": "hive admin accounts unban",
+      "method": "POST",
+      "path": "/api/admin/accounts/{id}/unban",
+      "summary": "解禁账号",
+      "audience": "admin",
+      "scopes": [
+        "admin:*"
+      ],
+      "destructive": false,
+      "args": [
+        {
+          "name": "id",
+          "required": true,
+          "description": "账号 ID"
+        }
+      ],
+      "flags": [],
+      "responseStatus": 200,
+      "errors": [
+        {
+          "status": 401,
+          "codes": [
+            "E_UNAUTHENTICATED",
+            "E_ACCOUNT_BANNED"
+          ]
+        },
+        {
+          "status": 403,
+          "codes": [
+            "E_ORIGIN_FORBIDDEN",
+            "E_FORBIDDEN",
+            "E_PASSWORD_CHANGE_REQUIRED"
+          ]
+        },
+        {
+          "status": 404,
+          "codes": [
+            "E_NOT_FOUND"
+          ]
+        },
+        {
+          "status": 500,
+          "codes": [
+            "E_INTERNAL"
+          ]
+        },
+        {
+          "status": 503,
+          "codes": [
+            "E_UNAVAILABLE"
+          ]
+        }
+      ]
+    },
+    "adminInvitesCreate": {
+      "operationId": "adminInvitesCreate",
+      "command": [
+        "admin",
+        "invites",
+        "create"
+      ],
+      "usage": "hive admin invites create",
+      "method": "POST",
+      "path": "/api/admin/invites",
+      "summary": "创建邀请码（可预置能力与用量/过期）",
+      "audience": "admin",
+      "scopes": [
+        "admin:*"
+      ],
+      "destructive": false,
+      "args": [],
+      "flags": [
+        {
+          "name": "note",
+          "kind": "string",
+          "field": "note",
+          "in": "body",
+          "description": "备注（≤200）"
+        },
+        {
+          "name": "max-uses",
+          "kind": "integer",
+          "field": "maxUses",
+          "in": "body",
+          "description": "可用次数 1-100（缺省 1）"
+        },
+        {
+          "name": "expires-at",
+          "kind": "string",
+          "field": "expiresAt",
+          "in": "body",
+          "description": "过期时间（必须为未来）"
+        },
+        {
+          "name": "grants",
+          "kind": "array",
+          "field": "grants",
+          "in": "body"
+        }
+      ],
+      "responseStatus": 200,
+      "errors": [
+        {
+          "status": 400,
+          "codes": [
+            "E_VALIDATION"
+          ]
+        },
+        {
+          "status": 401,
+          "codes": [
+            "E_UNAUTHENTICATED",
+            "E_ACCOUNT_BANNED"
+          ]
+        },
+        {
+          "status": 403,
+          "codes": [
+            "E_ORIGIN_FORBIDDEN",
+            "E_FORBIDDEN",
+            "E_PASSWORD_CHANGE_REQUIRED"
+          ]
+        },
+        {
+          "status": 500,
+          "codes": [
+            "E_INTERNAL"
+          ]
+        },
+        {
+          "status": 503,
+          "codes": [
+            "E_UNAVAILABLE"
+          ]
+        }
+      ]
+    },
+    "adminInvitesList": {
+      "operationId": "adminInvitesList",
+      "command": [
+        "admin",
+        "invites",
+        "list"
+      ],
+      "usage": "hive admin invites list",
+      "method": "GET",
+      "path": "/api/admin/invites",
+      "summary": "列出邀请码（分页）",
+      "audience": "admin",
+      "scopes": [
+        "admin:*"
+      ],
+      "destructive": false,
+      "args": [],
+      "flags": [
+        {
+          "name": "page",
+          "kind": "integer",
+          "field": "page",
+          "in": "query",
+          "description": "页码（缺省 1）"
+        },
+        {
+          "name": "page-size",
+          "kind": "integer",
+          "field": "pageSize",
+          "in": "query",
+          "description": "每页条数（缺省 20）"
+        }
+      ],
+      "responseStatus": 200,
+      "errors": [
+        {
+          "status": 401,
+          "codes": [
+            "E_UNAUTHENTICATED",
+            "E_ACCOUNT_BANNED"
+          ]
+        },
+        {
+          "status": 403,
+          "codes": [
+            "E_FORBIDDEN",
+            "E_PASSWORD_CHANGE_REQUIRED"
+          ]
+        },
+        {
+          "status": 500,
+          "codes": [
+            "E_INTERNAL"
+          ]
+        },
+        {
+          "status": 503,
+          "codes": [
+            "E_UNAVAILABLE"
+          ]
+        }
+      ]
+    },
+    "adminInvitesRevoke": {
+      "operationId": "adminInvitesRevoke",
+      "command": [
+        "admin",
+        "invites",
+        "revoke"
+      ],
+      "usage": "hive admin invites revoke",
+      "method": "POST",
+      "path": "/api/admin/invites/{id}/revoke",
+      "summary": "吊销邀请码（破坏性）",
+      "audience": "admin",
+      "scopes": [
+        "admin:*"
+      ],
+      "destructive": true,
+      "args": [
+        {
+          "name": "id",
+          "required": true,
+          "description": "邀请码 ID"
+        }
+      ],
+      "flags": [],
+      "responseStatus": 200,
+      "errors": [
+        {
+          "status": 401,
+          "codes": [
+            "E_UNAUTHENTICATED",
+            "E_ACCOUNT_BANNED"
+          ]
+        },
+        {
+          "status": 403,
+          "codes": [
+            "E_ORIGIN_FORBIDDEN",
+            "E_FORBIDDEN",
+            "E_PASSWORD_CHANGE_REQUIRED"
+          ]
+        },
+        {
+          "status": 404,
+          "codes": [
+            "E_NOT_FOUND"
+          ]
+        },
+        {
+          "status": 409,
+          "codes": [
+            "E_CONFLICT"
+          ]
+        },
+        {
+          "status": 500,
+          "codes": [
+            "E_INTERNAL"
+          ]
+        },
+        {
+          "status": 503,
+          "codes": [
+            "E_UNAVAILABLE"
+          ]
+        }
+      ]
+    },
+    "adminSettingsAuthGet": {
+      "operationId": "adminSettingsAuthGet",
+      "command": [
+        "admin",
+        "settings",
+        "auth",
+        "get"
+      ],
+      "usage": "hive admin settings auth get",
+      "method": "GET",
+      "path": "/api/admin/settings/auth",
+      "summary": "注册与初始密码设置（读）",
+      "audience": "admin",
+      "scopes": [
+        "admin:*"
+      ],
+      "destructive": false,
+      "args": [],
+      "flags": [],
+      "responseStatus": 200,
+      "errors": [
+        {
+          "status": 401,
+          "codes": [
+            "E_UNAUTHENTICATED",
+            "E_ACCOUNT_BANNED"
+          ]
+        },
+        {
+          "status": 403,
+          "codes": [
+            "E_FORBIDDEN",
+            "E_PASSWORD_CHANGE_REQUIRED"
+          ]
+        },
+        {
+          "status": 500,
+          "codes": [
+            "E_INTERNAL"
+          ]
+        },
+        {
+          "status": 503,
+          "codes": [
+            "E_UNAVAILABLE"
+          ]
+        }
+      ]
+    },
+    "adminSettingsAuthSet": {
+      "operationId": "adminSettingsAuthSet",
+      "command": [
+        "admin",
+        "settings",
+        "auth",
+        "set"
+      ],
+      "usage": "hive admin settings auth set",
+      "method": "PUT",
+      "path": "/api/admin/settings/auth",
+      "summary": "注册与初始密码设置（写；至少提供一项）",
+      "audience": "admin",
+      "scopes": [
+        "admin:*"
+      ],
+      "destructive": false,
+      "args": [],
+      "flags": [
+        {
+          "name": "registration-mode",
+          "kind": "string",
+          "field": "registrationMode",
+          "in": "body",
+          "choices": [
+            "open",
+            "invite",
+            "closed"
+          ]
+        },
+        {
+          "name": "initial-password-ttl-hours",
+          "kind": "integer",
+          "field": "initialPasswordTtlHours",
+          "in": "body",
+          "description": "1-720 小时"
+        }
+      ],
+      "responseStatus": 200,
+      "errors": [
+        {
+          "status": 400,
+          "codes": [
+            "E_VALIDATION"
+          ]
+        },
+        {
+          "status": 401,
+          "codes": [
+            "E_UNAUTHENTICATED",
+            "E_ACCOUNT_BANNED"
+          ]
+        },
+        {
+          "status": 403,
+          "codes": [
+            "E_ORIGIN_FORBIDDEN",
+            "E_FORBIDDEN",
+            "E_PASSWORD_CHANGE_REQUIRED"
+          ]
+        },
+        {
+          "status": 500,
+          "codes": [
+            "E_INTERNAL"
+          ]
+        },
+        {
+          "status": 503,
+          "codes": [
+            "E_UNAVAILABLE"
+          ]
+        }
+      ]
+    },
+    "domainsCreate": {
+      "operationId": "domainsCreate",
+      "command": [
+        "domains",
+        "create"
+      ],
+      "usage": "hive domains create",
+      "method": "POST",
+      "path": "/api/domains",
+      "summary": "申请域名（service slug + 目标地址）",
+      "audience": "user",
+      "scopes": [
+        "domains:write"
+      ],
+      "destructive": false,
+      "args": [],
+      "flags": [
+        {
+          "name": "service-slug",
+          "kind": "string",
+          "field": "serviceSlug",
+          "in": "body",
+          "required": true,
+          "description": "服务名（白名单）",
+          "choices": [
+            "app",
+            "web",
+            "docs",
+            "portal",
+            "console",
+            "chat",
+            "blog",
+            "shop",
+            "status"
+          ]
+        },
+        {
+          "name": "target-kind",
+          "kind": "string",
+          "field": "targetKind",
+          "in": "body",
+          "required": true,
+          "choices": [
+            "channel",
+            "upstream"
+          ]
+        },
+        {
+          "name": "target",
+          "kind": "string",
+          "field": "target",
+          "in": "body",
+          "required": true,
+          "description": "目标地址（http(s) URL）"
+        }
+      ],
+      "responseStatus": 200,
+      "errors": [
+        {
+          "status": 400,
+          "codes": [
+            "E_VALIDATION"
+          ]
+        },
+        {
+          "status": 401,
+          "codes": [
+            "E_UNAUTHENTICATED",
+            "E_ACCOUNT_BANNED"
+          ]
+        },
+        {
+          "status": 403,
+          "codes": [
+            "E_ORIGIN_FORBIDDEN",
+            "E_PASSWORD_CHANGE_REQUIRED"
+          ]
+        },
+        {
+          "status": 409,
+          "codes": [
+            "E_DOMAIN_CONFLICT",
+            "E_DOMAIN_COOLDOWN"
+          ]
+        },
+        {
+          "status": 429,
+          "codes": [
+            "E_RATE_LIMITED"
+          ]
+        },
+        {
+          "status": 500,
+          "codes": [
+            "E_INTERNAL"
+          ]
+        },
+        {
+          "status": 503,
+          "codes": [
+            "E_UNAVAILABLE"
+          ]
+        }
+      ]
+    },
+    "domainsList": {
+      "operationId": "domainsList",
+      "command": [
+        "domains",
+        "list"
+      ],
+      "usage": "hive domains list",
+      "method": "GET",
+      "path": "/api/domains",
+      "summary": "列出域名（分页）",
+      "audience": "user",
+      "scopes": [
+        "domains:read"
+      ],
+      "destructive": false,
+      "args": [],
+      "flags": [
+        {
+          "name": "all",
+          "kind": "string",
+          "field": "all",
+          "in": "query",
+          "description": "admin：全库（缺省仅自己）",
+          "choices": [
+            "true",
+            "false"
+          ]
+        },
+        {
+          "name": "user-id",
+          "kind": "string",
+          "field": "userId",
+          "in": "query",
+          "description": "admin：按账号过滤"
+        },
+        {
+          "name": "status",
+          "kind": "string",
+          "field": "status",
+          "in": "query",
+          "choices": [
+            "active",
+            "released"
+          ]
+        },
+        {
+          "name": "page",
+          "kind": "integer",
+          "field": "page",
+          "in": "query",
+          "description": "页码（缺省 1）"
+        },
+        {
+          "name": "page-size",
+          "kind": "integer",
+          "field": "pageSize",
+          "in": "query",
+          "description": "每页条数（缺省 20）"
+        }
+      ],
+      "responseStatus": 200,
+      "errors": [
+        {
+          "status": 400,
+          "codes": [
+            "E_VALIDATION"
+          ]
+        },
+        {
+          "status": 401,
+          "codes": [
+            "E_UNAUTHENTICATED",
+            "E_ACCOUNT_BANNED"
+          ]
+        },
+        {
+          "status": 403,
+          "codes": [
+            "E_FORBIDDEN",
+            "E_PASSWORD_CHANGE_REQUIRED"
+          ]
+        },
+        {
+          "status": 500,
+          "codes": [
+            "E_INTERNAL"
+          ]
+        },
+        {
+          "status": 503,
+          "codes": [
+            "E_UNAVAILABLE"
+          ]
+        }
+      ]
+    },
+    "domainsOptions": {
+      "operationId": "domainsOptions",
+      "command": [
+        "domains",
+        "options"
+      ],
+      "usage": "hive domains options",
+      "method": "GET",
+      "path": "/api/domains/options",
+      "summary": "域名申请选项（服务白名单/冷却/示例）",
+      "audience": "user",
+      "scopes": [
+        "domains:read"
+      ],
+      "destructive": false,
+      "args": [],
+      "flags": [],
+      "responseStatus": 200,
+      "errors": [
+        {
+          "status": 401,
+          "codes": [
+            "E_UNAUTHENTICATED",
+            "E_ACCOUNT_BANNED"
+          ]
+        },
+        {
+          "status": 403,
+          "codes": [
+            "E_PASSWORD_CHANGE_REQUIRED"
+          ]
+        },
+        {
+          "status": 500,
+          "codes": [
+            "E_INTERNAL"
+          ]
+        },
+        {
+          "status": 503,
+          "codes": [
+            "E_UNAVAILABLE"
+          ]
+        }
+      ]
+    },
+    "domainsRelease": {
+      "operationId": "domainsRelease",
+      "command": [
+        "domains",
+        "release"
+      ],
+      "usage": "hive domains release",
+      "method": "POST",
+      "path": "/api/domains/{id}/release",
+      "summary": "释放域名（破坏性；进入冷却期）",
+      "audience": "user",
+      "scopes": [
+        "domains:write"
+      ],
+      "destructive": true,
+      "args": [
+        {
+          "name": "id",
+          "required": true,
+          "description": "域名 ID"
+        }
+      ],
+      "flags": [],
+      "responseStatus": 200,
+      "errors": [
+        {
+          "status": 401,
+          "codes": [
+            "E_UNAUTHENTICATED",
+            "E_ACCOUNT_BANNED"
+          ]
+        },
+        {
+          "status": 403,
+          "codes": [
+            "E_ORIGIN_FORBIDDEN",
+            "E_FORBIDDEN",
+            "E_PASSWORD_CHANGE_REQUIRED"
+          ]
+        },
+        {
+          "status": 404,
+          "codes": [
+            "E_NOT_FOUND"
+          ]
+        },
+        {
+          "status": 409,
+          "codes": [
+            "E_CONFLICT"
+          ]
+        },
+        {
+          "status": 500,
+          "codes": [
+            "E_INTERNAL"
+          ]
+        },
+        {
+          "status": 503,
+          "codes": [
+            "E_UNAVAILABLE"
+          ]
+        }
+      ]
+    },
+    "tokensCreate": {
+      "operationId": "tokensCreate",
+      "command": [
+        "tokens",
+        "create"
+      ],
+      "usage": "hive tokens create",
+      "method": "POST",
+      "path": "/api/tokens",
+      "summary": "创建 API 令牌（明文 token 仅本次回显）",
+      "audience": "user",
+      "scopes": [
+        "tokens:write"
+      ],
+      "destructive": false,
+      "args": [],
+      "flags": [
+        {
+          "name": "name",
+          "kind": "string",
+          "field": "name",
+          "in": "body",
+          "required": true,
+          "description": "令牌名称（1-64 字）"
+        },
+        {
+          "name": "scopes",
+          "kind": "array",
+          "field": "scopes",
+          "in": "body"
+        },
+        {
+          "name": "expires-in-days",
+          "kind": "integer",
+          "field": "expiresInDays",
+          "in": "body",
+          "description": "有效天数 1-90（缺省 30）"
+        }
+      ],
+      "responseStatus": 201,
+      "errors": [
+        {
+          "status": 400,
+          "codes": [
+            "E_VALIDATION"
+          ]
+        },
+        {
+          "status": 401,
+          "codes": [
+            "E_UNAUTHENTICATED",
+            "E_ACCOUNT_BANNED"
+          ]
+        },
+        {
+          "status": 403,
+          "codes": [
+            "E_ORIGIN_FORBIDDEN",
+            "E_PASSWORD_CHANGE_REQUIRED",
+            "E_TOKEN_SCOPE"
+          ]
+        },
+        {
+          "status": 429,
+          "codes": [
+            "E_RATE_LIMITED"
+          ]
+        },
+        {
+          "status": 500,
+          "codes": [
+            "E_INTERNAL"
+          ]
+        },
+        {
+          "status": 503,
+          "codes": [
+            "E_UNAVAILABLE"
+          ]
+        }
+      ]
+    },
+    "tokensList": {
+      "operationId": "tokensList",
+      "command": [
+        "tokens",
+        "list"
+      ],
+      "usage": "hive tokens list",
+      "method": "GET",
+      "path": "/api/tokens",
+      "summary": "列出本人 API 令牌（永不含明文）",
+      "audience": "user",
+      "scopes": [
+        "tokens:read"
+      ],
+      "destructive": false,
+      "args": [],
+      "flags": [],
+      "responseStatus": 200,
+      "errors": [
+        {
+          "status": 401,
+          "codes": [
+            "E_UNAUTHENTICATED",
+            "E_ACCOUNT_BANNED"
+          ]
+        },
+        {
+          "status": 403,
+          "codes": [
+            "E_PASSWORD_CHANGE_REQUIRED",
+            "E_TOKEN_SCOPE"
+          ]
+        },
+        {
+          "status": 429,
+          "codes": [
+            "E_RATE_LIMITED"
+          ]
+        },
+        {
+          "status": 500,
+          "codes": [
+            "E_INTERNAL"
+          ]
+        },
+        {
+          "status": 503,
+          "codes": [
+            "E_UNAVAILABLE"
+          ]
+        }
+      ]
+    },
+    "tokensRevoke": {
+      "operationId": "tokensRevoke",
+      "command": [
+        "tokens",
+        "revoke"
+      ],
+      "usage": "hive tokens revoke",
+      "method": "DELETE",
+      "path": "/api/tokens/{id}",
+      "summary": "吊销 API 令牌（破坏性；幂等）",
+      "audience": "user",
+      "scopes": [
+        "tokens:write"
+      ],
+      "destructive": true,
+      "args": [
+        {
+          "name": "id",
+          "required": true,
+          "description": "令牌 ID"
+        }
+      ],
+      "flags": [],
+      "responseStatus": 200,
+      "errors": [
+        {
+          "status": 401,
+          "codes": [
+            "E_UNAUTHENTICATED",
+            "E_ACCOUNT_BANNED"
+          ]
+        },
+        {
+          "status": 403,
+          "codes": [
+            "E_ORIGIN_FORBIDDEN",
+            "E_PASSWORD_CHANGE_REQUIRED",
+            "E_TOKEN_SCOPE"
+          ]
+        },
+        {
+          "status": 429,
+          "codes": [
+            "E_RATE_LIMITED"
+          ]
+        },
+        {
+          "status": 500,
+          "codes": [
+            "E_INTERNAL"
+          ]
+        },
+        {
+          "status": 503,
+          "codes": [
+            "E_UNAVAILABLE"
+          ]
+        }
+      ]
+    },
+    "tunnelsCreate": {
+      "operationId": "tunnelsCreate",
+      "command": [
+        "tunnels",
+        "create"
+      ],
+      "usage": "hive tunnels create",
+      "method": "POST",
+      "path": "/api/tunnels",
+      "summary": "创建通道（一次性通道令牌 + frpc 配置片段）",
+      "audience": "user",
+      "scopes": [
+        "tunnels:write"
+      ],
+      "destructive": false,
+      "args": [],
+      "flags": [
+        {
+          "name": "service-slug",
+          "kind": "string",
+          "field": "serviceSlug",
+          "in": "body",
+          "required": true,
+          "choices": [
+            "app",
+            "web",
+            "docs",
+            "portal",
+            "console",
+            "chat",
+            "blog",
+            "shop",
+            "status"
+          ]
+        },
+        {
+          "name": "target-host",
+          "kind": "string",
+          "field": "targetHost",
+          "in": "body",
+          "description": "目标主机（缺省＝服务端默认）"
+        },
+        {
+          "name": "target-port",
+          "kind": "number",
+          "field": "targetPort",
+          "in": "body",
+          "description": "目标端口 1-65535（缺省＝服务端默认）"
+        },
+        {
+          "name": "expires-in-days",
+          "kind": "integer",
+          "field": "expiresInDays",
+          "in": "body",
+          "description": "有效天数 1-365（缺省＝服务端默认）"
+        }
+      ],
+      "responseStatus": 201,
+      "errors": [
+        {
+          "status": 400,
+          "codes": [
+            "E_VALIDATION"
+          ]
+        },
+        {
+          "status": 401,
+          "codes": [
+            "E_UNAUTHENTICATED",
+            "E_ACCOUNT_BANNED"
+          ]
+        },
+        {
+          "status": 403,
+          "codes": [
+            "E_ORIGIN_FORBIDDEN",
+            "E_PASSWORD_CHANGE_REQUIRED"
+          ]
+        },
+        {
+          "status": 409,
+          "codes": [
+            "E_TUNNEL_CONFLICT",
+            "E_TUNNEL_QUOTA"
+          ]
+        },
+        {
+          "status": 429,
+          "codes": [
+            "E_RATE_LIMITED"
+          ]
+        },
+        {
+          "status": 500,
+          "codes": [
+            "E_INTERNAL"
+          ]
+        },
+        {
+          "status": 503,
+          "codes": [
+            "E_UNAVAILABLE"
+          ]
+        }
+      ]
+    },
+    "tunnelsList": {
+      "operationId": "tunnelsList",
+      "command": [
+        "tunnels",
+        "list"
+      ],
+      "usage": "hive tunnels list",
+      "method": "GET",
+      "path": "/api/tunnels",
+      "summary": "列出通道（分页）",
+      "audience": "user",
+      "scopes": [
+        "tunnels:read"
+      ],
+      "destructive": false,
+      "args": [],
+      "flags": [
+        {
+          "name": "all",
+          "kind": "string",
+          "field": "all",
+          "in": "query",
+          "description": "admin：全库（缺省仅自己）",
+          "choices": [
+            "true",
+            "false"
+          ]
+        },
+        {
+          "name": "user-id",
+          "kind": "string",
+          "field": "userId",
+          "in": "query",
+          "description": "admin：按账号过滤"
+        },
+        {
+          "name": "status",
+          "kind": "string",
+          "field": "status",
+          "in": "query",
+          "choices": [
+            "active",
+            "revoked",
+            "expired"
+          ]
+        },
+        {
+          "name": "page",
+          "kind": "integer",
+          "field": "page",
+          "in": "query",
+          "description": "页码（缺省 1）"
+        },
+        {
+          "name": "page-size",
+          "kind": "integer",
+          "field": "pageSize",
+          "in": "query",
+          "description": "每页条数（缺省 20，上限 100）"
+        }
+      ],
+      "responseStatus": 200,
+      "errors": [
+        {
+          "status": 400,
+          "codes": [
+            "E_VALIDATION"
+          ]
+        },
+        {
+          "status": 401,
+          "codes": [
+            "E_UNAUTHENTICATED",
+            "E_ACCOUNT_BANNED"
+          ]
+        },
+        {
+          "status": 403,
+          "codes": [
+            "E_FORBIDDEN",
+            "E_PASSWORD_CHANGE_REQUIRED"
+          ]
+        },
+        {
+          "status": 500,
+          "codes": [
+            "E_INTERNAL"
+          ]
+        },
+        {
+          "status": 503,
+          "codes": [
+            "E_UNAVAILABLE"
+          ]
+        }
+      ]
+    },
+    "tunnelsOptions": {
+      "operationId": "tunnelsOptions",
+      "command": [
+        "tunnels",
+        "options"
+      ],
+      "usage": "hive tunnels options",
+      "method": "GET",
+      "path": "/api/tunnels/options",
+      "summary": "通道申请选项（frps 地址/配额/默认目标）",
+      "audience": "user",
+      "scopes": [
+        "tunnels:read"
+      ],
+      "destructive": false,
+      "args": [],
+      "flags": [],
+      "responseStatus": 200,
+      "errors": [
+        {
+          "status": 401,
+          "codes": [
+            "E_UNAUTHENTICATED",
+            "E_ACCOUNT_BANNED"
+          ]
+        },
+        {
+          "status": 403,
+          "codes": [
+            "E_PASSWORD_CHANGE_REQUIRED"
+          ]
+        },
+        {
+          "status": 500,
+          "codes": [
+            "E_INTERNAL"
+          ]
+        },
+        {
+          "status": 503,
+          "codes": [
+            "E_UNAVAILABLE"
+          ]
+        }
+      ]
+    },
+    "tunnelsRevoke": {
+      "operationId": "tunnelsRevoke",
+      "command": [
+        "tunnels",
+        "revoke"
+      ],
+      "usage": "hive tunnels revoke",
+      "method": "DELETE",
+      "path": "/api/tunnels/{id}",
+      "summary": "吊销通道（破坏性）",
+      "audience": "user",
+      "scopes": [
+        "tunnels:write"
+      ],
+      "destructive": true,
+      "args": [
+        {
+          "name": "id",
+          "required": true,
+          "description": "通道 ID"
+        }
+      ],
+      "flags": [],
+      "responseStatus": 200,
+      "errors": [
+        {
+          "status": 401,
+          "codes": [
+            "E_UNAUTHENTICATED",
+            "E_ACCOUNT_BANNED"
+          ]
+        },
+        {
+          "status": 403,
+          "codes": [
+            "E_ORIGIN_FORBIDDEN",
+            "E_FORBIDDEN",
+            "E_PASSWORD_CHANGE_REQUIRED"
+          ]
+        },
+        {
+          "status": 404,
+          "codes": [
+            "E_NOT_FOUND"
+          ]
+        },
+        {
+          "status": 500,
+          "codes": [
+            "E_INTERNAL"
+          ]
+        },
+        {
+          "status": 503,
+          "codes": [
+            "E_UNAVAILABLE"
+          ]
+        }
+      ]
+    },
+    "turnCredentialsGet": {
+      "operationId": "turnCredentialsGet",
+      "command": [
+        "turn",
+        "credentials",
+        "get"
+      ],
+      "usage": "hive turn credentials get",
+      "method": "GET",
+      "path": "/api/webrtc/ice",
+      "summary": "领取 TURN 临时凭证（全响应 no-store）",
+      "audience": "user",
+      "scopes": [
+        "turn:read"
+      ],
+      "destructive": false,
+      "args": [],
+      "flags": [],
+      "responseStatus": 200,
+      "errors": [
+        {
+          "status": 400,
+          "codes": [
+            "E_VALIDATION"
+          ]
+        },
+        {
+          "status": 401,
+          "codes": [
+            "E_UNAUTHENTICATED",
+            "E_ACCOUNT_BANNED"
+          ]
+        },
+        {
+          "status": 403,
+          "codes": [
+            "E_ORIGIN_FORBIDDEN",
+            "E_PASSWORD_CHANGE_REQUIRED",
+            "E_TURN_BANNED"
+          ]
+        },
+        {
+          "status": 429,
+          "codes": [
+            "E_RATE_LIMITED",
+            "E_TURN_CONCURRENT_QUOTA",
+            "E_TURN_DAILY_QUOTA"
+          ]
+        },
+        {
+          "status": 500,
+          "codes": [
+            "E_INTERNAL"
+          ]
+        },
+        {
+          "status": 503,
+          "codes": [
+            "E_UNAVAILABLE"
+          ]
+        }
+      ]
+    }
+  }
+}

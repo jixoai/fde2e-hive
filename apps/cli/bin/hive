@@ -1,0 +1,16 @@
+#!/usr/bin/env node
+/**
+ * hive CLI 薄壳（对表 change hive-cli design §2/§9：本地 pin 委派 → 产品派发预解析 → 加载完整入口）。
+ *
+ * v1 现状：直接加载完整入口（本地 pin 委派与产品派发＝波 E，落位在本文件与 src/lib/runtime/run.ts
+ * 的同名扩展点）。打包态（dist 存在）优先跑编译产物；开发态直跑 TS 源（Node ≥24 原生 type stripping）。
+ */
+import { existsSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+
+const distEntry = fileURLToPath(new URL("../dist/index.js", import.meta.url));
+if (existsSync(distEntry)) {
+  await import(new URL("../dist/index.js", import.meta.url).href);
+} else {
+  await import(new URL("../src/index.ts", import.meta.url).href);
+}

@@ -1,0 +1,808 @@
+{
+  "schemaVersion": 1,
+  "generator": "apps/cli/scripts/generate.ts",
+  "catalogue": {
+    "openapi": "openapi/hive.openapi.json",
+    "apiVersion": "0.0.0",
+    "audiences": [
+      "user",
+      "admin"
+    ],
+    "operationCount": 40,
+    "commandCount": 41
+  },
+  "commands": [
+    {
+      "kind": "generated",
+      "command": [
+        "accounts",
+        "me"
+      ],
+      "usage": "hive accounts me",
+      "summary": "当前账号（含能力回声与强改密旗标）",
+      "hidden": false,
+      "operationId": "authMe",
+      "method": "GET",
+      "path": "/api/auth/me",
+      "audience": "user",
+      "scopes": [
+        "account:read"
+      ],
+      "destructive": false
+    },
+    {
+      "kind": "generated",
+      "command": [
+        "accounts",
+        "sub",
+        "create"
+      ],
+      "usage": "hive accounts sub create",
+      "summary": "开通子账号（一次性初始密码 + 首登强改密）",
+      "hidden": false,
+      "operationId": "accountsSubCreate",
+      "method": "POST",
+      "path": "/api/accounts/sub",
+      "audience": "user",
+      "scopes": [],
+      "destructive": false
+    },
+    {
+      "kind": "generated",
+      "command": [
+        "accounts",
+        "sub",
+        "list"
+      ],
+      "usage": "hive accounts sub list",
+      "summary": "列出子账号（分页；admin 可指定父账号）",
+      "hidden": false,
+      "operationId": "accountsSubList",
+      "method": "GET",
+      "path": "/api/accounts/sub",
+      "audience": "user",
+      "scopes": [
+        "account:read"
+      ],
+      "destructive": false
+    },
+    {
+      "kind": "generated",
+      "command": [
+        "admin",
+        "accounts",
+        "ban"
+      ],
+      "usage": "hive admin accounts ban",
+      "summary": "封禁账号（破坏性；原子吊销全部会话）",
+      "hidden": false,
+      "operationId": "adminAccountsBan",
+      "method": "POST",
+      "path": "/api/admin/accounts/{id}/ban",
+      "audience": "admin",
+      "scopes": [
+        "admin:*"
+      ],
+      "destructive": true
+    },
+    {
+      "kind": "generated",
+      "command": [
+        "admin",
+        "accounts",
+        "capabilities",
+        "get"
+      ],
+      "usage": "hive admin accounts capabilities get",
+      "summary": "账号能力（直接行 + 有效集与继承标注）",
+      "hidden": false,
+      "operationId": "adminAccountsCapabilitiesGet",
+      "method": "GET",
+      "path": "/api/admin/accounts/{id}/capabilities",
+      "audience": "admin",
+      "scopes": [
+        "admin:*"
+      ],
+      "destructive": false
+    },
+    {
+      "kind": "generated",
+      "command": [
+        "admin",
+        "accounts",
+        "capabilities",
+        "grant"
+      ],
+      "usage": "hive admin accounts capabilities grant",
+      "summary": "授予单项能力",
+      "hidden": false,
+      "operationId": "adminAccountsCapabilitiesGrant",
+      "method": "POST",
+      "path": "/api/admin/accounts/{id}/capabilities",
+      "audience": "admin",
+      "scopes": [
+        "admin:*"
+      ],
+      "destructive": false
+    },
+    {
+      "kind": "generated",
+      "command": [
+        "admin",
+        "accounts",
+        "capabilities",
+        "revoke"
+      ],
+      "usage": "hive admin accounts capabilities revoke",
+      "summary": "回收单项能力（破坏性）",
+      "hidden": false,
+      "operationId": "adminAccountsCapabilitiesRevoke",
+      "method": "DELETE",
+      "path": "/api/admin/accounts/{id}/capabilities/{capability}",
+      "audience": "admin",
+      "scopes": [
+        "admin:*"
+      ],
+      "destructive": true
+    },
+    {
+      "kind": "generated",
+      "command": [
+        "admin",
+        "accounts",
+        "capabilities",
+        "set"
+      ],
+      "usage": "hive admin accounts capabilities set",
+      "summary": "整套替换能力（幂等；逐项 diff 审计）",
+      "hidden": false,
+      "operationId": "adminAccountsCapabilitiesSet",
+      "method": "PUT",
+      "path": "/api/admin/accounts/{id}/capabilities",
+      "audience": "admin",
+      "scopes": [
+        "admin:*"
+      ],
+      "destructive": false
+    },
+    {
+      "kind": "generated",
+      "command": [
+        "admin",
+        "accounts",
+        "create"
+      ],
+      "usage": "hive admin accounts create",
+      "summary": "内部开号（一次性初始密码 + 首登强改密）",
+      "hidden": false,
+      "operationId": "adminAccountsCreate",
+      "method": "POST",
+      "path": "/api/admin/accounts",
+      "audience": "admin",
+      "scopes": [
+        "admin:*"
+      ],
+      "destructive": false
+    },
+    {
+      "kind": "generated",
+      "command": [
+        "admin",
+        "accounts",
+        "list"
+      ],
+      "usage": "hive admin accounts list",
+      "summary": "列出全部账号（含封禁原因与能力）",
+      "hidden": false,
+      "operationId": "adminAccountsList",
+      "method": "GET",
+      "path": "/api/admin/accounts",
+      "audience": "admin",
+      "scopes": [
+        "admin:*"
+      ],
+      "destructive": false
+    },
+    {
+      "kind": "generated",
+      "command": [
+        "admin",
+        "accounts",
+        "reset-initial-password"
+      ],
+      "usage": "hive admin accounts reset-initial-password",
+      "summary": "重置初始密码（破坏性；吊销全部会话 + 重新强改密）",
+      "hidden": false,
+      "operationId": "adminAccountsResetInitialPassword",
+      "method": "POST",
+      "path": "/api/admin/accounts/{id}/reset-initial-password",
+      "audience": "admin",
+      "scopes": [
+        "admin:*"
+      ],
+      "destructive": true
+    },
+    {
+      "kind": "generated",
+      "command": [
+        "admin",
+        "accounts",
+        "unban"
+      ],
+      "usage": "hive admin accounts unban",
+      "summary": "解禁账号",
+      "hidden": false,
+      "operationId": "adminAccountsUnban",
+      "method": "POST",
+      "path": "/api/admin/accounts/{id}/unban",
+      "audience": "admin",
+      "scopes": [
+        "admin:*"
+      ],
+      "destructive": false
+    },
+    {
+      "kind": "generated",
+      "command": [
+        "admin",
+        "invites",
+        "create"
+      ],
+      "usage": "hive admin invites create",
+      "summary": "创建邀请码（可预置能力与用量/过期）",
+      "hidden": false,
+      "operationId": "adminInvitesCreate",
+      "method": "POST",
+      "path": "/api/admin/invites",
+      "audience": "admin",
+      "scopes": [
+        "admin:*"
+      ],
+      "destructive": false
+    },
+    {
+      "kind": "generated",
+      "command": [
+        "admin",
+        "invites",
+        "list"
+      ],
+      "usage": "hive admin invites list",
+      "summary": "列出邀请码（分页）",
+      "hidden": false,
+      "operationId": "adminInvitesList",
+      "method": "GET",
+      "path": "/api/admin/invites",
+      "audience": "admin",
+      "scopes": [
+        "admin:*"
+      ],
+      "destructive": false
+    },
+    {
+      "kind": "generated",
+      "command": [
+        "admin",
+        "invites",
+        "revoke"
+      ],
+      "usage": "hive admin invites revoke",
+      "summary": "吊销邀请码（破坏性）",
+      "hidden": false,
+      "operationId": "adminInvitesRevoke",
+      "method": "POST",
+      "path": "/api/admin/invites/{id}/revoke",
+      "audience": "admin",
+      "scopes": [
+        "admin:*"
+      ],
+      "destructive": true
+    },
+    {
+      "kind": "generated",
+      "command": [
+        "admin",
+        "settings",
+        "auth",
+        "get"
+      ],
+      "usage": "hive admin settings auth get",
+      "summary": "注册与初始密码设置（读）",
+      "hidden": false,
+      "operationId": "adminSettingsAuthGet",
+      "method": "GET",
+      "path": "/api/admin/settings/auth",
+      "audience": "admin",
+      "scopes": [
+        "admin:*"
+      ],
+      "destructive": false
+    },
+    {
+      "kind": "generated",
+      "command": [
+        "admin",
+        "settings",
+        "auth",
+        "set"
+      ],
+      "usage": "hive admin settings auth set",
+      "summary": "注册与初始密码设置（写；至少提供一项）",
+      "hidden": false,
+      "operationId": "adminSettingsAuthSet",
+      "method": "PUT",
+      "path": "/api/admin/settings/auth",
+      "audience": "admin",
+      "scopes": [
+        "admin:*"
+      ],
+      "destructive": false
+    },
+    {
+      "kind": "generated",
+      "command": [
+        "domains",
+        "create"
+      ],
+      "usage": "hive domains create",
+      "summary": "申请域名（service slug + 目标地址）",
+      "hidden": false,
+      "operationId": "domainsCreate",
+      "method": "POST",
+      "path": "/api/domains",
+      "audience": "user",
+      "scopes": [
+        "domains:write"
+      ],
+      "destructive": false
+    },
+    {
+      "kind": "generated",
+      "command": [
+        "domains",
+        "list"
+      ],
+      "usage": "hive domains list",
+      "summary": "列出域名（分页）",
+      "hidden": false,
+      "operationId": "domainsList",
+      "method": "GET",
+      "path": "/api/domains",
+      "audience": "user",
+      "scopes": [
+        "domains:read"
+      ],
+      "destructive": false
+    },
+    {
+      "kind": "generated",
+      "command": [
+        "domains",
+        "options"
+      ],
+      "usage": "hive domains options",
+      "summary": "域名申请选项（服务白名单/冷却/示例）",
+      "hidden": false,
+      "operationId": "domainsOptions",
+      "method": "GET",
+      "path": "/api/domains/options",
+      "audience": "user",
+      "scopes": [
+        "domains:read"
+      ],
+      "destructive": false
+    },
+    {
+      "kind": "generated",
+      "command": [
+        "domains",
+        "release"
+      ],
+      "usage": "hive domains release",
+      "summary": "释放域名（破坏性；进入冷却期）",
+      "hidden": false,
+      "operationId": "domainsRelease",
+      "method": "POST",
+      "path": "/api/domains/{id}/release",
+      "audience": "user",
+      "scopes": [
+        "domains:write"
+      ],
+      "destructive": true
+    },
+    {
+      "kind": "generated",
+      "command": [
+        "tokens",
+        "create"
+      ],
+      "usage": "hive tokens create",
+      "summary": "创建 API 令牌（明文 token 仅本次回显）",
+      "hidden": false,
+      "operationId": "tokensCreate",
+      "method": "POST",
+      "path": "/api/tokens",
+      "audience": "user",
+      "scopes": [
+        "tokens:write"
+      ],
+      "destructive": false
+    },
+    {
+      "kind": "generated",
+      "command": [
+        "tokens",
+        "list"
+      ],
+      "usage": "hive tokens list",
+      "summary": "列出本人 API 令牌（永不含明文）",
+      "hidden": false,
+      "operationId": "tokensList",
+      "method": "GET",
+      "path": "/api/tokens",
+      "audience": "user",
+      "scopes": [
+        "tokens:read"
+      ],
+      "destructive": false
+    },
+    {
+      "kind": "generated",
+      "command": [
+        "tokens",
+        "revoke"
+      ],
+      "usage": "hive tokens revoke",
+      "summary": "吊销 API 令牌（破坏性；幂等）",
+      "hidden": false,
+      "operationId": "tokensRevoke",
+      "method": "DELETE",
+      "path": "/api/tokens/{id}",
+      "audience": "user",
+      "scopes": [
+        "tokens:write"
+      ],
+      "destructive": true
+    },
+    {
+      "kind": "generated",
+      "command": [
+        "tunnels",
+        "create"
+      ],
+      "usage": "hive tunnels create",
+      "summary": "创建通道（一次性通道令牌 + frpc 配置片段）",
+      "hidden": false,
+      "operationId": "tunnelsCreate",
+      "method": "POST",
+      "path": "/api/tunnels",
+      "audience": "user",
+      "scopes": [
+        "tunnels:write"
+      ],
+      "destructive": false
+    },
+    {
+      "kind": "generated",
+      "command": [
+        "tunnels",
+        "list"
+      ],
+      "usage": "hive tunnels list",
+      "summary": "列出通道（分页）",
+      "hidden": false,
+      "operationId": "tunnelsList",
+      "method": "GET",
+      "path": "/api/tunnels",
+      "audience": "user",
+      "scopes": [
+        "tunnels:read"
+      ],
+      "destructive": false
+    },
+    {
+      "kind": "generated",
+      "command": [
+        "tunnels",
+        "options"
+      ],
+      "usage": "hive tunnels options",
+      "summary": "通道申请选项（frps 地址/配额/默认目标）",
+      "hidden": false,
+      "operationId": "tunnelsOptions",
+      "method": "GET",
+      "path": "/api/tunnels/options",
+      "audience": "user",
+      "scopes": [
+        "tunnels:read"
+      ],
+      "destructive": false
+    },
+    {
+      "kind": "generated",
+      "command": [
+        "tunnels",
+        "revoke"
+      ],
+      "usage": "hive tunnels revoke",
+      "summary": "吊销通道（破坏性）",
+      "hidden": false,
+      "operationId": "tunnelsRevoke",
+      "method": "DELETE",
+      "path": "/api/tunnels/{id}",
+      "audience": "user",
+      "scopes": [
+        "tunnels:write"
+      ],
+      "destructive": true
+    },
+    {
+      "kind": "generated",
+      "command": [
+        "turn",
+        "credentials",
+        "get"
+      ],
+      "usage": "hive turn credentials get",
+      "summary": "领取 TURN 临时凭证（全响应 no-store）",
+      "hidden": false,
+      "operationId": "turnCredentialsGet",
+      "method": "GET",
+      "path": "/api/webrtc/ice",
+      "audience": "user",
+      "scopes": [
+        "turn:read"
+      ],
+      "destructive": false
+    },
+    {
+      "kind": "handwritten",
+      "command": [
+        "auth",
+        "login"
+      ],
+      "usage": "hive auth login",
+      "summary": "登录（默认回环 PKCE 浏览器授权；--token 粘贴兜底；HIVE_API_TOKEN 优先）",
+      "hidden": false,
+      "source": "registry",
+      "keywords": [
+        "登录",
+        "授权",
+        "浏览器",
+        "token",
+        "pkce",
+        "login",
+        "登录",
+        "登出",
+        "身份",
+        "授权",
+        "令牌",
+        "login",
+        "logout",
+        "whoami",
+        "token"
+      ]
+    },
+    {
+      "kind": "handwritten",
+      "command": [
+        "auth",
+        "logout"
+      ],
+      "usage": "hive auth logout",
+      "summary": "登出（删除本地凭据；含 tokenId 时 best-effort 服务端撤销）",
+      "hidden": false,
+      "source": "registry",
+      "keywords": [
+        "登出",
+        "退出",
+        "logout",
+        "登录",
+        "登出",
+        "身份",
+        "授权",
+        "令牌",
+        "login",
+        "logout",
+        "whoami",
+        "token"
+      ]
+    },
+    {
+      "kind": "handwritten",
+      "command": [
+        "auth",
+        "whoami"
+      ],
+      "usage": "hive auth whoami",
+      "summary": "当前身份快照（JSON；user/capabilities/authSource/token/apiBase）",
+      "hidden": false,
+      "source": "registry",
+      "keywords": [
+        "身份",
+        "我是谁",
+        "账号",
+        "whoami",
+        "account",
+        "登录",
+        "登出",
+        "身份",
+        "授权",
+        "令牌",
+        "login",
+        "logout",
+        "whoami",
+        "token"
+      ]
+    },
+    {
+      "kind": "handwritten",
+      "command": [
+        "auth",
+        "introspect"
+      ],
+      "usage": "hive auth introspect",
+      "summary": "服务级会话核验（内部命令；需 HIVE_SERVICE_SECRET）",
+      "hidden": true,
+      "source": "registry",
+      "keywords": [
+        "introspect",
+        "核验",
+        "服务级",
+        "登录",
+        "登出",
+        "身份",
+        "授权",
+        "令牌",
+        "login",
+        "logout",
+        "whoami",
+        "token"
+      ]
+    },
+    {
+      "kind": "handwritten",
+      "command": [
+        "login"
+      ],
+      "usage": "hive login",
+      "summary": "别名 → hive auth login",
+      "hidden": true,
+      "source": "alias"
+    },
+    {
+      "kind": "handwritten",
+      "command": [
+        "settings",
+        "get"
+      ],
+      "usage": "hive settings get",
+      "summary": "读取配置（可给点路径键名）",
+      "hidden": false,
+      "source": "registry",
+      "keywords": [
+        "读配置",
+        "get",
+        "查看配置",
+        "配置",
+        "设置",
+        "config",
+        "settings"
+      ]
+    },
+    {
+      "kind": "handwritten",
+      "command": [
+        "settings",
+        "set"
+      ],
+      "usage": "hive settings set",
+      "summary": "写入配置（schema 校验、原子写）",
+      "hidden": false,
+      "source": "registry",
+      "keywords": [
+        "写配置",
+        "set",
+        "修改配置",
+        "配置",
+        "设置",
+        "config",
+        "settings"
+      ]
+    },
+    {
+      "kind": "handwritten",
+      "command": [
+        "settings",
+        "unset"
+      ],
+      "usage": "hive settings unset",
+      "summary": "删除配置键",
+      "hidden": false,
+      "source": "registry",
+      "keywords": [
+        "删配置",
+        "unset",
+        "配置",
+        "设置",
+        "config",
+        "settings"
+      ]
+    },
+    {
+      "kind": "handwritten",
+      "command": [
+        "settings",
+        "path"
+      ],
+      "usage": "hive settings path",
+      "summary": "打印配置文件绝对路径",
+      "hidden": false,
+      "source": "registry",
+      "keywords": [
+        "配置文件路径",
+        "path",
+        "配置",
+        "设置",
+        "config",
+        "settings"
+      ]
+    },
+    {
+      "kind": "handwritten",
+      "command": [
+        "cli",
+        "search"
+      ],
+      "usage": "hive cli search",
+      "summary": "在完整命令目录上搜索（top5 紧凑 JSON {command, summary}）",
+      "hidden": false,
+      "source": "registry",
+      "keywords": [
+        "搜索命令",
+        "找命令",
+        "search",
+        "怎么用",
+        "发现",
+        "搜索",
+        "帮助",
+        "search",
+        "discover",
+        "find"
+      ]
+    },
+    {
+      "kind": "handwritten",
+      "command": [
+        "schema"
+      ],
+      "usage": "hive schema",
+      "summary": "操作 JSON schema 直出（含 flag ↔ path/query/body 字段映射）",
+      "hidden": false,
+      "source": "self",
+      "keywords": [
+        "schema",
+        "请求结构",
+        "参数",
+        "字段"
+      ]
+    },
+    {
+      "kind": "handwritten",
+      "command": [
+        "complete"
+      ],
+      "usage": "hive complete",
+      "summary": "shell 补全脚本（bash/zsh，运行时读命令目录）",
+      "hidden": false,
+      "source": "self",
+      "keywords": [
+        "补全",
+        "complete",
+        "completion",
+        "bash",
+        "zsh"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,178 @@
+{
+  "schemaVersion": 1,
+  "generator": "apps/cli/scripts/generate.ts",
+  "commands": [
+    {
+      "kind": "root",
+      "name": "auth",
+      "summary": "登录与身份（浏览器授权 / 粘贴令牌 / best-effort 登出 / 身份快照）",
+      "loader": "auth",
+      "keywords": [
+        "登录",
+        "登出",
+        "身份",
+        "授权",
+        "令牌",
+        "login",
+        "logout",
+        "whoami",
+        "token"
+      ],
+      "aliases": [
+        {
+          "name": "login",
+          "hidden": true,
+          "target": [
+            "auth",
+            "login"
+          ]
+        }
+      ],
+      "leaves": [
+        {
+          "name": "login",
+          "summary": "登录（默认回环 PKCE 浏览器授权；--token 粘贴兜底；HIVE_API_TOKEN 优先）",
+          "keywords": [
+            "登录",
+            "授权",
+            "浏览器",
+            "token",
+            "pkce",
+            "login"
+          ]
+        },
+        {
+          "name": "logout",
+          "summary": "登出（删除本地凭据；含 tokenId 时 best-effort 服务端撤销）",
+          "keywords": [
+            "登出",
+            "退出",
+            "logout"
+          ]
+        },
+        {
+          "name": "whoami",
+          "summary": "当前身份快照（JSON；user/capabilities/authSource/token/apiBase）",
+          "keywords": [
+            "身份",
+            "我是谁",
+            "账号",
+            "whoami",
+            "account"
+          ]
+        },
+        {
+          "name": "introspect",
+          "summary": "服务级会话核验（内部命令；需 HIVE_SERVICE_SECRET）",
+          "hidden": true,
+          "keywords": [
+            "introspect",
+            "核验",
+            "服务级"
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "root",
+      "name": "settings",
+      "summary": "全局配置读写（~/.config/hive/config.json；0600、原子写、schema 校验）",
+      "loader": "settings",
+      "keywords": [
+        "配置",
+        "设置",
+        "config",
+        "settings"
+      ],
+      "leaves": [
+        {
+          "name": "get",
+          "summary": "读取配置（可给点路径键名）",
+          "keywords": [
+            "读配置",
+            "get",
+            "查看配置"
+          ]
+        },
+        {
+          "name": "set",
+          "summary": "写入配置（schema 校验、原子写）",
+          "keywords": [
+            "写配置",
+            "set",
+            "修改配置"
+          ]
+        },
+        {
+          "name": "unset",
+          "summary": "删除配置键",
+          "keywords": [
+            "删配置",
+            "unset"
+          ]
+        },
+        {
+          "name": "path",
+          "summary": "打印配置文件绝对路径",
+          "keywords": [
+            "配置文件路径",
+            "path"
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "root",
+      "name": "cli",
+      "summary": "命令发现（search 全量命令目录）",
+      "loader": "cli",
+      "keywords": [
+        "发现",
+        "搜索",
+        "帮助",
+        "search",
+        "discover",
+        "find"
+      ],
+      "leaves": [
+        {
+          "name": "search",
+          "summary": "在完整命令目录上搜索（top5 紧凑 JSON {command, summary}）",
+          "keywords": [
+            "搜索命令",
+            "找命令",
+            "search",
+            "怎么用"
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "root",
+      "name": "schema",
+      "summary": "操作 JSON schema 直出（含 flag ↔ path/query/body 字段映射）",
+      "loader": "schema",
+      "keywords": [
+        "schema",
+        "请求结构",
+        "参数",
+        "字段"
+      ],
+      "leaves": []
+    },
+    {
+      "kind": "root",
+      "name": "complete",
+      "summary": "shell 补全脚本（bash/zsh，运行时读命令目录）",
+      "loader": "complete",
+      "keywords": [
+        "补全",
+        "complete",
+        "completion",
+        "bash",
+        "zsh"
+      ],
+      "leaves": []
+    }
+  ]
+}
