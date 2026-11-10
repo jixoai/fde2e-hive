@@ -24,6 +24,7 @@ import {
   revokeCapability,
 } from "../../domain/capabilities.ts";
 import { createInvite, getInviteById, listInvites, revokeInvite, type InviteRow } from "../../domain/invites.ts";
+import { listTokensForUser, revokeUserApiKeys } from "../../domain/tokens.ts";
 import { withTransaction } from "../../db/pool.ts";
 import {
   getInitialPasswordTtlHours,
@@ -275,7 +276,10 @@ export function createAdminRoutes(deps: AppDeps): Hono<AppEnv> {
     return c.json({ ok: true });
   });
 
-  /** 重置初始密码（design §1.4/§3.3 管理面路径）：新初始密码 + 72h + 强改密旗标 + 吊销全部会话 */
+  /**
+   * 重置初始密码（design §1.4/§3.3 管理面路径）：新初始密码 + 72h + 强改密旗标 + 吊销全部会话
+   * + 吊销全部 API 令牌（design §5.2「改密即吊销」；重置同属凭据变更，机器凭据不得存活）。
+   */
   app.post("/accounts/:id/reset-initial-password", async (c) => {
     const operator = c.get("session").user;
     const id = c.req.param("id");
@@ -296,13 +300,29 @@ export function createAdminRoutes(deps: AppDeps): Hono<AppEnv> {
       initialPasswordExpiresAt,
     });
     await revokeAccountSessions(pool, id);
+    const revokedTokenIds = (await listTokensForUser(pool, id)).map((row) => row.id);
+    const revokedTokens = await revokeUserApiKeys(pool, id);
     await writeAuthEvent(pool, {
       type: "password.reset",
       userId: id,
       ip: clientIp(c, config),
       userAgent: userAgentOf(c),
-      meta: { operatorId: operator.id, initialPasswordExpiresAt: initialPasswordExpiresAt.toISOString() },
+      meta: {
+        operatorId: operator.id,
+        initialPasswordExpiresAt: initialPasswordExpiresAt.toISOString(),
+        revokedApiTokens: revokedTokens,
+      },
     });
+    if (revokedTokenIds.length > 0) {
+      // 吊销事实行（无明文；只含 id 与数量）
+      await writeAuthEvent(pool, {
+        type: "token.revoke",
+        userId: id,
+        ip: clientIp(c, config),
+        userAgent: userAgentOf(c),
+        meta: { reason: "password_reset", tokenIds: revokedTokenIds, operatorId: operator.id },
+      });
+    }
     return c.json({ initialPassword, mustChangePassword: true });
   });
 

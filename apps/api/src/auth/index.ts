@@ -1,3 +1,4 @@
+import { apiKey } from "@better-auth/api-key";
 import { runWithTransaction } from "@better-auth/core/context";
 import { betterAuth } from "better-auth";
 import { admin, username } from "better-auth/plugins";
@@ -78,6 +79,28 @@ export function createAuth(config: AppConfig, pool: Pool, invitePool: Pool = poo
         immutableUsername: true, // 域名体系安定：创建后不可改
       }),
       admin({ defaultRole: "user" }),
+      /**
+       * 个人 API 令牌（change hive-cli §A；design §5.2 选型 A＝@better-auth/api-key 1.7.18 锁版）：
+       * - 默认哈希存储（`disableKeyHashing` 保持 false；库内只存哈希，明文仅 create 一次性回显）；
+       * - `defaultPrefix: "hive_"`：与 CLI 凭据识别约定一致；
+       * - 过期：`expiresIn`（create 入参）**运行期口径为秒**（1.7.18 实现 `getDate(x, "sec")`）；
+       *   `defaultExpiresIn` 同口径（秒）——30 天＝2_592_000；`maxExpiresIn` 按插件口径为天（90）；
+       * - `rateLimit`：每把钥匙默认 60s/120 次（验key 时消费；超限 verify 返回 RATE_LIMIT_EXCEEDED）；
+       * - `enableMetadata: false`（v1 不开放 metadata）；scope 以 `permissions` statements 承载
+       *   （`tunnels:write` → `{tunnels:["write"]}`，见 auth/tokenScopes.ts）。
+       * 核心表 SQL 经 `auth generate` 人工审读固化为 db/migrations/0005_apikey.sql。
+       */
+      apiKey({
+        defaultPrefix: "hive_",
+        keyExpiration: {
+          defaultExpiresIn: 30 * 24 * 60 * 60, // 秒（运行期语义）；缺省 30 天
+          maxExpiresIn: 90, // 天（插件口径）——与 spec「expiresInDays ≤ 90」一致
+          disableCustomExpiresTime: false,
+        },
+        requireName: true,
+        enableMetadata: false,
+        rateLimit: { enabled: true, timeWindow: 60_000, maxRequests: 120 },
+      }),
     ],
     databaseHooks: {
       user: {
