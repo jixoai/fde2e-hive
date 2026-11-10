@@ -4,7 +4,7 @@
 // （403 封禁、429 日额度＋并发＋Retry-After 倒计时按钮禁用、503 可重试、网络）；复制动作。
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 
 import { WebrtcPage } from "@/routes/webrtc-page";
 
@@ -48,9 +48,10 @@ function successBody(expiresAt = new Date(Date.now() + 3600_000).toISOString()) 
   };
 }
 
-/** 点击「获取临时凭证」并等待请求派发。 */
+/** 点击「获取临时凭证」→ 在确认框点击「获取凭证」，等待请求派发。 */
 function claim() {
   fireEvent.click(screen.getByRole("button", { name: "获取临时凭证" }));
+  fireEvent.click(screen.getByRole("button", { name: "获取凭证" }));
 }
 
 beforeEach(() => {
@@ -68,6 +69,34 @@ afterEach(() => {
 });
 
 describe("WebrtcPage", () => {
+  it("领取需确认：点击只打开确认框（说明配额与有效期），确认后才请求", async () => {
+    fetchMock.mockResolvedValue(jsonResponse(successBody()));
+    vi.stubGlobal("fetch", fetchMock);
+    renderPage();
+
+    fireEvent.click(screen.getByRole("button", { name: "获取临时凭证" }));
+    const dialog = await screen.findByRole("alertdialog");
+    expect(within(dialog).getByText("获取临时凭证？")).toBeInTheDocument();
+    expect(within(dialog).getByText(/消耗 1 次/)).toBeInTheDocument();
+    expect(within(dialog).getByText(/有效期为 1 小时/)).toBeInTheDocument();
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    /* 取消不消耗配额。 */
+    fireEvent.click(within(dialog).getByRole("button", { name: "取消" }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "获取临时凭证" }));
+    const again = await screen.findByRole("alertdialog");
+    fireEvent.click(within(again).getByRole("button", { name: "获取凭证" }));
+
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalled();
+    });
+    const called = fetchMock.mock.calls.map((call) => String(call[0]));
+    expect(called).toContain("/api/webrtc/ice");
+  });
+
   it("待领取空态：不自动请求，点击后 GET /api/webrtc/ice", async () => {
     fetchMock.mockResolvedValue(jsonResponse(successBody()));
     vi.stubGlobal("fetch", fetchMock);

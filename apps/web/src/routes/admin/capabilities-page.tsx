@@ -284,7 +284,7 @@ function CapabilityListCard({
         ) : (
           <ItemGroup>
             {items.map((capability) => (
-              <Item key={capability.capability} variant="outline" size="sm">
+              <Item role="listitem" key={capability.capability} variant="outline" size="sm">
                 <ItemContent>
                   <ItemTitle className="font-mono">{capability.capability}</ItemTitle>
                   <ItemDescription>

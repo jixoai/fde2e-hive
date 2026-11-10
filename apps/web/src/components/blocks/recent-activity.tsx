@@ -86,7 +86,7 @@ export function RecentActivity() {
         ) : (
           <ItemGroup>
             {items.map((event) => (
-              <Item key={event.id} variant="outline" size="sm">
+              <Item role="listitem" key={event.id} variant="outline" size="sm">
                 <ItemContent>
                   <ItemTitle>
                     <Badge variant={auditTypeTone(event.type)}>{auditTypeLabel(event.type)}</Badge>

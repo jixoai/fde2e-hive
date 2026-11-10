@@ -214,7 +214,7 @@ function OnboardingStep({
   primary?: boolean;
 }) {
   return (
-    <Item variant="outline">
+    <Item role="listitem" variant="outline">
       <ItemMedia>
         <Badge
           variant="secondary"
@@ -581,35 +581,36 @@ export function DashboardPage() {
                 {recentItems.map((event) => {
                   const summary = auditSummary(event);
                   return (
-                    <Item
-                      key={event.id}
-                      variant="outline"
-                      size="sm"
-                      render={<Link to="/audit" />}
-                      className="hover:bg-muted/50"
-                    >
-                      <ItemMedia variant="icon">
-                        <ScrollTextIcon className="text-muted-foreground" />
-                      </ItemMedia>
-                      <ItemContent>
-                        <ItemTitle>
-                          <Badge variant={auditTypeTone(event.type)}>
-                            {auditTypeLabel(event.type)}
-                          </Badge>
-                          {summary !== "—" ? (
-                            <span className="truncate text-muted-foreground">{summary}</span>
-                          ) : null}
-                        </ItemTitle>
-                        <ItemDescription>
-                          {formatTime(event.createdAt)}
-                          {" · "}
-                          {event.actor?.username ?? "系统"}
-                        </ItemDescription>
-                      </ItemContent>
-                      <ItemActions>
-                        <ChevronRightIcon className="text-muted-foreground" aria-hidden="true" />
-                      </ItemActions>
-                    </Item>
+                    <div role="listitem" key={event.id}>
+                      <Item
+                        variant="outline"
+                        size="sm"
+                        render={<Link to="/audit" />}
+                        className="hover:bg-muted/50"
+                      >
+                        <ItemMedia variant="icon">
+                          <ScrollTextIcon className="text-muted-foreground" />
+                        </ItemMedia>
+                        <ItemContent>
+                          <ItemTitle>
+                            <Badge variant={auditTypeTone(event.type)}>
+                              {auditTypeLabel(event.type)}
+                            </Badge>
+                            {summary !== "—" ? (
+                              <span className="truncate text-muted-foreground">{summary}</span>
+                            ) : null}
+                          </ItemTitle>
+                          <ItemDescription>
+                            {formatTime(event.createdAt)}
+                            {" · "}
+                            {event.actor?.username ?? "系统"}
+                          </ItemDescription>
+                        </ItemContent>
+                        <ItemActions>
+                          <ChevronRightIcon className="text-muted-foreground" aria-hidden="true" />
+                        </ItemActions>
+                      </Item>
+                    </div>
                   );
                 })}
               </ItemGroup>

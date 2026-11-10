@@ -245,6 +245,7 @@ export function AdminAccountsPage() {
   const [resetTarget, setResetTarget] = useState<AdminAccount | null>(null);
   const [resetPassword, setResetPassword] = useState<string | null>(null);
   const [banTarget, setBanTarget] = useState<AdminAccount | null>(null);
+  const [unbanTarget, setUnbanTarget] = useState<AdminAccount | null>(null);
 
   useEffect(() => {
     setPage(1);
@@ -304,14 +305,7 @@ export function AdminAccountsPage() {
           <DropdownMenuGroup>
             <DropdownMenuLabel>危险操作 · 需二次确认</DropdownMenuLabel>
             {account.banned ? (
-              <DropdownMenuItem
-                onClick={() => {
-                  unban.mutate(account.id, {
-                    onSuccess: () => toast.success(`已解禁 ${account.username}`),
-                    onError: (error) => toast.error(errorMessage(error)),
-                  });
-                }}
-              >
+              <DropdownMenuItem onClick={() => setUnbanTarget(account)}>
                 <UnlockIcon />
                 解禁账户
               </DropdownMenuItem>
@@ -782,6 +776,31 @@ export function AdminAccountsPage() {
               onError: (error) => toast.error(errorMessage(error)),
             },
           );
+        }}
+      />
+      {/* 解禁账户：可逆（可再次禁用）→ 含影响面说明的确认对话框，无需键入（design §3.1）。 */}
+      <ConfirmDestructive
+        open={unbanTarget !== null}
+        onOpenChange={(open) => {
+          if (!open) setUnbanTarget(null);
+        }}
+        title="解禁账户？"
+        description={
+          <>
+            将恢复「{unbanTarget?.username}」的登录与 API 访问；此前因禁用被吊销的会话不会恢复，对方需重新登录。
+          </>
+        }
+        confirmLabel="解禁账户"
+        pending={unban.isPending}
+        onConfirm={() => {
+          if (!unbanTarget) return;
+          unban.mutate(unbanTarget.id, {
+            onSuccess: () => {
+              toast.success(`已解禁 ${unbanTarget.username}`);
+              setUnbanTarget(null);
+            },
+            onError: (error) => toast.error(errorMessage(error)),
+          });
         }}
       />
       {/* 重置密码：半可逆（吊销全部会话）→ type-to-confirm 用户名（design §3.1）。 */}

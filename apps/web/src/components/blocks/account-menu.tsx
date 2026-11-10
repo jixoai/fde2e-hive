@@ -6,6 +6,7 @@
 // 单一实现两处呈现（顶栏头像菜单 / 侧栏页脚 NavUser），避免两份菜单各自漂移。
 // 「我的 WebRTC」入口为 spec webrtc-turn-selfservice「我的 WebRTC 页面」所要求
 // （账户中心与顶栏用户菜单 SHALL 有入口）——G1 壳层重做时遗漏，此处补回。
+import { useState } from "react";
 import { Link, useNavigate } from "react-router";
 import {
   ChevronsUpDownIcon,
@@ -16,6 +17,16 @@ import {
   UsersIcon,
 } from "lucide-react";
 
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import {
@@ -28,6 +39,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { SidebarMenuButton } from "@/components/ui/sidebar";
+import { Spinner } from "@/components/ui/spinner";
 import { useLogout } from "@/lib/hooks";
 import type { Account } from "@/lib/api";
 
@@ -38,60 +50,84 @@ function initialOf(account: Account): string {
 function AccountMenuContent({ account, isAdmin }: { account: Account; isAdmin: boolean }) {
   const logout = useLogout();
   const navigate = useNavigate();
+  const [logoutOpen, setLogoutOpen] = useState(false);
   const initial = initialOf(account);
+  const signOut = () => {
+    void logout
+      .mutateAsync()
+      .then(() => navigate("/login", { replace: true }))
+      .catch(() => navigate("/login", { replace: true }));
+  };
   return (
-    <DropdownMenuContent className="w-56" align="end" sideOffset={4}>
-      <DropdownMenuGroup>
-        <DropdownMenuLabel className="font-normal">
-          <span className="flex items-center gap-2">
-            <Avatar className="size-7">
-              <AvatarFallback>{initial}</AvatarFallback>
-            </Avatar>
-            <span className="flex min-w-0 flex-col">
-              <span className="truncate font-medium">{account.displayName}</span>
-              <span className="truncate text-xs text-muted-foreground">{account.username}</span>
+    <>
+      <DropdownMenuContent className="w-56" align="end" sideOffset={4}>
+        <DropdownMenuGroup>
+          <DropdownMenuLabel className="font-normal">
+            <span className="flex items-center gap-2">
+              <Avatar className="size-7">
+                <AvatarFallback>{initial}</AvatarFallback>
+              </Avatar>
+              <span className="flex min-w-0 flex-col">
+                <span className="truncate font-medium">{account.displayName}</span>
+                <span className="truncate text-xs text-muted-foreground">{account.username}</span>
+              </span>
             </span>
-          </span>
-        </DropdownMenuLabel>
-      </DropdownMenuGroup>
-      <DropdownMenuSeparator />
-      <DropdownMenuGroup>
-        <DropdownMenuItem render={<Link to="/account" />}>
-          <CircleUserRoundIcon />
-          我的账户
-        </DropdownMenuItem>
-        <DropdownMenuItem render={<Link to="/webrtc" />}>
-          <RadioTowerIcon />
-          我的 WebRTC
-        </DropdownMenuItem>
-        <DropdownMenuItem render={<Link to="/audit" />}>
-          <ScrollTextIcon />
-          审计日志
-        </DropdownMenuItem>
-        {isAdmin && (
-          <DropdownMenuItem render={<Link to="/users" />}>
-            <UsersIcon />
-            账户管理
+          </DropdownMenuLabel>
+        </DropdownMenuGroup>
+        <DropdownMenuSeparator />
+        <DropdownMenuGroup>
+          <DropdownMenuItem render={<Link to="/account" />}>
+            <CircleUserRoundIcon />
+            我的账户
           </DropdownMenuItem>
-        )}
-      </DropdownMenuGroup>
-      <DropdownMenuSeparator />
-      <DropdownMenuGroup>
-        <DropdownMenuItem
-          variant="destructive"
-          disabled={logout.isPending}
-          onClick={() => {
-            void logout
-              .mutateAsync()
-              .then(() => navigate("/login", { replace: true }))
-              .catch(() => navigate("/login", { replace: true }));
-          }}
-        >
-          <LogOutIcon />
-          退出登录
-        </DropdownMenuItem>
-      </DropdownMenuGroup>
-    </DropdownMenuContent>
+          <DropdownMenuItem render={<Link to="/webrtc" />}>
+            <RadioTowerIcon />
+            我的 WebRTC
+          </DropdownMenuItem>
+          <DropdownMenuItem render={<Link to="/audit" />}>
+            <ScrollTextIcon />
+            审计日志
+          </DropdownMenuItem>
+          {isAdmin && (
+            <DropdownMenuItem render={<Link to="/users" />}>
+              <UsersIcon />
+              账户管理
+            </DropdownMenuItem>
+          )}
+        </DropdownMenuGroup>
+        <DropdownMenuSeparator />
+        <DropdownMenuGroup>
+          <DropdownMenuItem variant="destructive" onClick={() => setLogoutOpen(true)}>
+            <LogOutIcon />
+            退出登录
+          </DropdownMenuItem>
+        </DropdownMenuGroup>
+      </DropdownMenuContent>
+      {/* 登出确认与 /account 页同一形态与文案：菜单只负责发起，确认后才结束会话。 */}
+      <AlertDialog
+        open={logoutOpen}
+        onOpenChange={(open) => {
+          if (!open && logout.isPending) return;
+          setLogoutOpen(open);
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>退出登录？</AlertDialogTitle>
+            <AlertDialogDescription>
+              将结束当前设备上的登录会话，下次访问需要重新输入用户名与密码。
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>取消</AlertDialogCancel>
+            <AlertDialogAction variant="destructive" disabled={logout.isPending} onClick={signOut}>
+              {logout.isPending && <Spinner data-icon="inline-start" />}
+              退出登录
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </>
   );
 }
 

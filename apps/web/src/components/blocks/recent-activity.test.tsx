@@ -1,7 +1,7 @@
 // FDE2E Hive web —— 总览「最近活动」单测（读 /api/audit?pageSize=5；有数据/空态）
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 
 import { RecentActivity } from "@/components/blocks/recent-activity";
@@ -66,6 +66,9 @@ describe("RecentActivity", () => {
     await waitFor(() => expect(screen.getByText("申请域名")).toBeInTheDocument());
     expect(screen.getByText("登录成功")).toBeInTheDocument();
     expect(screen.getByText("app-alice.site.fde2e.com")).toBeInTheDocument();
+    /* 活动列表：list 下两条 listitem */
+    const list = screen.getByRole("list");
+    expect(within(list).getAllByRole("listitem")).toHaveLength(2);
     expect(screen.getByText("查看审计日志").closest("a")).toHaveAttribute("href", "/audit");
     const url = String(fetchMock.mock.calls[0]?.[0]);
     expect(url).toContain("/api/audit?");

@@ -130,6 +130,44 @@ describe("AdminAccountsPage", () => {
     });
   });
 
+  it("解禁账户：点击不直接发请求，确认后才发 POST /unban", async () => {
+    fetchMock.mockImplementation((input) => {
+      const url = String(input);
+      if (url.includes("/unban")) return Promise.resolve(json({ ok: true }));
+      return Promise.resolve(json(PAGE));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    renderPage();
+
+    await openRowMenu(1);
+    fireEvent.click(await screen.findByRole("menuitem", { name: "解禁账户" }));
+
+    const dialog = await screen.findByRole("alertdialog");
+    expect(within(dialog).getByText("解禁账户？")).toBeInTheDocument();
+    expect(within(dialog).getByText(/恢复/)).toBeInTheDocument();
+    /* 确认前不得发出请求（与同组禁用/重置一致）。 */
+    expect(calledUrls().some((url) => url.includes("/unban"))).toBe(false);
+
+    /* 取消同样不发出请求。 */
+    fireEvent.click(within(dialog).getByRole("button", { name: "取消" }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    expect(calledUrls().some((url) => url.includes("/unban"))).toBe(false);
+
+    /* 再次打开并确认 → 才发请求。 */
+    await openRowMenu(1);
+    fireEvent.click(await screen.findByRole("menuitem", { name: "解禁账户" }));
+    const confirmDialog = await screen.findByRole("alertdialog");
+    fireEvent.click(within(confirmDialog).getByRole("button", { name: "解禁账户" }));
+
+    await waitFor(() => {
+      const unbanCall = fetchMock.mock.calls.find((call) =>
+        String(call[0]).includes("/api/admin/accounts/u2/unban"),
+      );
+      if (!unbanCall) throw new Error("未发出 /unban 请求");
+      expect((unbanCall[1] as RequestInit).method).toBe("POST");
+    });
+  });
+
   it("重置密码：type-to-confirm 用户名方可确认 → 一次性明文（仅显示一次）", async () => {
     const oneTime = "init-9f2a";
     fetchMock.mockImplementation((input, init) => {

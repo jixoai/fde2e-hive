@@ -1,6 +1,6 @@
 // FDE2E Hive web —— 总览页单测（身份一行/上手路径/指标升格/配额分型；最近活动人话且可点）
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { screen } from "@testing-library/react";
+import { screen, within } from "@testing-library/react";
 
 import { DashboardPage } from "@/routes/dashboard-page";
 import { json, makeMe, mountApi, renderPage, type ApiHandler } from "@/test/list-harness";
@@ -100,8 +100,10 @@ describe("DashboardPage", () => {
     expect(screen.queryByText(/TURN/)).toBeNull();
     expect(screen.queryByText("三步接入")).toBeNull();
 
-    /* 最近活动：人话事件 + 每条指向审计日志 */
+    /* 最近活动：人话事件 + 每条指向审计日志；列表语义完整（list > listitem） */
     expect(await screen.findByText("登录成功")).toBeInTheDocument();
+    const recentList = screen.getByRole("list");
+    expect(within(recentList).getAllByRole("listitem")).toHaveLength(1);
     expect(screen.getByText("查看审计日志").closest("a")).toHaveAttribute("href", "/audit");
   });
 
@@ -123,6 +125,9 @@ describe("DashboardPage", () => {
     expect(screen.getByRole("button", { name: "去申请域名" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "去创建通道" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "去创建令牌" })).toBeInTheDocument();
+    /* 三步接入：list 下三个 listitem（语义与视觉结构一致） */
+    const stepCard = screen.getByText("三步接入").closest('[data-slot="card"]') as HTMLElement;
+    expect(within(stepCard).getAllByRole("listitem")).toHaveLength(3);
     expect(screen.queryByText("关键指标")).toBeNull();
     expect(screen.queryByText(/TURN/)).toBeNull();
   });

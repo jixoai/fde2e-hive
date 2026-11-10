@@ -25,6 +25,16 @@ import { toast } from "sonner";
 import { EmptyState } from "@/components/blocks/empty-state";
 import { ErrorState } from "@/components/blocks/error-state";
 import { PageHeader } from "@/components/blocks/page-header";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -331,7 +341,15 @@ function SnippetBlock({ label, code }: { label: string; code: string }) {
 export function WebrtcPage() {
   /* 解构出字段：react-query 的 mutation 结果是联合类型，直接链式取字段会窄化成 never。 */
   const { data, error, isPending, mutate } = useWebrtcIce();
-  const request = () => mutate();
+  const [claimOpen, setClaimOpen] = useState(false);
+  /* 领取按钮只打开确认：每次签发都消耗 24h 配额，先说明成本再请求。 */
+  const request = () => setClaimOpen(true);
+  const confirmClaim = () => {
+    mutate(undefined, {
+      onSuccess: () => setClaimOpen(false),
+      onError: () => setClaimOpen(false),
+    });
+  };
 
   return (
     <div className="flex flex-col gap-4">
@@ -414,6 +432,31 @@ export function WebrtcPage() {
           </p>
         </CardContent>
       </Card>
+
+      {/* 领取确认：签发计入 24 小时滚动配额，先说明消耗再请求（凭证页倒计时/错误分型不变）。 */}
+      <AlertDialog
+        open={claimOpen}
+        onOpenChange={(open) => {
+          if (!open && isPending) return;
+          setClaimOpen(open);
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>获取临时凭证？</AlertDialogTitle>
+            <AlertDialogDescription>
+              每次领取会计入 24 小时签发额度（消耗 1 次），凭证有效期为 1 小时；到期后可重新领取。
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>取消</AlertDialogCancel>
+            <AlertDialogAction disabled={isPending} onClick={confirmClaim}>
+              {isPending && <Spinner data-icon="inline-start" />}
+              获取凭证
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }

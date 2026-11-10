@@ -103,6 +103,9 @@ describe("AdminCapabilitiesPage", () => {
     expect((await screen.findAllByText("chat.basic")).length).toBeGreaterThan(0);
     expect(screen.getByText("当前生效能力")).toBeInTheDocument();
     expect(screen.getByText("正在管理：")).toBeInTheDocument();
+    /* 能力清单：list 下逐项 listitem（2 项直接能力） */
+    const list = screen.getByRole("list");
+    expect(within(list).getAllByRole("listitem")).toHaveLength(2);
   });
 
   it("回收能力：可逆确认（无需键入）→ DELETE", async () => {

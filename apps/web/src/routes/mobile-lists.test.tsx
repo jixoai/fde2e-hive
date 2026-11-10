@@ -8,6 +8,7 @@ import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 
 import { AdminAccountsPage } from "@/routes/admin/accounts-page";
 import { AdminInvitesPage } from "@/routes/admin/invites-page";
+import { AccountPage } from "@/routes/account-page";
 import { TokensPage } from "@/routes/tokens-page";
 import type { AccountsPage, ApiToken, InvitesPage } from "@/lib/api";
 import { json, makeMe, mountApi, renderPage } from "@/test/list-harness";
@@ -110,7 +111,8 @@ describe("390 断点卡片化", () => {
     renderPage(<AdminAccountsPage />, { route: "/users", isAdmin: true });
 
     expect(await screen.findByText("alice")).toBeInTheDocument();
-    expect(screen.getByRole("list")).toBeInTheDocument();
+    const list = screen.getByRole("list");
+    expect(within(list).getAllByRole("listitem")).toHaveLength(2);
     expect(screen.queryByRole("table")).toBeNull();
     expect(screen.getByText("已禁用")).toBeInTheDocument();
     expect(screen.getByText("开放注册")).toBeInTheDocument();
@@ -143,7 +145,8 @@ describe("390 断点卡片化", () => {
     renderPage(<AdminInvitesPage />, { route: "/invites", isAdmin: true });
 
     expect(await screen.findByText("HIVE-••••-0001")).toBeInTheDocument();
-    expect(screen.getByRole("list")).toBeInTheDocument();
+    const list = screen.getByRole("list");
+    expect(within(list).getAllByRole("listitem")).toHaveLength(1);
     expect(screen.queryByRole("table")).toBeNull();
     expect(screen.getByText("使用 1 / 3")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "复制邀请码 HIVE-AAAA-0001" })).toBeInTheDocument();
@@ -158,11 +161,42 @@ describe("390 断点卡片化", () => {
     renderPage(<TokensPage />, { route: "/tokens" });
 
     expect(await screen.findByText("CI 部署")).toBeInTheDocument();
-    expect(screen.getByRole("list")).toBeInTheDocument();
+    const list = screen.getByRole("list");
+    expect(within(list).getAllByRole("listitem")).toHaveLength(1);
     expect(screen.queryByRole("table")).toBeNull();
-    expect(screen.getByText("domains:read")).toBeInTheDocument();
-    expect(
-      screen.getByRole("button", { name: "令牌 CI 部署 的更多操作" }),
-    ).toBeInTheDocument();
+    /* 一级视图是人话作用域；原始标识只留在 title。 */
+    expect(screen.getByText("读取域名")).toBeInTheDocument();
+    expect(screen.queryByText("domains:read")).toBeNull();
+    expect(screen.getByTitle("读取域名 · 技术标识 domains:read")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "令牌 CI 部署 的更多操作" })).toBeInTheDocument();
+  });
+
+  it("我的账户：能力清单人话化、有效期/未知能力可读，列表项带 listitem 语义", async () => {
+    mobile.value = true;
+    mountApi((url) => {
+      if (url.startsWith("/api/auth/me")) {
+        return json({
+          ...makeMe({ role: "admin" }),
+          capabilities: [
+            { capability: "chat.basic", source: "manual", expiresAt: null },
+            { capability: "files.read", source: "invite", expiresAt: "2099-01-01T00:00:00.000Z" },
+            { capability: "ops.custom", source: "manual", expiresAt: null },
+          ],
+        });
+      }
+      if (url.startsWith("/api/audit")) return json({ total: 0, items: [] });
+      throw new Error(`unexpected request: ${url}`);
+    });
+    renderPage(<AccountPage />, { route: "/account" });
+
+    expect(await screen.findByText("基础对话")).toBeInTheDocument();
+    expect(screen.getByText("读取文件")).toBeInTheDocument();
+    expect(screen.getByText(/有效期至 2099-01-01/)).toBeInTheDocument();
+    /* 未知能力不伪装：原文 +「未知能力」标注。 */
+    expect(screen.getByText("ops.custom")).toBeInTheDocument();
+    expect(screen.getByText("未知能力")).toBeInTheDocument();
+
+    const list = screen.getByRole("list");
+    expect(within(list).getAllByRole("listitem")).toHaveLength(3);
   });
 });
