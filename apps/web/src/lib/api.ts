@@ -322,6 +322,36 @@ export type CliAuthorizeResponse = {
   expiresAt: string | null;
 };
 
+// —— 审计读面（GET /api/audit；change hive-console-redesign G3.1）——
+
+export type AuditActor = { id: string; username: string | null };
+
+export type AuditEvent = {
+  /** bigint 字符串（避免 JS 精度损失） */
+  id: string;
+  type: string;
+  /** 系统事件（无操作者）为 null */
+  actor: AuditActor | null;
+  ip: string | null;
+  /** 服务端已脱敏（白名单）：凭据类字段不会出现 */
+  meta: Record<string, unknown>;
+  createdAt: string;
+};
+
+export type AuditPage = { total: number; items: AuditEvent[] };
+
+export type AuditQuery = {
+  page: number;
+  pageSize: number;
+  /** 事件类型前缀（如 login / domain） */
+  type?: string;
+  /** ISO 8601 */
+  since?: string;
+  until?: string;
+  /** admin：全站 */
+  all?: boolean;
+};
+
 // —— 端点 ——
 
 export type RegisterOpenInput = { username: string; password: string; displayName?: string };
@@ -452,6 +482,20 @@ export const api = {
   // —— 公共 TURN 自助凭证（只签当前登录账号；无参数）——
 
   webrtcIce: () => apiFetch<WebrtcIceResponse>("/api/webrtc/ice"),
+
+  // —— 审计读面（只读；管理员可 all=1 读全站）——
+
+  audit: (params: AuditQuery) => {
+    const query = new URLSearchParams({
+      page: String(params.page),
+      pageSize: String(params.pageSize),
+    });
+    if (params.type) query.set("type", params.type);
+    if (params.since) query.set("since", params.since);
+    if (params.until) query.set("until", params.until);
+    if (params.all) query.set("all", "1");
+    return apiFetch<AuditPage>(`/api/audit?${query.toString()}`);
+  },
 
   // —— CLI 浏览器授权（会话批准 → 一次性 code → CLI 换票；同一后端操作双模式）——
 

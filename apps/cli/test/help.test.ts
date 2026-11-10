@@ -21,7 +21,7 @@ describe("--help 三层可发现（stdout，退出 0）", () => {
     const result = await runCliCaptured(["--help"], { env: box.env });
     expect(result.exitCode).toBe(0);
     expect(result.stderr).toBe("");
-    for (const name of ["accounts", "admin", "auth", "capabilities", "cli", "complete", "domains", "schema", "settings", "tokens", "tunnels", "turn"]) {
+    for (const name of ["accounts", "admin", "audit", "auth", "capabilities", "cli", "complete", "domains", "schema", "settings", "tokens", "tunnels", "turn"]) {
       expect(result.stdout).toContain(name);
     }
     expect(result.stdout).toContain("--dry-run");
@@ -36,6 +36,21 @@ describe("--help 三层可发现（stdout，退出 0）", () => {
       expect(result.stdout).toContain(leaf);
     }
     expect(result.stdout).toContain("--dry-run");
+  });
+
+  test("审计读面生成叶可发现：hive audit list（scope/筛选旗标）", async () => {
+    const box = sandbox();
+    const group = await runCliCaptured(["audit", "--help"], { env: box.env });
+    expect(group.exitCode).toBe(0);
+    expect(group.stdout).toContain("list");
+
+    const leaf = await runCliCaptured(["audit", "list", "--help"], { env: box.env });
+    expect(leaf.exitCode).toBe(0);
+    expect(leaf.stdout).toContain("audit:read");
+    expect(leaf.stdout).toContain("--type");
+    expect(leaf.stdout).toContain("--page-size");
+    expect(leaf.stdout).toContain("--all");
+    expect(leaf.stdout).toContain("--dry-run");
   });
 
   test("两条薄路由生成叶可发现：hive capabilities list / hive tunnels show <id>", async () => {

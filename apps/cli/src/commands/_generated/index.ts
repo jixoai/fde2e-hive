@@ -19,6 +19,7 @@ import { operation as adminInvitesList } from "./_operations/adminInvitesList.ts
 import { operation as adminInvitesRevoke } from "./_operations/adminInvitesRevoke.ts";
 import { operation as adminSettingsAuthGet } from "./_operations/adminSettingsAuthGet.ts";
 import { operation as adminSettingsAuthSet } from "./_operations/adminSettingsAuthSet.ts";
+import { operation as auditList } from "./_operations/auditList.ts";
 import { operation as capabilitiesList } from "./_operations/capabilitiesList.ts";
 import { operation as domainsCreate } from "./_operations/domainsCreate.ts";
 import { operation as domainsList } from "./_operations/domainsList.ts";
@@ -53,6 +54,7 @@ export const GENERATED_OPERATIONS: readonly GeneratedOperation[] = [
   adminInvitesRevoke,
   adminSettingsAuthGet,
   adminSettingsAuthSet,
+  auditList,
   capabilitiesList,
   domainsCreate,
   domainsList,

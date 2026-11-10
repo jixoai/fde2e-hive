@@ -119,6 +119,7 @@ export function buildCliCallbackUrl(
 /** 请求能力的中文说明（与后端 CLI_TOKEN_SCOPES 固定集合一一对应） */
 const SCOPE_LABELS: Record<string, { title: string; description: string }> = {
   "account:read": { title: "账号信息", description: "读取当前账号与有效能力" },
+  "audit:read": { title: "审计日志", description: "读取本人审计事件" },
   "domains:read": { title: "查看域名", description: "列出与查看已申请的域名" },
   "domains:write": { title: "管理域名", description: "申请与释放域名" },
   "tunnels:read": { title: "查看通道", description: "列出与查看穿透通道" },

@@ -11,6 +11,7 @@
  */
 export const TOKEN_SCOPES = [
   "account:read",
+  "audit:read",
   "domains:read",
   "domains:write",
   "tunnels:read",

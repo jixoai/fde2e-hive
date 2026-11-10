@@ -154,6 +154,7 @@ describe("A2 创建 / 列表（一次性回显）", () => {
     // 未给 scopes → 首版「全权」默认集＝白名单全集
     expect(apiKey.scopes).toEqual([
       "account:read",
+      "audit:read",
       "domains:read",
       "domains:write",
       "tunnels:read",

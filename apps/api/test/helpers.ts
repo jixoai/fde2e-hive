@@ -81,6 +81,7 @@ export function testConfig(overrides: Partial<AppConfig> = {}): AppConfig {
       tokensManagePerUser: { ...defaultRateLimits.tokensManagePerUser },
       cliAuthorizePerUser: { ...defaultRateLimits.cliAuthorizePerUser },
       cliTokenPerIp: { ...defaultRateLimits.cliTokenPerIp },
+      auditReadPerUser: { ...defaultRateLimits.auditReadPerUser },
     },
     ...overrides,
   };

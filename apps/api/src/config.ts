@@ -76,6 +76,8 @@ export type AppConfig = {
     cliAuthorizePerUser: RateLimitPolicy;
     /** CLI 授权码换票（公开 `POST /api/cli/token` exchange 模式）：按 IP 分桶，防 code 暴力猜测 */
     cliTokenPerIp: RateLimitPolicy;
+    /** 审计读面 `GET /api/audit`：按会话用户独立桶（只读但含全表扫描/分页查询开销） */
+    auditReadPerUser: RateLimitPolicy;
   };
 };
 
@@ -84,7 +86,8 @@ export type AppConfig = {
  * auth worker 会话核验 60/min/IP（change feat-auth-worker-introspect，独立桶）；
  * 我的 WebRTC 凭证 20/min/用户（change fix-webrtc-ice-hardening，按会话用户独立桶——
  * 签发有副作用，须防单账号连点/脚本烧配额；未登录 401 不占桶）；
- * 令牌管理面 20/min/用户（change hive-cli §A，三端点共桶——创建含哈希开销、吊销即时生效）。
+ * 令牌管理面 20/min/用户（change hive-cli §A，三端点共桶——创建含哈希开销、吊销即时生效）；
+ * 审计读面 60/min/用户（change hive-console-redesign G3.1，按会话用户独立桶）。
  */
 export const defaultRateLimits: AppConfig["rateLimits"] = {
   loginPerIp: { limit: 10, windowMs: 15 * 60_000 },
@@ -98,6 +101,7 @@ export const defaultRateLimits: AppConfig["rateLimits"] = {
   tokensManagePerUser: { limit: 20, windowMs: 60_000 },
   cliAuthorizePerUser: { limit: 10, windowMs: 60_000 },
   cliTokenPerIp: { limit: 20, windowMs: 60_000 },
+  auditReadPerUser: { limit: 60, windowMs: 60_000 },
 };
 
 export const DEFAULT_DB_POOL_MAX = 20;

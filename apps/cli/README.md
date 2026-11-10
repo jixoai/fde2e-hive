@@ -30,13 +30,14 @@ hive auth login                  # 登录（默认回环 PKCE 浏览器授权）
 hive tunnels list                # 结构化输出：stdout 只放 JSON
 hive products list               # 可聚合的产品 CLI（内建注册表 ∪ 本地清单 ∪ 配置）
 hive omni status                 # 聚合派发：逐字透传给产品 CLI（未装 → 127 + 安装指引）
+hive audit list --page-size 5    # 本人审计事件（admin 可 --all 1 读全站）
 ```
 
 ## 命令树
 
 | 来源 | 命令 | 说明 |
 |---|---|---|
-| 生成 | `hive accounts me\|sub create\|sub list`、`hive domains options\|create\|list\|release <id>`、`hive tunnels options\|create\|list\|revoke <id>`、`hive turn credentials get`、`hive tokens create\|list\|revoke <id>`、`hive admin …` | 从 `openapi/hive.openapi.json` 生成；`_generated/` **禁手改**（重生成：`pnpm --filter @fde2e-hive/cli generate`；漂移门：`generate --check`——CI 检查含 untracked 零 diff） |
+| 生成 | `hive accounts me\|sub create\|sub list`、`hive domains options\|create\|list\|release <id>`、`hive tunnels options\|create\|list\|revoke <id>`、`hive turn credentials get`、`hive tokens create\|list\|revoke <id>`、`hive audit list`（`--type`/`--since`/`--until`/`--page`/`--page-size`；admin `--all 1`）、`hive admin …` | 从 `openapi/hive.openapi.json` 生成；`_generated/` **禁手改**（重生成：`pnpm --filter @fde2e-hive/cli generate`；漂移门：`generate --check`——CI 检查含 untracked 零 diff） |
 | 手写 | `hive auth login\|logout\|whoami`（＋隐藏 `hive login`、隐藏 `hive auth introspect`）、`hive settings get\|set\|unset\|path`、`hive products list\|info\|link\|unlink`、`hive cli search`、`hive schema`、`hive complete` | 注册表 `src/commands/hand-written.ts`（五 kind 纯数据）＋实现懒加载 |
 | 派发 | `hive <product> …` | 未命中内建命令的首词按「配置 → 项目 node_modules/.bin → PATH `hive-<name>` → 注册表 bin」解析；逐字透传 argv、stdio 继承、退出码保真；未命中给出安装指引、退出码 127 |
 

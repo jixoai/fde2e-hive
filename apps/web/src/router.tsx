@@ -42,6 +42,9 @@ const TunnelsPage = lazy(() =>
 const WebrtcPage = lazy(() =>
   import("@/routes/webrtc-page").then((module) => ({ default: module.WebrtcPage })),
 );
+const AuditPage = lazy(() =>
+  import("@/routes/audit-page").then((module) => ({ default: module.AuditPage })),
+);
 
 function SuspensePage({ children }: { children: React.ReactNode }) {
   return <Suspense fallback={<FullPageLoading chrome={false} />}>{children}</Suspense>;
@@ -86,6 +89,14 @@ export const router = createBrowserRouter([
         element: (
           <SuspensePage>
             <WebrtcPage />
+          </SuspensePage>
+        ),
+      },
+      {
+        path: "audit",
+        element: (
+          <SuspensePage>
+            <AuditPage />
           </SuspensePage>
         ),
       },

@@ -12,6 +12,7 @@ import {
   UsersIcon,
 } from "lucide-react";
 
+import { RecentActivity } from "@/components/blocks/recent-activity";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -251,6 +252,8 @@ export function AccountPage() {
           )}
         </CardContent>
       </Card>
+
+      <RecentActivity />
 
       {account.kind !== "sub" && (
         <Card>

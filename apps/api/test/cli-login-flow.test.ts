@@ -29,6 +29,7 @@ import {
 const PASSWORD = "Token-Test-Passw0rd!01";
 const CLI_SCOPES = [
   "account:read",
+  "audit:read",
   "domains:read",
   "domains:write",
   "tunnels:read",

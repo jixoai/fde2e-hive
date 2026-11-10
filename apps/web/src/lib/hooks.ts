@@ -13,6 +13,8 @@ import {
   api,
   isUnauthenticated,
   type AccountsPage,
+  type AuditPage,
+  type AuditQuery,
   type AuthSettings,
   type AuthResult,
   type CapabilityAdminResponse,
@@ -56,6 +58,7 @@ export const queryKeys = {
   tunnels: (params: { page: number; pageSize: number; status: string; all: boolean }) =>
     ["tunnels", params] as const,
   tunnelOptions: ["tunnels", "options"] as const,
+  audit: (params: AuditQuery) => ["audit", params] as const,
 };
 
 function invalidateAuth(queryClient: QueryClient): void {
@@ -404,6 +407,22 @@ export function useRevokeTunnel() {
 export function useWebrtcIce() {
   return useMutation<WebrtcIceResponse, Error, void>({
     mutationFn: () => api.webrtcIce(),
+  });
+}
+
+// —— 审计读面（只读事件流；change hive-console-redesign G3.1）——
+
+/**
+ * 审计事件分页（时间倒序）。`enabled` 供总览「最近活动」在会话就绪后再取数；
+ * staleTime=0：审计是追加写事件流，切页/返回时总要拿最新事实。
+ */
+export function useAudit(params: AuditQuery, enabled = true) {
+  return useQuery<AuditPage>({
+    queryKey: queryKeys.audit(params),
+    queryFn: () => api.audit(params),
+    enabled,
+    staleTime: 0,
+    placeholderData: (previous) => previous,
   });
 }
 

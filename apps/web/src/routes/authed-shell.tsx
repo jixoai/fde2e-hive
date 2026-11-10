@@ -1,5 +1,5 @@
 // FDE2E Hive web —— 登录态外壳（官方底座件组合：Button/DropdownMenu/Separator/Avatar）
-// 顶栏＝品牌 + 主题切换 + 用户菜单（账户中心 / 管理台[admin] / 登出）。
+// 顶栏＝品牌 + 主题切换 + 用户菜单（账户中心 / 审计日志 / 管理台[admin] / 登出）。
 import { Link, Outlet, useLocation, useNavigate } from "react-router";
 import {
   CableIcon,
@@ -7,6 +7,7 @@ import {
   LayoutDashboardIcon,
   LogOutIcon,
   RadioTowerIcon,
+  ScrollTextIcon,
 } from "lucide-react";
 
 import { BrandMark } from "@/components/blocks/brand-mark";
@@ -33,7 +34,8 @@ export function AuthedShell() {
     pathname === "/domains" ||
     pathname === "/subaccounts" ||
     pathname === "/tunnels" ||
-    pathname === "/webrtc";
+    pathname === "/webrtc" ||
+    pathname === "/audit";
   const account = me.data?.account;
   const isAdmin = String(account?.role ?? "")
     .split(",")
@@ -85,6 +87,10 @@ export function AuthedShell() {
                 <DropdownMenuItem render={<Link to="/webrtc" />}>
                   <RadioTowerIcon />
                   我的 WebRTC
+                </DropdownMenuItem>
+                <DropdownMenuItem render={<Link to="/audit" />}>
+                  <ScrollTextIcon />
+                  审计日志
                 </DropdownMenuItem>
                 {isAdmin && (
                   <DropdownMenuItem render={<Link to="/admin" />}>

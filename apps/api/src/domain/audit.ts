@@ -153,6 +153,179 @@ export async function writeAuthEvent(db: Db, event: AuthEventInput): Promise<voi
   }
 }
 
+// ---------------------------------------------------------------------------
+// 审计读面（change hive-console-redesign / tasks G3.1）：只读、脱敏、分页
+// ---------------------------------------------------------------------------
+
+/**
+ * 读取侧 meta 白名单（**读取侧第二道防线**；写入侧约定「凭据类字段永不入 meta」）。
+ *
+ * 目的：即使某个写入点误把令牌/口令/密码/会话材料放进 meta，读面也绝不回传。
+ * 纪律：新增审计事件类型时，若 meta 引入新的事实字段，必须同步加入本白名单；
+ * 未登记的键在读取时一律丢弃（fail-closed，不猜测「看起来安全」的键）。
+ */
+export const AUDIT_META_READ_ALLOWLIST: ReadonlySet<string> = new Set([
+  // 事实与拒绝原因
+  "reason",
+  "scope",
+  "method",
+  "path",
+  "requiredRole",
+  "source",
+  "failed",
+  "auto",
+  "count",
+  "via",
+  "availableAt",
+  // 令牌/CLI（只含元数据，绝不含明文）
+  "tokenId",
+  "tokenIds",
+  "revokedApiTokens",
+  "name",
+  "scopes",
+  "expiresAt",
+  "deviceName",
+  "redirectHost",
+  "decision",
+  // 账号/能力/邀请
+  "username",
+  "parentAccountId",
+  "operatorId",
+  "generated",
+  "initialPasswordExpiresAt",
+  "revokedSessions",
+  "capability",
+  "inviteId",
+  "maxUses",
+  "grants",
+  // 域名/通道/TURN
+  "domainId",
+  "fqdn",
+  "ownerId",
+  "serviceSlug",
+  "targetKind",
+  "target",
+  "channelId",
+  "slug",
+  "sub",
+  "subdomain",
+  "ttlSeconds",
+  "dailyUsed",
+  "dailyLimit",
+  "concurrentUsed",
+  "concurrentLimit",
+  "limit",
+  "windowMs",
+  // 注册策略
+  "registrationMode",
+  "initialPasswordTtlHours",
+]);
+
+/**
+ * meta 读取脱敏：只保留白名单顶层键；对象值递归同规则（嵌套凭据同样丢弃）；
+ * 数组逐项处理；深度有界（防御畸形结构）。白名单外一律丢弃。
+ */
+export function sanitizeMetaForRead(value: unknown, depth = 0): Record<string, unknown> {
+  if (depth >= 8 || value === null || typeof value !== "object" || Array.isArray(value)) return {};
+  const out: Record<string, unknown> = {};
+  for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+    if (!AUDIT_META_READ_ALLOWLIST.has(key)) continue;
+    out[key] = sanitizeMetaValue(item, depth + 1);
+  }
+  return out;
+}
+
+function sanitizeMetaValue(value: unknown, depth: number): unknown {
+  if (value === null || typeof value !== "object") return value;
+  if (depth >= 8) return null;
+  if (Array.isArray(value)) return value.map((item) => sanitizeMetaValue(item, depth + 1));
+  return sanitizeMetaForRead(value, depth);
+}
+
+/** 审计读面行（join 操作者用户名；user_id 无外键，可能指向已删除账号） */
+export type AuditEventRow = {
+  id: string;
+  type: string;
+  userId: string | null;
+  username: string | null;
+  ip: string | null;
+  meta: Record<string, unknown> | null;
+  createdAt: Date;
+};
+
+export type AuditEventDto = {
+  id: string;
+  type: string;
+  actor: { id: string; username: string | null } | null;
+  ip: string | null;
+  meta: Record<string, unknown>;
+  createdAt: string;
+};
+
+export type ListAuditEventsParams = {
+  /** null＝全站（仅调用方已完成 admin 判权） */
+  userId: string | null;
+  /** 事件类型前缀（服务端已校验字符集；按 left(type, n) 比较，避免 LIKE 通配符语义） */
+  typePrefix: string | null;
+  since: Date | null;
+  until: Date | null;
+  page: number;
+  pageSize: number;
+};
+
+export type AuditEventPage = { total: number; items: AuditEventDto[] };
+
+export function toAuditEventDto(row: AuditEventRow): AuditEventDto {
+  return {
+    id: String(row.id),
+    type: row.type,
+    actor:
+      row.userId === null
+        ? null
+        : { id: String(row.userId), username: row.username ?? null },
+    ip: row.ip ?? null,
+    meta: sanitizeMetaForRead(row.meta ?? {}),
+    createdAt:
+      row.createdAt instanceof Date
+        ? row.createdAt.toISOString()
+        : new Date(String(row.createdAt)).toISOString(),
+  };
+}
+
+/**
+ * 只读列出审计事件（时间倒序；`(created_at, id)` 双键稳定排序）。
+ * 读操作**不写新审计**（避免读取自激/自引用）。
+ */
+export async function listAuditEvents(
+  db: Db,
+  params: ListAuditEventsParams,
+): Promise<AuditEventPage> {
+  const where = `WHERE ($1::text IS NULL OR e.user_id = $1)
+      AND ($2::text IS NULL OR left(e.type, length($2)) = $2)
+      AND ($3::timestamptz IS NULL OR e.created_at >= $3)
+      AND ($4::timestamptz IS NULL OR e.created_at <= $4)`;
+  const values = [params.userId, params.typePrefix, params.since, params.until];
+  const countRows = await dbQuery<{ n: string }>(
+    db,
+    `SELECT count(*)::text AS n FROM auth_events e ${where}`,
+    values,
+  );
+  const total = Number(countRows[0]?.n ?? "0");
+  const offset = (params.page - 1) * params.pageSize;
+  const rows = await dbQuery<AuditEventRow>(
+    db,
+    `SELECT e.id::text AS id, e.type, e.user_id AS "userId", u.username, e.ip::text AS ip,
+            e.meta, e.created_at AS "createdAt"
+       FROM auth_events e
+       LEFT JOIN "user" u ON u.id = e.user_id
+       ${where}
+      ORDER BY e.created_at DESC, e.id DESC
+      LIMIT $5 OFFSET $6`,
+    [...values, params.pageSize, offset],
+  );
+  return { total, items: rows.map(toAuditEventDto) };
+}
+
 export async function countAuthEvents(db: Db, type: AuthEventType, userId?: string): Promise<number> {
   const rows = userId
     ? await dbQuery<{ n: string }>(

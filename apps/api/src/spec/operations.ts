@@ -358,6 +358,32 @@ const TOKEN_DTO_FIELDS: FieldSpec[] = [
   str("lastRequest", { nullable: true, format: "date-time" }),
 ];
 
+/** 审计事件 DTO（change hive-console-redesign G3.1；meta 读取侧白名单脱敏，见 domain/audit.ts） */
+const AUDIT_EVENT_FIELDS: FieldSpec[] = [
+  str("id", { required: true, description: "事件 ID（bigint 字符串）" }),
+  str("type", { required: true, description: "事件类型（如 login.ok / domain.apply）" }),
+  obj("actor", [
+    str("id", { required: true }),
+    str("username", { nullable: true }),
+  ], { nullable: true, description: "操作者（系统事件为 null）" }),
+  str("ip", { nullable: true, description: "来源 IP" }),
+  obj("meta", [], { required: true, description: "事件事实（读取侧白名单脱敏，凭据类字段永不出现）" }),
+  str("createdAt", { required: true, format: "date-time" }),
+];
+
+/** 审计读面公共错误 */
+const AUDIT_ERRORS: ErrorEntry[] = [
+  error(400, ErrorCodes.E_VALIDATION),
+  error(401, ErrorCodes.E_UNAUTHENTICATED),
+  error(401, ErrorCodes.E_ACCOUNT_BANNED),
+  error(403, ErrorCodes.E_FORBIDDEN),
+  error(403, ErrorCodes.E_PASSWORD_CHANGE_REQUIRED),
+  error(403, ErrorCodes.E_TOKEN_SCOPE),
+  error(429, ErrorCodes.E_RATE_LIMITED),
+  error(500, ErrorCodes.E_INTERNAL),
+  error(503, ErrorCodes.E_UNAVAILABLE),
+];
+
 /** 令牌面公共错误（change hive-cli §A：机器面 scope 收敛 + 会话面同款） */
 const TOKEN_ERRORS: ErrorEntry[] = [
   error(401, ErrorCodes.E_UNAUTHENTICATED),
@@ -1467,6 +1493,34 @@ export const OPERATIONS: OperationSpec[] = defineOperations([
       ],
     },
     errors: [ORIGIN_ERROR, ...TOKEN_ERRORS],
+  },
+
+  // ---- 审计读面（change hive-console-redesign G3.1；specs/audit-log） -------
+  {
+    operationId: "auditList",
+    method: "GET",
+    path: "/api/audit",
+    summary: "读取审计事件（本人；admin 可全站）",
+    name: "list",
+    tags: ["audit"],
+    audience: "user",
+    scopes: ["audit:read"],
+    query: [
+      str("all", { enum: ["1", "0"], description: "admin：1＝全站，0/缺省＝仅本人" }),
+      str("type", { description: "事件类型前缀（如 login / domain）" }),
+      str("since", { description: "起始时间（ISO 8601）" }),
+      str("until", { description: "截止时间（ISO 8601）" }),
+      int("page", { description: "页码（缺省 1）" }),
+      int("pageSize", { description: "每页条数（缺省 20，上限 100）" }),
+    ],
+    response: {
+      description: "审计事件分页（只读、时间倒序；meta 已脱敏）",
+      fields: [
+        int("total", { required: true }),
+        arr("items", { type: "object", fields: AUDIT_EVENT_FIELDS }, { required: true }),
+      ],
+    },
+    errors: [...AUDIT_ERRORS],
   },
 
   // ---- CLI 浏览器授权（change hive-cli §5.3 路径 A；tasks A6 先决件） -------

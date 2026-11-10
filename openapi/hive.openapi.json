@@ -18,6 +18,9 @@
       "name": "admin"
     },
     {
+      "name": "audit"
+    },
+    {
       "name": "auth"
     },
     {
@@ -3036,6 +3039,238 @@
               "E_ORIGIN_FORBIDDEN",
               "E_FORBIDDEN",
               "E_PASSWORD_CHANGE_REQUIRED"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "错误响应（E_INTERNAL）",
+            "x-hive-error-codes": [
+              "E_INTERNAL"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "错误响应（E_UNAVAILABLE）",
+            "x-hive-error-codes": [
+              "E_UNAVAILABLE"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/audit": {
+      "get": {
+        "operationId": "auditList",
+        "tags": [
+          "audit"
+        ],
+        "summary": "读取审计事件（本人；admin 可全站）",
+        "x-hive-audience": "user",
+        "x-hive-name": "list",
+        "x-hive-scopes": [
+          "audit:read"
+        ],
+        "parameters": [
+          {
+            "name": "all",
+            "in": "query",
+            "description": "admin：1＝全站，0/缺省＝仅本人",
+            "schema": {
+              "type": "string",
+              "description": "admin：1＝全站，0/缺省＝仅本人",
+              "enum": [
+                "1",
+                "0"
+              ]
+            }
+          },
+          {
+            "name": "type",
+            "in": "query",
+            "description": "事件类型前缀（如 login / domain）",
+            "schema": {
+              "type": "string",
+              "description": "事件类型前缀（如 login / domain）"
+            }
+          },
+          {
+            "name": "since",
+            "in": "query",
+            "description": "起始时间（ISO 8601）",
+            "schema": {
+              "type": "string",
+              "description": "起始时间（ISO 8601）"
+            }
+          },
+          {
+            "name": "until",
+            "in": "query",
+            "description": "截止时间（ISO 8601）",
+            "schema": {
+              "type": "string",
+              "description": "截止时间（ISO 8601）"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "description": "页码（缺省 1）",
+            "schema": {
+              "type": "integer",
+              "description": "页码（缺省 1）"
+            }
+          },
+          {
+            "name": "pageSize",
+            "in": "query",
+            "description": "每页条数（缺省 20，上限 100）",
+            "schema": {
+              "type": "integer",
+              "description": "每页条数（缺省 20，上限 100）"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "审计事件分页（只读、时间倒序；meta 已脱敏）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "total": {
+                      "type": "integer"
+                    },
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "description": "事件 ID（bigint 字符串）"
+                          },
+                          "type": {
+                            "type": "string",
+                            "description": "事件类型（如 login.ok / domain.apply）"
+                          },
+                          "actor": {
+                            "type": "object",
+                            "description": "操作者（系统事件为 null）",
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "username": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "id"
+                            ]
+                          },
+                          "ip": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "description": "来源 IP"
+                          },
+                          "meta": {
+                            "type": "object",
+                            "description": "事件事实（读取侧白名单脱敏，凭据类字段永不出现）",
+                            "properties": {}
+                          },
+                          "createdAt": {
+                            "type": "string",
+                            "format": "date-time"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "type",
+                          "meta",
+                          "createdAt"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "total",
+                    "items"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "错误响应（E_VALIDATION）",
+            "x-hive-error-codes": [
+              "E_VALIDATION"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "错误响应（E_UNAUTHENTICATED / E_ACCOUNT_BANNED）",
+            "x-hive-error-codes": [
+              "E_UNAUTHENTICATED",
+              "E_ACCOUNT_BANNED"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "错误响应（E_FORBIDDEN / E_PASSWORD_CHANGE_REQUIRED / E_TOKEN_SCOPE）",
+            "x-hive-error-codes": [
+              "E_FORBIDDEN",
+              "E_PASSWORD_CHANGE_REQUIRED",
+              "E_TOKEN_SCOPE"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "错误响应（E_RATE_LIMITED）",
+            "x-hive-error-codes": [
+              "E_RATE_LIMITED"
             ],
             "content": {
               "application/json": {
