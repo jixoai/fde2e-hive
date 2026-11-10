@@ -1,19 +1,22 @@
-// FDE2E Hive web —— 管理台 · 邀请码（创建/列表/吊销；design §3.2/T5.3）
+// FDE2E Hive web —— 管理组 · 邀请码（design §2.3 /invites、§3.1/§3.2；spec console-ux）
 //
-// 组合层：官方 Card/Table/Dialog/AlertDialog/Badge/Field 族 + TanStack Table 9 渲染服务端分页。
-// 契约：POST/GET /api/admin/invites、POST /api/admin/invites/:id/revoke；状态四态
+// 组合层：PageHeader + Toolbar + 官方 Table/Dialog/ConfirmDestructive/Badge/Field 族。
+// 契约：GET/POST /api/admin/invites、POST /api/admin/invites/:id/revoke；状态四态
 //   active/revoked/expired/exhausted 由服务端计算随行返回。
+// 行操作收敛为单一「⋯ 更多操作」菜单（design §3.2），吊销＝可逆确认（无需键入，§3.1）。
 import { useEffect, useMemo, useState } from "react";
 import { format } from "date-fns";
 import {
+  ChevronDownIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
   ChevronsLeftIcon,
   ChevronsRightIcon,
+  Columns3Icon,
   CopyIcon,
+  MoreHorizontalIcon,
   PlusIcon,
   TicketIcon,
-  Trash2Icon,
 } from "lucide-react";
 import { toast } from "sonner";
 import {
@@ -22,21 +25,15 @@ import {
   FlexRender,
   tableFeatures,
   useTable,
+  type ColumnVisibilityState,
 } from "@tanstack/react-table";
 import { z } from "zod";
 
+import { ConfirmDestructive } from "@/components/blocks/confirm-destructive";
+import { ErrorState } from "@/components/blocks/error-state";
+import { PageHeader } from "@/components/blocks/page-header";
+import { Toolbar } from "@/components/blocks/toolbar";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogMedia,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -47,7 +44,15 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
+import {
+  DropdownMenu,
+  DropdownMenuCheckboxItem,
+  DropdownMenuContent,
+  DropdownMenuGroup,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
 import {
   Field,
   FieldDescription,
@@ -56,7 +61,13 @@ import {
   FieldLabel,
 } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
-import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "@/components/ui/input-group";
+import {
+  InputGroup,
+  InputGroupAddon,
+  InputGroupButton,
+  InputGroupInput,
+} from "@/components/ui/input-group";
+import { Label } from "@/components/ui/label";
 import {
   Select,
   SelectContent,
@@ -106,13 +117,20 @@ const STATUS_META: Record<InviteStatus, string> = {
   revoked: "已吊销",
 };
 
+/** 列显隐菜单的中文标签（不暴露 TanStack 内部列 id）。 */
+const COLUMN_LABELS: Record<string, string> = {
+  code: "邀请码",
+  status: "状态",
+  usage: "使用",
+  expiresAt: "过期时间",
+  note: "备注",
+  grants: "预置能力",
+};
+
 /**
- * 390 视口表格策略（与 accounts 页逐字一致）：受控横向滚动 + 「操作」列常驻右侧。
+ * 390 视口表格策略（与账户页逐字一致）：受控横向滚动 + 「操作」列常驻右侧。
  * 官方 Table 自身容器（overflow-x-auto）承担横滚；此处仅给行操作列加 sticky 与不透明底
- * （group-hover 用 --row-hover 不透明令牌，避免中间宽度下被覆盖列透出），并以表级 min-w
- * 稳定空/加载/列表三态列宽；页面级不横溢。
- * 可横滚视口（<lg 的平板/手机窗宽，此时 min-w-2xl 溢出）在 sticky 列左缘加一段指向列底色的渐隐，
- * 让被覆盖列的残字/徽章尾缘读成「还有内容」，而不是硬切的裁切痕迹。
+ * （group-hover 用 --row-hover 不透明令牌），并以表级 min-w 稳定空/加载/列表三态列宽。
  */
 const STICKY_ACTIONS_HEAD =
   "sticky right-0 border-l bg-muted max-lg:before:pointer-events-none max-lg:before:absolute max-lg:before:inset-y-0 max-lg:before:-left-4 max-lg:before:w-4 max-lg:before:bg-linear-to-r max-lg:before:from-transparent max-lg:before:to-muted";
@@ -137,6 +155,7 @@ async function copyText(text: string) {
 export function AdminInvitesPage() {
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
+  const [columnVisibility, setColumnVisibility] = useState<ColumnVisibilityState>({});
   const [createOpen, setCreateOpen] = useState(false);
   const [revokeTarget, setRevokeTarget] = useState<Invite | null>(null);
 
@@ -148,19 +167,21 @@ export function AdminInvitesPage() {
   const items = useMemo(() => query.data?.items ?? [], [query.data]);
   const total = query.data?.total ?? 0;
   const pageCount = Math.max(1, Math.ceil(total / pageSize));
+  const revoke = useAdminRevokeInvite();
 
   const columns = useMemo(() => {
     const columnHelper = createColumnHelper<typeof features, Invite>();
     return columnHelper.columns([
       columnHelper.accessor("code", {
         header: "邀请码",
+        enableHiding: false,
         cell: ({ row }) => (
           <div className="flex items-center gap-1">
             <span className="font-mono text-sm">{row.original.code}</span>
             <Button
               variant="ghost"
               size="icon-xs"
-              aria-label="复制邀请码"
+              aria-label={`复制邀请码 ${row.original.code}`}
               onClick={() => void copyText(row.original.code)}
             >
               <CopyIcon />
@@ -177,7 +198,7 @@ export function AdminInvitesPage() {
         id: "usage",
         header: "使用",
         cell: ({ row }) => (
-          <span className="text-muted-foreground">
+          <span className="tabular-nums text-muted-foreground">
             {row.original.usedCount} / {row.original.maxUses}
           </span>
         ),
@@ -218,17 +239,28 @@ export function AdminInvitesPage() {
       columnHelper.display({
         id: "actions",
         header: () => <div className="text-right">操作</div>,
+        enableHiding: false,
         cell: ({ row }) => (
           <div className="flex justify-end">
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              aria-label="吊销邀请码"
-              disabled={row.original.status === "revoked"}
-              onClick={() => setRevokeTarget(row.original)}
-            >
-              <Trash2Icon />
-            </Button>
+            <DropdownMenu>
+              <DropdownMenuTrigger
+                render={<Button variant="ghost" size="icon-sm" aria-label="更多操作" />}
+              >
+                <MoreHorizontalIcon />
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-40">
+                <DropdownMenuGroup>
+                  <DropdownMenuItem
+                    variant="destructive"
+                    disabled={row.original.status === "revoked"}
+                    onClick={() => setRevokeTarget(row.original)}
+                  >
+                    <TicketIcon />
+                    吊销邀请码
+                  </DropdownMenuItem>
+                </DropdownMenuGroup>
+              </DropdownMenuContent>
+            </DropdownMenu>
           </div>
         ),
       }),
@@ -239,37 +271,60 @@ export function AdminInvitesPage() {
     features,
     data: items,
     columns,
+    state: { columnVisibility },
     getRowId: (row) => row.id,
+    onColumnVisibilityChange: setColumnVisibility,
   });
 
   return (
-    <div className="flex flex-col gap-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <h1 className="cn-font-heading text-lg font-semibold">邀请码</h1>
-          <p className="text-sm text-muted-foreground">
-            {query.isError ? "列表暂不可用" : `共 ${total} 个邀请码`}
-          </p>
-        </div>
-        <Button size="sm" onClick={() => setCreateOpen(true)}>
-          <PlusIcon data-icon="inline-start" />
-          创建邀请码
-        </Button>
-      </div>
+    <>
+      <PageHeader
+        title="邀请码"
+        description="签发邀请码以控制谁能注册，并可为其预置初始能力。"
+        actions={
+          <Button onClick={() => setCreateOpen(true)}>
+            <PlusIcon data-icon="inline-start" />
+            创建邀请码
+          </Button>
+        }
+      />
 
-      {query.isError && (
-        <Alert variant="destructive">
-          <AlertTitle>邀请码列表加载失败</AlertTitle>
-          <AlertDescription>
-            {errorMessage(query.error)}
-            <Button variant="outline" size="sm" className="ml-2" onClick={() => void query.refetch()}>
-              重试
-            </Button>
-          </AlertDescription>
-        </Alert>
-      )}
+      <Toolbar>
+        <span className="text-sm text-muted-foreground">
+          {query.isError ? "列表暂不可用" : `共 ${total} 个邀请码`}
+        </span>
+        <DropdownMenu>
+          <DropdownMenuTrigger render={<Button variant="outline" size="sm" />}>
+            <Columns3Icon data-icon="inline-start" />
+            列
+            <ChevronDownIcon data-icon="inline-end" />
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className="w-36">
+            <DropdownMenuGroup>
+              {table
+                .getAllColumns()
+                .filter((column) => column.getCanHide())
+                .map((column) => (
+                  <DropdownMenuCheckboxItem
+                    key={column.id}
+                    checked={column.getIsVisible()}
+                    onCheckedChange={(value) => column.toggleVisibility(!!value)}
+                  >
+                    {COLUMN_LABELS[column.id] ?? column.id}
+                  </DropdownMenuCheckboxItem>
+                ))}
+            </DropdownMenuGroup>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </Toolbar>
 
-      {!query.isError && (
+      {query.isError ? (
+        <ErrorState
+          title="邀请码列表暂时无法加载"
+          message={errorMessage(query.error)}
+          onRetry={() => void query.refetch()}
+        />
+      ) : (
         <>
           <p className="text-xs text-muted-foreground md:hidden">
             左右滑动查看全部列（「操作」固定在右侧）
@@ -306,11 +361,17 @@ export function AdminInvitesPage() {
                     <TableCell colSpan={columns.length} className="whitespace-normal">
                       <Empty className="border-0 max-md:items-start max-md:text-left">
                         <EmptyHeader className="max-md:max-w-2xs max-md:items-start max-md:text-left">
-                          <EmptyTitle>暂无邀请码</EmptyTitle>
+                          <EmptyTitle>还没有邀请码</EmptyTitle>
                           <EmptyDescription>
-                            点击右上角「创建邀请码」生成第一个邀请码（默认单次使用）。
+                            创建邀请码后复制发给他人在注册页使用。
                           </EmptyDescription>
                         </EmptyHeader>
+                        <EmptyContent className="max-md:items-start">
+                          <Button size="sm" onClick={() => setCreateOpen(true)}>
+                            <PlusIcon data-icon="inline-start" />
+                            创建邀请码
+                          </Button>
+                        </EmptyContent>
                       </Empty>
                     </TableCell>
                   </TableRow>
@@ -339,18 +400,20 @@ export function AdminInvitesPage() {
                   <Spinner className="size-3" /> 刷新中
                 </span>
               ) : (
-                `共 ${total} 条`
+                `第 ${total === 0 ? 0 : (page - 1) * pageSize + 1}-${Math.min(page * pageSize, total)} 条，共 ${total} 条`
               )}
             </div>
             <div className="flex w-full items-center gap-8 lg:w-fit">
               <div className="hidden items-center gap-2 lg:flex">
-                <span className="text-sm font-medium">每页</span>
+                <Label htmlFor="invites-rows-per-page" className="text-sm font-medium">
+                  每页
+                </Label>
                 <Select
                   value={`${pageSize}`}
                   onValueChange={(value) => setPageSize(Number(value))}
                   items={[10, 20, 50].map((size) => ({ label: `${size}`, value: `${size}` }))}
                 >
-                  <SelectTrigger size="sm" className="w-20">
+                  <SelectTrigger size="sm" className="w-20" id="invites-rows-per-page">
                     <SelectValue placeholder={pageSize} />
                   </SelectTrigger>
                   <SelectContent side="top">
@@ -370,8 +433,8 @@ export function AdminInvitesPage() {
               <div className="ml-auto flex items-center gap-2 lg:ml-0">
                 <Button
                   variant="outline"
-                  className="hidden lg:flex"
                   size="icon"
+                  className="hidden lg:flex"
                   onClick={() => setPage(1)}
                   disabled={page <= 1}
                 >
@@ -398,8 +461,8 @@ export function AdminInvitesPage() {
                 </Button>
                 <Button
                   variant="outline"
-                  className="hidden lg:flex"
                   size="icon"
+                  className="hidden lg:flex"
                   onClick={() => setPage(pageCount)}
                   disabled={page >= pageCount}
                 >
@@ -417,13 +480,31 @@ export function AdminInvitesPage() {
         onOpenChange={setCreateOpen}
         onCreated={() => void query.refetch()}
       />
-      <RevokeInviteDialog
-        target={revokeTarget}
+      <ConfirmDestructive
+        open={revokeTarget !== null}
         onOpenChange={(open) => {
           if (!open) setRevokeTarget(null);
         }}
+        title="吊销邀请码？"
+        description={
+          <>
+            邀请码「{revokeTarget?.code}」将立即失效，已核销的注册不受影响。吊销后无法恢复。
+          </>
+        }
+        confirmLabel="吊销邀请码"
+        pending={revoke.isPending}
+        onConfirm={() => {
+          if (!revokeTarget) return;
+          revoke.mutate(revokeTarget.id, {
+            onSuccess: () => {
+              toast.success("邀请码已吊销");
+              setRevokeTarget(null);
+            },
+            onError: (error) => toast.error(errorMessage(error)),
+          });
+        }}
       />
-    </div>
+    </>
   );
 }
 
@@ -513,13 +594,11 @@ function CreateInviteDialog({
             <DialogHeader>
               <DialogTitle>邀请码已创建</DialogTitle>
               <DialogDescription>
-                请复制并发送给对方；对方在注册页选择「邀请注册」时使用。
+                复制后通过安全渠道发给他人在注册页使用；也可随时在列表中再次复制。
               </DialogDescription>
             </DialogHeader>
             <Field>
-              <FieldLabel htmlFor="created-invite-code" className="sr-only">
-                邀请码
-              </FieldLabel>
+              <FieldLabel htmlFor="created-invite-code">邀请码</FieldLabel>
               <InputGroup>
                 <InputGroupInput
                   id="created-invite-code"
@@ -538,6 +617,11 @@ function CreateInviteDialog({
                 </InputGroupAddon>
               </InputGroup>
             </Field>
+            <Alert>
+              <TicketIcon />
+              <AlertTitle>请安全送达</AlertTitle>
+              <AlertDescription>该邀请码可在「邀请码」列表随时查看与复制。</AlertDescription>
+            </Alert>
             <DialogFooter>
               <Button
                 onClick={() => {
@@ -632,57 +716,12 @@ function CreateInviteDialog({
               </Button>
               <Button onClick={submit} disabled={createInvite.isPending}>
                 {createInvite.isPending && <Spinner data-icon="inline-start" />}
-                创建
+                创建邀请码
               </Button>
             </DialogFooter>
           </>
         )}
       </DialogContent>
     </Dialog>
-  );
-}
-
-function RevokeInviteDialog({
-  target,
-  onOpenChange,
-}: {
-  target: Invite | null;
-  onOpenChange: (open: boolean) => void;
-}) {
-  const revoke = useAdminRevokeInvite();
-  return (
-    <AlertDialog open={target !== null} onOpenChange={onOpenChange}>
-      <AlertDialogContent>
-        <AlertDialogHeader>
-          <AlertDialogMedia>
-            <TicketIcon />
-          </AlertDialogMedia>
-          <AlertDialogTitle>吊销邀请码？</AlertDialogTitle>
-          <AlertDialogDescription>
-            邀请码「{target?.code}」将立即失效，已核销的部分不受影响。
-          </AlertDialogDescription>
-        </AlertDialogHeader>
-        <AlertDialogFooter>
-          <AlertDialogCancel>取消</AlertDialogCancel>
-          <AlertDialogAction
-            variant="destructive"
-            disabled={revoke.isPending}
-            onClick={() => {
-              if (!target) return;
-              revoke.mutate(target.id, {
-                onSuccess: () => {
-                  toast.success("邀请码已吊销");
-                  onOpenChange(false);
-                },
-                onError: (error) => toast.error(errorMessage(error)),
-              });
-            }}
-          >
-            {revoke.isPending && <Spinner data-icon="inline-start" />}
-            确认吊销
-          </AlertDialogAction>
-        </AlertDialogFooter>
-      </AlertDialogContent>
-    </AlertDialog>
   );
 }
