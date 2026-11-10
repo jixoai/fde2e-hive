@@ -1,0 +1,99 @@
+// FDE2E Hive web —— 列表页测试装配（G2 列表组共用）
+//
+// 给三张列表页提供一致的挂载环境：QueryClient + MemoryRouter（useSearchParams/Link）+
+// ScopeProvider（useScope），并提供按 URL 分派的 fetch 桩与请求记录。
+import type { ReactElement } from "react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render } from "@testing-library/react";
+import { MemoryRouter } from "react-router";
+import { vi } from "vitest";
+
+import type { Account, MeResponse } from "@/lib/api";
+import { ScopeProvider, type Scope } from "@/lib/scope";
+
+export function makeMe(overrides: Partial<Account> = {}): MeResponse {
+  const account: Account = {
+    id: "u-self",
+    username: "alice",
+    displayName: "Alice",
+    email: "alice@users.hive.internal",
+    role: "user",
+    banned: false,
+    kind: "personal",
+    parentAccountId: null,
+    createdVia: "open",
+    mustChangePassword: false,
+    initialPasswordExpiresAt: null,
+    createdAt: "2026-11-01T00:00:00.000Z",
+    ...overrides,
+  };
+  return { account, mustChangePassword: false, capabilities: [] };
+}
+
+export function json(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "Content-Type": "application/json" },
+  });
+}
+
+export type ApiHandler = (url: string, init: RequestInit) => Response;
+
+/** 安装 fetch 桩；返回请求 URL 记录（断言用）。 */
+export function mountApi(handler: ApiHandler): { calls: string[]; initOf: (url: string) => RequestInit } {
+  const calls: string[] = [];
+  const inits = new Map<string, RequestInit>();
+  const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
+    const url =
+      typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+    const requestInit = (init ?? {}) as RequestInit;
+    calls.push(url);
+    inits.set(url, requestInit);
+    return handler(url, requestInit);
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  return {
+    calls,
+    initOf: (url: string) => inits.get(url) ?? {},
+  };
+}
+
+export function renderPage(
+  element: ReactElement,
+  options: { route?: string; isAdmin?: boolean; scope?: Scope } = {},
+): ReturnType<typeof render> {
+  try {
+    window.localStorage.setItem("hive.console.scope", options.scope ?? "mine");
+  } catch {
+    /* 存储不可用：忽略 */
+  }
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  });
+  return render(
+    <QueryClientProvider client={queryClient}>
+      <MemoryRouter initialEntries={[options.route ?? "/"]}>
+        <ScopeProvider isAdmin={options.isAdmin ?? false}>{element}</ScopeProvider>
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+}
+
+/** 模拟 390 窄屏视口（驱动 `useIsMobile()` 走卡片列表分支）。 */
+export function mountMobileViewport(): void {
+  Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: 390 });
+  vi.stubGlobal("matchMedia", (query: string) => ({
+    matches: /max-width/.test(query),
+    media: query,
+    onchange: null,
+    addListener: () => undefined,
+    removeListener: () => undefined,
+    addEventListener: () => undefined,
+    removeEventListener: () => undefined,
+    dispatchEvent: () => false,
+  }));
+}
+
+export function resetViewport(): void {
+  Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: 1024 });
+}
