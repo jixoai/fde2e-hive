@@ -9,6 +9,7 @@ import {
   canonicalString as workerCanonicalString,
   signServiceRequest as workerSignServiceRequest,
 } from "../../webrtc-worker/src/auth/serviceToken.ts";
+import { TEST_SERVICE_SECRET } from "../../webrtc-worker/test/helpers.ts";
 import {
   WEBRTC_CALLER_SERVICE,
   WebrtcServiceNotConfiguredError,
@@ -18,6 +19,23 @@ import {
 
 const SECRET = "s".repeat(48);
 const fetchMock = vi.fn<typeof fetch>();
+
+/**
+ * design §2.4 冻结向量：与 `apps/webrtc-worker/test/service-token.test.ts` 的 VECTOR
+ * **逐字一致**（同一 secret 常量 + 同一 method/path/ts/nonce/body + 同一期望 hex）。
+ * 复核指出此前 hive 侧只有「两实现输出相等」的镜像断言——两侧同时漂移仍会绿；
+ * 本用例钉住绝对期望值，且 secret 直接取 worker 测试常量（单源），任一侧实现或常量漂移必红。
+ */
+const FROZEN_VECTOR = {
+  method: "POST",
+  pathWithQuery: "/v1/turn-credentials?account=u_demo",
+  body: '{"account":"u_demo"}',
+  timestamp: 1_760_000_000,
+  nonce: "abcdef0123456789",
+  service: "webrtc-test",
+  bodyHash: "2fb5853d2582486ce4bbf66eca3060a0efa57a333db9eb543689ee331242f6e1",
+  signature: "0c8e9d8af66ef536d4862aa4f5c654700d64ec1612d4f0175acb15695351de8b",
+} as const;
 
 function jsonResponse(body: unknown, status = 200, headers: Record<string, string> = {}): Response {
   return new Response(JSON.stringify(body), {
@@ -87,6 +105,25 @@ describe("webrtc 服务签名：与 worker 验签实现逐字一致（漂移锁�
       }),
     );
     expect(shared.signature).toMatch(/^[0-9a-f]{64}$/);
+  });
+
+  it("冻结向量（同 worker test VECTOR 逐字一致）：bodyHash 与签名 hex 钉死", () => {
+    expect(webrtcBodySha256(FROZEN_VECTOR.body)).toBe(FROZEN_VECTOR.bodyHash);
+
+    const signInput = {
+      secret: TEST_SERVICE_SECRET,
+      method: FROZEN_VECTOR.method,
+      pathWithQuery: FROZEN_VECTOR.pathWithQuery,
+      body: FROZEN_VECTOR.body,
+      service: FROZEN_VECTOR.service,
+      timestamp: FROZEN_VECTOR.timestamp,
+      nonce: FROZEN_VECTOR.nonce,
+    } as const;
+
+    // hive 侧（shared 客户端签名）= 绝对期望值
+    expect(signWebrtcServiceRequest(signInput).signature).toBe(FROZEN_VECTOR.signature);
+    // worker 侧（服务端验签实现）（同 secret 同参数）也等于同一期望值 → 双端逐字一致
+    expect(workerSignServiceRequest(signInput).signature).toBe(FROZEN_VECTOR.signature);
   });
 });
 

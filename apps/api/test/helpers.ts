@@ -77,6 +77,7 @@ export function testConfig(overrides: Partial<AppConfig> = {}): AppConfig {
       domainApplyPerIp: { ...defaultRateLimits.domainApplyPerIp },
       tunnelApplyPerIp: { ...defaultRateLimits.tunnelApplyPerIp },
       authIntrospectPerIp: { ...defaultRateLimits.authIntrospectPerIp },
+      webrtcIcePerUser: { ...defaultRateLimits.webrtcIcePerUser },
     },
     ...overrides,
   };

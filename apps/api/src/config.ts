@@ -68,12 +68,16 @@ export type AppConfig = {
     tunnelApplyPerIp: RateLimitPolicy;
     /** auth worker `/v1/introspect`：服务间会话核验按 IP 分桶 */
     authIntrospectPerIp: RateLimitPolicy;
+    /** 我的 WebRTC `GET /api/webrtc/ice`：按**会话用户**独立桶（签发有副作用，防单账号烧配额） */
+    webrtcIcePerUser: RateLimitPolicy;
   };
 };
 
 /**
  * 设计 §5 基线：登录 10/15min/IP + 5/15min/用户名；注册 5/h/IP；预检宽松；域名申请 10/h/IP；
- * auth worker 会话核验 60/min/IP（change feat-auth-worker-introspect，独立桶）。
+ * auth worker 会话核验 60/min/IP（change feat-auth-worker-introspect，独立桶）；
+ * 我的 WebRTC 凭证 20/min/用户（change fix-webrtc-ice-hardening，按会话用户独立桶——
+ * 签发有副作用，须防单账号连点/脚本烧配额；未登录 401 不占桶）。
  */
 export const defaultRateLimits: AppConfig["rateLimits"] = {
   loginPerIp: { limit: 10, windowMs: 15 * 60_000 },
@@ -83,6 +87,7 @@ export const defaultRateLimits: AppConfig["rateLimits"] = {
   domainApplyPerIp: { limit: 10, windowMs: 60 * 60_000 },
   tunnelApplyPerIp: { limit: 10, windowMs: 60 * 60_000 },
   authIntrospectPerIp: { limit: 60, windowMs: 60_000 },
+  webrtcIcePerUser: { limit: 20, windowMs: 60_000 },
 };
 
 export const DEFAULT_DB_POOL_MAX = 20;

@@ -82,10 +82,12 @@ describe("T2.2/§3.5 引擎装配断言", () => {
     }
   });
 
-  it("配置：默认限流档与设计一致（登录 10/15min/IP + 5/15min/用户名；注册 5/h/IP）", () => {
+  it("配置：默认限流档与设计一致（登录 10/15min/IP + 5/15min/用户名；注册 5/h/IP；我的 WebRTC 20/min/用户）", () => {
     const config = testConfig();
     expect(config.rateLimits.loginPerIp).toEqual({ limit: 10, windowMs: 15 * 60_000 });
     expect(config.rateLimits.loginPerUsername).toEqual({ limit: 5, windowMs: 15 * 60_000 });
     expect(config.rateLimits.registerPerIp).toEqual({ limit: 5, windowMs: 60 * 60_000 });
+    // change fix-webrtc-ice-hardening：按会话用户独立桶
+    expect(config.rateLimits.webrtcIcePerUser).toEqual({ limit: 20, windowMs: 60_000 });
   });
 });

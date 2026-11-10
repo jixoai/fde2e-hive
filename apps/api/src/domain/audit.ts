@@ -38,6 +38,11 @@ export const AUTH_EVENT_TYPES = [
   "tunnel.channel.revoke",
   // 公共 TURN 自助凭证（change feat-hive-turn-selfservice）：只记签发事实，无密码/明文
   "webrtc.credential.issue",
+  /**
+   * 我的 WebRTC 按用户限流拒绝事实（change fix-webrtc-ice-hardening）：
+   * 口径对齐既有 login 限流 gate（`login.rate_limited`，meta 记 scope 等事实，无明文）。
+   */
+  "webrtc.credential.rate_limited",
 ] as const;
 
 export type AuthEventType = (typeof AUTH_EVENT_TYPES)[number];

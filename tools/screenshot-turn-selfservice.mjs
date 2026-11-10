@@ -125,6 +125,19 @@ function createMockHandler(state) {
           { "Retry-After": "1800" },
         );
       }
+      if (state.mode === "banned") {
+        // 403 E_TURN_BANNED（worker 封禁原样透传；change fix-webrtc-ice-hardening 补矩阵态）
+        return json(
+          route,
+          { code: "E_TURN_BANNED", message: "该账号已被封禁，无法签发 TURN 凭证" },
+          403,
+        );
+      }
+      if (state.mode === "network-error") {
+        // 网络层失败（fetch reject → 页面「凭证获取失败 / 网络异常」分支；
+        // change fix-webrtc-ice-hardening 补矩阵态：区别于 503 服务错误）
+        return route.abort("failed");
+      }
       if (state.mode === "service-error") {
         return json(
           route,
@@ -179,6 +192,24 @@ const afterStates = [
     setup: async (page) => {
       await clickIssue(page);
       await page.getByText("今日 TURN 凭证配额已用尽").waitFor();
+    },
+  },
+  {
+    name: "webrtc-banned-error",
+    path: "/webrtc",
+    state: { mode: "banned" },
+    setup: async (page) => {
+      await clickIssue(page);
+      await page.getByText("该账号已被禁用 WebRTC 凭证").waitFor();
+    },
+  },
+  {
+    name: "webrtc-network-error",
+    path: "/webrtc",
+    state: { mode: "network-error" },
+    setup: async (page) => {
+      await clickIssue(page);
+      await page.getByText("凭证获取失败").waitFor();
     },
   },
   {
