@@ -63,7 +63,9 @@
         "summary": "列出子账号（分页；admin 可指定父账号）",
         "x-hive-audience": "user",
         "x-hive-name": "list",
-        "x-hive-scopes": [],
+        "x-hive-scopes": [
+          "account:read"
+        ],
         "parameters": [
           {
             "name": "parentAccountId",
@@ -530,7 +532,9 @@
         "summary": "列出全部账号（含封禁原因与能力）",
         "x-hive-audience": "admin",
         "x-hive-name": "list",
-        "x-hive-scopes": [],
+        "x-hive-scopes": [
+          "admin:*"
+        ],
         "parameters": [
           {
             "name": "search",
@@ -782,7 +786,9 @@
         "summary": "内部开号（一次性初始密码 + 首登强改密）",
         "x-hive-audience": "admin",
         "x-hive-name": "create",
-        "x-hive-scopes": [],
+        "x-hive-scopes": [
+          "admin:*"
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -1022,7 +1028,9 @@
         "summary": "封禁账号（破坏性；原子吊销全部会话）",
         "x-hive-audience": "admin",
         "x-hive-name": "ban",
-        "x-hive-scopes": [],
+        "x-hive-scopes": [
+          "admin:*"
+        ],
         "x-hive-destructive": true,
         "parameters": [
           {
@@ -1167,7 +1175,9 @@
         "summary": "账号能力（直接行 + 有效集与继承标注）",
         "x-hive-audience": "admin",
         "x-hive-name": "get",
-        "x-hive-scopes": [],
+        "x-hive-scopes": [
+          "admin:*"
+        ],
         "parameters": [
           {
             "name": "id",
@@ -1393,7 +1403,9 @@
         "summary": "授予单项能力",
         "x-hive-audience": "admin",
         "x-hive-name": "grant",
-        "x-hive-scopes": [],
+        "x-hive-scopes": [
+          "admin:*"
+        ],
         "parameters": [
           {
             "name": "id",
@@ -1584,7 +1596,9 @@
         "summary": "整套替换能力（幂等；逐项 diff 审计）",
         "x-hive-audience": "admin",
         "x-hive-name": "set",
-        "x-hive-scopes": [],
+        "x-hive-scopes": [
+          "admin:*"
+        ],
         "parameters": [
           {
             "name": "id",
@@ -1862,7 +1876,9 @@
         "summary": "回收单项能力（破坏性）",
         "x-hive-audience": "admin",
         "x-hive-name": "revoke",
-        "x-hive-scopes": [],
+        "x-hive-scopes": [
+          "admin:*"
+        ],
         "x-hive-destructive": true,
         "parameters": [
           {
@@ -1987,7 +2003,9 @@
         "summary": "重置初始密码（破坏性；吊销全部会话 + 重新强改密）",
         "x-hive-audience": "admin",
         "x-hive-name": "reset-initial-password",
-        "x-hive-scopes": [],
+        "x-hive-scopes": [
+          "admin:*"
+        ],
         "x-hive-destructive": true,
         "parameters": [
           {
@@ -2106,7 +2124,9 @@
         "summary": "解禁账号",
         "x-hive-audience": "admin",
         "x-hive-name": "unban",
-        "x-hive-scopes": [],
+        "x-hive-scopes": [
+          "admin:*"
+        ],
         "parameters": [
           {
             "name": "id",
@@ -2220,7 +2240,9 @@
         "summary": "列出邀请码（分页）",
         "x-hive-audience": "admin",
         "x-hive-name": "list",
-        "x-hive-scopes": [],
+        "x-hive-scopes": [
+          "admin:*"
+        ],
         "parameters": [
           {
             "name": "page",
@@ -2411,7 +2433,9 @@
         "summary": "创建邀请码（可预置能力与用量/过期）",
         "x-hive-audience": "admin",
         "x-hive-name": "create",
-        "x-hive-scopes": [],
+        "x-hive-scopes": [
+          "admin:*"
+        ],
         "requestBody": {
           "required": false,
           "content": {
@@ -2615,7 +2639,9 @@
         "summary": "吊销邀请码（破坏性）",
         "x-hive-audience": "admin",
         "x-hive-name": "revoke",
-        "x-hive-scopes": [],
+        "x-hive-scopes": [
+          "admin:*"
+        ],
         "x-hive-destructive": true,
         "parameters": [
           {
@@ -2819,7 +2845,9 @@
         "summary": "注册与初始密码设置（读）",
         "x-hive-audience": "admin",
         "x-hive-name": "get",
-        "x-hive-scopes": [],
+        "x-hive-scopes": [
+          "admin:*"
+        ],
         "responses": {
           "200": {
             "description": "当前设置",
@@ -2914,7 +2942,9 @@
         "summary": "注册与初始密码设置（写；至少提供一项）",
         "x-hive-audience": "admin",
         "x-hive-name": "set",
-        "x-hive-scopes": [],
+        "x-hive-scopes": [
+          "admin:*"
+        ],
         "requestBody": {
           "required": false,
           "content": {
@@ -3380,7 +3410,9 @@
         "summary": "当前账号（含能力回声与强改密旗标）",
         "x-hive-audience": "user",
         "x-hive-name": "me",
-        "x-hive-scopes": [],
+        "x-hive-scopes": [
+          "account:read"
+        ],
         "responses": {
           "200": {
             "description": "当前账号快照",
@@ -4343,7 +4375,9 @@
         "summary": "列出域名（分页）",
         "x-hive-audience": "user",
         "x-hive-name": "list",
-        "x-hive-scopes": [],
+        "x-hive-scopes": [
+          "domains:read"
+        ],
         "parameters": [
           {
             "name": "all",
@@ -4591,7 +4625,9 @@
         "summary": "申请域名（service slug + 目标地址）",
         "x-hive-audience": "user",
         "x-hive-name": "create",
-        "x-hive-scopes": [],
+        "x-hive-scopes": [
+          "domains:write"
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -4843,7 +4879,9 @@
         "summary": "域名申请选项（服务白名单/冷却/示例）",
         "x-hive-audience": "user",
         "x-hive-name": "options",
-        "x-hive-scopes": [],
+        "x-hive-scopes": [
+          "domains:read"
+        ],
         "responses": {
           "200": {
             "description": "选项单一信源",
@@ -4958,7 +4996,9 @@
         "summary": "释放域名（破坏性；进入冷却期）",
         "x-hive-audience": "user",
         "x-hive-name": "release",
-        "x-hive-scopes": [],
+        "x-hive-scopes": [
+          "domains:write"
+        ],
         "x-hive-destructive": true,
         "parameters": [
           {
@@ -5172,7 +5212,9 @@
         "summary": "列出通道（分页）",
         "x-hive-audience": "user",
         "x-hive-name": "list",
-        "x-hive-scopes": [],
+        "x-hive-scopes": [
+          "tunnels:read"
+        ],
         "parameters": [
           {
             "name": "all",
@@ -5464,7 +5506,9 @@
         "summary": "创建通道（一次性通道令牌 + frpc 配置片段）",
         "x-hive-audience": "user",
         "x-hive-name": "create",
-        "x-hive-scopes": [],
+        "x-hive-scopes": [
+          "tunnels:write"
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -5767,7 +5811,9 @@
         "summary": "通道申请选项（frps 地址/配额/默认目标）",
         "x-hive-audience": "user",
         "x-hive-name": "options",
-        "x-hive-scopes": [],
+        "x-hive-scopes": [
+          "tunnels:read"
+        ],
         "responses": {
           "200": {
             "description": "选项单一信源",
@@ -5915,7 +5961,9 @@
         "summary": "吊销通道（破坏性）",
         "x-hive-audience": "user",
         "x-hive-name": "revoke",
-        "x-hive-scopes": [],
+        "x-hive-scopes": [
+          "tunnels:write"
+        ],
         "x-hive-destructive": true,
         "parameters": [
           {
@@ -6164,7 +6212,9 @@
         "summary": "领取 TURN 临时凭证（全响应 no-store）",
         "x-hive-audience": "user",
         "x-hive-name": "get",
-        "x-hive-scopes": [],
+        "x-hive-scopes": [
+          "turn:read"
+        ],
         "responses": {
           "200": {
             "description": "临时凭证（只签当前账号；不入库不落日志）",

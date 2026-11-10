@@ -392,7 +392,7 @@ export default defineConfig({
 
 **阶段一（本 change 落地口径）**：`apps/api/src/spec/operations.ts` 为**单一信源**，
 导出 `OperationSpec[]`（zod schema 自校验）：`{operationId, group[], name, method, path,
-summary, audience: "cli"|"admin"|"internal", scopes[], pathParams/query/body 的 zod 字段
+summary, audience: "public"|"user"|"admin"|"internal", scopes[], pathParams/query/body 的 zod 字段
 定义, resultSummary}`。构建脚本 `scripts/emit-openapi.ts` 从它产出
 `openapi/hive.openapi.json`（committed）；CLI 生成器从该 JSON 生成 `_generated/`。
 CI 门三连：① 重跑 emit 无 diff；② 重跑 CLI generate 无 diff（含 untracked）；③
