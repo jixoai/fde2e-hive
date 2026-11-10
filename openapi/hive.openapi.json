@@ -45,6 +45,9 @@
       "name": "system"
     },
     {
+      "name": "tokens"
+    },
+    {
       "name": "tunnels"
     },
     {
@@ -5165,6 +5168,531 @@
             "description": "错误响应（E_CONFLICT）",
             "x-hive-error-codes": [
               "E_CONFLICT"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "错误响应（E_INTERNAL）",
+            "x-hive-error-codes": [
+              "E_INTERNAL"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "错误响应（E_UNAVAILABLE）",
+            "x-hive-error-codes": [
+              "E_UNAVAILABLE"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/tokens": {
+      "get": {
+        "operationId": "tokensList",
+        "tags": [
+          "tokens"
+        ],
+        "summary": "列出本人 API 令牌（永不含明文）",
+        "x-hive-audience": "user",
+        "x-hive-name": "list",
+        "x-hive-scopes": [
+          "tokens:read"
+        ],
+        "responses": {
+          "200": {
+            "description": "令牌列表",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "total": {
+                      "type": "integer"
+                    },
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "description": "令牌 ID"
+                          },
+                          "name": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "start": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "description": "前缀（辨识用，非凭据）"
+                          },
+                          "scopes": {
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "description": "scope 列表（资源:动作，见 tokenScopes.ts 白名单）"
+                            }
+                          },
+                          "expiresAt": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "format": "date-time"
+                          },
+                          "createdAt": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "lastRequest": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "format": "date-time"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "scopes",
+                          "createdAt"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "total",
+                    "items"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "错误响应（E_UNAUTHENTICATED / E_ACCOUNT_BANNED）",
+            "x-hive-error-codes": [
+              "E_UNAUTHENTICATED",
+              "E_ACCOUNT_BANNED"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "错误响应（E_PASSWORD_CHANGE_REQUIRED / E_TOKEN_SCOPE）",
+            "x-hive-error-codes": [
+              "E_PASSWORD_CHANGE_REQUIRED",
+              "E_TOKEN_SCOPE"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "错误响应（E_RATE_LIMITED）",
+            "x-hive-error-codes": [
+              "E_RATE_LIMITED"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "错误响应（E_INTERNAL）",
+            "x-hive-error-codes": [
+              "E_INTERNAL"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "错误响应（E_UNAVAILABLE）",
+            "x-hive-error-codes": [
+              "E_UNAVAILABLE"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "tokensCreate",
+        "tags": [
+          "tokens"
+        ],
+        "summary": "创建 API 令牌（明文 token 仅本次回显）",
+        "x-hive-audience": "user",
+        "x-hive-name": "create",
+        "x-hive-scopes": [
+          "tokens:write"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "description": "令牌名称（1-64 字）"
+                  },
+                  "scopes": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "description": "scope 白名单（资源:动作）；缺省＝白名单全集"
+                    }
+                  },
+                  "expiresInDays": {
+                    "type": "integer",
+                    "description": "有效天数 1-90（缺省 30）"
+                  }
+                },
+                "required": [
+                  "name"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "令牌已创建（明文 token 仅此一次回显）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "token": {
+                      "type": "string",
+                      "description": "一次性明文令牌（此后任何接口不再回显）"
+                    },
+                    "apiKey": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "description": "令牌 ID"
+                        },
+                        "name": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "start": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "description": "前缀（辨识用，非凭据）"
+                        },
+                        "scopes": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "description": "scope 列表（资源:动作，见 tokenScopes.ts 白名单）"
+                          }
+                        },
+                        "expiresAt": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "format": "date-time"
+                        },
+                        "createdAt": {
+                          "type": "string",
+                          "format": "date-time"
+                        },
+                        "lastRequest": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "format": "date-time"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "scopes",
+                        "createdAt"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "token",
+                    "apiKey"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "错误响应（E_VALIDATION）",
+            "x-hive-error-codes": [
+              "E_VALIDATION"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "错误响应（E_UNAUTHENTICATED / E_ACCOUNT_BANNED）",
+            "x-hive-error-codes": [
+              "E_UNAUTHENTICATED",
+              "E_ACCOUNT_BANNED"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "错误响应（E_ORIGIN_FORBIDDEN / E_PASSWORD_CHANGE_REQUIRED / E_TOKEN_SCOPE）",
+            "x-hive-error-codes": [
+              "E_ORIGIN_FORBIDDEN",
+              "E_PASSWORD_CHANGE_REQUIRED",
+              "E_TOKEN_SCOPE"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "错误响应（E_RATE_LIMITED）",
+            "x-hive-error-codes": [
+              "E_RATE_LIMITED"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "错误响应（E_INTERNAL）",
+            "x-hive-error-codes": [
+              "E_INTERNAL"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "错误响应（E_UNAVAILABLE）",
+            "x-hive-error-codes": [
+              "E_UNAVAILABLE"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/tokens/{id}": {
+      "delete": {
+        "operationId": "tokensRevoke",
+        "tags": [
+          "tokens"
+        ],
+        "summary": "吊销 API 令牌（破坏性；幂等）",
+        "x-hive-audience": "user",
+        "x-hive-name": "revoke",
+        "x-hive-scopes": [
+          "tokens:write"
+        ],
+        "x-hive-destructive": true,
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "令牌 ID",
+            "schema": {
+              "type": "string",
+              "description": "令牌 ID"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "已吊销（不存在/非属主/已吊销时 revoked:false）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "revoked": {
+                      "type": "boolean"
+                    },
+                    "apiKey": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "description": "令牌 ID"
+                        },
+                        "name": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "start": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "description": "前缀（辨识用，非凭据）"
+                        },
+                        "scopes": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "description": "scope 列表（资源:动作，见 tokenScopes.ts 白名单）"
+                          }
+                        },
+                        "expiresAt": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "format": "date-time"
+                        },
+                        "createdAt": {
+                          "type": "string",
+                          "format": "date-time"
+                        },
+                        "lastRequest": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "format": "date-time"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "scopes",
+                        "createdAt"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "revoked"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "错误响应（E_UNAUTHENTICATED / E_ACCOUNT_BANNED）",
+            "x-hive-error-codes": [
+              "E_UNAUTHENTICATED",
+              "E_ACCOUNT_BANNED"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "错误响应（E_ORIGIN_FORBIDDEN / E_PASSWORD_CHANGE_REQUIRED / E_TOKEN_SCOPE）",
+            "x-hive-error-codes": [
+              "E_ORIGIN_FORBIDDEN",
+              "E_PASSWORD_CHANGE_REQUIRED",
+              "E_TOKEN_SCOPE"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "错误响应（E_RATE_LIMITED）",
+            "x-hive-error-codes": [
+              "E_RATE_LIMITED"
             ],
             "content": {
               "application/json": {
