@@ -7,7 +7,7 @@
 //   状态 / 注册方式筛选为**本页内**客户端筛选（口径已在页脚标注）。
 // 危险操作分级（§3.1）：禁用账户＝可逆确认（含影响面，无需键入）；重置密码＝type-to-confirm 用户名
 //   （半可逆·吊销全部会话），结果一次性明文（仅显示一次）。
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { format } from "date-fns";
 import { useNavigate, useSearchParams } from "react-router";
 import {
@@ -19,6 +19,7 @@ import {
   ChevronsRightIcon,
   Columns3Icon,
   CopyIcon,
+  EllipsisIcon,
   EyeIcon,
   RefreshCcwIcon,
   SearchIcon,
@@ -41,6 +42,7 @@ import { z } from "zod";
 
 import { ConfirmDestructive } from "@/components/blocks/confirm-destructive";
 import { ErrorState } from "@/components/blocks/error-state";
+import { MobileCardList, MobileCardSkeleton } from "@/components/blocks/mobile-card-list";
 import { PageHeader } from "@/components/blocks/page-header";
 import { Toolbar } from "@/components/blocks/toolbar";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -72,6 +74,13 @@ import {
   InputGroupButton,
   InputGroupInput,
 } from "@/components/ui/input-group";
+import {
+  Item,
+  ItemActions,
+  ItemContent,
+  ItemDescription,
+  ItemTitle,
+} from "@/components/ui/item";
 import { Label } from "@/components/ui/label";
 import {
   Select,
@@ -86,11 +95,13 @@ import { Spinner } from "@/components/ui/spinner";
 import {
   Table,
   TableBody,
+  TableCaption,
   TableCell,
   TableHead,
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { useIsMobile } from "@/hooks/use-mobile";
 import { ApiError, type AdminAccount } from "@/lib/api";
 import { errorMessage } from "@/lib/errors";
 import {
@@ -127,6 +138,18 @@ const kindLabel: Record<string, string> = {
   personal: "个人账号",
   sub: "子账号",
 };
+
+/** 状态徽章单源（表格列与 390 卡片共用）。 */
+function statusBadge(account: AdminAccount) {
+  return account.banned ? (
+    <Badge variant="destructive">
+      <BanIcon data-icon="inline-start" />
+      已禁用
+    </Badge>
+  ) : (
+    <Badge variant="secondary">正常</Badge>
+  );
+}
 
 type StatusFilter = "all" | "active" | "banned";
 type ViaFilter = "all" | "open" | "invite" | "internal";
@@ -165,6 +188,7 @@ const STICKY_ACTIONS_CELL =
 
 export function AdminAccountsPage() {
   const navigate = useNavigate();
+  const isMobile = useIsMobile();
   const [searchParams, setSearchParams] = useSearchParams();
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
@@ -206,6 +230,64 @@ export function AdminAccountsPage() {
   const ban = useAdminBanAccount();
   const resetPasswordMutation = useAdminResetInitialPassword();
 
+  /* 行操作＝**一个** `⋯` 菜单（design §3.2）；表格与 390 卡片共用同一份动作。
+     卡片上触发器取官方 `icon-lg`（触控目标更大），表格保持 `icon-sm`（密集档）。 */
+  const renderRowActions = useCallback(
+    (account: AdminAccount, size: "icon-sm" | "icon-lg" = "icon-sm") => (
+      <DropdownMenu>
+        <DropdownMenuTrigger
+          render={
+            <Button
+              variant="ghost"
+              size={size}
+              aria-label={`账户 ${account.username ?? ""} 的更多操作`}
+            />
+          }
+        >
+          <EllipsisIcon />
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end" className="w-44">
+          <DropdownMenuGroup>
+            <DropdownMenuItem onClick={() => setDetailTarget(account)}>
+              <EyeIcon />
+              查看详情
+            </DropdownMenuItem>
+            <DropdownMenuItem onClick={() => navigate(`/capabilities?accountId=${account.id}`)}>
+              <SparklesIcon />
+              管理能力
+            </DropdownMenuItem>
+          </DropdownMenuGroup>
+          <DropdownMenuSeparator />
+          <DropdownMenuGroup>
+            {account.banned ? (
+              <DropdownMenuItem
+                onClick={() => {
+                  unban.mutate(account.id, {
+                    onSuccess: () => toast.success(`已解禁 ${account.username}`),
+                    onError: (error) => toast.error(errorMessage(error)),
+                  });
+                }}
+              >
+                <UnlockIcon />
+                解禁账户
+              </DropdownMenuItem>
+            ) : (
+              <DropdownMenuItem variant="destructive" onClick={() => setBanTarget(account)}>
+                <BanIcon />
+                禁用账户
+              </DropdownMenuItem>
+            )}
+            <DropdownMenuItem onClick={() => setResetTarget(account)}>
+              <RefreshCcwIcon />
+              重置密码
+            </DropdownMenuItem>
+          </DropdownMenuGroup>
+        </DropdownMenuContent>
+      </DropdownMenu>
+    ),
+    [navigate, unban],
+  );
+
   const columns = useMemo(() => {
     const columnHelper = createColumnHelper<typeof features, AdminAccount>();
     return columnHelper.columns([
@@ -223,15 +305,7 @@ export function AdminAccountsPage() {
       }),
       columnHelper.accessor("banned", {
         header: "状态",
-        cell: ({ row }) =>
-          row.original.banned ? (
-            <Badge variant="destructive">
-              <BanIcon data-icon="inline-start" />
-              已禁用
-            </Badge>
-          ) : (
-            <Badge variant="secondary">正常</Badge>
-          ),
+        cell: ({ row }) => statusBadge(row.original),
       }),
       columnHelper.accessor("createdVia", {
         header: "注册方式",
@@ -274,60 +348,11 @@ export function AdminAccountsPage() {
         enableHiding: false,
         cell: ({ row }) => {
           const account = row.original;
-          return (
-            <div className="flex justify-end">
-              <DropdownMenu>
-                <DropdownMenuTrigger
-                  render={<Button variant="ghost" size="icon-sm" aria-label="更多操作" />}
-                >
-                  <ChevronDownIcon />
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="end" className="w-44">
-                  <DropdownMenuGroup>
-                    <DropdownMenuItem onClick={() => setDetailTarget(account)}>
-                      <EyeIcon />
-                      查看详情
-                    </DropdownMenuItem>
-                    <DropdownMenuItem
-                      onClick={() => navigate(`/capabilities?accountId=${account.id}`)}
-                    >
-                      <SparklesIcon />
-                      管理能力
-                    </DropdownMenuItem>
-                  </DropdownMenuGroup>
-                  <DropdownMenuSeparator />
-                  <DropdownMenuGroup>
-                    {account.banned ? (
-                      <DropdownMenuItem
-                        onClick={() => {
-                          unban.mutate(account.id, {
-                            onSuccess: () => toast.success(`已解禁 ${account.username}`),
-                            onError: (error) => toast.error(errorMessage(error)),
-                          });
-                        }}
-                      >
-                        <UnlockIcon />
-                        解禁账户
-                      </DropdownMenuItem>
-                    ) : (
-                      <DropdownMenuItem variant="destructive" onClick={() => setBanTarget(account)}>
-                        <BanIcon />
-                        禁用账户
-                      </DropdownMenuItem>
-                    )}
-                    <DropdownMenuItem onClick={() => setResetTarget(account)}>
-                      <RefreshCcwIcon />
-                      重置密码
-                    </DropdownMenuItem>
-                  </DropdownMenuGroup>
-                </DropdownMenuContent>
-              </DropdownMenu>
-            </div>
-          );
+          return <div className="flex justify-end">{renderRowActions(account)}</div>;
         },
       }),
     ]);
-  }, [navigate, unban]);
+  }, [renderRowActions]);
 
   const table = useTable({
     features,
@@ -339,6 +364,30 @@ export function AdminAccountsPage() {
   });
 
   const rows = table.getRowModel().rows;
+
+  /* 空态（表格整行与 390 卡片分支共用同一文案与动作）。 */
+  const emptyView = (
+    <Empty className="border-0 max-md:items-start max-md:text-left">
+      <EmptyHeader className="max-md:max-w-2xs max-md:items-start max-md:text-left">
+        <EmptyTitle>
+          {debouncedSearch || filtersActive ? "没有匹配的账户" : "还没有账户"}
+        </EmptyTitle>
+        <EmptyDescription>
+          {debouncedSearch || filtersActive
+            ? "换个关键词，或清除筛选。"
+            : "创建第一个账户，或邀请成员注册。"}
+        </EmptyDescription>
+      </EmptyHeader>
+      {!debouncedSearch && !filtersActive ? (
+        <EmptyContent className="max-md:items-start">
+          <Button size="sm" onClick={() => setCreateOpen(true)}>
+            <UserPlusIcon data-icon="inline-start" />
+            创建账户
+          </Button>
+        </EmptyContent>
+      ) : null}
+    </Empty>
+  );
 
   return (
     <>
@@ -406,29 +455,32 @@ export function AdminAccountsPage() {
             </SelectGroup>
           </SelectContent>
         </Select>
-        <DropdownMenu>
-          <DropdownMenuTrigger render={<Button variant="outline" size="sm" />}>
-            <Columns3Icon data-icon="inline-start" />
-            列
-            <ChevronDownIcon data-icon="inline-end" />
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" className="w-36">
-            <DropdownMenuGroup>
-              {table
-                .getAllColumns()
-                .filter((column) => column.getCanHide())
-                .map((column) => (
-                  <DropdownMenuCheckboxItem
-                    key={column.id}
-                    checked={column.getIsVisible()}
-                    onCheckedChange={(value) => column.toggleVisibility(!!value)}
-                  >
-                    {COLUMN_LABELS[column.id] ?? column.id}
-                  </DropdownMenuCheckboxItem>
-                ))}
-            </DropdownMenuGroup>
-          </DropdownMenuContent>
-        </DropdownMenu>
+        {/* 列显隐只作用于表格；390 卡片固定展示主字段，故窄屏隐藏该控件。 */}
+        <div className="hidden md:block">
+          <DropdownMenu>
+            <DropdownMenuTrigger render={<Button variant="outline" size="sm" />}>
+              <Columns3Icon data-icon="inline-start" />
+              列
+              <ChevronDownIcon data-icon="inline-end" />
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="w-36">
+              <DropdownMenuGroup>
+                {table
+                  .getAllColumns()
+                  .filter((column) => column.getCanHide())
+                  .map((column) => (
+                    <DropdownMenuCheckboxItem
+                      key={column.id}
+                      checked={column.getIsVisible()}
+                      onCheckedChange={(value) => column.toggleVisibility(!!value)}
+                    >
+                      {COLUMN_LABELS[column.id] ?? column.id}
+                    </DropdownMenuCheckboxItem>
+                  ))}
+              </DropdownMenuGroup>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </div>
       </Toolbar>
 
       {query.isError ? (
@@ -439,81 +491,111 @@ export function AdminAccountsPage() {
         />
       ) : (
         <>
-          <p className="text-xs text-muted-foreground md:hidden">
-            左右滑动查看全部列（「操作」固定在右侧）
-          </p>
-
-          <div className="overflow-hidden rounded-lg border">
-            <Table className="min-w-2xl">
-              <TableHeader className="bg-muted">
-                {table.getHeaderGroups().map((headerGroup) => (
-                  <TableRow key={headerGroup.id}>
-                    {headerGroup.headers.map((header) => (
-                      <TableHead
-                        key={header.id}
-                        colSpan={header.colSpan}
-                        className={header.column.id === "actions" ? STICKY_ACTIONS_HEAD : undefined}
-                      >
-                        {header.isPlaceholder ? null : <FlexRender header={header} />}
-                      </TableHead>
+          {isMobile ? (
+            /* 390 断点：卡片列表（字段少、逐条卡片比横滚可读；官方 Item 行）。 */
+            query.isPending && items.length === 0 ? (
+              <MobileCardSkeleton />
+            ) : rows.length === 0 ? (
+              emptyView
+            ) : (
+              <MobileCardList>
+                {rows.map((row) => {
+                  const account = row.original;
+                  return (
+                    <Item role="listitem" key={row.id} variant="outline">
+                      <ItemContent>
+                        <ItemTitle className="font-mono">{account.username}</ItemTitle>
+                        <ItemDescription>{account.displayName}</ItemDescription>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {statusBadge(account)}
+                          <Badge variant="outline">
+                            {createdViaLabel[account.createdVia ?? ""] ?? "未知"}
+                          </Badge>
+                          {account.capabilities.slice(0, 2).map((capability) => (
+                            <Badge
+                              key={capability.capability}
+                              variant="outline"
+                              className="font-mono"
+                            >
+                              {capability.capability}
+                            </Badge>
+                          ))}
+                          {account.capabilities.length > 2 ? (
+                            <Badge variant="outline">+{account.capabilities.length - 2}</Badge>
+                          ) : null}
+                        </div>
+                        <p className="text-xs text-muted-foreground">
+                          创建 {format(new Date(account.createdAt), "yyyy-MM-dd HH:mm")}
+                        </p>
+                      </ItemContent>
+                      <ItemActions>{renderRowActions(account, "icon-lg")}</ItemActions>
+                    </Item>
+                  );
+                })}
+              </MobileCardList>
+            )
+          ) : (
+            <>
+              <div className="overflow-hidden rounded-lg border">
+                <Table className="min-w-2xl">
+                  <TableCaption className="sr-only">全站账户列表</TableCaption>
+                  <TableHeader className="bg-muted">
+                    {table.getHeaderGroups().map((headerGroup) => (
+                      <TableRow key={headerGroup.id}>
+                        {headerGroup.headers.map((header) => (
+                          <TableHead
+                            key={header.id}
+                            scope="col"
+                            colSpan={header.colSpan}
+                            className={
+                              header.column.id === "actions" ? STICKY_ACTIONS_HEAD : undefined
+                            }
+                          >
+                            {header.isPlaceholder ? null : <FlexRender header={header} />}
+                          </TableHead>
+                        ))}
+                      </TableRow>
                     ))}
-                  </TableRow>
-                ))}
-              </TableHeader>
-              <TableBody>
-                {query.isPending && items.length === 0 ? (
-                  Array.from({ length: 5 }).map((_, index) => (
-                    <TableRow key={`skeleton-${index}`}>
-                      <TableCell colSpan={columns.length}>
-                        <Skeleton className="h-6 w-full" />
-                      </TableCell>
-                    </TableRow>
-                  ))
-                ) : rows.length === 0 ? (
-                  <TableRow>
-                    <TableCell colSpan={columns.length} className="whitespace-normal">
-                      <Empty className="border-0 max-md:items-start max-md:text-left">
-                        <EmptyHeader className="max-md:max-w-2xs max-md:items-start max-md:text-left">
-                          <EmptyTitle>
-                            {debouncedSearch || filtersActive ? "没有匹配的账户" : "还没有账户"}
-                          </EmptyTitle>
-                          <EmptyDescription>
-                            {debouncedSearch || filtersActive
-                              ? "换个关键词，或清除筛选。"
-                              : "创建第一个账户，或邀请成员注册。"}
-                          </EmptyDescription>
-                        </EmptyHeader>
-                        {!debouncedSearch && !filtersActive ? (
-                          <EmptyContent className="max-md:items-start">
-                            <Button size="sm" onClick={() => setCreateOpen(true)}>
-                              <UserPlusIcon data-icon="inline-start" />
-                              创建账户
-                            </Button>
-                          </EmptyContent>
-                        ) : null}
-                      </Empty>
-                    </TableCell>
-                  </TableRow>
-                ) : (
-                  rows.map((row) => (
-                    <TableRow key={row.id} className="group">
-                      {row.getVisibleCells().map((cell) => (
-                        <TableCell
-                          key={cell.id}
-                          className={cell.column.id === "actions" ? STICKY_ACTIONS_CELL : undefined}
-                        >
-                          <FlexRender cell={cell} />
+                  </TableHeader>
+                  <TableBody>
+                    {query.isPending && items.length === 0 ? (
+                      Array.from({ length: 5 }).map((_, index) => (
+                        <TableRow key={`skeleton-${index}`}>
+                          <TableCell colSpan={columns.length}>
+                            <Skeleton className="h-6 w-full" />
+                          </TableCell>
+                        </TableRow>
+                      ))
+                    ) : rows.length === 0 ? (
+                      <TableRow>
+                        <TableCell colSpan={columns.length} className="whitespace-normal">
+                          {emptyView}
                         </TableCell>
-                      ))}
-                    </TableRow>
-                  ))
-                )}
-              </TableBody>
-            </Table>
-          </div>
+                      </TableRow>
+                    ) : (
+                      rows.map((row) => (
+                        <TableRow key={row.id} className="group">
+                          {row.getVisibleCells().map((cell) => (
+                            <TableCell
+                              key={cell.id}
+                              className={
+                                cell.column.id === "actions" ? STICKY_ACTIONS_CELL : undefined
+                              }
+                            >
+                              <FlexRender cell={cell} />
+                            </TableCell>
+                          ))}
+                        </TableRow>
+                      ))
+                    )}
+                  </TableBody>
+                </Table>
+              </div>
+            </>
+          )}
 
           <div className="flex items-center justify-between px-1">
-            <div className="hidden flex-1 text-sm text-muted-foreground lg:flex">
+            <div className="hidden flex-1 text-sm text-muted-foreground lg:flex" aria-live="polite">
               {query.isFetching && items.length > 0 ? (
                 <span className="inline-flex items-center gap-1">
                   <Spinner className="size-3" /> 刷新中
@@ -548,7 +630,10 @@ export function AdminAccountsPage() {
                   </SelectContent>
                 </Select>
               </div>
-              <div className="flex w-fit items-center justify-center text-sm font-medium">
+              <div
+                className="flex w-fit items-center justify-center text-sm font-medium"
+                aria-live="polite"
+              >
                 第 {page} / {pageCount} 页
               </div>
               <div className="ml-auto flex items-center gap-2 lg:ml-0">

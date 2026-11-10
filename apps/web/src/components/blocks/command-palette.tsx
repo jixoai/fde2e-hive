@@ -7,7 +7,15 @@
 // 键盘：⌘K/Ctrl+K 开合；Esc 关闭（官方 Dialog 自带 focus trap 与焦点归还）。
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router";
-import { CircleUserRoundIcon, CopyIcon, GlobeIcon, CableIcon, UsersIcon } from "lucide-react";
+import {
+  CircleUserRoundIcon,
+  CopyIcon,
+  GlobeIcon,
+  CableIcon,
+  KeyboardIcon,
+  SearchIcon,
+  UsersIcon,
+} from "lucide-react";
 import { toast } from "sonner";
 
 import {
@@ -34,9 +42,11 @@ function CommandTrigger({ onOpen }: { onOpen: () => void }) {
       variant="outline"
       size="sm"
       aria-label="打开命令面板"
+      aria-keyshortcuts="Meta+K Control+K"
       className="text-muted-foreground"
       onClick={onOpen}
     >
+      <SearchIcon className="sm:hidden" />
       <span className="max-sm:hidden">搜索</span>
       <KbdGroup className="max-sm:hidden">
         <Kbd>⌘K</Kbd>
@@ -60,7 +70,14 @@ function useAccountSearch(options: { isAdmin: boolean; open: boolean }) {
   };
 }
 
-export function CommandPalette({ account }: { account: Account }) {
+export function CommandPalette({
+  account,
+  onShowShortcuts,
+}: {
+  account: Account;
+  /** 打开「键盘快捷键」说明（面板由壳层持有，`?` 与命令面板共用入口）。 */
+  onShowShortcuts?: () => void;
+}) {
   const [open, setOpen] = useState(false);
   const navigate = useNavigate();
   const { isAdmin } = useScope();
@@ -97,6 +114,7 @@ export function CommandPalette({ account }: { account: Account }) {
         <Command>
           <CommandInput
             placeholder="搜索页面、动作或账户…"
+            aria-label="搜索页面、动作或账户"
             value={search.term}
             onValueChange={search.setTerm}
           />
@@ -116,7 +134,7 @@ export function CommandPalette({ account }: { account: Account }) {
                 ))}
               </CommandGroup>
             ))}
-            <CommandSeparator />
+            <CommandSeparator aria-hidden="true" />
             <CommandGroup heading="动作">
               <CommandItem
                 value="申请域名 域名"
@@ -132,12 +150,17 @@ export function CommandPalette({ account }: { account: Account }) {
                 <CableIcon />
                 创建通道
               </CommandItem>
-              <CommandItem
-                value="我的账户 账户"
-                onSelect={() => run(() => navigate("/account"))}
-              >
+              <CommandItem value="我的账户 账户" onSelect={() => run(() => navigate("/account"))}>
                 <CircleUserRoundIcon />
                 我的账户
+              </CommandItem>
+              <CommandItem
+                value="键盘快捷键 帮助"
+                onSelect={() => run(() => onShowShortcuts?.())}
+              >
+                <KeyboardIcon />
+                键盘快捷键
+                <CommandShortcut>?</CommandShortcut>
               </CommandItem>
               <CommandItem
                 value="复制当前身份 用户名"
@@ -157,7 +180,7 @@ export function CommandPalette({ account }: { account: Account }) {
             </CommandGroup>
             {isAdmin ? (
               <>
-                <CommandSeparator />
+                <CommandSeparator aria-hidden="true" />
                 <CommandGroup
                   heading={search.searching ? "账户（搜索中…）" : "账户（全站）"}
                 >

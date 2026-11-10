@@ -112,9 +112,10 @@ export function ConfirmDestructive({
               autoComplete="off"
               spellCheck={false}
               className="font-mono"
+              aria-describedby={`${inputId}-hint`}
               onChange={(event) => setValue(event.target.value)}
             />
-            <FieldDescription>
+            <FieldDescription id={`${inputId}-hint`}>
               {confirmWordHint ?? "标识区分大小写；确认后不可撤销。"}
             </FieldDescription>
           </Field>

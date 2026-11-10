@@ -65,7 +65,7 @@ function calledUrls(): string[] {
 }
 
 async function openRowMenu(index = 0) {
-  const triggers = await screen.findAllByRole("button", { name: "更多操作" });
+  const triggers = await screen.findAllByRole("button", { name: /更多操作/ });
   fireEvent.pointerDown(triggers[index], { button: 0, ctrlKey: false });
   fireEvent.click(triggers[index]);
 }

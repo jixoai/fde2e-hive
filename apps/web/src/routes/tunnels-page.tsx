@@ -53,6 +53,7 @@ import { Spinner } from "@/components/ui/spinner";
 import {
   Table,
   TableBody,
+  TableCaption,
   TableCell,
   TableHead,
   TableHeader,
@@ -187,20 +188,30 @@ export function TunnelsPage() {
         />
       ) : (
         <>
-          <p className="text-xs text-muted-foreground md:hidden">
-            左右滑动查看全部列（「操作」固定在右侧）
-          </p>
           <div className="overflow-hidden rounded-lg border">
-            <Table className="min-w-4xl">
+            <Table className="md:min-w-4xl">
+              <TableCaption className="sr-only">通道列表</TableCaption>
               <TableHeader className="bg-muted">
                 <TableRow>
-                  <TableHead>域名</TableHead>
-                  {showOwner ? <TableHead>所有者</TableHead> : null}
-                  <TableHead>服务</TableHead>
-                  <TableHead>本地目标</TableHead>
-                  <TableHead>状态</TableHead>
-                  <TableHead>有效期</TableHead>
-                  <TableHead className={STICKY_ACTIONS_HEAD}>
+                  <TableHead scope="col">域名</TableHead>
+                  {showOwner ? (
+                    <TableHead scope="col" className="max-md:hidden">
+                      所有者
+                    </TableHead>
+                  ) : null}
+                  <TableHead scope="col" className="max-md:hidden">
+                    服务
+                  </TableHead>
+                  <TableHead scope="col" className="max-md:hidden">
+                    本地目标
+                  </TableHead>
+                  <TableHead scope="col" className="max-md:hidden">
+                    状态
+                  </TableHead>
+                  <TableHead scope="col" className="max-md:hidden">
+                    有效期
+                  </TableHead>
+                  <TableHead scope="col" className={STICKY_ACTIONS_HEAD}>
                     <span className="block text-right">操作</span>
                   </TableHead>
                 </TableRow>
@@ -236,22 +247,44 @@ export function TunnelsPage() {
                 ) : (
                   items.map((channel) => (
                     <TableRow key={channel.id} className="group">
-                      <TableCell className="font-mono text-sm">{channel.fqdn}</TableCell>
+                      <TableCell className="font-mono text-sm">
+                        <div className="flex flex-col gap-1">
+                          <span className="break-all md:whitespace-nowrap">{channel.fqdn}</span>
+                          {/* 窄屏列删减：服务/所有者/到期并入主列，避免为次要列横滚。 */}
+                          <Badge variant="outline" className="w-fit font-mono md:hidden">
+                            {channel.serviceSlug}
+                          </Badge>
+                          {showOwner ? (
+                            <span className="text-xs text-muted-foreground md:hidden">
+                              {channel.username}
+                            </span>
+                          ) : null}
+                          <span className="text-xs text-muted-foreground md:hidden">
+                            到期 {formatTime(channel.expiresAt)}
+                          </span>
+                          {/* 状态也是窄屏主字段：并入主列，窄屏表格只剩「域名 + 操作」两列。 */}
+                          <span className="md:hidden">
+                            <StatusBadge status={channel.status} />
+                          </span>
+                        </div>
+                      </TableCell>
                       {showOwner ? (
-                        <TableCell className="text-muted-foreground">{channel.username}</TableCell>
+                        <TableCell className="text-muted-foreground max-md:hidden">
+                          {channel.username}
+                        </TableCell>
                       ) : null}
-                      <TableCell>
+                      <TableCell className="max-md:hidden">
                         <Badge variant="outline" className="font-mono">
                           {channel.serviceSlug}
                         </Badge>
                       </TableCell>
-                      <TableCell className="font-mono text-xs">
+                      <TableCell className="font-mono text-xs max-md:hidden">
                         {channel.targetHost}:{channel.targetPort}
                       </TableCell>
-                      <TableCell>
+                      <TableCell className="max-md:hidden">
                         <StatusBadge status={channel.status} />
                       </TableCell>
-                      <TableCell className="text-muted-foreground">
+                      <TableCell className="text-muted-foreground max-md:hidden">
                         <div className="flex flex-col gap-1 text-xs">
                           <span>到期 {formatTime(channel.expiresAt)}</span>
                           <span>创建 {formatTime(channel.createdAt)}</span>
