@@ -278,6 +278,9 @@ log "bootstrap admin（幂等；凭据只在 600 文件内，不在 argv）"
 log "健康断言（宿主回环）"
 curl -fsS --max-time 5 http://127.0.0.1:8804/healthz
 printf '\n'
+# auth worker 面（同 api 容器；S6d）：独立语义的依赖探活（DB）
+curl -fsS --max-time 5 http://127.0.0.1:8804/v1/healthz
+printf '\n'
 curl -fsS --max-time 5 http://127.0.0.1:8805/healthz
 printf '\n'
 curl -fsS --max-time 5 http://127.0.0.1:8806/healthz

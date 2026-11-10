@@ -6,14 +6,15 @@ import type { AppConfig } from "../config.ts";
 import { createSiteWorkerClient, type SiteWorkerClient } from "../domain/siteWorker.ts";
 import { createTunnelWorkerClient, type TunnelWorkerClient } from "../domain/tunnelWorker.ts";
 import type { AppDeps } from "./deps.ts";
-import { ApiError, ErrorCodes, errorResponse } from "./errors.ts";
-import { isTransientDbErrorDeep } from "./helpers.ts";
+import { apiErrorHandler } from "./errorHandler.ts";
+import { ErrorCodes, errorResponse } from "./errors.ts";
 import { originCheck, type AppEnv } from "./middleware.ts";
 import { SlidingWindowLimiter } from "./rateLimit.ts";
 import { Semaphore } from "./semaphore.ts";
 import { createAccountsRoutes } from "./routes/accounts.ts";
 import { createAdminRoutes } from "./routes/admin.ts";
 import { createAuthRoutes } from "./routes/auth.ts";
+import { createAuthWorkerApp } from "./routes/authWorker.ts";
 import { createDomainRoutes } from "./routes/domains.ts";
 import { createTunnelRoutes } from "./routes/tunnels.ts";
 
@@ -21,27 +22,16 @@ import { createTunnelRoutes } from "./routes/tunnels.ts";
 export function createApp(deps: AppDeps): Hono<AppEnv> {
   const app = new Hono<AppEnv>();
 
-  app.onError((err, c) => {
-    if (err instanceof ApiError) {
-      // 统一退避语义（复核 N1）：所有 503 E_UNAVAILABLE 都带 Retry-After——无论来自
-      // 本层瞬态判定还是路由映射（mapRegistrationError 等）。
-      if (err.status === 503) c.header("Retry-After", "5");
-      return errorResponse(c, err.status, err.code, err.message, err.extra);
-    }
-    // 连接预算耗尽/瞬态 DB 故障＝暂时不可用（非内部错误）：503 + Retry-After，客户端可退避重试。
-    // 遍历 cause 链（复核 N1）：引擎把 pg-pool 超时包进 APIError.cause，直检必漏 → /me 等过引擎路径曾 500。
-    if (isTransientDbErrorDeep(err)) {
-      console.error("[api] 数据库暂不可用（连接池/瞬态故障）：", err);
-      c.header("Retry-After", "5");
-      return errorResponse(c, 503, ErrorCodes.E_UNAVAILABLE, "服务繁忙，请稍后重试");
-    }
-    console.error("[api] 未处理异常：", err);
-    return errorResponse(c, 500, ErrorCodes.E_INTERNAL, "服务器内部错误");
-  });
+  // 统一异常出口（ApiError / 瞬态 DB 503 / 500），主 app 与独立 auth worker app 共用同一份
+  app.onError(apiErrorHandler);
 
   app.notFound((c) => errorResponse(c, 404, ErrorCodes.E_NOT_FOUND, "接口不存在"));
 
   app.get("/healthz", (c) => c.json({ ok: true }));
+
+  // auth worker 面（change feat-auth-worker-introspect）：公开 `/v1/healthz` + 服务令牌
+  // `/v1/introspect`；独立 vhost（auth.worker.fde2e.com）限定暴露面，hive 域不受影响。
+  app.route("/", createAuthWorkerApp(deps));
 
   // 所有 /api/* 走 Origin/Referer 校验（非 GET）；引擎原生端点一律不挂载 → 404
   app.use("/api/*", originCheck(deps.config));

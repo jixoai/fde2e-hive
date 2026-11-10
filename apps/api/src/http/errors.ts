@@ -23,6 +23,10 @@ export const ErrorCodes = {
   E_SUB_ACCOUNT_LIMIT: "E_SUB_ACCOUNT_LIMIT",
   E_TUNNEL_CONFLICT: "E_TUNNEL_CONFLICT",
   E_TUNNEL_QUOTA: "E_TUNNEL_QUOTA",
+  /** auth worker 面（/v1/introspect）：验签失败（缺头/时间戳非法或超窗/body 篡改/签名不符） */
+  E_SERVICE_AUTH: "E_SERVICE_AUTH",
+  /** auth worker 面：无会话、会话过期/已吊销、账号行不存在（对外统一文案） */
+  E_INVALID_SESSION: "E_INVALID_SESSION",
   /** 依赖/连接预算暂时不可用（可退避重试；复核 F6 池超时映射） */
   E_UNAVAILABLE: "E_UNAVAILABLE",
   E_INTERNAL: "E_INTERNAL",

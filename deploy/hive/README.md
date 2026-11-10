@@ -1,7 +1,7 @@
 # FDE2E Hive 生产部署（deploy/hive · S6 上线）
 
 > 目标：把 hive 基础平台上线到 fde2e-cloud（阿里云轻量·上海，2C4G）。
-> 组件：PostgreSQL 17 + hive API + hive Web(SPA) + site.worker + webrtc.worker + tunnel.worker + 公共 TURN(coturn) + 生产 frps（官方通道）。
+> 组件：PostgreSQL 17 + hive API（含 auth worker 面） + hive Web(SPA) + site.worker + webrtc.worker + tunnel.worker + 公共 TURN(coturn) + 生产 frps（官方通道）。
 > 纪律：只新增容器/回环端口/vhost；不触碰 omni/skills/console/relay/mgmt/bugsink 与 1Panel/frps。
 
 ## 0. 拓扑
@@ -17,6 +17,8 @@ Internet
  │         → frps → 用户 frpc（TLS + 每通道令牌）→ 用户本地服务
  ├─ https://webrtc.worker.fde2e.com → 127.0.0.1:8806  fde2e-hive-webrtc-worker
  ├─ https://tunnel.worker.fde2e.com → 127.0.0.1:8807/healthz（仅健康检查；管理/插件接口不公网）
+ ├─ https://auth.worker.fde2e.com   → 127.0.0.1:8804/v1/*（服务令牌核验：/v1/healthz + /v1/introspect；
+ │                                      引擎内嵌 hive，不抽容器；/api/* 与 SPA 不在该域暴露）
  ├─ https://webrtc.fde2e.com        → /v1/ice、/v1/turn-credentials → 8806（失败回退静态 STUN）
  ├─ tunnel.fde2e.com:13790/tcp      → fde2e-hive-frps 控制口（frpc 登录；TLS 强制）
  └─ TURN 3479/tcp+udp，relay 49310-49350/udp → fde2e-hive-turn（coturn，use-auth-secret）
@@ -87,7 +89,8 @@ sudo docker compose ... run --rm -T --no-deps \
 字段与生成方式见 `env.example`。要点：
 
 - `POSTGRES_PASSWORD`、`BETTER_AUTH_SECRET`、`SERVICE_SECRET`、`TURN_SECRET` 首次部署随机生成；
-  `SERVICE_SECRET` 必须 api/site-worker/webrtc-worker 同值；`TURN_SECRET` 必须 coturn/worker 同值。
+  `SERVICE_SECRET` 必须 api/site-worker/webrtc-worker 同值（auth worker 面同样用它验签服务请求）；
+  `TURN_SECRET` 必须 coturn/worker 同值。
 - `TURN_EXTERNAL_IP` = 服务器公网 IP（NAT 后不给则 relay 地址不可达）。
 - `HIVE_IMAGE_TAG` 由 deploy.sh 每次部署写入 `.env`（手工 `docker compose up` 与回滚按此 tag）。
 - `TRUST_PROXY=true` 仅在「只经 OpenResty 暴露」前提成立（本栈端口全部绑回环）。
@@ -100,7 +103,8 @@ sudo docker compose ... run --rm -T --no-deps \
 
 ## 3. DNS
 
-- `hive.fde2e.com`、`site.fde2e.com`、`webrtc.worker.fde2e.com` 由既有 `* A` 泛解析覆盖。
+- `hive.fde2e.com`、`site.fde2e.com`、`webrtc.worker.fde2e.com`、`auth.worker.fde2e.com`
+  由既有 `* A` 泛解析覆盖。
 - `*.site.fde2e.com` 与 `*.worker.fde2e.com` 的泛解析已实测（`dig @223.5.5.5` 多级均返回边缘 IP）。
 - 注意：TLS 通配证书只覆盖**一级**子域；租户域名形态固定 `<service>-<username>.site.fde2e.com`。
 
@@ -113,7 +117,10 @@ vhost 模板在本目录 `nginx/`（目标：服务器 `${OPENRESTY_CONF_DIR}`�
 |---|---|---|
 | `hive.fde2e.com.conf` | `conf.d/hive.fde2e.com.conf` | `*.fde2e.com` → `/www/alpha/_ssl/` |
 | `site.fde2e.com.conf` | `conf.d/site.fde2e.com.conf` | `*.site.fde2e.com` → `/www/site/_ssl/`（新签） |
+| `site.worker.fde2e.com.conf` | `conf.d/site.worker.fde2e.com.conf` | `*.worker.fde2e.com` → `/www/worker/_ssl/`（已存在） |
 | `webrtc.worker.fde2e.com.conf` | `conf.d/webrtc.worker.fde2e.com.conf` | `*.worker.fde2e.com` → `/www/worker/_ssl/`（已存在） |
+| `tunnel.worker.fde2e.com.conf` | `conf.d/tunnel.worker.fde2e.com.conf` | `*.worker.fde2e.com` → `/www/worker/_ssl/`（已存在） |
+| `auth.worker.fde2e.com.conf` | `conf.d/auth.worker.fde2e.com.conf` | `*.worker.fde2e.com` → `/www/worker/_ssl/`（已存在） |
 | `webrtc.fde2e.com.conf` | `conf.d/webrtc.fde2e.com.conf`（覆盖既有，先备份） | `*.fde2e.com` |
 
 证书签发（acme.sh DNS-01；服务器 `/root/.acme.sh`，Ali 凭据已存 account.conf）：
@@ -127,10 +134,14 @@ sudo /root/.acme.sh/acme.sh --install-cert -d '*.site.fde2e.com' --ecc \
   --reloadcmd      'docker exec 1Panel-openresty-uerE nginx -s reload'
 ```
 
-落地与 reload（先 -t 后 reload；改动前备份既有同名文件）：
+落地与 reload（先 -t 后 reload；改动前备份既有同名文件；`nginx/*.conf` 一次装全部模板，
+含 `auth.worker.fde2e.com.conf`）：
 
 ```bash
 sudo cp conf.d/webrtc.fde2e.com.conf conf.d/webrtc.fde2e.com.conf.bak-$(date +%Y%m%d-%H%M%S)
+# auth.worker（首次安装无同名文件则跳过；已存在先备份）
+[ -f conf.d/auth.worker.fde2e.com.conf ] && \
+  sudo cp conf.d/auth.worker.fde2e.com.conf conf.d/auth.worker.fde2e.com.conf.bak-$(date +%Y%m%d-%H%M%S)
 sudo install -m 644 nginx/*.conf /opt/1panel/apps/openresty/openresty/conf/conf.d/
 sudo docker exec 1Panel-openresty-uerE nginx -t && sudo docker exec 1Panel-openresty-uerE nginx -s reload
 ```
@@ -168,6 +179,10 @@ curl -fsS https://hive.fde2e.com/healthz                     # {"ok":true}
 curl -fsS https://hive.fde2e.com/api/auth/registration-policy
 curl -fsS https://site.worker.fde2e.com/healthz              # {"ok":true}
 curl -fsS https://webrtc.worker.fde2e.com/healthz            # db/coturn 探针
+curl -fsS https://auth.worker.fde2e.com/v1/healthz           # {"ok":true}（DB 依赖探活）
+curl -i -X POST https://auth.worker.fde2e.com/v1/introspect  # 401 E_SERVICE_AUTH（未签名被拒）
+curl -i https://auth.worker.fde2e.com/api/auth/me            # 404（产品面不在该域暴露）
+curl -i -X DELETE https://auth.worker.fde2e.com/v1/healthz   # 405（健康口只读）
 curl -fsS https://webrtc.fde2e.com/v1/ice                    # 匿名仅 STUN
 curl -i https://unregistered.site.fde2e.com/                 # 品牌化 404
 ```
@@ -204,11 +219,13 @@ TURN 数据面（外网机器）：用 `deploy/webrtc-worker/request-token.mjs` 
 
 ## 9. 运维注意
 
-- 健康语义：api `/healthz`（进程）；site `/healthz`（进程）；webrtc `/healthz`（DB + coturn 探针）；
+- 健康语义：api `/healthz`（进程）；**auth.worker `/v1/healthz`（DB 依赖探活，与 api `/healthz`
+  的进程语义独立）**；site `/healthz`（进程）；webrtc `/healthz`（DB + coturn 探针）；
   tunnel.worker `/healthz`（DB）；frps `/healthz`（进程，127.0.0.1:17001）；
   coturn 健康检查=真实 TURN Allocate + Refresh 释放。
 - worker 的 `TURN_PROBE_HOST=coturn`（容器名）；对外 ICE 使用 `webrtc.fde2e.com:3479`。
-- 日志：`docker logs fde2e-hive-api`（不含密钥/body）；site-worker 每请求 JSON 行（含 host/状态/耗时）；
+- 日志：`docker logs fde2e-hive-api`（不含密钥/body；auth worker 的 Cookie/签名/时间戳亦不落日志）；
+  site-worker 每请求 JSON 行（含 host/状态/耗时）；
   frps 日志不含通道令牌明文（认证只在 plugin，令牌只存哈希）。
 - 内存：2C4G 已高水位（omni 常驻 ~1.3G）；七容器 mem_limit 合计 768m，实测空闲 ~200-300m，
   依赖 4.6G swap 兜底。部署前后用 `docker stats --no-stream` 留证；出现 OOM 先查谁超限。
@@ -232,3 +249,15 @@ TURN 数据面（外网机器）：用 `deploy/webrtc-worker/request-token.mjs` 
   `.agents/reports/hive/platform/report.html`。
 - 开发机隧道/自服务域名（`pnpm tunnel:expose` 与 `local-<scope>-hive.fde2e.com`）不在本栈范围内，
   不改变本栈端口（8804-8807 为宿主回环，可直接被 frpc HTTP 代理指向）。
+
+## 11. S6d（auth worker 面，已交付 2026-11-10）
+
+- `auth.worker.fde2e.com` vhost 只暴露 `= /v1/healthz`（GET/HEAD）与 `^~ /v1/`
+  （`POST /v1/introspect`），其余 404；反代目标＝`127.0.0.1:8804`（与 hive 同一 api 容器）。
+- **认证引擎不抽容器**：better-auth 仍在 `fde2e-hive-api`；本面是服务级核验（服务令牌
+  HMAC 签名 + 引擎 `getSession` 读快照），不承载登录/注册/改密。
+- 部署增量：**仅需安装新 vhost 并重建 api 镜像**（源码含 `/v1/*` 路由）；**无新端口、
+  无新容器、无新 env（复用 `SERVICE_SECRET`）、无 DB 迁移**。deploy.sh 健康断言已含
+  `127.0.0.1:8804/v1/healthz`。
+- 契约与测试证据见 change `feat-auth-worker-introspect`（归档后位于
+  `openspec/changes/archive/`；能力规格 `openspec/specs/auth-worker/spec.md`）。

@@ -1,0 +1,150 @@
+# auth-worker Specification
+
+## ADDED Requirements
+
+### Requirement: auth worker 面边界（引擎内嵌不变）
+
+`auth.worker.fde2e.com` SHALL 只是 hive API 之上的**服务级身份核验面**：认证引擎
+（better-auth）MUST 继续内嵌 `apps/api` 进程与同一数据库，本 change MUST NOT 抽取容器、
+MUST NOT 提供登录/注册/改密/登出/会话签发等用户面端点；用户登录域 MUST 仍只有
+`hive.fde2e.com`。
+
+#### Scenario: 引擎仍在 hive 内
+
+- **WHEN** 检查 auth worker 面实现
+- **THEN** 会话解析由 `apps/api` 内的引擎实例完成（`auth.api.getSession`），
+  无独立认证进程/镜像/数据库
+
+#### Scenario: 非核验端点不存在
+
+- **WHEN** 在 auth worker 面请求 `/api/*`（如 `/api/auth/me`）
+- **THEN** 返回 404，不触达 hive 产品面路由
+
+### Requirement: 健康探针
+
+auth worker 面 SHALL 提供公开 `GET /v1/healthz`，语义为**依赖探活**（数据库可用性），
+与 hive `/healthz`（进程探活）独立：DB 可达 MUST `200 {"ok":true}`，不可达 MUST
+`503 {"ok":false}` 且响应不含错误细节；非 GET/HEAD MUST 405。
+
+#### Scenario: DB 可用
+
+- **WHEN** 数据库可查询时请求 `GET /v1/healthz`
+- **THEN** 200 且 body 为 `{"ok":true}`
+
+#### Scenario: DB 不可用
+
+- **WHEN** 数据库探活失败时请求 `GET /v1/healthz`
+- **THEN** 503 且 body 为 `{"ok":false}`
+
+### Requirement: 会话核验接口
+
+auth worker 面 SHALL 提供 `POST /v1/introspect`，仅限**已验签的服务调用方**使用。
+服务端 MUST 用调用方提供的 `Cookie` 头经引擎 `getSession` 核验会话
+（MUST NOT 自行解析/比对 session token、MUST NOT 启用 cookie 缓存）。
+无会话、会话已过期/已被吊销（含改密全吊销）、账号行不存在 MUST 返回 401
+`E_INVALID_SESSION`。
+
+#### Scenario: 有效会话核验
+
+- **WHEN** 服务方以正确服务签名携带有效会话 Cookie 调用 `/v1/introspect`
+- **THEN** 200，返回账号快照（字段见「账号快照字段」要求）
+
+#### Scenario: 改密后旧会话
+
+- **WHEN** 账号改密（既有语义：全部会话吊销）后用旧 Cookie 核验
+- **THEN** 401 `E_INVALID_SESSION`
+
+#### Scenario: 无 Cookie
+
+- **WHEN** 签名正确但请求未携带 Cookie 头
+- **THEN** 401 `E_INVALID_SESSION`
+
+### Requirement: 账号快照字段
+
+核验成功时响应 SHALL 含 `{ok:true, account, session:{expiresAt}}`：
+`account.id/username/displayName/kind/parentAccountId/createdVia/mustChangePassword`
+取自 `user` 表；`account.capabilities` 为**有效能力集**（子账号继承父账号能力、
+自身同名覆盖，仅未过期项），来源 `account_capabilities`；`account.status` 为派生值
+（`banned` 为真 → `"banned"`，否则 `"active"`）；`session.expiresAt` 为会话绝对
+到期时间。
+
+#### Scenario: 字段完整
+
+- **WHEN** 有效会话核验成功
+- **THEN** `account` 含 id/username/displayName/kind/parentAccountId/status/banned/
+  mustChangePassword/createdVia/capabilities；`session.expiresAt` 可解析为时间
+
+#### Scenario: 能力继承
+
+- **WHEN** 子账号会话核验
+- **THEN** `capabilities` 含父账号有效能力与子账号自身有效能力的并集（同名以自身为准）
+
+### Requirement: 封禁与强改密标志
+
+被封禁账号的**存活会话** MUST 返回 200 并置 `banned=true`、`status="banned"`
+（事实查询语义，由消费方决策）；`mustChangePassword=true` MUST 同样 200 返回标志
+（不套用强改密门）。
+
+#### Scenario: 封禁账号
+
+- **WHEN** 账号被禁用但会话行仍存在（多实例/竞态场景）时核验
+- **THEN** 200，`banned=true` 且 `status="banned"`
+
+#### Scenario: 首登强改密账号
+
+- **WHEN** `mustChangePassword=true` 的账号会话核验
+- **THEN** 200，`mustChangePassword=true`，不返回 403 强改密门
+
+### Requirement: 服务签名鉴权
+
+`/v1/introspect` MUST 使用共享服务签名规范（`packages/shared`：
+`v1\n<METHOD>\n<PATH_WITH_QUERY>\n<timestampMs>\n<sha256(body)hex>`，
+头 `x-hive-ts`/`x-hive-sign`，时间窗 ±300s，常量时间比较）；缺 `SERVICE_SECRET`
+MUST 503（明确未配置）；缺头/时间戳非法或超窗/body 篡改/签名不符 MUST 401
+`E_SERVICE_AUTH` 且不执行任何查询副作用。该路由 MUST NOT 依赖浏览器 Origin/Referer
+校验（服务间调用），鉴权 MUST 完全由签名承担。请求的 Cookie、签名、时间戳与 body
+MUST NOT 写入日志或响应。
+
+#### Scenario: 合法签名
+
+- **WHEN** 调用方以当前时间戳与正确签名调用
+- **THEN** 请求进入会话核验流程
+
+#### Scenario: 篡改/过期
+
+- **WHEN** 签名不符、时间戳超出 ±300s、body 被篡改或缺签名头
+- **THEN** 401 `E_SERVICE_AUTH`，响应与日志均不含凭据明文
+
+#### Scenario: 未配置密钥
+
+- **WHEN** 服务端未配置 `SERVICE_SECRET`
+- **THEN** 503 `E_UNAVAILABLE`，不静默放行
+
+### Requirement: 限流
+
+`/v1/introspect` SHALL 按客户端 IP 限流 60 次/分钟（独立桶，与登录/注册/域名/通道桶
+互不影响）；超限 MUST 429 且带 `Retry-After`；IP 解析不出时归入统一桶。
+
+#### Scenario: 超限
+
+- **WHEN** 同 IP 一分钟内第 61 次调用
+- **THEN** 429 `E_RATE_LIMITED`，响应含 `Retry-After`
+
+### Requirement: 暴露面与部署资产
+
+`deploy/hive/nginx/auth.worker.fde2e.com.conf` SHALL 仅暴露 `= /v1/healthz`
+（GET/HEAD，其余 405）与 `^~ /v1/`（透传 Host/Cookie/body，timeout 10s），
+其余路径 MUST 404；80 MUST 301 到 https；证书 MUST 复用 `*.worker.fde2e.com`。
+`deploy/hive/deploy.sh` 与 `deploy/hive/README.md` SHALL 将该 vhost 纳入
+安装/校验/健康清单；本 change MUST NOT 新增端口、容器、数据库迁移或新秘密。
+
+#### Scenario: 最小暴露
+
+- **WHEN** 在 auth.worker 域请求非 `/v1/*` 路径
+- **THEN** 404（`/api/*`、`/healthz`、SPA 路径均不暴露）
+
+#### Scenario: 部署清单同步
+
+- **WHEN** 阅读 deploy.sh 与 README 的 vhost/健康清单
+- **THEN** `auth.worker.fde2e.com` 与 `/v1/healthz` 断言在列，
+  README 注明「需重建 api 镜像；无新端口/新 env/无迁移」

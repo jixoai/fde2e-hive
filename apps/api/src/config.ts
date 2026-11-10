@@ -63,10 +63,15 @@ export type AppConfig = {
     usernameAvailablePerIp: RateLimitPolicy;
     domainApplyPerIp: RateLimitPolicy;
     tunnelApplyPerIp: RateLimitPolicy;
+    /** auth worker `/v1/introspect`：服务间会话核验按 IP 分桶 */
+    authIntrospectPerIp: RateLimitPolicy;
   };
 };
 
-/** 设计 §5 基线：登录 10/15min/IP + 5/15min/用户名；注册 5/h/IP；预检宽松；域名申请 10/h/IP */
+/**
+ * 设计 §5 基线：登录 10/15min/IP + 5/15min/用户名；注册 5/h/IP；预检宽松；域名申请 10/h/IP；
+ * auth worker 会话核验 60/min/IP（change feat-auth-worker-introspect，独立桶）。
+ */
 export const defaultRateLimits: AppConfig["rateLimits"] = {
   loginPerIp: { limit: 10, windowMs: 15 * 60_000 },
   loginPerUsername: { limit: 5, windowMs: 15 * 60_000 },
@@ -74,6 +79,7 @@ export const defaultRateLimits: AppConfig["rateLimits"] = {
   usernameAvailablePerIp: { limit: 60, windowMs: 60_000 },
   domainApplyPerIp: { limit: 10, windowMs: 60 * 60_000 },
   tunnelApplyPerIp: { limit: 10, windowMs: 60 * 60_000 },
+  authIntrospectPerIp: { limit: 60, windowMs: 60_000 },
 };
 
 export const DEFAULT_DB_POOL_MAX = 20;
