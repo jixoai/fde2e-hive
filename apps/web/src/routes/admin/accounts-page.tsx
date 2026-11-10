@@ -1,13 +1,13 @@
-// FDE2E Hive web —— 管理台 · 账户管理（官方 dashboard-01 的 data-table 模式）
+// FDE2E Hive web —— 管理组 · 账户管理（design §2.3 /users、§3.1/§3.2/§5；spec console-ux）
 //
-// 官方出处：https://ui.shadcn.com/r/styles/base-nova/dashboard-01.json
-//   （components/data-table.tsx 的 Table/Toolbar/Columns 下拉/分页脚 模式）
-// 机械适配：import 路径改本仓别名；IconPlaceholder → lucide 单色（直接 import）。
-// 业务接线（允许的组合层）：TanStack Table 9（服务端分页/搜索）→ /api/admin/accounts；
-//   行操作＝禁用/解禁（ban/unban）、重置初始密码（一次性密码 Dialog + 复制）、管理能力；
-//   开账号（内部注册）＝一次性初始密码只展示一次（design §3.3、spec「管理员代开账号」）。
-//   官方 class/结构/状态语义逐字保留（toolbar/footer/table 三件套）。
-import { useEffect, useMemo, useState } from "react";
+// 组合层：PageHeader + Toolbar + 官方 Table/Dialog/DropdownMenu/Field 族。
+// 契约（既有端点）：GET /api/admin/accounts（page/pageSize/search）、POST .../ban、.../unban、
+//   .../reset-initial-password、POST /api/admin/accounts（内部代开）；能力分配走 /capabilities。
+//   服务端仅支持搜索 + 分页 + createdAt 倒序，故**不**渲染表头排序（design §3.2 禁客户端假排序）；
+//   状态 / 注册方式筛选为**本页内**客户端筛选（口径已在页脚标注）。
+// 危险操作分级（§3.1）：禁用账户＝可逆确认（含影响面，无需键入）；重置密码＝type-to-confirm 用户名
+//   （半可逆·吊销全部会话），结果一次性明文（仅显示一次）。
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { format } from "date-fns";
 import { useNavigate, useSearchParams } from "react-router";
 import {
@@ -19,6 +19,7 @@ import {
   ChevronsRightIcon,
   Columns3Icon,
   CopyIcon,
+  EyeIcon,
   RefreshCcwIcon,
   SearchIcon,
   SparklesIcon,
@@ -38,6 +39,10 @@ import {
 } from "@tanstack/react-table";
 import { z } from "zod";
 
+import { ConfirmDestructive } from "@/components/blocks/confirm-destructive";
+import { ErrorState } from "@/components/blocks/error-state";
+import { PageHeader } from "@/components/blocks/page-header";
+import { Toolbar } from "@/components/blocks/toolbar";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -58,7 +63,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
+import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
 import { Field, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import {
@@ -86,7 +91,6 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { Textarea } from "@/components/ui/textarea";
 import { ApiError, type AdminAccount } from "@/lib/api";
 import { errorMessage } from "@/lib/errors";
 import {
@@ -119,20 +123,28 @@ const createdViaLabel: Record<string, string> = {
   internal: "管理员代开",
 };
 
-/**
- * 390 视口表格策略（与 invites 页逐字一致）：受控横向滚动 + 「操作」列常驻右侧。
- * 官方 Table 自身容器（overflow-x-auto）承担横滚；此处仅给行操作列加 sticky 与不透明底
- * （group-hover 用 --row-hover 不透明令牌，避免中间宽度下被覆盖列透出），并以表级 min-w
- * 稳定空/加载/列表三态列宽；页面级不横溢。
- * 可横滚视口（<lg 的平板/手机窗宽，此时 min-w-2xl 溢出）在 sticky 列左缘加一段指向列底色的渐隐，
- * 让被覆盖列的残字/徽章尾缘读成「还有内容」，而不是硬切的裁切痕迹。
- */
-const STICKY_ACTIONS_HEAD =
-  "sticky right-0 border-l bg-muted max-lg:before:pointer-events-none max-lg:before:absolute max-lg:before:inset-y-0 max-lg:before:-left-4 max-lg:before:w-4 max-lg:before:bg-linear-to-r max-lg:before:from-transparent max-lg:before:to-muted";
-const STICKY_ACTIONS_CELL =
-  "sticky right-0 border-l bg-background group-hover:bg-row-hover max-lg:group-hover:before:to-row-hover max-lg:before:pointer-events-none max-lg:before:absolute max-lg:before:inset-y-0 max-lg:before:-left-4 max-lg:before:w-4 max-lg:before:bg-linear-to-r max-lg:before:from-transparent max-lg:before:to-background";
+const kindLabel: Record<string, string> = {
+  personal: "个人账号",
+  sub: "子账号",
+};
 
-/** 列显隐菜单的中文标签（与表头文案同源；不暴露 TanStack 内部列 id）。 */
+type StatusFilter = "all" | "active" | "banned";
+type ViaFilter = "all" | "open" | "invite" | "internal";
+
+const STATUS_OPTIONS: Array<{ label: string; value: StatusFilter }> = [
+  { label: "全部状态", value: "all" },
+  { label: "正常", value: "active" },
+  { label: "已禁用", value: "banned" },
+];
+
+const VIA_OPTIONS: Array<{ label: string; value: ViaFilter }> = [
+  { label: "全部注册方式", value: "all" },
+  { label: "开放注册", value: "open" },
+  { label: "邀请注册", value: "invite" },
+  { label: "管理员代开", value: "internal" },
+];
+
+/** 列显隐菜单的中文标签（不暴露 TanStack 内部列 id）。 */
 const COLUMN_LABELS: Record<string, string> = {
   username: "账户",
   banned: "状态",
@@ -141,6 +153,16 @@ const COLUMN_LABELS: Record<string, string> = {
   createdAt: "创建时间",
 };
 
+/**
+ * 390 视口表格策略（与邀请码页逐字一致）：受控横向滚动 + 「操作」列常驻右侧。
+ * 官方 Table 自身容器（overflow-x-auto）承担横滚；此处仅给行操作列加 sticky 与不透明底
+ * （group-hover 用 --row-hover 不透明令牌），并以表级 min-w 稳定空/加载/列表三态列宽。
+ */
+const STICKY_ACTIONS_HEAD =
+  "sticky right-0 border-l bg-muted max-lg:before:pointer-events-none max-lg:before:absolute max-lg:before:inset-y-0 max-lg:before:-left-4 max-lg:before:w-4 max-lg:before:bg-linear-to-r max-lg:before:from-transparent max-lg:before:to-muted";
+const STICKY_ACTIONS_CELL =
+  "sticky right-0 border-l bg-background group-hover:bg-row-hover max-lg:group-hover:before:to-row-hover max-lg:before:pointer-events-none max-lg:before:absolute max-lg:before:inset-y-0 max-lg:before:-left-4 max-lg:before:w-4 max-lg:before:bg-linear-to-r max-lg:before:from-transparent max-lg:before:to-background";
+
 export function AdminAccountsPage() {
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -148,10 +170,14 @@ export function AdminAccountsPage() {
   const [pageSize, setPageSize] = useState(20);
   const [search, setSearch] = useState(searchParams.get("search") ?? "");
   const debouncedSearch = useDebouncedValue(search, 400);
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
+  const [viaFilter, setViaFilter] = useState<ViaFilter>("all");
   const [columnVisibility, setColumnVisibility] = useState<ColumnVisibilityState>({});
 
   const [createOpen, setCreateOpen] = useState(false);
+  const [detailTarget, setDetailTarget] = useState<AdminAccount | null>(null);
   const [resetTarget, setResetTarget] = useState<AdminAccount | null>(null);
+  const [resetPassword, setResetPassword] = useState<string | null>(null);
   const [banTarget, setBanTarget] = useState<AdminAccount | null>(null);
 
   useEffect(() => {
@@ -163,172 +189,178 @@ export function AdminAccountsPage() {
   const total = query.data?.total ?? 0;
   const pageCount = Math.max(1, Math.ceil(total / pageSize));
 
-  const unban = useAdminUnbanAccount();
+  /* 本页内客户端筛选（服务端未提供状态/注册方式过滤参数）。 */
+  const filtersActive = statusFilter !== "all" || viaFilter !== "all";
+  const filteredItems = useMemo(
+    () =>
+      items.filter((account) => {
+        if (statusFilter === "active" && account.banned) return false;
+        if (statusFilter === "banned" && !account.banned) return false;
+        if (viaFilter !== "all" && (account.createdVia ?? "") !== viaFilter) return false;
+        return true;
+      }),
+    [items, statusFilter, viaFilter],
+  );
 
-  const columns = useMemo(
-    () => {
-      const columnHelper = createColumnHelper<typeof features, AdminAccount>();
-      return columnHelper.columns([
-        columnHelper.accessor("username", {
-          header: "账户",
-          enableHiding: false,
-          cell: ({ row }) => (
-            <div className="flex min-w-0 flex-col">
-              <span className="truncate font-medium">{row.original.username}</span>
-              <span className="truncate text-xs text-muted-foreground">
-                {row.original.displayName}
-              </span>
+  const unban = useAdminUnbanAccount();
+  const ban = useAdminBanAccount();
+  const resetPasswordMutation = useAdminResetInitialPassword();
+
+  const columns = useMemo(() => {
+    const columnHelper = createColumnHelper<typeof features, AdminAccount>();
+    return columnHelper.columns([
+      columnHelper.accessor("username", {
+        header: "账户",
+        enableHiding: false,
+        cell: ({ row }) => (
+          <div className="flex min-w-0 flex-col">
+            <span className="truncate font-medium">{row.original.username}</span>
+            <span className="truncate text-xs text-muted-foreground">
+              {row.original.displayName}
+            </span>
+          </div>
+        ),
+      }),
+      columnHelper.accessor("banned", {
+        header: "状态",
+        cell: ({ row }) =>
+          row.original.banned ? (
+            <Badge variant="destructive">
+              <BanIcon data-icon="inline-start" />
+              已禁用
+            </Badge>
+          ) : (
+            <Badge variant="secondary">正常</Badge>
+          ),
+      }),
+      columnHelper.accessor("createdVia", {
+        header: "注册方式",
+        cell: ({ row }) => (
+          <Badge variant="outline">
+            {createdViaLabel[row.original.createdVia ?? ""] ?? "未知"}
+          </Badge>
+        ),
+      }),
+      columnHelper.display({
+        id: "capabilities",
+        header: "能力",
+        cell: ({ row }) =>
+          row.original.capabilities.length === 0 ? (
+            <span className="text-muted-foreground">-</span>
+          ) : (
+            <div className="flex flex-wrap gap-1">
+              {row.original.capabilities.slice(0, 2).map((capability) => (
+                <Badge key={capability.capability} variant="outline" className="font-mono">
+                  {capability.capability}
+                </Badge>
+              ))}
+              {row.original.capabilities.length > 2 && (
+                <Badge variant="outline">+{row.original.capabilities.length - 2}</Badge>
+              )}
             </div>
           ),
-        }),
-        columnHelper.accessor("banned", {
-          header: "状态",
-          cell: ({ row }) =>
-            row.original.banned ? (
-              <Badge variant="destructive">
-                <BanIcon data-icon="inline-start" />
-                已禁用
-              </Badge>
-            ) : (
-              <Badge variant="secondary">正常</Badge>
-            ),
-        }),
-        columnHelper.accessor("createdVia", {
-          header: "注册方式",
-          cell: ({ row }) => (
-            <Badge variant="outline">
-              {createdViaLabel[row.original.createdVia ?? ""] ?? "未知"}
-            </Badge>
-          ),
-        }),
-        columnHelper.display({
-          id: "capabilities",
-          header: "能力",
-          cell: ({ row }) =>
-            row.original.capabilities.length === 0 ? (
-              <span className="text-muted-foreground">-</span>
-            ) : (
-              <div className="flex flex-wrap gap-1">
-                {row.original.capabilities.slice(0, 2).map((capability) => (
-                  <Badge key={capability.capability} variant="outline" className="font-mono">
-                    {capability.capability}
-                  </Badge>
-                ))}
-                {row.original.capabilities.length > 2 && (
-                  <Badge variant="outline">+{row.original.capabilities.length - 2}</Badge>
-                )}
-              </div>
-            ),
-        }),
-        columnHelper.accessor("createdAt", {
-          header: "创建时间",
-          cell: ({ row }) => (
-            <span className="text-muted-foreground">
-              {format(new Date(row.original.createdAt), "yyyy-MM-dd HH:mm")}
-            </span>
-          ),
-        }),
-        columnHelper.display({
-          id: "actions",
-          header: () => <div className="text-right">操作</div>,
-          enableHiding: false,
-          cell: ({ row }) => {
-            const account = row.original;
-            return (
-              <div className="flex justify-end">
-                <DropdownMenu>
-                  <DropdownMenuTrigger
-                    render={<Button variant="ghost" size="icon-sm" aria-label="行操作" />}
-                  >
-                    <ChevronDownIcon />
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent align="end" className="w-44">
-                    <DropdownMenuGroup>
-                      {account.banned ? (
-                        <DropdownMenuItem
-                          onClick={() => {
-                            unban.mutate(account.id, {
-                              onSuccess: () => toast.success(`已解禁 ${account.username}`),
-                              onError: (error) => toast.error(errorMessage(error)),
-                            });
-                          }}
-                        >
-                          <UnlockIcon />
-                          解禁账号
-                        </DropdownMenuItem>
-                      ) : (
-                        <DropdownMenuItem
-                          variant="destructive"
-                          onClick={() => {
-                            setBanTarget(account);
-                          }}
-                        >
-                          <BanIcon />
-                          禁用账号
-                        </DropdownMenuItem>
-                      )}
+      }),
+      columnHelper.accessor("createdAt", {
+        header: "创建时间",
+        cell: ({ row }) => (
+          <span className="text-muted-foreground">
+            {format(new Date(row.original.createdAt), "yyyy-MM-dd HH:mm")}
+          </span>
+        ),
+      }),
+      columnHelper.display({
+        id: "actions",
+        header: () => <div className="text-right">操作</div>,
+        enableHiding: false,
+        cell: ({ row }) => {
+          const account = row.original;
+          return (
+            <div className="flex justify-end">
+              <DropdownMenu>
+                <DropdownMenuTrigger
+                  render={<Button variant="ghost" size="icon-sm" aria-label="更多操作" />}
+                >
+                  <ChevronDownIcon />
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" className="w-44">
+                  <DropdownMenuGroup>
+                    <DropdownMenuItem onClick={() => setDetailTarget(account)}>
+                      <EyeIcon />
+                      查看详情
+                    </DropdownMenuItem>
+                    <DropdownMenuItem
+                      onClick={() => navigate(`/capabilities?accountId=${account.id}`)}
+                    >
+                      <SparklesIcon />
+                      管理能力
+                    </DropdownMenuItem>
+                  </DropdownMenuGroup>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuGroup>
+                    {account.banned ? (
                       <DropdownMenuItem
                         onClick={() => {
-                          setResetTarget(account);
+                          unban.mutate(account.id, {
+                            onSuccess: () => toast.success(`已解禁 ${account.username}`),
+                            onError: (error) => toast.error(errorMessage(error)),
+                          });
                         }}
                       >
-                        <RefreshCcwIcon />
-                        重置初始密码
+                        <UnlockIcon />
+                        解禁账户
                       </DropdownMenuItem>
-                    </DropdownMenuGroup>
-                    <DropdownMenuSeparator />
-                    <DropdownMenuGroup>
-                      <DropdownMenuItem
-                        onClick={() => {
-                          navigate(`/admin/capabilities?accountId=${account.id}`);
-                        }}
-                      >
-                        <SparklesIcon />
-                        管理能力
+                    ) : (
+                      <DropdownMenuItem variant="destructive" onClick={() => setBanTarget(account)}>
+                        <BanIcon />
+                        禁用账户
                       </DropdownMenuItem>
-                    </DropdownMenuGroup>
-                  </DropdownMenuContent>
-                </DropdownMenu>
-              </div>
-            );
-          },
-        }),
-      ]);
-    },
-    [navigate, unban],
-  );
+                    )}
+                    <DropdownMenuItem onClick={() => setResetTarget(account)}>
+                      <RefreshCcwIcon />
+                      重置密码
+                    </DropdownMenuItem>
+                  </DropdownMenuGroup>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            </div>
+          );
+        },
+      }),
+    ]);
+  }, [navigate, unban]);
 
   const table = useTable({
     features,
-    data: items,
+    data: filteredItems,
     columns,
     state: { columnVisibility },
     getRowId: (row) => row.id,
     onColumnVisibilityChange: setColumnVisibility,
   });
 
-  return (
-    <div className="flex flex-col gap-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <h1 className="cn-font-heading text-lg font-semibold">账户管理</h1>
-          <p className="text-sm text-muted-foreground">
-            {query.isError ? "列表暂不可用" : `共 ${total} 个账户`}
-          </p>
-        </div>
-        <Button size="sm" onClick={() => setCreateOpen(true)}>
-          <UserPlusIcon data-icon="inline-start" />
-          开账号
-        </Button>
-      </div>
+  const rows = table.getRowModel().rows;
 
-      <div className="flex items-center gap-2">
+  return (
+    <>
+      <PageHeader
+        title="账户管理"
+        description="管理全站账户：查看详情、禁用与解禁、重置密码与能力分配。"
+        actions={
+          <Button onClick={() => setCreateOpen(true)}>
+            <UserPlusIcon data-icon="inline-start" />
+            创建账户
+          </Button>
+        }
+      />
+
+      <Toolbar>
         <InputGroup className="max-w-xs">
           <InputGroupAddon>
             <SearchIcon />
           </InputGroupAddon>
           <InputGroupInput
             placeholder="搜索用户名 / 显示名 / 邮箱"
+            aria-label="搜索账户"
             value={search}
             onChange={(event) => {
               setSearch(event.target.value);
@@ -338,6 +370,42 @@ export function AdminAccountsPage() {
             }}
           />
         </InputGroup>
+        <Select
+          value={statusFilter}
+          onValueChange={(value) => setStatusFilter(value as StatusFilter)}
+          items={STATUS_OPTIONS}
+        >
+          <SelectTrigger size="sm" className="w-32" aria-label="按状态筛选">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectGroup>
+              {STATUS_OPTIONS.map((option) => (
+                <SelectItem key={option.value} value={option.value}>
+                  {option.label}
+                </SelectItem>
+              ))}
+            </SelectGroup>
+          </SelectContent>
+        </Select>
+        <Select
+          value={viaFilter}
+          onValueChange={(value) => setViaFilter(value as ViaFilter)}
+          items={VIA_OPTIONS}
+        >
+          <SelectTrigger size="sm" className="w-36" aria-label="按注册方式筛选">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectGroup>
+              {VIA_OPTIONS.map((option) => (
+                <SelectItem key={option.value} value={option.value}>
+                  {option.label}
+                </SelectItem>
+              ))}
+            </SelectGroup>
+          </SelectContent>
+        </Select>
         <DropdownMenu>
           <DropdownMenuTrigger render={<Button variant="outline" size="sm" />}>
             <Columns3Icon data-icon="inline-start" />
@@ -361,26 +429,15 @@ export function AdminAccountsPage() {
             </DropdownMenuGroup>
           </DropdownMenuContent>
         </DropdownMenu>
-      </div>
+      </Toolbar>
 
-      {query.isError && (
-        <Alert variant="destructive">
-          <AlertTitle>账户列表加载失败</AlertTitle>
-          <AlertDescription>
-            {errorMessage(query.error)}
-            <Button
-              variant="outline"
-              size="sm"
-              className="ml-2"
-              onClick={() => void query.refetch()}
-            >
-              重试
-            </Button>
-          </AlertDescription>
-        </Alert>
-      )}
-
-      {!query.isError && (
+      {query.isError ? (
+        <ErrorState
+          title="账户列表暂时无法加载"
+          message={errorMessage(query.error)}
+          onRetry={() => void query.refetch()}
+        />
+      ) : (
         <>
           <p className="text-xs text-muted-foreground md:hidden">
             左右滑动查看全部列（「操作」固定在右侧）
@@ -412,23 +469,33 @@ export function AdminAccountsPage() {
                       </TableCell>
                     </TableRow>
                   ))
-                ) : table.getRowModel().rows.length === 0 ? (
+                ) : rows.length === 0 ? (
                   <TableRow>
                     <TableCell colSpan={columns.length} className="whitespace-normal">
                       <Empty className="border-0 max-md:items-start max-md:text-left">
                         <EmptyHeader className="max-md:max-w-2xs max-md:items-start max-md:text-left">
-                          <EmptyTitle>{debouncedSearch ? "没有匹配的账户" : "暂无账户"}</EmptyTitle>
+                          <EmptyTitle>
+                            {debouncedSearch || filtersActive ? "没有匹配的账户" : "还没有账户"}
+                          </EmptyTitle>
                           <EmptyDescription>
-                            {debouncedSearch
-                              ? `未找到与「${debouncedSearch}」相关的账户`
-                              : "点击右上角「开账号」创建第一个内部账号"}
+                            {debouncedSearch || filtersActive
+                              ? "换个关键词，或清除筛选。"
+                              : "创建第一个账户，或邀请成员注册。"}
                           </EmptyDescription>
                         </EmptyHeader>
+                        {!debouncedSearch && !filtersActive ? (
+                          <EmptyContent className="max-md:items-start">
+                            <Button size="sm" onClick={() => setCreateOpen(true)}>
+                              <UserPlusIcon data-icon="inline-start" />
+                              创建账户
+                            </Button>
+                          </EmptyContent>
+                        ) : null}
                       </Empty>
                     </TableCell>
                   </TableRow>
                 ) : (
-                  table.getRowModel().rows.map((row) => (
+                  rows.map((row) => (
                     <TableRow key={row.id} className="group">
                       {row.getVisibleCells().map((cell) => (
                         <TableCell
@@ -451,6 +518,8 @@ export function AdminAccountsPage() {
                 <span className="inline-flex items-center gap-1">
                   <Spinner className="size-3" /> 刷新中
                 </span>
+              ) : filtersActive ? (
+                `筛选后本页 ${filteredItems.length} 条 · 共 ${total} 条`
               ) : (
                 `第 ${total === 0 ? 0 : (page - 1) * pageSize + 1}-${Math.min(page * pageSize, total)} 条，共 ${total} 条`
               )}
@@ -532,23 +601,201 @@ export function AdminAccountsPage() {
         onOpenChange={setCreateOpen}
         onCreated={() => void query.refetch()}
       />
-      <ResetPasswordDialog
-        target={resetTarget}
+      <AccountDetailDialog
+        target={detailTarget}
         onOpenChange={(open) => {
-          if (!open) setResetTarget(null);
+          if (!open) setDetailTarget(null);
         }}
       />
-      <BanAccountDialog
-        target={banTarget}
+      {/* 禁用账户：可逆（解禁）→ 含影响面的确认对话框，无需键入（design §3.1）。 */}
+      <ConfirmDestructive
+        open={banTarget !== null}
         onOpenChange={(open) => {
           if (!open) setBanTarget(null);
         }}
+        title="禁用账户？"
+        description={
+          <>
+            将立即吊销「{banTarget?.username}」的全部会话，被禁用账号无法登录，直至解禁。
+          </>
+        }
+        confirmLabel="禁用账户"
+        pending={ban.isPending}
+        onConfirm={() => {
+          if (!banTarget) return;
+          ban.mutate(
+            { id: banTarget.id },
+            {
+              onSuccess: () => {
+                toast.success(`已禁用 ${banTarget.username}`);
+                setBanTarget(null);
+              },
+              onError: (error) => toast.error(errorMessage(error)),
+            },
+          );
+        }}
       />
+      {/* 重置密码：半可逆（吊销全部会话）→ type-to-confirm 用户名（design §3.1）。 */}
+      <ConfirmDestructive
+        open={resetTarget !== null}
+        onOpenChange={(open) => {
+          if (!open) setResetTarget(null);
+        }}
+        title="重置密码？"
+        description={
+          <>
+            将为账户「{resetTarget?.username}」生成新的初始密码，并吊销其全部会话；对方下次登录须修改密码。
+          </>
+        }
+        confirmLabel="重置密码"
+        confirmWord={resetTarget?.username ?? undefined}
+        confirmWordHint="键入目标用户名方可确认；确认后不可撤销。"
+        pending={resetPasswordMutation.isPending}
+        onConfirm={() => {
+          if (!resetTarget) return;
+          const username = resetTarget.username ?? "";
+          resetPasswordMutation.mutate(resetTarget.id, {
+            onSuccess: (result) => {
+              setResetPassword(result.initialPassword);
+              setResetTarget(null);
+              toast.success(`已重置 ${username} 的密码`);
+            },
+            onError: (error) => toast.error(errorMessage(error)),
+          });
+        }}
+      />
+      <ResetPasswordResultDialog
+        password={resetPassword}
+        onOpenChange={(open) => {
+          if (!open) setResetPassword(null);
+        }}
+      />
+    </>
+  );
+}
+
+/** 只读键值行（详情面板；语义 dl/dt/dd，非可选项行）。 */
+function DetailRow({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className="flex items-start justify-between gap-4 text-sm">
+      <dt className="shrink-0 text-muted-foreground">{label}</dt>
+      <dd className="min-w-0 text-right font-medium break-words">{children}</dd>
     </div>
   );
 }
 
-/** 内部开号（design §3.3）：初始密码一次性展示 + 复制 */
+function AccountDetailDialog({
+  target,
+  onOpenChange,
+}: {
+  target: AdminAccount | null;
+  onOpenChange: (open: boolean) => void;
+}) {
+  return (
+    <Dialog open={target !== null} onOpenChange={onOpenChange}>
+      <DialogContent className="sm:max-w-lg">
+        <DialogHeader>
+          <DialogTitle>账户详情</DialogTitle>
+          <DialogDescription>
+            {target?.username} · {target?.displayName}
+          </DialogDescription>
+        </DialogHeader>
+        {target ? (
+          <dl className="flex flex-col gap-3">
+            <DetailRow label="用户名">
+              <span className="font-mono">{target.username ?? "—"}</span>
+            </DetailRow>
+            <DetailRow label="显示名">{target.displayName || "—"}</DetailRow>
+            <DetailRow label="邮箱">
+              <span className="font-mono">{target.email || "—"}</span>
+            </DetailRow>
+            <DetailRow label="类型">{kindLabel[target.kind] ?? target.kind}</DetailRow>
+            <DetailRow label="角色">{target.role || "普通用户"}</DetailRow>
+            <DetailRow label="注册方式">
+              {createdViaLabel[target.createdVia ?? ""] ?? "未知"}
+            </DetailRow>
+            <DetailRow label="状态">
+              {target.banned ? `已禁用${target.banReason ? ` · ${target.banReason}` : ""}` : "正常"}
+            </DetailRow>
+            <DetailRow label="创建时间">
+              {format(new Date(target.createdAt), "yyyy-MM-dd HH:mm")}
+            </DetailRow>
+            <DetailRow label="能力">
+              {target.capabilities.length === 0 ? (
+                "无"
+              ) : (
+                <span className="flex flex-wrap justify-end gap-1">
+                  {target.capabilities.map((capability) => (
+                    <Badge key={capability.capability} variant="outline" className="font-mono">
+                      {capability.capability}
+                    </Badge>
+                  ))}
+                </span>
+              )}
+            </DetailRow>
+          </dl>
+        ) : null}
+        <DialogFooter>
+          <Button variant="outline" onClick={() => onOpenChange(false)}>
+            关闭
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/** 重置结果：一次性明文（仅显示一次）+ 复制（design §5 一次性明文规范）。 */
+function ResetPasswordResultDialog({
+  password,
+  onOpenChange,
+}: {
+  password: string | null;
+  onOpenChange: (open: boolean) => void;
+}) {
+  return (
+    <Dialog open={password !== null} onOpenChange={onOpenChange}>
+      <DialogContent className="sm:max-w-md">
+        <DialogHeader>
+          <DialogTitle>新的初始密码</DialogTitle>
+          <DialogDescription>
+            仅显示一次；关闭后无法再次查看，请复制并通过安全渠道送达。对方首次登录须修改密码。
+          </DialogDescription>
+        </DialogHeader>
+        <Field>
+          <FieldLabel htmlFor="reset-initial-password">初始密码</FieldLabel>
+          <InputGroup>
+            <InputGroupInput
+              id="reset-initial-password"
+              readOnly
+              value={password ?? ""}
+              className="font-mono"
+            />
+            <InputGroupAddon align="inline-end">
+              <InputGroupButton
+                aria-label="复制初始密码"
+                onClick={() => void copyText(password ?? "")}
+              >
+                <CopyIcon />
+                复制
+              </InputGroupButton>
+            </InputGroupAddon>
+          </InputGroup>
+        </Field>
+        <Alert>
+          <TriangleAlertIcon />
+          <AlertTitle>仅显示一次</AlertTitle>
+          <AlertDescription>关闭本窗口后将无法再次查看该密码。</AlertDescription>
+        </Alert>
+        <DialogFooter>
+          <Button onClick={() => onOpenChange(false)}>完成</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/** 内部开号（design §3.3）：初始密码一次性展示 + 复制。 */
 function CreateAccountDialog({
   open,
   onOpenChange,
@@ -617,7 +864,7 @@ function CreateAccountDialog({
         {created ? (
           <>
             <DialogHeader>
-              <DialogTitle>账号已创建</DialogTitle>
+              <DialogTitle>账户已创建</DialogTitle>
               <DialogDescription>
                 以下初始密码只显示一次，请立即复制并通过安全渠道发给对方；对方首次登录须修改密码。
               </DialogDescription>
@@ -647,12 +894,12 @@ function CreateAccountDialog({
                   </InputGroupAddon>
                 </InputGroup>
               </Field>
-              <Alert>
-                <TriangleAlertIcon />
-                <AlertTitle>仅显示一次</AlertTitle>
-                <AlertDescription>关闭本窗口后将无法再次查看该密码。</AlertDescription>
-              </Alert>
             </FieldGroup>
+            <Alert>
+              <TriangleAlertIcon />
+              <AlertTitle>仅显示一次</AlertTitle>
+              <AlertDescription>关闭本窗口后将无法再次查看该密码。</AlertDescription>
+            </Alert>
             <DialogFooter>
               <Button
                 onClick={() => {
@@ -667,7 +914,7 @@ function CreateAccountDialog({
         ) : (
           <>
             <DialogHeader>
-              <DialogTitle>开账号（内部账号）</DialogTitle>
+              <DialogTitle>创建账户</DialogTitle>
               <DialogDescription>
                 系统将生成一次性初始密码；对方首次登录将被强制修改密码。
               </DialogDescription>
@@ -706,159 +953,11 @@ function CreateAccountDialog({
               </Button>
               <Button onClick={submit} disabled={createAccount.isPending}>
                 {createAccount.isPending && <Spinner data-icon="inline-start" />}
-                创建
+                创建账户
               </Button>
             </DialogFooter>
           </>
         )}
-      </DialogContent>
-    </Dialog>
-  );
-}
-
-/** 重置初始密码（一次性密码 + 复制；design §1.4 管理面路径） */
-function ResetPasswordDialog({
-  target,
-  onOpenChange,
-}: {
-  target: AdminAccount | null;
-  onOpenChange: (open: boolean) => void;
-}) {
-  const resetPassword = useAdminResetInitialPassword();
-  const [password, setPassword] = useState<string | null>(null);
-
-  useEffect(() => {
-    setPassword(null);
-  }, [target?.id]);
-
-  return (
-    <Dialog open={target !== null} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-md">
-        {password === null ? (
-          <>
-            <DialogHeader>
-              <DialogTitle>重置初始密码</DialogTitle>
-              <DialogDescription>
-                将为账号「{target?.username}」生成新的初始密码，并吊销其全部会话；对方下次登录须修改密码。
-              </DialogDescription>
-            </DialogHeader>
-            <DialogFooter>
-              <Button variant="outline" onClick={() => onOpenChange(false)}>
-                取消
-              </Button>
-              <Button
-                disabled={resetPassword.isPending}
-                onClick={() => {
-                  if (!target) return;
-                  resetPassword.mutate(target.id, {
-                    onSuccess: (result) => setPassword(result.initialPassword),
-                    onError: (error) => toast.error(errorMessage(error)),
-                  });
-                }}
-              >
-                {resetPassword.isPending && <Spinner data-icon="inline-start" />}
-                生成新初始密码
-              </Button>
-            </DialogFooter>
-          </>
-        ) : (
-          <>
-            <DialogHeader>
-              <DialogTitle>新的初始密码</DialogTitle>
-              <DialogDescription>
-                只显示一次，请立即复制并安全送达；对方首次登录须修改密码。
-              </DialogDescription>
-            </DialogHeader>
-            <Field>
-              <FieldLabel htmlFor="reset-initial-password" className="sr-only">
-                新的初始密码
-              </FieldLabel>
-              <InputGroup>
-                <InputGroupInput
-                  id="reset-initial-password"
-                  readOnly
-                  value={password}
-                  className="font-mono"
-                />
-                <InputGroupAddon align="inline-end">
-                  <InputGroupButton
-                    aria-label="复制初始密码"
-                    onClick={() => void copyText(password)}
-                  >
-                    <CopyIcon />
-                    复制
-                  </InputGroupButton>
-                </InputGroupAddon>
-              </InputGroup>
-            </Field>
-            <DialogFooter>
-              <Button onClick={() => onOpenChange(false)}>完成</Button>
-            </DialogFooter>
-          </>
-        )}
-      </DialogContent>
-    </Dialog>
-  );
-}
-
-/** 禁用账号（可附理由；spec「禁用/解禁账户」） */
-function BanAccountDialog({
-  target,
-  onOpenChange,
-}: {
-  target: AdminAccount | null;
-  onOpenChange: (open: boolean) => void;
-}) {
-  const ban = useAdminBanAccount();
-  const [reason, setReason] = useState("");
-
-  useEffect(() => {
-    setReason("");
-  }, [target?.id]);
-
-  return (
-    <Dialog open={target !== null} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-md">
-        <DialogHeader>
-          <DialogTitle>禁用账号</DialogTitle>
-          <DialogDescription>
-            将立即吊销「{target?.username}」的全部会话；被禁用账号无法登录。
-          </DialogDescription>
-        </DialogHeader>
-        <Field>
-          <FieldLabel htmlFor="ban-reason">原因（可选）</FieldLabel>
-          <Textarea
-            id="ban-reason"
-            placeholder="例如：违规使用、临时冻结"
-            value={reason}
-            onChange={(event) => setReason(event.target.value)}
-          />
-        </Field>
-        <DialogFooter>
-          <Button variant="outline" onClick={() => onOpenChange(false)}>
-            取消
-          </Button>
-          <Button
-            variant="destructive"
-            disabled={ban.isPending}
-            onClick={() => {
-              if (!target) return;
-              ban.mutate(
-                { id: target.id, reason: reason.trim() || undefined },
-                {
-                  onSuccess: () => {
-                    toast.success(`已禁用 ${target.username}`);
-                    onOpenChange(false);
-                  },
-                  onError: (error) => toast.error(errorMessage(error)),
-                },
-              );
-            }}
-          >
-            {ban.isPending && <Spinner data-icon="inline-start" />}
-            确认禁用
-          </Button>
-        </DialogFooter>
       </DialogContent>
     </Dialog>
   );

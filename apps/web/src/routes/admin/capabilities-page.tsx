@@ -1,25 +1,19 @@
-// FDE2E Hive web —— 管理台 · 功能分配（按账户 grant/revoke；T5.4）
+// FDE2E Hive web —— 管理组 · 能力分配（design §2.3 /capabilities、§5；spec console-ux）
 //
-// 组合层：官方 Card/Item/Select/Alert/Field 族 + TanStack Query 接线。
-// 契约：GET/POST /api/admin/accounts/:id/capabilities、DELETE .../:capability；
-//   支持从账户列表行操作带 ?accountId= 直达（accounts 页「管理能力」）。
+// 组合层：PageHeader + 官方 Card/Item/Checkbox/Select/Field 族 + TanStack Query 接线。
+// 契约：GET/POST /api/admin/accounts/:id/capabilities、PUT（整套替换）、
+//   DELETE .../capabilities/:capability；支持从账户列表行操作带 ?accountId= 直达。
+// 纪律：能力清单加载失败时禁用「整套保存」（空集合 PUT 会回收全部直接能力，design §2.3）。
 import { useEffect, useMemo, useState } from "react";
 import { format } from "date-fns";
-import { SaveIcon, SparklesIcon, Trash2Icon } from "lucide-react";
+import { SaveIcon, SearchIcon, SparklesIcon, Trash2Icon } from "lucide-react";
 import { Link, useSearchParams } from "react-router";
 import { toast } from "sonner";
 
+import { ConfirmDestructive } from "@/components/blocks/confirm-destructive";
+import { ErrorState } from "@/components/blocks/error-state";
+import { PageHeader } from "@/components/blocks/page-header";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -27,7 +21,12 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
-import { Item, ItemContent, ItemDescription, ItemGroup, ItemTitle } from "@/components/ui/item";
+import {
+  InputGroup,
+  InputGroupAddon,
+  InputGroupInput,
+} from "@/components/ui/input-group";
+import { Item, ItemActions, ItemContent, ItemDescription, ItemGroup, ItemTitle } from "@/components/ui/item";
 import {
   Select,
   SelectContent,
@@ -50,6 +49,16 @@ import {
 
 const CAPABILITY_PATTERN = /^[a-z][a-z0-9]*(?:[._-][a-z0-9]+)*$/;
 
+const SOURCE_LABEL: Record<string, string> = {
+  invite: "邀请码",
+  plan: "套餐",
+  manual: "手动分配",
+};
+
+function sourceLabel(source: string): string {
+  return SOURCE_LABEL[source] ?? "手动分配";
+}
+
 export function AdminCapabilitiesPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const accountId = searchParams.get("accountId");
@@ -58,39 +67,53 @@ export function AdminCapabilitiesPage() {
 
   const accountsQuery = useAdminAccounts({ page: 1, pageSize: 20, search: debouncedSearch });
   const accounts = useMemo(() => accountsQuery.data?.items ?? [], [accountsQuery.data]);
-  const selected = accounts.find((account) => account.id === accountId);
+  const selected = accounts.find((account) => account.id === accountId) ?? null;
 
   const capabilitiesQuery = useAdminCapabilities(accountId);
   const [revokeTarget, setRevokeTarget] = useState<Capability | null>(null);
+  const revoke = useAdminRevokeCapability();
 
   return (
-    <div className="flex flex-col gap-4">
-      <div>
-        <h1 className="cn-font-heading text-lg font-semibold">功能分配</h1>
-        <p className="text-sm text-muted-foreground">
-          为账户授予或回收功能能力；价格与套餐永不出现在这里（客观计量，计价在合同侧）。
-        </p>
-      </div>
+    <>
+      <PageHeader
+        title="能力分配"
+        description="为账户授予、回收功能能力；能力决定账户可使用的功能范围。"
+      />
 
       <Card>
         <CardHeader>
-          <CardTitle className="text-base">选择账户</CardTitle>
+          <CardTitle>选择账户</CardTitle>
           <CardDescription>可按用户名 / 显示名 / 邮箱搜索。</CardDescription>
         </CardHeader>
         <CardContent className="flex flex-col gap-3">
           {accountsQuery.isError && (
             <Alert variant="destructive">
-              <AlertTitle>账户加载失败</AlertTitle>
-              <AlertDescription>{errorMessage(accountsQuery.error)}</AlertDescription>
+              <AlertTitle>账户暂时无法加载</AlertTitle>
+              <AlertDescription>
+                {errorMessage(accountsQuery.error)}
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="ml-2"
+                  onClick={() => void accountsQuery.refetch()}
+                >
+                  重试
+                </Button>
+              </AlertDescription>
             </Alert>
           )}
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
-            <Input
-              className="sm:max-w-xs"
-              placeholder="搜索账户"
-              value={search}
-              onChange={(event) => setSearch(event.target.value)}
-            />
+            <InputGroup className="sm:max-w-xs">
+              <InputGroupAddon>
+                <SearchIcon />
+              </InputGroupAddon>
+              <InputGroupInput
+                placeholder="搜索账户"
+                aria-label="搜索账户"
+                value={search}
+                onChange={(event) => setSearch(event.target.value)}
+              />
+            </InputGroup>
             <Select
               value={accountId ?? ""}
               onValueChange={(value) => setSearchParams({ accountId: String(value) }, { replace: true })}
@@ -121,8 +144,9 @@ export function AdminCapabilitiesPage() {
             <p className="text-sm text-muted-foreground">
               正在管理：
               <span className="font-medium text-foreground">
-                {selected ? `${selected.username}（${selected.displayName}）` : accountId}
+                {selected ? `${selected.username}（${selected.displayName}）` : "已选账户"}
               </span>
+              {!selected && !accountsQuery.isPending ? "（可用上方搜索框查找）" : null}
             </p>
           )}
         </CardContent>
@@ -130,7 +154,7 @@ export function AdminCapabilitiesPage() {
 
       <Card>
         <CardHeader>
-          <CardTitle className="text-base">能力清单</CardTitle>
+          <CardTitle>能力清单</CardTitle>
           <CardDescription>含已过期项；来源与有效期随行展示。</CardDescription>
         </CardHeader>
         <CardContent className="flex flex-col gap-3">
@@ -145,24 +169,15 @@ export function AdminCapabilitiesPage() {
               </EmptyHeader>
             </Empty>
           ) : capabilitiesQuery.isPending ? (
-            <div className="flex items-center gap-2 text-sm text-muted-foreground">
+            <div className="flex items-center gap-2 text-sm text-muted-foreground" role="status">
               <Spinner /> 加载能力清单…
             </div>
           ) : capabilitiesQuery.isError ? (
-            <Alert variant="destructive">
-              <AlertTitle>能力清单加载失败</AlertTitle>
-              <AlertDescription>
-                {errorMessage(capabilitiesQuery.error)}
-                <Button
-                  variant="outline"
-                  size="sm"
-                  className="ml-2"
-                  onClick={() => void capabilitiesQuery.refetch()}
-                >
-                  重试
-                </Button>
-              </AlertDescription>
-            </Alert>
+            <ErrorState
+              title="能力清单暂时无法加载"
+              message={errorMessage(capabilitiesQuery.error)}
+              onRetry={() => void capabilitiesQuery.refetch()}
+            />
           ) : (capabilitiesQuery.data?.items.length ?? 0) === 0 ? (
             <Empty className="border border-dashed">
               <EmptyHeader>
@@ -170,7 +185,7 @@ export function AdminCapabilitiesPage() {
                   <SparklesIcon />
                 </EmptyMedia>
                 <EmptyTitle>该账户暂无能力</EmptyTitle>
-                <EmptyDescription>使用下方表单授予第一项能力。</EmptyDescription>
+                <EmptyDescription>使用下方「授予能力」为该账户添加第一项能力。</EmptyDescription>
               </EmptyHeader>
             </Empty>
           ) : (
@@ -180,12 +195,7 @@ export function AdminCapabilitiesPage() {
                   <ItemContent>
                     <ItemTitle className="font-mono">{capability.capability}</ItemTitle>
                     <ItemDescription>
-                      来源：
-                      {capability.source === "invite"
-                        ? "邀请码"
-                        : capability.source === "plan"
-                          ? "套餐"
-                          : "手动分配"}
+                      来源：{sourceLabel(capability.source)}
                       {capability.expiresAt
                         ? ` · 有效至 ${format(new Date(capability.expiresAt), "yyyy-MM-dd HH:mm")}`
                         : " · 永久有效"}
@@ -197,14 +207,16 @@ export function AdminCapabilitiesPage() {
                       ? "已过期"
                       : "生效中"}
                   </Badge>
-                  <Button
-                    variant="ghost"
-                    size="icon-sm"
-                    aria-label={`回收 ${capability.capability}`}
-                    onClick={() => setRevokeTarget(capability)}
-                  >
-                    <Trash2Icon />
-                  </Button>
+                  <ItemActions>
+                    <Button
+                      variant="ghost"
+                      size="icon-sm"
+                      aria-label={`回收 ${capability.capability}`}
+                      onClick={() => setRevokeTarget(capability)}
+                    >
+                      <Trash2Icon />
+                    </Button>
+                  </ItemActions>
                 </Item>
               ))}
             </ItemGroup>
@@ -218,14 +230,31 @@ export function AdminCapabilitiesPage() {
 
       <GrantCapabilityCard accountId={accountId} key={accountId ?? "none"} />
 
-      <RevokeCapabilityDialog
-        accountId={accountId}
-        target={revokeTarget}
+      {/* 回收能力：可逆（重授即可）→ 一句话确认，无需键入（design §3.1）。 */}
+      <ConfirmDestructive
+        open={revokeTarget !== null}
         onOpenChange={(open) => {
           if (!open) setRevokeTarget(null);
         }}
+        title="回收能力？"
+        description={<>将从该账户移除「{revokeTarget?.capability}」，立即生效；可重新授予。</>}
+        confirmLabel="回收能力"
+        pending={revoke.isPending}
+        onConfirm={() => {
+          if (!revokeTarget || !accountId) return;
+          revoke.mutate(
+            { accountId, capability: revokeTarget.capability },
+            {
+              onSuccess: () => {
+                toast.success(`已回收 ${revokeTarget.capability}`);
+                setRevokeTarget(null);
+              },
+              onError: (error) => toast.error(errorMessage(error)),
+            },
+          );
+        }}
       />
-    </div>
+    </>
   );
 }
 
@@ -235,30 +264,22 @@ function EffectiveCapabilitiesCard({ accountId }: { accountId: string | null }) 
   return (
     <Card>
       <CardHeader>
-        <CardTitle className="text-base">有效能力（can(x)）</CardTitle>
-        <CardDescription>
-          子账号的有效能力＝父账号生效能力 ∪ 自身能力（同名以自身为准）；前端统一用
-          <span className="mx-1 font-mono text-xs">can(cap)</span>
-          判断，不区分账号类型。
-        </CardDescription>
+        <CardTitle>当前生效能力</CardTitle>
+        <CardDescription>子账号会继承其父账号的能力；同名能力以该账户自身设置为准。</CardDescription>
       </CardHeader>
       <CardContent>
         {!accountId ? (
           <p className="text-sm text-muted-foreground">先选择账户。</p>
         ) : query.isPending ? (
-          <div className="flex items-center gap-2 text-sm text-muted-foreground">
-            <Spinner /> 加载有效能力…
+          <div className="flex items-center gap-2 text-sm text-muted-foreground" role="status">
+            <Spinner /> 加载生效能力…
           </div>
         ) : query.isError ? (
-          <Alert variant="destructive">
-            <AlertTitle>有效能力加载失败</AlertTitle>
-            <AlertDescription>
-              {errorMessage(query.error)}
-              <Button variant="outline" size="sm" className="ml-2" onClick={() => void query.refetch()}>
-                重试
-              </Button>
-            </AlertDescription>
-          </Alert>
+          <ErrorState
+            title="生效能力暂时无法加载"
+            message={errorMessage(query.error)}
+            onRetry={() => void query.refetch()}
+          />
         ) : effective.length === 0 ? (
           <p className="text-sm text-muted-foreground">该账户当前没有生效能力。</p>
         ) : (
@@ -297,8 +318,7 @@ function BulkCapabilitiesCard({ accountId }: { accountId: string | null }) {
   }, [accountId, ownItems]);
 
   const names = useMemo(
-    () =>
-      [...new Set([...ownItems, ...effectiveItems].map((item) => item.capability))].sort(),
+    () => [...new Set([...ownItems, ...effectiveItems].map((item) => item.capability))].sort(),
     [ownItems, effectiveItems],
   );
 
@@ -346,29 +366,24 @@ function BulkCapabilitiesCard({ accountId }: { accountId: string | null }) {
   return (
     <Card>
       <CardHeader>
-        <CardTitle className="text-base">整套保存</CardTitle>
+        <CardTitle>整套保存</CardTitle>
         <CardDescription>
           勾选＝该账户的直接能力全集；未勾选的能力会被回收，已勾选项保留原有效期。
-          继承自父账号的能力无需勾选也会继续生效。
         </CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-3">
         {!accountId ? (
           <p className="text-sm text-muted-foreground">先选择账户。</p>
         ) : query.isPending ? (
-          <div className="flex items-center gap-2 text-sm text-muted-foreground">
+          <div className="flex items-center gap-2 text-sm text-muted-foreground" role="status">
             <Spinner /> 加载能力…
           </div>
         ) : query.isError ? (
-          <Alert variant="destructive">
-            <AlertTitle>能力清单加载失败</AlertTitle>
-            <AlertDescription>
-              为避免误清空能力，整套保存已禁用。
-              <Button variant="outline" size="sm" className="ml-2" onClick={() => void query.refetch()}>
-                重试
-              </Button>
-            </AlertDescription>
-          </Alert>
+          <ErrorState
+            title="能力清单暂时无法加载"
+            message="为避免误清空能力，整套保存已禁用。"
+            onRetry={() => void query.refetch()}
+          />
         ) : names.length === 0 ? (
           <p className="text-sm text-muted-foreground">暂无能力，可在下方添加自定义能力。</p>
         ) : (
@@ -418,8 +433,7 @@ function BulkCapabilitiesCard({ accountId }: { accountId: string | null }) {
 
         <div className="flex items-center gap-2">
           <Button onClick={save} disabled={!accountId || !query.data || put.isPending}>
-            {put.isPending && <Spinner />}
-            <SaveIcon data-icon="inline-start" />
+            {put.isPending ? <Spinner data-icon="inline-start" /> : <SaveIcon data-icon="inline-start" />}
             保存（{selected.size} 项）
           </Button>
           <span className="text-xs text-muted-foreground">
@@ -465,8 +479,8 @@ function GrantCapabilityCard({ accountId }: { accountId: string | null }) {
   return (
     <Card>
       <CardHeader>
-        <CardTitle className="text-base">授予能力</CardTitle>
-        <CardDescription>已存在的同名能力将被覆盖更新（来源＝手动分配）。</CardDescription>
+        <CardTitle>授予能力</CardTitle>
+        <CardDescription>已存在的同名能力将被覆盖更新。</CardDescription>
       </CardHeader>
       <CardContent>
         <FieldGroup className="grid gap-4 sm:grid-cols-2">
@@ -501,63 +515,14 @@ function GrantCapabilityCard({ accountId }: { accountId: string | null }) {
             ) : (
               <SparklesIcon data-icon="inline-start" />
             )}
-            授予
+            授予能力
           </Button>
-          {!accountId && (
-            <span className="text-sm text-muted-foreground">请先选择账户</span>
-          )}
-          <Button variant="link" className="ml-auto" render={<Link to="/admin/accounts" />} nativeButton={false}>
+          {!accountId && <span className="text-sm text-muted-foreground">请先选择账户</span>}
+          <Button variant="link" className="ml-auto" render={<Link to="/users" />} nativeButton={false}>
             去账户管理
           </Button>
         </div>
       </CardContent>
     </Card>
-  );
-}
-
-function RevokeCapabilityDialog({
-  accountId,
-  target,
-  onOpenChange,
-}: {
-  accountId: string | null;
-  target: Capability | null;
-  onOpenChange: (open: boolean) => void;
-}) {
-  const revoke = useAdminRevokeCapability();
-  return (
-    <AlertDialog open={target !== null} onOpenChange={onOpenChange}>
-      <AlertDialogContent>
-        <AlertDialogHeader>
-          <AlertDialogTitle>回收能力？</AlertDialogTitle>
-          <AlertDialogDescription>
-            将从该账户移除「{target?.capability}」，立即生效。
-          </AlertDialogDescription>
-        </AlertDialogHeader>
-        <AlertDialogFooter>
-          <AlertDialogCancel>取消</AlertDialogCancel>
-          <AlertDialogAction
-            variant="destructive"
-            disabled={revoke.isPending}
-            onClick={() => {
-              if (!target || !accountId) return;
-              revoke.mutate(
-                { accountId, capability: target.capability },
-                {
-                  onSuccess: () => {
-                    toast.success("已回收");
-                    onOpenChange(false);
-                  },
-                  onError: (error) => toast.error(errorMessage(error)),
-                },
-              );
-            }}
-          >
-            {revoke.isPending && <Spinner data-icon="inline-start" />}
-            确认回收
-          </AlertDialogAction>
-        </AlertDialogFooter>
-      </AlertDialogContent>
-    </AlertDialog>
   );
 }
