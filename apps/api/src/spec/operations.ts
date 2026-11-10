@@ -19,7 +19,8 @@
  * - 标准字段：`operationId` / `method` / `path`（Hono 风格 `:param`）/ `tags`（组路径，
  *   首段即根命令）/ `summary` / `parameters` / `requestBody` / `responses`；
  * - 扩展键：`x-hive-audience`（每条操作都有）、`x-hive-name`（命令叶名）、
- *   `x-hive-scopes`（令牌 scope，波 A 填充）、错误响应上的 `x-hive-error-codes`（数组）。
+ *   `x-hive-scopes`（令牌 scope，`资源:动作`，按 auth/tokenScopes.ts v1 白名单映射；
+ *   admin 面标 `admin:*`＝个人令牌永不可达）、错误响应上的 `x-hive-error-codes`（数组）。
  */
 import { SERVICE_SLUGS, TARGET_KINDS } from "@fde2e-hive/shared";
 import { z } from "zod";
@@ -102,7 +103,7 @@ export const OperationSpecSchema = z.object({
   /** 命令组路径（首段=根命令；同时作为 OpenAPI tags） */
   tags: z.array(z.string().regex(/^[a-z][a-z0-9-]*$/)).min(1),
   audience: z.enum(AUDIENCES),
-  /** 令牌 scope 名单（波 A 填充；此处留位，§5.2 scope 白名单） */
+  /** 令牌 scope 名单（`资源:动作`；白名单见 ../auth/tokenScopes.ts；admin 面＝`admin:*`） */
   scopes: z.array(z.string().min(1)).default([]),
   /** 破坏性操作（释放/吊销/封禁/重置密码/删除）：CLI 生成器据此注入 `--force/-f` 确认 */
   destructive: z.boolean().default(false),
@@ -594,6 +595,7 @@ export const OPERATIONS: OperationSpec[] = defineOperations([
     name: "me",
     tags: ["accounts"],
     audience: "user",
+    scopes: ["account:read"],
     response: {
       description: "当前账号快照",
       fields: [
@@ -650,6 +652,7 @@ export const OPERATIONS: OperationSpec[] = defineOperations([
     name: "list",
     tags: ["accounts", "sub"],
     audience: "user",
+    scopes: ["account:read"],
     query: [
       str("parentAccountId", { description: "父账号过滤（admin 可用；主账号缺省＝自己）" }),
       str("search", { description: "用户名/显示名搜索" }),
@@ -722,6 +725,7 @@ export const OPERATIONS: OperationSpec[] = defineOperations([
     name: "options",
     tags: ["domains"],
     audience: "user",
+    scopes: ["domains:read"],
     response: {
       description: "选项单一信源",
       fields: [
@@ -744,6 +748,7 @@ export const OPERATIONS: OperationSpec[] = defineOperations([
     name: "create",
     tags: ["domains"],
     audience: "user",
+    scopes: ["domains:write"],
     body: [
       str("serviceSlug", { required: true, enum: [...SERVICE_SLUGS], description: "服务名（白名单）" }),
       str("targetKind", { required: true, enum: [...TARGET_KINDS] }),
@@ -774,6 +779,7 @@ export const OPERATIONS: OperationSpec[] = defineOperations([
     name: "list",
     tags: ["domains"],
     audience: "user",
+    scopes: ["domains:read"],
     query: [
       str("all", { enum: ["true", "false"], description: "admin：全库（缺省仅自己）" }),
       str("userId", { description: "admin：按账号过滤" }),
@@ -808,6 +814,7 @@ export const OPERATIONS: OperationSpec[] = defineOperations([
     name: "release",
     tags: ["domains"],
     audience: "user",
+    scopes: ["domains:write"],
     destructive: true,
     pathParams: [str("id", { required: true, format: "uuid", description: "域名 ID" })],
     response: {
@@ -836,6 +843,7 @@ export const OPERATIONS: OperationSpec[] = defineOperations([
     name: "options",
     tags: ["tunnels"],
     audience: "user",
+    scopes: ["tunnels:read"],
     response: {
       description: "选项单一信源",
       fields: [
@@ -867,6 +875,7 @@ export const OPERATIONS: OperationSpec[] = defineOperations([
     name: "create",
     tags: ["tunnels"],
     audience: "user",
+    scopes: ["tunnels:write"],
     body: [
       str("serviceSlug", { required: true, enum: [...SERVICE_SLUGS] }),
       str("targetHost", { description: "目标主机（缺省＝服务端默认）" }),
@@ -903,6 +912,7 @@ export const OPERATIONS: OperationSpec[] = defineOperations([
     name: "list",
     tags: ["tunnels"],
     audience: "user",
+    scopes: ["tunnels:read"],
     query: [
       str("all", { enum: ["true", "false"], description: "admin：全库（缺省仅自己）" }),
       str("userId", { description: "admin：按账号过滤" }),
@@ -937,6 +947,7 @@ export const OPERATIONS: OperationSpec[] = defineOperations([
     name: "revoke",
     tags: ["tunnels"],
     audience: "user",
+    scopes: ["tunnels:write"],
     destructive: true,
     pathParams: [str("id", { required: true, format: "uuid", description: "通道 ID" })],
     response: {
@@ -968,6 +979,7 @@ export const OPERATIONS: OperationSpec[] = defineOperations([
     name: "get",
     tags: ["turn", "credentials"],
     audience: "user",
+    scopes: ["turn:read"],
     response: {
       description: "临时凭证（只签当前账号；不入库不落日志）",
       fields: [
@@ -1006,6 +1018,7 @@ export const OPERATIONS: OperationSpec[] = defineOperations([
     name: "list",
     tags: ["admin", "accounts"],
     audience: "admin",
+    scopes: ["admin:*"],
     query: [
       str("search", { description: "用户名/显示名搜索" }),
       int("page", { description: "页码（缺省 1）" }),
@@ -1045,6 +1058,7 @@ export const OPERATIONS: OperationSpec[] = defineOperations([
     name: "create",
     tags: ["admin", "accounts"],
     audience: "admin",
+    scopes: ["admin:*"],
     body: [
       str("username", { required: true }),
       str("displayName", { description: "显示名（缺省＝用户名）" }),
@@ -1076,6 +1090,7 @@ export const OPERATIONS: OperationSpec[] = defineOperations([
     name: "ban",
     tags: ["admin", "accounts"],
     audience: "admin",
+    scopes: ["admin:*"],
     destructive: true,
     pathParams: [str("id", { required: true, format: "uuid", description: "账号 ID" })],
     body: [str("reason", { description: "封禁原因（可查询、可对账）" })],
@@ -1095,6 +1110,7 @@ export const OPERATIONS: OperationSpec[] = defineOperations([
     name: "unban",
     tags: ["admin", "accounts"],
     audience: "admin",
+    scopes: ["admin:*"],
     pathParams: [str("id", { required: true, format: "uuid", description: "账号 ID" })],
     response: { description: "已解禁", fields: [bool("ok", { required: true })] },
     errors: [ORIGIN_ERROR, error(404, ErrorCodes.E_NOT_FOUND), ...ADMIN_ERRORS],
@@ -1107,6 +1123,7 @@ export const OPERATIONS: OperationSpec[] = defineOperations([
     name: "reset-initial-password",
     tags: ["admin", "accounts"],
     audience: "admin",
+    scopes: ["admin:*"],
     destructive: true,
     pathParams: [str("id", { required: true, format: "uuid", description: "账号 ID" })],
     response: {
@@ -1123,6 +1140,7 @@ export const OPERATIONS: OperationSpec[] = defineOperations([
     name: "get",
     tags: ["admin", "accounts", "capabilities"],
     audience: "admin",
+    scopes: ["admin:*"],
     pathParams: [str("id", { required: true, format: "uuid", description: "账号 ID" })],
     response: {
       description: "能力快照",
@@ -1143,6 +1161,7 @@ export const OPERATIONS: OperationSpec[] = defineOperations([
     name: "set",
     tags: ["admin", "accounts", "capabilities"],
     audience: "admin",
+    scopes: ["admin:*"],
     pathParams: [str("id", { required: true, format: "uuid", description: "账号 ID" })],
     body: [
       arr("grants", {
@@ -1177,6 +1196,7 @@ export const OPERATIONS: OperationSpec[] = defineOperations([
     name: "grant",
     tags: ["admin", "accounts", "capabilities"],
     audience: "admin",
+    scopes: ["admin:*"],
     pathParams: [str("id", { required: true, format: "uuid", description: "账号 ID" })],
     body: [
       str("capability", { required: true, description: "能力名（同 SET 规则）" }),
@@ -1201,6 +1221,7 @@ export const OPERATIONS: OperationSpec[] = defineOperations([
     name: "revoke",
     tags: ["admin", "accounts", "capabilities"],
     audience: "admin",
+    scopes: ["admin:*"],
     destructive: true,
     pathParams: [
       str("id", { required: true, format: "uuid", description: "账号 ID" }),
@@ -1217,6 +1238,7 @@ export const OPERATIONS: OperationSpec[] = defineOperations([
     name: "create",
     tags: ["admin", "invites"],
     audience: "admin",
+    scopes: ["admin:*"],
     body: [
       str("note", { description: "备注（≤200）" }),
       int("maxUses", { description: "可用次数 1-100（缺省 1）" }),
@@ -1237,6 +1259,7 @@ export const OPERATIONS: OperationSpec[] = defineOperations([
     name: "list",
     tags: ["admin", "invites"],
     audience: "admin",
+    scopes: ["admin:*"],
     query: [
       int("page", { description: "页码（缺省 1）" }),
       int("pageSize", { description: "每页条数（缺省 20）" }),
@@ -1260,6 +1283,7 @@ export const OPERATIONS: OperationSpec[] = defineOperations([
     name: "revoke",
     tags: ["admin", "invites"],
     audience: "admin",
+    scopes: ["admin:*"],
     destructive: true,
     pathParams: [str("id", { required: true, format: "uuid", description: "邀请码 ID" })],
     response: {
@@ -1281,6 +1305,7 @@ export const OPERATIONS: OperationSpec[] = defineOperations([
     name: "get",
     tags: ["admin", "settings", "auth"],
     audience: "admin",
+    scopes: ["admin:*"],
     response: {
       description: "当前设置",
       fields: [
@@ -1298,6 +1323,7 @@ export const OPERATIONS: OperationSpec[] = defineOperations([
     name: "set",
     tags: ["admin", "settings", "auth"],
     audience: "admin",
+    scopes: ["admin:*"],
     body: [
       str("registrationMode", { enum: ["open", "invite", "closed"] }),
       int("initialPasswordTtlHours", { description: "1-720 小时" }),

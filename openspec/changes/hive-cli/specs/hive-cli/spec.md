@@ -9,7 +9,7 @@ hive API 的机器可读操作目录（`apps/api/src/spec/operations.ts`）SHALL
 `src/commands/_generated/` SHALL 仅由该产物生成且 MUST NOT 手改（生成前整体清理重写）。
 CI MUST 在重跑「目录 → OpenAPI → CLI 生成」后检查零漂移（含 untracked），MUST 校验
 操作目录的 operationId 集合与实际注册路由集合一致。每条操作 SHALL 携带
-`audience ∈ cli|admin|internal` 与 `scopes[]`；`internal` MUST NOT 生成用户命令树；
+`audience ∈ public|user|admin|internal` 与 `scopes[]`；`internal` MUST NOT 生成用户命令树；
 面向用户的字段名 MUST NOT 占用 CLI 保留名（生成期报错并点名操作与字段）。
 
 #### Scenario: 生成物漂移即红
