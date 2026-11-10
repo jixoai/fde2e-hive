@@ -130,6 +130,15 @@ pnpm dev:tunnel-worker                               # http://127.0.0.1:15470
 - 本地全链路实证：`pnpm e2e:tunnel`（docker compose 起 frps+frpc+echo；断言 200→吊销 404
   →配额 409→审计行；自动清理，保留 `hive-dev-db`）。
 
+### Hive CLI（规格：change `hive-cli`）
+
+- 聚合型 CLI：管理 hive 自身资源（命令树由 API 操作目录**生成**）＋ `hive <product> …`
+  派发各产品 CLI（`hive-<product>` / 注册表 / 项目 node_modules；透传 stdio 与退出码）；
+  体验与接口契约对齐 Cloudflare `cf`（JSON 默认输出、`hive cli search`、`hive schema`）。
+- 规格在 `openspec/changes/hive-cli/`（proposal / design / tasks / specs）；实现另立实施记录。
+- 先决件：API 令牌（better-auth `apiKey` 插件 + `/api/tokens` 包装路由）＋ 机器可读
+  操作目录（OpenAPI 产出 + CI 三连漂移门）；拟落地包 `apps/cli`（bin=`hive`）。
+
 ### 测试
 
 ```bash
