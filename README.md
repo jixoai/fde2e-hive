@@ -136,14 +136,19 @@ pnpm dev:tunnel-worker                               # http://127.0.0.1:15470
   派发各产品 CLI（`hive-<product>` / 注册表 / 项目 node_modules；透传 stdio 与退出码）；
   体验与接口契约对齐 Cloudflare `cf`（JSON 默认输出、`hive cli search`、`hive schema`）。
 - 规格在 `openspec/changes/hive-cli/`（proposal / design / tasks / specs）；实现另立实施记录。
-- 先决件：API 令牌（better-auth `apiKey` 插件 + `/api/tokens` 包装路由）＋ 机器可读
-  操作目录（OpenAPI 产出 + CI 三连漂移门）；拟落地包 `apps/cli`（bin=`hive`）。
+- 先决件 ① API 令牌（better-auth `apiKey` 插件 + `/api/tokens` 包装路由）；② 机器可读
+  **操作目录已落地**：`apps/api/src/spec/operations.ts` → committed
+  `openapi/hive.openapi.json`（OpenAPI 3.1）——契约与更新流程见 `openapi/README.md`，
+  双门＝`pnpm spec:check`（emit 漂移门 + 目录↔实际注册路由完整性门）。拟落地包
+  `apps/cli`（bin=`hive`）。
 
 ### 测试
 
 ```bash
 pnpm typecheck        # apps/api + apps/web + apps/site-worker + apps/tunnel-worker + apps/webrtc-worker + packages/shared 均 0 错
 pnpm test             # api + site-worker + tunnel-worker + webrtc-worker + web 全量（对真 PG；自动建库 + 迁移）
+pnpm spec:check       # 操作目录 → OpenAPI 漂移门 + 目录↔实际注册路由完整性门（零外部依赖）
+pnpm spec:test        # 操作目录/OpenAPI 套件的 node --test（幂等/负例/完整性门）
 # 隔离库（多会话并行时用独立库名，不与他人共享 hive_test）：
 # TEST_DATABASE_URL=postgres://hive:hive@127.0.0.1:15432/hive_test_site pnpm --filter @fde2e-hive/site-worker test
 # TEST_DATABASE_URL=postgres://hive:hive@127.0.0.1:15432/hive_test_tunnel pnpm --filter @fde2e-hive/tunnel-worker test
@@ -217,6 +222,9 @@ apps/api/src/auth/   引擎实例（插件/钩子）+ 薄封装路由 + 强改�
 apps/api/src/db/     连接池与迁移 runner（schema_migrations，逐文件单事务）
 apps/api/src/domain/ Hive 域表访问（invites/redemptions/capabilities/auth_events/settings）
 apps/api/src/http/   路由装配与中间件（Origin → 限流 → 会话 → 强改密门）
+apps/api/src/spec/   操作目录单一信源（operations.ts；spec:emit/spec:check 的输入）
+scripts/             spec:emit（OpenAPI 产出）/ spec:check（漂移+完整性门）及其 node --test 套件
+openapi/             committed OpenAPI 3.1 产物（hive.openapi.json；禁手改，见其 README）
 db/migrations/       编号 SQL：0001 引擎核心表（生成固化）＋ 0002 Hive 域表＋
                      0003 租户域名（S2）＋ 0004 WebRTC 二期控制面（凭证/配额/审计）
 ```
