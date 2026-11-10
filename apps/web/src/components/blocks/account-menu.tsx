@@ -1,10 +1,18 @@
 // FDE2E Hive web —— 账户菜单（顶栏与侧栏页脚共用的**同一份**菜单内容）
 //
 // 组合官方件：DropdownMenu + Avatar + Button。身份区显示用户名/显示名，动作区给
-// 「我的账户」「账户管理」（仅 admin）与「退出登录」（destructive）。
+// 「我的账户」「我的 WebRTC」「账户管理」（仅 admin）与「退出登录」（destructive）。
 // 单一实现两处呈现（顶栏头像菜单 / 侧栏页脚 NavUser），避免两份菜单各自漂移。
+// 「我的 WebRTC」入口为 spec webrtc-turn-selfservice「我的 WebRTC 页面」所要求
+// （账户中心与顶栏用户菜单 SHALL 有入口）——G1 壳层重做时遗漏，此处补回。
 import { Link, useNavigate } from "react-router";
-import { ChevronsUpDownIcon, CircleUserRoundIcon, LogOutIcon, UsersIcon } from "lucide-react";
+import {
+  ChevronsUpDownIcon,
+  CircleUserRoundIcon,
+  LogOutIcon,
+  RadioTowerIcon,
+  UsersIcon,
+} from "lucide-react";
 
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
@@ -49,6 +57,10 @@ function AccountMenuContent({ account, isAdmin }: { account: Account; isAdmin: b
         <DropdownMenuItem render={<Link to="/account" />}>
           <CircleUserRoundIcon />
           我的账户
+        </DropdownMenuItem>
+        <DropdownMenuItem render={<Link to="/webrtc" />}>
+          <RadioTowerIcon />
+          我的 WebRTC
         </DropdownMenuItem>
         {isAdmin && (
           <DropdownMenuItem render={<Link to="/users" />}>
