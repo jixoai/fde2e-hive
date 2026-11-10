@@ -45,7 +45,10 @@ export function createAuthWorkerApp(deps: AppDeps): Hono<AppEnv> {
 
   /**
    * 服务级会话核验。返回账号快照（banned/mustChangePassword 只作标志，由消费方决策）：
-   * - 服务签名失败 → 401 E_SERVICE_AUTH；`SERVICE_SECRET` 缺失 → 503（不静默放开）；
+   * - 请求体＝`{"cookie":"<原始 Cookie 头值>"}`——**Cookie 走 body 不走独立头**，签名覆盖 body hash，
+   *   从而把会话凭据本身绑进签名（复核 H1 加固：独立 Cookie 头可被 ±5min 内重放至他人凭据）；
+   * - 验签用**原始 request-target**（未解码路径）；签名失败 → 401 E_SERVICE_AUTH；
+   *   body 非法/缺 cookie 字段 → 400 E_VALIDATION；`SERVICE_SECRET` 缺失 → 503（不静默放开）；
    * - 无/过期/已吊销会话或账号行不存在 → 401 E_INVALID_SESSION；
    * - 限流：按 IP 60/min（独立桶），超限 429 + Retry-After。
    */
@@ -58,7 +61,9 @@ export function createAuthWorkerApp(deps: AppDeps): Hono<AppEnv> {
     );
     if (!limited.allowed) return rateLimitedResponse(c, limited.retryAfterSec);
 
-    // 2) 服务签名（共享规范：x-hive-ts/x-hive-sign，覆盖 method/path/body hash，±5min）
+    // 2) 服务签名（共享规范：x-hive-ts/x-hive-sign，覆盖 method/path/body hash，±5min）。
+    //    路径一律取原始 request-target（`new URL().pathname` 不做 %-解码；复核 H2 加固：
+    //    解码后路径会让 `/v1/%69ntrospect` 用 `/v1/introspect` 的签名通过验签）。
     if (!config.serviceSecret) {
       throw new ApiError(
         503,
@@ -67,11 +72,11 @@ export function createAuthWorkerApp(deps: AppDeps): Hono<AppEnv> {
       );
     }
     const rawBody = await c.req.raw.clone().text();
-    const search = new URL(c.req.url).search;
+    const rawUrl = new URL(c.req.url);
     const verified = verifyServiceRequest({
       secret: config.serviceSecret,
       method: c.req.method,
-      path: `${c.req.path}${search}`,
+      path: `${rawUrl.pathname}${rawUrl.search}`,
       body: rawBody,
       timestampHeader: c.req.header("x-hive-ts"),
       signatureHeader: c.req.header("x-hive-sign"),
@@ -83,15 +88,28 @@ export function createAuthWorkerApp(deps: AppDeps): Hono<AppEnv> {
       });
     }
 
-    // 3) 引擎核验（会话真值唯一来源）：只转发 Cookie 头，不解析 token、不用 cookie 缓存
-    const cookie = c.req.header("cookie");
-    if (!cookie) throw new ApiError(401, ErrorCodes.E_INVALID_SESSION, "会话无效或已过期");
+    // 3) 取被核验的会话凭据（签名已覆盖 body；此处只做形状校验）。
+    //    长度上限防滥用放大；超限/畸形一律 400，与「无会话」的 401 语义区分。
+    let payload: unknown;
+    try {
+      payload = JSON.parse(rawBody);
+    } catch {
+      throw new ApiError(400, ErrorCodes.E_VALIDATION, "请求体须为 JSON 对象");
+    }
+    const record =
+      payload !== null && typeof payload === "object" ? (payload as Record<string, unknown>) : null;
+    const cookie = record && typeof record.cookie === "string" ? record.cookie.trim() : "";
+    if (cookie.length === 0 || cookie.length > 16_384) {
+      throw new ApiError(400, ErrorCodes.E_VALIDATION, "cookie 字段缺失或长度非法");
+    }
+
+    // 4) 引擎核验（会话真值唯一来源）：只转发 Cookie，不解析 token、不用 cookie 缓存
     const headers = new Headers();
     headers.set("cookie", cookie);
     const session = (await auth.api.getSession({ headers })) as SessionBundle | null;
     if (!session) throw new ApiError(401, ErrorCodes.E_INVALID_SESSION, "会话无效或已过期");
 
-    // 4) 账号权威读 + 有效能力集（子账号含父账号继承；仅未过期行）
+    // 5) 账号权威读 + 有效能力集（子账号含父账号继承；仅未过期行）
     const account = await getAccountById(pool, session.user.id);
     if (!account) throw new ApiError(401, ErrorCodes.E_INVALID_SESSION, "会话无效或已过期");
     const banned = isSessionBanned({

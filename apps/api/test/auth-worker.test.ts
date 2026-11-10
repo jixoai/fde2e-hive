@@ -48,6 +48,11 @@ function cookieValueOf(cookieHeader: string): string {
   return eq < 0 ? cookieHeader : cookieHeader.slice(eq + 1).split(";")[0] ?? "";
 }
 
+/** introspect 请求体（Cookie 走 body：签名覆盖 body hash，凭据与签名绑定） */
+function introspectBody(cookie: string): string {
+  return JSON.stringify({ cookie });
+}
+
 /** 生成服务签名头（共享规范：x-hive-ts / x-hive-sign） */
 function signHeaders(input: {
   method?: string;
@@ -119,8 +124,8 @@ describe("auth worker 面：/v1/introspect 正常路径", () => {
       grantedBy: null,
     });
 
-    const res = await serviceClient("10.81.0.2").post("/v1/introspect", undefined, {
-      headers: { ...signHeaders({}), cookie },
+    const res = await serviceClient("10.81.0.2").post("/v1/introspect", { cookie }, {
+      headers: { ...signHeaders({ body: introspectBody(cookie) }), cookie },
     });
     expect(res.status).toBe(200);
     const body = asRecord(res.body);
@@ -171,8 +176,8 @@ describe("auth worker 面：/v1/introspect 正常路径", () => {
     expect(login.status).toBe(200);
     const cookie = cookieHeaderFrom(login.setCookies);
 
-    const res = await serviceClient("10.81.1.3").post("/v1/introspect", undefined, {
-      headers: { ...signHeaders({}), cookie },
+    const res = await serviceClient("10.81.1.3").post("/v1/introspect", { cookie }, {
+      headers: { ...signHeaders({ body: introspectBody(cookie) }), cookie },
     });
     expect(res.status).toBe(200);
     const account = asRecord(asRecord(res.body).account);
@@ -188,9 +193,9 @@ describe("auth worker 面：/v1/introspect 正常路径", () => {
 describe("auth worker 面：服务签名负例", () => {
   it("签名不符 → 401 E_SERVICE_AUTH（reason=bad_signature）", async () => {
     const { cookie } = await registerUser("10.82.0.1", "awneg01");
-    const res = await serviceClient("10.82.0.2").post("/v1/introspect", undefined, {
+    const res = await serviceClient("10.82.0.2").post("/v1/introspect", { cookie }, {
       headers: {
-        ...signHeaders({ secretOverride: "wrong-secret-0123456789abcdef0123456789abcdef" }),
+        ...signHeaders({ secretOverride: "wrong-secret-0123456789abcdef0123456789abcdef", body: introspectBody(cookie) }),
         cookie,
       },
     });
@@ -202,8 +207,8 @@ describe("auth worker 面：服务签名负例", () => {
 
   it("时间戳超窗（-10min）→ 401 E_SERVICE_AUTH（reason=expired）", async () => {
     const { cookie } = await registerUser("10.82.1.1", "awneg02");
-    const res = await serviceClient("10.82.1.2").post("/v1/introspect", undefined, {
-      headers: { ...signHeaders({ timestampMs: Date.now() - 10 * 60_000 }), cookie },
+    const res = await serviceClient("10.82.1.2").post("/v1/introspect", { cookie }, {
+      headers: { ...signHeaders({ timestampMs: Date.now() - 10 * 60_000, body: introspectBody(cookie) }), cookie },
     });
     expect(res.status).toBe(401);
     const body = asRecord(res.body);
@@ -213,7 +218,7 @@ describe("auth worker 面：服务签名负例", () => {
 
   it("body 篡改（签名覆盖非空 body，实际发送空 body）→ 401 E_SERVICE_AUTH", async () => {
     const { cookie } = await registerUser("10.82.2.1", "awneg03");
-    const res = await serviceClient("10.82.2.2").post("/v1/introspect", undefined, {
+    const res = await serviceClient("10.82.2.2").post("/v1/introspect", { cookie }, {
       headers: { ...signHeaders({ body: '{"probe":true}' }), cookie },
     });
     expect(res.status).toBe(401);
@@ -222,7 +227,7 @@ describe("auth worker 面：服务签名负例", () => {
 
   it("缺签名头 → 401 E_SERVICE_AUTH（reason=missing_headers）", async () => {
     const { cookie } = await registerUser("10.82.3.1", "awneg04");
-    const res = await serviceClient("10.82.3.2").post("/v1/introspect", undefined, {
+    const res = await serviceClient("10.82.3.2").post("/v1/introspect", { cookie }, {
       headers: { cookie },
     });
     expect(res.status).toBe(401);
@@ -236,8 +241,8 @@ describe("auth worker 面：服务签名负例", () => {
     try {
       const res = await new TestClient(withoutSecret.app, { ip: "10.82.4.1" }).post(
         "/v1/introspect",
-        undefined,
-        { headers: signHeaders({ secretOverride: secret }) },
+        {},
+        { headers: signHeaders({ body: "{}", secretOverride: secret }) },
       );
       expect(res.status).toBe(503);
       expect(asRecord(res.body).code).toBe("E_UNAVAILABLE");
@@ -248,18 +253,29 @@ describe("auth worker 面：服务签名负例", () => {
 });
 
 describe("auth worker 面：会话负例与封禁语义", () => {
-  it("无 Cookie → 401 E_INVALID_SESSION", async () => {
-    const res = await serviceClient("10.83.0.1").post("/v1/introspect", undefined, {
-      headers: signHeaders({}),
+  it("请求体缺 cookie 字段（签名有效）→ 400 E_VALIDATION", async () => {
+    const res = await serviceClient("10.83.0.1").post("/v1/introspect", {}, {
+      headers: signHeaders({ body: "{}" }),
     });
-    expect(res.status).toBe(401);
-    expect(asRecord(res.body).code).toBe("E_INVALID_SESSION");
+    expect(res.status).toBe(400);
+    expect(asRecord(res.body).code).toBe("E_VALIDATION");
+  });
+
+  it("请求体非 JSON（签名有效、空 body）→ 400 E_VALIDATION", async () => {
+    const res = await serviceClient("10.83.0.1b").post("/v1/introspect", undefined, {
+      headers: signHeaders({ body: "" }),
+    });
+    expect(res.status).toBe(400);
+    expect(asRecord(res.body).code).toBe("E_VALIDATION");
   });
 
   it("伪造 Cookie（无对应会话）→ 401 E_INVALID_SESSION", async () => {
-    const res = await serviceClient("10.83.0.2").post("/v1/introspect", undefined, {
-      headers: { ...signHeaders({}), cookie: "{{SECRET_3m8vqk4n}}" },
-    });
+    const fakeCookie = "{{SECRET_3m8vqk4n}}";
+    const res = await serviceClient("10.83.0.2").post(
+      "/v1/introspect",
+      { cookie: fakeCookie },
+      { headers: signHeaders({ body: introspectBody(fakeCookie) }) },
+    );
     expect(res.status).toBe(401);
     expect(asRecord(res.body).code).toBe("E_INVALID_SESSION");
   });
@@ -272,8 +288,8 @@ describe("auth worker 面：会话负例与封禁语义", () => {
     });
     expect(changed.status).toBe(200);
 
-    const res = await serviceClient("10.83.1.2").post("/v1/introspect", undefined, {
-      headers: { ...signHeaders({}), cookie },
+    const res = await serviceClient("10.83.1.2").post("/v1/introspect", { cookie }, {
+      headers: { ...signHeaders({ body: introspectBody(cookie) }), cookie },
     });
     expect(res.status).toBe(401);
     expect(asRecord(res.body).code).toBe("E_INVALID_SESSION");
@@ -292,8 +308,8 @@ describe("auth worker 面：会话负例与封禁语义", () => {
     );
     expect(sessions.rows[0]?.n).toBeGreaterThanOrEqual(1);
 
-    const res = await serviceClient("10.83.2.2").post("/v1/introspect", undefined, {
-      headers: { ...signHeaders({}), cookie },
+    const res = await serviceClient("10.83.2.2").post("/v1/introspect", { cookie }, {
+      headers: { ...signHeaders({ body: introspectBody(cookie) }), cookie },
     });
     expect(res.status).toBe(200);
     const body = asRecord(res.body);
@@ -307,11 +323,20 @@ describe("auth worker 面：会话负例与封禁语义", () => {
 describe("auth worker 面：限流与凭据不外泄", () => {
   it("同 IP 第 61 次 → 429 E_RATE_LIMITED + Retry-After", async () => {
     const client = serviceClient("10.84.0.9");
+    const bogusCookie = "better-auth.session_token=bogusvalue.signature";
     for (let i = 0; i < 60; i += 1) {
-      const res = await client.post("/v1/introspect", undefined, { headers: signHeaders({}) });
-      expect(res.status).toBe(401); // 无 Cookie：签名字段本身正确，限流在验签之前计数
+      const res = await client.post(
+        "/v1/introspect",
+        { cookie: bogusCookie },
+        { headers: signHeaders({ body: introspectBody(bogusCookie) }) },
+      );
+      expect(res.status).toBe(401); // 签名有效但会话无效；限流在验签之前计数
     }
-    const blocked = await client.post("/v1/introspect", undefined, { headers: signHeaders({}) });
+    const blocked = await client.post(
+      "/v1/introspect",
+      { cookie: bogusCookie },
+      { headers: signHeaders({ body: introspectBody(bogusCookie) }) },
+    );
     expect(blocked.status).toBe(429);
     expect(asRecord(blocked.body).code).toBe("E_RATE_LIMITED");
     expect(blocked.headers.get("retry-after")).toBeTruthy();
@@ -331,12 +356,12 @@ describe("auth worker 面：限流与凭据不外泄", () => {
     let okBody = "";
     let badBody = "";
     try {
-      const ok = await serviceClient("10.85.0.2").post("/v1/introspect", undefined, {
-        headers: { ...signHeaders({}), cookie },
+      const ok = await serviceClient("10.85.0.2").post("/v1/introspect", { cookie }, {
+        headers: { ...signHeaders({ body: introspectBody(cookie) }), cookie },
       });
       okBody = JSON.stringify(ok.body);
-      const bad = await serviceClient("10.85.0.3").post("/v1/introspect", undefined, {
-        headers: { ...signHeaders({ secretOverride: "wrong-secret-0123456789abcdef0123456789abcdef" }), cookie },
+      const bad = await serviceClient("10.85.0.3").post("/v1/introspect", { cookie }, {
+        headers: { ...signHeaders({ secretOverride: "wrong-secret-0123456789abcdef0123456789abcdef", body: introspectBody(cookie) }), cookie },
       });
       badBody = JSON.stringify(bad.body);
       expect(ok.status).toBe(200);
@@ -351,5 +376,40 @@ describe("auth worker 面：限流与凭据不外泄", () => {
     }
     expect(okBody).not.toContain(rawToken);
     expect(badBody).not.toContain(rawToken);
+  });
+});
+
+describe("auth worker 面：加固回归（签名绑定与原始路径）", () => {
+  it("签名与凭据绑定：user1 的签头配 user2 的 cookie → 401 E_SERVICE_AUTH", async () => {
+    const a = await registerUser("10.86.0.1", "awbind01");
+    const b = await registerUser("10.86.0.2", "awbind02");
+    const res = await serviceClient("10.86.0.3").post(
+      "/v1/introspect",
+      { cookie: b.cookie },
+      { headers: signHeaders({ body: introspectBody(a.cookie) }) },
+    );
+    expect(res.status).toBe(401);
+    expect(asRecord(res.body).code).toBe("E_SERVICE_AUTH");
+  });
+
+  it("%-编码路径变体 /v1/%69ntrospect 不得以 /v1/introspect 的签名通过", async () => {
+    const { cookie } = await registerUser("10.86.1.1", "awrawpath");
+    const res = await serviceClient("10.86.1.2").post(
+      "/v1/%69ntrospect",
+      { cookie },
+      { headers: signHeaders({ body: introspectBody(cookie) }) },
+    );
+    expect(res.status).not.toBe(200);
+    if (res.status === 401) expect(asRecord(res.body).code).toBe("E_SERVICE_AUTH");
+  });
+
+  it("/v1/healthz：DB 不可达 → 503 {ok:false}（细节不外泄）", async () => {
+    const broken = createAuthWorkerApp({
+      ...t.deps,
+      pool: { query: () => Promise.reject(new Error("db down")) } as unknown as TestApp["deps"]["pool"],
+    });
+    const res = await broken.request("/v1/healthz");
+    expect(res.status).toBe(503);
+    expect(await res.json()).toEqual({ ok: false });
   });
 });
