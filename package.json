@@ -6,6 +6,7 @@
     "node": ">=24"
   },
   "scripts": {
+    "init:env": "node scripts/init-env.mjs",
     "dev:api": "pnpm --filter @fde2e-hive/api dev",
     "dev:web": "pnpm --filter @fde2e-hive/web dev",
     "dev:site-worker": "pnpm --filter @fde2e-hive/site-worker dev",

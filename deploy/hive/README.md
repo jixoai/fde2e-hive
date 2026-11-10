@@ -58,6 +58,20 @@ frps vhost（18080）**不发布宿主**：只在 compose 网络内由 site.work
 bash deploy/hive/deploy.sh
 ```
 
+可选前置（推荐）：先在本机用初始化向导生成初版 env 与 admin 凭据，人工复核后再部署——
+
+```bash
+pnpm init:env --server   # 产出 deploy/hive/.env.generated（0600）与 deploy/hive/secrets/admin-initial（0600）
+# 复核后用编辑器查看（值不回显），上传（600 root）：
+#   deploy/hive/.env.generated        → /opt/fde2e/hive/.env
+#   deploy/hive/secrets/admin-initial → /opt/fde2e/hive/secrets/admin-initial
+# 再跑 bash deploy/hive/deploy.sh
+```
+
+与 deploy.sh 的关系：脚本对**已存在**的 `/opt/fde2e/hive/.env` 与 `secrets/admin-initial`
+一律复用、不覆盖（首建时才随机生成密钥/凭据）。因此先跑 init-env 并上传后，deploy.sh 的
+首建随机生成不再触发——两条路径等价（向导多一层人工复核与本地留档），选其一即可。
+
 脚本语义（幂等）：
 
 1. 建目录、首建 `/opt/fde2e/hive/.env`（600，随机密钥）与 `secrets/admin-initial`（600）；
@@ -86,7 +100,7 @@ sudo docker compose ... run --rm -T --no-deps \
 
 ## 2. 环境变量（/opt/fde2e/hive/.env，600）
 
-字段与生成方式见 `env.example`。要点：
+字段与生成方式见 `env.example`（初版可用 `pnpm init:env --server` 生成，见 §1）。要点：
 
 - `POSTGRES_PASSWORD`、`BETTER_AUTH_SECRET`、`SERVICE_SECRET`、`TURN_SECRET` 首次部署随机生成；
   `SERVICE_SECRET` 必须 api/site-worker/webrtc-worker 同值（auth worker 面同样用它验签服务请求）；

@@ -3,6 +3,10 @@
 .env
 *.pids.json
 
+# init-env 生成物（含密钥，禁止入库）
+.env.generated
+deploy/hive/secrets/
+
 # 运行时数据
 hermes-data/
 runs/

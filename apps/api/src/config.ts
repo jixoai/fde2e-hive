@@ -145,11 +145,15 @@ function readBool(raw: string | undefined): boolean {
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   const databaseUrl = env.DATABASE_URL?.trim();
   if (!databaseUrl) {
-    throw new Error("DATABASE_URL 未设置（复制 apps/api/.env.example 为 apps/api/.env）");
+    throw new Error(
+      "DATABASE_URL 未设置（运行 `pnpm init:env --local` 生成 apps/api/.env，或复制 apps/api/.env.example 为 apps/api/.env 手工填写）",
+    );
   }
   const secret = env.BETTER_AUTH_SECRET?.trim();
   if (!secret || secret.length < 32) {
-    throw new Error("BETTER_AUTH_SECRET 未设置或长度 <32（openssl rand -base64 48）");
+    throw new Error(
+      "BETTER_AUTH_SECRET 未设置或长度 <32（运行 `pnpm init:env --local` 生成，或 openssl rand -base64 48）",
+    );
   }
   const originEnv = (env.WEB_ORIGINS ?? "http://localhost:15434,http://127.0.0.1:15434").trim();
   const webOrigins = originEnv

@@ -41,6 +41,33 @@ mgmt 是**迁移来源与参考实现**（其工单/提案/知识/台账/审批�
 - pnpm（缺失时 `corepack enable`；npm 源不稳可加 `--registry=https://registry.npmmirror.com`）
 - Docker（PG 开发档）或本机 PostgreSQL 14+
 
+### Quickstart（环境文件初始化）
+
+`pnpm install` 后二选一初始化 env：
+
+**路径 a（推荐，一把梭）**——向导生成 0600 env，密钥现场随机、跨文件一致、绝不回显：
+
+```bash
+pnpm init:env --local --yes            # 只生成 apps/api/.env（0600）
+pnpm init:env --local --workers --yes  # 需要本地跑 site / webrtc / tunnel worker 时一并生成
+```
+
+**路径 b（手工）**——复制各 `.env.example` 为 `.env` 逐项填写（字段说明见模板注释；
+务必保证 `SERVICE_SECRET` 在 api / site-worker / webrtc-worker 同值、
+`TUNNEL_SERVICE_SECRET` 在 api / tunnel-worker 同值、`TURN_SECRET` 与 coturn 侧一致）：
+
+```bash
+cp apps/api/.env.example apps/api/.env
+cp apps/site-worker/.env.example apps/site-worker/.env
+cp apps/webrtc-worker/.env.example apps/webrtc-worker/.env
+cp apps/tunnel-worker/.env.example apps/tunnel-worker/.env
+```
+
+向导其余用法：直接 `pnpm init:env` 为交互式（逐项询问，密码隐藏输入）；`pnpm init:env --help`
+列全部选项；生产初版 env 用 `pnpm init:env --server`（产出 `deploy/hive/.env.generated` ＋
+`deploy/hive/secrets/admin-initial`，人工复核后再部署，见 `deploy/hive/README.md`）。
+初始化完成后按下方「起法」起库 / 迁移 / 管理员 / 开发服务（手工配好 env 的路径完全相同）。
+
 ### 端口约定（避开主仓隧道段 13600-13799 与 13689/13690/13691/13696/13697）
 
 | 服务 | 端口 | 说明 |
@@ -58,6 +85,7 @@ mgmt 是**迁移来源与参考实现**（其工单/提案/知识/台账/审批�
 ```bash
 pnpm install
 docker compose -f docker-compose.dev.yml up -d db     # PG（仅宿主回环 15432）
+# 环境文件：见上方 Quickstart（未用向导时手动复制，逐项填）
 cp apps/api/.env.example apps/api/.env               # 填 DATABASE_URL 与 BETTER_AUTH_SECRET
 cp apps/site-worker/.env.example apps/site-worker/.env   # SERVICE_SECRET 与 api 保持一致
 cp apps/tunnel-worker/.env.example apps/tunnel-worker/.env # TUNNEL_SERVICE_SECRET 与 api 一致
