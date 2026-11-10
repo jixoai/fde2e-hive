@@ -21,6 +21,7 @@ import {
 } from "@/components/ui/empty";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useMe } from "@/lib/hooks";
+import { isAdminAccount } from "@/lib/scope";
 
 /** 守卫页统一框架：品牌头部（与登录/注册/管理台侧栏同标识同尺寸）＋内容区 */
 function GuardFrame({ children }: { children: React.ReactNode }) {
@@ -129,10 +130,7 @@ export function RequireAuth({ children }: { children: React.ReactNode }) {
 
 export function RequireAdmin({ children }: { children: React.ReactNode }) {
   const me = useMe();
-  const roles = String(me.data?.account.role ?? "")
-    .split(",")
-    .map((role) => role.trim());
-  if (!roles.includes("admin")) {
+  if (!isAdminAccount(me.data?.account.role)) {
     return (
       <GuardFrame>
         <div className="flex flex-1 items-center justify-center p-6">
@@ -143,11 +141,11 @@ export function RequireAdmin({ children }: { children: React.ReactNode }) {
                   <ShieldAlertIcon />
                 </EmptyMedia>
                 <EmptyTitle>需要管理员权限</EmptyTitle>
-                <EmptyDescription>当前账号没有访问管理台的权限。</EmptyDescription>
+                <EmptyDescription>当前账号没有访问该页面的权限。</EmptyDescription>
               </EmptyHeader>
               <EmptyContent>
                 <Button variant="outline" render={<Link to="/" />} nativeButton={false}>
-                  返回账户中心
+                  返回总览
                 </Button>
               </EmptyContent>
             </Empty>

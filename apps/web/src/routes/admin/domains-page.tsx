@@ -1,3 +1,4 @@
+
 // FDE2E Hive web —— 域名管理（change tenant-domains-and-site-worker）
 //
 // 组合层（官方件）：Card/Table/Dialog/AlertDialog/Badge/Field/Select/Empty/Skeleton/Alert。
@@ -68,6 +69,8 @@ import {
   useReleaseDomain,
 } from "@/lib/hooks";
 
+import { useScope } from "@/lib/scope";
+
 const STICKY_ACTIONS_HEAD = "sticky right-0 border-l bg-muted";
 const STICKY_ACTIONS_CELL = "sticky right-0 border-l bg-background group-hover:bg-muted/50";
 
@@ -97,10 +100,9 @@ function StatusBadge({ status }: { status: DomainStatus }) {
 
 export function DomainsPage() {
   const me = useMe();
-  const isAdmin = String(me.data?.account.role ?? "")
-    .split(",")
-    .map((role) => role.trim())
-    .includes("admin");
+  /* 作用域切换器（spec console-ux）：`全站` 视图才看得到「所有者」列与全库数据。 */
+  const { scope } = useScope();
+  const showOwner = scope === "all";
 
   const [page, setPage] = useState(1);
   const pageSize = 20;
@@ -112,7 +114,7 @@ export function DomainsPage() {
     setPage(1);
   }, [status]);
 
-  const query = useDomains({ page, pageSize, status, all: isAdmin });
+  const query = useDomains({ page, pageSize, status, all: showOwner });
   const items = useMemo(() => query.data?.items ?? [], [query.data]);
   const total = query.data?.total ?? 0;
   const pageCount = Math.max(1, Math.ceil(total / pageSize));
@@ -129,7 +131,7 @@ export function DomainsPage() {
           <p className="text-sm text-muted-foreground">
             {query.isError
               ? "列表暂不可用"
-              : isAdmin
+              : showOwner
                 ? `共 ${total} 个域名（全站视图）；域名形如 <service>-<username>.site.fde2e.com`
                 : `共 ${total} 个域名；域名形如 <service>-<username>.site.fde2e.com`}
           </p>
@@ -194,7 +196,7 @@ export function DomainsPage() {
               <TableHeader className="bg-muted">
                 <TableRow>
                   <TableHead>域名</TableHead>
-                  {isAdmin && <TableHead>所有者</TableHead>}
+                  {showOwner && <TableHead>所有者</TableHead>}
                   <TableHead>服务</TableHead>
                   <TableHead>目标</TableHead>
                   <TableHead>状态</TableHead>
@@ -208,14 +210,14 @@ export function DomainsPage() {
                 {query.isPending && items.length === 0 ? (
                   Array.from({ length: 4 }).map((_, index) => (
                     <TableRow key={`skeleton-${index}`}>
-                      <TableCell colSpan={isAdmin ? 7 : 6}>
+                      <TableCell colSpan={showOwner ? 7 : 6}>
                         <Skeleton className="h-6 w-full" />
                       </TableCell>
                     </TableRow>
                   ))
                 ) : items.length === 0 ? (
                   <TableRow>
-                    <TableCell colSpan={isAdmin ? 7 : 6} className="whitespace-normal">
+                    <TableCell colSpan={showOwner ? 7 : 6} className="whitespace-normal">
                       <Empty className="border-0">
                         <EmptyHeader>
                           <EmptyMedia variant="icon">
@@ -256,7 +258,7 @@ export function DomainsPage() {
                           </div>
                         </div>
                       </TableCell>
-                      {isAdmin && (
+                      {showOwner && (
                         <TableCell className="text-muted-foreground">
                           {domain.username ?? domain.userId}
                         </TableCell>
