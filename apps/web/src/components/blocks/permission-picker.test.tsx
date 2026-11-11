@@ -381,6 +381,46 @@ describe("PermissionPicker · 破坏性门", () => {
     expect(veto).toHaveBeenCalledTimes(1);
     expect(onSave).not.toHaveBeenCalled();
   });
+
+  it("baseline 里已有的危险项不触发破坏性门（只对本次新增的 danger 确认）", () => {
+    const onSave = vi.fn();
+    render(
+      <Harness
+        items={makeItems()}
+        variant="page"
+        baseline={["tunnels:revoke"]}
+        initialValue={["tunnels:revoke"]}
+        onSave={onSave}
+      />,
+    );
+
+    fireEvent.click(rowCheckbox("查看域名"));
+    expect(saveButton()).toBeEnabled();
+    fireEvent.click(saveButton());
+    expect(onSave).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText(/项破坏性能力待授予/)).toBeNull();
+  });
+
+  it("移除全部危险项后仍会询问 onConfirmDestructive（供调用方弹二次确认）", () => {
+    const onSave = vi.fn();
+    const veto = vi.fn(() => false);
+    render(
+      <Harness
+        items={makeItems()}
+        variant="page"
+        baseline={["tunnels:revoke"]}
+        initialValue={["tunnels:revoke"]}
+        onSave={onSave}
+        onConfirmDestructive={veto}
+      />,
+    );
+
+    fireEvent.click(rowCheckbox("吊销通道"));
+    fireEvent.click(saveButton());
+
+    expect(veto).toHaveBeenCalledTimes(1);
+    expect(onSave).not.toHaveBeenCalled();
+  });
 });
 
 describe("PermissionPicker · 形态与只读", () => {

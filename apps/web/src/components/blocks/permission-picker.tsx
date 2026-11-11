@@ -116,7 +116,8 @@ export type PermissionPickerProps = {
   savedCount?: number;
   /** 与已保存版本的净差异；`null` = 明确干净，`undefined` = 由 `baseline` 推导。 */
   dirty?: PermissionDirty | null;
-  /** 保存前额外确认钩子；返回 `false` 可阻止保存（用于调用方升级为更强确认）。 */
+  /** 保存前额外确认钩子；每次可保存的提交都会询问，返回 `false` 可阻止保存
+   *  （调用方用它升级为更强确认，例如「移除危险项」）。 */
   onConfirmDestructive?: () => boolean | void;
 
   /** 已保存选择（可调整项）。提供后组件自行推导 diff/reset，不传则依赖 `dirty`/`onReset`。 */
@@ -550,6 +551,16 @@ export function PermissionPicker({
   const filtered = React.useMemo(() => filterPermissionGroups(groups, query), [groups, query]);
   const totals = React.useMemo(() => selectionTotals(items, value), [items, value]);
   const valueSet = React.useMemo(() => new Set(value), [value]);
+  /* 破坏性门只针对**本次新授予**的 danger 项：已保存（baseline）或父账号继承的
+   * danger 不是本次操作引入的风险，不该在每次无关保存时重复要求确认。 */
+  const baselineSet = React.useMemo(() => new Set(baseline ?? []), [baseline]);
+  const pendingDangerItems = React.useMemo(
+    () =>
+      totals.dangerItems.filter(
+        (item) => !isInherited(item) && !baselineSet.has(item.slug),
+      ),
+    [baselineSet, totals.dangerItems],
+  );
   const searching = query.trim().length > 0;
 
   /** `dirty` 优先（`null` = 明确干净）；否则由 baseline 推导；都没有则视为干净。 */
@@ -683,7 +694,7 @@ export function PermissionPicker({
     [searching],
   );
 
-  const gateSatisfied = totals.danger === 0 || confirmDanger;
+  const gateSatisfied = pendingDangerItems.length === 0 || confirmDanger;
   const canSubmit = !readOnly && !saving && gateSatisfied;
   const canSave =
     variant === "page" ? canSubmit && isDirty : canSubmit && (totals.total > 0 || isDirty);
@@ -696,19 +707,19 @@ export function PermissionPicker({
 
   const handleSave = React.useCallback(() => {
     if (!canSave) {
-      if (totals.danger > 0 && !confirmDanger) {
+      if (pendingDangerItems.length > 0 && !confirmDanger) {
         setGateWarning(true);
         document.getElementById(confirmCheckboxId)?.focus();
         announce("请先勾选确认破坏性能力");
       }
       return;
     }
-    if (totals.danger > 0) {
-      const verdict = onConfirmDestructive?.();
-      if (verdict === false) {
-        announce("已取消保存");
-        return;
-      }
+    /* 额外确认钩子每次保存都会询问：调用方可能因「移除危险项」而需要拦截（移除后
+     * 选中面里已没有 danger，不能靠 pendingDanger 触发）。返回 false 即阻止本次保存。 */
+    const verdict = onConfirmDestructive?.();
+    if (verdict === false) {
+      announce("已取消保存");
+      return;
     }
     localSaveRef.current = true;
     setSavedSnapshot(value.length);
@@ -732,7 +743,7 @@ export function PermissionPicker({
     confirmDanger,
     onConfirmDestructive,
     onSave,
-    totals.danger,
+    pendingDangerItems,
     value,
   ]);
 
@@ -862,19 +873,18 @@ export function PermissionPicker({
           items={effectiveSelection(items, value)}
           onRemove={handleRemoveChip}
           readOnly={readOnly}
-          className="max-h-28 overflow-y-auto"
         />
       </div>
 
-      {totals.dangerItems.length > 0 ? (
+      {pendingDangerItems.length > 0 ? (
         <>
           <Alert variant="destructive" className="px-2 py-1.5">
             <TriangleAlertIcon aria-hidden />
             <AlertTitle className="text-xs">
-              {totals.danger} 项破坏性能力
+              {pendingDangerItems.length} 项破坏性能力待授予
             </AlertTitle>
             <AlertDescription className="text-xs leading-snug">
-              {totals.dangerItems.map((item) => item.name).join("、")}
+              {pendingDangerItems.map((item) => item.name).join("、")}
               ；保存后立即生效且不可撤销。
             </AlertDescription>
           </Alert>
@@ -914,7 +924,7 @@ export function PermissionPicker({
           className="flex-1"
           onClick={handleSave}
           disabled={!canSave}
-          aria-describedby={totals.dangerItems.length > 0 ? gateHintId : undefined}
+          aria-describedby={pendingDangerItems.length > 0 ? gateHintId : undefined}
         >
           {saving ? (
             <Spinner data-icon="inline-start" aria-hidden />
@@ -1244,13 +1254,13 @@ export function PermissionPicker({
             readOnly={readOnly}
             className="max-h-16 overflow-y-auto"
           />
-          {totals.dangerItems.length > 0 ? (
+          {pendingDangerItems.length > 0 ? (
             <>
               <Alert variant="destructive" className="px-2 py-1.5">
                 <TriangleAlertIcon aria-hidden />
                 <AlertDescription className="text-xs leading-snug">
-                  包含 {totals.danger} 项破坏性能力：
-                  {totals.dangerItems.map((item) => item.name).join("、")}；授予后不可撤销。
+                  包含 {pendingDangerItems.length} 项破坏性能力：
+                  {pendingDangerItems.map((item) => item.name).join("、")}；授予后不可撤销。
                 </AlertDescription>
               </Alert>
               <Label className="flex items-start gap-2 text-xs leading-snug font-normal text-muted-foreground">
@@ -1287,7 +1297,7 @@ export function PermissionPicker({
               className="flex-1"
               onClick={handleSave}
               disabled={!canSave}
-              aria-describedby={totals.dangerItems.length > 0 ? gateHintId : undefined}
+              aria-describedby={pendingDangerItems.length > 0 ? gateHintId : undefined}
             >
               {saving ? (
                 <Spinner data-icon="inline-start" aria-hidden />
