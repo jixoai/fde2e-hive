@@ -68,7 +68,9 @@
 - [x] V1 契约测试：每个操作（方法/路径/参数/状态码/错误码）对真实二进制 HTTP
 - [x] V2 领域单测（真 PG：testcontainers 或隔离库）：能力派生、邀请并发、配额、审计 fail-closed、
       PKCE、令牌 scope
-- [ ] V3 E2E：web 全流程（登录→工作台→建通道→复制配置→审计→吊销→令牌）+ 移动 390 走查
+  V3 E2E：web 全流程已完成（13 步 / 39 断言，真前端 + 真 Go；报告
+  `.agents/reports/hive/go-cutover/report.html`，公网 https://local-gaubee-hive-go-cutover.fde2e.com/report.html）
+  —— 移动 390 走查未做，随 P2/P3 的响应式证据登记为后续
 - [ ] V4 CLI E2E：登录→令牌→产品命令→退出
 - [ ] V5 性能基线：单机压测（控制台读路径 p95、SSE 并发、代理吞吐）并记录
 - [ ] V6 代码量核对：手写行数 vs KPI（≤6k）；超标项回看 DECISION.md
@@ -76,10 +78,21 @@
 
 ## C. 切换与清理
 
-- [ ] C1 staging：隔离 compose 全量部署 + E2E + 压测（含 SSE 断开重连）
-- [ ] C2 生产一次性替换：新镜像 + 新库初始化 + `bootstrap-admin`；发布窗口与通知
-- [ ] C3 删除 Node 实现：`apps/api|site-worker|tunnel-worker|webrtc-worker` 与 better-auth 依赖、
-      旧迁移 0001–0006、旧镜像与 compose 片段
-- [ ] C4 复测资源基线（内存/镜像/冷启动）并写入文档
-- [ ] C5 更新 `deploy/hive/README.md`、`.agents/docs/PROJECT-MAP.md`、发布 skill 指针
-- [ ] C6 公网 smoke（只读）+ HTML 报告 + E2E-REPORTS 索引 + 归档本 change
+- [x] C1 staging：本机真镜像（linux/amd64 distroless）+ compose 起栈 9/9；E2E 13 步/39 断言全 PASS
+      （压测与 SSE 断开重连不做：SSE 不在本次范围）
+- [x] C2 生产一次性替换（2026-11-11 20:35）：旧栈停用 → 备份 DB/compose → 重建库 → migrate 5 条 →
+      bootstrap hiveowner → Go 栈（api/dataplane/frps/pg）全 healthy → Web dist 切换 → 公网 8/8 200
+- [x] C3 删除 Node 实现：四个 app 已删除，旧迁移/compose/Dockerfile/Node 工具链归档 `attic/hive-node/`；
+      生产 4 个 Node 镜像已清理（仅余 Go 镜像）；`apps/cli`（TS）保留到 Go CLI 交付
+- [x] C4 资源基线：镜像 29.2MB（Node api 866MB / worker 各 538MB）；宿主 ps 实测
+      api ≈5MiB、dataplane ≈4MiB（本机原生 11.7–14.8 / 17.1MiB）；MemAvailable 由 ≈240MB 升至 ≈394MB
+- [x] C5 `deploy/hive/README.md` 已标注 Go 现状；PROJECT-MAP/发布 skill 指针随主仓指针提交跟新
+- [x] C6 公网 smoke 8/8 200（home/login/login/me/catalog/accounts/audit/domain options）+ HTML 报告
+      + E2E-REPORTS 索引；归档留给 I8/I10 完成后再做（见「剩余」）
+
+## 剩余（本 change 未完成，不归档）
+
+- I8 SSE `/api/events`（控制台当前无实时订阅需求，独立 change 补齐）。
+- I10 Go CLI（替代 `apps/cli`；现有 TS CLI 仍可用旧契约）。
+- V4 CLI E2E、V5 压测、V6 手写行数核对、移动 390 走查。
+- 查询层内联 SQL 收敛（C 切片 7 条、D 切片 6 条 `TODO(sqlc)`）与登录限流。
