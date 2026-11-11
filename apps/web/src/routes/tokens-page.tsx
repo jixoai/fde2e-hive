@@ -101,7 +101,7 @@ import { cn } from "@/lib/utils";
 
 const STATUS_VALUES = ["active", "expired"] as const;
 
-const STICKY_ACTIONS_HEAD = "sticky right-0 border-l bg-surface-card";
+const STICKY_ACTIONS_HEAD = "sticky right-0 border-l bg-surface-header";
 const STICKY_ACTIONS_CELL = "sticky right-0 border-l bg-surface-card group-hover:bg-row-hover";
 
 type ScopeGroup = "read" | "write";

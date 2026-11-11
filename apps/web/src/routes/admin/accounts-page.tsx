@@ -237,12 +237,12 @@ const COLUMN_LABELS: Record<string, string> = {
  * 390 视口表格策略（与邀请码页逐字一致）：受控横向滚动 + 「操作」列常驻右侧。
  * 官方 Table 自身容器（overflow-x-auto）承担横滚；此处仅给行操作列加 sticky 与不透明底
  * （group-hover 用 --row-hover 不透明令牌），并以表级 min-w 稳定空/加载/列表三态列宽。
- * 表头粘性格必须与 `<TableHeader className="bg-muted">` 同底：`bg-surface-card` 在亮色下
- * 比 muted 表头浅 17 级（实测 239 vs 222），会在表头右侧形成亮块；行内粘性格才用卡面
- * 不透明等价色（surface-card = 卡面合成色，防横滚透出）。
+ * 表头粘性格用 `bg-surface-header`：表头整行是半透明 `bg-muted`，粘性格再叠一层会
+ * 双倍加色（亮色偏深 13 级、暗色偏亮 15 级），而 `bg-surface-card` 又与表头差 17/10 级；
+ * 该令牌是「muted 叠容器面板」的不透明实采色（亮 222,225,229 / 暗 39,39,39），无接缝。
  */
 const STICKY_ACTIONS_HEAD =
-  "sticky right-0 border-l bg-muted max-lg:before:pointer-events-none max-lg:before:absolute max-lg:before:inset-y-0 max-lg:before:-left-4 max-lg:before:w-4 max-lg:before:bg-linear-to-r max-lg:before:from-transparent max-lg:before:to-muted";
+  "sticky right-0 border-l bg-surface-header max-lg:before:pointer-events-none max-lg:before:absolute max-lg:before:inset-y-0 max-lg:before:-left-4 max-lg:before:w-4 max-lg:before:bg-linear-to-r max-lg:before:from-transparent max-lg:before:to-surface-header";
 const STICKY_ACTIONS_CELL =
   "sticky right-0 border-l bg-surface-card group-hover:bg-row-hover max-lg:group-hover:before:to-row-hover max-lg:before:pointer-events-none max-lg:before:absolute max-lg:before:inset-y-0 max-lg:before:-left-4 max-lg:before:w-4 max-lg:before:bg-linear-to-r max-lg:before:from-transparent max-lg:before:to-surface-card";
 

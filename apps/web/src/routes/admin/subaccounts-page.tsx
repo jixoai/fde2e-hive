@@ -84,8 +84,9 @@ import { useIsMobile } from "@/hooks/use-mobile";
 import { useScope, type Scope } from "@/lib/scope";
 import { toneFor } from "@/lib/status";
 
-/* 表头粘性格与 bg-muted 表头同底（surface-card 会在亮色下表头右侧形成亮块）。 */
-const STICKY_ACTIONS_HEAD = "sticky right-0 border-l bg-muted";
+/* 表头粘性格用 `bg-surface-header`（muted 叠容器面板的不透明实采色）：表头整行是半透明
+ * `bg-muted`，粘性格再叠一层会双倍加色；`bg-surface-card` 则与表头差 17/10 级。 */
+const STICKY_ACTIONS_HEAD = "sticky right-0 border-l bg-surface-header";
 const STICKY_ACTIONS_CELL =
   "sticky right-0 border-l bg-surface-card group-hover:bg-row-hover";
 const USERNAME_PATTERN = /^[a-z0-9]{3,30}$/;

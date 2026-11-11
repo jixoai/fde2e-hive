@@ -37,6 +37,7 @@ import { ErrorState } from "@/components/blocks/error-state";
 import { MobileCardList, MobileCardSkeleton } from "@/components/blocks/mobile-card-list";
 import { PageHeader } from "@/components/blocks/page-header";
 import { StatusBadge } from "@/components/blocks/status-badge";
+import { TableSkeletonRows } from "@/components/blocks/table-states";
 import { Toolbar } from "@/components/blocks/toolbar";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -89,7 +90,6 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
 import { Switch } from "@/components/ui/switch";
 import {
@@ -180,7 +180,7 @@ const COLUMN_LABELS: Record<string, string> = {
  * （group-hover 用 --row-hover 不透明令牌），并以表级 min-w 稳定空/加载/列表三态列宽。
  */
 const STICKY_ACTIONS_HEAD =
-  "sticky right-0 border-l bg-surface-card max-lg:before:pointer-events-none max-lg:before:absolute max-lg:before:inset-y-0 max-lg:before:-left-4 max-lg:before:w-4 max-lg:before:bg-linear-to-r max-lg:before:from-transparent max-lg:before:to-surface-card";
+  "sticky right-0 border-l bg-surface-header max-lg:before:pointer-events-none max-lg:before:absolute max-lg:before:inset-y-0 max-lg:before:-left-4 max-lg:before:w-4 max-lg:before:bg-linear-to-r max-lg:before:from-transparent max-lg:before:to-surface-header";
 const STICKY_ACTIONS_CELL =
   "sticky right-0 border-l bg-surface-card group-hover:bg-row-hover max-lg:group-hover:before:to-row-hover max-lg:before:pointer-events-none max-lg:before:absolute max-lg:before:inset-y-0 max-lg:before:-left-4 max-lg:before:w-4 max-lg:before:bg-linear-to-r max-lg:before:from-transparent max-lg:before:to-surface-card";
 
@@ -596,13 +596,11 @@ export function AdminInvitesPage() {
                 </TableHeader>
                 <TableBody>
                   {query.isPending && items.length === 0 ? (
-                    Array.from({ length: 4 }).map((_, index) => (
-                      <TableRow key={`skeleton-${index}`}>
-                        <TableCell colSpan={columns.length}>
-                          <Skeleton className="h-6 w-full" />
-                        </TableCell>
-                      </TableRow>
-                    ))
+                    /* 骨架逐列同形（列宽节奏与真实列一致），避免整行长条与加载后列结构跳变。 */
+                    <TableSkeletonRows
+                      columns={columns.length}
+                      widths={["w-40", "w-20", "w-28", "w-24", "w-32", "w-8"]}
+                    />
                   ) : rows.length === 0 ? (
                     <TableRow>
                       <TableCell colSpan={columns.length} className="whitespace-normal">

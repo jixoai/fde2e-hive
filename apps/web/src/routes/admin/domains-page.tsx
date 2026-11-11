@@ -85,7 +85,7 @@ const statusLabel: Record<DomainStatus, string> = {
   released: "已释放",
 };
 
-const STICKY_ACTIONS_HEAD = "sticky right-0 border-l bg-surface-card";
+const STICKY_ACTIONS_HEAD = "sticky right-0 border-l bg-surface-header";
 const STICKY_ACTIONS_CELL = "sticky right-0 border-l bg-surface-card group-hover:bg-row-hover";
 
 /** 目标类型人话标签；原始枚举值只在对话框的「技术说明」折叠区出现。 */

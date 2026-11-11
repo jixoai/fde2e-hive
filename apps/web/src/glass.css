@@ -126,6 +126,12 @@
    * 与注释「不透明等价色」不符，此处改为实色）。 */
   --color-surface-card: oklch(0.955 0.004 265);
 
+  /* 表头粘性格的不透明等价色（实采：= `--muted` 叠在表格容器 `--panel` 上的合成色）。
+   * 表头整行是 `bg-muted`（半透明）：粘性格若也写 `bg-muted` 就叠成两层（亮色偏深、
+   * 暗色偏亮）；若写 `--color-surface-card` 又与表头差 17 级（亮）/10 级（暗）。
+   * 故取合成后的实色——横滚时遮挡下方内容，且与表头其余格同色无接缝。 */
+  --color-surface-header: oklch(0.909 0.006 255.5);
+
   /* ============ 内容栅格单源（Wave 2 落 PageFrame/ListPageLayout 用） ============
    * 基线实测：内容区宽 1144px（x=288 侧栏之后）；唯一例外 /settings 表单 768px。
    * 统一为两类——宽表页 `max-w-page-wide`、窄表单页 `max-w-page-narrow`。 */
@@ -168,6 +174,8 @@
   --row-hover: oklch(1 0 0 / 8%);
   --color-row-hover: oklch(0.3 0 0);
   --color-surface-card: oklch(0.23 0 0);
+  /* 表头粘性格不透明等价色（暗色实采；与亮色同族，见 @theme static 注释） */
+  --color-surface-header: oklch(0.273 0 0);
 
   /* 品牌 teal：暗底上 400~600 承担强调文字（400 对深底 10.26:1） */
   --color-brand-50: oklch(0.28 0.045 166);

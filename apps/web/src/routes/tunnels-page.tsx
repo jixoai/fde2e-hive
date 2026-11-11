@@ -87,7 +87,7 @@ import { toneFor } from "@/lib/status";
 
 const STATUS_VALUES = ["active", "revoked", "expired"] as const;
 
-const STICKY_ACTIONS_HEAD = "sticky right-0 border-l bg-surface-card";
+const STICKY_ACTIONS_HEAD = "sticky right-0 border-l bg-surface-header";
 const STICKY_ACTIONS_CELL = "sticky right-0 border-l bg-surface-card group-hover:bg-row-hover";
 
 const statusLabel: Record<TunnelStatus, string> = {
