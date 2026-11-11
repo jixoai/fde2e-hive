@@ -116,6 +116,9 @@ func NewHandler(cfg Config, pool *pgxpool.Pool, logger *slog.Logger) http.Handle
 	registerHealth(humaAPI, pool, logger)
 	registerAuth(humaAPI, a)
 	registerOverview(humaAPI, a)
+	// Per-domain slices self-register (see slices.go) so parallel work never
+	// edits this file and the registration order stays deterministic.
+	registerSlices(humaAPI, a)
 
 	// Fail-closed session policy: every registered /api/* operation requires a
 	// session unless it is explicitly public or optional. Deriving this from

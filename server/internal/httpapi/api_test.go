@@ -225,6 +225,12 @@ func cleanupAccount(t *testing.T, pool *pgxpool.Pool, accountID string) {
 func seedCapabilityDefinition(t *testing.T, pool *pgxpool.Pool, slug, name, group string) {
 	t.Helper()
 	ctx := context.Background()
+	// Definitions reference capability_groups (0003); test groups are upserted.
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO capability_groups (key, name, sort_order) VALUES ($1, $1, 999)
+		ON CONFLICT (key) DO NOTHING`, group); err != nil {
+		t.Fatalf("insert capability group %s: %v", group, err)
+	}
 	if _, err := pool.Exec(ctx, `
 		INSERT INTO capability_definitions (slug, name, description, group_key)
 		VALUES ($1, $2, $3, $4)
