@@ -36,6 +36,15 @@ const (
 	DefaultShutdownTimeout = 10 * time.Second
 	// DefaultReadyTimeout bounds the /readyz database probe.
 	DefaultReadyTimeout = 2 * time.Second
+	// DefaultWorkConnCacheTTL bounds how long a successful Login/NewProxy
+	// snapshot may authorise new frp work connections (data connections).
+	// Revocation therefore cuts new HTTP/TCP data connections within this
+	// window; existing connections follow the frp protocol and are not killed
+	// (frp v0.62.1 exposes no server-side proxy close API).
+	DefaultWorkConnCacheTTL = time.Second
+	// MinWorkConnCacheTTL / MaxWorkConnCacheTTL clamp the operator setting.
+	MinWorkConnCacheTTL = 250 * time.Millisecond
+	MaxWorkConnCacheTTL = 30 * time.Second
 	// MinPluginSecretLength is the minimum FRPS_PLUGIN_SECRET length. The Node
 	// worker accepted 16; the Go data plane requires 32 (deploy/env.example
 	// generates 48 hex characters).
@@ -67,9 +76,13 @@ type Config struct {
 	MaxActiveChannels  int
 	DailyCreateLimit   int
 	DefaultExpiresDays int
-	LogLevel           slog.Level
-	ShutdownTimeout    time.Duration
-	ReadyTimeout       time.Duration
+	// WorkConnCacheTTL is the positive cache lifetime for Login/NewProxy
+	// snapshots used by the NewWorkConn authorisation hook. Zero uses the
+	// default; the value is clamped to the documented range.
+	WorkConnCacheTTL time.Duration
+	LogLevel         slog.Level
+	ShutdownTimeout  time.Duration
+	ReadyTimeout     time.Duration
 }
 
 // Validate reports every invalid configuration value at once.
@@ -114,8 +127,21 @@ func (c Config) Validate() error {
 	if c.ReadyTimeout <= 0 {
 		errs = append(errs, errors.New("readiness timeout must be > 0"))
 	}
+	if c.WorkConnCacheTTL < 0 ||
+		(c.WorkConnCacheTTL > 0 && (c.WorkConnCacheTTL < MinWorkConnCacheTTL || c.WorkConnCacheTTL > MaxWorkConnCacheTTL)) {
+		errs = append(errs, fmt.Errorf("work-conn cache ttl must be between %s and %s, got %s",
+			MinWorkConnCacheTTL, MaxWorkConnCacheTTL, c.WorkConnCacheTTL))
+	}
 
 	return errors.Join(errs...)
+}
+
+// workConnCacheTTL returns the effective cache lifetime (default when unset).
+func (c Config) workConnCacheTTL() time.Duration {
+	if c.WorkConnCacheTTL <= 0 {
+		return DefaultWorkConnCacheTTL
+	}
+	return c.WorkConnCacheTTL
 }
 
 func validateSubdomainHost(raw string) error {

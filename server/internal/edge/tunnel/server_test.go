@@ -95,12 +95,22 @@ func sampleTunnel(token string) *Tunnel {
 		Name:          "app",
 		Subdomain:     "app-tuser",
 		TokenHash:     hex.EncodeToString(hash[:]),
+		Mode:          "tunnel",
+		Protocol:      "http",
 		TargetHost:    "127.0.0.1",
 		TargetPort:    8788,
+		BandwidthKbps: 4000,
 		Status:        "active",
 		AccountStatus: "active",
 		ExpiresAt:     &expiresAt,
 	}
+}
+
+func sampleTCPTunnel(token string) *Tunnel {
+	channel := sampleTunnel(token)
+	channel.Protocol = "tcp"
+	channel.RemotePort = 20001
+	return channel
 }
 
 func loginBody(tunnelID, token string) map[string]any {
@@ -384,6 +394,10 @@ func TestPluginNewProxyChangeRewritesRouting(t *testing.T) {
 	if content["proxy_type"] != "http" || content["subdomain"] != channel.Subdomain {
 		t.Fatalf("canonical routing fields = %v / %v", content["proxy_type"], content["subdomain"])
 	}
+	if content["bandwidth_limit"] != "488.28125KB" || content["bandwidth_limit_mode"] != "server" {
+		t.Fatalf("bandwidth = %v / %v, want 488.28125KB / server",
+			content["bandwidth_limit"], content["bandwidth_limit_mode"])
+	}
 	if _, exists := content["remote_port"]; exists {
 		t.Fatal("change content kept remote_port")
 	}
@@ -430,12 +444,13 @@ func TestPluginNewProxyRejections(t *testing.T) {
 		wantCode   string
 	}{
 		{"non-http type", func(c map[string]any) { c["proxy_type"] = "tcp" }, "仅支持 HTTP 类型通道", "proxy_type"},
-		{"remote port", func(c map[string]any) { c["remote_port"] = 8080 }, "不支持 remote_port 端口映射", "remote_port"},
+		{"remote port", func(c map[string]any) { c["remote_port"] = 8080 }, "HTTP 通道不支持 remote_port 端口映射", "remote_port"},
 		{"wrong proxy name", func(c map[string]any) { c["proxy_name"] = "tunnel-other" }, "代理名称与通道不匹配", "proxy_name_mismatch"},
 		{"wrong subdomain", func(c map[string]any) { c["subdomain"] = "web-other" }, "子域与通道不匹配", "subdomain_mismatch"},
 		{"custom domains", func(c map[string]any) { c["custom_domains"] = []string{"evil.example"} }, "不允许自定义域名", "custom_domains"},
 		{"locations", func(c map[string]any) { c["locations"] = []string{"/admin"} }, "不支持路径路由", "locations"},
 		{"group", func(c map[string]any) { c["group"] = "pool" }, "不支持代理分组", "group"},
+		{"group key", func(c map[string]any) { c["group_key"] = "secret" }, "不支持代理分组", "group"},
 		{"route by http user", func(c map[string]any) { c["route_by_http_user"] = "alice" }, "不支持按用户路由", "route_by_http_user"},
 	}
 
@@ -461,6 +476,228 @@ func TestPluginNewProxyRejections(t *testing.T) {
 	}
 }
 
+func workConnBody(tunnelID, token string) map[string]any {
+	return map[string]any{
+		"version": "0.62.1",
+		"op":      "NewWorkConn",
+		"content": map[string]any{
+			"user": map[string]any{
+				"user":   "",
+				"run_id": "run-work",
+				"metas":  map[string]string{"channelId": tunnelID, "channelToken": token},
+			},
+			"run_id": "run-work",
+		},
+	}
+}
+
+func TestPluginNewProxyStripsDangerousFields(t *testing.T) {
+	const token = "valid-channel-token"
+	channel := sampleTunnel(token)
+	store := &fakeStore{tunnels: map[string]*Tunnel{channel.ID: channel}}
+	server := newTestServer(t, store)
+
+	body := newProxyBody(channel.ID, token)
+	content := body["content"].(map[string]any)
+	content["bandwidth_limit"] = "999MB"
+	content["bandwidth_limit_mode"] = "client"
+	content["host_header_rewrite"] = "evil.example"
+	content["headers"] = map[string]string{"X-Injected": "1"}
+	content["response_headers"] = map[string]string{"X-Leak": "1"}
+	content["http_user"] = "user"
+	content["http_pwd"] = "pwd"
+	content["use_compression"] = true
+
+	_, response := postPlugin(t, server, testConfig().PluginSecret, body)
+	if response.Reject {
+		t.Fatalf("response = %+v", response)
+	}
+	canonical, ok := response.Content.(map[string]any)
+	if !ok {
+		t.Fatalf("content type = %T", response.Content)
+	}
+	for _, key := range []string{
+		"host_header_rewrite", "headers", "response_headers", "http_user", "http_pwd",
+		"use_compression", "use_encryption",
+	} {
+		if _, exists := canonical[key]; exists {
+			t.Errorf("dangerous field %q survived the canonical change", key)
+		}
+	}
+	if canonical["bandwidth_limit"] != "488.28125KB" {
+		t.Errorf("bandwidth_limit = %v, want DB-derived 488.28125KB", canonical["bandwidth_limit"])
+	}
+	if canonical["bandwidth_limit_mode"] != "server" {
+		t.Errorf("bandwidth_limit_mode = %v, want server", canonical["bandwidth_limit_mode"])
+	}
+}
+
+func TestPluginNewProxyTCPCanonical(t *testing.T) {
+	const token = "tcp-channel-token"
+	channel := sampleTCPTunnel(token)
+	store := &fakeStore{tunnels: map[string]*Tunnel{channel.ID: channel}}
+	server := newTestServer(t, store)
+
+	body := newProxyBody(channel.ID, token)
+	content := body["content"].(map[string]any)
+	content["proxy_type"] = "tcp"
+	content["remote_port"] = 20001
+	delete(content, "subdomain")
+
+	recorder, response := postPlugin(t, server, testConfig().PluginSecret, body)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", recorder.Code, recorder.Body.String())
+	}
+	if response.Reject {
+		t.Fatalf("response = %+v", response)
+	}
+	canonical := response.Content.(map[string]any)
+	if canonical["proxy_type"] != "tcp" {
+		t.Errorf("proxy_type = %v", canonical["proxy_type"])
+	}
+	if canonical["remote_port"] != float64(20001) {
+		t.Errorf("remote_port = %v, want 20001", canonical["remote_port"])
+	}
+	if _, exists := canonical["subdomain"]; exists {
+		t.Error("tcp canonical content kept subdomain")
+	}
+	if canonical["bandwidth_limit_mode"] != "server" {
+		t.Errorf("bandwidth_limit_mode = %v", canonical["bandwidth_limit_mode"])
+	}
+	metas := canonical["metas"].(map[string]any)
+	if metas["remotePort"] != "20001" || metas["protocol"] != "tcp" {
+		t.Errorf("tcp metas = %+v", metas)
+	}
+
+	// A client-selected remote port must be rejected, not silently rewritten.
+	badBody := newProxyBody(channel.ID, token)
+	badContent := badBody["content"].(map[string]any)
+	badContent["proxy_type"] = "tcp"
+	badContent["remote_port"] = 20002
+	_, badResponse := postPlugin(t, server, testConfig().PluginSecret, badBody)
+	if !badResponse.Reject || badResponse.RejectReason != "remote_port 与接入点分配不一致" {
+		t.Fatalf("bad tcp port response = %+v", badResponse)
+	}
+}
+
+func TestPluginNewWorkConnRevocation(t *testing.T) {
+	const token = "work-conn-token"
+	channel := sampleTunnel(token)
+	store := &fakeStore{tunnels: map[string]*Tunnel{channel.ID: channel}}
+	server := newTestServer(t, store)
+
+	// Login seeds the work-conn snapshot.
+	if _, response := postPlugin(t, server, testConfig().PluginSecret, loginBody(channel.ID, token)); response.Reject {
+		t.Fatalf("login rejected: %+v", response)
+	}
+	if _, response := postPlugin(t, server, testConfig().PluginSecret, workConnBody(channel.ID, token)); response.Reject {
+		t.Fatalf("work conn rejected before revocation: %+v", response)
+	}
+	if server.workConnCache.Len() != 1 {
+		t.Fatalf("work conn cache len = %d, want 1", server.workConnCache.Len())
+	}
+
+	// Revocation is DB state in another process; the TTL is the convergence
+	// bound. Deleting the cache entry models the post-TTL path immediately.
+	revoked := *channel
+	revoked.Status = "revoked"
+	store.mu.Lock()
+	store.tunnels[channel.ID] = &revoked
+	store.mu.Unlock()
+	server.workConnCache.Delete(channel.ID)
+
+	_, response := postPlugin(t, server, testConfig().PluginSecret, workConnBody(channel.ID, token))
+	if !response.Reject || response.RejectReason != "通道已停用" {
+		t.Fatalf("revoked work conn response = %+v", response)
+	}
+	records := store.recorded()
+	found := false
+	for _, record := range records {
+		if record.EventType == EventWorkConnReject {
+			found = true
+			if record.Meta["reason"] != "channel_inactive" {
+				t.Errorf("audit reason = %v", record.Meta["reason"])
+			}
+		}
+	}
+	if !found {
+		t.Errorf("no %s audit row in %+v", EventWorkConnReject, records)
+	}
+}
+
+func TestPluginPingRejectsRevokedAndForcesReconnect(t *testing.T) {
+	const token = "ping-token"
+	channel := sampleTunnel(token)
+	store := &fakeStore{tunnels: map[string]*Tunnel{channel.ID: channel}}
+	server := newTestServer(t, store)
+
+	if _, response := postPlugin(t, server, testConfig().PluginSecret, loginBody(channel.ID, token)); response.Reject {
+		t.Fatalf("login rejected: %+v", response)
+	}
+	ping := map[string]any{
+		"version": "0.62.1",
+		"op":      "Ping",
+		"content": map[string]any{
+			"user": map[string]any{
+				"user":   "",
+				"run_id": "run-login",
+				"metas":  map[string]string{"channelId": channel.ID, "channelToken": token},
+			},
+		},
+	}
+	if _, response := postPlugin(t, server, testConfig().PluginSecret, ping); response.Reject {
+		t.Fatalf("active ping rejected: %+v", response)
+	}
+
+	revoked := *channel
+	revoked.Status = "revoked"
+	store.mu.Lock()
+	store.tunnels[channel.ID] = &revoked
+	store.mu.Unlock()
+	server.workConnCache.Delete(channel.ID)
+	if _, response := postPlugin(t, server, testConfig().PluginSecret, ping); !response.Reject || response.RejectReason != "通道已停用" {
+		t.Fatalf("revoked ping response = %+v, want a reject that closes the frpc session", response)
+	}
+	found := false
+	for _, record := range store.recorded() {
+		if record.EventType == EventPingReject {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("no %s audit row", EventPingReject)
+	}
+}
+
+func TestPluginCloseProxyClearsCache(t *testing.T) {
+	const token = "close-proxy-token"
+	channel := sampleTunnel(token)
+	store := &fakeStore{tunnels: map[string]*Tunnel{channel.ID: channel}}
+	server := newTestServer(t, store)
+
+	if _, response := postPlugin(t, server, testConfig().PluginSecret, loginBody(channel.ID, token)); response.Reject {
+		t.Fatalf("login rejected: %+v", response)
+	}
+	closeBody := map[string]any{
+		"version": "0.62.1",
+		"op":      "CloseProxy",
+		"content": map[string]any{
+			"user": map[string]any{
+				"user":   "",
+				"run_id": "run-login",
+				"metas":  map[string]string{"channelId": channel.ID, "channelToken": token},
+			},
+			"proxy_name": TunnelProxyName(channel.ID),
+		},
+	}
+	if _, response := postPlugin(t, server, testConfig().PluginSecret, closeBody); response.Reject {
+		t.Fatalf("close proxy rejected: %+v", response)
+	}
+	if server.workConnCache.Len() != 0 {
+		t.Errorf("work conn cache len = %d after CloseProxy, want 0", server.workConnCache.Len())
+	}
+}
+
 func TestPluginProtocolErrors(t *testing.T) {
 	store := &fakeStore{}
 	server := newTestServer(t, store)
@@ -481,7 +718,7 @@ func TestPluginProtocolErrors(t *testing.T) {
 
 	_, unsupported := postPlugin(t, server, testConfig().PluginSecret, map[string]any{
 		"version": "0.62.1",
-		"op":      "Ping",
+		"op":      "NotAnOp",
 		"content": map[string]any{},
 	})
 	if !unsupported.Reject || unsupported.RejectReason != "不支持的插件操作" {

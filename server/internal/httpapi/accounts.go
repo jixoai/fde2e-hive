@@ -417,12 +417,19 @@ func (a *api) adminBanAccount(ctx context.Context, in *adminAccountBanInput) (*a
 			return err
 		}
 		revoked = count
+		// TURN credentials are long-lived; a ban must revoke them in the same
+		// transaction. The dataplane watcher closes their allocations.
+		revokedTurn, turnErr := q.RevokeAccountTurnCredentials(ctx, id)
+		if turnErr != nil {
+			return turnErr
+		}
 		return a.auditAccountEvent(ctx, q, snap.Account.Username, "account.ban", id, audit.SeverityWarning,
 			map[string]any{
-				"operatorId":      snap.AccountID,
-				"reason":          reason,
-				"revokedSessions": revoked,
-				"alreadyBanned":   account.Status == "banned",
+				"operatorId":             snap.AccountID,
+				"reason":                 reason,
+				"revokedSessions":        revoked,
+				"revokedTurnCredentials": revokedTurn,
+				"alreadyBanned":          account.Status == "banned",
 			})
 	})
 	if err != nil {

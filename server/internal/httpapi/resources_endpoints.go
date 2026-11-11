@@ -38,12 +38,15 @@ type endpointFrpcDTO struct {
 	ServerAddr    string `json:"serverAddr" doc:"官方 frps 地址"`
 	ServerPort    int    `json:"serverPort" doc:"官方 frps 端口"`
 	TLS           bool   `json:"tls" doc:"是否启用传输层 TLS"`
-	Fqdn          string `json:"fqdn" doc:"接入点完整域名"`
-	Subdomain     string `json:"subdomain" doc:"frps subdomain（即 label）"`
+	Protocol      string `json:"protocol" enum:"http,tcp" doc:"frpc 代理类型"`
+	Fqdn          string `json:"fqdn" doc:"接入点完整域名（TCP 模式下不参与路由）"`
+	Subdomain     string `json:"subdomain" doc:"frps subdomain（仅 HTTP 隧道）"`
 	SubdomainHost string `json:"subdomainHost" doc:"frps subdomainHost（站点根域）"`
 	ProxyName     string `json:"proxyName" doc:"frps proxy 名（全局唯一）"`
 	TargetHost    string `json:"targetHost" doc:"用户本地服务 host"`
 	TargetPort    int    `json:"targetPort" doc:"用户本地服务端口"`
+	RemotePort    *int   `json:"remotePort" doc:"TCP 隧道公网端口（仅 TCP）"`
+	PublicURL     string `json:"publicUrl" doc:"公网访问地址（tcp://host:port 或 https://fqdn）"`
 }
 
 type endpointDTO struct {
@@ -52,7 +55,7 @@ type endpointDTO struct {
 	Username         *string          `json:"username" doc:"归属账号用户名（无则为 null）"`
 	Label            string           `json:"label" doc:"公网子域 label"`
 	Fqdn             string           `json:"fqdn" doc:"完整域名"`
-	URL              string           `json:"url" doc:"访问地址（https://<fqdn>）"`
+	URL              string           `json:"url" doc:"访问地址（TCP 为 tcp://host:port，其余 https://<fqdn>）"`
 	Mode             string           `json:"mode" enum:"proxy,tunnel" doc:"接入模式"`
 	Protocol         string           `json:"protocol" enum:"http,https,tcp" doc:"协议"`
 	Status           string           `json:"status" enum:"active,revoked,expired" doc:"状态（已按到期时间派生）"`
@@ -60,6 +63,8 @@ type endpointDTO struct {
 	UpstreamPathMode string           `json:"upstreamPathMode" enum:"prefix,strip" doc:"代理路径拼接模式"`
 	TargetHost       *string          `json:"targetHost" doc:"隧道目标 host（代理模式为 null）"`
 	TargetPort       *int             `json:"targetPort" doc:"隧道目标端口（代理模式为 null）"`
+	RemotePort       *int             `json:"remotePort" doc:"TCP 隧道公网端口（仅 tunnel+tcp）"`
+	PublicURL        string           `json:"publicUrl" doc:"公网访问地址（TCP 为 tcp://host:port，其余为 https://fqdn）"`
 	HeaderNames      []string         `json:"headerNames" doc:"自定义请求头名称（值永不回显）"`
 	BandwidthKbps    int              `json:"bandwidthKbps" doc:"本接入点带宽（kbps）"`
 	ExpiresAt        *time.Time       `json:"expiresAt" doc:"到期时间（null＝永不过期）"`
@@ -82,6 +87,10 @@ type endpointsPageOutput struct {
 
 type endpointResponse struct {
 	Endpoint endpointDTO `json:"endpoint" doc:"接入点"`
+	// ClientRestartRequired is true when a tunnel change only reaches the data
+	// plane after the user reconnects frpc (frps builds the bandwidth limiter
+	// and target routing at proxy registration).
+	ClientRestartRequired bool `json:"clientRestartRequired,omitempty" doc:"隧道配置已变，需重启 frpc 生效"`
 }
 
 type endpointOutput struct {
@@ -120,6 +129,13 @@ type endpointRotateOutput struct {
 	Body         endpointRotateResponse
 }
 
+type tcpPortRangeDTO struct {
+	Start int  `json:"start" doc:"TCP 端口段起始（含）"`
+	End   int  `json:"end" doc:"TCP 端口段结束（含）"`
+	Count int  `json:"count" doc:"可用端口数"`
+	Ready bool `json:"ready" doc:"true＝TCP 隧道已启用；false＝尚未启用"`
+}
+
 type endpointOptionsDTO struct {
 	SiteDomain           string            `json:"siteDomain" doc:"站点根域"`
 	LabelPattern         string            `json:"labelPattern" doc:"label 正则（前端只做提示，服务端为准）"`
@@ -127,6 +143,8 @@ type endpointOptionsDTO struct {
 	ReservedLabels       []string          `json:"reservedLabels" doc:"保留 label（创建时拒绝）"`
 	Modes                []string          `json:"modes" enum:"proxy,tunnel" doc:"可选接入模式"`
 	Protocols            []string          `json:"protocols" enum:"http,https,tcp" doc:"可选协议"`
+	TunnelProtocols      []string          `json:"tunnelProtocols" enum:"http,tcp" doc:"隧道模式可用协议（前端按此渲染，不只依赖 protocols）"`
+	TCPPortRange         tcpPortRangeDTO   `json:"tcpPortRange" doc:"TCP 隧道公网端口段（仅 tunnelProtocols 含 tcp 时有效）"`
 	PathModes            []string          `json:"pathModes" enum:"prefix,strip" doc:"代理路径拼接模式"`
 	DefaultBandwidthKbps int               `json:"defaultBandwidthKbps" doc:"新接入点默认带宽"`
 	MinBandwidthKbps     int               `json:"minBandwidthKbps" doc:"单接入点最小带宽"`
@@ -274,7 +292,7 @@ func registerEndpointOperations(humaAPI huma.API, res *resourcesAPI) {
 		Method:        http.MethodPost,
 		Path:          "/api/endpoints",
 		Summary:       "创建接入点",
-		Description:   "代理模式校验 http(s) 目标（SSRF/路径穿越/query/fragment）与自定义请求头（值加密）；隧道模式校验本地目标并返回一次性令牌与 frpc 配置。带宽在账号额度内原子校验。",
+		Description:   "代理模式校验 http(s) 目标（SSRF/路径穿越/query/fragment）与自定义请求头（值加密）；隧道模式校验本地目标并返回一次性令牌与 frpc 配置（HTTP 或 TCP；TCP 由服务端在端口段内分配 remotePort）。带宽在账号额度内原子校验。",
 		Tags:          []string{"resources", "endpoints"},
 		DefaultStatus: http.StatusCreated,
 		Middlewares:   noStore,
@@ -370,6 +388,7 @@ type endpointRecord struct {
 	UpstreamPathMode string
 	TargetHost       *string
 	TargetPort       *int32
+	RemotePort       *int32
 	BandwidthKbps    int32
 	ExpiresAt        pgtype.Timestamptz
 	CreatedAt        pgtype.Timestamptz
@@ -383,8 +402,9 @@ func endpointRecordFromListRow(row sqlcgen.ListEndpointsRow) endpointRecord {
 		Label: row.Label, Fqdn: row.Fqdn, Mode: row.Mode, Protocol: row.Protocol,
 		Status: row.EffectiveStatus, TargetURL: row.TargetUrl,
 		UpstreamPathMode: row.UpstreamPathMode, TargetHost: row.TargetHost,
-		TargetPort: row.TargetPort, BandwidthKbps: row.BandwidthKbps,
-		ExpiresAt: row.ExpiresAt, CreatedAt: row.CreatedAt,
+		TargetPort: row.TargetPort, RemotePort: row.RemotePort,
+		BandwidthKbps: row.BandwidthKbps,
+		ExpiresAt:     row.ExpiresAt, CreatedAt: row.CreatedAt,
 		RevokedAt: row.RevokedAt, LastSeenAt: row.LastSeenAt,
 	}
 }
@@ -395,8 +415,9 @@ func endpointRecordFromDetailRow(row sqlcgen.GetEndpointByIDRow) endpointRecord 
 		Label: row.Label, Fqdn: row.Fqdn, Mode: row.Mode, Protocol: row.Protocol,
 		Status: row.EffectiveStatus, TargetURL: row.TargetUrl,
 		UpstreamPathMode: row.UpstreamPathMode, TargetHost: row.TargetHost,
-		TargetPort: row.TargetPort, BandwidthKbps: row.BandwidthKbps,
-		ExpiresAt: row.ExpiresAt, CreatedAt: row.CreatedAt,
+		TargetPort: row.TargetPort, RemotePort: row.RemotePort,
+		BandwidthKbps: row.BandwidthKbps,
+		ExpiresAt:     row.ExpiresAt, CreatedAt: row.CreatedAt,
 		RevokedAt: row.RevokedAt, LastSeenAt: row.LastSeenAt,
 	}
 }
@@ -412,17 +433,24 @@ func (r *resourcesAPI) renderEndpoint(rec endpointRecord, headerNames []string) 
 		value := int(*rec.TargetPort)
 		targetPort = &value
 	}
+	var remotePort *int
+	if rec.RemotePort != nil {
+		value := int(*rec.RemotePort)
+		remotePort = &value
+	}
 	names := headerNames
 	if names == nil {
 		names = []string{}
 	}
+	publicURL := r.endpointPublicURL(rec)
 	dto := endpointDTO{
 		ID:               rec.ID,
 		UserID:           rec.AccountID,
 		Username:         usernamePtr,
 		Label:            rec.Label,
 		Fqdn:             rec.Fqdn,
-		URL:              "https://" + rec.Fqdn,
+		URL:              publicURL,
+		PublicURL:        publicURL,
 		Mode:             rec.Mode,
 		Protocol:         rec.Protocol,
 		Status:           rec.Status,
@@ -430,6 +458,7 @@ func (r *resourcesAPI) renderEndpoint(rec endpointRecord, headerNames []string) 
 		UpstreamPathMode: rec.UpstreamPathMode,
 		TargetHost:       rec.TargetHost,
 		TargetPort:       targetPort,
+		RemotePort:       remotePort,
 		HeaderNames:      names,
 		BandwidthKbps:    int(rec.BandwidthKbps),
 		ExpiresAt:        timePtr(rec.ExpiresAt),
@@ -438,19 +467,37 @@ func (r *resourcesAPI) renderEndpoint(rec endpointRecord, headerNames []string) 
 		LastSeenAt:       timePtr(rec.LastSeenAt),
 	}
 	if rec.Mode == site.ModeTunnel && rec.TargetHost != nil && targetPort != nil {
+		subdomain := rec.Label
+		if rec.Protocol == "tcp" {
+			// TCP never traverses the HTTP vhost; do not advertise a subdomain.
+			subdomain = ""
+		}
 		dto.Frpc = &endpointFrpcDTO{
 			ServerAddr:    r.cfg.TunnelFrpsServerAddr,
 			ServerPort:    r.cfg.TunnelFrpsServerPort,
 			TLS:           r.cfg.TunnelFrpsTLS,
+			Protocol:      rec.Protocol,
 			Fqdn:          rec.Fqdn,
-			Subdomain:     rec.Label,
+			Subdomain:     subdomain,
 			SubdomainHost: r.cfg.SiteDomain,
 			ProxyName:     endpointProxyName(rec.ID),
 			TargetHost:    *rec.TargetHost,
 			TargetPort:    *targetPort,
+			RemotePort:    remotePort,
+			PublicURL:     publicURL,
 		}
 	}
 	return dto
+}
+
+// endpointPublicURL is the address a user should dial. TCP tunnels use the
+// frps control host plus the DB-assigned remote port; every other endpoint is
+// served by the site vhost over https.
+func (r *resourcesAPI) endpointPublicURL(rec endpointRecord) string {
+	if rec.Mode == site.ModeTunnel && rec.Protocol == "tcp" && rec.RemotePort != nil {
+		return fmt.Sprintf("tcp://%s:%d", r.cfg.TunnelFrpsServerAddr, *rec.RemotePort)
+	}
+	return "https://" + rec.Fqdn
 }
 
 // loadEndpoint resolves an id to a record. Invalid/unknown ids are a uniform
@@ -500,12 +547,19 @@ func (r *resourcesAPI) endpointOptions(ctx context.Context, _ *struct{}) (*endpo
 	username := strings.TrimSpace(snap.Account.Username)
 	example := fmt.Sprintf("my-app.%s", r.cfg.SiteDomain)
 	return &endpointOptionsOutput{Body: endpointOptionsDTO{
-		SiteDomain:           r.cfg.SiteDomain,
-		LabelPattern:         `^[a-z0-9][a-z0-9-]{1,30}$`,
-		MaxLabelLength:       site.EndpointLabelMaxLength,
-		ReservedLabels:       site.ReservedLabels(),
-		Modes:                []string{site.ModeProxy, site.ModeTunnel},
-		Protocols:            []string{"http", "https", "tcp"},
+		SiteDomain:      r.cfg.SiteDomain,
+		LabelPattern:    `^[a-z0-9][a-z0-9-]{1,30}$`,
+		MaxLabelLength:  site.EndpointLabelMaxLength,
+		ReservedLabels:  site.ReservedLabels(),
+		Modes:           []string{site.ModeProxy, site.ModeTunnel},
+		Protocols:       []string{"http", "https", "tcp"},
+		TunnelProtocols: r.cfg.tunnelProtocols(),
+		TCPPortRange: tcpPortRangeDTO{
+			Start: r.cfg.TunnelTCPPortMin,
+			End:   r.cfg.TunnelTCPPortMax,
+			Count: r.cfg.TunnelTCPPortMax - r.cfg.TunnelTCPPortMin + 1,
+			Ready: r.cfg.TunnelTCPEnabled,
+		},
 		PathModes:            []string{site.PathModePrefix, site.PathModeStrip},
 		DefaultBandwidthKbps: defaultEndpointBandwidthKbps,
 		MinBandwidthKbps:     minEndpointBandwidthKbps,
@@ -809,6 +863,7 @@ func (r *resourcesAPI) createEndpoint(ctx context.Context, in *createEndpointInp
 	}
 	var headers []headerPair
 	var token string
+	needsTCPPort := false
 	switch mode {
 	case site.ModeProxy:
 		target, err := site.ValidateUpstreamTarget(in.Body.TargetURL, r.cfg.MaxTargetLength)
@@ -856,12 +911,16 @@ func (r *resourcesAPI) createEndpoint(ctx context.Context, in *createEndpointInp
 		if protocol == "" {
 			protocol = "http"
 		}
-		// TCP tunnels arrive with the frps plugin work (Wave 1b); accepting them
-		// now would create an endpoint the data plane cannot serve.
-		if protocol != "http" {
+		if protocol != "http" && protocol != "tcp" {
 			return nil, apierr.New(http.StatusBadRequest, apierr.CodeValidation,
-				"隧道模式当前仅支持 http 协议（TCP 将在后续版本开放）").
-				WithDetails(apierr.Detail{Message: "隧道协议暂仅支持 http", Location: "body.protocol"})
+				"隧道模式仅支持 http 或 tcp 协议").
+				WithDetails(apierr.Detail{Message: "隧道协议仅支持 http/tcp", Location: "body.protocol"})
+		}
+		if protocol == "tcp" && !r.cfg.TunnelTCPEnabled {
+			return nil, apierr.New(http.StatusBadRequest, apierr.CodeValidation,
+				"TCP 隧道暂未开放").
+				WithHint("TCP 隧道需要 frps allowPorts 与防火墙端口段批准").
+				WithDetails(apierr.Detail{Message: "TCP 隧道未启用", Location: "body.protocol"})
 		}
 		targetHostRaw := strings.TrimSpace(in.Body.TargetHost)
 		if targetHostRaw == "" {
@@ -890,6 +949,7 @@ func (r *resourcesAPI) createEndpoint(ctx context.Context, in *createEndpointInp
 		params.TargetHost = &targetHost
 		params.TargetPort = &port
 		params.TokenHash = &hash
+		needsTCPPort = protocol == "tcp"
 	}
 
 	tx, txErr := r.api.pool.Begin(ctx)
@@ -925,6 +985,16 @@ func (r *resourcesAPI) createEndpoint(ctx context.Context, in *createEndpointInp
 	if err := r.ensureBandwidthAvailable(ctx, qtx, snap.AccountID, int64(bandwidth), 0); err != nil {
 		return nil, err
 	}
+	if needsTCPPort {
+		if _, lockErr := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext('hive:endpoint:tcp-port'))`); lockErr != nil {
+			return nil, internalError(r.api.logger, "lock tcp port allocator", lockErr)
+		}
+		port, allocErr := r.allocateTunnelTCPPort(ctx, qtx)
+		if allocErr != nil {
+			return nil, allocErr
+		}
+		params.RemotePort = &port
+	}
 
 	created, insertErr := qtx.CreateEndpoint(ctx, params)
 	if insertErr != nil {
@@ -934,6 +1004,8 @@ func (r *resourcesAPI) createEndpoint(ctx context.Context, in *createEndpointInp
 				return nil, conflictError("该公网地址已被占用")
 			case "endpoints_active_account_label_uq":
 				return nil, conflictError("该账号已有同名接入点")
+			case "endpoints_active_remote_port_uq":
+				return nil, conflictError("TCP 端口刚被占用，请重试")
 			default:
 				// A token-hash collision is a 256-bit event: infrastructure
 				// failure, not a user conflict.
@@ -971,6 +1043,12 @@ func (r *resourcesAPI) createEndpoint(ctx context.Context, in *createEndpointInp
 		auditMeta["targetHost"] = *created.TargetHost
 		auditMeta["targetPort"] = *created.TargetPort
 	}
+	if created.RemotePort != nil {
+		auditMeta["remotePort"] = *created.RemotePort
+		auditMeta["publicUrl"] = r.endpointPublicURL(endpointRecord{
+			Fqdn: created.Fqdn, Mode: created.Mode, Protocol: created.Protocol, RemotePort: created.RemotePort,
+		})
+	}
 	if auditErr := audit.Insert(ctx, qtx, audit.Event{
 		AccountID:  &snap.AccountID,
 		ActorName:  snap.Account.Username,
@@ -995,8 +1073,9 @@ func (r *resourcesAPI) createEndpoint(ctx context.Context, in *createEndpointInp
 		Label: created.Label, Fqdn: created.Fqdn, Mode: created.Mode,
 		Protocol: created.Protocol, Status: created.Status, TargetURL: created.TargetUrl,
 		UpstreamPathMode: created.UpstreamPathMode, TargetHost: created.TargetHost,
-		TargetPort: created.TargetPort, BandwidthKbps: created.BandwidthKbps,
-		ExpiresAt: created.ExpiresAt, CreatedAt: created.CreatedAt,
+		TargetPort: created.TargetPort, RemotePort: created.RemotePort,
+		BandwidthKbps: created.BandwidthKbps,
+		ExpiresAt:     created.ExpiresAt, CreatedAt: created.CreatedAt,
 		RevokedAt: created.RevokedAt, LastSeenAt: created.LastSeenAt,
 	}
 	out := &endpointCreateOutput{
@@ -1007,10 +1086,14 @@ func (r *resourcesAPI) createEndpoint(ctx context.Context, in *createEndpointInp
 	}
 	if mode == site.ModeTunnel {
 		out.Body.Token = &token
+		remotePort := 0
+		if created.RemotePort != nil {
+			remotePort = int(*created.RemotePort)
+		}
 		toml := renderFrpcToml(
 			r.cfg.TunnelFrpsServerAddr, r.cfg.TunnelFrpsServerPort, r.cfg.TunnelFrpsTLS,
 			created.ID, endpointProxyName(created.ID), created.Label, token,
-			*created.TargetHost, int(*created.TargetPort),
+			*created.TargetHost, int(*created.TargetPort), created.Protocol, remotePort,
 		)
 		out.Body.FrpcToml = &toml
 	}
@@ -1095,6 +1178,32 @@ func (r *resourcesAPI) ensureBandwidthAvailable(ctx context.Context, q *sqlcgen.
 	return nil
 }
 
+// allocateTunnelTCPPort picks the lowest free port in the configured range.
+// The caller must hold the global advisory lock and have run
+// ExpireAllStaleEndpoints; the partial unique index is the final race guard.
+func (r *resourcesAPI) allocateTunnelTCPPort(ctx context.Context, q *sqlcgen.Queries) (int32, *apierr.Error) {
+	ports, err := q.ListActiveTCPPorts(ctx)
+	if err != nil {
+		return 0, internalError(r.api.logger, "list active tcp ports", err)
+	}
+	used := make(map[int32]struct{}, len(ports))
+	for _, port := range ports {
+		if port != nil {
+			used[*port] = struct{}{}
+		}
+	}
+	for port := r.cfg.TunnelTCPPortMin; port <= r.cfg.TunnelTCPPortMax; port++ {
+		candidate := int32(port)
+		if _, taken := used[candidate]; !taken {
+			return candidate, nil
+		}
+	}
+	return 0, apierr.New(http.StatusConflict, apierr.CodeConflict, "TCP 隧道端口已用尽").
+		WithHint(fmt.Sprintf("可用端口段 %d–%d 已全部分配", r.cfg.TunnelTCPPortMin, r.cfg.TunnelTCPPortMax)).
+		WithAction("先吊销不用的 TCP 接入点，或联系管理员扩容端口段").
+		WithDetails(apierr.Detail{Message: "端口段耗尽", Location: "body.protocol"})
+}
+
 // ---------------------------------------------------------------------------
 // get / update
 // ---------------------------------------------------------------------------
@@ -1151,6 +1260,7 @@ func (r *resourcesAPI) updateEndpoint(ctx context.Context, in *updateEndpointInp
 	pathMode := existing.UpstreamPathMode
 	targetHost := existing.TargetHost
 	targetPort := existing.TargetPort
+	remotePort := existing.RemotePort
 	bandwidth := int(existing.BandwidthKbps)
 	expiresAt := existing.ExpiresAt
 	changed := make([]string, 0, 8)
@@ -1249,7 +1359,9 @@ func (r *resourcesAPI) updateEndpoint(ctx context.Context, in *updateEndpointInp
 	}
 
 	// Mode-specific protocol/field consistency after merging.
+	needsTCPPort := false
 	if existing.Mode == site.ModeProxy {
+		remotePort = nil
 		if protocol != "http" && protocol != "https" {
 			return nil, apierr.New(http.StatusBadRequest, apierr.CodeValidation,
 				"代理模式协议须为 http 或 https").
@@ -1271,10 +1383,23 @@ func (r *resourcesAPI) updateEndpoint(ctx context.Context, in *updateEndpointInp
 			return nil, validationError("upstreamPathMode 须为 prefix 或 strip", "body.upstreamPathMode")
 		}
 	} else {
-		if protocol != "http" {
+		if protocol != "http" && protocol != "tcp" {
 			return nil, apierr.New(http.StatusBadRequest, apierr.CodeValidation,
-				"隧道模式当前仅支持 http 协议").
-				WithDetails(apierr.Detail{Message: "隧道协议暂仅支持 http", Location: "body.protocol"})
+				"隧道模式仅支持 http 或 tcp 协议").
+				WithDetails(apierr.Detail{Message: "隧道协议仅支持 http/tcp", Location: "body.protocol"})
+		}
+		switch protocol {
+		case "tcp":
+			if !r.cfg.TunnelTCPEnabled && existing.Protocol != "tcp" {
+				return nil, apierr.New(http.StatusBadRequest, apierr.CodeValidation,
+					"TCP 隧道暂未开放").
+					WithHint("TCP 隧道需要 frps allowPorts 与防火墙端口段批准")
+			}
+			if remotePort == nil {
+				needsTCPPort = true
+			}
+		default:
+			remotePort = nil
 		}
 		if targetHost == nil || targetPort == nil {
 			return nil, validationError("隧道接入点缺少目标", "body.targetHost")
@@ -1300,6 +1425,16 @@ func (r *resourcesAPI) updateEndpoint(ctx context.Context, in *updateEndpointInp
 	if err := r.ensureBandwidthAvailable(ctx, qtx, snap.AccountID, int64(bandwidth), exclude); err != nil {
 		return nil, err
 	}
+	if needsTCPPort {
+		if _, lockErr := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext('hive:endpoint:tcp-port'))`); lockErr != nil {
+			return nil, internalError(r.api.logger, "lock tcp port allocator", lockErr)
+		}
+		port, allocErr := r.allocateTunnelTCPPort(ctx, qtx)
+		if allocErr != nil {
+			return nil, allocErr
+		}
+		remotePort = &port
+	}
 
 	updated, updateErr := qtx.UpdateEndpoint(ctx, sqlcgen.UpdateEndpointParams{
 		Protocol:         protocol,
@@ -1307,6 +1442,7 @@ func (r *resourcesAPI) updateEndpoint(ctx context.Context, in *updateEndpointInp
 		UpstreamPathMode: pathMode,
 		TargetHost:       targetHost,
 		TargetPort:       targetPort,
+		RemotePort:       remotePort,
 		BandwidthKbps:    int32(bandwidth),
 		ExpiresAt:        expiresAt,
 		EndpointID:       existing.ID,
@@ -1315,6 +1451,9 @@ func (r *resourcesAPI) updateEndpoint(ctx context.Context, in *updateEndpointInp
 		return nil, conflictError("接入点已停用，不能修改")
 	}
 	if updateErr != nil {
+		if constraint, isUnique := uniqueViolation(updateErr); isUnique && constraint == "endpoints_active_remote_port_uq" {
+			return nil, conflictError("TCP 端口刚被占用，请重试")
+		}
 		return nil, internalError(r.api.logger, "update endpoint", updateErr)
 	}
 	if replaceHeaders {
@@ -1345,6 +1484,12 @@ func (r *resourcesAPI) updateEndpoint(ctx context.Context, in *updateEndpointInp
 		auditMeta["targetHost"] = *updated.TargetHost
 		auditMeta["targetPort"] = *updated.TargetPort
 	}
+	if updated.RemotePort != nil {
+		auditMeta["remotePort"] = *updated.RemotePort
+		auditMeta["publicUrl"] = r.endpointPublicURL(endpointRecord{
+			Fqdn: updated.Fqdn, Mode: updated.Mode, Protocol: updated.Protocol, RemotePort: updated.RemotePort,
+		})
+	}
 	if auditErr := audit.Insert(ctx, qtx, audit.Event{
 		AccountID:  &snap.AccountID,
 		ActorName:  snap.Account.Username,
@@ -1369,8 +1514,9 @@ func (r *resourcesAPI) updateEndpoint(ctx context.Context, in *updateEndpointInp
 		Label: updated.Label, Fqdn: updated.Fqdn, Mode: updated.Mode,
 		Protocol: updated.Protocol, Status: updated.Status, TargetURL: updated.TargetUrl,
 		UpstreamPathMode: updated.UpstreamPathMode, TargetHost: updated.TargetHost,
-		TargetPort: updated.TargetPort, BandwidthKbps: updated.BandwidthKbps,
-		ExpiresAt: updated.ExpiresAt, CreatedAt: updated.CreatedAt,
+		TargetPort: updated.TargetPort, RemotePort: updated.RemotePort,
+		BandwidthKbps: updated.BandwidthKbps,
+		ExpiresAt:     updated.ExpiresAt, CreatedAt: updated.CreatedAt,
 		RevokedAt: updated.RevokedAt, LastSeenAt: updated.LastSeenAt,
 	}
 	var names []string
@@ -1384,7 +1530,27 @@ func (r *resourcesAPI) updateEndpoint(ctx context.Context, in *updateEndpointInp
 			}
 		}
 	}
-	return &endpointOutput{Body: endpointResponse{Endpoint: r.renderEndpoint(rec, names)}}, nil
+	return &endpointOutput{Body: endpointResponse{
+		Endpoint:              r.renderEndpoint(rec, names),
+		ClientRestartRequired: tunnelClientRestartRequired(rec.Mode, changed),
+	}}, nil
+}
+
+// tunnelClientRestartRequired reports whether the committed change only takes
+// effect after frpc reconnects: frps creates the per-proxy bandwidth limiter
+// and the frpc-side target at NewProxy registration, not on subsequent DB
+// reads.
+func tunnelClientRestartRequired(mode string, changed []string) bool {
+	if mode != site.ModeTunnel {
+		return false
+	}
+	for _, field := range changed {
+		switch field {
+		case "protocol", "targetHost", "targetPort", "bandwidthKbps":
+			return true
+		}
+	}
+	return false
 }
 
 // ---------------------------------------------------------------------------
@@ -1490,8 +1656,9 @@ func (r *resourcesAPI) endpointAction(ctx context.Context, in *endpointIDInput, 
 		Label: revoked.Label, Fqdn: revoked.Fqdn, Mode: revoked.Mode,
 		Protocol: revoked.Protocol, Status: revoked.Status, TargetURL: revoked.TargetUrl,
 		UpstreamPathMode: revoked.UpstreamPathMode, TargetHost: revoked.TargetHost,
-		TargetPort: revoked.TargetPort, BandwidthKbps: revoked.BandwidthKbps,
-		ExpiresAt: revoked.ExpiresAt, CreatedAt: revoked.CreatedAt,
+		TargetPort: revoked.TargetPort, RemotePort: revoked.RemotePort,
+		BandwidthKbps: revoked.BandwidthKbps,
+		ExpiresAt:     revoked.ExpiresAt, CreatedAt: revoked.CreatedAt,
 		RevokedAt: revoked.RevokedAt, LastSeenAt: revoked.LastSeenAt,
 	}
 	var names []string
@@ -1582,14 +1749,19 @@ func (r *resourcesAPI) rotateEndpointToken(ctx context.Context, in *endpointIDIn
 		Label: updated.Label, Fqdn: updated.Fqdn, Mode: updated.Mode,
 		Protocol: updated.Protocol, Status: updated.Status, TargetURL: existing.TargetURL,
 		UpstreamPathMode: existing.UpstreamPathMode, TargetHost: updated.TargetHost,
-		TargetPort: updated.TargetPort, BandwidthKbps: updated.BandwidthKbps,
-		ExpiresAt: updated.ExpiresAt, CreatedAt: updated.CreatedAt,
+		TargetPort: updated.TargetPort, RemotePort: updated.RemotePort,
+		BandwidthKbps: updated.BandwidthKbps,
+		ExpiresAt:     updated.ExpiresAt, CreatedAt: updated.CreatedAt,
 		RevokedAt: updated.RevokedAt, LastSeenAt: updated.LastSeenAt,
+	}
+	remotePort := 0
+	if updated.RemotePort != nil {
+		remotePort = int(*updated.RemotePort)
 	}
 	toml := renderFrpcToml(
 		r.cfg.TunnelFrpsServerAddr, r.cfg.TunnelFrpsServerPort, r.cfg.TunnelFrpsTLS,
 		updated.ID, endpointProxyName(updated.ID), updated.Label, token,
-		*updated.TargetHost, int(*updated.TargetPort),
+		*updated.TargetHost, int(*updated.TargetPort), updated.Protocol, remotePort,
 	)
 	return &endpointRotateOutput{
 		CacheControl: "no-store",

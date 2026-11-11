@@ -173,13 +173,15 @@ func TestResourcesRenderFrpcToml(t *testing.T) {
 	got := renderFrpcToml(
 		"tunnel.fde2e.com", 13790, true,
 		"11111111-2222-3333-4444-555555555555", "tunnel-11111111-2222-3333-4444-555555555555",
-		"app-alice", "tok\"en\\value", "127.0.0.1", 8788,
+		"app-alice", "tok\"en\\value", "127.0.0.1", 8788, "http", 0,
 	)
 	want := strings.Join([]string{
 		"# FDE2E 接入点 frpc 配置（令牌仅本次显示，请妥善保存）",
 		`serverAddr = "tunnel.fde2e.com"`,
 		"serverPort = 13790",
 		"transport.tls.enable = true",
+		"transport.heartbeatInterval = 10",
+		"transport.heartbeatTimeout = 60",
 		`metadatas.channelId = "11111111-2222-3333-4444-555555555555"`,
 		`metadatas.channelToken = "tok\"en\\value"`,
 		"",
@@ -193,6 +195,33 @@ func TestResourcesRenderFrpcToml(t *testing.T) {
 	}, "\n")
 	if got != want {
 		t.Errorf("renderFrpcToml mismatch:\n--- got ---\n%s\n--- want ---\n%s", got, want)
+	}
+
+	tcp := renderFrpcToml(
+		"tunnel.fde2e.com", 13790, true,
+		"11111111-2222-3333-4444-555555555555", "tunnel-11111111-2222-3333-4444-555555555555",
+		"app-alice", "tok\"en\\value", "10.0.0.5", 5432, "tcp", 20001,
+	)
+	wantTCP := strings.Join([]string{
+		"# FDE2E 接入点 frpc 配置（令牌仅本次显示，请妥善保存）",
+		`serverAddr = "tunnel.fde2e.com"`,
+		"serverPort = 13790",
+		"transport.tls.enable = true",
+		"transport.heartbeatInterval = 10",
+		"transport.heartbeatTimeout = 60",
+		`metadatas.channelId = "11111111-2222-3333-4444-555555555555"`,
+		`metadatas.channelToken = "tok\"en\\value"`,
+		"",
+		"[[proxies]]",
+		`name = "tunnel-11111111-2222-3333-4444-555555555555"`,
+		`type = "tcp"`,
+		`localIP = "10.0.0.5"`,
+		"localPort = 5432",
+		"remotePort = 20001",
+		"",
+	}, "\n")
+	if tcp != wantTCP {
+		t.Errorf("renderFrpcToml(tcp) mismatch:\n--- got ---\n%s\n--- want ---\n%s", tcp, wantTCP)
 	}
 }
 

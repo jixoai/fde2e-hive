@@ -24,14 +24,23 @@ var ErrTunnelInactive = errors.New("tunnel is no longer active")
 // `accounts`. The type keeps the data-plane vocabulary (Tunnel/Subdomain)
 // because the frps plugin contract calls the row a tunnel channel.
 type Tunnel struct {
-	ID            string
-	AccountID     string
-	Username      string
-	Name          string
-	Subdomain     string
-	TokenHash     string
-	TargetHost    string
-	TargetPort    int
+	ID         string
+	AccountID  string
+	Username   string
+	Name       string
+	Subdomain  string
+	TokenHash  string
+	Mode       string
+	Protocol   string
+	TargetHost string
+	TargetPort int
+	// RemotePort is the DB-assigned frps remote port for tunnel/tcp rows and 0
+	// for HTTP tunnels. The plugin never trusts a client-supplied port.
+	RemotePort int
+	// BandwidthKbps is the DB-authoritative per-endpoint bandwidth limit. The
+	// plugin renders it as frps `bandwidth_limit` (bytes/second) with server
+	// mode forced.
+	BandwidthKbps int
 	Status        string
 	AccountStatus string
 	// ExpiresAt is nil when the endpoint never expires (the default).
@@ -99,8 +108,12 @@ func (s *PgStore) Lookup(ctx context.Context, tunnelID string) (*Tunnel, error) 
 		Name:          row.Label,
 		Subdomain:     row.Label,
 		TokenHash:     tokenHash,
+		Mode:          row.Mode,
+		Protocol:      row.Protocol,
 		TargetHost:    row.TargetHost,
 		TargetPort:    int(row.TargetPort),
+		RemotePort:    int(row.RemotePort),
+		BandwidthKbps: int(row.BandwidthKbps),
 		Status:        row.Status,
 		AccountStatus: row.AccountStatus,
 		ExpiresAt:     expiresAt,

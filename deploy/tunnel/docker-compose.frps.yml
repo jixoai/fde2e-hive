@@ -29,6 +29,9 @@ services:
       FRPS_ADMIN_PASSWORD: "${FRPS_ADMIN_PASSWORD:-}"
       FRPS_PLUGIN_ADDR: "${FRPS_PLUGIN_ADDR:-127.0.0.1:15470}"
       FRPS_PLUGIN_PATH: "${FRPS_PLUGIN_PATH:-/frps/plugin}"
+      # TCP 隧道分配段（与 API 的 TUNNEL_TCP_PORT_MIN/MAX 同源）
+      FRPS_TCP_PORT_MIN: "${TUNNEL_TCP_PORT_MIN:-20000}"
+      FRPS_TCP_PORT_MAX: "${TUNNEL_TCP_PORT_MAX:-20999}"
     volumes:
       - ./frps.toml:/etc/frp/frps.toml:ro
     command: ["-c", "/etc/frp/frps.toml"]

@@ -81,8 +81,20 @@ type newProxyContent struct {
 	SubDomain       string            `json:"subdomain"`
 	Locations       []string          `json:"locations"`
 	Group           string            `json:"group"`
+	GroupKey        string            `json:"group_key"`
 	RouteByHTTPUser string            `json:"route_by_http_user"`
 	Metas           map[string]string `json:"metas"`
+
+	// Client-controlled fields that must never survive into the canonical
+	// NewProxy content (routing/header injection / credential leaks).
+	BandwidthLimit     string            `json:"bandwidth_limit"`
+	BandwidthLimitMode string            `json:"bandwidth_limit_mode"`
+	HostHeaderRewrite  string            `json:"host_header_rewrite"`
+	Headers            map[string]string `json:"headers"`
+	ResponseHeaders    map[string]string `json:"response_headers"`
+	HTTPUser           string            `json:"http_user"`
+	HTTPPwd            string            `json:"http_pwd"`
+	Multiplexer        string            `json:"multiplexer"`
 }
 
 // credentialsFromMetas reads the per-tunnel credentials frpc puts in
@@ -151,32 +163,50 @@ func firstNonEmpty(values ...string) string {
 }
 
 // validateNewProxy checks the frps-side proxy attributes against the tunnel
-// row. Only HTTP proxies routed by the tunnel's own subdomain are accepted;
-// remote-port mappings, custom domains and alternate routing keys are rejected
-// so a token cannot be reused to open a different public surface.
+// row. The row (not the client) owns identity, protocol, routing and the TCP
+// remote port, so a token cannot be reused to open a different public surface.
 func validateNewProxy(content newProxyContent, t *Tunnel, cfg Config) (code, reason string) {
-	if content.ProxyType != "http" {
-		return "proxy_type", "仅支持 HTTP 类型通道"
+	switch t.Protocol {
+	case "http":
+		if content.ProxyType != "http" {
+			return "proxy_type", "仅支持 HTTP 类型通道"
+		}
+		if content.RemotePort != 0 {
+			return "remote_port", "HTTP 通道不支持 remote_port 端口映射"
+		}
+		if content.ProxyName != TunnelProxyName(t.ID) {
+			return "proxy_name_mismatch", "代理名称与通道不匹配"
+		}
+		if content.SubDomain != t.Subdomain {
+			return "subdomain_mismatch", "子域与通道不匹配"
+		}
+		if !cfg.SubdomainAllowed(t.Subdomain) {
+			return "subdomain_not_allowed", "子域不在允许范围"
+		}
+	case "tcp":
+		if content.ProxyType != "tcp" {
+			return "proxy_type", "仅支持 TCP 类型通道"
+		}
+		if content.ProxyName != TunnelProxyName(t.ID) {
+			return "proxy_name_mismatch", "代理名称与通道不匹配"
+		}
+		if t.RemotePort <= 0 || content.RemotePort != t.RemotePort {
+			return "remote_port_mismatch", "remote_port 与接入点分配不一致"
+		}
+		if strings.TrimSpace(content.SubDomain) != "" {
+			return "subdomain_mismatch", "TCP 通道不支持子域"
+		}
+	default:
+		return "protocol_unsupported", "不支持的隧道协议"
 	}
-	if content.RemotePort != 0 {
-		return "remote_port", "不支持 remote_port 端口映射"
-	}
-	if content.ProxyName != TunnelProxyName(t.ID) {
-		return "proxy_name_mismatch", "代理名称与通道不匹配"
-	}
-	if content.SubDomain != t.Subdomain {
-		return "subdomain_mismatch", "子域与通道不匹配"
-	}
-	if !cfg.SubdomainAllowed(t.Subdomain) {
-		return "subdomain_not_allowed", "子域不在允许范围"
-	}
+
 	if len(content.CustomDomains) > 0 {
 		return "custom_domains", "不允许自定义域名"
 	}
 	if len(content.Locations) > 0 {
 		return "locations", "不支持路径路由"
 	}
-	if strings.TrimSpace(content.Group) != "" {
+	if strings.TrimSpace(content.Group) != "" || strings.TrimSpace(content.GroupKey) != "" {
 		return "group", "不支持代理分组"
 	}
 	if strings.TrimSpace(content.RouteByHTTPUser) != "" {
@@ -200,25 +230,39 @@ func canonicalProxyContent(raw json.RawMessage, t *Tunnel, cfg Config) (map[stri
 		return nil, err
 	}
 
-	content["proxy_name"] = mustJSON(TunnelProxyName(t.ID))
-	content["proxy_type"] = mustJSON("http")
-	content["subdomain"] = mustJSON(t.Subdomain)
-	// Routing overrides that frp would otherwise honour are removed.
-	delete(content, "remote_port")
-	delete(content, "custom_domains")
-	delete(content, "locations")
-	delete(content, "group")
-	delete(content, "route_by_http_user")
-	delete(content, "sk")
-	delete(content, "allow_users")
-	// A hostile client may try to smuggle credential material into an
-	// unknown top-level field; frp ignores it, but the change response must not
-	// echo it either.
+	// Drop every client-controlled routing/header limit before writing the
+	// DB-authoritative values. Unknown top-level fields are kept only if they
+	// are not credential-shaped; frp ignores unknown fields, and the change
+	// response must not echo secrets either.
+	for _, key := range []string{
+		"remote_port", "custom_domains", "locations", "group", "group_key",
+		"route_by_http_user", "sk", "allow_users", "multiplexer", "annotations",
+		"transport", "use_encryption", "use_compression",
+		"host_header_rewrite", "headers", "response_headers", "http_user", "http_pwd",
+		"bandwidth_limit", "bandwidth_limit_mode",
+	} {
+		delete(content, key)
+	}
 	for key := range content {
 		if isCredentialKey(key) {
 			delete(content, key)
 		}
 	}
+
+	content["proxy_name"] = mustJSON(TunnelProxyName(t.ID))
+	switch t.Protocol {
+	case "tcp":
+		content["proxy_type"] = mustJSON("tcp")
+		content["remote_port"] = mustJSON(t.RemotePort)
+	default:
+		content["proxy_type"] = mustJSON("http")
+		content["subdomain"] = mustJSON(t.Subdomain)
+	}
+	// frps only builds a server-side limiter when mode=server; the client
+	// cannot bypass it. Bandwidth is authoritative from the DB row, never the
+	// client-supplied bandwidth_limit.
+	content["bandwidth_limit"] = mustJSON(FormatBandwidthLimit(t.BandwidthKbps))
+	content["bandwidth_limit_mode"] = mustJSON("server")
 
 	proxyMetas := map[string]string{}
 	if rawMetas, ok := content["metas"]; ok {
@@ -231,7 +275,12 @@ func canonicalProxyContent(raw json.RawMessage, t *Tunnel, cfg Config) (map[stri
 	}
 	proxyMetas["targetHost"] = t.TargetHost
 	proxyMetas["targetPort"] = strconv.Itoa(t.TargetPort)
-	proxyMetas["fqdn"] = cfg.FQDN(t.Subdomain)
+	proxyMetas["protocol"] = t.Protocol
+	if t.Protocol == "tcp" {
+		proxyMetas["remotePort"] = strconv.Itoa(t.RemotePort)
+	} else {
+		proxyMetas["fqdn"] = cfg.FQDN(t.Subdomain)
+	}
 	content["metas"] = mustJSON(proxyMetas)
 
 	if rawUser, ok := content["user"]; ok {
@@ -254,13 +303,48 @@ func canonicalProxyContent(raw json.RawMessage, t *Tunnel, cfg Config) (map[stri
 	return content, nil
 }
 
+// FormatBandwidthLimit renders kbps as a frp `bandwidth_limit` value.
+//
+// frp's BandwidthQuantity only accepts KB/MB suffixes and stores
+// int64(value * base) bytes. kbps * 125 is bytes/second; dividing by 1024
+// yields a decimal with at most 10 fractional digits (1024 = 2^10), which is
+// exactly representable as a float64 and parses back to the exact byte count.
+// Example: 20 Mbps = 2,500,000 B/s -> "2441.40625KB".
+func FormatBandwidthLimit(kbps int) string {
+	if kbps <= 0 {
+		return "0KB"
+	}
+	bytesPerSecond := int64(kbps) * 125
+	value := strconv.FormatFloat(float64(bytesPerSecond)/1024, 'f', -1, 64)
+	return value + "KB"
+}
+
+// closeProxyContent mirrors plugin/server.CloseProxyContent.
+type closeProxyContent struct {
+	User      userInfo `json:"user"`
+	ProxyName string   `json:"proxy_name"`
+}
+
+// newWorkConnContent mirrors plugin/server.NewWorkConnContent. The plugin only
+// needs the login identity metas; the work-connection fields are ignored.
+type newWorkConnContent struct {
+	User  userInfo `json:"user"`
+	RunID string   `json:"run_id"`
+}
+
+// pingContent mirrors plugin/server.PingContent (it embeds msg.Ping).
+type pingContent struct {
+	User userInfo `json:"user"`
+}
+
 func isCredentialKey(key string) bool {
-	switch strings.ToLower(strings.TrimSpace(key)) {
+	normalized := strings.ToLower(strings.TrimSpace(key))
+	switch normalized {
 	case "channelid", "channeltoken", "tunnelid", "tunneltoken",
-		"privilege_key", "authorization":
+		"privilege_key", "authorization", "password", "secret", "credential":
 		return true
 	default:
-		return false
+		return strings.Contains(normalized, "token") || strings.Contains(normalized, "secret")
 	}
 }
 

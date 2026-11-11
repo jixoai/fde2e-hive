@@ -8,10 +8,12 @@
 # 运行目录与环境变量沿用 Node 版（/opt/fde2e/hive/.env，600）。
 # 端口（仅回环 + 必要的公网数据面）：
 #   127.0.0.1:8804  API       127.0.0.1:8805  site 网关
-#   3479/tcp+udp    公共 TURN  49310-49350/udp relay
+#   3479/tcp+udp    公共 TURN  49310-49510/udp relay（Wave 1b 扩到 201 个）
 #   13790           frps 控制口  127.0.0.1:17001 frps dashboard
 #   18080           frps vhost（仅 compose 网络）
 #   8807            frps 插件（仅 compose 网络，不发布宿主）
+#   20000-20999/tcp  TCP 隧道 remote_port 段（frps allowPorts；**未获批准前不发布宿主**，
+#                    见报告中的防火墙/PORT.md 待办）
 
 name: fde2e-hive
 
@@ -86,6 +88,11 @@ services:
       FRPS_SUBDOMAIN_HOST: ${FRPS_SUBDOMAIN_HOST:-site.fde2e.com}
       TUNNEL_FRPS_SERVER_ADDR: ${TUNNEL_FRPS_SERVER_ADDR:-tunnel.fde2e.com}
       TUNNEL_FRPS_SERVER_PORT: "${TUNNEL_FRPS_SERVER_PORT:-13790}"
+      # TCP 隧道端口分配（与 frps allowPorts 同源）；未发布宿主端口前保持 enabled
+      # 也可以，但公网不可达——正式开放前见报告中的防火墙/PORT.md 待办。
+      TUNNEL_TCP_ENABLED: ${TUNNEL_TCP_ENABLED:-true}
+      TUNNEL_TCP_PORT_MIN: "${TUNNEL_TCP_PORT_MIN:-20000}"
+      TUNNEL_TCP_PORT_MAX: "${TUNNEL_TCP_PORT_MAX:-20999}"
       LOG_LEVEL: ${LOG_LEVEL:-info}
     mem_limit: 48m
     security_opt:
@@ -116,7 +123,7 @@ services:
       - "127.0.0.1:${HIVE_SITE_PORT:-8805}:8805"
       - "3479:3479/udp"
       - "3479:3479/tcp"
-      - "49310-49350:49310-49350/udp"
+      - "49310-49510:49310-49510/udp"
     environment:
       DATABASE_URL: postgres://hive:${POSTGRES_PASSWORD:?}@pg:5432/hive
       # proxy 接入点自定义请求头解密：必须与 api 同源（AUTH_SECRET，兼容回退
@@ -137,7 +144,12 @@ services:
       TURN_SECRET: ${TURN_SECRET:?TURN_SECRET 未设置}
       TURN_EXTERNAL_IP: ${TURN_EXTERNAL_IP:?TURN_EXTERNAL_IP 未设置}
       TURN_RELAY_MIN_PORT: "49310"
-      TURN_RELAY_MAX_PORT: "49350"
+      TURN_RELAY_MAX_PORT: "49510"
+      # 长凭证 DB 鉴权（turn_credentials）+ 每账号共享令牌桶/吊销巡检。
+      TURN_AUTH_POSITIVE_TTL_MS: "30000"
+      TURN_AUTH_NEGATIVE_TTL_MS: "10000"
+      TURN_REVOCATION_INTERVAL_MS: "5000"
+      TURN_USER_QUOTA: ${TURN_USER_QUOTA:-12}
       # frps server plugin（仅 compose 网络）
       TUNNEL_PLUGIN_ADDR: 0.0.0.0:8807
       FRPS_PLUGIN_SECRET: ${FRPS_PLUGIN_SECRET:?FRPS_PLUGIN_SECRET 未设置}
@@ -183,6 +195,9 @@ services:
       FRPS_ADMIN_PASSWORD: ${FRPS_ADMIN_PASSWORD:?FRPS_ADMIN_PASSWORD 未设置}
       FRPS_PLUGIN_ADDR: dataplane:8807
       FRPS_PLUGIN_PATH: /frps/plugin/${FRPS_PLUGIN_SECRET:?FRPS_PLUGIN_SECRET 未设置}
+      # TCP 隧道分配段（frps allowPorts）；宿主发布/防火墙见报告待办。
+      FRPS_TCP_PORT_MIN: "${TUNNEL_TCP_PORT_MIN:-20000}"
+      FRPS_TCP_PORT_MAX: "${TUNNEL_TCP_PORT_MAX:-20999}"
     volumes:
       - ../tunnel/frps.toml:/etc/frp/frps.toml:ro
     command: ["-c", "/etc/frp/frps.toml"]

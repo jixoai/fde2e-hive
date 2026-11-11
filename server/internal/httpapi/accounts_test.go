@@ -393,6 +393,12 @@ func TestAccountsBanUnbanRevokesSessions(t *testing.T) {
 	if sessions := countRows(t, pool, `SELECT count(*) FROM sessions WHERE account_id = $1::uuid`, targetID); sessions != 1 {
 		t.Fatalf("precondition sessions = %d, want 1", sessions)
 	}
+	turnUsername := "4102444800:" + targetID + ":ban01"
+	if _, err := pool.Exec(context.Background(), `
+		INSERT INTO turn_credentials (account_id, username, expires_at)
+		VALUES ($1::uuid, $2, '2100-01-01T00:00:00Z')`, targetID, turnUsername); err != nil {
+		t.Fatalf("seed turn credential: %v", err)
+	}
 
 	banPath := "/api/admin/accounts/" + targetID + "/ban"
 	body := assertStatus(t, adminEnv.do(t, http.MethodPost, banPath, mustJSON(t, map[string]any{"reason": "测试封禁"}), nil), http.StatusOK)
@@ -410,6 +416,11 @@ func TestAccountsBanUnbanRevokesSessions(t *testing.T) {
 		`SELECT count(*) FROM audit_events WHERE target_id = $1 AND event_type = 'account.ban'`, targetID); facts == 0 {
 		t.Errorf("missing account.ban audit fact")
 	}
+	if revoked := countRows(t, pool, `
+		SELECT count(*) FROM turn_credentials
+		WHERE account_id = $1::uuid AND revoked_at IS NOT NULL`, targetID); revoked != 1 {
+		t.Errorf("TURN credentials revoked on ban = %d, want 1", revoked)
+	}
 
 	// Idempotent: banning twice (the second without a body) and unbanning
 	// twice both succeed.
@@ -421,6 +432,13 @@ func TestAccountsBanUnbanRevokesSessions(t *testing.T) {
 	if facts := countRows(t, pool,
 		`SELECT count(*) FROM audit_events WHERE target_id = $1 AND event_type = 'account.unban'`, targetID); facts < 2 {
 		t.Errorf("account.unban audit facts = %d, want >= 2", facts)
+	}
+	// Unban restores the account but does not resurrect revoked TURN
+	// credentials; a fresh /ice claim mints a new username.
+	if revoked := countRows(t, pool, `
+		SELECT count(*) FROM turn_credentials
+		WHERE account_id = $1::uuid AND revoked_at IS NOT NULL`, targetID); revoked != 1 {
+		t.Errorf("TURN credentials still revoked after unban = %d, want 1", revoked)
 	}
 
 	// An administrator cannot ban their own account.

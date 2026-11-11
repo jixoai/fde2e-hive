@@ -6,22 +6,24 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"strconv"
 	"sync"
+	"time"
 
 	"github.com/pion/logging"
 	"github.com/pion/turn/v5"
 )
 
-// TURN defaults mirroring the production coturn command line
-// (deploy/hive/docker-compose.yml): realm fde2e.com, port 3479, relay range
-// 49310-49350.
+// TURN defaults: realm fde2e.com, port 3479, relay range 49310-49510 (201
+// ports; Wave 1b doubled the pool and must be mirrored in the firewall and
+// PORT.md before production traffic relies on the new range).
 const (
 	DefaultTURNRealm    = "fde2e.com"
 	DefaultTURNPort     = 3479
 	DefaultRelayMinPort = 49310
-	DefaultRelayMaxPort = 49350
+	DefaultRelayMaxPort = 49510
 	DefaultListenIP     = "0.0.0.0"
 )
 
@@ -63,6 +65,19 @@ type TURNConfig struct {
 	// LogLevelSet distinguishes an explicit level from the zero value
 	// (LogLevelDisabled is 0); when false the default is warn.
 	LogLevelSet bool
+
+	// AuthResolver enables the persisted-credential AuthHandler (revocation,
+	// account status, bandwidth reservation). When nil the server falls back
+	// to the stateless coturn REST handler (dev/tests only).
+	AuthResolver       TurnAuthResolver
+	AuthPositiveTTL    time.Duration
+	AuthNegativeTTL    time.Duration
+	RevocationInterval time.Duration
+	// AllocationQuota is the per-account concurrent allocation cap enforced by
+	// the pion QuotaHandler (0 disables it).
+	AllocationQuota int
+	// Logger receives revocation/accounting warnings (slog). Nil discards.
+	Logger *slog.Logger
 }
 
 // TURNServer is a running pion/turn server.
@@ -70,6 +85,13 @@ type TURNServer struct {
 	udpAddr net.Addr
 	tcpAddr net.Addr
 	srv     *turn.Server
+
+	auth               *TurnAuthenticator
+	registry           *AllocationRegistry
+	resolver           TurnAuthResolver
+	revocationInterval time.Duration
+	logger             *slog.Logger
+	watchCancel        context.CancelFunc
 
 	closeOnce sync.Once
 	closeErr  error
@@ -138,17 +160,31 @@ func NewTURNServer(cfg TURNConfig) (*TURNServer, error) {
 		}
 	}
 
-	relayGenerator := &turn.RelayAddressGeneratorPortRange{
+	registry := NewAllocationRegistry(cfg.AllocationQuota)
+	var authenticator *TurnAuthenticator
+	if cfg.AuthResolver != nil && cfg.Secret != "" {
+		authenticator = NewTurnAuthenticator(cfg.Secret, cfg.AuthResolver,
+			cfg.AuthPositiveTTL, cfg.AuthNegativeTTL)
+		authenticator.SetOnAllowed(func(accountID, username string, bandwidthKbps int) {
+			registry.RegisterUsername(accountID, username)
+			registry.SetBandwidth(accountID, bandwidthKbps)
+		})
+	}
+
+	relayGenerator := newLimitedRelayGenerator(&turn.RelayAddressGeneratorPortRange{
 		RelayAddress: cfg.RelayIP,
 		MinPort:      cfg.RelayMinPort,
 		MaxPort:      cfg.RelayMaxPort,
 		Address:      cfg.ListenIP,
-	}
+	}, registry)
 
 	permission := turn.PermissionHandler(func(_ net.Addr, peerIP net.IP) bool {
 		return cfg.Peer.AllowPeer(peerIP)
 	})
-	auth := buildTURNAuthHandler(cfg, logger)
+	auth := buildTURNAuthHandler(cfg, logger, authenticator, registry)
+	quota := turn.QuotaHandler(func(userID, _ string, _ net.Addr) bool {
+		return registry.AllowAllocation(userID)
+	})
 
 	serverConfig := turn.ServerConfig{
 		PacketConnConfigs: []turn.PacketConnConfig{{
@@ -158,6 +194,7 @@ func NewTURNServer(cfg TURNConfig) (*TURNServer, error) {
 		}},
 		Realm:         cfg.Realm,
 		AuthHandler:   auth,
+		QuotaHandler:  quota,
 		LoggerFactory: loggerFactory,
 	}
 	if tcpListener != nil {
@@ -177,7 +214,15 @@ func NewTURNServer(cfg TURNConfig) (*TURNServer, error) {
 		return nil, fmt.Errorf("turn: start server: %w", err)
 	}
 
-	result := &TURNServer{srv: server, udpAddr: udpConn.LocalAddr()}
+	result := &TURNServer{
+		srv:                server,
+		udpAddr:            udpConn.LocalAddr(),
+		auth:               authenticator,
+		registry:           registry,
+		resolver:           cfg.AuthResolver,
+		revocationInterval: cfg.RevocationInterval,
+		logger:             cfg.Logger,
+	}
 	if tcpListener != nil {
 		result.tcpAddr = tcpListener.Addr()
 	}
@@ -185,8 +230,9 @@ func NewTURNServer(cfg TURNConfig) (*TURNServer, error) {
 }
 
 // buildTURNAuthHandler composes the optional static long-term credential with
-// the coturn-compatible REST handler.
-func buildTURNAuthHandler(cfg TURNConfig, logger logging.LeveledLogger) turn.AuthHandler {
+// the DB-backed authenticator (or the stateless coturn REST handler when no
+// resolver is configured).
+func buildTURNAuthHandler(cfg TURNConfig, logger logging.LeveledLogger, custom *TurnAuthenticator, registry *AllocationRegistry) turn.AuthHandler {
 	var rest turn.AuthHandler
 	if cfg.Secret != "" {
 		rest = turn.LongTermTURNRESTAuthHandler(cfg.Secret, logger)
@@ -196,10 +242,19 @@ func buildTURNAuthHandler(cfg TURNConfig, logger logging.LeveledLogger) turn.Aut
 	return func(attributes *turn.RequestAttributes) (string, []byte, bool) {
 		if staticUsername != "" && staticPassword != "" {
 			if subtle.ConstantTimeCompare([]byte(attributes.Username), []byte(staticUsername)) == 1 {
+				if registry != nil {
+					registry.SetBandwidth(attributes.Username, DefaultTurnBandwidthKbps)
+				}
 				return attributes.Username,
 					turn.GenerateAuthKey(attributes.Username, attributes.Realm, staticPassword),
 					true
 			}
+		}
+		// A configured authenticator is authoritative: a denial must never fall
+		// through to the stateless handler (which accepts any HMAC-valid
+		// username, including revoked ones).
+		if custom != nil {
+			return custom.Authenticate(attributes)
 		}
 		if rest == nil {
 			return "", nil, false
@@ -227,11 +282,26 @@ func (s *TURNServer) AllocationCount() int {
 // Close stops the server and releases every listener. Idempotent.
 func (s *TURNServer) Close() error {
 	s.closeOnce.Do(func() {
+		if s.watchCancel != nil {
+			s.watchCancel()
+		}
 		if s.srv != nil {
 			s.closeErr = s.srv.Close()
 		}
 	})
 	return s.closeErr
+}
+
+// Registry exposes the allocation registry for diagnostics and the worker's
+// revocation watcher wiring (tests use it to assert bucket/revoke behaviour).
+func (s *TURNServer) Registry() *AllocationRegistry {
+	return s.registry
+}
+
+// Authenticator exposes the custom authenticator (nil when no DB resolver is
+// configured).
+func (s *TURNServer) Authenticator() *TurnAuthenticator {
+	return s.auth
 }
 
 // ServerAddress builds the "host:port" form used by TURN clients from an

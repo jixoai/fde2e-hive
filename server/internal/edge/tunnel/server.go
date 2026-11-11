@@ -19,11 +19,14 @@ import (
 // the console can distinguish a failed login from a failed proxy registration;
 // protocol-level failures use the Node-era generic reject type.
 const (
-	EventLoginOK      = "tunnel.login.ok"
-	EventLoginFail    = "tunnel.login.fail"
-	EventProxyOpen    = "tunnel.proxy.open"
-	EventProxyReject  = "tunnel.proxy.reject"
-	EventPluginReject = "tunnel.plugin.reject"
+	EventLoginOK        = "tunnel.login.ok"
+	EventLoginFail      = "tunnel.login.fail"
+	EventProxyOpen      = "tunnel.proxy.open"
+	EventProxyReject    = "tunnel.proxy.reject"
+	EventWorkConnReject = "tunnel.workconn.reject"
+	EventPingReject     = "tunnel.ping.reject"
+	EventProxyClose     = "tunnel.proxy.close"
+	EventPluginReject   = "tunnel.plugin.reject"
 )
 
 // Server is the frps server-plugin HTTP surface.
@@ -32,6 +35,11 @@ type Server struct {
 	store  Store
 	logger *slog.Logger
 	mux    *http.ServeMux
+
+	// workConnCache short-circuits the NewWorkConn authorisation hook with a
+	// Login/NewProxy snapshot. It bounds revocation convergence for new data
+	// connections to the cache TTL (default 1s).
+	workConnCache *workConnCache
 }
 
 // NewServer validates the configuration and builds the plugin routes.
@@ -46,7 +54,12 @@ func NewServer(cfg Config, store Store, logger *slog.Logger) (*Server, error) {
 		logger = slog.Default()
 	}
 
-	server := &Server{cfg: cfg, store: store, logger: logger}
+	server := &Server{
+		cfg:           cfg,
+		store:         store,
+		logger:        logger,
+		workConnCache: newWorkConnCache(cfg.workConnCacheTTL(), 4096),
+	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", server.handleHealthz)
 	mux.HandleFunc("GET /readyz", server.handleReadyz)
@@ -149,6 +162,7 @@ func (s *Server) handlePlugin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	op := strings.TrimSpace(request.Op)
+	s.logger.Debug("frps plugin request", "op", op, "remote", r.RemoteAddr)
 	if op == "" || len(request.Content) == 0 || string(request.Content) == "null" {
 		s.recordReject(r.Context(), op, "", nil, "invalid_request", "请求格式无效", ipFromAddress(r.RemoteAddr), nil)
 		writeJSON(w, http.StatusOK, rejectResponse("请求格式无效"))
@@ -160,6 +174,12 @@ func (s *Server) handlePlugin(w http.ResponseWriter, r *http.Request) {
 		s.handleLogin(r.Context(), w, r, request.Content)
 	case "NewProxy":
 		s.handleNewProxy(r.Context(), w, r, request.Content)
+	case "NewWorkConn":
+		s.handleNewWorkConn(r.Context(), w, r, request.Content)
+	case "Ping":
+		s.handlePing(r.Context(), w, r, request.Content)
+	case "CloseProxy":
+		s.handleCloseProxy(r.Context(), w, r, request.Content)
 	default:
 		s.recordReject(r.Context(), op, "", nil, "unsupported_op", "不支持的插件操作", ipFromAddress(r.RemoteAddr), nil)
 		writeJSON(w, http.StatusOK, rejectResponse("不支持的插件操作"))
@@ -217,6 +237,7 @@ func (s *Server) handleLogin(ctx context.Context, w http.ResponseWriter, r *http
 		s.rejectAfterStoreError(w, "Login", channel, err)
 		return
 	}
+	s.workConnCache.Put(channel)
 	writeJSON(w, http.StatusOK, allowResponse())
 }
 
@@ -291,6 +312,7 @@ func (s *Server) handleNewProxy(ctx context.Context, w http.ResponseWriter, r *h
 		s.rejectAfterStoreError(w, "NewProxy", channel, err)
 		return
 	}
+	s.workConnCache.Put(channel)
 	writeJSON(w, http.StatusOK, changeResponse(canonical))
 }
 
@@ -310,23 +332,50 @@ func (s *Server) authorize(ctx context.Context, channelID, token string) (*Tunne
 	if snapshot == nil {
 		return nil, "unknown_channel", "通道不存在"
 	}
-	if snapshot.AccountStatus != "active" {
-		return snapshot, "account_disabled", "账号已停用"
-	}
-	// An explicit `expired` row and an `active` row whose deadline passed are
-	// the same fact to the user; revoked is a different fact. A nil deadline
-	// means the endpoint never expires (the product default).
-	if snapshot.Status == "expired" ||
-		(snapshot.Status == "active" && snapshot.ExpiresAt != nil && !snapshot.ExpiresAt.After(time.Now())) {
-		return snapshot, "channel_expired", "通道已过期"
-	}
-	if snapshot.Status != "active" {
-		return snapshot, "channel_inactive", "通道已停用"
+	if code, reason := checkTunnelLifecycle(snapshot, time.Now()); code != "" {
+		return snapshot, code, reason
 	}
 	if !TokenMatches(token, snapshot.TokenHash) {
 		return snapshot, "invalid_token", "通道令牌无效"
 	}
 	return snapshot, "", ""
+}
+
+// checkTunnelLifecycle applies the identity lifecycle checks shared by Login,
+// NewProxy and NewWorkConn. The caller verifies the token separately.
+func checkTunnelLifecycle(snapshot *Tunnel, now time.Time) (code, reason string) {
+	if snapshot.AccountStatus != "active" {
+		return "account_disabled", "账号已停用"
+	}
+	// An explicit `expired` row and an `active` row whose deadline passed are
+	// the same fact to the user; revoked is a different fact. A nil deadline
+	// means the endpoint never expires (the product default).
+	if snapshot.Status == "expired" ||
+		(snapshot.Status == "active" && snapshot.ExpiresAt != nil && !snapshot.ExpiresAt.After(now)) {
+		return "channel_expired", "通道已过期"
+	}
+	if snapshot.Status != "active" {
+		return "channel_inactive", "通道已停用"
+	}
+	return "", ""
+}
+
+// authorizeCached is the NewWorkConn hot path: a Login/NewProxy snapshot can
+// authorise work connections for a bounded TTL without a DB round trip. A
+// cache miss falls back to a read-only Store.Lookup (no last_seen write).
+func (s *Server) authorizeCached(ctx context.Context, channelID, token string) (*Tunnel, string, string) {
+	if snapshot := s.workConnCache.Get(channelID); snapshot != nil {
+		if code, _ := checkTunnelLifecycle(snapshot, time.Now()); code == "" &&
+			TokenMatches(token, snapshot.TokenHash) {
+			return snapshot, "", ""
+		}
+		s.workConnCache.Delete(channelID)
+	}
+	channel, code, reason := s.authorize(ctx, channelID, token)
+	if code == "" {
+		s.workConnCache.Put(channel)
+	}
+	return channel, code, reason
 }
 
 func (s *Server) recordReject(
@@ -342,6 +391,10 @@ func (s *Server) recordReject(
 		eventType = EventLoginFail
 	case "NewProxy":
 		eventType = EventProxyReject
+	case "NewWorkConn":
+		eventType = EventWorkConnReject
+	case "Ping":
+		eventType = EventPingReject
 	}
 
 	meta := map[string]any{

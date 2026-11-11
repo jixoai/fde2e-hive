@@ -1735,6 +1735,18 @@
             ],
             "type": "string"
           },
+          "publicUrl": {
+            "description": "公网访问地址（TCP 为 tcp://host:port，其余为 https://fqdn）",
+            "type": "string"
+          },
+          "remotePort": {
+            "description": "TCP 隧道公网端口（仅 tunnel+tcp）",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "revokedAt": {
             "description": "吊销时间（未吊销为 null）",
             "format": "date-time",
@@ -1783,7 +1795,7 @@
             "type": "string"
           },
           "url": {
-            "description": "访问地址（https://\u003cfqdn\u003e）",
+            "description": "访问地址（TCP 为 tcp://host:port，其余 https://\u003cfqdn\u003e）",
             "type": "string"
           },
           "userId": {
@@ -1812,6 +1824,8 @@
           "upstreamPathMode",
           "targetHost",
           "targetPort",
+          "remotePort",
+          "publicUrl",
           "headerNames",
           "bandwidthKbps",
           "expiresAt",
@@ -1825,12 +1839,32 @@
         "additionalProperties": false,
         "properties": {
           "fqdn": {
-            "description": "接入点完整域名",
+            "description": "接入点完整域名（TCP 模式下不参与路由）",
+            "type": "string"
+          },
+          "protocol": {
+            "description": "frpc 代理类型",
+            "enum": [
+              "http",
+              "tcp"
+            ],
             "type": "string"
           },
           "proxyName": {
             "description": "frps proxy 名（全局唯一）",
             "type": "string"
+          },
+          "publicUrl": {
+            "description": "公网访问地址（tcp://host:port 或 https://fqdn）",
+            "type": "string"
+          },
+          "remotePort": {
+            "description": "TCP 隧道公网端口（仅 TCP）",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
           },
           "serverAddr": {
             "description": "官方 frps 地址",
@@ -1842,7 +1876,7 @@
             "type": "integer"
           },
           "subdomain": {
-            "description": "frps subdomain（即 label）",
+            "description": "frps subdomain（仅 HTTP 隧道）",
             "type": "string"
           },
           "subdomainHost": {
@@ -1867,12 +1901,15 @@
           "serverAddr",
           "serverPort",
           "tls",
+          "protocol",
           "fqdn",
           "subdomain",
           "subdomainHost",
           "proxyName",
           "targetHost",
-          "targetPort"
+          "targetPort",
+          "remotePort",
+          "publicUrl"
         ],
         "type": "object"
       },
@@ -2021,6 +2058,24 @@
             "description": "站点根域",
             "type": "string"
           },
+          "tcpPortRange": {
+            "$ref": "#/components/schemas/TcpPortRangeDTO",
+            "description": "TCP 隧道公网端口段（仅 tunnelProtocols 含 tcp 时有效）"
+          },
+          "tunnelProtocols": {
+            "description": "隧道模式可用协议（前端按此渲染，不只依赖 protocols）",
+            "items": {
+              "enum": [
+                "http",
+                "tcp"
+              ],
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
           "turnBandwidthKbps": {
             "description": "TURN 预留带宽",
             "format": "int64",
@@ -2038,6 +2093,8 @@
           "reservedLabels",
           "modes",
           "protocols",
+          "tunnelProtocols",
+          "tcpPortRange",
           "pathModes",
           "defaultBandwidthKbps",
           "minBandwidthKbps",
@@ -2058,6 +2115,10 @@
       "EndpointResponse": {
         "additionalProperties": false,
         "properties": {
+          "clientRestartRequired": {
+            "description": "隧道配置已变，需重启 frpc 生效",
+            "type": "boolean"
+          },
           "endpoint": {
             "$ref": "#/components/schemas/EndpointDTO",
             "description": "接入点"
@@ -2771,6 +2832,37 @@
         ],
         "type": "object"
       },
+      "TcpPortRangeDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "count": {
+            "description": "可用端口数",
+            "format": "int64",
+            "type": "integer"
+          },
+          "end": {
+            "description": "TCP 端口段结束（含）",
+            "format": "int64",
+            "type": "integer"
+          },
+          "ready": {
+            "description": "true＝TCP 隧道已启用；false＝尚未启用",
+            "type": "boolean"
+          },
+          "start": {
+            "description": "TCP 端口段起始（含）",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "start",
+          "end",
+          "count",
+          "ready"
+        ],
+        "type": "object"
+      },
       "Technical": {
         "additionalProperties": false,
         "properties": {
@@ -2926,6 +3018,37 @@
         },
         "type": "object"
       },
+      "WebrtcCredentialSummaryDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "createdAt": {
+            "description": "签发时间",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "expiresAt": {
+            "description": "凭据到期时间（null＝永不过期）",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "username": {
+            "description": "当前有效 TURN 用户名（不含密码）",
+            "type": "string"
+          }
+        },
+        "required": [
+          "username",
+          "expiresAt",
+          "createdAt"
+        ],
+        "type": "object"
+      },
       "WebrtcIceResponse": {
         "additionalProperties": false,
         "properties": {
@@ -2935,7 +3058,7 @@
             "type": "string"
           },
           "iceServers": {
-            "description": "ICE 服务器列表",
+            "description": "ICE 服务器列表（STUN 在前，TURN 在后）",
             "items": {
               "$ref": "#/components/schemas/WebrtcIceServerDTO"
             },
@@ -2944,12 +3067,20 @@
               "null"
             ]
           },
+          "mode": {
+            "description": "long＝默认长期有效；short＝旧兼容短 TTL",
+            "enum": [
+              "long",
+              "short"
+            ],
+            "type": "string"
+          },
           "quota": {
             "$ref": "#/components/schemas/WebrtcQuotaDTO",
-            "description": "配额快照"
+            "description": "配额与带宽快照"
           },
           "ttl": {
-            "description": "凭证剩余有效秒数",
+            "description": "凭据剩余有效秒数（默认到 2100 年）",
             "format": "int64",
             "type": "integer"
           }
@@ -2958,6 +3089,7 @@
           "iceServers",
           "ttl",
           "expiresAt",
+          "mode",
           "quota"
         ],
         "type": "object"
@@ -2970,7 +3102,7 @@
             "type": "string"
           },
           "urls": {
-            "description": "ICE 服务器地址",
+            "description": "ICE 服务器地址（STUN 与 TURN）",
             "items": {
               "type": "string"
             },
@@ -2980,7 +3112,7 @@
             ]
           },
           "username": {
-            "description": "TURN 用户名（coturn REST）",
+            "description": "TURN 用户名（长有效期 REST 凭据）",
             "type": "string"
           }
         },
@@ -2992,13 +3124,38 @@
       "WebrtcQuotaDTO": {
         "additionalProperties": false,
         "properties": {
+          "accountBandwidthKbps": {
+            "description": "账号带宽总额度（kbps）",
+            "format": "int64",
+            "type": "integer"
+          },
+          "activeCredentials": {
+            "description": "当前未吊销的有效凭据数",
+            "format": "int64",
+            "type": "integer"
+          },
+          "allocatedKbps": {
+            "description": "已分配给生效接入点的带宽（kbps）",
+            "format": "int64",
+            "type": "integer"
+          },
+          "availableKbps": {
+            "description": "剩余可分配带宽（kbps）",
+            "format": "int64",
+            "type": "integer"
+          },
+          "bandwidthKbps": {
+            "description": "本账号 TURN 预留带宽（kbps）",
+            "format": "int64",
+            "type": "integer"
+          },
           "concurrentLimit": {
-            "description": "并发凭证上限（0 表示不限）",
+            "description": "并发额度上限（0 表示不限；分配并发由数据面执行）",
             "format": "int64",
             "type": "integer"
           },
           "concurrentUsed": {
-            "description": "当前未过期的并发凭证数",
+            "description": "当前有效凭据数",
             "format": "int64",
             "type": "integer"
           },
@@ -3017,7 +3174,97 @@
           "used",
           "limit",
           "concurrentUsed",
-          "concurrentLimit"
+          "concurrentLimit",
+          "bandwidthKbps",
+          "accountBandwidthKbps",
+          "allocatedKbps",
+          "availableKbps",
+          "activeCredentials"
+        ],
+        "type": "object"
+      },
+      "WebrtcRevokeResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "ok": {
+            "description": "请求已处理",
+            "type": "boolean"
+          },
+          "revoked": {
+            "description": "本次吊销的凭据数（0＝此前已无有效凭据）",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "ok",
+          "revoked"
+        ],
+        "type": "object"
+      },
+      "WebrtcUsageResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "accountBandwidthKbps": {
+            "description": "账号带宽总额度（kbps）",
+            "format": "int64",
+            "type": "integer"
+          },
+          "activeCredential": {
+            "$ref": "#/components/schemas/WebrtcCredentialSummaryDTO",
+            "description": "当前有效凭据概况（永不含密码）"
+          },
+          "activeCredentials": {
+            "description": "当前未吊销的有效凭据数",
+            "format": "int64",
+            "type": "integer"
+          },
+          "allocatedKbps": {
+            "description": "已分配给生效接入点的带宽（kbps）",
+            "format": "int64",
+            "type": "integer"
+          },
+          "availableKbps": {
+            "description": "剩余可分配带宽（kbps）",
+            "format": "int64",
+            "type": "integer"
+          },
+          "bandwidthKbps": {
+            "description": "本账号 TURN 预留带宽（kbps）",
+            "format": "int64",
+            "type": "integer"
+          },
+          "concurrentLimit": {
+            "description": "并发额度上限（0 表示不限）",
+            "format": "int64",
+            "type": "integer"
+          },
+          "concurrentUsed": {
+            "description": "当前有效凭据数",
+            "format": "int64",
+            "type": "integer"
+          },
+          "limit": {
+            "description": "今日额度上限（0 表示不限）",
+            "format": "int64",
+            "type": "integer"
+          },
+          "used": {
+            "description": "今日（UTC）已签发数",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "used",
+          "limit",
+          "concurrentUsed",
+          "concurrentLimit",
+          "bandwidthKbps",
+          "accountBandwidthKbps",
+          "allocatedKbps",
+          "availableKbps",
+          "activeCredentials"
         ],
         "type": "object"
       }
@@ -5833,7 +6080,7 @@
         ]
       },
       "post": {
-        "description": "代理模式校验 http(s) 目标（SSRF/路径穿越/query/fragment）与自定义请求头（值加密）；隧道模式校验本地目标并返回一次性令牌与 frpc 配置。带宽在账号额度内原子校验。",
+        "description": "代理模式校验 http(s) 目标（SSRF/路径穿越/query/fragment）与自定义请求头（值加密）；隧道模式校验本地目标并返回一次性令牌与 frpc 配置（HTTP 或 TCP；TCP 由服务端在端口段内分配 remotePort）。带宽在账号额度内原子校验。",
         "operationId": "endpoints-create",
         "requestBody": {
           "content": {
@@ -7043,9 +7290,80 @@
         ]
       }
     },
+    "/api/webrtc/credentials/revoke": {
+      "post": {
+        "description": "吊销当前账号所有未失效的 TURN 凭据；数据面在下一次巡检内断开存量 allocation，新 Allocate 被拒。下一次领取会生成新凭据。",
+        "operationId": "webrtc-credentials-revoke",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebrtcRevokeResponse"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "description": "凭据状态响应禁止缓存",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "吊销当前账号的 TURN 凭据",
+        "tags": [
+          "resources",
+          "webrtc"
+        ]
+      }
+    },
     "/api/webrtc/ice": {
       "get": {
-        "description": "为当前登录账号签发 coturn REST 凭证（只签自己），消耗日额度与并发额度；凭证不落库、不进审计。",
+        "description": "为当前登录账号签发长时间有效的 TURN 凭据（默认到 2100 年；只签自己），返回 STUN+TURN、有效期、带宽与配额快照；凭据持久化在 turn_credentials（只存密码哈希），明码只在本次响应出现。消耗 24h 签发计数；分配并发由数据面执行。",
         "operationId": "webrtc-ice",
         "parameters": [
           {
@@ -7138,7 +7456,7 @@
             "description": "Service Unavailable"
           }
         },
-        "summary": "领取 TURN 临时凭证",
+        "summary": "领取 TURN 长期凭证",
         "tags": [
           "resources",
           "webrtc"
@@ -7147,14 +7465,14 @@
     },
     "/api/webrtc/usage": {
       "get": {
-        "description": "只读返回当前账号的日额度与并发额度用量；不签发凭证、不消耗配额。",
+        "description": "只读返回日签发额度、当前有效凭据、TURN 预留带宽与账号带宽分配概览；不签发凭证、不消耗配额。",
         "operationId": "webrtc-usage",
         "responses": {
           "200": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/WebrtcQuotaDTO"
+                  "$ref": "#/components/schemas/WebrtcUsageResponse"
                 }
               }
             },
@@ -7209,7 +7527,7 @@
             "description": "Service Unavailable"
           }
         },
-        "summary": "TURN 配额用量（只读）",
+        "summary": "TURN 配额与带宽用量（只读）",
         "tags": [
           "resources",
           "webrtc"

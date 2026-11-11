@@ -10,10 +10,13 @@ import (
 	"os/signal"
 	"strings"
 	"syscall"
+	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
 	pionlogging "github.com/pion/logging"
 	"github.com/spf13/cobra"
 
+	"github.com/jixoai/fde2e-hive/server/internal/db"
 	"github.com/jixoai/fde2e-hive/server/internal/edge/webrtc"
 	hivelog "github.com/jixoai/fde2e-hive/server/internal/logging"
 )
@@ -34,6 +37,14 @@ type turnOptions struct {
 	AllowedPeers       []string
 	DeniedPeers        []string
 	LogLevel           string
+
+	// Persisted-credential auth (turn_credentials). Empty DatabaseURL keeps the
+	// stateless coturn REST handler for local development only.
+	DatabaseURL        string
+	AuthPositiveTTL    time.Duration
+	AuthNegativeTTL    time.Duration
+	RevocationInterval time.Duration
+	AllocationQuota    int
 }
 
 func defaultTurnOptions() turnOptions {
@@ -53,6 +64,15 @@ func defaultTurnOptions() turnOptions {
 		AllowedPeers:       envList("TURN_ALLOWED_PEERS"),
 		DeniedPeers:        envList("TURN_DENIED_PEERS"),
 		LogLevel:           envString("LOG_LEVEL", "warn"),
+
+		DatabaseURL: envString("DATABASE_URL", ""),
+		AuthPositiveTTL: envMilliseconds(
+			"TURN_AUTH_POSITIVE_TTL_MS", webrtc.DefaultAuthPositiveTTL),
+		AuthNegativeTTL: envMilliseconds(
+			"TURN_AUTH_NEGATIVE_TTL_MS", webrtc.DefaultAuthNegativeTTL),
+		RevocationInterval: envMilliseconds(
+			"TURN_REVOCATION_INTERVAL_MS", webrtc.DefaultRevocationInterval),
+		AllocationQuota: envInt("TURN_USER_QUOTA", 12),
 	}
 }
 
@@ -72,6 +92,12 @@ type turnConfigFile struct {
 	AllowedPeers       []string `json:"allowedPeers"`
 	DeniedPeers        []string `json:"deniedPeers"`
 	LogLevel           *string  `json:"logLevel"`
+
+	DatabaseURL        *string       `json:"databaseUrl"`
+	AuthPositiveTTL    *durationJSON `json:"authPositiveTtl"`
+	AuthNegativeTTL    *durationJSON `json:"authNegativeTtl"`
+	RevocationInterval *durationJSON `json:"revocationInterval"`
+	AllocationQuota    *int          `json:"allocationQuota"`
 }
 
 func newTurnCmd() *cobra.Command {
@@ -163,6 +189,31 @@ func newTurnCmd() *cobra.Command {
 							opts.LogLevel = *file.LogLevel
 						}
 					})
+					apply("database-url", func() {
+						if file.DatabaseURL != nil {
+							opts.DatabaseURL = *file.DatabaseURL
+						}
+					})
+					apply("auth-positive-ttl", func() {
+						if file.AuthPositiveTTL != nil {
+							opts.AuthPositiveTTL = file.AuthPositiveTTL.Duration
+						}
+					})
+					apply("auth-negative-ttl", func() {
+						if file.AuthNegativeTTL != nil {
+							opts.AuthNegativeTTL = file.AuthNegativeTTL.Duration
+						}
+					})
+					apply("revocation-interval", func() {
+						if file.RevocationInterval != nil {
+							opts.RevocationInterval = file.RevocationInterval.Duration
+						}
+					})
+					apply("allocation-quota", func() {
+						if file.AllocationQuota != nil {
+							opts.AllocationQuota = *file.AllocationQuota
+						}
+					})
 					return nil
 				}); err != nil {
 					return err
@@ -188,6 +239,11 @@ func newTurnCmd() *cobra.Command {
 	flags.StringSliceVar(&opts.AllowedPeers, "allowed-peers", opts.AllowedPeers, "peer CIDRs always allowed (comma separated)")
 	flags.StringSliceVar(&opts.DeniedPeers, "denied-peers", opts.DeniedPeers, "peer CIDRs always denied (comma separated)")
 	flags.StringVar(&opts.LogLevel, "log-level", opts.LogLevel, "pion log level: debug|info|warn|error|disabled")
+	flags.StringVar(&opts.DatabaseURL, "database-url", opts.DatabaseURL, "PostgreSQL URL for persisted TURN credentials (DATABASE_URL)")
+	flags.DurationVar(&opts.AuthPositiveTTL, "auth-positive-ttl", opts.AuthPositiveTTL, "positive auth cache lifetime (TURN_AUTH_POSITIVE_TTL_MS)")
+	flags.DurationVar(&opts.AuthNegativeTTL, "auth-negative-ttl", opts.AuthNegativeTTL, "negative auth cache lifetime (TURN_AUTH_NEGATIVE_TTL_MS)")
+	flags.DurationVar(&opts.RevocationInterval, "revocation-interval", opts.RevocationInterval, "credential/account reconciler interval (TURN_REVOCATION_INTERVAL_MS)")
+	flags.IntVar(&opts.AllocationQuota, "allocation-quota", opts.AllocationQuota, "per-account concurrent allocation cap (TURN_USER_QUOTA)")
 	return cmd
 }
 
@@ -228,6 +284,24 @@ func serveTurn(parent context.Context, opts turnOptions) error {
 	ctx, stop := signal.NotifyContext(parent, syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
+	var authResolver webrtc.TurnAuthResolver
+	var authPool *pgxpool.Pool
+	if strings.TrimSpace(opts.DatabaseURL) != "" {
+		authPool, err = db.Open(ctx, db.Options{
+			URL:             opts.DatabaseURL,
+			MaxConns:        4,
+			ConnectTimeout:  5 * time.Second,
+			ApplicationName: serviceName + "-turn-auth",
+		})
+		if err != nil {
+			return fmt.Errorf("TURN auth database: %w", err)
+		}
+		defer authPool.Close()
+		authResolver = webrtc.NewPgTurnAuthStore(authPool)
+	} else {
+		logger.Warn("TURN auth database is not configured; stateless REST credentials are enabled (development only)")
+	}
+
 	server, err := webrtc.NewTURNServer(webrtc.TURNConfig{
 		Realm:          opts.Realm,
 		Secret:         opts.Secret,
@@ -245,12 +319,21 @@ func serveTurn(parent context.Context, opts turnOptions) error {
 			Allowed:       allowed,
 			Denied:        denied,
 		},
-		LogWriter:   os.Stderr,
-		LogLevel:    logLevel,
-		LogLevelSet: true,
+		AuthResolver:       authResolver,
+		AuthPositiveTTL:    opts.AuthPositiveTTL,
+		AuthNegativeTTL:    opts.AuthNegativeTTL,
+		RevocationInterval: opts.RevocationInterval,
+		AllocationQuota:    opts.AllocationQuota,
+		Logger:             logger,
+		LogWriter:          os.Stderr,
+		LogLevel:           logLevel,
+		LogLevelSet:        true,
 	})
 	if err != nil {
 		return err
+	}
+	if authResolver != nil {
+		server.StartRevocationWatcher(ctx)
 	}
 	udpAddr, tcpAddr := server.StartupSummary()
 	logger.Info("TURN server starting",
@@ -261,6 +344,9 @@ func serveTurn(parent context.Context, opts turnOptions) error {
 		"relay_ports", fmt.Sprintf("%d-%d", opts.RelayMinPort, opts.RelayMaxPort),
 		"allow_private_peers", opts.AllowPrivatePeers,
 		"allow_loopback_peers", opts.AllowLoopbackPeers,
+		"auth_db", authResolver != nil,
+		"allocation_quota", opts.AllocationQuota,
+		"revocation_interval", opts.RevocationInterval,
 	)
 
 	<-ctx.Done()

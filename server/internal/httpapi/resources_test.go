@@ -419,6 +419,16 @@ func TestEndpointTunnelLifecycle(t *testing.T) {
 		t.Fatalf("list leaked the token: %d %s", list.status, list.body)
 	}
 
+	// Tunnel bandwidth changes need an frpc reconnect (frps builds the limiter
+	// at NewProxy registration); the PATCH response says so explicitly.
+	patched := env.do(t, http.MethodPatch, "/api/endpoints/"+endpointID, `{"bandwidthKbps":3000}`, nil)
+	if patched.status != http.StatusOK {
+		t.Fatalf("patch tunnel status = %d, body %s", patched.status, patched.body)
+	}
+	if required, _ := decode(t, patched.body)["clientRestartRequired"].(bool); !required {
+		t.Errorf("patch tunnel response did not set clientRestartRequired: %s", patched.body)
+	}
+
 	// Rotation issues a new token, invalidates the old hash and returns no-store.
 	rotate := env.do(t, http.MethodPost, "/api/endpoints/"+endpointID+"/rotate-token", "", nil)
 	if rotate.status != http.StatusOK {
@@ -461,9 +471,80 @@ func TestEndpointTunnelLifecycle(t *testing.T) {
 		t.Errorf("rotate on proxy status = %d, want 400 (body %s)", res.status, res.body)
 	}
 
-	// Tunnel validation: tcp is reserved for Wave 1b; target must be sane.
+	// TCP tunnel: the server allocates the remote port; the client never picks it.
+	tcpLabel := "tcp-" + suffix
+	tcpCreated := env.do(t, http.MethodPost, "/api/endpoints", fmt.Sprintf(
+		`{"mode":"tunnel","label":%q,"protocol":"tcp","targetHost":"127.0.0.1","targetPort":8788}`, tcpLabel), nil)
+	if tcpCreated.status != http.StatusCreated {
+		t.Fatalf("create tcp tunnel status = %d, body %s", tcpCreated.status, tcpCreated.body)
+	}
+	tcpBody := decode(t, tcpCreated.body)
+	tcpEndpoint := objectField(t, tcpBody, "endpoint")
+	tcpID := stringField(t, tcpEndpoint, "id")
+	remotePort := int(numberField(t, tcpEndpoint, "remotePort"))
+	if tcpEndpoint["protocol"] != "tcp" || remotePort < 20000 || remotePort > 20999 {
+		t.Errorf("tcp endpoint = %v", tcpEndpoint)
+	}
+	wantTCPURL := fmt.Sprintf("tcp://tunnel.fde2e.com:%d", remotePort)
+	if tcpEndpoint["publicUrl"] != wantTCPURL || tcpEndpoint["url"] != wantTCPURL {
+		t.Errorf("tcp publicUrl/url = %v / %v, want %s", tcpEndpoint["publicUrl"], tcpEndpoint["url"], wantTCPURL)
+	}
+	tcpFrpc := objectField(t, tcpEndpoint, "frpc")
+	if tcpFrpc["protocol"] != "tcp" || int(numberField(t, tcpFrpc, "remotePort")) != remotePort || tcpFrpc["subdomain"] != "" {
+		t.Errorf("tcp frpc = %v", tcpFrpc)
+	}
+	tcpToml := stringField(t, tcpBody, "frpcToml")
+	if !strings.Contains(tcpToml, `type = "tcp"`) || !strings.Contains(tcpToml, fmt.Sprintf("remotePort = %d", remotePort)) {
+		t.Errorf("tcp frpc toml = %s", tcpToml)
+	}
+	if strings.Contains(tcpToml, "subdomain") {
+		t.Errorf("tcp frpc toml contains a subdomain:\n%s", tcpToml)
+	}
+
+	// List rows use a separate mapping and must carry the same TCP fields.
+	tcpList := env.do(t, http.MethodGet, "/api/endpoints?page=1&pageSize=20&mode=tunnel", "", nil)
+	if tcpList.status != http.StatusOK {
+		t.Fatalf("tcp list status = %d, body %s", tcpList.status, tcpList.body)
+	}
+	found := false
+	for _, raw := range itemsField(t, tcpList.body) {
+		item := raw.(map[string]any)
+		if stringField(t, item, "id") != tcpID {
+			continue
+		}
+		found = true
+		if int(numberField(t, item, "remotePort")) != remotePort ||
+			item["publicUrl"] != wantTCPURL || item["protocol"] != "tcp" {
+			t.Errorf("tcp list item = %v", item)
+		}
+	}
+	if !found {
+		t.Fatal("tcp endpoint missing from the tunnel list")
+	}
+
+	// TCP does not traverse the site HTTP vhost: the resolver must return no
+	// route even though the row is active.
+	resolver := site.NewPgResolver(sqlcgen.New(pool), "http://127.0.0.1:18080", nil)
+	if route, err := resolver.Resolve(context.Background(), stringField(t, tcpEndpoint, "fqdn")); err != nil || route != nil {
+		t.Errorf("tcp endpoint resolved as a site route: %+v, err %v", route, err)
+	}
+
+	// Revoking frees the port; the next TCP endpoint reuses the lowest free one.
+	if res := env.do(t, http.MethodPost, "/api/endpoints/"+tcpID+"/revoke", "", nil); res.status != http.StatusOK {
+		t.Fatalf("revoke tcp status = %d, body %s", res.status, res.body)
+	}
+	tcpReused := env.do(t, http.MethodPost, "/api/endpoints", fmt.Sprintf(
+		`{"mode":"tunnel","label":%q,"protocol":"tcp","targetHost":"127.0.0.1","targetPort":8788}`, tcpLabel+"-2"), nil)
+	if tcpReused.status != http.StatusCreated {
+		t.Fatalf("recreate tcp status = %d, body %s", tcpReused.status, tcpReused.body)
+	}
+	reusedPort := int(numberField(t, objectField(t, decode(t, tcpReused.body), "endpoint"), "remotePort"))
+	if reusedPort != remotePort {
+		t.Errorf("reused tcp port = %d, want freed %d", reusedPort, remotePort)
+	}
+
+	// Tunnel validation: target must be sane.
 	for _, body := range []string{
-		fmt.Sprintf(`{"mode":"tunnel","label":"tcp-%s","protocol":"tcp","targetHost":"127.0.0.1","targetPort":8788}`, suffix),
 		fmt.Sprintf(`{"mode":"tunnel","label":"bad-%s","targetHost":"http://localhost","targetPort":8788}`, suffix),
 		fmt.Sprintf(`{"mode":"tunnel","label":"bad2-%s","targetHost":"127.0.0.1","targetPort":70000}`, suffix),
 		fmt.Sprintf(`{"mode":"tunnel","label":"bad3-%s","targetUrl":"https://example.com","targetHost":"127.0.0.1"}`, suffix),
@@ -472,8 +553,59 @@ func TestEndpointTunnelLifecycle(t *testing.T) {
 			t.Errorf("invalid tunnel create %s status = %d, want 400 (body %s)", body, res.status, res.body)
 		}
 	}
-	if count := countRows(t, pool, `SELECT count(*) FROM endpoints WHERE account_id = $1::uuid AND label LIKE 'tcp-%'`, accountID); count != 0 {
+	// Unknown protocols are rejected by the huma enum before the handler.
+	udp := env.do(t, http.MethodPost, "/api/endpoints", fmt.Sprintf(
+		`{"mode":"tunnel","label":"bad4-%s","protocol":"udp","targetHost":"127.0.0.1","targetPort":8788}`, suffix), nil)
+	if udp.status != http.StatusUnprocessableEntity {
+		t.Errorf("udp tunnel status = %d, want 422 (body %s)", udp.status, udp.body)
+	}
+	if count := countRows(t, pool, `SELECT count(*) FROM endpoints WHERE account_id = $1::uuid AND label LIKE 'bad-%'`, accountID); count != 0 {
 		t.Errorf("invalid tunnel rows were persisted: %d", count)
+	}
+}
+
+// TestEndpointTCPPortExhaustion pins the allocator's range exhaustion and the
+// active-set uniqueness contract.
+func TestEndpointTCPPortExhaustion(t *testing.T) {
+	pool := requireDatabase(t)
+	resourceSettingsEnv(t)
+	t.Setenv("TUNNEL_TCP_PORT_MIN", "21000")
+	t.Setenv("TUNNEL_TCP_PORT_MAX", "21001")
+	env := newTestEnv(t, pool, nil)
+	suffix := randomSuffix(t)
+	username := "p" + suffix
+	password := "tcp port exhaustion password 123"
+	seedAccount(t, pool, accountSeed{Username: username, Password: password})
+	loginOK(t, env, username, password)
+
+	create := func(label string) httpResult {
+		return env.do(t, http.MethodPost, "/api/endpoints", fmt.Sprintf(
+			`{"mode":"tunnel","label":%q,"protocol":"tcp","targetHost":"127.0.0.1","targetPort":8788,"bandwidthKbps":100}`, label), nil)
+	}
+	first := create("tcp-a-" + suffix)
+	second := create("tcp-b-" + suffix)
+	if first.status != http.StatusCreated || second.status != http.StatusCreated {
+		t.Fatalf("first two tcp creates = %d/%d, bodies %s / %s", first.status, second.status, first.body, second.body)
+	}
+	third := create("tcp-c-" + suffix)
+	if third.status != http.StatusConflict {
+		t.Fatalf("third tcp create status = %d, want 409 (body %s)", third.status, third.body)
+	}
+	if code := decode(t, third.body)["code"]; code != "E_CONFLICT" {
+		t.Errorf("third code = %v, want E_CONFLICT", code)
+	}
+
+	firstID := stringField(t, objectField(t, decode(t, first.body), "endpoint"), "id")
+	if res := env.do(t, http.MethodPost, "/api/endpoints/"+firstID+"/revoke", "", nil); res.status != http.StatusOK {
+		t.Fatalf("revoke first tcp status = %d", res.status)
+	}
+	retry := create("tcp-c-" + suffix)
+	if retry.status != http.StatusCreated {
+		t.Fatalf("create after revoke status = %d, body %s", retry.status, retry.body)
+	}
+	port := int(numberField(t, objectField(t, decode(t, retry.body), "endpoint"), "remotePort"))
+	if port != 21000 {
+		t.Errorf("reused port = %d, want 21000", port)
 	}
 }
 
@@ -585,7 +717,6 @@ func TestResourcesWebrtcIce(t *testing.T) {
 	t.Setenv("TURN_SECRET", "turn-secret-for-tests-0123456789")
 	t.Setenv("TURN_HOST", "turn.test.fde2e.com")
 	t.Setenv("TURN_PORT", "3479")
-	t.Setenv("TURN_TTL_SECONDS", "3600")
 	t.Setenv("TURN_USER_QUOTA", "12")
 	t.Setenv("TURN_DEFAULT_CONCURRENT_LIMIT", "12")
 
@@ -615,10 +746,15 @@ func TestResourcesWebrtcIce(t *testing.T) {
 	iceBody := decode(t, ice.body)
 
 	servers, ok := iceBody["iceServers"].([]any)
-	if !ok || len(servers) != 1 {
+	if !ok || len(servers) != 2 {
 		t.Fatalf("iceServers = %v", iceBody["iceServers"])
 	}
-	server := servers[0].(map[string]any)
+	stunServer := servers[0].(map[string]any)
+	stunURLs, ok := stunServer["urls"].([]any)
+	if !ok || len(stunURLs) != 1 || stunURLs[0] != "stun:turn.test.fde2e.com:3478" {
+		t.Fatalf("stun server = %v", stunServer)
+	}
+	server := servers[1].(map[string]any)
 	urls, ok := server["urls"].([]any)
 	if !ok || len(urls) != 2 {
 		t.Fatalf("ice server urls = %v", server["urls"])
@@ -629,13 +765,12 @@ func TestResourcesWebrtcIce(t *testing.T) {
 	}
 
 	turnUsername := stringField(t, server, "username")
-	parts := strings.SplitN(turnUsername, ":", 2)
-	if len(parts) != 2 || parts[1] != accountID {
-		t.Fatalf("turn username = %q, want <expiry>:%s", turnUsername, accountID)
+	parts := strings.Split(turnUsername, ":")
+	if len(parts) != 3 || parts[1] != accountID || parts[2] == "" {
+		t.Fatalf("turn username = %q, want <long-expiry>:%s:<nonce>", turnUsername, accountID)
 	}
-	var expiry int64
-	if _, err := fmt.Sscanf(parts[0], "%d", &expiry); err != nil {
-		t.Fatalf("turn username expiry = %q: %v", parts[0], err)
+	if parts[0] != "4102444800" {
+		t.Errorf("turn username expiry = %q, want 4102444800 (2100-01-01)", parts[0])
 	}
 	credential := stringField(t, server, "credential")
 	mac := hmac.New(sha1.New, []byte("turn-secret-for-tests-0123456789"))
@@ -644,21 +779,28 @@ func TestResourcesWebrtcIce(t *testing.T) {
 	if credential != wantCredential {
 		t.Errorf("credential = %q, want %q", credential, wantCredential)
 	}
-
-	if iceBody["ttl"] != float64(3600) {
-		t.Errorf("ttl = %v", iceBody["ttl"])
+	if iceBody["mode"] != "long" {
+		t.Errorf("mode = %v, want long", iceBody["mode"])
 	}
+
 	expiresAt, err := time.Parse(time.RFC3339, stringField(t, iceBody, "expiresAt"))
 	if err != nil {
 		t.Fatalf("expiresAt = %v: %v", iceBody["expiresAt"], err)
 	}
-	if expiresAt.Unix() != expiry {
-		t.Errorf("expiresAt = %d, username expiry = %d", expiresAt.Unix(), expiry)
+	if expiresAt.Unix() != 4102444800 {
+		t.Errorf("expiresAt = %d, want 4102444800", expiresAt.Unix())
+	}
+	ttl, ok := iceBody["ttl"].(float64)
+	if !ok || ttl < float64(expiresAt.Unix()-time.Now().Unix()-5) {
+		t.Errorf("ttl = %v, want a long-lived value", iceBody["ttl"])
 	}
 
 	quota := objectField(t, iceBody, "quota")
 	if quota["used"] != float64(1) || quota["limit"] != float64(12) ||
-		quota["concurrentUsed"] != float64(1) || quota["concurrentLimit"] != float64(12) {
+		quota["concurrentUsed"] != float64(1) || quota["concurrentLimit"] != float64(12) ||
+		quota["bandwidthKbps"] != float64(2000) || quota["accountBandwidthKbps"] != float64(20000) ||
+		quota["allocatedKbps"] != float64(0) || quota["availableKbps"] != float64(18000) ||
+		quota["activeCredentials"] != float64(1) {
 		t.Errorf("first quota = %v", quota)
 	}
 
@@ -666,8 +808,14 @@ func TestResourcesWebrtcIce(t *testing.T) {
 	if second.status != http.StatusOK {
 		t.Fatalf("second ice status = %d, body %s", second.status, second.body)
 	}
-	secondQuota := objectField(t, decode(t, second.body), "quota")
-	if secondQuota["used"] != float64(2) || secondQuota["concurrentUsed"] != float64(2) {
+	secondBody := decode(t, second.body)
+	secondServer := secondBody["iceServers"].([]any)[1].(map[string]any)
+	if stringField(t, secondServer, "username") != turnUsername {
+		t.Errorf("second issuance minted a new username; long-lived credentials should be reused")
+	}
+	secondQuota := objectField(t, secondBody, "quota")
+	if secondQuota["used"] != float64(2) || secondQuota["concurrentUsed"] != float64(1) ||
+		secondQuota["activeCredentials"] != float64(1) {
 		t.Errorf("second quota = %v", secondQuota)
 	}
 
@@ -677,11 +825,20 @@ func TestResourcesWebrtcIce(t *testing.T) {
 	}
 	usageBody := decode(t, usage.body)
 	if usageBody["used"] != float64(2) || usageBody["limit"] != float64(12) ||
-		usageBody["concurrentUsed"] != float64(2) || usageBody["concurrentLimit"] != float64(12) {
+		usageBody["concurrentUsed"] != float64(1) || usageBody["concurrentLimit"] != float64(12) ||
+		usageBody["bandwidthKbps"] != float64(2000) || usageBody["accountBandwidthKbps"] != float64(20000) ||
+		usageBody["availableKbps"] != float64(18000) || usageBody["activeCredentials"] != float64(1) {
 		t.Errorf("usage = %v", usageBody)
 	}
+	active := objectField(t, usageBody, "activeCredential")
+	if active["username"] != turnUsername {
+		t.Errorf("usage activeCredential = %v", active)
+	}
+	if _, leaked := active["credential"]; leaked {
+		t.Error("usage activeCredential leaked the password")
+	}
 
-	var dailyUsed, concurrentLeases, auditCount int
+	var dailyUsed, concurrentLeases, auditCount, credentialRows int
 	if err := pool.QueryRow(context.Background(), `
 		SELECT COALESCE(sum(used), 0) FROM turn_leases
 		WHERE account_id = $1::uuid AND kind = 'daily'`, accountID).Scan(&dailyUsed); err != nil {
@@ -697,8 +854,15 @@ func TestResourcesWebrtcIce(t *testing.T) {
 		WHERE account_id = $1::uuid AND event_type = 'webrtc.credential.issue'`, accountID).Scan(&auditCount); err != nil {
 		t.Fatalf("count webrtc audits: %v", err)
 	}
-	if dailyUsed != 2 || concurrentLeases != 2 || auditCount != 2 {
-		t.Errorf("leases daily=%d concurrent=%d audits=%d, want 2/2/2", dailyUsed, concurrentLeases, auditCount)
+	if err := pool.QueryRow(context.Background(), `
+		SELECT count(*) FROM turn_credentials
+		WHERE account_id = $1::uuid AND revoked_at IS NULL AND password_hash IS NOT NULL`,
+		accountID).Scan(&credentialRows); err != nil {
+		t.Fatalf("count persisted turn credentials: %v", err)
+	}
+	if dailyUsed != 2 || concurrentLeases != 0 || auditCount != 2 || credentialRows != 1 {
+		t.Errorf("leases daily=%d concurrent=%d audits=%d credentialRows=%d, want 2/0/2/1",
+			dailyUsed, concurrentLeases, auditCount, credentialRows)
 	}
 
 	var leaked int
@@ -709,6 +873,75 @@ func TestResourcesWebrtcIce(t *testing.T) {
 	}
 	if leaked != 0 {
 		t.Errorf("audit meta mentions credential in %d rows", leaked)
+	}
+}
+
+// TestResourcesWebrtcRevoke pins the self-service revoke path: the active
+// credential is revoked, usage immediately reflects it and the next claim
+// mints a fresh username.
+func TestResourcesWebrtcRevoke(t *testing.T) {
+	pool := requireDatabase(t)
+	resourceSettingsEnv(t)
+	t.Setenv("TURN_SECRET", "turn-secret-for-tests-0123456789")
+	t.Setenv("TURN_USER_QUOTA", "12")
+	env := newTestEnv(t, pool, nil)
+	suffix := randomSuffix(t)
+	username := "v" + suffix
+	password := "webrtc revoke password 123"
+	accountID := seedAccount(t, pool, accountSeed{Username: username, Password: password})
+	loginOK(t, env, username, password)
+
+	first := env.do(t, http.MethodGet, "/api/webrtc/ice", "", nil)
+	if first.status != http.StatusOK {
+		t.Fatalf("first ice status = %d, body %s", first.status, first.body)
+	}
+	firstServer := decode(t, first.body)["iceServers"].([]any)[1].(map[string]any)
+	firstUsername := stringField(t, firstServer, "username")
+
+	revoke := env.do(t, http.MethodPost, "/api/webrtc/credentials/revoke", "", nil)
+	if revoke.status != http.StatusOK {
+		t.Fatalf("revoke status = %d, body %s", revoke.status, revoke.body)
+	}
+	if revoked := numberField(t, decode(t, revoke.body), "revoked"); revoked != 1 {
+		t.Errorf("revoked = %v, want 1", revoked)
+	}
+
+	usage := env.do(t, http.MethodGet, "/api/webrtc/usage", "", nil)
+	usageBody := decode(t, usage.body)
+	if usage.status != http.StatusOK || usageBody["activeCredentials"] != float64(0) {
+		t.Fatalf("usage after revoke = %d %s", usage.status, usage.body)
+	}
+	if _, present := usageBody["activeCredential"]; present {
+		t.Error("usage after revoke still returns an activeCredential")
+	}
+
+	second := env.do(t, http.MethodGet, "/api/webrtc/ice", "", nil)
+	if second.status != http.StatusOK {
+		t.Fatalf("second ice status = %d, body %s", second.status, second.body)
+	}
+	secondServer := decode(t, second.body)["iceServers"].([]any)[1].(map[string]any)
+	if stringField(t, secondServer, "username") == firstUsername {
+		t.Error("reissue after revoke reused the revoked username")
+	}
+
+	var revokedRows, activeRows, revokeAudits int
+	if err := pool.QueryRow(context.Background(), `
+		SELECT count(*) FROM turn_credentials
+		WHERE account_id = $1::uuid AND revoked_at IS NOT NULL`, accountID).Scan(&revokedRows); err != nil {
+		t.Fatalf("count revoked credentials: %v", err)
+	}
+	if err := pool.QueryRow(context.Background(), `
+		SELECT count(*) FROM turn_credentials
+		WHERE account_id = $1::uuid AND revoked_at IS NULL`, accountID).Scan(&activeRows); err != nil {
+		t.Fatalf("count active credentials: %v", err)
+	}
+	if err := pool.QueryRow(context.Background(), `
+		SELECT count(*) FROM audit_events
+		WHERE account_id = $1::uuid AND event_type = 'webrtc.credential.revoke'`, accountID).Scan(&revokeAudits); err != nil {
+		t.Fatalf("count revoke audits: %v", err)
+	}
+	if revokedRows != 1 || activeRows != 1 || revokeAudits != 1 {
+		t.Errorf("revoked=%d active=%d audits=%d, want 1/1/1", revokedRows, activeRows, revokeAudits)
 	}
 }
 

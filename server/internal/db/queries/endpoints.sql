@@ -5,6 +5,10 @@
 -- Uniqueness is enforced by partial unique indexes on the active set; INSERT /
 -- UPDATE conflicts surface as PostgreSQL 23505 and the handler maps them to
 -- E_CONFLICT (no pre-check race is relied upon).
+--
+-- Wave 1b: tunnel TCP rows carry a frps `remote_port` (active-set unique); the
+-- site gateway query excludes protocol='tcp' because TCP never traverses the
+-- HTTP vhost.
 
 -- name: ListEndpoints :many
 SELECT
@@ -19,6 +23,7 @@ SELECT
   e.upstream_path_mode,
   e.target_host,
   e.target_port,
+  e.remote_port,
   e.bandwidth_kbps,
   e.expires_at,
   e.status,
@@ -49,6 +54,7 @@ WHERE (
     OR e.fqdn ILIKE '%' || sqlc.narg('search')::text || '%'
     OR COALESCE(e.target_url, '') ILIKE '%' || sqlc.narg('search')::text || '%'
     OR COALESCE(e.target_host, '') ILIKE '%' || sqlc.narg('search')::text || '%'
+    OR COALESCE(e.remote_port::text, '') ILIKE '%' || sqlc.narg('search')::text || '%'
   )
 ORDER BY e.created_at DESC, e.id DESC
 LIMIT sqlc.arg('page_size')::int
@@ -75,6 +81,7 @@ WHERE (
     OR e.fqdn ILIKE '%' || sqlc.narg('search')::text || '%'
     OR COALESCE(e.target_url, '') ILIKE '%' || sqlc.narg('search')::text || '%'
     OR COALESCE(e.target_host, '') ILIKE '%' || sqlc.narg('search')::text || '%'
+    OR COALESCE(e.remote_port::text, '') ILIKE '%' || sqlc.narg('search')::text || '%'
   );
 
 -- name: GetEndpointByID :one
@@ -92,6 +99,7 @@ SELECT
   e.upstream_path_mode,
   e.target_host,
   e.target_port,
+  e.remote_port,
   e.bandwidth_kbps,
   e.expires_at,
   e.status,
@@ -108,7 +116,9 @@ WHERE e.id = sqlc.arg('endpoint_id')::text::uuid;
 
 -- name: GetActiveEndpointByFQDN :one
 -- Site-gateway hot path: one row per public host, only when both the endpoint
--- and its owning account are active and the endpoint is not expired.
+-- and its owning account are active and the endpoint is not expired. TCP
+-- tunnel rows are excluded: they are exposed by frps remote_port, not the
+-- HTTP vhost.
 SELECT
   e.id::text AS id,
   e.account_id::text AS account_id,
@@ -121,6 +131,7 @@ FROM endpoints e
 JOIN accounts a ON a.id = e.account_id
 WHERE e.fqdn = sqlc.arg('fqdn')::text
   AND e.status = 'active'
+  AND e.protocol <> 'tcp'
   AND (e.expires_at IS NULL OR e.expires_at > now())
   AND a.status = 'active';
 
@@ -132,9 +143,13 @@ SELECT
   a.username,
   e.label,
   e.fqdn,
+  e.mode,
+  e.protocol,
   e.token_hash,
   COALESCE(e.target_host, '')::text AS target_host,
   COALESCE(e.target_port, 0)::int AS target_port,
+  COALESCE(e.remote_port, 0)::int AS remote_port,
+  e.bandwidth_kbps,
   e.status,
   e.expires_at,
   a.status AS account_status
@@ -152,10 +167,20 @@ WHERE e.account_id = sqlc.arg('account_id')::text::uuid
   AND e.label = sqlc.arg('label')::text
   AND e.status = 'active';
 
+-- name: ListActiveTCPPorts :many
+-- TCP port allocator: the caller holds a global advisory lock and picks the
+-- lowest free port in the configured range. The partial unique index remains
+-- the authoritative race guard.
+SELECT remote_port
+FROM endpoints
+WHERE status = 'active'
+  AND remote_port IS NOT NULL
+ORDER BY remote_port;
+
 -- name: CreateEndpoint :one
 INSERT INTO endpoints (
   account_id, label, fqdn, mode, protocol, target_url, upstream_path_mode,
-  target_host, target_port, token_hash, bandwidth_kbps, expires_at,
+  target_host, target_port, remote_port, token_hash, bandwidth_kbps, expires_at,
   status, created_at
 )
 VALUES (
@@ -168,6 +193,7 @@ VALUES (
   sqlc.arg('upstream_path_mode')::text,
   sqlc.narg('target_host')::text,
   sqlc.narg('target_port')::int,
+  sqlc.narg('remote_port')::int,
   sqlc.narg('token_hash')::text,
   sqlc.arg('bandwidth_kbps')::int,
   sqlc.narg('expires_at')::timestamptz,
@@ -185,6 +211,7 @@ RETURNING
   upstream_path_mode,
   target_host,
   target_port,
+  remote_port,
   bandwidth_kbps,
   expires_at,
   status,
@@ -202,6 +229,7 @@ SET protocol = sqlc.arg('protocol')::text,
     upstream_path_mode = sqlc.arg('upstream_path_mode')::text,
     target_host = sqlc.narg('target_host')::text,
     target_port = sqlc.narg('target_port')::int,
+    remote_port = sqlc.narg('remote_port')::int,
     bandwidth_kbps = sqlc.arg('bandwidth_kbps')::int,
     expires_at = sqlc.narg('expires_at')::timestamptz,
     status = CASE
@@ -223,6 +251,7 @@ RETURNING
   upstream_path_mode,
   target_host,
   target_port,
+  remote_port,
   bandwidth_kbps,
   expires_at,
   status,
@@ -245,6 +274,7 @@ RETURNING
   protocol,
   target_host,
   target_port,
+  remote_port,
   bandwidth_kbps,
   expires_at,
   status,
@@ -270,6 +300,7 @@ RETURNING
   upstream_path_mode,
   target_host,
   target_port,
+  remote_port,
   bandwidth_kbps,
   expires_at,
   status,
@@ -288,8 +319,9 @@ WHERE account_id = sqlc.arg('account_id')::text::uuid
   AND expires_at <= now();
 
 -- name: ExpireAllStaleEndpoints :execrows
--- Global sweep before a create: the active-fqdn unique index is global, so
--- another account's expired row must not block a new registration.
+-- Global sweep before a create: the active-fqdn and active-remote-port unique
+-- indexes are global, so another account's expired row must not block a new
+-- registration.
 UPDATE endpoints
 SET status = 'expired'
 WHERE status = 'active'

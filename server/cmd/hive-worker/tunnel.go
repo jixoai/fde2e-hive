@@ -27,6 +27,7 @@ type tunnelOptions struct {
 	MaxActiveChannels  int
 	DailyCreateLimit   int
 	DefaultExpiresDays int
+	WorkConnCacheTTL   time.Duration
 	LogLevel           slog.Level
 	ShutdownTimeout    time.Duration
 }
@@ -46,8 +47,10 @@ func defaultTunnelOptions() tunnelOptions {
 		MaxActiveChannels:  envInt("TUNNEL_MAX_ACTIVE_CHANNELS", tunnel.DefaultMaxActiveChannels),
 		DailyCreateLimit:   envInt("TUNNEL_DAILY_CREATE_LIMIT", tunnel.DefaultDailyCreateLimit),
 		DefaultExpiresDays: envInt("TUNNEL_DEFAULT_EXPIRES_DAYS", tunnel.DefaultExpiresDays),
-		LogLevel:           parseLogLevel(envString("LOG_LEVEL", "info")),
-		ShutdownTimeout:    envDuration("HTTP_SHUTDOWN_TIMEOUT", tunnel.DefaultShutdownTimeout),
+		WorkConnCacheTTL: envMilliseconds(
+			"TUNNEL_WORKCONN_CACHE_TTL_MS", tunnel.DefaultWorkConnCacheTTL),
+		LogLevel:        parseLogLevel(envString("LOG_LEVEL", "info")),
+		ShutdownTimeout: envDuration("HTTP_SHUTDOWN_TIMEOUT", tunnel.DefaultShutdownTimeout),
 	}
 }
 
@@ -60,6 +63,7 @@ func (o tunnelOptions) config() tunnel.Config {
 		MaxActiveChannels:  o.MaxActiveChannels,
 		DailyCreateLimit:   o.DailyCreateLimit,
 		DefaultExpiresDays: o.DefaultExpiresDays,
+		WorkConnCacheTTL:   o.WorkConnCacheTTL,
 		LogLevel:           o.LogLevel,
 		ShutdownTimeout:    o.ShutdownTimeout,
 		ReadyTimeout:       tunnel.DefaultReadyTimeout,
@@ -77,6 +81,7 @@ type tunnelConfigFile struct {
 	MaxActiveChannels  *int          `json:"maxActiveChannels"`
 	DailyCreateLimit   *int          `json:"dailyCreateLimit"`
 	DefaultExpiresDays *int          `json:"defaultExpiresDays"`
+	WorkConnCacheTTL   *durationJSON `json:"workConnCacheTtl"`
 	LogLevel           *string       `json:"logLevel"`
 	ShutdownTimeout    *durationJSON `json:"shutdownTimeout"`
 }
@@ -104,6 +109,9 @@ func applyTunnelFile(file *tunnelConfigFile, opts *tunnelOptions, changed func(s
 	}
 	if file.DefaultExpiresDays != nil && !changed("default-expires-days") {
 		opts.DefaultExpiresDays = *file.DefaultExpiresDays
+	}
+	if file.WorkConnCacheTTL != nil && !changed("workconn-cache-ttl") {
+		opts.WorkConnCacheTTL = file.WorkConnCacheTTL.Duration
 	}
 	if file.LogLevel != nil && !changed("log-level") {
 		level, err := parseLogLevelStrict(*file.LogLevel)
@@ -143,6 +151,7 @@ func newTunnelCmd() *cobra.Command {
 	flags.IntVar(&opts.MaxActiveChannels, "max-active-channels", opts.MaxActiveChannels, "control-plane active tunnel quota (TUNNEL_MAX_ACTIVE_CHANNELS)")
 	flags.IntVar(&opts.DailyCreateLimit, "daily-create-limit", opts.DailyCreateLimit, "control-plane 24h create quota (TUNNEL_DAILY_CREATE_LIMIT)")
 	flags.IntVar(&opts.DefaultExpiresDays, "default-expires-days", opts.DefaultExpiresDays, "control-plane default expiry days (TUNNEL_DEFAULT_EXPIRES_DAYS)")
+	flags.DurationVar(&opts.WorkConnCacheTTL, "workconn-cache-ttl", opts.WorkConnCacheTTL, "NewWorkConn auth cache lifetime (TUNNEL_WORKCONN_CACHE_TTL_MS)")
 	flags.DurationVar(&opts.ShutdownTimeout, "shutdown-timeout", opts.ShutdownTimeout, "graceful shutdown budget (HTTP_SHUTDOWN_TIMEOUT)")
 	flags.String("log-level", logLevelName(opts.LogLevel), "debug|info|warn|error (LOG_LEVEL)")
 	cmd.PreRunE = func(cmd *cobra.Command, _ []string) error {
@@ -197,6 +206,7 @@ func serveTunnel(parent context.Context, opts tunnelOptions) error {
 		"max_active_channels", cfg.MaxActiveChannels,
 		"daily_create_limit", cfg.DailyCreateLimit,
 		"default_expires_days", cfg.DefaultExpiresDays,
+		"workconn_cache_ttl", cfg.WorkConnCacheTTL,
 	)
 	if err := server.Serve(ctx, listener); err != nil {
 		return err

@@ -27,7 +27,7 @@ Internet
  │                                      引擎内嵌 hive，不抽容器；/api/* 与 SPA 不在该域暴露）
  ├─ https://webrtc.fde2e.com        → /v1/ice、/v1/turn-credentials → 8806（失败回退静态 STUN）
  ├─ tunnel.fde2e.com:13790/tcp      → fde2e-hive-frps 控制口（frpc 登录；TLS 强制）
- └─ TURN 3479/tcp+udp，relay 49310-49350/udp → fde2e-hive-turn（coturn，use-auth-secret）
+ └─ TURN 3479/tcp+udp，relay 49310-49510/udp → fde2e-hive-turn（coturn，use-auth-secret）
 ```
 
 容器与端口（全部只发布到宿主回环，TURN 与 frps 控制口除外）：
@@ -40,9 +40,13 @@ Internet
 | `fde2e-hive-webrtc-worker` | fde2e/hive-webrtc-worker:<tag> | 127.0.0.1:8806 | 96m |
 | `fde2e-hive-tunnel-worker` | fde2e/hive-tunnel-worker:<tag> | 127.0.0.1:8807 | 96m |
 | `fde2e-hive-frps` | fatedier/frps:v0.62.1 | 0.0.0.0:13790（控制口）；127.0.0.1:17001（dashboard） | 64m |
-| `fde2e-hive-turn` | fde2e/omni-coturn:latest | 3479/tcp+udp，49310-49350/udp | 96m |
+| `fde2e-hive-turn` | fde2e/omni-coturn:latest | 3479/tcp+udp，49310-49510/udp | 96m |
 
 frps vhost（18080）**不发布宿主**：只在 compose 网络内由 site.worker 访问（`http://frps:18080`）。
+
+TCP 隧道（Wave 1b）：frps `allowPorts` 默认 **20000–20999/tcp**，接口只在该段分配
+`remote_port`。**未获 Owner 批准前 compose 不发布该段宿主端口、防火墙不放行、PORT.md 不登记**；
+开放前公网 `tcp://tunnel.fde2e.com:<port>` 不可达，但创建/吊销/审计链路可完整演练。
 
 宿主目录：
 
@@ -219,7 +223,7 @@ curl -i https://unregistered.site.fde2e.com/                 # 品牌化 404
 
 TURN 数据面（外网机器）：用 `deploy/webrtc-worker/request-token.mjs` 生成服务签名头，向
 `https://webrtc.worker.fde2e.com/v1/turn-credentials` 取临时凭证，再用凭证对
-`webrtc.fde2e.com:3479` 做 Allocate（relay 必须落在 49310-49350）。
+`webrtc.fde2e.com:3479` 做 Allocate（relay 必须落在 49310-49510）。
 
 ## 7. 备份
 

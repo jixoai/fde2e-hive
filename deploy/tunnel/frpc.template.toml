@@ -13,6 +13,10 @@
 serverAddr = "<FRPS_SERVER_ADDR>"
 serverPort = <FRPS_SERVER_PORT>
 transport.tls.enable = true
+# 显式心跳：frpc 在 TCP mux 开启时默认关闭应用层心跳，而 frps 的 Ping 插件钩子
+# 用它在吊销/过期/封禁后 ~10s 内断开已连接客户端。
+transport.heartbeatInterval = 10
+transport.heartbeatTimeout = 60
 metadatas.channelId = "<CHANNEL_ID>"
 metadatas.channelToken = "<CHANNEL_TOKEN>"
 

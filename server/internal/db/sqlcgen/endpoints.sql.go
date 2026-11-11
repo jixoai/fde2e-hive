@@ -32,6 +32,7 @@ WHERE (
     OR e.fqdn ILIKE '%' || $4::text || '%'
     OR COALESCE(e.target_url, '') ILIKE '%' || $4::text || '%'
     OR COALESCE(e.target_host, '') ILIKE '%' || $4::text || '%'
+    OR COALESCE(e.remote_port::text, '') ILIKE '%' || $4::text || '%'
   )
 `
 
@@ -57,7 +58,7 @@ func (q *Queries) CountEndpoints(ctx context.Context, arg CountEndpointsParams) 
 const createEndpoint = `-- name: CreateEndpoint :one
 INSERT INTO endpoints (
   account_id, label, fqdn, mode, protocol, target_url, upstream_path_mode,
-  target_host, target_port, token_hash, bandwidth_kbps, expires_at,
+  target_host, target_port, remote_port, token_hash, bandwidth_kbps, expires_at,
   status, created_at
 )
 VALUES (
@@ -70,9 +71,10 @@ VALUES (
   $7::text,
   $8::text,
   $9::int,
-  $10::text,
-  $11::int,
-  $12::timestamptz,
+  $10::int,
+  $11::text,
+  $12::int,
+  $13::timestamptz,
   'active',
   now()
 )
@@ -87,6 +89,7 @@ RETURNING
   upstream_path_mode,
   target_host,
   target_port,
+  remote_port,
   bandwidth_kbps,
   expires_at,
   status,
@@ -105,6 +108,7 @@ type CreateEndpointParams struct {
 	UpstreamPathMode string             `json:"upstream_path_mode"`
 	TargetHost       *string            `json:"target_host"`
 	TargetPort       *int32             `json:"target_port"`
+	RemotePort       *int32             `json:"remote_port"`
 	TokenHash        *string            `json:"token_hash"`
 	BandwidthKbps    int32              `json:"bandwidth_kbps"`
 	ExpiresAt        pgtype.Timestamptz `json:"expires_at"`
@@ -121,6 +125,7 @@ type CreateEndpointRow struct {
 	UpstreamPathMode string             `json:"upstream_path_mode"`
 	TargetHost       *string            `json:"target_host"`
 	TargetPort       *int32             `json:"target_port"`
+	RemotePort       *int32             `json:"remote_port"`
 	BandwidthKbps    int32              `json:"bandwidth_kbps"`
 	ExpiresAt        pgtype.Timestamptz `json:"expires_at"`
 	Status           string             `json:"status"`
@@ -140,6 +145,7 @@ func (q *Queries) CreateEndpoint(ctx context.Context, arg CreateEndpointParams) 
 		arg.UpstreamPathMode,
 		arg.TargetHost,
 		arg.TargetPort,
+		arg.RemotePort,
 		arg.TokenHash,
 		arg.BandwidthKbps,
 		arg.ExpiresAt,
@@ -156,6 +162,7 @@ func (q *Queries) CreateEndpoint(ctx context.Context, arg CreateEndpointParams) 
 		&i.UpstreamPathMode,
 		&i.TargetHost,
 		&i.TargetPort,
+		&i.RemotePort,
 		&i.BandwidthKbps,
 		&i.ExpiresAt,
 		&i.Status,
@@ -184,8 +191,9 @@ WHERE status = 'active'
   AND expires_at <= now()
 `
 
-// Global sweep before a create: the active-fqdn unique index is global, so
-// another account's expired row must not block a new registration.
+// Global sweep before a create: the active-fqdn and active-remote-port unique
+// indexes are global, so another account's expired row must not block a new
+// registration.
 func (q *Queries) ExpireAllStaleEndpoints(ctx context.Context) (int64, error) {
 	result, err := q.db.Exec(ctx, expireAllStaleEndpoints)
 	if err != nil {
@@ -271,6 +279,7 @@ FROM endpoints e
 JOIN accounts a ON a.id = e.account_id
 WHERE e.fqdn = $1::text
   AND e.status = 'active'
+  AND e.protocol <> 'tcp'
   AND (e.expires_at IS NULL OR e.expires_at > now())
   AND a.status = 'active'
 `
@@ -286,7 +295,9 @@ type GetActiveEndpointByFQDNRow struct {
 }
 
 // Site-gateway hot path: one row per public host, only when both the endpoint
-// and its owning account are active and the endpoint is not expired.
+// and its owning account are active and the endpoint is not expired. TCP
+// tunnel rows are excluded: they are exposed by frps remote_port, not the
+// HTTP vhost.
 func (q *Queries) GetActiveEndpointByFQDN(ctx context.Context, fqdn string) (GetActiveEndpointByFQDNRow, error) {
 	row := q.db.QueryRow(ctx, getActiveEndpointByFQDN, fqdn)
 	var i GetActiveEndpointByFQDNRow
@@ -309,9 +320,13 @@ SELECT
   a.username,
   e.label,
   e.fqdn,
+  e.mode,
+  e.protocol,
   e.token_hash,
   COALESCE(e.target_host, '')::text AS target_host,
   COALESCE(e.target_port, 0)::int AS target_port,
+  COALESCE(e.remote_port, 0)::int AS remote_port,
+  e.bandwidth_kbps,
   e.status,
   e.expires_at,
   a.status AS account_status
@@ -327,9 +342,13 @@ type GetEndpointAuthByIDRow struct {
 	Username      string             `json:"username"`
 	Label         string             `json:"label"`
 	Fqdn          string             `json:"fqdn"`
+	Mode          string             `json:"mode"`
+	Protocol      string             `json:"protocol"`
 	TokenHash     *string            `json:"token_hash"`
 	TargetHost    string             `json:"target_host"`
 	TargetPort    int32              `json:"target_port"`
+	RemotePort    int32              `json:"remote_port"`
+	BandwidthKbps int32              `json:"bandwidth_kbps"`
 	Status        string             `json:"status"`
 	ExpiresAt     pgtype.Timestamptz `json:"expires_at"`
 	AccountStatus string             `json:"account_status"`
@@ -345,9 +364,13 @@ func (q *Queries) GetEndpointAuthByID(ctx context.Context, endpointID string) (G
 		&i.Username,
 		&i.Label,
 		&i.Fqdn,
+		&i.Mode,
+		&i.Protocol,
 		&i.TokenHash,
 		&i.TargetHost,
 		&i.TargetPort,
+		&i.RemotePort,
+		&i.BandwidthKbps,
 		&i.Status,
 		&i.ExpiresAt,
 		&i.AccountStatus,
@@ -368,6 +391,7 @@ SELECT
   e.upstream_path_mode,
   e.target_host,
   e.target_port,
+  e.remote_port,
   e.bandwidth_kbps,
   e.expires_at,
   e.status,
@@ -395,6 +419,7 @@ type GetEndpointByIDRow struct {
 	UpstreamPathMode string             `json:"upstream_path_mode"`
 	TargetHost       *string            `json:"target_host"`
 	TargetPort       *int32             `json:"target_port"`
+	RemotePort       *int32             `json:"remote_port"`
 	BandwidthKbps    int32              `json:"bandwidth_kbps"`
 	ExpiresAt        pgtype.Timestamptz `json:"expires_at"`
 	Status           string             `json:"status"`
@@ -421,6 +446,7 @@ func (q *Queries) GetEndpointByID(ctx context.Context, endpointID string) (GetEn
 		&i.UpstreamPathMode,
 		&i.TargetHost,
 		&i.TargetPort,
+		&i.RemotePort,
 		&i.BandwidthKbps,
 		&i.ExpiresAt,
 		&i.Status,
@@ -450,6 +476,37 @@ type InsertEndpointHeaderParams struct {
 func (q *Queries) InsertEndpointHeader(ctx context.Context, arg InsertEndpointHeaderParams) error {
 	_, err := q.db.Exec(ctx, insertEndpointHeader, arg.EndpointID, arg.Name, arg.ValueEnc)
 	return err
+}
+
+const listActiveTCPPorts = `-- name: ListActiveTCPPorts :many
+SELECT remote_port
+FROM endpoints
+WHERE status = 'active'
+  AND remote_port IS NOT NULL
+ORDER BY remote_port
+`
+
+// TCP port allocator: the caller holds a global advisory lock and picks the
+// lowest free port in the configured range. The partial unique index remains
+// the authoritative race guard.
+func (q *Queries) ListActiveTCPPorts(ctx context.Context) ([]*int32, error) {
+	rows, err := q.db.Query(ctx, listActiveTCPPorts)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []*int32
+	for rows.Next() {
+		var remote_port *int32
+		if err := rows.Scan(&remote_port); err != nil {
+			return nil, err
+		}
+		items = append(items, remote_port)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listEndpointHeaderNames = `-- name: ListEndpointHeaderNames :many
@@ -559,6 +616,7 @@ SELECT
   e.upstream_path_mode,
   e.target_host,
   e.target_port,
+  e.remote_port,
   e.bandwidth_kbps,
   e.expires_at,
   e.status,
@@ -589,6 +647,7 @@ WHERE (
     OR e.fqdn ILIKE '%' || $4::text || '%'
     OR COALESCE(e.target_url, '') ILIKE '%' || $4::text || '%'
     OR COALESCE(e.target_host, '') ILIKE '%' || $4::text || '%'
+    OR COALESCE(e.remote_port::text, '') ILIKE '%' || $4::text || '%'
   )
 ORDER BY e.created_at DESC, e.id DESC
 LIMIT $6::int
@@ -616,6 +675,7 @@ type ListEndpointsRow struct {
 	UpstreamPathMode string             `json:"upstream_path_mode"`
 	TargetHost       *string            `json:"target_host"`
 	TargetPort       *int32             `json:"target_port"`
+	RemotePort       *int32             `json:"remote_port"`
 	BandwidthKbps    int32              `json:"bandwidth_kbps"`
 	ExpiresAt        pgtype.Timestamptz `json:"expires_at"`
 	Status           string             `json:"status"`
@@ -632,6 +692,10 @@ type ListEndpointsRow struct {
 // Uniqueness is enforced by partial unique indexes on the active set; INSERT /
 // UPDATE conflicts surface as PostgreSQL 23505 and the handler maps them to
 // E_CONFLICT (no pre-check race is relied upon).
+//
+// Wave 1b: tunnel TCP rows carry a frps `remote_port` (active-set unique); the
+// site gateway query excludes protocol='tcp' because TCP never traverses the
+// HTTP vhost.
 func (q *Queries) ListEndpoints(ctx context.Context, arg ListEndpointsParams) ([]ListEndpointsRow, error) {
 	rows, err := q.db.Query(ctx, listEndpoints,
 		arg.AccountID,
@@ -660,6 +724,7 @@ func (q *Queries) ListEndpoints(ctx context.Context, arg ListEndpointsParams) ([
 			&i.UpstreamPathMode,
 			&i.TargetHost,
 			&i.TargetPort,
+			&i.RemotePort,
 			&i.BandwidthKbps,
 			&i.ExpiresAt,
 			&i.Status,
@@ -694,6 +759,7 @@ RETURNING
   upstream_path_mode,
   target_host,
   target_port,
+  remote_port,
   bandwidth_kbps,
   expires_at,
   status,
@@ -713,6 +779,7 @@ type RevokeEndpointRow struct {
 	UpstreamPathMode string             `json:"upstream_path_mode"`
 	TargetHost       *string            `json:"target_host"`
 	TargetPort       *int32             `json:"target_port"`
+	RemotePort       *int32             `json:"remote_port"`
 	BandwidthKbps    int32              `json:"bandwidth_kbps"`
 	ExpiresAt        pgtype.Timestamptz `json:"expires_at"`
 	Status           string             `json:"status"`
@@ -737,6 +804,7 @@ func (q *Queries) RevokeEndpoint(ctx context.Context, endpointID string) (Revoke
 		&i.UpstreamPathMode,
 		&i.TargetHost,
 		&i.TargetPort,
+		&i.RemotePort,
 		&i.BandwidthKbps,
 		&i.ExpiresAt,
 		&i.Status,
@@ -816,15 +884,16 @@ SET protocol = $1::text,
     upstream_path_mode = $3::text,
     target_host = $4::text,
     target_port = $5::int,
-    bandwidth_kbps = $6::int,
-    expires_at = $7::timestamptz,
+    remote_port = $6::int,
+    bandwidth_kbps = $7::int,
+    expires_at = $8::timestamptz,
     status = CASE
       WHEN status = 'expired'
-       AND ($7::timestamptz IS NULL OR $7::timestamptz > now())
+       AND ($8::timestamptz IS NULL OR $8::timestamptz > now())
       THEN 'active'
       ELSE status
     END
-WHERE id = $8::text::uuid
+WHERE id = $9::text::uuid
   AND status <> 'revoked'
 RETURNING
   id::text AS id,
@@ -837,6 +906,7 @@ RETURNING
   upstream_path_mode,
   target_host,
   target_port,
+  remote_port,
   bandwidth_kbps,
   expires_at,
   status,
@@ -851,6 +921,7 @@ type UpdateEndpointParams struct {
 	UpstreamPathMode string             `json:"upstream_path_mode"`
 	TargetHost       *string            `json:"target_host"`
 	TargetPort       *int32             `json:"target_port"`
+	RemotePort       *int32             `json:"remote_port"`
 	BandwidthKbps    int32              `json:"bandwidth_kbps"`
 	ExpiresAt        pgtype.Timestamptz `json:"expires_at"`
 	EndpointID       string             `json:"endpoint_id"`
@@ -867,6 +938,7 @@ type UpdateEndpointRow struct {
 	UpstreamPathMode string             `json:"upstream_path_mode"`
 	TargetHost       *string            `json:"target_host"`
 	TargetPort       *int32             `json:"target_port"`
+	RemotePort       *int32             `json:"remote_port"`
 	BandwidthKbps    int32              `json:"bandwidth_kbps"`
 	ExpiresAt        pgtype.Timestamptz `json:"expires_at"`
 	Status           string             `json:"status"`
@@ -885,6 +957,7 @@ func (q *Queries) UpdateEndpoint(ctx context.Context, arg UpdateEndpointParams) 
 		arg.UpstreamPathMode,
 		arg.TargetHost,
 		arg.TargetPort,
+		arg.RemotePort,
 		arg.BandwidthKbps,
 		arg.ExpiresAt,
 		arg.EndpointID,
@@ -901,6 +974,7 @@ func (q *Queries) UpdateEndpoint(ctx context.Context, arg UpdateEndpointParams) 
 		&i.UpstreamPathMode,
 		&i.TargetHost,
 		&i.TargetPort,
+		&i.RemotePort,
 		&i.BandwidthKbps,
 		&i.ExpiresAt,
 		&i.Status,
@@ -926,6 +1000,7 @@ RETURNING
   protocol,
   target_host,
   target_port,
+  remote_port,
   bandwidth_kbps,
   expires_at,
   status,
@@ -948,6 +1023,7 @@ type UpdateEndpointTokenHashRow struct {
 	Protocol      string             `json:"protocol"`
 	TargetHost    *string            `json:"target_host"`
 	TargetPort    *int32             `json:"target_port"`
+	RemotePort    *int32             `json:"remote_port"`
 	BandwidthKbps int32              `json:"bandwidth_kbps"`
 	ExpiresAt     pgtype.Timestamptz `json:"expires_at"`
 	Status        string             `json:"status"`
@@ -968,6 +1044,7 @@ func (q *Queries) UpdateEndpointTokenHash(ctx context.Context, arg UpdateEndpoin
 		&i.Protocol,
 		&i.TargetHost,
 		&i.TargetPort,
+		&i.RemotePort,
 		&i.BandwidthKbps,
 		&i.ExpiresAt,
 		&i.Status,

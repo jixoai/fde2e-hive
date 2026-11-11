@@ -51,8 +51,16 @@ const (
 	defaultFrpsServerPort   = 13790
 	defaultTurnHost         = "webrtc.fde2e.com"
 	defaultTurnPort         = 3479
-	defaultTurnTTLSeconds   = 3600
 	defaultTurnUserQuota    = 12
+
+	// TCP 隧道端口段（frps allowPorts 同源；未获防火墙批准前不发布宿主端口）。
+	defaultTunnelTCPPortMin = 20000
+	defaultTunnelTCPPortMax = 20999
+
+	// turnLongCredentialExpiryUnix is 2100-01-01T00:00:00Z. Long-lived TURN
+	// credentials embed this expiry in the REST username; allocations remain
+	// bounded by RFC 5766 (the client refreshes every <=1h).
+	turnLongCredentialExpiryUnix int64 = 4102444800
 )
 
 var (
@@ -75,10 +83,16 @@ type resourceSettings struct {
 	TunnelFrpsTLS           bool
 	TunnelDefaultTargetHost string
 	TunnelDefaultTargetPort int
+	// TCP tunnel port allocation (frps allowPorts). TCP is advertised only when
+	// the operator enabled it and the range is valid.
+	TunnelTCPEnabled bool
+	TunnelTCPPortMin int
+	TunnelTCPPortMax int
 
 	TurnSecret          string
 	TurnHost            string
 	TurnPort            int
+	TurnSTUNURL         string
 	TurnTTLSeconds      int
 	TurnDailyLimit      int
 	TurnConcurrentLimit int
@@ -94,6 +108,26 @@ func loadResourceSettings() resourceSettings {
 	if siteDomain == "" {
 		siteDomain = defaultSiteDomain
 	}
+
+	tcpMin := envInt("TUNNEL_TCP_PORT_MIN", defaultTunnelTCPPortMin, 1024, 65_535)
+	tcpMax := envInt("TUNNEL_TCP_PORT_MAX", defaultTunnelTCPPortMax, 1024, 65_535)
+	if tcpMax < tcpMin {
+		tcpMin, tcpMax = defaultTunnelTCPPortMin, defaultTunnelTCPPortMax
+	}
+
+	// TURN_TTL_SECONDS is a legacy compatibility override. Absent/zero means
+	// the product default: long-lived credentials (username expiry 2100-01-01).
+	turnTTL := 0
+	if raw := strings.TrimSpace(os.Getenv("TURN_TTL_SECONDS")); raw != "" {
+		if value, err := strconv.Atoi(raw); err == nil && value >= 300 && value <= 86_400 {
+			turnTTL = value
+		}
+	}
+
+	turnHost := envString("TURN_HOST", defaultTurnHost)
+	turnPort := envInt("TURN_PORT", defaultTurnPort, 1, 65_535)
+	stunURL := envString("TURN_STUN_URL", fmt.Sprintf("stun:%s:3478", turnHost))
+
 	return resourceSettings{
 		SiteDomain:      siteDomain,
 		MaxTargetLength: envInt("TARGET_MAX_LENGTH", defaultMaxTargetLength, 1, 4096),
@@ -104,14 +138,27 @@ func loadResourceSettings() resourceSettings {
 		TunnelFrpsTLS:           envBool("TUNNEL_FRPS_TLS", true),
 		TunnelDefaultTargetHost: envString("TUNNEL_DEFAULT_TARGET_HOST", defaultTunnelTargetHost),
 		TunnelDefaultTargetPort: envInt("TUNNEL_DEFAULT_TARGET_PORT", defaultTunnelTargetPort, 1, 65_535),
+		TunnelTCPEnabled:        envBool("TUNNEL_TCP_ENABLED", true),
+		TunnelTCPPortMin:        tcpMin,
+		TunnelTCPPortMax:        tcpMax,
 
 		TurnSecret:          envString("TURN_SECRET", ""),
-		TurnHost:            envString("TURN_HOST", defaultTurnHost),
-		TurnPort:            envInt("TURN_PORT", defaultTurnPort, 1, 65_535),
-		TurnTTLSeconds:      envInt("TURN_TTL_SECONDS", defaultTurnTTLSeconds, 300, 86_400),
+		TurnHost:            turnHost,
+		TurnPort:            turnPort,
+		TurnSTUNURL:         stunURL,
+		TurnTTLSeconds:      turnTTL,
 		TurnDailyLimit:      userQuota,
 		TurnConcurrentLimit: envInt("TURN_DEFAULT_CONCURRENT_LIMIT", userQuota, 0, 10_000),
 	}
+}
+
+// tunnelProtocols is the advertised tunnel protocol set. TCP is omitted when
+// the operator disabled it (no frps allowPorts / firewall yet).
+func (s resourceSettings) tunnelProtocols() []string {
+	if s.TunnelTCPEnabled {
+		return []string{"http", "tcp"}
+	}
+	return []string{"http"}
 }
 
 func envString(key, fallback string) string {
@@ -176,18 +223,31 @@ func registerWebrtcOperations(humaAPI huma.API, res *resourcesAPI) {
 		OperationID: "webrtc-ice",
 		Method:      http.MethodGet,
 		Path:        "/api/webrtc/ice",
-		Summary:     "领取 TURN 临时凭证",
-		Description: "为当前登录账号签发 coturn REST 凭证（只签自己），消耗日额度与并发额度；凭证不落库、不进审计。",
-		Tags:        []string{"resources", "webrtc"},
-		Errors:      []int{401, 403, 429, 500, 503},
+		Summary:     "领取 TURN 长期凭证",
+		Description: "为当前登录账号签发长时间有效的 TURN 凭据（默认到 2100 年；只签自己），" +
+			"返回 STUN+TURN、有效期、带宽与配额快照；凭据持久化在 turn_credentials（只存密码哈希），" +
+			"明码只在本次响应出现。消耗 24h 签发计数；分配并发由数据面执行。",
+		Tags:   []string{"resources", "webrtc"},
+		Errors: []int{401, 403, 429, 500, 503},
 	}, res.webrtcIce)
+
+	huma.Register(humaAPI, huma.Operation{
+		OperationID: "webrtc-credentials-revoke",
+		Method:      http.MethodPost,
+		Path:        "/api/webrtc/credentials/revoke",
+		Summary:     "吊销当前账号的 TURN 凭据",
+		Description: "吊销当前账号所有未失效的 TURN 凭据；数据面在下一次巡检内断开存量 allocation，" +
+			"新 Allocate 被拒。下一次领取会生成新凭据。",
+		Tags:   []string{"resources", "webrtc"},
+		Errors: []int{401, 403, 500, 503},
+	}, res.webrtcRevokeCredentials)
 
 	huma.Register(humaAPI, huma.Operation{
 		OperationID: "webrtc-usage",
 		Method:      http.MethodGet,
 		Path:        "/api/webrtc/usage",
-		Summary:     "TURN 配额用量（只读）",
-		Description: "只读返回当前账号的日额度与并发额度用量；不签发凭证、不消耗配额。",
+		Summary:     "TURN 配额与带宽用量（只读）",
+		Description: "只读返回日签发额度、当前有效凭据、TURN 预留带宽与账号带宽分配概览；不签发凭证、不消耗配额。",
 		Tags:        []string{"resources", "webrtc"},
 		Errors:      []int{401, 403, 500, 503},
 	}, res.webrtcUsage)
@@ -375,27 +435,46 @@ func tomlString(value string) string {
 // persisted or logged. The metadata key names and the `tunnel-<id>` proxy name
 // are the frps plugin contract (Wave 1b keeps them while switching to
 // endpoints), so they are intentionally not renamed here.
-func renderFrpcToml(serverAddr string, serverPort int, tls bool, endpointID, proxyName, label, token, targetHost string, targetPort int) string {
+func renderFrpcToml(serverAddr string, serverPort int, tls bool, endpointID, proxyName, label, token, targetHost string, targetPort int, protocol string, remotePort int) string {
 	tlsValue := "false"
 	if tls {
 		tlsValue = "true"
 	}
-	return strings.Join([]string{
+	proxyType := "http"
+	proxyLines := []string{
+		"localIP = " + tomlString(targetHost),
+		fmt.Sprintf("localPort = %d", targetPort),
+		"subdomain = " + tomlString(label),
+	}
+	if protocol == "tcp" {
+		proxyType = "tcp"
+		proxyLines = []string{
+			"localIP = " + tomlString(targetHost),
+			fmt.Sprintf("localPort = %d", targetPort),
+			fmt.Sprintf("remotePort = %d", remotePort),
+		}
+	}
+	lines := []string{
 		"# FDE2E 接入点 frpc 配置（令牌仅本次显示，请妥善保存）",
 		"serverAddr = " + tomlString(serverAddr),
 		fmt.Sprintf("serverPort = %d", serverPort),
 		"transport.tls.enable = " + tlsValue,
+		// Explicit heartbeat is required because frpc disables the application
+		// heartbeat when TCP mux is on (the default). The frps Ping plugin hook
+		// uses this heartbeat to drop a revoked/expired client's control
+		// connection within one interval (10s).
+		"transport.heartbeatInterval = 10",
+		"transport.heartbeatTimeout = 60",
 		"metadatas.channelId = " + tomlString(endpointID),
 		"metadatas.channelToken = " + tomlString(token),
 		"",
 		"[[proxies]]",
 		"name = " + tomlString(proxyName),
-		`type = "http"`,
-		"localIP = " + tomlString(targetHost),
-		fmt.Sprintf("localPort = %d", targetPort),
-		"subdomain = " + tomlString(label),
-		"",
-	}, "\n")
+		"type = " + tomlString(proxyType),
+	}
+	lines = append(lines, proxyLines...)
+	lines = append(lines, "")
+	return strings.Join(lines, "\n")
 }
 
 func endpointProxyName(endpointID string) string { return "tunnel-" + endpointID }

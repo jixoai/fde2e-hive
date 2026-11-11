@@ -6,6 +6,8 @@
 #   - 13790/TCP：控制口（公网，SWAS 已放行，PORT.md 已登记）
 #   - 18080/TCP：vhost HTTP，仅 compose 网络内（frps:18080，不发布宿主；site.worker 直连）
 #   - 17001/TCP：dashboard/healthz，仅 127.0.0.1
+#   - 20000–20999/TCP：TCP 隧道 remote_port 段（allowPorts）。仅容器内分配；
+#     宿主发布/防火墙/PORT.md 登记由编排者在 Owner 批准后执行，未批准前不发布。
 #   - 与既有 dev frps（13600/13601）完全隔离：独立容器/独立配置/独立 vhost 口。
 
 bindAddr = "0.0.0.0"
@@ -18,6 +20,12 @@ subdomainHost = "{{ .Envs.FRPS_SUBDOMAIN_HOST }}"
 
 transport.tls.force = true
 
+# TCP 隧道端口段：frps 只允许分配该段内的 remote_port。compose 从
+# TUNNEL_TCP_PORT_MIN/MAX 注入；与 API 的分配段同源。
+allowPorts = [
+  { start = {{ .Envs.FRPS_TCP_PORT_MIN }}, end = {{ .Envs.FRPS_TCP_PORT_MAX }} },
+]
+
 # 不设全局 auth.token：frp 的 auth.token 同时用作控制连接加密密钥，per-channel 令牌
 # 无法与单实例全局 token 同时匹配。per-channel 令牌由下方 server plugin 校验；
 # 传输层由 TLS 保护（frpc 模板 transport.tls.enable=true）。
@@ -28,9 +36,18 @@ webServer.port = {{ .Envs.FRPS_ADMIN_PORT }}
 webServer.user = "{{ .Envs.FRPS_ADMIN_USER }}"
 webServer.password = "{{ .Envs.FRPS_ADMIN_PASSWORD }}"
 
-# 每通道鉴权：tunnel.worker 的 /frps/plugin/<secret>
+# 每通道鉴权：dataplane 的 /frps/plugin/<secret>
+#
+# 吊销执行点：
+#   * NewWorkConn：每条 frp 数据连接先问插件，1s 缓存快照之外的已吊销/过期/封禁
+#     接入点被拒绝（新 HTTP/TCP 数据连接被拒）。
+#   * Ping：心跳被拒 → frps 回 Pong{error} → frpc 主动关闭控制连接并重新 Login，
+#     而 Login 会被拒绝。这是 frp v0.62.1 协议内能实现的「主动断开已连 frpc」；
+#     渲染的 frpc 配置显式启用 10s 心跳（TCP mux 默认会关掉应用层心跳），因此
+#     新配置在 ~10s 内断开。frp 本身没有服务端关闭在线 proxy 的 API。
+#   * CloseProxy：被动审计（客户端关闭代理）与缓存清理。
 [[httpPlugins]]
 name = "tunnel-channel-auth"
 addr = "{{ .Envs.FRPS_PLUGIN_ADDR }}"
 path = "{{ .Envs.FRPS_PLUGIN_PATH }}"
-ops = ["Login", "NewProxy"]
+ops = ["Login", "NewProxy", "NewWorkConn", "Ping", "CloseProxy"]

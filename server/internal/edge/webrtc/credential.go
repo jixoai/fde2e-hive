@@ -16,8 +16,10 @@ package webrtc
 import (
 	"crypto/hmac"
 	"crypto/sha1" //nolint:gosec // coturn's REST scheme is defined with HMAC-SHA1
+	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base64"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"regexp"
@@ -31,9 +33,19 @@ const (
 	TTLMinSeconds     = 300
 	TTLMaxSeconds     = 86_400
 	DefaultTTLSeconds = 3_600
+
+	// LongCredentialExpiryUnix is 2100-01-01T00:00:00Z. The product default
+	// embeds it in the REST username, so a credential does not expire just
+	// because the page was closed; revocation is explicit and allocation
+	// lifetimes still follow RFC 5766 (<=1h Refresh).
+	LongCredentialExpiryUnix int64 = 4_102_444_800
+
 	// PublicSTUNURL is the phase-one anonymous STUN URL returned by /v1/ice.
 	PublicSTUNURL = "stun:webrtc.fde2e.com:3478"
 )
+
+// LongCredentialExpiry is the absolute long-lived expiry (2100-01-01 UTC).
+var LongCredentialExpiry = time.Unix(LongCredentialExpiryUnix, 0).UTC()
 
 // AccountPattern is the account/sub constraint: ^[A-Za-z0-9._-]{1,64}$.
 var AccountPattern = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
@@ -81,6 +93,60 @@ func Mint(secret, sub string, ttlSeconds int, now time.Time) (Credential, error)
 		ExpiresAt:  time.Unix(expiry, 0).UTC(),
 		TTLSeconds: ttlSeconds,
 	}, nil
+}
+
+// MintAt mints a credential with an explicit expiry and an optional nonce
+// suffix. The nonce keeps revoke-and-reissue usernames unique even when the
+// expiry second is identical (long-lived credentials).
+func MintAt(secret, sub, nonce string, expiresAt, now time.Time) (Credential, error) {
+	if !AccountPattern.MatchString(sub) {
+		return Credential{}, fmt.Errorf("%w: %q", ErrInvalidSub, sub)
+	}
+	if nonce != "" && !AccountPattern.MatchString(nonce) {
+		return Credential{}, fmt.Errorf("%w: nonce %q", ErrInvalidSub, nonce)
+	}
+	expiry := expiresAt.Unix()
+	username := strconv.FormatInt(expiry, 10) + ":" + sub
+	if nonce != "" {
+		username += ":" + nonce
+	}
+	ttl := expiry - now.Unix()
+	if ttl < 0 {
+		ttl = 0
+	}
+	return Credential{
+		Username:   username,
+		Password:   Password(secret, username),
+		ExpiresAt:  expiresAt.UTC(),
+		TTLSeconds: int(ttl),
+	}, nil
+}
+
+// MintLong mints the product-default long-lived credential (expiry 2100).
+func MintLong(secret, sub, nonce string, now time.Time) (Credential, error) {
+	return MintAt(secret, sub, nonce, LongCredentialExpiry, now)
+}
+
+// PasswordHash is the persisted issuance fact: SHA-256 hex of the derived
+// password. It is not an authentication key (the server re-derives the HMAC
+// from TURN_SECRET + username).
+func PasswordHash(password string) string {
+	sum := sha256.Sum256([]byte(password))
+	return hex.EncodeToString(sum[:])
+}
+
+// ParseAccountUsername splits `<expiry>:<accountID>[:<nonce>]`. The account
+// segment is returned verbatim; the DB resolver validates it as a UUID.
+func ParseAccountUsername(username string) (expiry time.Time, accountID, nonce string, ok bool) {
+	expiry, rest, ok := ParseUsername(username)
+	if !ok {
+		return time.Time{}, "", "", false
+	}
+	accountID, nonce, _ = strings.Cut(rest, ":")
+	if accountID == "" {
+		return time.Time{}, "", "", false
+	}
+	return expiry, accountID, nonce, true
 }
 
 // ParseUsername splits `<expiry>:<sub>`. ok is false when the expiry is not an
