@@ -87,7 +87,8 @@ func TestBaselineTablesAndIndexes(t *testing.T) {
 		"accounts", "credentials", "sessions", "api_tokens",
 		"invites", "invite_redemptions",
 		"capability_definitions", "capability_grants",
-		"domains", "tunnels", "turn_leases", "audit_events", "settings",
+		"endpoints", "endpoint_headers", "turn_credentials", "turn_leases",
+		"audit_events", "settings",
 	}
 	for _, table := range wantTables {
 		var regclass *string
@@ -106,6 +107,36 @@ func TestBaselineTablesAndIndexes(t *testing.T) {
 		t.Errorf("migration version table %q is missing", db.VersionTable)
 	}
 
+	// 0004 replaced the legacy resource model: the old tables must be gone.
+	for _, legacy := range []string{"domains", "tunnels"} {
+		var regclass *string
+		if err := pool.QueryRow(ctx, `SELECT to_regclass($1)::text`, legacy).Scan(&regclass); err != nil {
+			t.Fatalf("to_regclass(%q): %v", legacy, err)
+		}
+		if regclass != nil {
+			t.Errorf("legacy table %q still exists after 0004_endpoints", legacy)
+		}
+	}
+
+	// Account bandwidth pool defaults (20 Mbps / 2 Mbps TURN reservation).
+	for column, wantDefault := range map[string]string{
+		"bandwidth_kbps":      "20000",
+		"turn_bandwidth_kbps": "2000",
+	} {
+		var columnDefault string
+		if err := pool.QueryRow(ctx, `
+			SELECT COALESCE(column_default, '')
+			  FROM information_schema.columns
+			 WHERE table_schema = current_schema() AND table_name = 'accounts' AND column_name = $1`,
+			column,
+		).Scan(&columnDefault); err != nil {
+			t.Fatalf("read accounts.%s default: %v", column, err)
+		}
+		if columnDefault != wantDefault {
+			t.Errorf("accounts.%s default = %q, want %q", column, columnDefault, wantDefault)
+		}
+	}
+
 	// Query-shaped indexes that the D2 list/audit/pagination code relies on.
 	wantIndexes := []string{
 		"accounts_username_uq",
@@ -113,12 +144,13 @@ func TestBaselineTablesAndIndexes(t *testing.T) {
 		"sessions_account_expiry_idx",
 		"api_tokens_account_created_idx",
 		"capability_grants_slug_idx",
-		"domains_active_fqdn_uq",
-		"domains_active_service_uq",
-		"domains_fqdn_cooldown_idx",
-		"tunnels_active_subdomain_uq",
-		"tunnels_account_status_idx",
-		"tunnels_token_hash_uq",
+		"endpoints_active_fqdn_uq",
+		"endpoints_active_account_label_uq",
+		"endpoints_token_hash_uq",
+		"endpoints_account_status_idx",
+		"endpoints_account_mode_idx",
+		"endpoints_expiry_idx",
+		"turn_credentials_username_uq",
 		"audit_events_account_time_idx",
 		"audit_events_type_time_idx",
 		"audit_events_time_idx",
@@ -212,8 +244,17 @@ func TestSchemaGuards(t *testing.T) {
 			wantSQL: "23514",
 		},
 		{
-			name:    "released domain needs released_at",
-			sql:     `INSERT INTO domains (account_id, kind, service_slug, fqdn, status) VALUES ($1::uuid, 'upstream', 'chat', 'chat-x.site.fde2e.com', 'released')`,
+			name: "revoked endpoint needs revoked_at",
+			sql: `INSERT INTO endpoints (account_id, label, fqdn, mode, protocol, target_url, status)
+			      VALUES ($1::uuid, 'bad-revoked', 'bad-revoked.site.fde2e.com', 'proxy', 'https', 'https://example.com', 'revoked')`,
+			args:    []any{accountID},
+			wantSQL: "23514",
+		},
+		{
+			name: "proxy endpoint must not carry tunnel fields",
+			sql: `INSERT INTO endpoints (account_id, label, fqdn, mode, protocol, target_url, target_host, target_port, token_hash)
+			      VALUES ($1::uuid, 'bad-proxy', 'bad-proxy.site.fde2e.com', 'proxy', 'https', 'https://example.com',
+			              '127.0.0.1', 8080, repeat('a', 64))`,
 			args:    []any{accountID},
 			wantSQL: "23514",
 		},

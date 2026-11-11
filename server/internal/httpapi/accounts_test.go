@@ -498,11 +498,11 @@ func TestAccountsCapabilityCatalog(t *testing.T) {
 	body := assertStatus(t, userEnv.do(t, http.MethodGet, "/api/capabilities/catalog", "", nil), http.StatusOK)
 	groups := arrayField(t, body, "groups")
 	items := arrayField(t, body, "items")
-	if len(groups) != 9 {
-		t.Fatalf("groups = %d, want 9", len(groups))
+	if len(groups) != 10 {
+		t.Fatalf("groups = %d, want 10", len(groups))
 	}
-	if len(items) != 22 {
-		t.Fatalf("items = %d, want 22", len(items))
+	if len(items) != 25 {
+		t.Fatalf("items = %d, want 25", len(items))
 	}
 
 	firstGroup := groups[0].(map[string]any)
@@ -533,8 +533,8 @@ func TestAccountsCapabilityCatalog(t *testing.T) {
 			t.Errorf("item %v references unknown group", item)
 		}
 	}
-	if riskCounts["read"] != 9 || riskCounts["write"] != 7 || riskCounts["danger"] != 6 {
-		t.Errorf("risk distribution = %v, want read=9 write=7 danger=6", riskCounts)
+	if riskCounts["read"] != 10 || riskCounts["write"] != 8 || riskCounts["danger"] != 7 {
+		t.Errorf("risk distribution = %v, want read=10 write=8 danger=7", riskCounts)
 	}
 	for slug, want := range map[string]string{
 		"domains:read":       "read",

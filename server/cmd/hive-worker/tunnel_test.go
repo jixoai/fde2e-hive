@@ -186,7 +186,7 @@ func TestTunnelOptionsValidate(t *testing.T) {
 		{"bad subdomain host", func(o *tunnelOptions) { o.SubdomainHost = "https://site.fde2e.com" }, "TUNNEL_SUBDOMAIN_HOST"},
 		{"active quota", func(o *tunnelOptions) { o.MaxActiveChannels = 0 }, "TUNNEL_MAX_ACTIVE_CHANNELS"},
 		{"daily quota", func(o *tunnelOptions) { o.DailyCreateLimit = 101 }, "TUNNEL_DAILY_CREATE_LIMIT"},
-		{"expiry days", func(o *tunnelOptions) { o.DefaultExpiresDays = 0 }, "TUNNEL_DEFAULT_EXPIRES_DAYS"},
+		{"expiry days", func(o *tunnelOptions) { o.DefaultExpiresDays = 4000 }, "TUNNEL_DEFAULT_EXPIRES_DAYS"},
 		{"shutdown timeout", func(o *tunnelOptions) { o.ShutdownTimeout = 0 }, "shutdown timeout"},
 	}
 	for _, tc := range cases {

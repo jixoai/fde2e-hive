@@ -74,6 +74,8 @@ type upstreamRecord struct {
 	ForwardedProto string
 	RequestID      string
 	AcceptEncoding string
+	APIKey         string
+	Auth           string
 }
 
 type upstreamStub struct {
@@ -99,6 +101,8 @@ func startUpstreamStub(t *testing.T) *upstreamStub {
 			ForwardedProto: r.Header.Get("X-Forwarded-Proto"),
 			RequestID:      r.Header.Get("X-Request-ID"),
 			AcceptEncoding: r.Header.Get("Accept-Encoding"),
+			APIKey:         r.Header.Get("X-Api-Key"),
+			Auth:           r.Header.Get("Authorization"),
 		})
 		stub.mu.Unlock()
 
@@ -228,7 +232,7 @@ func TestUpstreamRouteForwardsRequestAndRewritesHost(t *testing.T) {
 	upstream := startUpstreamStub(t)
 	resolver := newFakeResolver(&Route{
 		Host:    testSiteHost,
-		Kind:    KindUpstream,
+		Mode:    ModeProxy,
 		Target:  upstream.server.URL + "/base",
 		Version: 7,
 	})
@@ -302,7 +306,7 @@ func TestChannelRoutePreservesSiteHost(t *testing.T) {
 	upstream := startUpstreamStub(t)
 	resolver := newFakeResolver(&Route{
 		Host:            testSiteHost,
-		Kind:            KindChannel,
+		Mode:            ModeTunnel,
 		Target:          upstream.server.URL,
 		TrustedUpstream: true,
 	})
@@ -330,7 +334,7 @@ func TestChannelRoutePreservesSiteHost(t *testing.T) {
 
 func TestGatewayACCEPTsHostWithPort(t *testing.T) {
 	upstream := startUpstreamStub(t)
-	resolver := newFakeResolver(&Route{Host: testSiteHost, Kind: KindUpstream, Target: upstream.server.URL})
+	resolver := newFakeResolver(&Route{Host: testSiteHost, Mode: ModeProxy, Target: upstream.server.URL})
 	fixture := newGatewayFixture(t, resolver, allowPrivateUpstreamsForTest)
 	hostWithPort := testSiteHost + ":15440"
 
@@ -345,7 +349,7 @@ func TestGatewayACCEPTsHostWithPort(t *testing.T) {
 
 func TestGatewayPassesUpstreamErrorStatusThrough(t *testing.T) {
 	upstream := startUpstreamStub(t)
-	resolver := newFakeResolver(&Route{Host: testSiteHost, Kind: KindUpstream, Target: upstream.server.URL})
+	resolver := newFakeResolver(&Route{Host: testSiteHost, Mode: ModeProxy, Target: upstream.server.URL})
 	fixture := newGatewayFixture(t, resolver, allowPrivateUpstreamsForTest)
 
 	recorder := doGatewayRequest(fixture.gateway, http.MethodGet, testSiteHost, "/status/503", "", nil)
@@ -409,7 +413,7 @@ func TestInvalidTargetReturnsBranded502(t *testing.T) {
 		"metadata": "http://169.254.169.254/latest/meta-data",
 	} {
 		t.Run(name, func(t *testing.T) {
-			route := &Route{Host: testSiteHost, Kind: KindUpstream, Target: target}
+			route := &Route{Host: testSiteHost, Mode: ModeProxy, Target: target}
 			fixture := newGatewayFixture(t, newFakeResolver(route), nil)
 			recorder := doGatewayRequest(fixture.gateway, http.MethodGet, testSiteHost, "/", "", nil)
 			assertBrandedPage(t, recorder, http.StatusBadGateway, "502-upstream-config.html")
@@ -428,7 +432,7 @@ func TestUnreachableUpstreamReturnsBranded502(t *testing.T) {
 	deadAddr := listener.Addr().String()
 	_ = listener.Close()
 
-	route := &Route{Host: testSiteHost, Kind: KindUpstream, Target: "http://" + deadAddr}
+	route := &Route{Host: testSiteHost, Mode: ModeProxy, Target: "http://" + deadAddr}
 	fixture := newGatewayFixture(t, newFakeResolver(route), allowPrivateUpstreamsForTest)
 	recorder := doGatewayRequest(fixture.gateway, http.MethodGet, testSiteHost, "/", "", nil)
 	assertBrandedPage(t, recorder, http.StatusBadGateway, "502-unreachable.html")
@@ -439,7 +443,7 @@ func TestUnreachableUpstreamReturnsBranded502(t *testing.T) {
 
 func TestSlowUpstreamReturnsBranded504(t *testing.T) {
 	upstream := startUpstreamStub(t)
-	route := &Route{Host: testSiteHost, Kind: KindUpstream, Target: upstream.server.URL + "/slow"}
+	route := &Route{Host: testSiteHost, Mode: ModeProxy, Target: upstream.server.URL + "/slow"}
 	fixture := newGatewayFixture(t, newFakeResolver(route), func(cfg *GatewayConfig) {
 		cfg.UpstreamTimeout = 50 * time.Millisecond
 		cfg.AllowPrivateUpstreams = true
@@ -507,7 +511,7 @@ func (r *countingResolver) callsFor(host string) int {
 
 func TestCachePositiveTTLAndInvalidate(t *testing.T) {
 	clock := time.Unix(1_700_000_000, 0)
-	resolver := newCountingResolver(&Route{Host: testSiteHost, Kind: KindUpstream, Target: "http://first"})
+	resolver := newCountingResolver(&Route{Host: testSiteHost, Mode: ModeProxy, Target: "http://first"})
 	cache := NewCache(resolver, time.Second)
 	cache.SetClock(func() time.Time { return clock })
 
@@ -522,7 +526,7 @@ func TestCachePositiveTTLAndInvalidate(t *testing.T) {
 	}
 
 	// Underlying change is not visible until the TTL elapses.
-	resolver.set(&Route{Host: testSiteHost, Kind: KindUpstream, Target: "http://second"})
+	resolver.set(&Route{Host: testSiteHost, Mode: ModeProxy, Target: "http://second"})
 	route, _ := cache.Resolve(context.Background(), testSiteHost)
 	if route.Target != "http://first" {
 		t.Fatalf("cache did not hold the old route: %q", route.Target)
@@ -534,7 +538,7 @@ func TestCachePositiveTTLAndInvalidate(t *testing.T) {
 	}
 
 	// Explicit invalidation is the write-side hook.
-	resolver.set(&Route{Host: testSiteHost, Kind: KindUpstream, Target: "http://third"})
+	resolver.set(&Route{Host: testSiteHost, Mode: ModeProxy, Target: "http://third"})
 	cache.Invalidate(testSiteHost)
 	route, _ = cache.Resolve(context.Background(), testSiteHost)
 	if route.Target != "http://third" {
@@ -557,7 +561,7 @@ func TestCacheNegativeResults(t *testing.T) {
 }
 
 func TestCacheDisabledWhenTTLZero(t *testing.T) {
-	resolver := newCountingResolver(&Route{Host: testSiteHost, Kind: KindUpstream, Target: "http://x"})
+	resolver := newCountingResolver(&Route{Host: testSiteHost, Mode: ModeProxy, Target: "http://x"})
 	cache := NewCache(resolver, 0)
 	for i := 0; i < 3; i++ {
 		if _, err := cache.Resolve(context.Background(), testSiteHost); err != nil {
@@ -592,7 +596,7 @@ func (f resolverFunc) Resolve(ctx context.Context, host string) (*Route, error) 
 func TestGatewayCacheEndToEnd(t *testing.T) {
 	first := startUpstreamStub(t)
 	second := startUpstreamStub(t)
-	resolver := newCountingResolver(&Route{Host: testSiteHost, Kind: KindUpstream, Target: first.server.URL + "/one"})
+	resolver := newCountingResolver(&Route{Host: testSiteHost, Mode: ModeProxy, Target: first.server.URL + "/one"})
 	clock := time.Unix(1_700_000_000, 0)
 	cache := NewCache(resolver, time.Second)
 	cache.SetClock(func() time.Time { return clock })
@@ -603,7 +607,7 @@ func TestGatewayCacheEndToEnd(t *testing.T) {
 		t.Fatalf("first response: %d %s", recorder.Code, recorder.Body.String())
 	}
 
-	resolver.set(&Route{Host: testSiteHost, Kind: KindUpstream, Target: second.server.URL + "/two"})
+	resolver.set(&Route{Host: testSiteHost, Mode: ModeProxy, Target: second.server.URL + "/two"})
 	recorder = doGatewayRequest(fixture.gateway, http.MethodGet, testSiteHost, "/x", "", nil)
 	if !strings.Contains(recorder.Body.String(), "/one/x") {
 		t.Fatalf("cache should still serve the first target: %s", recorder.Body.String())
@@ -671,7 +675,7 @@ func TestUpstreamSSRFPolicyRejectsInternalTargets(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			route := &Route{Host: testSiteHost, Kind: KindUpstream, Target: tc.target}
+			route := &Route{Host: testSiteHost, Mode: ModeProxy, Target: tc.target}
 			fixture := newGatewayFixture(t, newFakeResolver(route), func(cfg *GatewayConfig) {
 				cfg.DNSResolver = dns
 			})
@@ -696,7 +700,7 @@ func TestChannelRouteProxiesPrivateFrpsTargetWithGuardOn(t *testing.T) {
 	upstream := startUpstreamStub(t)
 	route := &Route{
 		Host:            testSiteHost,
-		Kind:            KindChannel,
+		Mode:            ModeTunnel,
 		Target:          upstream.server.URL, // 127.0.0.1, i.e. compose-internal frps
 		TrustedUpstream: true,
 	}
@@ -713,7 +717,7 @@ func TestChannelRouteProxiesPrivateFrpsTargetWithGuardOn(t *testing.T) {
 
 func TestPathTraversalRejectedWithBranded400(t *testing.T) {
 	upstream := startUpstreamStub(t)
-	route := &Route{Host: testSiteHost, Kind: KindUpstream, Target: upstream.server.URL + "/base"}
+	route := &Route{Host: testSiteHost, Mode: ModeProxy, Target: upstream.server.URL + "/base"}
 	fixture := newGatewayFixture(t, newFakeResolver(route), allowPrivateUpstreamsForTest)
 
 	paths := []string{
@@ -772,7 +776,7 @@ func TestBuildTargetURLRejectsBasePathTraversal(t *testing.T) {
 		if parseErr != nil {
 			t.Fatalf("parse %q: %v", raw, parseErr)
 		}
-		if _, err := buildTargetURL(base, incoming); err == nil {
+		if _, err := buildTargetURL(base, incoming, PathModePrefix); err == nil {
 			t.Errorf("buildTargetURL(%q) accepted a traversal base path", raw)
 		}
 	}
@@ -781,7 +785,7 @@ func TestBuildTargetURLRejectsBasePathTraversal(t *testing.T) {
 func TestBuildTargetURLKeepsEscapedPath(t *testing.T) {
 	base, _ := url.Parse("http://upstream.example/my%20app")
 	incoming, _ := url.Parse("http://site.example/a%2Fb?x=1")
-	out, err := buildTargetURL(base, incoming)
+	out, err := buildTargetURL(base, incoming, PathModePrefix)
 	if err != nil {
 		t.Fatalf("buildTargetURL: %v", err)
 	}
@@ -793,6 +797,80 @@ func TestBuildTargetURLKeepsEscapedPath(t *testing.T) {
 	}
 	if out.RawQuery != "x=1" {
 		t.Errorf("query = %q", out.RawQuery)
+	}
+}
+
+func TestBuildTargetURLStripMode(t *testing.T) {
+	base, _ := url.Parse("http://upstream.example/api/v1")
+	cases := []struct {
+		request string
+		want    string
+	}{
+		{"/api/v1", "/"},
+		{"/api/v1/users", "/users"},
+		{"/api/v1/users?x=1", "/users?x=1"},
+		// Outside the mount: pass through unchanged.
+		{"/other", "/other"},
+		{"/api/v10", "/api/v10"},
+	}
+	for _, tc := range cases {
+		incoming, err := url.Parse("http://site.example" + tc.request)
+		if err != nil {
+			t.Fatalf("parse %q: %v", tc.request, err)
+		}
+		out, buildErr := buildTargetURL(base, incoming, PathModeStrip)
+		if buildErr != nil {
+			t.Fatalf("buildTargetURL(%q): %v", tc.request, buildErr)
+		}
+		if got := out.RequestURI(); got != tc.want {
+			t.Errorf("strip %q = %q, want %q", tc.request, got, tc.want)
+		}
+	}
+}
+
+func TestBuildTargetURLStripRejectsTraversal(t *testing.T) {
+	base, _ := url.Parse("http://upstream.example/api")
+	for _, raw := range []string{
+		"http://site.example/api/../admin",
+		"http://site.example/api/%2e%2e/admin",
+		"http://site.example/%2e%2e/admin",
+	} {
+		incoming, err := url.Parse(raw)
+		if err != nil {
+			t.Fatalf("parse %q: %v", raw, err)
+		}
+		if _, buildErr := buildTargetURL(base, incoming, PathModeStrip); buildErr == nil {
+			t.Errorf("strip mode accepted a traversal path %q", raw)
+		}
+	}
+}
+
+func TestProxyRouteInjectsCustomHeaders(t *testing.T) {
+	upstream := startUpstreamStub(t)
+	resolver := newFakeResolver(&Route{
+		Host:   testSiteHost,
+		Mode:   ModeProxy,
+		Target: upstream.server.URL,
+		Headers: map[string]string{
+			"x-api-key":     "injected-secret",
+			"authorization": "must-not-override",
+		},
+	})
+	fixture := newGatewayFixture(t, resolver, allowPrivateUpstreamsForTest)
+
+	recorder := doGatewayRequest(fixture.gateway, http.MethodGet, testSiteHost, "/", "", map[string]string{
+		"Authorization": "Bearer client-token",
+	})
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("status = %d body=%s", recorder.Code, recorder.Body.String())
+	}
+	got := upstream.recorded()[0]
+	if got.APIKey != "injected-secret" {
+		t.Errorf("injected X-Api-Key = %q", got.APIKey)
+	}
+	// The deny list is enforced again at injection time.
+	if got.Auth != "Bearer client-token" {
+		t.Errorf("Authorization was overridden: %q", got.Auth)
 	}
 }
 
@@ -813,7 +891,7 @@ func TestSSEStreamOutlivesResponseHeaderTimeout(t *testing.T) {
 	}))
 	defer backend.Close()
 
-	route := &Route{Host: testSiteHost, Kind: KindUpstream, Target: backend.URL}
+	route := &Route{Host: testSiteHost, Mode: ModeProxy, Target: backend.URL}
 	fixture := newGatewayFixture(t, newFakeResolver(route), func(cfg *GatewayConfig) {
 		// Much shorter than the 150ms gap between events: if the gateway kept
 		// a whole-exchange deadline the stream would be cut here.
@@ -869,7 +947,7 @@ func TestWebSocketUpgradeOutlivesResponseHeaderTimeout(t *testing.T) {
 	}))
 	defer backend.Close()
 
-	route := &Route{Host: testSiteHost, Kind: KindUpstream, Target: backend.URL}
+	route := &Route{Host: testSiteHost, Mode: ModeProxy, Target: backend.URL}
 	fixture := newGatewayFixture(t, newFakeResolver(route), func(cfg *GatewayConfig) {
 		cfg.UpstreamTimeout = 50 * time.Millisecond
 		cfg.AllowPrivateUpstreams = true

@@ -537,34 +537,28 @@ func TestOverviewAggregationShape(t *testing.T) {
 	accountID := seedAccount(t, pool, accountSeed{Username: username, Password: password})
 	ctx := context.Background()
 
-	// Resources: 2 active domains + 1 released; 1 active tunnel + 1 revoked;
-	// 2 usable tokens + 1 expired + 1 revoked.
+	// Resources: 2 active proxy endpoints + 1 active tunnel endpoint + 1 revoked
+	// tunnel; 2 usable tokens + 1 expired + 1 revoked.
 	for i := 1; i <= 2; i++ {
 		if _, err := pool.Exec(ctx, `
-			INSERT INTO domains (account_id, kind, service_slug, fqdn, status)
-			VALUES ($1::uuid, 'channel', $2, $3, 'active')`,
-			accountID, fmt.Sprintf("svc%d-%s", i, suffix), fmt.Sprintf("d%d-%s.example.test", i, suffix)); err != nil {
-			t.Fatalf("insert active domain: %v", err)
+			INSERT INTO endpoints (account_id, label, fqdn, mode, protocol, target_url)
+			VALUES ($1::uuid, $2, $3, 'proxy', 'https', 'https://example.com')`,
+			accountID, fmt.Sprintf("d%d-%s", i, suffix), fmt.Sprintf("d%d-%s.example.test", i, suffix)); err != nil {
+			t.Fatalf("insert active proxy endpoint: %v", err)
 		}
-	}
-	if _, err := pool.Exec(ctx, `
-		INSERT INTO domains (account_id, kind, service_slug, fqdn, status, cooldown_until, released_at)
-		VALUES ($1::uuid, 'channel', $2, $3, 'released', now() + interval '24 hours', now())`,
-		accountID, "old-"+suffix, "old-"+suffix+".example.test"); err != nil {
-		t.Fatalf("insert released domain: %v", err)
 	}
 	tunnelHash := session.HashToken("tunnel-" + suffix)
 	if _, err := pool.Exec(ctx, `
-		INSERT INTO tunnels (account_id, name, subdomain, token_hash, target_host, target_port, status, expires_at)
-		VALUES ($1::uuid, $2, $3, $4, '127.0.0.1', 8080, 'active', now() + interval '24 hours')`,
-		accountID, "live-"+suffix, "live-"+suffix, tunnelHash); err != nil {
-		t.Fatalf("insert active tunnel: %v", err)
+		INSERT INTO endpoints (account_id, label, fqdn, mode, protocol, target_host, target_port, token_hash, expires_at)
+		VALUES ($1::uuid, $2, $3, 'tunnel', 'http', '127.0.0.1', 8080, $4, now() + interval '24 hours')`,
+		accountID, "live-"+suffix, "live-"+suffix+".example.test", tunnelHash); err != nil {
+		t.Fatalf("insert active tunnel endpoint: %v", err)
 	}
 	if _, err := pool.Exec(ctx, `
-		INSERT INTO tunnels (account_id, name, subdomain, token_hash, target_host, target_port, status, expires_at, revoked_at)
-		VALUES ($1::uuid, $2, $3, $4, '127.0.0.1', 8080, 'revoked', now() + interval '24 hours', now())`,
-		accountID, "revoked-"+suffix, "revoked-"+suffix, session.HashToken("revoked-"+suffix)); err != nil {
-		t.Fatalf("insert revoked tunnel: %v", err)
+		INSERT INTO endpoints (account_id, label, fqdn, mode, protocol, target_host, target_port, token_hash, status, expires_at, revoked_at)
+		VALUES ($1::uuid, $2, $3, 'tunnel', 'http', '127.0.0.1', 8080, $4, 'revoked', now() + interval '24 hours', now())`,
+		accountID, "revoked-"+suffix, "revoked-"+suffix+".example.test", session.HashToken("revoked-"+suffix)); err != nil {
+		t.Fatalf("insert revoked tunnel endpoint: %v", err)
 	}
 	tokenScopes := "{chat.basic}"
 	if _, err := pool.Exec(ctx, `

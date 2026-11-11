@@ -219,7 +219,7 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			"ip", remoteIP,
 		}
 		if route != nil {
-			attrs = append(attrs, "route_version", route.Version, "target_kind", route.Kind)
+			attrs = append(attrs, "route_version", route.Version, "route_mode", route.Mode)
 		}
 		for key, value := range extra {
 			attrs = append(attrs, key, value)
@@ -269,10 +269,10 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// User-supplied upstream targets are untrusted: screen literal addresses
-	// and private host names before contacting anything. Channel routes point
-	// at operator-configured infrastructure and are exempt; the dial-time
-	// guard remains the authoritative check either way.
+	// User-supplied proxy targets are untrusted: screen literal addresses and
+	// private host names before contacting anything. Tunnel routes point at
+	// operator-configured infrastructure and are exempt; the dial-time guard
+	// remains the authoritative check either way.
 	trustedTarget := route.TrustedUpstream || g.allowPrivateUpstreams
 	target, targetErr := validateTarget(route.Target, trustedTarget)
 	if targetErr != nil {
@@ -291,7 +291,7 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	outboundURL, pathErr := buildTargetURL(target, r.URL)
+	outboundURL, pathErr := buildTargetURL(target, r.URL, route.PathMode)
 	if pathErr != nil {
 		rejectedPath := truncateRunes(r.URL.Path, maxHostEchoLength)
 		g.recordError(ErrorEvent{
@@ -332,10 +332,10 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		forwardedProto = "http"
 	}
 	outboundHost := target.Host
-	if route.Kind == KindChannel {
+	if route.Mode == ModeTunnel {
 		outboundHost = parts.FQDN
 	}
-	// Trusted channel routes dial operator infrastructure; everything else goes
+	// Trusted tunnel routes dial operator infrastructure; everything else goes
 	// through the SSRF-guarded transport.
 	transport := g.guardedTransport
 	if route.TrustedUpstream {
@@ -353,18 +353,30 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			// decompresses (like undici); for channel we pin identity so the
 			// user's app sees exactly what the Node proxy forwarded.
 			pr.Out.Header.Del("Accept-Encoding")
-			if route.Kind == KindChannel {
+			if route.Mode == ModeTunnel {
 				pr.Out.Header.Set("Accept-Encoding", "identity")
 			}
 			pr.Out.Header.Set("X-Forwarded-For", forwardedFor)
 			pr.Out.Header.Set("X-Forwarded-Host", hostHeader)
 			pr.Out.Header.Set("X-Forwarded-Proto", forwardedProto)
 			pr.Out.Header.Set("X-Request-ID", requestID)
+			// Custom headers are decrypted by the resolver; the deny list is
+			// enforced again here so a corrupted row cannot override Host,
+			// client credentials or forwarding metadata.
+			for name, value := range route.Headers {
+				if IsForbiddenRequestHeader(name) {
+					continue
+				}
+				if strings.ContainsAny(value, "\r\n\x00") {
+					continue
+				}
+				pr.Out.Header.Set(name, value)
+			}
 		},
 		ModifyResponse: func(res *http.Response) error {
 			res.Header.Set("X-Request-ID", requestID)
 			res.Header.Set("X-Site-Route-Version", strconv.FormatInt(route.Version, 10))
-			if route.Kind == KindUpstream {
+			if route.Mode == ModeProxy {
 				// Matches the Node fetch branch: undici decomposes the body, so
 				// the encoding/length of the upstream wire response must not be
 				// passed to the client.
@@ -474,46 +486,37 @@ func parseTarget(raw string) (*url.URL, error) {
 // any connection is attempted. DNS answers are checked again at dial time by
 // guardedDialContext, which is the authoritative (rebinding-safe) gate.
 //
-// trusted is true for operator-controlled channel targets and for the explicit
+// trusted is true for operator-controlled tunnel targets and for the explicit
 // SITE_ALLOW_PRIVATE_UPSTREAMS escape hatch.
 func validateTarget(raw string, trusted bool) (*url.URL, error) {
-	target, err := parseTarget(raw)
-	if err != nil {
-		return nil, err
-	}
 	if trusted {
-		return target, nil
+		return parseTarget(raw)
 	}
-	host := strings.ToLower(target.Hostname())
-	// Defense in depth: a bad row must never become an SSRF pivot even when it
-	// names a cloud metadata endpoint by host name instead of by IP.
-	if host == "169.254.169.254" || host == "metadata.google.internal" {
-		return nil, fmt.Errorf("%w: cloud metadata endpoint", ErrBlockedTarget)
-	}
-	if blockedHostname(host) {
-		return nil, fmt.Errorf("%w: %s", ErrBlockedTarget, host)
-	}
-	if ip := net.ParseIP(strings.Trim(host, "[]")); ip != nil && blockedIP(ip) {
-		return nil, fmt.Errorf("%w: %s", ErrBlockedTarget, host)
-	}
-	return target, nil
+	return ValidateUpstreamTarget(raw, 0)
 }
 
 // buildTargetURL joins the target base path with the incoming request path and
-// query, exactly like the Node buildTargetUrl: trailing slashes of the base are
-// trimmed, the incoming path is appended, and the target's own query/fragment
-// are discarded in favour of the client's.
+// query. Two modes are supported:
+//
+//   - prefix (default): trailing slashes of the base are trimmed and the
+//     incoming path is appended (target /api + /users -> /api/users).
+//   - strip: when the request path is the base path or lives under it, the
+//     base prefix is removed (target /api + /api/users -> /users); requests
+//     outside the prefix pass through unchanged.
+//
+// The target's own query/fragment are discarded in favour of the client's.
 //
 // Both the configured base path and the request path are screened for dot
 // segments (`.`/`..`), backslashes and control characters, including encoded
 // (%2e%2e) and double-encoded (%252e%252e) variants. Escaping the base path
 // would turn the gateway into a path-traversal pivot into the upstream app.
-func buildTargetURL(base *url.URL, incoming *url.URL) (*url.URL, error) {
+func buildTargetURL(base *url.URL, incoming *url.URL, pathMode string) (*url.URL, error) {
 	if base == nil || incoming == nil {
 		return nil, errInvalidPath
 	}
 	baseEscapedPath := base.EscapedPath()
-	if _, err := sanitizePath(baseEscapedPath); err != nil {
+	baseDecodedPath, err := sanitizePath(baseEscapedPath)
+	if err != nil {
 		return nil, err
 	}
 	incomingEscapedPath := incoming.EscapedPath()
@@ -529,13 +532,44 @@ func buildTargetURL(base *url.URL, incoming *url.URL) (*url.URL, error) {
 	if !strings.HasPrefix(incomingEscaped, "/") {
 		incomingEscaped = "/" + incomingEscaped
 	}
-	rawPath := baseEscaped + incomingEscaped
-	decodedPath, err := url.PathUnescape(rawPath)
-	if err != nil {
+
+	var rawPath, decodedPath string
+	switch pathMode {
+	case "", PathModePrefix:
+		rawPath = baseEscaped + incomingEscaped
+		decodedPath, err = url.PathUnescape(rawPath)
+		if err != nil {
+			return nil, errInvalidPath
+		}
+		if _, err := sanitizePath(rawPath); err != nil {
+			return nil, err
+		}
+	case PathModeStrip:
+		incomingDecoded, decodeErr := sanitizePath(incomingEscaped)
+		if decodeErr != nil {
+			return nil, decodeErr
+		}
+		rest, underBase := stripPathPrefix(incomingDecoded, baseDecodedPath)
+		if !underBase {
+			// Outside the mount: the path is passed through unchanged.
+			decodedPath = incomingDecoded
+			rawPath = ""
+			break
+		}
+		decodedPath = rest
+		// Preserve the client's raw escaping only when stripping the raw base
+		// prefix yields exactly the decoded remainder.
+		if incomingEscaped == baseEscaped || strings.HasPrefix(incomingEscaped, baseEscaped+"/") {
+			candidate := strings.TrimPrefix(incomingEscaped, baseEscaped)
+			if candidate == "" {
+				candidate = "/"
+			}
+			if decodedCandidate, unescapeErr := url.PathUnescape(candidate); unescapeErr == nil && decodedCandidate == decodedPath {
+				rawPath = candidate
+			}
+		}
+	default:
 		return nil, errInvalidPath
-	}
-	if _, err := sanitizePath(rawPath); err != nil {
-		return nil, err
 	}
 
 	out := *base
@@ -547,6 +581,22 @@ func buildTargetURL(base *url.URL, incoming *url.URL) (*url.URL, error) {
 	out.RawQuery = incoming.RawQuery
 	out.Fragment = ""
 	return &out, nil
+}
+
+// stripPathPrefix removes a mount base path from a decoded request path.
+// It reports false when the request is outside the mount.
+func stripPathPrefix(requestPath, basePath string) (string, bool) {
+	base := strings.TrimRight(basePath, "/")
+	if base == "" {
+		return requestPath, true
+	}
+	if requestPath == base {
+		return "/", true
+	}
+	if strings.HasPrefix(requestPath, base+"/") {
+		return requestPath[len(base):], true
+	}
+	return "", false
 }
 
 var errInvalidPath = errors.New("site gateway: invalid request path")

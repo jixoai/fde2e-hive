@@ -48,6 +48,13 @@ type Config struct {
 	// WebOrigins is the WEB_ORIGINS allowlist used by the CSRF origin guard.
 	// Same-Host requests always pass, so production needs no entry.
 	WebOrigins []string
+
+	// OnEndpointRouteChanged is an optional in-process hook fired after an
+	// endpoint write that changes public routing (create/update/revoke/release/
+	// rotate). The site gateway is normally a separate process, where the 1s
+	// route cache TTL is the convergence bound; this lets embedded gateways
+	// invalidate immediately. It must not block.
+	OnEndpointRouteChanged func(fqdn string)
 }
 
 // Server owns the net/http server and its handler graph.

@@ -178,7 +178,7 @@ func TestSecurityTokensLifecycle(t *testing.T) {
 
 	// Invalid scope -> 400 E_VALIDATION (never silently dropped).
 	badScope := env.do(t, http.MethodPost, "/api/tokens",
-		mustJSON(t, map[string]any{"name": "bad", "scopes": []string{"domains:read", "admin:everything"}}), nil)
+		mustJSON(t, map[string]any{"name": "bad", "scopes": []string{"endpoints:read", "admin:everything"}}), nil)
 	if badScope.status != http.StatusBadRequest {
 		t.Fatalf("invalid scope status = %d, want 400 (body %s)", badScope.status, badScope.body)
 	}
@@ -203,7 +203,7 @@ func TestSecurityTokensLifecycle(t *testing.T) {
 	created := env.do(t, http.MethodPost, "/api/tokens",
 		mustJSON(t, map[string]any{
 			"name":          "  ci token  ",
-			"scopes":        []string{"tokens:read", "domains:read"},
+			"scopes":        []string{"tokens:read", "endpoints:read"},
 			"expiresInDays": 7,
 		}), nil)
 	if created.status != http.StatusCreated {
@@ -225,7 +225,7 @@ func TestSecurityTokensLifecycle(t *testing.T) {
 	if apiKey["start"] != plaintext[:12] {
 		t.Errorf("apiKey.start = %v, want first 12 chars of the token", apiKey["start"])
 	}
-	wantScopes := []any{"domains:read", "tokens:read"}
+	wantScopes := []any{"endpoints:read", "tokens:read"}
 	gotScopes := apiKey["scopes"].([]any)
 	if len(gotScopes) != len(wantScopes) || gotScopes[0] != wantScopes[0] || gotScopes[1] != wantScopes[1] {
 		t.Errorf("scopes = %v, want whitelist order %v", gotScopes, wantScopes)
@@ -256,7 +256,7 @@ func TestSecurityTokensLifecycle(t *testing.T) {
 	if storedPrefix != plaintext[:12] || storedName != "ci token" {
 		t.Errorf("stored prefix/name = %q/%q", storedPrefix, storedName)
 	}
-	if len(storedScopes) != 2 || storedScopes[0] != "domains:read" || storedScopes[1] != "tokens:read" {
+	if len(storedScopes) != 2 || storedScopes[0] != "endpoints:read" || storedScopes[1] != "tokens:read" {
 		t.Errorf("stored scopes = %v", storedScopes)
 	}
 	if n := countRows(t, pool, `SELECT count(*) FROM api_tokens WHERE token_hash = $1`, plaintext); n != 0 {
@@ -303,7 +303,7 @@ func TestSecurityTokensLifecycle(t *testing.T) {
 		t.Fatalf("token list with scoped token status = %d, body %s", asToken.status, asToken.body)
 	}
 	// ...but a narrower token is refused by the scope gate.
-	narrow := env.do(t, http.MethodPost, "/api/tokens", `{"name":"narrow","scopes":["domains:read"]}`, nil)
+	narrow := env.do(t, http.MethodPost, "/api/tokens", `{"name":"narrow","scopes":["endpoints:read"]}`, nil)
 	if narrow.status != http.StatusCreated {
 		t.Fatalf("create narrow status = %d, body %s", narrow.status, narrow.body)
 	}
@@ -1002,8 +1002,8 @@ func TestSecurityCLIFlow(t *testing.T) {
 		t.Errorf("exchange name = %v, want cli-testhost", exchangedBody["name"])
 	}
 	scopes := exchangedBody["scopes"].([]any)
-	if len(scopes) != 9 {
-		t.Errorf("exchange scopes = %v, want the nine-scope whitelist", scopes)
+	if len(scopes) != 7 {
+		t.Errorf("exchange scopes = %v, want the seven-scope whitelist", scopes)
 	}
 	if exchangedBody["tokenId"] == nil || exchangedBody["expiresAt"] == nil {
 		t.Errorf("exchange response missing metadata: %s", exchanged.body)
@@ -1021,7 +1021,7 @@ func TestSecurityCLIFlow(t *testing.T) {
 	).Scan(&cliTokenHash, &cliTokenScopes); err != nil {
 		t.Fatalf("load CLI token: %v", err)
 	}
-	if cliTokenHash != sha256HexOf(token) || len(cliTokenScopes) != 9 {
+	if cliTokenHash != sha256HexOf(token) || len(cliTokenScopes) != 7 {
 		t.Errorf("stored CLI token = hash ok:%v scopes:%d", cliTokenHash == sha256HexOf(token), len(cliTokenScopes))
 	}
 

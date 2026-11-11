@@ -1,16 +1,22 @@
--- /api/overview counters. One round trip for the three resource families the
--- workbench shows first.
+-- /api/overview counters. One round trip for the resource families the
+-- workbench shows first. Endpoints are counted by mode so the legacy
+-- domains/tunnels cards keep working until the console merge ships (Wave 2).
 
 -- name: GetAccountResourceCounts :one
 SELECT
   (
-    SELECT count(*) FROM domains d
-    WHERE d.account_id = sqlc.arg('account_id')::text::uuid AND d.status = 'active'
+    SELECT count(*) FROM endpoints e
+    WHERE e.account_id = sqlc.arg('account_id')::text::uuid
+      AND e.mode = 'proxy'
+      AND e.status = 'active'
+      AND (e.expires_at IS NULL OR e.expires_at > now())
   )::bigint AS domains_active,
   (
-    SELECT count(*) FROM tunnels t
-    WHERE t.account_id = sqlc.arg('account_id')::text::uuid
-      AND t.status = 'active' AND t.expires_at > now()
+    SELECT count(*) FROM endpoints e
+    WHERE e.account_id = sqlc.arg('account_id')::text::uuid
+      AND e.mode = 'tunnel'
+      AND e.status = 'active'
+      AND (e.expires_at IS NULL OR e.expires_at > now())
   )::bigint AS tunnels_active,
   (
     SELECT count(*) FROM api_tokens k

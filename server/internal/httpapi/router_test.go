@@ -18,9 +18,9 @@ func TestMatchPattern(t *testing.T) {
 	}{
 		{"/api/overview", "/api/overview", true},
 		{"/api/overview", "/api/overviews", false},
-		{"/api/tunnels/{id}", "/api/tunnels/t_123", true},
-		{"/api/tunnels/{id}", "/api/tunnels", false},
-		{"/api/tunnels/{id}", "/api/tunnels/a/b", false},
+		{"/api/endpoints/{id}", "/api/endpoints/e_123", true},
+		{"/api/endpoints/{id}", "/api/endpoints", false},
+		{"/api/endpoints/{id}", "/api/endpoints/a/b", false},
 		{"/api/accounts/{id}/capabilities/{capability}", "/api/accounts/a1/capabilities/console.audit.read", true},
 	}
 	for _, tc := range cases {
@@ -42,7 +42,7 @@ func TestSessionPolicy(t *testing.T) {
 	}{
 		{"/api/overview", http.StatusUnauthorized},
 		// A path that is genuinely not registered must stay a 404 even now that
-		// later slices contribute /api/domains and friends.
+		// later slices contribute /api/endpoints and TURN.
 		{"/api/not-a-registered-route", http.StatusNotFound},
 		{"/api/auth/me", http.StatusUnauthorized},
 	}

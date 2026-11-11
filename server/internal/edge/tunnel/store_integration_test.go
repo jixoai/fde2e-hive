@@ -109,9 +109,11 @@ func seedTunnelFixture(t *testing.T, pool *pgxpool.Pool) *tunnelFixture {
 	})
 
 	if err := pool.QueryRow(ctx,
-		`INSERT INTO tunnels
-		   (account_id, name, subdomain, token_hash, target_host, target_port, status, expires_at)
-		 VALUES ($1::uuid, 'app', $2, $3, '127.0.0.1', 8788, 'active', now() + interval '1 hour')
+		`INSERT INTO endpoints
+		   (account_id, label, fqdn, mode, protocol, target_host, target_port,
+		    token_hash, bandwidth_kbps, status, expires_at)
+		 VALUES ($1::uuid, $2, $2 || '.site.fde2e.com', 'tunnel', 'http', '127.0.0.1', 8788,
+		         $3, 4000, 'active', now() + interval '1 hour')
 		 RETURNING id::text`,
 		fixture.AccountID, fixture.Subdomain, hashToken(fixture.Token),
 	).Scan(&fixture.TunnelID); err != nil {
@@ -128,7 +130,7 @@ func newPgTestServer(t *testing.T, pool *pgxpool.Pool) *Server {
 func expireTunnel(t *testing.T, pool *pgxpool.Pool, tunnelID string) {
 	t.Helper()
 	if _, err := pool.Exec(context.Background(),
-		`UPDATE tunnels SET expires_at = now() - interval '1 minute' WHERE id = $1::uuid`, tunnelID); err != nil {
+		`UPDATE endpoints SET expires_at = now() - interval '1 minute' WHERE id = $1::uuid`, tunnelID); err != nil {
 		t.Fatalf("expire tunnel: %v", err)
 	}
 }
@@ -136,7 +138,7 @@ func expireTunnel(t *testing.T, pool *pgxpool.Pool, tunnelID string) {
 func revokeTunnel(t *testing.T, pool *pgxpool.Pool, tunnelID string) {
 	t.Helper()
 	if _, err := pool.Exec(context.Background(),
-		`UPDATE tunnels SET status = 'revoked', revoked_at = now() WHERE id = $1::uuid`, tunnelID); err != nil {
+		`UPDATE endpoints SET status = 'revoked', revoked_at = now() WHERE id = $1::uuid`, tunnelID); err != nil {
 		t.Fatalf("revoke tunnel: %v", err)
 	}
 }
@@ -202,7 +204,7 @@ func lastSeenAt(t *testing.T, pool *pgxpool.Pool, tunnelID string) *time.Time {
 	t.Helper()
 	var ts pgtype.Timestamptz
 	if err := pool.QueryRow(context.Background(),
-		`SELECT last_seen_at FROM tunnels WHERE id = $1::uuid`, tunnelID).Scan(&ts); err != nil {
+		`SELECT last_seen_at FROM endpoints WHERE id = $1::uuid`, tunnelID).Scan(&ts); err != nil {
 		t.Fatalf("read last_seen_at: %v", err)
 	}
 	if !ts.Valid {

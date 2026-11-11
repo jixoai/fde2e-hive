@@ -34,6 +34,7 @@ const (
 	CodeRateLimited            Code = "E_RATE_LIMITED"
 	CodeNotFound               Code = "E_NOT_FOUND"
 	CodeConflict               Code = "E_CONFLICT"
+	CodeBandwidthExhausted     Code = "E_BANDWIDTH_EXHAUSTED"
 	CodeUnavailable            Code = "E_UNAVAILABLE"
 	CodeInternal               Code = "E_INTERNAL"
 )
@@ -51,6 +52,7 @@ var AllCodes = []Code{
 	CodeRateLimited,
 	CodeNotFound,
 	CodeConflict,
+	CodeBandwidthExhausted,
 	CodeUnavailable,
 	CodeInternal,
 }

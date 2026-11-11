@@ -119,6 +119,11 @@ services:
       - "49310-49350:49310-49350/udp"
     environment:
       DATABASE_URL: postgres://hive:${POSTGRES_PASSWORD:?}@pg:5432/hive
+      # proxy 接入点自定义请求头解密：必须与 api 同源（AUTH_SECRET，兼容回退
+      # BETTER_AUTH_SECRET；HKDF 派生 AES-256-GCM 密钥）。缺失时带自定义头的
+      # 接入点 fail-closed（数据面报错，不静默丢头）。
+      AUTH_SECRET: ${AUTH_SECRET:-}
+      BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:-}
       # site 网关
       HOST: 0.0.0.0
       PORT: "8805"

@@ -7,6 +7,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/jixoai/fde2e-hive/server/internal/apierr"
+	"github.com/jixoai/fde2e-hive/server/internal/edge/site"
 )
 
 // TestResourcesTurnCredentialGolden pins the coturn REST formula with a fixed
@@ -40,17 +43,16 @@ func TestResourcesTurnCredentialGolden(t *testing.T) {
 	}
 }
 
-func TestResourcesValidateTargetURL(t *testing.T) {
+func TestResourcesValidateUpstreamTarget(t *testing.T) {
 	const maxLength = 255
 	valid := []string{
 		"https://example.com",
-		"http://127.0.0.1:8788/app",
-		"https://example.com/path?q=1",
+		"https://example.com/api/v1",
+		"http://example.com:8080/app",
 	}
 	for _, raw := range valid {
-		got, ok := validateTargetURL(raw, maxLength)
-		if !ok || got != raw {
-			t.Errorf("validateTargetURL(%q) = (%q, %v), want valid", raw, got, ok)
+		if _, err := site.ValidateUpstreamTarget(raw, maxLength); err != nil {
+			t.Errorf("ValidateUpstreamTarget(%q) error = %v, want valid", raw, err)
 		}
 	}
 	invalid := []string{
@@ -61,13 +63,22 @@ func TestResourcesValidateTargetURL(t *testing.T) {
 		"https://",
 		"https://user:pass@example.com",
 		"https://example.com#frag",
+		"https://example.com/path?q=1",
+		"https://example.com/../admin",
+		"https://example.com/%2e%2e/admin",
 		"http://169.254.169.254/latest/meta-data",
 		"http://metadata.google.internal/",
+		"http://127.0.0.1:8788/app",
+		"http://10.0.0.5/",
+		"http://192.168.1.10/",
+		"http://[::1]/",
+		"http://localhost:3000/",
+		"http://db.internal/",
 		"https://example.com/" + strings.Repeat("a", maxLength),
 	}
 	for _, raw := range invalid {
-		if got, ok := validateTargetURL(raw, maxLength); ok {
-			t.Errorf("validateTargetURL(%q) = %q, want invalid", raw, got)
+		if _, err := site.ValidateUpstreamTarget(raw, maxLength); err == nil {
+			t.Errorf("ValidateUpstreamTarget(%q) accepted an unsafe target", raw)
 		}
 	}
 }
@@ -108,17 +119,52 @@ func TestResourcesValidateTunnelTarget(t *testing.T) {
 	}
 }
 
-func TestResourcesServiceSlug(t *testing.T) {
-	for _, raw := range []string{"app", "web", "docs", "APP", " Web "} {
-		got, ok := normalizeServiceSlug(raw)
-		if !ok || got != strings.ToLower(strings.TrimSpace(raw)) {
-			t.Errorf("normalizeServiceSlug(%q) = (%q, %v)", raw, got, ok)
+func TestResourcesValidateHeaders(t *testing.T) {
+	headers, err := validateEndpointHeaderSet(map[string]string{
+		"X-Api-Key":    "secret",
+		"X-Project-ID": "project",
+	})
+	if err != nil {
+		t.Fatalf("validateEndpointHeaderSet: %v", err)
+	}
+	if len(headers) != 2 || headers[0].Name != "x-api-key" || headers[1].Name != "x-project-id" {
+		t.Fatalf("headers = %+v, want normalized lowercase names in sorted order", headers)
+	}
+
+	cases := []struct {
+		name    string
+		headers map[string]string
+	}{
+		{"forbidden host", map[string]string{"Host": "evil"}},
+		{"forbidden authorization", map[string]string{"Authorization": "Bearer x"}},
+		{"forbidden cookie", map[string]string{"Cookie": "a=b"}},
+		{"forbidden forwarded", map[string]string{"X-Forwarded-For": "1.2.3.4"}},
+		{"forbidden content-length", map[string]string{"Content-Length": "10"}},
+		{"illegal name", map[string]string{"X Bad": "v"}},
+		{"empty value", map[string]string{"X-Empty": ""}},
+		{"crlf value", map[string]string{"X-CRLF": "a\r\nInjected: 1"}},
+	}
+	for _, tc := range cases {
+		if _, err := validateEndpointHeaderSet(tc.headers); err == nil {
+			t.Errorf("%s: accepted %v", tc.name, tc.headers)
 		}
 	}
-	for _, raw := range []string{"", "nope", "a", "app2", "registry", "app-extra", "中文"} {
-		if got, ok := normalizeServiceSlug(raw); ok {
-			t.Errorf("normalizeServiceSlug(%q) = %q, want invalid", raw, got)
-		}
+
+	// Normalised duplicates are rejected (JSON allows both spellings).
+	if _, err := validateEndpointHeaderSet(map[string]string{
+		"X-Api-Key": "a", "x-api-key": "b",
+	}); err == nil {
+		t.Error("case-insensitive duplicate headers were accepted")
+	}
+}
+
+func TestResourcesBandwidthError(t *testing.T) {
+	err := bandwidthExhaustedError(20000, 18000, 4000, 2000)
+	if err.Code != apierr.CodeBandwidthExhausted || err.Status() != 409 {
+		t.Fatalf("bandwidth error = %+v, want 409 E_BANDWIDTH_EXHAUSTED", err)
+	}
+	if !strings.Contains(err.Hint, "18000") {
+		t.Errorf("hint = %q, want the allocation breakdown", err.Hint)
 	}
 }
 
@@ -130,7 +176,7 @@ func TestResourcesRenderFrpcToml(t *testing.T) {
 		"app-alice", "tok\"en\\value", "127.0.0.1", 8788,
 	)
 	want := strings.Join([]string{
-		"# FDE2E 官方通道 frpc 配置（令牌仅本次显示，请妥善保存）",
+		"# FDE2E 接入点 frpc 配置（令牌仅本次显示，请妥善保存）",
 		`serverAddr = "tunnel.fde2e.com"`,
 		"serverPort = 13790",
 		"transport.tls.enable = true",

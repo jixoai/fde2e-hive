@@ -2,7 +2,6 @@ package site
 
 import (
 	"context"
-	"errors"
 	"os"
 	"strings"
 	"testing"
@@ -11,86 +10,68 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/jixoai/fde2e-hive/server/internal/db"
+	"github.com/jixoai/fde2e-hive/server/internal/db/sqlcgen"
+	"github.com/jixoai/fde2e-hive/server/internal/endpointcrypto"
 )
 
 const defaultTestDatabaseURL = "postgres://hive:hive@127.0.0.1:15432/hive_go_dev"
 
-type stubRow struct {
-	values []any
-	err    error
+type stubStore struct {
+	row     sqlcgen.GetActiveEndpointByFQDNRow
+	err     error
+	headers []sqlcgen.ListEndpointHeadersRow
+	hErr    error
 }
 
-func (r stubRow) Scan(dest ...any) error {
-	if r.err != nil {
-		return r.err
-	}
-	if len(dest) != len(r.values) {
-		return errors.New("stubRow: destination/value count mismatch")
-	}
-	for i, target := range dest {
-		switch ptr := target.(type) {
-		case *string:
-			*ptr = r.values[i].(string)
-		default:
-			return errors.New("stubRow: unsupported destination")
-		}
-	}
-	return nil
+func (s stubStore) GetActiveEndpointByFQDN(context.Context, string) (sqlcgen.GetActiveEndpointByFQDNRow, error) {
+	return s.row, s.err
 }
 
-type stubQuerier struct{ row stubRow }
+func (s stubStore) ListEndpointHeaders(context.Context, string) ([]sqlcgen.ListEndpointHeadersRow, error) {
+	return s.headers, s.hErr
+}
 
-func (q stubQuerier) QueryRow(context.Context, string, ...any) pgx.Row { return q.row }
+const testAccountID = "11111111-1111-4111-8111-111111111111"
 
 func TestPgResolverTargetDerivation(t *testing.T) {
 	const channelTarget = "http://127.0.0.1:18080"
-	const accountID = "11111111-1111-4111-8111-111111111111"
 
-	t.Run("channel falls back to the configured frps vhost", func(t *testing.T) {
-		resolver := NewPgResolver(stubQuerier{row: stubRow{values: []any{accountID, "channel", "active", ""}}}, channelTarget)
+	t.Run("tunnel routes to the configured frps vhost and stays trusted", func(t *testing.T) {
+		resolver := NewPgResolver(stubStore{row: sqlcgen.GetActiveEndpointByFQDNRow{
+			ID: "33333333-3333-4333-8333-333333333333", AccountID: testAccountID,
+			Mode: ModeTunnel, UpstreamPathMode: PathModePrefix,
+		}}, channelTarget, nil)
 		route, err := resolver.Resolve(context.Background(), "app-alpha.site.fde2e.com")
 		if err != nil {
 			t.Fatal(err)
 		}
-		if route == nil || route.Kind != KindChannel || route.Target != channelTarget || route.AccountID != accountID {
+		if route == nil || route.Mode != ModeTunnel || route.Target != channelTarget || route.AccountID != testAccountID {
 			t.Fatalf("unexpected route: %+v", route)
 		}
 		if !route.TrustedUpstream {
-			t.Fatalf("channel routes must be trusted (operator-configured frps vhost)")
+			t.Fatalf("tunnel routes must be trusted (operator-configured frps vhost)")
 		}
 	})
 
-	t.Run("banned account is not served", func(t *testing.T) {
-		resolver := NewPgResolver(stubQuerier{row: stubRow{values: []any{accountID, "channel", "banned", ""}}}, channelTarget)
-		route, err := resolver.Resolve(context.Background(), "app-alpha.site.fde2e.com")
-		if err != nil || route != nil {
+	t.Run("proxy uses the registered target and path mode", func(t *testing.T) {
+		resolver := NewPgResolver(stubStore{row: sqlcgen.GetActiveEndpointByFQDNRow{
+			ID: "33333333-3333-4333-8333-333333333333", AccountID: testAccountID,
+			Mode: ModeProxy, TargetUrl: "https://example.com/app", UpstreamPathMode: PathModeStrip,
+		}}, channelTarget, nil)
+		route, err := resolver.Resolve(context.Background(), "docs.site.fde2e.com")
+		if err != nil || route == nil || route.Mode != ModeProxy || route.Target != "https://example.com/app" {
 			t.Fatalf("route = %+v, err = %v", route, err)
 		}
-	})
-
-	t.Run("upstream uses the registered target", func(t *testing.T) {
-		resolver := NewPgResolver(stubQuerier{
-			row: stubRow{values: []any{accountID, "upstream", "active", "https://example.com/app"}},
-		}, channelTarget)
-		route, err := resolver.Resolve(context.Background(), "app-alpha.site.fde2e.com")
-		if err != nil || route == nil || route.Kind != KindUpstream || route.Target != "https://example.com/app" {
-			t.Fatalf("route = %+v, err = %v", route, err)
+		if route.PathMode != PathModeStrip {
+			t.Fatalf("path mode = %q, want strip", route.PathMode)
 		}
 		if route.TrustedUpstream {
-			t.Fatalf("user upstream targets must stay untrusted")
-		}
-	})
-
-	t.Run("upstream with an empty target resolves to the branded 502 path", func(t *testing.T) {
-		resolver := NewPgResolver(stubQuerier{row: stubRow{values: []any{accountID, "upstream", "active", ""}}}, channelTarget)
-		route, err := resolver.Resolve(context.Background(), "app-alpha.site.fde2e.com")
-		if err != nil || route == nil || route.Target != "" {
-			t.Fatalf("route = %+v, err = %v", route, err)
+			t.Fatalf("user proxy targets must stay untrusted")
 		}
 	})
 
 	t.Run("unknown host is not an error", func(t *testing.T) {
-		resolver := NewPgResolver(stubQuerier{row: stubRow{err: pgx.ErrNoRows}}, channelTarget)
+		resolver := NewPgResolver(stubStore{err: pgx.ErrNoRows}, channelTarget, nil)
 		route, err := resolver.Resolve(context.Background(), "app-none.site.fde2e.com")
 		if err != nil || route != nil {
 			t.Fatalf("route = %+v, err = %v", route, err)
@@ -98,9 +79,83 @@ func TestPgResolverTargetDerivation(t *testing.T) {
 	})
 }
 
+func TestPgResolverDecryptsInjectedHeaders(t *testing.T) {
+	const channelTarget = "http://127.0.0.1:18080"
+	endpointID := "33333333-3333-4333-8333-333333333333"
+	key, err := endpointcrypto.DeriveKey(strings.Repeat("k", 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sealed, err := endpointcrypto.Encrypt(key, []byte("secret-value"), endpointcrypto.HeaderAAD(endpointID, "x-api-key"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := stubStore{
+		row: sqlcgen.GetActiveEndpointByFQDNRow{
+			ID: endpointID, AccountID: testAccountID, Mode: ModeProxy,
+			TargetUrl: "https://example.com", UpstreamPathMode: PathModePrefix,
+		},
+		headers: []sqlcgen.ListEndpointHeadersRow{
+			{Name: "x-api-key", ValueEnc: sealed},
+			// A forbidden row must be ignored, never injected.
+			{Name: "authorization", ValueEnc: sealed},
+		},
+	}
+	resolver := NewPgResolver(store, channelTarget, key)
+	route, resolveErr := resolver.Resolve(context.Background(), "docs.site.fde2e.com")
+	if resolveErr != nil {
+		t.Fatalf("resolve: %v", resolveErr)
+	}
+	if route.Headers["x-api-key"] != "secret-value" {
+		t.Fatalf("headers = %+v, want the decrypted value", route.Headers)
+	}
+	if _, present := route.Headers["authorization"]; present {
+		t.Fatalf("forbidden header was injected: %+v", route.Headers)
+	}
+}
+
+func TestPgResolverFailsClosedWithoutHeaderKey(t *testing.T) {
+	endpointID := "33333333-3333-4333-8333-333333333333"
+	store := stubStore{
+		row: sqlcgen.GetActiveEndpointByFQDNRow{
+			ID: endpointID, AccountID: testAccountID, Mode: ModeProxy,
+			TargetUrl: "https://example.com", UpstreamPathMode: PathModePrefix,
+		},
+		headers: []sqlcgen.ListEndpointHeadersRow{{Name: "x-api-key", ValueEnc: []byte("ciphertext")}},
+	}
+	resolver := NewPgResolver(store, "", nil)
+	if _, err := resolver.Resolve(context.Background(), "docs.site.fde2e.com"); err == nil {
+		t.Fatal("expected an error when encrypted headers exist but no key is configured")
+	}
+}
+
+func TestPgResolverRejectsTamperedHeader(t *testing.T) {
+	endpointID := "33333333-3333-4333-8333-333333333333"
+	key, err := endpointcrypto.DeriveKey(strings.Repeat("k", 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sealed, err := endpointcrypto.Encrypt(key, []byte("value"), endpointcrypto.HeaderAAD(endpointID, "x-api-key"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Moving the ciphertext to another header name must fail the AAD check.
+	store := stubStore{
+		row: sqlcgen.GetActiveEndpointByFQDNRow{
+			ID: endpointID, AccountID: testAccountID, Mode: ModeProxy,
+			TargetUrl: "https://example.com", UpstreamPathMode: PathModePrefix,
+		},
+		headers: []sqlcgen.ListEndpointHeadersRow{{Name: "x-other-key", ValueEnc: sealed}},
+	}
+	resolver := NewPgResolver(store, "", key)
+	if _, err := resolver.Resolve(context.Background(), "docs.site.fde2e.com"); err == nil {
+		t.Fatal("expected a decryption failure for a ciphertext bound to another name")
+	}
+}
+
 // TestPgResolverAgainstBaseline is a read-only smoke test: it proves the
-// production SQL compiles against the real baseline schema and that an
-// unknown host resolves to "not registered" without touching any writer.
+// production SQL compiles against the real schema and that an unknown host
+// resolves to "not registered" without touching any writer.
 func TestPgResolverAgainstBaseline(t *testing.T) {
 	url := strings.TrimSpace(os.Getenv("TEST_DATABASE_URL"))
 	explicit := url != ""
@@ -118,7 +173,13 @@ func TestPgResolverAgainstBaseline(t *testing.T) {
 	}
 	t.Cleanup(pool.Close)
 
-	resolver := NewPgResolver(pool, "http://127.0.0.1:18080")
+	migrateCtx, migrateCancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer migrateCancel()
+	if _, err := db.Migrate(migrateCtx, url); err != nil {
+		t.Fatalf("migrate test database: %v", err)
+	}
+
+	resolver := NewPgResolver(sqlcgen.New(pool), "http://127.0.0.1:18080", nil)
 	route, err := resolver.Resolve(context.Background(), "app-doesnotexist.site.fde2e.com")
 	if err != nil {
 		t.Fatalf("resolve unknown host: %v", err)

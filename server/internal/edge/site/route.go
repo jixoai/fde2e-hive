@@ -6,12 +6,23 @@ import (
 	"time"
 )
 
-// Route kinds. `channel` routes to the account's frp channel (the Host header
-// is preserved so frps can pick the proxy); `upstream` routes to a direct
-// http(s) URL (Host is rewritten to the target).
+// Endpoint modes. `tunnel` routes to the account's frp channel (the Host header
+// is preserved so frps can pick the proxy); `proxy` routes to a direct http(s)
+// URL (Host is rewritten to the target).
 const (
-	KindChannel  = "channel"
-	KindUpstream = "upstream"
+	ModeProxy  = "proxy"
+	ModeTunnel = "tunnel"
+)
+
+// Upstream path modes (proxy mode only).
+const (
+	// PathModePrefix appends the request path to the target's base path:
+	// target https://up/api + /users -> https://up/api/users.
+	PathModePrefix = "prefix"
+	// PathModeStrip removes the target's base path from the request path when
+	// the request lives under it: target https://up/api + /api/users ->
+	// https://up/users. Requests outside the prefix pass through unchanged.
+	PathModeStrip = "strip"
 )
 
 // Route is the resolved data-plane route for one site host.
@@ -20,19 +31,25 @@ type Route struct {
 	Host string
 	// AccountID is the owning account (uuid as text).
 	AccountID string
-	// Kind is KindChannel or KindUpstream.
-	Kind string
+	// Mode is ModeProxy or ModeTunnel.
+	Mode string
 	// Target is the absolute http(s) URL the proxy connects to. An empty
 	// target means the route cannot be served (branded 502 upstream config).
 	Target string
-	// TrustedUpstream marks operator-controlled targets. Channel routes point
+	// PathMode is PathModePrefix or PathModeStrip (proxy mode; tunnel routes
+	// ignore it because frps owns the path).
+	PathMode string
+	// Headers are the decrypted custom request headers injected on every
+	// proxy request. They are never logged and never returned by the API.
+	Headers map[string]string
+	// TrustedUpstream marks operator-controlled targets. Tunnel routes point
 	// at the configured frps vhost (SITE_CHANNEL_TARGET) and may legitimately
 	// use private/compose-internal addresses, so they bypass the SSRF guard.
-	// User-supplied upstream targets MUST leave this false.
+	// User-supplied proxy targets MUST leave this false.
 	TrustedUpstream bool
 	// Version is a monotonically increasing change marker when the backing
-	// store has one. 0 means "not tracked" (the domains baseline has no
-	// version column); the gateway still echoes it for diagnostics.
+	// store has one. 0 means "not tracked" (the endpoints table has no version
+	// column); the gateway still echoes it for diagnostics.
 	Version int64
 }
 

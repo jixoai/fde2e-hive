@@ -16,7 +16,9 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/jixoai/fde2e-hive/server/internal/db"
+	"github.com/jixoai/fde2e-hive/server/internal/db/sqlcgen"
 	"github.com/jixoai/fde2e-hive/server/internal/edge/site"
+	"github.com/jixoai/fde2e-hive/server/internal/endpointcrypto"
 	hivelog "github.com/jixoai/fde2e-hive/server/internal/logging"
 )
 
@@ -126,6 +128,20 @@ func newSiteCmd() *cobra.Command {
 	return cmd
 }
 
+// siteHeaderKey derives the endpoint-header AES key from AUTH_SECRET. The data
+// plane cannot decrypt configured headers without it, so a missing secret is
+// logged loudly; routes without encrypted headers keep working (the resolver
+// fails closed only when a row actually carries headers).
+func siteHeaderKey(logger *slog.Logger) []byte {
+	key, err := endpointcrypto.LoadKeyFromEnv()
+	if err != nil {
+		logger.Warn("site gateway: endpoint header decryption key unavailable; proxy endpoints with custom headers will fail closed",
+			"error", err)
+		return nil
+	}
+	return key
+}
+
 func serveSite(parent context.Context, opts siteOptions) error {
 	if opts.DatabaseURL == "" {
 		return errors.New("DATABASE_URL is required for `hive-worker site`")
@@ -158,7 +174,7 @@ func serveSite(parent context.Context, opts siteOptions) error {
 	}
 	defer pool.Close()
 
-	resolver := site.NewPgResolver(pool, opts.ChannelTarget)
+	resolver := site.NewPgResolver(sqlcgen.New(pool), opts.ChannelTarget, siteHeaderKey(logger))
 
 	gateway, err := site.NewGateway(site.GatewayConfig{
 		Resolver:              site.NewCache(resolver, opts.CacheTTL),

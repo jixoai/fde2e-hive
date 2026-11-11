@@ -314,8 +314,10 @@ func (s *Server) authorize(ctx context.Context, channelID, token string) (*Tunne
 		return snapshot, "account_disabled", "账号已停用"
 	}
 	// An explicit `expired` row and an `active` row whose deadline passed are
-	// the same fact to the user; revoked is a different fact.
-	if snapshot.Status == "expired" || (snapshot.Status == "active" && !snapshot.ExpiresAt.After(time.Now())) {
+	// the same fact to the user; revoked is a different fact. A nil deadline
+	// means the endpoint never expires (the product default).
+	if snapshot.Status == "expired" ||
+		(snapshot.Status == "active" && snapshot.ExpiresAt != nil && !snapshot.ExpiresAt.After(time.Now())) {
 		return snapshot, "channel_expired", "通道已过期"
 	}
 	if snapshot.Status != "active" {

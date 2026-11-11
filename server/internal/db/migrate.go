@@ -77,6 +77,10 @@ func Migrate(ctx context.Context, databaseURL string) (MigrateResult, error) {
 		goose.WithTableName(VersionTable),
 		goose.WithSessionLocker(locker),
 		goose.WithVerbose(false),
+		// Parallel slices left 0004–0008 free while 0009/0010 already landed on
+		// main. Endpoint schema claims 0004, so an existing database whose
+		// version is 10 must still apply the lower-numbered migration.
+		goose.WithAllowOutofOrder(true),
 	)
 	if err != nil {
 		return result, fmt.Errorf("create migration provider: %w", err)

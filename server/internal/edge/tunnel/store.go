@@ -20,7 +20,9 @@ const targetKindTunnel = "tunnel"
 // was banned). The caller must reject the frps operation.
 var ErrTunnelInactive = errors.New("tunnel is no longer active")
 
-// Tunnel is the plugin auth snapshot read from `tunnels` + `accounts`.
+// Tunnel is the plugin auth snapshot read from `endpoints` (mode='tunnel') +
+// `accounts`. The type keeps the data-plane vocabulary (Tunnel/Subdomain)
+// because the frps plugin contract calls the row a tunnel channel.
 type Tunnel struct {
 	ID            string
 	AccountID     string
@@ -32,7 +34,8 @@ type Tunnel struct {
 	TargetPort    int
 	Status        string
 	AccountStatus string
-	ExpiresAt     time.Time
+	// ExpiresAt is nil when the endpoint never expires (the default).
+	ExpiresAt *time.Time
 }
 
 // AuditRecord is one audit fact plus the optional business write that must
@@ -70,53 +73,38 @@ func NewPgStore(pool *pgxpool.Pool) *PgStore {
 	return &PgStore{pool: pool}
 }
 
-// Lookup returns the tunnel row without status filtering so the handler can
+// Lookup returns the endpoint row without status filtering so the handler can
 // audit the precise rejection reason. A missing row is (nil, nil).
 func (s *PgStore) Lookup(ctx context.Context, tunnelID string) (*Tunnel, error) {
-	// TODO(sqlc): GetTunnelAuthByID — the generated GetTunnelByID omits
-	// token_hash/target_host/target_port and the owning account status, which
-	// the frps plugin needs for authentication.
-	const query = `
-SELECT t.id::text,
-       t.account_id::text,
-       a.username,
-       t.name,
-       t.subdomain,
-       t.token_hash,
-       t.target_host,
-       t.target_port,
-       t.status,
-       t.expires_at,
-       a.status
-  FROM tunnels t
-  JOIN accounts a ON a.id = t.account_id
- WHERE t.id = $1::uuid`
-
-	var (
-		snapshot   Tunnel
-		targetPort int32
-	)
-	err := s.pool.QueryRow(ctx, query, tunnelID).Scan(
-		&snapshot.ID,
-		&snapshot.AccountID,
-		&snapshot.Username,
-		&snapshot.Name,
-		&snapshot.Subdomain,
-		&snapshot.TokenHash,
-		&snapshot.TargetHost,
-		&targetPort,
-		&snapshot.Status,
-		&snapshot.ExpiresAt,
-		&snapshot.AccountStatus,
-	)
+	row, err := sqlcgen.New(s.pool).GetEndpointAuthByID(ctx, tunnelID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, fmt.Errorf("lookup tunnel %s: %w", tunnelID, err)
 	}
-	snapshot.TargetPort = int(targetPort)
-	return &snapshot, nil
+	tokenHash := ""
+	if row.TokenHash != nil {
+		tokenHash = *row.TokenHash
+	}
+	var expiresAt *time.Time
+	if row.ExpiresAt.Valid {
+		value := row.ExpiresAt.Time
+		expiresAt = &value
+	}
+	return &Tunnel{
+		ID:            row.ID,
+		AccountID:     row.AccountID,
+		Username:      row.Username,
+		Name:          row.Label,
+		Subdomain:     row.Label,
+		TokenHash:     tokenHash,
+		TargetHost:    row.TargetHost,
+		TargetPort:    int(row.TargetPort),
+		Status:        row.Status,
+		AccountStatus: row.AccountStatus,
+		ExpiresAt:     expiresAt,
+	}, nil
 }
 
 // Record writes the audit fact and, for successful operations, touches
@@ -134,22 +122,13 @@ func (s *PgStore) Record(ctx context.Context, rec AuditRecord) error {
 	}()
 
 	if rec.Touch {
-		// TODO(sqlc): TouchTunnelLastSeen — guards the race between the
-		// read-only lookup and this write (revoked/expired/banned).
-		const touch = `
-UPDATE tunnels t
-   SET last_seen_at = now()
-  FROM accounts a
- WHERE t.id = $1::uuid
-   AND a.id = t.account_id
-   AND a.status = 'active'
-   AND t.status = 'active'
-   AND t.expires_at > now()`
-		tag, err := tx.Exec(ctx, touch, rec.TunnelID)
+		// Guards the race between the read-only lookup and this write
+		// (revoked/expired/banned); the query re-checks every lifecycle fact.
+		n, err := sqlcgen.New(tx).TouchEndpointLastSeen(ctx, rec.TunnelID)
 		if err != nil {
 			return fmt.Errorf("touch tunnel %s: %w", rec.TunnelID, err)
 		}
-		if tag.RowsAffected() == 0 {
+		if n == 0 {
 			return ErrTunnelInactive
 		}
 	}

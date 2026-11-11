@@ -29,8 +29,9 @@ const (
 	DefaultMaxActiveChannels = 5
 	// DefaultDailyCreateLimit mirrors TUNNEL_DAILY_CREATE_LIMIT.
 	DefaultDailyCreateLimit = 10
-	// DefaultExpiresDays mirrors TUNNEL_DEFAULT_EXPIRES_DAYS.
-	DefaultExpiresDays = 30
+	// DefaultExpiresDays mirrors TUNNEL_DEFAULT_EXPIRES_DAYS. 0 = endpoints
+	// never expire (the endpoint-unify default).
+	DefaultExpiresDays = 0
 	// DefaultShutdownTimeout bounds graceful plugin shutdown.
 	DefaultShutdownTimeout = 10 * time.Second
 	// DefaultReadyTimeout bounds the /readyz database probe.
@@ -104,8 +105,8 @@ func (c Config) Validate() error {
 	if c.DailyCreateLimit < 1 || c.DailyCreateLimit > 100 {
 		errs = append(errs, fmt.Errorf("TUNNEL_DAILY_CREATE_LIMIT must be between 1 and 100, got %d", c.DailyCreateLimit))
 	}
-	if c.DefaultExpiresDays < 1 || c.DefaultExpiresDays > 365 {
-		errs = append(errs, fmt.Errorf("TUNNEL_DEFAULT_EXPIRES_DAYS must be between 1 and 365, got %d", c.DefaultExpiresDays))
+	if c.DefaultExpiresDays < 0 || c.DefaultExpiresDays > 3650 {
+		errs = append(errs, fmt.Errorf("TUNNEL_DEFAULT_EXPIRES_DAYS must be between 0 and 3650, got %d", c.DefaultExpiresDays))
 	}
 	if c.ShutdownTimeout <= 0 {
 		errs = append(errs, errors.New("shutdown timeout must be > 0"))

@@ -6,49 +6,40 @@
 // reference implementation until cut-over. The one intentional difference is
 // the proxy engine: httputil.ReverseProxy also forwards Connection/Upgrade
 // (WebSockets), which the Node channel proxy filtered out.
+//
+// The unified endpoint model (change hive-endpoint-unify) replaced the legacy
+// `<service>-<username>` host space: any validated label under the site domain
+// is a candidate route. Reserved labels stay unreachable here and are also
+// rejected at creation time (ValidateLabel).
 package site
 
 import (
 	"regexp"
+	"sort"
 	"strings"
 )
 
-// SiteDomain is the fixed root of the tenant site host space:
-// every service domain is `<service>-<username>.site.fde2e.com`.
+// SiteDomain is the fixed root of the tenant site host space in this process:
+// every public host is `<label>.site.fde2e.com`. In the control plane the root
+// is FRPS_SUBDOMAIN_HOST; deployments keep both in sync (default identical).
 const SiteDomain = "site.fde2e.com"
 
-// SiteHostMaxLabelLength bounds the first label (`<service>-<username>`).
+// SiteHostMaxLabelLength bounds the first label.
 const SiteHostMaxLabelLength = 63
 
-// ServiceSlugs is the closed service whitelist (product naming, not tenant
-// choice). Keep in sync with packages/shared/src/site.ts.
-var ServiceSlugs = []string{
-	"app",
-	"web",
-	"docs",
-	"portal",
-	"console",
-	"chat",
-	"blog",
-	"shop",
-	"status",
-}
+// EndpointLabelMaxLength is the control-plane label limit (2..31 characters),
+// tighter than a DNS label because it is also a product namespace.
+const EndpointLabelMaxLength = 31
 
-var serviceSlugSet = func() map[string]struct{} {
-	set := make(map[string]struct{}, len(ServiceSlugs))
-	for _, slug := range ServiceSlugs {
-		set[slug] = struct{}{}
-	}
-	return set
-}()
-
-// usernamePattern is the account username rule (the same source of truth used
-// by tenant accounts): ^[a-z0-9]{3,30}$.
-var usernamePattern = regexp.MustCompile(`^[a-z0-9]{3,30}$`)
+// endpointLabelPattern is the published label rule:
+// ^[a-z0-9][a-z0-9-]{1,30}$ (2..31 chars, starts alphanumeric).
+var endpointLabelPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{1,30}$`)
 
 var siteHostPattern = regexp.MustCompile(`^([a-z0-9][a-z0-9-]{0,61}[a-z0-9]?)\.` + regexp.QuoteMeta(SiteDomain) + `$`)
 
 // reservedUsernames mirrors RESERVED_USERNAMES in packages/shared/src/username.ts.
+// It is reused as the endpoint-label reservation set so a public host can never
+// shadow product or infrastructure names.
 var reservedUsernames = map[string]struct{}{
 	"auth": {}, "site": {}, "tunnel": {}, "webrtc": {}, "report": {}, "worker": {},
 	"www": {}, "api": {}, "admin": {}, "root": {}, "system": {}, "hive": {},
@@ -63,23 +54,31 @@ var reservedUsernames = map[string]struct{}{
 	"web": {}, "ws": {}, "wss": {},
 }
 
-// reservedHostLabels mirrors RESERVED_HOST_LABELS (reserved usernames plus
-// infrastructure labels reserved for the site edge itself).
+// reservedHostLabels is the reservation set for endpoint labels: reserved
+// usernames plus the site/data-plane infrastructure names introduced by the
+// endpoint model.
 var reservedHostLabels = func() map[string]struct{} {
-	set := make(map[string]struct{}, len(reservedUsernames)+5)
+	set := make(map[string]struct{}, len(reservedUsernames)+24)
 	for name := range reservedUsernames {
 		set[name] = struct{}{}
 	}
-	for _, name := range []string{"site-worker", "sitegateway", "gateway", "registry", "registry-ui"} {
+	for _, name := range []string{
+		"site-worker", "sitegateway", "registry", "registry-ui",
+		// endpoint / data-plane infrastructure
+		"turn", "stun", "frps", "frpc", "dataplane", "endpoint", "endpoints",
+		"pg", "prometheus", "grafana", "alertmanager", "acme", "cert",
+		"abuse", "postmaster", "hostmaster", "webmaster", "status-page",
+		"_acme-challenge", "_hive-verify",
+	} {
 		set[name] = struct{}{}
 	}
 	return set
 }()
 
-// HostParts is a parsed `<service>-<username>.site.fde2e.com` host.
+// HostParts is a parsed tenant site host.
 type HostParts struct {
-	ServiceSlug string
-	Username    string
+	// Label is the first label (the endpoint label).
+	Label string
 	// FQDN is the normalised host: lower case, no port, no trailing dot.
 	FQDN string
 }
@@ -98,6 +97,46 @@ func NormalizeHost(host string) string {
 	return value
 }
 
+// NormalizeLabel trims and lower-cases a label. It never rejects; callers that
+// need the policy use ValidateLabel.
+func NormalizeLabel(raw string) string {
+	return strings.ToLower(strings.TrimSpace(raw))
+}
+
+// ValidateLabel applies the published endpoint-label rule and the reservation
+// set. The returned label is normalised (trimmed/lowercase). The rule matches
+// the API contract exactly: ^[a-z0-9][a-z0-9-]{1,30}$, minus a trailing '-'
+// (invalid DNS name and unreachable through ParseHost).
+func ValidateLabel(raw string) (string, bool) {
+	label := NormalizeLabel(raw)
+	if !endpointLabelPattern.MatchString(label) {
+		return "", false
+	}
+	if strings.HasSuffix(label, "-") {
+		return "", false
+	}
+	if _, reserved := reservedHostLabels[label]; reserved {
+		return "", false
+	}
+	return label, true
+}
+
+// LabelReserved reports whether the normalised label is in the reservation set.
+func LabelReserved(raw string) bool {
+	_, reserved := reservedHostLabels[NormalizeLabel(raw)]
+	return reserved
+}
+
+// ReservedLabels returns the reservation set in sorted order (options output).
+func ReservedLabels() []string {
+	out := make([]string, 0, len(reservedHostLabels))
+	for label := range reservedHostLabels {
+		out = append(out, label)
+	}
+	sort.Strings(out)
+	return out
+}
+
 // ParseHost parses a tenant site host. ok is false for every host outside the
 // site space; callers treat that as "not registered" (branded 404) and never
 // leak internal routing.
@@ -110,40 +149,9 @@ func ParseHost(rawHost string) (HostParts, bool) {
 	if match == nil {
 		return HostParts{}, false
 	}
-	label := match[1]
-	if len(label) > SiteHostMaxLabelLength {
+	label, ok := ValidateLabel(match[1])
+	if !ok {
 		return HostParts{}, false
 	}
-	if _, reserved := reservedHostLabels[label]; reserved {
-		return HostParts{}, false
-	}
-
-	// label = <service>-<username>; neither part contains '-', so every split
-	// point is tried (the service must be a whitelisted slug and the username
-	// must satisfy the account rule).
-	for index := 2; index <= len(label)-3; index++ {
-		if label[index] != '-' {
-			continue
-		}
-		serviceSlug := label[:index]
-		username := label[index+1:]
-		if _, ok := serviceSlugSet[serviceSlug]; !ok {
-			continue
-		}
-		if !usernamePattern.MatchString(username) {
-			continue
-		}
-		if _, reserved := reservedUsernames[username]; reserved {
-			continue
-		}
-		return HostParts{ServiceSlug: serviceSlug, Username: username, FQDN: fqdn}, true
-	}
-	return HostParts{}, false
-}
-
-// BuildFQDN builds `<service>-<username>.site.fde2e.com` after normalising the
-// username. The caller is responsible for validating the inputs.
-func BuildFQDN(serviceSlug, username string) string {
-	return strings.ToLower(strings.TrimSpace(serviceSlug)) + "-" +
-		strings.ToLower(strings.TrimSpace(username)) + "." + SiteDomain
+	return HostParts{Label: label, FQDN: fqdn}, true
 }

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/url"
 	"strings"
 	"time"
 )
@@ -14,6 +15,60 @@ import (
 // /metadata. Errors wrapped around it must never be echoed to the client: the
 // gateway answers with a generic branded page instead.
 var ErrBlockedTarget = errors.New("site gateway: target address is not allowed")
+
+// ValidateUpstreamTarget is the shared user-supplied proxy target policy: URL
+// shape (http/https, absolute host, no userinfo/query/fragment), path safety
+// (no dot segments, backslashes or control characters) and the SSRF host policy
+// (blocked literal IPs and local name suffixes). maxLength <= 0 disables the
+// length bound.
+//
+// Registration (control plane) and request time (data plane) both call this
+// function; the dial-time guard remains the authoritative rebinding-safe gate.
+// A blocked host/IP wraps ErrBlockedTarget; structural problems return a plain
+// descriptive error. Neither is safe to echo verbatim to end users.
+func ValidateUpstreamTarget(raw string, maxLength int) (*url.URL, error) {
+	value := strings.TrimSpace(raw)
+	if value == "" {
+		return nil, errors.New("target URL is empty")
+	}
+	if maxLength > 0 && len(value) > maxLength {
+		return nil, fmt.Errorf("target URL exceeds %d characters", maxLength)
+	}
+	target, err := parseTarget(value)
+	if err != nil {
+		return nil, err
+	}
+	if target.User != nil {
+		return nil, errors.New("target URL must not contain userinfo")
+	}
+	if target.RawQuery != "" || target.ForceQuery {
+		return nil, errors.New("target URL must not contain a query string")
+	}
+	if target.Fragment != "" || strings.Contains(value, "#") {
+		return nil, errors.New("target URL must not contain a fragment")
+	}
+	// Screen the configured base path exactly like a request path: a target
+	// containing `..`/%2e%2e would otherwise let the gateway build requests
+	// outside the operator's intended upstream prefix.
+	if _, err := sanitizePath(target.EscapedPath()); err != nil {
+		return nil, fmt.Errorf("target URL path is invalid: %w", err)
+	}
+
+	host := strings.ToLower(target.Hostname())
+	if host == "" {
+		return nil, errors.New("target host is empty")
+	}
+	if ip := net.ParseIP(strings.Trim(host, "[]")); ip != nil {
+		if blockedIP(ip) {
+			return nil, fmt.Errorf("%w: %s", ErrBlockedTarget, host)
+		}
+		return target, nil
+	}
+	if blockedHostname(host) {
+		return nil, fmt.Errorf("%w: %s", ErrBlockedTarget, host)
+	}
+	return target, nil
+}
 
 // IPResolver resolves a host name to its addresses. *net.Resolver implements
 // it; tests inject a fake so the guard matrix does not depend on real DNS.

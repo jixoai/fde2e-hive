@@ -7,7 +7,7 @@ func TestParseHostValid(t *testing.T) {
 	if !ok {
 		t.Fatalf("expected host to parse")
 	}
-	if got.ServiceSlug != "app" || got.Username != "zhangsan" || got.FQDN != "app-zhangsan.site.fde2e.com" {
+	if got.Label != "app-zhangsan" || got.FQDN != "app-zhangsan.site.fde2e.com" {
 		t.Fatalf("unexpected parts: %+v", got)
 	}
 	if normalized := NormalizeHost("app-zhangsan.site.fde2e.com."); normalized != "app-zhangsan.site.fde2e.com" {
@@ -16,21 +16,33 @@ func TestParseHostValid(t *testing.T) {
 	if normalized := NormalizeHost("[::1]:8080"); normalized != "" {
 		t.Fatalf("IPv6 literal must not normalise to a site host: %q", normalized)
 	}
+	for _, host := range []string{
+		"my-app.site.fde2e.com",
+		"docs-2026.site.fde2e.com",
+		"a1.site.fde2e.com",
+		"unknown-zhangsan.site.fde2e.com", // arbitrary labels are the new model
+		"a-b.site.fde2e.com",
+	} {
+		if _, ok := ParseHost(host); !ok {
+			t.Errorf("expected %q to parse as an endpoint host", host)
+		}
+	}
 }
 
 func TestParseHostInvalid(t *testing.T) {
 	for _, host := range []string{
 		"",
 		"example.com",
-		"unknown-zhangsan.site.fde2e.com",
-		"app-admin.site.fde2e.com", // reserved username
-		"app-zhang_san.site.fde2e.com",
 		"site.fde2e.com",
-		"app.site.fde2e.com",
+		"app.site.fde2e.com", // reserved label
+		"api.site.fde2e.com",
 		"app-zhangsan.site.fde2e.com.evil.com",
 		"gateway.site.fde2e.com",
-		"a-b.site.fde2e.com", // username too short
-		"app-" + "a2345678901234567890123456789012" + ".site.fde2e.com", // 31-char username
+		"a.site.fde2e.com",                    // too short (label rule needs 2+)
+		"ab-.site.fde2e.com",                  // trailing hyphen
+		"a-b_c.site.fde2e.com",                // illegal character
+		"app-admin-extra.site.fde2e.com.evil", // wrong suffix
+		"app-" + "a2345678901234567890123456789012" + ".site.fde2e.com", // label > 31 chars
 	} {
 		if parts, ok := ParseHost(host); ok {
 			t.Errorf("expected %q to be rejected, got %+v", host, parts)
@@ -38,27 +50,33 @@ func TestParseHostInvalid(t *testing.T) {
 	}
 }
 
-func TestParseHostRoundTrip(t *testing.T) {
-	for _, service := range ServiceSlugs {
-		fqdn := BuildFQDN(service, "Alice01")
-		parts, ok := ParseHost(fqdn)
-		if !ok {
-			t.Fatalf("%s: built fqdn %q does not parse", service, fqdn)
+func TestValidateLabel(t *testing.T) {
+	valid := []string{"my-app", "a1", "docs-2026", "x" + "y"}
+	for _, raw := range valid {
+		label, ok := ValidateLabel(raw)
+		if !ok || label != raw {
+			t.Errorf("ValidateLabel(%q) = %q,%v; want it valid", raw, label, ok)
 		}
-		if parts.ServiceSlug != service || parts.Username != "alice01" {
-			t.Fatalf("%s: round trip mismatch: %+v", service, parts)
+	}
+	if label, ok := ValidateLabel("  My-App  "); !ok || label != "my-app" {
+		t.Errorf("ValidateLabel normalisation = %q,%v", label, ok)
+	}
+	invalid := []string{"", "a", "ab-", "-ab", "ab_c", "网站", "app", "www", "api", "turn", "frps", "dataplane"}
+	for _, raw := range invalid {
+		if _, ok := ValidateLabel(raw); ok {
+			t.Errorf("ValidateLabel(%q) accepted an invalid/reserved label", raw)
 		}
 	}
 }
 
-func TestParseHostRejectsReservedLabel(t *testing.T) {
-	for _, host := range []string{
-		"site-worker.site.fde2e.com",
-		"sitegateway.site.fde2e.com",
-		"registry-ui.site.fde2e.com",
-	} {
-		if _, ok := ParseHost(host); ok {
-			t.Errorf("reserved host label accepted: %q", host)
+func TestReservedLabelsExposeInfrastructureNames(t *testing.T) {
+	reserved := map[string]bool{}
+	for _, label := range ReservedLabels() {
+		reserved[label] = true
+	}
+	for _, want := range []string{"www", "api", "admin", "mail", "ftp", "ns", "root", "system", "hive", "status", "support", "turn", "stun", "frps", "dataplane"} {
+		if !reserved[want] {
+			t.Errorf("reserved labels missing %q", want)
 		}
 	}
 }

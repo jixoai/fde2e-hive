@@ -1,0 +1,133 @@
+// Package endpointcrypto seals endpoint request-header values at rest.
+//
+// Threat model: the database (dumps, backups, read replicas) must never contain
+// a usable upstream credential. Values are encrypted with AES-256-GCM using a
+// key derived from the deployment AUTH_SECRET (HKDF-SHA256, no new plaintext
+// config); the additional-authenticated-data binds each ciphertext to its
+// endpoint id and header name, so a dump cannot be replayed onto another row.
+//
+// Both the control plane (create/update) and the site data plane (inject)
+// derive the same key from the same environment variable; see
+// deploy/hive/docker-compose.go.yml.
+package endpointcrypto
+
+import (
+	"crypto/aes"
+	"crypto/cipher"
+	"crypto/hkdf"
+	"crypto/rand"
+	"crypto/sha256"
+	"errors"
+	"fmt"
+	"os"
+	"strings"
+)
+
+const (
+	// KeySize is the AES-256 key length.
+	KeySize = 32
+	// MinSecretLength mirrors config.MinimumSecretLength: a shorter AUTH_SECRET
+	// is rejected by the server before it can reach this package.
+	MinSecretLength = 32
+
+	nonceSize = 12
+	tagSize   = 16
+)
+
+// hkdfSalt and hkdfInfo are fixed protocol labels. Changing either invalidates
+// every stored ciphertext, so they are part of the on-disk format version.
+var (
+	hkdfSalt = []byte("fde2e-hive/endpoint-headers")
+	hkdfInfo = []byte("aes-256-gcm/v1")
+)
+
+// ErrInvalidKey means the derived key cannot be used (empty/short secret).
+var ErrInvalidKey = errors.New("endpointcrypto: invalid AUTH_SECRET for header encryption")
+
+// ErrDecrypt means the ciphertext is malformed, was tampered with, or belongs
+// to a different header row (AAD mismatch).
+var ErrDecrypt = errors.New("endpointcrypto: cannot decrypt header value")
+
+// DeriveKey turns AUTH_SECRET into a 32-byte AES key with HKDF-SHA256.
+func DeriveKey(authSecret string) ([]byte, error) {
+	secret := strings.TrimSpace(authSecret)
+	if len(secret) < MinSecretLength {
+		return nil, fmt.Errorf("%w: need at least %d characters", ErrInvalidKey, MinSecretLength)
+	}
+	key, err := hkdf.Key(sha256.New, []byte(secret), hkdfSalt, string(hkdfInfo), KeySize)
+	if err != nil {
+		return nil, fmt.Errorf("derive endpoint header key: %w", err)
+	}
+	return key, nil
+}
+
+// LoadKeyFromEnv derives the key from AUTH_SECRET (legacy BETTER_AUTH_SECRET
+// fallback, matching internal/config). The returned error is safe to log but
+// must not be shown to end users.
+func LoadKeyFromEnv() ([]byte, error) {
+	secret := strings.TrimSpace(os.Getenv("AUTH_SECRET"))
+	if secret == "" {
+		secret = strings.TrimSpace(os.Getenv("BETTER_AUTH_SECRET"))
+	}
+	if secret == "" {
+		return nil, fmt.Errorf("%w: AUTH_SECRET is not set", ErrInvalidKey)
+	}
+	return DeriveKey(secret)
+}
+
+// HeaderAAD builds the additional authenticated data for one header row. The
+// NUL separator makes ("ab","c") and ("a","bc") distinct.
+func HeaderAAD(endpointID, name string) []byte {
+	return []byte(endpointID + "\x00" + strings.ToLower(strings.TrimSpace(name)))
+}
+
+// Encrypt seals plaintext with AES-256-GCM. The output is nonce || ciphertext
+// (including the GCM tag); no nonce is ever reused.
+func Encrypt(key, plaintext, aad []byte) ([]byte, error) {
+	aead, err := newGCM(key)
+	if err != nil {
+		return nil, err
+	}
+	nonce := make([]byte, nonceSize)
+	if _, err := rand.Read(nonce); err != nil {
+		return nil, fmt.Errorf("read nonce: %w", err)
+	}
+	sealed := aead.Seal(nil, nonce, plaintext, aad)
+	out := make([]byte, 0, nonceSize+len(sealed))
+	out = append(out, nonce...)
+	out = append(out, sealed...)
+	return out, nil
+}
+
+// Decrypt opens a nonce || ciphertext value produced by Encrypt.
+func Decrypt(key, sealed, aad []byte) ([]byte, error) {
+	if len(sealed) < nonceSize+tagSize {
+		return nil, ErrDecrypt
+	}
+	aead, err := newGCM(key)
+	if err != nil {
+		return nil, err
+	}
+	nonce := sealed[:nonceSize]
+	ciphertext := sealed[nonceSize:]
+	plaintext, err := aead.Open(nil, nonce, ciphertext, aad)
+	if err != nil {
+		return nil, ErrDecrypt
+	}
+	return plaintext, nil
+}
+
+func newGCM(key []byte) (cipher.AEAD, error) {
+	if len(key) != KeySize {
+		return nil, ErrInvalidKey
+	}
+	block, err := aes.NewCipher(key)
+	if err != nil {
+		return nil, fmt.Errorf("create AES cipher: %w", err)
+	}
+	aead, err := cipher.NewGCM(block)
+	if err != nil {
+		return nil, fmt.Errorf("create GCM: %w", err)
+	}
+	return aead, nil
+}

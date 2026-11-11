@@ -78,7 +78,7 @@ func registerOverview(humaAPI huma.API, a *api) {
 		Method:      http.MethodGet,
 		Path:        "/api/overview",
 		Summary:     "工作台一屏聚合",
-		Description: "一次返回账号摘要、域名/通道/令牌计数、有效能力数与最近 5 条人话审计摘要；首登强改密账号返回 403。",
+		Description: "一次返回账号摘要、代理/隧道接入点与令牌计数、有效能力数与最近 5 条人话审计摘要；首登强改密账号返回 403。",
 		Tags:        []string{"overview"},
 		Errors:      []int{401, 403, 500, 503},
 	}, a.overview)
@@ -174,19 +174,19 @@ func overviewMetrics(s overviewSummary) []overviewMetric {
 	return []overviewMetric{
 		{
 			Key:         "domains",
-			Label:       "域名与发布",
-			Description: "已生效、正在对外提供访问的域名",
+			Label:       "代理接入点",
+			Description: "已生效、正在对外提供访问的代理接入点",
 			Value:       s.DomainsActive,
 			Unit:        "个",
-			Href:        "/domains",
+			Href:        "/endpoints?mode=proxy",
 		},
 		{
 			Key:         "tunnels",
-			Label:       "内网穿透",
-			Description: "正在运行且未到期的通道",
+			Label:       "隧道接入点",
+			Description: "已生效且未到期的隧道接入点",
 			Value:       s.TunnelsActive,
 			Unit:        "条",
-			Href:        "/tunnels",
+			Href:        "/endpoints?mode=tunnel",
 		},
 		{
 			Key:         "tokens",

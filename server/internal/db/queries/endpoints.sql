@@ -1,0 +1,361 @@
+-- Endpoint queries. A row is "effectively active" only while status='active'
+-- AND (expires_at IS NULL OR expires_at > now()); list/detail expose that as
+-- `effective_status`, and the resolver/bandwidth sums use the same predicate.
+--
+-- Uniqueness is enforced by partial unique indexes on the active set; INSERT /
+-- UPDATE conflicts surface as PostgreSQL 23505 and the handler maps them to
+-- E_CONFLICT (no pre-check race is relied upon).
+
+-- name: ListEndpoints :many
+SELECT
+  e.id::text AS id,
+  e.account_id::text AS account_id,
+  a.username,
+  e.label,
+  e.fqdn,
+  e.mode,
+  e.protocol,
+  e.target_url,
+  e.upstream_path_mode,
+  e.target_host,
+  e.target_port,
+  e.bandwidth_kbps,
+  e.expires_at,
+  e.status,
+  (CASE
+    WHEN e.status = 'active' AND e.expires_at IS NOT NULL AND e.expires_at <= now() THEN 'expired'
+    ELSE e.status
+  END)::text AS effective_status,
+  e.created_at,
+  e.revoked_at,
+  e.last_seen_at
+FROM endpoints e
+JOIN accounts a ON a.id = e.account_id
+WHERE (
+    sqlc.narg('account_id')::text IS NULL
+    OR e.account_id = sqlc.narg('account_id')::text::uuid
+  )
+  AND (
+    sqlc.narg('status')::text IS NULL
+    OR (CASE
+          WHEN e.status = 'active' AND e.expires_at IS NOT NULL AND e.expires_at <= now() THEN 'expired'
+          ELSE e.status
+        END) = sqlc.narg('status')::text
+  )
+  AND (sqlc.narg('mode')::text IS NULL OR e.mode = sqlc.narg('mode')::text)
+  AND (
+    sqlc.narg('search')::text IS NULL
+    OR e.label ILIKE '%' || sqlc.narg('search')::text || '%'
+    OR e.fqdn ILIKE '%' || sqlc.narg('search')::text || '%'
+    OR COALESCE(e.target_url, '') ILIKE '%' || sqlc.narg('search')::text || '%'
+    OR COALESCE(e.target_host, '') ILIKE '%' || sqlc.narg('search')::text || '%'
+  )
+ORDER BY e.created_at DESC, e.id DESC
+LIMIT sqlc.arg('page_size')::int
+OFFSET ((GREATEST(sqlc.arg('page')::int, 1) - 1) * sqlc.arg('page_size')::int);
+
+-- name: CountEndpoints :one
+SELECT count(*)::bigint AS total
+FROM endpoints e
+WHERE (
+    sqlc.narg('account_id')::text IS NULL
+    OR e.account_id = sqlc.narg('account_id')::text::uuid
+  )
+  AND (
+    sqlc.narg('status')::text IS NULL
+    OR (CASE
+          WHEN e.status = 'active' AND e.expires_at IS NOT NULL AND e.expires_at <= now() THEN 'expired'
+          ELSE e.status
+        END) = sqlc.narg('status')::text
+  )
+  AND (sqlc.narg('mode')::text IS NULL OR e.mode = sqlc.narg('mode')::text)
+  AND (
+    sqlc.narg('search')::text IS NULL
+    OR e.label ILIKE '%' || sqlc.narg('search')::text || '%'
+    OR e.fqdn ILIKE '%' || sqlc.narg('search')::text || '%'
+    OR COALESCE(e.target_url, '') ILIKE '%' || sqlc.narg('search')::text || '%'
+    OR COALESCE(e.target_host, '') ILIKE '%' || sqlc.narg('search')::text || '%'
+  );
+
+-- name: GetEndpointByID :one
+-- Returns the row without authorization filters; the handler enforces
+-- owner-or-admin visibility before rendering it.
+SELECT
+  e.id::text AS id,
+  e.account_id::text AS account_id,
+  a.username,
+  e.label,
+  e.fqdn,
+  e.mode,
+  e.protocol,
+  e.target_url,
+  e.upstream_path_mode,
+  e.target_host,
+  e.target_port,
+  e.bandwidth_kbps,
+  e.expires_at,
+  e.status,
+  (CASE
+    WHEN e.status = 'active' AND e.expires_at IS NOT NULL AND e.expires_at <= now() THEN 'expired'
+    ELSE e.status
+  END)::text AS effective_status,
+  e.created_at,
+  e.revoked_at,
+  e.last_seen_at
+FROM endpoints e
+JOIN accounts a ON a.id = e.account_id
+WHERE e.id = sqlc.arg('endpoint_id')::text::uuid;
+
+-- name: GetActiveEndpointByFQDN :one
+-- Site-gateway hot path: one row per public host, only when both the endpoint
+-- and its owning account are active and the endpoint is not expired.
+SELECT
+  e.id::text AS id,
+  e.account_id::text AS account_id,
+  e.mode,
+  COALESCE(e.target_url, '')::text AS target_url,
+  e.upstream_path_mode,
+  COALESCE(e.target_host, '')::text AS target_host,
+  COALESCE(e.target_port, 0)::int AS target_port
+FROM endpoints e
+JOIN accounts a ON a.id = e.account_id
+WHERE e.fqdn = sqlc.arg('fqdn')::text
+  AND e.status = 'active'
+  AND (e.expires_at IS NULL OR e.expires_at > now())
+  AND a.status = 'active';
+
+-- name: GetEndpointAuthByID :one
+-- frps plugin auth snapshot: only tunnel-mode rows carry a token + local target.
+SELECT
+  e.id::text AS id,
+  e.account_id::text AS account_id,
+  a.username,
+  e.label,
+  e.fqdn,
+  e.token_hash,
+  COALESCE(e.target_host, '')::text AS target_host,
+  COALESCE(e.target_port, 0)::int AS target_port,
+  e.status,
+  e.expires_at,
+  a.status AS account_status
+FROM endpoints e
+JOIN accounts a ON a.id = e.account_id
+WHERE e.id = sqlc.arg('endpoint_id')::text::uuid
+  AND e.mode = 'tunnel';
+
+-- name: GetActiveEndpointByAccountLabel :one
+-- Friendly pre-check for "same account already owns this label"; the partial
+-- unique index remains the authoritative conflict guard.
+SELECT e.id::text AS id, e.status
+FROM endpoints e
+WHERE e.account_id = sqlc.arg('account_id')::text::uuid
+  AND e.label = sqlc.arg('label')::text
+  AND e.status = 'active';
+
+-- name: CreateEndpoint :one
+INSERT INTO endpoints (
+  account_id, label, fqdn, mode, protocol, target_url, upstream_path_mode,
+  target_host, target_port, token_hash, bandwidth_kbps, expires_at,
+  status, created_at
+)
+VALUES (
+  sqlc.arg('account_id')::text::uuid,
+  sqlc.arg('label')::text,
+  sqlc.arg('fqdn')::text,
+  sqlc.arg('mode')::text,
+  sqlc.arg('protocol')::text,
+  sqlc.narg('target_url')::text,
+  sqlc.arg('upstream_path_mode')::text,
+  sqlc.narg('target_host')::text,
+  sqlc.narg('target_port')::int,
+  sqlc.narg('token_hash')::text,
+  sqlc.arg('bandwidth_kbps')::int,
+  sqlc.narg('expires_at')::timestamptz,
+  'active',
+  now()
+)
+RETURNING
+  id::text AS id,
+  account_id::text AS account_id,
+  label,
+  fqdn,
+  mode,
+  protocol,
+  target_url,
+  upstream_path_mode,
+  target_host,
+  target_port,
+  bandwidth_kbps,
+  expires_at,
+  status,
+  created_at,
+  revoked_at,
+  last_seen_at;
+
+-- name: UpdateEndpoint :one
+-- Mutable fields only (label/fqdn/mode are immutable: rename = revoke+create).
+-- A stored 'expired' row can be revived by moving expires_at to NULL/future.
+-- Revoked rows are never updated (handler + predicate both refuse).
+UPDATE endpoints
+SET protocol = sqlc.arg('protocol')::text,
+    target_url = sqlc.narg('target_url')::text,
+    upstream_path_mode = sqlc.arg('upstream_path_mode')::text,
+    target_host = sqlc.narg('target_host')::text,
+    target_port = sqlc.narg('target_port')::int,
+    bandwidth_kbps = sqlc.arg('bandwidth_kbps')::int,
+    expires_at = sqlc.narg('expires_at')::timestamptz,
+    status = CASE
+      WHEN status = 'expired'
+       AND (sqlc.narg('expires_at')::timestamptz IS NULL OR sqlc.narg('expires_at')::timestamptz > now())
+      THEN 'active'
+      ELSE status
+    END
+WHERE id = sqlc.arg('endpoint_id')::text::uuid
+  AND status <> 'revoked'
+RETURNING
+  id::text AS id,
+  account_id::text AS account_id,
+  label,
+  fqdn,
+  mode,
+  protocol,
+  target_url,
+  upstream_path_mode,
+  target_host,
+  target_port,
+  bandwidth_kbps,
+  expires_at,
+  status,
+  created_at,
+  revoked_at,
+  last_seen_at;
+
+-- name: UpdateEndpointTokenHash :one
+UPDATE endpoints
+SET token_hash = sqlc.arg('token_hash')::text
+WHERE id = sqlc.arg('endpoint_id')::text::uuid
+  AND mode = 'tunnel'
+  AND status = 'active'
+RETURNING
+  id::text AS id,
+  account_id::text AS account_id,
+  label,
+  fqdn,
+  mode,
+  protocol,
+  target_host,
+  target_port,
+  bandwidth_kbps,
+  expires_at,
+  status,
+  created_at,
+  revoked_at,
+  last_seen_at;
+
+-- name: RevokeEndpoint :one
+-- Idempotence is a handler decision: an already revoked row yields no row.
+-- Expired rows are revoked too (explicit user decision closes the label).
+UPDATE endpoints
+SET status = 'revoked', revoked_at = now()
+WHERE id = sqlc.arg('endpoint_id')::text::uuid
+  AND status <> 'revoked'
+RETURNING
+  id::text AS id,
+  account_id::text AS account_id,
+  label,
+  fqdn,
+  mode,
+  protocol,
+  target_url,
+  upstream_path_mode,
+  target_host,
+  target_port,
+  bandwidth_kbps,
+  expires_at,
+  status,
+  created_at,
+  revoked_at,
+  last_seen_at;
+
+-- name: ExpireStaleEndpoints :execrows
+-- Account-scoped normalisation before a create: an expired-but-still-'active'
+-- row must not hold the partial unique indexes forever.
+UPDATE endpoints
+SET status = 'expired'
+WHERE account_id = sqlc.arg('account_id')::text::uuid
+  AND status = 'active'
+  AND expires_at IS NOT NULL
+  AND expires_at <= now();
+
+-- name: ExpireAllStaleEndpoints :execrows
+-- Global sweep before a create: the active-fqdn unique index is global, so
+-- another account's expired row must not block a new registration.
+UPDATE endpoints
+SET status = 'expired'
+WHERE status = 'active'
+  AND expires_at IS NOT NULL
+  AND expires_at <= now();
+
+-- name: TouchEndpointLastSeen :execrows
+-- Tunnel data plane: a successful frps login/proxy registration. The predicate
+-- re-checks lifecycle so a revoked/expired/banned row can never be touched.
+UPDATE endpoints e
+SET last_seen_at = now()
+FROM accounts a
+WHERE e.id = sqlc.arg('endpoint_id')::text::uuid
+  AND a.id = e.account_id
+  AND e.mode = 'tunnel'
+  AND a.status = 'active'
+  AND e.status = 'active'
+  AND (e.expires_at IS NULL OR e.expires_at > now());
+
+-- name: GetAccountBandwidth :one
+SELECT bandwidth_kbps, turn_bandwidth_kbps
+FROM accounts
+WHERE id = sqlc.arg('account_id')::text::uuid;
+
+-- name: SumActiveEndpointBandwidth :one
+SELECT COALESCE(sum(e.bandwidth_kbps), 0)::bigint AS allocated_kbps
+FROM endpoints e
+WHERE e.account_id = sqlc.arg('account_id')::text::uuid
+  AND e.status = 'active'
+  AND (e.expires_at IS NULL OR e.expires_at > now());
+
+-- name: UpdateAccountTurnBandwidth :one
+UPDATE accounts
+SET turn_bandwidth_kbps = sqlc.arg('turn_bandwidth_kbps')::int,
+    updated_at = now()
+WHERE id = sqlc.arg('account_id')::text::uuid
+RETURNING bandwidth_kbps, turn_bandwidth_kbps;
+
+-- name: ListEndpointHeaderNames :many
+SELECT name
+FROM endpoint_headers
+WHERE endpoint_id = sqlc.arg('endpoint_id')::text::uuid
+ORDER BY name;
+
+-- name: ListEndpointHeaderNamesForEndpoints :many
+-- Console list batching: one read for the whole page instead of N+1.
+SELECT endpoint_id::text AS endpoint_id, name
+FROM endpoint_headers
+WHERE endpoint_id IN (SELECT unnest(sqlc.arg('endpoint_ids')::text[])::uuid)
+ORDER BY endpoint_id, name;
+
+-- name: ListEndpointHeaders :many
+-- Site gateway only: returns ciphertext; decryption happens in-process.
+SELECT name, value_enc
+FROM endpoint_headers
+WHERE endpoint_id = sqlc.arg('endpoint_id')::text::uuid
+ORDER BY name;
+
+-- name: DeleteEndpointHeaders :exec
+DELETE FROM endpoint_headers
+WHERE endpoint_id = sqlc.arg('endpoint_id')::text::uuid;
+
+-- name: InsertEndpointHeader :exec
+INSERT INTO endpoint_headers (endpoint_id, name, value_enc)
+VALUES (
+  sqlc.arg('endpoint_id')::text::uuid,
+  sqlc.arg('name')::text,
+  sqlc.arg('value_enc')::bytea
+);
