@@ -123,7 +123,9 @@ services:
       - "127.0.0.1:${HIVE_SITE_PORT:-8805}:8805"
       - "3479:3479/udp"
       - "3479:3479/tcp"
-      - "49310-49510:49310-49510/udp"
+      # TURN relay 段与发布端口同源：扩容必须同步云防火墙；生产未放行的
+      # 新端口会让随机 allocation 失败，故用 env 把「代码默认/生产实际」解耦。
+      - "${TURN_RELAY_MIN_PORT:-49310}-${TURN_RELAY_MAX_PORT:-49510}:${TURN_RELAY_MIN_PORT:-49310}-${TURN_RELAY_MAX_PORT:-49510}/udp"
     environment:
       DATABASE_URL: postgres://hive:${POSTGRES_PASSWORD:?}@pg:5432/hive
       # proxy 接入点自定义请求头解密：必须与 api 同源（AUTH_SECRET，兼容回退
@@ -143,8 +145,8 @@ services:
       TURN_REALM: ${TURN_REALM:-fde2e.com}
       TURN_SECRET: ${TURN_SECRET:?TURN_SECRET 未设置}
       TURN_EXTERNAL_IP: ${TURN_EXTERNAL_IP:?TURN_EXTERNAL_IP 未设置}
-      TURN_RELAY_MIN_PORT: "49310"
-      TURN_RELAY_MAX_PORT: "49510"
+      TURN_RELAY_MIN_PORT: "${TURN_RELAY_MIN_PORT:-49310}"
+      TURN_RELAY_MAX_PORT: "${TURN_RELAY_MAX_PORT:-49510}"
       # 长凭证 DB 鉴权（turn_credentials）+ 每账号共享令牌桶/吊销巡检。
       TURN_AUTH_POSITIVE_TTL_MS: "30000"
       TURN_AUTH_NEGATIVE_TTL_MS: "10000"
