@@ -1,0 +1,5 @@
+# Build output (the release pipeline writes into dist/)
+/hive
+/dist/
+*.exe
+coverage.out

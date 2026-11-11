@@ -1,0 +1,112 @@
+package cmd
+
+import (
+	"fmt"
+
+	"github.com/spf13/cobra"
+
+	"github.com/jixoai/fde2e-hive/cli/internal/output"
+)
+
+func newConfigCommand(a *App) *cobra.Command {
+	command := &cobra.Command{
+		Use:   "config",
+		Short: "查看和修改 ~/.hive/config.toml",
+		Long: `查看和修改 ~/.hive/config.toml。
+
+支持的多 profile 键：
+  default_profile             默认 profile
+  output                     默认输出格式（table|json|yaml）
+  timeout                    默认请求超时（例如 30s、2m）
+  profiles.<name>.origin     Hive 部署地址
+  profiles.<name>.output     该 profile 的输出格式
+  profiles.<name>.timeout    该 profile 的请求超时
+
+未知键会原样保留，但注释不会保留（TOML 库限制）。`,
+	}
+	command.AddCommand(
+		&cobra.Command{
+			Use:   "path",
+			Short: "打印配置文件路径",
+			Args:  noArgs,
+			RunE: func(cmd *cobra.Command, args []string) error {
+				path, err := a.configPath()
+				if err != nil {
+					return newCLIError(err.Error())
+				}
+				fmt.Fprintln(a.Out, path)
+				return nil
+			},
+		},
+		&cobra.Command{
+			Use:   "list",
+			Short: "列出生效配置（合并内置默认值）",
+			Args:  noArgs,
+			RunE: func(cmd *cobra.Command, args []string) error {
+				cfg, err := a.loadConfig()
+				if err != nil {
+					return err
+				}
+				format := a.globalFlags().Output
+				if format == "" {
+					format = "table"
+				}
+				switch format {
+				case "json":
+					return output.JSON(a.Out, cfg.Effective())
+				case "yaml":
+					return output.YAML(a.Out, cfg.Effective())
+				case "table":
+					for _, entry := range cfg.Entries() {
+						fmt.Fprintf(a.Out, "%s = %s\n", entry.Key, entry.Value)
+					}
+					return nil
+				default:
+					return newUsageError(fmt.Sprintf("输出格式只能是 table、json 或 yaml：%q", format))
+				}
+			},
+		},
+		&cobra.Command{
+			Use:   "get <key>",
+			Short: "读取一个配置键",
+			Args:  exactArgs(1),
+			RunE: func(cmd *cobra.Command, args []string) error {
+				cfg, err := a.loadConfig()
+				if err != nil {
+					return err
+				}
+				value, found, err := cfg.Get(args[0])
+				if err != nil {
+					return newUsageError(err.Error())
+				}
+				if !found {
+					return newCLIError(fmt.Sprintf("配置键不存在：%s", args[0])).
+						withHint("运行 `hive config list` 查看可用键。")
+				}
+				fmt.Fprintln(a.Out, value)
+				return nil
+			},
+		},
+		&cobra.Command{
+			Use:   "set <key> <value>",
+			Short: "写入一个配置键（创建文件/表）",
+			Args:  exactArgs(2),
+			RunE: func(cmd *cobra.Command, args []string) error {
+				cfg, err := a.loadConfig()
+				if err != nil {
+					return err
+				}
+				if err := cfg.Set(args[0], args[1]); err != nil {
+					return newUsageError(err.Error())
+				}
+				if err := cfg.Save(); err != nil {
+					return newCLIError(err.Error())
+				}
+				stored, _, _ := cfg.Get(args[0])
+				a.info("已写入 %s（%s = %s）", cfg.Path, args[0], stored)
+				return nil
+			},
+		},
+	)
+	return command
+}
