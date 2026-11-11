@@ -1,6 +1,6 @@
 // Command hive-worker is the data-plane binary for the Hive Go rewrite.
 //
-//	hive-worker dataplane                   run site + TURN in one process (production)
+//	hive-worker dataplane                   run site + TURN + frps plugin in one process (production)
 //	hive-worker site --config ./site.json   start the tenant site reverse proxy
 //	hive-worker turn --config ./turn.json   start the embedded TURN server
 //	hive-worker tunnel --config ./tunnel.json start the frps server plugin (Login/NewProxy)
@@ -37,7 +37,7 @@ func run(args []string) int {
 func newRootCmd() *cobra.Command {
 	root := &cobra.Command{
 		Use:           "hive-worker",
-		Short:         "FDE2E Hive data plane (site reverse proxy + TURN)",
+		Short:         "FDE2E Hive data plane (site reverse proxy + TURN + frps plugin)",
 		SilenceUsage:  true,
 		SilenceErrors: true,
 	}

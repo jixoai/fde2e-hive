@@ -337,11 +337,18 @@ D1 部分的偏差（settings 表、补列、uuid 主键、invites 状态派生�
 - 旧 Node 迁移与 Go 基线使用不同版本表，可在同一 PostgreSQL 实例共存而不互相污染；
 - 生产回滚路径＝回滚 compose 到旧镜像 + 保留一周的旧库快照（仅保险，不作业务依赖）。
 
-## 15. 数据面（site / turn，D4）
+## 15. 数据面（site / turn / tunnel，D4+D5）
 
-`cmd/hive-worker` 是**独立的数据面二进制**（`cmd/hive` 不动）；`site` / `turn` 两个子命令只做进程装配，
-业务在 `internal/edge/{site,webrtc}`。（design §7 的 `hive dataplane` 角色在本切片以该二进制落地；
-后续若合入 `hive` 单入口，仅搬装配代码。）配置优先级：**内置默认 < 环境变量 < `--config` JSON < 显式 flag**。
+`cmd/hive-worker` 是**独立的数据面二进制**（`cmd/hive` 不动）；生产用 `dataplane` 子命令把
+site 反代、TURN、frps 插件跑在**一个进程**里（实测 idle RSS 17.1MiB）；`site` / `turn` / `tunnel`
+单角色子命令保留给隔离调试。业务在 `internal/edge/{site,webrtc,tunnel}`。配置优先级：
+**内置默认 < 环境变量 < `--config` JSON < 显式 flag**。
+
+```bash
+# 生产（compose 使用）
+DATABASE_URL=… TURN_SECRET=… TURN_EXTERNAL_IP=… FRPS_PLUGIN_SECRET=… \
+  go run ./cmd/hive-worker dataplane
+```
 
 ### 15.1 site（租户站点反代）
 
