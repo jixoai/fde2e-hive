@@ -242,6 +242,7 @@ export function DashboardPage() {
   const me = useMe();
   const { scope } = useScope();
   const account = me.data?.account;
+  const isAdmin = account?.role === "admin";
   const isSub = account?.kind === "sub";
   const all = scope === "all";
   const scopeLabel = all ? "全站" : "我的资产";
@@ -274,16 +275,20 @@ export function DashboardPage() {
   const dailyCreateLimit = tunnelOptions.data?.dailyCreateLimit;
   const subLimit = subAccounts.data?.limit;
 
-  /* 新账户（三项核心资源都确认为 0）才出上手路径；任一取数失败都不冒充「空」。 */
-  const statsSettled = domains.isSuccess && tunnelsTotal.isSuccess && tokens.isSuccess;
+  /* 新账户（核心资源都确认为 0）才出上手路径；令牌属管理面，只有管理员参与判定。 */
+  const statsSettled =
+    domains.isSuccess && tunnelsTotal.isSuccess && (isAdmin ? tokens.isSuccess : true);
   const showOnboarding =
-    statsSettled && domainTotal === 0 && tunnelTotal === 0 && tokenTotal === 0;
+    statsSettled &&
+    domainTotal === 0 &&
+    tunnelTotal === 0 &&
+    (isAdmin ? tokenTotal === 0 : true);
 
   const zeroAssets: Array<{ label: string; to: string }> = [];
   if (domainTotal === 0) zeroAssets.push({ label: "域名", to: "/domains" });
   if (tunnelTotal === 0) zeroAssets.push({ label: "通道", to: "/tunnels" });
   if (!isSub && subTotal === 0) zeroAssets.push({ label: "子账号", to: "/subaccounts" });
-  if (tokenTotal === 0) zeroAssets.push({ label: "API 令牌", to: "/tokens" });
+  if (isAdmin && tokenTotal === 0) zeroAssets.push({ label: "API 令牌", to: "/tokens" });
 
   const scopeExplanation = all
     ? "当前统计全站所有账户的域名、通道与子账号（仅管理员可切换作用域）。"
@@ -296,7 +301,11 @@ export function DashboardPage() {
     <div className="flex flex-col gap-5">
       <PageHeader
         title={`欢迎回来，${account?.displayName ?? "朋友"}`}
-        description="这是你的 Hive 控制台：管理域名、通道、子账号与 API 令牌。"
+        description={
+          isAdmin
+            ? "管理接入、子账号与平台治理；API 令牌可签发覆盖全部能力的机器凭据。"
+            : "管理你的接入、子账号与个人资源。"
+        }
         actions={
           showOnboarding ? undefined : (
             <>
@@ -364,9 +373,9 @@ export function DashboardPage() {
       {showOnboarding ? (
         <Card>
           <CardHeader>
-            <CardTitle>三步接入</CardTitle>
+            <CardTitle>{isAdmin ? "三步接入" : "两步接入"}</CardTitle>
             <CardDescription>
-              按顺序完成以下步骤，把本机服务接入公网并调用 Hive API。已有数据后这里会自动换成关键指标。
+              按顺序完成以下步骤，把本机服务接入公网。已有数据后这里会自动换成关键指标。
             </CardDescription>
           </CardHeader>
           <CardContent className="flex flex-col gap-3">
@@ -394,13 +403,15 @@ export function DashboardPage() {
                 to="/tunnels"
                 action="去创建通道"
               />
-              <OnboardingStep
-                index={3}
-                title="创建 API 令牌"
-                description="供脚本或 CLI 调用 Hive API；明文只在创建时显示一次，请立即保存。"
-                to="/tokens"
-                action="去创建令牌"
-              />
+              {isAdmin ? (
+                <OnboardingStep
+                  index={3}
+                  title="创建 API 令牌"
+                  description="供脚本或 CLI 调用 Hive API；明文只在创建时显示一次，请立即保存。"
+                  to="/tokens"
+                  action="去创建令牌"
+                />
+              ) : null}
             </ItemGroup>
             <p className="text-xs text-muted-foreground">
               需要给同事开账号？可在
@@ -458,11 +469,11 @@ export function DashboardPage() {
                 hint={subLimit !== undefined ? `上限 ${subLimit} 个` : "为团队开通的账号"}
               />
             ) : null}
-            {tokens.isPending ? (
+            {isAdmin && tokens.isPending ? (
               <Skeleton className="h-24 w-full rounded-xl" />
-            ) : tokens.isError ? (
+            ) : isAdmin && tokens.isError ? (
               <MetricErrorCard title="API 令牌" onRetry={() => void tokens.refetch()} />
-            ) : tokenTotal && tokenTotal > 0 ? (
+            ) : isAdmin && tokenTotal && tokenTotal > 0 ? (
               <MetricCard
                 title="API 令牌"
                 icon={<KeyRoundIcon className="text-muted-foreground" />}

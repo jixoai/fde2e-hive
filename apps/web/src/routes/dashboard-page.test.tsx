@@ -25,10 +25,11 @@ function handler(
     tokenTotal?: number;
     tunnelTotal?: number;
     activeTotal?: number;
+    me?: { role: string };
   } = {},
 ): ApiHandler {
   return (url) => {
-    if (url.startsWith("/api/auth/me")) return json(makeMe());
+    if (url.startsWith("/api/auth/me")) return json(makeMe(overrides.me));
     if (url.startsWith("/api/tunnels/options")) return json(TUNNEL_OPTIONS);
     if (url.startsWith("/api/tunnels")) {
       const status = new URL(url, "http://localhost").searchParams.get("status");
@@ -89,7 +90,8 @@ describe("DashboardPage", () => {
     expect(screen.getByText("3")).toBeInTheDocument();
     expect(screen.getByText(/尚未创建：/)).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "域名" })).toHaveAttribute("href", "/domains");
-    expect(screen.getByRole("link", { name: "API 令牌" })).toHaveAttribute("href", "/tokens");
+    // API 令牌属管理面：普通账号不再出现令牌入口/引导
+    expect(screen.queryByRole("link", { name: "API 令牌" })).toBeNull();
 
     /* 配额：生效通道 1 / 5，24h 创建上限；子账号 3 / 5；无 TURN 占位 */
     expect(await screen.findByLabelText("生效通道配额")).toBeInTheDocument();
@@ -114,23 +116,39 @@ describe("DashboardPage", () => {
     renderPage(<DashboardPage />, { route: "/" });
 
     expect(await screen.findByText("4")).toBeInTheDocument();
-    expect(screen.getByText("6")).toBeInTheDocument();
+    // API 令牌属管理面：普通账号不显示令牌指标
+    expect(screen.queryByText("6")).toBeNull();
     expect(screen.getByText("2")).toBeInTheDocument();
     expect(screen.queryByText("三步接入")).not.toBeInTheDocument();
   });
 
-  it("新账户（三项核心资源全 0）→ 三步接入取代统计卡", async () => {
+  it("新账户（核心资源全 0）→ 普通账号两步接入", async () => {
     mountApi(handler({ domainTotal: 0, tokenTotal: 0, tunnelTotal: 0, activeTotal: 0 }));
     renderPage(<DashboardPage />, { route: "/" });
 
-    expect(await screen.findByText("三步接入")).toBeInTheDocument();
+    expect(await screen.findByText("两步接入")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "去申请域名" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "去创建通道" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "去创建令牌" })).toBeInTheDocument();
-    /* 三步接入：list 下三个 listitem（语义与视觉结构一致） */
-    const stepCard = screen.getByText("三步接入").closest('[data-slot="card"]') as HTMLElement;
-    expect(within(stepCard).getAllByRole("listitem")).toHaveLength(3);
+    expect(screen.queryByRole("button", { name: "去创建令牌" })).toBeNull();
+    const stepCard = screen.getByText("两步接入").closest('[data-slot="card"]') as HTMLElement;
+    expect(within(stepCard).getAllByRole("listitem")).toHaveLength(2);
     expect(screen.queryByText("关键指标")).toBeNull();
     expect(screen.queryByText(/TURN/)).toBeNull();
+  });
+
+  it("管理员：令牌指标与三步接入可见", async () => {
+    mountApi(
+      handler({
+        domainTotal: 1,
+        tokenTotal: 6,
+        tunnelTotal: 2,
+        activeTotal: 1,
+        me: { role: "admin" },
+      }),
+    );
+    renderPage(<DashboardPage />, { route: "/" });
+
+    expect(await screen.findByText("6")).toBeInTheDocument();
+    expect(screen.getByText("API 令牌")).toBeInTheDocument();
   });
 });

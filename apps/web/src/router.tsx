@@ -89,7 +89,8 @@ export const router = createBrowserRouter([
       { path: "tunnels", element: <SuspensePage><TunnelsPage /></SuspensePage> },
       { path: "webrtc", element: <SuspensePage><WebrtcPage /></SuspensePage> },
       { path: "subaccounts", element: <SuspensePage><SubAccountsPage /></SuspensePage> },
-      { path: "tokens", element: <SuspensePage><TokensPage /></SuspensePage> },
+      // API 令牌可签发覆盖全部能力的机器凭据，属管理面（spec app-integrations）。
+      { path: "tokens", element: <AdminOnly><SuspensePage><TokensPage /></SuspensePage></AdminOnly> },
       { path: "audit", element: <SuspensePage><AuditPage /></SuspensePage> },
       { path: "account", element: <AccountPage /> },
       { path: "users", element: <AdminOnly><AdminAccountsPage /></AdminOnly> },

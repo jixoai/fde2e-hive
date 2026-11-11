@@ -36,6 +36,8 @@ export type NavItem = {
 export type NavGroup = {
   /** 分组标签（侧栏展示） */
   label: string;
+  /** 单条目分组（如「总览」）不渲染组标签，避免标签与条目同名 */
+  hideLabel?: boolean;
   /** 该分组仅 admin 可见 */
   admin?: boolean;
   items: NavItem[];
@@ -47,6 +49,7 @@ export type NavGroup = {
 export const NAV_GROUPS: NavGroup[] = [
   {
     label: "总览",
+    hideLabel: true,
     items: [{ title: "总览", url: "/", icon: LayoutDashboardIcon, end: true }],
   },
   {

@@ -54,7 +54,7 @@ export function AppSidebar({ account, isAdmin }: { account: Account; isAdmin: bo
       <SidebarContent role="navigation" aria-label="主导航">
         {groups.map((group) => (
           <SidebarGroup key={group.label}>
-            <SidebarGroupLabel>{group.label}</SidebarGroupLabel>
+            {!group.hideLabel && <SidebarGroupLabel>{group.label}</SidebarGroupLabel>}
             <SidebarMenu>
               {group.items.map((item) => (
                 <SidebarMenuItem key={item.url}>
