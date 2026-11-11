@@ -3,6 +3,7 @@
 //	hive-worker dataplane                   run site + TURN in one process (production)
 //	hive-worker site --config ./site.json   start the tenant site reverse proxy
 //	hive-worker turn --config ./turn.json   start the embedded TURN server
+//	hive-worker tunnel --config ./tunnel.json start the frps server plugin (Login/NewProxy)
 //
 // Configuration comes from (lowest to highest precedence): built-in defaults,
 // environment variables, an optional JSON file passed with --config, and
@@ -40,6 +41,6 @@ func newRootCmd() *cobra.Command {
 		SilenceUsage:  true,
 		SilenceErrors: true,
 	}
-	root.AddCommand(newDataplaneCmd(), newSiteCmd(), newTurnCmd())
+	root.AddCommand(newDataplaneCmd(), newSiteCmd(), newTurnCmd(), newTunnelCmd())
 	return root
 }
