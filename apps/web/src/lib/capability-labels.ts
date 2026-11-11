@@ -26,6 +26,12 @@ const CAPABILITY_LABELS: Record<string, string> = {
   "domains:write": "管理域名",
   "tunnels:read": "读取通道",
   "tunnels:write": "管理通道",
+  // 应用能力（0006 迁移：Bugsink / Skills BFF）
+  "bugtracker:read": "读取错误监控",
+  "bugtracker:triage": "处置错误问题",
+  "bugtracker:manage": "管理错误监控",
+  "skills:read": "浏览技能库",
+  "skills:manage": "治理技能库",
   // 功能能力（当前控制台与演示数据在用的 slug）
   "chat.basic": "基础对话",
   "files.read": "读取文件",
