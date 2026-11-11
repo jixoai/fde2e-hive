@@ -67,8 +67,10 @@ export function AppShell() {
         }
       >
         <AppSidebar account={account} isAdmin={isAdmin} />
-        {/* 跳到主要内容的落点＝`<main>` 本体（tabIndex=-1 使其可被聚焦，读屏从内容区起读）。 */}
-        <SidebarInset id="main" tabIndex={-1}>
+        {/* 跳到主要内容的落点＝`<main>` 本体（tabIndex=-1 使其可被聚焦，读屏从内容区起读）。
+            `min-w-0`：flex 子项默认 min-width:auto，会被宽内容（宽表/长串）撑破容器；
+            归零后宽度约束生效，横向滚动收敛到表格自身的 overflow-x-auto 内。 */}
+        <SidebarInset id="main" tabIndex={-1} className="min-w-0">
           <header className="glass-panel sticky top-0 z-10 flex h-(--header-height) shrink-0 items-center gap-2">
             <div className="flex w-full items-center gap-1 px-4 lg:gap-2 lg:px-6">
               <SidebarTrigger className="-ml-1" aria-label="展开或收起侧栏" />
@@ -84,7 +86,7 @@ export function AppShell() {
           </header>
           <div
             data-glass="flat"
-            className="flex flex-1 flex-col gap-4 p-4 pt-4 lg:p-6"
+            className="flex min-w-0 flex-1 flex-col gap-4 p-4 pt-4 lg:p-6"
           >
             <Breadcrumb>
               <BreadcrumbList>

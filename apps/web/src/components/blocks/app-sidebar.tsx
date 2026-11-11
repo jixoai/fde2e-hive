@@ -32,8 +32,12 @@ export function AppSidebar({ account, isAdmin }: { account: Account; isAdmin: bo
   const { pathname } = useLocation();
   const groups = visibleNavGroups({ isAdmin, isSub: account.kind === "sub" });
 
+  // variant 显式取官方默认 `sidebar`：侧栏齐平贴边、容器右侧 `border-r` 分隔线（官方语义）。
+  // 不用 `inset`——inset 会给容器 p-2、给 SidebarInset 加 m-2/圆角/阴影（内容四周留边、
+  // `w-full` + 右内边距在窄视口必然横向溢出，滚动落到 body）。目标形态对齐 Cloudflare：
+  // 侧栏齐平 + 内容全幅，横向滚动只允许在表格容器（[data-slot=table-container]）内部。
   return (
-    <Sidebar collapsible="icon" variant="inset" role="complementary" aria-label="侧栏">
+    <Sidebar collapsible="icon" variant="sidebar" role="complementary" aria-label="侧栏">
       <SidebarHeader>
         <SidebarMenu>
           <SidebarMenuItem>
