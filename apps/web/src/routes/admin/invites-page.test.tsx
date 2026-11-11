@@ -71,12 +71,37 @@ describe("AdminInvitesPage", () => {
     vi.stubGlobal("fetch", fetchMock);
     renderPage();
 
-    /* 邀请码默认打码（首尾段可见），完整码通过复制按钮的 aria-label 提供 */
+    /* 邀请码默认打码（首尾段可见）；复制按钮读屏名不带完整码（不能从 aria-label 漏出打码值） */
     expect(await screen.findByText("HIVE-••••-0001")).toBeInTheDocument();
     expect(screen.getByText("HIVE-••••-0002")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "复制邀请码 HIVE-AAAA-0001" })).toBeInTheDocument();
+    const copyButtons = screen.getAllByRole("button", { name: "复制邀请码" });
+    expect(copyButtons).toHaveLength(2);
+    expect(
+      copyButtons.every((button) => button.getAttribute("aria-label") === "复制邀请码"),
+    ).toBe(true);
     expect(screen.getByText("有效")).toBeInTheDocument();
     expect(screen.getByText("已吊销")).toBeInTheDocument();
+  });
+
+  it("a11y：行操作菜单读屏名稳定且不含任何邀请码", async () => {
+    fetchMock.mockResolvedValue(json(PAGE));
+    vi.stubGlobal("fetch", fetchMock);
+    renderPage();
+
+    const triggers = await screen.findAllByRole("button", { name: "打开邀请码操作菜单" });
+    expect(triggers).toHaveLength(2);
+
+    /* 全页 a11y 属性扫描：aria-label / title / alt 不得出现凭据明文。 */
+    for (const element of document.querySelectorAll("[aria-label], [title], [alt]")) {
+      const values = [
+        element.getAttribute("aria-label"),
+        element.getAttribute("title"),
+        element.getAttribute("alt"),
+      ].filter((value): value is string => Boolean(value));
+      for (const value of values) {
+        expect(value).not.toMatch(/HIVE-[A-Z0-9]{4}-[A-Z0-9]{4}/);
+      }
+    }
   });
 
   it("吊销邀请码：可逆确认（无需键入）→ POST /revoke", async () => {
@@ -88,13 +113,16 @@ describe("AdminInvitesPage", () => {
     vi.stubGlobal("fetch", fetchMock);
     renderPage();
 
-    const triggers = await screen.findAllByRole("button", { name: /更多操作/ });
+    const triggers = await screen.findAllByRole("button", { name: "打开邀请码操作菜单" });
     fireEvent.pointerDown(triggers[0], { button: 0, ctrlKey: false });
     fireEvent.click(triggers[0]);
     fireEvent.click(await screen.findByRole("menuitem", { name: "吊销邀请码" }));
 
     const dialog = await screen.findByRole("alertdialog");
     expect(within(dialog).getByText("吊销邀请码？")).toBeInTheDocument();
+    /* 二次确认里的邀请码同样打码。 */
+    expect(within(dialog).getByText("HIVE-••••-0001")).toBeInTheDocument();
+    expect(within(dialog).queryByText("HIVE-AAAA-0001")).toBeNull();
     fireEvent.click(within(dialog).getByRole("button", { name: "吊销邀请码" }));
 
     await waitFor(() => {
@@ -102,11 +130,13 @@ describe("AdminInvitesPage", () => {
     });
   });
 
-  it("创建邀请码：成功后一次性呈现邀请码 + 安全送达提示", async () => {
+  it("创建邀请码：选择预置能力后 grants 原样提交，成功后一次性呈现", async () => {
     const code = "HIVE-NEWW-9999";
+    const bodies: string[] = [];
     fetchMock.mockImplementation((input, init) => {
       const url = String(input);
       if (url === "/api/admin/invites" && (init as RequestInit | undefined)?.method === "POST") {
+        bodies.push(String((init as RequestInit | undefined)?.body));
         return Promise.resolve(json({ invite: invite({ id: "i3", code }) }));
       }
       return Promise.resolve(json(PAGE));
@@ -118,11 +148,65 @@ describe("AdminInvitesPage", () => {
     fireEvent.click(screen.getByRole("button", { name: /创建邀请码/ }));
 
     const dialog = await screen.findByRole("dialog");
+    /* 选择器默认空选；勾选「查看域名」后创建按钮才可用。 */
+    const createButton = within(dialog).getByRole("button", { name: "创建邀请码" });
+    expect(createButton).toBeDisabled();
+    fireEvent.click(within(dialog).getByRole("checkbox", { name: "查看域名" }));
+    expect(within(dialog).getByRole("button", { name: "创建邀请码" })).toBeEnabled();
     fireEvent.click(within(dialog).getByRole("button", { name: "创建邀请码" }));
 
     expect(await screen.findByText("邀请码已创建")).toBeInTheDocument();
     expect(screen.getByDisplayValue(code)).toBeInTheDocument();
     expect(screen.getByText("请安全送达")).toBeInTheDocument();
+
+    const post = JSON.parse(bodies[0] ?? "{}") as { grants?: string[] };
+    expect(post.grants).toEqual(["domains:read"]);
+  });
+
+  it("创建邀请码：可以显式跳过预置能力（grants 不提交）", async () => {
+    const bodies: string[] = [];
+    fetchMock.mockImplementation((input, init) => {
+      const url = String(input);
+      if (url === "/api/admin/invites" && (init as RequestInit | undefined)?.method === "POST") {
+        bodies.push(String((init as RequestInit | undefined)?.body));
+        return Promise.resolve(json({ invite: invite({ id: "i4", code: "HIVE-SKIP-0001" }) }));
+      }
+      return Promise.resolve(json(PAGE));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    renderPage();
+
+    await screen.findByText("HIVE-••••-0001");
+    fireEvent.click(screen.getByRole("button", { name: /创建邀请码/ }));
+
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: "不预置能力，直接创建" }));
+
+    expect(await screen.findByText("邀请码已创建")).toBeInTheDocument();
+    const post = JSON.parse(bodies[0] ?? "{}") as { grants?: string[] };
+    expect(post.grants).toBeUndefined();
+  });
+
+  it("创建对话框取消不提交", async () => {
+    fetchMock.mockResolvedValue(json(PAGE));
+    vi.stubGlobal("fetch", fetchMock);
+    renderPage();
+
+    await screen.findByText("HIVE-••••-0001");
+    fireEvent.click(screen.getByRole("button", { name: /创建邀请码/ }));
+
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.click(within(dialog).getByRole("checkbox", { name: "查看域名" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "取消" }));
+
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    });
+    expect(
+      fetchMock.mock.calls.some(
+        (call) => String(call[0]) === "/api/admin/invites" && call[1]?.method === "POST",
+      ),
+    ).toBe(false);
   });
 
   it("空态：含直达主操作「创建邀请码」", async () => {

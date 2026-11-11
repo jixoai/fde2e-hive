@@ -18,6 +18,7 @@ vi.mock("@/components/blocks/recent-activity", () => ({
 }));
 
 import { AccountPage } from "@/routes/account-page";
+import { formatDateTime } from "@/lib/format";
 import { makeMe, renderPage } from "@/test/list-harness";
 
 const logout = { isPending: false, mutateAsync: vi.fn<() => Promise<void>>() };
@@ -61,5 +62,21 @@ describe("AccountPage 登出确认", () => {
     await waitFor(() => {
       expect(logout.mutateAsync).toHaveBeenCalledTimes(1);
     });
+  });
+
+  it("初始密码待修改：到期时间走共享时间格式（分钟精度）", async () => {
+    const expiresAt = "2026-12-01T03:04:00.000Z";
+    mocks.useMe.mockReturnValue({
+      isPending: false,
+      isError: false,
+      data: makeMe({ mustChangePassword: true, initialPasswordExpiresAt: expiresAt }),
+      refetch: vi.fn(),
+    });
+    renderPage(<AccountPage />, { route: "/account" });
+
+    expect(await screen.findByText("初始密码待修改")).toBeInTheDocument();
+    expect(
+      screen.getByText(`初始密码将于 ${formatDateTime(expiresAt)} 过期，请尽快修改。`),
+    ).toBeInTheDocument();
   });
 });

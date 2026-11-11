@@ -1,0 +1,86 @@
+// FDE2E Hive web —— 令牌 scope 适配层单测（9 项映射 / 往返不变形 / 预设白名单内）
+import { describe, expect, it } from "vitest";
+
+import {
+  DEFAULT_TOKEN_SCOPES,
+  TOKEN_SCOPE_GROUP_NAMES,
+  TOKEN_SCOPE_ITEMS,
+  TOKEN_SCOPE_PRESETS,
+  TOKEN_SCOPE_SLUGS,
+  TOKEN_WRITE_SCOPES,
+  isTokenScopeSlug,
+  selectedWriteScopes,
+  toTokenScopesPayload,
+} from "@/lib/token-scopes";
+
+/** 后端白名单（apps/api/src/auth/tokenScopes.ts）——测试里手写一份，防止适配层静默漂移。 */
+const BACKEND_WHITELIST = [
+  "account:read",
+  "audit:read",
+  "domains:read",
+  "domains:write",
+  "tunnels:read",
+  "tunnels:write",
+  "turn:read",
+  "tokens:read",
+  "tokens:write",
+];
+
+describe("令牌 scope 适配层", () => {
+  it("恰好映射 9 项白名单，slug 与后端一一对应", () => {
+    expect(TOKEN_SCOPE_ITEMS).toHaveLength(9);
+    expect(new Set(TOKEN_SCOPE_SLUGS)).toEqual(new Set(BACKEND_WHITELIST));
+    expect(TOKEN_SCOPE_SLUGS.every(isTokenScopeSlug)).toBe(true);
+    expect(isTokenScopeSlug("webrtc:issue")).toBe(false);
+    expect(isTokenScopeSlug("domains:release")).toBe(false);
+  });
+
+  it("risk 只取 read|write：写权限项与 `:write` 后缀严格一致", () => {
+    for (const item of TOKEN_SCOPE_ITEMS) {
+      expect(item.risk).toBe(item.slug.endsWith(":write") ? "write" : "read");
+    }
+    expect(new Set(TOKEN_WRITE_SCOPES)).toEqual(
+      new Set(["domains:write", "tunnels:write", "tokens:write"]),
+    );
+    expect(new Set(DEFAULT_TOKEN_SCOPES)).toEqual(
+      new Set(BACKEND_WHITELIST.filter((scope) => !scope.endsWith(":write"))),
+    );
+  });
+
+  it("每项都有人话名与可解析的资源组", () => {
+    for (const item of TOKEN_SCOPE_ITEMS) {
+      expect(item.name).not.toBe(item.slug);
+      expect(item.description?.length ?? 0).toBeGreaterThan(0);
+      expect(TOKEN_SCOPE_GROUP_NAMES[item.group]).toBeTruthy();
+    }
+  });
+
+  it("value 往返不变形：原样提交、不改顺序、不补隐含读写关系", () => {
+    const selection = ["tokens:read", "domains:write", "account:read"];
+    const payload = toTokenScopesPayload(selection);
+    expect(payload).toEqual(selection);
+    expect(payload).not.toBe(selection);
+
+    /* 写权限不会自动带出同名资源的读权限。 */
+    expect(toTokenScopesPayload(["domains:write"])).toEqual(["domains:write"]);
+    expect(toTokenScopesPayload([])).toEqual([]);
+  });
+
+  it("预设成员全部落在白名单内，CI 只读不含写权限", () => {
+    expect(TOKEN_SCOPE_PRESETS.map((preset) => preset.id)).toEqual(["ci-read", "deploy", "full"]);
+    for (const preset of TOKEN_SCOPE_PRESETS) {
+      for (const slug of preset.slugs) expect(isTokenScopeSlug(slug)).toBe(true);
+    }
+    const ciRead = TOKEN_SCOPE_PRESETS.find((preset) => preset.id === "ci-read");
+    expect(ciRead?.slugs.every((slug) => !slug.endsWith(":write"))).toBe(true);
+    const full = TOKEN_SCOPE_PRESETS.find((preset) => preset.id === "full");
+    expect(new Set(full?.slugs)).toEqual(new Set(BACKEND_WHITELIST));
+  });
+
+  it("selectedWriteScopes 只挑出管理类", () => {
+    expect(
+      selectedWriteScopes(["account:read", "domains:write", "tunnels:write", "turn:read"]),
+    ).toEqual(["domains:write", "tunnels:write"]);
+    expect(selectedWriteScopes(["account:read"])).toEqual([]);
+  });
+});

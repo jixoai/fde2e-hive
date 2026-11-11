@@ -1,0 +1,295 @@
+// FDE2E Hive web —— 能力目录单源（change hive-console-ux-v2 W2.7；Owner 需求 2026-11-11「一个选择器，三处共用」）
+//
+// 原始需求：/capabilities 的整套分配、/tokens 的作用域、/invites 的预置能力共用同一个
+// 能力选择器；目录固定为 22 项 / 9 个资源组，风险分 read|write|danger。
+//
+// 正交意图（≤5）：
+//   1. 后端 `GET /api/capabilities/catalog` 落地前的 UI 单源——切换时只换数据源；
+//   2. 资源组顺序与中文组名的唯一定义（导航/摘要/搜索都读这里）；
+//   3. 风险分级的唯一映射（徽章文案、风险计数、破坏性门都读这里）；
+//   4. 纯数据 + 纯函数，无 React 依赖，可在 node/vitest 直接消费。
+//
+// 妥协声明：目录接口尚未落地（见 openspec/changes/hive-console-ux-v2 tasks W2.7），
+// 本文件先行承担唯一数据源；接口上线后只把 `CAPABILITY_CATALOG` 换成远端数据，
+// 不并行维护第二份清单。既有 `lib/capability-labels.ts` 服务的是另一族标识
+// （API 令牌 scope 白名单 + 自由功能能力），本文件不改写它。
+
+export type CapabilityRisk = "read" | "write" | "danger";
+
+/** 能力在某个主体上的可用状态；缺省 = `available`。 */
+export type CapabilityState = "available" | "inherited" | "expired" | "unavailable";
+
+export type CapabilityGroup = {
+  /** 组 id，同时是 `CapabilityCatalogItem.group` 的取值。 */
+  id: string;
+  /** 一级视图显示的中文组名。 */
+  name: string;
+};
+
+export type CapabilityCatalogItem = {
+  slug: string;
+  name: string;
+  /** 资源组 id（必须存在于 `CAPABILITY_GROUPS`）。 */
+  group: string;
+  risk: CapabilityRisk;
+  description: string;
+};
+
+/** 风险等级的一级文案（徽章/行内）。 */
+export const CAPABILITY_RISK_LABEL: Readonly<Record<CapabilityRisk, string>> = {
+  read: "安全",
+  write: "敏感",
+  danger: "危险",
+};
+
+/** 风险等级的完整解释（摘要/图例）。 */
+export const CAPABILITY_RISK_DESCRIPTION: Readonly<Record<CapabilityRisk, string>> = {
+  read: "安全 · 只读",
+  write: "敏感 · 可写",
+  danger: "危险 · 破坏性",
+};
+
+export const CAPABILITY_STATE_LABEL: Readonly<Record<CapabilityState, string>> = {
+  available: "可用",
+  inherited: "继承",
+  expired: "已过期",
+  unavailable: "不可用",
+};
+
+/**
+ * 9 个资源组，顺序即目录展示顺序。
+ * 新增能力时先归组；新增组时同时补这里与 `CAPABILITY_GROUP_NAME`。
+ */
+export const CAPABILITY_GROUPS: readonly CapabilityGroup[] = [
+  { id: "domains", name: "域名" },
+  { id: "tunnels", name: "通道" },
+  { id: "tokens", name: "令牌" },
+  { id: "accounts", name: "账户" },
+  { id: "audit", name: "审计" },
+  { id: "webrtc", name: "实时音视频" },
+  { id: "invites", name: "邀请" },
+  { id: "capabilities", name: "能力管理" },
+  { id: "settings", name: "设置" },
+];
+
+/** 组 id → 中文组名（供选择器对远端目录做兜底命名）。 */
+export const CAPABILITY_GROUP_NAME: Readonly<Record<string, string>> = Object.fromEntries(
+  CAPABILITY_GROUPS.map((group) => [group.id, group.name]),
+);
+
+/**
+ * 22 项能力目录（设计稿 `permission-picker-design.html` 的 DATA 逐项搬运）。
+ * 修改时保持 7 个只读族说明的语义：read 安全、write 敏感、danger 不可逆。
+ */
+export const CAPABILITY_CATALOG: readonly CapabilityCatalogItem[] = [
+  {
+    slug: "domains:read",
+    name: "查看域名",
+    group: "domains",
+    risk: "read",
+    description: "读取域名列表、DNS 记录与到期时间",
+  },
+  {
+    slug: "domains:write",
+    name: "申请与修改",
+    group: "domains",
+    risk: "write",
+    description: "新增域名、修改解析与回源配置",
+  },
+  {
+    slug: "domains:release",
+    name: "释放域名",
+    group: "domains",
+    risk: "danger",
+    description: "将域名从组织中彻底移除，解析立即失效",
+  },
+  {
+    slug: "tunnels:read",
+    name: "查看通道",
+    group: "tunnels",
+    risk: "read",
+    description: "查看隧道状态、连接与流量统计",
+  },
+  {
+    slug: "tunnels:write",
+    name: "管理通道",
+    group: "tunnels",
+    risk: "write",
+    description: "创建隧道、修改路由与鉴权配置",
+  },
+  {
+    slug: "tunnels:revoke",
+    name: "吊销通道",
+    group: "tunnels",
+    risk: "danger",
+    description: "立即断开连接并吊销隧道凭据",
+  },
+  {
+    slug: "tokens:read",
+    name: "查看令牌",
+    group: "tokens",
+    risk: "read",
+    description: "查看令牌列表、权限范围与最近使用",
+  },
+  {
+    slug: "tokens:write",
+    name: "管理令牌",
+    group: "tokens",
+    risk: "write",
+    description: "签发新令牌或撤销现有令牌",
+  },
+  {
+    slug: "accounts:read",
+    name: "查看账号",
+    group: "accounts",
+    risk: "read",
+    description: "读取成员资料、角色与登录记录",
+  },
+  {
+    slug: "accounts:write",
+    name: "修改账号",
+    group: "accounts",
+    risk: "write",
+    description: "调整角色、资料与所属组织",
+  },
+  {
+    slug: "accounts:ban",
+    name: "封禁账号",
+    group: "accounts",
+    risk: "danger",
+    description: "禁止登录并断开全部活动会话",
+  },
+  {
+    slug: "accounts:reset",
+    name: "重置凭据",
+    group: "accounts",
+    risk: "danger",
+    description: "强制重置密码与二次验证设备",
+  },
+  {
+    slug: "audit:read",
+    name: "查看审计日志",
+    group: "audit",
+    risk: "read",
+    description: "检索操作记录、来源 IP 与设备指纹",
+  },
+  {
+    slug: "webrtc:read",
+    name: "查看音视频",
+    group: "webrtc",
+    risk: "read",
+    description: "查看房间、参与者与用量统计",
+  },
+  {
+    slug: "webrtc:issue",
+    name: "签发音视频凭证",
+    group: "webrtc",
+    risk: "write",
+    description: "为客户端签发实时音视频访问 Token",
+  },
+  {
+    slug: "invites:read",
+    name: "查看邀请",
+    group: "invites",
+    risk: "read",
+    description: "查看邀请码、兑换状态与来源",
+  },
+  {
+    slug: "invites:write",
+    name: "创建邀请",
+    group: "invites",
+    risk: "write",
+    description: "生成邀请码并预置成员能力",
+  },
+  {
+    slug: "invites:revoke",
+    name: "吊销邀请",
+    group: "invites",
+    risk: "danger",
+    description: "使未兑换的邀请码立即失效",
+  },
+  {
+    slug: "capabilities:read",
+    name: "查看能力分配",
+    group: "capabilities",
+    risk: "read",
+    description: "读取账号的能力清单与继承关系",
+  },
+  {
+    slug: "capabilities:write",
+    name: "修改能力分配",
+    group: "capabilities",
+    risk: "danger",
+    description: "调整任意账号的能力，等同权限管理员",
+  },
+  {
+    slug: "settings:read",
+    name: "查看设置",
+    group: "settings",
+    risk: "read",
+    description: "读取组织、项目与安全设置",
+  },
+  {
+    slug: "settings:write",
+    name: "修改设置",
+    group: "settings",
+    risk: "write",
+    description: "修改组织级配置与安全策略",
+  },
+];
+
+export const CAPABILITY_CATALOG_BY_SLUG: ReadonlyMap<string, CapabilityCatalogItem> = new Map(
+  CAPABILITY_CATALOG.map((item) => [item.slug, item]),
+);
+
+export function capabilityBySlug(slug: string): CapabilityCatalogItem | undefined {
+  return CAPABILITY_CATALOG_BY_SLUG.get(slug);
+}
+
+export function isRead(item: Pick<CapabilityCatalogItem, "risk">): boolean {
+  return item.risk === "read";
+}
+
+export function isWrite(item: Pick<CapabilityCatalogItem, "risk">): boolean {
+  return item.risk === "write";
+}
+
+export function isDanger(item: Pick<CapabilityCatalogItem, "risk">): boolean {
+  return item.risk === "danger";
+}
+
+export type CapabilityGroupWithItems<T> = {
+  id: string;
+  name: string;
+  items: T[];
+};
+
+/**
+ * 按资源组聚合（只返回有成员的组）。
+ * 顺序：`CAPABILITY_GROUPS` 的目录顺序优先；远端出现未知组时按首次出现顺序追加。
+ * `groupNames` 用于给未知组兜底命名（缺省回退组 id）。
+ */
+export function groupCapabilities<T extends { group: string }>(
+  items: readonly T[],
+  groupNames: Readonly<Record<string, string>> = CAPABILITY_GROUP_NAME,
+): CapabilityGroupWithItems<T>[] {
+  const buckets = new Map<string, T[]>();
+  for (const item of items) {
+    const bucket = buckets.get(item.group);
+    if (bucket) bucket.push(item);
+    else buckets.set(item.group, [item]);
+  }
+
+  const ordered: CapabilityGroupWithItems<T>[] = [];
+  for (const group of CAPABILITY_GROUPS) {
+    const bucket = buckets.get(group.id);
+    if (bucket && bucket.length > 0) {
+      ordered.push({ id: group.id, name: group.name, items: bucket });
+      buckets.delete(group.id);
+    }
+  }
+  for (const [id, bucket] of buckets) {
+    if (bucket.length > 0) ordered.push({ id, name: groupNames[id] ?? id, items: bucket });
+  }
+  return ordered;
+}

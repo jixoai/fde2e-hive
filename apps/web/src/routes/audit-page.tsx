@@ -12,7 +12,6 @@
 // `ScopeSwitcher` 经 `useScope()` 决定，页面内不再提供第二个「全站」开关。
 import { useEffect, useMemo, useState } from "react";
 import {
-  ChevronDownIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
   EyeIcon,
@@ -23,12 +22,12 @@ import {
 } from "lucide-react";
 import { useNavigate } from "react-router";
 
+import { ErrorBlock } from "@/components/blocks/error-block";
 import { PageHeader } from "@/components/blocks/page-header";
 import { StatusBadge } from "@/components/blocks/status-badge";
-import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
+import { Collapsible, CollapsibleContent } from "@/components/ui/collapsible";
 import {
   Empty,
   EmptyContent,
@@ -266,15 +265,7 @@ function AuditEmptyState({ filtered, onReset }: { filtered: boolean; onReset: ()
 }
 
 function ErrorCodeDetails({ code }: { code: string }) {
-  return (
-    <Collapsible className="mt-2">
-      <CollapsibleTrigger className="inline-flex items-center gap-1 text-xs underline-offset-4 hover:underline">
-        技术详情
-        <ChevronDownIcon className="size-3" />
-      </CollapsibleTrigger>
-      <CollapsibleContent className="mt-1 font-mono text-xs">错误码：{code}</CollapsibleContent>
-    </Collapsible>
-  );
+  return <span>错误码：{code}</span>;
 }
 
 /**
@@ -338,16 +329,12 @@ function AuditErrorState({
         ? "全站审计仅管理员可读；可切回「我的资产」，查看你本人发起的操作。"
         : "当前账号没有读取审计记录的权限；如需开通请联系管理员。";
     return (
-      <Empty className="border">
-        <EmptyHeader>
-          <EmptyMedia variant="icon">
-            <ShieldAlertIcon />
-          </EmptyMedia>
-          <EmptyTitle>{title}</EmptyTitle>
-          <EmptyDescription>{description}</EmptyDescription>
-        </EmptyHeader>
-        <EmptyContent>
-          {tokenScope ? (
+      <ErrorBlock
+        icon={<ShieldAlertIcon />}
+        title={title}
+        message={description}
+        actions={
+          tokenScope ? (
             <TokenScopeRelogin />
           ) : needsAdmin ? (
             <Button variant="outline" onClick={onSwitchToMine}>
@@ -358,25 +345,25 @@ function AuditErrorState({
               <RefreshCcwIcon data-icon="inline-start" />
               重试
             </Button>
-          )}
-          {code ? <ErrorCodeDetails code={code} /> : null}
-        </EmptyContent>
-      </Empty>
+          )
+        }
+        details={code ? <ErrorCodeDetails code={code} /> : undefined}
+      />
     );
   }
 
   return (
-    <Alert variant="destructive">
-      <AlertTitle>审计日志加载失败</AlertTitle>
-      <AlertDescription>
-        <p>{error instanceof Error ? error.message : "请稍后重试"}</p>
-        <Button variant="outline" size="sm" className="mt-3" onClick={onRetry}>
+    <ErrorBlock
+      title="审计日志加载失败"
+      message={error instanceof Error ? error.message : "请稍后重试"}
+      actions={
+        <Button variant="outline" size="sm" onClick={onRetry}>
           <RefreshCcwIcon data-icon="inline-start" />
           重试
         </Button>
-        {code ? <ErrorCodeDetails code={code} /> : null}
-      </AlertDescription>
-    </Alert>
+      }
+      details={code ? <ErrorCodeDetails code={code} /> : undefined}
+    />
   );
 }
 

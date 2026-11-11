@@ -7,24 +7,27 @@
 // 契约沿用 `lib/api.ts`（GET/POST /api/tunnels、DELETE /api/tunnels/:id）——后端无搜索/
 // 排序参数，故本页**不呈现**搜索框与表头排序（禁假数据；design §3.2）。
 import { useEffect, useState } from "react";
-import { format } from "date-fns";
 import {
   CableIcon,
-  ChevronDownIcon,
-  CloudOffIcon,
   CopyIcon,
   ExternalLinkIcon,
   PlusIcon,
   RefreshCcwIcon,
   Trash2Icon,
-  TriangleAlertIcon,
 } from "lucide-react";
 import { Link } from "react-router";
 import { toast } from "sonner";
 
 import { ConfirmDestructive } from "@/components/blocks/confirm-destructive";
+import {
+  CopyableId,
+  copyToClipboard,
+} from "@/components/blocks/copy-button";
 import { DataPagination } from "@/components/blocks/data-pagination";
 import { EmptyState } from "@/components/blocks/empty-state";
+import { ErrorBlock } from "@/components/blocks/error-block";
+import { ListPageLayout } from "@/components/blocks/list-page-layout";
+import { OneTimeSecretDialog } from "@/components/blocks/one-time-secret-dialog";
 import { PageHeader } from "@/components/blocks/page-header";
 import { RowActions } from "@/components/blocks/row-actions";
 import { StatusBadge } from "@/components/blocks/status-badge";
@@ -33,7 +36,6 @@ import { Toolbar } from "@/components/blocks/toolbar";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import {
   Dialog,
   DialogContent,
@@ -43,14 +45,6 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { DropdownMenuItem, DropdownMenuSeparator } from "@/components/ui/dropdown-menu";
-import {
-  Empty,
-  EmptyContent,
-  EmptyDescription,
-  EmptyHeader,
-  EmptyMedia,
-  EmptyTitle,
-} from "@/components/ui/empty";
 import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import {
@@ -71,9 +65,9 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { Textarea } from "@/components/ui/textarea";
 import { ApiError, type CreateTunnelResponse, type TunnelChannel, type TunnelStatus } from "@/lib/api";
 import { errorMessage } from "@/lib/errors";
+import { formatDateTime } from "@/lib/format";
 import {
   useCreateTunnel,
   useMe,
@@ -96,19 +90,6 @@ const statusLabel: Record<TunnelStatus, string> = {
   expired: "已过期",
 };
 
-function formatTime(value: string): string {
-  return format(new Date(value), "yyyy-MM-dd HH:mm");
-}
-
-async function copyText(text: string, label: string): Promise<void> {
-  try {
-    await navigator.clipboard.writeText(text);
-    toast.success(label);
-  } catch {
-    toast.error("复制失败，请手动选择并复制");
-  }
-}
-
 /** 创建通道的错误人话化：E_UNAVAILABLE 不把「隧道服务」原句铺到正文。 */
 function tunnelErrorMessage(error: unknown): string {
   if (error instanceof ApiError && error.code === "E_UNAVAILABLE") {
@@ -120,55 +101,35 @@ function tunnelErrorMessage(error: unknown): string {
 /**
  * 通道页专用错误态（基线 §3）：整块替换内容区（含筛选/表头），
  * 人话标题 + 影响面 + 重试主按钮 + 状态/联系入口，错误码与原句折叠进「技术详情」。
+ * 结构走共享 `ErrorBlock`（分型/技术详情折叠单源），本页只覆盖文案与动作。
  */
 function TunnelsErrorState({ error, onRetry }: { error: unknown; onRetry: () => void }) {
   const apiError = error instanceof ApiError ? error : null;
   const unavailable =
     apiError?.code === "E_UNAVAILABLE" || (apiError !== null && apiError.status >= 500);
-  const title = unavailable ? "通道服务暂时不可用" : "通道加载失败";
-  const description = unavailable
-    ? "创建、查看与吊销通道暂时不可用；你已有的通道和本机 frpc 配置不受影响，服务恢复后即可继续使用。"
-    : "暂时无法读取通道列表。请检查网络后重试；若持续失败请联系管理员。";
-  const rawMessage = error instanceof Error ? error.message : null;
 
   return (
-    <div className="flex flex-col gap-4 rounded-xl border border-dashed p-6">
-      <Empty className="border-0 p-0">
-        <EmptyHeader>
-          <EmptyMedia variant="icon">
-            <CloudOffIcon />
-          </EmptyMedia>
-          <EmptyTitle>{title}</EmptyTitle>
-          <EmptyDescription>{description}</EmptyDescription>
-        </EmptyHeader>
-        <EmptyContent>
-          <div className="flex flex-wrap items-center justify-center gap-2">
-            <Button onClick={onRetry}>
-              <RefreshCcwIcon data-icon="inline-start" />
-              重试
-            </Button>
-            <Button variant="outline" render={<Link to="/" />} nativeButton={false}>
-              查看总览
-            </Button>
-          </div>
-        </EmptyContent>
-      </Empty>
-      <div className="flex flex-col gap-2 border-t pt-3 text-xs text-muted-foreground">
-        <p>服务恢复状态可到总览查看；持续不可用请联系管理员。</p>
-        {apiError || rawMessage ? (
-          <Collapsible>
-            <CollapsibleTrigger className="inline-flex items-center gap-1 underline-offset-4 hover:underline">
-              技术详情
-              <ChevronDownIcon className="size-3" />
-            </CollapsibleTrigger>
-            <CollapsibleContent className="mt-1 flex flex-col gap-1 font-mono">
-              {apiError ? <span>错误码：{apiError.code}</span> : null}
-              {rawMessage ? <span className="break-all">原始信息：{rawMessage}</span> : null}
-            </CollapsibleContent>
-          </Collapsible>
-        ) : null}
-      </div>
-    </div>
+    <ErrorBlock
+      error={error}
+      title={unavailable ? "通道服务暂时不可用" : "通道加载失败"}
+      message={
+        unavailable
+          ? "创建、查看与吊销通道暂时不可用；你已有的通道和本机 frpc 配置不受影响，服务恢复后即可继续使用。"
+          : "暂时无法读取通道列表。请检查网络后重试；若持续失败请联系管理员。"
+      }
+      hint="服务恢复状态可到总览查看；持续不可用请联系管理员。"
+      actions={
+        <>
+          <Button onClick={onRetry}>
+            <RefreshCcwIcon data-icon="inline-start" />
+            重试
+          </Button>
+          <Button variant="outline" render={<Link to="/" />} nativeButton={false}>
+            查看总览
+          </Button>
+        </>
+      }
+    />
   );
 }
 
@@ -194,61 +155,78 @@ export function TunnelsPage() {
   const [revokeTarget, setRevokeTarget] = useState<TunnelChannel | null>(null);
   const revoke = useRevokeTunnel();
 
+  /* 工具行（筛选/刷新）：错误态整块替换内容区时不渲染（与改版前一致）。 */
+  const toolbar = (
+    <Toolbar>
+      <Select
+        value={list.status}
+        onValueChange={(value) => list.setStatus(value as TunnelStatus | "all")}
+        items={[
+          { label: "全部状态", value: "all" },
+          { label: "生效中", value: "active" },
+          { label: "已吊销", value: "revoked" },
+          { label: "已过期", value: "expired" },
+        ]}
+      >
+        <SelectTrigger className="w-36" aria-label="筛选通道状态">
+          <SelectValue placeholder="全部状态" />
+        </SelectTrigger>
+        <SelectContent>
+          <SelectGroup>
+            <SelectItem value="all">全部状态</SelectItem>
+            <SelectItem value="active">生效中</SelectItem>
+            <SelectItem value="revoked">已吊销</SelectItem>
+            <SelectItem value="expired">已过期</SelectItem>
+          </SelectGroup>
+        </SelectContent>
+      </Select>
+      <Button
+        variant="outline"
+        className="ml-auto"
+        onClick={() => void query.refetch()}
+        disabled={query.isFetching}
+      >
+        {query.isFetching ? (
+          <Spinner data-icon="inline-start" />
+        ) : (
+          <RefreshCcwIcon data-icon="inline-start" />
+        )}
+        刷新
+      </Button>
+    </Toolbar>
+  );
+
   return (
-    <div className="flex flex-col gap-4">
-      <PageHeader
-        title="通道"
-        description="创建通道后按提示在本机运行 frpc，即可把本机服务接入公网；到期自动吊销。"
-        actions={
-          <Button onClick={() => setCreateOpen(true)}>
-            <PlusIcon data-icon="inline-start" />
-            创建通道
-          </Button>
+    <>
+      <ListPageLayout
+        header={
+          <PageHeader
+            title="通道"
+            description="创建通道后按提示在本机运行 frpc，即可把本机服务接入公网；到期自动吊销。"
+            actions={
+              <Button onClick={() => setCreateOpen(true)}>
+                <PlusIcon data-icon="inline-start" />
+                创建通道
+              </Button>
+            }
+          />
         }
-      />
-
-      {query.isError ? (
-        <TunnelsErrorState error={query.error} onRetry={() => void query.refetch()} />
-      ) : (
-        <>
-          <Toolbar>
-            <Select
-              value={list.status}
-              onValueChange={(value) => list.setStatus(value as TunnelStatus | "all")}
-              items={[
-                { label: "全部状态", value: "all" },
-                { label: "生效中", value: "active" },
-                { label: "已吊销", value: "revoked" },
-                { label: "已过期", value: "expired" },
-              ]}
-            >
-              <SelectTrigger className="w-36" aria-label="筛选通道状态">
-                <SelectValue placeholder="全部状态" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectGroup>
-                  <SelectItem value="all">全部状态</SelectItem>
-                  <SelectItem value="active">生效中</SelectItem>
-                  <SelectItem value="revoked">已吊销</SelectItem>
-                  <SelectItem value="expired">已过期</SelectItem>
-                </SelectGroup>
-              </SelectContent>
-            </Select>
-            <Button
-              variant="outline"
-              className="ml-auto"
-              onClick={() => void query.refetch()}
-              disabled={query.isFetching}
-            >
-              {query.isFetching ? (
-                <Spinner data-icon="inline-start" />
-              ) : (
-                <RefreshCcwIcon data-icon="inline-start" />
-              )}
-              刷新
-            </Button>
-          </Toolbar>
-
+        toolbar={query.isError ? undefined : toolbar}
+        isEmpty={total === 0}
+        footer={
+          <DataPagination
+            page={list.page}
+            pageSize={list.pageSize}
+            total={total}
+            hrefFor={list.hrefFor}
+            onPageChange={list.setPage}
+            onPageSizeChange={list.setPageSize}
+          />
+        }
+      >
+        {query.isError ? (
+          <TunnelsErrorState error={query.error} onRetry={() => void query.refetch()} />
+        ) : (
           <div className="overflow-hidden rounded-lg border">
             <Table className="md:min-w-4xl">
               <TableCaption className="sr-only">通道列表</TableCaption>
@@ -310,7 +288,13 @@ export function TunnelsPage() {
                     <TableRow key={channel.id} className="group">
                       <TableCell className="font-mono text-sm">
                         <div className="flex flex-col gap-1">
-                          <span className="break-all md:whitespace-nowrap">{channel.fqdn}</span>
+                          {/* 域名是一级可复制标识：点击即复制全文（不遮码——域名本身不敏感）。 */}
+                          <CopyableId
+                            value={channel.fqdn}
+                            masked={false}
+                            label="复制域名"
+                            className="break-all md:whitespace-nowrap"
+                          />
                           {/* 窄屏列删减：服务/所有者/到期并入主列，避免为次要列横滚。 */}
                           <Badge variant="outline" className="w-fit font-mono md:hidden">
                             {channel.serviceSlug}
@@ -321,7 +305,7 @@ export function TunnelsPage() {
                             </span>
                           ) : null}
                           <span className="text-xs text-muted-foreground md:hidden">
-                            到期 {formatTime(channel.expiresAt)}
+                            到期 {formatDateTime(channel.expiresAt)}
                           </span>
                           {/* 状态也是窄屏主字段：并入主列，窄屏表格只剩「域名 + 操作」两列。 */}
                           <span className="md:hidden">
@@ -353,10 +337,10 @@ export function TunnelsPage() {
                       </TableCell>
                       <TableCell className="text-muted-foreground max-md:hidden">
                         <div className="flex flex-col gap-1 text-xs">
-                          <span>到期 {formatTime(channel.expiresAt)}</span>
-                          <span>创建 {formatTime(channel.createdAt)}</span>
+                          <span>到期 {formatDateTime(channel.expiresAt)}</span>
+                          <span>创建 {formatDateTime(channel.createdAt)}</span>
                           {channel.revokedAt ? (
-                            <span>吊销 {formatTime(channel.revokedAt)}</span>
+                            <span>吊销 {formatDateTime(channel.revokedAt)}</span>
                           ) : null}
                         </div>
                       </TableCell>
@@ -364,7 +348,10 @@ export function TunnelsPage() {
                         <div className="flex justify-end">
                           <RowActions label={`通道 ${channel.fqdn} 的更多操作`}>
                             <DropdownMenuItem
-                              onClick={() => void copyText(channel.fqdn, "已复制域名")}
+                              onClick={() => {
+                                /* 菜单项保持 menuitem 语义（不嵌按钮）；复制与回执走共享 copyToClipboard。 */
+                                void copyToClipboard(channel.fqdn);
+                              }}
                             >
                               <CopyIcon />
                               复制域名
@@ -396,19 +383,8 @@ export function TunnelsPage() {
               </TableBody>
             </Table>
           </div>
-
-          {total > 0 ? (
-            <DataPagination
-              page={list.page}
-              pageSize={list.pageSize}
-              total={total}
-              hrefFor={list.hrefFor}
-              onPageChange={list.setPage}
-              onPageSizeChange={list.setPageSize}
-            />
-          ) : null}
-        </>
-      )}
+        )}
+      </ListPageLayout>
 
       <CreateTunnelDialog
         open={createOpen}
@@ -447,7 +423,7 @@ export function TunnelsPage() {
           });
         }}
       />
-    </div>
+    </>
   );
 }
 
@@ -656,50 +632,32 @@ function TunnelConfigDialog({
   onOpenChange: (open: boolean) => void;
 }) {
   return (
-    <Dialog open={result !== null} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-2xl">
-        <DialogHeader>
-          <DialogTitle>通道已创建 · frpc 配置</DialogTitle>
-          <DialogDescription>
-            在本机安装 frpc，将下面的配置保存为 <span className="font-mono">frpc.toml</span> 并启动；
-            omni 设置向导也支持一键回填。
-          </DialogDescription>
-        </DialogHeader>
-        {result ? (
-          <div className="flex flex-col gap-4">
-            <Alert>
-              <TriangleAlertIcon />
-              <AlertTitle>仅显示一次</AlertTitle>
-              <AlertDescription>
-                关闭后无法再次查看，请复制并通过安全渠道保存；遗失令牌需吊销本通道后重新创建。
-              </AlertDescription>
-            </Alert>
-            <div className="flex flex-col gap-1.5">
-              <span className="text-xs text-muted-foreground">通道域名</span>
-              <span className="break-all font-mono text-sm">{result.channel.fqdn}</span>
-            </div>
-            <Textarea
-              readOnly
-              value={result.frpcToml}
-              className="min-h-72 font-mono"
-              aria-label="frpc 配置"
-            />
-          </div>
-        ) : null}
-        <DialogFooter>
-          <Button variant="outline" onClick={() => onOpenChange(false)}>
-            关闭
-          </Button>
-          <Button
-            onClick={() => {
-              if (result) void copyText(result.frpcToml, "已复制 frpc 配置");
-            }}
-          >
-            <CopyIcon data-icon="inline-start" />
-            复制配置
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+    <OneTimeSecretDialog
+      open={result !== null}
+      onOpenChange={onOpenChange}
+      title="通道已创建 · frpc 配置"
+      description={
+        <>
+          在本机安装 frpc，将下面的配置保存为 <span className="font-mono">frpc.toml</span> 并启动；
+          omni 设置向导也支持一键回填。
+        </>
+      }
+      fields={
+        result
+          ? [
+              { label: "通道域名", value: result.channel.fqdn },
+              {
+                label: "frpc 配置",
+                value: result.frpcToml,
+                multiline: true,
+                copyLabel: "复制配置",
+              },
+            ]
+          : []
+      }
+      note="关闭后无法再次查看，请复制并通过安全渠道保存；遗失令牌需吊销本通道后重新创建。"
+      confirmLabel="关闭"
+      contentClassName="sm:max-w-2xl"
+    />
   );
 }

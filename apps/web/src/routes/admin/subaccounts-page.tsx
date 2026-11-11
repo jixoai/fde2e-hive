@@ -7,7 +7,6 @@
 // 作用域：`我的资产`＝本人的子账号（admin 亦须限定到自身）；`全站`＝全库（仅 admin）。
 // 子账号访问＝权限不足态（官方 Empty + 归位动作，非裸 Alert）。
 import { useEffect, useMemo, useState } from "react";
-import { format } from "date-fns";
 import {
   CopyIcon,
   RefreshCcwIcon,
@@ -17,12 +16,17 @@ import {
   UsersIcon,
 } from "lucide-react";
 import { Link } from "react-router";
-import { toast } from "sonner";
 
+import {
+  CopyableId,
+  copyToClipboard,
+} from "@/components/blocks/copy-button";
 import { DataPagination } from "@/components/blocks/data-pagination";
 import { EmptyState } from "@/components/blocks/empty-state";
 import { ErrorState } from "@/components/blocks/error-state";
+import { ListPageLayout } from "@/components/blocks/list-page-layout";
 import { MobileCardList, MobileCardSkeleton } from "@/components/blocks/mobile-card-list";
+import { OneTimeSecretDialog } from "@/components/blocks/one-time-secret-dialog";
 import { PageHeader } from "@/components/blocks/page-header";
 import { RowActions } from "@/components/blocks/row-actions";
 import { StatusBadge } from "@/components/blocks/status-badge";
@@ -45,7 +49,6 @@ import { Input } from "@/components/ui/input";
 import {
   InputGroup,
   InputGroupAddon,
-  InputGroupButton,
   InputGroupInput,
 } from "@/components/ui/input-group";
 import {
@@ -55,7 +58,6 @@ import {
   ItemDescription,
   ItemTitle,
 } from "@/components/ui/item";
-import { Label } from "@/components/ui/label";
 import {
   Select,
   SelectContent,
@@ -77,6 +79,7 @@ import {
 } from "@/components/ui/table";
 import { ApiError, type SubAccount } from "@/lib/api";
 import { errorMessage } from "@/lib/errors";
+import { formatDateTime } from "@/lib/format";
 import { createdViaLabel } from "@/lib/labels";
 import { useListQueryState, useResetPageOnChange } from "@/lib/list-params";
 import { useAdminAccounts, useCreateSubAccount, useMe, useSubAccounts } from "@/lib/hooks";
@@ -90,19 +93,6 @@ const STICKY_ACTIONS_HEAD = "sticky right-0 border-l bg-surface-header";
 const STICKY_ACTIONS_CELL =
   "sticky right-0 border-l bg-surface-card group-hover:bg-row-hover";
 const USERNAME_PATTERN = /^[a-z0-9]{3,30}$/;
-
-async function copyText(text: string, label: string): Promise<void> {
-  try {
-    await navigator.clipboard.writeText(text);
-    toast.success(label);
-  } catch {
-    toast.error("复制失败，请手动选择并复制");
-  }
-}
-
-function formatTime(value: string): string {
-  return format(new Date(value), "yyyy-MM-dd HH:mm");
-}
 
 /** 状态徽章单源（表格与 390 卡片共用；account 状态语义见 lib/status）。 */
 function statusBadge(account: SubAccount) {
@@ -176,7 +166,10 @@ function SubAccountsList({
   const renderRowActions = (account: SubAccount, size: "icon-sm" | "icon-lg" = "icon-sm") => (
     <RowActions label={`子账号 ${account.username ?? ""} 的更多操作`} size={size}>
       <DropdownMenuItem
-        onClick={() => void copyText(account.username ?? "", "已复制用户名")}
+        onClick={() => {
+          /* 菜单项保持 menuitem 语义（不嵌按钮）；复制与回执走共享 copyToClipboard。 */
+          void copyToClipboard(account.username ?? "");
+        }}
       >
         <CopyIcon />
         复制用户名
@@ -194,64 +187,82 @@ function SubAccountsList({
     </RowActions>
   );
 
-  return (
-    <div className="flex flex-col gap-4">
-      <PageHeader
-        title="子账号"
-        description={
-          limit !== null
-            ? `子账号使用独立用户名与一次性初始密码；能力继承父账号。每个主账号最多 ${limit} 个。`
-            : "子账号使用独立用户名与一次性初始密码；能力继承父账号，可在管理台单独追加。"
-        }
-        actions={
-          <Button onClick={() => setCreateOpen(true)}>
-            <UserPlusIcon data-icon="inline-start" />
-            开通子账号
-          </Button>
-        }
-      />
-
-      <Toolbar>
-        <InputGroup className="w-full max-w-xs">
-          <InputGroupAddon align="inline-start">
-            <SearchIcon />
-          </InputGroupAddon>
-          <InputGroupInput
-            placeholder="搜索用户名或显示名"
-            aria-label="搜索子账号"
-            value={list.searchInput}
-            onChange={(event) => list.setSearchInput(event.target.value)}
-          />
-        </InputGroup>
-        <Button
-          variant="outline"
-          className="ml-auto"
-          onClick={() => void query.refetch()}
-          disabled={query.isFetching}
-        >
-          {query.isFetching ? (
-            <Spinner data-icon="inline-start" />
-          ) : (
-            <RefreshCcwIcon data-icon="inline-start" />
-          )}
-          刷新
-        </Button>
-      </Toolbar>
-
-      {query.isError ? (
-        <ErrorState
-          title="子账号暂时无法加载"
-          message={errorMessage(query.error)}
-          code={query.error instanceof ApiError ? query.error.code : null}
-          onRetry={() => void query.refetch()}
+  /* 工具行（搜索/刷新）：错误态也保留（与改版前一致，错误块替换的是列表区）。 */
+  const toolbar = (
+    <Toolbar>
+      <InputGroup className="w-full max-w-xs">
+        <InputGroupAddon align="inline-start">
+          <SearchIcon />
+        </InputGroupAddon>
+        <InputGroupInput
+          placeholder="搜索用户名或显示名"
+          aria-label="搜索子账号"
+          value={list.searchInput}
+          onChange={(event) => list.setSearchInput(event.target.value)}
         />
-      ) : (
-        <>
-          {query.isPending && items.length === 0 ? (
-            isMobile ? (
-              <MobileCardSkeleton />
-            ) : (
-              <div className="overflow-hidden rounded-lg border">
+      </InputGroup>
+      <Button
+        variant="outline"
+        className="ml-auto"
+        onClick={() => void query.refetch()}
+        disabled={query.isFetching}
+      >
+        {query.isFetching ? (
+          <Spinner data-icon="inline-start" />
+        ) : (
+          <RefreshCcwIcon data-icon="inline-start" />
+        )}
+        刷新
+      </Button>
+    </Toolbar>
+  );
+
+  return (
+    <>
+      <ListPageLayout
+        header={
+          <PageHeader
+            title="子账号"
+            description={
+              limit !== null
+                ? `子账号使用独立用户名与一次性初始密码；能力继承父账号。每个主账号最多 ${limit} 个。`
+                : "子账号使用独立用户名与一次性初始密码；能力继承父账号，可在管理台单独追加。"
+            }
+            actions={
+              <Button onClick={() => setCreateOpen(true)}>
+                <UserPlusIcon data-icon="inline-start" />
+                开通子账号
+              </Button>
+            }
+          />
+        }
+        toolbar={toolbar}
+        isEmpty={total === 0}
+        footer={
+          <DataPagination
+            page={list.page}
+            pageSize={list.pageSize}
+            total={total}
+            hrefFor={list.hrefFor}
+            onPageChange={list.setPage}
+            onPageSizeChange={list.setPageSize}
+          />
+        }
+      >
+        {query.isError ? (
+          <ErrorState
+            title="子账号暂时无法加载"
+            message={errorMessage(query.error)}
+            code={query.error instanceof ApiError ? query.error.code : null}
+            onRetry={() => void query.refetch()}
+          />
+        ) : (
+          <>
+            {query.isPending && items.length === 0 ? (
+              isMobile ? (
+                <MobileCardSkeleton />
+              ) : (
+                <div className="overflow-hidden rounded-lg border">
                 <Table className="min-w-2xl">
                   <TableCaption className="sr-only">子账号列表</TableCaption>
                   <TableHeader className="bg-muted">
@@ -308,7 +319,7 @@ function SubAccountsList({
                           <Badge variant="outline">{createdViaLabel(account.createdVia)}</Badge>
                           {statusBadge(account)}
                           <span className="text-xs text-muted-foreground">
-                            {formatTime(account.createdAt)}
+                            {formatDateTime(account.createdAt)}
                           </span>
                         </div>
                       </ItemContent>
@@ -338,7 +349,13 @@ function SubAccountsList({
                         <TableRow key={account.id} className="group">
                           <TableCell>
                             <div className="flex min-w-0 flex-col">
-                              <span className="truncate font-medium">{account.username}</span>
+                              {/* 用户名是一级可复制标识：点击即复制全文（用户名非敏感，不遮码；保持原字重/字族）。 */}
+                              <CopyableId
+                                value={account.username ?? ""}
+                                masked={false}
+                                label="复制用户名"
+                                className="truncate font-sans font-medium text-foreground"
+                              />
                               <span className="truncate text-xs text-muted-foreground">
                                 {account.displayName}
                               </span>
@@ -354,7 +371,7 @@ function SubAccountsList({
                             <div className="flex items-center gap-2">{statusBadge(account)}</div>
                           </TableCell>
                           <TableCell className="text-muted-foreground">
-                            {formatTime(account.createdAt)}
+                            {formatDateTime(account.createdAt)}
                           </TableCell>
                           <TableCell className={STICKY_ACTIONS_CELL}>
                             <div className="flex justify-end">{renderRowActions(account)}</div>
@@ -365,19 +382,11 @@ function SubAccountsList({
                   </Table>
                 </div>
               )}
-
-              <DataPagination
-                page={list.page}
-                pageSize={list.pageSize}
-                total={total}
-                hrefFor={list.hrefFor}
-                onPageChange={list.setPage}
-                onPageSizeChange={list.setPageSize}
-              />
             </>
           )}
-        </>
-      )}
+          </>
+        )}
+      </ListPageLayout>
 
       <CreateSubAccountDialog
         open={createOpen}
@@ -385,7 +394,7 @@ function SubAccountsList({
         isAdmin={isAdmin}
         limit={limit}
       />
-    </div>
+    </>
   );
 }
 
@@ -476,122 +485,108 @@ function CreateSubAccountDialog({
     );
   };
 
+  /* 关闭即清空一次性明文：避免下次打开先闪一帧旧结果（服务端不会再返回明文）。 */
+  const handleOpenChange = (next: boolean) => {
+    if (!next) setCreated(null);
+    onOpenChange(next);
+  };
+
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-md">
-        {created ? (
-          <>
-            <DialogHeader>
-              <DialogTitle>子账号已创建</DialogTitle>
-              <DialogDescription>
-                以下初始密码仅显示一次，请立即复制并通过安全渠道发给对方；对方首次登录须修改密码。
-              </DialogDescription>
-            </DialogHeader>
-            <div className="flex flex-col gap-2">
-              <Label>用户名</Label>
-              <Input readOnly value={created.username} className="font-mono" />
-              <Label>初始密码</Label>
-              <InputGroup>
-                <InputGroupInput readOnly value={created.password} className="font-mono" />
-                <InputGroupAddon align="inline-end">
-                  <InputGroupButton
-                    aria-label="复制初始密码"
-                    onClick={() => void copyText(created.password, "已复制初始密码")}
-                  >
-                    <CopyIcon />
-                    复制
-                  </InputGroupButton>
-                </InputGroupAddon>
-              </InputGroup>
-              <Alert>
-                <AlertTitle>仅显示一次</AlertTitle>
-                <AlertDescription>关闭本窗口后将无法再次查看该密码。</AlertDescription>
-              </Alert>
-            </div>
-            <DialogFooter>
-              <Button onClick={() => onOpenChange(false)}>完成</Button>
-            </DialogFooter>
-          </>
-        ) : (
-          <>
-            <DialogHeader>
-              <DialogTitle>开通子账号</DialogTitle>
-              <DialogDescription>
-                子账号拥有独立用户名与登录凭证；能力继承父账号，可在管理台单独追加。
-                {limit !== null ? `每个主账号最多 ${limit} 个。` : ""}
-              </DialogDescription>
-            </DialogHeader>
-            {serverError ? (
-              <Alert variant="destructive">
-                <AlertTitle>开通失败</AlertTitle>
-                <AlertDescription>{serverError}</AlertDescription>
-              </Alert>
-            ) : null}
-            <div className="flex flex-col gap-4">
-              {isAdmin ? (
-                <Field>
-                  <FieldLabel htmlFor="sub-parent">父账号</FieldLabel>
-                  <Select
-                    value={parentAccountId}
-                    onValueChange={(value) => setParentAccountId(String(value))}
-                    items={candidates.map((account) => ({
-                      label: `${account.username}（${account.displayName}）`,
-                      value: account.id,
-                    }))}
-                  >
-                    <SelectTrigger id="sub-parent" className="w-full">
-                      <SelectValue placeholder="默认：我自己" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectGroup>
-                        <SelectItem value="self">默认：我自己</SelectItem>
-                        {candidates.map((account) => (
-                          <SelectItem key={account.id} value={account.id}>
-                            {account.username}（{account.displayName}）
-                          </SelectItem>
-                        ))}
-                      </SelectGroup>
-                    </SelectContent>
-                  </Select>
-                  <FieldDescription>
-                    管理员可为任意主账号开通；不选则归属当前管理员账号。
-                  </FieldDescription>
-                </Field>
-              ) : null}
-              <Field data-invalid={fieldError ? true : undefined}>
-                <FieldLabel htmlFor="sub-username">用户名</FieldLabel>
-                <Input
-                  id="sub-username"
-                  placeholder="例如 zhangsan01"
-                  value={username}
-                  aria-invalid={fieldError ? true : undefined}
-                  onChange={(event) => setUsername(event.target.value)}
-                />
-                <FieldDescription>3-30 位小写字母或数字，创建后不可修改。</FieldDescription>
-                <FieldError>{fieldError}</FieldError>
-              </Field>
+    <>
+      <OneTimeSecretDialog
+        open={open && created !== null}
+        onOpenChange={handleOpenChange}
+        title="子账号已创建"
+        description="以下初始密码仅显示一次，请立即复制并通过安全渠道发给对方；对方首次登录须修改密码。"
+        fields={
+          created
+            ? [
+                { label: "用户名", value: created.username },
+                { label: "初始密码", value: created.password },
+              ]
+            : []
+        }
+        note="关闭本窗口后将无法再次查看该密码。"
+      />
+      <Dialog open={open && created === null} onOpenChange={handleOpenChange}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>开通子账号</DialogTitle>
+            <DialogDescription>
+              子账号拥有独立用户名与登录凭证；能力继承父账号，可在管理台单独追加。
+              {limit !== null ? `每个主账号最多 ${limit} 个。` : ""}
+            </DialogDescription>
+          </DialogHeader>
+          {serverError ? (
+            <Alert variant="destructive">
+              <AlertTitle>开通失败</AlertTitle>
+              <AlertDescription>{serverError}</AlertDescription>
+            </Alert>
+          ) : null}
+          <div className="flex flex-col gap-4">
+            {isAdmin ? (
               <Field>
-                <FieldLabel htmlFor="sub-display-name">显示名</FieldLabel>
-                <Input
-                  id="sub-display-name"
-                  placeholder="可选，默认为用户名"
-                  value={displayName}
-                  onChange={(event) => setDisplayName(event.target.value)}
-                />
+                <FieldLabel htmlFor="sub-parent">父账号</FieldLabel>
+                <Select
+                  value={parentAccountId}
+                  onValueChange={(value) => setParentAccountId(String(value))}
+                  items={candidates.map((account) => ({
+                    label: `${account.username}（${account.displayName}）`,
+                    value: account.id,
+                  }))}
+                >
+                  <SelectTrigger id="sub-parent" className="w-full">
+                    <SelectValue placeholder="默认：我自己" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectGroup>
+                      <SelectItem value="self">默认：我自己</SelectItem>
+                      {candidates.map((account) => (
+                        <SelectItem key={account.id} value={account.id}>
+                          {account.username}（{account.displayName}）
+                        </SelectItem>
+                      ))}
+                    </SelectGroup>
+                  </SelectContent>
+                </Select>
+                <FieldDescription>
+                  管理员可为任意主账号开通；不选则归属当前管理员账号。
+                </FieldDescription>
               </Field>
-            </div>
-            <DialogFooter>
-              <Button variant="outline" onClick={() => onOpenChange(false)}>
-                取消
-              </Button>
-              <Button onClick={submit} disabled={createSubAccount.isPending}>
-                {createSubAccount.isPending ? <Spinner data-icon="inline-start" /> : null}
-                开通子账号
-              </Button>
-            </DialogFooter>
-          </>
-        )}
-      </DialogContent>
-    </Dialog>
+            ) : null}
+            <Field data-invalid={fieldError ? true : undefined}>
+              <FieldLabel htmlFor="sub-username">用户名</FieldLabel>
+              <Input
+                id="sub-username"
+                placeholder="例如 zhangsan01"
+                value={username}
+                aria-invalid={fieldError ? true : undefined}
+                onChange={(event) => setUsername(event.target.value)}
+              />
+              <FieldDescription>3-30 位小写字母或数字，创建后不可修改。</FieldDescription>
+              <FieldError>{fieldError}</FieldError>
+            </Field>
+            <Field>
+              <FieldLabel htmlFor="sub-display-name">显示名</FieldLabel>
+              <Input
+                id="sub-display-name"
+                placeholder="可选，默认为用户名"
+                value={displayName}
+                onChange={(event) => setDisplayName(event.target.value)}
+              />
+            </Field>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => onOpenChange(false)}>
+              取消
+            </Button>
+            <Button onClick={submit} disabled={createSubAccount.isPending}>
+              {createSubAccount.isPending ? <Spinner data-icon="inline-start" /> : null}
+              开通子账号
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </>
   );
 }

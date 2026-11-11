@@ -12,16 +12,14 @@
 // 组合层＝shadcn 官方底座件（Card/Button/Alert/Badge/Progress/Textarea/Separator/Skeleton/
 // Spinner/Empty）＋共享件（PageHeader/EmptyState/ErrorState）；不自造容器、不用硬编码色。
 import { useEffect, useMemo, useState } from "react";
-import { format } from "date-fns";
 import {
-  CopyIcon,
   RadioTowerIcon,
   RefreshCcwIcon,
   ShieldCheckIcon,
   TriangleAlertIcon,
 } from "lucide-react";
-import { toast } from "sonner";
 
+import { CopyButton } from "@/components/blocks/copy-button";
 import { EmptyState } from "@/components/blocks/empty-state";
 import { ErrorState } from "@/components/blocks/error-state";
 import { PageHeader } from "@/components/blocks/page-header";
@@ -46,6 +44,7 @@ import { Spinner } from "@/components/ui/spinner";
 import { Textarea } from "@/components/ui/textarea";
 import { ApiError, type WebrtcIceResponse } from "@/lib/api";
 import { errorMessage } from "@/lib/errors";
+import { formatDateTime } from "@/lib/format";
 import { useWebrtcIce } from "@/lib/hooks";
 
 /** 用法片段为**说明性占位**，绝不包含真实凭据（真实值由上方领取结果提供）。 */
@@ -67,15 +66,6 @@ const pc = new RTCPeerConnection({ iceServers });
 const offer = await pc.createOffer();
 await pc.setLocalDescription(offer);
 // 与对端交换 offer/answer 后即可建立连接`;
-
-async function copyText(text: string, label = "已复制") {
-  try {
-    await navigator.clipboard.writeText(text);
-    toast.success(label);
-  } catch {
-    toast.error("复制失败，请手动选择并复制");
-  }
-}
 
 function formatDuration(totalSeconds: number): string {
   const hours = Math.floor(totalSeconds / 3600);
@@ -226,7 +216,7 @@ function CredentialPanel({
           {expired ? "凭证已过期，请重新获取" : `剩余有效期 ${formatDuration(remaining)}`}
         </span>
         <span className="text-xs text-muted-foreground">
-          到期 {format(new Date(result.expiresAt), "yyyy-MM-dd HH:mm:ss")}
+          到期 {formatDateTime(result.expiresAt, { seconds: true })}
         </span>
       </div>
 
@@ -246,15 +236,14 @@ function CredentialPanel({
         <div className="flex flex-wrap items-center justify-between gap-2">
           <span className="text-sm font-medium">iceServers（可直接粘贴到 WebRTC 客户端）</span>
           <div className="flex items-center gap-2">
-            <Button
+            <CopyButton
+              value={json}
+              label="复制 iceServers JSON"
+              showLabel
               variant="outline"
               size="sm"
-              onClick={() => void copyText(json, "已复制 iceServers JSON")}
               disabled={expired}
-            >
-              <CopyIcon data-icon="inline-start" />
-              复制 JSON
-            </Button>
+            />
             <Button size="sm" onClick={onReissue} disabled={pending}>
               {pending ? <Spinner /> : <RefreshCcwIcon data-icon="inline-start" />}
               重新获取
@@ -324,14 +313,7 @@ function SnippetBlock({ label, code }: { label: string; code: string }) {
     <div className="flex flex-col gap-2">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="text-sm font-medium">{label}</span>
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={() => void copyText(code, "已复制配置片段")}
-        >
-          <CopyIcon data-icon="inline-start" />
-          复制
-        </Button>
+        <CopyButton value={code} label="复制配置片段" showLabel variant="outline" size="sm" />
       </div>
       <Textarea readOnly value={code} aria-label={label} className="min-h-32 font-mono" />
     </div>

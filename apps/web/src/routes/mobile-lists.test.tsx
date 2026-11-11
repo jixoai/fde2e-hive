@@ -149,9 +149,9 @@ describe("390 断点卡片化", () => {
     expect(within(list).getAllByRole("listitem")).toHaveLength(1);
     expect(screen.queryByRole("table")).toBeNull();
     expect(screen.getByText("使用 1 / 3")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "复制邀请码 HIVE-AAAA-0001" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "复制邀请码" })).toBeInTheDocument();
     expect(
-      screen.getByRole("button", { name: "邀请码 HIVE-AAAA-0001 的更多操作" }),
+      screen.getByRole("button", { name: "打开邀请码操作菜单" }),
     ).toBeInTheDocument();
   });
 

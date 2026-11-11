@@ -3,11 +3,9 @@
 // 单一展示层：`/audit` 页与总览「最近活动」共用。类型全集见
 // apps/api/src/domain/audit.ts AUTH_EVENT_TYPES；未知类型显示「其他事件」，
 // 原始 type 只在详情「技术信息」区出现（一级视图不铺原始枚举）。
-import { format, formatDistance } from "date-fns";
-import { zhCN } from "date-fns/locale";
-
 import type { AuditEvent } from "@/lib/api";
 import { capabilityLabelInfo } from "@/lib/capability-labels";
+import { formatDateTime, formatRelative } from "@/lib/format";
 import type { StatusTone } from "@/lib/status";
 
 /** 旧版 Badge variant（总览/最近活动仍直接用 Badge；新代码请用 auditTypeStatusTone）。 */
@@ -185,19 +183,16 @@ export function auditIpLabel(ip: string | null): string | null {
   return isLoopbackAddress(address) ? "本机" : "外部网络";
 }
 
-/** 时间显示（本地时区，秒级；审计是事实流，精确到秒即可读） */
+/** 时间显示（本地时区，秒级；审计是事实流，精确到秒即可读）——委托 `lib/format` 单源。 */
 export function formatAuditTime(value: string): string {
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return "—";
-  return format(date, "yyyy-MM-dd HH:mm:ss");
+  return formatDateTime(value, { seconds: true });
 }
 
 /**
  * 相对时间（事件流扫读用；精确时间保留在详情）。
  * `now` 可注入：页面每 60s 用最新时间重算一次，避免长停留页面显示过期相对时间。
+ * 与 `lib/format::formatRelative` 同一 date-fns 配置，措辞逐字一致。
  */
 export function formatAuditRelative(value: string, now: number = Date.now()): string {
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return "—";
-  return formatDistance(date, new Date(now), { addSuffix: true, locale: zhCN });
+  return formatRelative(value, now);
 }

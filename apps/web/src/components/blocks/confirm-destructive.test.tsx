@@ -4,12 +4,27 @@
 //   - 键入式（confirmWord）：不匹配不可确认，匹配后才启用并回调；
 //   - 可逆式（无 confirmWord）：确认即回调；取消只请求关闭、不回调。
 import type { ComponentProps } from "react";
-import { describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 
 import { ConfirmDestructive } from "@/components/blocks/confirm-destructive";
 
 type ConfirmProps = ComponentProps<typeof ConfirmDestructive>;
+
+const writeText = vi.fn<(text: string) => Promise<void>>();
+
+beforeEach(() => {
+  writeText.mockReset();
+  writeText.mockResolvedValue(undefined);
+  Object.defineProperty(navigator, "clipboard", {
+    configurable: true,
+    value: { writeText },
+  });
+});
+
+afterEach(() => {
+  writeText.mockReset();
+});
 
 function renderConfirm(props: Partial<ConfirmProps> = {}) {
   const onOpenChange = vi.fn();
@@ -50,8 +65,16 @@ describe("ConfirmDestructive", () => {
     expect(onConfirm).toHaveBeenCalledWith(undefined);
   });
 
-  it("可逆式：无需键入，确认即回调", async () => {
-    const { onConfirm } = renderConfirm();
+  it("键入目标旁提供复制：点击写入完整目标标识（共享复制件）", async () => {
+    renderConfirm({ confirmWord: "CI 部署" });
+
+    const dialog = await screen.findByRole("alertdialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: "复制 CI 部署" }));
+
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith("CI 部署"));
+  });
+
+  it("可逆式：无需键入，确认即回调", async () => {    const { onConfirm } = renderConfirm();
 
     const dialog = await screen.findByRole("alertdialog");
     expect(within(dialog).queryByRole("textbox")).toBeNull();

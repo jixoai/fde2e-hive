@@ -5,7 +5,6 @@
 //   （改密 / 登出，登出需确认）→ 技术信息折叠（账户 ID、系统邮箱、原始角色）→ 最近活动。
 // 导航 100% 由侧栏承担；本页不再复制侧栏入口。破坏性动作一律不与导航同排。
 import { useState } from "react";
-import { format } from "date-fns";
 import { Link, useNavigate } from "react-router";
 import {
   ChevronDownIcon,
@@ -51,6 +50,7 @@ import { Separator } from "@/components/ui/separator";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
 import { capabilityLabelInfo } from "@/lib/capability-labels";
+import { formatDateTime, formatExpiry } from "@/lib/format";
 import { useLogout, useMe } from "@/lib/hooks";
 import { toneFor } from "@/lib/status";
 
@@ -100,18 +100,6 @@ const CAPABILITY_SOURCE_LABELS: Record<string, string> = {
   plan: "套餐",
   manual: "手动分配",
 };
-
-/** 能力有效期文案：永久 / 有效期至 X / 已过期（时间解析失败不直出 Invalid Date）。 */
-function capabilityExpiryLabel(
-  expiresAt: string | null,
-  now: number,
-): { text: string; expired: boolean } {
-  if (!expiresAt) return { text: "永久有效", expired: false };
-  const ts = new Date(expiresAt).getTime();
-  if (!Number.isFinite(ts)) return { text: "有效期未知", expired: false };
-  if (ts <= now) return { text: `已过期（${format(ts, "yyyy-MM-dd HH:mm")}）`, expired: true };
-  return { text: `有效期至 ${format(ts, "yyyy-MM-dd HH:mm")}`, expired: false };
-}
 
 export function AccountPage() {
   const me = useMe();
@@ -175,7 +163,7 @@ export function AccountPage() {
           <CardHeader>
             <CardTitle className="text-sm">初始密码待修改</CardTitle>
             <CardDescription>
-              初始密码将于 {format(ttlHint, "yyyy-MM-dd HH:mm")} 过期，请尽快修改。
+              初始密码将于 {formatDateTime(ttlHint)} 过期，请尽快修改。
             </CardDescription>
             <CardAction>
               <Button
@@ -224,7 +212,7 @@ export function AccountPage() {
                   : "开放注册"
             }
           />
-          <InfoRow label="创建时间" value={format(new Date(account.createdAt), "yyyy-MM-dd HH:mm")} />
+          <InfoRow label="创建时间" value={formatDateTime(account.createdAt)} />
           {account.kind !== "sub" && (
             <InfoRow
               label="子账号"
@@ -294,7 +282,7 @@ export function AccountPage() {
             <ItemGroup>
               {capabilities.map((capability) => {
                 const info = capabilityLabelInfo(capability.capability);
-                const expiry = capabilityExpiryLabel(capability.expiresAt, now);
+                const expiry = formatExpiry(capability.expiresAt, now);
                 const inherited = capability.inheritedFromParent === true;
                 /* 只换视觉语气、不改 F2 的「来源」文案：过期 warning / 继承 info / 生效 success。 */
                 const sourceMeta = toneFor(
@@ -323,7 +311,7 @@ export function AccountPage() {
                         )}
                       </ItemTitle>
                       <ItemDescription className={expiry.expired ? "text-warning" : undefined}>
-                        {expiry.text}
+                        {expiry.label}
                       </ItemDescription>
                     </ItemContent>
                     <StatusBadge
