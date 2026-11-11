@@ -1,0 +1,612 @@
+package site
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+const testSiteHost = "app-zeta.site.fde2e.com"
+
+// ---------------------------------------------------------------------------
+// fakes / helpers
+// ---------------------------------------------------------------------------
+
+type fakeResolver struct {
+	mu     sync.Mutex
+	routes map[string]*Route
+	err    error
+	calls  int
+}
+
+func newFakeResolver(routes ...*Route) *fakeResolver {
+	r := &fakeResolver{routes: map[string]*Route{}}
+	for _, route := range routes {
+		r.routes[route.Host] = route
+	}
+	return r
+}
+
+func (r *fakeResolver) Resolve(_ context.Context, host string) (*Route, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.calls++
+	if r.err != nil {
+		return nil, r.err
+	}
+	return r.routes[host], nil
+}
+
+func (r *fakeResolver) set(route *Route) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.routes[route.Host] = route
+}
+
+func (r *fakeResolver) callCount() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.calls
+}
+
+type upstreamRecord struct {
+	Method         string
+	URL            string
+	Body           string
+	Host           string
+	ForwardedHost  string
+	ForwardedFor   string
+	ForwardedProto string
+	RequestID      string
+	AcceptEncoding string
+}
+
+type upstreamStub struct {
+	server   *httptest.Server
+	mu       sync.Mutex
+	requests []upstreamRecord
+}
+
+func startUpstreamStub(t *testing.T) *upstreamStub {
+	t.Helper()
+	stub := &upstreamStub{}
+	statusPattern := regexp.MustCompile(`^/status/(\d{3})`)
+	stub.server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		stub.mu.Lock()
+		stub.requests = append(stub.requests, upstreamRecord{
+			Method:         r.Method,
+			URL:            r.URL.RequestURI(),
+			Body:           string(body),
+			Host:           r.Host,
+			ForwardedHost:  r.Header.Get("X-Forwarded-Host"),
+			ForwardedFor:   r.Header.Get("X-Forwarded-For"),
+			ForwardedProto: r.Header.Get("X-Forwarded-Proto"),
+			RequestID:      r.Header.Get("X-Request-ID"),
+			AcceptEncoding: r.Header.Get("Accept-Encoding"),
+		})
+		stub.mu.Unlock()
+
+		if strings.HasPrefix(r.URL.Path, "/slow") {
+			select {
+			case <-time.After(300 * time.Millisecond):
+			case <-r.Context().Done():
+				return
+			}
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Keep-Alive", "timeout=5")
+		payload, _ := json.Marshal(map[string]string{
+			"method": r.Method,
+			"url":    r.URL.RequestURI(),
+			"body":   string(body),
+			"host":   r.Host,
+		})
+		if match := statusPattern.FindStringSubmatch(r.URL.Path); match != nil {
+			status, _ := strconv.Atoi(match[1])
+			w.WriteHeader(status)
+			_, _ = w.Write(payload)
+			return
+		}
+		_, _ = w.Write(payload)
+	}))
+	t.Cleanup(stub.server.Close)
+	return stub
+}
+
+func (s *upstreamStub) recorded() []upstreamRecord {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]upstreamRecord(nil), s.requests...)
+}
+
+func (s *upstreamStub) count() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.requests)
+}
+
+type gatewayFixture struct {
+	gateway *Gateway
+	events  []ErrorEvent
+}
+
+func newGatewayFixture(t *testing.T, resolver Resolver, mutate func(*GatewayConfig)) *gatewayFixture {
+	t.Helper()
+	fixture := &gatewayFixture{}
+	nextID := 0
+	cfg := GatewayConfig{
+		Resolver:        resolver,
+		UpstreamTimeout: time.Second,
+		NewRequestID: func() string {
+			nextID++
+			return fmt.Sprintf("rid-%d", nextID)
+		},
+		OnError: func(event ErrorEvent) { fixture.events = append(fixture.events, event) },
+	}
+	if mutate != nil {
+		mutate(&cfg)
+	}
+	gateway, err := NewGateway(cfg)
+	if err != nil {
+		t.Fatalf("NewGateway: %v", err)
+	}
+	fixture.gateway = gateway
+	return fixture
+}
+
+func doGatewayRequest(gateway *Gateway, method, host, uri, body string, headers map[string]string) *httptest.ResponseRecorder {
+	target := "http://" + host + uri
+	req := httptest.NewRequest(method, target, strings.NewReader(body))
+	req.RemoteAddr = "192.0.2.1:45678"
+	for name, value := range headers {
+		req.Header.Set(name, value)
+	}
+	recorder := httptest.NewRecorder()
+	gateway.ServeHTTP(recorder, req)
+	return recorder
+}
+
+func readGoldenPage(t *testing.T, name string) string {
+	t.Helper()
+	content, err := os.ReadFile(filepath.Join("testdata", name))
+	if err != nil {
+		t.Fatalf("read golden %s: %v", name, err)
+	}
+	return string(content)
+}
+
+func assertBrandedPage(t *testing.T, recorder *httptest.ResponseRecorder, wantStatus int, golden string) {
+	t.Helper()
+	if recorder.Code != wantStatus {
+		t.Fatalf("status = %d, want %d (body: %s)", recorder.Code, wantStatus, recorder.Body.String())
+	}
+	if got := recorder.Header().Get("Content-Type"); got != "text/html; charset=utf-8" {
+		t.Fatalf("content-type = %q", got)
+	}
+	if got := recorder.Header().Get("Cache-Control"); got != "no-store" {
+		t.Fatalf("cache-control = %q", got)
+	}
+	if got := recorder.Header().Get("X-Content-Type-Options"); got != "nosniff" {
+		t.Fatalf("nosniff = %q", got)
+	}
+	if got := recorder.Header().Get("Referrer-Policy"); got != "no-referrer" {
+		t.Fatalf("referrer-policy = %q", got)
+	}
+	if got := recorder.Header().Get("X-Request-ID"); got == "" {
+		t.Fatalf("missing X-Request-ID")
+	}
+	if got := recorder.Body.String(); got != readGoldenPage(t, golden) {
+		t.Fatalf("branded page differs from Node golden %s\n--- got ---\n%s", golden, got)
+	}
+}
+
+// ---------------------------------------------------------------------------
+// proxy behaviour
+// ---------------------------------------------------------------------------
+
+func TestUpstreamRouteForwardsRequestAndRewritesHost(t *testing.T) {
+	upstream := startUpstreamStub(t)
+	resolver := newFakeResolver(&Route{
+		Host:    testSiteHost,
+		Kind:    KindUpstream,
+		Target:  upstream.server.URL + "/base",
+		Version: 7,
+	})
+	fixture := newGatewayFixture(t, resolver, nil)
+
+	recorder := doGatewayRequest(fixture.gateway, http.MethodPost, testSiteHost, "/hello/world?a=1&b=2",
+		`{"ok":true}`, map[string]string{
+			"Content-Type":      "application/json",
+			"X-Forwarded-For":   "203.0.113.9",
+			"X-Forwarded-Proto": "https",
+		})
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("status = %d body=%s", recorder.Code, recorder.Body.String())
+	}
+
+	records := upstream.recorded()
+	if len(records) != 1 {
+		t.Fatalf("upstream requests = %d, want 1", len(records))
+	}
+	got := records[0]
+	if got.Method != http.MethodPost {
+		t.Errorf("method = %q", got.Method)
+	}
+	if got.URL != "/base/hello/world?a=1&b=2" {
+		t.Errorf("url = %q", got.URL)
+	}
+	if got.Body != `{"ok":true}` {
+		t.Errorf("body = %q", got.Body)
+	}
+	if want := strings.TrimPrefix(upstream.server.URL, "http://"); got.Host != want {
+		t.Errorf("upstream Host = %q, want %q (upstream routes rewrite Host)", got.Host, want)
+	}
+	if got.ForwardedHost != testSiteHost {
+		t.Errorf("X-Forwarded-Host = %q", got.ForwardedHost)
+	}
+	if got.ForwardedFor != "203.0.113.9, 192.0.2.1" {
+		t.Errorf("X-Forwarded-For = %q", got.ForwardedFor)
+	}
+	if got.ForwardedProto != "https" {
+		t.Errorf("X-Forwarded-Proto = %q", got.ForwardedProto)
+	}
+	if got.RequestID == "" {
+		t.Errorf("upstream did not receive X-Request-ID")
+	}
+	if responseID := recorder.Header().Get("X-Request-ID"); responseID == "" || responseID != got.RequestID {
+		t.Errorf("response X-Request-ID = %q, upstream saw %q", responseID, got.RequestID)
+	}
+	if version := recorder.Header().Get("X-Site-Route-Version"); version != "7" {
+		t.Errorf("X-Site-Route-Version = %q", version)
+	}
+	// Node's upstream branch strips content-encoding/content-length because
+	// undici decompresses the body.
+	if length := recorder.Header().Get("Content-Length"); length != "" {
+		t.Errorf("Content-Length should be stripped for upstream routes, got %q", length)
+	}
+	// Hop-by-hop response headers never reach the client.
+	if keepAlive := recorder.Header().Get("Keep-Alive"); keepAlive != "" {
+		t.Errorf("Keep-Alive leaked: %q", keepAlive)
+	}
+	// The browser body is intact.
+	var payload map[string]string
+	if err := json.Unmarshal(recorder.Body.Bytes(), &payload); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if payload["url"] != "/base/hello/world?a=1&b=2" {
+		t.Errorf("client response url = %q", payload["url"])
+	}
+}
+
+func TestChannelRoutePreservesSiteHost(t *testing.T) {
+	upstream := startUpstreamStub(t)
+	resolver := newFakeResolver(&Route{
+		Host:   testSiteHost,
+		Kind:   KindChannel,
+		Target: upstream.server.URL,
+	})
+	fixture := newGatewayFixture(t, resolver, nil)
+
+	recorder := doGatewayRequest(fixture.gateway, http.MethodGet, testSiteHost, "/x?q=1", "", nil)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("status = %d body=%s", recorder.Code, recorder.Body.String())
+	}
+	records := upstream.recorded()
+	if len(records) != 1 {
+		t.Fatalf("upstream requests = %d", len(records))
+	}
+	if records[0].Host != testSiteHost {
+		t.Errorf("channel Host = %q, want site host %q", records[0].Host, testSiteHost)
+	}
+	if records[0].AcceptEncoding != "identity" {
+		t.Errorf("channel Accept-Encoding = %q, want identity", records[0].AcceptEncoding)
+	}
+	// Channel responses keep the upstream length/encoding.
+	if length := recorder.Header().Get("Content-Length"); length == "" {
+		t.Errorf("Content-Length should be preserved for channel routes")
+	}
+}
+
+func TestGatewayACCEPTsHostWithPort(t *testing.T) {
+	upstream := startUpstreamStub(t)
+	resolver := newFakeResolver(&Route{Host: testSiteHost, Kind: KindUpstream, Target: upstream.server.URL})
+	fixture := newGatewayFixture(t, resolver, nil)
+	hostWithPort := testSiteHost + ":15440"
+
+	recorder := doGatewayRequest(fixture.gateway, http.MethodGet, hostWithPort, "/", "", nil)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("status = %d body=%s", recorder.Code, recorder.Body.String())
+	}
+	if got := upstream.recorded()[0].ForwardedHost; got != hostWithPort {
+		t.Errorf("X-Forwarded-Host = %q, want raw host %q", got, hostWithPort)
+	}
+}
+
+func TestGatewayPassesUpstreamErrorStatusThrough(t *testing.T) {
+	upstream := startUpstreamStub(t)
+	resolver := newFakeResolver(&Route{Host: testSiteHost, Kind: KindUpstream, Target: upstream.server.URL})
+	fixture := newGatewayFixture(t, resolver, nil)
+
+	recorder := doGatewayRequest(fixture.gateway, http.MethodGet, testSiteHost, "/status/503", "", nil)
+	if recorder.Code != http.StatusServiceUnavailable {
+		t.Fatalf("status = %d, want 503", recorder.Code)
+	}
+	if len(fixture.events) != 0 {
+		t.Fatalf("5xx passthrough must not produce a gateway error event: %+v", fixture.events)
+	}
+}
+
+// ---------------------------------------------------------------------------
+// failures / branded pages
+// ---------------------------------------------------------------------------
+
+func TestInvalidHostReturnsBranded404(t *testing.T) {
+	upstream := startUpstreamStub(t)
+	resolver := newFakeResolver()
+	fixture := newGatewayFixture(t, resolver, nil)
+
+	recorder := doGatewayRequest(fixture.gateway, http.MethodGet, "bad_host.example.com", "/", "", nil)
+	assertBrandedPage(t, recorder, http.StatusNotFound, "404-invalid-host.html")
+	if resolver.callCount() != 0 {
+		t.Errorf("invalid host must not hit the resolver")
+	}
+	if upstream.count() != 0 {
+		t.Errorf("invalid host must not hit an upstream")
+	}
+	if len(fixture.events) != 1 || fixture.events[0].Reason != "invalid_host" {
+		t.Errorf("events = %+v", fixture.events)
+	}
+}
+
+func TestUnregisteredHostReturnsBranded404(t *testing.T) {
+	upstream := startUpstreamStub(t)
+	fixture := newGatewayFixture(t, newFakeResolver(), nil)
+
+	recorder := doGatewayRequest(fixture.gateway, http.MethodGet, "app-nobody.site.fde2e.com", "/", "", nil)
+	assertBrandedPage(t, recorder, http.StatusNotFound, "404-unregistered.html")
+	if upstream.count() != 0 {
+		t.Errorf("unregistered host must not hit an upstream")
+	}
+	if len(fixture.events) != 1 || fixture.events[0].Reason != "unregistered" || fixture.events[0].Host != "app-nobody.site.fde2e.com" {
+		t.Errorf("events = %+v", fixture.events)
+	}
+}
+
+func TestResolverFailureReturnsBranded500(t *testing.T) {
+	fixture := newGatewayFixture(t, &fakeResolver{err: errors.New("db down")}, nil)
+	recorder := doGatewayRequest(fixture.gateway, http.MethodGet, testSiteHost, "/", "", nil)
+	assertBrandedPage(t, recorder, http.StatusInternalServerError, "500-internal.html")
+}
+
+func TestInvalidTargetReturnsBranded502(t *testing.T) {
+	for name, target := range map[string]string{
+		"empty":    "",
+		"bad":      "not-a-url",
+		"scheme":   "ftp://example.com",
+		"no-host":  "http://",
+		"userinfo": "http://user:pass@example.com",
+		"metadata": "http://169.254.169.254/latest/meta-data",
+	} {
+		t.Run(name, func(t *testing.T) {
+			route := &Route{Host: testSiteHost, Kind: KindUpstream, Target: target}
+			fixture := newGatewayFixture(t, newFakeResolver(route), nil)
+			recorder := doGatewayRequest(fixture.gateway, http.MethodGet, testSiteHost, "/", "", nil)
+			assertBrandedPage(t, recorder, http.StatusBadGateway, "502-upstream-config.html")
+			if len(fixture.events) != 1 || fixture.events[0].Reason != "invalid_target" {
+				t.Errorf("events = %+v", fixture.events)
+			}
+		})
+	}
+}
+
+func TestUnreachableUpstreamReturnsBranded502(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	deadAddr := listener.Addr().String()
+	_ = listener.Close()
+
+	route := &Route{Host: testSiteHost, Kind: KindUpstream, Target: "http://" + deadAddr}
+	fixture := newGatewayFixture(t, newFakeResolver(route), nil)
+	recorder := doGatewayRequest(fixture.gateway, http.MethodGet, testSiteHost, "/", "", nil)
+	assertBrandedPage(t, recorder, http.StatusBadGateway, "502-unreachable.html")
+	if len(fixture.events) != 1 || fixture.events[0].Reason != "upstream_error" {
+		t.Errorf("events = %+v", fixture.events)
+	}
+}
+
+func TestSlowUpstreamReturnsBranded504(t *testing.T) {
+	upstream := startUpstreamStub(t)
+	route := &Route{Host: testSiteHost, Kind: KindUpstream, Target: upstream.server.URL + "/slow"}
+	fixture := newGatewayFixture(t, newFakeResolver(route), func(cfg *GatewayConfig) {
+		cfg.UpstreamTimeout = 50 * time.Millisecond
+	})
+	recorder := doGatewayRequest(fixture.gateway, http.MethodGet, testSiteHost, "/", "", nil)
+	assertBrandedPage(t, recorder, http.StatusGatewayTimeout, "504-timeout.html")
+	if len(fixture.events) != 1 || fixture.events[0].Reason != "timeout" {
+		t.Errorf("events = %+v", fixture.events)
+	}
+}
+
+func TestHealthz(t *testing.T) {
+	fixture := newGatewayFixture(t, newFakeResolver(), nil)
+	recorder := doGatewayRequest(fixture.gateway, http.MethodGet, "127.0.0.1:15440", "/healthz", "", nil)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("status = %d", recorder.Code)
+	}
+	if got := recorder.Body.String(); got != `{"ok":true}` {
+		t.Fatalf("body = %q", got)
+	}
+	if got := recorder.Header().Get("Content-Type"); !strings.HasPrefix(got, "application/json") {
+		t.Fatalf("content-type = %q", got)
+	}
+	if fixture.gateway != nil && len(fixture.events) != 0 {
+		t.Fatalf("healthz must not produce gateway events")
+	}
+}
+
+// ---------------------------------------------------------------------------
+// cache semantics
+// ---------------------------------------------------------------------------
+
+type countingResolver struct {
+	mu     sync.Mutex
+	routes map[string]*Route
+	calls  map[string]int
+}
+
+func newCountingResolver(routes ...*Route) *countingResolver {
+	resolver := &countingResolver{routes: map[string]*Route{}, calls: map[string]int{}}
+	for _, route := range routes {
+		resolver.routes[route.Host] = route
+	}
+	return resolver
+}
+
+func (r *countingResolver) Resolve(_ context.Context, host string) (*Route, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.calls[host]++
+	return r.routes[host], nil
+}
+
+func (r *countingResolver) set(route *Route) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.routes[route.Host] = route
+}
+
+func (r *countingResolver) callsFor(host string) int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.calls[host]
+}
+
+func TestCachePositiveTTLAndInvalidate(t *testing.T) {
+	clock := time.Unix(1_700_000_000, 0)
+	resolver := newCountingResolver(&Route{Host: testSiteHost, Kind: KindUpstream, Target: "http://first"})
+	cache := NewCache(resolver, time.Second)
+	cache.SetClock(func() time.Time { return clock })
+
+	for i := 0; i < 3; i++ {
+		route, err := cache.Resolve(context.Background(), testSiteHost)
+		if err != nil || route == nil || route.Target != "http://first" {
+			t.Fatalf("resolve %d: %+v %v", i, route, err)
+		}
+	}
+	if calls := resolver.callsFor(testSiteHost); calls != 1 {
+		t.Fatalf("resolver calls = %d, want 1 (cache hit)", calls)
+	}
+
+	// Underlying change is not visible until the TTL elapses.
+	resolver.set(&Route{Host: testSiteHost, Kind: KindUpstream, Target: "http://second"})
+	route, _ := cache.Resolve(context.Background(), testSiteHost)
+	if route.Target != "http://first" {
+		t.Fatalf("cache did not hold the old route: %q", route.Target)
+	}
+	clock = clock.Add(1100 * time.Millisecond)
+	route, _ = cache.Resolve(context.Background(), testSiteHost)
+	if route.Target != "http://second" {
+		t.Fatalf("cache did not refresh after TTL: %q", route.Target)
+	}
+
+	// Explicit invalidation is the write-side hook.
+	resolver.set(&Route{Host: testSiteHost, Kind: KindUpstream, Target: "http://third"})
+	cache.Invalidate(testSiteHost)
+	route, _ = cache.Resolve(context.Background(), testSiteHost)
+	if route.Target != "http://third" {
+		t.Fatalf("invalidate did not take effect: %q", route.Target)
+	}
+}
+
+func TestCacheNegativeResults(t *testing.T) {
+	resolver := newCountingResolver()
+	cache := NewCache(resolver, time.Minute)
+	for i := 0; i < 3; i++ {
+		route, err := cache.Resolve(context.Background(), "app-nobody.site.fde2e.com")
+		if err != nil || route != nil {
+			t.Fatalf("resolve %d: %+v %v", i, route, err)
+		}
+	}
+	if calls := resolver.callsFor("app-nobody.site.fde2e.com"); calls != 1 {
+		t.Fatalf("negative entries must be cached: calls = %d", calls)
+	}
+}
+
+func TestCacheDisabledWhenTTLZero(t *testing.T) {
+	resolver := newCountingResolver(&Route{Host: testSiteHost, Kind: KindUpstream, Target: "http://x"})
+	cache := NewCache(resolver, 0)
+	for i := 0; i < 3; i++ {
+		if _, err := cache.Resolve(context.Background(), testSiteHost); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if calls := resolver.callsFor(testSiteHost); calls != 3 {
+		t.Fatalf("TTL 0 must disable caching: calls = %d", calls)
+	}
+}
+
+func TestCacheDoesNotCacheErrors(t *testing.T) {
+	calls := 0
+	cache := NewCache(resolverFunc(func(context.Context, string) (*Route, error) {
+		calls++
+		return nil, errors.New("db down")
+	}), time.Minute)
+	for i := 0; i < 2; i++ {
+		if _, err := cache.Resolve(context.Background(), testSiteHost); err == nil {
+			t.Fatal("expected error")
+		}
+	}
+	if calls != 2 {
+		t.Fatalf("errors must not be cached: calls = %d", calls)
+	}
+}
+
+type resolverFunc func(context.Context, string) (*Route, error)
+
+func (f resolverFunc) Resolve(ctx context.Context, host string) (*Route, error) { return f(ctx, host) }
+
+func TestGatewayCacheEndToEnd(t *testing.T) {
+	first := startUpstreamStub(t)
+	second := startUpstreamStub(t)
+	resolver := newCountingResolver(&Route{Host: testSiteHost, Kind: KindUpstream, Target: first.server.URL + "/one"})
+	clock := time.Unix(1_700_000_000, 0)
+	cache := NewCache(resolver, time.Second)
+	cache.SetClock(func() time.Time { return clock })
+	fixture := newGatewayFixture(t, cache, nil)
+
+	recorder := doGatewayRequest(fixture.gateway, http.MethodGet, testSiteHost, "/x", "", nil)
+	if recorder.Code != http.StatusOK || !strings.Contains(recorder.Body.String(), "/one/x") {
+		t.Fatalf("first response: %d %s", recorder.Code, recorder.Body.String())
+	}
+
+	resolver.set(&Route{Host: testSiteHost, Kind: KindUpstream, Target: second.server.URL + "/two"})
+	recorder = doGatewayRequest(fixture.gateway, http.MethodGet, testSiteHost, "/x", "", nil)
+	if !strings.Contains(recorder.Body.String(), "/one/x") {
+		t.Fatalf("cache should still serve the first target: %s", recorder.Body.String())
+	}
+	if calls := resolver.callsFor(testSiteHost); calls != 1 {
+		t.Fatalf("resolver calls = %d, want 1", calls)
+	}
+
+	clock = clock.Add(1100 * time.Millisecond)
+	recorder = doGatewayRequest(fixture.gateway, http.MethodGet, testSiteHost, "/x", "", nil)
+	if !strings.Contains(recorder.Body.String(), "/two/x") {
+		t.Fatalf("cache should refresh after TTL: %s", recorder.Body.String())
+	}
+}

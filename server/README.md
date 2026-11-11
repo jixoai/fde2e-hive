@@ -25,6 +25,8 @@ server/
 ├─ cmd/hive/
 │  ├─ main.go                         # 单入口：serve / migrate / bootstrap-admin / spec / version
 │  └─ spec.go                         # spec emit|check 子命令
+├─ cmd/hive-worker/
+│  └─ main.go                         # 数据面独立二进制：site / turn（只做进程装配）
 ├─ internal/
 │  ├─ config/                         # 环境变量解析 + 校验 + slog JSON 日志级别
 │  ├─ logging/                        # slog JSON handler
@@ -38,7 +40,10 @@ server/
 │  ├─ apierr/                         # 统一错误体 + 错误码单源（OpenAPI enum 派生）
 │  ├─ spec/                           # OpenAPI emit/check（漂移门）
 │  ├─ bootstrap/                      # bootstrap-admin 领域逻辑（建号/提升/审计同事务）
-│  └─ httpapi/                        # chi + huma：健康探针 + 会话中间件 + 四个 BFF 端点
+│  ├─ httpapi/                        # chi + huma：健康探针 + 会话中间件 + 四个 BFF 端点
+│  └─ edge/                           # 数据面（D4）
+│     ├─ site/                        # 租户站点：Host 解析 + domains 解析/1s 缓存 + stdlib 反代 + 品牌错误页
+│     └─ webrtc/                      # TURN：coturn REST 凭证 + 只读配额解析 + peer 限制 + 嵌入式 pion/turn
 └─ db/migrations/
    ├─ embed.go                        # go:embed *.sql（单二进制自带迁移）
    └─ 0001_baseline.sql               # 全新基线（greenfield，13 张业务表 + settings）
@@ -54,8 +59,10 @@ server/
 | github.com/pressly/goose/v3 | v3.30.0 | 迁移 runner（嵌入、单文件单事务、advisory lock） | MIT |
 | github.com/spf13/cobra | v1.10.2 | CLI 子命令 | Apache-2.0 |
 | golang.org/x/crypto | v0.58.0 | argon2id 原语 | BSD-3 |
+| github.com/pion/turn/v5 | v5.1.3 | 嵌入式 TURN/STUN 服务 + REST 认证原语（D4） | MIT |
 
 **D2 未新增任何直接依赖**：会话/审计/错误体/契约门全部用上表件与标准库实现。
+D4 只新增 `pion/turn/v5`（传递依赖 pion/logging、pion/stun、pion/transport、pion/dtls、pion/randutil、wlynxg/anet 等，许可均为 MIT/BSD/Apache-2.0）；站点网关完全用标准库，**未引入 Caddy/Traefik**。
 sqlc 是**开发期工具**（不进 go.mod）：`GOPROXY=https://goproxy.cn,direct go install github.com/sqlc-dev/sqlc/cmd/sqlc@v1.31.1`。
 **无 AGPL/SSPL 依赖。**
 
@@ -154,11 +161,47 @@ go run ./cmd/hive spec check
   sqlc generate
   ```
 
-  本批 5 个查询文件（10 条查询）→ 7 个生成文件、586 行；`pgx/v5` 驱动、`jsonb → json.RawMessage`、
+  当前 14 个查询文件（71 条查询）→ 16 个生成文件、3639 行；`pgx/v5` 驱动、`jsonb → json.RawMessage`、
   可空 → 指针；uuid 统一 `::text` 往返（HTTP 层把 id 当不透明字符串）。
 - **纪律：生成物零手改**。改查询改 `.sql`、改 schema 改迁移文件，然后重新 `sqlc generate`；
   生成的常量/类型名（`Queries`、`WithTx`、`*Params`）是应用层唯一入口。
+  重跑 `sqlc generate` 必须零 diff（`sha256` 对比生成目录）。
 - 动态过滤沿用「NULL-guard 静态 SQL」（审计游标/前缀/账号过滤在一条查询里表达），不引查询构建器。
+
+### 5.1 查询层清单（文件 → 表 → 查询名 → 用途）
+
+| 文件（`internal/db/queries/`） | 表 | 查询 | 用途 |
+|---|---|---|---|
+| `accounts.sql` | accounts, credentials | `GetAccountByUsername`, `GetAccountByID`, `UsernameExists` | 登录凭据查找 / 会话账号快照 / 注册用户名可用性 |
+| `sessions.sql` | sessions, accounts | `InsertSession`, `GetSessionByTokenHash`, `DeleteSessionByTokenHash` | 会话签发/解析/登出 |
+| `audit.sql` | audit_events | `InsertAuditEvent`, `ListAuditEvents` | 审计写入（同事务 fail-closed）/ overview 最近活动 |
+| `capabilities.sql` | capability_grants, capability_definitions | `ListEffectiveCapabilities` | `/me` 有效能力集（有效/过期派生 + 子账号继承） |
+| `overview.sql` | domains, tunnels, api_tokens | `GetAccountResourceCounts` | 工作台三类资源计数 |
+| `accounts_admin.sql` | accounts, credentials, sessions, capability_grants, capability_definitions | `ListAccountsAdmin`, `CountAccountsAdmin`, `GetAccountAdminByID`, `CreateAccount`, `BanAccount`, `UnbanAccount`, `DeleteSessionsByAccount`, `DeleteOtherSessionsByAccount`, `GetPasswordCredential`, `UpdatePassword`, `ResetInitialPassword`, `UpdateAccountRole`, `ListSubAccounts`, `CountSubAccounts`, `AcquireSubAccountQuotaLock`, `ListDirectCapabilityGrants`, `ListDirectCapabilityGrantsForAccounts`, `UpsertCapabilityGrants`, `DeleteCapabilityGrantsNotIn`, `DeleteCapabilityGrant` | 管理面账户列表/详情/建号（含子账号）/封禁解禁/改密与重置初始密码/改角色/子账号分页/能力整套替换（单账号与批量读） |
+| `domains.sql` | domains, accounts | `ListDomains`, `CountDomains`, `GetDomainByID`, `GetActiveDomainByFQDN`, `CreateDomain`, `ReleaseDomain`, `RevertDomainRelease`, `GetDomainCooldown`, `ListDomainServiceSlugs` | 域名列表/申请/释放/网关补偿/冷却查询/服务名使用分布 |
+| `tunnels.sql` | tunnels, accounts | `ListTunnels`, `CountTunnels`, `GetTunnelByID`, `CreateTunnel`, `RevokeTunnel`, `GetTunnelQuotaUsage` | 通道列表（有效状态派生）/详情/创建/吊销/配额计数 |
+| `tokens_api.sql` | api_tokens, accounts | `ListAPITokens`, `CountAPITokens`, `CreateAPIToken`, `RevokeAPIToken`, `GetAPITokenByHash`, `TouchAPITokenLastUsed`, `RevokeAllAPITokensForAccount` | PAT 分页/创建/属主吊销/Bearer 校验+账号快照/最近使用/改密全吊销 |
+| `invites.sql` | invites, invite_redemptions, capability_grants | `ListInvites`, `CountInvites`, `CreateInvite`, `GetInviteByID`, `RevokeInvite`, `GetInviteByCodeHashForUpdate`, `IncrementInviteUsedCount`, `InsertInviteRedemption`, `InsertInviteGrants` | 邀请列表（状态派生）/创建/吊销/`FOR UPDATE` 核销/核销记录/预置能力 |
+| `capabilities_catalog.sql` | capability_definitions | `ListCapabilityDefinitions`, `ListCapabilityDefinitionsByGroup`, `GetCapabilityDefinition` | 能力字典（全量/按组/单条） |
+| `audit_read.sql` | audit_events | `ListAuditEventsRead`, `GetAuditEventReadByID` | 审计读面：游标 + 账号/类型/操作者/时间过滤 + 详情 |
+| `settings.sql` | settings | `GetSetting`, `ListSettings`, `UpsertSetting`, `GetAuthSettings` | 注册策略 / 初始密码 TTL 读写，通用键值读写 |
+| `usage.sql` | audit_events | `ListDailyUsageEvents` | 近 N 天用量占位曲线（按日聚合域名/通道/TURN 签发事实，可选按账号过滤；无数据返回空集） |
+
+约定与边界：
+
+- **分页**：`page`（1 起）+ `page_size`，SQL 内计算 `OFFSET`；配套 `Count*` 查询与列表使用完全相同的
+  NULL-guard 过滤条件，`total` 与页内容一致。
+- **状态派生**：邀请（active/revoked/expired/exhausted）、通道（active/expired）、PAT（active/expired/revoked）
+  都在 SQL 内派生并作为 `derived_status` / `effective_status` 返回，不依赖清扫任务。
+- **凭据**：`api_tokens` / `tunnels` / `invites` 的读路径永不 SELECT `token_hash` / `code_hash`；
+  唯一定位查询是 `GetAPITokenByHash` 与 `GetInviteByCodeHashForUpdate`。
+- **批量能力**：`UpsertCapabilityGrants` 的 `grants` 是 JSON 数组（`[{slug, source?, expires_at?}]`，
+  字段名 snake_case），配合 `DeleteCapabilityGrantsNotIn(keep_slugs)` 实现整套替换；
+  `jsonb_to_recordset` 在库内展开，无 SQL 字符串拼接。
+- **事务**：需要「业务 + 审计」原子提交时用 `db.WithTx(ctx, pool, func(ctx, q) error)`（`internal/db/tx.go`），
+  q 已绑定事务；`AcquireSubAccountQuotaLock` 必须在 `WithTx` 内调用（事务级 advisory lock）。
+- **非 DB 配置**：域名服务白名单（`packages/shared/src/site.ts`）、通道配额上限/日限额/默认到期/TLS 端口
+  都是部署配置，不属于查询层；数据库只提供已用量（`GetTunnelQuotaUsage`、`ListDomainServiceSlugs`）。
 
 ## 6. 会话与鉴权（D2）
 
@@ -293,3 +336,118 @@ D1 部分的偏差（settings 表、补列、uuid 主键、invites 状态派生�
 - 本目录**不改** `apps/**`、`db/migrations/**`、`openapi/hive.openapi.json`；
 - 旧 Node 迁移与 Go 基线使用不同版本表，可在同一 PostgreSQL 实例共存而不互相污染；
 - 生产回滚路径＝回滚 compose 到旧镜像 + 保留一周的旧库快照（仅保险，不作业务依赖）。
+
+## 15. 数据面（site / turn，D4）
+
+`cmd/hive-worker` 是**独立的数据面二进制**（`cmd/hive` 不动）；`site` / `turn` 两个子命令只做进程装配，
+业务在 `internal/edge/{site,webrtc}`。（design §7 的 `hive dataplane` 角色在本切片以该二进制落地；
+后续若合入 `hive` 单入口，仅搬装配代码。）配置优先级：**内置默认 < 环境变量 < `--config` JSON < 显式 flag**。
+
+### 15.1 site（租户站点反代）
+
+```bash
+DATABASE_URL=postgres://… SITE_CHANNEL_TARGET=http://127.0.0.1:18080 \
+  go run ./cmd/hive-worker site --addr 127.0.0.1:15440
+```
+
+| 环境变量 / flag | 默认 | 说明 |
+|---|---|---|
+| `HOST` + `PORT` / `--addr` | `127.0.0.1:15440` | 监听地址（生产由 OpenResty 反代） |
+| `DATABASE_URL` / `--database-url` | —（必填） | 只读 `domains` / `accounts` |
+| `SITE_CHANNEL_TARGET` / `--channel-target` | `http://127.0.0.1:18080` | channel 域名的 frps vhost 目标 |
+| `SITE_ROUTES_CACHE_TTL_MS` / `--cache-ttl` | `1000ms`（0＝关缓存） | 路由缓存 TTL（正/负缓存同 TTL） |
+| `UPSTREAM_TIMEOUT_MS` / `--upstream-timeout` | `30000ms` | 上游总超时（头+body） |
+| `HTTP_SHUTDOWN_TIMEOUT` / `--shutdown-timeout` | `10s` | 优雅关闭预算 |
+| `LOG_LEVEL` / `--log-level` | `info` | slog JSON 日志级别 |
+
+行为（与 `apps/site-worker` 对齐）：
+
+- Host 必须是 `<service>-<username>.site.fde2e.com`（小写归一、去端口/尾点；service 白名单、username
+  规则与保留字同 `packages/shared/src/site.ts`）。非法 Host → 品牌化 404，**不查库、不发上游**。
+- 解析：`domains`（`status='active'`）join `accounts`；账号被 ban → 同样品牌化 404。
+  `kind='channel'` → 目标为 `SITE_CHANNEL_TARGET`（frps vhost；`domains.target` 对 channel 恒 NULL，
+  0002 迁移的 CHECK 约束），**原始站点 Host 原样透传**（frps 按 Host 选 proxy）；
+  `kind='upstream'` → 目标为 `domains.target`（必填）；目标为空/非法 → 品牌化 502「上游配置异常」。
+- 缓存：1s TTL、正/负缓存；`Cache.Invalidate(host)` / `InvalidateAll()` 是写侧失效钩子；**错误不缓存**。
+- 反代：`httputil.ReverseProxy`（标准库），保留 method/path/query/body 流式；`X-Forwarded-For` =
+  入站 XFF + socket IP（空则 `unknown`）、`X-Forwarded-Host` = 原始 Host（含端口）、
+  `X-Forwarded-Proto` = 入站值或 `http`、`X-Request-ID`（UUIDv4）、响应 `X-Site-Route-Version`；
+  不跟随重定向；upstream 响应剥 `content-encoding/content-length`（Node fetch 语义），channel 保留；
+  **额外支持 Connection/Upgrade（WebSocket）**——Node channel 手工代理的已知缺口。
+- 错误：上游不可达 502、超时 504、内部异常 500，均为品牌化错误页；页面字节与 Node 版**逐字一致**
+  （`internal/edge/site/testdata/` 由 Node `page.ts` 生成，测试断言 byte equality）。
+- `GET /healthz` → `{"ok":true}`（与 Node 相同）。**不含管理 API**：`/api/routes` 等写操作属于控制面。
+
+### 15.2 turn（嵌入式 TURN/STUN）
+
+```bash
+TURN_SECRET=… TURN_EXTERNAL_IP=<公网IP> \
+  go run ./cmd/hive-worker turn --listen-ip 0.0.0.0 --port 3479
+```
+
+| 环境变量 / flag | 默认 | 说明 |
+|---|---|---|
+| `TURN_LISTEN_IP` / `--listen-ip` | `0.0.0.0` | TURN UDP/TCP 监听地址 |
+| `TURN_PORT` / `--port` | `3479` | TURN 端口（测试可传 0 由内核分配） |
+| `TURN_REALM` / `--realm` | `fde2e.com` | TURN realm |
+| `TURN_SECRET` / `--secret` | —（与静态凭证二选一） | coturn `static-auth-secret`（≥16 字符） |
+| `TURN_STATIC_USERNAME` / `TURN_STATIC_PASSWORD` | 空 | 可选长期静态凭证（运维/测试） |
+| `TURN_EXTERNAL_IP` / `--external-ip` | 空 | 回给客户端的 relay 地址；监听通配地址时必填 |
+| `TURN_RELAY_MIN_PORT` / `TURN_RELAY_MAX_PORT` | `49310` / `49350` | relay UDP 端口段 |
+| `TURN_DISABLE_TCP` / `--disable-tcp` | `false` | 关闭 TCP 监听（UDP 仍在） |
+| `TURN_ALLOW_PRIVATE_PEERS` / `--allow-private-peers` | `false` | 放行 RFC1918/ULA peer |
+| `TURN_ALLOW_LOOPBACK_PEERS` / `--allow-loopback-peers` | `false` | 放行回环 peer |
+| `TURN_ALLOWED_PEERS` / `TURN_DENIED_PEERS` | 空 | CIDR 列表（逗号分隔）；allow 覆盖默认拒绝，deny 最高优先 |
+| `LOG_LEVEL` / `--log-level` | `warn` | pion 日志级别（debug/info/warn/error/disabled） |
+
+凭证公式与 coturn `use-auth-secret` 逐字等价：
+
+```
+username   = "<expiry-unix-seconds>:<sub>"
+credential = base64(HMAC-SHA1(TURN_SECRET, username))
+```
+
+- `webrtc.Mint` / `webrtc.Validate` 是公式的单点实现；黄金样例（正常/过期/未知账号三组）由 Node 版生成后固化在测试里。
+- `webrtc.Issue` 是**只读**签发编排：查 `accounts` 状态与 `turn_leases` 用量（并发＝未过期 concurrent 租约数；
+  日额度＝UTC 当日 daily 桶的 `used`），封禁 403、超额 429（`Retry-After`＝最早过期/次日 UTC 零点）。
+  租约与审计写入属于控制面（fail-closed 同事务），本二进制不写库。
+- peer 限制（pion 默认全放行的安全红线）：默认拒绝回环、私网/ULA、链路本地、组播、未指定、CGNAT、
+  基准/文档段；`Allowed` 显式放行优先于默认拒绝，`Denied` 最高优先。
+- 优雅关闭：SIGINT/SIGTERM → 关闭 TURN 监听；客户端 `Refresh(lifetime=0)` 会释放 relay 端口。
+- `webrtc.ProbeSTUN` 提供 RFC 5389 Binding 探针（不分配、不占 relay 资源），供健康检查使用。
+
+### 15.3 与 Node 实现的等价性证据
+
+| 维度 | 证据 |
+|---|---|
+| 错误页字节 | `internal/edge/site/testdata/*.html` 由 `apps/site-worker/src/page.ts` 直接渲染生成；`page_test.go` 断言逐字节相等（含 HTML 转义与空白） |
+| REST 凭证 | Node 冻结向量（`now=1760000000000ms, ttl=3600, sub=u_demo` → `1760003600:u_demo` + 同一 base64 HMAC）；过期/未知账号凭据同样由 Node 生成后固化 |
+| 代理语义 | 测试断言 method/path/query/body、Host 改写（upstream）与 Host 保真（channel）、XFF/XFH/XFP/X-Request-ID/X-Site-Route-Version、hop-by-hop 过滤、5xx 透传、502/504 品牌页 |
+| 缓存 | 正/负缓存 TTL、到期刷新、`Invalidate` 即时失效、TTL=0 关闭、错误不缓存（含网关端到端用例） |
+| TURN 数据面 | 真回环 Allocate（REST 凭证/静态凭证）、过期凭证与错误密码拒绝、Close 释放监听端口、Allocate 释放 relay 端口、STUN 探针可达 |
+
+**有意差异**（greenfield 决策，非回归）：
+
+1. **WebSocket/Upgrade 现在可用**：stdlib 反代原生支持；Node channel 代理过滤了 `upgrade`。
+2. **封禁账号不再提供站点**：Node 网关只看 `site_routes`，不看账号状态；Go 版 join `accounts.status`。
+3. **channel 目标改为配置单源**：Node 把 channel 的 frps vhost 注册进 `site_routes.target`；Go 基线
+   `domains.target` 只存 upstream（0002 CHECK 强制 channel 为 NULL），channel 目标统一取 `SITE_CHANNEL_TARGET`。
+4. **日额度口径**：`turn_leases` UTC 日桶（基线模型）取代 Node 的滚动 24h；`Retry-After`＝下一个 UTC 零点。
+5. **未知账号**：Go 版明确拒绝（Node 会隐式 `INSERT usage_quotas`）；建档/配额是控制面写操作。
+6. `X-Site-Route-Version` 恒为 `0`（基线无 version 列；保留响应头便于排障）。
+
+### 15.4 未纳入本切片（后续）
+
+- **frps server plugin（tunnel 数据面）**：不在本次 site/turn 范围，按 `tasks.md` I5 单独实现。
+- **TURN 数据面 per-user / total allocation 配额**（coturn `--user-quota` / `--total-quota` 等价）：
+  当前配额在签发面（控制面）执行；pion `QuotaHandler` 计数接线待补。
+- **TURN TLS/DTLS**：生产 coturn 以 `--no-tls` 运行、HTTP TLS 由 OpenResty 终止，暂不实现。
+- **管理/审计 HTTP API**（`/api/routes`、`/v1/admin/*`、`/v1/ice`）：属于控制面（`hive serve`）。
+- **指标/Prometheus**：未接入。
+
+测试聚焦命令：
+
+```bash
+cd server
+go test ./internal/edge/... ./cmd/hive-worker/... -count=1
+```
