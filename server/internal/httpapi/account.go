@@ -1,0 +1,154 @@
+package httpapi
+
+import (
+	"time"
+
+	"github.com/jackc/pgx/v5/pgtype"
+
+	"github.com/jixoai/fde2e-hive/server/internal/db/sqlcgen"
+	"github.com/jixoai/fde2e-hive/server/internal/humanize"
+	"github.com/jixoai/fde2e-hive/server/internal/session"
+)
+
+// AccountDTO is the renderable account snapshot. Human labels sit next to the
+// raw enums; `technical` repeats the raw values for the console's technical
+// disclosure (design §3 BFF principle 2).
+type AccountDTO struct {
+	ID                       string           `json:"id" doc:"账号 id（技术标识）"`
+	Username                 string           `json:"username" doc:"登录用户名（小写归一）"`
+	DisplayName              string           `json:"displayName" doc:"展示名"`
+	Role                     string           `json:"role" enum:"user,admin" doc:"原始角色标识"`
+	RoleLabel                string           `json:"roleLabel" doc:"角色人话"`
+	Kind                     string           `json:"kind" enum:"personal,sub" doc:"原始账号类型"`
+	KindLabel                string           `json:"kindLabel" doc:"账号类型人话"`
+	Status                   string           `json:"status" enum:"active,banned" doc:"原始状态标识"`
+	StatusLabel              string           `json:"statusLabel" doc:"状态人话"`
+	CreatedVia               string           `json:"createdVia" enum:"open,invite,internal" doc:"原始创建来源"`
+	CreatedViaLabel          string           `json:"createdViaLabel" doc:"创建来源人话"`
+	MustChangePassword       bool             `json:"mustChangePassword" doc:"是否需要先修改初始密码"`
+	InitialPasswordExpiresAt *time.Time       `json:"initialPasswordExpiresAt,omitempty" doc:"初始密码到期时间（无则为空）"`
+	CreatedAt                time.Time        `json:"createdAt" doc:"账号创建时间"`
+	ParentAccountID          *string          `json:"parentAccountId,omitempty" doc:"子账号的父账号 id"`
+	Technical                AccountTechnical `json:"technical" doc:"原始值（技术详情）"`
+}
+
+// AccountTechnical holds the raw enums exactly as stored.
+type AccountTechnical struct {
+	Kind               string  `json:"kind" enum:"personal,sub"`
+	Role               string  `json:"role" enum:"user,admin"`
+	Status             string  `json:"status" enum:"active,banned"`
+	CreatedVia         string  `json:"createdVia" enum:"open,invite,internal"`
+	MustChangePassword bool    `json:"mustChangePassword"`
+	ParentAccountID    *string `json:"parentAccountId,omitempty"`
+}
+
+func accountDTO(a session.Account) AccountDTO {
+	var parent *string
+	if a.ParentAccountID != "" {
+		v := a.ParentAccountID
+		parent = &v
+	}
+	return AccountDTO{
+		ID:                       a.ID,
+		Username:                 a.Username,
+		DisplayName:              a.DisplayName,
+		Role:                     a.Role,
+		RoleLabel:                humanize.RoleLabel(a.Role),
+		Kind:                     a.Kind,
+		KindLabel:                humanize.KindLabel(a.Kind),
+		Status:                   a.Status,
+		StatusLabel:              humanize.AccountStatusLabel(a.Status),
+		CreatedVia:               a.CreatedVia,
+		CreatedViaLabel:          humanize.CreatedViaLabel(a.CreatedVia),
+		MustChangePassword:       a.MustChangePassword,
+		InitialPasswordExpiresAt: a.InitialPasswordExpiresAt,
+		CreatedAt:                a.CreatedAt,
+		ParentAccountID:          parent,
+		Technical: AccountTechnical{
+			Kind:               a.Kind,
+			Role:               a.Role,
+			Status:             a.Status,
+			CreatedVia:         a.CreatedVia,
+			MustChangePassword: a.MustChangePassword,
+			ParentAccountID:    parent,
+		},
+	}
+}
+
+// accountFromLoginRow converts the credentials join into a session snapshot.
+func accountFromLoginRow(row sqlcgen.GetAccountByUsernameRow) session.Account {
+	return session.Account{
+		ID:                       row.ID,
+		Username:                 row.Username,
+		DisplayName:              row.DisplayName,
+		Kind:                     row.Kind,
+		ParentAccountID:          row.ParentAccountID,
+		Role:                     row.Role,
+		Status:                   row.Status,
+		MustChangePassword:       row.MustChangePassword,
+		InitialPasswordExpiresAt: timePtr(row.InitialPasswordExpiresAt),
+		CreatedVia:               row.CreatedVia,
+		CreatedAt:                row.CreatedAt.Time,
+	}
+}
+
+// CapabilityDTO is one effective capability (can(x) source of truth).
+type CapabilityDTO struct {
+	Slug        string              `json:"slug" doc:"能力标识（can(x) 使用）"`
+	Name        string              `json:"name" doc:"能力中文名"`
+	Description string              `json:"description" doc:"能力说明"`
+	Group       string              `json:"group" doc:"能力分组"`
+	Source      string              `json:"source" enum:"manual,invite,plan" doc:"授予来源原始值"`
+	SourceLabel string              `json:"sourceLabel" doc:"授予来源人话"`
+	ExpiresAt   *time.Time          `json:"expiresAt,omitempty" doc:"授权到期时间（无则表示永久）"`
+	Inherited   bool                `json:"inherited" doc:"true＝继承自父账号"`
+	Technical   CapabilityTechnical `json:"technical" doc:"原始值（技术详情）"`
+}
+
+// CapabilityTechnical repeats the raw capability fields.
+type CapabilityTechnical struct {
+	Slug      string `json:"slug"`
+	Group     string `json:"group"`
+	Source    string `json:"source" enum:"manual,invite,plan"`
+	Inherited bool   `json:"inherited"`
+}
+
+func capabilityDTOs(rows []sqlcgen.ListEffectiveCapabilitiesRow) []CapabilityDTO {
+	out := make([]CapabilityDTO, 0, len(rows))
+	for _, row := range rows {
+		expires := timePtr(row.ExpiresAt)
+		out = append(out, CapabilityDTO{
+			Slug:        row.Slug,
+			Name:        row.Name,
+			Description: row.Description,
+			Group:       row.GroupKey,
+			Source:      row.Source,
+			SourceLabel: humanize.CapabilitySourceLabel(row.Source),
+			ExpiresAt:   expires,
+			Inherited:   row.Inherited,
+			Technical: CapabilityTechnical{
+				Slug:      row.Slug,
+				Group:     row.GroupKey,
+				Source:    row.Source,
+				Inherited: row.Inherited,
+			},
+		})
+	}
+	return out
+}
+
+func timePtr(t pgtype.Timestamptz) *time.Time {
+	if !t.Valid {
+		return nil
+	}
+	v := t.Time
+	return &v
+}
+
+func nullableString(s string) *string {
+	if s == "" {
+		return nil
+	}
+	v := s
+	return &v
+}

@@ -60,6 +60,7 @@ func newRootCmd() *cobra.Command {
 		newServeCmd(),
 		newMigrateCmd(),
 		newBootstrapAdminCmd(),
+		newSpecCmd(),
 		newVersionCmd(),
 	)
 	return root
@@ -98,6 +99,11 @@ func newServeCmd() *cobra.Command {
 				Addr:              cfg.Address(),
 				ReadHeaderTimeout: cfg.HTTP.ReadHeaderTimeout,
 				Version:           version,
+				SessionTTL:        cfg.Auth.SessionTTL,
+				// The accounts spec allows plain http in local development only;
+				// every other environment keeps the Secure attribute.
+				CookieSecure: cfg.Env != "development",
+				TrustProxy:   cfg.TrustProxy,
 			}, pool, logger)
 
 			logger.Info("http server starting", "addr", cfg.Address())

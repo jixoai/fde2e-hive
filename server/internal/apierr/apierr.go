@@ -1,0 +1,134 @@
+// Package apierr is the single source of the Hive API error contract.
+//
+// Every non-2xx response uses:
+//
+//	{ "code": "E_*", "message": "<human readable>", "hint": "...", "action": "...", "technical": {...} }
+//
+// `code` is a stable machine identifier (the enum is exported to the OpenAPI
+// document from AllCodes), `message` is the sentence shown to users, and
+// `technical` carries detail that only belongs behind a "technical details"
+// disclosure (never credentials or raw password input).
+package apierr
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+)
+
+// Code is a stable machine-readable error identifier.
+type Code string
+
+// The error-code catalog. Add new codes here only; the OpenAPI `Error.code`
+// enum is derived from AllCodes, so the Go constants and the published
+// contract cannot drift.
+const (
+	CodeValidation             Code = "E_VALIDATION"
+	CodeUnauthenticated        Code = "E_UNAUTHENTICATED"
+	CodeForbidden              Code = "E_FORBIDDEN"
+	CodePasswordChangeRequired Code = "E_PASSWORD_CHANGE_REQUIRED"
+	CodeInvalidCredentials     Code = "E_INVALID_CREDENTIALS"
+	CodeInitialPasswordExpired Code = "E_INITIAL_PASSWORD_EXPIRED"
+	CodeAccountBanned          Code = "E_ACCOUNT_BANNED"
+	CodeRateLimited            Code = "E_RATE_LIMITED"
+	CodeNotFound               Code = "E_NOT_FOUND"
+	CodeConflict               Code = "E_CONFLICT"
+	CodeUnavailable            Code = "E_UNAVAILABLE"
+	CodeInternal               Code = "E_INTERNAL"
+)
+
+// AllCodes is the published catalog (order is the order shown in OpenAPI).
+var AllCodes = []Code{
+	CodeValidation,
+	CodeUnauthenticated,
+	CodeForbidden,
+	CodePasswordChangeRequired,
+	CodeInvalidCredentials,
+	CodeInitialPasswordExpired,
+	CodeAccountBanned,
+	CodeRateLimited,
+	CodeNotFound,
+	CodeConflict,
+	CodeUnavailable,
+	CodeInternal,
+}
+
+// Detail is one machine-readable validation/structure detail.
+type Detail struct {
+	Message  string `json:"message" doc:"细节说明（技术信息，可折叠展示）"`
+	Location string `json:"location,omitempty" doc:"出错的字段位置，例如 body.password"`
+}
+
+// Technical carries the raw values behind a human error. It must never contain
+// passwords, cookies, session tokens or API token plaintext.
+type Technical struct {
+	Details []Detail `json:"details,omitempty" doc:"逐字段的技术细节"`
+}
+
+// Error is both the API response body and a huma StatusError. The unexported
+// status keeps the HTTP status out of the serialized body.
+type Error struct {
+	Code      Code       `json:"code" doc:"稳定的机器可读错误码（E_* 枚举）"`
+	Message   string     `json:"message" doc:"给用户看的中文说明"`
+	Hint      string     `json:"hint,omitempty" doc:"可选提示：为什么会发生"`
+	Action    string     `json:"action,omitempty" doc:"可选建议动作：下一步做什么"`
+	Technical *Technical `json:"technical,omitempty" doc:"技术详情（可折叠展示；绝不含凭据）"`
+
+	status int
+}
+
+// New builds an error with the given HTTP status, code and human message.
+func New(status int, code Code, message string) *Error {
+	return &Error{Code: code, Message: message, status: status}
+}
+
+// WithHint adds a user-facing hint.
+func (e *Error) WithHint(hint string) *Error {
+	e.Hint = hint
+	return e
+}
+
+// WithAction adds a user-facing suggested action.
+func (e *Error) WithAction(action string) *Error {
+	e.Action = action
+	return e
+}
+
+// WithDetails attaches technical field details.
+func (e *Error) WithDetails(details ...Detail) *Error {
+	e.Technical = &Technical{Details: details}
+	return e
+}
+
+// WithTechnical attaches a technical payload.
+func (e *Error) WithTechnical(t *Technical) *Error {
+	e.Technical = t
+	return e
+}
+
+// Error implements error.
+func (e *Error) Error() string { return e.Message }
+
+// GetStatus implements huma.StatusError.
+func (e *Error) GetStatus() int { return e.status }
+
+// Status returns the HTTP status code. It is exported for callers outside the
+// package that need to branch (e.g. tests).
+func (e *Error) Status() int { return e.status }
+
+// Write writes e as the response body with the matching status code. It is
+// used by middleware that runs outside huma's request pipeline.
+func Write(w http.ResponseWriter, e *Error) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(e.status)
+	if err := json.NewEncoder(w).Encode(e); err != nil {
+		// The connection is already committed; nothing sensible can be done.
+		return
+	}
+}
+
+// Writef is a small convenience for internal errors used in middleware.
+func Writef(w http.ResponseWriter, status int, code Code, format string, args ...any) {
+	Write(w, New(status, code, fmt.Sprintf(format, args...)))
+}

@@ -1,0 +1,179 @@
+// Package humanize owns the server-side "machine enum -> human sentence"
+// mapping. The BFF principle is that lists and feeds return renderable fields;
+// the frontend must never guess what `internal`, `login.ok` or `manual` means.
+package humanize
+
+import (
+	"fmt"
+	"time"
+)
+
+// RoleLabel maps accounts.role to the Chinese label used in the console.
+func RoleLabel(role string) string {
+	switch role {
+	case "admin":
+		return "管理员"
+	case "user":
+		return "成员"
+	default:
+		return "未知角色"
+	}
+}
+
+// KindLabel maps accounts.kind to the Chinese label.
+func KindLabel(kind string) string {
+	switch kind {
+	case "personal":
+		return "主账号"
+	case "sub":
+		return "子账号"
+	default:
+		return "未知类型"
+	}
+}
+
+// AccountStatusLabel maps accounts.status to the Chinese label.
+func AccountStatusLabel(status string) string {
+	switch status {
+	case "active":
+		return "正常"
+	case "banned":
+		return "已封禁"
+	default:
+		return "未知状态"
+	}
+}
+
+// CreatedViaLabel maps accounts.created_via to the Chinese label.
+func CreatedViaLabel(via string) string {
+	switch via {
+	case "open":
+		return "开放注册"
+	case "invite":
+		return "邀请注册"
+	case "internal":
+		return "管理员代开"
+	default:
+		return "其他方式"
+	}
+}
+
+// CapabilitySourceLabel maps capability_grants.source to the Chinese label.
+func CapabilitySourceLabel(source string) string {
+	switch source {
+	case "manual":
+		return "手动授予"
+	case "invite":
+		return "邀请预置"
+	case "plan":
+		return "套餐预置"
+	default:
+		return "其他来源"
+	}
+}
+
+// SeverityLabel maps audit_events.severity to the Chinese label.
+func SeverityLabel(severity string) string {
+	switch severity {
+	case "info":
+		return "常规"
+	case "warning":
+		return "提醒"
+	case "error":
+		return "异常"
+	case "critical":
+		return "严重"
+	default:
+		return "常规"
+	}
+}
+
+// EventTypeLabel maps an audit event type to a short Chinese label. Unknown
+// types stay generic; the raw type is always available in technical details.
+func EventTypeLabel(eventType string) string {
+	if label, ok := eventTypeLabels[eventType]; ok {
+		return label
+	}
+	return "其他事件"
+}
+
+var eventTypeLabels = map[string]string{
+	"register.open":                  "开放注册",
+	"register.invite":                "邀请注册",
+	"register.internal":              "管理员开号",
+	"login.ok":                       "登录成功",
+	"login.fail":                     "登录失败",
+	"login.rate_limited":             "登录限流",
+	"logout":                         "退出登录",
+	"password.change":                "修改密码",
+	"password.reset":                 "重置密码",
+	"invite.create":                  "创建邀请码",
+	"invite.revoke":                  "吊销邀请码",
+	"invite.redeem":                  "核销邀请码",
+	"invite.reject":                  "邀请码被拒",
+	"account.ban":                    "封禁账户",
+	"account.unban":                  "解禁账户",
+	"account.create":                 "创建账户",
+	"account.sub.create":             "开通子账号",
+	"account.bootstrap_admin":        "创建首个管理员",
+	"account.bootstrap_promote":      "提升为管理员",
+	"capability.grant":               "授予能力",
+	"capability.revoke":              "回收能力",
+	"settings.update":                "更新注册策略",
+	"authz.denied":                   "越权拒绝",
+	"domain.apply":                   "申请域名",
+	"domain.release":                 "释放域名",
+	"domain.reject":                  "域名申请被拒",
+	"tunnel.channel.create":          "创建通道",
+	"tunnel.channel.revoke":          "吊销通道",
+	"webrtc.credential.issue":        "领取 TURN 凭证",
+	"webrtc.credential.rate_limited": "TURN 领用限流",
+	"token.create":                   "创建令牌",
+	"token.revoke":                   "吊销令牌",
+	"cli.authorize":                  "CLI 授权",
+	"cli.token.exchange":             "CLI 换取令牌",
+}
+
+// reasonLabels maps login/other audit reasons to Chinese.
+var reasonLabels = map[string]string{
+	"malformed":                "凭据格式不合法",
+	"invalid_credentials":      "用户名或密码错误",
+	"banned":                   "账号已被禁用",
+	"initial_password_expired": "初始密码已过期",
+	"password_change":          "密码已修改",
+	"not_found":                "不存在",
+	"revoked":                  "已吊销",
+	"expired":                  "已过期",
+	"exhausted":                "已用尽",
+	"token_banned":             "令牌所属账号被禁用",
+	"token_not_allowed":        "该操作不支持 API 令牌",
+}
+
+// ReasonLabel returns the Chinese label for a known audit reason. Unknown
+// reasons are not invented; callers omit them from first-level copy.
+func ReasonLabel(reason string) (string, bool) {
+	label, ok := reasonLabels[reason]
+	return label, ok
+}
+
+// RelativeTime renders a compact Chinese relative time for activity feeds.
+func RelativeTime(t, now time.Time) string {
+	if t.IsZero() {
+		return "—"
+	}
+	d := now.Sub(t)
+	switch {
+	case d < 0:
+		return "刚刚"
+	case d < time.Minute:
+		return "刚刚"
+	case d < time.Hour:
+		return fmt.Sprintf("%d 分钟前", int(d.Minutes()))
+	case d < 24*time.Hour:
+		return fmt.Sprintf("%d 小时前", int(d.Hours()))
+	case d < 7*24*time.Hour:
+		return fmt.Sprintf("%d 天前", int(d.Hours()/24))
+	default:
+		return t.Local().Format("2006-01-02")
+	}
+}

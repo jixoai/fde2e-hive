@@ -1,0 +1,296 @@
+package httpapi_test
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/cookiejar"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/jixoai/fde2e-hive/server/internal/auth"
+	"github.com/jixoai/fde2e-hive/server/internal/db"
+	"github.com/jixoai/fde2e-hive/server/internal/httpapi"
+	"github.com/jixoai/fde2e-hive/server/internal/session"
+)
+
+const defaultTestDatabaseURL = "postgres://hive:hive@127.0.0.1:15432/hive_go_dev"
+
+func testDatabaseURL() string {
+	if v := strings.TrimSpace(os.Getenv("TEST_DATABASE_URL")); v != "" {
+		return v
+	}
+	return defaultTestDatabaseURL
+}
+
+// requireDatabase connects to the isolated Go dev database and migrates it.
+// When the default database is unreachable the DB tests skip; an explicit
+// TEST_DATABASE_URL makes unreachability fatal.
+func requireDatabase(t *testing.T) *pgxpool.Pool {
+	t.Helper()
+	url := testDatabaseURL()
+	explicit := os.Getenv("TEST_DATABASE_URL") != ""
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	pool, err := db.Open(ctx, db.Options{URL: url, MaxConns: 6, ApplicationName: "hive-httpapi-test"})
+	if err != nil {
+		if explicit {
+			t.Fatalf("TEST_DATABASE_URL is set but the database is unreachable: %v", err)
+		}
+		t.Skipf("DB integration tests skipped: cannot reach %s (%v); set TEST_DATABASE_URL to run them", url, err)
+	}
+	t.Cleanup(pool.Close)
+
+	migrateCtx, migrateCancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer migrateCancel()
+	if _, err := db.Migrate(migrateCtx, url); err != nil {
+		t.Fatalf("migrate test database: %v", err)
+	}
+	return pool
+}
+
+// ---------------------------------------------------------------------------
+// helpers
+// ---------------------------------------------------------------------------
+
+type testEnv struct {
+	server *httptest.Server
+	client *http.Client
+	pool   *pgxpool.Pool
+}
+
+func newTestEnv(t *testing.T, pool *pgxpool.Pool, mutate func(*httpapi.Config)) *testEnv {
+	t.Helper()
+	cfg := httpapi.Config{
+		Addr:              "127.0.0.1:0",
+		ReadHeaderTimeout: time.Second,
+		Version:           "test",
+		SessionTTL:        time.Hour,
+		CookieSecure:      false, // httptest serves plain http, like local dev
+	}
+	if mutate != nil {
+		mutate(&cfg)
+	}
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	server := httptest.NewServer(httpapi.NewHandler(cfg, pool, logger))
+	t.Cleanup(server.Close)
+
+	jar, err := cookiejar.New(nil)
+	if err != nil {
+		t.Fatalf("create cookie jar: %v", err)
+	}
+	return &testEnv{
+		server: server,
+		client: &http.Client{Jar: jar, Timeout: 15 * time.Second},
+		pool:   pool,
+	}
+}
+
+type httpResult struct {
+	status int
+	header http.Header
+	body   []byte
+}
+
+func (e *testEnv) do(t *testing.T, method, path, body string, headers map[string]string) httpResult {
+	t.Helper()
+	var reader io.Reader
+	if body != "" {
+		reader = strings.NewReader(body)
+	}
+	req, err := http.NewRequest(method, e.server.URL+path, reader)
+	if err != nil {
+		t.Fatalf("build request: %v", err)
+	}
+	if body != "" {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
+	resp, err := e.client.Do(req)
+	if err != nil {
+		t.Fatalf("%s %s: %v", method, path, err)
+	}
+	defer resp.Body.Close()
+	data, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatalf("read response: %v", err)
+	}
+	return httpResult{status: resp.StatusCode, header: resp.Header, body: data}
+}
+
+func (e *testEnv) login(t *testing.T, username, password string) httpResult {
+	t.Helper()
+	return e.do(t, http.MethodPost, "/api/auth/login",
+		fmt.Sprintf(`{"username":%q,"password":%q}`, username, password),
+		map[string]string{"User-Agent": "hive-httpapi-test/1.0"})
+}
+
+func decode(t *testing.T, body []byte) map[string]any {
+	t.Helper()
+	var out map[string]any
+	if err := json.Unmarshal(body, &out); err != nil {
+		t.Fatalf("decode JSON %q: %v", string(body), err)
+	}
+	return out
+}
+
+func randomSuffix(t *testing.T) string {
+	t.Helper()
+	buf := make([]byte, 4)
+	if _, err := rand.Read(buf); err != nil {
+		t.Fatalf("read random: %v", err)
+	}
+	return hex.EncodeToString(buf)
+}
+
+type accountSeed struct {
+	Username            string
+	Password            string
+	Kind                string
+	ParentID            string
+	Status              string
+	MustChangePassword  bool
+	CredentialExpiresAt *time.Time
+}
+
+func seedAccount(t *testing.T, pool *pgxpool.Pool, seed accountSeed) string {
+	t.Helper()
+	ctx := context.Background()
+	if seed.Password == "" {
+		seed.Password = "seed password 123"
+	}
+	if seed.Status == "" {
+		seed.Status = "active"
+	}
+	if seed.Kind == "" {
+		seed.Kind = "personal"
+	}
+	hash, err := auth.HashPassword(seed.Password)
+	if err != nil {
+		t.Fatalf("hash seed password: %v", err)
+	}
+	var expires any
+	if seed.CredentialExpiresAt != nil {
+		expires = *seed.CredentialExpiresAt
+	}
+	var id string
+	err = pool.QueryRow(ctx, `
+		INSERT INTO accounts (username, display_name, kind, parent_id, role, status,
+		                      must_change_password, created_via)
+		VALUES ($1, $1, $2, NULLIF($3, '')::uuid, 'user', $4, $5, 'internal')
+		RETURNING id::text`,
+		seed.Username, seed.Kind, seed.ParentID, seed.Status, seed.MustChangePassword,
+	).Scan(&id)
+	if err != nil {
+		t.Fatalf("insert seed account %s: %v", seed.Username, err)
+	}
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO credentials (account_id, provider, password_hash, expires_at)
+		VALUES ($1::uuid, 'password', $2, $3::timestamptz)`, id, hash, expires); err != nil {
+		t.Fatalf("insert seed credential: %v", err)
+	}
+	cleanupAccount(t, pool, id)
+	return id
+}
+
+func cleanupAccount(t *testing.T, pool *pgxpool.Pool, accountID string) {
+	t.Helper()
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		if _, err := pool.Exec(ctx,
+			`DELETE FROM audit_events WHERE account_id = $1::uuid OR target_id = $1::text`, accountID); err != nil {
+			t.Logf("cleanup audit rows for %s: %v", accountID, err)
+		}
+		if _, err := pool.Exec(ctx, `DELETE FROM accounts WHERE id = $1::uuid`, accountID); err != nil {
+			t.Logf("cleanup account %s: %v", accountID, err)
+		}
+	})
+}
+
+func seedCapabilityDefinition(t *testing.T, pool *pgxpool.Pool, slug, name, group string) {
+	t.Helper()
+	ctx := context.Background()
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO capability_definitions (slug, name, description, group_key)
+		VALUES ($1, $2, $3, $4)
+		ON CONFLICT (slug) DO NOTHING`, slug, name, name+" 说明", group); err != nil {
+		t.Fatalf("insert capability definition %s: %v", slug, err)
+	}
+	t.Cleanup(func() {
+		cleanupCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		// Grants reference the definition with ON DELETE RESTRICT and may be
+		// removed later (account cascade), so drop grants first.
+		_, _ = pool.Exec(cleanupCtx, `DELETE FROM capability_grants WHERE capability_slug = $1`, slug)
+		if _, err := pool.Exec(cleanupCtx, `DELETE FROM capability_definitions WHERE slug = $1`, slug); err != nil {
+			t.Logf("cleanup capability definition %s: %v", slug, err)
+		}
+	})
+}
+
+func grantCapability(t *testing.T, pool *pgxpool.Pool, accountID, slug string, expires *time.Time) {
+	t.Helper()
+	var expiresAny any
+	if expires != nil {
+		expiresAny = *expires
+	}
+	if _, err := pool.Exec(context.Background(), `
+		INSERT INTO capability_grants (account_id, capability_slug, source, expires_at)
+		VALUES ($1::uuid, $2, 'manual', $3::timestamptz)`, accountID, slug, expiresAny); err != nil {
+		t.Fatalf("grant %s: %v", slug, err)
+	}
+}
+
+func countRows(t *testing.T, pool *pgxpool.Pool, query string, args ...any) int {
+	t.Helper()
+	var n int
+	if err := pool.QueryRow(context.Background(), query, args...).Scan(&n); err != nil {
+		t.Fatalf("count query %q: %v", query, err)
+	}
+	return n
+}
+
+func loginOK(t *testing.T, env *testEnv, username, password string) map[string]any {
+	t.Helper()
+	res := env.login(t, username, password)
+	if res.status != http.StatusOK {
+		t.Fatalf("login status = %d, body %s", res.status, res.body)
+	}
+	return decode(t, res.body)
+}
+
+func sessionCookie(t *testing.T, env *testEnv, username, password string) string {
+	t.Helper()
+	cookies := env.client.Jar.Cookies(serverURL(t, env))
+	for _, c := range cookies {
+		if c.Name == session.CookieName {
+			return c.Value
+		}
+	}
+	t.Fatalf("no %s cookie after login", session.CookieName)
+	return ""
+}
+
+func serverURL(t *testing.T, env *testEnv) *url.URL {
+	t.Helper()
+	u, err := url.Parse(env.server.URL)
+	if err != nil {
+		t.Fatalf("parse test server url %s: %v", env.server.URL, err)
+	}
+	return u
+}

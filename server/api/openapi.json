@@ -1,0 +1,980 @@
+{
+  "components": {
+    "schemas": {
+      "AccountDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "createdAt": {
+            "description": "账号创建时间",
+            "format": "date-time",
+            "type": "string"
+          },
+          "createdVia": {
+            "description": "原始创建来源",
+            "enum": [
+              "open",
+              "invite",
+              "internal"
+            ],
+            "type": "string"
+          },
+          "createdViaLabel": {
+            "description": "创建来源人话",
+            "type": "string"
+          },
+          "displayName": {
+            "description": "展示名",
+            "type": "string"
+          },
+          "id": {
+            "description": "账号 id（技术标识）",
+            "type": "string"
+          },
+          "initialPasswordExpiresAt": {
+            "description": "初始密码到期时间（无则为空）",
+            "format": "date-time",
+            "type": "string"
+          },
+          "kind": {
+            "description": "原始账号类型",
+            "enum": [
+              "personal",
+              "sub"
+            ],
+            "type": "string"
+          },
+          "kindLabel": {
+            "description": "账号类型人话",
+            "type": "string"
+          },
+          "mustChangePassword": {
+            "description": "是否需要先修改初始密码",
+            "type": "boolean"
+          },
+          "parentAccountId": {
+            "description": "子账号的父账号 id",
+            "type": "string"
+          },
+          "role": {
+            "description": "原始角色标识",
+            "enum": [
+              "user",
+              "admin"
+            ],
+            "type": "string"
+          },
+          "roleLabel": {
+            "description": "角色人话",
+            "type": "string"
+          },
+          "status": {
+            "description": "原始状态标识",
+            "enum": [
+              "active",
+              "banned"
+            ],
+            "type": "string"
+          },
+          "statusLabel": {
+            "description": "状态人话",
+            "type": "string"
+          },
+          "technical": {
+            "$ref": "#/components/schemas/AccountTechnical",
+            "description": "原始值（技术详情）"
+          },
+          "username": {
+            "description": "登录用户名（小写归一）",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "username",
+          "displayName",
+          "role",
+          "roleLabel",
+          "kind",
+          "kindLabel",
+          "status",
+          "statusLabel",
+          "createdVia",
+          "createdViaLabel",
+          "mustChangePassword",
+          "createdAt",
+          "technical"
+        ],
+        "type": "object"
+      },
+      "AccountTechnical": {
+        "additionalProperties": false,
+        "properties": {
+          "createdVia": {
+            "enum": [
+              "open",
+              "invite",
+              "internal"
+            ],
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "personal",
+              "sub"
+            ],
+            "type": "string"
+          },
+          "mustChangePassword": {
+            "type": "boolean"
+          },
+          "parentAccountId": {
+            "type": "string"
+          },
+          "role": {
+            "enum": [
+              "user",
+              "admin"
+            ],
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "active",
+              "banned"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "role",
+          "status",
+          "createdVia",
+          "mustChangePassword"
+        ],
+        "type": "object"
+      },
+      "ActivityDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "actorName": {
+            "description": "操作者用户名快照",
+            "type": "string"
+          },
+          "id": {
+            "description": "审计事件 id（字符串，避免 JS 精度丢失）",
+            "type": "string"
+          },
+          "occurredAt": {
+            "description": "发生时间",
+            "format": "date-time",
+            "type": "string"
+          },
+          "relativeTime": {
+            "description": "相对时间（服务端计算，列表可直接渲染）",
+            "type": "string"
+          },
+          "severity": {
+            "description": "原始严重级",
+            "enum": [
+              "info",
+              "warning",
+              "error",
+              "critical"
+            ],
+            "type": "string"
+          },
+          "severityLabel": {
+            "description": "严重级人话",
+            "type": "string"
+          },
+          "summary": {
+            "description": "后端生成的人话摘要",
+            "type": "string"
+          },
+          "technical": {
+            "$ref": "#/components/schemas/ActivityTechnical",
+            "description": "原始值（技术详情）"
+          },
+          "type": {
+            "description": "原始事件类型",
+            "type": "string"
+          },
+          "typeLabel": {
+            "description": "事件类型人话",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "type",
+          "typeLabel",
+          "summary",
+          "actorName",
+          "severity",
+          "severityLabel",
+          "occurredAt",
+          "relativeTime",
+          "technical"
+        ],
+        "type": "object"
+      },
+      "ActivityTechnical": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "ip": {
+            "type": "string"
+          },
+          "severity": {
+            "enum": [
+              "info",
+              "warning",
+              "error",
+              "critical"
+            ],
+            "type": "string"
+          },
+          "targetId": {
+            "type": "string"
+          },
+          "targetKind": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "type",
+          "severity"
+        ],
+        "type": "object"
+      },
+      "CapabilityDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "description": {
+            "description": "能力说明",
+            "type": "string"
+          },
+          "expiresAt": {
+            "description": "授权到期时间（无则表示永久）",
+            "format": "date-time",
+            "type": "string"
+          },
+          "group": {
+            "description": "能力分组",
+            "type": "string"
+          },
+          "inherited": {
+            "description": "true＝继承自父账号",
+            "type": "boolean"
+          },
+          "name": {
+            "description": "能力中文名",
+            "type": "string"
+          },
+          "slug": {
+            "description": "能力标识（can(x) 使用）",
+            "type": "string"
+          },
+          "source": {
+            "description": "授予来源原始值",
+            "enum": [
+              "manual",
+              "invite",
+              "plan"
+            ],
+            "type": "string"
+          },
+          "sourceLabel": {
+            "description": "授予来源人话",
+            "type": "string"
+          },
+          "technical": {
+            "$ref": "#/components/schemas/CapabilityTechnical",
+            "description": "原始值（技术详情）"
+          }
+        },
+        "required": [
+          "slug",
+          "name",
+          "description",
+          "group",
+          "source",
+          "sourceLabel",
+          "inherited",
+          "technical"
+        ],
+        "type": "object"
+      },
+      "CapabilityTechnical": {
+        "additionalProperties": false,
+        "properties": {
+          "group": {
+            "type": "string"
+          },
+          "inherited": {
+            "type": "boolean"
+          },
+          "slug": {
+            "type": "string"
+          },
+          "source": {
+            "enum": [
+              "manual",
+              "invite",
+              "plan"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "slug",
+          "group",
+          "source",
+          "inherited"
+        ],
+        "type": "object"
+      },
+      "Detail": {
+        "additionalProperties": false,
+        "properties": {
+          "location": {
+            "description": "出错的字段位置，例如 body.password",
+            "type": "string"
+          },
+          "message": {
+            "description": "细节说明（技术信息，可折叠展示）",
+            "type": "string"
+          }
+        },
+        "required": [
+          "message"
+        ],
+        "type": "object"
+      },
+      "Error": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "description": "可选建议动作：下一步做什么",
+            "type": "string"
+          },
+          "code": {
+            "description": "稳定的机器可读错误码（E_* 枚举）",
+            "enum": [
+              "E_VALIDATION",
+              "E_UNAUTHENTICATED",
+              "E_FORBIDDEN",
+              "E_PASSWORD_CHANGE_REQUIRED",
+              "E_INVALID_CREDENTIALS",
+              "E_INITIAL_PASSWORD_EXPIRED",
+              "E_ACCOUNT_BANNED",
+              "E_RATE_LIMITED",
+              "E_NOT_FOUND",
+              "E_CONFLICT",
+              "E_UNAVAILABLE",
+              "E_INTERNAL"
+            ],
+            "type": "string"
+          },
+          "hint": {
+            "description": "可选提示：为什么会发生",
+            "type": "string"
+          },
+          "message": {
+            "description": "给用户看的中文说明",
+            "type": "string"
+          },
+          "technical": {
+            "$ref": "#/components/schemas/Technical",
+            "description": "技术详情（可折叠展示；绝不含凭据）"
+          }
+        },
+        "required": [
+          "code",
+          "message"
+        ],
+        "type": "object"
+      },
+      "HealthBody": {
+        "additionalProperties": false,
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok"
+        ],
+        "type": "object"
+      },
+      "LoginInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "password": {
+            "description": "密码（只在请求体中出现，不写入日志/审计）",
+            "maxLength": 256,
+            "minLength": 1,
+            "type": "string"
+          },
+          "username": {
+            "description": "用户名（大小写不敏感）",
+            "maxLength": 64,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "username",
+          "password"
+        ],
+        "type": "object"
+      },
+      "LoginResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "account": {
+            "$ref": "#/components/schemas/AccountDTO",
+            "description": "当前账号快照"
+          },
+          "mustChangePassword": {
+            "description": "是否需要先修改初始密码",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "account",
+          "mustChangePassword"
+        ],
+        "type": "object"
+      },
+      "LogoutResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "ok": {
+            "description": "登出总是成功（幂等）",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok"
+        ],
+        "type": "object"
+      },
+      "MeResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "account": {
+            "$ref": "#/components/schemas/AccountDTO"
+          },
+          "capabilities": {
+            "items": {
+              "$ref": "#/components/schemas/CapabilityDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "mustChangePassword": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "account",
+          "capabilities",
+          "mustChangePassword"
+        ],
+        "type": "object"
+      },
+      "OverviewMetric": {
+        "additionalProperties": false,
+        "properties": {
+          "description": {
+            "description": "口径说明",
+            "type": "string"
+          },
+          "href": {
+            "description": "管理该资源的页面路径",
+            "type": "string"
+          },
+          "key": {
+            "description": "指标标识",
+            "enum": [
+              "domains",
+              "tunnels",
+              "tokens",
+              "capabilities"
+            ],
+            "type": "string"
+          },
+          "label": {
+            "description": "指标中文名",
+            "type": "string"
+          },
+          "unit": {
+            "description": "单位",
+            "type": "string"
+          },
+          "value": {
+            "description": "当前值",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "key",
+          "label",
+          "description",
+          "value",
+          "unit",
+          "href"
+        ],
+        "type": "object"
+      },
+      "OverviewResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "account": {
+            "$ref": "#/components/schemas/AccountDTO"
+          },
+          "metrics": {
+            "items": {
+              "$ref": "#/components/schemas/OverviewMetric"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "recentActivity": {
+            "items": {
+              "$ref": "#/components/schemas/ActivityDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "summary": {
+            "$ref": "#/components/schemas/OverviewSummary"
+          },
+          "technical": {
+            "$ref": "#/components/schemas/OverviewTechnical"
+          }
+        },
+        "required": [
+          "account",
+          "summary",
+          "metrics",
+          "recentActivity",
+          "technical"
+        ],
+        "type": "object"
+      },
+      "OverviewSummary": {
+        "additionalProperties": false,
+        "properties": {
+          "capabilitiesCount": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "domainsActive": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "tokensActive": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "tunnelsActive": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "domainsActive",
+          "tunnelsActive",
+          "tokensActive",
+          "capabilitiesCount"
+        ],
+        "type": "object"
+      },
+      "OverviewTechnical": {
+        "additionalProperties": false,
+        "properties": {
+          "counts": {
+            "$ref": "#/components/schemas/OverviewSummary",
+            "description": "原始计数（与 summary 同值，供技术详情复用）"
+          },
+          "generatedAt": {
+            "description": "本次聚合时间",
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "counts",
+          "generatedAt"
+        ],
+        "type": "object"
+      },
+      "Technical": {
+        "additionalProperties": false,
+        "properties": {
+          "details": {
+            "description": "逐字段的技术细节",
+            "items": {
+              "$ref": "#/components/schemas/Detail"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      }
+    }
+  },
+  "info": {
+    "description": "FDE2E Hive control plane BFF (Go). Human-readable fields with a technical sub-object; unified errors.",
+    "title": "FDE2E Hive API",
+    "version": "0.1.0"
+  },
+  "openapi": "3.1.0",
+  "paths": {
+    "/api/auth/login": {
+      "post": {
+        "description": "校验 argon2id 密码凭证；成功时在同一事务中写入会话与 login.ok 审计，审计写入失败则整体回滚（fail-closed）。",
+        "operationId": "auth-login",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LoginInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LoginResponse"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Set-Cookie": {
+                "schema": {
+                  "description": "hive_session 会话 Cookie（HttpOnly; SameSite=Lax; Secure）",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "用户名密码登录并建立会话",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/api/auth/logout": {
+      "post": {
+        "description": "幂等：会话不存在时仍清除 Cookie。会话存在时在同一事务中删除会话与写入 logout 审计。",
+        "operationId": "auth-logout",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LogoutResponse"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Set-Cookie": {
+                "schema": {
+                  "description": "清除 hive_session 的 Cookie",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "登出并清除会话 Cookie",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/api/auth/me": {
+      "get": {
+        "description": "返回账号人话字段、消费方 can(x) 所需的有效能力集（已按过期时间派生），以及强改密状态。",
+        "operationId": "auth-me",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MeResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "当前账号快照与有效能力集",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/api/overview": {
+      "get": {
+        "description": "一次返回账号摘要、域名/通道/令牌计数、有效能力数与最近 5 条人话审计摘要；首登强改密账号返回 403。",
+        "operationId": "overview-get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OverviewResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "工作台一屏聚合",
+        "tags": [
+          "overview"
+        ]
+      }
+    },
+    "/healthz": {
+      "get": {
+        "operationId": "healthz",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HealthBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Process liveness",
+        "tags": [
+          "health"
+        ]
+      }
+    },
+    "/v1/healthz": {
+      "get": {
+        "operationId": "readyz",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HealthBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Dependency readiness (database)",
+        "tags": [
+          "health"
+        ]
+      }
+    }
+  }
+}
