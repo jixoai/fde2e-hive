@@ -2,7 +2,7 @@
 //
 // 官方出处：https://ui.shadcn.com/r/styles/base-nova/sidebar-07.json
 // 机械适配：import 路径改本仓别名；IconPlaceholder → 本仓 lucide 单色（导航表见 nav-items.ts）。
-// 业务接线（允许的组合层）：分组导航＝平台 / 账户 / 管理（仅 admin），页面由 useScope 决定
+// 业务接线（允许的组合层）：分组导航＝总览 / 接入 / 账户 / 管理（仅 admin），页面由 useScope 决定
 //   数据作用域；用户菜单＝NavUser（官方页脚形态）。官方 class/结构/状态语义逐字保留。
 import { Link, NavLink, useLocation } from "react-router";
 

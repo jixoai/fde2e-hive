@@ -91,7 +91,7 @@ export function AppShell() {
             <Breadcrumb>
               <BreadcrumbList>
                 <BreadcrumbItem className="hidden md:block">
-                  {meta?.group ?? "平台"}
+                  {meta?.group ?? "总览"}
                 </BreadcrumbItem>
                 <BreadcrumbSeparator className="hidden md:block" />
                 <BreadcrumbItem>

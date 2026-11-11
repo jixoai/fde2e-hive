@@ -41,11 +41,17 @@ export type NavGroup = {
   items: NavItem[];
 };
 
+// 分组＝「我用什么 / 我管什么」：总览 → 接入（对外暴露）→ 应用（内部工具）→ 账户（我是谁）
+// → 管理（对整个 Hive 的治理）。API 令牌能控制全部能力、审计是全局事实，二者属管理面，
+// 不随“我的账户”落在账户组。`应用` 组由 hive-app-integrations 在 Bugsink/Skills 页面落地时加入。
 export const NAV_GROUPS: NavGroup[] = [
   {
-    label: "平台",
+    label: "总览",
+    items: [{ title: "总览", url: "/", icon: LayoutDashboardIcon, end: true }],
+  },
+  {
+    label: "接入",
     items: [
-      { title: "总览", url: "/", icon: LayoutDashboardIcon, end: true },
       { title: "域名", url: "/domains", icon: GlobeIcon },
       { title: "通道", url: "/tunnels", icon: CableIcon },
       { title: "WebRTC", url: "/webrtc", icon: RadioTowerIcon },
@@ -54,10 +60,8 @@ export const NAV_GROUPS: NavGroup[] = [
   {
     label: "账户",
     items: [
-      { title: "子账号", url: "/subaccounts", icon: UsersIcon, hideForSub: true },
-      { title: "API 令牌", url: "/tokens", icon: KeyRoundIcon },
-      { title: "审计日志", url: "/audit", icon: ScrollTextIcon },
       { title: "我的账户", url: "/account", icon: CircleUserRoundIcon },
+      { title: "子账号", url: "/subaccounts", icon: UsersIcon, hideForSub: true },
     ],
   },
   {
@@ -65,8 +69,10 @@ export const NAV_GROUPS: NavGroup[] = [
     admin: true,
     items: [
       { title: "账户管理", url: "/users", icon: UsersIcon },
-      { title: "邀请码", url: "/invites", icon: TicketIcon },
       { title: "能力分配", url: "/capabilities", icon: SparklesIcon },
+      { title: "邀请码", url: "/invites", icon: TicketIcon },
+      { title: "API 令牌", url: "/tokens", icon: KeyRoundIcon },
+      { title: "审计日志", url: "/audit", icon: ScrollTextIcon },
       { title: "注册策略", url: "/settings", icon: Settings2Icon },
     ],
   },
@@ -74,13 +80,13 @@ export const NAV_GROUPS: NavGroup[] = [
 
 /** 路由元信息（面包屑标题 + 分组标签）；键＝canonical 路径。 */
 export const ROUTE_META: Record<string, { title: string; group: string }> = {
-  "/": { title: "总览", group: "平台" },
-  "/domains": { title: "域名", group: "平台" },
-  "/tunnels": { title: "通道", group: "平台" },
-  "/webrtc": { title: "WebRTC", group: "平台" },
+  "/": { title: "总览", group: "总览" },
+  "/domains": { title: "域名", group: "接入" },
+  "/tunnels": { title: "通道", group: "接入" },
+  "/webrtc": { title: "WebRTC", group: "接入" },
   "/subaccounts": { title: "子账号", group: "账户" },
-  "/tokens": { title: "API 令牌", group: "账户" },
-  "/audit": { title: "审计日志", group: "账户" },
+  "/tokens": { title: "API 令牌", group: "管理" },
+  "/audit": { title: "审计日志", group: "管理" },
   "/account": { title: "我的账户", group: "账户" },
   "/users": { title: "账户管理", group: "管理" },
   "/invites": { title: "邀请码", group: "管理" },
