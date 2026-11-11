@@ -67,7 +67,9 @@ services:
       HOST: 0.0.0.0
       PORT: "8804"
       DATABASE_URL: postgres://hive:${POSTGRES_PASSWORD:?}@pg:5432/hive
-      AUTH_SECRET: ${AUTH_SECRET:?AUTH_SECRET 未设置（原 BETTER_AUTH_SECRET）}
+      # 兼容 Node 时代的 BETTER_AUTH_SECRET：Go 侧 AUTH_SECRET 为空时回落该变量。
+      AUTH_SECRET: ${AUTH_SECRET:-}
+      BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:-}
       SESSION_TTL_HOURS: "${SESSION_TTL_HOURS:-168}"
       WEB_ORIGINS: ${WEB_ORIGINS:-https://hive.fde2e.com}
       TRUST_PROXY: "true"
