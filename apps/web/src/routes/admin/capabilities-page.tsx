@@ -13,8 +13,8 @@ import { toast } from "sonner";
 import { ConfirmDestructive } from "@/components/blocks/confirm-destructive";
 import { ErrorState } from "@/components/blocks/error-state";
 import { PageHeader } from "@/components/blocks/page-header";
+import { StatusBadge } from "@/components/blocks/status-badge";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -47,6 +47,7 @@ import {
   useAdminRevokeCapability,
   useDebouncedValue,
 } from "@/lib/hooks";
+import { toneFor } from "@/lib/status";
 import { cn } from "@/lib/utils";
 
 const CAPABILITY_PATTERN = /^[a-z][a-z0-9]*(?:[._-][a-z0-9]+)*$/;
@@ -59,6 +60,18 @@ const SOURCE_LABEL: Record<string, string> = {
 
 function sourceLabel(source: string): string {
   return SOURCE_LABEL[source] ?? "手动分配";
+}
+
+/** 能力有效期 → 语义状态（已过期 warning / 已授予 success）。 */
+function capabilityStatusMeta(expiresAt: string | null) {
+  const expired = expiresAt !== null && new Date(expiresAt).getTime() < Date.now();
+  return toneFor("capability", expired ? "expired" : "granted");
+}
+
+/** 账户禁用的语义徽章（account 映射单源，不在页面自写颜色）。 */
+function bannedBadge() {
+  const meta = toneFor("account", "banned");
+  return <StatusBadge tone={meta.tone} label={meta.label} description={meta.description} />;
 }
 
 export function AdminCapabilitiesPage() {
@@ -182,7 +195,7 @@ export function AdminCapabilitiesPage() {
                       <span className="text-xs text-muted-foreground">
                         能力 {(account.capabilities ?? []).length} 项
                       </span>
-                      {account.banned ? <Badge variant="destructive">已禁用</Badge> : null}
+                      {account.banned ? bannedBadge() : null}
                     </FieldLabel>
                   </Field>
                 ))}
@@ -283,35 +296,37 @@ function CapabilityListCard({
           </p>
         ) : (
           <ItemGroup>
-            {items.map((capability) => (
-              <Item role="listitem" key={capability.capability} variant="outline" size="sm">
-                <ItemContent>
-                  <ItemTitle className="font-mono">{capability.capability}</ItemTitle>
-                  <ItemDescription>
-                    来源：{sourceLabel(capability.source)}
-                    {capability.expiresAt
-                      ? ` · 有效至 ${format(new Date(capability.expiresAt), "yyyy-MM-dd HH:mm")}`
-                      : " · 永久有效"}
-                  </ItemDescription>
-                </ItemContent>
-                <Badge variant="outline">
-                  {capability.expiresAt &&
-                  new Date(capability.expiresAt).getTime() < Date.now()
-                    ? "已过期"
-                    : "生效中"}
-                </Badge>
-                <ItemActions>
-                  <Button
-                    variant="ghost"
-                    size="icon-sm"
-                    aria-label={`回收 ${capability.capability}`}
-                    onClick={() => onRevoke(capability)}
-                  >
-                    <Trash2Icon />
-                  </Button>
-                </ItemActions>
-              </Item>
-            ))}
+            {items.map((capability) => {
+              const status = capabilityStatusMeta(capability.expiresAt);
+              return (
+                <Item role="listitem" key={capability.capability} variant="outline" size="sm">
+                  <ItemContent>
+                    <ItemTitle className="font-mono">{capability.capability}</ItemTitle>
+                    <ItemDescription>
+                      来源：{sourceLabel(capability.source)}
+                      {capability.expiresAt
+                        ? ` · 有效至 ${format(new Date(capability.expiresAt), "yyyy-MM-dd HH:mm")}`
+                        : " · 永久有效"}
+                    </ItemDescription>
+                  </ItemContent>
+                  <StatusBadge
+                    tone={status.tone}
+                    label={status.label}
+                    description={status.description}
+                  />
+                  <ItemActions>
+                    <Button
+                      variant="ghost"
+                      size="icon-sm"
+                      aria-label={`回收 ${capability.capability}`}
+                      onClick={() => onRevoke(capability)}
+                    >
+                      <Trash2Icon />
+                    </Button>
+                  </ItemActions>
+                </Item>
+              );
+            })}
           </ItemGroup>
         )}
       </CardContent>
@@ -343,14 +358,24 @@ function EffectiveCapabilitiesCard({ accountId }: { accountId: string }) {
           <p className="text-sm text-muted-foreground">该账户当前没有生效能力。</p>
         ) : (
           <div className="flex flex-wrap gap-1.5">
-            {effective.map((capability) => (
-              <Badge key={capability.capability} variant="outline" className="gap-1 font-mono">
-                {capability.capability}
-                {capability.inheritedFromParent && (
-                  <span className="font-sans text-muted-foreground">继承</span>
-                )}
-              </Badge>
-            ))}
+            {effective.map((capability) => {
+              const inherited = capability.inheritedFromParent === true;
+              const meta = toneFor("capability", inherited ? "inherited" : "granted");
+              return (
+                <StatusBadge
+                  key={capability.capability}
+                  tone={meta.tone}
+                  description={meta.description}
+                  className="gap-1 font-mono"
+                  label={
+                    <>
+                      {capability.capability}
+                      {inherited ? <span className="font-sans">继承</span> : null}
+                    </>
+                  }
+                />
+              );
+            })}
           </div>
         )}
       </CardContent>
@@ -481,6 +506,7 @@ function BulkCapabilitiesCard({
               const inherited = effectiveItems.some(
                 (item) => item.capability === capability && item.inheritedFromParent,
               );
+              const inheritedMeta = toneFor("capability", "inherited");
               return (
                 <label
                   key={capability}
@@ -492,9 +518,12 @@ function BulkCapabilitiesCard({
                   />
                   <span className="font-mono">{capability}</span>
                   {inherited && (
-                    <Badge variant="outline" className="ml-auto text-muted-foreground">
-                      继承
-                    </Badge>
+                    <StatusBadge
+                      className="ml-auto"
+                      tone={inheritedMeta.tone}
+                      label={inheritedMeta.label}
+                      description={inheritedMeta.description}
+                    />
                   )}
                 </label>
               );

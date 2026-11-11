@@ -29,12 +29,19 @@ function account(over: Partial<AdminAccount>): AdminAccount {
 }
 
 const PAGE: AccountsPage = {
-  total: 2,
+  total: 4,
   page: 1,
   pageSize: 20,
   items: [
-    account({ id: "u1", username: "alice", displayName: "Alice" }),
+    account({
+      id: "u1",
+      username: "alice",
+      displayName: "Alice",
+      capabilities: [{ capability: "chat.basic", source: "manual", expiresAt: null }],
+    }),
     account({ id: "u2", username: "bob", displayName: "Bob", banned: true }),
+    account({ id: "u3", username: "carol", displayName: "Carol", role: "admin" }),
+    account({ id: "u4", username: "dave", displayName: "Dave", mustChangePassword: true }),
   ],
 };
 
@@ -83,8 +90,19 @@ describe("AdminAccountsPage", () => {
 
     expect(await screen.findByText("alice")).toBeInTheDocument();
     expect(screen.getByText("bob")).toBeInTheDocument();
-    // 状态徽章：bob 已禁用
-    expect(screen.getByText("已禁用")).toBeInTheDocument();
+    // 状态徽章走语义色调：正常 success / 已禁用 danger / 待改初始密码 warning。
+    expect(screen.getByText("已禁用")).toHaveAttribute("data-tone", "danger");
+    for (const badge of screen.getAllByText("正常")) {
+      expect(badge).toHaveAttribute("data-tone", "success");
+    }
+    expect(screen.getByText("待改初始密码")).toHaveAttribute("data-tone", "warning");
+    // 角色：管理员 info、普通 neutral（不是状态色）。
+    expect(screen.getByText("管理员")).toHaveAttribute("data-tone", "info");
+    for (const badge of screen.getAllByText("普通用户")) {
+      expect(badge).toHaveAttribute("data-tone", "neutral");
+    }
+    // 能力数不是状态：中性文本，不带语义徽章。
+    expect(screen.getByText("1 项")).not.toHaveAttribute("data-tone");
     const url = calledUrls().find((value) => value.startsWith("/api/admin/accounts?"));
     expect(url).toContain("page=1");
     expect(url).toContain("pageSize=20");

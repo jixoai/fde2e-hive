@@ -36,6 +36,7 @@ import { ConfirmDestructive } from "@/components/blocks/confirm-destructive";
 import { ErrorState } from "@/components/blocks/error-state";
 import { MobileCardList, MobileCardSkeleton } from "@/components/blocks/mobile-card-list";
 import { PageHeader } from "@/components/blocks/page-header";
+import { StatusBadge } from "@/components/blocks/status-badge";
 import { Toolbar } from "@/components/blocks/toolbar";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -113,6 +114,7 @@ import {
 } from "@/lib/hooks";
 import type { InviteStatus } from "@/lib/api";
 import { useListQueryState } from "@/lib/list-params";
+import { toneFor } from "@/lib/status";
 
 const features = tableFeatures({ columnVisibilityFeature });
 
@@ -178,15 +180,9 @@ const COLUMN_LABELS: Record<string, string> = {
  * （group-hover 用 --row-hover 不透明令牌），并以表级 min-w 稳定空/加载/列表三态列宽。
  */
 const STICKY_ACTIONS_HEAD =
-  "sticky right-0 border-l bg-muted max-lg:before:pointer-events-none max-lg:before:absolute max-lg:before:inset-y-0 max-lg:before:-left-4 max-lg:before:w-4 max-lg:before:bg-linear-to-r max-lg:before:from-transparent max-lg:before:to-muted";
+  "sticky right-0 border-l bg-surface-card max-lg:before:pointer-events-none max-lg:before:absolute max-lg:before:inset-y-0 max-lg:before:-left-4 max-lg:before:w-4 max-lg:before:bg-linear-to-r max-lg:before:from-transparent max-lg:before:to-surface-card";
 const STICKY_ACTIONS_CELL =
-  "sticky right-0 border-l bg-background group-hover:bg-row-hover max-lg:group-hover:before:to-row-hover max-lg:before:pointer-events-none max-lg:before:absolute max-lg:before:inset-y-0 max-lg:before:-left-4 max-lg:before:w-4 max-lg:before:bg-linear-to-r max-lg:before:from-transparent max-lg:before:to-background";
-
-function StatusBadge({ status }: { status: InviteStatus }) {
-  return (
-    <Badge variant={status === "active" ? "secondary" : "outline"}>{STATUS_META[status]}</Badge>
-  );
-}
+  "sticky right-0 border-l bg-surface-card group-hover:bg-row-hover max-lg:group-hover:before:to-row-hover max-lg:before:pointer-events-none max-lg:before:absolute max-lg:before:inset-y-0 max-lg:before:-left-4 max-lg:before:w-4 max-lg:before:bg-linear-to-r max-lg:before:from-transparent max-lg:before:to-surface-card";
 
 async function copyText(text: string) {
   try {
@@ -306,7 +302,12 @@ export function AdminInvitesPage() {
       columnHelper.display({
         id: "status",
         header: "状态",
-        cell: ({ row }) => <StatusBadge status={row.original.status} />,
+        cell: ({ row }) => (
+          <StatusBadge
+            tone={toneFor("invite", row.original.status).tone}
+            label={STATUS_META[row.original.status]}
+          />
+        ),
       }),
       columnHelper.display({
         id: "usage",
@@ -522,7 +523,10 @@ export function AdminInvitesPage() {
                         </ItemTitle>
                         <ItemDescription>{invite.note || "无备注"}</ItemDescription>
                         <div className="flex flex-wrap items-center gap-1.5">
-                          <StatusBadge status={invite.status} />
+                          <StatusBadge
+                            tone={toneFor("invite", invite.status).tone}
+                            label={STATUS_META[invite.status]}
+                          />
                           <span
                             className={
                               expiry.expired

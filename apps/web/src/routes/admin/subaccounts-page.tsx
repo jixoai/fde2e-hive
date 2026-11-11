@@ -25,6 +25,7 @@ import { ErrorState } from "@/components/blocks/error-state";
 import { MobileCardList, MobileCardSkeleton } from "@/components/blocks/mobile-card-list";
 import { PageHeader } from "@/components/blocks/page-header";
 import { RowActions } from "@/components/blocks/row-actions";
+import { StatusBadge } from "@/components/blocks/status-badge";
 import { TableSkeletonRows } from "@/components/blocks/table-states";
 import { Toolbar } from "@/components/blocks/toolbar";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -81,9 +82,12 @@ import { useListQueryState, useResetPageOnChange } from "@/lib/list-params";
 import { useAdminAccounts, useCreateSubAccount, useMe, useSubAccounts } from "@/lib/hooks";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { useScope, type Scope } from "@/lib/scope";
+import { toneFor } from "@/lib/status";
 
+/* 表头粘性格与 bg-muted 表头同底（surface-card 会在亮色下表头右侧形成亮块）。 */
 const STICKY_ACTIONS_HEAD = "sticky right-0 border-l bg-muted";
-const STICKY_ACTIONS_CELL = "sticky right-0 border-l bg-background group-hover:bg-row-hover";
+const STICKY_ACTIONS_CELL =
+  "sticky right-0 border-l bg-surface-card group-hover:bg-row-hover";
 const USERNAME_PATTERN = /^[a-z0-9]{3,30}$/;
 
 async function copyText(text: string, label: string): Promise<void> {
@@ -99,12 +103,14 @@ function formatTime(value: string): string {
   return format(new Date(value), "yyyy-MM-dd HH:mm");
 }
 
+/** 状态徽章单源（表格与 390 卡片共用；account 状态语义见 lib/status）。 */
 function statusBadge(account: SubAccount) {
-  return account.banned ? (
-    <Badge variant="destructive">已禁用</Badge>
-  ) : (
-    <Badge variant="secondary">正常</Badge>
-  );
+  const meta = account.banned
+    ? toneFor("account", "banned")
+    : account.mustChangePassword
+      ? toneFor("account", "must-change-password")
+      : toneFor("account", "active");
+  return <StatusBadge tone={meta.tone} label={meta.label} description={meta.description} />;
 }
 
 export function SubAccountsPage() {
@@ -300,11 +306,6 @@ function SubAccountsList({
                         <div className="flex flex-wrap items-center gap-2">
                           <Badge variant="outline">{createdViaLabel(account.createdVia)}</Badge>
                           {statusBadge(account)}
-                          {account.mustChangePassword ? (
-                            <Badge variant="outline" className="text-muted-foreground">
-                              待改初始密码
-                            </Badge>
-                          ) : null}
                           <span className="text-xs text-muted-foreground">
                             {formatTime(account.createdAt)}
                           </span>
@@ -349,14 +350,7 @@ function SubAccountsList({
                             <Badge variant="outline">{createdViaLabel(account.createdVia)}</Badge>
                           </TableCell>
                           <TableCell>
-                            <div className="flex items-center gap-2">
-                              {statusBadge(account)}
-                              {account.mustChangePassword ? (
-                                <Badge variant="outline" className="text-muted-foreground">
-                                  待改初始密码
-                                </Badge>
-                              ) : null}
-                            </div>
+                            <div className="flex items-center gap-2">{statusBadge(account)}</div>
                           </TableCell>
                           <TableCell className="text-muted-foreground">
                             {formatTime(account.createdAt)}

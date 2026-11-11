@@ -49,6 +49,8 @@ import { ConfirmDestructive } from "@/components/blocks/confirm-destructive";
 import { ErrorState } from "@/components/blocks/error-state";
 import { MobileCardList, MobileCardSkeleton } from "@/components/blocks/mobile-card-list";
 import { PageHeader } from "@/components/blocks/page-header";
+import { StatusBadge } from "@/components/blocks/status-badge";
+import { TableSkeletonRows } from "@/components/blocks/table-states";
 import { Toolbar } from "@/components/blocks/toolbar";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -96,7 +98,6 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
 import {
   Table,
@@ -119,6 +120,7 @@ import {
   useDebouncedValue,
 } from "@/lib/hooks";
 import { useScope } from "@/lib/scope";
+import { toneFor } from "@/lib/status";
 
 const features = tableFeatures({ columnVisibilityFeature });
 
@@ -170,24 +172,38 @@ function roleLabel(role: string | null | undefined): string {
   return labels.join("、");
 }
 
-/** 能力数摘要（0 显示「无」，不整列裸 `-`）。 */
+/** 能力数摘要（0 显示「无」；数量不是状态，保持中性文本，不用徽章）。 */
 function capabilitySummary(account: AdminAccount) {
   const count = account.capabilities.length;
   if (count === 0) {
     return <span className="text-muted-foreground">无</span>;
   }
-  return <Badge variant="secondary">{count} 项</Badge>;
+  return <span className="tabular-nums">{count} 项</span>;
 }
 
-/** 状态徽章单源（表格列与 390 卡片共用）。 */
+/** 状态徽章单源（表格列、390 卡片与详情共用；account 状态语义见 lib/status）。 */
 function statusBadge(account: AdminAccount) {
-  return account.banned ? (
-    <Badge variant="destructive">
-      <BanIcon data-icon="inline-start" />
-      已禁用
-    </Badge>
+  const meta = account.banned
+    ? toneFor("account", "banned")
+    : account.mustChangePassword
+      ? toneFor("account", "must-change-password")
+      : toneFor("account", "active");
+  return (
+    <StatusBadge
+      tone={meta.tone}
+      label={meta.label}
+      description={meta.description}
+      icon={account.banned ? <BanIcon data-icon="inline-start" /> : undefined}
+    />
+  );
+}
+
+/** 角色不是状态也是身份语义：管理员 info、其余 neutral（不把「普通」染成成功色）。 */
+function roleBadge(role: string | null | undefined) {
+  return isAdminRole(role) ? (
+    <StatusBadge tone="info" label="管理员" description="管理员角色，可进入管理面。" />
   ) : (
-    <Badge variant="secondary">正常</Badge>
+    <StatusBadge tone="neutral" label={roleLabel(role)} />
   );
 }
 
@@ -221,11 +237,14 @@ const COLUMN_LABELS: Record<string, string> = {
  * 390 视口表格策略（与邀请码页逐字一致）：受控横向滚动 + 「操作」列常驻右侧。
  * 官方 Table 自身容器（overflow-x-auto）承担横滚；此处仅给行操作列加 sticky 与不透明底
  * （group-hover 用 --row-hover 不透明令牌），并以表级 min-w 稳定空/加载/列表三态列宽。
+ * 表头粘性格必须与 `<TableHeader className="bg-muted">` 同底：`bg-surface-card` 在亮色下
+ * 比 muted 表头浅 17 级（实测 239 vs 222），会在表头右侧形成亮块；行内粘性格才用卡面
+ * 不透明等价色（surface-card = 卡面合成色，防横滚透出）。
  */
 const STICKY_ACTIONS_HEAD =
   "sticky right-0 border-l bg-muted max-lg:before:pointer-events-none max-lg:before:absolute max-lg:before:inset-y-0 max-lg:before:-left-4 max-lg:before:w-4 max-lg:before:bg-linear-to-r max-lg:before:from-transparent max-lg:before:to-muted";
 const STICKY_ACTIONS_CELL =
-  "sticky right-0 border-l bg-background group-hover:bg-row-hover max-lg:group-hover:before:to-row-hover max-lg:before:pointer-events-none max-lg:before:absolute max-lg:before:inset-y-0 max-lg:before:-left-4 max-lg:before:w-4 max-lg:before:bg-linear-to-r max-lg:before:from-transparent max-lg:before:to-background";
+  "sticky right-0 border-l bg-surface-card group-hover:bg-row-hover max-lg:group-hover:before:to-row-hover max-lg:before:pointer-events-none max-lg:before:absolute max-lg:before:inset-y-0 max-lg:before:-left-4 max-lg:before:w-4 max-lg:before:bg-linear-to-r max-lg:before:from-transparent max-lg:before:to-surface-card";
 
 export function AdminAccountsPage() {
   const navigate = useNavigate();
@@ -347,12 +366,7 @@ export function AdminAccountsPage() {
       }),
       columnHelper.accessor("role", {
         header: "角色",
-        cell: ({ row }) =>
-          isAdminRole(row.original.role) ? (
-            <Badge variant="secondary">管理员</Badge>
-          ) : (
-            <span className="text-muted-foreground">{roleLabel(row.original.role)}</span>
-          ),
+        cell: ({ row }) => roleBadge(row.original.role),
       }),
       columnHelper.display({
         id: "capabilities",
@@ -562,18 +576,12 @@ export function AdminAccountsPage() {
                         <ItemDescription>{account.displayName}</ItemDescription>
                         <div className="flex flex-wrap items-center gap-1.5">
                           {statusBadge(account)}
-                          {isAdminRole(account.role) ? (
-                            <Badge variant="secondary">管理员</Badge>
-                          ) : (
-                            <span className="text-xs text-muted-foreground">
-                              {roleLabel(account.role)}
-                            </span>
-                          )}
-                          <Badge variant="outline">
+                          {roleBadge(account.role)}
+                          <span className="text-xs text-muted-foreground">
                             {account.capabilities.length === 0
                               ? "无能力"
                               : `${account.capabilities.length} 项能力`}
-                          </Badge>
+                          </span>
                           <span className="text-xs text-muted-foreground">
                             {createdViaLabel[account.createdVia ?? ""] ?? "未知"}
                           </span>
@@ -613,13 +621,11 @@ export function AdminAccountsPage() {
                   </TableHeader>
                   <TableBody>
                     {query.isPending && items.length === 0 ? (
-                      Array.from({ length: 5 }).map((_, index) => (
-                        <TableRow key={`skeleton-${index}`}>
-                          <TableCell colSpan={columns.length}>
-                            <Skeleton className="h-6 w-full" />
-                          </TableCell>
-                        </TableRow>
-                      ))
+                      /* 骨架逐列同形（与真实列宽节奏一致），避免整行长条与加载后列结构跳变。 */
+                      <TableSkeletonRows
+                        columns={columns.length}
+                        widths={["w-40", "w-16", "w-20", "w-12", "w-24", "w-28", "w-8"]}
+                      />
                     ) : rows.length === 0 ? (
                       <TableRow>
                         <TableCell colSpan={columns.length} className="whitespace-normal">
@@ -878,18 +884,19 @@ function AccountDetailDialog({
               <span className="font-mono">{target.email || "—"}</span>
             </DetailRow>
             <DetailRow label="类型">{kindLabel[target.kind] ?? "账号"}</DetailRow>
-            <DetailRow label="角色">
-              {isAdminRole(target.role) ? (
-                <Badge variant="secondary">管理员</Badge>
-              ) : (
-                roleLabel(target.role)
-              )}
-            </DetailRow>
+            <DetailRow label="角色">{roleBadge(target.role)}</DetailRow>
             <DetailRow label="注册方式">
               {createdViaLabel[target.createdVia ?? ""] ?? "未知"}
             </DetailRow>
             <DetailRow label="状态">
-              {target.banned ? `已禁用${target.banReason ? ` · ${target.banReason}` : ""}` : "正常"}
+              <span className="flex flex-wrap items-center justify-end gap-1.5">
+                {statusBadge(target)}
+                {target.banned && target.banReason ? (
+                  <span className="text-xs font-normal text-muted-foreground">
+                    {target.banReason}
+                  </span>
+                ) : null}
+              </span>
             </DetailRow>
             <DetailRow label="创建时间">
               {format(new Date(target.createdAt), "yyyy-MM-dd HH:mm")}

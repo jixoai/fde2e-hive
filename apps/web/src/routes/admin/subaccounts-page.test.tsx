@@ -116,6 +116,8 @@ describe("SubAccountsPage", () => {
     renderPage(<SubAccountsPage />, { route: "/subaccounts", isAdmin: true, scope: "all" });
 
     await screen.findByText("bob");
+    // 子账号状态沿用 account 语义映射：待改初始密码 = warning（不再用中性 outline 冒充）。
+    expect(screen.getByText("待改初始密码")).toHaveAttribute("data-tone", "warning");
     expect(api.calls.some((url) => url.includes("parentAccountId="))).toBe(false);
   }, 20000);
 

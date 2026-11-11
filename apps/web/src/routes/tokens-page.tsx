@@ -31,6 +31,7 @@ import { ErrorState } from "@/components/blocks/error-state";
 import { MobileCardList, MobileCardSkeleton } from "@/components/blocks/mobile-card-list";
 import { PageHeader } from "@/components/blocks/page-header";
 import { RowActions } from "@/components/blocks/row-actions";
+import { StatusBadge } from "@/components/blocks/status-badge";
 import { TableSkeletonRows, TableStateRow } from "@/components/blocks/table-states";
 import { Toolbar } from "@/components/blocks/toolbar";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -95,12 +96,13 @@ import { errorMessage } from "@/lib/errors";
 import { useCreateToken, useRevokeToken, useTokens } from "@/lib/hooks";
 import { useListQueryState } from "@/lib/list-params";
 import { useScope } from "@/lib/scope";
+import { toneFor } from "@/lib/status";
 import { cn } from "@/lib/utils";
 
 const STATUS_VALUES = ["active", "expired"] as const;
 
-const STICKY_ACTIONS_HEAD = "sticky right-0 border-l bg-muted";
-const STICKY_ACTIONS_CELL = "sticky right-0 border-l bg-background group-hover:bg-row-hover";
+const STICKY_ACTIONS_HEAD = "sticky right-0 border-l bg-surface-card";
+const STICKY_ACTIONS_CELL = "sticky right-0 border-l bg-surface-card group-hover:bg-row-hover";
 
 type ScopeGroup = "read" | "write";
 
@@ -206,16 +208,6 @@ async function copyText(text: string, label: string): Promise<void> {
   } catch {
     toast.error("复制失败，请手动选择并复制");
   }
-}
-
-function StatusBadge({ status }: { status: TokenStatus }) {
-  return status === "active" ? (
-    <Badge variant="secondary">{statusLabel.active}</Badge>
-  ) : (
-    <Badge variant="outline" className="text-muted-foreground">
-      {statusLabel.expired}
-    </Badge>
-  );
 }
 
 /**
@@ -444,7 +436,10 @@ export function TokensPage() {
                           {token.start ? `${token.start}…` : "无前缀"}
                         </ItemDescription>
                         <div className="flex flex-wrap items-center gap-1.5">
-                          <StatusBadge status={status} />
+                          <StatusBadge
+                            tone={toneFor("token", status).tone}
+                            label={statusLabel[status]}
+                          />
                           <span className="text-xs text-muted-foreground">
                             {token.expiresAt ? `到期 ${formatTime(token.expiresAt)}` : "不过期"}
                           </span>
@@ -507,7 +502,10 @@ export function TokensPage() {
                         </TableCell>
                         <TableCell>
                           <div className="flex flex-col items-start gap-1">
-                            <StatusBadge status={status} />
+                            <StatusBadge
+                              tone={toneFor("token", status).tone}
+                              label={statusLabel[status]}
+                            />
                             <span className="text-xs text-muted-foreground">
                               {token.expiresAt ? formatTime(token.expiresAt) : "不过期"}
                             </span>

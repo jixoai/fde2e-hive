@@ -17,6 +17,7 @@ import {
 
 import { RecentActivity } from "@/components/blocks/recent-activity";
 import { PageHeader } from "@/components/blocks/page-header";
+import { StatusBadge } from "@/components/blocks/status-badge";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -51,6 +52,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
 import { capabilityLabelInfo } from "@/lib/capability-labels";
 import { useLogout, useMe } from "@/lib/hooks";
+import { toneFor } from "@/lib/status";
 
 function InfoRow({
   label,
@@ -200,9 +202,15 @@ export function AccountPage() {
           <InfoRow
             label="角色"
             value={
-              <Badge variant={isAdmin ? "secondary" : "outline"}>
-                {roleLabel(account.role)}
-              </Badge>
+              isAdmin ? (
+                <StatusBadge
+                  tone="info"
+                  label="管理员"
+                  description="管理员角色，可进入管理面。"
+                />
+              ) : (
+                <StatusBadge tone="neutral" label={roleLabel(account.role)} />
+              )
             }
           />
           <InfoRow label="账号类型" value={account.kind === "sub" ? "子账号" : "个人账号"} />
@@ -249,7 +257,11 @@ export function AccountPage() {
               <div className="flex flex-wrap items-center gap-2">
                 <ShieldCheckIcon className="size-4 text-muted-foreground" aria-hidden />
                 <span className="text-sm font-medium">管理员角色</span>
-                <Badge variant="secondary">隐含管理权限</Badge>
+                <StatusBadge
+                  tone="info"
+                  label="隐含管理权限"
+                  description="管理员角色自带管理面权限，无需逐项分配。"
+                />
               </div>
               <p className="text-xs text-muted-foreground">
                 来自账户角色 admin，无需逐项分配；以下为角色本身覆盖的管理面。
@@ -283,6 +295,12 @@ export function AccountPage() {
               {capabilities.map((capability) => {
                 const info = capabilityLabelInfo(capability.capability);
                 const expiry = capabilityExpiryLabel(capability.expiresAt, now);
+                const inherited = capability.inheritedFromParent === true;
+                /* 只换视觉语气、不改 F2 的「来源」文案：过期 warning / 继承 info / 生效 success。 */
+                const sourceMeta = toneFor(
+                  "capability",
+                  expiry.expired ? "expired" : inherited ? "inherited" : "granted",
+                );
                 return (
                   <Item
                     key={capability.capability}
@@ -304,19 +322,19 @@ export function AccountPage() {
                           </Badge>
                         )}
                       </ItemTitle>
-                      <ItemDescription
-                        className={expiry.expired ? "text-destructive" : undefined}
-                      >
+                      <ItemDescription className={expiry.expired ? "text-warning" : undefined}>
                         {expiry.text}
                       </ItemDescription>
                     </ItemContent>
-                    <Badge
-                      variant={capability.inheritedFromParent ? "outline" : "secondary"}
-                    >
-                      {capability.inheritedFromParent
-                        ? "继承自主账号"
-                        : (CAPABILITY_SOURCE_LABELS[capability.source] ?? "手动分配")}
-                    </Badge>
+                    <StatusBadge
+                      tone={sourceMeta.tone}
+                      description={sourceMeta.description}
+                      label={
+                        inherited
+                          ? "继承自主账号"
+                          : (CAPABILITY_SOURCE_LABELS[capability.source] ?? "手动分配")
+                      }
+                    />
                   </Item>
                 );
               })}

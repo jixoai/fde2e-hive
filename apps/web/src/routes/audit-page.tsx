@@ -22,8 +22,8 @@ import {
 } from "lucide-react";
 
 import { PageHeader } from "@/components/blocks/page-header";
+import { StatusBadge } from "@/components/blocks/status-badge";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
@@ -71,7 +71,7 @@ import {
   auditIpLabel,
   auditSummaryFact,
   auditTypeLabel,
-  auditTypeTone,
+  auditTypeStatusTone,
   formatAuditRelative,
   formatAuditTime,
 } from "@/lib/audit-format";
@@ -99,7 +99,7 @@ function toIso(value: string): string | undefined {
 }
 
 function TypeBadge({ type }: { type: string }) {
-  return <Badge variant={auditTypeTone(type)}>{auditTypeLabel(type)}</Badge>;
+  return <StatusBadge tone={auditTypeStatusTone(type)} label={auditTypeLabel(type)} />;
 }
 
 function FactCell({ event }: { event: AuditEvent }) {
@@ -206,13 +206,31 @@ function EventDetailSheet({
   );
 }
 
+/** 加载骨架与事件流同形（卡片壳 +「事件流」头 + 逐行多列占位），避免整块长条换版。 */
 function LoadingRows() {
   return (
-    <div className="flex flex-col gap-2" aria-label="审计日志加载中">
-      {Array.from({ length: 6 }, (_, index) => (
-        <Skeleton key={index} className="h-11 w-full" />
-      ))}
-    </div>
+    <Card>
+      <CardContent className="flex flex-col gap-3">
+        <div className="flex items-center justify-between gap-2">
+          <Skeleton className="h-5 w-20" />
+          <Skeleton className="h-4 w-28" />
+        </div>
+        <div className="flex flex-col" role="status" aria-label="审计日志加载中">
+          {Array.from({ length: 8 }, (_, index) => (
+            <div
+              key={index}
+              className="grid h-10 grid-cols-[6rem_6rem_1fr] items-center gap-3 border-b last:border-0 md:grid-cols-[8rem_8rem_1fr_6rem_4rem]"
+            >
+              <Skeleton className="h-4 w-24" />
+              <Skeleton className="h-5 w-20" />
+              <Skeleton className="h-4 w-28" />
+              <Skeleton className="hidden h-4 w-16 md:block" />
+              <Skeleton className="hidden h-4 w-10 md:ml-auto md:block" />
+            </div>
+          ))}
+        </div>
+      </CardContent>
+    </Card>
   );
 }
 

@@ -7,44 +7,60 @@ import { format, formatDistance } from "date-fns";
 import { zhCN } from "date-fns/locale";
 
 import type { AuditEvent } from "@/lib/api";
+import type { StatusTone } from "@/lib/status";
 
+/** 旧版 Badge variant（总览/最近活动仍直接用 Badge；新代码请用 auditTypeStatusTone）。 */
 export type AuditTone = "default" | "secondary" | "destructive" | "outline";
 
-type AuditTypeMeta = { label: string; tone: AuditTone };
+type AuditTypeMeta = { label: string; tone: StatusTone };
 
+/**
+ * 事件语义色调：审计是事实流，**不按「成功/失败」铺色**——
+ * 常规事件 neutral；限流类 warning；真正破坏性动作（登录失败、越权、各类吊销/封禁/释放）
+ * danger。禁止把所有事件都染绿（会失去扫读信号）。
+ */
 const AUDIT_TYPE_META: Record<string, AuditTypeMeta> = {
-  "register.open": { label: "开放注册", tone: "secondary" },
-  "register.invite": { label: "邀请注册", tone: "secondary" },
-  "register.internal": { label: "管理员开号", tone: "secondary" },
-  "login.ok": { label: "登录成功", tone: "secondary" },
-  "login.fail": { label: "登录失败", tone: "destructive" },
-  "login.rate_limited": { label: "登录限流", tone: "outline" },
-  logout: { label: "退出登录", tone: "outline" },
-  "password.change": { label: "修改密码", tone: "secondary" },
-  "password.reset": { label: "重置密码", tone: "secondary" },
-  "invite.create": { label: "创建邀请码", tone: "secondary" },
-  "invite.revoke": { label: "吊销邀请码", tone: "destructive" },
-  "invite.redeem": { label: "核销邀请码", tone: "secondary" },
-  "invite.reject": { label: "邀请码被拒", tone: "outline" },
-  "account.ban": { label: "封禁账户", tone: "destructive" },
-  "account.unban": { label: "解禁账户", tone: "secondary" },
-  "account.create": { label: "创建账户", tone: "secondary" },
-  "account.sub.create": { label: "开通子账号", tone: "secondary" },
-  "capability.grant": { label: "授予能力", tone: "secondary" },
-  "capability.revoke": { label: "回收能力", tone: "destructive" },
-  "settings.update": { label: "更新注册策略", tone: "outline" },
-  "authz.denied": { label: "越权拒绝", tone: "destructive" },
-  "domain.apply": { label: "申请域名", tone: "secondary" },
-  "domain.release": { label: "释放域名", tone: "destructive" },
-  "domain.reject": { label: "域名申请被拒", tone: "outline" },
-  "tunnel.channel.create": { label: "创建通道", tone: "secondary" },
-  "tunnel.channel.revoke": { label: "吊销通道", tone: "destructive" },
-  "webrtc.credential.issue": { label: "领取 TURN 凭证", tone: "secondary" },
-  "webrtc.credential.rate_limited": { label: "TURN 领用限流", tone: "outline" },
-  "token.create": { label: "创建令牌", tone: "secondary" },
-  "token.revoke": { label: "吊销令牌", tone: "destructive" },
-  "cli.authorize": { label: "CLI 授权", tone: "secondary" },
-  "cli.token.exchange": { label: "CLI 换取令牌", tone: "secondary" },
+  "register.open": { label: "开放注册", tone: "neutral" },
+  "register.invite": { label: "邀请注册", tone: "neutral" },
+  "register.internal": { label: "管理员开号", tone: "neutral" },
+  "login.ok": { label: "登录成功", tone: "neutral" },
+  "login.fail": { label: "登录失败", tone: "danger" },
+  "login.rate_limited": { label: "登录限流", tone: "warning" },
+  logout: { label: "退出登录", tone: "neutral" },
+  "password.change": { label: "修改密码", tone: "neutral" },
+  "password.reset": { label: "重置密码", tone: "neutral" },
+  "invite.create": { label: "创建邀请码", tone: "neutral" },
+  "invite.revoke": { label: "吊销邀请码", tone: "danger" },
+  "invite.redeem": { label: "核销邀请码", tone: "neutral" },
+  "invite.reject": { label: "邀请码被拒", tone: "neutral" },
+  "account.ban": { label: "封禁账户", tone: "danger" },
+  "account.unban": { label: "解禁账户", tone: "neutral" },
+  "account.create": { label: "创建账户", tone: "neutral" },
+  "account.sub.create": { label: "开通子账号", tone: "neutral" },
+  "capability.grant": { label: "授予能力", tone: "neutral" },
+  "capability.revoke": { label: "回收能力", tone: "danger" },
+  "settings.update": { label: "更新注册策略", tone: "neutral" },
+  "authz.denied": { label: "越权拒绝", tone: "danger" },
+  "domain.apply": { label: "申请域名", tone: "neutral" },
+  "domain.release": { label: "释放域名", tone: "danger" },
+  "domain.reject": { label: "域名申请被拒", tone: "neutral" },
+  "tunnel.channel.create": { label: "创建通道", tone: "neutral" },
+  "tunnel.channel.revoke": { label: "吊销通道", tone: "danger" },
+  "webrtc.credential.issue": { label: "领取 TURN 凭证", tone: "neutral" },
+  "webrtc.credential.rate_limited": { label: "TURN 领用限流", tone: "warning" },
+  "token.create": { label: "创建令牌", tone: "neutral" },
+  "token.revoke": { label: "吊销令牌", tone: "danger" },
+  "cli.authorize": { label: "CLI 授权", tone: "neutral" },
+  "cli.token.exchange": { label: "CLI 换取令牌", tone: "neutral" },
+};
+
+/** StatusTone → 旧 Badge variant（仅兼容未迁移的 Badge 调用点，语义与 StatusBadge 同源）。 */
+const LEGACY_BADGE_VARIANT: Record<StatusTone, AuditTone> = {
+  success: "secondary",
+  warning: "outline",
+  danger: "destructive",
+  info: "outline",
+  neutral: "outline",
 };
 
 /** 工具条的类型前缀筛选（服务端按 left(type, n) 前缀匹配） */
@@ -107,8 +123,13 @@ export function auditTypeLabel(type: string): string {
   return AUDIT_TYPE_META[type]?.label ?? "其他事件";
 }
 
+export function auditTypeStatusTone(type: string): StatusTone {
+  return AUDIT_TYPE_META[type]?.tone ?? "neutral";
+}
+
+/** @deprecated 新代码用 `auditTypeStatusTone` + `StatusBadge`；本函数只服务旧 Badge 调用点。 */
 export function auditTypeTone(type: string): AuditTone {
-  return AUDIT_TYPE_META[type]?.tone ?? "outline";
+  return LEGACY_BADGE_VARIANT[auditTypeStatusTone(type)];
 }
 
 export function auditReasonLabel(reason: unknown): string | null {

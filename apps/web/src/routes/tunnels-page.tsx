@@ -27,6 +27,7 @@ import { DataPagination } from "@/components/blocks/data-pagination";
 import { EmptyState } from "@/components/blocks/empty-state";
 import { PageHeader } from "@/components/blocks/page-header";
 import { RowActions } from "@/components/blocks/row-actions";
+import { StatusBadge } from "@/components/blocks/status-badge";
 import { TableSkeletonRows, TableStateRow } from "@/components/blocks/table-states";
 import { Toolbar } from "@/components/blocks/toolbar";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -82,11 +83,12 @@ import {
 } from "@/lib/hooks";
 import { useListQueryState, useResetPageOnChange } from "@/lib/list-params";
 import { useScope } from "@/lib/scope";
+import { toneFor } from "@/lib/status";
 
 const STATUS_VALUES = ["active", "revoked", "expired"] as const;
 
-const STICKY_ACTIONS_HEAD = "sticky right-0 border-l bg-muted";
-const STICKY_ACTIONS_CELL = "sticky right-0 border-l bg-background group-hover:bg-row-hover";
+const STICKY_ACTIONS_HEAD = "sticky right-0 border-l bg-surface-card";
+const STICKY_ACTIONS_CELL = "sticky right-0 border-l bg-surface-card group-hover:bg-row-hover";
 
 const statusLabel: Record<TunnelStatus, string> = {
   active: "生效中",
@@ -105,16 +107,6 @@ async function copyText(text: string, label: string): Promise<void> {
   } catch {
     toast.error("复制失败，请手动选择并复制");
   }
-}
-
-function StatusBadge({ status }: { status: TunnelStatus }) {
-  return status === "active" ? (
-    <Badge variant="secondary">{statusLabel.active}</Badge>
-  ) : (
-    <Badge variant="outline" className="text-muted-foreground">
-      {statusLabel[status]}
-    </Badge>
-  );
 }
 
 /** 创建通道的错误人话化：E_UNAVAILABLE 不把「隧道服务」原句铺到正文。 */
@@ -333,7 +325,10 @@ export function TunnelsPage() {
                           </span>
                           {/* 状态也是窄屏主字段：并入主列，窄屏表格只剩「域名 + 操作」两列。 */}
                           <span className="md:hidden">
-                            <StatusBadge status={channel.status} />
+                            <StatusBadge
+                              tone={toneFor("tunnel", channel.status).tone}
+                              label={statusLabel[channel.status]}
+                            />
                           </span>
                         </div>
                       </TableCell>
@@ -351,7 +346,10 @@ export function TunnelsPage() {
                         {channel.targetHost}:{channel.targetPort}
                       </TableCell>
                       <TableCell className="max-md:hidden">
-                        <StatusBadge status={channel.status} />
+                        <StatusBadge
+                          tone={toneFor("tunnel", channel.status).tone}
+                          label={statusLabel[channel.status]}
+                        />
                       </TableCell>
                       <TableCell className="text-muted-foreground max-md:hidden">
                         <div className="flex flex-col gap-1 text-xs">

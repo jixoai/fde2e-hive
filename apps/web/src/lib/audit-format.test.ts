@@ -1,13 +1,13 @@
-// FDE2E Hive web —— 审计事件展示单测（IP 人话 / 时间显示 / 操作者派生）
+// FDE2E Hive web —— 审计事件展示单测（IP 人话 / 时间显示 / 操作者派生 / 语义色调）
 //
-// 只依赖稳定导出（auditIpLabel / formatAuditTime / formatAuditRelative / auditActorLabel）：
-// 类型中文名与徽章 tone 属展示层的可调项，不在此锁定。
+// 类型中文名属文案可调项；**语义色调**（warning/danger/neutral）是扫读契约，此处锁定。
 import { describe, expect, it, vi, afterEach } from "vitest";
 
 import type { AuditEvent } from "@/lib/api";
 import {
   auditActorLabel,
   auditIpLabel,
+  auditTypeStatusTone,
   formatAuditRelative,
   formatAuditTime,
 } from "@/lib/audit-format";
@@ -54,6 +54,47 @@ describe("auditIpLabel（一级视图只给「本机 / 外部网络」，原始�
     "::ffff:203.0.113.9",
   ])("非回环地址 %s → 「外部网络」（不铺原始 IP）", (ip) => {
     expect(auditIpLabel(ip)).toBe("外部网络");
+  });
+});
+
+describe("auditTypeStatusTone（事实流不铺满绿：常规 neutral / 限流 warning / 破坏 danger）", () => {
+  it.each(["login.rate_limited", "webrtc.credential.rate_limited"])(
+    "%s → warning",
+    (type) => {
+      expect(auditTypeStatusTone(type)).toBe("warning");
+    },
+  );
+
+  it.each([
+    "login.fail",
+    "authz.denied",
+    "account.ban",
+    "domain.release",
+    "invite.revoke",
+    "capability.revoke",
+    "tunnel.channel.revoke",
+    "token.revoke",
+  ])("%s → danger", (type) => {
+    expect(auditTypeStatusTone(type)).toBe("danger");
+  });
+
+  it("常规事件与未知类型 → neutral（成功事件也不染绿）", () => {
+    for (const type of [
+      "login.ok",
+      "register.open",
+      "register.invite",
+      "logout",
+      "password.change",
+      "invite.create",
+      "invite.reject",
+      "domain.apply",
+      "domain.reject",
+      "token.create",
+      "settings.update",
+    ]) {
+      expect(auditTypeStatusTone(type)).toBe("neutral");
+    }
+    expect(auditTypeStatusTone("unknown.event")).toBe("neutral");
   });
 });
 

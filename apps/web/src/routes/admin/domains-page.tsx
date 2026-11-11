@@ -25,6 +25,7 @@ import { EmptyState } from "@/components/blocks/empty-state";
 import { ErrorState } from "@/components/blocks/error-state";
 import { PageHeader } from "@/components/blocks/page-header";
 import { RowActions } from "@/components/blocks/row-actions";
+import { StatusBadge } from "@/components/blocks/status-badge";
 import { TableSkeletonRows, TableStateRow } from "@/components/blocks/table-states";
 import { Toolbar } from "@/components/blocks/toolbar";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -74,11 +75,18 @@ import {
 } from "@/lib/hooks";
 import { useListQueryState, useResetPageOnChange } from "@/lib/list-params";
 import { useScope } from "@/lib/scope";
+import { toneFor } from "@/lib/status";
 
 const STATUS_VALUES = ["active", "released"] as const;
 
-const STICKY_ACTIONS_HEAD = "sticky right-0 border-l bg-muted";
-const STICKY_ACTIONS_CELL = "sticky right-0 border-l bg-background group-hover:bg-row-hover";
+/** 一级视图文案（语义色调由 `toneFor("domain", …)` 决定；文案与筛选下拉同源）。 */
+const statusLabel: Record<DomainStatus, string> = {
+  active: "生效中",
+  released: "已释放",
+};
+
+const STICKY_ACTIONS_HEAD = "sticky right-0 border-l bg-surface-card";
+const STICKY_ACTIONS_CELL = "sticky right-0 border-l bg-surface-card group-hover:bg-row-hover";
 
 /** 目标类型人话标签；原始枚举值只在对话框的「技术说明」折叠区出现。 */
 const targetKindLabel: Record<TargetKind, string> = {
@@ -107,16 +115,6 @@ async function copyText(text: string, label: string): Promise<void> {
   } catch {
     toast.error("复制失败，请手动选择并复制");
   }
-}
-
-function StatusBadge({ status }: { status: DomainStatus }) {
-  return status === "active" ? (
-    <Badge variant="secondary">生效中</Badge>
-  ) : (
-    <Badge variant="outline" className="text-muted-foreground">
-      已释放
-    </Badge>
-  );
 }
 
 export function DomainsPage() {
@@ -272,7 +270,10 @@ export function DomainsPage() {
                           ) : null}
                           {/* 状态也是窄屏主字段：并入主列，窄屏表格只剩「域名 + 操作」两列。 */}
                           <span className="md:hidden">
-                            <StatusBadge status={domain.status} />
+                            <StatusBadge
+                              tone={toneFor("domain", domain.status).tone}
+                              label={statusLabel[domain.status]}
+                            />
                           </span>
                         </div>
                       </TableCell>
@@ -295,7 +296,10 @@ export function DomainsPage() {
                         </div>
                       </TableCell>
                       <TableCell className="max-md:hidden">
-                        <StatusBadge status={domain.status} />
+                        <StatusBadge
+                          tone={toneFor("domain", domain.status).tone}
+                          label={statusLabel[domain.status]}
+                        />
                       </TableCell>
                       <TableCell className="text-muted-foreground max-md:hidden">
                         <div className="flex flex-col gap-1 text-xs">

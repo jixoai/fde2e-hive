@@ -88,7 +88,7 @@ afterEach(() => {
 
 describe("AuditPage", () => {
   it("成功态：一级视图只给操作者人话与「外部网络」，原始 IP / 事件 id 不铺到列表", async () => {
-    stubFetch(() => jsonResponse({ total: 2, items: [
+    stubFetch(() => jsonResponse({ total: 3, items: [
       event(),
       event({
         id: "102",
@@ -98,13 +98,25 @@ describe("AuditPage", () => {
         meta: { reason: "malformed" },
         createdAt: "2026-11-09T08:00:00.000Z",
       }),
+      event({
+        id: "103",
+        type: "login.rate_limited",
+        actor: null,
+        ip: null,
+        meta: { reason: "rate_limited" },
+        createdAt: "2026-11-09T07:59:00.000Z",
+      }),
     ] }));
 
     renderPage();
 
-    await waitFor(() => expect(screen.getByText("共 2 条")).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText("共 3 条")).toBeInTheDocument());
     expect(screen.getAllByText("申请域名").length).toBeGreaterThan(0);
     expect(screen.getAllByText("登录失败").length).toBeGreaterThan(0);
+    // 语义色调：常规 neutral / 失败 danger / 限流 warning（不再一片绿）。
+    expect(screen.getAllByText("申请域名")[0]).toHaveAttribute("data-tone", "neutral");
+    expect(screen.getAllByText("登录失败")[0]).toHaveAttribute("data-tone", "danger");
+    expect(screen.getAllByText("登录限流")[0]).toHaveAttribute("data-tone", "warning");
     expect(screen.getAllByText("alice").length).toBeGreaterThan(0);
     // B3.1：一级视图只显示人话来源，原始 IP 仅在详情「技术信息」出现。
     expect(screen.getAllByText("外部网络").length).toBeGreaterThan(0);
