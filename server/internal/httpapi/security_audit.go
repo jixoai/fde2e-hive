@@ -1,0 +1,332 @@
+// Read-only audit feed (GET /api/audit). Normal accounts see their own facts;
+// admins may widen to the whole site with all=1. The read path never writes an
+// audit fact (no self-amplification) and filters `meta` through a read-side
+// allowlist so a mis-written credential can never be echoed back.
+package httpapi
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/danielgtaylor/huma/v2"
+	"github.com/jackc/pgx/v5/pgtype"
+
+	"github.com/jixoai/fde2e-hive/server/internal/apierr"
+)
+
+const (
+	auditDefaultPageSize = 20
+	auditMaxPageSize     = 100
+	auditMaxPage         = 100_000
+)
+
+type auditListInput struct {
+	// Query parameters are strings so absent (default) and malformed/zero
+	// values (400) stay distinguishable; huma rejects pointer query params.
+	Page     string `query:"page" doc:"页码（1-100000）"`
+	PageSize string `query:"pageSize" doc:"每页条数（1-100）"`
+	Type     string `query:"type" doc:"事件类型前缀（小写字母/数字/点/下划线/连字符）"`
+	Since    string `query:"since" doc:"起始时间（ISO 8601，含）"`
+	Until    string `query:"until" doc:"结束时间（ISO 8601，含）"`
+	All      string `query:"all" doc:"1/true＝全站（仅管理员）"`
+}
+
+type auditActorDTO struct {
+	ID       string  `json:"id" doc:"操作者账号 id"`
+	Username *string `json:"username" doc:"操作者用户名（账号删除后为 null）"`
+}
+
+// auditEventDTO is the console contract (apps/web/src/lib/api.ts `AuditEvent`).
+// `meta` is already sanitized by the read-side allowlist.
+type auditEventDTO struct {
+	ID        string         `json:"id" doc:"事件 id（字符串，避免 JS 精度丢失）"`
+	Type      string         `json:"type" doc:"原始事件类型"`
+	Actor     *auditActorDTO `json:"actor" doc:"操作者（系统事件为 null）"`
+	IP        *string        `json:"ip" doc:"来源 IP（无记录为 null）"`
+	Meta      map[string]any `json:"meta" doc:"脱敏后的结构化事实"`
+	CreatedAt time.Time      `json:"createdAt" doc:"发生时间"`
+}
+
+type auditListResponse struct {
+	Total int64           `json:"total" doc:"符合条件的总条数"`
+	Items []auditEventDTO `json:"items" doc:"事件列表（时间倒序）"`
+}
+
+type auditListOutput struct {
+	CacheControl string `header:"Cache-Control" doc:"审计读面禁止缓存"`
+	Body         auditListResponse
+}
+
+// auditWhereSQL is shared by the count and the page query so `total` matches
+// the filtered set exactly.
+const auditWhereSQL = `
+WHERE ($1::text IS NULL OR e.account_id = $1::text::uuid)
+  AND ($2::text IS NULL OR starts_with(e.event_type, $2::text))
+  AND ($3::timestamptz IS NULL OR e.created_at >= $3::timestamptz)
+  AND ($4::timestamptz IS NULL OR e.created_at <= $4::timestamptz)`
+
+// TODO(sqlc): CountAuditEventsRead — the sqlc read query is cursor-based and
+// cannot produce the offset-page `total` the console requires.
+const auditCountSQL = `SELECT count(*)::bigint FROM audit_events e` + auditWhereSQL
+
+// TODO(sqlc): ListAuditEventsReadPage — offset pagination over the same filters.
+const auditListSQL = `
+SELECT
+  e.id,
+  (COALESCE(e.account_id::text, ''))::text AS account_id,
+  e.event_type,
+  e.meta,
+  COALESCE(e.ip::text, '')::text AS ip,
+  e.created_at,
+  COALESCE(a.username, '')::text AS username
+FROM audit_events e
+LEFT JOIN accounts a ON a.id = e.account_id` + auditWhereSQL + `
+ORDER BY e.created_at DESC, e.id DESC
+LIMIT $5::int OFFSET $6::int`
+
+func registerSecurityAudit(humaAPI huma.API, a *api) {
+	huma.Register(humaAPI, huma.Operation{
+		OperationID: "security-audit-list",
+		Method:      http.MethodGet,
+		Path:        "/api/audit",
+		Summary:     "审计事件读面",
+		Description: "登录态默认读本人事件；管理员 all=1 读全站。type 为前缀过滤，since/until 为 ISO 时间范围（含端点）。只读且 meta 读取侧白名单脱敏。",
+		Tags:        []string{"security", "audit"},
+		Middlewares: noStore,
+		Errors:      []int{400, 401, 403, 500, 503},
+	}, a.listAuditEvents)
+}
+
+func (a *api) listAuditEvents(ctx context.Context, in *auditListInput) (*auditListOutput, error) {
+	all, allErr := parseAllFlag(in.All)
+	if allErr != nil {
+		return nil, allErr
+	}
+	accountID, _, scopeErr := resolveScope(ctx, all)
+	if scopeErr != nil {
+		return nil, scopeErr
+	}
+	if scopeErr := requireScope(ctx, "audit:read"); scopeErr != nil {
+		return nil, scopeErr
+	}
+
+	page, pageErr := parseAuditInteger(in.Page, 1, 1, auditMaxPage, "page")
+	if pageErr != nil {
+		return nil, pageErr
+	}
+	pageSize, sizeErr := parseAuditInteger(in.PageSize, auditDefaultPageSize, 1, auditMaxPageSize, "pageSize")
+	if sizeErr != nil {
+		return nil, sizeErr
+	}
+
+	typePrefix := strings.TrimSpace(in.Type)
+	var typeFilter *string
+	if typePrefix != "" {
+		if !auditTypePrefixPattern.MatchString(typePrefix) {
+			return nil, apierr.New(http.StatusBadRequest, apierr.CodeValidation,
+				"参数校验失败：type 须为事件类型前缀（小写字母、数字、点、下划线或连字符）").
+				WithDetails(apierr.Detail{Message: "示例：login / token / cli", Location: "query.type"})
+		}
+		typeFilter = &typePrefix
+	}
+
+	since, sinceOK := parseTimestampValue(in.Since)
+	if in.Since != "" && !sinceOK {
+		return nil, apierr.New(http.StatusBadRequest, apierr.CodeValidation, "参数校验失败：since 须为 ISO 8601 时间").
+			WithDetails(apierr.Detail{Message: "示例：2026-01-01T00:00:00Z", Location: "query.since"})
+	}
+	until, untilOK := parseTimestampValue(in.Until)
+	if in.Until != "" && !untilOK {
+		return nil, apierr.New(http.StatusBadRequest, apierr.CodeValidation, "参数校验失败：until 须为 ISO 8601 时间").
+			WithDetails(apierr.Detail{Message: "示例：2026-12-31T23:59:59Z", Location: "query.until"})
+	}
+	if !since.IsZero() && !until.IsZero() && since.After(until) {
+		return nil, apierr.New(http.StatusBadRequest, apierr.CodeValidation, "参数校验失败：since 不能晚于 until")
+	}
+
+	var accountFilter *string
+	if !all {
+		accountFilter = &accountID
+	}
+	var sinceFilter, untilFilter *time.Time
+	if !since.IsZero() {
+		sinceFilter = &since
+	}
+	if !until.IsZero() {
+		untilFilter = &until
+	}
+
+	var total int64
+	if countErr := a.pool.QueryRow(ctx, auditCountSQL, accountFilter, typeFilter, sinceFilter, untilFilter).Scan(&total); countErr != nil {
+		return nil, internalError(a.logger, "count audit events", countErr)
+	}
+
+	offset := (page - 1) * pageSize
+	rows, queryErr := a.pool.Query(ctx, auditListSQL, accountFilter, typeFilter, sinceFilter, untilFilter, pageSize, offset)
+	if queryErr != nil {
+		return nil, internalError(a.logger, "list audit events", queryErr)
+	}
+	defer rows.Close()
+
+	items := make([]auditEventDTO, 0)
+	for rows.Next() {
+		var (
+			id        int64
+			accountID string
+			eventType string
+			meta      json.RawMessage
+			ip        string
+			createdAt pgtype.Timestamptz
+			username  string
+		)
+		if scanErr := rows.Scan(&id, &accountID, &eventType, &meta, &ip, &createdAt, &username); scanErr != nil {
+			return nil, internalError(a.logger, "scan audit event", scanErr)
+		}
+		item := auditEventDTO{
+			ID:        formatInt64(id),
+			Type:      eventType,
+			IP:        stringPtrOrNil(ip),
+			Meta:      sanitizeAuditMeta(meta),
+			CreatedAt: createdAt.Time,
+		}
+		if accountID != "" {
+			item.Actor = &auditActorDTO{ID: accountID, Username: stringPtrOrNil(username)}
+		}
+		items = append(items, item)
+	}
+	if rowsErr := rows.Err(); rowsErr != nil {
+		return nil, internalError(a.logger, "iterate audit events", rowsErr)
+	}
+
+	return &auditListOutput{
+		CacheControl: "no-store",
+		Body:         auditListResponse{Total: total, Items: items},
+	}, nil
+}
+
+// parseAuditInteger mirrors the Node parser: absent/empty means the fallback,
+// anything else must be a positive integer inside [min, max] (400 otherwise).
+func parseAuditInteger(raw string, fallback, min, max int, label string) (int, *apierr.Error) {
+	if raw == "" {
+		return fallback, nil
+	}
+	digitsOnly := true
+	for _, r := range raw {
+		if r < '0' || r > '9' {
+			digitsOnly = false
+			break
+		}
+	}
+	value, err := strconv.Atoi(raw)
+	if !digitsOnly || err != nil || value < min || value > max {
+		return 0, apierr.New(http.StatusBadRequest, apierr.CodeValidation,
+			"参数校验失败："+label+" 须在 "+strconv.Itoa(min)+"-"+strconv.Itoa(max)+" 之间").
+			WithDetails(apierr.Detail{Message: label + " 越界", Location: "query." + label})
+	}
+	return value, nil
+}
+
+// parseAllFlag accepts the same spellings as the Node console contract.
+func parseAllFlag(raw string) (bool, *apierr.Error) {
+	switch strings.TrimSpace(raw) {
+	case "", "0", "false":
+		return false, nil
+	case "1", "true":
+		return true, nil
+	default:
+		return false, apierr.New(http.StatusBadRequest, apierr.CodeValidation,
+			"参数校验失败：all 取值须为 1/0（或 true/false）").
+			WithDetails(apierr.Detail{Message: "all=1 仅管理员可用", Location: "query.all"})
+	}
+}
+
+// parseTimestampValue accepts the ISO shapes the console and CLI send. A
+// date-only or zone-less value is interpreted as UTC. Invalid/empty input
+// returns ok=false; callers distinguish "absent" from "invalid" themselves.
+func parseTimestampValue(raw string) (time.Time, bool) {
+	value := strings.TrimSpace(raw)
+	if value == "" {
+		return time.Time{}, false
+	}
+	for _, layout := range []string{
+		time.RFC3339Nano,
+		time.RFC3339,
+		"2006-01-02T15:04:05",
+		"2006-01-02 15:04:05",
+		"2006-01-02",
+	} {
+		if parsed, err := time.Parse(layout, value); err == nil {
+			return parsed.UTC(), true
+		}
+	}
+	return time.Time{}, false
+}
+
+// auditMetaReadAllowlist is the second line of defence: even if a write path
+// mistakenly stores credential material, the read path drops every key not
+// listed here. Keep this equal to the Node allowlist (new fact keys must be
+// registered deliberately).
+var auditMetaReadAllowlist = map[string]bool{
+	"reason": true, "scope": true, "method": true, "path": true,
+	"requiredRole": true, "source": true, "failed": true, "auto": true,
+	"count": true, "via": true, "availableAt": true,
+	"tokenId": true, "tokenIds": true, "revokedApiTokens": true, "name": true,
+	"scopes": true, "expiresAt": true, "deviceName": true, "redirectHost": true,
+	"decision": true,
+	"username": true, "parentAccountId": true, "operatorId": true,
+	"generated": true, "initialPasswordExpiresAt": true, "revokedSessions": true,
+	"capability": true, "inviteId": true, "maxUses": true, "grants": true,
+	"domainId": true, "fqdn": true, "ownerId": true, "serviceSlug": true,
+	"targetKind": true, "target": true, "channelId": true, "slug": true,
+	"sub": true, "subdomain": true, "ttlSeconds": true, "dailyUsed": true,
+	"dailyLimit": true, "concurrentUsed": true, "concurrentLimit": true,
+	"limit": true, "windowMs": true,
+	"registrationMode": true, "initialPasswordTtlHours": true,
+}
+
+func sanitizeAuditMeta(raw json.RawMessage) map[string]any {
+	if len(raw) == 0 {
+		return map[string]any{}
+	}
+	var document map[string]any
+	if err := json.Unmarshal(raw, &document); err != nil || document == nil {
+		return map[string]any{}
+	}
+	return filterAuditMeta(document, 0)
+}
+
+func filterAuditMeta(document map[string]any, depth int) map[string]any {
+	if depth >= 8 {
+		return map[string]any{}
+	}
+	out := make(map[string]any, len(document))
+	for key, value := range document {
+		if !auditMetaReadAllowlist[key] {
+			continue
+		}
+		out[key] = filterAuditMetaValue(value, depth+1)
+	}
+	return out
+}
+
+func filterAuditMetaValue(value any, depth int) any {
+	if value == nil || depth >= 8 {
+		return nil
+	}
+	switch typed := value.(type) {
+	case map[string]any:
+		return filterAuditMeta(typed, depth)
+	case []any:
+		out := make([]any, len(typed))
+		for i, item := range typed {
+			out[i] = filterAuditMetaValue(item, depth+1)
+		}
+		return out
+	default:
+		return value
+	}
+}
