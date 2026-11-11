@@ -7,7 +7,6 @@
 // 契约沿用 `lib/api.ts`（GET/POST /api/domains、POST /api/domains/:id/release）——
 // 后端无搜索/排序参数，故本页**不呈现**搜索框与表头排序（禁假数据；design §3.2）。
 import { useState } from "react";
-import { format } from "date-fns";
 import {
   ChevronDownIcon,
   CopyIcon,
@@ -20,9 +19,14 @@ import {
 import { toast } from "sonner";
 
 import { ConfirmDestructive } from "@/components/blocks/confirm-destructive";
+import {
+  CopyableId,
+  copyToClipboard,
+} from "@/components/blocks/copy-button";
 import { DataPagination } from "@/components/blocks/data-pagination";
 import { EmptyState } from "@/components/blocks/empty-state";
 import { ErrorState } from "@/components/blocks/error-state";
+import { ListPageLayout } from "@/components/blocks/list-page-layout";
 import { PageHeader } from "@/components/blocks/page-header";
 import { RowActions } from "@/components/blocks/row-actions";
 import { StatusBadge } from "@/components/blocks/status-badge";
@@ -66,6 +70,7 @@ import {
 } from "@/components/ui/table";
 import { ApiError, type Domain, type DomainStatus, type TargetKind } from "@/lib/api";
 import { errorMessage } from "@/lib/errors";
+import { formatDateTime } from "@/lib/format";
 import {
   useApplyDomain,
   useDomainOptions,
@@ -104,19 +109,6 @@ const targetKindPlaceholder: Record<TargetKind, string> = {
   channel: "https://app-alice.site.fde2e.com",
 };
 
-function formatTime(value: string): string {
-  return format(new Date(value), "yyyy-MM-dd HH:mm");
-}
-
-async function copyText(text: string, label: string): Promise<void> {
-  try {
-    await navigator.clipboard.writeText(text);
-    toast.success(label);
-  } catch {
-    toast.error("复制失败，请手动选择并复制");
-  }
-}
-
 export function DomainsPage() {
   const { scope } = useScope();
   const showOwner = scope === "all";
@@ -139,64 +131,81 @@ export function DomainsPage() {
   const [releaseTarget, setReleaseTarget] = useState<Domain | null>(null);
   const release = useReleaseDomain();
 
+  /* 工具行（状态筛选/刷新）：错误态也保留（与改版前一致，错误块替换的是表格区）。 */
+  const toolbar = (
+    <Toolbar>
+      <Select
+        value={list.status}
+        onValueChange={(value) => list.setStatus(value as DomainStatus | "all")}
+        items={[
+          { label: "全部状态", value: "all" },
+          { label: "生效中", value: "active" },
+          { label: "已释放", value: "released" },
+        ]}
+      >
+        <SelectTrigger className="w-36" aria-label="筛选域名状态">
+          <SelectValue placeholder="全部状态" />
+        </SelectTrigger>
+        <SelectContent>
+          <SelectGroup>
+            <SelectItem value="all">全部状态</SelectItem>
+            <SelectItem value="active">生效中</SelectItem>
+            <SelectItem value="released">已释放</SelectItem>
+          </SelectGroup>
+        </SelectContent>
+      </Select>
+      <Button
+        variant="outline"
+        className="ml-auto"
+        onClick={() => void query.refetch()}
+        disabled={query.isFetching}
+      >
+        {query.isFetching ? (
+          <Spinner data-icon="inline-start" />
+        ) : (
+          <RefreshCcwIcon data-icon="inline-start" />
+        )}
+        刷新
+      </Button>
+    </Toolbar>
+  );
+
   return (
-    <div className="flex flex-col gap-4">
-      <PageHeader
-        title="域名"
-        description="为你的服务开通 site.fde2e.com 子域名，把本机服务接上公网。"
-        actions={
-          <Button onClick={() => setApplyOpen(true)}>
-            <PlusIcon data-icon="inline-start" />
-            申请域名
-          </Button>
+    <>
+      <ListPageLayout
+        header={
+          <PageHeader
+            title="域名"
+            description="为你的服务开通 site.fde2e.com 子域名，把本机服务接上公网。"
+            actions={
+              <Button onClick={() => setApplyOpen(true)}>
+                <PlusIcon data-icon="inline-start" />
+                申请域名
+              </Button>
+            }
+          />
         }
-      />
-
-      <Toolbar>
-        <Select
-          value={list.status}
-          onValueChange={(value) => list.setStatus(value as DomainStatus | "all")}
-          items={[
-            { label: "全部状态", value: "all" },
-            { label: "生效中", value: "active" },
-            { label: "已释放", value: "released" },
-          ]}
-        >
-          <SelectTrigger className="w-36" aria-label="筛选域名状态">
-            <SelectValue placeholder="全部状态" />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectGroup>
-              <SelectItem value="all">全部状态</SelectItem>
-              <SelectItem value="active">生效中</SelectItem>
-              <SelectItem value="released">已释放</SelectItem>
-            </SelectGroup>
-          </SelectContent>
-        </Select>
-        <Button
-          variant="outline"
-          className="ml-auto"
-          onClick={() => void query.refetch()}
-          disabled={query.isFetching}
-        >
-          {query.isFetching ? (
-            <Spinner data-icon="inline-start" />
-          ) : (
-            <RefreshCcwIcon data-icon="inline-start" />
-          )}
-          刷新
-        </Button>
-      </Toolbar>
-
-      {query.isError ? (
-        <ErrorState
-          title="域名暂时无法加载"
-          message={errorMessage(query.error)}
-          code={query.error instanceof ApiError ? query.error.code : null}
-          onRetry={() => void query.refetch()}
-        />
-      ) : (
-        <>
+        toolbar={toolbar}
+        isEmpty={total === 0}
+        footer={
+          <DataPagination
+            page={list.page}
+            pageSize={list.pageSize}
+            total={total}
+            hrefFor={list.hrefFor}
+            onPageChange={list.setPage}
+            onPageSizeChange={list.setPageSize}
+          />
+        }
+      >
+        {query.isError ? (
+          <ErrorState
+            title="域名暂时无法加载"
+            message={errorMessage(query.error)}
+            code={query.error instanceof ApiError ? query.error.code : null}
+            onRetry={() => void query.refetch()}
+          />
+        ) : (
           <div className="overflow-hidden rounded-lg border">
             <Table className="md:min-w-4xl">
               <TableCaption className="sr-only">域名列表</TableCaption>
@@ -258,7 +267,13 @@ export function DomainsPage() {
                     <TableRow key={domain.id} className="group">
                       <TableCell className="font-mono text-sm">
                         <div className="flex flex-col gap-1">
-                          <span className="break-all md:whitespace-nowrap">{domain.fqdn}</span>
+                          {/* 域名是一级可复制标识：点击即复制全文（不遮码——域名本身不敏感）。 */}
+                          <CopyableId
+                            value={domain.fqdn}
+                            masked={false}
+                            label="复制域名"
+                            className="break-all md:whitespace-nowrap"
+                          />
                           {/* 窄屏列删减：服务并入主列，避免为次要列横滚。 */}
                           <Badge variant="outline" className="w-fit font-mono md:hidden">
                             {domain.serviceSlug}
@@ -303,13 +318,13 @@ export function DomainsPage() {
                       </TableCell>
                       <TableCell className="text-muted-foreground max-md:hidden">
                         <div className="flex flex-col gap-1 text-xs">
-                          <span>创建 {formatTime(domain.createdAt)}</span>
+                          <span>创建 {formatDateTime(domain.createdAt)}</span>
                           {domain.releasedAt ? (
-                            <span>释放 {formatTime(domain.releasedAt)}</span>
+                            <span>释放 {formatDateTime(domain.releasedAt)}</span>
                           ) : null}
                           {domain.status === "released" && domain.cooldownUntil ? (
                             <span className="text-warning">
-                              冷却至 {formatTime(domain.cooldownUntil)}
+                              冷却至 {formatDateTime(domain.cooldownUntil)}
                             </span>
                           ) : null}
                         </div>
@@ -318,7 +333,10 @@ export function DomainsPage() {
                         <div className="flex justify-end">
                           <RowActions label={`域名 ${domain.fqdn} 的更多操作`}>
                             <DropdownMenuItem
-                              onClick={() => void copyText(domain.fqdn, "已复制域名")}
+                              onClick={() => {
+                                /* 菜单项保持 menuitem 语义（不嵌按钮）；复制与回执走共享 copyToClipboard。 */
+                                void copyToClipboard(domain.fqdn);
+                              }}
                             >
                               <CopyIcon />
                               复制域名
@@ -350,20 +368,8 @@ export function DomainsPage() {
               </TableBody>
             </Table>
           </div>
-
-          {/* 空表不渲染分页控件（基线 §10：0 条时「共 0 条 · 每页 20 · ‹1›」是纯噪声）。 */}
-          {total > 0 ? (
-            <DataPagination
-              page={list.page}
-              pageSize={list.pageSize}
-              total={total}
-              hrefFor={list.hrefFor}
-              onPageChange={list.setPage}
-              onPageSizeChange={list.setPageSize}
-            />
-          ) : null}
-        </>
-      )}
+        )}
+      </ListPageLayout>
 
       <ApplyDomainDialog open={applyOpen} onOpenChange={setApplyOpen} />
       <ConfirmDestructive
@@ -395,7 +401,7 @@ export function DomainsPage() {
           });
         }}
       />
-    </div>
+    </>
   );
 }
 
