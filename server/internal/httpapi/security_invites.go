@@ -233,13 +233,12 @@ func (a *api) listInvites(ctx context.Context, in *invitesListInput) (*invitesLi
 		return nil, internalError(a.logger, "iterate invites", rowsErr)
 	}
 
-	envelope := newPageEnvelope(page, pageSize, total)
 	return &invitesListOutput{
 		CacheControl: "no-store",
 		Body: invitesListResponse{
-			Total:    envelope.Total,
-			Page:     envelope.Page,
-			PageSize: envelope.PageSize,
+			Total:    total,
+			Page:     page,
+			PageSize: pageSize,
 			Items:    items,
 		},
 	}, nil

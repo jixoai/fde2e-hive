@@ -83,8 +83,6 @@ const cliAuthTTL = 10 * time.Minute
 // cliTokenExpiresDays matches the personal token default.
 const cliTokenExpiresDays = 30
 
-var uuidPattern = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
-
 // noStore is attached to every security operation: responses may carry
 // one-time credential material (or describe credential state), so neither
 // success nor error responses may be cached by an intermediary.

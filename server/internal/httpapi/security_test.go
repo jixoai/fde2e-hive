@@ -87,15 +87,6 @@ func openSecuritySchemaPool(ctx context.Context) (*pgxpool.Pool, error) {
 	return db.Open(ctx, db.Options{URL: schemaURL, MaxConns: 6, ApplicationName: "hive-security-test"})
 }
 
-func mustJSON(t *testing.T, value any) string {
-	t.Helper()
-	raw, err := json.Marshal(value)
-	if err != nil {
-		t.Fatalf("marshal JSON: %v", err)
-	}
-	return string(raw)
-}
-
 // doAnon performs a request with a cookie-less client (the exchange leg and
 // Bearer-token checks must not inherit the browser session).
 func (e *testEnv) doAnon(t *testing.T, method, path, body string, headers map[string]string) httpResult {
