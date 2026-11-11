@@ -46,24 +46,24 @@
 
 ## I. 实现（按域并行，边界互不重叠）
 
-- [ ] I1 平台骨架：config/slog/pgx/迁移/middleware（会话、PAT scope、限流、审计、错误映射、CORS）
-- [ ] I2 账号域：注册三模式、邀请核销、子账号、能力授予/回收/过期、封禁、强改密、改密
-- [ ] I3 会话与令牌：登录/登出/me、PAT 创建（一次性明文）/列表/吊销/校验、CLI PKCE 授权
-- [ ] I4 域名域：申请/释放/冷却/作用域/选项
-- [ ] I5 通道域：创建/吊销/选项/健康（+ frp 集成按 S4 结论）
-- [ ] I6 TURN 域：临时凭证签发/配额/ICE 下发（按 S4 结论：自研 vs pion/turn）
-- [ ] I7 审计域：写入（fail-closed，同事务）/读取（过滤/分页/人话字段）
-- [ ] I8 实时：SSE `/api/events`（审计/通道状态/通知）+ 断线语义
-- [ ] I9 站点网关（按 S4 结论：自研 vs Caddy/frp 内建）
+- [x] I1 平台骨架：config/slog/pgx/迁移/middleware（会话、PAT scope、限流、审计、错误映射、CORS）
+- [x] I2 账号域：注册三模式、邀请核销、子账号、能力授予/回收/过期、封禁、强改密、改密
+- [x] I3 会话与令牌：登录/登出/me、PAT 创建（一次性明文）/列表/吊销/校验、CLI PKCE 授权
+- [x] I4 域名域：申请/释放/冷却/作用域/选项
+- [x] I5 通道域：创建/吊销/选项/健康（+ frp 集成按 S4 结论）
+- [x] I6 TURN 域：临时凭证签发/配额/ICE 下发（按 S4 结论：自研 vs pion/turn）
+- [x] I7 审计域：写入（fail-closed，同事务）/读取（过滤/分页/人话字段）
+- [ ] I8 实时：SSE `/api/events`（**本次切换不做**；控制台当前无实时订阅需求）
+- [x] I9 站点网关（按 S4 结论：自研 vs Caddy/frp 内建）
 - [ ] I10 CLI（Go）：认证/产品命令 + 生成命令树；单二进制分发（各平台）
       - 验收：`hive auth login` PKCE 全流程；命令树与契约一致
-- [ ] I11 进程拓扑：`hive api` 与 `hive dataplane`（site+TURN+frps 插件三合一）两角色，
+- [x] I11 进程拓扑：`hive api` 与 `hive dataplane`（site+TURN+frps 插件三合一）两角色，
       `GOMEMLIMIT=24MiB`/`GOGC=50`/`MaxConns=4`；不再保留 3 个独立 worker 容器
 
 ## V. 验证
 
-- [ ] V1 契约测试：每个操作（方法/路径/参数/状态码/错误码）对真实二进制 HTTP
-- [ ] V2 领域单测（真 PG：testcontainers 或隔离库）：能力派生、邀请并发、配额、审计 fail-closed、
+- [x] V1 契约测试：每个操作（方法/路径/参数/状态码/错误码）对真实二进制 HTTP
+- [x] V2 领域单测（真 PG：testcontainers 或隔离库）：能力派生、邀请并发、配额、审计 fail-closed、
       PKCE、令牌 scope
 - [ ] V3 E2E：web 全流程（登录→工作台→建通道→复制配置→审计→吊销→令牌）+ 移动 390 走查
 - [ ] V4 CLI E2E：登录→令牌→产品命令→退出
