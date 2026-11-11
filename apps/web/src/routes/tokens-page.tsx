@@ -109,6 +109,13 @@ const STICKY_ACTIONS_HEAD = "sticky right-0 border-l bg-surface-header";
 const STICKY_ACTIONS_CELL = "sticky right-0 border-l bg-surface-card group-hover:bg-row-hover";
 
 /*
+ * 1024（lg）下时间次列隐藏：7 列全显时表格宽 896px > 686px 容器，粘性操作列会压住
+ * 「最近使用」表头（只剩半个字）与状态列。契约要求「主标识 → 状态 → 操作」在 1024
+ * 首屏可见，次列（创建时间 / 最近使用）在 <xl 收起；1280 起恢复全列。
+ */
+const SECONDARY_COLUMN = "max-xl:hidden";
+
+/*
  * 作用域选择整体交给共享 `PermissionPicker`；9 项白名单、人话标签、资源组与预设的
  * 适配单源在 `lib/token-scopes.ts`（纯函数，可独立单测）。本页不再维护第二份 scope 清单。
  */
@@ -142,37 +149,72 @@ function tokenStatus(token: ApiToken, now: number): TokenStatus {
  * 作用域徽章（桌面表格与 390 卡片共用）：一级视图只显示人话，原始标识只进 `title`
  * （移动端无 hover，但一级人话本身已自解释；技术标识另在创建向导「技术标识」折叠可查）。
  * 未收录的标识不伪装：原文 +「未知作用域」提示。
+ *
+ * 桌面表格传 `limit`：最多 2 个徽章 + `+N` 折叠且**单行不换行**——1024 下 3 个长徽章会
+ * 把行高从 53px 撑到 57/61px（视觉契约 §3.2 / X3）。被折叠项的人话与原始标识进 `+N`
+ * 的 `title`，信息不丢。
  */
 function ScopeBadges({
   scopes,
   emptyText = "—",
   className,
+  limit,
 }: {
   scopes: ReadonlyArray<string>;
   emptyText?: string;
   className?: string;
+  limit?: number;
 }) {
   if (scopes.length === 0) {
     return <span className="text-muted-foreground">{emptyText}</span>;
   }
+  const visible = typeof limit === "number" ? scopes.slice(0, limit) : scopes;
+  const hidden = typeof limit === "number" ? scopes.slice(limit) : [];
+  const hiddenTitle = hidden
+    .map((value) => {
+      const info = capabilityLabelInfo(value);
+      return info.known ? `${info.label}（${value}）` : `未知作用域 ${value}`;
+    })
+    .join("、");
   return (
-    <div className={cn("flex flex-wrap gap-1", className)}>
-      {scopes.map((value) => {
+    <div
+      className={cn(
+        "flex items-center gap-1",
+        typeof limit === "number" ? "flex-nowrap" : "flex-wrap",
+        className,
+      )}
+    >
+      {visible.map((value) => {
         const info = capabilityLabelInfo(value);
         return (
           <Badge
             key={value}
             variant="outline"
-            className={cn("font-normal", !info.known && "border-dashed")}
+            className={cn(
+              "font-normal",
+              typeof limit === "number" && "max-w-36",
+              !info.known && "border-dashed",
+            )}
             title={info.known ? `${info.label} · 技术标识 ${value}` : `未知作用域 ${value}`}
           >
-            {info.label}
-            {info.known ? null : (
-              <span className="text-xs text-muted-foreground">（未知作用域）</span>
-            )}
+            <span className="min-w-0 truncate">
+              {info.label}
+              {info.known ? null : (
+                <span className="text-xs text-muted-foreground">（未知作用域）</span>
+              )}
+            </span>
           </Badge>
         );
       })}
+      {hidden.length > 0 ? (
+        <Badge
+          variant="outline"
+          className="shrink-0 font-normal tabular-nums"
+          title={`另有 ${hidden.length} 项作用域：${hiddenTitle}`}
+        >
+          +{hidden.length}
+        </Badge>
+      ) : null}
     </div>
   );
 }
@@ -399,15 +441,21 @@ export function TokensPage() {
               )
             ) : (
             <div className="overflow-hidden rounded-lg border">
-              <Table className="min-w-4xl">
+              {/* 全列（7 列）时给足 896px 最小宽度；1024 只显示 5 列，不再强撑整表宽度，
+                  避免 686px 容器里出现横滚、粘性操作列压住状态列（契约 §3.2 / X1）。 */}
+              <Table className="xl:min-w-4xl">
                 <TableCaption className="sr-only">API 令牌列表</TableCaption>
                 <TableHeader className="bg-muted">
                   <TableRow>
                     <TableHead scope="col">名称</TableHead>
                     <TableHead scope="col">前缀</TableHead>
                     <TableHead scope="col">作用域</TableHead>
-                    <TableHead scope="col">创建时间</TableHead>
-                    <TableHead scope="col">最近使用</TableHead>
+                    <TableHead scope="col" className={SECONDARY_COLUMN}>
+                      创建时间
+                    </TableHead>
+                    <TableHead scope="col" className={SECONDARY_COLUMN}>
+                      最近使用
+                    </TableHead>
                     <TableHead scope="col">到期</TableHead>
                     <TableHead scope="col" className={STICKY_ACTIONS_HEAD}>
                       <span className="block text-right">操作</span>
@@ -416,7 +464,17 @@ export function TokensPage() {
                 </TableHeader>
                 <TableBody>
                   {query.isPending && items.length === 0 ? (
-                    <TableSkeletonRows columns={7} />
+                    <TableSkeletonRows
+                      columns={7}
+                      /* 列宽收敛在 5 列容器内（1024 容器 686）：默认 w-40 会让骨架表撑到
+                         704px 出现横向抖动；隐藏列 3/4 同步收起。 */
+                      widths={["w-24", "w-20", "w-32", "w-20", "w-20", "w-24", "w-8"]}
+                      columnClassName={(index) =>
+                        index === 3 || index === 4 ? SECONDARY_COLUMN : undefined
+                      }
+                      /* 内容行是「状态徽章 20 + 时间 16」两行（36），骨架同样 h-9，避免加载→内容跳高。 */
+                      skeletonClassName="h-9"
+                    />
                   ) : filtered.length === 0 ? (
                     <TableStateRow columns={7}>{emptyView}</TableStateRow>
                   ) : (
@@ -431,16 +489,18 @@ export function TokensPage() {
                             {token.start ? `${token.start}…` : "—"}
                           </TableCell>
                           <TableCell>
-                            <ScopeBadges scopes={token.scopes} className="max-w-56" />
+                            <ScopeBadges scopes={token.scopes} limit={2} />
                           </TableCell>
-                          <TableCell className="text-muted-foreground">
+                          <TableCell className={cn("text-muted-foreground", SECONDARY_COLUMN)}>
                             {formatDateTime(token.createdAt)}
                           </TableCell>
-                          <TableCell className="text-muted-foreground">
+                          <TableCell className={cn("text-muted-foreground", SECONDARY_COLUMN)}>
                             {token.lastRequest ? formatDateTime(token.lastRequest) : "从未使用"}
                           </TableCell>
                           <TableCell>
-                            <div className="flex flex-col items-start gap-1">
+                            {/* 状态徽章 20 + 时间行 16 = 36；不叠 gap，配合单元格 p-2 与
+                                1px 行线恰为契约行高 53px（加 gap 会被撑到 57px）。 */}
+                            <div className="flex flex-col items-start">
                               <StatusBadge
                                 tone={toneFor("token", status).tone}
                                 label={statusLabel[status]}

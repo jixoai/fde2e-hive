@@ -192,7 +192,10 @@ export function AdminSettingsPage() {
         actions={<Badge variant="outline">仅管理员可见</Badge>}
       />
 
-      <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_22rem]">
+      {/* 吸底保存栏（sticky bottom-4）悬浮在内容之上：内容区必须预留 ≥ 栏高 + 16px 的
+          底部留白，滚动到底时最后一张卡可完整露出、不被栏体压住（视觉契约 §3.3 / X2）。
+          栏高实测：≥sm 单行 64px → pb-20（80 = 64 + 16）；<sm 脏态换行 108px → pb-32（128）。 */}
+      <div className="grid items-start gap-4 pb-32 sm:pb-20 xl:grid-cols-[minmax(0,1fr)_22rem]">
         <div className="flex flex-col gap-4">
           <Card>
             <CardHeader>
@@ -277,7 +280,9 @@ export function AdminSettingsPage() {
           </Card>
         </div>
 
-        <Card className="xl:sticky xl:top-4">
+        {/* 吸顶摘要必须让开全站 sticky 顶栏（--header-height 56px）；top-4 会把卡片
+            塞进顶栏下方被遮住（视觉契约 §3.1 壳层 + §3.3 吸顶）。 */}
+        <Card className="xl:sticky xl:top-[calc(var(--header-height)+1rem)]">
           <CardHeader>
             <CardTitle>变更摘要</CardTitle>
             <CardDescription>保存后立即对新注册生效。</CardDescription>
@@ -313,7 +318,9 @@ export function AdminSettingsPage() {
         </Card>
       </div>
 
-      <div className="sticky bottom-4 z-10 flex flex-wrap items-center gap-3 rounded-xl border bg-card/95 p-3 backdrop-blur">
+      {/* 吸底栏浮在滚动内容之上：底色用不透明等价色（surface-card），不叠 /95 透明度、
+          不自加 backdrop-blur（契约 §4 材质规则 / §8 透明度禁令）。 */}
+      <div className="sticky bottom-4 z-10 flex flex-wrap items-center gap-3 rounded-xl border bg-surface-card p-3">
         <div className="flex min-w-0 flex-col gap-0.5">
           <span className="text-sm font-medium" aria-live="polite">
             {dirty ? "有未保存的修改" : "所有修改已保存"}

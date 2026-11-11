@@ -87,6 +87,25 @@ describe("TokensPage", () => {
     expect(screen.getByText("共 2 枚令牌")).toBeInTheDocument();
   });
 
+  it("作用域徽章：桌面表格最多 2 个 + `+N` 折叠，剩余项进 title（单行防撑行）", async () => {
+    mountApi(
+      handler({
+        items: [{ ...ACTIVE_TOKEN, scopes: ["domains:read", "tunnels:write", "audit:read"] }],
+      }),
+    );
+    renderPage(<TokensPage />, { route: "/tokens" });
+
+    await screen.findByText("CI 部署");
+    expect(screen.getByText("读取域名")).toBeInTheDocument();
+    expect(screen.getByText("管理通道")).toBeInTheDocument();
+    /* 第 3 个作用域不在一级视图（避免 1024 下换行撑高行），但人话+原始标识保留在 +N 的 title。 */
+    expect(screen.queryByText("读取审计日志")).toBeNull();
+    expect(screen.getByText("+1")).toHaveAttribute(
+      "title",
+      "另有 1 项作用域：读取审计日志（audit:read）",
+    );
+  });
+
   it("创建：一次性明文仅显示一次，verify 只凭令牌校验 /api/auth/me", async () => {
     const base = handler();
     const bodies: string[] = [];

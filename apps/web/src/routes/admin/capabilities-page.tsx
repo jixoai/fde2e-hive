@@ -460,6 +460,9 @@ function CapabilityEditor({
             </span>
           </span>
         }
+        /* 右栏加宽到 320px（默认 22rem=292px 会把「已选 3 / 22」「危险 · 破坏性 0」挤成两行，
+           视觉契约 X4）；数字加 nowrap，单位不拆行。 */
+        summaryClassName="xl:w-80"
         onSave={commit}
         onConfirmDestructive={handleConfirmDestructive}
         saving={put.isPending}
@@ -560,16 +563,22 @@ function SubjectPanel({
       <dl className="grid gap-1.5 text-xs">
         <div className="flex items-baseline justify-between gap-2">
           <dt className="text-muted-foreground">直接能力</dt>
-          <dd className="font-mono text-foreground">{model.directCount} 项</dd>
+          <dd className="font-mono whitespace-nowrap tabular-nums text-foreground">
+            {model.directCount} 项
+          </dd>
         </div>
         <div className="flex items-baseline justify-between gap-2">
           <dt className="text-muted-foreground">继承能力</dt>
-          <dd className="font-mono text-foreground">{model.inheritedCount} 项</dd>
+          <dd className="font-mono whitespace-nowrap tabular-nums text-foreground">
+            {model.inheritedCount} 项
+          </dd>
         </div>
         {model.expiredCount > 0 ? (
           <div className="flex items-baseline justify-between gap-2">
             <dt className="text-muted-foreground">已过期</dt>
-            <dd className="font-mono text-warning">{model.expiredCount} 项</dd>
+            <dd className="font-mono whitespace-nowrap tabular-nums text-warning">
+              {model.expiredCount} 项
+            </dd>
           </div>
         ) : null}
         {model.parentAccountId ? (

@@ -132,6 +132,8 @@ export type PermissionPickerProps = {
   header?: React.ReactNode;
   /** page 形态摘要区附加行（如有效期）。 */
   summaryMeta?: React.ReactNode;
+  /** page 形态右栏（变更摘要）宽度类；默认 `xl:w-73`（292px），调用方可加宽（如 320px）。 */
+  summaryClassName?: string;
   onSave?: (next: string[]) => void | Promise<void>;
   onReset?: () => void;
   /** dialog 形态右下「取消」；给了才渲染。 */
@@ -386,7 +388,7 @@ function RiskBreakdown({ totals }: { totals: SelectionTotals }) {
         >
           <span className={cn("size-1.5 rounded-full", RISK_DOT_CLASS[risk])} aria-hidden />
           <span>{CAPABILITY_RISK_DESCRIPTION[risk]}</span>
-          <span className="font-mono text-foreground">{totals[risk]}</span>
+          <span className="font-mono tabular-nums text-foreground">{totals[risk]}</span>
         </div>
       ))}
     </div>
@@ -512,6 +514,7 @@ export function PermissionPicker({
   description,
   header,
   summaryMeta,
+  summaryClassName,
   onSave,
   onReset,
   onCancel,
@@ -801,19 +804,27 @@ export function PermissionPicker({
       <div className="grid grid-cols-2 gap-1.5">
         <div className="flex flex-col gap-px rounded-md border border-border bg-muted/40 px-2 py-1.5">
           <span className="text-xs text-muted-foreground">新增</span>
-          <strong className="font-mono text-lg leading-none text-primary">
+          <strong className="font-mono text-lg leading-none tabular-nums text-primary">
             {dirtyCounts?.added ?? 0}
           </strong>
         </div>
         <div className="flex flex-col gap-px rounded-md border border-border bg-muted/40 px-2 py-1.5">
           <span className="text-xs text-muted-foreground">回收</span>
-          <strong className="font-mono text-lg leading-none text-warning">
+          <strong className="font-mono text-lg leading-none tabular-nums text-warning">
             {dirtyCounts?.removed ?? 0}
           </strong>
         </div>
       </div>
 
-      <div className="grid max-h-24 grid-cols-1 gap-px overflow-y-auto" data-slot="permission-diff-list">
+      {/* page 形态右栏是页面级详情栏：随页面滚动、不设内部滚动（独立滚动会与中栏
+          滚动条打架）；dialog 形态空间受限，保留 max-h-24 内滚。 */}
+      <div
+        className={cn(
+          "grid grid-cols-1 gap-px",
+          variant === "dialog" && "max-h-24 overflow-y-auto",
+        )}
+        data-slot="permission-diff-list"
+      >
         {diffAdded.length > 0 || diffRemoved.length > 0 ? (
           <>
             {diffAdded.map((slug) => (
@@ -854,7 +865,7 @@ export function PermissionPicker({
       <div className="flex flex-col gap-1.5">
         <div className="flex items-center justify-between text-xs tracking-wide text-muted-foreground uppercase">
           <span>已选能力</span>
-          <span className="font-mono text-xs tracking-normal text-muted-foreground">
+          <span className="font-mono text-xs tracking-normal whitespace-nowrap tabular-nums text-muted-foreground">
             {totals.total} / {items.length}
           </span>
         </div>
@@ -865,7 +876,7 @@ export function PermissionPicker({
       <div className="flex flex-col gap-1">
         <div className="flex items-center justify-between text-xs tracking-wide text-muted-foreground uppercase">
           <span>逐项</span>
-          <span className="font-mono text-xs tracking-normal text-muted-foreground">
+          <span className="font-mono text-xs tracking-normal whitespace-nowrap tabular-nums text-muted-foreground">
             {totals.inherited} 项继承
           </span>
         </div>
@@ -983,8 +994,11 @@ export function PermissionPicker({
                 只读
               </Badge>
             ) : null}
-            <span className="text-xs whitespace-nowrap text-muted-foreground">
-              已选 <b className="font-mono text-xs font-medium text-foreground">{totals.total}</b>
+            <span className="text-xs whitespace-nowrap tabular-nums text-muted-foreground">
+              已选{" "}
+              <b className="font-mono text-xs font-medium tabular-nums text-foreground">
+                {totals.total}
+              </b>
               <span className="text-muted-foreground"> / {items.length}</span>
             </span>
           </div>
@@ -1161,7 +1175,8 @@ export function PermissionPicker({
                       });
                     }}
                   >
-                    <div className="sticky top-0 z-10 flex items-center gap-2 bg-surface-card px-1 py-1.5">
+                    {/* 分组吸顶条 z-0：页内条不得盖住全站玻璃顶栏（z-10），但仍高于同容器静态行。 */}
+                    <div className="sticky top-0 z-0 flex items-center gap-2 bg-surface-card px-1 py-1.5">
                       <Checkbox
                         checked={stats.triState === "true"}
                         indeterminate={stats.triState === "mixed"}
@@ -1351,7 +1366,7 @@ export function PermissionPicker({
       <aside
         data-slot="permission-picker-summary"
         aria-label="变更摘要"
-        className="min-w-0 xl:w-73 xl:shrink-0"
+        className={cn("min-w-0 xl:w-73 xl:shrink-0", summaryClassName)}
       >
         <Card size="sm" className="gap-2.5 px-3 py-3">
           {summaryBody}
