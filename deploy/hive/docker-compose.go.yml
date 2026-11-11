@@ -1,0 +1,197 @@
+# FDE2E Hive 生产栈（Go 版）— PG + hive API + dataplane(site+TURN+frps 插件) + frps
+#
+# 与 Node 版 docker-compose.yml 的差别：
+#   * 4 个 Node 服务（api + site/tunnel/webrtc worker）→ 2 个 Go 进程（api + dataplane）
+#   * coturn 容器取消：TURN 由 pion/turn 嵌入 dataplane
+#   * 单一镜像，两个二进制（hive / hive-worker），生产机零编译
+#
+# 运行目录与环境变量沿用 Node 版（/opt/fde2e/hive/.env，600）。
+# 端口（仅回环 + 必要的公网数据面）：
+#   127.0.0.1:8804  API       127.0.0.1:8805  site 网关
+#   3479/tcp+udp    公共 TURN  49310-49350/udp relay
+#   13790           frps 控制口  127.0.0.1:17001 frps dashboard
+#   18080           frps vhost（仅 compose 网络）
+#   8807            frps 插件（仅 compose 网络，不发布宿主）
+
+name: fde2e-hive
+
+services:
+  pg:
+    image: postgres:17-alpine
+    container_name: fde2e-hive-pg
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${HIVE_PG_PORT:-5433}:5432"
+    environment:
+      POSTGRES_USER: hive
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD 未设置（/opt/fde2e/hive/.env）}
+      POSTGRES_DB: hive
+      PGDATA: /var/lib/postgresql/data/pgdata
+    command:
+      - postgres
+      - -c
+      - shared_buffers=32MB
+      - -c
+      - max_connections=40
+      - -c
+      - work_mem=1MB
+      - -c
+      - maintenance_work_mem=16MB
+      - -c
+      - log_min_messages=warning
+    volumes:
+      - /opt/fde2e/hive/pgdata:/var/lib/postgresql/data
+    shm_size: 64m
+    mem_limit: 128m
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U hive -d hive"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+
+  api:
+    image: fde2e/hive:${HIVE_IMAGE_TAG:-local}
+    # 本机构建 + docker save|ssh|load；生产机不 build
+    container_name: fde2e-hive-api
+    restart: unless-stopped
+    depends_on:
+      pg:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${HIVE_API_PORT:-8804}:8804"
+    environment:
+      HIVE_ENV: production
+      HOST: 0.0.0.0
+      PORT: "8804"
+      DATABASE_URL: postgres://hive:${POSTGRES_PASSWORD:?}@pg:5432/hive
+      AUTH_SECRET: ${AUTH_SECRET:?AUTH_SECRET 未设置（原 BETTER_AUTH_SECRET）}
+      SESSION_TTL_HOURS: "${SESSION_TTL_HOURS:-168}"
+      WEB_ORIGINS: ${WEB_ORIGINS:-https://hive.fde2e.com}
+      TRUST_PROXY: "true"
+      DB_POOL_MAX: "4"
+      # 内存硬门（design §7）：软限触发 GC，超限不 OOM
+      GOMEMLIMIT: 24MiB
+      GOGC: "50"
+      # TURN 凭证签发（数据面同源 secret）
+      TURN_SECRET: ${TURN_SECRET:?TURN_SECRET 未设置}
+      TURN_HOST: ${TURN_HOST:-turn.fde2e.com}
+      TURN_EXTERNAL_IP: ${TURN_EXTERNAL_IP:?TURN_EXTERNAL_IP 未设置}
+      TURN_REALM: ${TURN_REALM:-fde2e.com}
+      # 通道/域名选项
+      FRPS_SUBDOMAIN_HOST: ${FRPS_SUBDOMAIN_HOST:-site.fde2e.com}
+      TUNNEL_FRPS_SERVER_ADDR: ${TUNNEL_FRPS_SERVER_ADDR:-tunnel.fde2e.com}
+      TUNNEL_FRPS_SERVER_PORT: "${TUNNEL_FRPS_SERVER_PORT:-13790}"
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+    mem_limit: 48m
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/hive", "healthcheck", "--url", "http://127.0.0.1:8804/healthz"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  dataplane:
+    image: fde2e/hive:${HIVE_IMAGE_TAG:-local}
+    command: ["/usr/local/bin/hive-worker", "dataplane"]
+    container_name: fde2e-hive-dataplane
+    restart: unless-stopped
+    depends_on:
+      pg:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${HIVE_SITE_PORT:-8805}:8805"
+      - "3479:3479/udp"
+      - "3479:3479/tcp"
+      - "49310-49350:49310-49350/udp"
+    environment:
+      DATABASE_URL: postgres://hive:${POSTGRES_PASSWORD:?}@pg:5432/hive
+      # site 网关
+      HOST: 0.0.0.0
+      PORT: "8805"
+      SITE_CHANNEL_TARGET: http://frps:18080
+      SITE_ROUTES_CACHE_TTL_MS: "1000"
+      UPSTREAM_TIMEOUT_MS: "30000"
+      # TURN（pion，替代 coturn）
+      TURN_LISTEN_IP: 0.0.0.0
+      TURN_PORT: "3479"
+      TURN_REALM: ${TURN_REALM:-fde2e.com}
+      TURN_SECRET: ${TURN_SECRET:?TURN_SECRET 未设置}
+      TURN_EXTERNAL_IP: ${TURN_EXTERNAL_IP:?TURN_EXTERNAL_IP 未设置}
+      TURN_RELAY_MIN_PORT: "49310"
+      TURN_RELAY_MAX_PORT: "49350"
+      # frps server plugin（仅 compose 网络）
+      TUNNEL_PLUGIN_ADDR: 0.0.0.0:8807
+      FRPS_PLUGIN_SECRET: ${FRPS_PLUGIN_SECRET:?FRPS_PLUGIN_SECRET 未设置}
+      FRPS_SUBDOMAIN_HOST: ${FRPS_SUBDOMAIN_HOST:-site.fde2e.com}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      GOMEMLIMIT: 24MiB
+      GOGC: "50"
+    mem_limit: 48m
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/hive", "healthcheck", "--url", "http://127.0.0.1:8805/healthz"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  # 生产 frps（官方通道数据面）：控制口 13790 公网；vhost 仅 compose 网络；
+  # server plugin 指向 Go dataplane（替代 tunnel-worker）。
+  frps:
+    image: fatedier/frps:v0.62.1
+    container_name: fde2e-hive-frps
+    restart: unless-stopped
+    depends_on:
+      dataplane:
+        condition: service_healthy
+    ports:
+      - "${FRPS_BIND_PORT:-13790}:13790"
+      - "127.0.0.1:${FRPS_ADMIN_PORT:-17001}:17001"
+    environment:
+      FRPS_BIND_PORT: "13790"
+      FRPS_PROXY_BIND_ADDR: "0.0.0.0"
+      FRPS_VHOST_HTTP_PORT: "18080"
+      FRPS_SUBDOMAIN_HOST: ${FRPS_SUBDOMAIN_HOST:-site.fde2e.com}
+      FRPS_ADMIN_ADDR: "0.0.0.0"
+      FRPS_ADMIN_PORT: "17001"
+      FRPS_ADMIN_USER: ${FRPS_ADMIN_USER:-admin}
+      FRPS_ADMIN_PASSWORD: ${FRPS_ADMIN_PASSWORD:?FRPS_ADMIN_PASSWORD 未设置}
+      FRPS_PLUGIN_ADDR: dataplane:8807
+      FRPS_PLUGIN_PATH: /frps/plugin/${FRPS_PLUGIN_SECRET:?FRPS_PLUGIN_SECRET 未设置}
+    volumes:
+      - ../tunnel/frps.toml:/etc/frp/frps.toml:ro
+    command: ["-c", "/etc/frp/frps.toml"]
+    mem_limit: 64m
+    security_opt:
+      - no-new-privileges:true
+    ulimits:
+      nofile:
+        soft: 65535
+        hard: 65535
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O - http://127.0.0.1:17001/healthz >/dev/null || exit 1"]
+      interval: 10s
+      timeout: 3s
+      retries: 6
+      start_period: 5s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
