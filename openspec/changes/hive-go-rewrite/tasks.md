@@ -43,6 +43,8 @@
 - [ ] I9 站点网关（按 S4 结论：自研 vs Caddy/frp 内建）
 - [ ] I10 CLI（Go）：认证/产品命令 + 生成命令树；单二进制分发（各平台）
       - 验收：`hive auth login` PKCE 全流程；命令树与契约一致
+- [ ] I11 进程拓扑：`hive api` 与 `hive dataplane`（site+TURN+frps 插件三合一）两角色，
+      `GOMEMLIMIT=24MiB`/`GOGC=50`/`MaxConns=4`；不再保留 3 个独立 worker 容器
 
 ## V. 验证
 
@@ -53,6 +55,7 @@
 - [ ] V4 CLI E2E：登录→令牌→产品命令→退出
 - [ ] V5 性能基线：单机压测（控制台读路径 p95、SSE 并发、代理吞吐）并记录
 - [ ] V6 代码量核对：手写行数 vs KPI（≤6k）；超标项回看 DECISION.md
+- [ ] V7 RSS 硬门：E2E 后 idle 5 分钟采样，api ≤25MiB、dataplane ≤25MiB、合计 ≤50MiB（实测脚本入库）
 
 ## C. 切换与清理
 

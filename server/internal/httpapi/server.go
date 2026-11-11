@@ -9,6 +9,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -43,6 +44,10 @@ type Config struct {
 	// Only enable when the process is exclusively reachable through the
 	// trusted OpenResty edge.
 	TrustProxy bool
+
+	// WebOrigins is the WEB_ORIGINS allowlist used by the CSRF origin guard.
+	// Same-Host requests always pass, so production needs no entry.
+	WebOrigins []string
 }
 
 // Server owns the net/http server and its handler graph.
@@ -57,6 +62,10 @@ type api struct {
 	queries  *sqlcgen.Queries
 	sessions *session.Manager
 	logger   *slog.Logger
+
+	// protected is derived from the registered operations after wiring, so a
+	// new /api/* endpoint is session-gated by default.
+	protected routePatterns
 }
 
 // New builds the HTTP server. A nil pool is only acceptable for OpenAPI
@@ -90,6 +99,7 @@ func NewHandler(cfg Config, pool *pgxpool.Pool, logger *slog.Logger) http.Handle
 	router.Use(middleware.RequestID)
 	router.Use(middleware.Recoverer)
 	router.Use(requestMetaMiddleware(cfg.TrustProxy))
+	router.Use(originGuard(cfg.WebOrigins))
 	router.Use(a.sessionMiddleware)
 	router.Use(mustChangeGate)
 
@@ -106,6 +116,17 @@ func NewHandler(cfg Config, pool *pgxpool.Pool, logger *slog.Logger) http.Handle
 	registerHealth(humaAPI, pool, logger)
 	registerAuth(humaAPI, a)
 	registerOverview(humaAPI, a)
+
+	// Fail-closed session policy: every registered /api/* operation requires a
+	// session unless it is explicitly public or optional. Deriving this from
+	// huma (instead of a hand-kept list) keeps new endpoints safe by default
+	// and leaves unknown paths on the router's 404.
+	for path := range humaAPI.OpenAPI().Paths {
+		if !strings.HasPrefix(path, "/api/") || publicAPIPaths[path] || optionalSessionPaths[path] {
+			continue
+		}
+		a.protected = append(a.protected, path)
+	}
 
 	// Publish the error-code catalog (derived from apierr.AllCodes) on the
 	// Error schema after every operation has contributed its error responses.

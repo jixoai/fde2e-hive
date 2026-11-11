@@ -1,0 +1,54 @@
+package httpapi
+
+import (
+	"net/http"
+	"net/url"
+	"strings"
+
+	"github.com/jixoai/fde2e-hive/server/internal/apierr"
+)
+
+// originGuard is the second CSRF line behind SameSite=Lax: every state-changing
+// request must come from an allowlisted origin or from the same Host. Requests
+// with no Origin/Referer (CLI, CI, curl) pass, matching the Node contract.
+func originGuard(allowedOrigins []string) func(http.Handler) http.Handler {
+	allowed := make(map[string]bool, len(allowedOrigins))
+	for _, origin := range allowedOrigins {
+		if trimmed := strings.TrimSuffix(strings.TrimSpace(origin), "/"); trimmed != "" {
+			allowed[trimmed] = true
+		}
+	}
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.Method {
+			case http.MethodGet, http.MethodHead, http.MethodOptions:
+				next.ServeHTTP(w, r)
+				return
+			}
+			if !originValueAllowed(r.Header.Get("Origin"), allowed, r.Host) ||
+				!originValueAllowed(r.Header.Get("Referer"), allowed, r.Host) {
+				apierr.Write(w, apierr.New(http.StatusForbidden, apierr.CodeOriginForbidden, "跨源请求被拒绝").
+					WithHint("请求来源不在允许列表").
+					WithAction("请从控制台重新操作"))
+				return
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
+}
+
+// originValueAllowed accepts an empty value (non-browser client), an exact
+// allowlisted origin, or the request's own Host.
+func originValueAllowed(value string, allowed map[string]bool, host string) bool {
+	if value == "" {
+		return true
+	}
+	parsed, err := url.Parse(value)
+	if err != nil || parsed.Scheme == "" || parsed.Host == "" {
+		return false
+	}
+	if allowed[parsed.Scheme+"://"+parsed.Host] {
+		return true
+	}
+	return host != "" && parsed.Host == host
+}

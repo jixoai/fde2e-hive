@@ -129,6 +129,12 @@ type Account struct {
 // Banned reports whether the account is disabled.
 func (a Account) Banned() bool { return a.Status == "banned" }
 
+// Auth sources recorded on a snapshot.
+const (
+	AuthSourceSession = "session"
+	AuthSourceToken   = "token"
+)
+
 // Snapshot is the resolved session plus its account snapshot.
 type Snapshot struct {
 	SessionID string
@@ -136,6 +142,31 @@ type Snapshot struct {
 	TokenHash string
 	ExpiresAt time.Time
 	Account   Account
+
+	// AuthSource is "session" for browser cookies and "token" for machine
+	// credentials (Authorization: Bearer / x-api-key).
+	AuthSource string
+	// TokenScopes carries the token's authorized scopes. It is nil for cookie
+	// sessions, which are governed by the capability model instead.
+	TokenScopes []string
+}
+
+// Machine reports whether the request authenticated with a personal access
+// token rather than a browser session.
+func (s Snapshot) Machine() bool { return s.AuthSource == AuthSourceToken }
+
+// HasScope reports whether a machine credential carries a scope. Browser
+// sessions always pass; their authority is checked by capability gates.
+func (s Snapshot) HasScope(scope string) bool {
+	if !s.Machine() {
+		return true
+	}
+	for _, got := range s.TokenScopes {
+		if got == scope {
+			return true
+		}
+	}
+	return false
 }
 
 // Lookup resolves a raw cookie token to a live session and its account.

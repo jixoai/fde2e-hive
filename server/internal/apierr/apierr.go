@@ -26,6 +26,7 @@ const (
 	CodeValidation             Code = "E_VALIDATION"
 	CodeUnauthenticated        Code = "E_UNAUTHENTICATED"
 	CodeForbidden              Code = "E_FORBIDDEN"
+	CodeOriginForbidden        Code = "E_ORIGIN_FORBIDDEN"
 	CodePasswordChangeRequired Code = "E_PASSWORD_CHANGE_REQUIRED"
 	CodeInvalidCredentials     Code = "E_INVALID_CREDENTIALS"
 	CodeInitialPasswordExpired Code = "E_INITIAL_PASSWORD_EXPIRED"
@@ -42,6 +43,7 @@ var AllCodes = []Code{
 	CodeValidation,
 	CodeUnauthenticated,
 	CodeForbidden,
+	CodeOriginForbidden,
 	CodePasswordChangeRequired,
 	CodeInvalidCredentials,
 	CodeInitialPasswordExpired,

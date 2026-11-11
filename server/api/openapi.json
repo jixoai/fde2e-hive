@@ -371,6 +371,7 @@
               "E_VALIDATION",
               "E_UNAUTHENTICATED",
               "E_FORBIDDEN",
+              "E_ORIGIN_FORBIDDEN",
               "E_PASSWORD_CHANGE_REQUIRED",
               "E_INVALID_CREDENTIALS",
               "E_INITIAL_PASSWORD_EXPIRED",

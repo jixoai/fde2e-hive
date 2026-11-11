@@ -104,6 +104,7 @@ func newServeCmd() *cobra.Command {
 				// every other environment keeps the Secure attribute.
 				CookieSecure: cfg.Env != "development",
 				TrustProxy:   cfg.TrustProxy,
+				WebOrigins:   cfg.WebOrigins,
 			}, pool, logger)
 
 			logger.Info("http server starting", "addr", cfg.Address())

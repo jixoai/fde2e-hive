@@ -15,23 +15,56 @@ import (
 	"github.com/jixoai/fde2e-hive/server/internal/session"
 )
 
-// protectedPaths are the operations that require a valid session cookie. The
-// list is explicit so an unknown /api/* path keeps returning 404 (instead of
-// 401) and new protected endpoints are a conscious addition.
-var protectedPaths = map[string]bool{
-	"/api/auth/me":  true,
-	"/api/overview": true,
-}
-
 // optionalSessionPaths resolve the session when present but never reject.
 // Logout must clear the cookie even when the session already expired.
 var optionalSessionPaths = map[string]bool{
 	"/api/auth/logout": true,
 }
 
-// publicAPIPaths bypass session resolution entirely.
+// publicAPIPaths bypass session resolution entirely. This is the only hand
+// maintained list: every other registered /api/* operation is protected by
+// default (fail-closed), so a new endpoint cannot forget its session gate.
+// Every entry is an operation that is anonymous by contract (login, signup
+// discovery, invite/open registration).
 var publicAPIPaths = map[string]bool{
-	"/api/auth/login": true,
+	"/api/auth/login":               true,
+	"/api/auth/registration-policy": true,
+	"/api/auth/username-available":  true,
+	"/api/auth/register/open":       true,
+	"/api/auth/register/invite":     true,
+}
+
+// routePatterns matches concrete request paths against huma patterns, where a
+// "{param}" segment matches any single non-empty segment.
+type routePatterns []string
+
+func (r routePatterns) match(path string) bool {
+	for _, pattern := range r {
+		if matchPattern(pattern, path) {
+			return true
+		}
+	}
+	return false
+}
+
+func matchPattern(pattern, path string) bool {
+	ps := strings.Split(strings.Trim(pattern, "/"), "/")
+	xs := strings.Split(strings.Trim(path, "/"), "/")
+	if len(ps) != len(xs) {
+		return false
+	}
+	for i, p := range ps {
+		if strings.HasPrefix(p, "{") && strings.HasSuffix(p, "}") {
+			if xs[i] == "" {
+				return false
+			}
+			continue
+		}
+		if p != xs[i] {
+			return false
+		}
+	}
+	return true
 }
 
 // mustChangeAllowlist are the only authenticated operations a
@@ -90,35 +123,57 @@ func (a *api) sessionMiddleware(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
-		required, optional := protectedPaths[path], optionalSessionPaths[path]
+		// Only operations that actually exist can demand a session; an unknown
+		// /api/* path keeps falling through to the router's 404.
+		required := a.protected.match(path)
+		optional := optionalSessionPaths[path]
 		if !required && !optional {
 			next.ServeHTTP(w, r)
 			return
 		}
 
-		cookie, err := r.Cookie(session.CookieName)
-		if err != nil || cookie.Value == "" {
+		// Cookie first (browser path unchanged): a valid session wins even when
+		// a token header is also present. Machine credentials are only a
+		// fallback for requests without a usable session.
+		var snap session.Snapshot
+		var haveSnapshot bool
+		if cookie, err := r.Cookie(session.CookieName); err == nil && cookie.Value != "" {
+			resolved, lookupErr := a.sessions.Lookup(r.Context(), cookie.Value)
+			switch {
+			case lookupErr == nil:
+				snap, haveSnapshot = resolved, true
+			case errors.Is(lookupErr, session.ErrInvalidSession):
+				// fall through to the machine credential
+			default:
+				a.logger.Error("resolve session failed", "error", lookupErr, "request_id", requestMetaFrom(r.Context()).RequestID)
+				apierr.Write(w, databaseError(lookupErr))
+				return
+			}
+		}
+
+		if !haveSnapshot && required {
+			if raw, ok := readTokenCredential(r.Header); ok {
+				resolved, _, tokenErr := a.resolveToken(r.Context(), raw)
+				switch {
+				case tokenErr == nil:
+					snap, haveSnapshot = resolved, true
+				case errors.Is(tokenErr, errInvalidToken):
+					// uniform 401 below
+				default:
+					a.logger.Error("resolve token failed", "error", tokenErr, "request_id", requestMetaFrom(r.Context()).RequestID)
+					apierr.Write(w, databaseError(tokenErr))
+					return
+				}
+			}
+		}
+
+		if !haveSnapshot {
 			if !required {
 				next.ServeHTTP(w, r)
 				return
 			}
 			apierr.Write(w, apierr.New(http.StatusUnauthorized, apierr.CodeUnauthenticated, "请先登录").
 				WithHint("登录状态可能已过期").WithAction("请重新登录"))
-			return
-		}
-
-		snap, err := a.sessions.Lookup(r.Context(), cookie.Value)
-		if errors.Is(err, session.ErrInvalidSession) {
-			if !required {
-				next.ServeHTTP(w, r)
-				return
-			}
-			apierr.Write(w, apierr.New(http.StatusUnauthorized, apierr.CodeUnauthenticated, "登录状态已失效，请重新登录"))
-			return
-		}
-		if err != nil {
-			a.logger.Error("resolve session failed", "error", err, "request_id", requestMetaFrom(r.Context()).RequestID)
-			apierr.Write(w, databaseError(err))
 			return
 		}
 
