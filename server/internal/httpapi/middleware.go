@@ -19,6 +19,10 @@ import (
 // Logout must clear the cookie even when the session already expired.
 var optionalSessionPaths = map[string]bool{
 	"/api/auth/logout": true,
+	// CLI authorization is dual-mode: the browser approval leg needs a
+	// session, while the CLI exchange leg authenticates with the one-time
+	// code + PKCE verifier only. The handler enforces which leg was sent.
+	"/api/cli/token": true,
 }
 
 // publicAPIPaths bypass session resolution entirely. This is the only hand

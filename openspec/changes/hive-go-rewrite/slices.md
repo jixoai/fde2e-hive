@@ -74,7 +74,8 @@
 - `GET /api/audit?page&pageSize&type&since&until&all`：admin 可 `all`，普通账号仅自身
 - `GET /api/admin/settings/auth` / `PUT /api/admin/settings/auth`（**注意 `/auth` 后缀**）
 - `POST /api/auth/password`：改密（校验旧密码；清 `mustChangePassword`；吊销其它会话）
-- `POST /api/cli/token`：会话批准签发一次性 code / CLI 换票（PKCE S256）
+- `POST /api/cli/token`：会话批准签发一次性 code / CLI 换票（PKCE S256）。
+  该路径已列入 `optionalSessionPaths`（双模式：批准腿要会话、换票腿不需要），**两种腿由 handler 自行判定并拒绝缺失方**
 
 ## 2. 并发纪律
 
