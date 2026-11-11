@@ -68,8 +68,9 @@ if ! sudo -n cmp -s /tmp/hive-frps.toml ../tunnel/frps.toml; then
   FRPS_CHANGED=1
 fi
 # 迁移内嵌在镜像里，必须先于新 api 启动；goose 幂等，生产窗口外也可安全重跑。
+# 必须 </dev/null：compose run 会接管 stdin，否则吞掉本 heredoc 的后续行（含 up/web swap）。
 sudo -n env HIVE_IMAGE_TAG=\$TAG docker compose --env-file \$ROOT/.env -f docker-compose.go.yml up -d pg
-sudo -n env HIVE_IMAGE_TAG=\$TAG docker compose --env-file \$ROOT/.env -f docker-compose.go.yml run -T --rm api migrate
+sudo -n env HIVE_IMAGE_TAG=\$TAG docker compose --env-file \$ROOT/.env -f docker-compose.go.yml run -T --rm api migrate </dev/null
 sudo -n env HIVE_IMAGE_TAG=\$TAG docker compose --env-file \$ROOT/.env -f docker-compose.go.yml up -d
 if [ "\$FRPS_CHANGED" = 1 ]; then
   sudo -n env HIVE_IMAGE_TAG=\$TAG docker compose --env-file \$ROOT/.env -f docker-compose.go.yml restart frps
