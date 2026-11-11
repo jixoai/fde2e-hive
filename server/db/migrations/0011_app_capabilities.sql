@@ -1,4 +1,4 @@
--- 0006_app_capabilities.sql — 应用集成能力（Bugsink / Skills）
+-- 0011_app_capabilities.sql — 应用集成能力（Bugsink / Skills）
 --
 -- 归属：hive-app-integrations（B2/B3/S2）。两套外部应用由 Hive 服务端凭据代理，
 -- 但「谁能看、谁能处置、谁能看接入信息」必须由 Hive 能力门决定；能力目录是
