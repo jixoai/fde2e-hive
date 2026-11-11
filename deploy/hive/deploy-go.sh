@@ -1,0 +1,85 @@
+#!/usr/bin/env bash
+# Hive Go 生产发布：本机构建 → 投递镜像/前端 → 服务器只 load/up。
+#
+# 用法（仓库根）：
+#   bash deploy/hive/deploy-go.sh [--skip-web]
+#
+# 前置：ssh 别名可达（默认 fde2e-cloud，可用 SERVER_SSH_ALIAS 覆盖）、本机 docker/Go/pnpm。
+# 不触碰：数据库 schema（迁移随镜像内嵌，`hive migrate` 由手工窗口执行）、其它产品容器。
+set -euo pipefail
+
+SSH_ALIAS=${SERVER_SSH_ALIAS:-fde2e-cloud}
+ROOT=/opt/fde2e/hive
+WWW=/opt/1panel/apps/openresty/openresty/www/hive/web
+TAG=${HIVE_TAG:-go-$(date +%Y%m%d%H%M)}
+REPO_ROOT=$(cd "$(dirname "$0")/../.." && pwd)
+SKIP_WEB=0
+[[ "${1:-}" == "--skip-web" ]] && SKIP_WEB=1
+
+rssh() { ssh -o BatchMode=yes "$SSH_ALIAS" "$@"; }
+
+echo "== preflight =="
+rssh 'sudo -n docker ps --format "{{.Names}}" | grep -q fde2e-hive-pg' || { echo "production pg not running"; exit 1; }
+
+echo "== build (linux/amd64) =="
+cd "$REPO_ROOT/server"
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w -X main.version=$TAG" -o /tmp/hive-linux ./cmd/hive
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o /tmp/hive-worker-linux ./cmd/hive-worker
+mkdir -p /tmp/hive-image-ctx
+cp /tmp/hive-linux /tmp/hive-image-ctx/hive
+cp /tmp/hive-worker-linux /tmp/hive-image-ctx/hive-worker
+cat > /tmp/hive-image-ctx/Dockerfile <<'EOF'
+FROM gcr.io/distroless/static-debian12:nonroot
+COPY hive /usr/local/bin/hive
+COPY hive-worker /usr/local/bin/hive-worker
+USER nonroot:nonroot
+EXPOSE 8804 8805 8807 3479/tcp 3479/udp
+ENTRYPOINT ["/usr/local/bin/hive"]
+CMD ["serve"]
+EOF
+(cd /tmp/hive-image-ctx && docker build --platform linux/amd64 -t "fde2e/hive:$TAG" .)
+
+if [[ "$SKIP_WEB" == 0 ]]; then
+  echo "== build web =="
+  cd "$REPO_ROOT"
+  pnpm --filter @fde2e-hive/web build
+  tar -czf "/tmp/hive-web-$TAG.tgz" -C apps/web/dist .
+fi
+
+echo "== ship =="
+docker save "fde2e/hive:$TAG" | gzip -1 | rssh "sudo -n sh -c 'gunzip | docker load'"
+scp -q "$REPO_ROOT/deploy/hive/docker-compose.go.yml" "$SSH_ALIAS:/tmp/hive-compose-go.yml"
+[[ "$SKIP_WEB" == 0 ]] && scp -q "/tmp/hive-web-$TAG.tgz" "$SSH_ALIAS:/tmp/hive-web-$TAG.tgz"
+
+echo "== switch =="
+rssh "sudo -n bash -s" <<REMOTE
+set -euo pipefail
+ROOT=$ROOT
+WWW=$WWW
+TAG=$TAG
+SKIP_WEB=$SKIP_WEB
+cd \$ROOT/src/deploy/hive
+sudo -n install -m 644 /tmp/hive-compose-go.yml docker-compose.go.yml
+sudo -n env HIVE_IMAGE_TAG=\$TAG docker compose --env-file \$ROOT/.env -f docker-compose.go.yml up -d
+if [ "\$SKIP_WEB" = 0 ]; then
+  TGZ=\$(ls -t /tmp/hive-web-\$TAG.tgz | head -1)
+  sudo -n rm -rf "\${WWW}.pre-deploy"
+  [ -d "\$WWW" ] && sudo -n mv "\$WWW" "\${WWW}.pre-deploy"
+  sudo -n mkdir -p "\$WWW"
+  sudo -n tar -xzf "\$TGZ" -C "\$WWW" 2>/dev/null
+  sudo -n chmod -R a+rX "\$WWW"
+fi
+for i in \$(seq 1 60); do
+  a=\$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8804/healthz || true)
+  s=\$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8805/healthz || true)
+  [ "\$a" = 200 ] && [ "\$s" = 200 ] && break
+  sleep 1
+done
+echo "api=\$a site=\$s"
+[ "\$a" = 200 ] && [ "\$s" = 200 ]
+REMOTE
+
+echo "== public smoke =="
+code() { curl -s -o /dev/null -w '%{http_code}' "$@"; }
+echo "home=$(code https://hive.fde2e.com/) login=$(code https://hive.fde2e.com/login) healthz=$(code https://hive.fde2e.com/healthz)"
+echo "DONE tag=$TAG"

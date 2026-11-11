@@ -44,6 +44,8 @@ docker compose ... run --rm -e ADMIN_USERNAME -e ADMIN_PASSWORD --entrypoint /us
 2. `docker compose -f deploy/hive/docker-compose.go.yml up -d`（Go 栈；pg 卷沿用）。
 3. 断言：`curl 127.0.0.1:8804/healthz`、site 网关 `:8805/healthz`、frps dashboard `:17001/healthz`。
 4. 公网 smoke：`https://hive.fde2e.com/login` 登录、`/api/overview` 200、静态站 Host 路由正常。
+5. **前端目录注意**：OpenResty 的 root 是容器内 `/www/hive/web`，宿主实路径
+   `/opt/1panel/apps/openresty/openresty/www/hive/web`（不是 `/opt/fde2e/hive/web`）。
 5. 存量旧镜像保留（`docker images | grep hive-`），一周内可回滚。
 
 ## 4. 回滚
@@ -56,9 +58,17 @@ docker compose ... run --rm -e ADMIN_USERNAME -e ADMIN_PASSWORD --entrypoint /us
 - [ ] `apps/{api,site-worker,tunnel-worker,webrtc-worker,cli}` 删除（旧迁移 0001–0006 一并删除）。
 - [ ] Node 镜像清理：`docker rmi` 四个 `hive-*` 镜像 + `fde2e/omni-coturn`（如无他用）。
 - [ ] `deploy/hive/Dockerfile.{api,site-worker,tunnel-worker,webrtc-worker}` 与 Node compose 归档到 `attic/`。
-- [ ] `deploy/hive/deploy.sh` 改为 Go 构建/投递（或退役，用 CI）。
+- [x] `deploy/hive/deploy-go.sh` 承接日常发布（本机构建→load→up；带 `--skip-web`）。
 - [ ] `openspec/changes/hive-go-rewrite` 勾选 C1–C6 → archive。
 - [ ] 主仓指针跟进 + `.agents/docs/PROJECT-MAP.md` / `E2E-REPORTS.md` 更新。
+
+## 5.1 切换实绩（2026-11-11 20:35–20:55）
+
+- 栈：pg + api + dataplane + frps，全部 healthy；镜像 29.2MB（Node api 866MB / worker 各 538MB）。
+- 公网：home/login/login/me/catalog/accounts/audit/domain-options 8/8 200；前端 bundle `index-C5H3PokB.js`。
+- 内存：宿主 `ps` 实测 api ≈5MiB、dataplane ≈4MiB；MemAvailable 240MB → 420MB。
+- 真实 frps 已注册 Go 插件（`tunnel-channel-auth`）。
+- 遗留：`site.worker`/`webrtc.worker`/`auth.worker` vhost 已无对应服务（边缘清理随下一 change）。
 
 ## 6. 已知不在本次切换范围（明确登记）
 
