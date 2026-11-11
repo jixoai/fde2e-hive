@@ -1,0 +1,348 @@
+// Package config loads Hive server configuration from environment variables.
+//
+// Variable names follow the existing Node services (deploy/hive/env.example,
+// apps/api/.env.example) so a cut-over needs no re-invention of the secret set:
+//
+//	DATABASE_URL / SERVICE_SECRET / WEB_ORIGINS / TURN_* / FRPS_* / PORT / HOST ...
+//
+// AUTH_SECRET is the canonical name for the Go server; the legacy
+// BETTER_AUTH_SECRET is accepted as a fallback while the Node service is still
+// deployed (removed together with the Node implementation at cut-over).
+//
+// Load validates shape only (URL scheme, integer ranges, durations). Required
+// secrets are enforced per command: `serve` calls ValidateForServe, while
+// `migrate` / `bootstrap-admin` only need DATABASE_URL.
+package config
+
+import (
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/url"
+	"os"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// MinimumSecretLength is the minimum length for shared secrets (32 chars, the
+// same bar as the Node services and deploy/env.example).
+const MinimumSecretLength = 32
+
+// Config is the fully parsed process configuration.
+type Config struct {
+	// Env is the deployment environment label (HIVE_ENV, default "development").
+	Env string
+
+	DatabaseURL string
+	DB          DB
+	HTTP        HTTP
+	Auth        Auth
+	WebOrigins  []string
+	Service     Service
+	Turn        Turn
+	Frps        Frps
+
+	// TrustProxy enables X-Forwarded-For parsing for audit/rate-limit IPs.
+	// Keep false unless the process is only reachable through the trusted
+	// OpenResty edge (otherwise client IPs become forgeable).
+	TrustProxy bool
+
+	LogLevel slog.Level
+}
+
+// DB holds connection-pool sizing and timeouts.
+type DB struct {
+	PoolMax                 int
+	InvitePoolMax           int
+	RegistrationConcurrency int
+	ConnectTimeout          time.Duration
+}
+
+// HTTP holds the listener configuration.
+type HTTP struct {
+	Host              string
+	Port              int
+	ReadHeaderTimeout time.Duration
+	ShutdownTimeout   time.Duration
+}
+
+// Auth holds session/cookie configuration.
+type Auth struct {
+	// Secret is AUTH_SECRET (fallback BETTER_AUTH_SECRET). Used to derive
+	// session token hashes / cookie signing once D2 wires sessions.
+	Secret string
+	// SessionTTL is the absolute session lifetime (SESSION_TTL_HOURS).
+	SessionTTL time.Duration
+	// AllowedHosts mirrors BETTER_AUTH_ALLOWED_HOSTS (dynamic base URL host
+	// allowlist; supports host:port and *.domain patterns).
+	AllowedHosts []string
+}
+
+// Service holds service-to-service HMAC secrets.
+type Service struct {
+	// Secret is SERVICE_SECRET (api <-> site/webrtc workers).
+	Secret string
+	// TunnelSecret is TUNNEL_SERVICE_SECRET (hive <-> tunnel data plane).
+	TunnelSecret string
+}
+
+// Turn holds TURN credential issuance configuration.
+type Turn struct {
+	Secret     string
+	Realm      string
+	Host       string
+	Port       int
+	ExternalIP string
+	TotalQuota int
+	UserQuota  int
+}
+
+// Frps holds frps plugin integration configuration.
+type Frps struct {
+	PluginSecret  string
+	SubdomainHost string
+	ServerAddr    string
+	ServerPort    int
+}
+
+// Load reads configuration from the process environment.
+func Load() (*Config, error) {
+	return LoadFrom(lookupOS)
+}
+
+// LoadFrom reads configuration through lookup, which makes tests hermetic.
+// An empty (or whitespace-only) value is treated as unset.
+func LoadFrom(lookup func(key string) (string, bool)) (*Config, error) {
+	r := &reader{lookup: lookup}
+
+	cfg := &Config{
+		Env:         r.str("HIVE_ENV", "development"),
+		DatabaseURL: r.required("DATABASE_URL"),
+		DB: DB{
+			PoolMax:                 r.intRange("DB_POOL_MAX", 10, 1, 1000),
+			InvitePoolMax:           r.intRange("DB_INVITE_POOL_MAX", 2, 1, 1000),
+			RegistrationConcurrency: r.intRange("REGISTRATION_CONCURRENCY", 3, 1, 1000),
+			ConnectTimeout:          r.duration("DB_CONNECT_TIMEOUT", 5*time.Second),
+		},
+		HTTP: HTTP{
+			Host:              r.str("HOST", "127.0.0.1"),
+			Port:              r.intRange("PORT", 8804, 1, 65535),
+			ReadHeaderTimeout: r.duration("HTTP_READ_HEADER_TIMEOUT", 10*time.Second),
+			ShutdownTimeout:   r.duration("HTTP_SHUTDOWN_TIMEOUT", 10*time.Second),
+		},
+		Auth: Auth{
+			Secret:       firstNonEmpty(r.str("AUTH_SECRET", ""), r.str("BETTER_AUTH_SECRET", "")),
+			SessionTTL:   r.duration("SESSION_TTL_HOURS", 168*time.Hour),
+			AllowedHosts: r.csv("BETTER_AUTH_ALLOWED_HOSTS"),
+		},
+		WebOrigins: r.csv("WEB_ORIGINS"),
+		Service: Service{
+			Secret:       r.str("SERVICE_SECRET", ""),
+			TunnelSecret: r.str("TUNNEL_SERVICE_SECRET", ""),
+		},
+		Turn: Turn{
+			Secret:     r.str("TURN_SECRET", ""),
+			Realm:      r.str("TURN_REALM", "fde2e.com"),
+			Host:       r.str("TURN_HOST", ""),
+			Port:       r.intRange("TURN_PORT", 3479, 1, 65535),
+			ExternalIP: r.str("TURN_EXTERNAL_IP", ""),
+			TotalQuota: r.intRange("TURN_TOTAL_QUOTA", 500, 0, 100000),
+			UserQuota:  r.intRange("TURN_USER_QUOTA", 12, 0, 10000),
+		},
+		Frps: Frps{
+			PluginSecret:  r.str("FRPS_PLUGIN_SECRET", ""),
+			SubdomainHost: r.str("FRPS_SUBDOMAIN_HOST", "site.fde2e.com"),
+			ServerAddr:    r.str("TUNNEL_FRPS_SERVER_ADDR", "tunnel.fde2e.com"),
+			ServerPort:    r.intRange("TUNNEL_FRPS_SERVER_PORT", 13790, 1, 65535),
+		},
+		TrustProxy: r.boolean("TRUST_PROXY", false),
+		LogLevel:   r.logLevel("LOG_LEVEL", slog.LevelInfo),
+	}
+
+	if cfg.DatabaseURL != "" && !isPostgresURL(cfg.DatabaseURL) {
+		r.failf("DATABASE_URL", "must be a postgres:// or postgresql:// URL")
+	}
+	if cfg.Auth.Secret != "" && len(cfg.Auth.Secret) < MinimumSecretLength {
+		r.failf("AUTH_SECRET", "must be at least %d characters (BETTER_AUTH_SECRET legacy fallback counts)", MinimumSecretLength)
+	}
+	if cfg.Service.Secret != "" && len(cfg.Service.Secret) < MinimumSecretLength {
+		r.failf("SERVICE_SECRET", "must be at least %d characters", MinimumSecretLength)
+	}
+	if cfg.Service.TunnelSecret != "" && len(cfg.Service.TunnelSecret) < MinimumSecretLength {
+		r.failf("TUNNEL_SERVICE_SECRET", "must be at least %d characters", MinimumSecretLength)
+	}
+
+	if err := errors.Join(r.errs...); err != nil {
+		return nil, fmt.Errorf("invalid configuration: %w", err)
+	}
+	return cfg, nil
+}
+
+// ValidateForServe enforces the secrets the HTTP server needs.
+func (c *Config) ValidateForServe() error {
+	var errs []error
+	if c.Auth.Secret == "" {
+		errs = append(errs, errors.New("AUTH_SECRET (or legacy BETTER_AUTH_SECRET) is required for serve"))
+	} else if len(c.Auth.Secret) < MinimumSecretLength {
+		errs = append(errs, fmt.Errorf("AUTH_SECRET must be at least %d characters", MinimumSecretLength))
+	}
+	if err := errors.Join(errs...); err != nil {
+		return fmt.Errorf("invalid configuration: %w", err)
+	}
+	return nil
+}
+
+// Address returns the host:port listen address.
+func (c *Config) Address() string {
+	return fmt.Sprintf("%s:%d", c.HTTP.Host, c.HTTP.Port)
+}
+
+func isPostgresURL(raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return false
+	}
+	switch u.Scheme {
+	case "postgres", "postgresql":
+		return u.Host != "" && strings.Trim(u.Path, "/") != ""
+	default:
+		return false
+	}
+}
+
+func firstNonEmpty(values ...string) string {
+	for _, v := range values {
+		if v != "" {
+			return v
+		}
+	}
+	return ""
+}
+
+// reader accumulates parse failures so one run reports every bad variable.
+type reader struct {
+	lookup func(key string) (string, bool)
+	errs   []error
+}
+
+func (r *reader) raw(key string) string {
+	if r.lookup == nil {
+		return ""
+	}
+	v, ok := r.lookup(key)
+	if !ok {
+		return ""
+	}
+	return strings.TrimSpace(v)
+}
+
+func (r *reader) str(key, def string) string {
+	if v := r.raw(key); v != "" {
+		return v
+	}
+	return def
+}
+
+func (r *reader) required(key string) string {
+	if v := r.raw(key); v != "" {
+		return v
+	}
+	r.failf(key, "is required")
+	return ""
+}
+
+func (r *reader) intRange(key string, def, min, max int) int {
+	raw := r.raw(key)
+	if raw == "" {
+		return def
+	}
+	v, err := strconv.Atoi(raw)
+	if err != nil {
+		r.failf(key, "must be an integer, got %q", raw)
+		return def
+	}
+	if v < min || v > max {
+		r.failf(key, "must be between %d and %d, got %d", min, max, v)
+		return def
+	}
+	return v
+}
+
+func (r *reader) boolean(key string, def bool) bool {
+	raw := r.raw(key)
+	if raw == "" {
+		return def
+	}
+	v, err := strconv.ParseBool(raw)
+	if err != nil {
+		r.failf(key, "must be a boolean, got %q", raw)
+		return def
+	}
+	return v
+}
+
+func (r *reader) duration(key string, def time.Duration) time.Duration {
+	raw := r.raw(key)
+	if raw == "" {
+		return def
+	}
+	// The *_HOURS variables are plain numbers; other names take Go durations.
+	if strings.HasSuffix(key, "_HOURS") {
+		hours, err := strconv.Atoi(raw)
+		if err != nil || hours <= 0 {
+			r.failf(key, "must be a positive integer number of hours, got %q", raw)
+			return def
+		}
+		return time.Duration(hours) * time.Hour
+	}
+	v, err := time.ParseDuration(raw)
+	if err != nil || v <= 0 {
+		r.failf(key, "must be a positive duration (e.g. 5s), got %q", raw)
+		return def
+	}
+	return v
+}
+
+func (r *reader) csv(key string) []string {
+	raw := r.raw(key)
+	if raw == "" {
+		return nil
+	}
+	parts := strings.Split(raw, ",")
+	out := make([]string, 0, len(parts))
+	for _, p := range parts {
+		if p = strings.TrimSpace(p); p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+func (r *reader) logLevel(key string, def slog.Level) slog.Level {
+	raw := strings.ToLower(r.raw(key))
+	if raw == "" {
+		return def
+	}
+	switch raw {
+	case "debug":
+		return slog.LevelDebug
+	case "info":
+		return slog.LevelInfo
+	case "warn", "warning":
+		return slog.LevelWarn
+	case "error":
+		return slog.LevelError
+	default:
+		r.failf(key, "must be one of debug|info|warn|error, got %q", raw)
+		return def
+	}
+}
+
+func (r *reader) failf(key, format string, args ...any) {
+	r.errs = append(r.errs, fmt.Errorf("%s: %s", key, fmt.Sprintf(format, args...)))
+}
+
+func lookupOS(key string) (string, bool) {
+	return os.LookupEnv(key)
+}
