@@ -49,6 +49,7 @@ fi
 echo "== ship =="
 docker save "fde2e/hive:$TAG" | gzip -1 | rssh "sudo -n sh -c 'gunzip | docker load'"
 scp -q "$REPO_ROOT/deploy/hive/docker-compose.go.yml" "$SSH_ALIAS:/tmp/hive-compose-go.yml"
+scp -q "$REPO_ROOT/deploy/tunnel/frps.toml" "$SSH_ALIAS:/tmp/hive-frps.toml"
 [[ "$SKIP_WEB" == 0 ]] && scp -q "/tmp/hive-web-$TAG.tgz" "$SSH_ALIAS:/tmp/hive-web-$TAG.tgz"
 
 echo "== switch =="
@@ -60,7 +61,19 @@ TAG=$TAG
 SKIP_WEB=$SKIP_WEB
 cd \$ROOT/src/deploy/hive
 sudo -n install -m 644 /tmp/hive-compose-go.yml docker-compose.go.yml
+FRPS_CHANGED=0
+if ! sudo -n cmp -s /tmp/hive-frps.toml ../tunnel/frps.toml; then
+  sudo -n cp ../tunnel/frps.toml ../tunnel/frps.toml.pre-deploy
+  sudo -n install -m 644 /tmp/hive-frps.toml ../tunnel/frps.toml
+  FRPS_CHANGED=1
+fi
+# 迁移内嵌在镜像里，必须先于新 api 启动；goose 幂等，生产窗口外也可安全重跑。
+sudo -n env HIVE_IMAGE_TAG=\$TAG docker compose --env-file \$ROOT/.env -f docker-compose.go.yml up -d pg
+sudo -n env HIVE_IMAGE_TAG=\$TAG docker compose --env-file \$ROOT/.env -f docker-compose.go.yml run -T --rm api migrate
 sudo -n env HIVE_IMAGE_TAG=\$TAG docker compose --env-file \$ROOT/.env -f docker-compose.go.yml up -d
+if [ "\$FRPS_CHANGED" = 1 ]; then
+  sudo -n env HIVE_IMAGE_TAG=\$TAG docker compose --env-file \$ROOT/.env -f docker-compose.go.yml restart frps
+fi
 if [ "\$SKIP_WEB" = 0 ]; then
   TGZ=\$(ls -t /tmp/hive-web-\$TAG.tgz | head -1)
   sudo -n rm -rf "\${WWW}.pre-deploy"
