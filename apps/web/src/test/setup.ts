@@ -35,3 +35,11 @@ if (typeof globalThis.ResizeObserver === "undefined") {
 if (typeof Element !== "undefined" && !Element.prototype.scrollIntoView) {
   Element.prototype.scrollIntoView = () => undefined;
 }
+
+// jsdom 不实现 Element.getAnimations（Base UI ScrollArea 挂载后测量退出动画时需要）。
+// 同时打开 Base UI 的「动画禁用」开关：弹层关闭走同步路径，测试里不必等一帧再卸载
+// （否则「创建对话框已关闭」与「一次性凭据对话框已打开」会短暂同时存在）。
+if (typeof Element !== "undefined" && !Element.prototype.getAnimations) {
+  Element.prototype.getAnimations = () => [];
+}
+(globalThis as { BASE_UI_ANIMATIONS_DISABLED?: boolean }).BASE_UI_ANIMATIONS_DISABLED = true;

@@ -144,6 +144,69 @@ describe("TokensPage", () => {
     });
   }, 20000);
 
+  it("创建：预设「部署」套用后进入写权限二次确认，scopes 原样提交", async () => {
+    const bodies: string[] = [];
+    const base = handler();
+    mountApi((url, init) => {
+      if (url === "/api/tokens" && init.method === "POST") bodies.push(String(init.body));
+      return base(url, init);
+    });
+    renderPage(<TokensPage />, { route: "/tokens" });
+
+    await screen.findByText("CI 部署");
+    fireEvent.click(screen.getByRole("button", { name: "创建令牌" }));
+
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.change(within(dialog).getByLabelText("名称"), {
+      target: { value: "部署令牌" },
+    });
+    /* 选择器里的复选框仍是 9 项 scope（不是 22 项能力目录）。 */
+    expect(within(dialog).getByRole("checkbox", { name: "读取域名" })).toBeInTheDocument();
+    expect(within(dialog).queryByRole("checkbox", { name: "查看域名" })).toBeNull();
+    fireEvent.click(within(dialog).getByRole("button", { name: /^部署/ }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "创建令牌" }));
+
+    /* 写权限先给二次确认，取消返回修改不提交。 */
+    expect(await screen.findByText("创建含写权限的令牌？")).toBeInTheDocument();
+    expect(bodies).toHaveLength(0);
+    fireEvent.click(screen.getByRole("button", { name: "返回修改" }));
+    expect(await screen.findByText("创建 API 令牌")).toBeInTheDocument();
+
+    const returned = await screen.findByRole("dialog");
+    fireEvent.click(within(returned).getByRole("button", { name: "创建令牌" }));
+    fireEvent.click(await screen.findByRole("button", { name: "仍要创建" }));
+
+    await waitFor(() => expect(bodies).toHaveLength(1));
+    const post = JSON.parse(bodies[0] ?? "{}") as { name: string; scopes: string[] };
+    expect(post.name).toBe("部署令牌");
+    expect(post.scopes).toEqual([
+      "account:read",
+      "domains:read",
+      "domains:write",
+      "tunnels:read",
+      "tunnels:write",
+    ]);
+  }, 20000);
+
+  it("创建对话框取消时不发出创建请求", async () => {
+    const base = handler();
+    const bodies: string[] = [];
+    mountApi((url, init) => {
+      if (url === "/api/tokens" && init.method === "POST") bodies.push(String(init.body));
+      return base(url, init);
+    });
+    renderPage(<TokensPage />, { route: "/tokens" });
+
+    await screen.findByText("CI 部署");
+    fireEvent.click(screen.getByRole("button", { name: "创建令牌" }));
+
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: "取消" }));
+
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(bodies).toHaveLength(0);
+  });
+
   it("吊销：键入令牌名方可确认，确认后 DELETE", async () => {
     const api = mountApi(handler());
     renderPage(<TokensPage />, { route: "/tokens" });
