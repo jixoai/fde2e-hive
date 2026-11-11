@@ -12,7 +12,9 @@
 - 会话地基：失败封闭路由策略、PAT Bearer/x-api-key 回落、CSRF 源校验、共享分页/管理员/scope 门。
 - 查询层全量：71 条查询 / 16 生成文件 / 真库测试全绿（`40fb906`）。
 - schema 补齐：`domains.target`（0002）、能力目录 9 组 22 项种子（0003）。
-- 数据面：site 反代 + 嵌入式 TURN + 单进程 `hive-worker dataplane`（idle RSS 16.6MiB，`a8d4976`）。
+- 数据面：site 反代 + 嵌入式 TURN + frps 插件三合一 `hive-worker dataplane`
+  （idle RSS **17.1MiB**；真实 frps v0.62.1 + frpc 联调通过：Login/NewProxy、vhost→frpc→上游、审计落库）。
+- 内存实测：`hive serve` idle **11.7MiB** / 两次请求后 14.8MiB；api + dataplane 合计 ≈32MiB（门 ≤50MiB）。
 - 部署件：`deploy/hive/Dockerfile.go` + `docker-compose.go.yml`（单镜像双进程，无 node/coturn）。
 - 并行切片（独立 worktree）：认证注册 / 账号能力 / 域名通道 TURN / 令牌邀请审计设置 CLI / frps 隧道插件。
 - 切换 runbook：`CUTOVER.md`。
