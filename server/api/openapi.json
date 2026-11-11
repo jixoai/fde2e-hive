@@ -254,6 +254,170 @@
         ],
         "type": "object"
       },
+      "AuthFlowChangePasswordInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "newPassword": {
+            "description": "新密码（10-128 位，不得与当前密码相同）",
+            "type": "string"
+          },
+          "oldPassword": {
+            "description": "当前密码",
+            "type": "string"
+          }
+        },
+        "required": [
+          "oldPassword",
+          "newPassword"
+        ],
+        "type": "object"
+      },
+      "AuthFlowChangePasswordResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "mustChangePassword": {
+            "description": "改密后强改密旗标恒为 false",
+            "type": "boolean"
+          },
+          "ok": {
+            "description": "是否成功",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "mustChangePassword"
+        ],
+        "type": "object"
+      },
+      "AuthFlowPolicyResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "mode": {
+            "description": "当前注册模式",
+            "enum": [
+              "open",
+              "invite",
+              "closed"
+            ],
+            "type": "string"
+          },
+          "usernameMaxLength": {
+            "description": "用户名最长长度",
+            "format": "int64",
+            "type": "integer"
+          },
+          "usernameMinLength": {
+            "description": "用户名最短长度",
+            "format": "int64",
+            "type": "integer"
+          },
+          "usernamePattern": {
+            "description": "用户名正则（与校验器同源）",
+            "type": "string"
+          }
+        },
+        "required": [
+          "mode",
+          "usernamePattern",
+          "usernameMinLength",
+          "usernameMaxLength"
+        ],
+        "type": "object"
+      },
+      "AuthFlowRegisterInviteInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "displayName": {
+            "description": "显示名（缺省＝用户名，最多 64 字符）",
+            "type": "string"
+          },
+          "inviteCode": {
+            "description": "邀请码",
+            "type": "string"
+          },
+          "password": {
+            "description": "密码（10-128 位）",
+            "type": "string"
+          },
+          "username": {
+            "description": "用户名（3-30 位小写字母或数字）",
+            "type": "string"
+          }
+        },
+        "required": [
+          "username",
+          "password",
+          "inviteCode"
+        ],
+        "type": "object"
+      },
+      "AuthFlowRegisterOpenInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "displayName": {
+            "description": "显示名（缺省＝用户名，最多 64 字符）",
+            "type": "string"
+          },
+          "password": {
+            "description": "密码（10-128 位）",
+            "type": "string"
+          },
+          "username": {
+            "description": "用户名（3-30 位小写字母或数字）",
+            "type": "string"
+          }
+        },
+        "required": [
+          "username",
+          "password"
+        ],
+        "type": "object"
+      },
+      "AuthFlowRegisterResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "account": {
+            "$ref": "#/components/schemas/AccountDTO",
+            "description": "新账号快照"
+          },
+          "mustChangePassword": {
+            "description": "注册账号永不需要强制改密",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "account",
+          "mustChangePassword"
+        ],
+        "type": "object"
+      },
+      "AuthFlowUsernameAvailableResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "available": {
+            "description": "是否可用",
+            "type": "boolean"
+          },
+          "reason": {
+            "description": "不可用原因：format/reserved/taken；可用时为 null",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "username": {
+            "description": "规范化后的用户名",
+            "type": "string"
+          }
+        },
+        "required": [
+          "username",
+          "available",
+          "reason"
+        ],
+        "type": "object"
+      },
       "CapabilityDTO": {
         "additionalProperties": false,
         "properties": {
@@ -848,6 +1012,415 @@
           }
         },
         "summary": "当前账号快照与有效能力集",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/api/auth/password": {
+      "post": {
+        "description": "需浏览器会话（强改密门放行）。校验旧密码 → 轮换凭证 → 保留当前会话并吊销同账号其它会话 → password.change 审计（同一事务）。机器凭据不可改密。",
+        "operationId": "auth-password-change",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AuthFlowChangePasswordInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthFlowChangePasswordResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "修改密码（吊销他端会话；清强改密旗标）",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/api/auth/register/invite": {
+      "post": {
+        "description": "公开接口：策略门 → 行锁核销邀请码 → 建号 + 会话 + 核销记录 + 预置能力 + 审计（同一事务）。四态拒绝对外统一文案防枚举。",
+        "operationId": "auth-register-invite",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AuthFlowRegisterInviteInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthFlowRegisterResponse"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Set-Cookie": {
+                "schema": {
+                  "description": "hive_session 会话 Cookie（HttpOnly; SameSite=Lax; Secure）",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "邀请注册（消耗邀请码）",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/api/auth/register/open": {
+      "post": {
+        "description": "公开接口：策略门 → 用户名/密码校验 → 建号 + 会话 + register.open 审计（同一事务，审计失败即回滚）。",
+        "operationId": "auth-register-open",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AuthFlowRegisterOpenInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthFlowRegisterResponse"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Set-Cookie": {
+                "schema": {
+                  "description": "hive_session 会话 Cookie（HttpOnly; SameSite=Lax; Secure）",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "开放注册（建号即会话）",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/api/auth/registration-policy": {
+      "get": {
+        "description": "公开接口：返回管理员配置的注册模式（open/invite/closed）与用户名规则。模式缺失或非法时按 open 降级（与 Node 契约一致）。",
+        "operationId": "auth-registration-policy",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthFlowPolicyResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "注册策略（当前模式与用户名规则）",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/api/auth/username-available": {
+      "get": {
+        "description": "公开接口：按同一用户名校验器返回 format/reserved/taken；可用时 reason 为 null。已存在的半开账号同样占名。",
+        "operationId": "auth-username-availability",
+        "parameters": [
+          {
+            "description": "待预检用户名（未规范化值亦可）",
+            "explode": false,
+            "in": "query",
+            "name": "username",
+            "required": true,
+            "schema": {
+              "description": "待预检用户名（未规范化值亦可）",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthFlowUsernameAvailableResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "用户名可用性预检",
         "tags": [
           "auth"
         ]

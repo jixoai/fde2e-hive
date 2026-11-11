@@ -184,6 +184,9 @@ func OpenAPIDocument() ([]byte, error) {
 	registerHealth(humaAPI, nil, deps.logger)
 	registerAuth(humaAPI, deps)
 	registerOverview(humaAPI, deps)
+	// Slices contribute the business operations; without this the emitted
+	// document would silently omit every endpoint added after D2.
+	registerSlices(humaAPI, deps)
 	apierr.ApplyOpenAPIEnum(humaAPI.OpenAPI())
 
 	return marshalDocument(humaAPI.OpenAPI())
