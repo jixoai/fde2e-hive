@@ -108,7 +108,8 @@ describe("DashboardPage", () => {
     expect(within(recentList).getAllByRole("listitem")).toHaveLength(1);
     /* 时间展示走共享 `lib/format`：分钟精度（本地时区，不铺 ISO/Invalid Date） */
     expect(within(recentList).getByText(/\d{4}-\d{2}-\d{2} \d{2}:\d{2}/)).toBeInTheDocument();
-    expect(screen.getByText("查看审计日志").closest("a")).toHaveAttribute("href", "/audit");
+    // 审计属管理面：普通账号不出现审计入口
+    expect(screen.queryByText("查看审计日志")).toBeNull();
   });
 
   it("非空指标直接给计数（不再显示空态引导）", async () => {
@@ -150,5 +151,6 @@ describe("DashboardPage", () => {
 
     expect(await screen.findByText("6")).toBeInTheDocument();
     expect(screen.getByText("API 令牌")).toBeInTheDocument();
+    expect(screen.getByText("查看审计日志").closest("a")).toHaveAttribute("href", "/audit");
   });
 });

@@ -57,6 +57,7 @@ import { Progress } from "@/components/ui/progress";
 import { Separator } from "@/components/ui/separator";
 import { Skeleton } from "@/components/ui/skeleton";
 import { auditSummary, auditTypeLabel, auditTypeTone } from "@/lib/audit-format";
+import { isAdminAccount } from "@/lib/scope";
 import { errorInfo } from "@/lib/errors";
 import { formatDateTime } from "@/lib/format";
 import {
@@ -242,7 +243,7 @@ export function DashboardPage() {
   const me = useMe();
   const { scope } = useScope();
   const account = me.data?.account;
-  const isAdmin = account?.role === "admin";
+  const isAdmin = isAdminAccount(account?.role);
   const isSub = account?.kind === "sub";
   const all = scope === "all";
   const scopeLabel = all ? "全站" : "我的资产";
@@ -551,12 +552,16 @@ export function DashboardPage() {
         <Card>
           <CardHeader>
             <CardTitle>最近活动</CardTitle>
-            <CardDescription>你账户的关键操作记录；点击任意一条查看完整审计日志。</CardDescription>
-            <CardAction>
-              <Button variant="ghost" size="sm" render={<Link to="/audit" />} nativeButton={false}>
-                查看审计日志
-              </Button>
-            </CardAction>
+            <CardDescription>
+              {isAdmin ? "全站关键操作记录；点击任意一条查看完整审计日志。" : "你账户的关键操作记录。"}
+            </CardDescription>
+            {isAdmin ? (
+              <CardAction>
+                <Button variant="ghost" size="sm" render={<Link to="/audit" />} nativeButton={false}>
+                  查看审计日志
+                </Button>
+              </CardAction>
+            ) : null}
           </CardHeader>
           <CardContent>
             {recent.isPending ? (
@@ -592,7 +597,7 @@ export function DashboardPage() {
                       <Item
                         variant="outline"
                         size="sm"
-                        render={<Link to="/audit" />}
+                        {...(isAdmin ? { render: <Link to="/audit" /> } : {})}
                         className="hover:bg-muted/50"
                       >
                         <ItemMedia variant="icon">

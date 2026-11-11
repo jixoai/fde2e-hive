@@ -91,7 +91,8 @@ export const router = createBrowserRouter([
       { path: "subaccounts", element: <SuspensePage><SubAccountsPage /></SuspensePage> },
       // API 令牌可签发覆盖全部能力的机器凭据，属管理面（spec app-integrations）。
       { path: "tokens", element: <AdminOnly><SuspensePage><TokensPage /></SuspensePage></AdminOnly> },
-      { path: "audit", element: <SuspensePage><AuditPage /></SuspensePage> },
+      // 审计是跨应用治理事实，属管理面（spec app-integrations）。
+      { path: "audit", element: <AdminOnly><SuspensePage><AuditPage /></SuspensePage></AdminOnly> },
       { path: "account", element: <AccountPage /> },
       { path: "users", element: <AdminOnly><AdminAccountsPage /></AdminOnly> },
       { path: "invites", element: <AdminOnly><AdminInvitesPage /></AdminOnly> },
