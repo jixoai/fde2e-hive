@@ -1,6 +1,7 @@
 package site
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -9,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -144,6 +146,10 @@ type gatewayFixture struct {
 	events  []ErrorEvent
 }
 
+// allowPrivateUpstreamsForTest lets local httptest backends act as upstreams in
+// the functional proxy tests. Security tests deliberately leave the guard on.
+func allowPrivateUpstreamsForTest(cfg *GatewayConfig) { cfg.AllowPrivateUpstreams = true }
+
 func newGatewayFixture(t *testing.T, resolver Resolver, mutate func(*GatewayConfig)) *gatewayFixture {
 	t.Helper()
 	fixture := &gatewayFixture{}
@@ -226,7 +232,7 @@ func TestUpstreamRouteForwardsRequestAndRewritesHost(t *testing.T) {
 		Target:  upstream.server.URL + "/base",
 		Version: 7,
 	})
-	fixture := newGatewayFixture(t, resolver, nil)
+	fixture := newGatewayFixture(t, resolver, allowPrivateUpstreamsForTest)
 
 	recorder := doGatewayRequest(fixture.gateway, http.MethodPost, testSiteHost, "/hello/world?a=1&b=2",
 		`{"ok":true}`, map[string]string{
@@ -295,9 +301,10 @@ func TestUpstreamRouteForwardsRequestAndRewritesHost(t *testing.T) {
 func TestChannelRoutePreservesSiteHost(t *testing.T) {
 	upstream := startUpstreamStub(t)
 	resolver := newFakeResolver(&Route{
-		Host:   testSiteHost,
-		Kind:   KindChannel,
-		Target: upstream.server.URL,
+		Host:            testSiteHost,
+		Kind:            KindChannel,
+		Target:          upstream.server.URL,
+		TrustedUpstream: true,
 	})
 	fixture := newGatewayFixture(t, resolver, nil)
 
@@ -324,7 +331,7 @@ func TestChannelRoutePreservesSiteHost(t *testing.T) {
 func TestGatewayACCEPTsHostWithPort(t *testing.T) {
 	upstream := startUpstreamStub(t)
 	resolver := newFakeResolver(&Route{Host: testSiteHost, Kind: KindUpstream, Target: upstream.server.URL})
-	fixture := newGatewayFixture(t, resolver, nil)
+	fixture := newGatewayFixture(t, resolver, allowPrivateUpstreamsForTest)
 	hostWithPort := testSiteHost + ":15440"
 
 	recorder := doGatewayRequest(fixture.gateway, http.MethodGet, hostWithPort, "/", "", nil)
@@ -339,7 +346,7 @@ func TestGatewayACCEPTsHostWithPort(t *testing.T) {
 func TestGatewayPassesUpstreamErrorStatusThrough(t *testing.T) {
 	upstream := startUpstreamStub(t)
 	resolver := newFakeResolver(&Route{Host: testSiteHost, Kind: KindUpstream, Target: upstream.server.URL})
-	fixture := newGatewayFixture(t, resolver, nil)
+	fixture := newGatewayFixture(t, resolver, allowPrivateUpstreamsForTest)
 
 	recorder := doGatewayRequest(fixture.gateway, http.MethodGet, testSiteHost, "/status/503", "", nil)
 	if recorder.Code != http.StatusServiceUnavailable {
@@ -422,7 +429,7 @@ func TestUnreachableUpstreamReturnsBranded502(t *testing.T) {
 	_ = listener.Close()
 
 	route := &Route{Host: testSiteHost, Kind: KindUpstream, Target: "http://" + deadAddr}
-	fixture := newGatewayFixture(t, newFakeResolver(route), nil)
+	fixture := newGatewayFixture(t, newFakeResolver(route), allowPrivateUpstreamsForTest)
 	recorder := doGatewayRequest(fixture.gateway, http.MethodGet, testSiteHost, "/", "", nil)
 	assertBrandedPage(t, recorder, http.StatusBadGateway, "502-unreachable.html")
 	if len(fixture.events) != 1 || fixture.events[0].Reason != "upstream_error" {
@@ -435,6 +442,7 @@ func TestSlowUpstreamReturnsBranded504(t *testing.T) {
 	route := &Route{Host: testSiteHost, Kind: KindUpstream, Target: upstream.server.URL + "/slow"}
 	fixture := newGatewayFixture(t, newFakeResolver(route), func(cfg *GatewayConfig) {
 		cfg.UpstreamTimeout = 50 * time.Millisecond
+		cfg.AllowPrivateUpstreams = true
 	})
 	recorder := doGatewayRequest(fixture.gateway, http.MethodGet, testSiteHost, "/", "", nil)
 	assertBrandedPage(t, recorder, http.StatusGatewayTimeout, "504-timeout.html")
@@ -588,7 +596,7 @@ func TestGatewayCacheEndToEnd(t *testing.T) {
 	clock := time.Unix(1_700_000_000, 0)
 	cache := NewCache(resolver, time.Second)
 	cache.SetClock(func() time.Time { return clock })
-	fixture := newGatewayFixture(t, cache, nil)
+	fixture := newGatewayFixture(t, cache, allowPrivateUpstreamsForTest)
 
 	recorder := doGatewayRequest(fixture.gateway, http.MethodGet, testSiteHost, "/x", "", nil)
 	if recorder.Code != http.StatusOK || !strings.Contains(recorder.Body.String(), "/one/x") {
@@ -608,5 +616,299 @@ func TestGatewayCacheEndToEnd(t *testing.T) {
 	recorder = doGatewayRequest(fixture.gateway, http.MethodGet, testSiteHost, "/x", "", nil)
 	if !strings.Contains(recorder.Body.String(), "/two/x") {
 		t.Fatalf("cache should refresh after TTL: %s", recorder.Body.String())
+	}
+}
+
+// ---------------------------------------------------------------------------
+// security policy (SSRF / path traversal / long-lived streams)
+// ---------------------------------------------------------------------------
+
+// doGatewayEscapedPathRequest drives the gateway with an exact escaped path
+// (httptest.NewRequest would normalise dot segments away).
+func doGatewayEscapedPathRequest(gateway *Gateway, host, rawPath string) *httptest.ResponseRecorder {
+	decoded, err := url.PathUnescape(rawPath)
+	if err != nil {
+		panic("bad test path: " + rawPath)
+	}
+	req := httptest.NewRequest(http.MethodGet, "http://"+host+"/", nil)
+	req.URL.Path = decoded
+	req.URL.RawPath = rawPath
+	req.RequestURI = rawPath
+	req.RemoteAddr = "192.0.2.1:45678"
+	recorder := httptest.NewRecorder()
+	gateway.ServeHTTP(recorder, req)
+	return recorder
+}
+
+func TestUpstreamSSRFPolicyRejectsInternalTargets(t *testing.T) {
+	dns := newFakeIPResolver(map[string][]string{
+		"api":       {"127.0.0.1"},
+		"pg":        {"10.1.2.3"},
+		"frps":      {"172.20.0.2"},
+		"dataplane": {"192.168.1.5"},
+	})
+	cases := []struct {
+		name       string
+		target     string
+		wantStatus int
+		wantReason string
+	}{
+		{"loopback literal", "http://127.0.0.1:8804/healthz", http.StatusBadGateway, "invalid_target"},
+		{"rfc1918 10", "http://10.1.2.3/", http.StatusBadGateway, "invalid_target"},
+		{"rfc1918 172", "http://172.16.0.5/", http.StatusBadGateway, "invalid_target"},
+		{"rfc1918 192", "http://192.168.1.1/", http.StatusBadGateway, "invalid_target"},
+		{"cloud metadata", "http://169.254.169.254/latest/meta-data", http.StatusBadGateway, "invalid_target"},
+		{"cgnat", "http://100.64.0.1/", http.StatusBadGateway, "invalid_target"},
+		{"ipv6 loopback", "http://[::1]:8804/", http.StatusBadGateway, "invalid_target"},
+		{"ipv6 ula", "http://[fc00::1]:8080/", http.StatusBadGateway, "invalid_target"},
+		{"unspecified", "http://0.0.0.0:8804/", http.StatusBadGateway, "invalid_target"},
+		{"localhost name", "http://localhost:8804/", http.StatusBadGateway, "invalid_target"},
+		{"metadata hostname", "http://metadata.google.internal/", http.StatusBadGateway, "invalid_target"},
+		{"compose api", "http://api:8804/healthz", http.StatusForbidden, "blocked_target"},
+		{"compose pg", "http://pg:5432/", http.StatusForbidden, "blocked_target"},
+		{"compose frps", "http://frps:18080/", http.StatusForbidden, "blocked_target"},
+		{"compose dataplane", "http://dataplane:8807/", http.StatusForbidden, "blocked_target"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			route := &Route{Host: testSiteHost, Kind: KindUpstream, Target: tc.target}
+			fixture := newGatewayFixture(t, newFakeResolver(route), func(cfg *GatewayConfig) {
+				cfg.DNSResolver = dns
+			})
+			recorder := doGatewayRequest(fixture.gateway, http.MethodGet, testSiteHost, "/", "", nil)
+			if recorder.Code != tc.wantStatus {
+				t.Fatalf("status = %d, want %d (body: %s)", recorder.Code, tc.wantStatus, recorder.Body.String())
+			}
+			if len(fixture.events) != 1 || fixture.events[0].Reason != tc.wantReason {
+				t.Fatalf("events = %+v, want reason %q", fixture.events, tc.wantReason)
+			}
+			body := recorder.Body.String()
+			for _, leak := range []string{"127.0.0.1", "10.1.2.3", "172.20.0.2", "192.168.1.5", "169.254.169.254", "100.64.0.1", "api:8804", "pg:5432", "frps:18080", "dataplane:8807"} {
+				if strings.Contains(body, leak) {
+					t.Errorf("branded response leaked internal target %q", leak)
+				}
+			}
+		})
+	}
+}
+
+func TestChannelRouteProxiesPrivateFrpsTargetWithGuardOn(t *testing.T) {
+	upstream := startUpstreamStub(t)
+	route := &Route{
+		Host:            testSiteHost,
+		Kind:            KindChannel,
+		Target:          upstream.server.URL, // 127.0.0.1, i.e. compose-internal frps
+		TrustedUpstream: true,
+	}
+	// No AllowPrivateUpstreams: the channel route must still proxy.
+	fixture := newGatewayFixture(t, newFakeResolver(route), nil)
+	recorder := doGatewayRequest(fixture.gateway, http.MethodGet, testSiteHost, "/app", "", nil)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("status = %d body=%s", recorder.Code, recorder.Body.String())
+	}
+	if upstream.count() != 1 {
+		t.Fatalf("channel upstream requests = %d, want 1", upstream.count())
+	}
+}
+
+func TestPathTraversalRejectedWithBranded400(t *testing.T) {
+	upstream := startUpstreamStub(t)
+	route := &Route{Host: testSiteHost, Kind: KindUpstream, Target: upstream.server.URL + "/base"}
+	fixture := newGatewayFixture(t, newFakeResolver(route), allowPrivateUpstreamsForTest)
+
+	paths := []string{
+		"/../admin",
+		"/%2e%2e/admin",
+		"/%2E%2E/admin",
+		"/..%2fadmin",
+		"/%2e%2e%2fadmin",
+		"/%252e%252e%252fadmin",
+		"/a/%2e%2e/%2e%2e/etc/passwd",
+		"/..%5cadmin",
+		"/a%00b",
+	}
+	for _, rawPath := range paths {
+		t.Run(rawPath, func(t *testing.T) {
+			recorder := doGatewayEscapedPathRequest(fixture.gateway, testSiteHost, rawPath)
+			if recorder.Code != http.StatusBadRequest {
+				t.Fatalf("status = %d, want 400 (body: %s)", recorder.Code, recorder.Body.String())
+			}
+			if got := recorder.Header().Get("Content-Type"); got != "text/html; charset=utf-8" {
+				t.Errorf("content-type = %q", got)
+			}
+			if got := recorder.Header().Get("Cache-Control"); got != "no-store" {
+				t.Errorf("cache-control = %q", got)
+			}
+			if body := recorder.Body.String(); !strings.Contains(body, "请求无效") || strings.Contains(body, upstream.server.URL) {
+				t.Errorf("unexpected branded body: %s", body)
+			}
+		})
+	}
+	if upstream.count() != 0 {
+		t.Fatalf("path traversal reached the upstream %d times: %+v", upstream.count(), upstream.recorded())
+	}
+	if len(fixture.events) != len(paths) {
+		t.Fatalf("events = %d, want %d", len(fixture.events), len(paths))
+	}
+	for _, event := range fixture.events {
+		if event.Reason != "path_traversal" || event.Type != EventPathRejected {
+			t.Errorf("event = %+v", event)
+		}
+	}
+}
+
+func TestBuildTargetURLRejectsBasePathTraversal(t *testing.T) {
+	incoming, err := url.Parse("http://site.example/x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, raw := range []string{
+		"http://upstream.example/base/../admin",
+		"http://upstream.example/base/%2e%2e/admin",
+		"http://upstream.example/base/%252e%252e/admin",
+		"http://upstream.example/base\\admin",
+	} {
+		base, parseErr := url.Parse(raw)
+		if parseErr != nil {
+			t.Fatalf("parse %q: %v", raw, parseErr)
+		}
+		if _, err := buildTargetURL(base, incoming); err == nil {
+			t.Errorf("buildTargetURL(%q) accepted a traversal base path", raw)
+		}
+	}
+}
+
+func TestBuildTargetURLKeepsEscapedPath(t *testing.T) {
+	base, _ := url.Parse("http://upstream.example/my%20app")
+	incoming, _ := url.Parse("http://site.example/a%2Fb?x=1")
+	out, err := buildTargetURL(base, incoming)
+	if err != nil {
+		t.Fatalf("buildTargetURL: %v", err)
+	}
+	if out.Path != "/my app/a/b" {
+		t.Errorf("path = %q", out.Path)
+	}
+	if out.EscapedPath() != "/my%20app/a%2Fb" {
+		t.Errorf("escaped path = %q", out.EscapedPath())
+	}
+	if out.RawQuery != "x=1" {
+		t.Errorf("query = %q", out.RawQuery)
+	}
+}
+
+func TestSSEStreamOutlivesResponseHeaderTimeout(t *testing.T) {
+	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.Header().Set("Cache-Control", "no-cache")
+		flusher, _ := w.(http.Flusher)
+		_, _ = io.WriteString(w, "data: one\n\n")
+		if flusher != nil {
+			flusher.Flush()
+		}
+		time.Sleep(150 * time.Millisecond)
+		_, _ = io.WriteString(w, "data: two\n\n")
+		if flusher != nil {
+			flusher.Flush()
+		}
+	}))
+	defer backend.Close()
+
+	route := &Route{Host: testSiteHost, Kind: KindUpstream, Target: backend.URL}
+	fixture := newGatewayFixture(t, newFakeResolver(route), func(cfg *GatewayConfig) {
+		// Much shorter than the 150ms gap between events: if the gateway kept
+		// a whole-exchange deadline the stream would be cut here.
+		cfg.UpstreamTimeout = 50 * time.Millisecond
+		cfg.AllowPrivateUpstreams = true
+	})
+	gatewayServer := httptest.NewServer(fixture.gateway)
+	defer gatewayServer.Close()
+
+	req, err := http.NewRequest(http.MethodGet, gatewayServer.URL+"/events", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Host = testSiteHost
+	client := &http.Client{Timeout: 3 * time.Second}
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatalf("request: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d", resp.StatusCode)
+	}
+	if got := resp.Header.Get("Content-Type"); !strings.HasPrefix(got, "text/event-stream") {
+		t.Errorf("content-type = %q", got)
+	}
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatalf("read SSE body: %v", err)
+	}
+	if !strings.Contains(string(body), "data: one") || !strings.Contains(string(body), "data: two") {
+		t.Fatalf("SSE stream was cut: %q", string(body))
+	}
+}
+
+func TestWebSocketUpgradeOutlivesResponseHeaderTimeout(t *testing.T) {
+	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.EqualFold(r.Header.Get("Upgrade"), "websocket") {
+			http.Error(w, "upgrade required", http.StatusBadRequest)
+			return
+		}
+		conn, rw, err := http.NewResponseController(w).Hijack()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		_, _ = rw.WriteString("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n")
+		_ = rw.Flush()
+		time.Sleep(150 * time.Millisecond) // longer than the 50ms header timeout
+		_, _ = rw.WriteString("pong\n")
+		_ = rw.Flush()
+		time.Sleep(50 * time.Millisecond)
+	}))
+	defer backend.Close()
+
+	route := &Route{Host: testSiteHost, Kind: KindUpstream, Target: backend.URL}
+	fixture := newGatewayFixture(t, newFakeResolver(route), func(cfg *GatewayConfig) {
+		cfg.UpstreamTimeout = 50 * time.Millisecond
+		cfg.AllowPrivateUpstreams = true
+	})
+	gatewayServer := httptest.NewServer(fixture.gateway)
+	defer gatewayServer.Close()
+
+	conn, err := net.DialTimeout("tcp", strings.TrimPrefix(gatewayServer.URL, "http://"), 2*time.Second)
+	if err != nil {
+		t.Fatalf("dial gateway: %v", err)
+	}
+	defer conn.Close()
+	_ = conn.SetDeadline(time.Now().Add(3 * time.Second))
+	_, err = fmt.Fprintf(conn, "GET /ws HTTP/1.1\r\nHost: %s\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n", testSiteHost)
+	if err != nil {
+		t.Fatalf("write upgrade: %v", err)
+	}
+	reader := bufio.NewReader(conn)
+	statusLine, err := reader.ReadString('\n')
+	if err != nil {
+		t.Fatalf("read status: %v", err)
+	}
+	if !strings.Contains(statusLine, "101") {
+		t.Fatalf("status line = %q", strings.TrimSpace(statusLine))
+	}
+	for {
+		line, readErr := reader.ReadString('\n')
+		if readErr != nil {
+			t.Fatalf("read headers: %v", readErr)
+		}
+		if line == "\r\n" {
+			break
+		}
+	}
+	payload, err := reader.ReadString('\n')
+	if err != nil {
+		t.Fatalf("read websocket frame after header timeout: %v", err)
+	}
+	if !strings.Contains(payload, "pong") {
+		t.Fatalf("payload = %q, want pong", strings.TrimSpace(payload))
 	}
 }

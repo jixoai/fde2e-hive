@@ -2,6 +2,7 @@ package db_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -385,6 +386,26 @@ func TestSettingsQueries(t *testing.T) {
 	q := sqlcgen.New(pool)
 	ctx := context.Background()
 	suffix := queryTestSuffix(t)
+
+	// The shared dev database is also used by browser E2E runs that flip the
+	// registration mode; pin the seed values so this test asserts the query
+	// layer instead of whatever the last human/agent left behind.
+	prevMode, prevErr := q.GetSetting(ctx, "auth.registration_mode")
+	prevTTL, prevTTLErr := q.GetSetting(ctx, "auth.initial_password_ttl_hours")
+	if _, err := q.UpsertSetting(ctx, sqlcgen.UpsertSettingParams{Key: "auth.registration_mode", Value: json.RawMessage(`"open"`)}); err != nil {
+		t.Fatalf("reset registration mode: %v", err)
+	}
+	if _, err := q.UpsertSetting(ctx, sqlcgen.UpsertSettingParams{Key: "auth.initial_password_ttl_hours", Value: json.RawMessage(`72`)}); err != nil {
+		t.Fatalf("reset initial password ttl: %v", err)
+	}
+	t.Cleanup(func() {
+		if prevErr == nil {
+			_, _ = q.UpsertSetting(context.Background(), sqlcgen.UpsertSettingParams{Key: prevMode.Key, Value: prevMode.Value})
+		}
+		if prevTTLErr == nil {
+			_, _ = q.UpsertSetting(context.Background(), sqlcgen.UpsertSettingParams{Key: prevTTL.Key, Value: prevTTL.Value})
+		}
+	})
 
 	auth, err := q.GetAuthSettings(ctx)
 	if err != nil {

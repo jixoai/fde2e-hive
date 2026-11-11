@@ -77,5 +77,8 @@ SELECT d.account_id::text, d.kind, a.status, COALESCE(d.target, '')
 		AccountID: accountID,
 		Kind:      kind,
 		Target:    target,
+		// Only the configured frps vhost is operator-controlled. Every target
+		// stored in domains.target is user-supplied and must stay untrusted.
+		TrustedUpstream: kind == KindChannel,
 	}, nil
 }

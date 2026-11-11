@@ -363,7 +363,8 @@ DATABASE_URL=postgres://… SITE_CHANNEL_TARGET=http://127.0.0.1:18080 \
 | `DATABASE_URL` / `--database-url` | —（必填） | 只读 `domains` / `accounts` |
 | `SITE_CHANNEL_TARGET` / `--channel-target` | `http://127.0.0.1:18080` | channel 域名的 frps vhost 目标 |
 | `SITE_ROUTES_CACHE_TTL_MS` / `--cache-ttl` | `1000ms`（0＝关缓存） | 路由缓存 TTL（正/负缓存同 TTL） |
-| `UPSTREAM_TIMEOUT_MS` / `--upstream-timeout` | `30000ms` | 上游总超时（头+body） |
+| `UPSTREAM_TIMEOUT_MS` / `--upstream-timeout` | `30000ms` | 上游连接 + 响应头超时（**不限制**响应体/SSE/WebSocket） |
+| `SITE_ALLOW_PRIVATE_UPSTREAMS` / `--allow-private-upstreams` | `false` | 放开 upstream 目标的私网/回环限制（**仅本地测试/特殊部署；生产禁止开启**，开启时启动日志 warn） |
 | `HTTP_SHUTDOWN_TIMEOUT` / `--shutdown-timeout` | `10s` | 优雅关闭预算 |
 | `LOG_LEVEL` / `--log-level` | `info` | slog JSON 日志级别 |
 
@@ -375,12 +376,21 @@ DATABASE_URL=postgres://… SITE_CHANNEL_TARGET=http://127.0.0.1:18080 \
   `kind='channel'` → 目标为 `SITE_CHANNEL_TARGET`（frps vhost；`domains.target` 对 channel 恒 NULL，
   0002 迁移的 CHECK 约束），**原始站点 Host 原样透传**（frps 按 Host 选 proxy）；
   `kind='upstream'` → 目标为 `domains.target`（必填）；目标为空/非法 → 品牌化 502「上游配置异常」。
+- 安全出口（SSRF）：`kind='upstream'` 的目标是用户输入，一律不可信——请求期拒绝字面
+  loopback/RFC1918/链路本地（含 `169.254.169.254`）/ULA/CGNAT/unspecified/multicast 地址；
+  DNS 在**每次拨号时**重新解析，任一结果命中内网即拒绝，并直接拨解析出的 IP（防 DNS rebinding）；
+  `kind='channel'` 的目标来自 `SITE_CHANNEL_TARGET`（运营方配置），允许 compose 内网地址。
+  运行时命中内网 → 品牌化 403，响应不包含任何内部地址。
+- 路径安全：`buildTargetURL` 对 target base path 与入站 path 逐段校验，`.`/`..`、反斜杠、
+  控制字符及其编码（`%2e%2e`、`%252e%252e`）变体 → 品牌化 400，不发起上游请求。
 - 缓存：1s TTL、正/负缓存；`Cache.Invalidate(host)` / `InvalidateAll()` 是写侧失效钩子；**错误不缓存**。
 - 反代：`httputil.ReverseProxy`（标准库），保留 method/path/query/body 流式；`X-Forwarded-For` =
   入站 XFF + socket IP（空则 `unknown`）、`X-Forwarded-Host` = 原始 Host（含端口）、
   `X-Forwarded-Proto` = 入站值或 `http`、`X-Request-ID`（UUIDv4）、响应 `X-Site-Route-Version`；
   不跟随重定向；upstream 响应剥 `content-encoding/content-length`（Node fetch 语义），channel 保留；
   **额外支持 Connection/Upgrade（WebSocket）**——Node channel 手工代理的已知缺口。
+  不再设置请求级总超时（`UPSTREAM_TIMEOUT_MS` 只约束连接/响应头），SSE 与 WebSocket 可长期
+  保持（`FlushInterval=-1` 即时 flush；反向代理默认透传 Upgrade/Connection）。
 - 错误：上游不可达 502、超时 504、内部异常 500，均为品牌化错误页；页面字节与 Node 版**逐字一致**
   （`internal/edge/site/testdata/` 由 Node `page.ts` 生成，测试断言 byte equality）。
 - `GET /healthz` → `{"ok":true}`（与 Node 相同）。**不含管理 API**：`/api/routes` 等写操作属于控制面。

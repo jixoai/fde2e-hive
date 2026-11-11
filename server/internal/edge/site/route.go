@@ -25,6 +25,11 @@ type Route struct {
 	// Target is the absolute http(s) URL the proxy connects to. An empty
 	// target means the route cannot be served (branded 502 upstream config).
 	Target string
+	// TrustedUpstream marks operator-controlled targets. Channel routes point
+	// at the configured frps vhost (SITE_CHANNEL_TARGET) and may legitimately
+	// use private/compose-internal addresses, so they bypass the SSRF guard.
+	// User-supplied upstream targets MUST leave this false.
+	TrustedUpstream bool
 	// Version is a monotonically increasing change marker when the backing
 	// store has one. 0 means "not tracked" (the domains baseline has no
 	// version column); the gateway still echoes it for diagnostics.

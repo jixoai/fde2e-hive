@@ -55,6 +55,9 @@ func TestPgResolverTargetDerivation(t *testing.T) {
 		if route == nil || route.Kind != KindChannel || route.Target != channelTarget || route.AccountID != accountID {
 			t.Fatalf("unexpected route: %+v", route)
 		}
+		if !route.TrustedUpstream {
+			t.Fatalf("channel routes must be trusted (operator-configured frps vhost)")
+		}
 	})
 
 	t.Run("banned account is not served", func(t *testing.T) {
@@ -72,6 +75,9 @@ func TestPgResolverTargetDerivation(t *testing.T) {
 		route, err := resolver.Resolve(context.Background(), "app-alpha.site.fde2e.com")
 		if err != nil || route == nil || route.Kind != KindUpstream || route.Target != "https://example.com/app" {
 			t.Fatalf("route = %+v, err = %v", route, err)
+		}
+		if route.TrustedUpstream {
+			t.Fatalf("user upstream targets must stay untrusted")
 		}
 	})
 

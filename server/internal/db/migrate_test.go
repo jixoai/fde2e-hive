@@ -150,7 +150,12 @@ func TestBaselineTablesAndIndexes(t *testing.T) {
 	if err := rows.Err(); err != nil {
 		t.Fatal(err)
 	}
-	if got["auth.registration_mode"] != `"open"` || got["auth.initial_password_ttl_hours"] != "72" {
+	// The mode is mutable at runtime (and the shared dev DB is also used by
+	// browser E2E runs); the baseline only guarantees the seeded keys exist with
+	// a valid mode and the default TTL.
+	mode := got["auth.registration_mode"]
+	validMode := mode == `"open"` || mode == `"invite"` || mode == `"closed"`
+	if !validMode || got["auth.initial_password_ttl_hours"] != "72" {
 		t.Errorf("settings seed = %v", got)
 	}
 }

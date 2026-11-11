@@ -21,37 +21,40 @@ import (
 )
 
 type siteOptions struct {
-	Addr            string
-	DatabaseURL     string
-	ChannelTarget   string
-	CacheTTL        time.Duration
-	UpstreamTimeout time.Duration
-	ShutdownTimeout time.Duration
-	LogLevel        slog.Level
+	Addr                  string
+	DatabaseURL           string
+	ChannelTarget         string
+	CacheTTL              time.Duration
+	UpstreamTimeout       time.Duration
+	AllowPrivateUpstreams bool
+	ShutdownTimeout       time.Duration
+	LogLevel              slog.Level
 }
 
 func defaultSiteOptions() siteOptions {
 	return siteOptions{
-		Addr:            net.JoinHostPort(envString("HOST", "127.0.0.1"), strconv.Itoa(envInt("PORT", 15440))),
-		DatabaseURL:     envString("DATABASE_URL", ""),
-		ChannelTarget:   envString("SITE_CHANNEL_TARGET", "http://127.0.0.1:18080"),
-		CacheTTL:        envMilliseconds("SITE_ROUTES_CACHE_TTL_MS", time.Second),
-		UpstreamTimeout: envMilliseconds("UPSTREAM_TIMEOUT_MS", 30*time.Second),
-		ShutdownTimeout: envDuration("HTTP_SHUTDOWN_TIMEOUT", 10*time.Second),
-		LogLevel:        parseLogLevel(envString("LOG_LEVEL", "info")),
+		Addr:                  net.JoinHostPort(envString("HOST", "127.0.0.1"), strconv.Itoa(envInt("PORT", 15440))),
+		DatabaseURL:           envString("DATABASE_URL", ""),
+		ChannelTarget:         envString("SITE_CHANNEL_TARGET", "http://127.0.0.1:18080"),
+		CacheTTL:              envMilliseconds("SITE_ROUTES_CACHE_TTL_MS", time.Second),
+		UpstreamTimeout:       envMilliseconds("UPSTREAM_TIMEOUT_MS", 30*time.Second),
+		AllowPrivateUpstreams: envBool("SITE_ALLOW_PRIVATE_UPSTREAMS", false),
+		ShutdownTimeout:       envDuration("HTTP_SHUTDOWN_TIMEOUT", 10*time.Second),
+		LogLevel:              parseLogLevel(envString("LOG_LEVEL", "info")),
 	}
 }
 
 // siteConfigFile mirrors siteOptions; pointers distinguish "absent" from the
 // zero value so flags keep their precedence.
 type siteConfigFile struct {
-	Addr            *string       `json:"addr"`
-	DatabaseURL     *string       `json:"databaseUrl"`
-	ChannelTarget   *string       `json:"channelTarget"`
-	CacheTTL        *durationJSON `json:"cacheTtl"`
-	UpstreamTimeout *durationJSON `json:"upstreamTimeout"`
-	ShutdownTimeout *durationJSON `json:"shutdownTimeout"`
-	LogLevel        *string       `json:"logLevel"`
+	Addr                  *string       `json:"addr"`
+	DatabaseURL           *string       `json:"databaseUrl"`
+	ChannelTarget         *string       `json:"channelTarget"`
+	CacheTTL              *durationJSON `json:"cacheTtl"`
+	UpstreamTimeout       *durationJSON `json:"upstreamTimeout"`
+	AllowPrivateUpstreams *bool         `json:"allowPrivateUpstreams"`
+	ShutdownTimeout       *durationJSON `json:"shutdownTimeout"`
+	LogLevel              *string       `json:"logLevel"`
 }
 
 func newSiteCmd() *cobra.Command {
@@ -78,6 +81,9 @@ func newSiteCmd() *cobra.Command {
 					if file.UpstreamTimeout != nil && !cmd.Flags().Changed("upstream-timeout") {
 						opts.UpstreamTimeout = file.UpstreamTimeout.Duration
 					}
+					if file.AllowPrivateUpstreams != nil && !cmd.Flags().Changed("allow-private-upstreams") {
+						opts.AllowPrivateUpstreams = *file.AllowPrivateUpstreams
+					}
 					if file.ShutdownTimeout != nil && !cmd.Flags().Changed("shutdown-timeout") {
 						opts.ShutdownTimeout = file.ShutdownTimeout.Duration
 					}
@@ -102,7 +108,8 @@ func newSiteCmd() *cobra.Command {
 	flags.StringVar(&opts.DatabaseURL, "database-url", opts.DatabaseURL, "PostgreSQL URL (DATABASE_URL)")
 	flags.StringVar(&opts.ChannelTarget, "channel-target", opts.ChannelTarget, "frps vhost base URL for channel domains (SITE_CHANNEL_TARGET)")
 	flags.DurationVar(&opts.CacheTTL, "cache-ttl", opts.CacheTTL, "route cache TTL, 0 disables (SITE_ROUTES_CACHE_TTL_MS)")
-	flags.DurationVar(&opts.UpstreamTimeout, "upstream-timeout", opts.UpstreamTimeout, "upstream timeout (UPSTREAM_TIMEOUT_MS)")
+	flags.DurationVar(&opts.UpstreamTimeout, "upstream-timeout", opts.UpstreamTimeout, "upstream dial/response-header timeout (UPSTREAM_TIMEOUT_MS)")
+	flags.BoolVar(&opts.AllowPrivateUpstreams, "allow-private-upstreams", opts.AllowPrivateUpstreams, "allow user upstreams to reach private addresses (SITE_ALLOW_PRIVATE_UPSTREAMS; testing only)")
 	flags.DurationVar(&opts.ShutdownTimeout, "shutdown-timeout", opts.ShutdownTimeout, "graceful shutdown budget")
 	flags.String("log-level", logLevelName(opts.LogLevel), "debug|info|warn|error (LOG_LEVEL)")
 	cmd.PreRunE = func(cmd *cobra.Command, _ []string) error {
@@ -154,9 +161,10 @@ func serveSite(parent context.Context, opts siteOptions) error {
 	resolver := site.NewPgResolver(pool, opts.ChannelTarget)
 
 	gateway, err := site.NewGateway(site.GatewayConfig{
-		Resolver:        site.NewCache(resolver, opts.CacheTTL),
-		UpstreamTimeout: opts.UpstreamTimeout,
-		Logger:          logger,
+		Resolver:              site.NewCache(resolver, opts.CacheTTL),
+		UpstreamTimeout:       opts.UpstreamTimeout,
+		AllowPrivateUpstreams: opts.AllowPrivateUpstreams,
+		Logger:                logger,
 		OnError: func(event site.ErrorEvent) {
 			logger.Warn("site gateway event",
 				"host", event.Host,
@@ -182,6 +190,7 @@ func serveSite(parent context.Context, opts siteOptions) error {
 		"cache_ttl", opts.CacheTTL.String(),
 		"upstream_timeout", opts.UpstreamTimeout.String(),
 		"channel_target", opts.ChannelTarget,
+		"allow_private_upstreams", opts.AllowPrivateUpstreams,
 	)
 
 	errCh := make(chan error, 1)

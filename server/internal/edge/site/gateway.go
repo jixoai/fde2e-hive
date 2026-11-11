@@ -23,11 +23,16 @@ const (
 	EventInvalidHost     = "gateway.404"
 	EventUnregistered    = "gateway.404"
 	EventInvalidTarget   = "gateway.502"
+	EventPathRejected    = "gateway.400"
+	EventBlockedTarget   = "gateway.403"
 	EventUpstreamError   = "gateway.502"
 	EventUpstreamTimeout = "gateway.504"
 )
 
 const (
+	// defaultUpstreamTimeout bounds connection setup and the wait for upstream
+	// response headers only. Response bodies (SSE, WebSocket, large downloads)
+	// are intentionally not bounded by it.
 	defaultUpstreamTimeout = 30 * time.Second
 	maxHostEchoLength      = 200
 )
@@ -48,13 +53,22 @@ type ErrorEvent struct {
 type GatewayConfig struct {
 	// Resolver resolves the Host to a route (usually a *Cache).
 	Resolver Resolver
-	// UpstreamTimeout bounds the whole upstream exchange (headers + body),
-	// mirroring the Node fetch AbortSignal/stream timeouts.
+	// UpstreamTimeout bounds connection setup and the wait for upstream
+	// response headers. It is deliberately NOT a whole-exchange deadline:
+	// SSE and WebSocket connections must outlive it.
 	UpstreamTimeout time.Duration
-	// Transport is optional; the gateway installs a tuned default transport.
+	// AllowPrivateUpstreams disables the SSRF guard for user-supplied
+	// upstream targets (SITE_ALLOW_PRIVATE_UPSTREAMS). Local testing and
+	// special deployments only; production must keep this false.
+	AllowPrivateUpstreams bool
+	// DNSResolver is the resolver used by the SSRF guard. Defaults to
+	// net.DefaultResolver; tests inject a fake.
+	DNSResolver IPResolver
+	// Transport optionally overrides the transport used for trusted channel
+	// routes. User upstream routes always use the SSRF-guarded transport.
 	Transport http.RoundTripper
 	Logger    *slog.Logger
-	// OnError observes gateway 404/502/504 events (must not block).
+	// OnError observes gateway failure events (must not block).
 	OnError func(ErrorEvent)
 	// NewRequestID is injectable for tests; the default generates UUIDv4.
 	NewRequestID func() string
@@ -65,13 +79,14 @@ type GatewayConfig struct {
 // Gateway is the site data plane HTTP handler. It implements
 // `GET /healthz` plus Host-routed reverse proxying.
 type Gateway struct {
-	resolver     Resolver
-	timeout      time.Duration
-	transport    http.RoundTripper
-	logger       *slog.Logger
-	onError      func(ErrorEvent)
-	newRequestID func() string
-	now          func() time.Time
+	resolver              Resolver
+	trustedTransport      http.RoundTripper
+	guardedTransport      http.RoundTripper
+	allowPrivateUpstreams bool
+	logger                *slog.Logger
+	onError               func(ErrorEvent)
+	newRequestID          func() string
+	now                   func() time.Time
 }
 
 // NewGateway builds the gateway handler.
@@ -83,13 +98,20 @@ func NewGateway(cfg GatewayConfig) (*Gateway, error) {
 	if timeout <= 0 {
 		timeout = defaultUpstreamTimeout
 	}
-	transport := cfg.Transport
-	if transport == nil {
-		transport = defaultTransport(timeout)
+	// Channel routes point at operator-controlled infrastructure (the frps
+	// vhost), so they keep the unguarded transport. User upstream targets get
+	// a dialer that resolves and rejects internal addresses on every dial.
+	trustedTransport := cfg.Transport
+	if trustedTransport == nil {
+		trustedTransport = newTrustedTransport(timeout)
 	}
+	guardedTransport := newGuardedTransport(timeout, cfg.AllowPrivateUpstreams, cfg.DNSResolver)
 	logger := cfg.Logger
 	if logger == nil {
 		logger = slog.New(slog.DiscardHandler)
+	}
+	if cfg.AllowPrivateUpstreams {
+		logger.Warn("SITE_ALLOW_PRIVATE_UPSTREAMS is enabled: user-supplied upstreams may reach private, loopback and metadata addresses; keep this disabled in production")
 	}
 	newRequestID := cfg.NewRequestID
 	if newRequestID == nil {
@@ -100,32 +122,46 @@ func NewGateway(cfg GatewayConfig) (*Gateway, error) {
 		now = time.Now
 	}
 	return &Gateway{
-		resolver:     cfg.Resolver,
-		timeout:      timeout,
-		transport:    transport,
-		logger:       logger,
-		onError:      cfg.OnError,
-		newRequestID: newRequestID,
-		now:          now,
+		resolver:              cfg.Resolver,
+		trustedTransport:      trustedTransport,
+		guardedTransport:      guardedTransport,
+		allowPrivateUpstreams: cfg.AllowPrivateUpstreams,
+		logger:                logger,
+		onError:               cfg.OnError,
+		newRequestID:          newRequestID,
+		now:                   now,
 	}, nil
 }
 
-// defaultTransport mirrors the Node proxy's connection behaviour: pooled
-// keep-alive connections, bounded idle time, and a dial timeout that does not
-// exceed the upstream budget.
-func defaultTransport(timeout time.Duration) *http.Transport {
+// baseTransport mirrors the Node proxy's connection behaviour: pooled
+// keep-alive connections, bounded idle time, and no ambient proxy environment
+// variables (tenant targets are explicit upstreams).
+func baseTransport() *http.Transport {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
-	// Tenant targets are explicit upstreams; ambient proxy environment
-	// variables must not silently reroute them.
 	transport.Proxy = nil
 	transport.MaxIdleConns = 256
 	transport.MaxIdleConnsPerHost = 32
 	transport.IdleConnTimeout = 90 * time.Second
-	transport.DialContext = (&net.Dialer{
-		Timeout:   timeout,
-		KeepAlive: 30 * time.Second,
-	}).DialContext
 	transport.ForceAttemptHTTP2 = true
+	return transport
+}
+
+// newTrustedTransport is used for channel routes: plain dialer, response
+// header timeout only.
+func newTrustedTransport(timeout time.Duration) *http.Transport {
+	transport := baseTransport()
+	transport.DialContext = defaultDialer(timeout).DialContext
+	transport.ResponseHeaderTimeout = timeout
+	return transport
+}
+
+// newGuardedTransport is used for user-supplied upstream routes: every dial is
+// resolved and screened by the SSRF guard, and only the response header wait is
+// bounded.
+func newGuardedTransport(timeout time.Duration, allowPrivate bool, resolver IPResolver) *http.Transport {
+	transport := baseTransport()
+	transport.DialContext = guardedDialContext(allowPrivate, timeout, resolver)
+	transport.ResponseHeaderTimeout = timeout
 	return transport
 }
 
@@ -233,7 +269,12 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	target, targetErr := parseTarget(route.Target)
+	// User-supplied upstream targets are untrusted: screen literal addresses
+	// and private host names before contacting anything. Channel routes point
+	// at operator-configured infrastructure and are exempt; the dial-time
+	// guard remains the authoritative check either way.
+	trustedTarget := route.TrustedUpstream || g.allowPrivateUpstreams
+	target, targetErr := validateTarget(route.Target, trustedTarget)
 	if targetErr != nil {
 		g.recordError(ErrorEvent{
 			Host:   parts.FQDN,
@@ -247,6 +288,28 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		g.logger.Error("site target is invalid", "host", parts.FQDN, "target", route.Target, "error", targetErr)
 		g.writeError(recorder, requestID, http.StatusBadGateway, "上游配置异常", "站点目标地址配置无效。", parts.FQDN)
 		finish(http.StatusBadGateway, route)
+		return
+	}
+
+	outboundURL, pathErr := buildTargetURL(target, r.URL)
+	if pathErr != nil {
+		rejectedPath := truncateRunes(r.URL.Path, maxHostEchoLength)
+		g.recordError(ErrorEvent{
+			Host:   parts.FQDN,
+			Type:   EventPathRejected,
+			Reason: "path_traversal",
+			Method: r.Method,
+			Path:   rejectedPath,
+			IP:     remoteIP,
+			At:     startedAt,
+		})
+		// The rejected path is attacker-controlled and may contain encoded
+		// internals; the branded page deliberately says nothing about it.
+		g.logger.Warn("site request path rejected",
+			"host", parts.FQDN, "method", r.Method,
+			"raw_path", truncateRunes(r.URL.EscapedPath(), maxHostEchoLength))
+		g.writeError(recorder, requestID, http.StatusBadRequest, "请求无效", "请求路径包含不允许的片段，已被安全策略拒绝。", parts.FQDN)
+		finish(http.StatusBadRequest, route)
 		return
 	}
 
@@ -272,10 +335,15 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if route.Kind == KindChannel {
 		outboundHost = parts.FQDN
 	}
-	outboundURL := buildTargetURL(target, r.URL)
+	// Trusted channel routes dial operator infrastructure; everything else goes
+	// through the SSRF-guarded transport.
+	transport := g.guardedTransport
+	if route.TrustedUpstream {
+		transport = g.trustedTransport
+	}
 
 	proxy := &httputil.ReverseProxy{
-		Transport:     g.transport,
+		Transport:     transport,
 		FlushInterval: -1, // stream immediately (SSE, large downloads)
 		Rewrite: func(pr *httputil.ProxyRequest) {
 			pr.Out.URL = outboundURL
@@ -311,6 +379,23 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				g.logger.Debug("site client disconnected", "host", parts.FQDN, "error", proxyErr)
 				return
 			}
+			// The SSRF guard rejected the resolved target. Never echo the
+			// address or the dial error to the client.
+			if errors.Is(proxyErr, ErrBlockedTarget) {
+				g.recordError(ErrorEvent{
+					Host:   parts.FQDN,
+					Type:   EventBlockedTarget,
+					Reason: "blocked_target",
+					Method: r.Method,
+					Path:   r.URL.Path,
+					IP:     remoteIP,
+					At:     startedAt,
+				})
+				g.logger.Warn("site upstream blocked by SSRF guard",
+					"host", parts.FQDN, "target", route.Target, "error", proxyErr)
+				g.writeError(rw, requestID, http.StatusForbidden, "访问被拒绝", "站点目标地址不在允许的出口范围内。", parts.FQDN)
+				return
+			}
 			status := http.StatusBadGateway
 			if isTimeout(proxyErr) {
 				status = http.StatusGatewayTimeout
@@ -338,9 +423,9 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		},
 	}
 
-	ctx, cancel := context.WithTimeout(r.Context(), g.timeout)
-	defer cancel()
-	proxy.ServeHTTP(recorder, r.WithContext(ctx))
+	// No request-scoped deadline: long-lived SSE/WebSocket streams must be able
+	// to outlive the response-header timeout configured on the transport.
+	proxy.ServeHTTP(recorder, r)
 	finish(recorder.statusCode(), route)
 }
 
@@ -363,7 +448,7 @@ func (g *Gateway) writeError(w http.ResponseWriter, requestID string, status int
 	_, _ = w.Write([]byte(body))
 }
 
-// parseTarget validates a route target (http/https, absolute host).
+// parseTarget validates a route target's shape (http/https, absolute host).
 func parseTarget(raw string) (*url.URL, error) {
 	if strings.TrimSpace(raw) == "" {
 		return nil, errors.New("empty target")
@@ -381,11 +466,35 @@ func parseTarget(raw string) (*url.URL, error) {
 	if target.User != nil {
 		return nil, errors.New("target must not contain userinfo")
 	}
-	// Defense in depth: registration already rejects cloud metadata endpoints,
-	// but the gateway re-checks so a bad row can never become an SSRF pivot.
-	switch strings.ToLower(target.Hostname()) {
-	case "169.254.169.254", "metadata.google.internal":
-		return nil, errors.New("target must not point at a cloud metadata endpoint")
+	return target, nil
+}
+
+// validateTarget applies the untrusted-target policy on top of parseTarget.
+// It rejects literal internal addresses and obviously local host names before
+// any connection is attempted. DNS answers are checked again at dial time by
+// guardedDialContext, which is the authoritative (rebinding-safe) gate.
+//
+// trusted is true for operator-controlled channel targets and for the explicit
+// SITE_ALLOW_PRIVATE_UPSTREAMS escape hatch.
+func validateTarget(raw string, trusted bool) (*url.URL, error) {
+	target, err := parseTarget(raw)
+	if err != nil {
+		return nil, err
+	}
+	if trusted {
+		return target, nil
+	}
+	host := strings.ToLower(target.Hostname())
+	// Defense in depth: a bad row must never become an SSRF pivot even when it
+	// names a cloud metadata endpoint by host name instead of by IP.
+	if host == "169.254.169.254" || host == "metadata.google.internal" {
+		return nil, fmt.Errorf("%w: cloud metadata endpoint", ErrBlockedTarget)
+	}
+	if blockedHostname(host) {
+		return nil, fmt.Errorf("%w: %s", ErrBlockedTarget, host)
+	}
+	if ip := net.ParseIP(strings.Trim(host, "[]")); ip != nil && blockedIP(ip) {
+		return nil, fmt.Errorf("%w: %s", ErrBlockedTarget, host)
 	}
 	return target, nil
 }
@@ -394,19 +503,42 @@ func parseTarget(raw string) (*url.URL, error) {
 // query, exactly like the Node buildTargetUrl: trailing slashes of the base are
 // trimmed, the incoming path is appended, and the target's own query/fragment
 // are discarded in favour of the client's.
-func buildTargetURL(base *url.URL, incoming *url.URL) *url.URL {
-	out := *base
-	baseEscaped := strings.TrimRight(base.EscapedPath(), "/")
-	incomingEscaped := incoming.EscapedPath()
+//
+// Both the configured base path and the request path are screened for dot
+// segments (`.`/`..`), backslashes and control characters, including encoded
+// (%2e%2e) and double-encoded (%252e%252e) variants. Escaping the base path
+// would turn the gateway into a path-traversal pivot into the upstream app.
+func buildTargetURL(base *url.URL, incoming *url.URL) (*url.URL, error) {
+	if base == nil || incoming == nil {
+		return nil, errInvalidPath
+	}
+	baseEscapedPath := base.EscapedPath()
+	if _, err := sanitizePath(baseEscapedPath); err != nil {
+		return nil, err
+	}
+	incomingEscapedPath := incoming.EscapedPath()
+	if _, err := sanitizePath(incomingEscapedPath); err != nil {
+		return nil, err
+	}
+	baseEscaped := strings.TrimRight(baseEscapedPath, "/")
+
+	incomingEscaped := incomingEscapedPath
+	if incomingEscaped == "" {
+		incomingEscaped = "/"
+	}
 	if !strings.HasPrefix(incomingEscaped, "/") {
 		incomingEscaped = "/" + incomingEscaped
 	}
 	rawPath := baseEscaped + incomingEscaped
 	decodedPath, err := url.PathUnescape(rawPath)
 	if err != nil {
-		rawPath = ""
-		decodedPath = strings.TrimRight(base.Path, "/") + incoming.Path
+		return nil, errInvalidPath
 	}
+	if _, err := sanitizePath(rawPath); err != nil {
+		return nil, err
+	}
+
+	out := *base
 	out.Path = decodedPath
 	out.RawPath = ""
 	if rawPath != "" && rawPath != decodedPath {
@@ -414,7 +546,49 @@ func buildTargetURL(base *url.URL, incoming *url.URL) *url.URL {
 	}
 	out.RawQuery = incoming.RawQuery
 	out.Fragment = ""
-	return &out
+	return &out, nil
+}
+
+var errInvalidPath = errors.New("site gateway: invalid request path")
+
+// sanitizePath decodes an escaped path and rejects traversal material. It
+// checks up to three additional decoding rounds so %252e%252e and similar
+// nested encodings cannot smuggle a `..` segment past the first decode.
+func sanitizePath(escaped string) (string, error) {
+	if escaped == "" {
+		return "", nil
+	}
+	decoded, err := url.PathUnescape(escaped)
+	if err != nil {
+		return "", errInvalidPath
+	}
+	value := decoded
+	for round := 0; round < 4; round++ {
+		if err := checkPathSegments(value); err != nil {
+			return "", err
+		}
+		next, unescapeErr := url.PathUnescape(value)
+		if unescapeErr != nil || next == value {
+			return decoded, nil
+		}
+		value = next
+	}
+	// Still changing after four rounds: encoded soup, refuse it.
+	return "", errInvalidPath
+}
+
+func checkPathSegments(decoded string) error {
+	for _, r := range decoded {
+		if r < 0x20 || r == 0x7f || r == '\\' {
+			return errInvalidPath
+		}
+	}
+	for _, segment := range strings.Split(decoded, "/") {
+		if segment == "." || segment == ".." {
+			return errInvalidPath
+		}
+	}
+	return nil
 }
 
 func isTimeout(err error) bool {
