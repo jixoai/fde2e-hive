@@ -831,6 +831,1197 @@
         ],
         "type": "object"
       },
+      "AppActionInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "gteThreshold": {
+            "description": "mute-until 的解除阈值",
+            "format": "int64",
+            "type": "integer"
+          },
+          "gte_threshold": {
+            "description": "gteThreshold 的 snake_case 别名",
+            "format": "int64",
+            "type": "integer"
+          },
+          "nrOfPeriods": {
+            "description": "周期数",
+            "format": "int64",
+            "type": "integer"
+          },
+          "nr_of_periods": {
+            "description": "nrOfPeriods 的 snake_case 别名",
+            "format": "int64",
+            "type": "integer"
+          },
+          "periodName": {
+            "description": "mute-for/mute-until 的周期单位",
+            "type": "string"
+          },
+          "period_name": {
+            "description": "periodName 的 snake_case 别名",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "AppActionResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "description": "已执行的动作",
+            "type": "string"
+          },
+          "friendlyId": {
+            "description": "issue 人类可读标识",
+            "type": "string"
+          },
+          "ok": {
+            "description": "是否已执行",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "friendlyId",
+          "action"
+        ],
+        "type": "object"
+      },
+      "AppBatchInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "description": "最多 50 条；部分失败不回滚",
+            "items": {
+              "$ref": "#/components/schemas/AppBatchItemInput"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "AppBatchItemInput": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "description": "resolve|resolve-next|resolve-latest|mute|mute-for|mute-until|unmute",
+            "minLength": 1,
+            "type": "string"
+          },
+          "issueId": {
+            "description": "issue UUID 或 friendly id",
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "issueId",
+          "action"
+        ],
+        "type": "object"
+      },
+      "AppBatchItemResult": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "description": "动作",
+            "type": "string"
+          },
+          "errorCode": {
+            "description": "失败时的 Hive 错误码",
+            "type": "string"
+          },
+          "friendlyId": {
+            "description": "解析后的 friendly id",
+            "type": "string"
+          },
+          "index": {
+            "description": "请求下标",
+            "format": "int64",
+            "type": "integer"
+          },
+          "issueId": {
+            "description": "请求中的 issue 标识",
+            "type": "string"
+          },
+          "message": {
+            "description": "失败原因（人话）",
+            "type": "string"
+          },
+          "ok": {
+            "description": "是否成功",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "index",
+          "issueId",
+          "action",
+          "ok"
+        ],
+        "type": "object"
+      },
+      "AppBatchResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "failedCount": {
+            "description": "失败条数",
+            "format": "int64",
+            "type": "integer"
+          },
+          "items": {
+            "description": "逐条结果",
+            "items": {
+              "$ref": "#/components/schemas/AppBatchItemResult"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "okCount": {
+            "description": "成功条数",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "okCount",
+          "failedCount"
+        ],
+        "type": "object"
+      },
+      "AppCommentInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "comment": {
+            "description": "评论正文（BFF 会加 [Hive/\u003cuser\u003e] 前缀）",
+            "maxLength": 4000,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "comment"
+        ],
+        "type": "object"
+      },
+      "AppCommentResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "friendlyId": {
+            "description": "issue 人类可读标识",
+            "type": "string"
+          },
+          "ok": {
+            "description": "是否已提交",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "friendlyId"
+        ],
+        "type": "object"
+      },
+      "AppEventDetailDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "additionalProperties": {},
+            "description": "Sentry 事件数据（敏感字段已脱敏）",
+            "type": "object"
+          },
+          "stacktraceMd": {
+            "description": "服务端渲染堆栈（Markdown）",
+            "type": "string"
+          }
+        },
+        "required": [
+          "stacktraceMd",
+          "data"
+        ],
+        "type": "object"
+      },
+      "AppEventSummaryDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "digestOrder": {
+            "description": "摘要序",
+            "format": "int64",
+            "type": "integer"
+          },
+          "digestedAt": {
+            "description": "摘要时间",
+            "type": "string"
+          },
+          "eventId": {
+            "description": "SDK 事件 id",
+            "type": "string"
+          },
+          "grouping": {
+            "description": "分组序",
+            "format": "int64",
+            "type": "integer"
+          },
+          "id": {
+            "description": "Bugsink 事件 UUID",
+            "type": "string"
+          },
+          "ingestedAt": {
+            "description": "摄入时间",
+            "type": "string"
+          },
+          "issueId": {
+            "description": "所属 issue UUID",
+            "type": "string"
+          },
+          "projectId": {
+            "description": "项目 id",
+            "format": "int64",
+            "type": "integer"
+          },
+          "timestamp": {
+            "description": "事件时间",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "eventId",
+          "issueId",
+          "projectId",
+          "grouping",
+          "timestamp",
+          "ingestedAt",
+          "digestedAt",
+          "digestOrder"
+        ],
+        "type": "object"
+      },
+      "AppEventsResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "hasMore": {
+            "description": "是否还有更多",
+            "type": "boolean"
+          },
+          "items": {
+            "description": "事件列表（本页）",
+            "items": {
+              "$ref": "#/components/schemas/AppEventSummaryDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "nextCursor": {
+            "description": "下一页游标",
+            "type": "string"
+          }
+        },
+        "required": [
+          "items",
+          "nextCursor",
+          "hasMore"
+        ],
+        "type": "object"
+      },
+      "AppHistoryDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "comment": {
+            "description": "评论正文（仅 manual_annotation）",
+            "type": "string"
+          },
+          "id": {
+            "description": "时间线 id",
+            "format": "int64",
+            "type": "integer"
+          },
+          "kind": {
+            "description": "时间线类型",
+            "type": "string"
+          },
+          "metadata": {
+            "additionalProperties": {},
+            "description": "原始元数据",
+            "type": "object"
+          },
+          "timestamp": {
+            "description": "发生时间",
+            "type": "string"
+          },
+          "triggeringEvent": {
+            "description": "触发事件 id",
+            "type": "string"
+          },
+          "userDisplayName": {
+            "description": "上游操作者（service token 写入时为 null）",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "timestamp",
+          "comment",
+          "metadata"
+        ],
+        "type": "object"
+      },
+      "AppHistoryResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "hasMore": {
+            "description": "是否还有更多",
+            "type": "boolean"
+          },
+          "items": {
+            "description": "时间线（本页）",
+            "items": {
+              "$ref": "#/components/schemas/AppHistoryDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "nextCursor": {
+            "description": "下一页游标",
+            "type": "string"
+          }
+        },
+        "required": [
+          "items",
+          "nextCursor",
+          "hasMore"
+        ],
+        "type": "object"
+      },
+      "AppIssueDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "digestOrder": {
+            "description": "摘要序",
+            "format": "int64",
+            "type": "integer"
+          },
+          "digestedEventCount": {
+            "description": "发生次数",
+            "format": "int64",
+            "type": "integer"
+          },
+          "eventsAt": {
+            "description": "出现过的 release 列表（空串表示未标注版本）",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "firstSeen": {
+            "description": "首次出现时间",
+            "type": "string"
+          },
+          "fixedAt": {
+            "description": "标记修复的 release 列表",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "friendlyId": {
+            "description": "人类可读 issue 标识（路由主键）",
+            "type": "string"
+          },
+          "id": {
+            "description": "Bugsink 内部 UUID",
+            "type": "string"
+          },
+          "isMuted": {
+            "description": "是否已静默",
+            "type": "boolean"
+          },
+          "isResolved": {
+            "description": "是否已解决",
+            "type": "boolean"
+          },
+          "isResolvedByNextRelease": {
+            "description": "是否由下一个 release 解决",
+            "type": "boolean"
+          },
+          "isResolvedUnconditionally": {
+            "description": "是否无条件解决",
+            "type": "boolean"
+          },
+          "lastSeen": {
+            "description": "最近出现时间",
+            "type": "string"
+          },
+          "projectId": {
+            "description": "项目 id",
+            "format": "int64",
+            "type": "integer"
+          },
+          "storedEventCount": {
+            "description": "仍可点开的事件数",
+            "format": "int64",
+            "type": "integer"
+          },
+          "transaction": {
+            "description": "事务/culprit",
+            "type": "string"
+          },
+          "type": {
+            "description": "异常类型（calculated_type）",
+            "type": "string"
+          },
+          "unmuteAfter": {
+            "description": "定时解除静默时间",
+            "type": "string"
+          },
+          "value": {
+            "description": "异常值（calculated_value）",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "friendlyId",
+          "projectId",
+          "digestOrder",
+          "type",
+          "value",
+          "transaction",
+          "digestedEventCount",
+          "storedEventCount",
+          "firstSeen",
+          "lastSeen",
+          "isResolved",
+          "isResolvedUnconditionally",
+          "isResolvedByNextRelease",
+          "isMuted",
+          "fixedAt",
+          "eventsAt"
+        ],
+        "type": "object"
+      },
+      "AppIssueDetailDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "issue": {
+            "$ref": "#/components/schemas/AppIssueDTO",
+            "description": "归一化 issue"
+          },
+          "stacktraceDegraded": {
+            "description": "堆栈读取是否降级",
+            "type": "boolean"
+          },
+          "stacktraceMd": {
+            "description": "最近事件的服务端渲染堆栈（Markdown）",
+            "type": "string"
+          },
+          "tags": {
+            "description": "issue 标签聚合",
+            "items": {
+              "$ref": "#/components/schemas/AppTagDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "tagsDegraded": {
+            "description": "标签读取是否降级",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "issue",
+          "stacktraceMd",
+          "tags",
+          "tagsDegraded",
+          "stacktraceDegraded"
+        ],
+        "type": "object"
+      },
+      "AppIssuesResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "hasMore": {
+            "description": "是否还有更多（上游没有 total）",
+            "type": "boolean"
+          },
+          "items": {
+            "description": "issue 列表（本页）",
+            "items": {
+              "$ref": "#/components/schemas/AppIssueDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "nextCursor": {
+            "description": "下一页游标（空串表示没有更多）",
+            "type": "string"
+          }
+        },
+        "required": [
+          "items",
+          "nextCursor",
+          "hasMore"
+        ],
+        "type": "object"
+      },
+      "AppProjectDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "digestedEventCount": {
+            "description": "归并后事件数",
+            "format": "int64",
+            "type": "integer"
+          },
+          "id": {
+            "description": "Bugsink 项目 id",
+            "format": "int64",
+            "type": "integer"
+          },
+          "name": {
+            "description": "项目名",
+            "type": "string"
+          },
+          "slug": {
+            "description": "项目 slug",
+            "type": "string"
+          },
+          "storedEventCount": {
+            "description": "实际落库事件数（可能存在驱逐）",
+            "format": "int64",
+            "type": "integer"
+          },
+          "visibility": {
+            "description": "项目可见性",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "slug",
+          "name",
+          "visibility",
+          "digestedEventCount",
+          "storedEventCount"
+        ],
+        "type": "object"
+      },
+      "AppProjectsResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "description": "项目列表",
+            "items": {
+              "$ref": "#/components/schemas/AppProjectDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "AppSetupResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "dsn": {
+            "description": "项目 DSN（仅管理员可见）",
+            "type": "string"
+          },
+          "slug": {
+            "description": "项目 slug",
+            "type": "string"
+          }
+        },
+        "required": [
+          "slug",
+          "dsn"
+        ],
+        "type": "object"
+      },
+      "AppSkillCardDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "contentHash": {
+            "description": "内容指纹（v2: 或 sha256: 前缀）",
+            "type": "string"
+          },
+          "createdAt": {
+            "description": "创建时间（治理面）",
+            "type": "string"
+          },
+          "deliveryClass": {
+            "description": "t1-push|t2-contextual",
+            "type": "string"
+          },
+          "description": {
+            "description": "简介",
+            "type": "string"
+          },
+          "exec": {
+            "additionalProperties": {},
+            "description": "可执行物与扫描状态",
+            "type": "object"
+          },
+          "files": {
+            "description": "文件清单（治理面）",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "license": {
+            "description": "许可标识",
+            "type": "string"
+          },
+          "lineage": {
+            "additionalProperties": {},
+            "description": "出身履历（origin_peer/distilled_from/chain）",
+            "type": "object"
+          },
+          "metadata": {
+            "additionalProperties": {},
+            "description": "扩展元数据（治理面）",
+            "type": "object"
+          },
+          "name": {
+            "description": "技能名（类别树，完整不截断）",
+            "type": "string"
+          },
+          "revokeReason": {
+            "description": "撤回原因（治理面）",
+            "type": "string"
+          },
+          "revokedAt": {
+            "description": "撤回时间（治理面）",
+            "type": "string"
+          },
+          "scanFindings": {
+            "description": "扫描发现（治理面）",
+            "items": {},
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "state": {
+            "description": "published|draft|scanned|deprecated",
+            "type": "string"
+          },
+          "tags": {
+            "additionalProperties": {
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "description": "domains/app_ids/intents",
+            "type": "object"
+          },
+          "updatedAt": {
+            "description": "更新时间",
+            "type": "string"
+          },
+          "version": {
+            "description": "当前版本（上游没有版本历史）",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "version",
+          "description",
+          "deliveryClass",
+          "tags",
+          "license",
+          "lineage",
+          "contentHash",
+          "exec",
+          "state",
+          "updatedAt"
+        ],
+        "type": "object"
+      },
+      "AppSkillContentDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "content": {
+            "description": "SKILL.md 原文",
+            "type": "string"
+          },
+          "contentHash": {
+            "description": "内容指纹",
+            "type": "string"
+          },
+          "name": {
+            "description": "技能名",
+            "type": "string"
+          },
+          "version": {
+            "description": "版本",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "version",
+          "content",
+          "contentHash"
+        ],
+        "type": "object"
+      },
+      "AppSkillFileDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "path": {
+            "description": "相对路径",
+            "type": "string"
+          },
+          "size": {
+            "description": "字节数（目录为 0）",
+            "format": "int64",
+            "type": "integer"
+          },
+          "type": {
+            "description": "file|directory",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "type",
+          "size"
+        ],
+        "type": "object"
+      },
+      "AppSkillFilesResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "entries": {
+            "description": "文件树",
+            "items": {
+              "$ref": "#/components/schemas/AppSkillFileDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "entries"
+        ],
+        "type": "object"
+      },
+      "AppSkillsActivityDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "actor": {
+            "description": "操作者（上游无 actor，恒为 system）",
+            "type": "string"
+          },
+          "contentHash": {
+            "description": "内容指纹",
+            "type": "string"
+          },
+          "count": {
+            "description": "计数",
+            "format": "int64",
+            "type": "integer"
+          },
+          "detail": {
+            "additionalProperties": {},
+            "description": "原始细节（不含密钥）",
+            "type": "object"
+          },
+          "domain": {
+            "description": "域名（缺口类事件）",
+            "type": "string"
+          },
+          "id": {
+            "description": "事件 id",
+            "format": "int64",
+            "type": "integer"
+          },
+          "skillId": {
+            "description": "技能名（事件有则返回）",
+            "type": "string"
+          },
+          "source": {
+            "description": "webui|mcp|sync",
+            "type": "string"
+          },
+          "ts": {
+            "description": "发生时间",
+            "type": "string"
+          },
+          "type": {
+            "description": "事件类型",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "ts",
+          "type",
+          "detail",
+          "actor"
+        ],
+        "type": "object"
+      },
+      "AppSkillsActivityResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "filtered": {
+            "description": "是否在 BFF 侧按技能过滤（上游无该过滤参数）",
+            "type": "boolean"
+          },
+          "items": {
+            "description": "本页事件",
+            "items": {
+              "$ref": "#/components/schemas/AppSkillsActivityDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "page": {
+            "description": "页码",
+            "format": "int64",
+            "type": "integer"
+          },
+          "pageSize": {
+            "description": "每页条数",
+            "format": "int64",
+            "type": "integer"
+          },
+          "total": {
+            "description": "上游总数（按类型/时间过滤后）",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "page",
+          "pageSize",
+          "filtered"
+        ],
+        "type": "object"
+      },
+      "AppSkillsCatalogResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "description": "本页技能",
+            "items": {
+              "$ref": "#/components/schemas/AppSkillCardDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "page": {
+            "description": "页码",
+            "format": "int64",
+            "type": "integer"
+          },
+          "pageSize": {
+            "description": "每页条数",
+            "format": "int64",
+            "type": "integer"
+          },
+          "total": {
+            "description": "上游总数（仅 published 且未撤回）",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "page",
+          "pageSize"
+        ],
+        "type": "object"
+      },
+      "AppSkillsFeedbackDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "contact": {
+            "description": "联系方式",
+            "type": "string"
+          },
+          "createdAt": {
+            "description": "提交时间",
+            "type": "string"
+          },
+          "id": {
+            "description": "反馈 id",
+            "format": "int64",
+            "type": "integer"
+          },
+          "kind": {
+            "description": "反馈类型",
+            "type": "string"
+          },
+          "message": {
+            "description": "反馈正文",
+            "type": "string"
+          },
+          "skillName": {
+            "description": "关联技能",
+            "type": "string"
+          },
+          "status": {
+            "description": "new|done",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "status",
+          "message",
+          "createdAt"
+        ],
+        "type": "object"
+      },
+      "AppSkillsInboxResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "degraded": {
+            "description": "读取失败的聚合块（pendingPublish|feedback|miss）",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "feedback": {
+            "description": "新反馈",
+            "items": {
+              "$ref": "#/components/schemas/AppSkillsFeedbackDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "miss": {
+            "description": "缺口榜",
+            "items": {
+              "$ref": "#/components/schemas/AppSkillsMissDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "pendingPublish": {
+            "description": "待发布（scanned）",
+            "items": {
+              "$ref": "#/components/schemas/AppSkillCardDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "pendingPublish",
+          "feedback",
+          "miss",
+          "degraded"
+        ],
+        "type": "object"
+      },
+      "AppSkillsMissDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "count": {
+            "description": "缺口次数",
+            "format": "int64",
+            "type": "integer"
+          },
+          "domain": {
+            "description": "缺口域名",
+            "type": "string"
+          },
+          "lastAt": {
+            "description": "最近一次时间",
+            "type": "string"
+          }
+        },
+        "required": [
+          "domain",
+          "count",
+          "lastAt"
+        ],
+        "type": "object"
+      },
+      "AppSkillsNetworkResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "node": {
+            "$ref": "#/components/schemas/AppSkillsNodeDTO",
+            "description": "节点身份"
+          },
+          "nodeDegraded": {
+            "description": "节点身份读取是否降级",
+            "type": "boolean"
+          },
+          "peers": {
+            "description": "对等节点（只读）",
+            "items": {
+              "$ref": "#/components/schemas/AppSkillsPeerDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "peersDegraded": {
+            "description": "peers 读取是否降级",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "node",
+          "peers",
+          "nodeDegraded",
+          "peersDegraded"
+        ],
+        "type": "object"
+      },
+      "AppSkillsNodeDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "algorithm": {
+            "description": "签名算法",
+            "type": "string"
+          },
+          "keyFingerprint": {
+            "description": "公钥指纹",
+            "type": "string"
+          },
+          "ok": {
+            "description": "节点是否可用",
+            "type": "boolean"
+          },
+          "originPeer": {
+            "description": "出身节点",
+            "type": "string"
+          },
+          "publicKey": {
+            "description": "Ed25519 公钥（公开）",
+            "type": "string"
+          },
+          "service": {
+            "description": "节点服务名",
+            "type": "string"
+          },
+          "ts": {
+            "description": "节点时间",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ok",
+          "service",
+          "originPeer",
+          "publicKey",
+          "keyFingerprint",
+          "algorithm",
+          "ts"
+        ],
+        "type": "object"
+      },
+      "AppSkillsPeerDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "lastSeenAt": {
+            "description": "最近出现时间",
+            "type": "string"
+          },
+          "peerKey": {
+            "description": "对等节点键",
+            "type": "string"
+          },
+          "policyConfigured": {
+            "description": "是否已配置共享策略",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "peerKey",
+          "policyConfigured"
+        ],
+        "type": "object"
+      },
+      "AppTagDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "count": {
+            "description": "事件数",
+            "format": "int64",
+            "type": "integer"
+          },
+          "key": {
+            "description": "标签键",
+            "type": "string"
+          },
+          "value": {
+            "description": "标签值",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "value",
+          "count"
+        ],
+        "type": "object"
+      },
       "AuditActorDTO": {
         "additionalProperties": false,
         "properties": {
@@ -2231,7 +3422,10 @@
               "E_CONFLICT",
               "E_BANDWIDTH_EXHAUSTED",
               "E_UNAVAILABLE",
-              "E_INTERNAL"
+              "E_INTERNAL",
+              "E_APP_NOT_CONFIGURED",
+              "E_APP_UPSTREAM_DENIED",
+              "E_APP_UNAVAILABLE"
             ],
             "type": "string"
           },
@@ -5001,6 +6195,1993 @@
         "tags": [
           "security",
           "admin"
+        ]
+      }
+    },
+    "/api/apps/bugsink/events/{eventID}": {
+      "get": {
+        "description": "返回事件 data 与 stacktrace_md；remote_addr/授权头/URL 查询串等敏感字段已脱敏。",
+        "operationId": "apps-bugsink-event-get",
+        "parameters": [
+          {
+            "description": "Bugsink 事件 UUID",
+            "in": "path",
+            "name": "eventID",
+            "required": true,
+            "schema": {
+              "description": "Bugsink 事件 UUID",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppEventDetailDTO"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "事件详情",
+        "tags": [
+          "apps",
+          "bugtracker"
+        ]
+      }
+    },
+    "/api/apps/bugsink/issues": {
+      "get": {
+        "description": "按项目/状态/搜索/排序读取 issue；cursor 透传上游，pageSize 由 BFF 截断。上游没有 total，响应用 hasMore 表示是否还有更多。",
+        "operationId": "apps-bugsink-issues",
+        "parameters": [
+          {
+            "description": "项目 id 或 slug",
+            "explode": false,
+            "in": "query",
+            "name": "project",
+            "schema": {
+              "description": "项目 id 或 slug",
+              "type": "string"
+            }
+          },
+          {
+            "description": "open|unresolved|resolved|muted|all",
+            "explode": false,
+            "in": "query",
+            "name": "status",
+            "schema": {
+              "description": "open|unresolved|resolved|muted|all",
+              "type": "string"
+            }
+          },
+          {
+            "description": "标题/标签搜索（上游语法）",
+            "explode": false,
+            "in": "query",
+            "name": "q",
+            "schema": {
+              "description": "标题/标签搜索（上游语法）",
+              "type": "string"
+            }
+          },
+          {
+            "description": "last_seen|most_events|digest_order",
+            "explode": false,
+            "in": "query",
+            "name": "sort",
+            "schema": {
+              "description": "last_seen|most_events|digest_order",
+              "type": "string"
+            }
+          },
+          {
+            "description": "asc|desc",
+            "explode": false,
+            "in": "query",
+            "name": "order",
+            "schema": {
+              "description": "asc|desc",
+              "type": "string"
+            }
+          },
+          {
+            "description": "上游游标",
+            "explode": false,
+            "in": "query",
+            "name": "cursor",
+            "schema": {
+              "description": "上游游标",
+              "type": "string"
+            }
+          },
+          {
+            "description": "每页条数",
+            "explode": false,
+            "in": "query",
+            "name": "pageSize",
+            "schema": {
+              "default": 20,
+              "description": "每页条数",
+              "format": "int64",
+              "maximum": 100,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppIssuesResponse"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "错误 issue 列表",
+        "tags": [
+          "apps",
+          "bugtracker"
+        ]
+      }
+    },
+    "/api/apps/bugsink/issues/batch": {
+      "post": {
+        "description": "最多 50 条，逐条执行并返回逐条结果；部分失败不回滚。需要 bugtracker:triage，写一条批量审计。",
+        "operationId": "apps-bugsink-issue-batch",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AppBatchInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppBatchResponse"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "批量 issue 处置",
+        "tags": [
+          "apps",
+          "bugtracker"
+        ]
+      }
+    },
+    "/api/apps/bugsink/issues/{issueID}": {
+      "get": {
+        "description": "支持 friendly id（OMNI-WEB-8）或上游 UUID；返回归一化 issue、最近事件堆栈与标签。标签/堆栈读取失败按块降级（degraded 布尔）。",
+        "operationId": "apps-bugsink-issue-get",
+        "parameters": [
+          {
+            "description": "issue UUID 或 friendly id",
+            "in": "path",
+            "name": "issueID",
+            "required": true,
+            "schema": {
+              "description": "issue UUID 或 friendly id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppIssueDetailDTO"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "错误 issue 详情",
+        "tags": [
+          "apps",
+          "bugtracker"
+        ]
+      }
+    },
+    "/api/apps/bugsink/issues/{issueID}/actions/{action}": {
+      "post": {
+        "description": "resolve / resolve-next / resolve-latest / mute / mute-for / mute-until / unmute。动作非幂等，BFF 不自动重试；需要 bugtracker:triage，并写 Hive 审计。",
+        "operationId": "apps-bugsink-issue-action",
+        "parameters": [
+          {
+            "description": "issue UUID 或 friendly id",
+            "in": "path",
+            "name": "issueID",
+            "required": true,
+            "schema": {
+              "description": "issue UUID 或 friendly id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "resolve|resolve-next|resolve-latest|mute|mute-for|mute-until|unmute",
+            "in": "path",
+            "name": "action",
+            "required": true,
+            "schema": {
+              "description": "resolve|resolve-next|resolve-latest|mute|mute-for|mute-until|unmute",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AppActionInputBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppActionResponse"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "单条 issue 处置",
+        "tags": [
+          "apps",
+          "bugtracker"
+        ]
+      }
+    },
+    "/api/apps/bugsink/issues/{issueID}/comments": {
+      "post": {
+        "description": "正文加 [Hive/\u003cusername\u003e] 前缀后写入 Bugsink；Hive 审计只记长度与 sha256，不记正文。需要 bugtracker:triage。",
+        "operationId": "apps-bugsink-issue-comment",
+        "parameters": [
+          {
+            "description": "issue UUID 或 friendly id",
+            "in": "path",
+            "name": "issueID",
+            "required": true,
+            "schema": {
+              "description": "issue UUID 或 friendly id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AppCommentInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppCommentResponse"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "发表 issue 评论",
+        "tags": [
+          "apps",
+          "bugtracker"
+        ]
+      }
+    },
+    "/api/apps/bugsink/issues/{issueID}/events": {
+      "get": {
+        "operationId": "apps-bugsink-issue-events",
+        "parameters": [
+          {
+            "description": "issue UUID 或 friendly id",
+            "in": "path",
+            "name": "issueID",
+            "required": true,
+            "schema": {
+              "description": "issue UUID 或 friendly id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "上游游标",
+            "explode": false,
+            "in": "query",
+            "name": "cursor",
+            "schema": {
+              "description": "上游游标",
+              "type": "string"
+            }
+          },
+          {
+            "description": "每页条数",
+            "explode": false,
+            "in": "query",
+            "name": "pageSize",
+            "schema": {
+              "default": 20,
+              "description": "每页条数",
+              "format": "int64",
+              "maximum": 100,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppEventsResponse"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "issue 的事件列表",
+        "tags": [
+          "apps",
+          "bugtracker"
+        ]
+      }
+    },
+    "/api/apps/bugsink/issues/{issueID}/history": {
+      "get": {
+        "description": "上游 service token 写入的 user 恒为 null；操作者以 Hive 审计为准。",
+        "operationId": "apps-bugsink-issue-history",
+        "parameters": [
+          {
+            "description": "issue UUID 或 friendly id",
+            "in": "path",
+            "name": "issueID",
+            "required": true,
+            "schema": {
+              "description": "issue UUID 或 friendly id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "上游游标",
+            "explode": false,
+            "in": "query",
+            "name": "cursor",
+            "schema": {
+              "description": "上游游标",
+              "type": "string"
+            }
+          },
+          {
+            "description": "每页条数",
+            "explode": false,
+            "in": "query",
+            "name": "pageSize",
+            "schema": {
+              "default": 20,
+              "description": "每页条数",
+              "format": "int64",
+              "maximum": 100,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppHistoryResponse"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "issue 时间线（状态变更与评论）",
+        "tags": [
+          "apps",
+          "bugtracker"
+        ]
+      }
+    },
+    "/api/apps/bugsink/projects": {
+      "get": {
+        "description": "经 Hive BFF 读取 Bugsink 项目（id/slug/名称/可见性/事件计数）。DSN 不在列表返回，只在管理员接入向导接口出现。",
+        "operationId": "apps-bugsink-projects",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppProjectsResponse"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "错误追踪项目列表",
+        "tags": [
+          "apps",
+          "bugtracker"
+        ]
+      }
+    },
+    "/api/apps/bugsink/setup/{project}": {
+      "get": {
+        "description": "仅管理员且具备 bugtracker:manage 可见；只返回 slug 与 DSN，DSN 不写日志/审计。",
+        "operationId": "apps-bugsink-setup",
+        "parameters": [
+          {
+            "description": "项目 id 或 slug",
+            "in": "path",
+            "name": "project",
+            "required": true,
+            "schema": {
+              "description": "项目 id 或 slug",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppSetupResponse"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "项目接入信息（DSN）",
+        "tags": [
+          "apps",
+          "bugtracker"
+        ]
+      }
+    },
+    "/api/apps/skills/activity": {
+      "get": {
+        "description": "上游账本无 actor，actor 恒为 system；skill 过滤在 BFF 侧执行并标记 filtered。需要管理员且具备 skills:manage。",
+        "operationId": "apps-skills-activity",
+        "parameters": [
+          {
+            "description": "事件类型",
+            "explode": false,
+            "in": "query",
+            "name": "type",
+            "schema": {
+              "description": "事件类型",
+              "type": "string"
+            }
+          },
+          {
+            "description": "起始时间（RFC3339）",
+            "explode": false,
+            "in": "query",
+            "name": "since",
+            "schema": {
+              "description": "起始时间（RFC3339）",
+              "type": "string"
+            }
+          },
+          {
+            "description": "按技能名过滤（BFF 侧过滤）",
+            "explode": false,
+            "in": "query",
+            "name": "skill",
+            "schema": {
+              "description": "按技能名过滤（BFF 侧过滤）",
+              "type": "string"
+            }
+          },
+          {
+            "description": "页码",
+            "explode": false,
+            "in": "query",
+            "name": "page",
+            "schema": {
+              "default": 1,
+              "description": "页码",
+              "format": "int64",
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "每页条数",
+            "explode": false,
+            "in": "query",
+            "name": "page_size",
+            "schema": {
+              "default": 20,
+              "description": "每页条数",
+              "format": "int64",
+              "maximum": 100,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppSkillsActivityResponse"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "技能使用记录（只读账本）",
+        "tags": [
+          "apps",
+          "skills"
+        ]
+      }
+    },
+    "/api/apps/skills/catalog": {
+      "get": {
+        "description": "经 Hive BFF 读取 Skills 公开目录（仅 published 且未撤回）。tag 映射到上游 domain 过滤（tags_json LIKE）。",
+        "operationId": "apps-skills-catalog",
+        "parameters": [
+          {
+            "description": "名称/描述搜索",
+            "explode": false,
+            "in": "query",
+            "name": "q",
+            "schema": {
+              "description": "名称/描述搜索",
+              "type": "string"
+            }
+          },
+          {
+            "description": "标签精确过滤（上游 tags_json LIKE）",
+            "explode": false,
+            "in": "query",
+            "name": "tag",
+            "schema": {
+              "description": "标签精确过滤（上游 tags_json LIKE）",
+              "type": "string"
+            }
+          },
+          {
+            "description": "页码",
+            "explode": false,
+            "in": "query",
+            "name": "page",
+            "schema": {
+              "default": 1,
+              "description": "页码",
+              "format": "int64",
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "每页条数",
+            "explode": false,
+            "in": "query",
+            "name": "page_size",
+            "schema": {
+              "default": 20,
+              "description": "每页条数",
+              "format": "int64",
+              "maximum": 100,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppSkillsCatalogResponse"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "技能库目录",
+        "tags": [
+          "apps",
+          "skills"
+        ]
+      }
+    },
+    "/api/apps/skills/inbox": {
+      "get": {
+        "description": "聚合待发布（scanned）、反馈、缺口三块；单块失败按块降级。需要管理员且具备 skills:manage。",
+        "operationId": "apps-skills-inbox",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppSkillsInboxResponse"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "治理收件箱（只读）",
+        "tags": [
+          "apps",
+          "skills"
+        ]
+      }
+    },
+    "/api/apps/skills/network": {
+      "get": {
+        "description": "节点信息来自公开 /api/node-info，peers 来自治理面；不返回任何私钥。需要管理员且具备 skills:manage。",
+        "operationId": "apps-skills-network",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppSkillsNetworkResponse"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "节点身份与对等网络（只读）",
+        "tags": [
+          "apps",
+          "skills"
+        ]
+      }
+    },
+    "/api/apps/skills/skills/{name}": {
+      "get": {
+        "description": "技能名是类别树（a/b/c）；客户端可发送原始斜杠或 %2F 编码，BFF 归一后转发。草稿/未发布/已撤回在上游即 404。",
+        "operationId": "apps-skills-detail",
+        "parameters": [
+          {
+            "description": "技能名（类别树，允许包含 /）",
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "description": "技能名（类别树，允许包含 /）",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppSkillCardDTO"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "技能详情",
+        "tags": [
+          "apps",
+          "skills"
+        ]
+      }
+    },
+    "/api/apps/skills/skills/{name}/content": {
+      "get": {
+        "operationId": "apps-skills-content",
+        "parameters": [
+          {
+            "description": "技能名（类别树，允许包含 /）",
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "description": "技能名（类别树，允许包含 /）",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppSkillContentDTO"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "技能正文（SKILL.md）",
+        "tags": [
+          "apps",
+          "skills"
+        ]
+      }
+    },
+    "/api/apps/skills/skills/{name}/download": {
+      "get": {
+        "description": "流式转发上游 tar.gz，不落盘；审计 skills.download 只记 name 与 size。",
+        "operationId": "apps-skills-download",
+        "parameters": [
+          {
+            "description": "技能名（类别树，允许包含 /）",
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "description": "技能名（类别树，允许包含 /）",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "下载技能包（tar.gz 流式）",
+        "tags": [
+          "apps",
+          "skills"
+        ]
+      }
+    },
+    "/api/apps/skills/skills/{name}/files": {
+      "get": {
+        "description": "使用服务端 SKILLS_BFF_USER/PASS（Basic）读取；缺少凭据返回 503，上游 401/403 映射为 E_APP_UPSTREAM_DENIED。",
+        "operationId": "apps-skills-files",
+        "parameters": [
+          {
+            "description": "技能名（类别树，允许包含 /）",
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "description": "技能名（类别树，允许包含 /）",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppSkillFilesResponse"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "技能文件树",
+        "tags": [
+          "apps",
+          "skills"
         ]
       }
     },

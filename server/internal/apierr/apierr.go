@@ -37,6 +37,13 @@ const (
 	CodeBandwidthExhausted     Code = "E_BANDWIDTH_EXHAUSTED"
 	CodeUnavailable            Code = "E_UNAVAILABLE"
 	CodeInternal               Code = "E_INTERNAL"
+	// External application (Bugsink / Skills) integration codes. The app BFF
+	// never forwards upstream error text: these three codes are the whole
+	// user-visible contract for a dependency that is missing, refusing, or
+	// broken.
+	CodeAppNotConfigured  Code = "E_APP_NOT_CONFIGURED"
+	CodeAppUpstreamDenied Code = "E_APP_UPSTREAM_DENIED"
+	CodeAppUnavailable    Code = "E_APP_UNAVAILABLE"
 )
 
 // AllCodes is the published catalog (order is the order shown in OpenAPI).
@@ -55,6 +62,9 @@ var AllCodes = []Code{
 	CodeBandwidthExhausted,
 	CodeUnavailable,
 	CodeInternal,
+	CodeAppNotConfigured,
+	CodeAppUpstreamDenied,
+	CodeAppUnavailable,
 }
 
 // Detail is one machine-readable validation/structure detail.

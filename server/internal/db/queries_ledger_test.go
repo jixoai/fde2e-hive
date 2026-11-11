@@ -524,10 +524,13 @@ func TestAuditReadQueries(t *testing.T) {
 
 	since := pgTimestamptz(now.Add(-150 * time.Minute))
 	until := pgTimestamptz(now.Add(-90 * time.Minute))
+	// Scope to this test's account: the shared dev database may contain
+	// unrelated audit facts (other worktrees' test runs) inside the window.
 	windowed, err := q.ListAuditEventsRead(ctx, sqlcgen.ListAuditEventsReadParams{
-		Since:    since,
-		Until:    until,
-		PageSize: 10,
+		AccountID: &accountA,
+		Since:     since,
+		Until:     until,
+		PageSize:  10,
 	})
 	if err != nil {
 		t.Fatalf("time window: %v", err)
