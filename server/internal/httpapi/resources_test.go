@@ -27,32 +27,8 @@ func promoteToAdmin(t *testing.T, pool *pgxpool.Pool, accountID string) {
 	}
 }
 
-func objectField(t *testing.T, object map[string]any, key string) map[string]any {
-	t.Helper()
-	value, ok := object[key].(map[string]any)
-	if !ok {
-		t.Fatalf("field %q is not an object: %v", key, object)
-	}
-	return value
-}
-
-func stringField(t *testing.T, object map[string]any, key string) string {
-	t.Helper()
-	value, ok := object[key].(string)
-	if !ok {
-		t.Fatalf("field %q is not a string: %v", key, object)
-	}
-	return value
-}
-
-func numberField(t *testing.T, object map[string]any, key string) float64 {
-	t.Helper()
-	value, ok := object[key].(float64)
-	if !ok {
-		t.Fatalf("field %q is not a number: %v", key, object)
-	}
-	return value
-}
+// stringField and numberField live in accounts_test.go (same package); the
+// slice files must not redeclare them.
 
 func itemsField(t *testing.T, body []byte) []any {
 	t.Helper()

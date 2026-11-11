@@ -41,7 +41,9 @@ func TestSessionPolicy(t *testing.T) {
 		want int
 	}{
 		{"/api/overview", http.StatusUnauthorized},
-		{"/api/domains", http.StatusNotFound},
+		// A path that is genuinely not registered must stay a 404 even now that
+		// later slices contribute /api/domains and friends.
+		{"/api/not-a-registered-route", http.StatusNotFound},
 		{"/api/auth/me", http.StatusUnauthorized},
 	}
 	for _, tc := range cases {
