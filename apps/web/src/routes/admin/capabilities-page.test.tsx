@@ -109,6 +109,10 @@ describe("AdminCapabilitiesPage", () => {
     /* 状态语义：已授予 success / 已过期 warning（capability 映射，不自写颜色）。 */
     expect(within(list).getByText("已授予")).toHaveAttribute("data-tone", "success");
     expect(within(list).getByText("已过期")).toHaveAttribute("data-tone", "warning");
+    /* 有效期走共享时间格式（分钟精度，本地时区，不直出 ISO/Invalid Date）。 */
+    expect(
+      within(list).getByText(/来源：邀请码 · 有效至 \d{4}-\d{2}-\d{2} \d{2}:\d{2}$/),
+    ).toBeInTheDocument();
   });
 
   it("回收能力：可逆确认（无需键入）→ DELETE", async () => {

@@ -8,8 +8,7 @@
 // 数据契约：`GET /api/tokens` 一次返回本人全量令牌（后端无分页/all 参数），因此搜索与状态
 // 筛选在**完整数据集**上做（真实筛选，不是假筛选）；作用域 `all` 是导航维度，令牌按账号隔离，
 // 页面显式说明（不伪造全站令牌）。
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { format } from "date-fns";
+import { useCallback, useMemo, useState } from "react";
 import {
   BookOpenIcon,
   ChevronDownIcon,
@@ -26,9 +25,12 @@ import {
 import { toast } from "sonner";
 
 import { ConfirmDestructive } from "@/components/blocks/confirm-destructive";
+import { CopyButton, copyToClipboard } from "@/components/blocks/copy-button";
 import { EmptyState } from "@/components/blocks/empty-state";
 import { ErrorState } from "@/components/blocks/error-state";
+import { ListPageLayout } from "@/components/blocks/list-page-layout";
 import { MobileCardList, MobileCardSkeleton } from "@/components/blocks/mobile-card-list";
+import { OneTimeSecretDialog } from "@/components/blocks/one-time-secret-dialog";
 import { PageHeader } from "@/components/blocks/page-header";
 import { RowActions } from "@/components/blocks/row-actions";
 import { StatusBadge } from "@/components/blocks/status-badge";
@@ -51,12 +53,7 @@ import {
 import { DropdownMenuItem, DropdownMenuSeparator } from "@/components/ui/dropdown-menu";
 import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
-import {
-  InputGroup,
-  InputGroupAddon,
-  InputGroupButton,
-  InputGroupInput,
-} from "@/components/ui/input-group";
+import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
 import {
   Item,
   ItemActions,
@@ -93,6 +90,7 @@ import {
   type CreateTokenResponse,
 } from "@/lib/api";
 import { errorMessage } from "@/lib/errors";
+import { formatDateTime } from "@/lib/format";
 import { useCreateToken, useRevokeToken, useTokens } from "@/lib/hooks";
 import { useListQueryState } from "@/lib/list-params";
 import { useScope } from "@/lib/scope";
@@ -197,19 +195,6 @@ function tokenStatus(token: ApiToken, now: number): TokenStatus {
   return "active";
 }
 
-function formatTime(value: string): string {
-  return format(new Date(value), "yyyy-MM-dd HH:mm");
-}
-
-async function copyText(text: string, label: string): Promise<void> {
-  try {
-    await navigator.clipboard.writeText(text);
-    toast.success(label);
-  } catch {
-    toast.error("复制失败，请手动选择并复制");
-  }
-}
-
 /**
  * 作用域徽章（桌面表格与 390 卡片共用）：一级视图只显示人话，原始标识只进 `title`
  * （移动端无 hover，但一级人话本身已自解释；技术标识另在创建向导「技术标识」折叠可查）。
@@ -284,7 +269,12 @@ export function TokensPage() {
       <RowActions label={`令牌 ${token.name ?? token.id} 的更多操作`} size={size}>
         {token.start ? (
           <>
-            <DropdownMenuItem onClick={() => void copyText(token.start ?? "", "已复制令牌前缀")}>
+            <DropdownMenuItem
+              onClick={() => {
+                /* 菜单项保持 menuitem 语义（不嵌按钮）；复制回执走共享入口。 */
+                void copyToClipboard(token.start ?? "");
+              }}
+            >
               <CopyIcon />
               复制前缀
             </DropdownMenuItem>
@@ -333,236 +323,243 @@ export function TokensPage() {
   );
 
   return (
-    <div className="flex flex-col gap-4">
-      <PageHeader
-        title="API 令牌"
-        description="用于脚本与 CI 免登录调用 Hive API；令牌按账号隔离，可随时吊销。"
-        actions={
-          <Button onClick={() => setCreateOpen(true)}>
-            <PlusIcon data-icon="inline-start" />
-            创建令牌
-          </Button>
-        }
-      />
-
-      <Toolbar>
-        <InputGroup className="max-w-xs">
-          <InputGroupAddon>
-            <SearchIcon />
-          </InputGroupAddon>
-          <InputGroupInput
-            placeholder="搜索名称、前缀或作用域"
-            aria-label="搜索 API 令牌"
-            value={list.searchInput}
-            onChange={(event) => list.setSearchInput(event.target.value)}
+    <>
+      <ListPageLayout
+        header={
+          <PageHeader
+            title="API 令牌"
+            description="用于脚本与 CI 免登录调用 Hive API；令牌按账号隔离，可随时吊销。"
+            actions={
+              <Button onClick={() => setCreateOpen(true)}>
+                <PlusIcon data-icon="inline-start" />
+                创建令牌
+              </Button>
+            }
           />
-        </InputGroup>
-        <Select
-          value={list.status}
-          onValueChange={(value) => list.setStatus(value as TokenStatus | "all")}
-          items={[
-            { label: "全部状态", value: "all" },
-            { label: statusLabel.active, value: "active" },
-            { label: statusLabel.expired, value: "expired" },
-          ]}
-        >
-          <SelectTrigger className="w-36" aria-label="筛选令牌状态">
-            <SelectValue placeholder="全部状态" />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectGroup>
-              <SelectItem value="all">全部状态</SelectItem>
-              <SelectItem value="active">{statusLabel.active}</SelectItem>
-              <SelectItem value="expired">{statusLabel.expired}</SelectItem>
-            </SelectGroup>
-          </SelectContent>
-        </Select>
-        <Button
-          variant="outline"
-          className="ml-auto"
-          onClick={() => void query.refetch()}
-          disabled={query.isFetching}
-        >
-          {query.isFetching ? (
-            <Spinner data-icon="inline-start" />
-          ) : (
-            <RefreshCcwIcon data-icon="inline-start" />
-          )}
-          刷新
-        </Button>
-      </Toolbar>
-
-      {scope === "all" ? (
-        <p className="text-xs text-muted-foreground">
-          全站作用域下令牌列表仍只包含你的令牌——令牌按账号隔离，不存在跨账号令牌视图。
-        </p>
-      ) : null}
-
-      {forbidden ? (
-        <EmptyState
-          icon={<ShieldAlertIcon />}
-          title="需要相应权限"
-          description="当前账号没有访问 API 令牌的权限，请联系管理员确认能力分配。"
-          action={
-            <Button render={<a href="/" />} nativeButton={false}>
-              返回总览
+        }
+        toolbar={
+          <Toolbar>
+            <InputGroup className="max-w-xs">
+              <InputGroupAddon>
+                <SearchIcon />
+              </InputGroupAddon>
+              <InputGroupInput
+                placeholder="搜索名称、前缀或作用域"
+                aria-label="搜索 API 令牌"
+                value={list.searchInput}
+                onChange={(event) => list.setSearchInput(event.target.value)}
+              />
+            </InputGroup>
+            <Select
+              value={list.status}
+              onValueChange={(value) => list.setStatus(value as TokenStatus | "all")}
+              items={[
+                { label: "全部状态", value: "all" },
+                { label: statusLabel.active, value: "active" },
+                { label: statusLabel.expired, value: "expired" },
+              ]}
+            >
+              <SelectTrigger className="w-36" aria-label="筛选令牌状态">
+                <SelectValue placeholder="全部状态" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectGroup>
+                  <SelectItem value="all">全部状态</SelectItem>
+                  <SelectItem value="active">{statusLabel.active}</SelectItem>
+                  <SelectItem value="expired">{statusLabel.expired}</SelectItem>
+                </SelectGroup>
+              </SelectContent>
+            </Select>
+            <Button
+              variant="outline"
+              className="ml-auto"
+              onClick={() => void query.refetch()}
+              disabled={query.isFetching}
+            >
+              {query.isFetching ? (
+                <Spinner data-icon="inline-start" />
+              ) : (
+                <RefreshCcwIcon data-icon="inline-start" />
+              )}
+              刷新
             </Button>
-          }
-        />
-      ) : query.isError ? (
-        <ErrorState
-          title="API 令牌暂时无法加载"
-          message={errorMessage(query.error)}
-          code={query.error instanceof ApiError ? query.error.code : null}
-          onRetry={() => void query.refetch()}
-        />
-      ) : (
-        <>
-          {isMobile ? (
-            /* 390 断点：卡片列表（官方 Item 行；作用域/到期/最近使用一次看全）。 */
-            query.isPending && items.length === 0 ? (
-              <MobileCardSkeleton />
-            ) : filtered.length === 0 ? (
-              emptyView
-            ) : (
-              <MobileCardList>
-                {filtered.map((token) => {
-                  const status = tokenStatus(token, now);
-                  return (
-                    <Item role="listitem" key={token.id} variant="outline">
-                      <ItemContent>
-                        <ItemTitle>{token.name ?? "未命名令牌"}</ItemTitle>
-                        <ItemDescription>
-                          {token.start ? `${token.start}…` : "无前缀"}
-                        </ItemDescription>
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <StatusBadge
-                            tone={toneFor("token", status).tone}
-                            label={statusLabel[status]}
-                          />
-                          <span className="text-xs text-muted-foreground">
-                            {token.expiresAt ? `到期 ${formatTime(token.expiresAt)}` : "不过期"}
-                          </span>
-                        </div>
-                        <ScopeBadges scopes={token.scopes} emptyText="无作用域" />
-                        <p className="text-xs text-muted-foreground">
-                          创建 {formatTime(token.createdAt)} ·{" "}
-                          {token.lastRequest
-                            ? `最近使用 ${formatTime(token.lastRequest)}`
-                            : "从未使用"}
-                        </p>
-                      </ItemContent>
-                      <ItemActions>{renderRowActions(token, "icon-lg")}</ItemActions>
-                    </Item>
-                  );
-                })}
-              </MobileCardList>
-            )
-          ) : (
-          <div className="overflow-hidden rounded-lg border">
-            <Table className="min-w-4xl">
-              <TableCaption className="sr-only">API 令牌列表</TableCaption>
-              <TableHeader className="bg-muted">
-                <TableRow>
-                  <TableHead scope="col">名称</TableHead>
-                  <TableHead scope="col">前缀</TableHead>
-                  <TableHead scope="col">作用域</TableHead>
-                  <TableHead scope="col">创建时间</TableHead>
-                  <TableHead scope="col">最近使用</TableHead>
-                  <TableHead scope="col">到期</TableHead>
-                  <TableHead scope="col" className={STICKY_ACTIONS_HEAD}>
-                    <span className="block text-right">操作</span>
-                  </TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {query.isPending && items.length === 0 ? (
-                  <TableSkeletonRows columns={7} />
-                ) : filtered.length === 0 ? (
-                  <TableStateRow columns={7}>{emptyView}</TableStateRow>
-                ) : (
-                  filtered.map((token) => {
+          </Toolbar>
+        }
+        isEmpty={items.length === 0}
+      >
+
+        {scope === "all" ? (
+          <p className="text-xs text-muted-foreground">
+            全站作用域下令牌列表仍只包含你的令牌——令牌按账号隔离，不存在跨账号令牌视图。
+          </p>
+        ) : null}
+
+        {forbidden ? (
+          <EmptyState
+            icon={<ShieldAlertIcon />}
+            title="需要相应权限"
+            description="当前账号没有访问 API 令牌的权限，请联系管理员确认能力分配。"
+            action={
+              <Button render={<a href="/" />} nativeButton={false}>
+                返回总览
+              </Button>
+            }
+          />
+        ) : query.isError ? (
+          <ErrorState
+            title="API 令牌暂时无法加载"
+            message={errorMessage(query.error)}
+            code={query.error instanceof ApiError ? query.error.code : null}
+            onRetry={() => void query.refetch()}
+          />
+        ) : (
+          <>
+            {isMobile ? (
+              /* 390 断点：卡片列表（官方 Item 行；作用域/到期/最近使用一次看全）。 */
+              query.isPending && items.length === 0 ? (
+                <MobileCardSkeleton />
+              ) : filtered.length === 0 ? (
+                emptyView
+              ) : (
+                <MobileCardList>
+                  {filtered.map((token) => {
                     const status = tokenStatus(token, now);
                     return (
-                      <TableRow key={token.id} className="group">
-                        <TableCell className="font-medium">
-                          {token.name ?? "未命名令牌"}
-                        </TableCell>
-                        <TableCell className="font-mono text-sm text-muted-foreground">
-                          {token.start ? `${token.start}…` : "—"}
-                        </TableCell>
-                        <TableCell>
-                          <ScopeBadges scopes={token.scopes} className="max-w-56" />
-                        </TableCell>
-                        <TableCell className="text-muted-foreground">
-                          {formatTime(token.createdAt)}
-                        </TableCell>
-                        <TableCell className="text-muted-foreground">
-                          {token.lastRequest ? formatTime(token.lastRequest) : "从未使用"}
-                        </TableCell>
-                        <TableCell>
-                          <div className="flex flex-col items-start gap-1">
+                      <Item role="listitem" key={token.id} variant="outline">
+                        <ItemContent>
+                          <ItemTitle>{token.name ?? "未命名令牌"}</ItemTitle>
+                          <ItemDescription>
+                            {token.start ? `${token.start}…` : "无前缀"}
+                          </ItemDescription>
+                          <div className="flex flex-wrap items-center gap-1.5">
                             <StatusBadge
                               tone={toneFor("token", status).tone}
                               label={statusLabel[status]}
                             />
                             <span className="text-xs text-muted-foreground">
-                              {token.expiresAt ? formatTime(token.expiresAt) : "不过期"}
+                              {token.expiresAt ? `到期 ${formatDateTime(token.expiresAt)}` : "不过期"}
                             </span>
                           </div>
-                        </TableCell>
-                        <TableCell className={STICKY_ACTIONS_CELL}>
-                          <div className="flex justify-end">{renderRowActions(token)}</div>
-                        </TableCell>
-                      </TableRow>
+                          <ScopeBadges scopes={token.scopes} emptyText="无作用域" />
+                          <p className="text-xs text-muted-foreground">
+                            创建 {formatDateTime(token.createdAt)} ·{" "}
+                            {token.lastRequest
+                              ? `最近使用 ${formatDateTime(token.lastRequest)}`
+                              : "从未使用"}
+                          </p>
+                        </ItemContent>
+                        <ItemActions>{renderRowActions(token, "icon-lg")}</ItemActions>
+                      </Item>
                     );
-                  })
-                )}
-              </TableBody>
-            </Table>
-          </div>
-          )}
-          <p className="px-1 text-sm text-muted-foreground" aria-live="polite">
-            {isFiltered
-              ? `筛选结果 ${filtered.length} 枚，共 ${items.length} 枚令牌`
-              : `共 ${items.length} 枚令牌`}
-          </p>
+                  })}
+                </MobileCardList>
+              )
+            ) : (
+            <div className="overflow-hidden rounded-lg border">
+              <Table className="min-w-4xl">
+                <TableCaption className="sr-only">API 令牌列表</TableCaption>
+                <TableHeader className="bg-muted">
+                  <TableRow>
+                    <TableHead scope="col">名称</TableHead>
+                    <TableHead scope="col">前缀</TableHead>
+                    <TableHead scope="col">作用域</TableHead>
+                    <TableHead scope="col">创建时间</TableHead>
+                    <TableHead scope="col">最近使用</TableHead>
+                    <TableHead scope="col">到期</TableHead>
+                    <TableHead scope="col" className={STICKY_ACTIONS_HEAD}>
+                      <span className="block text-right">操作</span>
+                    </TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {query.isPending && items.length === 0 ? (
+                    <TableSkeletonRows columns={7} />
+                  ) : filtered.length === 0 ? (
+                    <TableStateRow columns={7}>{emptyView}</TableStateRow>
+                  ) : (
+                    filtered.map((token) => {
+                      const status = tokenStatus(token, now);
+                      return (
+                        <TableRow key={token.id} className="group">
+                          <TableCell className="font-medium">
+                            {token.name ?? "未命名令牌"}
+                          </TableCell>
+                          <TableCell className="font-mono text-sm text-muted-foreground">
+                            {token.start ? `${token.start}…` : "—"}
+                          </TableCell>
+                          <TableCell>
+                            <ScopeBadges scopes={token.scopes} className="max-w-56" />
+                          </TableCell>
+                          <TableCell className="text-muted-foreground">
+                            {formatDateTime(token.createdAt)}
+                          </TableCell>
+                          <TableCell className="text-muted-foreground">
+                            {token.lastRequest ? formatDateTime(token.lastRequest) : "从未使用"}
+                          </TableCell>
+                          <TableCell>
+                            <div className="flex flex-col items-start gap-1">
+                              <StatusBadge
+                                tone={toneFor("token", status).tone}
+                                label={statusLabel[status]}
+                              />
+                              <span className="text-xs text-muted-foreground">
+                                {token.expiresAt ? formatDateTime(token.expiresAt) : "不过期"}
+                              </span>
+                            </div>
+                          </TableCell>
+                          <TableCell className={STICKY_ACTIONS_CELL}>
+                            <div className="flex justify-end">{renderRowActions(token)}</div>
+                          </TableCell>
+                        </TableRow>
+                      );
+                    })
+                  )}
+                </TableBody>
+              </Table>
+            </div>
+            )}
+            <p className="px-1 text-sm text-muted-foreground" aria-live="polite">
+              {isFiltered
+                ? `筛选结果 ${filtered.length} 枚，共 ${items.length} 枚令牌`
+                : `共 ${items.length} 枚令牌`}
+            </p>
 
-          <Card>
-            <CardHeader>
-              <CardTitle className="flex items-center gap-2">
-                <BookOpenIcon aria-hidden="true" />
-                使用说明与安全边界
-              </CardTitle>
-              <CardDescription>
-                令牌让脚本以你的身份访问 Hive API；按用途单独创建，权限只给到够用为止。
-              </CardDescription>
-            </CardHeader>
-            <CardContent className="flex flex-col gap-4">
-              <div className="flex flex-col gap-2">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-sm font-medium">在脚本或 CI 中携带令牌</span>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={() => void copyText(TOKEN_USAGE_SNIPPET, "已复制调用示例")}
-                  >
-                    <CopyIcon data-icon="inline-start" />
-                    复制
-                  </Button>
+            <Card>
+              <CardHeader>
+                <CardTitle className="flex items-center gap-2">
+                  <BookOpenIcon aria-hidden="true" />
+                  使用说明与安全边界
+                </CardTitle>
+                <CardDescription>
+                  令牌让脚本以你的身份访问 Hive API；按用途单独创建，权限只给到够用为止。
+                </CardDescription>
+              </CardHeader>
+              <CardContent className="flex flex-col gap-4">
+                <div className="flex flex-col gap-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-sm font-medium">在脚本或 CI 中携带令牌</span>
+                    <CopyButton
+                      value={TOKEN_USAGE_SNIPPET}
+                      label="复制调用示例"
+                      variant="outline"
+                      size="sm"
+                      showLabel
+                    />
+                  </div>
+                  <Textarea readOnly rows={5} value={TOKEN_USAGE_SNIPPET} aria-label="令牌调用示例" />
                 </div>
-                <Textarea readOnly rows={5} value={TOKEN_USAGE_SNIPPET} aria-label="令牌调用示例" />
-              </div>
-              <div className="flex flex-col gap-1.5 text-sm text-muted-foreground">
-                <p>令牌只能调用作用域覆盖的接口：读取类可查看，管理类可修改。</p>
-                <p>每套脚本或 CI 单独创建一枚；泄漏后立即吊销，吊销即刻返回 401。</p>
-                <p>把令牌放进 CI Secret 或环境变量，不要写进仓库或日志。</p>
-                <p>到期后自动失效；需要继续使用时重新创建并替换旧令牌。</p>
-              </div>
-            </CardContent>
-          </Card>
-        </>
-      )}
+                <div className="flex flex-col gap-1.5 text-sm text-muted-foreground">
+                  <p>令牌只能调用作用域覆盖的接口：读取类可查看，管理类可修改。</p>
+                  <p>每套脚本或 CI 单独创建一枚；泄漏后立即吊销，吊销即刻返回 401。</p>
+                  <p>把令牌放进 CI Secret 或环境变量，不要写进仓库或日志。</p>
+                  <p>到期后自动失效；需要继续使用时重新创建并替换旧令牌。</p>
+                </div>
+              </CardContent>
+            </Card>
+          </>
+        )}
+
+      </ListPageLayout>
 
       <CreateTokenDialog
         open={createOpen}
@@ -602,7 +599,7 @@ export function TokensPage() {
           });
         }}
       />
-    </div>
+    </>
   );
 }
 
@@ -989,25 +986,6 @@ function CreatedTokenDialog({
   onOpenChange: (open: boolean) => void;
 }) {
   const [verify, setVerify] = useState<VerifyState>({ state: "idle" });
-  const tokenInputRef = useRef<HTMLInputElement>(null);
-
-  /* 明文输入被对话框自动聚焦后浏览器会滚到尾部——归位到开头，保证「前缀先可见」。 */
-  useEffect(() => {
-    if (!result) return;
-    const input = tokenInputRef.current;
-    if (!input) return;
-    input.setSelectionRange(0, 0);
-    const frame = window.requestAnimationFrame(() => {
-      input.scrollLeft = 0;
-    });
-    const timer = window.setTimeout(() => {
-      input.scrollLeft = 0;
-    }, 80);
-    return () => {
-      window.cancelAnimationFrame(frame);
-      window.clearTimeout(timer);
-    };
-  }, [result]);
 
   const close = (open: boolean) => {
     if (!open) setVerify({ state: "idle" });
@@ -1030,103 +1008,71 @@ function CreatedTokenDialog({
   };
 
   return (
-    <Dialog open={result !== null} onOpenChange={close}>
-      <DialogContent className="sm:max-w-xl">
-        <DialogHeader>
-          <DialogTitle>令牌已创建</DialogTitle>
-          <DialogDescription>
-            这是「{result?.apiKey.name ?? "令牌"}」的明文凭据；请复制到脚本或 CI 的安全存储中。
-          </DialogDescription>
-        </DialogHeader>
-        {result ? (
-          <div className="flex flex-col gap-4">
-            <Alert>
-              <TriangleAlertIcon />
-              <AlertTitle>仅显示一次</AlertTitle>
-              <AlertDescription>
-                关闭后无法再次查看，请复制并通过安全渠道妥善保存；遗失后只能吊销并重新创建。
-              </AlertDescription>
-            </Alert>
-            <Field>
-              <FieldLabel htmlFor="token-plaintext">令牌明文</FieldLabel>
-              <InputGroup>
-                <InputGroupInput
-                  id="token-plaintext"
-                  ref={tokenInputRef}
-                  readOnly
-                  className="font-mono"
-                  value={result.token}
-                  aria-label="令牌明文"
-                  onFocus={(event) => {
-                    event.currentTarget.setSelectionRange(0, 0);
-                    event.currentTarget.scrollLeft = 0;
-                  }}
-                />
-                <InputGroupAddon align="inline-end">
-                  <InputGroupButton
-                    aria-label="复制令牌"
-                    onClick={() => void copyText(result.token, "已复制令牌")}
-                  >
-                    <CopyIcon />
-                    复制
-                  </InputGroupButton>
-                </InputGroupAddon>
-              </InputGroup>
-              <FieldDescription>
-                前缀 <span className="font-mono">{result.apiKey.start ?? "—"}…</span>；过期时间{" "}
-                {result.apiKey.expiresAt ? formatTime(result.apiKey.expiresAt) : "不过期"}。
-              </FieldDescription>
-            </Field>
+    <OneTimeSecretDialog
+      open={result !== null}
+      onOpenChange={close}
+      title="令牌已创建"
+      description={
+        <>这是「{result?.apiKey.name ?? "令牌"}」的明文凭据；请复制到脚本或 CI 的安全存储中。</>
+      }
+      fields={
+        result ? [{ label: "令牌明文", value: result.token, copyLabel: "复制令牌" }] : []
+      }
+      note="关闭后无法再次查看，请复制并通过安全渠道妥善保存；遗失后只能吊销并重新创建。"
+      confirmLabel="我已妥善保存"
+    >
+      {result ? (
+        <>
+          <p className="text-sm text-muted-foreground">
+            前缀 <span className="font-mono">{result.apiKey.start ?? "—"}…</span>；过期时间{" "}
+            {result.apiKey.expiresAt ? formatDateTime(result.apiKey.expiresAt) : "不过期"}。
+          </p>
 
-            <div className="flex flex-col gap-2 rounded-lg border bg-muted/40 p-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="text-sm font-medium">校验令牌</span>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => void runVerify()}
-                  disabled={verify.state === "checking"}
-                >
-                  {verify.state === "checking" ? (
-                    <Spinner data-icon="inline-start" />
-                  ) : (
-                    <ShieldCheckIcon data-icon="inline-start" />
-                  )}
-                  校验令牌
-                </Button>
-              </div>
-              <div aria-live="polite">
-                {verify.state === "idle" ? (
-                  <p className="text-sm text-muted-foreground">
-                    用此令牌调用 <span className="font-mono">/api/auth/me</span>
-                    （不携带浏览器登录态），验证它能独立访问 Hive API。
-                  </p>
-                ) : verify.state === "checking" ? (
-                  <p className="text-sm text-muted-foreground">正在校验…</p>
-                ) : verify.state === "ok" ? (
-                  <Alert>
-                    <ShieldCheckIcon />
-                    <AlertTitle>校验通过</AlertTitle>
-                    <AlertDescription>
-                      令牌有效：已以账户「{verify.username}」成功读取身份，携带{" "}
-                      {verify.capabilityCount} 项能力。
-                    </AlertDescription>
-                  </Alert>
+          <div className="flex flex-col gap-2 rounded-lg border bg-muted/40 p-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-sm font-medium">校验令牌</span>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => void runVerify()}
+                disabled={verify.state === "checking"}
+              >
+                {verify.state === "checking" ? (
+                  <Spinner data-icon="inline-start" />
                 ) : (
-                  <Alert variant="destructive">
-                    <ShieldAlertIcon />
-                    <AlertTitle>校验失败</AlertTitle>
-                    <AlertDescription>{verify.message}</AlertDescription>
-                  </Alert>
+                  <ShieldCheckIcon data-icon="inline-start" />
                 )}
-              </div>
+                校验令牌
+              </Button>
+            </div>
+            <div aria-live="polite">
+              {verify.state === "idle" ? (
+                <p className="text-sm text-muted-foreground">
+                  用此令牌调用 <span className="font-mono">/api/auth/me</span>
+                  （不携带浏览器登录态），验证它能独立访问 Hive API。
+                </p>
+              ) : verify.state === "checking" ? (
+                <p className="text-sm text-muted-foreground">正在校验…</p>
+              ) : verify.state === "ok" ? (
+                <Alert>
+                  <ShieldCheckIcon />
+                  <AlertTitle>校验通过</AlertTitle>
+                  <AlertDescription>
+                    令牌有效：已以账户「{verify.username}」成功读取身份，携带{" "}
+                    {verify.capabilityCount} 项能力。
+                  </AlertDescription>
+                </Alert>
+              ) : (
+                <Alert variant="destructive">
+                  <ShieldAlertIcon />
+                  <AlertTitle>校验失败</AlertTitle>
+                  <AlertDescription>{verify.message}</AlertDescription>
+                </Alert>
+              )}
             </div>
           </div>
-        ) : null}
-        <DialogFooter>
-          <Button onClick={() => close(false)}>我已妥善保存</Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+        </>
+      ) : null}
+    </OneTimeSecretDialog>
   );
 }

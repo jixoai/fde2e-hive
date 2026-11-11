@@ -21,14 +21,35 @@ export const COPY_FAILURE_MESSAGE = "复制失败，请手动选择并复制";
 /** 图标状态回退时长：足够看清「已复制」勾选，又不长期抢占用户注意力。 */
 const COPIED_RESET_MS = 2000;
 
+/**
+ * 写入剪贴板并给出统一回执（成功/失败 toast 文案单源）。
+ *
+ * 供按钮件（`CopyButton` / `CopyableId`）与非按钮入口（命令面板动作、危险操作键入复制）
+ * 共用：任何复制入口都走这里，页面/组件不再各写一份 try/catch 与 toast 文案。
+ * `navigator.clipboard` 不可用（非安全上下文/旧浏览器）走失败兜底，不抛未处理异常。
+ *
+ * @returns 是否写入成功；回执已由本函数负责，调用方一般无需再分支提示。
+ */
+export async function copyToClipboard(value: string): Promise<boolean> {
+  try {
+    const clipboard = typeof navigator === "undefined" ? null : navigator.clipboard;
+    if (!clipboard?.writeText) throw new Error("clipboard-unavailable");
+    await clipboard.writeText(value);
+    toast.success(COPY_SUCCESS_MESSAGE);
+    return true;
+  } catch {
+    toast.error(COPY_FAILURE_MESSAGE);
+    return false;
+  }
+}
+
 type CopyFeedback = {
   copied: boolean;
   copy: () => Promise<boolean>;
 };
 
 /**
- * 复制 + 成功/失败回执（两个复制件共用，避免各写一份 try/catch 与 toast）。
- * `navigator.clipboard` 不可用（非安全上下文/旧浏览器）走失败兜底，不抛未处理异常。
+ * 复制 + 图标状态反馈（两个复制件共用，避免各写一份剪贴板逻辑与 toast）。
  */
 function useCopyFeedback(value: string): CopyFeedback {
   const [copied, setCopied] = useState(false);
@@ -42,20 +63,15 @@ function useCopyFeedback(value: string): CopyFeedback {
   );
 
   const copy = useCallback(async (): Promise<boolean> => {
-    try {
-      const clipboard = typeof navigator === "undefined" ? null : navigator.clipboard;
-      if (!clipboard?.writeText) throw new Error("clipboard-unavailable");
-      await clipboard.writeText(value);
-      toast.success(COPY_SUCCESS_MESSAGE);
-      setCopied(true);
-      if (timer.current !== null) window.clearTimeout(timer.current);
-      timer.current = window.setTimeout(() => setCopied(false), COPIED_RESET_MS);
-      return true;
-    } catch {
-      toast.error(COPY_FAILURE_MESSAGE);
+    const ok = await copyToClipboard(value);
+    if (!ok) {
       setCopied(false);
       return false;
     }
+    setCopied(true);
+    if (timer.current !== null) window.clearTimeout(timer.current);
+    timer.current = window.setTimeout(() => setCopied(false), COPIED_RESET_MS);
+    return true;
   }, [value]);
 
   return { copied, copy };

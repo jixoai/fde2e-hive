@@ -16,8 +16,10 @@ import {
   SearchIcon,
   UsersIcon,
 } from "lucide-react";
-import { toast } from "sonner";
 
+import { copyToClipboard } from "@/components/blocks/copy-button";
+import { visibleNavGroups } from "@/components/blocks/nav-items";
+import { Button } from "@/components/ui/button";
 import {
   Command,
   CommandDialog,
@@ -29,9 +31,7 @@ import {
   CommandSeparator,
   CommandShortcut,
 } from "@/components/ui/command";
-import { Button } from "@/components/ui/button";
 import { Kbd, KbdGroup } from "@/components/ui/kbd";
-import { visibleNavGroups } from "@/components/blocks/nav-items";
 import { useAdminAccounts, useDebouncedValue } from "@/lib/hooks";
 import { useScope } from "@/lib/scope";
 import type { Account } from "@/lib/api";
@@ -166,10 +166,7 @@ export function CommandPalette({
                 value="复制当前身份 用户名"
                 onSelect={() =>
                   run(() => {
-                    void navigator.clipboard
-                      .writeText(account.username ?? "")
-                      .then(() => toast.success("已复制用户名"))
-                      .catch(() => toast.error("复制失败，请手动选择复制"));
+                    void copyToClipboard(account.username ?? "");
                   })
                 }
               >

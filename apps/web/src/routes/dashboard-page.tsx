@@ -12,7 +12,6 @@
 // `/api/accounts/sub`、`/api/tokens`、`/api/tunnels/options`、`/api/audit`）。无数据源的区块
 // （TURN 日额度）不在总览占位——相关说明归 WebRTC 页；**不造**假指标、不自动签发 TURN 凭证。
 import type * as React from "react";
-import { format } from "date-fns";
 import {
   CableIcon,
   ChevronDownIcon,
@@ -59,6 +58,7 @@ import { Separator } from "@/components/ui/separator";
 import { Skeleton } from "@/components/ui/skeleton";
 import { auditSummary, auditTypeLabel, auditTypeTone } from "@/lib/audit-format";
 import { errorInfo } from "@/lib/errors";
+import { formatDateTime } from "@/lib/format";
 import {
   useAudit,
   useDomains,
@@ -77,10 +77,6 @@ const KIND_LABEL: Record<string, string> = {
 };
 
 const RECENT_LIMIT = 5;
-
-function formatTime(value: string): string {
-  return format(new Date(value), "yyyy-MM-dd HH:mm");
-}
 
 /** 角色枚举 → 人话（原始 role 值只出现在「技术信息」）。 */
 function roleLabel(role: string | null | undefined): string {
@@ -356,7 +352,7 @@ export function DashboardPage() {
                     : "未分配"}
                 </dd>
                 <dt className="text-muted-foreground">加入时间</dt>
-                <dd>{account ? formatTime(account.createdAt) : "—"}</dd>
+                <dd>{account ? formatDateTime(account.createdAt) : "—"}</dd>
               </dl>
             </CollapsibleContent>
           </Collapsible>
@@ -601,7 +597,7 @@ export function DashboardPage() {
                             ) : null}
                           </ItemTitle>
                           <ItemDescription>
-                            {formatTime(event.createdAt)}
+                            {formatDateTime(event.createdAt)}
                             {" · "}
                             {event.actor?.username ?? "系统"}
                           </ItemDescription>

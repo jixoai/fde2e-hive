@@ -71,10 +71,14 @@ describe("AdminInvitesPage", () => {
     vi.stubGlobal("fetch", fetchMock);
     renderPage();
 
-    /* 邀请码默认打码（首尾段可见），完整码通过复制按钮的 aria-label 提供 */
+    /* 邀请码默认打码（首尾段可见）；复制按钮读屏名不带完整码（不能从 aria-label 漏出打码值） */
     expect(await screen.findByText("HIVE-••••-0001")).toBeInTheDocument();
     expect(screen.getByText("HIVE-••••-0002")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "复制邀请码 HIVE-AAAA-0001" })).toBeInTheDocument();
+    const copyButtons = screen.getAllByRole("button", { name: "复制邀请码" });
+    expect(copyButtons).toHaveLength(2);
+    expect(
+      copyButtons.every((button) => button.getAttribute("aria-label") === "复制邀请码"),
+    ).toBe(true);
     expect(screen.getByText("有效")).toBeInTheDocument();
     expect(screen.getByText("已吊销")).toBeInTheDocument();
   });

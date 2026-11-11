@@ -216,6 +216,38 @@ describe("AdminAccountsPage", () => {
     expect(await screen.findByText("新的初始密码")).toBeInTheDocument();
     expect(screen.getByText("仅显示一次")).toBeInTheDocument();
     expect(screen.getByDisplayValue(oneTime)).toBeInTheDocument();
+    /* 共享一次性凭据件（OneTimeSecretDialog）：字段复制入口统一。 */
+    expect(screen.getByRole("button", { name: "复制初始密码" })).toBeInTheDocument();
+  });
+
+  it("创建账户：成功后一次性出示用户名与初始密码（仅显示一次）", async () => {
+    const oneTime = "init-7c3d";
+    fetchMock.mockImplementation((input, init) => {
+      const url = String(input);
+      if (url === "/api/admin/accounts" && (init as RequestInit | undefined)?.method === "POST") {
+        return Promise.resolve(
+          json({
+            account: account({ id: "u9", username: "erin", displayName: "Erin" }),
+            initialPassword: oneTime,
+            generated: true,
+          }),
+        );
+      }
+      return Promise.resolve(json(PAGE));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    renderPage();
+
+    fireEvent.click(await screen.findByRole("button", { name: "创建账户" }));
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.change(within(dialog).getByLabelText("用户名"), { target: { value: "erin" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "创建账户" }));
+
+    expect(await screen.findByText("账户已创建")).toBeInTheDocument();
+    expect(screen.getByText("仅显示一次")).toBeInTheDocument();
+    expect(screen.getByDisplayValue("erin")).toBeInTheDocument();
+    expect(screen.getByDisplayValue(oneTime)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "复制初始密码" })).toBeInTheDocument();
   });
 
   it("本页内状态筛选：选「已禁用」只保留被禁用账户", async () => {

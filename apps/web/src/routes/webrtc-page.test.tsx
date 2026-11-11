@@ -150,7 +150,7 @@ describe("WebrtcPage", () => {
     expect(screen.getByText("有效")).toBeInTheDocument();
     expect(screen.getByText(/3 \/ 200/)).toBeInTheDocument();
     expect(screen.getByText(/当前活跃凭证 1 个/)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /复制 JSON/ })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "复制 iceServers JSON" })).toBeEnabled();
 
     // 用法片段就位，且为占位说明（不含真实凭据）
     expect(screen.getByText("omni：设置 → 网络")).toBeInTheDocument();
@@ -168,7 +168,7 @@ describe("WebrtcPage", () => {
     await waitFor(() => {
       expect(screen.getByLabelText("iceServers JSON")).toBeInTheDocument();
     });
-    fireEvent.click(screen.getByRole("button", { name: /复制 JSON/ }));
+    fireEvent.click(screen.getByRole("button", { name: "复制 iceServers JSON" }));
 
     await waitFor(() => {
       expect(writeText).toHaveBeenCalledTimes(1);
@@ -188,7 +188,7 @@ describe("WebrtcPage", () => {
       expect(screen.getAllByText("已过期").length).toBeGreaterThan(0);
     });
     expect(screen.getByText(/凭证已过期，请重新获取/)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /复制 JSON/ })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "复制 iceServers JSON" })).toBeDisabled();
   });
 
   it("429 日额度：配额文案 + 退避倒计时且重试按钮禁用", async () => {

@@ -104,6 +104,8 @@ describe("DashboardPage", () => {
     expect(await screen.findByText("登录成功")).toBeInTheDocument();
     const recentList = screen.getByRole("list");
     expect(within(recentList).getAllByRole("listitem")).toHaveLength(1);
+    /* 时间展示走共享 `lib/format`：分钟精度（本地时区，不铺 ISO/Invalid Date） */
+    expect(within(recentList).getByText(/\d{4}-\d{2}-\d{2} \d{2}:\d{2}/)).toBeInTheDocument();
     expect(screen.getByText("查看审计日志").closest("a")).toHaveAttribute("href", "/audit");
   });
 

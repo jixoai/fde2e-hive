@@ -12,7 +12,6 @@
 // 危险操作分级（§3.1）：禁用账户＝可逆确认（含影响面，无需键入）；重置密码＝type-to-confirm 用户名
 //   （半可逆·吊销全部会话），结果一次性明文（仅显示一次）。
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
-import { format } from "date-fns";
 import { Link, useNavigate, useSearchParams } from "react-router";
 import {
   BanIcon,
@@ -22,14 +21,12 @@ import {
   ChevronsLeftIcon,
   ChevronsRightIcon,
   Columns3Icon,
-  CopyIcon,
   EllipsisIcon,
   EyeIcon,
   InfoIcon,
   RefreshCcwIcon,
   SearchIcon,
   SparklesIcon,
-  TriangleAlertIcon,
   UnlockIcon,
   UserPlusIcon,
 } from "lucide-react";
@@ -47,7 +44,9 @@ import { z } from "zod";
 
 import { ConfirmDestructive } from "@/components/blocks/confirm-destructive";
 import { ErrorState } from "@/components/blocks/error-state";
+import { ListPageLayout } from "@/components/blocks/list-page-layout";
 import { MobileCardList, MobileCardSkeleton } from "@/components/blocks/mobile-card-list";
+import { OneTimeSecretDialog } from "@/components/blocks/one-time-secret-dialog";
 import { PageHeader } from "@/components/blocks/page-header";
 import { StatusBadge } from "@/components/blocks/status-badge";
 import { TableSkeletonRows } from "@/components/blocks/table-states";
@@ -79,7 +78,6 @@ import { Input } from "@/components/ui/input";
 import {
   InputGroup,
   InputGroupAddon,
-  InputGroupButton,
   InputGroupInput,
 } from "@/components/ui/input-group";
 import {
@@ -111,6 +109,7 @@ import {
 import { useIsMobile } from "@/hooks/use-mobile";
 import { ApiError, type AdminAccount } from "@/lib/api";
 import { errorMessage } from "@/lib/errors";
+import { formatDateTime } from "@/lib/format";
 import {
   useAdminAccounts,
   useAdminBanAccount,
@@ -127,15 +126,6 @@ const features = tableFeatures({ columnVisibilityFeature });
 const usernameSchema = z
   .string()
   .regex(/^[a-z0-9]{3,30}$/, "用户名须为 3-30 位小写字母或数字");
-
-async function copyText(text: string) {
-  try {
-    await navigator.clipboard.writeText(text);
-    toast.success("已复制到剪贴板");
-  } catch {
-    toast.error("复制失败，请手动选择并复制");
-  }
-}
 
 const createdViaLabel: Record<string, string> = {
   open: "开放注册",
@@ -384,9 +374,7 @@ export function AdminAccountsPage() {
       columnHelper.accessor("createdAt", {
         header: "创建时间",
         cell: ({ row }) => (
-          <span className="text-muted-foreground">
-            {format(new Date(row.original.createdAt), "yyyy-MM-dd HH:mm")}
-          </span>
+          <span className="text-muted-foreground">{formatDateTime(row.original.createdAt)}</span>
         ),
       }),
       columnHelper.display({
@@ -436,8 +424,9 @@ export function AdminAccountsPage() {
     </Empty>
   );
 
-  return (
-    <>
+  /* 页头区：标题/主操作 + 作用域语义说明（同属页面头语境，随骨架 header 槽位渲染）。 */
+  const header = (
+    <div className="flex flex-col gap-4">
       <PageHeader
         title="账户管理"
         description="全站账号视图：管理所有账户的详情、状态、角色、能力与登录凭证。"
@@ -469,277 +458,288 @@ export function AdminAccountsPage() {
           )}
         </AlertDescription>
       </Alert>
+    </div>
+  );
 
-      <Toolbar>
-        <InputGroup className="max-w-xs">
-          <InputGroupAddon>
-            <SearchIcon />
-          </InputGroupAddon>
-          <InputGroupInput
-            placeholder="搜索用户名 / 显示名"
-            aria-label="搜索账户"
-            value={search}
-            onChange={(event) => {
-              setSearch(event.target.value);
-              setSearchParams(event.target.value ? { search: event.target.value } : {}, {
-                replace: true,
-              });
-            }}
-          />
-        </InputGroup>
-        <Select
-          value={statusFilter}
-          onValueChange={(value) => setStatusFilter(value as StatusFilter)}
-          items={STATUS_OPTIONS}
-        >
-          <SelectTrigger size="sm" className="w-32" aria-label="按状态筛选">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectGroup>
-              {STATUS_OPTIONS.map((option) => (
-                <SelectItem key={option.value} value={option.value}>
-                  {option.label}
-                </SelectItem>
-              ))}
-            </SelectGroup>
-          </SelectContent>
-        </Select>
-        <Select
-          value={viaFilter}
-          onValueChange={(value) => setViaFilter(value as ViaFilter)}
-          items={VIA_OPTIONS}
-        >
-          <SelectTrigger size="sm" className="w-36" aria-label="按注册方式筛选">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectGroup>
-              {VIA_OPTIONS.map((option) => (
-                <SelectItem key={option.value} value={option.value}>
-                  {option.label}
-                </SelectItem>
-              ))}
-            </SelectGroup>
-          </SelectContent>
-        </Select>
-        {/* 列显隐只作用于表格；390 卡片固定展示主字段，故窄屏隐藏该控件。 */}
-        <div className="hidden md:block">
-          <DropdownMenu>
-            <DropdownMenuTrigger render={<Button variant="outline" size="sm" />}>
-              <Columns3Icon data-icon="inline-start" />
-              列
-              <ChevronDownIcon data-icon="inline-end" />
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-36">
-              <DropdownMenuGroup>
-                {table
-                  .getAllColumns()
-                  .filter((column) => column.getCanHide())
-                  .map((column) => (
-                    <DropdownMenuCheckboxItem
-                      key={column.id}
-                      checked={column.getIsVisible()}
-                      onCheckedChange={(value) => column.toggleVisibility(!!value)}
-                    >
-                      {COLUMN_LABELS[column.id] ?? column.id}
-                    </DropdownMenuCheckboxItem>
-                  ))}
-              </DropdownMenuGroup>
-            </DropdownMenuContent>
-          </DropdownMenu>
-        </div>
-      </Toolbar>
-
-      {query.isError ? (
-        <ErrorState
-          title="账户列表暂时无法加载"
-          message={errorMessage(query.error)}
-          onRetry={() => void query.refetch()}
+  const toolbar = (
+    <Toolbar>
+      <InputGroup className="max-w-xs">
+        <InputGroupAddon>
+          <SearchIcon />
+        </InputGroupAddon>
+        <InputGroupInput
+          placeholder="搜索用户名 / 显示名"
+          aria-label="搜索账户"
+          value={search}
+          onChange={(event) => {
+            setSearch(event.target.value);
+            setSearchParams(event.target.value ? { search: event.target.value } : {}, {
+              replace: true,
+            });
+          }}
         />
-      ) : (
-        <>
-          {isMobile ? (
-            /* 390 断点：卡片列表（字段少、逐条卡片比横滚可读；官方 Item 行）。 */
-            query.isPending && items.length === 0 ? (
-              <MobileCardSkeleton />
-            ) : rows.length === 0 ? (
-              emptyView
-            ) : (
-              <MobileCardList>
-                {rows.map((row) => {
-                  const account = row.original;
-                  return (
-                    <Item role="listitem" key={row.id} variant="outline">
-                      <ItemContent>
-                        <ItemTitle className="font-mono">{account.username}</ItemTitle>
-                        <ItemDescription>{account.displayName}</ItemDescription>
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          {statusBadge(account)}
-                          {roleBadge(account.role)}
-                          <span className="text-xs text-muted-foreground">
-                            {account.capabilities.length === 0
-                              ? "无能力"
-                              : `${account.capabilities.length} 项能力`}
-                          </span>
-                          <span className="text-xs text-muted-foreground">
-                            {createdViaLabel[account.createdVia ?? ""] ?? "未知"}
-                          </span>
-                        </div>
-                        <p className="text-xs text-muted-foreground">
-                          创建 {format(new Date(account.createdAt), "yyyy-MM-dd HH:mm")}
-                        </p>
-                      </ItemContent>
-                      <ItemActions>{renderRowActions(account, "icon-lg")}</ItemActions>
-                    </Item>
-                  );
-                })}
-              </MobileCardList>
-            )
-          ) : (
-            <>
-              <div className="overflow-hidden rounded-lg border">
-                <Table className="min-w-2xl">
-                  <TableCaption className="sr-only">全站账户列表</TableCaption>
-                  <TableHeader className="bg-muted">
-                    {table.getHeaderGroups().map((headerGroup) => (
-                      <TableRow key={headerGroup.id}>
-                        {headerGroup.headers.map((header) => (
-                          <TableHead
-                            key={header.id}
-                            scope="col"
-                            colSpan={header.colSpan}
-                            className={
-                              header.column.id === "actions" ? STICKY_ACTIONS_HEAD : undefined
-                            }
-                          >
-                            {header.isPlaceholder ? null : <FlexRender header={header} />}
-                          </TableHead>
-                        ))}
-                      </TableRow>
-                    ))}
-                  </TableHeader>
-                  <TableBody>
-                    {query.isPending && items.length === 0 ? (
-                      /* 骨架逐列同形（与真实列宽节奏一致），避免整行长条与加载后列结构跳变。 */
-                      <TableSkeletonRows
-                        columns={columns.length}
-                        widths={["w-40", "w-16", "w-20", "w-12", "w-24", "w-28", "w-8"]}
-                      />
-                    ) : rows.length === 0 ? (
-                      <TableRow>
-                        <TableCell colSpan={columns.length} className="whitespace-normal">
-                          {emptyView}
-                        </TableCell>
-                      </TableRow>
-                    ) : (
-                      rows.map((row) => (
-                        <TableRow key={row.id} className="group">
-                          {row.getVisibleCells().map((cell) => (
-                            <TableCell
-                              key={cell.id}
-                              className={
-                                cell.column.id === "actions" ? STICKY_ACTIONS_CELL : undefined
-                              }
-                            >
-                              <FlexRender cell={cell} />
-                            </TableCell>
-                          ))}
-                        </TableRow>
-                      ))
-                    )}
-                  </TableBody>
-                </Table>
-              </div>
-            </>
-          )}
+      </InputGroup>
+      <Select
+        value={statusFilter}
+        onValueChange={(value) => setStatusFilter(value as StatusFilter)}
+        items={STATUS_OPTIONS}
+      >
+        <SelectTrigger size="sm" className="w-32" aria-label="按状态筛选">
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          <SelectGroup>
+            {STATUS_OPTIONS.map((option) => (
+              <SelectItem key={option.value} value={option.value}>
+                {option.label}
+              </SelectItem>
+            ))}
+          </SelectGroup>
+        </SelectContent>
+      </Select>
+      <Select
+        value={viaFilter}
+        onValueChange={(value) => setViaFilter(value as ViaFilter)}
+        items={VIA_OPTIONS}
+      >
+        <SelectTrigger size="sm" className="w-36" aria-label="按注册方式筛选">
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          <SelectGroup>
+            {VIA_OPTIONS.map((option) => (
+              <SelectItem key={option.value} value={option.value}>
+                {option.label}
+              </SelectItem>
+            ))}
+          </SelectGroup>
+        </SelectContent>
+      </Select>
+      {/* 列显隐只作用于表格；390 卡片固定展示主字段，故窄屏隐藏该控件。 */}
+      <div className="hidden md:block">
+        <DropdownMenu>
+          <DropdownMenuTrigger render={<Button variant="outline" size="sm" />}>
+            <Columns3Icon data-icon="inline-start" />
+            列
+            <ChevronDownIcon data-icon="inline-end" />
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className="w-36">
+            <DropdownMenuGroup>
+              {table
+                .getAllColumns()
+                .filter((column) => column.getCanHide())
+                .map((column) => (
+                  <DropdownMenuCheckboxItem
+                    key={column.id}
+                    checked={column.getIsVisible()}
+                    onCheckedChange={(value) => column.toggleVisibility(!!value)}
+                  >
+                    {COLUMN_LABELS[column.id] ?? column.id}
+                  </DropdownMenuCheckboxItem>
+                ))}
+            </DropdownMenuGroup>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </div>
+    </Toolbar>
+  );
 
-          <div className="flex items-center justify-between px-1">
-            <div className="hidden flex-1 text-sm text-muted-foreground lg:flex" aria-live="polite">
-              {query.isFetching && items.length > 0 ? (
-                <span className="inline-flex items-center gap-1">
-                  <Spinner className="size-3" /> 刷新中
-                </span>
-              ) : filtersActive ? (
-                `筛选后本页 ${filteredItems.length} 条 · 共 ${total} 条`
-              ) : (
-                `第 ${total === 0 ? 0 : (page - 1) * pageSize + 1}-${Math.min(page * pageSize, total)} 条，共 ${total} 条`
-              )}
-            </div>
-            <div className="flex w-full items-center gap-8 lg:w-fit">
-              <div className="hidden items-center gap-2 lg:flex">
-                <Label htmlFor="rows-per-page" className="text-sm font-medium">
-                  每页
-                </Label>
-                <Select
-                  value={`${pageSize}`}
-                  onValueChange={(value) => setPageSize(Number(value))}
-                  items={[10, 20, 50].map((size) => ({ label: `${size}`, value: `${size}` }))}
-                >
-                  <SelectTrigger size="sm" className="w-20" id="rows-per-page">
-                    <SelectValue placeholder={pageSize} />
-                  </SelectTrigger>
-                  <SelectContent side="top">
-                    <SelectGroup>
-                      {[10, 20, 50].map((size) => (
-                        <SelectItem key={size} value={`${size}`}>
-                          {size}
-                        </SelectItem>
+  /* 分页（footer 槽位；空列表由 ListPageLayout 统一隐藏分页）。 */
+  const pagination = (
+    <div className="flex items-center justify-between px-1">
+      <div className="hidden flex-1 text-sm text-muted-foreground lg:flex" aria-live="polite">
+        {query.isFetching && items.length > 0 ? (
+          <span className="inline-flex items-center gap-1">
+            <Spinner className="size-3" /> 刷新中
+          </span>
+        ) : filtersActive ? (
+          `筛选后本页 ${filteredItems.length} 条 · 共 ${total} 条`
+        ) : (
+          `第 ${total === 0 ? 0 : (page - 1) * pageSize + 1}-${Math.min(page * pageSize, total)} 条，共 ${total} 条`
+        )}
+      </div>
+      <div className="flex w-full items-center gap-8 lg:w-fit">
+        <div className="hidden items-center gap-2 lg:flex">
+          <Label htmlFor="rows-per-page" className="text-sm font-medium">
+            每页
+          </Label>
+          <Select
+            value={`${pageSize}`}
+            onValueChange={(value) => setPageSize(Number(value))}
+            items={[10, 20, 50].map((size) => ({ label: `${size}`, value: `${size}` }))}
+          >
+            <SelectTrigger size="sm" className="w-20" id="rows-per-page">
+              <SelectValue placeholder={pageSize} />
+            </SelectTrigger>
+            <SelectContent side="top">
+              <SelectGroup>
+                {[10, 20, 50].map((size) => (
+                  <SelectItem key={size} value={`${size}`}>
+                    {size}
+                  </SelectItem>
+                ))}
+              </SelectGroup>
+            </SelectContent>
+          </Select>
+        </div>
+        <div
+          className="flex w-fit items-center justify-center text-sm font-medium"
+          aria-live="polite"
+        >
+          第 {page} / {pageCount} 页
+        </div>
+        <div className="ml-auto flex items-center gap-2 lg:ml-0">
+          <Button
+            variant="outline"
+            size="icon"
+            className="hidden lg:flex"
+            onClick={() => setPage(1)}
+            disabled={page <= 1}
+          >
+            <span className="sr-only">首页</span>
+            <ChevronsLeftIcon />
+          </Button>
+          <Button
+            variant="outline"
+            size="icon"
+            onClick={() => setPage((current) => Math.max(1, current - 1))}
+            disabled={page <= 1}
+          >
+            <span className="sr-only">上一页</span>
+            <ChevronLeftIcon />
+          </Button>
+          <Button
+            variant="outline"
+            size="icon"
+            onClick={() => setPage((current) => Math.min(pageCount, current + 1))}
+            disabled={page >= pageCount}
+          >
+            <span className="sr-only">下一页</span>
+            <ChevronRightIcon />
+          </Button>
+          <Button
+            variant="outline"
+            size="icon"
+            className="hidden lg:flex"
+            onClick={() => setPage(pageCount)}
+            disabled={page >= pageCount}
+          >
+            <span className="sr-only">末页</span>
+            <ChevronsRightIcon />
+          </Button>
+        </div>
+      </div>
+    </div>
+  );
+
+  return (
+    <>
+      <ListPageLayout
+        header={header}
+        toolbar={toolbar}
+        isEmpty={total === 0}
+        footer={pagination}
+      >
+        {query.isError ? (
+          <ErrorState
+            title="账户列表暂时无法加载"
+            message={errorMessage(query.error)}
+            onRetry={() => void query.refetch()}
+          />
+        ) : isMobile ? (
+          /* 390 断点：卡片列表（字段少、逐条卡片比横滚可读；官方 Item 行）。 */
+          query.isPending && items.length === 0 ? (
+            <MobileCardSkeleton />
+          ) : rows.length === 0 ? (
+            emptyView
+          ) : (
+            <MobileCardList>
+              {rows.map((row) => {
+                const account = row.original;
+                return (
+                  <Item role="listitem" key={row.id} variant="outline">
+                    <ItemContent>
+                      <ItemTitle className="font-mono">{account.username}</ItemTitle>
+                      <ItemDescription>{account.displayName}</ItemDescription>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {statusBadge(account)}
+                        {roleBadge(account.role)}
+                        <span className="text-xs text-muted-foreground">
+                          {account.capabilities.length === 0
+                            ? "无能力"
+                            : `${account.capabilities.length} 项能力`}
+                        </span>
+                        <span className="text-xs text-muted-foreground">
+                          {createdViaLabel[account.createdVia ?? ""] ?? "未知"}
+                        </span>
+                      </div>
+                      <p className="text-xs text-muted-foreground">
+                        创建 {formatDateTime(account.createdAt)}
+                      </p>
+                    </ItemContent>
+                    <ItemActions>{renderRowActions(account, "icon-lg")}</ItemActions>
+                  </Item>
+                );
+              })}
+            </MobileCardList>
+          )
+        ) : (
+          <div className="overflow-hidden rounded-lg border">
+            <Table className="min-w-2xl">
+              <TableCaption className="sr-only">全站账户列表</TableCaption>
+              <TableHeader className="bg-muted">
+                {table.getHeaderGroups().map((headerGroup) => (
+                  <TableRow key={headerGroup.id}>
+                    {headerGroup.headers.map((header) => (
+                      <TableHead
+                        key={header.id}
+                        scope="col"
+                        colSpan={header.colSpan}
+                        className={
+                          header.column.id === "actions" ? STICKY_ACTIONS_HEAD : undefined
+                        }
+                      >
+                        {header.isPlaceholder ? null : <FlexRender header={header} />}
+                      </TableHead>
+                    ))}
+                  </TableRow>
+                ))}
+              </TableHeader>
+              <TableBody>
+                {query.isPending && items.length === 0 ? (
+                  /* 骨架逐列同形（与真实列宽节奏一致），避免整行长条与加载后列结构跳变。 */
+                  <TableSkeletonRows
+                    columns={columns.length}
+                    widths={["w-40", "w-16", "w-20", "w-12", "w-24", "w-28", "w-8"]}
+                  />
+                ) : rows.length === 0 ? (
+                  <TableRow>
+                    <TableCell colSpan={columns.length} className="whitespace-normal">
+                      {emptyView}
+                    </TableCell>
+                  </TableRow>
+                ) : (
+                  rows.map((row) => (
+                    <TableRow key={row.id} className="group">
+                      {row.getVisibleCells().map((cell) => (
+                        <TableCell
+                          key={cell.id}
+                          className={
+                            cell.column.id === "actions" ? STICKY_ACTIONS_CELL : undefined
+                          }
+                        >
+                          <FlexRender cell={cell} />
+                        </TableCell>
                       ))}
-                    </SelectGroup>
-                  </SelectContent>
-                </Select>
-              </div>
-              <div
-                className="flex w-fit items-center justify-center text-sm font-medium"
-                aria-live="polite"
-              >
-                第 {page} / {pageCount} 页
-              </div>
-              <div className="ml-auto flex items-center gap-2 lg:ml-0">
-                <Button
-                  variant="outline"
-                  size="icon"
-                  className="hidden lg:flex"
-                  onClick={() => setPage(1)}
-                  disabled={page <= 1}
-                >
-                  <span className="sr-only">首页</span>
-                  <ChevronsLeftIcon />
-                </Button>
-                <Button
-                  variant="outline"
-                  size="icon"
-                  onClick={() => setPage((current) => Math.max(1, current - 1))}
-                  disabled={page <= 1}
-                >
-                  <span className="sr-only">上一页</span>
-                  <ChevronLeftIcon />
-                </Button>
-                <Button
-                  variant="outline"
-                  size="icon"
-                  onClick={() => setPage((current) => Math.min(pageCount, current + 1))}
-                  disabled={page >= pageCount}
-                >
-                  <span className="sr-only">下一页</span>
-                  <ChevronRightIcon />
-                </Button>
-                <Button
-                  variant="outline"
-                  size="icon"
-                  className="hidden lg:flex"
-                  onClick={() => setPage(pageCount)}
-                  disabled={page >= pageCount}
-                >
-                  <span className="sr-only">末页</span>
-                  <ChevronsRightIcon />
-                </Button>
-              </div>
-            </div>
+                    </TableRow>
+                  ))
+                )}
+              </TableBody>
+            </Table>
           </div>
-        </>
-      )}
+        )}
+
+      </ListPageLayout>
 
       <CreateAccountDialog
         open={createOpen}
@@ -898,9 +898,7 @@ function AccountDetailDialog({
                 ) : null}
               </span>
             </DetailRow>
-            <DetailRow label="创建时间">
-              {format(new Date(target.createdAt), "yyyy-MM-dd HH:mm")}
-            </DetailRow>
+            <DetailRow label="创建时间">{formatDateTime(target.createdAt)}</DetailRow>
             <DetailRow label="能力">
               {target.capabilities.length === 0 ? (
                 "无"
@@ -935,44 +933,14 @@ function ResetPasswordResultDialog({
   onOpenChange: (open: boolean) => void;
 }) {
   return (
-    <Dialog open={password !== null} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-md">
-        <DialogHeader>
-          <DialogTitle>新的初始密码</DialogTitle>
-          <DialogDescription>
-            仅显示一次；关闭后无法再次查看，请复制并通过安全渠道送达。对方首次登录须修改密码。
-          </DialogDescription>
-        </DialogHeader>
-        <Field>
-          <FieldLabel htmlFor="reset-initial-password">初始密码</FieldLabel>
-          <InputGroup>
-            <InputGroupInput
-              id="reset-initial-password"
-              readOnly
-              value={password ?? ""}
-              className="font-mono"
-            />
-            <InputGroupAddon align="inline-end">
-              <InputGroupButton
-                aria-label="复制初始密码"
-                onClick={() => void copyText(password ?? "")}
-              >
-                <CopyIcon />
-                复制
-              </InputGroupButton>
-            </InputGroupAddon>
-          </InputGroup>
-        </Field>
-        <Alert>
-          <TriangleAlertIcon />
-          <AlertTitle>仅显示一次</AlertTitle>
-          <AlertDescription>关闭本窗口后将无法再次查看该密码。</AlertDescription>
-        </Alert>
-        <DialogFooter>
-          <Button onClick={() => onOpenChange(false)}>完成</Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+    <OneTimeSecretDialog
+      open={password !== null}
+      onOpenChange={onOpenChange}
+      title="新的初始密码"
+      description="仅显示一次；关闭后无法再次查看，请复制并通过安全渠道送达。对方首次登录须修改密码。"
+      fields={password !== null ? [{ label: "初始密码", value: password }] : []}
+      note="关闭本窗口后将无法再次查看该密码。"
+    />
   );
 }
 
@@ -1034,112 +1002,82 @@ function CreateAccountDialog({
   };
 
   return (
-    <Dialog
-      open={open}
-      onOpenChange={(next) => {
-        if (!next) reset();
-        onOpenChange(next);
-      }}
-    >
-      <DialogContent className="sm:max-w-md">
-        {created ? (
-          <>
-            <DialogHeader>
-              <DialogTitle>账户已创建</DialogTitle>
-              <DialogDescription>
-                以下初始密码只显示一次，请立即复制并通过安全渠道发给对方；对方首次登录须修改密码。
-              </DialogDescription>
-            </DialogHeader>
-            <FieldGroup className="gap-2">
-              <Field>
-                <FieldLabel htmlFor="created-username">用户名</FieldLabel>
-                <Input id="created-username" readOnly value={created.username} className="font-mono" />
-              </Field>
-              <Field>
-                <FieldLabel htmlFor="created-password">初始密码</FieldLabel>
-                <InputGroup>
-                  <InputGroupInput
-                    id="created-password"
-                    readOnly
-                    value={created.password}
-                    className="font-mono"
-                  />
-                  <InputGroupAddon align="inline-end">
-                    <InputGroupButton
-                      aria-label="复制初始密码"
-                      onClick={() => void copyText(created.password)}
-                    >
-                      <CopyIcon />
-                      复制
-                    </InputGroupButton>
-                  </InputGroupAddon>
-                </InputGroup>
-              </Field>
-            </FieldGroup>
-            <Alert>
-              <TriangleAlertIcon />
-              <AlertTitle>仅显示一次</AlertTitle>
-              <AlertDescription>关闭本窗口后将无法再次查看该密码。</AlertDescription>
+    <>
+      <Dialog
+        open={open && created === null}
+        onOpenChange={(next) => {
+          if (!next) reset();
+          onOpenChange(next);
+        }}
+      >
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>创建账户</DialogTitle>
+            <DialogDescription>
+              系统将生成一次性初始密码；对方首次登录将被强制修改密码。
+            </DialogDescription>
+          </DialogHeader>
+          {serverError && (
+            <Alert variant="destructive">
+              <AlertTitle>创建失败</AlertTitle>
+              <AlertDescription>{serverError}</AlertDescription>
             </Alert>
-            <DialogFooter>
-              <Button
-                onClick={() => {
-                  reset();
-                  onOpenChange(false);
-                }}
-              >
-                完成
-              </Button>
-            </DialogFooter>
-          </>
-        ) : (
-          <>
-            <DialogHeader>
-              <DialogTitle>创建账户</DialogTitle>
-              <DialogDescription>
-                系统将生成一次性初始密码；对方首次登录将被强制修改密码。
-              </DialogDescription>
-            </DialogHeader>
-            {serverError && (
-              <Alert variant="destructive">
-                <AlertTitle>创建失败</AlertTitle>
-                <AlertDescription>{serverError}</AlertDescription>
-              </Alert>
-            )}
-            <FieldGroup>
-              <Field data-invalid={fieldError ? true : undefined}>
-                <FieldLabel htmlFor="create-username">用户名</FieldLabel>
-                <Input
-                  id="create-username"
-                  placeholder="例如 zhangsan"
-                  value={username}
-                  aria-invalid={fieldError ? true : undefined}
-                  onChange={(event) => setUsername(event.target.value)}
-                />
-                <FieldError>{fieldError}</FieldError>
-              </Field>
-              <Field>
-                <FieldLabel htmlFor="create-display-name">显示名</FieldLabel>
-                <Input
-                  id="create-display-name"
-                  placeholder="可选，默认为用户名"
-                  value={displayName}
-                  onChange={(event) => setDisplayName(event.target.value)}
-                />
-              </Field>
-            </FieldGroup>
-            <DialogFooter>
-              <Button variant="outline" onClick={() => onOpenChange(false)}>
-                取消
-              </Button>
-              <Button onClick={submit} disabled={createAccount.isPending}>
-                {createAccount.isPending && <Spinner data-icon="inline-start" />}
-                创建账户
-              </Button>
-            </DialogFooter>
-          </>
-        )}
-      </DialogContent>
-    </Dialog>
+          )}
+          <FieldGroup>
+            <Field data-invalid={fieldError ? true : undefined}>
+              <FieldLabel htmlFor="create-username">用户名</FieldLabel>
+              <Input
+                id="create-username"
+                placeholder="例如 zhangsan"
+                value={username}
+                aria-invalid={fieldError ? true : undefined}
+                onChange={(event) => setUsername(event.target.value)}
+              />
+              <FieldError>{fieldError}</FieldError>
+            </Field>
+            <Field>
+              <FieldLabel htmlFor="create-display-name">显示名</FieldLabel>
+              <Input
+                id="create-display-name"
+                placeholder="可选，默认为用户名"
+                value={displayName}
+                onChange={(event) => setDisplayName(event.target.value)}
+              />
+            </Field>
+          </FieldGroup>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => onOpenChange(false)}>
+              取消
+            </Button>
+            <Button onClick={submit} disabled={createAccount.isPending}>
+              {createAccount.isPending && <Spinner data-icon="inline-start" />}
+              创建账户
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* 创建结果：一次性明文（仅显示一次）+ 复制（design §5 一次性明文规范）。 */}
+      <OneTimeSecretDialog
+        open={created !== null}
+        onOpenChange={(next) => {
+          if (!next) {
+            reset();
+            onOpenChange(false);
+          }
+        }}
+        title="账户已创建"
+        description="以下初始密码只显示一次，请立即复制并通过安全渠道发给对方；对方首次登录须修改密码。"
+        fields={
+          created
+            ? [
+                { label: "用户名", value: created.username },
+                { label: "初始密码", value: created.password },
+              ]
+            : []
+        }
+        note="关闭本窗口后将无法再次查看该密码。"
+      />
+    </>
   );
 }

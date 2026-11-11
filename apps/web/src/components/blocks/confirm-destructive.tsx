@@ -7,9 +7,8 @@
 // 确认时原因随 onConfirm 回传（design §3.1 / spec console-ux「可逆操作不施加键入摩擦」）。
 // 确认键文案＝「动词 + 对象」（禁「确定 / 提交」）；危险钮 destructive。
 import { useEffect, useId, useState } from "react";
-import { CopyIcon } from "lucide-react";
-import { toast } from "sonner";
 
+import { CopyButton } from "@/components/blocks/copy-button";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -20,7 +19,6 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
-import { Button } from "@/components/ui/button";
 import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -91,20 +89,7 @@ export function ConfirmDestructive({
               键入
               <span className="font-mono font-medium text-foreground">{confirmWord}</span>
               以确认
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-sm"
-                aria-label={`复制 ${confirmWord}`}
-                onClick={() => {
-                  void navigator.clipboard
-                    .writeText(confirmWord)
-                    .then(() => toast.success("已复制"))
-                    .catch(() => toast.error("复制失败，请手动选择复制"));
-                }}
-              >
-                <CopyIcon />
-              </Button>
+              <CopyButton value={confirmWord} label={`复制 ${confirmWord}`} size="icon-sm" />
             </FieldLabel>
             <Input
               id={inputId}

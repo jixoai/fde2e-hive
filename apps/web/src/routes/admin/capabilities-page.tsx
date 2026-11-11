@@ -5,7 +5,6 @@
 //   DELETE .../capabilities/:capability；支持从账户列表行操作带 ?accountId= 直达。
 // 纪律：能力清单加载失败时禁用「整套保存」（空集合 PUT 会回收全部直接能力，design §2.3）。
 import { useEffect, useMemo, useRef, useState } from "react";
-import { format } from "date-fns";
 import { SaveIcon, SearchIcon, SparklesIcon, Trash2Icon, TriangleAlertIcon } from "lucide-react";
 import { Link, useSearchParams } from "react-router";
 import { toast } from "sonner";
@@ -41,6 +40,7 @@ import { Spinner } from "@/components/ui/spinner";
 import type { AdminAccount, Capability } from "@/lib/api";
 import { capabilityLabelInfo } from "@/lib/capability-labels";
 import { errorMessage } from "@/lib/errors";
+import { formatDateTime } from "@/lib/format";
 import {
   useAdminAccounts,
   useAdminCapabilities,
@@ -325,7 +325,7 @@ function CapabilityListCard({
                     <ItemDescription>
                       来源：{sourceLabel(capability.source)}
                       {capability.expiresAt
-                        ? ` · 有效至 ${format(new Date(capability.expiresAt), "yyyy-MM-dd HH:mm")}`
+                        ? ` · 有效至 ${formatDateTime(capability.expiresAt)}`
                         : " · 永久有效"}
                     </ItemDescription>
                   </ItemContent>

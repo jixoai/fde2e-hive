@@ -5,7 +5,7 @@
 //   active/revoked/expired/exhausted 由服务端计算随行返回。
 // 行操作收敛为单一「⋯ 更多操作」菜单（design §3.2），吊销＝可逆确认（无需键入，§3.1）。
 import { useCallback, useMemo, useState } from "react";
-import { format, formatDistanceStrict } from "date-fns";
+import { formatDistanceStrict } from "date-fns";
 import { zhCN } from "date-fns/locale";
 import {
   ChevronDownIcon,
@@ -14,7 +14,6 @@ import {
   ChevronsLeftIcon,
   ChevronsRightIcon,
   Columns3Icon,
-  CopyIcon,
   MoreHorizontalIcon,
   PlusIcon,
   SearchIcon,
@@ -33,8 +32,11 @@ import {
 import { z } from "zod";
 
 import { ConfirmDestructive } from "@/components/blocks/confirm-destructive";
+import { CopyButton } from "@/components/blocks/copy-button";
 import { ErrorState } from "@/components/blocks/error-state";
+import { ListPageLayout } from "@/components/blocks/list-page-layout";
 import { MobileCardList, MobileCardSkeleton } from "@/components/blocks/mobile-card-list";
+import { OneTimeSecretDialog } from "@/components/blocks/one-time-secret-dialog";
 import { PageHeader } from "@/components/blocks/page-header";
 import { StatusBadge } from "@/components/blocks/status-badge";
 import { TableSkeletonRows } from "@/components/blocks/table-states";
@@ -70,7 +72,6 @@ import { Input } from "@/components/ui/input";
 import {
   InputGroup,
   InputGroupAddon,
-  InputGroupButton,
   InputGroupInput,
 } from "@/components/ui/input-group";
 import {
@@ -114,6 +115,7 @@ import {
 } from "@/lib/hooks";
 import type { InviteStatus } from "@/lib/api";
 import { capabilityLabelInfo } from "@/lib/capability-labels";
+import { formatDateTime } from "@/lib/format";
 import { useListQueryState } from "@/lib/list-params";
 import { toneFor } from "@/lib/status";
 
@@ -192,15 +194,6 @@ const STICKY_ACTIONS_HEAD =
   "sticky right-0 border-l bg-surface-header max-lg:before:pointer-events-none max-lg:before:absolute max-lg:before:inset-y-0 max-lg:before:-left-4 max-lg:before:w-4 max-lg:before:bg-linear-to-r max-lg:before:from-transparent max-lg:before:to-surface-header";
 const STICKY_ACTIONS_CELL =
   "sticky right-0 border-l bg-surface-card group-hover:bg-row-hover max-lg:group-hover:before:to-row-hover max-lg:before:pointer-events-none max-lg:before:absolute max-lg:before:inset-y-0 max-lg:before:-left-4 max-lg:before:w-4 max-lg:before:bg-linear-to-r max-lg:before:from-transparent max-lg:before:to-surface-card";
-
-async function copyText(text: string) {
-  try {
-    await navigator.clipboard.writeText(text);
-    toast.success("已复制到剪贴板");
-  } catch {
-    toast.error("复制失败，请手动选择并复制");
-  }
-}
 
 export function AdminInvitesPage() {
   const isMobile = useIsMobile();
@@ -281,14 +274,8 @@ export function AdminInvitesPage() {
                 <span className="font-mono text-sm">
                   {revealCodes ? invite.code : maskInviteCode(invite.code)}
                 </span>
-                <Button
-                  variant="ghost"
-                  size="icon-xs"
-                  aria-label={`复制邀请码 ${invite.code}`}
-                  onClick={() => void copyText(invite.code)}
-                >
-                  <CopyIcon />
-                </Button>
+                {/* 读屏名不带完整邀请码：打码在视觉上生效，也不能从 aria-label 漏出。 */}
+                <CopyButton value={invite.code} label="复制邀请码" size="icon-xs" />
               </div>
               {invite.note ? (
                 <span className="max-w-56 truncate text-xs text-muted-foreground">
@@ -347,7 +334,7 @@ export function AdminInvitesPage() {
         header: "创建时间",
         cell: ({ row }) => (
           <span className="whitespace-nowrap text-muted-foreground">
-            {format(new Date(row.original.createdAt), "yyyy-MM-dd HH:mm")}
+            {formatDateTime(row.original.createdAt)}
           </span>
         ),
       }),
@@ -413,228 +400,99 @@ export function AdminInvitesPage() {
 
   return (
     <>
-      <PageHeader
-        title="邀请码"
-        description="签发邀请码以控制谁能注册，并可为其预置初始能力。"
-        actions={
-          <Button onClick={() => setCreateOpen(true)}>
-            <PlusIcon data-icon="inline-start" />
-            创建邀请码
-          </Button>
-        }
-      />
-
-      <Toolbar>
-        <InputGroup className="max-w-xs">
-          <InputGroupAddon>
-            <SearchIcon />
-          </InputGroupAddon>
-          <InputGroupInput
-            placeholder="搜索邀请码 / 备注 / 能力"
-            aria-label="搜索邀请码"
-            value={list.searchInput}
-            onChange={(event) => list.setSearchInput(event.target.value)}
+      <ListPageLayout
+        header={
+          <PageHeader
+            title="邀请码"
+            description="签发邀请码以控制谁能注册，并可为其预置初始能力。"
+            actions={
+              <Button onClick={() => setCreateOpen(true)}>
+                <PlusIcon data-icon="inline-start" />
+                创建邀请码
+              </Button>
+            }
           />
-        </InputGroup>
-        <Select
-          value={list.status}
-          onValueChange={(value) => list.setStatus(value as InviteStatus | "all")}
-          items={[
-            { label: "全部状态", value: "all" },
-            ...STATUS_VALUES.map((status) => ({ label: STATUS_META[status], value: status })),
-          ]}
-        >
-          <SelectTrigger className="w-32" aria-label="筛选邀请码状态">
-            <SelectValue placeholder="全部状态" />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectGroup>
-              <SelectItem value="all">全部状态</SelectItem>
-              {STATUS_VALUES.map((status) => (
-                <SelectItem key={status} value={status}>
-                  {STATUS_META[status]}
-                </SelectItem>
-              ))}
-            </SelectGroup>
-          </SelectContent>
-        </Select>
-        <div className="flex items-center gap-2">
-          <Switch id="invite-reveal" checked={revealCodes} onCheckedChange={setRevealCodes} />
-          <Label htmlFor="invite-reveal" className="text-sm font-normal text-muted-foreground">
-            显示完整码
-          </Label>
-        </div>
-        <span className="ml-auto text-sm text-muted-foreground" aria-live="polite">
-          {query.isError
-            ? "列表暂不可用"
-            : isFiltered
-              ? `共 ${total} 个 · 本页命中 ${filtered.length} 个`
-              : `共 ${total} 个邀请码`}
-        </span>
-        {/* 列显隐只作用于表格；390 卡片固定展示主字段，故窄屏隐藏该控件。 */}
-        <div className="hidden md:block">
-          <DropdownMenu>
-            <DropdownMenuTrigger render={<Button variant="outline" size="sm" />}>
-              <Columns3Icon data-icon="inline-start" />
-              列
-              <ChevronDownIcon data-icon="inline-end" />
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-36">
-              <DropdownMenuGroup>
-                {table
-                  .getAllColumns()
-                  .filter((column) => column.getCanHide())
-                  .map((column) => (
-                    <DropdownMenuCheckboxItem
-                      key={column.id}
-                      checked={column.getIsVisible()}
-                      onCheckedChange={(value) => column.toggleVisibility(!!value)}
-                    >
-                      {COLUMN_LABELS[column.id] ?? column.id}
-                    </DropdownMenuCheckboxItem>
+        }
+        toolbar={
+          <Toolbar>
+            <InputGroup className="max-w-xs">
+              <InputGroupAddon>
+                <SearchIcon />
+              </InputGroupAddon>
+              <InputGroupInput
+                placeholder="搜索邀请码 / 备注 / 能力"
+                aria-label="搜索邀请码"
+                value={list.searchInput}
+                onChange={(event) => list.setSearchInput(event.target.value)}
+              />
+            </InputGroup>
+            <Select
+              value={list.status}
+              onValueChange={(value) => list.setStatus(value as InviteStatus | "all")}
+              items={[
+                { label: "全部状态", value: "all" },
+                ...STATUS_VALUES.map((status) => ({ label: STATUS_META[status], value: status })),
+              ]}
+            >
+              <SelectTrigger className="w-32" aria-label="筛选邀请码状态">
+                <SelectValue placeholder="全部状态" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectGroup>
+                  <SelectItem value="all">全部状态</SelectItem>
+                  {STATUS_VALUES.map((status) => (
+                    <SelectItem key={status} value={status}>
+                      {STATUS_META[status]}
+                    </SelectItem>
                   ))}
-              </DropdownMenuGroup>
-            </DropdownMenuContent>
-          </DropdownMenu>
-        </div>
-      </Toolbar>
-
-      {query.isError ? (
-        <ErrorState
-          title="邀请码列表暂时无法加载"
-          message={errorMessage(query.error)}
-          onRetry={() => void query.refetch()}
-        />
-      ) : (
-        <>
-          {isMobile ? (
-            /* 390 断点：卡片列表（官方 Item 行；复制与行操作均可达）。 */
-            query.isPending && items.length === 0 ? (
-              <MobileCardSkeleton />
-            ) : rows.length === 0 ? (
-              isFiltered ? filteredEmptyView : emptyView
-            ) : (
-              <MobileCardList>
-                {rows.map((row) => {
-                  const invite = row.original;
-                  const expiry = expiresLabel(invite.expiresAt, now);
-                  const percent =
-                    invite.maxUses > 0
-                      ? Math.min(100, Math.round((invite.usedCount / invite.maxUses) * 100))
-                      : 0;
-                  return (
-                    <Item role="listitem" key={row.id} variant="outline">
-                      <ItemContent>
-                        <ItemTitle className="font-mono">
-                          {revealCodes ? invite.code : maskInviteCode(invite.code)}
-                        </ItemTitle>
-                        <ItemDescription>{invite.note || "无备注"}</ItemDescription>
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <StatusBadge
-                            tone={toneFor("invite", invite.status).tone}
-                            label={STATUS_META[invite.status]}
-                          />
-                          <span
-                            className={
-                              expiry.expired
-                                ? "text-xs text-destructive"
-                                : "text-xs text-muted-foreground"
-                            }
-                          >
-                            {expiry.text}
-                          </span>
-                          <span className="text-xs text-muted-foreground">
-                            创建 {format(new Date(invite.createdAt), "yyyy-MM-dd HH:mm")}
-                          </span>
-                          {invite.grants.map((grant) => (
-                            <CapabilityBadge key={grant} value={grant} />
-                          ))}
-                        </div>
-                        <div className="flex items-center gap-2">
-                          <Progress
-                            value={percent}
-                            aria-label={`已用 ${invite.usedCount} / ${invite.maxUses}`}
-                            className="flex-1"
-                          />
-                          <span className="text-xs tabular-nums text-muted-foreground">
-                            使用 {invite.usedCount} / {invite.maxUses}
-                          </span>
-                        </div>
-                      </ItemContent>
-                      <ItemActions>
-                        <Button
-                          variant="ghost"
-                          size="icon-lg"
-                          aria-label={`复制邀请码 ${invite.code}`}
-                          onClick={() => void copyText(invite.code)}
-                        >
-                          <CopyIcon />
-                        </Button>
-                        {renderRowActions(invite, "icon-lg")}
-                      </ItemActions>
-                    </Item>
-                  );
-                })}
-              </MobileCardList>
-            )
-          ) : (
-            <div className="overflow-hidden rounded-lg border">
-              <Table className="min-w-2xl">
-                <TableCaption className="sr-only">邀请码列表</TableCaption>
-                <TableHeader className="bg-muted">
-                  {table.getHeaderGroups().map((headerGroup) => (
-                    <TableRow key={headerGroup.id}>
-                      {headerGroup.headers.map((header) => (
-                        <TableHead
-                          key={header.id}
-                          scope="col"
-                          colSpan={header.colSpan}
-                          className={
-                            header.column.id === "actions" ? STICKY_ACTIONS_HEAD : undefined
-                          }
-                        >
-                          {header.isPlaceholder ? null : <FlexRender header={header} />}
-                        </TableHead>
-                      ))}
-                    </TableRow>
-                  ))}
-                </TableHeader>
-                <TableBody>
-                  {query.isPending && items.length === 0 ? (
-                    /* 骨架逐列同形（列宽节奏与真实列一致），避免整行长条与加载后列结构跳变。 */
-                    <TableSkeletonRows
-                      columns={columns.length}
-                      widths={["w-40", "w-20", "w-28", "w-24", "w-32", "w-8"]}
-                    />
-                  ) : rows.length === 0 ? (
-                    <TableRow>
-                      <TableCell colSpan={columns.length} className="whitespace-normal">
-                        {isFiltered ? filteredEmptyView : emptyView}
-                      </TableCell>
-                    </TableRow>
-                  ) : (
-                    rows.map((row) => (
-                      <TableRow key={row.id} className="group">
-                        {row.getVisibleCells().map((cell) => (
-                          <TableCell
-                            key={cell.id}
-                            className={
-                              cell.column.id === "actions" ? STICKY_ACTIONS_CELL : undefined
-                            }
-                          >
-                            <FlexRender cell={cell} />
-                          </TableCell>
-                        ))}
-                      </TableRow>
-                    ))
-                  )}
-                </TableBody>
-              </Table>
+                </SelectGroup>
+              </SelectContent>
+            </Select>
+            <div className="flex items-center gap-2">
+              <Switch id="invite-reveal" checked={revealCodes} onCheckedChange={setRevealCodes} />
+              <Label htmlFor="invite-reveal" className="text-sm font-normal text-muted-foreground">
+                显示完整码
+              </Label>
             </div>
-          )}
-
-          {/* 空表不渲染分页控件（0 行时页码是纯噪声）。 */}
-          {total > 0 ? (
+            <span className="ml-auto text-sm text-muted-foreground" aria-live="polite">
+              {query.isError
+                ? "列表暂不可用"
+                : isFiltered
+                  ? `共 ${total} 个 · 本页命中 ${filtered.length} 个`
+                  : `共 ${total} 个邀请码`}
+            </span>
+            {/* 列显隐只作用于表格；390 卡片固定展示主字段，故窄屏隐藏该控件。 */}
+            <div className="hidden md:block">
+              <DropdownMenu>
+                <DropdownMenuTrigger render={<Button variant="outline" size="sm" />}>
+                  <Columns3Icon data-icon="inline-start" />
+                  列
+                  <ChevronDownIcon data-icon="inline-end" />
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" className="w-36">
+                  <DropdownMenuGroup>
+                    {table
+                      .getAllColumns()
+                      .filter((column) => column.getCanHide())
+                      .map((column) => (
+                        <DropdownMenuCheckboxItem
+                          key={column.id}
+                          checked={column.getIsVisible()}
+                          onCheckedChange={(value) => column.toggleVisibility(!!value)}
+                        >
+                          {COLUMN_LABELS[column.id] ?? column.id}
+                        </DropdownMenuCheckboxItem>
+                      ))}
+                  </DropdownMenuGroup>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            </div>
+          </Toolbar>
+        }
+        isEmpty={total === 0}
+        footer={
+          /* 空表由 isEmpty 隐藏分页（0 行时页码是纯噪声）；错误态也不显示页码。 */
+          query.isError ? null : (
             <div className="flex items-center justify-between px-1">
               <div className="hidden flex-1 text-sm text-muted-foreground lg:flex" aria-live="polite">
                 {query.isFetching && items.length > 0 ? (
@@ -721,9 +579,141 @@ export function AdminInvitesPage() {
                 </div>
               </div>
             </div>
-          ) : null}
-        </>
-      )}
+          )
+        }
+      >
+
+        {query.isError ? (
+          <ErrorState
+            title="邀请码列表暂时无法加载"
+            message={errorMessage(query.error)}
+            onRetry={() => void query.refetch()}
+          />
+        ) : (
+          <>
+            {isMobile ? (
+              /* 390 断点：卡片列表（官方 Item 行；复制与行操作均可达）。 */
+              query.isPending && items.length === 0 ? (
+                <MobileCardSkeleton />
+              ) : rows.length === 0 ? (
+                isFiltered ? filteredEmptyView : emptyView
+              ) : (
+                <MobileCardList>
+                  {rows.map((row) => {
+                    const invite = row.original;
+                    const expiry = expiresLabel(invite.expiresAt, now);
+                    const percent =
+                      invite.maxUses > 0
+                        ? Math.min(100, Math.round((invite.usedCount / invite.maxUses) * 100))
+                        : 0;
+                    return (
+                      <Item role="listitem" key={row.id} variant="outline">
+                        <ItemContent>
+                          <ItemTitle className="font-mono">
+                            {revealCodes ? invite.code : maskInviteCode(invite.code)}
+                          </ItemTitle>
+                          <ItemDescription>{invite.note || "无备注"}</ItemDescription>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <StatusBadge
+                              tone={toneFor("invite", invite.status).tone}
+                              label={STATUS_META[invite.status]}
+                            />
+                            <span
+                              className={
+                                expiry.expired
+                                  ? "text-xs text-destructive"
+                                  : "text-xs text-muted-foreground"
+                              }
+                            >
+                              {expiry.text}
+                            </span>
+                            <span className="text-xs text-muted-foreground">
+                              创建 {formatDateTime(invite.createdAt)}
+                            </span>
+                            {invite.grants.map((grant) => (
+                              <CapabilityBadge key={grant} value={grant} />
+                            ))}
+                          </div>
+                          <div className="flex items-center gap-2">
+                            <Progress
+                              value={percent}
+                              aria-label={`已用 ${invite.usedCount} / ${invite.maxUses}`}
+                              className="flex-1"
+                            />
+                            <span className="text-xs tabular-nums text-muted-foreground">
+                              使用 {invite.usedCount} / {invite.maxUses}
+                            </span>
+                          </div>
+                        </ItemContent>
+                        <ItemActions>
+                          {/* 读屏名不带完整邀请码（与表格分支同一修复）。 */}
+                          <CopyButton value={invite.code} label="复制邀请码" size="icon-lg" />
+                          {renderRowActions(invite, "icon-lg")}
+                        </ItemActions>
+                      </Item>
+                    );
+                  })}
+                </MobileCardList>
+              )
+            ) : (
+              <div className="overflow-hidden rounded-lg border">
+                <Table className="min-w-2xl">
+                  <TableCaption className="sr-only">邀请码列表</TableCaption>
+                  <TableHeader className="bg-muted">
+                    {table.getHeaderGroups().map((headerGroup) => (
+                      <TableRow key={headerGroup.id}>
+                        {headerGroup.headers.map((header) => (
+                          <TableHead
+                            key={header.id}
+                            scope="col"
+                            colSpan={header.colSpan}
+                            className={
+                              header.column.id === "actions" ? STICKY_ACTIONS_HEAD : undefined
+                            }
+                          >
+                            {header.isPlaceholder ? null : <FlexRender header={header} />}
+                          </TableHead>
+                        ))}
+                      </TableRow>
+                    ))}
+                  </TableHeader>
+                  <TableBody>
+                    {query.isPending && items.length === 0 ? (
+                      /* 骨架逐列同形（列宽节奏与真实列一致），避免整行长条与加载后列结构跳变。 */
+                      <TableSkeletonRows
+                        columns={columns.length}
+                        widths={["w-40", "w-20", "w-28", "w-24", "w-32", "w-8"]}
+                      />
+                    ) : rows.length === 0 ? (
+                      <TableRow>
+                        <TableCell colSpan={columns.length} className="whitespace-normal">
+                          {isFiltered ? filteredEmptyView : emptyView}
+                        </TableCell>
+                      </TableRow>
+                    ) : (
+                      rows.map((row) => (
+                        <TableRow key={row.id} className="group">
+                          {row.getVisibleCells().map((cell) => (
+                            <TableCell
+                              key={cell.id}
+                              className={
+                                cell.column.id === "actions" ? STICKY_ACTIONS_CELL : undefined
+                              }
+                            >
+                              <FlexRender cell={cell} />
+                            </TableCell>
+                          ))}
+                        </TableRow>
+                      ))
+                    )}
+                  </TableBody>
+                </Table>
+              </div>
+            )}
+
+          </>
+        )}
+      </ListPageLayout>
 
       <CreateInviteDialog
         open={createOpen}
@@ -745,7 +735,7 @@ export function AdminInvitesPage() {
             <span className="block">
               已用 {revokeTarget?.usedCount ?? 0} / {revokeTarget?.maxUses ?? 0} 次
               {revokeTarget?.expiresAt
-                ? `；原过期时间 ${format(new Date(revokeTarget.expiresAt), "yyyy-MM-dd HH:mm")}`
+                ? `；原过期时间 ${formatDateTime(revokeTarget.expiresAt)}`
                 : "；不过期"}
               。已通过它注册的账户不受影响。
             </span>
@@ -879,60 +869,16 @@ function CreateInviteDialog({
   };
 
   return (
-    <Dialog
-      open={open}
-      onOpenChange={(next) => {
-        if (!next) reset();
-        onOpenChange(next);
-      }}
-    >
-      <DialogContent className="sm:max-w-md">
-        {created ? (
-          <>
-            <DialogHeader>
-              <DialogTitle>邀请码已创建</DialogTitle>
-              <DialogDescription>
-                复制后通过安全渠道发给他人在注册页使用；也可随时在列表中再次复制。
-              </DialogDescription>
-            </DialogHeader>
-            <Field>
-              <FieldLabel htmlFor="created-invite-code">邀请码</FieldLabel>
-              <InputGroup>
-                <InputGroupInput
-                  id="created-invite-code"
-                  readOnly
-                  value={created.code}
-                  className="font-mono"
-                />
-                <InputGroupAddon align="inline-end">
-                  <InputGroupButton
-                    aria-label="复制邀请码"
-                    onClick={() => void copyText(created.code)}
-                  >
-                    <CopyIcon />
-                    复制
-                  </InputGroupButton>
-                </InputGroupAddon>
-              </InputGroup>
-            </Field>
-            <Alert>
-              <TicketIcon />
-              <AlertTitle>请安全送达</AlertTitle>
-              <AlertDescription>该邀请码可在「邀请码」列表随时查看与复制。</AlertDescription>
-            </Alert>
-            <DialogFooter>
-              <Button
-                onClick={() => {
-                  reset();
-                  onOpenChange(false);
-                }}
-              >
-                完成
-              </Button>
-            </DialogFooter>
-          </>
-        ) : (
-          <>
+    <>
+      {created ? null : (
+        <Dialog
+          open={open}
+          onOpenChange={(next) => {
+            if (!next) reset();
+            onOpenChange(next);
+          }}
+        >
+          <DialogContent className="sm:max-w-md">
             <DialogHeader>
               <DialogTitle>创建邀请码</DialogTitle>
               <DialogDescription>
@@ -1137,9 +1083,24 @@ function CreateInviteDialog({
                 创建邀请码
               </Button>
             </DialogFooter>
-          </>
-        )}
-      </DialogContent>
-    </Dialog>
+          </DialogContent>
+        </Dialog>
+      )}
+
+      <OneTimeSecretDialog
+        open={open && created !== null}
+        onOpenChange={(next) => {
+          if (!next) {
+            reset();
+            onOpenChange(false);
+          }
+        }}
+        title="邀请码已创建"
+        description="复制后通过安全渠道发给他人在注册页使用；也可随时在列表中再次复制。"
+        fields={created ? [{ label: "邀请码", value: created.code }] : []}
+        alertTitle="请安全送达"
+        note="该邀请码可在「邀请码」列表随时查看与复制。"
+      />
+    </>
   );
 }
