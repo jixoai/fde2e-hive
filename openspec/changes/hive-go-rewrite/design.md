@@ -105,12 +105,24 @@ server/                      # Go module
 服务器: docker compose up -d（零编译；无 node/pnpm）
 ```
 
+**进程拓扑（2026-11-11 定稿，回应 Owner「纯数据库应用占 10MB 都嫌多」）**：单一 Go 二进制、两种角色，
+不再保留 3 个独立 worker 容器：
+
+- `hive api`：HTTP API（会话/账户/令牌/审计/SSE）；
+- `hive dataplane`：site 反代 + TURN + frps 隧道插件**三合一**，各服务独立监听端口，共享一个 PG 连接池；
+- 约束：`GOMEMLIMIT=24MiB`、`GOGC=50`（软限触发 GC，不 OOM）；连接池 `MaxConns=4/进程`。
+
 | 指标 | 现状 | 目标 |
 |---|---|---|
-| hive 常驻内存 | ≈247MB（7 容器） | ≤90MB（进程数由生态结论定，目标 ≤4） |
+| hive 常驻内存 | ≈247MB（7 容器） | **整套后端 ≤50MB**（api ≤25 + dataplane ≤25） |
 | 镜像 | 4×≈400MB | 1×≈20MB |
 | 冷启动 | 秒级 | <100ms |
 | 生产机编译 | 是 | 否 |
+
+**RSS 硬门（验收断言，不是口号）**：staging 全流程 E2E 后 idle 5 分钟采样，
+`RSS(api) ≤ 25MiB`、`RSS(dataplane) ≤ 25MiB`、两进程合计 ≤50MiB；超门即判不达标（不以「比 Node 省」交差）。
+实测依据：静态二进制 12.2MB；D2 垂直切片 idle RSS **16.3MiB**（含登录/me/登出/overview + 审计同事务）；
+Node 基线对照：site 44、tunnel 46、webrtc 48、api 76 MiB，裸 Node hello 53.3MiB。Postgres 为独立进程（≈25MB），不计入本门。
 
 ## 8. 风险与缓解
 

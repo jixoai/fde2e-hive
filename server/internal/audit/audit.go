@@ -1,0 +1,183 @@
+// Package audit writes append-only audit facts inside the caller's
+// transaction. There is intentionally no "best effort" mode here: callers that
+// must fail closed (login, logout) return a 5xx and roll back their business
+// write when the audit insert fails.
+package audit
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/netip"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/jixoai/fde2e-hive/server/internal/db/sqlcgen"
+	"github.com/jixoai/fde2e-hive/server/internal/humanize"
+)
+
+// Severity values accepted by the audit_events CHECK constraint.
+const (
+	SeverityInfo     = "info"
+	SeverityWarning  = "warning"
+	SeverityError    = "error"
+	SeverityCritical = "critical"
+)
+
+// Event is one audit fact. Meta is sanitized before it reaches PostgreSQL.
+type Event struct {
+	AccountID  *string
+	ActorName  string
+	EventType  string
+	TargetKind string
+	TargetID   *string
+	Summary    string
+	Severity   string
+	IP         *string
+	UserAgent  *string
+	Meta       map[string]any
+}
+
+// Summary returns the human sentence stored in audit_events.summary.
+// `reason` is only meaningful for failures (e.g. login.fail).
+func Summary(eventType, reason string) string {
+	switch eventType {
+	case "login.ok":
+		return "登录成功"
+	case "login.fail":
+		if label, ok := humanize.ReasonLabel(reason); ok {
+			return "登录失败：" + label
+		}
+		return "登录失败"
+	case "logout":
+		return "退出登录"
+	default:
+		return humanize.EventTypeLabel(eventType)
+	}
+}
+
+// Insert writes the event through q, which must be bound to the transaction
+// that also performs the business write. Any error is returned to the caller;
+// the caller is responsible for rolling back.
+func Insert(ctx context.Context, q *sqlcgen.Queries, ev Event) error {
+	eventType := strings.TrimSpace(ev.EventType)
+	if eventType == "" {
+		return fmt.Errorf("audit: empty event type")
+	}
+	actor := truncate(cleanString(ev.ActorName), 128)
+	if actor == "" {
+		actor = "system"
+	}
+	summary := truncate(cleanString(ev.Summary), 300)
+	severity := ev.Severity
+	switch severity {
+	case SeverityInfo, SeverityWarning, SeverityError, SeverityCritical:
+	default:
+		severity = SeverityInfo
+	}
+
+	meta := sanitizeMap(ev.Meta)
+	raw, err := json.Marshal(meta)
+	if err != nil {
+		return fmt.Errorf("audit: encode meta: %w", err)
+	}
+
+	if err := q.InsertAuditEvent(ctx, sqlcgen.InsertAuditEventParams{
+		AccountID:  ev.AccountID,
+		ActorName:  actor,
+		EventType:  eventType,
+		TargetKind: truncate(cleanString(ev.TargetKind), 64),
+		TargetID:   truncatePtr(ev.TargetID, 256),
+		Summary:    summary,
+		Ip:         cleanIP(ev.IP),
+		Severity:   severity,
+		Meta:       raw,
+	}); err != nil {
+		return fmt.Errorf("audit: insert %s event: %w", eventType, err)
+	}
+	return nil
+}
+
+// cleanIP drops malformed values instead of letting PostgreSQL reject the
+// whole row with 22P02. Only values that parse as a real IP (or IP prefix,
+// which is how PostgreSQL prints inet) survive.
+func cleanIP(ip *string) *string {
+	if ip == nil {
+		return nil
+	}
+	v := strings.TrimSpace(*ip)
+	if v == "" {
+		return nil
+	}
+	if _, err := netip.ParseAddr(v); err == nil {
+		return &v
+	}
+	if prefix, err := netip.ParsePrefix(v); err == nil {
+		addr := prefix.Addr().String()
+		return &addr
+	}
+	return nil
+}
+
+// sanitizeMap rebuilds the map with NUL-free keys/values (PostgreSQL text and
+// jsonb reject U+0000). Depth is bounded so malformed structures cannot make
+// the writer recurse forever.
+func sanitizeMap(in map[string]any) map[string]any {
+	if in == nil {
+		return map[string]any{}
+	}
+	out := make(map[string]any, len(in))
+	for k, v := range in {
+		out[cleanString(k)] = sanitizeValue(v, 0)
+	}
+	return out
+}
+
+func sanitizeValue(v any, depth int) any {
+	if depth >= 8 {
+		return nil
+	}
+	switch value := v.(type) {
+	case string:
+		return cleanString(value)
+	case []string:
+		out := make([]string, len(value))
+		for i, s := range value {
+			out[i] = cleanString(s)
+		}
+		return out
+	case []any:
+		out := make([]any, len(value))
+		for i, item := range value {
+			out[i] = sanitizeValue(item, depth+1)
+		}
+		return out
+	case map[string]any:
+		return sanitizeMap(value)
+	default:
+		return value
+	}
+}
+
+func cleanString(s string) string {
+	if strings.ContainsRune(s, '\x00') {
+		return strings.ReplaceAll(s, "\x00", "")
+	}
+	return s
+}
+
+func truncate(s string, max int) string {
+	if utf8.RuneCountInString(s) <= max {
+		return s
+	}
+	runes := []rune(s)
+	return string(runes[:max])
+}
+
+func truncatePtr(s *string, max int) *string {
+	if s == nil {
+		return nil
+	}
+	v := truncate(cleanString(*s), max)
+	return &v
+}

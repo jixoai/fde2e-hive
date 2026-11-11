@@ -1,0 +1,270 @@
+// Command hive is the single entry point for the FDE2E Hive Go server:
+//
+//	hive serve            start the HTTP API (D1: health probes only)
+//	hive migrate          apply embedded schema migrations
+//	hive bootstrap-admin  create (or promote) the first administrator
+//	hive healthcheck      probe /healthz (distroless-safe container healthcheck)
+//	hive version          print build information
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"os"
+	"os/signal"
+	"runtime"
+	"syscall"
+	"time"
+
+	"github.com/spf13/cobra"
+
+	"github.com/jixoai/fde2e-hive/server/internal/bootstrap"
+	"github.com/jixoai/fde2e-hive/server/internal/config"
+	"github.com/jixoai/fde2e-hive/server/internal/db"
+	"github.com/jixoai/fde2e-hive/server/internal/httpapi"
+	"github.com/jixoai/fde2e-hive/server/internal/logging"
+)
+
+// Set with -ldflags "-X main.version=... -X main.commit=... -X main.buildTime=...".
+var (
+	version   = "dev"
+	commit    = "none"
+	buildTime = "unknown"
+)
+
+const serviceName = "hive"
+
+func main() {
+	os.Exit(run(os.Args[1:]))
+}
+
+func run(args []string) int {
+	root := newRootCmd()
+	root.SetArgs(args)
+	if err := root.Execute(); err != nil {
+		fmt.Fprintf(os.Stderr, "hive: %v\n", err)
+		return 1
+	}
+	return 0
+}
+
+func newRootCmd() *cobra.Command {
+	root := &cobra.Command{
+		Use:           "hive",
+		Short:         "FDE2E Hive control-plane server",
+		Long:          "FDE2E Hive control-plane server (Go rewrite). D1 provides the platform skeleton: config, database, migrations and admin bootstrap.",
+		SilenceUsage:  true,
+		SilenceErrors: true,
+	}
+	root.AddCommand(
+		newServeCmd(),
+		newMigrateCmd(),
+		newBootstrapAdminCmd(),
+		newSpecCmd(),
+		newVersionCmd(),
+		newHealthcheckCmd(),
+	)
+	return root
+}
+
+// newHealthcheckCmd probes a health endpoint. Distroless images have no curl,
+// so Compose healthchecks call the binary itself.
+func newHealthcheckCmd() *cobra.Command {
+	var (
+		url     string
+		timeout time.Duration
+	)
+	cmd := &cobra.Command{
+		Use:   "healthcheck",
+		Short: "Probe an HTTP health endpoint (container healthcheck)",
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			ctx, cancel := context.WithTimeout(cmd.Context(), timeout)
+			defer cancel()
+			req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+			if err != nil {
+				return err
+			}
+			resp, err := http.DefaultClient.Do(req)
+			if err != nil {
+				return err
+			}
+			defer resp.Body.Close()
+			if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
+				return fmt.Errorf("health endpoint returned %d", resp.StatusCode)
+			}
+			return nil
+		},
+	}
+	cmd.Flags().StringVar(&url, "url", "http://127.0.0.1:8804/healthz", "health endpoint to probe")
+	cmd.Flags().DurationVar(&timeout, "timeout", 3*time.Second, "probe timeout")
+	return cmd
+}
+
+func newServeCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "serve",
+		Short: "Start the HTTP API (health probes only in D1)",
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			cfg, err := config.Load()
+			if err != nil {
+				return err
+			}
+			if err := cfg.ValidateForServe(); err != nil {
+				return err
+			}
+			logger := logging.New(cfg.LogLevel, serviceName).
+				With("env", cfg.Env, "version", version)
+
+			ctx, stop := signal.NotifyContext(cmd.Context(), syscall.SIGINT, syscall.SIGTERM)
+			defer stop()
+
+			pool, err := db.Open(ctx, db.Options{
+				URL:             cfg.DatabaseURL,
+				MaxConns:        int32(cfg.DB.PoolMax),
+				ConnectTimeout:  cfg.DB.ConnectTimeout,
+				ApplicationName: serviceName,
+			})
+			if err != nil {
+				return err
+			}
+			defer pool.Close()
+
+			srv := httpapi.New(httpapi.Config{
+				Addr:              cfg.Address(),
+				ReadHeaderTimeout: cfg.HTTP.ReadHeaderTimeout,
+				Version:           version,
+				SessionTTL:        cfg.Auth.SessionTTL,
+				// The accounts spec allows plain http in local development only;
+				// every other environment keeps the Secure attribute.
+				CookieSecure: cfg.Env != "development",
+				TrustProxy:   cfg.TrustProxy,
+				WebOrigins:   cfg.WebOrigins,
+			}, pool, logger)
+
+			logger.Info("http server starting", "addr", cfg.Address())
+			errCh := make(chan error, 1)
+			go func() { errCh <- srv.Start() }()
+
+			select {
+			case err := <-errCh:
+				return err
+			case <-ctx.Done():
+				logger.Info("shutdown signal received")
+				shutdownCtx, cancel := context.WithTimeout(context.Background(), cfg.HTTP.ShutdownTimeout)
+				defer cancel()
+				return srv.Shutdown(shutdownCtx)
+			}
+		},
+	}
+}
+
+func newMigrateCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "migrate",
+		Short: "Apply embedded schema migrations (idempotent)",
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			cfg, err := config.Load()
+			if err != nil {
+				return err
+			}
+			logger := logging.New(cfg.LogLevel, serviceName)
+
+			ctx, cancel := context.WithTimeout(cmd.Context(), 2*time.Minute)
+			defer cancel()
+
+			result, err := db.Migrate(ctx, cfg.DatabaseURL)
+			if err != nil {
+				return err
+			}
+			for _, m := range result.Applied {
+				fmt.Printf("applied %04d %-28s (%s)\n", m.Version, m.Path, m.Duration.Round(time.Millisecond))
+			}
+			if result.AlreadyCurrent() {
+				fmt.Printf("no pending migrations (schema version %d, table %s)\n",
+					result.Version, db.VersionTable)
+			} else {
+				fmt.Printf("migrations complete: %d applied (schema version %d, table %s)\n",
+					len(result.Applied), result.Version, db.VersionTable)
+			}
+			logger.Info("migrations up to date",
+				"applied", len(result.Applied), "version", result.Version, "table", db.VersionTable)
+			return nil
+		},
+	}
+}
+
+func newBootstrapAdminCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "bootstrap-admin",
+		Short: "Create or promote the first administrator (idempotent)",
+		Long: "Reads ADMIN_USERNAME, ADMIN_PASSWORD and optional ADMIN_DISPLAY_NAME.\n" +
+			"An existing admin is a no-op; an existing non-admin account is promoted.",
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			username := os.Getenv("ADMIN_USERNAME")
+			password := os.Getenv("ADMIN_PASSWORD")
+			displayName := os.Getenv("ADMIN_DISPLAY_NAME")
+			if username == "" || password == "" {
+				return errors.New("ADMIN_USERNAME and ADMIN_PASSWORD are required (ADMIN_DISPLAY_NAME optional)")
+			}
+
+			cfg, err := config.Load()
+			if err != nil {
+				return err
+			}
+			logger := logging.New(cfg.LogLevel, serviceName)
+
+			ctx, cancel := context.WithTimeout(cmd.Context(), 60*time.Second)
+			defer cancel()
+
+			pool, err := db.Open(ctx, db.Options{
+				URL:             cfg.DatabaseURL,
+				MaxConns:        2,
+				ConnectTimeout:  cfg.DB.ConnectTimeout,
+				ApplicationName: serviceName,
+			})
+			if err != nil {
+				return err
+			}
+			defer pool.Close()
+
+			result, err := bootstrap.EnsureAdmin(ctx, pool, bootstrap.AdminInput{
+				Username:    username,
+				Password:    password,
+				DisplayName: displayName,
+			})
+			if err != nil {
+				return err
+			}
+
+			switch {
+			case result.Created:
+				fmt.Printf("[bootstrap] 已创建 admin「%s」（id %s），可直接登录管理面\n",
+					result.Username, result.AccountID)
+			case result.Promoted:
+				fmt.Printf("[bootstrap] 幂等：账号「%s」已存在，已提升为 admin（id %s）\n",
+					result.Username, result.AccountID)
+			default:
+				fmt.Printf("[bootstrap] 幂等跳过：admin「%s」已存在（id %s）\n",
+					result.Username, result.AccountID)
+			}
+			logger.Info("bootstrap admin complete",
+				"username", result.Username,
+				"account_id", result.AccountID,
+				"created", result.Created,
+				"promoted", result.Promoted)
+			return nil
+		},
+	}
+}
+
+func newVersionCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "version",
+		Short: "Print build information",
+		Run: func(_ *cobra.Command, _ []string) {
+			fmt.Printf("hive %s (commit %s, built %s, %s)\n", version, commit, buildTime, runtime.Version())
+		},
+	}
+}

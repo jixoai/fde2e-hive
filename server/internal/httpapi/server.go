@@ -1,0 +1,233 @@
+// Package httpapi wires the HTTP surface: huma operations over chi, the opaque
+// cookie session middleware, and the BFF endpoints (login/me/logout/overview).
+package httpapi
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/danielgtaylor/huma/v2"
+	"github.com/danielgtaylor/huma/v2/adapters/humachi"
+	"github.com/go-chi/chi/v5"
+	"github.com/go-chi/chi/v5/middleware"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/jixoai/fde2e-hive/server/internal/apierr"
+	"github.com/jixoai/fde2e-hive/server/internal/db"
+	"github.com/jixoai/fde2e-hive/server/internal/db/sqlcgen"
+	"github.com/jixoai/fde2e-hive/server/internal/session"
+)
+
+// SpecVersion is the contract version published in the OpenAPI document. It is
+// intentionally independent of the build version so `hive spec check` is
+// reproducible across builds.
+const SpecVersion = "0.1.0"
+
+// Config describes the listener and the session transport policy.
+type Config struct {
+	Addr              string
+	ReadHeaderTimeout time.Duration
+	Version           string
+
+	// SessionTTL is the absolute session lifetime (SESSION_TTL_HOURS).
+	SessionTTL time.Duration
+	// CookieSecure adds the Secure attribute. Local development over plain
+	// http sets this false; every other environment must keep it true.
+	CookieSecure bool
+	// TrustProxy enables the last X-Forwarded-For segment as the client IP.
+	// Only enable when the process is exclusively reachable through the
+	// trusted OpenResty edge.
+	TrustProxy bool
+
+	// WebOrigins is the WEB_ORIGINS allowlist used by the CSRF origin guard.
+	// Same-Host requests always pass, so production needs no entry.
+	WebOrigins []string
+}
+
+// Server owns the net/http server and its handler graph.
+type Server struct {
+	srv *http.Server
+}
+
+// api bundles the dependencies shared by the huma handlers.
+type api struct {
+	cfg      Config
+	pool     *pgxpool.Pool
+	queries  *sqlcgen.Queries
+	sessions *session.Manager
+	logger   *slog.Logger
+
+	// protected is derived from the registered operations after wiring, so a
+	// new /api/* endpoint is session-gated by default.
+	protected routePatterns
+}
+
+// New builds the HTTP server. A nil pool is only acceptable for OpenAPI
+// generation (handlers are never invoked); tests and serve always pass one.
+func New(cfg Config, pool *pgxpool.Pool, logger *slog.Logger) *Server {
+	return &Server{srv: &http.Server{
+		Addr:              cfg.Addr,
+		Handler:           NewHandler(cfg, pool, logger),
+		ReadHeaderTimeout: cfg.ReadHeaderTimeout,
+	}}
+}
+
+// NewHandler builds the router graph. It is exported for httptest-based
+// integration tests.
+func NewHandler(cfg Config, pool *pgxpool.Pool, logger *slog.Logger) http.Handler {
+	if logger == nil {
+		logger = slog.Default()
+	}
+	if cfg.SessionTTL <= 0 {
+		cfg.SessionTTL = 168 * time.Hour
+	}
+	a := &api{
+		cfg:      cfg,
+		pool:     pool,
+		queries:  sqlcgen.New(pool),
+		sessions: session.NewManager(pool, session.Config{TTL: cfg.SessionTTL, Secure: cfg.CookieSecure}),
+		logger:   logger,
+	}
+
+	router := chi.NewMux()
+	router.Use(middleware.RequestID)
+	router.Use(middleware.Recoverer)
+	router.Use(requestMetaMiddleware(cfg.TrustProxy))
+	router.Use(originGuard(cfg.WebOrigins))
+	router.Use(a.sessionMiddleware)
+	router.Use(mustChangeGate)
+
+	// huma derives the OpenAPI document from the real registrations, so the
+	// committed spec cannot describe endpoints that do not exist.
+	humaConfig := huma.DefaultConfig("FDE2E Hive API", SpecVersion)
+	humaConfig.Info.Description = "FDE2E Hive control plane BFF (Go). Human-readable fields with a technical sub-object; unified errors."
+	// Skip huma's schema-link create hook: it injects a "$schema" field into
+	// every response body, but the health contracts are exactly {"ok":true|false}.
+	humaConfig.CreateHooks = nil
+	apierr.InstallHuma()
+	humaAPI := humachi.New(router, humaConfig)
+
+	registerHealth(humaAPI, pool, logger)
+	registerAuth(humaAPI, a)
+	registerOverview(humaAPI, a)
+	// Per-domain slices self-register (see slices.go) so parallel work never
+	// edits this file and the registration order stays deterministic.
+	registerSlices(humaAPI, a)
+
+	// Fail-closed session policy: every registered /api/* operation requires a
+	// session unless it is explicitly public or optional. Deriving this from
+	// huma (instead of a hand-kept list) keeps new endpoints safe by default
+	// and leaves unknown paths on the router's 404.
+	for path := range humaAPI.OpenAPI().Paths {
+		if !strings.HasPrefix(path, "/api/") || publicAPIPaths[path] || optionalSessionPaths[path] {
+			continue
+		}
+		a.protected = append(a.protected, path)
+	}
+
+	// Publish the error-code catalog (derived from apierr.AllCodes) on the
+	// Error schema after every operation has contributed its error responses.
+	apierr.ApplyOpenAPIEnum(humaAPI.OpenAPI())
+
+	return router
+}
+
+func registerHealth(humaAPI huma.API, pool *pgxpool.Pool, logger *slog.Logger) {
+	huma.Register(humaAPI, huma.Operation{
+		OperationID: "healthz",
+		Method:      http.MethodGet,
+		Path:        "/healthz",
+		Summary:     "Process liveness",
+		Tags:        []string{"health"},
+	}, func(_ context.Context, _ *struct{}) (*healthOutput, error) {
+		return &healthOutput{Status: http.StatusOK, Body: healthBody{OK: true}}, nil
+	})
+
+	huma.Register(humaAPI, huma.Operation{
+		OperationID: "readyz",
+		Method:      http.MethodGet,
+		Path:        "/v1/healthz",
+		Summary:     "Dependency readiness (database)",
+		Tags:        []string{"health"},
+	}, func(ctx context.Context, _ *struct{}) (*healthOutput, error) {
+		pingCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+		defer cancel()
+		if err := db.Ping(pingCtx, pool); err != nil {
+			logger.Warn("readiness probe failed", "error", err)
+			return &healthOutput{Status: http.StatusServiceUnavailable, Body: healthBody{OK: false}}, nil
+		}
+		return &healthOutput{Status: http.StatusOK, Body: healthBody{OK: true}}, nil
+	})
+}
+
+// OpenAPIDocument renders the committed contract bytes (indented JSON plus a
+// trailing newline). It is deterministic: huma is built from the same
+// registrations used by serve, and encoding/json sorts map keys.
+func OpenAPIDocument() ([]byte, error) {
+	router := chi.NewMux()
+	humaConfig := huma.DefaultConfig("FDE2E Hive API", SpecVersion)
+	humaConfig.Info.Description = "FDE2E Hive control plane BFF (Go). Human-readable fields with a technical sub-object; unified errors."
+	humaConfig.CreateHooks = nil
+	apierr.InstallHuma()
+	humaAPI := humachi.New(router, humaConfig)
+
+	deps := &api{
+		sessions: session.NewManager(nil, session.Config{}),
+		logger:   slog.Default(),
+	}
+	registerHealth(humaAPI, nil, deps.logger)
+	registerAuth(humaAPI, deps)
+	registerOverview(humaAPI, deps)
+	// Slices contribute the business operations; without this the emitted
+	// document would silently omit every endpoint added after D2.
+	registerSlices(humaAPI, deps)
+	apierr.ApplyOpenAPIEnum(humaAPI.OpenAPI())
+
+	return marshalDocument(humaAPI.OpenAPI())
+}
+
+func marshalDocument(doc *huma.OpenAPI) ([]byte, error) {
+	raw, err := json.Marshal(doc)
+	if err != nil {
+		return nil, err
+	}
+	// Re-indent (encoding/json already sorts map keys, so the bytes are
+	// deterministic) and keep a trailing newline for clean diffs.
+	var buf bytes.Buffer
+	if err := json.Indent(&buf, raw, "", "  "); err != nil {
+		return nil, err
+	}
+	buf.WriteByte('\n')
+	return buf.Bytes(), nil
+}
+
+type healthBody struct {
+	OK bool `json:"ok"`
+}
+
+// healthOutput uses huma's conventional Status/Body fields. Status must be set
+// on every return path: huma writes the field value directly, so a zero value
+// becomes an invalid WriteHeader(0) panic.
+type healthOutput struct {
+	Status int
+	Body   healthBody
+}
+
+// Start blocks until the server stops. A clean Shutdown is reported as nil.
+func (s *Server) Start() error {
+	if err := s.srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		return err
+	}
+	return nil
+}
+
+// Shutdown gracefully stops the server.
+func (s *Server) Shutdown(ctx context.Context) error {
+	return s.srv.Shutdown(ctx)
+}
