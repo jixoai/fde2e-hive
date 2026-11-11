@@ -164,6 +164,19 @@
         ],
         "type": "object"
       },
+      "AccountsOKResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "ok": {
+            "description": "操作成功（幂等写也返回 true）",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok"
+        ],
+        "type": "object"
+      },
       "ActivityDTO": {
         "additionalProperties": false,
         "properties": {
@@ -261,6 +274,459 @@
           "id",
           "type",
           "severity"
+        ],
+        "type": "object"
+      },
+      "AdminAccountBanInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "reason": {
+            "description": "封禁原因（只写入审计记录）",
+            "maxLength": 200,
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "AdminAccountDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "banExpires": {
+            "description": "封禁到期时间（当前 schema 无该列，恒为 null）",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "banReason": {
+            "description": "封禁原因（当前 schema 无该列，恒为 null）",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "banned": {
+            "description": "是否封禁（status 的布尔投影）",
+            "type": "boolean"
+          },
+          "capabilities": {
+            "description": "直接授予的能力徽章（含已过期项）",
+            "items": {
+              "$ref": "#/components/schemas/AdminCapabilityBadge"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "createdAt": {
+            "description": "账号创建时间",
+            "format": "date-time",
+            "type": "string"
+          },
+          "createdVia": {
+            "description": "原始创建来源",
+            "enum": [
+              "open",
+              "invite",
+              "internal"
+            ],
+            "type": "string"
+          },
+          "createdViaLabel": {
+            "description": "创建来源人话",
+            "type": "string"
+          },
+          "displayName": {
+            "description": "展示名",
+            "type": "string"
+          },
+          "email": {
+            "description": "邮箱（Hive 账号无邮箱时为空串）",
+            "type": "string"
+          },
+          "id": {
+            "description": "账号 id（技术标识）",
+            "type": "string"
+          },
+          "initialPasswordExpiresAt": {
+            "description": "初始密码到期时间（无则为空）",
+            "format": "date-time",
+            "type": "string"
+          },
+          "kind": {
+            "description": "原始账号类型",
+            "enum": [
+              "personal",
+              "sub"
+            ],
+            "type": "string"
+          },
+          "kindLabel": {
+            "description": "账号类型人话",
+            "type": "string"
+          },
+          "mustChangePassword": {
+            "description": "是否需要先修改初始密码",
+            "type": "boolean"
+          },
+          "parentAccountId": {
+            "description": "子账号的父账号 id",
+            "type": "string"
+          },
+          "role": {
+            "description": "原始角色标识",
+            "enum": [
+              "user",
+              "admin"
+            ],
+            "type": "string"
+          },
+          "roleLabel": {
+            "description": "角色人话",
+            "type": "string"
+          },
+          "status": {
+            "description": "原始状态标识",
+            "enum": [
+              "active",
+              "banned"
+            ],
+            "type": "string"
+          },
+          "statusLabel": {
+            "description": "状态人话",
+            "type": "string"
+          },
+          "technical": {
+            "$ref": "#/components/schemas/AccountTechnical",
+            "description": "原始值（技术详情）"
+          },
+          "username": {
+            "description": "登录用户名（小写归一）",
+            "type": "string"
+          }
+        },
+        "required": [
+          "banReason",
+          "banExpires",
+          "capabilities",
+          "id",
+          "username",
+          "displayName",
+          "role",
+          "roleLabel",
+          "kind",
+          "kindLabel",
+          "status",
+          "statusLabel",
+          "createdVia",
+          "createdViaLabel",
+          "mustChangePassword",
+          "createdAt",
+          "email",
+          "banned",
+          "technical"
+        ],
+        "type": "object"
+      },
+      "AdminAccountsResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "description": "账号分页结果",
+            "items": {
+              "$ref": "#/components/schemas/AdminAccountDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "AdminCapabilityBadge": {
+        "additionalProperties": false,
+        "properties": {
+          "capability": {
+            "description": "能力标识",
+            "type": "string"
+          },
+          "expiresAt": {
+            "description": "授权到期时间（null 表示永久）",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "source": {
+            "description": "授予来源原始值",
+            "enum": [
+              "manual",
+              "invite",
+              "plan"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "capability",
+          "source",
+          "expiresAt"
+        ],
+        "type": "object"
+      },
+      "AdminCapabilityDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "capability": {
+            "description": "能力标识（can(x) 使用）",
+            "type": "string"
+          },
+          "description": {
+            "description": "能力说明",
+            "type": "string"
+          },
+          "expiresAt": {
+            "description": "授权到期时间（null 表示永久）",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "grantedAt": {
+            "description": "授予时间（有效集可能没有该字段）",
+            "format": "date-time",
+            "type": "string"
+          },
+          "group": {
+            "description": "能力分组",
+            "type": "string"
+          },
+          "inheritedFromParent": {
+            "description": "true＝继承自父账号",
+            "type": "boolean"
+          },
+          "inheritedFromUserId": {
+            "description": "继承来源账号（父账号 id；直接授予为 null）",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "description": "能力中文名",
+            "type": "string"
+          },
+          "source": {
+            "description": "授予来源原始值",
+            "enum": [
+              "manual",
+              "invite",
+              "plan"
+            ],
+            "type": "string"
+          },
+          "sourceLabel": {
+            "description": "授予来源人话",
+            "type": "string"
+          },
+          "technical": {
+            "$ref": "#/components/schemas/AdminCapabilityTechnical",
+            "description": "原始值（技术详情）"
+          }
+        },
+        "required": [
+          "capability",
+          "name",
+          "description",
+          "group",
+          "source",
+          "sourceLabel",
+          "expiresAt",
+          "inheritedFromParent",
+          "inheritedFromUserId",
+          "technical"
+        ],
+        "type": "object"
+      },
+      "AdminCapabilityGrant": {
+        "additionalProperties": false,
+        "properties": {
+          "capability": {
+            "description": "能力标识",
+            "type": "string"
+          },
+          "expiresAt": {
+            "description": "授权到期时间（缺省＝永久）",
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "capability"
+        ],
+        "type": "object"
+      },
+      "AdminCapabilityTechnical": {
+        "additionalProperties": false,
+        "properties": {
+          "group": {
+            "type": "string"
+          },
+          "inheritedFromParent": {
+            "type": "boolean"
+          },
+          "slug": {
+            "type": "string"
+          },
+          "source": {
+            "enum": [
+              "manual",
+              "invite",
+              "plan"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "slug",
+          "group",
+          "source",
+          "inheritedFromParent"
+        ],
+        "type": "object"
+      },
+      "AdminCreateAccountInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "displayName": {
+            "description": "展示名（缺省＝用户名）",
+            "maxLength": 64,
+            "type": "string"
+          },
+          "kind": {
+            "description": "账号类型 personal|sub（缺省 personal）",
+            "type": "string"
+          },
+          "parentAccountId": {
+            "description": "子账号的父账号 id（仅 kind=sub）",
+            "maxLength": 64,
+            "type": "string"
+          },
+          "password": {
+            "description": "初始密码（缺省则生成一次性强密码）",
+            "type": "string"
+          },
+          "username": {
+            "description": "用户名（小写归一，3-30 位字母数字）",
+            "maxLength": 64,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "username"
+        ],
+        "type": "object"
+      },
+      "AdminCreateAccountResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "account": {
+            "$ref": "#/components/schemas/AccountDTO",
+            "description": "新建账号快照"
+          },
+          "generated": {
+            "description": "true＝密码由服务端生成",
+            "type": "boolean"
+          },
+          "initialPassword": {
+            "description": "一次性初始密码（明文只返回这一次，不入日志/审计）",
+            "type": "string"
+          }
+        },
+        "required": [
+          "account",
+          "initialPassword",
+          "generated"
+        ],
+        "type": "object"
+      },
+      "AdminGrantCapabilityInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "capability": {
+            "description": "能力标识",
+            "maxLength": 64,
+            "minLength": 1,
+            "type": "string"
+          },
+          "expiresAt": {
+            "description": "授权到期时间（缺省＝永久）",
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "capability"
+        ],
+        "type": "object"
+      },
+      "AdminGrantCapabilityResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "capability": {
+            "$ref": "#/components/schemas/AdminCapabilityDTO",
+            "description": "被授予的能力"
+          }
+        },
+        "required": [
+          "capability"
+        ],
+        "type": "object"
+      },
+      "AdminPutCapabilitiesInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "grants": {
+            "description": "目标能力全集（空数组＝清空直接授予）",
+            "items": {
+              "$ref": "#/components/schemas/AdminCapabilityGrant"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "grants"
+        ],
+        "type": "object"
+      },
+      "AdminResetInitialPasswordResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "initialPassword": {
+            "description": "一次性初始密码（明文只返回这一次）",
+            "type": "string"
+          },
+          "mustChangePassword": {
+            "description": "固定为 true：下次登录必须改密",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "initialPassword",
+          "mustChangePassword"
         ],
         "type": "object"
       },
@@ -428,6 +894,135 @@
         ],
         "type": "object"
       },
+      "CapabilityAdminResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "effective": {
+            "description": "当前有效能力（含父账号继承）",
+            "items": {
+              "$ref": "#/components/schemas/AdminCapabilityDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "inheritedFromParent": {
+            "description": "true＝存在父账号继承来源",
+            "type": "boolean"
+          },
+          "items": {
+            "description": "直接授予（含已过期项）",
+            "items": {
+              "$ref": "#/components/schemas/AdminCapabilityDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "parentAccountId": {
+            "description": "父账号 id（子账号才有）",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items",
+          "effective",
+          "parentAccountId",
+          "inheritedFromParent"
+        ],
+        "type": "object"
+      },
+      "CapabilityCatalogGroup": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "description": "分组标识",
+            "type": "string"
+          },
+          "name": {
+            "description": "分组中文名",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "type": "object"
+      },
+      "CapabilityCatalogItem": {
+        "additionalProperties": false,
+        "properties": {
+          "description": {
+            "description": "能力说明",
+            "type": "string"
+          },
+          "group": {
+            "description": "所属分组标识",
+            "type": "string"
+          },
+          "name": {
+            "description": "能力中文名",
+            "type": "string"
+          },
+          "risk": {
+            "description": "风险分级",
+            "enum": [
+              "read",
+              "write",
+              "danger"
+            ],
+            "type": "string"
+          },
+          "slug": {
+            "description": "能力标识",
+            "type": "string"
+          }
+        },
+        "required": [
+          "slug",
+          "name",
+          "group",
+          "risk",
+          "description"
+        ],
+        "type": "object"
+      },
+      "CapabilityCatalogResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "groups": {
+            "description": "能力分组（按展示顺序）",
+            "items": {
+              "$ref": "#/components/schemas/CapabilityCatalogGroup"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "items": {
+            "description": "能力定义（按分组 + 项顺序）",
+            "items": {
+              "$ref": "#/components/schemas/CapabilityCatalogItem"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "groups",
+          "items"
+        ],
+        "type": "object"
+      },
       "CapabilityDTO": {
         "additionalProperties": false,
         "properties": {
@@ -512,6 +1107,63 @@
           "group",
           "source",
           "inherited"
+        ],
+        "type": "object"
+      },
+      "CreateSubAccountInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "displayName": {
+            "description": "展示名（缺省＝用户名）",
+            "maxLength": 64,
+            "type": "string"
+          },
+          "parentAccountId": {
+            "description": "父账号 id（管理员可指定；主账号缺省＝自己）",
+            "maxLength": 64,
+            "type": "string"
+          },
+          "password": {
+            "description": "初始密码（缺省则生成一次性强密码）",
+            "type": "string"
+          },
+          "username": {
+            "description": "用户名（小写归一，3-30 位字母数字）",
+            "maxLength": 64,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "username"
+        ],
+        "type": "object"
+      },
+      "CreateSubAccountResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "account": {
+            "$ref": "#/components/schemas/AccountDTO",
+            "description": "新建子账号快照"
+          },
+          "generated": {
+            "description": "true＝密码由服务端生成",
+            "type": "boolean"
+          },
+          "initialPassword": {
+            "description": "一次性初始密码（明文只返回这一次）",
+            "type": "string"
+          },
+          "parentAccountId": {
+            "description": "子账号所属的父账号 id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "account",
+          "initialPassword",
+          "generated",
+          "parentAccountId"
         ],
         "type": "object"
       },
@@ -800,6 +1452,154 @@
         ],
         "type": "object"
       },
+      "SubAccountDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "banned": {
+            "description": "是否封禁（status 的布尔投影）",
+            "type": "boolean"
+          },
+          "createdAt": {
+            "description": "账号创建时间",
+            "format": "date-time",
+            "type": "string"
+          },
+          "createdVia": {
+            "description": "原始创建来源",
+            "enum": [
+              "open",
+              "invite",
+              "internal"
+            ],
+            "type": "string"
+          },
+          "createdViaLabel": {
+            "description": "创建来源人话",
+            "type": "string"
+          },
+          "displayName": {
+            "description": "展示名",
+            "type": "string"
+          },
+          "email": {
+            "description": "邮箱（Hive 账号无邮箱时为空串）",
+            "type": "string"
+          },
+          "id": {
+            "description": "账号 id（技术标识）",
+            "type": "string"
+          },
+          "initialPasswordExpiresAt": {
+            "description": "初始密码到期时间（无则为空）",
+            "format": "date-time",
+            "type": "string"
+          },
+          "kind": {
+            "description": "原始账号类型",
+            "enum": [
+              "personal",
+              "sub"
+            ],
+            "type": "string"
+          },
+          "kindLabel": {
+            "description": "账号类型人话",
+            "type": "string"
+          },
+          "mustChangePassword": {
+            "description": "是否需要先修改初始密码",
+            "type": "boolean"
+          },
+          "parentAccountId": {
+            "description": "子账号的父账号 id",
+            "type": "string"
+          },
+          "parentUsername": {
+            "description": "父账号用户名",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "role": {
+            "description": "原始角色标识",
+            "enum": [
+              "user",
+              "admin"
+            ],
+            "type": "string"
+          },
+          "roleLabel": {
+            "description": "角色人话",
+            "type": "string"
+          },
+          "status": {
+            "description": "原始状态标识",
+            "enum": [
+              "active",
+              "banned"
+            ],
+            "type": "string"
+          },
+          "statusLabel": {
+            "description": "状态人话",
+            "type": "string"
+          },
+          "technical": {
+            "$ref": "#/components/schemas/AccountTechnical",
+            "description": "原始值（技术详情）"
+          },
+          "username": {
+            "description": "登录用户名（小写归一）",
+            "type": "string"
+          }
+        },
+        "required": [
+          "parentUsername",
+          "id",
+          "username",
+          "displayName",
+          "role",
+          "roleLabel",
+          "kind",
+          "kindLabel",
+          "status",
+          "statusLabel",
+          "createdVia",
+          "createdViaLabel",
+          "mustChangePassword",
+          "createdAt",
+          "email",
+          "banned",
+          "technical"
+        ],
+        "type": "object"
+      },
+      "SubAccountsResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "description": "子账号分页结果",
+            "items": {
+              "$ref": "#/components/schemas/SubAccountDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "limit": {
+            "description": "每个主账号的子账号配额",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "limit",
+          "items"
+        ],
+        "type": "object"
+      },
       "Technical": {
         "additionalProperties": false,
         "properties": {
@@ -825,6 +1625,1241 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/api/accounts/sub": {
+      "get": {
+        "description": "主账号只能看到自己的子账号（parentAccountId 缺省＝自己）；管理员可查看全部或按父账号过滤；子账号自身返回 403。",
+        "operationId": "sub-accounts-list",
+        "parameters": [
+          {
+            "description": "页码（默认 1）",
+            "explode": false,
+            "in": "query",
+            "name": "page",
+            "schema": {
+              "default": 1,
+              "description": "页码（默认 1）",
+              "format": "int64",
+              "maximum": 1000000,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "每页条数（默认 20，上限 100）",
+            "explode": false,
+            "in": "query",
+            "name": "pageSize",
+            "schema": {
+              "default": 20,
+              "description": "每页条数（默认 20，上限 100）",
+              "format": "int64",
+              "maximum": 1000,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "用户名/显示名模糊搜索",
+            "explode": false,
+            "in": "query",
+            "name": "search",
+            "schema": {
+              "description": "用户名/显示名模糊搜索",
+              "maxLength": 64,
+              "type": "string"
+            }
+          },
+          {
+            "description": "父账号过滤（管理员可指定；主账号缺省＝自己）",
+            "explode": false,
+            "in": "query",
+            "name": "parentAccountId",
+            "schema": {
+              "description": "父账号过滤（管理员可指定；主账号缺省＝自己）",
+              "maxLength": 64,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SubAccountsResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "列出子账号（分页/搜索）",
+        "tags": [
+          "accounts",
+          "sub"
+        ]
+      },
+      "post": {
+        "description": "父账号必须是 personal 主账号；配额在事务内用咨询锁串行化；未给密码时生成一次性强密码；强制首登改密；建号与审计同事务。",
+        "operationId": "sub-account-create",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateSubAccountInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreateSubAccountResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "开通子账号（一次性初始密码）",
+        "tags": [
+          "accounts",
+          "sub"
+        ]
+      }
+    },
+    "/api/admin/accounts": {
+      "get": {
+        "description": "管理员账号列表：人话字段 + 封禁信息 + 直接能力徽章。能力按页批量加载，不产生 N+1 查询。",
+        "operationId": "admin-accounts-list",
+        "parameters": [
+          {
+            "description": "页码（默认 1）",
+            "explode": false,
+            "in": "query",
+            "name": "page",
+            "schema": {
+              "default": 1,
+              "description": "页码（默认 1）",
+              "format": "int64",
+              "maximum": 1000000,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "每页条数（默认 20，上限 100）",
+            "explode": false,
+            "in": "query",
+            "name": "pageSize",
+            "schema": {
+              "default": 20,
+              "description": "每页条数（默认 20，上限 100）",
+              "format": "int64",
+              "maximum": 1000,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "用户名/显示名模糊搜索",
+            "explode": false,
+            "in": "query",
+            "name": "search",
+            "schema": {
+              "description": "用户名/显示名模糊搜索",
+              "maxLength": 64,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminAccountsResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "列出全部账号（分页/搜索）",
+        "tags": [
+          "admin",
+          "accounts"
+        ]
+      },
+      "post": {
+        "description": "管理员建号：未给密码时生成 16 位高熵初始密码（明文只随本响应返回一次），强制首登改密并设置初始密码有效期；建号与审计同事务。",
+        "operationId": "admin-accounts-create",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdminCreateAccountInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminCreateAccountResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "内部开号（一次性初始密码）",
+        "tags": [
+          "admin",
+          "accounts"
+        ]
+      }
+    },
+    "/api/admin/accounts/{id}/ban": {
+      "post": {
+        "description": "幂等：账号已封禁时仍返回成功。封禁状态与全部在线会话的吊销在同一事务中提交；原因只写入审计（新 schema 无封禁原因列）。",
+        "operationId": "admin-account-ban",
+        "parameters": [
+          {
+            "description": "账号 id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "账号 id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdminAccountBanInputBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountsOKResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "封禁账号（并吊销全部会话）",
+        "tags": [
+          "admin",
+          "accounts"
+        ]
+      }
+    },
+    "/api/admin/accounts/{id}/capabilities": {
+      "get": {
+        "description": "items 为直接授予行（含已过期项，供管理面认清库内事实）；effective 为按过期与父账号继承派生的有效能力集。",
+        "operationId": "admin-account-capabilities-get",
+        "parameters": [
+          {
+            "description": "账号 id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "账号 id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CapabilityAdminResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "账号能力（直接授予 + 有效集）",
+        "tags": [
+          "admin",
+          "accounts",
+          "capabilities"
+        ]
+      },
+      "post": {
+        "description": "授予单个能力（可带到期时间）。能力标识必须在目录中存在；授予与审计同事务。",
+        "operationId": "admin-account-capability-grant",
+        "parameters": [
+          {
+            "description": "账号 id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "账号 id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdminGrantCapabilityInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminGrantCapabilityResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "单项授予能力",
+        "tags": [
+          "admin",
+          "accounts",
+          "capabilities"
+        ]
+      },
+      "put": {
+        "description": "grants 即目标全集：未列出的直接授予被回收，列出的被授予/更新。请求内重复 slug 以前一次出现的到期时间覆盖（去重后入库，避免 PostgreSQL 21000）；逐项 diff 写审计。",
+        "operationId": "admin-account-capabilities-put",
+        "parameters": [
+          {
+            "description": "账号 id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "账号 id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdminPutCapabilitiesInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CapabilityAdminResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "整套替换账号能力（幂等）",
+        "tags": [
+          "admin",
+          "accounts",
+          "capabilities"
+        ]
+      }
+    },
+    "/api/admin/accounts/{id}/capabilities/{capability}": {
+      "delete": {
+        "description": "删除一条直接授予；不存在时返回 404（不静默成功）。",
+        "operationId": "admin-account-capability-revoke",
+        "parameters": [
+          {
+            "description": "账号 id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "账号 id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "能力标识",
+            "in": "path",
+            "name": "capability",
+            "required": true,
+            "schema": {
+              "description": "能力标识",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountsOKResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "回收单项能力",
+        "tags": [
+          "admin",
+          "accounts",
+          "capabilities"
+        ]
+      }
+    },
+    "/api/admin/accounts/{id}/reset-initial-password": {
+      "post": {
+        "description": "生成新的高熵初始密码，重置有效期、吊销该账号全部会话与 API 令牌，并在同一事务写入审计；明文只出现在本响应。",
+        "operationId": "admin-account-reset-initial-password",
+        "parameters": [
+          {
+            "description": "账号 id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "账号 id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminResetInitialPasswordResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "重置初始密码（一次性明文 + 强制改密）",
+        "tags": [
+          "admin",
+          "accounts"
+        ]
+      }
+    },
+    "/api/admin/accounts/{id}/unban": {
+      "post": {
+        "description": "账号已处于启用状态时仍返回成功，与 Node 实现对齐。",
+        "operationId": "admin-account-unban",
+        "parameters": [
+          {
+            "description": "账号 id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "账号 id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountsOKResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "解除封禁（幂等）",
+        "tags": [
+          "admin",
+          "accounts"
+        ]
+      }
+    },
     "/api/auth/login": {
       "post": {
         "description": "校验 argon2id 密码凭证；成功时在同一事务中写入会话与 login.ok 审计，审计写入失败则整体回滚（fail-closed）。",
@@ -1433,6 +3468,58 @@
         "summary": "用户名可用性预检",
         "tags": [
           "auth"
+        ]
+      }
+    },
+    "/api/capabilities/catalog": {
+      "get": {
+        "description": "前端 PermissionPicker 的单源：groups 按分组排序，items 按分组 sort_order + 项 sort_order 排列，risk 为 read|write|danger。",
+        "operationId": "capability-catalog-get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CapabilityCatalogResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "能力目录（分组 + 22 项定义）",
+        "tags": [
+          "capabilities"
         ]
       }
     },
