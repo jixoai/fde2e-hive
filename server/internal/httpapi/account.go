@@ -14,22 +14,27 @@ import (
 // raw enums; `technical` repeats the raw values for the console's technical
 // disclosure (design §3 BFF principle 2).
 type AccountDTO struct {
-	ID                       string           `json:"id" doc:"账号 id（技术标识）"`
-	Username                 string           `json:"username" doc:"登录用户名（小写归一）"`
-	DisplayName              string           `json:"displayName" doc:"展示名"`
-	Role                     string           `json:"role" enum:"user,admin" doc:"原始角色标识"`
-	RoleLabel                string           `json:"roleLabel" doc:"角色人话"`
-	Kind                     string           `json:"kind" enum:"personal,sub" doc:"原始账号类型"`
-	KindLabel                string           `json:"kindLabel" doc:"账号类型人话"`
-	Status                   string           `json:"status" enum:"active,banned" doc:"原始状态标识"`
-	StatusLabel              string           `json:"statusLabel" doc:"状态人话"`
-	CreatedVia               string           `json:"createdVia" enum:"open,invite,internal" doc:"原始创建来源"`
-	CreatedViaLabel          string           `json:"createdViaLabel" doc:"创建来源人话"`
-	MustChangePassword       bool             `json:"mustChangePassword" doc:"是否需要先修改初始密码"`
-	InitialPasswordExpiresAt *time.Time       `json:"initialPasswordExpiresAt,omitempty" doc:"初始密码到期时间（无则为空）"`
-	CreatedAt                time.Time        `json:"createdAt" doc:"账号创建时间"`
-	ParentAccountID          *string          `json:"parentAccountId,omitempty" doc:"子账号的父账号 id"`
-	Technical                AccountTechnical `json:"technical" doc:"原始值（技术详情）"`
+	ID                       string     `json:"id" doc:"账号 id（技术标识）"`
+	Username                 string     `json:"username" doc:"登录用户名（小写归一）"`
+	DisplayName              string     `json:"displayName" doc:"展示名"`
+	Role                     string     `json:"role" enum:"user,admin" doc:"原始角色标识"`
+	RoleLabel                string     `json:"roleLabel" doc:"角色人话"`
+	Kind                     string     `json:"kind" enum:"personal,sub" doc:"原始账号类型"`
+	KindLabel                string     `json:"kindLabel" doc:"账号类型人话"`
+	Status                   string     `json:"status" enum:"active,banned" doc:"原始状态标识"`
+	StatusLabel              string     `json:"statusLabel" doc:"状态人话"`
+	CreatedVia               string     `json:"createdVia" enum:"open,invite,internal" doc:"原始创建来源"`
+	CreatedViaLabel          string     `json:"createdViaLabel" doc:"创建来源人话"`
+	MustChangePassword       bool       `json:"mustChangePassword" doc:"是否需要先修改初始密码"`
+	InitialPasswordExpiresAt *time.Time `json:"initialPasswordExpiresAt,omitempty" doc:"初始密码到期时间（无则为空）"`
+	CreatedAt                time.Time  `json:"createdAt" doc:"账号创建时间"`
+	ParentAccountID          *string    `json:"parentAccountId,omitempty" doc:"子账号的父账号 id"`
+	// Console compatibility projections: the shipped web reads `email` and
+	// `banned` directly. Hive accounts have no email column, so this is an
+	// empty string instead of a missing key.
+	Email     string           `json:"email" doc:"邮箱（Hive 账号无邮箱时为空串）"`
+	Banned    bool             `json:"banned" doc:"是否封禁（status 的布尔投影）"`
+	Technical AccountTechnical `json:"technical" doc:"原始值（技术详情）"`
 }
 
 // AccountTechnical holds the raw enums exactly as stored.
@@ -64,6 +69,7 @@ func accountDTO(a session.Account) AccountDTO {
 		InitialPasswordExpiresAt: a.InitialPasswordExpiresAt,
 		CreatedAt:                a.CreatedAt,
 		ParentAccountID:          parent,
+		Banned:                   a.Status == "banned",
 		Technical: AccountTechnical{
 			Kind:               a.Kind,
 			Role:               a.Role,

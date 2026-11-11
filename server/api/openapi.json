@@ -4,6 +4,10 @@
       "AccountDTO": {
         "additionalProperties": false,
         "properties": {
+          "banned": {
+            "description": "是否封禁（status 的布尔投影）",
+            "type": "boolean"
+          },
           "createdAt": {
             "description": "账号创建时间",
             "format": "date-time",
@@ -24,6 +28,10 @@
           },
           "displayName": {
             "description": "展示名",
+            "type": "string"
+          },
+          "email": {
+            "description": "邮箱（Hive 账号无邮箱时为空串）",
             "type": "string"
           },
           "id": {
@@ -102,6 +110,8 @@
           "createdViaLabel",
           "mustChangePassword",
           "createdAt",
+          "email",
+          "banned",
           "technical"
         ],
         "type": "object"
