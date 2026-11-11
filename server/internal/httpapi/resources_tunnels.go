@@ -51,8 +51,10 @@ type tunnelChannelDTO struct {
 }
 
 type tunnelsPageResponse struct {
-	pageEnvelope
-	Items []tunnelChannelDTO `json:"items" doc:"当前页通道"`
+	Total    int64              `json:"total" doc:"符合条件的总条数"`
+	Page     int                `json:"page" doc:"当前页码（从 1 开始）"`
+	PageSize int                `json:"pageSize" doc:"每页条数（默认 20，上限 100）"`
+	Items    []tunnelChannelDTO `json:"items" doc:"当前页通道"`
 }
 
 type tunnelsPageOutput struct {
@@ -252,8 +254,10 @@ func (r *resourcesAPI) listTunnels(ctx context.Context, in *listTunnelsInput) (*
 			row.TargetHost, int(row.TargetPort), row.EffectiveStatus, row.ExpiresAt, row.CreatedAt, row.RevokedAt))
 	}
 	return &tunnelsPageOutput{Body: tunnelsPageResponse{
-		pageEnvelope: newPageEnvelope(page, pageSize, total),
-		Items:        items,
+		Total:    total,
+		Page:     page,
+		PageSize: pageSize,
+		Items:    items,
 	}}, nil
 }
 

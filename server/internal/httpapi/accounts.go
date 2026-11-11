@@ -137,8 +137,10 @@ type adminListAccountsInput struct {
 }
 
 type adminAccountsResponse struct {
-	pageEnvelope
-	Items []AdminAccountDTO `json:"items" doc:"账号分页结果"`
+	Total    int64             `json:"total" doc:"符合条件的总条数"`
+	Page     int               `json:"page" doc:"当前页码（从 1 开始）"`
+	PageSize int               `json:"pageSize" doc:"每页条数（默认 20，上限 100）"`
+	Items    []AdminAccountDTO `json:"items" doc:"账号分页结果"`
 }
 
 type adminAccountsOutput struct {
@@ -235,8 +237,10 @@ func (a *api) adminListAccounts(ctx context.Context, in *adminListAccountsInput)
 	}
 
 	return &adminAccountsOutput{Body: adminAccountsResponse{
-		pageEnvelope: newPageEnvelope(page, pageSize, total),
-		Items:        items,
+		Total:    total,
+		Page:     page,
+		PageSize: pageSize,
+		Items:    items,
 	}}, nil
 }
 

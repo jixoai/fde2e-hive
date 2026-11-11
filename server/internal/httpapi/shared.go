@@ -33,16 +33,9 @@ func normalizePage(page, pageSize int) (p, size, offset int) {
 	return p, size, (p - 1) * size
 }
 
-// pageEnvelope is embedded by every list response.
-type pageEnvelope struct {
-	Total    int64 `json:"total" doc:"符合条件的总条数"`
-	Page     int   `json:"page" doc:"当前页码（从 1 开始）"`
-	PageSize int   `json:"pageSize" doc:"每页条数（默认 20，上限 100）"`
-}
-
-func newPageEnvelope(page, pageSize int, total int64) pageEnvelope {
-	return pageEnvelope{Total: total, Page: page, PageSize: pageSize}
-}
+// Paginated responses spell total/page/pageSize out in each response struct:
+// huma omits the fields of an anonymous embedded struct from the OpenAPI
+// schema, so an embedded helper would silently produce an incomplete contract.
 
 // requireSession returns the snapshot attached by sessionMiddleware. A missing
 // snapshot means the middleware policy and the registration drifted; treat it

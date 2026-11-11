@@ -443,9 +443,27 @@
               "array",
               "null"
             ]
+          },
+          "page": {
+            "description": "当前页码（从 1 开始）",
+            "format": "int64",
+            "type": "integer"
+          },
+          "pageSize": {
+            "description": "每页条数（默认 20，上限 100）",
+            "format": "int64",
+            "type": "integer"
+          },
+          "total": {
+            "description": "符合条件的总条数",
+            "format": "int64",
+            "type": "integer"
           }
         },
         "required": [
+          "total",
+          "page",
+          "pageSize",
           "items"
         ],
         "type": "object"
@@ -1436,9 +1454,27 @@
               "array",
               "null"
             ]
+          },
+          "page": {
+            "description": "当前页码（从 1 开始）",
+            "format": "int64",
+            "type": "integer"
+          },
+          "pageSize": {
+            "description": "每页条数（默认 20，上限 100）",
+            "format": "int64",
+            "type": "integer"
+          },
+          "total": {
+            "description": "符合条件的总条数",
+            "format": "int64",
+            "type": "integer"
           }
         },
         "required": [
+          "total",
+          "page",
+          "pageSize",
           "items"
         ],
         "type": "object"
@@ -1892,9 +1928,27 @@
             "description": "每个主账号的子账号配额",
             "format": "int64",
             "type": "integer"
+          },
+          "page": {
+            "description": "当前页码（从 1 开始）",
+            "format": "int64",
+            "type": "integer"
+          },
+          "pageSize": {
+            "description": "每页条数（默认 20，上限 100）",
+            "format": "int64",
+            "type": "integer"
+          },
+          "total": {
+            "description": "符合条件的总条数",
+            "format": "int64",
+            "type": "integer"
           }
         },
         "required": [
+          "total",
+          "page",
+          "pageSize",
           "limit",
           "items"
         ],
@@ -2196,9 +2250,27 @@
               "array",
               "null"
             ]
+          },
+          "page": {
+            "description": "当前页码（从 1 开始）",
+            "format": "int64",
+            "type": "integer"
+          },
+          "pageSize": {
+            "description": "每页条数（默认 20，上限 100）",
+            "format": "int64",
+            "type": "integer"
+          },
+          "total": {
+            "description": "符合条件的总条数",
+            "format": "int64",
+            "type": "integer"
           }
         },
         "required": [
+          "total",
+          "page",
+          "pageSize",
           "items"
         ],
         "type": "object"

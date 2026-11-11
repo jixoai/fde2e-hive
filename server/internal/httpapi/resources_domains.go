@@ -35,8 +35,10 @@ type domainDTO struct {
 }
 
 type domainsPageResponse struct {
-	pageEnvelope
-	Items []domainDTO `json:"items" doc:"当前页域名"`
+	Total    int64       `json:"total" doc:"符合条件的总条数"`
+	Page     int         `json:"page" doc:"当前页码（从 1 开始）"`
+	PageSize int         `json:"pageSize" doc:"每页条数（默认 20，上限 100）"`
+	Items    []domainDTO `json:"items" doc:"当前页域名"`
 }
 
 type domainsPageOutput struct {
@@ -203,8 +205,10 @@ func (r *resourcesAPI) listDomains(ctx context.Context, in *listDomainsInput) (*
 			row.TargetKind, row.Target, row.Status, row.CreatedAt, row.ReleasedAt, row.CooldownUntil))
 	}
 	return &domainsPageOutput{Body: domainsPageResponse{
-		pageEnvelope: newPageEnvelope(page, pageSize, total),
-		Items:        items,
+		Total:    total,
+		Page:     page,
+		PageSize: pageSize,
+		Items:    items,
 	}}, nil
 }
 

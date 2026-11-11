@@ -58,9 +58,11 @@ type SubAccountDTO struct {
 }
 
 type subAccountsResponse struct {
-	pageEnvelope
-	Limit int             `json:"limit" doc:"每个主账号的子账号配额"`
-	Items []SubAccountDTO `json:"items" doc:"子账号分页结果"`
+	Total    int64           `json:"total" doc:"符合条件的总条数"`
+	Page     int             `json:"page" doc:"当前页码（从 1 开始）"`
+	PageSize int             `json:"pageSize" doc:"每页条数（默认 20，上限 100）"`
+	Limit    int             `json:"limit" doc:"每个主账号的子账号配额"`
+	Items    []SubAccountDTO `json:"items" doc:"子账号分页结果"`
 }
 
 // ---------------------------------------------------------------------------
@@ -161,9 +163,11 @@ func (a *api) listSubAccounts(ctx context.Context, in *subAccountsListInput) (*s
 		})
 	}
 	return &subAccountsOutput{Body: subAccountsResponse{
-		pageEnvelope: newPageEnvelope(page, pageSize, total),
-		Limit:        subAccountLimit(),
-		Items:        items,
+		Total:    total,
+		Page:     page,
+		PageSize: pageSize,
+		Limit:    subAccountLimit(),
+		Items:    items,
 	}}, nil
 }
 
