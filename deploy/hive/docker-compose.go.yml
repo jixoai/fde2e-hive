@@ -104,7 +104,9 @@ services:
 
   dataplane:
     image: fde2e/hive:${HIVE_IMAGE_TAG:-local}
-    command: ["/usr/local/bin/hive-worker", "dataplane"]
+    # 镜像 ENTRYPOINT 是 hive；数据面角色必须显式覆盖 entrypoint。
+    entrypoint: ["/usr/local/bin/hive-worker"]
+    command: ["dataplane"]
     container_name: fde2e-hive-dataplane
     restart: unless-stopped
     depends_on:
