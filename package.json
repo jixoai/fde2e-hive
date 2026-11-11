@@ -12,7 +12,7 @@
     "test": "pnpm --filter @fde2e-hive/cli test && pnpm --filter @fde2e-hive/web test && pnpm audit:contrast",
     "test:cli": "pnpm --filter @fde2e-hive/cli test",
     "test:web": "pnpm --filter @fde2e-hive/web test",
-    "lint": "vp lint --deny-warnings",
+    "lint": "vp lint --deny-warnings --ignore-pattern 'attic/**'",
     "audit:contrast": "node tools/audit/contrast-check.mjs",
     "api:dev": "cd server && go run ./cmd/hive serve",
     "api:build": "cd server && go build ./... && CGO_ENABLED=0 go build ./...",
