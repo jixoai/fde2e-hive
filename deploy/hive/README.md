@@ -1,4 +1,10 @@
-# FDE2E Hive 生产部署（deploy/hive · S6 上线）
+# FDE2E Hive 生产部署（deploy/hive）
+
+> **2026-11-11 起：生产为 Go 实现（`server/`）**
+> - 镜像：`deploy/hive/Dockerfile.go`；栈：`docker-compose.go.yml`（pg + api + dataplane + frps，无 node/coturn）
+> - 进程：`hive serve`（API）＋`hive-worker dataplane`（site + TURN + frps 插件）
+> - 切换 runbook / 回滚：`openspec/changes/hive-go-rewrite/CUTOVER.md`；Node 实现已归档 `attic/hive-node/`
+> - 下文 §0–§10 的服务名/构建方式为 Node 时代历史记录；端口（8804/8805/8807/3479/18080/13790）保持不变，属 drop-in
 
 > 目标：把 hive 基础平台上线到 fde2e-cloud（阿里云轻量·上海，2C4G）。
 > 组件：PostgreSQL 17 + hive API（含 auth worker 面） + hive Web(SPA) + site.worker + webrtc.worker + tunnel.worker + 公共 TURN(coturn) + 生产 frps（官方通道）。
