@@ -18,7 +18,7 @@
     "db:migrate:tunnel": "pnpm --filter @fde2e-hive/tunnel-worker db:migrate",
     "bootstrap:admin": "pnpm --filter @fde2e-hive/api bootstrap:admin",
     "typecheck": "pnpm -r typecheck",
-    "test": "pnpm --filter @fde2e-hive/cli test && pnpm --filter @fde2e-hive/api test && pnpm --filter @fde2e-hive/site-worker test && pnpm --filter @fde2e-hive/tunnel-worker test && pnpm --filter @fde2e-hive/webrtc-worker test && pnpm --filter @fde2e-hive/web test",
+    "test": "pnpm --filter @fde2e-hive/cli test && pnpm --filter @fde2e-hive/api test && pnpm --filter @fde2e-hive/site-worker test && pnpm --filter @fde2e-hive/tunnel-worker test && pnpm --filter @fde2e-hive/webrtc-worker test && pnpm --filter @fde2e-hive/web test && pnpm audit:contrast",
     "test:api": "pnpm --filter @fde2e-hive/api test",
     "test:worker": "pnpm --filter @fde2e-hive/webrtc-worker test",
     "test:tunnel-worker": "pnpm --filter @fde2e-hive/tunnel-worker test",

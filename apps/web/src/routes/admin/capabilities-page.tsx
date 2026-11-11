@@ -15,6 +15,7 @@ import { ErrorState } from "@/components/blocks/error-state";
 import { PageHeader } from "@/components/blocks/page-header";
 import { StatusBadge } from "@/components/blocks/status-badge";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -38,6 +39,7 @@ import { Item, ItemActions, ItemContent, ItemDescription, ItemGroup, ItemTitle }
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Spinner } from "@/components/ui/spinner";
 import type { AdminAccount, Capability } from "@/lib/api";
+import { capabilityLabelInfo } from "@/lib/capability-labels";
 import { errorMessage } from "@/lib/errors";
 import {
   useAdminAccounts,
@@ -298,10 +300,28 @@ function CapabilityListCard({
           <ItemGroup>
             {items.map((capability) => {
               const status = capabilityStatusMeta(capability.expiresAt);
+              const info = capabilityLabelInfo(capability.capability);
               return (
-                <Item role="listitem" key={capability.capability} variant="outline" size="sm">
+                <Item
+                  role="listitem"
+                  key={capability.capability}
+                  variant="outline"
+                  size="sm"
+                  title={
+                    info.known
+                      ? `${info.label} · 技术标识 ${capability.capability}`
+                      : `未知能力 ${capability.capability}`
+                  }
+                >
                   <ItemContent>
-                    <ItemTitle className="font-mono">{capability.capability}</ItemTitle>
+                    <ItemTitle className={cn(!info.known && "font-mono break-all")}>
+                      {info.label}
+                      {info.known ? null : (
+                        <Badge variant="outline" className="text-muted-foreground">
+                          未知能力
+                        </Badge>
+                      )}
+                    </ItemTitle>
                     <ItemDescription>
                       来源：{sourceLabel(capability.source)}
                       {capability.expiresAt
@@ -361,15 +381,21 @@ function EffectiveCapabilitiesCard({ accountId }: { accountId: string }) {
             {effective.map((capability) => {
               const inherited = capability.inheritedFromParent === true;
               const meta = toneFor("capability", inherited ? "inherited" : "granted");
+              const info = capabilityLabelInfo(capability.capability);
               return (
                 <StatusBadge
                   key={capability.capability}
                   tone={meta.tone}
-                  description={meta.description}
-                  className="gap-1 font-mono"
+                  description={
+                    info.known
+                      ? `${meta.description} · 技术标识 ${capability.capability}`
+                      : `未知能力 ${capability.capability}`
+                  }
+                  className={cn("gap-1", !info.known && "font-mono")}
                   label={
                     <>
-                      {capability.capability}
+                      {info.label}
+                      {info.known ? null : <span className="font-sans">未知能力</span>}
                       {inherited ? <span className="font-sans">继承</span> : null}
                     </>
                   }

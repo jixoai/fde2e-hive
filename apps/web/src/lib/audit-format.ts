@@ -7,6 +7,7 @@ import { format, formatDistance } from "date-fns";
 import { zhCN } from "date-fns/locale";
 
 import type { AuditEvent } from "@/lib/api";
+import { capabilityLabelInfo } from "@/lib/capability-labels";
 import type { StatusTone } from "@/lib/status";
 
 /** 旧版 Badge variant（总览/最近活动仍直接用 Badge；新代码请用 auditTypeStatusTone）。 */
@@ -80,21 +81,6 @@ export const AUDIT_TYPE_FILTERS: ReadonlyArray<{ label: string; prefix: string }
   { label: "越权拒绝", prefix: "authz" },
 ];
 
-/** 能力/权限标识 → 人话（与令牌作用域白名单同源）；未知标识不进一级摘要。 */
-const CAPABILITY_LABELS: Record<string, string> = {
-  "account:read": "读取账户信息",
-  "audit:read": "读取审计日志",
-  "domains:read": "读取域名",
-  "tunnels:read": "读取通道",
-  "turn:read": "领取 TURN 凭证",
-  "tokens:read": "读取 API 令牌",
-  "domains:write": "管理域名",
-  "tunnels:write": "管理通道",
-  "tokens:write": "管理 API 令牌",
-  "chat.basic": "基础对话",
-  "files.read": "读取文件",
-};
-
 /** 常见 `meta.reason` 机器码 → 中文；未知码不进一级摘要（原始值仍保留在详情 meta）。 */
 const REASON_LABELS: Record<string, string> = {
   malformed: "凭据格式不合法",
@@ -150,8 +136,9 @@ export function auditSummaryFact(event: AuditEvent): string | null {
   if (typeof fqdn === "string" && fqdn) facts.push(fqdn);
   const capability = meta.capability;
   if (typeof capability === "string") {
-    const label = CAPABILITY_LABELS[capability];
-    if (label) facts.push(`能力 ${label}`);
+    /* 能力人话与 /capabilities、令牌作用域同源（lib/capability-labels）；未知标识不进摘要。 */
+    const info = capabilityLabelInfo(capability);
+    if (info.known) facts.push(`能力 ${info.label}`);
   }
   const tokenName = meta.name;
   if (typeof tokenName === "string" && tokenName) facts.push(`令牌 ${tokenName}`);

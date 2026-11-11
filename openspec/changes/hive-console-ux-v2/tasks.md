@@ -116,3 +116,24 @@
       - 验收：重复块归零 grep 证据；UNCOVERED=0 审计表
 - [ ] P7 OpenDesign 打磨方向评审：3 套方向原型 → vision 评审 + Owner 选向 → 落成 Design Spec
       - 验收：预览链接 + 选向记录
+
+## W2. Wave 2 待办（复核与 Wave 1 收尾中登记的遗留，按价值排序）
+
+- [ ] W2.1 共享件收编（代码复核 N5/N6）：`lib/format`（5 份 formatTime）、`CopyButton`（7 份 copyText）、
+      `OneTimeSecretDialog`（5 套一次性对话框）、`ListPageLayout`、`ErrorState` 增加 block 变体
+      （替换 `TunnelsErrorState`/`AuditErrorState` 页内手写）
+- [ ] W2.2 能力门（B8 `CapabilityGate`，`can(x)` Provider 模式），替换 role/kind 分支；
+      权限不足态统一
+- [ ] W2.3 `/subaccounts`：配额进度（0/5）、空态单一 CTA、与账户页对齐
+- [ ] W2.4 `/webrtc`：主从两栏（凭证 + 倒计时 + 配额 / 右侧使用说明），术语人话化
+- [ ] W2.5 独立页壳一致性：`/register`、`/change-password`、`/cli/authorize`、404 与登录页同一语言
+- [ ] W2.6 `/audit`：URL 状态（可分享/刷新还原）、事件概览条（近 24h/失败数/操作者）、
+      与作用域并列的分段控件；后端 summary 字段接入
+- [ ] W2.7 `/invites`：按批次分组折叠、与 `/capabilities` 同源能力选择器、复制邀请链接
+- [ ] W2.8 `/users` 作用域控件锁为「全站（固定）」（顶栏不再显示可切换的「我的资产」）
+- [ ] W2.9 实时性（E3/E8）：`/api/events` SSE + 审计/通道状态/通知；断线轮询兜底
+- [ ] W2.10 后端安全默认（代码复核 N11）：`DEFAULT_TOKEN_SCOPES` 改「缺省只读」或 `scopes` 必填
+      —— 纳入 Go 新契约（`hive-go-rewrite`），不在 Node 侧返工
+- [ ] W2.11 React 19 `script tag` 告警清理（基线已存在，非本批回归）：主题 no-flash script 改用
+      `template` 或移到 `index.html`
+- [ ] W2.12 代码量收口：`DataPagination` 不可达分支、`errorMessage` 429 文案统一等小项

@@ -5,6 +5,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { MemoryRouter, useLocation } from "react-router";
 
 import { AuditPage } from "@/routes/audit-page";
 import { ScopeProvider, useScope, type Scope } from "@/lib/scope";
@@ -64,17 +65,30 @@ function ScopeProbe() {
   );
 }
 
-function renderPage({ isAdmin = false, scope = "mine" }: { isAdmin?: boolean; scope?: Scope } = {}) {
-  window.localStorage.setItem("hive.console.scope", scope);
+/** 路由探针：E_TOKEN_SCOPE 分支的「退出并重新登录」应真的跳到 /login。 */
+function LocationProbe() {
+  const location = useLocation();
+  return <span data-testid="location-probe">{location.pathname}</span>;
+}
+
+/**
+ * `scope` 仅在显式传入时预置 localStorage（＝模拟用户此前的手动选择）；
+ * 不传就是**真实首次访问**（无任何偏好），默认值必须由账号角色推导。
+ */
+function renderPage({ isAdmin = false, scope }: { isAdmin?: boolean; scope?: Scope } = {}) {
+  if (scope) window.localStorage.setItem("hive.console.scope", scope);
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
   return render(
     <QueryClientProvider client={queryClient}>
-      <ScopeProvider isAdmin={isAdmin}>
-        <ScopeProbe />
-        <AuditPage />
-      </ScopeProvider>
+      <MemoryRouter initialEntries={["/audit"]}>
+        <ScopeProvider isAdmin={isAdmin}>
+          <ScopeProbe />
+          <LocationProbe />
+          <AuditPage />
+        </ScopeProvider>
+      </MemoryRouter>
     </QueryClientProvider>,
   );
 }
@@ -180,15 +194,27 @@ describe("AuditPage", () => {
     expect(auditCalls().at(-1)).not.toContain("all=1");
   });
 
-  it("403（E_TOKEN_SCOPE）：区分令牌凭据与管理员权限，不给作用域切换按钮", async () => {
-    stubFetch(() =>
-      jsonResponse({ code: "E_TOKEN_SCOPE", message: "该操作仅限网页会话" }, 403),
-    );
-    renderPage({ isAdmin: true, scope: "all" });
+  it("403（E_TOKEN_SCOPE）：动作＝退出并重新登录（真的 logout 并回 /login），不再给无效重试", async () => {
+    stubFetch((url) => {
+      if (url === "/api/auth/logout") return jsonResponse({ ok: true });
+      return jsonResponse({ code: "E_TOKEN_SCOPE", message: "该操作仅限网页会话" }, 403);
+    });
+    renderPage({ isAdmin: true });
 
     await waitFor(() => expect(screen.getByText("请使用网页会话登录")).toBeInTheDocument());
     expect(screen.queryByText("需要管理员权限")).not.toBeInTheDocument();
+    // 凭据形态问题：既不给作用域切换，也不给「重试」（重试仍是同一凭据，必然再 403）。
     expect(screen.queryByRole("button", { name: "查看我的资产" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /重试/ })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "退出并重新登录" }));
+
+    await waitFor(() =>
+      expect(
+        fetchMock.mock.calls.some((call) => String(call[0]) === "/api/auth/logout"),
+      ).toBe(true),
+    );
+    await waitFor(() => expect(screen.getByTestId("location-probe")).toHaveTextContent("/login"));
   });
 
   it("403（全站）：点「查看我的资产」确实切到 mine 并发出不带 all=1 的请求", async () => {
@@ -239,7 +265,29 @@ describe("AuditPage", () => {
     expect(screen.getAllByText(/tok-1/).length).toBeGreaterThan(0);
   });
 
-  it("admin：初始全站请求带 all=1，切到我的资产后最后一次请求不带 all=1", async () => {
+  it("admin：无任何存储偏好时默认真实全站（首次 /api/audit 请求即含 all=1）", async () => {
+    stubFetch(() => jsonResponse({ total: 0, items: [] }));
+    // 关键：不预置 localStorage、不传 scope——这就是首次访问的真实默认。
+    renderPage({ isAdmin: true });
+
+    expect(window.localStorage.getItem("hive.console.scope")).toBeNull();
+    await waitFor(() => expect(auditCalls().length).toBeGreaterThan(0));
+    expect(auditCalls()[0]).toContain("all=1");
+    expect(screen.getByText(/当前作用域：全站事件/)).toBeInTheDocument();
+    // 默认值不是「用户选择」：渲染后仍不落盘（后续显式切换才写偏好）。
+    expect(window.localStorage.getItem("hive.console.scope")).toBeNull();
+  });
+
+  it("非 admin：无任何存储偏好时默认我的资产（首次 /api/audit 请求不含 all=1）", async () => {
+    stubFetch(() => jsonResponse({ total: 0, items: [] }));
+    renderPage();
+
+    await waitFor(() => expect(auditCalls().length).toBeGreaterThan(0));
+    expect(auditCalls()[0]).not.toContain("all=1");
+    expect(screen.getByText(/当前作用域：我的资产/)).toBeInTheDocument();
+  });
+
+  it("admin（已显式选择全站）：预置偏好后首次请求带 all=1，切到我的资产后最后一次请求不带 all=1", async () => {
     stubFetch(() => jsonResponse({ total: 0, items: [] }));
     renderPage({ isAdmin: true, scope: "all" });
 

@@ -113,6 +113,7 @@ import {
   type Invite,
 } from "@/lib/hooks";
 import type { InviteStatus } from "@/lib/api";
+import { capabilityLabelInfo } from "@/lib/capability-labels";
 import { useListQueryState } from "@/lib/list-params";
 import { toneFor } from "@/lib/status";
 
@@ -137,14 +138,22 @@ const STATUS_META: Record<InviteStatus, string> = {
   revoked: "已吊销",
 };
 
-/** 已知能力的人话标签（其余回退原始标识；能力目录端点就绪前的本地字典）。 */
-const CAPABILITY_LABELS: Record<string, string> = {
-  "chat.basic": "基础对话",
-  "files.read": "读取文件",
-};
-
-function capabilityLabel(capability: string): string {
-  return CAPABILITY_LABELS[capability] ?? capability;
+/** 能力徽章：一级视图只显示人话（与 /capabilities、令牌作用域同源）；原始标识只进 `title`。
+ * 未收录的标识不伪装：原文 +「未知能力」提示（有意回退，不隐藏）。 */
+function CapabilityBadge({ value }: { value: string }) {
+  const info = capabilityLabelInfo(value);
+  return (
+    <Badge
+      variant="outline"
+      className={info.known ? "font-normal" : "border-dashed font-mono"}
+      title={info.known ? `${info.label} · 技术标识 ${value}` : `未知能力 ${value}`}
+    >
+      {info.label}
+      {info.known ? null : (
+        <span className="text-xs text-muted-foreground">（未知能力）</span>
+      )}
+    </Badge>
+  );
 }
 
 /** 打码：保留首尾段，中间段以 •••• 占位（防肩窥；复制仍取完整码）。 */
@@ -289,9 +298,7 @@ export function AdminInvitesPage() {
               {invite.grants.length > 0 ? (
                 <div className="flex flex-wrap gap-1">
                   {invite.grants.map((grant) => (
-                    <Badge key={grant} variant="outline" className="font-mono">
-                      {capabilityLabel(grant)}
-                    </Badge>
+                    <CapabilityBadge key={grant} value={grant} />
                   ))}
                 </div>
               ) : null}
@@ -540,9 +547,7 @@ export function AdminInvitesPage() {
                             创建 {format(new Date(invite.createdAt), "yyyy-MM-dd HH:mm")}
                           </span>
                           {invite.grants.map((grant) => (
-                            <Badge key={grant} variant="outline" className="font-mono">
-                              {capabilityLabel(grant)}
-                            </Badge>
+                            <CapabilityBadge key={grant} value={grant} />
                           ))}
                         </div>
                         <div className="flex items-center gap-2">
@@ -979,23 +984,39 @@ function CreateInviteDialog({
                 <div className="flex flex-col gap-2 rounded-md border p-2">
                   {grants.length > 0 ? (
                     <div className="flex flex-wrap gap-1">
-                      {grants.map((capability) => (
-                        <Badge key={capability} variant="secondary" className="gap-1 pr-1">
-                          <span>{capabilityLabel(capability)}</span>
-                          <span className="font-mono text-xs text-muted-foreground">
-                            {capability}
-                          </span>
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="icon-xs"
-                            aria-label={`移除 ${capability}`}
-                            onClick={() => removeGrant(capability)}
+                      {grants.map((capability) => {
+                        const info = capabilityLabelInfo(capability);
+                        return (
+                          <Badge
+                            key={capability}
+                            variant="secondary"
+                            className="gap-1 pr-1"
+                            title={
+                              info.known
+                                ? `${info.label} · 技术标识 ${capability}`
+                                : `未知能力 ${capability}`
+                            }
                           >
-                            <XIcon />
-                          </Button>
-                        </Badge>
-                      ))}
+                            <span>{info.label}</span>
+                            {info.known ? (
+                              <span className="font-mono text-xs text-muted-foreground">
+                                {capability}
+                              </span>
+                            ) : (
+                              <span className="text-xs text-muted-foreground">（未知能力）</span>
+                            )}
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="icon-xs"
+                              aria-label={`移除 ${capability}`}
+                              onClick={() => removeGrant(capability)}
+                            >
+                              <XIcon />
+                            </Button>
+                          </Badge>
+                        );
+                      })}
                     </div>
                   ) : (
                     <p className="text-xs text-muted-foreground">
@@ -1024,11 +1045,15 @@ function CreateInviteDialog({
                       }}
                     />
                     <datalist id="invite-capability-options">
-                      {capabilitySuggestions.map((suggestion) => (
-                        <option key={suggestion.name} value={suggestion.name}>
-                          {capabilityLabel(suggestion.name)}（{suggestion.count} 个账户已持有）
-                        </option>
-                      ))}
+                      {capabilitySuggestions.map((suggestion) => {
+                        const info = capabilityLabelInfo(suggestion.name);
+                        return (
+                          <option key={suggestion.name} value={suggestion.name}>
+                            {info.known ? info.label : `${suggestion.name}（未知能力）`}（
+                            {suggestion.count} 个账户已持有）
+                          </option>
+                        );
+                      })}
                     </datalist>
                     <Button type="button" variant="outline" onClick={addGrant}>
                       <PlusIcon data-icon="inline-start" />
@@ -1040,27 +1065,41 @@ function CreateInviteDialog({
                       {capabilitySuggestions
                         .filter((suggestion) => !grants.includes(suggestion.name))
                         .slice(0, 6)
-                        .map((suggestion) => (
-                          <Button
-                            key={suggestion.name}
-                            type="button"
-                            variant="outline"
-                            size="sm"
-                            onClick={() =>
-                              setGrants((current) =>
-                                current.includes(suggestion.name)
-                                  ? current
-                                  : [...current, suggestion.name],
-                              )
-                            }
-                          >
-                            <PlusIcon data-icon="inline-start" />
-                            {capabilityLabel(suggestion.name)}
-                            <span className="font-mono text-xs text-muted-foreground">
-                              {suggestion.name}
-                            </span>
-                          </Button>
-                        ))}
+                        .map((suggestion) => {
+                          const info = capabilityLabelInfo(suggestion.name);
+                          return (
+                            <Button
+                              key={suggestion.name}
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              title={
+                                info.known
+                                  ? `${info.label} · 技术标识 ${suggestion.name}`
+                                  : `未知能力 ${suggestion.name}`
+                              }
+                              onClick={() =>
+                                setGrants((current) =>
+                                  current.includes(suggestion.name)
+                                    ? current
+                                    : [...current, suggestion.name],
+                                )
+                              }
+                            >
+                              <PlusIcon data-icon="inline-start" />
+                              {info.label}
+                              {info.known ? (
+                                <span className="font-mono text-xs text-muted-foreground">
+                                  {suggestion.name}
+                                </span>
+                              ) : (
+                                <span className="text-xs text-muted-foreground">
+                                  （未知能力）
+                                </span>
+                              )}
+                            </Button>
+                          );
+                        })}
                     </div>
                   ) : null}
                 </div>

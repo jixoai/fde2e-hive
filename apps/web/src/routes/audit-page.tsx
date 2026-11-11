@@ -16,10 +16,12 @@ import {
   ChevronLeftIcon,
   ChevronRightIcon,
   EyeIcon,
+  LogOutIcon,
   RefreshCcwIcon,
   ScrollTextIcon,
   ShieldAlertIcon,
 } from "lucide-react";
+import { useNavigate } from "react-router";
 
 import { PageHeader } from "@/components/blocks/page-header";
 import { StatusBadge } from "@/components/blocks/status-badge";
@@ -56,6 +58,7 @@ import {
   SheetTitle,
 } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Spinner } from "@/components/ui/spinner";
 import {
   Table,
   TableBody,
@@ -75,7 +78,7 @@ import {
   formatAuditRelative,
   formatAuditTime,
 } from "@/lib/audit-format";
-import { useAudit } from "@/lib/hooks";
+import { useAudit, useLogout } from "@/lib/hooks";
 import { useScope } from "@/lib/scope";
 
 const PAGE_SIZES = [10, 20, 50] as const;
@@ -207,7 +210,12 @@ function EventDetailSheet({
 }
 
 /** 加载骨架与事件流同形（卡片壳 +「事件流」头 + 逐行多列占位），避免整块长条换版。 */
-function LoadingRows() {
+function LoadingRows({ showFactColumn }: { showFactColumn: boolean }) {
+  // 列数与真实表头同源推导：`对象 / 结果` 列存在时表头是 6 列（时间/事件/操作者/来源/
+  // 对象·结果/详情），骨架也要 6 列——否则加载态与内容态列宽/换行跳变。
+  const gridClass = showFactColumn
+    ? "grid h-10 grid-cols-[6rem_6rem_1fr] items-center gap-3 border-b last:border-0 md:grid-cols-[8rem_8rem_1fr_8rem_5rem_4rem]"
+    : "grid h-10 grid-cols-[6rem_6rem_1fr] items-center gap-3 border-b last:border-0 md:grid-cols-[8rem_8rem_1fr_6rem_4rem]";
   return (
     <Card>
       <CardContent className="flex flex-col gap-3">
@@ -217,14 +225,12 @@ function LoadingRows() {
         </div>
         <div className="flex flex-col" role="status" aria-label="审计日志加载中">
           {Array.from({ length: 8 }, (_, index) => (
-            <div
-              key={index}
-              className="grid h-10 grid-cols-[6rem_6rem_1fr] items-center gap-3 border-b last:border-0 md:grid-cols-[8rem_8rem_1fr_6rem_4rem]"
-            >
+            <div key={index} className={gridClass}>
               <Skeleton className="h-4 w-24" />
               <Skeleton className="h-5 w-20" />
               <Skeleton className="h-4 w-28" />
               <Skeleton className="hidden h-4 w-16 md:block" />
+              {showFactColumn ? <Skeleton className="hidden h-4 w-24 md:block" /> : null}
               <Skeleton className="hidden h-4 w-10 md:ml-auto md:block" />
             </div>
           ))}
@@ -272,9 +278,36 @@ function ErrorCodeDetails({ code }: { code: string }) {
 }
 
 /**
+ * `E_TOKEN_SCOPE` 的恢复动作：文案要求「退出后用浏览器登录」，按钮就必须真的能退出并
+ * 回到登录页——调用既有 logout（清会话）后跳 `/login`。不再放「重试」：同一凭据下重试
+ * 必然再次 403，那种按钮按了也没用。
+ */
+function TokenScopeRelogin() {
+  const logout = useLogout();
+  const navigate = useNavigate();
+  const signOut = () => {
+    void logout
+      .mutateAsync()
+      .then(() => navigate("/login", { replace: true }))
+      .catch(() => navigate("/login", { replace: true }));
+  };
+  return (
+    <Button onClick={signOut} disabled={logout.isPending}>
+      {logout.isPending ? (
+        <Spinner data-icon="inline-start" />
+      ) : (
+        <LogOutIcon data-icon="inline-start" />
+      )}
+      退出并重新登录
+    </Button>
+  );
+}
+
+/**
  * 审计错误态：403 按**当前作用域**分流重试动作（B2）——
  * 全站 → 切回「我的资产」（`setScope`）后由查询键变化自动重拉；
- * 已是我的资产 → 只重试并说明无权限；`E_TOKEN_SCOPE` 是凭据形态问题，不走作用域切换。
+ * 已是我的资产 → 只重试并说明无权限；`E_TOKEN_SCOPE` 是凭据形态问题，不走作用域切换，
+ * 动作＝退出当前凭据并重新登录（与文案一致）。
  */
 function AuditErrorState({
   error,
@@ -314,7 +347,9 @@ function AuditErrorState({
           <EmptyDescription>{description}</EmptyDescription>
         </EmptyHeader>
         <EmptyContent>
-          {needsAdmin ? (
+          {tokenScope ? (
+            <TokenScopeRelogin />
+          ) : needsAdmin ? (
             <Button variant="outline" onClick={onSwitchToMine}>
               查看我的资产
             </Button>
@@ -519,7 +554,7 @@ export function AuditPage() {
       </Card>
 
       {query.isPending ? (
-        <LoadingRows />
+        <LoadingRows showFactColumn={showFactColumn} />
       ) : query.isError ? (
         <AuditErrorState
           error={query.error}

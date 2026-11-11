@@ -4,9 +4,11 @@
 // （glass.css 的 `<tone>-soft` / `<tone>-soft-foreground` / `<tone>-line`）。
 // 不覆盖官方圆角/内距/高度/字号，不自造材质；图标用官方 `data-icon="inline-start"` 约定。
 //
-// 边框说明：Solid Glass 徽章按材质约定 **border-width: 0**，描边由官方 inset 阴影画
-// （outline 变体＝`inset 0 0 0 1px var(--border)`）。因此 tone 描边用「就地重绑
-// `--border` 令牌」喂给官方机制，而不是自己加 border/box-shadow（不自造材质）。
+// 边框说明：官方 base-nova Badge 的结构是 `border border-transparent`（1px 实边框），
+// `outline` 变体只把颜色改成 `border-border`（Tailwind 主题里 `--color-border` → `var(--border)`），
+// 并没有 border-width: 0，也没有 inset 阴影描边。所以 tone 描边只要「就地重绑 `--border`
+// 令牌」（`[--border:var(--color-*-line)]`），官方类名就会原样消费它——既不改结构/不自造
+// 材质，也不需要我们额外加 border/box-shadow。
 import type * as React from "react";
 
 import { Badge } from "@/components/ui/badge";
