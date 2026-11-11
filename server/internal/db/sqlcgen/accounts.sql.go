@@ -127,3 +127,18 @@ func (q *Queries) GetAccountByUsername(ctx context.Context, username string) (Ge
 	)
 	return i, err
 }
+
+const usernameExists = `-- name: UsernameExists :one
+SELECT EXISTS (
+  SELECT 1 FROM accounts a WHERE a.username = $1::text
+)::boolean AS present
+`
+
+// Registration/availability check. Unlike GetAccountByUsername this does not
+// join credentials, so a half-provisioned account still blocks the username.
+func (q *Queries) UsernameExists(ctx context.Context, username string) (bool, error) {
+	row := q.db.QueryRow(ctx, usernameExists, username)
+	var present bool
+	err := row.Scan(&present)
+	return present, err
+}

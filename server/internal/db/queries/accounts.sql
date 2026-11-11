@@ -38,3 +38,10 @@ SELECT
   a.updated_at
 FROM accounts a
 WHERE a.id = sqlc.arg('account_id')::text::uuid;
+
+-- name: UsernameExists :one
+-- Registration/availability check. Unlike GetAccountByUsername this does not
+-- join credentials, so a half-provisioned account still blocks the username.
+SELECT EXISTS (
+  SELECT 1 FROM accounts a WHERE a.username = sqlc.arg('username')::text
+)::boolean AS present;
