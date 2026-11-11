@@ -753,7 +753,7 @@ func TestResourcesWebrtcIce(t *testing.T) {
 	}
 	stunServer := servers[0].(map[string]any)
 	stunURLs, ok := stunServer["urls"].([]any)
-	if !ok || len(stunURLs) != 1 || stunURLs[0] != "stun:turn.test.fde2e.com:3478" {
+	if !ok || len(stunURLs) != 1 || stunURLs[0] != "stun:turn.test.fde2e.com:3479" {
 		t.Fatalf("stun server = %v", stunServer)
 	}
 	server := servers[1].(map[string]any)

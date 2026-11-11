@@ -39,9 +39,6 @@ const (
 	// because the page was closed; revocation is explicit and allocation
 	// lifetimes still follow RFC 5766 (<=1h Refresh).
 	LongCredentialExpiryUnix int64 = 4_102_444_800
-
-	// PublicSTUNURL is the phase-one anonymous STUN URL returned by /v1/ice.
-	PublicSTUNURL = "stun:webrtc.fde2e.com:3478"
 )
 
 // LongCredentialExpiry is the absolute long-lived expiry (2100-01-01 UTC).

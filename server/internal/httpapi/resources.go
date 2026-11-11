@@ -126,7 +126,9 @@ func loadResourceSettings() resourceSettings {
 
 	turnHost := envString("TURN_HOST", defaultTurnHost)
 	turnPort := envInt("TURN_PORT", defaultTurnPort, 1, 65_535)
-	stunURL := envString("TURN_STUN_URL", fmt.Sprintf("stun:%s:3478", turnHost))
+	// Pion's TURN listener also answers STUN Binding requests on the same
+	// socket; a separate 3478 default would point at a port nobody listens on.
+	stunURL := envString("TURN_STUN_URL", fmt.Sprintf("stun:%s:%d", turnHost, turnPort))
 
 	return resourceSettings{
 		SiteDomain:      siteDomain,
