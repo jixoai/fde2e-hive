@@ -29,10 +29,13 @@ function renderPage() {
   );
 }
 
-function successBody(expiresAt = new Date(Date.now() + 3600_000).toISOString()) {
+function successBody(
+  expiresAt = "2100-01-01T00:00:00.000Z",
+  mode: "long" | "ttl" = "long",
+) {
   return {
     iceServers: [
-      { urls: ["stun:webrtc.fde2e.com:3478"] },
+      { urls: ["stun:webrtc.fde2e.com:3479"] },
       {
         urls: [
           "turn:webrtc.fde2e.com:3479?transport=udp",
@@ -42,15 +45,26 @@ function successBody(expiresAt = new Date(Date.now() + 3600_000).toISOString()) 
         credential: "demo-credential",
       },
     ],
-    ttl: 3600,
+    ttl: mode === "long" ? 2_308_009_468 : 3600,
     expiresAt,
-    quota: { used: 3, limit: 200, concurrentUsed: 1, concurrentLimit: 8 },
+    mode,
+    quota: {
+      used: 3,
+      limit: 200,
+      concurrentUsed: 1,
+      concurrentLimit: 8,
+      bandwidthKbps: 2000,
+      accountBandwidthKbps: 20000,
+      allocatedKbps: 0,
+      availableKbps: 18000,
+      activeCredentials: 1,
+    },
   };
 }
 
-/** 点击「获取临时凭证」→ 在确认框点击「获取凭证」，等待请求派发。 */
+/** 点击「获取凭证」→ 在确认框点击「获取凭证」，等待请求派发。 */
 function claim() {
-  fireEvent.click(screen.getByRole("button", { name: "获取临时凭证" }));
+  fireEvent.click(screen.getByRole("button", { name: "获取凭证" }));
   fireEvent.click(screen.getByRole("button", { name: "获取凭证" }));
 }
 
@@ -74,11 +88,11 @@ describe("WebrtcPage", () => {
     vi.stubGlobal("fetch", fetchMock);
     renderPage();
 
-    fireEvent.click(screen.getByRole("button", { name: "获取临时凭证" }));
+    fireEvent.click(screen.getByRole("button", { name: "获取凭证" }));
     const dialog = await screen.findByRole("alertdialog");
-    expect(within(dialog).getByText("获取临时凭证？")).toBeInTheDocument();
+    expect(within(dialog).getByText("获取 TURN 凭证？")).toBeInTheDocument();
     expect(within(dialog).getByText(/消耗 1 次/)).toBeInTheDocument();
-    expect(within(dialog).getByText(/有效期为 1 小时/)).toBeInTheDocument();
+    expect(within(dialog).getByText(/长期有效/)).toBeInTheDocument();
     expect(fetchMock).not.toHaveBeenCalled();
 
     /* 取消不消耗配额。 */
@@ -86,7 +100,7 @@ describe("WebrtcPage", () => {
     await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
     expect(fetchMock).not.toHaveBeenCalled();
 
-    fireEvent.click(screen.getByRole("button", { name: "获取临时凭证" }));
+    fireEvent.click(screen.getByRole("button", { name: "获取凭证" }));
     const again = await screen.findByRole("alertdialog");
     fireEvent.click(within(again).getByRole("button", { name: "获取凭证" }));
 
@@ -102,8 +116,8 @@ describe("WebrtcPage", () => {
     vi.stubGlobal("fetch", fetchMock);
     renderPage();
 
-    expect(screen.getByRole("button", { name: "获取临时凭证" })).toBeInTheDocument();
-    expect(screen.getByText("还没有临时凭证")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "获取凭证" })).toBeInTheDocument();
+    expect(screen.getByText("还没有 TURN 凭证")).toBeInTheDocument();
     expect(fetchMock).not.toHaveBeenCalled();
 
     claim();
@@ -135,21 +149,22 @@ describe("WebrtcPage", () => {
     resolve(jsonResponse(successBody()));
   });
 
-  it("成功态：渲染 JSON / 剩余有效期 / 配额与并发 / 用法片段", async () => {
+  it("成功态：渲染 JSON / 长期有效 / 配额与并发 / 带宽预留 / 用法片段", async () => {
     fetchMock.mockResolvedValue(jsonResponse(successBody()));
     vi.stubGlobal("fetch", fetchMock);
     renderPage();
     claim();
 
     await waitFor(() => {
-      expect(screen.getByText(/剩余有效期/)).toBeInTheDocument();
+      expect(screen.getByText("长期有效")).toBeInTheDocument();
     });
     const json = screen.getByLabelText("iceServers JSON") as HTMLTextAreaElement;
     expect(json.value).toContain("turn:webrtc.fde2e.com:3479?transport=udp");
+    expect(json.value).toContain("stun:webrtc.fde2e.com:3479");
     expect(json.value).toContain("demo-credential");
-    expect(screen.getByText("有效")).toBeInTheDocument();
     expect(screen.getByText(/3 \/ 200/)).toBeInTheDocument();
     expect(screen.getByText(/当前活跃凭证 1 个/)).toBeInTheDocument();
+    expect(screen.getByText(/2\.0 Mbps/)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "复制 iceServers JSON" })).toBeEnabled();
 
     // 用法片段就位，且为占位说明（不含真实凭据）
@@ -176,9 +191,9 @@ describe("WebrtcPage", () => {
     expect(String(writeText.mock.calls[0]?.[0])).toContain("demo-credential");
   });
 
-  it("已过期：标记过期并提示重新获取，复制禁用", async () => {
+  it("已过期（兼容短 TTL）：标记过期并提示重新获取，复制禁用", async () => {
     fetchMock.mockResolvedValue(
-      jsonResponse(successBody(new Date(Date.now() - 60_000).toISOString())),
+      jsonResponse(successBody(new Date(Date.now() - 60_000).toISOString(), "ttl")),
     );
     vi.stubGlobal("fetch", fetchMock);
     renderPage();

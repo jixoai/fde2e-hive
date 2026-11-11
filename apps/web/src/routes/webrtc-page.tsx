@@ -48,17 +48,17 @@ import { formatDateTime } from "@/lib/format";
 import { useWebrtcIce } from "@/lib/hooks";
 
 /** 用法片段为**说明性占位**，绝不包含真实凭据（真实值由上方领取结果提供）。 */
-const OMNI_SNIPPET = `// omni：设置 → 网络 → ICE/TURN 服务器，粘贴上方复制的 iceServers JSON
-{
-  "iceServers": [
-    { "urls": ["stun:<STUN 地址>"] },
-    {
-      "urls": ["turn:<TURN 地址>?transport=udp", "turn:<TURN 地址>?transport=tcp"],
-      "username": "<临时 username>",
-      "credential": "<临时 credential>"
-    }
-  ]
-}`;
+const OMNI_SNIPPET = `// omni：设置 → 网络 → ICE/TURN 服务器
+// 直接粘贴上方“复制 iceServers JSON”的结果——它已包含 STUN 与 TURN（同端口）。
+// 下面只是结构示意，不是要手动填的值：
+[
+  { "urls": ["stun:<TURN 同一地址与端口>"] },
+  {
+    "urls": ["turn:<TURN 地址>?transport=udp", "turn:<TURN 地址>?transport=tcp"],
+    "username": "<你的 TURN username>",
+    "credential": "<你的 TURN credential>"
+  }
+]`;
 
 const WEBRTC_SNIPPET = `const iceServers = /* 粘贴上方复制的 iceServers JSON 数组 */;
 
@@ -205,15 +205,23 @@ function CredentialPanel({
 }) {
   const expiresAtMs = useMemo(() => new Date(result.expiresAt).getTime(), [result.expiresAt]);
   const remaining = useCountdown(expiresAtMs);
-  const expired = remaining <= 0;
+  /* long＝产品默认：不展示倒计时，避免把 2100 演成“一小时过期”；ttl 仅兼容显式短 TTL。 */
+  const isLong = result.mode !== "ttl";
+  const expired = !isLong && remaining <= 0;
   const json = useMemo(() => JSON.stringify(result.iceServers, null, 2), [result.iceServers]);
 
   return (
     <div className="flex flex-col gap-4">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-        <Badge variant={expired ? "destructive" : "secondary"}>{expired ? "已过期" : "有效"}</Badge>
+        <Badge variant={expired ? "destructive" : "secondary"}>
+          {expired ? "已过期" : isLong ? "长期有效" : "有效"}
+        </Badge>
         <span className="text-sm font-medium">
-          {expired ? "凭证已过期，请重新获取" : `剩余有效期 ${formatDuration(remaining)}`}
+          {expired
+            ? "凭证已过期，请重新获取"
+            : isLong
+              ? "默认长期有效；吊销或管理员封禁后需重新获取"
+              : `剩余有效期 ${formatDuration(remaining)}`}
         </span>
         <span className="text-xs text-muted-foreground">
           到期 {formatDateTime(result.expiresAt, { seconds: true })}
@@ -259,7 +267,7 @@ function CredentialPanel({
         <p className="flex items-start gap-1.5 text-xs text-muted-foreground">
           <ShieldCheckIcon className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
           <span>
-            这是临时凭证，只在本页内存中展示、不写入浏览器存储；Hive 不保存或转发你的 TURN 密码。
+            这是长期 TURN 凭证，只在本页内存中展示、不写入浏览器存储；Hive 不保存或转发你的 TURN 密码。
           </span>
         </p>
       </div>
@@ -304,6 +312,32 @@ function QuotaPanel({ result }: { result: WebrtcIceResponse | undefined }) {
           当前活跃凭证 {concurrentUsed} 个，上限 {concurrentLimit} 个。
         </p>
       </div>
+      {typeof result.quota.bandwidthKbps === "number" ? (
+        <div className="flex flex-col gap-1.5">
+          <Progress
+            value={
+              result.quota.accountBandwidthKbps
+                ? Math.min(
+                    100,
+                    Math.round(
+                      (result.quota.bandwidthKbps / result.quota.accountBandwidthKbps) * 100,
+                    ),
+                  )
+                : 0
+            }
+            aria-label="TURN 带宽预留使用进度"
+          >
+            <ProgressLabel>TURN 带宽预留</ProgressLabel>
+            <span className="ml-auto text-sm text-muted-foreground tabular-nums">
+              {(result.quota.bandwidthKbps / 1000).toFixed(1)} Mbps
+            </span>
+          </Progress>
+          <p className="text-xs text-muted-foreground">
+            从账号 {(result.quota.accountBandwidthKbps ?? 0) / 1000} Mbps 总带宽中预留，接入点与
+            TURN 共用同一额度。
+          </p>
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -337,7 +371,7 @@ export function WebrtcPage() {
     <div className="flex flex-col gap-4">
       <PageHeader
         title="我的 WebRTC"
-        description="自助领取公共 TURN 的临时凭证，供本机 omni 等 WebRTC 客户端使用。"
+        description="领取公共 TURN 的长期凭证（默认不过期），供本机 omni 等 WebRTC 客户端使用。"
         actions={
           data ? (
             <Button variant="outline" onClick={request} disabled={isPending}>
@@ -352,10 +386,10 @@ export function WebrtcPage() {
         <CardHeader>
           <CardTitle className="flex items-center gap-2">
             <RadioTowerIcon aria-hidden="true" />
-            临时 TURN 凭证
+            长期 TURN 凭证
           </CardTitle>
           <CardDescription>
-            STUN 恒定可用；TURN 使用短期 username/credential（默认 1 小时），到期后重新领取即可。
+            STUN 与 TURN 同地址同端口，已一并写入下方 iceServers；TURN 凭证默认长期有效，可随时吊销。
           </CardDescription>
         </CardHeader>
         <CardContent>
@@ -371,12 +405,12 @@ export function WebrtcPage() {
           ) : (
             <EmptyState
               icon={<RadioTowerIcon />}
-              title="还没有临时凭证"
-              description="点击「获取临时凭证」，将生成仅属于当前账号的短期 TURN 凭证与 iceServers JSON。每次领取会计入 24 小时配额。"
+              title="还没有 TURN 凭证"
+              description="点击「获取凭证」，将生成仅属于当前账号的长期 TURN 凭证与含 STUN 的 iceServers JSON。每次领取会计入 24 小时配额。"
               action={
                 <Button onClick={request} disabled={isPending}>
                   {isPending ? <Spinner /> : <RadioTowerIcon data-icon="inline-start" />}
-                  获取临时凭证
+                  获取凭证
                 </Button>
               }
             />
@@ -425,9 +459,9 @@ export function WebrtcPage() {
       >
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>获取临时凭证？</AlertDialogTitle>
+            <AlertDialogTitle>获取 TURN 凭证？</AlertDialogTitle>
             <AlertDialogDescription>
-              每次领取会计入 24 小时签发额度（消耗 1 次），凭证有效期为 1 小时；到期后可重新领取。
+              领取会计入 24 小时签发额度（消耗 1 次）；凭证默认长期有效，可随时吊销或由管理员封禁。
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

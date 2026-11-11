@@ -329,16 +329,24 @@ export type WebrtcIceServer = {
 
 export type WebrtcIceResponse = {
   iceServers: WebrtcIceServer[];
-  /** 凭证剩余有效秒数 */
+  /** 兼容字段：long 模式下为距 2100 的秒数，UI 不再当倒计时展示 */
   ttl: number;
-  /** 绝对到期时间（客户端倒计时以它为准） */
+  /** 绝对到期时间（long 模式为 2100-01-01） */
   expiresAt: string;
+  /** long＝产品默认的长期凭证；ttl＝显式配置的短 TTL 兼容模式 */
+  mode?: "long" | "ttl";
   quota: {
     /** 24h 滚动日额度已用/上限（今日配额） */
     used: number;
     limit: number;
     concurrentUsed: number;
     concurrentLimit: number;
+    /** TURN 带宽预留（kbps）；Wave 1b 起返回 */
+    bandwidthKbps?: number;
+    accountBandwidthKbps?: number;
+    allocatedKbps?: number;
+    availableKbps?: number;
+    activeCredentials?: number;
   };
 };
 
