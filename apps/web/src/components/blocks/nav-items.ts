@@ -5,7 +5,6 @@
 //
 // 图标＝lucide 单色族（家族锁定）。
 import {
-  CableIcon,
   CircleUserRoundIcon,
   GlobeIcon,
   KeyRoundIcon,
@@ -55,8 +54,7 @@ export const NAV_GROUPS: NavGroup[] = [
   {
     label: "接入",
     items: [
-      { title: "域名", url: "/domains", icon: GlobeIcon },
-      { title: "通道", url: "/tunnels", icon: CableIcon },
+      { title: "接入点", url: "/endpoints", icon: GlobeIcon },
       { title: "WebRTC", url: "/webrtc", icon: RadioTowerIcon },
     ],
   },
@@ -84,8 +82,7 @@ export const NAV_GROUPS: NavGroup[] = [
 /** 路由元信息（面包屑标题 + 分组标签）；键＝canonical 路径。 */
 export const ROUTE_META: Record<string, { title: string; group: string }> = {
   "/": { title: "总览", group: "总览" },
-  "/domains": { title: "域名", group: "接入" },
-  "/tunnels": { title: "通道", group: "接入" },
+  "/endpoints": { title: "接入点", group: "接入" },
   "/webrtc": { title: "WebRTC", group: "接入" },
   "/subaccounts": { title: "子账号", group: "账户" },
   "/tokens": { title: "API 令牌", group: "管理" },

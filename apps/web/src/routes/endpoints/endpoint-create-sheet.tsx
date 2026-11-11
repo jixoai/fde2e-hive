@@ -1,0 +1,700 @@
+// FDE2E Hive web —— 创建接入点向导（Sheet 内 3 步：模式 → 目标 → 命名与额度）
+//
+// 设计约束（change hive-endpoint-unify W2）：
+// - 规则全部读 `GET /api/endpoints/options`（label 正则/保留字、带宽上下限与剩余、头上限、
+//   隧道默认目标、frps）——不硬编码；TCP 隧道字段暂缺时只提供 HTTP 并明确说明。
+// - 可后退、移动端全屏；最后一步先给回顾摘要再提交。
+// - 成功后一次性凭据**只显示一次**（由父组件打开 OneTimeSecretDialog / 成功对话框）。
+import { useEffect, useState } from "react";
+import {
+  ArrowLeftIcon,
+  ArrowRightIcon,
+  CableIcon,
+  CheckIcon,
+  GlobeIcon,
+  InfoIcon,
+} from "lucide-react";
+
+import { ErrorState } from "@/components/blocks/error-state";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import {
+  Field,
+  FieldDescription,
+  FieldError,
+  FieldGroup,
+  FieldLabel,
+  FieldLegend,
+  FieldSet,
+} from "@/components/ui/field";
+import { Input } from "@/components/ui/input";
+import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
+import { Progress } from "@/components/ui/progress";
+import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
+import {
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import {
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetFooter,
+  SheetHeader,
+  SheetTitle,
+} from "@/components/ui/sheet";
+import { Slider } from "@/components/ui/slider";
+import { Spinner } from "@/components/ui/spinner";
+import { Switch } from "@/components/ui/switch";
+import type {
+  CreateEndpointResponse,
+  EndpointMode,
+  EndpointPathMode,
+  EndpointProtocol,
+  EndpointsOptions,
+} from "@/lib/api";
+import { ApiError } from "@/lib/api";
+import {
+  buildCreateInput,
+  createBandwidthMax,
+  ENDPOINT_MODE_LABEL,
+  ENDPOINT_MODE_PURPOSE,
+  endpointErrorInfo,
+  formatBandwidth,
+  initialWizardDraft,
+  labelIssue,
+  kbpsToMbps,
+  mbpsToKbps,
+  normalizeLabel,
+  PATH_MODE_OPTIONS,
+  previewFqdn,
+  tunnelProtocols,
+  WIZARD_STEP_COUNT,
+  WIZARD_STEP_TITLES,
+  wizardStepIssues,
+  type EndpointWizardDraft,
+} from "@/lib/endpoints";
+import { useCreateEndpoint } from "@/lib/hooks";
+import { HeaderRowsEditor } from "@/routes/endpoints/endpoint-shared";
+
+const MODE_SCENARIOS: Record<EndpointMode, string> = {
+  proxy: "典型场景：把已在公网运行的站点/API 挂到专属地址，或在转发时统一附加内部请求头。",
+  tunnel: "典型场景：Omni 等只在本机运行的服务，要临时给外部同事或设备访问。",
+};
+
+const MODE_ICON: Record<EndpointMode, typeof GlobeIcon> = {
+  proxy: GlobeIcon,
+  tunnel: CableIcon,
+};
+
+function todayLocalInputMin(): string {
+  const now = new Date();
+  const pad = (value: number) => String(value).padStart(2, "0");
+  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}T${pad(now.getHours())}:${pad(now.getMinutes())}`;
+}
+
+export function EndpointCreateSheet({
+  open,
+  onOpenChange,
+  options,
+  optionsPending,
+  optionsError,
+  onRetryOptions,
+  onCreated,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  options: EndpointsOptions | undefined;
+  optionsPending: boolean;
+  optionsError: unknown;
+  onRetryOptions: () => void;
+  onCreated: (result: CreateEndpointResponse) => void;
+}) {
+  const create = useCreateEndpoint();
+  const [step, setStep] = useState(0);
+  const [draft, setDraft] = useState<EndpointWizardDraft | null>(null);
+  const [showIssues, setShowIssues] = useState(false);
+  const [serverError, setServerError] = useState<unknown>(null);
+
+  /* 打开且选项首次就绪时重置一份干净草稿（默认值全部来自服务端 options）。
+   * 依赖用「是否就绪」而不是 options 对象本身：后台重取 options 不会清掉用户已填内容。 */
+  const optionsReady = options !== undefined;
+  useEffect(() => {
+    if (!open || !optionsReady || !options) return;
+    setStep(0);
+    setDraft(initialWizardDraft(options));
+    setShowIssues(false);
+    setServerError(null);
+    create.reset();
+    // create.reset 身份稳定（useMutation）；只在打开/选项首次就绪时重置草稿。
+  }, [open, optionsReady]);
+
+  const current = draft && options ? draft : null;
+  const issues = current && options ? wizardStepIssues(step, current, options) : null;
+  const errorView = serverError ? endpointErrorInfo(serverError) : null;
+
+  const update = (patch: Partial<EndpointWizardDraft>) => {
+    setDraft((previous) => (previous ? { ...previous, ...patch } : previous));
+  };
+
+  const next = () => {
+    if (!issues?.ok) {
+      setShowIssues(true);
+      return;
+    }
+    setShowIssues(false);
+    setStep((previous) => Math.min(WIZARD_STEP_COUNT - 1, previous + 1));
+  };
+
+  const back = () => {
+    setShowIssues(false);
+    setServerError(null);
+    setStep((previous) => Math.max(0, previous - 1));
+  };
+
+  const submit = () => {
+    if (!current || !options) return;
+    const verdict = wizardStepIssues(2, current, options);
+    if (!verdict.ok) {
+      setShowIssues(true);
+      return;
+    }
+    setShowIssues(false);
+    setServerError(null);
+    create.mutate(buildCreateInput(current, options), {
+      onSuccess: (result) => onCreated(result),
+      onError: (error) => setServerError(error),
+    });
+  };
+
+  const quotaMax = options ? createBandwidthMax(options) : 0;
+  const quotaBlocked = options !== undefined && quotaMax === 0;
+
+  return (
+    <Sheet open={open} onOpenChange={onOpenChange}>
+      <SheetContent side="right" className="w-full data-[side=right]:w-full sm:max-w-xl">
+        <SheetHeader>
+          <SheetTitle>创建接入点</SheetTitle>
+          <SheetDescription>
+            先决定「怎么接」，再填目标，最后命名并分配带宽。每一步都可以后退修改。
+          </SheetDescription>
+        </SheetHeader>
+
+        {optionsError ? (
+          <div className="px-4">
+            <ErrorState
+              title="接入点选项暂时无法加载"
+              message="创建需要服务端下发名称规则、带宽额度与隧道参数。"
+              hint="重试不会创建任何对象；持续失败请联系管理员。"
+              code={optionsError instanceof ApiError ? optionsError.code : null}
+              onRetry={onRetryOptions}
+            />
+          </div>
+        ) : optionsPending || !options || !current ? (
+          <div className="flex items-center gap-2 px-4 text-sm text-muted-foreground">
+            <Spinner /> 加载接入点选项…
+          </div>
+        ) : (
+          <>
+            <div className="flex flex-col gap-3 px-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-sm font-medium">
+                  第 {step + 1} 步 / 共 {WIZARD_STEP_COUNT} 步 · {WIZARD_STEP_TITLES[step]}
+                </span>
+                <Badge variant="outline" className="font-normal">
+                  {ENDPOINT_MODE_LABEL[current.mode]}
+                </Badge>
+              </div>
+              <Progress
+                value={step + 1}
+                max={WIZARD_STEP_COUNT}
+                aria-label={`创建进度：第 ${step + 1} 步，共 ${WIZARD_STEP_COUNT} 步`}
+              />
+            </div>
+
+            <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-4 pb-2">
+              {errorView ? (
+                <Alert variant="destructive">
+                  <AlertTitle>{errorView.title}</AlertTitle>
+                  <AlertDescription>
+                    <p>{errorView.message}</p>
+                    {errorView.action ? <p className="mt-1">{errorView.action}</p> : null}
+                  </AlertDescription>
+                </Alert>
+              ) : null}
+
+              {step === 0 ? (
+                <ModeStep draft={current} options={options} onChange={update} />
+              ) : null}
+              {step === 1 ? (
+                <TargetStep draft={current} options={options} onChange={update} />
+              ) : null}
+              {step === 2 ? (
+                <NameStep
+                  draft={current}
+                  options={options}
+                  onChange={update}
+                  quotaBlocked={quotaBlocked}
+                  quotaMax={quotaMax}
+                />
+              ) : null}
+
+              {showIssues && issues && !issues.ok ? (
+                <Alert variant="destructive">
+                  <AlertTitle>还有 {issues.issues.length} 项需要处理</AlertTitle>
+                  <AlertDescription>
+                    <ul className="flex list-disc flex-col gap-1 pl-4">
+                      {issues.issues.map((issue) => (
+                        <li key={issue}>{issue}</li>
+                      ))}
+                    </ul>
+                  </AlertDescription>
+                </Alert>
+              ) : null}
+            </div>
+
+            <SheetFooter className="flex-row justify-between border-t">
+              <Button variant="ghost" onClick={back} disabled={step === 0 || create.isPending}>
+                <ArrowLeftIcon data-icon="inline-start" />
+                上一步
+              </Button>
+              {step < WIZARD_STEP_COUNT - 1 ? (
+                <Button onClick={next}>
+                  下一步
+                  <ArrowRightIcon data-icon="inline-end" />
+                </Button>
+              ) : (
+                <Button
+                  onClick={submit}
+                  disabled={create.isPending || quotaBlocked}
+                  aria-describedby={quotaBlocked ? "endpoint-quota-blocked" : undefined}
+                >
+                  {create.isPending ? (
+                    <Spinner data-icon="inline-start" />
+                  ) : (
+                    <CheckIcon data-icon="inline-start" />
+                  )}
+                  创建接入点
+                </Button>
+              )}
+            </SheetFooter>
+          </>
+        )}
+      </SheetContent>
+    </Sheet>
+  );
+}
+
+function ModeStep({
+  draft,
+  options,
+  onChange,
+}: {
+  draft: EndpointWizardDraft;
+  options: EndpointsOptions;
+  onChange: (patch: Partial<EndpointWizardDraft>) => void;
+}) {
+  const modes = options.modes.filter((mode): mode is EndpointMode => mode === "proxy" || mode === "tunnel");
+  return (
+    <FieldSet>
+      <FieldLegend>选择接入模式</FieldLegend>
+      <FieldDescription>
+        模式决定「谁连接谁」：代理是 Hive 主动连上游；隧道是你本机的 frpc 主动连 Hive。
+      </FieldDescription>
+      <RadioGroup
+        value={draft.mode}
+        onValueChange={(value) => onChange({ mode: value as EndpointMode })}
+        className="gap-2"
+      >
+        {modes.map((mode) => {
+          const Icon = MODE_ICON[mode];
+          return (
+            <Field
+              key={mode}
+              orientation="horizontal"
+              className="items-start gap-3 rounded-lg border bg-muted/30 p-3 transition-colors has-data-[state=checked]:bg-muted/60"
+            >
+              <RadioGroupItem id={`endpoint-mode-${mode}`} value={mode} className="mt-0.5" />
+              <FieldLabel
+                htmlFor={`endpoint-mode-${mode}`}
+                className="flex min-w-0 flex-1 items-start gap-3 font-normal"
+              >
+                <Icon className="mt-0.5 text-muted-foreground" aria-hidden="true" />
+                <span className="flex flex-col gap-1">
+                  <span className="font-medium">{ENDPOINT_MODE_LABEL[mode]}</span>
+                  <span className="text-sm text-muted-foreground">{ENDPOINT_MODE_PURPOSE[mode]}</span>
+                  <span className="text-xs text-muted-foreground">{MODE_SCENARIOS[mode]}</span>
+                </span>
+              </FieldLabel>
+            </Field>
+          );
+        })}
+      </RadioGroup>
+    </FieldSet>
+  );
+}
+
+function TargetStep({
+  draft,
+  options,
+  onChange,
+}: {
+  draft: EndpointWizardDraft;
+  options: EndpointsOptions;
+  onChange: (patch: Partial<EndpointWizardDraft>) => void;
+}) {
+  if (draft.mode === "proxy") {
+    return <ProxyTargetFields draft={draft} options={options} onChange={onChange} />;
+  }
+  return <TunnelTargetFields draft={draft} options={options} onChange={onChange} />;
+}
+
+function ProxyTargetFields({
+  draft,
+  options,
+  onChange,
+}: {
+  draft: EndpointWizardDraft;
+  options: EndpointsOptions;
+  onChange: (patch: Partial<EndpointWizardDraft>) => void;
+}) {
+  return (
+    <FieldGroup>
+      <Field>
+        <FieldLabel htmlFor="endpoint-target-url">上游服务地址</FieldLabel>
+        <Input
+          id="endpoint-target-url"
+          className="font-mono"
+          placeholder="https://api.example.com/app"
+          autoComplete="off"
+          spellCheck={false}
+          value={draft.targetUrl}
+          onChange={(event) => onChange({ targetUrl: event.target.value })}
+        />
+        <FieldDescription>
+          必须是公网可访问的 http(s) 地址，可带路径；不能带 ? 查询参数、# 片段或账号密码。
+          内网/本机服务请改用隧道模式。
+        </FieldDescription>
+      </Field>
+
+      <FieldSet>
+        <FieldLegend variant="label">路径拼接</FieldLegend>
+        <RadioGroup
+          value={draft.pathMode}
+          onValueChange={(value) => onChange({ pathMode: value as EndpointPathMode })}
+          className="gap-2"
+        >
+          {PATH_MODE_OPTIONS.filter((option) => options.pathModes.includes(option.value)).map(
+            (option) => (
+              <Field key={option.value} orientation="horizontal" className="items-start gap-3">
+                <RadioGroupItem
+                  id={`endpoint-path-${option.value}`}
+                  value={option.value}
+                  className="mt-0.5"
+                />
+                <FieldLabel
+                  htmlFor={`endpoint-path-${option.value}`}
+                  className="flex min-w-0 flex-1 flex-col items-start gap-0.5 font-normal"
+                >
+                  <span className="font-medium">{option.label}</span>
+                  <span className="text-sm text-muted-foreground">{option.description}</span>
+                </FieldLabel>
+              </Field>
+            ),
+          )}
+        </RadioGroup>
+      </FieldSet>
+
+      <Field>
+        <FieldLabel>自定义请求头</FieldLabel>
+        <HeaderRowsEditor
+          rows={draft.headerRows}
+          maxHeaders={options.maxHeaders}
+          maxHeaderValueBytes={options.maxHeaderValueBytes}
+          onChange={(rows) => onChange({ headerRows: rows })}
+        />
+      </Field>
+    </FieldGroup>
+  );
+}
+
+function TunnelTargetFields({
+  draft,
+  options,
+  onChange,
+}: {
+  draft: EndpointWizardDraft;
+  options: EndpointsOptions;
+  onChange: (patch: Partial<EndpointWizardDraft>) => void;
+}) {
+  const protocols = tunnelProtocols(options);
+  const supportsTcp = protocols.includes("tcp");
+  return (
+    <FieldGroup>
+      {supportsTcp ? (
+        <Field>
+          <FieldLabel htmlFor="endpoint-tunnel-protocol">隧道协议</FieldLabel>
+          <Select
+            value={draft.protocol}
+            onValueChange={(value) => onChange({ protocol: value as EndpointProtocol })}
+            items={protocols.map((protocol) => ({
+              label: protocol === "tcp" ? "TCP（任意 TCP 服务）" : "HTTP（网页/API）",
+              value: protocol,
+            }))}
+          >
+            <SelectTrigger id="endpoint-tunnel-protocol" className="w-full">
+              <SelectValue placeholder="选择隧道协议" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectGroup>
+                {protocols.map((protocol) => (
+                  <SelectItem key={protocol} value={protocol}>
+                    {protocol === "tcp" ? "TCP（任意 TCP 服务）" : "HTTP（网页/API）"}
+                  </SelectItem>
+                ))}
+              </SelectGroup>
+            </SelectContent>
+          </Select>
+          {draft.protocol === "tcp" && options.tcpPortRange ? (
+            <FieldDescription>
+              TCP 隧道会分配公网端口（{options.tcpPortRange.min}–{options.tcpPortRange.max}），
+              创建后在凭据里给出 tcp:// 地址。
+            </FieldDescription>
+          ) : null}
+        </Field>
+      ) : (
+        <Alert>
+          <InfoIcon />
+          <AlertTitle>当前部署仅支持 HTTP 隧道</AlertTitle>
+          <AlertDescription>
+            TCP 隧道将在后续版本开放；现在需要 TCP 的场景可先使用代理模式或自建 frp。
+          </AlertDescription>
+        </Alert>
+      )}
+
+      <div className="grid gap-4 sm:grid-cols-3">
+        <Field className="sm:col-span-2">
+          <FieldLabel htmlFor="endpoint-tunnel-host">本机服务地址</FieldLabel>
+          <Input
+            id="endpoint-tunnel-host"
+            className="font-mono"
+            placeholder={options.defaultTarget.host}
+            autoComplete="off"
+            spellCheck={false}
+            value={draft.targetHost}
+            onChange={(event) => onChange({ targetHost: event.target.value })}
+          />
+          <FieldDescription>
+            frpc 运行在哪台机器就填哪台的地址；服务与本机同机时保持默认 {options.defaultTarget.host}。
+          </FieldDescription>
+        </Field>
+        <Field>
+          <FieldLabel htmlFor="endpoint-tunnel-port">本机服务端口</FieldLabel>
+          <Input
+            id="endpoint-tunnel-port"
+            inputMode="numeric"
+            className="font-mono"
+            placeholder={String(options.defaultTarget.port)}
+            value={draft.targetPort}
+            onChange={(event) => onChange({ targetPort: event.target.value })}
+          />
+          <FieldDescription>填服务实际监听的端口（默认 {options.defaultTarget.port}）。</FieldDescription>
+        </Field>
+      </div>
+
+      <Alert>
+        <CableIcon />
+        <AlertTitle>需要在本机运行 frpc</AlertTitle>
+        <AlertDescription>
+          frps 为 {options.frps.serverAddr}:{options.frps.serverPort}
+          {options.frps.tls ? "（TLS 加密）" : ""}。创建后会给出一次性令牌与一份可粘贴的
+          frpc.toml；关闭后无法再次查看。
+        </AlertDescription>
+      </Alert>
+    </FieldGroup>
+  );
+}
+
+function NameStep({
+  draft,
+  options,
+  onChange,
+  quotaBlocked,
+  quotaMax,
+}: {
+  draft: EndpointWizardDraft;
+  options: EndpointsOptions;
+  onChange: (patch: Partial<EndpointWizardDraft>) => void;
+  quotaBlocked: boolean;
+  quotaMax: number;
+}) {
+  const label = normalizeLabel(draft.label);
+  const labelErrorText = label.length > 0 ? labelIssue(draft.label, options) : null;
+  const fqdn = previewFqdn(draft.label, options);
+  const sliderMax = Math.max(quotaMax, options.minBandwidthKbps);
+  const reservedPreview = options.reservedLabels.slice(0, 6).join("、");
+  const bandwidthValue = Math.min(Math.max(draft.bandwidthKbps, options.minBandwidthKbps), sliderMax);
+
+  return (
+    <FieldGroup>
+      <Field data-invalid={labelErrorText ? true : undefined}>
+        <FieldLabel htmlFor="endpoint-label">公网地址前缀（label）</FieldLabel>
+        <InputGroup>
+          <InputGroupInput
+            id="endpoint-label"
+            className="font-mono"
+            placeholder="my-app"
+            autoComplete="off"
+            spellCheck={false}
+            value={draft.label}
+            aria-invalid={labelErrorText ? true : undefined}
+            onChange={(event) => onChange({ label: event.target.value })}
+          />
+          <InputGroupAddon align="inline-end">
+            <span className="font-mono text-xs text-muted-foreground">.{options.siteDomain}</span>
+          </InputGroupAddon>
+        </InputGroup>
+        <FieldDescription>
+          小写字母/数字/连字符，最多 {options.maxLabelLength} 位；规则{" "}
+          <span className="font-mono">{options.labelPattern}</span>
+          {reservedPreview ? `；保留名称：${reservedPreview} 等` : ""}。
+        </FieldDescription>
+        <p className="text-sm text-muted-foreground">
+          完整地址预览：
+          <span className="ml-1 break-all font-mono text-foreground">{fqdn}</span>
+        </p>
+        {labelErrorText ? <FieldError>{labelErrorText}</FieldError> : null}
+      </Field>
+
+      <Field data-invalid={quotaBlocked ? true : undefined} data-disabled={quotaBlocked ? true : undefined}>
+        <FieldLabel htmlFor="endpoint-bandwidth">带宽</FieldLabel>
+        {quotaBlocked ? (
+          <div id="endpoint-quota-blocked">
+            <Alert variant="destructive">
+              <AlertTitle>账号带宽剩余不足</AlertTitle>
+              <AlertDescription>
+                剩余 {formatBandwidth(options.availableKbps)}，低于单接入点下限{" "}
+                {formatBandwidth(options.minBandwidthKbps)}。先降低其它接入点带宽或调小 TURN
+                预留，再回来创建。
+              </AlertDescription>
+            </Alert>
+          </div>
+        ) : (
+          <div className="flex flex-col gap-3">
+            <Slider
+              value={[bandwidthValue]}
+              min={options.minBandwidthKbps}
+              max={sliderMax}
+              step={100}
+              aria-label="接入点带宽滑块"
+              onValueChange={(value) =>
+                onChange({
+                  bandwidthKbps: Array.isArray(value) ? Number(value[0]) : Number(value),
+                })
+              }
+            />
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-lg font-semibold tabular-nums">
+                {formatBandwidth(draft.bandwidthKbps)}
+              </span>
+              <Input
+                id="endpoint-bandwidth"
+                inputMode="decimal"
+                className="w-28 font-mono"
+                value={String(kbpsToMbps(draft.bandwidthKbps))}
+                aria-label="带宽（Mbps）"
+                onChange={(event) => {
+                  const parsed = Number.parseFloat(event.target.value);
+                  if (!Number.isFinite(parsed) || parsed < 0) return;
+                  onChange({
+                    bandwidthKbps: Math.min(
+                      Math.max(mbpsToKbps(parsed), options.minBandwidthKbps),
+                      sliderMax,
+                    ),
+                  });
+                }}
+              />
+            </div>
+            <FieldDescription>
+              单接入点 {formatBandwidth(options.minBandwidthKbps)}–
+              {formatBandwidth(options.maxBandwidthKbps)}；本次可用{" "}
+              {formatBandwidth(quotaMax)}（账号剩余 {formatBandwidth(options.availableKbps)}）。
+            </FieldDescription>
+          </div>
+        )}
+        {!quotaBlocked && draft.bandwidthKbps > options.availableKbps ? (
+          <FieldError>超过账号剩余可分配带宽。</FieldError>
+        ) : null}
+      </Field>
+
+      <Field>
+        <div className="flex items-center justify-between gap-3">
+          <div className="flex flex-col gap-0.5">
+            <FieldLabel htmlFor="endpoint-never-expires">永不过期</FieldLabel>
+            <FieldDescription>默认不设到期时间；需要临时地址时关闭开关并选择时间。</FieldDescription>
+          </div>
+          <Switch
+            id="endpoint-never-expires"
+            checked={draft.expiryMode === "never"}
+            onCheckedChange={(checked) =>
+              onChange({ expiryMode: checked ? "never" : "at", expiresAtLocal: "" })
+            }
+          />
+        </div>
+        {draft.expiryMode === "at" ? (
+          <Field data-invalid={draft.expiresAtLocal === "" ? true : undefined}>
+            <FieldLabel htmlFor="endpoint-expires-at">到期时间</FieldLabel>
+            <Input
+              id="endpoint-expires-at"
+              type="datetime-local"
+              min={todayLocalInputMin()}
+              value={draft.expiresAtLocal}
+              aria-invalid={draft.expiresAtLocal === "" ? true : undefined}
+              onChange={(event) => onChange({ expiresAtLocal: event.target.value })}
+            />
+            <FieldDescription>到期后公网路由与隧道令牌自动失效；过去时间不可选。</FieldDescription>
+          </Field>
+        ) : null}
+      </Field>
+
+      <div className="flex flex-col gap-3 rounded-lg bg-muted/40 p-3">
+        <span className="text-sm font-medium">创建前回顾</span>
+        <dl className="grid gap-x-4 gap-y-2 text-sm sm:grid-cols-[6rem_minmax(0,1fr)]">
+          <dt className="text-muted-foreground">模式</dt>
+          <dd>{ENDPOINT_MODE_LABEL[draft.mode]}</dd>
+          <dt className="text-muted-foreground">目标</dt>
+          <dd className="break-all font-mono text-xs">
+            {draft.mode === "proxy"
+              ? draft.targetUrl.trim() || "—"
+              : `${draft.targetHost.trim() || "—"}:${draft.targetPort.trim() || "—"}`}
+          </dd>
+          <dt className="text-muted-foreground">公网地址</dt>
+          <dd className="break-all font-mono text-xs">{fqdn}</dd>
+          <dt className="text-muted-foreground">带宽</dt>
+          <dd>{formatBandwidth(draft.bandwidthKbps)}</dd>
+          <dt className="text-muted-foreground">到期</dt>
+          <dd>{draft.expiryMode === "never" ? "永不过期" : draft.expiresAtLocal || "—"}</dd>
+          {draft.mode === "proxy" ? (
+            <>
+              <dt className="text-muted-foreground">请求头</dt>
+              <dd>{draft.headerRows.length === 0 ? "无" : `${draft.headerRows.length} 个`}</dd>
+            </>
+          ) : null}
+        </dl>
+      </div>
+
+      {draft.mode === "tunnel" ? (
+        <p className="flex items-start gap-2 text-xs text-muted-foreground">
+          <InfoIcon className="mt-0.5" aria-hidden="true" />
+          创建后请立即复制一次性令牌与 frpc 配置；STUN/TURN 凭证在「WebRTC」页单独领取，不写进
+          frpc 配置。
+        </p>
+      ) : null}
+    </FieldGroup>
+  );
+}

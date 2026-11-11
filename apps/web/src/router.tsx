@@ -40,16 +40,13 @@ const AdminCapabilitiesPage = lazy(() =>
 const AdminSettingsPage = lazy(() =>
   import("@/routes/admin/settings-page").then((module) => ({ default: module.AdminSettingsPage })),
 );
-const DomainsPage = lazy(() =>
-  import("@/routes/admin/domains-page").then((module) => ({ default: module.DomainsPage })),
+const EndpointsPage = lazy(() =>
+  import("@/routes/endpoints-page").then((module) => ({ default: module.EndpointsPage })),
 );
 const SubAccountsPage = lazy(() =>
   import("@/routes/admin/subaccounts-page").then((module) => ({
     default: module.SubAccountsPage,
   })),
-);
-const TunnelsPage = lazy(() =>
-  import("@/routes/tunnels-page").then((module) => ({ default: module.TunnelsPage })),
 );
 const WebrtcPage = lazy(() =>
   import("@/routes/webrtc-page").then((module) => ({ default: module.WebrtcPage })),
@@ -85,8 +82,7 @@ export const router = createBrowserRouter([
     ),
     children: [
       { index: true, element: <DashboardPage /> },
-      { path: "domains", element: <SuspensePage><DomainsPage /></SuspensePage> },
-      { path: "tunnels", element: <SuspensePage><TunnelsPage /></SuspensePage> },
+      { path: "endpoints", element: <SuspensePage><EndpointsPage /></SuspensePage> },
       { path: "webrtc", element: <SuspensePage><WebrtcPage /></SuspensePage> },
       { path: "subaccounts", element: <SuspensePage><SubAccountsPage /></SuspensePage> },
       // API 令牌可签发覆盖全部能力的机器凭据，属管理面（spec app-integrations）。
@@ -104,7 +100,11 @@ export const router = createBrowserRouter([
      这里是 SPA 内直访的兜底重定向，保持旧链接可达）。 */
   { path: "/admin", element: <Navigate to="/users" replace /> },
   { path: "/admin/accounts", element: <Navigate to="/users" replace /> },
-  { path: "/admin/domains", element: <Navigate to="/domains" replace /> },
+  /* 域名/通道在 hive-endpoint-unify 合并为「接入点」；旧链接按模式落到同一页。 */
+  { path: "/domains", element: <Navigate to="/endpoints?mode=proxy" replace /> },
+  { path: "/tunnels", element: <Navigate to="/endpoints?mode=tunnel" replace /> },
+  { path: "/admin/domains", element: <Navigate to="/endpoints?mode=proxy" replace /> },
+  { path: "/admin/tunnels", element: <Navigate to="/endpoints?mode=tunnel" replace /> },
   { path: "/admin/subaccounts", element: <Navigate to="/subaccounts" replace /> },
   { path: "/admin/invites", element: <Navigate to="/invites" replace /> },
   { path: "/admin/capabilities", element: <Navigate to="/capabilities" replace /> },

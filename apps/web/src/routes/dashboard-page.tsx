@@ -2,14 +2,14 @@
 //
 // 首屏优先级（console-ux-v2 §D1）：
 //   ① 身份一行：名字 + 角色人话 + 作用域 + 能力摘要；用户名/账户 id/原始能力标识折叠进「技术信息」。
-//   ② 上手路径：域名/通道/令牌全为 0 时给 1-2-3 引导；任一有数据即退场，交给关键指标。
+//   ② 上手路径：接入点/令牌全为 0 时给 1-2-3 引导；任一有数据即退场，交给关键指标。
 //   ③ 关键指标：只给**有值**的资源升格成卡片；零值收敛成一行「尚未创建」；取数失败给就地重试。
-//   ④ 配额与用量：生效通道/子账号带口径与上限；「无数据 = 0」与「取数失败」分型呈现。
+//   ④ 配额与用量：带宽池/子账号带口径与上限；「无数据 = 0」与「取数失败」分型呈现。
 //   ⑤ 最近活动：人话摘要，每条可点进审计日志。
 //   动作入口只保留页头一处（底部「快捷动作」已按去重要求移除）。
 //
-// 数据纪律：**只**用现有端点（`/api/auth/me`、`/api/domains`、`/api/tunnels`、
-// `/api/accounts/sub`、`/api/tokens`、`/api/tunnels/options`、`/api/audit`）。无数据源的区块
+// 数据纪律：**只**用现有端点（`/api/auth/me`、`/api/endpoints`、`/api/endpoints/options`、
+// `/api/endpoints/bandwidth`、`/api/accounts/sub`、`/api/tokens`、`/api/audit`）。无数据源的区块
 // （TURN 日额度）不在总览占位——相关说明归 WebRTC 页；**不造**假指标、不自动签发 TURN 凭证。
 import type * as React from "react";
 import {
@@ -18,6 +18,7 @@ import {
   ChevronRightIcon,
   GlobeIcon,
   KeyRoundIcon,
+  RadioTowerIcon,
   RefreshCcwIcon,
   ScrollTextIcon,
   UsersIcon,
@@ -62,12 +63,12 @@ import { errorInfo } from "@/lib/errors";
 import { formatDateTime } from "@/lib/format";
 import {
   useAudit,
-  useDomains,
+  useEndpointBandwidth,
+  useEndpoints,
+  useEndpointsOptions,
   useMe,
   useSubAccounts,
   useTokens,
-  useTunnelOptions,
-  useTunnels,
 } from "@/lib/hooks";
 import { createdViaLabel } from "@/lib/labels";
 import { useScope } from "@/lib/scope";
@@ -248,9 +249,24 @@ export function DashboardPage() {
   const all = scope === "all";
   const scopeLabel = all ? "全站" : "我的资产";
 
-  const domains = useDomains({ page: 1, pageSize: 1, status: "all", all });
-  const tunnelsTotal = useTunnels({ page: 1, pageSize: 1, status: "all", all });
-  const tunnelsActive = useTunnels({ page: 1, pageSize: 1, status: "active", all });
+  const endpointsQuery = useEndpoints({
+    page: 1,
+    pageSize: 1,
+    status: "all",
+    mode: "all",
+    search: "",
+    all,
+    userId: "",
+  });
+  const endpointsActiveQuery = useEndpoints({
+    page: 1,
+    pageSize: 1,
+    status: "active",
+    mode: "all",
+    search: "",
+    all,
+    userId: "",
+  });
   const tokens = useTokens();
   const subAccounts = useSubAccounts(
     {
@@ -261,38 +277,34 @@ export function DashboardPage() {
     },
     !isSub,
   );
-  const tunnelOptions = useTunnelOptions();
+  const endpointsOptions = useEndpointsOptions();
+  const endpointBandwidth = useEndpointBandwidth();
   const recent = useAudit({ page: 1, pageSize: RECENT_LIMIT });
 
   const capabilities = me.data?.capabilities ?? [];
 
-  const domainTotal = domains.data?.total;
-  const tunnelTotal = tunnelsTotal.data?.total;
-  const activeTunnels = tunnelsActive.data?.total;
+  const endpointTotal = endpointsQuery.data?.total;
+  const endpointsActive = endpointsActiveQuery.data?.total;
   const tokenTotal = tokens.data?.total ?? tokens.data?.items.length;
   const subTotal = subAccounts.data?.total;
 
-  const maxChannels = tunnelOptions.data?.maxActiveChannels;
-  const dailyCreateLimit = tunnelOptions.data?.dailyCreateLimit;
+  const bandwidth = endpointBandwidth.data;
+  const options = endpointsOptions.data;
   const subLimit = subAccounts.data?.limit;
 
   /* 新账户（核心资源都确认为 0）才出上手路径；令牌属管理面，只有管理员参与判定。 */
   const statsSettled =
-    domains.isSuccess && tunnelsTotal.isSuccess && (isAdmin ? tokens.isSuccess : true);
+    endpointsQuery.isSuccess && (isAdmin ? tokens.isSuccess : true);
   const showOnboarding =
-    statsSettled &&
-    domainTotal === 0 &&
-    tunnelTotal === 0 &&
-    (isAdmin ? tokenTotal === 0 : true);
+    statsSettled && endpointTotal === 0 && (isAdmin ? tokenTotal === 0 : true);
 
   const zeroAssets: Array<{ label: string; to: string }> = [];
-  if (domainTotal === 0) zeroAssets.push({ label: "域名", to: "/domains" });
-  if (tunnelTotal === 0) zeroAssets.push({ label: "通道", to: "/tunnels" });
+  if (endpointTotal === 0) zeroAssets.push({ label: "接入点", to: "/endpoints" });
   if (!isSub && subTotal === 0) zeroAssets.push({ label: "子账号", to: "/subaccounts" });
   if (isAdmin && tokenTotal === 0) zeroAssets.push({ label: "API 令牌", to: "/tokens" });
 
   const scopeExplanation = all
-    ? "当前统计全站所有账户的域名、通道与子账号（仅管理员可切换作用域）。"
+    ? "当前统计全站所有账户的接入点与子账号（仅管理员可切换作用域）。"
     : "当前统计你名下的资源；管理员可在顶栏切换到「全站」查看所有账户。";
 
   const recentItems = recent.data?.items ?? [];
@@ -310,13 +322,13 @@ export function DashboardPage() {
         actions={
           showOnboarding ? undefined : (
             <>
-              <Button render={<Link to="/domains" />} nativeButton={false}>
+              <Button render={<Link to="/endpoints" />} nativeButton={false}>
                 <GlobeIcon />
-                申请域名
+                创建接入点
               </Button>
-              <Button variant="outline" render={<Link to="/tunnels" />} nativeButton={false}>
-                <CableIcon />
-                创建通道
+              <Button variant="outline" render={<Link to="/webrtc" />} nativeButton={false}>
+                <RadioTowerIcon />
+                领取 TURN 凭证
               </Button>
             </>
           )
@@ -376,33 +388,29 @@ export function DashboardPage() {
           <CardHeader>
             <CardTitle>{isAdmin ? "三步接入" : "两步接入"}</CardTitle>
             <CardDescription>
-              按顺序完成以下步骤，把本机服务接入公网。已有数据后这里会自动换成关键指标。
+              按顺序完成以下步骤，把服务接上公网并验证通话。已有数据后这里会自动换成关键指标。
             </CardDescription>
           </CardHeader>
           <CardContent className="flex flex-col gap-3">
             <ItemGroup>
               <OnboardingStep
                 index={1}
-                title="申请域名"
-                description="为服务申请一个专属子域名（形如 app-用户名.site.fde2e.com），用户通过它访问你的服务。"
-                to="/domains"
-                action="去申请域名"
+                title="创建接入点"
+                description="给线上服务一个专属公网地址（代理），或把本机服务穿透到公网（隧道）；名称与带宽即时校验。"
+                to="/endpoints"
+                action="去创建接入点"
                 primary
               />
               <OnboardingStep
                 index={2}
-                title="创建通道"
+                title="领取 WebRTC 凭证"
                 description={
-                  maxChannels !== undefined
-                    ? `创建通道并复制配置，把本机服务接入公网；最多 ${maxChannels} 条同时生效${
-                        dailyCreateLimit !== undefined
-                          ? `，24 小时最多创建 ${dailyCreateLimit} 条`
-                          : ""
-                      }。`
-                    : "创建通道并复制配置，把本机服务接入公网；上限由部署配置决定。"
+                  bandwidth
+                    ? `音视频通话需要临时 TURN 凭证；账号额度 ${Math.round(bandwidth.limitKbps / 1000)} Mbps，其中 TURN 预留 ${Math.round(bandwidth.turnKbps / 1000)} Mbps。`
+                    : "音视频通话需要临时 TURN 凭证；在 WebRTC 页一键领取，用完即弃。"
                 }
-                to="/tunnels"
-                action="去创建通道"
+                to="/webrtc"
+                action="去领取凭证"
               />
               {isAdmin ? (
                 <OnboardingStep
@@ -432,29 +440,38 @@ export function DashboardPage() {
             <span className="text-xs text-muted-foreground">口径：{scopeLabel}内的资源数量</span>
           </div>
           <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-            {domains.isPending ? (
+            {endpointsQuery.isPending ? (
               <Skeleton className="h-24 w-full rounded-xl" />
-            ) : domains.isError ? (
-              <MetricErrorCard title="域名" onRetry={() => void domains.refetch()} />
-            ) : domainTotal && domainTotal > 0 ? (
+            ) : endpointsQuery.isError ? (
+              <MetricErrorCard title="接入点" onRetry={() => void endpointsQuery.refetch()} />
+            ) : endpointTotal && endpointTotal > 0 ? (
               <MetricCard
-                title="域名"
+                title="接入点"
                 icon={<GlobeIcon className="text-muted-foreground" />}
-                value={domainTotal}
-                hint="用于访问你接入的服务"
+                value={endpointTotal}
+                hint={
+                  endpointsActive !== undefined
+                    ? `其中 ${endpointsActive} 个生效中`
+                    : "代理与隧道的统一入口"
+                }
               />
             ) : null}
-            {tunnelsTotal.isPending ? (
+            {endpointsActiveQuery.isPending ? (
               <Skeleton className="h-24 w-full rounded-xl" />
-            ) : tunnelsTotal.isError ? (
-              <MetricErrorCard title="通道" onRetry={() => void tunnelsTotal.refetch()} />
-            ) : tunnelTotal && tunnelTotal > 0 ? (
+            ) : endpointsActiveQuery.isError ? (
+              <MetricErrorCard
+                title="生效接入点"
+                onRetry={() => void endpointsActiveQuery.refetch()}
+              />
+            ) : endpointsActive && endpointsActive > 0 ? (
               <MetricCard
-                title="通道"
+                title="生效接入点"
                 icon={<CableIcon className="text-muted-foreground" />}
-                value={tunnelTotal}
+                value={endpointsActive}
                 hint={
-                  maxChannels !== undefined ? `最多 ${maxChannels} 条同时生效` : "把本机服务接入公网"
+                  bandwidth
+                    ? `占用 ${Math.round(bandwidth.allocatedKbps / 1000)} Mbps 带宽`
+                    : "公网可访问的接入点"
                 }
               />
             ) : null}
@@ -506,24 +523,31 @@ export function DashboardPage() {
           <CardHeader>
             <CardTitle>配额与用量</CardTitle>
             <CardDescription>
-              上限由部署配置决定；24 小时额度按滚动窗口重置。
+              带宽池由账号额度决定；TURN 预留可在接入点页调整，调整即时生效。
             </CardDescription>
           </CardHeader>
           <CardContent className="flex flex-col gap-5">
             <QuotaRow
-              label="生效通道"
-              used={activeTunnels}
-              limit={maxChannels}
-              isPending={tunnelOptions.isPending || tunnelsActive.isPending}
-              isError={tunnelOptions.isError || tunnelsActive.isError}
-              onRetry={() => {
-                void tunnelsActive.refetch();
-                void tunnelOptions.refetch();
-              }}
+              label="接入点带宽（Mbps）"
+              used={bandwidth ? Math.round(bandwidth.allocatedKbps / 1000) : undefined}
+              limit={
+                bandwidth
+                  ? Math.max(0, Math.round((bandwidth.limitKbps - bandwidth.turnKbps) / 1000))
+                  : undefined
+              }
+              isPending={endpointBandwidth.isPending}
+              isError={endpointBandwidth.isError}
+              onRetry={() => void endpointBandwidth.refetch()}
               caption={
-                dailyCreateLimit !== undefined
-                  ? `24 小时滚动最多创建 ${dailyCreateLimit} 条；到期自动吊销。`
-                  : "创建上限来自部署配置。"
+                bandwidth
+                  ? `总额度 ${Math.round(bandwidth.limitKbps / 1000)} Mbps；TURN 预留 ${Math.round(
+                      bandwidth.turnKbps / 1000,
+                    )} Mbps；剩余可分配 ${Math.round(bandwidth.availableKbps / 1000)} Mbps。`
+                  : options
+                    ? `总额度 ${Math.round(options.accountBandwidthKbps / 1000)} Mbps；TURN 预留 ${Math.round(
+                        options.turnBandwidthKbps / 1000,
+                      )} Mbps。`
+                    : "带宽额度来自部署配置。"
               }
             />
 

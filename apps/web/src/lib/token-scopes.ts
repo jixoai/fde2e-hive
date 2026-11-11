@@ -1,10 +1,10 @@
 // FDE2E Hive web —— API 令牌 scope ↔ 权限选择器适配层（change hive-console-ux-v2 W2.7）
 //
 // 原始需求：/tokens 的创建对话框与 /capabilities、/invites 共用同一个 PermissionPicker；
-// 但令牌 scope 仍是后端的 **9 项白名单**（`资源:动作`），不能被 22 项能力目录顶替。
+// 但令牌 scope 仍是后端的 **7 项白名单**（`资源:动作`），不能被能力目录顶替。
 //
 // 正交意图（≤5）：
-//   1. 9 项白名单的唯一定义：slug 即提交值，risk 只取 read|write（令牌永远没有 danger 项）；
+//   1. 7 项白名单的唯一定义：slug 即提交值，risk 只取 read|write（令牌永远没有 danger 项）；
 //   2. 资源组与中文组名的适配（`account` / `turn` 不在 22 项目录的组表里）；
 //   3. 令牌专用预设（CI 只读 / 部署 / 全权）——不把 22 项目录的「CI 部署」塞进令牌；
 //   4. 提交往返：选择值原样提交，不擅自补隐含关系（写权限不自动包含读权限）。
@@ -26,32 +26,35 @@ type TokenScopeMeta = {
 };
 
 /**
- * scope 白名单（与后端 `apps/api/src/auth/tokenScopes.ts` 一一对应）。
- * 顺序＝目录展示顺序：域名 / 通道 / 令牌 / 账户 / 审计 / TURN。
+ * scope 白名单（与后端 `server/internal/httpapi/security.go::tokenScopeOrder` 一一对应）。
+ * 顺序＝目录展示顺序：账户 / 审计 / 接入点 / TURN / 令牌。
+ * endpoint-unify 已把 domains/tunnels 两对 scope 合并为 endpoints:*。
  */
 export const TOKEN_SCOPE_META: readonly TokenScopeMeta[] = [
-  { slug: "domains:read", group: "domains", risk: "read", description: "查看域名列表与状态" },
-  { slug: "domains:write", group: "domains", risk: "write", description: "申请或释放域名" },
-  { slug: "tunnels:read", group: "tunnels", risk: "read", description: "查看通道列表与连接配置" },
-  { slug: "tunnels:write", group: "tunnels", risk: "write", description: "创建或吊销通道" },
-  { slug: "tokens:read", group: "tokens", risk: "read", description: "查看令牌列表与元数据" },
-  { slug: "tokens:write", group: "tokens", risk: "write", description: "创建或吊销令牌" },
   { slug: "account:read", group: "account", risk: "read", description: "读取账户资料与身份" },
   { slug: "audit:read", group: "audit", risk: "read", description: "查看自己的操作记录" },
+  { slug: "endpoints:read", group: "endpoints", risk: "read", description: "查看接入点列表与连接配置" },
+  {
+    slug: "endpoints:write",
+    group: "endpoints",
+    risk: "write",
+    description: "创建、修改或停用接入点（含轮换隧道令牌）",
+  },
   { slug: "turn:read", group: "turn", risk: "read", description: "申请临时 TURN 凭证（计入日额度）" },
+  { slug: "tokens:read", group: "tokens", risk: "read", description: "查看令牌列表与元数据" },
+  { slug: "tokens:write", group: "tokens", risk: "write", description: "创建或吊销令牌" },
 ];
 
 /** 组 id → 中文组名（`account`/`turn` 由本适配层命名，其余与能力目录同名）。 */
 export const TOKEN_SCOPE_GROUP_NAMES: Readonly<Record<string, string>> = {
-  domains: "域名",
-  tunnels: "通道",
-  tokens: "令牌",
   account: "账户",
   audit: "审计",
+  endpoints: "接入点",
   turn: "TURN 凭证",
+  tokens: "令牌",
 };
 
-/** 供 PermissionPicker 消费的 9 项。`slug` 即 scope 字符串，`name` 走统一人话字典。 */
+/** 供 PermissionPicker 消费的 7 项。`slug` 即 scope 字符串，`name` 走统一人话字典。 */
 export const TOKEN_SCOPE_ITEMS: readonly PermissionItem[] = TOKEN_SCOPE_META.map((meta) => ({
   slug: meta.slug,
   name: capabilityLabel(meta.slug),
@@ -74,7 +77,7 @@ export const TOKEN_WRITE_SCOPES: readonly string[] = TOKEN_SCOPE_ITEMS.filter(
 ).map((item) => item.slug);
 
 /**
- * 令牌专用预设。成员全部落在 9 项白名单内，避免 22 项目录的 slug 混进提交体。
+ * 令牌专用预设。成员全部落在 7 项白名单内，避免 22 项目录的 slug 混进提交体。
  * 「CI 只读」是默认安全档，绝不含写权限。
  */
 export const TOKEN_SCOPE_PRESETS: readonly PermissionPreset[] = [
@@ -87,13 +90,13 @@ export const TOKEN_SCOPE_PRESETS: readonly PermissionPreset[] = [
   {
     id: "deploy",
     name: "部署",
-    description: "读写域名与通道，不碰令牌",
-    slugs: ["account:read", "domains:read", "domains:write", "tunnels:read", "tunnels:write"],
+    description: "读写接入点，不碰令牌",
+    slugs: ["account:read", "endpoints:read", "endpoints:write"],
   },
   {
     id: "full",
     name: "全权",
-    description: "包含全部 9 项作用域",
+    description: "包含全部 7 项作用域",
     slugs: TOKEN_SCOPE_SLUGS,
   },
 ];

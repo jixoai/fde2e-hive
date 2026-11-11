@@ -11,8 +11,8 @@ import {
   CircleUserRoundIcon,
   CopyIcon,
   GlobeIcon,
-  CableIcon,
   KeyboardIcon,
+  RadioTowerIcon,
   SearchIcon,
   UsersIcon,
 } from "lucide-react";
@@ -137,18 +137,18 @@ export function CommandPalette({
             <CommandSeparator aria-hidden="true" />
             <CommandGroup heading="动作">
               <CommandItem
-                value="申请域名 域名"
-                onSelect={() => run(() => navigate("/domains"))}
+                value="创建接入点 接入 域名 通道"
+                onSelect={() => run(() => navigate("/endpoints"))}
               >
                 <GlobeIcon />
-                申请域名
+                创建接入点
               </CommandItem>
               <CommandItem
-                value="创建通道 通道"
-                onSelect={() => run(() => navigate("/tunnels"))}
+                value="领取 TURN 凭证 WebRTC"
+                onSelect={() => run(() => navigate("/webrtc"))}
               >
-                <CableIcon />
-                创建通道
+                <RadioTowerIcon />
+                领取 TURN 凭证
               </CommandItem>
               <CommandItem value="我的账户 账户" onSelect={() => run(() => navigate("/account"))}>
                 <CircleUserRoundIcon />

@@ -18,6 +18,7 @@ export function TableSkeletonRows({
   widths,
   columnClassName,
   skeletonClassName,
+  twoLineFirstCell = false,
 }: {
   rows?: number;
   columns: number;
@@ -27,6 +28,8 @@ export function TableSkeletonRows({
   columnClassName?: (columnIndex: number) => string | undefined;
   /** 可选占位高度类：两行内容的表格（如令牌「到期」列）传 `h-9`，骨架行高与内容行同形。 */
   skeletonClassName?: string;
+  /** 首列双行骨架：与「主标识 + 地址」两行单元格同形（行高≈53）。 */
+  twoLineFirstCell?: boolean;
 }) {
   const columnCount = Math.max(1, columns);
   return (
@@ -35,13 +38,16 @@ export function TableSkeletonRows({
         <TableRow key={rowIndex} className="hover:bg-transparent">
           {Array.from({ length: columnCount }).map((__, columnIndex) => (
             <TableCell key={columnIndex} className={columnClassName?.(columnIndex)}>
-              <Skeleton
-                className={cn(
-                  "h-5",
-                  widths?.[columnIndex] ?? DEFAULT_WIDTHS[columnIndex % DEFAULT_WIDTHS.length],
-                  skeletonClassName,
-                )}
-              />
+              <div className="flex flex-col gap-0.5">
+                <Skeleton
+                  className={cn(
+                    "h-5",
+                    widths?.[columnIndex] ?? DEFAULT_WIDTHS[columnIndex % DEFAULT_WIDTHS.length],
+                    skeletonClassName,
+                  )}
+                />
+                {twoLineFirstCell && columnIndex === 0 ? <Skeleton className="h-4 w-32" /> : null}
+              </div>
             </TableCell>
           ))}
         </TableRow>

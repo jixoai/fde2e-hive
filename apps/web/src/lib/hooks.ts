@@ -19,13 +19,16 @@ import {
   type AuthResult,
   type CapabilityAdminResponse,
   type CreateSubAccountResponse,
+  type CreateEndpointInput,
+  type CreateEndpointResponse,
   type CreateTokenInput,
   type CreateTokenResponse,
-  type CreateTunnelResponse,
-  type Domain,
-  type DomainOptions,
-  type DomainStatus,
-  type DomainsPage,
+  type Endpoint,
+  type EndpointBandwidth,
+  type EndpointMode,
+  type EndpointsOptions,
+  type EndpointsPage,
+  type EndpointStatus,
   type Invite,
   type InvitesPage,
   type MeResponse,
@@ -33,12 +36,11 @@ import {
   type RegisterOpenInput,
   type RegistrationMode,
   type RegistrationPolicy,
+  type RevokeEndpointResponse,
+  type RotateEndpointTokenResponse,
   type SubAccountsPage,
-  type TargetKind,
   type TokensResponse,
-  type TunnelOptions,
-  type TunnelStatus,
-  type TunnelsPage,
+  type UpdateEndpointInput,
   type UsernameAvailability,
   type WebrtcIceResponse,
 } from "@/lib/api";
@@ -53,14 +55,20 @@ export const queryKeys = {
   adminInvites: (page: number, pageSize: number) => ["admin", "invites", { page, pageSize }] as const,
   adminCapabilities: (accountId: string) => ["admin", "capabilities", accountId] as const,
   adminSettings: ["admin", "settings"] as const,
-  domains: (params: { page: number; pageSize: number; status: string; all: boolean }) =>
-    ["admin", "domains", params] as const,
-  domainOptions: ["admin", "domain-options"] as const,
   subAccounts: (params: { page: number; pageSize: number; search: string; parentAccountId: string }) =>
     ["admin", "subaccounts", params] as const,
-  tunnels: (params: { page: number; pageSize: number; status: string; all: boolean }) =>
-    ["tunnels", params] as const,
-  tunnelOptions: ["tunnels", "options"] as const,
+  endpoints: (params: {
+    page: number;
+    pageSize: number;
+    status: string;
+    mode: string;
+    search: string;
+    all: boolean;
+    userId: string;
+  }) => ["endpoints", "list", params] as const,
+  endpointDetail: (id: string) => ["endpoints", "detail", id] as const,
+  endpointOptions: ["endpoints", "options"] as const,
+  endpointBandwidth: ["endpoints", "bandwidth"] as const,
   audit: (params: AuditQuery) => ["audit", params] as const,
   tokens: ["tokens"] as const,
 };
@@ -236,35 +244,99 @@ export function useSubAccounts(
   });
 }
 
-/** 域名列表（all=true 仅 admin 有效） */
-export function useDomains(params: {
+// —— 接入点（域名 + 通道合并后的单一资源）——
+
+/** 接入点列表（`all`/`userId` 仅 admin 有效；筛选与分页均走服务端）。 */
+export function useEndpoints(params: {
   page: number;
   pageSize: number;
-  status: DomainStatus | "all";
+  status: EndpointStatus | "all";
+  mode: EndpointMode | "all";
+  search: string;
   all: boolean;
+  userId: string;
 }) {
-  return useQuery<DomainsPage>({
-    queryKey: queryKeys.domains(params),
+  return useQuery<EndpointsPage>({
+    queryKey: queryKeys.endpoints(params),
     queryFn: () =>
-      api.domains({
+      api.endpoints({
         page: params.page,
         pageSize: params.pageSize,
         status: params.status === "all" ? undefined : params.status,
+        mode: params.mode === "all" ? undefined : params.mode,
+        search: params.search || undefined,
         all: params.all,
+        userId: params.userId || undefined,
       }),
     placeholderData: (previous) => previous,
   });
 }
 
-export function useDomainOptions() {
-  return useQuery<DomainOptions>({
-    queryKey: queryKeys.domainOptions,
-    queryFn: () => api.domainOptions(),
+export function useEndpointsOptions() {
+  return useQuery<EndpointsOptions>({
+    queryKey: queryKeys.endpointOptions,
+    queryFn: () => api.endpointsOptions(),
     staleTime: 60_000,
   });
 }
 
-/** 管理台动作统一失效 ["admin"] 命名空间（列表/详情/统计同步重取） */
+/** 账号带宽分配总览（额度/已分配/TURN 预留/剩余）。 */
+export function useEndpointBandwidth() {
+  return useQuery<EndpointBandwidth>({
+    queryKey: queryKeys.endpointBandwidth,
+    queryFn: () => api.endpointBandwidth(),
+    staleTime: 15_000,
+  });
+}
+
+export function useEndpointDetail(id: string | null) {
+  return useQuery<{ endpoint: Endpoint }>({
+    queryKey: queryKeys.endpointDetail(id ?? ""),
+    queryFn: () => api.endpoint(id as string),
+    enabled: id !== null,
+    staleTime: 0,
+  });
+}
+
+/** 接入点写动作统一失效 ["endpoints"]（列表/详情/配额同步重取）。 */
+function useEndpointMutation<TInput, TResult>(mutationFn: (input: TInput) => Promise<TResult>) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn,
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ["endpoints"] });
+    },
+  });
+}
+
+export function useCreateEndpoint() {
+  return useEndpointMutation<CreateEndpointInput, CreateEndpointResponse>(api.createEndpoint);
+}
+
+export function useUpdateEndpoint() {
+  return useEndpointMutation<
+    { id: string; input: UpdateEndpointInput },
+    { endpoint: Endpoint }
+  >(({ id, input }) => api.updateEndpoint(id, input));
+}
+
+export function useRevokeEndpoint() {
+  return useEndpointMutation<string, RevokeEndpointResponse>((id) => api.revokeEndpoint(id));
+}
+
+export function useRotateEndpointToken() {
+  return useEndpointMutation<string, RotateEndpointTokenResponse>((id) =>
+    api.rotateEndpointToken(id),
+  );
+}
+
+/** 调整 TURN 预留；超额 409 由调用方就地解释（不吞错）。 */
+export function useUpdateEndpointBandwidth() {
+  return useEndpointMutation<{ turnBandwidthKbps: number }, EndpointBandwidth>(
+    ({ turnBandwidthKbps }) => api.updateEndpointBandwidth(turnBandwidthKbps),
+  );
+}
+
 function useAdminMutation<TInput, TResult>(mutationFn: (input: TInput) => Promise<TResult>) {
   const queryClient = useQueryClient();
   return useMutation({
@@ -338,72 +410,6 @@ export function useCreateSubAccount() {
       parentAccountId?: string;
     }): Promise<CreateSubAccountResponse> => api.createSubAccount(input),
   );
-}
-
-export function useApplyDomain() {
-  return useAdminMutation(
-    (input: { serviceSlug: string; targetKind: TargetKind; target: string }): Promise<{
-      domain: Domain;
-    }> => api.applyDomain(input),
-  );
-}
-
-export function useReleaseDomain() {
-  return useAdminMutation((id: string) => api.releaseDomain(id));
-}
-
-// —— 官方通道 ——
-
-export function useTunnels(params: {
-  page: number;
-  pageSize: number;
-  status: TunnelStatus | "all";
-  all: boolean;
-}) {
-  return useQuery<TunnelsPage>({
-    queryKey: queryKeys.tunnels(params),
-    queryFn: () =>
-      api.tunnels({
-        page: params.page,
-        pageSize: params.pageSize,
-        status: params.status === "all" ? undefined : params.status,
-        all: params.all,
-      }),
-    placeholderData: (previous) => previous,
-  });
-}
-
-export function useTunnelOptions() {
-  return useQuery<TunnelOptions>({
-    queryKey: queryKeys.tunnelOptions,
-    queryFn: () => api.tunnelOptions(),
-    staleTime: 60_000,
-  });
-}
-
-function useTunnelMutation<TInput, TResult>(mutationFn: (input: TInput) => Promise<TResult>) {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn,
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ["tunnels"] });
-    },
-  });
-}
-
-export function useCreateTunnel() {
-  return useTunnelMutation(
-    (input: {
-      serviceSlug: string;
-      targetHost?: string;
-      targetPort?: number;
-      expiresInDays?: number;
-    }): Promise<CreateTunnelResponse> => api.createTunnel(input),
-  );
-}
-
-export function useRevokeTunnel() {
-  return useTunnelMutation((id: string) => api.revokeTunnel(id));
 }
 
 // —— 公共 TURN 自助凭证 ——

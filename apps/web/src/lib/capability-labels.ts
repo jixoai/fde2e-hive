@@ -1,7 +1,7 @@
 // FDE2E Hive web —— 标识 → 人话单一映射（API 令牌作用域 + 功能能力）
 //
 // 两族标识来源不同：
-// - API 令牌作用域：固定白名单（后端 auth/tokenScopes.ts），形如 `domains:read`；
+// - API 令牌作用域：固定白名单（后端 auth/tokenScopes.ts），形如 `endpoints:read`；
 // - 功能能力：管理面自由分配（`chat.basic` / `files.read` …），没有固定全集。
 // 一级视图只显示人话；原始标识由调用方放进 `title` 或「技术标识」折叠。
 // 未知标识**不假装认识**：回退原文并标记 `known: false`，调用方据此标注「未知能力」。
@@ -13,16 +13,19 @@ export type CapabilityLabelInfo = {
 };
 
 const CAPABILITY_LABELS: Record<string, string> = {
-  // API 令牌作用域（与令牌创建向导的 9 项白名单一一对应）
+  // API 令牌作用域（与令牌创建向导的 7 项白名单一一对应）
   "account:read": "读取账户信息",
   "audit:read": "读取审计日志",
-  "domains:read": "读取域名",
-  "tunnels:read": "读取通道",
+  "endpoints:read": "读取接入点",
+  "endpoints:write": "管理接入点",
   "turn:read": "领取 TURN 凭证",
   "tokens:read": "读取 API 令牌",
-  "domains:write": "管理域名",
-  "tunnels:write": "管理通道",
   "tokens:write": "管理 API 令牌",
+  // 能力目录（服务端 0003 迁移仍保留的旧能力 slug；只做展示映射，不产生新授予）
+  "domains:read": "读取域名",
+  "domains:write": "管理域名",
+  "tunnels:read": "读取通道",
+  "tunnels:write": "管理通道",
   // 功能能力（当前控制台与演示数据在用的 slug）
   "chat.basic": "基础对话",
   "files.read": "读取文件",

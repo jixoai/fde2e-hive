@@ -1,4 +1,4 @@
-// FDE2E Hive web —— 令牌 scope 适配层单测（9 项映射 / 往返不变形 / 预设白名单内）
+// FDE2E Hive web —— 令牌 scope 适配层单测（7 项映射 / 往返不变形 / 预设白名单内）
 import { describe, expect, it } from "vitest";
 
 import {
@@ -13,26 +13,25 @@ import {
   toTokenScopesPayload,
 } from "@/lib/token-scopes";
 
-/** 后端白名单（apps/api/src/auth/tokenScopes.ts）——测试里手写一份，防止适配层静默漂移。 */
+/** 后端白名单（server/internal/httpapi/security.go::tokenScopeOrder）——手写一份防漂移。 */
 const BACKEND_WHITELIST = [
   "account:read",
   "audit:read",
-  "domains:read",
-  "domains:write",
-  "tunnels:read",
-  "tunnels:write",
+  "endpoints:read",
+  "endpoints:write",
   "turn:read",
   "tokens:read",
   "tokens:write",
 ];
 
 describe("令牌 scope 适配层", () => {
-  it("恰好映射 9 项白名单，slug 与后端一一对应", () => {
-    expect(TOKEN_SCOPE_ITEMS).toHaveLength(9);
+  it("恰好映射 7 项白名单，slug 与后端一一对应", () => {
+    expect(TOKEN_SCOPE_ITEMS).toHaveLength(7);
     expect(new Set(TOKEN_SCOPE_SLUGS)).toEqual(new Set(BACKEND_WHITELIST));
     expect(TOKEN_SCOPE_SLUGS.every(isTokenScopeSlug)).toBe(true);
     expect(isTokenScopeSlug("webrtc:issue")).toBe(false);
-    expect(isTokenScopeSlug("domains:release")).toBe(false);
+    expect(isTokenScopeSlug("domains:read")).toBe(false);
+    expect(isTokenScopeSlug("endpoints:release")).toBe(false);
   });
 
   it("risk 只取 read|write：写权限项与 `:write` 后缀严格一致", () => {
@@ -40,7 +39,7 @@ describe("令牌 scope 适配层", () => {
       expect(item.risk).toBe(item.slug.endsWith(":write") ? "write" : "read");
     }
     expect(new Set(TOKEN_WRITE_SCOPES)).toEqual(
-      new Set(["domains:write", "tunnels:write", "tokens:write"]),
+      new Set(["endpoints:write", "tokens:write"]),
     );
     expect(new Set(DEFAULT_TOKEN_SCOPES)).toEqual(
       new Set(BACKEND_WHITELIST.filter((scope) => !scope.endsWith(":write"))),
@@ -56,13 +55,13 @@ describe("令牌 scope 适配层", () => {
   });
 
   it("value 往返不变形：原样提交、不改顺序、不补隐含读写关系", () => {
-    const selection = ["tokens:read", "domains:write", "account:read"];
+    const selection = ["tokens:read", "endpoints:write", "account:read"];
     const payload = toTokenScopesPayload(selection);
     expect(payload).toEqual(selection);
     expect(payload).not.toBe(selection);
 
     /* 写权限不会自动带出同名资源的读权限。 */
-    expect(toTokenScopesPayload(["domains:write"])).toEqual(["domains:write"]);
+    expect(toTokenScopesPayload(["endpoints:write"])).toEqual(["endpoints:write"]);
     expect(toTokenScopesPayload([])).toEqual([]);
   });
 
@@ -79,8 +78,8 @@ describe("令牌 scope 适配层", () => {
 
   it("selectedWriteScopes 只挑出管理类", () => {
     expect(
-      selectedWriteScopes(["account:read", "domains:write", "tunnels:write", "turn:read"]),
-    ).toEqual(["domains:write", "tunnels:write"]);
+      selectedWriteScopes(["account:read", "endpoints:write", "tokens:write", "turn:read"]),
+    ).toEqual(["endpoints:write", "tokens:write"]);
     expect(selectedWriteScopes(["account:read"])).toEqual([]);
   });
 });

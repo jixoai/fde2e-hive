@@ -171,52 +171,27 @@ export type CreateSubAccountResponse = {
   parentAccountId: string;
 };
 
-// —— 租户域名 ——
+// —— 接入点（change hive-endpoint-unify W1；后端 server/internal/httpapi/resources_endpoints.go）——
+//
+// 域名（/api/domains）与通道（/api/tunnels）在 Wave 1 合并为单一资源「接入点」：
+// - proxy：把公网 URL 经 Hive 转发到线上服务（可带 path 与自定义请求头）；
+// - tunnel：把本机 Omni 等服务经 frpc 穿透到公网（一次性令牌只在创建/轮换响应出现）。
+// 台账恒不含令牌与自定义头值：headerNames 只回显名称。
 
-export type TargetKind = "channel" | "upstream";
-export type DomainStatus = "active" | "released";
+export type EndpointMode = "proxy" | "tunnel";
+export type EndpointStatus = "active" | "revoked" | "expired";
+export type EndpointProtocol = "http" | "https" | "tcp";
+export type EndpointPathMode = "prefix" | "strip";
 
-export type DomainOptions = {
-  siteDomain: string;
-  serviceSlugs: string[];
-  targetKinds: TargetKind[];
-  cooldownDays: number;
-  maxTargetLength: number;
-  username: string;
-  example: string;
-};
-
-export type Domain = {
-  id: string;
-  userId: string;
-  username: string | null;
-  serviceSlug: string;
-  fqdn: string;
-  url: string;
-  targetKind: TargetKind;
-  target: string;
-  status: DomainStatus;
-  createdAt: string;
-  releasedAt: string | null;
-  cooldownUntil: string | null;
-};
-
-export type DomainsPage = {
-  total: number;
-  page: number;
-  pageSize: number;
-  items: Domain[];
-};
-
-// —— 网络传输服务（官方通道，change tunnel-worker-service）——
-
-export type TunnelStatus = "active" | "revoked" | "expired";
-
-export type TunnelFrpc = {
+export type EndpointFrps = {
   serverAddr: string;
   serverPort: number;
   tls: boolean;
-  customDomain: string;
+};
+
+/** 隧道连接参数（不含凭据；代理模式为 undefined）。 */
+export type EndpointFrpc = EndpointFrps & {
+  fqdn: string;
   subdomain: string;
   subdomainHost: string;
   proxyName: string;
@@ -224,48 +199,124 @@ export type TunnelFrpc = {
   targetPort: number;
 };
 
-export type TunnelChannel = {
+export type Endpoint = {
   id: string;
   userId: string;
-  username: string;
-  serviceSlug: string;
-  subdomain: string;
-  proxyName: string;
+  username: string | null;
+  label: string;
   fqdn: string;
   url: string;
-  targetHost: string;
-  targetPort: number;
-  status: TunnelStatus;
-  expiresAt: string;
+  mode: EndpointMode;
+  protocol: EndpointProtocol;
+  status: EndpointStatus;
+  targetUrl: string | null;
+  upstreamPathMode: EndpointPathMode;
+  targetHost: string | null;
+  targetPort: number | null;
+  /** 自定义请求头名称（值永不回显） */
+  headerNames: string[];
+  bandwidthKbps: number;
+  expiresAt: string | null;
   createdAt: string;
   revokedAt: string | null;
-  frpc: TunnelFrpc;
+  lastSeenAt: string | null;
+  frpc?: EndpointFrpc;
+  /**
+   * Wave 1b（TCP 隧道）契约字段：公网入口地址与 frps 动态端口。
+   * 后端未就绪时缺省——前端不拼假地址，按「待后端提供」呈现。
+   */
+  publicUrl?: string | null;
+  remotePort?: number | null;
 };
 
-export type TunnelsPage = {
+export type EndpointsPage = {
   total: number;
   page: number;
   pageSize: number;
-  items: TunnelChannel[];
+  items: Endpoint[];
 };
 
-export type TunnelOptions = {
+export type EndpointsOptions = {
   siteDomain: string;
-  serviceSlugs: string[];
-  maxActiveChannels: number;
-  dailyCreateLimit: number;
-  expiresDays: number;
-  frps: { serverAddr: string; serverPort: number; tls: boolean };
+  labelPattern: string;
+  maxLabelLength: number;
+  reservedLabels: string[];
+  modes: EndpointMode[];
+  protocols: EndpointProtocol[];
+  pathModes: EndpointPathMode[];
+  defaultBandwidthKbps: number;
+  minBandwidthKbps: number;
+  maxBandwidthKbps: number;
+  accountBandwidthKbps: number;
+  turnBandwidthKbps: number;
+  allocatedKbps: number;
+  availableKbps: number;
+  maxHeaders: number;
+  maxHeaderValueBytes: number;
   defaultTarget: { host: string; port: number };
+  frps: EndpointFrps;
   username: string;
   example: string;
+  /**
+   * Wave 1b 契约（后端并行开发）：隧道可用协议与 frps 动态端口段。
+   * 字段暂缺时前端只提供 HTTP 隧道，不假装 TCP 可用。
+   */
+  tunnelProtocols?: EndpointProtocol[] | null;
+  tcpPortRange?: { min: number; max: number } | null;
 };
 
-export type CreateTunnelResponse = {
-  channel: TunnelChannel;
-  /** 明文令牌只在创建响应出现一次；列表永不回显 */
+export type EndpointBandwidth = {
+  limitKbps: number;
+  allocatedKbps: number;
+  turnKbps: number;
+  availableKbps: number;
+};
+
+export type CreateEndpointInput = {
+  mode: EndpointMode;
+  label: string;
+  protocol?: EndpointProtocol;
+  targetUrl?: string;
+  upstreamPathMode?: EndpointPathMode;
+  targetHost?: string;
+  targetPort?: number;
+  headers?: Record<string, string>;
+  bandwidthKbps?: number;
+  /** 省略/null＝永不过期；过去时间服务端拒绝 */
+  expiresAt?: string | null;
+};
+
+export type UpdateEndpointInput = {
+  protocol?: EndpointProtocol;
+  targetUrl?: string;
+  upstreamPathMode?: EndpointPathMode;
+  targetHost?: string;
+  targetPort?: number;
+  /** 整体替换（{} 清空；省略不改） */
+  headers?: Record<string, string>;
+  bandwidthKbps?: number;
+  /** null＝永不过期；字段省略＝保持不变 */
+  expiresAt?: string | null;
+};
+
+export type CreateEndpointResponse = {
+  endpoint: Endpoint;
+  /** 一次性隧道令牌（仅 tunnel 模式、仅本次响应） */
+  token?: string;
+  /** 可粘贴的 frpc 配置（含令牌，只显示一次） */
+  frpcToml?: string;
+};
+
+export type RotateEndpointTokenResponse = {
+  endpoint: Endpoint;
   token: string;
   frpcToml: string;
+};
+
+export type RevokeEndpointResponse = {
+  ok: true;
+  revoked: boolean;
+  endpoint: Endpoint;
 };
 
 // —— 公共 TURN 自助凭证（change feat-hive-turn-selfservice）——
@@ -454,69 +505,63 @@ export const api = {
       body: JSON.stringify(input),
     }),
 
-  // —— 租户域名 ——
+  // —— 接入点（域名 + 通道合并后的单一资源）——
 
-  domainOptions: () => apiFetch<DomainOptions>("/api/domains/options"),
+  endpointsOptions: () => apiFetch<EndpointsOptions>("/api/endpoints/options"),
 
-  domains: (params: {
+  endpoints: (params: {
     page: number;
     pageSize: number;
-    status?: DomainStatus;
+    status?: EndpointStatus;
+    mode?: EndpointMode;
+    search?: string;
     all?: boolean;
     userId?: string;
   }) => {
     const query = new URLSearchParams({ page: String(params.page), pageSize: String(params.pageSize) });
     if (params.status) query.set("status", params.status);
+    if (params.mode) query.set("mode", params.mode);
+    if (params.search) query.set("search", params.search);
     if (params.all) query.set("all", "true");
     if (params.userId) query.set("userId", params.userId);
-    return apiFetch<DomainsPage>(`/api/domains?${query.toString()}`);
+    return apiFetch<EndpointsPage>(`/api/endpoints?${query.toString()}`);
   },
 
-  applyDomain: (input: { serviceSlug: string; targetKind: TargetKind; target: string }) =>
-    apiFetch<{ domain: Domain }>("/api/domains", {
+  endpoint: (id: string) => apiFetch<{ endpoint: Endpoint }>(`/api/endpoints/${encodeURIComponent(id)}`),
+
+  createEndpoint: (input: CreateEndpointInput) =>
+    apiFetch<CreateEndpointResponse>("/api/endpoints", {
       method: "POST",
       body: JSON.stringify(input),
     }),
 
-  releaseDomain: (id: string) =>
-    apiFetch<{ ok: true; domain: Domain }>(`/api/domains/${encodeURIComponent(id)}/release`, {
-      method: "POST",
-    }),
-
-  // —— 官方通道（tunnel.worker-service）——
-
-  tunnelOptions: () => apiFetch<TunnelOptions>("/api/tunnels/options"),
-
-  tunnels: (params: {
-    page: number;
-    pageSize: number;
-    status?: TunnelStatus;
-    all?: boolean;
-    userId?: string;
-  }) => {
-    const query = new URLSearchParams({ page: String(params.page), pageSize: String(params.pageSize) });
-    if (params.status) query.set("status", params.status);
-    if (params.all) query.set("all", "true");
-    if (params.userId) query.set("userId", params.userId);
-    return apiFetch<TunnelsPage>(`/api/tunnels?${query.toString()}`);
-  },
-
-  createTunnel: (input: {
-    serviceSlug: string;
-    targetHost?: string;
-    targetPort?: number;
-    expiresInDays?: number;
-  }) =>
-    apiFetch<CreateTunnelResponse>("/api/tunnels", {
-      method: "POST",
+  updateEndpoint: (id: string, input: UpdateEndpointInput) =>
+    apiFetch<{ endpoint: Endpoint }>(`/api/endpoints/${encodeURIComponent(id)}`, {
+      method: "PATCH",
       body: JSON.stringify(input),
     }),
 
-  revokeTunnel: (id: string) =>
-    apiFetch<{ ok: true; revoked: boolean; channel: TunnelChannel }>(
-      `/api/tunnels/${encodeURIComponent(id)}`,
-      { method: "DELETE" },
+  /** 停用（幂等）：立即停公网路由与隧道令牌登录，记录保留供审计。 */
+  revokeEndpoint: (id: string) =>
+    apiFetch<RevokeEndpointResponse>(`/api/endpoints/${encodeURIComponent(id)}/revoke`, {
+      method: "POST",
+    }),
+
+  /** 轮换隧道令牌：旧令牌立即失效，新令牌与 frpc 配置仅本次响应出现。 */
+  rotateEndpointToken: (id: string) =>
+    apiFetch<RotateEndpointTokenResponse>(
+      `/api/endpoints/${encodeURIComponent(id)}/rotate-token`,
+      { method: "POST" },
     ),
+
+  endpointBandwidth: () => apiFetch<EndpointBandwidth>("/api/endpoints/bandwidth"),
+
+  /** 调整 TURN 预留（0–最大带宽）；Σ(生效接入点)+预留 ≤ 额度，超额 409。 */
+  updateEndpointBandwidth: (turnBandwidthKbps: number) =>
+    apiFetch<EndpointBandwidth>("/api/endpoints/bandwidth", {
+      method: "PUT",
+      body: JSON.stringify({ turnBandwidthKbps }),
+    }),
 
   // —— 公共 TURN 自助凭证（只签当前登录账号；无参数）——
 
