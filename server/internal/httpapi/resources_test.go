@@ -357,6 +357,7 @@ func TestEndpointProxyLifecycle(t *testing.T) {
 func TestEndpointTunnelLifecycle(t *testing.T) {
 	pool := requireDatabase(t)
 	resourceSettingsEnv(t)
+	t.Setenv("TUNNEL_TCP_ENABLED", "true")
 	env := newTestEnv(t, pool, nil)
 	suffix := randomSuffix(t)
 	username := "t" + suffix
@@ -569,6 +570,7 @@ func TestEndpointTunnelLifecycle(t *testing.T) {
 func TestEndpointTCPPortExhaustion(t *testing.T) {
 	pool := requireDatabase(t)
 	resourceSettingsEnv(t)
+	t.Setenv("TUNNEL_TCP_ENABLED", "true")
 	t.Setenv("TUNNEL_TCP_PORT_MIN", "21000")
 	t.Setenv("TUNNEL_TCP_PORT_MAX", "21001")
 	env := newTestEnv(t, pool, nil)

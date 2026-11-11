@@ -88,9 +88,9 @@ services:
       FRPS_SUBDOMAIN_HOST: ${FRPS_SUBDOMAIN_HOST:-site.fde2e.com}
       TUNNEL_FRPS_SERVER_ADDR: ${TUNNEL_FRPS_SERVER_ADDR:-tunnel.fde2e.com}
       TUNNEL_FRPS_SERVER_PORT: "${TUNNEL_FRPS_SERVER_PORT:-13790}"
-      # TCP 隧道端口分配（与 frps allowPorts 同源）；未发布宿主端口前保持 enabled
-      # 也可以，但公网不可达——正式开放前见报告中的防火墙/PORT.md 待办。
-      TUNNEL_TCP_ENABLED: ${TUNNEL_TCP_ENABLED:-true}
+      # TCP 隧道端口分配（与 frps allowPorts 同源）。默认关闭：宿主端口段与云
+      # 防火墙未放行前开启会让用户创建出连不通的接入点；放行 20000-20999/tcp 后开。
+      TUNNEL_TCP_ENABLED: ${TUNNEL_TCP_ENABLED:-false}
       TUNNEL_TCP_PORT_MIN: "${TUNNEL_TCP_PORT_MIN:-20000}"
       TUNNEL_TCP_PORT_MAX: "${TUNNEL_TCP_PORT_MAX:-20999}"
       LOG_LEVEL: ${LOG_LEVEL:-info}

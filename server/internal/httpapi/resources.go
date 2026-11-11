@@ -138,9 +138,12 @@ func loadResourceSettings() resourceSettings {
 		TunnelFrpsTLS:           envBool("TUNNEL_FRPS_TLS", true),
 		TunnelDefaultTargetHost: envString("TUNNEL_DEFAULT_TARGET_HOST", defaultTunnelTargetHost),
 		TunnelDefaultTargetPort: envInt("TUNNEL_DEFAULT_TARGET_PORT", defaultTunnelTargetPort, 1, 65_535),
-		TunnelTCPEnabled:        envBool("TUNNEL_TCP_ENABLED", true),
-		TunnelTCPPortMin:        tcpMin,
-		TunnelTCPPortMax:        tcpMax,
+		// TCP tunnels are wired end-to-end but stay dark until the host port
+		// range is published and allowed through the cloud firewall; enabling
+		// the flag without that ops step would advertise a broken protocol.
+		TunnelTCPEnabled: envBool("TUNNEL_TCP_ENABLED", false),
+		TunnelTCPPortMin: tcpMin,
+		TunnelTCPPortMax: tcpMax,
 
 		TurnSecret:          envString("TURN_SECRET", ""),
 		TurnHost:            turnHost,

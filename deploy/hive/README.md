@@ -45,8 +45,9 @@ Internet
 frps vhost（18080）**不发布宿主**：只在 compose 网络内由 site.worker 访问（`http://frps:18080`）。
 
 TCP 隧道（Wave 1b）：frps `allowPorts` 默认 **20000–20999/tcp**，接口只在该段分配
-`remote_port`。**未获 Owner 批准前 compose 不发布该段宿主端口、防火墙不放行、PORT.md 不登记**；
-开放前公网 `tcp://tunnel.fde2e.com:<port>` 不可达，但创建/吊销/审计链路可完整演练。
+`remote_port`。**默认 `TUNNEL_TCP_ENABLED=false`**：未获批准前 compose 不发布该段宿主端口、
+防火墙不放行、PORT.md 不登记，API/UI 不提供 TCP 选项，避免用户创建出连不通的接入点。
+放行防火墙并发布宿主端口后再置 `true`；本地演练可临时打开（公网仍不可达）。
 
 宿主目录：
 
