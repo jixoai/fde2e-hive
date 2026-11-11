@@ -1,49 +1,37 @@
 package cmd
 
-// Slice 1 intentionally ships only the read-only resource commands. The
-// remaining command tree is generated from server/api/openapi.json in the
-// next slice (change hive-cli-go G1/G2); keep this list as the checked-in
-// backlog so nothing silently disappears.
+// Command coverage backlog. Implemented in this slice:
 //
-// NOTE: domains/tunnels entries below will be replaced by the unified
-// /api/endpoints surface (change hive-endpoint-unify); regenerate the backlog
-// from server/api/openapi.json after that change lands.
+//	endpoints list|get|create|update|revoke|release|rotate-token|bandwidth|options
+//	accounts  list|set-status|capabilities|grant|revoke-capability|set-capabilities
+//	invites   list|create|revoke
+//	tokens    list|create|revoke
+//	settings  get|set
+//	audit     list
+//	auth      login|logout|whoami
 //
-// Planned hand-written/generated commands and their operations:
+// Still planned (blocked on OpenAPI routes or later slices; do not invent
+// endpoints client-side):
 //
-//	accounts get              GET    /api/admin/accounts (no by-id route yet)
-//	accounts create           POST   /api/admin/accounts
-//	accounts ban              POST   /api/admin/accounts/{id}/ban
-//	accounts unban            POST   /api/admin/accounts/{id}/unban
+//	accounts create           POST   /api/admin/accounts (内部开号；一次性初始密码)
 //	accounts reset-password   POST   /api/admin/accounts/{id}/reset-initial-password
 //	subaccounts list          GET    /api/accounts/sub
 //	subaccounts create        POST   /api/accounts/sub
-//	invites list              GET    /api/admin/invites
-//	invites create            POST   /api/admin/invites
-//	invites revoke            POST   /api/admin/invites/{id}/revoke
 //	capabilities catalog      GET    /api/capabilities/catalog
-//	capabilities list         GET    /api/admin/accounts/{id}/capabilities
-//	capabilities grant        POST   /api/admin/accounts/{id}/capabilities
-//	capabilities put          PUT    /api/admin/accounts/{id}/capabilities
-//	capabilities revoke       DELETE /api/admin/accounts/{id}/capabilities/{capability}
-//	tokens create             POST   /api/tokens
-//	tokens revoke             DELETE /api/tokens/{id}
-//	settings set              PUT    /api/admin/settings/auth
 //	overview get              GET    /api/overview
-//	domains list              GET    /api/domains
-//	domains apply             POST   /api/domains
-//	domains options           GET    /api/domains/options
-//	domains release           POST   /api/domains/{id}/release
-//	tunnels list              GET    /api/tunnels
-//	tunnels get               GET    /api/tunnels/{id}
-//	tunnels create            POST   /api/tunnels
-//	tunnels delete            DELETE /api/tunnels/{id}
-//	tunnels options           GET    /api/tunnels/options
 //	webrtc ice                GET    /api/webrtc/ice
 //	webrtc usage              GET    /api/webrtc/usage
+//	auth token (PAT 转发)     —      见 design §1
+//	apps bugsink|skills       —      BFF 落地后补
 //
-// Endpoints (接入点) and apps (Bugsink/Skills) land after their API changes
-// (hive-endpoint-unify) and BFFs are merged.
+// Known API gaps recorded by the endpoints/admin slice:
 //
-// Dangerous commands must use the confirmation gate (`--yes`, non-TTY refusal)
-// before they are added here (design §4).
+//   - No batch invite creation (InvitesCreateInputBody has no count/ttl);
+//     `invites create --count` loops over the single-create operation.
+//   - No generic account status endpoint; `accounts set-status` maps
+//     active→POST unban / suspended→POST ban.
+//   - No account detail route (`GET /api/admin/accounts/{id}`); use
+//     `accounts list --search` or `accounts capabilities <id>`.
+//
+// Dangerous commands must use the confirmation gate (`--yes`, non-TTY refusal,
+// TTY prompt) before they are added here (design §4).

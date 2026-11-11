@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
-	"sort"
 	"strconv"
 	"strings"
 
@@ -78,6 +77,7 @@ func newAccountsCommand(a *App) *cobra.Command {
 	list.Flags().IntVar(&pageSize, "page-size", 20, "每页条数（1-100）")
 	list.Flags().StringVar(&search, "search", "", "按用户名/显示名搜索")
 	command.AddCommand(list)
+	command.AddCommand(accountsAdminCommands(a)...)
 	return command
 }
 
@@ -126,7 +126,7 @@ func newTokensCommand(a *App) *cobra.Command {
 				[]string{"ID", "NAME", "PREFIX", "SCOPES", "CREATED", "EXPIRES", "LAST USED"}, rows)
 		},
 	}
-	command.AddCommand(list)
+	command.AddCommand(list, newTokensCreateCommand(a), newTokensRevokeCommand(a))
 	return command
 }
 
@@ -253,44 +253,14 @@ func newSettingsCommand(a *App) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			format, err := a.resolveOutput(auth.Resolved, "table")
-			if err != nil {
-				return err
+			value, decodeErr := output.DecodeAny(response.Body)
+			if decodeErr != nil {
+				return newCLIError("解析设置响应失败：" + decodeErr.Error())
 			}
-			switch format {
-			case "json":
-				value, decodeErr := output.DecodeAny(response.Body)
-				if decodeErr != nil {
-					return newCLIError("解析设置响应失败：" + decodeErr.Error())
-				}
-				return output.JSON(a.Out, value)
-			case "yaml":
-				value, decodeErr := output.DecodeAny(response.Body)
-				if decodeErr != nil {
-					return newCLIError("解析设置响应失败：" + decodeErr.Error())
-				}
-				return output.YAML(a.Out, value)
-			case "table":
-				var settings map[string]any
-				if err := output.Decode(response.Body, &settings); err != nil {
-					return newCLIError("解析设置响应失败：" + err.Error())
-				}
-				keys := make([]string, 0, len(settings))
-				for key := range settings {
-					keys = append(keys, key)
-				}
-				sort.Strings(keys)
-				rows := make([][]string, 0, len(keys))
-				for _, key := range keys {
-					rows = append(rows, []string{key, output.Cell(settings[key])})
-				}
-				return output.Table(a.Out, []string{"KEY", "VALUE"}, rows)
-			default:
-				return newUsageError("输出格式只能是 table、json 或 yaml")
-			}
+			return a.renderAuthSettingsValue(auth.Resolved, objectOf(value))
 		},
 	}
-	command.AddCommand(get)
+	command.AddCommand(get, newSettingsSetCommand(a))
 	return command
 }
 

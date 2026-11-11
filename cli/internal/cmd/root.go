@@ -14,13 +14,16 @@ const rootLong = `FDE2E Hive 命令行客户端。
 常用命令：
   hive auth login                 浏览器授权（本机回环 + PKCE S256）
   hive auth whoami                查看当前账号
+  hive endpoints list             接入点（代理/隧道）
+  hive endpoints create           创建接入点（tunnel 返回一次性令牌）
   hive accounts list              列出账号（管理员）
-  hive tokens list -o json        列出令牌（脚本友好）
+  hive invites create             创建邀请码（管理员）
+  hive tokens create              创建 API 令牌（明文只显示一次）
   hive audit list                 查看审计事件
   hive api GET /api/auth/me       任意 API 逃生口
 
 输出：默认人类表格；-o json / -o yaml 供脚本使用。
-`
+破坏性操作默认只打印计划，确认后加 --yes 执行。`
 
 func (a *App) newRootCommand() *cobra.Command {
 	g := &globalFlags{}
@@ -33,6 +36,8 @@ func (a *App) newRootCommand() *cobra.Command {
 		Example: `  hive auth login
   hive auth whoami
   hive --profile acme accounts list
+  hive endpoints list -o json
+  hive endpoints bandwidth
   hive tokens list -o json
   hive api GET /api/auth/me`,
 		Version:       a.Version,
@@ -75,6 +80,8 @@ func (a *App) newRootCommand() *cobra.Command {
 		newTokensCommand(a),
 		newAuditCommand(a),
 		newSettingsCommand(a),
+		newInvitesCommand(a),
+		newEndpointsCommand(a),
 	)
 	return root
 }

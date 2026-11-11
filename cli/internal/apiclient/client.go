@@ -183,6 +183,16 @@ func (e *Error) ActionText() string {
 		return "请稍后重试；持续失败请联系管理员。"
 	case "E_ORIGIN_FORBIDDEN":
 		return "检查 `--origin` / `HIVE_ORIGIN` 与后端允许的 origin 配置。"
+	case "E_FORBIDDEN":
+		if strings.Contains(e.Message, "管理员") {
+			return "该操作需要管理员能力：请用管理员账号执行 `hive auth login`，或用 `--profile` 切换到管理员 profile。"
+		}
+	case "E_NOT_FOUND":
+		return "用对应的 list 命令（例如 `hive endpoints list`）确认 id 是否正确。"
+	case "E_CONFLICT":
+		return "按提示调整后重试：label 冲突请换一个名称；带宽不足可降低 --bandwidth-kbps，或先释放闲置接入点。"
+	case "E_BANDWIDTH_EXHAUSTED":
+		return "用 `hive endpoints bandwidth` 查看额度，或先用 `hive endpoints revoke <id>` 释放不再使用的接入点。"
 	}
 	return strings.TrimSpace(e.Action)
 }
@@ -211,6 +221,8 @@ func defaultMessage(code string) string {
 		return "资源不存在"
 	case "E_CONFLICT":
 		return "操作冲突，请刷新后重试"
+	case "E_BANDWIDTH_EXHAUSTED":
+		return "带宽额度不足"
 	case "E_UNAVAILABLE":
 		return "服务暂时不可用"
 	case "E_INTERNAL":
@@ -232,7 +244,11 @@ func parseError(status int, payload []byte) *Error {
 	}
 	apiErr := &Error{Status: status}
 	if err := json.Unmarshal(payload, &decoded); err != nil || decoded.Code == "" {
-		apiErr.Message = fmt.Sprintf("请求失败（HTTP %d），响应不是 Hive 错误格式", status)
+		if reason := statusMessage(status); reason != "" {
+			apiErr.Message = fmt.Sprintf("请求失败（HTTP %d）：%s（响应不是 Hive 错误格式）", status, reason)
+		} else {
+			apiErr.Message = fmt.Sprintf("请求失败（HTTP %d），响应不是 Hive 错误格式", status)
+		}
 		return apiErr
 	}
 	apiErr.Code = decoded.Code
@@ -243,6 +259,33 @@ func parseError(status int, payload []byte) *Error {
 		apiErr.Details = decoded.Technical.Details
 	}
 	return apiErr
+}
+
+// statusMessage is the human fallback for non-Hive error bodies (a proxy or
+// gateway answering instead of the API). It keeps the common statuses
+// actionable, especially 403 (admin capability) and 409 (label/bandwidth).
+func statusMessage(status int) string {
+	switch status {
+	case http.StatusBadRequest:
+		return "请求参数无效（检查必填项、枚举与取值范围）"
+	case http.StatusUnauthorized:
+		return "未认证或登录已过期"
+	case http.StatusForbidden:
+		return "没有权限执行该操作（管理接口需要管理员能力）"
+	case http.StatusNotFound:
+		return "资源不存在（检查 id 与 origin 是否正确）"
+	case http.StatusConflict:
+		return "操作冲突（常见原因：label 已被占用或带宽额度不足）"
+	case http.StatusUnprocessableEntity:
+		return "请求未通过业务校验"
+	case http.StatusTooManyRequests:
+		return "请求过于频繁"
+	case http.StatusInternalServerError:
+		return "服务内部错误"
+	case http.StatusServiceUnavailable:
+		return "服务暂时不可用"
+	}
+	return ""
 }
 
 // redactPath drops the query string from error messages: `hive api` accepts

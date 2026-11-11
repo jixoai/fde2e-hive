@@ -4,9 +4,11 @@ FDE2E Hive 的命令行客户端。本目录是独立 Go module
 （`github.com/jixoai/fde2e-hive/cli`），只通过公开 HTTP 契约
 （`openapi/hive.openapi.json`）访问后端，不链接 `server/` 内部包。
 
-当前切片（`openspec/changes/hive-cli-go/` C1–C3、A1–A3、G2 只读部分）：
+当前切片（`openspec/changes/hive-cli-go/` C1–C3、A1–A3、G2/G3/G5 部分）：
 配置系统、浏览器登录、`whoami`/`logout`、`config` 命令、`api` 逃生口、
-只读资源命令（accounts/tokens/audit/settings）。
+资源只读命令（accounts/tokens/audit/settings），以及
+接入点全量管理（endpoints）与管理面写命令（accounts 写操作、invites、
+settings set、tokens create/revoke）。
 
 ## 构建与安装
 
@@ -123,16 +125,129 @@ CLI                                                 浏览器 / Hive 控制台
 ```text
 hive auth login|logout|whoami
 hive config get|set|list|path
-hive accounts list                  （管理员；--page/--page-size/--search）
-hive tokens list
-hive audit list                     （--page/--page-size/--type/--since/--until/--all）
-hive settings get                   （管理员）
+
+hive endpoints list|get|create|update|revoke|release|rotate-token|bandwidth|options
+hive accounts  list|set-status|capabilities|grant|revoke-capability|set-capabilities
+hive invites   list|create|revoke
+hive tokens    list|create|revoke
+hive audit     list
+hive settings  get|set
+
 hive api <METHOD> <PATH>            （任意 API；-d/--data，支持 @file）
 hive completion bash|zsh|fish|powershell
 hive version
 ```
 
-示例：
+### 接入点（endpoints）
+
+| 命令 | API | 说明 |
+|---|---|---|
+| `endpoints list` | `GET /api/endpoints` | `--page --page-size --status --mode --search --all --user-id`；`--all/--user-id` 仅管理员 |
+| `endpoints get <id>` | `GET /api/endpoints/{id}` | 完整详情；永不回显头值/令牌 |
+| `endpoints create` | `POST /api/endpoints` | proxy/tunnel 创建；**需要 `--yes`** |
+| `endpoints update <id>` | `PATCH /api/endpoints/{id}` | 协议/目标/路径/头/带宽/到期；**需要 `--yes`** |
+| `endpoints revoke <id>` | `POST /api/endpoints/{id}/revoke` | 停用，幂等；**需要 `--yes`** |
+| `endpoints release <id>` | `POST /api/endpoints/{id}/release` | revoke 的语义别名；**需要 `--yes`** |
+| `endpoints rotate-token <id>` | `POST /api/endpoints/{id}/rotate-token` | 仅 tunnel；旧令牌立即失效；**需要 `--yes`** |
+| `endpoints bandwidth` | `GET /api/endpoints/bandwidth` | 总额度/已分配/TURN 预留/剩余 |
+| `endpoints bandwidth set-turn` | `PUT /api/endpoints/bandwidth` | `--kbps N`；**需要 `--yes`** |
+| `endpoints options` | `GET /api/endpoints/options` | 站点根域、label 规则、带宽范围等；默认 `-o json` |
+
+```bash
+# 列表（表格列：ID/LABEL/FQDN/MODE/PROTOCOL/BANDWIDTH/EXPIRES/STATUS）
+hive endpoints list
+hive endpoints list --status active --mode proxy --search app -o json | jq '.[].fqdn'
+
+# 代理模式：把 https://my-app.<站点根域> 代理到本机/上游
+hive endpoints create --mode proxy --label my-app \
+  --target-url http://127.0.0.1:8080 --path-mode strip \
+  --header X-Api-Key=… --bandwidth-kbps 4000 --expires-in 30d --yes
+
+# 隧道模式：一次性令牌 + frpc 配置（推荐落盘 0600，不打印内容）
+hive endpoints create --mode tunnel --label my-app \
+  --target-host 127.0.0.1 --target-port 8080 \
+  --config-out ~/.frpc/my-app.toml --expires-in never --yes
+
+# 轮换令牌（旧令牌立即失效，frpc 需重启）
+hive endpoints rotate-token <id> --config-out ~/.frpc/my-app.toml --yes
+
+# 修改与停用
+hive endpoints update <id> --bandwidth-kbps 8000 --expires-in never --yes
+hive endpoints update <id> --clear-headers --yes
+hive endpoints revoke <id> --yes
+hive endpoints release <id> --yes            # 与 revoke 等价
+
+# 带宽与选项
+hive endpoints bandwidth
+hive endpoints bandwidth set-turn --kbps 2000 --yes
+hive endpoints options | jq -r .siteDomain
+```
+
+`--expires-in` 接受 `30d`、`720h`、RFC3339 或 `never`；`never` 在 update 中表示
+清除到期时间。`--header` 可重复，值只加密存服务端、CLI 计划与输出只显示键名；
+update 时 `--header` 整体替换，`--clear-headers` 清空。
+
+#### 一次性令牌规则
+
+- tunnel `create` 与 `rotate-token` 返回的令牌**只显示一次**：
+  - 未指定 `--config-out`：把含令牌的 frpc 配置打印到 stderr 一次（stdout 保持纯数据）；
+  - 指定 `--config-out <path>`：写入 `0600` 文件，终端只回显路径（内容与令牌都不打印）；
+  - 令牌不会出现在 `-o json` 的 stdout、不会写入日志、不会在后续 get/list 重现。
+- CLI 会在发起创建/轮换**之前**校验 `--config-out` 的目标目录，避免「服务端已建好、
+  本机却写不下令牌」的孤儿资源。
+- `release`/`revoke` 幂等：重复执行返回 `revoked=false`，CLI 明确输出「此前已停用」。
+
+### 管理面写命令（管理员）
+
+| 命令 | API | 说明 |
+|---|---|---|
+| `accounts set-status <id> --status active\|suspended` | `unban` / `ban` | suspended 会吊销全部会话；`--reason` 可选；**需要 `--yes`** |
+| `accounts capabilities <id>` | `GET .../capabilities` | 直接授予 + 有效集 + 父账号继承 |
+| `accounts grant <id> --capability <slug>` | `POST .../capabilities` | `--expires-at RFC3339` 可选 |
+| `accounts revoke-capability <id> --capability <slug>` | `DELETE .../capabilities/{slug}` | **需要 `--yes`** |
+| `accounts set-capabilities <id> --capability …` | `PUT .../capabilities` | 整套替换；`--clear` 清空；**需要 `--yes`** |
+| `invites list` | `GET /api/admin/invites` | `--page --page-size` |
+| `invites create` | `POST /api/admin/invites` | `--count --ttl --grant --note --max-uses` |
+| `invites revoke <id>` | `POST /api/admin/invites/{id}/revoke` | **需要 `--yes`** |
+| `settings get` / `settings set <key> <value>` | `GET/PUT /api/admin/settings/auth` | 键：`registrationMode`、`initialPasswordTtlHours` |
+| `tokens create --name …` | `POST /api/tokens` | `--scopes --expires-in-days --token-out` |
+| `tokens revoke <id>` | `DELETE /api/tokens/{id}` | 幂等；**需要 `--yes`** |
+
+```bash
+hive accounts set-status <id> --status suspended --reason "abuse" --yes
+hive accounts capabilities <id>
+hive accounts grant <id> --capability tokens:read --expires-at 2027-01-01T00:00:00Z
+hive accounts set-capabilities <id> --capability tokens:read --capability audit:read --yes
+hive accounts set-capabilities <id> --clear --yes
+
+hive invites create --count 3 --ttl 7d --grant tokens:read --note "team onboarding"
+hive invites revoke <id> --yes
+
+hive settings set registrationMode invite
+hive settings set initialPasswordTtlHours 48
+
+hive tokens create --name ci --scopes tokens:read,audit:read --expires-in-days 7
+hive tokens create --name ci --token-out ~/.hive/ci-token --expires-in-days 30
+hive tokens revoke <id> --yes
+```
+
+- `invites create --count N` 顺序调用单条创建 API（OpenAPI 没有批量端点）。
+  邀请码明文只在创建输出中出现一次，列表里的 `code` 是不可兑换的提示码。
+- `tokens create` 的明文令牌规则与隧道令牌一致：默认打印到 stderr 一次；
+  `--token-out <path>` 写入 `0600` 文件（不打印内容），适合 CI。
+- 非管理员调用管理命令会收到后端 `E_FORBIDDEN`，CLI 明确提示「需要管理员能力」。
+
+### 确认门（--yes）
+
+破坏性/生效型操作（endpoints create/update/revoke/release/rotate-token、bandwidth set-turn、
+accounts set-status/revoke-capability/set-capabilities、invites revoke、tokens revoke）：
+
+- 未加 `--yes` 时只把**计划**打印到 stderr，然后：
+  - 非交互 stdin（管道/CI）：直接拒绝，退出码 2，不发起任何请求；
+  - 交互终端：提示 `确认执行？输入 y 继续`，回答非 `y` 视为取消（退出码 2）。
+- 计划中不会出现请求头值、令牌或其它凭据明文。
+
+### 其它示例
 
 ```bash
 hive tokens list -o json | jq '.[].id'
@@ -163,6 +278,21 @@ hive api DELETE /api/tokens/<id>
 `E_UNAUTHENTICATED` → `hive auth login`；`E_ACCOUNT_BANNED` → 联系管理员；
 `E_PASSWORD_CHANGE_REQUIRED` → 网页端改密）。
 
+接入点/管理面常见错误：
+
+| HTTP | 错误码 | CLI 提示 |
+|---|---|---|
+| 400 | `E_VALIDATION` | 请求参数无效；技术细节按字段列出（`body.*`/`query.*`） |
+| 401 | `E_UNAUTHENTICATED` | 运行 `hive auth login` |
+| 403 | `E_FORBIDDEN` | 管理接口提示「需要管理员能力」；其余按服务端 message |
+| 404 | `E_NOT_FOUND` | 用对应 `list` 命令确认 id |
+| 409 | `E_CONFLICT` | label 冲突/状态冲突：换 label 或先刷新状态 |
+| 409 | `E_BANDWIDTH_EXHAUSTED` | 带宽额度不足：`hive endpoints bandwidth` 查看，或先释放闲置接入点 |
+| 503 | `E_UNAVAILABLE` / 非 Hive 响应 | 服务暂时不可用；非 Hive 响应会附状态码人话说明 |
+
+网关/代理返回的非 Hive 响应体（HTML、纯文本）也会映射为可读信息，
+并保留 HTTP 状态码与「响应不是 Hive 错误格式」标记。
+
 ## 与 TS CLI（`apps/cli`）的迁移表
 
 TS CLI 保留在原处作为只读参考，本目录是目标实现。迁移差异：
@@ -175,14 +305,14 @@ TS CLI 保留在原处作为只读参考，本目录是目标实现。迁移差�
 | `hive settings get|set|unset|path` | `hive config get|set|list|path` | 配置从 `~/.config/hive/config.json` 迁到 `~/.hive/config.toml`；`unset` 后续补 |
 | `hive accounts me` | `hive auth whoami` 或 `hive api GET /api/auth/me` | |
 | `hive accounts sub list` | 后续生成命令（当前 `hive api GET /api/accounts/sub`） | |
-| `hive accounts …`（管理员） | `hive accounts list`（只读）；其余见 TODO | |
+| `hive accounts …`（管理员） | `hive accounts list\|set-status\|capabilities\|grant\|revoke-capability\|set-capabilities` | 写命令带 `--yes` 确认门 |
 | `hive tokens list` | `hive tokens list` | `-o json` 现在直接输出数组 |
-| `hive tokens create/revoke` | `hive api POST /api/tokens` / `hive api DELETE /api/tokens/{id}` | 生成命令后续补 |
+| `hive tokens create/revoke` | `hive tokens create` / `hive tokens revoke` | 明文令牌只显示一次；`--token-out` 可落盘 0600 |
 | `hive audit list` | `hive audit list` | 参数一致 |
-| `hive domains …` | `hive api …` | 生成命令后续补 |
-| `hive tunnels …` | `hive api …` | 生成命令后续补 |
+| `hive domains …` | `hive endpoints …` | 域名与通道已合并为接入点（change `hive-endpoint-unify`） |
+| `hive tunnels …` | `hive endpoints …` | 同上；tunnel 模式的令牌/ frpc 配置一次性输出 |
 | `hive turn credentials get` | `hive api GET /api/webrtc/ice` | 后续补 `webrtc ice` |
-| `hive admin …` | `hive accounts list`、`hive settings get` | 其余后续补 |
+| `hive admin …` | `hive accounts …`、`hive invites …`、`hive settings get\|set` | 管理面写命令已覆盖主要路径 |
 | `hive schema/search/complete` | `hive completion` | 生成器与搜索属于后续切片 |
 | `hive products …` / `hive omni …` | 不迁移 | 产品聚合派发不属于本 CLI |
 | `HIVE_API_URL` | `HIVE_ORIGIN` / `profiles.*.origin` | 新配置模型 |
@@ -219,12 +349,19 @@ TS CLI 保留在原处作为只读参考，本目录是目标实现。迁移差�
 
 ## 安全约束
 
-- 不在输出、日志、错误中打印令牌或授权 code。
+- 不在日志、错误信息、API 请求日志中打印令牌或授权 code。
+- 一次性凭据（隧道令牌、API 令牌）只经 stderr 或 0600 文件展示一次：
+  `--config-out` / `--token-out` 落盘时不打印内容；后续 get/list 永不回显。
+  邀请码是创建命令的交付物，会在创建输出中出现一次；列表只显示不可兑换的提示码。
+- 请求头值只在请求体中出现；CLI 计划、表格、错误信息只显示头名称。
+- 凭据落盘前先校验目录/路径；目标不可写时**不发起**创建/轮换请求，避免孤儿资源。
 - PKCE 固定 S256；verifier 为 32 字节随机数的 base64url（43 字符）。
 - 回调只接受 `127.0.0.1/localhost` 回环；`state` 常量时间比较。
 - API 客户端**拒绝跟随重定向**，避免 Bearer 令牌被转发到其它主机。
 - `--insecure-skip-verify` 仅用于自签测试环境，会在 stderr 明确警告。
-- 非管理员执行 `accounts list` / `settings get` 会收到后端 `E_FORBIDDEN`，CLI 不自行降级。
+- 非管理员执行 `accounts list` 等管理命令会收到后端 `E_FORBIDDEN`，
+  CLI 提示「需要管理员能力」，不自行降级、不绕过权限。
+- 所有破坏性写入必须过确认门（`--yes`；非 TTY 无 `--yes` 直接拒绝）。
 
 ## 测试与门
 
@@ -239,10 +376,22 @@ go test ./... -race -count=1
 
 测试使用临时 HOME、临时配置与 `httptest` 模拟 `/api/cli/token`、`/api/auth/me`；
 登录测试通过注入的浏览器打开器直接回跳回调地址，不启动真实浏览器、不接触真实钥匙串。
+接入点与管理面命令用 `httptest` 覆盖成功/401/403/404/409/503、`--yes` 拦截、
+交互确认、一次性凭据只打印一次、`--config-out`/`--token-out` 的 0600 权限，
+以及「目标不可写时不发起创建请求」的预检。
 
 ## 后续切片
 
 1. `openapi/hive.openapi.json` → 资源命令生成器 + `generate --check` 漂移门（G1/G2）。
-2. 危险操作确认门（TTY 确认、`--yes`、非 TTY 拒绝）与 `tokens create/revoke` 等写命令（G5）。
-3. 接入点（`hive-endpoint-unify`）与应用集成（Bugsink/Skills BFF）命令（G3/G4）。
+2. 剩余管理域：`accounts create/reset-password`、`subaccounts`、`capabilities catalog`、
+   `overview`、`webrtc ice|usage`（G2）。
+3. 应用集成（Bugsink/Skills BFF）命令（G4）。
 4. 跨平台发布：GoReleaser/CI 矩阵、`SHA256SUMS.txt`、聚合仓与下载页（V4）。
+
+### 已记录的 API gap
+
+- 邀请码没有批量创建端点；`invites create --count` 顺序调用单条创建。
+- 账号没有通用状态端点；`accounts set-status` 映射 active→`unban`、suspended→`ban`。
+- 账号没有按 id 的详情路由；用 `accounts list --search` 或 `accounts capabilities <id>`。
+- 能力目录（`GET /api/capabilities/catalog`）暂未封装命令；当前用
+  `hive api GET /api/capabilities/catalog`。

@@ -55,6 +55,9 @@ type App struct {
 	CredStore credentials.Store
 	// Now is the clock used for credential-expiry checks.
 	Now func() time.Time
+	// IsTerminal overrides stdin terminal detection (tests). Production infers
+	// it from In when it is an *os.File.
+	IsTerminal func() bool
 	// Rand supplies PKCE/state randomness.
 	Rand io.Reader
 
@@ -243,6 +246,14 @@ func (a *App) warnInsecure() {
 	}
 	a.warnedInsecure = true
 	fmt.Fprintln(a.Err, "警告：--insecure-skip-verify 已禁用 TLS 证书校验，仅用于测试环境。")
+}
+
+// now returns the injected clock or the wall clock.
+func (a *App) now() time.Time {
+	if a.Now != nil {
+		return a.Now()
+	}
+	return time.Now()
 }
 
 func (a *App) userAgent() string {
