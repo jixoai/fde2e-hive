@@ -100,6 +100,11 @@ func accountFromLoginRow(row sqlcgen.GetAccountByUsernameRow) session.Account {
 
 // CapabilityDTO is one effective capability (can(x) source of truth).
 type CapabilityDTO struct {
+	// Console compatibility projections: the shipped web reads `capability`
+	// and `inheritedFromParent` from /api/auth/me.
+	Capability          string `json:"capability" doc:"能力标识（与 slug 同值，兼容旧控制台）"`
+	InheritedFromParent bool   `json:"inheritedFromParent" doc:"是否继承自父账号（与 inherited 同值）"`
+
 	Slug        string              `json:"slug" doc:"能力标识（can(x) 使用）"`
 	Name        string              `json:"name" doc:"能力中文名"`
 	Description string              `json:"description" doc:"能力说明"`
@@ -124,14 +129,16 @@ func capabilityDTOs(rows []sqlcgen.ListEffectiveCapabilitiesRow) []CapabilityDTO
 	for _, row := range rows {
 		expires := timePtr(row.ExpiresAt)
 		out = append(out, CapabilityDTO{
-			Slug:        row.Slug,
-			Name:        row.Name,
-			Description: row.Description,
-			Group:       row.GroupKey,
-			Source:      row.Source,
-			SourceLabel: humanize.CapabilitySourceLabel(row.Source),
-			ExpiresAt:   expires,
-			Inherited:   row.Inherited,
+			Capability:          row.Slug,
+			InheritedFromParent: row.Inherited,
+			Slug:                row.Slug,
+			Name:                row.Name,
+			Description:         row.Description,
+			Group:               row.GroupKey,
+			Source:              row.Source,
+			SourceLabel:         humanize.CapabilitySourceLabel(row.Source),
+			ExpiresAt:           expires,
+			Inherited:           row.Inherited,
 			Technical: CapabilityTechnical{
 				Slug:      row.Slug,
 				Group:     row.GroupKey,

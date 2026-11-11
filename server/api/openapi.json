@@ -1044,6 +1044,10 @@
       "CapabilityDTO": {
         "additionalProperties": false,
         "properties": {
+          "capability": {
+            "description": "能力标识（与 slug 同值，兼容旧控制台）",
+            "type": "string"
+          },
           "description": {
             "description": "能力说明",
             "type": "string"
@@ -1059,6 +1063,10 @@
           },
           "inherited": {
             "description": "true＝继承自父账号",
+            "type": "boolean"
+          },
+          "inheritedFromParent": {
+            "description": "是否继承自父账号（与 inherited 同值）",
             "type": "boolean"
           },
           "name": {
@@ -1088,6 +1096,8 @@
           }
         },
         "required": [
+          "capability",
+          "inheritedFromParent",
           "slug",
           "name",
           "description",
