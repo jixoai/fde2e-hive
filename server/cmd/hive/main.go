@@ -3,6 +3,7 @@
 //	hive serve            start the HTTP API (D1: health probes only)
 //	hive migrate          apply embedded schema migrations
 //	hive bootstrap-admin  create (or promote) the first administrator
+//	hive healthcheck      probe /healthz (distroless-safe container healthcheck)
 //	hive version          print build information
 package main
 
@@ -10,6 +11,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"os/signal"
 	"runtime"
@@ -62,8 +64,42 @@ func newRootCmd() *cobra.Command {
 		newBootstrapAdminCmd(),
 		newSpecCmd(),
 		newVersionCmd(),
+		newHealthcheckCmd(),
 	)
 	return root
+}
+
+// newHealthcheckCmd probes a health endpoint. Distroless images have no curl,
+// so Compose healthchecks call the binary itself.
+func newHealthcheckCmd() *cobra.Command {
+	var (
+		url     string
+		timeout time.Duration
+	)
+	cmd := &cobra.Command{
+		Use:   "healthcheck",
+		Short: "Probe an HTTP health endpoint (container healthcheck)",
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			ctx, cancel := context.WithTimeout(cmd.Context(), timeout)
+			defer cancel()
+			req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+			if err != nil {
+				return err
+			}
+			resp, err := http.DefaultClient.Do(req)
+			if err != nil {
+				return err
+			}
+			defer resp.Body.Close()
+			if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
+				return fmt.Errorf("health endpoint returned %d", resp.StatusCode)
+			}
+			return nil
+		},
+	}
+	cmd.Flags().StringVar(&url, "url", "http://127.0.0.1:8804/healthz", "health endpoint to probe")
+	cmd.Flags().DurationVar(&timeout, "timeout", 3*time.Second, "probe timeout")
+	return cmd
 }
 
 func newServeCmd() *cobra.Command {
