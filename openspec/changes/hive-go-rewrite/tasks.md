@@ -18,6 +18,9 @@
 - 部署件：`deploy/hive/Dockerfile.go` + `docker-compose.go.yml`（单镜像双进程，无 node/coturn）。
 - 并行切片（独立 worktree）：认证注册 / 账号能力 / 域名通道 TURN / 令牌邀请审计设置 CLI / frps 隧道插件。
 - 切换 runbook：`CUTOVER.md`。
+- staging（本机真镜像，linux/amd64 distroless 10.7MB）：migrate 5 条 + bootstrap + api/site 健康 +
+  healthcheck 命令 + 登录/me/能力目录/插件 readyz **9/9 通过**（docker stats 在 macOS 模拟层含 cache，
+  RSS 以宿主 `ps`/生产 amd64 实测为准）。
 
 ## S. 生态调查与决策（先行，产出物是决策门）
 
