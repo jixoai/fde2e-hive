@@ -9,6 +9,9 @@ package cmd
 //	settings  get|set
 //	audit     list
 //	auth      login|logout|whoami
+//	bugsink   projects|issues|issue|events|event|history
+//	          resolve|resolve-next|resolve-latest|mute|unmute|comment|batch|setup
+//	skills    catalog|show|content|files|download|inbox|activity|network
 //
 // Still planned (blocked on OpenAPI routes or later slices; do not invent
 // endpoints client-side):
@@ -22,7 +25,8 @@ package cmd
 //	webrtc ice                GET    /api/webrtc/ice
 //	webrtc usage              GET    /api/webrtc/usage
 //	auth token (PAT 转发)     —      见 design §1
-//	apps bugsink|skills       —      BFF 落地后补
+//	bugsink mute-for|mute-until —     单条命令只暴露 mute --period；其它周期/音量阈值走 `hive api`
+//	skills publish|deprecate|revoke — 治理写操作未开放（BFF 只读）
 //
 // Known API gaps recorded by the endpoints/admin slice:
 //
@@ -32,6 +36,17 @@ package cmd
 //     active→POST unban / suspended→POST ban.
 //   - No account detail route (`GET /api/admin/accounts/{id}`); use
 //     `accounts list --search` or `accounts capabilities <id>`.
+//
+// Known gaps recorded by the app integration slice (hive-app-integrations):
+//
+//   - Bugsink BFF has no project create/patch/delete and no team/member/token
+//     management; the CLI therefore only reads and triages issues.
+//   - Skills governance is read-only: publish/deprecate/revoke and key/policy
+//     management stay out of the CLI until the upstream truth is settled.
+//   - Bugsink lists have no total (upstream cursor only), so the CLI prints the
+//     next cursor on stderr instead of a total row.
+//   - mute period units (day/week/month) are passed through to upstream and are
+//     not validated by the BFF; unusual values fail upstream, not client-side.
 //
 // Dangerous commands must use the confirmation gate (`--yes`, non-TTY refusal,
 // TTY prompt) before they are added here (design §4).

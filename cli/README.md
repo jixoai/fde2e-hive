@@ -4,11 +4,11 @@ FDE2E Hive 的命令行客户端。本目录是独立 Go module
 （`github.com/jixoai/fde2e-hive/cli`），只通过公开 HTTP 契约
 （`openapi/hive.openapi.json`）访问后端，不链接 `server/` 内部包。
 
-当前切片（`openspec/changes/hive-cli-go/` C1–C3、A1–A3、G2/G3/G5 部分）：
+当前切片（`openspec/changes/hive-cli-go/` C1–C3、A1–A3、G2/G3/G4/G5 部分）：
 配置系统、浏览器登录、`whoami`/`logout`、`config` 命令、`api` 逃生口、
-资源只读命令（accounts/tokens/audit/settings），以及
-接入点全量管理（endpoints）与管理面写命令（accounts 写操作、invites、
-settings set、tokens create/revoke）。
+资源只读命令（accounts/tokens/audit/settings）、接入点全量管理（endpoints）、
+管理面写命令（accounts 写操作、invites、settings set、tokens create/revoke），
+以及应用集成命令（Bugsink 错误监控 / Skills 技能库 BFF）。
 
 ## 构建与安装
 
@@ -133,6 +133,10 @@ hive tokens    list|create|revoke
 hive audit     list
 hive settings  get|set
 
+hive bugsink   projects|issues|issue|events|event|history
+hive bugsink   resolve|resolve-next|resolve-latest|mute|unmute|comment|batch|setup
+hive skills    catalog|show|content|files|download|inbox|activity|network
+
 hive api <METHOD> <PATH>            （任意 API；-d/--data，支持 @file）
 hive completion bash|zsh|fish|powershell
 hive version
@@ -237,6 +241,84 @@ hive tokens revoke <id> --yes
   `--token-out <path>` 写入 `0600` 文件（不打印内容），适合 CI。
 - 非管理员调用管理命令会收到后端 `E_FORBIDDEN`，CLI 明确提示「需要管理员能力」。
 
+### 应用集成（Bugsink / Skills BFF）
+
+Hive 只做薄 BFF：上游地址与凭据都在服务端，CLI 只带 Hive 会话调用
+`/api/apps/*`，不接触 Bugsink / Skills 的任何上游令牌。
+
+| 命令 | API | 能力 |
+|---|---|---|
+| `bugsink projects` | `GET /api/apps/bugsink/projects` | `bugtracker:read` |
+| `bugsink issues` | `GET /api/apps/bugsink/issues` | `bugtracker:read` |
+| `bugsink issue <friendlyId>` | `GET /api/apps/bugsink/issues/{issueID}` | `bugtracker:read` |
+| `bugsink events <friendlyId>` | `GET .../issues/{issueID}/events` | `bugtracker:read` |
+| `bugsink event <eventId>` | `GET /api/apps/bugsink/events/{eventID}` | `bugtracker:read` |
+| `bugsink history <friendlyId>` | `GET .../issues/{issueID}/history` | `bugtracker:read` |
+| `bugsink resolve\|resolve-next\|resolve-latest\|mute\|unmute <friendlyId>` | `POST .../issues/{issueID}/actions/{action}` | `bugtracker:triage` |
+| `bugsink comment <friendlyId>` | `POST .../issues/{issueID}/comments` | `bugtracker:triage` |
+| `bugsink batch` | `POST /api/apps/bugsink/issues/batch` | `bugtracker:triage` |
+| `bugsink setup <project>` | `GET /api/apps/bugsink/setup/{project}` | `bugtracker:manage`（+管理员） |
+| `skills catalog` | `GET /api/apps/skills/catalog` | `skills:read` |
+| `skills show <name>` | `GET /api/apps/skills/skills/{name}` | `skills:read` |
+| `skills content <name>` | `GET .../skills/{name}/content` | `skills:read` |
+| `skills files <name>` | `GET .../skills/{name}/files` | `skills:read` |
+| `skills download <name>` | `GET .../skills/{name}/download` | `skills:read` |
+| `skills inbox` | `GET /api/apps/skills/inbox` | `skills:manage`（+管理员） |
+| `skills activity` | `GET /api/apps/skills/activity` | `skills:manage`（+管理员） |
+| `skills network` | `GET /api/apps/skills/network` | `skills:manage`（+管理员） |
+
+```bash
+# 错误监控：先看项目，再按状态筛 issue（游标分页，下一页游标打印在 stderr）
+hive bugsink projects
+hive bugsink issues --project omni-web --status open --sort last_seen --page-size 20
+hive bugsink issues --cursor <上一次 stderr 里的 nextCursor>
+hive bugsink issue OMNI-WEB-8            # 摘要
+hive bugsink issue OMNI-WEB-8 --stack    # 追加 stacktraceMd
+hive bugsink events OMNI-WEB-8 --page-size 10
+hive bugsink event <eventId>
+hive bugsink history OMNI-WEB-8
+
+# 处置（写操作必须 --yes；动作非幂等，不会自动重试）
+hive bugsink resolve OMNI-WEB-8 --yes
+hive bugsink resolve-next OMNI-WEB-8 --yes
+hive bugsink mute OMNI-WEB-8 --period 1w --yes    # 1d|1w|1m|3m → mute-for
+hive bugsink unmute OMNI-WEB-8 --yes
+hive bugsink comment OMNI-WEB-8 --body "已在 v1.4.2 修复" --yes
+hive bugsink comment OMNI-WEB-8 --body-file /tmp/note.md --yes
+hive bugsink batch --action resolve --issue OMNI-WEB-8,OMNI-WEB-9 --yes
+
+# 项目 DSN：默认不打印；落盘 0600 或显式展示
+hive bugsink setup omni-web --dsn-out ~/.hive/omni-web.dsn
+hive bugsink setup omni-web --show-dsn
+
+# 技能库
+hive skills catalog --q bugsink --tag fde2e.com --page 1 --page-size 20
+hive skills show bugsink-triage
+hive skills content bugsink-triage > /tmp/SKILL.md     # 原文直接进 stdout
+hive skills content bugsink-triage --out /tmp/SKILL.md # 0600，只回显路径与 sha256
+hive skills files bugsink-triage
+hive skills download bugsink-triage --out /tmp/bugsink-triage.tar.gz
+hive skills inbox
+hive skills activity --type download --skill bugsink-triage
+hive skills network
+```
+
+规则与边界：
+
+- **能力**：`bugtracker:read|triage|manage`、`skills:read|manage` 一律服务端校验。
+  403 时 CLI 明确提示「本命令需要 <能力> 能力」，不会自行提权；管理员在控制台授予。
+- **游标分页**：issues/events/history 上游没有 total，`-o json` 仍是纯数组，
+  是否还有更多与 `--cursor` 提示打印在 stderr。
+- **写操作确认门**：处置、评论、批量全部需要 `--yes`；非交互环境缺 `--yes` 直接拒绝（退出码 2）。
+  `batch` 逐条执行、部分失败不回滚：成功/失败逐条打印，任一条失败时退出码 1。
+- **不打印全文**：评论正文只显示字符数（计划与结果都不回显正文）；BFF 还会加
+  `[Hive/<账号>]` 前缀，Hive 审计只记长度与 sha256。
+- **一次性/敏感输出**：`bugsink setup` 的 DSN 默认隐藏，`--dsn-out` 写 0600 文件
+  （只回显路径），`--show-dsn` 才在输出中出现并附警告；`skills download` 必填 `--out`，
+  先写同目录临时文件、成功后重命名（失败不留半成品），落盘 0600 并打印字节数与 sha256。
+- **降级状态**：issue 详情的标签/堆栈、skills inbox 的聚合块、network 的节点/peers
+  都可能按块降级；CLI 在 stderr 说明哪一块不可用，退出码仍为 0。
+
 ### 确认门（--yes）
 
 破坏性/生效型操作（endpoints create/update/revoke/release/rotate-token、bandwidth set-turn、
@@ -288,7 +370,11 @@ hive api DELETE /api/tokens/<id>
 | 404 | `E_NOT_FOUND` | 用对应 `list` 命令确认 id |
 | 409 | `E_CONFLICT` | label 冲突/状态冲突：换 label 或先刷新状态 |
 | 409 | `E_BANDWIDTH_EXHAUSTED` | 带宽额度不足：`hive endpoints bandwidth` 查看，或先释放闲置接入点 |
+| 429 | `E_RATE_LIMITED` | 请求过于频繁：退避后重试（服务端限流） |
 | 503 | `E_UNAVAILABLE` / 非 Hive 响应 | 服务暂时不可用；非 Hive 响应会附状态码人话说明 |
+| 503 | `E_APP_NOT_CONFIGURED` | 应用尚未接入 Hive：请管理员补齐应用 URL/凭据配置 |
+| 503 | `E_APP_UNAVAILABLE` | 应用暂时不可用：稍后重试，持续失败联系管理员 |
+| 403 | `E_APP_UPSTREAM_DENIED` | 应用拒绝了本次访问：Hive 持有的应用凭据能力不足或已吊销 |
 
 网关/代理返回的非 Hive 响应体（HTML、纯文本）也会映射为可读信息，
 并保留 HTTP 状态码与「响应不是 Hive 错误格式」标记。
@@ -380,13 +466,18 @@ go test ./... -race -count=1
 交互确认、一次性凭据只打印一次、`--config-out`/`--token-out` 的 0600 权限，
 以及「目标不可写时不发起创建请求」的预检。
 
+应用集成命令（Bugsink/Skills）另有假 BFF 测试：22 条命令全部过
+401/403/404/429/503（退出码 1、stdout 保持空）、`-o json|yaml` 全命令可解析、
+`--yes` 拦截与交互确认、批量部分失败退出码 1、DSN 默认隐藏/`--show-dsn` 门、
+`--dsn-out` 与 `content --out`、`download --out` 的 0600 落盘与 sha256 断言、
+下载失败不留临时文件、降级块只告警不失败。
+
 ## 后续切片
 
 1. `openapi/hive.openapi.json` → 资源命令生成器 + `generate --check` 漂移门（G1/G2）。
 2. 剩余管理域：`accounts create/reset-password`、`subaccounts`、`capabilities catalog`、
    `overview`、`webrtc ice|usage`（G2）。
-3. 应用集成（Bugsink/Skills BFF）命令（G4）。
-4. 跨平台发布：GoReleaser/CI 矩阵、`SHA256SUMS.txt`、聚合仓与下载页（V4）。
+3. 跨平台发布：GoReleaser/CI 矩阵、`SHA256SUMS.txt`、聚合仓与下载页（V4）。
 
 ### 已记录的 API gap
 
@@ -395,3 +486,9 @@ go test ./... -race -count=1
 - 账号没有按 id 的详情路由；用 `accounts list --search` 或 `accounts capabilities <id>`。
 - 能力目录（`GET /api/capabilities/catalog`）暂未封装命令；当前用
   `hive api GET /api/capabilities/catalog`。
+- Bugsink 列表（issues/events/history）上游没有 total，只有 `hasMore`/`nextCursor`；
+  CLI 不伪造总数，翻页靠 stderr 给出的 `--cursor`。
+- BFF 的 `mute-for`/`mute-until` 没有专用命令：常用周期由 `mute --period 1d|1w|1m|3m`
+  映射（unit=day/week/month）；其它周期或 `mute-until` 的音量阈值走
+  `hive api POST /api/apps/bugsink/issues/<id>/actions/mute-for`。
+- Skills 治理面只读：publish/deprecate/revoke、钥匙/共享策略/成员管理不在 CLI 范围。

@@ -20,6 +20,8 @@ const rootLong = `FDE2E Hive 命令行客户端。
   hive invites create             创建邀请码（管理员）
   hive tokens create              创建 API 令牌（明文只显示一次）
   hive audit list                 查看审计事件
+  hive bugsink issues             错误监控 issue（Bugsink BFF）
+  hive skills catalog             技能库目录（Skills BFF）
   hive api GET /api/auth/me       任意 API 逃生口
 
 输出：默认人类表格；-o json / -o yaml 供脚本使用。
@@ -39,6 +41,8 @@ func (a *App) newRootCommand() *cobra.Command {
   hive endpoints list -o json
   hive endpoints bandwidth
   hive tokens list -o json
+  hive bugsink issues --project omni-web --status open
+  hive skills catalog --q bugsink
   hive api GET /api/auth/me`,
 		Version:       a.Version,
 		SilenceUsage:  true,
@@ -82,6 +86,8 @@ func (a *App) newRootCommand() *cobra.Command {
 		newSettingsCommand(a),
 		newInvitesCommand(a),
 		newEndpointsCommand(a),
+		newBugsinkCommand(a),
+		newSkillsCommand(a),
 	)
 	return root
 }

@@ -55,9 +55,10 @@ func New(origin, token string, httpClient *http.Client, userAgent string) *Clien
 	}
 }
 
-// Do performs the request and buffers the response. Non-2xx responses are
-// returned as *Error; transport failures are wrapped without the token.
-func (c *Client) Do(ctx context.Context, request Request) (*Response, error) {
+// newRequest builds the authenticated request shared by Do and Stream so the
+// auth/user-agent/body plumbing cannot drift between the two paths. accept is
+// the only per-caller header.
+func (c *Client) newRequest(ctx context.Context, request Request, accept string) (*http.Request, error) {
 	method := strings.ToUpper(strings.TrimSpace(request.Method))
 	if method == "" {
 		return nil, fmt.Errorf("HTTP 方法为空")
@@ -65,17 +66,15 @@ func (c *Client) Do(ctx context.Context, request Request) (*Response, error) {
 	if !strings.HasPrefix(request.Path, "/") {
 		return nil, fmt.Errorf("API 路径必须以 / 开头：%q", request.Path)
 	}
-	target := c.Origin + request.Path
-
 	var bodyReader io.Reader
 	if request.Body != nil {
 		bodyReader = strings.NewReader(string(request.Body))
 	}
-	req, err := http.NewRequestWithContext(ctx, method, target, bodyReader)
+	req, err := http.NewRequestWithContext(ctx, method, c.Origin+request.Path, bodyReader)
 	if err != nil {
 		return nil, fmt.Errorf("构造请求失败：%w", err)
 	}
-	req.Header.Set("Accept", "application/json")
+	req.Header.Set("Accept", accept)
 	if c.UserAgent != "" {
 		req.Header.Set("User-Agent", c.UserAgent)
 	}
@@ -85,10 +84,20 @@ func (c *Client) Do(ctx context.Context, request Request) (*Response, error) {
 	if c.Token != "" {
 		req.Header.Set("Authorization", "Bearer "+c.Token)
 	}
+	return req, nil
+}
 
+// Do performs the request and buffers the response. Non-2xx responses are
+// returned as *Error; transport failures are wrapped without the token.
+func (c *Client) Do(ctx context.Context, request Request) (*Response, error) {
+	req, err := c.newRequest(ctx, request, "application/json")
+	if err != nil {
+		return nil, err
+	}
 	resp, err := c.HTTP.Do(req) //nolint:gosec // origin is user-owned configuration
 	if err != nil {
-		return nil, fmt.Errorf("请求 %s %s 失败：%w", method, redactPath(request.Path), sanitizeTransportError(err))
+		return nil, fmt.Errorf("请求 %s %s 失败：%w",
+			req.Method, redactPath(request.Path), sanitizeTransportError(err))
 	}
 	defer func() { _ = resp.Body.Close() }()
 
@@ -108,6 +117,43 @@ func (c *Client) Do(ctx context.Context, request Request) (*Response, error) {
 		return response, nil
 	}
 	return nil, parseError(resp.StatusCode, payload)
+}
+
+// Stream performs the request and copies a successful body into w without
+// buffering it, so binary downloads (skill tarballs) are not limited by
+// maxResponseBytes. Non-2xx responses are still returned as *Error with a
+// bounded read, and redirects are refused for the same reason as Do.
+func (c *Client) Stream(ctx context.Context, request Request, w io.Writer) (int64, http.Header, error) {
+	// A download is binary: ask for bytes first, JSON only as a fallback so an
+	// error body still comes back as the Hive error contract.
+	req, err := c.newRequest(ctx, request, "application/octet-stream, application/json;q=0.5")
+	if err != nil {
+		return 0, nil, err
+	}
+	resp, err := c.HTTP.Do(req) //nolint:gosec // origin is user-owned configuration
+	if err != nil {
+		return 0, nil, fmt.Errorf("请求 %s %s 失败：%w",
+			req.Method, redactPath(request.Path), sanitizeTransportError(err))
+	}
+	defer func() { _ = resp.Body.Close() }()
+
+	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
+		return 0, nil, fmt.Errorf("服务返回重定向（HTTP %d），已拒绝跟随", resp.StatusCode)
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		// Error bodies are small JSON documents; cap the read so a proxy
+		// streaming HTML cannot flood memory.
+		payload, readErr := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+		if readErr != nil {
+			return 0, nil, fmt.Errorf("读取响应失败：%w", readErr)
+		}
+		return 0, nil, parseError(resp.StatusCode, payload)
+	}
+	written, err := io.Copy(w, resp.Body)
+	if err != nil {
+		return written, resp.Header, fmt.Errorf("读取下载流失败：%w", err)
+	}
+	return written, resp.Header, nil
 }
 
 // WithQuery appends encoded query values to path.
@@ -136,6 +182,10 @@ type Error struct {
 	Hint    string
 	Action  string
 	Details []Detail
+
+	// actionOverride replaces the computed next step; commands set it when the
+	// generic advice names the wrong surface (see OverrideAction).
+	actionOverride string
 }
 
 // Error implements error with a human-readable single line.
@@ -162,12 +212,21 @@ func (e *Error) HintText() string {
 		return "服务暂时不可用。"
 	case "E_ORIGIN_FORBIDDEN":
 		return "当前 origin 未被服务端允许。"
+	case "E_APP_NOT_CONFIGURED":
+		return "该应用还没有完成 Hive 侧配置（服务地址或凭据缺失）。"
+	case "E_APP_UPSTREAM_DENIED":
+		return "Hive 持有的应用凭据缺少该操作所需能力，或凭据已被吊销。"
+	case "E_APP_UNAVAILABLE":
+		return "应用服务暂时无法响应；Hive 其它功能不受影响。"
 	}
 	return strings.TrimSpace(e.Hint)
 }
 
 // ActionText returns the most actionable next step for this error.
 func (e *Error) ActionText() string {
+	if e.actionOverride != "" {
+		return e.actionOverride
+	}
 	switch e.Code {
 	case "E_UNAUTHENTICATED":
 		return "请运行 `hive auth login` 重新登录。"
@@ -178,9 +237,15 @@ func (e *Error) ActionText() string {
 	case "E_INITIAL_PASSWORD_EXPIRED":
 		return "请联系管理员重置初始密码。"
 	case "E_RATE_LIMITED":
-		return "请稍后重试。"
+		return "请稍后重试（服务端限流，退避后重试即可）。"
 	case "E_UNAVAILABLE":
 		return "请稍后重试；持续失败请联系管理员。"
+	case "E_APP_NOT_CONFIGURED":
+		return "请联系管理员在 Hive 侧完成该应用的 URL 与凭据配置后重试。"
+	case "E_APP_UPSTREAM_DENIED":
+		return "请联系管理员补充应用侧授权（例如技能库文件浏览能力）后重试。"
+	case "E_APP_UNAVAILABLE":
+		return "稍后重试；持续失败请联系管理员检查应用服务健康状态。"
 	case "E_ORIGIN_FORBIDDEN":
 		return "检查 `--origin` / `HIVE_ORIGIN` 与后端允许的 origin 配置。"
 	case "E_FORBIDDEN":
@@ -195,6 +260,29 @@ func (e *Error) ActionText() string {
 		return "用 `hive endpoints bandwidth` 查看额度，或先用 `hive endpoints revoke <id>` 释放不再使用的接入点。"
 	}
 	return strings.TrimSpace(e.Action)
+}
+
+// AddHint appends a command-scoped hint (for example the capability a route
+// needs) without discarding the server's own hint.
+func (e *Error) AddHint(hint string) {
+	hint = strings.TrimSpace(hint)
+	if hint == "" {
+		return
+	}
+	if existing := strings.TrimSpace(e.Hint); existing != "" {
+		e.Hint = existing + "；" + hint
+		return
+	}
+	e.Hint = hint
+}
+
+// OverrideAction replaces the generic next step with a command-specific one
+// (the generic "run the list command" text names endpoints, which is wrong for
+// the app surfaces).
+func (e *Error) OverrideAction(action string) {
+	if trimmed := strings.TrimSpace(action); trimmed != "" {
+		e.actionOverride = trimmed
+	}
 }
 
 func defaultMessage(code string) string {
@@ -227,6 +315,12 @@ func defaultMessage(code string) string {
 		return "服务暂时不可用"
 	case "E_INTERNAL":
 		return "服务内部错误"
+	case "E_APP_NOT_CONFIGURED":
+		return "该应用尚未接入 Hive"
+	case "E_APP_UPSTREAM_DENIED":
+		return "应用拒绝了本次访问"
+	case "E_APP_UNAVAILABLE":
+		return "应用暂时不可用，请稍后重试"
 	default:
 		return ""
 	}

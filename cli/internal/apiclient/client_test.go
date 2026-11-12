@@ -1,7 +1,12 @@
 package apiclient
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
@@ -75,5 +80,90 @@ func TestWithQuery(t *testing.T) {
 	}
 	if got := WithQuery("/api/audit", url.Values{}); got != "/api/audit" {
 		t.Fatalf("WithQuery empty = %q", got)
+	}
+}
+
+func TestFriendlyMessagesApps(t *testing.T) {
+	cases := map[string][]string{
+		"E_APP_NOT_CONFIGURED":  {"该应用尚未接入 Hive", "管理员"},
+		"E_APP_UPSTREAM_DENIED": {"应用拒绝了本次访问", "应用侧授权"},
+		"E_APP_UNAVAILABLE":     {"应用暂时不可用", "稍后重试"},
+		"E_RATE_LIMITED":        {"请求过于频繁", "稍后重试"},
+	}
+	for code, wants := range cases {
+		apiErr := &Error{Status: 503, Code: code}
+		text := apiErr.Error() + " " + apiErr.HintText() + " " + apiErr.ActionText()
+		for _, want := range wants {
+			if !strings.Contains(text, want) {
+				t.Fatalf("%s text = %q, missing %q", code, text, want)
+			}
+		}
+	}
+}
+
+func TestErrorHintAndActionOverrides(t *testing.T) {
+	apiErr := &Error{Status: 403, Code: "E_FORBIDDEN", Message: "此操作需要能力：skills:read",
+		Hint: "当前账号未被授予该能力"}
+	apiErr.AddHint("本命令需要 skills:read 能力。")
+	if got := apiErr.HintText(); !strings.Contains(got, "当前账号未被授予该能力") ||
+		!strings.Contains(got, "本命令需要 skills:read 能力") {
+		t.Fatalf("AddHint result = %q", got)
+	}
+
+	notFound := &Error{Status: 404, Code: "E_NOT_FOUND", Message: "不存在"}
+	notFound.OverrideAction("用 `hive skills catalog` 确认名称")
+	if got := notFound.ActionText(); got != "用 `hive skills catalog` 确认名称" {
+		t.Fatalf("OverrideAction result = %q", got)
+	}
+	// The server-provided action must stay reachable for codes without an
+	// override, otherwise error bodies lose their own next step.
+	plain := &Error{Status: 400, Code: "E_VALIDATION", Action: "修改后重试"}
+	if got := plain.ActionText(); got != "修改后重试" {
+		t.Fatalf("server action lost: %q", got)
+	}
+}
+
+func TestStreamCopiesBodyAndMapsErrors(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/ok":
+			w.Header().Set("Content-Type", "application/gzip")
+			_, _ = w.Write([]byte("tarball"))
+		case "/missing":
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"code":"E_NOT_FOUND","message":"不存在"}`))
+		default:
+			w.Header().Set("Location", "/elsewhere")
+			w.WriteHeader(http.StatusFound)
+		}
+	}))
+	t.Cleanup(server.Close)
+
+	client := New(server.URL, "token-value", server.Client(), "hive-cli/test")
+	var buffer bytes.Buffer
+	written, _, err := client.Stream(context.Background(), Request{Method: "GET", Path: "/ok"}, &buffer)
+	if err != nil {
+		t.Fatalf("Stream ok: %v", err)
+	}
+	if written != int64(len("tarball")) || buffer.String() != "tarball" {
+		t.Fatalf("written=%d body=%q", written, buffer.String())
+	}
+
+	var discarded bytes.Buffer
+	if _, _, err := client.Stream(context.Background(), Request{Method: "GET", Path: "/missing"}, &discarded); err == nil {
+		t.Fatal("expected *Error for a 404")
+	} else {
+		var apiErr *Error
+		if !errors.As(err, &apiErr) || apiErr.Code != "E_NOT_FOUND" {
+			t.Fatalf("err = %#v", err)
+		}
+	}
+	if discarded.Len() != 0 {
+		t.Fatalf("error body must not reach the writer: %q", discarded.String())
+	}
+
+	if _, _, err := client.Stream(context.Background(), Request{Method: "GET", Path: "/redirect"}, &discarded); err == nil {
+		t.Fatal("redirects must be refused")
 	}
 }
