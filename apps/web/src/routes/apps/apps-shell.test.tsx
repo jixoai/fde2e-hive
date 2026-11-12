@@ -6,7 +6,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen } from "@testing-library/react";
-import { MemoryRouter } from "react-router";
+import { MemoryRouter, Route, Routes } from "react-router";
 
 import type { Capability } from "@/lib/api";
 import { ScopeProvider } from "@/lib/scope";
@@ -26,14 +26,18 @@ function stubMe(capabilities: Capability[]): void {
   });
 }
 
-function renderApp(element: React.ReactNode) {
+function renderApp(element: React.ReactNode, route = "/", path = "/*") {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
   return render(
     <QueryClientProvider client={queryClient}>
-      <MemoryRouter initialEntries={["/"]}>
-        <ScopeProvider isAdmin={false}>{element}</ScopeProvider>
+      <MemoryRouter initialEntries={[route]}>
+        <ScopeProvider isAdmin={false}>
+          <Routes>
+            <Route path={path} element={element} />
+          </Routes>
+        </ScopeProvider>
       </MemoryRouter>
     </QueryClientProvider>,
   );
@@ -55,22 +59,44 @@ describe("应用路由路径契约", () => {
 });
 
 describe("错误监控容器 /apps/bugsink", () => {
-  it("具备 bugtracker:read：渲染页头与「正在接入」占位", async () => {
-    stubMe([capability("bugtracker:read")]);
-    renderApp(<BugsinkApp />);
+  it("具备 bugtracker:read：index 渲染项目列表（非占位）", async () => {
+    mountApi((url) => {
+      if (url.startsWith("/api/auth/me")) {
+        return json({ ...makeMe(), capabilities: [capability("bugtracker:read")] });
+      }
+      if (url.startsWith("/api/apps/bugsink/projects")) {
+        return json({
+          items: [
+            {
+              id: 7,
+              slug: "omni-web",
+              name: "Omni Web",
+              visibility: "private",
+              digestedEventCount: 3,
+              storedEventCount: 2,
+            },
+          ],
+        });
+      }
+      throw new Error(`unexpected request: ${url}`);
+    });
+    renderApp(<BugsinkApp />, "/apps/bugsink", "/apps/bugsink/*");
 
     expect(await screen.findByRole("heading", { name: "错误监控" })).toBeInTheDocument();
-    expect(await screen.findByText("错误监控正在接入")).toBeInTheDocument();
+    expect(await screen.findByText("Omni Web")).toBeInTheDocument();
     expect(screen.queryByText("权限不足")).not.toBeInTheDocument();
   });
 
-  it("无能力（直接 URL 访问）：就地「权限不足」，不渲染占位内容", async () => {
-    stubMe([]);
-    renderApp(<BugsinkApp />);
+  it("无能力（直接 URL 访问）：就地权限态且不请求项目接口", async () => {
+    const api = mountApi((url) => {
+      if (url.startsWith("/api/auth/me")) return json({ ...makeMe(), capabilities: [] });
+      throw new Error(`unexpected request: ${url}`);
+    });
+    renderApp(<BugsinkApp />, "/apps/bugsink", "/apps/bugsink/*");
 
-    expect(await screen.findByText("权限不足")).toBeInTheDocument();
+    expect(await screen.findByText("当前账号没有错误监控权限")).toBeInTheDocument();
     expect(screen.getByText(/读取错误监控/)).toBeInTheDocument();
-    expect(screen.queryByText("错误监控正在接入")).not.toBeInTheDocument();
+    expect(api.calls.some((call) => call.includes("/api/apps/bugsink"))).toBe(false);
   });
 });
 

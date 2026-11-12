@@ -159,6 +159,31 @@ function byCode(code: string, retryAfterSec: number | null): ErrorInfo | null {
         code,
         message: "内容不存在或已被删除",
       };
+    /* 应用集成（Bugsink/Skills BFF）：上游错误原文不上一级视图，只给影响面与下一步。 */
+    case "E_APP_NOT_CONFIGURED":
+      return {
+        title: "应用尚未接入",
+        hint: "该应用还没有完成 Hive 侧配置；请联系管理员开通后再回来。",
+        action: "contact",
+        code,
+        message: "该应用尚未接入 Hive",
+      };
+    case "E_APP_UNAVAILABLE":
+      return {
+        title: "应用暂时不可用",
+        hint: "应用服务暂时无法响应；Hive 其它功能不受影响，请稍后重试。",
+        action: "retry",
+        code,
+        message: "应用暂时不可用，请稍后重试",
+      };
+    case "E_APP_UPSTREAM_DENIED":
+      return {
+        title: "应用拒绝了本次访问",
+        hint: "Hive 的应用凭据缺少该操作所需能力；请联系管理员补充应用侧授权。",
+        action: "contact",
+        code,
+        message: "应用拒绝了本次访问",
+      };
     default:
       return null;
   }

@@ -19,7 +19,8 @@ export default defineConfig({
     // 缺省只放行 localhost → 裸域访问被 Vite 403「Blocked request」拦下。
     allowedHosts: ["localhost", "127.0.0.1", ".fde2e.com"],
     proxy: {
-      "/api": "http://127.0.0.1:15433",
+      // E2E 取证：`HIVE_API_TARGET` 指向只读 mock BFF（默认保持本地后端 15433）。
+      "/api": process.env.HIVE_API_TARGET ?? "http://127.0.0.1:15433",
     },
   },
 });
