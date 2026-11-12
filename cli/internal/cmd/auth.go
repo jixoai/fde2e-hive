@@ -62,7 +62,8 @@ CLI 在本机 127.0.0.1 随机端口启动回环监听，生成 state 与 PKCE S
 code + codeVerifier 调 POST /api/cli/token 换取令牌，并以 /api/auth/me
 校验后写入系统凭据存储（不可用时回退 ~/.hive/credentials.json，0600）。
 
-CI / 无浏览器环境可用 --token-stdin 从标准输入读取令牌。`,
+CI / 无浏览器环境可用 --token-stdin 从标准输入读取令牌；完全避免系统钥匙串
+（例如 macOS 无 TTY 时的授权弹窗）可设 HIVE_CREDENTIAL_STORE=file。`,
 		Args: noArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return a.runLogin(cmd.Context(), options)

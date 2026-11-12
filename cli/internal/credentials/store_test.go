@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 )
@@ -207,5 +208,251 @@ func TestCredentialExpired(t *testing.T) {
 	}
 	if (Credential{ExpiresAt: "not-a-time"}).Expired(now) {
 		t.Fatal("malformed expiry must not be treated as expired")
+	}
+}
+
+func TestParseMode(t *testing.T) {
+	cases := []struct {
+		raw     string
+		want    Mode
+		wantErr bool
+	}{
+		{"", ModeAuto, false},
+		{"auto", ModeAuto, false},
+		{" AUTO ", ModeAuto, false},
+		{"file", ModeFile, false},
+		{" File\n", ModeFile, false},
+		{"keychain", ModeKeychain, false},
+		{"KEYCHAIN", ModeKeychain, false},
+		{"keyring", "", true},
+		{"flie", "", true},
+	}
+	for _, testCase := range cases {
+		got, err := ParseMode(testCase.raw)
+		if testCase.wantErr {
+			if err == nil {
+				t.Errorf("ParseMode(%q) error = nil, want an error", testCase.raw)
+				continue
+			}
+			if !strings.Contains(err.Error(), EnvStore) || !strings.Contains(err.Error(), "file") {
+				t.Errorf("ParseMode(%q) error %q should name %s and the valid values", testCase.raw, err, EnvStore)
+			}
+			continue
+		}
+		if err != nil || got != testCase.want {
+			t.Errorf("ParseMode(%q) = (%q, %v), want %q", testCase.raw, got, err, testCase.want)
+		}
+	}
+}
+
+// stubPlatformStore swaps the OS backend constructor for one test and counts
+// how often it runs.
+func stubPlatformStore(t *testing.T, store Store) *int {
+	t.Helper()
+	calls := 0
+	original := platformStoreFactory
+	platformStoreFactory = func() Store {
+		calls++
+		return store
+	}
+	t.Cleanup(func() { platformStoreFactory = original })
+	return &calls
+}
+
+// assertFileOnly checks that store is the 0600 file backend and that neither
+// construction nor use reached the injected platform backend.
+func assertFileOnly(t *testing.T, store Store, home string, primary *fakeStore, calls *int) {
+	t.Helper()
+	file, ok := store.(*FileStore)
+	if !ok {
+		t.Fatalf("store type = %T, want *FileStore", store)
+	}
+	if file.Path != DefaultPath(home) {
+		t.Fatalf("file path = %q, want %q", file.Path, DefaultPath(home))
+	}
+	if *calls != 0 {
+		t.Fatalf("platform backend constructed %d times in file mode, want 0", *calls)
+	}
+	if err := store.Set("default", Credential{Token: "file-token"}); err != nil {
+		t.Fatalf("Set: %v", err)
+	}
+	if *calls != 0 || primary.setCalls != 0 || primary.deleteCalls != 0 {
+		t.Fatalf("file mode touched the platform backend (factory=%d set=%d delete=%d)",
+			*calls, primary.setCalls, primary.deleteCalls)
+	}
+	cred, found, err := store.Get("default")
+	if err != nil || !found || cred.Token != "file-token" {
+		t.Fatalf("Get = (%#v, %v, %v)", cred, found, err)
+	}
+	if err := store.Delete("default"); err != nil {
+		t.Fatalf("Delete: %v", err)
+	}
+	if _, err := os.Stat(file.Path); !os.IsNotExist(err) {
+		t.Fatalf("file mode should remove the credential file after the last delete, stat err=%v", err)
+	}
+}
+
+func TestFileModeNeverTouchesPlatformStore(t *testing.T) {
+	primary := newFakeStore()
+	calls := stubPlatformStore(t, primary)
+	home := t.TempDir()
+
+	store, err := New(home, ModeFile)
+	if err != nil {
+		t.Fatalf("New(file): %v", err)
+	}
+	assertFileOnly(t, store, home, primary, calls)
+}
+
+func TestNewFromEnvFileModeNeverTouchesPlatformStore(t *testing.T) {
+	primary := newFakeStore()
+	calls := stubPlatformStore(t, primary)
+	home := t.TempDir()
+
+	store, err := NewFromEnv(home, func(key string) string {
+		if key == EnvStore {
+			return "file"
+		}
+		return ""
+	})
+	if err != nil {
+		t.Fatalf("NewFromEnv(file): %v", err)
+	}
+	assertFileOnly(t, store, home, primary, calls)
+}
+
+func TestAutoModeKeepsHybridBehavior(t *testing.T) {
+	primary := newFakeStore()
+	stubPlatformStore(t, primary)
+	home := t.TempDir()
+
+	store, err := New(home, ModeAuto)
+	if err != nil {
+		t.Fatalf("New(auto): %v", err)
+	}
+	hybrid, ok := store.(*Hybrid)
+	if !ok || hybrid.Primary != primary {
+		t.Fatalf("auto store = %#v, want a Hybrid over the injected platform backend", store)
+	}
+	if _, ok := NewDefault(home).(*Hybrid); !ok {
+		t.Fatalf("NewDefault = %T, want *Hybrid when a platform backend exists", NewDefault(home))
+	}
+
+	// No platform backend: auto degrades to the file store (previous behavior).
+	stubPlatformStore(t, nil)
+	store, err = New(home, ModeAuto)
+	if err != nil {
+		t.Fatalf("New(auto without platform): %v", err)
+	}
+	if _, ok := store.(*FileStore); !ok {
+		t.Fatalf("auto store without a platform backend = %T, want *FileStore", store)
+	}
+	if _, ok := NewDefault(home).(*FileStore); !ok {
+		t.Fatalf("NewDefault without a platform backend = %T, want *FileStore", NewDefault(home))
+	}
+}
+
+func TestNewFromEnvDefaultsToAutoMode(t *testing.T) {
+	primary := newFakeStore()
+	calls := stubPlatformStore(t, primary)
+	home := t.TempDir()
+
+	lookups := map[string]func(string) string{
+		"unset": func(string) string { return "" },
+		"nil":   nil,
+		"auto": func(key string) string {
+			if key == EnvStore {
+				return "auto"
+			}
+			return ""
+		},
+	}
+	for name, getenv := range lookups {
+		store, err := NewFromEnv(home, getenv)
+		if err != nil {
+			t.Fatalf("%s: NewFromEnv: %v", name, err)
+		}
+		if _, ok := store.(*Hybrid); !ok {
+			t.Fatalf("%s: store = %T, want *Hybrid", name, store)
+		}
+	}
+	if *calls != len(lookups) {
+		t.Fatalf("platform backend constructed %d times, want %d", *calls, len(lookups))
+	}
+}
+
+func TestNewFromEnvRejectsUnknownMode(t *testing.T) {
+	calls := stubPlatformStore(t, newFakeStore())
+
+	_, err := NewFromEnv(t.TempDir(), func(key string) string {
+		if key == EnvStore {
+			return "flie"
+		}
+		return ""
+	})
+	if err == nil {
+		t.Fatal("unknown HIVE_CREDENTIAL_STORE value must be rejected")
+	}
+	if !strings.Contains(err.Error(), EnvStore) || !strings.Contains(err.Error(), "flie") {
+		t.Fatalf("error = %v, want the variable name and the rejected value", err)
+	}
+	if *calls != 0 {
+		t.Fatalf("unknown mode constructed the platform backend %d times, want 0", *calls)
+	}
+}
+
+func TestNewRejectsUnknownMode(t *testing.T) {
+	calls := stubPlatformStore(t, newFakeStore())
+	if _, err := New(t.TempDir(), Mode("keyring")); err == nil {
+		t.Fatal("New with an unknown mode must fail")
+	}
+	if *calls != 0 {
+		t.Fatalf("unknown mode constructed the platform backend %d times, want 0", *calls)
+	}
+}
+
+func TestKeychainModeForcesPlatformBackend(t *testing.T) {
+	primary := newFakeStore()
+	calls := stubPlatformStore(t, primary)
+	home := t.TempDir()
+
+	store, err := New(home, ModeKeychain)
+	if err != nil {
+		t.Fatalf("New(keychain): %v", err)
+	}
+	if *calls != 1 {
+		t.Fatalf("platform backend constructed %d times, want 1", *calls)
+	}
+	if store != Store(primary) {
+		t.Fatalf("keychain store = %T, want the platform backend itself (no file fallback)", store)
+	}
+	if err := store.Set("default", Credential{Token: "os-token"}); err != nil {
+		t.Fatalf("Set: %v", err)
+	}
+	if primary.setCalls != 1 || primary.creds["default"].Token != "os-token" {
+		t.Fatalf("platform writes = %d, creds = %#v", primary.setCalls, primary.creds)
+	}
+	if _, err := os.Stat(DefaultPath(home)); !os.IsNotExist(err) {
+		t.Fatalf("keychain mode must not write the fallback file, stat err=%v", err)
+	}
+}
+
+func TestKeychainModeFailsWithoutPlatformBackend(t *testing.T) {
+	calls := stubPlatformStore(t, nil)
+	home := t.TempDir()
+
+	if _, err := New(home, ModeKeychain); err == nil {
+		t.Fatal("New(keychain) without a platform backend must fail instead of falling back")
+	}
+	if _, err := NewFromEnv(home, func(key string) string {
+		if key == EnvStore {
+			return "keychain"
+		}
+		return ""
+	}); err == nil {
+		t.Fatal("HIVE_CREDENTIAL_STORE=keychain without a platform backend must fail")
+	}
+	if *calls != 2 {
+		t.Fatalf("platform backend constructed %d times, want 2", *calls)
 	}
 }

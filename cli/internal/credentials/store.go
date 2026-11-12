@@ -8,6 +8,12 @@
 //
 // Token material is never printed by this package; errors only mention the
 // failing operation and the backend name.
+//
+// HIVE_CREDENTIAL_STORE selects the backend: "auto" (default) prefers the OS
+// store and falls back to the 0600 file, "file" forces the 0600 file without
+// ever touching the OS store (CI, no TTY, sandboxed agents where a Keychain
+// prompt would hang), and "keychain" forces the OS store and fails on a
+// platform without one instead of silently falling back.
 package credentials
 
 import (
@@ -15,6 +21,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 )
 
@@ -27,7 +34,39 @@ const (
 	SchemaVersion = 1
 	// ServiceName is the OS keychain service identifier.
 	ServiceName = "com.fde2e.hive.cli"
+	// EnvStore selects the credential backend: auto (default), file, keychain.
+	EnvStore = "HIVE_CREDENTIAL_STORE"
 )
+
+// Mode is the backend selection carried by HIVE_CREDENTIAL_STORE.
+type Mode string
+
+const (
+	// ModeAuto prefers the OS credential store and falls back to the 0600 file.
+	ModeAuto Mode = "auto"
+	// ModeFile forces the 0600 file and never touches the OS credential store.
+	ModeFile Mode = "file"
+	// ModeKeychain forces the OS credential store and never falls back.
+	ModeKeychain Mode = "keychain"
+)
+
+// ParseMode normalizes a raw HIVE_CREDENTIAL_STORE value. An empty value means
+// ModeAuto; anything else must be auto, file or keychain (case-insensitive,
+// surrounding space ignored). Unknown values are rejected instead of silently
+// selecting the platform backend: a typo must not reintroduce the Keychain
+// prompt that the variable exists to avoid.
+func ParseMode(raw string) (Mode, error) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "", string(ModeAuto):
+		return ModeAuto, nil
+	case string(ModeFile):
+		return ModeFile, nil
+	case string(ModeKeychain):
+		return ModeKeychain, nil
+	default:
+		return "", fmt.Errorf("%s 取值无效：%q（可用：auto、file、keychain）", EnvStore, raw)
+	}
+}
 
 // Credential is the stored material for one profile. Token is the only
 // secret; every other field is advisory metadata used by `auth whoami` and
@@ -68,15 +107,54 @@ func DefaultPath(home string) string {
 	return filepath.Join(home, DirName, FileName)
 }
 
+// platformStoreFactory builds the OS credential backend for the current
+// platform (nil when unavailable). Tests replace it to assert which modes touch
+// the platform store at all.
+var platformStoreFactory = newPlatformStore
+
 // NewDefault builds the hybrid store: platform backend first, 0600 file as
 // fallback. home supplies the fallback file location.
 func NewDefault(home string) Store {
 	file := &FileStore{Path: DefaultPath(home)}
-	primary := newPlatformStore()
+	primary := platformStoreFactory()
 	if primary == nil {
 		return file
 	}
 	return &Hybrid{Primary: primary, File: file}
+}
+
+// New builds the store for an explicit mode. ModeAuto never fails; ModeKeychain
+// fails when this platform has no backend, and ModeFile never constructs the
+// platform backend at all.
+func New(home string, mode Mode) (Store, error) {
+	switch mode {
+	case "", ModeAuto:
+		return NewDefault(home), nil
+	case ModeFile:
+		return NewFileStore(DefaultPath(home)), nil
+	case ModeKeychain:
+		primary := platformStoreFactory()
+		if primary == nil {
+			return nil, fmt.Errorf("%s=keychain 需要系统凭据后端，但当前平台不可用；请改用 %s=file 或 auto", EnvStore, EnvStore)
+		}
+		return primary, nil
+	default:
+		return nil, fmt.Errorf("%s 取值无效：%q（可用：auto、file、keychain）", EnvStore, mode)
+	}
+}
+
+// NewFromEnv builds the store selected by HIVE_CREDENTIAL_STORE. getenv is
+// injected so callers control the lookup (the CLI passes its App environment).
+func NewFromEnv(home string, getenv func(string) string) (Store, error) {
+	raw := ""
+	if getenv != nil {
+		raw = getenv(EnvStore)
+	}
+	mode, err := ParseMode(raw)
+	if err != nil {
+		return nil, err
+	}
+	return New(home, mode)
 }
 
 // FileStore is the 0600 JSON fallback backend.

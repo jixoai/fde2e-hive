@@ -22,7 +22,12 @@ func newConfigCommand(a *App) *cobra.Command {
   profiles.<name>.output     该 profile 的输出格式
   profiles.<name>.timeout    该 profile 的请求超时
 
-未知键会原样保留，但注释不会保留（TOML 库限制）。`,
+未知键会原样保留，但注释不会保留（TOML 库限制）。
+
+凭据后端由环境变量选择（不属于 config.toml）：
+  HIVE_CREDENTIAL_STORE=auto      默认：优先系统钥匙串，不可用时回退 ~/.hive/credentials.json（0600）
+  HIVE_CREDENTIAL_STORE=file      强制 0600 文件，不触碰钥匙串（CI / 无 TTY 环境）
+  HIVE_CREDENTIAL_STORE=keychain  强制系统凭据后端，平台无后端时直接报错（不回退）`,
 	}
 	command.AddCommand(
 		&cobra.Command{

@@ -166,7 +166,11 @@ func (a *App) credentialStore() (credentials.Store, error) {
 	if err != nil {
 		return nil, fmt.Errorf("无法定位用户主目录：%w", err)
 	}
-	a.CredStore = credentials.NewDefault(home)
+	store, err := credentials.NewFromEnv(home, a.env)
+	if err != nil {
+		return nil, err
+	}
+	a.CredStore = store
 	return a.CredStore, nil
 }
 

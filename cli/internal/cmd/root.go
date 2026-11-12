@@ -10,6 +10,8 @@ const rootLong = `FDE2E Hive 命令行客户端。
 
 配置文件：~/.hive/config.toml（可用 --config 覆盖）
 凭据存储：系统钥匙串；不可用时回退 ~/.hive/credentials.json（0600）
+          环境变量 HIVE_CREDENTIAL_STORE=auto|file|keychain 可强制后端
+          （file 不触碰钥匙串，适合 CI / 无 TTY 环境）
 
 常用命令：
   hive auth login                 浏览器授权（本机回环 + PKCE S256）

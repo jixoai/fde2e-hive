@@ -57,6 +57,7 @@ origin = "https://hive.acme.example"
 | origin | `--origin` > `HIVE_ORIGIN` > `profiles.<profile>.origin` > `https://hive.fde2e.com` |
 | 输出格式 | `-o/--output` > `HIVE_OUTPUT` > `profiles.<profile>.output` > `output` > 命令默认值 |
 | 超时 | `profiles.<profile>.timeout` > `timeout` > `30s` |
+| 凭据后端 | `HIVE_CREDENTIAL_STORE`（`auto`/`file`/`keychain`，未设置＝`auto`）> 平台探测 |
 
 ```bash
 hive config path
@@ -100,10 +101,12 @@ CLI                                                 浏览器 / Hive 控制台
 - CI / 无浏览器：
 
   ```bash
-  printf '%s' "$HIVE_TOKEN" | hive auth login --token-stdin
+  printf '%s' "$HIVE_TOKEN" | HIVE_CREDENTIAL_STORE=file hive auth login --token-stdin
   ```
 
   手动令牌没有 token id，`logout` 只能清除本地；吊销请在网页端操作。
+  CI、容器或无 TTY 环境请同时设 `HIVE_CREDENTIAL_STORE=file`：macOS 上
+  `security` 写 Keychain 会弹授权框，没有可交互会话时会挂起。
 
 ## 凭据存储
 
@@ -119,6 +122,21 @@ CLI                                                 浏览器 / Hive 控制台
 - 令牌不会出现在 stdout/stderr/错误信息中；`whoami` 只输出账号、角色、能力与令牌元数据。
 - macOS 的 `security add-generic-password` 通过命令行参数写入，短时间内可能出现在同机
   进程列表中；这是该 CLI 的已知限制，文件回退路径不存在此问题。
+
+### 选择后端：`HIVE_CREDENTIAL_STORE`
+
+环境变量优先于平台探测（未设置等同 `auto`）：
+
+| 值 | 行为 |
+|---|---|
+| `auto`（默认） | 优先系统凭据后端；不可用或操作失败时回退 `~/.hive/credentials.json`（`0600`） |
+| `file` | 只用 `~/.hive/credentials.json`（`0600`），**完全不触碰**钥匙串——CI / 无 TTY / 沙箱 Agent |
+| `keychain` | 只用系统凭据后端（Keychain / secret-service / Credential Manager）；当前平台没有后端时**直接报错**，不回退文件 |
+
+- 对 `auth login`、`auth whoami`、`auth logout` 以及所有需要凭据的命令生效。
+- 取值大小写不敏感、忽略首尾空格；**其它取值直接报错**（退出码 1）并列出可用值，
+  不会静默回退到钥匙串——拼写错误正是要避免的「CI 里弹 Keychain 授权框」。
+- `keychain` 不做文件回退：写入失败原样报错，避免「以为写进钥匙串、其实落在文件」的假象。
 
 ## 命令
 
@@ -462,6 +480,8 @@ go test ./... -race -count=1
 
 测试使用临时 HOME、临时配置与 `httptest` 模拟 `/api/cli/token`、`/api/auth/me`；
 登录测试通过注入的浏览器打开器直接回跳回调地址，不启动真实浏览器、不接触真实钥匙串。
+凭据后端用注入的假平台后端断言 `HIVE_CREDENTIAL_STORE=file` 全程不构建、不调用钥匙串，
+并覆盖 `auto` 行为不变、`keychain` 强制平台与无后端报错、未知取值报错。
 接入点与管理面命令用 `httptest` 覆盖成功/401/403/404/409/503、`--yes` 拦截、
 交互确认、一次性凭据只打印一次、`--config-out`/`--token-out` 的 0600 权限，
 以及「目标不可写时不发起创建请求」的预检。
