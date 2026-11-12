@@ -130,6 +130,10 @@ sudo docker compose ... run --rm -T --no-deps \
   浏览器只访问 `GET /api/webrtc/ice`（登录态），`TURN_SECRET` 永不进入 api 容器。
   **上线待办**：重建 api 镜像（新 tag）→ `docker compose ... up -d api` → 登录态冒烟
   `/api/webrtc/ice`；缺 `SERVICE_SECRET` 时接口按 503 明确失败并启动告警。
+- 应用 BFF（Bugsink / Skills 上游）：在生产 `/opt/fde2e/hive/.env` 配 `BUGSINK_URL`/`BUGSINK_TOKEN`/
+  `BUGSINK_WEBHOOK_SECRET`、`SKILLS_PUBLIC_URL`/`SKILLS_ADMIN_URL`/`SKILLS_BFF_USER`/`SKILLS_BFF_PASS`/
+  `SKILLS_ADMIN_USER`/`SKILLS_ADMIN_PASS`（compose 全部 `${KEY:-}` 可选，缺失只让对应路由 503，
+  不影响 Hive 启动）；改完必须 `docker compose ... up -d api` 重建 api 容器才生效。
 
 ## 3. DNS
 

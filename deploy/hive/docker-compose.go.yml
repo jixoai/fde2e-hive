@@ -76,6 +76,17 @@ services:
       WEB_ORIGINS: ${WEB_ORIGINS:-https://hive.fde2e.com}
       TRUST_PROXY: "true"
       DB_POOL_MAX: "4"
+      # 应用 BFF 配置（Bugsink / Skills 上游，openspec hive-app-integrations §4）。
+      # 全部可选：缺失时对应路由返回 503 E_APP_NOT_CONFIGURED，不影响 Hive 启动。
+      BUGSINK_URL: ${BUGSINK_URL:-}
+      BUGSINK_TOKEN: ${BUGSINK_TOKEN:-}
+      BUGSINK_WEBHOOK_SECRET: ${BUGSINK_WEBHOOK_SECRET:-}
+      SKILLS_PUBLIC_URL: ${SKILLS_PUBLIC_URL:-}
+      SKILLS_ADMIN_URL: ${SKILLS_ADMIN_URL:-}
+      SKILLS_BFF_USER: ${SKILLS_BFF_USER:-}
+      SKILLS_BFF_PASS: ${SKILLS_BFF_PASS:-}
+      SKILLS_ADMIN_USER: ${SKILLS_ADMIN_USER:-}
+      SKILLS_ADMIN_PASS: ${SKILLS_ADMIN_PASS:-}
       # 内存硬门（design §7）：软限触发 GC，超限不 OOM
       GOMEMLIMIT: 24MiB
       GOGC: "50"
