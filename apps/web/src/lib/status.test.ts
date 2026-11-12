@@ -45,6 +45,13 @@ const EXPECTED: Record<StatusKind, ExpectedEntry[]> = {
     { value: "inherited", tone: "info", label: "继承" },
     { value: "revoked", tone: "danger", label: "已回收" },
   ],
+  skill: [
+    { value: "published", tone: "success", label: "已发布" },
+    { value: "scanned", tone: "info", label: "待发布" },
+    { value: "draft", tone: "neutral", label: "草稿" },
+    { value: "deprecated", tone: "warning", label: "已废弃" },
+    { value: "revoked", tone: "danger", label: "已吊销" },
+  ],
 };
 
 const KINDS = Object.keys(EXPECTED) as StatusKind[];

@@ -18,7 +18,8 @@ export type StatusKind =
   | "token"
   | "account"
   | "invite"
-  | "capability";
+  | "capability"
+  | "skill";
 
 export type StatusMeta = {
   tone: StatusTone;
@@ -69,6 +70,15 @@ const STATUS: Record<StatusKind, Record<string, StatusMeta>> = {
     expired: { tone: "warning", label: "已过期", description: "已到有效期，不再生效。" },
     inherited: { tone: "info", label: "继承", description: "来自父账号的继承能力。" },
     revoked: { tone: "danger", label: "已回收", description: "已从账号移除。" },
+  },
+  // 技能包生命周期（上游 state）＋撤回事实：revokedAt 优先于 state（见 skills-api
+  // `effectiveSkillState`），因此「已撤回但 state 仍是 published」不会显示为已发布。
+  skill: {
+    published: { tone: "success", label: "已发布", description: "该版本已发布，可按获取路径取得。" },
+    scanned: { tone: "info", label: "待发布", description: "安全扫描已完成，等待治理发布。" },
+    draft: { tone: "neutral", label: "草稿", description: "尚未完成扫描，不在目录中展示。" },
+    deprecated: { tone: "warning", label: "已废弃", description: "仍可读取，但已标记为不再推荐。" },
+    revoked: { tone: "danger", label: "已吊销", description: "已撤回，不再作为可用技能提供。" },
   },
 };
 

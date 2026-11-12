@@ -101,21 +101,29 @@ describe("错误监控容器 /apps/bugsink", () => {
 });
 
 describe("技能库容器 /apps/skills", () => {
-  it("具备 skills:read：渲染页头与「正在接入」占位", async () => {
-    stubMe([capability("skills:read")]);
+  it("具备 skills:read：渲染技能库目录（空目录给引导式空态）", async () => {
+    mountApi((url) => {
+      if (url.startsWith("/api/auth/me")) {
+        return json({ ...makeMe(), capabilities: [capability("skills:read")] });
+      }
+      if (url.startsWith("/api/apps/skills/catalog")) {
+        return json({ items: [], total: 0, page: 1, pageSize: 20 });
+      }
+      throw new Error(`unexpected request: ${url}`);
+    });
     renderApp(<SkillsApp />);
 
     expect(await screen.findByRole("heading", { name: "技能库" })).toBeInTheDocument();
-    expect(await screen.findByText("技能库正在接入")).toBeInTheDocument();
+    expect(await screen.findByText("技能库还没有已发布的技能")).toBeInTheDocument();
     expect(screen.queryByText("权限不足")).not.toBeInTheDocument();
   });
 
-  it("无能力（直接 URL 访问）：就地「权限不足」，不渲染占位内容", async () => {
+  it("无能力（直接 URL 访问）：就地「权限不足」，不渲染目录内容", async () => {
     stubMe([capability("bugtracker:read")]);
     renderApp(<SkillsApp />);
 
     expect(await screen.findByText("权限不足")).toBeInTheDocument();
     expect(screen.getByText(/浏览技能库/)).toBeInTheDocument();
-    expect(screen.queryByText("技能库正在接入")).not.toBeInTheDocument();
+    expect(screen.queryByText("技能库还没有已发布的技能")).not.toBeInTheDocument();
   });
 });
