@@ -21,7 +21,7 @@ import { Toolbar } from "@/components/blocks/toolbar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
-import { Item, ItemActions, ItemContent, ItemDescription, ItemTitle } from "@/components/ui/item";
+import { Item, ItemContent, ItemDescription, ItemTitle } from "@/components/ui/item";
 import { Spinner } from "@/components/ui/spinner";
 import {
   Table,
@@ -174,7 +174,7 @@ function ProjectsView() {
             </Button>
           </Toolbar>
         }
-        isEmpty={items.length === 0}
+        isEmpty={projects.isPending || projects.isError || items.length === 0}
         footer={
           <p className="text-xs text-muted-foreground">
             共 {formatCount(items.length)} 个项目
@@ -207,7 +207,12 @@ function ProjectsView() {
           ) : (
             <MobileCardList>
               {rows.map((project) => (
-                <Item variant="outline" key={project.id}>
+                <Item
+                  variant="outline"
+                  key={project.id}
+                  className="cursor-pointer"
+                  onClick={() => navigate(issuesPathForProject(project))}
+                >
                   <ItemContent className="min-w-0">
                     <ItemTitle className="min-w-0 truncate">
                       <Link
@@ -231,17 +236,10 @@ function ProjectsView() {
                       </span>
                     </div>
                   </ItemContent>
-                  <ItemActions>
-                    <Button
-                      variant="ghost"
-                      size="icon-lg"
-                      aria-label={`查看 ${project.name} 的问题`}
-                      render={<Link to={issuesPathForProject(project)} />}
-                      nativeButton={false}
-                    >
-                      <ChevronRightIcon />
-                    </Button>
-                  </ItemActions>
+                  <ChevronRightIcon
+                    aria-hidden="true"
+                    className="mt-1 size-4 shrink-0 self-start text-muted-foreground"
+                  />
                 </Item>
               ))}
             </MobileCardList>

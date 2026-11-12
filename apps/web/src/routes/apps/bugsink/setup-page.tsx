@@ -339,7 +339,11 @@ function BugsinkSetupView() {
                   </CardDescription>
                 </CardHeader>
                 <CardContent>
-                  {setup.isPending || !setup.data ? (
+                  {setup.isError ? (
+                    <p className="text-sm text-muted-foreground">
+                      DSN 还没有取到，先在上一步重试；片段会带上真实 DSN，这里不展示占位值。
+                    </p>
+                  ) : setup.isPending || !setup.data ? (
                     <Skeleton className="h-64 w-full rounded-xl" />
                   ) : (
                     <Tabs

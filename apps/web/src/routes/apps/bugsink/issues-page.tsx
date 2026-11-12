@@ -38,7 +38,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
-import { Item, ItemActions, ItemContent, ItemDescription, ItemTitle } from "@/components/ui/item";
+import { Item, ItemContent, ItemDescription, ItemTitle } from "@/components/ui/item";
 import {
   Select,
   SelectContent,
@@ -461,8 +461,9 @@ function IssuesView() {
             ) : null}
           </>
         }
-        isEmpty={rows.length === 0 && !query.isPending && !query.isError}
+        isEmpty={query.isPending || query.isError || rows.length === 0}
         footer={
+          query.isError ? undefined : (
           <div className="flex flex-wrap items-center justify-between gap-2">
             <p className="text-xs text-muted-foreground">
               已载入 {formatCount(rows.length)} 条
@@ -483,6 +484,7 @@ function IssuesView() {
               </Button>
             ) : null}
           </div>
+          )
         }
       >
         {query.isError ? (
@@ -507,18 +509,26 @@ function IssuesView() {
               {rows.map((issue) => {
                 const checked = selected.has(issue.friendlyId);
                 return (
-                  <Item variant="outline" key={issue.id}>
+                  <Item
+                    variant="outline"
+                    key={issue.id}
+                    className="cursor-pointer"
+                    onClick={() => navigate(issueDetailPath(issue.friendlyId))}
+                  >
                     <ItemContent className="min-w-0">
                       <div className="flex min-w-0 items-start gap-2">
                         {canTriage ? (
-                          <Checkbox
-                            checked={checked}
-                            onCheckedChange={() => toggleOne(issue.friendlyId)}
-                            aria-label={`选择 ${issue.friendlyId}`}
-                            className="mt-1"
-                          />
+                          <span onClick={(event) => event.stopPropagation()}>
+                            {/* 触控热区 44px：只扩命中区，不改官方勾选件几何 */}
+                            <Checkbox
+                              checked={checked}
+                              onCheckedChange={() => toggleOne(issue.friendlyId)}
+                              aria-label={`选择 ${issue.friendlyId}`}
+                              className="mt-1 after:-inset-3.5"
+                            />
+                          </span>
                         ) : null}
-                        <div className="flex min-w-0 flex-col gap-1">
+                        <div className="flex min-w-0 flex-1 flex-col gap-1">
                           <ItemTitle className="min-w-0">
                             <Link
                               to={issueDetailPath(issue.friendlyId)}
@@ -554,17 +564,10 @@ function IssuesView() {
                         <ReleaseBadge issue={issue} />
                       </div>
                     </ItemContent>
-                    <ItemActions>
-                      <Button
-                        variant="ghost"
-                        size="icon-lg"
-                        aria-label={`查看 ${issue.friendlyId} 详情`}
-                        render={<Link to={issueDetailPath(issue.friendlyId)} />}
-                        nativeButton={false}
-                      >
-                        <ChevronRightIcon />
-                      </Button>
-                    </ItemActions>
+                    <ChevronRightIcon
+                      aria-hidden="true"
+                      className="mt-1 size-4 shrink-0 self-start text-muted-foreground"
+                    />
                   </Item>
                 );
               })}
