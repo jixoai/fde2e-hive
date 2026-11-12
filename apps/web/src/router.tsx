@@ -57,6 +57,13 @@ const TokensPage = lazy(() =>
 const AuditPage = lazy(() =>
   import("@/routes/audit-page").then((module) => ({ default: module.AuditPage })),
 );
+/* 应用组（hive-app-integrations）：容器只做壳与能力门，子路由由容器内部承接（`apps/*` 通配）。 */
+const BugsinkApp = lazy(() =>
+  import("@/routes/apps/bugsink-app").then((module) => ({ default: module.BugsinkApp })),
+);
+const SkillsApp = lazy(() =>
+  import("@/routes/apps/skills-app").then((module) => ({ default: module.SkillsApp })),
+);
 
 function SuspensePage({ children }: { children: React.ReactNode }) {
   return <Suspense fallback={<FullPageLoading chrome={false} />}>{children}</Suspense>;
@@ -84,6 +91,10 @@ export const router = createBrowserRouter([
       { index: true, element: <DashboardPage /> },
       { path: "endpoints", element: <SuspensePage><EndpointsPage /></SuspensePage> },
       { path: "webrtc", element: <SuspensePage><WebrtcPage /></SuspensePage> },
+      /* 应用组：能力可见性在导航层（admin 直通 / can(capability)），页面内另有 CapabilityGate
+         兜底直接 URL 访问；`*` 通配交容器内部分工子路由，router 路径不再细分。 */
+      { path: "apps/bugsink/*", element: <SuspensePage><BugsinkApp /></SuspensePage> },
+      { path: "apps/skills/*", element: <SuspensePage><SkillsApp /></SuspensePage> },
       { path: "subaccounts", element: <SuspensePage><SubAccountsPage /></SuspensePage> },
       // API 令牌可签发覆盖全部能力的机器凭据，属管理面（spec app-integrations）。
       { path: "tokens", element: <AdminOnly><SuspensePage><TokensPage /></SuspensePage></AdminOnly> },

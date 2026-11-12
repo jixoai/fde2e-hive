@@ -1,0 +1,95 @@
+// FDE2E Hive web —— 应用组路由壳单测（hive-app-integrations）
+//
+// 锁定：① router 里两条 `apps/*` 通配路由在位（路径契约，后续页面代理不得改写）；
+// ② 有能力 → 占位容器的「正在接入」态；③ 无能力 → 官方 CapabilityDenied（直接 URL
+// 访问同样有权限态，不只靠导航隐藏）。
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render, screen } from "@testing-library/react";
+import { MemoryRouter } from "react-router";
+
+import type { Capability } from "@/lib/api";
+import { ScopeProvider } from "@/lib/scope";
+import { BugsinkApp } from "@/routes/apps/bugsink-app";
+import { SkillsApp } from "@/routes/apps/skills-app";
+import { router } from "@/router";
+import { json, makeMe, mountApi } from "@/test/list-harness";
+
+function capability(name: string): Capability {
+  return { capability: name, source: "manual", expiresAt: null };
+}
+
+function stubMe(capabilities: Capability[]): void {
+  mountApi((url) => {
+    if (url.startsWith("/api/auth/me")) return json({ ...makeMe(), capabilities });
+    throw new Error(`unexpected request: ${url}`);
+  });
+}
+
+function renderApp(element: React.ReactNode) {
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  });
+  return render(
+    <QueryClientProvider client={queryClient}>
+      <MemoryRouter initialEntries={["/"]}>
+        <ScopeProvider isAdmin={false}>{element}</ScopeProvider>
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  window.localStorage.clear();
+});
+
+describe("应用路由路径契约", () => {
+  it("AppShell 子路由含 apps/bugsink/* 与 apps/skills/*（通配交容器内部分工）", () => {
+    const shell = router.routes.find((route) => route.path === "/");
+    const paths = (shell?.children ?? []).map((child) => child.path);
+
+    expect(paths).toContain("apps/bugsink/*");
+    expect(paths).toContain("apps/skills/*");
+  });
+});
+
+describe("错误监控容器 /apps/bugsink", () => {
+  it("具备 bugtracker:read：渲染页头与「正在接入」占位", async () => {
+    stubMe([capability("bugtracker:read")]);
+    renderApp(<BugsinkApp />);
+
+    expect(await screen.findByRole("heading", { name: "错误监控" })).toBeInTheDocument();
+    expect(await screen.findByText("错误监控正在接入")).toBeInTheDocument();
+    expect(screen.queryByText("权限不足")).not.toBeInTheDocument();
+  });
+
+  it("无能力（直接 URL 访问）：就地「权限不足」，不渲染占位内容", async () => {
+    stubMe([]);
+    renderApp(<BugsinkApp />);
+
+    expect(await screen.findByText("权限不足")).toBeInTheDocument();
+    expect(screen.getByText(/读取错误监控/)).toBeInTheDocument();
+    expect(screen.queryByText("错误监控正在接入")).not.toBeInTheDocument();
+  });
+});
+
+describe("技能库容器 /apps/skills", () => {
+  it("具备 skills:read：渲染页头与「正在接入」占位", async () => {
+    stubMe([capability("skills:read")]);
+    renderApp(<SkillsApp />);
+
+    expect(await screen.findByRole("heading", { name: "技能库" })).toBeInTheDocument();
+    expect(await screen.findByText("技能库正在接入")).toBeInTheDocument();
+    expect(screen.queryByText("权限不足")).not.toBeInTheDocument();
+  });
+
+  it("无能力（直接 URL 访问）：就地「权限不足」，不渲染占位内容", async () => {
+    stubMe([capability("bugtracker:read")]);
+    renderApp(<SkillsApp />);
+
+    expect(await screen.findByText("权限不足")).toBeInTheDocument();
+    expect(screen.getByText(/浏览技能库/)).toBeInTheDocument();
+    expect(screen.queryByText("技能库正在接入")).not.toBeInTheDocument();
+  });
+});

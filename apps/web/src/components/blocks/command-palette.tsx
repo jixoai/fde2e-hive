@@ -5,6 +5,9 @@
 // 结果落在账户管理的 canonical 页（`/users?search=<用户名>`，现有 URL 契约）。
 //
 // 键盘：⌘K/Ctrl+K 开合；Esc 关闭（官方 Dialog 自带 focus trap 与焦点归还）。
+//
+// 可见性同源：路由跳转组与侧栏共用 `visibleNavGroups`（含应用能力门 `useCapabilities().can`），
+// 面板不得列出导航里看不到的页面。
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router";
 import {
@@ -32,6 +35,7 @@ import {
   CommandShortcut,
 } from "@/components/ui/command";
 import { Kbd, KbdGroup } from "@/components/ui/kbd";
+import { useCapabilities } from "@/lib/capability-gate";
 import { useAdminAccounts, useDebouncedValue } from "@/lib/hooks";
 import { useScope } from "@/lib/scope";
 import type { Account } from "@/lib/api";
@@ -81,8 +85,9 @@ export function CommandPalette({
   const [open, setOpen] = useState(false);
   const navigate = useNavigate();
   const { isAdmin } = useScope();
+  const { can } = useCapabilities();
   const isSub = account.kind === "sub";
-  const groups = visibleNavGroups({ isAdmin, isSub });
+  const groups = visibleNavGroups({ isAdmin, isSub, can });
   const search = useAccountSearch({ isAdmin, open });
 
   useEffect(() => {

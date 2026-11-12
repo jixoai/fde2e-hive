@@ -5,10 +5,12 @@
 //
 // 图标＝lucide 单色族（家族锁定）。
 import {
+  BugIcon,
   CircleUserRoundIcon,
   GlobeIcon,
   KeyRoundIcon,
   LayoutDashboardIcon,
+  PackageIcon,
   RadioTowerIcon,
   ScrollTextIcon,
   Settings2Icon,
@@ -30,6 +32,11 @@ export type NavItem = {
   hideForSub?: boolean;
   /** 路径完全匹配才算激活（`/` 必须） */
   end?: boolean;
+  /**
+   * 应用能力门（如 `bugtracker:read`）：admin 直通，其余账号须 `can(capability)`。
+   * 判定函数未提供时**保守隐藏**——导航不承诺页面可达（页面侧另有 `CapabilityGate` 兜底）。
+   */
+  capability?: string;
 };
 
 export type NavGroup = {
@@ -44,7 +51,7 @@ export type NavGroup = {
 
 // 分组＝「我用什么 / 我管什么」：总览 → 接入（对外暴露）→ 应用（内部工具）→ 账户（我是谁）
 // → 管理（对整个 Hive 的治理）。API 令牌能控制全部能力、审计是全局事实，二者属管理面，
-// 不随“我的账户”落在账户组。`应用` 组由 hive-app-integrations 在 Bugsink/Skills 页面落地时加入。
+// 不随“我的账户”落在账户组。`应用` 组条目按能力可见（admin 直通；其余须 can(capability)）。
 export const NAV_GROUPS: NavGroup[] = [
   {
     label: "总览",
@@ -56,6 +63,23 @@ export const NAV_GROUPS: NavGroup[] = [
     items: [
       { title: "接入点", url: "/endpoints", icon: GlobeIcon },
       { title: "WebRTC", url: "/webrtc", icon: RadioTowerIcon },
+    ],
+  },
+  {
+    label: "应用",
+    items: [
+      {
+        title: "错误监控",
+        url: "/apps/bugsink",
+        icon: BugIcon,
+        capability: "bugtracker:read",
+      },
+      {
+        title: "技能库",
+        url: "/apps/skills",
+        icon: PackageIcon,
+        capability: "skills:read",
+      },
     ],
   },
   {
@@ -84,6 +108,8 @@ export const ROUTE_META: Record<string, { title: string; group: string }> = {
   "/": { title: "总览", group: "总览" },
   "/endpoints": { title: "接入点", group: "接入" },
   "/webrtc": { title: "WebRTC", group: "接入" },
+  "/apps/bugsink": { title: "错误监控", group: "应用" },
+  "/apps/skills": { title: "技能库", group: "应用" },
   "/subaccounts": { title: "子账号", group: "账户" },
   "/tokens": { title: "API 令牌", group: "管理" },
   "/audit": { title: "审计日志", group: "管理" },
@@ -94,14 +120,25 @@ export const ROUTE_META: Record<string, { title: string; group: string }> = {
   "/settings": { title: "注册策略", group: "管理" },
 };
 
-/** 按可见性过滤导航分组（admin / 子账号维度）。 */
-export function visibleNavGroups(options: { isAdmin: boolean; isSub: boolean }): NavGroup[] {
+/**
+ * 按可见性过滤导航分组（admin / 子账号 / 应用能力维度）。
+ *
+ * `can`＝`useCapabilities().can` 原样传入（侧栏与命令面板同源）。带 `capability` 的条目
+ * **admin 直通**，其余账号须 `can(capability)`；未提供 `can` 时保守隐藏（导航不承诺
+ * 页面可达——页面侧另有 `CapabilityGate` 兜底，直接 URL 访问同样有权限态）。
+ */
+export function visibleNavGroups(options: {
+  isAdmin: boolean;
+  isSub: boolean;
+  can?: (need: string) => boolean;
+}): NavGroup[] {
   return NAV_GROUPS.filter((group) => !group.admin || options.isAdmin)
     .map((group) => ({
       ...group,
       items: group.items.filter((item) => {
         if (item.admin && !options.isAdmin) return false;
         if (item.hideForSub && options.isSub) return false;
+        if (item.capability && !options.isAdmin && !options.can?.(item.capability)) return false;
         return true;
       }),
     }))

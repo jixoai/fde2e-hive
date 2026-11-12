@@ -2,8 +2,11 @@
 //
 // 官方出处：https://ui.shadcn.com/r/styles/base-nova/sidebar-07.json
 // 机械适配：import 路径改本仓别名；IconPlaceholder → 本仓 lucide 单色（导航表见 nav-items.ts）。
-// 业务接线（允许的组合层）：分组导航＝总览 / 接入 / 账户 / 管理（仅 admin），页面由 useScope 决定
+// 业务接线（允许的组合层）：分组导航＝总览 / 接入 / 应用 / 账户 / 管理（仅 admin），页面由 useScope 决定
 //   数据作用域；用户菜单＝NavUser（官方页脚形态）。官方 class/结构/状态语义逐字保留。
+//
+// 可见性：`visibleNavGroups` 收 admin / 子账号 / **应用能力**（`useCapabilities().can`）三个维度；
+// 窄屏 Sheet 由官方 Sidebar 内建呈现，与桌面侧栏同一份数据源（不另写移动导航）。
 import { Link, NavLink, useLocation } from "react-router";
 
 import { NavUser } from "@/components/blocks/account-menu";
@@ -22,6 +25,7 @@ import {
   SidebarRail,
 } from "@/components/ui/sidebar";
 import type { Account } from "@/lib/api";
+import { useCapabilities } from "@/lib/capability-gate";
 
 function isActive(item: NavItem, pathname: string): boolean {
   if (item.end) return pathname === item.url;
@@ -30,7 +34,8 @@ function isActive(item: NavItem, pathname: string): boolean {
 
 export function AppSidebar({ account, isAdmin }: { account: Account; isAdmin: boolean }) {
   const { pathname } = useLocation();
-  const groups = visibleNavGroups({ isAdmin, isSub: account.kind === "sub" });
+  const { can } = useCapabilities();
+  const groups = visibleNavGroups({ isAdmin, isSub: account.kind === "sub", can });
 
   // variant 显式取官方默认 `sidebar`：侧栏齐平贴边、容器右侧 `border-r` 分隔线（官方语义）。
   // 不用 `inset`——inset 会给容器 p-2、给 SidebarInset 加 m-2/圆角/阴影（内容四周留边、
