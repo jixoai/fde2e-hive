@@ -67,7 +67,11 @@ function PoolCard({
 
 function PoolSkeleton() {
   return (
-    <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4" role="status" aria-label="带宽池加载中">
+    <div
+      className="grid gap-3 max-sm:hidden sm:grid-cols-2 xl:grid-cols-4"
+      role="status"
+      aria-label="带宽池加载中"
+    >
       {Array.from({ length: 4 }, (_, index) => (
         <Card size="sm" key={index}>
           <CardHeader>
