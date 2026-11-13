@@ -55,6 +55,12 @@
       FQDN 预览/列表统一 label+账号后缀、客户端列 FRPC、固定/弹性带宽选择器与池条、TURN 去签发/并发额度文案；
       独立视觉复核（生产 6.0/10）暴露的桌面截图样式未就绪、FQDN 断行、配置块裁切、标签重名已修复并重拍；
       单测 498/498、typecheck/build/lint/contrast 全绿；报告 `endpoint-ui-v2` + `endpoint-v2-prod-e2e`
+- [x] W7 组件边界加固（2026-11-13，`6f26b7d`/`dc8f92e`）：创建/轮换成功弹窗限高滚动（长令牌行不再把
+      Dialog 撑出视口）、Sheet 宽度契约恢复 480/576（同 modifier 覆盖 tailwind-merge 基础类）、Textarea
+      限高内部滚动、64 字符 header 名截断、31 字符 label 确认框换行、长账号后缀 addon 截断、带宽输入
+      失焦归位、TURN 预留超限不再静默钳制、轮换后旧 payload 立即作废、编辑页重名 header 与创建同校验、
+      代理成功弹窗弹性带宽不再显示 0 kbps；边界压力矩阵 18 张（长文本/50 条/20 proxies/零份额）
+      overflowX=0、无出屏按钮；报告 `endpoint-ui-v2` §6
 
 ## V. 验证
 
@@ -67,7 +73,10 @@
 - [x] V6 生产 v2 验收（2026-11-13，镜像 `go-202611131804`）：迁移 0012/0013；`bing/qaq` → `*-hiveowner`；
       新代理公网 200、旧地址 404；凭据回显 200 且审计 `endpoint.credentials.reveal` 累计 4；
       弹性 1:3 权重实测 2250/6750 kbps、删除后额度回收；TURN expiresAt=2100 且 quota 仅带宽。
-      报告：`https://local-gaubee-hive-endpoint-prod-e2e.fde2e.com/report.html`（18 PASS）
+      补充（同日）：真实 frpc 0.71.0 生产隧道端到端（公网 200 → 吊销后 404 + frpc「通道已停用」）；
+      浏览器点按「查看令牌与配置 → 显示」得 43 字符令牌与 522 字节配置（值未入库）；代理路径拼接/剥离
+      与 `x-hive-probe` 头经 `httpbingo.org` 实测（Host 重写、调用方头透传）。
+      报告：`https://local-gaubee-hive-endpoint-prod-e2e.fde2e.com/report.html`（24 PASS）
 
 ## C. 切换与清理
 
