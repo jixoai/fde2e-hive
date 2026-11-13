@@ -100,7 +100,7 @@ const BANDWIDTH = {
   availableKbps: 2000,
 };
 
-const LONG_LABEL = "extremely-long-endpoint-label-31"; // 31 chars
+const LONG_LABEL = "extremely-long-endpoint-label-3"; // 31 chars（= maxLabelLength 上限）
 const LONG_HEADER = "x-extremely-long-custom-header-name-used-for-layout-boundary-testing-xx"; // 64 chars
 const LONG_TOKEN = `hive_${"T".repeat(190)}`; // 195 chars，验证单行 Input 内部滚动
 const LONG_TARGET =
