@@ -17,6 +17,12 @@ const (
 	maxAuthTTL = 2 * time.Minute
 )
 
+// Account statuses (accounts.status in the baseline schema).
+const (
+	AccountStatusActive = "active"
+	AccountStatusBanned = "banned"
+)
+
 // Denial reasons (diagnostics only; never returned to the TURN client, which
 // sees a generic 401).
 const (

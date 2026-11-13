@@ -1,10 +1,11 @@
 // FDE2E Hive web —— 「我的 WebRTC」页单测（G2.3）
 //
 // 覆盖状态矩阵：待领取（空，不自动签发）/ 加载（同形骨架）/ 成功 / 已过期 / 错误分型
-// （403 封禁、429 日额度＋并发＋Retry-After 倒计时按钮禁用、503 可重试、网络）；复制动作。
+// （403 封禁、409 带宽不足、429 限流＋Retry-After 倒计时按钮禁用、503 可重试、网络）；复制动作。
+// 签发不限次数：点击「获取凭证」直接请求，不弹确认框，页面不出现日额度/并发文案。
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 
 import { WebrtcPage } from "@/routes/webrtc-page";
 
@@ -49,22 +50,17 @@ function successBody(
     expiresAt,
     mode,
     quota: {
-      used: 3,
-      limit: 200,
-      concurrentUsed: 1,
-      concurrentLimit: 8,
       bandwidthKbps: 2000,
       accountBandwidthKbps: 20000,
-      allocatedKbps: 0,
-      availableKbps: 18000,
+      allocatedKbps: 4000,
+      availableKbps: 14000,
       activeCredentials: 1,
     },
   };
 }
 
-/** 点击「获取凭证」→ 在确认框点击「获取凭证」，等待请求派发。 */
+/** 点击「获取凭证」直接派发请求（无确认框）。 */
 function claim() {
-  fireEvent.click(screen.getByRole("button", { name: "获取凭证" }));
   fireEvent.click(screen.getByRole("button", { name: "获取凭证" }));
 }
 
@@ -83,32 +79,24 @@ afterEach(() => {
 });
 
 describe("WebrtcPage", () => {
-  it("领取需确认：点击只打开确认框（说明配额与有效期），确认后才请求", async () => {
+  it("点击「获取凭证」直接请求：无确认框、无额度消耗说明", async () => {
     fetchMock.mockResolvedValue(jsonResponse(successBody()));
     vi.stubGlobal("fetch", fetchMock);
     renderPage();
 
     fireEvent.click(screen.getByRole("button", { name: "获取凭证" }));
-    const dialog = await screen.findByRole("alertdialog");
-    expect(within(dialog).getByText("获取 TURN 凭证？")).toBeInTheDocument();
-    expect(within(dialog).getByText(/消耗 1 次/)).toBeInTheDocument();
-    expect(within(dialog).getByText(/长期有效/)).toBeInTheDocument();
-    expect(fetchMock).not.toHaveBeenCalled();
-
-    /* 取消不消耗配额。 */
-    fireEvent.click(within(dialog).getByRole("button", { name: "取消" }));
-    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
-    expect(fetchMock).not.toHaveBeenCalled();
-
-    fireEvent.click(screen.getByRole("button", { name: "获取凭证" }));
-    const again = await screen.findByRole("alertdialog");
-    fireEvent.click(within(again).getByRole("button", { name: "获取凭证" }));
 
     await waitFor(() => {
       expect(fetchMock).toHaveBeenCalled();
     });
+    expect(screen.queryByRole("alertdialog")).toBeNull();
     const called = fetchMock.mock.calls.map((call) => String(call[0]));
     expect(called).toContain("/api/webrtc/ice");
+    /* 页面任何位置都不应再出现 24 小时签发额度/消耗 1 次/并发上限文案。 */
+    expect(screen.queryByText(/24 小时/)).toBeNull();
+    expect(screen.queryByText(/消耗 1 次/)).toBeNull();
+    expect(screen.queryByText(/并发上限/)).toBeNull();
+    expect(screen.queryByText(/并发凭证/)).toBeNull();
   });
 
   it("待领取空态：不自动请求，点击后 GET /api/webrtc/ice", async () => {
@@ -143,13 +131,13 @@ describe("WebrtcPage", () => {
     claim();
 
     await waitFor(() => {
-      expect(screen.getByRole("status")).toBeInTheDocument();
+      expect(screen.getByText("正在申请临时凭证…")).toBeInTheDocument();
     });
 
     resolve(jsonResponse(successBody()));
   });
 
-  it("成功态：渲染 JSON / 长期有效 / 配额与并发 / 带宽预留 / 用法片段", async () => {
+  it("成功态：渲染 JSON / 长期有效 / 带宽额度 / 用法片段", async () => {
     fetchMock.mockResolvedValue(jsonResponse(successBody()));
     vi.stubGlobal("fetch", fetchMock);
     renderPage();
@@ -162,9 +150,16 @@ describe("WebrtcPage", () => {
     expect(json.value).toContain("turn:webrtc.fde2e.com:3479?transport=udp");
     expect(json.value).toContain("stun:webrtc.fde2e.com:3479");
     expect(json.value).toContain("demo-credential");
-    expect(screen.getByText(/3 \/ 200/)).toBeInTheDocument();
-    expect(screen.getByText(/当前活跃凭证 1 个/)).toBeInTheDocument();
+    /* 带宽是唯一限制：展示预留/总带宽/已分配/剩余与有效凭证数。 */
+    expect(screen.getByText("带宽额度")).toBeInTheDocument();
     expect(screen.getByText(/2\.0 Mbps/)).toBeInTheDocument();
+    expect(screen.getByText("20.0 Mbps")).toBeInTheDocument();
+    expect(screen.getByText("4.0 Mbps")).toBeInTheDocument();
+    expect(screen.getByText("14.0 Mbps")).toBeInTheDocument();
+    expect(screen.getByText(/当前有效凭证 1 个/)).toBeInTheDocument();
+    /* 旧的日额度/并发进度不再渲染。 */
+    expect(screen.queryByText(/今日签发额度/)).toBeNull();
+    expect(screen.queryByText(/并发凭证/)).toBeNull();
     expect(screen.getByRole("button", { name: "复制 iceServers JSON" })).toBeEnabled();
 
     // 用法片段就位，且为占位说明（不含真实凭据）
@@ -206,9 +201,9 @@ describe("WebrtcPage", () => {
     expect(screen.getByRole("button", { name: "复制 iceServers JSON" })).toBeDisabled();
   });
 
-  it("429 日额度：配额文案 + 退避倒计时且重试按钮禁用", async () => {
+  it("429 限流：退避文案 + 倒计时且重试按钮禁用", async () => {
     fetchMock.mockResolvedValue(
-      jsonResponse({ code: "E_TURN_DAILY_QUOTA", message: "24 小时 TURN 凭证签发额度已用尽" }, 429, {
+      jsonResponse({ code: "E_RATE_LIMITED", message: "请求过于频繁，请稍后再试" }, 429, {
         "Retry-After": "90",
       }),
     );
@@ -217,29 +212,30 @@ describe("WebrtcPage", () => {
     claim();
 
     await waitFor(() => {
-      expect(screen.getByText("今日 TURN 凭证配额已用尽")).toBeInTheDocument();
+      expect(screen.getByText("请求过于频繁")).toBeInTheDocument();
     });
-    expect(screen.getByText(/24 小时 TURN 凭证签发额度已用尽/)).toBeInTheDocument();
     expect(screen.getByText(/约 2 分钟后可重试/)).toBeInTheDocument();
     const retry = screen.getByRole("button", { name: /重试/ });
     expect(retry).toBeDisabled();
     expect(retry).toHaveTextContent(/重试（\d+ 秒）/);
   });
 
-  it("429 并发上限：独立文案与重试入口", async () => {
+  it("409 带宽不足：说明原因与处理方向，不提供重试", async () => {
     fetchMock.mockResolvedValue(
-      jsonResponse({ code: "E_TURN_CONCURRENT_QUOTA", message: "并发 TURN 凭证数已达上限" }, 429, {
-        "Retry-After": "30",
-      }),
+      jsonResponse(
+        { code: "E_BANDWIDTH_EXHAUSTED", message: "TURN 预留带宽为 0，无法领取凭证" },
+        409,
+      ),
     );
     vi.stubGlobal("fetch", fetchMock);
     renderPage();
     claim();
 
     await waitFor(() => {
-      expect(screen.getByText("并发 TURN 凭证数已达上限")).toBeInTheDocument();
+      expect(screen.getByText("TURN 带宽额度不足")).toBeInTheDocument();
     });
-    expect(screen.getByRole("button", { name: /重试/ })).toBeDisabled();
+    expect(screen.getByText(/请调小接入点带宽或联系管理员调整账号额度/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /重试/ })).toBeNull();
   });
 
   it("403 封禁：管理员提示且不提供重试", async () => {

@@ -12,7 +12,7 @@ import (
 )
 
 func TestAllocationRegistrySharedBucket(t *testing.T) {
-	registry := NewAllocationRegistry(0)
+	registry := NewAllocationRegistry()
 	registry.SetBandwidth("acct-a", 1) // 125 bytes/s, burst clamped to 64 KiB
 	if got := registry.Bandwidth("acct-a"); got != 1 {
 		t.Fatalf("Bandwidth = %d, want 1", got)
@@ -30,7 +30,7 @@ func TestAllocationRegistrySharedBucket(t *testing.T) {
 }
 
 func TestAllocationRegistryWaitNBackpressure(t *testing.T) {
-	registry := NewAllocationRegistry(0)
+	registry := NewAllocationRegistry()
 	registry.SetBandwidth("acct", 1)
 	if !registry.Allow("acct", minBurstBytes) {
 		t.Fatal("initial burst unavailable")
@@ -42,30 +42,30 @@ func TestAllocationRegistryWaitNBackpressure(t *testing.T) {
 	}
 }
 
-func TestAllocationRegistryQuotaAndCloseAccount(t *testing.T) {
-	registry := NewAllocationRegistry(1)
-	closer := &fakeCloser{}
-	if !registry.AllowAllocation("acct") {
-		t.Fatal("first allocation should be allowed")
+func TestAllocationRegistryNoAllocationQuota(t *testing.T) {
+	registry := NewAllocationRegistry()
+	closers := make([]*fakeCloser, 0, 32)
+	for range 32 {
+		closer := &fakeCloser{}
+		registry.Track("acct", closer)
+		closers = append(closers, closer)
 	}
-	remove := registry.Track("acct", closer)
-	if registry.AllowAllocation("acct") {
-		t.Fatal("quota did not reject a second allocation")
+	// Bandwidth is the only TURN limit: allocation count is never capped.
+	if got := registry.AllocationCount("acct"); got != len(closers) {
+		t.Fatalf("allocation count = %d, want %d", got, len(closers))
 	}
-	if got := registry.CloseAccount("acct"); got != 1 {
-		t.Fatalf("CloseAccount = %d, want 1", got)
+	if got := registry.CloseAccount("acct"); got != len(closers) {
+		t.Fatalf("CloseAccount = %d, want %d", got, len(closers))
 	}
-	if !closer.closed {
-		t.Fatal("CloseAccount did not close the tracked allocation")
-	}
-	remove()
-	if !registry.AllowAllocation("acct") {
-		t.Fatal("quota was not released after close")
+	for _, closer := range closers {
+		if !closer.closed {
+			t.Fatal("CloseAccount did not close every tracked allocation")
+		}
 	}
 }
 
 func TestAllocationRegistryUsernamesCleared(t *testing.T) {
-	registry := NewAllocationRegistry(0)
+	registry := NewAllocationRegistry()
 	registry.RegisterUsername("acct", "user-1")
 	closer := &fakeCloser{}
 	registry.Track("acct", closer)
@@ -127,7 +127,7 @@ func (c *fakePacketConn) SetReadDeadline(time.Time) error  { return nil }
 func (c *fakePacketConn) SetWriteDeadline(time.Time) error { return nil }
 
 func TestTrackedPacketConnDropsOverBudgetUDP(t *testing.T) {
-	registry := NewAllocationRegistry(0)
+	registry := NewAllocationRegistry()
 	registry.SetBandwidth("acct", 1)
 	if !registry.Allow("acct", minBurstBytes-536) {
 		t.Fatal("failed to pre-consume the bucket")
@@ -157,7 +157,7 @@ func TestTrackedPacketConnDropsOverBudgetUDP(t *testing.T) {
 }
 
 func TestLimitedRelayGeneratorTracksConnections(t *testing.T) {
-	registry := NewAllocationRegistry(2)
+	registry := NewAllocationRegistry()
 	base := &fakeRelayGenerator{}
 	generator := newLimitedRelayGenerator(base, registry)
 

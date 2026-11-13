@@ -14,6 +14,8 @@ import (
 	"github.com/jixoai/fde2e-hive/server/internal/db"
 )
 
+const defaultTestDatabaseURL = "postgres://hive:hive@127.0.0.1:15432/hive_go_dev"
+
 func requireTurnDatabase(t *testing.T) *pgxpool.Pool {
 	t.Helper()
 	url := strings.TrimSpace(os.Getenv("TEST_DATABASE_URL"))

@@ -335,18 +335,18 @@ export type WebrtcIceResponse = {
   expiresAt: string;
   /** long＝产品默认的长期凭证；ttl＝显式配置的短 TTL 兼容模式 */
   mode?: "long" | "ttl";
+  /** 带宽快照：带宽是 TURN 的唯一限制（不限签发次数/并发凭据数） */
   quota: {
-    /** 24h 滚动日额度已用/上限（今日配额） */
-    used: number;
-    limit: number;
-    concurrentUsed: number;
-    concurrentLimit: number;
-    /** TURN 带宽预留（kbps）；Wave 1b 起返回 */
-    bandwidthKbps?: number;
-    accountBandwidthKbps?: number;
-    allocatedKbps?: number;
-    availableKbps?: number;
-    activeCredentials?: number;
+    /** TURN 带宽预留（kbps） */
+    bandwidthKbps: number;
+    /** 账号带宽总额度（kbps）；接入点与 TURN 共用 */
+    accountBandwidthKbps: number;
+    /** 已分配给生效接入点的带宽（kbps） */
+    allocatedKbps: number;
+    /** 剩余可分配带宽（kbps） */
+    availableKbps: number;
+    /** 当前未吊销的有效凭据数 */
+    activeCredentials: number;
   };
 };
 

@@ -32,24 +32,23 @@ const (
 // reservation on the account, not a per-connection cap. UDP over-budget
 // datagrams are dropped silently (Allow); TCP waits (WaitN) and therefore
 // applies backpressure without changing the protocol.
+//
+// There is no allocation-count limit: bandwidth is the only TURN restriction.
 type AllocationRegistry struct {
-	mu              sync.Mutex
-	buckets         map[string]*rate.Limiter
-	closers         map[string]map[io.Closer]struct{}
-	usernames       map[string]map[string]struct{}
-	quotaPerAccount int
-	now             func() time.Time
+	mu        sync.Mutex
+	buckets   map[string]*rate.Limiter
+	closers   map[string]map[io.Closer]struct{}
+	usernames map[string]map[string]struct{}
+	now       func() time.Time
 }
 
-// NewAllocationRegistry builds a registry. quotaPerAccount <= 0 disables the
-// per-account concurrent-allocation quota (QuotaHandler always allows).
-func NewAllocationRegistry(quotaPerAccount int) *AllocationRegistry {
+// NewAllocationRegistry builds a registry.
+func NewAllocationRegistry() *AllocationRegistry {
 	return &AllocationRegistry{
-		buckets:         make(map[string]*rate.Limiter),
-		closers:         make(map[string]map[io.Closer]struct{}),
-		usernames:       make(map[string]map[string]struct{}),
-		quotaPerAccount: quotaPerAccount,
-		now:             time.Now,
+		buckets:   make(map[string]*rate.Limiter),
+		closers:   make(map[string]map[io.Closer]struct{}),
+		usernames: make(map[string]map[string]struct{}),
+		now:       time.Now,
 	}
 }
 
@@ -236,21 +235,6 @@ func (r *AllocationRegistry) AllocationCount(accountID string) int {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return len(r.closers[accountID])
-}
-
-// AllowAllocation is the pion QuotaHandler: per-account concurrent allocation
-// cap. The count is maintained by the relay generator (one closer per
-// allocation).
-func (r *AllocationRegistry) AllowAllocation(accountID string) bool {
-	if r == nil {
-		return true
-	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if r.quotaPerAccount <= 0 {
-		return true
-	}
-	return len(r.closers[accountID]) < r.quotaPerAccount
 }
 
 // CloseAccount closes every live relay closer for an account (revoke/ban) and

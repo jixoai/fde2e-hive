@@ -28,12 +28,10 @@ type webrtcIceServerDTO struct {
 	Credential string   `json:"credential,omitempty" doc:"TURN 凭证（base64 HMAC-SHA1，只经响应返回）"`
 }
 
+// webrtcQuotaDTO is the bandwidth-only snapshot. Issuance is not metered: the
+// account bandwidth reservation (turn_bandwidth_kbps) is the single TURN
+// limit, enforced by the dataplane token bucket.
 type webrtcQuotaDTO struct {
-	Used            int64 `json:"used" doc:"今日（UTC）已签发数"`
-	Limit           int   `json:"limit" doc:"今日额度上限（0 表示不限）"`
-	ConcurrentUsed  int64 `json:"concurrentUsed" doc:"当前有效凭据数"`
-	ConcurrentLimit int   `json:"concurrentLimit" doc:"并发额度上限（0 表示不限；分配并发由数据面执行）"`
-
 	BandwidthKbps        int   `json:"bandwidthKbps" doc:"本账号 TURN 预留带宽（kbps）"`
 	AccountBandwidthKbps int   `json:"accountBandwidthKbps" doc:"账号带宽总额度（kbps）"`
 	AllocatedKbps        int64 `json:"allocatedKbps" doc:"已分配给生效接入点的带宽（kbps）"`
@@ -56,11 +54,6 @@ type webrtcCredentialSummaryDTO struct {
 }
 
 type webrtcUsageResponse struct {
-	Used            int64 `json:"used" doc:"今日（UTC）已签发数"`
-	Limit           int   `json:"limit" doc:"今日额度上限（0 表示不限）"`
-	ConcurrentUsed  int64 `json:"concurrentUsed" doc:"当前有效凭据数"`
-	ConcurrentLimit int   `json:"concurrentLimit" doc:"并发额度上限（0 表示不限）"`
-
 	BandwidthKbps        int   `json:"bandwidthKbps" doc:"本账号 TURN 预留带宽（kbps）"`
 	AccountBandwidthKbps int   `json:"accountBandwidthKbps" doc:"账号带宽总额度（kbps）"`
 	AllocatedKbps        int64 `json:"allocatedKbps" doc:"已分配给生效接入点的带宽（kbps）"`
@@ -99,8 +92,9 @@ type webrtcIceInput struct {
 // ---------------------------------------------------------------------------
 
 // webrtcIce issues the account's long-lived TURN credential (default expiry
-// 2100-01-01) and consumes one daily issuance unit. The credential is
-// persisted in turn_credentials (password hash only); the response is the only
+// 2100-01-01). Issuance is unlimited: the credential is persisted in
+// turn_credentials (password hash only), reused while valid, and the single
+// TURN limit is the account bandwidth reservation. The response is the only
 // place the derived password appears.
 func (r *resourcesAPI) webrtcIce(ctx context.Context, in *webrtcIceInput) (out *webrtcIceOutput, err error) {
 	defer func() {
@@ -115,8 +109,8 @@ func (r *resourcesAPI) webrtcIce(ctx context.Context, in *webrtcIceInput) (out *
 	if sessionErr != nil {
 		return nil, sessionErr
 	}
-	// This GET has side effects (burns quota), so a cross-site browser request
-	// must not be able to trigger it via top-level navigation.
+	// This GET has side effects (mints/reuses a credential), so a cross-site
+	// browser request must not be able to trigger it via top-level navigation.
 	if strings.EqualFold(strings.TrimSpace(in.SecFetchSite), "cross-site") {
 		return nil, apierr.New(http.StatusForbidden, apierr.CodeOriginForbidden, "跨源请求被拒绝")
 	}
@@ -134,8 +128,8 @@ func (r *resourcesAPI) webrtcIce(ctx context.Context, in *webrtcIceInput) (out *
 	defer func() { _ = tx.Rollback(ctx) }()
 	qtx := r.api.queries.WithTx(tx)
 
-	// Serialise issuance per account: the row lock covers daily quota,
-	// credential reuse/creation and the bandwidth reservation read.
+	// Serialise issuance per account: the row lock covers credential
+	// reuse/creation and the bandwidth reservation read.
 	account, lockErr := qtx.LockTurnAccount(ctx, snap.AccountID)
 	if errors.Is(lockErr, pgx.ErrNoRows) {
 		return nil, notFoundError("账号不存在")
@@ -151,35 +145,6 @@ func (r *resourcesAPI) webrtcIce(ctx context.Context, in *webrtcIceInput) (out *
 	}
 	if err := r.ensureTurnBandwidth(ctx, qtx, snap.AccountID, account); err != nil {
 		return nil, err
-	}
-
-	quotaWindow := utcDayWindow(now)
-	usedToday, usedErr := qtx.GetTurnDailyUsed(ctx, sqlcgen.GetTurnDailyUsedParams{
-		AccountID:   snap.AccountID,
-		QuotaWindow: quotaWindow,
-	})
-	if usedErr != nil {
-		return nil, internalError(r.api.logger, "read turn daily usage", usedErr)
-	}
-	if r.cfg.TurnDailyLimit > 0 && int(usedToday) >= r.cfg.TurnDailyLimit {
-		retryAfter := int(time.Until(nextUTCMidnight(now)).Seconds())
-		if retryAfter < 1 {
-			retryAfter = 60
-		}
-		return nil, huma.ErrorWithHeaders(
-			apierr.New(http.StatusTooManyRequests, apierr.CodeRateLimited, "今日 TURN 凭证签发额度已用尽").
-				WithHint(fmt.Sprintf("今日已签发 %d/%d", usedToday, r.cfg.TurnDailyLimit)).
-				WithAction("请等待额度窗口滚动（UTC 零点）后重试"),
-			http.Header{"Retry-After": {fmt.Sprintf("%d", retryAfter)}},
-		)
-	}
-	dailyUsed, leaseErr := qtx.UpsertTurnDailyLease(ctx, sqlcgen.UpsertTurnDailyLeaseParams{
-		AccountID:   snap.AccountID,
-		QuotaWindow: quotaWindow,
-		ExpiresAt:   pgtype.Timestamptz{Time: nextUTCMidnight(now), Valid: true},
-	})
-	if leaseErr != nil {
-		return nil, internalError(r.api.logger, "upsert turn daily lease", leaseErr)
 	}
 
 	reused := false
@@ -229,7 +194,7 @@ func (r *resourcesAPI) webrtcIce(ctx context.Context, in *webrtcIceInput) (out *
 		}
 	}
 
-	quota, quotaErr := r.turnQuotaSnapshot(ctx, qtx, snap.AccountID, now)
+	quota, quotaErr := r.turnQuotaSnapshot(ctx, qtx, snap.AccountID)
 	if quotaErr != nil {
 		return nil, internalError(r.api.logger, "read turn quota snapshot", quotaErr)
 	}
@@ -259,8 +224,6 @@ func (r *resourcesAPI) webrtcIce(ctx context.Context, in *webrtcIceInput) (out *
 			"ttlSeconds":    ttl,
 			"mode":          mode,
 			"reused":        reused,
-			"dailyUsed":     dailyUsed,
-			"dailyLimit":    r.cfg.TurnDailyLimit,
 			"bandwidthKbps": quota.BandwidthKbps,
 			"activeCount":   quota.ActiveCredentials,
 		},
@@ -355,17 +318,12 @@ func (r *resourcesAPI) webrtcUsage(ctx context.Context, _ *struct{}) (*webrtcUsa
 	if sessionErr != nil {
 		return nil, sessionErr
 	}
-	now := time.Now()
-	quota, snapshotErr := r.turnQuotaSnapshot(ctx, r.api.queries, snap.AccountID, now)
+	quota, snapshotErr := r.turnQuotaSnapshot(ctx, r.api.queries, snap.AccountID)
 	if snapshotErr != nil {
 		return nil, internalError(r.api.logger, "read turn usage", snapshotErr)
 	}
 
 	body := webrtcUsageResponse{
-		Used:                 quota.Used,
-		Limit:                quota.Limit,
-		ConcurrentUsed:       quota.ConcurrentUsed,
-		ConcurrentLimit:      quota.ConcurrentLimit,
 		BandwidthKbps:        quota.BandwidthKbps,
 		AccountBandwidthKbps: quota.AccountBandwidthKbps,
 		AllocatedKbps:        quota.AllocatedKbps,
@@ -449,12 +407,10 @@ func (r *resourcesAPI) ensureTurnBandwidth(ctx context.Context, q *sqlcgen.Queri
 }
 
 // turnQuotaSnapshot reads the account bandwidth split and the current valid
-// credential count. Daily usage comes from turn_leases (24h abuse counter).
-func (r *resourcesAPI) turnQuotaSnapshot(ctx context.Context, q *sqlcgen.Queries, accountID string, now time.Time) (webrtcQuotaDTO, error) {
-	row, err := q.GetTurnUsageSnapshot(ctx, sqlcgen.GetTurnUsageSnapshotParams{
-		AccountID:   accountID,
-		QuotaWindow: utcDayWindow(now),
-	})
+// credential count. There is no issuance counter: bandwidth is the only TURN
+// limit.
+func (r *resourcesAPI) turnQuotaSnapshot(ctx context.Context, q *sqlcgen.Queries, accountID string) (webrtcQuotaDTO, error) {
+	row, err := q.GetTurnUsageSnapshot(ctx, accountID)
 	if err != nil {
 		return webrtcQuotaDTO{}, err
 	}
@@ -463,10 +419,6 @@ func (r *resourcesAPI) turnQuotaSnapshot(ctx context.Context, q *sqlcgen.Queries
 		available = 0
 	}
 	return webrtcQuotaDTO{
-		Used:                 int64(row.DailyUsed),
-		Limit:                r.cfg.TurnDailyLimit,
-		ConcurrentUsed:       int64(row.ActiveCredentials),
-		ConcurrentLimit:      r.cfg.TurnConcurrentLimit,
 		BandwidthKbps:        int(row.TurnBandwidthKbps),
 		AccountBandwidthKbps: int(row.BandwidthKbps),
 		AllocatedKbps:        row.AllocatedKbps,

@@ -1,7 +1,6 @@
 package httpapi
 
 import (
-	"context"
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha1"
@@ -51,7 +50,6 @@ const (
 	defaultFrpsServerPort   = 13790
 	defaultTurnHost         = "webrtc.fde2e.com"
 	defaultTurnPort         = 3479
-	defaultTurnUserQuota    = 12
 
 	// TCP 隧道端口段（frps allowPorts 同源；未获防火墙批准前不发布宿主端口）。
 	defaultTunnelTCPPortMin = 20000
@@ -89,19 +87,16 @@ type resourceSettings struct {
 	TunnelTCPPortMin int
 	TunnelTCPPortMax int
 
-	TurnSecret          string
-	TurnHost            string
-	TurnPort            int
-	TurnSTUNURL         string
-	TurnTTLSeconds      int
-	TurnDailyLimit      int
-	TurnConcurrentLimit int
+	TurnSecret     string
+	TurnHost       string
+	TurnPort       int
+	TurnSTUNURL    string
+	TurnTTLSeconds int
 }
 
 // loadResourceSettings reads environment variables on every NewHandler call
 // (not package init) so tests can vary limits with t.Setenv.
 func loadResourceSettings() resourceSettings {
-	userQuota := envInt("TURN_USER_QUOTA", defaultTurnUserQuota, 0, 10_000)
 	headerKey, _ := endpointcrypto.LoadKeyFromEnv()
 	siteDomain := strings.ToLower(strings.TrimSuffix(
 		strings.TrimSpace(envString("FRPS_SUBDOMAIN_HOST", defaultSiteDomain)), "."))
@@ -147,13 +142,11 @@ func loadResourceSettings() resourceSettings {
 		TunnelTCPPortMin: tcpMin,
 		TunnelTCPPortMax: tcpMax,
 
-		TurnSecret:          envString("TURN_SECRET", ""),
-		TurnHost:            turnHost,
-		TurnPort:            turnPort,
-		TurnSTUNURL:         stunURL,
-		TurnTTLSeconds:      turnTTL,
-		TurnDailyLimit:      userQuota,
-		TurnConcurrentLimit: envInt("TURN_DEFAULT_CONCURRENT_LIMIT", userQuota, 0, 10_000),
+		TurnSecret:     envString("TURN_SECRET", ""),
+		TurnHost:       turnHost,
+		TurnPort:       turnPort,
+		TurnSTUNURL:    stunURL,
+		TurnTTLSeconds: turnTTL,
 	}
 }
 
@@ -230,10 +223,10 @@ func registerWebrtcOperations(humaAPI huma.API, res *resourcesAPI) {
 		Path:        "/api/webrtc/ice",
 		Summary:     "领取 TURN 长期凭证",
 		Description: "为当前登录账号签发长时间有效的 TURN 凭据（默认到 2100 年；只签自己），" +
-			"返回 STUN+TURN、有效期、带宽与配额快照；凭据持久化在 turn_credentials（只存密码哈希），" +
-			"明码只在本次响应出现。消耗 24h 签发计数；分配并发由数据面执行。",
+			"返回 STUN+TURN、有效期与带宽快照；凭据持久化在 turn_credentials（只存密码哈希），" +
+			"明码只在本次响应出现。签发不限次数：带宽预留是 TURN 的唯一限制。",
 		Tags:   []string{"resources", "webrtc"},
-		Errors: []int{401, 403, 429, 500, 503},
+		Errors: []int{401, 403, 409, 500, 503},
 	}, res.webrtcIce)
 
 	huma.Register(humaAPI, huma.Operation{
@@ -251,8 +244,8 @@ func registerWebrtcOperations(humaAPI huma.API, res *resourcesAPI) {
 		OperationID: "webrtc-usage",
 		Method:      http.MethodGet,
 		Path:        "/api/webrtc/usage",
-		Summary:     "TURN 配额与带宽用量（只读）",
-		Description: "只读返回日签发额度、当前有效凭据、TURN 预留带宽与账号带宽分配概览；不签发凭证、不消耗配额。",
+		Summary:     "TURN 带宽用量（只读）",
+		Description: "只读返回当前有效凭据、TURN 预留带宽与账号带宽分配概览；不签发凭证、不改变带宽。",
 		Tags:        []string{"resources", "webrtc"},
 		Errors:      []int{401, 403, 500, 503},
 	}, res.webrtcUsage)
@@ -366,45 +359,6 @@ func mintTurnCredential(secret, accountID string, now time.Time, ttlSeconds int)
 	credential = base64.StdEncoding.EncodeToString(mac.Sum(nil))
 	expiresAt = time.Unix(expiry, 0).UTC()
 	return username, credential, expiresAt
-}
-
-// rowQuerier is implemented by *pgxpool.Pool and pgx.Tx; it lets the quota
-// helpers run inside and outside a transaction.
-type rowQuerier interface {
-	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
-}
-
-func utcDayWindow(now time.Time) string { return now.UTC().Format("2006-01-02") }
-
-func nextUTCMidnight(now time.Time) time.Time {
-	utc := now.UTC()
-	return time.Date(utc.Year(), utc.Month(), utc.Day()+1, 0, 0, 0, 0, time.UTC)
-}
-
-// turnQuotaUsage reads the turn_leases counters. `used` is the current UTC
-// day's bucket; `concurrent` counts live leases.
-//
-// TODO(sqlc): TurnQuotaUsage — fold these two reads into the query layer.
-func turnQuotaUsage(ctx context.Context, q rowQuerier, accountID string, now time.Time) (used, concurrent int64, err error) {
-	err = q.QueryRow(ctx, `
-		SELECT COALESCE(sum(used), 0)::bigint
-		FROM turn_leases
-		WHERE account_id = $1::text::uuid AND kind = 'daily' AND quota_window = $2`,
-		accountID, utcDayWindow(now),
-	).Scan(&used)
-	if err != nil {
-		return 0, 0, err
-	}
-	err = q.QueryRow(ctx, `
-		SELECT count(*)::bigint
-		FROM turn_leases
-		WHERE account_id = $1::text::uuid AND kind = 'concurrent' AND expires_at > now()`,
-		accountID,
-	).Scan(&concurrent)
-	if err != nil {
-		return 0, 0, err
-	}
-	return used, concurrent, nil
 }
 
 // tomlString encodes a TOML basic string exactly like the Node renderer.

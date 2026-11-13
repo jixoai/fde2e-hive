@@ -73,9 +73,6 @@ type TURNConfig struct {
 	AuthPositiveTTL    time.Duration
 	AuthNegativeTTL    time.Duration
 	RevocationInterval time.Duration
-	// AllocationQuota is the per-account concurrent allocation cap enforced by
-	// the pion QuotaHandler (0 disables it).
-	AllocationQuota int
 	// Logger receives revocation/accounting warnings (slog). Nil discards.
 	Logger *slog.Logger
 }
@@ -160,7 +157,7 @@ func NewTURNServer(cfg TURNConfig) (*TURNServer, error) {
 		}
 	}
 
-	registry := NewAllocationRegistry(cfg.AllocationQuota)
+	registry := NewAllocationRegistry()
 	var authenticator *TurnAuthenticator
 	if cfg.AuthResolver != nil && cfg.Secret != "" {
 		authenticator = NewTurnAuthenticator(cfg.Secret, cfg.AuthResolver,
@@ -182,9 +179,9 @@ func NewTURNServer(cfg TURNConfig) (*TURNServer, error) {
 		return cfg.Peer.AllowPeer(peerIP)
 	})
 	auth := buildTURNAuthHandler(cfg, logger, authenticator, registry)
-	quota := turn.QuotaHandler(func(userID, _ string, _ net.Addr) bool {
-		return registry.AllowAllocation(userID)
-	})
+	// No QuotaHandler: allocations are unlimited. The only TURN limit is the
+	// account bandwidth reservation, enforced per relay socket by the token
+	// bucket in limitedRelayGenerator.
 
 	serverConfig := turn.ServerConfig{
 		PacketConnConfigs: []turn.PacketConnConfig{{
@@ -194,7 +191,6 @@ func NewTURNServer(cfg TURNConfig) (*TURNServer, error) {
 		}},
 		Realm:         cfg.Realm,
 		AuthHandler:   auth,
-		QuotaHandler:  quota,
 		LoggerFactory: loggerFactory,
 	}
 	if tcpListener != nil {

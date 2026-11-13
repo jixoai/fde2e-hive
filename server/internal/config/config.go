@@ -95,7 +95,6 @@ type Turn struct {
 	Port       int
 	ExternalIP string
 	TotalQuota int
-	UserQuota  int
 }
 
 // Frps holds frps plugin integration configuration.
@@ -148,7 +147,6 @@ func LoadFrom(lookup func(key string) (string, bool)) (*Config, error) {
 			Port:       r.intRange("TURN_PORT", 3479, 1, 65535),
 			ExternalIP: r.str("TURN_EXTERNAL_IP", ""),
 			TotalQuota: r.intRange("TURN_TOTAL_QUOTA", 500, 0, 100000),
-			UserQuota:  r.intRange("TURN_USER_QUOTA", 12, 0, 10000),
 		},
 		Frps: Frps{
 			PluginSecret:  r.str("FRPS_PLUGIN_SECRET", ""),

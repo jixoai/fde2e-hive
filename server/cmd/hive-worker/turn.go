@@ -44,7 +44,6 @@ type turnOptions struct {
 	AuthPositiveTTL    time.Duration
 	AuthNegativeTTL    time.Duration
 	RevocationInterval time.Duration
-	AllocationQuota    int
 }
 
 func defaultTurnOptions() turnOptions {
@@ -72,7 +71,6 @@ func defaultTurnOptions() turnOptions {
 			"TURN_AUTH_NEGATIVE_TTL_MS", webrtc.DefaultAuthNegativeTTL),
 		RevocationInterval: envMilliseconds(
 			"TURN_REVOCATION_INTERVAL_MS", webrtc.DefaultRevocationInterval),
-		AllocationQuota: envInt("TURN_USER_QUOTA", 12),
 	}
 }
 
@@ -97,7 +95,6 @@ type turnConfigFile struct {
 	AuthPositiveTTL    *durationJSON `json:"authPositiveTtl"`
 	AuthNegativeTTL    *durationJSON `json:"authNegativeTtl"`
 	RevocationInterval *durationJSON `json:"revocationInterval"`
-	AllocationQuota    *int          `json:"allocationQuota"`
 }
 
 func newTurnCmd() *cobra.Command {
@@ -209,11 +206,6 @@ func newTurnCmd() *cobra.Command {
 							opts.RevocationInterval = file.RevocationInterval.Duration
 						}
 					})
-					apply("allocation-quota", func() {
-						if file.AllocationQuota != nil {
-							opts.AllocationQuota = *file.AllocationQuota
-						}
-					})
 					return nil
 				}); err != nil {
 					return err
@@ -243,7 +235,6 @@ func newTurnCmd() *cobra.Command {
 	flags.DurationVar(&opts.AuthPositiveTTL, "auth-positive-ttl", opts.AuthPositiveTTL, "positive auth cache lifetime (TURN_AUTH_POSITIVE_TTL_MS)")
 	flags.DurationVar(&opts.AuthNegativeTTL, "auth-negative-ttl", opts.AuthNegativeTTL, "negative auth cache lifetime (TURN_AUTH_NEGATIVE_TTL_MS)")
 	flags.DurationVar(&opts.RevocationInterval, "revocation-interval", opts.RevocationInterval, "credential/account reconciler interval (TURN_REVOCATION_INTERVAL_MS)")
-	flags.IntVar(&opts.AllocationQuota, "allocation-quota", opts.AllocationQuota, "per-account concurrent allocation cap (TURN_USER_QUOTA)")
 	return cmd
 }
 
@@ -323,7 +314,6 @@ func serveTurn(parent context.Context, opts turnOptions) error {
 		AuthPositiveTTL:    opts.AuthPositiveTTL,
 		AuthNegativeTTL:    opts.AuthNegativeTTL,
 		RevocationInterval: opts.RevocationInterval,
-		AllocationQuota:    opts.AllocationQuota,
 		Logger:             logger,
 		LogWriter:          os.Stderr,
 		LogLevel:           logLevel,
@@ -345,7 +335,6 @@ func serveTurn(parent context.Context, opts turnOptions) error {
 		"allow_private_peers", opts.AllowPrivatePeers,
 		"allow_loopback_peers", opts.AllowLoopbackPeers,
 		"auth_db", authResolver != nil,
-		"allocation_quota", opts.AllocationQuota,
 		"revocation_interval", opts.RevocationInterval,
 	)
 

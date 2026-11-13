@@ -98,30 +98,10 @@ FROM turn_credentials c
 JOIN accounts a ON a.id = c.account_id
 WHERE c.username IN (SELECT unnest(sqlc.arg('usernames')::text[]));
 
--- name: UpsertTurnDailyLease :one
--- 24h issuance counter (abuse observation). The old concurrent lease is no
--- longer written: allocation concurrency is enforced by the dataplane
--- QuotaHandler instead.
-INSERT INTO turn_leases (account_id, kind, quota_window, used, expires_at)
-VALUES (
-  sqlc.arg('account_id')::text::uuid,
-  'daily',
-  sqlc.arg('quota_window')::text,
-  1,
-  sqlc.arg('expires_at')::timestamptz
-)
-ON CONFLICT (account_id, kind, quota_window)
-DO UPDATE SET used = turn_leases.used + 1, expires_at = EXCLUDED.expires_at, updated_at = now()
-RETURNING used;
-
--- name: GetTurnDailyUsed :one
-SELECT COALESCE(sum(used), 0)::int AS daily_used
-FROM turn_leases
-WHERE account_id = sqlc.arg('account_id')::text::uuid
-  AND kind = 'daily'
-  AND quota_window = sqlc.arg('quota_window')::text;
-
 -- name: GetTurnUsageSnapshot :one
+-- Bandwidth-only snapshot. Issuance is not metered: the account TURN bandwidth
+-- reservation (turn_bandwidth_kbps) is the single limit, enforced by the
+-- dataplane token bucket. turn_leases is retained as legacy schema only.
 SELECT
   a.bandwidth_kbps,
   a.turn_bandwidth_kbps,
@@ -138,13 +118,6 @@ SELECT
     WHERE c.account_id = a.id
       AND c.revoked_at IS NULL
       AND (c.expires_at IS NULL OR c.expires_at > now())
-  ) AS active_credentials,
-  COALESCE((
-    SELECT sum(l.used)
-    FROM turn_leases l
-    WHERE l.account_id = a.id
-      AND l.kind = 'daily'
-      AND l.quota_window = sqlc.arg('quota_window')::text
-  ), 0)::int AS daily_used
+  ) AS active_credentials
 FROM accounts a
 WHERE a.id = sqlc.arg('account_id')::text::uuid;

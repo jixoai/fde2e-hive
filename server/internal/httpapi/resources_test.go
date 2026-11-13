@@ -728,16 +728,14 @@ func TestEndpointTokenScopes(t *testing.T) {
 	}
 }
 
-// TestResourcesWebrtcIce covers the coturn REST credential, the quota leases,
-// the audit fact and the cross-site guard.
+// TestResourcesWebrtcIce covers the coturn REST credential, the bandwidth
+// snapshot, the audit fact and the cross-site guard.
 func TestResourcesWebrtcIce(t *testing.T) {
 	pool := requireDatabase(t)
 	resourceSettingsEnv(t)
 	t.Setenv("TURN_SECRET", "turn-secret-for-tests-0123456789")
 	t.Setenv("TURN_HOST", "turn.test.fde2e.com")
 	t.Setenv("TURN_PORT", "3479")
-	t.Setenv("TURN_USER_QUOTA", "12")
-	t.Setenv("TURN_DEFAULT_CONCURRENT_LIMIT", "12")
 
 	env := newTestEnv(t, pool, nil)
 	suffix := randomSuffix(t)
@@ -746,13 +744,13 @@ func TestResourcesWebrtcIce(t *testing.T) {
 	accountID := seedAccount(t, pool, accountSeed{Username: username, Password: password})
 	loginOK(t, env, username, password)
 
-	// Cross-site browser requests are refused before consuming quota.
+	// Cross-site browser requests are refused before any credential is minted.
 	crossSite := env.do(t, http.MethodGet, "/api/webrtc/ice", "", map[string]string{"Sec-Fetch-Site": "cross-site"})
 	if crossSite.status != http.StatusForbidden {
 		t.Fatalf("cross-site ice status = %d, want 403 (body %s)", crossSite.status, crossSite.body)
 	}
-	if n := countRows(t, pool, `SELECT count(*) FROM turn_leases WHERE account_id = $1::uuid`, accountID); n != 0 {
-		t.Errorf("cross-site request consumed leases: %d", n)
+	if n := countRows(t, pool, `SELECT count(*) FROM turn_credentials WHERE account_id = $1::uuid`, accountID); n != 0 {
+		t.Errorf("cross-site request minted credentials: %d", n)
 	}
 
 	ice := env.do(t, http.MethodGet, "/api/webrtc/ice", "", nil)
@@ -814,13 +812,17 @@ func TestResourcesWebrtcIce(t *testing.T) {
 		t.Errorf("ttl = %v, want a long-lived value", iceBody["ttl"])
 	}
 
+	// Bandwidth is the only TURN limit: no issuance counters are returned.
 	quota := objectField(t, iceBody, "quota")
-	if quota["used"] != float64(1) || quota["limit"] != float64(12) ||
-		quota["concurrentUsed"] != float64(1) || quota["concurrentLimit"] != float64(12) ||
-		quota["bandwidthKbps"] != float64(2000) || quota["accountBandwidthKbps"] != float64(20000) ||
+	if quota["bandwidthKbps"] != float64(2000) || quota["accountBandwidthKbps"] != float64(20000) ||
 		quota["allocatedKbps"] != float64(0) || quota["availableKbps"] != float64(18000) ||
 		quota["activeCredentials"] != float64(1) {
 		t.Errorf("first quota = %v", quota)
+	}
+	for _, key := range []string{"used", "limit", "concurrentUsed", "concurrentLimit"} {
+		if _, present := quota[key]; present {
+			t.Errorf("quota still exposes %q: %v", key, quota)
+		}
 	}
 
 	second := env.do(t, http.MethodGet, "/api/webrtc/ice", "", nil)
@@ -833,8 +835,7 @@ func TestResourcesWebrtcIce(t *testing.T) {
 		t.Errorf("second issuance minted a new username; long-lived credentials should be reused")
 	}
 	secondQuota := objectField(t, secondBody, "quota")
-	if secondQuota["used"] != float64(2) || secondQuota["concurrentUsed"] != float64(1) ||
-		secondQuota["activeCredentials"] != float64(1) {
+	if secondQuota["activeCredentials"] != float64(1) || secondQuota["bandwidthKbps"] != float64(2000) {
 		t.Errorf("second quota = %v", secondQuota)
 	}
 
@@ -843,11 +844,14 @@ func TestResourcesWebrtcIce(t *testing.T) {
 		t.Fatalf("usage status = %d, body %s", usage.status, usage.body)
 	}
 	usageBody := decode(t, usage.body)
-	if usageBody["used"] != float64(2) || usageBody["limit"] != float64(12) ||
-		usageBody["concurrentUsed"] != float64(1) || usageBody["concurrentLimit"] != float64(12) ||
-		usageBody["bandwidthKbps"] != float64(2000) || usageBody["accountBandwidthKbps"] != float64(20000) ||
+	if usageBody["bandwidthKbps"] != float64(2000) || usageBody["accountBandwidthKbps"] != float64(20000) ||
 		usageBody["availableKbps"] != float64(18000) || usageBody["activeCredentials"] != float64(1) {
 		t.Errorf("usage = %v", usageBody)
+	}
+	for _, key := range []string{"used", "limit", "concurrentUsed", "concurrentLimit"} {
+		if _, present := usageBody[key]; present {
+			t.Errorf("usage still exposes %q: %v", key, usageBody)
+		}
 	}
 	active := objectField(t, usageBody, "activeCredential")
 	if active["username"] != turnUsername {
@@ -857,16 +861,10 @@ func TestResourcesWebrtcIce(t *testing.T) {
 		t.Error("usage activeCredential leaked the password")
 	}
 
-	var dailyUsed, concurrentLeases, auditCount, credentialRows int
+	var leaseRows, auditCount, credentialRows int
 	if err := pool.QueryRow(context.Background(), `
-		SELECT COALESCE(sum(used), 0) FROM turn_leases
-		WHERE account_id = $1::uuid AND kind = 'daily'`, accountID).Scan(&dailyUsed); err != nil {
-		t.Fatalf("read daily lease: %v", err)
-	}
-	if err := pool.QueryRow(context.Background(), `
-		SELECT count(*) FROM turn_leases
-		WHERE account_id = $1::uuid AND kind = 'concurrent'`, accountID).Scan(&concurrentLeases); err != nil {
-		t.Fatalf("read concurrent leases: %v", err)
+		SELECT count(*) FROM turn_leases WHERE account_id = $1::uuid`, accountID).Scan(&leaseRows); err != nil {
+		t.Fatalf("count turn leases: %v", err)
 	}
 	if err := pool.QueryRow(context.Background(), `
 		SELECT count(*) FROM audit_events
@@ -879,9 +877,9 @@ func TestResourcesWebrtcIce(t *testing.T) {
 		accountID).Scan(&credentialRows); err != nil {
 		t.Fatalf("count persisted turn credentials: %v", err)
 	}
-	if dailyUsed != 2 || concurrentLeases != 0 || auditCount != 2 || credentialRows != 1 {
-		t.Errorf("leases daily=%d concurrent=%d audits=%d credentialRows=%d, want 2/0/2/1",
-			dailyUsed, concurrentLeases, auditCount, credentialRows)
+	if leaseRows != 0 || auditCount != 2 || credentialRows != 1 {
+		t.Errorf("leases=%d audits=%d credentialRows=%d, want 0/2/1",
+			leaseRows, auditCount, credentialRows)
 	}
 
 	var leaked int
@@ -902,7 +900,6 @@ func TestResourcesWebrtcRevoke(t *testing.T) {
 	pool := requireDatabase(t)
 	resourceSettingsEnv(t)
 	t.Setenv("TURN_SECRET", "turn-secret-for-tests-0123456789")
-	t.Setenv("TURN_USER_QUOTA", "12")
 	env := newTestEnv(t, pool, nil)
 	suffix := randomSuffix(t)
 	username := "v" + suffix
@@ -964,11 +961,14 @@ func TestResourcesWebrtcRevoke(t *testing.T) {
 	}
 }
 
-// TestResourcesWebrtcQuota pins the 429 path for the daily/concurrent cap.
-func TestResourcesWebrtcQuota(t *testing.T) {
+// TestResourcesWebrtcNoIssuanceQuota proves issuance is unlimited: repeated
+// claims always succeed, the legacy quota env keys are inert, and no
+// turn_leases rows are written (bandwidth is the only TURN limit).
+func TestResourcesWebrtcNoIssuanceQuota(t *testing.T) {
 	pool := requireDatabase(t)
 	resourceSettingsEnv(t)
 	t.Setenv("TURN_SECRET", "turn-secret-for-tests-0123456789")
+	// Legacy keys from old deployments must not resurrect the quota.
 	t.Setenv("TURN_USER_QUOTA", "1")
 	t.Setenv("TURN_DEFAULT_CONCURRENT_LIMIT", "1")
 
@@ -976,21 +976,21 @@ func TestResourcesWebrtcQuota(t *testing.T) {
 	suffix := randomSuffix(t)
 	username := "z" + suffix
 	password := "webrtc quota password 123"
-	seedAccount(t, pool, accountSeed{Username: username, Password: password})
+	accountID := seedAccount(t, pool, accountSeed{Username: username, Password: password})
 	loginOK(t, env, username, password)
 
-	if first := env.do(t, http.MethodGet, "/api/webrtc/ice", "", nil); first.status != http.StatusOK {
-		t.Fatalf("first ice status = %d, body %s", first.status, first.body)
+	for i := range 3 {
+		res := env.do(t, http.MethodGet, "/api/webrtc/ice", "", nil)
+		if res.status != http.StatusOK {
+			t.Fatalf("ice #%d status = %d, want 200 (body %s)", i+1, res.status, res.body)
+		}
 	}
-	second := env.do(t, http.MethodGet, "/api/webrtc/ice", "", nil)
-	if second.status != http.StatusTooManyRequests {
-		t.Errorf("second ice status = %d, want 429 (body %s)", second.status, second.body)
+	if n := countRows(t, pool, `SELECT count(*) FROM turn_leases WHERE account_id = $1::uuid`, accountID); n != 0 {
+		t.Errorf("turn_leases writes = %d, want 0", n)
 	}
-	if code := decode(t, second.body)["code"]; code != "E_RATE_LIMITED" {
-		t.Errorf("second ice code = %v, want E_RATE_LIMITED", code)
-	}
-	if retryAfter := second.header.Get("Retry-After"); retryAfter == "" {
-		t.Error("second ice response has no Retry-After header")
+	if n := countRows(t, pool, `SELECT count(*) FROM turn_credentials
+		WHERE account_id = $1::uuid AND revoked_at IS NULL`, accountID); n != 1 {
+		t.Errorf("active credentials = %d, want 1 (long credential reused)", n)
 	}
 }
 

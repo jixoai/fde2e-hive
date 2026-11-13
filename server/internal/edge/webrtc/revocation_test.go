@@ -28,7 +28,6 @@ func TestRevocationClosesAllocationsAndRejectsReallocation(t *testing.T) {
 		cfg.AuthResolver = resolver
 		cfg.AuthPositiveTTL = 30 * time.Second
 		cfg.AuthNegativeTTL = 10 * time.Second
-		cfg.AllocationQuota = 2
 	})
 
 	relayed, cleanup, err := allocate(t, server, credential.Username, credential.Password)

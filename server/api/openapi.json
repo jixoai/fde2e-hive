@@ -4371,33 +4371,9 @@
             "description": "本账号 TURN 预留带宽（kbps）",
             "format": "int64",
             "type": "integer"
-          },
-          "concurrentLimit": {
-            "description": "并发额度上限（0 表示不限；分配并发由数据面执行）",
-            "format": "int64",
-            "type": "integer"
-          },
-          "concurrentUsed": {
-            "description": "当前有效凭据数",
-            "format": "int64",
-            "type": "integer"
-          },
-          "limit": {
-            "description": "今日额度上限（0 表示不限）",
-            "format": "int64",
-            "type": "integer"
-          },
-          "used": {
-            "description": "今日（UTC）已签发数",
-            "format": "int64",
-            "type": "integer"
           }
         },
         "required": [
-          "used",
-          "limit",
-          "concurrentUsed",
-          "concurrentLimit",
           "bandwidthKbps",
           "accountBandwidthKbps",
           "allocatedKbps",
@@ -4456,33 +4432,9 @@
             "description": "本账号 TURN 预留带宽（kbps）",
             "format": "int64",
             "type": "integer"
-          },
-          "concurrentLimit": {
-            "description": "并发额度上限（0 表示不限）",
-            "format": "int64",
-            "type": "integer"
-          },
-          "concurrentUsed": {
-            "description": "当前有效凭据数",
-            "format": "int64",
-            "type": "integer"
-          },
-          "limit": {
-            "description": "今日额度上限（0 表示不限）",
-            "format": "int64",
-            "type": "integer"
-          },
-          "used": {
-            "description": "今日（UTC）已签发数",
-            "format": "int64",
-            "type": "integer"
           }
         },
         "required": [
-          "used",
-          "limit",
-          "concurrentUsed",
-          "concurrentLimit",
           "bandwidthKbps",
           "accountBandwidthKbps",
           "allocatedKbps",
@@ -10696,7 +10648,7 @@
     },
     "/api/webrtc/ice": {
       "get": {
-        "description": "为当前登录账号签发长时间有效的 TURN 凭据（默认到 2100 年；只签自己），返回 STUN+TURN、有效期、带宽与配额快照；凭据持久化在 turn_credentials（只存密码哈希），明码只在本次响应出现。消耗 24h 签发计数；分配并发由数据面执行。",
+        "description": "为当前登录账号签发长时间有效的 TURN 凭据（默认到 2100 年；只签自己），返回 STUN+TURN、有效期与带宽快照；凭据持久化在 turn_credentials（只存密码哈希），明码只在本次响应出现。签发不限次数：带宽预留是 TURN 的唯一限制。",
         "operationId": "webrtc-ice",
         "parameters": [
           {
@@ -10748,6 +10700,16 @@
             },
             "description": "Forbidden"
           },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
           "422": {
             "content": {
               "application/json": {
@@ -10757,16 +10719,6 @@
               }
             },
             "description": "Unprocessable Entity"
-          },
-          "429": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Too Many Requests"
           },
           "500": {
             "content": {
@@ -10798,7 +10750,7 @@
     },
     "/api/webrtc/usage": {
       "get": {
-        "description": "只读返回日签发额度、当前有效凭据、TURN 预留带宽与账号带宽分配概览；不签发凭证、不消耗配额。",
+        "description": "只读返回当前有效凭据、TURN 预留带宽与账号带宽分配概览；不签发凭证、不改变带宽。",
         "operationId": "webrtc-usage",
         "responses": {
           "200": {
@@ -10860,7 +10812,7 @@
             "description": "Service Unavailable"
           }
         },
-        "summary": "TURN 配额与带宽用量（只读）",
+        "summary": "TURN 带宽用量（只读）",
         "tags": [
           "resources",
           "webrtc"

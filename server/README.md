@@ -261,7 +261,7 @@ greenfield：旧 Node 迁移 `db/migrations/0001–0006` 与 better-auth 引擎�
 | `capability_definitions` / `capability_grants` | 能力目录与授予 | slug 命名空间格式；grant `UNIQUE(account_id, capability_slug)`（整套替换幂等）；`capability_slug` 反查；按账号继承查询走唯一索引前缀 |
 | `domains` | 租户域名 | active 部分唯一 `(fqdn)` / `(account_id, service_slug)`；`(account_id, created_at desc)` 列表；`(fqdn, cooldown_until desc) WHERE released` 冷却核查；`status/released_at` 一致性 CHECK |
 | `tunnels` | 内网穿透通道 | `token_hash` 唯一 + sha256 CHECK；active 部分唯一 `(subdomain)` / `(account_id, name)`；`(account_id, status, created_at desc)` 控制台；`expires_at` 到期清扫；`status/revoked_at` 一致性 CHECK |
-| `turn_leases` | TURN 配额租约 | `UNIQUE(account_id, kind, quota_window)`（日桶 upsert / 并发租约）；`expires_at` 清扫 |
+| `turn_leases` | 历史配额租约（**已停用**） | `UNIQUE(account_id, kind, quota_window)`；签发/并发额度已移除，不再写入（表保留仅兼容历史数据） |
 | `audit_events` | append-only 审计 | `(account_id, created_at desc, id desc)` 个人流；`(event_type, created_at desc, id desc)` 类型筛选；`(created_at desc, id desc)` 全站游标 |
 | `settings` | 运行时配置 | `auth.registration_mode`（`open|invite|closed`）与 `auth.initial_password_ttl_hours`（默认 72）种子行 |
 
@@ -425,9 +425,10 @@ credential = base64(HMAC-SHA1(TURN_SECRET, username))
 ```
 
 - `webrtc.Mint` / `webrtc.Validate` 是公式的单点实现；黄金样例（正常/过期/未知账号三组）由 Node 版生成后固化在测试里。
-- `webrtc.Issue` 是**只读**签发编排：查 `accounts` 状态与 `turn_leases` 用量（并发＝未过期 concurrent 租约数；
-  日额度＝UTC 当日 daily 桶的 `used`），封禁 403、超额 429（`Retry-After`＝最早过期/次日 UTC 零点）。
-  租约与审计写入属于控制面（fail-closed 同事务），本二进制不写库。
+- 签发编排在控制面（`hive serve`）：账号状态与 `turn_credentials` 生命周期（长凭证复用/吊销）在
+  `httpapi` 内同事务完成；**签发不限次数**，账号 `turn_bandwidth_kbps` 预留＋共享令牌桶是唯一限制
+  （数据面在每 relay socket 上按桶限速）。封禁 403、TURN 预留带宽不可用 409。
+- 数据面 `QuotaHandler` 不设并发 allocation 上限（pion 默认全放行），带宽桶负责限速/背压。
 - peer 限制（pion 默认全放行的安全红线）：默认拒绝回环、私网/ULA、链路本地、组播、未指定、CGNAT、
   基准/文档段；`Allowed` 显式放行优先于默认拒绝，`Denied` 最高优先。
 - 优雅关闭：SIGINT/SIGTERM → 关闭 TURN 监听；客户端 `Refresh(lifetime=0)` 会释放 relay 端口。
@@ -449,15 +450,16 @@ credential = base64(HMAC-SHA1(TURN_SECRET, username))
 2. **封禁账号不再提供站点**：Node 网关只看 `site_routes`，不看账号状态；Go 版 join `accounts.status`。
 3. **channel 目标改为配置单源**：Node 把 channel 的 frps vhost 注册进 `site_routes.target`；Go 基线
    `domains.target` 只存 upstream（0002 CHECK 强制 channel 为 NULL），channel 目标统一取 `SITE_CHANNEL_TARGET`。
-4. **日额度口径**：`turn_leases` UTC 日桶（基线模型）取代 Node 的滚动 24h；`Retry-After`＝下一个 UTC 零点。
+4. **TURN 限制只看带宽**：Node 的日签发额度/并发凭证额度已按产品裁决移除；Go 版以
+   `accounts.turn_bandwidth_kbps` 预留＋共享令牌桶为唯一限制，签发不限次数。
 5. **未知账号**：Go 版明确拒绝（Node 会隐式 `INSERT usage_quotas`）；建档/配额是控制面写操作。
 6. `X-Site-Route-Version` 恒为 `0`（基线无 version 列；保留响应头便于排障）。
 
 ### 15.4 未纳入本切片（后续）
 
 - **frps server plugin（tunnel 数据面）**：不在本次 site/turn 范围，按 `tasks.md` I5 单独实现。
-- **TURN 数据面 per-user / total allocation 配额**（coturn `--user-quota` / `--total-quota` 等价）：
-  当前配额在签发面（控制面）执行；pion `QuotaHandler` 计数接线待补。
+- **TURN 并发 allocation 配额**：不做（2026-11-12 裁决）——带宽是唯一限制，`QuotaHandler` 不接线，
+  分配个数不限。
 - **TURN TLS/DTLS**：生产 coturn 以 `--no-tls` 运行、HTTP TLS 由 OpenResty 终止，暂不实现。
 - **管理/审计 HTTP API**（`/api/routes`、`/v1/admin/*`、`/v1/ice`）：属于控制面（`hive serve`）。
 - **指标/Prometheus**：未接入。

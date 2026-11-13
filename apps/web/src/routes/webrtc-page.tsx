@@ -5,9 +5,10 @@
 // 语义在 UI 上体现为「临时凭证」提示；**不自动签发**（点击才请求）。
 //
 // 页面分区（design §2.3 WebRTC 行）：①临时凭证卡（状态 / 倒计时 / 到期 + iceServers JSON）
-// ②配额与用量（日额度 ＋ 并发，配口径定义）③使用说明与安全边界（omni 与通用客户端片段）。
-// 状态矩阵：待领取（空）/ 加载（同形骨架）/ 成功 / 已过期 / 错误（403 封禁、429 两码 ＋
-// Retry-After 倒计时按钮禁用、503、网络）。
+// ②带宽额度（TURN 预留 vs 账号总带宽，带宽是 TURN 的唯一限制）③使用说明与安全边界
+// （omni 与通用客户端片段）。
+// 状态矩阵：待领取（空）/ 加载（同形骨架）/ 成功 / 已过期 / 错误（403 封禁、409 带宽、
+// 503、网络）。签发不限次数：点击「获取凭证」直接请求，不再二次确认。
 //
 // 组合层＝shadcn 官方底座件（Card/Button/Alert/Badge/Progress/Textarea/Separator/Skeleton/
 // Spinner/Empty）＋共享件（PageHeader/EmptyState/ErrorState）；不自造容器、不用硬编码色。
@@ -23,16 +24,6 @@ import { CopyButton } from "@/components/blocks/copy-button";
 import { EmptyState } from "@/components/blocks/empty-state";
 import { ErrorState } from "@/components/blocks/error-state";
 import { PageHeader } from "@/components/blocks/page-header";
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog";
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -110,20 +101,18 @@ function claimErrorView(error: Error, retryAfterSec: number | null): ErrorView {
   const code = error instanceof ApiError ? error.code : null;
   const wait = retryAfterSec && retryAfterSec > 0 ? `（${formatWait(retryAfterSec)}后可重试）` : "";
   switch (code) {
-    case "E_TURN_DAILY_QUOTA":
+    case "E_BANDWIDTH_EXHAUSTED":
       return {
-        title: "今日 TURN 凭证配额已用尽",
-        description: `${error.message}${wait}`,
-        retry: "wait",
-      };
-    case "E_TURN_CONCURRENT_QUOTA":
-      return {
-        title: "并发 TURN 凭证数已达上限",
-        description: `${error.message}${wait}`,
-        retry: "wait",
+        title: "TURN 带宽额度不足",
+        description: `${error.message}；请调小接入点带宽或联系管理员调整账号额度。`,
+        retry: "none",
       };
     case "E_RATE_LIMITED":
-      return { title: "请求过于频繁", description: errorMessage(error), retry: "wait" };
+      return {
+        title: "请求过于频繁",
+        description: `${errorMessage(error)}${wait}`,
+        retry: "wait",
+      };
     case "E_TURN_BANNED":
       return {
         title: "该账号已被禁用 WebRTC 凭证",
@@ -275,69 +264,50 @@ function CredentialPanel({
   );
 }
 
-function QuotaPanel({ result }: { result: WebrtcIceResponse | undefined }) {
+function BandwidthPanel({ result }: { result: WebrtcIceResponse | undefined }) {
   if (!result) {
     return (
       <p className="text-sm text-muted-foreground">
-        领取凭证后，这里会显示今日签发额度与并发占用的实时用量。
+        领取凭证后，这里会显示 TURN 带宽预留与账号带宽分配。
       </p>
     );
   }
-  const { used, limit, concurrentUsed, concurrentLimit } = result.quota;
-  const dailyPercent = limit > 0 ? Math.min(100, Math.round((used / limit) * 100)) : 0;
-  const concurrentPercent =
-    concurrentLimit > 0 ? Math.min(100, Math.round((concurrentUsed / concurrentLimit) * 100)) : 0;
+  const { bandwidthKbps, accountBandwidthKbps, allocatedKbps, availableKbps, activeCredentials } =
+    result.quota;
+  const reservedPercent = accountBandwidthKbps
+    ? Math.min(100, Math.round((bandwidthKbps / accountBandwidthKbps) * 100))
+    : 0;
 
   return (
     <div className="flex flex-col gap-5">
       <div className="flex flex-col gap-1.5">
-        <Progress value={dailyPercent} aria-label="今日签发额度使用进度">
-          <ProgressLabel>今日签发额度</ProgressLabel>
+        <Progress value={reservedPercent} aria-label="TURN 带宽预留使用进度">
+          <ProgressLabel>TURN 带宽预留</ProgressLabel>
           <span className="ml-auto text-sm text-muted-foreground tabular-nums">
-            {used} / {limit}
+            {(bandwidthKbps / 1000).toFixed(1)} Mbps
           </span>
         </Progress>
         <p className="text-xs text-muted-foreground">
-          24 小时内已签发 {used} 次，上限 {limit} 次。
+          从账号 {accountBandwidthKbps / 1000} Mbps 总带宽中预留；接入点与 TURN 共用同一额度。
         </p>
       </div>
-      <div className="flex flex-col gap-1.5">
-        <Progress value={concurrentPercent} aria-label="并发凭证使用进度">
-          <ProgressLabel>并发凭证</ProgressLabel>
-          <span className="ml-auto text-sm text-muted-foreground tabular-nums">
-            {concurrentUsed} / {concurrentLimit}
-          </span>
-        </Progress>
-        <p className="text-xs text-muted-foreground">
-          当前活跃凭证 {concurrentUsed} 个，上限 {concurrentLimit} 个。
-        </p>
-      </div>
-      {typeof result.quota.bandwidthKbps === "number" ? (
-        <div className="flex flex-col gap-1.5">
-          <Progress
-            value={
-              result.quota.accountBandwidthKbps
-                ? Math.min(
-                    100,
-                    Math.round(
-                      (result.quota.bandwidthKbps / result.quota.accountBandwidthKbps) * 100,
-                    ),
-                  )
-                : 0
-            }
-            aria-label="TURN 带宽预留使用进度"
-          >
-            <ProgressLabel>TURN 带宽预留</ProgressLabel>
-            <span className="ml-auto text-sm text-muted-foreground tabular-nums">
-              {(result.quota.bandwidthKbps / 1000).toFixed(1)} Mbps
-            </span>
-          </Progress>
-          <p className="text-xs text-muted-foreground">
-            从账号 {(result.quota.accountBandwidthKbps ?? 0) / 1000} Mbps 总带宽中预留，接入点与
-            TURN 共用同一额度。
-          </p>
+      <dl className="grid grid-cols-2 gap-3 text-sm sm:grid-cols-3">
+        <div className="flex flex-col gap-0.5">
+          <dt className="text-xs text-muted-foreground">账号总带宽</dt>
+          <dd className="font-medium tabular-nums">{(accountBandwidthKbps / 1000).toFixed(1)} Mbps</dd>
         </div>
-      ) : null}
+        <div className="flex flex-col gap-0.5">
+          <dt className="text-xs text-muted-foreground">接入点已分配</dt>
+          <dd className="font-medium tabular-nums">{(allocatedKbps / 1000).toFixed(1)} Mbps</dd>
+        </div>
+        <div className="flex flex-col gap-0.5">
+          <dt className="text-xs text-muted-foreground">剩余可分配</dt>
+          <dd className="font-medium tabular-nums">{(availableKbps / 1000).toFixed(1)} Mbps</dd>
+        </div>
+      </dl>
+      <p className="text-xs text-muted-foreground">
+        当前有效凭证 {activeCredentials} 个；凭证可随时吊销，签发不限次数。
+      </p>
     </div>
   );
 }
@@ -357,21 +327,14 @@ function SnippetBlock({ label, code }: { label: string; code: string }) {
 export function WebrtcPage() {
   /* 解构出字段：react-query 的 mutation 结果是联合类型，直接链式取字段会窄化成 never。 */
   const { data, error, isPending, mutate } = useWebrtcIce();
-  const [claimOpen, setClaimOpen] = useState(false);
-  /* 领取按钮只打开确认：每次签发都消耗 24h 配额，先说明成本再请求。 */
-  const request = () => setClaimOpen(true);
-  const confirmClaim = () => {
-    mutate(undefined, {
-      onSuccess: () => setClaimOpen(false),
-      onError: () => setClaimOpen(false),
-    });
-  };
+  /* 签发不限次数：点击即请求，无二次确认（带宽是唯一限制）。 */
+  const request = () => mutate(undefined);
 
   return (
     <div className="flex flex-col gap-4">
       <PageHeader
         title="我的 WebRTC"
-        description="领取公共 TURN 的长期凭证（默认不过期），供本机 omni 等 WebRTC 客户端使用。"
+        description="领取公共 TURN 的长期凭证（默认不过期），供本机 omni 等 WebRTC 客户端使用；签发不限次数，仅受账号带宽额度约束。"
         actions={
           data ? (
             <Button variant="outline" onClick={request} disabled={isPending}>
@@ -406,7 +369,7 @@ export function WebrtcPage() {
             <EmptyState
               icon={<RadioTowerIcon />}
               title="还没有 TURN 凭证"
-              description="点击「获取凭证」，将生成仅属于当前账号的长期 TURN 凭证与含 STUN 的 iceServers JSON。每次领取会计入 24 小时配额。"
+              description="点击「获取凭证」，将生成仅属于当前账号的长期 TURN 凭证与含 STUN 的 iceServers JSON；签发不限次数。"
               action={
                 <Button onClick={request} disabled={isPending}>
                   {isPending ? <Spinner /> : <RadioTowerIcon data-icon="inline-start" />}
@@ -420,13 +383,13 @@ export function WebrtcPage() {
 
       <Card>
         <CardHeader>
-          <CardTitle>配额与用量</CardTitle>
+          <CardTitle>带宽额度</CardTitle>
           <CardDescription>
-            日额度＝24 小时滚动窗口内的签发次数上限；并发额度＝同一时刻活跃凭证数上限。
+            带宽是 TURN 的唯一限制：预留从账号总带宽中划出，接入点与 TURN 共用同一额度；签发次数与并发凭据数不限。
           </CardDescription>
         </CardHeader>
         <CardContent>
-          <QuotaPanel result={data} />
+          <BandwidthPanel result={data} />
         </CardContent>
       </Card>
 
@@ -443,36 +406,11 @@ export function WebrtcPage() {
           <SnippetBlock label="通用 WebRTC 客户端" code={WEBRTC_SNIPPET} />
           <Separator />
           <p className="text-sm text-muted-foreground">
-            凭证由 webrtc-worker 统一签发并计入配额；Hive 只代为申请，不保存或转发你的 TURN
+            凭证由 Hive 统一签发并落库（只存密码哈希）；不保存或转发你的 TURN
             密码。共享密钥只存在于服务端环境，页面与审计日志中均无明文。
           </p>
         </CardContent>
       </Card>
-
-      {/* 领取确认：签发计入 24 小时滚动配额，先说明消耗再请求（凭证页倒计时/错误分型不变）。 */}
-      <AlertDialog
-        open={claimOpen}
-        onOpenChange={(open) => {
-          if (!open && isPending) return;
-          setClaimOpen(open);
-        }}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>获取 TURN 凭证？</AlertDialogTitle>
-            <AlertDialogDescription>
-              领取会计入 24 小时签发额度（消耗 1 次）；凭证默认长期有效，可随时吊销或由管理员封禁。
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>取消</AlertDialogCancel>
-            <AlertDialogAction disabled={isPending} onClick={confirmClaim}>
-              {isPending && <Spinner data-icon="inline-start" />}
-              获取凭证
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
     </div>
   );
 }

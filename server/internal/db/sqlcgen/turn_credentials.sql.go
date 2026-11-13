@@ -115,26 +115,6 @@ func (q *Queries) GetTurnCredentialAuth(ctx context.Context, username string) (G
 	return i, err
 }
 
-const getTurnDailyUsed = `-- name: GetTurnDailyUsed :one
-SELECT COALESCE(sum(used), 0)::int AS daily_used
-FROM turn_leases
-WHERE account_id = $1::text::uuid
-  AND kind = 'daily'
-  AND quota_window = $2::text
-`
-
-type GetTurnDailyUsedParams struct {
-	AccountID   string `json:"account_id"`
-	QuotaWindow string `json:"quota_window"`
-}
-
-func (q *Queries) GetTurnDailyUsed(ctx context.Context, arg GetTurnDailyUsedParams) (int32, error) {
-	row := q.db.QueryRow(ctx, getTurnDailyUsed, arg.AccountID, arg.QuotaWindow)
-	var daily_used int32
-	err := row.Scan(&daily_used)
-	return daily_used, err
-}
-
 const getTurnUsageSnapshot = `-- name: GetTurnUsageSnapshot :one
 SELECT
   a.bandwidth_kbps,
@@ -152,40 +132,29 @@ SELECT
     WHERE c.account_id = a.id
       AND c.revoked_at IS NULL
       AND (c.expires_at IS NULL OR c.expires_at > now())
-  ) AS active_credentials,
-  COALESCE((
-    SELECT sum(l.used)
-    FROM turn_leases l
-    WHERE l.account_id = a.id
-      AND l.kind = 'daily'
-      AND l.quota_window = $1::text
-  ), 0)::int AS daily_used
+  ) AS active_credentials
 FROM accounts a
-WHERE a.id = $2::text::uuid
+WHERE a.id = $1::text::uuid
 `
-
-type GetTurnUsageSnapshotParams struct {
-	QuotaWindow string `json:"quota_window"`
-	AccountID   string `json:"account_id"`
-}
 
 type GetTurnUsageSnapshotRow struct {
 	BandwidthKbps     int32 `json:"bandwidth_kbps"`
 	TurnBandwidthKbps int32 `json:"turn_bandwidth_kbps"`
 	AllocatedKbps     int64 `json:"allocated_kbps"`
 	ActiveCredentials int32 `json:"active_credentials"`
-	DailyUsed         int32 `json:"daily_used"`
 }
 
-func (q *Queries) GetTurnUsageSnapshot(ctx context.Context, arg GetTurnUsageSnapshotParams) (GetTurnUsageSnapshotRow, error) {
-	row := q.db.QueryRow(ctx, getTurnUsageSnapshot, arg.QuotaWindow, arg.AccountID)
+// Bandwidth-only snapshot. Issuance is not metered: the account TURN bandwidth
+// reservation (turn_bandwidth_kbps) is the single limit, enforced by the
+// dataplane token bucket. turn_leases is retained as legacy schema only.
+func (q *Queries) GetTurnUsageSnapshot(ctx context.Context, accountID string) (GetTurnUsageSnapshotRow, error) {
+	row := q.db.QueryRow(ctx, getTurnUsageSnapshot, accountID)
 	var i GetTurnUsageSnapshotRow
 	err := row.Scan(
 		&i.BandwidthKbps,
 		&i.TurnBandwidthKbps,
 		&i.AllocatedKbps,
 		&i.ActiveCredentials,
-		&i.DailyUsed,
 	)
 	return i, err
 }
@@ -340,34 +309,4 @@ func (q *Queries) RevokeAccountTurnCredentials(ctx context.Context, accountID st
 		return 0, err
 	}
 	return result.RowsAffected(), nil
-}
-
-const upsertTurnDailyLease = `-- name: UpsertTurnDailyLease :one
-INSERT INTO turn_leases (account_id, kind, quota_window, used, expires_at)
-VALUES (
-  $1::text::uuid,
-  'daily',
-  $2::text,
-  1,
-  $3::timestamptz
-)
-ON CONFLICT (account_id, kind, quota_window)
-DO UPDATE SET used = turn_leases.used + 1, expires_at = EXCLUDED.expires_at, updated_at = now()
-RETURNING used
-`
-
-type UpsertTurnDailyLeaseParams struct {
-	AccountID   string             `json:"account_id"`
-	QuotaWindow string             `json:"quota_window"`
-	ExpiresAt   pgtype.Timestamptz `json:"expires_at"`
-}
-
-// 24h issuance counter (abuse observation). The old concurrent lease is no
-// longer written: allocation concurrency is enforced by the dataplane
-// QuotaHandler instead.
-func (q *Queries) UpsertTurnDailyLease(ctx context.Context, arg UpsertTurnDailyLeaseParams) (int32, error) {
-	row := q.db.QueryRow(ctx, upsertTurnDailyLease, arg.AccountID, arg.QuotaWindow, arg.ExpiresAt)
-	var used int32
-	err := row.Scan(&used)
-	return used, err
 }
