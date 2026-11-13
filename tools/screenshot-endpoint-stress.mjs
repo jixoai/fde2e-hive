@@ -308,6 +308,16 @@ const states = [
     setup: async (page) => {
       await openDetail(page, LONG_LABEL);
       await page.getByRole("tab", { name: "编辑" }).click();
+      /* 请求头编辑区只有打开「整体替换」才出现——之前漏点这一步，20 行表单从未入镜。 */
+      await page.getByRole("switch", { name: "替换自定义请求头" }).click();
+      /* 编辑器初始为空：加满 20 行（含一个 64 字符名）再截图。 */
+      const add = page.getByRole("button", { name: /添加请求头|添加一行|添加/ }).first();
+      for (let index = 0; index < 19; index += 1) {
+        if (!(await add.isEnabled())) break;
+        await add.click();
+      }
+      const scroll = page.locator('[data-slot="sheet-content"] .overflow-y-auto').first();
+      await scroll.evaluate((el) => el.scrollTo({ top: el.scrollHeight / 2 }));
       await page.waitForTimeout(400);
     },
   },
@@ -345,6 +355,8 @@ const states = [
     setup: async (page) => {
       await openDetail(page, "zero-pool");
       await page.getByRole("tab", { name: "编辑" }).click();
+      const scroll = page.locator('[data-slot="sheet-content"] .overflow-y-auto').first();
+      await scroll.evaluate((el) => el.scrollTo({ top: el.scrollHeight }));
       await page.waitForTimeout(400);
     },
   },

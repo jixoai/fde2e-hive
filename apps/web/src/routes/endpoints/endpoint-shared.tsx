@@ -71,7 +71,10 @@ export function EndpointTargetCell({ endpoint }: { endpoint: Endpoint }) {
   const headerText = endpointHeaderCountText(endpoint);
   return (
     <div className="flex flex-col gap-0.5">
-      <span className="max-w-56 truncate font-mono text-xs" title={endpointTargetText(endpoint)}>
+      <span
+        className="max-w-32 truncate font-mono text-xs xl:max-w-56"
+        title={endpointTargetText(endpoint)}
+      >
         {endpointTargetText(endpoint)}
       </span>
       {headerText ? (

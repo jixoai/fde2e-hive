@@ -501,8 +501,14 @@ export function EndpointsPage() {
                     return (
                       <TableRow key={endpoint.id} className="group">
                         <TableCell>
-                          <div className="flex flex-col">
-                            <span className="font-mono text-sm font-medium">{endpoint.label}</span>
+                          <div className="flex min-w-0 flex-col">
+                            {/* 31 字符 label 在 1024 会把表格撑出横向滚动；与地址一样截断并给 title。 */}
+                            <span
+                              className="max-w-32 truncate font-mono text-sm font-medium xl:max-w-56"
+                              title={endpoint.label}
+                            >
+                              {endpoint.label}
+                            </span>
                             {address ? (
                               isOpenableAddress(address) ? (
                                 <a
@@ -510,13 +516,13 @@ export function EndpointsPage() {
                                   target="_blank"
                                   rel="noreferrer"
                                   title={address}
-                                  className="max-w-40 truncate text-xs text-muted-foreground underline-offset-4 hover:text-foreground hover:underline xl:max-w-56"
+                                  className="max-w-32 truncate text-xs text-muted-foreground underline-offset-4 hover:text-foreground hover:underline xl:max-w-56"
                                 >
                                   {address}
                                 </a>
                               ) : (
                                 <span
-                                  className="max-w-40 truncate font-mono text-xs text-muted-foreground xl:max-w-56"
+                                  className="max-w-32 truncate font-mono text-xs text-muted-foreground xl:max-w-56"
                                   title={address}
                                 >
                                   {address}
