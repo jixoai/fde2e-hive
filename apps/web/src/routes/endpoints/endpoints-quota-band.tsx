@@ -327,6 +327,7 @@ function TurnReservationDialog({
                   value={mbpsInput}
                   aria-invalid={over ? true : undefined}
                   onChange={(event) => applyMbps(event.target.value)}
+                  onBlur={() => setMbpsInput(String(kbpsToMbps(valueKbps)))}
                 />
                 <span className="text-sm text-muted-foreground">Mbps</span>
                 <span className="text-sm text-muted-foreground">

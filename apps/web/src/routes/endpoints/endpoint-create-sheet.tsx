@@ -184,7 +184,10 @@ export function EndpointCreateSheet({
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
-      <SheetContent side="right" className="w-full data-[side=right]:w-full sm:max-w-xl">
+      <SheetContent
+        side="right"
+        className="w-full data-[side=right]:w-full data-[side=right]:sm:max-w-xl"
+      >
         <SheetHeader>
           <SheetTitle>创建接入点</SheetTitle>
           <SheetDescription>
@@ -572,8 +575,11 @@ function NameStep({
             aria-invalid={labelErrorText ? true : undefined}
             onChange={(event) => onChange({ label: event.target.value })}
           />
-          <InputGroupAddon align="inline-end" className="font-mono">
-            <span className="text-xs text-muted-foreground">
+          <InputGroupAddon align="inline-end" className="min-w-0 max-w-48 font-mono">
+            <span
+              className="truncate text-xs text-muted-foreground"
+              title={`${options.labelSuffix}.${options.siteDomain}`}
+            >
               {options.labelSuffix}
               {`.${options.siteDomain}`}
             </span>

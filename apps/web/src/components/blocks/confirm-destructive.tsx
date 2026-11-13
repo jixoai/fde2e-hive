@@ -85,10 +85,12 @@ export function ConfirmDestructive({
         </AlertDialogHeader>
         {needsTyping ? (
           <Field>
-            <FieldLabel htmlFor={inputId}>
-              键入
-              <span className="font-mono font-medium text-foreground">{confirmWord}</span>
-              以确认
+            <FieldLabel htmlFor={inputId} className="flex-wrap items-start gap-y-1">
+              <span>键入</span>
+              <span className="max-w-full font-mono font-medium break-all text-foreground">
+                {confirmWord}
+              </span>
+              <span>以确认</span>
               <CopyButton value={confirmWord} label={`复制 ${confirmWord}`} size="icon-sm" />
             </FieldLabel>
             <Input

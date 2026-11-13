@@ -73,11 +73,11 @@ import {
 import { useIsMobile } from "@/hooks/use-mobile";
 import { ApiError, type CreateEndpointResponse, type Endpoint, type EndpointMode, type EndpointStatus, type RotateEndpointTokenResponse } from "@/lib/api";
 import {
+  endpointBandwidthText,
   endpointEffectiveKbps,
   endpointPublicAddress,
   endpointTargetText,
   expiresLabel,
-  formatBandwidth,
   frpcFileName,
   hasEndpointCredentialPayload,
   isOpenableAddress,
@@ -827,8 +827,8 @@ function ProxyCreatedDialog({
             </Alert>
             <CopyableId value={endpoint.url} masked={false} label="复制公网地址" />
             <p className="text-xs text-muted-foreground">
-              创建于 {formatDateTime(endpoint.createdAt)}；带宽 {formatBandwidth(endpoint.bandwidthKbps)}；
-              过期：{expiresLabel(endpoint.expiresAt)}。
+              创建于 {formatDateTime(endpoint.createdAt)}；带宽{" "}
+              {endpointBandwidthText(endpoint)}；过期：{expiresLabel(endpoint.expiresAt)}。
             </p>
           </div>
         ) : null}

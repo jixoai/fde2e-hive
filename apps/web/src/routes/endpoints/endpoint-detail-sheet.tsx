@@ -82,8 +82,7 @@ import {
   expiresLabel,
   formatBandwidth,
   frpcFileName,
-  headerNameIssue,
-  headerValueIssue,
+  headersFromRows,
   isOpenableAddress,
   PATH_MODE_OPTIONS,
   poolFromOptions,
@@ -158,7 +157,10 @@ export function EndpointDetailSheet({
   return (
     <Sheet open={endpointId !== null} onOpenChange={onOpenChange}>
       {/* oxlint-disable-next-line agent-ui/no-raw-arbitrary-value -- 契约要求详情抽屉 480px；官方 max-w 档位为 448/512，无 480 */}
-      <SheetContent side="right" className="w-full data-[side=right]:w-full sm:max-w-[480px]">
+      <SheetContent
+        side="right"
+        className="w-full data-[side=right]:w-full data-[side=right]:sm:max-w-[480px]"
+      >
         <SheetHeader>
           <SheetTitle>接入点详情</SheetTitle>
           <SheetDescription>
@@ -333,7 +335,12 @@ function OverviewTab({
               ) : (
                 <span className="flex flex-wrap gap-1">
                   {endpoint.headerNames.map((name) => (
-                    <Badge key={name} variant="outline" className="font-mono text-xs font-normal">
+                    <Badge
+                      key={name}
+                      variant="outline"
+                      title={name}
+                      className="max-w-full truncate font-mono text-xs font-normal"
+                    >
                       {name}
                     </Badge>
                   ))}
@@ -599,10 +606,10 @@ function TunnelConnection({
               <Textarea
                 id="endpoint-frpc-toml"
                 readOnly
-                rows={16}
+                rows={14}
                 value={payload.frpcToml}
                 aria-label="frpc 配置"
-                className="font-mono"
+                className="max-h-64 overflow-y-auto font-mono"
               />
               <FieldDescription>
                 保存为 {frpcFileName(endpoint.label)} 并用本机 frpc 启动；改完带宽或目标后需重启 frpc 生效。
@@ -654,6 +661,9 @@ function TunnelConnection({
           rotate.mutate(endpoint.id, {
             onSuccess: (result) => {
               setConfirmOpen(false);
+              /* 旧 payload 立即作废：否则停留在本页会继续显示/可复制已失效的旧令牌。 */
+              setPayload({ token: result.token, frpcToml: result.frpcToml });
+              setRevealed(false);
               onRotated(result);
             },
             onError: (error) => toast.error(errorMessage(error)),
@@ -741,18 +751,21 @@ function EditTab({
   const errorView = serverError ? endpointErrorInfo(serverError) : null;
 
   const submit = () => {
-    if (!options) return;
     setFieldError(null);
     setServerError(null);
 
-    const input: UpdateEndpointInput = {
-      bandwidthMode,
-      ...(bandwidthMode === "fixed"
-        ? { bandwidthKbps }
-        : { bandwidthWeight: bandwidthWeight }),
-    };
+    /* options 缺失（带宽池接口失败）时仍允许保存非带宽字段，与就地文案一致；
+       带宽字段整组省略，避免用未校验的本地值覆盖服务端。 */
+    const input: UpdateEndpointInput = options
+      ? {
+          bandwidthMode,
+          ...(bandwidthMode === "fixed"
+            ? { bandwidthKbps }
+            : { bandwidthWeight: bandwidthWeight }),
+        }
+      : {};
 
-    if (bandwidthMode === "fixed") {
+    if (options && bandwidthMode === "fixed") {
       const quotaText =
         bandwidthKbps > availableForEdit
           ? `超过账号可固定预留（最多 ${formatBandwidth(availableForEdit)}）`
@@ -764,7 +777,7 @@ function EditTab({
         setFieldError(quotaText);
         return;
       }
-    } else {
+    } else if (options) {
       const weightText = weightIssue(bandwidthWeight, options);
       if (weightText) {
         setFieldError(weightText);
@@ -796,21 +809,16 @@ function EditTab({
       input.protocol = /^http:\/\//i.test(targetUrl.trim()) ? "http" : "https";
       input.upstreamPathMode = pathMode;
       if (replaceHeaders) {
-        const headers: Record<string, string> = {};
-        for (const [index, row] of headerRows.entries()) {
-          const nameIssueText = headerNameIssue(row.name);
-          if (nameIssueText) {
-            setFieldError(`第 ${index + 1} 行：${nameIssueText}`);
-            return;
-          }
-          const valueIssueText = headerValueIssue(row.value, options.maxHeaderValueBytes);
-          if (valueIssueText) {
-            setFieldError(`请求头 ${row.name}：${valueIssueText}`);
-            return;
-          }
-          headers[row.name.trim().toLowerCase()] = row.value;
+        /* 与创建向导共用同一校验器：重名行不再静默覆盖，而是明确报错。 */
+        const result = headersFromRows(headerRows, {
+          maxHeaders: options?.maxHeaders ?? 20,
+          maxHeaderValueBytes: options?.maxHeaderValueBytes ?? 4096,
+        });
+        if (!result.ok) {
+          setFieldError(result.message);
+          return;
         }
-        input.headers = headers;
+        input.headers = result.headers;
       }
     } else {
       input.protocol = protocol;

@@ -87,7 +87,8 @@ export function OneTimeSecretDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className={cn("sm:max-w-xl", contentClassName)}>
+      {/* 长 frpc 配置（含 200+ 字符令牌行）会把弹窗撑出视口：限高 + 内部滚动，底部按钮始终可达。 */}
+      <DialogContent className={cn("max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-xl", contentClassName)}>
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
           {description ? <DialogDescription>{description}</DialogDescription> : null}
@@ -124,7 +125,11 @@ export function OneTimeSecretDialog({
                       readOnly
                       value={field.value}
                       aria-label={field.label}
-                      className={mono ? "font-mono" : undefined}
+                      className={
+                        mono
+                          ? "max-h-64 overflow-y-auto font-mono"
+                          : "max-h-64 overflow-y-auto"
+                      }
                     />
                   </Field>
                 );

@@ -54,7 +54,11 @@ function useMbpsInput(valueKbps: number, onCommit: (kbps: number) => void) {
     onCommit(mbpsToKbps(parsed));
   };
 
-  return { text, change };
+  /* 越界/非法输入被父层 clamp 后，生效值可能没变化（effect 不触发）；失焦时把文本
+     拉回真实生效值，避免「界面显示 0.5、实际提交 1 Mbps」的静默不一致。 */
+  const normalize = () => setText(String(kbpsToMbps(valueKbps)));
+
+  return { text, change, normalize };
 }
 
 // ---------------------------------------------------------------------------
@@ -300,6 +304,7 @@ export function FixedBandwidthField({
             aria-invalid={issue && invalid ? true : undefined}
             value={input.text}
             onChange={(event) => input.change(event.target.value)}
+            onBlur={input.normalize}
           />
           <span className="text-sm text-muted-foreground">Mbps</span>
         </div>
