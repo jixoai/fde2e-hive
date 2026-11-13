@@ -264,8 +264,8 @@ function TurnReservationDialog({
     setMbpsInput(raw);
     const parsed = Number.parseFloat(raw);
     if (!Number.isFinite(parsed) || parsed < 0) return;
-    const kbps = mbpsToKbps(parsed);
-    setValueKbps(Math.min(Math.max(0, kbps), sliderMax));
+    /* 不在输入时静默钳制：超限值保留在 valueKbps 上，让 FieldError 与禁用提交可见。 */
+    setValueKbps(mbpsToKbps(parsed));
   };
 
   const submit = () => {
@@ -312,7 +312,7 @@ function TurnReservationDialog({
             <FieldLabel htmlFor="turn-reservation">预留带宽（Mbps）</FieldLabel>
             <div className="flex flex-col gap-3">
               <Slider
-                value={[valueKbps]}
+                value={[Math.min(valueKbps, sliderMax)]}
                 min={0}
                 max={sliderMax}
                 step={100}
