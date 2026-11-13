@@ -7,10 +7,12 @@ import (
 	"strings"
 )
 
-// One-time credentials (endpoint tunnel tokens, api tokens) are shown exactly
-// once: stdout stays the machine channel and may be redirected or captured by
-// logs, so secrets go to stderr (or a 0600 file via --config-out / --token-out)
-// and are never echoed again by later commands.
+// Secret material returned by write commands (endpoint tunnel tokens, api
+// tokens) is kept on the terminal at most once: stdout stays the machine
+// channel and may be redirected or captured by logs, so secrets go to stderr
+// (or a 0600 file via --config-out / --token-out) and are never echoed by
+// later read commands. Tunnel tokens may be re-read deliberately through
+// `hive endpoints credentials`, which is audited server-side.
 
 type oneTimeSecrets struct {
 	// Token is the bearer-style secret printed once.
@@ -32,7 +34,7 @@ func (a *App) printOneTimeSecrets(secrets oneTimeSecrets) error {
 	if token == "" && !hasFrpc {
 		return nil
 	}
-	a.warn("一次性凭据只显示这一次，离开本屏后无法再取回，请立即保存。")
+	a.warn("令牌仅本次写入终端；之后可用 `hive endpoints credentials <id>` 受控回显（每次回显都会写服务端审计）。")
 
 	if hasFrpc && strings.TrimSpace(secrets.ConfigOut) != "" {
 		if err := writeSecretFile(secrets.ConfigOut, frpcToml); err != nil {

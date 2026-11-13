@@ -2,7 +2,7 @@ package cmd
 
 // Command coverage backlog. Implemented in this slice:
 //
-//	endpoints list|get|create|update|revoke|release|rotate-token|bandwidth|options
+//	endpoints list|get|create|update|revoke|release|rotate-token|credentials|bandwidth|options
 //	accounts  list|set-status|capabilities|grant|revoke-capability|set-capabilities
 //	invites   list|create|revoke
 //	tokens    list|create|revoke

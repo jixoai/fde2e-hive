@@ -258,6 +258,8 @@ func (e *Error) ActionText() string {
 		return "按提示调整后重试：label 冲突请换一个名称；带宽不足可降低 --bandwidth-kbps，或先释放闲置接入点。"
 	case "E_BANDWIDTH_EXHAUSTED":
 		return "用 `hive endpoints bandwidth` 查看额度，或先用 `hive endpoints revoke <id>` 释放不再使用的接入点。"
+	case "E_CREDENTIAL_NOT_REVEALABLE":
+		return "先轮换一次令牌（`hive endpoints rotate-token <id> --yes`），之后再查看凭据。"
 	}
 	return strings.TrimSpace(e.Action)
 }
@@ -311,6 +313,8 @@ func defaultMessage(code string) string {
 		return "操作冲突，请刷新后重试"
 	case "E_BANDWIDTH_EXHAUSTED":
 		return "带宽额度不足"
+	case "E_CREDENTIAL_NOT_REVEALABLE":
+		return "该接入点没有保存可回显的凭据"
 	case "E_UNAVAILABLE":
 		return "服务暂时不可用"
 	case "E_INTERNAL":

@@ -106,15 +106,21 @@ const endpointProxyFixture = `{
   "label": "app-alice",
   "fqdn": "app-alice.site.fde2e.com",
   "url": "https://app-alice.site.fde2e.com",
+  "publicUrl": "https://app-alice.site.fde2e.com",
   "mode": "proxy",
   "protocol": "https",
+  "client": "",
   "status": "active",
   "targetUrl": "https://upstream.example",
   "upstreamPathMode": "prefix",
   "targetHost": null,
   "targetPort": null,
+  "remotePort": null,
   "headerNames": ["X-Api-Key"],
   "bandwidthKbps": 4000,
+  "bandwidthMode": "fixed",
+  "bandwidthWeight": 1,
+  "effectiveBandwidthKbps": 4000,
   "expiresAt": null,
   "createdAt": "2026-01-01T00:00:00Z",
   "revokedAt": null,
@@ -128,15 +134,21 @@ const endpointTunnelFixture = `{
   "label": "tunnel-alice",
   "fqdn": "tunnel-alice.site.fde2e.com",
   "url": "https://tunnel-alice.site.fde2e.com",
+  "publicUrl": "https://tunnel-alice.site.fde2e.com",
   "mode": "tunnel",
   "protocol": "http",
+  "client": "frpc",
   "status": "active",
   "targetUrl": null,
   "upstreamPathMode": "prefix",
   "targetHost": "127.0.0.1",
   "targetPort": 8080,
+  "remotePort": null,
   "headerNames": null,
-  "bandwidthKbps": 4000,
+  "bandwidthKbps": 0,
+  "bandwidthMode": "elastic",
+  "bandwidthWeight": 2,
+  "effectiveBandwidthKbps": 5300,
   "expiresAt": null,
   "createdAt": "2026-01-01T00:00:00Z",
   "revokedAt": null,
@@ -173,10 +185,11 @@ func TestEndpointsListQueryAndOutput(t *testing.T) {
 	if call.Authorization != "Bearer api-test-value" {
 		t.Errorf("Authorization = %q", call.Authorization)
 	}
-	for _, want := range []string{"ID", "LABEL", "FQDN", "MODE", "PROTOCOL", "BANDWIDTH", "EXPIRES", "STATUS",
-		"11111111", "app-alice.site.fde2e.com", "4000 kbps", "永不过期", "active"} {
+	for _, want := range []string{"ID", "LABEL", "FQDN", "MODE", "CLIENT", "BANDWIDTH", "EXPIRES", "STATUS",
+		"11111111", "app-alice.site.fde2e.com", "HTTPS", "4 Mbps", "永不过期", "active"} {
 		mustContain(t, stdout, want, "table")
 	}
+	mustNotContain(t, stdout, "PROTOCOL", "table header")
 
 	code, stdout, stderr = runCLI(t, app, "", "endpoints", "list", "-o", "json")
 	if code != 0 {
@@ -396,7 +409,7 @@ func TestEndpointsCreateTunnelPrintsSecretOnce(t *testing.T) {
 	if count := strings.Count(combined, token); count != 1 {
 		t.Fatalf("one-time token printed %d times, want 1:\nstdout=%s\nstderr=%s", count, stdout, stderr)
 	}
-	mustContain(t, stderr, "一次性凭据只显示这一次", "warning")
+	mustContain(t, stderr, "hive endpoints credentials", "reveal guidance")
 	mustContain(t, stderr, "frpc", "frpc config")
 	mustNotContain(t, stdout, token, "stdout")
 	mustNotContain(t, stdout, "frpcToml", "stdout")
@@ -632,15 +645,445 @@ func TestEndpointsRotateToken(t *testing.T) {
 	}
 }
 
+func TestEndpointsListClientAndBandwidthColumns(t *testing.T) {
+	app, _ := newCallLogApp(t, func(int, httpCall) (int, string) {
+		return http.StatusOK, `{"total":2,"page":1,"pageSize":20,"items":[` +
+			endpointProxyFixture + `,` + endpointTunnelFixture + `]}`
+	})
+	code, stdout, stderr := runCLI(t, app, "", "endpoints", "list")
+	if code != 0 {
+		t.Fatalf("exit = %d\nstderr=%s", code, stderr)
+	}
+	for _, want := range []string{"HTTPS", "FRPC", "4 Mbps", "弹性 ×2 · 约5.3 Mbps"} {
+		mustContain(t, stdout, want, "table")
+	}
+	mustNotContain(t, stdout, "4000 kbps", "fixed bandwidth must render in Mbps")
+
+	code, stdout, stderr = runCLI(t, app, "", "endpoints", "list", "-o", "json")
+	if code != 0 {
+		t.Fatalf("json exit = %d\nstderr=%s", code, stderr)
+	}
+	var items []map[string]any
+	if err := json.Unmarshal([]byte(stdout), &items); err != nil {
+		t.Fatalf("json: %v\n%s", err, stdout)
+	}
+	if len(items) != 2 {
+		t.Fatalf("items = %#v", items)
+	}
+	if items[0]["client"] != "" || items[0]["bandwidthMode"] != "fixed" || items[0]["bandwidthWeight"] != float64(1) {
+		t.Fatalf("proxy item = %#v", items[0])
+	}
+	if items[1]["client"] != "frpc" || items[1]["bandwidthMode"] != "elastic" ||
+		items[1]["bandwidthWeight"] != float64(2) || items[1]["effectiveBandwidthKbps"] != float64(5300) {
+		t.Fatalf("tunnel item = %#v", items[1])
+	}
+
+	code, stdout, stderr = runCLI(t, app, "", "endpoints", "list", "-o", "yaml")
+	if code != 0 {
+		t.Fatalf("yaml exit = %d\nstderr=%s", code, stderr)
+	}
+	mustContain(t, stdout, "bandwidthMode: elastic", "yaml")
+	mustContain(t, stdout, "effectiveBandwidthKbps: 5300", "yaml")
+}
+
+func TestEndpointsGetShowsClientAndBandwidthMode(t *testing.T) {
+	app, _ := newCallLogApp(t, func(int, httpCall) (int, string) {
+		return http.StatusOK, `{"endpoint":` + endpointTunnelFixture + `}`
+	})
+	code, stdout, stderr := runCLI(t, app, "", "endpoints", "get", endpointIDFixture)
+	if code != 0 {
+		t.Fatalf("exit = %d\nstderr=%s", code, stderr)
+	}
+	for _, want := range []string{"CLIENT", "FRPC", "BANDWIDTH MODE", "elastic",
+		"BANDWIDTH WEIGHT", "弹性 ×2 · 约5.3 Mbps"} {
+		mustContain(t, stdout, want, "detail table")
+	}
+}
+
+func TestEndpointsCreateBandwidthModes(t *testing.T) {
+	app, log := newCallLogApp(t, func(int, httpCall) (int, string) {
+		return http.StatusCreated, `{"endpoint":` + endpointProxyFixture + `}`
+	})
+	code, _, stderr := runCLI(t, app, "", "endpoints", "create", "--mode", "proxy", "--label", "app-alice",
+		"--target-url", "https://upstream.example",
+		"--bandwidth-mode", "fixed", "--bandwidth-kbps", "8000", "--yes")
+	if code != 0 {
+		t.Fatalf("fixed exit = %d\nstderr=%s", code, stderr)
+	}
+	body := decodeCallBody(t, log.snapshot()[0].Body)
+	if body["bandwidthMode"] != "fixed" || body["bandwidthKbps"] != float64(8000) {
+		t.Fatalf("fixed body = %#v", body)
+	}
+	if _, ok := body["bandwidthWeight"]; ok {
+		t.Fatalf("fixed body must omit bandwidthWeight: %#v", body)
+	}
+
+	code, _, stderr = runCLI(t, app, "", "endpoints", "create", "--mode", "proxy", "--label", "app-alice",
+		"--target-url", "https://upstream.example",
+		"--bandwidth-mode", "elastic", "--bandwidth-weight", "3", "--yes")
+	if code != 0 {
+		t.Fatalf("elastic exit = %d\nstderr=%s", code, stderr)
+	}
+	body = decodeCallBody(t, log.snapshot()[1].Body)
+	if body["bandwidthMode"] != "elastic" || body["bandwidthWeight"] != float64(3) {
+		t.Fatalf("elastic body = %#v", body)
+	}
+	if _, ok := body["bandwidthKbps"]; ok {
+		t.Fatalf("elastic body must omit bandwidthKbps: %#v", body)
+	}
+
+	// An omitted weight lets the server apply its contract default (1).
+	code, _, stderr = runCLI(t, app, "", "endpoints", "create", "--mode", "proxy", "--label", "app-alice",
+		"--target-url", "https://upstream.example", "--bandwidth-mode", "elastic", "--yes")
+	if code != 0 {
+		t.Fatalf("elastic default exit = %d\nstderr=%s", code, stderr)
+	}
+	body = decodeCallBody(t, log.snapshot()[2].Body)
+	if _, ok := body["bandwidthWeight"]; ok {
+		t.Fatalf("default weight must be omitted: %#v", body)
+	}
+	if _, ok := body["bandwidthKbps"]; ok {
+		t.Fatalf("elastic default must omit bandwidthKbps: %#v", body)
+	}
+}
+
+func TestEndpointsCreateBandwidthValidation(t *testing.T) {
+	app, log := newCallLogApp(t, func(int, httpCall) (int, string) {
+		t.Error("invalid bandwidth flags must not call the API")
+		return http.StatusOK, `{}`
+	})
+	base := []string{"endpoints", "create", "--mode", "proxy", "--label", "app-alice",
+		"--target-url", "https://upstream.example"}
+	for _, extra := range [][]string{
+		{"--bandwidth-mode", "weird"},
+		{"--bandwidth-mode", "elastic", "--bandwidth-kbps", "4000"},
+		{"--bandwidth-weight", "2"},
+		{"--bandwidth-mode", "fixed", "--bandwidth-weight", "2"},
+		{"--bandwidth-mode", "elastic", "--bandwidth-weight", "0"},
+		{"--bandwidth-mode", "elastic", "--bandwidth-weight", "101"},
+	} {
+		args := append(append([]string{}, base...), extra...)
+		code, _, stderr := runCLI(t, app, "", args...)
+		if code != 2 {
+			t.Errorf("%v exit = %d, want 2\nstderr=%s", extra, code, stderr)
+		}
+	}
+	if log.count() != 0 {
+		t.Fatalf("requests = %d", log.count())
+	}
+}
+
+func TestEndpointsUpdateBandwidthModes(t *testing.T) {
+	app, log := newCallLogApp(t, func(int, httpCall) (int, string) {
+		return http.StatusOK, `{"endpoint":` + endpointProxyFixture + `}`
+	})
+	code, _, stderr := runCLI(t, app, "", "endpoints", "update", endpointIDFixture,
+		"--bandwidth-mode", "elastic", "--yes")
+	if code != 0 {
+		t.Fatalf("elastic exit = %d\nstderr=%s", code, stderr)
+	}
+	body := decodeCallBody(t, log.snapshot()[0].Body)
+	if len(body) != 1 || body["bandwidthMode"] != "elastic" {
+		t.Fatalf("elastic body = %#v", body)
+	}
+
+	code, _, stderr = runCLI(t, app, "", "endpoints", "update", endpointIDFixture,
+		"--bandwidth-mode", "fixed", "--bandwidth-kbps", "8000", "--yes")
+	if code != 0 {
+		t.Fatalf("fixed exit = %d\nstderr=%s", code, stderr)
+	}
+	body = decodeCallBody(t, log.snapshot()[1].Body)
+	if body["bandwidthMode"] != "fixed" || body["bandwidthKbps"] != float64(8000) {
+		t.Fatalf("fixed body = %#v", body)
+	}
+
+	// Weight-only updates are valid on an endpoint that is already elastic; the
+	// server owns that state check.
+	code, _, stderr = runCLI(t, app, "", "endpoints", "update", endpointIDFixture,
+		"--bandwidth-weight", "4", "--yes")
+	if code != 0 {
+		t.Fatalf("weight exit = %d\nstderr=%s", code, stderr)
+	}
+	body = decodeCallBody(t, log.snapshot()[2].Body)
+	if len(body) != 1 || body["bandwidthWeight"] != float64(4) {
+		t.Fatalf("weight body = %#v", body)
+	}
+
+	before := log.count()
+	for _, extra := range [][]string{
+		{"--bandwidth-mode", "elastic", "--bandwidth-kbps", "4000"},
+		{"--bandwidth-mode", "fixed", "--bandwidth-weight", "2"},
+		{"--bandwidth-mode", "weird"},
+		{"--bandwidth-weight", "0"},
+		{"--bandwidth-weight", "101"},
+	} {
+		args := append([]string{"endpoints", "update", endpointIDFixture}, extra...)
+		args = append(args, "--yes")
+		code, _, stderr := runCLI(t, app, "", args...)
+		if code != 2 {
+			t.Errorf("%v exit = %d, want 2\nstderr=%s", extra, code, stderr)
+		}
+	}
+	if log.count() != before {
+		t.Fatalf("invalid updates reached the API (calls=%d)", log.count()-before)
+	}
+}
+
+const (
+	endpointRevealToken  = "hive_revealed_TOKEN_42"
+	endpointFrpcDocument = "# FDE2E 接入点 frpc 配置\nmetadatas.channelToken = \"" + endpointRevealToken + "\"\n"
+)
+
+// newCredentialsApp answers the detail read from the tunnel fixture and the
+// /credentials call from the supplied status/body.
+func newCredentialsApp(t *testing.T, status int, body string) (*App, *callLog) {
+	t.Helper()
+	return newCallLogApp(t, func(_ int, call httpCall) (int, string) {
+		if strings.HasSuffix(call.Path, "/credentials") {
+			return status, body
+		}
+		return http.StatusOK, `{"endpoint":` + endpointTunnelFixture + `}`
+	})
+}
+
+func credentialsOKBody() string {
+	return fmt.Sprintf(`{"token":%q,"frpcToml":%q}`, endpointRevealToken, endpointFrpcDocument)
+}
+
+func TestEndpointsCredentialsHidesTokenByDefault(t *testing.T) {
+	app, log := newCredentialsApp(t, http.StatusOK, credentialsOKBody())
+	code, stdout, stderr := runCLI(t, app, "", "endpoints", "credentials", endpointIDFixture)
+	if code != 0 {
+		t.Fatalf("exit = %d\nstderr=%s", code, stderr)
+	}
+	calls := log.snapshot()
+	if len(calls) != 2 {
+		t.Fatalf("calls = %d", len(calls))
+	}
+	if calls[0].Method != http.MethodGet || calls[0].Path != "/api/endpoints/"+endpointIDFixture {
+		t.Fatalf("detail call = %s %s", calls[0].Method, calls[0].Path)
+	}
+	if calls[1].Method != http.MethodGet ||
+		calls[1].Path != "/api/endpoints/"+endpointIDFixture+"/credentials" {
+		t.Fatalf("credentials call = %s %s", calls[1].Method, calls[1].Path)
+	}
+	for _, want := range []string{"FQDN", "tunnel-alice.site.fde2e.com", "MODE", "tunnel",
+		"弹性 ×2 · 约5.3 Mbps", "已隐藏"} {
+		mustContain(t, stdout, want, "summary")
+	}
+	mustContain(t, stderr, "--show-token", "hidden hint")
+	mustContain(t, stderr, "--config-out", "hidden hint")
+	mustNotContain(t, stdout+stderr, endpointRevealToken, "default output")
+	mustNotContain(t, stdout+stderr, "metadatas.channelToken", "default output")
+
+	code, stdout, stderr = runCLI(t, app, "", "endpoints", "credentials", endpointIDFixture, "-o", "json")
+	if code != 0 {
+		t.Fatalf("json exit = %d\nstderr=%s", code, stderr)
+	}
+	var payload map[string]any
+	if err := json.Unmarshal([]byte(stdout), &payload); err != nil {
+		t.Fatalf("json: %v\n%s", err, stdout)
+	}
+	if _, ok := payload["token"]; ok {
+		t.Fatalf("json must hide the token: %#v", payload)
+	}
+	if _, ok := payload["frpcToml"]; ok {
+		t.Fatalf("json must hide the frpc document: %#v", payload)
+	}
+	if payload["fqdn"] != "tunnel-alice.site.fde2e.com" ||
+		payload["bandwidth"] != "弹性 ×2 · 约5.3 Mbps" {
+		t.Fatalf("payload = %#v", payload)
+	}
+}
+
+func TestEndpointsCredentialsShowToken(t *testing.T) {
+	app, _ := newCredentialsApp(t, http.StatusOK, credentialsOKBody())
+	code, stdout, stderr := runCLI(t, app, "", "endpoints", "credentials", endpointIDFixture, "--show-token")
+	if code != 0 {
+		t.Fatalf("exit = %d\nstderr=%s", code, stderr)
+	}
+	if count := strings.Count(stdout+stderr, endpointRevealToken); count != 1 {
+		t.Fatalf("token printed %d times, want 1\nstdout=%s\nstderr=%s", count, stdout, stderr)
+	}
+	mustContain(t, stdout, endpointRevealToken, "stdout token")
+	mustContain(t, stderr, "审计", "audit warning")
+	mustNotContain(t, stdout, "metadatas.channelToken", "frpc document stays hidden")
+
+	code, stdout, stderr = runCLI(t, app, "", "endpoints", "credentials", endpointIDFixture, "-o", "json", "--show-token")
+	if code != 0 {
+		t.Fatalf("json exit = %d\nstderr=%s", code, stderr)
+	}
+	var payload map[string]any
+	if err := json.Unmarshal([]byte(stdout), &payload); err != nil {
+		t.Fatalf("json: %v\n%s", err, stdout)
+	}
+	if payload["token"] != endpointRevealToken {
+		t.Fatalf("token = %#v", payload["token"])
+	}
+	if _, ok := payload["frpcToml"]; ok {
+		t.Fatalf("json must not embed the frpc document: %#v", payload)
+	}
+}
+
+func TestEndpointsCredentialsConfigOut(t *testing.T) {
+	app, _ := newCredentialsApp(t, http.StatusOK, credentialsOKBody())
+	dir := t.TempDir()
+	path := filepath.Join(dir, "frpc.toml")
+	// A pre-existing world-readable file must be tightened to 0600.
+	if err := os.WriteFile(path, []byte("old"), 0o644); err != nil {
+		t.Fatalf("seed file: %v", err)
+	}
+	code, stdout, stderr := runCLI(t, app, "", "endpoints", "credentials", endpointIDFixture, "--config-out", path)
+	if code != 0 {
+		t.Fatalf("exit = %d\nstderr=%s", code, stderr)
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatalf("stat: %v", err)
+	}
+	if mode := info.Mode().Perm(); mode != 0o600 {
+		t.Fatalf("mode = %o, want 600", mode)
+	}
+	content, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	if string(content) != endpointFrpcDocument {
+		t.Fatalf("content = %q, want %q", content, endpointFrpcDocument)
+	}
+	mustContain(t, stderr, path, "config-out confirmation")
+	mustContain(t, stderr, "0600", "config-out confirmation")
+	mustNotContain(t, stdout+stderr, endpointRevealToken, "config-out output")
+	mustNotContain(t, stdout+stderr, "metadatas.channelToken", "config-out output")
+
+	code, stdout, stderr = runCLI(t, app, "", "endpoints", "credentials", endpointIDFixture,
+		"-o", "json", "--config-out", path)
+	if code != 0 {
+		t.Fatalf("json exit = %d\nstderr=%s", code, stderr)
+	}
+	var payload map[string]any
+	if err := json.Unmarshal([]byte(stdout), &payload); err != nil {
+		t.Fatalf("json: %v\n%s", err, stdout)
+	}
+	if payload["configOut"] != path {
+		t.Fatalf("configOut = %#v", payload["configOut"])
+	}
+	if _, ok := payload["token"]; ok {
+		t.Fatalf("json must hide the token: %#v", payload)
+	}
+}
+
+func TestEndpointsCredentialsErrors(t *testing.T) {
+	t.Run("legacy row 409", func(t *testing.T) {
+		app, _ := newCredentialsApp(t, http.StatusConflict,
+			`{"code":"E_CREDENTIAL_NOT_REVEALABLE","message":"该接入点没有保存可回显的凭据","hint":"早期接入点未保存可回显凭据，请轮换令牌后再查看","action":"轮换令牌"}`)
+		code, stdout, stderr := runCLI(t, app, "", "endpoints", "credentials", endpointIDFixture)
+		if code != 1 {
+			t.Fatalf("exit = %d, want 1\nstderr=%s", code, stderr)
+		}
+		if stdout != "" {
+			t.Fatalf("stdout = %q", stdout)
+		}
+		for _, want := range []string{"没有保存可回显的凭据", "轮换令牌",
+			"hive endpoints rotate-token " + endpointIDFixture, "--config-out"} {
+			mustContain(t, stderr, want, "409 output")
+		}
+	})
+
+	t.Run("proxy fails without a reveal attempt", func(t *testing.T) {
+		app, log := newCallLogApp(t, func(int, httpCall) (int, string) {
+			return http.StatusOK, `{"endpoint":` + endpointProxyFixture + `}`
+		})
+		code, stdout, stderr := runCLI(t, app, "", "endpoints", "credentials", endpointIDFixture)
+		if code != 1 {
+			t.Fatalf("exit = %d, want 1\nstderr=%s", code, stderr)
+		}
+		if stdout != "" {
+			t.Fatalf("stdout = %q", stdout)
+		}
+		mustContain(t, stderr, "代理模式", "proxy message")
+		mustContain(t, stderr, "没有隧道令牌", "proxy message")
+		mustContain(t, stderr, "hive endpoints get", "proxy next step")
+		if log.count() != 1 {
+			t.Fatalf("proxy reveal must not call /credentials (calls=%d)", log.count())
+		}
+	})
+
+	t.Run("server 400 validation", func(t *testing.T) {
+		app, _ := newCredentialsApp(t, http.StatusBadRequest,
+			`{"code":"E_VALIDATION","message":"只有隧道接入点拥有可回显的凭据"}`)
+		code, stdout, stderr := runCLI(t, app, "", "endpoints", "credentials", endpointIDFixture)
+		if code != 1 {
+			t.Fatalf("exit = %d, want 1\nstderr=%s", code, stderr)
+		}
+		if stdout != "" {
+			t.Fatalf("stdout = %q", stdout)
+		}
+		mustContain(t, stderr, "只有隧道接入点拥有可回显的凭据", "400 message")
+		mustContain(t, stderr, "hive endpoints get "+endpointIDFixture, "400 next step")
+	})
+
+	t.Run("404 keeps the uniform message", func(t *testing.T) {
+		app, log := newCallLogApp(t, func(int, httpCall) (int, string) {
+			return http.StatusNotFound, `{"code":"E_NOT_FOUND","message":"接入点不存在"}`
+		})
+		code, stdout, stderr := runCLI(t, app, "", "endpoints", "credentials", "someone-elses-id")
+		if code != 1 {
+			t.Fatalf("exit = %d, want 1\nstderr=%s", code, stderr)
+		}
+		if stdout != "" {
+			t.Fatalf("stdout = %q", stdout)
+		}
+		mustContain(t, stderr, "接入点不存在", "404 message")
+		mustContain(t, stderr, "hive endpoints list", "404 next step")
+		if log.count() != 1 {
+			t.Fatalf("404 must stop before /credentials (calls=%d)", log.count())
+		}
+	})
+
+	t.Run("bad config-out path fails before any request", func(t *testing.T) {
+		app, log := newCallLogApp(t, func(int, httpCall) (int, string) {
+			t.Error("a bad --config-out must not reach the API")
+			return http.StatusOK, `{}`
+		})
+		path := filepath.Join(t.TempDir(), "missing", "frpc.toml")
+		code, _, stderr := runCLI(t, app, "", "endpoints", "credentials", endpointIDFixture, "--config-out", path)
+		if code != 2 {
+			t.Fatalf("exit = %d, want 2\nstderr=%s", code, stderr)
+		}
+		mustContain(t, stderr, "凭据输出目录不可用", "path validation")
+		if log.count() != 0 {
+			t.Fatalf("requests = %d", log.count())
+		}
+	})
+
+	t.Run("reads take no --yes flag", func(t *testing.T) {
+		app, log := newCallLogApp(t, func(int, httpCall) (int, string) {
+			t.Error("--yes is a usage error for reads")
+			return http.StatusOK, `{}`
+		})
+		code, _, stderr := runCLI(t, app, "", "endpoints", "credentials", endpointIDFixture, "--yes")
+		if code != 2 {
+			t.Fatalf("exit = %d, want 2\nstderr=%s", code, stderr)
+		}
+		mustContain(t, stderr, "unknown flag", "unknown flag")
+		if log.count() != 0 {
+			t.Fatalf("requests = %d", log.count())
+		}
+	})
+}
+
 func TestEndpointsBandwidth(t *testing.T) {
 	app, log := newCallLogApp(t, func(int, httpCall) (int, string) {
-		return http.StatusOK, `{"limitKbps":16000,"allocatedKbps":8000,"turnKbps":2000,"availableKbps":6000}`
+		return http.StatusOK, `{"limitKbps":16000,"allocatedKbps":8000,"fixedKbps":8000,
+"elasticPoolKbps":6000,"elasticWeightTotal":3,"turnKbps":2000,"availableKbps":6000}`
 	})
 	code, stdout, stderr := runCLI(t, app, "", "endpoints", "bandwidth")
 	if code != 0 {
 		t.Fatalf("exit = %d\nstderr=%s", code, stderr)
 	}
-	for _, want := range []string{"总额度", "16000 kbps", "TURN 预留", "2000 kbps", "剩余可分配", "6000 kbps"} {
+	for _, want := range []string{"总额度", "16000 kbps", "固定已预留", "8000 kbps",
+		"弹性共享池", "6000 kbps", "弹性权重和", "TURN 预留", "2000 kbps", "剩余可固定"} {
 		mustContain(t, stdout, want, "bandwidth table")
 	}
 
@@ -681,11 +1124,12 @@ func TestEndpointsBandwidth(t *testing.T) {
 func TestEndpointsOptions(t *testing.T) {
 	const options = `{"siteDomain":"site.fde2e.com","labelPattern":"^[a-z0-9]([a-z0-9-]{0,29}[a-z0-9])?$",
 "maxLabelLength":31,"reservedLabels":["www"],"modes":["proxy","tunnel"],"protocols":["http","https","tcp"],
-"pathModes":["prefix","strip"],"defaultBandwidthKbps":4000,"minBandwidthKbps":100,
-"maxBandwidthKbps":1000000,"accountBandwidthKbps":16000,"turnBandwidthKbps":2000,
-"allocatedKbps":8000,"availableKbps":6000,"maxHeaders":10,"maxHeaderValueBytes":4096,
+"pathModes":["prefix","strip"],"bandwidthModes":["fixed","elastic"],"defaultBandwidthKbps":4000,
+"minBandwidthKbps":100,"maxBandwidthKbps":1000000,"defaultBandwidthWeight":1,"maxBandwidthWeight":100,
+"accountBandwidthKbps":16000,"turnBandwidthKbps":2000,"allocatedKbps":8000,"fixedAllocatedKbps":8000,
+"elasticPoolKbps":6000,"elasticWeightTotal":3,"availableKbps":6000,"maxHeaders":10,"maxHeaderValueBytes":4096,
 "defaultTarget":{"host":"127.0.0.1","port":8788},"frps":{"serverAddr":"tunnel.fde2e.com","serverPort":13790,"tls":true},
-"username":"alice","example":"app-alice.site.fde2e.com"}`
+"username":"alice","labelSuffix":"-alice","example":"app-alice-alice.site.fde2e.com"}`
 	app, _ := newCallLogApp(t, func(int, httpCall) (int, string) {
 		return http.StatusOK, options
 	})
@@ -707,6 +1151,10 @@ func TestEndpointsOptions(t *testing.T) {
 	}
 	mustContain(t, stdout, "siteDomain", "table")
 	mustContain(t, stdout, "site.fde2e.com", "table")
+	for _, want := range []string{"bandwidthModes", "fixed elastic", "defaultBandwidthWeight",
+		"maxBandwidthWeight", "elasticPoolKbps", "labelSuffix"} {
+		mustContain(t, stdout, want, "options table")
+	}
 }
 
 func TestEndpointsErrorMapping(t *testing.T) {

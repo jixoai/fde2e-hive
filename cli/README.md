@@ -144,7 +144,7 @@ CLI                                                 浏览器 / Hive 控制台
 hive auth login|logout|whoami
 hive config get|set|list|path
 
-hive endpoints list|get|create|update|revoke|release|rotate-token|bandwidth|options
+hive endpoints list|get|create|update|revoke|release|rotate-token|credentials|bandwidth|options
 hive accounts  list|set-status|capabilities|grant|revoke-capability|set-capabilities
 hive invites   list|create|revoke
 hive tokens    list|create|revoke
@@ -166,35 +166,48 @@ hive version
 |---|---|---|
 | `endpoints list` | `GET /api/endpoints` | `--page --page-size --status --mode --search --all --user-id`；`--all/--user-id` 仅管理员 |
 | `endpoints get <id>` | `GET /api/endpoints/{id}` | 完整详情；永不回显头值/令牌 |
-| `endpoints create` | `POST /api/endpoints` | proxy/tunnel 创建；**需要 `--yes`** |
-| `endpoints update <id>` | `PATCH /api/endpoints/{id}` | 协议/目标/路径/头/带宽/到期；**需要 `--yes`** |
+| `endpoints create` | `POST /api/endpoints` | proxy/tunnel 创建；带宽 `--bandwidth-mode`/`--bandwidth-kbps`/`--bandwidth-weight`；**需要 `--yes`** |
+| `endpoints update <id>` | `PATCH /api/endpoints/{id}` | 协议/目标/路径/头/带宽分配/到期；**需要 `--yes`** |
 | `endpoints revoke <id>` | `POST /api/endpoints/{id}/revoke` | 停用，幂等；**需要 `--yes`** |
 | `endpoints release <id>` | `POST /api/endpoints/{id}/release` | revoke 的语义别名；**需要 `--yes`** |
 | `endpoints rotate-token <id>` | `POST /api/endpoints/{id}/rotate-token` | 仅 tunnel；旧令牌立即失效；**需要 `--yes`** |
-| `endpoints bandwidth` | `GET /api/endpoints/bandwidth` | 总额度/已分配/TURN 预留/剩余 |
+| `endpoints credentials <id>` | `GET /api/endpoints/{id}/credentials` | 受控回显隧道令牌；默认隐藏，`--show-token` / `--config-out`；只读，不需要 `--yes` |
+| `endpoints bandwidth` | `GET /api/endpoints/bandwidth` | 总额度/固定已预留/弹性共享池/弹性权重和/TURN 预留/剩余可固定 |
 | `endpoints bandwidth set-turn` | `PUT /api/endpoints/bandwidth` | `--kbps N`；**需要 `--yes`** |
-| `endpoints options` | `GET /api/endpoints/options` | 站点根域、label 规则、带宽范围等；默认 `-o json` |
+| `endpoints options` | `GET /api/endpoints/options` | 站点根域、label 规则、带宽模式与权重上限等；默认 `-o json` |
 
 ```bash
-# 列表（表格列：ID/LABEL/FQDN/MODE/PROTOCOL/BANDWIDTH/EXPIRES/STATUS）
+# 列表（表格列：ID/LABEL/FQDN/MODE/CLIENT/BANDWIDTH/EXPIRES/STATUS）
+# CLIENT＝FRPC（隧道）或 HTTP/HTTPS（代理）；BANDWIDTH＝固定 “4 Mbps” 或弹性 “弹性 ×2 · 约5.3 Mbps”
 hive endpoints list
 hive endpoints list --status active --mode proxy --search app -o json | jq '.[].fqdn'
 
-# 代理模式：把 https://my-app.<站点根域> 代理到本机/上游
+# 代理模式：把 https://my-app.<站点根域> 代理到本机/上游（固定预留 4 Mbps）
 hive endpoints create --mode proxy --label my-app \
   --target-url http://127.0.0.1:8080 --path-mode strip \
-  --header X-Api-Key=… --bandwidth-kbps 4000 --expires-in 30d --yes
+  --header X-Api-Key=… --bandwidth-mode fixed --bandwidth-kbps 4000 --expires-in 30d --yes
 
-# 隧道模式：一次性令牌 + frpc 配置（推荐落盘 0600，不打印内容）
+# 弹性模式：不占固定额度，按权重共享剩余弹性池
+hive endpoints create --mode proxy --label my-app \
+  --target-url http://127.0.0.1:8080 --bandwidth-mode elastic --bandwidth-weight 2 --yes
+
+# 隧道模式：令牌 + frpc 配置（推荐落盘 0600，不打印内容）
 hive endpoints create --mode tunnel --label my-app \
   --target-host 127.0.0.1 --target-port 8080 \
   --config-out ~/.frpc/my-app.toml --expires-in never --yes
 
+# 随时回显隧道凭据：默认只打印摘要；--show-token 打印令牌；--config-out 落盘
+hive endpoints credentials <id>
+hive endpoints credentials <id> --config-out ~/.frpc/my-app.toml
+hive endpoints credentials <id> --show-token
+
 # 轮换令牌（旧令牌立即失效，frpc 需重启）
 hive endpoints rotate-token <id> --config-out ~/.frpc/my-app.toml --yes
 
-# 修改与停用
+# 修改与停用：固定预留、切换弹性、只改权重
 hive endpoints update <id> --bandwidth-kbps 8000 --expires-in never --yes
+hive endpoints update <id> --bandwidth-mode elastic --yes
+hive endpoints update <id> --bandwidth-weight 3 --yes
 hive endpoints update <id> --clear-headers --yes
 hive endpoints revoke <id> --yes
 hive endpoints release <id> --yes            # 与 revoke 等价
@@ -203,20 +216,35 @@ hive endpoints release <id> --yes            # 与 revoke 等价
 hive endpoints bandwidth
 hive endpoints bandwidth set-turn --kbps 2000 --yes
 hive endpoints options | jq -r .siteDomain
+hive endpoints options | jq '.bandwidthModes, .maxBandwidthWeight'
 ```
 
 `--expires-in` 接受 `30d`、`720h`、RFC3339 或 `never`；`never` 在 update 中表示
 清除到期时间。`--header` 可重复，值只加密存服务端、CLI 计划与输出只显示键名；
 update 时 `--header` 整体替换，`--clear-headers` 清空。
 
-#### 一次性令牌规则
+#### 带宽与令牌回显
 
-- tunnel `create` 与 `rotate-token` 返回的令牌**只显示一次**：
+- 带宽两种分配：`--bandwidth-mode fixed`（默认，用 `--bandwidth-kbps` 固定预留）或
+  `elastic`（用 `--bandwidth-weight` 按权重共享剩余弹性池，不占固定额度）。elastic
+  模式 CLI 拒绝 `--bandwidth-kbps`（服务端同样拒绝非 0 值）；权重范围 1-100，上限
+  以 `hive endpoints options` 的 `maxBandwidthWeight` 为准，省略时由服务端取默认值
+  （契约默认 1）。切换模式用 `endpoints update --bandwidth-mode …`。
+- tunnel `create` 与 `rotate-token` 的响应含令牌与 frpc 配置：
   - 未指定 `--config-out`：把含令牌的 frpc 配置打印到 stderr 一次（stdout 保持纯数据）；
   - 指定 `--config-out <path>`：写入 `0600` 文件，终端只回显路径（内容与令牌都不打印）；
-  - 令牌不会出现在 `-o json` 的 stdout、不会写入日志、不会在后续 get/list 重现。
-- CLI 会在发起创建/轮换**之前**校验 `--config-out` 的目标目录，避免「服务端已建好、
-  本机却写不下令牌」的孤儿资源。
+  - CLI 会在发起创建/轮换**之前**校验 `--config-out` 的目标目录，避免「服务端已建好、
+    本机却写不下令牌」的孤儿资源。
+- `endpoints credentials <id>` 受控回显隧道凭据（属主或管理员；仅 tunnel）：
+  - 默认只打印摘要（fqdn/mode/带宽），令牌不出现；`-o json|yaml` 默认也不含令牌；
+  - `--config-out <path>`：把 frpc 配置写入 `0600` 文件，终端只回显路径；
+  - `--show-token`：才把令牌打印到 stdout；每次成功读取都由服务端写审计
+    （`endpoint.credentials.reveal`），CLI 会明确提示；
+  - 代理模式没有令牌（CLI 直接给「代理模式接入点没有隧道令牌」的人话提示，服务端
+    同路径返回 400 `E_VALIDATION`）；早期未保存密文的接入点返回 409
+    `E_CREDENTIAL_NOT_REVEALABLE`，轮换一次令牌即可回显；无权限与不存在统一 404，
+    不泄露存在性；
+  - 读命令不需要 `--yes`。
 - `release`/`revoke` 幂等：重复执行返回 `revoked=false`，CLI 明确输出「此前已停用」。
 
 ### 管理面写命令（管理员）
@@ -388,6 +416,8 @@ hive api DELETE /api/tokens/<id>
 | 404 | `E_NOT_FOUND` | 用对应 `list` 命令确认 id |
 | 409 | `E_CONFLICT` | label 冲突/状态冲突：换 label 或先刷新状态 |
 | 409 | `E_BANDWIDTH_EXHAUSTED` | 带宽额度不足：`hive endpoints bandwidth` 查看，或先释放闲置接入点 |
+| 409 | `E_CREDENTIAL_NOT_REVEALABLE` | 早期接入点未保存可回显凭据：`hive endpoints rotate-token <id> --yes` 轮换一次即可回显 |
+| 400 | `E_VALIDATION`（凭据回显） | 代理模式没有隧道令牌：改用 `hive endpoints get <id>` 查看代理配置 |
 | 429 | `E_RATE_LIMITED` | 请求过于频繁：退避后重试（服务端限流） |
 | 503 | `E_UNAVAILABLE` / 非 Hive 响应 | 服务暂时不可用；非 Hive 响应会附状态码人话说明 |
 | 503 | `E_APP_NOT_CONFIGURED` | 应用尚未接入 Hive：请管理员补齐应用 URL/凭据配置 |
@@ -414,7 +444,7 @@ TS CLI 保留在原处作为只读参考，本目录是目标实现。迁移差�
 | `hive tokens create/revoke` | `hive tokens create` / `hive tokens revoke` | 明文令牌只显示一次；`--token-out` 可落盘 0600 |
 | `hive audit list` | `hive audit list` | 参数一致 |
 | `hive domains …` | `hive endpoints …` | 域名与通道已合并为接入点（change `hive-endpoint-unify`） |
-| `hive tunnels …` | `hive endpoints …` | 同上；tunnel 模式的令牌/ frpc 配置一次性输出 |
+| `hive tunnels …` | `hive endpoints …` | 同上；隧道令牌/frpc 配置由 create 返回，也可用 `credentials` 受控回显 |
 | `hive turn credentials get` | `hive api GET /api/webrtc/ice` | 后续补 `webrtc ice` |
 | `hive admin …` | `hive accounts …`、`hive invites …`、`hive settings get\|set` | 管理面写命令已覆盖主要路径 |
 | `hive schema/search/complete` | `hive completion` | 生成器与搜索属于后续切片 |
@@ -454,8 +484,10 @@ TS CLI 保留在原处作为只读参考，本目录是目标实现。迁移差�
 ## 安全约束
 
 - 不在日志、错误信息、API 请求日志中打印令牌或授权 code。
-- 一次性凭据（隧道令牌、API 令牌）只经 stderr 或 0600 文件展示一次：
-  `--config-out` / `--token-out` 落盘时不打印内容；后续 get/list 永不回显。
+- 凭据默认不出现在 stdout：写入型命令（隧道令牌、API 令牌）只经 stderr 或 0600 文件
+  展示一次（`--config-out` / `--token-out` 落盘时不打印内容）；后续 get/list 永不回显。
+  `endpoints credentials` 是唯一的受控回显通道：默认只给摘要，`--show-token` /
+  `--config-out` 才取令牌，且每次读取都由服务端写审计。
   邀请码是创建命令的交付物，会在创建输出中出现一次；列表只显示不可兑换的提示码。
 - 请求头值只在请求体中出现；CLI 计划、表格、错误信息只显示头名称。
 - 凭据落盘前先校验目录/路径；目标不可写时**不发起**创建/轮换请求，避免孤儿资源。
@@ -483,8 +515,8 @@ go test ./... -race -count=1
 凭据后端用注入的假平台后端断言 `HIVE_CREDENTIAL_STORE=file` 全程不构建、不调用钥匙串，
 并覆盖 `auto` 行为不变、`keychain` 强制平台与无后端报错、未知取值报错。
 接入点与管理面命令用 `httptest` 覆盖成功/401/403/404/409/503、`--yes` 拦截、
-交互确认、一次性凭据只打印一次、`--config-out`/`--token-out` 的 0600 权限，
-以及「目标不可写时不发起创建请求」的预检。
+交互确认、令牌默认隐藏与 `--show-token` 只打印一次、`--config-out`/`--token-out` 的
+0600 权限，以及「目标不可写时不发起创建请求」的预检。
 
 应用集成命令（Bugsink/Skills）另有假 BFF 测试：22 条命令全部过
 401/403/404/429/503（退出码 1、stdout 保持空）、`-o json|yaml` 全命令可解析、
