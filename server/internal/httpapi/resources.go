@@ -435,12 +435,16 @@ func tomlString(value string) string {
 	return b.String()
 }
 
-// renderFrpcToml is the one-shot frpc configuration shown on creation/rotation.
-// It carries the endpoint token in metadatas.channelToken and must never be
-// persisted or logged. The metadata key names and the `tunnel-<id>` proxy name
-// are the frps plugin contract (Wave 1b keeps them while switching to
-// endpoints), so they are intentionally not renamed here.
-func renderFrpcToml(serverAddr string, serverPort int, tls bool, endpointID, proxyName, label, token, targetHost string, targetPort int, protocol string, remotePort int) string {
+// renderFrpcToml renders the frpc configuration for a tunnel endpoint. It is
+// returned on creation and rotation and can be re-fetched at any time from
+// GET /api/endpoints/{id}/credentials (2026-11-13: the token is sealed at rest
+// and revealable, so the document is no longer one-shot). It still must never
+// be persisted or logged. The metadata key names and the `tunnel-<id>` proxy
+// name are the frps plugin contract, so they are intentionally not renamed.
+//
+// subdomain is the endpoint's public host label (`<label>-<username>`), exactly
+// the key frps routes and the site gateway resolves.
+func renderFrpcToml(serverAddr string, serverPort int, tls bool, endpointID, proxyName, subdomain, token, targetHost string, targetPort int, protocol string, remotePort int) string {
 	tlsValue := "false"
 	if tls {
 		tlsValue = "true"
@@ -449,7 +453,7 @@ func renderFrpcToml(serverAddr string, serverPort int, tls bool, endpointID, pro
 	proxyLines := []string{
 		"localIP = " + tomlString(targetHost),
 		fmt.Sprintf("localPort = %d", targetPort),
-		"subdomain = " + tomlString(label),
+		"subdomain = " + tomlString(subdomain),
 	}
 	if protocol == "tcp" {
 		proxyType = "tcp"
@@ -460,7 +464,7 @@ func renderFrpcToml(serverAddr string, serverPort int, tls bool, endpointID, pro
 		}
 	}
 	lines := []string{
-		"# FDE2E 接入点 frpc 配置（令牌仅本次显示，请妥善保存）",
+		"# FDE2E 接入点配置（客户端：FRPC；令牌可在控制台详情页重新查看）",
 		"serverAddr = " + tomlString(serverAddr),
 		fmt.Sprintf("serverPort = %d", serverPort),
 		"transport.tls.enable = " + tlsValue,

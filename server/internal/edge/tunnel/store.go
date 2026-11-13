@@ -102,11 +102,13 @@ func (s *PgStore) Lookup(ctx context.Context, tunnelID string) (*Tunnel, error) 
 		expiresAt = &value
 	}
 	return &Tunnel{
-		ID:            row.ID,
-		AccountID:     row.AccountID,
-		Username:      row.Username,
-		Name:          row.Label,
-		Subdomain:     row.Label,
+		ID:        row.ID,
+		AccountID: row.AccountID,
+		Username:  row.Username,
+		Name:      row.Label,
+		// Subdomain is the first label of the stored fqdn (`<label>-<username>`),
+		// the same key the site gateway resolves. Never re-derive it here.
+		Subdomain:     row.Subdomain,
 		TokenHash:     tokenHash,
 		Mode:          row.Mode,
 		Protocol:      row.Protocol,

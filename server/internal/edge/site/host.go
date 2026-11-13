@@ -8,9 +8,14 @@
 // (WebSockets), which the Node channel proxy filtered out.
 //
 // The unified endpoint model (change hive-endpoint-unify) replaced the legacy
-// `<service>-<username>` host space: any validated label under the site domain
-// is a candidate route. Reserved labels stay unreachable here and are also
-// rejected at creation time (ValidateLabel).
+// `<service>-<username>` host space with a single endpoint label; the
+// 2026-11-13 product decision restored the account scoping by appending the
+// username server-side: an endpoint's public host is
+// `<label>-<username>.site.fde2e.com` (label stays the user input, 2..31).
+// Parsing therefore accepts any DNS-shaped first label up to 63 characters;
+// label reservation and the 2..31 product rule are creation-time policy
+// (ValidateLabel), not routing policy. Routing is database-driven, so a
+// well-shaped host without a row is still a branded 404.
 package site
 
 import (
@@ -34,6 +39,13 @@ const EndpointLabelMaxLength = 31
 // endpointLabelPattern is the published label rule:
 // ^[a-z0-9][a-z0-9-]{1,30}$ (2..31 chars, starts alphanumeric).
 var endpointLabelPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{1,30}$`)
+
+// endpointHostLabelPattern is the first-label shape a registered endpoint fqdn
+// may occupy: a DNS label (2..63 characters, starts alphanumeric). It is wider
+// than the user-facing rule because the control plane appends the account
+// username (`<label>-<username>`), and still rejects one-character labels
+// (the site space is a product namespace, not a general DNS host).
+var endpointHostLabelPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{1,62}$`)
 
 var siteHostPattern = regexp.MustCompile(`^([a-z0-9][a-z0-9-]{0,61}[a-z0-9]?)\.` + regexp.QuoteMeta(SiteDomain) + `$`)
 
@@ -137,6 +149,15 @@ func ReservedLabels() []string {
 	return out
 }
 
+// validateHostLabel reports whether s has the shape of a registered endpoint
+// host label (2..63 chars). Reservation is deliberately not applied here: the
+// account suffix can produce reserved-looking combinations (e.g. label "site"
+// + username "worker" -> "site-worker") that are legitimate tenant addresses.
+func validateHostLabel(raw string) bool {
+	label := NormalizeLabel(raw)
+	return endpointHostLabelPattern.MatchString(label) && !strings.HasSuffix(label, "-")
+}
+
 // ParseHost parses a tenant site host. ok is false for every host outside the
 // site space; callers treat that as "not registered" (branded 404) and never
 // leak internal routing.
@@ -149,8 +170,8 @@ func ParseHost(rawHost string) (HostParts, bool) {
 	if match == nil {
 		return HostParts{}, false
 	}
-	label, ok := ValidateLabel(match[1])
-	if !ok {
+	label := match[1]
+	if !validateHostLabel(label) {
 		return HostParts{}, false
 	}
 	return HostParts{Label: label, FQDN: fqdn}, true

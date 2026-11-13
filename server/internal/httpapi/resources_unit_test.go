@@ -168,15 +168,15 @@ func TestResourcesBandwidthError(t *testing.T) {
 	}
 }
 
-// TestResourcesRenderFrpcToml pins the one-shot frpc document byte-for-byte.
+// TestResourcesRenderFrpcToml pins the frpc document byte-for-byte.
 func TestResourcesRenderFrpcToml(t *testing.T) {
 	got := renderFrpcToml(
 		"tunnel.fde2e.com", 13790, true,
 		"11111111-2222-3333-4444-555555555555", "tunnel-11111111-2222-3333-4444-555555555555",
-		"app-alice", "tok\"en\\value", "127.0.0.1", 8788, "http", 0,
+		"app-alice-hiveowner", "tok\"en\\value", "127.0.0.1", 8788, "http", 0,
 	)
 	want := strings.Join([]string{
-		"# FDE2E 接入点 frpc 配置（令牌仅本次显示，请妥善保存）",
+		"# FDE2E 接入点配置（客户端：FRPC；令牌可在控制台详情页重新查看）",
 		`serverAddr = "tunnel.fde2e.com"`,
 		"serverPort = 13790",
 		"transport.tls.enable = true",
@@ -190,7 +190,7 @@ func TestResourcesRenderFrpcToml(t *testing.T) {
 		`type = "http"`,
 		`localIP = "127.0.0.1"`,
 		"localPort = 8788",
-		`subdomain = "app-alice"`,
+		`subdomain = "app-alice-hiveowner"`,
 		"",
 	}, "\n")
 	if got != want {
@@ -200,10 +200,10 @@ func TestResourcesRenderFrpcToml(t *testing.T) {
 	tcp := renderFrpcToml(
 		"tunnel.fde2e.com", 13790, true,
 		"11111111-2222-3333-4444-555555555555", "tunnel-11111111-2222-3333-4444-555555555555",
-		"app-alice", "tok\"en\\value", "10.0.0.5", 5432, "tcp", 20001,
+		"app-alice-hiveowner", "tok\"en\\value", "10.0.0.5", 5432, "tcp", 20001,
 	)
 	wantTCP := strings.Join([]string{
-		"# FDE2E 接入点 frpc 配置（令牌仅本次显示，请妥善保存）",
+		"# FDE2E 接入点配置（客户端：FRPC；令牌可在控制台详情页重新查看）",
 		`serverAddr = "tunnel.fde2e.com"`,
 		"serverPort = 13790",
 		"transport.tls.enable = true",
@@ -243,5 +243,43 @@ func TestResourcesRandomTokenAndHash(t *testing.T) {
 	}
 	if other == token {
 		t.Error("two random tokens are identical")
+	}
+}
+
+// TestResourcesEndpointFqdn pins the `<label>-<username>` address convention
+// introduced on 2026-11-13 and its DNS single-label bound.
+func TestResourcesEndpointFqdn(t *testing.T) {
+	if got := endpointLabelSuffix(""); got != "" {
+		t.Errorf("endpointLabelSuffix(\"\") = %q, want empty", got)
+	}
+	if got := endpointLabelSuffix("  HiveOwner "); got != "-hiveowner" {
+		t.Errorf("endpointLabelSuffix normalisation = %q, want -hiveowner", got)
+	}
+	fqdn, err := buildEndpointFqdn("bing", "hiveowner", "site.fde2e.com")
+	if err != nil || fqdn != "bing-hiveowner.site.fde2e.com" {
+		t.Fatalf("buildEndpointFqdn = %q, %v", fqdn, err)
+	}
+	// The longest product inputs (31 + 1 + 30) stay within the DNS label bound.
+	if _, err := buildEndpointFqdn(strings.Repeat("a", 31), strings.Repeat("b", 30), "site.fde2e.com"); err != nil {
+		t.Errorf("max-length buildEndpointFqdn error = %v, want accepted", err)
+	}
+	// A legacy over-long username is rejected with actionable guidance instead
+	// of producing an unparseable 64+ character first label.
+	_, tooLong := buildEndpointFqdn("my-app", strings.Repeat("u", 60), "site.fde2e.com")
+	if tooLong == nil || tooLong.Status() != 400 || tooLong.Code != apierr.CodeValidation {
+		t.Fatalf("over-long buildEndpointFqdn = %v, want 400 E_VALIDATION", tooLong)
+	}
+	if !strings.Contains(tooLong.Hint, "63") {
+		t.Errorf("over-long hint = %q, want the DNS bound", tooLong.Hint)
+	}
+
+	for fqdn, want := range map[string]string{
+		"bing-hiveowner.site.fde2e.com": "bing-hiveowner",
+		"plain":                         "plain",
+		"":                              "",
+	} {
+		if got := endpointSubdomain(fqdn); got != want {
+			t.Errorf("endpointSubdomain(%q) = %q, want %q", fqdn, got, want)
+		}
 	}
 }

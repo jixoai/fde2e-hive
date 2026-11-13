@@ -35,8 +35,12 @@ const (
 	CodeNotFound               Code = "E_NOT_FOUND"
 	CodeConflict               Code = "E_CONFLICT"
 	CodeBandwidthExhausted     Code = "E_BANDWIDTH_EXHAUSTED"
-	CodeUnavailable            Code = "E_UNAVAILABLE"
-	CodeInternal               Code = "E_INTERNAL"
+	// CodeCredentialNotRevealable: the endpoint predates sealed credential
+	// storage (token_sealed IS NULL). The user rotates the token once to make
+	// the credentials revealable again.
+	CodeCredentialNotRevealable Code = "E_CREDENTIAL_NOT_REVEALABLE"
+	CodeUnavailable             Code = "E_UNAVAILABLE"
+	CodeInternal                Code = "E_INTERNAL"
 	// External application (Bugsink / Skills) integration codes. The app BFF
 	// never forwards upstream error text: these three codes are the whole
 	// user-visible contract for a dependency that is missing, refusing, or
@@ -60,6 +64,7 @@ var AllCodes = []Code{
 	CodeNotFound,
 	CodeConflict,
 	CodeBandwidthExhausted,
+	CodeCredentialNotRevealable,
 	CodeUnavailable,
 	CodeInternal,
 	CodeAppNotConfigured,

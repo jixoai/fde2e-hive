@@ -137,11 +137,15 @@ WHERE e.fqdn = sqlc.arg('fqdn')::text
 
 -- name: GetEndpointAuthByID :one
 -- frps plugin auth snapshot: only tunnel-mode rows carry a token + local target.
+-- The canonical frps subdomain is the first label of the stored fqdn
+-- (`<label>-<username>`), so the data plane never re-derives the naming
+-- convention and always agrees with the site gateway's routing key.
 SELECT
   e.id::text AS id,
   e.account_id::text AS account_id,
   a.username,
   e.label,
+  split_part(e.fqdn, '.', 1)::text AS subdomain,
   e.fqdn,
   e.mode,
   e.protocol,
@@ -180,8 +184,8 @@ ORDER BY remote_port;
 -- name: CreateEndpoint :one
 INSERT INTO endpoints (
   account_id, label, fqdn, mode, protocol, target_url, upstream_path_mode,
-  target_host, target_port, remote_port, token_hash, bandwidth_kbps, expires_at,
-  status, created_at
+  target_host, target_port, remote_port, token_hash, token_sealed,
+  bandwidth_kbps, expires_at, status, created_at
 )
 VALUES (
   sqlc.arg('account_id')::text::uuid,
@@ -195,6 +199,7 @@ VALUES (
   sqlc.narg('target_port')::int,
   sqlc.narg('remote_port')::int,
   sqlc.narg('token_hash')::text,
+  sqlc.narg('token_sealed')::bytea,
   sqlc.arg('bandwidth_kbps')::int,
   sqlc.narg('expires_at')::timestamptz,
   'active',
@@ -259,9 +264,12 @@ RETURNING
   revoked_at,
   last_seen_at;
 
--- name: UpdateEndpointTokenHash :one
+-- name: UpdateEndpointToken :one
+-- Rotation replaces the authentication hash AND the sealed copy in one write:
+-- a rotated token must never leave a revealable stale ciphertext behind.
 UPDATE endpoints
-SET token_hash = sqlc.arg('token_hash')::text
+SET token_hash = sqlc.arg('token_hash')::text,
+    token_sealed = sqlc.arg('token_sealed')::bytea
 WHERE id = sqlc.arg('endpoint_id')::text::uuid
   AND mode = 'tunnel'
   AND status = 'active'
@@ -281,6 +289,16 @@ RETURNING
   created_at,
   revoked_at,
   last_seen_at;
+
+-- name: GetEndpointTokenSealed :one
+-- Controlled reveal (GET /api/endpoints/{id}/credentials). Returns ONLY the
+-- AES-256-GCM ciphertext for a tunnel row: the hash stays on the auth path and
+-- the plaintext is decrypted in-process with the AAD bound to this endpoint.
+-- A NULL value means a legacy row created before sealing existed (409).
+SELECT token_sealed
+FROM endpoints
+WHERE id = sqlc.arg('endpoint_id')::text::uuid
+  AND mode = 'tunnel';
 
 -- name: RevokeEndpoint :one
 -- Idempotence is a handler decision: an already revoked row yields no row.

@@ -184,22 +184,39 @@ func TestEndpointsQueries(t *testing.T) {
 		t.Fatalf("allocated after update = %d, %v; want 13000", allocated, err)
 	}
 
-	// Token rotation only touches tunnel rows.
+	// Token rotation writes the auth hash and the sealed copy atomically and
+	// only touches tunnel rows.
 	rotatedHash := sha256HexOf("rotated-" + suffix)
-	rotated, err := q.UpdateEndpointTokenHash(ctx, sqlcgen.UpdateEndpointTokenHashParams{
-		TokenHash: rotatedHash, EndpointID: tunnelRow.ID,
+	rotatedSealed := []byte("nonce1234567ciphertext-and-tag-0123456789")
+	rotated, err := q.UpdateEndpointToken(ctx, sqlcgen.UpdateEndpointTokenParams{
+		TokenHash: rotatedHash, TokenSealed: rotatedSealed, EndpointID: tunnelRow.ID,
 	})
 	if err != nil || rotated.ID != tunnelRow.ID {
-		t.Fatalf("UpdateEndpointTokenHash = %+v, %v", rotated, err)
+		t.Fatalf("UpdateEndpointToken = %+v, %v", rotated, err)
 	}
-	if _, err := q.UpdateEndpointTokenHash(ctx, sqlcgen.UpdateEndpointTokenHashParams{
-		TokenHash: sha256HexOf("proxy-should-fail"), EndpointID: proxyRow.ID,
+	if _, err := q.UpdateEndpointToken(ctx, sqlcgen.UpdateEndpointTokenParams{
+		TokenHash: sha256HexOf("proxy-should-fail"), TokenSealed: rotatedSealed, EndpointID: proxyRow.ID,
 	}); !errors.Is(err, pgx.ErrNoRows) {
 		t.Fatalf("token rotation on proxy error = %v, want ErrNoRows", err)
 	}
 	auth, err := q.GetEndpointAuthByID(ctx, tunnelRow.ID)
 	if err != nil || auth.Label != tunnelLabel || auth.TokenHash == nil || *auth.TokenHash != rotatedHash {
 		t.Fatalf("GetEndpointAuthByID = %+v, %v", auth, err)
+	}
+	// The frps subdomain is the first label of the stored fqdn, so the data
+	// plane and the site gateway can never disagree about the routing key.
+	if auth.Subdomain != tunnelLabel {
+		t.Errorf("GetEndpointAuthByID subdomain = %q, want %q (first fqdn label)", auth.Subdomain, tunnelLabel)
+	}
+	if auth.Fqdn != tunnelFqdn {
+		t.Errorf("GetEndpointAuthByID fqdn = %q, want %q", auth.Fqdn, tunnelFqdn)
+	}
+	sealed, err := q.GetEndpointTokenSealed(ctx, tunnelRow.ID)
+	if err != nil || string(sealed) != string(rotatedSealed) {
+		t.Fatalf("GetEndpointTokenSealed = %q, %v; want the rotated ciphertext", sealed, err)
+	}
+	if _, err := q.GetEndpointTokenSealed(ctx, proxyRow.ID); !errors.Is(err, pgx.ErrNoRows) {
+		t.Fatalf("GetEndpointTokenSealed(proxy) error = %v, want ErrNoRows", err)
 	}
 	if auth.ExpiresAt.Valid {
 		t.Errorf("tunnel expiry = %v, want NULL (never expires)", auth.ExpiresAt)

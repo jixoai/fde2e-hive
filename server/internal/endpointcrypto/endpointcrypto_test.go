@@ -122,6 +122,49 @@ func TestEncryptRejectsInvalidKey(t *testing.T) {
 	}
 }
 
+// TestTunnelTokenAADIsIndependent pins the reveal AAD: it round-trips for its
+// own endpoint and never accepts a header ciphertext (or another endpoint's
+// token ciphertext), so the two at-rest namespaces cannot be confused.
+func TestTunnelTokenAADIsIndependent(t *testing.T) {
+	key := mustDerive(t, testSecret)
+	const endpointID = "11111111-2222-3333-4444-555555555555"
+	aad := TunnelTokenAAD(endpointID)
+	if string(aad) != endpointID+"\x00\x01tunnel-token" {
+		t.Fatalf("TunnelTokenAAD = %q, want the endpoint id + NUL + reserved label", aad)
+	}
+	if bytes.Equal(aad, HeaderAAD(endpointID, "tunnel-token")) {
+		t.Fatal("tunnel-token AAD collides with a header named tunnel-token")
+	}
+
+	sealed, err := Encrypt(key, []byte("tok_live_secret"), aad)
+	if err != nil {
+		t.Fatalf("Encrypt: %v", err)
+	}
+	if bytes.Contains(sealed, []byte("tok_live_secret")) {
+		t.Fatal("sealed token contains the plaintext")
+	}
+	plaintext, err := Decrypt(key, sealed, aad)
+	if err != nil || string(plaintext) != "tok_live_secret" {
+		t.Fatalf("Decrypt = %q, %v", plaintext, err)
+	}
+
+	headerCipher, err := Encrypt(key, []byte("tok_live_secret"), HeaderAAD(endpointID, "x-api-key"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A header ciphertext must not open as a token, and a token must not open
+	// as a header value.
+	if _, err := Decrypt(key, headerCipher, TunnelTokenAAD(endpointID)); !errors.Is(err, ErrDecrypt) {
+		t.Errorf("header ciphertext as token: error = %v, want ErrDecrypt", err)
+	}
+	if _, err := Decrypt(key, sealed, HeaderAAD(endpointID, "x-api-key")); !errors.Is(err, ErrDecrypt) {
+		t.Errorf("token ciphertext as header: error = %v, want ErrDecrypt", err)
+	}
+	if _, err := Decrypt(key, sealed, TunnelTokenAAD("11111111-2222-3333-4444-666666666666")); !errors.Is(err, ErrDecrypt) {
+		t.Errorf("token ciphertext under another endpoint: error = %v, want ErrDecrypt", err)
+	}
+}
+
 func mustDerive(t *testing.T, secret string) []byte {
 	t.Helper()
 	key, err := DeriveKey(secret)

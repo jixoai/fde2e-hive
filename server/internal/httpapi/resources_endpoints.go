@@ -50,14 +50,20 @@ type endpointFrpcDTO struct {
 }
 
 type endpointDTO struct {
-	ID               string           `json:"id" doc:"接入点 id"`
-	UserID           string           `json:"userId" doc:"归属账号 id"`
-	Username         *string          `json:"username" doc:"归属账号用户名（无则为 null）"`
-	Label            string           `json:"label" doc:"公网子域 label"`
-	Fqdn             string           `json:"fqdn" doc:"完整域名"`
-	URL              string           `json:"url" doc:"访问地址（TCP 为 tcp://host:port，其余 https://<fqdn>）"`
-	Mode             string           `json:"mode" enum:"proxy,tunnel" doc:"接入模式"`
-	Protocol         string           `json:"protocol" enum:"http,https,tcp" doc:"协议"`
+	ID       string  `json:"id" doc:"接入点 id"`
+	UserID   string  `json:"userId" doc:"归属账号 id"`
+	Username *string `json:"username" doc:"归属账号用户名（无则为 null）"`
+	Label    string  `json:"label" doc:"公网子域 label"`
+	Fqdn     string  `json:"fqdn" doc:"完整域名"`
+	URL      string  `json:"url" doc:"访问地址（TCP 为 tcp://host:port，其余 https://<fqdn>）"`
+	Mode     string  `json:"mode" enum:"proxy,tunnel" doc:"接入模式"`
+	Protocol string  `json:"protocol" enum:"http,https,tcp" doc:"协议（也是 frp 代理类型）"`
+	// Client names the runtime that terminates the endpoint on the user side.
+	// Tunnel endpoints are driven by the official frpc; proxy endpoints have no
+	// client at all (empty string). Presentation layers should label a tunnel
+	// by Client (FRPC), not by Protocol (HTTP), because the protocol only
+	// describes the frp proxy type.
+	Client           string           `json:"client" doc:"客户端形态：tunnel 为 frpc；proxy 无客户端（空串）"`
 	Status           string           `json:"status" enum:"active,revoked,expired" doc:"状态（已按到期时间派生）"`
 	TargetURL        *string          `json:"targetUrl" doc:"代理模式的上游 URL（隧道模式为 null）"`
 	UpstreamPathMode string           `json:"upstreamPathMode" enum:"prefix,strip" doc:"代理路径拼接模式"`
@@ -99,8 +105,10 @@ type endpointOutput struct {
 
 type endpointCreateResponse struct {
 	Endpoint endpointDTO `json:"endpoint" doc:"创建后的接入点"`
-	Token    *string     `json:"token,omitempty" doc:"一次性隧道令牌（仅隧道模式、仅本次响应）"`
-	FrpcToml *string     `json:"frpcToml,omitempty" doc:"可直接粘贴的 frpc 配置（含令牌，只显示一次）"`
+	// Kept for client compatibility: the same values are re-readable from
+	// GET /api/endpoints/{id}/credentials.
+	Token    *string `json:"token,omitempty" doc:"隧道令牌（仅隧道模式；之后可在凭据接口再次查看）"`
+	FrpcToml *string `json:"frpcToml,omitempty" doc:"可直接粘贴的 frpc 配置（含令牌；之后可在凭据接口再次查看）"`
 }
 
 type endpointCreateOutput struct {
@@ -120,13 +128,25 @@ type endpointActionOutput struct {
 
 type endpointRotateResponse struct {
 	Endpoint endpointDTO `json:"endpoint" doc:"轮换后的接入点"`
-	Token    string      `json:"token" doc:"新的隧道令牌（仅本次响应）"`
-	FrpcToml string      `json:"frpcToml" doc:"可直接粘贴的 frpc 配置（含新令牌，只显示一次）"`
+	Token    string      `json:"token" doc:"新的隧道令牌（之后可在凭据接口再次查看）"`
+	FrpcToml string      `json:"frpcToml" doc:"可直接粘贴的 frpc 配置（含新令牌；之后可在凭据接口再次查看）"`
 }
 
 type endpointRotateOutput struct {
 	CacheControl string `header:"Cache-Control" doc:"一次性凭据相关响应禁止缓存"`
 	Body         endpointRotateResponse
+}
+
+// endpointCredentialsResponse is the controlled reveal payload. It is exactly
+// the same document creation/rotation returns, re-derived from the sealed copy.
+type endpointCredentialsResponse struct {
+	Token    string `json:"token" doc:"隧道令牌明文（响应禁止缓存）"`
+	FrpcToml string `json:"frpcToml" doc:"可直接粘贴的 frpc 配置（含令牌）"`
+}
+
+type endpointCredentialsOutput struct {
+	CacheControl string `header:"Cache-Control" doc:"凭据响应禁止缓存"`
+	Body         endpointCredentialsResponse
 }
 
 type tcpPortRangeDTO struct {
@@ -158,7 +178,8 @@ type endpointOptionsDTO struct {
 	DefaultTarget        endpointTargetDTO `json:"defaultTarget" doc:"隧道模式默认目标"`
 	Frps                 endpointFrpsDTO   `json:"frps" doc:"官方 frps 连接信息"`
 	Username             string            `json:"username" doc:"当前账号用户名"`
-	Example              string            `json:"example" doc:"fqdn 预览示例"`
+	LabelSuffix          string            `json:"labelSuffix" doc:"公网地址自动追加的账号后缀（label 后直接拼接，例如 -hiveowner）"`
+	Example              string            `json:"example" doc:"fqdn 预览示例（label 已含账号后缀）"`
 }
 
 type endpointOptionsOutput struct {
@@ -344,11 +365,22 @@ func registerEndpointOperations(humaAPI huma.API, res *resourcesAPI) {
 		Method:      http.MethodPost,
 		Path:        "/api/endpoints/{id}/rotate-token",
 		Summary:     "轮换隧道令牌",
-		Description: "仅隧道模式、仅生效中接入点；旧令牌立即失效，新令牌与 frpc 配置只在本响应出现一次。",
+		Description: "仅隧道模式、仅生效中接入点；旧令牌立即失效，新令牌与 frpc 配置在本次响应返回（此后可从凭据接口再次查看）。",
 		Tags:        []string{"resources", "endpoints"},
 		Middlewares: noStore,
 		Errors:      []int{400, 401, 403, 404, 409, 500, 503},
 	}, res.rotateEndpointToken)
+
+	huma.Register(humaAPI, huma.Operation{
+		OperationID: "endpoints-credentials",
+		Method:      http.MethodGet,
+		Path:        "/api/endpoints/{id}/credentials",
+		Summary:     "查看接入点凭据（受控回显）",
+		Description: "属主或 admin；仅隧道模式。从加密存储解密隧道令牌并返回可直接粘贴的 frpc 配置；无权限与不存在统一 404，proxy 返回 400，早期未保存密文的接入点返回 409 E_CREDENTIAL_NOT_REVEALABLE（轮换一次令牌即可回显）。已停用/过期仍可读取（配置本身不因停用失效）。响应禁止缓存，每次成功查看都写入审计 endpoint.credentials.reveal。",
+		Tags:        []string{"resources", "endpoints"},
+		Middlewares: noStore,
+		Errors:      []int{400, 401, 403, 404, 409, 500, 503},
+	}, res.endpointCredentials)
 
 	huma.Register(humaAPI, huma.Operation{
 		OperationID: "endpoints-bandwidth-get",
@@ -443,6 +475,11 @@ func (r *resourcesAPI) renderEndpoint(rec endpointRecord, headerNames []string) 
 		names = []string{}
 	}
 	publicURL := r.endpointPublicURL(rec)
+	client := ""
+	if rec.Mode == site.ModeTunnel {
+		// Tunnel endpoints are driven by frpc; proxy endpoints have no client.
+		client = "frpc"
+	}
 	dto := endpointDTO{
 		ID:               rec.ID,
 		UserID:           rec.AccountID,
@@ -453,6 +490,7 @@ func (r *resourcesAPI) renderEndpoint(rec endpointRecord, headerNames []string) 
 		PublicURL:        publicURL,
 		Mode:             rec.Mode,
 		Protocol:         rec.Protocol,
+		Client:           client,
 		Status:           rec.Status,
 		TargetURL:        rec.TargetURL,
 		UpstreamPathMode: rec.UpstreamPathMode,
@@ -467,7 +505,7 @@ func (r *resourcesAPI) renderEndpoint(rec endpointRecord, headerNames []string) 
 		LastSeenAt:       timePtr(rec.LastSeenAt),
 	}
 	if rec.Mode == site.ModeTunnel && rec.TargetHost != nil && targetPort != nil {
-		subdomain := rec.Label
+		subdomain := endpointSubdomain(rec.Fqdn)
 		if rec.Protocol == "tcp" {
 			// TCP never traverses the HTTP vhost; do not advertise a subdomain.
 			subdomain = ""
@@ -545,7 +583,8 @@ func (r *resourcesAPI) endpointOptions(ctx context.Context, _ *struct{}) (*endpo
 		return nil, internalError(r.api.logger, "read endpoint bandwidth options", usageErr)
 	}
 	username := strings.TrimSpace(snap.Account.Username)
-	example := fmt.Sprintf("my-app.%s", r.cfg.SiteDomain)
+	labelSuffix := endpointLabelSuffix(username)
+	example := fmt.Sprintf("my-app%s.%s", labelSuffix, r.cfg.SiteDomain)
 	return &endpointOptionsOutput{Body: endpointOptionsDTO{
 		SiteDomain:      r.cfg.SiteDomain,
 		LabelPattern:    `^[a-z0-9][a-z0-9-]{1,30}$`,
@@ -579,9 +618,78 @@ func (r *resourcesAPI) endpointOptions(ctx context.Context, _ *struct{}) (*endpo
 			ServerPort: r.cfg.TunnelFrpsServerPort,
 			TLS:        r.cfg.TunnelFrpsTLS,
 		},
-		Username: username,
-		Example:  example,
+		Username:    username,
+		LabelSuffix: labelSuffix,
+		Example:     example,
 	}}, nil
+}
+
+// ---------------------------------------------------------------------------
+// address + credential helpers
+// ---------------------------------------------------------------------------
+
+// endpointLabelSuffix is the account part appended to the user's label. The
+// 2026-11-13 product decision restored the legacy account-scoped address space:
+// `<label>-<username>.<root>` (username is globally unique and DNS-safe:
+// ^[a-z0-9]{3,30}$).
+func endpointLabelSuffix(username string) string {
+	username = strings.ToLower(strings.TrimSpace(username))
+	if username == "" {
+		return ""
+	}
+	return "-" + username
+}
+
+// buildEndpointFqdn joins the validated user label with the account suffix and
+// the site root, enforcing the DNS single-label bound (63) that the site data
+// plane parses. The label segment keeps the published 2..31 rule; only the
+// server-added suffix can widen the first label.
+func buildEndpointFqdn(label, username, siteDomain string) (string, *apierr.Error) {
+	label = strings.ToLower(strings.TrimSpace(label))
+	subdomain := label + endpointLabelSuffix(username)
+	if len(subdomain) > site.SiteHostMaxLabelLength {
+		return "", apierr.New(http.StatusBadRequest, apierr.CodeValidation,
+			"公网地址前缀过长：拼接账号名后超过 63 个字符").
+			WithHint(fmt.Sprintf("拼接后的公网地址单级最长 %d 个字符；本账号自动追加 %q，label 可用长度上限为 %d 个字符",
+				site.SiteHostMaxLabelLength, endpointLabelSuffix(username),
+				site.SiteHostMaxLabelLength-len(endpointLabelSuffix(username)))).
+			WithDetails(apierr.Detail{Message: "拼接后单级域名超长", Location: "body.label"})
+	}
+	fqdn := subdomain + "." + siteDomain
+	if len(fqdn) > 253 {
+		return "", validationError("域名过长", "body.label")
+	}
+	return fqdn, nil
+}
+
+// endpointSubdomain is the first DNS label of an endpoint's public host — the
+// routing key shared by the site gateway (fqdn resolution) and the frps
+// subdomain check. It is derived from the stored fqdn, never re-synthesised.
+func endpointSubdomain(fqdn string) string {
+	if index := strings.IndexByte(fqdn, '.'); index > 0 {
+		return fqdn[:index]
+	}
+	return fqdn
+}
+
+// endpointTokenParams seals a freshly minted tunnel token for controlled
+// reveal and returns the atomic (hash, sealed) update. Without AUTH_SECRET the
+// row would be un-revealable forever, so callers fail closed instead.
+func (r *resourcesAPI) endpointTokenParams(endpointID, token string) (sqlcgen.UpdateEndpointTokenParams, *apierr.Error) {
+	if len(r.cfg.HeaderKey) != endpointcrypto.KeySize {
+		return sqlcgen.UpdateEndpointTokenParams{}, internalError(r.api.logger,
+			"seal endpoint token", endpointcrypto.ErrInvalidKey)
+	}
+	sealed, err := endpointcrypto.Encrypt(r.cfg.HeaderKey, []byte(token),
+		endpointcrypto.TunnelTokenAAD(endpointID))
+	if err != nil {
+		return sqlcgen.UpdateEndpointTokenParams{}, internalError(r.api.logger, "seal endpoint token", err)
+	}
+	return sqlcgen.UpdateEndpointTokenParams{
+		TokenHash:   hashToken(token),
+		TokenSealed: sealed,
+		EndpointID:  endpointID,
+	}, nil
 }
 
 // ---------------------------------------------------------------------------
@@ -833,9 +941,9 @@ func (r *resourcesAPI) createEndpoint(ctx context.Context, in *createEndpointInp
 			WithHint(fmt.Sprintf("label 规则：%s（2–31 位小写字母/数字/连字符，结尾不得为连字符）", `^[a-z0-9][a-z0-9-]{1,30}$`)).
 			WithDetails(apierr.Detail{Message: "label 不合法", Location: "body.label"})
 	}
-	fqdn := label + "." + r.cfg.SiteDomain
-	if len(fqdn) > 253 {
-		return nil, validationError("域名过长", "body.label")
+	fqdn, fqdnErr := buildEndpointFqdn(label, snap.Account.Username, r.cfg.SiteDomain)
+	if fqdnErr != nil {
+		return nil, fqdnErr
 	}
 
 	bandwidth := defaultEndpointBandwidthKbps
@@ -1018,6 +1126,19 @@ func (r *resourcesAPI) createEndpoint(ctx context.Context, in *createEndpointInp
 		return nil, internalError(r.api.logger, "create endpoint", insertErr)
 	}
 
+	if mode == site.ModeTunnel {
+		// The row id only exists after the insert, and the reveal ciphertext is
+		// bound to it (AAD), so the sealed copy is written in the same
+		// transaction right after: a tunnel token is never only-once again.
+		tokenParams, sealErr := r.endpointTokenParams(created.ID, token)
+		if sealErr != nil {
+			return nil, sealErr
+		}
+		if _, updateErr := qtx.UpdateEndpointToken(ctx, tokenParams); updateErr != nil {
+			return nil, internalError(r.api.logger, "store sealed endpoint token", updateErr)
+		}
+	}
+
 	if err := r.insertEndpointHeaders(ctx, qtx, created.ID, headers); err != nil {
 		return nil, err
 	}
@@ -1092,7 +1213,7 @@ func (r *resourcesAPI) createEndpoint(ctx context.Context, in *createEndpointInp
 		}
 		toml := renderFrpcToml(
 			r.cfg.TunnelFrpsServerAddr, r.cfg.TunnelFrpsServerPort, r.cfg.TunnelFrpsTLS,
-			created.ID, endpointProxyName(created.ID), created.Label, token,
+			created.ID, endpointProxyName(created.ID), endpointSubdomain(created.Fqdn), token,
 			*created.TargetHost, int(*created.TargetPort), created.Protocol, remotePort,
 		)
 		out.Body.FrpcToml = &toml
@@ -1702,6 +1823,10 @@ func (r *resourcesAPI) rotateEndpointToken(ctx context.Context, in *endpointIDIn
 	if mintErr != nil {
 		return nil, internalError(r.api.logger, "mint endpoint token", mintErr)
 	}
+	tokenParams, sealErr := r.endpointTokenParams(existing.ID, token)
+	if sealErr != nil {
+		return nil, sealErr
+	}
 	tx, txErr := r.api.pool.Begin(ctx)
 	if txErr != nil {
 		return nil, internalError(r.api.logger, "begin endpoint rotate transaction", txErr)
@@ -1709,10 +1834,7 @@ func (r *resourcesAPI) rotateEndpointToken(ctx context.Context, in *endpointIDIn
 	defer func() { _ = tx.Rollback(ctx) }()
 	qtx := r.api.queries.WithTx(tx)
 
-	updated, updateErr := qtx.UpdateEndpointTokenHash(ctx, sqlcgen.UpdateEndpointTokenHashParams{
-		TokenHash:  hashToken(token),
-		EndpointID: existing.ID,
-	})
+	updated, updateErr := qtx.UpdateEndpointToken(ctx, tokenParams)
 	if isNoRows(updateErr) {
 		return nil, conflictError("接入点已停用或已过期，不能轮换令牌")
 	}
@@ -1760,13 +1882,123 @@ func (r *resourcesAPI) rotateEndpointToken(ctx context.Context, in *endpointIDIn
 	}
 	toml := renderFrpcToml(
 		r.cfg.TunnelFrpsServerAddr, r.cfg.TunnelFrpsServerPort, r.cfg.TunnelFrpsTLS,
-		updated.ID, endpointProxyName(updated.ID), updated.Label, token,
+		updated.ID, endpointProxyName(updated.ID), endpointSubdomain(updated.Fqdn), token,
 		*updated.TargetHost, int(*updated.TargetPort), updated.Protocol, remotePort,
 	)
 	return &endpointRotateOutput{
 		CacheControl: "no-store",
 		Body: endpointRotateResponse{
 			Endpoint: r.renderEndpoint(rec, nil),
+			Token:    token,
+			FrpcToml: toml,
+		},
+	}, nil
+}
+
+// endpointCredentials re-reads the tunnel credential (2026-11-13 product
+// decision: "credentials are shown only once" is gone). The plaintext is
+// decrypted in-process from token_sealed with the endpoint-bound AAD; the sha256
+// hash remains the frps authentication truth. Every successful reveal is
+// audited inside the same transaction as the ciphertext read, so a reveal that
+// cannot be audited fails closed with 500 and rolls back.
+func (r *resourcesAPI) endpointCredentials(ctx context.Context, in *endpointIDInput) (*endpointCredentialsOutput, error) {
+	if err := requireScope(ctx, "endpoints:read"); err != nil {
+		return nil, err
+	}
+	snap, sessionErr := requireSession(ctx)
+	if sessionErr != nil {
+		return nil, sessionErr
+	}
+	rec, loadErr := r.loadEndpoint(ctx, in.ID)
+	if loadErr != nil {
+		return nil, loadErr
+	}
+	// Uniform 404 for "not yours" and "not found" (no existence disclosure).
+	if rec.AccountID != snap.AccountID && !isAdmin(snap) {
+		return nil, notFoundError("接入点不存在")
+	}
+	if rec.Mode != site.ModeTunnel {
+		return nil, apierr.New(http.StatusBadRequest, apierr.CodeValidation,
+			"只有隧道接入点拥有可回显的凭据").
+			WithDetails(apierr.Detail{Message: "代理模式没有令牌", Location: "path.id"})
+	}
+	// A tunnel row always has a local target; a nil here is a schema/logic
+	// drift, not a user error.
+	if rec.TargetHost == nil || rec.TargetPort == nil {
+		return nil, internalError(r.api.logger, "reveal endpoint credentials",
+			fmt.Errorf("tunnel endpoint %s has no target", rec.ID))
+	}
+	if len(r.cfg.HeaderKey) != endpointcrypto.KeySize {
+		return nil, internalError(r.api.logger, "reveal endpoint credentials", endpointcrypto.ErrInvalidKey)
+	}
+
+	tx, txErr := r.api.pool.Begin(ctx)
+	if txErr != nil {
+		return nil, internalError(r.api.logger, "begin endpoint reveal transaction", txErr)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	qtx := r.api.queries.WithTx(tx)
+
+	sealed, sealedErr := qtx.GetEndpointTokenSealed(ctx, rec.ID)
+	if isNoRows(sealedErr) {
+		return nil, notFoundError("接入点不存在")
+	}
+	if sealedErr != nil {
+		return nil, internalError(r.api.logger, "read sealed endpoint token", sealedErr)
+	}
+	if len(sealed) == 0 {
+		// Legacy row created before sealed storage existed. The configuration
+		// itself still works; only re-reading it is impossible until rotation.
+		return nil, apierr.New(http.StatusConflict, apierr.CodeCredentialNotRevealable,
+			"该接入点没有保存可回显的凭据").
+			WithHint("早期接入点未保存可回显凭据，请轮换令牌后再查看").
+			WithAction("轮换令牌").
+			WithDetails(apierr.Detail{Message: "token_sealed 为空（历史接入点）", Location: "path.id"})
+	}
+	plaintext, decryptErr := endpointcrypto.Decrypt(r.cfg.HeaderKey, sealed, endpointcrypto.TunnelTokenAAD(rec.ID))
+	if decryptErr != nil {
+		// Never surface crypto detail: a mismatch means tampering, a rotated
+		// AUTH_SECRET or AAD drift — all operator facts, not user facts.
+		return nil, internalError(r.api.logger, "decrypt endpoint credentials", decryptErr)
+	}
+	token := string(plaintext)
+
+	meta := requestMetaFrom(ctx)
+	if auditErr := audit.Insert(ctx, qtx, audit.Event{
+		AccountID:  &snap.AccountID,
+		ActorName:  snap.Account.Username,
+		EventType:  "endpoint.credentials.reveal",
+		TargetKind: "endpoint",
+		TargetID:   &rec.ID,
+		Summary:    audit.Summary("endpoint.credentials.reveal", ""),
+		Severity:   audit.SeverityInfo,
+		IP:         meta.IP,
+		UserAgent:  meta.UserAgent,
+		// No token, no frpc document: the meta whitelist is identity only.
+		Meta: map[string]any{
+			"endpointId": rec.ID,
+			"fqdn":       rec.Fqdn,
+			"mode":       rec.Mode,
+		},
+	}); auditErr != nil {
+		return nil, internalError(r.api.logger, "audit endpoint credentials reveal", auditErr)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, internalError(r.api.logger, "commit endpoint reveal transaction", err)
+	}
+
+	remotePort := 0
+	if rec.RemotePort != nil {
+		remotePort = int(*rec.RemotePort)
+	}
+	toml := renderFrpcToml(
+		r.cfg.TunnelFrpsServerAddr, r.cfg.TunnelFrpsServerPort, r.cfg.TunnelFrpsTLS,
+		rec.ID, endpointProxyName(rec.ID), endpointSubdomain(rec.Fqdn), token,
+		*rec.TargetHost, int(*rec.TargetPort), rec.Protocol, remotePort,
+	)
+	return &endpointCredentialsOutput{
+		CacheControl: "no-store",
+		Body: endpointCredentialsResponse{
 			Token:    token,
 			FrpcToml: toml,
 		},

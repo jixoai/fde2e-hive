@@ -207,9 +207,15 @@ func TestEndpointProxyLifecycle(t *testing.T) {
 	}
 	endpoint := objectField(t, decode(t, created.body), "endpoint")
 	endpointID := stringField(t, endpoint, "id")
-	wantFqdn := label + ".site.fde2e.com"
+	wantFqdn := label + "-" + username + ".site.fde2e.com"
 	if endpoint["fqdn"] != wantFqdn || endpoint["url"] != "https://"+wantFqdn {
-		t.Errorf("fqdn/url = %v/%v", endpoint["fqdn"], endpoint["url"])
+		t.Errorf("fqdn/url = %v/%v, want %s", endpoint["fqdn"], endpoint["url"], wantFqdn)
+	}
+	if endpoint["label"] != label {
+		t.Errorf("label = %v, want the bare user segment %q", endpoint["label"], label)
+	}
+	if endpoint["client"] != "" {
+		t.Errorf("proxy client = %v, want an empty client", endpoint["client"])
 	}
 	if endpoint["mode"] != "proxy" || endpoint["protocol"] != "https" ||
 		endpoint["status"] != "active" || endpoint["upstreamPathMode"] != "strip" {
@@ -386,17 +392,28 @@ func TestEndpointTunnelLifecycle(t *testing.T) {
 		endpoint["targetHost"] != "127.0.0.1" || endpoint["targetPort"] != float64(8788) {
 		t.Errorf("tunnel endpoint = %v", endpoint)
 	}
+	wantSubdomain := label + "-" + username
+	if endpoint["fqdn"] != wantSubdomain+".site.fde2e.com" {
+		t.Errorf("tunnel fqdn = %v, want %s.site.fde2e.com", endpoint["fqdn"], wantSubdomain)
+	}
+	if endpoint["client"] != "frpc" || endpoint["protocol"] != "http" {
+		t.Errorf("client/protocol = %v/%v, want frpc/http", endpoint["client"], endpoint["protocol"])
+	}
 	frpc := objectField(t, endpoint, "frpc")
-	if frpc["subdomain"] != label || frpc["subdomainHost"] != "site.fde2e.com" ||
+	if frpc["subdomain"] != wantSubdomain || frpc["subdomainHost"] != "site.fde2e.com" ||
 		frpc["proxyName"] != "tunnel-"+endpointID {
 		t.Errorf("frpc = %v", frpc)
 	}
 	toml := stringField(t, body, "frpcToml")
-	if !strings.Contains(toml, token) || !strings.Contains(toml, label) {
-		t.Errorf("frpc toml missing token/label:\n%s", toml)
+	if !strings.Contains(toml, token) || !strings.Contains(toml, wantSubdomain) {
+		t.Errorf("frpc toml missing token/subdomain:\n%s", toml)
+	}
+	if !strings.Contains(toml, "FRPC") {
+		t.Errorf("frpc toml does not name the FRPC client:\n%s", toml)
 	}
 
-	// Only the sha256 hash is persisted.
+	// The auth path stores only the sha256 hash; the sealed copy is for the
+	// controlled reveal (see resources_credentials_test.go).
 	var storedHash string
 	if err := pool.QueryRow(context.Background(),
 		`SELECT token_hash FROM endpoints WHERE id = $1::uuid`, endpointID).Scan(&storedHash); err != nil {

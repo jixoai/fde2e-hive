@@ -2841,16 +2841,34 @@
             "description": "创建后的接入点"
           },
           "frpcToml": {
-            "description": "可直接粘贴的 frpc 配置（含令牌，只显示一次）",
+            "description": "可直接粘贴的 frpc 配置（含令牌；之后可在凭据接口再次查看）",
             "type": "string"
           },
           "token": {
-            "description": "一次性隧道令牌（仅隧道模式、仅本次响应）",
+            "description": "隧道令牌（仅隧道模式；之后可在凭据接口再次查看）",
             "type": "string"
           }
         },
         "required": [
           "endpoint"
+        ],
+        "type": "object"
+      },
+      "EndpointCredentialsResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "frpcToml": {
+            "description": "可直接粘贴的 frpc 配置（含令牌）",
+            "type": "string"
+          },
+          "token": {
+            "description": "隧道令牌明文（响应禁止缓存）",
+            "type": "string"
+          }
+        },
+        "required": [
+          "token",
+          "frpcToml"
         ],
         "type": "object"
       },
@@ -2861,6 +2879,10 @@
             "description": "本接入点带宽（kbps）",
             "format": "int64",
             "type": "integer"
+          },
+          "client": {
+            "description": "客户端形态：tunnel 为 frpc；proxy 无客户端（空串）",
+            "type": "string"
           },
           "createdAt": {
             "description": "创建时间",
@@ -2918,7 +2940,7 @@
             "type": "string"
           },
           "protocol": {
-            "description": "协议",
+            "description": "协议（也是 frp 代理类型）",
             "enum": [
               "http",
               "https",
@@ -3010,6 +3032,7 @@
           "url",
           "mode",
           "protocol",
+          "client",
           "status",
           "targetUrl",
           "upstreamPathMode",
@@ -3156,7 +3179,7 @@
             "description": "隧道模式默认目标"
           },
           "example": {
-            "description": "fqdn 预览示例",
+            "description": "fqdn 预览示例（label 已含账号后缀）",
             "type": "string"
           },
           "frps": {
@@ -3165,6 +3188,10 @@
           },
           "labelPattern": {
             "description": "label 正则（前端只做提示，服务端为准）",
+            "type": "string"
+          },
+          "labelSuffix": {
+            "description": "公网地址自动追加的账号后缀（label 后直接拼接，例如 -hiveowner）",
             "type": "string"
           },
           "maxBandwidthKbps": {
@@ -3299,6 +3326,7 @@
           "defaultTarget",
           "frps",
           "username",
+          "labelSuffix",
           "example"
         ],
         "type": "object"
@@ -3328,11 +3356,11 @@
             "description": "轮换后的接入点"
           },
           "frpcToml": {
-            "description": "可直接粘贴的 frpc 配置（含新令牌，只显示一次）",
+            "description": "可直接粘贴的 frpc 配置（含新令牌；之后可在凭据接口再次查看）",
             "type": "string"
           },
           "token": {
-            "description": "新的隧道令牌（仅本次响应）",
+            "description": "新的隧道令牌（之后可在凭据接口再次查看）",
             "type": "string"
           }
         },
@@ -3421,6 +3449,7 @@
               "E_NOT_FOUND",
               "E_CONFLICT",
               "E_BANDWIDTH_EXHAUSTED",
+              "E_CREDENTIAL_NOT_REVEALABLE",
               "E_UNAVAILABLE",
               "E_INTERNAL",
               "E_APP_NOT_CONFIGURED",
@@ -9815,6 +9844,129 @@
         ]
       }
     },
+    "/api/endpoints/{id}/credentials": {
+      "get": {
+        "description": "属主或 admin；仅隧道模式。从加密存储解密隧道令牌并返回可直接粘贴的 frpc 配置；无权限与不存在统一 404，proxy 返回 400，早期未保存密文的接入点返回 409 E_CREDENTIAL_NOT_REVEALABLE（轮换一次令牌即可回显）。已停用/过期仍可读取（配置本身不因停用失效）。响应禁止缓存，每次成功查看都写入审计 endpoint.credentials.reveal。",
+        "operationId": "endpoints-credentials",
+        "parameters": [
+          {
+            "description": "接入点 id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "接入点 id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EndpointCredentialsResponse"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "description": "凭据响应禁止缓存",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "查看接入点凭据（受控回显）",
+        "tags": [
+          "resources",
+          "endpoints"
+        ]
+      }
+    },
     "/api/endpoints/{id}/release": {
       "post": {
         "description": "与 revoke 等效：停用公网路由与令牌；保留记录供审计。",
@@ -10007,7 +10159,7 @@
     },
     "/api/endpoints/{id}/rotate-token": {
       "post": {
-        "description": "仅隧道模式、仅生效中接入点；旧令牌立即失效，新令牌与 frpc 配置只在本响应出现一次。",
+        "description": "仅隧道模式、仅生效中接入点；旧令牌立即失效，新令牌与 frpc 配置在本次响应返回（此后可从凭据接口再次查看）。",
         "operationId": "endpoints-rotate-token",
         "parameters": [
           {

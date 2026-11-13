@@ -161,7 +161,7 @@ go run ./cmd/hive spec check
   sqlc generate
   ```
 
-  当前 14 个查询文件（71 条查询）→ 16 个生成文件、3639 行；`pgx/v5` 驱动、`jsonb → json.RawMessage`、
+  当前 14 个查询文件（90 条查询）→ 16 个生成文件、4394 行；`pgx/v5` 驱动、`jsonb → json.RawMessage`、
   可空 → 指针；uuid 统一 `::text` 往返（HTTP 层把 id 当不透明字符串）。
 - **纪律：生成物零手改**。改查询改 `.sql`、改 schema 改迁移文件，然后重新 `sqlc generate`；
   生成的常量/类型名（`Queries`、`WithTx`、`*Params`）是应用层唯一入口。

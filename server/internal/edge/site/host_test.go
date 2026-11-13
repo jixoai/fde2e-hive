@@ -22,6 +22,13 @@ func TestParseHostValid(t *testing.T) {
 		"a1.site.fde2e.com",
 		"unknown-zhangsan.site.fde2e.com", // arbitrary labels are the new model
 		"a-b.site.fde2e.com",
+		// The control plane appends the account username, so registered hosts
+		// are `<label>-<username>` and may be much longer than a user label.
+		"bing-hiveowner.site.fde2e.com",
+		"app-" + "a2345678901234567890123456789012" + "-hiveowner.site.fde2e.com",
+		// Reserved-looking combinations are legitimate tenant addresses: only
+		// creation-time ValidateLabel applies the reservation set.
+		"site-worker.site.fde2e.com",
 	} {
 		if _, ok := ParseHost(host); !ok {
 			t.Errorf("expected %q to parse as an endpoint host", host)
@@ -34,19 +41,33 @@ func TestParseHostInvalid(t *testing.T) {
 		"",
 		"example.com",
 		"site.fde2e.com",
-		"app.site.fde2e.com", // reserved label
-		"api.site.fde2e.com",
 		"app-zhangsan.site.fde2e.com.evil.com",
-		"gateway.site.fde2e.com",
-		"a.site.fde2e.com",                    // too short (label rule needs 2+)
+		"a.site.fde2e.com",                    // too short (site space needs 2+)
 		"ab-.site.fde2e.com",                  // trailing hyphen
+		"-ab.site.fde2e.com",                  // leading hyphen
 		"a-b_c.site.fde2e.com",                // illegal character
 		"app-admin-extra.site.fde2e.com.evil", // wrong suffix
-		"app-" + "a2345678901234567890123456789012" + ".site.fde2e.com", // label > 31 chars
+		"app-" + "a234567890123456789012345678901234567890123456789012345678901" + ".site.fde2e.com", // label > 63 chars
 	} {
 		if parts, ok := ParseHost(host); ok {
 			t.Errorf("expected %q to be rejected, got %+v", host, parts)
 		}
+	}
+}
+
+func TestValidateHostLabelShape(t *testing.T) {
+	for _, label := range []string{"ab", "app-zhangsan", "bing-hiveowner", "site-worker"} {
+		if !validateHostLabel(label) {
+			t.Errorf("validateHostLabel(%q) = false, want true", label)
+		}
+	}
+	for _, label := range []string{"", "a", "ab-", "-ab", "a_b", "研究"} {
+		if validateHostLabel(label) {
+			t.Errorf("validateHostLabel(%q) = true, want false", label)
+		}
+	}
+	if !validateHostLabel("  APP-Zhangsan  ") {
+		t.Error("validateHostLabel should normalise before applying the shape rule")
 	}
 }
 

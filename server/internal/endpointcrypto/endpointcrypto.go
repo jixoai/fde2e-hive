@@ -81,6 +81,16 @@ func HeaderAAD(endpointID, name string) []byte {
 	return []byte(endpointID + "\x00" + strings.ToLower(strings.TrimSpace(name)))
 }
 
+// TunnelTokenAAD builds the additional authenticated data for the sealed
+// tunnel token of one endpoint (controlled reveal). It shares the key with
+// header values but not their AAD namespace: the leading 0x01 never appears in
+// an endpoint header name (the schema restricts names to [a-z0-9-]), so this
+// value can never equal HeaderAAD(endpointID, name) — not even for a header
+// literally named "tunnel-token".
+func TunnelTokenAAD(endpointID string) []byte {
+	return []byte(endpointID + "\x00" + "\x01tunnel-token")
+}
+
 // Encrypt seals plaintext with AES-256-GCM. The output is nonce || ciphertext
 // (including the GCM tag); no nonce is ever reused.
 func Encrypt(key, plaintext, aad []byte) ([]byte, error) {

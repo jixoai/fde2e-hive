@@ -129,6 +129,8 @@ var eventTypeLabels = map[string]string{
 	"endpoint.revoke":                "停用接入点",
 	"endpoint.release":               "释放接入点",
 	"endpoint.token.rotate":          "轮换接入点令牌",
+	"endpoint.credentials.reveal":    "查看接入点凭据",
+	"endpoint.fqdn.migrate_skipped":  "接入点地址迁移跳过",
 	"endpoint.bandwidth.update":      "调整账号带宽",
 	"tunnel.channel.create":          "创建通道",
 	"tunnel.channel.revoke":          "吊销通道",

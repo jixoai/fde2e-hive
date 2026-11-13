@@ -58,8 +58,8 @@ func (q *Queries) CountEndpoints(ctx context.Context, arg CountEndpointsParams) 
 const createEndpoint = `-- name: CreateEndpoint :one
 INSERT INTO endpoints (
   account_id, label, fqdn, mode, protocol, target_url, upstream_path_mode,
-  target_host, target_port, remote_port, token_hash, bandwidth_kbps, expires_at,
-  status, created_at
+  target_host, target_port, remote_port, token_hash, token_sealed,
+  bandwidth_kbps, expires_at, status, created_at
 )
 VALUES (
   $1::text::uuid,
@@ -73,8 +73,9 @@ VALUES (
   $9::int,
   $10::int,
   $11::text,
-  $12::int,
-  $13::timestamptz,
+  $12::bytea,
+  $13::int,
+  $14::timestamptz,
   'active',
   now()
 )
@@ -110,6 +111,7 @@ type CreateEndpointParams struct {
 	TargetPort       *int32             `json:"target_port"`
 	RemotePort       *int32             `json:"remote_port"`
 	TokenHash        *string            `json:"token_hash"`
+	TokenSealed      []byte             `json:"token_sealed"`
 	BandwidthKbps    int32              `json:"bandwidth_kbps"`
 	ExpiresAt        pgtype.Timestamptz `json:"expires_at"`
 }
@@ -147,6 +149,7 @@ func (q *Queries) CreateEndpoint(ctx context.Context, arg CreateEndpointParams) 
 		arg.TargetPort,
 		arg.RemotePort,
 		arg.TokenHash,
+		arg.TokenSealed,
 		arg.BandwidthKbps,
 		arg.ExpiresAt,
 	)
@@ -319,6 +322,7 @@ SELECT
   e.account_id::text AS account_id,
   a.username,
   e.label,
+  split_part(e.fqdn, '.', 1)::text AS subdomain,
   e.fqdn,
   e.mode,
   e.protocol,
@@ -341,6 +345,7 @@ type GetEndpointAuthByIDRow struct {
 	AccountID     string             `json:"account_id"`
 	Username      string             `json:"username"`
 	Label         string             `json:"label"`
+	Subdomain     string             `json:"subdomain"`
 	Fqdn          string             `json:"fqdn"`
 	Mode          string             `json:"mode"`
 	Protocol      string             `json:"protocol"`
@@ -355,6 +360,9 @@ type GetEndpointAuthByIDRow struct {
 }
 
 // frps plugin auth snapshot: only tunnel-mode rows carry a token + local target.
+// The canonical frps subdomain is the first label of the stored fqdn
+// (`<label>-<username>`), so the data plane never re-derives the naming
+// convention and always agrees with the site gateway's routing key.
 func (q *Queries) GetEndpointAuthByID(ctx context.Context, endpointID string) (GetEndpointAuthByIDRow, error) {
 	row := q.db.QueryRow(ctx, getEndpointAuthByID, endpointID)
 	var i GetEndpointAuthByIDRow
@@ -363,6 +371,7 @@ func (q *Queries) GetEndpointAuthByID(ctx context.Context, endpointID string) (G
 		&i.AccountID,
 		&i.Username,
 		&i.Label,
+		&i.Subdomain,
 		&i.Fqdn,
 		&i.Mode,
 		&i.Protocol,
@@ -456,6 +465,24 @@ func (q *Queries) GetEndpointByID(ctx context.Context, endpointID string) (GetEn
 		&i.LastSeenAt,
 	)
 	return i, err
+}
+
+const getEndpointTokenSealed = `-- name: GetEndpointTokenSealed :one
+SELECT token_sealed
+FROM endpoints
+WHERE id = $1::text::uuid
+  AND mode = 'tunnel'
+`
+
+// Controlled reveal (GET /api/endpoints/{id}/credentials). Returns ONLY the
+// AES-256-GCM ciphertext for a tunnel row: the hash stays on the auth path and
+// the plaintext is decrypted in-process with the AAD bound to this endpoint.
+// A NULL value means a legacy row created before sealing existed (409).
+func (q *Queries) GetEndpointTokenSealed(ctx context.Context, endpointID string) ([]byte, error) {
+	row := q.db.QueryRow(ctx, getEndpointTokenSealed, endpointID)
+	var token_sealed []byte
+	err := row.Scan(&token_sealed)
+	return token_sealed, err
 }
 
 const insertEndpointHeader = `-- name: InsertEndpointHeader :exec
@@ -985,10 +1012,11 @@ func (q *Queries) UpdateEndpoint(ctx context.Context, arg UpdateEndpointParams) 
 	return i, err
 }
 
-const updateEndpointTokenHash = `-- name: UpdateEndpointTokenHash :one
+const updateEndpointToken = `-- name: UpdateEndpointToken :one
 UPDATE endpoints
-SET token_hash = $1::text
-WHERE id = $2::text::uuid
+SET token_hash = $1::text,
+    token_sealed = $2::bytea
+WHERE id = $3::text::uuid
   AND mode = 'tunnel'
   AND status = 'active'
 RETURNING
@@ -1009,12 +1037,13 @@ RETURNING
   last_seen_at
 `
 
-type UpdateEndpointTokenHashParams struct {
-	TokenHash  string `json:"token_hash"`
-	EndpointID string `json:"endpoint_id"`
+type UpdateEndpointTokenParams struct {
+	TokenHash   string `json:"token_hash"`
+	TokenSealed []byte `json:"token_sealed"`
+	EndpointID  string `json:"endpoint_id"`
 }
 
-type UpdateEndpointTokenHashRow struct {
+type UpdateEndpointTokenRow struct {
 	ID            string             `json:"id"`
 	AccountID     string             `json:"account_id"`
 	Label         string             `json:"label"`
@@ -1032,9 +1061,11 @@ type UpdateEndpointTokenHashRow struct {
 	LastSeenAt    pgtype.Timestamptz `json:"last_seen_at"`
 }
 
-func (q *Queries) UpdateEndpointTokenHash(ctx context.Context, arg UpdateEndpointTokenHashParams) (UpdateEndpointTokenHashRow, error) {
-	row := q.db.QueryRow(ctx, updateEndpointTokenHash, arg.TokenHash, arg.EndpointID)
-	var i UpdateEndpointTokenHashRow
+// Rotation replaces the authentication hash AND the sealed copy in one write:
+// a rotated token must never leave a revealable stale ciphertext behind.
+func (q *Queries) UpdateEndpointToken(ctx context.Context, arg UpdateEndpointTokenParams) (UpdateEndpointTokenRow, error) {
+	row := q.db.QueryRow(ctx, updateEndpointToken, arg.TokenHash, arg.TokenSealed, arg.EndpointID)
+	var i UpdateEndpointTokenRow
 	err := row.Scan(
 		&i.ID,
 		&i.AccountID,
