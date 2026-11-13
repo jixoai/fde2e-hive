@@ -2,7 +2,7 @@
 //
 // 「接入点」＝域名与通道合并后的单一资源（change hive-endpoint-unify）：
 // - proxy：公网 URL 经 Hive 转发到上游 http(s) 服务（可带 path 与自定义请求头）；
-// - tunnel：本机服务经 frpc 穿透到公网（一次性令牌只在创建/轮换响应出现）。
+// - tunnel：本机服务经 frpc 穿透到公网（令牌在创建/轮换响应出现，也可经凭据接口受控回显）。
 //
 // 纪律：
 // - 规则数值**全部**来自 `GET /api/endpoints/options`（label 正则/保留字、带宽上下限、
@@ -14,6 +14,7 @@ import type {
   CreateEndpointInput,
   Endpoint,
   EndpointBandwidth,
+  EndpointBandwidthMode,
   EndpointMode,
   EndpointPathMode,
   EndpointProtocol,
@@ -44,6 +45,30 @@ export const ENDPOINT_PROTOCOL_LABEL: Record<EndpointProtocol, string> = {
   https: "HTTPS",
   tcp: "TCP",
 };
+
+export const ENDPOINT_BANDWIDTH_MODE_LABEL: Record<EndpointBandwidthMode, string> = {
+  fixed: "固定",
+  elastic: "弹性",
+};
+
+/**
+ * 产品口径的「客户端」：隧道由官方 frpc 驱动，代理没有客户端。
+ * 隧道绝不能按 protocol 显示成 HTTP——protocol 只是 frp 代理类型（详情技术信息里说）。
+ */
+export function endpointClientText(endpoint: Endpoint): string {
+  if (endpoint.client === "frpc" || (endpoint.client === undefined && endpoint.mode === "tunnel")) {
+    return "FRPC";
+  }
+  return ENDPOINT_PROTOCOL_LABEL[endpoint.protocol] ?? "—";
+}
+
+/** 客户端一句话说明（详情/列表 tooltip 用）。 */
+export function endpointClientDescription(endpoint: Endpoint): string {
+  if (endpoint.mode === "tunnel") {
+    return "客户端＝frpc：本机运行 frpc 主动连接 Hive；protocol 只是 frp 代理类型。";
+  }
+  return "代理模式没有客户端：Hive 直接转发到你填写的上游地址。";
+}
 
 export type PathModeOption = {
   value: EndpointPathMode;
@@ -87,66 +112,95 @@ export function mbpsToKbps(mbps: number): number {
   return Math.round(mbps * 1000);
 }
 
-export type BandwidthQuota = {
+export type BandwidthPool = {
+  /** 账号总额度 */
   limitKbps: number;
-  allocatedKbps: number;
   turnKbps: number;
+  /** 固定预留合计（fixed 接入点独占，弹性接入点不占额度） */
+  fixedKbps: number;
+  /** 弹性共享池＝总额度 − TURN − 固定预留（最小 0） */
+  elasticPoolKbps: number;
+  /** 当前生效弹性接入点的权重之和 */
+  elasticWeightTotal: number;
+  /** 剩余可固定预留（＝elasticPoolKbps） */
   availableKbps: number;
-  /** 已分配 + TURN 预留（占用量） */
-  usedKbps: number;
-  /** 占用已超过额度（存量数据可能因额度下调出现） */
+  /** 已规划占用＝固定预留 + TURN 预留 */
+  committedKbps: number;
+  /** 固定 + TURN 超过额度（存量数据可能因额度下调出现） */
   overCommitted: boolean;
+  /** 总额度里既没固定、也没进共享池的部分（正常为 0，仅超额/契约不一致时 > 0） */
+  unplannedKbps: number;
 };
 
-function buildQuota(
+function buildPool(
   limitKbps: number,
-  allocatedKbps: number,
   turnKbps: number,
+  fixedKbps: number,
+  elasticPoolKbps: number,
+  elasticWeightTotal: number,
   availableKbps?: number,
-): BandwidthQuota {
-  const usedKbps = allocatedKbps + turnKbps;
-  const remaining = availableKbps ?? limitKbps - usedKbps;
+): BandwidthPool {
+  const committedKbps = fixedKbps + turnKbps;
   return {
     limitKbps,
-    allocatedKbps,
     turnKbps,
-    availableKbps: Math.max(0, remaining),
-    usedKbps,
-    overCommitted: usedKbps > limitKbps,
+    fixedKbps,
+    elasticPoolKbps: Math.max(0, elasticPoolKbps),
+    elasticWeightTotal: Math.max(0, elasticWeightTotal),
+    availableKbps: Math.max(0, availableKbps ?? elasticPoolKbps),
+    committedKbps,
+    overCommitted: committedKbps > limitKbps,
+    unplannedKbps: Math.max(0, limitKbps - committedKbps - Math.max(0, elasticPoolKbps)),
   };
 }
 
-export function quotaFromOptions(options: EndpointsOptions): BandwidthQuota {
-  return buildQuota(
+export function poolFromOptions(options: EndpointsOptions): BandwidthPool {
+  return buildPool(
     options.accountBandwidthKbps,
-    options.allocatedKbps,
     options.turnBandwidthKbps,
+    options.fixedAllocatedKbps,
+    options.elasticPoolKbps,
+    options.elasticWeightTotal,
     options.availableKbps,
   );
 }
 
-export function quotaFromBandwidth(bandwidth: EndpointBandwidth): BandwidthQuota {
-  return buildQuota(
+export function poolFromBandwidth(bandwidth: EndpointBandwidth): BandwidthPool {
+  return buildPool(
     bandwidth.limitKbps,
-    bandwidth.allocatedKbps,
     bandwidth.turnKbps,
+    bandwidth.fixedKbps,
+    bandwidth.elasticPoolKbps,
+    bandwidth.elasticWeightTotal,
     bandwidth.availableKbps,
   );
 }
 
-/** TURN 预留可设置的上限＝额度 − 已分配（可能为负数，钳到 0）。 */
-export function maxTurnKbps(quota: BandwidthQuota): number {
-  return Math.max(0, quota.limitKbps - quota.allocatedKbps);
+/**
+ * 池子「空闲」＝共享池里当前没有被任何弹性接入点份额认领的部分。
+ * `claimedKbps` 为全部生效弹性接入点份额之和；无法汇总（列表分页）时传 null → 未知。
+ */
+export function poolIdleKbps(
+  pool: BandwidthPool,
+  claimedKbps: number | null | undefined,
+): number | null {
+  if (claimedKbps === null || claimedKbps === undefined) return null;
+  return Math.max(0, pool.elasticPoolKbps - Math.max(0, claimedKbps));
 }
 
-/** 新建接入点时滑块上限：min(单点最大, 剩余可分配)；不足最小带宽时返回 0。 */
+/** TURN 预留可设置的上限＝额度 − 固定预留（可能为负数，钳到 0）。 */
+export function maxTurnKbps(pool: BandwidthPool): number {
+  return Math.max(0, pool.limitKbps - pool.fixedKbps);
+}
+
+/** 固定模式新建接入点时滑块上限：min(单点最大, 剩余可固定预留)；不足下限时返回 0。 */
 export function createBandwidthMax(options: EndpointsOptions): number {
   const available = Math.max(0, options.availableKbps);
   if (available < options.minBandwidthKbps) return 0;
   return Math.min(options.maxBandwidthKbps, available);
 }
 
-/** 创建带宽的默认值：默认档落在可用区间内，否则退回剩余量。 */
+/** 固定模式默认值：默认档落在可用区间内，否则退回剩余量。 */
 export function createBandwidthDefault(options: EndpointsOptions): number {
   const cap = createBandwidthMax(options);
   if (cap === 0) return 0;
@@ -162,9 +216,122 @@ export function bandwidthIssue(kbps: number, options: EndpointsOptions): string 
     return `不能高于单接入点上限 ${formatBandwidth(options.maxBandwidthKbps)}`;
   }
   if (kbps > options.availableKbps) {
-    return `超过账号剩余可分配带宽（剩余 ${formatBandwidth(options.availableKbps)}）`;
+    return `超过账号剩余可固定预留（剩余 ${formatBandwidth(options.availableKbps)}，弹性池不减少该余量）`;
   }
   return null;
+}
+
+/** 弹性权重校验：1–maxBandwidthWeight 的整数。 */
+export function weightIssue(weight: number, options: EndpointsOptions): string | null {
+  if (!Number.isFinite(weight) || !Number.isInteger(weight)) return "权重须为整数";
+  if (weight < 1 || weight > options.maxBandwidthWeight) {
+    return `权重须在 1–${options.maxBandwidthWeight} 之间`;
+  }
+  return null;
+}
+
+/**
+ * 弹性份额预估（与后端同口径：整数除法向零截断）。
+ *
+ * - 新建：pool × weight / (当前权重和 + weight)
+ * - 调整已有接入点：pool × weight / (当前权重和 − 原权重 + weight)
+ *
+ * 池与权重和都随其它接入点变化，所以读数一律按「当前约」表达。
+ */
+export function projectedElasticShare(
+  pool: BandwidthPool,
+  weight: number,
+  options?: { replacingWeight?: number | null },
+): number {
+  const replacing = options?.replacingWeight ?? 0;
+  const total = Math.max(0, pool.elasticWeightTotal - replacing) + Math.max(0, weight);
+  if (total <= 0) return 0;
+  return Math.floor((pool.elasticPoolKbps * Math.max(0, weight)) / total);
+}
+
+/** 当前生效带宽：fixed＝固定值；elastic＝服务器下发的 effectiveBandwidthKbps。 */
+export function endpointEffectiveKbps(endpoint: Endpoint): number {
+  if (endpoint.bandwidthMode === "elastic") return endpoint.effectiveBandwidthKbps;
+  return endpoint.bandwidthKbps;
+}
+
+/**
+ * 列表/详情带宽读数：
+ * - 固定：`固定 4 Mbps`
+ * - 弹性：`弹性 ×2 · 当前约 5.3 Mbps`
+ */
+export function endpointBandwidthText(endpoint: Endpoint): string {
+  if (endpoint.bandwidthMode === "elastic") {
+    const share = endpointEffectiveKbps(endpoint);
+    const shareText = share > 0 ? `当前约 ${formatBandwidth(share)}` : "当前无份额";
+    return `弹性 ×${endpoint.bandwidthWeight} · ${shareText}`;
+  }
+  return `固定 ${formatBandwidth(endpoint.bandwidthKbps)}`;
+}
+
+/** 一份「分配方案」（创建草稿的带宽部分，或详情里正在编辑的分配）。 */
+export type BandwidthDraft = {
+  mode: EndpointBandwidthMode;
+  /** fixed 专用 */
+  fixedKbps: number;
+  /** elastic 专用 */
+  weight: number;
+};
+
+export type BandwidthImpact = {
+  /** 固定预留的变化量（正＝多占，负＝释放） */
+  fixedDeltaKbps: number;
+  /** 保存后的共享池 */
+  poolAfterKbps: number;
+  /** 保存后的权重和（不含本接入点的新权重） */
+  weightTotalAfter: number;
+  /** 保存后本接入点的生效带宽（fixed＝固定值；elastic＝份额预估） */
+  effectiveKbps: number;
+  /** 保存前本接入点的生效带宽（新建时为 null） */
+  effectiveBeforeKbps: number | null;
+};
+
+/**
+ * 保存前的「影响预览」：把本次方案投影回池子，算出固定预留变化、共享池与本人份额。
+ * `current` 用于编辑场景（先把自己当前占用的部分从池里撤出，再看新方案的影响）。
+ */
+export function bandwidthImpact(
+  pool: BandwidthPool,
+  next: BandwidthDraft,
+  current?: BandwidthDraft | null,
+): BandwidthImpact {
+  const currentFixed = current?.mode === "fixed" ? current.fixedKbps : 0;
+  const currentWeight = current?.mode === "elastic" ? current.weight : 0;
+  const nextFixed = next.mode === "fixed" ? next.fixedKbps : 0;
+
+  const fixedDeltaKbps = nextFixed - currentFixed;
+  const fixedAfter = Math.max(0, pool.fixedKbps + fixedDeltaKbps);
+  const poolAfterKbps = Math.max(0, pool.limitKbps - pool.turnKbps - fixedAfter);
+  const weightTotalAfter = Math.max(0, pool.elasticWeightTotal - currentWeight);
+
+  const effectiveKbps =
+    next.mode === "fixed"
+      ? next.fixedKbps
+      : projectedElasticShare(
+          { ...pool, elasticPoolKbps: poolAfterKbps, elasticWeightTotal: weightTotalAfter },
+          next.weight,
+        );
+
+  const fixedBefore = Math.max(0, pool.fixedKbps - currentFixed);
+  const effectiveBeforeKbps = current
+    ? current.mode === "fixed"
+      ? current.fixedKbps
+      : projectedElasticShare(
+          {
+            ...pool,
+            elasticPoolKbps: Math.max(0, pool.limitKbps - pool.turnKbps - fixedBefore),
+            elasticWeightTotal: weightTotalAfter,
+          },
+          current.weight,
+        )
+    : null;
+
+  return { fixedDeltaKbps, poolAfterKbps, weightTotalAfter, effectiveKbps, effectiveBeforeKbps };
 }
 
 /** 过期展示：null＝永不过期（与后端语义一致，不显示破折号）。 */
@@ -208,9 +375,22 @@ export function labelIssue(raw: string, options: EndpointsOptions): string | nul
   return null;
 }
 
+/**
+ * 公网地址预览：`<label><labelSuffix>.<siteDomain>`。
+ *
+ * 2026-11-13 产品口径：地址带账号用户名（label=bing、账号=hiveowner →
+ * bing-hiveowner.site.fde2e.com），后缀由服务端下发（options.labelSuffix），前端不拼假后缀。
+ */
 export function previewFqdn(label: string, options: EndpointsOptions): string {
   const normalized = normalizeLabel(label);
-  return normalized ? `${normalized}.${options.siteDomain}` : options.example;
+  if (!normalized) return options.example;
+  const suffix = options.labelSuffix ?? "";
+  return `${normalized}${suffix}.${options.siteDomain}`;
+}
+
+/** 拼接后的第一级域名（label + 后缀），用于说明地址长度约束。 */
+export function previewSubdomain(label: string, options: EndpointsOptions): string {
+  return `${normalizeLabel(label)}${options.labelSuffix ?? ""}`;
 }
 
 // ---------------------------------------------------------------------------
@@ -383,13 +563,41 @@ export type EndpointWizardDraft = {
   targetHost: string;
   targetPort: string;
   label: string;
+  bandwidthMode: EndpointBandwidthMode;
+  /** fixed 专用（elastic 时忽略） */
   bandwidthKbps: number;
+  /** elastic 专用（fixed 时恒为 1） */
+  bandwidthWeight: number;
   expiryMode: EndpointExpiryMode;
   /** datetime-local 值（本地墙上时间；提交前转 ISO） */
   expiresAtLocal: string;
 };
 
+/** 带宽分配模式的两种人话说明（向导/详情共用，禁各写一份）。 */
+export const BANDWIDTH_MODE_OPTIONS: readonly {
+  value: EndpointBandwidthMode;
+  label: string;
+  summary: string;
+  detail: string;
+}[] = [
+  {
+    value: "fixed",
+    label: "固定带宽",
+    summary: "从账号池里划走一块，只给这个接入点用。",
+    detail:
+      "预留后一直算作已占用（即使当前没流量）；其它接入点和弹性池都拿不走。适合对外服务、需要稳定上下限的场景。",
+  },
+  {
+    value: "elastic",
+    label: "弹性带宽",
+    summary: "不占固定额度，按权重共享剩余池。",
+    detail:
+      "共享池＝总额度 − TURN 预留 − 所有固定预留；本接入点的份额随权重与其它弹性接入点变化，不需要预留。",
+  },
+];
+
 export function initialWizardDraft(options: EndpointsOptions): EndpointWizardDraft {
+  const modes = options.bandwidthModes ?? ["fixed", "elastic"];
   return {
     mode: "proxy",
     protocol: tunnelProtocols(options)[0] ?? "http",
@@ -399,7 +607,9 @@ export function initialWizardDraft(options: EndpointsOptions): EndpointWizardDra
     targetHost: options.defaultTarget.host,
     targetPort: String(options.defaultTarget.port),
     label: "",
+    bandwidthMode: modes.includes("fixed") ? "fixed" : "elastic",
     bandwidthKbps: createBandwidthDefault(options),
+    bandwidthWeight: options.defaultBandwidthWeight ?? 1,
     expiryMode: "never",
     expiresAtLocal: "",
   };
@@ -448,8 +658,17 @@ export function wizardStepIssues(
   }
   const labelIssueText = labelIssue(draft.label, options);
   if (labelIssueText) issues.push(labelIssueText);
-  const quotaIssue = bandwidthIssue(draft.bandwidthKbps, options);
-  if (quotaIssue) issues.push(quotaIssue);
+  const modes = options.bandwidthModes ?? ["fixed", "elastic"];
+  if (!modes.includes(draft.bandwidthMode)) {
+    issues.push("当前部署不支持该带宽分配模式");
+  } else if (draft.bandwidthMode === "fixed") {
+    /* 弹性模式不占额度：只有固定模式才校验可预留带宽。 */
+    const quotaIssue = bandwidthIssue(draft.bandwidthKbps, options);
+    if (quotaIssue) issues.push(quotaIssue);
+  } else {
+    const weightText = weightIssue(draft.bandwidthWeight, options);
+    if (weightText) issues.push(weightText);
+  }
   if (draft.expiryMode === "at") {
     const expiry = parseExpiryLocal(draft.expiresAtLocal);
     if (expiry.issue) issues.push(expiry.issue);
@@ -469,7 +688,12 @@ export function parseExpiryLocal(value: string, now: Date = new Date()): {
   return { iso: date.toISOString(), issue: null };
 }
 
-/** 提交体：只带当前模式需要的字段（代理不传 targetHost，隧道不传 targetUrl/headers）。 */
+/**
+ * 提交体：只带当前模式需要的字段。
+ *
+ * 带宽按分配模式二选一：fixed 送 `bandwidthKbps`，elastic 送 `bandwidthWeight`（且不送固定值，
+ * 服务端对「弹性 + 固定值」直接 400）。代理不传 targetHost，隧道不传 targetUrl/headers。
+ */
 export function buildCreateInput(
   draft: EndpointWizardDraft,
   options: EndpointsOptions,
@@ -479,7 +703,10 @@ export function buildCreateInput(
   const base: CreateEndpointInput = {
     mode: draft.mode,
     label: normalizeLabel(draft.label),
-    bandwidthKbps: draft.bandwidthKbps,
+    bandwidthMode: draft.bandwidthMode,
+    ...(draft.bandwidthMode === "fixed"
+      ? { bandwidthKbps: draft.bandwidthKbps }
+      : { bandwidthWeight: draft.bandwidthWeight }),
     expiresAt: expiry,
   };
   if (draft.mode === "proxy") {
@@ -557,8 +784,13 @@ export function frpcFileName(label: string): string {
   return `frpc-${safe}.toml`;
 }
 
-/** 一次性凭据在关闭后不可再取：调用方必须在关闭时清空结果。 */
-export function hasOneTimeCredentials(result: {
+/**
+ * 创建/轮换响应是否带回了凭据载荷。
+ *
+ * 凭据此后仍可从 `GET /api/endpoints/{id}/credentials` 受控回显（每次查看写审计），
+ * 所以这里的判断只决定「要不要立刻展示」，不代表「过期即不可再取」。
+ */
+export function hasEndpointCredentialPayload(result: {
   token?: string;
   frpcToml?: string;
 }): boolean {
@@ -584,8 +816,17 @@ export function endpointErrorInfo(error: unknown): EndpointErrorView {
         return {
           title: "账号带宽额度不足",
           message:
-            "余额已被生效接入点与 TURN 预留占满。先降低其它接入点的带宽或调小 TURN 预留，再重试本次操作。",
-          action: "到页面顶部「调整 TURN 预留」释放预留，或在接入点详情里降低带宽。",
+            "剩余额度已被固定预留与 TURN 预留占满（弹性接入点不占额度）。先降低固定带宽或调小 TURN 预留，再重试本次操作。",
+          action:
+            "到页面顶部「调整 TURN 预留」释放预留，或把接入点改成弹性带宽（不占固定额度）。",
+          code: error.code,
+        };
+      case "E_CREDENTIAL_NOT_REVEALABLE":
+        return {
+          title: "该接入点没有可回显的凭据",
+          message:
+            "这是早期创建的接入点，服务端没有保存可回显的密文；配置本身仍然可用，只是无法再次查看。",
+          action: "轮换一次令牌即可恢复回显能力（旧令牌立即失效，需用新配置重启 frpc）。",
           code: error.code,
         };
       case "E_CONFLICT":

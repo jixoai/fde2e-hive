@@ -4,7 +4,7 @@
 // - 规则全部读 `GET /api/endpoints/options`（label 正则/保留字、带宽上下限与剩余、头上限、
 //   隧道默认目标、frps）——不硬编码；TCP 隧道字段暂缺时只提供 HTTP 并明确说明。
 // - 可后退、移动端全屏；最后一步先给回顾摘要再提交。
-// - 成功后一次性凭据**只显示一次**（由父组件打开 OneTimeSecretDialog / 成功对话框）。
+// - 成功后凭据由父组件立即展示一次；此后可在详情「连接配置」受控回显（每次查看写审计）。
 import { useEffect, useState } from "react";
 import {
   ArrowLeftIcon,
@@ -48,7 +48,6 @@ import {
   SheetHeader,
   SheetTitle,
 } from "@/components/ui/sheet";
-import { Slider } from "@/components/ui/slider";
 import { Spinner } from "@/components/ui/spinner";
 import { Switch } from "@/components/ui/switch";
 import type {
@@ -62,17 +61,18 @@ import { ApiError } from "@/lib/api";
 import {
   buildCreateInput,
   createBandwidthMax,
+  ENDPOINT_BANDWIDTH_MODE_LABEL,
   ENDPOINT_MODE_LABEL,
   ENDPOINT_MODE_PURPOSE,
   endpointErrorInfo,
   formatBandwidth,
   initialWizardDraft,
   labelIssue,
-  kbpsToMbps,
-  mbpsToKbps,
   normalizeLabel,
   PATH_MODE_OPTIONS,
+  poolFromOptions,
   previewFqdn,
+  projectedElasticShare,
   tunnelProtocols,
   WIZARD_STEP_COUNT,
   WIZARD_STEP_TITLES,
@@ -80,6 +80,12 @@ import {
   type EndpointWizardDraft,
 } from "@/lib/endpoints";
 import { useCreateEndpoint } from "@/lib/hooks";
+import {
+  BandwidthImpactPreview,
+  BandwidthModePicker,
+  ElasticWeightField,
+  FixedBandwidthField,
+} from "@/routes/endpoints/endpoint-bandwidth";
 import { HeaderRowsEditor } from "@/routes/endpoints/endpoint-shared";
 
 const MODE_SCENARIOS: Record<EndpointMode, string> = {
@@ -173,7 +179,8 @@ export function EndpointCreateSheet({
   };
 
   const quotaMax = options ? createBandwidthMax(options) : 0;
-  const quotaBlocked = options !== undefined && quotaMax === 0;
+  /* 只有固定模式受「剩余可预留」约束；弹性模式不占额度，池被固定预留占满也能创建。 */
+  const quotaBlocked = options !== undefined && quotaMax === 0 && current?.bandwidthMode === "fixed";
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
@@ -512,8 +519,8 @@ function TunnelTargetFields({
         <AlertTitle>需要在本机运行 frpc</AlertTitle>
         <AlertDescription>
           frps 为 {options.frps.serverAddr}:{options.frps.serverPort}
-          {options.frps.tls ? "（TLS 加密）" : ""}。创建后会给出一次性令牌与一份可粘贴的
-          frpc.toml；关闭后无法再次查看。
+          {options.frps.tls ? "（TLS 加密）" : ""}。创建后会立即给出令牌与一份可粘贴的
+          frpc.toml；之后可在详情「连接配置」再次查看（每次查看都会记录审计）。
         </AlertDescription>
       </Alert>
     </FieldGroup>
@@ -536,14 +543,24 @@ function NameStep({
   const label = normalizeLabel(draft.label);
   const labelErrorText = label.length > 0 ? labelIssue(draft.label, options) : null;
   const fqdn = previewFqdn(draft.label, options);
-  const sliderMax = Math.max(quotaMax, options.minBandwidthKbps);
+  const pool = poolFromOptions(options);
   const reservedPreview = options.reservedLabels.slice(0, 6).join("、");
-  const bandwidthValue = Math.min(Math.max(draft.bandwidthKbps, options.minBandwidthKbps), sliderMax);
+  const elastic = draft.bandwidthMode === "elastic";
+  const estimatedShare = projectedElasticShare(pool, draft.bandwidthWeight);
+  const bandwidthSummary = elastic
+    ? `弹性 ×${draft.bandwidthWeight} · 预计约 ${formatBandwidth(estimatedShare)}`
+    : `固定 ${formatBandwidth(draft.bandwidthKbps)}`;
+  const clientSummary =
+    draft.mode === "tunnel"
+      ? "FRPC"
+      : /^http:\/\//i.test(draft.targetUrl.trim())
+        ? "HTTP"
+        : "HTTPS";
 
   return (
     <FieldGroup>
       <Field data-invalid={labelErrorText ? true : undefined}>
-        <FieldLabel htmlFor="endpoint-label">公网地址前缀（label）</FieldLabel>
+        <FieldLabel htmlFor="endpoint-label">地址前缀（label）</FieldLabel>
         <InputGroup>
           <InputGroupInput
             id="endpoint-label"
@@ -555,14 +572,18 @@ function NameStep({
             aria-invalid={labelErrorText ? true : undefined}
             onChange={(event) => onChange({ label: event.target.value })}
           />
-          <InputGroupAddon align="inline-end">
-            <span className="font-mono text-xs text-muted-foreground">.{options.siteDomain}</span>
+          <InputGroupAddon align="inline-end" className="font-mono">
+            <span className="text-xs text-muted-foreground">
+              {options.labelSuffix}
+              {`.${options.siteDomain}`}
+            </span>
           </InputGroupAddon>
         </InputGroup>
         <FieldDescription>
           小写字母/数字/连字符，最多 {options.maxLabelLength} 位；规则{" "}
           <span className="font-mono">{options.labelPattern}</span>
-          {reservedPreview ? `；保留名称：${reservedPreview} 等` : ""}。
+          {reservedPreview ? `；保留名称：${reservedPreview} 等` : ""}。地址会自动拼接账号名{" "}
+          <span className="font-mono">{options.labelSuffix || "（无后缀）"}</span>，避免与他人撞名。
         </FieldDescription>
         <p className="text-sm text-muted-foreground">
           完整地址预览：
@@ -571,66 +592,51 @@ function NameStep({
         {labelErrorText ? <FieldError>{labelErrorText}</FieldError> : null}
       </Field>
 
-      <Field data-invalid={quotaBlocked ? true : undefined} data-disabled={quotaBlocked ? true : undefined}>
-        <FieldLabel htmlFor="endpoint-bandwidth">带宽</FieldLabel>
-        {quotaBlocked ? (
-          <div id="endpoint-quota-blocked">
-            <Alert variant="destructive">
-              <AlertTitle>账号带宽剩余不足</AlertTitle>
-              <AlertDescription>
-                剩余 {formatBandwidth(options.availableKbps)}，低于单接入点下限{" "}
-                {formatBandwidth(options.minBandwidthKbps)}。先降低其它接入点带宽或调小 TURN
-                预留，再回来创建。
-              </AlertDescription>
-            </Alert>
-          </div>
-        ) : (
-          <div className="flex flex-col gap-3">
-            <Slider
-              value={[bandwidthValue]}
-              min={options.minBandwidthKbps}
-              max={sliderMax}
-              step={100}
-              aria-label="接入点带宽滑块"
-              onValueChange={(value) =>
-                onChange({
-                  bandwidthKbps: Array.isArray(value) ? Number(value[0]) : Number(value),
-                })
-              }
-            />
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="text-lg font-semibold tabular-nums">
-                {formatBandwidth(draft.bandwidthKbps)}
-              </span>
-              <Input
-                id="endpoint-bandwidth"
-                inputMode="decimal"
-                className="w-28 font-mono"
-                value={String(kbpsToMbps(draft.bandwidthKbps))}
-                aria-label="带宽（Mbps）"
-                onChange={(event) => {
-                  const parsed = Number.parseFloat(event.target.value);
-                  if (!Number.isFinite(parsed) || parsed < 0) return;
-                  onChange({
-                    bandwidthKbps: Math.min(
-                      Math.max(mbpsToKbps(parsed), options.minBandwidthKbps),
-                      sliderMax,
-                    ),
-                  });
-                }}
-              />
-            </div>
-            <FieldDescription>
-              单接入点 {formatBandwidth(options.minBandwidthKbps)}–
-              {formatBandwidth(options.maxBandwidthKbps)}；本次可用{" "}
-              {formatBandwidth(quotaMax)}（账号剩余 {formatBandwidth(options.availableKbps)}）。
-            </FieldDescription>
-          </div>
-        )}
-        {!quotaBlocked && draft.bandwidthKbps > options.availableKbps ? (
-          <FieldError>超过账号剩余可分配带宽。</FieldError>
-        ) : null}
-      </Field>
+      <BandwidthModePicker
+        value={draft.bandwidthMode}
+        onChange={(mode) => onChange({ bandwidthMode: mode })}
+        options={options}
+        pool={pool}
+        fixedKbps={draft.bandwidthKbps}
+        weight={draft.bandwidthWeight}
+      />
+
+      {elastic ? (
+        <ElasticWeightField
+          weight={draft.bandwidthWeight}
+          onChange={(weight) => onChange({ bandwidthWeight: weight })}
+          options={options}
+          pool={pool}
+        />
+      ) : quotaBlocked ? (
+        <div id="endpoint-quota-blocked">
+          <Alert variant="destructive">
+            <AlertTitle>固定带宽已无余量</AlertTitle>
+            <AlertDescription>
+              剩余可固定预留 {formatBandwidth(options.availableKbps)}，低于单接入点下限{" "}
+              {formatBandwidth(options.minBandwidthKbps)}。可以直接改用弹性带宽（不占固定额度），
+              或先降低其它固定接入点、调小 TURN 预留。
+            </AlertDescription>
+          </Alert>
+        </div>
+      ) : (
+        <FixedBandwidthField
+          valueKbps={draft.bandwidthKbps}
+          onChange={(kbps) => onChange({ bandwidthKbps: kbps })}
+          options={options}
+          pool={pool}
+          maxKbps={quotaMax}
+        />
+      )}
+
+      <BandwidthImpactPreview
+        pool={pool}
+        next={{
+          mode: draft.bandwidthMode,
+          fixedKbps: draft.bandwidthKbps,
+          weight: draft.bandwidthWeight,
+        }}
+      />
 
       <Field>
         <div className="flex items-center justify-between gap-3">
@@ -667,6 +673,8 @@ function NameStep({
         <dl className="grid gap-x-4 gap-y-2 text-sm sm:grid-cols-[6rem_minmax(0,1fr)]">
           <dt className="text-muted-foreground">模式</dt>
           <dd>{ENDPOINT_MODE_LABEL[draft.mode]}</dd>
+          <dt className="text-muted-foreground">客户端</dt>
+          <dd className="font-mono text-xs">{clientSummary}</dd>
           <dt className="text-muted-foreground">目标</dt>
           <dd className="break-all font-mono text-xs">
             {draft.mode === "proxy"
@@ -676,7 +684,9 @@ function NameStep({
           <dt className="text-muted-foreground">公网地址</dt>
           <dd className="break-all font-mono text-xs">{fqdn}</dd>
           <dt className="text-muted-foreground">带宽</dt>
-          <dd>{formatBandwidth(draft.bandwidthKbps)}</dd>
+          <dd className="tabular-nums">
+            {bandwidthSummary}（{ENDPOINT_BANDWIDTH_MODE_LABEL[draft.bandwidthMode]}）
+          </dd>
           <dt className="text-muted-foreground">到期</dt>
           <dd>{draft.expiryMode === "never" ? "永不过期" : draft.expiresAtLocal || "—"}</dd>
           {draft.mode === "proxy" ? (
@@ -691,8 +701,8 @@ function NameStep({
       {draft.mode === "tunnel" ? (
         <p className="flex items-start gap-2 text-xs text-muted-foreground">
           <InfoIcon className="mt-0.5" aria-hidden="true" />
-          创建后请立即复制一次性令牌与 frpc 配置；STUN/TURN 凭证在「WebRTC」页单独领取，不写进
-          frpc 配置。
+          创建后会立即给出令牌与 frpc 配置；之后可在详情「连接配置」再次查看（每次查看都会记录审计）。
+          STUN/TURN 凭证在「WebRTC」页单独领取，不写进 frpc 配置。
         </p>
       ) : null}
     </FieldGroup>

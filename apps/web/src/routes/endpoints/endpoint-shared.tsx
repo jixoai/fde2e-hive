@@ -13,6 +13,8 @@ import type { Endpoint, EndpointMode } from "@/lib/api";
 import {
   ENDPOINT_MODE_LABEL,
   ENDPOINT_PROTOCOL_LABEL,
+  endpointClientDescription,
+  endpointClientText,
   endpointHeaderCountText,
   endpointTargetText,
   type HeaderRow,
@@ -41,6 +43,25 @@ export function EndpointProtocolBadge({ protocol }: { protocol: Endpoint["protoc
   return (
     <Badge variant="outline" className="font-mono text-xs font-normal">
       {ENDPOINT_PROTOCOL_LABEL[protocol]}
+    </Badge>
+  );
+}
+
+/**
+ * 客户端形态徽章：隧道＝FRPC；代理＝HTTP/HTTPS（代理没有客户端）。
+ *
+ * 产品口径（2026-11-13）：隧道必须显示 FRPC 而不是协议——`protocol` 只是 frp 代理类型，
+ * 只出现在详情的「技术信息」里。
+ */
+export function EndpointClientBadge({ endpoint }: { endpoint: Endpoint }) {
+  return (
+    <Badge
+      variant="outline"
+      className="font-mono text-xs font-normal"
+      title={endpointClientDescription(endpoint)}
+      data-client={endpoint.mode === "tunnel" ? "frpc" : endpoint.protocol}
+    >
+      {endpointClientText(endpoint)}
     </Badge>
   );
 }

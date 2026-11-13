@@ -1,12 +1,17 @@
-// FDE2E Hive web —— 接入点详情抽屉（概览 / 连接配置 / 编辑 + 停用 + 轮换令牌）
+// FDE2E Hive web —— 接入点详情抽屉（概览 / 连接配置 / 编辑 + 停用 + 轮换）
 //
 // 纪律：
-// - 详情永不含令牌与自定义头值（服务端契约）；编辑请求头时只回显名称，并明示「保存将整体替换」。
+// - 详情台账永不含令牌与自定义头值；令牌只在「连接配置」按需受控回显
+//   （`GET /api/endpoints/{id}/credentials`，每次成功查看服务端都写审计）。
 // - label 与 mode 不可改（改名＝停用后重建），只读并就地解释原因。
-// - 所有破坏性动作二次确认；轮换令牌的新凭据只在响应中出现一次（由父组件展示）。
+// - 所有破坏性动作二次确认；轮换后的新凭据立即可用，也能再次查看。
+// - 带宽编辑与创建向导共用同一套组件（固定预留 / 弹性权重 + 保存前影响预览）。
 import { useEffect, useState } from "react";
 import {
+  DownloadIcon,
   ExternalLinkIcon,
+  EyeIcon,
+  EyeOffIcon,
   GlobeIcon,
   KeyRoundIcon,
   RefreshCcwIcon,
@@ -15,7 +20,7 @@ import {
 import { toast } from "sonner";
 
 import { ConfirmDestructive } from "@/components/blocks/confirm-destructive";
-import { CopyableId } from "@/components/blocks/copy-button";
+import { CopyButton, CopyableId } from "@/components/blocks/copy-button";
 import { EmptyState } from "@/components/blocks/empty-state";
 import { ErrorState } from "@/components/blocks/error-state";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -24,13 +29,16 @@ import { Button } from "@/components/ui/button";
 import {
   Field,
   FieldDescription,
-  FieldError,
   FieldGroup,
   FieldLabel,
   FieldLegend,
   FieldSet,
 } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
+import {
+  InputGroup,
+  InputGroupInput,
+} from "@/components/ui/input-group";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import {
   Select,
@@ -49,12 +57,14 @@ import {
   SheetTitle,
 } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Slider } from "@/components/ui/slider";
 import { Spinner } from "@/components/ui/spinner";
 import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Textarea } from "@/components/ui/textarea";
 import type {
   Endpoint,
+  EndpointBandwidthMode,
+  EndpointCredentialsResponse,
   EndpointPathMode,
   EndpointProtocol,
   EndpointsOptions,
@@ -62,32 +72,44 @@ import type {
   UpdateEndpointInput,
 } from "@/lib/api";
 import { ApiError } from "@/lib/api";
+import { downloadTextFile } from "@/lib/download";
 import {
   ENDPOINT_PROTOCOL_LABEL,
+  bandwidthIssue,
   endpointErrorInfo,
   endpointPublicAddress,
   endpointTargetText,
   expiresLabel,
   formatBandwidth,
+  frpcFileName,
   headerNameIssue,
-  isOpenableAddress,
   headerValueIssue,
-  kbpsToMbps,
-  mbpsToKbps,
-  normalizeLabel,
+  isOpenableAddress,
   PATH_MODE_OPTIONS,
+  poolFromOptions,
   tunnelProtocols,
+  weightIssue,
   type HeaderRow,
 } from "@/lib/endpoints";
 import { errorMessage } from "@/lib/errors";
 import { formatDateTime, formatRelative } from "@/lib/format";
 import {
+  useEndpointCredentials,
   useEndpointDetail,
   useRevokeEndpoint,
   useRotateEndpointToken,
   useUpdateEndpoint,
 } from "@/lib/hooks";
 import {
+  BandwidthBadge,
+  BandwidthImpactPreview,
+  BandwidthModePicker,
+  BandwidthOverCommittedAlert,
+  ElasticWeightField,
+  FixedBandwidthField,
+} from "@/routes/endpoints/endpoint-bandwidth";
+import {
+  EndpointClientBadge,
   EndpointModeBadge,
   EndpointProtocolBadge,
   EndpointStatusBadge,
@@ -95,6 +117,8 @@ import {
 } from "@/routes/endpoints/endpoint-shared";
 
 type DetailTab = "overview" | "connection" | "edit";
+
+const TOKEN_MASK = "••••••••••••••••";
 
 function localInputFromIso(iso: string | null): string {
   if (!iso) return "";
@@ -138,7 +162,7 @@ export function EndpointDetailSheet({
         <SheetHeader>
           <SheetTitle>接入点详情</SheetTitle>
           <SheetDescription>
-            概览、连接参数与可编辑项；令牌与自定义头值永不回显。
+            概览、连接配置与可编辑项；令牌默认打码，按需查看并记录审计。
           </SheetDescription>
         </SheetHeader>
 
@@ -171,7 +195,7 @@ export function EndpointDetailSheet({
               <div className="flex flex-wrap items-center gap-2">
                 <span className="font-mono text-sm font-medium">{endpoint.label}</span>
                 <EndpointModeBadge mode={endpoint.mode} />
-                <EndpointProtocolBadge protocol={endpoint.protocol} />
+                <EndpointClientBadge endpoint={endpoint} />
                 <EndpointStatusBadge status={endpoint.status} />
               </div>
               {endpointPublicAddress(endpoint, options?.frps) ? (
@@ -205,14 +229,17 @@ export function EndpointDetailSheet({
                   <OverviewTab endpoint={endpoint} options={options} />
                 </TabsContent>
                 <TabsContent value="connection" className="mt-3">
-                  <ConnectionTab endpoint={endpoint} options={options} onRotated={onRotated} />
+                  <ConnectionTab
+                    endpoint={endpoint}
+                    options={options}
+                    onRotated={onRotated}
+                  />
                 </TabsContent>
                 <TabsContent value="edit" className="mt-3">
                   <EditTab
                     endpoint={endpoint}
                     options={options}
                     onSaved={() => {
-                      toast.success("接入点已更新");
                       setTab("overview");
                     }}
                   />
@@ -247,77 +274,124 @@ function OverviewTab({
   options: EndpointsOptions | undefined;
 }) {
   const publicAddress = endpointPublicAddress(endpoint, options?.frps);
+  const pool = options ? poolFromOptions(options) : null;
   return (
-    <dl className="flex flex-col gap-3">
-      <DetailRow label="访问地址">
-        {publicAddress ? (
+    <div className="flex flex-col gap-4">
+      {pool ? <BandwidthOverCommittedAlert pool={pool} /> : null}
+      <dl className="flex flex-col gap-3">
+        <DetailRow label="访问地址">
+          {publicAddress ? (
+            <span className="flex flex-wrap items-center gap-2">
+              <span className="font-mono text-xs">{publicAddress}</span>
+              {isOpenableAddress(publicAddress) ? (
+                <Button
+                  variant="ghost"
+                  size="xs"
+                  render={<a href={publicAddress} target="_blank" rel="noreferrer" />}
+                  nativeButton={false}
+                >
+                  <ExternalLinkIcon data-icon="inline-start" />
+                  打开
+                </Button>
+              ) : null}
+            </span>
+          ) : (
+            <span className="text-muted-foreground">TCP 公网地址待后端提供（Wave 1b）</span>
+          )}
+        </DetailRow>
+        <DetailRow label="模式">
           <span className="flex flex-wrap items-center gap-2">
-            <span className="font-mono text-xs">{publicAddress}</span>
-            {isOpenableAddress(publicAddress) ? (
-              <Button
-                variant="ghost"
-                size="xs"
-                render={<a href={publicAddress} target="_blank" rel="noreferrer" />}
-                nativeButton={false}
-              >
-                <ExternalLinkIcon data-icon="inline-start" />
-                打开
-              </Button>
+            <EndpointModeBadge mode={endpoint.mode} />
+            <span className="text-xs text-muted-foreground">
+              {endpoint.mode === "proxy"
+                ? "Hive 把公网请求转发到上游服务"
+                : "本机 frpc 主动连接 Hive"}
+            </span>
+          </span>
+        </DetailRow>
+        <DetailRow label="客户端">
+          <span className="flex flex-wrap items-center gap-2">
+            <EndpointClientBadge endpoint={endpoint} />
+            <span className="text-xs text-muted-foreground">
+              {endpoint.mode === "proxy"
+                ? "代理没有客户端，由 Hive 直接转发"
+                : "本机运行 frpc 主动连接"}
+            </span>
+          </span>
+        </DetailRow>
+        <DetailRow label="目标">
+          <span className="font-mono text-xs">{endpointTargetText(endpoint)}</span>
+        </DetailRow>
+        {endpoint.mode === "proxy" ? (
+          <>
+            <DetailRow label="路径拼接">
+              {endpoint.upstreamPathMode === "strip" ? "剥离上游前缀" : "保留请求路径"}
+            </DetailRow>
+            <DetailRow label="自定义请求头">
+              {endpoint.headerNames.length === 0 ? (
+                "无"
+              ) : (
+                <span className="flex flex-wrap gap-1">
+                  {endpoint.headerNames.map((name) => (
+                    <Badge key={name} variant="outline" className="font-mono text-xs font-normal">
+                      {name}
+                    </Badge>
+                  ))}
+                </span>
+              )}
+            </DetailRow>
+          </>
+        ) : null}
+        <DetailRow label="带宽">
+          <span className="flex flex-wrap items-center gap-2">
+            <BandwidthBadge endpoint={endpoint} />
+            {endpoint.bandwidthMode === "elastic" ? (
+              <span className="text-xs text-muted-foreground">
+                共享池 {formatBandwidth(pool?.elasticPoolKbps)}，权重和 {pool?.elasticWeightTotal}
+              </span>
             ) : null}
           </span>
-        ) : (
-          <span className="text-muted-foreground">TCP 公网地址待后端提供（Wave 1b）</span>
-        )}
-      </DetailRow>
-      <DetailRow label="模式">
-        <span className="flex flex-wrap items-center gap-2">
-          <EndpointModeBadge mode={endpoint.mode} />
-          <span className="text-xs text-muted-foreground">
-            {endpoint.mode === "proxy"
-              ? "Hive 把公网请求转发到上游服务"
-              : "本机 frpc 主动连接 Hive"}
-          </span>
-        </span>
-      </DetailRow>
-      <DetailRow label="协议">{ENDPOINT_PROTOCOL_LABEL[endpoint.protocol]}</DetailRow>
-      <DetailRow label="目标">
-        <span className="font-mono text-xs">{endpointTargetText(endpoint)}</span>
-      </DetailRow>
-      {endpoint.mode === "proxy" ? (
-        <>
-          <DetailRow label="路径拼接">
-            {endpoint.upstreamPathMode === "strip" ? "剥离上游前缀" : "保留请求路径"}
-          </DetailRow>
-          <DetailRow label="自定义请求头">
-            {endpoint.headerNames.length === 0 ? (
-              "无"
-            ) : (
-              <span className="flex flex-wrap gap-1">
-                {endpoint.headerNames.map((name) => (
-                  <Badge key={name} variant="outline" className="font-mono text-xs font-normal">
-                    {name}
-                  </Badge>
-                ))}
-              </span>
-            )}
-          </DetailRow>
-        </>
-      ) : null}
-      <DetailRow label="带宽">{formatBandwidth(endpoint.bandwidthKbps)}</DetailRow>
-      <DetailRow label="过期">{expiresLabel(endpoint.expiresAt)}</DetailRow>
-      <DetailRow label="最近连接">
-        {endpoint.lastSeenAt ? formatRelative(endpoint.lastSeenAt) : "尚未连接"}
-      </DetailRow>
-      <DetailRow label="创建时间">{formatDateTime(endpoint.createdAt)}</DetailRow>
-      {endpoint.revokedAt ? (
-        <DetailRow label="停用时间">{formatDateTime(endpoint.revokedAt)}</DetailRow>
-      ) : null}
-      <DetailRow label="接入点 ID">
-        <span className="font-mono text-xs">{endpoint.id}</span>
-      </DetailRow>
-    </dl>
+        </DetailRow>
+        <DetailRow label="过期">{expiresLabel(endpoint.expiresAt)}</DetailRow>
+        <DetailRow label="最近连接">
+          {endpoint.lastSeenAt ? formatRelative(endpoint.lastSeenAt) : "尚未连接"}
+        </DetailRow>
+      </dl>
+
+      <div className="flex flex-col gap-2 rounded-lg bg-muted/40 p-3">
+        <span className="text-sm font-medium">技术信息</span>
+        <dl className="grid gap-x-4 gap-y-2 text-xs sm:grid-cols-[6rem_minmax(0,1fr)]">
+          <dt className="text-muted-foreground">协议（frp 代理类型）</dt>
+          <dd>
+            <EndpointProtocolBadge protocol={endpoint.protocol} />
+          </dd>
+          {endpoint.frpc ? (
+            <>
+              <dt className="text-muted-foreground">proxy 名</dt>
+              <dd className="break-all font-mono">{endpoint.frpc.proxyName}</dd>
+              <dt className="text-muted-foreground">subdomainHost</dt>
+              <dd className="break-all font-mono">{endpoint.frpc.subdomainHost}</dd>
+            </>
+          ) : null}
+          <dt className="text-muted-foreground">创建时间</dt>
+          <dd>{formatDateTime(endpoint.createdAt)}</dd>
+          {endpoint.revokedAt ? (
+            <>
+              <dt className="text-muted-foreground">停用时间</dt>
+              <dd>{formatDateTime(endpoint.revokedAt)}</dd>
+            </>
+          ) : null}
+          <dt className="text-muted-foreground">接入点 ID</dt>
+          <dd className="break-all font-mono">{endpoint.id}</dd>
+        </dl>
+      </div>
+    </div>
   );
 }
+
+// ---------------------------------------------------------------------------
+// 连接配置（含令牌受控回显）
+// ---------------------------------------------------------------------------
 
 function ConnectionTab({
   endpoint,
@@ -328,48 +402,95 @@ function ConnectionTab({
   options: EndpointsOptions | undefined;
   onRotated: (result: RotateEndpointTokenResponse) => void;
 }) {
-  const rotate = useRotateEndpointToken();
-  const [confirmOpen, setConfirmOpen] = useState(false);
-  const frpc = endpoint.frpc;
-
   if (endpoint.mode === "proxy") {
-    return (
-      <div className="flex flex-col gap-4">
-        <dl className="flex flex-col gap-3">
-          <DetailRow label="上游地址">
-            <span className="font-mono text-xs">{endpoint.targetUrl ?? "—"}</span>
-          </DetailRow>
-          <DetailRow label="路径拼接">
-            {endpoint.upstreamPathMode === "strip" ? "剥离上游前缀" : "保留请求路径"}
-          </DetailRow>
-          <DetailRow label="自定义请求头名称">
-            {endpoint.headerNames.length === 0 ? "无" : endpoint.headerNames.join("、")}
-          </DetailRow>
-        </dl>
-        <Alert>
-          <KeyRoundIcon />
-          <AlertTitle>请求头值不回显</AlertTitle>
-          <AlertDescription>
-            值已加密保存在服务端，页面只能看到名称。如需修改，请到「编辑」页整体替换。
-          </AlertDescription>
-        </Alert>
-      </div>
-    );
+    return <ProxyConnection endpoint={endpoint} />;
   }
+  return (
+    <TunnelConnection
+      key={endpoint.id}
+      endpoint={endpoint}
+      options={options}
+      onRotated={onRotated}
+    />
+  );
+}
+
+function ProxyConnection({ endpoint }: { endpoint: Endpoint }) {
+  return (
+    <div className="flex flex-col gap-4">
+      <dl className="flex flex-col gap-3">
+        <DetailRow label="上游地址">
+          <span className="font-mono text-xs">{endpoint.targetUrl ?? "—"}</span>
+        </DetailRow>
+        <DetailRow label="路径拼接">
+          {endpoint.upstreamPathMode === "strip" ? "剥离上游前缀" : "保留请求路径"}
+        </DetailRow>
+        <DetailRow label="自定义请求头名称">
+          {endpoint.headerNames.length === 0 ? "无" : endpoint.headerNames.join("、")}
+        </DetailRow>
+      </dl>
+      <Alert>
+        <KeyRoundIcon />
+        <AlertTitle>代理接入点没有令牌</AlertTitle>
+        <AlertDescription>
+          代理由 Hive 直接转发，不需要客户端配置。自定义请求头的值加密保存且不回显；
+          如需修改请到「编辑」页整体替换。
+        </AlertDescription>
+      </Alert>
+    </div>
+  );
+}
+
+function TunnelConnection({
+  endpoint,
+  options,
+  onRotated,
+}: {
+  endpoint: Endpoint;
+  options: EndpointsOptions | undefined;
+  onRotated: (result: RotateEndpointTokenResponse) => void;
+}) {
+  const rotate = useRotateEndpointToken();
+  const credentials = useEndpointCredentials();
+  const [confirmOpen, setConfirmOpen] = useState(false);
+  const [payload, setPayload] = useState<EndpointCredentialsResponse | null>(null);
+  const [revealed, setRevealed] = useState(false);
+  const frpc = endpoint.frpc;
+  const fqdn = frpc?.fqdn ?? endpoint.fqdn;
+
+  const reveal = () => {
+    credentials.mutate(endpoint.id, {
+      onSuccess: (result) => {
+        setPayload(result);
+        setRevealed(false);
+      },
+    });
+  };
+
+  const errorView = credentials.error ? endpointErrorInfo(credentials.error) : null;
+  const notRevealable =
+    credentials.error instanceof ApiError &&
+    credentials.error.code === "E_CREDENTIAL_NOT_REVEALABLE";
 
   return (
     <div className="flex flex-col gap-4">
       <dl className="flex flex-col gap-3">
+        <DetailRow label="客户端">
+          <span className="flex flex-wrap items-center gap-2">
+            <EndpointClientBadge endpoint={endpoint} />
+            <span className="text-xs text-muted-foreground">本机运行 frpc 主动连接 Hive</span>
+          </span>
+        </DetailRow>
         <DetailRow label="frps 服务器">
           {options?.frps.serverAddr ?? frpc?.serverAddr ?? "—"}:
           {options?.frps.serverPort ?? frpc?.serverPort ?? "—"}
           {options?.frps.tls ?? frpc?.tls ? "（TLS）" : ""}
         </DetailRow>
-        <DetailRow label="subdomain（label）">
-          <span className="font-mono text-xs">{frpc?.subdomain ?? endpoint.label}</span>
+        <DetailRow label="公网域名">
+          <span className="font-mono text-xs">{fqdn}</span>
         </DetailRow>
-        <DetailRow label="subdomainHost">
-          <span className="font-mono text-xs">{frpc?.subdomainHost ?? options?.siteDomain ?? "—"}</span>
+        <DetailRow label="subdomain">
+          <span className="font-mono text-xs">{frpc?.subdomain ?? endpoint.label}</span>
         </DetailRow>
         <DetailRow label="proxy 名">
           <span className="font-mono text-xs">{frpc?.proxyName ?? "—"}</span>
@@ -386,13 +507,128 @@ function ConnectionTab({
         ) : null}
       </dl>
 
-      <Alert>
-        <KeyRoundIcon />
-        <AlertTitle>令牌不在详情页展示</AlertTitle>
-        <AlertDescription>
-          frpc 配置与令牌只在创建或轮换时出现一次。遗失令牌时轮换即可：旧令牌立即失效。
-        </AlertDescription>
-      </Alert>
+      <section aria-label="连接凭据" className="flex flex-col gap-3 rounded-lg border p-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="text-sm font-medium">令牌与 frpc 配置</span>
+          {payload ? (
+            <Button variant="ghost" size="xs" onClick={reveal} disabled={credentials.isPending}>
+              <RefreshCcwIcon data-icon="inline-start" />
+              重新读取
+            </Button>
+          ) : null}
+        </div>
+
+        {!payload ? (
+          <>
+            <p className="text-sm text-muted-foreground">
+              令牌默认打码；点「查看」时服务端会解密并记录一次审计（endpoint.credentials.reveal）。
+            </p>
+            <Button variant="outline" onClick={reveal} disabled={credentials.isPending}>
+              {credentials.isPending ? (
+                <Spinner data-icon="inline-start" />
+              ) : (
+                <EyeIcon data-icon="inline-start" />
+              )}
+              查看令牌与配置
+            </Button>
+          </>
+        ) : (
+          <>
+            <Field>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <FieldLabel htmlFor="endpoint-token">隧道令牌</FieldLabel>
+                <div className="flex items-center gap-1">
+                  <Button
+                    variant="ghost"
+                    size="xs"
+                    onClick={() => setRevealed((previous) => !previous)}
+                  >
+                    {revealed ? (
+                      <EyeOffIcon data-icon="inline-start" />
+                    ) : (
+                      <EyeIcon data-icon="inline-start" />
+                    )}
+                    {revealed ? "隐藏" : "显示"}
+                  </Button>
+                  <CopyButton
+                    value={payload.token}
+                    label="复制令牌"
+                    size="xs"
+                    variant="ghost"
+                    showLabel
+                  />
+                </div>
+              </div>
+              <InputGroup>
+                <InputGroupInput
+                  id="endpoint-token"
+                  readOnly
+                  value={revealed ? payload.token : TOKEN_MASK}
+                  aria-label="隧道令牌"
+                  className="font-mono"
+                />
+              </InputGroup>
+              <FieldDescription>
+                令牌等同接入凭据：拿到即可连入你的公网地址，请通过安全渠道传播。
+              </FieldDescription>
+            </Field>
+
+            <Field>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <FieldLabel htmlFor="endpoint-frpc-toml">frpc 配置</FieldLabel>
+                <div className="flex items-center gap-1">
+                  <Button
+                    variant="ghost"
+                    size="xs"
+                    onClick={() =>
+                      downloadTextFile(frpcFileName(endpoint.label), payload.frpcToml)
+                    }
+                  >
+                    <DownloadIcon data-icon="inline-start" />
+                    下载
+                  </Button>
+                  <CopyButton
+                    value={payload.frpcToml}
+                    label="复制 frpc 配置"
+                    size="xs"
+                    variant="ghost"
+                    showLabel
+                  />
+                </div>
+              </div>
+              <Textarea
+                id="endpoint-frpc-toml"
+                readOnly
+                value={payload.frpcToml}
+                aria-label="frpc 配置"
+                className="font-mono"
+              />
+              <FieldDescription>
+                保存为 {frpcFileName(endpoint.label)} 并用本机 frpc 启动；改完带宽或目标后需重启 frpc 生效。
+              </FieldDescription>
+            </Field>
+          </>
+        )}
+
+        {errorView ? (
+          <Alert variant="destructive">
+            <AlertTitle>{errorView.title}</AlertTitle>
+            <AlertDescription>
+              <p>{errorView.message}</p>
+              {errorView.action ? <p className="mt-1">{errorView.action}</p> : null}
+              {notRevealable && endpoint.status === "active" ? (
+                <p className="mt-2">
+                  可以直接在下方轮换令牌：新令牌立即可读，旧令牌同时失效。
+                </p>
+              ) : null}
+            </AlertDescription>
+          </Alert>
+        ) : (
+          <p className="text-xs text-muted-foreground">
+            每次成功查看都会写入审计（操作人、时间、接入点）。已停用的接入点仍可读取配置，只是公网路由已关闭。
+          </p>
+        )}
+      </section>
 
       <Button
         variant="outline"
@@ -410,7 +646,7 @@ function ConnectionTab({
         open={confirmOpen}
         onOpenChange={setConfirmOpen}
         title="轮换隧道令牌？"
-        description="旧令牌会立即失效，正在运行的 frpc 会断开，需用新配置重启。新令牌只显示这一次。"
+        description="旧令牌会立即失效，正在运行的 frpc 会断开，需用新配置重启。新令牌立即可用，之后也能在「连接配置」再次查看。"
         confirmLabel="轮换令牌"
         pending={rotate.isPending}
         onConfirm={() => {
@@ -427,6 +663,10 @@ function ConnectionTab({
   );
 }
 
+// ---------------------------------------------------------------------------
+// 编辑
+// ---------------------------------------------------------------------------
+
 function EditTab({
   endpoint,
   options,
@@ -442,7 +682,11 @@ function EditTab({
   const [pathMode, setPathMode] = useState<EndpointPathMode>(endpoint.upstreamPathMode);
   const [targetHost, setTargetHost] = useState(endpoint.targetHost ?? "");
   const [targetPort, setTargetPort] = useState(String(endpoint.targetPort ?? ""));
+  const [bandwidthMode, setBandwidthMode] = useState<EndpointBandwidthMode>(
+    endpoint.bandwidthMode,
+  );
   const [bandwidthKbps, setBandwidthKbps] = useState(endpoint.bandwidthKbps);
+  const [bandwidthWeight, setBandwidthWeight] = useState(endpoint.bandwidthWeight);
   const [expiryMode, setExpiryMode] = useState<"never" | "at">(
     endpoint.expiresAt ? "at" : "never",
   );
@@ -458,19 +702,36 @@ function EditTab({
     setPathMode(endpoint.upstreamPathMode);
     setTargetHost(endpoint.targetHost ?? "");
     setTargetPort(String(endpoint.targetPort ?? ""));
+    setBandwidthMode(endpoint.bandwidthMode);
     setBandwidthKbps(endpoint.bandwidthKbps);
+    setBandwidthWeight(endpoint.bandwidthWeight);
     setExpiryMode(endpoint.expiresAt ? "at" : "never");
     setExpiresAtLocal(localInputFromIso(endpoint.expiresAt));
     setReplaceHeaders(false);
     setHeaderRows([]);
     setFieldError(null);
     setServerError(null);
-  }, [endpoint.id, endpoint.protocol, endpoint.targetUrl, endpoint.upstreamPathMode, endpoint.targetHost, endpoint.targetPort, endpoint.bandwidthKbps, endpoint.expiresAt]);
+  }, [
+    endpoint.id,
+    endpoint.protocol,
+    endpoint.targetUrl,
+    endpoint.upstreamPathMode,
+    endpoint.targetHost,
+    endpoint.targetPort,
+    endpoint.bandwidthMode,
+    endpoint.bandwidthKbps,
+    endpoint.bandwidthWeight,
+    endpoint.expiresAt,
+  ]);
 
   const protocols = endpoint.mode === "tunnel" ? tunnelProtocols(options ?? {}) : [];
-  const availableForEdit =
-    (options?.availableKbps ?? 0) +
-    (endpoint.status === "active" ? endpoint.bandwidthKbps : 0);
+  const pool = options ? poolFromOptions(options) : null;
+  /* 编辑态可预留上限＝账号剩余 + 本接入点当前固定预留（正在被自己占用的那部分不算被别的对象占了）。 */
+  const ownFixed =
+    endpoint.status === "active" && endpoint.bandwidthMode === "fixed"
+      ? endpoint.bandwidthKbps
+      : 0;
+  const availableForEdit = (options?.availableKbps ?? 0) + ownFixed;
   const bandwidthMax = Math.min(
     options?.maxBandwidthKbps ?? endpoint.bandwidthKbps,
     Math.max(availableForEdit, options?.minBandwidthKbps ?? endpoint.bandwidthKbps),
@@ -482,7 +743,33 @@ function EditTab({
     if (!options) return;
     setFieldError(null);
     setServerError(null);
-    const input: UpdateEndpointInput = { bandwidthKbps };
+
+    const input: UpdateEndpointInput = {
+      bandwidthMode,
+      ...(bandwidthMode === "fixed"
+        ? { bandwidthKbps }
+        : { bandwidthWeight: bandwidthWeight }),
+    };
+
+    if (bandwidthMode === "fixed") {
+      const quotaText =
+        bandwidthKbps > availableForEdit
+          ? `超过账号可固定预留（最多 ${formatBandwidth(availableForEdit)}）`
+          : bandwidthIssue(bandwidthKbps, {
+              ...options,
+              availableKbps: availableForEdit,
+            });
+      if (quotaText) {
+        setFieldError(quotaText);
+        return;
+      }
+    } else {
+      const weightText = weightIssue(bandwidthWeight, options);
+      if (weightText) {
+        setFieldError(weightText);
+        return;
+      }
+    }
 
     if (expiryMode === "at") {
       if (!expiresAtLocal) {
@@ -537,7 +824,17 @@ function EditTab({
 
     update.mutate(
       { id: endpoint.id, input },
-      { onSuccess: () => onSaved(), onError: (error) => setServerError(error) },
+      {
+        onSuccess: (result) => {
+          toast.success(
+            result.clientRestartRequired
+              ? "已保存；重启 frpc 后按新配置生效"
+              : "接入点已更新",
+          );
+          onSaved();
+        },
+        onError: (error) => setServerError(error),
+      },
     );
   };
 
@@ -546,7 +843,7 @@ function EditTab({
       <div className="flex flex-col gap-1 rounded-lg bg-muted/40 p-3 text-sm">
         <span className="font-medium">名称与模式不可修改</span>
         <span className="text-muted-foreground">
-          label 决定公网地址（{normalizeLabel(endpoint.label)}），模式决定数据通路；改名或换模式请停用后重建。
+          label 决定公网地址（{endpoint.fqdn}），模式决定数据通路；改名或换模式请停用后重建。
         </span>
       </div>
 
@@ -681,45 +978,66 @@ function EditTab({
         </>
       )}
 
-      <Field>
-        <FieldLabel htmlFor="edit-bandwidth">带宽</FieldLabel>
-        <div className="flex flex-col gap-3">
-          <Slider
-            value={[Math.min(Math.max(bandwidthKbps, options?.minBandwidthKbps ?? 0), bandwidthMax)]}
-            min={options?.minBandwidthKbps ?? 0}
-            max={Math.max(bandwidthMax, options?.minBandwidthKbps ?? 1)}
-            step={100}
-            aria-label="编辑带宽滑块"
-            onValueChange={(value) =>
-              setBandwidthKbps(Array.isArray(value) ? Number(value[0]) : Number(value))
-            }
+      {options && pool ? (
+        <>
+          <BandwidthModePicker
+            idPrefix="edit-bandwidth-mode"
+            value={bandwidthMode}
+            onChange={setBandwidthMode}
+            options={options}
+            pool={pool}
+            fixedKbps={bandwidthKbps}
+            weight={bandwidthWeight}
+            replacingWeight={endpoint.bandwidthMode === "elastic" ? endpoint.bandwidthWeight : null}
           />
-          <div className="flex flex-wrap items-center gap-2">
-            <Input
+          {bandwidthMode === "fixed" ? (
+            <FixedBandwidthField
               id="edit-bandwidth"
-              inputMode="decimal"
-              className="w-28 font-mono"
-              value={String(kbpsToMbps(bandwidthKbps))}
-              aria-label="带宽（Mbps）"
-              onChange={(event) => {
-                const parsed = Number.parseFloat(event.target.value);
-                if (!Number.isFinite(parsed) || parsed < 0) return;
-                setBandwidthKbps(mbpsToKbps(parsed));
-              }}
+              valueKbps={bandwidthKbps}
+              onChange={setBandwidthKbps}
+              options={options}
+              pool={pool}
+              maxKbps={bandwidthMax}
             />
-            <span className="text-sm text-muted-foreground">
-              Mbps（{formatBandwidth(bandwidthKbps)}）
-            </span>
-          </div>
-          <FieldDescription>
-            可提高到 {formatBandwidth(bandwidthMax)}（含本接入点当前占用；账号剩余{" "}
-            {formatBandwidth(options?.availableKbps ?? 0)}）。
-          </FieldDescription>
-        </div>
-        {bandwidthKbps > availableForEdit ? (
-          <FieldError>超过账号可用带宽。</FieldError>
-        ) : null}
-      </Field>
+          ) : (
+            <ElasticWeightField
+              id="edit-bandwidth-weight"
+              weight={bandwidthWeight}
+              onChange={setBandwidthWeight}
+              options={options}
+              pool={pool}
+              replacingWeight={
+                endpoint.bandwidthMode === "elastic" ? endpoint.bandwidthWeight : null
+              }
+            />
+          )}
+          <BandwidthImpactPreview
+            pool={pool}
+            next={{ mode: bandwidthMode, fixedKbps: bandwidthKbps, weight: bandwidthWeight }}
+            current={{
+              mode: endpoint.bandwidthMode,
+              fixedKbps: endpoint.bandwidthKbps,
+              weight: endpoint.bandwidthWeight,
+            }}
+          />
+          {endpoint.bandwidthMode !== bandwidthMode ? (
+            <Alert>
+              <KeyRoundIcon />
+              <AlertTitle>切换分配模式</AlertTitle>
+              <AlertDescription>
+                {bandwidthMode === "fixed"
+                  ? `转为固定：从额度预留 ${formatBandwidth(bandwidthKbps)}，弹性池相应变小。`
+                  : "转为弹性：固定预留立即释放回池，之后按权重共享。"}
+                保存后需要重启 frpc 才会按新带宽限速。
+              </AlertDescription>
+            </Alert>
+          ) : null}
+        </>
+      ) : (
+        <p className="text-sm text-muted-foreground">
+          带宽池信息尚未就绪，暂不能改带宽；其余字段可正常保存。
+        </p>
+      )}
 
       <Field>
         <div className="flex items-center justify-between gap-3">

@@ -73,13 +73,16 @@ import {
 import { useIsMobile } from "@/hooks/use-mobile";
 import { ApiError, type CreateEndpointResponse, type Endpoint, type EndpointMode, type EndpointStatus, type RotateEndpointTokenResponse } from "@/lib/api";
 import {
+  endpointEffectiveKbps,
   endpointPublicAddress,
   endpointTargetText,
   expiresLabel,
   formatBandwidth,
   frpcFileName,
+  hasEndpointCredentialPayload,
   isOpenableAddress,
 } from "@/lib/endpoints";
+import { downloadTextFile } from "@/lib/download";
 import { errorMessage } from "@/lib/errors";
 import { formatDateTime, formatRelative } from "@/lib/format";
 import {
@@ -95,9 +98,10 @@ import { useScope } from "@/lib/scope";
 import { EndpointCreateSheet } from "@/routes/endpoints/endpoint-create-sheet";
 import { EndpointDetailSheet } from "@/routes/endpoints/endpoint-detail-sheet";
 import { EndpointsQuotaBand } from "@/routes/endpoints/endpoints-quota-band";
+import { BandwidthBadge } from "@/routes/endpoints/endpoint-bandwidth";
 import {
+  EndpointClientBadge,
   EndpointModeBadge,
-  EndpointProtocolBadge,
   EndpointStatusBadge,
   EndpointTargetCell,
 } from "@/routes/endpoints/endpoint-shared";
@@ -111,18 +115,6 @@ type SecretState = {
   kind: "created" | "rotated";
   result: CreateEndpointResponse | RotateEndpointTokenResponse;
 };
-
-function downloadTextFile(fileName: string, text: string): void {
-  const blob = new Blob([text], { type: "text/plain;charset=utf-8" });
-  const url = URL.createObjectURL(blob);
-  const anchor = document.createElement("a");
-  anchor.href = url;
-  anchor.download = fileName;
-  document.body.append(anchor);
-  anchor.click();
-  anchor.remove();
-  URL.revokeObjectURL(url);
-}
 
 export function EndpointsPage() {
   const isMobile = useIsMobile();
@@ -157,6 +149,13 @@ export function EndpointsPage() {
 
   const items = query.data?.items ?? [];
   const total = query.data?.total ?? 0;
+  /* 池子「空闲」需要把全部生效弹性份额汇总；列表分页时无法汇总 → 传 null（UI 明说随接入点变化）。 */
+  const claimedElasticKbps =
+    query.data && items.length >= query.data.total
+      ? items
+          .filter((endpoint) => endpoint.bandwidthMode === "elastic" && endpoint.status === "active")
+          .reduce((sum, endpoint) => sum + endpointEffectiveKbps(endpoint), 0)
+      : null;
   const forbidden = query.isError && query.error instanceof ApiError && query.error.status === 403;
 
   const [createOpen, setCreateOpen] = useState(false);
@@ -188,7 +187,7 @@ export function EndpointsPage() {
 
   const onCreateResult = (result: CreateEndpointResponse) => {
     setCreateOpen(false);
-    if (result.token || result.frpcToml) {
+    if (hasEndpointCredentialPayload(result)) {
       setSecret({ kind: "created", result });
     } else {
       setProxyCreated(result.endpoint);
@@ -366,6 +365,7 @@ export function EndpointsPage() {
                   void bandwidth.refetch();
                   void options.refetch();
                 }}
+                claimedElasticKbps={claimedElasticKbps}
               />
             ) : null}
           </div>
@@ -430,11 +430,11 @@ export function EndpointsPage() {
                     </ItemDescription>
                     <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
                       <EndpointModeBadge mode={endpoint.mode} />
-                      <EndpointProtocolBadge protocol={endpoint.protocol} />
+                      <EndpointClientBadge endpoint={endpoint} />
                       <span className="truncate font-mono">{endpointTargetText(endpoint)}</span>
                     </div>
                     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
-                      <span>{formatBandwidth(endpoint.bandwidthKbps)}</span>
+                      <BandwidthBadge endpoint={endpoint} />
                       <span>{expiresLabel(endpoint.expiresAt)}</span>
                       {all ? <span>{endpoint.username ?? endpoint.userId}</span> : null}
                     </div>
@@ -467,23 +467,19 @@ export function EndpointsPage() {
                 <TableRow>
                   <TableHead scope="col">名称</TableHead>
                   {all ? (
-                    <TableHead scope="col" className="max-xl:hidden">
+                    <TableHead scope="col" className="max-2xl:hidden">
                       所有者
                     </TableHead>
                   ) : null}
                   <TableHead scope="col">模式</TableHead>
-                  <TableHead scope="col" className="max-xl:hidden">
-                    协议
-                  </TableHead>
+                  <TableHead scope="col">客户端</TableHead>
                   <TableHead scope="col">目标</TableHead>
-                  <TableHead scope="col" className="max-xl:hidden">
-                    带宽
-                  </TableHead>
+                  <TableHead scope="col">带宽</TableHead>
                   <TableHead scope="col" className="max-xl:hidden">
                     过期
                   </TableHead>
                   <TableHead scope="col">状态</TableHead>
-                  <TableHead scope="col" className="max-xl:hidden">
+                  <TableHead scope="col" className="max-2xl:hidden">
                     最近连接
                   </TableHead>
                   <TableHead scope="col" className={STICKY_ACTIONS_HEAD}>
@@ -511,13 +507,13 @@ export function EndpointsPage() {
                                   target="_blank"
                                   rel="noreferrer"
                                   title={address}
-                                  className="max-w-56 truncate text-xs text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
+                                  className="max-w-40 truncate text-xs text-muted-foreground underline-offset-4 hover:text-foreground hover:underline xl:max-w-56"
                                 >
                                   {address}
                                 </a>
                               ) : (
                                 <span
-                                  className="max-w-56 truncate font-mono text-xs text-muted-foreground"
+                                  className="max-w-40 truncate font-mono text-xs text-muted-foreground xl:max-w-56"
                                   title={address}
                                 >
                                   {address}
@@ -531,21 +527,26 @@ export function EndpointsPage() {
                           </div>
                         </TableCell>
                         {all ? (
-                          <TableCell className="text-muted-foreground max-xl:hidden">
+                          <TableCell className="text-muted-foreground max-2xl:hidden">
                             {endpoint.username ?? endpoint.userId}
                           </TableCell>
                         ) : null}
                         <TableCell>
                           <EndpointModeBadge mode={endpoint.mode} />
                         </TableCell>
-                        <TableCell className="max-xl:hidden">
-                          <EndpointProtocolBadge protocol={endpoint.protocol} />
+                        <TableCell>
+                          <EndpointClientBadge endpoint={endpoint} />
                         </TableCell>
                         <TableCell>
                           <EndpointTargetCell endpoint={endpoint} />
                         </TableCell>
-                        <TableCell className="tabular-nums max-xl:hidden">
-                          {formatBandwidth(endpoint.bandwidthKbps)}
+                        <TableCell>
+                          <span className="xl:hidden">
+                            <BandwidthBadge endpoint={endpoint} compact />
+                          </span>
+                          <span className="max-xl:hidden">
+                            <BandwidthBadge endpoint={endpoint} />
+                          </span>
                         </TableCell>
                         <TableCell className="text-muted-foreground max-xl:hidden">
                           {expiresLabel(endpoint.expiresAt)}
@@ -553,7 +554,7 @@ export function EndpointsPage() {
                         <TableCell>
                           <EndpointStatusBadge status={endpoint.status} />
                         </TableCell>
-                        <TableCell className="text-muted-foreground max-xl:hidden">
+                        <TableCell className="text-muted-foreground max-2xl:hidden">
                           {endpoint.lastSeenAt ? formatRelative(endpoint.lastSeenAt) : "尚未连接"}
                         </TableCell>
                         <TableCell className={STICKY_ACTIONS_CELL}>
@@ -618,8 +619,8 @@ export function EndpointsPage() {
         }}
         title={secret?.kind === "rotated" ? "隧道令牌已轮换" : "隧道接入点已创建"}
         description="把 frpc 配置保存到本机并启动 frpc，即可让公网访问到本机服务。"
-        alertTitle="令牌与配置只显示这一次"
-        note="关闭后无法再次查看；请复制或下载并通过安全渠道保存。遗失令牌可在详情页轮换（旧令牌立即失效）。"
+        alertTitle="令牌与配置之后仍可再次查看"
+        note="已加密保存在服务端：随时可在接入点详情 → 连接配置 再次查看（每次查看都会写入审计）。仍建议现在复制或下载一份，方便离机使用。"
         fields={secret ? secretFields(secret, options.data?.frps) : []}
         contentClassName="sm:max-w-2xl"
       >
@@ -648,7 +649,7 @@ export function EndpointsPage() {
         description={
           <>
             将立即让「{rotateTarget?.label}」的旧令牌失效，正在运行的 frpc 会断开，需要用新配置重启。
-            新令牌只显示一次。
+            新令牌立即可用，之后也能在详情「连接配置」再次查看。
           </>
         }
         confirmLabel="轮换令牌"
@@ -780,7 +781,7 @@ function secretFields(
   const token = secret.result.token;
   return [
     ...(address ? [{ label: "公网地址", value: address }] : []),
-    ...(token ? [{ label: "一次性令牌", value: token }] : []),
+    ...(token ? [{ label: "隧道令牌", value: token, copyLabel: "复制令牌" }] : []),
     ...(frpcToml
       ? [
           {

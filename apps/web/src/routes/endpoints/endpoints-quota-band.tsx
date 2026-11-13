@@ -1,8 +1,12 @@
-// FDE2E Hive web —— 接入点配额带（额度 / 已分配 / 剩余 / TURN 预留 + 调整入口）
+// FDE2E Hive web —— 账号带宽池（总额度 / 固定预留 / 弹性池 / TURN / 空闲 + 调整 TURN）
 //
-// 数值单一信源：`GET /api/endpoints/bandwidth`（新鲜）与 `GET /api/endpoints/options`
-// （基线/上限规则）；两者都是服务端真实数据，不硬编码任何数字。
+// 池子模型（与后端 internal/bandwidth 同口径）：
+//   共享池 = 总额度 − TURN 预留 − Σ固定预留；弹性接入点不占额度，按权重分共享池。
+// 数值单一信源：`GET /api/endpoints/bandwidth`（新鲜）与 `GET /api/endpoints/options`（基线）；
+// 两者都是服务端真实数据，不硬编码任何数字。
+//
 // 「无数据 = 0」与「取数失败」视觉可分：失败给就地重试，不用破折号含混。
+// 空闲＝共享池里当前没有弹性份额认领的部分；列表分页无法汇总时明确显示「随弹性接入点变化」。
 import { useEffect, useMemo, useState } from "react";
 import { RefreshCcwIcon, SlidersHorizontalIcon } from "lucide-react";
 
@@ -32,20 +36,22 @@ import {
   kbpsToMbps,
   maxTurnKbps,
   mbpsToKbps,
-  quotaFromBandwidth,
-  quotaFromOptions,
-  type BandwidthQuota,
+  poolFromBandwidth,
+  poolFromOptions,
+  poolIdleKbps,
+  type BandwidthPool,
 } from "@/lib/endpoints";
 import { useUpdateEndpointBandwidth } from "@/lib/hooks";
+import { BandwidthPoolBar } from "@/routes/endpoints/endpoint-bandwidth";
 
-function QuotaCard({
+function PoolCard({
   title,
-  valueKbps,
+  value,
   caption,
   emphasis,
 }: {
   title: string;
-  valueKbps: number;
+  value: string;
   caption: string;
   emphasis?: boolean;
 }) {
@@ -62,7 +68,7 @@ function QuotaCard({
               : "text-2xl font-semibold tabular-nums"
           }
         >
-          {formatBandwidth(valueKbps)}
+          {value}
         </span>
         <span className="text-xs text-muted-foreground">{caption}</span>
       </CardContent>
@@ -70,10 +76,10 @@ function QuotaCard({
   );
 }
 
-function QuotaSkeleton() {
+function PoolSkeleton() {
   return (
-    <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4" role="status" aria-label="配额加载中">
-      {Array.from({ length: 4 }, (_, index) => (
+    <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5" role="status" aria-label="带宽池加载中">
+      {Array.from({ length: 5 }, (_, index) => (
         <Card size="sm" key={index}>
           <CardHeader>
             <Skeleton className="h-3 w-20" />
@@ -94,64 +100,81 @@ export function EndpointsQuotaBand({
   pending,
   error,
   onRetry,
+  claimedElasticKbps = null,
 }: {
   options: EndpointsOptions | undefined;
   bandwidth: EndpointBandwidth | undefined;
   pending: boolean;
   error: unknown;
   onRetry: () => void;
+  /** 全部生效弹性接入点的份额之和；列表分页无法汇总时传 null。 */
+  claimedElasticKbps?: number | null;
 }) {
   const [turnOpen, setTurnOpen] = useState(false);
-  const quota: BandwidthQuota | null = bandwidth
-    ? quotaFromBandwidth(bandwidth)
+  const pool: BandwidthPool | null = bandwidth
+    ? poolFromBandwidth(bandwidth)
     : options
-      ? quotaFromOptions(options)
+      ? poolFromOptions(options)
       : null;
 
-  if (error && !quota) {
+  if (error && !pool) {
     return (
       <ErrorState
-        title="账号带宽额度暂时无法加载"
-        message="配额是创建与调整带宽的硬约束；读数失败时不要盲目提交。"
+        title="账号带宽池暂时无法加载"
+        message="池子是创建与调整带宽的硬约束；读数失败时不要盲目提交。"
         hint="重试只重新读取额度，不会修改现有接入点。"
         code={error instanceof ApiError ? error.code : null}
         onRetry={onRetry}
       />
     );
   }
-  if (pending && !quota) return <QuotaSkeleton />;
-  if (!quota) return null;
+  if (pending && !pool) return <PoolSkeleton />;
+  if (!pool) return null;
 
-  const usedPercent =
-    quota.limitKbps > 0 ? Math.min(100, Math.round((quota.usedKbps / quota.limitKbps) * 100)) : 0;
+  const idle = poolIdleKbps(pool, claimedElasticKbps);
+  const plannedPercent =
+    pool.limitKbps > 0
+      ? Math.min(100, Math.round((pool.committedKbps / pool.limitKbps) * 100))
+      : 0;
 
   return (
-    <section aria-label="账号带宽额度" className="flex flex-col gap-3">
-      <div className="grid gap-3 max-sm:hidden sm:grid-cols-2 xl:grid-cols-4">
-        <QuotaCard
-          title="账号总额度"
-          valueKbps={quota.limitKbps}
-          caption="账号带宽池上限，所有接入点与 TURN 共用"
+    <section aria-label="账号带宽池" className="flex flex-col gap-3">
+      <div className="grid gap-3 max-sm:hidden sm:grid-cols-2 xl:grid-cols-5">
+        <PoolCard
+          title="总额度"
+          value={formatBandwidth(pool.limitKbps)}
+          caption="账号带宽池上限，接入点与 TURN 共用"
         />
-        <QuotaCard
-          title="已分配给接入点"
-          valueKbps={quota.allocatedKbps}
-          caption="仅统计生效中的接入点"
+        <PoolCard
+          title="固定预留"
+          value={formatBandwidth(pool.fixedKbps)}
+          caption="固定带宽接入点独占；弹性接入点不占额度"
         />
-        <QuotaCard
-          title="剩余可分配"
-          valueKbps={quota.availableKbps}
-          emphasis={quota.availableKbps === 0}
+        <PoolCard
+          title="弹性池"
+          value={formatBandwidth(pool.elasticPoolKbps)}
           caption={
-            quota.availableKbps === 0
-              ? "已无余量：创建前先降低其它接入点或 TURN 预留"
-              : "新建或提高带宽时可用的余量"
+            pool.elasticWeightTotal > 0
+              ? `权重和 ${pool.elasticWeightTotal} 共享；份额随接入点变化`
+              : "暂无弹性接入点，整池可共享"
           }
         />
-        <QuotaCard
+        <PoolCard
           title="TURN 预留"
-          valueKbps={quota.turnKbps}
-          caption="预留给 WebRTC TURN 的部分，可在本页调整"
+          value={formatBandwidth(pool.turnKbps)}
+          caption="预留给 WebRTC 通话，可在本页调整"
+        />
+        <PoolCard
+          title="空闲"
+          value={idle === null ? "—" : formatBandwidth(idle)}
+          emphasis={idle === 0}
+          caption={
+            idle === null
+              ? "列表分页时不汇总弹性份额"
+              : idle === 0
+                ? "共享池已被弹性份额占满"
+                : "池内暂未被弹性份额认领的部分"
+          }
         />
       </div>
 
@@ -160,25 +183,36 @@ export function EndpointsQuotaBand({
         <dl className="flex flex-wrap items-baseline gap-x-4 gap-y-1 text-sm sm:hidden">
           <div className="flex items-baseline gap-1">
             <dt className="text-muted-foreground">额度</dt>
-            <dd className="font-semibold tabular-nums">{formatBandwidth(quota.limitKbps)}</dd>
+            <dd className="font-semibold tabular-nums">{formatBandwidth(pool.limitKbps)}</dd>
           </div>
           <div className="flex items-baseline gap-1">
-            <dt className="text-muted-foreground">已分配</dt>
-            <dd className="font-semibold tabular-nums">{formatBandwidth(quota.allocatedKbps)}</dd>
+            <dt className="text-muted-foreground">固定</dt>
+            <dd className="font-semibold tabular-nums">{formatBandwidth(pool.fixedKbps)}</dd>
           </div>
           <div className="flex items-baseline gap-1">
-            <dt className="text-muted-foreground">剩余</dt>
-            <dd className="font-semibold tabular-nums">{formatBandwidth(quota.availableKbps)}</dd>
+            <dt className="text-muted-foreground">弹性池</dt>
+            <dd className="font-semibold tabular-nums">
+              {formatBandwidth(pool.elasticPoolKbps)}
+            </dd>
           </div>
           <div className="flex items-baseline gap-1">
             <dt className="text-muted-foreground">TURN</dt>
-            <dd className="font-semibold tabular-nums">{formatBandwidth(quota.turnKbps)}</dd>
+            <dd className="font-semibold tabular-nums">{formatBandwidth(pool.turnKbps)}</dd>
+          </div>
+          <div className="flex items-baseline gap-1">
+            <dt className="text-muted-foreground">空闲</dt>
+            <dd className="font-semibold tabular-nums">
+              {idle === null ? "—" : formatBandwidth(idle)}
+            </dd>
           </div>
         </dl>
+
+        <BandwidthPoolBar pool={pool} claimedElasticKbps={claimedElasticKbps} />
+
         <div className="flex flex-wrap items-center justify-between gap-2">
           <span className="text-sm text-muted-foreground">
-            占用 {formatBandwidth(quota.usedKbps)} / {formatBandwidth(quota.limitKbps)}（
-            {usedPercent}%）
+            已规划 {formatBandwidth(pool.committedKbps)} / {formatBandwidth(pool.limitKbps)}（
+            {plannedPercent}%）
           </span>
           <Button variant="outline" size="sm" onClick={() => setTurnOpen(true)}>
             <SlidersHorizontalIcon data-icon="inline-start" />
@@ -186,24 +220,23 @@ export function EndpointsQuotaBand({
           </Button>
         </div>
         <Progress
-          value={usedPercent}
-          aria-label="账号带宽占用比例"
-          aria-valuetext={`${usedPercent}%`}
+          value={plannedPercent}
+          aria-label="固定预留与 TURN 预留占用比例"
+          aria-valuetext={`${plannedPercent}%`}
         />
-        {quota.overCommitted ? (
+        {pool.overCommitted ? (
           <Alert variant="destructive">
-            <AlertTitle>占用已超过账号额度</AlertTitle>
+            <AlertTitle>固定预留与 TURN 已超过账号额度</AlertTitle>
             <AlertDescription>
-              已分配 {formatBandwidth(quota.allocatedKbps)} + TURN 预留{" "}
-              {formatBandwidth(quota.turnKbps)} 超过总额度 {formatBandwidth(quota.limitKbps)}。
-              请先降低接入点带宽或调小 TURN 预留，否则新建会失败。
+              固定 {formatBandwidth(pool.fixedKbps)} + TURN {formatBandwidth(pool.turnKbps)} 超过总额度{" "}
+              {formatBandwidth(pool.limitKbps)}。请先降低固定带宽或调小 TURN 预留，否则新建与提高带宽都会失败。
             </AlertDescription>
           </Alert>
         ) : null}
         {error ? (
           <div className="flex items-center gap-2 text-xs text-muted-foreground">
             <RefreshCcwIcon aria-hidden="true" />
-            最新配额读取失败，显示的是最近一次成功读数。
+            最新池子读数读取失败，显示的是最近一次成功读数。
             <Button variant="ghost" size="xs" onClick={onRetry}>
               重试
             </Button>
@@ -214,7 +247,7 @@ export function EndpointsQuotaBand({
       <TurnReservationDialog
         open={turnOpen}
         onOpenChange={setTurnOpen}
-        quota={quota}
+        pool={pool}
         onSaved={() => onRetry()}
       />
     </section>
@@ -224,26 +257,26 @@ export function EndpointsQuotaBand({
 function TurnReservationDialog({
   open,
   onOpenChange,
-  quota,
+  pool,
   onSaved,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  quota: BandwidthQuota;
+  pool: BandwidthPool;
   onSaved: () => void;
 }) {
   const update = useUpdateEndpointBandwidth();
-  const maxKbps = maxTurnKbps(quota);
-  const [valueKbps, setValueKbps] = useState(quota.turnKbps);
-  const [mbpsInput, setMbpsInput] = useState(String(kbpsToMbps(quota.turnKbps)));
+  const maxKbps = maxTurnKbps(pool);
+  const [valueKbps, setValueKbps] = useState(pool.turnKbps);
+  const [mbpsInput, setMbpsInput] = useState(String(kbpsToMbps(pool.turnKbps)));
   const [serverError, setServerError] = useState<unknown>(null);
 
   useEffect(() => {
     if (!open) return;
-    setValueKbps(Math.min(quota.turnKbps, maxKbps));
-    setMbpsInput(String(kbpsToMbps(Math.min(quota.turnKbps, maxKbps))));
+    setValueKbps(Math.min(pool.turnKbps, maxKbps));
+    setMbpsInput(String(kbpsToMbps(Math.min(pool.turnKbps, maxKbps))));
     setServerError(null);
-  }, [open, quota.turnKbps, maxKbps]);
+  }, [open, pool.turnKbps, maxKbps]);
 
   const over = valueKbps > maxKbps;
   const errorView = serverError ? endpointErrorInfo(serverError) : null;
@@ -277,9 +310,9 @@ function TurnReservationDialog({
     );
   };
 
-  const availableForTuning = useMemo(
-    () => Math.max(0, quota.limitKbps - quota.allocatedKbps),
-    [quota.limitKbps, quota.allocatedKbps],
+  const poolAfter = useMemo(
+    () => Math.max(0, pool.limitKbps - pool.fixedKbps - valueKbps),
+    [pool.limitKbps, pool.fixedKbps, valueKbps],
   );
 
   return (
@@ -288,7 +321,7 @@ function TurnReservationDialog({
         <DialogHeader>
           <DialogTitle>调整 TURN 预留</DialogTitle>
           <DialogDescription>
-            TURN 预留从账号带宽池中划走，供 WebRTC 视频通话使用。预留越小，可分配给接入点越多。
+            TURN 预留从账号带宽池中划走，供 WebRTC 视频通话使用。预留越小，弹性池越大；固定预留不受影响。
           </DialogDescription>
         </DialogHeader>
 
@@ -330,13 +363,13 @@ function TurnReservationDialog({
               </div>
             </div>
             <FieldDescription>
-              上限 {formatBandwidth(availableForTuning)}（总额度 − 已分配接入点）；当前预留{" "}
-              {formatBandwidth(quota.turnKbps)}。
+              上限 {formatBandwidth(maxKbps)}（总额度 − 固定预留）；当前预留{" "}
+              {formatBandwidth(pool.turnKbps)}。保存后弹性池 {formatBandwidth(pool.elasticPoolKbps)} →{" "}
+              {formatBandwidth(poolAfter)}。
             </FieldDescription>
             {over ? (
               <FieldError>
-                超出可设置上限：先降低接入点带宽，或把预留调小到{" "}
-                {formatBandwidth(maxKbps)} 以内。
+                超出可设置上限：先降低固定带宽，或把预留调小到 {formatBandwidth(maxKbps)} 以内。
               </FieldError>
             ) : null}
           </Field>

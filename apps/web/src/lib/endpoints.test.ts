@@ -25,12 +25,19 @@ import {
   mbpsToKbps,
   newHeaderRow,
   parseExpiryLocal,
+  poolFromBandwidth,
+  poolFromOptions,
+  poolIdleKbps,
   previewFqdn,
+  projectedElasticShare,
   protocolFromTarget,
   proxyTargetIssue,
-  quotaFromBandwidth,
-  quotaFromOptions,
   tunnelProtocols,
+  weightIssue,
+  bandwidthImpact,
+  endpointBandwidthText,
+  endpointClientText,
+  endpointEffectiveKbps,
   tunnelTargetHostIssue,
   tunnelTargetPortIssue,
   WIZARD_STEP_COUNT,
@@ -45,19 +52,26 @@ const OPTIONS: EndpointsOptions = {
   modes: ["proxy", "tunnel"],
   protocols: ["http", "https", "tcp"],
   pathModes: ["prefix", "strip"],
+  bandwidthModes: ["fixed", "elastic"],
   defaultBandwidthKbps: 4000,
   minBandwidthKbps: 1000,
   maxBandwidthKbps: 100000,
+  defaultBandwidthWeight: 1,
+  maxBandwidthWeight: 100,
   accountBandwidthKbps: 20000,
   turnBandwidthKbps: 4000,
   allocatedKbps: 6000,
+  fixedAllocatedKbps: 6000,
+  elasticPoolKbps: 10000,
+  elasticWeightTotal: 4,
   availableKbps: 10000,
   maxHeaders: 2,
   maxHeaderValueBytes: 16,
   defaultTarget: { host: "127.0.0.1", port: 8788 },
   frps: { serverAddr: "tunnel.fde2e.com", serverPort: 13600, tls: true },
   username: "alice",
-  example: "my-app.site.fde2e.com",
+  labelSuffix: "-alice",
+  example: "my-app-alice.site.fde2e.com",
 };
 
 function endpoint(overrides: Partial<Endpoint> = {}): Endpoint {
@@ -76,7 +90,11 @@ function endpoint(overrides: Partial<Endpoint> = {}): Endpoint {
     targetHost: null,
     targetPort: null,
     headerNames: [],
+    client: "",
+    bandwidthMode: "fixed",
+    bandwidthWeight: 1,
     bandwidthKbps: 4000,
+    effectiveBandwidthKbps: 4000,
     expiresAt: null,
     createdAt: "2026-11-01T00:00:00.000Z",
     revokedAt: null,
@@ -95,26 +113,65 @@ describe("带宽格式化与配额", () => {
     expect(mbpsToKbps(1.25)).toBe(1250);
   });
 
-  it("配额：占用 = 已分配 + TURN 预留；剩余不为负；超额可判", () => {
-    const quota = quotaFromOptions(OPTIONS);
-    expect(quota.usedKbps).toBe(10000);
-    expect(quota.availableKbps).toBe(10000);
-    expect(quota.overCommitted).toBe(false);
+  it("池子：固定预留 + TURN 占额度，剩下进弹性池；超额可判", () => {
+    const pool = poolFromOptions(OPTIONS);
+    expect(pool.fixedKbps).toBe(6000);
+    expect(pool.elasticPoolKbps).toBe(10000);
+    expect(pool.committedKbps).toBe(10000);
+    expect(pool.unplannedKbps).toBe(0);
+    expect(pool.overCommitted).toBe(false);
 
-    const bandwidth = quotaFromBandwidth({
+    /* 20000 − TURN 4000 − 固定 14000 → 池被占满 */
+    const bandwidth = poolFromBandwidth({
+      limitKbps: 20000,
+      allocatedKbps: 14000,
+      fixedKbps: 14000,
+      elasticPoolKbps: 2000,
+      elasticWeightTotal: 2,
+      turnKbps: 4000,
+      availableKbps: 2000,
+    });
+    expect(bandwidth.elasticPoolKbps).toBe(2000);
+    expect(bandwidth.committedKbps).toBe(18000);
+    expect(bandwidth.overCommitted).toBe(false);
+
+    const overdrawn = poolFromBandwidth({
       limitKbps: 10000,
       allocatedKbps: 9000,
+      fixedKbps: 9000,
+      elasticPoolKbps: 0,
+      elasticWeightTotal: 0,
       turnKbps: 3000,
       availableKbps: 0,
     });
-    expect(bandwidth.usedKbps).toBe(12000);
-    expect(bandwidth.overCommitted).toBe(true);
-    expect(bandwidth.availableKbps).toBe(0);
+    expect(overdrawn.committedKbps).toBe(12000);
+    expect(overdrawn.overCommitted).toBe(true);
+    expect(overdrawn.elasticPoolKbps).toBe(0);
   });
 
-  it("TURN 预留上限 = 额度 − 已分配；创建带宽取 min(单点上限, 剩余)", () => {
-    expect(maxTurnKbps(quotaFromOptions(OPTIONS))).toBe(14000);
-    expect(maxTurnKbps(quotaFromOptions({ ...OPTIONS, allocatedKbps: 25000 }))).toBe(0);
+  it("弹性份额：池 × 权重 ÷ 权重和（含替换自己）；空闲＝池 − 已认领", () => {
+    const pool = poolFromOptions(OPTIONS);
+    expect(projectedElasticShare(pool, 1)).toBe(2000); // 10000 × 1 ÷ (4+1)
+    expect(projectedElasticShare(pool, 3)).toBe(Math.floor((10000 * 3) / 7));
+    expect(projectedElasticShare(pool, 1, { replacingWeight: 1 })).toBe(2500); // 4−1+1=4
+
+    expect(poolIdleKbps(pool, 0)).toBe(10000);
+    expect(poolIdleKbps(pool, 6000)).toBe(4000);
+    expect(poolIdleKbps(pool, 12000)).toBe(0);
+    expect(poolIdleKbps(pool, null)).toBeNull();
+  });
+
+  it("权重校验：1–max，整数", () => {
+    expect(weightIssue(1, OPTIONS)).toBeNull();
+    expect(weightIssue(100, OPTIONS)).toBeNull();
+    expect(weightIssue(0, OPTIONS)).toContain("1–100");
+    expect(weightIssue(101, OPTIONS)).toContain("1–100");
+    expect(weightIssue(1.5, OPTIONS)).toContain("整数");
+  });
+
+  it("TURN 预留上限 = 额度 − 固定预留；固定带宽取 min(单点上限, 池余量)", () => {
+    expect(maxTurnKbps(poolFromOptions(OPTIONS))).toBe(14000);
+    expect(maxTurnKbps(poolFromOptions({ ...OPTIONS, fixedAllocatedKbps: 25000 }))).toBe(0);
     expect(createBandwidthMax(OPTIONS)).toBe(10000);
     expect(createBandwidthMax({ ...OPTIONS, availableKbps: 500 })).toBe(0);
     expect(createBandwidthDefault(OPTIONS)).toBe(4000);
@@ -138,7 +195,11 @@ describe("label 与目标校验", () => {
     expect(labelIssue("-bad", OPTIONS)).toContain("小写");
     expect(labelIssue("www", OPTIONS)).toContain("保留");
     expect(labelIssue("a".repeat(40), OPTIONS)).toContain("最多");
-    expect(previewFqdn("My-App", OPTIONS)).toBe("my-app.site.fde2e.com");
+    /* 地址带账号后缀：label=bing、账号=hiveowner → bing-hiveowner.site.fde2e.com */
+    expect(previewFqdn("My-App", OPTIONS)).toBe("my-app-alice.site.fde2e.com");
+    expect(previewFqdn("bing", { ...OPTIONS, labelSuffix: "-hiveowner" })).toBe(
+      "bing-hiveowner.site.fde2e.com",
+    );
     expect(previewFqdn("", OPTIONS)).toBe(OPTIONS.example);
   });
 
@@ -369,5 +430,67 @@ describe("错误人话映射", () => {
     const unavailable = endpointErrorInfo(new ApiError(503, "E_UNAVAILABLE", "down"));
     expect(unavailable.title).toContain("不可用");
     expect(unavailable.code).toBe("E_UNAVAILABLE");
+  });
+});
+
+describe("带宽读数与影响预览（固定 / 弹性）", () => {
+  it("列表读数：固定 4 Mbps / 弹性 ×2 · 当前约 5.3 Mbps", () => {
+    expect(endpointBandwidthText(endpoint())).toBe("固定 4 Mbps");
+    const elastic = endpoint({
+      bandwidthMode: "elastic",
+      bandwidthWeight: 2,
+      bandwidthKbps: 0,
+      effectiveBandwidthKbps: 5300,
+    });
+    expect(endpointEffectiveKbps(elastic)).toBe(5300);
+    expect(endpointBandwidthText(elastic)).toBe("弹性 ×2 · 当前约 5.3 Mbps");
+    expect(
+      endpointBandwidthText({ ...elastic, effectiveBandwidthKbps: 0 }),
+    ).toBe("弹性 ×2 · 当前无份额");
+  });
+
+  it("客户端形态：隧道＝FRPC（不是 HTTP），代理＝HTTP/HTTPS", () => {
+    expect(endpointClientText(endpoint({ mode: "tunnel", protocol: "http", client: "frpc" }))).toBe(
+      "FRPC",
+    );
+    expect(endpointClientText(endpoint({ protocol: "https", client: "" }))).toBe("HTTPS");
+    expect(endpointClientText(endpoint({ protocol: "http", client: "" }))).toBe("HTTP");
+  });
+
+  it("固定新建：划走额度，池变小；弹性新建：不占额度，按权重分池", () => {
+    const pool = poolFromOptions(OPTIONS);
+
+    const fixed = bandwidthImpact(pool, { mode: "fixed", fixedKbps: 4000, weight: 1 });
+    expect(fixed.fixedDeltaKbps).toBe(4000);
+    expect(fixed.poolAfterKbps).toBe(6000);
+    expect(fixed.effectiveKbps).toBe(4000);
+    expect(fixed.effectiveBeforeKbps).toBeNull();
+
+    const elastic = bandwidthImpact(pool, { mode: "elastic", fixedKbps: 0, weight: 1 });
+    expect(elastic.fixedDeltaKbps).toBe(0);
+    expect(elastic.poolAfterKbps).toBe(10000);
+    expect(elastic.weightTotalAfter).toBe(4);
+    expect(elastic.effectiveKbps).toBe(2000);
+  });
+
+  it("编辑：固定转弹性释放预留；弹性改权重先把自己撤出权重和", () => {
+    const pool = poolFromOptions(OPTIONS);
+    const release = bandwidthImpact(
+      pool,
+      { mode: "elastic", fixedKbps: 0, weight: 2 },
+      { mode: "fixed", fixedKbps: 4000, weight: 1 },
+    );
+    expect(release.fixedDeltaKbps).toBe(-4000);
+    expect(release.poolAfterKbps).toBe(14000);
+    expect(release.effectiveKbps).toBe(Math.floor((14000 * 2) / 6));
+
+    const retune = bandwidthImpact(
+      pool,
+      { mode: "elastic", fixedKbps: 0, weight: 3 },
+      { mode: "elastic", fixedKbps: 0, weight: 1 },
+    );
+    expect(retune.weightTotalAfter).toBe(3);
+    expect(retune.effectiveKbps).toBe(Math.floor((10000 * 3) / 6));
+    expect(retune.effectiveBeforeKbps).toBe(Math.floor((10000 * 1) / 4));
   });
 });

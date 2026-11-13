@@ -25,6 +25,7 @@ import {
   type CreateTokenResponse,
   type Endpoint,
   type EndpointBandwidth,
+  type EndpointCredentialsResponse,
   type EndpointMode,
   type EndpointsOptions,
   type EndpointsPage,
@@ -41,6 +42,7 @@ import {
   type SubAccountsPage,
   type TokensResponse,
   type UpdateEndpointInput,
+  type UpdateEndpointResponse,
   type UsernameAvailability,
   type WebrtcIceResponse,
 } from "@/lib/api";
@@ -316,8 +318,20 @@ export function useCreateEndpoint() {
 export function useUpdateEndpoint() {
   return useEndpointMutation<
     { id: string; input: UpdateEndpointInput },
-    { endpoint: Endpoint }
+    UpdateEndpointResponse
   >(({ id, input }) => api.updateEndpoint(id, input));
+}
+
+/**
+ * 查看隧道凭据（受控回显）。
+ *
+ * 用 mutation 而不是 query：每次「查看」都必须真的打一次请求（服务端按次写审计），
+ * 不能被缓存吞掉；结果由调用方持有并按需打码，不全局缓存明文。
+ */
+export function useEndpointCredentials() {
+  return useMutation<EndpointCredentialsResponse, Error, string>({
+    mutationFn: (id: string) => api.endpointCredentials(id),
+  });
 }
 
 export function useRevokeEndpoint() {

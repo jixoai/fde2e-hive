@@ -24,24 +24,34 @@ const OPTIONS: EndpointsOptions = {
   modes: ["proxy", "tunnel"],
   protocols: ["http", "https", "tcp"],
   pathModes: ["prefix", "strip"],
+  bandwidthModes: ["fixed", "elastic"],
   defaultBandwidthKbps: 4000,
   minBandwidthKbps: 1000,
   maxBandwidthKbps: 100000,
+  defaultBandwidthWeight: 1,
+  maxBandwidthWeight: 100,
   accountBandwidthKbps: 20000,
   turnBandwidthKbps: 4000,
   allocatedKbps: 8000,
+  fixedAllocatedKbps: 8000,
+  elasticPoolKbps: 8000,
+  elasticWeightTotal: 5,
   availableKbps: 8000,
   maxHeaders: 20,
   maxHeaderValueBytes: 4096,
   defaultTarget: { host: "127.0.0.1", port: 8788 },
   frps: { serverAddr: "tunnel.fde2e.com", serverPort: 13600, tls: true },
   username: "alice",
-  example: "my-app.site.fde2e.com",
+  labelSuffix: "-alice",
+  example: "my-app-alice.site.fde2e.com",
 };
 
 const BANDWIDTH = {
   limitKbps: 20000,
   allocatedKbps: 8000,
+  fixedKbps: 8000,
+  elasticPoolKbps: 8000,
+  elasticWeightTotal: 5,
   turnKbps: 4000,
   availableKbps: 8000,
 };
@@ -62,7 +72,11 @@ function endpoint(overrides: Partial<Endpoint> = {}): Endpoint {
     targetHost: null,
     targetPort: null,
     headerNames: ["x-api-key"],
+    client: "",
+    bandwidthMode: "fixed",
+    bandwidthWeight: 1,
     bandwidthKbps: 4000,
+    effectiveBandwidthKbps: 4000,
     expiresAt: null,
     createdAt: "2026-11-01T10:00:00.000Z",
     revokedAt: null,
@@ -83,6 +97,7 @@ const TUNNEL = endpoint({
   targetHost: "127.0.0.1",
   targetPort: 8788,
   headerNames: [],
+  client: "frpc",
   frpc: {
     serverAddr: "tunnel.fde2e.com",
     serverPort: 13600,
@@ -96,11 +111,30 @@ const TUNNEL = endpoint({
   },
 });
 
+const ELASTIC = endpoint({
+  id: "e3",
+  label: "edge",
+  fqdn: "edge-alice.site.fde2e.com",
+  url: "https://edge-alice.site.fde2e.com",
+  client: "frpc",
+  mode: "tunnel",
+  protocol: "http",
+  targetUrl: null,
+  targetHost: "127.0.0.1",
+  targetPort: 3000,
+  headerNames: [],
+  bandwidthMode: "elastic",
+  bandwidthWeight: 2,
+  bandwidthKbps: 0,
+  effectiveBandwidthKbps: 5333,
+});
+
 function handler(
   overrides: {
     list?: () => Response;
     options?: EndpointsOptions;
     create?: (body: Record<string, unknown>) => Response;
+    credentials?: () => Response;
     meRole?: string;
   } = {},
 ): ApiHandler {
@@ -127,6 +161,11 @@ function handler(
       }
       return json({ endpoint: PROXY });
     }
+    if (url === "/api/endpoints/e2/credentials") {
+      if (overrides.credentials) return overrides.credentials();
+      return json({ token: "tok_reveal_123", frpcToml: 'serverAddr = "tunnel.fde2e.com"\nsubdomain = "omni"\n' });
+    }
+    if (url === "/api/endpoints/e2") return json({ endpoint: TUNNEL });
     if (url.startsWith("/api/endpoints")) {
       if (overrides.list) return overrides.list();
       return json({ total: 2, page: 1, pageSize: 20, items: [PROXY, TUNNEL] });
@@ -217,7 +256,7 @@ describe("EndpointsPage", () => {
     });
     fireEvent.click(within(dialog).getByRole("button", { name: /下一步/ }));
 
-    const label = await within(dialog).findByLabelText("公网地址前缀（label）");
+    const label = await within(dialog).findByLabelText("地址前缀（label）");
     fireEvent.change(label, { target: { value: "my-app" } });
     fireEvent.click(within(dialog).getByRole("button", { name: /创建接入点/ }));
 
@@ -226,7 +265,7 @@ describe("EndpointsPage", () => {
     expect(calls.some((call) => call.startsWith("POST /api/endpoints"))).toBe(true);
   });
 
-  it("创建（隧道）：一次性令牌与 frpc 配置只展示一次", async () => {
+  it("创建（隧道）：令牌与 frpc 配置立即展示，且不再承诺「只显示一次」", async () => {
     mountApi(handler());
     renderPage(<EndpointsPage />, { route: "/endpoints" });
 
@@ -237,13 +276,13 @@ describe("EndpointsPage", () => {
     fireEvent.click(within(dialog).getByRole("radio", { name: /隧道/ }));
     fireEvent.click(within(dialog).getByRole("button", { name: /下一步/ }));
     fireEvent.click(within(dialog).getByRole("button", { name: /下一步/ }));
-    fireEvent.change(await within(dialog).findByLabelText("公网地址前缀（label）"), {
+    fireEvent.change(await within(dialog).findByLabelText("地址前缀（label）"), {
       target: { value: "omni-tunnel" },
     });
     fireEvent.click(within(dialog).getByRole("button", { name: /创建接入点/ }));
 
     expect(await screen.findByText("隧道接入点已创建")).toBeInTheDocument();
-    expect(screen.getByText("令牌与配置只显示这一次")).toBeInTheDocument();
+    expect(screen.getByText("令牌与配置之后仍可再次查看")).toBeInTheDocument();
     expect(screen.getByDisplayValue("tok_once_123")).toBeInTheDocument();
     expect(screen.getByDisplayValue(/serverAddr = "tunnel.fde2e.com"/)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /下载 frpc.toml/ })).toBeInTheDocument();
@@ -271,7 +310,7 @@ describe("EndpointsPage", () => {
     });
     fireEvent.click(within(dialog).getByRole("button", { name: /下一步/ }));
 
-    expect(await within(dialog).findByText("账号带宽剩余不足")).toBeInTheDocument();
+    expect(await within(dialog).findByText("固定带宽已无余量")).toBeInTheDocument();
     expect(within(dialog).getByRole("button", { name: /创建接入点/ })).toBeDisabled();
   });
 
@@ -283,5 +322,97 @@ describe("EndpointsPage", () => {
     expect(await screen.findByText("shop")).toBeInTheDocument();
     expect(screen.queryByRole("table")).toBeNull();
     expect(document.querySelector('[data-slot="mobile-card-list"]')).not.toBeNull();
+  });
+
+
+  it("列表：客户端列 FRPC / HTTPS，带宽徽标区分固定与弹性，且不出现协议误标", async () => {
+    mountApi(
+      handler({ list: () => json({ total: 3, page: 1, pageSize: 20, items: [PROXY, TUNNEL, ELASTIC] }) }),
+    );
+    renderPage(<EndpointsPage />, { route: "/endpoints" });
+
+    await screen.findByText("shop");
+    const table = screen.getByRole("table");
+    /* 隧道显示 FRPC（不是 HTTP）；代理显示协议形态 HTTPS */
+    expect(within(table).getAllByText("FRPC").length).toBe(2);
+    expect(within(table).getByText("HTTPS")).toBeInTheDocument();
+    /* 带宽徽标：固定值与弹性权重+当前份额 */
+    /* 两行固定接入点各两枚（响应式：compact + 完整徽标，jsdom 同时挂载） */
+    expect(within(table).getAllByText("固定 4 Mbps")).toHaveLength(4);
+    expect(within(table).getByText("弹性 ×2 · 当前约 5.3 Mbps")).toBeInTheDocument();
+  });
+
+  it("创建（弹性）：提交 bandwidthMode=elastic 与权重，不送固定带宽", async () => {
+    const bodies: Record<string, unknown>[] = [];
+    mountApi((url, init) => {
+      if (url === "/api/endpoints" && init.method === "POST") {
+        bodies.push(JSON.parse(String(init.body ?? "{}")) as Record<string, unknown>);
+      }
+      return handler()(url, init);
+    });
+    renderPage(<EndpointsPage />, { route: "/endpoints" });
+
+    await screen.findByText("shop");
+    fireEvent.click(screen.getAllByRole("button", { name: /创建接入点/ })[0]);
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: /下一步/ }));
+    fireEvent.change(await within(dialog).findByLabelText("上游服务地址"), {
+      target: { value: "https://api.example.com/app" },
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: /下一步/ }));
+
+    fireEvent.click(await within(dialog).findByRole("radio", { name: /弹性带宽/ }));
+    fireEvent.change(within(dialog).getByLabelText("地址前缀（label）"), {
+      target: { value: "bing" },
+    });
+    /* FQDN 预览必须带账号后缀（步骤 3 同时有预览行与创建前回顾两处展示） */
+    expect(within(dialog).getAllByText("bing-alice.site.fde2e.com").length).toBeGreaterThan(0);
+
+    fireEvent.click(within(dialog).getByRole("button", { name: /创建接入点/ }));
+
+    await waitFor(() => expect(bodies).toHaveLength(1));
+    expect(bodies[0]).toMatchObject({ label: "bing", bandwidthMode: "elastic" });
+    expect(bodies[0].bandwidthWeight).toBe(1);
+    expect(bodies[0].bandwidthKbps).toBeUndefined();
+  });
+
+  it("详情 · 连接配置：令牌默认打码，点「显示」才展开，并提示可再次查看", async () => {
+    mountApi(handler());
+    renderPage(<EndpointsPage />, { route: "/endpoints" });
+
+    await screen.findByText("shop");
+    fireEvent.click(screen.getByRole("button", { name: "接入点 omni 的更多操作" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "查看详情" }));
+    fireEvent.click(await screen.findByRole("tab", { name: "连接配置" }));
+
+    expect(screen.queryByDisplayValue("tok_reveal_123")).toBeNull();
+    fireEvent.click(await screen.findByRole("button", { name: /查看令牌与配置/ }));
+
+    /* 默认打码 */
+    expect(await screen.findByDisplayValue("••••••••••••••••")).toBeInTheDocument();
+    expect(screen.queryByDisplayValue("tok_reveal_123")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: /显示/ }));
+    expect(await screen.findByDisplayValue("tok_reveal_123")).toBeInTheDocument();
+    expect(screen.getByText(/令牌等同接入凭据/)).toBeInTheDocument();
+  });
+
+  it("详情 · 连接配置：旧接入点 409 给出「轮换令牌」人话", async () => {
+    mountApi(
+      handler({
+        credentials: () =>
+          json({ code: "E_CREDENTIAL_NOT_REVEALABLE", message: "该接入点没有保存可回显的凭据" }, 409),
+      }),
+    );
+    renderPage(<EndpointsPage />, { route: "/endpoints" });
+
+    await screen.findByText("shop");
+    fireEvent.click(screen.getByRole("button", { name: "接入点 omni 的更多操作" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "查看详情" }));
+    fireEvent.click(await screen.findByRole("tab", { name: "连接配置" }));
+    fireEvent.click(await screen.findByRole("button", { name: /查看令牌与配置/ }));
+
+    expect(await screen.findByText("该接入点没有可回显的凭据")).toBeInTheDocument();
+    expect(screen.getByText(/轮换一次令牌即可恢复回显能力/)).toBeInTheDocument();
   });
 });
