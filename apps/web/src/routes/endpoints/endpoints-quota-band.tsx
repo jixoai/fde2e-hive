@@ -24,7 +24,6 @@ import {
 } from "@/components/ui/dialog";
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
-import { Progress } from "@/components/ui/progress";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Slider } from "@/components/ui/slider";
 import { Spinner } from "@/components/ui/spinner";
@@ -48,12 +47,10 @@ function PoolCard({
   title,
   value,
   caption,
-  emphasis,
 }: {
   title: string;
   value: string;
   caption: string;
-  emphasis?: boolean;
 }) {
   return (
     <Card size="sm">
@@ -61,15 +58,7 @@ function PoolCard({
         <CardDescription>{title}</CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-1">
-        <span
-          className={
-            emphasis
-              ? "text-2xl font-semibold tabular-nums text-warning"
-              : "text-2xl font-semibold tabular-nums"
-          }
-        >
-          {value}
-        </span>
+        <span className="text-2xl font-semibold tabular-nums">{value}</span>
         <span className="text-xs text-muted-foreground">{caption}</span>
       </CardContent>
     </Card>
@@ -78,8 +67,8 @@ function PoolCard({
 
 function PoolSkeleton() {
   return (
-    <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5" role="status" aria-label="带宽池加载中">
-      {Array.from({ length: 5 }, (_, index) => (
+    <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4" role="status" aria-label="带宽池加载中">
+      {Array.from({ length: 4 }, (_, index) => (
         <Card size="sm" key={index}>
           <CardHeader>
             <Skeleton className="h-3 w-20" />
@@ -139,7 +128,7 @@ export function EndpointsQuotaBand({
 
   return (
     <section aria-label="账号带宽池" className="flex flex-col gap-3">
-      <div className="grid gap-3 max-sm:hidden sm:grid-cols-2 xl:grid-cols-5">
+      <div className="grid gap-3 max-sm:hidden sm:grid-cols-2 xl:grid-cols-4">
         <PoolCard
           title="总额度"
           value={formatBandwidth(pool.limitKbps)}
@@ -154,27 +143,15 @@ export function EndpointsQuotaBand({
           title="弹性池"
           value={formatBandwidth(pool.elasticPoolKbps)}
           caption={
-            pool.elasticWeightTotal > 0
-              ? `权重和 ${pool.elasticWeightTotal} 共享；份额随接入点变化`
-              : "暂无弹性接入点，整池可共享"
+            idle === null
+              ? "列表分页时不汇总弹性份额"
+              : `其中空闲 ${formatBandwidth(idle)}；份额随弹性接入点变化`
           }
         />
         <PoolCard
           title="TURN 预留"
           value={formatBandwidth(pool.turnKbps)}
           caption="预留给 WebRTC 通话，可在本页调整"
-        />
-        <PoolCard
-          title="空闲"
-          value={idle === null ? "—" : formatBandwidth(idle)}
-          emphasis={idle === 0}
-          caption={
-            idle === null
-              ? "列表分页时不汇总弹性份额"
-              : idle === 0
-                ? "共享池已被弹性份额占满"
-                : "池内暂未被弹性份额认领的部分"
-          }
         />
       </div>
 
@@ -200,7 +177,7 @@ export function EndpointsQuotaBand({
             <dd className="font-semibold tabular-nums">{formatBandwidth(pool.turnKbps)}</dd>
           </div>
           <div className="flex items-baseline gap-1">
-            <dt className="text-muted-foreground">空闲</dt>
+            <dt className="text-muted-foreground">弹性空闲</dt>
             <dd className="font-semibold tabular-nums">
               {idle === null ? "—" : formatBandwidth(idle)}
             </dd>
@@ -211,19 +188,14 @@ export function EndpointsQuotaBand({
 
         <div className="flex flex-wrap items-center justify-between gap-2">
           <span className="text-sm text-muted-foreground">
-            已规划 {formatBandwidth(pool.committedKbps)} / {formatBandwidth(pool.limitKbps)}（
-            {plannedPercent}%）
+            固定 + TURN 已规划 {formatBandwidth(pool.committedKbps)} /{" "}
+            {formatBandwidth(pool.limitKbps)}（{plannedPercent}%）
           </span>
           <Button variant="outline" size="sm" onClick={() => setTurnOpen(true)}>
             <SlidersHorizontalIcon data-icon="inline-start" />
             调整 TURN 预留
           </Button>
         </div>
-        <Progress
-          value={plannedPercent}
-          aria-label="固定预留与 TURN 预留占用比例"
-          aria-valuetext={`${plannedPercent}%`}
-        />
         {pool.overCommitted ? (
           <Alert variant="destructive">
             <AlertTitle>固定预留与 TURN 已超过账号额度</AlertTitle>

@@ -247,7 +247,7 @@ export function EndpointDetailSheet({
               </div>
             </Tabs>
 
-            <SheetFooter className="border-t">
+            <SheetFooter className="flex-row justify-end border-t">
               <RevokeAction endpoint={endpoint} onRevoked={() => onOpenChange(false)} />
             </SheetFooter>
           </>
@@ -1097,7 +1097,7 @@ function RevokeAction({
 
   return (
     <>
-      <Button variant="destructive" onClick={() => setOpen(true)}>
+      <Button variant="destructive" size="sm" onClick={() => setOpen(true)}>
         <Trash2Icon data-icon="inline-start" />
         停用接入点
       </Button>

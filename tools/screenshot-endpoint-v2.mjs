@@ -82,7 +82,7 @@ const OPTIONS = {
   allocatedKbps: 8000,
   fixedAllocatedKbps: 8000,
   elasticPoolKbps: 8000,
-  elasticWeightTotal: 5,
+  elasticWeightTotal: 2,
   availableKbps: 8000,
   maxHeaders: 20,
   maxHeaderValueBytes: 4096,
@@ -98,7 +98,7 @@ const BANDWIDTH = {
   allocatedKbps: 8000,
   fixedKbps: 8000,
   elasticPoolKbps: 8000,
-  elasticWeightTotal: 5,
+  elasticWeightTotal: 2,
   turnKbps: 4000,
   availableKbps: 8000,
 };
@@ -174,21 +174,25 @@ const ELASTIC = endpoint({
   bandwidthMode: "elastic",
   bandwidthWeight: 2,
   bandwidthKbps: 0,
-  effectiveBandwidthKbps: 5333,
+  effectiveBandwidthKbps: 8000,
 });
 
-const FRPC_CONFIG = `serverAddr = "tunnel.fde2e.com"
-serverPort = 13600
+const FRPC_CONFIG = `# FDE2E 接入点配置（客户端：FRPC；令牌可在控制台详情页重新查看）
+# 带宽：本次下发 4000 kbps（固定预留或弹性份额）；权重/其它接入点/预留变化需重连 frpc 生效
+serverAddr = "tunnel.fde2e.com"
+serverPort = 13790
 transport.tls.enable = true
+transport.heartbeatInterval = 10
+transport.heartbeatTimeout = 60
+metadatas.channelId = "e9"
+metadatas.channelToken = "${CREATE_TOKEN}"
 
 [[proxies]]
-name = "ep_omni"
+name = "tunnel-e9"
 type = "http"
 localIP = "127.0.0.1"
 localPort = 8788
-subdomain = "omni-hiveowner"
-transport.bandwidthLimit = "4MB"
-transport.bandwidthLimitMode = "server"`;
+subdomain = "omni2-hiveowner"`;
 
 const CREATED_TUNNEL = endpoint({
   id: "e9",
@@ -261,7 +265,7 @@ function createMockHandler(state) {
         bandwidthWeight: body.bandwidthWeight ?? 1,
         bandwidthKbps: body.bandwidthMode === "elastic" ? 0 : body.bandwidthKbps ?? 4000,
         effectiveBandwidthKbps:
-          body.bandwidthMode === "elastic" ? 5333 : body.bandwidthKbps ?? 4000,
+          body.bandwidthMode === "elastic" ? 8000 : body.bandwidthKbps ?? 4000,
       });
       return json(route, { endpoint: created, token: CREATE_TOKEN, frpcToml: FRPC_CONFIG });
     }

@@ -391,7 +391,7 @@ export function ElasticWeightField({
         </div>
         <FieldDescription>
           共享池 {formatBandwidth(pool.elasticPoolKbps)}，其它弹性接入点权重和 {baseWeightTotal}；
-          份额 = 池 × {clamped} ÷（{baseWeightTotal} + {clamped}）。权重越大分得越多，不下发固定下限。
+          份额 = 池 × {clamped} ÷（{baseWeightTotal} + {clamped}）。权重越大分得越多，不保证最低带宽。
         </FieldDescription>
       </div>
       {issue ? <FieldError>{issue}</FieldError> : null}

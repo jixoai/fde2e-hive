@@ -35,7 +35,7 @@ const OPTIONS: EndpointsOptions = {
   allocatedKbps: 8000,
   fixedAllocatedKbps: 8000,
   elasticPoolKbps: 8000,
-  elasticWeightTotal: 5,
+  elasticWeightTotal: 2,
   availableKbps: 8000,
   maxHeaders: 20,
   maxHeaderValueBytes: 4096,
@@ -51,7 +51,7 @@ const BANDWIDTH = {
   allocatedKbps: 8000,
   fixedKbps: 8000,
   elasticPoolKbps: 8000,
-  elasticWeightTotal: 5,
+  elasticWeightTotal: 2,
   turnKbps: 4000,
   availableKbps: 8000,
 };
@@ -126,7 +126,7 @@ const ELASTIC = endpoint({
   bandwidthMode: "elastic",
   bandwidthWeight: 2,
   bandwidthKbps: 0,
-  effectiveBandwidthKbps: 5333,
+  effectiveBandwidthKbps: 8000,
 });
 
 function handler(
@@ -339,7 +339,7 @@ describe("EndpointsPage", () => {
     /* 带宽徽标：固定值与弹性权重+当前份额 */
     /* 两行固定接入点各两枚（响应式：compact + 完整徽标，jsdom 同时挂载） */
     expect(within(table).getAllByText("固定 4 Mbps")).toHaveLength(4);
-    expect(within(table).getByText("弹性 ×2 · 当前约 5.3 Mbps")).toBeInTheDocument();
+    expect(within(table).getByText("弹性 ×2 · 当前约 8 Mbps")).toBeInTheDocument();
   });
 
   it("创建（弹性）：提交 bandwidthMode=elastic 与权重，不送固定带宽", async () => {
