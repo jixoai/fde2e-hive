@@ -51,8 +51,9 @@
 - [x] W3 详情：地址、凭据一次性展示、客户端配置复制、带宽/过期编辑、吊销
 - [x] W4 WebRTC 页：STUN/TURN（同端口）、带宽预留、长期凭证文案；短 TTL 兼容展示（2138514）
 - [x] W5 before/after 截图审计 UNCOVERED=0（endpoint-web 51 步 / visual-defects 44 步 / 生产 E2E）
-- [x] W6 Owner 修正 v2（2026-11-13，main `3216631`）：凭据默认打码可再查看、FQDN 预览/列表统一
-      label+账号后缀、客户端列 FRPC、固定/弹性带宽选择器与池条、TURN 去签发/并发额度文案；
+- [x] W6 Owner 修正 v2（2026-11-13，main `3216631`；视觉复核修正 `47ab63d`）：凭据默认打码可再查看、
+      FQDN 预览/列表统一 label+账号后缀、客户端列 FRPC、固定/弹性带宽选择器与池条、TURN 去签发/并发额度文案；
+      独立视觉复核（生产 6.0/10）暴露的桌面截图样式未就绪、FQDN 断行、配置块裁切、标签重名已修复并重拍；
       单测 498/498、typecheck/build/lint/contrast 全绿；报告 `endpoint-ui-v2` + `endpoint-v2-prod-e2e`
 
 ## V. 验证
