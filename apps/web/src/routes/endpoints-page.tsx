@@ -268,7 +268,7 @@ export function EndpointsPage() {
               }}
               aria-label="查看全部账号的接入点"
             />
-            全部账号
+            跨账号查看
           </label>
           {all ? (
             <Select
@@ -424,8 +424,11 @@ export function EndpointsPage() {
                       <EndpointStatusBadge status={endpoint.status} />
                     </div>
                     <ItemDescription>
-                      <span className="break-all font-mono text-xs">
-                        {endpointPublicAddress(endpoint, options.data?.frps) ?? endpoint.fqdn}
+                      <span className="font-mono text-xs break-words">
+                        {(endpointPublicAddress(endpoint, options.data?.frps) ?? endpoint.fqdn).replace(
+                          /^https?:\/\//,
+                          "",
+                        )}
                       </span>
                     </ItemDescription>
                     <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">

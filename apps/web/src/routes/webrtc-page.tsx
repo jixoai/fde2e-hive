@@ -385,7 +385,7 @@ export function WebrtcPage() {
         <CardHeader>
           <CardTitle>带宽额度</CardTitle>
           <CardDescription>
-            带宽是 TURN 的唯一限制：预留从账号总带宽中划出，接入点与 TURN 共用同一额度；签发次数与并发凭据数不限。
+            带宽是 TURN 的唯一限制：预留从账号总带宽中划出，接入点与 TURN 共用同一额度，只受带宽约束。
           </CardDescription>
         </CardHeader>
         <CardContent>

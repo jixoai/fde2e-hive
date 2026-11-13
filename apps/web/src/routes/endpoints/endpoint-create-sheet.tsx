@@ -224,7 +224,7 @@ export function EndpointCreateSheet({
               />
             </div>
 
-            <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-4 pb-2">
+            <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-4 pb-6">
               {errorView ? (
                 <Alert variant="destructive">
                   <AlertTitle>{errorView.title}</AlertTitle>
@@ -585,10 +585,10 @@ function NameStep({
           {reservedPreview ? `；保留名称：${reservedPreview} 等` : ""}。地址会自动拼接账号名{" "}
           <span className="font-mono">{options.labelSuffix || "（无后缀）"}</span>，避免与他人撞名。
         </FieldDescription>
-        <p className="text-sm text-muted-foreground">
-          完整地址预览：
-          <span className="ml-1 break-all font-mono text-foreground">{fqdn}</span>
-        </p>
+        <div className="flex flex-col gap-1 text-sm text-muted-foreground">
+          <span>完整地址预览</span>
+          <span className="overflow-x-auto font-mono whitespace-nowrap text-foreground">{fqdn}</span>
+        </div>
         {labelErrorText ? <FieldError>{labelErrorText}</FieldError> : null}
       </Field>
 

@@ -367,9 +367,9 @@ function OverviewTab({
           </dd>
           {endpoint.frpc ? (
             <>
-              <dt className="text-muted-foreground">proxy 名</dt>
+              <dt className="text-muted-foreground">代理名（proxy）</dt>
               <dd className="break-all font-mono">{endpoint.frpc.proxyName}</dd>
-              <dt className="text-muted-foreground">subdomainHost</dt>
+              <dt className="text-muted-foreground">子域根（subdomainHost）</dt>
               <dd className="break-all font-mono">{endpoint.frpc.subdomainHost}</dd>
             </>
           ) : null}
@@ -489,10 +489,10 @@ function TunnelConnection({
         <DetailRow label="公网域名">
           <span className="font-mono text-xs">{fqdn}</span>
         </DetailRow>
-        <DetailRow label="subdomain">
+        <DetailRow label="子域（subdomain）">
           <span className="font-mono text-xs">{frpc?.subdomain ?? endpoint.label}</span>
         </DetailRow>
-        <DetailRow label="proxy 名">
+        <DetailRow label="代理名（proxy）">
           <span className="font-mono text-xs">{frpc?.proxyName ?? "—"}</span>
         </DetailRow>
         <DetailRow label="本地目标">
@@ -599,6 +599,7 @@ function TunnelConnection({
               <Textarea
                 id="endpoint-frpc-toml"
                 readOnly
+                rows={16}
                 value={payload.frpcToml}
                 aria-label="frpc 配置"
                 className="font-mono"
