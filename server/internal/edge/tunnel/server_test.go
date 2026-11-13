@@ -89,20 +89,20 @@ func sampleTunnel(token string) *Tunnel {
 	hash := sha256.Sum256([]byte(token))
 	expiresAt := time.Now().Add(time.Hour)
 	return &Tunnel{
-		ID:            "11111111-1111-4111-8111-111111111111",
-		AccountID:     "22222222-2222-4222-8222-222222222222",
-		Username:      "tuser",
-		Name:          "app",
-		Subdomain:     "app-tuser",
-		TokenHash:     hex.EncodeToString(hash[:]),
-		Mode:          "tunnel",
-		Protocol:      "http",
-		TargetHost:    "127.0.0.1",
-		TargetPort:    8788,
-		BandwidthKbps: 4000,
-		Status:        "active",
-		AccountStatus: "active",
-		ExpiresAt:     &expiresAt,
+		ID:                     "11111111-1111-4111-8111-111111111111",
+		AccountID:              "22222222-2222-4222-8222-222222222222",
+		Username:               "tuser",
+		Name:                   "app",
+		Subdomain:              "app-tuser",
+		TokenHash:              hex.EncodeToString(hash[:]),
+		Mode:                   "tunnel",
+		Protocol:               "http",
+		TargetHost:             "127.0.0.1",
+		TargetPort:             8788,
+		EffectiveBandwidthKbps: 4000,
+		Status:                 "active",
+		AccountStatus:          "active",
+		ExpiresAt:              &expiresAt,
 	}
 }
 

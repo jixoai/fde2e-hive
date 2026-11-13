@@ -261,7 +261,7 @@ func canonicalProxyContent(raw json.RawMessage, t *Tunnel, cfg Config) (map[stri
 	// frps only builds a server-side limiter when mode=server; the client
 	// cannot bypass it. Bandwidth is authoritative from the DB row, never the
 	// client-supplied bandwidth_limit.
-	content["bandwidth_limit"] = mustJSON(FormatBandwidthLimit(t.BandwidthKbps))
+	content["bandwidth_limit"] = mustJSON(FormatBandwidthLimit(t.EffectiveBandwidthKbps))
 	content["bandwidth_limit_mode"] = mustJSON("server")
 
 	proxyMetas := map[string]string{}

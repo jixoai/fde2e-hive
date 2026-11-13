@@ -36,6 +36,8 @@ func TestEndpointsQueries(t *testing.T) {
 		TargetUrl:        &target,
 		UpstreamPathMode: "strip",
 		BandwidthKbps:    4000,
+		BandwidthMode:    "fixed",
+		BandwidthWeight:  1,
 		ExpiresAt:        pgTimestamptz(future),
 	})
 	if err != nil {
@@ -49,6 +51,8 @@ func TestEndpointsQueries(t *testing.T) {
 	if _, err := q.CreateEndpoint(ctx, sqlcgen.CreateEndpointParams{
 		AccountID: otherID, Label: proxyLabel, Fqdn: proxyFqdn, Mode: "proxy",
 		Protocol: "https", TargetUrl: &target, UpstreamPathMode: "prefix", BandwidthKbps: 1000,
+		BandwidthMode:   "fixed",
+		BandwidthWeight: 1,
 	}); !isUniqueViolation(err) {
 		t.Fatalf("duplicate active fqdn error = %v, want unique violation", err)
 	}
@@ -56,6 +60,8 @@ func TestEndpointsQueries(t *testing.T) {
 	if _, err := q.CreateEndpoint(ctx, sqlcgen.CreateEndpointParams{
 		AccountID: ownerID, Label: proxyLabel, Fqdn: "other-" + proxyFqdn, Mode: "proxy",
 		Protocol: "https", TargetUrl: &target, UpstreamPathMode: "prefix", BandwidthKbps: 1000,
+		BandwidthMode:   "fixed",
+		BandwidthWeight: 1,
 	}); !isUniqueViolation(err) {
 		t.Fatalf("duplicate active label error = %v, want unique violation", err)
 	}
@@ -76,6 +82,8 @@ func TestEndpointsQueries(t *testing.T) {
 		TargetPort:       &targetPort,
 		TokenHash:        &tokenHash,
 		BandwidthKbps:    8000,
+		BandwidthMode:    "fixed",
+		BandwidthWeight:  1,
 	})
 	if err != nil {
 		t.Fatalf("CreateEndpoint(tunnel): %v", err)
@@ -89,6 +97,8 @@ func TestEndpointsQueries(t *testing.T) {
 		AccountID: otherID, Label: tunnelLabel, Fqdn: tunnelFqdn, Mode: "tunnel",
 		Protocol: "http", UpstreamPathMode: "prefix", TargetHost: &targetHost,
 		TargetPort: &targetPort, TokenHash: &otherToken, BandwidthKbps: 1000,
+		BandwidthMode:   "fixed",
+		BandwidthWeight: 1,
 	}); !isUniqueViolation(err) {
 		t.Fatalf("duplicate active fqdn (tunnel) error = %v, want unique violation", err)
 	}
@@ -138,10 +148,11 @@ func TestEndpointsQueries(t *testing.T) {
 		t.Fatalf("GetActiveEndpointByAccountLabel = %+v, %v", pre, err)
 	}
 
-	// Bandwidth aggregation only counts effective-active rows.
-	allocated, err := q.SumActiveEndpointBandwidth(ctx, ownerID)
-	if err != nil || allocated != 12000 {
-		t.Fatalf("SumActiveEndpointBandwidth = %d, %v; want 12000", allocated, err)
+	// Bandwidth aggregation only counts effective-active rows, and only fixed
+	// rows reserve from the pool.
+	usage, err := q.GetAccountEndpointBandwidthUsage(ctx, ownerID)
+	if err != nil || usage.FixedKbps != 12000 || usage.ElasticWeightTotal != 0 {
+		t.Fatalf("GetAccountEndpointBandwidthUsage = %+v, %v; want fixed 12000 / weight 0", usage, err)
 	}
 
 	// Header CRUD (ciphertext is opaque to the query layer).
@@ -175,13 +186,15 @@ func TestEndpointsQueries(t *testing.T) {
 	nextExpiry := time.Now().Add(30 * 24 * time.Hour).UTC().Truncate(time.Second)
 	updated, err := q.UpdateEndpoint(ctx, sqlcgen.UpdateEndpointParams{
 		Protocol: "https", TargetUrl: &target, UpstreamPathMode: "prefix",
-		BandwidthKbps: 5000, ExpiresAt: pgTimestamptz(nextExpiry), EndpointID: proxyRow.ID,
+		BandwidthKbps:   5000,
+		BandwidthMode:   "fixed",
+		BandwidthWeight: 1, ExpiresAt: pgTimestamptz(nextExpiry), EndpointID: proxyRow.ID,
 	})
 	if err != nil || updated.BandwidthKbps != 5000 || updated.UpstreamPathMode != "prefix" {
 		t.Fatalf("UpdateEndpoint = %+v, %v", updated, err)
 	}
-	if allocated, err = q.SumActiveEndpointBandwidth(ctx, ownerID); err != nil || allocated != 13000 {
-		t.Fatalf("allocated after update = %d, %v; want 13000", allocated, err)
+	if usage, err = q.GetAccountEndpointBandwidthUsage(ctx, ownerID); err != nil || usage.FixedKbps != 13000 {
+		t.Fatalf("fixed usage after update = %+v, %v; want 13000", usage, err)
 	}
 
 	// Token rotation writes the auth hash and the sealed copy atomically and
@@ -257,7 +270,9 @@ func TestEndpointsQueries(t *testing.T) {
 	// Reviving by moving the deadline into the future restores active.
 	if updated, err = q.UpdateEndpoint(ctx, sqlcgen.UpdateEndpointParams{
 		Protocol: "https", TargetUrl: &target, UpstreamPathMode: "prefix",
-		BandwidthKbps: 5000, ExpiresAt: pgTimestamptz(nextExpiry), EndpointID: proxyRow.ID,
+		BandwidthKbps:   5000,
+		BandwidthMode:   "fixed",
+		BandwidthWeight: 1, ExpiresAt: pgTimestamptz(nextExpiry), EndpointID: proxyRow.ID,
 	}); err != nil || updated.Status != "active" {
 		t.Fatalf("revive endpoint = %+v, %v", updated, err)
 	}
@@ -280,7 +295,8 @@ func TestEndpointsQueries(t *testing.T) {
 		t.Fatalf("GetAccountBandwidth defaults = %+v, %v", bandwidth, err)
 	}
 	updatedBandwidth, err := q.UpdateAccountTurnBandwidth(ctx, sqlcgen.UpdateAccountTurnBandwidthParams{
-		TurnBandwidthKbps: 3000, AccountID: ownerID,
+		TurnBandwidthKbps: 3000,
+		AccountID:         ownerID,
 	})
 	if err != nil || updatedBandwidth.TurnBandwidthKbps != 3000 {
 		t.Fatalf("UpdateAccountTurnBandwidth = %+v, %v", updatedBandwidth, err)

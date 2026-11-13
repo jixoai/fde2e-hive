@@ -37,12 +37,15 @@ type Tunnel struct {
 	// RemotePort is the DB-assigned frps remote port for tunnel/tcp rows and 0
 	// for HTTP tunnels. The plugin never trusts a client-supplied port.
 	RemotePort int
-	// BandwidthKbps is the DB-authoritative per-endpoint bandwidth limit. The
-	// plugin renders it as frps `bandwidth_limit` (bytes/second) with server
-	// mode forced.
-	BandwidthKbps int
-	Status        string
-	AccountStatus string
+	// EffectiveBandwidthKbps is the DB-authoritative per-endpoint cap the plugin
+	// renders as frps `bandwidth_limit` (bytes/second) with server mode forced.
+	// Fixed endpoints expose their reservation; elastic endpoints expose the
+	// share of the account pool that was valid when the row was read, so frps
+	// applies the current allocation at proxy registration (a reconnect picks up
+	// later changes).
+	EffectiveBandwidthKbps int
+	Status                 string
+	AccountStatus          string
 	// ExpiresAt is nil when the endpoint never expires (the default).
 	ExpiresAt *time.Time
 }
@@ -108,17 +111,17 @@ func (s *PgStore) Lookup(ctx context.Context, tunnelID string) (*Tunnel, error) 
 		Name:      row.Label,
 		// Subdomain is the first label of the stored fqdn (`<label>-<username>`),
 		// the same key the site gateway resolves. Never re-derive it here.
-		Subdomain:     row.Subdomain,
-		TokenHash:     tokenHash,
-		Mode:          row.Mode,
-		Protocol:      row.Protocol,
-		TargetHost:    row.TargetHost,
-		TargetPort:    int(row.TargetPort),
-		RemotePort:    int(row.RemotePort),
-		BandwidthKbps: int(row.BandwidthKbps),
-		Status:        row.Status,
-		AccountStatus: row.AccountStatus,
-		ExpiresAt:     expiresAt,
+		Subdomain:              row.Subdomain,
+		TokenHash:              tokenHash,
+		Mode:                   row.Mode,
+		Protocol:               row.Protocol,
+		TargetHost:             row.TargetHost,
+		TargetPort:             int(row.TargetPort),
+		RemotePort:             int(row.RemotePort),
+		EffectiveBandwidthKbps: int(row.EffectiveBandwidthKbps),
+		Status:                 row.Status,
+		AccountStatus:          row.AccountStatus,
+		ExpiresAt:              expiresAt,
 	}, nil
 }
 

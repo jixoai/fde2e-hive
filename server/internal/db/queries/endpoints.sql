@@ -11,6 +11,10 @@
 -- HTTP vhost.
 
 -- name: ListEndpoints :many
+-- effective_bandwidth_kbps mirrors internal/bandwidth.Pool.EffectiveKbps: fixed
+-- rows expose their reservation; elastic rows expose their current share of the
+-- account's shared pool (max(0, total - turn - Σ fixed) × weight / Σ weights),
+-- recomputed on every read so a list always reflects the current allocation.
 SELECT
   e.id::text AS id,
   e.account_id::text AS account_id,
@@ -25,6 +29,17 @@ SELECT
   e.target_port,
   e.remote_port,
   e.bandwidth_kbps,
+  e.bandwidth_mode,
+  e.bandwidth_weight,
+  (CASE
+    WHEN e.bandwidth_mode = 'fixed' THEN e.bandwidth_kbps
+    WHEN pool.elastic_weight_total IS NULL OR pool.elastic_weight_total = 0 THEN 0
+    ELSE (
+      GREATEST(0, a.bandwidth_kbps - a.turn_bandwidth_kbps - COALESCE(pool.fixed_kbps, 0))
+      * e.bandwidth_weight
+      / pool.elastic_weight_total
+    )::int
+  END)::int AS effective_bandwidth_kbps,
   e.expires_at,
   e.status,
   (CASE
@@ -36,6 +51,15 @@ SELECT
   e.last_seen_at
 FROM endpoints e
 JOIN accounts a ON a.id = e.account_id
+JOIN LATERAL (
+  SELECT
+    COALESCE(sum(x.bandwidth_kbps) FILTER (WHERE x.bandwidth_mode = 'fixed'), 0)::bigint AS fixed_kbps,
+    COALESCE(sum(x.bandwidth_weight) FILTER (WHERE x.bandwidth_mode = 'elastic'), 0)::bigint AS elastic_weight_total
+  FROM endpoints x
+  WHERE x.account_id = e.account_id
+    AND x.status = 'active'
+    AND (x.expires_at IS NULL OR x.expires_at > now())
+) pool ON TRUE
 WHERE (
     sqlc.narg('account_id')::text IS NULL
     OR e.account_id = sqlc.narg('account_id')::text::uuid
@@ -101,6 +125,17 @@ SELECT
   e.target_port,
   e.remote_port,
   e.bandwidth_kbps,
+  e.bandwidth_mode,
+  e.bandwidth_weight,
+  (CASE
+    WHEN e.bandwidth_mode = 'fixed' THEN e.bandwidth_kbps
+    WHEN pool.elastic_weight_total IS NULL OR pool.elastic_weight_total = 0 THEN 0
+    ELSE (
+      GREATEST(0, a.bandwidth_kbps - a.turn_bandwidth_kbps - COALESCE(pool.fixed_kbps, 0))
+      * e.bandwidth_weight
+      / pool.elastic_weight_total
+    )::int
+  END)::int AS effective_bandwidth_kbps,
   e.expires_at,
   e.status,
   (CASE
@@ -112,6 +147,15 @@ SELECT
   e.last_seen_at
 FROM endpoints e
 JOIN accounts a ON a.id = e.account_id
+JOIN LATERAL (
+  SELECT
+    COALESCE(sum(x.bandwidth_kbps) FILTER (WHERE x.bandwidth_mode = 'fixed'), 0)::bigint AS fixed_kbps,
+    COALESCE(sum(x.bandwidth_weight) FILTER (WHERE x.bandwidth_mode = 'elastic'), 0)::bigint AS elastic_weight_total
+  FROM endpoints x
+  WHERE x.account_id = e.account_id
+    AND x.status = 'active'
+    AND (x.expires_at IS NULL OR x.expires_at > now())
+) pool ON TRUE
 WHERE e.id = sqlc.arg('endpoint_id')::text::uuid;
 
 -- name: GetActiveEndpointByFQDN :one
@@ -140,6 +184,13 @@ WHERE e.fqdn = sqlc.arg('fqdn')::text
 -- The canonical frps subdomain is the first label of the stored fqdn
 -- (`<label>-<username>`), so the data plane never re-derives the naming
 -- convention and always agrees with the site gateway's routing key.
+--
+-- effective_bandwidth_kbps is what the plugin hands frps as bandwidth_limit:
+-- fixed rows advertise their reservation, elastic rows advertise the share that
+-- is valid at proxy registration time (frps rebuilds the limiter on reconnect,
+-- so weight/reservation changes take effect on the next frpc connection).
+-- The arithmetic and predicate are the same as ListEndpoints/GetEndpointByID
+-- and internal/bandwidth.Pool.EffectiveKbps.
 SELECT
   e.id::text AS id,
   e.account_id::text AS account_id,
@@ -154,11 +205,31 @@ SELECT
   COALESCE(e.target_port, 0)::int AS target_port,
   COALESCE(e.remote_port, 0)::int AS remote_port,
   e.bandwidth_kbps,
+  e.bandwidth_mode,
+  e.bandwidth_weight,
+  (CASE
+    WHEN e.bandwidth_mode = 'fixed' THEN e.bandwidth_kbps
+    WHEN pool.elastic_weight_total IS NULL OR pool.elastic_weight_total = 0 THEN 0
+    ELSE (
+      GREATEST(0, a.bandwidth_kbps - a.turn_bandwidth_kbps - COALESCE(pool.fixed_kbps, 0))
+      * e.bandwidth_weight
+      / pool.elastic_weight_total
+    )::int
+  END)::int AS effective_bandwidth_kbps,
   e.status,
   e.expires_at,
   a.status AS account_status
 FROM endpoints e
 JOIN accounts a ON a.id = e.account_id
+JOIN LATERAL (
+  SELECT
+    COALESCE(sum(x.bandwidth_kbps) FILTER (WHERE x.bandwidth_mode = 'fixed'), 0)::bigint AS fixed_kbps,
+    COALESCE(sum(x.bandwidth_weight) FILTER (WHERE x.bandwidth_mode = 'elastic'), 0)::bigint AS elastic_weight_total
+  FROM endpoints x
+  WHERE x.account_id = e.account_id
+    AND x.status = 'active'
+    AND (x.expires_at IS NULL OR x.expires_at > now())
+) pool ON TRUE
 WHERE e.id = sqlc.arg('endpoint_id')::text::uuid
   AND e.mode = 'tunnel';
 
@@ -185,7 +256,7 @@ ORDER BY remote_port;
 INSERT INTO endpoints (
   account_id, label, fqdn, mode, protocol, target_url, upstream_path_mode,
   target_host, target_port, remote_port, token_hash, token_sealed,
-  bandwidth_kbps, expires_at, status, created_at
+  bandwidth_kbps, bandwidth_mode, bandwidth_weight, expires_at, status, created_at
 )
 VALUES (
   sqlc.arg('account_id')::text::uuid,
@@ -201,6 +272,8 @@ VALUES (
   sqlc.narg('token_hash')::text,
   sqlc.narg('token_sealed')::bytea,
   sqlc.arg('bandwidth_kbps')::int,
+  sqlc.arg('bandwidth_mode')::text,
+  sqlc.arg('bandwidth_weight')::int,
   sqlc.narg('expires_at')::timestamptz,
   'active',
   now()
@@ -218,6 +291,8 @@ RETURNING
   target_port,
   remote_port,
   bandwidth_kbps,
+  bandwidth_mode,
+  bandwidth_weight,
   expires_at,
   status,
   created_at,
@@ -228,6 +303,9 @@ RETURNING
 -- Mutable fields only (label/fqdn/mode are immutable: rename = revoke+create).
 -- A stored 'expired' row can be revived by moving expires_at to NULL/future.
 -- Revoked rows are never updated (handler + predicate both refuse).
+-- bandwidth_mode/weight/kbps move together: the handler validates the merged
+-- triple against the mode constraints and the account's fixed quota before
+-- calling this.
 UPDATE endpoints
 SET protocol = sqlc.arg('protocol')::text,
     target_url = sqlc.narg('target_url')::text,
@@ -236,6 +314,8 @@ SET protocol = sqlc.arg('protocol')::text,
     target_port = sqlc.narg('target_port')::int,
     remote_port = sqlc.narg('remote_port')::int,
     bandwidth_kbps = sqlc.arg('bandwidth_kbps')::int,
+    bandwidth_mode = sqlc.arg('bandwidth_mode')::text,
+    bandwidth_weight = sqlc.arg('bandwidth_weight')::int,
     expires_at = sqlc.narg('expires_at')::timestamptz,
     status = CASE
       WHEN status = 'expired'
@@ -258,6 +338,8 @@ RETURNING
   target_port,
   remote_port,
   bandwidth_kbps,
+  bandwidth_mode,
+  bandwidth_weight,
   expires_at,
   status,
   created_at,
@@ -284,6 +366,8 @@ RETURNING
   target_port,
   remote_port,
   bandwidth_kbps,
+  bandwidth_mode,
+  bandwidth_weight,
   expires_at,
   status,
   created_at,
@@ -320,6 +404,8 @@ RETURNING
   target_port,
   remote_port,
   bandwidth_kbps,
+  bandwidth_mode,
+  bandwidth_weight,
   expires_at,
   status,
   created_at,
@@ -364,8 +450,14 @@ SELECT bandwidth_kbps, turn_bandwidth_kbps
 FROM accounts
 WHERE id = sqlc.arg('account_id')::text::uuid;
 
--- name: SumActiveEndpointBandwidth :one
-SELECT COALESCE(sum(e.bandwidth_kbps), 0)::bigint AS allocated_kbps
+-- name: GetAccountEndpointBandwidthUsage :one
+-- Quota aggregation for one account. Only fixed endpoints reserve from the pool;
+-- elastic endpoints reserve nothing and instead contribute weight to the shared
+-- remainder. The predicate is the same "effective active" set used by the
+-- effective-share arithmetic and the API snapshot.
+SELECT
+  COALESCE(sum(e.bandwidth_kbps) FILTER (WHERE e.bandwidth_mode = 'fixed'), 0)::bigint AS fixed_kbps,
+  COALESCE(sum(e.bandwidth_weight) FILTER (WHERE e.bandwidth_mode = 'elastic'), 0)::bigint AS elastic_weight_total
 FROM endpoints e
 WHERE e.account_id = sqlc.arg('account_id')::text::uuid
   AND e.status = 'active'

@@ -173,10 +173,11 @@ func TestResourcesRenderFrpcToml(t *testing.T) {
 	got := renderFrpcToml(
 		"tunnel.fde2e.com", 13790, true,
 		"11111111-2222-3333-4444-555555555555", "tunnel-11111111-2222-3333-4444-555555555555",
-		"app-alice-hiveowner", "tok\"en\\value", "127.0.0.1", 8788, "http", 0,
+		"app-alice-hiveowner", "tok\"en\\value", "127.0.0.1", 8788, "http", 0, 4000,
 	)
 	want := strings.Join([]string{
 		"# FDE2E 接入点配置（客户端：FRPC；令牌可在控制台详情页重新查看）",
+		"# 带宽：本次下发 4000 kbps（固定预留或弹性份额）；权重/其它接入点/预留变化需重连 frpc 生效",
 		`serverAddr = "tunnel.fde2e.com"`,
 		"serverPort = 13790",
 		"transport.tls.enable = true",
@@ -200,10 +201,11 @@ func TestResourcesRenderFrpcToml(t *testing.T) {
 	tcp := renderFrpcToml(
 		"tunnel.fde2e.com", 13790, true,
 		"11111111-2222-3333-4444-555555555555", "tunnel-11111111-2222-3333-4444-555555555555",
-		"app-alice-hiveowner", "tok\"en\\value", "10.0.0.5", 5432, "tcp", 20001,
+		"app-alice-hiveowner", "tok\"en\\value", "10.0.0.5", 5432, "tcp", 20001, 2500,
 	)
 	wantTCP := strings.Join([]string{
 		"# FDE2E 接入点配置（客户端：FRPC；令牌可在控制台详情页重新查看）",
+		"# 带宽：本次下发 2500 kbps（固定预留或弹性份额）；权重/其它接入点/预留变化需重连 frpc 生效",
 		`serverAddr = "tunnel.fde2e.com"`,
 		"serverPort = 13790",
 		"transport.tls.enable = true",

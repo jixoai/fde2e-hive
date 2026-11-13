@@ -2639,7 +2639,20 @@
         "additionalProperties": false,
         "properties": {
           "bandwidthKbps": {
-            "description": "本接入点带宽（默认 4000 kbps）",
+            "description": "固定预留带宽（kbps，默认 4000）；弹性模式必须省略或为 0",
+            "format": "int64",
+            "type": "integer"
+          },
+          "bandwidthMode": {
+            "description": "带宽分配模式：fixed（默认，固定预留）/ elastic（按权重共享剩余池）",
+            "enum": [
+              "fixed",
+              "elastic"
+            ],
+            "type": "string"
+          },
+          "bandwidthWeight": {
+            "description": "弹性权重（1–100，默认 1）；固定模式必须省略或为 1",
             "format": "int64",
             "type": "integer"
           },
@@ -2805,12 +2818,27 @@
         "additionalProperties": false,
         "properties": {
           "allocatedKbps": {
-            "description": "已分配给生效接入点的带宽（kbps）",
+            "description": "已固定预留的带宽（＝fixedKbps，保留字段；弹性接入点不占额度）",
             "format": "int64",
             "type": "integer"
           },
           "availableKbps": {
-            "description": "剩余可分配带宽（kbps）",
+            "description": "剩余可固定预留的带宽（kbps，＝elasticPoolKbps）",
+            "format": "int64",
+            "type": "integer"
+          },
+          "elasticPoolKbps": {
+            "description": "弹性共享池（总额度 − TURN 预留 − 固定预留，最小 0）",
+            "format": "int64",
+            "type": "integer"
+          },
+          "elasticWeightTotal": {
+            "description": "当前生效弹性接入点的权重之和",
+            "format": "int64",
+            "type": "integer"
+          },
+          "fixedKbps": {
+            "description": "已固定预留的带宽（kbps）",
             "format": "int64",
             "type": "integer"
           },
@@ -2828,6 +2856,9 @@
         "required": [
           "limitKbps",
           "allocatedKbps",
+          "fixedKbps",
+          "elasticPoolKbps",
+          "elasticWeightTotal",
           "turnKbps",
           "availableKbps"
         ],
@@ -2876,7 +2907,20 @@
         "additionalProperties": false,
         "properties": {
           "bandwidthKbps": {
-            "description": "本接入点带宽（kbps）",
+            "description": "固定带宽值（kbps）；弹性模式恒为 0，实际可用量见 effectiveBandwidthKbps",
+            "format": "int64",
+            "type": "integer"
+          },
+          "bandwidthMode": {
+            "description": "带宽分配模式：fixed＝固定预留；elastic＝按权重共享剩余池",
+            "enum": [
+              "fixed",
+              "elastic"
+            ],
+            "type": "string"
+          },
+          "bandwidthWeight": {
+            "description": "弹性权重（1–100）；固定模式恒为 1",
             "format": "int64",
             "type": "integer"
           },
@@ -2888,6 +2932,11 @@
             "description": "创建时间",
             "format": "date-time",
             "type": "string"
+          },
+          "effectiveBandwidthKbps": {
+            "description": "当前生效带宽（kbps）：fixed＝固定值；elastic＝共享池按权重的份额（随其它接入点变化）",
+            "format": "int64",
+            "type": "integer"
           },
           "expiresAt": {
             "description": "到期时间（null＝永不过期）",
@@ -3042,6 +3091,9 @@
           "publicUrl",
           "headerNames",
           "bandwidthKbps",
+          "bandwidthMode",
+          "bandwidthWeight",
+          "effectiveBandwidthKbps",
           "expiresAt",
           "createdAt",
           "revokedAt",
@@ -3052,6 +3104,11 @@
       "EndpointFrpcDTO": {
         "additionalProperties": false,
         "properties": {
+          "bandwidthKbps": {
+            "description": "本次配置下发的带宽上限（fixed＝固定预留；elastic＝渲染时份额）；变更需重连 frpc 生效",
+            "format": "int64",
+            "type": "integer"
+          },
           "fqdn": {
             "description": "接入点完整域名（TCP 模式下不参与路由）",
             "type": "string"
@@ -3123,7 +3180,8 @@
           "targetHost",
           "targetPort",
           "remotePort",
-          "publicUrl"
+          "publicUrl",
+          "bandwidthKbps"
         ],
         "type": "object"
       },
@@ -3160,17 +3218,36 @@
             "type": "integer"
           },
           "allocatedKbps": {
-            "description": "已分配给生效接入点的带宽",
+            "description": "已固定预留的带宽（＝fixedAllocatedKbps，保留字段）",
             "format": "int64",
             "type": "integer"
           },
           "availableKbps": {
-            "description": "剩余可分配带宽",
+            "description": "剩余可固定预留的带宽（＝elasticPoolKbps）",
             "format": "int64",
             "type": "integer"
           },
+          "bandwidthModes": {
+            "description": "带宽分配模式：fixed＝固定预留；elastic＝按权重共享剩余池",
+            "items": {
+              "enum": [
+                "fixed",
+                "elastic"
+              ],
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
           "defaultBandwidthKbps": {
-            "description": "新接入点默认带宽",
+            "description": "固定模式新接入点默认带宽（弹性模式不使用）",
+            "format": "int64",
+            "type": "integer"
+          },
+          "defaultBandwidthWeight": {
+            "description": "弹性模式默认权重",
             "format": "int64",
             "type": "integer"
           },
@@ -3178,9 +3255,24 @@
             "$ref": "#/components/schemas/EndpointTargetDTO",
             "description": "隧道模式默认目标"
           },
+          "elasticPoolKbps": {
+            "description": "弹性共享池（总额度 − TURN 预留 − 固定预留，最小 0）",
+            "format": "int64",
+            "type": "integer"
+          },
+          "elasticWeightTotal": {
+            "description": "当前生效弹性接入点的权重之和",
+            "format": "int64",
+            "type": "integer"
+          },
           "example": {
             "description": "fqdn 预览示例（label 已含账号后缀）",
             "type": "string"
+          },
+          "fixedAllocatedKbps": {
+            "description": "已固定预留的带宽（弹性接入点不占额度）",
+            "format": "int64",
+            "type": "integer"
           },
           "frps": {
             "$ref": "#/components/schemas/EndpointFrpsDTO",
@@ -3195,7 +3287,12 @@
             "type": "string"
           },
           "maxBandwidthKbps": {
-            "description": "单接入点最大带宽",
+            "description": "固定带宽最大预留（弹性模式不使用）",
+            "format": "int64",
+            "type": "integer"
+          },
+          "maxBandwidthWeight": {
+            "description": "弹性权重上限（1–该值）",
             "format": "int64",
             "type": "integer"
           },
@@ -3215,7 +3312,7 @@
             "type": "integer"
           },
           "minBandwidthKbps": {
-            "description": "单接入点最小带宽",
+            "description": "固定带宽最小预留（弹性模式不使用）",
             "format": "int64",
             "type": "integer"
           },
@@ -3314,12 +3411,18 @@
           "tunnelProtocols",
           "tcpPortRange",
           "pathModes",
+          "bandwidthModes",
           "defaultBandwidthKbps",
           "minBandwidthKbps",
           "maxBandwidthKbps",
+          "defaultBandwidthWeight",
+          "maxBandwidthWeight",
           "accountBandwidthKbps",
           "turnBandwidthKbps",
           "allocatedKbps",
+          "fixedAllocatedKbps",
+          "elasticPoolKbps",
+          "elasticWeightTotal",
           "availableKbps",
           "maxHeaders",
           "maxHeaderValueBytes",
@@ -4189,7 +4292,20 @@
         "additionalProperties": false,
         "properties": {
           "bandwidthKbps": {
-            "description": "本接入点带宽",
+            "description": "固定预留带宽（kbps）；弹性模式下只允许 0",
+            "format": "int64",
+            "type": "integer"
+          },
+          "bandwidthMode": {
+            "description": "带宽分配模式（切换即可只改模式：转固定时未给 bandwidthKbps 用默认 4000；转弹性时固定带宽清零）",
+            "enum": [
+              "fixed",
+              "elastic"
+            ],
+            "type": "string"
+          },
+          "bandwidthWeight": {
+            "description": "弹性权重（1–100）；固定模式只允许 1",
             "format": "int64",
             "type": "integer"
           },
@@ -4358,7 +4474,7 @@
             "type": "integer"
           },
           "allocatedKbps": {
-            "description": "已分配给生效接入点的带宽（kbps）",
+            "description": "已固定预留的接入点带宽（kbps；弹性接入点不占额度）",
             "format": "int64",
             "type": "integer"
           },
@@ -4419,7 +4535,7 @@
             "type": "integer"
           },
           "allocatedKbps": {
-            "description": "已分配给生效接入点的带宽（kbps）",
+            "description": "已固定预留的接入点带宽（kbps；弹性接入点不占额度）",
             "format": "int64",
             "type": "integer"
           },
@@ -9242,7 +9358,7 @@
         ]
       },
       "post": {
-        "description": "代理模式校验 http(s) 目标（SSRF/路径穿越/query/fragment）与自定义请求头（值加密）；隧道模式校验本地目标并返回一次性令牌与 frpc 配置（HTTP 或 TCP；TCP 由服务端在端口段内分配 remotePort）。带宽在账号额度内原子校验。",
+        "description": "代理模式校验 http(s) 目标（SSRF/路径穿越/query/fragment）与自定义请求头（值加密）；隧道模式校验本地目标并返回令牌与 frpc 配置（HTTP 或 TCP；TCP 由服务端在端口段内分配 remotePort）。带宽两种分配：fixed（默认）在账号固定额度内原子校验，超额 409 E_BANDWIDTH_EXHAUSTED；elastic 只配权重（1–100），不占额度，按权重共享剩余池。",
         "operationId": "endpoints-create",
         "requestBody": {
           "content": {
@@ -9353,7 +9469,7 @@
     },
     "/api/endpoints/bandwidth": {
       "get": {
-        "description": "返回账号带宽额度、生效接入点已分配带宽、TURN 预留与剩余可分配量（kbps）。",
+        "description": "返回账号带宽额度、固定已预留（allocatedKbps/fixedKbps）、弹性共享池（elasticPoolKbps）、弹性权重和与 TURN 预留（kbps）。共享池＝总额度 − TURN 预留 − 固定预留；弹性接入点不占额度。",
         "operationId": "endpoints-bandwidth-get",
         "responses": {
           "200": {
@@ -9414,7 +9530,7 @@
         ]
       },
       "put": {
-        "description": "原子校验 Σ(生效接入点) + TURN 预留 ≤ 账号额度；超额 409 E_BANDWIDTH_EXHAUSTED。",
+        "description": "原子校验 Σ(fixed 接入点) + TURN 预留 ≤ 账号额度（弹性接入点不参与）；超额 409 E_BANDWIDTH_EXHAUSTED。",
         "operationId": "endpoints-bandwidth-update",
         "requestBody": {
           "content": {
@@ -9517,7 +9633,7 @@
     },
     "/api/endpoints/options": {
       "get": {
-        "description": "返回站点根域、label 规则与保留字、模式/协议/路径模式、带宽额度与剩余量、隧道默认目标与官方 frps 信息；前端不得硬编码这些规则。",
+        "description": "返回站点根域、label 规则与保留字、模式/协议/路径模式、带宽分配模式（fixed 固定预留 / elastic 权重共享剩余池）与额度快照（固定已预留、弹性共享池、弹性权重和）、隧道默认目标与官方 frps 信息；前端不得硬编码这些规则。",
         "operationId": "endpoints-options",
         "responses": {
           "200": {
@@ -9673,7 +9789,7 @@
         ]
       },
       "patch": {
-        "description": "可改协议/目标/路径模式/自定义头/带宽/到期；label 与 mode 不可改（改名＝吊销后重建）。隧道修改需重启 frpc 生效。",
+        "description": "可改协议/目标/路径模式/自定义头/带宽分配（模式/权重/固定值）/到期；label 与 mode 不可改（改名＝吊销后重建）。fixed→elastic 释放预留，elastic→fixed 重新校验固定额度。隧道修改需重启 frpc 生效（含带宽分配变化）。",
         "operationId": "endpoints-update",
         "parameters": [
           {

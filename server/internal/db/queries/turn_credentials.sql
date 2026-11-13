@@ -65,6 +65,9 @@ WHERE account_id = sqlc.arg('account_id')::text::uuid
 -- name: GetTurnCredentialAuth :one
 -- Dataplane AuthHandler read: credential lifecycle + account lifecycle + the
 -- current bandwidth reservation. A missing row is a denial.
+-- allocated_kbps counts fixed endpoint reservations only: elastic endpoints
+-- reserve nothing (they share the remainder after TURN and fixed), so they can
+-- never push the TURN reservation out of the account pool.
 SELECT
   c.account_id::text AS account_id,
   c.username,
@@ -77,6 +80,7 @@ SELECT
     SELECT sum(e.bandwidth_kbps)
     FROM endpoints e
     WHERE e.account_id = a.id
+      AND e.bandwidth_mode = 'fixed'
       AND e.status = 'active'
       AND (e.expires_at IS NULL OR e.expires_at > now())
   ), 0)::bigint AS allocated_kbps
@@ -102,6 +106,7 @@ WHERE c.username IN (SELECT unnest(sqlc.arg('usernames')::text[]));
 -- Bandwidth-only snapshot. Issuance is not metered: the account TURN bandwidth
 -- reservation (turn_bandwidth_kbps) is the single limit, enforced by the
 -- dataplane token bucket. turn_leases is retained as legacy schema only.
+-- allocated_kbps is the fixed endpoint reservations (elastic reserves nothing).
 SELECT
   a.bandwidth_kbps,
   a.turn_bandwidth_kbps,
@@ -109,6 +114,7 @@ SELECT
     SELECT sum(e.bandwidth_kbps)
     FROM endpoints e
     WHERE e.account_id = a.id
+      AND e.bandwidth_mode = 'fixed'
       AND e.status = 'active'
       AND (e.expires_at IS NULL OR e.expires_at > now())
   ), 0)::bigint AS allocated_kbps,

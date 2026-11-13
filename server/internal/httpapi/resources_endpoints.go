@@ -14,6 +14,7 @@ import (
 
 	"github.com/jixoai/fde2e-hive/server/internal/apierr"
 	"github.com/jixoai/fde2e-hive/server/internal/audit"
+	"github.com/jixoai/fde2e-hive/server/internal/bandwidth"
 	"github.com/jixoai/fde2e-hive/server/internal/db/sqlcgen"
 	"github.com/jixoai/fde2e-hive/server/internal/edge/site"
 	"github.com/jixoai/fde2e-hive/server/internal/endpointcrypto"
@@ -47,6 +48,11 @@ type endpointFrpcDTO struct {
 	TargetPort    int    `json:"targetPort" doc:"用户本地服务端口"`
 	RemotePort    *int   `json:"remotePort" doc:"TCP 隧道公网端口（仅 TCP）"`
 	PublicURL     string `json:"publicUrl" doc:"公网访问地址（tcp://host:port 或 https://fqdn）"`
+	// BandwidthKbps is the cap this configuration currently advertises: the
+	// fixed reservation, or the elastic share valid at render time. frps builds
+	// the limiter at proxy registration, so allocation changes take effect on
+	// the next frpc reconnect.
+	BandwidthKbps int `json:"bandwidthKbps" doc:"本次配置下发的带宽上限（fixed＝固定预留；elastic＝渲染时份额）；变更需重连 frpc 生效"`
 }
 
 type endpointDTO struct {
@@ -63,21 +69,28 @@ type endpointDTO struct {
 	// client at all (empty string). Presentation layers should label a tunnel
 	// by Client (FRPC), not by Protocol (HTTP), because the protocol only
 	// describes the frp proxy type.
-	Client           string           `json:"client" doc:"客户端形态：tunnel 为 frpc；proxy 无客户端（空串）"`
-	Status           string           `json:"status" enum:"active,revoked,expired" doc:"状态（已按到期时间派生）"`
-	TargetURL        *string          `json:"targetUrl" doc:"代理模式的上游 URL（隧道模式为 null）"`
-	UpstreamPathMode string           `json:"upstreamPathMode" enum:"prefix,strip" doc:"代理路径拼接模式"`
-	TargetHost       *string          `json:"targetHost" doc:"隧道目标 host（代理模式为 null）"`
-	TargetPort       *int             `json:"targetPort" doc:"隧道目标端口（代理模式为 null）"`
-	RemotePort       *int             `json:"remotePort" doc:"TCP 隧道公网端口（仅 tunnel+tcp）"`
-	PublicURL        string           `json:"publicUrl" doc:"公网访问地址（TCP 为 tcp://host:port，其余为 https://fqdn）"`
-	HeaderNames      []string         `json:"headerNames" doc:"自定义请求头名称（值永不回显）"`
-	BandwidthKbps    int              `json:"bandwidthKbps" doc:"本接入点带宽（kbps）"`
-	ExpiresAt        *time.Time       `json:"expiresAt" doc:"到期时间（null＝永不过期）"`
-	CreatedAt        time.Time        `json:"createdAt" doc:"创建时间"`
-	RevokedAt        *time.Time       `json:"revokedAt" doc:"吊销时间（未吊销为 null）"`
-	LastSeenAt       *time.Time       `json:"lastSeenAt" doc:"最近一次隧道连接时间"`
-	Frpc             *endpointFrpcDTO `json:"frpc,omitempty" doc:"隧道连接参数（不含凭据）"`
+	Client           string   `json:"client" doc:"客户端形态：tunnel 为 frpc；proxy 无客户端（空串）"`
+	Status           string   `json:"status" enum:"active,revoked,expired" doc:"状态（已按到期时间派生）"`
+	TargetURL        *string  `json:"targetUrl" doc:"代理模式的上游 URL（隧道模式为 null）"`
+	UpstreamPathMode string   `json:"upstreamPathMode" enum:"prefix,strip" doc:"代理路径拼接模式"`
+	TargetHost       *string  `json:"targetHost" doc:"隧道目标 host（代理模式为 null）"`
+	TargetPort       *int     `json:"targetPort" doc:"隧道目标端口（代理模式为 null）"`
+	RemotePort       *int     `json:"remotePort" doc:"TCP 隧道公网端口（仅 tunnel+tcp）"`
+	PublicURL        string   `json:"publicUrl" doc:"公网访问地址（TCP 为 tcp://host:port，其余为 https://fqdn）"`
+	HeaderNames      []string `json:"headerNames" doc:"自定义请求头名称（值永不回显）"`
+	BandwidthKbps    int      `json:"bandwidthKbps" doc:"固定带宽值（kbps）；弹性模式恒为 0，实际可用量见 effectiveBandwidthKbps"`
+	BandwidthMode    string   `json:"bandwidthMode" enum:"fixed,elastic" doc:"带宽分配模式：fixed＝固定预留；elastic＝按权重共享剩余池"`
+	BandwidthWeight  int      `json:"bandwidthWeight" doc:"弹性权重（1–100）；固定模式恒为 1"`
+	// EffectiveBandwidthKbps is the cap this endpoint may use right now: the
+	// fixed reservation, or the elastic share of the pool after TURN and every
+	// fixed reservation. Recalculated on every read, so it follows changes made
+	// to sibling endpoints.
+	EffectiveBandwidthKbps int              `json:"effectiveBandwidthKbps" doc:"当前生效带宽（kbps）：fixed＝固定值；elastic＝共享池按权重的份额（随其它接入点变化）"`
+	ExpiresAt              *time.Time       `json:"expiresAt" doc:"到期时间（null＝永不过期）"`
+	CreatedAt              time.Time        `json:"createdAt" doc:"创建时间"`
+	RevokedAt              *time.Time       `json:"revokedAt" doc:"吊销时间（未吊销为 null）"`
+	LastSeenAt             *time.Time       `json:"lastSeenAt" doc:"最近一次隧道连接时间"`
+	Frpc                   *endpointFrpcDTO `json:"frpc,omitempty" doc:"隧道连接参数（不含凭据）"`
 }
 
 type endpointsPageResponse struct {
@@ -157,29 +170,35 @@ type tcpPortRangeDTO struct {
 }
 
 type endpointOptionsDTO struct {
-	SiteDomain           string            `json:"siteDomain" doc:"站点根域"`
-	LabelPattern         string            `json:"labelPattern" doc:"label 正则（前端只做提示，服务端为准）"`
-	MaxLabelLength       int               `json:"maxLabelLength" doc:"label 最大长度"`
-	ReservedLabels       []string          `json:"reservedLabels" doc:"保留 label（创建时拒绝）"`
-	Modes                []string          `json:"modes" enum:"proxy,tunnel" doc:"可选接入模式"`
-	Protocols            []string          `json:"protocols" enum:"http,https,tcp" doc:"可选协议"`
-	TunnelProtocols      []string          `json:"tunnelProtocols" enum:"http,tcp" doc:"隧道模式可用协议（前端按此渲染，不只依赖 protocols）"`
-	TCPPortRange         tcpPortRangeDTO   `json:"tcpPortRange" doc:"TCP 隧道公网端口段（仅 tunnelProtocols 含 tcp 时有效）"`
-	PathModes            []string          `json:"pathModes" enum:"prefix,strip" doc:"代理路径拼接模式"`
-	DefaultBandwidthKbps int               `json:"defaultBandwidthKbps" doc:"新接入点默认带宽"`
-	MinBandwidthKbps     int               `json:"minBandwidthKbps" doc:"单接入点最小带宽"`
-	MaxBandwidthKbps     int               `json:"maxBandwidthKbps" doc:"单接入点最大带宽"`
-	AccountBandwidthKbps int               `json:"accountBandwidthKbps" doc:"账号带宽总额度"`
-	TurnBandwidthKbps    int               `json:"turnBandwidthKbps" doc:"TURN 预留带宽"`
-	AllocatedKbps        int64             `json:"allocatedKbps" doc:"已分配给生效接入点的带宽"`
-	AvailableKbps        int64             `json:"availableKbps" doc:"剩余可分配带宽"`
-	MaxHeaders           int               `json:"maxHeaders" doc:"每接入点最大自定义头数量"`
-	MaxHeaderValueBytes  int               `json:"maxHeaderValueBytes" doc:"单个自定义头值的最大字节数"`
-	DefaultTarget        endpointTargetDTO `json:"defaultTarget" doc:"隧道模式默认目标"`
-	Frps                 endpointFrpsDTO   `json:"frps" doc:"官方 frps 连接信息"`
-	Username             string            `json:"username" doc:"当前账号用户名"`
-	LabelSuffix          string            `json:"labelSuffix" doc:"公网地址自动追加的账号后缀（label 后直接拼接，例如 -hiveowner）"`
-	Example              string            `json:"example" doc:"fqdn 预览示例（label 已含账号后缀）"`
+	SiteDomain             string            `json:"siteDomain" doc:"站点根域"`
+	LabelPattern           string            `json:"labelPattern" doc:"label 正则（前端只做提示，服务端为准）"`
+	MaxLabelLength         int               `json:"maxLabelLength" doc:"label 最大长度"`
+	ReservedLabels         []string          `json:"reservedLabels" doc:"保留 label（创建时拒绝）"`
+	Modes                  []string          `json:"modes" enum:"proxy,tunnel" doc:"可选接入模式"`
+	Protocols              []string          `json:"protocols" enum:"http,https,tcp" doc:"可选协议"`
+	TunnelProtocols        []string          `json:"tunnelProtocols" enum:"http,tcp" doc:"隧道模式可用协议（前端按此渲染，不只依赖 protocols）"`
+	TCPPortRange           tcpPortRangeDTO   `json:"tcpPortRange" doc:"TCP 隧道公网端口段（仅 tunnelProtocols 含 tcp 时有效）"`
+	PathModes              []string          `json:"pathModes" enum:"prefix,strip" doc:"代理路径拼接模式"`
+	BandwidthModes         []string          `json:"bandwidthModes" enum:"fixed,elastic" doc:"带宽分配模式：fixed＝固定预留；elastic＝按权重共享剩余池"`
+	DefaultBandwidthKbps   int               `json:"defaultBandwidthKbps" doc:"固定模式新接入点默认带宽（弹性模式不使用）"`
+	MinBandwidthKbps       int               `json:"minBandwidthKbps" doc:"固定带宽最小预留（弹性模式不使用）"`
+	MaxBandwidthKbps       int               `json:"maxBandwidthKbps" doc:"固定带宽最大预留（弹性模式不使用）"`
+	DefaultBandwidthWeight int               `json:"defaultBandwidthWeight" doc:"弹性模式默认权重"`
+	MaxBandwidthWeight     int               `json:"maxBandwidthWeight" doc:"弹性权重上限（1–该值）"`
+	AccountBandwidthKbps   int               `json:"accountBandwidthKbps" doc:"账号带宽总额度"`
+	TurnBandwidthKbps      int               `json:"turnBandwidthKbps" doc:"TURN 预留带宽"`
+	AllocatedKbps          int64             `json:"allocatedKbps" doc:"已固定预留的带宽（＝fixedAllocatedKbps，保留字段）"`
+	FixedAllocatedKbps     int64             `json:"fixedAllocatedKbps" doc:"已固定预留的带宽（弹性接入点不占额度）"`
+	ElasticPoolKbps        int64             `json:"elasticPoolKbps" doc:"弹性共享池（总额度 − TURN 预留 − 固定预留，最小 0）"`
+	ElasticWeightTotal     int64             `json:"elasticWeightTotal" doc:"当前生效弹性接入点的权重之和"`
+	AvailableKbps          int64             `json:"availableKbps" doc:"剩余可固定预留的带宽（＝elasticPoolKbps）"`
+	MaxHeaders             int               `json:"maxHeaders" doc:"每接入点最大自定义头数量"`
+	MaxHeaderValueBytes    int               `json:"maxHeaderValueBytes" doc:"单个自定义头值的最大字节数"`
+	DefaultTarget          endpointTargetDTO `json:"defaultTarget" doc:"隧道模式默认目标"`
+	Frps                   endpointFrpsDTO   `json:"frps" doc:"官方 frps 连接信息"`
+	Username               string            `json:"username" doc:"当前账号用户名"`
+	LabelSuffix            string            `json:"labelSuffix" doc:"公网地址自动追加的账号后缀（label 后直接拼接，例如 -hiveowner）"`
+	Example                string            `json:"example" doc:"fqdn 预览示例（label 已含账号后缀）"`
 }
 
 type endpointOptionsOutput struct {
@@ -187,10 +206,15 @@ type endpointOptionsOutput struct {
 }
 
 type endpointBandwidthDTO struct {
-	LimitKbps     int64 `json:"limitKbps" doc:"账号带宽总额度（kbps）"`
-	AllocatedKbps int64 `json:"allocatedKbps" doc:"已分配给生效接入点的带宽（kbps）"`
-	TurnKbps      int64 `json:"turnKbps" doc:"TURN 预留带宽（kbps）"`
-	AvailableKbps int64 `json:"availableKbps" doc:"剩余可分配带宽（kbps）"`
+	LimitKbps int64 `json:"limitKbps" doc:"账号带宽总额度（kbps）"`
+	// AllocatedKbps and FixedKbps carry the same number; AllocatedKbps is kept
+	// for compatibility with earlier clients, FixedKbps names the semantics.
+	AllocatedKbps      int64 `json:"allocatedKbps" doc:"已固定预留的带宽（＝fixedKbps，保留字段；弹性接入点不占额度）"`
+	FixedKbps          int64 `json:"fixedKbps" doc:"已固定预留的带宽（kbps）"`
+	ElasticPoolKbps    int64 `json:"elasticPoolKbps" doc:"弹性共享池（总额度 − TURN 预留 − 固定预留，最小 0）"`
+	ElasticWeightTotal int64 `json:"elasticWeightTotal" doc:"当前生效弹性接入点的权重之和"`
+	TurnKbps           int64 `json:"turnKbps" doc:"TURN 预留带宽（kbps）"`
+	AvailableKbps      int64 `json:"availableKbps" doc:"剩余可固定预留的带宽（kbps，＝elasticPoolKbps）"`
 }
 
 type endpointBandwidthOutput struct {
@@ -221,7 +245,9 @@ type createEndpointInput struct {
 		TargetHost       string            `json:"targetHost,omitempty" doc:"隧道模式：本地服务 host"`
 		TargetPort       *int              `json:"targetPort,omitempty" doc:"隧道模式：本地服务端口"`
 		Headers          map[string]string `json:"headers,omitempty" doc:"代理模式：自定义请求头（值加密存储，只回显名称）"`
-		BandwidthKbps    *int              `json:"bandwidthKbps,omitempty" doc:"本接入点带宽（默认 4000 kbps）"`
+		BandwidthMode    string            `json:"bandwidthMode,omitempty" enum:"fixed,elastic" doc:"带宽分配模式：fixed（默认，固定预留）/ elastic（按权重共享剩余池）"`
+		BandwidthKbps    *int              `json:"bandwidthKbps,omitempty" doc:"固定预留带宽（kbps，默认 4000）；弹性模式必须省略或为 0"`
+		BandwidthWeight  *int              `json:"bandwidthWeight,omitempty" doc:"弹性权重（1–100，默认 1）；固定模式必须省略或为 1"`
 		ExpiresAt        *time.Time        `json:"expiresAt,omitempty" doc:"到期时间（省略/null＝永不过期；过去时间拒绝）"`
 	}
 }
@@ -272,7 +298,9 @@ type updateEndpointInput struct {
 		TargetHost       *string            `json:"targetHost,omitempty" doc:"隧道模式：本地 host"`
 		TargetPort       *int               `json:"targetPort,omitempty" doc:"隧道模式：本地端口"`
 		Headers          *map[string]string `json:"headers,omitempty" doc:"代理模式：整体替换自定义头（{} 清空；省略不改）"`
-		BandwidthKbps    *int               `json:"bandwidthKbps,omitempty" doc:"本接入点带宽"`
+		BandwidthMode    *string            `json:"bandwidthMode,omitempty" enum:"fixed,elastic" doc:"带宽分配模式（切换即可只改模式：转固定时未给 bandwidthKbps 用默认 4000；转弹性时固定带宽清零）"`
+		BandwidthKbps    *int               `json:"bandwidthKbps,omitempty" doc:"固定预留带宽（kbps）；弹性模式下只允许 0"`
+		BandwidthWeight  *int               `json:"bandwidthWeight,omitempty" doc:"弹性权重（1–100）；固定模式只允许 1"`
 		ExpiresAt        optionalTimestamp  `json:"expiresAt,omitempty" doc:"到期时间（null＝永不过期；字段省略＝保持不变）"`
 	}
 }
@@ -293,7 +321,7 @@ func registerEndpointOperations(humaAPI huma.API, res *resourcesAPI) {
 		Method:      http.MethodGet,
 		Path:        "/api/endpoints/options",
 		Summary:     "接入点选项（单一信源）",
-		Description: "返回站点根域、label 规则与保留字、模式/协议/路径模式、带宽额度与剩余量、隧道默认目标与官方 frps 信息；前端不得硬编码这些规则。",
+		Description: "返回站点根域、label 规则与保留字、模式/协议/路径模式、带宽分配模式（fixed 固定预留 / elastic 权重共享剩余池）与额度快照（固定已预留、弹性共享池、弹性权重和）、隧道默认目标与官方 frps 信息；前端不得硬编码这些规则。",
 		Tags:        []string{"resources", "endpoints"},
 		Errors:      []int{401, 403, 500, 503},
 	}, res.endpointOptions)
@@ -313,7 +341,7 @@ func registerEndpointOperations(humaAPI huma.API, res *resourcesAPI) {
 		Method:        http.MethodPost,
 		Path:          "/api/endpoints",
 		Summary:       "创建接入点",
-		Description:   "代理模式校验 http(s) 目标（SSRF/路径穿越/query/fragment）与自定义请求头（值加密）；隧道模式校验本地目标并返回一次性令牌与 frpc 配置（HTTP 或 TCP；TCP 由服务端在端口段内分配 remotePort）。带宽在账号额度内原子校验。",
+		Description:   "代理模式校验 http(s) 目标（SSRF/路径穿越/query/fragment）与自定义请求头（值加密）；隧道模式校验本地目标并返回令牌与 frpc 配置（HTTP 或 TCP；TCP 由服务端在端口段内分配 remotePort）。带宽两种分配：fixed（默认）在账号固定额度内原子校验，超额 409 E_BANDWIDTH_EXHAUSTED；elastic 只配权重（1–100），不占额度，按权重共享剩余池。",
 		Tags:          []string{"resources", "endpoints"},
 		DefaultStatus: http.StatusCreated,
 		Middlewares:   noStore,
@@ -335,7 +363,7 @@ func registerEndpointOperations(humaAPI huma.API, res *resourcesAPI) {
 		Method:      http.MethodPatch,
 		Path:        "/api/endpoints/{id}",
 		Summary:     "修改接入点",
-		Description: "可改协议/目标/路径模式/自定义头/带宽/到期；label 与 mode 不可改（改名＝吊销后重建）。隧道修改需重启 frpc 生效。",
+		Description: "可改协议/目标/路径模式/自定义头/带宽分配（模式/权重/固定值）/到期；label 与 mode 不可改（改名＝吊销后重建）。fixed→elastic 释放预留，elastic→fixed 重新校验固定额度。隧道修改需重启 frpc 生效（含带宽分配变化）。",
 		Tags:        []string{"resources", "endpoints"},
 		Errors:      []int{400, 401, 403, 404, 409, 500, 503},
 	}, res.updateEndpoint)
@@ -387,7 +415,7 @@ func registerEndpointOperations(humaAPI huma.API, res *resourcesAPI) {
 		Method:      http.MethodGet,
 		Path:        "/api/endpoints/bandwidth",
 		Summary:     "账号带宽分配总览",
-		Description: "返回账号带宽额度、生效接入点已分配带宽、TURN 预留与剩余可分配量（kbps）。",
+		Description: "返回账号带宽额度、固定已预留（allocatedKbps/fixedKbps）、弹性共享池（elasticPoolKbps）、弹性权重和与 TURN 预留（kbps）。共享池＝总额度 − TURN 预留 − 固定预留；弹性接入点不占额度。",
 		Tags:        []string{"resources", "endpoints"},
 		Errors:      []int{401, 403, 500, 503},
 	}, res.getEndpointBandwidth)
@@ -397,7 +425,7 @@ func registerEndpointOperations(humaAPI huma.API, res *resourcesAPI) {
 		Method:      http.MethodPut,
 		Path:        "/api/endpoints/bandwidth",
 		Summary:     "调整 TURN 预留带宽",
-		Description: "原子校验 Σ(生效接入点) + TURN 预留 ≤ 账号额度；超额 409 E_BANDWIDTH_EXHAUSTED。",
+		Description: "原子校验 Σ(fixed 接入点) + TURN 预留 ≤ 账号额度（弹性接入点不参与）；超额 409 E_BANDWIDTH_EXHAUSTED。",
 		Tags:        []string{"resources", "endpoints"},
 		Errors:      []int{400, 401, 403, 409, 500, 503},
 	}, res.updateEndpointBandwidth)
@@ -422,10 +450,15 @@ type endpointRecord struct {
 	TargetPort       *int32
 	RemotePort       *int32
 	BandwidthKbps    int32
-	ExpiresAt        pgtype.Timestamptz
-	CreatedAt        pgtype.Timestamptz
-	RevokedAt        pgtype.Timestamptz
-	LastSeenAt       pgtype.Timestamptz
+	BandwidthMode    string
+	BandwidthWeight  int32
+	// EffectiveBandwidthKbps is the currently valid cap (fixed reservation or
+	// elastic share). Reads always come from the effective-active aggregation.
+	EffectiveBandwidthKbps int32
+	ExpiresAt              pgtype.Timestamptz
+	CreatedAt              pgtype.Timestamptz
+	RevokedAt              pgtype.Timestamptz
+	LastSeenAt             pgtype.Timestamptz
 }
 
 func endpointRecordFromListRow(row sqlcgen.ListEndpointsRow) endpointRecord {
@@ -435,8 +468,11 @@ func endpointRecordFromListRow(row sqlcgen.ListEndpointsRow) endpointRecord {
 		Status: row.EffectiveStatus, TargetURL: row.TargetUrl,
 		UpstreamPathMode: row.UpstreamPathMode, TargetHost: row.TargetHost,
 		TargetPort: row.TargetPort, RemotePort: row.RemotePort,
-		BandwidthKbps: row.BandwidthKbps,
-		ExpiresAt:     row.ExpiresAt, CreatedAt: row.CreatedAt,
+		BandwidthKbps:          row.BandwidthKbps,
+		BandwidthMode:          row.BandwidthMode,
+		BandwidthWeight:        row.BandwidthWeight,
+		EffectiveBandwidthKbps: row.EffectiveBandwidthKbps,
+		ExpiresAt:              row.ExpiresAt, CreatedAt: row.CreatedAt,
 		RevokedAt: row.RevokedAt, LastSeenAt: row.LastSeenAt,
 	}
 }
@@ -448,8 +484,11 @@ func endpointRecordFromDetailRow(row sqlcgen.GetEndpointByIDRow) endpointRecord 
 		Status: row.EffectiveStatus, TargetURL: row.TargetUrl,
 		UpstreamPathMode: row.UpstreamPathMode, TargetHost: row.TargetHost,
 		TargetPort: row.TargetPort, RemotePort: row.RemotePort,
-		BandwidthKbps: row.BandwidthKbps,
-		ExpiresAt:     row.ExpiresAt, CreatedAt: row.CreatedAt,
+		BandwidthKbps:          row.BandwidthKbps,
+		BandwidthMode:          row.BandwidthMode,
+		BandwidthWeight:        row.BandwidthWeight,
+		EffectiveBandwidthKbps: row.EffectiveBandwidthKbps,
+		ExpiresAt:              row.ExpiresAt, CreatedAt: row.CreatedAt,
 		RevokedAt: row.RevokedAt, LastSeenAt: row.LastSeenAt,
 	}
 }
@@ -481,28 +520,31 @@ func (r *resourcesAPI) renderEndpoint(rec endpointRecord, headerNames []string) 
 		client = "frpc"
 	}
 	dto := endpointDTO{
-		ID:               rec.ID,
-		UserID:           rec.AccountID,
-		Username:         usernamePtr,
-		Label:            rec.Label,
-		Fqdn:             rec.Fqdn,
-		URL:              publicURL,
-		PublicURL:        publicURL,
-		Mode:             rec.Mode,
-		Protocol:         rec.Protocol,
-		Client:           client,
-		Status:           rec.Status,
-		TargetURL:        rec.TargetURL,
-		UpstreamPathMode: rec.UpstreamPathMode,
-		TargetHost:       rec.TargetHost,
-		TargetPort:       targetPort,
-		RemotePort:       remotePort,
-		HeaderNames:      names,
-		BandwidthKbps:    int(rec.BandwidthKbps),
-		ExpiresAt:        timePtr(rec.ExpiresAt),
-		CreatedAt:        rec.CreatedAt.Time,
-		RevokedAt:        timePtr(rec.RevokedAt),
-		LastSeenAt:       timePtr(rec.LastSeenAt),
+		ID:                     rec.ID,
+		UserID:                 rec.AccountID,
+		Username:               usernamePtr,
+		Label:                  rec.Label,
+		Fqdn:                   rec.Fqdn,
+		URL:                    publicURL,
+		PublicURL:              publicURL,
+		Mode:                   rec.Mode,
+		Protocol:               rec.Protocol,
+		Client:                 client,
+		Status:                 rec.Status,
+		TargetURL:              rec.TargetURL,
+		UpstreamPathMode:       rec.UpstreamPathMode,
+		TargetHost:             rec.TargetHost,
+		TargetPort:             targetPort,
+		RemotePort:             remotePort,
+		HeaderNames:            names,
+		BandwidthKbps:          int(rec.BandwidthKbps),
+		BandwidthMode:          bandwidthModeOrDefault(rec.BandwidthMode),
+		BandwidthWeight:        bandwidthWeightOrDefault(rec.BandwidthWeight),
+		EffectiveBandwidthKbps: int(rec.EffectiveBandwidthKbps),
+		ExpiresAt:              timePtr(rec.ExpiresAt),
+		CreatedAt:              rec.CreatedAt.Time,
+		RevokedAt:              timePtr(rec.RevokedAt),
+		LastSeenAt:             timePtr(rec.LastSeenAt),
 	}
 	if rec.Mode == site.ModeTunnel && rec.TargetHost != nil && targetPort != nil {
 		subdomain := endpointSubdomain(rec.Fqdn)
@@ -523,9 +565,26 @@ func (r *resourcesAPI) renderEndpoint(rec endpointRecord, headerNames []string) 
 			TargetPort:    *targetPort,
 			RemotePort:    remotePort,
 			PublicURL:     publicURL,
+			BandwidthKbps: int(rec.EffectiveBandwidthKbps),
 		}
 	}
 	return dto
+}
+
+// bandwidthModeOrDefault normalises a zero value (test fixtures / legacy
+// records built before the mode existed) to the product default.
+func bandwidthModeOrDefault(mode string) string {
+	if mode == "" {
+		return bandwidth.ModeFixed
+	}
+	return mode
+}
+
+func bandwidthWeightOrDefault(weight int32) int {
+	if weight <= 0 {
+		return bandwidth.DefaultWeight
+	}
+	return int(weight)
 }
 
 // endpointPublicURL is the address a user should dial. TCP tunnels use the
@@ -578,7 +637,7 @@ func (r *resourcesAPI) endpointOptions(ctx context.Context, _ *struct{}) (*endpo
 	if sessionErr != nil {
 		return nil, sessionErr
 	}
-	bandwidth, usageErr := r.bandwidthSnapshot(ctx, snap.AccountID)
+	bandwidthSnapshot, usageErr := r.bandwidthSnapshot(ctx, r.api.queries, snap.AccountID)
 	if usageErr != nil {
 		return nil, internalError(r.api.logger, "read endpoint bandwidth options", usageErr)
 	}
@@ -599,16 +658,22 @@ func (r *resourcesAPI) endpointOptions(ctx context.Context, _ *struct{}) (*endpo
 			Count: r.cfg.TunnelTCPPortMax - r.cfg.TunnelTCPPortMin + 1,
 			Ready: r.cfg.TunnelTCPEnabled,
 		},
-		PathModes:            []string{site.PathModePrefix, site.PathModeStrip},
-		DefaultBandwidthKbps: defaultEndpointBandwidthKbps,
-		MinBandwidthKbps:     minEndpointBandwidthKbps,
-		MaxBandwidthKbps:     maxEndpointBandwidthKbps,
-		AccountBandwidthKbps: int(bandwidth.LimitKbps),
-		TurnBandwidthKbps:    int(bandwidth.TurnKbps),
-		AllocatedKbps:        bandwidth.AllocatedKbps,
-		AvailableKbps:        bandwidth.AvailableKbps,
-		MaxHeaders:           site.MaxEndpointHeaders,
-		MaxHeaderValueBytes:  site.MaxHeaderValueBytes,
+		PathModes:              []string{site.PathModePrefix, site.PathModeStrip},
+		BandwidthModes:         bandwidth.Modes(),
+		DefaultBandwidthKbps:   defaultEndpointBandwidthKbps,
+		MinBandwidthKbps:       minEndpointBandwidthKbps,
+		MaxBandwidthKbps:       maxEndpointBandwidthKbps,
+		DefaultBandwidthWeight: bandwidth.DefaultWeight,
+		MaxBandwidthWeight:     bandwidth.MaxWeight,
+		AccountBandwidthKbps:   int(bandwidthSnapshot.LimitKbps),
+		TurnBandwidthKbps:      int(bandwidthSnapshot.TurnKbps),
+		AllocatedKbps:          bandwidthSnapshot.AllocatedKbps,
+		FixedAllocatedKbps:     bandwidthSnapshot.FixedKbps,
+		ElasticPoolKbps:        bandwidthSnapshot.ElasticPoolKbps,
+		ElasticWeightTotal:     bandwidthSnapshot.ElasticWeightTotal,
+		AvailableKbps:          bandwidthSnapshot.AvailableKbps,
+		MaxHeaders:             site.MaxEndpointHeaders,
+		MaxHeaderValueBytes:    site.MaxHeaderValueBytes,
 		DefaultTarget: endpointTargetDTO{
 			Host: r.cfg.TunnelDefaultTargetHost,
 			Port: r.cfg.TunnelDefaultTargetPort,
@@ -918,6 +983,147 @@ func (r *resourcesAPI) insertEndpointHeaders(ctx context.Context, q *sqlcgen.Que
 	return nil
 }
 
+// ---------------------------------------------------------------------------
+// bandwidth allocation validation
+// ---------------------------------------------------------------------------
+
+// endpointBandwidthAllocation is the validated (mode, weight, fixed kbps)
+// triple the database constraints require.
+type endpointBandwidthAllocation struct {
+	Mode      string
+	Weight    int
+	FixedKbps int
+}
+
+func bandwidthModeError(location string) *apierr.Error {
+	return apierr.New(http.StatusBadRequest, apierr.CodeValidation, "带宽分配模式不合法").
+		WithHint(fmt.Sprintf("bandwidthMode 只能是 %s（固定预留）或 %s（按权重共享剩余池）",
+			bandwidth.ModeFixed, bandwidth.ModeElastic)).
+		WithDetails(apierr.Detail{Message: "bandwidthMode 非法", Location: location})
+}
+
+func bandwidthWeightError(location string) *apierr.Error {
+	return apierr.New(http.StatusBadRequest, apierr.CodeValidation,
+		fmt.Sprintf("弹性权重须在 %d–%d 之间", bandwidth.MinWeight, bandwidth.MaxWeight)).
+		WithDetails(apierr.Detail{Message: "bandwidthWeight 超出范围", Location: location})
+}
+
+func fixedBandwidthError(location string) *apierr.Error {
+	return apierr.New(http.StatusBadRequest, apierr.CodeValidation,
+		fmt.Sprintf("固定带宽须在 %d–%d kbps 之间", minEndpointBandwidthKbps, maxEndpointBandwidthKbps)).
+		WithDetails(apierr.Detail{Message: "带宽超出允许范围", Location: location})
+}
+
+// elasticFixedValueError rejects a fixed value on an elastic endpoint instead of
+// silently ignoring it: the user's intent (reserve exactly N) cannot be honoured
+// by the shared-pool mode.
+func elasticFixedValueError(location string) *apierr.Error {
+	return apierr.New(http.StatusBadRequest, apierr.CodeValidation,
+		"弹性带宽不接受固定带宽值").
+		WithHint("弹性接入点按权重共享剩余池；如需固定预留请把 bandwidthMode 设为 fixed").
+		WithDetails(apierr.Detail{Message: "弹性模式下 bandwidthKbps 必须省略或为 0", Location: location})
+}
+
+func fixedWeightError(location string) *apierr.Error {
+	return apierr.New(http.StatusBadRequest, apierr.CodeValidation,
+		"固定带宽模式权重必须为 1").
+		WithHint("权重只对弹性接入点有意义；如需按权重共享，请把 bandwidthMode 设为 elastic").
+		WithDetails(apierr.Detail{Message: "固定模式下 bandwidthWeight 只能为 1", Location: location})
+}
+
+// resolveCreateBandwidth normalises a create body into the triple the schema
+// accepts. fixed is the default; elastic defaults to weight 1 and never carries
+// a fixed reservation.
+func resolveCreateBandwidth(modeRaw string, kbps *int, weight *int) (endpointBandwidthAllocation, *apierr.Error) {
+	mode := strings.TrimSpace(modeRaw)
+	if mode == "" {
+		mode = bandwidth.ModeFixed
+	}
+	if !bandwidth.ValidMode(mode) {
+		return endpointBandwidthAllocation{}, bandwidthModeError("body.bandwidthMode")
+	}
+	if mode == bandwidth.ModeElastic {
+		if kbps != nil && *kbps != 0 {
+			return endpointBandwidthAllocation{}, elasticFixedValueError("body.bandwidthKbps")
+		}
+		value := bandwidth.DefaultWeight
+		if weight != nil {
+			if *weight < bandwidth.MinWeight || *weight > bandwidth.MaxWeight {
+				return endpointBandwidthAllocation{}, bandwidthWeightError("body.bandwidthWeight")
+			}
+			value = *weight
+		}
+		return endpointBandwidthAllocation{Mode: mode, Weight: value, FixedKbps: 0}, nil
+	}
+
+	fixedKbps := defaultEndpointBandwidthKbps
+	if kbps != nil {
+		fixedKbps = *kbps
+	}
+	if fixedKbps < minEndpointBandwidthKbps || fixedKbps > maxEndpointBandwidthKbps {
+		return endpointBandwidthAllocation{}, fixedBandwidthError("body.bandwidthKbps")
+	}
+	if weight != nil && *weight != bandwidth.DefaultWeight {
+		return endpointBandwidthAllocation{}, fixedWeightError("body.bandwidthWeight")
+	}
+	return endpointBandwidthAllocation{Mode: bandwidth.ModeFixed, Weight: bandwidth.DefaultWeight, FixedKbps: fixedKbps}, nil
+}
+
+// resolveUpdateBandwidth merges a PATCH body with the stored allocation and
+// validates the result. A mode switch is self-contained: elastic→fixed without
+// bandwidthKbps applies the create default, fixed→elastic zeroes the
+// reservation and keeps/replaces the weight.
+func resolveUpdateBandwidth(existing endpointRecord, modeRaw *string, kbps *int, weight *int) (endpointBandwidthAllocation, *apierr.Error) {
+	mode := bandwidthModeOrDefault(existing.BandwidthMode)
+	weightValue := bandwidthWeightOrDefault(existing.BandwidthWeight)
+	fixedKbps := int(existing.BandwidthKbps)
+	modeChanged := false
+	if modeRaw != nil {
+		next := strings.TrimSpace(*modeRaw)
+		if !bandwidth.ValidMode(next) {
+			return endpointBandwidthAllocation{}, bandwidthModeError("body.bandwidthMode")
+		}
+		modeChanged = next != mode
+		mode = next
+	}
+
+	if mode == bandwidth.ModeElastic {
+		if kbps != nil && *kbps != 0 {
+			return endpointBandwidthAllocation{}, elasticFixedValueError("body.bandwidthKbps")
+		}
+		fixedKbps = 0
+		if weight != nil {
+			if *weight < bandwidth.MinWeight || *weight > bandwidth.MaxWeight {
+				return endpointBandwidthAllocation{}, bandwidthWeightError("body.bandwidthWeight")
+			}
+			weightValue = *weight
+		} else if modeChanged {
+			// Coming from fixed the stored weight is the fixed sentinel 1.
+			weightValue = bandwidth.DefaultWeight
+		}
+		return endpointBandwidthAllocation{Mode: mode, Weight: weightValue, FixedKbps: 0}, nil
+	}
+
+	if weight != nil && *weight != bandwidth.DefaultWeight {
+		return endpointBandwidthAllocation{}, fixedWeightError("body.bandwidthWeight")
+	}
+	weightValue = bandwidth.DefaultWeight
+	switch {
+	case kbps != nil:
+		if *kbps < minEndpointBandwidthKbps || *kbps > maxEndpointBandwidthKbps {
+			return endpointBandwidthAllocation{}, fixedBandwidthError("body.bandwidthKbps")
+		}
+		fixedKbps = *kbps
+	case modeChanged:
+		// elastic → fixed without an explicit value: use the create default.
+		fixedKbps = defaultEndpointBandwidthKbps
+	}
+	if fixedKbps < minEndpointBandwidthKbps || fixedKbps > maxEndpointBandwidthKbps {
+		return endpointBandwidthAllocation{}, fixedBandwidthError("body.bandwidthKbps")
+	}
+	return endpointBandwidthAllocation{Mode: bandwidth.ModeFixed, Weight: bandwidth.DefaultWeight, FixedKbps: fixedKbps}, nil
+}
+
 func (r *resourcesAPI) createEndpoint(ctx context.Context, in *createEndpointInput) (*endpointCreateOutput, error) {
 	if err := requireScope(ctx, "endpoints:write"); err != nil {
 		return nil, err
@@ -946,14 +1152,10 @@ func (r *resourcesAPI) createEndpoint(ctx context.Context, in *createEndpointInp
 		return nil, fqdnErr
 	}
 
-	bandwidth := defaultEndpointBandwidthKbps
-	if in.Body.BandwidthKbps != nil {
-		bandwidth = *in.Body.BandwidthKbps
-	}
-	if bandwidth < minEndpointBandwidthKbps || bandwidth > maxEndpointBandwidthKbps {
-		return nil, apierr.New(http.StatusBadRequest, apierr.CodeValidation,
-			fmt.Sprintf("带宽须在 %d–%d kbps 之间", minEndpointBandwidthKbps, maxEndpointBandwidthKbps)).
-			WithDetails(apierr.Detail{Message: "带宽超出允许范围", Location: "body.bandwidthKbps"})
+	allocation, allocationErr := resolveCreateBandwidth(
+		in.Body.BandwidthMode, in.Body.BandwidthKbps, in.Body.BandwidthWeight)
+	if allocationErr != nil {
+		return nil, allocationErr
 	}
 
 	expiresAt, expiryErr := validateEndpointExpiry(in.Body.ExpiresAt, time.Now())
@@ -962,12 +1164,14 @@ func (r *resourcesAPI) createEndpoint(ctx context.Context, in *createEndpointInp
 	}
 
 	params := sqlcgen.CreateEndpointParams{
-		AccountID:     snap.AccountID,
-		Label:         label,
-		Fqdn:          fqdn,
-		Mode:          mode,
-		BandwidthKbps: int32(bandwidth),
-		ExpiresAt:     expiresAt,
+		AccountID:       snap.AccountID,
+		Label:           label,
+		Fqdn:            fqdn,
+		Mode:            mode,
+		BandwidthKbps:   int32(allocation.FixedKbps),
+		BandwidthMode:   allocation.Mode,
+		BandwidthWeight: int32(allocation.Weight),
+		ExpiresAt:       expiresAt,
 	}
 	var headers []headerPair
 	var token string
@@ -1090,7 +1294,7 @@ func (r *resourcesAPI) createEndpoint(ctx context.Context, in *createEndpointInp
 	} else if !isNoRows(err) {
 		return nil, internalError(r.api.logger, "pre-check active endpoint label", err)
 	}
-	if err := r.ensureBandwidthAvailable(ctx, qtx, snap.AccountID, int64(bandwidth), 0); err != nil {
+	if err := r.ensureBandwidthAvailable(ctx, qtx, snap.AccountID, int64(allocation.FixedKbps), 0); err != nil {
 		return nil, err
 	}
 	if needsTCPPort {
@@ -1147,15 +1351,25 @@ func (r *resourcesAPI) createEndpoint(ctx context.Context, in *createEndpointInp
 	for _, header := range headers {
 		headerNames = append(headerNames, header.Name)
 	}
+	// The elastic share is only knowable after the write (this row now counts in
+	// the weight sum), so read the pool inside the same transaction.
+	pool, poolErr := r.bandwidthPool(ctx, qtx, snap.AccountID)
+	if poolErr != nil {
+		return nil, poolErr
+	}
+	effectiveKbps := pool.EffectiveKbps(allocation.Mode, allocation.FixedKbps, allocation.Weight)
 	meta := requestMetaFrom(ctx)
 	auditMeta := map[string]any{
-		"endpointId":    created.ID,
-		"fqdn":          created.Fqdn,
-		"label":         created.Label,
-		"mode":          created.Mode,
-		"protocol":      created.Protocol,
-		"bandwidthKbps": created.BandwidthKbps,
-		"headerNames":   headerNames,
+		"endpointId":             created.ID,
+		"fqdn":                   created.Fqdn,
+		"label":                  created.Label,
+		"mode":                   created.Mode,
+		"protocol":               created.Protocol,
+		"bandwidthMode":          created.BandwidthMode,
+		"bandwidthWeight":        created.BandwidthWeight,
+		"bandwidthKbps":          created.BandwidthKbps,
+		"effectiveBandwidthKbps": effectiveKbps,
+		"headerNames":            headerNames,
 	}
 	if created.TargetUrl != nil {
 		auditMeta["targetUrl"] = *created.TargetUrl
@@ -1189,15 +1403,11 @@ func (r *resourcesAPI) createEndpoint(ctx context.Context, in *createEndpointInp
 	}
 	r.invalidateRoute(fqdn)
 
-	rec := endpointRecord{
-		ID: created.ID, AccountID: created.AccountID, Username: snap.Account.Username,
-		Label: created.Label, Fqdn: created.Fqdn, Mode: created.Mode,
-		Protocol: created.Protocol, Status: created.Status, TargetURL: created.TargetUrl,
-		UpstreamPathMode: created.UpstreamPathMode, TargetHost: created.TargetHost,
-		TargetPort: created.TargetPort, RemotePort: created.RemotePort,
-		BandwidthKbps: created.BandwidthKbps,
-		ExpiresAt:     created.ExpiresAt, CreatedAt: created.CreatedAt,
-		RevokedAt: created.RevokedAt, LastSeenAt: created.LastSeenAt,
+	// Reload so the response carries the same effective share the list/detail
+	// reads compute (SQL is the read path's single source).
+	rec, recErr := r.loadEndpoint(ctx, created.ID)
+	if recErr != nil {
+		return nil, recErr
 	}
 	out := &endpointCreateOutput{
 		CacheControl: "no-store",
@@ -1215,6 +1425,7 @@ func (r *resourcesAPI) createEndpoint(ctx context.Context, in *createEndpointInp
 			r.cfg.TunnelFrpsServerAddr, r.cfg.TunnelFrpsServerPort, r.cfg.TunnelFrpsTLS,
 			created.ID, endpointProxyName(created.ID), endpointSubdomain(created.Fqdn), token,
 			*created.TargetHost, int(*created.TargetPort), created.Protocol, remotePort,
+			effectiveKbps,
 		)
 		out.Body.FrpcToml = &toml
 	}
@@ -1262,39 +1473,53 @@ func validateEndpointExpiry(raw *time.Time, now time.Time) (pgtype.Timestamptz, 
 
 // bandwidthExhaustedError builds the 409 contract for over-allocation with a
 // human-readable breakdown (numbers only; never credentials).
-func bandwidthExhaustedError(limit, allocated, requested, turn int64) *apierr.Error {
-	available := limit - allocated - turn
+func bandwidthExhaustedError(limit, fixed, requested, turn int64) *apierr.Error {
+	available := limit - fixed - turn
 	if available < 0 {
 		available = 0
 	}
 	return apierr.New(http.StatusConflict, apierr.CodeBandwidthExhausted,
-		"账号带宽额度不足，无法完成本次分配").
-		WithHint(fmt.Sprintf("额度 %d kbps；已分配接入点 %d kbps；TURN 预留 %d kbps；本次需要 %d kbps；可用 %d kbps",
-			limit, allocated, turn, requested, available)).
-		WithAction("先降低其它接入点带宽或 TURN 预留，再重试").
-		WithDetails(apierr.Detail{Message: "请求的带宽超过账号剩余额度", Location: "body.bandwidthKbps"})
+		"账号带宽额度不足，无法完成本次固定预留").
+		WithHint(fmt.Sprintf("额度 %d kbps；已固定预留 %d kbps；TURN 预留 %d kbps；本次需要 %d kbps；可用 %d kbps（弹性接入点不占额度）",
+			limit, fixed, turn, requested, available)).
+		WithAction("先降低其它固定接入点带宽或 TURN 预留，或改用弹性带宽（按权重共享剩余池）").
+		WithDetails(apierr.Detail{Message: "请求的固定带宽超过账号剩余额度", Location: "body.bandwidthKbps"})
 }
 
-// ensureBandwidthAvailable checks Σ(active endpoints) + TURN reservation +
-// requested ≤ account limit. `exclude` is the endpoint being updated (0 on
-// create), so a PATCH does not double-count its old allocation.
-func (r *resourcesAPI) ensureBandwidthAvailable(ctx context.Context, q *sqlcgen.Queries, accountID string, requested int64, exclude int64) *apierr.Error {
-	bandwidth, err := q.GetAccountBandwidth(ctx, accountID)
+// bandwidthPool reads the account-level allocation state inside the caller's
+// transaction (or the shared pool for read-only snapshots).
+func (r *resourcesAPI) bandwidthPool(ctx context.Context, q *sqlcgen.Queries, accountID string) (bandwidth.Pool, error) {
+	account, err := q.GetAccountBandwidth(ctx, accountID)
 	if err != nil {
-		return internalError(r.api.logger, "read account bandwidth", err)
+		return bandwidth.Pool{}, err
 	}
-	allocated, err := q.SumActiveEndpointBandwidth(ctx, accountID)
+	usage, err := q.GetAccountEndpointBandwidthUsage(ctx, accountID)
 	if err != nil {
-		return internalError(r.api.logger, "sum endpoint bandwidth", err)
+		return bandwidth.Pool{}, err
 	}
-	allocated -= exclude
-	if allocated < 0 {
-		allocated = 0
+	return bandwidth.Pool{
+		LimitKbps:          int64(account.BandwidthKbps),
+		TurnKbps:           int64(account.TurnBandwidthKbps),
+		FixedKbps:          usage.FixedKbps,
+		ElasticWeightTotal: usage.ElasticWeightTotal,
+	}, nil
+}
+
+// ensureBandwidthAvailable checks Σ(fixed endpoints) + TURN reservation +
+// requested ≤ account limit. Elastic endpoints reserve nothing and are not part
+// of the sum. `excludeFixed` is the fixed contribution of the endpoint being
+// updated (0 on create), so a PATCH does not double-count its old reservation.
+func (r *resourcesAPI) ensureBandwidthAvailable(ctx context.Context, q *sqlcgen.Queries, accountID string, requestedFixed int64, excludeFixed int64) *apierr.Error {
+	pool, err := r.bandwidthPool(ctx, q, accountID)
+	if err != nil {
+		return internalError(r.api.logger, "read account bandwidth pool", err)
 	}
-	turn := int64(bandwidth.TurnBandwidthKbps)
-	limit := int64(bandwidth.BandwidthKbps)
-	if allocated+turn+requested > limit {
-		return bandwidthExhaustedError(limit, allocated, requested, turn)
+	fixed := pool.FixedKbps - excludeFixed
+	if fixed < 0 {
+		fixed = 0
+	}
+	if fixed+pool.TurnKbps+requestedFixed > pool.LimitKbps {
+		return bandwidthExhaustedError(pool.LimitKbps, fixed, requestedFixed, pool.TurnKbps)
 	}
 	return nil
 }
@@ -1382,9 +1607,8 @@ func (r *resourcesAPI) updateEndpoint(ctx context.Context, in *updateEndpointInp
 	targetHost := existing.TargetHost
 	targetPort := existing.TargetPort
 	remotePort := existing.RemotePort
-	bandwidth := int(existing.BandwidthKbps)
 	expiresAt := existing.ExpiresAt
-	changed := make([]string, 0, 8)
+	changed := make([]string, 0, 10)
 
 	if in.Body.Protocol != nil {
 		protocol = strings.TrimSpace(*in.Body.Protocol)
@@ -1443,13 +1667,18 @@ func (r *resourcesAPI) updateEndpoint(ctx context.Context, in *updateEndpointInp
 		port32 := int32(port)
 		targetPort = &port32
 	}
-	if in.Body.BandwidthKbps != nil {
-		bandwidth = *in.Body.BandwidthKbps
-		if bandwidth < minEndpointBandwidthKbps || bandwidth > maxEndpointBandwidthKbps {
-			return nil, apierr.New(http.StatusBadRequest, apierr.CodeValidation,
-				fmt.Sprintf("带宽须在 %d–%d kbps 之间", minEndpointBandwidthKbps, maxEndpointBandwidthKbps)).
-				WithDetails(apierr.Detail{Message: "带宽超出允许范围", Location: "body.bandwidthKbps"})
-		}
+	allocation, allocationErr := resolveUpdateBandwidth(
+		existing, in.Body.BandwidthMode, in.Body.BandwidthKbps, in.Body.BandwidthWeight)
+	if allocationErr != nil {
+		return nil, allocationErr
+	}
+	if allocation.Mode != bandwidthModeOrDefault(existing.BandwidthMode) {
+		changed = append(changed, "bandwidthMode")
+	}
+	if allocation.Weight != bandwidthWeightOrDefault(existing.BandwidthWeight) {
+		changed = append(changed, "bandwidthWeight")
+	}
+	if allocation.FixedKbps != int(existing.BandwidthKbps) {
 		changed = append(changed, "bandwidthKbps")
 	}
 	if in.Body.ExpiresAt.Set {
@@ -1538,12 +1767,13 @@ func (r *resourcesAPI) updateEndpoint(ctx context.Context, in *updateEndpointInp
 		return nil, internalError(r.api.logger, "lock endpoint bandwidth", lockErr)
 	}
 	// If this endpoint currently counts against the account, exclude its old
-	// allocation from the sum before adding the new one.
-	exclude := int64(0)
-	if existing.Status == "active" {
-		exclude = int64(existing.BandwidthKbps)
+	// fixed reservation from the sum before adding the new one. Elastic rows
+	// reserve nothing, so they never subtract.
+	excludeFixed := int64(0)
+	if existing.Status == "active" && bandwidthModeOrDefault(existing.BandwidthMode) == bandwidth.ModeFixed {
+		excludeFixed = int64(existing.BandwidthKbps)
 	}
-	if err := r.ensureBandwidthAvailable(ctx, qtx, snap.AccountID, int64(bandwidth), exclude); err != nil {
+	if err := r.ensureBandwidthAvailable(ctx, qtx, snap.AccountID, int64(allocation.FixedKbps), excludeFixed); err != nil {
 		return nil, err
 	}
 	if needsTCPPort {
@@ -1564,7 +1794,9 @@ func (r *resourcesAPI) updateEndpoint(ctx context.Context, in *updateEndpointInp
 		TargetHost:       targetHost,
 		TargetPort:       targetPort,
 		RemotePort:       remotePort,
-		BandwidthKbps:    int32(bandwidth),
+		BandwidthKbps:    int32(allocation.FixedKbps),
+		BandwidthMode:    allocation.Mode,
+		BandwidthWeight:  int32(allocation.Weight),
 		ExpiresAt:        expiresAt,
 		EndpointID:       existing.ID,
 	})
@@ -1590,13 +1822,24 @@ func (r *resourcesAPI) updateEndpoint(ctx context.Context, in *updateEndpointInp
 	for _, header := range headers {
 		headerNames = append(headerNames, header.Name)
 	}
+	// The elastic share only settles after the write, so read the pool inside
+	// the same transaction (same arithmetic as the read path).
+	pool, poolErr := r.bandwidthPool(ctx, qtx, snap.AccountID)
+	if poolErr != nil {
+		return nil, poolErr
+	}
+	effectiveKbps := pool.EffectiveKbps(allocation.Mode, allocation.FixedKbps, allocation.Weight)
 	meta := requestMetaFrom(ctx)
 	auditMeta := map[string]any{
-		"endpointId":  updated.ID,
-		"fqdn":        updated.Fqdn,
-		"mode":        updated.Mode,
-		"changed":     changed,
-		"headerNames": headerNames,
+		"endpointId":             updated.ID,
+		"fqdn":                   updated.Fqdn,
+		"mode":                   updated.Mode,
+		"bandwidthMode":          updated.BandwidthMode,
+		"bandwidthWeight":        updated.BandwidthWeight,
+		"bandwidthKbps":          updated.BandwidthKbps,
+		"effectiveBandwidthKbps": effectiveKbps,
+		"changed":                changed,
+		"headerNames":            headerNames,
 	}
 	if updated.TargetUrl != nil {
 		auditMeta["targetUrl"] = *updated.TargetUrl
@@ -1630,15 +1873,11 @@ func (r *resourcesAPI) updateEndpoint(ctx context.Context, in *updateEndpointInp
 	}
 	r.invalidateRoute(updated.Fqdn)
 
-	rec := endpointRecord{
-		ID: updated.ID, AccountID: updated.AccountID, Username: existing.Username,
-		Label: updated.Label, Fqdn: updated.Fqdn, Mode: updated.Mode,
-		Protocol: updated.Protocol, Status: updated.Status, TargetURL: updated.TargetUrl,
-		UpstreamPathMode: updated.UpstreamPathMode, TargetHost: updated.TargetHost,
-		TargetPort: updated.TargetPort, RemotePort: updated.RemotePort,
-		BandwidthKbps: updated.BandwidthKbps,
-		ExpiresAt:     updated.ExpiresAt, CreatedAt: updated.CreatedAt,
-		RevokedAt: updated.RevokedAt, LastSeenAt: updated.LastSeenAt,
+	// Reload so the response's effective share comes from the same SQL read path
+	// the list/detail endpoints use.
+	rec, recErr := r.loadEndpoint(ctx, updated.ID)
+	if recErr != nil {
+		return nil, recErr
 	}
 	var names []string
 	if rec.Mode == site.ModeProxy {
@@ -1660,14 +1899,15 @@ func (r *resourcesAPI) updateEndpoint(ctx context.Context, in *updateEndpointInp
 // tunnelClientRestartRequired reports whether the committed change only takes
 // effect after frpc reconnects: frps creates the per-proxy bandwidth limiter
 // and the frpc-side target at NewProxy registration, not on subsequent DB
-// reads.
+// reads. Bandwidth allocation changes are included: the limiter is built from
+// the share valid at registration time.
 func tunnelClientRestartRequired(mode string, changed []string) bool {
 	if mode != site.ModeTunnel {
 		return false
 	}
 	for _, field := range changed {
 		switch field {
-		case "protocol", "targetHost", "targetPort", "bandwidthKbps":
+		case "protocol", "targetHost", "targetPort", "bandwidthKbps", "bandwidthMode", "bandwidthWeight":
 			return true
 		}
 	}
@@ -1772,15 +2012,9 @@ func (r *resourcesAPI) endpointAction(ctx context.Context, in *endpointIDInput, 
 	}
 	r.invalidateRoute(revoked.Fqdn)
 
-	rec := endpointRecord{
-		ID: revoked.ID, AccountID: revoked.AccountID, Username: existing.Username,
-		Label: revoked.Label, Fqdn: revoked.Fqdn, Mode: revoked.Mode,
-		Protocol: revoked.Protocol, Status: revoked.Status, TargetURL: revoked.TargetUrl,
-		UpstreamPathMode: revoked.UpstreamPathMode, TargetHost: revoked.TargetHost,
-		TargetPort: revoked.TargetPort, RemotePort: revoked.RemotePort,
-		BandwidthKbps: revoked.BandwidthKbps,
-		ExpiresAt:     revoked.ExpiresAt, CreatedAt: revoked.CreatedAt,
-		RevokedAt: revoked.RevokedAt, LastSeenAt: revoked.LastSeenAt,
+	rec, recErr := r.loadEndpoint(ctx, revoked.ID)
+	if recErr != nil {
+		return nil, recErr
 	}
 	var names []string
 	if rec.Mode == site.ModeProxy {
@@ -1842,6 +2076,15 @@ func (r *resourcesAPI) rotateEndpointToken(ctx context.Context, in *endpointIDIn
 		return nil, internalError(r.api.logger, "rotate endpoint token", updateErr)
 	}
 
+	// The rendered frpc document advertises the share valid right now (frps
+	// rebuilds the limiter on proxy registration), so read the pool in the same
+	// transaction as the rotation.
+	pool, poolErr := r.bandwidthPool(ctx, qtx, snap.AccountID)
+	if poolErr != nil {
+		return nil, poolErr
+	}
+	effectiveKbps := pool.EffectiveKbps(updated.BandwidthMode, int(updated.BandwidthKbps), int(updated.BandwidthWeight))
+
 	meta := requestMetaFrom(ctx)
 	if auditErr := audit.Insert(ctx, qtx, audit.Event{
 		AccountID:  &snap.AccountID,
@@ -1866,15 +2109,9 @@ func (r *resourcesAPI) rotateEndpointToken(ctx context.Context, in *endpointIDIn
 	}
 	r.invalidateRoute(updated.Fqdn)
 
-	rec := endpointRecord{
-		ID: updated.ID, AccountID: updated.AccountID, Username: existing.Username,
-		Label: updated.Label, Fqdn: updated.Fqdn, Mode: updated.Mode,
-		Protocol: updated.Protocol, Status: updated.Status, TargetURL: existing.TargetURL,
-		UpstreamPathMode: existing.UpstreamPathMode, TargetHost: updated.TargetHost,
-		TargetPort: updated.TargetPort, RemotePort: updated.RemotePort,
-		BandwidthKbps: updated.BandwidthKbps,
-		ExpiresAt:     updated.ExpiresAt, CreatedAt: updated.CreatedAt,
-		RevokedAt: updated.RevokedAt, LastSeenAt: updated.LastSeenAt,
+	rec, recErr := r.loadEndpoint(ctx, updated.ID)
+	if recErr != nil {
+		return nil, recErr
 	}
 	remotePort := 0
 	if updated.RemotePort != nil {
@@ -1884,6 +2121,7 @@ func (r *resourcesAPI) rotateEndpointToken(ctx context.Context, in *endpointIDIn
 		r.cfg.TunnelFrpsServerAddr, r.cfg.TunnelFrpsServerPort, r.cfg.TunnelFrpsTLS,
 		updated.ID, endpointProxyName(updated.ID), endpointSubdomain(updated.Fqdn), token,
 		*updated.TargetHost, int(*updated.TargetPort), updated.Protocol, remotePort,
+		effectiveKbps,
 	)
 	return &endpointRotateOutput{
 		CacheControl: "no-store",
@@ -1995,6 +2233,7 @@ func (r *resourcesAPI) endpointCredentials(ctx context.Context, in *endpointIDIn
 		r.cfg.TunnelFrpsServerAddr, r.cfg.TunnelFrpsServerPort, r.cfg.TunnelFrpsTLS,
 		rec.ID, endpointProxyName(rec.ID), endpointSubdomain(rec.Fqdn), token,
 		*rec.TargetHost, int(*rec.TargetPort), rec.Protocol, remotePort,
+		int(rec.EffectiveBandwidthKbps),
 	)
 	return &endpointCredentialsOutput{
 		CacheControl: "no-store",
@@ -2009,26 +2248,20 @@ func (r *resourcesAPI) endpointCredentials(ctx context.Context, in *endpointIDIn
 // bandwidth
 // ---------------------------------------------------------------------------
 
-func (r *resourcesAPI) bandwidthSnapshot(ctx context.Context, accountID string) (endpointBandwidthDTO, error) {
-	bandwidth, err := r.api.queries.GetAccountBandwidth(ctx, accountID)
+func (r *resourcesAPI) bandwidthSnapshot(ctx context.Context, q *sqlcgen.Queries, accountID string) (endpointBandwidthDTO, error) {
+	pool, err := r.bandwidthPool(ctx, q, accountID)
 	if err != nil {
 		return endpointBandwidthDTO{}, err
 	}
-	allocated, err := r.api.queries.SumActiveEndpointBandwidth(ctx, accountID)
-	if err != nil {
-		return endpointBandwidthDTO{}, err
-	}
-	turn := int64(bandwidth.TurnBandwidthKbps)
-	limit := int64(bandwidth.BandwidthKbps)
-	available := limit - allocated - turn
-	if available < 0 {
-		available = 0
-	}
+	shared := pool.SharedKbps()
 	return endpointBandwidthDTO{
-		LimitKbps:     limit,
-		AllocatedKbps: allocated,
-		TurnKbps:      turn,
-		AvailableKbps: available,
+		LimitKbps:          pool.LimitKbps,
+		AllocatedKbps:      pool.FixedKbps,
+		FixedKbps:          pool.FixedKbps,
+		ElasticPoolKbps:    shared,
+		ElasticWeightTotal: pool.ElasticWeightTotal,
+		TurnKbps:           pool.TurnKbps,
+		AvailableKbps:      shared,
 	}, nil
 }
 
@@ -2040,7 +2273,7 @@ func (r *resourcesAPI) getEndpointBandwidth(ctx context.Context, _ *struct{}) (*
 	if sessionErr != nil {
 		return nil, sessionErr
 	}
-	snapshot, err := r.bandwidthSnapshot(ctx, snap.AccountID)
+	snapshot, err := r.bandwidthSnapshot(ctx, r.api.queries, snap.AccountID)
 	if err != nil {
 		return nil, internalError(r.api.logger, "read endpoint bandwidth", err)
 	}
@@ -2073,28 +2306,22 @@ func (r *resourcesAPI) updateEndpointBandwidth(ctx context.Context, in *updateBa
 		return nil, internalError(r.api.logger, "lock endpoint bandwidth", lockErr)
 	}
 	// The requested reservation replaces the stored one, so the check must not
-	// count the old value twice: ensureBandwidthAvailable adds the account's
-	// current TURN reservation, therefore validate against the new value by
-	// temporarily comparing sum + requested(0) + turn manually.
-	bandwidth, err := qtx.GetAccountBandwidth(ctx, snap.AccountID)
-	if err != nil {
-		return nil, internalError(r.api.logger, "read account bandwidth", err)
+	// count the old value twice: compare fixed reservations + the new TURN value
+	// against the pool directly.
+	pool, poolErr := r.bandwidthPool(ctx, qtx, snap.AccountID)
+	if poolErr != nil {
+		return nil, internalError(r.api.logger, "read account bandwidth pool", poolErr)
 	}
-	allocated, err := qtx.SumActiveEndpointBandwidth(ctx, snap.AccountID)
-	if err != nil {
-		return nil, internalError(r.api.logger, "sum endpoint bandwidth", err)
-	}
-	limit := int64(bandwidth.BandwidthKbps)
-	if allocated+int64(turn) > limit {
-		available := limit - allocated
+	if pool.FixedKbps+int64(turn) > pool.LimitKbps {
+		available := pool.LimitKbps - pool.FixedKbps
 		if available < 0 {
 			available = 0
 		}
 		return nil, apierr.New(http.StatusConflict, apierr.CodeBandwidthExhausted,
 			"账号带宽额度不足，无法设置该 TURN 预留").
-			WithHint(fmt.Sprintf("额度 %d kbps；已分配接入点 %d kbps；本次 TURN 预留 %d kbps；可用 %d kbps",
-				limit, allocated, turn, available)).
-			WithAction("先降低接入点带宽或调小 TURN 预留").
+			WithHint(fmt.Sprintf("额度 %d kbps；已固定预留 %d kbps；本次 TURN 预留 %d kbps；可用 %d kbps（弹性接入点不占额度）",
+				pool.LimitKbps, pool.FixedKbps, turn, available)).
+			WithAction("先降低固定接入点带宽或调小 TURN 预留").
 			WithDetails(apierr.Detail{Message: "TURN 预留超过账号剩余额度", Location: "body.turnBandwidthKbps"})
 	}
 	updated, updateErr := qtx.UpdateAccountTurnBandwidth(ctx, sqlcgen.UpdateAccountTurnBandwidthParams{
@@ -2105,6 +2332,10 @@ func (r *resourcesAPI) updateEndpointBandwidth(ctx context.Context, in *updateBa
 		return nil, internalError(r.api.logger, "update account turn bandwidth", updateErr)
 	}
 
+	elasticPool := pool.LimitKbps - pool.FixedKbps - int64(turn)
+	if elasticPool < 0 {
+		elasticPool = 0
+	}
 	meta := requestMetaFrom(ctx)
 	if auditErr := audit.Insert(ctx, qtx, audit.Event{
 		AccountID:  &snap.AccountID,
@@ -2117,9 +2348,11 @@ func (r *resourcesAPI) updateEndpointBandwidth(ctx context.Context, in *updateBa
 		IP:         meta.IP,
 		UserAgent:  meta.UserAgent,
 		Meta: map[string]any{
-			"turnBandwidthKbps": updated.TurnBandwidthKbps,
-			"limitKbps":         updated.BandwidthKbps,
-			"allocatedKbps":     allocated,
+			"turnBandwidthKbps":  updated.TurnBandwidthKbps,
+			"limitKbps":          updated.BandwidthKbps,
+			"fixedKbps":          pool.FixedKbps,
+			"elasticPoolKbps":    elasticPool,
+			"elasticWeightTotal": pool.ElasticWeightTotal,
 		},
 	}); auditErr != nil {
 		return nil, internalError(r.api.logger, "audit endpoint bandwidth update", auditErr)
@@ -2129,14 +2362,13 @@ func (r *resourcesAPI) updateEndpointBandwidth(ctx context.Context, in *updateBa
 	}
 	// Keep the old route cache untouched: bandwidth changes take effect on the
 	// next allocation check (control plane), not on the data path.
-	available := limit - allocated - int64(updated.TurnBandwidthKbps)
-	if available < 0 {
-		available = 0
-	}
 	return &endpointBandwidthOutput{Body: endpointBandwidthDTO{
-		LimitKbps:     limit,
-		AllocatedKbps: allocated,
-		TurnKbps:      int64(updated.TurnBandwidthKbps),
-		AvailableKbps: available,
+		LimitKbps:          int64(updated.BandwidthKbps),
+		AllocatedKbps:      pool.FixedKbps,
+		FixedKbps:          pool.FixedKbps,
+		ElasticPoolKbps:    elasticPool,
+		ElasticWeightTotal: pool.ElasticWeightTotal,
+		TurnKbps:           int64(updated.TurnBandwidthKbps),
+		AvailableKbps:      elasticPool,
 	}}, nil
 }

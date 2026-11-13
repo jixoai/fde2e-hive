@@ -34,7 +34,7 @@ type webrtcIceServerDTO struct {
 type webrtcQuotaDTO struct {
 	BandwidthKbps        int   `json:"bandwidthKbps" doc:"本账号 TURN 预留带宽（kbps）"`
 	AccountBandwidthKbps int   `json:"accountBandwidthKbps" doc:"账号带宽总额度（kbps）"`
-	AllocatedKbps        int64 `json:"allocatedKbps" doc:"已分配给生效接入点的带宽（kbps）"`
+	AllocatedKbps        int64 `json:"allocatedKbps" doc:"已固定预留的接入点带宽（kbps；弹性接入点不占额度）"`
 	AvailableKbps        int64 `json:"availableKbps" doc:"剩余可分配带宽（kbps）"`
 	ActiveCredentials    int   `json:"activeCredentials" doc:"当前未吊销的有效凭据数"`
 }
@@ -56,7 +56,7 @@ type webrtcCredentialSummaryDTO struct {
 type webrtcUsageResponse struct {
 	BandwidthKbps        int   `json:"bandwidthKbps" doc:"本账号 TURN 预留带宽（kbps）"`
 	AccountBandwidthKbps int   `json:"accountBandwidthKbps" doc:"账号带宽总额度（kbps）"`
-	AllocatedKbps        int64 `json:"allocatedKbps" doc:"已分配给生效接入点的带宽（kbps）"`
+	AllocatedKbps        int64 `json:"allocatedKbps" doc:"已固定预留的接入点带宽（kbps；弹性接入点不占额度）"`
 	AvailableKbps        int64 `json:"availableKbps" doc:"剩余可分配带宽（kbps）"`
 	ActiveCredentials    int   `json:"activeCredentials" doc:"当前未吊销的有效凭据数"`
 
@@ -392,16 +392,18 @@ func (r *resourcesAPI) ensureTurnBandwidth(ctx context.Context, q *sqlcgen.Queri
 			WithAction("先把 TURN 预留带宽调到大于 0").
 			WithDetails(apierr.Detail{Message: "TURN 预留带宽不足", Location: "quota.bandwidthKbps"})
 	}
-	allocated, err := q.SumActiveEndpointBandwidth(ctx, accountID)
+	usage, err := q.GetAccountEndpointBandwidthUsage(ctx, accountID)
 	if err != nil {
-		return internalError(r.api.logger, "sum endpoint bandwidth", err)
+		return internalError(r.api.logger, "sum endpoint fixed bandwidth", err)
 	}
-	if allocated+int64(account.TurnBandwidthKbps) > int64(account.BandwidthKbps) {
+	// Only fixed reservations compete with the TURN reservation; elastic
+	// endpoints share whatever remains and never consume quota.
+	if usage.FixedKbps+int64(account.TurnBandwidthKbps) > int64(account.BandwidthKbps) {
 		return apierr.New(http.StatusConflict, apierr.CodeBandwidthExhausted,
 			"账号带宽额度不足，TURN 预留无法生效").
-			WithHint(fmt.Sprintf("额度 %d kbps；已分配接入点 %d kbps；TURN 预留 %d kbps",
-				account.BandwidthKbps, allocated, account.TurnBandwidthKbps)).
-			WithAction("调小接入点或 TURN 预留带宽后重试")
+			WithHint(fmt.Sprintf("额度 %d kbps；已固定预留接入点 %d kbps；TURN 预留 %d kbps",
+				account.BandwidthKbps, usage.FixedKbps, account.TurnBandwidthKbps)).
+			WithAction("调小固定接入点或 TURN 预留带宽后重试")
 	}
 	return nil
 }

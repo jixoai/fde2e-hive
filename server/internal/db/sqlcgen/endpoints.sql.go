@@ -59,7 +59,7 @@ const createEndpoint = `-- name: CreateEndpoint :one
 INSERT INTO endpoints (
   account_id, label, fqdn, mode, protocol, target_url, upstream_path_mode,
   target_host, target_port, remote_port, token_hash, token_sealed,
-  bandwidth_kbps, expires_at, status, created_at
+  bandwidth_kbps, bandwidth_mode, bandwidth_weight, expires_at, status, created_at
 )
 VALUES (
   $1::text::uuid,
@@ -75,7 +75,9 @@ VALUES (
   $11::text,
   $12::bytea,
   $13::int,
-  $14::timestamptz,
+  $14::text,
+  $15::int,
+  $16::timestamptz,
   'active',
   now()
 )
@@ -92,6 +94,8 @@ RETURNING
   target_port,
   remote_port,
   bandwidth_kbps,
+  bandwidth_mode,
+  bandwidth_weight,
   expires_at,
   status,
   created_at,
@@ -113,6 +117,8 @@ type CreateEndpointParams struct {
 	TokenHash        *string            `json:"token_hash"`
 	TokenSealed      []byte             `json:"token_sealed"`
 	BandwidthKbps    int32              `json:"bandwidth_kbps"`
+	BandwidthMode    string             `json:"bandwidth_mode"`
+	BandwidthWeight  int32              `json:"bandwidth_weight"`
 	ExpiresAt        pgtype.Timestamptz `json:"expires_at"`
 }
 
@@ -129,6 +135,8 @@ type CreateEndpointRow struct {
 	TargetPort       *int32             `json:"target_port"`
 	RemotePort       *int32             `json:"remote_port"`
 	BandwidthKbps    int32              `json:"bandwidth_kbps"`
+	BandwidthMode    string             `json:"bandwidth_mode"`
+	BandwidthWeight  int32              `json:"bandwidth_weight"`
 	ExpiresAt        pgtype.Timestamptz `json:"expires_at"`
 	Status           string             `json:"status"`
 	CreatedAt        pgtype.Timestamptz `json:"created_at"`
@@ -151,6 +159,8 @@ func (q *Queries) CreateEndpoint(ctx context.Context, arg CreateEndpointParams) 
 		arg.TokenHash,
 		arg.TokenSealed,
 		arg.BandwidthKbps,
+		arg.BandwidthMode,
+		arg.BandwidthWeight,
 		arg.ExpiresAt,
 	)
 	var i CreateEndpointRow
@@ -167,6 +177,8 @@ func (q *Queries) CreateEndpoint(ctx context.Context, arg CreateEndpointParams) 
 		&i.TargetPort,
 		&i.RemotePort,
 		&i.BandwidthKbps,
+		&i.BandwidthMode,
+		&i.BandwidthWeight,
 		&i.ExpiresAt,
 		&i.Status,
 		&i.CreatedAt,
@@ -239,6 +251,32 @@ func (q *Queries) GetAccountBandwidth(ctx context.Context, accountID string) (Ge
 	row := q.db.QueryRow(ctx, getAccountBandwidth, accountID)
 	var i GetAccountBandwidthRow
 	err := row.Scan(&i.BandwidthKbps, &i.TurnBandwidthKbps)
+	return i, err
+}
+
+const getAccountEndpointBandwidthUsage = `-- name: GetAccountEndpointBandwidthUsage :one
+SELECT
+  COALESCE(sum(e.bandwidth_kbps) FILTER (WHERE e.bandwidth_mode = 'fixed'), 0)::bigint AS fixed_kbps,
+  COALESCE(sum(e.bandwidth_weight) FILTER (WHERE e.bandwidth_mode = 'elastic'), 0)::bigint AS elastic_weight_total
+FROM endpoints e
+WHERE e.account_id = $1::text::uuid
+  AND e.status = 'active'
+  AND (e.expires_at IS NULL OR e.expires_at > now())
+`
+
+type GetAccountEndpointBandwidthUsageRow struct {
+	FixedKbps          int64 `json:"fixed_kbps"`
+	ElasticWeightTotal int64 `json:"elastic_weight_total"`
+}
+
+// Quota aggregation for one account. Only fixed endpoints reserve from the pool;
+// elastic endpoints reserve nothing and instead contribute weight to the shared
+// remainder. The predicate is the same "effective active" set used by the
+// effective-share arithmetic and the API snapshot.
+func (q *Queries) GetAccountEndpointBandwidthUsage(ctx context.Context, accountID string) (GetAccountEndpointBandwidthUsageRow, error) {
+	row := q.db.QueryRow(ctx, getAccountEndpointBandwidthUsage, accountID)
+	var i GetAccountEndpointBandwidthUsageRow
+	err := row.Scan(&i.FixedKbps, &i.ElasticWeightTotal)
 	return i, err
 }
 
@@ -331,38 +369,68 @@ SELECT
   COALESCE(e.target_port, 0)::int AS target_port,
   COALESCE(e.remote_port, 0)::int AS remote_port,
   e.bandwidth_kbps,
+  e.bandwidth_mode,
+  e.bandwidth_weight,
+  (CASE
+    WHEN e.bandwidth_mode = 'fixed' THEN e.bandwidth_kbps
+    WHEN pool.elastic_weight_total IS NULL OR pool.elastic_weight_total = 0 THEN 0
+    ELSE (
+      GREATEST(0, a.bandwidth_kbps - a.turn_bandwidth_kbps - COALESCE(pool.fixed_kbps, 0))
+      * e.bandwidth_weight
+      / pool.elastic_weight_total
+    )::int
+  END)::int AS effective_bandwidth_kbps,
   e.status,
   e.expires_at,
   a.status AS account_status
 FROM endpoints e
 JOIN accounts a ON a.id = e.account_id
+JOIN LATERAL (
+  SELECT
+    COALESCE(sum(x.bandwidth_kbps) FILTER (WHERE x.bandwidth_mode = 'fixed'), 0)::bigint AS fixed_kbps,
+    COALESCE(sum(x.bandwidth_weight) FILTER (WHERE x.bandwidth_mode = 'elastic'), 0)::bigint AS elastic_weight_total
+  FROM endpoints x
+  WHERE x.account_id = e.account_id
+    AND x.status = 'active'
+    AND (x.expires_at IS NULL OR x.expires_at > now())
+) pool ON TRUE
 WHERE e.id = $1::text::uuid
   AND e.mode = 'tunnel'
 `
 
 type GetEndpointAuthByIDRow struct {
-	ID            string             `json:"id"`
-	AccountID     string             `json:"account_id"`
-	Username      string             `json:"username"`
-	Label         string             `json:"label"`
-	Subdomain     string             `json:"subdomain"`
-	Fqdn          string             `json:"fqdn"`
-	Mode          string             `json:"mode"`
-	Protocol      string             `json:"protocol"`
-	TokenHash     *string            `json:"token_hash"`
-	TargetHost    string             `json:"target_host"`
-	TargetPort    int32              `json:"target_port"`
-	RemotePort    int32              `json:"remote_port"`
-	BandwidthKbps int32              `json:"bandwidth_kbps"`
-	Status        string             `json:"status"`
-	ExpiresAt     pgtype.Timestamptz `json:"expires_at"`
-	AccountStatus string             `json:"account_status"`
+	ID                     string             `json:"id"`
+	AccountID              string             `json:"account_id"`
+	Username               string             `json:"username"`
+	Label                  string             `json:"label"`
+	Subdomain              string             `json:"subdomain"`
+	Fqdn                   string             `json:"fqdn"`
+	Mode                   string             `json:"mode"`
+	Protocol               string             `json:"protocol"`
+	TokenHash              *string            `json:"token_hash"`
+	TargetHost             string             `json:"target_host"`
+	TargetPort             int32              `json:"target_port"`
+	RemotePort             int32              `json:"remote_port"`
+	BandwidthKbps          int32              `json:"bandwidth_kbps"`
+	BandwidthMode          string             `json:"bandwidth_mode"`
+	BandwidthWeight        int32              `json:"bandwidth_weight"`
+	EffectiveBandwidthKbps int32              `json:"effective_bandwidth_kbps"`
+	Status                 string             `json:"status"`
+	ExpiresAt              pgtype.Timestamptz `json:"expires_at"`
+	AccountStatus          string             `json:"account_status"`
 }
 
 // frps plugin auth snapshot: only tunnel-mode rows carry a token + local target.
 // The canonical frps subdomain is the first label of the stored fqdn
 // (`<label>-<username>`), so the data plane never re-derives the naming
 // convention and always agrees with the site gateway's routing key.
+//
+// effective_bandwidth_kbps is what the plugin hands frps as bandwidth_limit:
+// fixed rows advertise their reservation, elastic rows advertise the share that
+// is valid at proxy registration time (frps rebuilds the limiter on reconnect,
+// so weight/reservation changes take effect on the next frpc connection).
+// The arithmetic and predicate are the same as ListEndpoints/GetEndpointByID
+// and internal/bandwidth.Pool.EffectiveKbps.
 func (q *Queries) GetEndpointAuthByID(ctx context.Context, endpointID string) (GetEndpointAuthByIDRow, error) {
 	row := q.db.QueryRow(ctx, getEndpointAuthByID, endpointID)
 	var i GetEndpointAuthByIDRow
@@ -380,6 +448,9 @@ func (q *Queries) GetEndpointAuthByID(ctx context.Context, endpointID string) (G
 		&i.TargetPort,
 		&i.RemotePort,
 		&i.BandwidthKbps,
+		&i.BandwidthMode,
+		&i.BandwidthWeight,
+		&i.EffectiveBandwidthKbps,
 		&i.Status,
 		&i.ExpiresAt,
 		&i.AccountStatus,
@@ -402,6 +473,17 @@ SELECT
   e.target_port,
   e.remote_port,
   e.bandwidth_kbps,
+  e.bandwidth_mode,
+  e.bandwidth_weight,
+  (CASE
+    WHEN e.bandwidth_mode = 'fixed' THEN e.bandwidth_kbps
+    WHEN pool.elastic_weight_total IS NULL OR pool.elastic_weight_total = 0 THEN 0
+    ELSE (
+      GREATEST(0, a.bandwidth_kbps - a.turn_bandwidth_kbps - COALESCE(pool.fixed_kbps, 0))
+      * e.bandwidth_weight
+      / pool.elastic_weight_total
+    )::int
+  END)::int AS effective_bandwidth_kbps,
   e.expires_at,
   e.status,
   (CASE
@@ -413,29 +495,41 @@ SELECT
   e.last_seen_at
 FROM endpoints e
 JOIN accounts a ON a.id = e.account_id
+JOIN LATERAL (
+  SELECT
+    COALESCE(sum(x.bandwidth_kbps) FILTER (WHERE x.bandwidth_mode = 'fixed'), 0)::bigint AS fixed_kbps,
+    COALESCE(sum(x.bandwidth_weight) FILTER (WHERE x.bandwidth_mode = 'elastic'), 0)::bigint AS elastic_weight_total
+  FROM endpoints x
+  WHERE x.account_id = e.account_id
+    AND x.status = 'active'
+    AND (x.expires_at IS NULL OR x.expires_at > now())
+) pool ON TRUE
 WHERE e.id = $1::text::uuid
 `
 
 type GetEndpointByIDRow struct {
-	ID               string             `json:"id"`
-	AccountID        string             `json:"account_id"`
-	Username         string             `json:"username"`
-	Label            string             `json:"label"`
-	Fqdn             string             `json:"fqdn"`
-	Mode             string             `json:"mode"`
-	Protocol         string             `json:"protocol"`
-	TargetUrl        *string            `json:"target_url"`
-	UpstreamPathMode string             `json:"upstream_path_mode"`
-	TargetHost       *string            `json:"target_host"`
-	TargetPort       *int32             `json:"target_port"`
-	RemotePort       *int32             `json:"remote_port"`
-	BandwidthKbps    int32              `json:"bandwidth_kbps"`
-	ExpiresAt        pgtype.Timestamptz `json:"expires_at"`
-	Status           string             `json:"status"`
-	EffectiveStatus  string             `json:"effective_status"`
-	CreatedAt        pgtype.Timestamptz `json:"created_at"`
-	RevokedAt        pgtype.Timestamptz `json:"revoked_at"`
-	LastSeenAt       pgtype.Timestamptz `json:"last_seen_at"`
+	ID                     string             `json:"id"`
+	AccountID              string             `json:"account_id"`
+	Username               string             `json:"username"`
+	Label                  string             `json:"label"`
+	Fqdn                   string             `json:"fqdn"`
+	Mode                   string             `json:"mode"`
+	Protocol               string             `json:"protocol"`
+	TargetUrl              *string            `json:"target_url"`
+	UpstreamPathMode       string             `json:"upstream_path_mode"`
+	TargetHost             *string            `json:"target_host"`
+	TargetPort             *int32             `json:"target_port"`
+	RemotePort             *int32             `json:"remote_port"`
+	BandwidthKbps          int32              `json:"bandwidth_kbps"`
+	BandwidthMode          string             `json:"bandwidth_mode"`
+	BandwidthWeight        int32              `json:"bandwidth_weight"`
+	EffectiveBandwidthKbps int32              `json:"effective_bandwidth_kbps"`
+	ExpiresAt              pgtype.Timestamptz `json:"expires_at"`
+	Status                 string             `json:"status"`
+	EffectiveStatus        string             `json:"effective_status"`
+	CreatedAt              pgtype.Timestamptz `json:"created_at"`
+	RevokedAt              pgtype.Timestamptz `json:"revoked_at"`
+	LastSeenAt             pgtype.Timestamptz `json:"last_seen_at"`
 }
 
 // Returns the row without authorization filters; the handler enforces
@@ -457,6 +551,9 @@ func (q *Queries) GetEndpointByID(ctx context.Context, endpointID string) (GetEn
 		&i.TargetPort,
 		&i.RemotePort,
 		&i.BandwidthKbps,
+		&i.BandwidthMode,
+		&i.BandwidthWeight,
+		&i.EffectiveBandwidthKbps,
 		&i.ExpiresAt,
 		&i.Status,
 		&i.EffectiveStatus,
@@ -645,6 +742,17 @@ SELECT
   e.target_port,
   e.remote_port,
   e.bandwidth_kbps,
+  e.bandwidth_mode,
+  e.bandwidth_weight,
+  (CASE
+    WHEN e.bandwidth_mode = 'fixed' THEN e.bandwidth_kbps
+    WHEN pool.elastic_weight_total IS NULL OR pool.elastic_weight_total = 0 THEN 0
+    ELSE (
+      GREATEST(0, a.bandwidth_kbps - a.turn_bandwidth_kbps - COALESCE(pool.fixed_kbps, 0))
+      * e.bandwidth_weight
+      / pool.elastic_weight_total
+    )::int
+  END)::int AS effective_bandwidth_kbps,
   e.expires_at,
   e.status,
   (CASE
@@ -656,6 +764,15 @@ SELECT
   e.last_seen_at
 FROM endpoints e
 JOIN accounts a ON a.id = e.account_id
+JOIN LATERAL (
+  SELECT
+    COALESCE(sum(x.bandwidth_kbps) FILTER (WHERE x.bandwidth_mode = 'fixed'), 0)::bigint AS fixed_kbps,
+    COALESCE(sum(x.bandwidth_weight) FILTER (WHERE x.bandwidth_mode = 'elastic'), 0)::bigint AS elastic_weight_total
+  FROM endpoints x
+  WHERE x.account_id = e.account_id
+    AND x.status = 'active'
+    AND (x.expires_at IS NULL OR x.expires_at > now())
+) pool ON TRUE
 WHERE (
     $1::text IS NULL
     OR e.account_id = $1::text::uuid
@@ -691,25 +808,28 @@ type ListEndpointsParams struct {
 }
 
 type ListEndpointsRow struct {
-	ID               string             `json:"id"`
-	AccountID        string             `json:"account_id"`
-	Username         string             `json:"username"`
-	Label            string             `json:"label"`
-	Fqdn             string             `json:"fqdn"`
-	Mode             string             `json:"mode"`
-	Protocol         string             `json:"protocol"`
-	TargetUrl        *string            `json:"target_url"`
-	UpstreamPathMode string             `json:"upstream_path_mode"`
-	TargetHost       *string            `json:"target_host"`
-	TargetPort       *int32             `json:"target_port"`
-	RemotePort       *int32             `json:"remote_port"`
-	BandwidthKbps    int32              `json:"bandwidth_kbps"`
-	ExpiresAt        pgtype.Timestamptz `json:"expires_at"`
-	Status           string             `json:"status"`
-	EffectiveStatus  string             `json:"effective_status"`
-	CreatedAt        pgtype.Timestamptz `json:"created_at"`
-	RevokedAt        pgtype.Timestamptz `json:"revoked_at"`
-	LastSeenAt       pgtype.Timestamptz `json:"last_seen_at"`
+	ID                     string             `json:"id"`
+	AccountID              string             `json:"account_id"`
+	Username               string             `json:"username"`
+	Label                  string             `json:"label"`
+	Fqdn                   string             `json:"fqdn"`
+	Mode                   string             `json:"mode"`
+	Protocol               string             `json:"protocol"`
+	TargetUrl              *string            `json:"target_url"`
+	UpstreamPathMode       string             `json:"upstream_path_mode"`
+	TargetHost             *string            `json:"target_host"`
+	TargetPort             *int32             `json:"target_port"`
+	RemotePort             *int32             `json:"remote_port"`
+	BandwidthKbps          int32              `json:"bandwidth_kbps"`
+	BandwidthMode          string             `json:"bandwidth_mode"`
+	BandwidthWeight        int32              `json:"bandwidth_weight"`
+	EffectiveBandwidthKbps int32              `json:"effective_bandwidth_kbps"`
+	ExpiresAt              pgtype.Timestamptz `json:"expires_at"`
+	Status                 string             `json:"status"`
+	EffectiveStatus        string             `json:"effective_status"`
+	CreatedAt              pgtype.Timestamptz `json:"created_at"`
+	RevokedAt              pgtype.Timestamptz `json:"revoked_at"`
+	LastSeenAt             pgtype.Timestamptz `json:"last_seen_at"`
 }
 
 // Endpoint queries. A row is "effectively active" only while status='active'
@@ -723,6 +843,10 @@ type ListEndpointsRow struct {
 // Wave 1b: tunnel TCP rows carry a frps `remote_port` (active-set unique); the
 // site gateway query excludes protocol='tcp' because TCP never traverses the
 // HTTP vhost.
+// effective_bandwidth_kbps mirrors internal/bandwidth.Pool.EffectiveKbps: fixed
+// rows expose their reservation; elastic rows expose their current share of the
+// account's shared pool (max(0, total - turn - Σ fixed) × weight / Σ weights),
+// recomputed on every read so a list always reflects the current allocation.
 func (q *Queries) ListEndpoints(ctx context.Context, arg ListEndpointsParams) ([]ListEndpointsRow, error) {
 	rows, err := q.db.Query(ctx, listEndpoints,
 		arg.AccountID,
@@ -753,6 +877,9 @@ func (q *Queries) ListEndpoints(ctx context.Context, arg ListEndpointsParams) ([
 			&i.TargetPort,
 			&i.RemotePort,
 			&i.BandwidthKbps,
+			&i.BandwidthMode,
+			&i.BandwidthWeight,
+			&i.EffectiveBandwidthKbps,
 			&i.ExpiresAt,
 			&i.Status,
 			&i.EffectiveStatus,
@@ -788,6 +915,8 @@ RETURNING
   target_port,
   remote_port,
   bandwidth_kbps,
+  bandwidth_mode,
+  bandwidth_weight,
   expires_at,
   status,
   created_at,
@@ -808,6 +937,8 @@ type RevokeEndpointRow struct {
 	TargetPort       *int32             `json:"target_port"`
 	RemotePort       *int32             `json:"remote_port"`
 	BandwidthKbps    int32              `json:"bandwidth_kbps"`
+	BandwidthMode    string             `json:"bandwidth_mode"`
+	BandwidthWeight  int32              `json:"bandwidth_weight"`
 	ExpiresAt        pgtype.Timestamptz `json:"expires_at"`
 	Status           string             `json:"status"`
 	CreatedAt        pgtype.Timestamptz `json:"created_at"`
@@ -833,6 +964,8 @@ func (q *Queries) RevokeEndpoint(ctx context.Context, endpointID string) (Revoke
 		&i.TargetPort,
 		&i.RemotePort,
 		&i.BandwidthKbps,
+		&i.BandwidthMode,
+		&i.BandwidthWeight,
 		&i.ExpiresAt,
 		&i.Status,
 		&i.CreatedAt,
@@ -840,21 +973,6 @@ func (q *Queries) RevokeEndpoint(ctx context.Context, endpointID string) (Revoke
 		&i.LastSeenAt,
 	)
 	return i, err
-}
-
-const sumActiveEndpointBandwidth = `-- name: SumActiveEndpointBandwidth :one
-SELECT COALESCE(sum(e.bandwidth_kbps), 0)::bigint AS allocated_kbps
-FROM endpoints e
-WHERE e.account_id = $1::text::uuid
-  AND e.status = 'active'
-  AND (e.expires_at IS NULL OR e.expires_at > now())
-`
-
-func (q *Queries) SumActiveEndpointBandwidth(ctx context.Context, accountID string) (int64, error) {
-	row := q.db.QueryRow(ctx, sumActiveEndpointBandwidth, accountID)
-	var allocated_kbps int64
-	err := row.Scan(&allocated_kbps)
-	return allocated_kbps, err
 }
 
 const touchEndpointLastSeen = `-- name: TouchEndpointLastSeen :execrows
@@ -913,14 +1031,16 @@ SET protocol = $1::text,
     target_port = $5::int,
     remote_port = $6::int,
     bandwidth_kbps = $7::int,
-    expires_at = $8::timestamptz,
+    bandwidth_mode = $8::text,
+    bandwidth_weight = $9::int,
+    expires_at = $10::timestamptz,
     status = CASE
       WHEN status = 'expired'
-       AND ($8::timestamptz IS NULL OR $8::timestamptz > now())
+       AND ($10::timestamptz IS NULL OR $10::timestamptz > now())
       THEN 'active'
       ELSE status
     END
-WHERE id = $9::text::uuid
+WHERE id = $11::text::uuid
   AND status <> 'revoked'
 RETURNING
   id::text AS id,
@@ -935,6 +1055,8 @@ RETURNING
   target_port,
   remote_port,
   bandwidth_kbps,
+  bandwidth_mode,
+  bandwidth_weight,
   expires_at,
   status,
   created_at,
@@ -950,6 +1072,8 @@ type UpdateEndpointParams struct {
 	TargetPort       *int32             `json:"target_port"`
 	RemotePort       *int32             `json:"remote_port"`
 	BandwidthKbps    int32              `json:"bandwidth_kbps"`
+	BandwidthMode    string             `json:"bandwidth_mode"`
+	BandwidthWeight  int32              `json:"bandwidth_weight"`
 	ExpiresAt        pgtype.Timestamptz `json:"expires_at"`
 	EndpointID       string             `json:"endpoint_id"`
 }
@@ -967,6 +1091,8 @@ type UpdateEndpointRow struct {
 	TargetPort       *int32             `json:"target_port"`
 	RemotePort       *int32             `json:"remote_port"`
 	BandwidthKbps    int32              `json:"bandwidth_kbps"`
+	BandwidthMode    string             `json:"bandwidth_mode"`
+	BandwidthWeight  int32              `json:"bandwidth_weight"`
 	ExpiresAt        pgtype.Timestamptz `json:"expires_at"`
 	Status           string             `json:"status"`
 	CreatedAt        pgtype.Timestamptz `json:"created_at"`
@@ -977,6 +1103,9 @@ type UpdateEndpointRow struct {
 // Mutable fields only (label/fqdn/mode are immutable: rename = revoke+create).
 // A stored 'expired' row can be revived by moving expires_at to NULL/future.
 // Revoked rows are never updated (handler + predicate both refuse).
+// bandwidth_mode/weight/kbps move together: the handler validates the merged
+// triple against the mode constraints and the account's fixed quota before
+// calling this.
 func (q *Queries) UpdateEndpoint(ctx context.Context, arg UpdateEndpointParams) (UpdateEndpointRow, error) {
 	row := q.db.QueryRow(ctx, updateEndpoint,
 		arg.Protocol,
@@ -986,6 +1115,8 @@ func (q *Queries) UpdateEndpoint(ctx context.Context, arg UpdateEndpointParams) 
 		arg.TargetPort,
 		arg.RemotePort,
 		arg.BandwidthKbps,
+		arg.BandwidthMode,
+		arg.BandwidthWeight,
 		arg.ExpiresAt,
 		arg.EndpointID,
 	)
@@ -1003,6 +1134,8 @@ func (q *Queries) UpdateEndpoint(ctx context.Context, arg UpdateEndpointParams) 
 		&i.TargetPort,
 		&i.RemotePort,
 		&i.BandwidthKbps,
+		&i.BandwidthMode,
+		&i.BandwidthWeight,
 		&i.ExpiresAt,
 		&i.Status,
 		&i.CreatedAt,
@@ -1030,6 +1163,8 @@ RETURNING
   target_port,
   remote_port,
   bandwidth_kbps,
+  bandwidth_mode,
+  bandwidth_weight,
   expires_at,
   status,
   created_at,
@@ -1044,21 +1179,23 @@ type UpdateEndpointTokenParams struct {
 }
 
 type UpdateEndpointTokenRow struct {
-	ID            string             `json:"id"`
-	AccountID     string             `json:"account_id"`
-	Label         string             `json:"label"`
-	Fqdn          string             `json:"fqdn"`
-	Mode          string             `json:"mode"`
-	Protocol      string             `json:"protocol"`
-	TargetHost    *string            `json:"target_host"`
-	TargetPort    *int32             `json:"target_port"`
-	RemotePort    *int32             `json:"remote_port"`
-	BandwidthKbps int32              `json:"bandwidth_kbps"`
-	ExpiresAt     pgtype.Timestamptz `json:"expires_at"`
-	Status        string             `json:"status"`
-	CreatedAt     pgtype.Timestamptz `json:"created_at"`
-	RevokedAt     pgtype.Timestamptz `json:"revoked_at"`
-	LastSeenAt    pgtype.Timestamptz `json:"last_seen_at"`
+	ID              string             `json:"id"`
+	AccountID       string             `json:"account_id"`
+	Label           string             `json:"label"`
+	Fqdn            string             `json:"fqdn"`
+	Mode            string             `json:"mode"`
+	Protocol        string             `json:"protocol"`
+	TargetHost      *string            `json:"target_host"`
+	TargetPort      *int32             `json:"target_port"`
+	RemotePort      *int32             `json:"remote_port"`
+	BandwidthKbps   int32              `json:"bandwidth_kbps"`
+	BandwidthMode   string             `json:"bandwidth_mode"`
+	BandwidthWeight int32              `json:"bandwidth_weight"`
+	ExpiresAt       pgtype.Timestamptz `json:"expires_at"`
+	Status          string             `json:"status"`
+	CreatedAt       pgtype.Timestamptz `json:"created_at"`
+	RevokedAt       pgtype.Timestamptz `json:"revoked_at"`
+	LastSeenAt      pgtype.Timestamptz `json:"last_seen_at"`
 }
 
 // Rotation replaces the authentication hash AND the sealed copy in one write:
@@ -1077,6 +1214,8 @@ func (q *Queries) UpdateEndpointToken(ctx context.Context, arg UpdateEndpointTok
 		&i.TargetPort,
 		&i.RemotePort,
 		&i.BandwidthKbps,
+		&i.BandwidthMode,
+		&i.BandwidthWeight,
 		&i.ExpiresAt,
 		&i.Status,
 		&i.CreatedAt,

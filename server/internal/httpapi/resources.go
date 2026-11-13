@@ -398,7 +398,13 @@ func tomlString(value string) string {
 //
 // subdomain is the endpoint's public host label (`<label>-<username>`), exactly
 // the key frps routes and the site gateway resolves.
-func renderFrpcToml(serverAddr string, serverPort int, tls bool, endpointID, proxyName, subdomain, token, targetHost string, targetPort int, protocol string, remotePort int) string {
+//
+// bandwidthKbps is the allocation this document describes: the fixed
+// reservation, or the elastic share valid at render time. frps builds the
+// per-proxy limiter at registration, so allocation changes (weights, sibling
+// fixed reservations, TURN reservation) only take effect after frpc reconnects —
+// the emitted comment states that.
+func renderFrpcToml(serverAddr string, serverPort int, tls bool, endpointID, proxyName, subdomain, token, targetHost string, targetPort int, protocol string, remotePort int, bandwidthKbps int) string {
 	tlsValue := "false"
 	if tls {
 		tlsValue = "true"
@@ -419,6 +425,7 @@ func renderFrpcToml(serverAddr string, serverPort int, tls bool, endpointID, pro
 	}
 	lines := []string{
 		"# FDE2E 接入点配置（客户端：FRPC；令牌可在控制台详情页重新查看）",
+		fmt.Sprintf("# 带宽：本次下发 %d kbps（固定预留或弹性份额）；权重/其它接入点/预留变化需重连 frpc 生效", bandwidthKbps),
 		"serverAddr = " + tomlString(serverAddr),
 		fmt.Sprintf("serverPort = %d", serverPort),
 		"transport.tls.enable = " + tlsValue,
