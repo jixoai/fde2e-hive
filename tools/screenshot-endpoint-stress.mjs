@@ -234,7 +234,7 @@ function json(route, body, status = 200) {
   return route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) });
 }
 
-function createMockHandler(state) {
+function createMockHandler() {
   return async (route) => {
     const request = route.request();
     const url = new URL(request.url());
@@ -384,7 +384,7 @@ try {
         deviceScaleFactor: 1,
       });
       await context.addInitScript((t) => window.localStorage.setItem("theme", t), theme);
-      await context.route("**/api/**", createMockHandler({}));
+      await context.route("**/api/**", createMockHandler());
       const page = await context.newPage();
       await page.goto(`${baseUrl}${stateDef.path}`, { waitUntil: "domcontentloaded" });
       await page.getByText(stateDef.readyText).first().waitFor({ timeout: 15_000 });
