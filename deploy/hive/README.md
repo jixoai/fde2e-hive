@@ -44,10 +44,20 @@ Internet
 
 frps vhost（18080）**不发布宿主**：只在 compose 网络内由 site.worker 访问（`http://frps:18080`）。
 
-TCP 隧道（Wave 1b）：frps `allowPorts` 默认 **20000–20999/tcp**，接口只在该段分配
-`remote_port`。**默认 `TUNNEL_TCP_ENABLED=false`**：未获批准前 compose 不发布该段宿主端口、
-防火墙不放行、PORT.md 不登记，API/UI 不提供 TCP 选项，避免用户创建出连不通的接入点。
-放行防火墙并发布宿主端口后再置 `true`；本地演练可临时打开（公网仍不可达）。
+TCP 隧道（Wave 1b，2026-11-14 生产启用）：frps `allowPorts` 为 **20000–20999/tcp**，接口只在
+该段分配 `remote_port`。宿主入口**不用 docker 逐端口 publish**——1201 个端口会让
+userland-proxy 起上千进程，把小内存 SWAS 打满（2026-11-14 实证：0 内存 / load 29）；
+改为 **iptables DNAT 直转 frps 容器 IP**，由 `deploy-go.sh` 在每次部署后幂等重装
+（recreate 后容器 IP 变化会先清旧规则再装新规则）：
+
+```
+iptables -t nat -A PREROUTING -p tcp --dport 20000:20999 -j DNAT --to-destination <frps容器IP>
+iptables -A FORWARD -p tcp -d <frps容器IP> --dport 20000:20999 -j ACCEPT
+```
+
+规则不随重启保留：服务器重启/手工 recreate frps 后重跑一次 `deploy-go.sh`（或手工执行上面
+两条，IP 用 `docker inspect fde2e-hive-frps` 查）。`TUNNEL_TCP_ENABLED=true` 只有在 DNAT
+规则在位时才开启，否则用户会创建出连不通的接入点。
 
 宿主目录：
 
@@ -191,7 +201,8 @@ sudo docker exec 1Panel-openresty-uerE nginx -t && sudo docker exec 1Panel-openr
 公共 TURN 需要放行（先登记后使用，PORT.md 段外媒体面例外）：
 
 - `3479/tcp`、`3479/udp`
-- `49310/49350/udp`（SWAS 端口段格式用斜杠）
+- `49310/49510/udp`（SWAS 端口段格式用斜杠；2026-11-14 由 49350 扩到 49510）
+- `20000/20999/tcp`（TCP 隧道 remote_port 段；宿主 iptables DNAT 到 frps 容器）
 
 ```bash
 aliyun swas-open CreateFirewallRule --RegionId cn-shanghai \
@@ -201,8 +212,11 @@ aliyun swas-open CreateFirewallRule --RegionId cn-shanghai \
   --InstanceId "$SWAS_INSTANCE_ID" --RuleProtocol Tcp --Port 3479 \
   --Remark "hive public TURN TCP fallback"
 aliyun swas-open CreateFirewallRule --RegionId cn-shanghai \
-  --InstanceId "$SWAS_INSTANCE_ID" --RuleProtocol Udp --Port "49310/49350" \
+  --InstanceId "$SWAS_INSTANCE_ID" --RuleProtocol Udp --Port "49310/49510" \
   --Remark "hive TURN relay range"
+aliyun swas-open CreateFirewallRule --RegionId cn-shanghai \
+  --InstanceId "$SWAS_INSTANCE_ID" --RuleProtocol Tcp --Port "20000/20999" \
+  --Remark "hive TCP tunnel remote_port range"
 # 官方通道 frps 控制口（S6b；18080/17001/8807 不放行）
 aliyun swas-open CreateFirewallRule --RegionId cn-shanghai \
   --InstanceId "$SWAS_INSTANCE_ID" --RuleProtocol Tcp --Port 13790 \

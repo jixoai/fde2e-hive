@@ -75,6 +75,21 @@ sudo -n env HIVE_IMAGE_TAG=\$TAG docker compose --env-file \$ROOT/.env -f docker
 if [ "\$FRPS_CHANGED" = 1 ]; then
   sudo -n env HIVE_IMAGE_TAG=\$TAG docker compose --env-file \$ROOT/.env -f docker-compose.go.yml restart frps
 fi
+# TCP 隧道宿主入口：千级端口**不**逐端口 docker publish——userland-proxy 会每端口起一个
+# 进程（2026-11-14 实证：1201 端口把小内存 SWAS 打到 0 内存 / load 29），改用 iptables
+# DNAT 直转到 frps 容器 IP。容器 IP 每次 recreate 可能变化，故部署时幂等重装：
+# 先删掉同 dport 段的旧规则，再按当前容器 IP 添加。规则不随重启保留，每次部署/重启后
+# 重跑本脚本即可恢复（也可手工按 README「TCP 隧道」段执行）。
+TCP_MIN=\$(sudo -n grep -E '^TUNNEL_TCP_PORT_MIN=' \$ROOT/.env | cut -d= -f2 | tr -d ' \r')
+TCP_MAX=\$(sudo -n grep -E '^TUNNEL_TCP_PORT_MAX=' \$ROOT/.env | cut -d= -f2 | tr -d ' \r')
+FRPS_IP=\$(sudo -n docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}' fde2e-hive-frps 2>/dev/null | awk '{print \$1}')
+if [ -n "\$TCP_MIN" ] && [ -n "\$TCP_MAX" ] && [ -n "\$FRPS_IP" ]; then
+  while sudo -n iptables -t nat -D PREROUTING -p tcp --dport \$TCP_MIN:\$TCP_MAX -j DNAT --to-destination \$FRPS_IP 2>/dev/null; do :; done
+  while sudo -n iptables -D FORWARD -p tcp -d \$FRPS_IP --dport \$TCP_MIN:\$TCP_MAX -j ACCEPT 2>/dev/null; do :; done
+  sudo -n iptables -t nat -A PREROUTING -p tcp --dport \$TCP_MIN:\$TCP_MAX -j DNAT --to-destination \$FRPS_IP
+  sudo -n iptables -A FORWARD -p tcp -d \$FRPS_IP --dport \$TCP_MIN:\$TCP_MAX -j ACCEPT
+  echo "tcp-tunnel DNAT \$TCP_MIN-\$TCP_MAX -> \$FRPS_IP"
+fi
 if [ "\$SKIP_WEB" = 0 ]; then
   TGZ=\$(ls -t /tmp/hive-web-\$TAG.tgz | head -1)
   sudo -n rm -rf "\${WWW}.pre-deploy"
