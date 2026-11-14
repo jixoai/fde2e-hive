@@ -19,6 +19,14 @@ import (
 // the same discipline as tokens: stderr by default, 0600 file via --password-out,
 // never persisted by the CLI.
 
+// maxAccountsPageSize mirrors the server's pageSize ceiling for account lists
+// (1-1000 per OpenAPI). Other lists cap at 100; keeping the constants separate
+// avoids copy-pasting a bound that does not match the contract.
+const maxAccountsPageSize = 1000
+
+// maxListPageSize is the ceiling for tokens/audit/invites/endpoints/apps lists.
+const maxListPageSize = 100
+
 func accountsAdminWriteCommands(a *App) []*cobra.Command {
 	return []*cobra.Command{
 		newAccountsCreateCommand(a),
@@ -183,8 +191,8 @@ func newSubAccountsCommand(a *App) *cobra.Command {
 			if page < 1 {
 				return newUsageError("--page 必须 >= 1")
 			}
-			if pageSize < 1 || pageSize > 100 {
-				return newUsageError("--page-size 必须在 1-100 之间")
+			if pageSize < 1 || pageSize > maxAccountsPageSize {
+				return newUsageError(fmt.Sprintf("--page-size 必须在 1-%d 之间", maxAccountsPageSize))
 			}
 			auth, err := a.requireAuth()
 			if err != nil {
@@ -218,7 +226,7 @@ func newSubAccountsCommand(a *App) *cobra.Command {
 		},
 	}
 	list.Flags().IntVar(&page, "page", 1, "页码（从 1 开始）")
-	list.Flags().IntVar(&pageSize, "page-size", 20, "每页条数（1-100）")
+	list.Flags().IntVar(&pageSize, "page-size", 20, fmt.Sprintf("每页条数（1-%d）", maxAccountsPageSize))
 	command.AddCommand(list)
 	command.AddCommand(newSubAccountsCreateCommand(a))
 	return command

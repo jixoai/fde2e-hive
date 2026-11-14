@@ -34,8 +34,8 @@ func newAccountsCommand(a *App) *cobra.Command {
 			if page < 1 {
 				return newUsageError("--page 必须 >= 1")
 			}
-			if pageSize < 1 || pageSize > 100 {
-				return newUsageError("--page-size 必须在 1-100 之间")
+			if pageSize < 1 || pageSize > maxAccountsPageSize {
+				return newUsageError(fmt.Sprintf("--page-size 必须在 1-%d 之间", maxAccountsPageSize))
 			}
 			auth, err := a.requireAuth()
 			if err != nil {
@@ -74,7 +74,7 @@ func newAccountsCommand(a *App) *cobra.Command {
 		},
 	}
 	list.Flags().IntVar(&page, "page", 1, "页码（从 1 开始）")
-	list.Flags().IntVar(&pageSize, "page-size", 20, "每页条数（1-100）")
+	list.Flags().IntVar(&pageSize, "page-size", 20, fmt.Sprintf("每页条数（1-%d）", maxAccountsPageSize))
 	list.Flags().StringVar(&search, "search", "", "按用户名/显示名搜索")
 	command.AddCommand(list)
 	command.AddCommand(accountsAdminCommands(a)...)
@@ -167,8 +167,8 @@ func newAuditCommand(a *App) *cobra.Command {
 			if page < 1 {
 				return newUsageError("--page 必须 >= 1")
 			}
-			if pageSize < 1 || pageSize > 100 {
-				return newUsageError("--page-size 必须在 1-100 之间")
+			if pageSize < 1 || pageSize > maxListPageSize {
+				return newUsageError(fmt.Sprintf("--page-size 必须在 1-%d 之间", maxListPageSize))
 			}
 			auth, err := a.requireAuth()
 			if err != nil {
@@ -219,7 +219,7 @@ func newAuditCommand(a *App) *cobra.Command {
 		},
 	}
 	list.Flags().IntVar(&page, "page", 1, "页码（从 1 开始）")
-	list.Flags().IntVar(&pageSize, "page-size", 20, "每页条数（1-100）")
+	list.Flags().IntVar(&pageSize, "page-size", 20, fmt.Sprintf("每页条数（1-%d）", maxListPageSize))
 	list.Flags().StringVar(&eventType, "type", "", "事件类型前缀（例如 cli、auth）")
 	list.Flags().StringVar(&since, "since", "", "起始时间（ISO 8601，含）")
 	list.Flags().StringVar(&until, "until", "", "结束时间（ISO 8601，含）")
