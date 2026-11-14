@@ -1,8 +1,8 @@
 # Tasks: skills-source-subscription
 
 > 依据 2026-11-14 审计（Hermes Skills Hub / Skills 服务端 / Hive BFF）与社区标准
-> （agentskills.io、skills.sh、well-known）。执行顺序：R → T1/T4/T5 → T2/T3 → T6/T7 → T8；
-> T9/T10 视 Owner 优先级。
+> （agentskills.io、skills.sh、well-known）。执行顺序：R1–R7 → S1/S1b/S1c/S4/S5 →
+> S2/S3 → C1–C3 → H1/H2 → V1–V5；C4（回滚/退役）可选本期；Z2 已闭合（2026-11-14 边界）。
 
 ## R. 研究 / Spike（先做，结论回写 design.md）
 
@@ -86,4 +86,6 @@
 
 - [x] Z1 决策已记录（design.md §1，Owner 2026-11-14）：订阅节奏 manual+auto 双模式；
       同名按 group 升序 → 组内 semver → 发布时间 → source.id；自定义域名不并入；Agent ③④ 单列
-- [ ] Z2 更新 `hive-app-integrations` S3 ③④（Agent 移除收尾）与本 change 的边界，避免双线重叠
+- [x] Z2 边界已闭合（2026-11-14）：Agent ③④ 落位 `fde2e-skills-v0` 仓
+      `openspec/changes/agent-removal-capability-removal/` §5；本 change 只做第三方源订阅与
+      摄取（不碰 Agent 会话面/兼容期退役），hive-app-integrations S3 已加交叉引用

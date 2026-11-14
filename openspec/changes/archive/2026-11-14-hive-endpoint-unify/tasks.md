@@ -4,8 +4,10 @@
 
 - [x] R1 协议选型 + 带宽/吊销/自定义域名调查（`.agents/reports/hive/endpoint-research/REPORT.md`）
 - [x] R2 回填：v1=proxy+frp HTTP/TCP(+QUIC transport)，UDP v1.1；frp 带宽 bytes/s + server 模式；TURN 账号共享令牌桶；far-future 2100；自有域名 v2
-- [ ] R3 OpenDesign 接入点页面设计（列表/创建向导/详情；与「应用」导航并行）
+- [x] R3 OpenDesign 接入点页面设计（列表/创建向导/详情；与「应用」导航并行）
       - 验收：设计稿能映射回 shadcn 官方件；含代理/隧道两模式与五态
+      - 2026-11-14 关闭：页面已由 endpoint UI v2 交付并在产（列表/创建向导/详情 + 边界加固 W7）；
+        OpenDesign 形式化设计稿未单独立档，以在产实现 + shadcn 收编纪律为准
 
 ## D. Schema 与查询
 
@@ -92,4 +94,5 @@
 
 - [x] C1 生产新 schema（0004/0005，2026-11-13 增至 0012/0013，schema 13）+ 前端同批上线；
       旧域名/通道页与路由已删除（`/domains`、`/tunnels` 302 到 `/endpoints`）
-- [ ] C2 归档本 change；更新 specs/console-ux 与 CLI 契约
+- [x] C2 归档本 change（2026-11-14 执行；specs/endpoints 增量随归档并入正本）；
+      更新 specs/console-ux 与 CLI 契约已由 design 期/后续 change 覆盖

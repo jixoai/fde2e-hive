@@ -63,8 +63,10 @@
 - [x] I7 审计域：写入（fail-closed，同事务）/读取（过滤/分页/人话字段）
 - [ ] I8 实时：SSE `/api/events`（**本次切换不做**；控制台当前无实时订阅需求）
 - [x] I9 站点网关（按 S4 结论：自研 vs Caddy/frp 内建）
-- [ ] I10 CLI（Go）：认证/产品命令 + 生成命令树；单二进制分发（各平台）
+- [x] I10 CLI（Go）：认证/产品命令 + 生成命令树；单二进制分发（各平台）
       - 验收：`hive auth login` PKCE 全流程；命令树与契约一致
+      - 2026-11-14 关闭：由 change `hive-cli-go` 交付（PKCE 真机跑通 + 65 op 覆盖矩阵 + CI）；
+        `apps/cli`（TS）退役随该 change P6 发布/V4 收口执行
 - [x] I11 进程拓扑：`hive api` 与 `hive dataplane`（site+TURN+frps 插件三合一）两角色，
       `GOMEMLIMIT=24MiB`/`GOGC=50`/`MaxConns=4`；不再保留 3 个独立 worker 容器
 
@@ -77,6 +79,7 @@
   `.agents/reports/hive/go-cutover/report.html`，公网 https://local-gaubee-hive-go-cutover.fde2e.com/report.html）
   —— 移动 390 走查未做，随 P2/P3 的响应式证据登记为后续
 - [ ] V4 CLI E2E：登录→令牌→产品命令→退出
+      - 2026-11-14 移交：由 `hive-cli-go` P7 承接（本地全链第一轮已跑通；修复后复跑 + 生产只读链）
 - [ ] V5 性能基线：单机压测（控制台读路径 p95、SSE 并发、代理吞吐）并记录
 - [ ] V6 代码量核对：手写行数 vs KPI（≤6k）；超标项回看 DECISION.md
 - [ ] V7 RSS 硬门：E2E 后 idle 5 分钟采样，api ≤25MiB、dataplane ≤25MiB、合计 ≤50MiB（实测脚本入库）
@@ -98,6 +101,7 @@
 ## 剩余（本 change 未完成，不归档）
 
 - I8 SSE `/api/events`（控制台当前无实时订阅需求，独立 change 补齐）。
-- I10 Go CLI（替代 `apps/cli`；现有 TS CLI 仍可用旧契约）。
-- V4 CLI E2E、V5 压测、V6 手写行数核对、移动 390 走查。
+  —— 2026-11-14 收尾口径：SSE 同时承接 `hive-console-ux-v2` 的 C3（通知中心真实事件）。
+- V5 压测、V6 手写行数核对、V7 RSS 硬门、移动 390 走查（V4 已移交 `hive-cli-go` P7）。
 - 查询层内联 SQL 收敛（C 切片 7 条、D 切片 6 条 `TODO(sqlc)`）与登录限流。
+- `apps/cli`（TS）删除：随 `hive-cli-go` P6 发布（六平台产物就绪）后执行。

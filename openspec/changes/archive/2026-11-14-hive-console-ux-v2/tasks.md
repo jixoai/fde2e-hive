@@ -2,6 +2,11 @@
 > 本 change 的共享件与页面已由 `hive-endpoint-unify` / `nav-ia` / `hive-app-integrations`
 > 等后续交付覆盖，不再作为活跃工作线；真实残留仅 C3（通知中心接真实事件）与
 > P6（Wave2 跨页统一）作为低优先级 UI polish。待 Owner 确认后归档，勿按旧任务清单重做。
+>
+> **2026-11-14 归档执行（Owner 指示收尾整理）**：以 `--skip-specs` 归档——
+> spec 增量（console-ux 产品骨架等 ADDED）已被后续 `hive-console-redesign` 归档与在产 UI
+> 覆盖，不再合并进正本；残 C3/P6 以本注 + RESIDUALS.md 为准（C3 与 SSE 一并由
+> `hive-go-rewrite` I8 线承接）。
 
 # Tasks: hive-console-ux-v2
 

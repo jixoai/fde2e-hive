@@ -43,6 +43,8 @@
         SPA bundle 无 conversation；③ ④ 待办：API Deprecation 标注、迁移表、mind/session_pins 下线
       - 2026-11-14 下一期安排：③④ 单独立项收尾（Skills Agent 退役），不与
         `skills-source-subscription`（第三方源订阅）混做；R3 设计签收可随 Owner 验收关闭
+      - ③④ 落位：**fde2e-skills-v0** 仓 `openspec/changes/agent-removal-capability-removal/` §5
+        （5.1 Deprecation 标注 + 迁移表；5.2 API/表/mind 下线；5.3 canChat/agent 旗标收窄；5.4 风险）
 - [x] S4 Web：目录 / 详情 / 治理收件箱 / 使用记录 / 网络同步 五屏 + 五态；不显示版本历史/评分；
       下载量标注「基于账本聚合」；revoked 不显示为已发布（生产真实数据验收通过）
 
