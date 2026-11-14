@@ -196,6 +196,9 @@ services:
     ports:
       - "${FRPS_BIND_PORT:-13790}:13790"
       - "127.0.0.1:${FRPS_ADMIN_PORT:-17001}:17001"
+      # TCP 隧道 remote_port 段：只在该段发布宿主；云防火墙已放行 20000-20999/tcp。
+      # 与 dataplane 的 TUNNEL_TCP_PORT_MIN/MAX、frps allowPorts 三处同源。
+      - "${TUNNEL_TCP_PORT_MIN:-20000}-${TUNNEL_TCP_PORT_MAX:-20999}:${TUNNEL_TCP_PORT_MIN:-20000}-${TUNNEL_TCP_PORT_MAX:-20999}/tcp"
     environment:
       FRPS_BIND_PORT: "13790"
       FRPS_PROXY_BIND_ADDR: "0.0.0.0"
