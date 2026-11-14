@@ -438,14 +438,14 @@ TS CLI 保留在原处作为只读参考，本目录是目标实现。迁移差�
 | `hive auth logout` / `whoami` | 同名 | 行为一致；whoami JSON 结构见下 |
 | `hive settings get|set|unset|path` | `hive config get|set|list|path` | 配置从 `~/.config/hive/config.json` 迁到 `~/.hive/config.toml`；`unset` 后续补 |
 | `hive accounts me` | `hive auth whoami` 或 `hive api GET /api/auth/me` | |
-| `hive accounts sub list` | 后续生成命令（当前 `hive api GET /api/accounts/sub`） | |
-| `hive accounts …`（管理员） | `hive accounts list\|set-status\|capabilities\|grant\|revoke-capability\|set-capabilities` | 写命令带 `--yes` 确认门 |
+| `hive accounts sub list` | `hive subaccounts list` / `hive subaccounts create` | Phase 2 已补齐 |
+| `hive accounts …`（管理员） | `hive accounts list\|create\|reset-password\|set-status\|capabilities\|grant\|revoke-capability\|set-capabilities` | 写命令带 `--yes` 确认门；一次性初始密码走 stderr 或 `--password-out` 0600 文件 |
 | `hive tokens list` | `hive tokens list` | `-o json` 现在直接输出数组 |
 | `hive tokens create/revoke` | `hive tokens create` / `hive tokens revoke` | 明文令牌只显示一次；`--token-out` 可落盘 0600 |
 | `hive audit list` | `hive audit list` | 参数一致 |
 | `hive domains …` | `hive endpoints …` | 域名与通道已合并为接入点（change `hive-endpoint-unify`） |
 | `hive tunnels …` | `hive endpoints …` | 同上；隧道令牌/frpc 配置由 create 返回，也可用 `credentials` 受控回显 |
-| `hive turn credentials get` | `hive api GET /api/webrtc/ice` | 后续补 `webrtc ice` |
+| `hive turn credentials get` | `hive webrtc ice`（另 `webrtc usage` / `webrtc revoke`） | 凭证不出 stdout：stderr 或 `--out` 0600 |
 | `hive admin …` | `hive accounts …`、`hive invites …`、`hive settings get\|set` | 管理面写命令已覆盖主要路径 |
 | `hive schema/search/complete` | `hive completion` | 生成器与搜索属于后续切片 |
 | `hive products …` / `hive omni …` | 不迁移 | 产品聚合派发不属于本 CLI |
@@ -524,20 +524,24 @@ go test ./... -race -count=1
 `--dsn-out` 与 `content --out`、`download --out` 的 0600 落盘与 sha256 断言、
 下载失败不留临时文件、降级块只告警不失败。
 
-## 后续切片
+## 后续切片（Phase 2，2026-11-14 起）
 
-1. `openapi/hive.openapi.json` → 资源命令生成器 + `generate --check` 漂移门（G1/G2）。
-2. 剩余管理域：`accounts create/reset-password`、`subaccounts`、`capabilities catalog`、
-   `overview`、`webrtc ice|usage`（G2）。
-3. 跨平台发布：GoReleaser/CI 矩阵、`SHA256SUMS.txt`、聚合仓与下载页（V4）。
+1. **已完成** 管理面补齐：`accounts create|reset-password`、`subaccounts list|create`、
+   `capabilities catalog`、`overview`、`webrtc ice|usage|revoke`、`health`；
+   所有列表命令在 stderr 打印 `total/page/pageSize`。
+2. 覆盖矩阵守卫 + CI（命令表 ↔ OpenAPI 操作集；`hive spec check`/vet/test/gofmt/交叉编译）。
+3. 生成器 v1：Go 注册处补 `x-hive-*`，生成表驱动命令表 + `gen --check` 漂移门；删除旧
+   `openapi/hive.openapi.json`（TS 遗产，44 op，不可再生成）。
+4. 发布：六平台产物 + `SHA256SUMS.txt` + 聚合仓 `hive-v<ver>` + 下载页。
+5. 契约收口：`--quiet/--debug/--dry-run/config unset`、匿名 `hive api --anonymous`、
+   动态补全、浏览器会话面白名单写入 `--help`。
 
 ### 已记录的 API gap
 
 - 邀请码没有批量创建端点；`invites create --count` 顺序调用单条创建。
 - 账号没有通用状态端点；`accounts set-status` 映射 active→`unban`、suspended→`ban`。
 - 账号没有按 id 的详情路由；用 `accounts list --search` 或 `accounts capabilities <id>`。
-- 能力目录（`GET /api/capabilities/catalog`）暂未封装命令；当前用
-  `hive api GET /api/capabilities/catalog`。
+- 能力目录已封装为 `hive capabilities catalog [--group <id>]`。
 - Bugsink 列表（issues/events/history）上游没有 total，只有 `hasMore`/`nextCursor`；
   CLI 不伪造总数，翻页靠 stderr 给出的 `--cursor`。
 - BFF 的 `mute-for`/`mute-until` 没有专用命令：常用周期由 `mute --period 1d|1w|1m|3m`
