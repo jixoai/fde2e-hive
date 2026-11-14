@@ -59,14 +59,23 @@
       删除随 P6（TS CLI 退役）执行。
 - [x] P6 V4 发布：ldflags 版本注入、6 平台产物、SHA256SUMS、聚合仓 `hive-v<ver>`、镜像下载页；
       消歧 server 二进制同名 `hive`
-      **结果（2026-11-14）**：`release-cli.yml` 落地（tag `v*` → 六平台
-      `hive-cli-<ver>-<os>-<arch>[.exe]` → 实算 SHA256SUMS → 聚合仓 `hive-v<ver>` 草稿；
-      已发布同名 tag 硬拒重建；dispatch 支持只验构建）。本地等价验证：六平台交叉编译
-      全过、`hive version` 回显 v0.1.0、SUMS 六行实算。
-      **待办（阻塞项）**：仓库 secret `FDE2E_RELEASES_TOKEN` 未配置（对比 fde2e-bu 已有），
-      首发 tag 的上传会停在门禁；配置后 `git tag v0.1.0 && git push origin v0.1.0` 即可首发。
-      下载页/镜像属聚合仓下游（registry-sync 派生 catalog → site-deploy），新产品需先在
-      apps-catalog 铺 catalog 骨架与 `hive-cli-*` 的 ASSET_RULES；随首发后按 SOP 接入。
+      **结果（2026-11-15 定稿，Owner 改道）**：交付形态改为**单 npm 包 `fde2e-hive`**
+      （包内 `binaries/<os>-<arch>/hive[.exe]` 六平台真实二进制 + 零依赖启动器 `bin/hive.js`），
+      发布走 **npm OIDC trusted publishing**（Owner 配置三元组：`jixoai/fde2e-hive` ×
+      `release.yml` × `npm-publish`）——无任何长期 token，原聚合仓 PAT 阻塞消解；
+      聚合仓 `hive-v<ver>` 路线退役（`release-cli.yml` 已删）。
+      - `.github/workflows/release.yml`：单 job（版本门 → 六平台构建 → 本平台冒烟 +
+        启动器实跑 → npm pack 预检 → OIDC 发布，E409 同版本幂等）；零 artifact 中转
+        （账户 artifact 配额满的绕行，self-hosted 单机池本不需要）。
+      - CI（`cli.yml`）与发布全部走 self-hosted 池（仓库变量 `BUILD_POOL`），绕开
+        GH-hosted 账户 billing 拦截；`cli.yml` 8/8 job 绿（含 gen 漂移门 + spec check +
+        六平台交叉编译）。
+      - **首发实证（2026-11-15）**：tag `v0.1.0` → run 43616006976 全绿 → `+ fde2e-hive@0.1.0`
+        （OIDC 换票成功、dist-tag latest=0.1.0）；`npm i -g fde2e-hive` → `hive 0.1.0` 实测可用。
+      - 后续发版：先 bump `cli/npm/package.json` version，再 `git tag v<ver> && git push origin v<ver>`
+        （版本门会拦不一致）；npm 内容不可覆盖，历史版绝不重建。
+      - 未做（不属于本 change 收口）：www 下载页对 hive 的静态入口——npm 已是主分发面，
+        下载页如需上架，按 fde2e-release skill 在 apps-catalog 铺 catalog 骨架后再接。
 - [x] P7 V2 E2E 双轮：本地全链（一次性 PG + 临时 HOME/文件凭据 + CLI token 双模式）＋生产只读链；
       HTML 图文报告；进程/数据清理证据
       **结果（2026-11-14）**：本地 53 步 `unexpected failures=0`；生产部署（schema 14）后

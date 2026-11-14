@@ -43,6 +43,8 @@ hive version
    publishing**（无任何长期 token；同版本重跑按 E409 幂等），`npm publish --access public`。
 
 - npm 侧三元组（Owner 2026-11-14 配置）：`jixoai/fde2e-hive` × `release.yml` × `npm-publish`。
+- **已上线（2026-11-15）**：`fde2e-hive@0.1.0` 经 OIDC 首发（run 43616006976）；
+  `npm i -g fde2e-hive && hive version` → `hive 0.1.0` 实测可用。
 - runner 全部走 self-hosted 池（仓库变量 `BUILD_POOL`），绕开 GH-hosted 的账户 billing 拦截；
   billing 恢复只需改变量值。
 - 坑（bu 仓实证，已内置防线）：self-hosted 机器级 `NODE_AUTH_TOKEN` 会让 npm 用失效 classic
