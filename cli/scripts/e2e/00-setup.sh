@@ -55,7 +55,12 @@ chmod 600 "$RUN_DIR/serve.env"
 echo "== [6/6] 重启 serve"
 if [ -f "$RUN_DIR/serve.pid" ]; then kill "$(cat "$RUN_DIR/serve.pid")" 2>/dev/null || true; sleep 0.5; fi
 set -a; . "$RUN_DIR/serve.env"; set +a
-(cd "$RUN_DIR" && nohup ./bin/hive serve > logs/serve.log 2>&1 & echo $! > serve.pid)
+# Background the server as a direct child of this script: `$!` is the real
+# serve pid, and nothing keeps the caller's stdout pipe open (a grouping
+# subshell here would hold the pipe until serve exits and make `| tail` hang).
+cd "$RUN_DIR"
+nohup ./bin/hive serve > logs/serve.log 2>&1 &
+echo $! > serve.pid
 for i in $(seq 1 50); do
   if curl -sf "$ORIGIN/healthz" >/dev/null 2>&1; then break; fi
   sleep 0.2

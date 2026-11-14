@@ -99,7 +99,8 @@ EP1=$("$CLI" -o json endpoints list --search e2e-shop | python3 -c 'import json,
 echo "ep1=$EP1" >> "$LOG/ids.txt"
 run endpoints-list -- $CLI endpoints list
 run endpoints-get -- $CLI endpoints get "$EP1"
-run endpoints-credentials -- $CLI endpoints credentials "$EP1"
+# 代理模式没有隧道令牌：命令必须以明确错误拒绝（预期失败，非 product defect）。
+run X-endpoints-credentials-proxy -- $CLI endpoints credentials "$EP1"
 run endpoints-update-pathmode -- $CLI endpoints update "$EP1" --path-mode strip --yes
 run endpoints-create-tunnel -- $CLI endpoints create --mode tunnel --label e2e-tun --target-host 127.0.0.1 --target-port 8080 --yes --config-out frpc-e2e.toml
 EP2=$("$CLI" -o json endpoints list --search e2e-tun | python3 -c 'import json,sys;print(json.load(sys.stdin)[0]["id"])')
