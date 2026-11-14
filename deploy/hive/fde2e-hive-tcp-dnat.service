@@ -1,0 +1,16 @@
+[Unit]
+Description=FDE2E Hive TCP tunnel host DNAT (20000-20999 -> frps container)
+Documentation=file:/opt/fde2e/hive/src/deploy/hive/README.md
+After=docker.service network-online.target
+Wants=network-online.target
+Requires=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/opt/fde2e/hive/bin/tcp-dnat.sh
+RemainAfterExit=yes
+# frps 容器在 Docker 拉起后可能还要几秒才有网络地址；脚本内部最多等 120s。
+TimeoutStartSec=180
+
+[Install]
+WantedBy=multi-user.target
