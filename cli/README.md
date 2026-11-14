@@ -144,7 +144,7 @@ CLI                                                 浏览器 / Hive 控制台
 hive auth login|logout|whoami
 hive config get|set|list|path
 
-hive endpoints list|get|create|update|revoke|release|rotate-token|credentials|bandwidth|options
+hive endpoints list|get|create|update|revoke|release|rotate-token|credentials|bandwidth|set-turn|options
 hive accounts  list|set-status|capabilities|grant|revoke-capability|set-capabilities
 hive invites   list|create|revoke
 hive tokens    list|create|revoke
@@ -173,7 +173,7 @@ hive version
 | `endpoints rotate-token <id>` | `POST /api/endpoints/{id}/rotate-token` | 仅 tunnel；旧令牌立即失效；**需要 `--yes`** |
 | `endpoints credentials <id>` | `GET /api/endpoints/{id}/credentials` | 受控回显隧道令牌；默认隐藏，`--show-token` / `--config-out`；只读，不需要 `--yes` |
 | `endpoints bandwidth` | `GET /api/endpoints/bandwidth` | 总额度/固定已预留/弹性共享池/弹性权重和/TURN 预留/剩余可固定 |
-| `endpoints bandwidth set-turn` | `PUT /api/endpoints/bandwidth` | `--kbps N`；**需要 `--yes`** |
+| `endpoints set-turn` | `PUT /api/endpoints/bandwidth` | `--kbps N`；**需要 `--yes`** |
 | `endpoints options` | `GET /api/endpoints/options` | 站点根域、label 规则、带宽模式与权重上限等；默认 `-o json` |
 
 ```bash
@@ -214,7 +214,7 @@ hive endpoints release <id> --yes            # 与 revoke 等价
 
 # 带宽与选项
 hive endpoints bandwidth
-hive endpoints bandwidth set-turn --kbps 2000 --yes
+hive endpoints set-turn --kbps 2000 --yes
 hive endpoints options | jq -r .siteDomain
 hive endpoints options | jq '.bandwidthModes, .maxBandwidthWeight'
 ```
@@ -367,7 +367,7 @@ hive skills network
 
 ### 确认门（--yes）
 
-破坏性/生效型操作（endpoints create/update/revoke/release/rotate-token、bandwidth set-turn、
+破坏性/生效型操作（endpoints create/update/revoke/release/rotate-token、set-turn、
 accounts set-status/revoke-capability/set-capabilities、invites revoke、tokens revoke）：
 
 - 未加 `--yes` 时只把**计划**打印到 stderr，然后：

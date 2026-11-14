@@ -95,6 +95,36 @@ func TestTokensListYAML(t *testing.T) {
 	}
 }
 
+// TestListPagingMetadataMatchesContract guards the stderr status line: only
+// fields the server contract actually returned may be printed. Unpaged lists
+// (tokens: {items,total}) must not grow a fabricated page=0 pageSize=0.
+func TestListPagingMetadataMatchesContract(t *testing.T) {
+	app, _ := apiTestApp(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusOK, tokensFixture)
+	}))
+	code, _, stderr := runCLI(t, app, "", "tokens", "list")
+	if code != 0 {
+		t.Fatalf("tokens list exit = %d\nstderr=%s", code, stderr)
+	}
+	mustContain(t, stderr, "total=2", "unpaged status line")
+	mustNotContain(t, stderr, "page=", "unpaged status line")
+	mustNotContain(t, stderr, "pageSize=", "unpaged status line")
+
+	app, _ = apiTestApp(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusOK, `{"total":1,"page":2,"pageSize":5,"items":[{
+			"id":"acct-1","username":"alice","displayName":"Alice",
+			"role":"admin","roleLabel":"管理员","kind":"personal","kindLabel":"个人",
+			"status":"active","statusLabel":"正常","createdAt":"2026-01-01T00:00:00Z"}]}`)
+	}))
+	code, _, stderr = runCLI(t, app, "", "accounts", "list", "--page", "2", "--page-size", "5")
+	if code != 0 {
+		t.Fatalf("accounts list exit = %d\nstderr=%s", code, stderr)
+	}
+	mustContain(t, stderr, "total=1", "paged status line")
+	mustContain(t, stderr, "page=2", "paged status line")
+	mustContain(t, stderr, "pageSize=5", "paged status line")
+}
+
 func TestAccountsListQuery(t *testing.T) {
 	var query string
 	app, _ := apiTestApp(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

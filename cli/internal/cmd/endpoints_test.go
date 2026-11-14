@@ -1087,7 +1087,8 @@ func TestEndpointsBandwidth(t *testing.T) {
 		mustContain(t, stdout, want, "bandwidth table")
 	}
 
-	code, _, stderr = runCLI(t, app, "", "endpoints", "bandwidth", "set-turn", "--kbps", "3000")
+	// The documented path is the flat sibling `hive endpoints set-turn`.
+	code, _, stderr = runCLI(t, app, "", "endpoints", "set-turn", "--kbps", "3000")
 	if code != 2 {
 		t.Fatalf("set-turn exit = %d, want 2\nstderr=%s", code, stderr)
 	}
@@ -1095,7 +1096,12 @@ func TestEndpointsBandwidth(t *testing.T) {
 		t.Fatalf("requests = %d", log.count())
 	}
 
-	code, _, stderr = runCLI(t, app, "", "endpoints", "bandwidth", "set-turn", "--kbps", "3000", "--yes")
+	// The pre-fix nested path must not be executable any more.
+	if code, _, _ := runCLI(t, app, "", "endpoints", "bandwidth", "set-turn", "--kbps", "3000", "--yes"); code != 2 {
+		t.Errorf("nested bandwidth set-turn exit = %d, want 2 (usage error)", code)
+	}
+
+	code, _, stderr = runCLI(t, app, "", "endpoints", "set-turn", "--kbps", "3000", "--yes")
 	if code != 0 {
 		t.Fatalf("set-turn yes exit = %d\nstderr=%s", code, stderr)
 	}
@@ -1110,9 +1116,9 @@ func TestEndpointsBandwidth(t *testing.T) {
 	}
 
 	for _, args := range [][]string{
-		{"endpoints", "bandwidth", "set-turn", "--yes"},
-		{"endpoints", "bandwidth", "set-turn", "--kbps", "-1", "--yes"},
-		{"endpoints", "bandwidth", "set-turn", "--kbps", "10000001", "--yes"},
+		{"endpoints", "set-turn", "--yes"},
+		{"endpoints", "set-turn", "--kbps", "-1", "--yes"},
+		{"endpoints", "set-turn", "--kbps", "10000001", "--yes"},
 	} {
 		code, _, _ := runCLI(t, app, "", args...)
 		if code != 2 {

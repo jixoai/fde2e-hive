@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -273,10 +274,16 @@ type itemsEnvelope struct {
 	Items    []any `json:"items"`
 }
 
-// decodeItems parses a {total,page,pageSize,items} envelope and reports the
-// paging metadata on stderr so table output stays clean while scripts and
-// humans can still see "how many rows exist".
+// decodeItems parses a list response and reports only the paging fields the
+// contract actually returned. Paged lists carry {items,total,page,pageSize};
+// unpaged lists (e.g. tokens: {items,total}) must not be padded with zero-value
+// page/pageSize noise. The metadata goes to stderr so table output stays clean
+// while scripts and humans can still see "how many rows exist".
 func (a *App) decodeItems(payload []byte, label string) (*itemsEnvelope, error) {
+	var fields map[string]json.RawMessage
+	if err := output.Decode(payload, &fields); err != nil {
+		return nil, newCLIError("解析" + label + "响应失败：" + err.Error())
+	}
 	var envelope itemsEnvelope
 	if err := output.Decode(payload, &envelope); err != nil {
 		return nil, newCLIError("解析" + label + "响应失败：" + err.Error())
@@ -284,12 +291,18 @@ func (a *App) decodeItems(payload []byte, label string) (*itemsEnvelope, error) 
 	if envelope.Items == nil {
 		envelope.Items = []any{}
 	}
-	if envelope.Total > 0 || envelope.Page > 0 || envelope.PageSize > 0 {
-		a.reportTotal(map[string]any{
-			"total":    envelope.Total,
-			"page":     envelope.Page,
-			"pageSize": envelope.PageSize,
-		})
+	report := make(map[string]any, 3)
+	if _, ok := fields["total"]; ok {
+		report["total"] = envelope.Total
+	}
+	if _, ok := fields["page"]; ok {
+		report["page"] = envelope.Page
+	}
+	if _, ok := fields["pageSize"]; ok {
+		report["pageSize"] = envelope.PageSize
+	}
+	if len(report) > 0 {
+		a.reportTotal(report)
 	}
 	return &envelope, nil
 }

@@ -45,6 +45,7 @@ func newEndpointsCommand(a *App) *cobra.Command {
 		newEndpointsRotateTokenCommand(a),
 		newEndpointsCredentialsCommand(a),
 		newEndpointsBandwidthCommand(a),
+		newEndpointsSetTurnCommand(a),
 		newEndpointsOptionsCommand(a),
 	)
 	return command
@@ -739,7 +740,7 @@ func newEndpointsRotateTokenCommand(a *App) *cobra.Command {
 }
 
 func newEndpointsBandwidthCommand(a *App) *cobra.Command {
-	command := &cobra.Command{
+	return &cobra.Command{
 		Use:   "bandwidth",
 		Short: "账号接入点带宽总览（GET /api/endpoints/bandwidth）",
 		Args:  noArgs,
@@ -755,12 +756,17 @@ func newEndpointsBandwidthCommand(a *App) *cobra.Command {
 			return a.renderBandwidth(auth.Resolved, objectOf(value))
 		},
 	}
+}
 
+// newEndpointsSetTurnCommand adjusts the account-level TURN reservation. It is
+// a sibling of `bandwidth` (not a subcommand) so the documented path
+// `hive endpoints set-turn` stays the executable one.
+func newEndpointsSetTurnCommand(a *App) *cobra.Command {
 	var (
 		turnKbps int
 		yes      bool
 	)
-	setTurn := &cobra.Command{
+	command := &cobra.Command{
 		Use:   "set-turn",
 		Short: "调整 TURN 预留带宽（PUT /api/endpoints/bandwidth）",
 		Long: `调整账号的 TURN 预留带宽。预留带宽会从账号总额度中扣除，
@@ -789,9 +795,8 @@ func newEndpointsBandwidthCommand(a *App) *cobra.Command {
 			return a.renderBandwidth(auth.Resolved, objectOf(value))
 		},
 	}
-	setTurn.Flags().IntVar(&turnKbps, "kbps", 0, "TURN 预留带宽（kbps，0-10000000）")
-	addYesFlag(setTurn, &yes)
-	command.AddCommand(setTurn)
+	command.Flags().IntVar(&turnKbps, "kbps", 0, "TURN 预留带宽（kbps，0-10000000）")
+	addYesFlag(command, &yes)
 	return command
 }
 
