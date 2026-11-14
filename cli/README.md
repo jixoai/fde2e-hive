@@ -393,6 +393,33 @@ hive api DELETE /api/tokens/<id>
 - 默认 table：人类可读；提示/警告/错误全部走 stderr。
 - `hive api` 默认 `-o json`；非 JSON 成功响应原样透传。
 
+### 全局开关
+
+| 开关 | 行为 |
+|---|---|
+| `--dry-run` | 打印解析后的请求（方法、origin、路径、body 字节数）后以 0 退出；**不发起任何网络请求**，也不要求 `--yes` |
+| `--quiet` | 隐藏成功/进度类提示（`info`）；warning、确认提示、错误照常输出 |
+| `--debug` | 把请求/响应元数据（方法、路径、状态码、字节数）打到 stderr；绝不打印 body 或 Authorization |
+
+`--dry-run` 覆盖包括下载（`skills download`）与破坏性命令在内的全部 API 调用：
+计划先打印，随后命令直接结束，不会解析任何响应。
+
+### 仅网页会话可用的操作（P9 白名单）
+
+以下 API 存在但 CLI **不提供命令**，需在浏览器完成；`hive --help` 与本节同步列出：
+
+| 端点 | 替代路径 |
+|---|---|
+| `POST /api/auth/login` | `hive auth login`（PKCE 浏览器授权，CLI 不接触密码） |
+| `POST /api/auth/password` | 网页「账号设置」改密 |
+| `POST /api/auth/register/open` | 网页注册页（自助注册） |
+| `POST /api/auth/register/invite` | 网页注册页（邀请码注册） |
+| `GET /api/auth/registration-policy` | 网页注册页 |
+| `GET /api/auth/username-available` | 网页注册页（表单实时校验） |
+
+服务端把这六条标为 `x-hive-audience: browser`，CLI 覆盖守卫要求每条都有排除理由
+（`coverage_test.go` 的 `excludedOperations`），新增此类端点会先红再补理由。
+
 ### 错误与退出码
 
 | 退出码 | 含义 |
@@ -535,8 +562,10 @@ go test ./... -race -count=1
    `hive gen --check` 字节漂移门进 CI；覆盖矩阵改为读生成表。旧 `openapi/hive.openapi.json`
    的删除随 TS CLI（`apps/cli`）退役（P6 发布后）。
 4. 发布：六平台产物 + `SHA256SUMS.txt` + 聚合仓 `hive-v<ver>` + 下载页。
-5. 契约收口：`--quiet/--debug/--dry-run/config unset`、匿名 `hive api --anonymous`、
-   动态补全、浏览器会话面白名单写入 `--help`。
+5. **已完成** 契约收口：`--quiet` / `--debug` / `--dry-run`（零网络，覆盖全部 API 调用与
+   下载）、`config unset`、匿名 `hive api --anonymous`；浏览器会话面白名单写入 `hive --help`
+   与本文档（见「仅网页会话可用的操作」）。动态补全沿用 cobra 的 `Gen*Completion`
+   （静态生成，命令树变化后重新生成脚本即可）。
 
 ### 已记录的 API gap
 

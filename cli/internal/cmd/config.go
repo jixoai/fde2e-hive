@@ -22,7 +22,11 @@ func newConfigCommand(a *App) *cobra.Command {
   profiles.<name>.output     该 profile 的输出格式
   profiles.<name>.timeout    该 profile 的请求超时
 
-未知键会原样保留，但注释不会保留（TOML 库限制）。
+已知键有校验（origin 规范化、output 枚举、timeout 时长）；未知键会原样保留，
+但注释不会保留（TOML 库限制）。
+
+config set 写入 / config unset 删除（键不存在视为成功，幂等）。删除后回到
+内置默认值或继承值。
 
 凭据后端由环境变量选择（不属于 config.toml）：
   HIVE_CREDENTIAL_STORE=auto      默认：优先系统钥匙串，不可用时回退 ~/.hive/credentials.json（0600）
@@ -109,6 +113,33 @@ func newConfigCommand(a *App) *cobra.Command {
 				}
 				stored, _, _ := cfg.Get(args[0])
 				a.info("已写入 %s（%s = %s）", cfg.Path, args[0], stored)
+				return nil
+			},
+		},
+		&cobra.Command{
+			Use:   "unset <key>",
+			Short: "删除一个配置键",
+			Long: `删除一个配置键。键不存在视为成功（幂等），并在 stderr 说明未发生变更。
+
+删除默认值（如 profiles.acme.origin）后，该 key 回到内置默认值/继承值。`,
+			Args: exactArgs(1),
+			RunE: func(cmd *cobra.Command, args []string) error {
+				cfg, err := a.loadConfig()
+				if err != nil {
+					return err
+				}
+				found, err := cfg.Unset(args[0])
+				if err != nil {
+					return newUsageError(err.Error())
+				}
+				if !found {
+					a.info("配置键不存在（无需删除）：%s", args[0])
+					return nil
+				}
+				if err := cfg.Save(); err != nil {
+					return newCLIError(err.Error())
+				}
+				a.info("已删除 %s（%s）", cfg.Path, args[0])
 				return nil
 			},
 		},

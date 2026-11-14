@@ -19,6 +19,11 @@ import (
 // pagination payload and protects scripts from a misbehaving origin).
 const maxResponseBytes = 8 << 20
 
+// ErrDryRun stops a command right after its request plan was printed. The CLI
+// root turns it into exit code 0: a dry run never produces a response body, so
+// command bodies must not try to decode one.
+var ErrDryRun = errors.New("dry run: request not sent")
+
 // Request describes one API call. Path must start with "/" and may include a
 // query string.
 type Request struct {
@@ -40,6 +45,17 @@ type Client struct {
 	Token     string
 	HTTP      *http.Client
 	UserAgent string
+
+	// DryRun makes every call a no-op that records the resolved request into
+	// Trace instead of hitting the network. A successful dry run still returns
+	// an empty 204 response so command bodies keep their normal shape.
+	DryRun bool
+	// Trace receives one line per resolved request (method, path, body size
+	// summary). Only populated when DryRun is set; never carries credentials.
+	Trace io.Writer
+	// Debug logs request/response metadata (method, path, status, bytes) to
+	// Trace; bodies and Authorization headers are never printed.
+	Debug bool
 }
 
 // New builds a client. A nil HTTP client uses http.DefaultClient.
@@ -90,9 +106,15 @@ func (c *Client) newRequest(ctx context.Context, request Request, accept string)
 // Do performs the request and buffers the response. Non-2xx responses are
 // returned as *Error; transport failures are wrapped without the token.
 func (c *Client) Do(ctx context.Context, request Request) (*Response, error) {
+	if c.DryRun {
+		return c.dryRun(request)
+	}
 	req, err := c.newRequest(ctx, request, "application/json")
 	if err != nil {
 		return nil, err
+	}
+	if c.Debug {
+		c.tracef("→ %s %s (body %d bytes)", req.Method, redactPath(request.Path), len(request.Body))
 	}
 	resp, err := c.HTTP.Do(req) //nolint:gosec // origin is user-owned configuration
 	if err != nil {
@@ -104,6 +126,9 @@ func (c *Client) Do(ctx context.Context, request Request) (*Response, error) {
 	payload, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes+1))
 	if err != nil {
 		return nil, fmt.Errorf("读取响应失败：%w", err)
+	}
+	if c.Debug {
+		c.tracef("← %d %s %s (%d bytes)", resp.StatusCode, req.Method, redactPath(request.Path), len(payload))
 	}
 	if len(payload) > maxResponseBytes {
 		return nil, fmt.Errorf("响应体超过 %d 字节上限", maxResponseBytes)
@@ -124,6 +149,12 @@ func (c *Client) Do(ctx context.Context, request Request) (*Response, error) {
 // maxResponseBytes. Non-2xx responses are still returned as *Error with a
 // bounded read, and redirects are refused for the same reason as Do.
 func (c *Client) Stream(ctx context.Context, request Request, w io.Writer) (int64, http.Header, error) {
+	if c.DryRun {
+		if _, err := c.dryRun(request); err != nil {
+			return 0, nil, err
+		}
+		return 0, nil, nil
+	}
 	// A download is binary: ask for bytes first, JSON only as a fallback so an
 	// error body still comes back as the Hive error contract.
 	req, err := c.newRequest(ctx, request, "application/octet-stream, application/json;q=0.5")
@@ -166,6 +197,37 @@ func WithQuery(path string, values url.Values) string {
 		separator = "&"
 	}
 	return path + separator + values.Encode()
+}
+
+// tracef writes one diagnostic line to Trace (debug/dry-run output).
+func (c *Client) tracef(format string, args ...any) {
+	if c.Trace == nil {
+		return
+	}
+	fmt.Fprintf(c.Trace, format+"\n", args...)
+}
+
+// dryRun records the request without touching the network and stops the
+// command: there is no response, so decoding one would produce a bogus error.
+// The summary deliberately omits header values and body content (method, path,
+// body byte count only) so credentials never appear in the plan output.
+func (c *Client) dryRun(request Request) (*Response, error) {
+	method := strings.ToUpper(strings.TrimSpace(request.Method))
+	if method == "" {
+		return nil, fmt.Errorf("HTTP 方法为空")
+	}
+	if !strings.HasPrefix(request.Path, "/") {
+		return nil, fmt.Errorf("API 路径必须以 / 开头：%q", request.Path)
+	}
+	// The dry-run plan is the whole point of the flag, so the query string is
+	// kept (it is request shape, not credential material); bodies print as a
+	// byte count only.
+	summary := fmt.Sprintf("dry-run: %s %s%s", method, c.Origin, request.Path)
+	if len(request.Body) > 0 {
+		summary += fmt.Sprintf("（body %d bytes）", len(request.Body))
+	}
+	c.tracef("%s", summary)
+	return nil, ErrDryRun
 }
 
 // Detail is one technical field-level error detail.

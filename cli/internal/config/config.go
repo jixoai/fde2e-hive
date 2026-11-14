@@ -550,6 +550,42 @@ func setPath(root map[string]any, parts []string, value string) error {
 	return nil
 }
 
+// Unset removes a dotted key. It reports found=false when the key (or one of
+// its parents) is absent, so callers can distinguish "removed" from "no-op".
+// Empty parent tables left behind by the removal are pruned to keep the file
+// tidy, but a table holding any other key is preserved untouched.
+func (c *Config) Unset(key string) (found bool, err error) {
+	parts := splitKey(key)
+	if len(parts) == 0 {
+		return false, fmt.Errorf("键不能为空")
+	}
+	if c.raw == nil {
+		return false, nil
+	}
+	parents := make([]map[string]any, 0, len(parts))
+	current := c.raw
+	for _, part := range parts[:len(parts)-1] {
+		next, ok := current[part].(map[string]any)
+		if !ok {
+			return false, nil
+		}
+		parents = append(parents, current)
+		current = next
+	}
+	leaf := parts[len(parts)-1]
+	if _, ok := current[leaf]; !ok {
+		return false, nil
+	}
+	delete(current, leaf)
+	for i := len(parts) - 2; i >= 0; i-- {
+		if len(parents[i][parts[i]].(map[string]any)) != 0 {
+			break
+		}
+		delete(parents[i], parts[i])
+	}
+	return true, nil
+}
+
 func splitKey(key string) []string {
 	trimmed := strings.TrimSpace(key)
 	if trimmed == "" {

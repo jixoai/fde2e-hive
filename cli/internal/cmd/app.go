@@ -90,6 +90,9 @@ type globalFlags struct {
 	Config   string
 	Output   string
 	Insecure bool
+	Quiet    bool
+	Debug    bool
+	DryRun   bool
 }
 
 // Run executes args and returns the process exit code.
@@ -264,8 +267,20 @@ func (a *App) userAgent() string {
 	return "hive-cli/" + a.Version
 }
 
+// apiClient builds the per-command API caller, applying the global --dry-run
+// and --debug switches. Both write to stderr so stdout stays pure data.
 func (a *App) apiClient(r *resolved, token string) *apiclient.Client {
-	return apiclient.New(r.Origin, token, a.httpClient(r.Timeout), a.userAgent())
+	client := apiclient.New(r.Origin, token, a.httpClient(r.Timeout), a.userAgent())
+	flags := a.globalFlags()
+	if flags.DryRun {
+		client.DryRun = true
+		client.Trace = a.Err
+	}
+	if flags.Debug {
+		client.Debug = true
+		client.Trace = a.Err
+	}
+	return client
 }
 
 // authContext bundles the resolved configuration and stored credential.
@@ -313,6 +328,9 @@ func (a *App) requireAuth() (*authContext, error) {
 }
 
 func (a *App) info(format string, args ...any) {
+	if a.globalFlags().Quiet {
+		return
+	}
 	fmt.Fprintf(a.Err, format+"\n", args...)
 }
 
@@ -359,6 +377,11 @@ func (a *App) reportError(err error) int {
 	if errors.Is(err, context.Canceled) {
 		fmt.Fprintln(a.Err, "已中断。")
 		return exitInterrupted
+	}
+	// --dry-run prints the request plan (in the apiclient) and then stops; there
+	// is no response to decode, so this is a successful preview.
+	if errors.Is(err, apiclient.ErrDryRun) {
+		return exitSuccess
 	}
 
 	var usage *usageError

@@ -387,6 +387,15 @@ func newSkillsDownloadCommand(a *App) *cobra.Command {
 // and renames it on success, so a failed or interrupted download never leaves a
 // truncated artifact (or destroys a previous copy).
 func (a *App) downloadToFile(cmd *cobra.Command, auth *authContext, path, destination string) (int64, string, error) {
+	// Dry run: report the request that would be made and touch no files. The
+	// sentinel stops the command right after the plan is printed.
+	if auth.Client.DryRun {
+		if _, _, dryErr := auth.Client.Stream(cmd.Context(),
+			apiclient.Request{Method: http.MethodGet, Path: path}, io.Discard); dryErr != nil {
+			return 0, "", dryErr
+		}
+		return 0, "", nil
+	}
 	dir := filepath.Dir(destination)
 	temp, err := os.CreateTemp(dir, ".hive-download-*")
 	if err != nil {

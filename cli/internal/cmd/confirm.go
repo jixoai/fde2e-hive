@@ -38,11 +38,13 @@ func (a *App) stdinIsTerminal() bool {
 }
 
 // confirmDestructive prints the plan and enforces the confirmation gate.
+// A dry run stops at the plan: nothing will be sent, so demanding --yes would
+// only add friction to the preview path.
 func (a *App) confirmDestructive(plan string, yes bool) error {
 	if trimmed := strings.TrimSpace(plan); trimmed != "" {
 		fmt.Fprintf(a.Err, "计划：\n%s\n", indentLines(trimmed, "  "))
 	}
-	if yes {
+	if yes || a.globalFlags().DryRun {
 		return nil
 	}
 	if !a.stdinIsTerminal() {

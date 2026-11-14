@@ -67,7 +67,16 @@
       `https://local-gaubee-hive-cli-admin-ops.fde2e.com/report.html`；
       serve 已停、临时凭据已删、生产验证令牌（cli + self_service 各一）已吊销。
       E2E 复现环境与脚本：`cli/scripts/e2e/`（README + 00-setup + 01-login + 10-chain）。
-- [ ] P8 契约收口：`--dry-run/--quiet/--debug/config unset` 补齐或显式废弃并改 spec；
+- [x] P8 契约收口：`--dry-run/--quiet/--debug/config unset` 补齐或显式废弃并改 spec；
       匿名 `hive api --anonymous`；动态 completion；文档删除旧 spec 路径
-- [ ] P9 浏览器会话面白名单：auth login/logout/password/register/registration-policy/
+      **结果（2026-11-14）**：`--dry-run` 在 apiclient 单点拦截（全部 API 调用 + `skills download`
+      零网络/零落盘，计划打印后哨兵返回 exit 0，不要求 `--yes`）；`--quiet` 只隐藏 info；
+      `--debug` 仅打元数据（方法/路径/状态/字节数，不打印 body/Authorization）；
+      `config unset`（幂等，空表剪枝）；`hive api --anonymous` 零凭据且无需登录。
+      completion 维持 cobra 静态生成（`hive completion <shell>`），命令树变更后重生成脚本。
+      新增测试 `contract_closeout_test.go`（零网络/无凭据/幂等/匿名四组）。
+      **旧 spec 路径删除**仍随 P6（TS CLI 退役）执行。
+- [x] P9 浏览器会话面白名单：auth login/logout/password/register/registration-policy/
       username-available 明确标注「仅网页会话」，CLI 不提供并给出替代路径
+      **结果（2026-11-14）**：六条 browser 端点写入 `hive --help` 根帮助与 CLI README
+      「仅网页会话可用的操作」表；覆盖守卫要求每条排除理由，新增 browser 端点先红。

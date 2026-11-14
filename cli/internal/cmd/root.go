@@ -27,7 +27,20 @@ const rootLong = `FDE2E Hive 命令行客户端。
   hive api GET /api/auth/me       任意 API 逃生口
 
 输出：默认人类表格；-o json / -o yaml 供脚本使用。
-破坏性操作默认只打印计划，确认后加 --yes 执行。`
+破坏性操作默认只打印计划，确认后加 --yes 执行。
+
+全局开关：
+  --dry-run   只打印解析后的请求（方法/路径/体积），不发起任何网络请求
+  --quiet     隐藏成功与进度提示（warning、确认提示不受影响）
+  --debug     把请求/响应元数据（方法、路径、状态、字节数）打到 stderr
+
+仅网页会话可用的操作（CLI 不提供，用浏览器完成）：
+  /api/auth/login                 密码登录           → CLI 用 hive auth login（PKCE）
+  /api/auth/password              修改密码           → 网页「账号设置」
+  /api/auth/register/open         自助注册           → 网页注册页
+  /api/auth/register/invite       邀请码注册         → 网页注册页
+  /api/auth/registration-policy   注册策略查询       → 网页注册页
+  /api/auth/username-available    用户名校验         → 网页注册页`
 
 func (a *App) newRootCommand() *cobra.Command {
 	g := &globalFlags{}
@@ -75,6 +88,9 @@ func (a *App) newRootCommand() *cobra.Command {
 	flags.StringVar(&g.Config, "config", "", "配置文件路径（默认 ~/.hive/config.toml）")
 	flags.StringVarP(&g.Output, "output", "o", "", "输出格式：table|json|yaml")
 	flags.BoolVar(&g.Insecure, "insecure-skip-verify", false, "跳过 TLS 证书校验（仅测试环境）")
+	flags.BoolVar(&g.Quiet, "quiet", false, "隐藏成功/进度类提示（warning 与确认提示仍显示）")
+	flags.BoolVar(&g.Debug, "debug", false, "把请求/响应元数据（方法、路径、状态、字节数）打到 stderr")
+	flags.BoolVar(&g.DryRun, "dry-run", false, "只打印解析后的请求（方法/路径/体积），不发起任何网络请求")
 
 	root.AddCommand(
 		newVersionCommand(a),
