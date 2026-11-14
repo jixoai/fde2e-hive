@@ -530,8 +530,10 @@ go test ./... -race -count=1
    `capabilities catalog`、`overview`、`webrtc ice|usage|revoke`、`health`；
    所有列表命令在 stderr 打印 `total/page/pageSize`。
 2. 覆盖矩阵守卫 + CI（命令表 ↔ OpenAPI 操作集；`hive spec check`/vet/test/gofmt/交叉编译）。
-3. 生成器 v1：Go 注册处补 `x-hive-*`，生成表驱动命令表 + `gen --check` 漂移门；删除旧
-   `openapi/hive.openapi.json`（TS 遗产，44 op，不可再生成）。
+3. **已完成** 生成器 v1：服务端注册处 `x-hive-audience/name/destructive`（未登记即
+   `hive spec check` 失败）→ `hive gen` 生成 `internal/cmd/operations_generated.go`，
+   `hive gen --check` 字节漂移门进 CI；覆盖矩阵改为读生成表。旧 `openapi/hive.openapi.json`
+   的删除随 TS CLI（`apps/cli`）退役（P6 发布后）。
 4. 发布：六平台产物 + `SHA256SUMS.txt` + 聚合仓 `hive-v<ver>` + 下载页。
 5. 契约收口：`--quiet/--debug/--dry-run/config unset`、匿名 `hive api --anonymous`、
    动态补全、浏览器会话面白名单写入 `--help`。

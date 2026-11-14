@@ -95,6 +95,7 @@ func (a *App) newRootCommand() *cobra.Command {
 		newHealthCommand(a),
 		newBugsinkCommand(a),
 		newSkillsCommand(a),
+		newGenCommand(a),
 	)
 	return root
 }

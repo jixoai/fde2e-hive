@@ -1,21 +1,25 @@
 package cmd
 
 // Coverage guard: every operation in the committed OpenAPI document must be
-// either implemented by a CLI command or explicitly listed in the exclusion
-// table below with a reason. Adding a server route without touching the CLI
-// makes this test fail, which is the whole point.
+// classified by the server's x-hive-* extensions and projected into the CLI
+// operation table. The table is generated (`hive gen`) from the server
+// registration (server/internal/httpapi/cli_operations.go); browser-session
+// operations are the only explicit exclusions and each needs a reason.
 //
 // The check is deliberately operation-based (method+path), not command-based:
-// a command may internally call the same endpoint twice, and the browser-session
-// endpoints are excluded on purpose.
+// a command may internally call the same endpoint twice, and several console
+// operations intentionally share one command (ban/unban → set-status).
 
 import (
+	"bytes"
 	"encoding/json"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 	"testing"
+
+	"github.com/spf13/cobra"
 )
 
 // specPath resolves the committed OpenAPI document from the CLI module root.
@@ -36,13 +40,13 @@ func specPath(t *testing.T) string {
 	return ""
 }
 
-type specOperation struct {
+type openAPIOperation struct {
 	Method string
 	Path   string
 	ID     string
 }
 
-func loadSpecOperations(t *testing.T) map[string]specOperation {
+func loadSpecOperations(t *testing.T) map[string]openAPIOperation {
 	t.Helper()
 	payload, err := os.ReadFile(specPath(t))
 	if err != nil {
@@ -56,7 +60,7 @@ func loadSpecOperations(t *testing.T) map[string]specOperation {
 	if err := json.Unmarshal(payload, &doc); err != nil {
 		t.Fatalf("解析 OpenAPI 失败：%v", err)
 	}
-	operations := map[string]specOperation{}
+	operations := map[string]openAPIOperation{}
 	for path, item := range doc.Paths {
 		for method, op := range item {
 			switch strings.ToLower(method) {
@@ -65,88 +69,24 @@ func loadSpecOperations(t *testing.T) map[string]specOperation {
 				continue
 			}
 			key := strings.ToUpper(method) + " " + path
-			operations[key] = specOperation{Method: strings.ToUpper(method), Path: path, ID: op.OperationID}
+			operations[key] = openAPIOperation{Method: strings.ToUpper(method), Path: path, ID: op.OperationID}
 		}
 	}
 	return operations
 }
 
-// coveredOperations lists the endpoints the CLI actually calls. It is grouped by
-// command so a reviewer can see which command owns which wire call.
-var coveredOperations = map[string]string{
-	// auth
-	"GET /api/auth/me":      "hive auth whoami",
-	"POST /api/cli/token":   "hive auth login（PKCE 换票）",
-	"POST /api/auth/logout": "hive auth logout",
-	// accounts (admin)
-	"GET /api/admin/accounts":                                   "hive accounts list",
-	"POST /api/admin/accounts":                                  "hive accounts create",
-	"POST /api/admin/accounts/{id}/ban":                         "hive accounts set-status --status suspended",
-	"POST /api/admin/accounts/{id}/unban":                       "hive accounts set-status --status active",
-	"POST /api/admin/accounts/{id}/reset-initial-password":      "hive accounts reset-password",
-	"GET /api/admin/accounts/{id}/capabilities":                 "hive accounts capabilities",
-	"POST /api/admin/accounts/{id}/capabilities":                "hive accounts grant",
-	"PUT /api/admin/accounts/{id}/capabilities":                 "hive accounts set-capabilities",
-	"DELETE /api/admin/accounts/{id}/capabilities/{capability}": "hive accounts revoke-capability",
-	// sub accounts
-	"GET /api/accounts/sub":  "hive subaccounts list",
-	"POST /api/accounts/sub": "hive subaccounts create",
-	// invites / settings / audit / tokens
-	"GET /api/admin/invites":              "hive invites list",
-	"POST /api/admin/invites":             "hive invites create",
-	"POST /api/admin/invites/{id}/revoke": "hive invites revoke",
-	"GET /api/admin/settings/auth":        "hive settings get",
-	"PUT /api/admin/settings/auth":        "hive settings set",
-	"GET /api/audit":                      "hive audit list",
-	"GET /api/tokens":                     "hive tokens list",
-	"POST /api/tokens":                    "hive tokens create",
-	"DELETE /api/tokens/{id}":             "hive tokens revoke",
-	// capabilities / overview
-	"GET /api/capabilities/catalog": "hive capabilities catalog",
-	"GET /api/overview":             "hive overview",
-	// endpoints
-	"GET /api/endpoints":                    "hive endpoints list",
-	"POST /api/endpoints":                   "hive endpoints create",
-	"GET /api/endpoints/options":            "hive endpoints options",
-	"GET /api/endpoints/bandwidth":          "hive endpoints bandwidth",
-	"PUT /api/endpoints/bandwidth":          "hive endpoints set-turn",
-	"GET /api/endpoints/{id}":               "hive endpoints get",
-	"PATCH /api/endpoints/{id}":             "hive endpoints update",
-	"GET /api/endpoints/{id}/credentials":   "hive endpoints credentials",
-	"POST /api/endpoints/{id}/revoke":       "hive endpoints revoke",
-	"POST /api/endpoints/{id}/release":      "hive endpoints release",
-	"POST /api/endpoints/{id}/rotate-token": "hive endpoints rotate-token",
-	// webrtc
-	"GET /api/webrtc/ice":                 "hive webrtc ice",
-	"GET /api/webrtc/usage":               "hive webrtc usage",
-	"POST /api/webrtc/credentials/revoke": "hive webrtc revoke",
-	// health
-	"GET /healthz":    "hive health",
-	"GET /v1/healthz": "hive health",
-	// apps: bugsink
-	"GET /api/apps/bugsink/projects":                           "hive bugsink projects",
-	"GET /api/apps/bugsink/issues":                             "hive bugsink issues",
-	"GET /api/apps/bugsink/issues/{issueID}":                   "hive bugsink issue",
-	"GET /api/apps/bugsink/issues/{issueID}/events":            "hive bugsink events",
-	"GET /api/apps/bugsink/issues/{issueID}/history":           "hive bugsink history",
-	"POST /api/apps/bugsink/issues/{issueID}/actions/{action}": "hive bugsink resolve|mute|unmute",
-	"POST /api/apps/bugsink/issues/{issueID}/comments":         "hive bugsink comment",
-	"POST /api/apps/bugsink/issues/batch":                      "hive bugsink batch",
-	"GET /api/apps/bugsink/events/{eventID}":                   "hive bugsink event",
-	"GET /api/apps/bugsink/setup/{project}":                    "hive bugsink setup",
-	// apps: skills
-	"GET /api/apps/skills/catalog":                "hive skills catalog",
-	"GET /api/apps/skills/skills/{name}":          "hive skills show",
-	"GET /api/apps/skills/skills/{name}/content":  "hive skills content",
-	"GET /api/apps/skills/skills/{name}/files":    "hive skills files",
-	"GET /api/apps/skills/skills/{name}/download": "hive skills download",
-	"GET /api/apps/skills/inbox":                  "hive skills inbox",
-	"GET /api/apps/skills/activity":               "hive skills activity",
-	"GET /api/apps/skills/network":                "hive skills network",
+// generatedOperationSet indexes the generated table by OpenAPI key.
+func generatedOperationSet() map[string]generatedOperation {
+	out := make(map[string]generatedOperation, len(generatedOperations))
+	for _, row := range generatedOperations {
+		out[row.Key] = row
+	}
+	return out
 }
 
 // excludedOperations are intentionally not exposed by the CLI. Each entry needs
-// a reason; adding an endpoint here is a product decision, not a shortcut.
+// a reason; the audience must be `browser` in the server metadata, which is the
+// product decision that keeps these on the session surface.
 var excludedOperations = map[string]string{
 	"POST /api/auth/login":              "浏览器会话面：账号密码只在网页端使用；CLI 走 PKCE 换票（/api/cli/token）",
 	"POST /api/auth/password":           "浏览器会话面：改密只在网页端",
@@ -156,43 +96,141 @@ var excludedOperations = map[string]string{
 	"GET /api/auth/username-available":  "浏览器会话面：注册表单实时校验",
 }
 
+// TestGeneratedTableFresh is the in-test drift gate: the committed table must
+// be byte-identical to what the committed OpenAPI describes. CI also runs the
+// explicit `hive gen --check` step.
+func TestGeneratedTableFresh(t *testing.T) {
+	rendered, err := GenerateOperations(specPath(t))
+	if err != nil {
+		t.Fatalf("生成命令表失败：%v", err)
+	}
+	committed, err := os.ReadFile(generatedOperationsFile)
+	if err != nil {
+		t.Fatalf("读取 %s 失败：%v", generatedOperationsFile, err)
+	}
+	if !bytes.Equal(committed, rendered) {
+		t.Fatalf("%s 与 OpenAPI x-hive-* 不一致；运行 `hive gen` 后提交", generatedOperationsFile)
+	}
+}
+
 func TestOpenAPICoverage(t *testing.T) {
 	operations := loadSpecOperations(t)
 	if len(operations) == 0 {
 		t.Fatal("OpenAPI 没有任何操作")
 	}
+	generated := generatedOperationSet()
 
-	var missing, unknown []string
+	var missing, mismatched, unknown, badAudience, missingReason, phantomName []string
 	for key, op := range operations {
-		_, covered := coveredOperations[key]
-		_, excluded := excludedOperations[key]
-		switch {
-		case covered && excluded:
-			t.Errorf("%s 同时出现在 covered 与 excluded（%s）", key, op.ID)
-		case !covered && !excluded:
+		row, ok := generated[key]
+		if !ok {
 			missing = append(missing, key+" ("+op.ID+")")
+			continue
+		}
+		if row.OperationID != op.ID {
+			mismatched = append(mismatched, key+" 生成表 operationId="+row.OperationID+"，OpenAPI="+op.ID)
+			continue
+		}
+		switch row.Audience {
+		case "browser":
+			if _, ok := excludedOperations[key]; !ok {
+				missingReason = append(missingReason, key+" ("+op.ID+")")
+			}
+			if row.Command != "" {
+				phantomName = append(phantomName, key+" ("+op.ID+") 声明了 CLI 命令 "+row.Command)
+			}
+		case "public", "user", "admin":
+			if row.Command == "" {
+				missing = append(missing, key+" ("+op.ID+") 缺少 CLI 命令映射")
+			}
+		default:
+			badAudience = append(badAudience, key+" ("+op.ID+") audience="+row.Audience)
 		}
 	}
-	for key := range coveredOperations {
+	for key := range generated {
 		if _, ok := operations[key]; !ok {
-			unknown = append(unknown, "covered 表中的 "+key+" 不在 OpenAPI 里")
+			unknown = append(unknown, "生成表引用了 OpenAPI 不存在的操作 "+key)
 		}
 	}
 	for key := range excludedOperations {
 		if _, ok := operations[key]; !ok {
-			unknown = append(unknown, "excluded 表中的 "+key+" 不在 OpenAPI 里")
+			unknown = append(unknown, "excluded 表引用了不存在的操作 "+key)
 		}
 	}
 
 	sort.Strings(missing)
+	sort.Strings(mismatched)
 	sort.Strings(unknown)
+	sort.Strings(badAudience)
+	sort.Strings(missingReason)
+	sort.Strings(phantomName)
 	if len(missing) > 0 {
-		t.Errorf("以下操作既没有 CLI 命令也没有等价说明（补命令或写入 excludedOperations）：\n  %s",
-			strings.Join(missing, "\n  "))
+		t.Errorf("以下操作没有 CLI 投影（补 x-hive-name 或标 browser）：\n  %s", strings.Join(missing, "\n  "))
+	}
+	if len(mismatched) > 0 {
+		t.Errorf("生成表与 OpenAPI 的 operationId 不一致：\n  %s", strings.Join(mismatched, "\n  "))
 	}
 	if len(unknown) > 0 {
-		t.Errorf("覆盖表引用了不存在的操作（服务端改名/删除后需同步）：\n  %s",
-			strings.Join(unknown, "\n  "))
+		t.Errorf("表引用了不存在的操作（服务端改名/删除后需重新生成）：\n  %s", strings.Join(unknown, "\n  "))
+	}
+	if len(badAudience) > 0 {
+		t.Errorf("非法 audience：\n  %s", strings.Join(badAudience, "\n  "))
+	}
+	if len(missingReason) > 0 {
+		t.Errorf("browser 操作缺少 excludedOperations 理由：\n  %s", strings.Join(missingReason, "\n  "))
+	}
+	if len(phantomName) > 0 {
+		t.Errorf("browser 操作不得暴露 CLI 命令：\n  %s", strings.Join(phantomName, "\n  "))
+	}
+}
+
+// commandIndex maps every executable command path ("hive endpoints set-turn")
+// to its cobra node.
+func commandIndex(root *cobra.Command) map[string]*cobra.Command {
+	index := map[string]*cobra.Command{}
+	var walk func(cmd *cobra.Command)
+	walk = func(cmd *cobra.Command) {
+		if cmd != root {
+			index[cmd.CommandPath()] = cmd
+		}
+		for _, child := range cmd.Commands() {
+			walk(child)
+		}
+	}
+	walk(root)
+	return index
+}
+
+func hasYesFlag(cmd *cobra.Command) bool {
+	return cmd.Flags().Lookup("yes") != nil || cmd.PersistentFlags().Lookup("yes") != nil
+}
+
+// TestGeneratedCommandsResolve proves the generated names are executable and
+// that x-hive-destructive matches the actual --yes gate in both directions.
+func TestGeneratedCommandsResolve(t *testing.T) {
+	app, _ := apiTestApp(t, nil)
+	index := commandIndex(app.newRootCommand())
+	if len(index) == 0 {
+		t.Fatal("命令树为空")
+	}
+	for _, row := range generatedOperations {
+		if row.Command == "" {
+			continue
+		}
+		for _, command := range strings.Split(row.Command, "|") {
+			command = strings.TrimSpace(command)
+			cmd, ok := index[command]
+			if !ok {
+				t.Errorf("%s (%s)：命令 %q 不存在", row.Key, row.OperationID, command)
+				continue
+			}
+			switch {
+			case row.Destructive && !hasYesFlag(cmd):
+				t.Errorf("%s (%s)：标记 destructive，但 %q 没有 --yes 确认门", row.Key, row.OperationID, command)
+			case !row.Destructive && hasYesFlag(cmd):
+				t.Errorf("%s (%s)：%q 有 --yes，但未在服务端标记 destructive", row.Key, row.OperationID, command)
+			}
+		}
 	}
 }
 

@@ -48,9 +48,15 @@
       未做：可选 `--all-pages`（低优先，随 P8 契约收口决定去留）
 - [x] P4 覆盖矩阵守卫 + CI 骨架：CLI 命令表 op 集 ∪ 白名单 == spec op 集；`hive spec check`、
       go vet/test、gofmt、交叉编译进 CI；漏一条命令即红（`ad2ec92`；`coverage_test.go` + `.github/workflows/cli.yml`）
-- [ ] P5 G1 生成器 v1：Go 注册处补 `x-hive-audience/name/destructive` 扩展；生成表驱动命令表
+- [x] P5 G1 生成器 v1：Go 注册处补 `x-hive-audience/name/destructive` 扩展；生成表驱动命令表
       （不生成 auth/config/一次性凭据/复杂交互命令，白名单化）；`gen --check` 字节漂移门；
       删除旧 `openapi/hive.openapi.json` 双 spec
+      **结果（2026-11-14）**：服务端 `cli_operations.go` 为 65 个操作逐一登记
+      `x-hive-{audience,name,destructive}`（未登记即 spec check 失败）；CLI `hive gen` 生成
+      `internal/cmd/operations_generated.go`，`gen --check` 进 CI；`coverage_test.go` 三条守卫
+      （生成物字节新鲜 / 操作全覆盖 / 命令可解析且 --yes 双向对表）。
+      **旧 spec 删除未做**：`apps/cli`（TS）的 129 例测试仍消费 `openapi/hive.openapi.json`，
+      删除随 P6（TS CLI 退役）执行。
 - [ ] P6 V4 发布：ldflags 版本注入、6 平台产物、SHA256SUMS、聚合仓 `hive-v<ver>`、镜像下载页；
       消歧 server 二进制同名 `hive`
 - [x] P7 V2 E2E 双轮：本地全链（一次性 PG + 临时 HOME/文件凭据 + CLI token 双模式）＋生产只读链；

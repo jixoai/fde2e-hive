@@ -1,8 +1,9 @@
 // Command hive is the FDE2E Hive command-line client.
 //
 // This binary is intentionally independent of the server module: it only
-// speaks the public HTTP contract (openapi/hive.openapi.json) and never links
-// server internals. See cli/README.md for installation and usage.
+// speaks the public HTTP contract (server/api/openapi.json) and never links
+// server internals. The command projection table is generated from that
+// contract's x-hive-* extensions (`hive gen`). See cli/README.md.
 package main
 
 import (

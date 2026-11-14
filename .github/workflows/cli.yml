@@ -46,6 +46,9 @@ jobs:
       - name: go vet
         run: go vet ./...
 
+      - name: command table drift gate
+        run: go run . gen --check
+
       - name: go test
         run: go test ./...
 

@@ -15,7 +15,8 @@ import (
 )
 
 // The read-only resource surface of slice 1. Remaining operations are listed in
-// commands_todo.go; the next slice generates them from openapi/hive.openapi.json.
+// commands_todo.go; the command projection is generated from
+// server/api/openapi.json (see operations_generated.go and `hive gen`).
 
 func newAccountsCommand(a *App) *cobra.Command {
 	command := &cobra.Command{
