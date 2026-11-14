@@ -472,6 +472,7 @@ func (a *api) cliExchange(ctx context.Context, body cliTokenBody) (*cliTokenOutp
 		TokenHash: hashSecret(plaintext),
 		Scopes:    effectiveScopes,
 		ExpiresAt: pgtype.Timestamptz{Time: expiresAt, Valid: true},
+		IssuedVia: session.IssuedViaCLI,
 	})
 	if createErr != nil {
 		if isUniqueViolation(createErr) {

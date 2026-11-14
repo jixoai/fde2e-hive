@@ -58,7 +58,7 @@ func (a *api) resolveToken(ctx context.Context, raw string) (session.Snapshot, t
 	// TODO(sqlc): fold into internal/db/queries/tokens_api.sql once the token
 	// slice lands; kept inline here so the auth path is testable first.
 	const query = `
-SELECT t.id::text, t.account_id::text, t.scopes, t.last_used_at,
+SELECT t.id::text, t.account_id::text, t.scopes, t.last_used_at, t.issued_via,
        a.username, a.display_name, a.kind, COALESCE(a.parent_id::text, ''),
        a.role, a.status, a.must_change_password, a.initial_password_expires_at,
        a.created_via, a.created_at
@@ -72,6 +72,7 @@ WHERE t.token_hash = $1
 	var createdAt time.Time
 	err := a.pool.QueryRow(ctx, query, session.HashToken(raw)).Scan(
 		&principal.TokenID, &principal.AccountID, &principal.Scopes, &principal.LastUsedAt,
+		&snap.TokenIssuedVia,
 		&snap.Account.Username, &snap.Account.DisplayName, &snap.Account.Kind, &parentID,
 		&snap.Account.Role, &snap.Account.Status, &snap.Account.MustChangePassword,
 		&snap.Account.InitialPasswordExpiresAt, &snap.Account.CreatedVia, &createdAt,

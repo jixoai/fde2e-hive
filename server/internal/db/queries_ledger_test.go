@@ -32,6 +32,7 @@ func TestAPITokenQueries(t *testing.T) {
 		TokenHash: sha256HexOf("token-1-" + suffix),
 		Scopes:    []string{"chat.basic", "files.read"},
 		ExpiresAt: pgTimestamptz(future),
+		IssuedVia: "self_service",
 	})
 	if err != nil {
 		t.Fatalf("CreateAPIToken: %v", err)
@@ -46,6 +47,7 @@ func TestAPITokenQueries(t *testing.T) {
 		TokenHash: sha256HexOf("token-2-" + suffix),
 		Scopes:    []string{"chat.basic"},
 		ExpiresAt: pgTimestamptz(past),
+		IssuedVia: "self_service",
 	})
 	if err != nil {
 		t.Fatalf("CreateAPIToken(expired): %v", err)
@@ -56,6 +58,7 @@ func TestAPITokenQueries(t *testing.T) {
 		Prefix:    "hvt_gone" + suffix[:2],
 		TokenHash: sha256HexOf("token-3-" + suffix),
 		Scopes:    []string{"files.read"},
+		IssuedVia: "self_service",
 	})
 	if err != nil {
 		t.Fatalf("CreateAPIToken(revoke): %v", err)
@@ -70,6 +73,7 @@ func TestAPITokenQueries(t *testing.T) {
 		Prefix:    "hvt_dup" + suffix[:3],
 		TokenHash: sha256HexOf("token-1-" + suffix),
 		Scopes:    []string{"chat.basic"},
+		IssuedVia: "self_service",
 	}); !isUniqueViolation(err) {
 		t.Fatalf("duplicate token hash error = %v, want unique violation", err)
 	}

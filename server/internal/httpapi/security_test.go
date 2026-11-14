@@ -1117,6 +1117,117 @@ func pkceChallenge(verifier string) string {
 	return base64.RawURLEncoding.EncodeToString(sum[:])
 }
 
+// issueCLIToken runs the full browser-approval + PKCE exchange for the given
+// account and returns the plaintext CLI token plus its id.
+func issueCLIToken(t *testing.T, env *testEnv, username, password, device string) (string, string) {
+	t.Helper()
+	loginOK(t, env, username, password)
+	verifier := randomVerifier(t)
+	issue := env.do(t, http.MethodPost, "/api/cli/token", mustJSON(t, map[string]any{
+		"state":         "console-" + device,
+		"codeChallenge": pkceChallenge(verifier),
+		"method":        "S256",
+		"redirectUri":   "http://127.0.0.1:53682/callback",
+		"deviceName":    device,
+		"decision":      "approve",
+	}), nil)
+	if issue.status != http.StatusOK {
+		t.Fatalf("CLI issue (%s) status = %d, body %s", username, issue.status, issue.body)
+	}
+	code := decode(t, issue.body)["code"].(string)
+	exchange := env.doAnon(t, http.MethodPost, "/api/cli/token",
+		mustJSON(t, map[string]any{"code": code, "codeVerifier": verifier}), nil)
+	if exchange.status != http.StatusOK {
+		t.Fatalf("CLI exchange (%s) status = %d, body %s", username, exchange.status, exchange.body)
+	}
+	body := decode(t, exchange.body)
+	return body["token"].(string), body["tokenId"].(string)
+}
+
+// TestSecurityCLITokenAdminConsole proves the issued_via split: console-only
+// operations accept an admin account's CLI token (browser-approved and audited)
+// while self-service PATs and non-admin CLI tokens stay refused.
+func TestSecurityCLITokenAdminConsole(t *testing.T) {
+	pool := requireSecurityDatabase(t)
+	env := newTestEnv(t, pool, nil)
+	suffix := randomSuffix(t)
+	password := "security cli console password 123"
+	adminName := "cca" + suffix
+	userName := "ccu" + suffix
+	adminID := seedAccount(t, pool, accountSeed{Username: adminName, Password: password})
+	seedAccount(t, pool, accountSeed{Username: userName, Password: password})
+	if _, err := pool.Exec(context.Background(),
+		`UPDATE accounts SET role = 'admin' WHERE id = $1::text::uuid`, adminID); err != nil {
+		t.Fatalf("promote cli console admin: %v", err)
+	}
+
+	// Self-service PAT created through the personal token surface.
+	loginOK(t, env, adminName, password)
+	created := env.do(t, http.MethodPost, "/api/tokens",
+		mustJSON(t, map[string]any{"name": "self-service-" + suffix}), nil)
+	if created.status != http.StatusCreated {
+		t.Fatalf("create self-service token status = %d, body %s", created.status, created.body)
+	}
+	createdBody := decode(t, created.body)
+	selfService := createdBody["token"].(string)
+	selfServiceID := createdBody["apiKey"].(map[string]any)["id"].(string)
+
+	// The issuance source is storage-only: the token list must never expose it.
+	list := env.do(t, http.MethodGet, "/api/tokens", "", nil)
+	if list.status != http.StatusOK {
+		t.Fatalf("token list status = %d, body %s", list.status, list.body)
+	}
+	if strings.Contains(string(list.body), "issued_via") || strings.Contains(string(list.body), "issuedVia") {
+		t.Errorf("token list leaks the issuance source: %s", list.body)
+	}
+
+	// Self-service PAT: admin role passes, the console gate still refuses.
+	for _, path := range []string{"/api/admin/invites", "/api/admin/settings/auth"} {
+		res := env.doAnon(t, http.MethodGet, path, "", map[string]string{"Authorization": "Bearer " + selfService})
+		if res.status != http.StatusForbidden {
+			t.Errorf("self-service PAT %s status = %d, want 403 (body %s)", path, res.status, res.body)
+		} else if !strings.Contains(string(res.body), "管理员操作不支持 API 令牌") {
+			t.Errorf("self-service PAT %s body = %s, want the console-only refusal", path, res.body)
+		}
+	}
+	var issuedVia string
+	if err := pool.QueryRow(context.Background(),
+		`SELECT issued_via FROM api_tokens WHERE id = $1::text::uuid`, selfServiceID).Scan(&issuedVia); err != nil {
+		t.Fatalf("load self-service issued_via: %v", err)
+	}
+	if issuedVia != "self_service" {
+		t.Errorf("self-service issued_via = %q, want self_service", issuedVia)
+	}
+
+	// CLI token for the same admin account: full PKCE browser approval.
+	adminCLIToken, adminCLITokenID := issueCLIToken(t, env, adminName, password, "admin-host-"+suffix)
+	if n := countRows(t, pool,
+		`SELECT count(*) FROM api_tokens WHERE id = $1::text::uuid AND issued_via = 'cli'`, adminCLITokenID); n != 1 {
+		t.Fatalf("CLI token issued_via rows = %d, want exactly one cli row", n)
+	}
+	invites := env.doAnon(t, http.MethodGet, "/api/admin/invites", "",
+		map[string]string{"Authorization": "Bearer " + adminCLIToken})
+	if invites.status != http.StatusOK {
+		t.Fatalf("admin CLI token invites status = %d, body %s", invites.status, invites.body)
+	}
+	settings := env.doAnon(t, http.MethodGet, "/api/admin/settings/auth", "",
+		map[string]string{"Authorization": "Bearer " + adminCLIToken})
+	if settings.status != http.StatusOK {
+		t.Fatalf("admin CLI token settings status = %d, body %s", settings.status, settings.body)
+	}
+
+	// Non-admin CLI token: the role gate still wins.
+	userCLIToken, _ := issueCLIToken(t, env, userName, password, "user-host-"+suffix)
+	denied := env.doAnon(t, http.MethodGet, "/api/admin/invites", "",
+		map[string]string{"Authorization": "Bearer " + userCLIToken})
+	if denied.status != http.StatusForbidden {
+		t.Fatalf("non-admin CLI token invites status = %d, want 403 (body %s)", denied.status, denied.body)
+	}
+	if strings.Contains(string(denied.body), "管理员操作不支持 API 令牌") {
+		t.Errorf("non-admin CLI token hit the machine-credential gate instead of the role gate: %s", denied.body)
+	}
+}
+
 // TestSecurityWriteAuditFailClosed proves the fail-closed contract for the
 // slice's write endpoints: when the audit insert fails, the business row must
 // roll back (no unaudited token, no unaudited invite).

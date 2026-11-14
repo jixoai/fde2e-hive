@@ -125,18 +125,22 @@ func isUniqueViolation(err error) bool {
 	return errors.As(err, &pgErr) && pgErr.Code == "23505"
 }
 
-// requireAdminConsole resolves a browser admin session. Machine credentials are
-// refused: the Node adminGuard never allows a personal token to reach admin
-// operations, and keeping that rule means a leaked PAT cannot change global
-// policy.
+// requireAdminConsole resolves an admin console principal: a browser admin
+// session, or a CLI token minted through the browser-approved authorization
+// exchange (issued_via=cli) for an admin account. Self-service PATs stay
+// refused: the Node adminGuard never allowed a personal token to reach admin
+// operations, and keeping that rule means a leaked self-service PAT cannot
+// change global policy. CLI tokens are different by construction — the browser
+// approval leg requires a live admin session, so the admin already consented
+// explicitly and the issuance is audited.
 func requireAdminConsole(ctx context.Context) (session.Snapshot, *apierr.Error) {
 	snap, err := requireAdmin(ctx)
 	if err != nil {
 		return snap, err
 	}
-	if snap.Machine() {
+	if snap.Machine() && snap.TokenIssuedVia != session.IssuedViaCLI {
 		return snap, apierr.New(http.StatusForbidden, apierr.CodeForbidden, "管理员操作不支持 API 令牌").
-			WithHint("API 令牌只能访问个人资源").WithAction("请使用浏览器管理员会话")
+			WithHint("自服务 API 令牌只能访问个人资源").WithAction("请使用浏览器管理员会话，或经 `hive auth login` 授权")
 	}
 	return snap, nil
 }
@@ -428,6 +432,7 @@ func (a *api) createToken(ctx context.Context, in *tokensCreateInput) (*tokensCr
 			TokenHash: hashSecret(plaintext),
 			Scopes:    scopes,
 			ExpiresAt: pgtype.Timestamptz{Time: expiresAt, Valid: true},
+			IssuedVia: session.IssuedViaSelfService,
 		})
 		if createErr != nil {
 			return createErr

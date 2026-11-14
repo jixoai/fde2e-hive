@@ -135,6 +135,16 @@ const (
 	AuthSourceToken   = "token"
 )
 
+// Token issuance sources (api_tokens.issued_via). The value records how a
+// machine credential came to exist: self-service creation versus the CLI
+// browser-approval exchange. Console-only admin operations accept the latter
+// for admin accounts (the browser approval is an explicit admin consent), but
+// never a self-service PAT.
+const (
+	IssuedViaSelfService = "self_service"
+	IssuedViaCLI         = "cli"
+)
+
 // Snapshot is the resolved session plus its account snapshot.
 type Snapshot struct {
 	SessionID string
@@ -149,6 +159,10 @@ type Snapshot struct {
 	// TokenScopes carries the token's authorized scopes. It is nil for cookie
 	// sessions, which are governed by the capability model instead.
 	TokenScopes []string
+	// TokenIssuedVia records the machine credential's issuance source
+	// (IssuedViaSelfService / IssuedViaCLI). It stays empty for browser
+	// sessions.
+	TokenIssuedVia string
 }
 
 // Machine reports whether the request authenticated with a personal access

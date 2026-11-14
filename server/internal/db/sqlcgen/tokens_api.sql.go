@@ -48,7 +48,7 @@ func (q *Queries) CountAPITokens(ctx context.Context, arg CountAPITokensParams) 
 
 const createAPIToken = `-- name: CreateAPIToken :one
 INSERT INTO api_tokens (
-  account_id, name, prefix, token_hash, scopes, expires_at, created_at
+  account_id, name, prefix, token_hash, scopes, expires_at, issued_via, created_at
 )
 VALUES (
   $1::text::uuid,
@@ -57,6 +57,7 @@ VALUES (
   $4::text,
   $5::text[],
   $6::timestamptz,
+  $7::text,
   now()
 )
 RETURNING
@@ -77,6 +78,7 @@ type CreateAPITokenParams struct {
 	TokenHash string             `json:"token_hash"`
 	Scopes    []string           `json:"scopes"`
 	ExpiresAt pgtype.Timestamptz `json:"expires_at"`
+	IssuedVia string             `json:"issued_via"`
 }
 
 type CreateAPITokenRow struct {
@@ -90,6 +92,9 @@ type CreateAPITokenRow struct {
 	CreatedAt  pgtype.Timestamptz `json:"created_at"`
 }
 
+// issued_via distinguishes self-service PATs from CLI browser-approved tokens
+// (migration 0014). It gates console-only admin operations and never appears in
+// a response body.
 func (q *Queries) CreateAPIToken(ctx context.Context, arg CreateAPITokenParams) (CreateAPITokenRow, error) {
 	row := q.db.QueryRow(ctx, createAPIToken,
 		arg.AccountID,
@@ -98,6 +103,7 @@ func (q *Queries) CreateAPIToken(ctx context.Context, arg CreateAPITokenParams) 
 		arg.TokenHash,
 		arg.Scopes,
 		arg.ExpiresAt,
+		arg.IssuedVia,
 	)
 	var i CreateAPITokenRow
 	err := row.Scan(

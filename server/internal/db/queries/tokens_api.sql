@@ -60,8 +60,11 @@ WHERE (
   );
 
 -- name: CreateAPIToken :one
+-- issued_via distinguishes self-service PATs from CLI browser-approved tokens
+-- (migration 0014). It gates console-only admin operations and never appears in
+-- a response body.
 INSERT INTO api_tokens (
-  account_id, name, prefix, token_hash, scopes, expires_at, created_at
+  account_id, name, prefix, token_hash, scopes, expires_at, issued_via, created_at
 )
 VALUES (
   sqlc.arg('account_id')::text::uuid,
@@ -70,6 +73,7 @@ VALUES (
   sqlc.arg('token_hash')::text,
   sqlc.arg('scopes')::text[],
   sqlc.narg('expires_at')::timestamptz,
+  sqlc.arg('issued_via')::text,
   now()
 )
 RETURNING
