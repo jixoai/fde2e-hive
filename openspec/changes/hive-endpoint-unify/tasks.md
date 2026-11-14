@@ -37,6 +37,8 @@
 - [x] P4 TURN：认证回调校验账号状态/吊销/带宽；每账号共享令牌桶；吊销关存量 allocation（Wave1b）
       正缓存 30s / 负缓存 10s / 5s 巡检；UDP 丢包、TCP 背压；`POST /api/webrtc/credentials/revoke` 自助吊销
 - [ ] P5 自定义域名：v1 仅 label；自有域名（CNAME + 证书）单独立项
+      - 2026-11-14 下一期：列入 `next-phase-2026-11-14` 待 Owner 拍板（可并入
+        skills-source-subscription 或单列），不阻塞本 change 归档
 - [x] P6 **P0 前置**：site 网关 SSRF/路径穿越/WS 超时修复已上线（hive main `2135cc2`，仅 dataplane）。
       生产实测：内网 target → 403、`%2e%2e` → 400、释放后 → 404、正常公网 target → 200；
       2026-11-11 已补 OpenResty `site.fde2e.com` vhost：Upgrade/Connection 头 + 读写 3600s（nginx -t + reload，公网 404/200 回归）

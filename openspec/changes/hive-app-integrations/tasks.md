@@ -41,6 +41,8 @@
 - [ ] S3 Agent 能力四步移除：①拆 operate 旗标（agent 保留 legacy）→ ②Hive IA 移除入口 → ③/mcp 与 /api/agent/* 只读兼容期（deprecated）→ ④410/删除 + 迁移指引；mind 部署与 session_pins 同步下线
       - ① ② 已完成并上线（skills main `cef5bbb`，镜像 20261113-003646）：operate 独立派生、18 个会话 UI 文件物理删除、
         SPA bundle 无 conversation；③ ④ 待办：API Deprecation 标注、迁移表、mind/session_pins 下线
+      - 2026-11-14 下一期安排：③④ 单独立项收尾（Skills Agent 退役），不与
+        `skills-source-subscription`（第三方源订阅）混做；R3 设计签收可随 Owner 验收关闭
 - [x] S4 Web：目录 / 详情 / 治理收件箱 / 使用记录 / 网络同步 五屏 + 五态；不显示版本历史/评分；
       下载量标注「基于账本聚合」；revoked 不显示为已发布（生产真实数据验收通过）
 
