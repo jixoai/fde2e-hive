@@ -1,0 +1,2 @@
+# 六平台二进制由 CI（release.yml）构建注入；仓库不存二进制。
+binaries/

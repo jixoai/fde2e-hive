@@ -21,21 +21,34 @@ GOOS=linux   GOARCH=amd64 CGO_ENABLED=0 go build -o dist/hive-linux-amd64 .
 GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -o dist/hive-windows-amd64.exe .
 ```
 
-## 发布（`v*` tag → 聚合仓 `hive-v<ver>`）
+## 发布（`v*` tag → npm `fde2e-hive`）
 
-`.github/workflows/release-cli.yml`：tag `v<ver>`（或 dispatch + `publish=true`）→
-六平台产物（`hive-cli-<ver>-<os>-<arch>[.exe]`，前缀 `hive-cli-` 用于与 server
-二进制 `hive` 消歧）→ 实算 `SHA256SUMS.txt` → 以**草稿**直传公开聚合仓
-`jixoai/fde2e-releases`（tag `hive-v<ver>`）→ 核对后 `gh release edit --draft=false` 转正。
+分发形态＝**单个 npm 包** `fde2e-hive`：包内 `binaries/<os>-<arch>/hive[.exe]` 携带
+darwin/linux/win32 × x64/arm64 六份真实 Go 二进制，`bin/hive.js` 是零依赖启动器
+（stdio 与退出码直通，SIGINT/SIGTERM 语义还原）。
 
-- 版本注入：ldflags 写 `internal/buildinfo.{Version,Commit,BuildDate}`；
-  `hive version` 必须回显 `v<ver>`（CI 内置冒烟）。
-- 硬门：聚合仓已有**已发布**同名 tag 时 workflow 直接拒绝（历史版绝不重建，SHA 红线）；
-  草稿可幂等重传（`--clobber` 限草稿内）。
-- **前置**：仓库 secret `FDE2E_RELEASES_TOKEN`（fine-grained PAT，仅
-  `jixoai/fde2e-releases` Contents:RW）。未配置时 publish job 在触碰任何东西前退出。
-- 下载页/镜像属聚合仓下游：转正后由主仓 `registry-sync` 派生 catalog → `site-deploy`
-  生成下载面（新产品的 catalog 骨架与 `ASSET_RULES` 分类见 apps-catalog 与 fde2e-release skill）。
+```bash
+npm i -g fde2e-hive
+hive version
+```
+
+发布链路 `.github/workflows/release.yml`（**文件名与环境名是 npm 侧的绑定条件，不可改名**）：
+
+1. `resolve`：版本门——tag `v<ver>` 必须等于 `cli/npm/package.json` 的 version（npm 内容
+   不可覆盖，版本必须逐次递增，因此发版前先 bump 该文件）。
+2. `build`：六平台交叉编译注入 ldflags（`Version/Commit/BuildDate`），产物直接落
+   `cli/npm/binaries/<os>-<arch>/`。
+3. `verify`：六份二进制齐全 + 本平台 `hive version` 回显版本 + 启动器实跑。
+4. `publish`：`environment: npm-publish` + `permissions.id-token: write` → **OIDC trusted
+   publishing**（无任何长期 token；同版本重跑按 E409 幂等），`npm publish --access public`。
+
+- npm 侧三元组（Owner 2026-11-14 配置）：`jixoai/fde2e-hive` × `release.yml` × `npm-publish`。
+- runner 全部走 self-hosted 池（仓库变量 `BUILD_POOL`），绕开 GH-hosted 的账户 billing 拦截；
+  billing 恢复只需改变量值。
+- 坑（bu 仓实证，已内置防线）：self-hosted 机器级 `NODE_AUTH_TOKEN` 会让 npm 用失效 classic
+  凭据而不走 OIDC——发布步先 `unset NODE_AUTH_TOKEN` 并清 npmrc 的 `_authToken` 行；
+  多 node 共存时用 `npx --yes npm@^11.5.1` 钉版执行（OIDC 需 npm ≥ 11.5.1）。
+- npm provenance 仅公开仓可用：本仓当前私有，故不带 `--provenance`（trusted publishing 不受影响）。
 
 ## 配置文件 `~/.hive/config.toml`
 
@@ -568,8 +581,9 @@ go test ./... -race -count=1
    `hive spec check` 失败）→ `hive gen` 生成 `internal/cmd/operations_generated.go`，
    `hive gen --check` 字节漂移门进 CI；覆盖矩阵改为读生成表。旧 `openapi/hive.openapi.json`
    的删除随 TS CLI（`apps/cli`）退役（P6 发布后）。
-4. **已完成（首发待 secret）** 发布：六平台产物 + `SHA256SUMS.txt` + 聚合仓 `hive-v<ver>`；
-   见「发布」节。首发阻塞＝仓库 secret `FDE2E_RELEASES_TOKEN` 未配置。
+4. **已完成** 发布：单包 `fde2e-hive`（六平台二进制 + 零依赖启动器），npm OIDC trusted
+   publishing 发布；见「发布」节。runner 走 self-hosted 池（`BUILD_POOL`）。
+   首次发布＝`git tag v0.1.0 && git push origin v0.1.0`（`cli/npm/package.json` 版本须先对齐）。
 5. **已完成** 契约收口：`--quiet` / `--debug` / `--dry-run`（零网络，覆盖全部 API 调用与
    下载）、`config unset`、匿名 `hive api --anonymous`；浏览器会话面白名单写入 `hive --help`
    与本文档（见「仅网页会话可用的操作」）。动态补全沿用 cobra 的 `Gen*Completion`

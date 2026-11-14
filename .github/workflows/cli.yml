@@ -2,6 +2,11 @@ name: CLI
 
 # Hive Go CLI: contract drift gate, lint, cross-compile, tests.
 # The CLI ships as its own module under cli/ (github.com/jixoai/fde2e-hive/cli).
+#
+# runner：self-hosted 池（Owner 2026-11-14 指令）。GitHub 账户 billing 拦截会让
+# GH-hosted runner 起不来（"recent account payments have failed"），故三 job 全走
+# 仓库变量 `BUILD_POOL`（值示例 ["self-hosted","macOS"]）；billing 恢复只需改变量值，
+# 无需改本文件。
 
 on:
   push:
@@ -22,7 +27,7 @@ concurrency:
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(vars.BUILD_POOL) }}
     defaults:
       run:
         working-directory: cli
@@ -53,7 +58,7 @@ jobs:
         run: go test ./...
 
   spec-drift:
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(vars.BUILD_POOL) }}
     defaults:
       run:
         working-directory: server
@@ -66,7 +71,7 @@ jobs:
         run: go run ./cmd/hive spec check
 
   build-matrix:
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(vars.BUILD_POOL) }}
     strategy:
       fail-fast: false
       matrix:

@@ -1,0 +1,243 @@
+name: release
+# hive CLI 发布：npm（OIDC trusted publishing）＋ 六平台二进制随包分发。
+#
+# npm 侧三元组（Owner 2026-11-14 已配置，见 npm 包 fde2e-hive 的 Trusted Publisher）：
+#   repository: jixoai/fde2e-hive × workflow: release.yml × environment: npm-publish
+#   —— 因此本文件**必须**叫 release.yml，job 必须声明 environment: npm-publish
+#   且 permissions.id-token: write；否则 OIDC 换票失败（npm 侧報 "not yet validated"）。
+#
+# 触发：
+#   - push tag `v<ver>`：门禁 → 六平台构建 → npm 发布（版本号取自 tag）
+#   - workflow_dispatch：只跑门禁 + 构建（默认不发布；勾 publish 才发，版本取输入）
+#
+# 交付形态：单包 `fde2e-hive`，内含 `binaries/<os>-<arch>/hive[.exe]` 六份真实二进制
+# ＋ Node 启动器 `bin/hive.js`（按平台选择并 exec，stdio/退出码直通）。
+# 这样只需一份 trusted publisher 配置，`npm i -g fde2e-hive` 即得可执行 hive。
+#
+# 纪律：
+#   - 已发布版本绝不重建（npm 内容寻址不可覆盖；同版本重跑按 E409 幂等处理）；
+#   - OIDC 路径不含任何长期 token：self-hosted runner 的机器级 NODE_AUTH_TOKEN
+#     必须先 unset，否则 npm 会拿失效 classic 凭据而不走 OIDC（bu 仓实证 ENEEDAUTH）；
+#   - npm provenance 仅公开仓可用——本仓当前私有，故不带 --provenance。
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "版本号（不带 v 前缀，如 0.1.0）；勾选 publish 时必填"
+        required: false
+      publish:
+        description: "发布到 npm（需 version）"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  resolve:
+    name: 版本解析与一致性门
+    runs-on: ${{ fromJSON(vars.BUILD_POOL) }}
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+    steps:
+      - name: Set persistent toolchain dirs
+        run: |
+          echo "RUNNER_TOOL_CACHE=$RUNNER_WORKSPACE/.toolcache" >> "$GITHUB_ENV"
+          echo "AGENT_TOOLSDIRECTORY=$RUNNER_WORKSPACE/.toolcache" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v4
+        with:
+          clean: false
+      - id: v
+        name: Resolve version (tag ↔ cli/npm/package.json)
+        env:
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref_name }}
+          INPUT: ${{ inputs.version }}
+        run: |
+          if [ "$EVENT" = "workflow_dispatch" ]; then
+            version="$INPUT"
+          else
+            version="${REF#v}"
+          fi
+          if ! printf '%s' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$'; then
+            echo "非法版本号：$version（期望 0.1.0 或 0.1.0-rc1）"; exit 1
+          fi
+          meta=$(node -p "require('./cli/npm/package.json').version")
+          echo "tag/输入版本=$version；cli/npm/package.json=$meta"
+          if [ "$EVENT" = "push" ] && [ "$meta" != "$version" ]; then
+            echo "版本门失败：tag 是 v$version，但 cli/npm/package.json 是 $meta。"
+            echo "发布前必须 bump cli/npm/package.json（npm 内容不可覆盖，版本必须逐次递增）。"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  build:
+    name: 六平台构建（${{ matrix.goos }}/${{ matrix.goarch }}）
+    needs: resolve
+    runs-on: ${{ fromJSON(vars.BUILD_POOL) }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { goos: linux,   goarch: amd64 }
+          - { goos: linux,   goarch: arm64 }
+          - { goos: darwin,  goarch: amd64 }
+          - { goos: darwin,  goarch: arm64 }
+          - { goos: windows, goarch: amd64 }
+          - { goos: windows, goarch: arm64 }
+    steps:
+      - name: Set persistent toolchain dirs
+        run: |
+          echo "RUNNER_TOOL_CACHE=$RUNNER_WORKSPACE/.toolcache" >> "$GITHUB_ENV"
+          echo "AGENT_TOOLSDIRECTORY=$RUNNER_WORKSPACE/.toolcache" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v4
+        with:
+          clean: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: server/go.mod
+          cache-dependency-path: cli/go.sum
+      - name: Build
+        working-directory: cli
+        env:
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+          CGO_ENABLED: "0"
+          VERSION: ${{ needs.resolve.outputs.version }}
+        run: |
+          ext=""
+          [ "$GOOS" = "windows" ] && ext=".exe"
+          out="../cli/npm/binaries/${GOOS}-$( [ "$GOARCH" = amd64 ] && echo x64 || echo "$GOARCH")/hive${ext}"
+          mkdir -p "$(dirname "$out")"
+          go build -trimpath \
+            -ldflags "-s -w \
+              -X github.com/jixoai/fde2e-hive/cli/internal/buildinfo.Version=${VERSION} \
+              -X github.com/jixoai/fde2e-hive/cli/internal/buildinfo.Commit=${GITHUB_SHA::7} \
+              -X github.com/jixoai/fde2e-hive/cli/internal/buildinfo.BuildDate=$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            -o "$out" .
+          ls -la "$out"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hive-${{ matrix.goos }}-${{ matrix.goarch }}
+          path: cli/npm/binaries/*/hive*
+          if-no-files-found: error
+          retention-days: 7
+
+  verify:
+    name: 冒烟（本平台二进制可用 + 启动器能跑）
+    needs: [resolve, build]
+    runs-on: ${{ fromJSON(vars.BUILD_POOL) }}
+    steps:
+      - name: Set persistent toolchain dirs
+        run: |
+          echo "RUNNER_TOOL_CACHE=$RUNNER_WORKSPACE/.toolcache" >> "$GITHUB_ENV"
+          echo "AGENT_TOOLSDIRECTORY=$RUNNER_WORKSPACE/.toolcache" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v4
+        with:
+          clean: false
+      - uses: actions/download-artifact@v4
+        with:
+          path: cli/npm/binaries
+          merge-multiple: true
+      - name: 检查六份二进制齐全
+        run: |
+          find cli/npm/binaries -type f | sort
+          count=$(find cli/npm/binaries -type f -name 'hive*' | wc -l | tr -d ' ')
+          [ "$count" = "6" ] || { echo "二进制数量=$count，期望 6"; exit 1; }
+      - name: 本平台二进制冒烟（版本注入）
+        env:
+          VERSION: ${{ needs.resolve.outputs.version }}
+        run: |
+          case "$(uname -s)-$(uname -m)" in
+            Darwin-arm64)  key=darwin-arm64 ;;
+            Darwin-x86_64) key=darwin-x64 ;;
+            Linux-x86_64)  key=linux-x64 ;;
+            Linux-aarch64) key=linux-arm64 ;;
+            *) echo "未知宿主平台，跳过冒烟"; exit 0 ;;
+          esac
+          ./cli/npm/binaries/$key/hive version
+          ./cli/npm/binaries/$key/hive version | grep -q "v\?${VERSION}" || {
+            echo "版本注入失败（期望 $VERSION）"; exit 1; }
+      - name: 启动器冒烟（node bin/hive.js --version）
+        run: |
+          node cli/npm/bin/hive.js version
+
+  publish:
+    name: npm 发布（OIDC）
+    needs: [resolve, verify]
+    if: github.event_name == 'push' || inputs.publish
+    runs-on: ${{ fromJSON(vars.BUILD_POOL) }}
+    environment: npm-publish          # ← npm trusted publisher 绑定的 environment，删不得
+    permissions:
+      id-token: write                 # ← OIDC 换票必需
+      contents: read
+    concurrency:
+      group: npm-publish
+      cancel-in-progress: false
+    steps:
+      - name: Set persistent toolchain dirs
+        run: |
+          echo "RUNNER_TOOL_CACHE=$RUNNER_WORKSPACE/.toolcache" >> "$GITHUB_ENV"
+          echo "AGENT_TOOLSDIRECTORY=$RUNNER_WORKSPACE/.toolcache" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v4
+        with:
+          clean: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          registry-url: https://registry.npmjs.org
+      - uses: actions/download-artifact@v4
+        with:
+          path: cli/npm/binaries
+          merge-multiple: true
+      - name: 二进制齐全门 + 包清单
+        run: |
+          count=$(find cli/npm/binaries -type f -name 'hive*' | wc -l | tr -d ' ')
+          [ "$count" = "6" ] || { echo "二进制数量=$count，期望 6（拒绝发布半包）"; exit 1; }
+          du -sh cli/npm/binaries
+          npm pack --dry-run
+        working-directory: cli/npm
+      - name: 发布（同版本重跑幂等）
+        env:
+          VERSION: ${{ needs.resolve.outputs.version }}
+        working-directory: cli/npm
+        run: |
+          # self-hosted runner 机器级 env 可能注入失效的 old classic token（bu 仓 v1.9.7
+          # 实证 ENEEDAUTH）：不 unset 的话 npm 会用它而不走 OIDC。
+          unset NODE_AUTH_TOKEN || true
+          echo "diag npm=$(npm --version)"
+          echo "diag OIDC=${ACTIONS_ID_TOKEN_REQUEST_URL:+<injected>}${ACTIONS_ID_TOKEN_REQUEST_URL:-<missing>}"
+          if [ -n "${NPM_CONFIG_USERCONFIG:-}" ] && [ -f "$NPM_CONFIG_USERCONFIG" ]; then
+            node -e 'const fs=require("fs");const p=process.env.NPM_CONFIG_USERCONFIG;const out=fs.readFileSync(p,"utf8").split("\n").filter(l=>!l.includes("_authToken")).join("\n");fs.writeFileSync(p,out);console.log("npmrc _authToken 行已清")'
+          fi
+          # 版本与包内一致（resolve job 已对 tag 校验；此处再兜多 tag 竞态）
+          pkg=$(node -p "require('./package.json').version")
+          [ "$pkg" = "$VERSION" ] || { echo "包版本 $pkg ≠ 目标 $VERSION"; exit 1; }
+          # npx 钉版：self-hosted 多 node/npm 共存时 `npm i -g npm@11` 的 prefix 与 PATH
+          # 首位 npm 可能不同一（bu 实证），npx 执行与 PATH 解耦。
+          npx --yes npm@^11.5.1 publish --access public > /tmp/npm-publish.log 2>&1 || code=$?
+          code=${code:-0}
+          if [ "$code" -ne 0 ]; then
+            if grep -qE "E409|cannot publish over" /tmp/npm-publish.log; then
+              echo "↷ npm 已有同版本——幂等通过（历史版不重建）"
+              npm view "fde2e-hive@$VERSION" version
+            else
+              echo "npm publish 失败："; cat /tmp/npm-publish.log; exit 1
+            fi
+          else
+            tail -20 /tmp/npm-publish.log
+          fi
+      - name: Summary
+        env:
+          VERSION: ${{ needs.resolve.outputs.version }}
+        run: |
+          echo "已发布：https://www.npmjs.com/package/fde2e-hive/v/$VERSION"
+          echo "安装：npm i -g fde2e-hive && hive version"
