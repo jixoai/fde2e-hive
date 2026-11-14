@@ -40,9 +40,13 @@
 - [x] P6 **P0 前置**：site 网关 SSRF/路径穿越/WS 超时修复已上线（hive main `2135cc2`，仅 dataplane）。
       生产实测：内网 target → 403、`%2e%2e` → 400、释放后 → 404、正常公网 target → 200；
       2026-11-11 已补 OpenResty `site.fde2e.com` vhost：Upgrade/Connection 头 + 读写 3600s（nginx -t + reload，公网 404/200 回归）
-- [ ] P7 TURN relay 端口扩到 200（49310–49510）并同步防火墙/PORT.md
-      - 代码/compose/发布段已就绪（env 同源）；生产云防火墙仅放行旧段，故 `.env` 暂保留 49310–49350。
-        待放行 `49310-49510/udp` 后改 `TURN_RELAY_MAX_PORT=49510` 并重部署（PORT.md 同步登记）
+- [x] P7 TURN relay 端口扩到 200（49310–49510）并同步防火墙/PORT.md
+      - 2026-11-14 完成：防火墙放行 49310–49510/udp，生产 `.env` 置 `TURN_RELAY_MAX_PORT=49510`；
+        连续 60 次 Allocate 实测分布 49312–49507（旧上限 49350 已被越过），PORT.md 同步扩段
+- [x] P8 TCP 隧道生产启用（2026-11-14）：防火墙放行 20000–20999/tcp，`TUNNEL_TCP_ENABLED=true`；
+      宿主入口**不逐端口 docker publish**（1201 端口会在小内存 SWAS 起上千 userland-proxy 进程，
+      实证内存打满/load 29），改为 iptables DNAT 直转 frps 容器 IP，`deploy-go.sh` 每次部署幂等重装；
+      真实 frpc TCP 全链：创建 → 公网 `tunnel.fde2e.com:20000` echo 收发 → 吊销后连接 reset + frpc「通道已停用」
 
 ## W. Web
 

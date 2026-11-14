@@ -33,7 +33,10 @@
 ## S. Skills 集成
 
 - [x] S1 服务端配置（SKILLS_PUBLIC_URL/SKILLS_ADMIN_URL + hive-bff 钥匙 + admin 凭据）+ 探针
-      - 公开面匿名探针 74 技能；admin 凭据注入后治理收件箱真实 200；文件树/下载 BFF 钥匙待申请
+      - 公开面匿名探针 74 技能；admin 凭据注入后治理收件箱真实 200；
+        2026-11-14 hive-bff 最小权限钥匙已用 Skills admin 自动签发（`peer-*`，channels=[web] →
+        canBrowseFiles/canDownload，无 operate/agent 旗标），生产 `/api/apps/skills/skills/{name}/files`
+        与 `/download` 实测 200（真实技能文件树 + 14.9KB tar.gz）
 - [x] S2 BFF：目录/详情/统计/文件树/下载（读）已实现并在生产 200；上架/同步/下架（治理写）未实现（真相缺口未闭合，先只读）
 - [ ] S3 Agent 能力四步移除：①拆 operate 旗标（agent 保留 legacy）→ ②Hive IA 移除入口 → ③/mcp 与 /api/agent/* 只读兼容期（deprecated）→ ④410/删除 + 迁移指引；mind 部署与 session_pins 同步下线
       - ① ② 已完成并上线（skills main `cef5bbb`，镜像 20261113-003646）：operate 独立派生、18 个会话 UI 文件物理删除、
