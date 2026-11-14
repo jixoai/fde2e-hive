@@ -8,15 +8,42 @@
 
 - [ ] R1 well-known 适配器真机对拍：本地 fixture 站（文本 + 一个二进制文件）验证 Hermes
       `well-known` 适配器行为；输出 files 约束清单或最小修复方案（审计 G15）
-- [ ] R2 三套哈希锚对拍：同一 fixture 目录分别在 Skills(tarball)、Hermes(installed)、
+- [x] R2 三套哈希锚对拍：同一 fixture 目录分别在 Skills(tarball)、Hermes(installed)、
       skills.sh(lock) 计算；输出对照表、选定口径（建议 v2:）与 CI 常量
+      **结论（2026-11-14，报告 research/R2-hash-anchors.md）**：
+      ① 裸 `path\0content` 可构造碰撞（实测 T1=T2=`61387398…`），必须加十进制长度前缀；
+      ② 选定 v2＝skills.sh `computedHash` 逐字节同构（`path\0len\0content`、UTF-8 字节序、
+      文本 CRLF→LF、二进制原样参与、无 mode、完整 64hex），skills.sh 项目锁是唯一纯哈希面可换算；
+      ③ **阻断项已裁决（方案 A）**：平台现行 `v2:` 是 manifest 锚——拆 `content_hash=v2` /
+      `bundle_hash=m2:` + 一次性重锚迁移；④ 16hex 短锚（Hermes）不可作跨源身份；
+      ⑤ 平台 `skill_files TEXT` 装不下二进制 → S2 前置补二进制安全存储；well-known 只给
+      文本投影锚 `v2t:`。已回写 design.md §7。
 - [ ] R3 Hermes 原生入口可行性：`hermes skills search <well-known host>` 与
       `hermes skills install <SKILL.md URL>` 真机跑通；记录落盘位置/lock 内容/失败原因
-- [ ] R4 多源同步资源模型：N 源 notify 线程/进程级单飞注册表扩展；对照 26 profile 空转事故，
+- [x] R4 多源同步资源模型：N 源 notify 线程/进程级单飞注册表扩展；对照 26 profile 空转事故，
       输出线程/请求率/内存预算
-- [ ] R5 GitHub 源摄取限额：匿名 60 req/h、tree 截断、3 层遍历请求数；决定 App 凭据与节流策略
-- [ ] R6 跨源撤回/删除/改名语义：同名两源并存、源删内容已分发；输出一页决策
-- [ ] R7 Claude Code plugin marketplace 源模型补取证（上轮抓取失败；不覆盖需明确标注）
+      **结论（2026-11-14，报告 research/R4R5-resource-and-github-limits.md）**：
+      唯一后台同步面＝插件 `sync_loop.py`；注册表按 `source.id` 分槽，线程数 = N×K、
+      上限 2N+2/进程（N≤8 建议、16 硬顶）；天真 26 profile×8 源 ≈416 线程 ≈5.8 核；
+      `plugins.isolation=host` 时注册表跨进程失效需守卫；回归锁扩展 `TestMultiProfileSingleton`。
+      已回写 design.md §8。
+- [x] R5 GitHub 源摄取限额：匿名 60 req/h、tree 截断、3 层遍历请求数；决定 App 凭据与节流策略
+      **结论（同上报告）**：本期不上 GitHub App；Tree API `recursive=1` 一拉 + raw 按 SHA 钉住；
+      服务级 fine-grained PAT + per-source `auth_ref`；令牌桶 200/1token·s⁻¹；每源 ≤120 REST/轮、
+      ≤2000 文件/轮；REST 并发≤2、raw≤4；429/403 按响应头等待，401 不静默转匿名、404 不重试；
+      5 连败 degraded + 退避，配额耗尽全局暂停 auto。已回写 design.md §8。
+- [x] R6 跨源撤回/删除/改名语义：同名两源并存、源删内容已分发；输出一页决策
+      **结论（2026-11-14，报告 research/R6R7-revocation-and-marketplace.md）**：
+      判定表四场景×四列 + 全局不变量 G1–G7（不静默删/不静默下架、draft-only、败者保留、
+      顺延不扩源、消费端只降源不降技能、名称即身份、完整成功摄取才判 gone）；
+      高优地雷：`.conflicts/` 会触发 Ambiguous 拒载 → 改用 `<mount>/.archive/conflicts/`。
+      已回写 design.md §10（含 spec 增量草案要点）。
+- [x] R7 Claude Code plugin marketplace 源模型补取证（上轮抓取失败；不覆盖需明确标注）
+      **结论（同上报告）**：一手页面被网络封锁，基于镜像快照（2026-10-19/20）+ Anthropic catalog
+      + SchemaStore 三方交叉（覆盖度声明见报告 §R7.8）；借鉴 renames 形状/「默认保留 + 显式
+      opt-in 清理」先例/commit revision/ref 钉扎/校验与 SSRF 清单；不采纳手写清单作源声明主体、
+      自动迁移、自动卸载、command/archive/npm 源、版本化缓存目录；well-known 零强制变更（可选
+      加 version/tags/license）；backlog 记 `claude-marketplace` kind。已回写 design.md §11。
 
 ## S. 服务端根基（fde2e-skills-v0）
 
@@ -33,10 +60,16 @@
 - [ ] S1c **调度器**：manual/auto 双模式共用摄取；同源幂等锁（至多一个 running）；
       指数退避 1m→2m→…→interval；连续 5 次 degraded；进程重启从 DB 恢复
       - 验收：mock 时钟测退避序列；并发触发只有一个执行；重启后 next_sync_at 不丢
+      - 前置（R5）：全局令牌桶（200 容量/1 token·s⁻¹，余量以响应头为准）+ 每源预算
+        （≤120 REST/轮、≤6 轮/h、≤2000 文件/轮）；429/403 按响应头等待封顶 5–15min；
+        401 标 `credential_invalid` 不转匿名；404 不重试
 - [ ] S2 摄取核（GitHub repo 型）：列 `<path>` 下 SKILL.md（社区 3 层规则）→ v2 锚 →
       name+hash diff → 新内容建 draft（lineage.origin_peer/distilled_from/metadata.source）→
       published 内容变更生成新 draft；删除标记 `source_gone`；扫描门 critical 停留 draft
       - 验收：连续两次运行零变更；改名检测；fixture 仓真跑（网络外逻辑不 mock）
+      - 前置（R2 §7.3）：**二进制安全存储**（`skill_files.content` 现为 TEXT/UTF-8 → 改
+        BLOB 或编码列），否则含二进制源丢字节、跨端锚不一致；G7：仅完整成功摄取才判 gone
+      - 形态（R7）：`<path>/<name>/SKILL.md` 与「根 SKILL.md 即单技能」两种都要认
 - [ ] S3 摄取核（well-known / fde2e-node 型）：读 `/.well-known/skills/index.json` 或
       `sync/manifest`+`bundle`；Basic 凭据只存 secret 引用；统一换算 v2 锚
       - 验收：本地 fixture 两路径各跑通；响应/日志/DB 无明文凭据
@@ -44,11 +77,20 @@
       `/<name>/<file>`；仅 published 未撤回；files 限 UTF-8 文本且必含 SKILL.md；限速；
       Cache-Control 明确
       - 验收：schema 合规；Hermes well-known 能发现并安装 ≥1 个测试技能；draft/revoked 不可见
+      - 投影锚（R2 §7.3）：well-known 只承载文本子集，索引给独立投影锚 `v2t:`（绝不冒充完整
+        `v2:`）；可选加 `version/tags/license` 字段（客户端忽略未知键）
 - [ ] S5 锚单源：文档化三套算法映射；提供三来源 → v2 换算脚本；CI 对拍向量
       - 验收：同一 fixture 三路径同 hash；截断 16hex 明确不可作跨源身份
+      - 前置（R2 §7.2 方案 A）：`content_hash=v2` / `bundle_hash=m2:` 拆分 + 一次性重锚迁移
+        （`manifest_version`+1、账本加 `hash_kind` 时代标注、消费端 dual-read）；
+        换算脚本输入＝目录或 bundle（哈希字符串不可逆）
+      - CI 向量（R2 §8）：V1 跨语言 manifest 常量（改前缀不改值）、V2 主 fixture（含二进制）、
+        V3 CRLF 归一、V4 消歧（防裸拼接回退）、V5 skills.sh 官方三向量、V6 短锚不可扩展
 - [ ] S6 账本/审计：新增 `source_sync`、`skill_ingest`（含 source_id、counts、error），
       append-only 触发器沿用；Hive 可投影
       - 验收：事件不可改删；失败同步有 error 记录且不阻塞下次
+      - 注意：events 表 `event_type` 是 CHECK 封闭集 → 迁移需重建表或单列新表；
+        另需 `source_resolution`（解析胜负）与 `hash_kind` 时代字段
 
 ## C. 消费端（hermes-agent-plugins）
 
@@ -58,6 +100,11 @@
 - [ ] C2 独立状态：每源 marker 命名空间、版本/失败退避、realtime notify 每源一线程上限
       （进程级单飞）；同名跨源默认保留已有 + 显式告警
       - 验收：冲突可见；源故障隔离；26 profile 类空转不复发
+      - 前置（R4）：注册表**按 source.id 分槽**（仍挂 `threading` 模块属性），线程数 = N×K、
+        上限 2N+2/进程（N≤8 默认、16 硬顶）；扩展 `TestMultiProfileSingleton` 为
+        「N 源 × reload 副本」回归锁；`plugins.isolation=host` 时跨进程失效需守卫
+      - 冲突落位（R6）：败者/冲突副本放 `<mount>/.archive/conflicts/<source-id>/`
+        （不得用 `.conflicts/`，会触发 Ambiguous 拒载）；顺延不扩源（G4）写进验收用例
 - [ ] C3 manifest 验签：`/api/node-info` 公钥 TOFU + per-source 指纹 pin；验签失败
       fail-closed；换钥显式重 pin；marker/sync 报告记录结果
       - 验收：篡改 manifest 拒绝且不落盘；恢复后正常；签名对但 content hash 不符拒绝
