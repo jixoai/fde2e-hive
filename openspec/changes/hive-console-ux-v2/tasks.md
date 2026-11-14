@@ -1,3 +1,8 @@
+> **2026-11-14 盘点（见 `.agents/reports/hive/next-phase-2026-11-14/RESIDUALS.md`）**：
+> 本 change 的共享件与页面已由 `hive-endpoint-unify` / `nav-ia` / `hive-app-integrations`
+> 等后续交付覆盖，不再作为活跃工作线；真实残留仅 C3（通知中心接真实事件）与
+> P6（Wave2 跨页统一）作为低优先级 UI polish。待 Owner 确认后归档，勿按旧任务清单重做。
+
 # Tasks: hive-console-ux-v2
 
 > 分组按「先设计、再骨架、再逐页、后增强」推进；每项给出验收口径。实现前先完成 A 组（设计）。

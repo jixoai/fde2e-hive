@@ -1,3 +1,8 @@
+> **2026-11-14 盘点（见 `.agents/reports/hive/next-phase-2026-11-14/RESIDUALS.md`）**：
+> Go 重写已生产运行并越过 S1–S6 规划阶段；D3 的 CLI 生成器并入 `hive-cli-go` Phase 2，
+> V5/V6/V7 作为后端验证项随下一期执行；I8 SSE 明确不做。其余规划任务标记 superseded，
+> 待 Owner 确认后归档。
+
 # Tasks: hive-go-rewrite
 
 > **前提**：greenfield（无迁移、可破坏性更新、全删重来）＋ 大胆重构 ＋ 按前端体验封装 API ＋
