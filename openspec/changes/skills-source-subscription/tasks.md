@@ -21,9 +21,18 @@
 ## S. 服务端根基（fde2e-skills-v0）
 
 - [ ] S1 `sources` 对象：migration（id/kind/endpoint/path/ref/auth_ref/trust/import_policy/
-      enabled/last_sync_at/last_error）+ zod strict schema（noPriceFields）+ admin CRUD
+      enabled/**group/priority/sync_mode/sync_interval**/last_sync_at/next_sync_at/failure_count/
+      degraded/last_error）+ zod strict schema（noPriceFields）+ admin CRUD
       `GET/POST/PATCH/DELETE /admin/api/sources`（仅 admin Bearer；`grant_change` 入账）
-      - 验收：未知 kind 拒绝；老库升级幂等；未知字段/价格字段拒绝；401/403 语义
+      - 验收：未知 kind 拒绝；老库升级幂等；未知字段/价格字段拒绝；401/403 语义；
+        group 唯一性/范围校验；sync_interval ≥15m
+- [ ] S1b **优先级解析器**：group 升序 → 组内 semver → published_at → source.id 兜底；
+      输出胜者 + 败者原因，写 `source_resolution` 审计；`?source=<id>` 可显式读败者
+      - 验收：四条 spec scenario（组间优先/组内版本/组内时间/字典序兜底）全绿；
+        共享测试向量供消费端复用
+- [ ] S1c **调度器**：manual/auto 双模式共用摄取；同源幂等锁（至多一个 running）；
+      指数退避 1m→2m→…→interval；连续 5 次 degraded；进程重启从 DB 恢复
+      - 验收：mock 时钟测退避序列；并发触发只有一个执行；重启后 next_sync_at 不丢
 - [ ] S2 摄取核（GitHub repo 型）：列 `<path>` 下 SKILL.md（社区 3 层规则）→ v2 锚 →
       name+hash diff → 新内容建 draft（lineage.origin_peer/distilled_from/metadata.source）→
       published 内容变更生成新 draft；删除标记 `source_gone`；扫描门 critical 停留 draft
@@ -75,5 +84,6 @@
 
 ## 归档前置
 
-- [ ] Z1 决定并记录：订阅节奏（手动/自动）、同名策略、存量源验签迁移、自定义域名是否并入
+- [x] Z1 决策已记录（design.md §1，Owner 2026-11-14）：订阅节奏 manual+auto 双模式；
+      同名按 group 升序 → 组内 semver → 发布时间 → source.id；自定义域名不并入；Agent ③④ 单列
 - [ ] Z2 更新 `hive-app-integrations` S3 ③④（Agent 移除收尾）与本 change 的边界，避免双线重叠
