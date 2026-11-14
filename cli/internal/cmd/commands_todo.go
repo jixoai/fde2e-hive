@@ -13,19 +13,26 @@ package cmd
 //	          resolve|resolve-next|resolve-latest|mute|unmute|comment|batch|setup
 //	skills    catalog|show|content|files|download|inbox|activity|network
 //
-// Still planned (blocked on OpenAPI routes or later slices; do not invent
-// endpoints client-side):
+// Phase 2 (2026-11-14) added the management surface below; the operation set is
+// now 58/65 with the browser-session-only endpoints intentionally excluded:
 //
-//	accounts create           POST   /api/admin/accounts (内部开号；一次性初始密码)
+//	accounts create           POST   /api/admin/accounts (一次性初始密码)
 //	accounts reset-password   POST   /api/admin/accounts/{id}/reset-initial-password
-//	subaccounts list          GET    /api/accounts/sub
-//	subaccounts create        POST   /api/accounts/sub
+//	subaccounts list|create   GET/POST /api/accounts/sub
 //	capabilities catalog      GET    /api/capabilities/catalog
-//	overview get              GET    /api/overview
-//	webrtc ice                GET    /api/webrtc/ice
-//	webrtc usage              GET    /api/webrtc/usage
-//	auth token (PAT 转发)     —      见 design §1
-//	bugsink mute-for|mute-until —     单条命令只暴露 mute --period；其它周期/音量阈值走 `hive api`
+//	overview                  GET    /api/overview
+//	webrtc ice|usage|revoke   GET/POST /api/webrtc/*
+//	health                    GET    /healthz (+ /v1/healthz)
+//
+// Deliberately not exposed (browser-session only; the server rejects tokens):
+//
+//	auth login|logout|password, register/*, registration-policy,
+//	username-available — use the web console; `hive auth login` covers the CLI
+//	grant flow via POST /api/cli/token.
+//
+// Still blocked on server-side work (do not invent endpoints client-side):
+//
+//	bugsink mute-for|mute-until — 单条命令只暴露 mute --period；其它周期/音量阈值走 `hive api`
 //	skills publish|deprecate|revoke — 治理写操作未开放（BFF 只读）
 //
 // Known API gaps recorded by the endpoints/admin slice:

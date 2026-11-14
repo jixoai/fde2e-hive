@@ -52,7 +52,7 @@ func newAccountsCommand(a *App) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			envelope, err := decodeItems(response.Body, "账号列表")
+			envelope, err := a.decodeItems(response.Body, "账号列表")
 			if err != nil {
 				return err
 			}
@@ -78,6 +78,7 @@ func newAccountsCommand(a *App) *cobra.Command {
 	list.Flags().StringVar(&search, "search", "", "按用户名/显示名搜索")
 	command.AddCommand(list)
 	command.AddCommand(accountsAdminCommands(a)...)
+	command.AddCommand(accountsAdminWriteCommands(a)...)
 	return command
 }
 
@@ -105,7 +106,7 @@ func newTokensCommand(a *App) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			envelope, err := decodeItems(response.Body, "令牌列表")
+			envelope, err := a.decodeItems(response.Body, "令牌列表")
 			if err != nil {
 				return err
 			}
@@ -198,7 +199,7 @@ func newAuditCommand(a *App) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			envelope, err := decodeItems(response.Body, "审计列表")
+			envelope, err := a.decodeItems(response.Body, "审计列表")
 			if err != nil {
 				return err
 			}
@@ -272,13 +273,23 @@ type itemsEnvelope struct {
 	Items    []any `json:"items"`
 }
 
-func decodeItems(payload []byte, label string) (*itemsEnvelope, error) {
+// decodeItems parses a {total,page,pageSize,items} envelope and reports the
+// paging metadata on stderr so table output stays clean while scripts and
+// humans can still see "how many rows exist".
+func (a *App) decodeItems(payload []byte, label string) (*itemsEnvelope, error) {
 	var envelope itemsEnvelope
 	if err := output.Decode(payload, &envelope); err != nil {
 		return nil, newCLIError("解析" + label + "响应失败：" + err.Error())
 	}
 	if envelope.Items == nil {
 		envelope.Items = []any{}
+	}
+	if envelope.Total > 0 || envelope.Page > 0 || envelope.PageSize > 0 {
+		a.reportTotal(map[string]any{
+			"total":    envelope.Total,
+			"page":     envelope.Page,
+			"pageSize": envelope.PageSize,
+		})
 	}
 	return &envelope, nil
 }

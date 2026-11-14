@@ -60,7 +60,7 @@ func newInvitesListCommand(a *App) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			envelope, err := decodeItems(response.Body, "邀请码列表")
+			envelope, err := a.decodeItems(response.Body, "邀请码列表")
 			if err != nil {
 				return err
 			}

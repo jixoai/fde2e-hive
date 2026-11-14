@@ -122,7 +122,7 @@ func newEndpointsListCommand(a *App) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			envelope, err := decodeItems(response.Body, "接入点列表")
+			envelope, err := a.decodeItems(response.Body, "接入点列表")
 			if err != nil {
 				return err
 			}

@@ -88,6 +88,11 @@ func (a *App) newRootCommand() *cobra.Command {
 		newSettingsCommand(a),
 		newInvitesCommand(a),
 		newEndpointsCommand(a),
+		newCapabilitiesCommand(a),
+		newOverviewCommand(a),
+		newSubAccountsCommand(a),
+		newWebrtcCommand(a),
+		newHealthCommand(a),
 		newBugsinkCommand(a),
 		newSkillsCommand(a),
 	)
