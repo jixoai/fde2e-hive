@@ -4700,7 +4700,10 @@
         "tags": [
           "accounts",
           "sub"
-        ]
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": false,
+        "x-hive-name": "hive subaccounts list"
       },
       "post": {
         "description": "父账号必须是 personal 主账号；配额在事务内用咨询锁串行化；未给密码时生成一次性强密码；强制首登改密；建号与审计同事务。",
@@ -4801,7 +4804,10 @@
         "tags": [
           "accounts",
           "sub"
-        ]
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": true,
+        "x-hive-name": "hive subaccounts create"
       }
     },
     "/api/admin/accounts": {
@@ -4915,7 +4921,10 @@
         "tags": [
           "admin",
           "accounts"
-        ]
+        ],
+        "x-hive-audience": "admin",
+        "x-hive-destructive": false,
+        "x-hive-name": "hive accounts list"
       },
       "post": {
         "description": "管理员建号：未给密码时生成 16 位高熵初始密码（明文只随本响应返回一次），强制首登改密并设置初始密码有效期；建号与审计同事务。",
@@ -5016,7 +5025,10 @@
         "tags": [
           "admin",
           "accounts"
-        ]
+        ],
+        "x-hive-audience": "admin",
+        "x-hive-destructive": true,
+        "x-hive-name": "hive accounts create"
       }
     },
     "/api/admin/accounts/{id}/ban": {
@@ -5140,7 +5152,10 @@
         "tags": [
           "admin",
           "accounts"
-        ]
+        ],
+        "x-hive-audience": "admin",
+        "x-hive-destructive": true,
+        "x-hive-name": "hive accounts set-status"
       }
     },
     "/api/admin/accounts/{id}/capabilities": {
@@ -5236,7 +5251,10 @@
           "admin",
           "accounts",
           "capabilities"
-        ]
+        ],
+        "x-hive-audience": "admin",
+        "x-hive-destructive": false,
+        "x-hive-name": "hive accounts capabilities"
       },
       "post": {
         "description": "授予单个能力（可带到期时间）。能力标识必须在目录中存在；授予与审计同事务。",
@@ -5350,7 +5368,10 @@
           "admin",
           "accounts",
           "capabilities"
-        ]
+        ],
+        "x-hive-audience": "admin",
+        "x-hive-destructive": false,
+        "x-hive-name": "hive accounts grant"
       },
       "put": {
         "description": "grants 即目标全集：未列出的直接授予被回收，列出的被授予/更新。请求内重复 slug 以前一次出现的到期时间覆盖（去重后入库，避免 PostgreSQL 21000）；逐项 diff 写审计。",
@@ -5464,7 +5485,10 @@
           "admin",
           "accounts",
           "capabilities"
-        ]
+        ],
+        "x-hive-audience": "admin",
+        "x-hive-destructive": true,
+        "x-hive-name": "hive accounts set-capabilities"
       }
     },
     "/api/admin/accounts/{id}/capabilities/{capability}": {
@@ -5580,7 +5604,10 @@
           "admin",
           "accounts",
           "capabilities"
-        ]
+        ],
+        "x-hive-audience": "admin",
+        "x-hive-destructive": true,
+        "x-hive-name": "hive accounts revoke-capability"
       }
     },
     "/api/admin/accounts/{id}/reset-initial-password": {
@@ -5685,7 +5712,10 @@
         "tags": [
           "admin",
           "accounts"
-        ]
+        ],
+        "x-hive-audience": "admin",
+        "x-hive-destructive": true,
+        "x-hive-name": "hive accounts reset-password"
       }
     },
     "/api/admin/accounts/{id}/unban": {
@@ -5800,7 +5830,10 @@
         "tags": [
           "admin",
           "accounts"
-        ]
+        ],
+        "x-hive-audience": "admin",
+        "x-hive-destructive": true,
+        "x-hive-name": "hive accounts set-status"
       }
     },
     "/api/admin/invites": {
@@ -5904,7 +5937,10 @@
         "tags": [
           "security",
           "admin"
-        ]
+        ],
+        "x-hive-audience": "admin",
+        "x-hive-destructive": false,
+        "x-hive-name": "hive invites list"
       },
       "post": {
         "description": "生成高熵邀请码（库内只存 sha256 与展示提示）；grants 必须是能力目录内的 slug。创建与审计同事务。",
@@ -6012,7 +6048,10 @@
         "tags": [
           "security",
           "admin"
-        ]
+        ],
+        "x-hive-audience": "admin",
+        "x-hive-destructive": false,
+        "x-hive-name": "hive invites create"
       }
     },
     "/api/admin/invites/{id}/revoke": {
@@ -6124,7 +6163,10 @@
         "tags": [
           "security",
           "admin"
-        ]
+        ],
+        "x-hive-audience": "admin",
+        "x-hive-destructive": true,
+        "x-hive-name": "hive invites revoke"
       }
     },
     "/api/admin/settings/auth": {
@@ -6194,7 +6236,10 @@
         "tags": [
           "security",
           "admin"
-        ]
+        ],
+        "x-hive-audience": "admin",
+        "x-hive-destructive": false,
+        "x-hive-name": "hive settings get"
       },
       "put": {
         "description": "至少提供一项设置；registrationMode ∈ open|invite|closed，initialPasswordTtlHours ∈ 1..720。写入与审计同事务。",
@@ -6292,7 +6337,10 @@
         "tags": [
           "security",
           "admin"
-        ]
+        ],
+        "x-hive-audience": "admin",
+        "x-hive-destructive": false,
+        "x-hive-name": "hive settings set"
       }
     },
     "/api/apps/bugsink/events/{eventID}": {
@@ -6394,7 +6442,10 @@
         "tags": [
           "apps",
           "bugtracker"
-        ]
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": false,
+        "x-hive-name": "hive bugsink event"
       }
     },
     "/api/apps/bugsink/issues": {
@@ -6560,7 +6611,10 @@
         "tags": [
           "apps",
           "bugtracker"
-        ]
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": false,
+        "x-hive-name": "hive bugsink issues"
       }
     },
     "/api/apps/bugsink/issues/batch": {
@@ -6660,7 +6714,10 @@
         "tags": [
           "apps",
           "bugtracker"
-        ]
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": true,
+        "x-hive-name": "hive bugsink batch"
       }
     },
     "/api/apps/bugsink/issues/{issueID}": {
@@ -6762,7 +6819,10 @@
         "tags": [
           "apps",
           "bugtracker"
-        ]
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": false,
+        "x-hive-name": "hive bugsink issue"
       }
     },
     "/api/apps/bugsink/issues/{issueID}/actions/{action}": {
@@ -6893,7 +6953,10 @@
         "tags": [
           "apps",
           "bugtracker"
-        ]
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": true,
+        "x-hive-name": "hive bugsink resolve|hive bugsink mute|hive bugsink unmute"
       }
     },
     "/api/apps/bugsink/issues/{issueID}/comments": {
@@ -7015,7 +7078,10 @@
         "tags": [
           "apps",
           "bugtracker"
-        ]
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": true,
+        "x-hive-name": "hive bugsink comment"
       }
     },
     "/api/apps/bugsink/issues/{issueID}/events": {
@@ -7140,7 +7206,10 @@
         "tags": [
           "apps",
           "bugtracker"
-        ]
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": false,
+        "x-hive-name": "hive bugsink events"
       }
     },
     "/api/apps/bugsink/issues/{issueID}/history": {
@@ -7266,7 +7335,10 @@
         "tags": [
           "apps",
           "bugtracker"
-        ]
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": false,
+        "x-hive-name": "hive bugsink history"
       }
     },
     "/api/apps/bugsink/projects": {
@@ -7336,7 +7408,10 @@
         "tags": [
           "apps",
           "bugtracker"
-        ]
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": false,
+        "x-hive-name": "hive bugsink projects"
       }
     },
     "/api/apps/bugsink/setup/{project}": {
@@ -7438,7 +7513,10 @@
         "tags": [
           "apps",
           "bugtracker"
-        ]
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": false,
+        "x-hive-name": "hive bugsink setup"
       }
     },
     "/api/apps/skills/activity": {
@@ -7577,7 +7655,10 @@
         "tags": [
           "apps",
           "skills"
-        ]
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": false,
+        "x-hive-name": "hive skills activity"
       }
     },
     "/api/apps/skills/catalog": {
@@ -7706,7 +7787,10 @@
         "tags": [
           "apps",
           "skills"
-        ]
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": false,
+        "x-hive-name": "hive skills catalog"
       }
     },
     "/api/apps/skills/inbox": {
@@ -7776,7 +7860,10 @@
         "tags": [
           "apps",
           "skills"
-        ]
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": false,
+        "x-hive-name": "hive skills inbox"
       }
     },
     "/api/apps/skills/network": {
@@ -7846,7 +7933,10 @@
         "tags": [
           "apps",
           "skills"
-        ]
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": false,
+        "x-hive-name": "hive skills network"
       }
     },
     "/api/apps/skills/skills/{name}": {
@@ -7958,7 +8048,10 @@
         "tags": [
           "apps",
           "skills"
-        ]
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": false,
+        "x-hive-name": "hive skills show"
       }
     },
     "/api/apps/skills/skills/{name}/content": {
@@ -8069,7 +8162,10 @@
         "tags": [
           "apps",
           "skills"
-        ]
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": false,
+        "x-hive-name": "hive skills content"
       }
     },
     "/api/apps/skills/skills/{name}/download": {
@@ -8167,7 +8263,10 @@
         "tags": [
           "apps",
           "skills"
-        ]
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": false,
+        "x-hive-name": "hive skills download"
       }
     },
     "/api/apps/skills/skills/{name}/files": {
@@ -8279,7 +8378,10 @@
         "tags": [
           "apps",
           "skills"
-        ]
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": false,
+        "x-hive-name": "hive skills files"
       }
     },
     "/api/audit": {
@@ -8432,7 +8534,10 @@
         "tags": [
           "security",
           "audit"
-        ]
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": false,
+        "x-hive-name": "hive audit list"
       }
     },
     "/api/auth/login": {
@@ -8522,7 +8627,9 @@
         "summary": "用户名密码登录并建立会话",
         "tags": [
           "auth"
-        ]
+        ],
+        "x-hive-audience": "browser",
+        "x-hive-destructive": false
       }
     },
     "/api/auth/logout": {
@@ -8572,7 +8679,10 @@
         "summary": "登出并清除会话 Cookie",
         "tags": [
           "auth"
-        ]
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": false,
+        "x-hive-name": "hive auth logout"
       }
     },
     "/api/auth/me": {
@@ -8634,7 +8744,10 @@
         "summary": "当前账号快照与有效能力集",
         "tags": [
           "auth"
-        ]
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": false,
+        "x-hive-name": "hive auth whoami"
       }
     },
     "/api/auth/password": {
@@ -8736,7 +8849,9 @@
         "summary": "修改密码（吊销他端会话；清强改密旗标）",
         "tags": [
           "auth"
-        ]
+        ],
+        "x-hive-audience": "browser",
+        "x-hive-destructive": false
       }
     },
     "/api/auth/register/invite": {
@@ -8836,7 +8951,9 @@
         "summary": "邀请注册（消耗邀请码）",
         "tags": [
           "auth"
-        ]
+        ],
+        "x-hive-audience": "browser",
+        "x-hive-destructive": false
       }
     },
     "/api/auth/register/open": {
@@ -8936,7 +9053,9 @@
         "summary": "开放注册（建号即会话）",
         "tags": [
           "auth"
-        ]
+        ],
+        "x-hive-audience": "browser",
+        "x-hive-destructive": false
       }
     },
     "/api/auth/registration-policy": {
@@ -8978,7 +9097,9 @@
         "summary": "注册策略（当前模式与用户名规则）",
         "tags": [
           "auth"
-        ]
+        ],
+        "x-hive-audience": "browser",
+        "x-hive-destructive": false
       }
     },
     "/api/auth/username-available": {
@@ -9043,7 +9164,9 @@
         "summary": "用户名可用性预检",
         "tags": [
           "auth"
-        ]
+        ],
+        "x-hive-audience": "browser",
+        "x-hive-destructive": false
       }
     },
     "/api/capabilities/catalog": {
@@ -9095,7 +9218,10 @@
         "summary": "能力目录（分组 + 22 项定义）",
         "tags": [
           "capabilities"
-        ]
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": false,
+        "x-hive-name": "hive capabilities catalog"
       }
     },
     "/api/cli/token": {
@@ -9196,7 +9322,10 @@
         "tags": [
           "security",
           "cli"
-        ]
+        ],
+        "x-hive-audience": "public",
+        "x-hive-destructive": false,
+        "x-hive-name": "hive auth login"
       }
     },
     "/api/endpoints": {
@@ -9355,7 +9484,10 @@
         "tags": [
           "resources",
           "endpoints"
-        ]
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": false,
+        "x-hive-name": "hive endpoints list"
       },
       "post": {
         "description": "代理模式校验 http(s) 目标（SSRF/路径穿越/query/fragment）与自定义请求头（值加密）；隧道模式校验本地目标并返回令牌与 frpc 配置（HTTP 或 TCP；TCP 由服务端在端口段内分配 remotePort）。带宽两种分配：fixed（默认）在账号固定额度内原子校验，超额 409 E_BANDWIDTH_EXHAUSTED；elastic 只配权重（1–100），不占额度，按权重共享剩余池。",
@@ -9464,7 +9596,10 @@
         "tags": [
           "resources",
           "endpoints"
-        ]
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": true,
+        "x-hive-name": "hive endpoints create"
       }
     },
     "/api/endpoints/bandwidth": {
@@ -9527,7 +9662,10 @@
         "tags": [
           "resources",
           "endpoints"
-        ]
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": false,
+        "x-hive-name": "hive endpoints bandwidth"
       },
       "put": {
         "description": "原子校验 Σ(fixed 接入点) + TURN 预留 ≤ 账号额度（弹性接入点不参与）；超额 409 E_BANDWIDTH_EXHAUSTED。",
@@ -9628,7 +9766,10 @@
         "tags": [
           "resources",
           "endpoints"
-        ]
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": true,
+        "x-hive-name": "hive endpoints set-turn"
       }
     },
     "/api/endpoints/options": {
@@ -9691,7 +9832,10 @@
         "tags": [
           "resources",
           "endpoints"
-        ]
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": false,
+        "x-hive-name": "hive endpoints options"
       }
     },
     "/api/endpoints/{id}": {
@@ -9786,7 +9930,10 @@
         "tags": [
           "resources",
           "endpoints"
-        ]
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": false,
+        "x-hive-name": "hive endpoints get"
       },
       "patch": {
         "description": "可改协议/目标/路径模式/自定义头/带宽分配（模式/权重/固定值）/到期；label 与 mode 不可改（改名＝吊销后重建）。fixed→elastic 释放预留，elastic→fixed 重新校验固定额度。隧道修改需重启 frpc 生效（含带宽分配变化）。",
@@ -9909,7 +10056,10 @@
         "tags": [
           "resources",
           "endpoints"
-        ]
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": true,
+        "x-hive-name": "hive endpoints update"
       }
     },
     "/api/endpoints/{id}/credentials": {
@@ -10032,7 +10182,10 @@
         "tags": [
           "resources",
           "endpoints"
-        ]
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": false,
+        "x-hive-name": "hive endpoints credentials"
       }
     },
     "/api/endpoints/{id}/release": {
@@ -10127,7 +10280,10 @@
         "tags": [
           "resources",
           "endpoints"
-        ]
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": true,
+        "x-hive-name": "hive endpoints release"
       }
     },
     "/api/endpoints/{id}/revoke": {
@@ -10222,7 +10378,10 @@
         "tags": [
           "resources",
           "endpoints"
-        ]
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": true,
+        "x-hive-name": "hive endpoints revoke"
       }
     },
     "/api/endpoints/{id}/rotate-token": {
@@ -10345,7 +10504,10 @@
         "tags": [
           "resources",
           "endpoints"
-        ]
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": true,
+        "x-hive-name": "hive endpoints rotate-token"
       }
     },
     "/api/overview": {
@@ -10407,7 +10569,10 @@
         "summary": "工作台一屏聚合",
         "tags": [
           "overview"
-        ]
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": false,
+        "x-hive-name": "hive overview"
       }
     },
     "/api/tokens": {
@@ -10478,7 +10643,10 @@
         "tags": [
           "security",
           "tokens"
-        ]
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": false,
+        "x-hive-name": "hive tokens list"
       },
       "post": {
         "description": "生成 hive_ 前缀的一次性明文令牌；库内只存 sha256 哈希、前缀与 scope。明文仅本响应出现一次，创建与审计同事务。",
@@ -10586,7 +10754,10 @@
         "tags": [
           "security",
           "tokens"
-        ]
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": false,
+        "x-hive-name": "hive tokens create"
       }
     },
     "/api/tokens/{id}": {
@@ -10688,7 +10859,10 @@
         "tags": [
           "security",
           "tokens"
-        ]
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": true,
+        "x-hive-name": "hive tokens revoke"
       }
     },
     "/api/webrtc/credentials/revoke": {
@@ -10759,7 +10933,10 @@
         "tags": [
           "resources",
           "webrtc"
-        ]
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": true,
+        "x-hive-name": "hive webrtc revoke"
       }
     },
     "/api/webrtc/ice": {
@@ -10861,7 +11038,10 @@
         "tags": [
           "resources",
           "webrtc"
-        ]
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": false,
+        "x-hive-name": "hive webrtc ice"
       }
     },
     "/api/webrtc/usage": {
@@ -10932,7 +11112,10 @@
         "tags": [
           "resources",
           "webrtc"
-        ]
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": false,
+        "x-hive-name": "hive webrtc usage"
       }
     },
     "/healthz": {
@@ -10963,7 +11146,10 @@
         "summary": "Process liveness",
         "tags": [
           "health"
-        ]
+        ],
+        "x-hive-audience": "public",
+        "x-hive-destructive": false,
+        "x-hive-name": "hive health"
       }
     },
     "/v1/healthz": {
@@ -10994,7 +11180,10 @@
         "summary": "Dependency readiness (database)",
         "tags": [
           "health"
-        ]
+        ],
+        "x-hive-audience": "public",
+        "x-hive-destructive": false,
+        "x-hive-name": "hive health"
       }
     }
   }

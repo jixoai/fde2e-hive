@@ -130,6 +130,13 @@ func NewHandler(cfg Config, pool *pgxpool.Pool, logger *slog.Logger) http.Handle
 	// edits this file and the registration order stays deterministic.
 	registerSlices(humaAPI, a)
 
+	// CLI projection: stamp x-hive-* onto every operation (the CLI's generated
+	// operation table reads these). Runtime stays tolerant so a metadata gap
+	// cannot take the API down; `hive spec check` is the build gate.
+	if err := applyCLIOperations(humaAPI.OpenAPI()); err != nil {
+		logger.Error("CLI operation metadata incomplete", "error", err)
+	}
+
 	// Fail-closed session policy: every registered /api/* operation requires a
 	// session unless it is explicitly public or optional. Deriving this from
 	// huma (instead of a hand-kept list) keeps new endpoints safe by default
@@ -197,6 +204,9 @@ func OpenAPIDocument() ([]byte, error) {
 	// Slices contribute the business operations; without this the emitted
 	// document would silently omit every endpoint added after D2.
 	registerSlices(humaAPI, deps)
+	if err := applyCLIOperations(humaAPI.OpenAPI()); err != nil {
+		return nil, err
+	}
 	apierr.ApplyOpenAPIEnum(humaAPI.OpenAPI())
 
 	return marshalDocument(humaAPI.OpenAPI())
