@@ -57,8 +57,16 @@
       （生成物字节新鲜 / 操作全覆盖 / 命令可解析且 --yes 双向对表）。
       **旧 spec 删除未做**：`apps/cli`（TS）的 129 例测试仍消费 `openapi/hive.openapi.json`，
       删除随 P6（TS CLI 退役）执行。
-- [ ] P6 V4 发布：ldflags 版本注入、6 平台产物、SHA256SUMS、聚合仓 `hive-v<ver>`、镜像下载页；
+- [x] P6 V4 发布：ldflags 版本注入、6 平台产物、SHA256SUMS、聚合仓 `hive-v<ver>`、镜像下载页；
       消歧 server 二进制同名 `hive`
+      **结果（2026-11-14）**：`release-cli.yml` 落地（tag `v*` → 六平台
+      `hive-cli-<ver>-<os>-<arch>[.exe]` → 实算 SHA256SUMS → 聚合仓 `hive-v<ver>` 草稿；
+      已发布同名 tag 硬拒重建；dispatch 支持只验构建）。本地等价验证：六平台交叉编译
+      全过、`hive version` 回显 v0.1.0、SUMS 六行实算。
+      **待办（阻塞项）**：仓库 secret `FDE2E_RELEASES_TOKEN` 未配置（对比 fde2e-bu 已有），
+      首发 tag 的上传会停在门禁；配置后 `git tag v0.1.0 && git push origin v0.1.0` 即可首发。
+      下载页/镜像属聚合仓下游（registry-sync 派生 catalog → site-deploy），新产品需先在
+      apps-catalog 铺 catalog 骨架与 `hive-cli-*` 的 ASSET_RULES；随首发后按 SOP 接入。
 - [x] P7 V2 E2E 双轮：本地全链（一次性 PG + 临时 HOME/文件凭据 + CLI token 双模式）＋生产只读链；
       HTML 图文报告；进程/数据清理证据
       **结果（2026-11-14）**：本地 53 步 `unexpected failures=0`；生产部署（schema 14）后

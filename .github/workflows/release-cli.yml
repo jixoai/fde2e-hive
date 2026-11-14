@@ -1,0 +1,181 @@
+name: CLI Release
+
+# Hive CLI (cli/) release pipeline: six-platform binaries + SHA256SUMS uploaded
+# to the public aggregate repo as a draft release `<hive-v<ver>>`.
+#
+# Trigger:
+#   - push tag `v<ver>`      → build + draft upload (promotion is manual)
+#   - workflow_dispatch      → build only; set publish=true to also draft-upload
+#
+# Prerequisite: repository secret FDE2E_RELEASES_TOKEN (fine-grained PAT with
+# Contents:RW on jixoai/fde2e-releases only). Without it the publish job stops
+# before touching anything.
+#
+# Asset names are prefixed `hive-cli-` to disambiguate from the server binary
+# (server/cmd/hive also builds as `hive`).
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release version without the leading v (e.g. 0.1.0)"
+        required: true
+      publish:
+        description: "Upload assets to jixoai/fde2e-releases as a draft"
+        type: boolean
+        default: false
+
+concurrency:
+  group: cli-release-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  resolve:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - id: version
+        name: Resolve and validate the version
+        env:
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref_name }}
+          INPUT: ${{ inputs.version }}
+        run: |
+          if [ "$EVENT" = "workflow_dispatch" ]; then
+            version="$INPUT"
+          else
+            version="${REF#v}"
+          fi
+          if ! printf '%s' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$'; then
+            echo "非法版本号：$version（期望 0.1.0 或 0.1.0-rc1）"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "release version: $version"
+
+  build:
+    needs: resolve
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { goos: linux,   goarch: amd64 }
+          - { goos: linux,   goarch: arm64 }
+          - { goos: darwin,  goarch: amd64 }
+          - { goos: darwin,  goarch: arm64 }
+          - { goos: windows, goarch: amd64 }
+          - { goos: windows, goarch: arm64 }
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: server/go.mod
+          cache-dependency-path: cli/go.sum
+
+      - name: Build
+        working-directory: cli
+        env:
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+          CGO_ENABLED: "0"
+          VERSION: ${{ needs.resolve.outputs.version }}
+        run: |
+          ext=""
+          [ "$GOOS" = "windows" ] && ext=".exe"
+          asset="hive-cli-${VERSION}-${GOOS}-${GOARCH}${ext}"
+          mkdir -p ../dist
+          go build -trimpath \
+            -ldflags "-s -w \
+              -X github.com/jixoai/fde2e-hive/cli/internal/buildinfo.Version=${VERSION} \
+              -X github.com/jixoai/fde2e-hive/cli/internal/buildinfo.Commit=${GITHUB_SHA::7} \
+              -X github.com/jixoai/fde2e-hive/cli/internal/buildinfo.BuildDate=$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            -o "../dist/${asset}" .
+          echo "built dist/${asset}"
+          echo "$asset" > /tmp/cli-asset-name
+
+      - name: Smoke the host-runnable build
+        if: matrix.goos == 'linux' && matrix.goarch == 'amd64'
+        env:
+          VERSION: ${{ needs.resolve.outputs.version }}
+        run: |
+          asset=$(cat /tmp/cli-asset-name)
+          ./dist/"$asset" version
+          ./dist/"$asset" version | grep -q "v${VERSION}" || {
+            echo "版本注入失败：二进制未报告 v${VERSION}"; exit 1;
+          }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hive-cli-${{ matrix.goos }}-${{ matrix.goarch }}
+          path: dist/hive-cli-*
+          if-no-files-found: error
+
+  publish:
+    needs: [resolve, build]
+    if: github.event_name == 'push' || inputs.publish
+    runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ needs.resolve.outputs.version }}
+      TAG: hive-v${{ needs.resolve.outputs.version }}
+      AGGREGATE_REPO: jixoai/fde2e-releases
+      GH_TOKEN: ${{ secrets.FDE2E_RELEASES_TOKEN }}
+    steps:
+      - name: Require the aggregate-repo token
+        run: |
+          if [ -z "$GH_TOKEN" ]; then
+            echo "缺少仓库 secret FDE2E_RELEASES_TOKEN（fine-grained PAT，仅 jixoai/fde2e-releases Contents:RW）。"
+            echo "请管理员配置后重跑本 workflow；资产不会上传任何地方。"
+            exit 1
+          fi
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Compute SHA256SUMS.txt (over the final, uploaded bytes)
+        run: |
+          cd dist
+          ls -la
+          sha256sum hive-cli-* > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Refuse to touch an already-published release
+        run: |
+          state=$(gh release view "$TAG" --repo "$AGGREGATE_REPO" --json isDraft --jq '.isDraft' 2>/dev/null || echo "missing")
+          case "$state" in
+            false)
+              echo "聚合仓已存在**已发布**的 $TAG：历史版绝不重建、绝不覆盖（SHA 事故红线）。"
+              exit 1
+              ;;
+            true) echo "复用现有草稿 $TAG" ;;
+            missing) echo "将新建草稿 $TAG" ;;
+          esac
+
+      - name: Create or reuse the draft release
+        run: |
+          if ! gh release view "$TAG" --repo "$AGGREGATE_REPO" >/dev/null 2>&1; then
+            gh release create "$TAG" --repo "$AGGREGATE_REPO" --draft \
+              --title "FDE2E Hive CLI v${VERSION}" \
+              --notes "CI 自动构建（六平台二进制，无签名需求）。SHA256 见附件 SHA256SUMS.txt。下载中心：https://www.fde2e.com/downloads · 国内加速：直链前加 https://gh.fde2e.tweb.xin/ 或 https://ghfast.top/"
+          fi
+
+      - name: Upload assets (clobber within the draft only)
+        run: |
+          gh release upload "$TAG" --repo "$AGGREGATE_REPO" --clobber \
+            dist/hive-cli-* dist/SHA256SUMS.txt
+
+      - name: Summary
+        run: |
+          echo "Draft ready: https://github.com/$AGGREGATE_REPO/releases/tag/$TAG"
+          echo "核对资产与 SHA256SUMS 后转正："
+          echo "  gh release edit $TAG --repo $AGGREGATE_REPO --draft=false"

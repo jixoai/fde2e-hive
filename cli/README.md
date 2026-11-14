@@ -2,13 +2,7 @@
 
 FDE2E Hive 的命令行客户端。本目录是独立 Go module
 （`github.com/jixoai/fde2e-hive/cli`），只通过公开 HTTP 契约
-（`openapi/hive.openapi.json`）访问后端，不链接 `server/` 内部包。
-
-当前切片（`openspec/changes/hive-cli-go/` C1–C3、A1–A3、G2/G3/G4/G5 部分）：
-配置系统、浏览器登录、`whoami`/`logout`、`config` 命令、`api` 逃生口、
-资源只读命令（accounts/tokens/audit/settings）、接入点全量管理（endpoints）、
-管理面写命令（accounts 写操作、invites、settings set、tokens create/revoke），
-以及应用集成命令（Bugsink 错误监控 / Skills 技能库 BFF）。
+（`server/api/openapi.json`）访问后端，不链接 `server/` 内部包。
 
 ## 构建与安装
 
@@ -27,8 +21,21 @@ GOOS=linux   GOARCH=amd64 CGO_ENABLED=0 go build -o dist/hive-linux-amd64 .
 GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -o dist/hive-windows-amd64.exe .
 ```
 
-发布流水线（CI 交叉编译 + `SHA256SUMS.txt` + 聚合仓）属于后续切片 V4，
-当前不产出正式安装包。
+## 发布（`v*` tag → 聚合仓 `hive-v<ver>`）
+
+`.github/workflows/release-cli.yml`：tag `v<ver>`（或 dispatch + `publish=true`）→
+六平台产物（`hive-cli-<ver>-<os>-<arch>[.exe]`，前缀 `hive-cli-` 用于与 server
+二进制 `hive` 消歧）→ 实算 `SHA256SUMS.txt` → 以**草稿**直传公开聚合仓
+`jixoai/fde2e-releases`（tag `hive-v<ver>`）→ 核对后 `gh release edit --draft=false` 转正。
+
+- 版本注入：ldflags 写 `internal/buildinfo.{Version,Commit,BuildDate}`；
+  `hive version` 必须回显 `v<ver>`（CI 内置冒烟）。
+- 硬门：聚合仓已有**已发布**同名 tag 时 workflow 直接拒绝（历史版绝不重建，SHA 红线）；
+  草稿可幂等重传（`--clobber` 限草稿内）。
+- **前置**：仓库 secret `FDE2E_RELEASES_TOKEN`（fine-grained PAT，仅
+  `jixoai/fde2e-releases` Contents:RW）。未配置时 publish job 在触碰任何东西前退出。
+- 下载页/镜像属聚合仓下游：转正后由主仓 `registry-sync` 派生 catalog → `site-deploy`
+  生成下载面（新产品的 catalog 骨架与 `ASSET_RULES` 分类见 apps-catalog 与 fde2e-release skill）。
 
 ## 配置文件 `~/.hive/config.toml`
 
@@ -561,7 +568,8 @@ go test ./... -race -count=1
    `hive spec check` 失败）→ `hive gen` 生成 `internal/cmd/operations_generated.go`，
    `hive gen --check` 字节漂移门进 CI；覆盖矩阵改为读生成表。旧 `openapi/hive.openapi.json`
    的删除随 TS CLI（`apps/cli`）退役（P6 发布后）。
-4. 发布：六平台产物 + `SHA256SUMS.txt` + 聚合仓 `hive-v<ver>` + 下载页。
+4. **已完成（首发待 secret）** 发布：六平台产物 + `SHA256SUMS.txt` + 聚合仓 `hive-v<ver>`；
+   见「发布」节。首发阻塞＝仓库 secret `FDE2E_RELEASES_TOKEN` 未配置。
 5. **已完成** 契约收口：`--quiet` / `--debug` / `--dry-run`（零网络，覆盖全部 API 调用与
    下载）、`config unset`、匿名 `hive api --anonymous`；浏览器会话面白名单写入 `hive --help`
    与本文档（见「仅网页会话可用的操作」）。动态补全沿用 cobra 的 `Gen*Completion`
