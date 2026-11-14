@@ -27,8 +27,9 @@
 ## V. 验证与发布
 
 - [x] V1 单测：config 优先级、PKCE、错误映射、输出格式、确认门
-- [ ] V2 真机 E2E：login→whoami→accounts list→tokens create→audit list→logout（生产/本地各一轮）
-      **进展**：本地第一轮已跑（2026-11-14，PKCE + token-stdin 双模式）；缺陷修复后由 P7 复跑并出报告
+- [x] V2 真机 E2E：login→whoami→accounts list→tokens create→audit list→logout（生产/本地各一轮）
+      **结果（2026-11-14）**：本地干净 DB 全链 53 步 0 unexpected；生产 PKCE 登录 + 只读链 11 项全 0；
+      报告 `https://local-gaubee-hive-cli-admin-ops.fde2e.com/report.html`（79 PASS / 0 FAIL）
 - [x] V3 多 profile：两个 origin 切换互不串凭据（单测覆盖）
 - [ ] V4 发布：CI 产物 + SHA256SUMS + 聚合仓 + 镜像下载页；归档本 change
 
@@ -52,13 +53,14 @@
       删除旧 `openapi/hive.openapi.json` 双 spec
 - [ ] P6 V4 发布：ldflags 版本注入、6 平台产物、SHA256SUMS、聚合仓 `hive-v<ver>`、镜像下载页；
       消歧 server 二进制同名 `hive`
-- [ ] P7 V2 E2E 双轮：本地全链（一次性 PG + 临时 HOME/文件凭据 + CLI token 双模式）＋生产只读链；
+- [x] P7 V2 E2E 双轮：本地全链（一次性 PG + 临时 HOME/文件凭据 + CLI token 双模式）＋生产只读链；
       HTML 图文报告；进程/数据清理证据
-      **进展（2026-11-14 交接）**：本地第一轮已跑通（PKCE 浏览器腿真机模拟 + token-stdin 双模式
-      + 54 步命令链），发现 3 处缺陷 → 拆入 change `hive-cli-admin-ops`（set-turn 路径 /
-      CLI 令牌 console 权限 / total 上屏噪声）。修复落地后需**干净 DB 重跑全绿**。
-      E2E 复现环境与脚本：`cli/scripts/e2e/`（README + 00-setup + 01-login + 10-chain）；
-      详细交接见 handoff 文档。
+      **结果（2026-11-14）**：本地 53 步 `unexpected failures=0`；生产部署（schema 14）后
+      health/whoami/overview/accounts/invites/settings/endpoints/webrtc/capabilities/skills(74)/tokens
+      全 0；admin CLI 令牌可执行 console 操作、自服务 PAT 仍 403；报告
+      `https://local-gaubee-hive-cli-admin-ops.fde2e.com/report.html`；
+      serve 已停、临时凭据已删、生产验证令牌（cli + self_service 各一）已吊销。
+      E2E 复现环境与脚本：`cli/scripts/e2e/`（README + 00-setup + 01-login + 10-chain）。
 - [ ] P8 契约收口：`--dry-run/--quiet/--debug/config unset` 补齐或显式废弃并改 spec；
       匿名 `hive api --anonymous`；动态 completion；文档删除旧 spec 路径
 - [ ] P9 浏览器会话面白名单：auth login/logout/password/register/registration-policy/
