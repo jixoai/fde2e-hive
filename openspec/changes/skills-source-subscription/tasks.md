@@ -1,13 +1,27 @@
 # Tasks: skills-source-subscription
 
 > 依据 2026-11-14 审计（Hermes Skills Hub / Skills 服务端 / Hive BFF）与社区标准
-> （agentskills.io、skills.sh、well-known）。执行顺序：R1–R7 → S1/S1b/S1c/S4/S5 →
+> （agentskills.io、skills.sh、well-known）。执行顺序：R1–R8 → S1/S1b/S1c/S4/S5 →
 > S2/S3 → C1–C3 → H1/H2 → V1–V5；C4（回滚/退役）可选本期；Z2 已闭合（2026-11-14 边界）。
 
 ## R. 研究 / Spike（先做，结论回写 design.md）
 
-- [ ] R1 well-known 适配器真机对拍：本地 fixture 站（文本 + 一个二进制文件）验证 Hermes
+- [x] R1 well-known 适配器真机对拍：本地 fixture 站（文本 + 一个二进制文件）验证 Hermes
       `well-known` 适配器行为；输出 files 约束清单或最小修复方案（审计 G15）
+      **结论（2026-11-14，报告 research/R1R3-well-known-and-native-entry.md）**：
+      扁平名 + UTF-8 文本子集内搜索/安装/check/update 全链路可用；**斜杠类别树名不可装**
+      （index 推导 + allow_nested 两缺陷，报错误导）；二进制静默转码损坏；index 客户端缓存 1h；
+      脏条目致全站归零。对策见 design §5.1：供给面照发规范形态 + R8 fork 最小修复 +
+      自有消费不依赖内核适配器。已回写 design.md §5.1。
+- [x] R3 Hermes 原生入口可行性：`hermes skills search <well-known host>` 与
+      `hermes skills install <SKILL.md URL>` 真机跑通；记录落盘位置/lock 内容/失败原因
+      **结论（同上报告）**：`search --source well-known` 与 `install <SKILL.md URL|well-known:…>`
+      均跑通；落盘 `$HERMES_HOME/skills/<name>/`；lock `sha256:<16hex>`（本地）/`<64hex>`（scan）；
+      重复安装需 `--force`（仍全量下载）；无 revision 探针。已回写 design.md §5.1 第 4 条。
+- [ ] **R8（新增，R1 结论）**：Hermes fork 最小修复——well-known 适配器 index 推导按
+      `BASE_PATH`、放开嵌套名（目录命名策略随修复定）、二进制 guard（宁可失败不静默损坏）；
+      F-xxx 标注 + rebase 上游纪律；修后供 S4 验收闭环（本项属内核修复，非新增 source id，
+      与 Non-Goals 不冲突）
 - [x] R2 三套哈希锚对拍：同一 fixture 目录分别在 Skills(tarball)、Hermes(installed)、
       skills.sh(lock) 计算；输出对照表、选定口径（建议 v2:）与 CI 常量
       **结论（2026-11-14，报告 research/R2-hash-anchors.md）**：
@@ -18,8 +32,6 @@
       `bundle_hash=m2:` + 一次性重锚迁移；④ 16hex 短锚（Hermes）不可作跨源身份；
       ⑤ 平台 `skill_files TEXT` 装不下二进制 → S2 前置补二进制安全存储；well-known 只给
       文本投影锚 `v2t:`。已回写 design.md §7。
-- [ ] R3 Hermes 原生入口可行性：`hermes skills search <well-known host>` 与
-      `hermes skills install <SKILL.md URL>` 真机跑通；记录落盘位置/lock 内容/失败原因
 - [x] R4 多源同步资源模型：N 源 notify 线程/进程级单飞注册表扩展；对照 26 profile 空转事故，
       输出线程/请求率/内存预算
       **结论（2026-11-14，报告 research/R4R5-resource-and-github-limits.md）**：
@@ -85,7 +97,8 @@
 - [ ] S4 供给面 well-known：`GET /.well-known/skills/index.json` + `/<name>/SKILL.md` +
       `/<name>/<file>`；仅 published 未撤回；files 限 UTF-8 文本且必含 SKILL.md；限速；
       Cache-Control 明确
-      - 验收：schema 合规；Hermes well-known 能发现并安装 ≥1 个测试技能；draft/revoked 不可见
+      - 验收：schema 合规；Hermes well-known 能发现并安装 ≥1 个测试技能（嵌套名依赖 R8 的 fork
+        修复）；draft/revoked 不可见
       - 投影锚（R2 §7.3）：well-known 只承载文本子集，索引给独立投影锚 `v2t:`（绝不冒充完整
         `v2:`）；可选加 `version/tags/license` 字段（客户端忽略未知键）
 - [ ] S5 锚单源：文档化三套算法映射；提供三来源 → v2 换算脚本；CI 对拍向量

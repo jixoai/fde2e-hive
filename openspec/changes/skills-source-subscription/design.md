@@ -110,6 +110,29 @@ source → fetch index/list
 - `Cache-Control: public, max-age=300`；无凭据；限速按 IP。
 - 逐文件：`/.well-known/skills/<name>/SKILL.md`、`/.well-known/skills/<name>/<file>`。
 
+### 5.1 实测约束与对策（R1/R3，2026-11-14；报告 `research/R1R3-well-known-and-native-entry.md`）
+
+真机对拍（隔离 `HERMES_HOME` + 13 站 fixture）：扁平名 + UTF-8 文本子集内，
+Hermes `search --source well-known` 与 `install`（`<SKILL.md URL>` 或 well-known 引用）全链路可用；
+**但生产技能名是类别树（如 `xiaohongshu/xhs-architecture-design`），斜杠名在现行 Hermes
+「可发现不可安装」**（index 路径按父目录推导 → 404；`allow_nested=False` 拒斜杠；报错误导为
+"stale index entry"）。另：二进制会被静默转码损坏（256B→466B、106×U+FFFD、rc=0）；
+index 客户端缓存 1h 且忽略 `Cache-Control`；index 数组混非对象条目会让全站搜索静默归零。
+
+对策（本 change 内落实）：
+
+1. **供给面照发规范形态**：`name` 用规范类别树原样；`files` 显式排除二进制（白名单文本）；
+   条目必须是严格对象（不容忍脏条目）；`Cache-Control` 照发（服务标准客户端）。
+2. **Hermes 侧对齐走 fork 最小修复**（新任务 R8）：well-known 适配器两缺陷
+   （index 推导按 `BASE_PATH`、放开嵌套名）＋二进制 guard（宁可失败不静默损坏），
+   F-xxx 标注并遵 rebase 上游纪律。修完 S4 验收「Hermes well-known 能发现并安装 ≥1 个
+   测试技能」可在 fork 构建上闭环；上游用户对嵌套名的兼容作为上游 issue 跟踪。
+3. **我们自己的消费不依赖内核适配器**：C 组插件自带抓取/安装路径（§6），只看本 §5 契约；
+   `v2t:` 投影锚只对文本子集承诺（§7.3）。
+4. 安装落点与 lock（R3 实测）：`$HERMES_HOME/skills/<name>/`；lock 为 `sha256:<16hex>`
+   （本地）/`sha256:<64hex>`（scan）；升级为全量重下载比对（无 revision 探针）——
+   C 组设计按「每次变更全量、以 marker 短路未变更」处理，不假设增量探测。
+
 ## 6. 消费端（Hermes 插件）
 
 - `sources[]` 配置，每源 `id/base_url/cred_env/mode/group/include/exclude/verify_mode`。
