@@ -51,6 +51,22 @@ sources:
 `group` 只表达「谁优先」，不表达安全。信任仍由 `trust`（builtin/trusted/community）+ 扫描门
 决定；低 group 的源也不能绕过扫描门。
 
+### 2.5 候选存储模型（S1b/S2 前置，2026-11-14 编排补充）
+
+现有 `skills`（name 唯一）是「已发布/在审」的服务副本；多源候选必须独立表，避免改既有唯一键：
+
+- `source_candidates`：id（`<source_id>:<skill_name>`）、skill_name、source_id、version、
+  published_at、content_hash(v2)、bundle_hash(m2)、status(`draft|published|gone`)、
+  lineage_json、first_seen_at/last_seen_at、created_at/updated_at；UNIQUE(source_id, skill_name)。
+- `source_candidate_files`（S2 落内容）：candidate_id、path、content **BLOB**（二进制安全）、
+  PRIMARY KEY(candidate_id, path)——候选侧先于服务侧支持二进制。
+- 解析（S1b）只读候选元数据 + 源配置：候选须满足「源 enabled、`import_policy=draft-only`、
+  候选 status=published」，再按 §2.2 顺序选出胜者。
+- 发布（既有治理流程）把胜者候选内容写入 `skills`/`skill_files`（服务副本）；败者候选保留，
+  `?source=<id>` 显式读（排查/回滚）。
+- 删除传播 = 候选 status→`gone`（G1/G7），绝不触 `skills`。
+- 解析结果写 `source_resolution` 账本（候选集、胜者、每个败者的落败原因 code）。
+
 ## 3. 订阅节奏
 
 | 模式 | 触发 | 语义 |

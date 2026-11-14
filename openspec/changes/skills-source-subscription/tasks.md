@@ -47,16 +47,25 @@
 
 ## S. 服务端根基（fde2e-skills-v0）
 
-- [ ] S1 `sources` 对象：migration（id/kind/endpoint/path/ref/auth_ref/trust/import_policy/
+- [x] S1 `sources` 对象：migration（id/kind/endpoint/path/ref/auth_ref/trust/import_policy/
       enabled/**group/priority/sync_mode/sync_interval**/last_sync_at/next_sync_at/failure_count/
       degraded/last_error）+ zod strict schema（noPriceFields）+ admin CRUD
       `GET/POST/PATCH/DELETE /admin/api/sources`（仅 admin Bearer；`grant_change` 入账）
       - 验收：未知 kind 拒绝；老库升级幂等；未知字段/价格字段拒绝；401/403 语义；
         group 唯一性/范围校验；sync_interval ≥15m
+      **结果（2026-11-14，skills 仓 `b340934`，feat/sources→main 快进）**：迁移 id=9
+      `sources-registry`；schema `packages/schema/src/sources.ts`（strict+noPriceFields，
+      kind 五类：github-repo/well-known/fde2e-node/skills-sh/url）；admin CRUD +
+      `sources-repo.ts`（响应显式构造经 strict 复核，auth_ref 绝不回显，只给 `auth_ref_set`）。
+      门：`pnpm -r run check` 3/3、`pnpm -r run test` schema 65/65 + server 314/314 + web 7/7。
+      口径裁定：group 允许共享（同级），唯一性＝source.id；`sync_interval` 单位分钟（≥15）；
+      私网 endpoint 拦截落 S3 抓取路径 + V3（S1 只拦 userinfo/空白）。
 - [ ] S1b **优先级解析器**：group 升序 → 组内 semver → published_at → source.id 兜底；
       输出胜者 + 败者原因，写 `source_resolution` 审计；`?source=<id>` 可显式读败者
       - 验收：四条 spec scenario（组间优先/组内版本/组内时间/字典序兜底）全绿；
         共享测试向量供消费端复用
+      - 前置（design §2.5）：迁移 id=10 `source_candidates`（候选元数据）+
+        events CHECK 扩三类（source_sync/skill_ingest/source_resolution，重建表保触发器）
 - [ ] S1c **调度器**：manual/auto 双模式共用摄取；同源幂等锁（至多一个 running）；
       指数退避 1m→2m→…→interval；连续 5 次 degraded；进程重启从 DB 恢复
       - 验收：mock 时钟测退避序列；并发触发只有一个执行；重启后 next_sync_at 不丢
