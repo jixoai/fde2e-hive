@@ -45,7 +45,9 @@
         连续 60 次 Allocate 实测分布 49312–49507（旧上限 49350 已被越过），PORT.md 同步扩段
 - [x] P8 TCP 隧道生产启用（2026-11-14）：防火墙放行 20000–20999/tcp，`TUNNEL_TCP_ENABLED=true`；
       宿主入口**不逐端口 docker publish**（1201 端口会在小内存 SWAS 起上千 userland-proxy 进程，
-      实证内存打满/load 29），改为 iptables DNAT 直转 frps 容器 IP，`deploy-go.sh` 每次部署幂等重装；
+      实证内存打满/load 29），改为 iptables DNAT 直转 frps 容器 IP；
+      `tcp-dnat.sh` + `fde2e-hive-tcp-dnat.service`（oneshot，`After=docker.service`）开机自愈，
+      `deploy-go.sh` 部署时同步并 restart；实测删规则→重启 unit 恢复、连跑 3 次仍各 1 条（幂等）；
       真实 frpc TCP 全链：创建 → 公网 `tunnel.fde2e.com:20000` echo 收发 → 吊销后连接 reset + frpc「通道已停用」
 
 ## W. Web
