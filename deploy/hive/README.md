@@ -6,6 +6,27 @@
 > - 切换 runbook / 回滚：`openspec/changes/hive-go-rewrite/CUTOVER.md`；Node 实现已归档 `attic/hive-node/`
 > - 下文 §0–§10 的服务名/构建方式为 Node 时代历史记录；端口（8804/8805/8807/3479/18080/13790）保持不变，属 drop-in
 
+## 现行发布（Go，本机构建；2026-11-24 起）
+
+```bash
+bash deploy/hive/deploy.sh                    # 构建 + 发布；tag 自动 go-<UTC 时间>
+bash deploy/hive/deploy.sh --tag go-20261124  # 显式 tag（HIVE_IMAGE_TAG 同义）
+bash deploy/hive/deploy.sh --skip-web         # 只发后端镜像，复用上次 web dist
+bash deploy/hive/deploy.sh --dry-run          # 只打印计划，不 build / 不 ssh
+bash deploy/hive/deploy.sh --rollback         # 回到服务器 .previous-image-tag
+bash deploy/hive/deploy.sh --rollback <tag>   # 回到指定旧 tag（镜像须仍在服务器）
+```
+
+- **服务器零编译**：本机 `go build` → `docker buildx --platform linux/amd64 --load` →
+  `docker save | gzip | ssh | docker load`；服务器只 `docker compose up -d --no-build`，
+  不需要 Go/node/pnpm。
+- **显式 tag 与回滚**：镜像 `fde2e/hive:$TAG`；发布成功后服务器 `.env` 写
+  `HIVE_IMAGE_TAG=$TAG`，上一 tag 写 `/opt/fde2e/hive/.previous-image-tag`（0600）。
+- **部署守卫**（`ops-deploy-hardening`）：脚本经 `deploy/scripts/host/deploy-guard.sh`
+  包装——宿主 `MemAvailable < 1.2GB` 拒绝、`/opt/fde2e/.deploy.lock` flock 互斥、
+  部署期 5s 采样 `< 300MB` 中止。宿主侧脚本未安装时拒绝部署（应急 `HIVE_ALLOW_UNGUARDED=1`）。
+- **OOM 保护**：compose 的 api/pg/dataplane 均有 `oom_score_adj: -500`（重建后仍生效）。
+
 > 目标：把 hive 基础平台上线到 fde2e-cloud（阿里云轻量·上海，2C4G）。
 > 组件：PostgreSQL 17 + hive API（含 auth worker 面） + hive Web(SPA) + site.worker + webrtc.worker + tunnel.worker + 公共 TURN(coturn) + 生产 frps（官方通道）。
 > 纪律：只新增容器/回环端口/vhost；不触碰 omni/skills/console/relay/mgmt/bugsink 与 1Panel/frps。
@@ -47,7 +68,7 @@ frps vhost（18080）**不发布宿主**：只在 compose 网络内由 site.work
 TCP 隧道（Wave 1b，2026-11-14 生产启用）：frps `allowPorts` 为 **20000–20999/tcp**，接口只在
 该段分配 `remote_port`。宿主入口**不用 docker 逐端口 publish**——1201 个端口会让
 userland-proxy 起上千进程，把小内存 SWAS 打满（2026-11-14 实证：0 内存 / load 29）；
-改为 **iptables DNAT 直转 frps 容器 IP**，由 `deploy-go.sh` 在每次部署后幂等重装
+改为 **iptables DNAT 直转 frps 容器 IP**，由 `deploy.sh` 在每次部署后幂等重装
 （recreate 后容器 IP 变化会先清旧规则再装新规则）：
 
 ```
@@ -60,7 +81,7 @@ iptables -A FORWARD -p tcp -d <frps容器IP> --dport 20000:20999 -j ACCEPT
 - `deploy/hive/tcp-dnat.sh`（单一实现，安装到 `/opt/fde2e/hive/bin/tcp-dnat.sh`）
 - `deploy/hive/fde2e-hive-tcp-dnat.service`（`After=docker.service`，开机跑一次，幂等；
   `systemctl status fde2e-hive-tcp-dnat` 可查，失败退出非 0）
-- `deploy-go.sh` 每次部署都会同步脚本/unit 并 `systemctl restart`，因此 recreate 后自动指向新 IP
+- `deploy.sh` 每次部署都会同步脚本/unit 并 `systemctl restart`，因此 recreate 后自动指向新 IP
 
 手工恢复：`sudo systemctl restart fde2e-hive-tcp-dnat`。`TUNNEL_TCP_ENABLED=true` 只有在
 DNAT 规则在位时才开启，否则用户会创建出连不通的接入点。
@@ -268,7 +289,11 @@ TURN 数据面（外网机器）：用 `deploy/webrtc-worker/request-token.mjs` 
 
 ## 8. 回滚
 
-1. 应用：`HIVE_IMAGE_TAG=<上一 tag> docker compose ... up -d`（镜像仍在本地；否则回滚源码 tag 重建）。
+1. **应用（Go 现行）**：`bash deploy/hive/deploy.sh --rollback`（读服务器
+   `/opt/fde2e/hive/.previous-image-tag`），或 `--rollback <tag>` 指定旧 tag。
+   脚本校验服务器仍有该镜像 → `HIVE_IMAGE_TAG=<tag> docker compose up -d --no-build api dataplane`
+   → healthz 断言；同时交换 `.env` 的 `HIVE_IMAGE_TAG` 与 `.previous-image-tag`，可再次回滚。
+   旧镜像必须仍在服务器（本脚本不执行 `docker image prune`）。
 2. vhost：还原 `conf.d/*.conf.bak-*` → `nginx -t` → reload。
 3. 证书：旧证书文件保留；`acme.sh --install-cert` 可重装。
 4. 全停：`docker compose ... down`（保留 pgdata/卷）。

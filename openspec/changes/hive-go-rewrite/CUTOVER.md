@@ -58,7 +58,7 @@ docker compose ... run --rm -e ADMIN_USERNAME -e ADMIN_PASSWORD --entrypoint /us
 - [ ] `apps/{api,site-worker,tunnel-worker,webrtc-worker,cli}` 删除（旧迁移 0001–0006 一并删除）。
 - [ ] Node 镜像清理：`docker rmi` 四个 `hive-*` 镜像 + `fde2e/omni-coturn`（如无他用）。
 - [ ] `deploy/hive/Dockerfile.{api,site-worker,tunnel-worker,webrtc-worker}` 与 Node compose 归档到 `attic/`。
-- [x] `deploy/hive/deploy-go.sh` 承接日常发布（本机构建→load→up；带 `--skip-web`）。
+- [x] `deploy/hive/deploy.sh` 承接日常发布（本机构建→load→up；带 `--skip-web`）。
 - [ ] `openspec/changes/hive-go-rewrite` 勾选 C1–C6 → archive。
 - [ ] 主仓指针跟进 + `.agents/docs/PROJECT-MAP.md` / `E2E-REPORTS.md` 更新。
 

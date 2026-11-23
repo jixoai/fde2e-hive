@@ -45,6 +45,8 @@ services:
       - /opt/fde2e/hive/pgdata:/var/lib/postgresql/data
     shm_size: 64m
     mem_limit: 128m
+    # ops-deploy-hardening C1.1：关键容器负 oom_score_adj（重建后仍由 HostConfig 保持）
+    oom_score_adj: -500
     security_opt:
       - no-new-privileges:true
     healthcheck:
@@ -106,6 +108,8 @@ services:
       TUNNEL_TCP_PORT_MAX: "${TUNNEL_TCP_PORT_MAX:-20999}"
       LOG_LEVEL: ${LOG_LEVEL:-info}
     mem_limit: 48m
+    # ops-deploy-hardening C1.1：API 是关键容器，OOM 时让构建/临时进程先死
+    oom_score_adj: -500
     security_opt:
       - no-new-privileges:true
     healthcheck:
@@ -170,6 +174,8 @@ services:
       GOMEMLIMIT: 24MiB
       GOGC: "50"
     mem_limit: 48m
+    # ops-deploy-hardening C1.1：数据面（site/TURN/frps 插件）同为关键容器
+    oom_score_adj: -500
     security_opt:
       - no-new-privileges:true
     healthcheck:
