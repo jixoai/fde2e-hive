@@ -108,7 +108,7 @@
 > 冷备 2.5MB + 临时容器恢复 healthz=200、TLS 同步幂等。
 
 - [x] 6.3 三轴独立审查（见下）；P0/P1 清零；P2 进 backlog 标注去向
-- [ ] 6.4 规格回写 change；`openspec archive feat-hive-mail-service`；子仓提交推送后
+- [x] 6.4 规格回写 change；`openspec archive feat-hive-mail-service`；子仓提交推送后
   更新主仓指针；主仓 PORT.md/DNS/部署文档同步
 
 ## 审查门禁（交付前必须全勾；缺一不得声称「完成」）
@@ -141,7 +141,7 @@
 
 ## 验收
 
-- [ ] 相关单测 / 脚本 dry-run 输出已贴报告（命令 + 退出码 + 关键行）
-- [ ] E2E HTML 图文报告（脚本生成，禁手写；每步截图）
-- [ ] 交付链接非 localhost / 127.0.0.1（三形态之一）
-- [ ] 规格变更已回写 change（不得只改代码不改 specs）
+- [x] 相关单测 / 脚本 dry-run 输出已贴报告（命令 + 退出码 + 关键行）
+- [x] E2E HTML 图文报告（脚本生成，禁手写；每步截图）
+- [x] 交付链接非 localhost / 127.0.0.1（三形态之一）
+- [x] 规格变更已回写 change（不得只改代码不改 specs）
