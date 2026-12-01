@@ -29,6 +29,11 @@ import { RegisterPage } from "@/routes/register-page";
 const AdminAccountsPage = lazy(() =>
   import("@/routes/admin/accounts-page").then((module) => ({ default: module.AdminAccountsPage })),
 );
+const AdminMailboxesPage = lazy(() =>
+  import("@/routes/admin/mailboxes-page").then((module) => ({
+    default: module.AdminMailboxesPage,
+  })),
+);
 const AdminInvitesPage = lazy(() =>
   import("@/routes/admin/invites-page").then((module) => ({ default: module.AdminInvitesPage })),
 );
@@ -56,6 +61,9 @@ const TokensPage = lazy(() =>
 );
 const AuditPage = lazy(() =>
   import("@/routes/audit-page").then((module) => ({ default: module.AuditPage })),
+);
+const MailPage = lazy(() =>
+  import("@/routes/mail-page").then((module) => ({ default: module.MailPage })),
 );
 /* 应用组（hive-app-integrations）：容器只做壳与能力门，子路由由容器内部承接（`apps/*` 通配）。 */
 const BugsinkApp = lazy(() =>
@@ -96,12 +104,14 @@ export const router = createBrowserRouter([
       { path: "apps/bugsink/*", element: <SuspensePage><BugsinkApp /></SuspensePage> },
       { path: "apps/skills/*", element: <SuspensePage><SkillsApp /></SuspensePage> },
       { path: "subaccounts", element: <SuspensePage><SubAccountsPage /></SuspensePage> },
+      { path: "mail", element: <SuspensePage><MailPage /></SuspensePage> },
       // API 令牌可签发覆盖全部能力的机器凭据，属管理面（spec app-integrations）。
       { path: "tokens", element: <AdminOnly><SuspensePage><TokensPage /></SuspensePage></AdminOnly> },
       // 审计是跨应用治理事实，属管理面（spec app-integrations）。
       { path: "audit", element: <AdminOnly><SuspensePage><AuditPage /></SuspensePage></AdminOnly> },
       { path: "account", element: <AccountPage /> },
       { path: "users", element: <AdminOnly><AdminAccountsPage /></AdminOnly> },
+      { path: "mailboxes", element: <AdminOnly><AdminMailboxesPage /></AdminOnly> },
       { path: "invites", element: <AdminOnly><AdminInvitesPage /></AdminOnly> },
       { path: "capabilities", element: <AdminOnly><AdminCapabilitiesPage /></AdminOnly> },
       { path: "settings", element: <AdminOnly><AdminSettingsPage /></AdminOnly> },
@@ -117,6 +127,7 @@ export const router = createBrowserRouter([
   { path: "/admin/domains", element: <Navigate to="/endpoints?mode=proxy" replace /> },
   { path: "/admin/tunnels", element: <Navigate to="/endpoints?mode=tunnel" replace /> },
   { path: "/admin/subaccounts", element: <Navigate to="/subaccounts" replace /> },
+  { path: "/admin/mailboxes", element: <Navigate to="/mailboxes" replace /> },
   { path: "/admin/invites", element: <Navigate to="/invites" replace /> },
   { path: "/admin/capabilities", element: <Navigate to="/capabilities" replace /> },
   { path: "/admin/settings", element: <Navigate to="/settings" replace /> },

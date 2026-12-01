@@ -32,6 +32,10 @@ import {
   type EndpointStatus,
   type Invite,
   type InvitesPage,
+  type Mailbox,
+  type MailboxAlias,
+  type MailboxesPage,
+  type MailHealth,
   type MeResponse,
   type RegisterInviteInput,
   type RegisterOpenInput,
@@ -73,6 +77,16 @@ export const queryKeys = {
   endpointBandwidth: ["endpoints", "bandwidth"] as const,
   audit: (params: AuditQuery) => ["audit", params] as const,
   tokens: ["tokens"] as const,
+  mailMe: ["mail", "me"] as const,
+  adminMailboxes: (params: {
+    page: number;
+    pageSize: number;
+    status: string;
+    ownerType: string;
+    q: string;
+  }) => ["admin", "mailboxes", params] as const,
+  adminMailAliases: (mailboxId: string) => ["admin", "mail-aliases", mailboxId] as const,
+  adminMailHealth: ["admin", "mail-health"] as const,
 };
 
 function invalidateAuth(queryClient: QueryClient): void {
@@ -480,6 +494,99 @@ export function useCreateToken() {
 
 export function useRevokeToken() {
   return useTokenMutation<string, { ok: true; revoked: boolean }>((id) => api.revokeToken(id));
+}
+
+// —— 工作邮箱（change feat-hive-mail-service）——
+
+/** 我的邮箱；404 由页面按空态处理。pending 时 5s 轮询直到开通。 */
+export function useMailMe(enabled = true) {
+  return useQuery<Mailbox>({
+    queryKey: queryKeys.mailMe,
+    queryFn: () => api.mailMe(),
+    enabled,
+    retry: false,
+    refetchInterval: (query) => (query.state.data?.status === "pending" ? 5_000 : false),
+  });
+}
+
+export function useResetMailPassword() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (input: { currentPassword: string }) => api.resetMailPassword(input),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.mailMe });
+    },
+  });
+}
+
+export function useAdminMailboxes(params: {
+  page: number;
+  pageSize: number;
+  status: string;
+  ownerType: string;
+  q: string;
+}) {
+  return useQuery<MailboxesPage>({
+    queryKey: queryKeys.adminMailboxes(params),
+    queryFn: () => api.adminMailboxes(params),
+    placeholderData: (previous) => previous,
+    refetchInterval: (query) =>
+      (query.state.data?.items ?? []).some((item) => item.status === "pending") ? 5_000 : false,
+  });
+}
+
+export function useAdminMailAliases(mailboxId: string | null) {
+  return useQuery<{ total: number; items: MailboxAlias[] }>({
+    queryKey: queryKeys.adminMailAliases(mailboxId ?? ""),
+    queryFn: () => api.adminMailAliases(mailboxId ?? ""),
+    enabled: Boolean(mailboxId),
+  });
+}
+
+export function useAdminMailHealth() {
+  return useQuery<MailHealth>({
+    queryKey: queryKeys.adminMailHealth,
+    queryFn: () => api.adminMailHealth(),
+  });
+}
+
+export function useAdminCreateMailbox() {
+  return useAdminMutation(api.adminCreateMailbox);
+}
+
+export function useAdminUpdateMailbox() {
+  return useAdminMutation(
+    (input: {
+      id: string;
+      patch: { displayName?: string; quotaBytes?: number; status?: "active" | "suspended" };
+    }) => api.adminUpdateMailbox(input.id, input.patch),
+  );
+}
+
+export function useAdminDeleteMailbox() {
+  return useAdminMutation((input: { id: string; confirmAddress: string }) =>
+    api.adminDeleteMailbox(input.id, input.confirmAddress),
+  );
+}
+
+export function useAdminResetMailboxPassword() {
+  return useAdminMutation((id: string) => api.adminResetMailboxPassword(id));
+}
+
+export function useAdminCreateMailAlias() {
+  return useAdminMutation(api.adminCreateMailAlias);
+}
+
+export function useAdminDeleteMailAlias() {
+  return useAdminMutation((id: string) => api.adminDeleteMailAlias(id));
+}
+
+export function useAdminReconcileMail() {
+  return useAdminMutation(() => api.adminReconcileMail());
+}
+
+export function useAdminRetryMailJobs() {
+  return useAdminMutation((mailboxId?: string) => api.adminRetryMailJobs(mailboxId));
 }
 
 export type { Invite, RegistrationMode, RegistrationPolicy };

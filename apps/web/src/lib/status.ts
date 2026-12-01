@@ -19,7 +19,8 @@ export type StatusKind =
   | "account"
   | "invite"
   | "capability"
-  | "skill";
+  | "skill"
+  | "mailbox";
 
 export type StatusMeta = {
   tone: StatusTone;
@@ -79,6 +80,12 @@ const STATUS: Record<StatusKind, Record<string, StatusMeta>> = {
     draft: { tone: "neutral", label: "草稿", description: "尚未完成扫描，不在目录中展示。" },
     deprecated: { tone: "warning", label: "已废弃", description: "仍可读取，但已标记为不再推荐。" },
     revoked: { tone: "danger", label: "已吊销", description: "已撤回，不再作为可用技能提供。" },
+  },
+  mailbox: {
+    pending: { tone: "warning", label: "开通中", description: "邮件引擎正在创建邮箱，通常几秒内完成。" },
+    active: { tone: "success", label: "正常", description: "可正常收发邮件。" },
+    suspended: { tone: "danger", label: "已停用", description: "邮箱已停用，IMAP/SMTP 认证会失败。" },
+    deleted: { tone: "neutral", label: "已删除", description: "邮箱已删除，地址可能重新分配。" },
   },
 };
 

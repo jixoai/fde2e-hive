@@ -35,6 +35,7 @@ const CAPABILITY_LABELS: Record<string, string> = {
   // 功能能力（当前控制台与演示数据在用的 slug）
   "chat.basic": "基础对话",
   "files.read": "读取文件",
+  "mail.basic": "工作邮箱",
 };
 
 export function capabilityLabelInfo(value: string): CapabilityLabelInfo {

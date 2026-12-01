@@ -42,6 +42,7 @@ type Config struct {
 	Service     Service
 	Turn        Turn
 	Frps        Frps
+	Mail        Mail
 
 	// TrustProxy enables X-Forwarded-For parsing for audit/rate-limit IPs.
 	// Keep false unless the process is only reachable through the trusted
@@ -105,6 +106,27 @@ type Frps struct {
 	ServerPort    int
 }
 
+// Mail holds the work-mail control-plane configuration. The service is
+// enabled only when both MAIL_ENGINE_URL and MAIL_ADMIN_PASSWORD are set;
+// an unconfigured Hive still starts and returns a readable 503 from mail APIs.
+type Mail struct {
+	Enabled           bool
+	EngineURL         string
+	AdminUser         string
+	AdminPassword     string
+	Domain            string
+	Hostname          string
+	RelayHost         string
+	RelayPort         int
+	RelayUser         string
+	RelayPassword     string
+	RelaySecurity     string
+	AutoProvision     bool
+	DefaultQuotaBytes int64
+	MaxQuotaBytes     int64
+	WebmailURL        string
+}
+
 // Load reads configuration from the process environment.
 func Load() (*Config, error) {
 	return LoadFrom(lookupOS)
@@ -114,6 +136,13 @@ func Load() (*Config, error) {
 // An empty (or whitespace-only) value is treated as unset.
 func LoadFrom(lookup func(key string) (string, bool)) (*Config, error) {
 	r := &reader{lookup: lookup}
+
+	mailURL := r.str("MAIL_ENGINE_URL", "")
+	mailAdminPassword := r.str("MAIL_ADMIN_PASSWORD", "")
+	mailDomain := r.str("MAIL_DOMAIN", "fde2e.com")
+	mailHostname := r.str("MAIL_HOSTNAME", "mail."+mailDomain)
+	mailAdminUser := r.str("MAIL_ADMIN_USER", "admin@"+mailDomain)
+	mailWebmail := r.str("MAIL_WEBMAIL_URL", "https://mail."+mailDomain)
 
 	cfg := &Config{
 		Env:         r.str("HIVE_ENV", "development"),
@@ -153,6 +182,23 @@ func LoadFrom(lookup func(key string) (string, bool)) (*Config, error) {
 			SubdomainHost: r.str("FRPS_SUBDOMAIN_HOST", "site.fde2e.com"),
 			ServerAddr:    r.str("TUNNEL_FRPS_SERVER_ADDR", "tunnel.fde2e.com"),
 			ServerPort:    r.intRange("TUNNEL_FRPS_SERVER_PORT", 13790, 1, 65535),
+		},
+		Mail: Mail{
+			Enabled:           mailURL != "" && mailAdminPassword != "",
+			EngineURL:         mailURL,
+			AdminUser:         mailAdminUser,
+			AdminPassword:     mailAdminPassword,
+			Domain:            mailDomain,
+			Hostname:          mailHostname,
+			RelayHost:         r.str("MAIL_RELAY_HOST", "smtp.resend.com"),
+			RelayPort:         r.intRange("MAIL_RELAY_PORT", 465, 1, 65535),
+			RelayUser:         r.str("MAIL_RELAY_USER", "resend"),
+			RelayPassword:     r.str("MAIL_RELAY_PASSWORD", ""),
+			RelaySecurity:     r.str("MAIL_RELAY_SECURITY", "implicit"),
+			AutoProvision:     r.boolean("MAIL_AUTO_PROVISION", true),
+			DefaultQuotaBytes: int64(r.intRange("MAIL_DEFAULT_QUOTA_BYTES", 536870912, 64<<20, 1<<40)),
+			MaxQuotaBytes:     int64(r.intRange("MAIL_MAX_QUOTA_BYTES", 2147483648, 64<<20, 1<<40)),
+			WebmailURL:        mailWebmail,
 		},
 		TrustProxy: r.boolean("TRUST_PROXY", false),
 		LogLevel:   r.logLevel("LOG_LEVEL", slog.LevelInfo),

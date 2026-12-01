@@ -286,6 +286,7 @@ var auditMetaReadAllowlist = map[string]bool{
 	"dailyLimit": true, "concurrentUsed": true, "concurrentLimit": true,
 	"limit": true, "windowMs": true,
 	"registrationMode": true, "initialPasswordTtlHours": true,
+	"address": true, "ownerType": true, "mailboxId": true, "quotaBytes": true,
 }
 
 func sanitizeAuditMeta(raw json.RawMessage) map[string]any {

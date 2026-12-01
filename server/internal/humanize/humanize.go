@@ -145,6 +145,16 @@ var eventTypeLabels = map[string]string{
 	"token.revoke":                   "吊销令牌",
 	"cli.authorize":                  "CLI 授权",
 	"cli.token.exchange":             "CLI 换取令牌",
+	"mail.mailbox.create":            "开通工作邮箱",
+	"mail.mailbox.update":            "更新工作邮箱",
+	"mail.mailbox.suspend":           "停用工作邮箱",
+	"mail.mailbox.resume":            "恢复工作邮箱",
+	"mail.mailbox.delete":            "删除工作邮箱",
+	"mail.mailbox.password.reset":    "重置邮箱密码",
+	"mail.alias.create":              "新增邮箱别名",
+	"mail.alias.delete":              "删除邮箱别名",
+	"mail.reconcile.run":             "手动同步邮件",
+	"mail.jobs.retry":                "重试邮件任务",
 }
 
 // reasonLabels maps login/other audit reasons to Chinese.

@@ -1,0 +1,93 @@
+import { describe, expect, it } from "vitest";
+import { screen } from "@testing-library/react";
+
+import type { Mailbox } from "@/lib/api";
+import { AdminMailboxesPage } from "@/routes/admin/mailboxes-page";
+import { json, makeMe, mountApi, renderPage } from "@/test/list-harness";
+
+function makeMailbox(overrides: Partial<Mailbox> = {}): Mailbox {
+  return {
+    id: "mb-1",
+    address: "alice@fde2e.com",
+    localPart: "alice",
+    domain: "fde2e.com",
+    ownerType: "account",
+    ownerAccountId: "u-1",
+    ownerRef: null,
+    ownerUsername: "alice",
+    ownerDisplayName: "Alice",
+    displayName: "Alice",
+    status: "active",
+    quotaBytes: 512 * 1024 * 1024,
+    usedBytes: 0,
+    passwordSetAt: null,
+    createdAt: "2026-12-01T07:00:00.000Z",
+    ...overrides,
+  };
+}
+
+const health = {
+  enabled: true,
+  engineOk: true,
+  spfOk: true,
+  dmarcOk: true,
+  relayConfigured: false,
+  pendingJobs: 0,
+  failedJobs: 0,
+  mxHost: "mail.fde2e.com",
+};
+
+function adminMe() {
+  return makeMe({ role: "admin" });
+}
+
+describe("AdminMailboxesPage", () => {
+  it("列表 + 健康条", async () => {
+    mountApi((url) => {
+      if (url === "/api/auth/me") return json(adminMe());
+      if (url.startsWith("/api/admin/mailboxes?")) {
+        return json({ total: 1, page: 1, pageSize: 20, items: [makeMailbox()] });
+      }
+      if (url === "/api/admin/mail/health") return json(health);
+      if (url.startsWith("/api/admin/accounts?")) {
+        return json({ total: 0, page: 1, pageSize: 100, items: [] });
+      }
+      return json({ code: "E_NOT_FOUND", message: "not found" }, 404);
+    });
+    renderPage(<AdminMailboxesPage />, { route: "/mailboxes", isAdmin: true });
+
+    expect(await screen.findByText("alice@fde2e.com")).toBeInTheDocument();
+    expect(await screen.findByText("引擎正常")).toBeInTheDocument();
+    expect(screen.getByText(/MX：mail\.fde2e\.com/)).toBeInTheDocument();
+  });
+
+  it("空态：引导开通第一个邮箱", async () => {
+    mountApi((url) => {
+      if (url === "/api/auth/me") return json(adminMe());
+      if (url.startsWith("/api/admin/mailboxes?")) {
+        return json({ total: 0, page: 1, pageSize: 20, items: [] });
+      }
+      if (url === "/api/admin/mail/health") return json(health);
+      return json({ code: "E_NOT_FOUND", message: "not found" }, 404);
+    });
+    renderPage(<AdminMailboxesPage />, { route: "/mailboxes", isAdmin: true });
+
+    expect(await screen.findByText("还没有工作邮箱")).toBeInTheDocument();
+    expect(screen.getAllByRole("button", { name: /新建邮箱/ }).length).toBeGreaterThan(0);
+  });
+
+  it("筛选无结果：给出清除筛选", async () => {
+    mountApi((url) => {
+      if (url === "/api/auth/me") return json(adminMe());
+      if (url.startsWith("/api/admin/mailboxes?")) {
+        return json({ total: 0, page: 1, pageSize: 20, items: [] });
+      }
+      if (url === "/api/admin/mail/health") return json(health);
+      return json({ code: "E_NOT_FOUND", message: "not found" }, 404);
+    });
+    renderPage(<AdminMailboxesPage />, { route: "/mailboxes?status=suspended", isAdmin: true });
+
+    expect(await screen.findByText("没有匹配的邮箱")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "清除筛选" })).toBeInTheDocument();
+  });
+});

@@ -511,6 +511,74 @@ export type RevokeTokenResponse = {
   apiKey: ApiToken | null;
 };
 
+// —— 工作邮箱（change feat-hive-mail-service）——
+
+export type MailboxStatus = "pending" | "active" | "suspended" | "deleted";
+export type MailboxOwnerType = "account" | "agent";
+
+export type MailboxClientSettings = {
+  imapHost: string;
+  imapPort: number;
+  imapSecure: boolean;
+  smtpHost: string;
+  smtpPort: number;
+  smtpSecure: boolean;
+  submissionPort: number;
+  /** 登录名＝完整邮箱地址 */
+  username: string;
+};
+
+export type MailboxAlias = {
+  id: string;
+  address: string;
+  status: string;
+  createdAt: string;
+};
+
+export type Mailbox = {
+  id: string;
+  address: string;
+  localPart: string;
+  domain: string;
+  ownerType: MailboxOwnerType;
+  ownerAccountId: string | null;
+  ownerRef: string | null;
+  ownerUsername: string | null;
+  ownerDisplayName: string | null;
+  displayName: string;
+  status: MailboxStatus;
+  quotaBytes: number;
+  usedBytes: number;
+  passwordSetAt: string | null;
+  createdAt: string;
+  webmailUrl?: string;
+  aliases?: MailboxAlias[];
+  client?: MailboxClientSettings;
+};
+
+export type MailboxesPage = {
+  total: number;
+  page: number;
+  pageSize: number;
+  items: Mailbox[];
+};
+
+export type MailHealth = {
+  enabled: boolean;
+  engineOk: boolean;
+  engineError?: string;
+  mxHost?: string;
+  mxError?: string;
+  spfOk: boolean;
+  dmarcOk: boolean;
+  relayHost?: string;
+  relayConfigured: boolean;
+  relayOk: boolean;
+  relayError?: string;
+  pendingJobs: number;
+  failedJobs: number;
+};
+
 // —— 端点 ——
 
 export type RegisterOpenInput = { username: string; password: string; displayName?: string };
@@ -771,5 +839,93 @@ export const api = {
     apiFetch<AuthSettings>("/api/admin/settings/auth", {
       method: "PUT",
       body: JSON.stringify(input),
+    }),
+
+  // —— 工作邮箱 ——
+
+  mailMe: () => apiFetch<Mailbox>("/api/mail/me"),
+
+  resetMailPassword: (input: { currentPassword: string }) =>
+    apiFetch<{ password: string; passwordSetAt: string }>("/api/mail/me/password", {
+      method: "POST",
+      body: JSON.stringify(input),
+    }),
+
+  adminMailboxes: (params: {
+    page: number;
+    pageSize: number;
+    status?: string;
+    ownerType?: string;
+    q?: string;
+  }) => {
+    const query = new URLSearchParams({
+      page: String(params.page),
+      pageSize: String(params.pageSize),
+    });
+    if (params.status) query.set("status", params.status);
+    if (params.ownerType) query.set("ownerType", params.ownerType);
+    if (params.q) query.set("q", params.q);
+    return apiFetch<MailboxesPage>(`/api/admin/mailboxes?${query.toString()}`);
+  },
+
+  adminCreateMailbox: (input: {
+    ownerType: MailboxOwnerType;
+    ownerAccountId?: string;
+    ownerRef?: string;
+    localPart?: string;
+    displayName?: string;
+    quotaBytes?: number;
+  }) =>
+    apiFetch<{ mailbox: Mailbox }>("/api/admin/mailboxes", {
+      method: "POST",
+      body: JSON.stringify(input),
+    }),
+
+  adminUpdateMailbox: (
+    id: string,
+    input: { displayName?: string; quotaBytes?: number; status?: "active" | "suspended" },
+  ) =>
+    apiFetch<Mailbox>(`/api/admin/mailboxes/${encodeURIComponent(id)}`, {
+      method: "PATCH",
+      body: JSON.stringify(input),
+    }),
+
+  adminDeleteMailbox: (id: string, confirmAddress: string) =>
+    apiFetch<{ ok: true }>(`/api/admin/mailboxes/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+      body: JSON.stringify({ confirmAddress }),
+    }),
+
+  adminResetMailboxPassword: (id: string) =>
+    apiFetch<{ password: string }>(
+      `/api/admin/mailboxes/${encodeURIComponent(id)}/reset-password`,
+      { method: "POST" },
+    ),
+
+  adminMailAliases: (mailboxId: string) =>
+    apiFetch<{ total: number; items: MailboxAlias[] }>(
+      `/api/admin/mail-aliases?mailboxId=${encodeURIComponent(mailboxId)}`,
+    ),
+
+  adminCreateMailAlias: (input: { mailboxId: string; address: string }) =>
+    apiFetch<{ alias: MailboxAlias }>("/api/admin/mail-aliases", {
+      method: "POST",
+      body: JSON.stringify(input),
+    }),
+
+  adminDeleteMailAlias: (id: string) =>
+    apiFetch<{ ok: true }>(`/api/admin/mail-aliases/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    }),
+
+  adminMailHealth: () => apiFetch<MailHealth>("/api/admin/mail/health"),
+
+  adminReconcileMail: () =>
+    apiFetch<{ ok: true }>("/api/admin/mail/reconcile", { method: "POST" }),
+
+  adminRetryMailJobs: (mailboxId?: string) =>
+    apiFetch<{ retried: number }>("/api/admin/mail/jobs/retry", {
+      method: "POST",
+      body: JSON.stringify({ mailboxId: mailboxId || undefined }),
     }),
 };

@@ -1,0 +1,833 @@
+// FDE2E Hive web —— 邮箱管理（admin，change feat-hive-mail-service）
+//
+// 列表（筛选/分页）→ 开通（账号或 AI 员工）→ 停用/恢复 → 重置密码（一次性）
+// → 别名维护 → 删除（键入地址确认）→ 健康条（引擎/MX/SPF/DMARC/中继/任务）。
+// 桌面表格 + 390 卡片双分支；开通后由 reconciler 异步激活，pending 行 5s 轮询。
+import { useEffect, useMemo, useState } from "react";
+import { useSearchParams } from "react-router";
+import {
+  AtSignIcon,
+  BanIcon,
+  BotIcon,
+  KeyRoundIcon,
+  MailIcon,
+  PlusIcon,
+  RefreshCwIcon,
+  RotateCcwIcon,
+  SearchIcon,
+  Trash2Icon,
+  UsersIcon,
+} from "lucide-react";
+import { toast } from "sonner";
+
+import { ConfirmDestructive } from "@/components/blocks/confirm-destructive";
+import { DataPagination } from "@/components/blocks/data-pagination";
+import { EmptyState } from "@/components/blocks/empty-state";
+import { ErrorState } from "@/components/blocks/error-state";
+import { ListPageLayout } from "@/components/blocks/list-page-layout";
+import { MobileCardList, MobileCardSkeleton } from "@/components/blocks/mobile-card-list";
+import { OneTimeSecretDialog } from "@/components/blocks/one-time-secret-dialog";
+import { PageHeader } from "@/components/blocks/page-header";
+import { RowActions } from "@/components/blocks/row-actions";
+import { StatusBadge } from "@/components/blocks/status-badge";
+import { TableSkeletonRows, TableStateRow } from "@/components/blocks/table-states";
+import { Toolbar } from "@/components/blocks/toolbar";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent } from "@/components/ui/card";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import {
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+} from "@/components/ui/dropdown-menu";
+import { Field, FieldDescription, FieldLabel } from "@/components/ui/field";
+import {
+  InputGroup,
+  InputGroupAddon,
+  InputGroupInput,
+} from "@/components/ui/input-group";
+import { Input } from "@/components/ui/input";
+import {
+  Item,
+  ItemActions,
+  ItemContent,
+  ItemDescription,
+  ItemTitle,
+} from "@/components/ui/item";
+import {
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { Skeleton } from "@/components/ui/skeleton";
+import {
+  Table,
+  TableBody,
+  TableCaption,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
+import type { Mailbox, MailboxOwnerType } from "@/lib/api";
+import { formatBytes, formatDateTime } from "@/lib/format";
+import {
+  useAdminAccounts,
+  useAdminCreateMailbox,
+  useAdminCreateMailAlias,
+  useAdminDeleteMailAlias,
+  useAdminDeleteMailbox,
+  useAdminMailAliases,
+  useAdminMailboxes,
+  useAdminMailHealth,
+  useAdminReconcileMail,
+  useAdminResetMailboxPassword,
+  useAdminRetryMailJobs,
+  useAdminUpdateMailbox,
+  useDebouncedValue,
+} from "@/lib/hooks";
+import { useIsMobile } from "@/hooks/use-mobile";
+import { toneFor } from "@/lib/status";
+
+const STATUS_OPTIONS = [
+  { value: "all", label: "全部状态" },
+  { value: "pending", label: "开通中" },
+  { value: "active", label: "正常" },
+  { value: "suspended", label: "已停用" },
+  { value: "deleted", label: "已删除" },
+];
+
+const OWNER_OPTIONS = [
+  { value: "all", label: "全部归属" },
+  { value: "account", label: "账号" },
+  { value: "agent", label: "AI 员工" },
+];
+
+const OWNER_TYPE_OPTIONS = [
+  { value: "account", label: "Hive 账号" },
+  { value: "agent", label: "AI 员工" },
+];
+
+export function AdminMailboxesPage() {
+  const isMobile = useIsMobile(1024);
+  const [searchParams, setSearchParams] = useSearchParams();
+  const page = Math.max(1, Number(searchParams.get("page") ?? "1") || 1);
+  const pageSize = Math.max(1, Number(searchParams.get("pageSize") ?? "20") || 20);
+  const statusFilter = searchParams.get("status") ?? "all";
+  const ownerFilter = searchParams.get("ownerType") ?? "all";
+  const qParam = searchParams.get("q") ?? "";
+  const [search, setSearch] = useState(qParam);
+  const debouncedSearch = useDebouncedValue(search, 400);
+
+  const updateParams = (patch: Record<string, string | undefined>, replace = false) => {
+    const next = new URLSearchParams(searchParams);
+    for (const [key, value] of Object.entries(patch)) {
+      if (!value) next.delete(key);
+      else next.set(key, value);
+    }
+    setSearchParams(next, { replace });
+  };
+
+  useEffect(() => {
+    if (debouncedSearch !== qParam) {
+      updateParams({ q: debouncedSearch || undefined, page: "1" }, true);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [debouncedSearch]);
+
+  const query = useAdminMailboxes({
+    page,
+    pageSize,
+    status: statusFilter === "all" ? "" : statusFilter,
+    ownerType: ownerFilter === "all" ? "" : ownerFilter,
+    q: debouncedSearch,
+  });
+  const health = useAdminMailHealth();
+  const items = useMemo(() => query.data?.items ?? [], [query.data]);
+  const total = query.data?.total ?? 0;
+  const filtersActive = Boolean(
+    statusFilter !== "all" || ownerFilter !== "all" || debouncedSearch,
+  );
+
+  const createMutation = useAdminCreateMailbox();
+  const updateMutation = useAdminUpdateMailbox();
+  const deleteMutation = useAdminDeleteMailbox();
+  const resetMutation = useAdminResetMailboxPassword();
+  const reconcileMutation = useAdminReconcileMail();
+  const createAliasMutation = useAdminCreateMailAlias();
+  const deleteAliasMutation = useAdminDeleteMailAlias();
+
+  const [createOpen, setCreateOpen] = useState(false);
+  const [ownerType, setOwnerType] = useState<MailboxOwnerType>("account");
+  const [ownerAccountId, setOwnerAccountId] = useState("");
+  const [ownerRef, setOwnerRef] = useState("");
+  const [localPart, setLocalPart] = useState("");
+  const [displayName, setDisplayName] = useState("");
+  const [quotaMiB, setQuotaMiB] = useState("");
+  const [aliasTarget, setAliasTarget] = useState<Mailbox | null>(null);
+  const [aliasInput, setAliasInput] = useState("");
+  const [deleteTarget, setDeleteTarget] = useState<Mailbox | null>(null);
+  const [secret, setSecret] = useState<string | null>(null);
+
+  const accountsQuery = useAdminAccounts({ page: 1, pageSize: 100, search: "" }, createOpen);
+  const accountItems = useMemo(
+    () =>
+      (accountsQuery.data?.items ?? []).map((account) => ({
+        value: account.id,
+        label: `${account.username} · ${account.displayName}`,
+      })),
+    [accountsQuery.data],
+  );
+
+  const aliasesQuery = useAdminMailAliases(aliasTarget?.id ?? null);
+  const aliases = aliasesQuery.data?.items ?? [];
+
+  const openCreate = () => {
+    setOwnerType("account");
+    setOwnerAccountId("");
+    setOwnerRef("");
+    setLocalPart("");
+    setDisplayName("");
+    setQuotaMiB("");
+    createMutation.reset();
+    setCreateOpen(true);
+  };
+
+  const submitCreate = () => {
+    const quota = Number(quotaMiB);
+    createMutation.mutate(
+      {
+        ownerType,
+        ownerAccountId: ownerType === "account" ? ownerAccountId : undefined,
+        ownerRef: ownerType === "agent" ? ownerRef : undefined,
+        localPart: localPart || undefined,
+        displayName: displayName || undefined,
+        quotaBytes: quota > 0 ? Math.round(quota * 1024 * 1024) : undefined,
+      },
+      {
+        onSuccess: () => {
+          setCreateOpen(false);
+          toast.success("已提交开通；reconciler 通常几秒内完成");
+          void query.refetch();
+          void health.refetch();
+        },
+        onError: (error) => toast.error(error.message),
+      },
+    );
+  };
+
+  const resetPassword = (mailbox: Mailbox) => {
+    resetMutation.mutate(mailbox.id, {
+      onSuccess: (result) => setSecret(result.password),
+      onError: (error) => toast.error(error.message),
+    });
+  };
+
+  const toggleStatus = (mailbox: Mailbox) => {
+    const next = mailbox.status === "active" ? "suspended" : "active";
+    updateMutation.mutate(
+      { id: mailbox.id, patch: { status: next } },
+      {
+        onSuccess: () => {
+          toast.success(next === "suspended" ? "邮箱已停用" : "邮箱已恢复");
+          void query.refetch();
+        },
+        onError: (error) => toast.error(error.message),
+      },
+    );
+  };
+
+  const reconcile = () => {
+    reconcileMutation.mutate(undefined, {
+      onSuccess: () => {
+        toast.success("已触发同步");
+        void query.refetch();
+        void health.refetch();
+      },
+      onError: (error) => toast.error(error.message),
+    });
+  };
+
+  const header = (
+    <PageHeader
+      eyebrow="管理"
+      title="邮箱管理"
+      description="为账号或 AI 员工开通 @fde2e.com 工作邮箱；停用、配额、别名与一次性密码重置都在这里。"
+      actions={
+        <>
+          <Button variant="outline" size="sm" onClick={reconcile} disabled={reconcileMutation.isPending}>
+            <RefreshCwIcon data-icon="inline-start" />
+            {reconcileMutation.isPending ? "同步中…" : "同步"}
+          </Button>
+          <Button size="sm" onClick={openCreate}>
+            <PlusIcon data-icon="inline-start" />
+            新建邮箱
+          </Button>
+        </>
+      }
+    />
+  );
+
+  const toolbar = (
+    <Toolbar>
+      <InputGroup className="w-full sm:w-64">
+        <InputGroupAddon>
+          <SearchIcon />
+        </InputGroupAddon>
+        <InputGroupInput
+          placeholder="搜索地址 / 归属"
+          aria-label="搜索邮箱"
+          value={search}
+          onChange={(event) => setSearch(event.target.value)}
+        />
+      </InputGroup>
+      <Select
+        value={statusFilter}
+        onValueChange={(value) =>
+          updateParams({ status: value && value !== "all" ? value : undefined, page: "1" })
+        }
+        items={STATUS_OPTIONS}
+      >
+        <SelectTrigger size="sm" className="w-32" aria-label="按状态筛选">
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          <SelectGroup>
+            {STATUS_OPTIONS.map((option) => (
+              <SelectItem key={option.value} value={option.value}>
+                {option.label}
+              </SelectItem>
+            ))}
+          </SelectGroup>
+        </SelectContent>
+      </Select>
+      <Select
+        value={ownerFilter}
+        onValueChange={(value) =>
+          updateParams({ ownerType: value && value !== "all" ? value : undefined, page: "1" })
+        }
+        items={OWNER_OPTIONS}
+      >
+        <SelectTrigger size="sm" className="w-32" aria-label="按归属筛选">
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          <SelectGroup>
+            {OWNER_OPTIONS.map((option) => (
+              <SelectItem key={option.value} value={option.value}>
+                {option.label}
+              </SelectItem>
+            ))}
+          </SelectGroup>
+        </SelectContent>
+      </Select>
+      <Button variant="outline" size="sm" onClick={() => void query.refetch()}>
+        <RefreshCwIcon data-icon="inline-start" />
+        刷新
+      </Button>
+    </Toolbar>
+  );
+
+  const clearFilters = () => {
+    setSearch("");
+    updateParams({ status: undefined, ownerType: undefined, q: undefined, page: "1" }, true);
+  };
+
+  const emptyView = (
+    <EmptyState
+      icon={<MailIcon />}
+      title={filtersActive ? "没有匹配的邮箱" : "还没有工作邮箱"}
+      description={
+        filtersActive
+          ? "当前筛选没有命中；清除筛选可看到全部邮箱。"
+          : "为账号或 AI 员工开通第一个 @fde2e.com 邮箱。"
+      }
+      action={
+        filtersActive ? (
+          <Button variant="outline" onClick={clearFilters}>
+            清除筛选
+          </Button>
+        ) : (
+          <Button onClick={openCreate}>
+            <PlusIcon data-icon="inline-start" />
+            新建邮箱
+          </Button>
+        )
+      }
+    />
+  );
+
+  const pagination = (
+    <DataPagination
+      page={page}
+      pageSize={pageSize}
+      total={total}
+      hrefFor={(nextPage, nextPageSize) => {
+        const next = new URLSearchParams(searchParams);
+        next.set("page", String(nextPage));
+        next.set("pageSize", String(nextPageSize));
+        return `/mailboxes?${next.toString()}`;
+      }}
+      onPageChange={(nextPage) => updateParams({ page: String(nextPage) }, true)}
+      onPageSizeChange={(nextPageSize) => updateParams({ pageSize: String(nextPageSize), page: "1" }, true)}
+    />
+  );
+
+  return (
+    <>
+      <ListPageLayout header={header} toolbar={toolbar} isEmpty={total === 0} footer={pagination}>
+        <MailHealthBar health={health} />
+        {query.isError ? (
+          <ErrorState
+            title="邮箱列表加载失败"
+            message={query.error.message}
+            onRetry={() => void query.refetch()}
+          />
+        ) : isMobile ? (
+          query.isPending && items.length === 0 ? (
+            <MobileCardSkeleton />
+          ) : items.length === 0 ? (
+            emptyView
+          ) : (
+            <MobileCardList>
+              {items.map((mailbox) => (
+                <Item role="listitem" key={mailbox.id} variant="outline">
+                  <ItemContent>
+                    <ItemTitle className="font-mono">{mailbox.address}</ItemTitle>
+                    <ItemDescription>
+                      {mailbox.ownerType === "agent"
+                        ? `AI 员工 · ${mailbox.ownerRef ?? "—"}`
+                        : `${mailbox.ownerUsername ?? "—"} · ${mailbox.ownerDisplayName ?? ""}`}
+                    </ItemDescription>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <StatusBadge
+                        tone={toneFor("mailbox", mailbox.status).tone}
+                        label={toneFor("mailbox", mailbox.status).label}
+                      />
+                      <span className="text-xs text-muted-foreground">
+                        {formatBytes(mailbox.usedBytes)} / {formatBytes(mailbox.quotaBytes)}
+                      </span>
+                    </div>
+                  </ItemContent>
+                  <ItemActions>{renderRowActions(mailbox, "icon-lg")}</ItemActions>
+                </Item>
+              ))}
+            </MobileCardList>
+          )
+        ) : (
+          <div className="overflow-hidden rounded-lg border">
+            <Table className="min-w-2xl">
+              <TableCaption className="sr-only">工作邮箱列表</TableCaption>
+              <TableHeader className="bg-muted">
+                <TableRow>
+                  <TableHead scope="col">地址</TableHead>
+                  <TableHead scope="col">归属</TableHead>
+                  <TableHead scope="col">状态</TableHead>
+                  <TableHead scope="col">配额</TableHead>
+                  <TableHead scope="col" className="hidden lg:table-cell">
+                    创建时间
+                  </TableHead>
+                  <TableHead scope="col" className="text-right">
+                    操作
+                  </TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {query.isPending && items.length === 0 ? (
+                  <TableSkeletonRows rows={4} columns={6} twoLineFirstCell />
+                ) : items.length === 0 ? (
+                  <TableStateRow columns={6}>{emptyView}</TableStateRow>
+                ) : (
+                  items.map((mailbox) => {
+                    const status = toneFor("mailbox", mailbox.status);
+                    return (
+                      <TableRow key={mailbox.id}>
+                        <TableCell>
+                          <div className="flex flex-col gap-0.5">
+                            <span className="font-mono font-medium">{mailbox.address}</span>
+                            <span className="text-xs text-muted-foreground">
+                              {mailbox.displayName || "—"}
+                            </span>
+                          </div>
+                        </TableCell>
+                        <TableCell>
+                          <div className="flex items-center gap-1.5 text-sm">
+                            {mailbox.ownerType === "agent" ? <BotIcon /> : <UsersIcon />}
+                            <span>
+                              {mailbox.ownerType === "agent"
+                                ? mailbox.ownerRef ?? "—"
+                                : mailbox.ownerUsername ?? "—"}
+                            </span>
+                          </div>
+                        </TableCell>
+                        <TableCell>
+                          <StatusBadge tone={status.tone} label={status.label} description={status.description} />
+                        </TableCell>
+                        <TableCell className="text-sm tabular-nums">
+                          {formatBytes(mailbox.usedBytes)} / {formatBytes(mailbox.quotaBytes)}
+                        </TableCell>
+                        <TableCell className="hidden text-sm text-muted-foreground lg:table-cell">
+                          {formatDateTime(mailbox.createdAt)}
+                        </TableCell>
+                        <TableCell className="text-right">
+                          {renderRowActions(mailbox, "icon-sm")}
+                        </TableCell>
+                      </TableRow>
+                    );
+                  })
+                )}
+              </TableBody>
+            </Table>
+          </div>
+        )}
+      </ListPageLayout>
+
+      <Dialog open={createOpen} onOpenChange={setCreateOpen}>
+        <DialogContent className="sm:max-w-lg">
+          <DialogHeader>
+            <DialogTitle>新建工作邮箱</DialogTitle>
+            <DialogDescription>
+              选择归属并提交；邮箱由后台 reconciler 开通，创建后可用「重置密码」获取一次性密码。
+            </DialogDescription>
+          </DialogHeader>
+          <div className="flex flex-col gap-3">
+            <Field>
+              <FieldLabel>归属类型</FieldLabel>
+              <Select
+                value={ownerType}
+                onValueChange={(value) => setOwnerType(value as MailboxOwnerType)}
+                items={OWNER_TYPE_OPTIONS}
+              >
+                <SelectTrigger aria-label="归属类型">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectGroup>
+                    {OWNER_TYPE_OPTIONS.map((option) => (
+                      <SelectItem key={option.value} value={option.value}>
+                        {option.label}
+                      </SelectItem>
+                    ))}
+                  </SelectGroup>
+                </SelectContent>
+              </Select>
+            </Field>
+            {ownerType === "account" ? (
+              <Field>
+                <FieldLabel>账号</FieldLabel>
+                <Select
+                  value={ownerAccountId}
+                  onValueChange={(value) => setOwnerAccountId(value ?? "")}
+                  items={accountItems}
+                >
+                  <SelectTrigger aria-label="选择账号">
+                    <SelectValue placeholder="选择账号" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectGroup>
+                      {accountItems.map((item) => (
+                        <SelectItem key={item.value} value={item.value}>
+                          {item.label}
+                        </SelectItem>
+                      ))}
+                    </SelectGroup>
+                  </SelectContent>
+                </Select>
+                <FieldDescription>
+                  {accountsQuery.isPending
+                    ? "正在加载账号…"
+                    : accountItems.length === 0
+                      ? "没有可用账号（开放注册或管理员代开后可选）。"
+                      : "只列出正常状态账号。"}
+                </FieldDescription>
+              </Field>
+            ) : (
+              <Field>
+                <FieldLabel>AI 员工标识</FieldLabel>
+                <Input
+                  value={ownerRef}
+                  placeholder="echo"
+                  onChange={(event) => setOwnerRef(event.target.value)}
+                />
+                <FieldDescription>稳定标识（如 echo / lens）；地址默认取它。</FieldDescription>
+              </Field>
+            )}
+            <Field>
+              <FieldLabel>地址前缀（可选）</FieldLabel>
+              <Input
+                value={localPart}
+                placeholder={ownerType === "account" ? "默认取用户名" : "默认取员工标识"}
+                onChange={(event) => setLocalPart(event.target.value)}
+              />
+            </Field>
+            <Field>
+              <FieldLabel>显示名（可选）</FieldLabel>
+              <Input
+                value={displayName}
+                placeholder="如 Echo 客服"
+                onChange={(event) => setDisplayName(event.target.value)}
+              />
+            </Field>
+            <Field>
+              <FieldLabel>配额（MiB，可选）</FieldLabel>
+              <Input
+                type="number"
+                inputMode="numeric"
+                min={64}
+                value={quotaMiB}
+                placeholder="512"
+                onChange={(event) => setQuotaMiB(event.target.value)}
+              />
+              <FieldDescription>默认 512 MiB；上限由服务端配置决定。</FieldDescription>
+            </Field>
+            {createMutation.error ? (
+              <p className="text-sm text-destructive">{createMutation.error.message}</p>
+            ) : null}
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setCreateOpen(false)}>
+              取消
+            </Button>
+            <Button
+              disabled={
+                createMutation.isPending ||
+                (ownerType === "account" ? !ownerAccountId : ownerRef.trim() === "")
+              }
+              onClick={submitCreate}
+            >
+              {createMutation.isPending ? "提交中…" : "提交开通"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog
+        open={aliasTarget !== null}
+        onOpenChange={(open) => {
+          if (!open) {
+            setAliasTarget(null);
+            setAliasInput("");
+          }
+        }}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>邮箱别名</DialogTitle>
+            <DialogDescription>
+              {aliasTarget?.address ?? ""} 的收信别名；只收不发。
+            </DialogDescription>
+          </DialogHeader>
+          <div className="flex gap-2">
+            <Input
+              value={aliasInput}
+              placeholder="hello"
+              onChange={(event) => setAliasInput(event.target.value)}
+            />
+            <Button
+              disabled={createAliasMutation.isPending || aliasInput.trim() === "" || !aliasTarget}
+              onClick={() => {
+                if (!aliasTarget) return;
+                createAliasMutation.mutate(
+                  { mailboxId: aliasTarget.id, address: aliasInput.trim() },
+                  {
+                    onSuccess: () => {
+                      setAliasInput("");
+                      toast.success("别名已添加");
+                      void aliasesQuery.refetch();
+                    },
+                    onError: (error) => toast.error(error.message),
+                  },
+                );
+              }}
+            >
+              添加
+            </Button>
+          </div>
+          {aliasesQuery.isPending ? (
+            <Skeleton className="h-16 w-full" />
+          ) : aliasesQuery.isError ? (
+            <ErrorState
+              title="别名加载失败"
+              message={aliasesQuery.error.message}
+              onRetry={() => void aliasesQuery.refetch()}
+            />
+          ) : aliases.length === 0 ? (
+            <p className="text-sm text-muted-foreground">暂无别名。</p>
+          ) : (
+            <ul className="flex flex-col gap-2">
+              {aliases.map((alias) => (
+                <li key={alias.id} className="flex items-center justify-between gap-2 rounded-md border p-2">
+                  <span className="font-mono text-sm">{alias.address}</span>
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    aria-label={`删除别名 ${alias.address}`}
+                    disabled={deleteAliasMutation.isPending}
+                    onClick={() => {
+                      deleteAliasMutation.mutate(alias.id, {
+                        onSuccess: () => {
+                          toast.success("别名已删除");
+                          void aliasesQuery.refetch();
+                        },
+                        onError: (error) => toast.error(error.message),
+                      });
+                    }}
+                  >
+                    <Trash2Icon />
+                  </Button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </DialogContent>
+      </Dialog>
+
+      <ConfirmDestructive
+        open={deleteTarget !== null}
+        onOpenChange={(open) => {
+          if (!open) setDeleteTarget(null);
+        }}
+        title="删除工作邮箱"
+        description={
+          <>
+            将删除 <span className="font-mono">{deleteTarget?.address ?? ""}</span> 及其邮件数据；
+            此操作不可恢复。
+          </>
+        }
+        confirmLabel="删除邮箱"
+        confirmWord={deleteTarget?.address}
+        confirmWordHint="键入完整邮箱地址以确认。"
+        pending={deleteMutation.isPending}
+        onConfirm={() => {
+          if (!deleteTarget) return;
+          deleteMutation.mutate(
+            { id: deleteTarget.id, confirmAddress: deleteTarget.address },
+            {
+              onSuccess: () => {
+                setDeleteTarget(null);
+                toast.success("邮箱已删除");
+                void query.refetch();
+              },
+              onError: (error) => toast.error(error.message),
+            },
+          );
+        }}
+      />
+
+      <OneTimeSecretDialog
+        open={secret !== null}
+        onOpenChange={(open) => {
+          if (!open) setSecret(null);
+        }}
+        title="邮箱密码已重置"
+        description="把密码交给邮箱使用者；Hive 不会再次展示它。"
+        fields={[{ label: "邮箱密码", value: secret ?? "" }]}
+      />
+    </>
+  );
+
+  function renderRowActions(mailbox: Mailbox, size: "icon-sm" | "icon-lg") {
+    return (
+      <RowActions label={`操作 ${mailbox.address}`} size={size}>
+        <DropdownMenuItem
+          disabled={mailbox.status !== "active" || resetMutation.isPending}
+          onClick={() => resetPassword(mailbox)}
+        >
+          <KeyRoundIcon />
+          重置密码
+        </DropdownMenuItem>
+        <DropdownMenuItem onClick={() => setAliasTarget(mailbox)}>
+          <AtSignIcon />
+          管理别名
+        </DropdownMenuItem>
+        {mailbox.status === "active" ? (
+          <DropdownMenuItem
+            onClick={() => toggleStatus(mailbox)}
+            disabled={updateMutation.isPending}
+          >
+            <BanIcon />
+            停用
+          </DropdownMenuItem>
+        ) : null}
+        {mailbox.status === "suspended" ? (
+          <DropdownMenuItem
+            onClick={() => toggleStatus(mailbox)}
+            disabled={updateMutation.isPending}
+          >
+            <RotateCcwIcon />
+            恢复
+          </DropdownMenuItem>
+        ) : null}
+        <DropdownMenuSeparator />
+        <DropdownMenuItem variant="destructive" onClick={() => setDeleteTarget(mailbox)}>
+          <Trash2Icon />
+          删除
+        </DropdownMenuItem>
+      </RowActions>
+    );
+  }
+}
+
+function MailHealthBar({ health }: { health: ReturnType<typeof useAdminMailHealth> }) {
+  const retry = useAdminRetryMailJobs();
+  if (health.isPending) return <Skeleton className="h-12 w-full" />;
+  if (health.isError) {
+    return (
+      <Alert variant="destructive">
+        <AlertTitle>邮件健康检查失败</AlertTitle>
+        <AlertDescription>{health.error.message}</AlertDescription>
+      </Alert>
+    );
+  }
+  const data = health.data;
+  if (!data) return null;
+  return (
+    <Card>
+      <CardContent className="flex flex-wrap items-center gap-x-4 gap-y-2 p-3 text-sm">
+        <StatusBadge
+          tone={data.engineOk ? "success" : "danger"}
+          label={data.engineOk ? "引擎正常" : "引擎不可用"}
+          description={data.engineError}
+        />
+        <span className={data.mxHost ? "text-muted-foreground" : "text-destructive"}>
+          MX：{data.mxHost ?? data.mxError ?? "—"}
+        </span>
+        <span className={data.spfOk ? "text-muted-foreground" : "text-destructive"}>
+          SPF：{data.spfOk ? "通过" : "缺失"}
+        </span>
+        <span className={data.dmarcOk ? "text-muted-foreground" : "text-destructive"}>
+          DMARC：{data.dmarcOk ? "通过" : "缺失"}
+        </span>
+        <span className="text-muted-foreground">
+          中继：{data.relayConfigured ? data.relayHost ?? "已配置" : "未配置"}
+          {data.relayError ? `（${data.relayError}）` : data.relayOk ? "（连通）" : ""}
+        </span>
+        <span className={data.failedJobs > 0 ? "text-destructive" : "text-muted-foreground"}>
+          后台任务：待处理 {data.pendingJobs} / 失败 {data.failedJobs}
+        </span>
+        {data.failedJobs > 0 ? (
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={retry.isPending}
+            onClick={() =>
+              retry.mutate(undefined, { onSuccess: () => void health.refetch() })
+            }
+          >
+            {retry.isPending ? "重试中…" : "重试失败任务"}
+          </Button>
+        ) : null}
+      </CardContent>
+    </Card>
+  );
+}

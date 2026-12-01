@@ -104,6 +104,21 @@ services:
       TUNNEL_TCP_ENABLED: ${TUNNEL_TCP_ENABLED:-false}
       TUNNEL_TCP_PORT_MIN: "${TUNNEL_TCP_PORT_MIN:-20000}"
       TUNNEL_TCP_PORT_MAX: "${TUNNEL_TCP_PORT_MAX:-20999}"
+      # 工作邮箱（Stalwart 控制面；未配置时 mail API 返回可读的 503/空态，不影响启动）
+      MAIL_ENGINE_URL: http://stalwart:8080
+      MAIL_ADMIN_USER: ${MAIL_ADMIN_USER:-admin@fde2e.com}
+      MAIL_ADMIN_PASSWORD: ${MAIL_ADMIN_PASSWORD:-}
+      MAIL_DOMAIN: ${MAIL_DOMAIN:-fde2e.com}
+      MAIL_HOSTNAME: ${MAIL_HOSTNAME:-mail.fde2e.com}
+      MAIL_RELAY_HOST: ${MAIL_RELAY_HOST:-smtp.resend.com}
+      MAIL_RELAY_PORT: "${MAIL_RELAY_PORT:-465}"
+      MAIL_RELAY_USER: ${MAIL_RELAY_USER:-resend}
+      MAIL_RELAY_PASSWORD: ${MAIL_RELAY_PASSWORD:-}
+      MAIL_RELAY_SECURITY: ${MAIL_RELAY_SECURITY:-implicit}
+      MAIL_AUTO_PROVISION: ${MAIL_AUTO_PROVISION:-true}
+      MAIL_DEFAULT_QUOTA_BYTES: "${MAIL_DEFAULT_QUOTA_BYTES:-536870912}"
+      MAIL_MAX_QUOTA_BYTES: "${MAIL_MAX_QUOTA_BYTES:-2147483648}"
+      MAIL_WEBMAIL_URL: ${MAIL_WEBMAIL_URL:-https://mail.fde2e.com}
       LOG_LEVEL: ${LOG_LEVEL:-info}
     mem_limit: 48m
     security_opt:
@@ -229,6 +244,80 @@ services:
       timeout: 3s
       retries: 6
       start_period: 5s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  # 工作邮箱引擎：Stalwart v1（单二进制，SMTP/IMAP/JMAP，RocksDB）。
+  # - 25/465/587/993 公网；8080 仅回环（bootstrap/管理面，Hive API 走 compose 网络）。
+  # - 首次启动进入 bootstrap 模式：`deploy/hive/mail/bootstrap.sh` 提交 Bootstrap object；
+  #   成功后 config.json 落到 /etc/stalwart，重启进入正常模式。
+  # - 不装 Rspamd/ClamAV；仅保留 SPF/DKIM/DMARC 认证（Owner 2026-12-01 裁决）。
+  stalwart:
+    image: stalwartlabs/stalwart:v1.2.2-alpine
+    container_name: fde2e-hive-stalwart
+    restart: unless-stopped
+    ports:
+      - "25:25"
+      - "465:465"
+      - "587:587"
+      - "993:993"
+      - "127.0.0.1:${HIVE_MAIL_ADMIN_PORT:-8809}:8080"
+    environment:
+      CONFIG_PATH: /etc/stalwart/config.json
+      # 出站中继密钥：由 MtaRoute 的 EnvironmentVariable secret 引用；
+      # 不写进数据仓，轮换只改 .env 并重建容器。
+      MAIL_RELAY_PASSWORD: ${MAIL_RELAY_PASSWORD:-}
+    volumes:
+      - /opt/fde2e/hive/mail/stalwart:/var/lib/stalwart
+      - /opt/fde2e/hive/mail/stalwart-etc:/etc/stalwart
+      - /opt/fde2e/hive/mail/tls:/etc/stalwart/tls:ro
+    mem_limit: 160m
+    security_opt:
+      - no-new-privileges:true
+    ulimits:
+      nofile:
+        soft: 65535
+        hard: 65535
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8080/healthz/live >/dev/null || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 180s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  # 轻量 webmail（PHP-FPM + nginx；无数据库）。仅回环，由 OpenResty mail.fde2e.com 反代。
+  snappymail:
+    image: djmaze/snappymail:v3.2.0
+    container_name: fde2e-hive-snappymail
+    restart: unless-stopped
+    depends_on:
+      stalwart:
+        condition: service_started
+    ports:
+      - "127.0.0.1:${HIVE_WEBMAIL_PORT:-8808}:8888"
+    environment:
+      UPLOAD_MAX_SIZE: 25M
+      MEMORY_LIMIT: 64M
+      SECURE_COOKIES: "true"
+    volumes:
+      - /opt/fde2e/hive/mail/snappymail:/var/lib/snappymail
+    mem_limit: 96m
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O - http://127.0.0.1:8888/ >/dev/null || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
     logging:
       driver: json-file
       options:

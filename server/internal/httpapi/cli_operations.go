@@ -128,6 +128,22 @@ var cliOperations = map[string]cliOperation{
 	"apps-skills-inbox":    {Name: "hive skills inbox", Audience: cliAudienceUser},
 	"apps-skills-activity": {Name: "hive skills activity", Audience: cliAudienceUser},
 	"apps-skills-network":  {Name: "hive skills network", Audience: cliAudienceUser},
+
+	// mail (console-first; CLI projection intentionally deferred)
+	"mail-me-get":                    {Audience: cliAudienceBrowser},
+	"mail-me-password-reset":         {Audience: cliAudienceBrowser},
+	"admin-mailboxes-list":           {Audience: cliAudienceBrowser},
+	"admin-mailboxes-create":         {Audience: cliAudienceBrowser},
+	"admin-mailboxes-get":            {Audience: cliAudienceBrowser},
+	"admin-mailboxes-update":         {Audience: cliAudienceBrowser},
+	"admin-mailboxes-delete":         {Audience: cliAudienceBrowser},
+	"admin-mailboxes-password-reset": {Audience: cliAudienceBrowser},
+	"admin-mail-aliases-list":        {Audience: cliAudienceBrowser},
+	"admin-mail-aliases-create":      {Audience: cliAudienceBrowser},
+	"admin-mail-aliases-delete":      {Audience: cliAudienceBrowser},
+	"admin-mail-reconcile":           {Audience: cliAudienceBrowser},
+	"admin-mail-health":              {Audience: cliAudienceBrowser},
+	"admin-mail-jobs-retry":          {Audience: cliAudienceBrowser},
 }
 
 // applyCLIOperations stamps x-hive-* extensions onto every registered

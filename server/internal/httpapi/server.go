@@ -21,6 +21,7 @@ import (
 	"github.com/jixoai/fde2e-hive/server/internal/apierr"
 	"github.com/jixoai/fde2e-hive/server/internal/db"
 	"github.com/jixoai/fde2e-hive/server/internal/db/sqlcgen"
+	"github.com/jixoai/fde2e-hive/server/internal/mail"
 	"github.com/jixoai/fde2e-hive/server/internal/session"
 )
 
@@ -55,6 +56,10 @@ type Config struct {
 	// route cache TTL is the convergence bound; this lets embedded gateways
 	// invalidate immediately. It must not block.
 	OnEndpointRouteChanged func(fqdn string)
+
+	// Mail is the work-mail control plane. nil (or a disabled service) makes
+	// the mail APIs return a readable 503 without affecting the rest of Hive.
+	Mail *mail.Service
 }
 
 // Server owns the net/http server and its handler graph.
@@ -69,6 +74,11 @@ type api struct {
 	queries  *sqlcgen.Queries
 	sessions *session.Manager
 	logger   *slog.Logger
+	mail     *mail.Service
+
+	// passwordVerify serialises argon2 verification in the mail self-reset
+	// path: each hash is ~19 MiB and the API container is capped at 48 MiB.
+	passwordVerify chan struct{}
 
 	// protected is derived from the registered operations after wiring, so a
 	// new /api/* endpoint is session-gated by default.
@@ -95,11 +105,13 @@ func NewHandler(cfg Config, pool *pgxpool.Pool, logger *slog.Logger) http.Handle
 		cfg.SessionTTL = 168 * time.Hour
 	}
 	a := &api{
-		cfg:      cfg,
-		pool:     pool,
-		queries:  sqlcgen.New(pool),
-		sessions: session.NewManager(pool, session.Config{TTL: cfg.SessionTTL, Secure: cfg.CookieSecure}),
-		logger:   logger,
+		cfg:            cfg,
+		pool:           pool,
+		queries:        sqlcgen.New(pool),
+		sessions:       session.NewManager(pool, session.Config{TTL: cfg.SessionTTL, Secure: cfg.CookieSecure}),
+		logger:         logger,
+		mail:           cfg.Mail,
+		passwordVerify: make(chan struct{}, 1),
 	}
 
 	router := chi.NewMux()

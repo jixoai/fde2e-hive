@@ -52,6 +52,8 @@ scp -q "$REPO_ROOT/deploy/hive/docker-compose.go.yml" "$SSH_ALIAS:/tmp/hive-comp
 scp -q "$REPO_ROOT/deploy/tunnel/frps.toml" "$SSH_ALIAS:/tmp/hive-frps.toml"
 scp -q "$REPO_ROOT/deploy/hive/tcp-dnat.sh" "$SSH_ALIAS:/tmp/hive-tcp-dnat.sh"
 scp -q "$REPO_ROOT/deploy/hive/fde2e-hive-tcp-dnat.service" "$SSH_ALIAS:/tmp/hive-tcp-dnat.service"
+tar -czf "/tmp/hive-mail-src.tgz" -C "$REPO_ROOT/deploy/hive" mail nginx/mail.fde2e.com.conf
+scp -q "/tmp/hive-mail-src.tgz" "$SSH_ALIAS:/tmp/hive-mail-src.tgz"
 [[ "$SKIP_WEB" == 0 ]] && scp -q "/tmp/hive-web-$TAG.tgz" "$SSH_ALIAS:/tmp/hive-web-$TAG.tgz"
 
 echo "== switch =="
@@ -84,6 +86,18 @@ fi
 sudo -n mkdir -p \$ROOT/bin
 sudo -n install -m 755 /tmp/hive-tcp-dnat.sh \$ROOT/bin/tcp-dnat.sh
 sudo -n install -m 644 /tmp/hive-tcp-dnat.service /etc/systemd/system/fde2e-hive-tcp-dnat.service
+# 邮件资产：运行脚本、备份/TLS cron、webmail vhost；容器内 nginx 测试后 reload。
+sudo -n tar -xzf /tmp/hive-mail-src.tgz -C \$ROOT/src/deploy/hive
+sudo -n install -m 755 \$ROOT/src/deploy/hive/mail/backup.sh \$ROOT/bin/mail-backup.sh
+sudo -n install -m 755 \$ROOT/src/deploy/hive/mail/tls-sync.sh \$ROOT/bin/mail-tls-sync.sh
+sudo -n install -m 644 \$ROOT/src/deploy/hive/mail/cron /etc/cron.d/fde2e-hive-mail
+sudo -n install -m 644 \$ROOT/src/deploy/hive/nginx/mail.fde2e.com.conf \
+  /opt/1panel/apps/openresty/openresty/conf/conf.d/mail.fde2e.com.conf
+NGINX_CONTAINER=\$(sudo -n docker ps --format '{{.Names}}' | grep '^1Panel-openresty-' | head -1 || true)
+if [ -n "\$NGINX_CONTAINER" ]; then
+  sudo -n docker exec "\$NGINX_CONTAINER" nginx -t
+  sudo -n docker exec "\$NGINX_CONTAINER" nginx -s reload
+fi
 sudo -n systemctl daemon-reload
 sudo -n systemctl enable fde2e-hive-tcp-dnat.service >/dev/null 2>&1 || true
 sudo -n systemctl restart fde2e-hive-tcp-dnat.service

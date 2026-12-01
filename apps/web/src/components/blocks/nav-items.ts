@@ -10,6 +10,7 @@ import {
   GlobeIcon,
   KeyRoundIcon,
   LayoutDashboardIcon,
+  MailIcon,
   PackageIcon,
   RadioTowerIcon,
   ScrollTextIcon,
@@ -86,6 +87,7 @@ export const NAV_GROUPS: NavGroup[] = [
     label: "账户",
     items: [
       { title: "我的账户", url: "/account", icon: CircleUserRoundIcon },
+      { title: "工作邮箱", url: "/mail", icon: MailIcon, capability: "mail.basic" },
       { title: "子账号", url: "/subaccounts", icon: UsersIcon, hideForSub: true },
     ],
   },
@@ -94,6 +96,7 @@ export const NAV_GROUPS: NavGroup[] = [
     admin: true,
     items: [
       { title: "账户管理", url: "/users", icon: UsersIcon },
+      { title: "邮箱管理", url: "/mailboxes", icon: MailIcon },
       { title: "能力分配", url: "/capabilities", icon: SparklesIcon },
       { title: "邀请码", url: "/invites", icon: TicketIcon },
       { title: "API 令牌", url: "/tokens", icon: KeyRoundIcon },
@@ -114,7 +117,9 @@ export const ROUTE_META: Record<string, { title: string; group: string }> = {
   "/tokens": { title: "API 令牌", group: "管理" },
   "/audit": { title: "审计日志", group: "管理" },
   "/account": { title: "我的账户", group: "账户" },
+  "/mail": { title: "工作邮箱", group: "账户" },
   "/users": { title: "账户管理", group: "管理" },
+  "/mailboxes": { title: "邮箱管理", group: "管理" },
   "/invites": { title: "邀请码", group: "管理" },
   "/capabilities": { title: "能力分配", group: "管理" },
   "/settings": { title: "注册策略", group: "管理" },

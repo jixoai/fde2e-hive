@@ -48,6 +48,11 @@ const (
 	CodeAppNotConfigured  Code = "E_APP_NOT_CONFIGURED"
 	CodeAppUpstreamDenied Code = "E_APP_UPSTREAM_DENIED"
 	CodeAppUnavailable    Code = "E_APP_UNAVAILABLE"
+	// Mail control-plane codes.
+	CodeMailNotFound          Code = "E_MAIL_NOT_FOUND"
+	CodeMailAddressConflict   Code = "E_MAIL_ADDRESS_CONFLICT"
+	CodeMailPending           Code = "E_MAIL_PENDING"
+	CodeMailEngineUnavailable Code = "E_MAIL_ENGINE_UNAVAILABLE"
 )
 
 // AllCodes is the published catalog (order is the order shown in OpenAPI).
@@ -70,6 +75,10 @@ var AllCodes = []Code{
 	CodeAppNotConfigured,
 	CodeAppUpstreamDenied,
 	CodeAppUnavailable,
+	CodeMailNotFound,
+	CodeMailAddressConflict,
+	CodeMailPending,
+	CodeMailEngineUnavailable,
 }
 
 // Detail is one machine-readable validation/structure detail.

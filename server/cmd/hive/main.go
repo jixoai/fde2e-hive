@@ -25,6 +25,7 @@ import (
 	"github.com/jixoai/fde2e-hive/server/internal/db"
 	"github.com/jixoai/fde2e-hive/server/internal/httpapi"
 	"github.com/jixoai/fde2e-hive/server/internal/logging"
+	"github.com/jixoai/fde2e-hive/server/internal/mail"
 )
 
 // Set with -ldflags "-X main.version=... -X main.commit=... -X main.buildTime=...".
@@ -131,6 +132,27 @@ func newServeCmd() *cobra.Command {
 			}
 			defer pool.Close()
 
+			mailSvc := mail.New(pool, mail.Config{
+				Enabled:           cfg.Mail.Enabled,
+				EngineURL:         cfg.Mail.EngineURL,
+				AdminUser:         cfg.Mail.AdminUser,
+				AdminPassword:     cfg.Mail.AdminPassword,
+				Domain:            cfg.Mail.Domain,
+				Hostname:          cfg.Mail.Hostname,
+				RelayHost:         cfg.Mail.RelayHost,
+				RelayPort:         cfg.Mail.RelayPort,
+				RelayUser:         cfg.Mail.RelayUser,
+				RelayPassword:     cfg.Mail.RelayPassword,
+				RelaySecurity:     cfg.Mail.RelaySecurity,
+				AutoProvision:     cfg.Mail.AutoProvision,
+				DefaultQuotaBytes: cfg.Mail.DefaultQuotaBytes,
+				MaxQuotaBytes:     cfg.Mail.MaxQuotaBytes,
+				WebmailURL:        cfg.Mail.WebmailURL,
+			}, nil, logger)
+			if mailSvc.Enabled() {
+				go mailSvc.Run(ctx)
+			}
+
 			srv := httpapi.New(httpapi.Config{
 				Addr:              cfg.Address(),
 				ReadHeaderTimeout: cfg.HTTP.ReadHeaderTimeout,
@@ -141,6 +163,7 @@ func newServeCmd() *cobra.Command {
 				CookieSecure: cfg.Env != "development",
 				TrustProxy:   cfg.TrustProxy,
 				WebOrigins:   cfg.WebOrigins,
+				Mail:         mailSvc,
 			}, pool, logger)
 
 			logger.Info("http server starting", "addr", cfg.Address())

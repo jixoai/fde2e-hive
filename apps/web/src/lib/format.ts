@@ -125,3 +125,12 @@ export function formatExpiry(value: DateTimeInput, now: DateTimeInput = Date.now
   }
   return { label: `有效期至 ${formatDateTime(date)}`, expired: false };
 }
+
+/** 字节数 → 人话（1024 进制；0/非法值回退 "0 B"）。 */
+export function formatBytes(value: number): string {
+  if (!Number.isFinite(value) || value <= 0) return "0 B";
+  const units = ["B", "KiB", "MiB", "GiB", "TiB"] as const;
+  const index = Math.min(units.length - 1, Math.floor(Math.log(value) / Math.log(1024)));
+  const size = value / 1024 ** index;
+  return `${size >= 10 || index === 0 ? size.toFixed(0) : size.toFixed(1)} ${units[index]}`;
+}
