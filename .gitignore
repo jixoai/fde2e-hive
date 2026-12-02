@@ -35,3 +35,6 @@ dist/
 
 # 隧道 E2E 运行时配置（含一次性 token，禁止入库）
 deploy/tunnel/e2e/runtime/
+
+# OIDC 签名私钥（本地唯一副本；绝不入库）
+oidc-signing-key*.pem
