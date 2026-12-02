@@ -3,10 +3,7 @@ name: CLI
 # Hive Go CLI: contract drift gate, lint, cross-compile, tests.
 # The CLI ships as its own module under cli/ (github.com/jixoai/fde2e-hive/cli).
 #
-# runner：self-hosted 池（Owner 2026-11-14 指令）。GitHub 账户 billing 拦截会让
-# GH-hosted runner 起不来（"recent account payments have failed"），故三 job 全走
-# 仓库变量 `BUILD_POOL`（值示例 ["self-hosted","macOS"]）；billing 恢复只需改变量值，
-# 无需改本文件。
+# runner：self-hosted Linux；测试与 CGO_DISABLED Go 交叉编译不要求 macOS 工具链。
 
 on:
   push:
@@ -27,14 +24,14 @@ concurrency:
 
 jobs:
   test:
-    runs-on: ${{ fromJSON(vars.BUILD_POOL) }}
+    runs-on: [self-hosted, Linux, X64]
     defaults:
       run:
         working-directory: cli
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7.0.1
 
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7.1.0
         with:
           go-version-file: server/go.mod
           cache-dependency-path: cli/go.sum
@@ -58,20 +55,20 @@ jobs:
         run: go test ./...
 
   spec-drift:
-    runs-on: ${{ fromJSON(vars.BUILD_POOL) }}
+    runs-on: [self-hosted, Linux, X64]
     defaults:
       run:
         working-directory: server
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-go@v7.1.0
         with:
           go-version-file: server/go.mod
       - name: OpenAPI drift gate
         run: go run ./cmd/hive spec check
 
   build-matrix:
-    runs-on: ${{ fromJSON(vars.BUILD_POOL) }}
+    runs-on: [self-hosted, Linux, X64]
     strategy:
       fail-fast: false
       matrix:
@@ -86,8 +83,8 @@ jobs:
       run:
         working-directory: cli
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-go@v7.1.0
         with:
           go-version-file: server/go.mod
       - name: cross compile

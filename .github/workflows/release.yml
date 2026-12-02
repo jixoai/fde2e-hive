@@ -18,7 +18,7 @@ name: release
 # （"Artifact storage quota has been hit"）会让 upload/download-artifact 整腿红；
 # self-hosted 单机池本来也不需要 artifact 中转——build/verify/publish 合并在同一 job，
 # 二进制落在 runner 工作区里直接消费，零 artifact、零中转。
-# 六平台交叉编译在 macOS runner 上成立（CGO_ENABLED=0；本地同机实测六平台全过）。
+# 六平台交叉编译在 Linux runner 上运行（CGO_ENABLED=0）。
 #
 # 纪律：已发布版本绝不重建（npm 内容寻址不可覆盖；同版本重跑按 E409 幂等处理）。
 
@@ -46,7 +46,7 @@ concurrency:
 jobs:
   release:
     name: 构建六平台 → 冒烟 → npm 发布（OIDC）
-    runs-on: ${{ fromJSON(vars.BUILD_POOL) }}
+    runs-on: [self-hosted, Linux, X64]
     environment: npm-publish          # ← npm trusted publisher 绑定的 environment，删不得
     permissions:
       id-token: write                 # ← OIDC 换票必需
@@ -57,11 +57,11 @@ jobs:
           echo "RUNNER_TOOL_CACHE=$RUNNER_WORKSPACE/.toolcache" >> "$GITHUB_ENV"
           echo "AGENT_TOOLSDIRECTORY=$RUNNER_WORKSPACE/.toolcache" >> "$GITHUB_ENV"
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7.0.1
         with:
           clean: false                # self-hosted _work 常驻增量复用
 
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7.1.0
         with:
           go-version-file: server/go.mod
           cache-dependency-path: cli/go.sum
