@@ -130,6 +130,209 @@ func EnsureAdmin(ctx context.Context, pool *pgxpool.Pool, in AdminInput) (Result
 	return result, nil
 }
 
+// SyncAdminInput is the administrator identity synced by `hive admin set-password`.
+type SyncAdminInput struct {
+	Username    string
+	Password    string
+	DisplayName string // optional; defaults to the username
+}
+
+// SyncAdminResult describes what SyncAdmin changed.
+type SyncAdminResult struct {
+	AccountID          string
+	Username           string
+	Created            bool
+	Promoted           bool
+	PasswordReset      bool
+	DisplayNameUpdated bool
+	SessionsRevoked    int64
+	APITokensRevoked   int64
+	Status             string
+}
+
+// SyncAdmin creates, promotes or resets the administrator in a single
+// transaction. Unlike EnsureAdmin it treats the supplied password as the
+// source of truth: when the stored hash does not verify (or no password
+// credential exists) the credential is rotated, every live session and
+// personal API token is revoked, and an audit fact is written. When the
+// password already matches, repeated runs are a no-op (no hash churn).
+func SyncAdmin(ctx context.Context, pool *pgxpool.Pool, in SyncAdminInput) (SyncAdminResult, error) {
+	var result SyncAdminResult
+
+	username, err := auth.ValidateUsername(in.Username)
+	if err != nil {
+		return result, err
+	}
+	displayName := strings.TrimSpace(in.DisplayName)
+	if displayName == "" {
+		displayName = username
+	}
+	if err := validateDisplayName(displayName); err != nil {
+		return result, err
+	}
+	if err := auth.ValidatePasswordPolicy(in.Password); err != nil {
+		return result, err
+	}
+
+	// Hash before opening the transaction: argon2id spends ~19 MiB and tens of
+	// milliseconds. The hash is only stored when a rotation is actually needed.
+	passwordHash, err := auth.HashPassword(in.Password)
+	if err != nil {
+		return result, fmt.Errorf("hash admin password: %w", err)
+	}
+
+	tx, err := pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return result, fmt.Errorf("begin transaction: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	err = tx.QueryRow(ctx, `
+		INSERT INTO accounts (username, display_name, kind, role, status,
+		                      must_change_password, initial_password_expires_at,
+		                      created_via, created_by)
+		VALUES ($1, $2, 'personal', 'admin', 'active', false, NULL, 'internal', NULL)
+		ON CONFLICT (username) DO NOTHING
+		RETURNING id::text`, username, displayName).Scan(&result.AccountID)
+
+	switch {
+	case err == nil:
+		// New account: store the credential and the audit fact.
+		result.Created = true
+		result.Status = "active"
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO credentials (account_id, provider, password_hash)
+			VALUES ($1::uuid, 'password', $2)`, result.AccountID, passwordHash); err != nil {
+			return SyncAdminResult{}, fmt.Errorf("insert admin credential: %w", err)
+		}
+		if err := writeAdminAudit(ctx, tx, result.AccountID, "account.bootstrap_admin",
+			"创建管理员（admin set-password）", username, "info", map[string]any{
+				"source": "admin_set_password",
+			}); err != nil {
+			return SyncAdminResult{}, err
+		}
+
+	case errors.Is(err, pgx.ErrNoRows):
+		// Username already exists: lock the row and reconcile role, display name
+		// and credential.
+		var role, status, currentDisplay string
+		if err := tx.QueryRow(ctx, `
+			SELECT id::text, role, status, display_name
+			FROM accounts WHERE username = $1
+			FOR UPDATE`, username,
+		).Scan(&result.AccountID, &role, &status, &currentDisplay); err != nil {
+			return SyncAdminResult{}, fmt.Errorf("load existing account: %w", err)
+		}
+		result.Status = status
+
+		if role != "admin" {
+			if _, err := tx.Exec(ctx,
+				`UPDATE accounts SET role = 'admin', updated_at = now() WHERE id = $1::uuid`,
+				result.AccountID); err != nil {
+				return SyncAdminResult{}, fmt.Errorf("promote account to admin: %w", err)
+			}
+			result.Promoted = true
+			if err := writeAdminAudit(ctx, tx, result.AccountID, "account.bootstrap_promote",
+				"将已有账号提升为管理员（admin set-password）", username, "info", map[string]any{
+					"source": "admin_set_password",
+				}); err != nil {
+				return SyncAdminResult{}, err
+			}
+		}
+
+		if displayName != currentDisplay {
+			if _, err := tx.Exec(ctx,
+				`UPDATE accounts SET display_name = $2, updated_at = now() WHERE id = $1::uuid`,
+				result.AccountID, displayName); err != nil {
+				return SyncAdminResult{}, fmt.Errorf("update admin display name: %w", err)
+			}
+			result.DisplayNameUpdated = true
+		}
+
+		var storedHash string
+		credErr := tx.QueryRow(ctx, `
+			SELECT password_hash FROM credentials
+			WHERE account_id = $1::uuid AND provider = 'password'`, result.AccountID).Scan(&storedHash)
+
+		needsReset := false
+		switch {
+		case credErr == nil:
+			ok, verifyErr := auth.VerifyPassword(storedHash, in.Password)
+			// A malformed stored hash cannot match any password; treat it as a
+			// required rotation instead of failing the deploy.
+			needsReset = verifyErr != nil || !ok
+		case errors.Is(credErr, pgx.ErrNoRows):
+			needsReset = true
+		default:
+			return SyncAdminResult{}, fmt.Errorf("load admin credential: %w", credErr)
+		}
+
+		if needsReset {
+			if _, err := tx.Exec(ctx, `
+				INSERT INTO credentials (account_id, provider, password_hash, expires_at)
+				VALUES ($1::uuid, 'password', $2, NULL)
+				ON CONFLICT (account_id, provider) DO UPDATE
+				SET password_hash = EXCLUDED.password_hash,
+				    expires_at = NULL,
+				    updated_at = now()`, result.AccountID, passwordHash); err != nil {
+				return SyncAdminResult{}, fmt.Errorf("upsert admin credential: %w", err)
+			}
+			// The env value is the operator-known credential: leave the forced
+			// initial-password flow so the next login is not gated.
+			if _, err := tx.Exec(ctx, `
+				UPDATE accounts
+				SET must_change_password = false,
+				    initial_password_expires_at = NULL,
+				    updated_at = now()
+				WHERE id = $1::uuid`, result.AccountID); err != nil {
+				return SyncAdminResult{}, fmt.Errorf("clear initial password flags: %w", err)
+			}
+			// Credential rotation invalidates every live browser session and
+			// every personal access token issued to the account.
+			sessionsTag, err := tx.Exec(ctx,
+				`DELETE FROM sessions WHERE account_id = $1::uuid`, result.AccountID)
+			if err != nil {
+				return SyncAdminResult{}, fmt.Errorf("revoke admin sessions: %w", err)
+			}
+			result.SessionsRevoked = sessionsTag.RowsAffected()
+			tokensTag, err := tx.Exec(ctx, `
+				UPDATE api_tokens SET revoked_at = now()
+				WHERE account_id = $1::uuid AND revoked_at IS NULL`, result.AccountID)
+			if err != nil {
+				return SyncAdminResult{}, fmt.Errorf("revoke admin API tokens: %w", err)
+			}
+			result.APITokensRevoked = tokensTag.RowsAffected()
+			result.PasswordReset = true
+
+			if err := writeAdminAudit(ctx, tx, result.AccountID, "password.reset",
+				"重置管理员密码（admin set-password）", username, "warning", map[string]any{
+					"source":             "admin_set_password",
+					"revokedSessions":    result.SessionsRevoked,
+					"revokedApiTokens":   result.APITokensRevoked,
+					"displayNameUpdated": result.DisplayNameUpdated,
+				}); err != nil {
+				return SyncAdminResult{}, err
+			}
+		} else if result.DisplayNameUpdated {
+			if err := writeAdminAudit(ctx, tx, result.AccountID, "account.admin_sync",
+				"同步管理员资料（admin set-password）", username, "info", map[string]any{
+					"source": "admin_set_password",
+				}); err != nil {
+				return SyncAdminResult{}, err
+			}
+		}
+
+	default:
+		return SyncAdminResult{}, fmt.Errorf("insert admin account: %w", err)
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return SyncAdminResult{}, fmt.Errorf("commit admin sync transaction: %w", err)
+	}
+	result.Username = username
+	return result, nil
+}
+
 func validateDisplayName(name string) error {
 	if n := utf8.RuneCountInString(name); n < 1 || n > 64 {
 		return fmt.Errorf("bootstrap: display name must be 1-64 characters, got %d", n)
@@ -155,6 +358,29 @@ func writeAudit(ctx context.Context, tx pgx.Tx, accountID, eventType, summary, a
 		VALUES ($1::uuid, 'bootstrap', $2, 'account', $1, $3, 'info', $4::jsonb)`,
 		accountID, eventType, summary, string(meta)); err != nil {
 		return fmt.Errorf("write bootstrap audit event: %w", err)
+	}
+	return nil
+}
+
+// writeAdminAudit appends an admin sync/reset audit event inside the caller's
+// transaction. meta must never contain a password or credential hash.
+func writeAdminAudit(ctx context.Context, tx pgx.Tx, accountID, eventType, summary, username, severity string, meta map[string]any) error {
+	payload := make(map[string]any, len(meta)+2)
+	for k, v := range meta {
+		payload[k] = v
+	}
+	payload["username"] = username
+	payload["role"] = "admin"
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return fmt.Errorf("encode admin audit meta: %w", err)
+	}
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO audit_events (account_id, actor_name, event_type, target_kind,
+		                          target_id, summary, severity, meta)
+		VALUES ($1::uuid, 'admin-cli', $2, 'account', $1, $3, $4, $5::jsonb)`,
+		accountID, eventType, summary, severity, string(raw)); err != nil {
+		return fmt.Errorf("write admin audit event: %w", err)
 	}
 	return nil
 }

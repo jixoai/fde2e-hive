@@ -19,7 +19,9 @@
     "api:test": "cd server && go test ./... -count=1",
     "api:migrate": "cd server && go run ./cmd/hive migrate",
     "api:spec": "cd server && go run ./cmd/hive spec emit",
-    "api:spec:check": "cd server && go run ./cmd/hive spec check"
+    "api:spec:check": "cd server && go run ./cmd/hive spec check",
+    "hive:env-check": "bash scripts/hive-env-check",
+    "hive:login": "bash scripts/hive-login.sh"
   },
   "devDependencies": {
     "vite-plus": "^1.4.0"

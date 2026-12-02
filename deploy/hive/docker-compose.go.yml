@@ -323,3 +323,29 @@ services:
       options:
         max-size: "10m"
         max-file: "3"
+
+  # 一次性管理员凭据同步（deploy-go.sh 部署后调用；不随 `up -d` 启动）。
+  # 用独立 profile/service 承载 HIVE_ADMIN_*，避免常驻 api 容器持有管理员明文口令。
+  admin-sync:
+    image: fde2e/hive:${HIVE_IMAGE_TAG:-local}
+    profiles: ["ops"]
+    restart: "no"
+    depends_on:
+      pg:
+        condition: service_healthy
+    environment:
+      HIVE_ENV: production
+      DATABASE_URL: postgres://hive:${POSTGRES_PASSWORD:?}@pg:5432/hive
+      HIVE_ADMIN_USERNAME: ${HIVE_ADMIN_USERNAME:-}
+      HIVE_ADMIN_PASSWORD: ${HIVE_ADMIN_PASSWORD:-}
+      HIVE_ADMIN_DISPLAY_NAME: ${HIVE_ADMIN_DISPLAY_NAME:-}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+    command: ["admin", "set-password"]
+    mem_limit: 64m
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"

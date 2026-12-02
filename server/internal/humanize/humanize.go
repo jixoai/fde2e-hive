@@ -117,6 +117,7 @@ var eventTypeLabels = map[string]string{
 	"account.sub.create":             "开通子账号",
 	"account.bootstrap_admin":        "创建首个管理员",
 	"account.bootstrap_promote":      "提升为管理员",
+	"account.admin_sync":             "同步管理员资料",
 	"capability.grant":               "授予能力",
 	"capability.revoke":              "回收能力",
 	"settings.update":                "更新注册策略",

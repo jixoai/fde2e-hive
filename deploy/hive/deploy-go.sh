@@ -1,12 +1,19 @@
 #!/usr/bin/env bash
-# Hive Go 生产发布：本机构建 → 投递镜像/前端 → 服务器只 load/up。
+# Hive Go 生产发布：本机构建 → 投递镜像/前端/env → 服务器只 load/up。
 #
 # 用法（仓库根）：
-#   bash deploy/hive/deploy-go.sh [--skip-web]
+#   bash deploy/hive/deploy-go.sh [--skip-web] [--env-file PATH]
+#
+# env 解析（显式覆盖 → 工作区 ../../fde2e-hive-v0/.env → 子仓 .env）：
+#   HIVE_ENV_FILE=/path/to/.env  或  --env-file /path/to/.env
+# 部署前用 scripts/hive-env-check 校验必需键/字段格式（只输出脱敏摘要）；服务器旧
+# env 备份为 /opt/fde2e/hive/.env.pre-deploy.<stamp>（0600），新 env 以 0600 投递；
+# 启动/健康检查失败自动恢复旧 env 并重启。日志/命令/输出均不回显 env 内容。
 #
 # 前置：ssh 别名可达（默认 fde2e-cloud，可用 SERVER_SSH_ALIAS 覆盖）、本机 docker/Go/pnpm。
-# 不触碰：数据库 schema（迁移随镜像内嵌，`hive migrate` 由手工窗口执行）、其它产品容器。
+# 不触碰：数据库 schema（迁移随镜像内嵌）、其它产品容器。
 set -euo pipefail
+umask 077
 
 SSH_ALIAS=${SERVER_SSH_ALIAS:-fde2e-cloud}
 ROOT=/opt/fde2e/hive
@@ -14,11 +21,72 @@ WWW=/opt/1panel/apps/openresty/openresty/www/hive/web
 TAG=${HIVE_TAG:-go-$(date +%Y%m%d%H%M)}
 REPO_ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 SKIP_WEB=0
-[[ "${1:-}" == "--skip-web" ]] && SKIP_WEB=1
+ENV_FILE_OVERRIDE=""
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --skip-web)
+      SKIP_WEB=1
+      shift
+      ;;
+    --env-file)
+      [ $# -ge 2 ] || { echo "deploy-go: --env-file needs a path" >&2; exit 2; }
+      ENV_FILE_OVERRIDE=$2
+      shift 2
+      ;;
+    --env-file=*)
+      ENV_FILE_OVERRIDE=${1#--env-file=}
+      shift
+      ;;
+    -h|--help)
+      sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'
+      exit 0
+      ;;
+    *)
+      echo "deploy-go: unknown argument: $1" >&2
+      exit 2
+      ;;
+  esac
+done
+
+resolve_env_file() {
+  if [ -n "$ENV_FILE_OVERRIDE" ]; then
+    printf '%s\n' "$ENV_FILE_OVERRIDE"
+    return 0
+  fi
+  if [ -n "${HIVE_ENV_FILE:-}" ]; then
+    printf '%s\n' "$HIVE_ENV_FILE"
+    return 0
+  fi
+  local candidate="${REPO_ROOT}/../../fde2e-hive-v0/.env"
+  if [ -f "$candidate" ]; then
+    printf '%s\n' "$candidate"
+    return 0
+  fi
+  printf '%s\n' "${REPO_ROOT}/.env"
+}
+
+ENV_FILE=$(resolve_env_file)
+if [ ! -f "$ENV_FILE" ]; then
+  echo "deploy-go: env file not found: $ENV_FILE" >&2
+  echo "deploy-go: set HIVE_ENV_FILE / --env-file, or create ../../fde2e-hive-v0/.env" >&2
+  exit 1
+fi
+if ! chmod 600 "$ENV_FILE" 2>/dev/null; then
+  echo "deploy-go: cannot set 0600 on $ENV_FILE (check ownership)" >&2
+  exit 1
+fi
+ENV_MODE=$(stat -f %Lp "$ENV_FILE" 2>/dev/null || stat -c %a "$ENV_FILE")
+if [ "$ENV_MODE" != "600" ]; then
+  echo "deploy-go: local env mode=$ENV_MODE, want 600" >&2
+  exit 1
+fi
 
 rssh() { ssh -o BatchMode=yes "$SSH_ALIAS" "$@"; }
 
 echo "== preflight =="
+echo "env file: $ENV_FILE (600)"
+bash "$REPO_ROOT/scripts/hive-env-check" --env-file "$ENV_FILE" --quiet
 rssh 'sudo -n docker ps --format "{{.Names}}" | grep -q fde2e-hive-pg' || { echo "production pg not running"; exit 1; }
 
 echo "== build (linux/amd64) =="
@@ -39,7 +107,7 @@ CMD ["serve"]
 EOF
 (cd /tmp/hive-image-ctx && docker build --platform linux/amd64 -t "fde2e/hive:$TAG" .)
 
-if [[ "$SKIP_WEB" == 0 ]]; then
+if [ "$SKIP_WEB" = 0 ]; then
   echo "== build web =="
   cd "$REPO_ROOT"
   pnpm --filter @fde2e-hive/web build
@@ -54,17 +122,59 @@ scp -q "$REPO_ROOT/deploy/hive/tcp-dnat.sh" "$SSH_ALIAS:/tmp/hive-tcp-dnat.sh"
 scp -q "$REPO_ROOT/deploy/hive/fde2e-hive-tcp-dnat.service" "$SSH_ALIAS:/tmp/hive-tcp-dnat.service"
 tar -czf "/tmp/hive-mail-src.tgz" -C "$REPO_ROOT/deploy/hive" mail nginx/mail.fde2e.com.conf
 scp -q "/tmp/hive-mail-src.tgz" "$SSH_ALIAS:/tmp/hive-mail-src.tgz"
-[[ "$SKIP_WEB" == 0 ]] && scp -q "/tmp/hive-web-$TAG.tgz" "$SSH_ALIAS:/tmp/hive-web-$TAG.tgz"
+[[ "$SKIP_WEB" = 0 ]] && scp -q "/tmp/hive-web-$TAG.tgz" "$SSH_ALIAS:/tmp/hive-web-$TAG.tgz"
+# env 经 ssh stdin 投递（不落 argv、不回显）；远端 umask 077 保证临时文件 600。
+rssh "umask 077; cat > /tmp/hive-env-$TAG" < "$ENV_FILE"
 
 echo "== switch =="
 rssh "sudo -n bash -s" <<REMOTE
 set -euo pipefail
+umask 077
 ROOT=$ROOT
 WWW=$WWW
 TAG=$TAG
 SKIP_WEB=$SKIP_WEB
+ENV_SRC=/tmp/hive-env-$TAG
+BACKUP_ENV=""
+DEPLOY_OK=0
+
+on_exit() {
+  rc=\$?
+  trap - EXIT
+  if [ "\$DEPLOY_OK" -ne 1 ]; then
+    echo "== deploy failed (rc=\$rc); env rollback =="
+    if [ -n "\$BACKUP_ENV" ] && sudo -n test -f "\$BACKUP_ENV"; then
+      sudo -n install -m 600 -o root -g root "\$BACKUP_ENV" "\$ROOT/.env"
+      echo "restored previous env: \$BACKUP_ENV"
+      if [ -d "\$ROOT/src/deploy/hive" ]; then
+        ( cd "\$ROOT/src/deploy/hive" && \
+          sudo -n env HIVE_IMAGE_TAG=\$TAG docker compose --env-file "\$ROOT/.env" -f docker-compose.go.yml up -d ) || true
+      fi
+    else
+      echo "no previous env backup (first deploy); server .env left as delivered"
+    fi
+  fi
+  sudo -n rm -f "\$ENV_SRC" || true
+  exit "\$rc"
+}
+trap on_exit EXIT
+
 cd \$ROOT/src/deploy/hive
 sudo -n install -m 644 /tmp/hive-compose-go.yml docker-compose.go.yml
+
+# env 单一来源：服务器旧文件先备份（600 root），新文件 600 投递；失败由 on_exit 回滚。
+STAMP=\$(date +%Y%m%d%H%M%S)
+if sudo -n test -f "\$ROOT/.env"; then
+  BACKUP_ENV="\$ROOT/.env.pre-deploy.\$STAMP"
+  sudo -n install -m 600 -o root -g root "\$ROOT/.env" "\$BACKUP_ENV"
+  echo "env backup: \$BACKUP_ENV"
+fi
+sudo -n install -m 600 -o root -g root "\$ENV_SRC" "\$ROOT/.env"
+sudo -n rm -f "\$ENV_SRC"
+ENV_MODE=\$(sudo -n stat -c '%a' "\$ROOT/.env")
+[ "\$ENV_MODE" = "600" ] || { echo "server env mode=\$ENV_MODE, want 600"; exit 1; }
+echo "server env installed (600)"
+
 FRPS_CHANGED=0
 if ! sudo -n cmp -s /tmp/hive-frps.toml ../tunnel/frps.toml; then
   sudo -n cp ../tunnel/frps.toml ../tunnel/frps.toml.pre-deploy
@@ -117,6 +227,11 @@ for i in \$(seq 1 60); do
 done
 echo "api=\$a site=\$s"
 [ "\$a" = 200 ] && [ "\$s" = 200 ]
+
+# 管理员凭据幂等同步（独立 ops profile；不进入常驻 api 容器环境）。
+echo "== admin sync =="
+sudo -n env HIVE_IMAGE_TAG=\$TAG docker compose --env-file \$ROOT/.env -f docker-compose.go.yml --profile ops run -T --rm --no-deps admin-sync </dev/null
+DEPLOY_OK=1
 REMOTE
 
 echo "== public smoke =="

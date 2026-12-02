@@ -10,6 +10,19 @@
 > 组件：PostgreSQL 17 + hive API（含 auth worker 面） + hive Web(SPA) + site.worker + webrtc.worker + tunnel.worker + 公共 TURN(coturn) + 生产 frps（官方通道）。
 > 纪律：只新增容器/回环端口/vhost；不触碰 omni/skills/console/relay/mgmt/bugsink 与 1Panel/frps。
 
+## 管理员登录（Owner 快速入口）
+
+- 登录地址：<https://hive.fde2e.com/login>
+- 默认用户名：`hiveowner`（由 env 的 `HIVE_ADMIN_USERNAME` 决定）
+- 密码：本地 `fde2e-hive-v0/.env` 的 `HIVE_ADMIN_PASSWORD`（脚本/日志不回显值）
+- 快速查看：在仓库根执行 `pnpm hive:login`（输出 URL、用户名、密码键名，不打印密码）
+- 校验配置：`pnpm hive:env-check`（输出脱敏摘要；必需键缺失/格式错误时退出非零）
+- 同步/重置：`bash deploy/hive/deploy-go.sh` 部署时幂等执行 `hive admin set-password`，
+  按 env 创建/提升/重置管理员并写审计；改密码 = 修改本地 env 的 `HIVE_ADMIN_PASSWORD`
+  后重新部署。
+- 管理员 env 是唯一来源：服务器 `/opt/fde2e/hive/.env` 由部署脚本生成（旧文件备份为
+  `.env.pre-deploy.<stamp>`，0600），不要直接编辑服务器文件。
+
 ## 0. 拓扑
 
 ```
@@ -132,10 +145,18 @@ sudo docker compose ... run --rm -T --no-deps \
   api node --env-file=/run/secrets/admin-initial apps/api/src/cli/bootstrap-admin.ts </dev/null
 ```
 
-## 2. 环境变量（/opt/fde2e/hive/.env，600）
+## 2. 环境变量（单一来源：本地 fde2e-hive-v0/.env，600）
 
-字段与生成方式见 `env.example`（初版可用 `pnpm init:env --server` 生成，见 §1）。要点：
+字段与生成方式见 `env.example`。本地唯一手写来源为工作区 `../../fde2e-hive-v0/.env`；
+`deploy-go.sh` 按 `HIVE_ENV_FILE`（或 `--env-file`）→ 工作区 `../../fde2e-hive-v0/.env`
+→ 子仓 `.env` 的顺序解析，部署前用 `scripts/hive-env-check` 校验必需键/格式（只输出
+脱敏摘要），把同一份 env 以 0600 投递到服务器 `/opt/fde2e/hive/.env`；旧文件备份为
+`/opt/fde2e/hive/.env.pre-deploy.<stamp>`（0600），启动/健康检查失败自动恢复。要点：
 
+- 管理员登录：`HIVE_ADMIN_USERNAME` / `HIVE_ADMIN_PASSWORD` / `HIVE_ADMIN_DISPLAY_NAME`
+  由部署幂等同步到数据库（`hive admin set-password`，写审计）；`HIVE_ADMIN_EMAIL` 为
+  联系邮箱，`MAIL_SYSTEM_FROM` 为系统邮件发件人。`pnpm hive:login` 只输出用户名与
+  密码键名，不打印密码值。登录入口见文首「管理员登录」。
 - `POSTGRES_PASSWORD`、`BETTER_AUTH_SECRET`、`SERVICE_SECRET`、`TURN_SECRET` 首次部署随机生成；
   `SERVICE_SECRET` 必须 api/site-worker/webrtc-worker 同值（auth worker 面同样用它验签服务请求）；
   `TURN_SECRET` 必须 coturn/worker 同值。
@@ -143,7 +164,8 @@ sudo docker compose ... run --rm -T --no-deps \
 - **TURN 限制模型＝只限带宽**（2026-11-12 裁决）：`accounts.turn_bandwidth_kbps` 预留＋共享令牌桶是唯一限制，
   签发凭证不限次数、并发 allocation 不限个数。`TURN_USER_QUOTA` / `TURN_DEFAULT_CONCURRENT_LIMIT`
   已废弃——旧 `.env` 保留这些键不会报错，也不再生效。
-- `HIVE_IMAGE_TAG` 由 deploy.sh 每次部署写入 `.env`（手工 `docker compose up` 与回滚按此 tag）。
+- `HIVE_IMAGE_TAG` 由 `deploy-go.sh` 以进程环境注入（不写入本地 env）；回滚镜像时用
+  `HIVE_TAG=<上一 tag> bash deploy/hive/deploy-go.sh --skip-web`。
 - `TRUST_PROXY=true` 仅在「只经 OpenResty 暴露」前提成立（本栈端口全部绑回环）。
 - `SITE_WORKER_BASE_URL=http://site-worker:8805`（容器网络，不是 127.0.0.1）。
 - `DB_POOL_MAX=10 / DB_INVITE_POOL_MAX=2 / REGISTRATION_CONCURRENCY=3`：2C4G 单实例连接预算。

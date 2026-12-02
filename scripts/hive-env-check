@@ -1,0 +1,359 @@
+#!/usr/bin/env bash
+# scripts/hive-env-check — validate the single-source Hive env without printing secrets.
+#
+# Usage (repo root):
+#   bash scripts/hive-env-check [--env-file PATH] [--quiet]
+#
+# Env file resolution (first hit wins):
+#   1. --env-file PATH
+#   2. HIVE_ENV_FILE
+#   3. <worktree>/../../fde2e-hive-v0/.env   (the main-repo submodule checkout)
+#   4. <worktree>/.env
+#
+# Output is a masked summary: only key names and non-sensitive values are shown.
+# Secret values (anything matching *PASSWORD*, *SECRET*, *TOKEN*, *KEY*) are
+# printed as ********(len=N). Exit code 0 = all required keys present and valid.
+set -euo pipefail
+umask 077
+
+REPO_ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+ENV_FILE=""
+QUIET=0
+
+usage() {
+  sed -n '2,20p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+}
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --env-file)
+      [ $# -ge 2 ] || { echo "hive-env-check: --env-file needs a path" >&2; exit 2; }
+      ENV_FILE=$2
+      shift 2
+      ;;
+    --env-file=*)
+      ENV_FILE=${1#--env-file=}
+      shift
+      ;;
+    --quiet|-q)
+      QUIET=1
+      shift
+      ;;
+    -h|--help)
+      usage
+      exit 0
+      ;;
+    *)
+      echo "hive-env-check: unknown argument: $1" >&2
+      usage >&2
+      exit 2
+      ;;
+  esac
+done
+
+resolve_env_file() {
+  if [ -n "$ENV_FILE" ]; then
+    printf '%s\n' "$ENV_FILE"
+    return 0
+  fi
+  if [ -n "${HIVE_ENV_FILE:-}" ]; then
+    printf '%s\n' "$HIVE_ENV_FILE"
+    return 0
+  fi
+  local candidate="${REPO_ROOT}/../../fde2e-hive-v0/.env"
+  if [ -f "$candidate" ]; then
+    printf '%s\n' "$candidate"
+    return 0
+  fi
+  printf '%s\n' "${REPO_ROOT}/.env"
+}
+
+ENV_FILE=$(resolve_env_file)
+ERRORS=0
+
+fail() {
+  ERRORS=$((ERRORS + 1))
+  printf '  FAIL %-28s %s\n' "$1" "$2"
+}
+
+ok_line() {
+  if [ "$QUIET" -eq 1 ]; then
+    return 0
+  fi
+  printf '  OK   %-28s %s\n' "$1" "$2"
+}
+
+is_sensitive() {
+  case "$1" in
+    *PASSWORD*|*PASS*|*SECRET*|*TOKEN*|*KEY*|*CREDENTIAL*|*PRIVATE*) return 0 ;;
+  esac
+  return 1
+}
+
+display_value() {
+  local key=$1 value=$2
+  if is_sensitive "$key"; then
+    printf '********(len=%d)' "${#value}"
+  else
+    printf '%s' "$value"
+  fi
+}
+
+# read_env_value returns 1 only when the key has no line at all; an empty value
+# is still "present" (some optional keys are intentionally empty).
+read_env_value() {
+  local key=$1 line value
+  line=$(grep -E "^[[:space:]]*${key}=" "$ENV_FILE" | tail -n 1 || true)
+  [ -n "$line" ] || return 1
+  value=${line#*=}
+  value=${value%$'\r'}
+  case "$value" in
+    \"*\") value=${value#\"}; value=${value%\"} ;;
+    \'*\') value=${value#\'}; value=${value%\'} ;;
+  esac
+  printf '%s' "$value"
+}
+
+key_present() {
+  local value
+  value=$(read_env_value "$1") || return 1
+  return 0
+}
+
+require_key() {
+  local key=$1 value
+  if ! value=$(read_env_value "$key"); then
+    fail "$key" "missing (required)"
+    return 0
+  fi
+  if [ -z "$value" ]; then
+    fail "$key" "empty (required)"
+    return 0
+  fi
+  ok_line "$key" "$(display_value "$key" "$value")"
+  return 0
+}
+
+require_any_secret() {
+  local first=${1:-} second=${2:-} value=""
+  if [ -n "$first" ] && value=$(read_env_value "$first") && [ -n "$value" ]; then
+    ok_line "$first" "$(display_value "$first" "$value")"
+    return 0
+  fi
+  if [ -n "$second" ] && value=$(read_env_value "$second") && [ -n "$value" ]; then
+    ok_line "$second" "$(display_value "$second" "$value")"
+    return 0
+  fi
+  fail "${first:-secret}" "missing (either $first or $second is required)"
+  return 0
+}
+
+check_min_len() {
+  local key=$1 min=$2 value
+  if ! value=$(read_env_value "$key"); then return 0; fi
+  if [ "${#value}" -lt "$min" ]; then
+    fail "$key" "must be at least $min characters (got ${#value})"
+  fi
+}
+
+check_integer() {
+  local key=$1 value
+  if ! value=$(read_env_value "$key"); then return 0; fi
+  [ -n "$value" ] || return 0
+  if ! printf '%s' "$value" | grep -qE '^[0-9]+$'; then
+    fail "$key" "must be an integer (got masked value)"
+  fi
+}
+
+check_port() {
+  local key=$1 value
+  if ! value=$(read_env_value "$key"); then return 0; fi
+  [ -n "$value" ] || return 0
+  if ! printf '%s' "$value" | grep -qE '^[0-9]+$' || [ "$value" -lt 1 ] || [ "$value" -gt 65535 ]; then
+    fail "$key" "must be a port between 1 and 65535"
+  fi
+}
+
+check_bool() {
+  local key=$1 value
+  if ! value=$(read_env_value "$key"); then return 0; fi
+  [ -n "$value" ] || return 0
+  case "$value" in
+    true|false|TRUE|FALSE|True|False) ;;
+    *) fail "$key" "must be true or false" ;;
+  esac
+}
+
+check_https_url() {
+  local key=$1 value
+  if ! value=$(read_env_value "$key"); then return 0; fi
+  [ -n "$value" ] || return 0
+  if ! printf '%s' "$value" | grep -qE '^https://[^[:space:]]+$'; then
+    fail "$key" "must be an https:// URL"
+  fi
+}
+
+check_optional_url() {
+  local key=$1 value
+  if ! value=$(read_env_value "$key"); then return 0; fi
+  [ -n "$value" ] || return 0
+  if ! printf '%s' "$value" | grep -qE '^https?://[^[:space:]]+$'; then
+    fail "$key" "must be an http(s):// URL"
+  fi
+}
+
+check_email() {
+  local key=$1 value
+  if ! value=$(read_env_value "$key"); then return 0; fi
+  [ -n "$value" ] || return 0
+  if ! printf '%s' "$value" | grep -qE '^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$'; then
+    fail "$key" "must be an email address"
+  fi
+}
+
+check_from_address() {
+  local key=$1 value addr
+  if ! value=$(read_env_value "$key"); then return 0; fi
+  [ -n "$value" ] || { fail "$key" "empty (required)"; return 0; }
+  addr=$value
+  case "$value" in
+    *'<'*'>'*) addr=$(printf '%s' "$value" | sed -n 's/.*<\([^>]*\)>.*/\1/p') ;;
+  esac
+  if ! printf '%s' "$addr" | grep -qE '^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$'; then
+    fail "$key" "must be an email or 'Name <email>'"
+  fi
+}
+
+file_mode() {
+  if stat -f %Lp "$1" >/dev/null 2>&1; then
+    stat -f %Lp "$1"
+  else
+    stat -c %a "$1"
+  fi
+}
+
+echo "hive-env-check: ${ENV_FILE}"
+if [ ! -f "$ENV_FILE" ]; then
+  echo "hive-env-check: env file not found (set HIVE_ENV_FILE or --env-file)" >&2
+  exit 1
+fi
+MODE=$(file_mode "$ENV_FILE")
+if [ "$MODE" != "600" ]; then
+  fail "$ENV_FILE" "permissions are ${MODE}, want 600"
+else
+  ok_line "file-mode" "600"
+fi
+
+echo "-- required --"
+require_key POSTGRES_PASSWORD
+require_any_secret BETTER_AUTH_SECRET AUTH_SECRET
+require_key SERVICE_SECRET
+require_key TUNNEL_SERVICE_SECRET
+require_key TURN_SECRET
+require_key TURN_EXTERNAL_IP
+require_key FRPS_PLUGIN_SECRET
+require_key FRPS_ADMIN_PASSWORD
+require_key MAIL_ADMIN_PASSWORD
+require_key HIVE_ADMIN_USERNAME
+require_key HIVE_ADMIN_PASSWORD
+require_key HIVE_ADMIN_DISPLAY_NAME
+require_key HIVE_ADMIN_EMAIL
+require_key MAIL_SYSTEM_FROM
+
+echo "-- formats --"
+check_min_len POSTGRES_PASSWORD 16
+check_min_len BETTER_AUTH_SECRET 32
+check_min_len AUTH_SECRET 32
+check_min_len SERVICE_SECRET 32
+check_min_len TUNNEL_SERVICE_SECRET 32
+check_min_len TURN_SECRET 16
+check_min_len FRPS_PLUGIN_SECRET 16
+check_min_len FRPS_ADMIN_PASSWORD 16
+check_min_len MAIL_ADMIN_PASSWORD 16
+
+ADMIN_USER=$(read_env_value HIVE_ADMIN_USERNAME || read_env_value ADMIN_USERNAME || true)
+if [ -n "${ADMIN_USER:-}" ] && ! printf '%s' "$ADMIN_USER" | grep -qE '^[a-z0-9]{3,30}$'; then
+  fail "HIVE_ADMIN_USERNAME" "must match ^[a-z0-9]{3,30}$ (normalized lowercase)"
+fi
+ADMIN_PW=$(read_env_value HIVE_ADMIN_PASSWORD || read_env_value ADMIN_PASSWORD || true)
+if [ -n "${ADMIN_PW:-}" ]; then
+  if [ "${#ADMIN_PW}" -lt 10 ] || [ "${#ADMIN_PW}" -gt 128 ]; then
+    fail "HIVE_ADMIN_PASSWORD" "length must be 10-128 (got ${#ADMIN_PW})"
+  fi
+  if printf '%s' "$ADMIN_PW" | LC_ALL=C grep -q '[[:cntrl:]]'; then
+    fail "HIVE_ADMIN_PASSWORD" "must not contain control characters"
+  fi
+fi
+unset ADMIN_PW ADMIN_USER
+
+check_email HIVE_ADMIN_EMAIL
+check_from_address MAIL_SYSTEM_FROM
+check_https_url BETTER_AUTH_URL
+check_https_url MAIL_WEBMAIL_URL
+check_optional_url BUGSINK_URL
+check_optional_url SKILLS_PUBLIC_URL
+check_optional_url SKILLS_ADMIN_URL
+
+WEB_ORIGINS_VALUE=$(read_env_value WEB_ORIGINS || true)
+if [ -n "${WEB_ORIGINS_VALUE:-}" ]; then
+  OLD_IFS=$IFS
+  IFS=','
+  for origin in $WEB_ORIGINS_VALUE; do
+    origin=$(printf '%s' "$origin" | tr -d ' ')
+    [ -n "$origin" ] || continue
+    if ! printf '%s' "$origin" | grep -qE '^https://[^[:space:]]+$'; then
+      fail "WEB_ORIGINS" "contains a non-https origin"
+      break
+    fi
+  done
+  IFS=$OLD_IFS
+fi
+unset WEB_ORIGINS_VALUE
+
+for key in \
+  HIVE_PG_PORT HIVE_API_PORT HIVE_SITE_PORT HIVE_WEBRTC_PORT HIVE_TUNNEL_PORT \
+  HIVE_MAIL_ADMIN_PORT HIVE_WEBMAIL_PORT TURN_PORT TURN_RELAY_MIN_PORT TURN_RELAY_MAX_PORT \
+  TUNNEL_FRPS_SERVER_PORT FRPS_BIND_PORT FRPS_ADMIN_PORT MAIL_RELAY_PORT; do
+  check_port "$key"
+done
+for key in \
+  TURN_TOTAL_QUOTA TUNNEL_MAX_ACTIVE_CHANNELS TUNNEL_DAILY_CREATE_LIMIT TUNNEL_DEFAULT_EXPIRES_DAYS \
+  MAIL_DEFAULT_QUOTA_BYTES MAIL_MAX_QUOTA_BYTES DB_POOL_MAX DB_INVITE_POOL_MAX REGISTRATION_CONCURRENCY; do
+  check_integer "$key"
+done
+for key in TRUST_PROXY MAIL_AUTO_PROVISION TUNNEL_TCP_ENABLED; do
+  check_bool "$key"
+done
+
+echo "-- optional (present) --"
+TOTAL_KEYS=0
+while IFS= read -r key; do
+  [ -n "$key" ] || continue
+  TOTAL_KEYS=$((TOTAL_KEYS + 1))
+  case "$key" in
+    POSTGRES_PASSWORD|BETTER_AUTH_SECRET|AUTH_SECRET|SERVICE_SECRET|TUNNEL_SERVICE_SECRET|TURN_SECRET|FRPS_PLUGIN_SECRET|FRPS_ADMIN_PASSWORD|MAIL_ADMIN_PASSWORD|HIVE_ADMIN_PASSWORD|HIVE_ADMIN_USERNAME|HIVE_ADMIN_DISPLAY_NAME|HIVE_ADMIN_EMAIL|MAIL_SYSTEM_FROM) continue ;;
+  esac
+  value=$(read_env_value "$key" || true)
+  ok_line "$key" "$(display_value "$key" "$value")"
+done < <(awk -F= '/^[[:space:]]*[A-Za-z_][A-Za-z0-9_]*=/{gsub(/^[[:space:]]+/,"",$1); print $1}' "$ENV_FILE" | sort -u)
+
+LOGIN_ORIGIN=${HIVE_LOGIN_URL:-$(read_env_value BETTER_AUTH_URL || true)}
+[ -n "${LOGIN_ORIGIN:-}" ] || LOGIN_ORIGIN=https://hive.fde2e.com
+LOGIN_ORIGIN=${LOGIN_ORIGIN%/}
+LOGIN_USER=$(read_env_value HIVE_ADMIN_USERNAME || read_env_value ADMIN_USERNAME || true)
+if key_present HIVE_ADMIN_PASSWORD; then
+  LOGIN_PW_KEY=HIVE_ADMIN_PASSWORD
+elif key_present ADMIN_PASSWORD; then
+  LOGIN_PW_KEY=ADMIN_PASSWORD
+else
+  LOGIN_PW_KEY=HIVE_ADMIN_PASSWORD
+fi
+
+echo "-- summary --"
+echo "  keys=${TOTAL_KEYS} required=14 errors=${ERRORS}"
+echo "  login=${LOGIN_ORIGIN}/login username=${LOGIN_USER:-<unset>} password_key=${LOGIN_PW_KEY}"
+if [ "$ERRORS" -ne 0 ]; then
+  echo "hive-env-check: FAILED (${ERRORS} error(s)); fix the keys above" >&2
+  exit 1
+fi
+echo "hive-env-check: OK"

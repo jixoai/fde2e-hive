@@ -3,6 +3,7 @@
 //	hive serve            start the HTTP API (D1: health probes only)
 //	hive migrate          apply embedded schema migrations
 //	hive bootstrap-admin  create (or promote) the first administrator
+//	hive admin set-password  create, promote or reset the administrator (idempotent)
 //	hive healthcheck      probe /healthz (distroless-safe container healthcheck)
 //	hive version          print build information
 package main
@@ -63,6 +64,7 @@ func newRootCmd() *cobra.Command {
 		newServeCmd(),
 		newMigrateCmd(),
 		newBootstrapAdminCmd(),
+		newAdminCmd(),
 		newSpecCmd(),
 		newVersionCmd(),
 		newHealthcheckCmd(),
