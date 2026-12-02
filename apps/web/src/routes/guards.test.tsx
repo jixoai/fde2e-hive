@@ -24,6 +24,8 @@ const ME: MeResponse = {
   },
   mustChangePassword: false,
   capabilities: [],
+  primaryEmail: "admin1@fde2e.com",
+  emails: [],
 };
 
 function meResponse(body: MeResponse | { code: string; message: string }, status = 200): Response {

@@ -6,6 +6,8 @@
 import { useId, useState } from "react";
 import {
   ExternalLinkIcon,
+  EyeIcon,
+  EyeOffIcon,
   KeyRoundIcon,
   MailIcon,
   RefreshCwIcon,
@@ -38,6 +40,7 @@ import {
 import { Field, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Progress } from "@/components/ui/progress";
+import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ApiError, type Mailbox } from "@/lib/api";
 import { CapabilityGate, useCapabilities } from "@/lib/capability-gate";
@@ -52,6 +55,10 @@ export function MailPage() {
   const passwordId = useId();
   const [resetOpen, setResetOpen] = useState(false);
   const [currentPassword, setCurrentPassword] = useState("");
+  const [mode, setMode] = useState<"follow_hive" | "random" | "manual">("follow_hive");
+  const [newPassword, setNewPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
   const [secret, setSecret] = useState<string | null>(null);
 
   const notFound = mail.error instanceof ApiError && mail.error.code === "E_MAIL_NOT_FOUND";
@@ -61,7 +68,7 @@ export function MailPage() {
       <PageHeader
         eyebrow="账户"
         title="工作邮箱"
-        description="你的公司邮箱地址、配额与客户端设置。邮箱密码与 Hive 登录密码分离。"
+        description="你的公司邮箱地址、配额与客户端设置。邮箱密码默认与 Hive 登录密码同步，也可设为独立密码。"
         actions={
           <Button variant="outline" size="sm" onClick={() => void mail.refetch()}>
             <RefreshCwIcon data-icon="inline-start" />
@@ -108,15 +115,23 @@ export function MailPage() {
           setResetOpen(open);
           if (!open) {
             setCurrentPassword("");
+            setMode("follow_hive");
+            setNewPassword("");
+            setConfirmPassword("");
+            setShowPassword(false);
             reset.reset();
           }
         }}
       >
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>重置邮箱密码</DialogTitle>
+            <DialogTitle>设置邮箱密码</DialogTitle>
             <DialogDescription>
-              先验证当前 Hive 登录密码；新邮箱密码只显示一次，请立即复制保存。
+              {mode === "follow_hive"
+                ? "验证当前 Hive 密码后，邮箱密码将与 Hive 登录密码保持同步。"
+                : mode === "random"
+                  ? "生成一次性随机邮箱密码；关闭后无法再次查看。"
+                  : "手动设置独立邮箱密码；Hive 改密不会覆盖它。"}
             </DialogDescription>
           </DialogHeader>
           <Field>
@@ -129,6 +144,70 @@ export function MailPage() {
               onChange={(event) => setCurrentPassword(event.target.value)}
             />
           </Field>
+          <Field>
+            <FieldLabel>密码模式</FieldLabel>
+            <RadioGroup
+              value={mode}
+              onValueChange={(value) => setMode(value as "follow_hive" | "random" | "manual")}
+              aria-label="邮箱密码模式"
+            >
+              <label className="flex items-start gap-2 rounded-lg border p-3 text-sm">
+                <RadioGroupItem value="follow_hive" className="mt-0.5" />
+                <span>
+                  <span className="font-medium">与 Hive 密码同步（推荐）</span>
+                  <span className="block text-muted-foreground">同一个密码登录 Hive 与 Webmail/IMAP。</span>
+                </span>
+              </label>
+              <label className="flex items-start gap-2 rounded-lg border p-3 text-sm">
+                <RadioGroupItem value="manual" className="mt-0.5" />
+                <span>
+                  <span className="font-medium">手动设置独立密码</span>
+                  <span className="block text-muted-foreground">设置后不再跟随 Hive 改密。</span>
+                </span>
+              </label>
+              <label className="flex items-start gap-2 rounded-lg border p-3 text-sm">
+                <RadioGroupItem value="random" className="mt-0.5" />
+                <span>
+                  <span className="font-medium">生成随机密码</span>
+                  <span className="block text-muted-foreground">只显示一次，之后不再跟随 Hive。</span>
+                </span>
+              </label>
+            </RadioGroup>
+          </Field>
+          {mode === "manual" ? (
+            <>
+              <Field>
+                <FieldLabel htmlFor={`${passwordId}-new`}>新邮箱密码</FieldLabel>
+                <Input
+                  id={`${passwordId}-new`}
+                  type={showPassword ? "text" : "password"}
+                  autoComplete="new-password"
+                  value={newPassword}
+                  onChange={(event) => setNewPassword(event.target.value)}
+                />
+              </Field>
+              <Field>
+                <FieldLabel htmlFor={`${passwordId}-confirm`}>确认新邮箱密码</FieldLabel>
+                <Input
+                  id={`${passwordId}-confirm`}
+                  type={showPassword ? "text" : "password"}
+                  autoComplete="new-password"
+                  value={confirmPassword}
+                  onChange={(event) => setConfirmPassword(event.target.value)}
+                />
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  className="w-fit px-0"
+                  onClick={() => setShowPassword((value) => !value)}
+                >
+                  {showPassword ? <EyeOffIcon data-icon="inline-start" /> : <EyeIcon data-icon="inline-start" />}
+                  {showPassword ? "隐藏密码" : "显示密码"}
+                </Button>
+              </Field>
+            </>
+          ) : null}
           {reset.error ? (
             <p className="text-sm text-destructive">{reset.error.message}</p>
           ) : null}
@@ -137,22 +216,38 @@ export function MailPage() {
               取消
             </Button>
             <Button
-              disabled={reset.isPending || currentPassword.length < 10}
+              disabled={
+                reset.isPending ||
+                currentPassword.length < 10 ||
+                (mode === "manual" &&
+                  (newPassword.length < 10 || newPassword !== confirmPassword))
+              }
               onClick={() => {
                 reset.mutate(
-                  { currentPassword },
+                  {
+                    currentPassword,
+                    mode,
+                    newPassword: mode === "manual" ? newPassword : undefined,
+                    confirmPassword: mode === "manual" ? confirmPassword : undefined,
+                  },
                   {
                     onSuccess: (result) => {
-                      setSecret(result.password);
+                      if (result.password) setSecret(result.password);
                       setResetOpen(false);
                       setCurrentPassword("");
-                      toast.success("邮箱密码已重置");
+                      setNewPassword("");
+                      setConfirmPassword("");
+                      toast.success(
+                        result.passwordFollowsHive
+                          ? "邮箱密码已同步为 Hive 密码"
+                          : "邮箱密码已更新",
+                      );
                     },
                   },
                 );
               }}
             >
-              {reset.isPending ? "重置中…" : "重置密码"}
+              {reset.isPending ? "处理中…" : "保存"}
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -164,7 +259,7 @@ export function MailPage() {
           if (!open) setSecret(null);
         }}
         title="邮箱密码已重置"
-        description="用下面的密码登录网页邮箱或配置 IMAP/SMTP；Hive 登录密码不受影响。"
+        description="用下面的密码登录网页邮箱或配置 IMAP/SMTP；它现在是一份独立邮箱密码，不再跟随 Hive 改密。"
         fields={[{ label: "邮箱密码", value: secret ?? "" }]}
       />
     </div>
@@ -253,7 +348,7 @@ function MailContent({
               disabled={resetDisabled || mailbox.status !== "active"}
             >
               <KeyRoundIcon data-icon="inline-start" />
-              重置邮箱密码
+              设置邮箱密码
             </Button>
           </div>
           <div className="flex flex-col gap-1.5">
@@ -266,15 +361,16 @@ function MailContent({
               已用 {formatBytes(mailbox.usedBytes)} / {formatBytes(mailbox.quotaBytes)}（{percent}%）
             </p>
           </div>
-          {mailbox.passwordSetAt ? (
-            <p className="text-xs text-muted-foreground">
-              最近重置：{new Date(mailbox.passwordSetAt).toLocaleString()}
-            </p>
-          ) : (
-            <p className="text-xs text-muted-foreground">
-              还没有可用邮箱密码；请点「重置邮箱密码」获取一次。
-            </p>
-          )}
+          <p className="text-xs text-muted-foreground">
+            {mailbox.passwordFollowsHive
+              ? "邮箱密码与 Hive 登录密码同步"
+              : "独立邮箱密码（不再跟随 Hive 改密）"}
+            {mailbox.passwordSetAt
+              ? ` · 最近更新：${new Date(mailbox.passwordSetAt).toLocaleString()}`
+              : mailbox.passwordFollowsHive
+                ? " · 下次 Hive 登录后自动同步"
+                : ""}
+          </p>
         </CardContent>
       </Card>
 

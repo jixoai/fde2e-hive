@@ -14,6 +14,7 @@ import (
 	"errors"
 	"net/http"
 	"regexp"
+	"strings"
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -187,24 +188,25 @@ type mailAliasDTO struct {
 }
 
 type mailboxDTO struct {
-	ID               string              `json:"id"`
-	Address          string              `json:"address"`
-	LocalPart        string              `json:"localPart"`
-	Domain           string              `json:"domain"`
-	OwnerType        string              `json:"ownerType"`
-	OwnerAccountID   *string             `json:"ownerAccountId"`
-	OwnerRef         *string             `json:"ownerRef"`
-	OwnerUsername    *string             `json:"ownerUsername"`
-	OwnerDisplayName *string             `json:"ownerDisplayName"`
-	DisplayName      string              `json:"displayName"`
-	Status           string              `json:"status"`
-	QuotaBytes       int64               `json:"quotaBytes"`
-	UsedBytes        int64               `json:"usedBytes"`
-	PasswordSetAt    *time.Time          `json:"passwordSetAt"`
-	CreatedAt        time.Time           `json:"createdAt"`
-	WebmailURL       string              `json:"webmailUrl,omitempty"`
-	Aliases          []mailAliasDTO      `json:"aliases,omitempty"`
-	Client           *mailClientSettings `json:"client,omitempty"`
+	ID                  string              `json:"id"`
+	Address             string              `json:"address"`
+	LocalPart           string              `json:"localPart"`
+	Domain              string              `json:"domain"`
+	OwnerType           string              `json:"ownerType"`
+	OwnerAccountID      *string             `json:"ownerAccountId"`
+	OwnerRef            *string             `json:"ownerRef"`
+	OwnerUsername       *string             `json:"ownerUsername"`
+	OwnerDisplayName    *string             `json:"ownerDisplayName"`
+	DisplayName         string              `json:"displayName"`
+	Status              string              `json:"status"`
+	QuotaBytes          int64               `json:"quotaBytes"`
+	UsedBytes           int64               `json:"usedBytes"`
+	PasswordSetAt       *time.Time          `json:"passwordSetAt"`
+	PasswordFollowsHive bool                `json:"passwordFollowsHive"`
+	CreatedAt           time.Time           `json:"createdAt"`
+	WebmailURL          string              `json:"webmailUrl,omitempty"`
+	Aliases             []mailAliasDTO      `json:"aliases,omitempty"`
+	Client              *mailClientSettings `json:"client,omitempty"`
 }
 
 // ---------------------------------------------------------------------------
@@ -218,14 +220,22 @@ type mailMeOutput struct {
 type mailResetPasswordInput struct {
 	Body struct {
 		CurrentPassword string `json:"currentPassword" minLength:"10" maxLength:"128" doc:"当前 Hive 登录密码"`
+		Mode            string `json:"mode,omitempty" doc:"follow_hive | random | manual（缺省 random）"`
+		NewPassword     string `json:"newPassword,omitempty" doc:"manual 模式的新邮箱密码（10-128 位）"`
+		ConfirmPassword string `json:"confirmPassword,omitempty" doc:"manual 模式再次输入新邮箱密码"`
 	}
 }
 
+type mailResetPasswordResponse struct {
+	OK                  bool       `json:"ok"`
+	Mode                string     `json:"mode" enum:"follow_hive,random,manual"`
+	Password            string     `json:"password,omitempty" doc:"random 模式的一次性明文；其它模式不返回"`
+	PasswordSetAt       *time.Time `json:"passwordSetAt,omitempty"`
+	PasswordFollowsHive bool       `json:"passwordFollowsHive" doc:"true＝邮箱密码与 Hive 登录密码保持同步"`
+}
+
 type mailResetPasswordOutput struct {
-	Body struct {
-		Password      string    `json:"password"`
-		PasswordSetAt time.Time `json:"passwordSetAt"`
-	}
+	Body mailResetPasswordResponse
 }
 
 type adminMailboxesInput struct {
@@ -288,14 +298,28 @@ type adminMailboxDeleteInput struct {
 }
 
 type adminMailboxPasswordResetInput struct {
-	ID string `path:"id"`
+	ID   string `path:"id"`
+	Body *struct {
+		Mode            string `json:"mode,omitempty" doc:"random | manual（缺省 random；管理员不可用 follow_hive）"`
+		NewPassword     string `json:"newPassword,omitempty" doc:"manual 模式的新邮箱密码（10-128 位）"`
+		ConfirmPassword string `json:"confirmPassword,omitempty"`
+	}
 }
 
 type adminMailboxPasswordResetOutput struct {
 	Body struct {
-		Password string `json:"password"`
+		OK                  bool   `json:"ok"`
+		Mode                string `json:"mode" enum:"random,manual"`
+		Password            string `json:"password,omitempty" doc:"random 模式的一次性明文；manual 不返回"`
+		PasswordFollowsHive bool   `json:"passwordFollowsHive"`
 	}
 }
+
+const (
+	mailPasswordModeFollowHive = "follow_hive"
+	mailPasswordModeRandom     = "random"
+	mailPasswordModeManual     = "manual"
+)
 
 type adminAliasesInput struct {
 	MailboxID string `query:"mailboxId" doc:"邮箱 id"`
@@ -426,13 +450,48 @@ func (a *api) mailResetOwnPassword(ctx context.Context, in *mailResetPasswordInp
 		}
 		return nil, internalError(a.logger, "load own mailbox", err)
 	}
-	password, err := a.mail.ResetPassword(ctx, mailbox.ID, actorFrom(ctx, snap))
-	if err != nil {
-		return nil, mailAPIError(err)
+
+	mode, apiErr := normalizeMailPasswordMode(in.Body.Mode, false)
+	if apiErr != nil {
+		return nil, apiErr
 	}
+	actor := actorFrom(ctx, snap)
 	var out mailResetPasswordOutput
-	out.Body.Password = password
-	out.Body.PasswordSetAt = time.Now().UTC()
+	out.Body.Mode = mode
+	switch mode {
+	case mailPasswordModeFollowHive:
+		// The verified Hive password becomes the mailbox password; nothing is
+		// returned and the stored state returns to "follows Hive".
+		if err := a.mail.SetMailboxPassword(ctx, mailbox.ID, in.Body.CurrentPassword, true, actor); err != nil {
+			return nil, mailAPIError(err)
+		}
+		now := time.Now().UTC()
+		out.Body.OK = true
+		out.Body.PasswordSetAt = &now
+		out.Body.PasswordFollowsHive = true
+	case mailPasswordModeRandom:
+		password, err := a.mail.ResetPassword(ctx, mailbox.ID, actor)
+		if err != nil {
+			return nil, mailAPIError(err)
+		}
+		now := time.Now().UTC()
+		out.Body.OK = true
+		out.Body.Password = password
+		out.Body.PasswordSetAt = &now
+		out.Body.PasswordFollowsHive = false
+	case mailPasswordModeManual:
+		newPassword, apiErr := validateManualMailPassword(in.Body.NewPassword, in.Body.ConfirmPassword)
+		if apiErr != nil {
+			return nil, apiErr
+		}
+		if err := a.mail.SetMailboxPassword(ctx, mailbox.ID, newPassword, false, actor); err != nil {
+			return nil, mailAPIError(err)
+		}
+		now := time.Now().UTC()
+		out.Body.OK = true
+		out.Body.PasswordSetAt = &now
+		out.Body.PasswordFollowsHive = false
+	}
 	return &out, nil
 }
 
@@ -584,13 +643,77 @@ func (a *api) adminResetMailboxPassword(ctx context.Context, in *adminMailboxPas
 	if err := validateMailID(in.ID, "path.id"); err != nil {
 		return nil, err
 	}
-	password, err := a.mail.ResetPassword(ctx, in.ID, actorFrom(ctx, snap))
-	if err != nil {
-		return nil, mailAPIError(err)
+	mode := ""
+	var newPassword, confirmPassword string
+	if in.Body != nil {
+		mode = in.Body.Mode
+		newPassword = in.Body.NewPassword
+		confirmPassword = in.Body.ConfirmPassword
 	}
+	mode, apiErr = normalizeMailPasswordMode(mode, true)
+	if apiErr != nil {
+		return nil, apiErr
+	}
+	actor := actorFrom(ctx, snap)
 	var out adminMailboxPasswordResetOutput
-	out.Body.Password = password
+	out.Body.Mode = mode
+	switch mode {
+	case mailPasswordModeRandom:
+		password, err := a.mail.ResetPassword(ctx, in.ID, actor)
+		if err != nil {
+			return nil, mailAPIError(err)
+		}
+		out.Body.OK = true
+		out.Body.Password = password
+		out.Body.PasswordFollowsHive = false
+	case mailPasswordModeManual:
+		password, apiErr := validateManualMailPassword(newPassword, confirmPassword)
+		if apiErr != nil {
+			return nil, apiErr
+		}
+		if err := a.mail.SetMailboxPassword(ctx, in.ID, password, false, actor); err != nil {
+			return nil, mailAPIError(err)
+		}
+		out.Body.OK = true
+		out.Body.PasswordFollowsHive = false
+	}
 	return &out, nil
+}
+
+// normalizeMailPasswordMode applies the compatibility default (random) and
+// rejects follow_hive for administrators, who must not learn a user's Hive
+// password or silently re-couple the two credentials.
+func normalizeMailPasswordMode(raw string, admin bool) (string, *apierr.Error) {
+	mode := strings.ToLower(strings.TrimSpace(raw))
+	if mode == "" {
+		return mailPasswordModeRandom, nil
+	}
+	switch mode {
+	case mailPasswordModeFollowHive:
+		if admin {
+			return "", apierr.New(http.StatusBadRequest, apierr.CodeValidation, "管理员不能使用 follow_hive 模式").
+				WithHint("管理员只能生成随机密码或手动设置独立邮箱密码").
+				WithAction("请选择 random 或 manual")
+		}
+		return mailPasswordModeFollowHive, nil
+	case mailPasswordModeRandom, mailPasswordModeManual:
+		return mode, nil
+	default:
+		return "", apierr.New(http.StatusBadRequest, apierr.CodeValidation, "mode 不合法").
+			WithDetails(apierr.Detail{Message: "必须是 follow_hive/random/manual", Location: "body.mode"})
+	}
+}
+
+func validateManualMailPassword(newPassword, confirmPassword string) (string, *apierr.Error) {
+	if err := auth.ValidatePasswordPolicy(newPassword); err != nil {
+		return "", apierr.New(http.StatusBadRequest, apierr.CodeValidation, "邮箱密码须为 10-128 位").
+			WithDetails(apierr.Detail{Message: "邮箱密码须为 10-128 位", Location: "body.newPassword"})
+	}
+	if newPassword != confirmPassword {
+		return "", apierr.New(http.StatusBadRequest, apierr.CodeValidation, "两次输入的邮箱密码不一致").
+			WithDetails(apierr.Detail{Message: "两次输入的邮箱密码不一致", Location: "body.confirmPassword"})
+	}
+	return newPassword, nil
 }
 
 // ---------------------------------------------------------------------------
@@ -780,7 +903,8 @@ func toMailboxDTO(m *mail.Mailbox, aliases []mail.Alias, svc *mail.Service, incl
 		OwnerUsername: m.OwnerUsername, OwnerDisplayName: m.OwnerDisplayName,
 		DisplayName: m.DisplayName, Status: m.Status,
 		QuotaBytes: m.QuotaBytes, UsedBytes: m.UsedBytes,
-		PasswordSetAt: m.PasswordSetAt, CreatedAt: m.CreatedAt,
+		PasswordSetAt: m.PasswordSetAt, PasswordFollowsHive: m.PasswordFollowsHive,
+		CreatedAt: m.CreatedAt,
 	}
 	if svc != nil {
 		cfg := svc.PublicConfig()

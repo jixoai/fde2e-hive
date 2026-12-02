@@ -81,6 +81,41 @@ func accountDTO(a session.Account) AccountDTO {
 	}
 }
 
+// accountFromGetRow converts the plain account lookup into a session snapshot.
+func accountFromGetRow(row sqlcgen.GetAccountByIDRow) session.Account {
+	return session.Account{
+		ID:                       row.ID,
+		Username:                 row.Username,
+		DisplayName:              row.DisplayName,
+		Kind:                     row.Kind,
+		ParentAccountID:          row.ParentAccountID,
+		Role:                     row.Role,
+		Status:                   row.Status,
+		MustChangePassword:       row.MustChangePassword,
+		InitialPasswordExpiresAt: timePtr(row.InitialPasswordExpiresAt),
+		CreatedVia:               row.CreatedVia,
+		CreatedAt:                row.CreatedAt.Time,
+	}
+}
+
+// accountFromIdentifierRow converts the username/email resolver join into a
+// session snapshot.
+func accountFromIdentifierRow(row sqlcgen.GetAccountByIdentifierRow) session.Account {
+	return session.Account{
+		ID:                       row.ID,
+		Username:                 row.Username,
+		DisplayName:              row.DisplayName,
+		Kind:                     row.Kind,
+		ParentAccountID:          row.ParentAccountID,
+		Role:                     row.Role,
+		Status:                   row.Status,
+		MustChangePassword:       row.MustChangePassword,
+		InitialPasswordExpiresAt: timePtr(row.InitialPasswordExpiresAt),
+		CreatedVia:               row.CreatedVia,
+		CreatedAt:                row.CreatedAt.Time,
+	}
+}
+
 // accountFromLoginRow converts the credentials join into a session snapshot.
 func accountFromLoginRow(row sqlcgen.GetAccountByUsernameRow) session.Account {
 	return session.Account{

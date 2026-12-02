@@ -21,6 +21,7 @@ function makeMailbox(overrides: Partial<Mailbox> = {}): Mailbox {
     quotaBytes: 512 * 1024 * 1024,
     usedBytes: 12 * 1024 * 1024,
     passwordSetAt: "2026-12-01T08:00:00.000Z",
+    passwordFollowsHive: true,
     createdAt: "2026-12-01T07:00:00.000Z",
     webmailUrl: "https://mail.fde2e.com",
     client: {

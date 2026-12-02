@@ -3,12 +3,15 @@ package httpapi_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/jixoai/fde2e-hive/server/internal/httpapi"
 	"github.com/jixoai/fde2e-hive/server/internal/mail"
@@ -23,6 +26,8 @@ type fakeMailEngine struct {
 	disabled  map[string]bool
 	created   int
 	deleted   int
+	// failPassword makes SetAccountPassword fail (sync must not block login).
+	failPassword bool
 }
 
 func newFakeMailEngine() *fakeMailEngine {
@@ -65,8 +70,23 @@ func (f *fakeMailEngine) FindAccountID(_ context.Context, _, localPart string) (
 func (f *fakeMailEngine) SetAccountPassword(_ context.Context, accountID, password string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.failPassword {
+		return errors.New("fake engine password update failure")
+	}
 	f.passwords[accountID] = password
 	return nil
+}
+
+func (f *fakeMailEngine) setFailPassword(fail bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.failPassword = fail
+}
+
+func (f *fakeMailEngine) passwordOf(accountID string) string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.passwords[accountID]
 }
 
 func (f *fakeMailEngine) SetAccountDisabled(_ context.Context, accountID string, disabled bool) error {
@@ -361,4 +381,355 @@ func TestMailControlPlane(t *testing.T) {
 	if liveMailboxes != 0 {
 		t.Fatalf("deleted mailbox was recreated by scan: %d live rows", liveMailboxes)
 	}
+}
+
+// TestMailboxLinksAccountEmailIdentity pins the account_emails linkage: an
+// account mailbox becomes the primary login email, deleting the mailbox keeps
+// the identity (mailbox lifecycle is independent), and another account cannot
+// claim an address that is already a Hive email identity.
+func TestMailboxLinksAccountEmailIdentity(t *testing.T) {
+	pool := requireDatabase(t)
+	engine := newFakeMailEngine()
+	svc := mail.New(pool, mail.Config{
+		Enabled:           true,
+		EngineURL:         "http://fake",
+		AdminPassword:     "fake-secret",
+		Domain:            "fde2e.com",
+		AutoProvision:     false,
+		DefaultQuotaBytes: 512 << 20,
+		MaxQuotaBytes:     2 << 30,
+	}, engine, nil)
+	ctx := context.Background()
+	suffix := randomSuffix(t)
+
+	ownerID := seedAccount(t, pool, accountSeed{Username: "link" + suffix, Password: "mailbox link password 123"})
+	actor := mail.Actor{AccountID: &ownerID, Name: "link" + suffix}
+	mailbox, err := svc.CreateMailbox(ctx, mail.CreateMailboxParams{
+		OwnerType:      "account",
+		OwnerAccountID: &ownerID,
+		CreatedBy:      &ownerID,
+		Actor:          actor,
+	})
+	if err != nil {
+		t.Fatalf("create mailbox: %v", err)
+	}
+	var address, source string
+	var primary bool
+	var verifiedAt *time.Time
+	if err := pool.QueryRow(ctx, `
+		SELECT address, source, is_primary, verified_at
+		FROM account_emails WHERE account_id = $1::uuid AND status = 'active'`, ownerID,
+	).Scan(&address, &source, &primary, &verifiedAt); err != nil {
+		t.Fatalf("load linked identity: %v", err)
+	}
+	if address != mailbox.Address || source != "mailbox" || !primary {
+		t.Errorf("linked identity = {%s %s %v}, want {%s mailbox true}", address, source, primary, mailbox.Address)
+	}
+	if verifiedAt == nil {
+		t.Error("mailbox identity is not verified")
+	}
+
+	if err := svc.DeleteMailbox(ctx, mailbox.ID, actor); err != nil {
+		t.Fatalf("delete mailbox: %v", err)
+	}
+	if n := countRows(t, pool,
+		`SELECT count(*) FROM account_emails WHERE account_id = $1::uuid AND status = 'active'`, ownerID); n != 1 {
+		t.Errorf("identity rows after mailbox delete = %d, want 1 (login identity survives)", n)
+	}
+
+	// A second account cannot create a mailbox on an address already owned as
+	// another account's email identity.
+	otherID := seedAccount(t, pool, accountSeed{Username: "othr" + suffix, Password: "other mailbox password 123"})
+	if _, err := svc.CreateMailbox(ctx, mail.CreateMailboxParams{
+		OwnerType:      "account",
+		OwnerAccountID: &otherID,
+		LocalPart:      mailbox.LocalPart,
+		CreatedBy:      &otherID,
+		Actor:          mail.Actor{AccountID: &otherID, Name: "othr" + suffix},
+	}); err == nil {
+		t.Fatal("cross-account email identity conflict was not rejected")
+	} else if !errors.Is(err, mail.ErrAddressConflict) {
+		t.Fatalf("cross-account conflict error = %v, want ErrAddressConflict", err)
+	}
+}
+
+// newMailTestService builds an enabled mail control plane with the fake
+// engine used by the password-follow tests.
+func newMailTestService(pool *pgxpool.Pool) (*mail.Service, *fakeMailEngine) {
+	engine := newFakeMailEngine()
+	svc := mail.New(pool, mail.Config{
+		Enabled:           true,
+		EngineURL:         "http://fake",
+		AdminPassword:     "fake-secret",
+		Domain:            "fde2e.com",
+		AutoProvision:     false,
+		DefaultQuotaBytes: 512 << 20,
+		MaxQuotaBytes:     2 << 30,
+	}, engine, nil)
+	return svc, engine
+}
+
+// seedActiveMailbox creates a mailbox and flips it to active with a provider
+// id so the fake engine can accept password updates immediately.
+func seedActiveMailbox(t *testing.T, pool *pgxpool.Pool, svc *mail.Service, accountID, providerID string) *mail.Mailbox {
+	t.Helper()
+	actor := mail.Actor{AccountID: &accountID, Name: "mail-test"}
+	mailbox, err := svc.CreateMailbox(context.Background(), mail.CreateMailboxParams{
+		OwnerType:      "account",
+		OwnerAccountID: &accountID,
+		CreatedBy:      &accountID,
+		Actor:          actor,
+	})
+	if err != nil {
+		t.Fatalf("create mailbox: %v", err)
+	}
+	if _, err := pool.Exec(context.Background(), `
+		UPDATE mailboxes SET status='active', provider_account_id=$2, updated_at=now()
+		WHERE id=$1::uuid`, mailbox.ID, providerID); err != nil {
+		t.Fatalf("activate mailbox: %v", err)
+	}
+	return mailbox
+}
+
+func waitForEnginePassword(t *testing.T, engine *fakeMailEngine, providerID, want string) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if engine.passwordOf(providerID) == want {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatalf("engine password = %q, want %q", engine.passwordOf(providerID), want)
+}
+
+func waitForAuditEvent(t *testing.T, pool *pgxpool.Pool, eventType string, accountID string) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		var n int
+		if err := pool.QueryRow(context.Background(), `
+			SELECT count(*) FROM audit_events
+			WHERE event_type=$1 AND account_id=$2::uuid`, eventType, accountID).Scan(&n); err != nil {
+			t.Fatalf("count %s audit: %v", eventType, err)
+		}
+		if n > 0 {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatalf("missing %s audit for account %s", eventType, accountID)
+}
+
+func TestMailPasswordFollowsHiveOnLogin(t *testing.T) {
+	pool := requireDatabase(t)
+	svc, engine := newMailTestService(pool)
+	env := newTestEnv(t, pool, func(cfg *httpapi.Config) { cfg.Mail = svc })
+	suffix := randomSuffix(t)
+	username := "flw" + suffix
+	password := "follow hive login 123"
+	accountID := seedAccount(t, pool, accountSeed{Username: username, Password: password})
+	providerID := "acct-" + suffix
+	seedActiveMailbox(t, pool, svc, accountID, providerID)
+
+	res := env.login(t, username, password)
+	if res.status != http.StatusOK {
+		t.Fatalf("login status = %d (body %s)", res.status, res.body)
+	}
+	waitForEnginePassword(t, engine, providerID, password)
+	var passwordSet bool
+	if err := pool.QueryRow(context.Background(), `
+		SELECT password_set_at IS NOT NULL FROM mailboxes WHERE owner_account_id=$1::uuid`, accountID).Scan(&passwordSet); err != nil {
+		t.Fatalf("load password_set_at: %v", err)
+	}
+	if !passwordSet {
+		t.Error("password_set_at was not updated after the Hive login sync")
+	}
+	waitForAuditEvent(t, pool, "mail.password.sync", accountID)
+}
+
+func TestMailPasswordSyncFailureDoesNotBlockLogin(t *testing.T) {
+	pool := requireDatabase(t)
+	svc, engine := newMailTestService(pool)
+	env := newTestEnv(t, pool, func(cfg *httpapi.Config) { cfg.Mail = svc })
+	suffix := randomSuffix(t)
+	username := "flwf" + suffix
+	password := "follow hive failure 123"
+	accountID := seedAccount(t, pool, accountSeed{Username: username, Password: password})
+	providerID := "acct-" + suffix
+	seedActiveMailbox(t, pool, svc, accountID, providerID)
+	engine.setFailPassword(true)
+
+	res := env.login(t, username, password)
+	if res.status != http.StatusOK {
+		t.Fatalf("login status = %d, want 200 despite sync failure (body %s)", res.status, res.body)
+	}
+	waitForAuditEvent(t, pool, "mail.password.sync.fail", accountID)
+	if got := engine.passwordOf(providerID); got == password {
+		t.Error("failed engine update somehow stored the Hive password")
+	}
+}
+
+func TestHivePasswordChangeSyncsMailbox(t *testing.T) {
+	pool := requireDatabase(t)
+	svc, engine := newMailTestService(pool)
+	env := newTestEnv(t, pool, func(cfg *httpapi.Config) { cfg.Mail = svc })
+	suffix := randomSuffix(t)
+	username := "flwc" + suffix
+	oldPassword := "follow hive change old 123"
+	newPassword := "follow hive change new 456"
+	accountID := seedAccount(t, pool, accountSeed{Username: username, Password: oldPassword})
+	providerID := "acct-" + suffix
+	seedActiveMailbox(t, pool, svc, accountID, providerID)
+
+	loginOK(t, env, username, oldPassword)
+	waitForEnginePassword(t, engine, providerID, oldPassword)
+
+	res := env.do(t, http.MethodPost, "/api/auth/password",
+		mustJSON(t, map[string]any{"oldPassword": oldPassword, "newPassword": newPassword}), nil)
+	assertStatus(t, res, http.StatusOK)
+	waitForEnginePassword(t, engine, providerID, newPassword)
+}
+
+func TestMailPasswordModes(t *testing.T) {
+	pool := requireDatabase(t)
+	svc, engine := newMailTestService(pool)
+	env := newTestEnv(t, pool, func(cfg *httpapi.Config) { cfg.Mail = svc })
+	suffix := randomSuffix(t)
+	username := "modes" + suffix
+	hivePassword := "mail modes hive 123"
+	accountID := seedAccount(t, pool, accountSeed{Username: username, Password: hivePassword})
+	providerID := "acct-" + suffix
+	mailbox := seedActiveMailbox(t, pool, svc, accountID, providerID)
+	loginOK(t, env, username, hivePassword)
+	waitForEnginePassword(t, engine, providerID, hivePassword)
+
+	resetPath := "/api/mail/me/password"
+	// manual: mismatch and policy failures are 400 and do not touch the engine.
+	mismatch := env.do(t, http.MethodPost, resetPath, mustJSON(t, map[string]any{
+		"currentPassword": hivePassword, "mode": "manual",
+		"newPassword": "manual password 123", "confirmPassword": "manual password 124",
+	}), nil)
+	assertErrorCode(t, assertStatus(t, mismatch, http.StatusBadRequest), "E_VALIDATION")
+	short := env.do(t, http.MethodPost, resetPath, mustJSON(t, map[string]any{
+		"currentPassword": hivePassword, "mode": "manual",
+		"newPassword": "short", "confirmPassword": "short",
+	}), nil)
+	assertErrorCode(t, assertStatus(t, short, http.StatusBadRequest), "E_VALIDATION")
+
+	manualPassword := "manual mailbox password 123"
+	manual := env.do(t, http.MethodPost, resetPath, mustJSON(t, map[string]any{
+		"currentPassword": hivePassword, "mode": "manual",
+		"newPassword": manualPassword, "confirmPassword": manualPassword,
+	}), nil)
+	assertStatus(t, manual, http.StatusOK)
+	if _, present := decode(t, manual.body)["password"]; present {
+		t.Error("manual mode returned a one-time password")
+	}
+	if decode(t, manual.body)["passwordFollowsHive"] != false {
+		t.Error("manual mode must clear passwordFollowsHive")
+	}
+	waitForEnginePassword(t, engine, providerID, manualPassword)
+	var follows bool
+	if err := pool.QueryRow(context.Background(),
+		`SELECT password_follows_hive FROM mailboxes WHERE id=$1::uuid`, mailbox.ID).Scan(&follows); err != nil {
+		t.Fatalf("load follow flag: %v", err)
+	}
+	if follows {
+		t.Error("manual mode kept password_follows_hive=true")
+	}
+
+	// A later Hive password change must not overwrite the independent mailbox.
+	changedHive := "mail modes hive changed 456"
+	assertStatus(t, env.do(t, http.MethodPost, "/api/auth/password", mustJSON(t, map[string]any{
+		"oldPassword": hivePassword, "newPassword": changedHive,
+	}), nil), http.StatusOK)
+	time.Sleep(300 * time.Millisecond)
+	if got := engine.passwordOf(providerID); got != manualPassword {
+		t.Errorf("independent mailbox password was overwritten: %q", got)
+	}
+
+	// follow_hive restores synchronization using the current Hive password.
+	follow := env.do(t, http.MethodPost, resetPath, mustJSON(t, map[string]any{
+		"currentPassword": changedHive, "mode": "follow_hive",
+	}), nil)
+	assertStatus(t, follow, http.StatusOK)
+	if _, present := decode(t, follow.body)["password"]; present {
+		t.Error("follow_hive mode returned a one-time password")
+	}
+	if decode(t, follow.body)["passwordFollowsHive"] != true {
+		t.Error("follow_hive mode did not set passwordFollowsHive")
+	}
+	waitForEnginePassword(t, engine, providerID, changedHive)
+
+	// random returns the one-time secret and clears the follow flag.
+	random := env.do(t, http.MethodPost, resetPath, mustJSON(t, map[string]any{
+		"currentPassword": changedHive, "mode": "random",
+	}), nil)
+	assertStatus(t, random, http.StatusOK)
+	randomPassword, _ := decode(t, random.body)["password"].(string)
+	if randomPassword == "" {
+		t.Fatal("random mode did not return a password")
+	}
+	if decode(t, random.body)["passwordFollowsHive"] != false {
+		t.Error("random mode did not clear passwordFollowsHive")
+	}
+	waitForEnginePassword(t, engine, providerID, randomPassword)
+}
+
+func TestAdminMailboxPasswordModes(t *testing.T) {
+	pool := requireDatabase(t)
+	svc, engine := newMailTestService(pool)
+	adminEnv := newTestEnv(t, pool, func(cfg *httpapi.Config) { cfg.Mail = svc })
+	suffix := randomSuffix(t)
+	adminName := "madmin" + suffix
+	adminPassword := "mail admin password 123"
+	adminID := seedAccount(t, pool, accountSeed{Username: adminName, Password: adminPassword})
+	if _, err := pool.Exec(context.Background(),
+		`UPDATE accounts SET role='admin' WHERE id=$1::uuid`, adminID); err != nil {
+		t.Fatalf("promote admin: %v", err)
+	}
+	userID := seedAccount(t, pool, accountSeed{Username: "muser" + suffix, Password: "mail user password 123"})
+	providerID := "acct-" + suffix
+	mailbox := seedActiveMailbox(t, pool, svc, userID, providerID)
+	loginOK(t, adminEnv, adminName, adminPassword)
+
+	resetPath := "/api/admin/mailboxes/" + mailbox.ID + "/reset-password"
+	manualPassword := "admin manual mailbox 123"
+	manual := adminEnv.do(t, http.MethodPost, resetPath, mustJSON(t, map[string]any{
+		"mode": "manual", "newPassword": manualPassword, "confirmPassword": manualPassword,
+	}), nil)
+	assertStatus(t, manual, http.StatusOK)
+	if _, present := decode(t, manual.body)["password"]; present {
+		t.Error("admin manual mode returned a one-time password")
+	}
+	waitForEnginePassword(t, engine, providerID, manualPassword)
+
+	mismatch := adminEnv.do(t, http.MethodPost, resetPath, mustJSON(t, map[string]any{
+		"mode": "manual", "newPassword": "admin manual mailbox 123", "confirmPassword": "different",
+	}), nil)
+	assertErrorCode(t, assertStatus(t, mismatch, http.StatusBadRequest), "E_VALIDATION")
+
+	random := adminEnv.do(t, http.MethodPost, resetPath, mustJSON(t, map[string]any{"mode": "random"}), nil)
+	assertStatus(t, random, http.StatusOK)
+	randomPassword, _ := decode(t, random.body)["password"].(string)
+	if randomPassword == "" {
+		t.Fatal("admin random mode did not return a password")
+	}
+	waitForEnginePassword(t, engine, providerID, randomPassword)
+
+	follow := adminEnv.do(t, http.MethodPost, resetPath, mustJSON(t, map[string]any{"mode": "follow_hive"}), nil)
+	if follow.status != http.StatusBadRequest {
+		t.Fatalf("admin follow_hive status = %d, want 400 (body %s)", follow.status, follow.body)
+	}
+
+	// No mode keeps the legacy random behavior. An empty body (pre-change
+	// clients) must also be accepted, not just an empty JSON object.
+	legacy := adminEnv.do(t, http.MethodPost, resetPath, `{}`, nil)
+	assertStatus(t, legacy, http.StatusOK)
+	if legacyPassword, _ := decode(t, legacy.body)["password"].(string); legacyPassword == "" {
+		t.Error("missing mode did not fall back to random")
+	}
+	noBody := adminEnv.do(t, http.MethodPost, resetPath, "", nil)
+	assertStatus(t, noBody, http.StatusOK)
 }

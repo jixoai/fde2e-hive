@@ -9,6 +9,8 @@ import {
   AtSignIcon,
   BanIcon,
   BotIcon,
+  EyeIcon,
+  EyeOffIcon,
   KeyRoundIcon,
   MailIcon,
   PlusIcon,
@@ -54,6 +56,7 @@ import {
   InputGroupInput,
 } from "@/components/ui/input-group";
 import { Input } from "@/components/ui/input";
+import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import {
   Item,
   ItemActions,
@@ -177,6 +180,11 @@ export function AdminMailboxesPage() {
   const [aliasTarget, setAliasTarget] = useState<Mailbox | null>(null);
   const [aliasInput, setAliasInput] = useState("");
   const [deleteTarget, setDeleteTarget] = useState<Mailbox | null>(null);
+  const [resetTarget, setResetTarget] = useState<Mailbox | null>(null);
+  const [resetMode, setResetMode] = useState<"random" | "manual">("random");
+  const [resetPasswordValue, setResetPasswordValue] = useState("");
+  const [resetPasswordConfirm, setResetPasswordConfirm] = useState("");
+  const [showResetPassword, setShowResetPassword] = useState(false);
   const [secret, setSecret] = useState<string | null>(null);
 
   const accountsQuery = useAdminAccounts({ page: 1, pageSize: 100, search: "" }, createOpen);
@@ -226,11 +234,37 @@ export function AdminMailboxesPage() {
     );
   };
 
-  const resetPassword = (mailbox: Mailbox) => {
-    resetMutation.mutate(mailbox.id, {
-      onSuccess: (result) => setSecret(result.password),
-      onError: (error) => toast.error(error.message),
-    });
+  const openResetPassword = (mailbox: Mailbox) => {
+    setResetMode("random");
+    setResetPasswordValue("");
+    setResetPasswordConfirm("");
+    setShowResetPassword(false);
+    resetMutation.reset();
+    setResetTarget(mailbox);
+  };
+
+  const submitResetPassword = () => {
+    if (!resetTarget) return;
+    resetMutation.mutate(
+      {
+        id: resetTarget.id,
+        mode: resetMode,
+        newPassword: resetMode === "manual" ? resetPasswordValue : undefined,
+        confirmPassword: resetMode === "manual" ? resetPasswordConfirm : undefined,
+      },
+      {
+        onSuccess: (result) => {
+          if (result.password) {
+            setSecret(result.password);
+          } else {
+            toast.success("邮箱密码已更新");
+          }
+          setResetTarget(null);
+          void query.refetch();
+        },
+        onError: (error) => toast.error(error.message),
+      },
+    );
   };
 
   const toggleStatus = (mailbox: Mailbox) => {
@@ -418,6 +452,9 @@ export function AdminMailboxesPage() {
                         {formatBytes(mailbox.usedBytes)} / {formatBytes(mailbox.quotaBytes)}
                       </span>
                     </div>
+                    <span className="text-xs text-muted-foreground">
+                      {mailbox.passwordFollowsHive ? "与 Hive 密码同步" : "独立邮箱密码"}
+                    </span>
                   </ItemContent>
                   <ItemActions>{renderRowActions(mailbox, "icon-lg")}</ItemActions>
                 </Item>
@@ -456,7 +493,8 @@ export function AdminMailboxesPage() {
                           <div className="flex flex-col gap-0.5">
                             <span className="font-mono font-medium">{mailbox.address}</span>
                             <span className="text-xs text-muted-foreground">
-                              {mailbox.displayName || "—"}
+                              {mailbox.displayName || "—"} ·{" "}
+                              {mailbox.passwordFollowsHive ? "与 Hive 密码同步" : "独立邮箱密码"}
                             </span>
                           </div>
                         </TableCell>
@@ -497,7 +535,7 @@ export function AdminMailboxesPage() {
           <DialogHeader>
             <DialogTitle>新建工作邮箱</DialogTitle>
             <DialogDescription>
-              选择归属并提交；邮箱由后台 reconciler 开通，创建后可用「重置密码」获取一次性密码。
+              选择归属并提交；邮箱由后台 reconciler 开通，创建后可用「设置密码」选择同步 Hive 密码或生成一次性密码。
             </DialogDescription>
           </DialogHeader>
           <div className="flex flex-col gap-3">
@@ -724,6 +762,102 @@ export function AdminMailboxesPage() {
         }}
       />
 
+      <Dialog
+        open={resetTarget !== null}
+        onOpenChange={(open) => {
+          if (!open) {
+            setResetTarget(null);
+            resetMutation.reset();
+          }
+        }}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>设置邮箱密码</DialogTitle>
+            <DialogDescription>
+              {resetTarget?.address ?? ""}：管理员可生成一次性随机密码或手动设置独立密码；
+              不能把邮箱密码设为用户的 Hive 密码。
+            </DialogDescription>
+          </DialogHeader>
+          <Field>
+            <FieldLabel>密码模式</FieldLabel>
+            <RadioGroup
+              value={resetMode}
+              onValueChange={(value) => setResetMode(value as "random" | "manual")}
+              aria-label="邮箱密码模式"
+            >
+              <label className="flex items-start gap-2 rounded-lg border p-3 text-sm">
+                <RadioGroupItem value="random" className="mt-0.5" />
+                <span>
+                  <span className="font-medium">生成随机密码</span>
+                  <span className="block text-muted-foreground">只显示一次，交给邮箱使用者。</span>
+                </span>
+              </label>
+              <label className="flex items-start gap-2 rounded-lg border p-3 text-sm">
+                <RadioGroupItem value="manual" className="mt-0.5" />
+                <span>
+                  <span className="font-medium">手动设置独立密码</span>
+                  <span className="block text-muted-foreground">不返回明文，也不再跟随 Hive 改密。</span>
+                </span>
+              </label>
+            </RadioGroup>
+          </Field>
+          {resetMode === "manual" ? (
+            <>
+              <Field>
+                <FieldLabel htmlFor="admin-mail-new-password">新邮箱密码</FieldLabel>
+                <Input
+                  id="admin-mail-new-password"
+                  type={showResetPassword ? "text" : "password"}
+                  autoComplete="new-password"
+                  value={resetPasswordValue}
+                  onChange={(event) => setResetPasswordValue(event.target.value)}
+                />
+              </Field>
+              <Field>
+                <FieldLabel htmlFor="admin-mail-confirm-password">确认新邮箱密码</FieldLabel>
+                <Input
+                  id="admin-mail-confirm-password"
+                  type={showResetPassword ? "text" : "password"}
+                  autoComplete="new-password"
+                  value={resetPasswordConfirm}
+                  onChange={(event) => setResetPasswordConfirm(event.target.value)}
+                />
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  className="w-fit px-0"
+                  onClick={() => setShowResetPassword((value) => !value)}
+                >
+                  {showResetPassword ? <EyeOffIcon data-icon="inline-start" /> : <EyeIcon data-icon="inline-start" />}
+                  {showResetPassword ? "隐藏密码" : "显示密码"}
+                </Button>
+              </Field>
+            </>
+          ) : null}
+          {resetMutation.error ? (
+            <p className="text-sm text-destructive">{resetMutation.error.message}</p>
+          ) : null}
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setResetTarget(null)}>
+              取消
+            </Button>
+            <Button
+              disabled={
+                resetMutation.isPending ||
+                (resetMode === "manual" &&
+                  (resetPasswordValue.length < 10 ||
+                    resetPasswordValue !== resetPasswordConfirm))
+              }
+              onClick={submitResetPassword}
+            >
+              {resetMutation.isPending ? "处理中…" : "保存"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
       <OneTimeSecretDialog
         open={secret !== null}
         onOpenChange={(open) => {
@@ -741,10 +875,10 @@ export function AdminMailboxesPage() {
       <RowActions label={`操作 ${mailbox.address}`} size={size}>
         <DropdownMenuItem
           disabled={mailbox.status !== "active" || resetMutation.isPending}
-          onClick={() => resetPassword(mailbox)}
+          onClick={() => openResetPassword(mailbox)}
         >
           <KeyRoundIcon />
-          重置密码
+          设置密码
         </DropdownMenuItem>
         <DropdownMenuItem onClick={() => setAliasTarget(mailbox)}>
           <AtSignIcon />

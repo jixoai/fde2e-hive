@@ -411,7 +411,7 @@ func TestAccountsBanUnbanRevokesSessions(t *testing.T) {
 	meRes := targetEnv.do(t, http.MethodGet, "/api/auth/me", "", nil)
 	assertErrorCode(t, assertStatus(t, meRes, http.StatusUnauthorized), "E_UNAUTHENTICATED")
 	loginRes := targetEnv.login(t, targetUsername, targetPassword)
-	assertErrorCode(t, assertStatus(t, loginRes, http.StatusForbidden), "E_ACCOUNT_BANNED")
+	assertErrorCode(t, assertStatus(t, loginRes, http.StatusUnauthorized), "E_INVALID_CREDENTIALS")
 	if facts := countRows(t, pool,
 		`SELECT count(*) FROM audit_events WHERE target_id = $1 AND event_type = 'account.ban'`, targetID); facts == 0 {
 		t.Errorf("missing account.ban audit fact")

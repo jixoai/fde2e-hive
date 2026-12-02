@@ -23,6 +23,7 @@ import (
 	"github.com/jixoai/fde2e-hive/server/internal/db/sqlcgen"
 	"github.com/jixoai/fde2e-hive/server/internal/mail"
 	"github.com/jixoai/fde2e-hive/server/internal/session"
+	"github.com/jixoai/fde2e-hive/server/internal/systemmail"
 )
 
 // SpecVersion is the contract version published in the OpenAPI document. It is
@@ -38,6 +39,9 @@ type Config struct {
 
 	// SessionTTL is the absolute session lifetime (SESSION_TTL_HOURS).
 	SessionTTL time.Duration
+	// AuthSecret keys the email-code HMAC (AUTH_SECRET). Email codes are
+	// unrecoverable without it, so it never appears in logs or responses.
+	AuthSecret string
 	// CookieSecure adds the Secure attribute. Local development over plain
 	// http sets this false; every other environment must keep it true.
 	CookieSecure bool
@@ -60,6 +64,14 @@ type Config struct {
 	// Mail is the work-mail control plane. nil (or a disabled service) makes
 	// the mail APIs return a readable 503 without affecting the rest of Hive.
 	Mail *mail.Service
+
+	// MailDomain is the domain used for username@domain identities and email
+	// validation (MAIL_DOMAIN, default fde2e.com).
+	MailDomain string
+
+	// SystemMailer delivers login codes and password resets. nil means the
+	// endpoints keep their anti-enumeration 202 response but no mail is sent.
+	SystemMailer systemmail.Mailer
 }
 
 // Server owns the net/http server and its handler graph.
@@ -75,6 +87,11 @@ type api struct {
 	sessions *session.Manager
 	logger   *slog.Logger
 	mail     *mail.Service
+
+	// mailDomain backs username@domain email identities; systemMailer is nil
+	// when system mail delivery is not configured.
+	mailDomain   string
+	systemMailer systemmail.Mailer
 
 	// passwordVerify serialises argon2 verification in the mail self-reset
 	// path: each hash is ~19 MiB and the API container is capped at 48 MiB.
@@ -104,6 +121,9 @@ func NewHandler(cfg Config, pool *pgxpool.Pool, logger *slog.Logger) http.Handle
 	if cfg.SessionTTL <= 0 {
 		cfg.SessionTTL = 168 * time.Hour
 	}
+	if cfg.MailDomain == "" {
+		cfg.MailDomain = "fde2e.com"
+	}
 	a := &api{
 		cfg:            cfg,
 		pool:           pool,
@@ -112,6 +132,8 @@ func NewHandler(cfg Config, pool *pgxpool.Pool, logger *slog.Logger) http.Handle
 		logger:         logger,
 		mail:           cfg.Mail,
 		passwordVerify: make(chan struct{}, 1),
+		mailDomain:     cfg.MailDomain,
+		systemMailer:   cfg.SystemMailer,
 	}
 
 	router := chi.NewMux()

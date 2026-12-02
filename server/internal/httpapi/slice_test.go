@@ -263,11 +263,11 @@ func TestLoginBannedAccountRejected(t *testing.T) {
 	bannedID := seedAccount(t, pool, accountSeed{Username: bannedUser, Password: password, Status: "banned"})
 
 	res := env.login(t, bannedUser, password)
-	if res.status != http.StatusForbidden {
-		t.Fatalf("banned login status = %d, want 403 (body %s)", res.status, res.body)
+	if res.status != http.StatusUnauthorized {
+		t.Fatalf("banned login status = %d, want 401 (body %s)", res.status, res.body)
 	}
-	if code := decode(t, res.body)["code"]; code != "E_ACCOUNT_BANNED" {
-		t.Errorf("banned login code = %v, want E_ACCOUNT_BANNED", code)
+	if code := decode(t, res.body)["code"]; code != "E_INVALID_CREDENTIALS" {
+		t.Errorf("banned login code = %v, want E_INVALID_CREDENTIALS", code)
 	}
 	if n := countRows(t, pool, `SELECT count(*) FROM sessions WHERE account_id = $1::uuid`, bannedID); n != 0 {
 		t.Errorf("sessions for banned account = %d, want 0", n)

@@ -18,8 +18,8 @@ import (
 
 type loginInput struct {
 	Body struct {
-		Username string `json:"username" minLength:"1" maxLength:"64" doc:"用户名（大小写不敏感）"`
-		Password string `json:"password" minLength:"1" maxLength:"256" doc:"密码（只在请求体中出现，不写入日志/审计）"`
+		Identifier string `json:"identifier" minLength:"1" maxLength:"254" doc:"用户名或邮箱（大小写不敏感）；邮箱解析到已绑定的账号身份"`
+		Password   string `json:"password" minLength:"1" maxLength:"256" doc:"密码（只在请求体中出现，不写入日志/审计）"`
 	}
 }
 
@@ -39,6 +39,20 @@ type meResponse struct {
 	Account            AccountDTO      `json:"account"`
 	Capabilities       []CapabilityDTO `json:"capabilities"`
 	MustChangePassword bool            `json:"mustChangePassword"`
+	// Email identity: primaryEmail is null when the account has no active
+	// email; emails carries every active identity (mailbox/username/manual).
+	PrimaryEmail *string            `json:"primaryEmail" nullable:"true"`
+	Emails       []EmailIdentityDTO `json:"emails"`
+}
+
+// EmailIdentityDTO is one active account email.
+type EmailIdentityDTO struct {
+	ID         string     `json:"id"`
+	Address    string     `json:"address"`
+	Source     string     `json:"source" enum:"mailbox,username,manual,registration" doc:"身份来源"`
+	IsPrimary  bool       `json:"isPrimary"`
+	Verified   bool       `json:"verified" doc:"是否已验证（验证码或邮箱开通）"`
+	VerifiedAt *time.Time `json:"verifiedAt,omitempty"`
 }
 
 type meOutput struct {
@@ -88,14 +102,23 @@ func registerAuth(humaAPI huma.API, a *api) {
 
 func (a *api) login(ctx context.Context, in *loginInput) (*loginOutput, error) {
 	meta := requestMetaFrom(ctx)
-	username := auth.NormalizeUsername(in.Body.Username)
+	ident, apiErr := parseLoginIdentifier(in.Body.Identifier)
+	if apiErr != nil {
+		return nil, apiErr
+	}
+	if apiErr := a.enforceLoginRateLimit(ctx, ident.normalized, meta); apiErr != nil {
+		return nil, apiErr
+	}
 
-	row, err := a.queries.GetAccountByUsername(ctx, username)
+	row, err := a.queries.GetAccountByIdentifier(ctx, sqlcgen.GetAccountByIdentifierParams{
+		Username: ident.username,
+		Email:    ident.email,
+	})
 	if errors.Is(err, pgx.ErrNoRows) {
-		// Equalize timing with the found-account path so username existence is
-		// not observable through response latency.
-		_, _ = auth.VerifyPassword(dummyPasswordHash(), in.Body.Password)
-		if auditErr := a.auditLoginFailure(ctx, nil, username, "invalid_credentials", meta); auditErr != nil {
+		// Equalize timing with the found-account path so identifier existence
+		// is not observable through response latency.
+		a.verifyDummyPassword(in.Body.Password)
+		if auditErr := a.auditLoginFailure(ctx, nil, ident.normalized, ident.via, "invalid_credentials", meta); auditErr != nil {
 			return nil, auditErr
 		}
 		return nil, apierr.New(http.StatusUnauthorized, apierr.CodeInvalidCredentials, "用户名或密码错误")
@@ -104,27 +127,33 @@ func (a *api) login(ctx context.Context, in *loginInput) (*loginOutput, error) {
 		return nil, internalError(a.logger, "load account for login", err)
 	}
 
-	valid, verifyErr := auth.VerifyPassword(row.PasswordHash, in.Body.Password)
+	valid, verifyErr := a.verifyPassword(in.Body.Password, row.PasswordHash)
+	if errors.Is(verifyErr, errPasswordVerifyBusy) {
+		return nil, apierr.New(http.StatusTooManyRequests, apierr.CodeRateLimited, "登录请求过于频繁，请稍后再试").
+			WithAction("请稍后再试")
+	}
 	if verifyErr != nil {
 		a.logger.Error("stored password hash is malformed", "error", verifyErr, "account_id", row.ID)
 		valid = false
 	}
 	if !valid {
-		if auditErr := a.auditLoginFailure(ctx, &row.ID, username, "invalid_credentials", meta); auditErr != nil {
+		if auditErr := a.auditLoginFailure(ctx, &row.ID, ident.normalized, ident.via, "invalid_credentials", meta); auditErr != nil {
 			return nil, auditErr
 		}
 		return nil, apierr.New(http.StatusUnauthorized, apierr.CodeInvalidCredentials, "用户名或密码错误")
 	}
 
+	// Banned accounts share the credential-failure response: with a correct
+	// password the account state must still not be observable to an attacker.
 	if row.Status == "banned" {
-		if auditErr := a.auditLoginFailure(ctx, &row.ID, username, "banned", meta); auditErr != nil {
+		if auditErr := a.auditLoginFailure(ctx, &row.ID, ident.normalized, ident.via, "banned", meta); auditErr != nil {
 			return nil, auditErr
 		}
-		return nil, apierr.New(http.StatusForbidden, apierr.CodeAccountBanned, "账号已被禁用，请联系管理员")
+		return nil, apierr.New(http.StatusUnauthorized, apierr.CodeInvalidCredentials, "用户名或密码错误")
 	}
 
 	if row.CredentialExpiresAt.Valid && row.CredentialExpiresAt.Time.Before(time.Now()) {
-		if auditErr := a.auditLoginFailure(ctx, &row.ID, username, "initial_password_expired", meta); auditErr != nil {
+		if auditErr := a.auditLoginFailure(ctx, &row.ID, ident.normalized, ident.via, "initial_password_expired", meta); auditErr != nil {
 			return nil, auditErr
 		}
 		return nil, apierr.New(http.StatusForbidden, apierr.CodeInitialPasswordExpired,
@@ -149,13 +178,13 @@ func (a *api) login(ctx context.Context, in *loginInput) (*loginOutput, error) {
 	}
 	if err := audit.Insert(ctx, qtx, audit.Event{
 		AccountID: &row.ID,
-		ActorName: row.Username,
+		ActorName: ident.normalized,
 		EventType: "login.ok",
 		Summary:   audit.Summary("login.ok", ""),
 		Severity:  audit.SeverityInfo,
 		IP:        meta.IP,
 		UserAgent: meta.UserAgent,
-		Meta:      map[string]any{"username": row.Username},
+		Meta:      map[string]any{"identifier": ident.normalized, "via": ident.via, "username": row.Username},
 	}); err != nil {
 		a.logger.Error("audit write failed; refusing to issue a session", "error", err, "account_id", row.ID)
 		return nil, apierr.New(http.StatusInternalServerError, apierr.CodeInternal, "登录失败，请稍后重试").
@@ -165,7 +194,11 @@ func (a *api) login(ctx context.Context, in *loginInput) (*loginOutput, error) {
 		return nil, internalError(a.logger, "commit login transaction", err)
 	}
 
-	account := accountFromLoginRow(row)
+	// Best effort, after the session is durable: a mailbox password that
+	// follows Hive catches up with the password just verified.
+	a.syncMailboxPassword(ctx, row.ID, ident.normalized, in.Body.Password)
+
+	account := accountFromIdentifierRow(row)
 	return &loginOutput{
 		SetCookie: a.sessions.Cookie(prepared.Token, prepared.ExpiresAt),
 		Body: loginResponse{
@@ -175,27 +208,86 @@ func (a *api) login(ctx context.Context, in *loginInput) (*loginOutput, error) {
 	}, nil
 }
 
+const loginFailureLimit = 10
+
+// enforceLoginRateLimit blocks brute-force bursts per identifier+IP. It runs
+// before the account lookup so unknown identifiers are limited identically and
+// the 429 itself reveals nothing about account existence.
+func (a *api) enforceLoginRateLimit(ctx context.Context, identifier string, meta requestMeta) *apierr.Error {
+	count, err := a.queries.CountRecentLoginFailures(ctx, sqlcgen.CountRecentLoginFailuresParams{
+		Identifier: identifier,
+		Ip:         meta.IP,
+	})
+	if err != nil {
+		return internalError(a.logger, "count recent login failures", err)
+	}
+	if count < loginFailureLimit {
+		return nil
+	}
+	if auditErr := audit.Insert(ctx, a.queries, audit.Event{
+		ActorName: identifier,
+		EventType: "login.rate_limited",
+		Summary:   audit.Summary("login.rate_limited", "rate_limited"),
+		Severity:  audit.SeverityWarning,
+		IP:        meta.IP,
+		UserAgent: meta.UserAgent,
+		Meta:      map[string]any{"identifier": identifier, "reason": "rate_limited"},
+	}); auditErr != nil {
+		a.logger.Error("audit write failed for login rate limit", "error", auditErr, "identifier", identifier)
+		return apierr.New(http.StatusInternalServerError, apierr.CodeInternal, "登录失败，请稍后重试").
+			WithHint("本次登录结果未能写入审计")
+	}
+	return apierr.New(http.StatusTooManyRequests, apierr.CodeRateLimited, "登录尝试次数过多，请稍后再试").
+		WithAction("请稍后再试或通过邮箱验证码登录")
+}
+
+// verifyDummyPassword burns the same argon2 parameters as a real verification
+// so an unknown identifier cannot be distinguished by latency.
+func (a *api) verifyDummyPassword(password string) {
+	select {
+	case a.passwordVerify <- struct{}{}:
+		defer func() { <-a.passwordVerify }()
+	default:
+		return
+	}
+	_, _ = auth.VerifyPassword(dummyPasswordHash(), password)
+}
+
+func (a *api) verifyPassword(password, encoded string) (bool, error) {
+	select {
+	case a.passwordVerify <- struct{}{}:
+		defer func() { <-a.passwordVerify }()
+	default:
+		return false, errPasswordVerifyBusy
+	}
+	return auth.VerifyPassword(encoded, password)
+}
+
 // auditLoginFailure writes login.fail with the caller's transaction-free
 // handle. A failed audit write turns the login response into a 5xx: the
 // product invariant is "no login happens without an audit fact".
-func (a *api) auditLoginFailure(ctx context.Context, accountID *string, username, reason string, meta requestMeta) *apierr.Error {
+func (a *api) auditLoginFailure(ctx context.Context, accountID *string, identifier, via, reason string, meta requestMeta) *apierr.Error {
 	err := audit.Insert(ctx, a.queries, audit.Event{
 		AccountID: accountID,
-		ActorName: username,
+		ActorName: identifier,
 		EventType: "login.fail",
 		Summary:   audit.Summary("login.fail", reason),
 		Severity:  audit.SeverityWarning,
 		IP:        meta.IP,
 		UserAgent: meta.UserAgent,
-		Meta:      map[string]any{"username": username, "reason": reason},
+		Meta:      map[string]any{"identifier": identifier, "via": via, "reason": reason},
 	})
 	if err != nil {
-		a.logger.Error("audit write failed for login failure", "error", err, "username", username)
+		a.logger.Error("audit write failed for login failure", "error", err, "identifier", identifier)
 		return apierr.New(http.StatusInternalServerError, apierr.CodeInternal, "登录失败，请稍后重试").
 			WithHint("本次登录结果未能写入审计")
 	}
 	return nil
 }
+
+// errPasswordVerifyBusy means the argon2 verification slot is occupied; the
+// caller maps it to 429 instead of a credential failure.
+var errPasswordVerifyBusy = errors.New("httpapi: password verification busy")
 
 func (a *api) me(ctx context.Context, _ *struct{}) (*meOutput, error) {
 	snap, ok := SessionFromContext(ctx)
@@ -212,11 +304,50 @@ func (a *api) me(ctx context.Context, _ *struct{}) (*meOutput, error) {
 		return nil, internalError(a.logger, "list effective capabilities", err)
 	}
 
+	emails, primaryEmail, err := a.accountEmailIdentities(ctx, snap.AccountID)
+	if err != nil {
+		return nil, internalError(a.logger, "list account emails", err)
+	}
+	account := accountDTO(snap.Account)
+	if primaryEmail != nil {
+		account.Email = *primaryEmail
+	}
+
 	return &meOutput{Body: meResponse{
-		Account:            accountDTO(snap.Account),
+		Account:            account,
 		Capabilities:       capabilityDTOs(rows),
 		MustChangePassword: snap.Account.MustChangePassword,
+		PrimaryEmail:       primaryEmail,
+		Emails:             emails,
 	}}, nil
+}
+
+// accountEmailIdentities returns every active account email plus the primary
+// address (nil when none is marked primary).
+func (a *api) accountEmailIdentities(ctx context.Context, accountID string) ([]EmailIdentityDTO, *string, error) {
+	rows, err := a.queries.ListAccountEmails(ctx, accountID)
+	if err != nil {
+		return nil, nil, err
+	}
+	emails := make([]EmailIdentityDTO, 0, len(rows))
+	var primary *string
+	for _, row := range rows {
+		address := row.Address
+		verifiedAt := timePtr(row.VerifiedAt)
+		emails = append(emails, EmailIdentityDTO{
+			ID:         row.ID,
+			Address:    address,
+			Source:     row.Source,
+			IsPrimary:  row.IsPrimary,
+			Verified:   row.VerifiedAt.Valid,
+			VerifiedAt: verifiedAt,
+		})
+		if row.IsPrimary {
+			v := address
+			primary = &v
+		}
+	}
+	return emails, primary, nil
 }
 
 func (a *api) logout(ctx context.Context, _ *struct{}) (*logoutOutput, error) {

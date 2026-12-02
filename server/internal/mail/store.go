@@ -37,8 +37,11 @@ type Mailbox struct {
 	UsedBytes         int64      `json:"usedBytes"`
 	ProviderAccountID *string    `json:"-"`
 	PasswordSetAt     *time.Time `json:"passwordSetAt"`
-	CreatedAt         time.Time  `json:"createdAt"`
-	UpdatedAt         time.Time  `json:"updatedAt"`
+	// PasswordFollowsHive means the mailbox password tracks the Hive login
+	// password (default true); random/manual resets clear it.
+	PasswordFollowsHive bool      `json:"passwordFollowsHive"`
+	CreatedAt           time.Time `json:"createdAt"`
+	UpdatedAt           time.Time `json:"updatedAt"`
 }
 
 // Alias is a receive-only address routed to a mailbox.
@@ -74,7 +77,7 @@ const mailboxSelect = `
 SELECT m.id::text, m.address, m.local_part, m.domain, m.owner_type,
        m.owner_account_id::text, m.owner_ref, m.display_name, m.status,
        m.suspended_by_ban, m.quota_bytes, m.used_bytes, m.provider_account_id,
-       m.password_set_at, m.created_at, m.updated_at,
+       m.password_set_at, m.password_follows_hive, m.created_at, m.updated_at,
        a.username, a.display_name
 FROM mailboxes m
 LEFT JOIN accounts a ON a.id = m.owner_account_id`
@@ -85,7 +88,7 @@ func scanMailbox(row pgx.Row) (*Mailbox, error) {
 		&m.ID, &m.Address, &m.LocalPart, &m.Domain, &m.OwnerType,
 		&m.OwnerAccountID, &m.OwnerRef, &m.DisplayName, &m.Status,
 		&m.SuspendedByBan, &m.QuotaBytes, &m.UsedBytes, &m.ProviderAccountID,
-		&m.PasswordSetAt, &m.CreatedAt, &m.UpdatedAt,
+		&m.PasswordSetAt, &m.PasswordFollowsHive, &m.CreatedAt, &m.UpdatedAt,
 		&m.OwnerUsername, &m.OwnerDisplayName,
 	); err != nil {
 		return nil, err

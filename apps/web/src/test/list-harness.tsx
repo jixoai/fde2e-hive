@@ -27,7 +27,7 @@ export function makeMe(overrides: Partial<Account> = {}): MeResponse {
     createdAt: "2026-11-01T00:00:00.000Z",
     ...overrides,
   };
-  return { account, mustChangePassword: false, capabilities: [] };
+  return { account, mustChangePassword: false, capabilities: [], primaryEmail: account.email || null, emails: [] };
 }
 
 export function json(body: unknown, status = 200): Response {

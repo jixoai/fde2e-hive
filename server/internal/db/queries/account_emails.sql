@@ -1,0 +1,224 @@
+-- 邮箱身份查询（change feat-hive-email-identity）。
+-- address 一律由应用层 lower/trim 后传入；库层 CHECK 兜底「只存小写」。
+
+-- name: GetAccountByIdentifier :one
+-- 登录标识解析：username（无 @）或 active account_email（大小写不敏感）。
+-- 两个参数互斥；空串表示该形态未使用。
+SELECT
+  a.id::text AS id,
+  a.username,
+  a.display_name,
+  a.kind,
+  (COALESCE(a.parent_id::text, ''))::text AS parent_account_id,
+  a.role,
+  a.status,
+  a.must_change_password,
+  a.initial_password_expires_at,
+  a.created_via,
+  a.created_at,
+  a.updated_at,
+  c.password_hash,
+  c.expires_at AS credential_expires_at
+FROM accounts a
+JOIN credentials c ON c.account_id = a.id AND c.provider = 'password'
+WHERE (sqlc.arg('username')::text <> '' AND a.username = sqlc.arg('username')::text)
+   OR (
+     sqlc.arg('email')::text <> ''
+     AND EXISTS (
+       SELECT 1 FROM account_emails e
+       WHERE e.account_id = a.id
+         AND e.address = sqlc.arg('email')::text
+         AND e.status = 'active'
+     )
+   );
+
+-- name: GetActiveAccountEmailByAddress :one
+-- 地址解析到账号；status='active' 的 account_email 才参与登录/找回。
+SELECT
+  e.id::text AS id,
+  e.account_id::text AS account_id,
+  e.address,
+  e.source,
+  e.is_primary,
+  e.verified_at,
+  e.status,
+  a.username,
+  a.status AS account_status
+FROM account_emails e
+JOIN accounts a ON a.id = e.account_id
+WHERE e.address = sqlc.arg('address')::text
+  AND e.status = 'active';
+
+-- name: GetAccountEmailByID :one
+SELECT
+  e.id::text AS id,
+  e.account_id::text AS account_id,
+  e.address,
+  e.source,
+  e.is_primary,
+  e.verified_at,
+  e.status,
+  a.username,
+  a.status AS account_status
+FROM account_emails e
+JOIN accounts a ON a.id = e.account_id
+WHERE e.id = sqlc.arg('id')::text::uuid;
+
+-- name: ListAccountEmails :many
+SELECT
+  e.id::text AS id,
+  e.account_id::text AS account_id,
+  e.address,
+  e.source,
+  e.is_primary,
+  e.verified_at,
+  e.status
+FROM account_emails e
+WHERE e.account_id = sqlc.arg('account_id')::text::uuid
+  AND e.status = 'active'
+ORDER BY e.is_primary DESC, e.created_at, e.id;
+
+-- name: ListAccountEmailsAll :many
+-- 管理面/审计读取：包含 disabled 行。
+SELECT
+  e.id::text AS id,
+  e.account_id::text AS account_id,
+  e.address,
+  e.source,
+  e.is_primary,
+  e.verified_at,
+  e.status
+FROM account_emails e
+WHERE e.account_id = sqlc.arg('account_id')::text::uuid
+ORDER BY e.is_primary DESC, e.created_at, e.id;
+
+-- name: InsertAccountEmail :execrows
+-- 调用方保证 is_primary 不会与同一账号的 active primary 冲突。
+INSERT INTO account_emails (account_id, address, source, is_primary, verified_at)
+VALUES (
+  sqlc.arg('account_id')::text::uuid,
+  sqlc.arg('address')::text,
+  sqlc.arg('source')::text,
+  sqlc.arg('is_primary')::bool,
+  sqlc.narg('verified_at')::timestamptz
+)
+ON CONFLICT DO NOTHING;
+
+-- name: InsertAccountEmailIfFree :execrows
+-- 注册时写入 username@域名：仅当地址既未被 account_emails 也未被
+-- mail_addresses（邮箱/别名）占用时成功。
+INSERT INTO account_emails (account_id, address, source, is_primary, verified_at)
+SELECT
+  sqlc.arg('account_id')::text::uuid,
+  sqlc.arg('address')::text,
+  sqlc.arg('source')::text,
+  sqlc.arg('is_primary')::bool,
+  sqlc.narg('verified_at')::timestamptz
+WHERE NOT EXISTS (
+    SELECT 1 FROM account_emails e
+    WHERE e.address = sqlc.arg('address')::text AND e.status = 'active'
+  )
+  AND NOT EXISTS (
+    SELECT 1 FROM mail_addresses ma
+    WHERE ma.address = sqlc.arg('address')::text AND ma.status = 'active'
+  )
+ON CONFLICT DO NOTHING;
+
+-- name: SetAccountEmailPrimary :exec
+-- 先清掉该账号其它 primary，再设置目标行，保证部分唯一索引不冲突。
+UPDATE account_emails
+SET is_primary = (id = sqlc.arg('id')::text::uuid),
+    updated_at = now()
+WHERE account_id = sqlc.arg('account_id')::text::uuid
+  AND status = 'active';
+
+-- name: MarkAccountEmailVerified :exec
+UPDATE account_emails
+SET verified_at = now(), updated_at = now()
+WHERE id = sqlc.arg('id')::text::uuid;
+
+-- name: CountRecentEmailCodes :one
+-- 每邮箱+IP 每小时最多 5 次（login 与 reset 共用预算）。
+SELECT count(*)::int AS count
+FROM email_login_codes
+WHERE address = sqlc.arg('address')::text
+  AND ip IS NOT DISTINCT FROM sqlc.narg('ip')::text::inet
+  AND created_at > now() - interval '1 hour';
+
+-- name: InsertEmailLoginCode :one
+-- 原子限额：超过 5 次/小时/邮箱+IP 时不插入、返回 0 行（handler 映射 429）。
+INSERT INTO email_login_codes (account_id, address, purpose, code_hash, expires_at, ip, user_agent)
+SELECT
+  sqlc.narg('account_id')::text::uuid,
+  sqlc.arg('address')::text,
+  sqlc.arg('purpose')::text,
+  sqlc.arg('code_hash')::text,
+  sqlc.arg('expires_at')::timestamptz,
+  sqlc.narg('ip')::text::inet,
+  sqlc.narg('user_agent')::text
+WHERE (
+    SELECT count(*) FROM email_login_codes
+    WHERE address = sqlc.arg('address')::text
+      AND ip IS NOT DISTINCT FROM sqlc.narg('ip')::text::inet
+      AND created_at > now() - interval '1 hour'
+  ) < 5
+RETURNING id::text AS id;
+
+-- name: GetLatestEmailLoginCodeForUpdate :one
+SELECT
+  id::text AS id,
+  (COALESCE(account_id::text, ''))::text AS account_id,
+  address,
+  purpose,
+  code_hash,
+  attempts,
+  expires_at,
+  consumed_at
+FROM email_login_codes
+WHERE address = sqlc.arg('address')::text
+  AND purpose = sqlc.arg('purpose')::text
+  AND consumed_at IS NULL
+  AND expires_at > now()
+ORDER BY created_at DESC, id DESC
+LIMIT 1
+FOR UPDATE;
+
+-- name: GetLatestEmailLoginCode :one
+-- Non-locking read used for the wrong-code/attempts precheck.
+SELECT
+  id::text AS id,
+  (COALESCE(account_id::text, ''))::text AS account_id,
+  address,
+  purpose,
+  code_hash,
+  attempts,
+  expires_at,
+  consumed_at
+FROM email_login_codes
+WHERE address = sqlc.arg('address')::text
+  AND purpose = sqlc.arg('purpose')::text
+  AND consumed_at IS NULL
+  AND expires_at > now()
+ORDER BY created_at DESC, id DESC
+LIMIT 1;
+
+-- name: IncrementEmailCodeAttempts :execrows
+UPDATE email_login_codes
+SET attempts = attempts + 1
+WHERE id = sqlc.arg('id')::text::uuid
+  AND consumed_at IS NULL;
+
+-- name: ConsumeEmailLoginCode :execrows
+UPDATE email_login_codes
+SET consumed_at = now(), attempts = attempts + 1
+WHERE id = sqlc.arg('id')::text::uuid
+  AND consumed_at IS NULL;
+
+-- name: CountRecentLoginFailures :one
+-- Login 限流：15 分钟内同一标识（username 或归一化邮箱）+ IP 的失败次数。
+SELECT count(*)::int AS count
+FROM audit_events
+WHERE event_type = 'login.fail'
+  AND actor_name = sqlc.arg('identifier')::text
+  AND ip IS NOT DISTINCT FROM sqlc.narg('ip')::text::inet
+  AND created_at > now() - interval '15 minutes';

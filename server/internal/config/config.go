@@ -125,6 +125,16 @@ type Mail struct {
 	DefaultQuotaBytes int64
 	MaxQuotaBytes     int64
 	WebmailURL        string
+
+	// System mail (login codes / password resets). From is the visible sender
+	// (MAIL_SYSTEM_FROM, default noreply@<domain>); SMTPAddr points at the
+	// Stalwart MTA on the compose network so local-domain delivery never waits
+	// for an external relay.
+	SystemFrom         string
+	SystemSMTPAddr     string
+	SystemSMTPSecurity string
+	SystemSMTPUser     string
+	SystemSMTPPassword string
 }
 
 // Load reads configuration from the process environment.
@@ -143,6 +153,14 @@ func LoadFrom(lookup func(key string) (string, bool)) (*Config, error) {
 	mailHostname := r.str("MAIL_HOSTNAME", "mail."+mailDomain)
 	mailAdminUser := r.str("MAIL_ADMIN_USER", "admin@"+mailDomain)
 	mailWebmail := r.str("MAIL_WEBMAIL_URL", "https://mail."+mailDomain)
+	mailSystemFrom := r.str("MAIL_SYSTEM_FROM", "noreply@"+mailDomain)
+	mailSystemAddr := r.str("MAIL_SYSTEM_SMTP_ADDR", "stalwart:25")
+	mailSystemSecurity := strings.ToLower(r.str("MAIL_SYSTEM_SMTP_SECURITY", "none"))
+	switch mailSystemSecurity {
+	case "none", "starttls", "implicit":
+	default:
+		r.failf("MAIL_SYSTEM_SMTP_SECURITY", "must be one of none|starttls|implicit, got %q", mailSystemSecurity)
+	}
 
 	cfg := &Config{
 		Env:         r.str("HIVE_ENV", "development"),
@@ -199,6 +217,12 @@ func LoadFrom(lookup func(key string) (string, bool)) (*Config, error) {
 			DefaultQuotaBytes: int64(r.intRange("MAIL_DEFAULT_QUOTA_BYTES", 536870912, 64<<20, 1<<40)),
 			MaxQuotaBytes:     int64(r.intRange("MAIL_MAX_QUOTA_BYTES", 2147483648, 64<<20, 1<<40)),
 			WebmailURL:        mailWebmail,
+
+			SystemFrom:         mailSystemFrom,
+			SystemSMTPAddr:     mailSystemAddr,
+			SystemSMTPSecurity: mailSystemSecurity,
+			SystemSMTPUser:     r.str("MAIL_SYSTEM_SMTP_USER", ""),
+			SystemSMTPPassword: r.str("MAIL_SYSTEM_SMTP_PASSWORD", ""),
 		},
 		TrustProxy: r.boolean("TRUST_PROXY", false),
 		LogLevel:   r.logLevel("LOG_LEVEL", slog.LevelInfo),

@@ -66,7 +66,7 @@
 
 ```jsonc
 // 请求
-{ "username": "alice", "password": "<明文，仅出现在请求体>" }
+{ "identifier": "alice 或 alice@fde2e.com", "password": "<明文，仅出现在请求体>" }
 // 200：Set-Cookie: hive_session=<token>（HttpOnly; SameSite=Lax; Secure）
 {
   "account": { /* §4.3 Account 快照 */ },
@@ -76,9 +76,9 @@
 // 422 E_VALIDATION｜500 E_INTERNAL（审计写失败，未建会话）｜503 E_UNAVAILABLE
 ```
 
-流程：规范用户名 → 查账号+PHC 密码哈希（不存在时做等价耗时的 dummy 校验，抗枚举）→
+流程：规范 identifier（username 或邮箱）→ 查账号+PHC 密码哈希（不存在时做等价耗时的 dummy 校验，抗枚举）→
 argon2id 常量时间校验 → 封禁/初始密码有效期判定 → **同一事务**写 `sessions` + `login.ok` 审计 → 下发 Cookie。
-失败路径写 `login.fail` 审计（`meta.reason`：`invalid_credentials`/`banned`/`initial_password_expired`），
+失败路径写 `login.fail` 审计（`meta.reason`：`invalid_credentials`/`banned`/`initial_password_expired`；封禁与不存在统一 401），
 审计写失败则该次请求 5xx（fail-closed）。
 
 ### 4.2 `GET /api/auth/me`

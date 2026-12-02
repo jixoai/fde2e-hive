@@ -209,8 +209,8 @@ export function RegisterForm({
                   (usernameError ? null : (
                     <FieldDescription>
                       {policy
-                        ? `${policy.usernameMinLength}-${policy.usernameMaxLength} 位小写字母或数字；将用于你的服务域名`
-                        : "3-30 位小写字母或数字；将用于你的服务域名"}
+                        ? `${policy.usernameMinLength}-${policy.usernameMaxLength} 位小写字母或数字；将用于你的服务域名与登录邮箱`
+                        : "3-30 位小写字母或数字；将用于你的服务域名与登录邮箱"}
                     </FieldDescription>
                   ))
                 )}
@@ -226,6 +226,9 @@ export function RegisterForm({
                   aria-invalid={form.formState.errors.displayName ? true : undefined}
                   {...form.register("displayName")}
                 />
+                <FieldDescription>
+                  注册后主邮箱为「用户名@fde2e.com」，可同时用用户名或该邮箱登录。
+                </FieldDescription>
                 <FieldError
                   errors={
                     form.formState.errors.displayName ? [form.formState.errors.displayName] : undefined

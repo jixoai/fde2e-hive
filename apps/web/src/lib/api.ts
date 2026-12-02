@@ -92,10 +92,21 @@ export type Capability = {
   inheritedFromUserId?: string | null;
 };
 
+export type EmailIdentity = {
+  id: string;
+  address: string;
+  source: "mailbox" | "username" | "manual" | "registration";
+  isPrimary: boolean;
+  verified: boolean;
+  verifiedAt?: string;
+};
+
 export type MeResponse = {
   account: Account;
   mustChangePassword: boolean;
   capabilities: Capability[];
+  primaryEmail: string | null;
+  emails: EmailIdentity[];
 };
 
 export type AuthResult = { account: Account; mustChangePassword: boolean };
@@ -550,6 +561,7 @@ export type Mailbox = {
   quotaBytes: number;
   usedBytes: number;
   passwordSetAt: string | null;
+  passwordFollowsHive: boolean;
   createdAt: string;
   webmailUrl?: string;
   aliases?: MailboxAlias[];
@@ -604,8 +616,29 @@ export const api = {
   registerInvite: (input: RegisterInviteInput) =>
     apiFetch<AuthResult>("/api/auth/register/invite", { method: "POST", body: JSON.stringify(input) }),
 
-  login: (input: { username: string; password: string }) =>
+  login: (input: { identifier: string; password: string }) =>
     apiFetch<AuthResult>("/api/auth/login", { method: "POST", body: JSON.stringify(input) }),
+
+  emailCodeStart: (email: string) =>
+    apiFetch<{ ok: true; expiresInSeconds: number }>("/api/auth/email/start", {
+      method: "POST",
+      body: JSON.stringify({ email }),
+    }),
+
+  emailCodeVerify: (input: { email: string; code: string }) =>
+    apiFetch<AuthResult>("/api/auth/email/verify", { method: "POST", body: JSON.stringify(input) }),
+
+  passwordEmailStart: (email: string) =>
+    apiFetch<{ ok: true; expiresInSeconds: number }>("/api/auth/password/email/start", {
+      method: "POST",
+      body: JSON.stringify({ email }),
+    }),
+
+  passwordEmailVerify: (input: { email: string; code: string; newPassword: string }) =>
+    apiFetch<{ ok: true }>("/api/auth/password/email/verify", {
+      method: "POST",
+      body: JSON.stringify(input),
+    }),
 
   logout: () => apiFetch<{ ok: true }>("/api/auth/logout", { method: "POST" }),
 
@@ -845,8 +878,19 @@ export const api = {
 
   mailMe: () => apiFetch<Mailbox>("/api/mail/me"),
 
-  resetMailPassword: (input: { currentPassword: string }) =>
-    apiFetch<{ password: string; passwordSetAt: string }>("/api/mail/me/password", {
+  resetMailPassword: (input: {
+    currentPassword: string;
+    mode?: "follow_hive" | "random" | "manual";
+    newPassword?: string;
+    confirmPassword?: string;
+  }) =>
+    apiFetch<{
+      ok: true;
+      mode: "follow_hive" | "random" | "manual";
+      password?: string;
+      passwordSetAt?: string;
+      passwordFollowsHive: boolean;
+    }>("/api/mail/me/password", {
       method: "POST",
       body: JSON.stringify(input),
     }),
@@ -896,11 +940,23 @@ export const api = {
       body: JSON.stringify({ confirmAddress }),
     }),
 
-  adminResetMailboxPassword: (id: string) =>
-    apiFetch<{ password: string }>(
-      `/api/admin/mailboxes/${encodeURIComponent(id)}/reset-password`,
-      { method: "POST" },
-    ),
+  adminResetMailboxPassword: (
+    id: string,
+    input?: {
+      mode?: "random" | "manual";
+      newPassword?: string;
+      confirmPassword?: string;
+    },
+  ) =>
+    apiFetch<{
+      ok: true;
+      mode: "random" | "manual";
+      password?: string;
+      passwordFollowsHive: boolean;
+    }>(`/api/admin/mailboxes/${encodeURIComponent(id)}/reset-password`, {
+      method: "POST",
+      body: JSON.stringify(input ?? {}),
+    }),
 
   adminMailAliases: (mailboxId: string) =>
     apiFetch<{ total: number; items: MailboxAlias[] }>(

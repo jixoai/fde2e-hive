@@ -181,8 +181,22 @@ export function useRegisterInvite() {
 export function useLogin() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (input: { username: string; password: string }): Promise<AuthResult> =>
+    mutationFn: (input: { identifier: string; password: string }): Promise<AuthResult> =>
       api.login(input),
+    onSuccess: () => invalidateAuth(queryClient),
+  });
+}
+
+export function useEmailCodeStart() {
+  return useMutation({
+    mutationFn: (email: string) => api.emailCodeStart(email),
+  });
+}
+
+export function useEmailCodeVerify() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (input: { email: string; code: string }) => api.emailCodeVerify(input),
     onSuccess: () => invalidateAuth(queryClient),
   });
 }
@@ -512,7 +526,12 @@ export function useMailMe(enabled = true) {
 export function useResetMailPassword() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (input: { currentPassword: string }) => api.resetMailPassword(input),
+    mutationFn: (input: {
+      currentPassword: string;
+      mode?: "follow_hive" | "random" | "manual";
+      newPassword?: string;
+      confirmPassword?: string;
+    }) => api.resetMailPassword(input),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: queryKeys.mailMe });
     },
@@ -570,7 +589,14 @@ export function useAdminDeleteMailbox() {
 }
 
 export function useAdminResetMailboxPassword() {
-  return useAdminMutation((id: string) => api.adminResetMailboxPassword(id));
+  return useAdminMutation(
+    (input: {
+      id: string;
+      mode?: "random" | "manual";
+      newPassword?: string;
+      confirmPassword?: string;
+    }) => api.adminResetMailboxPassword(input.id, input),
+  );
 }
 
 export function useAdminCreateMailAlias() {

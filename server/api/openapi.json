@@ -860,15 +860,48 @@
         ],
         "type": "object"
       },
-      "AdminMailboxPasswordResetOutputBody": {
+      "AdminMailboxPasswordResetInputBody": {
         "additionalProperties": false,
         "properties": {
-          "password": {
+          "confirmPassword": {
+            "type": "string"
+          },
+          "mode": {
+            "description": "random | manual（缺省 random；管理员不可用 follow_hive）",
+            "type": "string"
+          },
+          "newPassword": {
+            "description": "manual 模式的新邮箱密码（10-128 位）",
             "type": "string"
           }
         },
+        "type": "object"
+      },
+      "AdminMailboxPasswordResetOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "mode": {
+            "enum": [
+              "random",
+              "manual"
+            ],
+            "type": "string"
+          },
+          "ok": {
+            "type": "boolean"
+          },
+          "password": {
+            "description": "random 模式的一次性明文；manual 不返回",
+            "type": "string"
+          },
+          "passwordFollowsHive": {
+            "type": "boolean"
+          }
+        },
         "required": [
-          "password"
+          "ok",
+          "mode",
+          "passwordFollowsHive"
         ],
         "type": "object"
       },
@@ -3005,6 +3038,101 @@
         ],
         "type": "object"
       },
+      "EmailIdentityDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "address": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "isPrimary": {
+            "type": "boolean"
+          },
+          "source": {
+            "description": "身份来源",
+            "enum": [
+              "mailbox",
+              "username",
+              "manual",
+              "registration"
+            ],
+            "type": "string"
+          },
+          "verified": {
+            "description": "是否已验证（验证码或邮箱开通）",
+            "type": "boolean"
+          },
+          "verifiedAt": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "address",
+          "source",
+          "isPrimary",
+          "verified"
+        ],
+        "type": "object"
+      },
+      "EmailStartInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "email": {
+            "description": "邮箱地址（大小写不敏感）",
+            "maxLength": 254,
+            "minLength": 3,
+            "type": "string"
+          }
+        },
+        "required": [
+          "email"
+        ],
+        "type": "object"
+      },
+      "EmailStartResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "expiresInSeconds": {
+            "description": "验证码有效期（秒）",
+            "format": "int64",
+            "type": "integer"
+          },
+          "ok": {
+            "description": "请求已受理（不代表邮箱一定绑定账号）",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "expiresInSeconds"
+        ],
+        "type": "object"
+      },
+      "EmailVerifyInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "description": "6 位数字验证码",
+            "maxLength": 6,
+            "minLength": 6,
+            "type": "string"
+          },
+          "email": {
+            "maxLength": 254,
+            "minLength": 3,
+            "type": "string"
+          }
+        },
+        "required": [
+          "email",
+          "code"
+        ],
+        "type": "object"
+      },
       "EndpointActionResponse": {
         "additionalProperties": false,
         "properties": {
@@ -4059,21 +4187,21 @@
       "LoginInputBody": {
         "additionalProperties": false,
         "properties": {
+          "identifier": {
+            "description": "用户名或邮箱（大小写不敏感）；邮箱解析到已绑定的账号身份",
+            "maxLength": 254,
+            "minLength": 1,
+            "type": "string"
+          },
           "password": {
             "description": "密码（只在请求体中出现，不写入日志/审计）",
             "maxLength": 256,
             "minLength": 1,
             "type": "string"
-          },
-          "username": {
-            "description": "用户名（大小写不敏感）",
-            "maxLength": 64,
-            "minLength": 1,
-            "type": "string"
           }
         },
         "required": [
-          "username",
+          "identifier",
           "password"
         ],
         "type": "object"
@@ -4180,10 +4308,22 @@
       "MailResetPasswordInputBody": {
         "additionalProperties": false,
         "properties": {
+          "confirmPassword": {
+            "description": "manual 模式再次输入新邮箱密码",
+            "type": "string"
+          },
           "currentPassword": {
             "description": "当前 Hive 登录密码",
             "maxLength": 128,
             "minLength": 10,
+            "type": "string"
+          },
+          "mode": {
+            "description": "follow_hive | random | manual（缺省 random）",
+            "type": "string"
+          },
+          "newPassword": {
+            "description": "manual 模式的新邮箱密码（10-128 位）",
             "type": "string"
           }
         },
@@ -4192,11 +4332,27 @@
         ],
         "type": "object"
       },
-      "MailResetPasswordOutputBody": {
+      "MailResetPasswordResponse": {
         "additionalProperties": false,
         "properties": {
-          "password": {
+          "mode": {
+            "enum": [
+              "follow_hive",
+              "random",
+              "manual"
+            ],
             "type": "string"
+          },
+          "ok": {
+            "type": "boolean"
+          },
+          "password": {
+            "description": "random 模式的一次性明文；其它模式不返回",
+            "type": "string"
+          },
+          "passwordFollowsHive": {
+            "description": "true＝邮箱密码与 Hive 登录密码保持同步",
+            "type": "boolean"
           },
           "passwordSetAt": {
             "format": "date-time",
@@ -4204,8 +4360,9 @@
           }
         },
         "required": [
-          "password",
-          "passwordSetAt"
+          "ok",
+          "mode",
+          "passwordFollowsHive"
         ],
         "type": "object"
       },
@@ -4270,6 +4427,9 @@
               "null"
             ]
           },
+          "passwordFollowsHive": {
+            "type": "boolean"
+          },
           "passwordSetAt": {
             "format": "date-time",
             "type": [
@@ -4307,6 +4467,7 @@
           "quotaBytes",
           "usedBytes",
           "passwordSetAt",
+          "passwordFollowsHive",
           "createdAt"
         ],
         "type": "object"
@@ -4326,14 +4487,31 @@
               "null"
             ]
           },
+          "emails": {
+            "items": {
+              "$ref": "#/components/schemas/EmailIdentityDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
           "mustChangePassword": {
             "type": "boolean"
+          },
+          "primaryEmail": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
           "account",
           "capabilities",
-          "mustChangePassword"
+          "mustChangePassword",
+          "primaryEmail",
+          "emails"
         ],
         "type": "object"
       },
@@ -4466,6 +4644,54 @@
         "required": [
           "counts",
           "generatedAt"
+        ],
+        "type": "object"
+      },
+      "PasswordEmailStartInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "email": {
+            "maxLength": 254,
+            "minLength": 3,
+            "type": "string"
+          }
+        },
+        "required": [
+          "email"
+        ],
+        "type": "object"
+      },
+      "PasswordEmailVerifyInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "email": {
+            "type": "string"
+          },
+          "newPassword": {
+            "description": "新密码（10-128 位）",
+            "type": "string"
+          }
+        },
+        "required": [
+          "email",
+          "code",
+          "newPassword"
+        ],
+        "type": "object"
+      },
+      "PasswordEmailVerifyResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "ok": {
+            "description": "密码已重置，旧会话与令牌已吊销",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok"
         ],
         "type": "object"
       },
@@ -7760,6 +7986,15 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdminMailboxPasswordResetInputBody"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "content": {
@@ -10222,6 +10457,182 @@
         "x-hive-name": "hive audit list"
       }
     },
+    "/api/auth/email/start": {
+      "post": {
+        "description": "生成 6 位验证码并经 Stalwart 本地投递；无论邮箱是否绑定账号均返回 202，防枚举。每邮箱+IP 每小时最多 5 次，超限 429。",
+        "operationId": "auth-email-start",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmailStartInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmailStartResponse"
+                }
+              }
+            },
+            "description": "Accepted"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "发送邮箱登录验证码（始终 202）",
+        "tags": [
+          "auth"
+        ],
+        "x-hive-audience": "browser",
+        "x-hive-destructive": false
+      }
+    },
+    "/api/auth/email/verify": {
+      "post": {
+        "description": "校验最新未消费验证码：10 分钟有效、最多 5 次尝试、单次消费；仅 account 与 account_email 均为 active 时建立会话。失败统一 401。",
+        "operationId": "auth-email-verify",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmailVerifyInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LoginResponse"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Set-Cookie": {
+                "schema": {
+                  "description": "hive_session 会话 Cookie（HttpOnly; SameSite=Lax; Secure）",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "邮箱验证码登录",
+        "tags": [
+          "auth"
+        ],
+        "x-hive-audience": "browser",
+        "x-hive-destructive": false
+      }
+    },
     "/api/auth/login": {
       "post": {
         "description": "校验 argon2id 密码凭证；成功时在同一事务中写入会话与 login.ok 审计，审计写入失败则整体回滚（fail-closed）。",
@@ -10529,6 +10940,174 @@
           }
         },
         "summary": "修改密码（吊销他端会话；清强改密旗标）",
+        "tags": [
+          "auth"
+        ],
+        "x-hive-audience": "browser",
+        "x-hive-destructive": false
+      }
+    },
+    "/api/auth/password/email/start": {
+      "post": {
+        "description": "与登录验证码相同的安全参数与限流；无论邮箱是否绑定账号均返回 202。",
+        "operationId": "auth-password-email-start",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PasswordEmailStartInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmailStartResponse"
+                }
+              }
+            },
+            "description": "Accepted"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "发送邮箱找回密码验证码（始终 202）",
+        "tags": [
+          "auth"
+        ],
+        "x-hive-audience": "browser",
+        "x-hive-destructive": false
+      }
+    },
+    "/api/auth/password/email/verify": {
+      "post": {
+        "description": "验证邮箱所有权后设置新密码；吊销该账号全部旧会话与 API 令牌，并写审计。",
+        "operationId": "auth-password-email-verify",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PasswordEmailVerifyInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PasswordEmailVerifyResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "邮箱验证码重置密码",
         "tags": [
           "auth"
         ],
@@ -12285,7 +12864,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/MailResetPasswordOutputBody"
+                  "$ref": "#/components/schemas/MailResetPasswordResponse"
                 }
               }
             },

@@ -52,7 +52,7 @@ PY
 
 echo "== 浏览器腿 1/3：密码登录（会话 cookie）"
 curl -sS -c cookies.txt -H 'content-type: application/json' \
-  -d "{\"username\":\"$ADMIN_USERNAME\",\"password\":\"$ADMIN_PASSWORD\"}" \
+  -d "{\"identifier\":\"$ADMIN_USERNAME\",\"password\":\"$ADMIN_PASSWORD\"}" \
   "$ORIGIN/api/auth/login" > login_response.json
 grep -q '"account"' login_response.json || { echo "登录失败：$(head -c 200 login_response.json)"; exit 1; }
 

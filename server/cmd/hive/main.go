@@ -27,6 +27,7 @@ import (
 	"github.com/jixoai/fde2e-hive/server/internal/httpapi"
 	"github.com/jixoai/fde2e-hive/server/internal/logging"
 	"github.com/jixoai/fde2e-hive/server/internal/mail"
+	"github.com/jixoai/fde2e-hive/server/internal/systemmail"
 )
 
 // Set with -ldflags "-X main.version=... -X main.commit=... -X main.buildTime=...".
@@ -155,17 +156,32 @@ func newServeCmd() *cobra.Command {
 				go mailSvc.Run(ctx)
 			}
 
+			var systemMailer systemmail.Mailer
+			if cfg.Mail.SystemFrom != "" && cfg.Mail.SystemSMTPAddr != "" {
+				systemMailer = systemmail.NewSMTP(systemmail.Config{
+					Addr:     cfg.Mail.SystemSMTPAddr,
+					From:     cfg.Mail.SystemFrom,
+					Username: cfg.Mail.SystemSMTPUser,
+					Password: cfg.Mail.SystemSMTPPassword,
+					Security: cfg.Mail.SystemSMTPSecurity,
+					Timeout:  10 * time.Second,
+				})
+			}
+
 			srv := httpapi.New(httpapi.Config{
 				Addr:              cfg.Address(),
 				ReadHeaderTimeout: cfg.HTTP.ReadHeaderTimeout,
 				Version:           version,
 				SessionTTL:        cfg.Auth.SessionTTL,
+				AuthSecret:        cfg.Auth.Secret,
 				// The accounts spec allows plain http in local development only;
 				// every other environment keeps the Secure attribute.
 				CookieSecure: cfg.Env != "development",
 				TrustProxy:   cfg.TrustProxy,
 				WebOrigins:   cfg.WebOrigins,
 				Mail:         mailSvc,
+				MailDomain:   cfg.Mail.Domain,
+				SystemMailer: systemMailer,
 			}, pool, logger)
 
 			logger.Info("http server starting", "addr", cfg.Address())

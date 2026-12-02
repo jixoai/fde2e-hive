@@ -253,8 +253,9 @@ func (a *api) authFlowRegisterOpen(ctx context.Context, in *authFlowRegisterOpen
 	meta := requestMetaFrom(ctx)
 
 	var (
-		created     sqlcgen.CreateAccountRow
-		auditFailed bool
+		created      sqlcgen.CreateAccountRow
+		primaryEmail string
+		auditFailed  bool
 	)
 	err = db.WithTx(ctx, a.pool, func(ctx context.Context, q *sqlcgen.Queries) error {
 		exists, err := q.UsernameExists(ctx, username)
@@ -265,6 +266,10 @@ func (a *api) authFlowRegisterOpen(ctx context.Context, in *authFlowRegisterOpen
 			return errAuthFlowUsernameTaken
 		}
 		created, err = q.CreateAccount(ctx, authFlowCreateAccountParams(username, displayName, passwordHash, "open"))
+		if err != nil {
+			return err
+		}
+		primaryEmail, err = a.insertRegistrationEmail(ctx, q, created.ID, username)
 		if err != nil {
 			return err
 		}
@@ -288,7 +293,7 @@ func (a *api) authFlowRegisterOpen(ctx context.Context, in *authFlowRegisterOpen
 		}
 	}
 
-	return authFlowRegisterResult(created, prepared, a), nil
+	return authFlowRegisterResult(created, prepared, a, primaryEmail), nil
 }
 
 func (a *api) authFlowRegisterInvite(ctx context.Context, in *authFlowRegisterInviteInput) (*authFlowRegisterOutput, error) {
@@ -319,9 +324,10 @@ func (a *api) authFlowRegisterInvite(ctx context.Context, in *authFlowRegisterIn
 	meta := requestMetaFrom(ctx)
 
 	var (
-		created     sqlcgen.CreateAccountRow
-		rejection   string
-		auditFailed bool
+		created      sqlcgen.CreateAccountRow
+		rejection    string
+		primaryEmail string
+		auditFailed  bool
 	)
 	err = db.WithTx(ctx, a.pool, func(ctx context.Context, q *sqlcgen.Queries) error {
 		invite, err := q.GetInviteByCodeHashForUpdate(ctx, codeHash)
@@ -378,6 +384,10 @@ func (a *api) authFlowRegisterInvite(ctx context.Context, in *authFlowRegisterIn
 		if err != nil {
 			return err
 		}
+		primaryEmail, err = a.insertRegistrationEmail(ctx, q, created.ID, username)
+		if err != nil {
+			return err
+		}
 		if err := q.InsertInviteRedemption(ctx, sqlcgen.InsertInviteRedemptionParams{
 			InviteID:  invite.ID,
 			AccountID: created.ID,
@@ -420,7 +430,7 @@ func (a *api) authFlowRegisterInvite(ctx context.Context, in *authFlowRegisterIn
 		return nil, authFlowInviteRejectionError()
 	}
 
-	return authFlowRegisterResult(created, prepared, a), nil
+	return authFlowRegisterResult(created, prepared, a, primaryEmail), nil
 }
 
 // ---------------------------------------------------------------------------
@@ -562,6 +572,9 @@ func (a *api) authFlowChangePassword(ctx context.Context, in *authFlowChangePass
 		}
 		return nil, internalError(a.logger, "change password", err)
 	}
+
+	// Best effort, after the password rotation is durable.
+	a.syncMailboxPassword(ctx, snap.AccountID, snap.Account.Username, newPassword)
 
 	return &authFlowChangePasswordOutput{Body: authFlowChangePasswordResponse{
 		OK:                 true,
@@ -724,14 +737,38 @@ func authFlowAccountFromCreateRow(row sqlcgen.CreateAccountRow) session.Account 
 	}
 }
 
-func authFlowRegisterResult(created sqlcgen.CreateAccountRow, prepared session.PreparedSession, a *api) *authFlowRegisterOutput {
+func authFlowRegisterResult(created sqlcgen.CreateAccountRow, prepared session.PreparedSession, a *api, primaryEmail string) *authFlowRegisterOutput {
+	account := accountDTO(authFlowAccountFromCreateRow(created))
+	account.Email = primaryEmail
 	return &authFlowRegisterOutput{
 		SetCookie: a.sessions.Cookie(prepared.Token, prepared.ExpiresAt),
 		Body: authFlowRegisterResponse{
-			Account:            accountDTO(authFlowAccountFromCreateRow(created)),
+			Account:            account,
 			MustChangePassword: false,
 		},
 	}
+}
+
+// insertRegistrationEmail writes username@<mail-domain> as the new account's
+// primary identity. It is best effort by design: when the address is already
+// reserved (mailbox/alias/another identity) registration still succeeds, and a
+// later mailbox creation can upgrade the identity.
+func (a *api) insertRegistrationEmail(ctx context.Context, q *sqlcgen.Queries, accountID, username string) (string, error) {
+	address := username + "@" + a.mailDomain
+	inserted, err := q.InsertAccountEmailIfFree(ctx, sqlcgen.InsertAccountEmailIfFreeParams{
+		AccountID:  accountID,
+		Address:    address,
+		Source:     "registration",
+		IsPrimary:  true,
+		VerifiedAt: pgtype.Timestamptz{},
+	})
+	if err != nil {
+		return "", err
+	}
+	if inserted == 0 {
+		return "", nil
+	}
+	return address, nil
 }
 
 // authFlowAuditRegister writes a registration-side audit fact through the

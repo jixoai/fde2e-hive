@@ -97,7 +97,7 @@ go run ./cmd/hive version
 ```bash
 curl -s -i -X POST http://127.0.0.1:8804/api/auth/login \
   -H 'Content-Type: application/json' \
-  -d '{"username":"hiveadmin","password":"..."}' -c /tmp/hive.jar
+  -d '{"identifier":"hiveadmin","password":"..."}' -c /tmp/hive.jar
 curl -s http://127.0.0.1:8804/api/auth/me        -b /tmp/hive.jar
 curl -s http://127.0.0.1:8804/api/overview       -b /tmp/hive.jar
 curl -s -X POST http://127.0.0.1:8804/api/auth/logout -b /tmp/hive.jar

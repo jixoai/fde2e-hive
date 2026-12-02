@@ -278,7 +278,7 @@ NEWPW_FILE="$WORK/new-password"
 OLD_PW=$(sudo -n sed -n 's/^ADMIN_PASSWORD=//p' "$ROOT/secrets/admin-initial")
 NEW_PW=$(cat "$NEWPW_FILE")
 json_escape() { printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g'; }
-LOGIN_BODY=$(printf '{"username":"%s","password":"%s"}' "$(json_escape "$USER")" "$(json_escape "$OLD_PW")")
+LOGIN_BODY=$(printf '{"identifier":"%s","password":"%s"}' "$(json_escape "$USER")" "$(json_escape "$OLD_PW")")
 RESP="$WORK/api-login-resp.$$"
 JAR="$WORK/api-login-jar.$$"
 CODE=$(printf '%s' "$LOGIN_BODY" | curl -sS --max-time 20 -o "$RESP" -w '%{http_code}' \

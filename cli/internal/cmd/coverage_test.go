@@ -88,12 +88,16 @@ func generatedOperationSet() map[string]generatedOperation {
 // a reason; the audience must be `browser` in the server metadata, which is the
 // product decision that keeps these on the session surface.
 var excludedOperations = map[string]string{
-	"POST /api/auth/login":              "浏览器会话面：账号密码只在网页端使用；CLI 走 PKCE 换票（/api/cli/token）",
-	"POST /api/auth/password":           "浏览器会话面：改密只在网页端",
-	"POST /api/auth/register/invite":    "浏览器会话面：注册是网页流程",
-	"POST /api/auth/register/open":      "浏览器会话面：注册是网页流程",
-	"GET /api/auth/registration-policy": "浏览器会话面：注册策略由网页读取",
-	"GET /api/auth/username-available":  "浏览器会话面：注册表单实时校验",
+	"POST /api/auth/login":                 "浏览器会话面：账号密码只在网页端使用；CLI 走 PKCE 换票（/api/cli/token）",
+	"POST /api/auth/password":              "浏览器会话面：改密只在网页端",
+	"POST /api/auth/register/invite":       "浏览器会话面：注册是网页流程",
+	"POST /api/auth/register/open":         "浏览器会话面：注册是网页流程",
+	"GET /api/auth/registration-policy":    "浏览器会话面：注册策略由网页读取",
+	"GET /api/auth/username-available":     "浏览器会话面：注册表单实时校验",
+	"POST /api/auth/email/start":           "浏览器会话面：邮箱验证码登录只走网页",
+	"POST /api/auth/email/verify":          "浏览器会话面：邮箱验证码登录只走网页",
+	"POST /api/auth/password/email/start":  "浏览器会话面：邮箱找回密码只走网页",
+	"POST /api/auth/password/email/verify": "浏览器会话面：邮箱找回密码只走网页",
 
 	"GET /api/mail/me":                              "控制台优先：工作邮箱自助页不在 CLI 投影内",
 	"POST /api/mail/me/password":                    "控制台优先：邮箱密码设置不在 CLI 投影内",

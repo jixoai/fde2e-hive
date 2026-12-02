@@ -135,7 +135,7 @@ func (e *testEnv) do(t *testing.T, method, path, body string, headers map[string
 func (e *testEnv) login(t *testing.T, username, password string) httpResult {
 	t.Helper()
 	return e.do(t, http.MethodPost, "/api/auth/login",
-		fmt.Sprintf(`{"username":%q,"password":%q}`, username, password),
+		fmt.Sprintf(`{"identifier":%q,"password":%q}`, username, password),
 		map[string]string{"User-Agent": "hive-httpapi-test/1.0"})
 }
 

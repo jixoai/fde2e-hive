@@ -31,11 +31,15 @@ var optionalSessionPaths = map[string]bool{
 // Every entry is an operation that is anonymous by contract (login, signup
 // discovery, invite/open registration).
 var publicAPIPaths = map[string]bool{
-	"/api/auth/login":               true,
-	"/api/auth/registration-policy": true,
-	"/api/auth/username-available":  true,
-	"/api/auth/register/open":       true,
-	"/api/auth/register/invite":     true,
+	"/api/auth/login":                 true,
+	"/api/auth/registration-policy":   true,
+	"/api/auth/username-available":    true,
+	"/api/auth/register/open":         true,
+	"/api/auth/register/invite":       true,
+	"/api/auth/email/start":           true,
+	"/api/auth/email/verify":          true,
+	"/api/auth/password/email/start":  true,
+	"/api/auth/password/email/verify": true,
 }
 
 // routePatterns matches concrete request paths against huma patterns, where a

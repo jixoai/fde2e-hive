@@ -55,6 +55,10 @@ var cliOperations = map[string]cliOperation{
 	"auth-register-open":         {Audience: cliAudienceBrowser},
 	"auth-registration-policy":   {Audience: cliAudienceBrowser},
 	"auth-username-availability": {Audience: cliAudienceBrowser},
+	"auth-email-start":           {Audience: cliAudienceBrowser},
+	"auth-email-verify":          {Audience: cliAudienceBrowser},
+	"auth-password-email-start":  {Audience: cliAudienceBrowser},
+	"auth-password-email-verify": {Audience: cliAudienceBrowser},
 	"security-cli-token":         {Name: "hive auth login", Audience: cliAudiencePublic},
 
 	// overview / capabilities catalog

@@ -51,6 +51,24 @@ func Summary(eventType, reason string) string {
 		return "登录失败"
 	case "logout":
 		return "退出登录"
+	case "login.email.ok":
+		return "邮箱验证码登录成功"
+	case "login.email.fail":
+		if label, ok := humanize.ReasonLabel(reason); ok {
+			return "邮箱验证码登录失败：" + label
+		}
+		return "邮箱验证码登录失败"
+	case "password.reset.email":
+		return "邮箱验证码重置密码"
+	case "password.reset.email.fail":
+		if label, ok := humanize.ReasonLabel(reason); ok {
+			return "邮箱验证码重置密码失败：" + label
+		}
+		return "邮箱验证码重置密码失败"
+	case "email.code.send":
+		return "发送邮箱验证码"
+	case "email.code.rate_limited":
+		return "邮箱验证码发送限流"
 	default:
 		return humanize.EventTypeLabel(eventType)
 	}
