@@ -15,6 +15,7 @@ import { splitQuotedContent } from "./webmail-utils";
 
 type ThemeColors = {
   foreground: string;
+  background: string;
   muted: string;
   border: string;
   link: string;
@@ -29,11 +30,12 @@ function cssValue(value: string, fallback: string): string {
 
 function readThemeColors(): ThemeColors {
   if (typeof window === "undefined") {
-    return { foreground: "CanvasText", muted: "GrayText", border: "GrayText", link: "LinkText" };
+    return { foreground: "CanvasText", background: "Canvas", muted: "GrayText", border: "GrayText", link: "LinkText" };
   }
   const styles = window.getComputedStyle(document.documentElement);
   return {
     foreground: cssValue(styles.getPropertyValue("--foreground"), "CanvasText"),
+    background: cssValue(styles.getPropertyValue("--background"), "Canvas"),
     muted: cssValue(styles.getPropertyValue("--muted-foreground"), "GrayText"),
     border: cssValue(styles.getPropertyValue("--border"), "GrayText"),
     link: cssValue(styles.getPropertyValue("--color-info"), "LinkText"),
@@ -61,7 +63,7 @@ export function buildSandboxDocument(html: string, colors: ThemeColors): string 
 <base target="_blank">
 <style>
   :root { color-scheme: light dark; }
-  html, body { margin: 0; padding: 0; background: transparent; color: ${colors.foreground};
+  html, body { margin: 0; padding: 0; background: ${colors.background}; color: ${colors.foreground};
     font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB",
       "Microsoft YaHei UI", "Segoe UI", sans-serif; font-size: 14px; line-height: 1.7; }
   body { overflow-wrap: anywhere; }
