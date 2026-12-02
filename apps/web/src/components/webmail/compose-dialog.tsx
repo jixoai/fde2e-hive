@@ -199,7 +199,26 @@ export function ComposeDialog({
           description: result.sentError || "可稍后在「已发送」中重试保存。",
         });
       } else {
-        toast.success("邮件已发送", { description: "已保存到「已发送」。" });
+        const delivery = Object.entries(result.deliveryStatus ?? {});
+        const failed = delivery.filter(([, status]) =>
+          ["no", "failed", "rejected"].includes(String(status.delivered ?? "").toLowerCase()),
+        );
+        const pending = delivery.filter(([, status]) => {
+          const state = String(status.delivered ?? "").toLowerCase();
+          return state === "queued" || state === "pending" || state === "unknown";
+        });
+        if (failed.length > 0) {
+          toast.error("部分收件人投递失败", {
+            description: failed.map(([email]) => email).join("、"),
+          });
+        } else if (pending.length > 0) {
+          // 提交成功 ≠ 已投递：外部收件人仍需等 MTA/中继返回最终结果。
+          toast.warning("邮件已提交，等待投递", {
+            description: "服务器已受理；最终投递结果以退信通知为准。",
+          });
+        } else {
+          toast.success("邮件已发送", { description: "已保存到「已发送」。" });
+        }
       }
       onSent?.(result, input);
     } catch (error) {
