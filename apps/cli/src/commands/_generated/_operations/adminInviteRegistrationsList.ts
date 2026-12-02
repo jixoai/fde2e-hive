@@ -4,15 +4,15 @@
 import type { GeneratedOperation } from "../../../lib/runtime/types.ts";
 
 export const operation: GeneratedOperation = {
-  "operationId": "adminInvitesCreate",
-  "method": "POST",
-  "path": "/api/admin/invites",
+  "operationId": "adminInviteRegistrationsList",
+  "method": "GET",
+  "path": "/api/admin/invite-registrations",
   "group": [
     "admin",
-    "invites"
+    "invite-registrations"
   ],
-  "name": "create",
-  "summary": "创建邀请码（可预置能力与用量/过期）",
+  "name": "list",
+  "summary": "列出邀请注册（分页）",
   "audience": "admin",
   "scopes": [
     "admin:*"
@@ -22,40 +22,21 @@ export const operation: GeneratedOperation = {
   "args": [],
   "flags": [
     {
-      "name": "note",
-      "kind": "string",
-      "field": "note",
-      "in": "body",
-      "description": "备注（≤200）"
-    },
-    {
-      "name": "max-uses",
+      "name": "page",
       "kind": "integer",
-      "field": "maxUses",
-      "in": "body",
-      "description": "可用次数 1-100（缺省 1）"
+      "field": "page",
+      "in": "query",
+      "description": "页码（缺省 1）"
     },
     {
-      "name": "expires-at",
-      "kind": "string",
-      "field": "expiresAt",
-      "in": "body",
-      "description": "过期时间（必须为未来）"
-    },
-    {
-      "name": "grants",
-      "kind": "array",
-      "field": "grants",
-      "in": "body"
+      "name": "page-size",
+      "kind": "integer",
+      "field": "pageSize",
+      "in": "query",
+      "description": "每页条数（缺省 20）"
     }
   ],
   "errors": [
-    {
-      "status": 400,
-      "codes": [
-        "E_VALIDATION"
-      ]
-    },
     {
       "status": 401,
       "codes": [
@@ -66,7 +47,6 @@ export const operation: GeneratedOperation = {
     {
       "status": 403,
       "codes": [
-        "E_ORIGIN_FORBIDDEN",
         "E_FORBIDDEN",
         "E_PASSWORD_CHANGE_REQUIRED"
       ]

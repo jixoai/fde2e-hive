@@ -1,6 +1,6 @@
 // FDE2E Hive web —— API 令牌 scope ↔ 权限选择器适配层（change hive-console-ux-v2 W2.7）
 //
-// 原始需求：/tokens 的创建对话框与 /capabilities、/invites 共用同一个 PermissionPicker；
+// 原始需求：/tokens 的创建对话框与 /capabilities、/invite-registrations 共用同一个 PermissionPicker；
 // 但令牌 scope 仍是后端的 **7 项白名单**（`资源:动作`），不能被能力目录顶替。
 //
 // 正交意图（≤5）：

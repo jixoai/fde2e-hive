@@ -4,7 +4,7 @@ package cmd
 //
 //	endpoints list|get|create|update|revoke|release|rotate-token|credentials|bandwidth|options
 //	accounts  list|set-status|capabilities|grant|revoke-capability|set-capabilities
-//	invites   list|create|revoke
+//	invite-registrations list|create|revoke
 //	tokens    list|create|revoke
 //	settings  get|set
 //	audit     list
@@ -37,8 +37,8 @@ package cmd
 //
 // Known API gaps recorded by the endpoints/admin slice:
 //
-//   - No batch invite creation (InvitesCreateInputBody has no count/ttl);
-//     `invites create --count` loops over the single-create operation.
+//   - No batch invite registration creation (InviteRegistrationsCreateInputBody has no count/ttl);
+//     `invite-registrations create --count` loops over the single-create operation.
 //   - No generic account status endpoint; `accounts set-status` maps
 //     active→POST unban / suspended→POST ban.
 //   - No account detail route (`GET /api/admin/accounts/{id}`); use

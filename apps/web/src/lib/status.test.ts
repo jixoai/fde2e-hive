@@ -32,7 +32,7 @@ const EXPECTED: Record<StatusKind, ExpectedEntry[]> = {
     { value: "pending", tone: "warning", label: "待处理" },
     { value: "must-change-password", tone: "warning", label: "待改初始密码" },
   ],
-  invite: [
+  "invite-registration": [
     { value: "active", tone: "success", label: "有效" },
     { value: "exhausted", tone: "warning", label: "已用尽" },
     { value: "expired", tone: "warning", label: "已过期" },

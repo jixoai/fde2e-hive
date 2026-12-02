@@ -114,7 +114,7 @@ function byCode(code: string, retryAfterSec: number | null): ErrorInfo | null {
     case "E_INVITE_INVALID":
       return {
         title: "邀请码无效",
-        hint: "邀请码可能已被使用、过期或吊销；请向发出者索取新的邀请码。",
+        hint: "邀请码可能已被使用、过期或吊销；请向邀请注册发起人索取新的邀请码。",
         action: "fix-input",
         code,
         message: "邀请码无效或已失效",

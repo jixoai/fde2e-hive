@@ -1,7 +1,7 @@
 // FDE2E Hive web —— 一次性凭据对话框（design §6 `OneTimeSecretDialog`，tasks B4）
 //
 // 收编 5 套现有一次性对话框（frpc 配置 / 内部开号初始密码 / 子账号初始密码 /
-// 重置密码 / 令牌明文；邀请码创建可复用同形态）。统一结构：
+// 重置密码 / 令牌明文；邀请注册创建可复用同形态）。统一结构：
 //   DialogHeader（标题/说明）→ Alert「仅显示一次」→ 只读字段列表（每个字段带复制）
 //   → 可选附加内容（如令牌 verify 面板）→ Footer「完成」。
 //
@@ -55,7 +55,7 @@ export type OneTimeSecretDialogProps = {
   title: React.ReactNode;
   description?: React.ReactNode;
   fields: ReadonlyArray<OneTimeSecretField>;
-  /** 「仅显示一次」Alert 的标题（默认「仅显示一次」；邀请码等可改为「请安全送达」）。 */
+  /** 「仅显示一次」Alert 的标题（默认「仅显示一次」；邀请注册等可改为「请安全送达」）。 */
   alertTitle?: React.ReactNode;
   /** 「仅显示一次」Alert 的说明文案（默认见 ONE_TIME_SECRET_DEFAULT_NOTE）。 */
   note?: React.ReactNode;

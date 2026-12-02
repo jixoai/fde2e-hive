@@ -382,7 +382,7 @@ func TestSecurityTokensLifecycle(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
-// invites
+// invite registrations
 // ---------------------------------------------------------------------------
 
 func TestSecurityInvites(t *testing.T) {
@@ -405,17 +405,17 @@ func TestSecurityInvites(t *testing.T) {
 	seedCapabilityDefinition(t, pool, slugB, "能力 B", "test")
 
 	loginOK(t, env, userName, password)
-	if res := env.do(t, http.MethodGet, "/api/admin/invites", "", nil); res.status != http.StatusForbidden {
+	if res := env.do(t, http.MethodGet, "/api/admin/invite-registrations", "", nil); res.status != http.StatusForbidden {
 		t.Fatalf("non-admin list status = %d, want 403 (body %s)", res.status, res.body)
 	}
-	if res := env.do(t, http.MethodPost, "/api/admin/invites", `{}`, nil); res.status != http.StatusForbidden {
+	if res := env.do(t, http.MethodPost, "/api/admin/invite-registrations", `{}`, nil); res.status != http.StatusForbidden {
 		t.Errorf("non-admin create status = %d, want 403", res.status)
 	}
 
 	loginOK(t, env, adminName, password)
 
 	future := time.Now().Add(48 * time.Hour).UTC().Format(time.RFC3339)
-	created := env.do(t, http.MethodPost, "/api/admin/invites", mustJSON(t, map[string]any{
+	created := env.do(t, http.MethodPost, "/api/admin/invite-registrations", mustJSON(t, map[string]any{
 		"note":      "  hello invite  ",
 		"maxUses":   2,
 		"expiresAt": future,
@@ -425,7 +425,7 @@ func TestSecurityInvites(t *testing.T) {
 		t.Fatalf("create invite status = %d, body %s", created.status, created.body)
 	}
 	createdBody := decode(t, created.body)
-	invite := createdBody["invite"].(map[string]any)
+	invite := createdBody["inviteRegistration"].(map[string]any)
 	inviteID := invite["id"].(string)
 	plainCode := invite["code"].(string)
 	// Creation is the one place the redeemable plaintext appears: canonical
@@ -449,7 +449,7 @@ func TestSecurityInvites(t *testing.T) {
 	var storedHash, storedHint, storedNote string
 	var storedGrants []string
 	if err := pool.QueryRow(context.Background(),
-		`SELECT code_hash, code_hint, COALESCE(note, ''), grant_slugs FROM invites WHERE id = $1::text::uuid`, inviteID,
+		`SELECT code_hash, code_hint, COALESCE(note, ''), grant_slugs FROM invite_registrations WHERE id = $1::text::uuid`, inviteID,
 	).Scan(&storedHash, &storedHint, &storedNote, &storedGrants); err != nil {
 		t.Fatalf("load stored invite: %v", err)
 	}
@@ -471,26 +471,26 @@ func TestSecurityInvites(t *testing.T) {
 	}
 
 	// Invalid inputs.
-	if res := env.do(t, http.MethodPost, "/api/admin/invites",
+	if res := env.do(t, http.MethodPost, "/api/admin/invite-registrations",
 		mustJSON(t, map[string]any{"grants": []string{"not.in.catalog." + suffix}}), nil); res.status != http.StatusBadRequest {
 		t.Errorf("unknown grant status = %d, want 400 (body %s)", res.status, res.body)
 	}
-	if res := env.do(t, http.MethodPost, "/api/admin/invites", `{"maxUses":101}`, nil); res.status != http.StatusBadRequest {
+	if res := env.do(t, http.MethodPost, "/api/admin/invite-registrations", `{"maxUses":101}`, nil); res.status != http.StatusBadRequest {
 		t.Errorf("maxUses=101 status = %d, want 400", res.status)
 	}
 	past := time.Now().Add(-time.Hour).UTC().Format(time.RFC3339)
-	if res := env.do(t, http.MethodPost, "/api/admin/invites",
+	if res := env.do(t, http.MethodPost, "/api/admin/invite-registrations",
 		mustJSON(t, map[string]any{"expiresAt": past}), nil); res.status != http.StatusBadRequest {
 		t.Errorf("past expiresAt status = %d, want 400", res.status)
 	}
 
 	// List: our row is present with its display hint, the page is newest-first,
-	// and the plaintext never appears. The invites table is shared with other
+	// and the plaintext never appears. The invite_registrations table is shared with other
 	// packages' tests in the same database, so assertions anchor on our id
 	// instead of a global count (which concurrent suites may change).
-	listed := env.do(t, http.MethodGet, "/api/admin/invites?page=1&pageSize=100", "", nil)
+	listed := env.do(t, http.MethodGet, "/api/admin/invite-registrations?page=1&pageSize=100", "", nil)
 	if listed.status != http.StatusOK {
-		t.Fatalf("list invites status = %d, body %s", listed.status, listed.body)
+		t.Fatalf("list invite registrations status = %d, body %s", listed.status, listed.body)
 	}
 	listedBody := decode(t, listed.body)
 	if listedBody["total"].(float64) < 1 {
@@ -516,7 +516,7 @@ func TestSecurityInvites(t *testing.T) {
 	if strings.Contains(string(listed.body), plainCode) {
 		t.Error("invite list leaks the redeemable plaintext code")
 	}
-	paged := env.do(t, http.MethodGet, "/api/admin/invites?page=1&pageSize=1", "", nil)
+	paged := env.do(t, http.MethodGet, "/api/admin/invite-registrations?page=1&pageSize=1", "", nil)
 	pagedBody := decode(t, paged.body)
 	if len(findItems(t, paged.body, "items")) != 1 || pagedBody["pageSize"].(float64) != 1 || pagedBody["page"].(float64) != 1 {
 		t.Errorf("page=1&pageSize=1 envelope = %v", pagedBody)
@@ -524,31 +524,31 @@ func TestSecurityInvites(t *testing.T) {
 
 	// Derived status: exhausted, then expired (simulated redemption effects).
 	if _, err := pool.Exec(context.Background(),
-		`UPDATE invites SET used_count = max_uses WHERE id = $1::text::uuid`, inviteID); err != nil {
+		`UPDATE invite_registrations SET used_count = max_uses WHERE id = $1::text::uuid`, inviteID); err != nil {
 		t.Fatalf("exhaust invite: %v", err)
 	}
-	exhaustedRes := env.do(t, http.MethodGet, "/api/admin/invites?page=1&pageSize=100", "", nil)
+	exhaustedRes := env.do(t, http.MethodGet, "/api/admin/invite-registrations?page=1&pageSize=100", "", nil)
 	exhaustedBody := decode(t, exhaustedRes.body)
 	if got := findInviteByID(findItems(t, exhaustedRes.body, "items"), inviteID); got == nil || got["status"] != "exhausted" {
 		t.Errorf("exhausted invite status = %v (total %v)", got, exhaustedBody["total"])
 	}
 	if _, err := pool.Exec(context.Background(),
-		`UPDATE invites SET expires_at = now() - interval '1 minute' WHERE id = $1::text::uuid`, inviteID); err != nil {
+		`UPDATE invite_registrations SET expires_at = now() - interval '1 minute' WHERE id = $1::text::uuid`, inviteID); err != nil {
 		t.Fatalf("expire invite: %v", err)
 	}
-	expiredRes := env.do(t, http.MethodGet, "/api/admin/invites?page=1&pageSize=100", "", nil)
+	expiredRes := env.do(t, http.MethodGet, "/api/admin/invite-registrations?page=1&pageSize=100", "", nil)
 	expiredBody := decode(t, expiredRes.body)
 	if got := findInviteByID(findItems(t, expiredRes.body, "items"), inviteID); got == nil || got["status"] != "expired" {
 		t.Errorf("expired invite status = %v (total %v)", got, expiredBody["total"])
 	}
 
 	// Revoke: 200 with status revoked, then 409 on retry.
-	revoked := env.do(t, http.MethodPost, "/api/admin/invites/"+inviteID+"/revoke", "", nil)
+	revoked := env.do(t, http.MethodPost, "/api/admin/invite-registrations/"+inviteID+"/revoke", "", nil)
 	if revoked.status != http.StatusOK {
 		t.Fatalf("revoke invite status = %d, body %s", revoked.status, revoked.body)
 	}
 	revokedBody := decode(t, revoked.body)
-	revokedInvite := revokedBody["invite"].(map[string]any)
+	revokedInvite := revokedBody["inviteRegistration"].(map[string]any)
 	if revokedBody["ok"] != true || revokedInvite["status"] != "revoked" || revokedInvite["revokedAt"] == nil {
 		t.Errorf("revoke response = %v", revokedBody)
 	}
@@ -558,16 +558,16 @@ func TestSecurityInvites(t *testing.T) {
 	if strings.Contains(string(revoked.body), plainCode) {
 		t.Error("revoke response leaks the redeemable plaintext code")
 	}
-	if n := countRows(t, pool, `SELECT count(*) FROM invites WHERE id = $1::text::uuid AND status = 'revoked'`, inviteID); n != 1 {
+	if n := countRows(t, pool, `SELECT count(*) FROM invite_registrations WHERE id = $1::text::uuid AND status = 'revoked'`, inviteID); n != 1 {
 		t.Error("invite is not stored as revoked")
 	}
-	if res := env.do(t, http.MethodPost, "/api/admin/invites/"+inviteID+"/revoke", "", nil); res.status != http.StatusConflict {
+	if res := env.do(t, http.MethodPost, "/api/admin/invite-registrations/"+inviteID+"/revoke", "", nil); res.status != http.StatusConflict {
 		t.Errorf("second revoke status = %d, want 409 (body %s)", res.status, res.body)
 	}
-	if res := env.do(t, http.MethodPost, "/api/admin/invites/00000000-0000-0000-0000-000000000000/revoke", "", nil); res.status != http.StatusNotFound {
+	if res := env.do(t, http.MethodPost, "/api/admin/invite-registrations/00000000-0000-0000-0000-000000000000/revoke", "", nil); res.status != http.StatusNotFound {
 		t.Errorf("missing invite revoke status = %d, want 404", res.status)
 	}
-	if res := env.do(t, http.MethodPost, "/api/admin/invites/not-a-uuid/revoke", "", nil); res.status != http.StatusNotFound {
+	if res := env.do(t, http.MethodPost, "/api/admin/invite-registrations/not-a-uuid/revoke", "", nil); res.status != http.StatusNotFound {
 		t.Errorf("malformed invite id status = %d, want 404", res.status)
 	}
 
@@ -587,11 +587,11 @@ func TestSecurityInvites(t *testing.T) {
 	}
 
 	// Minimal invite: no note/expiry/grants must work (zero-value binding).
-	minimal := env.do(t, http.MethodPost, "/api/admin/invites", `{}`, nil)
+	minimal := env.do(t, http.MethodPost, "/api/admin/invite-registrations", `{}`, nil)
 	if minimal.status != http.StatusOK {
 		t.Fatalf("minimal invite status = %d, body %s", minimal.status, minimal.body)
 	}
-	minimalInvite := decode(t, minimal.body)["invite"].(map[string]any)
+	minimalInvite := decode(t, minimal.body)["inviteRegistration"].(map[string]any)
 	if minimalInvite["expiresAt"] != nil || minimalInvite["note"] != nil || minimalInvite["maxUses"].(float64) != 1 {
 		t.Errorf("minimal invite = %v, want null expiry/note and maxUses 1", minimalInvite)
 	}
@@ -602,8 +602,8 @@ func TestSecurityInvites(t *testing.T) {
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		if _, err := pool.Exec(ctx, `DELETE FROM invites WHERE created_by = $1::text::uuid`, adminID); err != nil {
-			t.Logf("cleanup invites for %s: %v", adminID, err)
+		if _, err := pool.Exec(ctx, `DELETE FROM invite_registrations WHERE created_by = $1::text::uuid`, adminID); err != nil {
+			t.Logf("cleanup invite registrations for %s: %v", adminID, err)
 		}
 	})
 }
@@ -1182,7 +1182,7 @@ func TestSecurityCLITokenAdminConsole(t *testing.T) {
 	}
 
 	// Self-service PAT: admin role passes, the console gate still refuses.
-	for _, path := range []string{"/api/admin/invites", "/api/admin/settings/auth"} {
+	for _, path := range []string{"/api/admin/invite-registrations", "/api/admin/settings/auth"} {
 		res := env.doAnon(t, http.MethodGet, path, "", map[string]string{"Authorization": "Bearer " + selfService})
 		if res.status != http.StatusForbidden {
 			t.Errorf("self-service PAT %s status = %d, want 403 (body %s)", path, res.status, res.body)
@@ -1205,10 +1205,10 @@ func TestSecurityCLITokenAdminConsole(t *testing.T) {
 		`SELECT count(*) FROM api_tokens WHERE id = $1::text::uuid AND issued_via = 'cli'`, adminCLITokenID); n != 1 {
 		t.Fatalf("CLI token issued_via rows = %d, want exactly one cli row", n)
 	}
-	invites := env.doAnon(t, http.MethodGet, "/api/admin/invites", "",
+	invites := env.doAnon(t, http.MethodGet, "/api/admin/invite-registrations", "",
 		map[string]string{"Authorization": "Bearer " + adminCLIToken})
 	if invites.status != http.StatusOK {
-		t.Fatalf("admin CLI token invites status = %d, body %s", invites.status, invites.body)
+		t.Fatalf("admin CLI token invite registrations status = %d, body %s", invites.status, invites.body)
 	}
 	settings := env.doAnon(t, http.MethodGet, "/api/admin/settings/auth", "",
 		map[string]string{"Authorization": "Bearer " + adminCLIToken})
@@ -1218,10 +1218,10 @@ func TestSecurityCLITokenAdminConsole(t *testing.T) {
 
 	// Non-admin CLI token: the role gate still wins.
 	userCLIToken, _ := issueCLIToken(t, env, userName, password, "user-host-"+suffix)
-	denied := env.doAnon(t, http.MethodGet, "/api/admin/invites", "",
+	denied := env.doAnon(t, http.MethodGet, "/api/admin/invite-registrations", "",
 		map[string]string{"Authorization": "Bearer " + userCLIToken})
 	if denied.status != http.StatusForbidden {
-		t.Fatalf("non-admin CLI token invites status = %d, want 403 (body %s)", denied.status, denied.body)
+		t.Fatalf("non-admin CLI token invite registrations status = %d, want 403 (body %s)", denied.status, denied.body)
 	}
 	if strings.Contains(string(denied.body), "管理员操作不支持 API 令牌") {
 		t.Errorf("non-admin CLI token hit the machine-credential gate instead of the role gate: %s", denied.body)
@@ -1276,12 +1276,12 @@ func TestSecurityWriteAuditFailClosed(t *testing.T) {
 		t.Errorf("tokens after failing audit = %d, want 0 (rolled back)", n)
 	}
 
-	inviteRes := env.do(t, http.MethodPost, "/api/admin/invites", `{}`, nil)
+	inviteRes := env.do(t, http.MethodPost, "/api/admin/invite-registrations", `{}`, nil)
 	if inviteRes.status != http.StatusInternalServerError {
 		t.Fatalf("invite create with failing audit status = %d, want 500 (body %s)", inviteRes.status, inviteRes.body)
 	}
-	if n := countRows(t, pool, `SELECT count(*) FROM invites WHERE created_by = $1::text::uuid`, adminID); n != 0 {
-		t.Errorf("invites after failing audit = %d, want 0 (rolled back)", n)
+	if n := countRows(t, pool, `SELECT count(*) FROM invite_registrations WHERE created_by = $1::text::uuid`, adminID); n != 0 {
+		t.Errorf("invite registrations after failing audit = %d, want 0 (rolled back)", n)
 	}
 
 	// Login was audited before the trigger existed; no token/invite facts may

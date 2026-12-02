@@ -19,7 +19,7 @@ const rootLong = `FDE2E Hive 命令行客户端。
   hive endpoints list             接入点（代理/隧道）
   hive endpoints create           创建接入点（tunnel 返回一次性令牌）
   hive accounts list              列出账号（管理员）
-  hive invites create             创建邀请码（管理员）
+  hive invite-registrations create 创建邀请注册（管理员）
   hive tokens create              创建 API 令牌（明文只显示一次）
   hive audit list                 查看审计事件
   hive bugsink issues             错误监控 issue（Bugsink BFF）
@@ -38,7 +38,7 @@ const rootLong = `FDE2E Hive 命令行客户端。
   /api/auth/login                 密码登录           → CLI 用 hive auth login（PKCE）
   /api/auth/password              修改密码           → 网页「账号设置」
   /api/auth/register/open         自助注册           → 网页注册页
-  /api/auth/register/invite       邀请码注册         → 网页注册页
+  /api/auth/register/invite       邀请注册           → 网页注册页
   /api/auth/registration-policy   注册策略查询       → 网页注册页
   /api/auth/username-available    用户名校验         → 网页注册页`
 
@@ -102,7 +102,7 @@ func (a *App) newRootCommand() *cobra.Command {
 		newTokensCommand(a),
 		newAuditCommand(a),
 		newSettingsCommand(a),
-		newInvitesCommand(a),
+		newInviteRegistrationsCommand(a),
 		newEndpointsCommand(a),
 		newCapabilitiesCommand(a),
 		newOverviewCommand(a),

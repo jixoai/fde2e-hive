@@ -124,9 +124,9 @@ export type AccountsPage = {
   items: AdminAccount[];
 };
 
-export type InviteStatus = "active" | "revoked" | "expired" | "exhausted";
+export type InviteRegistrationStatus = "active" | "revoked" | "expired" | "exhausted";
 
-export type Invite = {
+export type InviteRegistration = {
   id: string;
   code: string;
   createdBy: string | null;
@@ -137,14 +137,14 @@ export type Invite = {
   expiresAt: string | null;
   revokedAt: string | null;
   createdAt: string;
-  status: InviteStatus;
+  status: InviteRegistrationStatus;
 };
 
-export type InvitesPage = {
+export type InviteRegistrationsPage = {
   total: number;
   page: number;
   pageSize: number;
-  items: Invite[];
+  items: InviteRegistration[];
 };
 
 export type AuthSettings = {
@@ -610,7 +610,7 @@ export type MailHealth = {
 // —— 端点 ——
 
 export type RegisterOpenInput = { username: string; password: string; displayName?: string };
-export type RegisterInviteInput = RegisterOpenInput & { inviteCode: string };
+export type RegisterInviteRegistrationInput = RegisterOpenInput & { inviteCode: string };
 
 function pageQuery(params: { page: number; pageSize: number; search?: string }): string {
   const query = new URLSearchParams({ page: String(params.page), pageSize: String(params.pageSize) });
@@ -629,7 +629,7 @@ export const api = {
   registerOpen: (input: RegisterOpenInput) =>
     apiFetch<AuthResult>("/api/auth/register/open", { method: "POST", body: JSON.stringify(input) }),
 
-  registerInvite: (input: RegisterInviteInput) =>
+  registerInviteRegistration: (input: RegisterInviteRegistrationInput) =>
     apiFetch<AuthResult>("/api/auth/register/invite", { method: "POST", body: JSON.stringify(input) }),
 
   login: (input: { identifier: string; password: string }) =>
@@ -863,24 +863,25 @@ export const api = {
       { method: "DELETE" },
     ),
 
-  adminInvites: (params: { page: number; pageSize: number }) =>
-    apiFetch<InvitesPage>(`/api/admin/invites?${pageQuery(params)}`),
+  adminInviteRegistrations: (params: { page: number; pageSize: number }) =>
+    apiFetch<InviteRegistrationsPage>(`/api/admin/invite-registrations?${pageQuery(params)}`),
 
-  adminCreateInvite: (input: {
+  adminCreateInviteRegistration: (input: {
     note?: string;
     maxUses?: number;
     expiresAt?: string;
     grants?: string[];
   }) =>
-    apiFetch<{ invite: Invite }>("/api/admin/invites", {
+    apiFetch<{ inviteRegistration: InviteRegistration }>("/api/admin/invite-registrations", {
       method: "POST",
       body: JSON.stringify(input),
     }),
 
-  adminRevokeInvite: (id: string) =>
-    apiFetch<{ ok: true; invite: Invite }>(`/api/admin/invites/${encodeURIComponent(id)}/revoke`, {
-      method: "POST",
-    }),
+  adminRevokeInviteRegistration: (id: string) =>
+    apiFetch<{ ok: true; inviteRegistration: InviteRegistration }>(
+      `/api/admin/invite-registrations/${encodeURIComponent(id)}/revoke`,
+      { method: "POST" },
+    ),
 
   adminSettings: () => apiFetch<AuthSettings>("/api/admin/settings/auth"),
 

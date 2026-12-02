@@ -110,18 +110,18 @@ describe("OneTimeSecretDialog", () => {
     expect(within(dialog).getByRole("button", { name: "我已保存" })).toBeInTheDocument();
   });
 
-  it("邀请码形态：alertTitle / note / copyLabel 可覆盖（「请安全送达」而非一次性）", () => {
+  it("邀请注册形态：alertTitle / note / copyLabel 可覆盖（「请安全送达」而非一次性）", () => {
     renderDialog({
-      title: "邀请码已创建",
+      title: "邀请注册已创建",
       description: "复制后通过安全渠道发给他人在注册页使用。",
       alertTitle: "请安全送达",
-      note: "该邀请码可在「邀请码」列表随时查看与复制。",
+      note: "该邀请码可在「邀请注册」列表随时查看与复制。",
       fields: [{ label: "邀请码", value: "ABC123", copyLabel: "复制邀请码" }],
     });
-    const dialog = screen.getByRole("dialog", { name: "邀请码已创建" });
+    const dialog = screen.getByRole("dialog", { name: "邀请注册已创建" });
     expect(within(dialog).getByText("请安全送达")).toBeInTheDocument();
     expect(
-      within(dialog).getByText("该邀请码可在「邀请码」列表随时查看与复制。"),
+      within(dialog).getByText("该邀请码可在「邀请注册」列表随时查看与复制。"),
     ).toBeInTheDocument();
     expect(within(dialog).getByRole("button", { name: "复制邀请码" })).toBeInTheDocument();
   });

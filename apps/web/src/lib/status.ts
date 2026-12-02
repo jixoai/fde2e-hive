@@ -17,7 +17,7 @@ export type StatusKind =
   | "tunnel"
   | "token"
   | "account"
-  | "invite"
+  | "invite-registration"
   | "capability"
   | "skill"
   | "mailbox";
@@ -59,7 +59,7 @@ const STATUS: Record<StatusKind, Record<string, StatusMeta>> = {
       description: "首次登录需先修改初始密码。",
     },
   },
-  invite: {
+  "invite-registration": {
     active: { tone: "success", label: "有效", description: "仍可用于注册。" },
     exhausted: { tone: "warning", label: "已用尽", description: "可用次数已用完。" },
     expired: { tone: "warning", label: "已过期", description: "已到有效期。" },

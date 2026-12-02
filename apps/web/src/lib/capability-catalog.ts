@@ -1,6 +1,6 @@
 // FDE2E Hive web —— 能力目录单源（change hive-console-ux-v2 W2.7；Owner 需求 2026-11-11「一个选择器，三处共用」）
 //
-// 原始需求：/capabilities 的整套分配、/tokens 的作用域、/invites 的预置能力共用同一个
+// 原始需求：/capabilities 的整套分配、/tokens 的作用域、/invite-registrations 的预置能力共用同一个
 // 能力选择器；目录固定为 22 项 / 9 个资源组，风险分 read|write|danger。
 //
 // 正交意图（≤5）：
@@ -67,7 +67,8 @@ export const CAPABILITY_GROUPS: readonly CapabilityGroup[] = [
   { id: "accounts", name: "账户" },
   { id: "audit", name: "审计" },
   { id: "webrtc", name: "实时音视频" },
-  { id: "invites", name: "邀请" },
+  // 组 id 是权限命名空间（已落库的 capability slug 前缀），显示名随产品名更新。
+  { id: "invites", name: "邀请注册" },
   { id: "capabilities", name: "能力管理" },
   { id: "settings", name: "设置" },
 ];
@@ -189,24 +190,24 @@ export const CAPABILITY_CATALOG: readonly CapabilityCatalogItem[] = [
   },
   {
     slug: "invites:read",
-    name: "查看邀请",
+    name: "查看邀请注册",
     group: "invites",
     risk: "read",
-    description: "查看邀请码、兑换状态与来源",
+    description: "查看邀请注册、邀请码与核销状态",
   },
   {
     slug: "invites:write",
-    name: "创建邀请",
+    name: "发起邀请注册",
     group: "invites",
     risk: "write",
-    description: "生成邀请码并预置成员能力",
+    description: "生成邀请码并发起邀请注册，可预置成员能力",
   },
   {
     slug: "invites:revoke",
-    name: "吊销邀请",
+    name: "吊销邀请注册",
     group: "invites",
     risk: "danger",
-    description: "使未兑换的邀请码立即失效",
+    description: "使未使用的邀请码立即失效",
   },
   {
     slug: "capabilities:read",

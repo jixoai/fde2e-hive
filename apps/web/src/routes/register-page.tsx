@@ -3,7 +3,7 @@
 // 官方出处：https://ui.shadcn.com/r/styles/base-nova/signup-03.json（page.tsx）
 // 机械适配：IconPlaceholder → 本仓品牌标识单源 BrandMark（lucide ShapesIcon 单色）；import 路径改本仓别名。
 // 业务接线：按 GET /api/auth/registration-policy 渲染三态——open=注册表单 /
-//   invite=邀请码＋表单 / closed=关闭态说明；加载＝Skeleton、错误＝Alert+重试（全状态齐备）。
+//   invite=邀请注册（邀请码＋表单）/ closed=关闭态说明；加载＝Skeleton、错误＝Alert+重试（全状态齐备）。
 import { Link } from "react-router";
 
 import { BrandMark } from "@/components/blocks/brand-mark";

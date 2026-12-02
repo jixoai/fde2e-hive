@@ -83,7 +83,7 @@ func seedInvite(t *testing.T, pool *pgxpool.Pool, seed inviteSeed) string {
 	}
 	var id string
 	if err := pool.QueryRow(context.Background(), `
-		INSERT INTO invites (code_hash, code_hint, max_uses, used_count, grant_slugs, expires_at)
+		INSERT INTO invite_registrations (code_hash, code_hint, max_uses, used_count, grant_slugs, expires_at)
 		VALUES ($1, $2, $3, $4, $5, $6)
 		RETURNING id::text`,
 		session.HashToken(seed.Code), hint, seed.MaxUses, seed.UsedCount, seed.GrantSlugs, expires,
@@ -93,7 +93,7 @@ func seedInvite(t *testing.T, pool *pgxpool.Pool, seed inviteSeed) string {
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		if _, err := pool.Exec(ctx, `DELETE FROM invites WHERE id = $1::uuid`, id); err != nil {
+		if _, err := pool.Exec(ctx, `DELETE FROM invite_registrations WHERE id = $1::uuid`, id); err != nil {
 			t.Logf("cleanup invite %s: %v", id, err)
 		}
 	})
@@ -424,7 +424,7 @@ func TestAuthFlowsRegisterInvite(t *testing.T) {
 	// Invite bookkeeping and grants land in the same transaction.
 	var usedCount, maxUses int
 	if err := pool.QueryRow(context.Background(),
-		`SELECT used_count, max_uses FROM invites WHERE id = $1::uuid`, inviteID,
+		`SELECT used_count, max_uses FROM invite_registrations WHERE id = $1::uuid`, inviteID,
 	).Scan(&usedCount, &maxUses); err != nil {
 		t.Fatalf("load invite: %v", err)
 	}
@@ -432,7 +432,7 @@ func TestAuthFlowsRegisterInvite(t *testing.T) {
 		t.Errorf("invite used/max = %d/%d, want 1/2", usedCount, maxUses)
 	}
 	if n := countRows(t, pool,
-		`SELECT count(*) FROM invite_redemptions WHERE invite_id = $1::uuid AND account_id = $2::uuid`,
+		`SELECT count(*) FROM invite_registration_redemptions WHERE invite_registration_id = $1::uuid AND account_id = $2::uuid`,
 		inviteID, accountID); n != 1 {
 		t.Errorf("redemptions = %d, want 1", n)
 	}
@@ -492,7 +492,7 @@ func TestAuthFlowsRegisterInvite(t *testing.T) {
 	if n := countRows(t, pool, `SELECT count(*) FROM accounts WHERE username = $1`, expiredUser); n != 0 {
 		t.Errorf("accounts for expired invite = %d, want 0", n)
 	}
-	if n := countRows(t, pool, `SELECT used_count FROM invites WHERE id = $1::uuid`, expiredID); n != 0 {
+	if n := countRows(t, pool, `SELECT used_count FROM invite_registrations WHERE id = $1::uuid`, expiredID); n != 0 {
 		t.Errorf("expired invite used_count = %d, want 0", n)
 	}
 	if reason := lastAuditReason(t, pool, "invite.reject", before); reason != "expired" {

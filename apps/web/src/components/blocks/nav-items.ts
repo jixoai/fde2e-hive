@@ -26,6 +26,8 @@ export type NavItem = {
   title: string;
   /** canonical 路径（旧 `/admin/*` 一律 308 收敛到这里） */
   url: string;
+  /** 命令面板附加搜索词（中文别名 / 英文产品名）；与 title 同源参与检索。 */
+  keywords?: string;
   icon: LucideIcon;
   /** 仅 admin 可见 */
   admin?: boolean;
@@ -98,7 +100,12 @@ export const NAV_GROUPS: NavGroup[] = [
       { title: "账户管理", url: "/users", icon: UsersIcon },
       { title: "邮箱管理", url: "/mailboxes", icon: MailIcon },
       { title: "能力分配", url: "/capabilities", icon: SparklesIcon },
-      { title: "邀请码", url: "/invites", icon: TicketIcon },
+      {
+        title: "邀请注册",
+        url: "/invite-registrations",
+        icon: TicketIcon,
+        keywords: "Invite registration",
+      },
       { title: "API 令牌", url: "/tokens", icon: KeyRoundIcon },
       { title: "审计日志", url: "/audit", icon: ScrollTextIcon },
       { title: "注册策略", url: "/settings", icon: Settings2Icon },
@@ -121,7 +128,7 @@ export const ROUTE_META: Record<string, { title: string; group: string }> = {
   "/mail/settings": { title: "邮箱设置", group: "账户" },
   "/users": { title: "账户管理", group: "管理" },
   "/mailboxes": { title: "邮箱管理", group: "管理" },
-  "/invites": { title: "邀请码", group: "管理" },
+  "/invite-registrations": { title: "邀请注册", group: "管理" },
   "/capabilities": { title: "能力分配", group: "管理" },
   "/settings": { title: "注册策略", group: "管理" },
 };

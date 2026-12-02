@@ -1,13 +1,13 @@
-// FDE2E Hive web —— 管理组 · 邀请码页单测（列表渲染/吊销确认/创建一次性呈现/空态/错误）
+// FDE2E Hive web —— 管理组 · 邀请注册页单测（列表渲染/吊销确认/创建一次性呈现/空态/错误）
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 
-import { AdminInvitesPage } from "@/routes/admin/invites-page";
-import type { Invite, InvitesPage } from "@/lib/api";
+import { AdminInviteRegistrationsPage } from "@/routes/admin/invite-registrations-page";
+import type { InviteRegistration, InviteRegistrationsPage } from "@/lib/api";
 
-function invite(over: Partial<Invite>): Invite {
+function inviteRegistration(over: Partial<InviteRegistration>): InviteRegistration {
   return {
     id: over.id ?? "i1",
     code: over.code ?? "HIVE-ABCD-1234",
@@ -24,13 +24,18 @@ function invite(over: Partial<Invite>): Invite {
   };
 }
 
-const PAGE: InvitesPage = {
+const PAGE: InviteRegistrationsPage = {
   total: 2,
   page: 1,
   pageSize: 20,
   items: [
-    invite({ id: "i1", code: "HIVE-AAAA-0001" }),
-    invite({ id: "i2", code: "HIVE-BBBB-0002", status: "revoked", revokedAt: "2026-11-02T00:00:00.000Z" }),
+    inviteRegistration({ id: "i1", code: "HIVE-AAAA-0001" }),
+    inviteRegistration({
+      id: "i2",
+      code: "HIVE-BBBB-0002",
+      status: "revoked",
+      revokedAt: "2026-11-02T00:00:00.000Z",
+    }),
   ],
 };
 
@@ -49,8 +54,8 @@ function renderPage() {
   });
   return render(
     <QueryClientProvider client={queryClient}>
-      <MemoryRouter initialEntries={["/invites"]}>
-        <AdminInvitesPage />
+      <MemoryRouter initialEntries={["/invite-registrations"]}>
+        <AdminInviteRegistrationsPage />
       </MemoryRouter>
     </QueryClientProvider>,
   );
@@ -65,8 +70,8 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe("AdminInvitesPage", () => {
-  it("列表渲染：邀请码与四态状态徽章", async () => {
+describe("AdminInviteRegistrationsPage", () => {
+  it("列表渲染：邀请注册与四态状态徽章", async () => {
     fetchMock.mockResolvedValue(json(PAGE));
     vi.stubGlobal("fetch", fetchMock);
     renderPage();
@@ -88,7 +93,7 @@ describe("AdminInvitesPage", () => {
     vi.stubGlobal("fetch", fetchMock);
     renderPage();
 
-    const triggers = await screen.findAllByRole("button", { name: "打开邀请码操作菜单" });
+    const triggers = await screen.findAllByRole("button", { name: "打开邀请注册操作菜单" });
     expect(triggers).toHaveLength(2);
 
     /* 全页 a11y 属性扫描：aria-label / title / alt 不得出现凭据明文。 */
@@ -104,40 +109,46 @@ describe("AdminInvitesPage", () => {
     }
   });
 
-  it("吊销邀请码：可逆确认（无需键入）→ POST /revoke", async () => {
+  it("吊销邀请注册：可逆确认（无需键入）→ POST /revoke", async () => {
     fetchMock.mockImplementation((input) => {
       const url = String(input);
-      if (url.includes("/revoke")) return Promise.resolve(json({ ok: true, invite: invite({}) }));
+      if (url.includes("/revoke"))
+        return Promise.resolve(json({ ok: true, inviteRegistration: inviteRegistration({}) }));
       return Promise.resolve(json(PAGE));
     });
     vi.stubGlobal("fetch", fetchMock);
     renderPage();
 
-    const triggers = await screen.findAllByRole("button", { name: "打开邀请码操作菜单" });
+    const triggers = await screen.findAllByRole("button", { name: "打开邀请注册操作菜单" });
     fireEvent.pointerDown(triggers[0], { button: 0, ctrlKey: false });
     fireEvent.click(triggers[0]);
-    fireEvent.click(await screen.findByRole("menuitem", { name: "吊销邀请码" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "吊销邀请注册" }));
 
     const dialog = await screen.findByRole("alertdialog");
-    expect(within(dialog).getByText("吊销邀请码？")).toBeInTheDocument();
+    expect(within(dialog).getByText("吊销邀请注册？")).toBeInTheDocument();
     /* 二次确认里的邀请码同样打码。 */
     expect(within(dialog).getByText("HIVE-••••-0001")).toBeInTheDocument();
     expect(within(dialog).queryByText("HIVE-AAAA-0001")).toBeNull();
-    fireEvent.click(within(dialog).getByRole("button", { name: "吊销邀请码" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "吊销邀请注册" }));
 
     await waitFor(() => {
-      expect(calledUrls().some((url) => url.includes("/api/admin/invites/i1/revoke"))).toBe(true);
+      expect(
+        calledUrls().some((url) => url.includes("/api/admin/invite-registrations/i1/revoke")),
+      ).toBe(true);
     });
   });
 
-  it("创建邀请码：选择预置能力后 grants 原样提交，成功后一次性呈现", async () => {
+  it("创建邀请注册：选择预置能力后 grants 原样提交，成功后一次性呈现", async () => {
     const code = "HIVE-NEWW-9999";
     const bodies: string[] = [];
     fetchMock.mockImplementation((input, init) => {
       const url = String(input);
-      if (url === "/api/admin/invites" && (init as RequestInit | undefined)?.method === "POST") {
+      if (
+        url === "/api/admin/invite-registrations" &&
+        (init as RequestInit | undefined)?.method === "POST"
+      ) {
         bodies.push(String((init as RequestInit | undefined)?.body));
-        return Promise.resolve(json({ invite: invite({ id: "i3", code }) }));
+        return Promise.resolve(json({ inviteRegistration: inviteRegistration({ id: "i3", code }) }));
       }
       return Promise.resolve(json(PAGE));
     });
@@ -145,17 +156,17 @@ describe("AdminInvitesPage", () => {
     renderPage();
 
     await screen.findByText("HIVE-••••-0001");
-    fireEvent.click(screen.getByRole("button", { name: /创建邀请码/ }));
+    fireEvent.click(screen.getByRole("button", { name: /创建邀请注册/ }));
 
     const dialog = await screen.findByRole("dialog");
     /* 选择器默认空选；勾选「查看域名」后创建按钮才可用。 */
-    const createButton = within(dialog).getByRole("button", { name: "创建邀请码" });
+    const createButton = within(dialog).getByRole("button", { name: "创建邀请注册" });
     expect(createButton).toBeDisabled();
     fireEvent.click(within(dialog).getByRole("checkbox", { name: "查看域名" }));
-    expect(within(dialog).getByRole("button", { name: "创建邀请码" })).toBeEnabled();
-    fireEvent.click(within(dialog).getByRole("button", { name: "创建邀请码" }));
+    expect(within(dialog).getByRole("button", { name: "创建邀请注册" })).toBeEnabled();
+    fireEvent.click(within(dialog).getByRole("button", { name: "创建邀请注册" }));
 
-    expect(await screen.findByText("邀请码已创建")).toBeInTheDocument();
+    expect(await screen.findByText("邀请注册已创建")).toBeInTheDocument();
     expect(screen.getByDisplayValue(code)).toBeInTheDocument();
     expect(screen.getByText("请安全送达")).toBeInTheDocument();
 
@@ -163,13 +174,18 @@ describe("AdminInvitesPage", () => {
     expect(post.grants).toEqual(["domains:read"]);
   });
 
-  it("创建邀请码：可以显式跳过预置能力（grants 不提交）", async () => {
+  it("创建邀请注册：可以显式跳过预置能力（grants 不提交）", async () => {
     const bodies: string[] = [];
     fetchMock.mockImplementation((input, init) => {
       const url = String(input);
-      if (url === "/api/admin/invites" && (init as RequestInit | undefined)?.method === "POST") {
+      if (
+        url === "/api/admin/invite-registrations" &&
+        (init as RequestInit | undefined)?.method === "POST"
+      ) {
         bodies.push(String((init as RequestInit | undefined)?.body));
-        return Promise.resolve(json({ invite: invite({ id: "i4", code: "HIVE-SKIP-0001" }) }));
+        return Promise.resolve(
+          json({ inviteRegistration: inviteRegistration({ id: "i4", code: "HIVE-SKIP-0001" }) }),
+        );
       }
       return Promise.resolve(json(PAGE));
     });
@@ -177,12 +193,12 @@ describe("AdminInvitesPage", () => {
     renderPage();
 
     await screen.findByText("HIVE-••••-0001");
-    fireEvent.click(screen.getByRole("button", { name: /创建邀请码/ }));
+    fireEvent.click(screen.getByRole("button", { name: /创建邀请注册/ }));
 
     const dialog = await screen.findByRole("dialog");
     fireEvent.click(within(dialog).getByRole("button", { name: "不预置能力，直接创建" }));
 
-    expect(await screen.findByText("邀请码已创建")).toBeInTheDocument();
+    expect(await screen.findByText("邀请注册已创建")).toBeInTheDocument();
     const post = JSON.parse(bodies[0] ?? "{}") as { grants?: string[] };
     expect(post.grants).toBeUndefined();
   });
@@ -193,7 +209,7 @@ describe("AdminInvitesPage", () => {
     renderPage();
 
     await screen.findByText("HIVE-••••-0001");
-    fireEvent.click(screen.getByRole("button", { name: /创建邀请码/ }));
+    fireEvent.click(screen.getByRole("button", { name: /创建邀请注册/ }));
 
     const dialog = await screen.findByRole("dialog");
     fireEvent.click(within(dialog).getByRole("checkbox", { name: "查看域名" }));
@@ -204,18 +220,19 @@ describe("AdminInvitesPage", () => {
     });
     expect(
       fetchMock.mock.calls.some(
-        (call) => String(call[0]) === "/api/admin/invites" && call[1]?.method === "POST",
+        (call) =>
+          String(call[0]) === "/api/admin/invite-registrations" && call[1]?.method === "POST",
       ),
     ).toBe(false);
   });
 
-  it("空态：含直达主操作「创建邀请码」", async () => {
+  it("空态：含直达主操作「创建邀请注册」", async () => {
     fetchMock.mockResolvedValue(json({ total: 0, page: 1, pageSize: 20, items: [] }));
     vi.stubGlobal("fetch", fetchMock);
     renderPage();
 
-    expect(await screen.findByText("还没有邀请码")).toBeInTheDocument();
-    expect(screen.getAllByRole("button", { name: /创建邀请码/ }).length).toBeGreaterThan(0);
+    expect(await screen.findByText("还没有邀请注册")).toBeInTheDocument();
+    expect(screen.getAllByRole("button", { name: /创建邀请注册/ }).length).toBeGreaterThan(0);
     /* 空表不渲染分页控件 */
     expect(screen.queryByRole("button", { name: "下一页" })).not.toBeInTheDocument();
     expect(screen.queryByText(/第 \d+ \/ \d+ 页/)).not.toBeInTheDocument();
@@ -226,7 +243,7 @@ describe("AdminInvitesPage", () => {
     vi.stubGlobal("fetch", fetchMock);
     renderPage();
 
-    expect(await screen.findByText("邀请码列表暂时无法加载")).toBeInTheDocument();
+    expect(await screen.findByText("邀请注册列表暂时无法加载")).toBeInTheDocument();
     const before = fetchMock.mock.calls.length;
     fireEvent.click(screen.getByRole("button", { name: "重试" }));
     await waitFor(() => expect(fetchMock.mock.calls.length).toBeGreaterThan(before));

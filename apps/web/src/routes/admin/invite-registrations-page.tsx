@@ -1,7 +1,7 @@
-// FDE2E Hive web —— 管理组 · 邀请码（design §2.3 /invites、§3.1/§3.2；spec console-ux）
+// FDE2E Hive web —— 管理组 · 邀请注册（design §2.3 /invite-registrations、§3.1/§3.2；spec console-ux）
 //
 // 组合层：PageHeader + Toolbar + 官方 Table/Dialog/ConfirmDestructive/Badge/Field 族。
-// 契约：GET/POST /api/admin/invites、POST /api/admin/invites/:id/revoke；状态四态
+// 契约：GET/POST /api/admin/invite-registrations、POST /api/admin/invite-registrations/:id/revoke；状态四态
 //   active/revoked/expired/exhausted 由服务端计算随行返回。
 // 行操作收敛为单一「⋯ 更多操作」菜单（design §3.2），吊销＝可逆确认（无需键入，§3.1）。
 import { useCallback, useMemo, useRef, useState } from "react";
@@ -105,31 +105,35 @@ import { useIsMobile } from "@/hooks/use-mobile";
 import { ApiError } from "@/lib/api";
 import { errorMessage } from "@/lib/errors";
 import {
-  useAdminCreateInvite,
-  useAdminInvites,
-  useAdminRevokeInvite,
-  type Invite,
+  useAdminCreateInviteRegistration,
+  useAdminInviteRegistrations,
+  useAdminRevokeInviteRegistration,
+  type InviteRegistration,
 } from "@/lib/hooks";
-import type { InviteStatus } from "@/lib/api";
+import type { InviteRegistrationStatus } from "@/lib/api";
 import { capabilityLabelInfo } from "@/lib/capability-labels";
 import { formatDateTime } from "@/lib/format";
-import { INVITE_GRANT_ITEMS, INVITE_GRANT_PRESETS, toInviteGrantsPayload } from "@/lib/invite-grants";
+import {
+  INVITE_REGISTRATION_GRANT_ITEMS,
+  INVITE_REGISTRATION_GRANT_PRESETS,
+  toInviteRegistrationGrantsPayload,
+} from "@/lib/invite-registration-grants";
 import { useListQueryState } from "@/lib/list-params";
 import { toneFor } from "@/lib/status";
 
 const features = tableFeatures({ columnVisibilityFeature });
 
-const inviteSchema = z.object({
+const inviteRegistrationSchema = z.object({
   note: z.string().max(200, "备注最长 200 字"),
   maxUses: z.number().int("使用次数须为整数").min(1, "至少 1 次").max(100, "最多 100 次"),
   expiresAt: z.string(),
 });
 
-type InviteFormValues = z.infer<typeof inviteSchema>;
+type InviteRegistrationFormValues = z.infer<typeof inviteRegistrationSchema>;
 
 const STATUS_VALUES = ["active", "exhausted", "expired", "revoked"] as const;
 
-const STATUS_META: Record<InviteStatus, string> = {
+const STATUS_META: Record<InviteRegistrationStatus, string> = {
   active: "有效",
   exhausted: "已用尽",
   expired: "已过期",
@@ -191,23 +195,23 @@ const STICKY_ACTIONS_HEAD =
 const STICKY_ACTIONS_CELL =
   "sticky right-0 border-l bg-surface-card group-hover:bg-row-hover max-lg:group-hover:before:to-row-hover max-lg:before:pointer-events-none max-lg:before:absolute max-lg:before:inset-y-0 max-lg:before:-left-4 max-lg:before:w-4 max-lg:before:bg-linear-to-r max-lg:before:from-transparent max-lg:before:to-surface-card";
 
-export function AdminInvitesPage() {
+export function AdminInviteRegistrationsPage() {
   const isMobile = useIsMobile();
   const list = useListQueryState({
-    basePath: "/invites",
+    basePath: "/invite-registrations",
     statusValues: STATUS_VALUES,
     searchable: true,
   });
   const [columnVisibility, setColumnVisibility] = useState<ColumnVisibilityState>({});
   const [revealCodes, setRevealCodes] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
-  const [revokeTarget, setRevokeTarget] = useState<Invite | null>(null);
+  const [revokeTarget, setRevokeTarget] = useState<InviteRegistration | null>(null);
 
-  const query = useAdminInvites({ page: list.page, pageSize: list.pageSize });
+  const query = useAdminInviteRegistrations({ page: list.page, pageSize: list.pageSize });
   const items = useMemo(() => query.data?.items ?? [], [query.data]);
   const total = query.data?.total ?? 0;
   const pageCount = Math.max(1, Math.ceil(total / list.pageSize));
-  const revoke = useAdminRevokeInvite();
+  const revoke = useAdminRevokeInviteRegistration();
   const now = Date.now();
 
   const isFiltered = list.search.trim().length > 0 || list.status !== "all";
@@ -227,14 +231,14 @@ export function AdminInvitesPage() {
   /* 行操作＝**一个** `⋯` 菜单（design §3.2）；表格与 390 卡片共用同一份动作。
    * 读屏名固定且不含邀请码：打码只在视觉上生效是不够的，属性里也不能漏凭据。 */
   const renderRowActions = useCallback(
-    (invite: Invite, size: "icon-sm" | "icon-lg" = "icon-sm") => (
+    (invite: InviteRegistration, size: "icon-sm" | "icon-lg" = "icon-sm") => (
       <DropdownMenu>
         <DropdownMenuTrigger
           render={
             <Button
               variant="ghost"
               size={size}
-              aria-label="打开邀请码操作菜单"
+              aria-label="打开邀请注册操作菜单"
             />
           }
         >
@@ -248,7 +252,7 @@ export function AdminInvitesPage() {
               onClick={() => setRevokeTarget(invite)}
             >
               <TicketIcon />
-              吊销邀请码
+              吊销邀请注册
             </DropdownMenuItem>
           </DropdownMenuGroup>
         </DropdownMenuContent>
@@ -258,7 +262,7 @@ export function AdminInvitesPage() {
   );
 
   const columns = useMemo(() => {
-    const columnHelper = createColumnHelper<typeof features, Invite>();
+    const columnHelper = createColumnHelper<typeof features, InviteRegistration>();
     return columnHelper.columns([
       columnHelper.accessor("code", {
         header: "邀请码",
@@ -295,7 +299,7 @@ export function AdminInvitesPage() {
         header: "状态",
         cell: ({ row }) => (
           <StatusBadge
-            tone={toneFor("invite", row.original.status).tone}
+            tone={toneFor("invite-registration", row.original.status).tone}
             label={STATUS_META[row.original.status]}
           />
         ),
@@ -364,15 +368,15 @@ export function AdminInvitesPage() {
   const emptyView = (
     <Empty className="border-0 max-md:items-start max-md:text-left">
       <EmptyHeader className="max-md:max-w-2xs max-md:items-start max-md:text-left">
-        <EmptyTitle>还没有邀请码</EmptyTitle>
+        <EmptyTitle>还没有邀请注册</EmptyTitle>
         <EmptyDescription>
-          创建邀请码后复制发给他人在注册页使用；每个码可设置可用次数、过期时间与预置能力。
+          发起邀请注册后会生成邀请码，复制发给受邀者在注册页使用；每份邀请可设置可用次数、过期时间与预置能力。
         </EmptyDescription>
       </EmptyHeader>
       <EmptyContent className="max-md:items-start">
         <Button size="sm" onClick={() => setCreateOpen(true)}>
           <PlusIcon data-icon="inline-start" />
-          创建邀请码
+          创建邀请注册
         </Button>
       </EmptyContent>
     </Empty>
@@ -382,7 +386,7 @@ export function AdminInvitesPage() {
   const filteredEmptyView = (
     <Empty className="border-0 max-md:items-start max-md:text-left">
       <EmptyHeader className="max-md:max-w-2xs max-md:items-start max-md:text-left">
-        <EmptyTitle>当前页没有匹配的邀请码</EmptyTitle>
+        <EmptyTitle>当前页没有匹配的邀请注册</EmptyTitle>
         <EmptyDescription>
           搜索与状态筛选作用于已加载的当前页；可清除筛选，或翻页继续查找。
         </EmptyDescription>
@@ -400,12 +404,12 @@ export function AdminInvitesPage() {
       <ListPageLayout
         header={
           <PageHeader
-            title="邀请码"
-            description="签发邀请码以控制谁能注册，并可为其预置初始能力。"
+            title="邀请注册"
+            description="管理邀请注册：签发邀请码，控制谁能注册，并可预置初始能力。"
             actions={
               <Button onClick={() => setCreateOpen(true)}>
                 <PlusIcon data-icon="inline-start" />
-                创建邀请码
+                创建邀请注册
               </Button>
             }
           />
@@ -425,13 +429,13 @@ export function AdminInvitesPage() {
             </InputGroup>
             <Select
               value={list.status}
-              onValueChange={(value) => list.setStatus(value as InviteStatus | "all")}
+              onValueChange={(value) => list.setStatus(value as InviteRegistrationStatus | "all")}
               items={[
                 { label: "全部状态", value: "all" },
                 ...STATUS_VALUES.map((status) => ({ label: STATUS_META[status], value: status })),
               ]}
             >
-              <SelectTrigger className="w-32" aria-label="筛选邀请码状态">
+              <SelectTrigger className="w-32" aria-label="筛选邀请注册状态">
                 <SelectValue placeholder="全部状态" />
               </SelectTrigger>
               <SelectContent>
@@ -446,8 +450,8 @@ export function AdminInvitesPage() {
               </SelectContent>
             </Select>
             <div className="flex items-center gap-2">
-              <Switch id="invite-reveal" checked={revealCodes} onCheckedChange={setRevealCodes} />
-              <Label htmlFor="invite-reveal" className="text-sm font-normal text-muted-foreground">
+              <Switch id="invite-registration-reveal" checked={revealCodes} onCheckedChange={setRevealCodes} />
+              <Label htmlFor="invite-registration-reveal" className="text-sm font-normal text-muted-foreground">
                 显示完整码
               </Label>
             </div>
@@ -456,7 +460,7 @@ export function AdminInvitesPage() {
                 ? "列表暂不可用"
                 : isFiltered
                   ? `共 ${total} 个 · 本页命中 ${filtered.length} 个`
-                  : `共 ${total} 个邀请码`}
+                  : `共 ${total} 个邀请注册`}
             </span>
             {/* 列显隐只作用于表格；390 卡片固定展示主字段，故窄屏隐藏该控件。 */}
             <div className="hidden md:block">
@@ -506,7 +510,7 @@ export function AdminInvitesPage() {
               </div>
               <div className="flex w-full items-center gap-8 lg:w-fit">
                 <div className="hidden items-center gap-2 lg:flex">
-                  <Label htmlFor="invites-rows-per-page" className="text-sm font-medium">
+                  <Label htmlFor="invite-registrations-rows-per-page" className="text-sm font-medium">
                     每页
                   </Label>
                   <Select
@@ -514,7 +518,7 @@ export function AdminInvitesPage() {
                     onValueChange={(value) => list.setPageSize(Number(value))}
                     items={[10, 20, 50].map((size) => ({ label: `${size}`, value: `${size}` }))}
                   >
-                    <SelectTrigger size="sm" className="w-20" id="invites-rows-per-page">
+                    <SelectTrigger size="sm" className="w-20" id="invite-registrations-rows-per-page">
                       <SelectValue placeholder={list.pageSize} />
                     </SelectTrigger>
                     <SelectContent side="top">
@@ -582,7 +586,7 @@ export function AdminInvitesPage() {
 
         {query.isError ? (
           <ErrorState
-            title="邀请码列表暂时无法加载"
+            title="邀请注册列表暂时无法加载"
             message={errorMessage(query.error)}
             onRetry={() => void query.refetch()}
           />
@@ -612,7 +616,7 @@ export function AdminInvitesPage() {
                           <ItemDescription>{invite.note || "无备注"}</ItemDescription>
                           <div className="flex flex-wrap items-center gap-1.5">
                             <StatusBadge
-                              tone={toneFor("invite", invite.status).tone}
+                              tone={toneFor("invite-registration", invite.status).tone}
                               label={STATUS_META[invite.status]}
                             />
                             <span
@@ -655,7 +659,7 @@ export function AdminInvitesPage() {
             ) : (
               <div className="overflow-hidden rounded-lg border">
                 <Table className="min-w-2xl">
-                  <TableCaption className="sr-only">邀请码列表</TableCaption>
+                  <TableCaption className="sr-only">邀请注册列表</TableCaption>
                   <TableHeader className="bg-muted">
                     {table.getHeaderGroups().map((headerGroup) => (
                       <TableRow key={headerGroup.id}>
@@ -712,7 +716,7 @@ export function AdminInvitesPage() {
         )}
       </ListPageLayout>
 
-      <CreateInviteDialog
+      <CreateInviteRegistrationDialog
         open={createOpen}
         onOpenChange={setCreateOpen}
         onCreated={() => void query.refetch()}
@@ -722,7 +726,7 @@ export function AdminInvitesPage() {
         onOpenChange={(open) => {
           if (!open) setRevokeTarget(null);
         }}
-        title="吊销邀请码？"
+        title="吊销邀请注册？"
         description={
           <>
             <span className="block">
@@ -730,25 +734,25 @@ export function AdminInvitesPage() {
               <span className="font-mono text-foreground">
                 {maskInviteCode(revokeTarget?.code ?? "")}
               </span>{" "}
-              将立即失效；尚未注册的人再打开邀请链接会提示无效。
+              将立即失效；尚未注册的受邀者再使用该邀请码会提示无效。
             </span>
             <span className="block">
               已用 {revokeTarget?.usedCount ?? 0} / {revokeTarget?.maxUses ?? 0} 次
               {revokeTarget?.expiresAt
                 ? `；原过期时间 ${formatDateTime(revokeTarget.expiresAt)}`
                 : "；不过期"}
-              。已通过它注册的账户不受影响。
+              。已通过该邀请注册加入的账户不受影响。
             </span>
             <span className="block font-medium text-foreground">吊销后无法恢复。</span>
           </>
         }
-        confirmLabel="吊销邀请码"
+        confirmLabel="吊销邀请注册"
         pending={revoke.isPending}
         onConfirm={() => {
           if (!revokeTarget) return;
           revoke.mutate(revokeTarget.id, {
             onSuccess: () => {
-              toast.success("邀请码已吊销");
+              toast.success("邀请注册已吊销");
               setRevokeTarget(null);
             },
             onError: (error) => toast.error(errorMessage(error)),
@@ -759,7 +763,7 @@ export function AdminInvitesPage() {
   );
 }
 
-function CreateInviteDialog({
+function CreateInviteRegistrationDialog({
   open,
   onOpenChange,
   onCreated,
@@ -768,16 +772,16 @@ function CreateInviteDialog({
   onOpenChange: (open: boolean) => void;
   onCreated: () => void;
 }) {
-  const createInvite = useAdminCreateInvite();
-  const [values, setValues] = useState<InviteFormValues>({
+  const createInvite = useAdminCreateInviteRegistration();
+  const [values, setValues] = useState<InviteRegistrationFormValues>({
     note: "",
     maxUses: 1,
     expiresAt: "",
   });
   const [grants, setGrants] = useState<string[]>([]);
-  const [errors, setErrors] = useState<Partial<Record<keyof InviteFormValues, string>>>({});
+  const [errors, setErrors] = useState<Partial<Record<keyof InviteRegistrationFormValues, string>>>({});
   const [serverError, setServerError] = useState<string | null>(null);
-  const [created, setCreated] = useState<Invite | null>(null);
+  const [created, setCreated] = useState<InviteRegistration | null>(null);
   const maxUsesRef = useRef<HTMLInputElement>(null);
 
   const reset = () => {
@@ -788,14 +792,14 @@ function CreateInviteDialog({
     setCreated(null);
   };
 
-  /** 选择器「创建邀请码」：先校验表单，再把 grants 原样提交。 */
+  /** 选择器「创建邀请注册」：先校验表单，再把 grants 原样提交。 */
   const submit = (nextGrants: readonly string[]) => {
     setGrants([...nextGrants]);
-    const parsed = inviteSchema.safeParse(values);
+    const parsed = inviteRegistrationSchema.safeParse(values);
     if (!parsed.success) {
-      const next: Partial<Record<keyof InviteFormValues, string>> = {};
+      const next: Partial<Record<keyof InviteRegistrationFormValues, string>> = {};
       for (const issue of parsed.error.issues) {
-        const key = issue.path[0] as keyof InviteFormValues;
+        const key = issue.path[0] as keyof InviteRegistrationFormValues;
         next[key] = issue.message;
       }
       setErrors(next);
@@ -804,7 +808,7 @@ function CreateInviteDialog({
     }
     setErrors({});
     setServerError(null);
-    const payload = toInviteGrantsPayload(nextGrants);
+    const payload = toInviteRegistrationGrantsPayload(nextGrants);
     createInvite.mutate(
       {
         note: parsed.data.note.trim() || undefined,
@@ -814,7 +818,7 @@ function CreateInviteDialog({
       },
       {
         onSuccess: (result) => {
-          setCreated(result.invite);
+          setCreated(result.inviteRegistration);
           onCreated();
         },
         onError: (error) => {
@@ -841,21 +845,21 @@ function CreateInviteDialog({
           <DialogContent className="flex h-[min(760px,88vh)] w-[min(860px,calc(100vw-2rem))] flex-col gap-3 sm:max-w-none md:flex-row">
             <div className="flex shrink-0 flex-col gap-3 md:w-60">
               <DialogHeader className="gap-1 pr-8 md:pr-0">
-                <DialogTitle>创建邀请码</DialogTitle>
+                <DialogTitle>创建邀请注册</DialogTitle>
                 <DialogDescription>
                   默认单次使用；勾选预置能力后，核销时自动写入对方账户。
                 </DialogDescription>
               </DialogHeader>
               {serverError && (
                 <Alert variant="destructive">
-                  <AlertTitle>创建失败</AlertTitle>
+                  <AlertTitle>创建邀请注册失败</AlertTitle>
                   <AlertDescription>{serverError}</AlertDescription>
                 </Alert>
               )}
               <Field data-invalid={errors.maxUses ? true : undefined}>
-                <FieldLabel htmlFor="invite-max-uses">可用次数</FieldLabel>
+                <FieldLabel htmlFor="invite-registration-max-uses">可用次数</FieldLabel>
                 <Input
-                  id="invite-max-uses"
+                  id="invite-registration-max-uses"
                   ref={maxUsesRef}
                   type="number"
                   min={1}
@@ -872,9 +876,9 @@ function CreateInviteDialog({
                 <FieldError>{errors.maxUses}</FieldError>
               </Field>
               <Field data-invalid={errors.expiresAt ? true : undefined}>
-                <FieldLabel htmlFor="invite-expires-at">过期时间（可选）</FieldLabel>
+                <FieldLabel htmlFor="invite-registration-expires-at">过期时间（可选）</FieldLabel>
                 <Input
-                  id="invite-expires-at"
+                  id="invite-registration-expires-at"
                   type="datetime-local"
                   lang="zh-CN"
                   value={values.expiresAt}
@@ -887,9 +891,9 @@ function CreateInviteDialog({
                 <FieldError>{errors.expiresAt}</FieldError>
               </Field>
               <Field data-invalid={errors.note ? true : undefined}>
-                <FieldLabel htmlFor="invite-note">备注（可选）</FieldLabel>
+                <FieldLabel htmlFor="invite-registration-note">备注（可选）</FieldLabel>
                 <Textarea
-                  id="invite-note"
+                  id="invite-registration-note"
                   rows={2}
                   placeholder="例如：发给市场部张三"
                   value={values.note}
@@ -913,14 +917,14 @@ function CreateInviteDialog({
             </div>
             <PermissionPicker
               variant="dialog"
-              items={INVITE_GRANT_ITEMS}
+              items={INVITE_REGISTRATION_GRANT_ITEMS}
               value={grants}
               onChange={(next) => setGrants(next)}
               baseline={[]}
-              presets={INVITE_GRANT_PRESETS}
+              presets={INVITE_REGISTRATION_GRANT_PRESETS}
               title="选择预置能力"
               description="核销后自动写入对方账户；危险能力需二次确认。"
-              saveLabel="创建邀请码"
+              saveLabel="创建邀请注册"
               saving={createInvite.isPending}
               onCancel={() => onOpenChange(false)}
               onSave={(next) => submit(next)}
@@ -938,11 +942,11 @@ function CreateInviteDialog({
             onOpenChange(false);
           }
         }}
-        title="邀请码已创建"
+        title="邀请注册已创建"
         description="复制后通过安全渠道发给他人在注册页使用；也可随时在列表中再次复制。"
         fields={created ? [{ label: "邀请码", value: created.code }] : []}
         alertTitle="请安全送达"
-        note="该邀请码可在「邀请码」列表随时查看与复制。"
+        note="该邀请码可在「邀请注册」列表随时查看与复制。"
       />
     </>
   );

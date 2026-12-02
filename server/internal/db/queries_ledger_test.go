@@ -180,11 +180,11 @@ func TestInvitesQueries(t *testing.T) {
 	seedQueryCapabilityDefinition(t, pool, alphaSlug, "Invite Alpha", "qinv-"+suffix)
 	seedQueryCapabilityDefinition(t, pool, betaSlug, "Invite Beta", "qinv-"+suffix)
 
-	baselineAll, err := q.CountInvites(ctx, nil)
+	baselineAll, err := q.CountInviteRegistrations(ctx, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	baselineActive, err := q.CountInvites(ctx, strPtr("active"))
+	baselineActive, err := q.CountInviteRegistrations(ctx, strPtr("active"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -192,7 +192,7 @@ func TestInvitesQueries(t *testing.T) {
 	future := time.Now().Add(24 * time.Hour).UTC().Truncate(time.Second)
 	past := time.Now().Add(-time.Hour).UTC().Truncate(time.Second)
 
-	activeInvite, err := q.CreateInvite(ctx, sqlcgen.CreateInviteParams{
+	activeInvite, err := q.CreateInviteRegistration(ctx, sqlcgen.CreateInviteRegistrationParams{
 		CodeHash:   sha256HexOf("invite-active-" + suffix),
 		CodeHint:   "****" + suffix[:4],
 		CreatedBy:  &creatorID,
@@ -201,10 +201,10 @@ func TestInvitesQueries(t *testing.T) {
 		ExpiresAt:  pgTimestamptz(future),
 	})
 	if err != nil {
-		t.Fatalf("CreateInvite: %v", err)
+		t.Fatalf("CreateInviteRegistration: %v", err)
 	}
 	cleanupQueryInvite(t, pool, activeInvite.ID)
-	expiredInvite, err := q.CreateInvite(ctx, sqlcgen.CreateInviteParams{
+	expiredInvite, err := q.CreateInviteRegistration(ctx, sqlcgen.CreateInviteRegistrationParams{
 		CodeHash:  sha256HexOf("invite-expired-" + suffix),
 		CodeHint:  "****e" + suffix[:3],
 		CreatedBy: &creatorID,
@@ -212,10 +212,10 @@ func TestInvitesQueries(t *testing.T) {
 		ExpiresAt: pgTimestamptz(past),
 	})
 	if err != nil {
-		t.Fatalf("CreateInvite(expired): %v", err)
+		t.Fatalf("CreateInviteRegistration(expired): %v", err)
 	}
 	cleanupQueryInvite(t, pool, expiredInvite.ID)
-	exhaustedInvite, err := q.CreateInvite(ctx, sqlcgen.CreateInviteParams{
+	exhaustedInvite, err := q.CreateInviteRegistration(ctx, sqlcgen.CreateInviteRegistrationParams{
 		CodeHash:  sha256HexOf("invite-exhausted-" + suffix),
 		CodeHint:  "****x" + suffix[:3],
 		CreatedBy: &creatorID,
@@ -223,13 +223,13 @@ func TestInvitesQueries(t *testing.T) {
 		ExpiresAt: pgTimestamptz(future),
 	})
 	if err != nil {
-		t.Fatalf("CreateInvite(exhausted): %v", err)
+		t.Fatalf("CreateInviteRegistration(exhausted): %v", err)
 	}
 	cleanupQueryInvite(t, pool, exhaustedInvite.ID)
-	if _, err := pool.Exec(ctx, `UPDATE invites SET used_count = max_uses WHERE id = $1::text::uuid`, exhaustedInvite.ID); err != nil {
+	if _, err := pool.Exec(ctx, `UPDATE invite_registrations SET used_count = max_uses WHERE id = $1::text::uuid`, exhaustedInvite.ID); err != nil {
 		t.Fatalf("mark exhausted: %v", err)
 	}
-	revokedInvite, err := q.CreateInvite(ctx, sqlcgen.CreateInviteParams{
+	revokedInvite, err := q.CreateInviteRegistration(ctx, sqlcgen.CreateInviteRegistrationParams{
 		CodeHash:  sha256HexOf("invite-revoked-" + suffix),
 		CodeHint:  "****r" + suffix[:3],
 		CreatedBy: &creatorID,
@@ -237,24 +237,24 @@ func TestInvitesQueries(t *testing.T) {
 		ExpiresAt: pgTimestamptz(future),
 	})
 	if err != nil {
-		t.Fatalf("CreateInvite(revoked): %v", err)
+		t.Fatalf("CreateInviteRegistration(revoked): %v", err)
 	}
 	cleanupQueryInvite(t, pool, revokedInvite.ID)
-	if _, err := q.RevokeInvite(ctx, revokedInvite.ID); err != nil {
-		t.Fatalf("RevokeInvite: %v", err)
+	if _, err := q.RevokeInviteRegistration(ctx, revokedInvite.ID); err != nil {
+		t.Fatalf("RevokeInviteRegistration: %v", err)
 	}
-	if _, err := q.RevokeInvite(ctx, revokedInvite.ID); !errors.Is(err, pgx.ErrNoRows) {
-		t.Errorf("second RevokeInvite error = %v, want ErrNoRows", err)
+	if _, err := q.RevokeInviteRegistration(ctx, revokedInvite.ID); !errors.Is(err, pgx.ErrNoRows) {
+		t.Errorf("second RevokeInviteRegistration error = %v, want ErrNoRows", err)
 	}
 
-	afterAll, err := q.CountInvites(ctx, nil)
+	afterAll, err := q.CountInviteRegistrations(ctx, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if afterAll-baselineAll != 4 {
 		t.Errorf("invite total delta = %d, want 4", afterAll-baselineAll)
 	}
-	afterActive, err := q.CountInvites(ctx, strPtr("active"))
+	afterActive, err := q.CountInviteRegistrations(ctx, strPtr("active"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -262,9 +262,9 @@ func TestInvitesQueries(t *testing.T) {
 		t.Errorf("active invite delta = %d, want 1", afterActive-baselineActive)
 	}
 
-	listed, err := q.ListInvites(ctx, sqlcgen.ListInvitesParams{Page: 1, PageSize: 100})
+	listed, err := q.ListInviteRegistrations(ctx, sqlcgen.ListInviteRegistrationsParams{Page: 1, PageSize: 100})
 	if err != nil {
-		t.Fatalf("ListInvites: %v", err)
+		t.Fatalf("ListInviteRegistrations: %v", err)
 	}
 	found := map[string]string{}
 	for _, row := range listed {
@@ -274,7 +274,7 @@ func TestInvitesQueries(t *testing.T) {
 		found[exhaustedInvite.ID] != "exhausted" || found[revokedInvite.ID] != "revoked" {
 		t.Errorf("derived statuses = %v", found)
 	}
-	activeRows, err := q.ListInvites(ctx, sqlcgen.ListInvitesParams{Status: strPtr("active"), Page: 1, PageSize: 100})
+	activeRows, err := q.ListInviteRegistrations(ctx, sqlcgen.ListInviteRegistrationsParams{Status: strPtr("active"), Page: 1, PageSize: 100})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -285,13 +285,13 @@ func TestInvitesQueries(t *testing.T) {
 			}
 		}
 	}
-	detail, err := q.GetInviteByID(ctx, activeInvite.ID)
+	detail, err := q.GetInviteRegistrationByID(ctx, activeInvite.ID)
 	if err != nil || detail.DerivedStatus != "active" || detail.MaxUses != 2 {
-		t.Fatalf("GetInviteByID = %+v, %v", detail, err)
+		t.Fatalf("GetInviteRegistrationByID = %+v, %v", detail, err)
 	}
 
 	// FOR UPDATE redemption: exactly one of two concurrent redeemers wins.
-	raceInvite, err := q.CreateInvite(ctx, sqlcgen.CreateInviteParams{
+	raceInvite, err := q.CreateInviteRegistration(ctx, sqlcgen.CreateInviteRegistrationParams{
 		CodeHash:   sha256HexOf("invite-race-" + suffix),
 		CodeHint:   "****c" + suffix[:3],
 		CreatedBy:  &creatorID,
@@ -300,7 +300,7 @@ func TestInvitesQueries(t *testing.T) {
 		ExpiresAt:  pgTimestamptz(future),
 	})
 	if err != nil {
-		t.Fatalf("CreateInvite(race): %v", err)
+		t.Fatalf("CreateInviteRegistration(race): %v", err)
 	}
 	cleanupQueryInvite(t, pool, raceInvite.ID)
 
@@ -308,20 +308,20 @@ func TestInvitesQueries(t *testing.T) {
 	results := make(chan error, 2)
 	redeem := func() error {
 		return db.WithTx(ctx, pool, func(ctx context.Context, txq *sqlcgen.Queries) error {
-			locked, err := txq.GetInviteByCodeHashForUpdate(ctx, sha256HexOf("invite-race-"+suffix))
+			locked, err := txq.GetInviteRegistrationByCodeHashForUpdate(ctx, sha256HexOf("invite-race-"+suffix))
 			if err != nil {
 				return err
 			}
 			if locked.DerivedStatus != "active" {
 				return errInviteUnavailable
 			}
-			if _, err := txq.IncrementInviteUsedCount(ctx, locked.ID); err != nil {
+			if _, err := txq.IncrementInviteRegistrationUsedCount(ctx, locked.ID); err != nil {
 				return err
 			}
-			return txq.InsertInviteRedemption(ctx, sqlcgen.InsertInviteRedemptionParams{
-				InviteID:  locked.ID,
-				AccountID: redeemerID,
-				Ip:        strPtr("127.0.0.1"),
+			return txq.InsertInviteRegistrationRedemption(ctx, sqlcgen.InsertInviteRegistrationRedemptionParams{
+				InviteRegistrationID: locked.ID,
+				AccountID:            redeemerID,
+				Ip:                   strPtr("127.0.0.1"),
 			})
 		})
 	}
@@ -348,30 +348,30 @@ func TestInvitesQueries(t *testing.T) {
 		t.Fatalf("concurrent redemption = %d success / %d unavailable, want 1/1", successes, unavailable)
 	}
 	var usedCount, redemptionCount int
-	if err := pool.QueryRow(ctx, `SELECT used_count FROM invites WHERE id = $1::text::uuid`, raceInvite.ID).Scan(&usedCount); err != nil {
+	if err := pool.QueryRow(ctx, `SELECT used_count FROM invite_registrations WHERE id = $1::text::uuid`, raceInvite.ID).Scan(&usedCount); err != nil {
 		t.Fatal(err)
 	}
 	if err := pool.QueryRow(ctx,
-		`SELECT count(*) FROM invite_redemptions WHERE invite_id = $1::text::uuid`, raceInvite.ID,
+		`SELECT count(*) FROM invite_registration_redemptions WHERE invite_registration_id = $1::text::uuid`, raceInvite.ID,
 	).Scan(&redemptionCount); err != nil {
 		t.Fatal(err)
 	}
 	if usedCount != 1 || redemptionCount != 1 {
 		t.Errorf("redemption state = used %d / rows %d, want 1/1", usedCount, redemptionCount)
 	}
-	if err := q.InsertInviteRedemption(ctx, sqlcgen.InsertInviteRedemptionParams{
-		InviteID:  raceInvite.ID,
-		AccountID: redeemerID,
+	if err := q.InsertInviteRegistrationRedemption(ctx, sqlcgen.InsertInviteRegistrationRedemptionParams{
+		InviteRegistrationID: raceInvite.ID,
+		AccountID:            redeemerID,
 	}); !isUniqueViolation(err) {
 		t.Errorf("duplicate redemption error = %v, want unique violation", err)
 	}
 
 	// Preset grants are materialized from the invite, idempotently.
-	if n, err := q.InsertInviteGrants(ctx, sqlcgen.InsertInviteGrantsParams{AccountID: redeemerID, InviteID: raceInvite.ID}); err != nil || n != 1 {
-		t.Fatalf("InsertInviteGrants = %d, %v; want 1", n, err)
+	if n, err := q.InsertInviteRegistrationGrants(ctx, sqlcgen.InsertInviteRegistrationGrantsParams{AccountID: redeemerID, InviteRegistrationID: raceInvite.ID}); err != nil || n != 1 {
+		t.Fatalf("InsertInviteRegistrationGrants = %d, %v; want 1", n, err)
 	}
-	if n, err := q.InsertInviteGrants(ctx, sqlcgen.InsertInviteGrantsParams{AccountID: redeemerID, InviteID: raceInvite.ID}); err != nil || n != 0 {
-		t.Fatalf("second InsertInviteGrants = %d, %v; want 0", n, err)
+	if n, err := q.InsertInviteRegistrationGrants(ctx, sqlcgen.InsertInviteRegistrationGrantsParams{AccountID: redeemerID, InviteRegistrationID: raceInvite.ID}); err != nil || n != 0 {
+		t.Fatalf("second InsertInviteRegistrationGrants = %d, %v; want 0", n, err)
 	}
 	var grantSource string
 	if err := pool.QueryRow(ctx,

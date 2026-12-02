@@ -59,7 +59,7 @@ describe("capability-catalog", () => {
     }
   });
 
-  it("组顺序与每组项数固定（域名 3 / 通道 3 / 令牌 2 / 账户 4 / 审计 1 / 音视频 2 / 邀请 3 / 能力 2 / 设置 2）", () => {
+  it("组顺序与每组项数固定（域名 3 / 通道 3 / 令牌 2 / 账户 4 / 审计 1 / 音视频 2 / 邀请注册 3 / 能力 2 / 设置 2）", () => {
     const groups = groupCapabilities(CAPABILITY_CATALOG);
     expect(groups.map((group) => group.id)).toEqual(CAPABILITY_GROUPS.map((group) => group.id));
     expect(groups.map((group) => group.items.length)).toEqual([3, 3, 2, 4, 1, 2, 3, 2, 2]);
@@ -70,7 +70,7 @@ describe("capability-catalog", () => {
       "账户",
       "审计",
       "实时音视频",
-      "邀请",
+      "邀请注册",
       "能力管理",
       "设置",
     ]);

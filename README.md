@@ -173,7 +173,7 @@ worker 测试覆盖：服务令牌签名冻结向量（窗口/重放/篡改）�
 配额（并发/日额度/过期/封禁）＋审计 fail-closed ＋`/v1/ice` 两态 ＋healthz 探针注入 ＋
 管理 API；`E2E_TURN_*` 启用时跑真 coturn（凭证 → Allocate → relay 端口段断言 → 释放）。
 
-集成测试覆盖：三模式注册（开放/邀请/内部）＋ 邀请四态拒用与并发双击 ＋ 强改密门全放行路径
+集成测试覆盖：三模式注册（开放/邀请注册/内部）＋ 邀请注册四态拒用与并发双击 ＋ 强改密门全放行路径
 ＋ 改密吊销他端会话 ＋ 初始密码过期/重置 ＋ 登录限流（IP/用户名两档）＋ 策略切换
 （open/invite/closed）＋ 引擎原生端点不暴露负例 ＋ 越权/未登录负例；
 安全回归批（2026-11-09 对抗式复核修复）：IP 信任边界（畸形 XFF 不再炸核销/丢审计、轮换
@@ -183,7 +183,7 @@ XFF 不可绕限流）＋ 建号收尾失败 fail-closed（撤号 + 5xx，不变
 `/me` 12 连发——引擎把 pg-pool 错误包进 `APIError.cause`，判定须遍历 cause 链；附共享池
 `statement_timeout` 兜底断言）＋ 核销 begin 基础设施故障（行锁超时/核销池耗尽）→ 503
 （不得伪装成 400「邀请码无效」）＋ 登录 username 控制字符（含 U+0000）→ 400 且失败审计必
-落行（NUL 剔除 + 「仅事实行」降级）＋ 补偿回滚邀请预占与孤儿行清理（all-or-nothing）＋
+落行（NUL 剔除 + 「仅事实行」降级）＋ 补偿回滚邀请注册预占与孤儿行清理（all-or-nothing）＋
 补偿失败自动封禁（幽灵账号不可登录）＋ `invite.reject` 四态审计（`meta.reason`，限流下不刷屏）。
 
 ### 客户端 IP 信任边界（部署必读）
@@ -198,7 +198,7 @@ XFF 不可绕限流）＋ 建号收尾失败 fail-closed（撤号 + 5xx，不变
 
 单笔建号在引擎事务内同时占「事务连接 + 事务外预检读连接」（约 2 条共享池），故：
 
-- 共享池 `DB_POOL_MAX`（默认 20）；邀请核销专用池 `DB_INVITE_POOL_MAX`（默认 4，行锁串行化独立池）；
+- 共享池 `DB_POOL_MAX`（默认 20）；邀请注册核销专用池 `DB_INVITE_POOL_MAX`（默认 4，行锁串行化独立池）；
 - 建号并发闸 `REGISTRATION_CONCURRENCY`（默认 6，自动被限制 ≤ `(DB_POOL_MAX-4)/2`）——
   超出并发在闸门排队推进；**不要**把闸值调到池上限附近，否则并发建号会自锁死。
 - 共享池带 **30s `statement_timeout` 兜底**（应用连接参数；CLI/迁移路径不设限）：DB 侧长锁
@@ -212,7 +212,7 @@ XFF 不可绕限流）＋ 建号收尾失败 fail-closed（撤号 + 5xx，不变
 ### 运维注意（注册补偿自动封禁账号）
 
 - `banReason = registration compensation failed (auto-ban)` 的账号**只对账、不 unban**：自动封禁
-  发生在补偿删除连续失败之后，账号可能残留「邀请已烧/孤儿行」（`invite_redemptions`、
+  发生在补偿删除连续失败之后，账号可能残留「邀请注册已烧/孤儿行」（`invite_registration_redemptions`、
   `account_capabilities`）。如需解封，必须先按 `userId` 完成残留对账与清理再操作——直接 unban
   会复活为可凭注册密码登录的幽灵账号。
 
@@ -231,7 +231,7 @@ XFF 不可绕限流）＋ 建号收尾失败 fail-closed（撤号 + 5xx，不变
 ```
 apps/api/src/auth/   引擎实例（插件/钩子）+ 薄封装路由 + 强改密门 + 限流 + 审计 + 用户名规则
 apps/api/src/db/     连接池与迁移 runner（schema_migrations，逐文件单事务）
-apps/api/src/domain/ Hive 域表访问（invites/redemptions/capabilities/auth_events/settings）
+apps/api/src/domain/ Hive 域表访问（invite_registrations/redemptions/capabilities/auth_events/settings）
 apps/api/src/http/   路由装配与中间件（Origin → 限流 → 会话 → 强改密门）
 apps/api/src/spec/   操作目录单一信源（operations.ts；spec:emit/spec:check 的输入）
 scripts/             spec:emit（OpenAPI 产出）/ spec:check（漂移+完整性门）及其 node --test 套件

@@ -876,17 +876,17 @@
         }
       ]
     },
-    "adminInvitesCreate": {
-      "operationId": "adminInvitesCreate",
+    "adminInviteRegistrationsCreate": {
+      "operationId": "adminInviteRegistrationsCreate",
       "command": [
         "admin",
-        "invites",
+        "invite-registrations",
         "create"
       ],
-      "usage": "hive admin invites create",
+      "usage": "hive admin invite-registrations create",
       "method": "POST",
-      "path": "/api/admin/invites",
-      "summary": "创建邀请码（可预置能力与用量/过期）",
+      "path": "/api/admin/invite-registrations",
+      "summary": "创建邀请注册（可预置能力与用量/过期）",
       "audience": "admin",
       "scopes": [
         "admin:*"
@@ -959,17 +959,17 @@
         }
       ]
     },
-    "adminInvitesList": {
-      "operationId": "adminInvitesList",
+    "adminInviteRegistrationsList": {
+      "operationId": "adminInviteRegistrationsList",
       "command": [
         "admin",
-        "invites",
+        "invite-registrations",
         "list"
       ],
-      "usage": "hive admin invites list",
+      "usage": "hive admin invite-registrations list",
       "method": "GET",
-      "path": "/api/admin/invites",
-      "summary": "列出邀请码（分页）",
+      "path": "/api/admin/invite-registrations",
+      "summary": "列出邀请注册（分页）",
       "audience": "admin",
       "scopes": [
         "admin:*"
@@ -1022,17 +1022,17 @@
         }
       ]
     },
-    "adminInvitesRevoke": {
-      "operationId": "adminInvitesRevoke",
+    "adminInviteRegistrationsRevoke": {
+      "operationId": "adminInviteRegistrationsRevoke",
       "command": [
         "admin",
-        "invites",
+        "invite-registrations",
         "revoke"
       ],
-      "usage": "hive admin invites revoke",
+      "usage": "hive admin invite-registrations revoke",
       "method": "POST",
-      "path": "/api/admin/invites/{id}/revoke",
-      "summary": "吊销邀请码（破坏性）",
+      "path": "/api/admin/invite-registrations/{id}/revoke",
+      "summary": "吊销邀请注册（破坏性）",
       "audience": "admin",
       "scopes": [
         "admin:*"
@@ -1042,7 +1042,7 @@
         {
           "name": "id",
           "required": true,
-          "description": "邀请码 ID"
+          "description": "邀请注册 ID"
         }
       ],
       "flags": [],

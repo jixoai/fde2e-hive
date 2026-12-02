@@ -39,7 +39,7 @@
       "name": "domains"
     },
     {
-      "name": "invites"
+      "name": "invite-registrations"
     },
     {
       "name": "settings"
@@ -2239,14 +2239,14 @@
         }
       }
     },
-    "/api/admin/invites": {
+    "/api/admin/invite-registrations": {
       "get": {
-        "operationId": "adminInvitesList",
+        "operationId": "adminInviteRegistrationsList",
         "tags": [
           "admin",
-          "invites"
+          "invite-registrations"
         ],
-        "summary": "列出邀请码（分页）",
+        "summary": "列出邀请注册（分页）",
         "x-hive-audience": "admin",
         "x-hive-name": "list",
         "x-hive-scopes": [
@@ -2274,7 +2274,7 @@
         ],
         "responses": {
           "200": {
-            "description": "邀请码分页",
+            "description": "邀请注册分页",
             "content": {
               "application/json": {
                 "schema": {
@@ -2434,12 +2434,12 @@
         }
       },
       "post": {
-        "operationId": "adminInvitesCreate",
+        "operationId": "adminInviteRegistrationsCreate",
         "tags": [
           "admin",
-          "invites"
+          "invite-registrations"
         ],
-        "summary": "创建邀请码（可预置能力与用量/过期）",
+        "summary": "创建邀请注册（可预置能力与用量/过期）",
         "x-hive-audience": "admin",
         "x-hive-name": "create",
         "x-hive-scopes": [
@@ -2479,13 +2479,13 @@
         },
         "responses": {
           "200": {
-            "description": "邀请码已创建",
+            "description": "邀请注册已创建",
             "content": {
               "application/json": {
                 "schema": {
                   "type": "object",
                   "properties": {
-                    "invite": {
+                    "inviteRegistration": {
                       "type": "object",
                       "properties": {
                         "id": {
@@ -2561,7 +2561,7 @@
                     }
                   },
                   "required": [
-                    "invite"
+                    "inviteRegistration"
                   ]
                 }
               }
@@ -2638,14 +2638,14 @@
         }
       }
     },
-    "/api/admin/invites/{id}/revoke": {
+    "/api/admin/invite-registrations/{id}/revoke": {
       "post": {
-        "operationId": "adminInvitesRevoke",
+        "operationId": "adminInviteRegistrationsRevoke",
         "tags": [
           "admin",
-          "invites"
+          "invite-registrations"
         ],
-        "summary": "吊销邀请码（破坏性）",
+        "summary": "吊销邀请注册（破坏性）",
         "x-hive-audience": "admin",
         "x-hive-name": "revoke",
         "x-hive-scopes": [
@@ -2657,10 +2657,10 @@
             "name": "id",
             "in": "path",
             "required": true,
-            "description": "邀请码 ID",
+            "description": "邀请注册 ID",
             "schema": {
               "type": "string",
-              "description": "邀请码 ID",
+              "description": "邀请注册 ID",
               "format": "uuid"
             }
           }
@@ -2676,7 +2676,7 @@
                     "ok": {
                       "type": "boolean"
                     },
-                    "invite": {
+                    "inviteRegistration": {
                       "type": "object",
                       "properties": {
                         "id": {
@@ -2753,7 +2753,7 @@
                   },
                   "required": [
                     "ok",
-                    "invite"
+                    "inviteRegistration"
                   ]
                 }
               }

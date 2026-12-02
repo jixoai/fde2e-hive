@@ -130,7 +130,7 @@ export function CommandPalette({
                 {group.items.map((item) => (
                   <CommandItem
                     key={item.url}
-                    value={`${group.label} ${item.title}`}
+                    value={`${group.label} ${item.title} ${item.keywords ?? ""}`}
                     onSelect={() => run(() => navigate(item.url))}
                   >
                     <item.icon />

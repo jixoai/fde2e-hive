@@ -86,11 +86,11 @@ run settings-get -- $CLI settings get
 run settings-set-mode -- $CLI settings set registrationMode invite
 run settings-set-ttl -- $CLI settings set initialPasswordTtlHours 48
 run settings-set-back -- $CLI settings set registrationMode open
-run invites-create -- $CLI invites create --count 2 --note "E2E 演练" --max-uses 1
-INVITE_ID=$(pick_id invites list)
+run invite-registrations-create -- $CLI invite-registrations create --count 2 --note "E2E 演练" --max-uses 1
+INVITE_ID=$(pick_id invite-registrations list)
 echo "invite_id=$INVITE_ID" >> "$LOG/ids.txt"
-run invites-list -- $CLI invites list
-run invites-revoke -- $CLI invites revoke "$INVITE_ID" --yes
+run invite-registrations-list -- $CLI invite-registrations list
+run invite-registrations-revoke -- $CLI invite-registrations revoke "$INVITE_ID" --yes
 
 echo "=== Phase F: 接入点全生命周期 ==="
 run endpoints-options -- $CLI endpoints options

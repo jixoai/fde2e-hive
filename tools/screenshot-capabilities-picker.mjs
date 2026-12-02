@@ -234,7 +234,7 @@ const afterStates = [
     readyText: "能力目录",
     putDelayMs: 8_000,
     setup: async (page) => {
-      await page.getByRole("checkbox", { name: "创建邀请" }).click();
+      await page.getByRole("checkbox", { name: "发起邀请注册" }).click();
       await page.getByRole("button", { name: /保存变更/ }).click();
       await page.waitForTimeout(400);
     },

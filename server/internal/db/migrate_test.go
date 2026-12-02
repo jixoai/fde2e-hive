@@ -85,7 +85,7 @@ func TestBaselineTablesAndIndexes(t *testing.T) {
 
 	wantTables := []string{
 		"accounts", "credentials", "sessions", "api_tokens",
-		"invites", "invite_redemptions",
+		"invite_registrations", "invite_registration_redemptions",
 		"capability_definitions", "capability_grants",
 		"endpoints", "endpoint_headers", "turn_credentials", "turn_leases",
 		"audit_events", "settings",

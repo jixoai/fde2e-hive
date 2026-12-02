@@ -1,4 +1,4 @@
-// Admin invite codes: list / create / revoke. The redeemable plaintext is
+// Admin invite registrations: list / create / revoke. The redeemable plaintext is
 // shown exactly once at creation; the database stores only its sha256 plus a
 // short, non-secret display hint, so the console can never leak a usable code
 // after the fact.
@@ -35,11 +35,11 @@ const (
 // byte modulo len(alphabet) is unbiased.
 const crockfordAlphabet = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
 
-// inviteDTO matches apps/web/src/lib/api.ts `Invite`. `code` is the one-time
+// inviteRegistrationDTO matches apps/web/src/lib/api.ts `InviteRegistration`. `code` is the one-time
 // plaintext in the create response and the display hint (`****a1b2`) in every
 // later read; the database only ever stores the hint, never the plaintext.
-type inviteDTO struct {
-	ID        string     `json:"id" doc:"邀请码 id"`
+type inviteRegistrationDTO struct {
+	ID        string     `json:"id" doc:"邀请注册 id"`
 	Code      string     `json:"code" doc:"展示码：创建响应为一次性明文；列表/详情为不可兑换的提示码"`
 	CreatedBy *string    `json:"createdBy" doc:"创建者账号 id（系统创建为 null）"`
 	Note      *string    `json:"note" doc:"备注"`
@@ -52,27 +52,27 @@ type inviteDTO struct {
 	Status    string     `json:"status" enum:"active,revoked,expired,exhausted" doc:"派生状态"`
 }
 
-type invitesListInput struct {
+type inviteRegistrationsListInput struct {
 	Page     int `query:"page" doc:"页码（从 1 开始）"`
 	PageSize int `query:"pageSize" doc:"每页条数（1-100）"`
 }
 
-// invitesListResponse spells the pagination envelope out explicitly: huma's
+// inviteRegistrationsListResponse spells the pagination envelope out explicitly: huma's
 // schema registry skips anonymous embedded structs, so embedding pageEnvelope
 // would silently drop total/page/pageSize from the published contract.
-type invitesListResponse struct {
-	Total    int64       `json:"total" doc:"符合条件的总条数"`
-	Page     int         `json:"page" doc:"当前页码（从 1 开始）"`
-	PageSize int         `json:"pageSize" doc:"每页条数（默认 20，上限 100）"`
-	Items    []inviteDTO `json:"items" doc:"邀请码列表"`
+type inviteRegistrationsListResponse struct {
+	Total    int64                   `json:"total" doc:"符合条件的总条数"`
+	Page     int                     `json:"page" doc:"当前页码（从 1 开始）"`
+	PageSize int                     `json:"pageSize" doc:"每页条数（默认 20，上限 100）"`
+	Items    []inviteRegistrationDTO `json:"items" doc:"邀请注册列表"`
 }
 
-type invitesListOutput struct {
+type inviteRegistrationsListOutput struct {
 	CacheControl string `header:"Cache-Control"`
-	Body         invitesListResponse
+	Body         inviteRegistrationsListResponse
 }
 
-type invitesCreateInput struct {
+type inviteRegistrationsCreateInput struct {
 	Body struct {
 		Note      *string  `json:"note,omitempty" doc:"备注（≤200 字）"`
 		MaxUses   *int     `json:"maxUses,omitempty" doc:"最大兑换次数（1-100，默认 1）"`
@@ -81,34 +81,34 @@ type invitesCreateInput struct {
 	}
 }
 
-type invitesCreateResponse struct {
-	Invite inviteDTO `json:"invite" doc:"新建的邀请码（code 为展示提示，明文已随功能移除）"`
+type inviteRegistrationsCreateResponse struct {
+	InviteRegistration inviteRegistrationDTO `json:"inviteRegistration" doc:"新建的邀请注册（code 为展示提示，明文已随功能移除）"`
 }
 
-type invitesCreateOutput struct {
+type inviteRegistrationsCreateOutput struct {
 	CacheControl string `header:"Cache-Control"`
-	Body         invitesCreateResponse
+	Body         inviteRegistrationsCreateResponse
 }
 
-type invitesRevokeInput struct {
-	ID string `path:"id" doc:"邀请码 id"`
+type inviteRegistrationsRevokeInput struct {
+	ID string `path:"id" doc:"邀请注册 id"`
 }
 
-type invitesRevokeResponse struct {
-	OK     bool      `json:"ok" doc:"请求已处理"`
-	Invite inviteDTO `json:"invite" doc:"吊销后的邀请码"`
+type inviteRegistrationsRevokeResponse struct {
+	OK                 bool                  `json:"ok" doc:"请求已处理"`
+	InviteRegistration inviteRegistrationDTO `json:"inviteRegistration" doc:"吊销后的邀请注册"`
 }
 
-type invitesRevokeOutput struct {
+type inviteRegistrationsRevokeOutput struct {
 	CacheControl string `header:"Cache-Control"`
-	Body         invitesRevokeResponse
+	Body         inviteRegistrationsRevokeResponse
 }
 
 // inviteListSQL reads the console projection, including revoked_at (the sqlc
 // read queries only expose a derived status, but the contract has a revokedAt
 // field).
 //
-// TODO(sqlc): ListInvitesForConsole (revoked_at included).
+// TODO(sqlc): ListInviteRegistrationsForConsole (revoked_at included).
 const inviteListSQL = `
 SELECT
   i.id::text,
@@ -121,17 +121,17 @@ SELECT
   i.expires_at,
   i.revoked_at,
   i.created_at
-FROM invites i
+FROM invite_registrations i
 ORDER BY i.created_at DESC, i.id DESC
 LIMIT $1::int
 OFFSET $2::int`
 
 // inviteInsertSQL writes the console-visible note in the same statement (the
-// sqlc CreateInvite query predates the note column; migration 0010).
+// sqlc CreateInviteRegistration query predates the note column; migration 0010).
 //
-// TODO(sqlc): CreateInviteWithNote.
+// TODO(sqlc): CreateInviteRegistrationWithNote.
 const inviteInsertSQL = `
-INSERT INTO invites (
+INSERT INTO invite_registrations (
   code_hash, code_hint, created_by, note, status, max_uses, grant_slugs, expires_at, created_at
 )
 VALUES (
@@ -151,7 +151,7 @@ RETURNING
 
 // inviteGetForUpdateSQL is the row lock used by revoke.
 //
-// TODO(sqlc): GetInviteForUpdate (revoked_at included).
+// TODO(sqlc): GetInviteRegistrationForUpdate (revoked_at included).
 const inviteGetForUpdateSQL = `
 SELECT
   i.id::text,
@@ -164,78 +164,78 @@ SELECT
   i.expires_at,
   i.revoked_at,
   i.created_at
-FROM invites i
+FROM invite_registrations i
 WHERE i.id = $1::text::uuid
 FOR UPDATE`
 
-func registerSecurityInvites(humaAPI huma.API, a *api) {
+func registerSecurityInviteRegistrations(humaAPI huma.API, a *api) {
 	huma.Register(humaAPI, huma.Operation{
-		OperationID: "security-admin-invites-list",
+		OperationID: "security-admin-invite-registrations-list",
 		Method:      http.MethodGet,
-		Path:        "/api/admin/invites",
-		Summary:     "列出邀请码（管理员）",
-		Description: "分页返回邀请码；status 由吊销/过期/用尽派生。列表只回显展示提示码，绝不回显可兑换明文。",
+		Path:        "/api/admin/invite-registrations",
+		Summary:     "列出邀请注册（管理员）",
+		Description: "分页返回邀请注册；status 由吊销/过期/用尽派生。列表只回显展示提示码，绝不回显可兑换明文。",
 		Tags:        []string{"security", "admin"},
 		Middlewares: noStore,
 		Errors:      []int{401, 403, 500, 503},
-	}, a.listInvites)
+	}, a.listInviteRegistrations)
 
 	huma.Register(humaAPI, huma.Operation{
-		OperationID: "security-admin-invites-create",
+		OperationID: "security-admin-invite-registrations-create",
 		Method:      http.MethodPost,
-		Path:        "/api/admin/invites",
-		Summary:     "创建邀请码（管理员）",
-		Description: "生成高熵邀请码（库内只存 sha256 与展示提示）；grants 必须是能力目录内的 slug。创建与审计同事务。",
+		Path:        "/api/admin/invite-registrations",
+		Summary:     "创建邀请注册（管理员）",
+		Description: "发起邀请注册并生成高熵邀请码（库内只存 sha256 与展示提示）；grants 必须是能力目录内的 slug。创建与审计同事务。",
 		Tags:        []string{"security", "admin"},
 		Middlewares: noStore,
 		Errors:      []int{400, 401, 403, 409, 500, 503},
-	}, a.createInvite)
+	}, a.createInviteRegistration)
 
 	huma.Register(humaAPI, huma.Operation{
-		OperationID: "security-admin-invites-revoke",
+		OperationID: "security-admin-invite-registrations-revoke",
 		Method:      http.MethodPost,
-		Path:        "/api/admin/invites/{id}/revoke",
-		Summary:     "吊销邀请码（管理员）",
-		Description: "吊销未吊销的邀请码；已吊销返回 409，不存在返回 404。吊销与审计同事务。",
+		Path:        "/api/admin/invite-registrations/{id}/revoke",
+		Summary:     "吊销邀请注册（管理员）",
+		Description: "吊销未吊销的邀请注册；已吊销返回 409，不存在返回 404。吊销与审计同事务。",
 		Tags:        []string{"security", "admin"},
 		Middlewares: noStore,
 		Errors:      []int{401, 403, 404, 409, 500, 503},
-	}, a.revokeInvite)
+	}, a.revokeInviteRegistration)
 }
 
-func (a *api) listInvites(ctx context.Context, in *invitesListInput) (*invitesListOutput, error) {
+func (a *api) listInviteRegistrations(ctx context.Context, in *inviteRegistrationsListInput) (*inviteRegistrationsListOutput, error) {
 	if _, err := requireAdminConsole(ctx); err != nil {
 		return nil, err
 	}
 	page, pageSize, offset := normalizePage(in.Page, in.PageSize)
 
-	total, countErr := a.queries.CountInvites(ctx, nil)
+	total, countErr := a.queries.CountInviteRegistrations(ctx, nil)
 	if countErr != nil {
-		return nil, internalError(a.logger, "count invites", countErr)
+		return nil, internalError(a.logger, "count invite registrations", countErr)
 	}
 	rows, queryErr := a.pool.Query(ctx, inviteListSQL, pageSize, offset)
 	if queryErr != nil {
-		return nil, internalError(a.logger, "list invites", queryErr)
+		return nil, internalError(a.logger, "list invite registrations", queryErr)
 	}
 	defer rows.Close()
 
 	now := time.Now()
-	items := make([]inviteDTO, 0)
+	items := make([]inviteRegistrationDTO, 0)
 	for rows.Next() {
-		dto, scanErr := scanInviteRow(rows.Scan)
+		dto, scanErr := scanInviteRegistrationRow(rows.Scan)
 		if scanErr != nil {
-			return nil, internalError(a.logger, "scan invite", scanErr)
+			return nil, internalError(a.logger, "scan invite registration", scanErr)
 		}
-		dto.Status = deriveInviteStatus(dto, now)
+		dto.Status = deriveInviteRegistrationStatus(dto, now)
 		items = append(items, dto)
 	}
 	if rowsErr := rows.Err(); rowsErr != nil {
-		return nil, internalError(a.logger, "iterate invites", rowsErr)
+		return nil, internalError(a.logger, "iterate invite registrations", rowsErr)
 	}
 
-	return &invitesListOutput{
+	return &inviteRegistrationsListOutput{
 		CacheControl: "no-store",
-		Body: invitesListResponse{
+		Body: inviteRegistrationsListResponse{
 			Total:    total,
 			Page:     page,
 			PageSize: pageSize,
@@ -244,7 +244,7 @@ func (a *api) listInvites(ctx context.Context, in *invitesListInput) (*invitesLi
 	}, nil
 }
 
-func (a *api) createInvite(ctx context.Context, in *invitesCreateInput) (*invitesCreateOutput, error) {
+func (a *api) createInviteRegistration(ctx context.Context, in *inviteRegistrationsCreateInput) (*inviteRegistrationsCreateOutput, error) {
 	snap, err := requireAdminConsole(ctx)
 	if err != nil {
 		return nil, err
@@ -285,7 +285,7 @@ func (a *api) createInvite(ctx context.Context, in *invitesCreateInput) (*invite
 		expiresAt = &parsed
 	}
 
-	grants, grantsErr := a.validateInviteGrants(ctx, in.Body.Grants)
+	grants, grantsErr := a.validateInviteRegistrationGrants(ctx, in.Body.Grants)
 	if grantsErr != nil {
 		return nil, grantsErr
 	}
@@ -312,19 +312,19 @@ func (a *api) createInvite(ctx context.Context, in *invitesCreateInput) (*invite
 
 	tx, beginErr := a.pool.Begin(ctx)
 	if beginErr != nil {
-		return nil, internalError(a.logger, "begin invite create transaction", beginErr)
+		return nil, internalError(a.logger, "begin invite registration create transaction", beginErr)
 	}
 	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
 	qtx := a.queries.WithTx(tx)
 
-	created, scanErr := scanInviteRow(tx.QueryRow(ctx, inviteInsertSQL,
+	created, scanErr := scanInviteRegistrationRow(tx.QueryRow(ctx, inviteInsertSQL,
 		hashSecret(normalized), hint, &createdBy, note, maxUses, grants, expiresParam,
 	).Scan)
 	if scanErr != nil {
 		if isUniqueViolation(scanErr) {
-			return nil, apierr.New(http.StatusConflict, apierr.CodeConflict, "邀请码生成冲突，请重试")
+			return nil, apierr.New(http.StatusConflict, apierr.CodeConflict, "邀请注册生成冲突，请重试")
 		}
-		return nil, internalError(a.logger, "create invite", scanErr)
+		return nil, internalError(a.logger, "create invite registration", scanErr)
 	}
 
 	if auditErr := audit.Insert(ctx, qtx, audit.Event{
@@ -341,38 +341,38 @@ func (a *api) createInvite(ctx context.Context, in *invitesCreateInput) (*invite
 			"grants":   grants,
 		},
 	}); auditErr != nil {
-		a.logger.Error("audit write failed; refusing invite create", "error", auditErr, "account_id", snap.AccountID)
-		return nil, apierr.New(http.StatusInternalServerError, apierr.CodeInternal, "邀请码创建失败，请稍后重试").
+		a.logger.Error("audit write failed; refusing invite registration create", "error", auditErr, "account_id", snap.AccountID)
+		return nil, apierr.New(http.StatusInternalServerError, apierr.CodeInternal, "邀请注册创建失败，请稍后重试").
 			WithHint("本次创建未能写入审计，已回滚")
 	}
 	if commitErr := tx.Commit(ctx); commitErr != nil {
-		return nil, internalError(a.logger, "commit invite create", commitErr)
+		return nil, internalError(a.logger, "commit invite registration create", commitErr)
 	}
 
 	created.Status = "active"
 	// Plaintext code: this response is the only place it ever appears. The row
 	// (and every later read) carries only code_hint.
 	created.Code = normalized
-	return &invitesCreateOutput{
+	return &inviteRegistrationsCreateOutput{
 		CacheControl: "no-store",
-		Body:         invitesCreateResponse{Invite: created},
+		Body:         inviteRegistrationsCreateResponse{InviteRegistration: created},
 	}, nil
 }
 
-func (a *api) revokeInvite(ctx context.Context, in *invitesRevokeInput) (*invitesRevokeOutput, error) {
+func (a *api) revokeInviteRegistration(ctx context.Context, in *inviteRegistrationsRevokeInput) (*inviteRegistrationsRevokeOutput, error) {
 	snap, err := requireAdminConsole(ctx)
 	if err != nil {
 		return nil, err
 	}
 	if !uuidPattern.MatchString(in.ID) {
-		return nil, inviteNotFound()
+		return nil, inviteRegistrationNotFound()
 	}
 	meta := requestMetaFrom(ctx)
 	operator := snap.Account
 
 	tx, beginErr := a.pool.Begin(ctx)
 	if beginErr != nil {
-		return nil, internalError(a.logger, "begin invite revoke transaction", beginErr)
+		return nil, internalError(a.logger, "begin invite registration revoke transaction", beginErr)
 	}
 	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
 	qtx := a.queries.WithTx(tx)
@@ -394,26 +394,26 @@ func (a *api) revokeInvite(ctx context.Context, in *invitesRevokeInput) (*invite
 		&expiresAt, &revokedAt, &createdAt,
 	)
 	if errors.Is(loadErr, pgx.ErrNoRows) {
-		return nil, inviteNotFound()
+		return nil, inviteRegistrationNotFound()
 	}
 	if loadErr != nil {
-		return nil, internalError(a.logger, "load invite for revoke", loadErr)
+		return nil, internalError(a.logger, "load invite registration for revoke", loadErr)
 	}
 	if revokedAt.Valid {
-		return nil, apierr.New(http.StatusConflict, apierr.CodeConflict, "邀请码已吊销").
+		return nil, apierr.New(http.StatusConflict, apierr.CodeConflict, "邀请注册已吊销").
 			WithHint("吊销是一次性动作，无需重复执行")
 	}
 
 	var revokedAtValue time.Time
 	updateErr := tx.QueryRow(ctx,
-		`UPDATE invites SET status = 'revoked', revoked_at = now()
+		`UPDATE invite_registrations SET status = 'revoked', revoked_at = now()
 		  WHERE id = $1::text::uuid AND status = 'active'
 		  RETURNING revoked_at`, in.ID).Scan(&revokedAtValue)
 	if errors.Is(updateErr, pgx.ErrNoRows) {
-		return nil, apierr.New(http.StatusConflict, apierr.CodeConflict, "邀请码已吊销")
+		return nil, apierr.New(http.StatusConflict, apierr.CodeConflict, "邀请注册已吊销")
 	}
 	if updateErr != nil {
-		return nil, internalError(a.logger, "revoke invite", updateErr)
+		return nil, internalError(a.logger, "revoke invite registration", updateErr)
 	}
 
 	if auditErr := audit.Insert(ctx, qtx, audit.Event{
@@ -426,15 +426,15 @@ func (a *api) revokeInvite(ctx context.Context, in *invitesRevokeInput) (*invite
 		UserAgent: meta.UserAgent,
 		Meta:      map[string]any{"inviteId": id},
 	}); auditErr != nil {
-		a.logger.Error("audit write failed; refusing invite revoke", "error", auditErr, "account_id", snap.AccountID)
-		return nil, apierr.New(http.StatusInternalServerError, apierr.CodeInternal, "邀请码吊销失败，请稍后重试").
+		a.logger.Error("audit write failed; refusing invite registration revoke", "error", auditErr, "account_id", snap.AccountID)
+		return nil, apierr.New(http.StatusInternalServerError, apierr.CodeInternal, "邀请注册吊销失败，请稍后重试").
 			WithHint("本次吊销未能写入审计，已回滚")
 	}
 	if commitErr := tx.Commit(ctx); commitErr != nil {
-		return nil, internalError(a.logger, "commit invite revoke", commitErr)
+		return nil, internalError(a.logger, "commit invite registration revoke", commitErr)
 	}
 
-	dto := inviteDTO{
+	dto := inviteRegistrationDTO{
 		ID:        id,
 		Code:      codeHint,
 		CreatedBy: stringPtrOrNil(createdByID),
@@ -447,15 +447,15 @@ func (a *api) revokeInvite(ctx context.Context, in *invitesRevokeInput) (*invite
 		CreatedAt: createdAt.Time,
 		Status:    "revoked",
 	}
-	return &invitesRevokeOutput{
+	return &inviteRegistrationsRevokeOutput{
 		CacheControl: "no-store",
-		Body:         invitesRevokeResponse{OK: true, Invite: dto},
+		Body:         inviteRegistrationsRevokeResponse{OK: true, InviteRegistration: dto},
 	}, nil
 }
 
-// validateInviteGrants requires every preset slug to exist in the capability
+// validateInviteRegistrationGrants requires every preset slug to exist in the capability
 // catalog and dedupes while preserving the requested order.
-func (a *api) validateInviteGrants(ctx context.Context, requested []string) ([]string, *apierr.Error) {
+func (a *api) validateInviteRegistrationGrants(ctx context.Context, requested []string) ([]string, *apierr.Error) {
 	if len(requested) == 0 {
 		return []string{}, nil
 	}
@@ -488,11 +488,11 @@ func (a *api) validateInviteGrants(ctx context.Context, requested []string) ([]s
 	return out, nil
 }
 
-func inviteNotFound() *apierr.Error {
-	return apierr.New(http.StatusNotFound, apierr.CodeNotFound, "邀请码不存在")
+func inviteRegistrationNotFound() *apierr.Error {
+	return apierr.New(http.StatusNotFound, apierr.CodeNotFound, "邀请注册不存在")
 }
 
-func deriveInviteStatus(invite inviteDTO, now time.Time) string {
+func deriveInviteRegistrationStatus(invite inviteRegistrationDTO, now time.Time) string {
 	switch {
 	case invite.RevokedAt != nil:
 		return "revoked"
@@ -570,10 +570,10 @@ func inviteCodeHint(code string) string {
 	return "****" + strings.ToLower(raw[len(raw)-inviteCodeHintLength:])
 }
 
-// scanInviteRow adapts a rows.Scan callable to the invite projection.
-func scanInviteRow(scan func(dest ...any) error) (inviteDTO, error) {
+// scanInviteRegistrationRow adapts a rows.Scan callable to the invite registration projection.
+func scanInviteRegistrationRow(scan func(dest ...any) error) (inviteRegistrationDTO, error) {
 	var (
-		dto       inviteDTO
+		dto       inviteRegistrationDTO
 		createdBy string
 		note      pgtype.Text
 		expiresAt pgtype.Timestamptz
@@ -585,7 +585,7 @@ func scanInviteRow(scan func(dest ...any) error) (inviteDTO, error) {
 		&dto.ID, &dto.Code, &createdBy, &note, &dto.MaxUses, &dto.UsedCount,
 		&grants, &expiresAt, &revokedAt, &createdAt,
 	); err != nil {
-		return inviteDTO{}, err
+		return inviteRegistrationDTO{}, err
 	}
 	dto.CreatedBy = stringPtrOrNil(createdBy)
 	dto.Note = textPtr(note)

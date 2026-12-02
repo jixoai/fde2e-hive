@@ -168,7 +168,7 @@ hive config get|set|list|path
 
 hive endpoints list|get|create|update|revoke|release|rotate-token|credentials|bandwidth|set-turn|options
 hive accounts  list|set-status|capabilities|grant|revoke-capability|set-capabilities
-hive invites   list|create|revoke
+hive invite-registrations list|create|revoke
 hive tokens    list|create|revoke
 hive audit     list
 hive settings  get|set
@@ -278,9 +278,9 @@ update 时 `--header` 整体替换，`--clear-headers` 清空。
 | `accounts grant <id> --capability <slug>` | `POST .../capabilities` | `--expires-at RFC3339` 可选 |
 | `accounts revoke-capability <id> --capability <slug>` | `DELETE .../capabilities/{slug}` | **需要 `--yes`** |
 | `accounts set-capabilities <id> --capability …` | `PUT .../capabilities` | 整套替换；`--clear` 清空；**需要 `--yes`** |
-| `invites list` | `GET /api/admin/invites` | `--page --page-size` |
-| `invites create` | `POST /api/admin/invites` | `--count --ttl --grant --note --max-uses` |
-| `invites revoke <id>` | `POST /api/admin/invites/{id}/revoke` | **需要 `--yes`** |
+| `invite-registrations list` | `GET /api/admin/invite-registrations` | `--page --page-size` |
+| `invite-registrations create` | `POST /api/admin/invite-registrations` | `--count --ttl --grant --note --max-uses` |
+| `invite-registrations revoke <id>` | `POST /api/admin/invite-registrations/{id}/revoke` | **需要 `--yes`** |
 | `settings get` / `settings set <key> <value>` | `GET/PUT /api/admin/settings/auth` | 键：`registrationMode`、`initialPasswordTtlHours` |
 | `tokens create --name …` | `POST /api/tokens` | `--scopes --expires-in-days --token-out` |
 | `tokens revoke <id>` | `DELETE /api/tokens/{id}` | 幂等；**需要 `--yes`** |
@@ -292,8 +292,8 @@ hive accounts grant <id> --capability tokens:read --expires-at 2027-01-01T00:00:
 hive accounts set-capabilities <id> --capability tokens:read --capability audit:read --yes
 hive accounts set-capabilities <id> --clear --yes
 
-hive invites create --count 3 --ttl 7d --grant tokens:read --note "team onboarding"
-hive invites revoke <id> --yes
+hive invite-registrations create --count 3 --ttl 7d --grant tokens:read --note "team onboarding"
+hive invite-registrations revoke <id> --yes
 
 hive settings set registrationMode invite
 hive settings set initialPasswordTtlHours 48
@@ -303,8 +303,8 @@ hive tokens create --name ci --token-out ~/.hive/ci-token --expires-in-days 30
 hive tokens revoke <id> --yes
 ```
 
-- `invites create --count N` 顺序调用单条创建 API（OpenAPI 没有批量端点）。
-  邀请码明文只在创建输出中出现一次，列表里的 `code` 是不可兑换的提示码。
+- `invite-registrations create --count N` 顺序调用单条创建 API（OpenAPI 没有批量端点）。
+  邀请注册的邀请码明文只在创建输出中出现一次，列表里的 `code` 是不可兑换的提示码。
 - `tokens create` 的明文令牌规则与隧道令牌一致：默认打印到 stderr 一次；
   `--token-out <path>` 写入 `0600` 文件（不打印内容），适合 CI。
 - 非管理员调用管理命令会收到后端 `E_FORBIDDEN`，CLI 明确提示「需要管理员能力」。
@@ -390,7 +390,7 @@ hive skills network
 ### 确认门（--yes）
 
 破坏性/生效型操作（endpoints create/update/revoke/release/rotate-token、set-turn、
-accounts set-status/revoke-capability/set-capabilities、invites revoke、tokens revoke）：
+accounts set-status/revoke-capability/set-capabilities、invite-registrations revoke、tokens revoke）：
 
 - 未加 `--yes` 时只把**计划**打印到 stderr，然后：
   - 非交互 stdin（管道/CI）：直接拒绝，退出码 2，不发起任何请求；
@@ -435,7 +435,7 @@ hive api DELETE /api/tokens/<id>
 | `POST /api/auth/login` | `hive auth login`（PKCE 浏览器授权，CLI 不接触密码） |
 | `POST /api/auth/password` | 网页「账号设置」改密 |
 | `POST /api/auth/register/open` | 网页注册页（自助注册） |
-| `POST /api/auth/register/invite` | 网页注册页（邀请码注册） |
+| `POST /api/auth/register/invite` | 网页注册页（邀请注册） |
 | `GET /api/auth/registration-policy` | 网页注册页 |
 | `GET /api/auth/username-available` | 网页注册页（表单实时校验） |
 
@@ -495,7 +495,7 @@ TS CLI 保留在原处作为只读参考，本目录是目标实现。迁移差�
 | `hive domains …` | `hive endpoints …` | 域名与通道已合并为接入点（change `hive-endpoint-unify`） |
 | `hive tunnels …` | `hive endpoints …` | 同上；隧道令牌/frpc 配置由 create 返回，也可用 `credentials` 受控回显 |
 | `hive turn credentials get` | `hive webrtc ice`（另 `webrtc usage` / `webrtc revoke`） | 凭证不出 stdout：stderr 或 `--out` 0600 |
-| `hive admin …` | `hive accounts …`、`hive invites …`、`hive settings get\|set` | 管理面写命令已覆盖主要路径 |
+| `hive admin …` | `hive accounts …`、`hive invite-registrations …`、`hive settings get\|set` | 管理面写命令已覆盖主要路径 |
 | `hive schema/search/complete` | `hive completion` | 生成器与搜索属于后续切片 |
 | `hive products …` / `hive omni …` | 不迁移 | 产品聚合派发不属于本 CLI |
 | `HIVE_API_URL` | `HIVE_ORIGIN` / `profiles.*.origin` | 新配置模型 |
@@ -537,7 +537,7 @@ TS CLI 保留在原处作为只读参考，本目录是目标实现。迁移差�
   展示一次（`--config-out` / `--token-out` 落盘时不打印内容）；后续 get/list 永不回显。
   `endpoints credentials` 是唯一的受控回显通道：默认只给摘要，`--show-token` /
   `--config-out` 才取令牌，且每次读取都由服务端写审计。
-  邀请码是创建命令的交付物，会在创建输出中出现一次；列表只显示不可兑换的提示码。
+  邀请注册的邀请码是创建命令的交付物，会在创建输出中出现一次；列表只显示不可兑换的提示码。
 - 请求头值只在请求体中出现；CLI 计划、表格、错误信息只显示头名称。
 - 凭据落盘前先校验目录/路径；目标不可写时**不发起**创建/轮换请求，避免孤儿资源。
 - PKCE 固定 S256；verifier 为 32 字节随机数的 base64url（43 字符）。
@@ -596,7 +596,7 @@ go test ./... -race -count=1
 
 ### 已记录的 API gap
 
-- 邀请码没有批量创建端点；`invites create --count` 顺序调用单条创建。
+- 邀请注册没有批量创建端点；`invite-registrations create --count` 顺序调用单条创建。
 - 账号没有通用状态端点；`accounts set-status` 映射 active→`unban`、suspended→`ban`。
 - 账号没有按 id 的详情路由；用 `accounts list --search` 或 `accounts capabilities <id>`。
 - 能力目录已封装为 `hive capabilities catalog [--group <id>]`。

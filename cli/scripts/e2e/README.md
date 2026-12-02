@@ -36,7 +36,7 @@ cd cli/scripts/e2e
 2026-11-14 第一轮实测的 3 处缺陷已随 change `hive-cli-admin-ops` 修复：
 
 1. `endpoints set-turn` 已提升为扁平命令（不再挂在 `endpoints bandwidth` 下）；
-2. invites/settings 接受「admin 角色的 CLI 令牌」（`issued_via=cli`；自服务 PAT 仍拒绝）；
+2. invite-registrations/settings 接受「admin 角色的 CLI 令牌」（`issued_via=cli`；自服务 PAT 仍拒绝）；
 3. `tokens list` 的 stderr 只输出契约实际存在的 `total=`（不再伪造 `page=0 pageSize=0`）。
 
 ## 脚本细节

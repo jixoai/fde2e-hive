@@ -64,7 +64,7 @@ import { toneFor } from "@/lib/status";
 import { cn } from "@/lib/utils";
 
 const SOURCE_LABEL: Record<string, string> = {
-  invite: "邀请码",
+  invite: "邀请注册",
   plan: "套餐",
   manual: "手动分配",
   parent: "父账号继承",

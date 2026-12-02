@@ -40,7 +40,7 @@ MUST NOT 存在「用户页一套壳、管理页另一套壳」的双壳结构�
 
 #### Scenario: 旧管理台路径收敛
 
-- **WHEN** 请求历史路径 `/admin`、`/admin/accounts`、`/admin/domains`、`/admin/invites`、
+- **WHEN** 请求历史路径 `/admin`、`/admin/accounts`、`/admin/domains`、
   `/admin/capabilities`、`/admin/settings`、`/admin/subaccounts`
 - **THEN** 返回 308 重定向到对应 canonical 路径（如 `/admin/accounts` → `/users`）
 

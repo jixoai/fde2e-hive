@@ -43,7 +43,7 @@ describe("buildRegisterSchema", () => {
     expect(schema.safeParse({ ...base, username: "a_b" }).success).toBe(false);
   });
 
-  it("两次密码不一致拒绝；邀请模式必填邀请码", () => {
+  it("两次密码不一致拒绝；邀请注册模式必填邀请码", () => {
     const schema = buildRegisterSchema(POLICY, true);
     const invalid = schema.safeParse({
       inviteCode: "",
@@ -141,7 +141,7 @@ describe("RegisterPage（策略三态）", () => {
     expect(loginAction).toHaveAttribute("href", "/login");
   });
 
-  it("策略 invite → 呈现邀请码字段", async () => {
+  it("策略 invite → 呈现邀请注册的邀请码字段", async () => {
     fetchMock.mockResolvedValue(
       new Response(
         JSON.stringify({
@@ -156,6 +156,6 @@ describe("RegisterPage（策略三态）", () => {
     vi.stubGlobal("fetch", fetchMock);
     renderWithProviders(<RegisterPage />);
     expect(await screen.findByLabelText("邀请码")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /使用邀请码注册/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /完成邀请注册/ })).toBeInTheDocument();
   });
 });

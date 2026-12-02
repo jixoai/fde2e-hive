@@ -1,5 +1,5 @@
 // Security & operations slice: personal API tokens (/api/tokens), admin
-// invites, the audit read surface, auth settings and CLI browser
+// invite registrations, the audit read surface, auth settings and CLI browser
 // authorization. Shared helpers live here; each domain keeps its handlers in
 // security_<domain>.go so the slice stays reviewable without touching shared
 // files (see openspec/changes/hive-go-rewrite/slices.md).
@@ -293,7 +293,7 @@ type tokensRevokeOutput struct {
 
 func registerSecurity(humaAPI huma.API, a *api) {
 	registerSecurityTokens(humaAPI, a)
-	registerSecurityInvites(humaAPI, a)
+	registerSecurityInviteRegistrations(humaAPI, a)
 	registerSecurityAudit(humaAPI, a)
 	registerSecuritySettings(humaAPI, a)
 	registerSecurityCLI(humaAPI, a)

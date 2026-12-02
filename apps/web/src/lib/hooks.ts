@@ -30,14 +30,14 @@ import {
   type EndpointsOptions,
   type EndpointsPage,
   type EndpointStatus,
-  type Invite,
-  type InvitesPage,
+  type InviteRegistration,
+  type InviteRegistrationsPage,
   type Mailbox,
   type MailboxAlias,
   type MailboxesPage,
   type MailHealth,
   type MeResponse,
-  type RegisterInviteInput,
+  type RegisterInviteRegistrationInput,
   type RegisterOpenInput,
   type RegistrationMode,
   type RegistrationPolicy,
@@ -58,7 +58,8 @@ export const queryKeys = {
   usernameAvailable: (username: string) => ["auth", "username-available", username] as const,
   adminAccounts: (page: number, pageSize: number, search: string) =>
     ["admin", "accounts", { page, pageSize, search }] as const,
-  adminInvites: (page: number, pageSize: number) => ["admin", "invites", { page, pageSize }] as const,
+  adminInviteRegistrations: (page: number, pageSize: number) =>
+    ["admin", "invite-registrations", { page, pageSize }] as const,
   adminCapabilities: (accountId: string) => ["admin", "capabilities", accountId] as const,
   adminSettings: ["admin", "settings"] as const,
   subAccounts: (params: { page: number; pageSize: number; search: string; parentAccountId: string }) =>
@@ -170,10 +171,10 @@ export function useRegisterOpen() {
   });
 }
 
-export function useRegisterInvite() {
+export function useRegisterInviteRegistration() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (input: RegisterInviteInput) => api.registerInvite(input),
+    mutationFn: (input: RegisterInviteRegistrationInput) => api.registerInviteRegistration(input),
     onSuccess: () => invalidateAuth(queryClient),
   });
 }
@@ -233,10 +234,10 @@ export function useAdminAccounts(
   });
 }
 
-export function useAdminInvites(params: { page: number; pageSize: number }) {
-  return useQuery<InvitesPage>({
-    queryKey: queryKeys.adminInvites(params.page, params.pageSize),
-    queryFn: () => api.adminInvites(params),
+export function useAdminInviteRegistrations(params: { page: number; pageSize: number }) {
+  return useQuery<InviteRegistrationsPage>({
+    queryKey: queryKeys.adminInviteRegistrations(params.page, params.pageSize),
+    queryFn: () => api.adminInviteRegistrations(params),
     placeholderData: (previous) => previous,
   });
 }
@@ -423,12 +424,12 @@ export function useAdminRevokeCapability() {
   );
 }
 
-export function useAdminCreateInvite() {
-  return useAdminMutation(api.adminCreateInvite);
+export function useAdminCreateInviteRegistration() {
+  return useAdminMutation(api.adminCreateInviteRegistration);
 }
 
-export function useAdminRevokeInvite() {
-  return useAdminMutation((id: string) => api.adminRevokeInvite(id));
+export function useAdminRevokeInviteRegistration() {
+  return useAdminMutation((id: string) => api.adminRevokeInviteRegistration(id));
 }
 
 export function useAdminUpdateSettings() {
@@ -615,4 +616,4 @@ export function useAdminRetryMailJobs() {
   return useAdminMutation((mailboxId?: string) => api.adminRetryMailJobs(mailboxId));
 }
 
-export type { Invite, RegistrationMode, RegistrationPolicy };
+export type { InviteRegistration, RegistrationMode, RegistrationPolicy };

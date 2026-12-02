@@ -5,7 +5,7 @@
 // 分页组件（DataPagination）也由调用方放 footer——这样各页的数据形态差异不会把骨架
 // 变成第二套表格实现。
 //
-// 空态规则：`isEmpty` 时不渲染 footer——0 行时页码是纯噪声（现有 invites 页同口径）。
+// 空态规则：`isEmpty` 时不渲染 footer——0 行时页码是纯噪声（现有 invite-registrations 页同口径）。
 //
 // 只约束骨架与间距（gap-4，与现有页 `flex flex-col gap-4` 一致），不覆盖任何官方几何。
 import type * as React from "react";

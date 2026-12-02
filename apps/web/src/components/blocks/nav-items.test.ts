@@ -89,3 +89,17 @@ describe("ROUTE_META：应用路由的标题与分组", () => {
     expect(skills ? ROUTE_META[skills.url] : undefined).toEqual({ title: "技能库", group: "应用" });
   });
 });
+
+describe("邀请注册导航：功能名与凭证名分离", () => {
+  it("管理组条目使用「邀请注册」/ 英文关键词与 canonical 路径", () => {
+    const groups = visibleNavGroups({ isAdmin: true, isSub: false });
+    const item = groups
+      .find((group) => group.label === "管理")
+      ?.items.find((entry) => entry.url === "/invite-registrations");
+
+    expect(item?.title).toBe("邀请注册");
+    expect(item?.keywords).toContain("Invite registration");
+    expect(ROUTE_META["/invite-registrations"]).toEqual({ title: "邀请注册", group: "管理" });
+    expect(matchNavItem("/invite-registrations")?.title).toBe("邀请注册");
+  });
+});

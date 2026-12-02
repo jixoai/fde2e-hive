@@ -64,7 +64,7 @@ func CapabilitySourceLabel(source string) string {
 	case "manual":
 		return "手动授予"
 	case "invite":
-		return "邀请预置"
+		return "邀请注册预置"
 	case "plan":
 		return "套餐预置"
 	default:
@@ -107,10 +107,10 @@ var eventTypeLabels = map[string]string{
 	"logout":                            "退出登录",
 	"password.change":                   "修改密码",
 	"password.reset":                    "重置密码",
-	"invite.create":                     "创建邀请码",
-	"invite.revoke":                     "吊销邀请码",
-	"invite.redeem":                     "核销邀请码",
-	"invite.reject":                     "邀请码被拒",
+	"invite.create":                     "创建邀请注册",
+	"invite.revoke":                     "吊销邀请注册",
+	"invite.redeem":                     "核销邀请注册",
+	"invite.reject":                     "邀请注册被拒",
 	"account.ban":                       "封禁账户",
 	"account.unban":                     "解禁账户",
 	"account.create":                    "创建账户",

@@ -14,9 +14,9 @@ import { operation as adminAccountsCreate } from "./_operations/adminAccountsCre
 import { operation as adminAccountsList } from "./_operations/adminAccountsList.ts";
 import { operation as adminAccountsResetInitialPassword } from "./_operations/adminAccountsResetInitialPassword.ts";
 import { operation as adminAccountsUnban } from "./_operations/adminAccountsUnban.ts";
-import { operation as adminInvitesCreate } from "./_operations/adminInvitesCreate.ts";
-import { operation as adminInvitesList } from "./_operations/adminInvitesList.ts";
-import { operation as adminInvitesRevoke } from "./_operations/adminInvitesRevoke.ts";
+import { operation as adminInviteRegistrationsCreate } from "./_operations/adminInviteRegistrationsCreate.ts";
+import { operation as adminInviteRegistrationsList } from "./_operations/adminInviteRegistrationsList.ts";
+import { operation as adminInviteRegistrationsRevoke } from "./_operations/adminInviteRegistrationsRevoke.ts";
 import { operation as adminSettingsAuthGet } from "./_operations/adminSettingsAuthGet.ts";
 import { operation as adminSettingsAuthSet } from "./_operations/adminSettingsAuthSet.ts";
 import { operation as auditList } from "./_operations/auditList.ts";
@@ -49,9 +49,9 @@ export const GENERATED_OPERATIONS: readonly GeneratedOperation[] = [
   adminAccountsList,
   adminAccountsResetInitialPassword,
   adminAccountsUnban,
-  adminInvitesCreate,
-  adminInvitesList,
-  adminInvitesRevoke,
+  adminInviteRegistrationsCreate,
+  adminInviteRegistrationsList,
+  adminInviteRegistrationsRevoke,
   adminSettingsAuthGet,
   adminSettingsAuthSet,
   auditList,

@@ -13,33 +13,33 @@ import (
 	"github.com/jixoai/fde2e-hive/cli/internal/output"
 )
 
-// Invite codes (admin). The redeemable plaintext is returned once at creation;
+// Invite registrations (admin). The redeemable plaintext is returned once at creation;
 // list/detail only replay a non-redeemable hint, so the CLI warns before the
 // screen scrolls.
 
-func newInvitesCommand(a *App) *cobra.Command {
+func newInviteRegistrationsCommand(a *App) *cobra.Command {
 	command := &cobra.Command{
-		Use:   "invites",
-		Short: "邀请码（管理员）",
-		Long: `创建、查看、吊销邀请码。邀请码明文只在创建时返回一次，
+		Use:   "invite-registrations",
+		Short: "邀请注册（管理员）",
+		Long: `创建、查看、吊销邀请注册。邀请码明文只在创建时返回一次，
 列表里的 code 是不可兑换的提示码；请创建后立即分发并妥善保存。`,
 	}
 	command.AddCommand(
-		newInvitesListCommand(a),
-		newInvitesCreateCommand(a),
-		newInvitesRevokeCommand(a),
+		newInviteRegistrationsListCommand(a),
+		newInviteRegistrationsCreateCommand(a),
+		newInviteRegistrationsRevokeCommand(a),
 	)
 	return command
 }
 
-func newInvitesListCommand(a *App) *cobra.Command {
+func newInviteRegistrationsListCommand(a *App) *cobra.Command {
 	var (
 		page     int
 		pageSize int
 	)
 	command := &cobra.Command{
 		Use:   "list",
-		Short: "列出邀请码（GET /api/admin/invites）",
+		Short: "列出邀请注册（GET /api/admin/invite-registrations）",
 		Args:  noArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if page < 1 {
@@ -55,12 +55,12 @@ func newInvitesListCommand(a *App) *cobra.Command {
 			query := url.Values{}
 			query.Set("page", strconv.Itoa(page))
 			query.Set("pageSize", strconv.Itoa(pageSize))
-			path := apiclient.WithQuery("/api/admin/invites", query)
+			path := apiclient.WithQuery("/api/admin/invite-registrations", query)
 			response, err := auth.Client.Do(cmd.Context(), apiclient.Request{Method: http.MethodGet, Path: path})
 			if err != nil {
 				return err
 			}
-			envelope, err := a.decodeItems(response.Body, "邀请码列表")
+			envelope, err := a.decodeItems(response.Body, "邀请注册列表")
 			if err != nil {
 				return err
 			}
@@ -86,7 +86,7 @@ func newInvitesListCommand(a *App) *cobra.Command {
 	return command
 }
 
-func newInvitesCreateCommand(a *App) *cobra.Command {
+func newInviteRegistrationsCreateCommand(a *App) *cobra.Command {
 	var (
 		count   int
 		ttl     string
@@ -96,8 +96,8 @@ func newInvitesCreateCommand(a *App) *cobra.Command {
 	)
 	command := &cobra.Command{
 		Use:   "create",
-		Short: "创建邀请码（POST /api/admin/invites）",
-		Long: `创建邀请码。--count 会顺序创建多个（API 没有批量端点）；
+		Short: "创建邀请注册（POST /api/admin/invite-registrations）",
+		Long: `创建邀请注册。--count 会顺序创建多个（API 没有批量端点）；
 --ttl 支持 7d、168h 或 RFC3339，省略表示不过期。
 
 邀请码明文只在创建响应中出现一次；列表里只有不可兑换的提示码。`,
@@ -145,17 +145,17 @@ func newInvitesCreateCommand(a *App) *cobra.Command {
 				if maxUses > 0 {
 					body["maxUses"] = maxUses
 				}
-				value, callErr := a.callAPI(cmd.Context(), auth.Client, http.MethodPost, "/api/admin/invites", body)
+				value, callErr := a.callAPI(cmd.Context(), auth.Client, http.MethodPost, "/api/admin/invite-registrations", body)
 				if callErr != nil {
 					if index > 0 {
-						a.info("已成功创建 %d 个邀请码；第 %d 个失败。", index, index+1)
+						a.info("已成功创建 %d 个邀请注册；第 %d 个失败。", index, index+1)
 					}
 					return callErr
 				}
-				invite, unwrapErr := unwrapObject(value, "invite", "创建邀请码")
+				invite, unwrapErr := unwrapObject(value, "inviteRegistration", "创建邀请注册")
 				if unwrapErr != nil {
 					if index > 0 {
-						a.info("已成功创建 %d 个邀请码；第 %d 个响应无法解析。", index, index+1)
+						a.info("已成功创建 %d 个邀请注册；第 %d 个响应无法解析。", index, index+1)
 					}
 					return unwrapErr
 				}
@@ -178,7 +178,7 @@ func newInvitesCreateCommand(a *App) *cobra.Command {
 				return err
 			}
 			if len(created) > 0 {
-				a.warn("邀请码明文只在本次输出中出现一次（列表里只有不可兑换的提示码），请立即分发并妥善保存。")
+				a.warn("邀请注册已创建：邀请码明文只在本次输出中出现一次（列表里只有不可兑换的提示码），请立即分发并妥善保存。")
 			}
 			return nil
 		},
@@ -191,36 +191,36 @@ func newInvitesCreateCommand(a *App) *cobra.Command {
 	return command
 }
 
-func newInvitesRevokeCommand(a *App) *cobra.Command {
+func newInviteRegistrationsRevokeCommand(a *App) *cobra.Command {
 	var yes bool
 	command := &cobra.Command{
 		Use:   "revoke <id>",
-		Short: "吊销邀请码（POST /api/admin/invites/{id}/revoke）",
+		Short: "吊销邀请注册（POST /api/admin/invite-registrations/{id}/revoke）",
 		Args:  exactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			id := strings.TrimSpace(args[0])
 			if id == "" {
-				return newUsageError("邀请码 id 不能为空")
+				return newUsageError("邀请注册 id 不能为空")
 			}
 			auth, err := a.requireAuth()
 			if err != nil {
 				return err
 			}
-			plan := "吊销邀请码 " + id + "\n吊销后该邀请码不能再兑换；操作幂等。"
+			plan := "吊销邀请注册 " + id + "\n吊销后该邀请码不能再兑换；操作幂等。"
 			if err := a.confirmDestructive(plan, yes); err != nil {
 				return err
 			}
 			value, err := a.callAPI(cmd.Context(), auth.Client, http.MethodPost,
-				"/api/admin/invites/"+url.PathEscape(id)+"/revoke", nil)
+				"/api/admin/invite-registrations/"+url.PathEscape(id)+"/revoke", nil)
 			if err != nil {
 				return err
 			}
-			invite, err := unwrapObject(value, "invite", "吊销邀请码")
+			invite, err := unwrapObject(value, "inviteRegistration", "吊销邀请注册")
 			if err != nil {
 				return err
 			}
 			return a.renderValue(auth.Resolved, invite, "table", func() error {
-				fmt.Fprintf(a.Out, "邀请码 %s 已吊销（状态：%s）。\n", id, output.Field(invite, "status"))
+				fmt.Fprintf(a.Out, "邀请注册 %s 已吊销（状态：%s）。\n", id, output.Field(invite, "status"))
 				return nil
 			})
 		},

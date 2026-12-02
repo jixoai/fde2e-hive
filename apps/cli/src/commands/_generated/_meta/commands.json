@@ -245,15 +245,15 @@
       "kind": "generated",
       "command": [
         "admin",
-        "invites",
+        "invite-registrations",
         "create"
       ],
-      "usage": "hive admin invites create",
-      "summary": "创建邀请码（可预置能力与用量/过期）",
+      "usage": "hive admin invite-registrations create",
+      "summary": "创建邀请注册（可预置能力与用量/过期）",
       "hidden": false,
-      "operationId": "adminInvitesCreate",
+      "operationId": "adminInviteRegistrationsCreate",
       "method": "POST",
-      "path": "/api/admin/invites",
+      "path": "/api/admin/invite-registrations",
       "audience": "admin",
       "scopes": [
         "admin:*"
@@ -264,15 +264,15 @@
       "kind": "generated",
       "command": [
         "admin",
-        "invites",
+        "invite-registrations",
         "list"
       ],
-      "usage": "hive admin invites list",
-      "summary": "列出邀请码（分页）",
+      "usage": "hive admin invite-registrations list",
+      "summary": "列出邀请注册（分页）",
       "hidden": false,
-      "operationId": "adminInvitesList",
+      "operationId": "adminInviteRegistrationsList",
       "method": "GET",
-      "path": "/api/admin/invites",
+      "path": "/api/admin/invite-registrations",
       "audience": "admin",
       "scopes": [
         "admin:*"
@@ -283,15 +283,15 @@
       "kind": "generated",
       "command": [
         "admin",
-        "invites",
+        "invite-registrations",
         "revoke"
       ],
-      "usage": "hive admin invites revoke",
-      "summary": "吊销邀请码（破坏性）",
+      "usage": "hive admin invite-registrations revoke",
+      "summary": "吊销邀请注册（破坏性）",
       "hidden": false,
-      "operationId": "adminInvitesRevoke",
+      "operationId": "adminInviteRegistrationsRevoke",
       "method": "POST",
-      "path": "/api/admin/invites/{id}/revoke",
+      "path": "/api/admin/invite-registrations/{id}/revoke",
       "audience": "admin",
       "scopes": [
         "admin:*"

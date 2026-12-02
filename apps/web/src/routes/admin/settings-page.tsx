@@ -70,7 +70,7 @@ const MODES: Array<{
     value: "invite",
     label: "邀请注册",
     description: "仅持有效邀请码的人可以注册。",
-    impact: "注册页要求填写邀请码；请先到「邀请码」页签发。",
+    impact: "注册页要求填写邀请码；请先到「邀请注册」页发起。",
   },
   {
     value: "closed",

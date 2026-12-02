@@ -148,7 +148,7 @@ describe("AdminCapabilitiesPage", () => {
     expect(within(list).getAllByRole("listitem")).toHaveLength(3);
     expect(within(list).getByText("读取文件")).toBeInTheDocument();
     expect(
-      within(list).getByText(/来源：邀请码 · 有效至 \d{4}-\d{2}-\d{2} \d{2}:\d{2}$/),
+      within(list).getByText(/来源：邀请注册 · 有效至 \d{4}-\d{2}-\d{2} \d{2}:\d{2}$/),
     ).toBeInTheDocument();
     expect(within(list).getByText("已过期")).toHaveAttribute("data-tone", "warning");
 

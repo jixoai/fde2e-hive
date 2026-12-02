@@ -224,7 +224,7 @@ const COLUMN_LABELS: Record<string, string> = {
 };
 
 /**
- * 390 视口表格策略（与邀请码页逐字一致）：受控横向滚动 + 「操作」列常驻右侧。
+ * 390 视口表格策略（与邀请注册页逐字一致）：受控横向滚动 + 「操作」列常驻右侧。
  * 官方 Table 自身容器（overflow-x-auto）承担横滚；此处仅给行操作列加 sticky 与不透明底
  * （group-hover 用 --row-hover 不透明令牌），并以表级 min-w 稳定空/加载/列表三态列宽。
  * 表头粘性格用 `bg-surface-header`：表头整行是半透明 `bg-muted`，粘性格再叠一层会

@@ -99,12 +99,12 @@ var cliOperations = map[string]cliOperation{
 	"sub-accounts-list":  {Name: "hive subaccounts list", Audience: cliAudienceUser},
 	"sub-account-create": {Name: "hive subaccounts create", Audience: cliAudienceUser, Destructive: true},
 
-	// invites / settings (admin console)
-	"security-admin-invites-list":      {Name: "hive invites list", Audience: cliAudienceAdmin},
-	"security-admin-invites-create":    {Name: "hive invites create", Audience: cliAudienceAdmin},
-	"security-admin-invites-revoke":    {Name: "hive invites revoke", Audience: cliAudienceAdmin, Destructive: true},
-	"security-admin-settings-auth-get": {Name: "hive settings get", Audience: cliAudienceAdmin},
-	"security-admin-settings-auth-put": {Name: "hive settings set", Audience: cliAudienceAdmin},
+	// invite registrations / settings (admin console)
+	"security-admin-invite-registrations-list":   {Name: "hive invite-registrations list", Audience: cliAudienceAdmin},
+	"security-admin-invite-registrations-create": {Name: "hive invite-registrations create", Audience: cliAudienceAdmin},
+	"security-admin-invite-registrations-revoke": {Name: "hive invite-registrations revoke", Audience: cliAudienceAdmin, Destructive: true},
+	"security-admin-settings-auth-get":           {Name: "hive settings get", Audience: cliAudienceAdmin},
+	"security-admin-settings-auth-put":           {Name: "hive settings set", Audience: cliAudienceAdmin},
 
 	// audit / personal tokens
 	"security-audit-list":    {Name: "hive audit list", Audience: cliAudienceUser},

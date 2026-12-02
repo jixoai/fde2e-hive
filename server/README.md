@@ -126,7 +126,7 @@ curl -s -X POST http://127.0.0.1:8804/api/auth/logout -b /tmp/hive.jar
 | `WEB_ORIGINS` | 否 | 空 | 逗号分隔 Origin 白名单（后续 CORS 使用） |
 | `BETTER_AUTH_ALLOWED_HOSTS` | 否 | 空 | 动态 baseURL 主机白名单（后续） |
 | `DB_POOL_MAX` | 否 | `10` | 池上限 |
-| `DB_INVITE_POOL_MAX` / `REGISTRATION_CONCURRENCY` | 否 | `2` / `3` | 邀请核销专用池 / 建号并发闸（后续切片） |
+| `DB_INVITE_POOL_MAX` / `REGISTRATION_CONCURRENCY` | 否 | `2` / `3` | 邀请注册核销专用池 / 建号并发闸（后续切片） |
 | `DB_CONNECT_TIMEOUT` | 否 | `5s` | 连接/ping 超时 |
 | `SERVICE_SECRET` / `TUNNEL_SERVICE_SECRET` | 否 | 空 | 服务互联 HMAC（后续切片） |
 | `TURN_*` / `FRPS_*` | 否 | 见 config.go | TURN 凭证与 frps 集成（后续切片） |
@@ -181,7 +181,7 @@ go run ./cmd/hive spec check
 | `domains.sql` | domains, accounts | `ListDomains`, `CountDomains`, `GetDomainByID`, `GetActiveDomainByFQDN`, `CreateDomain`, `ReleaseDomain`, `RevertDomainRelease`, `GetDomainCooldown`, `ListDomainServiceSlugs` | 域名列表/申请/释放/网关补偿/冷却查询/服务名使用分布 |
 | `tunnels.sql` | tunnels, accounts | `ListTunnels`, `CountTunnels`, `GetTunnelByID`, `CreateTunnel`, `RevokeTunnel`, `GetTunnelQuotaUsage` | 通道列表（有效状态派生）/详情/创建/吊销/配额计数 |
 | `tokens_api.sql` | api_tokens, accounts | `ListAPITokens`, `CountAPITokens`, `CreateAPIToken`, `RevokeAPIToken`, `GetAPITokenByHash`, `TouchAPITokenLastUsed`, `RevokeAllAPITokensForAccount` | PAT 分页/创建/属主吊销/Bearer 校验+账号快照/最近使用/改密全吊销 |
-| `invites.sql` | invites, invite_redemptions, capability_grants | `ListInvites`, `CountInvites`, `CreateInvite`, `GetInviteByID`, `RevokeInvite`, `GetInviteByCodeHashForUpdate`, `IncrementInviteUsedCount`, `InsertInviteRedemption`, `InsertInviteGrants` | 邀请列表（状态派生）/创建/吊销/`FOR UPDATE` 核销/核销记录/预置能力 |
+| `invite_registrations.sql` | invite_registrations, invite_registration_redemptions, capability_grants | `ListInviteRegistrations`, `CountInviteRegistrations`, `CreateInviteRegistration`, `GetInviteRegistrationByID`, `RevokeInviteRegistration`, `GetInviteRegistrationByCodeHashForUpdate`, `IncrementInviteRegistrationUsedCount`, `InsertInviteRegistrationRedemption`, `InsertInviteRegistrationGrants` | 邀请注册列表（状态派生）/创建/吊销/`FOR UPDATE` 核销/核销记录/预置能力 |
 | `capabilities_catalog.sql` | capability_definitions | `ListCapabilityDefinitions`, `ListCapabilityDefinitionsByGroup`, `GetCapabilityDefinition` | 能力字典（全量/按组/单条） |
 | `audit_read.sql` | audit_events | `ListAuditEventsRead`, `GetAuditEventReadByID` | 审计读面：游标 + 账号/类型/操作者/时间过滤 + 详情 |
 | `settings.sql` | settings | `GetSetting`, `ListSettings`, `UpsertSetting`, `GetAuthSettings` | 注册策略 / 初始密码 TTL 读写，通用键值读写 |
@@ -191,10 +191,10 @@ go run ./cmd/hive spec check
 
 - **分页**：`page`（1 起）+ `page_size`，SQL 内计算 `OFFSET`；配套 `Count*` 查询与列表使用完全相同的
   NULL-guard 过滤条件，`total` 与页内容一致。
-- **状态派生**：邀请（active/revoked/expired/exhausted）、通道（active/expired）、PAT（active/expired/revoked）
+- **状态派生**：邀请注册（active/revoked/expired/exhausted）、通道（active/expired）、PAT（active/expired/revoked）
   都在 SQL 内派生并作为 `derived_status` / `effective_status` 返回，不依赖清扫任务。
-- **凭据**：`api_tokens` / `tunnels` / `invites` 的读路径永不 SELECT `token_hash` / `code_hash`；
-  唯一定位查询是 `GetAPITokenByHash` 与 `GetInviteByCodeHashForUpdate`。
+- **凭据**：`api_tokens` / `tunnels` / `invite_registrations` 的读路径永不 SELECT `token_hash` / `code_hash`；
+  唯一定位查询是 `GetAPITokenByHash` 与 `GetInviteRegistrationByCodeHashForUpdate`。
 - **批量能力**：`UpsertCapabilityGrants` 的 `grants` 是 JSON 数组（`[{slug, source?, expires_at?}]`，
   字段名 snake_case），配合 `DeleteCapabilityGrantsNotIn(keep_slugs)` 实现整套替换；
   `jsonb_to_recordset` 在库内展开，无 SQL 字符串拼接。
@@ -257,7 +257,7 @@ greenfield：旧 Node 迁移 `db/migrations/0001–0006` 与 better-auth 引擎�
 | `credentials` | 密码凭证（PHC） | PK `(account_id, provider)`；PHC 形态 CHECK；`expires_at` 初始密码有效期 |
 | `sessions` | 会话（不透明令牌） | `token_hash` sha256 hex CHECK + 唯一；`(account_id, expires_at desc)` 改密全吊销/列表；`expires_at` 清扫 |
 | `api_tokens` | 个人 API 令牌 | `token_hash` 唯一 + sha256 CHECK；`scopes text[]` 非空；`(account_id, created_at desc)` 列表；未吊销过期索引 |
-| `invites` / `invite_redemptions` | 邀请码与核销 | `code_hash` 唯一；`used_count <= max_uses`；`(status, created_at desc)` 列表；核销 PK `(invite_id, account_id)` 防重复；`grant_slugs[]` 预置能力 |
+| `invite_registrations` / `invite_registration_redemptions` | 邀请注册与核销 | `code_hash` 唯一；`used_count <= max_uses`；`(status, created_at desc)` 列表；核销 PK `(invite_registration_id, account_id)` 防重复；`grant_slugs[]` 预置能力 |
 | `capability_definitions` / `capability_grants` | 能力目录与授予 | slug 命名空间格式；grant `UNIQUE(account_id, capability_slug)`（整套替换幂等）；`capability_slug` 反查；按账号继承查询走唯一索引前缀 |
 | `domains` | 租户域名 | active 部分唯一 `(fqdn)` / `(account_id, service_slug)`；`(account_id, created_at desc)` 列表；`(fqdn, cooldown_until desc) WHERE released` 冷却核查；`status/released_at` 一致性 CHECK |
 | `tunnels` | 内网穿透通道 | `token_hash` 唯一 + sha256 CHECK；active 部分唯一 `(subdomain)` / `(account_id, name)`；`(account_id, status, created_at desc)` 控制台；`expires_at` 到期清扫；`status/revoked_at` 一致性 CHECK |
@@ -308,7 +308,7 @@ greenfield：旧 Node 迁移 `db/migrations/0001–0006` 与 better-auth 引擎�
 
 ## 13. 与任务清单的偏差 / 追加（显式记录）
 
-D1 部分的偏差（settings 表、补列、uuid 主键、invites 状态派生、能力外键、huma schema-link 关闭、
+D1 部分的偏差（settings 表、补列、uuid 主键、invite_registrations 状态派生、能力外键、huma schema-link 关闭、
 `GET /v1/healthz`、goproxy）见 git 历史与 change 讨论，此处只记 D2 新增：
 
 1. **登出为可选会话**：`/api/auth/logout` 不要求有效会话（无会话也 200 并清 Cookie）——

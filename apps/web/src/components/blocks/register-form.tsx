@@ -4,7 +4,7 @@
 // 机械适配：import 路径改本仓别名（@/components/ui/*）；无 IconPlaceholder 引用。
 // 业务接线（允许的组合层）：RHF + z resolver + 官方 Field 族；
 //   字段按 Hive 契约改为 username/displayName/password（schema §用户名规则）；
-//   邀请模式追加 inviteCode 字段（design §3.2「邀请码＋表单」）；
+//   邀请注册模式追加 inviteCode 字段（design §3.2「邀请注册：邀请码＋表单」）；
 //   使用官方 Alert 呈现统一失败文案。官方 class/结构/状态语义逐字保留。
 import { useMemo, useState } from "react";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -33,14 +33,14 @@ import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
 import { ApiError, type RegistrationPolicy } from "@/lib/api";
 import { errorMessage } from "@/lib/errors";
-import { useRegisterInvite, useRegisterOpen, useUsernameAvailability } from "@/lib/hooks";
+import { useRegisterInviteRegistration, useRegisterOpen, useUsernameAvailability } from "@/lib/hooks";
 import { cn } from "@/lib/utils";
 
 const FALLBACK_PATTERN = /^[a-z0-9]{3,30}$/;
 const PASSWORD_MIN = 10;
 const PASSWORD_MAX = 128;
 
-export function buildRegisterSchema(policy: RegistrationPolicy | undefined, inviteMode: boolean) {
+export function buildRegisterSchema(policy: RegistrationPolicy | undefined, inviteRegistrationMode: boolean) {
   const min = policy?.usernameMinLength ?? 3;
   const max = policy?.usernameMaxLength ?? 30;
   const pattern = (() => {
@@ -65,7 +65,7 @@ export function buildRegisterSchema(policy: RegistrationPolicy | undefined, invi
       confirmPassword: z.string(),
     })
     .superRefine((values, ctx) => {
-      if (inviteMode && values.inviteCode.trim().length === 0) {
+      if (inviteRegistrationMode && values.inviteCode.trim().length === 0) {
         ctx.addIssue({ code: "custom", path: ["inviteCode"], message: "请输入邀请码" });
       }
       if (values.password !== values.confirmPassword) {
@@ -85,18 +85,18 @@ export function RegisterForm({
   mode: "open" | "invite";
   policy: RegistrationPolicy | undefined;
 } & React.ComponentProps<"div">) {
-  const inviteMode = mode === "invite";
+  const inviteRegistrationMode = mode === "invite";
   const navigate = useNavigate();
   const registerOpen = useRegisterOpen();
-  const registerInvite = useRegisterInvite();
+  const registerInviteRegistration = useRegisterInviteRegistration();
   const [serverError, setServerError] = useState<string | null>(null);
   const [serverNotice, setServerNotice] = useState<string | null>(null);
   const form = useForm<RegisterFormValues>({
-    resolver: zodResolver(buildRegisterSchema(policy, inviteMode)),
+    resolver: zodResolver(buildRegisterSchema(policy, inviteRegistrationMode)),
     defaultValues: { inviteCode: "", username: "", displayName: "", password: "", confirmPassword: "" },
     mode: "onBlur",
   });
-  const busy = registerOpen.isPending || registerInvite.isPending;
+  const busy = registerOpen.isPending || registerInviteRegistration.isPending;
   const usernameValue = form.watch("username");
   const pattern = useMemo(() => {
     try {
@@ -118,8 +118,11 @@ export function RegisterForm({
         displayName: values.displayName.trim() || undefined,
         password: values.password,
       };
-      const result = inviteMode
-        ? await registerInvite.mutateAsync({ ...payload, inviteCode: values.inviteCode.trim() })
+      const result = inviteRegistrationMode
+        ? await registerInviteRegistration.mutateAsync({
+            ...payload,
+            inviteCode: values.inviteCode.trim(),
+          })
         : await registerOpen.mutateAsync(payload);
       navigate(result.mustChangePassword ? "/change-password" : "/", { replace: true });
     } catch (error) {
@@ -151,8 +154,8 @@ export function RegisterForm({
         <CardHeader className="text-center">
           <CardTitle className="text-xl">创建你的账号</CardTitle>
           <CardDescription>
-            {inviteMode
-              ? "输入邀请码与账号信息即可加入"
+            {inviteRegistrationMode
+              ? "填写邀请码，完成邀请注册"
               : "用户名将作为你在 FDE2E Hive 的身份标识"}
           </CardDescription>
         </CardHeader>
@@ -171,7 +174,7 @@ export function RegisterForm({
                   <AlertDescription>{serverNotice}</AlertDescription>
                 </Alert>
               )}
-              {inviteMode && (
+              {inviteRegistrationMode && (
                 <Field data-invalid={inviteCodeError ? true : undefined}>
                   <FieldLabel htmlFor="invite-code">邀请码</FieldLabel>
                   <Input
@@ -273,7 +276,7 @@ export function RegisterForm({
               <Field>
                 <Button type="submit" disabled={busy}>
                   {busy && <Spinner data-icon="inline-start" />}
-                  {inviteMode ? "使用邀请码注册" : "创建账号"}
+                  {inviteRegistrationMode ? "完成邀请注册" : "创建账号"}
                 </Button>
                 <FieldDescription className="text-center">
                   已有账号？<Link to="/login">直接登录</Link>

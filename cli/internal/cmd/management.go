@@ -24,7 +24,7 @@ import (
 // avoids copy-pasting a bound that does not match the contract.
 const maxAccountsPageSize = 1000
 
-// maxListPageSize is the ceiling for tokens/audit/invites/endpoints/apps lists.
+// maxListPageSize is the ceiling for tokens/audit/invite-registrations/endpoints/apps lists.
 const maxListPageSize = 100
 
 func accountsAdminWriteCommands(a *App) []*cobra.Command {

@@ -267,11 +267,11 @@ func TestAccountsSetCapabilities(t *testing.T) {
 	}
 }
 
-func TestInvitesList(t *testing.T) {
+func TestInviteRegistrationsList(t *testing.T) {
 	app, log := newCallLogApp(t, func(int, httpCall) (int, string) {
 		return http.StatusOK, `{"total":1,"page":1,"pageSize":20,"items":[` + inviteFixture + `]}`
 	})
-	code, stdout, stderr := runCLI(t, app, "", "invites", "list", "--page", "1", "--page-size", "20")
+	code, stdout, stderr := runCLI(t, app, "", "invite-registrations", "list", "--page", "1", "--page-size", "20")
 	if code != 0 {
 		t.Fatalf("exit = %d\nstderr=%s", code, stderr)
 	}
@@ -283,15 +283,15 @@ func TestInvitesList(t *testing.T) {
 	}
 }
 
-func TestInvitesCreate(t *testing.T) {
+func TestInviteRegistrationsCreate(t *testing.T) {
 	app, log := newCallLogApp(t, func(index int, call httpCall) (int, string) {
 		code := fmt.Sprintf("CODE-%04d-AAAA-BBBB", index+1)
-		return http.StatusOK, fmt.Sprintf(`{"invite":{
+		return http.StatusOK, fmt.Sprintf(`{"inviteRegistration":{
 "id":"inv-%d","code":%q,"createdBy":"acct-1","note":"team","maxUses":3,"usedCount":0,
 "grants":["tokens:read"],"expiresAt":"2026-11-18T00:00:00Z","revokedAt":null,
 "createdAt":"2026-11-11T00:00:00Z","status":"active"}}`, index+1, code)
 	})
-	code, stdout, stderr := runCLI(t, app, "", "invites", "create", "--count", "2", "--ttl", "7d",
+	code, stdout, stderr := runCLI(t, app, "", "invite-registrations", "create", "--count", "2", "--ttl", "7d",
 		"--grant", "tokens:read", "--note", "team", "--max-uses", "3")
 	if code != 0 {
 		t.Fatalf("exit = %d\nstderr=%s", code, stderr)
@@ -301,7 +301,7 @@ func TestInvitesCreate(t *testing.T) {
 		t.Fatalf("calls = %d, want 2", len(calls))
 	}
 	for _, call := range calls {
-		if call.Method != http.MethodPost || call.Path != "/api/admin/invites" {
+		if call.Method != http.MethodPost || call.Path != "/api/admin/invite-registrations" {
 			t.Fatalf("call = %s %s", call.Method, call.Path)
 		}
 		body := decodeCallBody(t, call.Body)
@@ -318,9 +318,9 @@ func TestInvitesCreate(t *testing.T) {
 	}
 	mustContain(t, stdout, "CODE-0001-AAAA-BBBB", "created codes")
 	mustContain(t, stdout, "CODE-0002-AAAA-BBBB", "created codes")
-	mustContain(t, stderr, "邀请码明文只在本次输出中出现一次", "warning")
+	mustContain(t, stderr, "邀请注册已创建：邀请码明文只在本次输出中出现一次", "warning")
 
-	code, stdout, stderr = runCLI(t, app, "", "invites", "create", "--count", "2", "-o", "json")
+	code, stdout, stderr = runCLI(t, app, "", "invite-registrations", "create", "--count", "2", "-o", "json")
 	if code != 0 {
 		t.Fatalf("json exit = %d\nstderr=%s", code, stderr)
 	}
@@ -330,38 +330,38 @@ func TestInvitesCreate(t *testing.T) {
 	}
 }
 
-func TestInvitesCreatePartialFailure(t *testing.T) {
+func TestInviteRegistrationsCreatePartialFailure(t *testing.T) {
 	app, _ := newCallLogApp(t, func(index int, call httpCall) (int, string) {
 		if index == 0 {
-			return http.StatusOK, `{"invite":` + inviteFixture + `}`
+			return http.StatusOK, `{"inviteRegistration":` + inviteFixture + `}`
 		}
 		return http.StatusInternalServerError, `{"code":"E_INTERNAL","message":"内部错误"}`
 	})
-	code, _, stderr := runCLI(t, app, "", "invites", "create", "--count", "2")
+	code, _, stderr := runCLI(t, app, "", "invite-registrations", "create", "--count", "2")
 	if code != 1 {
 		t.Fatalf("exit = %d, want 1\nstderr=%s", code, stderr)
 	}
-	mustContain(t, stderr, "已成功创建 1 个邀请码", "partial failure")
+	mustContain(t, stderr, "已成功创建 1 个邀请注册", "partial failure")
 }
 
-func TestInvitesRevoke(t *testing.T) {
+func TestInviteRegistrationsRevoke(t *testing.T) {
 	app, log := newCallLogApp(t, func(int, httpCall) (int, string) {
-		return http.StatusOK, `{"ok":true,"invite":{"id":"inv-1","code":"AB**","createdBy":"acct-1",
+		return http.StatusOK, `{"ok":true,"inviteRegistration":{"id":"inv-1","code":"AB**","createdBy":"acct-1",
 "note":null,"maxUses":1,"usedCount":0,"grants":[],"expiresAt":null,"revokedAt":"2026-11-11T00:00:00Z",
 "createdAt":"2026-11-11T00:00:00Z","status":"revoked"}}`
 	})
-	code, _, stderr := runCLI(t, app, "", "invites", "revoke", "inv-1")
+	code, _, stderr := runCLI(t, app, "", "invite-registrations", "revoke", "inv-1")
 	if code != 2 {
 		t.Fatalf("exit = %d, want 2\nstderr=%s", code, stderr)
 	}
 	if log.count() != 0 {
 		t.Fatalf("requests = %d", log.count())
 	}
-	code, stdout, stderr := runCLI(t, app, "", "invites", "revoke", "inv-1", "--yes")
+	code, stdout, stderr := runCLI(t, app, "", "invite-registrations", "revoke", "inv-1", "--yes")
 	if code != 0 {
 		t.Fatalf("exit = %d\nstderr=%s", code, stderr)
 	}
-	if calls := log.snapshot(); calls[0].Path != "/api/admin/invites/inv-1/revoke" {
+	if calls := log.snapshot(); calls[0].Path != "/api/admin/invite-registrations/inv-1/revoke" {
 		t.Fatalf("path = %s", calls[0].Path)
 	}
 	mustContain(t, stdout, "已吊销", "revoke output")
@@ -561,7 +561,7 @@ func TestAdminCommandsReportForbidden(t *testing.T) {
 	app, _ := newCallLogApp(t, func(int, httpCall) (int, string) {
 		return http.StatusForbidden, `{"code":"E_FORBIDDEN","message":"此操作需要管理员权限"}`
 	})
-	code, _, stderr := runCLI(t, app, "", "invites", "list")
+	code, _, stderr := runCLI(t, app, "", "invite-registrations", "list")
 	if code != 1 {
 		t.Fatalf("exit = %d, want 1\nstderr=%s", code, stderr)
 	}
@@ -574,7 +574,7 @@ func TestAccountsCommandsAppearInHelp(t *testing.T) {
 		{"accounts", "--help"},
 		{"tokens", "--help"},
 		{"settings", "--help"},
-		{"invites", "--help"},
+		{"invite-registrations", "--help"},
 		{"endpoints", "--help"},
 	} {
 		code, stdout, stderr := runCLI(t, app, "", args...)

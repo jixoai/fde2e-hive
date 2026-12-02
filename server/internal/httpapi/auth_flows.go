@@ -1,10 +1,10 @@
 // Auth flows slice: registration discovery (policy / username availability),
-// the two public registration legs (open, invite) and the self-service
+// the two public registration legs (open, invite registration) and the self-service
 // password change. The contract source is apps/web/src/lib/api.ts; behaviour
 // follows the Node implementation in apps/api/src/http/routes/auth.ts.
 //
 // Every mutating handler commits its business writes (account, credential,
-// session, invite bookkeeping) and its audit fact inside one db.WithTx call:
+// session, invite registration bookkeeping) and its audit fact inside one db.WithTx call:
 // an audit write failure rolls the whole registration/password change back.
 package httpapi
 
@@ -80,7 +80,7 @@ type authFlowRegisterOpenInput struct {
 	}
 }
 
-type authFlowRegisterInviteInput struct {
+type authFlowRegisterInviteRegistrationInput struct {
 	Body struct {
 		Username    string  `json:"username" doc:"用户名（3-30 位小写字母或数字）"`
 		Password    string  `json:"password" doc:"密码（10-128 位）"`
@@ -166,7 +166,7 @@ func registerAuthFlows(humaAPI huma.API, a *api) {
 		Tags:             []string{"auth"},
 		Errors:           []int{400, 403, 409, 500, 503},
 		SkipValidateBody: true,
-	}, a.authFlowRegisterInvite)
+	}, a.authFlowRegisterInviteRegistration)
 
 	huma.Register(humaAPI, huma.Operation{
 		OperationID:      "auth-password-change",
@@ -297,7 +297,7 @@ func (a *api) authFlowRegisterOpen(ctx context.Context, in *authFlowRegisterOpen
 	return authFlowRegisterResult(created, prepared, a, primaryEmail), nil
 }
 
-func (a *api) authFlowRegisterInvite(ctx context.Context, in *authFlowRegisterInviteInput) (*authFlowRegisterOutput, error) {
+func (a *api) authFlowRegisterInviteRegistration(ctx context.Context, in *authFlowRegisterInviteRegistrationInput) (*authFlowRegisterOutput, error) {
 	mode, apiErr := a.authFlowRegistrationMode(ctx)
 	if apiErr != nil {
 		return nil, apiErr
@@ -331,10 +331,10 @@ func (a *api) authFlowRegisterInvite(ctx context.Context, in *authFlowRegisterIn
 		auditFailed  bool
 	)
 	err = db.WithTx(ctx, a.pool, func(ctx context.Context, q *sqlcgen.Queries) error {
-		invite, err := q.GetInviteByCodeHashForUpdate(ctx, codeHash)
+		invite, err := q.GetInviteRegistrationByCodeHashForUpdate(ctx, codeHash)
 		if errors.Is(err, pgx.ErrNoRows) {
 			rejection = "not_found"
-			if err := authFlowAuditInviteReject(ctx, q, rejection, meta); err != nil {
+			if err := authFlowAuditInviteRegistrationReject(ctx, q, rejection, meta); err != nil {
 				auditFailed = true
 				return err
 			}
@@ -346,19 +346,19 @@ func (a *api) authFlowRegisterInvite(ctx context.Context, in *authFlowRegisterIn
 		switch invite.DerivedStatus {
 		case "revoked", "expired", "exhausted":
 			rejection = invite.DerivedStatus
-			if err := authFlowAuditInviteReject(ctx, q, rejection, meta); err != nil {
+			if err := authFlowAuditInviteRegistrationReject(ctx, q, rejection, meta); err != nil {
 				auditFailed = true
 				return err
 			}
 			return nil
 		}
 
-		if _, err := q.IncrementInviteUsedCount(ctx, invite.ID); err != nil {
+		if _, err := q.IncrementInviteRegistrationUsedCount(ctx, invite.ID); err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
 				// Lost a concurrent redemption despite the row lock; the
 				// conditional UPDATE is the second guard.
 				rejection = "exhausted"
-				if err := authFlowAuditInviteReject(ctx, q, rejection, meta); err != nil {
+				if err := authFlowAuditInviteRegistrationReject(ctx, q, rejection, meta); err != nil {
 					auditFailed = true
 					return err
 				}
@@ -389,16 +389,16 @@ func (a *api) authFlowRegisterInvite(ctx context.Context, in *authFlowRegisterIn
 		if err != nil {
 			return err
 		}
-		if err := q.InsertInviteRedemption(ctx, sqlcgen.InsertInviteRedemptionParams{
-			InviteID:  invite.ID,
-			AccountID: created.ID,
-			Ip:        meta.IP,
+		if err := q.InsertInviteRegistrationRedemption(ctx, sqlcgen.InsertInviteRegistrationRedemptionParams{
+			InviteRegistrationID: invite.ID,
+			AccountID:            created.ID,
+			Ip:                   meta.IP,
 		}); err != nil {
 			return err
 		}
-		if _, err := q.InsertInviteGrants(ctx, sqlcgen.InsertInviteGrantsParams{
-			AccountID: created.ID,
-			InviteID:  invite.ID,
+		if _, err := q.InsertInviteRegistrationGrants(ctx, sqlcgen.InsertInviteRegistrationGrantsParams{
+			AccountID:            created.ID,
+			InviteRegistrationID: invite.ID,
 		}); err != nil {
 			return err
 		}
@@ -428,7 +428,7 @@ func (a *api) authFlowRegisterInvite(ctx context.Context, in *authFlowRegisterIn
 		}
 	}
 	if rejection != "" {
-		return nil, authFlowInviteRejectionError()
+		return nil, authFlowInviteRegistrationRejectionError()
 	}
 
 	return authFlowRegisterResult(created, prepared, a, primaryEmail), nil
@@ -808,10 +808,10 @@ func authFlowAuditRegister(ctx context.Context, q *sqlcgen.Queries, eventType, a
 	})
 }
 
-// authFlowAuditInviteReject records one rejection fact. The four rejection
+// authFlowAuditInviteRegistrationReject records one rejection fact. The four rejection
 // states share one event type and differ only in meta.reason; the plaintext
 // code is never persisted.
-func authFlowAuditInviteReject(ctx context.Context, q *sqlcgen.Queries, reason string, meta requestMeta) error {
+func authFlowAuditInviteRegistrationReject(ctx context.Context, q *sqlcgen.Queries, reason string, meta requestMeta) error {
 	return audit.Insert(ctx, q, audit.Event{
 		EventType: "invite.reject",
 		Summary:   audit.Summary("invite.reject", reason),
@@ -843,7 +843,7 @@ func authFlowUsernameTakenError() *apierr.Error {
 		WithAction("请更换用户名后重试")
 }
 
-func authFlowInviteRejectionError() *apierr.Error {
+func authFlowInviteRegistrationRejectionError() *apierr.Error {
 	return apierr.New(http.StatusBadRequest, apierr.CodeValidation, "邀请码无效或不可用").
 		WithHint("邀请码可能不存在、已吊销、已过期或已用尽").
 		WithAction("请向管理员确认邀请码")

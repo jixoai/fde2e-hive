@@ -92,11 +92,11 @@ function roleLabel(role: string | null | undefined): string {
 }
 
 /** 管理员角色实际覆盖的控制台管理面（与 middleware.adminGuard 的 admin 面一致）。 */
-const ADMIN_ROLE_AREAS = ["账户管理", "邀请码", "能力分配", "注册策略"];
+const ADMIN_ROLE_AREAS = ["账户管理", "邀请注册", "能力分配", "注册策略"];
 
 /** 能力来源文案（服务端 source 枚举 → 人话）。 */
 const CAPABILITY_SOURCE_LABELS: Record<string, string> = {
-  invite: "邀请码",
+  invite: "邀请注册",
   plan: "套餐",
   manual: "手动分配",
 };

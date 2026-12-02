@@ -127,7 +127,7 @@ func cleanupQueryAuditActors(t *testing.T, pool *pgxpool.Pool, actors ...string)
 func cleanupQueryInvite(t *testing.T, pool *pgxpool.Pool, inviteID string) {
 	t.Helper()
 	t.Cleanup(func() {
-		_, _ = pool.Exec(context.Background(), `DELETE FROM invites WHERE id = $1::text::uuid`, inviteID)
+		_, _ = pool.Exec(context.Background(), `DELETE FROM invite_registrations WHERE id = $1::text::uuid`, inviteID)
 	})
 }
 

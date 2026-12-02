@@ -2513,7 +2513,7 @@
         ],
         "type": "object"
       },
-      "AuthFlowRegisterInviteInputBody": {
+      "AuthFlowRegisterInviteRegistrationInputBody": {
         "additionalProperties": false,
         "properties": {
           "displayName": {
@@ -4462,7 +4462,7 @@
         ],
         "type": "object"
       },
-      "InviteDTO": {
+      "InviteRegistrationDTO": {
         "additionalProperties": false,
         "properties": {
           "code": {
@@ -4500,7 +4500,7 @@
             ]
           },
           "id": {
-            "description": "邀请码 id",
+            "description": "邀请注册 id",
             "type": "string"
           },
           "maxUses": {
@@ -4554,7 +4554,7 @@
         ],
         "type": "object"
       },
-      "InvitesCreateInputBody": {
+      "InviteRegistrationsCreateInputBody": {
         "additionalProperties": false,
         "properties": {
           "expiresAt": {
@@ -4583,26 +4583,26 @@
         },
         "type": "object"
       },
-      "InvitesCreateResponse": {
+      "InviteRegistrationsCreateResponse": {
         "additionalProperties": false,
         "properties": {
-          "invite": {
-            "$ref": "#/components/schemas/InviteDTO",
-            "description": "新建的邀请码（code 为展示提示，明文已随功能移除）"
+          "inviteRegistration": {
+            "$ref": "#/components/schemas/InviteRegistrationDTO",
+            "description": "新建的邀请注册（code 为展示提示，明文已随功能移除）"
           }
         },
         "required": [
-          "invite"
+          "inviteRegistration"
         ],
         "type": "object"
       },
-      "InvitesListResponse": {
+      "InviteRegistrationsListResponse": {
         "additionalProperties": false,
         "properties": {
           "items": {
-            "description": "邀请码列表",
+            "description": "邀请注册列表",
             "items": {
-              "$ref": "#/components/schemas/InviteDTO"
+              "$ref": "#/components/schemas/InviteRegistrationDTO"
             },
             "type": [
               "array",
@@ -4633,12 +4633,12 @@
         ],
         "type": "object"
       },
-      "InvitesRevokeResponse": {
+      "InviteRegistrationsRevokeResponse": {
         "additionalProperties": false,
         "properties": {
-          "invite": {
-            "$ref": "#/components/schemas/InviteDTO",
-            "description": "吊销后的邀请码"
+          "inviteRegistration": {
+            "$ref": "#/components/schemas/InviteRegistrationDTO",
+            "description": "吊销后的邀请注册"
           },
           "ok": {
             "description": "请求已处理",
@@ -4647,7 +4647,7 @@
         },
         "required": [
           "ok",
-          "invite"
+          "inviteRegistration"
         ],
         "type": "object"
       },
@@ -7780,10 +7780,10 @@
         "x-hive-name": "hive accounts set-status"
       }
     },
-    "/api/admin/invites": {
+    "/api/admin/invite-registrations": {
       "get": {
-        "description": "分页返回邀请码；status 由吊销/过期/用尽派生。列表只回显展示提示码，绝不回显可兑换明文。",
-        "operationId": "security-admin-invites-list",
+        "description": "分页返回邀请注册；status 由吊销/过期/用尽派生。列表只回显展示提示码，绝不回显可兑换明文。",
+        "operationId": "security-admin-invite-registrations-list",
         "parameters": [
           {
             "description": "页码（从 1 开始）",
@@ -7813,7 +7813,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/InvitesListResponse"
+                  "$ref": "#/components/schemas/InviteRegistrationsListResponse"
                 }
               }
             },
@@ -7877,23 +7877,23 @@
             "description": "Service Unavailable"
           }
         },
-        "summary": "列出邀请码（管理员）",
+        "summary": "列出邀请注册（管理员）",
         "tags": [
           "security",
           "admin"
         ],
         "x-hive-audience": "admin",
         "x-hive-destructive": false,
-        "x-hive-name": "hive invites list"
+        "x-hive-name": "hive invite-registrations list"
       },
       "post": {
-        "description": "生成高熵邀请码（库内只存 sha256 与展示提示）；grants 必须是能力目录内的 slug。创建与审计同事务。",
-        "operationId": "security-admin-invites-create",
+        "description": "发起邀请注册并生成高熵邀请码（库内只存 sha256 与展示提示）；grants 必须是能力目录内的 slug。创建与审计同事务。",
+        "operationId": "security-admin-invite-registrations-create",
         "requestBody": {
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/InvitesCreateInputBody"
+                "$ref": "#/components/schemas/InviteRegistrationsCreateInputBody"
               }
             }
           },
@@ -7904,7 +7904,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/InvitesCreateResponse"
+                  "$ref": "#/components/schemas/InviteRegistrationsCreateResponse"
                 }
               }
             },
@@ -7988,28 +7988,28 @@
             "description": "Service Unavailable"
           }
         },
-        "summary": "创建邀请码（管理员）",
+        "summary": "创建邀请注册（管理员）",
         "tags": [
           "security",
           "admin"
         ],
         "x-hive-audience": "admin",
         "x-hive-destructive": false,
-        "x-hive-name": "hive invites create"
+        "x-hive-name": "hive invite-registrations create"
       }
     },
-    "/api/admin/invites/{id}/revoke": {
+    "/api/admin/invite-registrations/{id}/revoke": {
       "post": {
-        "description": "吊销未吊销的邀请码；已吊销返回 409，不存在返回 404。吊销与审计同事务。",
-        "operationId": "security-admin-invites-revoke",
+        "description": "吊销未吊销的邀请注册；已吊销返回 409，不存在返回 404。吊销与审计同事务。",
+        "operationId": "security-admin-invite-registrations-revoke",
         "parameters": [
           {
-            "description": "邀请码 id",
+            "description": "邀请注册 id",
             "in": "path",
             "name": "id",
             "required": true,
             "schema": {
-              "description": "邀请码 id",
+              "description": "邀请注册 id",
               "type": "string"
             }
           }
@@ -8019,7 +8019,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/InvitesRevokeResponse"
+                  "$ref": "#/components/schemas/InviteRegistrationsRevokeResponse"
                 }
               }
             },
@@ -8103,14 +8103,14 @@
             "description": "Service Unavailable"
           }
         },
-        "summary": "吊销邀请码（管理员）",
+        "summary": "吊销邀请注册（管理员）",
         "tags": [
           "security",
           "admin"
         ],
         "x-hive-audience": "admin",
         "x-hive-destructive": true,
-        "x-hive-name": "hive invites revoke"
+        "x-hive-name": "hive invite-registrations revoke"
       }
     },
     "/api/admin/mail-aliases": {
@@ -12991,7 +12991,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/AuthFlowRegisterInviteInputBody"
+                "$ref": "#/components/schemas/AuthFlowRegisterInviteRegistrationInputBody"
               }
             }
           },

@@ -35,8 +35,10 @@ const AdminMailboxesPage = lazy(() =>
     default: module.AdminMailboxesPage,
   })),
 );
-const AdminInvitesPage = lazy(() =>
-  import("@/routes/admin/invites-page").then((module) => ({ default: module.AdminInvitesPage })),
+const AdminInviteRegistrationsPage = lazy(() =>
+  import("@/routes/admin/invite-registrations-page").then((module) => ({
+    default: module.AdminInviteRegistrationsPage,
+  })),
 );
 const AdminCapabilitiesPage = lazy(() =>
   import("@/routes/admin/capabilities-page").then((module) => ({
@@ -126,7 +128,10 @@ export const router = createBrowserRouter([
       { path: "account", element: <AccountPage /> },
       { path: "users", element: <AdminOnly><AdminAccountsPage /></AdminOnly> },
       { path: "mailboxes", element: <AdminOnly><AdminMailboxesPage /></AdminOnly> },
-      { path: "invites", element: <AdminOnly><AdminInvitesPage /></AdminOnly> },
+      {
+        path: "invite-registrations",
+        element: <AdminOnly><AdminInviteRegistrationsPage /></AdminOnly>,
+      },
       { path: "capabilities", element: <AdminOnly><AdminCapabilitiesPage /></AdminOnly> },
       { path: "settings", element: <AdminOnly><AdminSettingsPage /></AdminOnly> },
     ],
@@ -142,7 +147,6 @@ export const router = createBrowserRouter([
   { path: "/admin/tunnels", element: <Navigate to="/endpoints?mode=tunnel" replace /> },
   { path: "/admin/subaccounts", element: <Navigate to="/subaccounts" replace /> },
   { path: "/admin/mailboxes", element: <Navigate to="/mailboxes" replace /> },
-  { path: "/admin/invites", element: <Navigate to="/invites" replace /> },
   { path: "/admin/capabilities", element: <Navigate to="/capabilities" replace /> },
   { path: "/admin/settings", element: <Navigate to="/settings" replace /> },
   {

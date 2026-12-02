@@ -29,7 +29,7 @@ var optionalSessionPaths = map[string]bool{
 // maintained list: every other registered /api/* operation is protected by
 // default (fail-closed), so a new endpoint cannot forget its session gate.
 // Every entry is an operation that is anonymous by contract (login, signup
-// discovery, invite/open registration).
+// discovery, invite registration/open registration).
 var publicAPIPaths = map[string]bool{
 	"/api/auth/login":                 true,
 	"/api/auth/registration-policy":   true,

@@ -1,6 +1,6 @@
 // FDE2E Hive web —— 能力/权限选择器共享组件（change hive-console-ux-v2 W2.7；Owner 需求 2026-11-11）
 //
-// 原始需求：/capabilities 的整套分配、/tokens 的作用域、/invites 的预置能力共享同一个
+// 原始需求：/capabilities 的整套分配、/tokens 的作用域、/invite-registrations 的预置能力共享同一个
 // 选择器：组头三态、搜索三合一、角色预设、风险聚合、继承/过期/不可用拦截、破坏性二次确认。
 //
 // 正交意图（≤5）：
@@ -14,7 +14,7 @@
 //
 // 约定：`value` 是**可调整**选择（不含继承项）；继承项由 `items[*].state` 表达并在
 // 摘要/chips 中恒显。`onChange(next)` 只回传可调整 slug，调用方直接作为 grants 提交。
-// 切换主体（账号/令牌/邀请）时用 `key` 重新挂载，保证 savedCount 快照不串主体。
+// 切换主体（账号/令牌/邀请注册）时用 `key` 重新挂载，保证 savedCount 快照不串主体。
 
 import * as React from "react";
 import {

@@ -4,30 +4,58 @@
 import type { GeneratedOperation } from "../../../lib/runtime/types.ts";
 
 export const operation: GeneratedOperation = {
-  "operationId": "adminInvitesRevoke",
+  "operationId": "adminInviteRegistrationsCreate",
   "method": "POST",
-  "path": "/api/admin/invites/{id}/revoke",
+  "path": "/api/admin/invite-registrations",
   "group": [
     "admin",
-    "invites"
+    "invite-registrations"
   ],
-  "name": "revoke",
-  "summary": "吊销邀请码（破坏性）",
+  "name": "create",
+  "summary": "创建邀请注册（可预置能力与用量/过期）",
   "audience": "admin",
   "scopes": [
     "admin:*"
   ],
-  "destructive": true,
+  "destructive": false,
   "responseStatus": 200,
-  "args": [
+  "args": [],
+  "flags": [
     {
-      "name": "id",
-      "required": true,
-      "description": "邀请码 ID"
+      "name": "note",
+      "kind": "string",
+      "field": "note",
+      "in": "body",
+      "description": "备注（≤200）"
+    },
+    {
+      "name": "max-uses",
+      "kind": "integer",
+      "field": "maxUses",
+      "in": "body",
+      "description": "可用次数 1-100（缺省 1）"
+    },
+    {
+      "name": "expires-at",
+      "kind": "string",
+      "field": "expiresAt",
+      "in": "body",
+      "description": "过期时间（必须为未来）"
+    },
+    {
+      "name": "grants",
+      "kind": "array",
+      "field": "grants",
+      "in": "body"
     }
   ],
-  "flags": [],
   "errors": [
+    {
+      "status": 400,
+      "codes": [
+        "E_VALIDATION"
+      ]
+    },
     {
       "status": 401,
       "codes": [
@@ -41,18 +69,6 @@ export const operation: GeneratedOperation = {
         "E_ORIGIN_FORBIDDEN",
         "E_FORBIDDEN",
         "E_PASSWORD_CHANGE_REQUIRED"
-      ]
-    },
-    {
-      "status": 404,
-      "codes": [
-        "E_NOT_FOUND"
-      ]
-    },
-    {
-      "status": 409,
-      "codes": [
-        "E_CONFLICT"
       ]
     },
     {

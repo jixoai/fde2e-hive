@@ -4,38 +4,29 @@
 import type { GeneratedOperation } from "../../../lib/runtime/types.ts";
 
 export const operation: GeneratedOperation = {
-  "operationId": "adminInvitesList",
-  "method": "GET",
-  "path": "/api/admin/invites",
+  "operationId": "adminInviteRegistrationsRevoke",
+  "method": "POST",
+  "path": "/api/admin/invite-registrations/{id}/revoke",
   "group": [
     "admin",
-    "invites"
+    "invite-registrations"
   ],
-  "name": "list",
-  "summary": "列出邀请码（分页）",
+  "name": "revoke",
+  "summary": "吊销邀请注册（破坏性）",
   "audience": "admin",
   "scopes": [
     "admin:*"
   ],
-  "destructive": false,
+  "destructive": true,
   "responseStatus": 200,
-  "args": [],
-  "flags": [
+  "args": [
     {
-      "name": "page",
-      "kind": "integer",
-      "field": "page",
-      "in": "query",
-      "description": "页码（缺省 1）"
-    },
-    {
-      "name": "page-size",
-      "kind": "integer",
-      "field": "pageSize",
-      "in": "query",
-      "description": "每页条数（缺省 20）"
+      "name": "id",
+      "required": true,
+      "description": "邀请注册 ID"
     }
   ],
+  "flags": [],
   "errors": [
     {
       "status": 401,
@@ -47,8 +38,21 @@ export const operation: GeneratedOperation = {
     {
       "status": 403,
       "codes": [
+        "E_ORIGIN_FORBIDDEN",
         "E_FORBIDDEN",
         "E_PASSWORD_CHANGE_REQUIRED"
+      ]
+    },
+    {
+      "status": 404,
+      "codes": [
+        "E_NOT_FOUND"
+      ]
+    },
+    {
+      "status": 409,
+      "codes": [
+        "E_CONFLICT"
       ]
     },
     {

@@ -1,4 +1,4 @@
-// FDE2E Hive web —— 390 断点卡片化单测（账户管理 / 邀请码 / API 令牌）
+// FDE2E Hive web —— 390 断点卡片化单测（账户管理 / 邀请注册 / API 令牌）
 //
 // 断言两件事：① `useIsMobile` 为真时渲染官方 Item 卡片列表、**不渲染**表格 DOM；
 // ② ≥768 时回到表格（caption + th scope 语义完整）。断点切换只有一个渲染分支，
@@ -7,10 +7,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 
 import { AdminAccountsPage } from "@/routes/admin/accounts-page";
-import { AdminInvitesPage } from "@/routes/admin/invites-page";
+import { AdminInviteRegistrationsPage } from "@/routes/admin/invite-registrations-page";
 import { AccountPage } from "@/routes/account-page";
 import { TokensPage } from "@/routes/tokens-page";
-import type { AccountsPage, ApiToken, InvitesPage } from "@/lib/api";
+import type { AccountsPage, ApiToken, InviteRegistrationsPage } from "@/lib/api";
 import { json, makeMe, mountApi, renderPage } from "@/test/list-harness";
 
 const mobile = vi.hoisted(() => ({ value: false }));
@@ -59,7 +59,7 @@ const ACCOUNTS: AccountsPage = {
   ],
 };
 
-const INVITES: InvitesPage = {
+const INVITE_REGISTRATIONS: InviteRegistrationsPage = {
   total: 1,
   page: 1,
   pageSize: 20,
@@ -93,7 +93,7 @@ const TOKEN: ApiToken = {
 function handler(url: string) {
   if (url.startsWith("/api/auth/me")) return json(makeMe({ role: "admin" }));
   if (url.startsWith("/api/admin/accounts")) return json(ACCOUNTS);
-  if (url.startsWith("/api/admin/invites")) return json(INVITES);
+  if (url.startsWith("/api/admin/invite-registrations")) return json(INVITE_REGISTRATIONS);
   if (url.startsWith("/api/tokens")) return json({ total: 1, items: [TOKEN] });
   throw new Error(`unexpected request: ${url}`);
 }
@@ -139,10 +139,10 @@ describe("390 断点卡片化", () => {
     expect(screen.queryByRole("list")).toBeNull();
   });
 
-  it("邀请码：<768 卡片内复制与吊销菜单可达", async () => {
+  it("邀请注册：<768 卡片内复制与吊销菜单可达", async () => {
     mobile.value = true;
     mountApi(handler);
-    renderPage(<AdminInvitesPage />, { route: "/invites", isAdmin: true });
+    renderPage(<AdminInviteRegistrationsPage />, { route: "/invite-registrations", isAdmin: true });
 
     expect(await screen.findByText("HIVE-••••-0001")).toBeInTheDocument();
     const list = screen.getByRole("list");
@@ -151,7 +151,7 @@ describe("390 断点卡片化", () => {
     expect(screen.getByText("使用 1 / 3")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "复制邀请码" })).toBeInTheDocument();
     expect(
-      screen.getByRole("button", { name: "打开邀请码操作菜单" }),
+      screen.getByRole("button", { name: "打开邀请注册操作菜单" }),
     ).toBeInTheDocument();
   });
 
