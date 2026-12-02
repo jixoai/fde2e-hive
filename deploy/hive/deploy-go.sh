@@ -120,8 +120,10 @@ scp -q "$REPO_ROOT/deploy/hive/docker-compose.go.yml" "$SSH_ALIAS:/tmp/hive-comp
 scp -q "$REPO_ROOT/deploy/tunnel/frps.toml" "$SSH_ALIAS:/tmp/hive-frps.toml"
 scp -q "$REPO_ROOT/deploy/hive/tcp-dnat.sh" "$SSH_ALIAS:/tmp/hive-tcp-dnat.sh"
 scp -q "$REPO_ROOT/deploy/hive/fde2e-hive-tcp-dnat.service" "$SSH_ALIAS:/tmp/hive-tcp-dnat.service"
-tar -czf "/tmp/hive-mail-src.tgz" -C "$REPO_ROOT/deploy/hive" mail nginx/mail.fde2e.com.conf
+tar -czf "/tmp/hive-mail-src.tgz" -C "$REPO_ROOT/deploy/hive" mail nginx/mail.fde2e.com.conf nginx/hive.fde2e.com.conf
 scp -q "/tmp/hive-mail-src.tgz" "$SSH_ALIAS:/tmp/hive-mail-src.tgz"
+KEY_FILE="${ENV_FILE%/*}/oidc-signing-key.pem"
+[[ -f "$KEY_FILE" ]] && scp -q "$KEY_FILE" "$SSH_ALIAS:/tmp/hive-oidc-key-$TAG"
 [[ "$SKIP_WEB" = 0 ]] && scp -q "/tmp/hive-web-$TAG.tgz" "$SSH_ALIAS:/tmp/hive-web-$TAG.tgz"
 # env 经 ssh stdin 投递（不落 argv、不回显）；远端 umask 077 保证临时文件 600。
 rssh "umask 077; cat > /tmp/hive-env-$TAG" < "$ENV_FILE"
@@ -175,6 +177,15 @@ ENV_MODE=\$(sudo -n stat -c '%a' "\$ROOT/.env")
 [ "\$ENV_MODE" = "600" ] || { echo "server env mode=\$ENV_MODE, want 600"; exit 1; }
 echo "server env installed (600)"
 
+# OIDC signing key: 0600, owned by the distroless nonroot uid/gid (65532), mounted
+# read-only into the API. The key never enters the env file or docker inspect.
+if sudo -n test -f "/tmp/hive-oidc-key-$TAG"; then
+  sudo -n install -d -m 700 -o 65532 -g 65532 "\$ROOT/oidc"
+  sudo -n install -m 600 -o 65532 -g 65532 "/tmp/hive-oidc-key-$TAG" "\$ROOT/oidc/signing-key.pem"
+  sudo -n rm -f "/tmp/hive-oidc-key-$TAG"
+  echo "oidc signing key installed (600)"
+fi
+
 FRPS_CHANGED=0
 if ! sudo -n cmp -s /tmp/hive-frps.toml ../tunnel/frps.toml; then
   sudo -n cp ../tunnel/frps.toml ../tunnel/frps.toml.pre-deploy
@@ -203,6 +214,12 @@ sudo -n install -m 755 \$ROOT/src/deploy/hive/mail/tls-sync.sh \$ROOT/bin/mail-t
 sudo -n install -m 644 \$ROOT/src/deploy/hive/mail/cron /etc/cron.d/fde2e-hive-mail
 sudo -n install -m 644 \$ROOT/src/deploy/hive/nginx/mail.fde2e.com.conf \
   /opt/1panel/apps/openresty/openresty/conf/conf.d/mail.fde2e.com.conf
+# OIDC discovery/JWKS/oauth 需要直达 API；先备份再替换 vhost。
+HIVE_VHOST=/opt/1panel/apps/openresty/openresty/conf/conf.d/hive.fde2e.com.conf
+if ! sudo -n cmp -s \$ROOT/src/deploy/hive/nginx/hive.fde2e.com.conf "\$HIVE_VHOST"; then
+  sudo -n test -f "\$HIVE_VHOST" && sudo -n cp "\$HIVE_VHOST" "\$HIVE_VHOST.pre-deploy"
+  sudo -n install -m 644 \$ROOT/src/deploy/hive/nginx/hive.fde2e.com.conf "\$HIVE_VHOST"
+fi
 NGINX_CONTAINER=\$(sudo -n docker ps --format '{{.Names}}' | grep '^1Panel-openresty-' | head -1 || true)
 if [ -n "\$NGINX_CONTAINER" ]; then
   sudo -n docker exec "\$NGINX_CONTAINER" nginx -t

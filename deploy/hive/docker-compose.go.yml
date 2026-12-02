@@ -119,7 +119,14 @@ services:
       MAIL_DEFAULT_QUOTA_BYTES: "${MAIL_DEFAULT_QUOTA_BYTES:-536870912}"
       MAIL_MAX_QUOTA_BYTES: "${MAIL_MAX_QUOTA_BYTES:-2147483648}"
       MAIL_WEBMAIL_URL: ${MAIL_WEBMAIL_URL:-https://mail.fde2e.com}
+      # OIDC Provider（签名密钥由 deploy-go.sh 投递到只读挂载目录）
+      OIDC_ISSUER: ${OIDC_ISSUER:-https://hive.fde2e.com}
+      OIDC_SIGNING_KEY_FILE: ${OIDC_SIGNING_KEY_FILE:-}
+      OIDC_SIGNING_KEY_NEXT_FILE: ${OIDC_SIGNING_KEY_NEXT_FILE:-}
+      OIDC_TOKEN_KEY: ${OIDC_TOKEN_KEY:-}
       LOG_LEVEL: ${LOG_LEVEL:-info}
+    volumes:
+      - /opt/fde2e/hive/oidc:/etc/hive/oidc:ro
     mem_limit: 48m
     security_opt:
       - no-new-privileges:true
