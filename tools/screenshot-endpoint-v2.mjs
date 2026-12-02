@@ -177,6 +177,8 @@ const ELASTIC = endpoint({
   effectiveBandwidthKbps: 8000,
 });
 
+const CREATE_TOKEN = "hive_demo_tunnel_token_for_screenshot_only";
+
 const FRPC_CONFIG = `# FDE2E 隧道配置（客户端：FRPC；令牌可在控制台详情页重新查看）
 # 带宽：本次下发 4000 kbps（固定预留或弹性份额）；权重/其它隧道/预留变化需重连 frpc 生效
 serverAddr = "tunnel.fde2e.com"
@@ -219,8 +221,6 @@ const CREATED_TUNNEL = endpoint({
     bandwidthKbps: 4000,
   },
 });
-
-const CREATE_TOKEN = "hive_demo_tunnel_token_for_screenshot_only";
 
 function json(route, body, status = 200) {
   return route.fulfill({
@@ -297,7 +297,7 @@ async function openCreateWizard(page, mode = "proxy") {
   const dialog = page.getByRole("dialog");
   await dialog.waitFor();
   if (mode === "tunnel") {
-    await dialog.getByRole("radio", { name: /隧道/ }).click();
+    await dialog.getByRole("radio", { name: /^客户端隧道/ }).click();
     await dialog.getByRole("button", { name: /下一步/ }).click();
     await dialog.getByRole("button", { name: /下一步/ }).click();
   } else {
@@ -344,7 +344,7 @@ const states = [
       const dialog = await openCreateWizard(page, "tunnel");
       await dialog.getByLabel("地址前缀（label）").fill("omni2");
       await dialog.getByRole("button", { name: /创建隧道/ }).click();
-      await page.getByText("隧道隧道已创建").waitFor();
+      await page.getByText("隧道已创建").first().waitFor();
       await waitForFieldValue(page, FRPC_CONFIG);
     },
   },
