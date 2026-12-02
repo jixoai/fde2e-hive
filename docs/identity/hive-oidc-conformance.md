@@ -140,3 +140,21 @@ cd cli && go run . gen --check                                 → exit 0 ("gen 
 cd apps/web && pnpm typecheck                                  → exit 0
 cd apps/web && pnpm test                                       → exit 0 (513 passed)
 ```
+
+## 7. 生产验证（2026-12-02，tag `go-202612022200`）
+
+| 检查 | 结果 |
+|---|---|
+| `GET /.well-known/openid-configuration` | 200；issuer `https://hive.fde2e.com`；`S256`；scopes `openid profile email offline_access` |
+| `GET /.well-known/jwks.json` | 200；1 个 RS256 key |
+| admin 注册 public client `smoke*` | 200 |
+| authorize（已登录、无 consent） | 302 到 `/oauth/authorize/consent?request=...` |
+| consent GET/POST approve | 200；回跳带 `code` + 原 `state` |
+| code + PKCE token | 200；ID token `iss/aud/sub/email/email_verified/preferred_username/nonce` 正确 |
+| userinfo | 200；sub/email/name/preferred_username 正确 |
+| refresh_token 轮换 | 200；旧 refresh 重放 400 |
+| code 重放 / 错误 verifier / redirect mismatch | 400 |
+| revoke 后 userinfo | 401 |
+
+测试 client 使用 `https://hive.fde2e.com/oauth/smoke-callback`，未保存任何 token/secret。
+Echo 正式 callback client 待 Echo 侧提供 redirect URI 后补一条生产记录。
