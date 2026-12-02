@@ -159,12 +159,13 @@ func newServeCmd() *cobra.Command {
 			var systemMailer systemmail.Mailer
 			if cfg.Mail.SystemFrom != "" && cfg.Mail.SystemSMTPAddr != "" {
 				systemMailer = systemmail.NewSMTP(systemmail.Config{
-					Addr:     cfg.Mail.SystemSMTPAddr,
-					From:     cfg.Mail.SystemFrom,
-					Username: cfg.Mail.SystemSMTPUser,
-					Password: cfg.Mail.SystemSMTPPassword,
-					Security: cfg.Mail.SystemSMTPSecurity,
-					Timeout:  10 * time.Second,
+					Addr:      cfg.Mail.SystemSMTPAddr,
+					From:      cfg.Mail.SystemFrom,
+					Username:  cfg.Mail.SystemSMTPUser,
+					Password:  cfg.Mail.SystemSMTPPassword,
+					Security:  cfg.Mail.SystemSMTPSecurity,
+					HelloName: cfg.Mail.SystemSMTPHello,
+					Timeout:   10 * time.Second,
 				})
 			}
 

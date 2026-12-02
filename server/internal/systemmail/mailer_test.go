@@ -189,3 +189,14 @@ func (s *fakeSMTPServer) serve() {
 		}
 	}
 }
+
+func TestNewSMTPDerivesFQDNEHLO(t *testing.T) {
+	mailer := NewSMTP(Config{From: "Hive <noreply@fde2e.com>"})
+	if mailer.cfg.HelloName != "mail.fde2e.com" {
+		t.Fatalf("HelloName = %q, want mail.fde2e.com", mailer.cfg.HelloName)
+	}
+	custom := NewSMTP(Config{From: "noreply@fde2e.com", HelloName: "mx.example.com"})
+	if custom.cfg.HelloName != "mx.example.com" {
+		t.Fatalf("explicit HelloName = %q", custom.cfg.HelloName)
+	}
+}

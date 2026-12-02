@@ -136,6 +136,7 @@ type Mail struct {
 	SystemSMTPSecurity string
 	SystemSMTPUser     string
 	SystemSMTPPassword string
+	SystemSMTPHello    string
 }
 
 // OIDC holds the OpenID Provider configuration. The provider is enabled only
@@ -251,6 +252,7 @@ func LoadFrom(lookup func(key string) (string, bool)) (*Config, error) {
 			SystemSMTPSecurity: mailSystemSecurity,
 			SystemSMTPUser:     r.str("MAIL_SYSTEM_SMTP_USER", ""),
 			SystemSMTPPassword: r.str("MAIL_SYSTEM_SMTP_PASSWORD", ""),
+			SystemSMTPHello:    r.str("MAIL_SYSTEM_SMTP_HELO", "mail."+mailDomain),
 		},
 		OIDC: OIDC{
 			Issuer:             r.str("OIDC_ISSUER", "https://hive.fde2e.com"),

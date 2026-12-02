@@ -50,7 +50,10 @@ type Config struct {
 	Username string // optional SMTP AUTH user
 	Password string // optional SMTP AUTH password
 	Security string // none|starttls|implicit (default none)
-	Timeout  time.Duration
+	// HelloName is the EHLO/HELO domain. Stalwart rejects a hostname without a
+	// dot ("Invalid EHLO domain"), so production must send a FQDN.
+	HelloName string
+	Timeout   time.Duration
 }
 
 // SMTPMailer is the production Mailer.
@@ -67,6 +70,13 @@ func NewSMTP(cfg Config) *SMTPMailer {
 	cfg.Security = strings.ToLower(strings.TrimSpace(cfg.Security))
 	if cfg.Security == "" {
 		cfg.Security = "none"
+	}
+	if strings.TrimSpace(cfg.HelloName) == "" {
+		if parsed, err := mail.ParseAddress(strings.TrimSpace(cfg.From)); err == nil {
+			if at := strings.LastIndex(parsed.Address, "@"); at > 0 {
+				cfg.HelloName = "mail." + parsed.Address[at+1:]
+			}
+		}
 	}
 	return &SMTPMailer{cfg: cfg}
 }
@@ -142,6 +152,12 @@ func (m *SMTPMailer) dial(ctx context.Context) (*smtp.Client, error) {
 	if err != nil {
 		_ = conn.Close()
 		return nil, fmt.Errorf("systemmail: smtp handshake: %w", err)
+	}
+	if m.cfg.HelloName != "" {
+		if err := client.Hello(m.cfg.HelloName); err != nil {
+			_ = client.Close()
+			return nil, fmt.Errorf("systemmail: EHLO %s: %w", m.cfg.HelloName, err)
+		}
 	}
 
 	if m.cfg.Security == "starttls" {
