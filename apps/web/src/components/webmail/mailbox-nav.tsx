@@ -26,7 +26,7 @@ import type { WebmailMailbox, WebmailQuota } from "@/lib/webmail-api";
 import type { WebmailEmailFilter } from "@/lib/webmail-hooks";
 import { cn } from "@/lib/utils";
 
-import { sortMailboxes, unreadBadgeCount } from "./webmail-utils";
+import { mailboxDisplayName, sortMailboxes, unreadBadgeCount } from "./webmail-utils";
 
 const ROLE_ICONS: Record<string, LucideIcon> = {
   inbox: InboxIcon,
@@ -152,7 +152,7 @@ export function MailboxNav({
               <MailboxButton
                 key={mailbox.id}
                 icon={Icon}
-                label={mailbox.name}
+                label={mailboxDisplayName(mailbox)}
                 count={mailbox.unreadEmails}
                 active={filter !== "starred" && selectedMailboxId === mailbox.id}
                 onClick={() => {
@@ -173,7 +173,7 @@ export function MailboxNav({
               <MailboxButton
                 key={mailbox.id}
                 icon={FolderIcon}
-                label={mailbox.name}
+                label={mailboxDisplayName(mailbox)}
                 count={mailbox.unreadEmails}
                 active={filter !== "starred" && selectedMailboxId === mailbox.id}
                 onClick={() => {

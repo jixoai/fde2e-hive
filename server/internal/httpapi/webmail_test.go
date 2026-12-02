@@ -222,9 +222,15 @@ func TestWebmailReadKeywordsMove(t *testing.T) {
 	if !strings.Contains(html, "/api/mail/webmail/attachments?") {
 		t.Errorf("cid image was not rewritten: %s", html)
 	}
+	if detail["remoteImages"].(map[string]any)["blockedCount"].(float64) != 1 {
+		t.Errorf("remoteImages = %v, want blockedCount=1", detail["remoteImages"])
+	}
 	remoteImages, _ := detail["remoteImages"].(map[string]any)
 	if remoteImages["blockedCount"].(float64) != 1 || remoteImages["allowed"].(bool) {
 		t.Errorf("remoteImages = %v, want blockedCount=1 allowed=false", remoteImages)
+	}
+	if text, _ := detail["text"].(string); text != "Hello text" {
+		t.Errorf("text body = %q, want %q (bodyValues must be requested)", text, "Hello text")
 	}
 	attachments, _ := detail["attachments"].([]any)
 	if len(attachments) != 2 {

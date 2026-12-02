@@ -32,7 +32,12 @@ import { ComposeDialog } from "./compose-dialog";
 import { MailboxNav } from "./mailbox-nav";
 import { MessageList, type SearchScope } from "./message-list";
 import { MessageReader, MessageReaderEmpty } from "./message-reader";
-import { buildComposeDraft, findMailboxByRole, type ComposeMode } from "./webmail-utils";
+import {
+  buildComposeDraft,
+  findMailboxByRole,
+  mailboxDisplayName,
+  type ComposeMode,
+} from "./webmail-utils";
 import {
   WebmailLoadError,
   WebmailNoMailbox,
@@ -120,7 +125,7 @@ export function WebmailWorkspace() {
   const selectedSummary = selectedIndex >= 0 ? emails[selectedIndex] : null;
 
   const mailboxName =
-    scope === "all" ? "全部邮件" : (selectedMailbox?.name ?? "收件箱");
+    scope === "all" ? "全部邮件" : selectedMailbox ? mailboxDisplayName(selectedMailbox) : "收件箱";
   const unreadCount =
     scope === "all"
       ? mailboxes.reduce((sum, mailbox) => sum + (mailbox.unreadEmails ?? 0), 0)
@@ -350,7 +355,7 @@ export function WebmailWorkspace() {
             key={readerEmailId}
             emailId={readerEmailId}
             mailboxes={mailboxes}
-            mailboxName={selectedMailbox?.name ?? mailboxName}
+            mailboxName={mailboxName}
             position={
               readerSummary && selectedIndex >= 0
                 ? { index: selectedIndex + 1, total: emailsQuery.total }

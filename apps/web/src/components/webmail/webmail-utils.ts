@@ -120,6 +120,20 @@ export function sortMailboxes(mailboxes: WebmailMailbox[]): WebmailMailbox[] {
   });
 }
 
+const MAILBOX_ROLE_LABELS: Record<string, string> = {
+  inbox: "收件箱",
+  drafts: "草稿箱",
+  sent: "已发送",
+  archive: "归档",
+  junk: "垃圾邮件",
+  trash: "已删除",
+};
+
+/** 系统文件夹用产品语言展示；自定义文件夹保留用户命名。 */
+export function mailboxDisplayName(mailbox: WebmailMailbox): string {
+  return (mailbox.role && MAILBOX_ROLE_LABELS[mailbox.role]) || mailbox.name || mailbox.id;
+}
+
 export function findMailboxByRole(
   mailboxes: WebmailMailbox[],
   role: string,

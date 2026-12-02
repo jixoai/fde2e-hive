@@ -27,7 +27,7 @@ var summaryProperties = []string{
 }
 
 var detailProperties = append(append([]string{}, summaryProperties...),
-	"replyTo", "messageId", "inReplyTo", "references", "textBody", "htmlBody", "attachments")
+	"replyTo", "messageId", "inReplyTo", "references", "textBody", "htmlBody", "bodyValues", "attachments")
 
 var detailBodyProperties = []string{
 	"partId", "blobId", "size", "name", "type", "charset", "disposition", "cid",
