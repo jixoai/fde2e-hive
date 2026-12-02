@@ -1,0 +1,414 @@
+// FDE2E Hive web —— Webmail 工作区（方向 A · Focus Inbox）
+//
+// 桌面三栏：邮箱侧栏 / 线程列表 / 阅读窗；<lg 收起邮箱侧栏（Sheet），<md 列表与阅读
+// 单栏切换。写信桌面右下浮动、移动全屏。五态：骨架（页面级）、无邮箱、pending/停用、
+// 列表/读信错误、成功（发送后卡片）；权限门在路由 `mail-page.tsx`。
+import { useEffect, useMemo, useState } from "react";
+import { MailIcon, PlusIcon } from "lucide-react";
+
+import { EmptyState } from "@/components/blocks/empty-state";
+import { Button } from "@/components/ui/button";
+import {
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetTitle,
+} from "@/components/ui/sheet";
+import { useIsMobile } from "@/hooks/use-mobile";
+import { ApiError } from "@/lib/api";
+import { useDebouncedValue } from "@/lib/hooks";
+import {
+  useWebmailEmails,
+  useWebmailEvents,
+  useWebmailIdentities,
+  useWebmailMailboxes,
+  useSetWebmailKeywords,
+  useWebmailSession,
+  type WebmailEmailFilter,
+} from "@/lib/webmail-hooks";
+import type { WebmailEmail, WebmailMailbox } from "@/lib/webmail-api";
+
+import { ComposeDialog } from "./compose-dialog";
+import { MailboxNav } from "./mailbox-nav";
+import { MessageList, type SearchScope } from "./message-list";
+import { MessageReader, MessageReaderEmpty } from "./message-reader";
+import { buildComposeDraft, findMailboxByRole, type ComposeMode } from "./webmail-utils";
+import {
+  WebmailLoadError,
+  WebmailNoMailbox,
+  WebmailSkeleton,
+  WebmailStatusScreen,
+} from "./webmail-states";
+
+type ComposeState = {
+  key: string;
+  mode: ComposeMode;
+  email: WebmailEmail | null;
+};
+
+const NO_MAILBOX_CODES = new Set([
+  "E_MAIL_NOT_FOUND",
+  "E_WEBMAIL_NO_MAILBOX",
+  "E_WEBMAIL_MAILBOX_NOT_FOUND",
+]);
+
+function errorCode(error: Error | null | undefined): string | null {
+  if (!error) return null;
+  return "code" in error ? String((error as { code?: unknown }).code ?? "") : null;
+}
+
+function composeKey(mode: ComposeMode, email: WebmailEmail | null): string {
+  return `${mode}:${email?.id ?? "new"}:${Date.now()}`;
+}
+
+export function WebmailWorkspace() {
+  const isMobile = useIsMobile();
+  const session = useWebmailSession();
+  const active = session.data?.status === "active";
+  const mailboxesQuery = useWebmailMailboxes(active);
+  const identitiesQuery = useWebmailIdentities(active);
+  const realtimeStatus = useWebmailEvents(active);
+
+  const [mailboxId, setMailboxId] = useState<string | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [search, setSearch] = useState("");
+  const debouncedSearch = useDebouncedValue(search, 300);
+  const [scope, setScope] = useState<SearchScope>("mailbox");
+  const [filter, setFilter] = useState<WebmailEmailFilter>("all");
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [compose, setCompose] = useState<ComposeState | null>(null);
+
+  const mailboxes = mailboxesQuery.data?.mailboxes ?? [];
+  const identities = identitiesQuery.data ?? [];
+  const selectedMailbox = mailboxes.find((mailbox) => mailbox.id === mailboxId) ?? null;
+
+  useEffect(() => {
+    if (mailboxes.length === 0) return;
+    if (mailboxId && mailboxes.some((mailbox) => mailbox.id === mailboxId)) return;
+    const inbox = findMailboxByRole(mailboxes, "inbox") ?? mailboxes[0];
+    setMailboxId(inbox.id);
+  }, [mailboxId, mailboxes]);
+
+  const listParams = useMemo(
+    () => ({
+      mailbox: scope === "all" ? null : mailboxId,
+      search: debouncedSearch.trim(),
+      filter,
+      limit: 30,
+    }),
+    [scope, mailboxId, debouncedSearch, filter],
+  );
+  const emailsQuery = useWebmailEmails(listParams, {
+    enabled: active && (scope === "all" || Boolean(mailboxId)),
+  });
+  const emails = emailsQuery.emails;
+
+  const listIdentity = `${scope}|${mailboxId}|${debouncedSearch}|${filter}`;
+  useEffect(() => {
+    setSelectedId(null);
+  }, [listIdentity]);
+
+  useEffect(() => {
+    if (isMobile || selectedId) return;
+    const first = emails[0];
+    if (first) setSelectedId(first.id);
+  }, [emails, isMobile, selectedId]);
+
+  const selectedIndex = selectedId
+    ? emails.findIndex((email) => email.id === selectedId)
+    : -1;
+  const selectedSummary = selectedIndex >= 0 ? emails[selectedIndex] : null;
+
+  const mailboxName =
+    scope === "all" ? "全部邮件" : (selectedMailbox?.name ?? "收件箱");
+  const unreadCount =
+    scope === "all"
+      ? mailboxes.reduce((sum, mailbox) => sum + (mailbox.unreadEmails ?? 0), 0)
+      : (selectedMailbox?.unreadEmails ?? 0);
+
+  const keywords = useSetWebmailKeywords();
+
+  const openCompose = (mode: ComposeMode, email: WebmailEmail | null = null) => {
+    setCompose({ key: composeKey(mode, email), mode, email });
+  };
+
+  useEffect(() => {
+    if (!active) return;
+    const handler = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;
+      if (event.key.toLowerCase() !== "c") return;
+      const target = event.target as HTMLElement | null;
+      if (
+        target &&
+        (target.isContentEditable ||
+          ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName))
+      ) {
+        return;
+      }
+      event.preventDefault();
+      openCompose("new");
+    };
+    window.addEventListener("keydown", handler);
+    return () => window.removeEventListener("keydown", handler);
+  }, [active]);
+
+  if (session.isPending) return <WebmailSkeleton />;
+
+  if (session.isError) {
+    const error = session.error;
+    const code = errorCode(error) ?? "";
+    const status = error instanceof ApiError ? error.status : 0;
+    if (code.includes("PENDING")) {
+      return (
+        <WebmailStatusScreen
+          status="pending"
+          onRetry={() => void session.refetch()}
+        />
+      );
+    }
+    if (code.includes("SUSPEND")) {
+      return (
+        <WebmailStatusScreen
+          status="suspended"
+          onRetry={() => void session.refetch()}
+        />
+      );
+    }
+    const notFound = status === 404 || NO_MAILBOX_CODES.has(code);
+    if (notFound) {
+      return <WebmailNoMailbox onRetry={() => void session.refetch()} />;
+    }
+    return (
+      <WebmailLoadError
+        message={error.message}
+        code={code || null}
+        onRetry={() => void session.refetch()}
+      />
+    );
+  }
+
+  const sessionData = session.data;
+  if (!sessionData || sessionData.status !== "active") {
+    const inactiveStatus: "pending" | "suspended" | "deleted" =
+      sessionData?.status === "suspended" || sessionData?.status === "deleted"
+        ? sessionData.status
+        : "pending";
+    return (
+      <WebmailStatusScreen
+        status={inactiveStatus}
+        address={sessionData?.address}
+        onRetry={() => void session.refetch()}
+      />
+    );
+  }
+
+  if (mailboxesQuery.isError) {
+    return (
+      <WebmailLoadError
+        message={mailboxesQuery.error.message}
+        code={errorCode(mailboxesQuery.error)}
+        onRetry={() => void mailboxesQuery.refetch()}
+      />
+    );
+  }
+
+  if (mailboxesQuery.isSuccess && mailboxes.length === 0) {
+    return (
+      <div className="flex h-full items-center justify-center p-6">
+        <EmptyState
+          icon={<MailIcon />}
+          title="邮箱还没有可用的文件夹"
+          description="邮件引擎刚刚初始化，或文件夹同步尚未完成。稍后重新检查；持续出现请联系管理员。"
+          className="w-full max-w-xl"
+          action={
+            <Button variant="outline" onClick={() => void mailboxesQuery.refetch()}>
+              重新检查
+            </Button>
+          }
+        />
+      </div>
+    );
+  }
+
+  const composeDraft = compose
+    ? buildComposeDraft({
+        mode: compose.mode,
+        email: compose.email,
+        selfAddress: sessionData.address,
+      })
+    : null;
+
+  const selectMailbox = (mailbox: WebmailMailbox) => {
+    setScope("mailbox");
+    setMailboxId(mailbox.id);
+    setFilter("all");
+    setSelectedId(null);
+  };
+
+  const readerEmailId = selectedId ?? (isMobile ? null : (emails[0]?.id ?? null));
+  const readerSummary = selectedSummary ?? (!isMobile ? (emails[0] ?? null) : null);
+
+  return (
+    <div className="relative flex h-full min-h-0 overflow-hidden">
+      <aside className="hidden w-56 shrink-0 border-r p-3 lg:block">
+        <MailboxNav
+          address={sessionData.address}
+          displayName={sessionData.displayName}
+          mailboxes={mailboxes}
+          selectedMailboxId={mailboxId}
+          filter={filter}
+          quota={sessionData.quota}
+          onSelectMailbox={selectMailbox}
+          onSelectStarred={() => {
+            setFilter("starred");
+            setSelectedId(null);
+          }}
+          onCompose={() => openCompose("new")}
+        />
+      </aside>
+
+      <Sheet open={mobileNavOpen} onOpenChange={setMobileNavOpen}>
+        <SheetContent side="left" className="w-72 p-3">
+          <SheetTitle className="sr-only">邮箱导航</SheetTitle>
+          <SheetDescription className="sr-only">
+            选择邮箱文件夹、星标视图或写邮件。
+          </SheetDescription>
+          <MailboxNav
+            address={sessionData.address}
+            displayName={sessionData.displayName}
+            mailboxes={mailboxes}
+            selectedMailboxId={mailboxId}
+            filter={filter}
+            quota={sessionData.quota}
+            onSelectMailbox={selectMailbox}
+            onSelectStarred={() => {
+              setFilter("starred");
+              setSelectedId(null);
+            }}
+            onCompose={() => openCompose("new")}
+            onNavigate={() => setMobileNavOpen(false)}
+          />
+        </SheetContent>
+      </Sheet>
+
+      <div
+        className={
+          selectedId
+            ? "hidden h-full w-full min-w-0 flex-col md:flex md:w-90 md:shrink-0"
+            : "flex h-full w-full min-w-0 flex-col md:w-90 md:shrink-0"
+        }
+      >
+        <MessageList
+          mailboxName={mailboxName}
+          emails={emails}
+          total={emailsQuery.total}
+          unreadCount={unreadCount}
+          selectedId={selectedId}
+          filter={filter}
+          search={search}
+          scope={scope}
+          realtimeStatus={realtimeStatus}
+          isPending={emailsQuery.isPending}
+          isError={emailsQuery.isError}
+          error={emailsQuery.error}
+          isFetching={emailsQuery.isFetching}
+          hasNextPage={emailsQuery.hasNextPage}
+          isFetchingNextPage={emailsQuery.isFetchingNextPage}
+          indexing={emailsQuery.indexing}
+          onSelect={(email) => setSelectedId(email.id)}
+          onToggleStar={(email) =>
+            keywords.mutate({
+              id: email.id,
+              input: email.starred ? { remove: ["$flagged"] } : { add: ["$flagged"] },
+            })
+          }
+          onFilterChange={setFilter}
+          onSearchChange={setSearch}
+          onScopeChange={(next) => {
+            setScope(next);
+            setSelectedId(null);
+          }}
+          onRefresh={() => void emailsQuery.refetch()}
+          onLoadMore={() => void emailsQuery.fetchNextPage()}
+          onClearFilters={() => {
+            setSearch("");
+            setFilter("all");
+          }}
+          onOpenNav={() => setMobileNavOpen(true)}
+        />
+      </div>
+
+      <div
+        className={
+          selectedId
+            ? "flex h-full min-w-0 flex-1 flex-col"
+            : "hidden h-full min-w-0 flex-1 flex-col md:flex"
+        }
+      >
+        {readerEmailId ? (
+          <MessageReader
+            key={readerEmailId}
+            emailId={readerEmailId}
+            mailboxes={mailboxes}
+            mailboxName={selectedMailbox?.name ?? mailboxName}
+            position={
+              readerSummary && selectedIndex >= 0
+                ? { index: selectedIndex + 1, total: emailsQuery.total }
+                : undefined
+            }
+            onBack={isMobile ? () => setSelectedId(null) : undefined}
+            onReply={(email) => openCompose("reply", email)}
+            onForward={(email) => openCompose("forward", email)}
+            onPrevious={
+              selectedIndex > 0 ? () => setSelectedId(emails[selectedIndex - 1]?.id ?? null) : undefined
+            }
+            onNext={
+              selectedIndex >= 0 && selectedIndex < emails.length - 1
+                ? () => setSelectedId(emails[selectedIndex + 1]?.id ?? null)
+                : undefined
+            }
+            hasPrevious={selectedIndex > 0}
+            hasNext={selectedIndex >= 0 && (selectedIndex < emails.length - 1 || emailsQuery.hasNextPage)}
+            onClose={() => setSelectedId(null)}
+          />
+        ) : (
+          <MessageReaderEmpty />
+        )}
+      </div>
+
+      {!selectedId ? (
+        <Button
+          size="icon-lg"
+          className="absolute right-4 bottom-6 z-10 size-12 rounded-full shadow-lg md:hidden"
+          aria-label="写邮件"
+          onClick={() => openCompose("new")}
+        >
+          <PlusIcon className="size-5" />
+        </Button>
+      ) : null}
+
+      {composeDraft && compose ? (
+        <ComposeDialog
+          key={compose.key}
+          open
+          draft={composeDraft}
+          selfAddress={sessionData.address}
+          identities={identities}
+          onOpenChange={(open) => {
+            if (!open) setCompose(null);
+          }}
+          onViewSent={() => {
+            const sent = findMailboxByRole(mailboxes, "sent");
+            if (sent) {
+              setScope("mailbox");
+              setMailboxId(sent.id);
+              setFilter("all");
+              setSelectedId(null);
+            }
+            setCompose(null);
+          }}
+        />
+      ) : null}
+    </div>
+  );
+}

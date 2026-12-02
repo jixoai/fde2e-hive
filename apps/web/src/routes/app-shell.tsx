@@ -43,6 +43,9 @@ export function AppShell() {
   const isAdmin = isAdminAccount(account?.role);
   const navItem = matchNavItem(pathname);
   const meta = ROUTE_META[pathname] ?? (navItem ? ROUTE_META[navItem.url] : undefined);
+  /* Webmail 是阅读型三栏：内容区不加页面 padding / 面包屑，自己铺满剩余视口高度。
+     `/mail/settings` 是普通设置页，仍走标准内容区。 */
+  const isWebmail = pathname === "/mail" || pathname === "/mail/";
 
   /* 壳层只在已登录时渲染（RequireAuth 已保证 me.data 存在）；保守兜底不落白屏。 */
   if (!account) {
@@ -84,23 +87,29 @@ export function AppShell() {
               </div>
             </div>
           </header>
-          <div
-            data-glass="flat"
-            className="flex min-w-0 flex-1 flex-col gap-4 p-4 pt-4 lg:p-6"
-          >
-            <Breadcrumb>
-              <BreadcrumbList>
-                <BreadcrumbItem className="hidden md:block">
-                  {meta?.group ?? "总览"}
-                </BreadcrumbItem>
-                <BreadcrumbSeparator className="hidden md:block" />
-                <BreadcrumbItem>
-                  <BreadcrumbPage>{meta?.title ?? "总览"}</BreadcrumbPage>
-                </BreadcrumbItem>
-              </BreadcrumbList>
-            </Breadcrumb>
-            <Outlet />
-          </div>
+          {isWebmail ? (
+            <div className="flex h-[calc(100dvh-var(--header-height))] min-h-0 flex-col overflow-hidden">
+              <Outlet />
+            </div>
+          ) : (
+            <div
+              data-glass="flat"
+              className="flex min-w-0 flex-1 flex-col gap-4 p-4 pt-4 lg:p-6"
+            >
+              <Breadcrumb>
+                <BreadcrumbList>
+                  <BreadcrumbItem className="hidden md:block">
+                    {meta?.group ?? "总览"}
+                  </BreadcrumbItem>
+                  <BreadcrumbSeparator className="hidden md:block" />
+                  <BreadcrumbItem>
+                    <BreadcrumbPage>{meta?.title ?? "总览"}</BreadcrumbPage>
+                  </BreadcrumbItem>
+                </BreadcrumbList>
+              </Breadcrumb>
+              <Outlet />
+            </div>
+          )}
         </SidebarInset>
       </SidebarProvider>
       <ShortcutHelp open={shortcutsOpen} onOpenChange={setShortcutsOpen} />

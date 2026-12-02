@@ -65,6 +65,11 @@ const AuditPage = lazy(() =>
 const MailPage = lazy(() =>
   import("@/routes/mail-page").then((module) => ({ default: module.MailPage })),
 );
+const MailSettingsPage = lazy(() =>
+  import("@/routes/mail-settings-page").then((module) => ({
+    default: module.MailSettingsPage,
+  })),
+);
 /* 应用组（hive-app-integrations）：容器只做壳与能力门，子路由由容器内部承接（`apps/*` 通配）。 */
 const BugsinkApp = lazy(() =>
   import("@/routes/apps/bugsink-app").then((module) => ({ default: module.BugsinkApp })),
@@ -105,6 +110,14 @@ export const router = createBrowserRouter([
       { path: "apps/skills/*", element: <SuspensePage><SkillsApp /></SuspensePage> },
       { path: "subaccounts", element: <SuspensePage><SubAccountsPage /></SuspensePage> },
       { path: "mail", element: <SuspensePage><MailPage /></SuspensePage> },
+      {
+        path: "mail/settings",
+        element: (
+          <SuspensePage>
+            <MailSettingsPage />
+          </SuspensePage>
+        ),
+      },
       // API 令牌可签发覆盖全部能力的机器凭据，属管理面（spec app-integrations）。
       { path: "tokens", element: <AdminOnly><SuspensePage><TokensPage /></SuspensePage></AdminOnly> },
       // 审计是跨应用治理事实，属管理面（spec app-integrations）。

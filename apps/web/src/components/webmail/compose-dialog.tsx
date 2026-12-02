@@ -1,0 +1,468 @@
+// FDE2E Hive web —— Webmail 写信/回复/转发浮层（桌面右下浮动，移动全屏）
+//
+// 发送链路（design.md §3）：附件先经 BFF 上传拿 blobId → BFF `Email/set` 草稿 +
+// `EmailSubmission/set` + 显式写 Sent。前端用幂等键防重复；失败保留收件人/正文/附件，
+// 可重试；成功后展示可追溯卡片（主题/收件人/提交 id）而不是只弹 toast。
+import { useRef, useState } from "react";
+import {
+  CheckCircle2Icon,
+  ChevronDownIcon,
+  PaperclipIcon,
+  SendIcon,
+  XIcon,
+} from "lucide-react";
+import { toast } from "sonner";
+
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Field, FieldLabel } from "@/components/ui/field";
+import { Input } from "@/components/ui/input";
+import { Item, ItemContent, ItemDescription, ItemTitle } from "@/components/ui/item";
+import { Spinner } from "@/components/ui/spinner";
+import { Textarea } from "@/components/ui/textarea";
+import { formatBytes } from "@/lib/format";
+import {
+  isWebmailApiError,
+  useSendWebmailEmail,
+  useUploadWebmailAttachment,
+} from "@/lib/webmail-hooks";
+import {
+  newIdempotencyKey,
+  type WebmailApiError,
+  type WebmailAttachment,
+  type WebmailSendInput,
+  type WebmailSendResult,
+} from "@/lib/webmail-api";
+
+import {
+  buildComposeDraft,
+  formatAddressList,
+  invalidRecipients,
+  parseRecipientList,
+  WEBMAIL_MAX_ATTACHMENT_BYTES,
+  type ComposeDraft,
+  type ComposeMode,
+} from "./webmail-utils";
+
+const MODE_TITLE: Record<ComposeMode, string> = {
+  new: "新邮件",
+  reply: "回复",
+  replyAll: "全部回复",
+  forward: "转发",
+};
+
+function smtpReplies(error: WebmailApiError): string[] {
+  if (!error.deliveryStatus) return [];
+  return Object.entries(error.deliveryStatus)
+    .map(([recipient, status]) =>
+      status.smtpReply ? `${recipient}：${status.smtpReply}` : null,
+    )
+    .filter((line): line is string => Boolean(line));
+}
+
+type SendFailure = Error & { code?: string; requestId?: string | null };
+
+export function ComposeDialog({
+  open,
+  draft,
+  selfAddress,
+  identities,
+  onOpenChange,
+  onSent,
+  onViewSent,
+}: {
+  open: boolean;
+  draft: ComposeDraft;
+  selfAddress: string;
+  identities: Array<{ id: string; name?: string | null; email: string }>;
+  onOpenChange: (open: boolean) => void;
+  onSent?: (result: WebmailSendResult, input: WebmailSendInput) => void;
+  onViewSent?: () => void;
+}) {
+  const [mode, setMode] = useState<ComposeMode>(draft.mode);
+  const [to, setTo] = useState(draft.to);
+  const [cc, setCc] = useState(draft.cc);
+  const [bcc, setBcc] = useState(draft.bcc);
+  const [subject, setSubject] = useState(draft.subject);
+  const [text, setText] = useState(draft.text);
+  const [showCopies, setShowCopies] = useState(Boolean(draft.cc || draft.bcc));
+  const [attachments, setAttachments] = useState<WebmailAttachment[]>(draft.attachments);
+  const [uploading, setUploading] = useState(false);
+  const [attachmentError, setAttachmentError] = useState<string | null>(null);
+  const [sendError, setSendError] = useState<SendFailure | null>(null);
+  const [sent, setSent] = useState<WebmailSendResult | null>(null);
+  const [idempotencyKey, setIdempotencyKey] = useState(() => newIdempotencyKey());
+  const fileRef = useRef<HTMLInputElement>(null);
+  const send = useSendWebmailEmail();
+  const upload = useUploadWebmailAttachment();
+
+  const identity = identities[0] ?? null;
+  const totalAttachmentBytes = attachments.reduce((sum, attachment) => sum + attachment.size, 0);
+
+  const resetForNew = () => {
+    const next = buildComposeDraft({ mode: "new", selfAddress });
+    setMode("new");
+    setTo(next.to);
+    setCc(next.cc);
+    setBcc(next.bcc);
+    setSubject(next.subject);
+    setText(next.text);
+    setAttachments(next.attachments);
+    setShowCopies(false);
+    setAttachmentError(null);
+    setSendError(null);
+    setSent(null);
+    setIdempotencyKey(newIdempotencyKey());
+  };
+
+  const handleFiles = async (files: FileList | null) => {
+    if (!files || files.length === 0) return;
+    setAttachmentError(null);
+    setUploading(true);
+    let total = totalAttachmentBytes;
+    const uploaded: WebmailAttachment[] = [];
+    for (const file of Array.from(files)) {
+      if (total + file.size > WEBMAIL_MAX_ATTACHMENT_BYTES) {
+        setAttachmentError(
+          `附件总计超过 50 MB 上限：${file.name}（${formatBytes(file.size)}）未上传。请移除大文件或改用共享链接。`,
+        );
+        continue;
+      }
+      try {
+        const attachment = await upload.mutateAsync(file);
+        uploaded.push(attachment);
+        total += attachment.size;
+      } catch (error) {
+        setAttachmentError(error instanceof Error ? error.message : "附件上传失败，请重试。");
+      }
+    }
+    if (uploaded.length > 0) {
+      setAttachments((previous) => [...previous, ...uploaded]);
+    }
+    setUploading(false);
+    if (fileRef.current) fileRef.current.value = "";
+  };
+
+  const handleSend = async () => {
+    setSendError(null);
+    setAttachmentError(null);
+    const toList = parseRecipientList(to);
+    const ccList = parseRecipientList(cc);
+    const bccList = parseRecipientList(bcc);
+    const invalid = [
+      ...invalidRecipients(to),
+      ...invalidRecipients(cc),
+      ...invalidRecipients(bcc),
+    ];
+    if (toList.length === 0) {
+      setSendError(new Error("请至少填写一个收件人。"));
+      return;
+    }
+    if (invalid.length > 0) {
+      setSendError(new Error(`收件人地址格式有误：${invalid.join("、")}`));
+      return;
+    }
+    if (totalAttachmentBytes > WEBMAIL_MAX_ATTACHMENT_BYTES) {
+      setSendError(new Error("附件总计超过 50 MB 上限，请移除大文件或改用共享链接。"));
+      return;
+    }
+
+    const input: WebmailSendInput = {
+      to: toList,
+      cc: ccList.length > 0 ? ccList : undefined,
+      bcc: bccList.length > 0 ? bccList : undefined,
+      subject,
+      text,
+      inReplyTo: draft.inReplyTo,
+      references: draft.references.length > 0 ? draft.references : undefined,
+      attachments:
+        attachments.length > 0
+          ? attachments.map(({ blobId, name, type, size }) => ({ blobId, name, type, size }))
+          : undefined,
+    };
+
+    try {
+      const result = await send.mutateAsync({ input, idempotencyKey });
+      setSent(result);
+      setIdempotencyKey(newIdempotencyKey());
+      toast.success("邮件已发送", { description: "已保存到「已发送」。" });
+      onSent?.(result, input);
+    } catch (error) {
+      setSendError(error as SendFailure);
+    }
+  };
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent
+        showCloseButton={false}
+        className="flex h-[min(640px,calc(100dvh-3rem))] w-[min(560px,calc(100vw-2rem))] max-w-[560px] flex-col gap-0 p-0 sm:top-auto sm:right-6 sm:bottom-6 sm:left-auto sm:max-w-[560px] sm:translate-x-0 sm:translate-y-0 max-sm:inset-0 max-sm:h-dvh max-sm:w-full max-sm:max-w-none max-sm:translate-x-0 max-sm:translate-y-0 max-sm:rounded-none"
+      >
+        <DialogHeader className="flex-row items-center gap-2 border-b px-4 py-3">
+          <DialogTitle className="text-sm font-semibold">{MODE_TITLE[mode]}</DialogTitle>
+          <DialogDescription className="sr-only">
+            撰写邮件并发送；发送失败时草稿与附件会保留。
+          </DialogDescription>
+          <Badge variant="outline">
+            纯文本
+          </Badge>
+          {identity ? (
+            <span className="truncate font-mono text-xs text-muted-foreground">
+              {identity.email}
+            </span>
+          ) : null}
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            className="ml-auto"
+            aria-label="关闭写信"
+            onClick={() => onOpenChange(false)}
+            disabled={send.isPending}
+          >
+            <XIcon />
+          </Button>
+        </DialogHeader>
+
+        {sent ? (
+          <div className="flex flex-1 flex-col items-center justify-center gap-4 overflow-y-auto p-6">
+            <span className="flex size-12 items-center justify-center rounded-full bg-brand-500/15 text-brand-600 dark:text-brand-300">
+              <CheckCircle2Icon className="size-6" />
+            </span>
+            <div className="text-center">
+              <h3 className="text-base font-semibold">邮件已发送</h3>
+              <p className="mt-1 text-sm text-muted-foreground">
+                已保存到「已发送」。发送记录已写入审计，可追溯到邮箱与提交 ID。
+              </p>
+            </div>
+            <dl className="w-full max-w-sm rounded-lg border p-3 text-sm">
+              <div className="flex gap-2 py-1">
+                <dt className="w-16 shrink-0 text-muted-foreground">主题</dt>
+                <dd className="min-w-0 truncate">{subject.trim() || "（无主题）"}</dd>
+              </div>
+              <div className="flex gap-2 py-1">
+                <dt className="w-16 shrink-0 text-muted-foreground">收件人</dt>
+                <dd className="min-w-0 truncate">
+                  {formatAddressList(to ? parseRecipientList(to).map((email) => ({ email })) : [])}
+                </dd>
+              </div>
+              <div className="flex gap-2 py-1">
+                <dt className="w-16 shrink-0 text-muted-foreground">提交 ID</dt>
+                <dd className="min-w-0 truncate font-mono text-xs">
+                  {sent.submissionId || sent.emailId || "—"}
+                </dd>
+              </div>
+            </dl>
+            <div className="flex flex-wrap items-center justify-center gap-2">
+              {onViewSent ? (
+                <Button variant="outline" onClick={onViewSent}>
+                  查看已发送
+                </Button>
+              ) : null}
+              <Button onClick={resetForNew}>再写一封</Button>
+            </div>
+          </div>
+        ) : (
+          <>
+            <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-4">
+              <Field>
+                <FieldLabel htmlFor="webmail-compose-to">
+                  收件人
+                  {cc || bcc ? <span className="text-xs text-muted-foreground">（含抄送/密送）</span> : null}
+                </FieldLabel>
+                <Input
+                  id="webmail-compose-to"
+                  value={to}
+                  onChange={(event) => setTo(event.target.value)}
+                  placeholder="name@example.com，多个地址用逗号分隔"
+                  autoComplete="off"
+                  inputMode="email"
+                />
+              </Field>
+
+              <Button
+                type="button"
+                variant="ghost"
+                size="xs"
+                className="self-start text-muted-foreground"
+                aria-expanded={showCopies}
+                onClick={() => setShowCopies((value) => !value)}
+              >
+                <ChevronDownIcon
+                  className={showCopies ? "rotate-180 transition-transform" : "transition-transform"}
+                />
+                添加抄送 / 密送
+              </Button>
+
+              {showCopies ? (
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <Field>
+                    <FieldLabel htmlFor="webmail-compose-cc">抄送</FieldLabel>
+                    <Input
+                      id="webmail-compose-cc"
+                      value={cc}
+                      onChange={(event) => setCc(event.target.value)}
+                      placeholder="cc@example.com"
+                      autoComplete="off"
+                    />
+                  </Field>
+                  <Field>
+                    <FieldLabel htmlFor="webmail-compose-bcc">密送</FieldLabel>
+                    <Input
+                      id="webmail-compose-bcc"
+                      value={bcc}
+                      onChange={(event) => setBcc(event.target.value)}
+                      placeholder="bcc@example.com"
+                      autoComplete="off"
+                    />
+                  </Field>
+                </div>
+              ) : null}
+
+              <Field>
+                <FieldLabel htmlFor="webmail-compose-subject">主题</FieldLabel>
+                <Input
+                  id="webmail-compose-subject"
+                  value={subject}
+                  onChange={(event) => setSubject(event.target.value)}
+                  placeholder="主题"
+                  autoComplete="off"
+                />
+              </Field>
+
+              <Field className="min-h-0 flex-1">
+                <FieldLabel htmlFor="webmail-compose-body" className="sr-only">
+                  正文
+                </FieldLabel>
+                <Textarea
+                  id="webmail-compose-body"
+                  value={text}
+                  onChange={(event) => setText(event.target.value)}
+                  placeholder="写点什么…"
+                  className="min-h-44 flex-1 resize-none"
+                />
+              </Field>
+
+              {attachments.length > 0 ? (
+                <section className="flex flex-col gap-1.5" aria-label="已添加附件">
+                  {attachments.map((attachment) => (
+                    <Item key={`${attachment.blobId}-${attachment.name}`} size="xs" variant="outline">
+                      <ItemContent className="min-w-0">
+                        <ItemTitle className="max-w-full truncate">{attachment.name}</ItemTitle>
+                        <ItemDescription className="line-clamp-1">
+                          {formatBytes(attachment.size)}
+                        </ItemDescription>
+                      </ItemContent>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon-xs"
+                        aria-label={`移除附件 ${attachment.name}`}
+                        onClick={() =>
+                          setAttachments((previous) =>
+                            previous.filter(
+                              (item) =>
+                                !(item.blobId === attachment.blobId && item.name === attachment.name),
+                            ),
+                          )
+                        }
+                      >
+                        <XIcon />
+                      </Button>
+                    </Item>
+                  ))}
+                  <p className="text-xs text-muted-foreground">
+                    合计 {formatBytes(totalAttachmentBytes)} / 上限 50 MB
+                  </p>
+                </section>
+              ) : null}
+
+              {attachmentError ? (
+                <Alert variant="destructive">
+                  <PaperclipIcon />
+                  <AlertTitle>附件未添加</AlertTitle>
+                  <AlertDescription>{attachmentError}</AlertDescription>
+                </Alert>
+              ) : null}
+
+              {sendError ? (
+                <Alert variant="destructive">
+                  <SendIcon />
+                  <AlertTitle>发送失败</AlertTitle>
+                  <AlertDescription>
+                    <p>{sendError.message}</p>
+                    {sendError.code ? (
+                      <p className="font-mono text-xs">错误码：{sendError.code}</p>
+                    ) : null}
+                    {sendError.requestId ? (
+                      <p className="font-mono text-xs">请求 ID：{sendError.requestId}</p>
+                    ) : null}
+                    {isWebmailApiError(sendError) && smtpReplies(sendError).length > 0 ? (
+                      <p className="text-xs">{smtpReplies(sendError).join("；")}</p>
+                    ) : null}
+                    <p className="mt-1 text-xs">
+                      草稿与已选附件已保留，可直接重试；如果持续失败，请稍后再试或联系管理员。
+                    </p>
+                  </AlertDescription>
+                </Alert>
+              ) : null}
+            </div>
+
+            <footer className="flex items-center gap-1.5 border-t px-3 py-2.5">
+              <input
+                ref={fileRef}
+                type="file"
+                multiple
+                className="sr-only"
+                aria-label="选择附件"
+                onChange={(event) => void handleFiles(event.target.files)}
+              />
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                aria-label="添加附件"
+                disabled={uploading || send.isPending}
+                onClick={() => fileRef.current?.click()}
+              >
+                {uploading ? <Spinner className="size-4" /> : <PaperclipIcon />}
+              </Button>
+              <span className="text-xs text-muted-foreground">
+                {uploading
+                  ? "附件上传中…"
+                  : attachments.length > 0
+                    ? `${attachments.length} 个附件`
+                    : "纯文本邮件"}
+              </span>
+              <Button
+                className="ml-auto"
+                size="sm"
+                onClick={() => void handleSend()}
+                disabled={send.isPending || uploading}
+              >
+                {send.isPending ? (
+                  <>
+                    <Spinner data-icon="inline-start" />
+                    发送中…
+                  </>
+                ) : (
+                  <>
+                    <SendIcon data-icon="inline-start" />
+                    发送
+                  </>
+                )}
+              </Button>
+            </footer>
+          </>
+        )}
+      </DialogContent>
+    </Dialog>
+  );
+}

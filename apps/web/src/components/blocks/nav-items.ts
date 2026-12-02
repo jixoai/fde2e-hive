@@ -87,7 +87,7 @@ export const NAV_GROUPS: NavGroup[] = [
     label: "账户",
     items: [
       { title: "我的账户", url: "/account", icon: CircleUserRoundIcon },
-      { title: "工作邮箱", url: "/mail", icon: MailIcon, capability: "mail.basic" },
+      { title: "邮件", url: "/mail", icon: MailIcon, capability: "mail.basic" },
       { title: "子账号", url: "/subaccounts", icon: UsersIcon, hideForSub: true },
     ],
   },
@@ -117,7 +117,8 @@ export const ROUTE_META: Record<string, { title: string; group: string }> = {
   "/tokens": { title: "API 令牌", group: "管理" },
   "/audit": { title: "审计日志", group: "管理" },
   "/account": { title: "我的账户", group: "账户" },
-  "/mail": { title: "工作邮箱", group: "账户" },
+  "/mail": { title: "邮件", group: "账户" },
+  "/mail/settings": { title: "邮箱设置", group: "账户" },
   "/users": { title: "账户管理", group: "管理" },
   "/mailboxes": { title: "邮箱管理", group: "管理" },
   "/invites": { title: "邀请码", group: "管理" },
