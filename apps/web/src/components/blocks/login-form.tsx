@@ -53,13 +53,19 @@ export function LoginForm({ className, ...props }: React.ComponentProps<"div">) 
     mode: "onBlur",
   });
 
+  // Return URL support (change feat-hive-oidc-provider): /login?next=<path>
+  // continues an interrupted OAuth authorize. Only same-origin absolute paths
+  // are honoured (no "//host", no scheme), mirroring the server's rule; the
+  // router `state.from` used by RequireAuth takes precedence when both exist.
   const finishLogin = (mustChangePassword: boolean) => {
     if (mustChangePassword) {
       navigate("/change-password", { replace: true });
       return;
     }
     const from = (location.state as { from?: string } | null)?.from;
-    navigate(from && from !== "/login" ? from : "/", { replace: true });
+    const next = safeNextPath(new URLSearchParams(location.search).get("next"));
+    const target = from && from !== "/login" ? from : next;
+    navigate(target !== null && target !== "/login" ? target : "/", { replace: true });
   };
 
   const onSubmit = form.handleSubmit(async (values) => {
@@ -241,4 +247,14 @@ export function LoginForm({ className, ...props }: React.ComponentProps<"div">) 
       </Card>
     </div>
   );
+}
+
+/** safeNextPath mirrors the server rule for /login?next=: only a same-origin
+ *  absolute path is accepted; anything else (scheme, protocol-relative "//",
+ *  control characters) is dropped so a phishing link cannot bounce the user. */
+export function safeNextPath(raw: string | null): string | null {
+  const value = (raw ?? "").trim();
+  if (value === "" || !value.startsWith("/") || value.startsWith("//")) return null;
+  if (/[\r\n]/.test(value) || value.length > 1024) return null;
+  return value;
 }

@@ -33,6 +33,7 @@ import (
 	"github.com/jixoai/fde2e-hive/server/internal/auth"
 	"github.com/jixoai/fde2e-hive/server/internal/db"
 	"github.com/jixoai/fde2e-hive/server/internal/db/sqlcgen"
+	"github.com/jixoai/fde2e-hive/server/internal/oidc"
 	"github.com/jixoai/fde2e-hive/server/internal/session"
 )
 
@@ -423,12 +424,19 @@ func (a *api) adminBanAccount(ctx context.Context, in *adminAccountBanInput) (*a
 		if turnErr != nil {
 			return turnErr
 		}
+		// OIDC access/refresh tokens die with the ban so third-party clients stop
+		// working immediately (change feat-hive-oidc-provider).
+		revokedOIDC, oidcErr := oidc.RevokeAccountTokens(ctx, q, id, "account_banned")
+		if oidcErr != nil {
+			return oidcErr
+		}
 		return a.auditAccountEvent(ctx, q, snap.Account.Username, "account.ban", id, audit.SeverityWarning,
 			map[string]any{
 				"operatorId":             snap.AccountID,
 				"reason":                 reason,
 				"revokedSessions":        revoked,
 				"revokedTurnCredentials": revokedTurn,
+				"revokedOidcTokens":      revokedOIDC,
 				"alreadyBanned":          account.Status == "banned",
 			})
 	})
@@ -481,7 +489,7 @@ func (a *api) adminResetInitialPassword(ctx context.Context, in *adminResetIniti
 		return nil, apiErr
 	}
 
-	var revokedTokens int64
+	var revokedTokens, revokedOIDC int64
 	err = db.WithTx(ctx, a.pool, func(ctx context.Context, q *sqlcgen.Queries) error {
 		expiry, err := initialPasswordExpiry(ctx, q)
 		if err != nil {
@@ -511,11 +519,16 @@ func (a *api) adminResetInitialPassword(ctx context.Context, in *adminResetIniti
 		if err != nil {
 			return err
 		}
+		revokedOIDC, err = oidc.RevokeAccountTokens(ctx, q, id, "password_reset")
+		if err != nil {
+			return err
+		}
 		if err := a.auditAccountEvent(ctx, q, snap.Account.Username, "password.reset", id, audit.SeverityWarning,
 			map[string]any{
 				"operatorId":               snap.AccountID,
 				"initialPasswordExpiresAt": expiry.UTC().Format(time.RFC3339),
 				"revokedApiTokens":         revokedTokens,
+				"revokedOidcTokens":        revokedOIDC,
 			}); err != nil {
 			return err
 		}

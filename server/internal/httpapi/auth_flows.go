@@ -28,6 +28,7 @@ import (
 	"github.com/jixoai/fde2e-hive/server/internal/auth"
 	"github.com/jixoai/fde2e-hive/server/internal/db"
 	"github.com/jixoai/fde2e-hive/server/internal/db/sqlcgen"
+	"github.com/jixoai/fde2e-hive/server/internal/oidc"
 	"github.com/jixoai/fde2e-hive/server/internal/session"
 )
 
@@ -492,6 +493,7 @@ func (a *api) authFlowChangePassword(ctx context.Context, in *authFlowChangePass
 	var (
 		revokedSessions int64
 		revokedTokens   int64
+		revokedOIDC     int64
 		auditFailed     bool
 	)
 	err = db.WithTx(ctx, a.pool, func(ctx context.Context, q *sqlcgen.Queries) error {
@@ -534,6 +536,13 @@ func (a *api) authFlowChangePassword(ctx context.Context, in *authFlowChangePass
 		if err != nil {
 			return err
 		}
+		// A credential rotation must also invalidate OIDC access/refresh tokens
+		// (change feat-hive-oidc-provider: revocation target <= 5 minutes; this
+		// makes it immediate).
+		revokedOIDC, err = oidc.RevokeAccountTokens(ctx, q, snap.AccountID, "password_change")
+		if err != nil {
+			return err
+		}
 		if err := audit.Insert(ctx, q, audit.Event{
 			AccountID: &snap.AccountID,
 			ActorName: snap.Account.Username,
@@ -542,7 +551,11 @@ func (a *api) authFlowChangePassword(ctx context.Context, in *authFlowChangePass
 			Severity:  audit.SeverityInfo,
 			IP:        meta.IP,
 			UserAgent: meta.UserAgent,
-			Meta:      map[string]any{"revokedSessions": revokedSessions, "revokedApiTokens": revokedTokens},
+			Meta: map[string]any{
+				"revokedSessions":   revokedSessions,
+				"revokedApiTokens":  revokedTokens,
+				"revokedOidcTokens": revokedOIDC,
+			},
 		}); err != nil {
 			auditFailed = true
 			return err

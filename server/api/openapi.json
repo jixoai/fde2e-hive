@@ -5067,6 +5067,328 @@
         ],
         "type": "object"
       },
+      "OidcClientDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "clientId": {
+            "type": "string"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "createdBy": {
+            "description": "创建者用户名",
+            "type": "string"
+          },
+          "disabled": {
+            "type": "boolean"
+          },
+          "hasSecret": {
+            "description": "是否已设置 client secret（secret 本身永不回显）",
+            "type": "boolean"
+          },
+          "kind": {
+            "enum": [
+              "public",
+              "confidential"
+            ],
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "postLogoutRedirectUris": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "redirectUris": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "requirePkce": {
+            "type": "boolean"
+          },
+          "scopes": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "secretRotatedAt": {
+            "type": "string"
+          },
+          "updatedAt": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "clientId",
+          "name",
+          "kind",
+          "redirectUris",
+          "postLogoutRedirectUris",
+          "scopes",
+          "requirePkce",
+          "hasSecret",
+          "disabled",
+          "createdAt",
+          "updatedAt"
+        ],
+        "type": "object"
+      },
+      "OidcClientOKResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok"
+        ],
+        "type": "object"
+      },
+      "OidcClientSecretResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "client": {
+            "$ref": "#/components/schemas/OidcClientDTO"
+          },
+          "secret": {
+            "description": "client secret（只在创建/轮换响应出现一次）",
+            "type": "string"
+          }
+        },
+        "required": [
+          "client"
+        ],
+        "type": "object"
+      },
+      "OidcClientsCreateInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "clientId": {
+            "description": "client_id（小写字母数字 . _ -）",
+            "maxLength": 64,
+            "minLength": 2,
+            "type": "string"
+          },
+          "kind": {
+            "description": "public 用 PKCE；confidential 需要 client secret",
+            "enum": [
+              "public",
+              "confidential"
+            ],
+            "type": "string"
+          },
+          "name": {
+            "description": "展示名",
+            "maxLength": 64,
+            "minLength": 1,
+            "type": "string"
+          },
+          "postLogoutRedirectUris": {
+            "description": "RP-initiated logout 允许的回跳地址",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 10,
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "redirectUris": {
+            "description": "精确匹配的 redirect_uri",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 10,
+            "minItems": 1,
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "requirePkce": {
+            "description": "默认 true；public client 强制 true",
+            "type": "boolean"
+          },
+          "scopes": {
+            "description": "允许的 scope；缺省 openid",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "clientId",
+          "name",
+          "kind",
+          "redirectUris"
+        ],
+        "type": "object"
+      },
+      "OidcClientsListResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/OidcClientDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "total": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total",
+          "items"
+        ],
+        "type": "object"
+      },
+      "OidcClientsUpdateInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "disabled": {
+            "type": "boolean"
+          },
+          "name": {
+            "maxLength": 64,
+            "type": "string"
+          },
+          "postLogoutRedirectUris": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 10,
+            "type": "array"
+          },
+          "redirectUris": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 10,
+            "type": "array"
+          },
+          "requirePkce": {
+            "type": "boolean"
+          },
+          "scopes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "OidcConsentDecisionInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "decision": {
+            "description": "approve 或 deny",
+            "enum": [
+              "approve",
+              "deny"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "decision"
+        ],
+        "type": "object"
+      },
+      "OidcConsentDecisionResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "decision": {
+            "enum": [
+              "approve",
+              "deny"
+            ],
+            "type": "string"
+          },
+          "redirectUrl": {
+            "description": "批准后带 code\u0026state 的回跳地址；拒绝后带 error=access_denied\u0026state",
+            "type": "string"
+          }
+        },
+        "required": [
+          "redirectUrl",
+          "decision"
+        ],
+        "type": "object"
+      },
+      "OidcConsentViewResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "alreadyApproved": {
+            "description": "当前账号是否已覆盖这些 scope（同意页仍可强制展示）",
+            "type": "boolean"
+          },
+          "clientId": {
+            "type": "string"
+          },
+          "clientName": {
+            "type": "string"
+          },
+          "expiresAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "redirectUri": {
+            "type": "string"
+          },
+          "requestId": {
+            "type": "string"
+          },
+          "scopes": {
+            "items": {
+              "$ref": "#/components/schemas/ScopeDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "requestId",
+          "clientId",
+          "clientName",
+          "redirectUri",
+          "scopes",
+          "expiresAt",
+          "alreadyApproved"
+        ],
+        "type": "object"
+      },
       "OverviewMetric": {
         "additionalProperties": false,
         "properties": {
@@ -5284,6 +5606,26 @@
         "required": [
           "blockedCount",
           "allowed"
+        ],
+        "type": "object"
+      },
+      "ScopeDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "description": {
+            "type": "string"
+          },
+          "scope": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "scope",
+          "title",
+          "description"
         ],
         "type": "object"
       },
@@ -8995,6 +9337,615 @@
         "x-hive-audience": "browser",
         "x-hive-destructive": false,
         "x-hive-reason": "邮件控制台当前仅开放网页会话；CLI 邮件命令列入 L5 对等阶段，需先设计参数与权限边界"
+      }
+    },
+    "/api/admin/oauth/clients": {
+      "get": {
+        "description": "管理员查看已注册客户端；secret 永不回显（只暴露 hasSecret）。",
+        "operationId": "admin-oauth-clients-list",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OidcClientsListResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "列出 OIDC 客户端",
+        "tags": [
+          "admin",
+          "oidc"
+        ],
+        "x-hive-audience": "admin",
+        "x-hive-destructive": false,
+        "x-hive-name": "hive oauth clients list"
+      },
+      "post": {
+        "description": "confidential 客户端响应里带一次性 client secret；public 客户端不带 secret 且强制 PKCE。",
+        "operationId": "admin-oauth-client-create",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OidcClientsCreateInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OidcClientSecretResponse"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "注册 OIDC 客户端",
+        "tags": [
+          "admin",
+          "oidc"
+        ],
+        "x-hive-audience": "admin",
+        "x-hive-destructive": true,
+        "x-hive-name": "hive oauth clients create"
+      }
+    },
+    "/api/admin/oauth/clients/{clientId}": {
+      "get": {
+        "operationId": "admin-oauth-client-get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "clientId",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OidcClientDTO"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "查看 OIDC 客户端",
+        "tags": [
+          "admin",
+          "oidc"
+        ],
+        "x-hive-audience": "admin",
+        "x-hive-destructive": false,
+        "x-hive-name": "hive oauth clients get"
+      },
+      "patch": {
+        "description": "只允许改展示名/redirect/scopes/PKCE/停用；client_id 与 kind 创建后不可变。",
+        "operationId": "admin-oauth-client-update",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "clientId",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OidcClientsUpdateInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OidcClientDTO"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "更新 OIDC 客户端",
+        "tags": [
+          "admin",
+          "oidc"
+        ],
+        "x-hive-audience": "admin",
+        "x-hive-destructive": true,
+        "x-hive-name": "hive oauth clients update"
+      }
+    },
+    "/api/admin/oauth/clients/{clientId}/disable": {
+      "post": {
+        "description": "停用后立即拒绝 authorize/token/refresh（已签发 access token 到期前仍可用，可另行撤销）。",
+        "operationId": "admin-oauth-client-disable",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "clientId",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OidcClientOKResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "停用 OIDC 客户端",
+        "tags": [
+          "admin",
+          "oidc"
+        ],
+        "x-hive-audience": "admin",
+        "x-hive-destructive": true,
+        "x-hive-name": "hive oauth clients disable"
+      }
+    },
+    "/api/admin/oauth/clients/{clientId}/rotate-secret": {
+      "post": {
+        "description": "仅 confidential 客户端；新 secret 只在本响应出现一次，旧 secret 立即失效。",
+        "operationId": "admin-oauth-client-rotate-secret",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "clientId",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OidcClientSecretResponse"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "轮换 OIDC client secret",
+        "tags": [
+          "admin",
+          "oidc"
+        ],
+        "x-hive-audience": "admin",
+        "x-hive-destructive": true,
+        "x-hive-name": "hive oauth clients rotate-secret"
       }
     },
     "/api/admin/settings/auth": {
@@ -15403,6 +16354,312 @@
         "x-hive-audience": "browser",
         "x-hive-destructive": false,
         "x-hive-reason": "Webmail 仅接受浏览器会话与 CSRF 防护；CLI token 等价授权尚未实现，L5 对等阶段再暴露"
+      }
+    },
+    "/api/oauth/consent/{requestId}": {
+      "get": {
+        "description": "浏览器会话面：返回客户端名、redirect、scopes 与过期时间；不返回任何 token。",
+        "operationId": "oauth-consent-get",
+        "parameters": [
+          {
+            "description": "授权请求 id（/oauth/authorize 302 时携带）",
+            "in": "path",
+            "name": "requestId",
+            "required": true,
+            "schema": {
+              "description": "授权请求 id（/oauth/authorize 302 时携带）",
+              "maxLength": 64,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OidcConsentViewResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "读取待授权的 OIDC 请求（同意页）",
+        "tags": [
+          "oidc"
+        ],
+        "x-hive-audience": "browser",
+        "x-hive-destructive": false,
+        "x-hive-reason": "OAuth 授权同意是用户本人在浏览器中的安全决定，机器凭据不得代签用户授权"
+      },
+      "post": {
+        "description": "批准：绑定账号、记录 consent、签发单次 code，返回带 code\u0026state 的回跳地址；拒绝：返回 error=access_denied\u0026state，不签发 code。两者都写审计。",
+        "operationId": "oauth-consent-decide",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "requestId",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OidcConsentDecisionInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OidcConsentDecisionResponse"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "description": "授权结果禁止缓存",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "批准或拒绝 OIDC 授权（同意页）",
+        "tags": [
+          "oidc"
+        ],
+        "x-hive-audience": "browser",
+        "x-hive-destructive": false,
+        "x-hive-reason": "OAuth 授权同意是用户本人在浏览器中的安全决定，机器凭据不得代签用户授权"
+      }
+    },
+    "/api/oauth/consents/{clientId}": {
+      "delete": {
+        "description": "删除该账号对该客户端的授权记忆，并撤销该组合下的全部 access/refresh token。",
+        "operationId": "oauth-consent-revoke",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "clientId",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OidcClientOKResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "撤销 OIDC 授权（当前账号）",
+        "tags": [
+          "oidc"
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": true,
+        "x-hive-name": "hive oauth consents revoke"
       }
     },
     "/api/overview": {

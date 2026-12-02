@@ -168,3 +168,47 @@ func TestValidateForServe(t *testing.T) {
 		t.Fatalf("ValidateForServe() error = %v", err)
 	}
 }
+
+// TestValidateForServeOIDC pins the OIDC production gate: a non-development
+// environment without a signing key must refuse to start, and a plain-http
+// issuer is only acceptable in development.
+func TestValidateForServeOIDC(t *testing.T) {
+	env := minimalEnv()
+	env["AUTH_SECRET"] = testSecret
+	env["HIVE_ENV"] = "production"
+	cfg := mustLoad(t, env)
+	if err := cfg.ValidateForServe(); err == nil || !strings.Contains(err.Error(), "OIDC_SIGNING_KEY") {
+		t.Fatalf("ValidateForServe() error = %v, want OIDC_SIGNING_KEY error", err)
+	}
+
+	cfg.OIDC.SigningKey = "-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----"
+	if err := cfg.ValidateForServe(); err != nil {
+		t.Fatalf("ValidateForServe() with signing key error = %v", err)
+	}
+
+	cfg.OIDC.Issuer = "http://hive.fde2e.com"
+	if err := cfg.ValidateForServe(); err == nil || !strings.Contains(err.Error(), "https") {
+		t.Fatalf("ValidateForServe() plain-http issuer error = %v, want https error", err)
+	}
+
+	cfg.OIDC.Issuer = "https://hive.fde2e.com/?x=1"
+	if err := cfg.ValidateForServe(); err == nil || !strings.Contains(err.Error(), "query") {
+		t.Fatalf("ValidateForServe() issuer query error = %v", err)
+	}
+
+	cfg.OIDC.Issuer = "https://hive.fde2e.com"
+	cfg.OIDC.TokenKey = "short"
+	if err := cfg.ValidateForServe(); err == nil || !strings.Contains(err.Error(), "OIDC_TOKEN_KEY") {
+		t.Fatalf("ValidateForServe() short token key error = %v", err)
+	}
+
+	// Development may run without a signing key and with a plain-http issuer.
+	devEnv := minimalEnv()
+	devEnv["AUTH_SECRET"] = testSecret
+	devEnv["HIVE_ENV"] = "development"
+	dev := mustLoad(t, devEnv)
+	dev.OIDC.Issuer = "http://127.0.0.1:8804"
+	if err := dev.ValidateForServe(); err != nil {
+		t.Fatalf("development ValidateForServe() error = %v", err)
+	}
+}

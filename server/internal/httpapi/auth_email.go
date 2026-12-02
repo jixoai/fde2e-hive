@@ -36,6 +36,7 @@ import (
 	"github.com/jixoai/fde2e-hive/server/internal/audit"
 	"github.com/jixoai/fde2e-hive/server/internal/auth"
 	"github.com/jixoai/fde2e-hive/server/internal/db/sqlcgen"
+	"github.com/jixoai/fde2e-hive/server/internal/oidc"
 	"github.com/jixoai/fde2e-hive/server/internal/session"
 	"github.com/jixoai/fde2e-hive/server/internal/systemmail"
 )
@@ -548,6 +549,10 @@ func (a *api) authPasswordEmailVerify(ctx context.Context, in *passwordEmailVeri
 	if err != nil {
 		return nil, internalError(a.logger, "revoke tokens after email reset", err)
 	}
+	revokedOIDC, err := oidc.RevokeAccountTokens(ctx, qtx, current.AccountID, "password_reset")
+	if err != nil {
+		return nil, internalError(a.logger, "revoke OIDC tokens after email reset", err)
+	}
 	if err := qtx.MarkAccountEmailVerified(ctx, current.ID); err != nil {
 		return nil, internalError(a.logger, "mark reset email verified", err)
 	}
@@ -560,10 +565,11 @@ func (a *api) authPasswordEmailVerify(ctx context.Context, in *passwordEmailVeri
 		IP:        meta.IP,
 		UserAgent: meta.UserAgent,
 		Meta: map[string]any{
-			"identifier":       email,
-			"via":              "email",
-			"revokedSessions":  revokedSessions,
-			"revokedApiTokens": revokedTokens,
+			"identifier":        email,
+			"via":               "email",
+			"revokedSessions":   revokedSessions,
+			"revokedApiTokens":  revokedTokens,
+			"revokedOidcTokens": revokedOIDC,
 		},
 	}); err != nil {
 		a.logger.Error("audit write failed; refusing to reset the password", "error", err, "account_id", current.AccountID)

@@ -51,6 +51,7 @@ const (
 	reasonMailBrowser    = "邮件控制台当前仅开放网页会话；CLI 邮件命令列入 L5 对等阶段，需先设计参数与权限边界"
 	reasonWebmailBrowser = "Webmail 仅接受浏览器会话与 CSRF 防护；CLI token 等价授权尚未实现，L5 对等阶段再暴露"
 	reasonWebmailSSE     = "SSE 是浏览器实时通道，CLI 无长期连接交互；邮件状态改用列表命令轮询，L5 再评估事件命令"
+	reasonOAuthConsent   = "OAuth 授权同意是用户本人在浏览器中的安全决定，机器凭据不得代签用户授权"
 )
 
 func browser(reason string) cliOperation {
@@ -150,6 +151,20 @@ var cliOperations = map[string]cliOperation{
 	"apps-skills-inbox":    {Name: "hive skills inbox", Audience: cliAudienceUser},
 	"apps-skills-activity": {Name: "hive skills activity", Audience: cliAudienceUser},
 	"apps-skills-network":  {Name: "hive skills network", Audience: cliAudienceUser},
+
+	// OIDC clients (admin, CLI-parity by default)
+	"admin-oauth-clients-list":         {Name: "hive oauth clients list", Audience: cliAudienceAdmin},
+	"admin-oauth-client-get":           {Name: "hive oauth clients get", Audience: cliAudienceAdmin},
+	"admin-oauth-client-create":        {Name: "hive oauth clients create", Audience: cliAudienceAdmin, Destructive: true},
+	"admin-oauth-client-update":        {Name: "hive oauth clients update", Audience: cliAudienceAdmin, Destructive: true},
+	"admin-oauth-client-disable":       {Name: "hive oauth clients disable", Audience: cliAudienceAdmin, Destructive: true},
+	"admin-oauth-client-rotate-secret": {Name: "hive oauth clients rotate-secret", Audience: cliAudienceAdmin, Destructive: true},
+	// OIDC consent: // hive-cli:ignore: browser-only. Approving an OAuth
+	// authorization is a user consent that must be given in the browser; a
+	// machine credential (CLI/PAT) must never mint a user's grant.
+	"oauth-consent-get":    browser(reasonOAuthConsent),
+	"oauth-consent-decide": browser(reasonOAuthConsent),
+	"oauth-consent-revoke": {Name: "hive oauth consents revoke", Audience: cliAudienceUser, Destructive: true},
 
 	// mail (console-first; CLI projection intentionally deferred)
 	"mail-me-get":                    browser(reasonMailBrowser),

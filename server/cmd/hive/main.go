@@ -168,6 +168,11 @@ func newServeCmd() *cobra.Command {
 				})
 			}
 
+			oidcProvider, oidcErr := newOIDCProvider(cfg, pool, logger)
+			if oidcErr != nil {
+				return oidcErr
+			}
+
 			srv := httpapi.New(httpapi.Config{
 				Addr:              cfg.Address(),
 				ReadHeaderTimeout: cfg.HTTP.ReadHeaderTimeout,
@@ -182,6 +187,7 @@ func newServeCmd() *cobra.Command {
 				Mail:         mailSvc,
 				MailDomain:   cfg.Mail.Domain,
 				SystemMailer: systemMailer,
+				OIDC:         oidcProvider,
 			}, pool, logger)
 
 			logger.Info("http server starting", "addr", cfg.Address())

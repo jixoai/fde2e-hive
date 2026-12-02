@@ -43,6 +43,7 @@ type Config struct {
 	Turn        Turn
 	Frps        Frps
 	Mail        Mail
+	OIDC        OIDC
 
 	// TrustProxy enables X-Forwarded-For parsing for audit/rate-limit IPs.
 	// Keep false unless the process is only reachable through the trusted
@@ -137,6 +138,33 @@ type Mail struct {
 	SystemSMTPPassword string
 }
 
+// OIDC holds the OpenID Provider configuration. The provider is enabled only
+// when a signing key is configured (inline PEM or a 0600 file); otherwise every
+// /oauth and /.well-known endpoint stays unregistered.
+type OIDC struct {
+	// Issuer is OIDC_ISSUER (default https://hive.fde2e.com). It is published
+	// in every token and must stay stable once clients have integrated.
+	Issuer string
+	// IssuerInsecure permits a plain-http issuer (development only).
+	IssuerInsecure bool
+	// SigningKey is OIDC_SIGNING_KEY (inline PEM).
+	SigningKey string
+	// SigningKeyNext is OIDC_SIGNING_KEY_NEXT (staged rotation key, JWKS-only).
+	SigningKeyNext string
+	// SigningKeyFile is OIDC_SIGNING_KEY_FILE (0600 PEM file).
+	SigningKeyFile string
+	// SigningKeyNextFile is OIDC_SIGNING_KEY_NEXT_FILE.
+	SigningKeyNextFile string
+	// TokenKey is OIDC_TOKEN_KEY (opaque access-token encryption); empty falls
+	// back to AUTH_SECRET.
+	TokenKey string
+}
+
+// Enabled reports whether a signing key source is configured.
+func (o OIDC) Enabled() bool {
+	return o.SigningKey != "" || o.SigningKeyFile != ""
+}
+
 // Load reads configuration from the process environment.
 func Load() (*Config, error) {
 	return LoadFrom(lookupOS)
@@ -224,6 +252,15 @@ func LoadFrom(lookup func(key string) (string, bool)) (*Config, error) {
 			SystemSMTPUser:     r.str("MAIL_SYSTEM_SMTP_USER", ""),
 			SystemSMTPPassword: r.str("MAIL_SYSTEM_SMTP_PASSWORD", ""),
 		},
+		OIDC: OIDC{
+			Issuer:             r.str("OIDC_ISSUER", "https://hive.fde2e.com"),
+			IssuerInsecure:     r.boolean("OIDC_INSECURE_ISSUER", false),
+			SigningKey:         r.str("OIDC_SIGNING_KEY", ""),
+			SigningKeyNext:     r.str("OIDC_SIGNING_KEY_NEXT", ""),
+			SigningKeyFile:     r.str("OIDC_SIGNING_KEY_FILE", ""),
+			SigningKeyNextFile: r.str("OIDC_SIGNING_KEY_NEXT_FILE", ""),
+			TokenKey:           r.str("OIDC_TOKEN_KEY", ""),
+		},
 		TrustProxy: r.boolean("TRUST_PROXY", false),
 		LogLevel:   r.logLevel("LOG_LEVEL", slog.LevelInfo),
 	}
@@ -254,6 +291,25 @@ func (c *Config) ValidateForServe() error {
 		errs = append(errs, errors.New("AUTH_SECRET (or legacy BETTER_AUTH_SECRET) is required for serve"))
 	} else if len(c.Auth.Secret) < MinimumSecretLength {
 		errs = append(errs, fmt.Errorf("AUTH_SECRET must be at least %d characters", MinimumSecretLength))
+	}
+	if c.Env != "development" && !c.OIDC.Enabled() {
+		// Without a stable signing key every restart would invalidate every
+		// client's cached JWKS/ID-token assumptions, so production refuses to
+		// start rather than silently generate a throwaway key.
+		errs = append(errs, errors.New("OIDC_SIGNING_KEY or OIDC_SIGNING_KEY_FILE is required for serve outside development"))
+	}
+	if c.OIDC.Issuer != "" {
+		parsed, err := url.Parse(c.OIDC.Issuer)
+		if err != nil || parsed.Scheme == "" || parsed.Host == "" {
+			errs = append(errs, fmt.Errorf("OIDC_ISSUER must be an absolute URL, got %q", c.OIDC.Issuer))
+		} else if parsed.Scheme != "https" && !(c.OIDC.IssuerInsecure || c.Env == "development") {
+			errs = append(errs, fmt.Errorf("OIDC_ISSUER must use https outside development (got %q)", c.OIDC.Issuer))
+		} else if parsed.RawQuery != "" || parsed.Fragment != "" {
+			errs = append(errs, errors.New("OIDC_ISSUER must not contain a query or fragment"))
+		}
+	}
+	if c.OIDC.TokenKey != "" && len(c.OIDC.TokenKey) < MinimumSecretLength {
+		errs = append(errs, fmt.Errorf("OIDC_TOKEN_KEY must be at least %d characters", MinimumSecretLength))
 	}
 	if err := errors.Join(errs...); err != nil {
 		return fmt.Errorf("invalid configuration: %w", err)

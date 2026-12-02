@@ -24,6 +24,7 @@ import {
   RequireAuth,
 } from "@/routes/guards";
 import { LoginPage } from "@/routes/login-page";
+import { OAuthConsentPage } from "@/routes/oauth-consent-page";
 import { RegisterPage } from "@/routes/register-page";
 
 const AdminAccountsPage = lazy(() =>
@@ -150,6 +151,16 @@ export const router = createBrowserRouter([
     element: (
       <RequireAuth>
         <ChangePasswordPage />
+      </RequireAuth>
+    ),
+  },
+  {
+    /* OIDC 第三方授权同意页（change feat-hive-oidc-provider）：需登录会话；
+       未登录由 RequireAuth 带 from 跳 /login?next=，登录后回到本页。 */
+    path: "/oauth/authorize/consent",
+    element: (
+      <RequireAuth>
+        <OAuthConsentPage />
       </RequireAuth>
     ),
   },

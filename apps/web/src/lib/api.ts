@@ -175,6 +175,22 @@ export type SubAccountsPage = {
   items: SubAccount[];
 };
 
+export type OAuthConsentScope = {
+  scope: string;
+  title: string;
+  description: string;
+};
+
+export type OAuthConsentView = {
+  requestId: string;
+  clientId: string;
+  clientName: string;
+  redirectUri: string;
+  scopes: OAuthConsentScope[];
+  expiresAt: string;
+  alreadyApproved: boolean;
+};
+
 export type CreateSubAccountResponse = {
   account: Account;
   initialPassword: string;
@@ -983,5 +999,20 @@ export const api = {
     apiFetch<{ retried: number }>("/api/admin/mail/jobs/retry", {
       method: "POST",
       body: JSON.stringify({ mailboxId: mailboxId || undefined }),
+    }),
+
+  // —— OIDC 同意页（change feat-hive-oidc-provider）——
+  oauthConsentGet: (requestId: string) =>
+    apiFetch<OAuthConsentView>(`/api/oauth/consent/${encodeURIComponent(requestId)}`),
+
+  oauthConsentDecide: (requestId: string, decision: "approve" | "deny") =>
+    apiFetch<{ redirectUrl: string; decision: "approve" | "deny" }>(
+      `/api/oauth/consent/${encodeURIComponent(requestId)}`,
+      { method: "POST", body: JSON.stringify({ decision }) },
+    ),
+
+  oauthConsentRevoke: (clientId: string) =>
+    apiFetch<{ ok: true }>(`/api/oauth/consents/${encodeURIComponent(clientId)}`, {
+      method: "DELETE",
     }),
 };

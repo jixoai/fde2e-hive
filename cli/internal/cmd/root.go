@@ -107,6 +107,7 @@ func (a *App) newRootCommand() *cobra.Command {
 		newCapabilitiesCommand(a),
 		newOverviewCommand(a),
 		newSubAccountsCommand(a),
+		newOAuthCommand(a),
 		newWebrtcCommand(a),
 		newHealthCommand(a),
 		newBugsinkCommand(a),

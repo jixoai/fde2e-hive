@@ -22,6 +22,7 @@ import (
 	"github.com/jixoai/fde2e-hive/server/internal/db"
 	"github.com/jixoai/fde2e-hive/server/internal/db/sqlcgen"
 	"github.com/jixoai/fde2e-hive/server/internal/mail"
+	"github.com/jixoai/fde2e-hive/server/internal/oidc"
 	"github.com/jixoai/fde2e-hive/server/internal/session"
 	"github.com/jixoai/fde2e-hive/server/internal/systemmail"
 	"github.com/jixoai/fde2e-hive/server/internal/webmail"
@@ -77,6 +78,14 @@ type Config struct {
 	// Webmail optionally injects the Webmail BFF service (tests). When nil and
 	// Mail is enabled, NewHandler builds it from the mail configuration.
 	Webmail *webmail.Service
+
+	// OIDC is the OpenID Provider. nil keeps the /oauth and /.well-known
+	// endpoints unregistered (an unconfigured Hive behaves exactly as before).
+	OIDC *oidc.Provider
+
+	// OIDCRateLimits configures the protocol endpoint budgets (zero = defaults
+	// in oidc_ratelimit.go).
+	OIDCRateLimits OIDCRateLimitConfig
 }
 
 // Server owns the net/http server and its handler graph.
@@ -102,6 +111,11 @@ type api struct {
 	// passwordVerify serialises argon2 verification in the mail self-reset
 	// path: each hash is ~19 MiB and the API container is capped at 48 MiB.
 	passwordVerify chan struct{}
+
+	// oidc is the OpenID Provider (nil when not configured). oidcLimiters holds
+	// the protocol endpoint budgets (authorize/token/consent).
+	oidc         *oidc.Provider
+	oidcLimiters *oidcRateLimiters
 
 	// protected is derived from the registered operations after wiring, so a
 	// new /api/* endpoint is session-gated by default.
@@ -145,6 +159,10 @@ func NewHandler(cfg Config, pool *pgxpool.Pool, logger *slog.Logger) http.Handle
 		passwordVerify: make(chan struct{}, 1),
 		mailDomain:     cfg.MailDomain,
 		systemMailer:   cfg.SystemMailer,
+		oidc:           cfg.OIDC,
+	}
+	if cfg.OIDC != nil {
+		a.oidcLimiters = newOIDCRateLimiters(cfg.OIDCRateLimits)
 	}
 
 	router := chi.NewMux()
@@ -162,6 +180,11 @@ func NewHandler(cfg Config, pool *pgxpool.Pool, logger *slog.Logger) http.Handle
 	// on every webmail route.
 	router.Use(webmailAccountParamGuard)
 	router.Use(a.webmailUploadMiddleware)
+
+	// Protocol endpoints live outside /api/* and are intentionally not huma
+	// operations (no CLI projection). They must be mounted before huma's
+	// catch-all registrations.
+	a.mountOIDCRoutes(router)
 
 	// huma derives the OpenAPI document from the real registrations, so the
 	// committed spec cannot describe endpoints that do not exist.
