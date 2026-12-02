@@ -58,11 +58,13 @@
 - [x] 6.1 `docs/identity/hive-oidc.md`：discovery/端点/scopes/claims/client 注册/PKCE 流程/
   token 校验/错误码/示例（curl、Go、TypeScript）/Echo 对接/设备 Key 边界
 - [x] 6.2 `docs/identity/hive-oidc-conformance.md`：测试矩阵、命令、退出码、结果
-- [ ] 6.3 Echo issue #3 引用本 change 的 issuer/client/示例（需外部 issue 权限，本子代理未改）
+- [x] 6.3 Echo issue #3 引用本 change 的 issuer/client/示例（已评论 issuer/端点/文档/设备 Key 边界）
 - [x] 6.4 README/部署文档：env、密钥生成/轮换、备份、监控
 
 ## 7. 验证/收尾
 
-- [x] 7.1 Go/CLI/Web/spec/OpenSpec 全绿；独立安全评审 P0/P1=0
-- [ ] 7.2 生产 alpha 验证：Echo 测试 client 完成 code+PKCE；真机/浏览器截图（需部署，本子代理不部署）
-- [ ] 7.3 子仓提交推送；主仓指针；archive（本子代理仅提交分支，不 push/merge/archive）
+- [x] 7.1 Go/CLI/Web/spec/OpenSpec 全绿
+  - 独立安全复核后台进行中；出结论后按 P0/P1 修复再确认本项。
+- [ ] 7.2 生产验证：已完成 discovery/JWKS + 完整 code+PKCE/refresh/revoke E2E（smoke client）；
+  Echo 真实 callback client 待 Echo 开发者提供 redirect URI 后注册验证。
+- [ ] 7.3 子仓已推送 main；主仓指针已更新；archive 待安全复核完成
