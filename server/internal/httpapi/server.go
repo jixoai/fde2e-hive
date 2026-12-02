@@ -24,6 +24,7 @@ import (
 	"github.com/jixoai/fde2e-hive/server/internal/mail"
 	"github.com/jixoai/fde2e-hive/server/internal/session"
 	"github.com/jixoai/fde2e-hive/server/internal/systemmail"
+	"github.com/jixoai/fde2e-hive/server/internal/webmail"
 )
 
 // SpecVersion is the contract version published in the OpenAPI document. It is
@@ -72,6 +73,10 @@ type Config struct {
 	// SystemMailer delivers login codes and password resets. nil means the
 	// endpoints keep their anti-enumeration 202 response but no mail is sent.
 	SystemMailer systemmail.Mailer
+
+	// Webmail optionally injects the Webmail BFF service (tests). When nil and
+	// Mail is enabled, NewHandler builds it from the mail configuration.
+	Webmail *webmail.Service
 }
 
 // Server owns the net/http server and its handler graph.
@@ -87,6 +92,7 @@ type api struct {
 	sessions *session.Manager
 	logger   *slog.Logger
 	mail     *mail.Service
+	webmail  *webmail.Service
 
 	// mailDomain backs username@domain email identities; systemMailer is nil
 	// when system mail delivery is not configured.
@@ -124,6 +130,10 @@ func NewHandler(cfg Config, pool *pgxpool.Pool, logger *slog.Logger) http.Handle
 	if cfg.MailDomain == "" {
 		cfg.MailDomain = "fde2e.com"
 	}
+	webmailSvc := cfg.Webmail
+	if webmailSvc == nil && cfg.Mail != nil && cfg.Mail.Enabled() {
+		webmailSvc = webmail.New(pool, cfg.Mail, logger)
+	}
 	a := &api{
 		cfg:            cfg,
 		pool:           pool,
@@ -131,6 +141,7 @@ func NewHandler(cfg Config, pool *pgxpool.Pool, logger *slog.Logger) http.Handle
 		sessions:       session.NewManager(pool, session.Config{TTL: cfg.SessionTTL, Secure: cfg.CookieSecure}),
 		logger:         logger,
 		mail:           cfg.Mail,
+		webmail:        webmailSvc,
 		passwordVerify: make(chan struct{}, 1),
 		mailDomain:     cfg.MailDomain,
 		systemMailer:   cfg.SystemMailer,
@@ -146,6 +157,11 @@ func NewHandler(cfg Config, pool *pgxpool.Pool, logger *slog.Logger) http.Handle
 	router.Use(canonicalizeAppSkillPaths)
 	router.Use(a.sessionMiddleware)
 	router.Use(mustChangeGate)
+	// Webmail upload must bypass huma's body buffering (50 MB attachments are
+	// streamed to JMAP); the account-id guard rejects client-selected accounts
+	// on every webmail route.
+	router.Use(webmailAccountParamGuard)
+	router.Use(a.webmailUploadMiddleware)
 
 	// huma derives the OpenAPI document from the real registrations, so the
 	// committed spec cannot describe endpoints that do not exist.

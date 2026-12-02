@@ -287,6 +287,9 @@ var auditMetaReadAllowlist = map[string]bool{
 	"limit": true, "windowMs": true,
 	"registrationMode": true, "initialPasswordTtlHours": true,
 	"address": true, "ownerType": true, "mailboxId": true, "quotaBytes": true,
+	// Webmail send facts.
+	"emailId": true, "submissionId": true, "rcptTo": true, "attachmentCount": true,
+	"sent": true, "result": true, "smtpReply": true,
 }
 
 func sanitizeAuditMeta(raw json.RawMessage) map[string]any {

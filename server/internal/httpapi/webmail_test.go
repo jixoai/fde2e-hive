@@ -1,0 +1,683 @@
+package httpapi_test
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/jixoai/fde2e-hive/server/internal/httpapi"
+	"github.com/jixoai/fde2e-hive/server/internal/mail"
+)
+
+func TestWebmailAccountBindingAndSession(t *testing.T) {
+	pool := requireDatabase(t)
+	suffix := randomSuffix(t)
+	address := "wm" + suffix + "@fde2e.com"
+	fake := newFakeJMAP(t, address)
+	env := newWebmailEnv(t, pool, fake)
+
+	// Anonymous request is rejected before any account lookup.
+	res := env.do(t, http.MethodGet, "/api/mail/webmail/session", "", nil)
+	if res.status != http.StatusUnauthorized {
+		t.Fatalf("anonymous session status = %d, want 401 (body %s)", res.status, res.body)
+	}
+
+	accountID := seedAccount(t, pool, accountSeed{Username: "wm" + suffix, Password: "webmail password 123"})
+	loginOK(t, env, "wm"+suffix, "webmail password 123")
+
+	// No mailbox: readable 404 and zero engine calls.
+	res = env.do(t, http.MethodGet, "/api/mail/webmail/session", "", nil)
+	if res.status != http.StatusNotFound {
+		t.Fatalf("no-mailbox status = %d, want 404 (body %s)", res.status, res.body)
+	}
+	if code := decode(t, res.body)["code"]; code != "E_WEBMAIL_MAILBOX_MISSING" {
+		t.Errorf("no-mailbox code = %v, want E_WEBMAIL_MAILBOX_MISSING", code)
+	}
+	if calls := fake.callCount(); calls != 0 {
+		t.Fatalf("engine calls without a mailbox = %d, want 0", calls)
+	}
+
+	// Pending mailbox: readable 409, still no engine call.
+	seedWebmailMailbox(t, pool, accountID, address, "pending")
+	res = env.do(t, http.MethodGet, "/api/mail/webmail/session", "", nil)
+	if res.status != http.StatusConflict {
+		t.Fatalf("pending mailbox status = %d, want 409 (body %s)", res.status, res.body)
+	}
+	if code := decode(t, res.body)["code"]; code != "E_WEBMAIL_MAILBOX_PENDING" {
+		t.Errorf("pending code = %v, want E_WEBMAIL_MAILBOX_PENDING", code)
+	}
+	if calls := fake.callCount(); calls != 0 {
+		t.Fatalf("engine calls for pending mailbox = %d, want 0", calls)
+	}
+
+	// Active mailbox without mail.basic: readable 403, still no engine call.
+	if _, err := pool.Exec(context.Background(), `UPDATE mailboxes SET status='active' WHERE address=$1`, address); err != nil {
+		t.Fatalf("activate mailbox: %v", err)
+	}
+	res = env.do(t, http.MethodGet, "/api/mail/webmail/session", "", nil)
+	if res.status != http.StatusForbidden {
+		t.Fatalf("missing capability status = %d, want 403 (body %s)", res.status, res.body)
+	}
+	if code := decode(t, res.body)["code"]; code != "E_WEBMAIL_FORBIDDEN" {
+		t.Errorf("missing capability code = %v, want E_WEBMAIL_FORBIDDEN", code)
+	}
+	if calls := fake.callCount(); calls != 0 {
+		t.Fatalf("engine calls without capability = %d, want 0", calls)
+	}
+	grantCapability(t, pool, accountID, "mail.basic", nil)
+
+	// Session: address/quota/status/identity/roles, no-store.
+	res = env.do(t, http.MethodGet, "/api/mail/webmail/session", "", nil)
+	if res.status != http.StatusOK {
+		t.Fatalf("session status = %d, body %s", res.status, res.body)
+	}
+	if res.header.Get("Cache-Control") != "no-store" {
+		t.Errorf("session Cache-Control = %q, want no-store", res.header.Get("Cache-Control"))
+	}
+	session := decode(t, res.body)
+	if session["address"] != address {
+		t.Errorf("session address = %v, want %s", session["address"], address)
+	}
+	if session["followsHive"] != true || session["status"] != "active" {
+		t.Errorf("session flags = %v", session)
+	}
+	quota, _ := session["quota"].(map[string]any)
+	if quota["usedBytes"].(float64) != 1234 || quota["limitBytes"].(float64) != 536870912 {
+		t.Errorf("session quota = %v", quota)
+	}
+	identity, _ := session["identity"].(map[string]any)
+	if identity["email"] != address || identity["name"] == "" {
+		t.Errorf("session identity = %v", identity)
+	}
+	roles, _ := session["roles"].(map[string]any)
+	if roles["inbox"] != "inbox" || roles["drafts"] != "drafts" || roles["sent"] != "sent" {
+		t.Errorf("session roles = %v", roles)
+	}
+
+	// Every engine request used the master-user token, never the admin alone.
+	users := fake.authSnapshot()
+	if len(users) == 0 {
+		t.Fatal("no engine authentication recorded")
+	}
+	for _, user := range users {
+		if user != fake.expectedUser() {
+			t.Fatalf("engine auth user = %q, want %q", user, fake.expectedUser())
+		}
+	}
+
+	res = env.do(t, http.MethodGet, "/api/mail/webmail/mailboxes", "", nil)
+	if res.status != http.StatusOK {
+		t.Fatalf("mailboxes status = %d, body %s", res.status, res.body)
+	}
+	mailboxes := decode(t, res.body)
+	items, _ := mailboxes["items"].([]any)
+	if len(items) != 5 {
+		t.Fatalf("mailboxes items = %d, want 5 (%s)", len(items), res.body)
+	}
+	if mailboxes["state"] != "m1" {
+		t.Errorf("mailboxes state = %v, want m1", mailboxes["state"])
+	}
+
+	res = env.do(t, http.MethodGet, "/api/mail/webmail/identities", "", nil)
+	if res.status != http.StatusOK {
+		t.Fatalf("identities status = %d, body %s", res.status, res.body)
+	}
+	identities := decode(t, res.body)
+	identityItems, _ := identities["items"].([]any)
+	if len(identityItems) != 1 {
+		t.Fatalf("identities items = %d, want 1 (%s)", len(identityItems), res.body)
+	}
+	if entry := identityItems[0].(map[string]any); entry["email"] != address {
+		t.Errorf("identity email = %v, want %s", entry["email"], address)
+	}
+
+	// A client-supplied account id is rejected instead of silently ignored.
+	res = env.do(t, http.MethodGet, "/api/mail/webmail/emails?accountId=other", "", nil)
+	if res.status != http.StatusBadRequest {
+		t.Fatalf("accountId status = %d, want 400 (body %s)", res.status, res.body)
+	}
+	if code := decode(t, res.body)["code"]; code != "E_WEBMAIL_INVALID" {
+		t.Errorf("accountId code = %v, want E_WEBMAIL_INVALID", code)
+	}
+}
+
+func TestWebmailReadKeywordsMove(t *testing.T) {
+	pool := requireDatabase(t)
+	suffix := randomSuffix(t)
+	address := "rd" + suffix + "@fde2e.com"
+	fake := newFakeJMAP(t, address)
+	env := newWebmailEnv(t, pool, fake)
+	accountID := seedAccount(t, pool, accountSeed{Username: "rd" + suffix, Password: "webmail password 123"})
+	seedWebmailMailbox(t, pool, accountID, address, "active")
+	grantCapability(t, pool, accountID, "mail.basic", nil)
+	loginOK(t, env, "rd"+suffix, "webmail password 123")
+
+	fake.addEmail(&fakeEmail{
+		ID: "e1", ThreadID: "t-e1", MailboxID: "inbox", Keywords: map[string]bool{},
+		FromName: "Alice", FromEmail: "alice@example.com", ToEmail: address,
+		Subject: "Hello invoice", Preview: "Body preview", Text: "Hello text",
+		HTML: `<p onclick="alert(1)">Hello<script>alert(2)</script>` +
+			`<img src="https://tracker.example/p.gif"><img src="cid:logo@x">` +
+			`<a href="javascript:alert(3)">bad</a></p>`,
+		Attachments: []fakeAttachment{
+			{PartID: "1", BlobID: "blob-inline", Name: "logo.png", Type: "image/png", Size: 10, Disposition: "inline", CID: "logo@x"},
+			{PartID: "2", BlobID: "blob-file", Name: "report.txt", Type: "text/plain", Size: 5, Disposition: "attachment"},
+		},
+	})
+
+	// List + pagination + search.
+	res := env.do(t, http.MethodGet, "/api/mail/webmail/emails?mailbox=inbox&limit=10", "", nil)
+	if res.status != http.StatusOK {
+		t.Fatalf("emails status = %d, body %s", res.status, res.body)
+	}
+	list := decode(t, res.body)
+	items, _ := list["items"].([]any)
+	if len(items) != 1 || list["total"].(float64) != 1 {
+		t.Fatalf("emails = %s", res.body)
+	}
+	row := items[0].(map[string]any)
+	if row["subject"] != "Hello invoice" || row["threadId"] != "t-e1" {
+		t.Errorf("email row = %v", row)
+	}
+	if list["queryState"] != "q1" || list["state"] != "e1" {
+		t.Errorf("list states = %v", list)
+	}
+	if res.header.Get("Cache-Control") != "no-store" {
+		t.Errorf("emails Cache-Control = %q", res.header.Get("Cache-Control"))
+	}
+
+	res = env.do(t, http.MethodGet, "/api/mail/webmail/emails?search=invoice&limit=10", "", nil)
+	if res.status != http.StatusOK {
+		t.Fatalf("search status = %d, body %s", res.status, res.body)
+	}
+	if items, _ := decode(t, res.body)["items"].([]any); len(items) != 1 {
+		t.Errorf("search items = %v, want 1", len(items))
+	}
+
+	// Detail: sanitized HTML, no raw script/remote image, cid rewritten.
+	res = env.do(t, http.MethodGet, "/api/mail/webmail/emails/e1", "", nil)
+	if res.status != http.StatusOK {
+		t.Fatalf("detail status = %d, body %s", res.status, res.body)
+	}
+	detail := decode(t, res.body)
+	html, _ := detail["html"].(string)
+	for _, banned := range []string{"<script", "onclick", "javascript:"} {
+		if strings.Contains(strings.ToLower(html), banned) {
+			t.Errorf("detail HTML contains %q: %s", banned, html)
+		}
+	}
+	if strings.Contains(html, ` src="https://tracker.example`) {
+		t.Errorf("remote image src survived: %s", html)
+	}
+	if !strings.Contains(html, "data-blocked-src=") {
+		t.Errorf("blocked image marker missing: %s", html)
+	}
+	if !strings.Contains(html, "/api/mail/webmail/attachments?") {
+		t.Errorf("cid image was not rewritten: %s", html)
+	}
+	if detail["remoteImagesBlocked"].(float64) != 1 {
+		t.Errorf("remoteImagesBlocked = %v, want 1", detail["remoteImagesBlocked"])
+	}
+	attachments, _ := detail["attachments"].([]any)
+	if len(attachments) != 2 {
+		t.Fatalf("attachments = %d, want 2", len(attachments))
+	}
+
+	// Cross-account/unknown id is a readable 404.
+	res = env.do(t, http.MethodGet, "/api/mail/webmail/emails/not-in-this-account", "", nil)
+	if res.status != http.StatusNotFound {
+		t.Fatalf("unknown email status = %d, want 404 (body %s)", res.status, res.body)
+	}
+	if code := decode(t, res.body)["code"]; code != "E_WEBMAIL_NOT_FOUND" {
+		t.Errorf("unknown email code = %v", code)
+	}
+
+	// Keywords: only $seen/$flagged are accepted.
+	res = env.do(t, http.MethodPost, "/api/mail/webmail/emails/e1/keywords", `{"keywords":{"$seen":true,"$flagged":true}}`, nil)
+	if res.status != http.StatusOK {
+		t.Fatalf("keywords status = %d, body %s", res.status, res.body)
+	}
+	email := fake.emailSnapshot("e1")
+	if email == nil || !email.Keywords["$seen"] || !email.Keywords["$flagged"] {
+		t.Errorf("keywords were not applied: %+v", email)
+	}
+	res = env.do(t, http.MethodPost, "/api/mail/webmail/emails/e1/keywords", `{"keywords":{"$draft":true}}`, nil)
+	if res.status != http.StatusBadRequest {
+		t.Fatalf("forbidden keyword status = %d, want 400 (body %s)", res.status, res.body)
+	}
+	if code := decode(t, res.body)["code"]; code != "E_WEBMAIL_INVALID" {
+		t.Errorf("forbidden keyword code = %v", code)
+	}
+
+	// Move to a known mailbox, then reject an unknown target.
+	res = env.do(t, http.MethodPost, "/api/mail/webmail/emails/e1/move", `{"mailboxId":"trash"}`, nil)
+	if res.status != http.StatusOK {
+		t.Fatalf("move status = %d, body %s", res.status, res.body)
+	}
+	if email := fake.emailSnapshot("e1"); email == nil || email.MailboxID != "trash" {
+		t.Errorf("move did not apply: %+v", email)
+	}
+	res = env.do(t, http.MethodPost, "/api/mail/webmail/emails/e1/move", `{"mailboxId":"missing"}`, nil)
+	if res.status != http.StatusNotFound {
+		t.Fatalf("move to missing status = %d, want 404 (body %s)", res.status, res.body)
+	}
+
+	// Thread view uses Thread/get and returns the thread's emails.
+	res = env.do(t, http.MethodGet, "/api/mail/webmail/emails?thread=t-e1", "", nil)
+	if res.status != http.StatusOK {
+		t.Fatalf("thread status = %d, body %s", res.status, res.body)
+	}
+	if items, _ := decode(t, res.body)["items"].([]any); len(items) != 1 {
+		t.Errorf("thread items = %v, want 1", len(items))
+	}
+}
+
+func TestWebmailSendSentAndIdempotency(t *testing.T) {
+	pool := requireDatabase(t)
+	suffix := randomSuffix(t)
+	address := "sn" + suffix + "@fde2e.com"
+	fake := newFakeJMAP(t, address)
+	env := newWebmailEnv(t, pool, fake)
+	accountID := seedAccount(t, pool, accountSeed{Username: "sn" + suffix, Password: "webmail password 123"})
+	seedWebmailMailbox(t, pool, accountID, address, "active")
+	grantCapability(t, pool, accountID, "mail.basic", nil)
+	loginOK(t, env, "sn"+suffix, "webmail password 123")
+
+	// Upload the attachment through the streaming raw endpoint.
+	upload := env.doRaw(t, http.MethodPost, "/api/mail/webmail/attachments?name=a.txt&type=text/plain",
+		[]byte("hello"), map[string]string{"Content-Type": "text/plain"})
+	if upload.status != http.StatusOK {
+		t.Fatalf("upload status = %d, body %s", upload.status, upload.body)
+	}
+	uploadBody := decode(t, upload.body)
+	blobID, _ := uploadBody["blobId"].(string)
+	if blobID == "" {
+		t.Fatalf("upload returned no blob id: %s", upload.body)
+	}
+
+	sendBody := func(requestID string) string {
+		return fmt.Sprintf(`{
+			"requestId": %q,
+			"to": [{"email": "bob@example.com"}],
+			"cc": [{"email": "carol@example.com"}],
+			"subject": "Hi",
+			"text": "Hello",
+			"attachments": [{"blobId": %q, "name": "a.txt", "type": "text/plain", "size": 5}]
+		}`, requestID, blobID)
+	}
+	res := env.do(t, http.MethodPost, "/api/mail/webmail/send", sendBody("req-send-0001"), nil)
+	if res.status != http.StatusOK {
+		t.Fatalf("send status = %d, body %s", res.status, res.body)
+	}
+	sent := decode(t, res.body)
+	if sent["sent"] != true || sent["duplicate"] != false {
+		t.Errorf("send result = %v", sent)
+	}
+	if sent["emailId"] == "" || sent["submissionId"] == "" {
+		t.Errorf("send ids missing: %v", sent)
+	}
+	delivery, _ := sent["deliveryStatus"].(map[string]any)
+	bob, _ := delivery["bob@example.com"].(map[string]any)
+	if !strings.Contains(fmt.Sprint(bob["smtpReply"]), "250") {
+		t.Errorf("smtpReply = %v, want SMTP 250", bob["smtpReply"])
+	}
+
+	attempts, created := fake.submissionCounts()
+	if attempts != 1 || created != 1 {
+		t.Fatalf("submissions = %d/%d, want 1/1", attempts, created)
+	}
+	patches := fake.sentPatchesSnapshot()
+	if len(patches) != 1 {
+		t.Fatalf("sent patches = %d, want 1", len(patches))
+	}
+	patch := patches[0]
+	if patch["mailboxIds/sent"] != true || patch["keywords/$sent"] != true {
+		t.Errorf("sent patch missing Sent flags: %v", patch)
+	}
+	if value, ok := patch["keywords/$draft"]; !ok || value != nil {
+		t.Errorf("sent patch must remove $draft: %v", patch)
+	}
+	if value, ok := patch["mailboxIds/drafts"]; !ok || value != nil {
+		t.Errorf("sent patch must remove the drafts mailbox: %v", patch)
+	}
+	createdEmails := fake.createdEmailsSnapshot()
+	if len(createdEmails) != 1 {
+		t.Fatalf("created emails = %d, want 1", len(createdEmails))
+	}
+	if createdEmails[0]["attachments"] != 1 {
+		t.Errorf("draft attachments = %v, want 1", createdEmails[0]["attachments"])
+	}
+
+	// Same idempotency key: cached result, no second submission.
+	res = env.do(t, http.MethodPost, "/api/mail/webmail/send", sendBody("req-send-0001"), nil)
+	if res.status != http.StatusOK {
+		t.Fatalf("duplicate send status = %d, body %s", res.status, res.body)
+	}
+	duplicate := decode(t, res.body)
+	if duplicate["duplicate"] != true || duplicate["sent"] != true {
+		t.Errorf("duplicate send = %v", duplicate)
+	}
+	attempts, created = fake.submissionCounts()
+	if attempts != 1 || created != 1 {
+		t.Fatalf("duplicate submitted again: %d/%d", attempts, created)
+	}
+
+	var auditCount int
+	if err := pool.QueryRow(context.Background(),
+		`SELECT count(*) FROM audit_events WHERE account_id=$1::uuid AND event_type='mail.webmail.send'`, accountID,
+	).Scan(&auditCount); err != nil {
+		t.Fatalf("count send audits: %v", err)
+	}
+	if auditCount != 1 {
+		t.Errorf("send audit rows = %d, want 1", auditCount)
+	}
+
+	// Transient Sent failures are retried; the submission is never repeated.
+	fake.setFailSentUpdates(2)
+	res = env.do(t, http.MethodPost, "/api/mail/webmail/send", sendBody("req-send-0002"), nil)
+	if res.status != http.StatusOK || decode(t, res.body)["sent"] != true {
+		t.Fatalf("transient sent failure send = %d %s", res.status, res.body)
+	}
+	attempts, created = fake.submissionCounts()
+	if attempts != 2 || created != 2 {
+		t.Fatalf("submissions after transient sent failure = %d/%d, want 2/2", attempts, created)
+	}
+
+	// Persistent Sent failure returns 200 with sent=false; retrying the same
+	// request only repeats the Sent write.
+	fake.setFailSentUpdates(-1)
+	res = env.do(t, http.MethodPost, "/api/mail/webmail/send", sendBody("req-send-0003"), nil)
+	if res.status != http.StatusOK {
+		t.Fatalf("persistent sent failure status = %d, body %s", res.status, res.body)
+	}
+	partial := decode(t, res.body)
+	if partial["sent"] != false || partial["sentError"] == "" {
+		t.Errorf("partial send = %v", partial)
+	}
+	if attempts, created = fake.submissionCounts(); created != 3 {
+		t.Fatalf("submission after partial send = %d/%d", attempts, created)
+	}
+	fake.setFailSentUpdates(0)
+	res = env.do(t, http.MethodPost, "/api/mail/webmail/send", sendBody("req-send-0003"), nil)
+	if res.status != http.StatusOK {
+		t.Fatalf("sent retry status = %d, body %s", res.status, res.body)
+	}
+	retried := decode(t, res.body)
+	if retried["sent"] != true || retried["duplicate"] != true {
+		t.Errorf("sent retry = %v", retried)
+	}
+	if _, created = fake.submissionCounts(); created != 3 {
+		t.Fatalf("sent retry created another submission: %d", created)
+	}
+
+	// Submission refusal maps to a readable E_WEBMAIL_SEND_FAILED.
+	fake.setFailSubmission(true)
+	res = env.do(t, http.MethodPost, "/api/mail/webmail/send", sendBody("req-send-0004"), nil)
+	if res.status != http.StatusBadGateway {
+		t.Fatalf("submission failure status = %d, want 502 (body %s)", res.status, res.body)
+	}
+	if code := decode(t, res.body)["code"]; code != "E_WEBMAIL_SEND_FAILED" {
+		t.Errorf("submission failure code = %v", code)
+	}
+
+	// Invalid recipient and missing idempotency key are 400s.
+	res = env.do(t, http.MethodPost, "/api/mail/webmail/send",
+		`{"requestId":"req-send-0005","to":[{"email":"not-an-email"}],"subject":"x","text":"x"}`, nil)
+	if res.status != http.StatusBadRequest {
+		t.Fatalf("invalid recipient status = %d, want 400 (body %s)", res.status, res.body)
+	}
+	res = env.do(t, http.MethodPost, "/api/mail/webmail/send",
+		`{"to":[{"email":"bob@example.com"}],"subject":"x","text":"x"}`, nil)
+	if res.status != http.StatusBadRequest {
+		t.Fatalf("missing idempotency key status = %d, want 400 (body %s)", res.status, res.body)
+	}
+
+	var failAudit int
+	if err := pool.QueryRow(context.Background(),
+		`SELECT count(*) FROM audit_events WHERE account_id=$1::uuid AND event_type='mail.webmail.send.fail'`, accountID,
+	).Scan(&failAudit); err != nil {
+		t.Fatalf("count send failure audits: %v", err)
+	}
+	if failAudit == 0 {
+		t.Error("submission failure was not audited")
+	}
+}
+
+func TestWebmailAttachmentProxy(t *testing.T) {
+	pool := requireDatabase(t)
+	suffix := randomSuffix(t)
+	address := "at" + suffix + "@fde2e.com"
+	fake := newFakeJMAP(t, address)
+	env := newWebmailEnv(t, pool, fake)
+	accountID := seedAccount(t, pool, accountSeed{Username: "at" + suffix, Password: "webmail password 123"})
+	seedWebmailMailbox(t, pool, accountID, address, "active")
+	grantCapability(t, pool, accountID, "mail.basic", nil)
+	loginOK(t, env, "at"+suffix, "webmail password 123")
+
+	payload := []byte("hello attachment")
+	upload := env.doRaw(t, http.MethodPost, "/api/mail/webmail/attachments?name=report.txt&type=text/plain",
+		payload, map[string]string{"Content-Type": "text/plain"})
+	if upload.status != http.StatusOK {
+		t.Fatalf("upload status = %d, body %s", upload.status, upload.body)
+	}
+	uploadBody := decode(t, upload.body)
+	blobID := uploadBody["blobId"].(string)
+	if uploadBody["name"] != "report.txt" || int(uploadBody["size"].(float64)) != len(payload) {
+		t.Errorf("upload result = %v", uploadBody)
+	}
+
+	query := url.Values{"blobId": {blobID}, "name": {"report.txt"}, "type": {"text/plain"}}
+	res := env.do(t, http.MethodGet, "/api/mail/webmail/attachments?"+query.Encode(), "", nil)
+	if res.status != http.StatusOK {
+		t.Fatalf("download status = %d, body %s", res.status, res.body)
+	}
+	if string(res.body) != string(payload) {
+		t.Errorf("download body = %q, want %q", res.body, payload)
+	}
+	if got := res.header.Get("Content-Type"); got != "application/octet-stream" {
+		t.Errorf("download Content-Type = %q, want application/octet-stream", got)
+	}
+	if got := res.header.Get("Content-Disposition"); !strings.HasPrefix(got, "attachment;") {
+		t.Errorf("download Content-Disposition = %q", got)
+	}
+	for _, header := range []string{"X-Content-Type-Options", "Cache-Control", "Referrer-Policy"} {
+		if res.header.Get(header) == "" {
+			t.Errorf("download missing %s", header)
+		}
+	}
+	if res.header.Get("X-Content-Type-Options") != "nosniff" {
+		t.Errorf("download nosniff = %q", res.header.Get("X-Content-Type-Options"))
+	}
+
+	// Inline image downloads use the whitelisted MIME.
+	image := env.doRaw(t, http.MethodPost, "/api/mail/webmail/attachments?name=logo.png&type=image/png",
+		[]byte{0x89, 'P', 'N', 'G'}, map[string]string{"Content-Type": "image/png"})
+	if image.status != http.StatusOK {
+		t.Fatalf("image upload status = %d, body %s", image.status, image.body)
+	}
+	imageBlob := decode(t, image.body)["blobId"].(string)
+	inlineQuery := url.Values{"blobId": {imageBlob}, "name": {"logo.png"}, "type": {"image/png"}, "inline": {"1"}}
+	res = env.do(t, http.MethodGet, "/api/mail/webmail/attachments?"+inlineQuery.Encode(), "", nil)
+	if res.status != http.StatusOK {
+		t.Fatalf("inline download status = %d, body %s", res.status, res.body)
+	}
+	if got := res.header.Get("Content-Type"); got != "image/png" {
+		t.Errorf("inline Content-Type = %q, want image/png", got)
+	}
+	if got := res.header.Get("Content-Disposition"); !strings.HasPrefix(got, "inline;") {
+		t.Errorf("inline Content-Disposition = %q", got)
+	}
+
+	// Path traversal in the opaque blob id is rejected before the engine.
+	res = env.do(t, http.MethodGet, "/api/mail/webmail/attachments?blobId=..%2Fsecret", "", nil)
+	if res.status != http.StatusBadRequest {
+		t.Fatalf("path traversal status = %d, want 400 (body %s)", res.status, res.body)
+	}
+	if code := decode(t, res.body)["code"]; code != "E_WEBMAIL_INVALID" {
+		t.Errorf("path traversal code = %v", code)
+	}
+}
+
+func TestWebmailEventsBaselineAndChanges(t *testing.T) {
+	pool := requireDatabase(t)
+	suffix := randomSuffix(t)
+	address := "ev" + suffix + "@fde2e.com"
+	fake := newFakeJMAP(t, address)
+	env := newWebmailEnv(t, pool, fake)
+	accountID := seedAccount(t, pool, accountSeed{Username: "ev" + suffix, Password: "webmail password 123"})
+	seedWebmailMailbox(t, pool, accountID, address, "active")
+	grantCapability(t, pool, accountID, "mail.basic", nil)
+	loginOK(t, env, "ev"+suffix, "webmail password 123")
+	fake.addEmail(&fakeEmail{ID: "e1", MailboxID: "inbox", Subject: "Event fixture", FromEmail: "a@example.com"})
+
+	open := func(query url.Values) *http.Response {
+		req, err := http.NewRequest(http.MethodGet, sseURL(env.server.URL+"/api/mail/webmail/events", query), nil)
+		if err != nil {
+			t.Fatalf("build sse request: %v", err)
+		}
+		client := &http.Client{Jar: env.client.Jar, Timeout: 10 * time.Second}
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatalf("open sse: %v", err)
+		}
+		if resp.StatusCode != http.StatusOK {
+			body, _ := io.ReadAll(resp.Body)
+			resp.Body.Close()
+			t.Fatalf("sse status = %d, body %s", resp.StatusCode, body)
+		}
+		if got := resp.Header.Get("Content-Type"); !strings.HasPrefix(got, "text/event-stream") {
+			t.Errorf("sse Content-Type = %q", got)
+		}
+		if resp.Header.Get("Cache-Control") != "no-store" {
+			t.Errorf("sse Cache-Control = %q", resp.Header.Get("Cache-Control"))
+		}
+		return resp
+	}
+
+	resp := open(nil)
+	frames := readSSEFrames(t, resp, 2)
+	resp.Body.Close()
+	if frames[0]["event"] != "baseline" {
+		t.Fatalf("first frame = %v, want baseline", frames[0])
+	}
+	baseline, _ := frames[0]["data"].(map[string]any)
+	if baseline["emailState"] != "e1" || baseline["mailboxState"] != "m1" {
+		t.Errorf("baseline states = %v", baseline)
+	}
+	if boxes, _ := baseline["mailboxes"].([]any); len(boxes) != 5 {
+		t.Errorf("baseline mailboxes = %v", boxes)
+	}
+	if frames[1]["event"] != "state" {
+		t.Fatalf("second frame = %v, want state", frames[1])
+	}
+	state, _ := frames[1]["data"].(map[string]any)
+	changed, _ := state["changed"].(map[string]any)
+	if changed["Email"] != "e2" || changed["Mailbox"] != "m2" {
+		t.Errorf("state change = %v", state)
+	}
+
+	// Reconnect with the two state cursors uses changes, not a baseline.
+	resp = open(url.Values{"emailState": {"e1"}, "mailboxState": {"m1"}})
+	frames = readSSEFrames(t, resp, 1)
+	resp.Body.Close()
+	if frames[0]["event"] != "changes" {
+		t.Fatalf("reconnect first frame = %v, want changes", frames[0])
+	}
+	changes, _ := frames[0]["data"].(map[string]any)
+	if changes["emailState"] != "e2" || changes["mailboxState"] != "m2" {
+		t.Errorf("changes states = %v", changes)
+	}
+	emailChanges, _ := changes["email"].(map[string]any)
+	if emailChanges["newState"] != "e2" {
+		t.Errorf("email changes = %v", emailChanges)
+	}
+
+	// EventSource must use the master-user token, never the admin token.
+	fake.mu.Lock()
+	eventUsers := append([]string{}, fake.eventUsers...)
+	fake.mu.Unlock()
+	if len(eventUsers) == 0 {
+		t.Fatal("no EventSource authentication recorded")
+	}
+	for _, user := range eventUsers {
+		if user != fake.expectedUser() {
+			t.Fatalf("EventSource auth user = %q, want %q", user, fake.expectedUser())
+		}
+	}
+}
+
+func TestWebmailErrorMapping(t *testing.T) {
+	pool := requireDatabase(t)
+	suffix := randomSuffix(t)
+	address := "er" + suffix + "@fde2e.com"
+	fake := newFakeJMAP(t, address)
+	accountID := seedAccount(t, pool, accountSeed{Username: "er" + suffix, Password: "webmail password 123"})
+	seedWebmailMailbox(t, pool, accountID, address, "active")
+	grantCapability(t, pool, accountID, "mail.basic", nil)
+
+	// Wrong master password -> readable E_WEBMAIL_AUTH (not a silent 500).
+	badEnv := newWebmailEnvWithPassword(t, pool, fake, "wrong-password")
+	loginOK(t, badEnv, "er"+suffix, "webmail password 123")
+	res := badEnv.do(t, http.MethodGet, "/api/mail/webmail/session", "", nil)
+	if res.status != http.StatusBadGateway {
+		t.Fatalf("bad auth status = %d, want 502 (body %s)", res.status, res.body)
+	}
+	if code := decode(t, res.body)["code"]; code != "E_WEBMAIL_AUTH" {
+		t.Errorf("bad auth code = %v, want E_WEBMAIL_AUTH", code)
+	}
+
+	env := newWebmailEnv(t, pool, fake)
+	loginOK(t, env, "er"+suffix, "webmail password 123")
+
+	fake.setFailHTTP(http.StatusInternalServerError)
+	res = env.do(t, http.MethodGet, "/api/mail/webmail/mailboxes", "", nil)
+	if res.status != http.StatusBadGateway {
+		t.Fatalf("upstream 500 status = %d, want 502 (body %s)", res.status, res.body)
+	}
+	if code := decode(t, res.body)["code"]; code != "E_WEBMAIL_UPSTREAM" {
+		t.Errorf("upstream 500 code = %v, want E_WEBMAIL_UPSTREAM", code)
+	}
+
+	fake.setFailHTTP(http.StatusTooManyRequests)
+	res = env.do(t, http.MethodGet, "/api/mail/webmail/mailboxes", "", nil)
+	if res.status != http.StatusTooManyRequests {
+		t.Fatalf("rate limit status = %d, want 429 (body %s)", res.status, res.body)
+	}
+	if code := decode(t, res.body)["code"]; code != "E_WEBMAIL_RATE_LIMITED" {
+		t.Errorf("rate limit code = %v, want E_WEBMAIL_RATE_LIMITED", code)
+	}
+
+	// Unknown address-level data never reaches the engine.
+	fake.setFailHTTP(0)
+	res = env.do(t, http.MethodGet, "/api/mail/webmail/emails/missing", "", nil)
+	if res.status != http.StatusNotFound {
+		t.Fatalf("missing email status = %d, want 404 (body %s)", res.status, res.body)
+	}
+	if code := decode(t, res.body)["code"]; code != "E_WEBMAIL_NOT_FOUND" {
+		t.Errorf("missing email code = %v, want E_WEBMAIL_NOT_FOUND", code)
+	}
+}
+
+func newWebmailEnvWithPassword(t *testing.T, pool *pgxpool.Pool, fake *fakeJMAP, password string) *testEnv {
+	t.Helper()
+	svc := mail.New(pool, mail.Config{
+		Enabled:           true,
+		EngineURL:         fake.server.URL,
+		AdminUser:         fake.adminUser,
+		AdminPassword:     password,
+		Domain:            "fde2e.com",
+		Hostname:          "mail.fde2e.com",
+		AutoProvision:     true,
+		DefaultQuotaBytes: 512 << 20,
+		MaxQuotaBytes:     2 << 30,
+		WebmailURL:        "https://mail.fde2e.com",
+	}, newFakeMailEngine(), quietLogger())
+	return newTestEnv(t, pool, func(cfg *httpapi.Config) { cfg.Mail = svc })
+}

@@ -53,6 +53,21 @@ const (
 	CodeMailAddressConflict   Code = "E_MAIL_ADDRESS_CONFLICT"
 	CodeMailPending           Code = "E_MAIL_PENDING"
 	CodeMailEngineUnavailable Code = "E_MAIL_ENGINE_UNAVAILABLE"
+	// Webmail BFF codes. Domain failures at the BFF/JMAP boundary use these;
+	// framework-level authentication/validation keep E_UNAUTHENTICATED /
+	// E_VALIDATION.
+	CodeWebmailUnavailable    Code = "E_WEBMAIL_UNAVAILABLE"
+	CodeWebmailMailboxMissing Code = "E_WEBMAIL_MAILBOX_MISSING"
+	CodeWebmailMailboxPending Code = "E_WEBMAIL_MAILBOX_PENDING"
+	CodeWebmailForbidden      Code = "E_WEBMAIL_FORBIDDEN"
+	CodeWebmailAccountInvalid Code = "E_WEBMAIL_ACCOUNT_INVALID"
+	CodeWebmailNotFound       Code = "E_WEBMAIL_NOT_FOUND"
+	CodeWebmailInvalid        Code = "E_WEBMAIL_INVALID"
+	CodeWebmailTooLarge       Code = "E_WEBMAIL_TOO_LARGE"
+	CodeWebmailRateLimited    Code = "E_WEBMAIL_RATE_LIMITED"
+	CodeWebmailAuth           Code = "E_WEBMAIL_AUTH"
+	CodeWebmailUpstream       Code = "E_WEBMAIL_UPSTREAM"
+	CodeWebmailSendFailed     Code = "E_WEBMAIL_SEND_FAILED"
 )
 
 // AllCodes is the published catalog (order is the order shown in OpenAPI).
@@ -79,6 +94,18 @@ var AllCodes = []Code{
 	CodeMailAddressConflict,
 	CodeMailPending,
 	CodeMailEngineUnavailable,
+	CodeWebmailUnavailable,
+	CodeWebmailMailboxMissing,
+	CodeWebmailMailboxPending,
+	CodeWebmailForbidden,
+	CodeWebmailAccountInvalid,
+	CodeWebmailNotFound,
+	CodeWebmailInvalid,
+	CodeWebmailTooLarge,
+	CodeWebmailRateLimited,
+	CodeWebmailAuth,
+	CodeWebmailUpstream,
+	CodeWebmailSendFailed,
 }
 
 // Detail is one machine-readable validation/structure detail.

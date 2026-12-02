@@ -101,6 +101,28 @@ func New(pool *pgxpool.Pool, cfg Config, engine Engine, logger *slog.Logger) *Se
 // Config returns the normalized configuration.
 func (s *Service) Config() Config { return s.cfg }
 
+// MailboxForAccount returns the account's non-deleted mailbox. It is the
+// control-plane lookup used by the Webmail BFF; a disabled service returns
+// ErrDisabled so callers can surface a readable 503.
+func (s *Service) MailboxForAccount(ctx context.Context, accountID string) (*Mailbox, error) {
+	if !s.Enabled() {
+		return nil, ErrDisabled
+	}
+	return GetMailboxByAccount(ctx, s.pool, accountID)
+}
+
+// RecordAudit writes one mail-domain audit fact using the service's shared
+// audit writer. Callers that must fail closed can return the error; Webmail
+// records send facts after the irreversible submission and only logs failures.
+func (s *Service) RecordAudit(ctx context.Context, actor Actor, eventType, summary, targetID string, meta map[string]any) error {
+	return s.RecordAuditWithSeverity(ctx, actor, eventType, summary, targetID, "info", meta)
+}
+
+// RecordAuditWithSeverity is RecordAudit with an explicit severity.
+func (s *Service) RecordAuditWithSeverity(ctx context.Context, actor Actor, eventType, summary, targetID, severity string, meta map[string]any) error {
+	return s.writeAuditTarget(ctx, s.pool, actor, "mailbox", eventType, summary, targetID, severity, meta)
+}
+
 // Enabled reports whether the service has an engine and a domain.
 func (s *Service) Enabled() bool {
 	return s.cfg.Enabled && s.engine != nil && s.pool != nil && s.cfg.Domain != ""

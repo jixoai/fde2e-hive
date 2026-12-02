@@ -1,0 +1,707 @@
+package httpapi
+
+// Webmail BFF HTTP surface (change feat-hive-webmail-v2).
+//
+// The browser only talks to these endpoints; the BFF resolves the signed-in
+// account to its control-plane mailbox and uses a master-user JMAP token
+// scoped to that mailbox. Client-supplied account ids/mailbox addresses are
+// never accepted.
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"mime"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/danielgtaylor/huma/v2"
+
+	"github.com/jixoai/fde2e-hive/server/internal/apierr"
+	"github.com/jixoai/fde2e-hive/server/internal/mail"
+	"github.com/jixoai/fde2e-hive/server/internal/webmail"
+)
+
+func init() { registerAPISlice("webmail", registerWebmail) }
+
+func registerWebmail(humaAPI huma.API, a *api) {
+	huma.Register(humaAPI, huma.Operation{
+		OperationID: "webmail-session-get",
+		Method:      http.MethodGet,
+		Path:        "/api/mail/webmail/session",
+		Summary:     "Webmail 会话",
+		Description: "返回当前账号唯一邮箱的地址、配额、状态、身份与能力限制。目标地址只由服务端控制面解析。",
+		Tags:        []string{"mail", "webmail"},
+		Middlewares: noStore,
+		Errors:      []int{401, 403, 404, 409, 502, 503},
+	}, a.webmailSession)
+
+	huma.Register(humaAPI, huma.Operation{
+		OperationID: "webmail-mailboxes-list",
+		Method:      http.MethodGet,
+		Path:        "/api/mail/webmail/mailboxes",
+		Summary:     "Webmail 邮箱列表",
+		Tags:        []string{"mail", "webmail"},
+		Middlewares: noStore,
+		Errors:      []int{401, 403, 404, 409, 502, 503},
+	}, a.webmailMailboxes)
+
+	huma.Register(humaAPI, huma.Operation{
+		OperationID: "webmail-emails-list",
+		Method:      http.MethodGet,
+		Path:        "/api/mail/webmail/emails",
+		Summary:     "Webmail 邮件列表",
+		Description: "按 mailbox/position/limit/search/thread 查询；mailbox 为空时默认收件箱，搜索时按全账号文本。",
+		Tags:        []string{"mail", "webmail"},
+		Middlewares: noStore,
+		Errors:      []int{400, 401, 403, 404, 409, 429, 502, 503},
+	}, a.webmailEmails)
+
+	huma.Register(humaAPI, huma.Operation{
+		OperationID: "webmail-email-get",
+		Method:      http.MethodGet,
+		Path:        "/api/mail/webmail/emails/{id}",
+		Summary:     "Webmail 读信",
+		Description: "返回 headers、sanitize 后的 HTML/纯文本与附件；HTML 已移除脚本/事件/样式，默认阻止远程图片。",
+		Tags:        []string{"mail", "webmail"},
+		Middlewares: noStore,
+		Errors:      []int{400, 401, 403, 404, 409, 502, 503},
+	}, a.webmailEmail)
+
+	huma.Register(humaAPI, huma.Operation{
+		OperationID: "webmail-email-keywords",
+		Method:      http.MethodPost,
+		Path:        "/api/mail/webmail/emails/{id}/keywords",
+		Summary:     "Webmail 标记已读/星标",
+		Description: "只接受 $seen 与 $flagged 两个关键字。",
+		Tags:        []string{"mail", "webmail"},
+		Middlewares: noStore,
+		Errors:      []int{400, 401, 403, 404, 409, 502, 503},
+	}, a.webmailKeywords)
+
+	huma.Register(humaAPI, huma.Operation{
+		OperationID: "webmail-email-move",
+		Method:      http.MethodPost,
+		Path:        "/api/mail/webmail/emails/{id}/move",
+		Summary:     "Webmail 移动邮件",
+		Description: "目标 mailbox 必须属于当前账号。",
+		Tags:        []string{"mail", "webmail"},
+		Middlewares: noStore,
+		Errors:      []int{400, 401, 403, 404, 409, 502, 503},
+	}, a.webmailMove)
+
+	huma.Register(humaAPI, huma.Operation{
+		OperationID:  "webmail-send",
+		Method:       http.MethodPost,
+		Path:         "/api/mail/webmail/send",
+		Summary:      "Webmail 发送",
+		Description:  "Email/set 草稿 → EmailSubmission/set → 显式写入 Sent。Idempotency-Key 或 requestId 保证重试不重复发送；响应透出 deliveryStatus.smtpReply。",
+		Tags:         []string{"mail", "webmail"},
+		Middlewares:  noStore,
+		MaxBodyBytes: webmail.MaxRequestBytes,
+		Errors:       []int{400, 401, 403, 404, 409, 413, 429, 502, 503},
+	}, a.webmailSend)
+
+	huma.Register(humaAPI, huma.Operation{
+		OperationID:  "webmail-attachments-upload",
+		Method:       http.MethodPost,
+		Path:         "/api/mail/webmail/attachments",
+		Summary:      "Webmail 上传附件",
+		Description:  "原始二进制流式上传到 JMAP blob，单附件上限 50 MB。?name= 文件名，?type= Content-Type。",
+		Tags:         []string{"mail", "webmail"},
+		Middlewares:  noStore,
+		MaxBodyBytes: webmail.MaxUploadBytes,
+		Errors:       []int{400, 401, 403, 404, 409, 413, 429, 502, 503},
+	}, a.webmailUpload)
+
+	huma.Register(humaAPI, huma.Operation{
+		OperationID: "webmail-attachment-get",
+		Method:      http.MethodGet,
+		Path:        "/api/mail/webmail/attachments",
+		Summary:     "Webmail 下载附件",
+		Description: "流式代理 blob 下载；默认 attachment + octet-stream + nosniff。inline=1 仅对白名单图片返回原 MIME。",
+		Tags:        []string{"mail", "webmail"},
+		Middlewares: noStore,
+		Errors:      []int{400, 401, 403, 404, 409, 502, 503},
+		Responses: map[string]*huma.Response{
+			"200": {
+				Description: "附件字节流",
+				Content: map[string]*huma.MediaType{
+					"application/octet-stream": {Schema: &huma.Schema{Type: huma.TypeString, Format: "binary"}},
+				},
+			},
+		},
+	}, a.webmailAttachment)
+
+	huma.Register(humaAPI, huma.Operation{
+		OperationID: "webmail-events",
+		Method:      http.MethodGet,
+		Path:        "/api/mail/webmail/events",
+		Summary:     "Webmail SSE 事件流",
+		Description: "转发目标邮箱的 StateChange；首帧为 baseline（无游标）或 changes（带 emailState+mailboxState）。每 20s 心跳。",
+		Tags:        []string{"mail", "webmail"},
+		Middlewares: noStore,
+		Errors:      []int{401, 403, 404, 409, 502, 503},
+		Responses: map[string]*huma.Response{
+			"200": {
+				Description: "SSE 事件流（baseline/changes/state）",
+				Content: map[string]*huma.MediaType{
+					"text/event-stream": {Schema: &huma.Schema{Type: huma.TypeString}},
+				},
+			},
+		},
+	}, a.webmailEvents)
+
+	huma.Register(humaAPI, huma.Operation{
+		OperationID: "webmail-identities-list",
+		Method:      http.MethodGet,
+		Path:        "/api/mail/webmail/identities",
+		Summary:     "Webmail 发件身份",
+		Tags:        []string{"mail", "webmail"},
+		Middlewares: noStore,
+		Errors:      []int{401, 403, 404, 409, 502, 503},
+	}, a.webmailIdentities)
+}
+
+// ---------------------------------------------------------------------------
+// Inputs / outputs
+// ---------------------------------------------------------------------------
+
+type webmailSessionOutput struct {
+	Body webmail.SessionInfo
+}
+
+type webmailMailboxesOutput struct {
+	Body webmail.MailboxList
+}
+
+type webmailEmailsInput struct {
+	Mailbox  string `query:"mailbox" maxLength:"256" doc:"JMAP mailbox id；为空时默认收件箱"`
+	Position int    `query:"position" default:"0" minimum:"0"`
+	Limit    int    `query:"limit" default:"25" minimum:"1" maximum:"100"`
+	Search   string `query:"search" maxLength:"500"`
+	Thread   string `query:"thread" maxLength:"256"`
+}
+
+type webmailEmailsOutput struct {
+	Body webmail.EmailList
+}
+
+type webmailEmailInput struct {
+	ID string `path:"id" maxLength:"256"`
+}
+
+type webmailEmailOutput struct {
+	Body webmail.EmailDetail
+}
+
+type webmailKeywordsInput struct {
+	ID   string `path:"id" maxLength:"256"`
+	Body struct {
+		Keywords map[string]bool `json:"keywords,omitempty" doc:"关键字白名单：$seen/$flagged"`
+		Keyword  string          `json:"keyword,omitempty" maxLength:"32" doc:"单关键字形式"`
+		Value    *bool           `json:"value,omitempty" doc:"单关键字形式的布尔值，缺省 true"`
+	}
+}
+
+type webmailKeywordsOutput struct {
+	Body struct {
+		EmailID  string          `json:"emailId"`
+		Keywords map[string]bool `json:"keywords"`
+	}
+}
+
+type webmailMoveInput struct {
+	ID   string `path:"id" maxLength:"256"`
+	Body struct {
+		MailboxID string `json:"mailboxId" maxLength:"256"`
+	}
+}
+
+type webmailOKOutput struct {
+	Body struct {
+		OK      bool   `json:"ok"`
+		EmailID string `json:"emailId,omitempty"`
+	}
+}
+
+type webmailSendInput struct {
+	IdempotencyKey string `header:"Idempotency-Key" maxLength:"128" doc:"幂等键；缺省时使用 body.requestId"`
+	Body           webmail.SendRequest
+}
+
+type webmailSendOutput struct {
+	Body webmail.SendResult
+}
+
+type webmailUploadInput struct {
+	Name string `query:"name" maxLength:"255" doc:"附件文件名"`
+	Type string `query:"type" maxLength:"200" doc:"附件 Content-Type"`
+	// RawBody is documented for the OpenAPI contract. Runtime uploads are
+	// intercepted by webmailUploadMiddleware before huma reads a body, so the
+	// 50 MB stream is never buffered in memory.
+	RawBody []byte `contentType:"application/octet-stream"`
+}
+
+type webmailUploadOutput struct {
+	Body webmail.UploadResult
+}
+
+type webmailAttachmentInput struct {
+	BlobID string `query:"blobId" required:"true" maxLength:"256"`
+	Name   string `query:"name" maxLength:"255"`
+	Type   string `query:"type" maxLength:"200"`
+	Inline bool   `query:"inline" doc:"内联图片白名单（png/jpeg/gif/webp）"`
+}
+
+type webmailEventsInput struct {
+	EmailState   string `query:"emailState" maxLength:"256" doc:"上次 Email state；与 mailboxState 同时提供时走 changes"`
+	MailboxState string `query:"mailboxState" maxLength:"256" doc:"上次 Mailbox state"`
+}
+
+type webmailIdentitiesOutput struct {
+	Body struct {
+		Items []webmail.Identity `json:"items"`
+	}
+}
+
+// ---------------------------------------------------------------------------
+// Handlers
+// ---------------------------------------------------------------------------
+
+func (a *api) webmailSession(ctx context.Context, _ *struct{}) (*webmailSessionOutput, error) {
+	mb, apiErr := a.webmailMailbox(ctx)
+	if apiErr != nil {
+		return nil, apiErr
+	}
+	info, err := a.webmail.SessionInfo(ctx, mb)
+	if err != nil {
+		return nil, a.webmailError("webmail session", err)
+	}
+	return &webmailSessionOutput{Body: *info}, nil
+}
+
+func (a *api) webmailMailboxes(ctx context.Context, _ *struct{}) (*webmailMailboxesOutput, error) {
+	mb, apiErr := a.webmailMailbox(ctx)
+	if apiErr != nil {
+		return nil, apiErr
+	}
+	list, err := a.webmail.Mailboxes(ctx, mb)
+	if err != nil {
+		return nil, a.webmailError("webmail mailboxes", err)
+	}
+	return &webmailMailboxesOutput{Body: *list}, nil
+}
+
+func (a *api) webmailEmails(ctx context.Context, in *webmailEmailsInput) (*webmailEmailsOutput, error) {
+	mb, apiErr := a.webmailMailbox(ctx)
+	if apiErr != nil {
+		return nil, apiErr
+	}
+	list, err := a.webmail.Emails(ctx, mb, webmail.EmailQuery{
+		MailboxID: in.Mailbox,
+		Position:  in.Position,
+		Limit:     in.Limit,
+		Search:    in.Search,
+		ThreadID:  in.Thread,
+	})
+	if err != nil {
+		return nil, a.webmailError("webmail emails", err)
+	}
+	return &webmailEmailsOutput{Body: *list}, nil
+}
+
+func (a *api) webmailEmail(ctx context.Context, in *webmailEmailInput) (*webmailEmailOutput, error) {
+	mb, apiErr := a.webmailMailbox(ctx)
+	if apiErr != nil {
+		return nil, apiErr
+	}
+	detail, err := a.webmail.Email(ctx, mb, in.ID)
+	if err != nil {
+		return nil, a.webmailError("webmail email", err)
+	}
+	return &webmailEmailOutput{Body: *detail}, nil
+}
+
+func (a *api) webmailKeywords(ctx context.Context, in *webmailKeywordsInput) (*webmailKeywordsOutput, error) {
+	mb, apiErr := a.webmailMailbox(ctx)
+	if apiErr != nil {
+		return nil, apiErr
+	}
+	changes := map[string]bool{}
+	for keyword, value := range in.Body.Keywords {
+		changes[keyword] = value
+	}
+	if in.Body.Keyword != "" {
+		if len(changes) > 0 {
+			return nil, apierr.New(http.StatusBadRequest, apierr.CodeWebmailInvalid, "keywords 与 keyword 只能二选一").
+				WithDetails(apierr.Detail{Message: "请使用 keywords 映射或单个 keyword", Location: "body"})
+		}
+		value := true
+		if in.Body.Value != nil {
+			value = *in.Body.Value
+		}
+		changes[in.Body.Keyword] = value
+	}
+	if len(changes) == 0 {
+		return nil, apierr.New(http.StatusBadRequest, apierr.CodeWebmailInvalid, "至少提供一个关键字").
+			WithDetails(apierr.Detail{Message: "支持 $seen/$flagged", Location: "body.keywords"})
+	}
+	if _, err := a.webmail.SetKeywords(ctx, mb, in.ID, changes); err != nil {
+		return nil, a.webmailError("webmail keywords", err)
+	}
+	var out webmailKeywordsOutput
+	out.Body.EmailID = in.ID
+	out.Body.Keywords = changes
+	return &out, nil
+}
+
+func (a *api) webmailMove(ctx context.Context, in *webmailMoveInput) (*webmailOKOutput, error) {
+	mb, apiErr := a.webmailMailbox(ctx)
+	if apiErr != nil {
+		return nil, apiErr
+	}
+	if strings.TrimSpace(in.Body.MailboxID) == "" {
+		return nil, apierr.New(http.StatusBadRequest, apierr.CodeWebmailInvalid, "mailboxId 必填").
+			WithDetails(apierr.Detail{Message: "目标邮箱不能为空", Location: "body.mailboxId"})
+	}
+	if err := a.webmail.Move(ctx, mb, in.ID, in.Body.MailboxID); err != nil {
+		return nil, a.webmailError("webmail move", err)
+	}
+	return &webmailOKOutput{Body: struct {
+		OK      bool   `json:"ok"`
+		EmailID string `json:"emailId,omitempty"`
+	}{OK: true, EmailID: in.ID}}, nil
+}
+
+func (a *api) webmailSend(ctx context.Context, in *webmailSendInput) (*webmailSendOutput, error) {
+	mb, apiErr := a.webmailMailbox(ctx)
+	if apiErr != nil {
+		return nil, apiErr
+	}
+	snap, _ := requireSession(ctx)
+	result, err := a.webmail.Send(ctx, mb, in.Body, in.IdempotencyKey, actorFrom(ctx, snap))
+	if err != nil {
+		return nil, a.webmailError("webmail send", err)
+	}
+	return &webmailSendOutput{Body: *result}, nil
+}
+
+func (a *api) webmailUpload(ctx context.Context, in *webmailUploadInput) (*webmailUploadOutput, error) {
+	mb, apiErr := a.webmailMailbox(ctx)
+	if apiErr != nil {
+		return nil, apiErr
+	}
+	result, err := a.webmail.Upload(ctx, mb, bytes.NewReader(in.RawBody), in.Type, in.Name, int64(len(in.RawBody)))
+	if err != nil {
+		return nil, a.webmailError("webmail upload", err)
+	}
+	return &webmailUploadOutput{Body: *result}, nil
+}
+
+func (a *api) webmailAttachment(ctx context.Context, in *webmailAttachmentInput) (*huma.StreamResponse, error) {
+	mb, apiErr := a.webmailMailbox(ctx)
+	if apiErr != nil {
+		return nil, apiErr
+	}
+	accept := "application/octet-stream"
+	if in.Type != "" {
+		accept = in.Type
+	}
+	resp, err := a.webmail.OpenAttachment(ctx, mb, in.BlobID, in.Name, accept)
+	if err != nil {
+		return nil, a.webmailError("webmail attachment", err)
+	}
+	contentType, disposition := attachmentHeaders(in.Inline, resp.Header.Get("Content-Type"), in.Type)
+	fileName := safeAttachmentName(in.Name)
+	contentLength := resp.ContentLength
+	return &huma.StreamResponse{Body: func(hctx huma.Context) {
+		defer resp.Body.Close()
+		hctx.SetHeader("Content-Type", contentType)
+		hctx.SetHeader("Content-Disposition", contentDisposition(disposition, fileName))
+		hctx.SetHeader("X-Content-Type-Options", "nosniff")
+		hctx.SetHeader("Cache-Control", "no-store")
+		hctx.SetHeader("Referrer-Policy", "no-referrer")
+		hctx.SetHeader("Content-Security-Policy", "default-src 'none'; sandbox")
+		if contentLength >= 0 {
+			hctx.SetHeader("Content-Length", strconv.FormatInt(contentLength, 10))
+		}
+		_, _ = io.Copy(hctx.BodyWriter(), resp.Body)
+	}}, nil
+}
+
+func (a *api) webmailEvents(ctx context.Context, in *webmailEventsInput) (*huma.StreamResponse, error) {
+	mb, apiErr := a.webmailMailbox(ctx)
+	if apiErr != nil {
+		return nil, apiErr
+	}
+	catchup, subscription, err := a.webmail.Subscribe(ctx, mb, in.EmailState, in.MailboxState)
+	if err != nil {
+		return nil, a.webmailError("webmail events", err)
+	}
+	return &huma.StreamResponse{Body: func(hctx huma.Context) {
+		defer subscription.Close()
+		hctx.SetHeader("Content-Type", "text/event-stream; charset=utf-8")
+		hctx.SetHeader("Cache-Control", "no-store")
+		hctx.SetHeader("X-Accel-Buffering", "no")
+		hctx.SetHeader("Referrer-Policy", "no-referrer")
+		writer := hctx.BodyWriter()
+		if _, err := io.WriteString(writer, "retry: 3000\n\n"); err != nil {
+			return
+		}
+		if err := writeSSE(writer, catchup.Event, catchup.Data); err != nil {
+			return
+		}
+		flushWriter(writer)
+		ticker := time.NewTicker(20 * time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-hctx.Context().Done():
+				return
+			case frame, ok := <-subscription.Events:
+				if !ok {
+					return
+				}
+				if err := writeSSE(writer, frame.Name, frame.Data); err != nil {
+					return
+				}
+				flushWriter(writer)
+			case <-ticker.C:
+				if _, err := io.WriteString(writer, ": ping\n\n"); err != nil {
+					return
+				}
+				flushWriter(writer)
+			}
+		}
+	}}, nil
+}
+
+func (a *api) webmailIdentities(ctx context.Context, _ *struct{}) (*webmailIdentitiesOutput, error) {
+	mb, apiErr := a.webmailMailbox(ctx)
+	if apiErr != nil {
+		return nil, apiErr
+	}
+	identities, err := a.webmail.Identities(ctx, mb)
+	if err != nil {
+		return nil, a.webmailError("webmail identities", err)
+	}
+	var out webmailIdentitiesOutput
+	out.Body.Items = identities
+	return &out, nil
+}
+
+// ---------------------------------------------------------------------------
+// Upload streaming middleware
+// ---------------------------------------------------------------------------
+
+// webmailUploadMiddleware intercepts POST /api/mail/webmail/attachments before
+// huma's JSON/body pipeline so a 50 MB attachment is streamed straight to JMAP
+// instead of being buffered (the api container is memory-capped). The huma
+// operation still exists for OpenAPI, session protection and CLI metadata.
+func (a *api) webmailUploadMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/api/mail/webmail/attachments" {
+			next.ServeHTTP(w, r)
+			return
+		}
+		a.handleWebmailUpload(w, r)
+	})
+}
+
+// webmailAccountParamGuard rejects a client-supplied accountId on every
+// webmail route. The BFF resolves the account from the session only.
+func webmailAccountParamGuard(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/api/mail/webmail/") && r.URL.Query().Get("accountId") != "" {
+			apierr.Write(w, apierr.New(http.StatusBadRequest, apierr.CodeWebmailInvalid, "不接受客户端指定账号").
+				WithHint("账号由登录会话绑定，Webmail 只访问当前账号的邮箱"))
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func (a *api) handleWebmailUpload(w http.ResponseWriter, r *http.Request) {
+	snap, ok := SessionFromContext(r.Context())
+	if !ok {
+		apierr.Write(w, apierr.New(http.StatusUnauthorized, apierr.CodeUnauthenticated, "请先登录"))
+		return
+	}
+	if a.webmail == nil || !a.webmail.Enabled() {
+		apierr.Write(w, webmailUnavailable())
+		return
+	}
+	mb, err := a.webmail.Resolve(r.Context(), snap.AccountID)
+	if err != nil {
+		apierr.Write(w, a.webmailError("webmail upload resolve", err))
+		return
+	}
+	if r.ContentLength > webmail.MaxUploadBytes {
+		apierr.Write(w, apierr.New(http.StatusRequestEntityTooLarge, apierr.CodeWebmailTooLarge, "附件超过 50 MB"))
+		return
+	}
+	name := r.URL.Query().Get("name")
+	contentType := r.URL.Query().Get("type")
+	if contentType == "" {
+		contentType = r.Header.Get("Content-Type")
+	}
+	body := http.MaxBytesReader(w, r.Body, webmail.MaxUploadBytes+1)
+	result, err := a.webmail.Upload(r.Context(), mb, body, contentType, name, r.ContentLength)
+	if err != nil {
+		apierr.Write(w, a.webmailError("webmail upload", err))
+		return
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusOK)
+	_ = json.NewEncoder(w).Encode(result)
+}
+
+// ---------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------
+
+func (a *api) webmailMailbox(ctx context.Context) (*mail.Mailbox, *apierr.Error) {
+	if a.webmail == nil || !a.webmail.Enabled() {
+		return nil, webmailUnavailable()
+	}
+	snap, apiErr := requireSession(ctx)
+	if apiErr != nil {
+		return nil, apiErr
+	}
+	mb, err := a.webmail.Resolve(ctx, snap.AccountID)
+	if err != nil {
+		return nil, a.webmailError("webmail resolve", err)
+	}
+	return mb, nil
+}
+
+func webmailUnavailable() *apierr.Error {
+	return apierr.New(http.StatusServiceUnavailable, apierr.CodeWebmailUnavailable, "Webmail 服务未配置或暂不可用").
+		WithHint("MAIL_ENGINE_URL / MAIL_ADMIN_PASSWORD 未配置，或邮件引擎未启动").
+		WithAction("请检查邮件服务部署")
+}
+
+func (a *api) webmailError(op string, err error) *apierr.Error {
+	var validation *webmail.ValidationError
+	if errors.As(err, &validation) {
+		return apierr.New(http.StatusBadRequest, apierr.CodeWebmailInvalid, "Webmail 请求参数不合法").
+			WithDetails(apierr.Detail{Message: validation.Message, Location: validation.Field})
+	}
+	switch {
+	case errors.Is(err, webmail.ErrDisabled):
+		return webmailUnavailable()
+	case errors.Is(err, webmail.ErrNoMailbox):
+		return apierr.New(http.StatusNotFound, apierr.CodeWebmailMailboxMissing, "当前账号还没有工作邮箱").
+			WithHint("管理员开通后会自动出现").WithAction("请联系管理员开通")
+	case errors.Is(err, webmail.ErrMailboxPending):
+		return apierr.New(http.StatusConflict, apierr.CodeWebmailMailboxPending, "邮箱正在开通中，请稍后再试")
+	case errors.Is(err, webmail.ErrMailboxSuspended):
+		return apierr.New(http.StatusConflict, apierr.CodeWebmailMailboxPending, "邮箱已停用").
+			WithAction("请联系管理员恢复")
+	case errors.Is(err, webmail.ErrMailboxRoleMissing):
+		return apierr.New(http.StatusConflict, apierr.CodeWebmailMailboxMissing, "邮箱缺少必要的系统文件夹").
+			WithHint("草稿箱或已发送文件夹不存在")
+	case errors.Is(err, webmail.ErrForbidden):
+		return apierr.New(http.StatusForbidden, apierr.CodeWebmailForbidden, "工作邮箱能力未开通").
+			WithHint("账号缺少 mail.basic 能力").WithAction("请联系管理员")
+	case errors.Is(err, webmail.ErrAccountInvalid):
+		return apierr.New(http.StatusConflict, apierr.CodeWebmailAccountInvalid, "邮箱地址无法用于 Webmail").
+			WithHint("控制面邮箱地址不满足安全校验，请联系管理员")
+	case errors.Is(err, webmail.ErrNotFound):
+		return apierr.New(http.StatusNotFound, apierr.CodeWebmailNotFound, "邮件或邮箱不存在")
+	case errors.Is(err, webmail.ErrInvalid):
+		return apierr.New(http.StatusBadRequest, apierr.CodeWebmailInvalid, "Webmail 请求参数不合法")
+	case errors.Is(err, webmail.ErrTooLarge):
+		return apierr.New(http.StatusRequestEntityTooLarge, apierr.CodeWebmailTooLarge, "内容超过允许大小").
+			WithHint("单附件/单封附件合计上限 50 MB")
+	case errors.Is(err, webmail.ErrRateLimited):
+		return apierr.New(http.StatusTooManyRequests, apierr.CodeWebmailRateLimited, "邮件引擎繁忙，请稍后重试")
+	case errors.Is(err, webmail.ErrAuth):
+		return apierr.New(http.StatusBadGateway, apierr.CodeWebmailAuth, "邮件引擎鉴权失败").
+			WithHint("MAIL_ADMIN_USER / MAIL_ADMIN_PASSWORD 或 Impersonate 权限可能已变更").
+			WithAction("请联系管理员检查邮件引擎配置")
+	case errors.Is(err, webmail.ErrSendFailed):
+		return apierr.New(http.StatusBadGateway, apierr.CodeWebmailSendFailed, "邮件提交失败，请稍后重试")
+	case errors.Is(err, webmail.ErrUpstream):
+		return apierr.New(http.StatusBadGateway, apierr.CodeWebmailUpstream, "邮件引擎暂时不可用，请稍后重试")
+	default:
+		if a != nil && a.logger != nil {
+			a.logger.Error("webmail: "+op, "error", err)
+		}
+		return apierr.New(http.StatusInternalServerError, apierr.CodeWebmailUpstream, "邮箱服务暂时不可用，请稍后重试")
+	}
+}
+
+func writeSSE(w io.Writer, event string, data any) error {
+	payload, err := json.Marshal(data)
+	if err != nil {
+		return err
+	}
+	if event != "" {
+		if _, err := fmt.Fprintf(w, "event: %s\n", event); err != nil {
+			return err
+		}
+	}
+	_, err = fmt.Fprintf(w, "data: %s\n\n", payload)
+	return err
+}
+
+func flushWriter(w io.Writer) {
+	if flusher, ok := w.(http.Flusher); ok {
+		flusher.Flush()
+	}
+}
+
+func attachmentHeaders(inline bool, upstreamType, requestedType string) (contentType, disposition string) {
+	if inline {
+		for _, candidate := range []string{requestedType, upstreamType} {
+			mediaType, _, err := mime.ParseMediaType(candidate)
+			if err != nil {
+				continue
+			}
+			switch strings.ToLower(mediaType) {
+			case "image/png", "image/jpeg", "image/gif", "image/webp":
+				return mediaType, "inline"
+			}
+		}
+	}
+	return "application/octet-stream", "attachment"
+}
+
+func safeAttachmentName(name string) string {
+	name = strings.ReplaceAll(name, "\x00", "")
+	name = strings.ReplaceAll(name, "\r", "")
+	name = strings.ReplaceAll(name, "\n", "")
+	name = strings.ReplaceAll(name, "/", "_")
+	name = strings.ReplaceAll(name, "\\", "_")
+	name = strings.TrimSpace(name)
+	if name == "" || name == "." || name == ".." {
+		return "attachment"
+	}
+	runes := []rune(name)
+	if len(runes) > 180 {
+		name = string(runes[:180])
+	}
+	return name
+}
+
+func contentDisposition(disposition, name string) string {
+	fallback := strings.Map(func(r rune) rune {
+		if r >= 0x20 && r < 0x7f && r != '"' && r != '\\' {
+			return r
+		}
+		return '_'
+	}, name)
+	encoded := url.PathEscape(name)
+	encoded = strings.ReplaceAll(encoded, "'", "%27")
+	encoded = strings.ReplaceAll(encoded, "*", "%2A")
+	return fmt.Sprintf(`%s; filename="%s"; filename*=UTF-8''%s`, disposition, fallback, encoded)
+}

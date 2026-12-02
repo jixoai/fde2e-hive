@@ -277,6 +277,23 @@
         ],
         "type": "object"
       },
+      "AddressInput": {
+        "additionalProperties": false,
+        "properties": {
+          "email": {
+            "maxLength": 320,
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 128,
+            "type": "string"
+          }
+        },
+        "required": [
+          "email"
+        ],
+        "type": "object"
+      },
       "AdminAccountBanInputBody": {
         "additionalProperties": false,
         "properties": {
@@ -2269,6 +2286,73 @@
         ],
         "type": "object"
       },
+      "Attachment": {
+        "additionalProperties": false,
+        "properties": {
+          "blobId": {
+            "type": "string"
+          },
+          "charset": {
+            "type": "string"
+          },
+          "cid": {
+            "type": "string"
+          },
+          "disposition": {
+            "type": "string"
+          },
+          "downloadUrl": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "partId": {
+            "type": "string"
+          },
+          "size": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "type": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "blobId",
+          "name",
+          "type",
+          "size",
+          "downloadUrl"
+        ],
+        "type": "object"
+      },
+      "AttachmentInput": {
+        "additionalProperties": false,
+        "properties": {
+          "blobId": {
+            "maxLength": 256,
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 255,
+            "type": "string"
+          },
+          "size": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": {
+            "maxLength": 200,
+            "type": "string"
+          }
+        },
+        "required": [
+          "blobId"
+        ],
+        "type": "object"
+      },
       "AuditActorDTO": {
         "additionalProperties": false,
         "properties": {
@@ -3021,6 +3105,26 @@
         ],
         "type": "object"
       },
+      "DeliveryStatus": {
+        "additionalProperties": false,
+        "properties": {
+          "delivered": {
+            "type": "string"
+          },
+          "displayed": {
+            "type": "string"
+          },
+          "smtpReply": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "delivered",
+          "smtpReply",
+          "displayed"
+        ],
+        "type": "object"
+      },
       "Detail": {
         "additionalProperties": false,
         "properties": {
@@ -3035,6 +3139,177 @@
         },
         "required": [
           "message"
+        ],
+        "type": "object"
+      },
+      "EmailAddress": {
+        "additionalProperties": false,
+        "properties": {
+          "email": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "email"
+        ],
+        "type": "object"
+      },
+      "EmailDetail": {
+        "additionalProperties": false,
+        "properties": {
+          "attachments": {
+            "items": {
+              "$ref": "#/components/schemas/Attachment"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "bcc": {
+            "items": {
+              "$ref": "#/components/schemas/EmailAddress"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "cc": {
+            "items": {
+              "$ref": "#/components/schemas/EmailAddress"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "from": {
+            "items": {
+              "$ref": "#/components/schemas/EmailAddress"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "hasAttachment": {
+            "type": "boolean"
+          },
+          "html": {
+            "type": "string"
+          },
+          "htmlTruncated": {
+            "type": "boolean"
+          },
+          "id": {
+            "type": "string"
+          },
+          "inReplyTo": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "keywords": {
+            "additionalProperties": {
+              "type": "boolean"
+            },
+            "type": "object"
+          },
+          "mailboxIds": {
+            "additionalProperties": {
+              "type": "boolean"
+            },
+            "type": "object"
+          },
+          "messageId": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "preview": {
+            "type": "string"
+          },
+          "receivedAt": {
+            "type": "string"
+          },
+          "references": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "remoteImagesBlocked": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "replyTo": {
+            "items": {
+              "$ref": "#/components/schemas/EmailAddress"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "sentAt": {
+            "type": "string"
+          },
+          "size": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "subject": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          },
+          "threadId": {
+            "type": "string"
+          },
+          "to": {
+            "items": {
+              "$ref": "#/components/schemas/EmailAddress"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "threadId",
+          "mailboxIds",
+          "keywords",
+          "size",
+          "receivedAt",
+          "subject",
+          "preview",
+          "hasAttachment",
+          "from",
+          "to",
+          "text",
+          "html",
+          "htmlTruncated",
+          "remoteImagesBlocked",
+          "attachments"
         ],
         "type": "object"
       },
@@ -3078,6 +3353,47 @@
         ],
         "type": "object"
       },
+      "EmailList": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/EmailSummary"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "limit": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "position": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "queryState": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          },
+          "total": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "position",
+          "limit",
+          "queryState",
+          "state"
+        ],
+        "type": "object"
+      },
       "EmailStartInputBody": {
         "additionalProperties": false,
         "properties": {
@@ -3109,6 +3425,98 @@
         "required": [
           "ok",
           "expiresInSeconds"
+        ],
+        "type": "object"
+      },
+      "EmailSummary": {
+        "additionalProperties": false,
+        "properties": {
+          "bcc": {
+            "items": {
+              "$ref": "#/components/schemas/EmailAddress"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "cc": {
+            "items": {
+              "$ref": "#/components/schemas/EmailAddress"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "from": {
+            "items": {
+              "$ref": "#/components/schemas/EmailAddress"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "hasAttachment": {
+            "type": "boolean"
+          },
+          "id": {
+            "type": "string"
+          },
+          "keywords": {
+            "additionalProperties": {
+              "type": "boolean"
+            },
+            "type": "object"
+          },
+          "mailboxIds": {
+            "additionalProperties": {
+              "type": "boolean"
+            },
+            "type": "object"
+          },
+          "preview": {
+            "type": "string"
+          },
+          "receivedAt": {
+            "type": "string"
+          },
+          "sentAt": {
+            "type": "string"
+          },
+          "size": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "subject": {
+            "type": "string"
+          },
+          "threadId": {
+            "type": "string"
+          },
+          "to": {
+            "items": {
+              "$ref": "#/components/schemas/EmailAddress"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "threadId",
+          "mailboxIds",
+          "keywords",
+          "size",
+          "receivedAt",
+          "subject",
+          "preview",
+          "hasAttachment",
+          "from",
+          "to"
         ],
         "type": "object"
       },
@@ -3903,7 +4311,19 @@
               "E_MAIL_NOT_FOUND",
               "E_MAIL_ADDRESS_CONFLICT",
               "E_MAIL_PENDING",
-              "E_MAIL_ENGINE_UNAVAILABLE"
+              "E_MAIL_ENGINE_UNAVAILABLE",
+              "E_WEBMAIL_UNAVAILABLE",
+              "E_WEBMAIL_MAILBOX_MISSING",
+              "E_WEBMAIL_MAILBOX_PENDING",
+              "E_WEBMAIL_FORBIDDEN",
+              "E_WEBMAIL_ACCOUNT_INVALID",
+              "E_WEBMAIL_NOT_FOUND",
+              "E_WEBMAIL_INVALID",
+              "E_WEBMAIL_TOO_LARGE",
+              "E_WEBMAIL_RATE_LIMITED",
+              "E_WEBMAIL_AUTH",
+              "E_WEBMAIL_UPSTREAM",
+              "E_WEBMAIL_SEND_FAILED"
             ],
             "type": "string"
           },
@@ -3992,6 +4412,54 @@
           "relayOk",
           "pendingJobs",
           "failedJobs"
+        ],
+        "type": "object"
+      },
+      "Identity": {
+        "additionalProperties": false,
+        "properties": {
+          "bcc": {
+            "items": {
+              "$ref": "#/components/schemas/EmailAddress"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "email": {
+            "type": "string"
+          },
+          "htmlSignature": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "mayDelete": {
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string"
+          },
+          "replyTo": {
+            "items": {
+              "$ref": "#/components/schemas/EmailAddress"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "textSignature": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "email",
+          "mayDelete"
         ],
         "type": "object"
       },
@@ -4472,6 +4940,91 @@
         ],
         "type": "object"
       },
+      "MailboxInfo": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "isSubscribed": {
+            "type": "boolean"
+          },
+          "mayAddItems": {
+            "type": "boolean"
+          },
+          "mayReadItems": {
+            "type": "boolean"
+          },
+          "mayRemoveItems": {
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string"
+          },
+          "parentId": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string"
+          },
+          "sortOrder": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "totalEmails": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "totalThreads": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "unreadEmails": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "unreadThreads": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "sortOrder",
+          "totalEmails",
+          "unreadEmails",
+          "totalThreads",
+          "unreadThreads",
+          "mayReadItems",
+          "mayAddItems",
+          "mayRemoveItems",
+          "isSubscribed"
+        ],
+        "type": "object"
+      },
+      "MailboxList": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/MailboxInfo"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "state": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "items",
+          "state"
+        ],
+        "type": "object"
+      },
       "MeResponse": {
         "additionalProperties": false,
         "properties": {
@@ -4692,6 +5245,224 @@
         },
         "required": [
           "ok"
+        ],
+        "type": "object"
+      },
+      "Quota": {
+        "additionalProperties": false,
+        "properties": {
+          "limitBytes": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "usedBytes": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "usedPercent": {
+            "format": "double",
+            "type": "number"
+          }
+        },
+        "required": [
+          "usedBytes",
+          "limitBytes",
+          "usedPercent"
+        ],
+        "type": "object"
+      },
+      "SendRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "accountId": {
+            "description": "不接受；账号由登录会话绑定",
+            "type": "string"
+          },
+          "address": {
+            "description": "不接受；邮箱地址由服务端解析",
+            "type": "string"
+          },
+          "attachments": {
+            "items": {
+              "$ref": "#/components/schemas/AttachmentInput"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "bcc": {
+            "items": {
+              "$ref": "#/components/schemas/AddressInput"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "cc": {
+            "items": {
+              "$ref": "#/components/schemas/AddressInput"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "html": {
+            "type": "string"
+          },
+          "identityId": {
+            "type": "string"
+          },
+          "inReplyTo": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "references": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "requestId": {
+            "type": "string"
+          },
+          "subject": {
+            "maxLength": 1000,
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          },
+          "to": {
+            "items": {
+              "$ref": "#/components/schemas/AddressInput"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "SendResult": {
+        "additionalProperties": false,
+        "properties": {
+          "deliveryStatus": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/DeliveryStatus"
+            },
+            "type": "object"
+          },
+          "duplicate": {
+            "type": "boolean"
+          },
+          "emailId": {
+            "type": "string"
+          },
+          "sent": {
+            "type": "boolean"
+          },
+          "sentError": {
+            "type": "string"
+          },
+          "submissionId": {
+            "type": "string"
+          },
+          "undoStatus": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "emailId",
+          "submissionId",
+          "sent",
+          "duplicate"
+        ],
+        "type": "object"
+      },
+      "SessionCapabilities": {
+        "additionalProperties": false,
+        "properties": {
+          "maxCallsInRequest": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "maxConcurrentRequests": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "maxSizeAttachmentsPerEmail": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "maxSizeRequest": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "maxSizeUpload": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "maxSizeUpload",
+          "maxSizeAttachmentsPerEmail",
+          "maxSizeRequest",
+          "maxConcurrentRequests",
+          "maxCallsInRequest"
+        ],
+        "type": "object"
+      },
+      "SessionInfo": {
+        "additionalProperties": false,
+        "properties": {
+          "address": {
+            "type": "string"
+          },
+          "capabilities": {
+            "$ref": "#/components/schemas/SessionCapabilities"
+          },
+          "displayName": {
+            "type": "string"
+          },
+          "followsHive": {
+            "type": "boolean"
+          },
+          "identity": {
+            "$ref": "#/components/schemas/Identity"
+          },
+          "quota": {
+            "$ref": "#/components/schemas/Quota"
+          },
+          "roles": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "address",
+          "displayName",
+          "status",
+          "followsHive",
+          "identity",
+          "roles",
+          "capabilities"
         ],
         "type": "object"
       },
@@ -5058,6 +5829,118 @@
             "type": "string"
           }
         },
+        "type": "object"
+      },
+      "UploadResult": {
+        "additionalProperties": false,
+        "properties": {
+          "blobId": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "size": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "type": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "blobId",
+          "name",
+          "type",
+          "size"
+        ],
+        "type": "object"
+      },
+      "WebmailIdentitiesOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/Identity"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "WebmailKeywordsInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "keyword": {
+            "description": "单关键字形式",
+            "maxLength": 32,
+            "type": "string"
+          },
+          "keywords": {
+            "additionalProperties": {
+              "type": "boolean"
+            },
+            "description": "关键字白名单：$seen/$flagged",
+            "type": "object"
+          },
+          "value": {
+            "description": "单关键字形式的布尔值，缺省 true",
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      },
+      "WebmailKeywordsOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "emailId": {
+            "type": "string"
+          },
+          "keywords": {
+            "additionalProperties": {
+              "type": "boolean"
+            },
+            "type": "object"
+          }
+        },
+        "required": [
+          "emailId",
+          "keywords"
+        ],
+        "type": "object"
+      },
+      "WebmailMoveInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "mailboxId": {
+            "maxLength": 256,
+            "type": "string"
+          }
+        },
+        "required": [
+          "mailboxId"
+        ],
+        "type": "object"
+      },
+      "WebmailOKOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "emailId": {
+            "type": "string"
+          },
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok"
+        ],
         "type": "object"
       },
       "WebrtcCredentialSummaryDTO": {
@@ -12964,6 +13847,1478 @@
         "summary": "重置我的邮箱密码",
         "tags": [
           "mail"
+        ],
+        "x-hive-audience": "browser",
+        "x-hive-destructive": false
+      }
+    },
+    "/api/mail/webmail/attachments": {
+      "get": {
+        "description": "流式代理 blob 下载；默认 attachment + octet-stream + nosniff。inline=1 仅对白名单图片返回原 MIME。",
+        "operationId": "webmail-attachment-get",
+        "parameters": [
+          {
+            "explode": false,
+            "in": "query",
+            "name": "blobId",
+            "required": true,
+            "schema": {
+              "maxLength": 256,
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "name",
+            "schema": {
+              "maxLength": 255,
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "type",
+            "schema": {
+              "maxLength": 200,
+              "type": "string"
+            }
+          },
+          {
+            "description": "内联图片白名单（png/jpeg/gif/webp）",
+            "explode": false,
+            "in": "query",
+            "name": "inline",
+            "schema": {
+              "description": "内联图片白名单（png/jpeg/gif/webp）",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "contentMediaType": "application/octet-stream",
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "附件字节流"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Gateway"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Webmail 下载附件",
+        "tags": [
+          "mail",
+          "webmail"
+        ],
+        "x-hive-audience": "browser",
+        "x-hive-destructive": false
+      },
+      "post": {
+        "description": "原始二进制流式上传到 JMAP blob，单附件上限 50 MB。?name= 文件名，?type= Content-Type。",
+        "operationId": "webmail-attachments-upload",
+        "parameters": [
+          {
+            "description": "附件文件名",
+            "explode": false,
+            "in": "query",
+            "name": "name",
+            "schema": {
+              "description": "附件文件名",
+              "maxLength": 255,
+              "type": "string"
+            }
+          },
+          {
+            "description": "附件 Content-Type",
+            "explode": false,
+            "in": "query",
+            "name": "type",
+            "schema": {
+              "description": "附件 Content-Type",
+              "maxLength": 200,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "contentMediaType": "application/octet-stream",
+                "format": "binary",
+                "type": "string"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UploadResult"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Request Entity Too Large"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Gateway"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Webmail 上传附件",
+        "tags": [
+          "mail",
+          "webmail"
+        ],
+        "x-hive-audience": "browser",
+        "x-hive-destructive": false
+      }
+    },
+    "/api/mail/webmail/emails": {
+      "get": {
+        "description": "按 mailbox/position/limit/search/thread 查询；mailbox 为空时默认收件箱，搜索时按全账号文本。",
+        "operationId": "webmail-emails-list",
+        "parameters": [
+          {
+            "description": "JMAP mailbox id；为空时默认收件箱",
+            "explode": false,
+            "in": "query",
+            "name": "mailbox",
+            "schema": {
+              "description": "JMAP mailbox id；为空时默认收件箱",
+              "maxLength": 256,
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "position",
+            "schema": {
+              "default": 0,
+              "format": "int64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "default": 25,
+              "format": "int64",
+              "maximum": 100,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "search",
+            "schema": {
+              "maxLength": 500,
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "thread",
+            "schema": {
+              "maxLength": 256,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmailList"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Gateway"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Webmail 邮件列表",
+        "tags": [
+          "mail",
+          "webmail"
+        ],
+        "x-hive-audience": "browser",
+        "x-hive-destructive": false
+      }
+    },
+    "/api/mail/webmail/emails/{id}": {
+      "get": {
+        "description": "返回 headers、sanitize 后的 HTML/纯文本与附件；HTML 已移除脚本/事件/样式，默认阻止远程图片。",
+        "operationId": "webmail-email-get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "maxLength": 256,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmailDetail"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Gateway"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Webmail 读信",
+        "tags": [
+          "mail",
+          "webmail"
+        ],
+        "x-hive-audience": "browser",
+        "x-hive-destructive": false
+      }
+    },
+    "/api/mail/webmail/emails/{id}/keywords": {
+      "post": {
+        "description": "只接受 $seen 与 $flagged 两个关键字。",
+        "operationId": "webmail-email-keywords",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "maxLength": 256,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WebmailKeywordsInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebmailKeywordsOutputBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Gateway"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Webmail 标记已读/星标",
+        "tags": [
+          "mail",
+          "webmail"
+        ],
+        "x-hive-audience": "browser",
+        "x-hive-destructive": false
+      }
+    },
+    "/api/mail/webmail/emails/{id}/move": {
+      "post": {
+        "description": "目标 mailbox 必须属于当前账号。",
+        "operationId": "webmail-email-move",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "maxLength": 256,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WebmailMoveInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebmailOKOutputBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Gateway"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Webmail 移动邮件",
+        "tags": [
+          "mail",
+          "webmail"
+        ],
+        "x-hive-audience": "browser",
+        "x-hive-destructive": false
+      }
+    },
+    "/api/mail/webmail/events": {
+      "get": {
+        "description": "转发目标邮箱的 StateChange；首帧为 baseline（无游标）或 changes（带 emailState+mailboxState）。每 20s 心跳。",
+        "operationId": "webmail-events",
+        "parameters": [
+          {
+            "description": "上次 Email state；与 mailboxState 同时提供时走 changes",
+            "explode": false,
+            "in": "query",
+            "name": "emailState",
+            "schema": {
+              "description": "上次 Email state；与 mailboxState 同时提供时走 changes",
+              "maxLength": 256,
+              "type": "string"
+            }
+          },
+          {
+            "description": "上次 Mailbox state",
+            "explode": false,
+            "in": "query",
+            "name": "mailboxState",
+            "schema": {
+              "description": "上次 Mailbox state",
+              "maxLength": 256,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "SSE 事件流（baseline/changes/state）"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Gateway"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Webmail SSE 事件流",
+        "tags": [
+          "mail",
+          "webmail"
+        ],
+        "x-hive-audience": "browser",
+        "x-hive-destructive": false
+      }
+    },
+    "/api/mail/webmail/identities": {
+      "get": {
+        "operationId": "webmail-identities-list",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebmailIdentitiesOutputBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Gateway"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Webmail 发件身份",
+        "tags": [
+          "mail",
+          "webmail"
+        ],
+        "x-hive-audience": "browser",
+        "x-hive-destructive": false
+      }
+    },
+    "/api/mail/webmail/mailboxes": {
+      "get": {
+        "operationId": "webmail-mailboxes-list",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MailboxList"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Gateway"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Webmail 邮箱列表",
+        "tags": [
+          "mail",
+          "webmail"
+        ],
+        "x-hive-audience": "browser",
+        "x-hive-destructive": false
+      }
+    },
+    "/api/mail/webmail/send": {
+      "post": {
+        "description": "Email/set 草稿 → EmailSubmission/set → 显式写入 Sent。Idempotency-Key 或 requestId 保证重试不重复发送；响应透出 deliveryStatus.smtpReply。",
+        "operationId": "webmail-send",
+        "parameters": [
+          {
+            "description": "幂等键；缺省时使用 body.requestId",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "schema": {
+              "description": "幂等键；缺省时使用 body.requestId",
+              "maxLength": 128,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SendRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SendResult"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Request Entity Too Large"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Gateway"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Webmail 发送",
+        "tags": [
+          "mail",
+          "webmail"
+        ],
+        "x-hive-audience": "browser",
+        "x-hive-destructive": false
+      }
+    },
+    "/api/mail/webmail/session": {
+      "get": {
+        "description": "返回当前账号唯一邮箱的地址、配额、状态、身份与能力限制。目标地址只由服务端控制面解析。",
+        "operationId": "webmail-session-get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionInfo"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Gateway"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Webmail 会话",
+        "tags": [
+          "mail",
+          "webmail"
         ],
         "x-hive-audience": "browser",
         "x-hive-destructive": false

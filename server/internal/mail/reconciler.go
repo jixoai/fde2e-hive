@@ -521,7 +521,7 @@ func (s *Service) CreateAlias(ctx context.Context, p CreateAliasParams) (*Alias,
 	if _, err := tx.Exec(ctx, `INSERT INTO mail_jobs (action, mailbox_id) VALUES ('alias_sync',$1::uuid) ON CONFLICT DO NOTHING`, p.MailboxID); err != nil {
 		return nil, fmt.Errorf("mail: enqueue alias sync: %w", err)
 	}
-	if err := s.writeAuditTarget(ctx, tx, p.Actor, "mail_alias", "mail.alias.create", "新增邮箱别名："+address+" → "+mailbox.Address, id, map[string]any{
+	if err := s.writeAuditTarget(ctx, tx, p.Actor, "mail_alias", "mail.alias.create", "新增邮箱别名："+address+" → "+mailbox.Address, id, audit.SeverityInfo, map[string]any{
 		"address": address, "mailboxId": p.MailboxID,
 	}); err != nil {
 		return nil, err
@@ -558,7 +558,7 @@ func (s *Service) DeleteAlias(ctx context.Context, id string, actor Actor) error
 	if _, err := tx.Exec(ctx, `INSERT INTO mail_jobs (action, mailbox_id) VALUES ('alias_sync',$1::uuid) ON CONFLICT DO NOTHING`, current.MailboxID); err != nil {
 		return fmt.Errorf("mail: enqueue alias sync: %w", err)
 	}
-	if err := s.writeAuditTarget(ctx, tx, actor, "mail_alias", "mail.alias.delete", "删除邮箱别名："+current.Address, id, map[string]any{
+	if err := s.writeAuditTarget(ctx, tx, actor, "mail_alias", "mail.alias.delete", "删除邮箱别名："+current.Address, id, audit.SeverityInfo, map[string]any{
 		"address": current.Address, "mailboxId": current.MailboxID,
 	}); err != nil {
 		return err
@@ -595,10 +595,10 @@ func grantMailCapability(ctx context.Context, db DB, accountID string) error {
 }
 
 func (s *Service) writeAudit(ctx context.Context, db DB, actor Actor, eventType, summary, targetID string, meta map[string]any) error {
-	return s.writeAuditTarget(ctx, db, actor, "mailbox", eventType, summary, targetID, meta)
+	return s.writeAuditTarget(ctx, db, actor, "mailbox", eventType, summary, targetID, audit.SeverityInfo, meta)
 }
 
-func (s *Service) writeAuditTarget(ctx context.Context, db DB, actor Actor, targetKind, eventType, summary, targetID string, meta map[string]any) error {
+func (s *Service) writeAuditTarget(ctx context.Context, db DB, actor Actor, targetKind, eventType, summary, targetID, severity string, meta map[string]any) error {
 	name := strings.TrimSpace(actor.Name)
 	if name == "" {
 		name = "system"
@@ -610,7 +610,7 @@ func (s *Service) writeAuditTarget(ctx context.Context, db DB, actor Actor, targ
 		TargetKind: targetKind,
 		TargetID:   &targetID,
 		Summary:    summary,
-		Severity:   audit.SeverityInfo,
+		Severity:   severity,
 		IP:         actor.IP,
 		UserAgent:  actor.UserAgent,
 		Meta:       meta,
@@ -620,7 +620,7 @@ func (s *Service) writeAuditTarget(ctx context.Context, db DB, actor Actor, targ
 // RecordReconcile records an admin-triggered outbox pass.
 func (s *Service) RecordReconcile(ctx context.Context, actor Actor) {
 	if err := s.writeAuditTarget(ctx, s.pool, actor, "mail_control",
-		"mail.reconcile.run", "手动触发邮件同步", "reconcile", map[string]any{"source": "admin"}); err != nil {
+		"mail.reconcile.run", "手动触发邮件同步", "reconcile", audit.SeverityInfo, map[string]any{"source": "admin"}); err != nil {
 		s.log.Warn("mail: reconcile audit failed", "error", err)
 	}
 }
@@ -645,7 +645,7 @@ func (s *Service) RetryFailedJobs(ctx context.Context, mailboxID string, actor A
 		target = mailboxID
 	}
 	if err := s.writeAuditTarget(ctx, s.pool, actor, "mail_control",
-		"mail.jobs.retry", "重试失败邮件任务", target, map[string]any{"retried": count}); err != nil {
+		"mail.jobs.retry", "重试失败邮件任务", target, audit.SeverityInfo, map[string]any{"retried": count}); err != nil {
 		s.log.Warn("mail: retry audit failed", "error", err)
 	}
 	return count, nil

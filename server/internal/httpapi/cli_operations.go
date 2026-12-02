@@ -148,6 +148,19 @@ var cliOperations = map[string]cliOperation{
 	"admin-mail-reconcile":           {Audience: cliAudienceBrowser},
 	"admin-mail-health":              {Audience: cliAudienceBrowser},
 	"admin-mail-jobs-retry":          {Audience: cliAudienceBrowser},
+
+	// webmail (browser-only: the browser session is the sole account authority)
+	"webmail-session-get":        {Audience: cliAudienceBrowser},
+	"webmail-mailboxes-list":     {Audience: cliAudienceBrowser},
+	"webmail-emails-list":        {Audience: cliAudienceBrowser},
+	"webmail-email-get":          {Audience: cliAudienceBrowser},
+	"webmail-email-keywords":     {Audience: cliAudienceBrowser},
+	"webmail-email-move":         {Audience: cliAudienceBrowser},
+	"webmail-send":               {Audience: cliAudienceBrowser},
+	"webmail-attachments-upload": {Audience: cliAudienceBrowser},
+	"webmail-attachment-get":     {Audience: cliAudienceBrowser},
+	"webmail-events":             {Audience: cliAudienceBrowser},
+	"webmail-identities-list":    {Audience: cliAudienceBrowser},
 }
 
 // applyCLIOperations stamps x-hive-* extensions onto every registered
