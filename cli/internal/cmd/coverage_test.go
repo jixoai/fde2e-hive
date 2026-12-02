@@ -94,6 +94,21 @@ var excludedOperations = map[string]string{
 	"POST /api/auth/register/open":      "浏览器会话面：注册是网页流程",
 	"GET /api/auth/registration-policy": "浏览器会话面：注册策略由网页读取",
 	"GET /api/auth/username-available":  "浏览器会话面：注册表单实时校验",
+
+	"GET /api/mail/me":                              "控制台优先：工作邮箱自助页不在 CLI 投影内",
+	"POST /api/mail/me/password":                    "控制台优先：邮箱密码设置不在 CLI 投影内",
+	"GET /api/admin/mailboxes":                      "控制台优先：邮箱管理不在 CLI 投影内",
+	"POST /api/admin/mailboxes":                     "控制台优先：邮箱管理不在 CLI 投影内",
+	"GET /api/admin/mailboxes/{id}":                 "控制台优先：邮箱管理不在 CLI 投影内",
+	"PATCH /api/admin/mailboxes/{id}":               "控制台优先：邮箱管理不在 CLI 投影内",
+	"DELETE /api/admin/mailboxes/{id}":              "控制台优先：邮箱管理不在 CLI 投影内",
+	"POST /api/admin/mailboxes/{id}/reset-password": "控制台优先：邮箱密码管理不在 CLI 投影内",
+	"GET /api/admin/mail-aliases":                   "控制台优先：邮箱别名管理不在 CLI 投影内",
+	"POST /api/admin/mail-aliases":                  "控制台优先：邮箱别名管理不在 CLI 投影内",
+	"DELETE /api/admin/mail-aliases/{id}":           "控制台优先：邮箱别名管理不在 CLI 投影内",
+	"POST /api/admin/mail/reconcile":                "控制台优先：邮件运维不在 CLI 投影内",
+	"GET /api/admin/mail/health":                    "控制台优先：邮件运维不在 CLI 投影内",
+	"POST /api/admin/mail/jobs/retry":               "控制台优先：邮件运维不在 CLI 投影内",
 }
 
 // TestGeneratedTableFresh is the in-test drift gate: the committed table must
