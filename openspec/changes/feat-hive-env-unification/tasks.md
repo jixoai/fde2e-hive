@@ -17,11 +17,11 @@
 
 ## 2. 验证
 
-- [ ] 2.1 `bash deploy/hive/deploy-go.sh` 从干净 worktree 成功；服务器 env 为 0600；
-  `.env.pre-deploy` 备份存在
-- [ ] 2.2 用 `HIVE_ADMIN_USERNAME` + `HIVE_ADMIN_PASSWORD` 登录 `https://hive.fde2e.com/login` 200；
-  控制台可见管理员导航
-- [ ] 2.3 旧 env 回滚演练：把 `.env.pre-deploy` 恢复后 API 仍健康
+- [x] 2.1 `bash deploy/hive/deploy-go.sh` 从干净 worktree 成功；服务器 env 为 0600；
+  `.env.pre-deploy` 备份存在（2026-12-02 实测 tag go-202612021230）
+- [x] 2.2 用 `HIVE_ADMIN_USERNAME` + `HIVE_ADMIN_PASSWORD` 登录 `https://hive.fde2e.com/login` 200；
+  控制台可见管理员导航（实测 role=admin，mailboxes 200）
+- [x] 2.3 旧 env 回滚演练：把 `.env.pre-deploy` 恢复后 API 仍健康（healthz=200，随后恢复新 env，登录 200）
 - [x] 2.4 `git status`/`git diff --cached` 无 `.env`/secret；`hive-env-check` 通过
 - [x] 2.5 Go 测试、spec check、前端 typecheck、`openspec validate --strict` 全绿
 
