@@ -541,7 +541,7 @@ func TestOverviewAggregationShape(t *testing.T) {
 	// tunnel; 2 usable tokens + 1 expired + 1 revoked.
 	for i := 1; i <= 2; i++ {
 		if _, err := pool.Exec(ctx, `
-			INSERT INTO endpoints (account_id, label, fqdn, mode, protocol, target_url)
+			INSERT INTO tunnel_endpoints (account_id, label, fqdn, mode, protocol, target_url)
 			VALUES ($1::uuid, $2, $3, 'proxy', 'https', 'https://example.com')`,
 			accountID, fmt.Sprintf("d%d-%s", i, suffix), fmt.Sprintf("d%d-%s.example.test", i, suffix)); err != nil {
 			t.Fatalf("insert active proxy endpoint: %v", err)
@@ -549,13 +549,13 @@ func TestOverviewAggregationShape(t *testing.T) {
 	}
 	tunnelHash := session.HashToken("tunnel-" + suffix)
 	if _, err := pool.Exec(ctx, `
-		INSERT INTO endpoints (account_id, label, fqdn, mode, protocol, target_host, target_port, token_hash, expires_at)
+		INSERT INTO tunnel_endpoints (account_id, label, fqdn, mode, protocol, target_host, target_port, token_hash, expires_at)
 		VALUES ($1::uuid, $2, $3, 'tunnel', 'http', '127.0.0.1', 8080, $4, now() + interval '24 hours')`,
 		accountID, "live-"+suffix, "live-"+suffix+".example.test", tunnelHash); err != nil {
 		t.Fatalf("insert active tunnel endpoint: %v", err)
 	}
 	if _, err := pool.Exec(ctx, `
-		INSERT INTO endpoints (account_id, label, fqdn, mode, protocol, target_host, target_port, token_hash, status, expires_at, revoked_at)
+		INSERT INTO tunnel_endpoints (account_id, label, fqdn, mode, protocol, target_host, target_port, token_hash, status, expires_at, revoked_at)
 		VALUES ($1::uuid, $2, $3, 'tunnel', 'http', '127.0.0.1', 8080, $4, 'revoked', now() + interval '24 hours', now())`,
 		accountID, "revoked-"+suffix, "revoked-"+suffix+".example.test", session.HashToken("revoked-"+suffix)); err != nil {
 		t.Fatalf("insert revoked tunnel endpoint: %v", err)
@@ -608,10 +608,10 @@ func TestOverviewAggregationShape(t *testing.T) {
 
 	summary := body["summary"].(map[string]any)
 	wantCounts := map[string]float64{
-		"domainsActive":     2,
-		"tunnelsActive":     1,
-		"tokensActive":      2,
-		"capabilitiesCount": 1,
+		"proxyTunnelsActive":  2,
+		"clientTunnelsActive": 1,
+		"tokensActive":        2,
+		"capabilitiesCount":   1,
 	}
 	for key, want := range wantCounts {
 		if got := summary[key].(float64); got != want {
@@ -623,7 +623,7 @@ func TestOverviewAggregationShape(t *testing.T) {
 	if len(metrics) != 4 {
 		t.Fatalf("metrics length = %d, want 4", len(metrics))
 	}
-	wantMetrics := map[string]float64{"domains": 2, "tunnels": 1, "tokens": 2, "capabilities": 1}
+	wantMetrics := map[string]float64{"proxy-tunnels": 2, "client-tunnels": 1, "tokens": 2, "capabilities": 1}
 	for _, raw := range metrics {
 		metric := raw.(map[string]any)
 		key := metric["key"].(string)
@@ -664,8 +664,8 @@ func TestOverviewAggregationShape(t *testing.T) {
 
 	technical := body["technical"].(map[string]any)
 	counts := technical["counts"].(map[string]any)
-	if counts["domainsActive"].(float64) != 2 {
-		t.Errorf("technical.counts.domainsActive = %v, want 2", counts["domainsActive"])
+	if counts["proxyTunnelsActive"].(float64) != 2 {
+		t.Errorf("technical.counts.proxyTunnelsActive = %v, want 2", counts["proxyTunnelsActive"])
 	}
 	if _, ok := technical["generatedAt"].(string); !ok {
 		t.Errorf("technical.generatedAt missing: %v", technical)

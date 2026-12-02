@@ -62,7 +62,7 @@ export const CAPABILITY_STATE_LABEL: Readonly<Record<CapabilityState, string>> =
  */
 export const CAPABILITY_GROUPS: readonly CapabilityGroup[] = [
   { id: "domains", name: "域名" },
-  { id: "tunnels", name: "通道" },
+  { id: "tunnels", name: "隧道" },
   { id: "tokens", name: "令牌" },
   { id: "accounts", name: "账户" },
   { id: "audit", name: "审计" },
@@ -106,24 +106,24 @@ export const CAPABILITY_CATALOG: readonly CapabilityCatalogItem[] = [
   },
   {
     slug: "tunnels:read",
-    name: "查看通道",
+    name: "查看隧道",
     group: "tunnels",
     risk: "read",
-    description: "查看隧道状态、连接与流量统计",
+    description: "读取隧道列表、详情、连接配置与带宽分配",
   },
   {
     slug: "tunnels:write",
-    name: "管理通道",
+    name: "管理隧道",
     group: "tunnels",
     risk: "write",
-    description: "创建隧道、修改路由与鉴权配置",
+    description: "创建/修改隧道、轮换令牌与调整带宽分配",
   },
   {
-    slug: "tunnels:revoke",
-    name: "吊销通道",
+    slug: "tunnels:release",
+    name: "释放隧道",
     group: "tunnels",
     risk: "danger",
-    description: "立即断开连接并吊销隧道凭据",
+    description: "停用并释放隧道的公网地址与凭据，操作不可恢复",
   },
   {
     slug: "tokens:read",

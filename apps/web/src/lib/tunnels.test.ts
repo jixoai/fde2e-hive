@@ -1,17 +1,17 @@
-// FDE2E Hive web —— 接入点纯逻辑单测（格式化/校验/向导状态机/配额）
+// FDE2E Hive web —— 隧道纯逻辑单测（格式化/校验/向导状态机/配额）
 import { describe, expect, it } from "vitest";
 
-import type { Endpoint, EndpointsOptions } from "@/lib/api";
+import type { Tunnel, TunnelsOptions } from "@/lib/api";
 import { ApiError } from "@/lib/api";
 import {
   bandwidthIssue,
   buildCreateInput,
   createBandwidthDefault,
   createBandwidthMax,
-  ENDPOINT_STATUS_LABEL,
-  endpointErrorInfo,
-  endpointPublicAddress,
-  endpointTargetText,
+  TUNNEL_STATUS_LABEL,
+  tunnelErrorInfo,
+  tunnelPublicAddress,
+  tunnelTargetText,
   expiresLabel,
   formatBandwidth,
   frpcFileName,
@@ -35,16 +35,16 @@ import {
   tunnelProtocols,
   weightIssue,
   bandwidthImpact,
-  endpointBandwidthText,
-  endpointClientText,
-  endpointEffectiveKbps,
+  tunnelBandwidthText,
+  tunnelClientText,
+  tunnelEffectiveKbps,
   tunnelTargetHostIssue,
   tunnelTargetPortIssue,
   WIZARD_STEP_COUNT,
   wizardStepIssues,
-} from "@/lib/endpoints";
+} from "@/lib/tunnels";
 
-const OPTIONS: EndpointsOptions = {
+const OPTIONS: TunnelsOptions = {
   siteDomain: "site.fde2e.com",
   labelPattern: "^[a-z0-9][a-z0-9-]{1,30}$",
   maxLabelLength: 31,
@@ -74,7 +74,7 @@ const OPTIONS: EndpointsOptions = {
   example: "my-app-alice.site.fde2e.com",
 };
 
-function endpoint(overrides: Partial<Endpoint> = {}): Endpoint {
+function tunnelFixture(overrides: Partial<Tunnel> = {}): Tunnel {
   return {
     id: "e1",
     userId: "u1",
@@ -287,40 +287,40 @@ describe("过期与展示", () => {
   });
 
   it("目标列与公网地址（含 TCP 契约字段）", () => {
-    expect(endpointTargetText(endpoint())).toBe("api.example.com/base/");
+    expect(tunnelTargetText(tunnelFixture())).toBe("api.example.com/base/");
     expect(
-      endpointTargetText(
-        endpoint({ mode: "tunnel", protocol: "http", targetHost: "127.0.0.1", targetPort: 8788 }),
+      tunnelTargetText(
+        tunnelFixture({ mode: "tunnel", protocol: "http", targetHost: "127.0.0.1", targetPort: 8788 }),
       ),
     ).toBe("127.0.0.1:8788");
-    expect(endpointPublicAddress(endpoint())).toBe("https://my-app.site.fde2e.com");
+    expect(tunnelPublicAddress(tunnelFixture())).toBe("https://my-app.site.fde2e.com");
 
-    const tcp = endpoint({
+    const tcp = tunnelFixture({
       mode: "tunnel",
       protocol: "tcp",
       fqdn: "tcp-app.site.fde2e.com",
       publicUrl: "tcp://tunnel.fde2e.com:24001",
       remotePort: 24001,
     });
-    expect(endpointPublicAddress(tcp)).toBe("tcp://tunnel.fde2e.com:24001");
+    expect(tunnelPublicAddress(tcp)).toBe("tcp://tunnel.fde2e.com:24001");
     expect(
-      endpointPublicAddress({ ...tcp, publicUrl: null }, { serverAddr: "tunnel.fde2e.com" }),
+      tunnelPublicAddress({ ...tcp, publicUrl: null }, { serverAddr: "tunnel.fde2e.com" }),
     ).toBe("tcp://tunnel.fde2e.com:24001");
     /* 契约字段缺失时不拼假地址 */
     expect(
-      endpointPublicAddress({ ...tcp, publicUrl: null, remotePort: null }, { serverAddr: "x" }),
+      tunnelPublicAddress({ ...tcp, publicUrl: null, remotePort: null }, { serverAddr: "x" }),
     ).toBeNull();
   });
 
   it("frpc 文件名安全化", () => {
     expect(frpcFileName("My-App!")).toBe("frpc-my-app.toml");
-    expect(frpcFileName("")).toBe("frpc-endpoint.toml");
+    expect(frpcFileName("")).toBe("frpc-tunnel.toml");
   });
 
   it("状态标签覆盖三态", () => {
-    expect(ENDPOINT_STATUS_LABEL.active).toBe("生效中");
-    expect(ENDPOINT_STATUS_LABEL.revoked).toBe("已停用");
-    expect(ENDPOINT_STATUS_LABEL.expired).toBe("已过期");
+    expect(TUNNEL_STATUS_LABEL.active).toBe("生效中");
+    expect(TUNNEL_STATUS_LABEL.revoked).toBe("已停用");
+    expect(TUNNEL_STATUS_LABEL.expired).toBe("已过期");
   });
 });
 
@@ -419,15 +419,15 @@ describe("创建向导状态机", () => {
 
 describe("错误人话映射", () => {
   it("额度 409 / 校验 400 / 权限 403 / 503 各有下一步", () => {
-    const exhausted = endpointErrorInfo(
+    const exhausted = tunnelErrorInfo(
       new ApiError(409, "E_BANDWIDTH_EXHAUSTED", "额度不足"),
     );
     expect(exhausted.title).toContain("带宽");
     expect(exhausted.action).toContain("TURN");
 
-    expect(endpointErrorInfo(new ApiError(400, "E_VALIDATION", "bad")).title).toContain("校验");
-    expect(endpointErrorInfo(new ApiError(403, "E_FORBIDDEN", "no")).title).toContain("权限");
-    const unavailable = endpointErrorInfo(new ApiError(503, "E_UNAVAILABLE", "down"));
+    expect(tunnelErrorInfo(new ApiError(400, "E_VALIDATION", "bad")).title).toContain("校验");
+    expect(tunnelErrorInfo(new ApiError(403, "E_FORBIDDEN", "no")).title).toContain("权限");
+    const unavailable = tunnelErrorInfo(new ApiError(503, "E_UNAVAILABLE", "down"));
     expect(unavailable.title).toContain("不可用");
     expect(unavailable.code).toBe("E_UNAVAILABLE");
   });
@@ -435,26 +435,26 @@ describe("错误人话映射", () => {
 
 describe("带宽读数与影响预览（固定 / 弹性）", () => {
   it("列表读数：固定 4 Mbps / 弹性 ×2 · 当前约 5.3 Mbps", () => {
-    expect(endpointBandwidthText(endpoint())).toBe("固定 4 Mbps");
-    const elastic = endpoint({
+    expect(tunnelBandwidthText(tunnelFixture())).toBe("固定 4 Mbps");
+    const elastic = tunnelFixture({
       bandwidthMode: "elastic",
       bandwidthWeight: 2,
       bandwidthKbps: 0,
       effectiveBandwidthKbps: 5300,
     });
-    expect(endpointEffectiveKbps(elastic)).toBe(5300);
-    expect(endpointBandwidthText(elastic)).toBe("弹性 ×2 · 当前约 5.3 Mbps");
+    expect(tunnelEffectiveKbps(elastic)).toBe(5300);
+    expect(tunnelBandwidthText(elastic)).toBe("弹性 ×2 · 当前约 5.3 Mbps");
     expect(
-      endpointBandwidthText({ ...elastic, effectiveBandwidthKbps: 0 }),
+      tunnelBandwidthText({ ...elastic, effectiveBandwidthKbps: 0 }),
     ).toBe("弹性 ×2 · 当前无份额");
   });
 
   it("客户端形态：隧道＝FRPC（不是 HTTP），代理＝HTTP/HTTPS", () => {
-    expect(endpointClientText(endpoint({ mode: "tunnel", protocol: "http", client: "frpc" }))).toBe(
+    expect(tunnelClientText(tunnelFixture({ mode: "tunnel", protocol: "http", client: "frpc" }))).toBe(
       "FRPC",
     );
-    expect(endpointClientText(endpoint({ protocol: "https", client: "" }))).toBe("HTTPS");
-    expect(endpointClientText(endpoint({ protocol: "http", client: "" }))).toBe("HTTP");
+    expect(tunnelClientText(tunnelFixture({ protocol: "https", client: "" }))).toBe("HTTPS");
+    expect(tunnelClientText(tunnelFixture({ protocol: "http", client: "" }))).toBe("HTTP");
   });
 
   it("固定新建：划走额度，池变小；弹性新建：不占额度，按权重分池", () => {

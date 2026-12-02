@@ -83,7 +83,7 @@ iptables -A FORWARD -p tcp -d <frps容器IP> --dport 20000:20999 -j ACCEPT
 - `deploy-go.sh` 每次部署都会同步脚本/unit 并 `systemctl restart`，因此 recreate 后自动指向新 IP
 
 手工恢复：`sudo systemctl restart fde2e-hive-tcp-dnat`。`TUNNEL_TCP_ENABLED=true` 只有在
-DNAT 规则在位时才开启，否则用户会创建出连不通的接入点。
+DNAT 规则在位时才开启，否则用户会创建出连不通的隧道。
 
 宿主目录：
 

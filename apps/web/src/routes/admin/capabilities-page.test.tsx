@@ -37,12 +37,12 @@ const ACCOUNTS: AccountsPage = {
 const CAPS: CapabilityAdminResponse = {
   items: [
     { capability: "domains:read", source: "manual", expiresAt: null },
-    { capability: "tunnels:revoke", source: "manual", expiresAt: null },
+    { capability: "tunnels:release", source: "manual", expiresAt: null },
     { capability: "files.read", source: "invite", expiresAt: "2026-01-01T00:00:00.000Z" },
   ],
   effective: [
     { capability: "domains:read", source: "manual", expiresAt: null },
-    { capability: "tunnels:revoke", source: "manual", expiresAt: null },
+    { capability: "tunnels:release", source: "manual", expiresAt: null },
     { capability: "files.read", source: "invite", expiresAt: "2026-01-01T00:00:00.000Z" },
     {
       capability: "audit:read",
@@ -202,7 +202,7 @@ describe("AdminCapabilitiesPage", () => {
     expect(body.grants.map((grant) => grant.capability)).toEqual([
       "domains:write",
       "files.read",
-      "tunnels:revoke",
+      "tunnels:release",
     ]);
     expect(body.grants.find((grant) => grant.capability === "files.read")?.expiresAt).toBe(
       "2026-01-01T00:00:00.000Z",
@@ -214,7 +214,7 @@ describe("AdminCapabilitiesPage", () => {
     mockApi();
     renderPage("/capabilities?accountId=u1");
 
-    fireEvent.click(await screen.findByRole("checkbox", { name: "吊销通道" }));
+    fireEvent.click(await screen.findByRole("checkbox", { name: "释放隧道" }));
     fireEvent.click(saveButton());
 
     const dialog = await screen.findByRole("alertdialog");
@@ -232,7 +232,7 @@ describe("AdminCapabilitiesPage", () => {
     const body = JSON.parse(String((putCalls()[0][1] as RequestInit).body)) as {
       grants: Array<{ capability: string }>;
     };
-    expect(body.grants.map((grant) => grant.capability)).not.toContain("tunnels:revoke");
+    expect(body.grants.map((grant) => grant.capability)).not.toContain("tunnels:release");
   });
 
   it("能力清单加载失败：显示错误块且不渲染保存入口（防误清空）", async () => {

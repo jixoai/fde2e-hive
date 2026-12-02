@@ -1,12 +1,12 @@
 // FDE2E Hive web —— 账号带宽池（总额度 / 固定预留 / 弹性池 / TURN / 空闲 + 调整 TURN）
 //
 // 池子模型（与后端 internal/bandwidth 同口径）：
-//   共享池 = 总额度 − TURN 预留 − Σ固定预留；弹性接入点不占额度，按权重分共享池。
-// 数值单一信源：`GET /api/endpoints/bandwidth`（新鲜）与 `GET /api/endpoints/options`（基线）；
+//   共享池 = 总额度 − TURN 预留 − Σ固定预留；弹性隧道不占额度，按权重分共享池。
+// 数值单一信源：`GET /api/tunnels/bandwidth`（新鲜）与 `GET /api/tunnels/options`（基线）；
 // 两者都是服务端真实数据，不硬编码任何数字。
 //
 // 「无数据 = 0」与「取数失败」视觉可分：失败给就地重试，不用破折号含混。
-// 空闲＝共享池里当前没有弹性份额认领的部分；列表分页无法汇总时明确显示「随弹性接入点变化」。
+// 空闲＝共享池里当前没有弹性份额认领的部分；列表分页无法汇总时明确显示「随弹性隧道变化」。
 import { useEffect, useMemo, useState } from "react";
 import { RefreshCcwIcon, SlidersHorizontalIcon } from "lucide-react";
 
@@ -27,10 +27,10 @@ import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Slider } from "@/components/ui/slider";
 import { Spinner } from "@/components/ui/spinner";
-import type { EndpointBandwidth, EndpointsOptions } from "@/lib/api";
+import type { TunnelBandwidth, TunnelsOptions } from "@/lib/api";
 import { ApiError } from "@/lib/api";
 import {
-  endpointErrorInfo,
+  tunnelErrorInfo,
   formatBandwidth,
   kbpsToMbps,
   maxTurnKbps,
@@ -39,9 +39,9 @@ import {
   poolFromOptions,
   poolIdleKbps,
   type BandwidthPool,
-} from "@/lib/endpoints";
-import { useUpdateEndpointBandwidth } from "@/lib/hooks";
-import { BandwidthPoolBar } from "@/routes/endpoints/endpoint-bandwidth";
+} from "@/lib/tunnels";
+import { useUpdateTunnelBandwidth } from "@/lib/hooks";
+import { BandwidthPoolBar } from "@/routes/tunnels/tunnel-bandwidth";
 
 function PoolCard({
   title,
@@ -87,7 +87,7 @@ function PoolSkeleton() {
   );
 }
 
-export function EndpointsQuotaBand({
+export function TunnelsQuotaBand({
   options,
   bandwidth,
   pending,
@@ -95,12 +95,12 @@ export function EndpointsQuotaBand({
   onRetry,
   claimedElasticKbps = null,
 }: {
-  options: EndpointsOptions | undefined;
-  bandwidth: EndpointBandwidth | undefined;
+  options: TunnelsOptions | undefined;
+  bandwidth: TunnelBandwidth | undefined;
   pending: boolean;
   error: unknown;
   onRetry: () => void;
-  /** 全部生效弹性接入点的份额之和；列表分页无法汇总时传 null。 */
+  /** 全部生效弹性隧道的份额之和；列表分页无法汇总时传 null。 */
   claimedElasticKbps?: number | null;
 }) {
   const [turnOpen, setTurnOpen] = useState(false);
@@ -115,7 +115,7 @@ export function EndpointsQuotaBand({
       <ErrorState
         title="账号带宽池暂时无法加载"
         message="池子是创建与调整带宽的硬约束；读数失败时不要盲目提交。"
-        hint="重试只重新读取额度，不会修改现有接入点。"
+        hint="重试只重新读取额度，不会修改现有隧道。"
         code={error instanceof ApiError ? error.code : null}
         onRetry={onRetry}
       />
@@ -136,12 +136,12 @@ export function EndpointsQuotaBand({
         <PoolCard
           title="总额度"
           value={formatBandwidth(pool.limitKbps)}
-          caption="账号带宽池上限，接入点与 TURN 共用"
+          caption="账号带宽池上限，隧道与 TURN 共用"
         />
         <PoolCard
           title="固定预留"
           value={formatBandwidth(pool.fixedKbps)}
-          caption="固定带宽接入点独占；弹性接入点不占额度"
+          caption="固定带宽隧道独占；弹性隧道不占额度"
         />
         <PoolCard
           title="弹性池"
@@ -149,7 +149,7 @@ export function EndpointsQuotaBand({
           caption={
             idle === null
               ? "列表分页时不汇总弹性份额"
-              : `其中空闲 ${formatBandwidth(idle)}；份额随弹性接入点变化`
+              : `其中空闲 ${formatBandwidth(idle)}；份额随弹性隧道变化`
           }
         />
         <PoolCard
@@ -241,7 +241,7 @@ function TurnReservationDialog({
   pool: BandwidthPool;
   onSaved: () => void;
 }) {
-  const update = useUpdateEndpointBandwidth();
+  const update = useUpdateTunnelBandwidth();
   const maxKbps = maxTurnKbps(pool);
   const [valueKbps, setValueKbps] = useState(pool.turnKbps);
   const [mbpsInput, setMbpsInput] = useState(String(kbpsToMbps(pool.turnKbps)));
@@ -255,7 +255,7 @@ function TurnReservationDialog({
   }, [open, pool.turnKbps, maxKbps]);
 
   const over = valueKbps > maxKbps;
-  const errorView = serverError ? endpointErrorInfo(serverError) : null;
+  const errorView = serverError ? tunnelErrorInfo(serverError) : null;
   const sliderMax = Math.max(maxKbps, 1);
 
   const applyKbps = (next: number) => {

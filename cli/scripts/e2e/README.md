@@ -27,15 +27,15 @@ cd cli/scripts/e2e
 
 - `skills *` / `bugsink *`：本地 serve 未配置上游（`SKILLS_*` / `BUGSINK_*`），
   期望 `E_APP_NOT_CONFIGURED` 503 —— 这是设计内的「未接入」错误映射，属断言对象。
-- `X-endpoints-credentials-proxy`：代理模式接入点没有隧道令牌，`endpoints credentials`
-  必须以明确错误拒绝（只有 tunnel 接入点有 frpc 配置）。
+- `X-tunnels-credentials-proxy`：代理模式隧道没有隧道令牌，`tunnels credentials`
+  必须以明确错误拒绝（只有 tunnel 隧道有 frpc 配置）。
 - `X-whoami-anon`：**干净** RUN_DIR 下未登录断言；复用旧凭据时会通过（环境差异，非缺陷）。
 
 ## 第一轮缺陷已修复（change `hive-cli-admin-ops`）
 
 2026-11-14 第一轮实测的 3 处缺陷已随 change `hive-cli-admin-ops` 修复：
 
-1. `endpoints set-turn` 已提升为扁平命令（不再挂在 `endpoints bandwidth` 下）；
+1. `tunnels set-turn` 已提升为扁平命令（不再挂在 `tunnels bandwidth` 下）；
 2. invite-registrations/settings 接受「admin 角色的 CLI 令牌」（`issued_via=cli`；自服务 PAT 仍拒绝）；
 3. `tokens list` 的 stderr 只输出契约实际存在的 `total=`（不再伪造 `page=0 pageSize=0`）。
 

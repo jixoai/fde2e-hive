@@ -115,7 +115,7 @@ func newWebrtcUsageCommand(a *App) *cobra.Command {
 	return &cobra.Command{
 		Use:   "usage",
 		Short: "TURN 用量（GET /api/webrtc/usage）",
-		Long:  "查看当前 TURN 预留带宽与有效凭据数；口径与 `hive endpoints bandwidth` 共用同一账号池。",
+		Long:  "查看当前 TURN 预留带宽与有效凭据数；口径与 `hive tunnels bandwidth` 共用同一账号池。",
 		Args:  noArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			auth, err := a.requireAuth()

@@ -49,13 +49,13 @@ export const PERMISSION_PRESETS: readonly PermissionPreset[] = [
   {
     id: "ops",
     name: "运维",
-    description: "日常处置通道与账号",
+    description: "日常处置隧道与账号",
     slugs: [
       "domains:read",
       "domains:write",
       "tunnels:read",
       "tunnels:write",
-      "tunnels:revoke",
+      "tunnels:release",
       "accounts:read",
       "accounts:write",
       "audit:read",

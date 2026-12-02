@@ -12,7 +12,7 @@ import (
 // channel and may be redirected or captured by logs, so secrets go to stderr
 // (or a 0600 file via --config-out / --token-out) and are never echoed by
 // later read commands. Tunnel tokens may be re-read deliberately through
-// `hive endpoints credentials`, which is audited server-side.
+// `hive tunnels credentials`, which is audited server-side.
 
 type oneTimeSecrets struct {
 	// Token is the bearer-style secret printed once.
@@ -34,7 +34,7 @@ func (a *App) printOneTimeSecrets(secrets oneTimeSecrets) error {
 	if token == "" && !hasFrpc {
 		return nil
 	}
-	a.warn("令牌仅本次写入终端；之后可用 `hive endpoints credentials <id>` 受控回显（每次回显都会写服务端审计）。")
+	a.warn("令牌仅本次写入终端；之后可用 `hive tunnels credentials <id>` 受控回显（每次回显都会写服务端审计）。")
 
 	if hasFrpc && strings.TrimSpace(secrets.ConfigOut) != "" {
 		if err := writeSecretFile(secrets.ConfigOut, frpcToml); err != nil {

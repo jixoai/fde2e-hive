@@ -20,14 +20,14 @@ function response(overrides: Partial<CapabilityAdminResponse> = {}): CapabilityA
   return {
     items: [
       { capability: "domains:read", source: "manual", expiresAt: null },
-      { capability: "tunnels:revoke", source: "manual", expiresAt: null },
+      { capability: "tunnels:release", source: "manual", expiresAt: null },
       { capability: "tokens:read", source: "invite", expiresAt: EXPIRED_AT },
       { capability: "chat.basic", source: "manual", expiresAt: null },
       { capability: "legacy.thing", source: "manual", expiresAt: null },
     ],
     effective: [
       { capability: "domains:read", source: "manual", expiresAt: null },
-      { capability: "tunnels:revoke", source: "manual", expiresAt: null },
+      { capability: "tunnels:release", source: "manual", expiresAt: null },
       { capability: "tokens:read", source: "invite", expiresAt: EXPIRED_AT },
       { capability: "chat.basic", source: "manual", expiresAt: null },
       { capability: "legacy.thing", source: "manual", expiresAt: null },
@@ -50,7 +50,7 @@ describe("buildCapabilityPickerModel · 三态映射", () => {
     const bySlug = new Map(model.items.map((item) => [item.slug, item]));
 
     expect(bySlug.get("domains:read")).toMatchObject({ state: "available", risk: "read" });
-    expect(bySlug.get("tunnels:revoke")).toMatchObject({ state: "available", risk: "danger" });
+    expect(bySlug.get("tunnels:release")).toMatchObject({ state: "available", risk: "danger" });
     expect(bySlug.get("tokens:read")?.state).toBe("expired");
     expect(bySlug.get("tokens:read")?.reason).toContain("2026-01-01");
     expect(bySlug.get("audit:read")?.state).toBe("inherited");
@@ -101,7 +101,7 @@ describe("buildCapabilityPickerModel · 三态映射", () => {
   it("value/baseline 只含可调整项（直接授予且未过期），继承与过期都不在内", () => {
     const model = buildCapabilityPickerModel(response(), NOW);
 
-    expect(model.value).toEqual(["domains:read", "tunnels:revoke", "chat.basic", "legacy.thing"]);
+    expect(model.value).toEqual(["domains:read", "tunnels:release", "chat.basic", "legacy.thing"]);
     expect(model.baseline).toEqual(model.value);
     expect(model.value).not.toContain("audit:read");
     expect(model.value).not.toContain("tokens:read");
@@ -118,7 +118,7 @@ describe("buildGrantPayload · 保存语义", () => {
   const direct = response().items;
 
   it("继承项不提交；新增项不带过期；既有项保留原 expiresAt", () => {
-    const next = ["domains:read", "tunnels:revoke", "domains:write", "chat.basic", "legacy.thing"];
+    const next = ["domains:read", "tunnels:release", "domains:write", "chat.basic", "legacy.thing"];
     const grants = buildGrantPayload(next, direct, NOW);
 
     expect(grants.map((grant) => grant.capability)).toEqual([
@@ -127,7 +127,7 @@ describe("buildGrantPayload · 保存语义", () => {
       "domains:write",
       "legacy.thing",
       "tokens:read",
-      "tunnels:revoke",
+      "tunnels:release",
     ]);
     expect(grants).not.toContainEqual(expect.objectContaining({ capability: "audit:read" }));
     expect(grants.find((grant) => grant.capability === "domains:read")?.expiresAt).toBeUndefined();
@@ -137,15 +137,15 @@ describe("buildGrantPayload · 保存语义", () => {
   it("保留既有到期时间（未来到期项不被整套保存清掉）", () => {
     const directWithExpiry = [
       { capability: "domains:read", source: "manual", expiresAt: FUTURE_AT },
-      { capability: "tunnels:revoke", source: "manual", expiresAt: null },
+      { capability: "tunnels:release", source: "manual", expiresAt: null },
     ];
-    const grants = buildGrantPayload(["domains:read", "tunnels:revoke"], directWithExpiry, NOW);
+    const grants = buildGrantPayload(["domains:read", "tunnels:release"], directWithExpiry, NOW);
     expect(grants.find((grant) => grant.capability === "domains:read")?.expiresAt).toBe(FUTURE_AT);
-    expect(grants.find((grant) => grant.capability === "tunnels:revoke")?.expiresAt).toBeUndefined();
+    expect(grants.find((grant) => grant.capability === "tunnels:release")?.expiresAt).toBeUndefined();
   });
 
   it("已过期项不可调整，保存时原样保留（只换 UI，不改整套回收边界）", () => {
-    const grants = buildGrantPayload(["domains:read", "tunnels:revoke"], direct, NOW);
+    const grants = buildGrantPayload(["domains:read", "tunnels:release"], direct, NOW);
     expect(grants.find((grant) => grant.capability === "tokens:read")?.expiresAt).toBe(EXPIRED_AT);
   });
 
@@ -162,9 +162,9 @@ describe("findDangerRemovals · 破坏性二次确认门", () => {
     const removals = findDangerRemovals(
       model.items,
       model.baseline,
-      model.baseline.filter((slug) => slug !== "tunnels:revoke"),
+      model.baseline.filter((slug) => slug !== "tunnels:release"),
     );
-    expect(removals.map((item) => item.name)).toEqual(["吊销通道"]);
+    expect(removals.map((item) => item.name)).toEqual(["释放隧道"]);
   });
 
   it("保留 danger 项 → 不打扰", () => {

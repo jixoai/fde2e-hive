@@ -234,7 +234,7 @@ describe("WebrtcPage", () => {
     await waitFor(() => {
       expect(screen.getByText("TURN 带宽额度不足")).toBeInTheDocument();
     });
-    expect(screen.getByText(/请调小接入点带宽或联系管理员调整账号额度/)).toBeInTheDocument();
+    expect(screen.getByText(/请调小隧道带宽或联系管理员调整账号额度/)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /重试/ })).toBeNull();
   });
 

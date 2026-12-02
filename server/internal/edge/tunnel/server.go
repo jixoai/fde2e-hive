@@ -197,10 +197,10 @@ func (s *Server) handleLogin(ctx context.Context, w http.ResponseWriter, r *http
 	channelID, token := credentialsFromMetas(content.Metas)
 	clientIP := firstNonEmpty(ipFromAddress(content.ClientAddress), ipFromAddress(r.RemoteAddr))
 	if channelID == "" || token == "" {
-		s.recordReject(ctx, "Login", channelID, nil, "missing_credentials", "缺少通道凭据", clientIP, map[string]any{
+		s.recordReject(ctx, "Login", channelID, nil, "missing_credentials", "缺少隧道凭据", clientIP, map[string]any{
 			"runID": content.RunID,
 		})
-		writeJSON(w, http.StatusOK, rejectResponse("缺少通道凭据"))
+		writeJSON(w, http.StatusOK, rejectResponse("缺少隧道凭据"))
 		return
 	}
 
@@ -213,17 +213,17 @@ func (s *Server) handleLogin(ctx context.Context, w http.ResponseWriter, r *http
 		return
 	}
 	if content.User != "" && content.User != TunnelProxyName(channel.ID) {
-		s.recordReject(ctx, "Login", channelID, channel, "user_mismatch", "登录用户与通道不匹配", clientIP, map[string]any{
+		s.recordReject(ctx, "Login", channelID, channel, "user_mismatch", "登录用户与隧道不匹配", clientIP, map[string]any{
 			"runID":         content.RunID,
 			"requestedUser": content.User,
 		})
-		writeJSON(w, http.StatusOK, rejectResponse("登录用户与通道不匹配"))
+		writeJSON(w, http.StatusOK, rejectResponse("登录用户与隧道不匹配"))
 		return
 	}
 
 	record := AuditRecord{
 		EventType: EventLoginOK,
-		Summary:   "通道登录成功：" + channel.Username + " / " + channel.Name,
+		Summary:   "隧道登录成功：" + channel.Username + " / " + channel.Name,
 		Severity:  audit.SeverityInfo,
 		TunnelID:  channel.ID,
 		AccountID: &channel.AccountID,
@@ -259,11 +259,11 @@ func (s *Server) handleNewProxy(ctx context.Context, w http.ResponseWriter, r *h
 	}
 	clientIP := ipFromAddress(r.RemoteAddr)
 	if channelID == "" || token == "" {
-		s.recordReject(ctx, "NewProxy", channelID, nil, "missing_credentials", "缺少通道凭据", clientIP, map[string]any{
+		s.recordReject(ctx, "NewProxy", channelID, nil, "missing_credentials", "缺少隧道凭据", clientIP, map[string]any{
 			"runID":              content.User.RunID,
 			"requestedProxyName": content.ProxyName,
 		})
-		writeJSON(w, http.StatusOK, rejectResponse("缺少通道凭据"))
+		writeJSON(w, http.StatusOK, rejectResponse("缺少隧道凭据"))
 		return
 	}
 
@@ -299,7 +299,7 @@ func (s *Server) handleNewProxy(ctx context.Context, w http.ResponseWriter, r *h
 
 	record := AuditRecord{
 		EventType: EventProxyOpen,
-		Summary:   "通道代理已建立：" + channel.Username + " / " + TunnelProxyName(channel.ID),
+		Summary:   "隧道代理已建立：" + channel.Username + " / " + TunnelProxyName(channel.ID),
 		Severity:  audit.SeverityInfo,
 		TunnelID:  channel.ID,
 		AccountID: &channel.AccountID,
@@ -322,7 +322,7 @@ func (s *Server) handleNewProxy(ctx context.Context, w http.ResponseWriter, r *h
 // audit account-owned facts.
 func (s *Server) authorize(ctx context.Context, channelID, token string) (*Tunnel, string, string) {
 	if !validTunnelID(channelID) {
-		return nil, "unknown_channel", "通道不存在"
+		return nil, "unknown_channel", "隧道不存在"
 	}
 	snapshot, err := s.store.Lookup(ctx, channelID)
 	if err != nil {
@@ -330,13 +330,13 @@ func (s *Server) authorize(ctx context.Context, channelID, token string) (*Tunne
 		return nil, "lookup_failed", "服务暂时不可用，请稍后重试"
 	}
 	if snapshot == nil {
-		return nil, "unknown_channel", "通道不存在"
+		return nil, "unknown_channel", "隧道不存在"
 	}
 	if code, reason := checkTunnelLifecycle(snapshot, time.Now()); code != "" {
 		return snapshot, code, reason
 	}
 	if !TokenMatches(token, snapshot.TokenHash) {
-		return snapshot, "invalid_token", "通道令牌无效"
+		return snapshot, "invalid_token", "隧道令牌无效"
 	}
 	return snapshot, "", ""
 }
@@ -352,10 +352,10 @@ func checkTunnelLifecycle(snapshot *Tunnel, now time.Time) (code, reason string)
 	// means the endpoint never expires (the product default).
 	if snapshot.Status == "expired" ||
 		(snapshot.Status == "active" && snapshot.ExpiresAt != nil && !snapshot.ExpiresAt.After(now)) {
-		return "channel_expired", "通道已过期"
+		return "channel_expired", "隧道已过期"
 	}
 	if snapshot.Status != "active" {
-		return "channel_inactive", "通道已停用"
+		return "channel_inactive", "隧道已停用"
 	}
 	return "", ""
 }
@@ -452,7 +452,7 @@ func (s *Server) recordReject(
 func (s *Server) rejectAfterStoreError(w http.ResponseWriter, op string, channel *Tunnel, err error) {
 	if errors.Is(err, ErrTunnelInactive) {
 		s.logger.Warn("tunnel became inactive during write", "op", op, "channel_id", channel.ID)
-		writeJSON(w, http.StatusOK, rejectResponse("通道已失效"))
+		writeJSON(w, http.StatusOK, rejectResponse("隧道已失效"))
 		return
 	}
 	s.logger.Error("tunnel audit write failed", "op", op, "channel_id", channel.ID, "error", err)
@@ -462,11 +462,11 @@ func (s *Server) rejectAfterStoreError(w http.ResponseWriter, op string, channel
 func rejectSummary(op, reason string) string {
 	switch op {
 	case "Login":
-		return "通道登录被拒绝：" + reason
+		return "隧道登录被拒绝：" + reason
 	case "NewProxy":
-		return "通道代理被拒绝：" + reason
+		return "隧道代理被拒绝：" + reason
 	default:
-		return "通道插件请求被拒绝：" + reason
+		return "隧道插件请求被拒绝：" + reason
 	}
 }
 

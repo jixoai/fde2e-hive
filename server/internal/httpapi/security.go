@@ -55,12 +55,12 @@ const (
 // tokenScopeOrder is the v1 whitelist (the single source for default scopes,
 // CLI scopes and validation). Keep it aligned with the console token dictionary:
 // resource:action; admin operations are intentionally not grantable to personal
-// tokens. endpoint-unify replaced the domains/tunnels pairs with endpoints:*.
+// tokens. The unified tunnel model replaced the domains/tunnels pairs with tunnels:*.
 var tokenScopeOrder = []string{
 	"account:read",
 	"audit:read",
-	"endpoints:read",
-	"endpoints:write",
+	"tunnels:read",
+	"tunnels:write",
 	"turn:read",
 	"tokens:read",
 	"tokens:write",

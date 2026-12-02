@@ -1,4 +1,4 @@
-// FDE2E Hive web —— 接入点共用展示件（模式/状态徽章、目标列、请求头编辑器）
+// FDE2E Hive web —— 隧道共用展示件（模式/状态徽章、目标列、请求头编辑器）
 //
 // 只组合官方件（Badge / Field / Input / Button），不自造几何与材质；
 // 颜色一律走语义令牌（StatusBadge 的 tone 映射在 lib/status.ts）。
@@ -9,40 +9,40 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
-import type { Endpoint, EndpointMode } from "@/lib/api";
+import type { Tunnel, TunnelMode } from "@/lib/api";
 import {
-  ENDPOINT_MODE_LABEL,
-  ENDPOINT_PROTOCOL_LABEL,
-  endpointClientDescription,
-  endpointClientText,
-  endpointHeaderCountText,
-  endpointTargetText,
+  TUNNEL_MODE_LABEL,
+  TUNNEL_PROTOCOL_LABEL,
+  tunnelClientDescription,
+  tunnelClientText,
+  tunnelHeaderCountText,
+  tunnelTargetText,
   type HeaderRow,
   newHeaderRow,
-} from "@/lib/endpoints";
+} from "@/lib/tunnels";
 import { toneFor } from "@/lib/status";
 
 /** 模式徽章：代理＝中性描边；隧道＝信息色弱底（语义区分，不是第二套色票）。 */
-export function EndpointModeBadge({ mode }: { mode: EndpointMode }) {
+export function TunnelModeBadge({ mode }: { mode: TunnelMode }) {
   if (mode === "tunnel") {
-    return <StatusBadge tone="info" label={ENDPOINT_MODE_LABEL.tunnel} />;
+    return <StatusBadge tone="info" label={TUNNEL_MODE_LABEL.tunnel} />;
   }
   return (
     <Badge variant="outline" className="font-normal">
-      {ENDPOINT_MODE_LABEL.proxy}
+      {TUNNEL_MODE_LABEL.proxy}
     </Badge>
   );
 }
 
-export function EndpointStatusBadge({ status }: { status: Endpoint["status"] }) {
-  const meta = toneFor("endpoint", status);
+export function TunnelStatusBadge({ status }: { status: Tunnel["status"] }) {
+  const meta = toneFor("tunnel", status);
   return <StatusBadge tone={meta.tone} label={meta.label} description={meta.description} />;
 }
 
-export function EndpointProtocolBadge({ protocol }: { protocol: Endpoint["protocol"] }) {
+export function TunnelProtocolBadge({ protocol }: { protocol: Tunnel["protocol"] }) {
   return (
     <Badge variant="outline" className="font-mono text-xs font-normal">
-      {ENDPOINT_PROTOCOL_LABEL[protocol]}
+      {TUNNEL_PROTOCOL_LABEL[protocol]}
     </Badge>
   );
 }
@@ -53,29 +53,29 @@ export function EndpointProtocolBadge({ protocol }: { protocol: Endpoint["protoc
  * 产品口径（2026-11-13）：隧道必须显示 FRPC 而不是协议——`protocol` 只是 frp 代理类型，
  * 只出现在详情的「技术信息」里。
  */
-export function EndpointClientBadge({ endpoint }: { endpoint: Endpoint }) {
+export function TunnelClientBadge({ tunnel }: { tunnel: Tunnel }) {
   return (
     <Badge
       variant="outline"
       className="font-mono text-xs font-normal"
-      title={endpointClientDescription(endpoint)}
-      data-client={endpoint.mode === "tunnel" ? "frpc" : endpoint.protocol}
+      title={tunnelClientDescription(tunnel)}
+      data-client={tunnel.mode === "tunnel" ? "frpc" : tunnel.protocol}
     >
-      {endpointClientText(endpoint)}
+      {tunnelClientText(tunnel)}
     </Badge>
   );
 }
 
 /** 目标列：proxy＝host+path 且列出「自定义头 N 个」；tunnel＝host:port。 */
-export function EndpointTargetCell({ endpoint }: { endpoint: Endpoint }) {
-  const headerText = endpointHeaderCountText(endpoint);
+export function TunnelTargetCell({ tunnel }: { tunnel: Tunnel }) {
+  const headerText = tunnelHeaderCountText(tunnel);
   return (
     <div className="flex flex-col gap-0.5">
       <span
         className="max-w-32 truncate font-mono text-xs xl:max-w-56"
-        title={endpointTargetText(endpoint)}
+        title={tunnelTargetText(tunnel)}
       >
-        {endpointTargetText(endpoint)}
+        {tunnelTargetText(tunnel)}
       </span>
       {headerText ? (
         <span className="text-xs text-muted-foreground">{headerText}</span>

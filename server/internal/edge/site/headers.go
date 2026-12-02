@@ -12,8 +12,8 @@ import (
 // transport identity (Host), the client's own credentials (Authorization /
 // Cookie), gateway-appended forwarding metadata, or hop-by-hop/framing headers.
 const (
-	// MaxEndpointHeaders bounds one endpoint's custom header set.
-	MaxEndpointHeaders = 20
+	// MaxTunnelHeaders bounds one endpoint's custom header set.
+	MaxTunnelHeaders = 20
 	// MaxHeaderValueBytes bounds one decrypted value.
 	MaxHeaderValueBytes = 4096
 	// MaxHeaderTotalBytes bounds the whole decrypted header set.

@@ -64,7 +64,7 @@ export const NAV_GROUPS: NavGroup[] = [
   {
     label: "接入",
     items: [
-      { title: "接入点", url: "/endpoints", icon: GlobeIcon },
+      { title: "隧道", url: "/tunnels", icon: GlobeIcon },
       { title: "WebRTC", url: "/webrtc", icon: RadioTowerIcon },
     ],
   },
@@ -116,7 +116,7 @@ export const NAV_GROUPS: NavGroup[] = [
 /** 路由元信息（面包屑标题 + 分组标签）；键＝canonical 路径。 */
 export const ROUTE_META: Record<string, { title: string; group: string }> = {
   "/": { title: "总览", group: "总览" },
-  "/endpoints": { title: "接入点", group: "接入" },
+  "/tunnels": { title: "隧道", group: "接入" },
   "/webrtc": { title: "WebRTC", group: "接入" },
   "/apps/bugsink": { title: "错误监控", group: "应用" },
   "/apps/skills": { title: "技能库", group: "应用" },

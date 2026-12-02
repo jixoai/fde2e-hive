@@ -76,7 +76,7 @@ SELECT
   a.turn_bandwidth_kbps,
   COALESCE((
     SELECT sum(e.bandwidth_kbps)
-    FROM endpoints e
+    FROM tunnel_endpoints e
     WHERE e.account_id = a.id
       AND e.bandwidth_mode = 'fixed'
       AND e.status = 'active'
@@ -100,7 +100,7 @@ type GetTurnCredentialAuthRow struct {
 
 // Dataplane AuthHandler read: credential lifecycle + account lifecycle + the
 // current bandwidth reservation. A missing row is a denial.
-// allocated_kbps counts fixed endpoint reservations only: elastic endpoints
+// allocated_kbps counts fixed tunnel reservations only: elastic tunnels
 // reserve nothing (they share the remainder after TURN and fixed), so they can
 // never push the TURN reservation out of the account pool.
 func (q *Queries) GetTurnCredentialAuth(ctx context.Context, username string) (GetTurnCredentialAuthRow, error) {
@@ -125,7 +125,7 @@ SELECT
   a.turn_bandwidth_kbps,
   COALESCE((
     SELECT sum(e.bandwidth_kbps)
-    FROM endpoints e
+    FROM tunnel_endpoints e
     WHERE e.account_id = a.id
       AND e.bandwidth_mode = 'fixed'
       AND e.status = 'active'
@@ -152,7 +152,7 @@ type GetTurnUsageSnapshotRow struct {
 // Bandwidth-only snapshot. Issuance is not metered: the account TURN bandwidth
 // reservation (turn_bandwidth_kbps) is the single limit, enforced by the
 // dataplane token bucket. turn_leases is retained as legacy schema only.
-// allocated_kbps is the fixed endpoint reservations (elastic reserves nothing).
+// allocated_kbps is the fixed tunnel reservations (elastic reserves nothing).
 func (q *Queries) GetTurnUsageSnapshot(ctx context.Context, accountID string) (GetTurnUsageSnapshotRow, error) {
 	row := q.db.QueryRow(ctx, getTurnUsageSnapshot, accountID)
 	var i GetTurnUsageSnapshotRow

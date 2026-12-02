@@ -14,56 +14,58 @@ import (
 	"github.com/jixoai/fde2e-hive/cli/internal/output"
 )
 
-// The endpoints surface mirrors server/api/openapi.json (tags: resources,
-// endpoints). Field names, enums and one-shot credential semantics follow the
+// The tunnels surface mirrors server/api/openapi.json (tags: resources,
+// tunnels). Field names, enums and one-shot credential semantics follow the
 // contract; nothing here is invented client-side.
 
-func newEndpointsCommand(a *App) *cobra.Command {
+func newTunnelsCommand(a *App) *cobra.Command {
 	command := &cobra.Command{
-		Use:   "endpoints",
-		Short: "接入点（公网代理 / frpc 隧道）",
-		Long: `管理接入点：把 https://<label>.<站点根域> 代理到上游服务（proxy），
-或通过 frpc 隧道把本机端口暴露到公网（tunnel）。
+		Use:   "tunnels",
+		Short: "隧道（HTTP 隧道 / 客户端隧道）",
+		Long: `管理隧道：把线上服务作为 HTTP 隧道（代理形态，无客户端），
+或用一条命令把本机端口暴露到公网（客户端隧道，hive tunnels connect）。
 
-普通账号只能看到自己的接入点；管理员可用 --all / --user-id 跨账号查看。
+普通账号只能看到自己的隧道；管理员可用 --all / --user-id 跨账号查看。
 隧道令牌在创建与轮换时返回，也可随时用 credentials 受控回显（默认隐藏令牌，
 --show-token 打印或 --config-out 落盘 0600）。`,
-		Example: `  hive endpoints list
-  hive endpoints create --mode proxy --label my-app --target-url http://127.0.0.1:8080 --yes
-  hive endpoints create --mode tunnel --label my-app --target-host 127.0.0.1 --target-port 8080 --config-out ./frpc.toml --yes
-  hive endpoints credentials <id> --config-out ./frpc.toml
-  hive endpoints rotate-token <id> --config-out ./frpc.toml --yes
-  hive endpoints revoke <id> --yes`,
+		Example: `  hive tunnels list
+  hive tunnels connect <id>
+  hive tunnels create --mode proxy --label my-app --target-url http://127.0.0.1:8080 --yes
+  hive tunnels create --mode tunnel --label my-app --target-host 127.0.0.1 --target-port 8080 --config-out ./frpc.toml --yes
+  hive tunnels credentials <id> --config-out ./frpc.toml
+  hive tunnels rotate-token <id> --config-out ./frpc.toml --yes
+  hive tunnels revoke <id> --yes`,
 	}
 	command.AddCommand(
-		newEndpointsListCommand(a),
-		newEndpointsGetCommand(a),
-		newEndpointsCreateCommand(a),
-		newEndpointsUpdateCommand(a),
-		newEndpointsRevokeCommand(a, "revoke"),
-		newEndpointsRevokeCommand(a, "release"),
-		newEndpointsRotateTokenCommand(a),
-		newEndpointsCredentialsCommand(a),
-		newEndpointsBandwidthCommand(a),
-		newEndpointsSetTurnCommand(a),
-		newEndpointsOptionsCommand(a),
+		newTunnelsListCommand(a),
+		newTunnelsGetCommand(a),
+		newTunnelsCreateCommand(a),
+		newTunnelsUpdateCommand(a),
+		newTunnelsRevokeCommand(a, "revoke"),
+		newTunnelsRevokeCommand(a, "release"),
+		newTunnelsConnectCommand(a),
+		newTunnelsRotateTokenCommand(a),
+		newTunnelsCredentialsCommand(a),
+		newTunnelsBandwidthCommand(a),
+		newTunnelsSetTurnCommand(a),
+		newTunnelsOptionsCommand(a),
 	)
 	return command
 }
 
-func endpointID(raw string) (string, error) {
+func tunnelID(raw string) (string, error) {
 	id := strings.TrimSpace(raw)
 	if id == "" {
-		return "", newUsageError("接入点 id 不能为空")
+		return "", newUsageError("隧道 id 不能为空")
 	}
 	return id, nil
 }
 
-func endpointPath(id, suffix string) string {
-	return "/api/endpoints/" + url.PathEscape(id) + suffix
+func tunnelPath(id, suffix string) string {
+	return "/api/tunnels/" + url.PathEscape(id) + suffix
 }
 
-func newEndpointsListCommand(a *App) *cobra.Command {
+func newTunnelsListCommand(a *App) *cobra.Command {
 	var (
 		page     int
 		pageSize int
@@ -75,7 +77,7 @@ func newEndpointsListCommand(a *App) *cobra.Command {
 	)
 	command := &cobra.Command{
 		Use:   "list",
-		Short: "列出接入点（GET /api/endpoints）",
+		Short: "列出隧道（GET /api/tunnels）",
 		Args:  noArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if page < 1 {
@@ -118,12 +120,12 @@ func newEndpointsListCommand(a *App) *cobra.Command {
 			if strings.TrimSpace(userID) != "" {
 				query.Set("userId", strings.TrimSpace(userID))
 			}
-			path := apiclient.WithQuery("/api/endpoints", query)
+			path := apiclient.WithQuery("/api/tunnels", query)
 			response, err := auth.Client.Do(cmd.Context(), apiclient.Request{Method: http.MethodGet, Path: path})
 			if err != nil {
 				return err
 			}
-			envelope, err := a.decodeItems(response.Body, "接入点列表")
+			envelope, err := a.decodeItems(response.Body, "隧道列表")
 			if err != nil {
 				return err
 			}
@@ -142,10 +144,10 @@ func newEndpointsListCommand(a *App) *cobra.Command {
 				})
 			}
 			if len(envelope.Items) == 0 {
-				a.info("提示：暂无接入点。下一步可以创建：\n" +
-					"  hive endpoints create --mode proxy --label <label> --target-url <url> --yes\n" +
-					"  hive endpoints create --mode tunnel --label <label> --target-port <port> --yes\n" +
-					"查看可用选项：hive endpoints options")
+				a.info("提示：暂无隧道。下一步可以创建：\n" +
+					"  hive tunnels create --mode proxy --label <label> --target-url <url> --yes\n" +
+					"  hive tunnels create --mode tunnel --label <label> --target-port <port> --yes\n" +
+					"查看可用选项：hive tunnels options")
 			}
 			return a.writeList(auth.Resolved, envelope.Items,
 				[]string{"ID", "LABEL", "FQDN", "MODE", "CLIENT", "BANDWIDTH", "EXPIRES", "STATUS"}, rows)
@@ -156,18 +158,18 @@ func newEndpointsListCommand(a *App) *cobra.Command {
 	command.Flags().StringVar(&status, "status", "", "状态过滤：active|revoked|expired")
 	command.Flags().StringVar(&mode, "mode", "", "模式过滤：proxy|tunnel")
 	command.Flags().StringVar(&search, "search", "", "按 label/fqdn/目标模糊搜索")
-	command.Flags().BoolVar(&all, "all", false, "仅管理员：跨账号查看全部接入点")
+	command.Flags().BoolVar(&all, "all", false, "仅管理员：跨账号查看全部隧道")
 	command.Flags().StringVar(&userID, "user-id", "", "仅管理员：按归属账号 id 过滤")
 	return command
 }
 
-func newEndpointsGetCommand(a *App) *cobra.Command {
+func newTunnelsGetCommand(a *App) *cobra.Command {
 	return &cobra.Command{
 		Use:   "get <id>",
-		Short: "查看接入点详情（GET /api/endpoints/{id}）",
+		Short: "查看隧道详情（GET /api/tunnels/{id}）",
 		Args:  exactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			id, err := endpointID(args[0])
+			id, err := tunnelID(args[0])
 			if err != nil {
 				return err
 			}
@@ -175,11 +177,11 @@ func newEndpointsGetCommand(a *App) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			value, err := a.callAPI(cmd.Context(), auth.Client, http.MethodGet, endpointPath(id, ""), nil)
+			value, err := a.callAPI(cmd.Context(), auth.Client, http.MethodGet, tunnelPath(id, ""), nil)
 			if err != nil {
 				return err
 			}
-			endpoint, err := unwrapObject(value, "endpoint", "接入点详情")
+			endpoint, err := unwrapObject(value, "tunnel", "隧道详情")
 			if err != nil {
 				return err
 			}
@@ -207,12 +209,12 @@ type endpointCreateFlags struct {
 	yes             bool
 }
 
-func newEndpointsCreateCommand(a *App) *cobra.Command {
+func newTunnelsCreateCommand(a *App) *cobra.Command {
 	flags := &endpointCreateFlags{}
 	command := &cobra.Command{
 		Use:   "create",
-		Short: "创建接入点（POST /api/endpoints）",
-		Long: `创建接入点。proxy 模式把公网子域代理到上游 http(s) URL；
+		Short: "创建隧道（POST /api/tunnels）",
+		Long: `创建隧道。proxy 模式把公网子域代理到上游 http(s) URL；
 tunnel 模式返回隧道令牌与 frpc 配置（也可稍后用 credentials 再次查看）。
 
 带宽两种分配：fixed（默认）用 --bandwidth-kbps 固定预留；elastic 用
@@ -345,7 +347,7 @@ elastic 不发送 --bandwidth-kbps。
 				body["expiresAt"] = *expiresAt
 			}
 
-			plan := []string{fmt.Sprintf("创建接入点（%s）", mode), "label：" + label}
+			plan := []string{fmt.Sprintf("创建隧道（%s）", mode), "label：" + label}
 			if targetURL != "" {
 				plan = append(plan, "上游："+targetURL)
 			}
@@ -386,12 +388,12 @@ elastic 不发送 --bandwidth-kbps。
 			if err := a.confirmDestructive(strings.Join(plan, "\n"), flags.yes); err != nil {
 				return err
 			}
-			value, err := a.callAPI(cmd.Context(), auth.Client, http.MethodPost, "/api/endpoints", body)
+			value, err := a.callAPI(cmd.Context(), auth.Client, http.MethodPost, "/api/tunnels", body)
 			if err != nil {
 				return err
 			}
 			response := objectOf(value)
-			endpoint, err := unwrapObject(value, "endpoint", "创建接入点")
+			endpoint, err := unwrapObject(value, "tunnel", "创建隧道")
 			if err != nil {
 				return err
 			}
@@ -439,12 +441,12 @@ type endpointUpdateFlags struct {
 	yes             bool
 }
 
-func newEndpointsUpdateCommand(a *App) *cobra.Command {
+func newTunnelsUpdateCommand(a *App) *cobra.Command {
 	flags := &endpointUpdateFlags{}
 	command := &cobra.Command{
 		Use:   "update <id>",
-		Short: "修改接入点（PATCH /api/endpoints/{id}）",
-		Long: `修改接入点可改项：协议、目标、路径拼接、自定义头、带宽分配、到期时间。
+		Short: "修改隧道（PATCH /api/tunnels/{id}）",
+		Long: `修改隧道可改项：协议、目标、路径拼接、自定义头、带宽分配、到期时间。
 label 与 mode 不可改（需要换名请 revoke 后重建）。
 
 带宽分配：--bandwidth-mode fixed|elastic 切换模式（转 elastic 会释放固定预留，
@@ -455,7 +457,7 @@ elastic 模式有效，--bandwidth-kbps 只在 fixed 模式有效。
 --expires-in never 表示永不过期（清除到期时间）。`,
 		Args: exactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			id, err := endpointID(args[0])
+			id, err := tunnelID(args[0])
 			if err != nil {
 				return err
 			}
@@ -515,7 +517,7 @@ elastic 模式有效，--bandwidth-kbps 只在 fixed 模式有效。
 			}
 
 			body := map[string]any{}
-			plan := []string{"修改接入点 " + id}
+			plan := []string{"修改隧道 " + id}
 			if cmd.Flags().Changed("protocol") {
 				body["protocol"] = protocol
 				plan = append(plan, "协议："+protocol)
@@ -596,11 +598,11 @@ elastic 模式有效，--bandwidth-kbps 只在 fixed 模式有效。
 			if err := a.confirmDestructive(strings.Join(plan, "\n"), flags.yes); err != nil {
 				return err
 			}
-			value, err := a.callAPI(cmd.Context(), auth.Client, http.MethodPatch, endpointPath(id, ""), body)
+			value, err := a.callAPI(cmd.Context(), auth.Client, http.MethodPatch, tunnelPath(id, ""), body)
 			if err != nil {
 				return err
 			}
-			endpoint, err := unwrapObject(value, "endpoint", "修改接入点")
+			endpoint, err := unwrapObject(value, "tunnel", "修改隧道")
 			if err != nil {
 				return err
 			}
@@ -624,7 +626,7 @@ elastic 模式有效，--bandwidth-kbps 只在 fixed 模式有效。
 	return command
 }
 
-func newEndpointsRevokeCommand(a *App, action string) *cobra.Command {
+func newTunnelsRevokeCommand(a *App, action string) *cobra.Command {
 	suffix := "/revoke"
 	verb := "停用"
 	if action == "release" {
@@ -634,12 +636,12 @@ func newEndpointsRevokeCommand(a *App, action string) *cobra.Command {
 	var yes bool
 	command := &cobra.Command{
 		Use:   action + " <id>",
-		Short: verb + "接入点（POST /api/endpoints/{id}" + suffix + "）",
-		Long: verb + `接入点。停用立即生效且幂等：重复执行返回 revoked=false，
+		Short: verb + "隧道（POST /api/tunnels/{id}" + suffix + "）",
+		Long: verb + `隧道。停用立即生效且幂等：重复执行返回 revoked=false，
 CLI 会说明「此前已停用」。release 是 revoke 的语义别名。`,
 		Args: exactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			id, err := endpointID(args[0])
+			id, err := tunnelID(args[0])
 			if err != nil {
 				return err
 			}
@@ -647,20 +649,20 @@ CLI 会说明「此前已停用」。release 是 revoke 的语义别名。`,
 			if err != nil {
 				return err
 			}
-			plan := fmt.Sprintf("%s接入点 %s", verb, id) + "\n执行后该接入点的代理/隧道立即失效；操作幂等。"
+			plan := fmt.Sprintf("%s隧道 %s", verb, id) + "\n执行后该隧道的代理/隧道立即失效；操作幂等。"
 			if err := a.confirmDestructive(plan, yes); err != nil {
 				return err
 			}
-			value, err := a.callAPI(cmd.Context(), auth.Client, http.MethodPost, endpointPath(id, suffix), nil)
+			value, err := a.callAPI(cmd.Context(), auth.Client, http.MethodPost, tunnelPath(id, suffix), nil)
 			if err != nil {
 				return err
 			}
 			response := objectOf(value)
 			revoked, _ := response["revoked"].(bool)
-			endpoint, _ := response["endpoint"].(map[string]any)
+			endpoint, _ := response["tunnel"].(map[string]any)
 			endpoint = objectOf(endpoint)
 			return a.renderValue(auth.Resolved, value, "table", func() error {
-				fmt.Fprintf(a.Out, "接入点：%s（%s）\n", output.Field(endpoint, "label"), output.Field(endpoint, "fqdn"))
+				fmt.Fprintf(a.Out, "隧道：%s（%s）\n", output.Field(endpoint, "label"), output.Field(endpoint, "fqdn"))
 				fmt.Fprintf(a.Out, "状态：%s\n", output.Field(endpoint, "status"))
 				if revoked {
 					fmt.Fprintln(a.Out, "本次"+verb+"：已生效。")
@@ -675,19 +677,19 @@ CLI 会说明「此前已停用」。release 是 revoke 的语义别名。`,
 	return command
 }
 
-func newEndpointsRotateTokenCommand(a *App) *cobra.Command {
+func newTunnelsRotateTokenCommand(a *App) *cobra.Command {
 	var (
 		yes       bool
 		configOut string
 	)
 	command := &cobra.Command{
 		Use:   "rotate-token <id>",
-		Short: "轮换隧道令牌（POST /api/endpoints/{id}/rotate-token）",
-		Long: `仅 tunnel 模式、仅生效中的接入点可用。旧令牌立即失效，正在运行的 frpc
+		Short: "轮换隧道令牌（POST /api/tunnels/{id}/rotate-token）",
+		Long: `仅 tunnel 模式、仅生效中的隧道可用。旧令牌立即失效，正在运行的 frpc
 必须换成新令牌并重启。新令牌与 frpc 配置只显示一次；用 --config-out 落盘（0600）。`,
 		Args: exactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			id, err := endpointID(args[0])
+			id, err := tunnelID(args[0])
 			if err != nil {
 				return err
 			}
@@ -702,7 +704,7 @@ func newEndpointsRotateTokenCommand(a *App) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			plan := "轮换接入点 " + id + " 的隧道令牌\n旧令牌立即失效；正在运行的 frpc 需要更新配置后重启。"
+			plan := "轮换隧道 " + id + " 的隧道令牌\n旧令牌立即失效；正在运行的 frpc 需要更新配置后重启。"
 			if strings.TrimSpace(configOut) == "" {
 				plan += "\n未指定 --config-out：frpc 配置与令牌会打印到终端（仅一次）。"
 			} else {
@@ -711,12 +713,12 @@ func newEndpointsRotateTokenCommand(a *App) *cobra.Command {
 			if err := a.confirmDestructive(plan, yes); err != nil {
 				return err
 			}
-			value, err := a.callAPI(cmd.Context(), auth.Client, http.MethodPost, endpointPath(id, "/rotate-token"), nil)
+			value, err := a.callAPI(cmd.Context(), auth.Client, http.MethodPost, tunnelPath(id, "/rotate-token"), nil)
 			if err != nil {
 				return err
 			}
 			response := objectOf(value)
-			endpoint, err := unwrapObject(value, "endpoint", "轮换令牌")
+			endpoint, err := unwrapObject(value, "tunnel", "轮换令牌")
 			if err != nil {
 				return err
 			}
@@ -724,7 +726,7 @@ func newEndpointsRotateTokenCommand(a *App) *cobra.Command {
 			frpc := stringValue(response, "frpcToml")
 			if strings.TrimSpace(token) == "" && strings.TrimSpace(frpc) == "" {
 				return newCLIError("轮换响应缺少一次性令牌").
-					withHint("确认服务端版本支持令牌轮换，或改用 `hive api POST /api/endpoints/{id}/rotate-token` 排查。")
+					withHint("确认服务端版本支持令牌轮换，或改用 `hive api POST /api/tunnels/{id}/rotate-token` 排查。")
 			}
 			if err := a.renderValue(auth.Resolved, endpoint, "table", func() error {
 				return writeDetailTable(a.Out, endpointDetailRows(endpoint))
@@ -739,17 +741,17 @@ func newEndpointsRotateTokenCommand(a *App) *cobra.Command {
 	return command
 }
 
-func newEndpointsBandwidthCommand(a *App) *cobra.Command {
+func newTunnelsBandwidthCommand(a *App) *cobra.Command {
 	return &cobra.Command{
 		Use:   "bandwidth",
-		Short: "账号接入点带宽总览（GET /api/endpoints/bandwidth）",
+		Short: "账号隧道带宽总览（GET /api/tunnels/bandwidth）",
 		Args:  noArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			auth, err := a.requireAuth()
 			if err != nil {
 				return err
 			}
-			value, err := a.callAPI(cmd.Context(), auth.Client, http.MethodGet, "/api/endpoints/bandwidth", nil)
+			value, err := a.callAPI(cmd.Context(), auth.Client, http.MethodGet, "/api/tunnels/bandwidth", nil)
 			if err != nil {
 				return err
 			}
@@ -758,19 +760,19 @@ func newEndpointsBandwidthCommand(a *App) *cobra.Command {
 	}
 }
 
-// newEndpointsSetTurnCommand adjusts the account-level TURN reservation. It is
+// newTunnelsSetTurnCommand adjusts the account-level TURN reservation. It is
 // a sibling of `bandwidth` (not a subcommand) so the documented path
-// `hive endpoints set-turn` stays the executable one.
-func newEndpointsSetTurnCommand(a *App) *cobra.Command {
+// `hive tunnels set-turn` stays the executable one.
+func newTunnelsSetTurnCommand(a *App) *cobra.Command {
 	var (
 		turnKbps int
 		yes      bool
 	)
 	command := &cobra.Command{
 		Use:   "set-turn",
-		Short: "调整 TURN 预留带宽（PUT /api/endpoints/bandwidth）",
+		Short: "调整 TURN 预留带宽（PUT /api/tunnels/bandwidth）",
 		Long: `调整账号的 TURN 预留带宽。预留带宽会从账号总额度中扣除，
-剩余可分配带宽随之变化；减少预留可释放额度给接入点。`,
+剩余可分配带宽随之变化；减少预留可释放额度给隧道。`,
 		Args: noArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if !cmd.Flags().Changed("kbps") {
@@ -787,7 +789,7 @@ func newEndpointsSetTurnCommand(a *App) *cobra.Command {
 			if err := a.confirmDestructive(plan, yes); err != nil {
 				return err
 			}
-			value, err := a.callAPI(cmd.Context(), auth.Client, http.MethodPut, "/api/endpoints/bandwidth",
+			value, err := a.callAPI(cmd.Context(), auth.Client, http.MethodPut, "/api/tunnels/bandwidth",
 				map[string]any{"turnBandwidthKbps": turnKbps})
 			if err != nil {
 				return err
@@ -834,19 +836,19 @@ func elasticWeightPlan(changed bool, weight int) string {
 	return strconv.Itoa(weight)
 }
 
-func newEndpointsOptionsCommand(a *App) *cobra.Command {
+func newTunnelsOptionsCommand(a *App) *cobra.Command {
 	return &cobra.Command{
 		Use:   "options",
-		Short: "接入点选项（GET /api/endpoints/options；默认 JSON）",
+		Short: "隧道选项（GET /api/tunnels/options；默认 JSON）",
 		Long: `读取站点根域、label 规则、保留 label、带宽范围、默认目标与 frps 连接信息。
-默认 -o json，方便脚本取字段（例如：hive endpoints options | jq -r .siteDomain）。`,
+默认 -o json，方便脚本取字段（例如：hive tunnels options | jq -r .siteDomain）。`,
 		Args: noArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			auth, err := a.requireAuth()
 			if err != nil {
 				return err
 			}
-			value, err := a.callAPI(cmd.Context(), auth.Client, http.MethodGet, "/api/endpoints/options", nil)
+			value, err := a.callAPI(cmd.Context(), auth.Client, http.MethodGet, "/api/tunnels/options", nil)
 			if err != nil {
 				return err
 			}

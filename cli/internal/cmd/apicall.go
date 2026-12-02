@@ -77,7 +77,7 @@ func writeDetailTable(w io.Writer, rows [][2]string) error {
 	return output.Table(w, []string{"KEY", "VALUE"}, table)
 }
 
-// unwrapObject extracts a single-key object payload such as {"endpoint": {...}}.
+// unwrapObject extracts a single-key object payload such as {"tunnel": {...}}.
 func unwrapObject(value any, key, label string) (map[string]any, error) {
 	object := objectOf(value)
 	inner, ok := object[key].(map[string]any)

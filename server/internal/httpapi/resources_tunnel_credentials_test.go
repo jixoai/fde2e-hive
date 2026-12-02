@@ -13,18 +13,18 @@ import (
 
 // Credential reveal contract (2026-11-13 product decision): the tunnel token
 // and the frpc document are sealed at rest and can be re-read at any time by
-// the owner (or an admin) through GET /api/endpoints/{id}/credentials. Every
+// the owner (or an admin) through GET /api/tunnels/{id}/credentials. Every
 // successful reveal is audited; legacy rows without a sealed copy answer 409.
 
-func createTunnelEndpoint(t *testing.T, env *testEnv, label string) (endpointID, token, toml string) {
+func createTunnelEndpoint(t *testing.T, env *testEnv, label string) (tunnelID, token, toml string) {
 	t.Helper()
-	res := env.do(t, http.MethodPost, "/api/endpoints", fmt.Sprintf(
+	res := env.do(t, http.MethodPost, "/api/tunnels", fmt.Sprintf(
 		`{"mode":"tunnel","label":%q,"targetHost":"127.0.0.1","targetPort":8788}`, label), nil)
 	if res.status != http.StatusCreated {
 		t.Fatalf("create tunnel %q status = %d, body %s", label, res.status, res.body)
 	}
 	body := decode(t, res.body)
-	endpoint := objectField(t, body, "endpoint")
+	endpoint := objectField(t, body, "tunnel")
 	token = stringField(t, body, "token")
 	if token == "" {
 		t.Fatalf("create tunnel %q returned no token", label)
@@ -32,9 +32,9 @@ func createTunnelEndpoint(t *testing.T, env *testEnv, label string) (endpointID,
 	return stringField(t, endpoint, "id"), token, stringField(t, body, "frpcToml")
 }
 
-func revealCredentials(t *testing.T, env *testEnv, endpointID string) httpResult {
+func revealCredentials(t *testing.T, env *testEnv, tunnelID string) httpResult {
 	t.Helper()
-	return env.do(t, http.MethodGet, "/api/endpoints/"+endpointID+"/credentials", "", nil)
+	return env.do(t, http.MethodGet, "/api/tunnels/"+tunnelID+"/credentials", "", nil)
 }
 
 // TestEndpointCredentialsReveal covers the owner happy path: the plaintext is
@@ -52,7 +52,7 @@ func TestEndpointCredentialsReveal(t *testing.T) {
 	loginOK(t, env, username, password)
 
 	label := "app-" + suffix
-	endpointID, token, createdToml := createTunnelEndpoint(t, env, label)
+	tunnelID, token, createdToml := createTunnelEndpoint(t, env, label)
 	wantSubdomain := label + "-" + username
 	if !strings.Contains(createdToml, `subdomain = "`+wantSubdomain+`"`) {
 		t.Fatalf("created frpc document subdomain mismatch:\n%s", createdToml)
@@ -63,7 +63,7 @@ func TestEndpointCredentialsReveal(t *testing.T) {
 	var storedHash string
 	var sealed []byte
 	if err := pool.QueryRow(context.Background(),
-		`SELECT token_hash, token_sealed FROM endpoints WHERE id = $1::uuid`, endpointID,
+		`SELECT token_hash, token_sealed FROM tunnel_endpoints WHERE id = $1::uuid`, tunnelID,
 	).Scan(&storedHash, &sealed); err != nil {
 		t.Fatalf("read sealed token: %v", err)
 	}
@@ -78,7 +78,7 @@ func TestEndpointCredentialsReveal(t *testing.T) {
 	}
 	var rowJSON string
 	if err := pool.QueryRow(context.Background(),
-		`SELECT row_to_json(t)::text FROM (SELECT * FROM endpoints WHERE id = $1::uuid) t`, endpointID,
+		`SELECT row_to_json(t)::text FROM (SELECT * FROM tunnel_endpoints WHERE id = $1::uuid) t`, tunnelID,
 	).Scan(&rowJSON); err != nil {
 		t.Fatalf("dump endpoint row: %v", err)
 	}
@@ -89,18 +89,18 @@ func TestEndpointCredentialsReveal(t *testing.T) {
 	if err != nil {
 		t.Fatalf("derive test key: %v", err)
 	}
-	plaintext, err := endpointcrypto.Decrypt(key, sealed, endpointcrypto.TunnelTokenAAD(endpointID))
+	plaintext, err := endpointcrypto.Decrypt(key, sealed, endpointcrypto.TunnelTokenAAD(tunnelID))
 	if err != nil || string(plaintext) != token {
 		t.Fatalf("sealed token does not decrypt to the minted token: %q, %v", plaintext, err)
 	}
 	// A header AAD must never open the tunnel token (namespaces stay disjoint).
-	if _, err := endpointcrypto.Decrypt(key, sealed, endpointcrypto.HeaderAAD(endpointID, "tunnel-token")); err == nil {
+	if _, err := endpointcrypto.Decrypt(key, sealed, endpointcrypto.HeaderAAD(tunnelID, "tunnel-token")); err == nil {
 		t.Fatal("tunnel token opened under the header AAD")
 	}
 
 	// Owner reveal: 200, no-store, identical token + frpc document, repeatable.
 	for attempt := 0; attempt < 2; attempt++ {
-		res := revealCredentials(t, env, endpointID)
+		res := revealCredentials(t, env, tunnelID)
 		if res.status != http.StatusOK {
 			t.Fatalf("reveal attempt %d status = %d, body %s", attempt, res.status, res.body)
 		}
@@ -118,7 +118,7 @@ func TestEndpointCredentialsReveal(t *testing.T) {
 	}
 
 	// Rotation replaces hash + sealed copy; reveal then returns the new pair.
-	rotate := env.do(t, http.MethodPost, "/api/endpoints/"+endpointID+"/rotate-token", "", nil)
+	rotate := env.do(t, http.MethodPost, "/api/tunnels/"+tunnelID+"/rotate-token", "", nil)
 	if rotate.status != http.StatusOK {
 		t.Fatalf("rotate status = %d, body %s", rotate.status, rotate.body)
 	}
@@ -128,7 +128,7 @@ func TestEndpointCredentialsReveal(t *testing.T) {
 	if newToken == token {
 		t.Fatal("rotation returned the same token")
 	}
-	afterRotate := revealCredentials(t, env, endpointID)
+	afterRotate := revealCredentials(t, env, tunnelID)
 	if afterRotate.status != http.StatusOK {
 		t.Fatalf("reveal after rotate status = %d, body %s", afterRotate.status, afterRotate.body)
 	}
@@ -146,8 +146,8 @@ func TestEndpointCredentialsReveal(t *testing.T) {
 	// Audit: one event per successful reveal (3 above), identity metadata only.
 	var auditCount int
 	if err := pool.QueryRow(context.Background(),
-		`SELECT count(*) FROM audit_events WHERE event_type = 'endpoint.credentials.reveal' AND target_id = $1`,
-		endpointID,
+		`SELECT count(*) FROM audit_events WHERE event_type = 'tunnel.credentials.reveal' AND target_id = $1`,
+		tunnelID,
 	).Scan(&auditCount); err != nil {
 		t.Fatalf("count reveal audits: %v", err)
 	}
@@ -157,8 +157,8 @@ func TestEndpointCredentialsReveal(t *testing.T) {
 	var metaText, actor string
 	if err := pool.QueryRow(context.Background(),
 		`SELECT meta::text, actor_name FROM audit_events
-		 WHERE event_type = 'endpoint.credentials.reveal' AND target_id = $1
-		 ORDER BY id DESC LIMIT 1`, endpointID,
+		 WHERE event_type = 'tunnel.credentials.reveal' AND target_id = $1
+		 ORDER BY id DESC LIMIT 1`, tunnelID,
 	).Scan(&metaText, &actor); err != nil {
 		t.Fatalf("read reveal audit: %v", err)
 	}
@@ -166,7 +166,7 @@ func TestEndpointCredentialsReveal(t *testing.T) {
 	if err := json.Unmarshal([]byte(metaText), &meta); err != nil {
 		t.Fatalf("decode reveal meta: %v", err)
 	}
-	for _, key := range []string{"endpointId", "fqdn", "mode"} {
+	for _, key := range []string{"tunnelId", "fqdn", "mode"} {
 		if _, ok := meta[key]; !ok {
 			t.Errorf("reveal meta missing %q: %s", key, metaText)
 		}
@@ -174,7 +174,7 @@ func TestEndpointCredentialsReveal(t *testing.T) {
 	if len(meta) != 3 {
 		t.Errorf("reveal meta carries extra keys: %s", metaText)
 	}
-	if meta["endpointId"] != endpointID || meta["mode"] != "tunnel" {
+	if meta["tunnelId"] != tunnelID || meta["mode"] != "tunnel" {
 		t.Errorf("reveal meta = %v", meta)
 	}
 	if strings.Contains(metaText, token) || strings.Contains(metaText, newToken) {
@@ -197,7 +197,7 @@ func TestEndpointCredentialsAuthorization(t *testing.T) {
 	seedAccount(t, pool, accountSeed{Username: username, Password: password})
 	loginOK(t, env, username, password)
 
-	endpointID, _, _ := createTunnelEndpoint(t, env, "own-"+suffix)
+	tunnelID, _, _ := createTunnelEndpoint(t, env, "own-"+suffix)
 
 	// Unknown id (and a malformed one) are the same uniform 404.
 	for _, id := range []string{"11111111-1111-4111-8111-111111111111", "not-a-uuid"} {
@@ -216,7 +216,7 @@ func TestEndpointCredentialsAuthorization(t *testing.T) {
 	otherPassword := "credential other password 123"
 	seedAccount(t, pool, accountSeed{Username: otherName, Password: otherPassword})
 	loginOK(t, other, otherName, otherPassword)
-	res := revealCredentials(t, other, endpointID)
+	res := revealCredentials(t, other, tunnelID)
 	if res.status != http.StatusNotFound {
 		t.Fatalf("non-owner reveal status = %d, want 404 (body %s)", res.status, res.body)
 	}
@@ -234,7 +234,7 @@ func TestEndpointCredentialsAuthorization(t *testing.T) {
 	adminID := seedAccount(t, pool, accountSeed{Username: adminName, Password: adminPassword})
 	promoteToAdmin(t, pool, adminID)
 	loginOK(t, admin, adminName, adminPassword)
-	adminRes := revealCredentials(t, admin, endpointID)
+	adminRes := revealCredentials(t, admin, tunnelID)
 	if adminRes.status != http.StatusOK {
 		t.Fatalf("admin reveal status = %d, body %s", adminRes.status, adminRes.body)
 	}
@@ -243,8 +243,8 @@ func TestEndpointCredentialsAuthorization(t *testing.T) {
 	}
 	var adminAudit int
 	if err := pool.QueryRow(context.Background(),
-		`SELECT count(*) FROM audit_events WHERE event_type = 'endpoint.credentials.reveal' AND target_id = $1 AND actor_name = $2`,
-		endpointID, adminName,
+		`SELECT count(*) FROM audit_events WHERE event_type = 'tunnel.credentials.reveal' AND target_id = $1 AND actor_name = $2`,
+		tunnelID, adminName,
 	).Scan(&adminAudit); err != nil {
 		t.Fatalf("count admin reveal audit: %v", err)
 	}
@@ -280,7 +280,7 @@ func TestEndpointCredentialsLegacyAndFailures(t *testing.T) {
 	legacyToken := "legacy-plaintext-token-" + suffix
 	var legacyID string
 	if err := pool.QueryRow(context.Background(),
-		`INSERT INTO endpoints (account_id, label, fqdn, mode, protocol, target_host, target_port, token_hash)
+		`INSERT INTO tunnel_endpoints (account_id, label, fqdn, mode, protocol, target_host, target_port, token_hash)
 		 VALUES ($1::uuid, $2, $3, 'tunnel', 'http', '127.0.0.1', 8788, $4)
 		 RETURNING id::text`,
 		accountID, legacyLabel, legacyLabel+".site.fde2e.com", sha256HexOf(legacyToken),
@@ -303,7 +303,7 @@ func TestEndpointCredentialsLegacyAndFailures(t *testing.T) {
 		t.Error("legacy 409 body leaked the stored hash secret")
 	}
 	// Rotating once makes the row revealable.
-	rotate := env.do(t, http.MethodPost, "/api/endpoints/"+legacyID+"/rotate-token", "", nil)
+	rotate := env.do(t, http.MethodPost, "/api/tunnels/"+legacyID+"/rotate-token", "", nil)
 	if rotate.status != http.StatusOK {
 		t.Fatalf("legacy rotate status = %d, body %s", rotate.status, rotate.body)
 	}
@@ -318,7 +318,7 @@ func TestEndpointCredentialsLegacyAndFailures(t *testing.T) {
 
 	// Revoked endpoints keep their configuration readable.
 	revokedID, revokedToken, _ := createTunnelEndpoint(t, env, "rev-"+suffix)
-	if res := env.do(t, http.MethodPost, "/api/endpoints/"+revokedID+"/revoke", "", nil); res.status != http.StatusOK {
+	if res := env.do(t, http.MethodPost, "/api/tunnels/"+revokedID+"/revoke", "", nil); res.status != http.StatusOK {
 		t.Fatalf("revoke status = %d, body %s", res.status, res.body)
 	}
 	revokedReveal := revealCredentials(t, env, revokedID)
@@ -332,14 +332,14 @@ func TestEndpointCredentialsLegacyAndFailures(t *testing.T) {
 	// Expired-but-active rows are readable too; the DTO carries the status.
 	expiredID, expiredToken, _ := createTunnelEndpoint(t, env, "exp-"+suffix)
 	if _, err := pool.Exec(context.Background(),
-		`UPDATE endpoints SET expires_at = now() - interval '1 hour' WHERE id = $1::uuid`, expiredID); err != nil {
+		`UPDATE tunnel_endpoints SET expires_at = now() - interval '1 hour' WHERE id = $1::uuid`, expiredID); err != nil {
 		t.Fatalf("expire endpoint: %v", err)
 	}
-	detail := env.do(t, http.MethodGet, "/api/endpoints/"+expiredID, "", nil)
+	detail := env.do(t, http.MethodGet, "/api/tunnels/"+expiredID, "", nil)
 	if detail.status != http.StatusOK {
 		t.Fatalf("expired detail status = %d, body %s", detail.status, detail.body)
 	}
-	if status := stringField(t, objectField(t, decode(t, detail.body), "endpoint"), "status"); status != "expired" {
+	if status := stringField(t, objectField(t, decode(t, detail.body), "tunnel"), "status"); status != "expired" {
 		t.Errorf("expired endpoint status = %q, want expired", status)
 	}
 	expiredReveal := revealCredentials(t, env, expiredID)
@@ -353,7 +353,7 @@ func TestEndpointCredentialsLegacyAndFailures(t *testing.T) {
 	// Tampered ciphertext fails closed: 500 E_INTERNAL, no detail, no audit.
 	tamperedID, tamperedToken, _ := createTunnelEndpoint(t, env, "tam-"+suffix)
 	if _, err := pool.Exec(context.Background(),
-		`UPDATE endpoints SET token_sealed = set_byte(token_sealed, 0, (get_byte(token_sealed, 0) + 1) % 256)
+		`UPDATE tunnel_endpoints SET token_sealed = set_byte(token_sealed, 0, (get_byte(token_sealed, 0) + 1) % 256)
 		 WHERE id = $1::uuid`, tamperedID); err != nil {
 		t.Fatalf("tamper sealed token: %v", err)
 	}
@@ -371,7 +371,7 @@ func TestEndpointCredentialsLegacyAndFailures(t *testing.T) {
 	}
 	var tamperedAudits int
 	if err := pool.QueryRow(context.Background(),
-		`SELECT count(*) FROM audit_events WHERE event_type = 'endpoint.credentials.reveal' AND target_id = $1`,
+		`SELECT count(*) FROM audit_events WHERE event_type = 'tunnel.credentials.reveal' AND target_id = $1`,
 		tamperedID,
 	).Scan(&tamperedAudits); err != nil {
 		t.Fatalf("count tampered audits: %v", err)
@@ -393,7 +393,7 @@ func TestEndpointFqdnCarriesUsername(t *testing.T) {
 	seedAccount(t, pool, accountSeed{Username: username, Password: password})
 	loginOK(t, env, username, password)
 
-	options := env.do(t, http.MethodGet, "/api/endpoints/options", "", nil)
+	options := env.do(t, http.MethodGet, "/api/tunnels/options", "", nil)
 	if options.status != http.StatusOK {
 		t.Fatalf("options status = %d, body %s", options.status, options.body)
 	}
@@ -406,14 +406,14 @@ func TestEndpointFqdnCarriesUsername(t *testing.T) {
 	}
 
 	label := "site-" + suffix
-	endpointID, _, _ := createTunnelEndpoint(t, env, label)
+	tunnelID, _, _ := createTunnelEndpoint(t, env, label)
 	wantFqdn := label + "-" + username + ".site.fde2e.com"
 
-	detail := env.do(t, http.MethodGet, "/api/endpoints/"+endpointID, "", nil)
+	detail := env.do(t, http.MethodGet, "/api/tunnels/"+tunnelID, "", nil)
 	if detail.status != http.StatusOK {
 		t.Fatalf("detail status = %d, body %s", detail.status, detail.body)
 	}
-	endpoint := objectField(t, decode(t, detail.body), "endpoint")
+	endpoint := objectField(t, decode(t, detail.body), "tunnel")
 	if endpoint["fqdn"] != wantFqdn || endpoint["url"] != "https://"+wantFqdn {
 		t.Errorf("detail fqdn/url = %v/%v, want %s", endpoint["fqdn"], endpoint["url"], wantFqdn)
 	}
@@ -421,14 +421,14 @@ func TestEndpointFqdnCarriesUsername(t *testing.T) {
 		t.Errorf("detail label = %v, want the bare segment %q", endpoint["label"], label)
 	}
 
-	list := env.do(t, http.MethodGet, "/api/endpoints?page=1&pageSize=20", "", nil)
+	list := env.do(t, http.MethodGet, "/api/tunnels?page=1&pageSize=20", "", nil)
 	if list.status != http.StatusOK {
 		t.Fatalf("list status = %d, body %s", list.status, list.body)
 	}
 	found := false
 	for _, raw := range itemsField(t, list.body) {
 		item := raw.(map[string]any)
-		if stringField(t, item, "id") != endpointID {
+		if stringField(t, item, "id") != tunnelID {
 			continue
 		}
 		found = true
@@ -442,7 +442,7 @@ func TestEndpointFqdnCarriesUsername(t *testing.T) {
 
 	// A second endpoint with the same label is still a per-account conflict and
 	// a different account may reuse the same label (username keeps hosts apart).
-	if res := env.do(t, http.MethodPost, "/api/endpoints", fmt.Sprintf(
+	if res := env.do(t, http.MethodPost, "/api/tunnels", fmt.Sprintf(
 		`{"mode":"tunnel","label":%q,"targetHost":"127.0.0.1","targetPort":8788}`, label), nil); res.status != http.StatusConflict {
 		t.Errorf("duplicate label status = %d, want 409 (body %s)", res.status, res.body)
 	}
@@ -451,7 +451,7 @@ func TestEndpointFqdnCarriesUsername(t *testing.T) {
 	otherPassword := "fqdn other password 123"
 	seedAccount(t, pool, accountSeed{Username: otherName, Password: otherPassword})
 	loginOK(t, other, otherName, otherPassword)
-	if res := other.do(t, http.MethodPost, "/api/endpoints", fmt.Sprintf(
+	if res := other.do(t, http.MethodPost, "/api/tunnels", fmt.Sprintf(
 		`{"mode":"tunnel","label":%q,"targetHost":"127.0.0.1","targetPort":8788}`, label), nil); res.status != http.StatusCreated {
 		t.Errorf("cross-account same label status = %d, want 201 (body %s)", res.status, res.body)
 	}
@@ -474,16 +474,16 @@ func TestEndpointFqdnLengthBoundary(t *testing.T) {
 	seedAccount(t, pool, accountSeed{Username: username, Password: password})
 	loginOK(t, env, username, password)
 	label := "a" + strings.Repeat("b", 30) // 31 chars, the product maximum
-	endpointID, _, toml := createTunnelEndpoint(t, env, label)
+	tunnelID, _, toml := createTunnelEndpoint(t, env, label)
 	fqdn := label + "-" + username + ".site.fde2e.com"
 	if combined := label + "-" + username; len(combined) != 62 {
 		t.Fatalf("combined label length = %d, want 62", len(combined))
 	}
-	detail := env.do(t, http.MethodGet, "/api/endpoints/"+endpointID, "", nil)
+	detail := env.do(t, http.MethodGet, "/api/tunnels/"+tunnelID, "", nil)
 	if detail.status != http.StatusOK {
 		t.Fatalf("detail status = %d, body %s", detail.status, detail.body)
 	}
-	if got := stringField(t, objectField(t, decode(t, detail.body), "endpoint"), "fqdn"); got != fqdn {
+	if got := stringField(t, objectField(t, decode(t, detail.body), "tunnel"), "fqdn"); got != fqdn {
 		t.Errorf("fqdn = %q, want %q", got, fqdn)
 	}
 	if !strings.Contains(toml, `subdomain = "`+label+"-"+username+`"`) {

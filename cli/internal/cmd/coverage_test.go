@@ -190,7 +190,7 @@ func cliReasonProblem(reason string) string {
 	return ""
 }
 
-// commandIndex maps every executable command path ("hive endpoints set-turn")
+// commandIndex maps every executable command path ("hive tunnels set-turn")
 // to its cobra node.
 func commandIndex(root *cobra.Command) map[string]*cobra.Command {
 	index := map[string]*cobra.Command{}
@@ -246,8 +246,8 @@ func TestSpecDrift(t *testing.T) {
 	// depends on, so a stale copy fails the CLI build too.
 	operations := loadSpecOperations(t)
 	for _, key := range []string{
-		"GET /api/endpoints",
-		"POST /api/endpoints",
+		"GET /api/tunnels",
+		"POST /api/tunnels",
 		"GET /api/webrtc/ice",
 		"GET /api/apps/skills/catalog",
 	} {

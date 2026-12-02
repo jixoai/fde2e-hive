@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 10-chain.sh — 54 步全命令链 E2E（读面 + 全管理写面 + 接入点全生命周期 + 双登录模式）。
+# 10-chain.sh — 54 步全命令链 E2E（读面 + 全管理写面 + 隧道全生命周期 + 双登录模式）。
 # 前置：00-setup.sh + 01-login.sh；要求 HIVE_ORIGIN 指向本地 serve。
 # 预期失败：以 X- 前缀标记的步骤（本地未配置上游等）；其余失败计 unexpected。
 set -uo pipefail
@@ -92,29 +92,30 @@ echo "invite_id=$INVITE_ID" >> "$LOG/ids.txt"
 run invite-registrations-list -- $CLI invite-registrations list
 run invite-registrations-revoke -- $CLI invite-registrations revoke "$INVITE_ID" --yes
 
-echo "=== Phase F: 接入点全生命周期 ==="
-run endpoints-options -- $CLI endpoints options
-run endpoints-create-proxy -- $CLI endpoints create --mode proxy --label e2e-shop --target-url https://example.com --bandwidth-mode fixed --bandwidth-kbps 2000 --yes
-EP1=$("$CLI" -o json endpoints list --search e2e-shop | python3 -c 'import json,sys;print(json.load(sys.stdin)[0]["id"])')
+echo "=== Phase F: 隧道全生命周期 ==="
+run tunnels-options -- $CLI tunnels options
+run tunnels-create-proxy -- $CLI tunnels create --mode proxy --label e2e-shop --target-url https://example.com --bandwidth-mode fixed --bandwidth-kbps 2000 --yes
+EP1=$("$CLI" -o json tunnels list --search e2e-shop | python3 -c 'import json,sys;print(json.load(sys.stdin)[0]["id"])')
 echo "ep1=$EP1" >> "$LOG/ids.txt"
-run endpoints-list -- $CLI endpoints list
-run endpoints-get -- $CLI endpoints get "$EP1"
+run tunnels-list -- $CLI tunnels list
+run tunnels-get -- $CLI tunnels get "$EP1"
 # 代理模式没有隧道令牌：命令必须以明确错误拒绝（预期失败，非 product defect）。
-run X-endpoints-credentials-proxy -- $CLI endpoints credentials "$EP1"
-run endpoints-update-pathmode -- $CLI endpoints update "$EP1" --path-mode strip --yes
-run endpoints-create-tunnel -- $CLI endpoints create --mode tunnel --label e2e-tun --target-host 127.0.0.1 --target-port 8080 --yes --config-out frpc-e2e.toml
-EP2=$("$CLI" -o json endpoints list --search e2e-tun | python3 -c 'import json,sys;print(json.load(sys.stdin)[0]["id"])')
+run X-tunnels-credentials-proxy -- $CLI tunnels credentials "$EP1"
+run tunnels-update-pathmode -- $CLI tunnels update "$EP1" --path-mode strip --yes
+run tunnels-create-tunnel -- $CLI tunnels create --mode tunnel --label e2e-tun --target-host 127.0.0.1 --target-port 8080 --yes --config-out frpc-e2e.toml
+EP2=$("$CLI" -o json tunnels list --search e2e-tun | python3 -c 'import json,sys;print(json.load(sys.stdin)[0]["id"])')
 echo "ep2=$EP2" >> "$LOG/ids.txt"
-run endpoints-credentials-tunnel -- $CLI endpoints credentials "$EP2" --config-out frpc-e2e-2.toml
-run endpoints-rotate -- $CLI endpoints rotate-token "$EP2" --yes --config-out frpc-e2e-rotated.toml
-run endpoints-bandwidth -- $CLI endpoints bandwidth
-run endpoints-set-turn -- $CLI endpoints set-turn --kbps 3000 --yes
+run tunnels-credentials-tunnel -- $CLI tunnels credentials "$EP2" --config-out frpc-e2e-2.toml
+run tunnels-connect-help -- $CLI tunnels connect --help
+run tunnels-rotate -- $CLI tunnels rotate-token "$EP2" --yes --config-out frpc-e2e-rotated.toml
+run tunnels-bandwidth -- $CLI tunnels bandwidth
+run tunnels-set-turn -- $CLI tunnels set-turn --kbps 3000 --yes
 run webrtc-ice -- $CLI webrtc ice --out turn-cred.txt
 run webrtc-usage -- $CLI webrtc usage
 run webrtc-revoke -- $CLI webrtc revoke --yes
-run endpoints-revoke-proxy -- $CLI endpoints revoke "$EP1" --yes
-run endpoints-revoke-tunnel -- $CLI endpoints revoke "$EP2" --yes
-run endpoints-release-again -- $CLI endpoints release "$EP2" --yes
+run tunnels-revoke-proxy -- $CLI tunnels revoke "$EP1" --yes
+run tunnels-revoke-tunnel -- $CLI tunnels revoke "$EP2" --yes
+run tunnels-release-again -- $CLI tunnels release "$EP2" --yes
 
 echo "=== Phase G: 应用面（本地缺上游，X- 预期失败）==="
 run X-skills-catalog -- $CLI skills catalog

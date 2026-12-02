@@ -176,8 +176,8 @@ func TestResourcesRenderFrpcToml(t *testing.T) {
 		"app-alice-hiveowner", "tok\"en\\value", "127.0.0.1", 8788, "http", 0, 4000,
 	)
 	want := strings.Join([]string{
-		"# FDE2E 接入点配置（客户端：FRPC；令牌可在控制台详情页重新查看）",
-		"# 带宽：本次下发 4000 kbps（固定预留或弹性份额）；权重/其它接入点/预留变化需重连 frpc 生效",
+		"# FDE2E 隧道配置（客户端：FRPC；令牌可在控制台详情页重新查看）",
+		"# 带宽：本次下发 4000 kbps（固定预留或弹性份额）；权重/其它隧道/预留变化需重连 frpc 生效",
 		`serverAddr = "tunnel.fde2e.com"`,
 		"serverPort = 13790",
 		"transport.tls.enable = true",
@@ -204,8 +204,8 @@ func TestResourcesRenderFrpcToml(t *testing.T) {
 		"app-alice-hiveowner", "tok\"en\\value", "10.0.0.5", 5432, "tcp", 20001, 2500,
 	)
 	wantTCP := strings.Join([]string{
-		"# FDE2E 接入点配置（客户端：FRPC；令牌可在控制台详情页重新查看）",
-		"# 带宽：本次下发 2500 kbps（固定预留或弹性份额）；权重/其它接入点/预留变化需重连 frpc 生效",
+		"# FDE2E 隧道配置（客户端：FRPC；令牌可在控制台详情页重新查看）",
+		"# 带宽：本次下发 2500 kbps（固定预留或弹性份额）；权重/其它隧道/预留变化需重连 frpc 生效",
 		`serverAddr = "tunnel.fde2e.com"`,
 		"serverPort = 13790",
 		"transport.tls.enable = true",
@@ -251,11 +251,11 @@ func TestResourcesRandomTokenAndHash(t *testing.T) {
 // TestResourcesEndpointFqdn pins the `<label>-<username>` address convention
 // introduced on 2026-11-13 and its DNS single-label bound.
 func TestResourcesEndpointFqdn(t *testing.T) {
-	if got := endpointLabelSuffix(""); got != "" {
-		t.Errorf("endpointLabelSuffix(\"\") = %q, want empty", got)
+	if got := tunnelLabelSuffix(""); got != "" {
+		t.Errorf("tunnelLabelSuffix(\"\") = %q, want empty", got)
 	}
-	if got := endpointLabelSuffix("  HiveOwner "); got != "-hiveowner" {
-		t.Errorf("endpointLabelSuffix normalisation = %q, want -hiveowner", got)
+	if got := tunnelLabelSuffix("  HiveOwner "); got != "-hiveowner" {
+		t.Errorf("tunnelLabelSuffix normalisation = %q, want -hiveowner", got)
 	}
 	fqdn, err := buildEndpointFqdn("bing", "hiveowner", "site.fde2e.com")
 	if err != nil || fqdn != "bing-hiveowner.site.fde2e.com" {
@@ -280,8 +280,8 @@ func TestResourcesEndpointFqdn(t *testing.T) {
 		"plain":                         "plain",
 		"":                              "",
 	} {
-		if got := endpointSubdomain(fqdn); got != want {
-			t.Errorf("endpointSubdomain(%q) = %q, want %q", fqdn, got, want)
+		if got := tunnelSubdomain(fqdn); got != want {
+			t.Errorf("tunnelSubdomain(%q) = %q, want %q", fqdn, got, want)
 		}
 	}
 }

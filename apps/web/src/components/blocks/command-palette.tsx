@@ -142,11 +142,11 @@ export function CommandPalette({
             <CommandSeparator aria-hidden="true" />
             <CommandGroup heading="动作">
               <CommandItem
-                value="创建接入点 接入 域名 通道"
-                onSelect={() => run(() => navigate("/endpoints"))}
+                value="创建隧道 隧道 域名 通道"
+                onSelect={() => run(() => navigate("/tunnels"))}
               >
                 <GlobeIcon />
-                创建接入点
+                创建隧道
               </CommandItem>
               <CommandItem
                 value="领取 TURN 凭证 WebRTC"

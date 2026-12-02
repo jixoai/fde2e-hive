@@ -16,8 +16,9 @@ const rootLong = `FDE2E Hive 命令行客户端。
 常用命令：
   hive auth login                 浏览器授权（本机回环 + PKCE S256）
   hive auth whoami                查看当前账号
-  hive endpoints list             接入点（代理/隧道）
-  hive endpoints create           创建接入点（tunnel 返回一次性令牌）
+  hive tunnels list             隧道（HTTP 隧道 / 客户端隧道）
+  hive tunnels create           创建隧道（客户端隧道返回令牌）
+  hive tunnels connect <id>    本机直连隧道（进程内 frp client，无需安装 frpc）
   hive accounts list              列出账号（管理员）
   hive invite-registrations create 创建邀请注册（管理员）
   hive tokens create              创建 API 令牌（明文只显示一次）
@@ -53,8 +54,8 @@ func (a *App) newRootCommand() *cobra.Command {
 		Example: `  hive auth login
   hive auth whoami
   hive --profile acme accounts list
-  hive endpoints list -o json
-  hive endpoints bandwidth
+  hive tunnels list -o json
+  hive tunnels bandwidth
   hive tokens list -o json
   hive bugsink issues --project omni-web --status open
   hive skills catalog --q bugsink
@@ -103,7 +104,7 @@ func (a *App) newRootCommand() *cobra.Command {
 		newAuditCommand(a),
 		newSettingsCommand(a),
 		newInviteRegistrationsCommand(a),
-		newEndpointsCommand(a),
+		newTunnelsCommand(a),
 		newCapabilitiesCommand(a),
 		newOverviewCommand(a),
 		newSubAccountsCommand(a),

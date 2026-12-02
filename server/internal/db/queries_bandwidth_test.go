@@ -36,8 +36,8 @@ func TestEndpointBandwidthModes(t *testing.T) {
 		t.Fatalf("set account pool: %v", err)
 	}
 
-	create := func(label, mode string, kbps int32, weight int32) (sqlcgen.CreateEndpointRow, error) {
-		return q.CreateEndpoint(ctx, sqlcgen.CreateEndpointParams{
+	create := func(label, mode string, kbps int32, weight int32) (sqlcgen.CreateTunnelRow, error) {
+		return q.CreateTunnel(ctx, sqlcgen.CreateTunnelParams{
 			AccountID:        ownerID,
 			Label:            label + "-" + suffix,
 			Fqdn:             label + "-" + suffix + ".site.fde2e.com",
@@ -68,7 +68,7 @@ func TestEndpointBandwidthModes(t *testing.T) {
 	}
 
 	// Quota aggregation counts only fixed reservations and sums elastic weights.
-	usage, err := q.GetAccountEndpointBandwidthUsage(ctx, ownerID)
+	usage, err := q.GetAccountTunnelBandwidthUsage(ctx, ownerID)
 	if err != nil || usage.FixedKbps != 4000 || usage.ElasticWeightTotal != 4 {
 		t.Fatalf("usage = %+v, %v; want fixed 4000 weight 4", usage, err)
 	}
@@ -91,7 +91,7 @@ func TestEndpointBandwidthModes(t *testing.T) {
 		"elastic-1": {elasticOne.ID, wantOne},
 		"elastic-3": {elasticThree.ID, wantThree},
 	} {
-		detail, detailErr := q.GetEndpointByID(ctx, tc.id)
+		detail, detailErr := q.GetTunnelByID(ctx, tc.id)
 		if detailErr != nil {
 			t.Fatalf("detail %s: %v", name, detailErr)
 		}
@@ -104,7 +104,7 @@ func TestEndpointBandwidthModes(t *testing.T) {
 	tunnelTarget := "127.0.0.1"
 	tunnelPort := int32(8788)
 	tokenHash := sha256HexOf("bw-tunnel-" + suffix)
-	tunnelRow, err := q.CreateEndpoint(ctx, sqlcgen.CreateEndpointParams{
+	tunnelRow, err := q.CreateTunnel(ctx, sqlcgen.CreateTunnelParams{
 		AccountID: ownerID, Label: "tunnel-" + suffix, Fqdn: "tunnel-" + suffix + ".site.fde2e.com",
 		Mode: "tunnel", Protocol: "http", UpstreamPathMode: "prefix",
 		TargetHost: &tunnelTarget, TargetPort: &tunnelPort, TokenHash: &tokenHash,
@@ -113,7 +113,7 @@ func TestEndpointBandwidthModes(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create elastic tunnel: %v", err)
 	}
-	auth, err := q.GetEndpointAuthByID(ctx, tunnelRow.ID)
+	auth, err := q.GetTunnelAuthByID(ctx, tunnelRow.ID)
 	if err != nil {
 		t.Fatalf("auth: %v", err)
 	}
@@ -127,7 +127,7 @@ func TestEndpointBandwidthModes(t *testing.T) {
 	}
 
 	// Elastic does not consume quota; fixed does — aggregate stays fixed-only.
-	if usage, err = q.GetAccountEndpointBandwidthUsage(ctx, ownerID); err != nil ||
+	if usage, err = q.GetAccountTunnelBandwidthUsage(ctx, ownerID); err != nil ||
 		usage.FixedKbps != 4000 || usage.ElasticWeightTotal != 5 {
 		t.Fatalf("usage after tunnel = %+v, %v; want fixed 4000 weight 5", usage, err)
 	}
@@ -151,7 +151,7 @@ func TestEndpointBandwidthModes(t *testing.T) {
 	var mode string
 	var weight int32
 	if err := pool.QueryRow(ctx,
-		`INSERT INTO endpoints (account_id, label, fqdn, mode, protocol, target_url, bandwidth_kbps)
+		`INSERT INTO tunnel_endpoints (account_id, label, fqdn, mode, protocol, target_url, bandwidth_kbps)
 		 VALUES ($1::uuid, $2, $3, 'proxy', 'https', $4, 1000)
 		 RETURNING bandwidth_mode, bandwidth_weight`,
 		ownerID, "legacy-"+suffix, "legacy-"+suffix+".site.fde2e.com", target,
@@ -163,14 +163,14 @@ func TestEndpointBandwidthModes(t *testing.T) {
 	}
 
 	// Switching fixed -> elastic releases the reservation in the aggregate.
-	if _, err := q.UpdateEndpoint(ctx, sqlcgen.UpdateEndpointParams{
+	if _, err := q.UpdateTunnel(ctx, sqlcgen.UpdateTunnelParams{
 		Protocol: "https", TargetUrl: &target, UpstreamPathMode: "prefix",
 		BandwidthKbps: 0, BandwidthMode: bandwidth.ModeElastic, BandwidthWeight: 2,
-		EndpointID: fixedRow.ID,
+		TunnelID: fixedRow.ID,
 	}); err != nil {
 		t.Fatalf("switch fixed->elastic: %v", err)
 	}
-	if usage, err = q.GetAccountEndpointBandwidthUsage(ctx, ownerID); err != nil ||
+	if usage, err = q.GetAccountTunnelBandwidthUsage(ctx, ownerID); err != nil ||
 		usage.FixedKbps != 1000 || usage.ElasticWeightTotal != 7 {
 		t.Fatalf("usage after switch = %+v, %v; want fixed 1000 weight 7", usage, err)
 	}

@@ -151,7 +151,7 @@ func TestPgTurnAuthStoreResolveTurnAuth(t *testing.T) {
 		t.Fatalf("restore turn bandwidth: %v", err)
 	}
 	if _, err := pool.Exec(context.Background(),
-		`INSERT INTO endpoints (account_id, label, fqdn, mode, protocol, target_url, upstream_path_mode, bandwidth_kbps, status)
+		`INSERT INTO tunnel_endpoints (account_id, label, fqdn, mode, protocol, target_url, upstream_path_mode, bandwidth_kbps, status)
 		 VALUES ($1::uuid, $2, $2 || '.site.fde2e.com', 'proxy', 'http', 'https://example.com', 'prefix', 19000, 'active')`,
 		fixture.AccountID, fixture.Label); err != nil {
 		t.Fatalf("seed endpoint: %v", err)

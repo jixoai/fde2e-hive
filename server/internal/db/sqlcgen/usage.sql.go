@@ -15,11 +15,11 @@ SELECT
   to_char(date_trunc('day', e.created_at AT TIME ZONE 'UTC'), 'YYYY-MM-DD') AS day,
   (
     count(*) FILTER (WHERE e.event_type = 'domain.apply')
-    + count(*) FILTER (WHERE e.event_type = 'endpoint.create' AND e.meta->>'mode' = 'proxy')
+    + count(*) FILTER (WHERE e.event_type = 'tunnel.create' AND e.meta->>'mode' = 'proxy')
   )::bigint AS domains,
   (
     count(*) FILTER (WHERE e.event_type = 'tunnel.channel.create')
-    + count(*) FILTER (WHERE e.event_type = 'endpoint.create' AND e.meta->>'mode' = 'tunnel')
+    + count(*) FILTER (WHERE e.event_type = 'tunnel.create' AND e.meta->>'mode' = 'tunnel')
   )::bigint AS tunnels,
   count(*) FILTER (WHERE e.event_type = 'webrtc.credential.issue')::bigint AS credentials
 FROM audit_events e
@@ -27,7 +27,7 @@ WHERE e.created_at >= now() - ($1::int * interval '1 day')
   AND e.event_type IN (
     'domain.apply',
     'tunnel.channel.create',
-    'endpoint.create',
+    'tunnel.create',
     'webrtc.credential.issue'
   )
   AND (
@@ -55,7 +55,7 @@ type ListDailyUsageEventsRow struct {
 // append-only audit_events. Days with no relevant fact are omitted (empty set
 // when the window has no data) instead of fabricating zeros.
 //
-// Endpoint creation replaced domain.apply / tunnel.channel.create; historical
+// Tunnel creation replaced domain.apply / tunnel.channel.create; historical
 // events are still counted so the curve keeps its history across the migration.
 //
 // Replacement trigger: when a traffic/usage meter lands, swap the FROM clause

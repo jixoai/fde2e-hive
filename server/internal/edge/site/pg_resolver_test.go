@@ -17,17 +17,17 @@ import (
 const defaultTestDatabaseURL = "postgres://hive:hive@127.0.0.1:15432/hive_go_dev"
 
 type stubStore struct {
-	row     sqlcgen.GetActiveEndpointByFQDNRow
+	row     sqlcgen.GetActiveTunnelByFQDNRow
 	err     error
-	headers []sqlcgen.ListEndpointHeadersRow
+	headers []sqlcgen.ListTunnelHeadersRow
 	hErr    error
 }
 
-func (s stubStore) GetActiveEndpointByFQDN(context.Context, string) (sqlcgen.GetActiveEndpointByFQDNRow, error) {
+func (s stubStore) GetActiveTunnelByFQDN(context.Context, string) (sqlcgen.GetActiveTunnelByFQDNRow, error) {
 	return s.row, s.err
 }
 
-func (s stubStore) ListEndpointHeaders(context.Context, string) ([]sqlcgen.ListEndpointHeadersRow, error) {
+func (s stubStore) ListTunnelHeaders(context.Context, string) ([]sqlcgen.ListTunnelHeadersRow, error) {
 	return s.headers, s.hErr
 }
 
@@ -37,7 +37,7 @@ func TestPgResolverTargetDerivation(t *testing.T) {
 	const channelTarget = "http://127.0.0.1:18080"
 
 	t.Run("tunnel routes to the configured frps vhost and stays trusted", func(t *testing.T) {
-		resolver := NewPgResolver(stubStore{row: sqlcgen.GetActiveEndpointByFQDNRow{
+		resolver := NewPgResolver(stubStore{row: sqlcgen.GetActiveTunnelByFQDNRow{
 			ID: "33333333-3333-4333-8333-333333333333", AccountID: testAccountID,
 			Mode: ModeTunnel, UpstreamPathMode: PathModePrefix,
 		}}, channelTarget, nil)
@@ -54,7 +54,7 @@ func TestPgResolverTargetDerivation(t *testing.T) {
 	})
 
 	t.Run("proxy uses the registered target and path mode", func(t *testing.T) {
-		resolver := NewPgResolver(stubStore{row: sqlcgen.GetActiveEndpointByFQDNRow{
+		resolver := NewPgResolver(stubStore{row: sqlcgen.GetActiveTunnelByFQDNRow{
 			ID: "33333333-3333-4333-8333-333333333333", AccountID: testAccountID,
 			Mode: ModeProxy, TargetUrl: "https://example.com/app", UpstreamPathMode: PathModeStrip,
 		}}, channelTarget, nil)
@@ -81,21 +81,21 @@ func TestPgResolverTargetDerivation(t *testing.T) {
 
 func TestPgResolverDecryptsInjectedHeaders(t *testing.T) {
 	const channelTarget = "http://127.0.0.1:18080"
-	endpointID := "33333333-3333-4333-8333-333333333333"
+	tunnelID := "33333333-3333-4333-8333-333333333333"
 	key, err := endpointcrypto.DeriveKey(strings.Repeat("k", 32))
 	if err != nil {
 		t.Fatal(err)
 	}
-	sealed, err := endpointcrypto.Encrypt(key, []byte("secret-value"), endpointcrypto.HeaderAAD(endpointID, "x-api-key"))
+	sealed, err := endpointcrypto.Encrypt(key, []byte("secret-value"), endpointcrypto.HeaderAAD(tunnelID, "x-api-key"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	store := stubStore{
-		row: sqlcgen.GetActiveEndpointByFQDNRow{
-			ID: endpointID, AccountID: testAccountID, Mode: ModeProxy,
+		row: sqlcgen.GetActiveTunnelByFQDNRow{
+			ID: tunnelID, AccountID: testAccountID, Mode: ModeProxy,
 			TargetUrl: "https://example.com", UpstreamPathMode: PathModePrefix,
 		},
-		headers: []sqlcgen.ListEndpointHeadersRow{
+		headers: []sqlcgen.ListTunnelHeadersRow{
 			{Name: "x-api-key", ValueEnc: sealed},
 			// A forbidden row must be ignored, never injected.
 			{Name: "authorization", ValueEnc: sealed},
@@ -115,13 +115,13 @@ func TestPgResolverDecryptsInjectedHeaders(t *testing.T) {
 }
 
 func TestPgResolverFailsClosedWithoutHeaderKey(t *testing.T) {
-	endpointID := "33333333-3333-4333-8333-333333333333"
+	tunnelID := "33333333-3333-4333-8333-333333333333"
 	store := stubStore{
-		row: sqlcgen.GetActiveEndpointByFQDNRow{
-			ID: endpointID, AccountID: testAccountID, Mode: ModeProxy,
+		row: sqlcgen.GetActiveTunnelByFQDNRow{
+			ID: tunnelID, AccountID: testAccountID, Mode: ModeProxy,
 			TargetUrl: "https://example.com", UpstreamPathMode: PathModePrefix,
 		},
-		headers: []sqlcgen.ListEndpointHeadersRow{{Name: "x-api-key", ValueEnc: []byte("ciphertext")}},
+		headers: []sqlcgen.ListTunnelHeadersRow{{Name: "x-api-key", ValueEnc: []byte("ciphertext")}},
 	}
 	resolver := NewPgResolver(store, "", nil)
 	if _, err := resolver.Resolve(context.Background(), "docs.site.fde2e.com"); err == nil {
@@ -130,22 +130,22 @@ func TestPgResolverFailsClosedWithoutHeaderKey(t *testing.T) {
 }
 
 func TestPgResolverRejectsTamperedHeader(t *testing.T) {
-	endpointID := "33333333-3333-4333-8333-333333333333"
+	tunnelID := "33333333-3333-4333-8333-333333333333"
 	key, err := endpointcrypto.DeriveKey(strings.Repeat("k", 32))
 	if err != nil {
 		t.Fatal(err)
 	}
-	sealed, err := endpointcrypto.Encrypt(key, []byte("value"), endpointcrypto.HeaderAAD(endpointID, "x-api-key"))
+	sealed, err := endpointcrypto.Encrypt(key, []byte("value"), endpointcrypto.HeaderAAD(tunnelID, "x-api-key"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	// Moving the ciphertext to another header name must fail the AAD check.
 	store := stubStore{
-		row: sqlcgen.GetActiveEndpointByFQDNRow{
-			ID: endpointID, AccountID: testAccountID, Mode: ModeProxy,
+		row: sqlcgen.GetActiveTunnelByFQDNRow{
+			ID: tunnelID, AccountID: testAccountID, Mode: ModeProxy,
 			TargetUrl: "https://example.com", UpstreamPathMode: PathModePrefix,
 		},
-		headers: []sqlcgen.ListEndpointHeadersRow{{Name: "x-other-key", ValueEnc: sealed}},
+		headers: []sqlcgen.ListTunnelHeadersRow{{Name: "x-other-key", ValueEnc: sealed}},
 	}
 	resolver := NewPgResolver(store, "", key)
 	if _, err := resolver.Resolve(context.Background(), "docs.site.fde2e.com"); err == nil {

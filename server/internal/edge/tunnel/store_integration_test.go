@@ -109,7 +109,7 @@ func seedTunnelFixture(t *testing.T, pool *pgxpool.Pool) *tunnelFixture {
 	})
 
 	if err := pool.QueryRow(ctx,
-		`INSERT INTO endpoints
+		`INSERT INTO tunnel_endpoints
 		   (account_id, label, fqdn, mode, protocol, target_host, target_port,
 		    token_hash, bandwidth_kbps, status, expires_at)
 		 VALUES ($1::uuid, $2, $2 || '.site.fde2e.com', 'tunnel', 'http', '127.0.0.1', 8788,
@@ -130,7 +130,7 @@ func newPgTestServer(t *testing.T, pool *pgxpool.Pool) *Server {
 func expireTunnel(t *testing.T, pool *pgxpool.Pool, tunnelID string) {
 	t.Helper()
 	if _, err := pool.Exec(context.Background(),
-		`UPDATE endpoints SET expires_at = now() - interval '1 minute' WHERE id = $1::uuid`, tunnelID); err != nil {
+		`UPDATE tunnel_endpoints SET expires_at = now() - interval '1 minute' WHERE id = $1::uuid`, tunnelID); err != nil {
 		t.Fatalf("expire tunnel: %v", err)
 	}
 }
@@ -138,7 +138,7 @@ func expireTunnel(t *testing.T, pool *pgxpool.Pool, tunnelID string) {
 func revokeTunnel(t *testing.T, pool *pgxpool.Pool, tunnelID string) {
 	t.Helper()
 	if _, err := pool.Exec(context.Background(),
-		`UPDATE endpoints SET status = 'revoked', revoked_at = now() WHERE id = $1::uuid`, tunnelID); err != nil {
+		`UPDATE tunnel_endpoints SET status = 'revoked', revoked_at = now() WHERE id = $1::uuid`, tunnelID); err != nil {
 		t.Fatalf("revoke tunnel: %v", err)
 	}
 }
@@ -204,7 +204,7 @@ func lastSeenAt(t *testing.T, pool *pgxpool.Pool, tunnelID string) *time.Time {
 	t.Helper()
 	var ts pgtype.Timestamptz
 	if err := pool.QueryRow(context.Background(),
-		`SELECT last_seen_at FROM endpoints WHERE id = $1::uuid`, tunnelID).Scan(&ts); err != nil {
+		`SELECT last_seen_at FROM tunnel_endpoints WHERE id = $1::uuid`, tunnelID).Scan(&ts); err != nil {
 		t.Fatalf("read last_seen_at: %v", err)
 	}
 	if !ts.Valid {
@@ -231,7 +231,7 @@ func TestPgStoreTouchRollsBackAuditWhenInactive(t *testing.T) {
 
 	record := AuditRecord{
 		EventType: EventLoginOK,
-		Summary:   "通道登录成功：不应落库",
+		Summary:   "隧道登录成功：不应落库",
 		Severity:  audit.SeverityInfo,
 		TunnelID:  fixture.TunnelID,
 		AccountID: &fixture.AccountID,
@@ -293,7 +293,7 @@ func TestPgPluginLoginExpiredRejectedAudited(t *testing.T) {
 	server := newPgTestServer(t, pool)
 
 	_, response := postPlugin(t, server, testConfig().PluginSecret, loginBody(fixture.TunnelID, fixture.Token))
-	if !response.Reject || response.RejectReason != "通道已过期" {
+	if !response.Reject || response.RejectReason != "隧道已过期" {
 		t.Fatalf("response = %+v", response)
 	}
 
@@ -320,7 +320,7 @@ func TestPgPluginRevokedAndBannedRejectedAudited(t *testing.T) {
 		fixture := seedTunnelFixture(t, pool)
 		revokeTunnel(t, pool, fixture.TunnelID)
 		_, response := postPlugin(t, server, testConfig().PluginSecret, loginBody(fixture.TunnelID, fixture.Token))
-		if !response.Reject || response.RejectReason != "通道已停用" {
+		if !response.Reject || response.RejectReason != "隧道已停用" {
 			t.Fatalf("response = %+v", response)
 		}
 		rows := loadAuditRows(t, pool, fixture.TunnelID)
@@ -390,7 +390,7 @@ func TestPgPluginNewProxySubdomainMismatchAudited(t *testing.T) {
 	content := body["content"].(map[string]any)
 	content["subdomain"] = "web-other"
 	_, response := postPlugin(t, server, testConfig().PluginSecret, body)
-	if !response.Reject || response.RejectReason != "子域与通道不匹配" {
+	if !response.Reject || response.RejectReason != "子域与隧道不匹配" {
 		t.Fatalf("response = %+v", response)
 	}
 
@@ -415,7 +415,7 @@ func TestPgPluginUnknownChannelAudited(t *testing.T) {
 		_, _ = pool.Exec(context.Background(), `DELETE FROM audit_events WHERE target_id = $1`, unknownID)
 	})
 	_, response := postPlugin(t, server, testConfig().PluginSecret, loginBody(unknownID, "token"))
-	if !response.Reject || response.RejectReason != "通道不存在" {
+	if !response.Reject || response.RejectReason != "隧道不存在" {
 		t.Fatalf("response = %+v", response)
 	}
 

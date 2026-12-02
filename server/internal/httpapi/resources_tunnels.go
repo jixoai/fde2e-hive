@@ -24,23 +24,23 @@ import (
 // DTOs
 // ---------------------------------------------------------------------------
 
-type endpointTargetDTO struct {
+type tunnelTargetDTO struct {
 	Host string `json:"host" doc:"默认本地服务 host（隧道模式）"`
 	Port int    `json:"port" doc:"默认本地服务端口（隧道模式）"`
 }
 
-type endpointFrpsDTO struct {
+type tunnelFrpsDTO struct {
 	ServerAddr string `json:"serverAddr" doc:"官方 frps 地址"`
 	ServerPort int    `json:"serverPort" doc:"官方 frps 端口"`
 	TLS        bool   `json:"tls" doc:"是否启用传输层 TLS"`
 }
 
-type endpointFrpcDTO struct {
+type tunnelFrpcDTO struct {
 	ServerAddr    string `json:"serverAddr" doc:"官方 frps 地址"`
 	ServerPort    int    `json:"serverPort" doc:"官方 frps 端口"`
 	TLS           bool   `json:"tls" doc:"是否启用传输层 TLS"`
 	Protocol      string `json:"protocol" enum:"http,tcp" doc:"frpc 代理类型"`
-	Fqdn          string `json:"fqdn" doc:"接入点完整域名（TCP 模式下不参与路由）"`
+	Fqdn          string `json:"fqdn" doc:"隧道完整域名（TCP 模式下不参与路由）"`
 	Subdomain     string `json:"subdomain" doc:"frps subdomain（仅 HTTP 隧道）"`
 	SubdomainHost string `json:"subdomainHost" doc:"frps subdomainHost（站点根域）"`
 	ProxyName     string `json:"proxyName" doc:"frps proxy 名（全局唯一）"`
@@ -55,8 +55,8 @@ type endpointFrpcDTO struct {
 	BandwidthKbps int `json:"bandwidthKbps" doc:"本次配置下发的带宽上限（fixed＝固定预留；elastic＝渲染时份额）；变更需重连 frpc 生效"`
 }
 
-type endpointDTO struct {
-	ID       string  `json:"id" doc:"接入点 id"`
+type tunnelDTO struct {
+	ID       string  `json:"id" doc:"隧道 id"`
 	UserID   string  `json:"userId" doc:"归属账号 id"`
 	Username *string `json:"username" doc:"归属账号用户名（无则为 null）"`
 	Label    string  `json:"label" doc:"公网子域 label"`
@@ -85,27 +85,27 @@ type endpointDTO struct {
 	// fixed reservation, or the elastic share of the pool after TURN and every
 	// fixed reservation. Recalculated on every read, so it follows changes made
 	// to sibling endpoints.
-	EffectiveBandwidthKbps int              `json:"effectiveBandwidthKbps" doc:"当前生效带宽（kbps）：fixed＝固定值；elastic＝共享池按权重的份额（随其它接入点变化）"`
-	ExpiresAt              *time.Time       `json:"expiresAt" doc:"到期时间（null＝永不过期）"`
-	CreatedAt              time.Time        `json:"createdAt" doc:"创建时间"`
-	RevokedAt              *time.Time       `json:"revokedAt" doc:"吊销时间（未吊销为 null）"`
-	LastSeenAt             *time.Time       `json:"lastSeenAt" doc:"最近一次隧道连接时间"`
-	Frpc                   *endpointFrpcDTO `json:"frpc,omitempty" doc:"隧道连接参数（不含凭据）"`
+	EffectiveBandwidthKbps int            `json:"effectiveBandwidthKbps" doc:"当前生效带宽（kbps）：fixed＝固定值；elastic＝共享池按权重的份额（随其它隧道变化）"`
+	ExpiresAt              *time.Time     `json:"expiresAt" doc:"到期时间（null＝永不过期）"`
+	CreatedAt              time.Time      `json:"createdAt" doc:"创建时间"`
+	RevokedAt              *time.Time     `json:"revokedAt" doc:"吊销时间（未吊销为 null）"`
+	LastSeenAt             *time.Time     `json:"lastSeenAt" doc:"最近一次隧道连接时间"`
+	Frpc                   *tunnelFrpcDTO `json:"frpc,omitempty" doc:"隧道连接参数（不含凭据）"`
 }
 
-type endpointsPageResponse struct {
-	Total    int64         `json:"total" doc:"符合条件的总条数"`
-	Page     int           `json:"page" doc:"当前页码（从 1 开始）"`
-	PageSize int           `json:"pageSize" doc:"每页条数（默认 20，上限 100）"`
-	Items    []endpointDTO `json:"items" doc:"当前页接入点"`
+type tunnelsPageResponse struct {
+	Total    int64       `json:"total" doc:"符合条件的总条数"`
+	Page     int         `json:"page" doc:"当前页码（从 1 开始）"`
+	PageSize int         `json:"pageSize" doc:"每页条数（默认 20，上限 100）"`
+	Items    []tunnelDTO `json:"items" doc:"当前页隧道"`
 }
 
-type endpointsPageOutput struct {
-	Body endpointsPageResponse
+type tunnelsPageOutput struct {
+	Body tunnelsPageResponse
 }
 
-type endpointResponse struct {
-	Endpoint endpointDTO `json:"endpoint" doc:"接入点"`
+type tunnelResponse struct {
+	Endpoint tunnelDTO `json:"tunnel" doc:"隧道"`
 	// ClientRestartRequired is true when a tunnel change only reaches the data
 	// plane after the user reconnects frpc (frps builds the bandwidth limiter
 	// and target routing at proxy registration).
@@ -113,53 +113,53 @@ type endpointResponse struct {
 }
 
 type endpointOutput struct {
-	Body endpointResponse
+	Body tunnelResponse
 }
 
-type endpointCreateResponse struct {
-	Endpoint endpointDTO `json:"endpoint" doc:"创建后的接入点"`
+type tunnelCreateResponse struct {
+	Endpoint tunnelDTO `json:"tunnel" doc:"创建后的隧道"`
 	// Kept for client compatibility: the same values are re-readable from
-	// GET /api/endpoints/{id}/credentials.
+	// GET /api/tunnels/{id}/credentials.
 	Token    *string `json:"token,omitempty" doc:"隧道令牌（仅隧道模式；之后可在凭据接口再次查看）"`
 	FrpcToml *string `json:"frpcToml,omitempty" doc:"可直接粘贴的 frpc 配置（含令牌；之后可在凭据接口再次查看）"`
 }
 
-type endpointCreateOutput struct {
+type tunnelCreateOutput struct {
 	CacheControl string `header:"Cache-Control" doc:"一次性凭据相关响应禁止缓存"`
-	Body         endpointCreateResponse
+	Body         tunnelCreateResponse
 }
 
-type endpointActionResponse struct {
-	OK       bool        `json:"ok" doc:"请求已处理"`
-	Revoked  bool        `json:"revoked" doc:"true＝本次吊销生效；false＝此前已吊销"`
-	Endpoint endpointDTO `json:"endpoint" doc:"操作后的接入点"`
+type tunnelActionResponse struct {
+	OK       bool      `json:"ok" doc:"请求已处理"`
+	Revoked  bool      `json:"revoked" doc:"true＝本次吊销生效；false＝此前已吊销"`
+	Endpoint tunnelDTO `json:"tunnel" doc:"操作后的隧道"`
 }
 
-type endpointActionOutput struct {
-	Body endpointActionResponse
+type tunnelActionOutput struct {
+	Body tunnelActionResponse
 }
 
-type endpointRotateResponse struct {
-	Endpoint endpointDTO `json:"endpoint" doc:"轮换后的接入点"`
-	Token    string      `json:"token" doc:"新的隧道令牌（之后可在凭据接口再次查看）"`
-	FrpcToml string      `json:"frpcToml" doc:"可直接粘贴的 frpc 配置（含新令牌；之后可在凭据接口再次查看）"`
+type tunnelRotateResponse struct {
+	Endpoint tunnelDTO `json:"tunnel" doc:"轮换后的隧道"`
+	Token    string    `json:"token" doc:"新的隧道令牌（之后可在凭据接口再次查看）"`
+	FrpcToml string    `json:"frpcToml" doc:"可直接粘贴的 frpc 配置（含新令牌；之后可在凭据接口再次查看）"`
 }
 
-type endpointRotateOutput struct {
+type tunnelRotateOutput struct {
 	CacheControl string `header:"Cache-Control" doc:"一次性凭据相关响应禁止缓存"`
-	Body         endpointRotateResponse
+	Body         tunnelRotateResponse
 }
 
-// endpointCredentialsResponse is the controlled reveal payload. It is exactly
+// tunnelCredentialsResponse is the controlled reveal payload. It is exactly
 // the same document creation/rotation returns, re-derived from the sealed copy.
-type endpointCredentialsResponse struct {
+type tunnelCredentialsResponse struct {
 	Token    string `json:"token" doc:"隧道令牌明文（响应禁止缓存）"`
 	FrpcToml string `json:"frpcToml" doc:"可直接粘贴的 frpc 配置（含令牌）"`
 }
 
-type endpointCredentialsOutput struct {
+type tunnelCredentialsOutput struct {
 	CacheControl string `header:"Cache-Control" doc:"凭据响应禁止缓存"`
-	Body         endpointCredentialsResponse
+	Body         tunnelCredentialsResponse
 }
 
 type tcpPortRangeDTO struct {
@@ -169,63 +169,63 @@ type tcpPortRangeDTO struct {
 	Ready bool `json:"ready" doc:"true＝TCP 隧道已启用；false＝尚未启用"`
 }
 
-type endpointOptionsDTO struct {
-	SiteDomain             string            `json:"siteDomain" doc:"站点根域"`
-	LabelPattern           string            `json:"labelPattern" doc:"label 正则（前端只做提示，服务端为准）"`
-	MaxLabelLength         int               `json:"maxLabelLength" doc:"label 最大长度"`
-	ReservedLabels         []string          `json:"reservedLabels" doc:"保留 label（创建时拒绝）"`
-	Modes                  []string          `json:"modes" enum:"proxy,tunnel" doc:"可选接入模式"`
-	Protocols              []string          `json:"protocols" enum:"http,https,tcp" doc:"可选协议"`
-	TunnelProtocols        []string          `json:"tunnelProtocols" enum:"http,tcp" doc:"隧道模式可用协议（前端按此渲染，不只依赖 protocols）"`
-	TCPPortRange           tcpPortRangeDTO   `json:"tcpPortRange" doc:"TCP 隧道公网端口段（仅 tunnelProtocols 含 tcp 时有效）"`
-	PathModes              []string          `json:"pathModes" enum:"prefix,strip" doc:"代理路径拼接模式"`
-	BandwidthModes         []string          `json:"bandwidthModes" enum:"fixed,elastic" doc:"带宽分配模式：fixed＝固定预留；elastic＝按权重共享剩余池"`
-	DefaultBandwidthKbps   int               `json:"defaultBandwidthKbps" doc:"固定模式新接入点默认带宽（弹性模式不使用）"`
-	MinBandwidthKbps       int               `json:"minBandwidthKbps" doc:"固定带宽最小预留（弹性模式不使用）"`
-	MaxBandwidthKbps       int               `json:"maxBandwidthKbps" doc:"固定带宽最大预留（弹性模式不使用）"`
-	DefaultBandwidthWeight int               `json:"defaultBandwidthWeight" doc:"弹性模式默认权重"`
-	MaxBandwidthWeight     int               `json:"maxBandwidthWeight" doc:"弹性权重上限（1–该值）"`
-	AccountBandwidthKbps   int               `json:"accountBandwidthKbps" doc:"账号带宽总额度"`
-	TurnBandwidthKbps      int               `json:"turnBandwidthKbps" doc:"TURN 预留带宽"`
-	AllocatedKbps          int64             `json:"allocatedKbps" doc:"已固定预留的带宽（＝fixedAllocatedKbps，保留字段）"`
-	FixedAllocatedKbps     int64             `json:"fixedAllocatedKbps" doc:"已固定预留的带宽（弹性接入点不占额度）"`
-	ElasticPoolKbps        int64             `json:"elasticPoolKbps" doc:"弹性共享池（总额度 − TURN 预留 − 固定预留，最小 0）"`
-	ElasticWeightTotal     int64             `json:"elasticWeightTotal" doc:"当前生效弹性接入点的权重之和"`
-	AvailableKbps          int64             `json:"availableKbps" doc:"剩余可固定预留的带宽（＝elasticPoolKbps）"`
-	MaxHeaders             int               `json:"maxHeaders" doc:"每接入点最大自定义头数量"`
-	MaxHeaderValueBytes    int               `json:"maxHeaderValueBytes" doc:"单个自定义头值的最大字节数"`
-	DefaultTarget          endpointTargetDTO `json:"defaultTarget" doc:"隧道模式默认目标"`
-	Frps                   endpointFrpsDTO   `json:"frps" doc:"官方 frps 连接信息"`
-	Username               string            `json:"username" doc:"当前账号用户名"`
-	LabelSuffix            string            `json:"labelSuffix" doc:"公网地址自动追加的账号后缀（label 后直接拼接，例如 -hiveowner）"`
-	Example                string            `json:"example" doc:"fqdn 预览示例（label 已含账号后缀）"`
+type tunnelOptionsDTO struct {
+	SiteDomain             string          `json:"siteDomain" doc:"站点根域"`
+	LabelPattern           string          `json:"labelPattern" doc:"label 正则（前端只做提示，服务端为准）"`
+	MaxLabelLength         int             `json:"maxLabelLength" doc:"label 最大长度"`
+	ReservedLabels         []string        `json:"reservedLabels" doc:"保留 label（创建时拒绝）"`
+	Modes                  []string        `json:"modes" enum:"proxy,tunnel" doc:"可选接入模式"`
+	Protocols              []string        `json:"protocols" enum:"http,https,tcp" doc:"可选协议"`
+	TunnelProtocols        []string        `json:"tunnelProtocols" enum:"http,tcp" doc:"隧道模式可用协议（前端按此渲染，不只依赖 protocols）"`
+	TCPPortRange           tcpPortRangeDTO `json:"tcpPortRange" doc:"TCP 隧道公网端口段（仅 tunnelProtocols 含 tcp 时有效）"`
+	PathModes              []string        `json:"pathModes" enum:"prefix,strip" doc:"代理路径拼接模式"`
+	BandwidthModes         []string        `json:"bandwidthModes" enum:"fixed,elastic" doc:"带宽分配模式：fixed＝固定预留；elastic＝按权重共享剩余池"`
+	DefaultBandwidthKbps   int             `json:"defaultBandwidthKbps" doc:"固定模式新隧道默认带宽（弹性模式不使用）"`
+	MinBandwidthKbps       int             `json:"minBandwidthKbps" doc:"固定带宽最小预留（弹性模式不使用）"`
+	MaxBandwidthKbps       int             `json:"maxBandwidthKbps" doc:"固定带宽最大预留（弹性模式不使用）"`
+	DefaultBandwidthWeight int             `json:"defaultBandwidthWeight" doc:"弹性模式默认权重"`
+	MaxBandwidthWeight     int             `json:"maxBandwidthWeight" doc:"弹性权重上限（1–该值）"`
+	AccountBandwidthKbps   int             `json:"accountBandwidthKbps" doc:"账号带宽总额度"`
+	TurnBandwidthKbps      int             `json:"turnBandwidthKbps" doc:"TURN 预留带宽"`
+	AllocatedKbps          int64           `json:"allocatedKbps" doc:"已固定预留的带宽（＝fixedAllocatedKbps，保留字段）"`
+	FixedAllocatedKbps     int64           `json:"fixedAllocatedKbps" doc:"已固定预留的带宽（弹性隧道不占额度）"`
+	ElasticPoolKbps        int64           `json:"elasticPoolKbps" doc:"弹性共享池（总额度 − TURN 预留 − 固定预留，最小 0）"`
+	ElasticWeightTotal     int64           `json:"elasticWeightTotal" doc:"当前生效弹性隧道的权重之和"`
+	AvailableKbps          int64           `json:"availableKbps" doc:"剩余可固定预留的带宽（＝elasticPoolKbps）"`
+	MaxHeaders             int             `json:"maxHeaders" doc:"每隧道最大自定义头数量"`
+	MaxHeaderValueBytes    int             `json:"maxHeaderValueBytes" doc:"单个自定义头值的最大字节数"`
+	DefaultTarget          tunnelTargetDTO `json:"defaultTarget" doc:"隧道模式默认目标"`
+	Frps                   tunnelFrpsDTO   `json:"frps" doc:"官方 frps 连接信息"`
+	Username               string          `json:"username" doc:"当前账号用户名"`
+	LabelSuffix            string          `json:"labelSuffix" doc:"公网地址自动追加的账号后缀（label 后直接拼接，例如 -hiveowner）"`
+	Example                string          `json:"example" doc:"fqdn 预览示例（label 已含账号后缀）"`
 }
 
-type endpointOptionsOutput struct {
-	Body endpointOptionsDTO
+type tunnelOptionsOutput struct {
+	Body tunnelOptionsDTO
 }
 
-type endpointBandwidthDTO struct {
+type tunnelBandwidthDTO struct {
 	LimitKbps int64 `json:"limitKbps" doc:"账号带宽总额度（kbps）"`
 	// AllocatedKbps and FixedKbps carry the same number; AllocatedKbps is kept
 	// for compatibility with earlier clients, FixedKbps names the semantics.
-	AllocatedKbps      int64 `json:"allocatedKbps" doc:"已固定预留的带宽（＝fixedKbps，保留字段；弹性接入点不占额度）"`
+	AllocatedKbps      int64 `json:"allocatedKbps" doc:"已固定预留的带宽（＝fixedKbps，保留字段；弹性隧道不占额度）"`
 	FixedKbps          int64 `json:"fixedKbps" doc:"已固定预留的带宽（kbps）"`
 	ElasticPoolKbps    int64 `json:"elasticPoolKbps" doc:"弹性共享池（总额度 − TURN 预留 − 固定预留，最小 0）"`
-	ElasticWeightTotal int64 `json:"elasticWeightTotal" doc:"当前生效弹性接入点的权重之和"`
+	ElasticWeightTotal int64 `json:"elasticWeightTotal" doc:"当前生效弹性隧道的权重之和"`
 	TurnKbps           int64 `json:"turnKbps" doc:"TURN 预留带宽（kbps）"`
 	AvailableKbps      int64 `json:"availableKbps" doc:"剩余可固定预留的带宽（kbps，＝elasticPoolKbps）"`
 }
 
-type endpointBandwidthOutput struct {
-	Body endpointBandwidthDTO
+type tunnelBandwidthOutput struct {
+	Body tunnelBandwidthDTO
 }
 
 // ---------------------------------------------------------------------------
 // inputs
 // ---------------------------------------------------------------------------
 
-type listEndpointsInput struct {
+type listTunnelsInput struct {
 	Page     int    `query:"page" default:"1" doc:"页码（从 1 开始）"`
 	PageSize int    `query:"pageSize" default:"20" doc:"每页条数（默认 20，上限 100）"`
 	Status   string `query:"status" doc:"状态过滤：active | revoked | expired（省略表示全部）"`
@@ -235,7 +235,7 @@ type listEndpointsInput struct {
 	UserID   string `query:"userId" doc:"仅 admin：按归属账号过滤"`
 }
 
-type createEndpointInput struct {
+type createTunnelInput struct {
 	Body struct {
 		Mode             string            `json:"mode" enum:"proxy,tunnel" doc:"接入模式"`
 		Label            string            `json:"label" doc:"公网子域 label（小写，2–31 位）"`
@@ -252,8 +252,8 @@ type createEndpointInput struct {
 	}
 }
 
-type endpointIDInput struct {
-	ID string `path:"id" doc:"接入点 id"`
+type tunnelIDInput struct {
+	ID string `path:"id" doc:"隧道 id"`
 }
 
 // optionalTimestamp distinguishes "field absent" from an explicit JSON null in
@@ -289,8 +289,8 @@ func (optionalTimestamp) Schema(huma.Registry) *huma.Schema {
 	}
 }
 
-type updateEndpointInput struct {
-	ID   string `path:"id" doc:"接入点 id"`
+type updateTunnelInput struct {
+	ID   string `path:"id" doc:"隧道 id"`
 	Body struct {
 		Protocol         *string            `json:"protocol,omitempty" enum:"http,https,tcp" doc:"协议"`
 		TargetURL        *string            `json:"targetUrl,omitempty" doc:"代理模式：上游 URL"`
@@ -315,127 +315,127 @@ type updateBandwidthInput struct {
 // registration
 // ---------------------------------------------------------------------------
 
-func registerEndpointOperations(humaAPI huma.API, res *resourcesAPI) {
+func registerTunnelOperations(humaAPI huma.API, res *resourcesAPI) {
 	huma.Register(humaAPI, huma.Operation{
-		OperationID: "endpoints-options",
+		OperationID: "tunnels-options",
 		Method:      http.MethodGet,
-		Path:        "/api/endpoints/options",
-		Summary:     "接入点选项（单一信源）",
+		Path:        "/api/tunnels/options",
+		Summary:     "隧道选项（单一信源）",
 		Description: "返回站点根域、label 规则与保留字、模式/协议/路径模式、带宽分配模式（fixed 固定预留 / elastic 权重共享剩余池）与额度快照（固定已预留、弹性共享池、弹性权重和）、隧道默认目标与官方 frps 信息；前端不得硬编码这些规则。",
-		Tags:        []string{"resources", "endpoints"},
+		Tags:        []string{"resources", "tunnels"},
 		Errors:      []int{401, 403, 500, 503},
-	}, res.endpointOptions)
+	}, res.tunnelOptions)
 
 	huma.Register(humaAPI, huma.Operation{
-		OperationID: "endpoints-list",
+		OperationID: "tunnels-list",
 		Method:      http.MethodGet,
-		Path:        "/api/endpoints",
-		Summary:     "接入点列表（作用域受控）",
-		Description: "普通账号只看自己的接入点；admin 可用 all=true 看全库、userId 按账号过滤；支持状态、模式与搜索过滤。",
-		Tags:        []string{"resources", "endpoints"},
+		Path:        "/api/tunnels",
+		Summary:     "隧道列表（作用域受控）",
+		Description: "普通账号只看自己的隧道；admin 可用 all=true 看全库、userId 按账号过滤；支持状态、模式与搜索过滤。",
+		Tags:        []string{"resources", "tunnels"},
 		Errors:      []int{400, 401, 403, 500, 503},
-	}, res.listEndpoints)
+	}, res.listTunnels)
 
 	huma.Register(humaAPI, huma.Operation{
-		OperationID:   "endpoints-create",
+		OperationID:   "tunnels-create",
 		Method:        http.MethodPost,
-		Path:          "/api/endpoints",
-		Summary:       "创建接入点",
-		Description:   "代理模式校验 http(s) 目标（SSRF/路径穿越/query/fragment）与自定义请求头（值加密）；隧道模式校验本地目标并返回令牌与 frpc 配置（HTTP 或 TCP；TCP 由服务端在端口段内分配 remotePort）。带宽两种分配：fixed（默认）在账号固定额度内原子校验，超额 409 E_BANDWIDTH_EXHAUSTED；elastic 只配权重（1–100），不占额度，按权重共享剩余池。",
-		Tags:          []string{"resources", "endpoints"},
+		Path:          "/api/tunnels",
+		Summary:       "创建隧道",
+		Description:   "HTTP 隧道（代理）校验 http(s) 目标（SSRF/路径穿越/query/fragment）与自定义请求头（值加密）；客户端隧道校验本地目标并返回令牌与 frpc 配置（HTTP 或 TCP；TCP 由服务端在端口段内分配 remotePort）。带宽两种分配：fixed（默认）在账号固定额度内原子校验，超额 409 E_BANDWIDTH_EXHAUSTED；elastic 只配权重（1–100），不占额度，按权重共享剩余池。",
+		Tags:          []string{"resources", "tunnels"},
 		DefaultStatus: http.StatusCreated,
 		Middlewares:   noStore,
 		Errors:        []int{400, 401, 403, 409, 503, 500},
-	}, res.createEndpoint)
+	}, res.createTunnel)
 
 	huma.Register(humaAPI, huma.Operation{
-		OperationID: "endpoints-get",
+		OperationID: "tunnels-get",
 		Method:      http.MethodGet,
-		Path:        "/api/endpoints/{id}",
-		Summary:     "接入点详情",
+		Path:        "/api/tunnels/{id}",
+		Summary:     "隧道详情",
 		Description: "属主或 admin 可见；无权限与不存在统一 404；永不含令牌与自定义头值。",
-		Tags:        []string{"resources", "endpoints"},
+		Tags:        []string{"resources", "tunnels"},
 		Errors:      []int{401, 403, 404, 500, 503},
-	}, res.getEndpoint)
+	}, res.getTunnel)
 
 	huma.Register(humaAPI, huma.Operation{
-		OperationID: "endpoints-update",
+		OperationID: "tunnels-update",
 		Method:      http.MethodPatch,
-		Path:        "/api/endpoints/{id}",
-		Summary:     "修改接入点",
-		Description: "可改协议/目标/路径模式/自定义头/带宽分配（模式/权重/固定值）/到期；label 与 mode 不可改（改名＝吊销后重建）。fixed→elastic 释放预留，elastic→fixed 重新校验固定额度。隧道修改需重启 frpc 生效（含带宽分配变化）。",
-		Tags:        []string{"resources", "endpoints"},
+		Path:        "/api/tunnels/{id}",
+		Summary:     "修改隧道",
+		Description: "可改协议/目标/路径模式/自定义头/带宽分配（模式/权重/固定值）/到期；label 与 mode 不可改（改名＝吊销后重建）。fixed→elastic 释放预留，elastic→fixed 重新校验固定额度。隧道修改需重启客户端生效（含带宽分配变化）。",
+		Tags:        []string{"resources", "tunnels"},
 		Errors:      []int{400, 401, 403, 404, 409, 500, 503},
-	}, res.updateEndpoint)
+	}, res.updateTunnel)
 
 	huma.Register(humaAPI, huma.Operation{
-		OperationID: "endpoints-revoke",
+		OperationID: "tunnels-revoke",
 		Method:      http.MethodPost,
-		Path:        "/api/endpoints/{id}/revoke",
-		Summary:     "停用接入点（幂等）",
+		Path:        "/api/tunnels/{id}/revoke",
+		Summary:     "停用隧道（幂等）",
 		Description: "属主或 admin；立即停止公网路由与隧道令牌新登录。已停用时返回 revoked=false，不产生重复审计。",
-		Tags:        []string{"resources", "endpoints"},
+		Tags:        []string{"resources", "tunnels"},
 		Errors:      []int{401, 403, 404, 500, 503},
-	}, res.revokeEndpoint)
+	}, res.revokeTunnel)
 
 	huma.Register(humaAPI, huma.Operation{
-		OperationID: "endpoints-release",
+		OperationID: "tunnels-release",
 		Method:      http.MethodPost,
-		Path:        "/api/endpoints/{id}/release",
-		Summary:     "释放接入点（revoke 的语义别名）",
+		Path:        "/api/tunnels/{id}/release",
+		Summary:     "释放隧道（revoke 的语义别名）",
 		Description: "与 revoke 等效：停用公网路由与令牌；保留记录供审计。",
-		Tags:        []string{"resources", "endpoints"},
+		Tags:        []string{"resources", "tunnels"},
 		Errors:      []int{401, 403, 404, 500, 503},
-	}, res.releaseEndpoint)
+	}, res.releaseTunnel)
 
 	huma.Register(humaAPI, huma.Operation{
-		OperationID: "endpoints-rotate-token",
+		OperationID: "tunnels-rotate-token",
 		Method:      http.MethodPost,
-		Path:        "/api/endpoints/{id}/rotate-token",
+		Path:        "/api/tunnels/{id}/rotate-token",
 		Summary:     "轮换隧道令牌",
-		Description: "仅隧道模式、仅生效中接入点；旧令牌立即失效，新令牌与 frpc 配置在本次响应返回（此后可从凭据接口再次查看）。",
-		Tags:        []string{"resources", "endpoints"},
+		Description: "仅客户端隧道、仅生效中隧道；旧令牌立即失效，新令牌与 frpc 配置在本次响应返回（此后可从凭据接口再次查看）。",
+		Tags:        []string{"resources", "tunnels"},
 		Middlewares: noStore,
 		Errors:      []int{400, 401, 403, 404, 409, 500, 503},
-	}, res.rotateEndpointToken)
+	}, res.rotateTunnelToken)
 
 	huma.Register(humaAPI, huma.Operation{
-		OperationID: "endpoints-credentials",
+		OperationID: "tunnels-credentials",
 		Method:      http.MethodGet,
-		Path:        "/api/endpoints/{id}/credentials",
-		Summary:     "查看接入点凭据（受控回显）",
-		Description: "属主或 admin；仅隧道模式。从加密存储解密隧道令牌并返回可直接粘贴的 frpc 配置；无权限与不存在统一 404，proxy 返回 400，早期未保存密文的接入点返回 409 E_CREDENTIAL_NOT_REVEALABLE（轮换一次令牌即可回显）。已停用/过期仍可读取（配置本身不因停用失效）。响应禁止缓存，每次成功查看都写入审计 endpoint.credentials.reveal。",
-		Tags:        []string{"resources", "endpoints"},
+		Path:        "/api/tunnels/{id}/credentials",
+		Summary:     "查看隧道凭据（受控回显）",
+		Description: "属主或 admin；仅客户端隧道。从加密存储解密隧道令牌并返回可直接粘贴的 frpc 配置；无权限与不存在统一 404，proxy 返回 400，早期未保存密文的隧道返回 409 E_CREDENTIAL_NOT_REVEALABLE（轮换一次令牌即可回显）。已停用/过期仍可读取（配置本身不因停用失效）。响应禁止缓存，每次成功查看都写入审计 tunnel.credentials.reveal。",
+		Tags:        []string{"resources", "tunnels"},
 		Middlewares: noStore,
 		Errors:      []int{400, 401, 403, 404, 409, 500, 503},
-	}, res.endpointCredentials)
+	}, res.tunnelCredentials)
 
 	huma.Register(humaAPI, huma.Operation{
-		OperationID: "endpoints-bandwidth-get",
+		OperationID: "tunnels-bandwidth-get",
 		Method:      http.MethodGet,
-		Path:        "/api/endpoints/bandwidth",
+		Path:        "/api/tunnels/bandwidth",
 		Summary:     "账号带宽分配总览",
-		Description: "返回账号带宽额度、固定已预留（allocatedKbps/fixedKbps）、弹性共享池（elasticPoolKbps）、弹性权重和与 TURN 预留（kbps）。共享池＝总额度 − TURN 预留 − 固定预留；弹性接入点不占额度。",
-		Tags:        []string{"resources", "endpoints"},
+		Description: "返回账号带宽额度、固定已预留（allocatedKbps/fixedKbps）、弹性共享池（elasticPoolKbps）、弹性权重和与 TURN 预留（kbps）。共享池＝总额度 − TURN 预留 − 固定预留；弹性隧道不占额度。",
+		Tags:        []string{"resources", "tunnels"},
 		Errors:      []int{401, 403, 500, 503},
-	}, res.getEndpointBandwidth)
+	}, res.getTunnelBandwidth)
 
 	huma.Register(humaAPI, huma.Operation{
-		OperationID: "endpoints-bandwidth-update",
+		OperationID: "tunnels-bandwidth-update",
 		Method:      http.MethodPut,
-		Path:        "/api/endpoints/bandwidth",
+		Path:        "/api/tunnels/bandwidth",
 		Summary:     "调整 TURN 预留带宽",
-		Description: "原子校验 Σ(fixed 接入点) + TURN 预留 ≤ 账号额度（弹性接入点不参与）；超额 409 E_BANDWIDTH_EXHAUSTED。",
-		Tags:        []string{"resources", "endpoints"},
+		Description: "原子校验 Σ(fixed 隧道) + TURN 预留 ≤ 账号额度（弹性隧道不参与）；超额 409 E_BANDWIDTH_EXHAUSTED。",
+		Tags:        []string{"resources", "tunnels"},
 		Errors:      []int{400, 401, 403, 409, 500, 503},
-	}, res.updateEndpointBandwidth)
+	}, res.updateTunnelBandwidth)
 }
 
 // ---------------------------------------------------------------------------
 // record / render helpers
 // ---------------------------------------------------------------------------
 
-type endpointRecord struct {
+type tunnelRecord struct {
 	ID               string
 	AccountID        string
 	Username         string
@@ -461,8 +461,8 @@ type endpointRecord struct {
 	LastSeenAt             pgtype.Timestamptz
 }
 
-func endpointRecordFromListRow(row sqlcgen.ListEndpointsRow) endpointRecord {
-	return endpointRecord{
+func tunnelRecordFromListRow(row sqlcgen.ListTunnelsRow) tunnelRecord {
+	return tunnelRecord{
 		ID: row.ID, AccountID: row.AccountID, Username: row.Username,
 		Label: row.Label, Fqdn: row.Fqdn, Mode: row.Mode, Protocol: row.Protocol,
 		Status: row.EffectiveStatus, TargetURL: row.TargetUrl,
@@ -477,8 +477,8 @@ func endpointRecordFromListRow(row sqlcgen.ListEndpointsRow) endpointRecord {
 	}
 }
 
-func endpointRecordFromDetailRow(row sqlcgen.GetEndpointByIDRow) endpointRecord {
-	return endpointRecord{
+func tunnelRecordFromDetailRow(row sqlcgen.GetTunnelByIDRow) tunnelRecord {
+	return tunnelRecord{
 		ID: row.ID, AccountID: row.AccountID, Username: row.Username,
 		Label: row.Label, Fqdn: row.Fqdn, Mode: row.Mode, Protocol: row.Protocol,
 		Status: row.EffectiveStatus, TargetURL: row.TargetUrl,
@@ -493,7 +493,7 @@ func endpointRecordFromDetailRow(row sqlcgen.GetEndpointByIDRow) endpointRecord 
 	}
 }
 
-func (r *resourcesAPI) renderEndpoint(rec endpointRecord, headerNames []string) endpointDTO {
+func (r *resourcesAPI) renderTunnel(rec tunnelRecord, headerNames []string) tunnelDTO {
 	var usernamePtr *string
 	if rec.Username != "" {
 		value := rec.Username
@@ -513,13 +513,13 @@ func (r *resourcesAPI) renderEndpoint(rec endpointRecord, headerNames []string) 
 	if names == nil {
 		names = []string{}
 	}
-	publicURL := r.endpointPublicURL(rec)
+	publicURL := r.tunnelPublicURL(rec)
 	client := ""
 	if rec.Mode == site.ModeTunnel {
 		// Tunnel endpoints are driven by frpc; proxy endpoints have no client.
 		client = "frpc"
 	}
-	dto := endpointDTO{
+	dto := tunnelDTO{
 		ID:                     rec.ID,
 		UserID:                 rec.AccountID,
 		Username:               usernamePtr,
@@ -547,12 +547,12 @@ func (r *resourcesAPI) renderEndpoint(rec endpointRecord, headerNames []string) 
 		LastSeenAt:             timePtr(rec.LastSeenAt),
 	}
 	if rec.Mode == site.ModeTunnel && rec.TargetHost != nil && targetPort != nil {
-		subdomain := endpointSubdomain(rec.Fqdn)
+		subdomain := tunnelSubdomain(rec.Fqdn)
 		if rec.Protocol == "tcp" {
 			// TCP never traverses the HTTP vhost; do not advertise a subdomain.
 			subdomain = ""
 		}
-		dto.Frpc = &endpointFrpcDTO{
+		dto.Frpc = &tunnelFrpcDTO{
 			ServerAddr:    r.cfg.TunnelFrpsServerAddr,
 			ServerPort:    r.cfg.TunnelFrpsServerPort,
 			TLS:           r.cfg.TunnelFrpsTLS,
@@ -560,7 +560,7 @@ func (r *resourcesAPI) renderEndpoint(rec endpointRecord, headerNames []string) 
 			Fqdn:          rec.Fqdn,
 			Subdomain:     subdomain,
 			SubdomainHost: r.cfg.SiteDomain,
-			ProxyName:     endpointProxyName(rec.ID),
+			ProxyName:     tunnelProxyName(rec.ID),
 			TargetHost:    *rec.TargetHost,
 			TargetPort:    *targetPort,
 			RemotePort:    remotePort,
@@ -587,35 +587,35 @@ func bandwidthWeightOrDefault(weight int32) int {
 	return int(weight)
 }
 
-// endpointPublicURL is the address a user should dial. TCP tunnels use the
+// tunnelPublicURL is the address a user should dial. TCP tunnels use the
 // frps control host plus the DB-assigned remote port; every other endpoint is
 // served by the site vhost over https.
-func (r *resourcesAPI) endpointPublicURL(rec endpointRecord) string {
+func (r *resourcesAPI) tunnelPublicURL(rec tunnelRecord) string {
 	if rec.Mode == site.ModeTunnel && rec.Protocol == "tcp" && rec.RemotePort != nil {
 		return fmt.Sprintf("tcp://%s:%d", r.cfg.TunnelFrpsServerAddr, *rec.RemotePort)
 	}
 	return "https://" + rec.Fqdn
 }
 
-// loadEndpoint resolves an id to a record. Invalid/unknown ids are a uniform
+// loadTunnel resolves an id to a record. Invalid/unknown ids are a uniform
 // 404 (no existence disclosure).
-func (r *resourcesAPI) loadEndpoint(ctx context.Context, id string) (endpointRecord, *apierr.Error) {
+func (r *resourcesAPI) loadTunnel(ctx context.Context, id string) (tunnelRecord, *apierr.Error) {
 	id = strings.TrimSpace(id)
 	if !isValidUUID(id) {
-		return endpointRecord{}, notFoundError("接入点不存在")
+		return tunnelRecord{}, notFoundError("隧道不存在")
 	}
-	row, err := r.api.queries.GetEndpointByID(ctx, id)
+	row, err := r.api.queries.GetTunnelByID(ctx, id)
 	if isNoRows(err) {
-		return endpointRecord{}, notFoundError("接入点不存在")
+		return tunnelRecord{}, notFoundError("隧道不存在")
 	}
 	if err != nil {
-		return endpointRecord{}, internalError(r.api.logger, "load endpoint", err)
+		return tunnelRecord{}, internalError(r.api.logger, "load endpoint", err)
 	}
-	return endpointRecordFromDetailRow(row), nil
+	return tunnelRecordFromDetailRow(row), nil
 }
 
-func (r *resourcesAPI) headerNames(ctx context.Context, endpointID string) ([]string, *apierr.Error) {
-	names, err := r.api.queries.ListEndpointHeaderNames(ctx, endpointID)
+func (r *resourcesAPI) headerNames(ctx context.Context, tunnelID string) ([]string, *apierr.Error) {
+	names, err := r.api.queries.ListTunnelHeaderNames(ctx, tunnelID)
 	if err != nil {
 		return nil, internalError(r.api.logger, "list endpoint header names", err)
 	}
@@ -629,8 +629,8 @@ func (r *resourcesAPI) headerNames(ctx context.Context, endpointID string) ([]st
 // options
 // ---------------------------------------------------------------------------
 
-func (r *resourcesAPI) endpointOptions(ctx context.Context, _ *struct{}) (*endpointOptionsOutput, error) {
-	if err := requireScope(ctx, "endpoints:read"); err != nil {
+func (r *resourcesAPI) tunnelOptions(ctx context.Context, _ *struct{}) (*tunnelOptionsOutput, error) {
+	if err := requireScope(ctx, "tunnels:read"); err != nil {
 		return nil, err
 	}
 	snap, sessionErr := requireSession(ctx)
@@ -642,12 +642,12 @@ func (r *resourcesAPI) endpointOptions(ctx context.Context, _ *struct{}) (*endpo
 		return nil, internalError(r.api.logger, "read endpoint bandwidth options", usageErr)
 	}
 	username := strings.TrimSpace(snap.Account.Username)
-	labelSuffix := endpointLabelSuffix(username)
+	labelSuffix := tunnelLabelSuffix(username)
 	example := fmt.Sprintf("my-app%s.%s", labelSuffix, r.cfg.SiteDomain)
-	return &endpointOptionsOutput{Body: endpointOptionsDTO{
+	return &tunnelOptionsOutput{Body: tunnelOptionsDTO{
 		SiteDomain:      r.cfg.SiteDomain,
 		LabelPattern:    `^[a-z0-9][a-z0-9-]{1,30}$`,
-		MaxLabelLength:  site.EndpointLabelMaxLength,
+		MaxLabelLength:  site.TunnelLabelMaxLength,
 		ReservedLabels:  site.ReservedLabels(),
 		Modes:           []string{site.ModeProxy, site.ModeTunnel},
 		Protocols:       []string{"http", "https", "tcp"},
@@ -672,13 +672,13 @@ func (r *resourcesAPI) endpointOptions(ctx context.Context, _ *struct{}) (*endpo
 		ElasticPoolKbps:        bandwidthSnapshot.ElasticPoolKbps,
 		ElasticWeightTotal:     bandwidthSnapshot.ElasticWeightTotal,
 		AvailableKbps:          bandwidthSnapshot.AvailableKbps,
-		MaxHeaders:             site.MaxEndpointHeaders,
+		MaxHeaders:             site.MaxTunnelHeaders,
 		MaxHeaderValueBytes:    site.MaxHeaderValueBytes,
-		DefaultTarget: endpointTargetDTO{
+		DefaultTarget: tunnelTargetDTO{
 			Host: r.cfg.TunnelDefaultTargetHost,
 			Port: r.cfg.TunnelDefaultTargetPort,
 		},
-		Frps: endpointFrpsDTO{
+		Frps: tunnelFrpsDTO{
 			ServerAddr: r.cfg.TunnelFrpsServerAddr,
 			ServerPort: r.cfg.TunnelFrpsServerPort,
 			TLS:        r.cfg.TunnelFrpsTLS,
@@ -693,11 +693,11 @@ func (r *resourcesAPI) endpointOptions(ctx context.Context, _ *struct{}) (*endpo
 // address + credential helpers
 // ---------------------------------------------------------------------------
 
-// endpointLabelSuffix is the account part appended to the user's label. The
+// tunnelLabelSuffix is the account part appended to the user's label. The
 // 2026-11-13 product decision restored the legacy account-scoped address space:
 // `<label>-<username>.<root>` (username is globally unique and DNS-safe:
 // ^[a-z0-9]{3,30}$).
-func endpointLabelSuffix(username string) string {
+func tunnelLabelSuffix(username string) string {
 	username = strings.ToLower(strings.TrimSpace(username))
 	if username == "" {
 		return ""
@@ -711,13 +711,13 @@ func endpointLabelSuffix(username string) string {
 // server-added suffix can widen the first label.
 func buildEndpointFqdn(label, username, siteDomain string) (string, *apierr.Error) {
 	label = strings.ToLower(strings.TrimSpace(label))
-	subdomain := label + endpointLabelSuffix(username)
+	subdomain := label + tunnelLabelSuffix(username)
 	if len(subdomain) > site.SiteHostMaxLabelLength {
 		return "", apierr.New(http.StatusBadRequest, apierr.CodeValidation,
 			"公网地址前缀过长：拼接账号名后超过 63 个字符").
 			WithHint(fmt.Sprintf("拼接后的公网地址单级最长 %d 个字符；本账号自动追加 %q，label 可用长度上限为 %d 个字符",
-				site.SiteHostMaxLabelLength, endpointLabelSuffix(username),
-				site.SiteHostMaxLabelLength-len(endpointLabelSuffix(username)))).
+				site.SiteHostMaxLabelLength, tunnelLabelSuffix(username),
+				site.SiteHostMaxLabelLength-len(tunnelLabelSuffix(username)))).
 			WithDetails(apierr.Detail{Message: "拼接后单级域名超长", Location: "body.label"})
 	}
 	fqdn := subdomain + "." + siteDomain
@@ -727,33 +727,33 @@ func buildEndpointFqdn(label, username, siteDomain string) (string, *apierr.Erro
 	return fqdn, nil
 }
 
-// endpointSubdomain is the first DNS label of an endpoint's public host — the
+// tunnelSubdomain is the first DNS label of an endpoint's public host — the
 // routing key shared by the site gateway (fqdn resolution) and the frps
 // subdomain check. It is derived from the stored fqdn, never re-synthesised.
-func endpointSubdomain(fqdn string) string {
+func tunnelSubdomain(fqdn string) string {
 	if index := strings.IndexByte(fqdn, '.'); index > 0 {
 		return fqdn[:index]
 	}
 	return fqdn
 }
 
-// endpointTokenParams seals a freshly minted tunnel token for controlled
+// tunnelTokenParams seals a freshly minted tunnel token for controlled
 // reveal and returns the atomic (hash, sealed) update. Without AUTH_SECRET the
 // row would be un-revealable forever, so callers fail closed instead.
-func (r *resourcesAPI) endpointTokenParams(endpointID, token string) (sqlcgen.UpdateEndpointTokenParams, *apierr.Error) {
+func (r *resourcesAPI) tunnelTokenParams(tunnelID, token string) (sqlcgen.UpdateTunnelTokenParams, *apierr.Error) {
 	if len(r.cfg.HeaderKey) != endpointcrypto.KeySize {
-		return sqlcgen.UpdateEndpointTokenParams{}, internalError(r.api.logger,
+		return sqlcgen.UpdateTunnelTokenParams{}, internalError(r.api.logger,
 			"seal endpoint token", endpointcrypto.ErrInvalidKey)
 	}
 	sealed, err := endpointcrypto.Encrypt(r.cfg.HeaderKey, []byte(token),
-		endpointcrypto.TunnelTokenAAD(endpointID))
+		endpointcrypto.TunnelTokenAAD(tunnelID))
 	if err != nil {
-		return sqlcgen.UpdateEndpointTokenParams{}, internalError(r.api.logger, "seal endpoint token", err)
+		return sqlcgen.UpdateTunnelTokenParams{}, internalError(r.api.logger, "seal endpoint token", err)
 	}
-	return sqlcgen.UpdateEndpointTokenParams{
+	return sqlcgen.UpdateTunnelTokenParams{
 		TokenHash:   hashToken(token),
 		TokenSealed: sealed,
-		EndpointID:  endpointID,
+		TunnelID:    tunnelID,
 	}, nil
 }
 
@@ -761,8 +761,8 @@ func (r *resourcesAPI) endpointTokenParams(endpointID, token string) (sqlcgen.Up
 // list
 // ---------------------------------------------------------------------------
 
-func (r *resourcesAPI) listEndpoints(ctx context.Context, in *listEndpointsInput) (*endpointsPageOutput, error) {
-	if err := requireScope(ctx, "endpoints:read"); err != nil {
+func (r *resourcesAPI) listTunnels(ctx context.Context, in *listTunnelsInput) (*tunnelsPageOutput, error) {
+	if err := requireScope(ctx, "tunnels:read"); err != nil {
 		return nil, err
 	}
 	snap, sessionErr := requireSession(ctx)
@@ -776,7 +776,7 @@ func (r *resourcesAPI) listEndpoints(ctx context.Context, in *listEndpointsInput
 
 	requestedUserID := strings.TrimSpace(in.UserID)
 	if requestedUserID != "" && !admin {
-		return nil, apierr.New(http.StatusForbidden, apierr.CodeForbidden, "只能查看自己的接入点").
+		return nil, apierr.New(http.StatusForbidden, apierr.CodeForbidden, "只能查看自己的隧道").
 			WithHint("userId 过滤仅管理员可用").WithAction("请去掉 userId 参数或联系管理员")
 	}
 	if requestedUserID != "" && !isValidUUID(requestedUserID) {
@@ -821,21 +821,21 @@ func (r *resourcesAPI) listEndpoints(ctx context.Context, in *listEndpointsInput
 	page, pageSize, _ := normalizePage(in.Page, in.PageSize)
 	tx, txErr := r.api.pool.BeginTx(ctx, pgx.TxOptions{AccessMode: pgx.ReadOnly})
 	if txErr != nil {
-		return nil, internalError(r.api.logger, "begin endpoints list transaction", txErr)
+		return nil, internalError(r.api.logger, "begin tunnels list transaction", txErr)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	qtx := r.api.queries.WithTx(tx)
 
-	total, err := qtx.CountEndpoints(ctx, sqlcgen.CountEndpointsParams{
+	total, err := qtx.CountTunnels(ctx, sqlcgen.CountTunnelsParams{
 		AccountID: filterAccountID,
 		Status:    statusFilter,
 		Mode:      modeFilter,
 		Search:    searchFilter,
 	})
 	if err != nil {
-		return nil, internalError(r.api.logger, "count endpoints", err)
+		return nil, internalError(r.api.logger, "count tunnels", err)
 	}
-	rows, err := qtx.ListEndpoints(ctx, sqlcgen.ListEndpointsParams{
+	rows, err := qtx.ListTunnels(ctx, sqlcgen.ListTunnelsParams{
 		AccountID: filterAccountID,
 		Status:    statusFilter,
 		Mode:      modeFilter,
@@ -844,7 +844,7 @@ func (r *resourcesAPI) listEndpoints(ctx context.Context, in *listEndpointsInput
 		PageSize:  int32(pageSize),
 	})
 	if err != nil {
-		return nil, internalError(r.api.logger, "list endpoints", err)
+		return nil, internalError(r.api.logger, "list tunnels", err)
 	}
 	// Batch header names for the page (proxy endpoints only) instead of one
 	// query per row; reading inside the transaction keeps the page and its
@@ -857,21 +857,21 @@ func (r *resourcesAPI) listEndpoints(ctx context.Context, in *listEndpointsInput
 	}
 	headerNamesByEndpoint := make(map[string][]string, len(proxyIDs))
 	if len(proxyIDs) > 0 {
-		headerRows, headerErr := qtx.ListEndpointHeaderNamesForEndpoints(ctx, proxyIDs)
+		headerRows, headerErr := qtx.ListTunnelHeaderNamesForTunnels(ctx, proxyIDs)
 		if headerErr != nil {
 			return nil, internalError(r.api.logger, "list endpoint header names", headerErr)
 		}
 		for _, headerRow := range headerRows {
-			headerNamesByEndpoint[headerRow.EndpointID] = append(headerNamesByEndpoint[headerRow.EndpointID], headerRow.Name)
+			headerNamesByEndpoint[headerRow.TunnelID] = append(headerNamesByEndpoint[headerRow.TunnelID], headerRow.Name)
 		}
 	}
 	if err := tx.Commit(ctx); err != nil {
-		return nil, internalError(r.api.logger, "commit endpoints list transaction", err)
+		return nil, internalError(r.api.logger, "commit tunnels list transaction", err)
 	}
 
-	items := make([]endpointDTO, 0, len(rows))
+	items := make([]tunnelDTO, 0, len(rows))
 	for _, row := range rows {
-		rec := endpointRecordFromListRow(row)
+		rec := tunnelRecordFromListRow(row)
 		var names []string
 		if rec.Mode == site.ModeProxy {
 			names = headerNamesByEndpoint[rec.ID]
@@ -879,9 +879,9 @@ func (r *resourcesAPI) listEndpoints(ctx context.Context, in *listEndpointsInput
 				names = []string{}
 			}
 		}
-		items = append(items, r.renderEndpoint(rec, names))
+		items = append(items, r.renderTunnel(rec, names))
 	}
-	return &endpointsPageOutput{Body: endpointsPageResponse{
+	return &tunnelsPageOutput{Body: tunnelsPageResponse{
 		Total:    total,
 		Page:     page,
 		PageSize: pageSize,
@@ -899,9 +899,9 @@ type headerPair struct {
 }
 
 func validateEndpointHeaderSet(raw map[string]string) ([]headerPair, *apierr.Error) {
-	if len(raw) > site.MaxEndpointHeaders {
+	if len(raw) > site.MaxTunnelHeaders {
 		return nil, apierr.New(http.StatusBadRequest, apierr.CodeValidation,
-			fmt.Sprintf("自定义请求头最多 %d 个", site.MaxEndpointHeaders)).
+			fmt.Sprintf("自定义请求头最多 %d 个", site.MaxTunnelHeaders)).
 			WithDetails(apierr.Detail{Message: "请求头数量超限", Location: "body.headers"})
 	}
 	// Deterministic order (insert order and audit meta must not depend on map
@@ -920,7 +920,7 @@ func validateEndpointHeaderSet(raw map[string]string) ([]headerPair, *apierr.Err
 		if !ok {
 			message := "请求头名称不合法"
 			if site.IsForbiddenRequestHeader(rawName) {
-				message = "该请求头禁止由接入点注入"
+				message = "该请求头禁止由隧道注入"
 			}
 			return nil, apierr.New(http.StatusBadRequest, apierr.CodeValidation, message).
 				WithHint("禁止 Host/Authorization/Cookie/X-Forwarded-*/Content-Length 等敏感或协议头").
@@ -957,7 +957,7 @@ func validateEndpointHeaderSet(raw map[string]string) ([]headerPair, *apierr.Err
 	return out, nil
 }
 
-func (r *resourcesAPI) insertEndpointHeaders(ctx context.Context, q *sqlcgen.Queries, endpointID string, headers []headerPair) *apierr.Error {
+func (r *resourcesAPI) insertTunnelHeaders(ctx context.Context, q *sqlcgen.Queries, tunnelID string, headers []headerPair) *apierr.Error {
 	if len(headers) == 0 {
 		return nil
 	}
@@ -968,14 +968,14 @@ func (r *resourcesAPI) insertEndpointHeaders(ctx context.Context, q *sqlcgen.Que
 	}
 	for _, header := range headers {
 		sealed, err := endpointcrypto.Encrypt(
-			r.cfg.HeaderKey, []byte(header.Value), endpointcrypto.HeaderAAD(endpointID, header.Name))
+			r.cfg.HeaderKey, []byte(header.Value), endpointcrypto.HeaderAAD(tunnelID, header.Name))
 		if err != nil {
 			return internalError(r.api.logger, "encrypt endpoint header", err)
 		}
-		if err := q.InsertEndpointHeader(ctx, sqlcgen.InsertEndpointHeaderParams{
-			EndpointID: endpointID,
-			Name:       header.Name,
-			ValueEnc:   sealed,
+		if err := q.InsertTunnelHeader(ctx, sqlcgen.InsertTunnelHeaderParams{
+			TunnelID: tunnelID,
+			Name:     header.Name,
+			ValueEnc: sealed,
 		}); err != nil {
 			return internalError(r.api.logger, "insert endpoint header", err)
 		}
@@ -987,9 +987,9 @@ func (r *resourcesAPI) insertEndpointHeaders(ctx context.Context, q *sqlcgen.Que
 // bandwidth allocation validation
 // ---------------------------------------------------------------------------
 
-// endpointBandwidthAllocation is the validated (mode, weight, fixed kbps)
+// tunnelBandwidthAllocation is the validated (mode, weight, fixed kbps)
 // triple the database constraints require.
-type endpointBandwidthAllocation struct {
+type tunnelBandwidthAllocation struct {
 	Mode      string
 	Weight    int
 	FixedKbps int
@@ -1020,40 +1020,40 @@ func fixedBandwidthError(location string) *apierr.Error {
 func elasticFixedValueError(location string) *apierr.Error {
 	return apierr.New(http.StatusBadRequest, apierr.CodeValidation,
 		"弹性带宽不接受固定带宽值").
-		WithHint("弹性接入点按权重共享剩余池；如需固定预留请把 bandwidthMode 设为 fixed").
+		WithHint("弹性隧道按权重共享剩余池；如需固定预留请把 bandwidthMode 设为 fixed").
 		WithDetails(apierr.Detail{Message: "弹性模式下 bandwidthKbps 必须省略或为 0", Location: location})
 }
 
 func fixedWeightError(location string) *apierr.Error {
 	return apierr.New(http.StatusBadRequest, apierr.CodeValidation,
 		"固定带宽模式权重必须为 1").
-		WithHint("权重只对弹性接入点有意义；如需按权重共享，请把 bandwidthMode 设为 elastic").
+		WithHint("权重只对弹性隧道有意义；如需按权重共享，请把 bandwidthMode 设为 elastic").
 		WithDetails(apierr.Detail{Message: "固定模式下 bandwidthWeight 只能为 1", Location: location})
 }
 
 // resolveCreateBandwidth normalises a create body into the triple the schema
 // accepts. fixed is the default; elastic defaults to weight 1 and never carries
 // a fixed reservation.
-func resolveCreateBandwidth(modeRaw string, kbps *int, weight *int) (endpointBandwidthAllocation, *apierr.Error) {
+func resolveCreateBandwidth(modeRaw string, kbps *int, weight *int) (tunnelBandwidthAllocation, *apierr.Error) {
 	mode := strings.TrimSpace(modeRaw)
 	if mode == "" {
 		mode = bandwidth.ModeFixed
 	}
 	if !bandwidth.ValidMode(mode) {
-		return endpointBandwidthAllocation{}, bandwidthModeError("body.bandwidthMode")
+		return tunnelBandwidthAllocation{}, bandwidthModeError("body.bandwidthMode")
 	}
 	if mode == bandwidth.ModeElastic {
 		if kbps != nil && *kbps != 0 {
-			return endpointBandwidthAllocation{}, elasticFixedValueError("body.bandwidthKbps")
+			return tunnelBandwidthAllocation{}, elasticFixedValueError("body.bandwidthKbps")
 		}
 		value := bandwidth.DefaultWeight
 		if weight != nil {
 			if *weight < bandwidth.MinWeight || *weight > bandwidth.MaxWeight {
-				return endpointBandwidthAllocation{}, bandwidthWeightError("body.bandwidthWeight")
+				return tunnelBandwidthAllocation{}, bandwidthWeightError("body.bandwidthWeight")
 			}
 			value = *weight
 		}
-		return endpointBandwidthAllocation{Mode: mode, Weight: value, FixedKbps: 0}, nil
+		return tunnelBandwidthAllocation{Mode: mode, Weight: value, FixedKbps: 0}, nil
 	}
 
 	fixedKbps := defaultEndpointBandwidthKbps
@@ -1061,19 +1061,19 @@ func resolveCreateBandwidth(modeRaw string, kbps *int, weight *int) (endpointBan
 		fixedKbps = *kbps
 	}
 	if fixedKbps < minEndpointBandwidthKbps || fixedKbps > maxEndpointBandwidthKbps {
-		return endpointBandwidthAllocation{}, fixedBandwidthError("body.bandwidthKbps")
+		return tunnelBandwidthAllocation{}, fixedBandwidthError("body.bandwidthKbps")
 	}
 	if weight != nil && *weight != bandwidth.DefaultWeight {
-		return endpointBandwidthAllocation{}, fixedWeightError("body.bandwidthWeight")
+		return tunnelBandwidthAllocation{}, fixedWeightError("body.bandwidthWeight")
 	}
-	return endpointBandwidthAllocation{Mode: bandwidth.ModeFixed, Weight: bandwidth.DefaultWeight, FixedKbps: fixedKbps}, nil
+	return tunnelBandwidthAllocation{Mode: bandwidth.ModeFixed, Weight: bandwidth.DefaultWeight, FixedKbps: fixedKbps}, nil
 }
 
 // resolveUpdateBandwidth merges a PATCH body with the stored allocation and
 // validates the result. A mode switch is self-contained: elastic→fixed without
 // bandwidthKbps applies the create default, fixed→elastic zeroes the
 // reservation and keeps/replaces the weight.
-func resolveUpdateBandwidth(existing endpointRecord, modeRaw *string, kbps *int, weight *int) (endpointBandwidthAllocation, *apierr.Error) {
+func resolveUpdateBandwidth(existing tunnelRecord, modeRaw *string, kbps *int, weight *int) (tunnelBandwidthAllocation, *apierr.Error) {
 	mode := bandwidthModeOrDefault(existing.BandwidthMode)
 	weightValue := bandwidthWeightOrDefault(existing.BandwidthWeight)
 	fixedKbps := int(existing.BandwidthKbps)
@@ -1081,7 +1081,7 @@ func resolveUpdateBandwidth(existing endpointRecord, modeRaw *string, kbps *int,
 	if modeRaw != nil {
 		next := strings.TrimSpace(*modeRaw)
 		if !bandwidth.ValidMode(next) {
-			return endpointBandwidthAllocation{}, bandwidthModeError("body.bandwidthMode")
+			return tunnelBandwidthAllocation{}, bandwidthModeError("body.bandwidthMode")
 		}
 		modeChanged = next != mode
 		mode = next
@@ -1089,29 +1089,29 @@ func resolveUpdateBandwidth(existing endpointRecord, modeRaw *string, kbps *int,
 
 	if mode == bandwidth.ModeElastic {
 		if kbps != nil && *kbps != 0 {
-			return endpointBandwidthAllocation{}, elasticFixedValueError("body.bandwidthKbps")
+			return tunnelBandwidthAllocation{}, elasticFixedValueError("body.bandwidthKbps")
 		}
 		fixedKbps = 0
 		if weight != nil {
 			if *weight < bandwidth.MinWeight || *weight > bandwidth.MaxWeight {
-				return endpointBandwidthAllocation{}, bandwidthWeightError("body.bandwidthWeight")
+				return tunnelBandwidthAllocation{}, bandwidthWeightError("body.bandwidthWeight")
 			}
 			weightValue = *weight
 		} else if modeChanged {
 			// Coming from fixed the stored weight is the fixed sentinel 1.
 			weightValue = bandwidth.DefaultWeight
 		}
-		return endpointBandwidthAllocation{Mode: mode, Weight: weightValue, FixedKbps: 0}, nil
+		return tunnelBandwidthAllocation{Mode: mode, Weight: weightValue, FixedKbps: 0}, nil
 	}
 
 	if weight != nil && *weight != bandwidth.DefaultWeight {
-		return endpointBandwidthAllocation{}, fixedWeightError("body.bandwidthWeight")
+		return tunnelBandwidthAllocation{}, fixedWeightError("body.bandwidthWeight")
 	}
 	weightValue = bandwidth.DefaultWeight
 	switch {
 	case kbps != nil:
 		if *kbps < minEndpointBandwidthKbps || *kbps > maxEndpointBandwidthKbps {
-			return endpointBandwidthAllocation{}, fixedBandwidthError("body.bandwidthKbps")
+			return tunnelBandwidthAllocation{}, fixedBandwidthError("body.bandwidthKbps")
 		}
 		fixedKbps = *kbps
 	case modeChanged:
@@ -1119,13 +1119,13 @@ func resolveUpdateBandwidth(existing endpointRecord, modeRaw *string, kbps *int,
 		fixedKbps = defaultEndpointBandwidthKbps
 	}
 	if fixedKbps < minEndpointBandwidthKbps || fixedKbps > maxEndpointBandwidthKbps {
-		return endpointBandwidthAllocation{}, fixedBandwidthError("body.bandwidthKbps")
+		return tunnelBandwidthAllocation{}, fixedBandwidthError("body.bandwidthKbps")
 	}
-	return endpointBandwidthAllocation{Mode: bandwidth.ModeFixed, Weight: bandwidth.DefaultWeight, FixedKbps: fixedKbps}, nil
+	return tunnelBandwidthAllocation{Mode: bandwidth.ModeFixed, Weight: bandwidth.DefaultWeight, FixedKbps: fixedKbps}, nil
 }
 
-func (r *resourcesAPI) createEndpoint(ctx context.Context, in *createEndpointInput) (*endpointCreateOutput, error) {
-	if err := requireScope(ctx, "endpoints:write"); err != nil {
+func (r *resourcesAPI) createTunnel(ctx context.Context, in *createTunnelInput) (*tunnelCreateOutput, error) {
+	if err := requireScope(ctx, "tunnels:write"); err != nil {
 		return nil, err
 	}
 	snap, sessionErr := requireSession(ctx)
@@ -1163,7 +1163,7 @@ func (r *resourcesAPI) createEndpoint(ctx context.Context, in *createEndpointInp
 		return nil, expiryErr
 	}
 
-	params := sqlcgen.CreateEndpointParams{
+	params := sqlcgen.CreateTunnelParams{
 		AccountID:       snap.AccountID,
 		Label:           label,
 		Fqdn:            fqdn,
@@ -1278,19 +1278,19 @@ func (r *resourcesAPI) createEndpoint(ctx context.Context, in *createEndpointInp
 	// Expired-but-still-'active' rows must not hold the global partial unique
 	// index (the data plane treats them as inactive; the row only needs the
 	// status normalised for registration).
-	if _, sweepErr := qtx.ExpireAllStaleEndpoints(ctx); sweepErr != nil {
-		return nil, internalError(r.api.logger, "expire stale endpoints", sweepErr)
+	if _, sweepErr := qtx.ExpireAllStaleTunnels(ctx); sweepErr != nil {
+		return nil, internalError(r.api.logger, "expire stale tunnels", sweepErr)
 	}
-	if _, err := qtx.GetActiveEndpointByFQDN(ctx, fqdn); err == nil {
+	if _, err := qtx.GetActiveTunnelByFQDN(ctx, fqdn); err == nil {
 		return nil, conflictError("该公网地址已被占用")
 	} else if !isNoRows(err) {
 		return nil, internalError(r.api.logger, "pre-check active endpoint fqdn", err)
 	}
-	if _, err := qtx.GetActiveEndpointByAccountLabel(ctx, sqlcgen.GetActiveEndpointByAccountLabelParams{
+	if _, err := qtx.GetActiveTunnelByAccountLabel(ctx, sqlcgen.GetActiveTunnelByAccountLabelParams{
 		AccountID: snap.AccountID,
 		Label:     label,
 	}); err == nil {
-		return nil, conflictError("该账号已有同名接入点")
+		return nil, conflictError("该账号已有同名隧道")
 	} else if !isNoRows(err) {
 		return nil, internalError(r.api.logger, "pre-check active endpoint label", err)
 	}
@@ -1308,15 +1308,15 @@ func (r *resourcesAPI) createEndpoint(ctx context.Context, in *createEndpointInp
 		params.RemotePort = &port
 	}
 
-	created, insertErr := qtx.CreateEndpoint(ctx, params)
+	created, insertErr := qtx.CreateTunnel(ctx, params)
 	if insertErr != nil {
 		if constraint, isUnique := uniqueViolation(insertErr); isUnique {
 			switch constraint {
-			case "endpoints_active_fqdn_uq":
+			case "tunnel_endpoints_active_fqdn_uq":
 				return nil, conflictError("该公网地址已被占用")
-			case "endpoints_active_account_label_uq":
-				return nil, conflictError("该账号已有同名接入点")
-			case "endpoints_active_remote_port_uq":
+			case "tunnel_endpoints_active_account_label_uq":
+				return nil, conflictError("该账号已有同名隧道")
+			case "tunnel_endpoints_active_remote_port_uq":
 				return nil, conflictError("TCP 端口刚被占用，请重试")
 			default:
 				// A token-hash collision is a 256-bit event: infrastructure
@@ -1334,16 +1334,16 @@ func (r *resourcesAPI) createEndpoint(ctx context.Context, in *createEndpointInp
 		// The row id only exists after the insert, and the reveal ciphertext is
 		// bound to it (AAD), so the sealed copy is written in the same
 		// transaction right after: a tunnel token is never only-once again.
-		tokenParams, sealErr := r.endpointTokenParams(created.ID, token)
+		tokenParams, sealErr := r.tunnelTokenParams(created.ID, token)
 		if sealErr != nil {
 			return nil, sealErr
 		}
-		if _, updateErr := qtx.UpdateEndpointToken(ctx, tokenParams); updateErr != nil {
+		if _, updateErr := qtx.UpdateTunnelToken(ctx, tokenParams); updateErr != nil {
 			return nil, internalError(r.api.logger, "store sealed endpoint token", updateErr)
 		}
 	}
 
-	if err := r.insertEndpointHeaders(ctx, qtx, created.ID, headers); err != nil {
+	if err := r.insertTunnelHeaders(ctx, qtx, created.ID, headers); err != nil {
 		return nil, err
 	}
 
@@ -1360,7 +1360,7 @@ func (r *resourcesAPI) createEndpoint(ctx context.Context, in *createEndpointInp
 	effectiveKbps := pool.EffectiveKbps(allocation.Mode, allocation.FixedKbps, allocation.Weight)
 	meta := requestMetaFrom(ctx)
 	auditMeta := map[string]any{
-		"endpointId":             created.ID,
+		"tunnelId":               created.ID,
 		"fqdn":                   created.Fqdn,
 		"label":                  created.Label,
 		"mode":                   created.Mode,
@@ -1380,17 +1380,17 @@ func (r *resourcesAPI) createEndpoint(ctx context.Context, in *createEndpointInp
 	}
 	if created.RemotePort != nil {
 		auditMeta["remotePort"] = *created.RemotePort
-		auditMeta["publicUrl"] = r.endpointPublicURL(endpointRecord{
+		auditMeta["publicUrl"] = r.tunnelPublicURL(tunnelRecord{
 			Fqdn: created.Fqdn, Mode: created.Mode, Protocol: created.Protocol, RemotePort: created.RemotePort,
 		})
 	}
 	if auditErr := audit.Insert(ctx, qtx, audit.Event{
 		AccountID:  &snap.AccountID,
 		ActorName:  snap.Account.Username,
-		EventType:  "endpoint.create",
-		TargetKind: "endpoint",
+		EventType:  "tunnel.create",
+		TargetKind: "tunnel",
 		TargetID:   &created.ID,
-		Summary:    audit.Summary("endpoint.create", ""),
+		Summary:    audit.Summary("tunnel.create", ""),
 		Severity:   audit.SeverityInfo,
 		IP:         meta.IP,
 		UserAgent:  meta.UserAgent,
@@ -1405,14 +1405,14 @@ func (r *resourcesAPI) createEndpoint(ctx context.Context, in *createEndpointInp
 
 	// Reload so the response carries the same effective share the list/detail
 	// reads compute (SQL is the read path's single source).
-	rec, recErr := r.loadEndpoint(ctx, created.ID)
+	rec, recErr := r.loadTunnel(ctx, created.ID)
 	if recErr != nil {
 		return nil, recErr
 	}
-	out := &endpointCreateOutput{
+	out := &tunnelCreateOutput{
 		CacheControl: "no-store",
-		Body: endpointCreateResponse{
-			Endpoint: r.renderEndpoint(rec, headerNamesForProxy(mode, headerNames)),
+		Body: tunnelCreateResponse{
+			Endpoint: r.renderTunnel(rec, headerNamesForProxy(mode, headerNames)),
 		},
 	}
 	if mode == site.ModeTunnel {
@@ -1423,7 +1423,7 @@ func (r *resourcesAPI) createEndpoint(ctx context.Context, in *createEndpointInp
 		}
 		toml := renderFrpcToml(
 			r.cfg.TunnelFrpsServerAddr, r.cfg.TunnelFrpsServerPort, r.cfg.TunnelFrpsTLS,
-			created.ID, endpointProxyName(created.ID), endpointSubdomain(created.Fqdn), token,
+			created.ID, tunnelProxyName(created.ID), tunnelSubdomain(created.Fqdn), token,
 			*created.TargetHost, int(*created.TargetPort), created.Protocol, remotePort,
 			effectiveKbps,
 		)
@@ -1480,9 +1480,9 @@ func bandwidthExhaustedError(limit, fixed, requested, turn int64) *apierr.Error 
 	}
 	return apierr.New(http.StatusConflict, apierr.CodeBandwidthExhausted,
 		"账号带宽额度不足，无法完成本次固定预留").
-		WithHint(fmt.Sprintf("额度 %d kbps；已固定预留 %d kbps；TURN 预留 %d kbps；本次需要 %d kbps；可用 %d kbps（弹性接入点不占额度）",
+		WithHint(fmt.Sprintf("额度 %d kbps；已固定预留 %d kbps；TURN 预留 %d kbps；本次需要 %d kbps；可用 %d kbps（弹性隧道不占额度）",
 			limit, fixed, turn, requested, available)).
-		WithAction("先降低其它固定接入点带宽或 TURN 预留，或改用弹性带宽（按权重共享剩余池）").
+		WithAction("先降低其它固定隧道带宽或 TURN 预留，或改用弹性带宽（按权重共享剩余池）").
 		WithDetails(apierr.Detail{Message: "请求的固定带宽超过账号剩余额度", Location: "body.bandwidthKbps"})
 }
 
@@ -1493,7 +1493,7 @@ func (r *resourcesAPI) bandwidthPool(ctx context.Context, q *sqlcgen.Queries, ac
 	if err != nil {
 		return bandwidth.Pool{}, err
 	}
-	usage, err := q.GetAccountEndpointBandwidthUsage(ctx, accountID)
+	usage, err := q.GetAccountTunnelBandwidthUsage(ctx, accountID)
 	if err != nil {
 		return bandwidth.Pool{}, err
 	}
@@ -1526,9 +1526,9 @@ func (r *resourcesAPI) ensureBandwidthAvailable(ctx context.Context, q *sqlcgen.
 
 // allocateTunnelTCPPort picks the lowest free port in the configured range.
 // The caller must hold the global advisory lock and have run
-// ExpireAllStaleEndpoints; the partial unique index is the final race guard.
+// ExpireAllStaleTunnels; the partial unique index is the final race guard.
 func (r *resourcesAPI) allocateTunnelTCPPort(ctx context.Context, q *sqlcgen.Queries) (int32, *apierr.Error) {
-	ports, err := q.ListActiveTCPPorts(ctx)
+	ports, err := q.ListActiveTunnelTCPPorts(ctx)
 	if err != nil {
 		return 0, internalError(r.api.logger, "list active tcp ports", err)
 	}
@@ -1546,7 +1546,7 @@ func (r *resourcesAPI) allocateTunnelTCPPort(ctx context.Context, q *sqlcgen.Que
 	}
 	return 0, apierr.New(http.StatusConflict, apierr.CodeConflict, "TCP 隧道端口已用尽").
 		WithHint(fmt.Sprintf("可用端口段 %d–%d 已全部分配", r.cfg.TunnelTCPPortMin, r.cfg.TunnelTCPPortMax)).
-		WithAction("先吊销不用的 TCP 接入点，或联系管理员扩容端口段").
+		WithAction("先吊销不用的 TCP 隧道，或联系管理员扩容端口段").
 		WithDetails(apierr.Detail{Message: "端口段耗尽", Location: "body.protocol"})
 }
 
@@ -1554,21 +1554,21 @@ func (r *resourcesAPI) allocateTunnelTCPPort(ctx context.Context, q *sqlcgen.Que
 // get / update
 // ---------------------------------------------------------------------------
 
-func (r *resourcesAPI) getEndpoint(ctx context.Context, in *endpointIDInput) (*endpointOutput, error) {
-	if err := requireScope(ctx, "endpoints:read"); err != nil {
+func (r *resourcesAPI) getTunnel(ctx context.Context, in *tunnelIDInput) (*endpointOutput, error) {
+	if err := requireScope(ctx, "tunnels:read"); err != nil {
 		return nil, err
 	}
 	snap, sessionErr := requireSession(ctx)
 	if sessionErr != nil {
 		return nil, sessionErr
 	}
-	rec, loadErr := r.loadEndpoint(ctx, in.ID)
+	rec, loadErr := r.loadTunnel(ctx, in.ID)
 	if loadErr != nil {
 		return nil, loadErr
 	}
 	// Uniform 404 for "not yours" and "not found" (no existence disclosure).
 	if rec.AccountID != snap.AccountID && !isAdmin(snap) {
-		return nil, notFoundError("接入点不存在")
+		return nil, notFoundError("隧道不存在")
 	}
 	var names []string
 	if rec.Mode == site.ModeProxy {
@@ -1578,27 +1578,27 @@ func (r *resourcesAPI) getEndpoint(ctx context.Context, in *endpointIDInput) (*e
 			return nil, namesErr
 		}
 	}
-	return &endpointOutput{Body: endpointResponse{Endpoint: r.renderEndpoint(rec, names)}}, nil
+	return &endpointOutput{Body: tunnelResponse{Endpoint: r.renderTunnel(rec, names)}}, nil
 }
 
-func (r *resourcesAPI) updateEndpoint(ctx context.Context, in *updateEndpointInput) (*endpointOutput, error) {
-	if err := requireScope(ctx, "endpoints:write"); err != nil {
+func (r *resourcesAPI) updateTunnel(ctx context.Context, in *updateTunnelInput) (*endpointOutput, error) {
+	if err := requireScope(ctx, "tunnels:write"); err != nil {
 		return nil, err
 	}
 	snap, sessionErr := requireSession(ctx)
 	if sessionErr != nil {
 		return nil, sessionErr
 	}
-	existing, loadErr := r.loadEndpoint(ctx, in.ID)
+	existing, loadErr := r.loadTunnel(ctx, in.ID)
 	if loadErr != nil {
 		return nil, loadErr
 	}
 	if existing.AccountID != snap.AccountID && !isAdmin(snap) {
-		return nil, apierr.New(http.StatusForbidden, apierr.CodeForbidden, "只能修改自己的接入点")
+		return nil, apierr.New(http.StatusForbidden, apierr.CodeForbidden, "只能修改自己的隧道")
 	}
 	if existing.Status == "revoked" {
-		return nil, conflictError("接入点已停用，不能修改").
-			WithAction("请新建一个接入点")
+		return nil, conflictError("隧道已停用，不能修改").
+			WithAction("请新建一个隧道")
 	}
 
 	protocol := existing.Protocol
@@ -1752,7 +1752,7 @@ func (r *resourcesAPI) updateEndpoint(ctx context.Context, in *updateEndpointInp
 			remotePort = nil
 		}
 		if targetHost == nil || targetPort == nil {
-			return nil, validationError("隧道接入点缺少目标", "body.targetHost")
+			return nil, validationError("客户端隧道缺少目标", "body.targetHost")
 		}
 	}
 
@@ -1787,7 +1787,7 @@ func (r *resourcesAPI) updateEndpoint(ctx context.Context, in *updateEndpointInp
 		remotePort = &port
 	}
 
-	updated, updateErr := qtx.UpdateEndpoint(ctx, sqlcgen.UpdateEndpointParams{
+	updated, updateErr := qtx.UpdateTunnel(ctx, sqlcgen.UpdateTunnelParams{
 		Protocol:         protocol,
 		TargetUrl:        targetURL,
 		UpstreamPathMode: pathMode,
@@ -1798,22 +1798,22 @@ func (r *resourcesAPI) updateEndpoint(ctx context.Context, in *updateEndpointInp
 		BandwidthMode:    allocation.Mode,
 		BandwidthWeight:  int32(allocation.Weight),
 		ExpiresAt:        expiresAt,
-		EndpointID:       existing.ID,
+		TunnelID:         existing.ID,
 	})
 	if isNoRows(updateErr) {
-		return nil, conflictError("接入点已停用，不能修改")
+		return nil, conflictError("隧道已停用，不能修改")
 	}
 	if updateErr != nil {
-		if constraint, isUnique := uniqueViolation(updateErr); isUnique && constraint == "endpoints_active_remote_port_uq" {
+		if constraint, isUnique := uniqueViolation(updateErr); isUnique && constraint == "tunnel_endpoints_active_remote_port_uq" {
 			return nil, conflictError("TCP 端口刚被占用，请重试")
 		}
 		return nil, internalError(r.api.logger, "update endpoint", updateErr)
 	}
 	if replaceHeaders {
-		if delErr := qtx.DeleteEndpointHeaders(ctx, existing.ID); delErr != nil {
+		if delErr := qtx.DeleteTunnelHeaders(ctx, existing.ID); delErr != nil {
 			return nil, internalError(r.api.logger, "clear endpoint headers", delErr)
 		}
-		if err := r.insertEndpointHeaders(ctx, qtx, existing.ID, headers); err != nil {
+		if err := r.insertTunnelHeaders(ctx, qtx, existing.ID, headers); err != nil {
 			return nil, err
 		}
 	}
@@ -1831,7 +1831,7 @@ func (r *resourcesAPI) updateEndpoint(ctx context.Context, in *updateEndpointInp
 	effectiveKbps := pool.EffectiveKbps(allocation.Mode, allocation.FixedKbps, allocation.Weight)
 	meta := requestMetaFrom(ctx)
 	auditMeta := map[string]any{
-		"endpointId":             updated.ID,
+		"tunnelId":               updated.ID,
 		"fqdn":                   updated.Fqdn,
 		"mode":                   updated.Mode,
 		"bandwidthMode":          updated.BandwidthMode,
@@ -1850,17 +1850,17 @@ func (r *resourcesAPI) updateEndpoint(ctx context.Context, in *updateEndpointInp
 	}
 	if updated.RemotePort != nil {
 		auditMeta["remotePort"] = *updated.RemotePort
-		auditMeta["publicUrl"] = r.endpointPublicURL(endpointRecord{
+		auditMeta["publicUrl"] = r.tunnelPublicURL(tunnelRecord{
 			Fqdn: updated.Fqdn, Mode: updated.Mode, Protocol: updated.Protocol, RemotePort: updated.RemotePort,
 		})
 	}
 	if auditErr := audit.Insert(ctx, qtx, audit.Event{
 		AccountID:  &snap.AccountID,
 		ActorName:  snap.Account.Username,
-		EventType:  "endpoint.update",
-		TargetKind: "endpoint",
+		EventType:  "tunnel.update",
+		TargetKind: "tunnel",
 		TargetID:   &updated.ID,
-		Summary:    audit.Summary("endpoint.update", ""),
+		Summary:    audit.Summary("tunnel.update", ""),
 		Severity:   audit.SeverityInfo,
 		IP:         meta.IP,
 		UserAgent:  meta.UserAgent,
@@ -1875,7 +1875,7 @@ func (r *resourcesAPI) updateEndpoint(ctx context.Context, in *updateEndpointInp
 
 	// Reload so the response's effective share comes from the same SQL read path
 	// the list/detail endpoints use.
-	rec, recErr := r.loadEndpoint(ctx, updated.ID)
+	rec, recErr := r.loadTunnel(ctx, updated.ID)
 	if recErr != nil {
 		return nil, recErr
 	}
@@ -1890,8 +1890,8 @@ func (r *resourcesAPI) updateEndpoint(ctx context.Context, in *updateEndpointInp
 			}
 		}
 	}
-	return &endpointOutput{Body: endpointResponse{
-		Endpoint:              r.renderEndpoint(rec, names),
+	return &endpointOutput{Body: tunnelResponse{
+		Endpoint:              r.renderTunnel(rec, names),
 		ClientRestartRequired: tunnelClientRestartRequired(rec.Mode, changed),
 	}}, nil
 }
@@ -1918,28 +1918,28 @@ func tunnelClientRestartRequired(mode string, changed []string) bool {
 // revoke / release / rotate
 // ---------------------------------------------------------------------------
 
-func (r *resourcesAPI) revokeEndpoint(ctx context.Context, in *endpointIDInput) (*endpointActionOutput, error) {
-	return r.endpointAction(ctx, in, "endpoint.revoke")
+func (r *resourcesAPI) revokeTunnel(ctx context.Context, in *tunnelIDInput) (*tunnelActionOutput, error) {
+	return r.tunnelAction(ctx, in, "tunnel.revoke")
 }
 
-func (r *resourcesAPI) releaseEndpoint(ctx context.Context, in *endpointIDInput) (*endpointActionOutput, error) {
-	return r.endpointAction(ctx, in, "endpoint.release")
+func (r *resourcesAPI) releaseTunnel(ctx context.Context, in *tunnelIDInput) (*tunnelActionOutput, error) {
+	return r.tunnelAction(ctx, in, "tunnel.release")
 }
 
-func (r *resourcesAPI) endpointAction(ctx context.Context, in *endpointIDInput, eventType string) (*endpointActionOutput, error) {
-	if err := requireScope(ctx, "endpoints:write"); err != nil {
+func (r *resourcesAPI) tunnelAction(ctx context.Context, in *tunnelIDInput, eventType string) (*tunnelActionOutput, error) {
+	if err := requireScope(ctx, "tunnels:write"); err != nil {
 		return nil, err
 	}
 	snap, sessionErr := requireSession(ctx)
 	if sessionErr != nil {
 		return nil, sessionErr
 	}
-	existing, loadErr := r.loadEndpoint(ctx, in.ID)
+	existing, loadErr := r.loadTunnel(ctx, in.ID)
 	if loadErr != nil {
 		return nil, loadErr
 	}
 	if existing.AccountID != snap.AccountID && !isAdmin(snap) {
-		return nil, apierr.New(http.StatusForbidden, apierr.CodeForbidden, "只能停用自己的接入点")
+		return nil, apierr.New(http.StatusForbidden, apierr.CodeForbidden, "只能停用自己的隧道")
 	}
 
 	if existing.Status == "revoked" {
@@ -1951,8 +1951,8 @@ func (r *resourcesAPI) endpointAction(ctx context.Context, in *endpointIDInput, 
 				return nil, namesErr
 			}
 		}
-		return &endpointActionOutput{Body: endpointActionResponse{
-			OK: true, Revoked: false, Endpoint: r.renderEndpoint(existing, names),
+		return &tunnelActionOutput{Body: tunnelActionResponse{
+			OK: true, Revoked: false, Endpoint: r.renderTunnel(existing, names),
 		}}, nil
 	}
 
@@ -1963,11 +1963,11 @@ func (r *resourcesAPI) endpointAction(ctx context.Context, in *endpointIDInput, 
 	defer func() { _ = tx.Rollback(ctx) }()
 	qtx := r.api.queries.WithTx(tx)
 
-	revoked, revokeErr := qtx.RevokeEndpoint(ctx, existing.ID)
+	revoked, revokeErr := qtx.RevokeTunnel(ctx, existing.ID)
 	if isNoRows(revokeErr) {
 		// Concurrent revoke: idempotent success, no duplicate audit. Reload so
 		// the response reflects the state the other request committed.
-		current, reloadErr := r.loadEndpoint(ctx, existing.ID)
+		current, reloadErr := r.loadTunnel(ctx, existing.ID)
 		if reloadErr != nil {
 			return nil, reloadErr
 		}
@@ -1979,8 +1979,8 @@ func (r *resourcesAPI) endpointAction(ctx context.Context, in *endpointIDInput, 
 				return nil, namesErr
 			}
 		}
-		return &endpointActionOutput{Body: endpointActionResponse{
-			OK: true, Revoked: false, Endpoint: r.renderEndpoint(current, names),
+		return &tunnelActionOutput{Body: tunnelActionResponse{
+			OK: true, Revoked: false, Endpoint: r.renderTunnel(current, names),
 		}}, nil
 	}
 	if revokeErr != nil {
@@ -1992,17 +1992,17 @@ func (r *resourcesAPI) endpointAction(ctx context.Context, in *endpointIDInput, 
 		AccountID:  &snap.AccountID,
 		ActorName:  snap.Account.Username,
 		EventType:  eventType,
-		TargetKind: "endpoint",
+		TargetKind: "tunnel",
 		TargetID:   &revoked.ID,
 		Summary:    audit.Summary(eventType, ""),
 		Severity:   audit.SeverityInfo,
 		IP:         meta.IP,
 		UserAgent:  meta.UserAgent,
 		Meta: map[string]any{
-			"endpointId": revoked.ID,
-			"fqdn":       revoked.Fqdn,
-			"mode":       revoked.Mode,
-			"ownerId":    revoked.AccountID,
+			"tunnelId": revoked.ID,
+			"fqdn":     revoked.Fqdn,
+			"mode":     revoked.Mode,
+			"ownerId":  revoked.AccountID,
 		},
 	}); auditErr != nil {
 		return nil, internalError(r.api.logger, "audit endpoint revoke", auditErr)
@@ -2012,7 +2012,7 @@ func (r *resourcesAPI) endpointAction(ctx context.Context, in *endpointIDInput, 
 	}
 	r.invalidateRoute(revoked.Fqdn)
 
-	rec, recErr := r.loadEndpoint(ctx, revoked.ID)
+	rec, recErr := r.loadTunnel(ctx, revoked.ID)
 	if recErr != nil {
 		return nil, recErr
 	}
@@ -2024,40 +2024,40 @@ func (r *resourcesAPI) endpointAction(ctx context.Context, in *endpointIDInput, 
 			return nil, namesErr
 		}
 	}
-	return &endpointActionOutput{Body: endpointActionResponse{
-		OK: true, Revoked: true, Endpoint: r.renderEndpoint(rec, names),
+	return &tunnelActionOutput{Body: tunnelActionResponse{
+		OK: true, Revoked: true, Endpoint: r.renderTunnel(rec, names),
 	}}, nil
 }
 
-func (r *resourcesAPI) rotateEndpointToken(ctx context.Context, in *endpointIDInput) (*endpointRotateOutput, error) {
-	if err := requireScope(ctx, "endpoints:write"); err != nil {
+func (r *resourcesAPI) rotateTunnelToken(ctx context.Context, in *tunnelIDInput) (*tunnelRotateOutput, error) {
+	if err := requireScope(ctx, "tunnels:write"); err != nil {
 		return nil, err
 	}
 	snap, sessionErr := requireSession(ctx)
 	if sessionErr != nil {
 		return nil, sessionErr
 	}
-	existing, loadErr := r.loadEndpoint(ctx, in.ID)
+	existing, loadErr := r.loadTunnel(ctx, in.ID)
 	if loadErr != nil {
 		return nil, loadErr
 	}
 	if existing.AccountID != snap.AccountID && !isAdmin(snap) {
-		return nil, apierr.New(http.StatusForbidden, apierr.CodeForbidden, "只能轮换自己的接入点令牌")
+		return nil, apierr.New(http.StatusForbidden, apierr.CodeForbidden, "只能轮换自己的隧道令牌")
 	}
 	if existing.Mode != site.ModeTunnel {
 		return nil, apierr.New(http.StatusBadRequest, apierr.CodeValidation,
-			"只有隧道接入点拥有令牌").
-			WithDetails(apierr.Detail{Message: "代理模式没有令牌", Location: "path.id"})
+			"只有客户端隧道拥有令牌").
+			WithDetails(apierr.Detail{Message: "HTTP 隧道（代理）没有令牌", Location: "path.id"})
 	}
 	if existing.Status != "active" {
-		return nil, conflictError("接入点已停用或已过期，不能轮换令牌")
+		return nil, conflictError("隧道已停用或已过期，不能轮换令牌")
 	}
 
 	token, mintErr := randomToken(32)
 	if mintErr != nil {
 		return nil, internalError(r.api.logger, "mint endpoint token", mintErr)
 	}
-	tokenParams, sealErr := r.endpointTokenParams(existing.ID, token)
+	tokenParams, sealErr := r.tunnelTokenParams(existing.ID, token)
 	if sealErr != nil {
 		return nil, sealErr
 	}
@@ -2068,9 +2068,9 @@ func (r *resourcesAPI) rotateEndpointToken(ctx context.Context, in *endpointIDIn
 	defer func() { _ = tx.Rollback(ctx) }()
 	qtx := r.api.queries.WithTx(tx)
 
-	updated, updateErr := qtx.UpdateEndpointToken(ctx, tokenParams)
+	updated, updateErr := qtx.UpdateTunnelToken(ctx, tokenParams)
 	if isNoRows(updateErr) {
-		return nil, conflictError("接入点已停用或已过期，不能轮换令牌")
+		return nil, conflictError("隧道已停用或已过期，不能轮换令牌")
 	}
 	if updateErr != nil {
 		return nil, internalError(r.api.logger, "rotate endpoint token", updateErr)
@@ -2089,17 +2089,17 @@ func (r *resourcesAPI) rotateEndpointToken(ctx context.Context, in *endpointIDIn
 	if auditErr := audit.Insert(ctx, qtx, audit.Event{
 		AccountID:  &snap.AccountID,
 		ActorName:  snap.Account.Username,
-		EventType:  "endpoint.token.rotate",
-		TargetKind: "endpoint",
+		EventType:  "tunnel.token.rotate",
+		TargetKind: "tunnel",
 		TargetID:   &updated.ID,
-		Summary:    audit.Summary("endpoint.token.rotate", ""),
+		Summary:    audit.Summary("tunnel.token.rotate", ""),
 		Severity:   audit.SeverityInfo,
 		IP:         meta.IP,
 		UserAgent:  meta.UserAgent,
 		Meta: map[string]any{
-			"endpointId": updated.ID,
-			"fqdn":       updated.Fqdn,
-			"mode":       updated.Mode,
+			"tunnelId": updated.ID,
+			"fqdn":     updated.Fqdn,
+			"mode":     updated.Mode,
 		},
 	}); auditErr != nil {
 		return nil, internalError(r.api.logger, "audit endpoint token rotation", auditErr)
@@ -2109,7 +2109,7 @@ func (r *resourcesAPI) rotateEndpointToken(ctx context.Context, in *endpointIDIn
 	}
 	r.invalidateRoute(updated.Fqdn)
 
-	rec, recErr := r.loadEndpoint(ctx, updated.ID)
+	rec, recErr := r.loadTunnel(ctx, updated.ID)
 	if recErr != nil {
 		return nil, recErr
 	}
@@ -2119,14 +2119,14 @@ func (r *resourcesAPI) rotateEndpointToken(ctx context.Context, in *endpointIDIn
 	}
 	toml := renderFrpcToml(
 		r.cfg.TunnelFrpsServerAddr, r.cfg.TunnelFrpsServerPort, r.cfg.TunnelFrpsTLS,
-		updated.ID, endpointProxyName(updated.ID), endpointSubdomain(updated.Fqdn), token,
+		updated.ID, tunnelProxyName(updated.ID), tunnelSubdomain(updated.Fqdn), token,
 		*updated.TargetHost, int(*updated.TargetPort), updated.Protocol, remotePort,
 		effectiveKbps,
 	)
-	return &endpointRotateOutput{
+	return &tunnelRotateOutput{
 		CacheControl: "no-store",
-		Body: endpointRotateResponse{
-			Endpoint: r.renderEndpoint(rec, nil),
+		Body: tunnelRotateResponse{
+			Endpoint: r.renderTunnel(rec, nil),
 			Token:    token,
 			FrpcToml: toml,
 		},
@@ -2139,26 +2139,26 @@ func (r *resourcesAPI) rotateEndpointToken(ctx context.Context, in *endpointIDIn
 // hash remains the frps authentication truth. Every successful reveal is
 // audited inside the same transaction as the ciphertext read, so a reveal that
 // cannot be audited fails closed with 500 and rolls back.
-func (r *resourcesAPI) endpointCredentials(ctx context.Context, in *endpointIDInput) (*endpointCredentialsOutput, error) {
-	if err := requireScope(ctx, "endpoints:read"); err != nil {
+func (r *resourcesAPI) tunnelCredentials(ctx context.Context, in *tunnelIDInput) (*tunnelCredentialsOutput, error) {
+	if err := requireScope(ctx, "tunnels:read"); err != nil {
 		return nil, err
 	}
 	snap, sessionErr := requireSession(ctx)
 	if sessionErr != nil {
 		return nil, sessionErr
 	}
-	rec, loadErr := r.loadEndpoint(ctx, in.ID)
+	rec, loadErr := r.loadTunnel(ctx, in.ID)
 	if loadErr != nil {
 		return nil, loadErr
 	}
 	// Uniform 404 for "not yours" and "not found" (no existence disclosure).
 	if rec.AccountID != snap.AccountID && !isAdmin(snap) {
-		return nil, notFoundError("接入点不存在")
+		return nil, notFoundError("隧道不存在")
 	}
 	if rec.Mode != site.ModeTunnel {
 		return nil, apierr.New(http.StatusBadRequest, apierr.CodeValidation,
-			"只有隧道接入点拥有可回显的凭据").
-			WithDetails(apierr.Detail{Message: "代理模式没有令牌", Location: "path.id"})
+			"只有客户端隧道拥有可回显的凭据").
+			WithDetails(apierr.Detail{Message: "HTTP 隧道（代理）没有令牌", Location: "path.id"})
 	}
 	// A tunnel row always has a local target; a nil here is a schema/logic
 	// drift, not a user error.
@@ -2177,9 +2177,9 @@ func (r *resourcesAPI) endpointCredentials(ctx context.Context, in *endpointIDIn
 	defer func() { _ = tx.Rollback(ctx) }()
 	qtx := r.api.queries.WithTx(tx)
 
-	sealed, sealedErr := qtx.GetEndpointTokenSealed(ctx, rec.ID)
+	sealed, sealedErr := qtx.GetTunnelTokenSealed(ctx, rec.ID)
 	if isNoRows(sealedErr) {
-		return nil, notFoundError("接入点不存在")
+		return nil, notFoundError("隧道不存在")
 	}
 	if sealedErr != nil {
 		return nil, internalError(r.api.logger, "read sealed endpoint token", sealedErr)
@@ -2188,10 +2188,10 @@ func (r *resourcesAPI) endpointCredentials(ctx context.Context, in *endpointIDIn
 		// Legacy row created before sealed storage existed. The configuration
 		// itself still works; only re-reading it is impossible until rotation.
 		return nil, apierr.New(http.StatusConflict, apierr.CodeCredentialNotRevealable,
-			"该接入点没有保存可回显的凭据").
-			WithHint("早期接入点未保存可回显凭据，请轮换令牌后再查看").
+			"该隧道没有保存可回显的凭据").
+			WithHint("早期隧道未保存可回显凭据，请轮换令牌后再查看").
 			WithAction("轮换令牌").
-			WithDetails(apierr.Detail{Message: "token_sealed 为空（历史接入点）", Location: "path.id"})
+			WithDetails(apierr.Detail{Message: "token_sealed 为空（历史隧道）", Location: "path.id"})
 	}
 	plaintext, decryptErr := endpointcrypto.Decrypt(r.cfg.HeaderKey, sealed, endpointcrypto.TunnelTokenAAD(rec.ID))
 	if decryptErr != nil {
@@ -2205,18 +2205,18 @@ func (r *resourcesAPI) endpointCredentials(ctx context.Context, in *endpointIDIn
 	if auditErr := audit.Insert(ctx, qtx, audit.Event{
 		AccountID:  &snap.AccountID,
 		ActorName:  snap.Account.Username,
-		EventType:  "endpoint.credentials.reveal",
-		TargetKind: "endpoint",
+		EventType:  "tunnel.credentials.reveal",
+		TargetKind: "tunnel",
 		TargetID:   &rec.ID,
-		Summary:    audit.Summary("endpoint.credentials.reveal", ""),
+		Summary:    audit.Summary("tunnel.credentials.reveal", ""),
 		Severity:   audit.SeverityInfo,
 		IP:         meta.IP,
 		UserAgent:  meta.UserAgent,
 		// No token, no frpc document: the meta whitelist is identity only.
 		Meta: map[string]any{
-			"endpointId": rec.ID,
-			"fqdn":       rec.Fqdn,
-			"mode":       rec.Mode,
+			"tunnelId": rec.ID,
+			"fqdn":     rec.Fqdn,
+			"mode":     rec.Mode,
 		},
 	}); auditErr != nil {
 		return nil, internalError(r.api.logger, "audit endpoint credentials reveal", auditErr)
@@ -2231,13 +2231,13 @@ func (r *resourcesAPI) endpointCredentials(ctx context.Context, in *endpointIDIn
 	}
 	toml := renderFrpcToml(
 		r.cfg.TunnelFrpsServerAddr, r.cfg.TunnelFrpsServerPort, r.cfg.TunnelFrpsTLS,
-		rec.ID, endpointProxyName(rec.ID), endpointSubdomain(rec.Fqdn), token,
+		rec.ID, tunnelProxyName(rec.ID), tunnelSubdomain(rec.Fqdn), token,
 		*rec.TargetHost, int(*rec.TargetPort), rec.Protocol, remotePort,
 		int(rec.EffectiveBandwidthKbps),
 	)
-	return &endpointCredentialsOutput{
+	return &tunnelCredentialsOutput{
 		CacheControl: "no-store",
-		Body: endpointCredentialsResponse{
+		Body: tunnelCredentialsResponse{
 			Token:    token,
 			FrpcToml: toml,
 		},
@@ -2248,13 +2248,13 @@ func (r *resourcesAPI) endpointCredentials(ctx context.Context, in *endpointIDIn
 // bandwidth
 // ---------------------------------------------------------------------------
 
-func (r *resourcesAPI) bandwidthSnapshot(ctx context.Context, q *sqlcgen.Queries, accountID string) (endpointBandwidthDTO, error) {
+func (r *resourcesAPI) bandwidthSnapshot(ctx context.Context, q *sqlcgen.Queries, accountID string) (tunnelBandwidthDTO, error) {
 	pool, err := r.bandwidthPool(ctx, q, accountID)
 	if err != nil {
-		return endpointBandwidthDTO{}, err
+		return tunnelBandwidthDTO{}, err
 	}
 	shared := pool.SharedKbps()
-	return endpointBandwidthDTO{
+	return tunnelBandwidthDTO{
 		LimitKbps:          pool.LimitKbps,
 		AllocatedKbps:      pool.FixedKbps,
 		FixedKbps:          pool.FixedKbps,
@@ -2265,8 +2265,8 @@ func (r *resourcesAPI) bandwidthSnapshot(ctx context.Context, q *sqlcgen.Queries
 	}, nil
 }
 
-func (r *resourcesAPI) getEndpointBandwidth(ctx context.Context, _ *struct{}) (*endpointBandwidthOutput, error) {
-	if err := requireScope(ctx, "endpoints:read"); err != nil {
+func (r *resourcesAPI) getTunnelBandwidth(ctx context.Context, _ *struct{}) (*tunnelBandwidthOutput, error) {
+	if err := requireScope(ctx, "tunnels:read"); err != nil {
 		return nil, err
 	}
 	snap, sessionErr := requireSession(ctx)
@@ -2277,11 +2277,11 @@ func (r *resourcesAPI) getEndpointBandwidth(ctx context.Context, _ *struct{}) (*
 	if err != nil {
 		return nil, internalError(r.api.logger, "read endpoint bandwidth", err)
 	}
-	return &endpointBandwidthOutput{Body: snapshot}, nil
+	return &tunnelBandwidthOutput{Body: snapshot}, nil
 }
 
-func (r *resourcesAPI) updateEndpointBandwidth(ctx context.Context, in *updateBandwidthInput) (*endpointBandwidthOutput, error) {
-	if err := requireScope(ctx, "endpoints:write"); err != nil {
+func (r *resourcesAPI) updateTunnelBandwidth(ctx context.Context, in *updateBandwidthInput) (*tunnelBandwidthOutput, error) {
+	if err := requireScope(ctx, "tunnels:write"); err != nil {
 		return nil, err
 	}
 	snap, sessionErr := requireSession(ctx)
@@ -2319,9 +2319,9 @@ func (r *resourcesAPI) updateEndpointBandwidth(ctx context.Context, in *updateBa
 		}
 		return nil, apierr.New(http.StatusConflict, apierr.CodeBandwidthExhausted,
 			"账号带宽额度不足，无法设置该 TURN 预留").
-			WithHint(fmt.Sprintf("额度 %d kbps；已固定预留 %d kbps；本次 TURN 预留 %d kbps；可用 %d kbps（弹性接入点不占额度）",
+			WithHint(fmt.Sprintf("额度 %d kbps；已固定预留 %d kbps；本次 TURN 预留 %d kbps；可用 %d kbps（弹性隧道不占额度）",
 				pool.LimitKbps, pool.FixedKbps, turn, available)).
-			WithAction("先降低固定接入点带宽或调小 TURN 预留").
+			WithAction("先降低固定隧道带宽或调小 TURN 预留").
 			WithDetails(apierr.Detail{Message: "TURN 预留超过账号剩余额度", Location: "body.turnBandwidthKbps"})
 	}
 	updated, updateErr := qtx.UpdateAccountTurnBandwidth(ctx, sqlcgen.UpdateAccountTurnBandwidthParams{
@@ -2340,10 +2340,10 @@ func (r *resourcesAPI) updateEndpointBandwidth(ctx context.Context, in *updateBa
 	if auditErr := audit.Insert(ctx, qtx, audit.Event{
 		AccountID:  &snap.AccountID,
 		ActorName:  snap.Account.Username,
-		EventType:  "endpoint.bandwidth.update",
+		EventType:  "tunnel.bandwidth.update",
 		TargetKind: "account",
 		TargetID:   &snap.AccountID,
-		Summary:    audit.Summary("endpoint.bandwidth.update", ""),
+		Summary:    audit.Summary("tunnel.bandwidth.update", ""),
 		Severity:   audit.SeverityInfo,
 		IP:         meta.IP,
 		UserAgent:  meta.UserAgent,
@@ -2362,7 +2362,7 @@ func (r *resourcesAPI) updateEndpointBandwidth(ctx context.Context, in *updateBa
 	}
 	// Keep the old route cache untouched: bandwidth changes take effect on the
 	// next allocation check (control plane), not on the data path.
-	return &endpointBandwidthOutput{Body: endpointBandwidthDTO{
+	return &tunnelBandwidthOutput{Body: tunnelBandwidthDTO{
 		LimitKbps:          int64(updated.BandwidthKbps),
 		AllocatedKbps:      pool.FixedKbps,
 		FixedKbps:          pool.FixedKbps,

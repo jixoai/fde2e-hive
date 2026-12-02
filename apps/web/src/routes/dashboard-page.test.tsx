@@ -32,7 +32,7 @@ const ENDPOINT_OPTIONS = {
 
 function handler(
   overrides: {
-    endpointTotal?: number;
+    tunnelTotal?: number;
     activeTotal?: number;
     tokenTotal?: number;
     me?: { role: string };
@@ -40,14 +40,14 @@ function handler(
 ): ApiHandler {
   return (url) => {
     if (url.startsWith("/api/auth/me")) return json(makeMe(overrides.me));
-    if (url.startsWith("/api/endpoints/options")) return json(ENDPOINT_OPTIONS);
-    if (url.startsWith("/api/endpoints/bandwidth")) {
+    if (url.startsWith("/api/tunnels/options")) return json(ENDPOINT_OPTIONS);
+    if (url.startsWith("/api/tunnels/bandwidth")) {
       return json({ limitKbps: 20000, allocatedKbps: 4000, turnKbps: 4000, availableKbps: 12000 });
     }
-    if (url.startsWith("/api/endpoints")) {
+    if (url.startsWith("/api/tunnels")) {
       const status = new URL(url, "http://localhost").searchParams.get("status");
       return json({
-        total: status === "active" ? (overrides.activeTotal ?? 0) : (overrides.endpointTotal ?? 0),
+        total: status === "active" ? (overrides.activeTotal ?? 0) : (overrides.tunnelTotal ?? 0),
         page: 1,
         pageSize: 1,
         items: [],
@@ -85,7 +85,7 @@ afterEach(() => {
 
 describe("DashboardPage", () => {
   it("身份一行（技术信息折叠）+ 有值指标升格 + 带宽配额 + 最近活动可点", async () => {
-    mountApi(handler({ endpointTotal: 2, activeTotal: 1 }));
+    mountApi(handler({ tunnelTotal: 2, activeTotal: 1 }));
     renderPage(<DashboardPage />, { route: "/" });
 
     expect(await screen.findByText("欢迎回来，Alice")).toBeInTheDocument();
@@ -93,7 +93,7 @@ describe("DashboardPage", () => {
     expect(screen.getByText("作用域：我的资产")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "技术信息" })).toBeInTheDocument();
 
-    /* 指标：接入点 2（其中 1 个生效中）+ 子账号 3；零值收敛为「尚未创建」 */
+    /* 指标：隧道 2（其中 1 个生效中）+ 子账号 3；零值收敛为「尚未创建」 */
     expect(await screen.findByText("2")).toBeInTheDocument();
     expect(screen.getByText("其中 1 个生效中")).toBeInTheDocument();
     expect(screen.getByText("3")).toBeInTheDocument();
@@ -101,7 +101,7 @@ describe("DashboardPage", () => {
     expect(screen.queryByRole("link", { name: "API 令牌" })).toBeNull();
 
     /* 配额：带宽 4 / 16 Mbps（TURN 预留已扣除）；子账号 3 / 5 */
-    expect(await screen.findByLabelText("接入点带宽（Mbps）配额")).toBeInTheDocument();
+    expect(await screen.findByLabelText("隧道带宽（Mbps）配额")).toBeInTheDocument();
     expect(screen.getByText("4 / 16")).toBeInTheDocument();
     expect(screen.getByText(/TURN 预留 4 Mbps/)).toBeInTheDocument();
     expect(screen.getByText("3 / 5")).toBeInTheDocument();
@@ -115,12 +115,12 @@ describe("DashboardPage", () => {
     expect(screen.queryByText("查看审计日志")).toBeNull();
   });
 
-  it("新账户（接入点与令牌全 0）→ 普通账号两步接入", async () => {
-    mountApi(handler({ endpointTotal: 0, activeTotal: 0, tokenTotal: 0 }));
+  it("新账户（隧道与令牌全 0）→ 普通账号两步接入", async () => {
+    mountApi(handler({ tunnelTotal: 0, activeTotal: 0, tokenTotal: 0 }));
     renderPage(<DashboardPage />, { route: "/" });
 
     expect(await screen.findByText("两步接入")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "去创建接入点" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "去创建隧道" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "去领取凭证" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "去创建令牌" })).toBeNull();
     const stepCard = screen.getByText("两步接入").closest('[data-slot="card"]') as HTMLElement;
@@ -131,7 +131,7 @@ describe("DashboardPage", () => {
   it("管理员：令牌指标与三步接入可见", async () => {
     mountApi(
       handler({
-        endpointTotal: 1,
+        tunnelTotal: 1,
         activeTotal: 1,
         tokenTotal: 6,
         me: { role: "admin" },

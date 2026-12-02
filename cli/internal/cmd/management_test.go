@@ -217,7 +217,7 @@ func TestOverviewRendersMetrics(t *testing.T) {
 		writeJSON(w, http.StatusOK, `{
 			"account":{"id":"acct-1","username":"alice","role":"admin","roleLabel":"管理员","kind":"personal","status":"active","createdAt":"2026-01-01T00:00:00Z","technical":{}},
 			"summary":{"capabilitiesCount":12,"domainsActive":2,"tokensActive":3,"tunnelsActive":1},
-			"metrics":[{"key":"endpoints","label":"接入点","value":2,"unit":"个","description":"生效中","href":"/endpoints"}],
+			"metrics":[{"key":"client-tunnels","label":"客户端隧道","value":2,"unit":"个","description":"生效中","href":"/tunnels?mode=tunnel"}],
 			"recentActivity":[{"id":"1","type":"auth.login","typeLabel":"登录","severity":"info","severityLabel":"信息","summary":"alice 登录","actorName":"alice","occurredAt":"2026-11-14T00:00:00Z","relativeTime":"刚刚","technical":{}}],
 			"technical":{"counts":{"capabilitiesCount":12,"domainsActive":2,"tokensActive":3,"tunnelsActive":1},"generatedAt":"2026-11-14T00:00:00Z"}
 		}`)
@@ -227,7 +227,7 @@ func TestOverviewRendersMetrics(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("exit = %d stderr=%s", code, stderr)
 	}
-	for _, want := range []string{"alice", "接入点", "alice 登录"} {
+	for _, want := range []string{"alice", "隧道", "alice 登录"} {
 		if !strings.Contains(stdout, want) {
 			t.Fatalf("stdout missing %q:\n%s", want, stdout)
 		}

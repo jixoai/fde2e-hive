@@ -1,77 +1,77 @@
-// FDE2E Hive web —— 接入点纯逻辑（格式化 / 校验 / 向导状态机 / 配额计算）
+// FDE2E Hive web —— 隧道纯逻辑（格式化 / 校验 / 向导状态机 / 配额计算）
 //
-// 「接入点」＝域名与通道合并后的单一资源（change hive-endpoint-unify）：
+// 「隧道」＝域名与通道合并后的单一资源（change hive-tunnel-unify）：
 // - proxy：公网 URL 经 Hive 转发到上游 http(s) 服务（可带 path 与自定义请求头）；
-// - tunnel：本机服务经 frpc 穿透到公网（令牌在创建/轮换响应出现，也可经凭据接口受控回显）。
+// - tunnel：本机服务经 hive 内置 frp client（frpc 备用）穿透到公网（令牌在创建/轮换响应出现，也可经凭据接口受控回显）。
 //
 // 纪律：
-// - 规则数值**全部**来自 `GET /api/endpoints/options`（label 正则/保留字、带宽上下限、
+// - 规则数值**全部**来自 `GET /api/tunnels/options`（label 正则/保留字、带宽上下限、
 //   额度/预留/剩余、最大头数量与值长度、隧道默认目标、frps 信息）；本文件不硬编码。
-// - 前端校验只做「提前说人话」，服务端仍是唯一裁决方（错误映射见 `endpointErrorInfo`）。
+// - 前端校验只做「提前说人话」，服务端仍是唯一裁决方（错误映射见 `tunnelErrorInfo`）。
 // - 不造数据：TCP 隧道字段（tunnelProtocols / tcpPortRange / publicUrl / remotePort）
 //   属 Wave 1b 契约，字段缺失时只提供 HTTP 且在 UI 明确说明，不拼假地址。
 import type {
-  CreateEndpointInput,
-  Endpoint,
-  EndpointBandwidth,
-  EndpointBandwidthMode,
-  EndpointMode,
-  EndpointPathMode,
-  EndpointProtocol,
-  EndpointStatus,
-  EndpointsOptions,
+  CreateTunnelInput,
+  Tunnel,
+  TunnelBandwidth,
+  TunnelBandwidthMode,
+  TunnelMode,
+  TunnelPathMode,
+  TunnelProtocol,
+  TunnelStatus,
+  TunnelsOptions,
 } from "@/lib/api";
 import { ApiError } from "@/lib/api";
 import { formatDateTime } from "@/lib/format";
 
-export const ENDPOINT_MODE_LABEL: Record<EndpointMode, string> = {
-  proxy: "代理",
-  tunnel: "隧道",
+export const TUNNEL_MODE_LABEL: Record<TunnelMode, string> = {
+  proxy: "HTTP 隧道",
+  tunnel: "客户端隧道",
 };
 
-export const ENDPOINT_MODE_PURPOSE: Record<EndpointMode, string> = {
-  proxy: "把一个已有的公网服务转发到你的专属地址，可附加路径与请求头。",
-  tunnel: "把本机正在运行的服务（如 Omni）穿透到公网，客户端用 frpc 连接。",
+export const TUNNEL_MODE_PURPOSE: Record<TunnelMode, string> = {
+  proxy: "HTTP 隧道（代理）：把已有的线上服务转发到你的专属地址，可附加路径与请求头，无客户端。",
+  tunnel: "客户端隧道：用一条 `hive tunnels connect` 把本机服务接到公网，无需安装 frpc。",
 };
 
-export const ENDPOINT_STATUS_LABEL: Record<EndpointStatus, string> = {
+export const TUNNEL_STATUS_LABEL: Record<TunnelStatus, string> = {
   active: "生效中",
   revoked: "已停用",
   expired: "已过期",
 };
 
-export const ENDPOINT_PROTOCOL_LABEL: Record<EndpointProtocol, string> = {
+export const TUNNEL_PROTOCOL_LABEL: Record<TunnelProtocol, string> = {
   http: "HTTP",
   https: "HTTPS",
   tcp: "TCP",
 };
 
-export const ENDPOINT_BANDWIDTH_MODE_LABEL: Record<EndpointBandwidthMode, string> = {
+export const TUNNEL_BANDWIDTH_MODE_LABEL: Record<TunnelBandwidthMode, string> = {
   fixed: "固定",
   elastic: "弹性",
 };
 
 /**
- * 产品口径的「客户端」：隧道由官方 frpc 驱动，代理没有客户端。
+ * 产品口径的「客户端」：客户端隧道由 hive 内置 frp client（frpc 备用）驱动，HTTP 隧道（代理）没有客户端。
  * 隧道绝不能按 protocol 显示成 HTTP——protocol 只是 frp 代理类型（详情技术信息里说）。
  */
-export function endpointClientText(endpoint: Endpoint): string {
-  if (endpoint.client === "frpc" || (endpoint.client === undefined && endpoint.mode === "tunnel")) {
+export function tunnelClientText(tunnel: Tunnel): string {
+  if (tunnel.client === "frpc" || (tunnel.client === undefined && tunnel.mode === "tunnel")) {
     return "FRPC";
   }
-  return ENDPOINT_PROTOCOL_LABEL[endpoint.protocol] ?? "—";
+  return TUNNEL_PROTOCOL_LABEL[tunnel.protocol] ?? "—";
 }
 
 /** 客户端一句话说明（详情/列表 tooltip 用）。 */
-export function endpointClientDescription(endpoint: Endpoint): string {
-  if (endpoint.mode === "tunnel") {
-    return "客户端＝frpc：本机运行 frpc 主动连接 Hive；protocol 只是 frp 代理类型。";
+export function tunnelClientDescription(tunnel: Tunnel): string {
+  if (tunnel.mode === "tunnel") {
+    return "客户端＝hive 内置 frp client（frpc 为备用）：一条 `hive tunnels connect` 主动连接 Hive；protocol 只是 frp 代理类型。";
   }
-  return "代理模式没有客户端：Hive 直接转发到你填写的上游地址。";
+  return "HTTP 隧道（代理）没有客户端：Hive 直接转发到你填写的上游地址。";
 }
 
 export type PathModeOption = {
-  value: EndpointPathMode;
+  value: TunnelPathMode;
   label: string;
   description: string;
 };
@@ -116,11 +116,11 @@ export type BandwidthPool = {
   /** 账号总额度 */
   limitKbps: number;
   turnKbps: number;
-  /** 固定预留合计（fixed 接入点独占，弹性接入点不占额度） */
+  /** 固定预留合计（fixed 隧道独占，弹性隧道不占额度） */
   fixedKbps: number;
   /** 弹性共享池＝总额度 − TURN − 固定预留（最小 0） */
   elasticPoolKbps: number;
-  /** 当前生效弹性接入点的权重之和 */
+  /** 当前生效弹性隧道的权重之和 */
   elasticWeightTotal: number;
   /** 剩余可固定预留（＝elasticPoolKbps） */
   availableKbps: number;
@@ -154,7 +154,7 @@ function buildPool(
   };
 }
 
-export function poolFromOptions(options: EndpointsOptions): BandwidthPool {
+export function poolFromOptions(options: TunnelsOptions): BandwidthPool {
   return buildPool(
     options.accountBandwidthKbps,
     options.turnBandwidthKbps,
@@ -165,7 +165,7 @@ export function poolFromOptions(options: EndpointsOptions): BandwidthPool {
   );
 }
 
-export function poolFromBandwidth(bandwidth: EndpointBandwidth): BandwidthPool {
+export function poolFromBandwidth(bandwidth: TunnelBandwidth): BandwidthPool {
   return buildPool(
     bandwidth.limitKbps,
     bandwidth.turnKbps,
@@ -177,8 +177,8 @@ export function poolFromBandwidth(bandwidth: EndpointBandwidth): BandwidthPool {
 }
 
 /**
- * 池子「空闲」＝共享池里当前没有被任何弹性接入点份额认领的部分。
- * `claimedKbps` 为全部生效弹性接入点份额之和；无法汇总（列表分页）时传 null → 未知。
+ * 池子「空闲」＝共享池里当前没有被任何弹性隧道份额认领的部分。
+ * `claimedKbps` 为全部生效弹性隧道份额之和；无法汇总（列表分页）时传 null → 未知。
  */
 export function poolIdleKbps(
   pool: BandwidthPool,
@@ -193,27 +193,27 @@ export function maxTurnKbps(pool: BandwidthPool): number {
   return Math.max(0, pool.limitKbps - pool.fixedKbps);
 }
 
-/** 固定模式新建接入点时滑块上限：min(单点最大, 剩余可固定预留)；不足下限时返回 0。 */
-export function createBandwidthMax(options: EndpointsOptions): number {
+/** 固定模式新建隧道时滑块上限：min(单点最大, 剩余可固定预留)；不足下限时返回 0。 */
+export function createBandwidthMax(options: TunnelsOptions): number {
   const available = Math.max(0, options.availableKbps);
   if (available < options.minBandwidthKbps) return 0;
   return Math.min(options.maxBandwidthKbps, available);
 }
 
 /** 固定模式默认值：默认档落在可用区间内，否则退回剩余量。 */
-export function createBandwidthDefault(options: EndpointsOptions): number {
+export function createBandwidthDefault(options: TunnelsOptions): number {
   const cap = createBandwidthMax(options);
   if (cap === 0) return 0;
   return Math.min(Math.max(options.defaultBandwidthKbps, options.minBandwidthKbps), cap);
 }
 
-export function bandwidthIssue(kbps: number, options: EndpointsOptions): string | null {
+export function bandwidthIssue(kbps: number, options: TunnelsOptions): string | null {
   if (!Number.isFinite(kbps) || !Number.isInteger(kbps)) return "带宽须为整数 kbps";
   if (kbps < options.minBandwidthKbps) {
-    return `不能低于单接入点下限 ${formatBandwidth(options.minBandwidthKbps)}`;
+    return `不能低于单隧道下限 ${formatBandwidth(options.minBandwidthKbps)}`;
   }
   if (kbps > options.maxBandwidthKbps) {
-    return `不能高于单接入点上限 ${formatBandwidth(options.maxBandwidthKbps)}`;
+    return `不能高于单隧道上限 ${formatBandwidth(options.maxBandwidthKbps)}`;
   }
   if (kbps > options.availableKbps) {
     return `超过账号剩余可固定预留（剩余 ${formatBandwidth(options.availableKbps)}，弹性池不减少该余量）`;
@@ -222,7 +222,7 @@ export function bandwidthIssue(kbps: number, options: EndpointsOptions): string 
 }
 
 /** 弹性权重校验：1–maxBandwidthWeight 的整数。 */
-export function weightIssue(weight: number, options: EndpointsOptions): string | null {
+export function weightIssue(weight: number, options: TunnelsOptions): string | null {
   if (!Number.isFinite(weight) || !Number.isInteger(weight)) return "权重须为整数";
   if (weight < 1 || weight > options.maxBandwidthWeight) {
     return `权重须在 1–${options.maxBandwidthWeight} 之间`;
@@ -234,9 +234,9 @@ export function weightIssue(weight: number, options: EndpointsOptions): string |
  * 弹性份额预估（与后端同口径：整数除法向零截断）。
  *
  * - 新建：pool × weight / (当前权重和 + weight)
- * - 调整已有接入点：pool × weight / (当前权重和 − 原权重 + weight)
+ * - 调整已有隧道：pool × weight / (当前权重和 − 原权重 + weight)
  *
- * 池与权重和都随其它接入点变化，所以读数一律按「当前约」表达。
+ * 池与权重和都随其它隧道变化，所以读数一律按「当前约」表达。
  */
 export function projectedElasticShare(
   pool: BandwidthPool,
@@ -250,9 +250,9 @@ export function projectedElasticShare(
 }
 
 /** 当前生效带宽：fixed＝固定值；elastic＝服务器下发的 effectiveBandwidthKbps。 */
-export function endpointEffectiveKbps(endpoint: Endpoint): number {
-  if (endpoint.bandwidthMode === "elastic") return endpoint.effectiveBandwidthKbps;
-  return endpoint.bandwidthKbps;
+export function tunnelEffectiveKbps(tunnel: Tunnel): number {
+  if (tunnel.bandwidthMode === "elastic") return tunnel.effectiveBandwidthKbps;
+  return tunnel.bandwidthKbps;
 }
 
 /**
@@ -260,18 +260,18 @@ export function endpointEffectiveKbps(endpoint: Endpoint): number {
  * - 固定：`固定 4 Mbps`
  * - 弹性：`弹性 ×2 · 当前约 5.3 Mbps`
  */
-export function endpointBandwidthText(endpoint: Endpoint): string {
-  if (endpoint.bandwidthMode === "elastic") {
-    const share = endpointEffectiveKbps(endpoint);
+export function tunnelBandwidthText(tunnel: Tunnel): string {
+  if (tunnel.bandwidthMode === "elastic") {
+    const share = tunnelEffectiveKbps(tunnel);
     const shareText = share > 0 ? `当前约 ${formatBandwidth(share)}` : "当前无份额";
-    return `弹性 ×${endpoint.bandwidthWeight} · ${shareText}`;
+    return `弹性 ×${tunnel.bandwidthWeight} · ${shareText}`;
   }
-  return `固定 ${formatBandwidth(endpoint.bandwidthKbps)}`;
+  return `固定 ${formatBandwidth(tunnel.bandwidthKbps)}`;
 }
 
 /** 一份「分配方案」（创建草稿的带宽部分，或详情里正在编辑的分配）。 */
 export type BandwidthDraft = {
-  mode: EndpointBandwidthMode;
+  mode: TunnelBandwidthMode;
   /** fixed 专用 */
   fixedKbps: number;
   /** elastic 专用 */
@@ -283,11 +283,11 @@ export type BandwidthImpact = {
   fixedDeltaKbps: number;
   /** 保存后的共享池 */
   poolAfterKbps: number;
-  /** 保存后的权重和（不含本接入点的新权重） */
+  /** 保存后的权重和（不含本隧道的新权重） */
   weightTotalAfter: number;
-  /** 保存后本接入点的生效带宽（fixed＝固定值；elastic＝份额预估） */
+  /** 保存后本隧道的生效带宽（fixed＝固定值；elastic＝份额预估） */
   effectiveKbps: number;
-  /** 保存前本接入点的生效带宽（新建时为 null） */
+  /** 保存前本隧道的生效带宽（新建时为 null） */
   effectiveBeforeKbps: number | null;
 };
 
@@ -360,7 +360,7 @@ function safeLabelPattern(pattern: string): RegExp {
   }
 }
 
-export function labelIssue(raw: string, options: EndpointsOptions): string | null {
+export function labelIssue(raw: string, options: TunnelsOptions): string | null {
   const label = normalizeLabel(raw);
   if (!label) return "请输入公网地址前缀（label）";
   if (label.length > options.maxLabelLength) {
@@ -381,7 +381,7 @@ export function labelIssue(raw: string, options: EndpointsOptions): string | nul
  * 2026-11-13 产品口径：地址带账号用户名（label=bing、账号=hiveowner →
  * bing-hiveowner.site.fde2e.com），后缀由服务端下发（options.labelSuffix），前端不拼假后缀。
  */
-export function previewFqdn(label: string, options: EndpointsOptions): string {
+export function previewFqdn(label: string, options: TunnelsOptions): string {
   const normalized = normalizeLabel(label);
   if (!normalized) return options.example;
   const suffix = options.labelSuffix ?? "";
@@ -389,7 +389,7 @@ export function previewFqdn(label: string, options: EndpointsOptions): string {
 }
 
 /** 拼接后的第一级域名（label + 后缀），用于说明地址长度约束。 */
-export function previewSubdomain(label: string, options: EndpointsOptions): string {
+export function previewSubdomain(label: string, options: TunnelsOptions): string {
   return `${normalizeLabel(label)}${options.labelSuffix ?? ""}`;
 }
 
@@ -423,7 +423,7 @@ export function proxyTargetIssue(raw: string): string | null {
 }
 
 /** 从合法代理目标推导协议（创建体不重复传协议以外的值）。 */
-export function protocolFromTarget(raw: string): EndpointProtocol {
+export function protocolFromTarget(raw: string): TunnelProtocol {
   return /^http:\/\//i.test(raw.trim()) ? "http" : "https";
 }
 
@@ -455,9 +455,9 @@ export function headerNameIssue(raw: string): string | null {
   if (!/^[a-z0-9][a-z0-9-]{0,63}$/.test(name)) {
     return "名称只能包含小写字母、数字和连字符，且以字母或数字开头";
   }
-  if (FORBIDDEN_HEADER_NAMES.has(name)) return "该请求头禁止由接入点注入";
+  if (FORBIDDEN_HEADER_NAMES.has(name)) return "该请求头禁止由隧道注入";
   if (FORBIDDEN_HEADER_PREFIXES.some((prefix) => name.startsWith(prefix))) {
-    return "该请求头族禁止由接入点注入（x-forwarded- / proxy- / sec-）";
+    return "该请求头族禁止由隧道注入（x-forwarded- / proxy- / sec-）";
   }
   return null;
 }
@@ -491,7 +491,7 @@ export type HeaderSetResult =
 /** 行编辑 → 提交 map；校验数量/重名/名称/值长度。 */
 export function headersFromRows(
   rows: readonly HeaderRow[],
-  options: Pick<EndpointsOptions, "maxHeaders" | "maxHeaderValueBytes">,
+  options: Pick<TunnelsOptions, "maxHeaders" | "maxHeaderValueBytes">,
 ): HeaderSetResult {
   if (rows.length > options.maxHeaders) {
     return { ok: false, message: `最多 ${options.maxHeaders} 个自定义请求头` };
@@ -539,9 +539,9 @@ export function tunnelTargetPortIssue(raw: string): string | null {
 }
 
 /** 隧道可用协议：由 options.tunnelProtocols 驱动；字段缺失时仅 HTTP（Wave 1b 未就绪）。 */
-export function tunnelProtocols(options: Pick<EndpointsOptions, "tunnelProtocols">): EndpointProtocol[] {
+export function tunnelProtocols(options: Pick<TunnelsOptions, "tunnelProtocols">): TunnelProtocol[] {
   const declared = (options.tunnelProtocols ?? []).filter(
-    (protocol): protocol is Extract<EndpointProtocol, "http" | "tcp"> =>
+    (protocol): protocol is Extract<TunnelProtocol, "http" | "tcp"> =>
       protocol === "http" || protocol === "tcp",
   );
   return declared.length > 0 ? declared : ["http"];
@@ -551,31 +551,31 @@ export function tunnelProtocols(options: Pick<EndpointsOptions, "tunnelProtocols
 // 创建向导状态机
 // ---------------------------------------------------------------------------
 
-export type EndpointExpiryMode = "never" | "at";
+export type TunnelExpiryMode = "never" | "at";
 
-export type EndpointWizardDraft = {
-  mode: EndpointMode;
+export type TunnelWizardDraft = {
+  mode: TunnelMode;
   /** tunnel 可选（options.tunnelProtocols 驱动）；proxy 由 targetUrl 推导 */
-  protocol: EndpointProtocol;
+  protocol: TunnelProtocol;
   targetUrl: string;
-  pathMode: EndpointPathMode;
+  pathMode: TunnelPathMode;
   headerRows: HeaderRow[];
   targetHost: string;
   targetPort: string;
   label: string;
-  bandwidthMode: EndpointBandwidthMode;
+  bandwidthMode: TunnelBandwidthMode;
   /** fixed 专用（elastic 时忽略） */
   bandwidthKbps: number;
   /** elastic 专用（fixed 时恒为 1） */
   bandwidthWeight: number;
-  expiryMode: EndpointExpiryMode;
+  expiryMode: TunnelExpiryMode;
   /** datetime-local 值（本地墙上时间；提交前转 ISO） */
   expiresAtLocal: string;
 };
 
 /** 带宽分配模式的两种人话说明（向导/详情共用，禁各写一份）。 */
 export const BANDWIDTH_MODE_OPTIONS: readonly {
-  value: EndpointBandwidthMode;
+  value: TunnelBandwidthMode;
   label: string;
   summary: string;
   detail: string;
@@ -583,20 +583,20 @@ export const BANDWIDTH_MODE_OPTIONS: readonly {
   {
     value: "fixed",
     label: "固定带宽",
-    summary: "从账号池里划走一块，只给这个接入点用。",
+    summary: "从账号池里划走一块，只给这个隧道用。",
     detail:
-      "预留后一直算作已占用（即使当前没流量）；其它接入点和弹性池都拿不走。适合对外服务、需要稳定上下限的场景。",
+      "预留后一直算作已占用（即使当前没流量）；其它隧道和弹性池都拿不走。适合对外服务、需要稳定上下限的场景。",
   },
   {
     value: "elastic",
     label: "弹性带宽",
     summary: "不占固定额度，按权重共享剩余池。",
     detail:
-      "共享池＝总额度 − TURN 预留 − 所有固定预留；本接入点的份额随权重与其它弹性接入点变化，不需要预留。",
+      "共享池＝总额度 − TURN 预留 − 所有固定预留；本隧道的份额随权重与其它弹性隧道变化，不需要预留。",
   },
 ];
 
-export function initialWizardDraft(options: EndpointsOptions): EndpointWizardDraft {
+export function initialWizardDraft(options: TunnelsOptions): TunnelWizardDraft {
   const modes = options.bandwidthModes ?? ["fixed", "elastic"];
   return {
     mode: "proxy",
@@ -631,8 +631,8 @@ export type WizardStepIssues = {
 /** 某一步是否可前进；返回全部问题供就地提示。 */
 export function wizardStepIssues(
   step: number,
-  draft: EndpointWizardDraft,
-  options: EndpointsOptions,
+  draft: TunnelWizardDraft,
+  options: TunnelsOptions,
 ): WizardStepIssues {
   const issues: string[] = [];
   if (step === 0) {
@@ -695,12 +695,12 @@ export function parseExpiryLocal(value: string, now: Date = new Date()): {
  * 服务端对「弹性 + 固定值」直接 400）。代理不传 targetHost，隧道不传 targetUrl/headers。
  */
 export function buildCreateInput(
-  draft: EndpointWizardDraft,
-  options: EndpointsOptions,
-): CreateEndpointInput {
+  draft: TunnelWizardDraft,
+  options: TunnelsOptions,
+): CreateTunnelInput {
   const expiry =
     draft.expiryMode === "at" ? parseExpiryLocal(draft.expiresAtLocal).iso : null;
-  const base: CreateEndpointInput = {
+  const base: CreateTunnelInput = {
     mode: draft.mode,
     label: normalizeLabel(draft.label),
     bandwidthMode: draft.bandwidthMode,
@@ -734,44 +734,44 @@ export function buildCreateInput(
 // ---------------------------------------------------------------------------
 
 /** 目标列：proxy＝host + path（并列出自定义头数量）；tunnel＝host:port。 */
-export function endpointTargetText(endpoint: Endpoint): string {
-  if (endpoint.mode === "proxy") {
-    if (!endpoint.targetUrl) return "—";
+export function tunnelTargetText(tunnel: Tunnel): string {
+  if (tunnel.mode === "proxy") {
+    if (!tunnel.targetUrl) return "—";
     try {
-      const url = new URL(endpoint.targetUrl);
+      const url = new URL(tunnel.targetUrl);
       const path = url.pathname === "/" ? "" : url.pathname;
       return `${url.host}${path}`;
     } catch {
-      return endpoint.targetUrl;
+      return tunnel.targetUrl;
     }
   }
-  if (!endpoint.targetHost) return "—";
-  return `${endpoint.targetHost}:${endpoint.targetPort ?? "—"}`;
+  if (!tunnel.targetHost) return "—";
+  return `${tunnel.targetHost}:${tunnel.targetPort ?? "—"}`;
 }
 
-export function endpointHeaderCountText(endpoint: Endpoint): string | null {
-  if (endpoint.mode !== "proxy" || endpoint.headerNames.length === 0) return null;
-  return `自定义头 ${endpoint.headerNames.length} 个`;
+export function tunnelHeaderCountText(tunnel: Tunnel): string | null {
+  if (tunnel.mode !== "proxy" || tunnel.headerNames.length === 0) return null;
+  return `自定义头 ${tunnel.headerNames.length} 个`;
 }
 
 /**
  * 公网地址：
  * - proxy / http(s) tunnel：`https://<fqdn>`（服务端已给 `url`）；
- * - tcp tunnel：优先 `endpoint.publicUrl`；缺失但 `remotePort` 存在时用 frps 地址派生
+ * - tcp tunnel：优先 `tunnel.publicUrl`；缺失但 `remotePort` 存在时用 frps 地址派生
  *   （地址本身是真实的，不猜端口）；两者都缺＝Wave 1b 未就绪，返回 null（不拼假地址）。
  */
-export function endpointPublicAddress(
-  endpoint: Endpoint,
+export function tunnelPublicAddress(
+  tunnel: Tunnel,
   frps?: { serverAddr: string } | null,
 ): string | null {
-  if (endpoint.mode === "tunnel" && endpoint.protocol === "tcp") {
-    if (endpoint.publicUrl) return endpoint.publicUrl;
-    if (endpoint.remotePort && frps?.serverAddr) {
-      return `tcp://${frps.serverAddr}:${endpoint.remotePort}`;
+  if (tunnel.mode === "tunnel" && tunnel.protocol === "tcp") {
+    if (tunnel.publicUrl) return tunnel.publicUrl;
+    if (tunnel.remotePort && frps?.serverAddr) {
+      return `tcp://${frps.serverAddr}:${tunnel.remotePort}`;
     }
     return null;
   }
-  return endpoint.url || null;
+  return tunnel.url || null;
 }
 
 /** 地址能否用浏览器直接打开（TCP 只能复制，不交给浏览器）。 */
@@ -780,17 +780,26 @@ export function isOpenableAddress(address: string | null | undefined): boolean {
 }
 
 export function frpcFileName(label: string): string {
-  const safe = normalizeLabel(label).replace(/[^a-z0-9-]/g, "") || "endpoint";
+  const safe = normalizeLabel(label).replace(/[^a-z0-9-]/g, "") || "tunnel";
   return `frpc-${safe}.toml`;
+}
+
+/**
+ * 「复制连接命令」的值：`hive tunnels connect <id>`。
+ *
+ * 只含隧道 id——令牌由 CLI 在运行时经凭据接口取回，绝不进剪贴板/截图/工单。
+ */
+export function tunnelConnectCommand(id: string): string {
+  return `hive tunnels connect ${id}`;
 }
 
 /**
  * 创建/轮换响应是否带回了凭据载荷。
  *
- * 凭据此后仍可从 `GET /api/endpoints/{id}/credentials` 受控回显（每次查看写审计），
+ * 凭据此后仍可从 `GET /api/tunnels/{id}/credentials` 受控回显（每次查看写审计），
  * 所以这里的判断只决定「要不要立刻展示」，不代表「过期即不可再取」。
  */
-export function hasEndpointCredentialPayload(result: {
+export function hasTunnelCredentialPayload(result: {
   token?: string;
   frpcToml?: string;
 }): boolean {
@@ -801,7 +810,7 @@ export function hasEndpointCredentialPayload(result: {
 // 错误人话映射（409/400/403/503 的「下一步动作」）
 // ---------------------------------------------------------------------------
 
-export type EndpointErrorView = {
+export type TunnelErrorView = {
   title: string;
   message: string;
   action: string | null;
@@ -809,31 +818,31 @@ export type EndpointErrorView = {
   code: string | null;
 };
 
-export function endpointErrorInfo(error: unknown): EndpointErrorView {
+export function tunnelErrorInfo(error: unknown): TunnelErrorView {
   if (error instanceof ApiError) {
     switch (error.code) {
       case "E_BANDWIDTH_EXHAUSTED":
         return {
           title: "账号带宽额度不足",
           message:
-            "剩余额度已被固定预留与 TURN 预留占满（弹性接入点不占额度）。先降低固定带宽或调小 TURN 预留，再重试本次操作。",
+            "剩余额度已被固定预留与 TURN 预留占满（弹性隧道不占额度）。先降低固定带宽或调小 TURN 预留，再重试本次操作。",
           action:
-            "到页面顶部「调整 TURN 预留」释放预留，或把接入点改成弹性带宽（不占固定额度）。",
+            "到页面顶部「调整 TURN 预留」释放预留，或把隧道改成弹性带宽（不占固定额度）。",
           code: error.code,
         };
       case "E_CREDENTIAL_NOT_REVEALABLE":
         return {
-          title: "该接入点没有可回显的凭据",
+          title: "该隧道没有可回显的凭据",
           message:
-            "这是早期创建的接入点，服务端没有保存可回显的密文；配置本身仍然可用，只是无法再次查看。",
+            "这是早期创建的隧道，服务端没有保存可回显的密文；配置本身仍然可用，只是无法再次查看。",
           action: "轮换一次令牌即可恢复回显能力（旧令牌立即失效，需用新配置重启 frpc）。",
           code: error.code,
         };
       case "E_CONFLICT":
         return {
           title: "名称或地址已被占用",
-          message: "该公网地址或同名接入点已存在。换一个名称，或先停用旧接入点再试。",
-          action: "修改名称后重试；若确认是同名旧接入点，先停用它。",
+          message: "该公网地址或同名隧道已存在。换一个名称，或先停用旧隧道再试。",
+          action: "修改名称后重试；若确认是同名旧隧道，先停用它。",
           code: error.code,
         };
       case "E_VALIDATION":
@@ -846,14 +855,14 @@ export function endpointErrorInfo(error: unknown): EndpointErrorView {
         };
       case "E_FORBIDDEN":
         return {
-          title: "当前账号没有接入点权限",
-          message: error.message || "该操作需要接入点读写权限。",
+          title: "当前账号没有隧道权限",
+          message: error.message || "该操作需要隧道读写权限。",
           action: "联系管理员分配权限，或改用有权限的账号。",
           code: error.code,
         };
       case "E_NOT_FOUND":
         return {
-          title: "接入点不存在或已被停用",
+          title: "隧道不存在或已被停用",
           message: "对象可能已被删除或停用，列表已过期。",
           action: "刷新列表后重试。",
           code: error.code,
@@ -861,7 +870,7 @@ export function endpointErrorInfo(error: unknown): EndpointErrorView {
       case "E_UNAVAILABLE":
         return {
           title: "接入服务暂时不可用",
-          message: "控制面暂时无法完成该操作；已有接入点与隧道连接不受影响。",
+          message: "控制面暂时无法完成该操作；已有隧道与隧道连接不受影响。",
           action: "稍后重试；持续失败请联系管理员。",
           code: error.code,
         };
@@ -872,7 +881,7 @@ export function endpointErrorInfo(error: unknown): EndpointErrorView {
       return {
         title: "操作发生冲突",
         message: error.message || "资源已存在或额度不足。",
-        action: "刷新后检查额度与同名接入点，再重试。",
+        action: "刷新后检查额度与同名隧道，再重试。",
         code: error.code,
       };
     }

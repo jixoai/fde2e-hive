@@ -1,7 +1,7 @@
-// FDE2E Hive web —— 创建接入点向导（Sheet 内 3 步：模式 → 目标 → 命名与额度）
+// FDE2E Hive web —— 创建隧道向导（Sheet 内 3 步：模式 → 目标 → 命名与额度）
 //
-// 设计约束（change hive-endpoint-unify W2）：
-// - 规则全部读 `GET /api/endpoints/options`（label 正则/保留字、带宽上下限与剩余、头上限、
+// 设计约束（change hive-tunnel-unify W2）：
+// - 规则全部读 `GET /api/tunnels/options`（label 正则/保留字、带宽上下限与剩余、头上限、
 //   隧道默认目标、frps）——不硬编码；TCP 隧道字段暂缺时只提供 HTTP 并明确说明。
 // - 可后退、移动端全屏；最后一步先给回顾摘要再提交。
 // - 成功后凭据由父组件立即展示一次；此后可在详情「连接配置」受控回显（每次查看写审计）。
@@ -51,20 +51,20 @@ import {
 import { Spinner } from "@/components/ui/spinner";
 import { Switch } from "@/components/ui/switch";
 import type {
-  CreateEndpointResponse,
-  EndpointMode,
-  EndpointPathMode,
-  EndpointProtocol,
-  EndpointsOptions,
+  CreateTunnelResponse,
+  TunnelMode,
+  TunnelPathMode,
+  TunnelProtocol,
+  TunnelsOptions,
 } from "@/lib/api";
 import { ApiError } from "@/lib/api";
 import {
   buildCreateInput,
   createBandwidthMax,
-  ENDPOINT_BANDWIDTH_MODE_LABEL,
-  ENDPOINT_MODE_LABEL,
-  ENDPOINT_MODE_PURPOSE,
-  endpointErrorInfo,
+  TUNNEL_BANDWIDTH_MODE_LABEL,
+  TUNNEL_MODE_LABEL,
+  TUNNEL_MODE_PURPOSE,
+  tunnelErrorInfo,
   formatBandwidth,
   initialWizardDraft,
   labelIssue,
@@ -77,23 +77,23 @@ import {
   WIZARD_STEP_COUNT,
   WIZARD_STEP_TITLES,
   wizardStepIssues,
-  type EndpointWizardDraft,
-} from "@/lib/endpoints";
-import { useCreateEndpoint } from "@/lib/hooks";
+  type TunnelWizardDraft,
+} from "@/lib/tunnels";
+import { useCreateTunnel } from "@/lib/hooks";
 import {
   BandwidthImpactPreview,
   BandwidthModePicker,
   ElasticWeightField,
   FixedBandwidthField,
-} from "@/routes/endpoints/endpoint-bandwidth";
-import { HeaderRowsEditor } from "@/routes/endpoints/endpoint-shared";
+} from "@/routes/tunnels/tunnel-bandwidth";
+import { HeaderRowsEditor } from "@/routes/tunnels/tunnel-shared";
 
-const MODE_SCENARIOS: Record<EndpointMode, string> = {
+const MODE_SCENARIOS: Record<TunnelMode, string> = {
   proxy: "典型场景：把已在公网运行的站点/API 挂到专属地址，或在转发时统一附加内部请求头。",
   tunnel: "典型场景：Omni 等只在本机运行的服务，要临时给外部同事或设备访问。",
 };
 
-const MODE_ICON: Record<EndpointMode, typeof GlobeIcon> = {
+const MODE_ICON: Record<TunnelMode, typeof GlobeIcon> = {
   proxy: GlobeIcon,
   tunnel: CableIcon,
 };
@@ -104,7 +104,7 @@ function todayLocalInputMin(): string {
   return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}T${pad(now.getHours())}:${pad(now.getMinutes())}`;
 }
 
-export function EndpointCreateSheet({
+export function TunnelCreateSheet({
   open,
   onOpenChange,
   options,
@@ -115,15 +115,15 @@ export function EndpointCreateSheet({
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  options: EndpointsOptions | undefined;
+  options: TunnelsOptions | undefined;
   optionsPending: boolean;
   optionsError: unknown;
   onRetryOptions: () => void;
-  onCreated: (result: CreateEndpointResponse) => void;
+  onCreated: (result: CreateTunnelResponse) => void;
 }) {
-  const create = useCreateEndpoint();
+  const create = useCreateTunnel();
   const [step, setStep] = useState(0);
-  const [draft, setDraft] = useState<EndpointWizardDraft | null>(null);
+  const [draft, setDraft] = useState<TunnelWizardDraft | null>(null);
   const [showIssues, setShowIssues] = useState(false);
   const [serverError, setServerError] = useState<unknown>(null);
 
@@ -142,9 +142,9 @@ export function EndpointCreateSheet({
 
   const current = draft && options ? draft : null;
   const issues = current && options ? wizardStepIssues(step, current, options) : null;
-  const errorView = serverError ? endpointErrorInfo(serverError) : null;
+  const errorView = serverError ? tunnelErrorInfo(serverError) : null;
 
-  const update = (patch: Partial<EndpointWizardDraft>) => {
+  const update = (patch: Partial<TunnelWizardDraft>) => {
     setDraft((previous) => (previous ? { ...previous, ...patch } : previous));
   };
 
@@ -189,7 +189,7 @@ export function EndpointCreateSheet({
         className="w-full data-[side=right]:w-full data-[side=right]:sm:max-w-xl"
       >
         <SheetHeader>
-          <SheetTitle>创建接入点</SheetTitle>
+          <SheetTitle>创建隧道</SheetTitle>
           <SheetDescription>
             先决定「怎么接」，再填目标，最后命名并分配带宽。每一步都可以后退修改。
           </SheetDescription>
@@ -198,7 +198,7 @@ export function EndpointCreateSheet({
         {optionsError ? (
           <div className="px-4">
             <ErrorState
-              title="接入点选项暂时无法加载"
+              title="隧道选项暂时无法加载"
               message="创建需要服务端下发名称规则、带宽额度与隧道参数。"
               hint="重试不会创建任何对象；持续失败请联系管理员。"
               code={optionsError instanceof ApiError ? optionsError.code : null}
@@ -207,7 +207,7 @@ export function EndpointCreateSheet({
           </div>
         ) : optionsPending || !options || !current ? (
           <div className="flex items-center gap-2 px-4 text-sm text-muted-foreground">
-            <Spinner /> 加载接入点选项…
+            <Spinner /> 加载隧道选项…
           </div>
         ) : (
           <>
@@ -217,7 +217,7 @@ export function EndpointCreateSheet({
                   第 {step + 1} 步 / 共 {WIZARD_STEP_COUNT} 步 · {WIZARD_STEP_TITLES[step]}
                 </span>
                 <Badge variant="outline" className="font-normal">
-                  {ENDPOINT_MODE_LABEL[current.mode]}
+                  {TUNNEL_MODE_LABEL[current.mode]}
                 </Badge>
               </div>
               <Progress
@@ -282,14 +282,14 @@ export function EndpointCreateSheet({
                 <Button
                   onClick={submit}
                   disabled={create.isPending || quotaBlocked}
-                  aria-describedby={quotaBlocked ? "endpoint-quota-blocked" : undefined}
+                  aria-describedby={quotaBlocked ? "tunnel-quota-blocked" : undefined}
                 >
                   {create.isPending ? (
                     <Spinner data-icon="inline-start" />
                   ) : (
                     <CheckIcon data-icon="inline-start" />
                   )}
-                  创建接入点
+                  创建隧道
                 </Button>
               )}
             </SheetFooter>
@@ -305,11 +305,11 @@ function ModeStep({
   options,
   onChange,
 }: {
-  draft: EndpointWizardDraft;
-  options: EndpointsOptions;
-  onChange: (patch: Partial<EndpointWizardDraft>) => void;
+  draft: TunnelWizardDraft;
+  options: TunnelsOptions;
+  onChange: (patch: Partial<TunnelWizardDraft>) => void;
 }) {
-  const modes = options.modes.filter((mode): mode is EndpointMode => mode === "proxy" || mode === "tunnel");
+  const modes = options.modes.filter((mode): mode is TunnelMode => mode === "proxy" || mode === "tunnel");
   return (
     <FieldSet>
       <FieldLegend>选择接入模式</FieldLegend>
@@ -318,7 +318,7 @@ function ModeStep({
       </FieldDescription>
       <RadioGroup
         value={draft.mode}
-        onValueChange={(value) => onChange({ mode: value as EndpointMode })}
+        onValueChange={(value) => onChange({ mode: value as TunnelMode })}
         className="gap-2"
       >
         {modes.map((mode) => {
@@ -329,15 +329,15 @@ function ModeStep({
               orientation="horizontal"
               className="items-start gap-3 rounded-lg border bg-muted/30 p-3 transition-colors has-data-[state=checked]:bg-muted/60"
             >
-              <RadioGroupItem id={`endpoint-mode-${mode}`} value={mode} className="mt-0.5" />
+              <RadioGroupItem id={`tunnel-mode-${mode}`} value={mode} className="mt-0.5" />
               <FieldLabel
-                htmlFor={`endpoint-mode-${mode}`}
+                htmlFor={`tunnel-mode-${mode}`}
                 className="flex min-w-0 flex-1 items-start gap-3 font-normal"
               >
                 <Icon className="mt-0.5 text-muted-foreground" aria-hidden="true" />
                 <span className="flex flex-col gap-1">
-                  <span className="font-medium">{ENDPOINT_MODE_LABEL[mode]}</span>
-                  <span className="text-sm text-muted-foreground">{ENDPOINT_MODE_PURPOSE[mode]}</span>
+                  <span className="font-medium">{TUNNEL_MODE_LABEL[mode]}</span>
+                  <span className="text-sm text-muted-foreground">{TUNNEL_MODE_PURPOSE[mode]}</span>
                   <span className="text-xs text-muted-foreground">{MODE_SCENARIOS[mode]}</span>
                 </span>
               </FieldLabel>
@@ -354,9 +354,9 @@ function TargetStep({
   options,
   onChange,
 }: {
-  draft: EndpointWizardDraft;
-  options: EndpointsOptions;
-  onChange: (patch: Partial<EndpointWizardDraft>) => void;
+  draft: TunnelWizardDraft;
+  options: TunnelsOptions;
+  onChange: (patch: Partial<TunnelWizardDraft>) => void;
 }) {
   if (draft.mode === "proxy") {
     return <ProxyTargetFields draft={draft} options={options} onChange={onChange} />;
@@ -369,16 +369,16 @@ function ProxyTargetFields({
   options,
   onChange,
 }: {
-  draft: EndpointWizardDraft;
-  options: EndpointsOptions;
-  onChange: (patch: Partial<EndpointWizardDraft>) => void;
+  draft: TunnelWizardDraft;
+  options: TunnelsOptions;
+  onChange: (patch: Partial<TunnelWizardDraft>) => void;
 }) {
   return (
     <FieldGroup>
       <Field>
-        <FieldLabel htmlFor="endpoint-target-url">上游服务地址</FieldLabel>
+        <FieldLabel htmlFor="tunnel-target-url">上游服务地址</FieldLabel>
         <Input
-          id="endpoint-target-url"
+          id="tunnel-target-url"
           className="font-mono"
           placeholder="https://api.example.com/app"
           autoComplete="off"
@@ -396,19 +396,19 @@ function ProxyTargetFields({
         <FieldLegend variant="label">路径拼接</FieldLegend>
         <RadioGroup
           value={draft.pathMode}
-          onValueChange={(value) => onChange({ pathMode: value as EndpointPathMode })}
+          onValueChange={(value) => onChange({ pathMode: value as TunnelPathMode })}
           className="gap-2"
         >
           {PATH_MODE_OPTIONS.filter((option) => options.pathModes.includes(option.value)).map(
             (option) => (
               <Field key={option.value} orientation="horizontal" className="items-start gap-3">
                 <RadioGroupItem
-                  id={`endpoint-path-${option.value}`}
+                  id={`tunnel-path-${option.value}`}
                   value={option.value}
                   className="mt-0.5"
                 />
                 <FieldLabel
-                  htmlFor={`endpoint-path-${option.value}`}
+                  htmlFor={`tunnel-path-${option.value}`}
                   className="flex min-w-0 flex-1 flex-col items-start gap-0.5 font-normal"
                 >
                   <span className="font-medium">{option.label}</span>
@@ -438,9 +438,9 @@ function TunnelTargetFields({
   options,
   onChange,
 }: {
-  draft: EndpointWizardDraft;
-  options: EndpointsOptions;
-  onChange: (patch: Partial<EndpointWizardDraft>) => void;
+  draft: TunnelWizardDraft;
+  options: TunnelsOptions;
+  onChange: (patch: Partial<TunnelWizardDraft>) => void;
 }) {
   const protocols = tunnelProtocols(options);
   const supportsTcp = protocols.includes("tcp");
@@ -448,16 +448,16 @@ function TunnelTargetFields({
     <FieldGroup>
       {supportsTcp ? (
         <Field>
-          <FieldLabel htmlFor="endpoint-tunnel-protocol">隧道协议</FieldLabel>
+          <FieldLabel htmlFor="tunnel-tunnel-protocol">隧道协议</FieldLabel>
           <Select
             value={draft.protocol}
-            onValueChange={(value) => onChange({ protocol: value as EndpointProtocol })}
+            onValueChange={(value) => onChange({ protocol: value as TunnelProtocol })}
             items={protocols.map((protocol) => ({
               label: protocol === "tcp" ? "TCP（任意 TCP 服务）" : "HTTP（网页/API）",
               value: protocol,
             }))}
           >
-            <SelectTrigger id="endpoint-tunnel-protocol" className="w-full">
+            <SelectTrigger id="tunnel-tunnel-protocol" className="w-full">
               <SelectValue placeholder="选择隧道协议" />
             </SelectTrigger>
             <SelectContent>
@@ -482,16 +482,16 @@ function TunnelTargetFields({
           <InfoIcon />
           <AlertTitle>当前部署仅支持 HTTP 隧道</AlertTitle>
           <AlertDescription>
-            TCP 隧道将在后续版本开放；现在需要 TCP 的场景可先使用代理模式或自建 frp。
+            TCP 隧道将在后续版本开放；现在需要 TCP 的场景可先使用 HTTP 隧道（代理）或自建 frp。
           </AlertDescription>
         </Alert>
       )}
 
       <div className="grid gap-4 sm:grid-cols-3">
         <Field className="sm:col-span-2">
-          <FieldLabel htmlFor="endpoint-tunnel-host">本机服务地址</FieldLabel>
+          <FieldLabel htmlFor="tunnel-tunnel-host">本机服务地址</FieldLabel>
           <Input
-            id="endpoint-tunnel-host"
+            id="tunnel-tunnel-host"
             className="font-mono"
             placeholder={options.defaultTarget.host}
             autoComplete="off"
@@ -504,9 +504,9 @@ function TunnelTargetFields({
           </FieldDescription>
         </Field>
         <Field>
-          <FieldLabel htmlFor="endpoint-tunnel-port">本机服务端口</FieldLabel>
+          <FieldLabel htmlFor="tunnel-tunnel-port">本机服务端口</FieldLabel>
           <Input
-            id="endpoint-tunnel-port"
+            id="tunnel-tunnel-port"
             inputMode="numeric"
             className="font-mono"
             placeholder={String(options.defaultTarget.port)}
@@ -537,9 +537,9 @@ function NameStep({
   quotaBlocked,
   quotaMax,
 }: {
-  draft: EndpointWizardDraft;
-  options: EndpointsOptions;
-  onChange: (patch: Partial<EndpointWizardDraft>) => void;
+  draft: TunnelWizardDraft;
+  options: TunnelsOptions;
+  onChange: (patch: Partial<TunnelWizardDraft>) => void;
   quotaBlocked: boolean;
   quotaMax: number;
 }) {
@@ -563,10 +563,10 @@ function NameStep({
   return (
     <FieldGroup>
       <Field data-invalid={labelErrorText ? true : undefined}>
-        <FieldLabel htmlFor="endpoint-label">地址前缀（label）</FieldLabel>
+        <FieldLabel htmlFor="tunnel-label">地址前缀（label）</FieldLabel>
         <InputGroup>
           <InputGroupInput
-            id="endpoint-label"
+            id="tunnel-label"
             className="font-mono"
             placeholder="my-app"
             autoComplete="off"
@@ -615,13 +615,13 @@ function NameStep({
           pool={pool}
         />
       ) : quotaBlocked ? (
-        <div id="endpoint-quota-blocked">
+        <div id="tunnel-quota-blocked">
           <Alert variant="destructive">
             <AlertTitle>固定带宽已无余量</AlertTitle>
             <AlertDescription>
-              剩余可固定预留 {formatBandwidth(options.availableKbps)}，低于单接入点下限{" "}
+              剩余可固定预留 {formatBandwidth(options.availableKbps)}，低于单隧道下限{" "}
               {formatBandwidth(options.minBandwidthKbps)}。可以直接改用弹性带宽（不占固定额度），
-              或先降低其它固定接入点、调小 TURN 预留。
+              或先降低其它固定隧道、调小 TURN 预留。
             </AlertDescription>
           </Alert>
         </div>
@@ -647,11 +647,11 @@ function NameStep({
       <Field>
         <div className="flex items-center justify-between gap-3">
           <div className="flex flex-col gap-0.5">
-            <FieldLabel htmlFor="endpoint-never-expires">永不过期</FieldLabel>
+            <FieldLabel htmlFor="tunnel-never-expires">永不过期</FieldLabel>
             <FieldDescription>默认不设到期时间；需要临时地址时关闭开关并选择时间。</FieldDescription>
           </div>
           <Switch
-            id="endpoint-never-expires"
+            id="tunnel-never-expires"
             checked={draft.expiryMode === "never"}
             onCheckedChange={(checked) =>
               onChange({ expiryMode: checked ? "never" : "at", expiresAtLocal: "" })
@@ -660,9 +660,9 @@ function NameStep({
         </div>
         {draft.expiryMode === "at" ? (
           <Field data-invalid={draft.expiresAtLocal === "" ? true : undefined}>
-            <FieldLabel htmlFor="endpoint-expires-at">到期时间</FieldLabel>
+            <FieldLabel htmlFor="tunnel-expires-at">到期时间</FieldLabel>
             <Input
-              id="endpoint-expires-at"
+              id="tunnel-expires-at"
               type="datetime-local"
               min={todayLocalInputMin()}
               value={draft.expiresAtLocal}
@@ -678,7 +678,7 @@ function NameStep({
         <span className="text-sm font-medium">创建前回顾</span>
         <dl className="grid gap-x-4 gap-y-2 text-sm sm:grid-cols-[6rem_minmax(0,1fr)]">
           <dt className="text-muted-foreground">模式</dt>
-          <dd>{ENDPOINT_MODE_LABEL[draft.mode]}</dd>
+          <dd>{TUNNEL_MODE_LABEL[draft.mode]}</dd>
           <dt className="text-muted-foreground">客户端</dt>
           <dd className="font-mono text-xs">{clientSummary}</dd>
           <dt className="text-muted-foreground">目标</dt>
@@ -691,7 +691,7 @@ function NameStep({
           <dd className="break-all font-mono text-xs">{fqdn}</dd>
           <dt className="text-muted-foreground">带宽</dt>
           <dd className="tabular-nums">
-            {bandwidthSummary}（{ENDPOINT_BANDWIDTH_MODE_LABEL[draft.bandwidthMode]}）
+            {bandwidthSummary}（{TUNNEL_BANDWIDTH_MODE_LABEL[draft.bandwidthMode]}）
           </dd>
           <dt className="text-muted-foreground">到期</dt>
           <dd>{draft.expiryMode === "never" ? "永不过期" : draft.expiresAtLocal || "—"}</dd>

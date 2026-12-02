@@ -112,18 +112,18 @@ var cliOperations = map[string]cliOperation{
 	"security-tokens-create": {Name: "hive tokens create", Audience: cliAudienceUser},
 	"security-tokens-revoke": {Name: "hive tokens revoke", Audience: cliAudienceUser, Destructive: true},
 
-	// endpoints
-	"endpoints-list":             {Name: "hive endpoints list", Audience: cliAudienceUser},
-	"endpoints-options":          {Name: "hive endpoints options", Audience: cliAudienceUser},
-	"endpoints-bandwidth-get":    {Name: "hive endpoints bandwidth", Audience: cliAudienceUser},
-	"endpoints-bandwidth-update": {Name: "hive endpoints set-turn", Audience: cliAudienceUser, Destructive: true},
-	"endpoints-get":              {Name: "hive endpoints get", Audience: cliAudienceUser},
-	"endpoints-create":           {Name: "hive endpoints create", Audience: cliAudienceUser, Destructive: true},
-	"endpoints-update":           {Name: "hive endpoints update", Audience: cliAudienceUser, Destructive: true},
-	"endpoints-credentials":      {Name: "hive endpoints credentials", Audience: cliAudienceUser},
-	"endpoints-revoke":           {Name: "hive endpoints revoke", Audience: cliAudienceUser, Destructive: true},
-	"endpoints-release":          {Name: "hive endpoints release", Audience: cliAudienceUser, Destructive: true},
-	"endpoints-rotate-token":     {Name: "hive endpoints rotate-token", Audience: cliAudienceUser, Destructive: true},
+	// tunnels
+	"tunnels-list":             {Name: "hive tunnels list", Audience: cliAudienceUser},
+	"tunnels-options":          {Name: "hive tunnels options", Audience: cliAudienceUser},
+	"tunnels-bandwidth-get":    {Name: "hive tunnels bandwidth", Audience: cliAudienceUser},
+	"tunnels-bandwidth-update": {Name: "hive tunnels set-turn", Audience: cliAudienceUser, Destructive: true},
+	"tunnels-get":              {Name: "hive tunnels get", Audience: cliAudienceUser},
+	"tunnels-create":           {Name: "hive tunnels create", Audience: cliAudienceUser, Destructive: true},
+	"tunnels-update":           {Name: "hive tunnels update", Audience: cliAudienceUser, Destructive: true},
+	"tunnels-credentials":      {Name: "hive tunnels credentials", Audience: cliAudienceUser},
+	"tunnels-revoke":           {Name: "hive tunnels revoke", Audience: cliAudienceUser, Destructive: true},
+	"tunnels-release":          {Name: "hive tunnels release", Audience: cliAudienceUser, Destructive: true},
+	"tunnels-rotate-token":     {Name: "hive tunnels rotate-token", Audience: cliAudienceUser, Destructive: true},
 
 	// webrtc
 	"webrtc-ice":                {Name: "hive webrtc ice", Audience: cliAudienceUser},

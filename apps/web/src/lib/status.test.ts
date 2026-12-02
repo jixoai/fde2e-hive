@@ -7,18 +7,13 @@ type ExpectedEntry = { value: string; tone: StatusTone; label: string };
 
 /** 期望表＝源码映射的人话口径逐项锁定（新增状态必须同步这里）。 */
 const EXPECTED: Record<StatusKind, ExpectedEntry[]> = {
-  endpoint: [
-    { value: "active", tone: "success", label: "生效中" },
-    { value: "revoked", tone: "danger", label: "已停用" },
-    { value: "expired", tone: "warning", label: "已过期" },
-  ],
   domain: [
     { value: "active", tone: "success", label: "生效中" },
     { value: "released", tone: "neutral", label: "已释放" },
   ],
   tunnel: [
     { value: "active", tone: "success", label: "生效中" },
-    { value: "revoked", tone: "danger", label: "已吊销" },
+    { value: "revoked", tone: "danger", label: "已停用" },
     { value: "expired", tone: "warning", label: "已过期" },
   ],
   token: [

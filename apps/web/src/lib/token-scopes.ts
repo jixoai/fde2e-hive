@@ -27,18 +27,18 @@ type TokenScopeMeta = {
 
 /**
  * scope 白名单（与后端 `server/internal/httpapi/security.go::tokenScopeOrder` 一一对应）。
- * 顺序＝目录展示顺序：账户 / 审计 / 接入点 / TURN / 令牌。
- * endpoint-unify 已把 domains/tunnels 两对 scope 合并为 endpoints:*。
+ * 顺序＝目录展示顺序：账户 / 审计 / 隧道 / TURN / 令牌。
+ * 旧 domains/tunnels 两对 scope 已合并为 tunnels:*（feat-hive-cli-tunnel）。
  */
 export const TOKEN_SCOPE_META: readonly TokenScopeMeta[] = [
   { slug: "account:read", group: "account", risk: "read", description: "读取账户资料与身份" },
   { slug: "audit:read", group: "audit", risk: "read", description: "查看自己的操作记录" },
-  { slug: "endpoints:read", group: "endpoints", risk: "read", description: "查看接入点列表与连接配置" },
+  { slug: "tunnels:read", group: "tunnels", risk: "read", description: "查看隧道列表与连接配置" },
   {
-    slug: "endpoints:write",
-    group: "endpoints",
+    slug: "tunnels:write",
+    group: "tunnels",
     risk: "write",
-    description: "创建、修改或停用接入点（含轮换隧道令牌）",
+    description: "创建、修改或停用隧道（含轮换隧道令牌）",
   },
   { slug: "turn:read", group: "turn", risk: "read", description: "申请临时 TURN 凭证（计入日额度）" },
   { slug: "tokens:read", group: "tokens", risk: "read", description: "查看令牌列表与元数据" },
@@ -49,7 +49,7 @@ export const TOKEN_SCOPE_META: readonly TokenScopeMeta[] = [
 export const TOKEN_SCOPE_GROUP_NAMES: Readonly<Record<string, string>> = {
   account: "账户",
   audit: "审计",
-  endpoints: "接入点",
+  tunnels: "隧道",
   turn: "TURN 凭证",
   tokens: "令牌",
 };
@@ -90,8 +90,8 @@ export const TOKEN_SCOPE_PRESETS: readonly PermissionPreset[] = [
   {
     id: "deploy",
     name: "部署",
-    description: "读写接入点，不碰令牌",
-    slugs: ["account:read", "endpoints:read", "endpoints:write"],
+    description: "读写隧道，不碰令牌",
+    slugs: ["account:read", "tunnels:read", "tunnels:write"],
   },
   {
     id: "full",

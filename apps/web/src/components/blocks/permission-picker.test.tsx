@@ -167,15 +167,15 @@ describe("PermissionPicker · 搜索", () => {
     expect(screen.queryByRole("checkbox", { name: "查看域名" })).toBeNull();
     expect(document.querySelectorAll("mark").length).toBeGreaterThan(0);
 
-    fireEvent.change(searchInput(), { target: { value: "tunnels:revoke" } });
-    expect(rowCheckbox("吊销通道")).toBeInTheDocument();
+    fireEvent.change(searchInput(), { target: { value: "tunnels:release" } });
+    expect(rowCheckbox("释放隧道")).toBeInTheDocument();
     expect(screen.queryByRole("checkbox", { name: "查看域名" })).toBeNull();
     expect(document.querySelectorAll("mark").length).toBeGreaterThan(0);
 
-    fireEvent.change(searchInput(), { target: { value: "通道" } });
-    expect(rowCheckbox("查看通道")).toBeInTheDocument();
-    expect(rowCheckbox("管理通道")).toBeInTheDocument();
-    expect(rowCheckbox("吊销通道")).toBeInTheDocument();
+    fireEvent.change(searchInput(), { target: { value: "隧道" } });
+    expect(rowCheckbox("查看隧道")).toBeInTheDocument();
+    expect(rowCheckbox("管理隧道")).toBeInTheDocument();
+    expect(rowCheckbox("释放隧道")).toBeInTheDocument();
     expect(screen.queryByRole("checkbox", { name: "查看域名" })).toBeNull();
   });
 
@@ -196,15 +196,15 @@ describe("PermissionPicker · 搜索", () => {
   it("搜索时自动展开有结果的组（折叠状态不再遮挡命中项）", () => {
     render(<Harness items={makeItems()} variant="page" baseline={[]} />);
 
-    fireEvent.click(within(group("通道")).getByRole("button"));
-    expect(within(group("通道")).getByRole("button")).toHaveAttribute("aria-expanded", "false");
-    expect(within(group("通道")).queryByRole("checkbox", { name: "查看通道" })).toBeNull();
+    fireEvent.click(within(group("隧道")).getByRole("button"));
+    expect(within(group("隧道")).getByRole("button")).toHaveAttribute("aria-expanded", "false");
+    expect(within(group("隧道")).queryByRole("checkbox", { name: "查看隧道" })).toBeNull();
 
-    fireEvent.change(searchInput(), { target: { value: "吊销" } });
+    fireEvent.change(searchInput(), { target: { value: "释放" } });
 
-    const tunnels = group("通道");
+    const tunnels = group("隧道");
     expect(within(tunnels).getByRole("button")).toHaveAttribute("aria-expanded", "true");
-    expect(within(tunnels).getByRole("checkbox", { name: "吊销通道" })).toBeInTheDocument();
+    expect(within(tunnels).getByRole("checkbox", { name: "释放隧道" })).toBeInTheDocument();
   });
 });
 
@@ -222,7 +222,7 @@ describe("PermissionPicker · 预设", () => {
       "domains:write",
       "tunnels:read",
       "tunnels:write",
-      "tunnels:revoke",
+      "tunnels:release",
       "accounts:read",
       "accounts:write",
       "webrtc:read",
@@ -374,7 +374,7 @@ describe("PermissionPicker · 破坏性门", () => {
       />,
     );
 
-    fireEvent.click(rowCheckbox("吊销通道"));
+    fireEvent.click(rowCheckbox("释放隧道"));
     fireEvent.click(screen.getByRole("checkbox", { name: /我确认这些能力可释放或吊销资源/ }));
     fireEvent.click(saveButton());
 
@@ -388,8 +388,8 @@ describe("PermissionPicker · 破坏性门", () => {
       <Harness
         items={makeItems()}
         variant="page"
-        baseline={["tunnels:revoke"]}
-        initialValue={["tunnels:revoke"]}
+        baseline={["tunnels:release"]}
+        initialValue={["tunnels:release"]}
         onSave={onSave}
       />,
     );
@@ -408,14 +408,14 @@ describe("PermissionPicker · 破坏性门", () => {
       <Harness
         items={makeItems()}
         variant="page"
-        baseline={["tunnels:revoke"]}
-        initialValue={["tunnels:revoke"]}
+        baseline={["tunnels:release"]}
+        initialValue={["tunnels:release"]}
         onSave={onSave}
         onConfirmDestructive={veto}
       />,
     );
 
-    fireEvent.click(rowCheckbox("吊销通道"));
+    fireEvent.click(rowCheckbox("释放隧道"));
     fireEvent.click(saveButton());
 
     expect(veto).toHaveBeenCalledTimes(1);
@@ -455,7 +455,7 @@ describe("PermissionPicker · 形态与只读", () => {
     expect(screen.getByRole("button", { name: /只读/ })).toBeDisabled();
     expect(screen.getByRole("button", { name: /运维/ })).toBeDisabled();
     expect(saveButton()).toBeDisabled();
-    fireEvent.change(searchInput(), { target: { value: "吊销" } });
-    expect(rowCheckbox("吊销通道")).toBeInTheDocument();
+    fireEvent.change(searchInput(), { target: { value: "释放" } });
+    expect(rowCheckbox("释放隧道")).toBeInTheDocument();
   });
 });

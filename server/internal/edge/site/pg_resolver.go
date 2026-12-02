@@ -15,12 +15,12 @@ import (
 // EndpointStore is the minimal read surface the PostgreSQL resolver needs.
 // *sqlcgen.Queries implements it in production; tests pass a fake.
 type EndpointStore interface {
-	GetActiveEndpointByFQDN(ctx context.Context, fqdn string) (sqlcgen.GetActiveEndpointByFQDNRow, error)
-	ListEndpointHeaders(ctx context.Context, endpointID string) ([]sqlcgen.ListEndpointHeadersRow, error)
+	GetActiveTunnelByFQDN(ctx context.Context, fqdn string) (sqlcgen.GetActiveTunnelByFQDNRow, error)
+	ListTunnelHeaders(ctx context.Context, tunnelID string) ([]sqlcgen.ListTunnelHeadersRow, error)
 }
 
 // PgResolver reads active endpoints straight from PostgreSQL (read-only; it
-// only touches `endpoints`, `endpoint_headers` and `accounts`).
+// only touches `tunnel_endpoints`, `tunnel_endpoint_headers` and `accounts`).
 //
 // Mode mapping:
 //
@@ -47,7 +47,7 @@ func NewPgResolver(store EndpointStore, channelTarget string, headerKey []byte) 
 
 // Resolve implements Resolver.
 func (r *PgResolver) Resolve(ctx context.Context, host string) (*Route, error) {
-	row, err := r.store.GetActiveEndpointByFQDN(ctx, host)
+	row, err := r.store.GetActiveTunnelByFQDN(ctx, host)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -85,16 +85,16 @@ func (r *PgResolver) Resolve(ctx context.Context, host string) (*Route, error) {
 
 // resolveHeaders decrypts one endpoint's custom headers. The AAD binds each
 // ciphertext to its row so a database dump cannot be replayed elsewhere.
-func (r *PgResolver) resolveHeaders(ctx context.Context, endpointID string) (map[string]string, error) {
-	rows, err := r.store.ListEndpointHeaders(ctx, endpointID)
+func (r *PgResolver) resolveHeaders(ctx context.Context, tunnelID string) (map[string]string, error) {
+	rows, err := r.store.ListTunnelHeaders(ctx, tunnelID)
 	if err != nil {
-		return nil, fmt.Errorf("load endpoint headers %s: %w", endpointID, err)
+		return nil, fmt.Errorf("load endpoint headers %s: %w", tunnelID, err)
 	}
 	if len(rows) == 0 {
 		return nil, nil
 	}
 	if len(r.headerKey) != endpointcrypto.KeySize {
-		return nil, fmt.Errorf("endpoint %s has encrypted headers but AUTH_SECRET is not configured for the site data plane", endpointID)
+		return nil, fmt.Errorf("endpoint %s has encrypted headers but AUTH_SECRET is not configured for the site data plane", tunnelID)
 	}
 	headers := make(map[string]string, len(rows))
 	for _, row := range rows {
@@ -104,13 +104,13 @@ func (r *PgResolver) resolveHeaders(ctx context.Context, endpointID string) (map
 		if IsForbiddenRequestHeader(name) {
 			continue
 		}
-		plaintext, decryptErr := endpointcrypto.Decrypt(r.headerKey, row.ValueEnc, endpointcrypto.HeaderAAD(endpointID, name))
+		plaintext, decryptErr := endpointcrypto.Decrypt(r.headerKey, row.ValueEnc, endpointcrypto.HeaderAAD(tunnelID, name))
 		if decryptErr != nil {
-			return nil, fmt.Errorf("decrypt endpoint header %s/%s: %w", endpointID, name, decryptErr)
+			return nil, fmt.Errorf("decrypt endpoint header %s/%s: %w", tunnelID, name, decryptErr)
 		}
 		value := string(plaintext)
 		if strings.ContainsAny(value, "\r\n\x00") {
-			return nil, fmt.Errorf("endpoint header %s/%s contains forbidden control characters", endpointID, name)
+			return nil, fmt.Errorf("endpoint header %s/%s contains forbidden control characters", tunnelID, name)
 		}
 		headers[name] = value
 	}

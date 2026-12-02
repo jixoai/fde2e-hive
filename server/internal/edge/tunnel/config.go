@@ -30,7 +30,7 @@ const (
 	// DefaultDailyCreateLimit mirrors TUNNEL_DAILY_CREATE_LIMIT.
 	DefaultDailyCreateLimit = 10
 	// DefaultExpiresDays mirrors TUNNEL_DEFAULT_EXPIRES_DAYS. 0 = endpoints
-	// never expire (the endpoint-unify default).
+	// never expire (the unified tunnel model default).
 	DefaultExpiresDays = 0
 	// DefaultShutdownTimeout bounds graceful plugin shutdown.
 	DefaultShutdownTimeout = 10 * time.Second

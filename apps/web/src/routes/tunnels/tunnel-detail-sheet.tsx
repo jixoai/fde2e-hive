@@ -1,8 +1,8 @@
-// FDE2E Hive web —— 接入点详情抽屉（概览 / 连接配置 / 编辑 + 停用 + 轮换）
+// FDE2E Hive web —— 隧道详情抽屉（概览 / 连接配置 / 编辑 + 停用 + 轮换）
 //
 // 纪律：
 // - 详情台账永不含令牌与自定义头值；令牌只在「连接配置」按需受控回显
-//   （`GET /api/endpoints/{id}/credentials`，每次成功查看服务端都写审计）。
+//   （`GET /api/tunnels/{id}/credentials`，每次成功查看服务端都写审计）。
 // - label 与 mode 不可改（改名＝停用后重建），只读并就地解释原因。
 // - 所有破坏性动作二次确认；轮换后的新凭据立即可用，也能再次查看。
 // - 带宽编辑与创建向导共用同一套组件（固定预留 / 弹性权重 + 保存前影响预览）。
@@ -62,26 +62,27 @@ import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import type {
-  Endpoint,
-  EndpointBandwidthMode,
-  EndpointCredentialsResponse,
-  EndpointPathMode,
-  EndpointProtocol,
-  EndpointsOptions,
-  RotateEndpointTokenResponse,
-  UpdateEndpointInput,
+  Tunnel,
+  TunnelBandwidthMode,
+  TunnelCredentialsResponse,
+  TunnelPathMode,
+  TunnelProtocol,
+  TunnelsOptions,
+  RotateTunnelTokenResponse,
+  UpdateTunnelInput,
 } from "@/lib/api";
 import { ApiError } from "@/lib/api";
 import { downloadTextFile } from "@/lib/download";
 import {
-  ENDPOINT_PROTOCOL_LABEL,
+  TUNNEL_PROTOCOL_LABEL,
   bandwidthIssue,
-  endpointErrorInfo,
-  endpointPublicAddress,
-  endpointTargetText,
+  tunnelErrorInfo,
+  tunnelPublicAddress,
+  tunnelTargetText,
   expiresLabel,
   formatBandwidth,
   frpcFileName,
+  tunnelConnectCommand,
   headersFromRows,
   isOpenableAddress,
   PATH_MODE_OPTIONS,
@@ -89,15 +90,15 @@ import {
   tunnelProtocols,
   weightIssue,
   type HeaderRow,
-} from "@/lib/endpoints";
+} from "@/lib/tunnels";
 import { errorMessage } from "@/lib/errors";
 import { formatDateTime, formatRelative } from "@/lib/format";
 import {
-  useEndpointCredentials,
-  useEndpointDetail,
-  useRevokeEndpoint,
-  useRotateEndpointToken,
-  useUpdateEndpoint,
+  useTunnelCredentials,
+  useTunnelDetail,
+  useRevokeTunnel,
+  useRotateTunnelToken,
+  useUpdateTunnel,
 } from "@/lib/hooks";
 import {
   BandwidthBadge,
@@ -106,14 +107,14 @@ import {
   BandwidthOverCommittedAlert,
   ElasticWeightField,
   FixedBandwidthField,
-} from "@/routes/endpoints/endpoint-bandwidth";
+} from "@/routes/tunnels/tunnel-bandwidth";
 import {
-  EndpointClientBadge,
-  EndpointModeBadge,
-  EndpointProtocolBadge,
-  EndpointStatusBadge,
+  TunnelClientBadge,
+  TunnelModeBadge,
+  TunnelProtocolBadge,
+  TunnelStatusBadge,
   HeaderRowsEditor,
-} from "@/routes/endpoints/endpoint-shared";
+} from "@/routes/tunnels/tunnel-shared";
 
 type DetailTab = "overview" | "connection" | "edit";
 
@@ -133,43 +134,43 @@ function todayInputMin(): string {
   return localInputFromIso(new Date().toISOString());
 }
 
-export function EndpointDetailSheet({
-  endpointId,
+export function TunnelDetailSheet({
+  tunnelId,
   options,
   onOpenChange,
   onRotated,
 }: {
-  endpointId: string | null;
-  options: EndpointsOptions | undefined;
+  tunnelId: string | null;
+  options: TunnelsOptions | undefined;
   onOpenChange: (open: boolean) => void;
-  onRotated: (result: RotateEndpointTokenResponse) => void;
+  onRotated: (result: RotateTunnelTokenResponse) => void;
 }) {
-  const detail = useEndpointDetail(endpointId);
-  const endpoint = detail.data?.endpoint ?? null;
+  const detail = useTunnelDetail(tunnelId);
+  const tunnel = detail.data?.tunnel ?? null;
   const [tab, setTab] = useState<DetailTab>("overview");
 
   useEffect(() => {
-    if (endpointId) {
+    if (tunnelId) {
       setTab("overview");
     }
-  }, [endpointId]);
+  }, [tunnelId]);
 
   return (
-    <Sheet open={endpointId !== null} onOpenChange={onOpenChange}>
+    <Sheet open={tunnelId !== null} onOpenChange={onOpenChange}>
       {/* oxlint-disable-next-line agent-ui/no-raw-arbitrary-value -- 契约要求详情抽屉 480px；官方 max-w 档位为 448/512，无 480 */}
       <SheetContent
         side="right"
         className="w-full data-[side=right]:w-full data-[side=right]:sm:max-w-[480px]"
       >
         <SheetHeader>
-          <SheetTitle>接入点详情</SheetTitle>
+          <SheetTitle>隧道详情</SheetTitle>
           <SheetDescription>
             概览、连接配置与可编辑项；令牌默认打码，按需查看并记录审计。
           </SheetDescription>
         </SheetHeader>
 
         {detail.isPending ? (
-          <div className="flex flex-col gap-3 px-4" role="status" aria-label="接入点详情加载中">
+          <div className="flex flex-col gap-3 px-4" role="status" aria-label="隧道详情加载中">
             <Skeleton className="h-6 w-48" />
             <Skeleton className="h-24 w-full rounded-xl" />
             <Skeleton className="h-24 w-full rounded-xl" />
@@ -177,17 +178,17 @@ export function EndpointDetailSheet({
         ) : detail.isError ? (
           <div className="px-4">
             <ErrorState
-              title="接入点详情暂时无法加载"
+              title="隧道详情暂时无法加载"
               message={errorMessage(detail.error)}
               code={detail.error instanceof ApiError ? detail.error.code : null}
               onRetry={() => void detail.refetch()}
             />
           </div>
-        ) : !endpoint ? (
+        ) : !tunnel ? (
           <div className="px-4">
             <EmptyState
               icon={<GlobeIcon />}
-              title="接入点不存在"
+              title="隧道不存在"
               description="对象可能已被停用或删除，刷新列表后再试。"
             />
           </div>
@@ -195,16 +196,16 @@ export function EndpointDetailSheet({
           <>
             <div className="flex flex-col gap-3 px-4">
               <div className="flex flex-wrap items-center gap-2">
-                <span className="font-mono text-sm font-medium">{endpoint.label}</span>
-                <EndpointModeBadge mode={endpoint.mode} />
-                <EndpointClientBadge endpoint={endpoint} />
-                <EndpointStatusBadge status={endpoint.status} />
+                <span className="font-mono text-sm font-medium">{tunnel.label}</span>
+                <TunnelModeBadge mode={tunnel.mode} />
+                <TunnelClientBadge tunnel={tunnel} />
+                <TunnelStatusBadge status={tunnel.status} />
               </div>
-              {endpointPublicAddress(endpoint, options?.frps) ? (
+              {tunnelPublicAddress(tunnel, options?.frps) ? (
                 <CopyableId
-                  value={endpointPublicAddress(endpoint, options?.frps) ?? ""}
+                  value={tunnelPublicAddress(tunnel, options?.frps) ?? ""}
                   masked={false}
-                  label="复制接入点地址"
+                  label="复制隧道地址"
                   className="break-all"
                 />
               ) : (
@@ -228,18 +229,18 @@ export function EndpointDetailSheet({
               </div>
               <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-4">
                 <TabsContent value="overview" className="mt-3">
-                  <OverviewTab endpoint={endpoint} options={options} />
+                  <OverviewTab tunnel={tunnel} options={options} />
                 </TabsContent>
                 <TabsContent value="connection" className="mt-3">
                   <ConnectionTab
-                    endpoint={endpoint}
+                    tunnel={tunnel}
                     options={options}
                     onRotated={onRotated}
                   />
                 </TabsContent>
                 <TabsContent value="edit" className="mt-3">
                   <EditTab
-                    endpoint={endpoint}
+                    tunnel={tunnel}
                     options={options}
                     onSaved={() => {
                       setTab("overview");
@@ -250,7 +251,7 @@ export function EndpointDetailSheet({
             </Tabs>
 
             <SheetFooter className="flex-row justify-end border-t">
-              <RevokeAction endpoint={endpoint} onRevoked={() => onOpenChange(false)} />
+              <RevokeAction tunnel={tunnel} onRevoked={() => onOpenChange(false)} />
             </SheetFooter>
           </>
         )}
@@ -269,13 +270,13 @@ function DetailRow({ label, children }: { label: string; children: React.ReactNo
 }
 
 function OverviewTab({
-  endpoint,
+  tunnel,
   options,
 }: {
-  endpoint: Endpoint;
-  options: EndpointsOptions | undefined;
+  tunnel: Tunnel;
+  options: TunnelsOptions | undefined;
 }) {
-  const publicAddress = endpointPublicAddress(endpoint, options?.frps);
+  const publicAddress = tunnelPublicAddress(tunnel, options?.frps);
   const pool = options ? poolFromOptions(options) : null;
   return (
     <div className="flex flex-col gap-4">
@@ -301,40 +302,40 @@ function OverviewTab({
             <span className="text-muted-foreground">TCP 公网地址待后端提供（Wave 1b）</span>
           )}
         </DetailRow>
-        <DetailRow label="模式">
+        <DetailRow label="形态">
           <span className="flex flex-wrap items-center gap-2">
-            <EndpointModeBadge mode={endpoint.mode} />
+            <TunnelModeBadge mode={tunnel.mode} />
             <span className="text-xs text-muted-foreground">
-              {endpoint.mode === "proxy"
-                ? "Hive 把公网请求转发到上游服务"
-                : "本机 frpc 主动连接 Hive"}
+              {tunnel.mode === "proxy"
+                ? "HTTP 隧道：Hive 把公网请求转发到上游服务，无客户端"
+                : "客户端隧道：一条 `hive tunnels connect` 从本机主动连接"}
             </span>
           </span>
         </DetailRow>
         <DetailRow label="客户端">
           <span className="flex flex-wrap items-center gap-2">
-            <EndpointClientBadge endpoint={endpoint} />
+            <TunnelClientBadge tunnel={tunnel} />
             <span className="text-xs text-muted-foreground">
-              {endpoint.mode === "proxy"
+              {tunnel.mode === "proxy"
                 ? "代理没有客户端，由 Hive 直接转发"
                 : "本机运行 frpc 主动连接"}
             </span>
           </span>
         </DetailRow>
         <DetailRow label="目标">
-          <span className="font-mono text-xs">{endpointTargetText(endpoint)}</span>
+          <span className="font-mono text-xs">{tunnelTargetText(tunnel)}</span>
         </DetailRow>
-        {endpoint.mode === "proxy" ? (
+        {tunnel.mode === "proxy" ? (
           <>
             <DetailRow label="路径拼接">
-              {endpoint.upstreamPathMode === "strip" ? "剥离上游前缀" : "保留请求路径"}
+              {tunnel.upstreamPathMode === "strip" ? "剥离上游前缀" : "保留请求路径"}
             </DetailRow>
             <DetailRow label="自定义请求头">
-              {endpoint.headerNames.length === 0 ? (
+              {tunnel.headerNames.length === 0 ? (
                 "无"
               ) : (
                 <span className="flex flex-wrap gap-1">
-                  {endpoint.headerNames.map((name) => (
+                  {tunnel.headerNames.map((name) => (
                     <Badge
                       key={name}
                       variant="outline"
@@ -351,17 +352,17 @@ function OverviewTab({
         ) : null}
         <DetailRow label="带宽">
           <span className="flex flex-wrap items-center gap-2">
-            <BandwidthBadge endpoint={endpoint} />
-            {endpoint.bandwidthMode === "elastic" ? (
+            <BandwidthBadge tunnel={tunnel} />
+            {tunnel.bandwidthMode === "elastic" ? (
               <span className="text-xs text-muted-foreground">
                 共享池 {formatBandwidth(pool?.elasticPoolKbps)}，权重和 {pool?.elasticWeightTotal}
               </span>
             ) : null}
           </span>
         </DetailRow>
-        <DetailRow label="过期">{expiresLabel(endpoint.expiresAt)}</DetailRow>
+        <DetailRow label="过期">{expiresLabel(tunnel.expiresAt)}</DetailRow>
         <DetailRow label="最近连接">
-          {endpoint.lastSeenAt ? formatRelative(endpoint.lastSeenAt) : "尚未连接"}
+          {tunnel.lastSeenAt ? formatRelative(tunnel.lastSeenAt) : "尚未连接"}
         </DetailRow>
       </dl>
 
@@ -370,26 +371,26 @@ function OverviewTab({
         <dl className="grid gap-x-4 gap-y-2 text-xs sm:grid-cols-[6rem_minmax(0,1fr)]">
           <dt className="text-muted-foreground">协议（frp 代理类型）</dt>
           <dd>
-            <EndpointProtocolBadge protocol={endpoint.protocol} />
+            <TunnelProtocolBadge protocol={tunnel.protocol} />
           </dd>
-          {endpoint.frpc ? (
+          {tunnel.frpc ? (
             <>
               <dt className="text-muted-foreground">代理名（proxy）</dt>
-              <dd className="break-all font-mono">{endpoint.frpc.proxyName}</dd>
+              <dd className="break-all font-mono">{tunnel.frpc.proxyName}</dd>
               <dt className="text-muted-foreground">子域根（subdomainHost）</dt>
-              <dd className="break-all font-mono">{endpoint.frpc.subdomainHost}</dd>
+              <dd className="break-all font-mono">{tunnel.frpc.subdomainHost}</dd>
             </>
           ) : null}
           <dt className="text-muted-foreground">创建时间</dt>
-          <dd>{formatDateTime(endpoint.createdAt)}</dd>
-          {endpoint.revokedAt ? (
+          <dd>{formatDateTime(tunnel.createdAt)}</dd>
+          {tunnel.revokedAt ? (
             <>
               <dt className="text-muted-foreground">停用时间</dt>
-              <dd>{formatDateTime(endpoint.revokedAt)}</dd>
+              <dd>{formatDateTime(tunnel.revokedAt)}</dd>
             </>
           ) : null}
-          <dt className="text-muted-foreground">接入点 ID</dt>
-          <dd className="break-all font-mono">{endpoint.id}</dd>
+          <dt className="text-muted-foreground">隧道 ID</dt>
+          <dd className="break-all font-mono">{tunnel.id}</dd>
         </dl>
       </div>
     </div>
@@ -401,44 +402,44 @@ function OverviewTab({
 // ---------------------------------------------------------------------------
 
 function ConnectionTab({
-  endpoint,
+  tunnel,
   options,
   onRotated,
 }: {
-  endpoint: Endpoint;
-  options: EndpointsOptions | undefined;
-  onRotated: (result: RotateEndpointTokenResponse) => void;
+  tunnel: Tunnel;
+  options: TunnelsOptions | undefined;
+  onRotated: (result: RotateTunnelTokenResponse) => void;
 }) {
-  if (endpoint.mode === "proxy") {
-    return <ProxyConnection endpoint={endpoint} />;
+  if (tunnel.mode === "proxy") {
+    return <ProxyConnection tunnel={tunnel} />;
   }
   return (
     <TunnelConnection
-      key={endpoint.id}
-      endpoint={endpoint}
+      key={tunnel.id}
+      tunnel={tunnel}
       options={options}
       onRotated={onRotated}
     />
   );
 }
 
-function ProxyConnection({ endpoint }: { endpoint: Endpoint }) {
+function ProxyConnection({ tunnel }: { tunnel: Tunnel }) {
   return (
     <div className="flex flex-col gap-4">
       <dl className="flex flex-col gap-3">
         <DetailRow label="上游地址">
-          <span className="font-mono text-xs">{endpoint.targetUrl ?? "—"}</span>
+          <span className="font-mono text-xs">{tunnel.targetUrl ?? "—"}</span>
         </DetailRow>
         <DetailRow label="路径拼接">
-          {endpoint.upstreamPathMode === "strip" ? "剥离上游前缀" : "保留请求路径"}
+          {tunnel.upstreamPathMode === "strip" ? "剥离上游前缀" : "保留请求路径"}
         </DetailRow>
         <DetailRow label="自定义请求头名称">
-          {endpoint.headerNames.length === 0 ? "无" : endpoint.headerNames.join("、")}
+          {tunnel.headerNames.length === 0 ? "无" : tunnel.headerNames.join("、")}
         </DetailRow>
       </dl>
       <Alert>
         <KeyRoundIcon />
-        <AlertTitle>代理接入点没有令牌</AlertTitle>
+        <AlertTitle>代理隧道没有令牌</AlertTitle>
         <AlertDescription>
           代理由 Hive 直接转发，不需要客户端配置。自定义请求头的值加密保存且不回显；
           如需修改请到「编辑」页整体替换。
@@ -449,24 +450,24 @@ function ProxyConnection({ endpoint }: { endpoint: Endpoint }) {
 }
 
 function TunnelConnection({
-  endpoint,
+  tunnel,
   options,
   onRotated,
 }: {
-  endpoint: Endpoint;
-  options: EndpointsOptions | undefined;
-  onRotated: (result: RotateEndpointTokenResponse) => void;
+  tunnel: Tunnel;
+  options: TunnelsOptions | undefined;
+  onRotated: (result: RotateTunnelTokenResponse) => void;
 }) {
-  const rotate = useRotateEndpointToken();
-  const credentials = useEndpointCredentials();
+  const rotate = useRotateTunnelToken();
+  const credentials = useTunnelCredentials();
   const [confirmOpen, setConfirmOpen] = useState(false);
-  const [payload, setPayload] = useState<EndpointCredentialsResponse | null>(null);
+  const [payload, setPayload] = useState<TunnelCredentialsResponse | null>(null);
   const [revealed, setRevealed] = useState(false);
-  const frpc = endpoint.frpc;
-  const fqdn = frpc?.fqdn ?? endpoint.fqdn;
+  const frpc = tunnel.frpc;
+  const fqdn = frpc?.fqdn ?? tunnel.fqdn;
 
   const reveal = () => {
-    credentials.mutate(endpoint.id, {
+    credentials.mutate(tunnel.id, {
       onSuccess: (result) => {
         setPayload(result);
         setRevealed(false);
@@ -474,18 +475,47 @@ function TunnelConnection({
     });
   };
 
-  const errorView = credentials.error ? endpointErrorInfo(credentials.error) : null;
+  const errorView = credentials.error ? tunnelErrorInfo(credentials.error) : null;
   const notRevealable =
     credentials.error instanceof ApiError &&
     credentials.error.code === "E_CREDENTIAL_NOT_REVEALABLE";
 
   return (
     <div className="flex flex-col gap-4">
+      {/* 一等方式：一条 CLI 命令直连（进程内 frp client），无需安装 frpc；命令不含令牌。 */}
+      <section
+        aria-label="连接命令"
+        className="flex flex-col gap-2 rounded-lg border bg-muted/20 p-3"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="text-sm font-medium">用一条命令直连</span>
+          <CopyButton
+            value={tunnelConnectCommand(tunnel.id)}
+            label="复制连接命令"
+            size="xs"
+            variant="outline"
+            showLabel
+          />
+        </div>
+        <InputGroup>
+          <InputGroupInput
+            readOnly
+            value={tunnelConnectCommand(tunnel.id)}
+            aria-label="连接命令"
+            className="font-mono"
+          />
+        </InputGroup>
+        <p className="text-xs text-muted-foreground">
+          hive 在进程内运行与生产 frps 同版本的官方 frp client；令牌只在内存里，不落盘、不打印。
+          本机目标不同就加 <code className="font-mono">--local-port</code>。Ctrl-C 断开。
+        </p>
+      </section>
+
       <dl className="flex flex-col gap-3">
         <DetailRow label="客户端">
           <span className="flex flex-wrap items-center gap-2">
-            <EndpointClientBadge endpoint={endpoint} />
-            <span className="text-xs text-muted-foreground">本机运行 frpc 主动连接 Hive</span>
+            <TunnelClientBadge tunnel={tunnel} />
+            <span className="text-xs text-muted-foreground">hive 内置 frp client（frpc 备用）</span>
           </span>
         </DetailRow>
         <DetailRow label="frps 服务器">
@@ -497,19 +527,19 @@ function TunnelConnection({
           <span className="font-mono text-xs">{fqdn}</span>
         </DetailRow>
         <DetailRow label="子域（subdomain）">
-          <span className="font-mono text-xs">{frpc?.subdomain ?? endpoint.label}</span>
+          <span className="font-mono text-xs">{frpc?.subdomain ?? tunnel.label}</span>
         </DetailRow>
         <DetailRow label="代理名（proxy）">
           <span className="font-mono text-xs">{frpc?.proxyName ?? "—"}</span>
         </DetailRow>
         <DetailRow label="本地目标">
           <span className="font-mono text-xs">
-            {frpc ? `${frpc.targetHost}:${frpc.targetPort}` : endpointTargetText(endpoint)}
+            {frpc ? `${frpc.targetHost}:${frpc.targetPort}` : tunnelTargetText(tunnel)}
           </span>
         </DetailRow>
-        {endpoint.protocol === "tcp" ? (
+        {tunnel.protocol === "tcp" ? (
           <DetailRow label="公网端口">
-            {endpoint.remotePort ?? "待分配（Wave 1b）"}
+            {tunnel.remotePort ?? "待分配（Wave 1b）"}
           </DetailRow>
         ) : null}
       </dl>
@@ -528,7 +558,7 @@ function TunnelConnection({
         {!payload ? (
           <>
             <p className="text-sm text-muted-foreground">
-              令牌默认打码；点「查看」时服务端会解密并记录一次审计（endpoint.credentials.reveal）。
+              令牌默认打码；点「查看」时服务端会解密并记录一次审计（tunnel.credentials.reveal）。
             </p>
             <Button variant="outline" onClick={reveal} disabled={credentials.isPending}>
               {credentials.isPending ? (
@@ -543,7 +573,7 @@ function TunnelConnection({
           <>
             <Field>
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <FieldLabel htmlFor="endpoint-token">隧道令牌</FieldLabel>
+                <FieldLabel htmlFor="tunnel-token">隧道令牌</FieldLabel>
                 <div className="flex items-center gap-1">
                   <Button
                     variant="ghost"
@@ -568,7 +598,7 @@ function TunnelConnection({
               </div>
               <InputGroup>
                 <InputGroupInput
-                  id="endpoint-token"
+                  id="tunnel-token"
                   readOnly
                   value={revealed ? payload.token : TOKEN_MASK}
                   aria-label="隧道令牌"
@@ -576,19 +606,19 @@ function TunnelConnection({
                 />
               </InputGroup>
               <FieldDescription>
-                令牌等同接入凭据：拿到即可连入你的公网地址，请通过安全渠道传播。
+                令牌等同隧道凭据：拿到即可连入你的公网地址，请通过安全渠道传播。
               </FieldDescription>
             </Field>
 
             <Field>
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <FieldLabel htmlFor="endpoint-frpc-toml">frpc 配置</FieldLabel>
+                <FieldLabel htmlFor="tunnel-frpc-toml">frpc 配置</FieldLabel>
                 <div className="flex items-center gap-1">
                   <Button
                     variant="ghost"
                     size="xs"
                     onClick={() =>
-                      downloadTextFile(frpcFileName(endpoint.label), payload.frpcToml)
+                      downloadTextFile(frpcFileName(tunnel.label), payload.frpcToml)
                     }
                   >
                     <DownloadIcon data-icon="inline-start" />
@@ -604,7 +634,7 @@ function TunnelConnection({
                 </div>
               </div>
               <Textarea
-                id="endpoint-frpc-toml"
+                id="tunnel-frpc-toml"
                 readOnly
                 rows={14}
                 value={payload.frpcToml}
@@ -612,7 +642,8 @@ function TunnelConnection({
                 className="max-h-64 overflow-y-auto font-mono"
               />
               <FieldDescription>
-                保存为 {frpcFileName(endpoint.label)} 并用本机 frpc 启动；改完带宽或目标后需重启 frpc 生效。
+                frpc 为备用路径：保存为 {frpcFileName(tunnel.label)} 并用官方 frpc 启动；日常直连用上面的
+                `hive tunnels connect`。改完带宽或目标后需重连生效。
               </FieldDescription>
             </Field>
           </>
@@ -624,7 +655,7 @@ function TunnelConnection({
             <AlertDescription>
               <p>{errorView.message}</p>
               {errorView.action ? <p className="mt-1">{errorView.action}</p> : null}
-              {notRevealable && endpoint.status === "active" ? (
+              {notRevealable && tunnel.status === "active" ? (
                 <p className="mt-2">
                   可以直接在下方轮换令牌：新令牌立即可读，旧令牌同时失效。
                 </p>
@@ -633,7 +664,7 @@ function TunnelConnection({
           </Alert>
         ) : (
           <p className="text-xs text-muted-foreground">
-            每次成功查看都会写入审计（操作人、时间、接入点）。已停用的接入点仍可读取配置，只是公网路由已关闭。
+            每次成功查看都会写入审计（操作人、时间、隧道）。已停用的隧道仍可读取配置，只是公网路由已关闭。
           </p>
         )}
       </section>
@@ -641,13 +672,13 @@ function TunnelConnection({
       <Button
         variant="outline"
         onClick={() => setConfirmOpen(true)}
-        disabled={endpoint.status !== "active" || rotate.isPending}
+        disabled={tunnel.status !== "active" || rotate.isPending}
       >
         {rotate.isPending ? <Spinner data-icon="inline-start" /> : <RefreshCcwIcon data-icon="inline-start" />}
         轮换隧道令牌
       </Button>
-      {endpoint.status !== "active" ? (
-        <p className="text-xs text-muted-foreground">只有生效中的隧道接入点可以轮换令牌。</p>
+      {tunnel.status !== "active" ? (
+        <p className="text-xs text-muted-foreground">只有生效中的隧道可以轮换令牌。</p>
       ) : null}
 
       <ConfirmDestructive
@@ -658,7 +689,7 @@ function TunnelConnection({
         confirmLabel="轮换令牌"
         pending={rotate.isPending}
         onConfirm={() => {
-          rotate.mutate(endpoint.id, {
+          rotate.mutate(tunnel.id, {
             onSuccess: (result) => {
               setConfirmOpen(false);
               /* 旧 payload 立即作废：否则停留在本页会继续显示/可复制已失效的旧令牌。 */
@@ -679,76 +710,76 @@ function TunnelConnection({
 // ---------------------------------------------------------------------------
 
 function EditTab({
-  endpoint,
+  tunnel,
   options,
   onSaved,
 }: {
-  endpoint: Endpoint;
-  options: EndpointsOptions | undefined;
+  tunnel: Tunnel;
+  options: TunnelsOptions | undefined;
   onSaved: () => void;
 }) {
-  const update = useUpdateEndpoint();
-  const [protocol, setProtocol] = useState<EndpointProtocol>(endpoint.protocol);
-  const [targetUrl, setTargetUrl] = useState(endpoint.targetUrl ?? "");
-  const [pathMode, setPathMode] = useState<EndpointPathMode>(endpoint.upstreamPathMode);
-  const [targetHost, setTargetHost] = useState(endpoint.targetHost ?? "");
-  const [targetPort, setTargetPort] = useState(String(endpoint.targetPort ?? ""));
-  const [bandwidthMode, setBandwidthMode] = useState<EndpointBandwidthMode>(
-    endpoint.bandwidthMode,
+  const update = useUpdateTunnel();
+  const [protocol, setProtocol] = useState<TunnelProtocol>(tunnel.protocol);
+  const [targetUrl, setTargetUrl] = useState(tunnel.targetUrl ?? "");
+  const [pathMode, setPathMode] = useState<TunnelPathMode>(tunnel.upstreamPathMode);
+  const [targetHost, setTargetHost] = useState(tunnel.targetHost ?? "");
+  const [targetPort, setTargetPort] = useState(String(tunnel.targetPort ?? ""));
+  const [bandwidthMode, setBandwidthMode] = useState<TunnelBandwidthMode>(
+    tunnel.bandwidthMode,
   );
-  const [bandwidthKbps, setBandwidthKbps] = useState(endpoint.bandwidthKbps);
-  const [bandwidthWeight, setBandwidthWeight] = useState(endpoint.bandwidthWeight);
+  const [bandwidthKbps, setBandwidthKbps] = useState(tunnel.bandwidthKbps);
+  const [bandwidthWeight, setBandwidthWeight] = useState(tunnel.bandwidthWeight);
   const [expiryMode, setExpiryMode] = useState<"never" | "at">(
-    endpoint.expiresAt ? "at" : "never",
+    tunnel.expiresAt ? "at" : "never",
   );
-  const [expiresAtLocal, setExpiresAtLocal] = useState(localInputFromIso(endpoint.expiresAt));
+  const [expiresAtLocal, setExpiresAtLocal] = useState(localInputFromIso(tunnel.expiresAt));
   const [replaceHeaders, setReplaceHeaders] = useState(false);
   const [headerRows, setHeaderRows] = useState<HeaderRow[]>([]);
   const [fieldError, setFieldError] = useState<string | null>(null);
   const [serverError, setServerError] = useState<unknown>(null);
 
   useEffect(() => {
-    setProtocol(endpoint.protocol);
-    setTargetUrl(endpoint.targetUrl ?? "");
-    setPathMode(endpoint.upstreamPathMode);
-    setTargetHost(endpoint.targetHost ?? "");
-    setTargetPort(String(endpoint.targetPort ?? ""));
-    setBandwidthMode(endpoint.bandwidthMode);
-    setBandwidthKbps(endpoint.bandwidthKbps);
-    setBandwidthWeight(endpoint.bandwidthWeight);
-    setExpiryMode(endpoint.expiresAt ? "at" : "never");
-    setExpiresAtLocal(localInputFromIso(endpoint.expiresAt));
+    setProtocol(tunnel.protocol);
+    setTargetUrl(tunnel.targetUrl ?? "");
+    setPathMode(tunnel.upstreamPathMode);
+    setTargetHost(tunnel.targetHost ?? "");
+    setTargetPort(String(tunnel.targetPort ?? ""));
+    setBandwidthMode(tunnel.bandwidthMode);
+    setBandwidthKbps(tunnel.bandwidthKbps);
+    setBandwidthWeight(tunnel.bandwidthWeight);
+    setExpiryMode(tunnel.expiresAt ? "at" : "never");
+    setExpiresAtLocal(localInputFromIso(tunnel.expiresAt));
     setReplaceHeaders(false);
     setHeaderRows([]);
     setFieldError(null);
     setServerError(null);
   }, [
-    endpoint.id,
-    endpoint.protocol,
-    endpoint.targetUrl,
-    endpoint.upstreamPathMode,
-    endpoint.targetHost,
-    endpoint.targetPort,
-    endpoint.bandwidthMode,
-    endpoint.bandwidthKbps,
-    endpoint.bandwidthWeight,
-    endpoint.expiresAt,
+    tunnel.id,
+    tunnel.protocol,
+    tunnel.targetUrl,
+    tunnel.upstreamPathMode,
+    tunnel.targetHost,
+    tunnel.targetPort,
+    tunnel.bandwidthMode,
+    tunnel.bandwidthKbps,
+    tunnel.bandwidthWeight,
+    tunnel.expiresAt,
   ]);
 
-  const protocols = endpoint.mode === "tunnel" ? tunnelProtocols(options ?? {}) : [];
+  const protocols = tunnel.mode === "tunnel" ? tunnelProtocols(options ?? {}) : [];
   const pool = options ? poolFromOptions(options) : null;
-  /* 编辑态可预留上限＝账号剩余 + 本接入点当前固定预留（正在被自己占用的那部分不算被别的对象占了）。 */
+  /* 编辑态可预留上限＝账号剩余 + 本隧道当前固定预留（正在被自己占用的那部分不算被别的对象占了）。 */
   const ownFixed =
-    endpoint.status === "active" && endpoint.bandwidthMode === "fixed"
-      ? endpoint.bandwidthKbps
+    tunnel.status === "active" && tunnel.bandwidthMode === "fixed"
+      ? tunnel.bandwidthKbps
       : 0;
   const availableForEdit = (options?.availableKbps ?? 0) + ownFixed;
   const bandwidthMax = Math.min(
-    options?.maxBandwidthKbps ?? endpoint.bandwidthKbps,
-    Math.max(availableForEdit, options?.minBandwidthKbps ?? endpoint.bandwidthKbps),
+    options?.maxBandwidthKbps ?? tunnel.bandwidthKbps,
+    Math.max(availableForEdit, options?.minBandwidthKbps ?? tunnel.bandwidthKbps),
   );
 
-  const errorView = serverError ? endpointErrorInfo(serverError) : null;
+  const errorView = serverError ? tunnelErrorInfo(serverError) : null;
 
   const submit = () => {
     setFieldError(null);
@@ -756,7 +787,7 @@ function EditTab({
 
     /* options 缺失（带宽池接口失败）时仍允许保存非带宽字段，与就地文案一致；
        带宽字段整组省略，避免用未校验的本地值覆盖服务端。 */
-    const input: UpdateEndpointInput = options
+    const input: UpdateTunnelInput = options
       ? {
           bandwidthMode,
           ...(bandwidthMode === "fixed"
@@ -800,7 +831,7 @@ function EditTab({
       input.expiresAt = null;
     }
 
-    if (endpoint.mode === "proxy") {
+    if (tunnel.mode === "proxy") {
       if (!/^https?:\/\//i.test(targetUrl.trim())) {
         setFieldError("上游地址须以 http:// 或 https:// 开头");
         return;
@@ -832,13 +863,13 @@ function EditTab({
     }
 
     update.mutate(
-      { id: endpoint.id, input },
+      { id: tunnel.id, input },
       {
         onSuccess: (result) => {
           toast.success(
             result.clientRestartRequired
               ? "已保存；重启 frpc 后按新配置生效"
-              : "接入点已更新",
+              : "隧道已更新",
           );
           onSaved();
         },
@@ -852,7 +883,7 @@ function EditTab({
       <div className="flex flex-col gap-1 rounded-lg bg-muted/40 p-3 text-sm">
         <span className="font-medium">名称与模式不可修改</span>
         <span className="text-muted-foreground">
-          label 决定公网地址（{endpoint.fqdn}），模式决定数据通路；改名或换模式请停用后重建。
+          label 决定公网地址（{tunnel.fqdn}），模式决定数据通路；改名或换模式请停用后重建。
         </span>
       </div>
 
@@ -866,7 +897,7 @@ function EditTab({
         </Alert>
       ) : null}
 
-      {endpoint.mode === "proxy" ? (
+      {tunnel.mode === "proxy" ? (
         <>
           <Field>
             <FieldLabel htmlFor="edit-target-url">上游地址</FieldLabel>
@@ -884,7 +915,7 @@ function EditTab({
             <FieldLegend variant="label">路径拼接</FieldLegend>
             <RadioGroup
               value={pathMode}
-              onValueChange={(value) => setPathMode(value as EndpointPathMode)}
+              onValueChange={(value) => setPathMode(value as TunnelPathMode)}
               className="gap-2"
             >
               {PATH_MODE_OPTIONS.filter((option) =>
@@ -913,7 +944,7 @@ function EditTab({
               <div className="flex flex-col gap-0.5">
                 <FieldLabel htmlFor="edit-replace-headers">替换自定义请求头</FieldLabel>
                 <FieldDescription>
-                  现有名称：{endpoint.headerNames.length === 0 ? "无" : endpoint.headerNames.join("、")}。
+                  现有名称：{tunnel.headerNames.length === 0 ? "无" : tunnel.headerNames.join("、")}。
                   值不回显；打开后保存将整体替换为空集再写入新列表。
                 </FieldDescription>
               </div>
@@ -941,9 +972,9 @@ function EditTab({
               <FieldLabel htmlFor="edit-tunnel-protocol">隧道协议</FieldLabel>
               <Select
                 value={protocol}
-                onValueChange={(value) => setProtocol(value as EndpointProtocol)}
+                onValueChange={(value) => setProtocol(value as TunnelProtocol)}
                 items={protocols.map((item) => ({
-                  label: ENDPOINT_PROTOCOL_LABEL[item],
+                  label: TUNNEL_PROTOCOL_LABEL[item],
                   value: item,
                 }))}
               >
@@ -954,7 +985,7 @@ function EditTab({
                   <SelectGroup>
                     {protocols.map((item) => (
                       <SelectItem key={item} value={item}>
-                        {ENDPOINT_PROTOCOL_LABEL[item]}
+                        {TUNNEL_PROTOCOL_LABEL[item]}
                       </SelectItem>
                     ))}
                   </SelectGroup>
@@ -997,7 +1028,7 @@ function EditTab({
             pool={pool}
             fixedKbps={bandwidthKbps}
             weight={bandwidthWeight}
-            replacingWeight={endpoint.bandwidthMode === "elastic" ? endpoint.bandwidthWeight : null}
+            replacingWeight={tunnel.bandwidthMode === "elastic" ? tunnel.bandwidthWeight : null}
           />
           {bandwidthMode === "fixed" ? (
             <FixedBandwidthField
@@ -1016,7 +1047,7 @@ function EditTab({
               options={options}
               pool={pool}
               replacingWeight={
-                endpoint.bandwidthMode === "elastic" ? endpoint.bandwidthWeight : null
+                tunnel.bandwidthMode === "elastic" ? tunnel.bandwidthWeight : null
               }
             />
           )}
@@ -1024,12 +1055,12 @@ function EditTab({
             pool={pool}
             next={{ mode: bandwidthMode, fixedKbps: bandwidthKbps, weight: bandwidthWeight }}
             current={{
-              mode: endpoint.bandwidthMode,
-              fixedKbps: endpoint.bandwidthKbps,
-              weight: endpoint.bandwidthWeight,
+              mode: tunnel.bandwidthMode,
+              fixedKbps: tunnel.bandwidthKbps,
+              weight: tunnel.bandwidthWeight,
             }}
           />
-          {endpoint.bandwidthMode !== bandwidthMode ? (
+          {tunnel.bandwidthMode !== bandwidthMode ? (
             <Alert>
               <KeyRoundIcon />
               <AlertTitle>切换分配模式</AlertTitle>
@@ -1081,53 +1112,53 @@ function EditTab({
         </Alert>
       ) : null}
 
-      <Button onClick={submit} disabled={update.isPending || endpoint.status === "revoked"}>
+      <Button onClick={submit} disabled={update.isPending || tunnel.status === "revoked"}>
         {update.isPending ? <Spinner data-icon="inline-start" /> : null}
         保存修改
       </Button>
-      {endpoint.status === "revoked" ? (
-        <p className="text-xs text-muted-foreground">已停用的接入点不能修改，请新建。</p>
+      {tunnel.status === "revoked" ? (
+        <p className="text-xs text-muted-foreground">已停用的隧道不能修改，请新建。</p>
       ) : null}
     </FieldGroup>
   );
 }
 
 function RevokeAction({
-  endpoint,
+  tunnel,
   onRevoked,
 }: {
-  endpoint: Endpoint;
+  tunnel: Tunnel;
   onRevoked: () => void;
 }) {
-  const revoke = useRevokeEndpoint();
+  const revoke = useRevokeTunnel();
   const [open, setOpen] = useState(false);
-  if (endpoint.status !== "active") return null;
+  if (tunnel.status !== "active") return null;
 
   return (
     <>
       <Button variant="destructive" size="sm" onClick={() => setOpen(true)}>
         <Trash2Icon data-icon="inline-start" />
-        停用接入点
+        停用隧道
       </Button>
       <ConfirmDestructive
         open={open}
         onOpenChange={setOpen}
-        title="停用接入点？"
+        title="停用隧道？"
         description={
           <>
-            将立即停止「{endpoint.fqdn}」的公网路由；隧道令牌同时失效，正在运行的 frpc
+            将立即停止「{tunnel.fqdn}」的公网路由；隧道令牌同时失效，正在运行的 frpc
             会断开。记录保留供审计，此操作不可撤销（需要恢复请新建）。
           </>
         }
-        confirmLabel="停用接入点"
-        confirmWord={endpoint.label}
+        confirmLabel="停用隧道"
+        confirmWord={tunnel.label}
         confirmWordHint="键入 label（区分大小写）；停用后不可撤销。"
         pending={revoke.isPending}
         onConfirm={() => {
-          revoke.mutate(endpoint.id, {
+          revoke.mutate(tunnel.id, {
             onSuccess: (result) => {
               setOpen(false);
-              toast.success(result.revoked ? `已停用 ${endpoint.label}` : "该接入点此前已停用");
+              toast.success(result.revoked ? `已停用 ${tunnel.label}` : "该隧道此前已停用");
               onRevoked();
             },
             onError: (error) => toast.error(errorMessage(error)),

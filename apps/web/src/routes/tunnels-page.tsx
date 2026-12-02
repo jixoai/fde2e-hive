@@ -1,12 +1,12 @@
-// FDE2E Hive web —— 接入点 /endpoints（域名 + 通道合并后的单一资源）
+// FDE2E Hive web —— 隧道 /tunnels（域名 + 通道合并后的单一资源）
 //
 // 形态：PageHeader + 配额带（额度/TURN 预留）→ Toolbar（搜索/状态/模式/admin 账号）→
 // 官方 Table（行高 53、表头 40、sticky 操作列）或 390 卡片列表 → 服务端分页。
 // 五态齐全：加载骨架与表格同形、空态带创建主操作、错误可重试、无权限就地说明、成功行内/ toast。
 //
-// 数据契约：`GET/POST /api/endpoints`、`/api/endpoints/options`、`/api/endpoints/bandwidth`、
-// `PATCH /api/endpoints/{id}`、`POST .../revoke|rotate-token`（见 server/internal/httpapi/
-// resources_endpoints.go）。筛选与分页全部进 URL（可分享/刷新保真）。
+// 数据契约：`GET/POST /api/tunnels`、`/api/tunnels/options`、`/api/tunnels/bandwidth`、
+// `PATCH /api/tunnels/{id}`、`POST .../revoke|rotate-token`（见 server/internal/httpapi/
+// resources_tunnels.go）。筛选与分页全部进 URL（可分享/刷新保真）。
 import { useState } from "react";
 import {
   CableIcon,
@@ -71,40 +71,40 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { useIsMobile } from "@/hooks/use-mobile";
-import { ApiError, type CreateEndpointResponse, type Endpoint, type EndpointMode, type EndpointStatus, type RotateEndpointTokenResponse } from "@/lib/api";
+import { ApiError, type CreateTunnelResponse, type Tunnel, type TunnelMode, type TunnelStatus, type RotateTunnelTokenResponse } from "@/lib/api";
 import {
-  endpointBandwidthText,
-  endpointEffectiveKbps,
-  endpointPublicAddress,
-  endpointTargetText,
+  tunnelBandwidthText,
+  tunnelEffectiveKbps,
+  tunnelPublicAddress,
+  tunnelTargetText,
   expiresLabel,
   frpcFileName,
-  hasEndpointCredentialPayload,
+  hasTunnelCredentialPayload,
   isOpenableAddress,
-} from "@/lib/endpoints";
+} from "@/lib/tunnels";
 import { downloadTextFile } from "@/lib/download";
 import { errorMessage } from "@/lib/errors";
 import { formatDateTime, formatRelative } from "@/lib/format";
 import {
   useAdminAccounts,
-  useEndpointBandwidth,
-  useEndpoints,
-  useEndpointsOptions,
-  useRevokeEndpoint,
-  useRotateEndpointToken,
+  useTunnelBandwidth,
+  useTunnels,
+  useTunnelsOptions,
+  useRevokeTunnel,
+  useRotateTunnelToken,
 } from "@/lib/hooks";
 import { useListQueryState, useResetPageOnChange } from "@/lib/list-params";
 import { useScope } from "@/lib/scope";
-import { EndpointCreateSheet } from "@/routes/endpoints/endpoint-create-sheet";
-import { EndpointDetailSheet } from "@/routes/endpoints/endpoint-detail-sheet";
-import { EndpointsQuotaBand } from "@/routes/endpoints/endpoints-quota-band";
-import { BandwidthBadge } from "@/routes/endpoints/endpoint-bandwidth";
+import { TunnelCreateSheet } from "@/routes/tunnels/tunnel-create-sheet";
+import { TunnelDetailSheet } from "@/routes/tunnels/tunnel-detail-sheet";
+import { TunnelsQuotaBand } from "@/routes/tunnels/tunnel-quota-band";
+import { BandwidthBadge } from "@/routes/tunnels/tunnel-bandwidth";
 import {
-  EndpointClientBadge,
-  EndpointModeBadge,
-  EndpointStatusBadge,
-  EndpointTargetCell,
-} from "@/routes/endpoints/endpoint-shared";
+  TunnelClientBadge,
+  TunnelModeBadge,
+  TunnelStatusBadge,
+  TunnelTargetCell,
+} from "@/routes/tunnels/tunnel-shared";
 
 const STATUS_VALUES = ["active", "revoked", "expired"] as const;
 
@@ -113,19 +113,19 @@ const STICKY_ACTIONS_CELL = "sticky right-0 border-l bg-surface-card group-hover
 
 type SecretState = {
   kind: "created" | "rotated";
-  result: CreateEndpointResponse | RotateEndpointTokenResponse;
+  result: CreateTunnelResponse | RotateTunnelTokenResponse;
 };
 
-export function EndpointsPage() {
+export function TunnelsPage() {
   const isMobile = useIsMobile();
   const { scope, isAdmin, setScope } = useScope();
   const [params, setParams] = useSearchParams();
 
-  const list = useListQueryState({ basePath: "/endpoints", statusValues: STATUS_VALUES, searchable: true });
+  const list = useListQueryState({ basePath: "/tunnels", statusValues: STATUS_VALUES, searchable: true });
   useResetPageOnChange(scope, list.setPage);
 
   const rawMode = params.get("mode");
-  const mode: EndpointMode | "all" =
+  const mode: TunnelMode | "all" =
     rawMode === "proxy" || rawMode === "tunnel" ? rawMode : "all";
   const userId = isAdmin ? (params.get("userId") ?? "") : "";
 
@@ -134,7 +134,7 @@ export function EndpointsPage() {
   const all = isAdmin && (allParam === null ? scope === "all" : allParam === "true");
   const effectiveUserId = all ? userId : "";
 
-  const query = useEndpoints({
+  const query = useTunnels({
     page: list.page,
     pageSize: list.pageSize,
     status: list.status,
@@ -143,29 +143,29 @@ export function EndpointsPage() {
     all,
     userId: effectiveUserId,
   });
-  const options = useEndpointsOptions();
-  const bandwidth = useEndpointBandwidth();
+  const options = useTunnelsOptions();
+  const bandwidth = useTunnelBandwidth();
   const adminAccounts = useAdminAccounts({ page: 1, pageSize: 50, search: "" }, isAdmin && all);
 
   const items = query.data?.items ?? [];
   const total = query.data?.total ?? 0;
-  /* 池子「空闲」需要把全部生效弹性份额汇总；列表分页时无法汇总 → 传 null（UI 明说随接入点变化）。 */
+  /* 池子「空闲」需要把全部生效弹性份额汇总；列表分页时无法汇总 → 传 null（UI 明说随隧道变化）。 */
   const claimedElasticKbps =
     query.data && items.length >= query.data.total
       ? items
-          .filter((endpoint) => endpoint.bandwidthMode === "elastic" && endpoint.status === "active")
-          .reduce((sum, endpoint) => sum + endpointEffectiveKbps(endpoint), 0)
+          .filter((tunnel) => tunnel.bandwidthMode === "elastic" && tunnel.status === "active")
+          .reduce((sum, tunnel) => sum + tunnelEffectiveKbps(tunnel), 0)
       : null;
   const forbidden = query.isError && query.error instanceof ApiError && query.error.status === 403;
 
   const [createOpen, setCreateOpen] = useState(false);
   const [detailId, setDetailId] = useState<string | null>(null);
   const [secret, setSecret] = useState<SecretState | null>(null);
-  const [proxyCreated, setProxyCreated] = useState<Endpoint | null>(null);
-  const [revokeTarget, setRevokeTarget] = useState<Endpoint | null>(null);
-  const [rotateTarget, setRotateTarget] = useState<Endpoint | null>(null);
-  const revoke = useRevokeEndpoint();
-  const rotate = useRotateEndpointToken();
+  const [proxyCreated, setProxyCreated] = useState<Tunnel | null>(null);
+  const [revokeTarget, setRevokeTarget] = useState<Tunnel | null>(null);
+  const [rotateTarget, setRotateTarget] = useState<Tunnel | null>(null);
+  const revoke = useRevokeTunnel();
+  const rotate = useRotateTunnelToken();
 
   const patchParams = (patch: Record<string, string | null>) => {
     const next = new URLSearchParams(params);
@@ -185,13 +185,13 @@ export function EndpointsPage() {
     })),
   ];
 
-  const onCreateResult = (result: CreateEndpointResponse) => {
+  const onCreateResult = (result: CreateTunnelResponse) => {
     setCreateOpen(false);
-    if (hasEndpointCredentialPayload(result)) {
+    if (hasTunnelCredentialPayload(result)) {
       setSecret({ kind: "created", result });
     } else {
-      setProxyCreated(result.endpoint);
-      toast.success(`已创建 ${result.endpoint.label}`);
+      setProxyCreated(result.tunnel);
+      toast.success(`已创建 ${result.tunnel.label}`);
     }
     void query.refetch();
     void bandwidth.refetch();
@@ -207,7 +207,7 @@ export function EndpointsPage() {
           <SearchIcon />
         </InputGroupAddon>
         <InputGroupInput
-          aria-label="搜索接入点"
+          aria-label="搜索隧道"
           placeholder="搜索名称 / 地址 / 目标"
           value={list.searchInput}
           onChange={(event) => list.setSearchInput(event.target.value)}
@@ -215,7 +215,7 @@ export function EndpointsPage() {
       </InputGroup>
       <Select
         value={list.status}
-        onValueChange={(value) => list.setStatus(value as EndpointStatus | "all")}
+        onValueChange={(value) => list.setStatus(value as TunnelStatus | "all")}
         items={[
           { label: "全部状态", value: "all" },
           { label: "生效中", value: "active" },
@@ -223,7 +223,7 @@ export function EndpointsPage() {
           { label: "已过期", value: "expired" },
         ]}
       >
-        <SelectTrigger className="w-32" aria-label="筛选接入点状态">
+        <SelectTrigger className="w-32" aria-label="筛选隧道状态">
           <SelectValue placeholder="全部状态" />
         </SelectTrigger>
         <SelectContent>
@@ -266,7 +266,7 @@ export function EndpointsPage() {
                 setScope(checked ? "all" : "mine");
                 patchParams({ all: checked ? "true" : "false", userId: null });
               }}
-              aria-label="查看全部账号的接入点"
+              aria-label="查看全部账号的隧道"
             />
             跨账号查看
           </label>
@@ -276,7 +276,7 @@ export function EndpointsPage() {
               onValueChange={(value) => patchParams({ userId: value === "all" ? null : value })}
               items={accountItems}
             >
-              <SelectTrigger className="w-44" aria-label="按账号筛选接入点">
+              <SelectTrigger className="w-44" aria-label="按账号筛选隧道">
                 <SelectValue placeholder="全部账号" />
               </SelectTrigger>
               <SelectContent>
@@ -313,16 +313,16 @@ export function EndpointsPage() {
     <EmptyState
       className="border-0"
       icon={<GlobeIcon />}
-      title={list.status === "all" && mode === "all" ? "还没有接入点" : "没有匹配的接入点"}
+      title={list.status === "all" && mode === "all" ? "还没有隧道" : "没有匹配的隧道"}
       description={
         list.status === "all" && mode === "all"
-          ? "创建一个接入点：代理线上服务，或把本机服务穿透到公网。"
-          : "调整搜索或筛选条件，或直接创建新的接入点。"
+          ? "创建一个隧道：代理线上服务，或把本机服务穿透到公网。"
+          : "调整搜索或筛选条件，或直接创建新的隧道。"
       }
       action={
         <Button onClick={() => setCreateOpen(true)}>
           <PlusIcon data-icon="inline-start" />
-          创建接入点
+          创建隧道
         </Button>
       }
       secondaryAction={
@@ -344,19 +344,19 @@ export function EndpointsPage() {
         header={
           <div className="flex flex-col gap-4">
             <PageHeader
-              title="接入点"
+              title="隧道"
               description="把公网地址接到你的服务：代理转发线上服务，或把本机服务穿透到公网。"
               actions={
                 !forbidden ? (
                   <Button onClick={() => setCreateOpen(true)}>
                     <PlusIcon data-icon="inline-start" />
-                    创建接入点
+                    创建隧道
                   </Button>
                 ) : undefined
               }
             />
             {!forbidden ? (
-              <EndpointsQuotaBand
+              <TunnelsQuotaBand
                 options={options.data}
                 bandwidth={bandwidth.data}
                 pending={options.isPending || bandwidth.isPending}
@@ -387,14 +387,14 @@ export function EndpointsPage() {
           <ErrorBlock
             error={query.error}
             icon={<KeyRoundIcon />}
-            title="当前账号没有接入点权限"
-            message="接入点读写权限由服务端下发；没有权限时列表、创建与停用都不可用。"
-            hint="联系管理员分配「接入点」能力后再回来；已有接入点不会被此页面影响。"
+            title="当前账号没有隧道权限"
+            message="隧道读写权限由服务端下发；没有权限时列表、创建与停用都不可用。"
+            hint="联系管理员分配「隧道」能力后再回来；已有隧道不会被此页面影响。"
           />
         ) : query.isError ? (
           <ErrorBlock
             error={query.error}
-            title="接入点暂时无法加载"
+            title="隧道暂时无法加载"
             message="列表读取失败；已有公网地址与隧道连接不受影响，可稍后重试。"
             actions={
               <>
@@ -404,7 +404,7 @@ export function EndpointsPage() {
                 </Button>
                 <Button variant="outline" onClick={() => setCreateOpen(true)}>
                   <PlusIcon data-icon="inline-start" />
-                  创建接入点
+                  创建隧道
                 </Button>
               </>
             }
@@ -416,45 +416,45 @@ export function EndpointsPage() {
             emptyView
           ) : (
             <MobileCardList>
-              {items.map((endpoint) => (
-                <Item variant="outline" key={endpoint.id}>
+              {items.map((tunnel) => (
+                <Item variant="outline" key={tunnel.id}>
                   <ItemContent className="min-w-0">
                     <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-                      <ItemTitle className="min-w-0 truncate font-mono">{endpoint.label}</ItemTitle>
-                      <EndpointStatusBadge status={endpoint.status} />
+                      <ItemTitle className="min-w-0 truncate font-mono">{tunnel.label}</ItemTitle>
+                      <TunnelStatusBadge status={tunnel.status} />
                     </div>
                     <ItemDescription>
                       <span className="font-mono text-xs break-words">
-                        {(endpointPublicAddress(endpoint, options.data?.frps) ?? endpoint.fqdn).replace(
+                        {(tunnelPublicAddress(tunnel, options.data?.frps) ?? tunnel.fqdn).replace(
                           /^https?:\/\//,
                           "",
                         )}
                       </span>
                     </ItemDescription>
                     <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
-                      <EndpointModeBadge mode={endpoint.mode} />
-                      <EndpointClientBadge endpoint={endpoint} />
-                      <span className="truncate font-mono">{endpointTargetText(endpoint)}</span>
+                      <TunnelModeBadge mode={tunnel.mode} />
+                      <TunnelClientBadge tunnel={tunnel} />
+                      <span className="truncate font-mono">{tunnelTargetText(tunnel)}</span>
                     </div>
                     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
-                      <BandwidthBadge endpoint={endpoint} />
-                      <span>{expiresLabel(endpoint.expiresAt)}</span>
-                      {all ? <span>{endpoint.username ?? endpoint.userId}</span> : null}
+                      <BandwidthBadge tunnel={tunnel} />
+                      <span>{expiresLabel(tunnel.expiresAt)}</span>
+                      {all ? <span>{tunnel.username ?? tunnel.userId}</span> : null}
                     </div>
                   </ItemContent>
                   <ItemActions>
                     <RowActions
-                      label={`接入点 ${endpoint.label} 的更多操作`}
+                      label={`隧道 ${tunnel.label} 的更多操作`}
                       size="icon-lg"
                     >
-                      <DropdownMenuItem onClick={() => setDetailId(endpoint.id)}>
+                      <DropdownMenuItem onClick={() => setDetailId(tunnel.id)}>
                         <GlobeIcon />
                         查看详情
                       </DropdownMenuItem>
-                      <EndpointMenuItems
-                        endpoint={endpoint}
-                        onRotate={() => setRotateTarget(endpoint)}
-                        onRevoke={() => setRevokeTarget(endpoint)}
+                      <TunnelMenuItems
+                        tunnel={tunnel}
+                        onRotate={() => setRotateTarget(tunnel)}
+                        onRevoke={() => setRevokeTarget(tunnel)}
                       />
                     </RowActions>
                   </ItemActions>
@@ -465,7 +465,7 @@ export function EndpointsPage() {
         ) : (
           <div className="overflow-hidden rounded-lg border">
             <Table className="md:table">
-              <TableCaption className="sr-only">接入点列表</TableCaption>
+              <TableCaption className="sr-only">隧道列表</TableCaption>
               <TableHeader className="bg-muted">
                 <TableRow>
                   <TableHead scope="col">名称</TableHead>
@@ -496,18 +496,18 @@ export function EndpointsPage() {
                 ) : items.length === 0 ? (
                   <TableStateRow columns={all ? 10 : 9}>{emptyView}</TableStateRow>
                 ) : (
-                  items.map((endpoint) => {
-                    const address = endpointPublicAddress(endpoint, options.data?.frps);
+                  items.map((tunnel) => {
+                    const address = tunnelPublicAddress(tunnel, options.data?.frps);
                     return (
-                      <TableRow key={endpoint.id} className="group">
+                      <TableRow key={tunnel.id} className="group">
                         <TableCell>
                           <div className="flex min-w-0 flex-col">
                             {/* 31 字符 label 在 1024 会把表格撑出横向滚动；与地址一样截断并给 title。 */}
                             <span
                               className="max-w-32 truncate font-mono text-sm font-medium xl:max-w-56"
-                              title={endpoint.label}
+                              title={tunnel.label}
                             >
-                              {endpoint.label}
+                              {tunnel.label}
                             </span>
                             {address ? (
                               isOpenableAddress(address) ? (
@@ -537,46 +537,46 @@ export function EndpointsPage() {
                         </TableCell>
                         {all ? (
                           <TableCell className="text-muted-foreground max-2xl:hidden">
-                            {endpoint.username ?? endpoint.userId}
+                            {tunnel.username ?? tunnel.userId}
                           </TableCell>
                         ) : null}
                         <TableCell>
-                          <EndpointModeBadge mode={endpoint.mode} />
+                          <TunnelModeBadge mode={tunnel.mode} />
                         </TableCell>
                         <TableCell>
-                          <EndpointClientBadge endpoint={endpoint} />
+                          <TunnelClientBadge tunnel={tunnel} />
                         </TableCell>
                         <TableCell>
-                          <EndpointTargetCell endpoint={endpoint} />
+                          <TunnelTargetCell tunnel={tunnel} />
                         </TableCell>
                         <TableCell>
                           <span className="xl:hidden">
-                            <BandwidthBadge endpoint={endpoint} compact />
+                            <BandwidthBadge tunnel={tunnel} compact />
                           </span>
                           <span className="max-xl:hidden">
-                            <BandwidthBadge endpoint={endpoint} />
+                            <BandwidthBadge tunnel={tunnel} />
                           </span>
                         </TableCell>
                         <TableCell className="text-muted-foreground max-xl:hidden">
-                          {expiresLabel(endpoint.expiresAt)}
+                          {expiresLabel(tunnel.expiresAt)}
                         </TableCell>
                         <TableCell>
-                          <EndpointStatusBadge status={endpoint.status} />
+                          <TunnelStatusBadge status={tunnel.status} />
                         </TableCell>
                         <TableCell className="text-muted-foreground max-2xl:hidden">
-                          {endpoint.lastSeenAt ? formatRelative(endpoint.lastSeenAt) : "尚未连接"}
+                          {tunnel.lastSeenAt ? formatRelative(tunnel.lastSeenAt) : "尚未连接"}
                         </TableCell>
                         <TableCell className={STICKY_ACTIONS_CELL}>
                           <div className="flex justify-end">
-                            <RowActions label={`接入点 ${endpoint.label} 的更多操作`}>
-                              <DropdownMenuItem onClick={() => setDetailId(endpoint.id)}>
+                            <RowActions label={`隧道 ${tunnel.label} 的更多操作`}>
+                              <DropdownMenuItem onClick={() => setDetailId(tunnel.id)}>
                                 <GlobeIcon />
                                 查看详情
                               </DropdownMenuItem>
-                              <EndpointMenuItems
-                                endpoint={endpoint}
-                                onRotate={() => setRotateTarget(endpoint)}
-                                onRevoke={() => setRevokeTarget(endpoint)}
+                              <TunnelMenuItems
+                                tunnel={tunnel}
+                                onRotate={() => setRotateTarget(tunnel)}
+                                onRevoke={() => setRevokeTarget(tunnel)}
                               />
                             </RowActions>
                           </div>
@@ -591,7 +591,7 @@ export function EndpointsPage() {
         )}
       </ListPageLayout>
 
-      <EndpointCreateSheet
+      <TunnelCreateSheet
         open={createOpen}
         onOpenChange={setCreateOpen}
         options={options.data}
@@ -601,8 +601,8 @@ export function EndpointsPage() {
         onCreated={onCreateResult}
       />
 
-      <EndpointDetailSheet
-        endpointId={detailId}
+      <TunnelDetailSheet
+        tunnelId={detailId}
         options={options.data}
         onOpenChange={(open) => {
           if (!open) setDetailId(null);
@@ -611,7 +611,7 @@ export function EndpointsPage() {
       />
 
       <ProxyCreatedDialog
-        endpoint={proxyCreated}
+        tunnel={proxyCreated}
         onOpenChange={(open) => {
           if (!open) setProxyCreated(null);
         }}
@@ -626,10 +626,10 @@ export function EndpointsPage() {
         onOpenChange={(open) => {
           if (!open) setSecret(null);
         }}
-        title={secret?.kind === "rotated" ? "隧道令牌已轮换" : "隧道接入点已创建"}
-        description="把 frpc 配置保存到本机并启动 frpc，即可让公网访问到本机服务。"
+        title={secret?.kind === "rotated" ? "隧道令牌已轮换" : "隧道已创建"}
+        description="日常直连用 `hive tunnels connect <id>`（无需安装 frpc）；下载 frpc 配置作为备用。"
         alertTitle="令牌与配置之后仍可再次查看"
-        note="已加密保存在服务端：随时可在接入点详情 → 连接配置 再次查看（每次查看都会写入审计）。仍建议现在复制或下载一份，方便离机使用。"
+        note="已加密保存在服务端：随时可在隧道详情 → 连接配置 再次查看（每次查看都会写入审计）。仍建议现在复制或下载一份，方便离机使用。"
         fields={secret ? secretFields(secret, options.data?.frps) : []}
         contentClassName="sm:max-w-2xl"
       >
@@ -638,7 +638,7 @@ export function EndpointsPage() {
             variant="outline"
             onClick={() =>
               downloadTextFile(
-                frpcFileName(secret.result.endpoint.label),
+                frpcFileName(secret.result.tunnel.label),
                 secret.result.frpcToml as string,
               )
             }
@@ -657,7 +657,7 @@ export function EndpointsPage() {
         title="轮换隧道令牌？"
         description={
           <>
-            将立即让「{rotateTarget?.label}」的旧令牌失效，正在运行的 frpc 会断开，需要用新配置重启。
+            将立即让「{rotateTarget?.label}」的旧令牌失效，正在运行的客户端会断开：重新 `hive tunnels connect` 或重启 frpc。
             新令牌立即可用，之后也能在详情「连接配置」再次查看。
           </>
         }
@@ -681,14 +681,14 @@ export function EndpointsPage() {
         onOpenChange={(open) => {
           if (!open) setRevokeTarget(null);
         }}
-        title="停用接入点？"
+        title="停用隧道？"
         description={
           <>
             将立即停止「{revokeTarget?.label}」的公网路由，隧道令牌同时失效；记录保留供审计。
             此操作不可撤销（需要恢复请新建）。
           </>
         }
-        confirmLabel="停用接入点"
+        confirmLabel="停用隧道"
         confirmWord={revokeTarget?.label}
         confirmWordHint="键入 label（区分大小写）；停用后不可撤销。"
         pending={revoke.isPending}
@@ -698,7 +698,7 @@ export function EndpointsPage() {
           revoke.mutate(target.id, {
             onSuccess: (result) => {
               setRevokeTarget(null);
-              toast.success(result.revoked ? `已停用 ${target.label}` : "该接入点此前已停用");
+              toast.success(result.revoked ? `已停用 ${target.label}` : "该隧道此前已停用");
               void query.refetch();
               void bandwidth.refetch();
             },
@@ -710,16 +710,16 @@ export function EndpointsPage() {
   );
 }
 
-function EndpointMenuItems({
-  endpoint,
+function TunnelMenuItems({
+  tunnel,
   onRotate,
   onRevoke,
 }: {
-  endpoint: Endpoint;
+  tunnel: Tunnel;
   onRotate: () => void;
   onRevoke: () => void;
 }) {
-  const address = endpointPublicAddress(endpoint) ?? endpoint.url;
+  const address = tunnelPublicAddress(tunnel) ?? tunnel.url;
   return (
     <>
       <DropdownMenuItem
@@ -730,10 +730,10 @@ function EndpointMenuItems({
         <CopyIcon />
         复制地址
       </DropdownMenuItem>
-      {endpoint.mode === "tunnel" ? (
+      {tunnel.mode === "tunnel" ? (
         <DropdownMenuItem
           onClick={() => {
-            const frpc = endpoint.frpc;
+            const frpc = tunnel.frpc;
             const payload = frpc
               ? [
                   `serverAddr = "${frpc.serverAddr}"`,
@@ -744,7 +744,7 @@ function EndpointMenuItems({
                   `localIP = "${frpc.targetHost}"`,
                   `localPort = ${frpc.targetPort}`,
                 ].join("\n")
-              : `target = "${endpointTargetText(endpoint)}"`;
+              : `target = "${tunnelTargetText(tunnel)}"`;
             void copyToClipboard(payload);
           }}
         >
@@ -754,25 +754,25 @@ function EndpointMenuItems({
       ) : (
         <DropdownMenuItem
           onClick={() => {
-            void copyToClipboard(endpoint.targetUrl ?? endpointTargetText(endpoint));
+            void copyToClipboard(tunnel.targetUrl ?? tunnelTargetText(tunnel));
           }}
         >
           <ExternalLinkIcon />
           复制上游地址
         </DropdownMenuItem>
       )}
-      {endpoint.mode === "tunnel" && endpoint.status === "active" ? (
+      {tunnel.mode === "tunnel" && tunnel.status === "active" ? (
         <DropdownMenuItem onClick={onRotate}>
           <KeyRoundIcon />
           轮换令牌
         </DropdownMenuItem>
       ) : null}
-      {endpoint.status === "active" ? (
+      {tunnel.status === "active" ? (
         <>
           <DropdownMenuSeparator />
           <DropdownMenuItem variant="destructive" onClick={onRevoke}>
             <Trash2Icon />
-            停用接入点
+            停用隧道
           </DropdownMenuItem>
         </>
       ) : null}
@@ -784,8 +784,8 @@ function secretFields(
   secret: SecretState,
   frps: { serverAddr: string } | undefined,
 ) {
-  const endpoint = secret.result.endpoint;
-  const address = endpointPublicAddress(endpoint, frps);
+  const tunnel = secret.result.tunnel;
+  const address = tunnelPublicAddress(tunnel, frps);
   const frpcToml = secret.result.frpcToml;
   const token = secret.result.token;
   return [
@@ -805,36 +805,36 @@ function secretFields(
 }
 
 function ProxyCreatedDialog({
-  endpoint,
+  tunnel,
   onOpenChange,
   onViewDetail,
 }: {
-  endpoint: Endpoint | null;
+  tunnel: Tunnel | null;
   onOpenChange: (open: boolean) => void;
   onViewDetail: (id: string) => void;
 }) {
   return (
-    <Dialog open={endpoint !== null} onOpenChange={onOpenChange}>
+    <Dialog open={tunnel !== null} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-lg">
         <DialogHeader>
-          <DialogTitle>接入点已创建</DialogTitle>
+          <DialogTitle>隧道已创建</DialogTitle>
           <DialogDescription>
             公网地址已就绪；Hive 会把请求转发到你填写的上游服务。
           </DialogDescription>
         </DialogHeader>
-        {endpoint ? (
+        {tunnel ? (
           <div className="flex flex-col gap-3">
             <Alert>
               <GlobeIcon />
               <AlertTitle>现在可以访问</AlertTitle>
               <AlertDescription>
-                <span className="break-all font-mono text-xs">{endpoint.url}</span>
+                <span className="break-all font-mono text-xs">{tunnel.url}</span>
               </AlertDescription>
             </Alert>
-            <CopyableId value={endpoint.url} masked={false} label="复制公网地址" />
+            <CopyableId value={tunnel.url} masked={false} label="复制公网地址" />
             <p className="text-xs text-muted-foreground">
-              创建于 {formatDateTime(endpoint.createdAt)}；带宽{" "}
-              {endpointBandwidthText(endpoint)}；过期：{expiresLabel(endpoint.expiresAt)}。
+              创建于 {formatDateTime(tunnel.createdAt)}；带宽{" "}
+              {tunnelBandwidthText(tunnel)}；过期：{expiresLabel(tunnel.expiresAt)}。
             </p>
           </div>
         ) : null}
@@ -842,7 +842,7 @@ function ProxyCreatedDialog({
           <Button
             variant="outline"
             onClick={() => {
-              if (endpoint) onViewDetail(endpoint.id);
+              if (tunnel) onViewDetail(tunnel.id);
             }}
           >
             查看详情

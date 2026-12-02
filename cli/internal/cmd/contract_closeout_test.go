@@ -21,8 +21,8 @@ func TestDryRunSendsNoRequests(t *testing.T) {
 
 	cases := [][]string{
 		{"--dry-run", "tokens", "list"},
-		{"--dry-run", "endpoints", "bandwidth"},
-		{"--dry-run", "endpoints", "set-turn", "--kbps", "3000"},
+		{"--dry-run", "tunnels", "bandwidth"},
+		{"--dry-run", "tunnels", "set-turn", "--kbps", "3000"},
 		{"--dry-run", "accounts", "create", "--username", "dryalpha", "--display-name", "Dry Alpha"},
 		{"--dry-run", "tokens", "create", "--name", "dry-pat"},
 		{"--dry-run", "api", "GET", "/api/auth/me"},

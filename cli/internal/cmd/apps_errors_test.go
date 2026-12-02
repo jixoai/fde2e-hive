@@ -46,7 +46,7 @@ func TestAppErrorMapping(t *testing.T) {
 			body:         `{"code":"E_NOT_FOUND","message":"issue 不存在"}`,
 			args:         []string{"bugsink", "issue", "OMNI-WEB-404"},
 			wantContains: []string{"issue 不存在", "E_NOT_FOUND", "hive bugsink issues"},
-			wantAbsent:   []string{"hive endpoints list"},
+			wantAbsent:   []string{"hive tunnels list"},
 		},
 		{
 			name:         "skill not found",
@@ -54,7 +54,7 @@ func TestAppErrorMapping(t *testing.T) {
 			body:         `{"code":"E_NOT_FOUND","message":"技能不存在"}`,
 			args:         []string{"skills", "show", "a/b"},
 			wantContains: []string{"技能不存在", "hive skills catalog"},
-			wantAbsent:   []string{"hive endpoints list"},
+			wantAbsent:   []string{"hive tunnels list"},
 		},
 		{
 			name:         "rate limited",

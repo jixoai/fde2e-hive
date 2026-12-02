@@ -169,32 +169,32 @@ func validateNewProxy(content newProxyContent, t *Tunnel, cfg Config) (code, rea
 	switch t.Protocol {
 	case "http":
 		if content.ProxyType != "http" {
-			return "proxy_type", "仅支持 HTTP 类型通道"
+			return "proxy_type", "仅支持 HTTP 类型隧道"
 		}
 		if content.RemotePort != 0 {
-			return "remote_port", "HTTP 通道不支持 remote_port 端口映射"
+			return "remote_port", "HTTP 隧道不支持 remote_port 端口映射"
 		}
 		if content.ProxyName != TunnelProxyName(t.ID) {
-			return "proxy_name_mismatch", "代理名称与通道不匹配"
+			return "proxy_name_mismatch", "代理名称与隧道不匹配"
 		}
 		if content.SubDomain != t.Subdomain {
-			return "subdomain_mismatch", "子域与通道不匹配"
+			return "subdomain_mismatch", "子域与隧道不匹配"
 		}
 		if !cfg.SubdomainAllowed(t.Subdomain) {
 			return "subdomain_not_allowed", "子域不在允许范围"
 		}
 	case "tcp":
 		if content.ProxyType != "tcp" {
-			return "proxy_type", "仅支持 TCP 类型通道"
+			return "proxy_type", "仅支持 TCP 类型隧道"
 		}
 		if content.ProxyName != TunnelProxyName(t.ID) {
-			return "proxy_name_mismatch", "代理名称与通道不匹配"
+			return "proxy_name_mismatch", "代理名称与隧道不匹配"
 		}
 		if t.RemotePort <= 0 || content.RemotePort != t.RemotePort {
-			return "remote_port_mismatch", "remote_port 与接入点分配不一致"
+			return "remote_port_mismatch", "remote_port 与隧道分配不一致"
 		}
 		if strings.TrimSpace(content.SubDomain) != "" {
-			return "subdomain_mismatch", "TCP 通道不支持子域"
+			return "subdomain_mismatch", "TCP 隧道不支持子域"
 		}
 	default:
 		return "protocol_unsupported", "不支持的隧道协议"

@@ -127,12 +127,12 @@ func TestEncryptRejectsInvalidKey(t *testing.T) {
 // token ciphertext), so the two at-rest namespaces cannot be confused.
 func TestTunnelTokenAADIsIndependent(t *testing.T) {
 	key := mustDerive(t, testSecret)
-	const endpointID = "11111111-2222-3333-4444-555555555555"
-	aad := TunnelTokenAAD(endpointID)
-	if string(aad) != endpointID+"\x00\x01tunnel-token" {
+	const tunnelID = "11111111-2222-3333-4444-555555555555"
+	aad := TunnelTokenAAD(tunnelID)
+	if string(aad) != tunnelID+"\x00\x01tunnel-token" {
 		t.Fatalf("TunnelTokenAAD = %q, want the endpoint id + NUL + reserved label", aad)
 	}
-	if bytes.Equal(aad, HeaderAAD(endpointID, "tunnel-token")) {
+	if bytes.Equal(aad, HeaderAAD(tunnelID, "tunnel-token")) {
 		t.Fatal("tunnel-token AAD collides with a header named tunnel-token")
 	}
 
@@ -148,16 +148,16 @@ func TestTunnelTokenAADIsIndependent(t *testing.T) {
 		t.Fatalf("Decrypt = %q, %v", plaintext, err)
 	}
 
-	headerCipher, err := Encrypt(key, []byte("tok_live_secret"), HeaderAAD(endpointID, "x-api-key"))
+	headerCipher, err := Encrypt(key, []byte("tok_live_secret"), HeaderAAD(tunnelID, "x-api-key"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	// A header ciphertext must not open as a token, and a token must not open
 	// as a header value.
-	if _, err := Decrypt(key, headerCipher, TunnelTokenAAD(endpointID)); !errors.Is(err, ErrDecrypt) {
+	if _, err := Decrypt(key, headerCipher, TunnelTokenAAD(tunnelID)); !errors.Is(err, ErrDecrypt) {
 		t.Errorf("header ciphertext as token: error = %v, want ErrDecrypt", err)
 	}
-	if _, err := Decrypt(key, sealed, HeaderAAD(endpointID, "x-api-key")); !errors.Is(err, ErrDecrypt) {
+	if _, err := Decrypt(key, sealed, HeaderAAD(tunnelID, "x-api-key")); !errors.Is(err, ErrDecrypt) {
 		t.Errorf("token ciphertext as header: error = %v, want ErrDecrypt", err)
 	}
 	if _, err := Decrypt(key, sealed, TunnelTokenAAD("11111111-2222-3333-4444-666666666666")); !errors.Is(err, ErrDecrypt) {

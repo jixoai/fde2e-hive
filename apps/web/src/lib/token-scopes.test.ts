@@ -17,8 +17,8 @@ import {
 const BACKEND_WHITELIST = [
   "account:read",
   "audit:read",
-  "endpoints:read",
-  "endpoints:write",
+  "tunnels:read",
+  "tunnels:write",
   "turn:read",
   "tokens:read",
   "tokens:write",
@@ -31,7 +31,7 @@ describe("令牌 scope 适配层", () => {
     expect(TOKEN_SCOPE_SLUGS.every(isTokenScopeSlug)).toBe(true);
     expect(isTokenScopeSlug("webrtc:issue")).toBe(false);
     expect(isTokenScopeSlug("domains:read")).toBe(false);
-    expect(isTokenScopeSlug("endpoints:release")).toBe(false);
+    expect(isTokenScopeSlug("tunnels:release")).toBe(false);
   });
 
   it("risk 只取 read|write：写权限项与 `:write` 后缀严格一致", () => {
@@ -39,7 +39,7 @@ describe("令牌 scope 适配层", () => {
       expect(item.risk).toBe(item.slug.endsWith(":write") ? "write" : "read");
     }
     expect(new Set(TOKEN_WRITE_SCOPES)).toEqual(
-      new Set(["endpoints:write", "tokens:write"]),
+      new Set(["tunnels:write", "tokens:write"]),
     );
     expect(new Set(DEFAULT_TOKEN_SCOPES)).toEqual(
       new Set(BACKEND_WHITELIST.filter((scope) => !scope.endsWith(":write"))),
@@ -55,13 +55,13 @@ describe("令牌 scope 适配层", () => {
   });
 
   it("value 往返不变形：原样提交、不改顺序、不补隐含读写关系", () => {
-    const selection = ["tokens:read", "endpoints:write", "account:read"];
+    const selection = ["tokens:read", "tunnels:write", "account:read"];
     const payload = toTokenScopesPayload(selection);
     expect(payload).toEqual(selection);
     expect(payload).not.toBe(selection);
 
     /* 写权限不会自动带出同名资源的读权限。 */
-    expect(toTokenScopesPayload(["endpoints:write"])).toEqual(["endpoints:write"]);
+    expect(toTokenScopesPayload(["tunnels:write"])).toEqual(["tunnels:write"]);
     expect(toTokenScopesPayload([])).toEqual([]);
   });
 
@@ -78,8 +78,8 @@ describe("令牌 scope 适配层", () => {
 
   it("selectedWriteScopes 只挑出管理类", () => {
     expect(
-      selectedWriteScopes(["account:read", "endpoints:write", "tokens:write", "turn:read"]),
-    ).toEqual(["endpoints:write", "tokens:write"]);
+      selectedWriteScopes(["account:read", "tunnels:write", "tokens:write", "turn:read"]),
+    ).toEqual(["tunnels:write", "tokens:write"]);
     expect(selectedWriteScopes(["account:read"])).toEqual([]);
   });
 });

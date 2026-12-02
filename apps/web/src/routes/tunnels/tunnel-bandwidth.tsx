@@ -14,7 +14,7 @@
 // - `BandwidthImpactPreview` 保存前影响预览（池子变化 + 本人带宽 before → after）。
 //
 // 纪律：全部官方件（Field/RadioGroup/Slider/Input/Badge/Alert）组合；数值来自
-// `lib/endpoints.ts` 纯函数；颜色只用语义令牌，无 hex / 渐变 / 彩色阴影。
+// `lib/tunnels.ts` 纯函数；颜色只用语义令牌，无 hex / 渐变 / 彩色阴影。
 import { useEffect, useState } from "react";
 import { InfoIcon } from "lucide-react";
 
@@ -24,11 +24,11 @@ import { Field, FieldDescription, FieldError, FieldLabel, FieldLegend, FieldSet 
 import { Input } from "@/components/ui/input";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Slider } from "@/components/ui/slider";
-import type { Endpoint, EndpointBandwidthMode, EndpointsOptions } from "@/lib/api";
+import type { Tunnel, TunnelBandwidthMode, TunnelsOptions } from "@/lib/api";
 import {
   BANDWIDTH_MODE_OPTIONS,
   bandwidthImpact,
-  endpointBandwidthText,
+  tunnelBandwidthText,
   formatBandwidth,
   kbpsToMbps,
   mbpsToKbps,
@@ -36,7 +36,7 @@ import {
   projectedElasticShare,
   weightIssue,
   type BandwidthPool,
-} from "@/lib/endpoints";
+} from "@/lib/tunnels";
 import { cn } from "@/lib/utils";
 
 /** 米/千进制换算的输入框（允许用户中途键入 `0.`，失焦前不强行规范化）。 */
@@ -79,7 +79,7 @@ export function BandwidthPoolBar({
   className,
 }: {
   pool: BandwidthPool;
-  /** 全部生效弹性接入点份额之和；unknown（列表分页）传 null。 */
+  /** 全部生效弹性隧道份额之和；unknown（列表分页）传 null。 */
   claimedElasticKbps: number | null;
   className?: string;
 }) {
@@ -134,7 +134,7 @@ export function BandwidthPoolBar({
           <li className="flex items-center gap-1.5">
             <span aria-hidden="true" className="size-2 rounded-full bg-muted-foreground/30" />
             <span>空闲</span>
-            <span className="text-foreground">随弹性接入点变化</span>
+            <span className="text-foreground">随弹性隧道变化</span>
           </li>
         ) : null}
       </ul>
@@ -147,27 +147,27 @@ export function BandwidthPoolBar({
 // ---------------------------------------------------------------------------
 
 export function BandwidthBadge({
-  endpoint,
+  tunnel,
   compact = false,
 }: {
-  endpoint: Endpoint;
+  tunnel: Tunnel;
   /** 窄列（表格 1024）只用「固定 4 Mbps / 弹性 ×2」，完整读数放 title。 */
   compact?: boolean;
 }) {
-  const elastic = endpoint.bandwidthMode === "elastic";
+  const elastic = tunnel.bandwidthMode === "elastic";
   const label = compact
     ? elastic
-      ? `弹性 ×${endpoint.bandwidthWeight}`
-      : `固定 ${formatBandwidth(endpoint.bandwidthKbps)}`
-    : endpointBandwidthText(endpoint);
+      ? `弹性 ×${tunnel.bandwidthWeight}`
+      : `固定 ${formatBandwidth(tunnel.bandwidthKbps)}`
+    : tunnelBandwidthText(tunnel);
   return (
     <StatusBadge
       tone={elastic ? "info" : "neutral"}
       label={label}
       description={
         elastic
-          ? "弹性带宽：不占固定额度，按权重共享剩余池；份额随其它弹性接入点变化，frpc 重连后按新份额限速。"
-          : "固定带宽：从账号额度里预留，不随其它接入点变化。"
+          ? "弹性带宽：不占固定额度，按权重共享剩余池；份额随其它弹性隧道变化，frpc 重连后按新份额限速。"
+          : "固定带宽：从账号额度里预留，不随其它隧道变化。"
       }
     />
   );
@@ -186,24 +186,24 @@ export function BandwidthModePicker({
   weight,
   replacingWeight,
   availableModes,
-  idPrefix = "endpoint-bandwidth-mode",
+  idPrefix = "tunnel-bandwidth-mode",
 }: {
-  value: EndpointBandwidthMode;
-  onChange: (mode: EndpointBandwidthMode) => void;
-  options: EndpointsOptions;
+  value: TunnelBandwidthMode;
+  onChange: (mode: TunnelBandwidthMode) => void;
+  options: TunnelsOptions;
   pool: BandwidthPool;
   /** 当前草稿的固定值（渲染固定模式的人话说明） */
   fixedKbps: number;
   /** 当前草稿的权重（渲染弹性模式的份额预估） */
   weight: number;
   replacingWeight?: number | null;
-  availableModes?: EndpointBandwidthMode[];
+  availableModes?: TunnelBandwidthMode[];
   idPrefix?: string;
 }) {
   const modes = availableModes ?? options.bandwidthModes ?? ["fixed", "elastic"];
   const share = projectedElasticShare(pool, weight, { replacingWeight });
 
-  const hint: Record<EndpointBandwidthMode, string> = {
+  const hint: Record<TunnelBandwidthMode, string> = {
     fixed: `当前可固定预留 ${formatBandwidth(pool.availableKbps)}；固定后从池里划走 ${formatBandwidth(
       fixedKbps,
     )}。`,
@@ -220,7 +220,7 @@ export function BandwidthModePicker({
       </FieldDescription>
       <RadioGroup
         value={value}
-        onValueChange={(next) => onChange(next as EndpointBandwidthMode)}
+        onValueChange={(next) => onChange(next as TunnelBandwidthMode)}
         className="gap-2"
       >
         {BANDWIDTH_MODE_OPTIONS.filter((option) => modes.includes(option.value)).map((option) => (
@@ -255,7 +255,7 @@ export function BandwidthModePicker({
 // ---------------------------------------------------------------------------
 
 export function FixedBandwidthField({
-  id = "endpoint-fixed-bandwidth",
+  id = "tunnel-fixed-bandwidth",
   valueKbps,
   onChange,
   options,
@@ -266,9 +266,9 @@ export function FixedBandwidthField({
   id?: string;
   valueKbps: number;
   onChange: (kbps: number) => void;
-  options: EndpointsOptions;
+  options: TunnelsOptions;
   pool: BandwidthPool;
-  /** 本场景允许的上限（编辑时可含本接入点已占用的部分）。 */
+  /** 本场景允许的上限（编辑时可含本隧道已占用的部分）。 */
   maxKbps: number;
   invalid?: boolean;
 }) {
@@ -309,7 +309,7 @@ export function FixedBandwidthField({
           <span className="text-sm text-muted-foreground">Mbps</span>
         </div>
         <FieldDescription>
-          单接入点 {formatBandwidth(options.minBandwidthKbps)}–{formatBandwidth(options.maxBandwidthKbps)}
+          单隧道 {formatBandwidth(options.minBandwidthKbps)}–{formatBandwidth(options.maxBandwidthKbps)}
           ；本次可固定预留 {formatBandwidth(maxKbps)}。固定预留直接从额度划走，弹性池（当前{" "}
           {formatBandwidth(pool.elasticPoolKbps)}）相应变小。
         </FieldDescription>
@@ -320,13 +320,13 @@ export function FixedBandwidthField({
 }
 
 /** 固定带宽的字段级校验：只在本上限内判上下限（可预留余量由 maxKbps 承担）。 */
-function bandwidthPreparation(kbps: number, options: EndpointsOptions): string | null {
+function bandwidthPreparation(kbps: number, options: TunnelsOptions): string | null {
   if (!Number.isInteger(kbps)) return "带宽须为整数 kbps";
   if (kbps < options.minBandwidthKbps) {
-    return `不能低于单接入点下限 ${formatBandwidth(options.minBandwidthKbps)}`;
+    return `不能低于单隧道下限 ${formatBandwidth(options.minBandwidthKbps)}`;
   }
   if (kbps > options.maxBandwidthKbps) {
-    return `不能高于单接入点上限 ${formatBandwidth(options.maxBandwidthKbps)}`;
+    return `不能高于单隧道上限 ${formatBandwidth(options.maxBandwidthKbps)}`;
   }
   return null;
 }
@@ -336,7 +336,7 @@ function bandwidthPreparation(kbps: number, options: EndpointsOptions): string |
 // ---------------------------------------------------------------------------
 
 export function ElasticWeightField({
-  id = "endpoint-elastic-weight",
+  id = "tunnel-elastic-weight",
   weight,
   onChange,
   options,
@@ -346,9 +346,9 @@ export function ElasticWeightField({
   id?: string;
   weight: number;
   onChange: (weight: number) => void;
-  options: EndpointsOptions;
+  options: TunnelsOptions;
   pool: BandwidthPool;
-  /** 编辑已有弹性接入点时传它的原权重（池与权重和里先把自己撤出）。 */
+  /** 编辑已有弹性隧道时传它的原权重（池与权重和里先把自己撤出）。 */
   replacingWeight?: number | null;
 }) {
   const maxWeight = options.maxBandwidthWeight ?? 100;
@@ -395,7 +395,7 @@ export function ElasticWeightField({
           </span>
         </div>
         <FieldDescription>
-          共享池 {formatBandwidth(pool.elasticPoolKbps)}，其它弹性接入点权重和 {baseWeightTotal}；
+          共享池 {formatBandwidth(pool.elasticPoolKbps)}，其它弹性隧道权重和 {baseWeightTotal}；
           份额 = 池 × {clamped} ÷（{baseWeightTotal} + {clamped}）。权重越大分得越多，不保证最低带宽。
         </FieldDescription>
       </div>
@@ -414,9 +414,9 @@ export function BandwidthImpactPreview({
   current,
 }: {
   pool: BandwidthPool;
-  next: { mode: EndpointBandwidthMode; fixedKbps: number; weight: number };
+  next: { mode: TunnelBandwidthMode; fixedKbps: number; weight: number };
   /** 编辑时传当前分配（先把自己撤出池子再看新方案）。 */
-  current?: { mode: EndpointBandwidthMode; fixedKbps: number; weight: number } | null;
+  current?: { mode: TunnelBandwidthMode; fixedKbps: number; weight: number } | null;
 }) {
   const impact = bandwidthImpact(pool, next, current);
   const fixedDelta =
@@ -435,7 +435,7 @@ export function BandwidthImpactPreview({
           {fixedDelta}；共享池 {formatBandwidth(pool.elasticPoolKbps)} →{" "}
           {formatBandwidth(impact.poolAfterKbps)}
         </dd>
-        <dt className="text-muted-foreground">本接入点带宽</dt>
+        <dt className="text-muted-foreground">本隧道带宽</dt>
         <dd className="tabular-nums">
           {impact.effectiveBeforeKbps !== null
             ? `${formatBandwidth(impact.effectiveBeforeKbps)} → `
@@ -447,7 +447,7 @@ export function BandwidthImpactPreview({
       {next.mode === "elastic" ? (
         <p className="flex items-start gap-2 text-xs text-muted-foreground">
           <InfoIcon className="mt-0.5" aria-hidden="true" />
-          弹性份额随其它接入点变化；frpc 重连后按新份额限速。
+          弹性份额随其它隧道变化；frpc 重连后按新份额限速。
         </p>
       ) : null}
     </div>

@@ -100,7 +100,7 @@ services:
       TUNNEL_FRPS_SERVER_ADDR: ${TUNNEL_FRPS_SERVER_ADDR:-tunnel.fde2e.com}
       TUNNEL_FRPS_SERVER_PORT: "${TUNNEL_FRPS_SERVER_PORT:-13790}"
       # TCP 隧道端口分配（与 frps allowPorts 同源）。默认关闭：宿主端口段与云
-      # 防火墙未放行前开启会让用户创建出连不通的接入点；放行 20000-20999/tcp 后开。
+      # 防火墙未放行前开启会让用户创建出连不通的隧道；放行 20000-20999/tcp 后开。
       TUNNEL_TCP_ENABLED: ${TUNNEL_TCP_ENABLED:-false}
       TUNNEL_TCP_PORT_MIN: "${TUNNEL_TCP_PORT_MIN:-20000}"
       TUNNEL_TCP_PORT_MAX: "${TUNNEL_TCP_PORT_MAX:-20999}"
@@ -161,9 +161,9 @@ services:
       - "${TURN_RELAY_MIN_PORT:-49310}-${TURN_RELAY_MAX_PORT:-49510}:${TURN_RELAY_MIN_PORT:-49310}-${TURN_RELAY_MAX_PORT:-49510}/udp"
     environment:
       DATABASE_URL: postgres://hive:${POSTGRES_PASSWORD:?}@pg:5432/hive
-      # proxy 接入点自定义请求头解密：必须与 api 同源（AUTH_SECRET，兼容回退
+      # proxy 隧道自定义请求头解密：必须与 api 同源（AUTH_SECRET，兼容回退
       # BETTER_AUTH_SECRET；HKDF 派生 AES-256-GCM 密钥）。缺失时带自定义头的
-      # 接入点 fail-closed（数据面报错，不静默丢头）。
+      # 隧道 fail-closed（数据面报错，不静默丢头）。
       AUTH_SECRET: ${AUTH_SECRET:-}
       BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:-}
       # site 网关

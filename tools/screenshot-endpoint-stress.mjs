@@ -1,5 +1,5 @@
 /**
- * 接入点 UI v2 · 边界压力截图（长文本 / 长列表 / 极端数值 / 窄屏）
+ * 隧道 UI v2 · 边界压力截图（长文本 / 长列表 / 极端数值 / 窄屏）
  *
  * 用法：
  *   pnpm --filter @fde2e-hive/web build
@@ -209,8 +209,8 @@ const MANY = [
 
 /* 20 个 proxies 的长配置：验证详情/弹窗内滚动而不是把容器撑爆 */
 const LONG_FRPC = [
-  "# FDE2E 接入点配置（客户端：FRPC；令牌可在控制台详情页重新查看）",
-  "# 带宽：本次下发 1980 kbps（固定预留或弹性份额）；权重/其它接入点/预留变化需重连 frpc 生效",
+  "# FDE2E 隧道配置（客户端：FRPC；令牌可在控制台详情页重新查看）",
+  "# 带宽：本次下发 1980 kbps（固定预留或弹性份额）；权重/其它隧道/预留变化需重连 frpc 生效",
   'serverAddr = "tunnel.fde2e.com"',
   "serverPort = 13790",
   "transport.tls.enable = true",
@@ -244,24 +244,24 @@ function createMockHandler() {
     if (pathname === "/api/auth/me") {
       return json(route, { account: meAccount, mustChangePassword: false, capabilities: [] });
     }
-    if (pathname === "/api/endpoints/options") return json(route, OPTIONS);
-    if (pathname === "/api/endpoints/bandwidth") return json(route, BANDWIDTH);
-    if (pathname === "/api/endpoints" && method === "GET") {
+    if (pathname === "/api/tunnels/options") return json(route, OPTIONS);
+    if (pathname === "/api/tunnels/bandwidth") return json(route, BANDWIDTH);
+    if (pathname === "/api/tunnels" && method === "GET") {
       return json(route, { total: 50, page: 1, pageSize: 50, items: MANY });
     }
-    if (pathname === `/api/endpoints/e-tunnel` && method === "GET") {
-      return json(route, { endpoint: LONG_TUNNEL });
+    if (pathname === `/api/tunnels/e-tunnel` && method === "GET") {
+      return json(route, { tunnel: LONG_TUNNEL });
     }
     const detailMatch = pathname.match(/^\/api\/endpoints\/([^/]+)$/);
     if (detailMatch && method === "GET") {
       const found = MANY.find((item) => item.id === detailMatch[1]);
-      if (found) return json(route, { endpoint: found });
+      if (found) return json(route, { tunnel: found });
     }
-    if (pathname === "/api/endpoints/e-tunnel/credentials" && method === "GET") {
+    if (pathname === "/api/tunnels/e-tunnel/credentials" && method === "GET") {
       return json(route, { token: LONG_TOKEN, frpcToml: LONG_FRPC });
     }
-    if (pathname === `/api/endpoints/e-long` && method === "GET") {
-      return json(route, { endpoint: LONG_PROXY });
+    if (pathname === `/api/tunnels/e-long` && method === "GET") {
+      return json(route, { tunnel: LONG_PROXY });
     }
     if (pathname === "/api/admin/accounts") {
       return json(route, { total: 1, page: 1, pageSize: 50, items: [meAccount] });
@@ -280,20 +280,20 @@ async function waitForStyled(page) {
 }
 
 async function openDetail(page, label) {
-  await page.getByRole("button", { name: `接入点 ${label} 的更多操作` }).click();
+  await page.getByRole("button", { name: `隧道 ${label} 的更多操作` }).click();
   await page.getByRole("menuitem", { name: "查看详情" }).click();
 }
 
 const states = [
   {
     name: "stress-list-50",
-    path: "/endpoints?pageSize=50",
+    path: "/tunnels?pageSize=50",
     readyText: LONG_LABEL,
     setup: async () => {},
   },
   {
     name: "stress-detail-long-proxy",
-    path: "/endpoints?pageSize=50",
+    path: "/tunnels?pageSize=50",
     readyText: LONG_LABEL,
     setup: async (page) => {
       await openDetail(page, LONG_LABEL);
@@ -303,7 +303,7 @@ const states = [
   },
   {
     name: "stress-detail-header-edit",
-    path: "/endpoints?pageSize=50",
+    path: "/tunnels?pageSize=50",
     readyText: LONG_LABEL,
     setup: async (page) => {
       await openDetail(page, LONG_LABEL);
@@ -323,7 +323,7 @@ const states = [
   },
   {
     name: "stress-detail-long-config",
-    path: "/endpoints?pageSize=50",
+    path: "/tunnels?pageSize=50",
     readyText: LONG_LABEL,
     setup: async (page) => {
       await openDetail(page, "tunnel-long-config");
@@ -335,10 +335,10 @@ const states = [
   },
   {
     name: "stress-create-long-suffix",
-    path: "/endpoints?pageSize=50",
+    path: "/tunnels?pageSize=50",
     readyText: LONG_LABEL,
     setup: async (page) => {
-      await page.getByRole("button", { name: /创建接入点/ }).first().click();
+      await page.getByRole("button", { name: /创建隧道/ }).first().click();
       const dialog = page.getByRole("dialog");
       await dialog.getByRole("button", { name: /下一步/ }).click();
       await dialog.getByLabel("上游服务地址").fill(LONG_TARGET);
@@ -350,7 +350,7 @@ const states = [
   },
   {
     name: "stress-detail-zero-pool",
-    path: "/endpoints?pageSize=50",
+    path: "/tunnels?pageSize=50",
     readyText: LONG_LABEL,
     setup: async (page) => {
       await openDetail(page, "zero-pool");

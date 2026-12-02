@@ -104,7 +104,7 @@ function claimErrorView(error: Error, retryAfterSec: number | null): ErrorView {
     case "E_BANDWIDTH_EXHAUSTED":
       return {
         title: "TURN 带宽额度不足",
-        description: `${error.message}；请调小接入点带宽或联系管理员调整账号额度。`,
+        description: `${error.message}；请调小隧道带宽或联系管理员调整账号额度。`,
         retry: "none",
       };
     case "E_RATE_LIMITED":
@@ -288,7 +288,7 @@ function BandwidthPanel({ result }: { result: WebrtcIceResponse | undefined }) {
           </span>
         </Progress>
         <p className="text-xs text-muted-foreground">
-          从账号 {accountBandwidthKbps / 1000} Mbps 总带宽中预留；接入点与 TURN 共用同一额度。
+          从账号 {accountBandwidthKbps / 1000} Mbps 总带宽中预留；隧道与 TURN 共用同一额度。
         </p>
       </div>
       <dl className="grid grid-cols-2 gap-3 text-sm sm:grid-cols-3">
@@ -297,7 +297,7 @@ function BandwidthPanel({ result }: { result: WebrtcIceResponse | undefined }) {
           <dd className="font-medium tabular-nums">{(accountBandwidthKbps / 1000).toFixed(1)} Mbps</dd>
         </div>
         <div className="flex flex-col gap-0.5">
-          <dt className="text-xs text-muted-foreground">接入点已分配</dt>
+          <dt className="text-xs text-muted-foreground">隧道已分配</dt>
           <dd className="font-medium tabular-nums">{(allocatedKbps / 1000).toFixed(1)} Mbps</dd>
         </div>
         <div className="flex flex-col gap-0.5">
@@ -385,7 +385,7 @@ export function WebrtcPage() {
         <CardHeader>
           <CardTitle>带宽额度</CardTitle>
           <CardDescription>
-            带宽是 TURN 的唯一限制：预留从账号总带宽中划出，接入点与 TURN 共用同一额度，只受带宽约束。
+            带宽是 TURN 的唯一限制：预留从账号总带宽中划出，隧道与 TURN 共用同一额度，只受带宽约束。
           </CardDescription>
         </CardHeader>
         <CardContent>

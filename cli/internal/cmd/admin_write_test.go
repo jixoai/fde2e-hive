@@ -575,7 +575,7 @@ func TestAccountsCommandsAppearInHelp(t *testing.T) {
 		{"tokens", "--help"},
 		{"settings", "--help"},
 		{"invite-registrations", "--help"},
-		{"endpoints", "--help"},
+		{"tunnels", "--help"},
 	} {
 		code, stdout, stderr := runCLI(t, app, "", args...)
 		if code != 0 {

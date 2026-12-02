@@ -19,17 +19,17 @@ import {
   type AuthResult,
   type CapabilityAdminResponse,
   type CreateSubAccountResponse,
-  type CreateEndpointInput,
-  type CreateEndpointResponse,
+  type CreateTunnelInput,
+  type CreateTunnelResponse,
   type CreateTokenInput,
   type CreateTokenResponse,
-  type Endpoint,
-  type EndpointBandwidth,
-  type EndpointCredentialsResponse,
-  type EndpointMode,
-  type EndpointsOptions,
-  type EndpointsPage,
-  type EndpointStatus,
+  type Tunnel,
+  type TunnelBandwidth,
+  type TunnelCredentialsResponse,
+  type TunnelMode,
+  type TunnelsOptions,
+  type TunnelsPageType,
+  type TunnelStatus,
   type InviteRegistration,
   type InviteRegistrationsPage,
   type Mailbox,
@@ -41,12 +41,12 @@ import {
   type RegisterOpenInput,
   type RegistrationMode,
   type RegistrationPolicy,
-  type RevokeEndpointResponse,
-  type RotateEndpointTokenResponse,
+  type RevokeTunnelResponse,
+  type RotateTunnelTokenResponse,
   type SubAccountsPage,
   type TokensResponse,
-  type UpdateEndpointInput,
-  type UpdateEndpointResponse,
+  type UpdateTunnelInput,
+  type UpdateTunnelResponse,
   type UsernameAvailability,
   type WebrtcIceResponse,
 } from "@/lib/api";
@@ -64,7 +64,7 @@ export const queryKeys = {
   adminSettings: ["admin", "settings"] as const,
   subAccounts: (params: { page: number; pageSize: number; search: string; parentAccountId: string }) =>
     ["admin", "subaccounts", params] as const,
-  endpoints: (params: {
+  tunnels: (params: {
     page: number;
     pageSize: number;
     status: string;
@@ -72,10 +72,10 @@ export const queryKeys = {
     search: string;
     all: boolean;
     userId: string;
-  }) => ["endpoints", "list", params] as const,
-  endpointDetail: (id: string) => ["endpoints", "detail", id] as const,
-  endpointOptions: ["endpoints", "options"] as const,
-  endpointBandwidth: ["endpoints", "bandwidth"] as const,
+  }) => ["tunnels", "list", params] as const,
+  tunnelDetail: (id: string) => ["tunnels", "detail", id] as const,
+  tunnelOptions: ["tunnels", "options"] as const,
+  tunnelBandwidth: ["tunnels", "bandwidth"] as const,
   audit: (params: AuditQuery) => ["audit", params] as const,
   tokens: ["tokens"] as const,
   mailMe: ["mail", "me"] as const,
@@ -275,22 +275,22 @@ export function useSubAccounts(
   });
 }
 
-// —— 接入点（域名 + 通道合并后的单一资源）——
+// —— 隧道（域名 + 通道合并后的单一资源）——
 
-/** 接入点列表（`all`/`userId` 仅 admin 有效；筛选与分页均走服务端）。 */
-export function useEndpoints(params: {
+/** 隧道列表（`all`/`userId` 仅 admin 有效；筛选与分页均走服务端）。 */
+export function useTunnels(params: {
   page: number;
   pageSize: number;
-  status: EndpointStatus | "all";
-  mode: EndpointMode | "all";
+  status: TunnelStatus | "all";
+  mode: TunnelMode | "all";
   search: string;
   all: boolean;
   userId: string;
 }) {
-  return useQuery<EndpointsPage>({
-    queryKey: queryKeys.endpoints(params),
+  return useQuery<TunnelsPageType>({
+    queryKey: queryKeys.tunnels(params),
     queryFn: () =>
-      api.endpoints({
+      api.tunnels({
         page: params.page,
         pageSize: params.pageSize,
         status: params.status === "all" ? undefined : params.status,
@@ -303,52 +303,52 @@ export function useEndpoints(params: {
   });
 }
 
-export function useEndpointsOptions() {
-  return useQuery<EndpointsOptions>({
-    queryKey: queryKeys.endpointOptions,
-    queryFn: () => api.endpointsOptions(),
+export function useTunnelsOptions() {
+  return useQuery<TunnelsOptions>({
+    queryKey: queryKeys.tunnelOptions,
+    queryFn: () => api.tunnelsOptions(),
     staleTime: 60_000,
   });
 }
 
 /** 账号带宽分配总览（额度/已分配/TURN 预留/剩余）。 */
-export function useEndpointBandwidth() {
-  return useQuery<EndpointBandwidth>({
-    queryKey: queryKeys.endpointBandwidth,
-    queryFn: () => api.endpointBandwidth(),
+export function useTunnelBandwidth() {
+  return useQuery<TunnelBandwidth>({
+    queryKey: queryKeys.tunnelBandwidth,
+    queryFn: () => api.tunnelBandwidth(),
     staleTime: 15_000,
   });
 }
 
-export function useEndpointDetail(id: string | null) {
-  return useQuery<{ endpoint: Endpoint }>({
-    queryKey: queryKeys.endpointDetail(id ?? ""),
-    queryFn: () => api.endpoint(id as string),
+export function useTunnelDetail(id: string | null) {
+  return useQuery<{ tunnel: Tunnel }>({
+    queryKey: queryKeys.tunnelDetail(id ?? ""),
+    queryFn: () => api.tunnel(id as string),
     enabled: id !== null,
     staleTime: 0,
   });
 }
 
-/** 接入点写动作统一失效 ["endpoints"]（列表/详情/配额同步重取）。 */
-function useEndpointMutation<TInput, TResult>(mutationFn: (input: TInput) => Promise<TResult>) {
+/** 隧道写动作统一失效 ["tunnels"]（列表/详情/配额同步重取）。 */
+function useTunnelMutation<TInput, TResult>(mutationFn: (input: TInput) => Promise<TResult>) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn,
     onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ["endpoints"] });
+      void queryClient.invalidateQueries({ queryKey: ["tunnels"] });
     },
   });
 }
 
-export function useCreateEndpoint() {
-  return useEndpointMutation<CreateEndpointInput, CreateEndpointResponse>(api.createEndpoint);
+export function useCreateTunnel() {
+  return useTunnelMutation<CreateTunnelInput, CreateTunnelResponse>(api.createTunnel);
 }
 
-export function useUpdateEndpoint() {
-  return useEndpointMutation<
-    { id: string; input: UpdateEndpointInput },
-    UpdateEndpointResponse
-  >(({ id, input }) => api.updateEndpoint(id, input));
+export function useUpdateTunnel() {
+  return useTunnelMutation<
+    { id: string; input: UpdateTunnelInput },
+    UpdateTunnelResponse
+  >(({ id, input }) => api.updateTunnel(id, input));
 }
 
 /**
@@ -357,26 +357,26 @@ export function useUpdateEndpoint() {
  * 用 mutation 而不是 query：每次「查看」都必须真的打一次请求（服务端按次写审计），
  * 不能被缓存吞掉；结果由调用方持有并按需打码，不全局缓存明文。
  */
-export function useEndpointCredentials() {
-  return useMutation<EndpointCredentialsResponse, Error, string>({
-    mutationFn: (id: string) => api.endpointCredentials(id),
+export function useTunnelCredentials() {
+  return useMutation<TunnelCredentialsResponse, Error, string>({
+    mutationFn: (id: string) => api.tunnelCredentials(id),
   });
 }
 
-export function useRevokeEndpoint() {
-  return useEndpointMutation<string, RevokeEndpointResponse>((id) => api.revokeEndpoint(id));
+export function useRevokeTunnel() {
+  return useTunnelMutation<string, RevokeTunnelResponse>((id) => api.revokeTunnel(id));
 }
 
-export function useRotateEndpointToken() {
-  return useEndpointMutation<string, RotateEndpointTokenResponse>((id) =>
-    api.rotateEndpointToken(id),
+export function useRotateTunnelToken() {
+  return useTunnelMutation<string, RotateTunnelTokenResponse>((id) =>
+    api.rotateTunnelToken(id),
   );
 }
 
 /** 调整 TURN 预留；超额 409 由调用方就地解释（不吞错）。 */
-export function useUpdateEndpointBandwidth() {
-  return useEndpointMutation<{ turnBandwidthKbps: number }, EndpointBandwidth>(
-    ({ turnBandwidthKbps }) => api.updateEndpointBandwidth(turnBandwidthKbps),
+export function useUpdateTunnelBandwidth() {
+  return useTunnelMutation<{ turnBandwidthKbps: number }, TunnelBandwidth>(
+    ({ turnBandwidthKbps }) => api.updateTunnelBandwidth(turnBandwidthKbps),
   );
 }
 

@@ -28,7 +28,7 @@ func TestEndpointBandwidthModes(t *testing.T) {
 	}
 
 	create := func(label, body string) httpResult {
-		return env.do(t, http.MethodPost, "/api/endpoints", body, nil)
+		return env.do(t, http.MethodPost, "/api/tunnels", body, nil)
 	}
 	fixed := create("fixed-"+suffix, fmt.Sprintf(
 		`{"mode":"proxy","label":%q,"targetUrl":"https://example.com","bandwidthMode":"fixed","bandwidthKbps":4000}`,
@@ -36,7 +36,7 @@ func TestEndpointBandwidthModes(t *testing.T) {
 	if fixed.status != http.StatusCreated {
 		t.Fatalf("create fixed status = %d, body %s", fixed.status, fixed.body)
 	}
-	if ep := decode(t, fixed.body)["endpoint"].(map[string]any); ep["bandwidthMode"] != "fixed" ||
+	if ep := decode(t, fixed.body)["tunnel"].(map[string]any); ep["bandwidthMode"] != "fixed" ||
 		ep["effectiveBandwidthKbps"] != float64(4000) || ep["bandwidthKbps"] != float64(4000) {
 		t.Fatalf("fixed endpoint = %v", ep)
 	}
@@ -48,7 +48,7 @@ func TestEndpointBandwidthModes(t *testing.T) {
 	if el1.status != http.StatusCreated {
 		t.Fatalf("create elastic status = %d, body %s", el1.status, el1.body)
 	}
-	el1Body := decode(t, el1.body)["endpoint"].(map[string]any)
+	el1Body := decode(t, el1.body)["tunnel"].(map[string]any)
 	if el1Body["bandwidthMode"] != "elastic" || el1Body["bandwidthKbps"] != float64(0) ||
 		el1Body["effectiveBandwidthKbps"] != float64(14000) {
 		t.Fatalf("first elastic endpoint = %v (want the whole shared pool)", el1Body)
@@ -59,13 +59,13 @@ func TestEndpointBandwidthModes(t *testing.T) {
 	if el3.status != http.StatusCreated {
 		t.Fatalf("create elastic-3 status = %d, body %s", el3.status, el3.body)
 	}
-	el3Body := decode(t, el3.body)["endpoint"].(map[string]any)
+	el3Body := decode(t, el3.body)["tunnel"].(map[string]any)
 	if el3Body["effectiveBandwidthKbps"] != float64(10500) {
 		t.Fatalf("elastic weight 3 effective = %v, want 10500", el3Body["effectiveBandwidthKbps"])
 	}
 
 	// The list recomputes shares after the second elastic joined: 3500/10500.
-	list := env.do(t, http.MethodGet, "/api/endpoints?pageSize=50", "", nil)
+	list := env.do(t, http.MethodGet, "/api/tunnels?pageSize=50", "", nil)
 	if list.status != http.StatusOK {
 		t.Fatalf("list status = %d, body %s", list.status, list.body)
 	}
@@ -79,7 +79,7 @@ func TestEndpointBandwidthModes(t *testing.T) {
 	}
 
 	// Elastic consumed no quota: fixed allocation still 4000, pool 14000.
-	bandwidth := decode(t, env.do(t, http.MethodGet, "/api/endpoints/bandwidth", "", nil).body)
+	bandwidth := decode(t, env.do(t, http.MethodGet, "/api/tunnels/bandwidth", "", nil).body)
 	if bandwidth["fixedKbps"] != float64(4000) || bandwidth["allocatedKbps"] != float64(4000) ||
 		bandwidth["elasticPoolKbps"] != float64(14000) || bandwidth["elasticWeightTotal"] != float64(4) ||
 		bandwidth["availableKbps"] != float64(14000) {
@@ -120,34 +120,34 @@ func TestEndpointBandwidthModes(t *testing.T) {
 	}
 
 	// Switching the 4000 fixed endpoint to elastic releases the reservation.
-	fixedID := decode(t, fixed.body)["endpoint"].(map[string]any)["id"].(string)
-	patch := env.do(t, http.MethodPatch, "/api/endpoints/"+fixedID, `{"bandwidthMode":"elastic","bandwidthWeight":1}`, nil)
+	fixedID := decode(t, fixed.body)["tunnel"].(map[string]any)["id"].(string)
+	patch := env.do(t, http.MethodPatch, "/api/tunnels/"+fixedID, `{"bandwidthMode":"elastic","bandwidthWeight":1}`, nil)
 	if patch.status != http.StatusOK {
 		t.Fatalf("switch to elastic status = %d, body %s", patch.status, patch.body)
 	}
-	patched := decode(t, patch.body)["endpoint"].(map[string]any)
+	patched := decode(t, patch.body)["tunnel"].(map[string]any)
 	if patched["bandwidthMode"] != "elastic" || patched["bandwidthKbps"] != float64(0) {
 		t.Fatalf("patched endpoint = %v", patched)
 	}
-	after := decode(t, env.do(t, http.MethodGet, "/api/endpoints/bandwidth", "", nil).body)
+	after := decode(t, env.do(t, http.MethodGet, "/api/tunnels/bandwidth", "", nil).body)
 	if after["fixedKbps"] != float64(14000) || after["elasticWeightTotal"] != float64(105) {
 		t.Fatalf("bandwidth after switch = %v (want fixed 14000 / weight 105)", after)
 	}
 	// Switching back to fixed re-checks capacity: 4000 fits (14000+4000+2000=20000).
-	back := env.do(t, http.MethodPatch, "/api/endpoints/"+fixedID, `{"bandwidthMode":"fixed","bandwidthKbps":4000}`, nil)
+	back := env.do(t, http.MethodPatch, "/api/tunnels/"+fixedID, `{"bandwidthMode":"fixed","bandwidthKbps":4000}`, nil)
 	if back.status != http.StatusOK {
 		t.Fatalf("switch back to fixed status = %d, body %s", back.status, back.body)
 	}
-	backBody := decode(t, back.body)["endpoint"].(map[string]any)
+	backBody := decode(t, back.body)["tunnel"].(map[string]any)
 	if backBody["bandwidthMode"] != "fixed" || backBody["effectiveBandwidthKbps"] != float64(4000) {
 		t.Fatalf("back endpoint = %v", backBody)
 	}
-	if res := env.do(t, http.MethodPatch, "/api/endpoints/"+fixedID, `{"bandwidthMode":"fixed","bandwidthKbps":9000}`, nil); res.status != http.StatusConflict {
+	if res := env.do(t, http.MethodPatch, "/api/tunnels/"+fixedID, `{"bandwidthMode":"fixed","bandwidthKbps":9000}`, nil); res.status != http.StatusConflict {
 		t.Errorf("elastic->fixed over capacity status = %d, want 409 (body %s)", res.status, res.body)
 	}
 
 	// Options advertise the mode contract and the live pool snapshot.
-	options := decode(t, env.do(t, http.MethodGet, "/api/endpoints/options", "", nil).body)
+	options := decode(t, env.do(t, http.MethodGet, "/api/tunnels/options", "", nil).body)
 	modes, _ := options["bandwidthModes"].([]any)
 	if len(modes) != 2 || modes[0] != "fixed" || options["defaultBandwidthWeight"] != float64(1) ||
 		options["maxBandwidthWeight"] != float64(100) || options["fixedAllocatedKbps"] != float64(18000) {

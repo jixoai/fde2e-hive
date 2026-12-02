@@ -118,10 +118,10 @@ func (s *Server) handleNewWorkConn(ctx context.Context, w http.ResponseWriter, r
 	channelID, token := credentialsFromMetas(content.User.Metas)
 	clientIP := ipFromAddress(r.RemoteAddr)
 	if channelID == "" || token == "" {
-		s.recordReject(ctx, "NewWorkConn", channelID, nil, "missing_credentials", "缺少通道凭据", clientIP, map[string]any{
+		s.recordReject(ctx, "NewWorkConn", channelID, nil, "missing_credentials", "缺少隧道凭据", clientIP, map[string]any{
 			"runID": content.User.RunID,
 		})
-		writeJSON(w, http.StatusOK, rejectResponse("缺少通道凭据"))
+		writeJSON(w, http.StatusOK, rejectResponse("缺少隧道凭据"))
 		return
 	}
 	channel, code, reason := s.authorizeCached(ctx, channelID, token)
@@ -180,7 +180,7 @@ func (s *Server) handleCloseProxy(ctx context.Context, w http.ResponseWriter, r 
 	if validTunnelID(channelID) {
 		rec := AuditRecord{
 			EventType: EventProxyClose,
-			Summary:   "通道代理已关闭：" + strings.TrimSpace(content.ProxyName),
+			Summary:   "隧道代理已关闭：" + strings.TrimSpace(content.ProxyName),
 			Severity:  audit.SeverityInfo,
 			TunnelID:  channelID,
 			ActorName: "tunnel-plugin",

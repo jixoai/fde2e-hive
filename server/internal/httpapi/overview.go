@@ -26,14 +26,14 @@ type overviewResponse struct {
 }
 
 type overviewSummary struct {
-	DomainsActive     int64 `json:"domainsActive"`
-	TunnelsActive     int64 `json:"tunnelsActive"`
-	TokensActive      int64 `json:"tokensActive"`
-	CapabilitiesCount int64 `json:"capabilitiesCount"`
+	ProxyTunnelsActive  int64 `json:"proxyTunnelsActive"`
+	ClientTunnelsActive int64 `json:"clientTunnelsActive"`
+	TokensActive        int64 `json:"tokensActive"`
+	CapabilitiesCount   int64 `json:"capabilitiesCount"`
 }
 
 type overviewMetric struct {
-	Key         string `json:"key" enum:"domains,tunnels,tokens,capabilities" doc:"指标标识"`
+	Key         string `json:"key" enum:"proxy-tunnels,client-tunnels,tokens,capabilities" doc:"指标标识"`
 	Label       string `json:"label" doc:"指标中文名"`
 	Description string `json:"description" doc:"口径说明"`
 	Value       int64  `json:"value" doc:"当前值"`
@@ -78,7 +78,7 @@ func registerOverview(humaAPI huma.API, a *api) {
 		Method:      http.MethodGet,
 		Path:        "/api/overview",
 		Summary:     "工作台一屏聚合",
-		Description: "一次返回账号摘要、代理/隧道接入点与令牌计数、有效能力数与最近 5 条人话审计摘要；首登强改密账号返回 403。",
+		Description: "一次返回账号摘要、HTTP 隧道/客户端隧道与令牌计数、有效能力数与最近 5 条人话审计摘要；首登强改密账号返回 403。",
 		Tags:        []string{"overview"},
 		Errors:      []int{401, 403, 500, 503},
 	}, a.overview)
@@ -125,10 +125,10 @@ func (a *api) overview(ctx context.Context, _ *struct{}) (*overviewOutput, error
 
 	now := time.Now()
 	summary := overviewSummary{
-		DomainsActive:     counts.DomainsActive,
-		TunnelsActive:     counts.TunnelsActive,
-		TokensActive:      counts.TokensActive,
-		CapabilitiesCount: int64(len(capabilities)),
+		ProxyTunnelsActive:  counts.ProxyTunnelsActive,
+		ClientTunnelsActive: counts.ClientTunnelsActive,
+		TokensActive:        counts.TokensActive,
+		CapabilitiesCount:   int64(len(capabilities)),
 	}
 
 	activity := make([]activityDTO, 0, len(events))
@@ -173,20 +173,20 @@ func (a *api) overview(ctx context.Context, _ *struct{}) (*overviewOutput, error
 func overviewMetrics(s overviewSummary) []overviewMetric {
 	return []overviewMetric{
 		{
-			Key:         "domains",
-			Label:       "代理接入点",
-			Description: "已生效、正在对外提供访问的代理接入点",
-			Value:       s.DomainsActive,
+			Key:         "proxy-tunnels",
+			Label:       "HTTP 隧道（代理）",
+			Description: "已生效、正在对外提供访问的 HTTP 隧道（代理形态，无客户端）",
+			Value:       s.ProxyTunnelsActive,
 			Unit:        "个",
-			Href:        "/endpoints?mode=proxy",
+			Href:        "/tunnels?mode=proxy",
 		},
 		{
-			Key:         "tunnels",
-			Label:       "隧道接入点",
-			Description: "已生效且未到期的隧道接入点",
-			Value:       s.TunnelsActive,
+			Key:         "client-tunnels",
+			Label:       "客户端隧道",
+			Description: "已生效且未到期的客户端隧道（FRPC）",
+			Value:       s.ClientTunnelsActive,
 			Unit:        "条",
-			Href:        "/endpoints?mode=tunnel",
+			Href:        "/tunnels?mode=tunnel",
 		},
 		{
 			Key:         "tokens",

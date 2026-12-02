@@ -1,5 +1,5 @@
 /**
- * 接入点 UI v2 截图矩阵（change hive-endpoint-unify 增补：凭据回显 / FQDN 账号后缀 /
+ * 隧道 UI v2 截图矩阵（change hive-endpoint-unify 增补：凭据回显 / FQDN 账号后缀 /
  * FRPC 客户端 / 固定-弹性带宽）
  *
  * 用法：
@@ -177,8 +177,8 @@ const ELASTIC = endpoint({
   effectiveBandwidthKbps: 8000,
 });
 
-const FRPC_CONFIG = `# FDE2E 接入点配置（客户端：FRPC；令牌可在控制台详情页重新查看）
-# 带宽：本次下发 4000 kbps（固定预留或弹性份额）；权重/其它接入点/预留变化需重连 frpc 生效
+const FRPC_CONFIG = `# FDE2E 隧道配置（客户端：FRPC；令牌可在控制台详情页重新查看）
+# 带宽：本次下发 4000 kbps（固定预留或弹性份额）；权重/其它隧道/预留变化需重连 frpc 生效
 serverAddr = "tunnel.fde2e.com"
 serverPort = 13790
 transport.tls.enable = true
@@ -240,13 +240,13 @@ function createMockHandler(state) {
     if (pathname === "/api/auth/me") {
       return json(route, { account: meAccount, mustChangePassword: false, capabilities: [] });
     }
-    if (pathname === "/api/endpoints/options") {
+    if (pathname === "/api/tunnels/options") {
       return json(route, OPTIONS);
     }
-    if (pathname === "/api/endpoints/bandwidth") {
+    if (pathname === "/api/tunnels/bandwidth") {
       return json(route, BANDWIDTH);
     }
-    if (pathname === "/api/endpoints" && method === "GET") {
+    if (pathname === "/api/tunnels" && method === "GET") {
       return json(route, {
         total: 3,
         page: 1,
@@ -254,7 +254,7 @@ function createMockHandler(state) {
         items: state.list ?? [PROXY, TUNNEL, ELASTIC],
       });
     }
-    if (pathname === "/api/endpoints" && method === "POST") {
+    if (pathname === "/api/tunnels" && method === "POST") {
       const body = request.postDataJSON?.() ?? {};
       const created = endpoint({
         ...CREATED_TUNNEL,
@@ -267,12 +267,12 @@ function createMockHandler(state) {
         effectiveBandwidthKbps:
           body.bandwidthMode === "elastic" ? 8000 : body.bandwidthKbps ?? 4000,
       });
-      return json(route, { endpoint: created, token: CREATE_TOKEN, frpcToml: FRPC_CONFIG });
+      return json(route, { tunnel: created, token: CREATE_TOKEN, frpcToml: FRPC_CONFIG });
     }
-    if (pathname === "/api/endpoints/e2" && method === "GET") {
-      return json(route, { endpoint: TUNNEL });
+    if (pathname === "/api/tunnels/e2" && method === "GET") {
+      return json(route, { tunnel: TUNNEL });
     }
-    if (pathname === "/api/endpoints/e2/credentials" && method === "GET") {
+    if (pathname === "/api/tunnels/e2/credentials" && method === "GET") {
       return json(route, { token: CREATE_TOKEN, frpcToml: FRPC_CONFIG });
     }
     if (pathname === "/api/admin/accounts") {
@@ -293,7 +293,7 @@ async function waitForFieldValue(page, value) {
 }
 
 async function openCreateWizard(page, mode = "proxy") {
-  await page.getByRole("button", { name: /创建接入点/ }).first().click();
+  await page.getByRole("button", { name: /创建隧道/ }).first().click();
   const dialog = page.getByRole("dialog");
   await dialog.waitFor();
   if (mode === "tunnel") {
@@ -312,12 +312,12 @@ async function openCreateWizard(page, mode = "proxy") {
 const states = [
   {
     name: "list-active",
-    path: "/endpoints",
+    path: "/tunnels",
     readyText: "shop",
   },
   {
     name: "create-proxy-fixed",
-    path: "/endpoints",
+    path: "/tunnels",
     readyText: "shop",
     setup: async (page) => {
       const dialog = await openCreateWizard(page, "proxy");
@@ -327,7 +327,7 @@ const states = [
   },
   {
     name: "create-proxy-elastic",
-    path: "/endpoints",
+    path: "/tunnels",
     readyText: "shop",
     setup: async (page) => {
       const dialog = await openCreateWizard(page, "proxy");
@@ -338,22 +338,22 @@ const states = [
   },
   {
     name: "create-tunnel-success",
-    path: "/endpoints",
+    path: "/tunnels",
     readyText: "shop",
     setup: async (page) => {
       const dialog = await openCreateWizard(page, "tunnel");
       await dialog.getByLabel("地址前缀（label）").fill("omni2");
-      await dialog.getByRole("button", { name: /创建接入点/ }).click();
-      await page.getByText("隧道接入点已创建").waitFor();
+      await dialog.getByRole("button", { name: /创建隧道/ }).click();
+      await page.getByText("隧道隧道已创建").waitFor();
       await waitForFieldValue(page, FRPC_CONFIG);
     },
   },
   {
     name: "detail-credentials-masked",
-    path: "/endpoints",
+    path: "/tunnels",
     readyText: "shop",
     setup: async (page) => {
-      await page.getByRole("button", { name: "接入点 omni 的更多操作" }).click();
+      await page.getByRole("button", { name: "隧道 omni 的更多操作" }).click();
       await page.getByRole("menuitem", { name: "查看详情" }).click();
       await page.getByRole("tab", { name: "连接配置" }).click();
       await page.getByRole("button", { name: /查看令牌与配置/ }).click();
@@ -362,10 +362,10 @@ const states = [
   },
   {
     name: "detail-credentials-revealed",
-    path: "/endpoints",
+    path: "/tunnels",
     readyText: "shop",
     setup: async (page) => {
-      await page.getByRole("button", { name: "接入点 omni 的更多操作" }).click();
+      await page.getByRole("button", { name: "隧道 omni 的更多操作" }).click();
       await page.getByRole("menuitem", { name: "查看详情" }).click();
       await page.getByRole("tab", { name: "连接配置" }).click();
       await page.getByRole("button", { name: /查看令牌与配置/ }).click();

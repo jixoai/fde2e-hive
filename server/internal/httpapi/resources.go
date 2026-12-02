@@ -26,7 +26,7 @@ import (
 
 // resources slice: unified endpoints (proxy + tunnel) and public TURN
 // credentials. The wire DTOs mirror apps/web/src/lib/api.ts; the business rules
-// follow the endpoint-unify design (openspec/changes/hive-endpoint-unify).
+// follow the unified tunnel design (openspec/changes/feat-hive-cli-tunnel).
 
 func init() { registerAPISlice("resources", registerResources) }
 
@@ -212,7 +212,7 @@ func (r *resourcesAPI) invalidateRoute(fqdn string) {
 
 func registerResources(humaAPI huma.API, a *api) {
 	res := &resourcesAPI{api: a, cfg: loadResourceSettings(), onRouteChanged: a.cfg.OnEndpointRouteChanged}
-	registerEndpointOperations(humaAPI, res)
+	registerTunnelOperations(humaAPI, res)
 	registerWebrtcOperations(humaAPI, res)
 }
 
@@ -391,7 +391,7 @@ func tomlString(value string) string {
 
 // renderFrpcToml renders the frpc configuration for a tunnel endpoint. It is
 // returned on creation and rotation and can be re-fetched at any time from
-// GET /api/endpoints/{id}/credentials (2026-11-13: the token is sealed at rest
+// GET /api/tunnels/{id}/credentials (2026-11-13: the token is sealed at rest
 // and revealable, so the document is no longer one-shot). It still must never
 // be persisted or logged. The metadata key names and the `tunnel-<id>` proxy
 // name are the frps plugin contract, so they are intentionally not renamed.
@@ -404,7 +404,7 @@ func tomlString(value string) string {
 // per-proxy limiter at registration, so allocation changes (weights, sibling
 // fixed reservations, TURN reservation) only take effect after frpc reconnects —
 // the emitted comment states that.
-func renderFrpcToml(serverAddr string, serverPort int, tls bool, endpointID, proxyName, subdomain, token, targetHost string, targetPort int, protocol string, remotePort int, bandwidthKbps int) string {
+func renderFrpcToml(serverAddr string, serverPort int, tls bool, tunnelID, proxyName, subdomain, token, targetHost string, targetPort int, protocol string, remotePort int, bandwidthKbps int) string {
 	tlsValue := "false"
 	if tls {
 		tlsValue = "true"
@@ -424,8 +424,8 @@ func renderFrpcToml(serverAddr string, serverPort int, tls bool, endpointID, pro
 		}
 	}
 	lines := []string{
-		"# FDE2E 接入点配置（客户端：FRPC；令牌可在控制台详情页重新查看）",
-		fmt.Sprintf("# 带宽：本次下发 %d kbps（固定预留或弹性份额）；权重/其它接入点/预留变化需重连 frpc 生效", bandwidthKbps),
+		"# FDE2E 隧道配置（客户端：FRPC；令牌可在控制台详情页重新查看）",
+		fmt.Sprintf("# 带宽：本次下发 %d kbps（固定预留或弹性份额）；权重/其它隧道/预留变化需重连 frpc 生效", bandwidthKbps),
 		"serverAddr = " + tomlString(serverAddr),
 		fmt.Sprintf("serverPort = %d", serverPort),
 		"transport.tls.enable = " + tlsValue,
@@ -435,7 +435,7 @@ func renderFrpcToml(serverAddr string, serverPort int, tls bool, endpointID, pro
 		// connection within one interval (10s).
 		"transport.heartbeatInterval = 10",
 		"transport.heartbeatTimeout = 60",
-		"metadatas.channelId = " + tomlString(endpointID),
+		"metadatas.channelId = " + tomlString(tunnelID),
 		"metadatas.channelToken = " + tomlString(token),
 		"",
 		"[[proxies]]",
@@ -447,4 +447,4 @@ func renderFrpcToml(serverAddr string, serverPort int, tls bool, endpointID, pro
 	return strings.Join(lines, "\n")
 }
 
-func endpointProxyName(endpointID string) string { return "tunnel-" + endpointID }
+func tunnelProxyName(tunnelID string) string { return "tunnel-" + tunnelID }

@@ -40,7 +40,7 @@ webServer.password = "{{ .Envs.FRPS_ADMIN_PASSWORD }}"
 #
 # 吊销执行点：
 #   * NewWorkConn：每条 frp 数据连接先问插件，1s 缓存快照之外的已吊销/过期/封禁
-#     接入点被拒绝（新 HTTP/TCP 数据连接被拒）。
+#     隧道被拒绝（新 HTTP/TCP 数据连接被拒）。
 #   * Ping：心跳被拒 → frps 回 Pong{error} → frpc 主动关闭控制连接并重新 Login，
 #     而 Login 会被拒绝。这是 frp v0.62.1 协议内能实现的「主动断开已连 frpc」；
 #     渲染的 frpc 配置显式启用 10s 心跳（TCP mux 默认会关掉应用层心跳），因此

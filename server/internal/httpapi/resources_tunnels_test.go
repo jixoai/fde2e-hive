@@ -86,12 +86,12 @@ func (e *testEnv) doToken(t *testing.T, method, path, body, token string) httpRe
 
 func createProxyEndpoint(t *testing.T, env *testEnv, label, target string) map[string]any {
 	t.Helper()
-	res := env.do(t, http.MethodPost, "/api/endpoints", fmt.Sprintf(
+	res := env.do(t, http.MethodPost, "/api/tunnels", fmt.Sprintf(
 		`{"mode":"proxy","label":%q,"targetUrl":%q}`, label, target), nil)
 	if res.status != http.StatusCreated {
 		t.Fatalf("create proxy endpoint status = %d, body %s", res.status, res.body)
 	}
-	return objectField(t, decode(t, res.body), "endpoint")
+	return objectField(t, decode(t, res.body), "tunnel")
 }
 
 // TestResourcesAuthAndScope covers the fail-closed session gate and the
@@ -103,16 +103,16 @@ func TestResourcesAuthAndScope(t *testing.T) {
 	anonymous := newTestEnv(t, pool, nil)
 	id := "11111111-1111-4111-8111-111111111111"
 	anonymousPaths := []struct{ method, path string }{
-		{http.MethodGet, "/api/endpoints/options"},
-		{http.MethodGet, "/api/endpoints"},
-		{http.MethodPost, "/api/endpoints"},
-		{http.MethodGet, "/api/endpoints/" + id},
-		{http.MethodPatch, "/api/endpoints/" + id},
-		{http.MethodPost, "/api/endpoints/" + id + "/revoke"},
-		{http.MethodPost, "/api/endpoints/" + id + "/release"},
-		{http.MethodPost, "/api/endpoints/" + id + "/rotate-token"},
-		{http.MethodGet, "/api/endpoints/bandwidth"},
-		{http.MethodPut, "/api/endpoints/bandwidth"},
+		{http.MethodGet, "/api/tunnels/options"},
+		{http.MethodGet, "/api/tunnels"},
+		{http.MethodPost, "/api/tunnels"},
+		{http.MethodGet, "/api/tunnels/" + id},
+		{http.MethodPatch, "/api/tunnels/" + id},
+		{http.MethodPost, "/api/tunnels/" + id + "/revoke"},
+		{http.MethodPost, "/api/tunnels/" + id + "/release"},
+		{http.MethodPost, "/api/tunnels/" + id + "/rotate-token"},
+		{http.MethodGet, "/api/tunnels/bandwidth"},
+		{http.MethodPut, "/api/tunnels/bandwidth"},
 	}
 	for _, tc := range anonymousPaths {
 		res := anonymous.do(t, tc.method, tc.path, "", nil)
@@ -132,8 +132,8 @@ func TestResourcesAuthAndScope(t *testing.T) {
 	loginOK(t, env, username, password)
 
 	for _, path := range []string{
-		"/api/endpoints?page=1&pageSize=20&all=true",
-		fmt.Sprintf("/api/endpoints?page=1&pageSize=20&userId=%s", accountID),
+		"/api/tunnels?page=1&pageSize=20&all=true",
+		fmt.Sprintf("/api/tunnels?page=1&pageSize=20&userId=%s", accountID),
 	} {
 		res := env.do(t, http.MethodGet, path, "", nil)
 		if res.status != http.StatusForbidden {
@@ -144,7 +144,7 @@ func TestResourcesAuthAndScope(t *testing.T) {
 		}
 	}
 	for _, query := range []string{"status=bogus", "mode=bogus"} {
-		if res := env.do(t, http.MethodGet, "/api/endpoints?page=1&pageSize=20&"+query, "", nil); res.status != http.StatusBadRequest {
+		if res := env.do(t, http.MethodGet, "/api/tunnels?page=1&pageSize=20&"+query, "", nil); res.status != http.StatusBadRequest {
 			t.Errorf("invalid %s status = %d, want 400 (body %s)", query, res.status, res.body)
 		}
 	}
@@ -155,7 +155,7 @@ func TestResourcesAuthAndScope(t *testing.T) {
 	promoteToAdmin(t, pool, adminID)
 	loginOK(t, env, adminName, adminPassword)
 
-	all := env.do(t, http.MethodGet, "/api/endpoints?page=1&pageSize=5&all=true", "", nil)
+	all := env.do(t, http.MethodGet, "/api/tunnels?page=1&pageSize=5&all=true", "", nil)
 	if all.status != http.StatusOK {
 		t.Fatalf("admin all=true status = %d, body %s", all.status, all.body)
 	}
@@ -173,7 +173,7 @@ func TestEndpointProxyLifecycle(t *testing.T) {
 	accountID := seedAccount(t, pool, accountSeed{Username: username, Password: password})
 	loginOK(t, env, username, password)
 
-	options := env.do(t, http.MethodGet, "/api/endpoints/options", "", nil)
+	options := env.do(t, http.MethodGet, "/api/tunnels/options", "", nil)
 	if options.status != http.StatusOK {
 		t.Fatalf("options status = %d, body %s", options.status, options.body)
 	}
@@ -198,15 +198,15 @@ func TestEndpointProxyLifecycle(t *testing.T) {
 		"bandwidthKbps":5000,
 		"expiresAt":%q
 	}`, label, time.Now().Add(48*time.Hour).UTC().Format(time.RFC3339))
-	created := env.do(t, http.MethodPost, "/api/endpoints", createBody, nil)
+	created := env.do(t, http.MethodPost, "/api/tunnels", createBody, nil)
 	if created.status != http.StatusCreated {
 		t.Fatalf("create status = %d, body %s", created.status, created.body)
 	}
 	if cache := created.header.Get("Cache-Control"); cache != "no-store" {
 		t.Errorf("create Cache-Control = %q, want no-store", cache)
 	}
-	endpoint := objectField(t, decode(t, created.body), "endpoint")
-	endpointID := stringField(t, endpoint, "id")
+	endpoint := objectField(t, decode(t, created.body), "tunnel")
+	tunnelID := stringField(t, endpoint, "id")
 	wantFqdn := label + "-" + username + ".site.fde2e.com"
 	if endpoint["fqdn"] != wantFqdn || endpoint["url"] != "https://"+wantFqdn {
 		t.Errorf("fqdn/url = %v/%v, want %s", endpoint["fqdn"], endpoint["url"], wantFqdn)
@@ -241,8 +241,8 @@ func TestEndpointProxyLifecycle(t *testing.T) {
 	// At-rest encryption: ciphertext only, decryptable with the derived key.
 	var stored []byte
 	if err := pool.QueryRow(context.Background(), `
-		SELECT value_enc FROM endpoint_headers
-		WHERE endpoint_id = $1::uuid AND name = 'x-api-key'`, endpointID).Scan(&stored); err != nil {
+		SELECT value_enc FROM tunnel_endpoint_headers
+		WHERE tunnel_id = $1::uuid AND name = 'x-api-key'`, tunnelID).Scan(&stored); err != nil {
 		t.Fatalf("read stored header: %v", err)
 	}
 	if strings.Contains(string(stored), "super-secret") {
@@ -252,20 +252,20 @@ func TestEndpointProxyLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatalf("derive key: %v", err)
 	}
-	plaintext, err := endpointcrypto.Decrypt(key, stored, endpointcrypto.HeaderAAD(endpointID, "x-api-key"))
+	plaintext, err := endpointcrypto.Decrypt(key, stored, endpointcrypto.HeaderAAD(tunnelID, "x-api-key"))
 	if err != nil || string(plaintext) != "super-secret" {
 		t.Fatalf("decrypt stored header = %q, %v", plaintext, err)
 	}
 
 	// Detail/list never carry the value; both expose the sorted names.
-	detail := env.do(t, http.MethodGet, "/api/endpoints/"+endpointID, "", nil)
+	detail := env.do(t, http.MethodGet, "/api/tunnels/"+tunnelID, "", nil)
 	if detail.status != http.StatusOK {
 		t.Fatalf("detail status = %d, body %s", detail.status, detail.body)
 	}
 	if strings.Contains(string(detail.body), "super-secret") {
 		t.Error("detail response leaked the header value")
 	}
-	listed := env.do(t, http.MethodGet, "/api/endpoints?page=1&pageSize=20&search="+suffix, "", nil)
+	listed := env.do(t, http.MethodGet, "/api/tunnels?page=1&pageSize=20&search="+suffix, "", nil)
 	if listed.status != http.StatusOK || len(itemsField(t, listed.body)) != 1 {
 		t.Fatalf("list = %d %s", listed.status, listed.body)
 	}
@@ -284,19 +284,19 @@ func TestEndpointProxyLifecycle(t *testing.T) {
 		`{"mode":"proxy","label":"valid-label","targetUrl":"https://example.com","expiresAt":"2000-01-01T00:00:00Z"}`,
 	}
 	for _, body := range invalidBodies {
-		res := env.do(t, http.MethodPost, "/api/endpoints", body, nil)
+		res := env.do(t, http.MethodPost, "/api/tunnels", body, nil)
 		if res.status != http.StatusBadRequest && res.status != http.StatusConflict {
 			t.Errorf("invalid create %s status = %d, want 400/409 (body %s)", body, res.status, res.body)
 		}
 	}
-	duplicate := env.do(t, http.MethodPost, "/api/endpoints", fmt.Sprintf(
+	duplicate := env.do(t, http.MethodPost, "/api/tunnels", fmt.Sprintf(
 		`{"mode":"proxy","label":%q,"targetUrl":"https://example.com"}`, label), nil)
 	if duplicate.status != http.StatusConflict {
 		t.Errorf("duplicate label status = %d, want 409 (body %s)", duplicate.status, duplicate.body)
 	}
 
 	// PATCH: target + path mode + bandwidth + expiry; headers replace whole set.
-	patch := env.do(t, http.MethodPatch, "/api/endpoints/"+endpointID, fmt.Sprintf(`{
+	patch := env.do(t, http.MethodPatch, "/api/tunnels/"+tunnelID, fmt.Sprintf(`{
 		"targetUrl":"https://example.org/v2",
 		"upstreamPathMode":"prefix",
 		"bandwidthKbps":6000,
@@ -306,7 +306,7 @@ func TestEndpointProxyLifecycle(t *testing.T) {
 	if patch.status != http.StatusOK {
 		t.Fatalf("patch status = %d, body %s", patch.status, patch.body)
 	}
-	patched := objectField(t, decode(t, patch.body), "endpoint")
+	patched := objectField(t, decode(t, patch.body), "tunnel")
 	if patched["targetUrl"] != "https://example.org/v2" || patched["upstreamPathMode"] != "prefix" ||
 		patched["bandwidthKbps"] != float64(6000) || patched["expiresAt"] != nil {
 		t.Errorf("patched endpoint = %v", patched)
@@ -315,11 +315,11 @@ func TestEndpointProxyLifecycle(t *testing.T) {
 	if len(names) != 1 || names[0] != "x-new-header" {
 		t.Errorf("patched headerNames = %v", names)
 	}
-	if res := env.do(t, http.MethodPatch, "/api/endpoints/"+endpointID,
+	if res := env.do(t, http.MethodPatch, "/api/tunnels/"+tunnelID,
 		`{"targetUrl":"http://127.0.0.1"}`, nil); res.status != http.StatusBadRequest {
 		t.Errorf("patch to an internal target status = %d, want 400 (body %s)", res.status, res.body)
 	}
-	if res := env.do(t, http.MethodPatch, "/api/endpoints/"+endpointID,
+	if res := env.do(t, http.MethodPatch, "/api/tunnels/"+tunnelID,
 		`{"protocol":"http"}`, nil); res.status != http.StatusBadRequest {
 		t.Errorf("protocol/scheme mismatch status = %d, want 400 (body %s)", res.status, res.body)
 	}
@@ -330,7 +330,7 @@ func TestEndpointProxyLifecycle(t *testing.T) {
 		cfg.OnEndpointRouteChanged = func(fqdn string) { invalidated = append(invalidated, fqdn) }
 	})
 	loginOK(t, env2, username, password)
-	if res := env2.do(t, http.MethodPost, "/api/endpoints/"+endpointID+"/revoke", "", nil); res.status != http.StatusOK {
+	if res := env2.do(t, http.MethodPost, "/api/tunnels/"+tunnelID+"/revoke", "", nil); res.status != http.StatusOK {
 		t.Fatalf("revoke status = %d, body %s", res.status, res.body)
 	} else if revoked := decode(t, res.body); revoked["revoked"] != true {
 		t.Errorf("revoke body = %v", revoked)
@@ -338,14 +338,14 @@ func TestEndpointProxyLifecycle(t *testing.T) {
 	if len(invalidated) != 1 || invalidated[0] != wantFqdn {
 		t.Errorf("route invalidation hook = %v, want [%s]", invalidated, wantFqdn)
 	}
-	again := env2.do(t, http.MethodPost, "/api/endpoints/"+endpointID+"/release", "", nil)
+	again := env2.do(t, http.MethodPost, "/api/tunnels/"+tunnelID+"/release", "", nil)
 	if again.status != http.StatusOK {
 		t.Fatalf("release after revoke status = %d, body %s", again.status, again.body)
 	}
 	if body := decode(t, again.body); body["ok"] != true || body["revoked"] != false {
 		t.Errorf("release after revoke = %v, want ok=true revoked=false", body)
 	}
-	if res := env2.do(t, http.MethodPatch, "/api/endpoints/"+endpointID, `{"bandwidthKbps":100}`, nil); res.status != http.StatusConflict {
+	if res := env2.do(t, http.MethodPatch, "/api/tunnels/"+tunnelID, `{"bandwidthKbps":100}`, nil); res.status != http.StatusConflict {
 		t.Errorf("patch after revoke status = %d, want 409 (body %s)", res.status, res.body)
 	}
 
@@ -372,7 +372,7 @@ func TestEndpointTunnelLifecycle(t *testing.T) {
 	loginOK(t, env, username, password)
 
 	label := "app-" + suffix
-	created := env.do(t, http.MethodPost, "/api/endpoints", fmt.Sprintf(`{
+	created := env.do(t, http.MethodPost, "/api/tunnels", fmt.Sprintf(`{
 		"mode":"tunnel","label":%q,"targetHost":"127.0.0.1","targetPort":8788
 	}`, label), nil)
 	if created.status != http.StatusCreated {
@@ -382,8 +382,8 @@ func TestEndpointTunnelLifecycle(t *testing.T) {
 		t.Errorf("tunnel create Cache-Control = %q, want no-store", cache)
 	}
 	body := decode(t, created.body)
-	endpoint := objectField(t, body, "endpoint")
-	endpointID := stringField(t, endpoint, "id")
+	endpoint := objectField(t, body, "tunnel")
+	tunnelID := stringField(t, endpoint, "id")
 	token := stringField(t, body, "token")
 	if token == "" {
 		t.Fatal("tunnel creation returned no token")
@@ -401,7 +401,7 @@ func TestEndpointTunnelLifecycle(t *testing.T) {
 	}
 	frpc := objectField(t, endpoint, "frpc")
 	if frpc["subdomain"] != wantSubdomain || frpc["subdomainHost"] != "site.fde2e.com" ||
-		frpc["proxyName"] != "tunnel-"+endpointID {
+		frpc["proxyName"] != "tunnel-"+tunnelID {
 		t.Errorf("frpc = %v", frpc)
 	}
 	toml := stringField(t, body, "frpcToml")
@@ -416,7 +416,7 @@ func TestEndpointTunnelLifecycle(t *testing.T) {
 	// controlled reveal (see resources_credentials_test.go).
 	var storedHash string
 	if err := pool.QueryRow(context.Background(),
-		`SELECT token_hash FROM endpoints WHERE id = $1::uuid`, endpointID).Scan(&storedHash); err != nil {
+		`SELECT token_hash FROM tunnel_endpoints WHERE id = $1::uuid`, tunnelID).Scan(&storedHash); err != nil {
 		t.Fatalf("read token hash: %v", err)
 	}
 	sum := sha256HexOf(token)
@@ -428,18 +428,18 @@ func TestEndpointTunnelLifecycle(t *testing.T) {
 	}
 
 	// Detail/list never replay the token or the frpc document.
-	detail := env.do(t, http.MethodGet, "/api/endpoints/"+endpointID, "", nil)
+	detail := env.do(t, http.MethodGet, "/api/tunnels/"+tunnelID, "", nil)
 	if detail.status != http.StatusOK || strings.Contains(string(detail.body), token) {
 		t.Fatalf("detail leaked the token: %d %s", detail.status, detail.body)
 	}
-	list := env.do(t, http.MethodGet, "/api/endpoints?page=1&pageSize=20&mode=tunnel", "", nil)
+	list := env.do(t, http.MethodGet, "/api/tunnels?page=1&pageSize=20&mode=tunnel", "", nil)
 	if list.status != http.StatusOK || strings.Contains(string(list.body), token) {
 		t.Fatalf("list leaked the token: %d %s", list.status, list.body)
 	}
 
 	// Tunnel bandwidth changes need an frpc reconnect (frps builds the limiter
 	// at NewProxy registration); the PATCH response says so explicitly.
-	patched := env.do(t, http.MethodPatch, "/api/endpoints/"+endpointID, `{"bandwidthKbps":3000}`, nil)
+	patched := env.do(t, http.MethodPatch, "/api/tunnels/"+tunnelID, `{"bandwidthKbps":3000}`, nil)
 	if patched.status != http.StatusOK {
 		t.Fatalf("patch tunnel status = %d, body %s", patched.status, patched.body)
 	}
@@ -448,7 +448,7 @@ func TestEndpointTunnelLifecycle(t *testing.T) {
 	}
 
 	// Rotation issues a new token, invalidates the old hash and returns no-store.
-	rotate := env.do(t, http.MethodPost, "/api/endpoints/"+endpointID+"/rotate-token", "", nil)
+	rotate := env.do(t, http.MethodPost, "/api/tunnels/"+tunnelID+"/rotate-token", "", nil)
 	if rotate.status != http.StatusOK {
 		t.Fatalf("rotate status = %d, body %s", rotate.status, rotate.body)
 	}
@@ -464,7 +464,7 @@ func TestEndpointTunnelLifecycle(t *testing.T) {
 		t.Error("rotation did not return the frpc configuration")
 	}
 	if err := pool.QueryRow(context.Background(),
-		`SELECT token_hash FROM endpoints WHERE id = $1::uuid`, endpointID).Scan(&storedHash); err != nil {
+		`SELECT token_hash FROM tunnel_endpoints WHERE id = $1::uuid`, tunnelID).Scan(&storedHash); err != nil {
 		t.Fatalf("read rotated hash: %v", err)
 	}
 	if storedHash != sha256HexOf(newToken) || storedHash == sha256HexOf(token) {
@@ -472,32 +472,32 @@ func TestEndpointTunnelLifecycle(t *testing.T) {
 	}
 
 	// Rotation only exists for active tunnel endpoints.
-	if res := env.do(t, http.MethodPost, "/api/endpoints/"+endpointID+"/rotate-token", "", nil); res.status != http.StatusOK {
+	if res := env.do(t, http.MethodPost, "/api/tunnels/"+tunnelID+"/rotate-token", "", nil); res.status != http.StatusOK {
 		t.Errorf("second rotate status = %d, body %s", res.status, res.body)
 	}
-	if res := env.do(t, http.MethodPost, "/api/endpoints/"+endpointID+"/revoke", "", nil); res.status != http.StatusOK {
+	if res := env.do(t, http.MethodPost, "/api/tunnels/"+tunnelID+"/revoke", "", nil); res.status != http.StatusOK {
 		t.Fatalf("revoke status = %d", res.status)
 	}
-	if res := env.do(t, http.MethodPost, "/api/endpoints/"+endpointID+"/rotate-token", "", nil); res.status != http.StatusConflict {
+	if res := env.do(t, http.MethodPost, "/api/tunnels/"+tunnelID+"/rotate-token", "", nil); res.status != http.StatusConflict {
 		t.Errorf("rotate after revoke status = %d, want 409 (body %s)", res.status, res.body)
 	}
 
 	// Proxy endpoints have no token to rotate.
 	proxy := createProxyEndpoint(t, env, "proxy-"+suffix, "https://example.com")
 	proxyID := stringField(t, proxy, "id")
-	if res := env.do(t, http.MethodPost, "/api/endpoints/"+proxyID+"/rotate-token", "", nil); res.status != http.StatusBadRequest {
+	if res := env.do(t, http.MethodPost, "/api/tunnels/"+proxyID+"/rotate-token", "", nil); res.status != http.StatusBadRequest {
 		t.Errorf("rotate on proxy status = %d, want 400 (body %s)", res.status, res.body)
 	}
 
 	// TCP tunnel: the server allocates the remote port; the client never picks it.
 	tcpLabel := "tcp-" + suffix
-	tcpCreated := env.do(t, http.MethodPost, "/api/endpoints", fmt.Sprintf(
+	tcpCreated := env.do(t, http.MethodPost, "/api/tunnels", fmt.Sprintf(
 		`{"mode":"tunnel","label":%q,"protocol":"tcp","targetHost":"127.0.0.1","targetPort":8788}`, tcpLabel), nil)
 	if tcpCreated.status != http.StatusCreated {
 		t.Fatalf("create tcp tunnel status = %d, body %s", tcpCreated.status, tcpCreated.body)
 	}
 	tcpBody := decode(t, tcpCreated.body)
-	tcpEndpoint := objectField(t, tcpBody, "endpoint")
+	tcpEndpoint := objectField(t, tcpBody, "tunnel")
 	tcpID := stringField(t, tcpEndpoint, "id")
 	remotePort := int(numberField(t, tcpEndpoint, "remotePort"))
 	if tcpEndpoint["protocol"] != "tcp" || remotePort < 20000 || remotePort > 20999 {
@@ -520,7 +520,7 @@ func TestEndpointTunnelLifecycle(t *testing.T) {
 	}
 
 	// List rows use a separate mapping and must carry the same TCP fields.
-	tcpList := env.do(t, http.MethodGet, "/api/endpoints?page=1&pageSize=20&mode=tunnel", "", nil)
+	tcpList := env.do(t, http.MethodGet, "/api/tunnels?page=1&pageSize=20&mode=tunnel", "", nil)
 	if tcpList.status != http.StatusOK {
 		t.Fatalf("tcp list status = %d, body %s", tcpList.status, tcpList.body)
 	}
@@ -548,15 +548,15 @@ func TestEndpointTunnelLifecycle(t *testing.T) {
 	}
 
 	// Revoking frees the port; the next TCP endpoint reuses the lowest free one.
-	if res := env.do(t, http.MethodPost, "/api/endpoints/"+tcpID+"/revoke", "", nil); res.status != http.StatusOK {
+	if res := env.do(t, http.MethodPost, "/api/tunnels/"+tcpID+"/revoke", "", nil); res.status != http.StatusOK {
 		t.Fatalf("revoke tcp status = %d, body %s", res.status, res.body)
 	}
-	tcpReused := env.do(t, http.MethodPost, "/api/endpoints", fmt.Sprintf(
+	tcpReused := env.do(t, http.MethodPost, "/api/tunnels", fmt.Sprintf(
 		`{"mode":"tunnel","label":%q,"protocol":"tcp","targetHost":"127.0.0.1","targetPort":8788}`, tcpLabel+"-2"), nil)
 	if tcpReused.status != http.StatusCreated {
 		t.Fatalf("recreate tcp status = %d, body %s", tcpReused.status, tcpReused.body)
 	}
-	reusedPort := int(numberField(t, objectField(t, decode(t, tcpReused.body), "endpoint"), "remotePort"))
+	reusedPort := int(numberField(t, objectField(t, decode(t, tcpReused.body), "tunnel"), "remotePort"))
 	if reusedPort != remotePort {
 		t.Errorf("reused tcp port = %d, want freed %d", reusedPort, remotePort)
 	}
@@ -567,17 +567,17 @@ func TestEndpointTunnelLifecycle(t *testing.T) {
 		fmt.Sprintf(`{"mode":"tunnel","label":"bad2-%s","targetHost":"127.0.0.1","targetPort":70000}`, suffix),
 		fmt.Sprintf(`{"mode":"tunnel","label":"bad3-%s","targetUrl":"https://example.com","targetHost":"127.0.0.1"}`, suffix),
 	} {
-		if res := env.do(t, http.MethodPost, "/api/endpoints", body, nil); res.status != http.StatusBadRequest {
+		if res := env.do(t, http.MethodPost, "/api/tunnels", body, nil); res.status != http.StatusBadRequest {
 			t.Errorf("invalid tunnel create %s status = %d, want 400 (body %s)", body, res.status, res.body)
 		}
 	}
 	// Unknown protocols are rejected by the huma enum before the handler.
-	udp := env.do(t, http.MethodPost, "/api/endpoints", fmt.Sprintf(
+	udp := env.do(t, http.MethodPost, "/api/tunnels", fmt.Sprintf(
 		`{"mode":"tunnel","label":"bad4-%s","protocol":"udp","targetHost":"127.0.0.1","targetPort":8788}`, suffix), nil)
 	if udp.status != http.StatusUnprocessableEntity {
 		t.Errorf("udp tunnel status = %d, want 422 (body %s)", udp.status, udp.body)
 	}
-	if count := countRows(t, pool, `SELECT count(*) FROM endpoints WHERE account_id = $1::uuid AND label LIKE 'bad-%'`, accountID); count != 0 {
+	if count := countRows(t, pool, `SELECT count(*) FROM tunnel_endpoints WHERE account_id = $1::uuid AND label LIKE 'bad-%'`, accountID); count != 0 {
 		t.Errorf("invalid tunnel rows were persisted: %d", count)
 	}
 }
@@ -598,7 +598,7 @@ func TestEndpointTCPPortExhaustion(t *testing.T) {
 	loginOK(t, env, username, password)
 
 	create := func(label string) httpResult {
-		return env.do(t, http.MethodPost, "/api/endpoints", fmt.Sprintf(
+		return env.do(t, http.MethodPost, "/api/tunnels", fmt.Sprintf(
 			`{"mode":"tunnel","label":%q,"protocol":"tcp","targetHost":"127.0.0.1","targetPort":8788,"bandwidthKbps":100}`, label), nil)
 	}
 	first := create("tcp-a-" + suffix)
@@ -614,15 +614,15 @@ func TestEndpointTCPPortExhaustion(t *testing.T) {
 		t.Errorf("third code = %v, want E_CONFLICT", code)
 	}
 
-	firstID := stringField(t, objectField(t, decode(t, first.body), "endpoint"), "id")
-	if res := env.do(t, http.MethodPost, "/api/endpoints/"+firstID+"/revoke", "", nil); res.status != http.StatusOK {
+	firstID := stringField(t, objectField(t, decode(t, first.body), "tunnel"), "id")
+	if res := env.do(t, http.MethodPost, "/api/tunnels/"+firstID+"/revoke", "", nil); res.status != http.StatusOK {
 		t.Fatalf("revoke first tcp status = %d", res.status)
 	}
 	retry := create("tcp-c-" + suffix)
 	if retry.status != http.StatusCreated {
 		t.Fatalf("create after revoke status = %d, body %s", retry.status, retry.body)
 	}
-	port := int(numberField(t, objectField(t, decode(t, retry.body), "endpoint"), "remotePort"))
+	port := int(numberField(t, objectField(t, decode(t, retry.body), "tunnel"), "remotePort"))
 	if port != 21000 {
 		t.Errorf("reused port = %d, want 21000", port)
 	}
@@ -646,7 +646,7 @@ func TestEndpointBandwidth(t *testing.T) {
 	}
 
 	create := func(label string, kbps int) httpResult {
-		return env.do(t, http.MethodPost, "/api/endpoints", fmt.Sprintf(
+		return env.do(t, http.MethodPost, "/api/tunnels", fmt.Sprintf(
 			`{"mode":"proxy","label":%q,"targetUrl":"https://example.com","bandwidthKbps":%d}`, label, kbps), nil)
 	}
 	if res := create("first-"+suffix, 6000); res.status != http.StatusCreated {
@@ -661,7 +661,7 @@ func TestEndpointBandwidth(t *testing.T) {
 		t.Errorf("over-allocation code = %v, want E_BANDWIDTH_EXHAUSTED", overBody["code"])
 	}
 
-	bandwidth := env.do(t, http.MethodGet, "/api/endpoints/bandwidth", "", nil)
+	bandwidth := env.do(t, http.MethodGet, "/api/tunnels/bandwidth", "", nil)
 	if bandwidth.status != http.StatusOK {
 		t.Fatalf("bandwidth status = %d, body %s", bandwidth.status, bandwidth.body)
 	}
@@ -672,21 +672,21 @@ func TestEndpointBandwidth(t *testing.T) {
 	}
 
 	// Raising the TURN reservation beyond the remaining pool is a 409.
-	reserveOver := env.do(t, http.MethodPut, "/api/endpoints/bandwidth", `{"turnBandwidthKbps":5000}`, nil)
+	reserveOver := env.do(t, http.MethodPut, "/api/tunnels/bandwidth", `{"turnBandwidthKbps":5000}`, nil)
 	if reserveOver.status != http.StatusConflict {
 		t.Fatalf("turn reservation over status = %d, want 409 (body %s)", reserveOver.status, reserveOver.body)
 	}
 	if code := decode(t, reserveOver.body)["code"]; code != "E_BANDWIDTH_EXHAUSTED" {
 		t.Errorf("turn reservation code = %v", code)
 	}
-	reserve := env.do(t, http.MethodPut, "/api/endpoints/bandwidth", `{"turnBandwidthKbps":2000}`, nil)
+	reserve := env.do(t, http.MethodPut, "/api/tunnels/bandwidth", `{"turnBandwidthKbps":2000}`, nil)
 	if reserve.status != http.StatusOK {
 		t.Fatalf("turn reservation status = %d, body %s", reserve.status, reserve.body)
 	}
 	if body := decode(t, reserve.body); body["turnKbps"] != float64(2000) || body["availableKbps"] != float64(2000) {
 		t.Errorf("bandwidth after reservation = %v", body)
 	}
-	if res := env.do(t, http.MethodPut, "/api/endpoints/bandwidth", `{"turnBandwidthKbps":-1}`, nil); res.status != http.StatusBadRequest {
+	if res := env.do(t, http.MethodPut, "/api/tunnels/bandwidth", `{"turnBandwidthKbps":-1}`, nil); res.status != http.StatusBadRequest {
 		t.Errorf("negative reservation status = %d, want 400 (body %s)", res.status, res.body)
 	}
 }
@@ -703,26 +703,26 @@ func TestEndpointTokenScopes(t *testing.T) {
 	loginOK(t, env, username, password)
 
 	readToken := env.do(t, http.MethodPost, "/api/tokens",
-		`{"name":"read-only","scopes":["endpoints:read"]}`, nil)
+		`{"name":"read-only","scopes":["tunnels:read"]}`, nil)
 	if readToken.status != http.StatusCreated {
 		t.Fatalf("create read token status = %d, body %s", readToken.status, readToken.body)
 	}
 	readSecret := stringField(t, decode(t, readToken.body), "token")
-	if res := env.doToken(t, http.MethodGet, "/api/endpoints", "", readSecret); res.status != http.StatusOK {
+	if res := env.doToken(t, http.MethodGet, "/api/tunnels", "", readSecret); res.status != http.StatusOK {
 		t.Errorf("read token list status = %d, want 200 (body %s)", res.status, res.body)
 	}
-	if res := env.doToken(t, http.MethodPost, "/api/endpoints",
+	if res := env.doToken(t, http.MethodPost, "/api/tunnels",
 		fmt.Sprintf(`{"mode":"proxy","label":"scope-%s","targetUrl":"https://example.com"}`, suffix), readSecret); res.status != http.StatusForbidden {
 		t.Errorf("read token create status = %d, want 403 (body %s)", res.status, res.body)
 	}
 
 	writeToken := env.do(t, http.MethodPost, "/api/tokens",
-		`{"name":"writer","scopes":["endpoints:write"]}`, nil)
+		`{"name":"writer","scopes":["tunnels:write"]}`, nil)
 	if writeToken.status != http.StatusCreated {
 		t.Fatalf("create write token status = %d, body %s", writeToken.status, writeToken.body)
 	}
 	writeSecret := stringField(t, decode(t, writeToken.body), "token")
-	if res := env.doToken(t, http.MethodPost, "/api/endpoints",
+	if res := env.doToken(t, http.MethodPost, "/api/tunnels",
 		fmt.Sprintf(`{"mode":"proxy","label":"scope-%s","targetUrl":"https://example.com"}`, suffix), writeSecret); res.status != http.StatusCreated {
 		t.Errorf("write token create status = %d, want 201 (body %s)", res.status, res.body)
 	}

@@ -12,18 +12,18 @@ import (
 
 func TestEndpointsConfigOutPreflight(t *testing.T) {
 	app, log := newCallLogApp(t, func(int, httpCall) (int, string) {
-		t.Error("a bad --config-out must not create an endpoint")
+		t.Error("a bad --config-out must not create a tunnel")
 		return http.StatusCreated, `{}`
 	})
 	missing := filepath.Join(t.TempDir(), "missing-dir", "frpc.toml")
-	code, _, stderr := runCLI(t, app, "", "endpoints", "create", "--mode", "tunnel",
+	code, _, stderr := runCLI(t, app, "", "tunnels", "create", "--mode", "tunnel",
 		"--label", "tunnel-alice", "--config-out", missing, "--yes")
 	if code != 2 {
 		t.Fatalf("create exit = %d, want 2\nstderr=%s", code, stderr)
 	}
 	mustContain(t, stderr, "凭据输出目录不可用", "preflight")
 
-	code, _, stderr = runCLI(t, app, "", "endpoints", "rotate-token", endpointIDFixture,
+	code, _, stderr = runCLI(t, app, "", "tunnels", "rotate-token", tunnelIDFixture,
 		"--config-out", missing, "--yes")
 	if code != 2 {
 		t.Fatalf("rotate exit = %d, want 2\nstderr=%s", code, stderr)

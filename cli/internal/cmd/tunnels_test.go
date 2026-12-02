@@ -97,10 +97,10 @@ func mustNotContain(t *testing.T, haystack, needle, label string) {
 	}
 }
 
-const endpointIDFixture = "11111111-2222-3333-4444-555555555555"
+const tunnelIDFixture = "11111111-2222-3333-4444-555555555555"
 
 const endpointProxyFixture = `{
-  "id": "` + endpointIDFixture + `",
+  "id": "` + tunnelIDFixture + `",
   "userId": "acct-1",
   "username": "alice",
   "label": "app-alice",
@@ -128,7 +128,7 @@ const endpointProxyFixture = `{
 }`
 
 const endpointTunnelFixture = `{
-  "id": "` + endpointIDFixture + `",
+  "id": "` + tunnelIDFixture + `",
   "userId": "acct-1",
   "username": "alice",
   "label": "tunnel-alice",
@@ -159,7 +159,7 @@ func TestEndpointsListQueryAndOutput(t *testing.T) {
 	app, log := newCallLogApp(t, func(_ int, call httpCall) (int, string) {
 		return http.StatusOK, `{"total":1,"page":2,"pageSize":5,"items":[` + endpointProxyFixture + `]}`
 	})
-	code, stdout, stderr := runCLI(t, app, "", "endpoints", "list",
+	code, stdout, stderr := runCLI(t, app, "", "tunnels", "list",
 		"--page", "2", "--page-size", "5", "--status", "active", "--mode", "proxy",
 		"--search", "app", "--all", "--user-id", "acct-9")
 	if code != 0 {
@@ -170,7 +170,7 @@ func TestEndpointsListQueryAndOutput(t *testing.T) {
 		t.Fatalf("calls = %d", len(calls))
 	}
 	call := calls[0]
-	if call.Method != http.MethodGet || call.Path != "/api/endpoints" {
+	if call.Method != http.MethodGet || call.Path != "/api/tunnels" {
 		t.Fatalf("call = %s %s", call.Method, call.Path)
 	}
 	wantQuery := map[string]string{
@@ -191,7 +191,7 @@ func TestEndpointsListQueryAndOutput(t *testing.T) {
 	}
 	mustNotContain(t, stdout, "PROTOCOL", "table header")
 
-	code, stdout, stderr = runCLI(t, app, "", "endpoints", "list", "-o", "json")
+	code, stdout, stderr = runCLI(t, app, "", "tunnels", "list", "-o", "json")
 	if code != 0 {
 		t.Fatalf("json exit = %d\nstderr=%s", code, stderr)
 	}
@@ -199,31 +199,31 @@ func TestEndpointsListQueryAndOutput(t *testing.T) {
 	if err := json.Unmarshal([]byte(stdout), &items); err != nil {
 		t.Fatalf("json: %v\n%s", err, stdout)
 	}
-	if len(items) != 1 || items[0]["id"] != endpointIDFixture {
+	if len(items) != 1 || items[0]["id"] != tunnelIDFixture {
 		t.Fatalf("items = %#v", items)
 	}
 
-	code, stdout, stderr = runCLI(t, app, "", "endpoints", "list", "-o", "yaml")
+	code, stdout, stderr = runCLI(t, app, "", "tunnels", "list", "-o", "yaml")
 	if code != 0 {
 		t.Fatalf("yaml exit = %d\nstderr=%s", code, stderr)
 	}
 	mustContain(t, stdout, "fqdn: app-alice.site.fde2e.com", "yaml")
-	mustContain(t, stdout, "id: "+endpointIDFixture, "yaml")
+	mustContain(t, stdout, "id: "+tunnelIDFixture, "yaml")
 }
 
 func TestEndpointsListEmptyState(t *testing.T) {
 	app, _ := newCallLogApp(t, func(int, httpCall) (int, string) {
 		return http.StatusOK, `{"total":0,"page":1,"pageSize":20,"items":[]}`
 	})
-	code, stdout, stderr := runCLI(t, app, "", "endpoints", "list", "-o", "json")
+	code, stdout, stderr := runCLI(t, app, "", "tunnels", "list", "-o", "json")
 	if code != 0 {
 		t.Fatalf("exit = %d\nstderr=%s", code, stderr)
 	}
 	if strings.TrimSpace(stdout) != "[]" {
 		t.Fatalf("stdout = %q", stdout)
 	}
-	mustContain(t, stderr, "暂无接入点", "empty hint")
-	mustContain(t, stderr, "hive endpoints create", "empty hint")
+	mustContain(t, stderr, "暂无隧道", "empty hint")
+	mustContain(t, stderr, "hive tunnels create", "empty hint")
 }
 
 func TestEndpointsListRejectsBadFilters(t *testing.T) {
@@ -232,10 +232,10 @@ func TestEndpointsListRejectsBadFilters(t *testing.T) {
 		return http.StatusOK, `{}`
 	})
 	for _, args := range [][]string{
-		{"endpoints", "list", "--page", "0"},
-		{"endpoints", "list", "--page-size", "101"},
-		{"endpoints", "list", "--status", "weird"},
-		{"endpoints", "list", "--mode", "weird"},
+		{"tunnels", "list", "--page", "0"},
+		{"tunnels", "list", "--page-size", "101"},
+		{"tunnels", "list", "--status", "weird"},
+		{"tunnels", "list", "--mode", "weird"},
 	} {
 		code, _, stderr := runCLI(t, app, "", args...)
 		if code != 2 {
@@ -249,9 +249,9 @@ func TestEndpointsListRejectsBadFilters(t *testing.T) {
 
 func TestEndpointsGet(t *testing.T) {
 	app, _ := newCallLogApp(t, func(int, httpCall) (int, string) {
-		return http.StatusOK, `{"endpoint":` + endpointProxyFixture + `}`
+		return http.StatusOK, `{"tunnel":` + endpointProxyFixture + `}`
 	})
-	code, stdout, stderr := runCLI(t, app, "", "endpoints", "get", endpointIDFixture)
+	code, stdout, stderr := runCLI(t, app, "", "tunnels", "get", tunnelIDFixture)
 	if code != 0 {
 		t.Fatalf("exit = %d\nstderr=%s", code, stderr)
 	}
@@ -260,7 +260,7 @@ func TestEndpointsGet(t *testing.T) {
 	}
 	mustNotContain(t, stdout, "token", "detail table")
 
-	code, stdout, stderr = runCLI(t, app, "", "endpoints", "get", endpointIDFixture, "-o", "json")
+	code, stdout, stderr = runCLI(t, app, "", "tunnels", "get", tunnelIDFixture, "-o", "json")
 	if code != 0 {
 		t.Fatalf("json exit = %d\nstderr=%s", code, stderr)
 	}
@@ -268,31 +268,31 @@ func TestEndpointsGet(t *testing.T) {
 	if err := json.Unmarshal([]byte(stdout), &endpoint); err != nil {
 		t.Fatalf("json: %v\n%s", err, stdout)
 	}
-	if endpoint["id"] != endpointIDFixture || endpoint["mode"] != "proxy" {
+	if endpoint["id"] != tunnelIDFixture || endpoint["mode"] != "proxy" {
 		t.Fatalf("endpoint = %#v", endpoint)
 	}
 }
 
 func TestEndpointsGetNotFound(t *testing.T) {
 	app, _ := newCallLogApp(t, func(int, httpCall) (int, string) {
-		return http.StatusNotFound, `{"code":"E_NOT_FOUND","message":"接入点不存在"}`
+		return http.StatusNotFound, `{"code":"E_NOT_FOUND","message":"隧道不存在"}`
 	})
-	code, stdout, stderr := runCLI(t, app, "", "endpoints", "get", "missing")
+	code, stdout, stderr := runCLI(t, app, "", "tunnels", "get", "missing")
 	if code != 1 {
 		t.Fatalf("exit = %d, want 1\nstderr=%s", code, stderr)
 	}
 	if stdout != "" {
 		t.Fatalf("stdout = %q", stdout)
 	}
-	mustContain(t, stderr, "接入点不存在", "stderr")
-	mustContain(t, stderr, "hive endpoints list", "action")
+	mustContain(t, stderr, "隧道不存在", "stderr")
+	mustContain(t, stderr, "hive tunnels list", "action")
 }
 
 func TestEndpointsCreateProxyNeedsConfirmation(t *testing.T) {
 	app, log := newCallLogApp(t, func(int, httpCall) (int, string) {
-		return http.StatusCreated, `{"endpoint":` + endpointProxyFixture + `}`
+		return http.StatusCreated, `{"tunnel":` + endpointProxyFixture + `}`
 	})
-	args := []string{"endpoints", "create", "--mode", "proxy", "--label", "app-alice",
+	args := []string{"tunnels", "create", "--mode", "proxy", "--label", "app-alice",
 		"--target-url", "https://upstream.example", "--header", "X-Api-Key=super-secret",
 		"--bandwidth-kbps", "4000", "--expires-in", "30d"}
 	code, stdout, stderr := runCLI(t, app, "", args...)
@@ -305,7 +305,7 @@ func TestEndpointsCreateProxyNeedsConfirmation(t *testing.T) {
 	if stdout != "" {
 		t.Fatalf("stdout = %q", stdout)
 	}
-	for _, want := range []string{"计划", "创建接入点（proxy）", "上游：https://upstream.example", "--yes"} {
+	for _, want := range []string{"计划", "创建隧道（proxy）", "上游：https://upstream.example", "--yes"} {
 		mustContain(t, stderr, want, "refusal output")
 	}
 	mustContain(t, stderr, "X-Api-Key（值不显示）", "plan hides header values")
@@ -321,7 +321,7 @@ func TestEndpointsCreateProxyNeedsConfirmation(t *testing.T) {
 		t.Fatalf("calls = %d", len(calls))
 	}
 	call := calls[0]
-	if call.Method != http.MethodPost || call.Path != "/api/endpoints" {
+	if call.Method != http.MethodPost || call.Path != "/api/tunnels" {
 		t.Fatalf("call = %s %s", call.Method, call.Path)
 	}
 	body := decodeCallBody(t, call.Body)
@@ -348,9 +348,9 @@ func TestEndpointsCreateProxyNeedsConfirmation(t *testing.T) {
 
 func TestEndpointsCreateProxyOmitsUntouchedFields(t *testing.T) {
 	app, log := newCallLogApp(t, func(int, httpCall) (int, string) {
-		return http.StatusCreated, `{"endpoint":` + endpointProxyFixture + `}`
+		return http.StatusCreated, `{"tunnel":` + endpointProxyFixture + `}`
 	})
-	code, _, stderr := runCLI(t, app, "", "endpoints", "create", "--mode", "proxy",
+	code, _, stderr := runCLI(t, app, "", "tunnels", "create", "--mode", "proxy",
 		"--label", "app-alice", "--target-url", "https://upstream.example", "--yes")
 	if code != 0 {
 		t.Fatalf("exit = %d\nstderr=%s", code, stderr)
@@ -369,17 +369,17 @@ func TestEndpointsCreateValidation(t *testing.T) {
 		return http.StatusOK, `{}`
 	})
 	cases := [][]string{
-		{"endpoints", "create", "--label", "x"},
-		{"endpoints", "create", "--mode", "weird", "--label", "x"},
-		{"endpoints", "create", "--mode", "proxy", "--label", "x"},
-		{"endpoints", "create", "--mode", "proxy", "--label", "x", "--target-url", "http://a", "--target-host", "b"},
-		{"endpoints", "create", "--mode", "proxy", "--label", "x", "--target-url", "http://a", "--config-out", "/tmp/x"},
-		{"endpoints", "create", "--mode", "tunnel", "--label", "x", "--target-url", "http://a"},
-		{"endpoints", "create", "--mode", "tunnel", "--label", "x", "--header", "A=b"},
-		{"endpoints", "create", "--mode", "tunnel", "--label", "x", "--protocol", "tcp"},
-		{"endpoints", "create", "--mode", "tunnel", "--label", "x", "--target-port", "70000"},
-		{"endpoints", "create", "--mode", "proxy", "--label", "x", "--target-url", "http://a", "--header", "broken"},
-		{"endpoints", "create", "--mode", "proxy", "--label", "x", "--target-url", "http://a", "--expires-in", "soon"},
+		{"tunnels", "create", "--label", "x"},
+		{"tunnels", "create", "--mode", "weird", "--label", "x"},
+		{"tunnels", "create", "--mode", "proxy", "--label", "x"},
+		{"tunnels", "create", "--mode", "proxy", "--label", "x", "--target-url", "http://a", "--target-host", "b"},
+		{"tunnels", "create", "--mode", "proxy", "--label", "x", "--target-url", "http://a", "--config-out", "/tmp/x"},
+		{"tunnels", "create", "--mode", "tunnel", "--label", "x", "--target-url", "http://a"},
+		{"tunnels", "create", "--mode", "tunnel", "--label", "x", "--header", "A=b"},
+		{"tunnels", "create", "--mode", "tunnel", "--label", "x", "--protocol", "tcp"},
+		{"tunnels", "create", "--mode", "tunnel", "--label", "x", "--target-port", "70000"},
+		{"tunnels", "create", "--mode", "proxy", "--label", "x", "--target-url", "http://a", "--header", "broken"},
+		{"tunnels", "create", "--mode", "proxy", "--label", "x", "--target-url", "http://a", "--expires-in", "soon"},
 	}
 	for _, args := range cases {
 		code, _, stderr := runCLI(t, app, "", args...)
@@ -394,13 +394,13 @@ func TestEndpointsCreateValidation(t *testing.T) {
 
 func TestEndpointsCreateTunnelPrintsSecretOnce(t *testing.T) {
 	const token = "hive_tunnel_TOKEN_VALUE"
-	frpcToml := "# FDE2E 接入点 frpc 配置（令牌仅本次显示，请妥善保存）\n" +
+	frpcToml := "# FDE2E 隧道 frpc 配置（令牌仅本次显示，请妥善保存）\n" +
 		"metadatas.channelToken = \"" + token + "\"\n"
 	app, _ := newCallLogApp(t, func(int, httpCall) (int, string) {
 		return http.StatusCreated, fmt.Sprintf(
-			`{"endpoint":%s,"token":%q,"frpcToml":%q}`, endpointTunnelFixture, token, frpcToml)
+			`{"tunnel":%s,"token":%q,"frpcToml":%q}`, endpointTunnelFixture, token, frpcToml)
 	})
-	code, stdout, stderr := runCLI(t, app, "", "endpoints", "create", "--mode", "tunnel",
+	code, stdout, stderr := runCLI(t, app, "", "tunnels", "create", "--mode", "tunnel",
 		"--label", "tunnel-alice", "--target-host", "127.0.0.1", "--target-port", "8080", "--yes")
 	if code != 0 {
 		t.Fatalf("exit = %d\nstderr=%s", code, stderr)
@@ -409,12 +409,12 @@ func TestEndpointsCreateTunnelPrintsSecretOnce(t *testing.T) {
 	if count := strings.Count(combined, token); count != 1 {
 		t.Fatalf("one-time token printed %d times, want 1:\nstdout=%s\nstderr=%s", count, stdout, stderr)
 	}
-	mustContain(t, stderr, "hive endpoints credentials", "reveal guidance")
+	mustContain(t, stderr, "hive tunnels credentials", "reveal guidance")
 	mustContain(t, stderr, "frpc", "frpc config")
 	mustNotContain(t, stdout, token, "stdout")
 	mustNotContain(t, stdout, "frpcToml", "stdout")
 
-	code, stdout, stderr = runCLI(t, app, "", "endpoints", "create", "--mode", "tunnel",
+	code, stdout, stderr = runCLI(t, app, "", "tunnels", "create", "--mode", "tunnel",
 		"--label", "tunnel-alice", "--target-port", "8080", "-o", "json", "--yes")
 	if code != 0 {
 		t.Fatalf("json exit = %d\nstderr=%s", code, stderr)
@@ -433,7 +433,7 @@ func TestEndpointsCreateTunnelConfigOut(t *testing.T) {
 	frpcToml := "# frpc\nmetadatas.channelToken = \"" + token + "\"\n"
 	app, _ := newCallLogApp(t, func(int, httpCall) (int, string) {
 		return http.StatusCreated, fmt.Sprintf(
-			`{"endpoint":%s,"token":%q,"frpcToml":%q}`, endpointTunnelFixture, token, frpcToml)
+			`{"tunnel":%s,"token":%q,"frpcToml":%q}`, endpointTunnelFixture, token, frpcToml)
 	})
 	dir := t.TempDir()
 	path := filepath.Join(dir, "frpc.toml")
@@ -441,7 +441,7 @@ func TestEndpointsCreateTunnelConfigOut(t *testing.T) {
 	if err := os.WriteFile(path, []byte("old"), 0o644); err != nil {
 		t.Fatalf("seed file: %v", err)
 	}
-	code, stdout, stderr := runCLI(t, app, "", "endpoints", "create", "--mode", "tunnel",
+	code, stdout, stderr := runCLI(t, app, "", "tunnels", "create", "--mode", "tunnel",
 		"--label", "tunnel-alice", "--target-port", "8080", "--config-out", path, "--yes")
 	if code != 0 {
 		t.Fatalf("exit = %d\nstderr=%s", code, stderr)
@@ -473,15 +473,15 @@ func TestEndpointsCreateTunnelConfigOut(t *testing.T) {
 
 func TestEndpointsUpdate(t *testing.T) {
 	app, log := newCallLogApp(t, func(int, httpCall) (int, string) {
-		return http.StatusOK, `{"endpoint":` + endpointProxyFixture + `}`
+		return http.StatusOK, `{"tunnel":` + endpointProxyFixture + `}`
 	})
-	code, _, stderr := runCLI(t, app, "", "endpoints", "update", endpointIDFixture)
+	code, _, stderr := runCLI(t, app, "", "tunnels", "update", tunnelIDFixture)
 	if code != 2 {
 		t.Fatalf("empty update exit = %d, want 2\nstderr=%s", code, stderr)
 	}
 	mustContain(t, stderr, "没有需要修改的字段", "usage")
 
-	code, stdout, stderr := runCLI(t, app, "", "endpoints", "update", endpointIDFixture,
+	code, stdout, stderr := runCLI(t, app, "", "tunnels", "update", tunnelIDFixture,
 		"--bandwidth-kbps", "8000", "--expires-in", "never", "--yes")
 	if code != 0 {
 		t.Fatalf("exit = %d\nstderr=%s", code, stderr)
@@ -506,13 +506,13 @@ func TestEndpointsUpdate(t *testing.T) {
 	}
 	mustContain(t, stdout, "app-alice.site.fde2e.com", "updated table")
 
-	code, _, stderr = runCLI(t, app, "", "endpoints", "update", endpointIDFixture,
+	code, _, stderr = runCLI(t, app, "", "tunnels", "update", tunnelIDFixture,
 		"--clear-headers", "--header", "A=b", "--yes")
 	if code != 2 {
 		t.Fatalf("clear+header exit = %d, want 2\nstderr=%s", code, stderr)
 	}
 
-	code, _, stderr = runCLI(t, app, "", "endpoints", "update", endpointIDFixture,
+	code, _, stderr = runCLI(t, app, "", "tunnels", "update", tunnelIDFixture,
 		"--clear-headers", "--yes")
 	if code != 0 {
 		t.Fatalf("clear exit = %d\nstderr=%s", code, stderr)
@@ -526,9 +526,9 @@ func TestEndpointsUpdate(t *testing.T) {
 
 func TestEndpointsUpdateNeedsConfirmation(t *testing.T) {
 	app, log := newCallLogApp(t, func(int, httpCall) (int, string) {
-		return http.StatusOK, `{"endpoint":` + endpointProxyFixture + `}`
+		return http.StatusOK, `{"tunnel":` + endpointProxyFixture + `}`
 	})
-	code, _, stderr := runCLI(t, app, "", "endpoints", "update", endpointIDFixture, "--bandwidth-kbps", "8000")
+	code, _, stderr := runCLI(t, app, "", "tunnels", "update", tunnelIDFixture, "--bandwidth-kbps", "8000")
 	if code != 2 {
 		t.Fatalf("exit = %d, want 2\nstderr=%s", code, stderr)
 	}
@@ -540,12 +540,12 @@ func TestEndpointsUpdateNeedsConfirmation(t *testing.T) {
 
 func TestInteractiveConfirmation(t *testing.T) {
 	respond := func(int, httpCall) (int, string) {
-		return http.StatusOK, `{"ok":true,"revoked":true,"endpoint":` + endpointProxyFixture + `}`
+		return http.StatusOK, `{"ok":true,"revoked":true,"tunnel":` + endpointProxyFixture + `}`
 	}
 
 	app, log := newCallLogApp(t, respond)
 	app.IsTerminal = func() bool { return true }
-	code, stdout, stderr := runCLI(t, app, "y\n", "endpoints", "revoke", endpointIDFixture)
+	code, stdout, stderr := runCLI(t, app, "y\n", "tunnels", "revoke", tunnelIDFixture)
 	if code != 0 {
 		t.Fatalf("y exit = %d\nstderr=%s", code, stderr)
 	}
@@ -556,7 +556,7 @@ func TestInteractiveConfirmation(t *testing.T) {
 
 	app, log = newCallLogApp(t, respond)
 	app.IsTerminal = func() bool { return true }
-	code, _, stderr = runCLI(t, app, "n\n", "endpoints", "revoke", endpointIDFixture)
+	code, _, stderr = runCLI(t, app, "n\n", "tunnels", "revoke", tunnelIDFixture)
 	if code != 2 {
 		t.Fatalf("n exit = %d, want 2\nstderr=%s", code, stderr)
 	}
@@ -567,7 +567,7 @@ func TestInteractiveConfirmation(t *testing.T) {
 
 	app, log = newCallLogApp(t, respond)
 	app.IsTerminal = func() bool { return true }
-	code, _, stderr = runCLI(t, app, "", "endpoints", "revoke", endpointIDFixture)
+	code, _, stderr = runCLI(t, app, "", "tunnels", "revoke", tunnelIDFixture)
 	if code != 2 {
 		t.Fatalf("eof exit = %d, want 2\nstderr=%s", code, stderr)
 	}
@@ -579,29 +579,29 @@ func TestInteractiveConfirmation(t *testing.T) {
 func TestEndpointsRevokeAndRelease(t *testing.T) {
 	app, log := newCallLogApp(t, func(index int, call httpCall) (int, string) {
 		revoked := index == 0
-		return http.StatusOK, fmt.Sprintf(`{"ok":true,"revoked":%t,"endpoint":%s}`, revoked, endpointProxyFixture)
+		return http.StatusOK, fmt.Sprintf(`{"ok":true,"revoked":%t,"tunnel":%s}`, revoked, endpointProxyFixture)
 	})
-	code, stdout, stderr := runCLI(t, app, "", "endpoints", "revoke", endpointIDFixture, "--yes")
+	code, stdout, stderr := runCLI(t, app, "", "tunnels", "revoke", tunnelIDFixture, "--yes")
 	if code != 0 {
 		t.Fatalf("exit = %d\nstderr=%s", code, stderr)
 	}
 	mustContain(t, stdout, "已生效", "first revoke")
-	if calls := log.snapshot(); len(calls) != 1 || calls[0].Path != "/api/endpoints/"+endpointIDFixture+"/revoke" {
+	if calls := log.snapshot(); len(calls) != 1 || calls[0].Path != "/api/tunnels/"+tunnelIDFixture+"/revoke" {
 		t.Fatalf("calls = %#v", calls)
 	}
 
-	code, stdout, stderr = runCLI(t, app, "", "endpoints", "revoke", endpointIDFixture, "--yes")
+	code, stdout, stderr = runCLI(t, app, "", "tunnels", "revoke", tunnelIDFixture, "--yes")
 	if code != 0 {
 		t.Fatalf("second exit = %d\nstderr=%s", code, stderr)
 	}
 	mustContain(t, stdout, "此前已停用", "idempotent revoke")
 
-	code, _, stderr = runCLI(t, app, "", "endpoints", "release", endpointIDFixture, "--yes")
+	code, _, stderr = runCLI(t, app, "", "tunnels", "release", tunnelIDFixture, "--yes")
 	if code != 0 {
 		t.Fatalf("release exit = %d\nstderr=%s", code, stderr)
 	}
 	calls := log.snapshot()
-	if calls[len(calls)-1].Path != "/api/endpoints/"+endpointIDFixture+"/release" {
+	if calls[len(calls)-1].Path != "/api/tunnels/"+tunnelIDFixture+"/release" {
 		t.Fatalf("release path = %s", calls[len(calls)-1].Path)
 	}
 }
@@ -610,10 +610,10 @@ func TestEndpointsRotateToken(t *testing.T) {
 	const token = "hive_rotated_TOKEN"
 	frpcToml := "metadatas.channelToken = \"" + token + "\"\n"
 	app, log := newCallLogApp(t, func(int, httpCall) (int, string) {
-		return http.StatusOK, fmt.Sprintf(`{"endpoint":%s,"token":%q,"frpcToml":%q}`,
+		return http.StatusOK, fmt.Sprintf(`{"tunnel":%s,"token":%q,"frpcToml":%q}`,
 			endpointTunnelFixture, token, frpcToml)
 	})
-	code, _, stderr := runCLI(t, app, "", "endpoints", "rotate-token", endpointIDFixture)
+	code, _, stderr := runCLI(t, app, "", "tunnels", "rotate-token", tunnelIDFixture)
 	if code != 2 {
 		t.Fatalf("exit = %d, want 2\nstderr=%s", code, stderr)
 	}
@@ -622,20 +622,20 @@ func TestEndpointsRotateToken(t *testing.T) {
 	}
 	mustContain(t, stderr, "旧令牌立即失效", "plan")
 
-	code, stdout, stderr := runCLI(t, app, "", "endpoints", "rotate-token", endpointIDFixture, "--yes")
+	code, stdout, stderr := runCLI(t, app, "", "tunnels", "rotate-token", tunnelIDFixture, "--yes")
 	if code != 0 {
 		t.Fatalf("yes exit = %d\nstderr=%s", code, stderr)
 	}
 	if count := strings.Count(stdout+stderr, token); count != 1 {
 		t.Fatalf("token printed %d times, want 1\n%s", count, stdout+stderr)
 	}
-	if calls := log.snapshot(); calls[0].Path != "/api/endpoints/"+endpointIDFixture+"/rotate-token" {
+	if calls := log.snapshot(); calls[0].Path != "/api/tunnels/"+tunnelIDFixture+"/rotate-token" {
 		t.Fatalf("path = %s", calls[0].Path)
 	}
 
 	dir := t.TempDir()
 	path := filepath.Join(dir, "frpc.toml")
-	code, _, stderr = runCLI(t, app, "", "endpoints", "rotate-token", endpointIDFixture,
+	code, _, stderr = runCLI(t, app, "", "tunnels", "rotate-token", tunnelIDFixture,
 		"--config-out", path, "--yes")
 	if code != 0 {
 		t.Fatalf("config-out exit = %d\nstderr=%s", code, stderr)
@@ -650,7 +650,7 @@ func TestEndpointsListClientAndBandwidthColumns(t *testing.T) {
 		return http.StatusOK, `{"total":2,"page":1,"pageSize":20,"items":[` +
 			endpointProxyFixture + `,` + endpointTunnelFixture + `]}`
 	})
-	code, stdout, stderr := runCLI(t, app, "", "endpoints", "list")
+	code, stdout, stderr := runCLI(t, app, "", "tunnels", "list")
 	if code != 0 {
 		t.Fatalf("exit = %d\nstderr=%s", code, stderr)
 	}
@@ -659,7 +659,7 @@ func TestEndpointsListClientAndBandwidthColumns(t *testing.T) {
 	}
 	mustNotContain(t, stdout, "4000 kbps", "fixed bandwidth must render in Mbps")
 
-	code, stdout, stderr = runCLI(t, app, "", "endpoints", "list", "-o", "json")
+	code, stdout, stderr = runCLI(t, app, "", "tunnels", "list", "-o", "json")
 	if code != 0 {
 		t.Fatalf("json exit = %d\nstderr=%s", code, stderr)
 	}
@@ -678,7 +678,7 @@ func TestEndpointsListClientAndBandwidthColumns(t *testing.T) {
 		t.Fatalf("tunnel item = %#v", items[1])
 	}
 
-	code, stdout, stderr = runCLI(t, app, "", "endpoints", "list", "-o", "yaml")
+	code, stdout, stderr = runCLI(t, app, "", "tunnels", "list", "-o", "yaml")
 	if code != 0 {
 		t.Fatalf("yaml exit = %d\nstderr=%s", code, stderr)
 	}
@@ -688,9 +688,9 @@ func TestEndpointsListClientAndBandwidthColumns(t *testing.T) {
 
 func TestEndpointsGetShowsClientAndBandwidthMode(t *testing.T) {
 	app, _ := newCallLogApp(t, func(int, httpCall) (int, string) {
-		return http.StatusOK, `{"endpoint":` + endpointTunnelFixture + `}`
+		return http.StatusOK, `{"tunnel":` + endpointTunnelFixture + `}`
 	})
-	code, stdout, stderr := runCLI(t, app, "", "endpoints", "get", endpointIDFixture)
+	code, stdout, stderr := runCLI(t, app, "", "tunnels", "get", tunnelIDFixture)
 	if code != 0 {
 		t.Fatalf("exit = %d\nstderr=%s", code, stderr)
 	}
@@ -702,9 +702,9 @@ func TestEndpointsGetShowsClientAndBandwidthMode(t *testing.T) {
 
 func TestEndpointsCreateBandwidthModes(t *testing.T) {
 	app, log := newCallLogApp(t, func(int, httpCall) (int, string) {
-		return http.StatusCreated, `{"endpoint":` + endpointProxyFixture + `}`
+		return http.StatusCreated, `{"tunnel":` + endpointProxyFixture + `}`
 	})
-	code, _, stderr := runCLI(t, app, "", "endpoints", "create", "--mode", "proxy", "--label", "app-alice",
+	code, _, stderr := runCLI(t, app, "", "tunnels", "create", "--mode", "proxy", "--label", "app-alice",
 		"--target-url", "https://upstream.example",
 		"--bandwidth-mode", "fixed", "--bandwidth-kbps", "8000", "--yes")
 	if code != 0 {
@@ -718,7 +718,7 @@ func TestEndpointsCreateBandwidthModes(t *testing.T) {
 		t.Fatalf("fixed body must omit bandwidthWeight: %#v", body)
 	}
 
-	code, _, stderr = runCLI(t, app, "", "endpoints", "create", "--mode", "proxy", "--label", "app-alice",
+	code, _, stderr = runCLI(t, app, "", "tunnels", "create", "--mode", "proxy", "--label", "app-alice",
 		"--target-url", "https://upstream.example",
 		"--bandwidth-mode", "elastic", "--bandwidth-weight", "3", "--yes")
 	if code != 0 {
@@ -733,7 +733,7 @@ func TestEndpointsCreateBandwidthModes(t *testing.T) {
 	}
 
 	// An omitted weight lets the server apply its contract default (1).
-	code, _, stderr = runCLI(t, app, "", "endpoints", "create", "--mode", "proxy", "--label", "app-alice",
+	code, _, stderr = runCLI(t, app, "", "tunnels", "create", "--mode", "proxy", "--label", "app-alice",
 		"--target-url", "https://upstream.example", "--bandwidth-mode", "elastic", "--yes")
 	if code != 0 {
 		t.Fatalf("elastic default exit = %d\nstderr=%s", code, stderr)
@@ -752,7 +752,7 @@ func TestEndpointsCreateBandwidthValidation(t *testing.T) {
 		t.Error("invalid bandwidth flags must not call the API")
 		return http.StatusOK, `{}`
 	})
-	base := []string{"endpoints", "create", "--mode", "proxy", "--label", "app-alice",
+	base := []string{"tunnels", "create", "--mode", "proxy", "--label", "app-alice",
 		"--target-url", "https://upstream.example"}
 	for _, extra := range [][]string{
 		{"--bandwidth-mode", "weird"},
@@ -775,9 +775,9 @@ func TestEndpointsCreateBandwidthValidation(t *testing.T) {
 
 func TestEndpointsUpdateBandwidthModes(t *testing.T) {
 	app, log := newCallLogApp(t, func(int, httpCall) (int, string) {
-		return http.StatusOK, `{"endpoint":` + endpointProxyFixture + `}`
+		return http.StatusOK, `{"tunnel":` + endpointProxyFixture + `}`
 	})
-	code, _, stderr := runCLI(t, app, "", "endpoints", "update", endpointIDFixture,
+	code, _, stderr := runCLI(t, app, "", "tunnels", "update", tunnelIDFixture,
 		"--bandwidth-mode", "elastic", "--yes")
 	if code != 0 {
 		t.Fatalf("elastic exit = %d\nstderr=%s", code, stderr)
@@ -787,7 +787,7 @@ func TestEndpointsUpdateBandwidthModes(t *testing.T) {
 		t.Fatalf("elastic body = %#v", body)
 	}
 
-	code, _, stderr = runCLI(t, app, "", "endpoints", "update", endpointIDFixture,
+	code, _, stderr = runCLI(t, app, "", "tunnels", "update", tunnelIDFixture,
 		"--bandwidth-mode", "fixed", "--bandwidth-kbps", "8000", "--yes")
 	if code != 0 {
 		t.Fatalf("fixed exit = %d\nstderr=%s", code, stderr)
@@ -799,7 +799,7 @@ func TestEndpointsUpdateBandwidthModes(t *testing.T) {
 
 	// Weight-only updates are valid on an endpoint that is already elastic; the
 	// server owns that state check.
-	code, _, stderr = runCLI(t, app, "", "endpoints", "update", endpointIDFixture,
+	code, _, stderr = runCLI(t, app, "", "tunnels", "update", tunnelIDFixture,
 		"--bandwidth-weight", "4", "--yes")
 	if code != 0 {
 		t.Fatalf("weight exit = %d\nstderr=%s", code, stderr)
@@ -817,7 +817,7 @@ func TestEndpointsUpdateBandwidthModes(t *testing.T) {
 		{"--bandwidth-weight", "0"},
 		{"--bandwidth-weight", "101"},
 	} {
-		args := append([]string{"endpoints", "update", endpointIDFixture}, extra...)
+		args := append([]string{"tunnels", "update", tunnelIDFixture}, extra...)
 		args = append(args, "--yes")
 		code, _, stderr := runCLI(t, app, "", args...)
 		if code != 2 {
@@ -831,7 +831,7 @@ func TestEndpointsUpdateBandwidthModes(t *testing.T) {
 
 const (
 	endpointRevealToken  = "hive_revealed_TOKEN_42"
-	endpointFrpcDocument = "# FDE2E 接入点 frpc 配置\nmetadatas.channelToken = \"" + endpointRevealToken + "\"\n"
+	endpointFrpcDocument = "# FDE2E 隧道 frpc 配置\nmetadatas.channelToken = \"" + endpointRevealToken + "\"\n"
 )
 
 // newCredentialsApp answers the detail read from the tunnel fixture and the
@@ -842,7 +842,7 @@ func newCredentialsApp(t *testing.T, status int, body string) (*App, *callLog) {
 		if strings.HasSuffix(call.Path, "/credentials") {
 			return status, body
 		}
-		return http.StatusOK, `{"endpoint":` + endpointTunnelFixture + `}`
+		return http.StatusOK, `{"tunnel":` + endpointTunnelFixture + `}`
 	})
 }
 
@@ -852,7 +852,7 @@ func credentialsOKBody() string {
 
 func TestEndpointsCredentialsHidesTokenByDefault(t *testing.T) {
 	app, log := newCredentialsApp(t, http.StatusOK, credentialsOKBody())
-	code, stdout, stderr := runCLI(t, app, "", "endpoints", "credentials", endpointIDFixture)
+	code, stdout, stderr := runCLI(t, app, "", "tunnels", "credentials", tunnelIDFixture)
 	if code != 0 {
 		t.Fatalf("exit = %d\nstderr=%s", code, stderr)
 	}
@@ -860,11 +860,11 @@ func TestEndpointsCredentialsHidesTokenByDefault(t *testing.T) {
 	if len(calls) != 2 {
 		t.Fatalf("calls = %d", len(calls))
 	}
-	if calls[0].Method != http.MethodGet || calls[0].Path != "/api/endpoints/"+endpointIDFixture {
+	if calls[0].Method != http.MethodGet || calls[0].Path != "/api/tunnels/"+tunnelIDFixture {
 		t.Fatalf("detail call = %s %s", calls[0].Method, calls[0].Path)
 	}
 	if calls[1].Method != http.MethodGet ||
-		calls[1].Path != "/api/endpoints/"+endpointIDFixture+"/credentials" {
+		calls[1].Path != "/api/tunnels/"+tunnelIDFixture+"/credentials" {
 		t.Fatalf("credentials call = %s %s", calls[1].Method, calls[1].Path)
 	}
 	for _, want := range []string{"FQDN", "tunnel-alice.site.fde2e.com", "MODE", "tunnel",
@@ -876,7 +876,7 @@ func TestEndpointsCredentialsHidesTokenByDefault(t *testing.T) {
 	mustNotContain(t, stdout+stderr, endpointRevealToken, "default output")
 	mustNotContain(t, stdout+stderr, "metadatas.channelToken", "default output")
 
-	code, stdout, stderr = runCLI(t, app, "", "endpoints", "credentials", endpointIDFixture, "-o", "json")
+	code, stdout, stderr = runCLI(t, app, "", "tunnels", "credentials", tunnelIDFixture, "-o", "json")
 	if code != 0 {
 		t.Fatalf("json exit = %d\nstderr=%s", code, stderr)
 	}
@@ -898,7 +898,7 @@ func TestEndpointsCredentialsHidesTokenByDefault(t *testing.T) {
 
 func TestEndpointsCredentialsShowToken(t *testing.T) {
 	app, _ := newCredentialsApp(t, http.StatusOK, credentialsOKBody())
-	code, stdout, stderr := runCLI(t, app, "", "endpoints", "credentials", endpointIDFixture, "--show-token")
+	code, stdout, stderr := runCLI(t, app, "", "tunnels", "credentials", tunnelIDFixture, "--show-token")
 	if code != 0 {
 		t.Fatalf("exit = %d\nstderr=%s", code, stderr)
 	}
@@ -909,7 +909,7 @@ func TestEndpointsCredentialsShowToken(t *testing.T) {
 	mustContain(t, stderr, "审计", "audit warning")
 	mustNotContain(t, stdout, "metadatas.channelToken", "frpc document stays hidden")
 
-	code, stdout, stderr = runCLI(t, app, "", "endpoints", "credentials", endpointIDFixture, "-o", "json", "--show-token")
+	code, stdout, stderr = runCLI(t, app, "", "tunnels", "credentials", tunnelIDFixture, "-o", "json", "--show-token")
 	if code != 0 {
 		t.Fatalf("json exit = %d\nstderr=%s", code, stderr)
 	}
@@ -933,7 +933,7 @@ func TestEndpointsCredentialsConfigOut(t *testing.T) {
 	if err := os.WriteFile(path, []byte("old"), 0o644); err != nil {
 		t.Fatalf("seed file: %v", err)
 	}
-	code, stdout, stderr := runCLI(t, app, "", "endpoints", "credentials", endpointIDFixture, "--config-out", path)
+	code, stdout, stderr := runCLI(t, app, "", "tunnels", "credentials", tunnelIDFixture, "--config-out", path)
 	if code != 0 {
 		t.Fatalf("exit = %d\nstderr=%s", code, stderr)
 	}
@@ -956,7 +956,7 @@ func TestEndpointsCredentialsConfigOut(t *testing.T) {
 	mustNotContain(t, stdout+stderr, endpointRevealToken, "config-out output")
 	mustNotContain(t, stdout+stderr, "metadatas.channelToken", "config-out output")
 
-	code, stdout, stderr = runCLI(t, app, "", "endpoints", "credentials", endpointIDFixture,
+	code, stdout, stderr = runCLI(t, app, "", "tunnels", "credentials", tunnelIDFixture,
 		"-o", "json", "--config-out", path)
 	if code != 0 {
 		t.Fatalf("json exit = %d\nstderr=%s", code, stderr)
@@ -976,8 +976,8 @@ func TestEndpointsCredentialsConfigOut(t *testing.T) {
 func TestEndpointsCredentialsErrors(t *testing.T) {
 	t.Run("legacy row 409", func(t *testing.T) {
 		app, _ := newCredentialsApp(t, http.StatusConflict,
-			`{"code":"E_CREDENTIAL_NOT_REVEALABLE","message":"该接入点没有保存可回显的凭据","hint":"早期接入点未保存可回显凭据，请轮换令牌后再查看","action":"轮换令牌"}`)
-		code, stdout, stderr := runCLI(t, app, "", "endpoints", "credentials", endpointIDFixture)
+			`{"code":"E_CREDENTIAL_NOT_REVEALABLE","message":"该隧道没有保存可回显的凭据","hint":"早期隧道未保存可回显凭据，请轮换令牌后再查看","action":"轮换令牌"}`)
+		code, stdout, stderr := runCLI(t, app, "", "tunnels", "credentials", tunnelIDFixture)
 		if code != 1 {
 			t.Fatalf("exit = %d, want 1\nstderr=%s", code, stderr)
 		}
@@ -985,16 +985,16 @@ func TestEndpointsCredentialsErrors(t *testing.T) {
 			t.Fatalf("stdout = %q", stdout)
 		}
 		for _, want := range []string{"没有保存可回显的凭据", "轮换令牌",
-			"hive endpoints rotate-token " + endpointIDFixture, "--config-out"} {
+			"hive tunnels rotate-token " + tunnelIDFixture, "--config-out"} {
 			mustContain(t, stderr, want, "409 output")
 		}
 	})
 
 	t.Run("proxy fails without a reveal attempt", func(t *testing.T) {
 		app, log := newCallLogApp(t, func(int, httpCall) (int, string) {
-			return http.StatusOK, `{"endpoint":` + endpointProxyFixture + `}`
+			return http.StatusOK, `{"tunnel":` + endpointProxyFixture + `}`
 		})
-		code, stdout, stderr := runCLI(t, app, "", "endpoints", "credentials", endpointIDFixture)
+		code, stdout, stderr := runCLI(t, app, "", "tunnels", "credentials", tunnelIDFixture)
 		if code != 1 {
 			t.Fatalf("exit = %d, want 1\nstderr=%s", code, stderr)
 		}
@@ -1003,7 +1003,7 @@ func TestEndpointsCredentialsErrors(t *testing.T) {
 		}
 		mustContain(t, stderr, "代理模式", "proxy message")
 		mustContain(t, stderr, "没有隧道令牌", "proxy message")
-		mustContain(t, stderr, "hive endpoints get", "proxy next step")
+		mustContain(t, stderr, "hive tunnels get", "proxy next step")
 		if log.count() != 1 {
 			t.Fatalf("proxy reveal must not call /credentials (calls=%d)", log.count())
 		}
@@ -1011,31 +1011,31 @@ func TestEndpointsCredentialsErrors(t *testing.T) {
 
 	t.Run("server 400 validation", func(t *testing.T) {
 		app, _ := newCredentialsApp(t, http.StatusBadRequest,
-			`{"code":"E_VALIDATION","message":"只有隧道接入点拥有可回显的凭据"}`)
-		code, stdout, stderr := runCLI(t, app, "", "endpoints", "credentials", endpointIDFixture)
+			`{"code":"E_VALIDATION","message":"只有隧道隧道拥有可回显的凭据"}`)
+		code, stdout, stderr := runCLI(t, app, "", "tunnels", "credentials", tunnelIDFixture)
 		if code != 1 {
 			t.Fatalf("exit = %d, want 1\nstderr=%s", code, stderr)
 		}
 		if stdout != "" {
 			t.Fatalf("stdout = %q", stdout)
 		}
-		mustContain(t, stderr, "只有隧道接入点拥有可回显的凭据", "400 message")
-		mustContain(t, stderr, "hive endpoints get "+endpointIDFixture, "400 next step")
+		mustContain(t, stderr, "只有隧道隧道拥有可回显的凭据", "400 message")
+		mustContain(t, stderr, "hive tunnels get "+tunnelIDFixture, "400 next step")
 	})
 
 	t.Run("404 keeps the uniform message", func(t *testing.T) {
 		app, log := newCallLogApp(t, func(int, httpCall) (int, string) {
-			return http.StatusNotFound, `{"code":"E_NOT_FOUND","message":"接入点不存在"}`
+			return http.StatusNotFound, `{"code":"E_NOT_FOUND","message":"隧道不存在"}`
 		})
-		code, stdout, stderr := runCLI(t, app, "", "endpoints", "credentials", "someone-elses-id")
+		code, stdout, stderr := runCLI(t, app, "", "tunnels", "credentials", "someone-elses-id")
 		if code != 1 {
 			t.Fatalf("exit = %d, want 1\nstderr=%s", code, stderr)
 		}
 		if stdout != "" {
 			t.Fatalf("stdout = %q", stdout)
 		}
-		mustContain(t, stderr, "接入点不存在", "404 message")
-		mustContain(t, stderr, "hive endpoints list", "404 next step")
+		mustContain(t, stderr, "隧道不存在", "404 message")
+		mustContain(t, stderr, "hive tunnels list", "404 next step")
 		if log.count() != 1 {
 			t.Fatalf("404 must stop before /credentials (calls=%d)", log.count())
 		}
@@ -1047,7 +1047,7 @@ func TestEndpointsCredentialsErrors(t *testing.T) {
 			return http.StatusOK, `{}`
 		})
 		path := filepath.Join(t.TempDir(), "missing", "frpc.toml")
-		code, _, stderr := runCLI(t, app, "", "endpoints", "credentials", endpointIDFixture, "--config-out", path)
+		code, _, stderr := runCLI(t, app, "", "tunnels", "credentials", tunnelIDFixture, "--config-out", path)
 		if code != 2 {
 			t.Fatalf("exit = %d, want 2\nstderr=%s", code, stderr)
 		}
@@ -1062,7 +1062,7 @@ func TestEndpointsCredentialsErrors(t *testing.T) {
 			t.Error("--yes is a usage error for reads")
 			return http.StatusOK, `{}`
 		})
-		code, _, stderr := runCLI(t, app, "", "endpoints", "credentials", endpointIDFixture, "--yes")
+		code, _, stderr := runCLI(t, app, "", "tunnels", "credentials", tunnelIDFixture, "--yes")
 		if code != 2 {
 			t.Fatalf("exit = %d, want 2\nstderr=%s", code, stderr)
 		}
@@ -1078,7 +1078,7 @@ func TestEndpointsBandwidth(t *testing.T) {
 		return http.StatusOK, `{"limitKbps":16000,"allocatedKbps":8000,"fixedKbps":8000,
 "elasticPoolKbps":6000,"elasticWeightTotal":3,"turnKbps":2000,"availableKbps":6000}`
 	})
-	code, stdout, stderr := runCLI(t, app, "", "endpoints", "bandwidth")
+	code, stdout, stderr := runCLI(t, app, "", "tunnels", "bandwidth")
 	if code != 0 {
 		t.Fatalf("exit = %d\nstderr=%s", code, stderr)
 	}
@@ -1087,8 +1087,8 @@ func TestEndpointsBandwidth(t *testing.T) {
 		mustContain(t, stdout, want, "bandwidth table")
 	}
 
-	// The documented path is the flat sibling `hive endpoints set-turn`.
-	code, _, stderr = runCLI(t, app, "", "endpoints", "set-turn", "--kbps", "3000")
+	// The documented path is the flat sibling `hive tunnels set-turn`.
+	code, _, stderr = runCLI(t, app, "", "tunnels", "set-turn", "--kbps", "3000")
 	if code != 2 {
 		t.Fatalf("set-turn exit = %d, want 2\nstderr=%s", code, stderr)
 	}
@@ -1097,17 +1097,17 @@ func TestEndpointsBandwidth(t *testing.T) {
 	}
 
 	// The pre-fix nested path must not be executable any more.
-	if code, _, _ := runCLI(t, app, "", "endpoints", "bandwidth", "set-turn", "--kbps", "3000", "--yes"); code != 2 {
+	if code, _, _ := runCLI(t, app, "", "tunnels", "bandwidth", "set-turn", "--kbps", "3000", "--yes"); code != 2 {
 		t.Errorf("nested bandwidth set-turn exit = %d, want 2 (usage error)", code)
 	}
 
-	code, _, stderr = runCLI(t, app, "", "endpoints", "set-turn", "--kbps", "3000", "--yes")
+	code, _, stderr = runCLI(t, app, "", "tunnels", "set-turn", "--kbps", "3000", "--yes")
 	if code != 0 {
 		t.Fatalf("set-turn yes exit = %d\nstderr=%s", code, stderr)
 	}
 	calls := log.snapshot()
 	call := calls[len(calls)-1]
-	if call.Method != http.MethodPut || call.Path != "/api/endpoints/bandwidth" {
+	if call.Method != http.MethodPut || call.Path != "/api/tunnels/bandwidth" {
 		t.Fatalf("call = %s %s", call.Method, call.Path)
 	}
 	body := decodeCallBody(t, call.Body)
@@ -1116,9 +1116,9 @@ func TestEndpointsBandwidth(t *testing.T) {
 	}
 
 	for _, args := range [][]string{
-		{"endpoints", "set-turn", "--yes"},
-		{"endpoints", "set-turn", "--kbps", "-1", "--yes"},
-		{"endpoints", "set-turn", "--kbps", "10000001", "--yes"},
+		{"tunnels", "set-turn", "--yes"},
+		{"tunnels", "set-turn", "--kbps", "-1", "--yes"},
+		{"tunnels", "set-turn", "--kbps", "10000001", "--yes"},
 	} {
 		code, _, _ := runCLI(t, app, "", args...)
 		if code != 2 {
@@ -1139,7 +1139,7 @@ func TestEndpointsOptions(t *testing.T) {
 	app, _ := newCallLogApp(t, func(int, httpCall) (int, string) {
 		return http.StatusOK, options
 	})
-	code, stdout, stderr := runCLI(t, app, "", "endpoints", "options")
+	code, stdout, stderr := runCLI(t, app, "", "tunnels", "options")
 	if code != 0 {
 		t.Fatalf("exit = %d\nstderr=%s", code, stderr)
 	}
@@ -1151,7 +1151,7 @@ func TestEndpointsOptions(t *testing.T) {
 		t.Fatalf("siteDomain = %#v", decoded["siteDomain"])
 	}
 
-	code, stdout, stderr = runCLI(t, app, "", "endpoints", "options", "-o", "table")
+	code, stdout, stderr = runCLI(t, app, "", "tunnels", "options", "-o", "table")
 	if code != 0 {
 		t.Fatalf("table exit = %d\nstderr=%s", code, stderr)
 	}
@@ -1192,7 +1192,7 @@ func TestEndpointsErrorMapping(t *testing.T) {
 			name:       "409 bandwidth",
 			status:     http.StatusConflict,
 			body:       `{"code":"E_BANDWIDTH_EXHAUSTED","message":"带宽额度不足","hint":"limit=16000 allocated=15000 turn=2000"}`,
-			wantStderr: []string{"带宽额度不足", "limit=16000", "hive endpoints bandwidth"},
+			wantStderr: []string{"带宽额度不足", "limit=16000", "hive tunnels bandwidth"},
 		},
 		{
 			name:       "503 non-hive",
@@ -1203,8 +1203,8 @@ func TestEndpointsErrorMapping(t *testing.T) {
 		{
 			name:       "404",
 			status:     http.StatusNotFound,
-			body:       `{"code":"E_NOT_FOUND","message":"接入点不存在"}`,
-			wantStderr: []string{"接入点不存在", "hive endpoints list"},
+			body:       `{"code":"E_NOT_FOUND","message":"隧道不存在"}`,
+			wantStderr: []string{"隧道不存在", "hive tunnels list"},
 		},
 	}
 	for _, tc := range cases {
@@ -1212,7 +1212,7 @@ func TestEndpointsErrorMapping(t *testing.T) {
 			app, _ := newCallLogApp(t, func(int, httpCall) (int, string) {
 				return tc.status, tc.body
 			})
-			code, stdout, stderr := runCLI(t, app, "", "endpoints", "get", "whatever")
+			code, stdout, stderr := runCLI(t, app, "", "tunnels", "get", "whatever")
 			if code != 1 {
 				t.Fatalf("exit = %d, want 1\nstderr=%s", code, stderr)
 			}

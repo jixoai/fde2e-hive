@@ -264,7 +264,7 @@ func TestPluginLoginRejections(t *testing.T) {
 			name:       "unknown tunnel",
 			store:      &fakeStore{},
 			body:       loginBody(base.ID, token),
-			wantReason: "通道不存在",
+			wantReason: "隧道不存在",
 			wantEvent:  EventLoginFail,
 		},
 		{
@@ -275,7 +275,7 @@ func TestPluginLoginRejections(t *testing.T) {
 				return &fakeStore{tunnels: map[string]*Tunnel{channel.ID: &channel}}
 			}(),
 			body:       loginBody(base.ID, token),
-			wantReason: "通道已停用",
+			wantReason: "隧道已停用",
 			wantEvent:  EventLoginFail,
 		},
 		{
@@ -287,7 +287,7 @@ func TestPluginLoginRejections(t *testing.T) {
 				return &fakeStore{tunnels: map[string]*Tunnel{channel.ID: &channel}}
 			}(),
 			body:       loginBody(base.ID, token),
-			wantReason: "通道已过期",
+			wantReason: "隧道已过期",
 			wantEvent:  EventLoginFail,
 		},
 		{
@@ -298,7 +298,7 @@ func TestPluginLoginRejections(t *testing.T) {
 				return &fakeStore{tunnels: map[string]*Tunnel{channel.ID: &channel}}
 			}(),
 			body:       loginBody(base.ID, token),
-			wantReason: "通道已过期",
+			wantReason: "隧道已过期",
 			wantEvent:  EventLoginFail,
 		},
 		{
@@ -316,7 +316,7 @@ func TestPluginLoginRejections(t *testing.T) {
 			name:       "invalid token",
 			store:      &fakeStore{tunnels: map[string]*Tunnel{base.ID: base}},
 			body:       loginBody(base.ID, "wrong-token"),
-			wantReason: "通道令牌无效",
+			wantReason: "隧道令牌无效",
 			wantEvent:  EventLoginFail,
 		},
 		{
@@ -327,7 +327,7 @@ func TestPluginLoginRejections(t *testing.T) {
 				"op":      "Login",
 				"content": map[string]any{"metas": map[string]string{}},
 			},
-			wantReason: "缺少通道凭据",
+			wantReason: "缺少隧道凭据",
 			wantEvent:  EventLoginFail,
 		},
 	}
@@ -363,7 +363,7 @@ func TestPluginLoginUserMismatch(t *testing.T) {
 	body := loginBody(channel.ID, token)
 	body["content"].(map[string]any)["user"] = "someone-else"
 	_, response := postPlugin(t, server, testConfig().PluginSecret, body)
-	if !response.Reject || response.RejectReason != "登录用户与通道不匹配" {
+	if !response.Reject || response.RejectReason != "登录用户与隧道不匹配" {
 		t.Fatalf("response = %+v", response)
 	}
 	if records := store.recorded(); len(records) != 1 || records[0].Meta["reason"] != "user_mismatch" {
@@ -443,10 +443,10 @@ func TestPluginNewProxyRejections(t *testing.T) {
 		wantReason string
 		wantCode   string
 	}{
-		{"non-http type", func(c map[string]any) { c["proxy_type"] = "tcp" }, "仅支持 HTTP 类型通道", "proxy_type"},
-		{"remote port", func(c map[string]any) { c["remote_port"] = 8080 }, "HTTP 通道不支持 remote_port 端口映射", "remote_port"},
-		{"wrong proxy name", func(c map[string]any) { c["proxy_name"] = "tunnel-other" }, "代理名称与通道不匹配", "proxy_name_mismatch"},
-		{"wrong subdomain", func(c map[string]any) { c["subdomain"] = "web-other" }, "子域与通道不匹配", "subdomain_mismatch"},
+		{"non-http type", func(c map[string]any) { c["proxy_type"] = "tcp" }, "仅支持 HTTP 类型隧道", "proxy_type"},
+		{"remote port", func(c map[string]any) { c["remote_port"] = 8080 }, "HTTP 隧道不支持 remote_port 端口映射", "remote_port"},
+		{"wrong proxy name", func(c map[string]any) { c["proxy_name"] = "tunnel-other" }, "代理名称与隧道不匹配", "proxy_name_mismatch"},
+		{"wrong subdomain", func(c map[string]any) { c["subdomain"] = "web-other" }, "子域与隧道不匹配", "subdomain_mismatch"},
 		{"custom domains", func(c map[string]any) { c["custom_domains"] = []string{"evil.example"} }, "不允许自定义域名", "custom_domains"},
 		{"locations", func(c map[string]any) { c["locations"] = []string{"/admin"} }, "不支持路径路由", "locations"},
 		{"group", func(c map[string]any) { c["group"] = "pool" }, "不支持代理分组", "group"},
@@ -575,7 +575,7 @@ func TestPluginNewProxyTCPCanonical(t *testing.T) {
 	badContent["proxy_type"] = "tcp"
 	badContent["remote_port"] = 20002
 	_, badResponse := postPlugin(t, server, testConfig().PluginSecret, badBody)
-	if !badResponse.Reject || badResponse.RejectReason != "remote_port 与接入点分配不一致" {
+	if !badResponse.Reject || badResponse.RejectReason != "remote_port 与隧道分配不一致" {
 		t.Fatalf("bad tcp port response = %+v", badResponse)
 	}
 }
@@ -607,7 +607,7 @@ func TestPluginNewWorkConnRevocation(t *testing.T) {
 	server.workConnCache.Delete(channel.ID)
 
 	_, response := postPlugin(t, server, testConfig().PluginSecret, workConnBody(channel.ID, token))
-	if !response.Reject || response.RejectReason != "通道已停用" {
+	if !response.Reject || response.RejectReason != "隧道已停用" {
 		t.Fatalf("revoked work conn response = %+v", response)
 	}
 	records := store.recorded()
@@ -655,7 +655,7 @@ func TestPluginPingRejectsRevokedAndForcesReconnect(t *testing.T) {
 	store.tunnels[channel.ID] = &revoked
 	store.mu.Unlock()
 	server.workConnCache.Delete(channel.ID)
-	if _, response := postPlugin(t, server, testConfig().PluginSecret, ping); !response.Reject || response.RejectReason != "通道已停用" {
+	if _, response := postPlugin(t, server, testConfig().PluginSecret, ping); !response.Reject || response.RejectReason != "隧道已停用" {
 		t.Fatalf("revoked ping response = %+v, want a reject that closes the frpc session", response)
 	}
 	found := false
@@ -754,7 +754,7 @@ func TestPluginStoreFailureRejects(t *testing.T) {
 		}
 		server := newTestServer(t, store)
 		_, response := postPlugin(t, server, testConfig().PluginSecret, loginBody(channel.ID, token))
-		if !response.Reject || response.RejectReason != "通道已失效" {
+		if !response.Reject || response.RejectReason != "隧道已失效" {
 			t.Fatalf("response = %+v", response)
 		}
 	})

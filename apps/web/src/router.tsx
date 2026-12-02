@@ -48,8 +48,8 @@ const AdminCapabilitiesPage = lazy(() =>
 const AdminSettingsPage = lazy(() =>
   import("@/routes/admin/settings-page").then((module) => ({ default: module.AdminSettingsPage })),
 );
-const EndpointsPage = lazy(() =>
-  import("@/routes/endpoints-page").then((module) => ({ default: module.EndpointsPage })),
+const TunnelsPage = lazy(() =>
+  import("@/routes/tunnels-page").then((module) => ({ default: module.TunnelsPage })),
 );
 const SubAccountsPage = lazy(() =>
   import("@/routes/admin/subaccounts-page").then((module) => ({
@@ -105,7 +105,7 @@ export const router = createBrowserRouter([
     ),
     children: [
       { index: true, element: <DashboardPage /> },
-      { path: "endpoints", element: <SuspensePage><EndpointsPage /></SuspensePage> },
+      { path: "tunnels", element: <SuspensePage><TunnelsPage /></SuspensePage> },
       { path: "webrtc", element: <SuspensePage><WebrtcPage /></SuspensePage> },
       /* 应用组：能力可见性在导航层（admin 直通 / can(capability)），页面内另有 CapabilityGate
          兜底直接 URL 访问；`*` 通配交容器内部分工子路由，router 路径不再细分。 */
@@ -140,11 +140,10 @@ export const router = createBrowserRouter([
      这里是 SPA 内直访的兜底重定向，保持旧链接可达）。 */
   { path: "/admin", element: <Navigate to="/users" replace /> },
   { path: "/admin/accounts", element: <Navigate to="/users" replace /> },
-  /* 域名/通道在 hive-endpoint-unify 合并为「接入点」；旧链接按模式落到同一页。 */
-  { path: "/domains", element: <Navigate to="/endpoints?mode=proxy" replace /> },
-  { path: "/tunnels", element: <Navigate to="/endpoints?mode=tunnel" replace /> },
-  { path: "/admin/domains", element: <Navigate to="/endpoints?mode=proxy" replace /> },
-  { path: "/admin/tunnels", element: <Navigate to="/endpoints?mode=tunnel" replace /> },
+  /* 域名/通道合并为「隧道」（feat-hive-cli-tunnel）；旧链接按模式落到同一页。 */
+  { path: "/domains", element: <Navigate to="/tunnels?mode=proxy" replace /> },
+  { path: "/admin/domains", element: <Navigate to="/tunnels?mode=proxy" replace /> },
+  { path: "/admin/tunnels", element: <Navigate to="/tunnels?mode=tunnel" replace /> },
   { path: "/admin/subaccounts", element: <Navigate to="/subaccounts" replace /> },
   { path: "/admin/mailboxes", element: <Navigate to="/mailboxes" replace /> },
   { path: "/admin/capabilities", element: <Navigate to="/capabilities" replace /> },

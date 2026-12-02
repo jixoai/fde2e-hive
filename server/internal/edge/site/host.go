@@ -7,10 +7,11 @@
 // the proxy engine: httputil.ReverseProxy also forwards Connection/Upgrade
 // (WebSockets), which the Node channel proxy filtered out.
 //
-// The unified endpoint model (change hive-endpoint-unify) replaced the legacy
-// `<service>-<username>` host space with a single endpoint label; the
+// The unified tunnel model (changes hive-endpoint-unify + feat-hive-cli-tunnel)
+// replaced the legacy `<service>-<username>` host space with a single tunnel
+// label; the
 // 2026-11-13 product decision restored the account scoping by appending the
-// username server-side: an endpoint's public host is
+// username server-side: a tunnel's public host is
 // `<label>-<username>.site.fde2e.com` (label stays the user input, 2..31).
 // Parsing therefore accepts any DNS-shaped first label up to 63 characters;
 // label reservation and the 2..31 product rule are creation-time policy
@@ -32,20 +33,20 @@ const SiteDomain = "site.fde2e.com"
 // SiteHostMaxLabelLength bounds the first label.
 const SiteHostMaxLabelLength = 63
 
-// EndpointLabelMaxLength is the control-plane label limit (2..31 characters),
+// TunnelLabelMaxLength is the control-plane label limit (2..31 characters),
 // tighter than a DNS label because it is also a product namespace.
-const EndpointLabelMaxLength = 31
+const TunnelLabelMaxLength = 31
 
-// endpointLabelPattern is the published label rule:
+// tunnelLabelPattern is the published label rule:
 // ^[a-z0-9][a-z0-9-]{1,30}$ (2..31 chars, starts alphanumeric).
-var endpointLabelPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{1,30}$`)
+var tunnelLabelPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{1,30}$`)
 
-// endpointHostLabelPattern is the first-label shape a registered endpoint fqdn
+// tunnelHostLabelPattern is the first-label shape a registered endpoint fqdn
 // may occupy: a DNS label (2..63 characters, starts alphanumeric). It is wider
 // than the user-facing rule because the control plane appends the account
 // username (`<label>-<username>`), and still rejects one-character labels
 // (the site space is a product namespace, not a general DNS host).
-var endpointHostLabelPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{1,62}$`)
+var tunnelHostLabelPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{1,62}$`)
 
 var siteHostPattern = regexp.MustCompile(`^([a-z0-9][a-z0-9-]{0,61}[a-z0-9]?)\.` + regexp.QuoteMeta(SiteDomain) + `$`)
 
@@ -76,8 +77,10 @@ var reservedHostLabels = func() map[string]struct{} {
 	}
 	for _, name := range []string{
 		"site-worker", "sitegateway", "registry", "registry-ui",
-		// endpoint / data-plane infrastructure
-		"turn", "stun", "frps", "frpc", "dataplane", "endpoint", "endpoints",
+		// tunnel / data-plane infrastructure (endpoint names stay reserved for
+		// historical links and cannot shadow the new /tunnels surface)
+		"turn", "stun", "frps", "frpc", "dataplane", "tunnel", "tunnels",
+		"endpoint", "endpoints",
 		"pg", "prometheus", "grafana", "alertmanager", "acme", "cert",
 		"abuse", "postmaster", "hostmaster", "webmaster", "status-page",
 		"_acme-challenge", "_hive-verify",
@@ -121,7 +124,7 @@ func NormalizeLabel(raw string) string {
 // (invalid DNS name and unreachable through ParseHost).
 func ValidateLabel(raw string) (string, bool) {
 	label := NormalizeLabel(raw)
-	if !endpointLabelPattern.MatchString(label) {
+	if !tunnelLabelPattern.MatchString(label) {
 		return "", false
 	}
 	if strings.HasSuffix(label, "-") {
@@ -155,7 +158,7 @@ func ReservedLabels() []string {
 // + username "worker" -> "site-worker") that are legitimate tenant addresses.
 func validateHostLabel(raw string) bool {
 	label := NormalizeLabel(raw)
-	return endpointHostLabelPattern.MatchString(label) && !strings.HasSuffix(label, "-")
+	return tunnelHostLabelPattern.MatchString(label) && !strings.HasSuffix(label, "-")
 }
 
 // ParseHost parses a tenant site host. ok is false for every host outside the

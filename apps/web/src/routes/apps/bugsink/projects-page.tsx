@@ -129,7 +129,7 @@ function ProjectsView() {
     <>
       <PageHeader
         title="错误监控"
-        description="接入点上报的异常按项目归档：先看最近的项目，再进入问题列表按状态分诊。"
+        description="隧道上报的异常按项目归档：先看最近的项目，再进入问题列表按状态分诊。"
         actions={
           <>
             <Button render={<Link to="/apps/bugsink/issues" />} nativeButton={false}>

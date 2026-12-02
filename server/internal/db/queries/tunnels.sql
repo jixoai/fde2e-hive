@@ -1,4 +1,4 @@
--- Endpoint queries. A row is "effectively active" only while status='active'
+-- Tunnel queries. A row is "effectively active" only while status='active'
 -- AND (expires_at IS NULL OR expires_at > now()); list/detail expose that as
 -- `effective_status`, and the resolver/bandwidth sums use the same predicate.
 --
@@ -10,7 +10,7 @@
 -- site gateway query excludes protocol='tcp' because TCP never traverses the
 -- HTTP vhost.
 
--- name: ListEndpoints :many
+-- name: ListTunnels :many
 -- effective_bandwidth_kbps mirrors internal/bandwidth.Pool.EffectiveKbps: fixed
 -- rows expose their reservation; elastic rows expose their current share of the
 -- account's shared pool (max(0, total - turn - Σ fixed) × weight / Σ weights),
@@ -49,13 +49,13 @@ SELECT
   e.created_at,
   e.revoked_at,
   e.last_seen_at
-FROM endpoints e
+FROM tunnel_endpoints e
 JOIN accounts a ON a.id = e.account_id
 JOIN LATERAL (
   SELECT
     COALESCE(sum(x.bandwidth_kbps) FILTER (WHERE x.bandwidth_mode = 'fixed'), 0)::bigint AS fixed_kbps,
     COALESCE(sum(x.bandwidth_weight) FILTER (WHERE x.bandwidth_mode = 'elastic'), 0)::bigint AS elastic_weight_total
-  FROM endpoints x
+  FROM tunnel_endpoints x
   WHERE x.account_id = e.account_id
     AND x.status = 'active'
     AND (x.expires_at IS NULL OR x.expires_at > now())
@@ -84,9 +84,9 @@ ORDER BY e.created_at DESC, e.id DESC
 LIMIT sqlc.arg('page_size')::int
 OFFSET ((GREATEST(sqlc.arg('page')::int, 1) - 1) * sqlc.arg('page_size')::int);
 
--- name: CountEndpoints :one
+-- name: CountTunnels :one
 SELECT count(*)::bigint AS total
-FROM endpoints e
+FROM tunnel_endpoints e
 WHERE (
     sqlc.narg('account_id')::text IS NULL
     OR e.account_id = sqlc.narg('account_id')::text::uuid
@@ -108,7 +108,7 @@ WHERE (
     OR COALESCE(e.remote_port::text, '') ILIKE '%' || sqlc.narg('search')::text || '%'
   );
 
--- name: GetEndpointByID :one
+-- name: GetTunnelByID :one
 -- Returns the row without authorization filters; the handler enforces
 -- owner-or-admin visibility before rendering it.
 SELECT
@@ -145,22 +145,22 @@ SELECT
   e.created_at,
   e.revoked_at,
   e.last_seen_at
-FROM endpoints e
+FROM tunnel_endpoints e
 JOIN accounts a ON a.id = e.account_id
 JOIN LATERAL (
   SELECT
     COALESCE(sum(x.bandwidth_kbps) FILTER (WHERE x.bandwidth_mode = 'fixed'), 0)::bigint AS fixed_kbps,
     COALESCE(sum(x.bandwidth_weight) FILTER (WHERE x.bandwidth_mode = 'elastic'), 0)::bigint AS elastic_weight_total
-  FROM endpoints x
+  FROM tunnel_endpoints x
   WHERE x.account_id = e.account_id
     AND x.status = 'active'
     AND (x.expires_at IS NULL OR x.expires_at > now())
 ) pool ON TRUE
-WHERE e.id = sqlc.arg('endpoint_id')::text::uuid;
+WHERE e.id = sqlc.arg('tunnel_id')::text::uuid;
 
--- name: GetActiveEndpointByFQDN :one
--- Site-gateway hot path: one row per public host, only when both the endpoint
--- and its owning account are active and the endpoint is not expired. TCP
+-- name: GetActiveTunnelByFQDN :one
+-- Site-gateway hot path: one row per public host, only when both the tunnel
+-- and its owning account are active and the tunnel is not expired. TCP
 -- tunnel rows are excluded: they are exposed by frps remote_port, not the
 -- HTTP vhost.
 SELECT
@@ -171,7 +171,7 @@ SELECT
   e.upstream_path_mode,
   COALESCE(e.target_host, '')::text AS target_host,
   COALESCE(e.target_port, 0)::int AS target_port
-FROM endpoints e
+FROM tunnel_endpoints e
 JOIN accounts a ON a.id = e.account_id
 WHERE e.fqdn = sqlc.arg('fqdn')::text
   AND e.status = 'active'
@@ -179,7 +179,7 @@ WHERE e.fqdn = sqlc.arg('fqdn')::text
   AND (e.expires_at IS NULL OR e.expires_at > now())
   AND a.status = 'active';
 
--- name: GetEndpointAuthByID :one
+-- name: GetTunnelAuthByID :one
 -- frps plugin auth snapshot: only tunnel-mode rows carry a token + local target.
 -- The canonical frps subdomain is the first label of the stored fqdn
 -- (`<label>-<username>`), so the data plane never re-derives the naming
@@ -189,7 +189,7 @@ WHERE e.fqdn = sqlc.arg('fqdn')::text
 -- fixed rows advertise their reservation, elastic rows advertise the share that
 -- is valid at proxy registration time (frps rebuilds the limiter on reconnect,
 -- so weight/reservation changes take effect on the next frpc connection).
--- The arithmetic and predicate are the same as ListEndpoints/GetEndpointByID
+-- The arithmetic and predicate are the same as ListTunnels/GetTunnelByID
 -- and internal/bandwidth.Pool.EffectiveKbps.
 SELECT
   e.id::text AS id,
@@ -219,41 +219,41 @@ SELECT
   e.status,
   e.expires_at,
   a.status AS account_status
-FROM endpoints e
+FROM tunnel_endpoints e
 JOIN accounts a ON a.id = e.account_id
 JOIN LATERAL (
   SELECT
     COALESCE(sum(x.bandwidth_kbps) FILTER (WHERE x.bandwidth_mode = 'fixed'), 0)::bigint AS fixed_kbps,
     COALESCE(sum(x.bandwidth_weight) FILTER (WHERE x.bandwidth_mode = 'elastic'), 0)::bigint AS elastic_weight_total
-  FROM endpoints x
+  FROM tunnel_endpoints x
   WHERE x.account_id = e.account_id
     AND x.status = 'active'
     AND (x.expires_at IS NULL OR x.expires_at > now())
 ) pool ON TRUE
-WHERE e.id = sqlc.arg('endpoint_id')::text::uuid
+WHERE e.id = sqlc.arg('tunnel_id')::text::uuid
   AND e.mode = 'tunnel';
 
--- name: GetActiveEndpointByAccountLabel :one
+-- name: GetActiveTunnelByAccountLabel :one
 -- Friendly pre-check for "same account already owns this label"; the partial
 -- unique index remains the authoritative conflict guard.
 SELECT e.id::text AS id, e.status
-FROM endpoints e
+FROM tunnel_endpoints e
 WHERE e.account_id = sqlc.arg('account_id')::text::uuid
   AND e.label = sqlc.arg('label')::text
   AND e.status = 'active';
 
--- name: ListActiveTCPPorts :many
+-- name: ListActiveTunnelTCPPorts :many
 -- TCP port allocator: the caller holds a global advisory lock and picks the
 -- lowest free port in the configured range. The partial unique index remains
 -- the authoritative race guard.
 SELECT remote_port
-FROM endpoints
+FROM tunnel_endpoints
 WHERE status = 'active'
   AND remote_port IS NOT NULL
 ORDER BY remote_port;
 
--- name: CreateEndpoint :one
-INSERT INTO endpoints (
+-- name: CreateTunnel :one
+INSERT INTO tunnel_endpoints (
   account_id, label, fqdn, mode, protocol, target_url, upstream_path_mode,
   target_host, target_port, remote_port, token_hash, token_sealed,
   bandwidth_kbps, bandwidth_mode, bandwidth_weight, expires_at, status, created_at
@@ -299,14 +299,14 @@ RETURNING
   revoked_at,
   last_seen_at;
 
--- name: UpdateEndpoint :one
+-- name: UpdateTunnel :one
 -- Mutable fields only (label/fqdn/mode are immutable: rename = revoke+create).
 -- A stored 'expired' row can be revived by moving expires_at to NULL/future.
 -- Revoked rows are never updated (handler + predicate both refuse).
 -- bandwidth_mode/weight/kbps move together: the handler validates the merged
 -- triple against the mode constraints and the account's fixed quota before
 -- calling this.
-UPDATE endpoints
+UPDATE tunnel_endpoints
 SET protocol = sqlc.arg('protocol')::text,
     target_url = sqlc.narg('target_url')::text,
     upstream_path_mode = sqlc.arg('upstream_path_mode')::text,
@@ -323,7 +323,7 @@ SET protocol = sqlc.arg('protocol')::text,
       THEN 'active'
       ELSE status
     END
-WHERE id = sqlc.arg('endpoint_id')::text::uuid
+WHERE id = sqlc.arg('tunnel_id')::text::uuid
   AND status <> 'revoked'
 RETURNING
   id::text AS id,
@@ -346,13 +346,13 @@ RETURNING
   revoked_at,
   last_seen_at;
 
--- name: UpdateEndpointToken :one
+-- name: UpdateTunnelToken :one
 -- Rotation replaces the authentication hash AND the sealed copy in one write:
 -- a rotated token must never leave a revealable stale ciphertext behind.
-UPDATE endpoints
+UPDATE tunnel_endpoints
 SET token_hash = sqlc.arg('token_hash')::text,
     token_sealed = sqlc.arg('token_sealed')::bytea
-WHERE id = sqlc.arg('endpoint_id')::text::uuid
+WHERE id = sqlc.arg('tunnel_id')::text::uuid
   AND mode = 'tunnel'
   AND status = 'active'
 RETURNING
@@ -374,22 +374,22 @@ RETURNING
   revoked_at,
   last_seen_at;
 
--- name: GetEndpointTokenSealed :one
--- Controlled reveal (GET /api/endpoints/{id}/credentials). Returns ONLY the
+-- name: GetTunnelTokenSealed :one
+-- Controlled reveal (GET /api/tunnels/{id}/credentials). Returns ONLY the
 -- AES-256-GCM ciphertext for a tunnel row: the hash stays on the auth path and
--- the plaintext is decrypted in-process with the AAD bound to this endpoint.
+-- the plaintext is decrypted in-process with the AAD bound to this tunnel.
 -- A NULL value means a legacy row created before sealing existed (409).
 SELECT token_sealed
-FROM endpoints
-WHERE id = sqlc.arg('endpoint_id')::text::uuid
+FROM tunnel_endpoints
+WHERE id = sqlc.arg('tunnel_id')::text::uuid
   AND mode = 'tunnel';
 
--- name: RevokeEndpoint :one
+-- name: RevokeTunnel :one
 -- Idempotence is a handler decision: an already revoked row yields no row.
 -- Expired rows are revoked too (explicit user decision closes the label).
-UPDATE endpoints
+UPDATE tunnel_endpoints
 SET status = 'revoked', revoked_at = now()
-WHERE id = sqlc.arg('endpoint_id')::text::uuid
+WHERE id = sqlc.arg('tunnel_id')::text::uuid
   AND status <> 'revoked'
 RETURNING
   id::text AS id,
@@ -412,33 +412,33 @@ RETURNING
   revoked_at,
   last_seen_at;
 
--- name: ExpireStaleEndpoints :execrows
+-- name: ExpireStaleTunnels :execrows
 -- Account-scoped normalisation before a create: an expired-but-still-'active'
 -- row must not hold the partial unique indexes forever.
-UPDATE endpoints
+UPDATE tunnel_endpoints
 SET status = 'expired'
 WHERE account_id = sqlc.arg('account_id')::text::uuid
   AND status = 'active'
   AND expires_at IS NOT NULL
   AND expires_at <= now();
 
--- name: ExpireAllStaleEndpoints :execrows
+-- name: ExpireAllStaleTunnels :execrows
 -- Global sweep before a create: the active-fqdn and active-remote-port unique
 -- indexes are global, so another account's expired row must not block a new
 -- registration.
-UPDATE endpoints
+UPDATE tunnel_endpoints
 SET status = 'expired'
 WHERE status = 'active'
   AND expires_at IS NOT NULL
   AND expires_at <= now();
 
--- name: TouchEndpointLastSeen :execrows
+-- name: TouchTunnelLastSeen :execrows
 -- Tunnel data plane: a successful frps login/proxy registration. The predicate
 -- re-checks lifecycle so a revoked/expired/banned row can never be touched.
-UPDATE endpoints e
+UPDATE tunnel_endpoints e
 SET last_seen_at = now()
 FROM accounts a
-WHERE e.id = sqlc.arg('endpoint_id')::text::uuid
+WHERE e.id = sqlc.arg('tunnel_id')::text::uuid
   AND a.id = e.account_id
   AND e.mode = 'tunnel'
   AND a.status = 'active'
@@ -450,15 +450,15 @@ SELECT bandwidth_kbps, turn_bandwidth_kbps
 FROM accounts
 WHERE id = sqlc.arg('account_id')::text::uuid;
 
--- name: GetAccountEndpointBandwidthUsage :one
--- Quota aggregation for one account. Only fixed endpoints reserve from the pool;
--- elastic endpoints reserve nothing and instead contribute weight to the shared
+-- name: GetAccountTunnelBandwidthUsage :one
+-- Quota aggregation for one account. Only fixed tunnels reserve from the pool;
+-- elastic tunnels reserve nothing and instead contribute weight to the shared
 -- remainder. The predicate is the same "effective active" set used by the
 -- effective-share arithmetic and the API snapshot.
 SELECT
   COALESCE(sum(e.bandwidth_kbps) FILTER (WHERE e.bandwidth_mode = 'fixed'), 0)::bigint AS fixed_kbps,
   COALESCE(sum(e.bandwidth_weight) FILTER (WHERE e.bandwidth_mode = 'elastic'), 0)::bigint AS elastic_weight_total
-FROM endpoints e
+FROM tunnel_endpoints e
 WHERE e.account_id = sqlc.arg('account_id')::text::uuid
   AND e.status = 'active'
   AND (e.expires_at IS NULL OR e.expires_at > now());
@@ -470,34 +470,34 @@ SET turn_bandwidth_kbps = sqlc.arg('turn_bandwidth_kbps')::int,
 WHERE id = sqlc.arg('account_id')::text::uuid
 RETURNING bandwidth_kbps, turn_bandwidth_kbps;
 
--- name: ListEndpointHeaderNames :many
+-- name: ListTunnelHeaderNames :many
 SELECT name
-FROM endpoint_headers
-WHERE endpoint_id = sqlc.arg('endpoint_id')::text::uuid
+FROM tunnel_endpoint_headers
+WHERE tunnel_id = sqlc.arg('tunnel_id')::text::uuid
 ORDER BY name;
 
--- name: ListEndpointHeaderNamesForEndpoints :many
+-- name: ListTunnelHeaderNamesForTunnels :many
 -- Console list batching: one read for the whole page instead of N+1.
-SELECT endpoint_id::text AS endpoint_id, name
-FROM endpoint_headers
-WHERE endpoint_id IN (SELECT unnest(sqlc.arg('endpoint_ids')::text[])::uuid)
-ORDER BY endpoint_id, name;
+SELECT tunnel_id::text AS tunnel_id, name
+FROM tunnel_endpoint_headers
+WHERE tunnel_id IN (SELECT unnest(sqlc.arg('tunnel_ids')::text[])::uuid)
+ORDER BY tunnel_id, name;
 
--- name: ListEndpointHeaders :many
+-- name: ListTunnelHeaders :many
 -- Site gateway only: returns ciphertext; decryption happens in-process.
 SELECT name, value_enc
-FROM endpoint_headers
-WHERE endpoint_id = sqlc.arg('endpoint_id')::text::uuid
+FROM tunnel_endpoint_headers
+WHERE tunnel_id = sqlc.arg('tunnel_id')::text::uuid
 ORDER BY name;
 
--- name: DeleteEndpointHeaders :exec
-DELETE FROM endpoint_headers
-WHERE endpoint_id = sqlc.arg('endpoint_id')::text::uuid;
+-- name: DeleteTunnelHeaders :exec
+DELETE FROM tunnel_endpoint_headers
+WHERE tunnel_id = sqlc.arg('tunnel_id')::text::uuid;
 
--- name: InsertEndpointHeader :exec
-INSERT INTO endpoint_headers (endpoint_id, name, value_enc)
+-- name: InsertTunnelHeader :exec
+INSERT INTO tunnel_endpoint_headers (tunnel_id, name, value_enc)
 VALUES (
-  sqlc.arg('endpoint_id')::text::uuid,
+  sqlc.arg('tunnel_id')::text::uuid,
   sqlc.arg('name')::text,
   sqlc.arg('value_enc')::bytea
 );

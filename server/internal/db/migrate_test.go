@@ -87,7 +87,7 @@ func TestBaselineTablesAndIndexes(t *testing.T) {
 		"accounts", "credentials", "sessions", "api_tokens",
 		"invite_registrations", "invite_registration_redemptions",
 		"capability_definitions", "capability_grants",
-		"endpoints", "endpoint_headers", "turn_credentials", "turn_leases",
+		"tunnel_endpoints", "tunnel_endpoint_headers", "turn_credentials", "turn_leases",
 		"audit_events", "settings",
 	}
 	for _, table := range wantTables {
@@ -107,14 +107,15 @@ func TestBaselineTablesAndIndexes(t *testing.T) {
 		t.Errorf("migration version table %q is missing", db.VersionTable)
 	}
 
-	// 0004 replaced the legacy resource model: the old tables must be gone.
-	for _, legacy := range []string{"domains", "tunnels"} {
+	// 0004 dropped the legacy resource model and 0020 renamed the surviving table
+	// to `tunnel_endpoints`; the legacy names must never reappear.
+	for _, legacy := range []string{"domains", "tunnels", "endpoints", "endpoint_headers"} {
 		var regclass *string
 		if err := pool.QueryRow(ctx, `SELECT to_regclass($1)::text`, legacy).Scan(&regclass); err != nil {
 			t.Fatalf("to_regclass(%q): %v", legacy, err)
 		}
 		if regclass != nil {
-			t.Errorf("legacy table %q still exists after 0004_endpoints", legacy)
+			t.Errorf("legacy table %q still exists after 0020_tunnels", legacy)
 		}
 	}
 
@@ -144,12 +145,12 @@ func TestBaselineTablesAndIndexes(t *testing.T) {
 		"sessions_account_expiry_idx",
 		"api_tokens_account_created_idx",
 		"capability_grants_slug_idx",
-		"endpoints_active_fqdn_uq",
-		"endpoints_active_account_label_uq",
-		"endpoints_token_hash_uq",
-		"endpoints_account_status_idx",
-		"endpoints_account_mode_idx",
-		"endpoints_expiry_idx",
+		"tunnel_endpoints_active_fqdn_uq",
+		"tunnel_endpoints_active_account_label_uq",
+		"tunnel_endpoints_token_hash_uq",
+		"tunnel_endpoints_account_status_idx",
+		"tunnel_endpoints_account_mode_idx",
+		"tunnel_endpoints_expiry_idx",
 		"turn_credentials_username_uq",
 		"audit_events_account_time_idx",
 		"audit_events_type_time_idx",
@@ -245,14 +246,14 @@ func TestSchemaGuards(t *testing.T) {
 		},
 		{
 			name: "revoked endpoint needs revoked_at",
-			sql: `INSERT INTO endpoints (account_id, label, fqdn, mode, protocol, target_url, status)
+			sql: `INSERT INTO tunnel_endpoints (account_id, label, fqdn, mode, protocol, target_url, status)
 			      VALUES ($1::uuid, 'bad-revoked', 'bad-revoked.site.fde2e.com', 'proxy', 'https', 'https://example.com', 'revoked')`,
 			args:    []any{accountID},
 			wantSQL: "23514",
 		},
 		{
 			name: "proxy endpoint must not carry tunnel fields",
-			sql: `INSERT INTO endpoints (account_id, label, fqdn, mode, protocol, target_url, target_host, target_port, token_hash)
+			sql: `INSERT INTO tunnel_endpoints (account_id, label, fqdn, mode, protocol, target_url, target_host, target_port, token_hash)
 			      VALUES ($1::uuid, 'bad-proxy', 'bad-proxy.site.fde2e.com', 'proxy', 'https', 'https://example.com',
 			              '127.0.0.1', 8080, repeat('a', 64))`,
 			args:    []any{accountID},

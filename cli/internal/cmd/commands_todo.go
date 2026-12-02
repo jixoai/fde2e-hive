@@ -2,7 +2,7 @@ package cmd
 
 // Command coverage backlog. Implemented in this slice:
 //
-//	endpoints list|get|create|update|revoke|release|rotate-token|credentials|bandwidth|options
+//	tunnels list|get|create|update|revoke|release|rotate-token|credentials|bandwidth|options
 //	accounts  list|set-status|capabilities|grant|revoke-capability|set-capabilities
 //	invite-registrations list|create|revoke
 //	tokens    list|create|revoke
@@ -14,7 +14,7 @@ package cmd
 //	skills    catalog|show|content|files|download|inbox|activity|network
 //
 // Phase 2 (2026-11-14) added the management surface below; the operation set is
-// now 58/65 with the browser-session-only endpoints intentionally excluded:
+// now 58/65 with the browser-session-only operations intentionally excluded:
 //
 //	accounts create           POST   /api/admin/accounts (一次性初始密码)
 //	accounts reset-password   POST   /api/admin/accounts/{id}/reset-initial-password
@@ -30,12 +30,12 @@ package cmd
 //	username-available — use the web console; `hive auth login` covers the CLI
 //	grant flow via POST /api/cli/token.
 //
-// Still blocked on server-side work (do not invent endpoints client-side):
+// Still blocked on server-side work (do not invent API calls client-side):
 //
 //	bugsink mute-for|mute-until — 单条命令只暴露 mute --period；其它周期/音量阈值走 `hive api`
 //	skills publish|deprecate|revoke — 治理写操作未开放（BFF 只读）
 //
-// Known API gaps recorded by the endpoints/admin slice:
+// Known API gaps recorded by the tunnels/admin slice:
 //
 //   - No batch invite registration creation (InviteRegistrationsCreateInputBody has no count/ttl);
 //     `invite-registrations create --count` loops over the single-create operation.

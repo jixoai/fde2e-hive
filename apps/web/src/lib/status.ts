@@ -12,7 +12,6 @@
 export type StatusTone = "success" | "warning" | "danger" | "info" | "neutral";
 
 export type StatusKind =
-  | "endpoint"
   | "domain"
   | "tunnel"
   | "token"
@@ -30,19 +29,14 @@ export type StatusMeta = {
 };
 
 const STATUS: Record<StatusKind, Record<string, StatusMeta>> = {
-  endpoint: {
-    active: { tone: "success", label: "生效中", description: "公网路由已就绪，可正常访问。" },
-    revoked: { tone: "danger", label: "已停用", description: "已主动停用；公网路由与隧道令牌立即失效。" },
-    expired: { tone: "warning", label: "已过期", description: "已到有效期；如需继续使用请新建接入点。" },
-  },
   domain: {
     active: { tone: "success", label: "生效中", description: "域名正在对外提供服务。" },
     released: { tone: "neutral", label: "已释放", description: "已停止解析；同一域名可能有冷却期。" },
   },
   tunnel: {
-    active: { tone: "success", label: "生效中", description: "通道在线，公网可访问。" },
-    revoked: { tone: "danger", label: "已吊销", description: "已主动吊销，公网立即断开。" },
-    expired: { tone: "warning", label: "已过期", description: "已到有效期，需重新创建。" },
+    active: { tone: "success", label: "生效中", description: "隧道在线，公网可访问。" },
+    revoked: { tone: "danger", label: "已停用", description: "已主动停用；公网路由与隧道令牌立即失效。" },
+    expired: { tone: "warning", label: "已过期", description: "已到有效期；如需继续使用请新建隧道。" },
   },
   token: {
     active: { tone: "success", label: "生效中", description: "令牌可用。" },

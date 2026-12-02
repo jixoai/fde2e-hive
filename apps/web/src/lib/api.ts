@@ -198,30 +198,30 @@ export type CreateSubAccountResponse = {
   parentAccountId: string;
 };
 
-// —— 接入点（change hive-endpoint-unify W1；后端 server/internal/httpapi/resources_endpoints.go）——
+// —— 隧道（change feat-hive-cli-tunnel；后端 server/internal/httpapi/resources_tunnels.go）——
 //
-// 域名（/api/domains）与通道（/api/tunnels）在 Wave 1 合并为单一资源「接入点」：
+// 域名（/api/domains）与通道（/api/tunnels）在 Wave 1 合并为单一资源「隧道」：
 // - proxy：把公网 URL 经 Hive 转发到线上服务（可带 path 与自定义请求头）；
 // - tunnel：把本机 Omni 等服务经 frpc 穿透到公网（令牌在创建/轮换响应出现，也可经凭据接口受控回显）。
 // 台账恒不含令牌与自定义头值：headerNames 只回显名称。
 
-export type EndpointMode = "proxy" | "tunnel";
-export type EndpointStatus = "active" | "revoked" | "expired";
-export type EndpointProtocol = "http" | "https" | "tcp";
-export type EndpointPathMode = "prefix" | "strip";
+export type TunnelMode = "proxy" | "tunnel";
+export type TunnelStatus = "active" | "revoked" | "expired";
+export type TunnelProtocol = "http" | "https" | "tcp";
+export type TunnelPathMode = "prefix" | "strip";
 /** 带宽分配模式：fixed＝固定预留（独占额度）；elastic＝按权重共享剩余池（不占额度）。 */
-export type EndpointBandwidthMode = "fixed" | "elastic";
+export type TunnelBandwidthMode = "fixed" | "elastic";
 /** 客户端形态：隧道由官方 frpc 驱动；代理没有客户端（空串）。 */
-export type EndpointClient = "" | "frpc";
+export type TunnelClient = "" | "frpc";
 
-export type EndpointFrps = {
+export type TunnelFrps = {
   serverAddr: string;
   serverPort: number;
   tls: boolean;
 };
 
-/** 隧道连接参数（不含凭据；代理模式为 undefined）。 */
-export type EndpointFrpc = EndpointFrps & {
+/** 隧道连接参数（不含凭据；HTTP 隧道（代理）为 undefined）。 */
+export type TunnelFrpc = TunnelFrps & {
   fqdn: string;
   subdomain: string;
   subdomainHost: string;
@@ -230,39 +230,39 @@ export type EndpointFrpc = EndpointFrps & {
   targetPort: number;
 };
 
-export type Endpoint = {
+export type Tunnel = {
   id: string;
   userId: string;
   username: string | null;
   label: string;
   fqdn: string;
   url: string;
-  mode: EndpointMode;
-  protocol: EndpointProtocol;
+  mode: TunnelMode;
+  protocol: TunnelProtocol;
   /**
    * 客户端形态（产品口径的「客户端」列）：隧道＝`frpc`，代理＝空串。
    * 隧道必须按客户端展示 FRPC，不能把 protocol（frp 代理类型）当成客户端。
    */
-  client: EndpointClient;
-  status: EndpointStatus;
+  client: TunnelClient;
+  status: TunnelStatus;
   targetUrl: string | null;
-  upstreamPathMode: EndpointPathMode;
+  upstreamPathMode: TunnelPathMode;
   targetHost: string | null;
   targetPort: number | null;
   /** 自定义请求头名称（值永不回显） */
   headerNames: string[];
   /** 固定预留值（kbps）；elastic 模式恒为 0，实际可用量见 effectiveBandwidthKbps */
   bandwidthKbps: number;
-  bandwidthMode: EndpointBandwidthMode;
+  bandwidthMode: TunnelBandwidthMode;
   /** 弹性权重（1–maxBandwidthWeight）；固定模式恒为 1 */
   bandwidthWeight: number;
-  /** 当前生效带宽（kbps）：fixed＝固定值；elastic＝共享池按权重的份额（随其它接入点变化） */
+  /** 当前生效带宽（kbps）：fixed＝固定值；elastic＝共享池按权重的份额（随其它隧道变化） */
   effectiveBandwidthKbps: number;
   expiresAt: string | null;
   createdAt: string;
   revokedAt: string | null;
   lastSeenAt: string | null;
-  frpc?: EndpointFrpc;
+  frpc?: TunnelFrpc;
   /**
    * Wave 1b（TCP 隧道）契约字段：公网入口地址与 frps 动态端口。
    * 后端未就绪时缺省——前端不拼假地址，按「待后端提供」呈现。
@@ -271,23 +271,23 @@ export type Endpoint = {
   remotePort?: number | null;
 };
 
-export type EndpointsPage = {
+export type TunnelsPageType = {
   total: number;
   page: number;
   pageSize: number;
-  items: Endpoint[];
+  items: Tunnel[];
 };
 
-export type EndpointsOptions = {
+export type TunnelsOptions = {
   siteDomain: string;
   labelPattern: string;
   maxLabelLength: number;
   reservedLabels: string[];
-  modes: EndpointMode[];
-  protocols: EndpointProtocol[];
-  pathModes: EndpointPathMode[];
+  modes: TunnelMode[];
+  protocols: TunnelProtocol[];
+  pathModes: TunnelPathMode[];
   /** 带宽分配模式（fixed / elastic）；前端按此渲染，不硬编码两种模式都可用。 */
-  bandwidthModes: EndpointBandwidthMode[];
+  bandwidthModes: TunnelBandwidthMode[];
   defaultBandwidthKbps: number;
   minBandwidthKbps: number;
   maxBandwidthKbps: number;
@@ -298,18 +298,18 @@ export type EndpointsOptions = {
   turnBandwidthKbps: number;
   /** 已固定预留（＝fixedAllocatedKbps，保留字段）。 */
   allocatedKbps: number;
-  /** 已固定预留的带宽（弹性接入点不占额度）。 */
+  /** 已固定预留的带宽（弹性隧道不占额度）。 */
   fixedAllocatedKbps: number;
   /** 弹性共享池＝总额度 − TURN 预留 − 固定预留（最小 0）。 */
   elasticPoolKbps: number;
-  /** 当前生效弹性接入点的权重之和。 */
+  /** 当前生效弹性隧道的权重之和。 */
   elasticWeightTotal: number;
   /** 剩余可固定预留（＝elasticPoolKbps）。 */
   availableKbps: number;
   maxHeaders: number;
   maxHeaderValueBytes: number;
   defaultTarget: { host: string; port: number };
-  frps: EndpointFrps;
+  frps: TunnelFrps;
   username: string;
   /** label 后自动追加的账号后缀（如 `-hiveowner`）：公网地址＝label ＋ 后缀 ＋ "." ＋ 站点根域。 */
   labelSuffix: string;
@@ -319,36 +319,36 @@ export type EndpointsOptions = {
    * Wave 1b 契约（后端并行开发）：隧道可用协议与 frps 动态端口段。
    * 字段暂缺时前端只提供 HTTP 隧道，不假装 TCP 可用。
    */
-  tunnelProtocols?: EndpointProtocol[] | null;
+  tunnelProtocols?: TunnelProtocol[] | null;
   tcpPortRange?: { min: number; max: number } | null;
 };
 
-export type EndpointBandwidth = {
+export type TunnelBandwidth = {
   limitKbps: number;
   /** 已固定预留（＝fixedKbps，保留字段）。 */
   allocatedKbps: number;
-  /** 已固定预留的带宽（弹性接入点不占额度）。 */
+  /** 已固定预留的带宽（弹性隧道不占额度）。 */
   fixedKbps: number;
   /** 弹性共享池＝总额度 − TURN 预留 − 固定预留（最小 0）。 */
   elasticPoolKbps: number;
-  /** 当前生效弹性接入点的权重之和。 */
+  /** 当前生效弹性隧道的权重之和。 */
   elasticWeightTotal: number;
   turnKbps: number;
   /** 剩余可固定预留（＝elasticPoolKbps）。 */
   availableKbps: number;
 };
 
-export type CreateEndpointInput = {
-  mode: EndpointMode;
+export type CreateTunnelInput = {
+  mode: TunnelMode;
   label: string;
-  protocol?: EndpointProtocol;
+  protocol?: TunnelProtocol;
   targetUrl?: string;
-  upstreamPathMode?: EndpointPathMode;
+  upstreamPathMode?: TunnelPathMode;
   targetHost?: string;
   targetPort?: number;
   headers?: Record<string, string>;
   /** 带宽分配模式（省略＝fixed）。 */
-  bandwidthMode?: EndpointBandwidthMode;
+  bandwidthMode?: TunnelBandwidthMode;
   /** 固定预留带宽（fixed 专用；elastic 必须省略或为 0）。 */
   bandwidthKbps?: number;
   /** 弹性权重（elastic 专用，默认 1；fixed 只能省略或为 1）。 */
@@ -357,54 +357,54 @@ export type CreateEndpointInput = {
   expiresAt?: string | null;
 };
 
-export type UpdateEndpointInput = {
-  protocol?: EndpointProtocol;
+export type UpdateTunnelInput = {
+  protocol?: TunnelProtocol;
   targetUrl?: string;
-  upstreamPathMode?: EndpointPathMode;
+  upstreamPathMode?: TunnelPathMode;
   targetHost?: string;
   targetPort?: number;
   /** 整体替换（{} 清空；省略不改） */
   headers?: Record<string, string>;
   /** 模式切换可只改模式（转固定未给带宽＝默认值；转弹性固定值清零）。 */
-  bandwidthMode?: EndpointBandwidthMode;
+  bandwidthMode?: TunnelBandwidthMode;
   bandwidthKbps?: number;
   bandwidthWeight?: number;
   /** null＝永不过期；字段省略＝保持不变 */
   expiresAt?: string | null;
 };
 
-export type UpdateEndpointResponse = {
-  endpoint: Endpoint;
+export type UpdateTunnelResponse = {
+  tunnel: Tunnel;
   /** 隧道配置已变，需重启 frpc 才在数据面生效。 */
   clientRestartRequired?: boolean;
 };
 
 /** 受控回显的隧道凭据（每次成功查看都写审计；响应禁止缓存）。 */
-export type EndpointCredentialsResponse = {
+export type TunnelCredentialsResponse = {
   /** 隧道令牌明文 */
   token: string;
   /** 可直接粘贴的 frpc 配置（含令牌） */
   frpcToml: string;
 };
 
-export type CreateEndpointResponse = {
-  endpoint: Endpoint;
+export type CreateTunnelResponse = {
+  tunnel: Tunnel;
   /** 一次性隧道令牌（仅 tunnel 模式、仅本次响应） */
   token?: string;
   /** 可粘贴的 frpc 配置（含令牌，只显示一次） */
   frpcToml?: string;
 };
 
-export type RotateEndpointTokenResponse = {
-  endpoint: Endpoint;
+export type RotateTunnelTokenResponse = {
+  tunnel: Tunnel;
   token: string;
   frpcToml: string;
 };
 
-export type RevokeEndpointResponse = {
+export type RevokeTunnelResponse = {
   ok: true;
   revoked: boolean;
-  endpoint: Endpoint;
+  tunnel: Tunnel;
 };
 
 // —— 公共 TURN 自助凭证（change feat-hive-turn-selfservice）——
@@ -427,9 +427,9 @@ export type WebrtcIceResponse = {
   quota: {
     /** TURN 带宽预留（kbps） */
     bandwidthKbps: number;
-    /** 账号带宽总额度（kbps）；接入点与 TURN 共用 */
+    /** 账号带宽总额度（kbps）；隧道与 TURN 共用 */
     accountBandwidthKbps: number;
-    /** 已分配给生效接入点的带宽（kbps） */
+    /** 已分配给生效隧道的带宽（kbps） */
     allocatedKbps: number;
     /** 剩余可分配带宽（kbps） */
     availableKbps: number;
@@ -691,15 +691,15 @@ export const api = {
       body: JSON.stringify(input),
     }),
 
-  // —— 接入点（域名 + 通道合并后的单一资源）——
+  // —— 隧道（域名 + 通道合并后的单一资源）——
 
-  endpointsOptions: () => apiFetch<EndpointsOptions>("/api/endpoints/options"),
+  tunnelsOptions: () => apiFetch<TunnelsOptions>("/api/tunnels/options"),
 
-  endpoints: (params: {
+  tunnels: (params: {
     page: number;
     pageSize: number;
-    status?: EndpointStatus;
-    mode?: EndpointMode;
+    status?: TunnelStatus;
+    mode?: TunnelMode;
     search?: string;
     all?: boolean;
     userId?: string;
@@ -710,19 +710,19 @@ export const api = {
     if (params.search) query.set("search", params.search);
     if (params.all) query.set("all", "true");
     if (params.userId) query.set("userId", params.userId);
-    return apiFetch<EndpointsPage>(`/api/endpoints?${query.toString()}`);
+    return apiFetch<TunnelsPageType>(`/api/tunnels?${query.toString()}`);
   },
 
-  endpoint: (id: string) => apiFetch<{ endpoint: Endpoint }>(`/api/endpoints/${encodeURIComponent(id)}`),
+  tunnel: (id: string) => apiFetch<{ tunnel: Tunnel }>(`/api/tunnels/${encodeURIComponent(id)}`),
 
-  createEndpoint: (input: CreateEndpointInput) =>
-    apiFetch<CreateEndpointResponse>("/api/endpoints", {
+  createTunnel: (input: CreateTunnelInput) =>
+    apiFetch<CreateTunnelResponse>("/api/tunnels", {
       method: "POST",
       body: JSON.stringify(input),
     }),
 
-  updateEndpoint: (id: string, input: UpdateEndpointInput) =>
-    apiFetch<UpdateEndpointResponse>(`/api/endpoints/${encodeURIComponent(id)}`, {
+  updateTunnel: (id: string, input: UpdateTunnelInput) =>
+    apiFetch<UpdateTunnelResponse>(`/api/tunnels/${encodeURIComponent(id)}`, {
       method: "PATCH",
       body: JSON.stringify(input),
     }),
@@ -731,27 +731,27 @@ export const api = {
    * 受控回显隧道凭据（属主或 admin；proxy 400；旧行 409 E_CREDENTIAL_NOT_REVEALABLE）。
    * 每次成功调用服务端都会写审计，调用方不要把结果放进长期缓存。
    */
-  endpointCredentials: (id: string) =>
-    apiFetch<EndpointCredentialsResponse>(`/api/endpoints/${encodeURIComponent(id)}/credentials`),
+  tunnelCredentials: (id: string) =>
+    apiFetch<TunnelCredentialsResponse>(`/api/tunnels/${encodeURIComponent(id)}/credentials`),
 
   /** 停用（幂等）：立即停公网路由与隧道令牌登录，记录保留供审计。 */
-  revokeEndpoint: (id: string) =>
-    apiFetch<RevokeEndpointResponse>(`/api/endpoints/${encodeURIComponent(id)}/revoke`, {
+  revokeTunnel: (id: string) =>
+    apiFetch<RevokeTunnelResponse>(`/api/tunnels/${encodeURIComponent(id)}/revoke`, {
       method: "POST",
     }),
 
   /** 轮换隧道令牌：旧令牌立即失效，新令牌与 frpc 配置仅本次响应出现。 */
-  rotateEndpointToken: (id: string) =>
-    apiFetch<RotateEndpointTokenResponse>(
-      `/api/endpoints/${encodeURIComponent(id)}/rotate-token`,
+  rotateTunnelToken: (id: string) =>
+    apiFetch<RotateTunnelTokenResponse>(
+      `/api/tunnels/${encodeURIComponent(id)}/rotate-token`,
       { method: "POST" },
     ),
 
-  endpointBandwidth: () => apiFetch<EndpointBandwidth>("/api/endpoints/bandwidth"),
+  tunnelBandwidth: () => apiFetch<TunnelBandwidth>("/api/tunnels/bandwidth"),
 
-  /** 调整 TURN 预留（0–最大带宽）；Σ(生效接入点)+预留 ≤ 额度，超额 409。 */
-  updateEndpointBandwidth: (turnBandwidthKbps: number) =>
-    apiFetch<EndpointBandwidth>("/api/endpoints/bandwidth", {
+  /** 调整 TURN 预留（0–最大带宽）；Σ(生效隧道)+预留 ≤ 额度，超额 409。 */
+  updateTunnelBandwidth: (turnBandwidthKbps: number) =>
+    apiFetch<TunnelBandwidth>("/api/tunnels/bandwidth", {
       method: "PUT",
       body: JSON.stringify({ turnBandwidthKbps }),
     }),

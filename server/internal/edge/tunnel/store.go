@@ -88,7 +88,7 @@ func NewPgStore(pool *pgxpool.Pool) *PgStore {
 // Lookup returns the endpoint row without status filtering so the handler can
 // audit the precise rejection reason. A missing row is (nil, nil).
 func (s *PgStore) Lookup(ctx context.Context, tunnelID string) (*Tunnel, error) {
-	row, err := sqlcgen.New(s.pool).GetEndpointAuthByID(ctx, tunnelID)
+	row, err := sqlcgen.New(s.pool).GetTunnelAuthByID(ctx, tunnelID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -142,7 +142,7 @@ func (s *PgStore) Record(ctx context.Context, rec AuditRecord) error {
 	if rec.Touch {
 		// Guards the race between the read-only lookup and this write
 		// (revoked/expired/banned); the query re-checks every lifecycle fact.
-		n, err := sqlcgen.New(tx).TouchEndpointLastSeen(ctx, rec.TunnelID)
+		n, err := sqlcgen.New(tx).TouchTunnelLastSeen(ctx, rec.TunnelID)
 		if err != nil {
 			return fmt.Errorf("touch tunnel %s: %w", rec.TunnelID, err)
 		}

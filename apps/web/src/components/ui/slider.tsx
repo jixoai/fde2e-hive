@@ -2,7 +2,7 @@
 // 收编适配点（仅两处，其余类名/结构/状态语义逐字保留）：
 //   1. `cn` 导入改为本仓 `@/lib/utils`；
 //   2. `bg-white` → `bg-background`（语义令牌；避免原始调色板并适配亮/暗两套主题）。
-// 用途：接入点带宽选择（api.ts 的 endpoints/bandwidth 契约）。
+// 用途：隧道带宽选择（api.ts 的 tunnels/bandwidth 契约）。
 import { Slider as SliderPrimitive } from "@base-ui/react/slider"
 import { cn } from "@/lib/utils"
 

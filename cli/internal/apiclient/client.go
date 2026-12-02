@@ -315,13 +315,13 @@ func (e *Error) ActionText() string {
 			return "该操作需要管理员能力：请用管理员账号执行 `hive auth login`，或用 `--profile` 切换到管理员 profile。"
 		}
 	case "E_NOT_FOUND":
-		return "用对应的 list 命令（例如 `hive endpoints list`）确认 id 是否正确。"
+		return "用对应的 list 命令（例如 `hive tunnels list`）确认 id 是否正确。"
 	case "E_CONFLICT":
-		return "按提示调整后重试：label 冲突请换一个名称；带宽不足可降低 --bandwidth-kbps，或先释放闲置接入点。"
+		return "按提示调整后重试：label 冲突请换一个名称；带宽不足可降低 --bandwidth-kbps，或先释放闲置隧道。"
 	case "E_BANDWIDTH_EXHAUSTED":
-		return "用 `hive endpoints bandwidth` 查看额度，或先用 `hive endpoints revoke <id>` 释放不再使用的接入点。"
+		return "用 `hive tunnels bandwidth` 查看额度，或先用 `hive tunnels revoke <id>` 释放不再使用的隧道。"
 	case "E_CREDENTIAL_NOT_REVEALABLE":
-		return "先轮换一次令牌（`hive endpoints rotate-token <id> --yes`），之后再查看凭据。"
+		return "先轮换一次令牌（`hive tunnels rotate-token <id> --yes`），之后再查看凭据。"
 	}
 	return strings.TrimSpace(e.Action)
 }
@@ -341,7 +341,7 @@ func (e *Error) AddHint(hint string) {
 }
 
 // OverrideAction replaces the generic next step with a command-specific one
-// (the generic "run the list command" text names endpoints, which is wrong for
+// (the generic "run the list command" text names a list surface, which is wrong for
 // the app surfaces).
 func (e *Error) OverrideAction(action string) {
 	if trimmed := strings.TrimSpace(action); trimmed != "" {
@@ -376,7 +376,7 @@ func defaultMessage(code string) string {
 	case "E_BANDWIDTH_EXHAUSTED":
 		return "带宽额度不足"
 	case "E_CREDENTIAL_NOT_REVEALABLE":
-		return "该接入点没有保存可回显的凭据"
+		return "该隧道没有保存可回显的凭据"
 	case "E_UNAVAILABLE":
 		return "服务暂时不可用"
 	case "E_INTERNAL":

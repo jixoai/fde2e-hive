@@ -2966,7 +2966,64 @@
         },
         "type": "object"
       },
-      "CreateEndpointInputBody": {
+      "CreateSubAccountInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "displayName": {
+            "description": "展示名（缺省＝用户名）",
+            "maxLength": 64,
+            "type": "string"
+          },
+          "parentAccountId": {
+            "description": "父账号 id（管理员可指定；主账号缺省＝自己）",
+            "maxLength": 64,
+            "type": "string"
+          },
+          "password": {
+            "description": "初始密码（缺省则生成一次性强密码）",
+            "type": "string"
+          },
+          "username": {
+            "description": "用户名（小写归一，3-30 位字母数字）",
+            "maxLength": 64,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "username"
+        ],
+        "type": "object"
+      },
+      "CreateSubAccountResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "account": {
+            "$ref": "#/components/schemas/AccountDTO",
+            "description": "新建子账号快照"
+          },
+          "generated": {
+            "description": "true＝密码由服务端生成",
+            "type": "boolean"
+          },
+          "initialPassword": {
+            "description": "一次性初始密码（明文只返回这一次）",
+            "type": "string"
+          },
+          "parentAccountId": {
+            "description": "子账号所属的父账号 id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "account",
+          "initialPassword",
+          "generated",
+          "parentAccountId"
+        ],
+        "type": "object"
+      },
+      "CreateTunnelInputBody": {
         "additionalProperties": false,
         "properties": {
           "bandwidthKbps": {
@@ -3045,63 +3102,6 @@
         "required": [
           "mode",
           "label"
-        ],
-        "type": "object"
-      },
-      "CreateSubAccountInputBody": {
-        "additionalProperties": false,
-        "properties": {
-          "displayName": {
-            "description": "展示名（缺省＝用户名）",
-            "maxLength": 64,
-            "type": "string"
-          },
-          "parentAccountId": {
-            "description": "父账号 id（管理员可指定；主账号缺省＝自己）",
-            "maxLength": 64,
-            "type": "string"
-          },
-          "password": {
-            "description": "初始密码（缺省则生成一次性强密码）",
-            "type": "string"
-          },
-          "username": {
-            "description": "用户名（小写归一，3-30 位字母数字）",
-            "maxLength": 64,
-            "minLength": 1,
-            "type": "string"
-          }
-        },
-        "required": [
-          "username"
-        ],
-        "type": "object"
-      },
-      "CreateSubAccountResponse": {
-        "additionalProperties": false,
-        "properties": {
-          "account": {
-            "$ref": "#/components/schemas/AccountDTO",
-            "description": "新建子账号快照"
-          },
-          "generated": {
-            "description": "true＝密码由服务端生成",
-            "type": "boolean"
-          },
-          "initialPassword": {
-            "description": "一次性初始密码（明文只返回这一次）",
-            "type": "string"
-          },
-          "parentAccountId": {
-            "description": "子账号所属的父账号 id",
-            "type": "string"
-          }
-        },
-        "required": [
-          "account",
-          "initialPassword",
-          "generated",
-          "parentAccountId"
         ],
         "type": "object"
       },
@@ -3537,745 +3537,6 @@
         "required": [
           "email",
           "code"
-        ],
-        "type": "object"
-      },
-      "EndpointActionResponse": {
-        "additionalProperties": false,
-        "properties": {
-          "endpoint": {
-            "$ref": "#/components/schemas/EndpointDTO",
-            "description": "操作后的接入点"
-          },
-          "ok": {
-            "description": "请求已处理",
-            "type": "boolean"
-          },
-          "revoked": {
-            "description": "true＝本次吊销生效；false＝此前已吊销",
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "ok",
-          "revoked",
-          "endpoint"
-        ],
-        "type": "object"
-      },
-      "EndpointBandwidthDTO": {
-        "additionalProperties": false,
-        "properties": {
-          "allocatedKbps": {
-            "description": "已固定预留的带宽（＝fixedKbps，保留字段；弹性接入点不占额度）",
-            "format": "int64",
-            "type": "integer"
-          },
-          "availableKbps": {
-            "description": "剩余可固定预留的带宽（kbps，＝elasticPoolKbps）",
-            "format": "int64",
-            "type": "integer"
-          },
-          "elasticPoolKbps": {
-            "description": "弹性共享池（总额度 − TURN 预留 − 固定预留，最小 0）",
-            "format": "int64",
-            "type": "integer"
-          },
-          "elasticWeightTotal": {
-            "description": "当前生效弹性接入点的权重之和",
-            "format": "int64",
-            "type": "integer"
-          },
-          "fixedKbps": {
-            "description": "已固定预留的带宽（kbps）",
-            "format": "int64",
-            "type": "integer"
-          },
-          "limitKbps": {
-            "description": "账号带宽总额度（kbps）",
-            "format": "int64",
-            "type": "integer"
-          },
-          "turnKbps": {
-            "description": "TURN 预留带宽（kbps）",
-            "format": "int64",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "limitKbps",
-          "allocatedKbps",
-          "fixedKbps",
-          "elasticPoolKbps",
-          "elasticWeightTotal",
-          "turnKbps",
-          "availableKbps"
-        ],
-        "type": "object"
-      },
-      "EndpointCreateResponse": {
-        "additionalProperties": false,
-        "properties": {
-          "endpoint": {
-            "$ref": "#/components/schemas/EndpointDTO",
-            "description": "创建后的接入点"
-          },
-          "frpcToml": {
-            "description": "可直接粘贴的 frpc 配置（含令牌；之后可在凭据接口再次查看）",
-            "type": "string"
-          },
-          "token": {
-            "description": "隧道令牌（仅隧道模式；之后可在凭据接口再次查看）",
-            "type": "string"
-          }
-        },
-        "required": [
-          "endpoint"
-        ],
-        "type": "object"
-      },
-      "EndpointCredentialsResponse": {
-        "additionalProperties": false,
-        "properties": {
-          "frpcToml": {
-            "description": "可直接粘贴的 frpc 配置（含令牌）",
-            "type": "string"
-          },
-          "token": {
-            "description": "隧道令牌明文（响应禁止缓存）",
-            "type": "string"
-          }
-        },
-        "required": [
-          "token",
-          "frpcToml"
-        ],
-        "type": "object"
-      },
-      "EndpointDTO": {
-        "additionalProperties": false,
-        "properties": {
-          "bandwidthKbps": {
-            "description": "固定带宽值（kbps）；弹性模式恒为 0，实际可用量见 effectiveBandwidthKbps",
-            "format": "int64",
-            "type": "integer"
-          },
-          "bandwidthMode": {
-            "description": "带宽分配模式：fixed＝固定预留；elastic＝按权重共享剩余池",
-            "enum": [
-              "fixed",
-              "elastic"
-            ],
-            "type": "string"
-          },
-          "bandwidthWeight": {
-            "description": "弹性权重（1–100）；固定模式恒为 1",
-            "format": "int64",
-            "type": "integer"
-          },
-          "client": {
-            "description": "客户端形态：tunnel 为 frpc；proxy 无客户端（空串）",
-            "type": "string"
-          },
-          "createdAt": {
-            "description": "创建时间",
-            "format": "date-time",
-            "type": "string"
-          },
-          "effectiveBandwidthKbps": {
-            "description": "当前生效带宽（kbps）：fixed＝固定值；elastic＝共享池按权重的份额（随其它接入点变化）",
-            "format": "int64",
-            "type": "integer"
-          },
-          "expiresAt": {
-            "description": "到期时间（null＝永不过期）",
-            "format": "date-time",
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "fqdn": {
-            "description": "完整域名",
-            "type": "string"
-          },
-          "frpc": {
-            "$ref": "#/components/schemas/EndpointFrpcDTO",
-            "description": "隧道连接参数（不含凭据）"
-          },
-          "headerNames": {
-            "description": "自定义请求头名称（值永不回显）",
-            "items": {
-              "type": "string"
-            },
-            "type": [
-              "array",
-              "null"
-            ]
-          },
-          "id": {
-            "description": "接入点 id",
-            "type": "string"
-          },
-          "label": {
-            "description": "公网子域 label",
-            "type": "string"
-          },
-          "lastSeenAt": {
-            "description": "最近一次隧道连接时间",
-            "format": "date-time",
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "mode": {
-            "description": "接入模式",
-            "enum": [
-              "proxy",
-              "tunnel"
-            ],
-            "type": "string"
-          },
-          "protocol": {
-            "description": "协议（也是 frp 代理类型）",
-            "enum": [
-              "http",
-              "https",
-              "tcp"
-            ],
-            "type": "string"
-          },
-          "publicUrl": {
-            "description": "公网访问地址（TCP 为 tcp://host:port，其余为 https://fqdn）",
-            "type": "string"
-          },
-          "remotePort": {
-            "description": "TCP 隧道公网端口（仅 tunnel+tcp）",
-            "format": "int64",
-            "type": [
-              "integer",
-              "null"
-            ]
-          },
-          "revokedAt": {
-            "description": "吊销时间（未吊销为 null）",
-            "format": "date-time",
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "status": {
-            "description": "状态（已按到期时间派生）",
-            "enum": [
-              "active",
-              "revoked",
-              "expired"
-            ],
-            "type": "string"
-          },
-          "targetHost": {
-            "description": "隧道目标 host（代理模式为 null）",
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "targetPort": {
-            "description": "隧道目标端口（代理模式为 null）",
-            "format": "int64",
-            "type": [
-              "integer",
-              "null"
-            ]
-          },
-          "targetUrl": {
-            "description": "代理模式的上游 URL（隧道模式为 null）",
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "upstreamPathMode": {
-            "description": "代理路径拼接模式",
-            "enum": [
-              "prefix",
-              "strip"
-            ],
-            "type": "string"
-          },
-          "url": {
-            "description": "访问地址（TCP 为 tcp://host:port，其余 https://\u003cfqdn\u003e）",
-            "type": "string"
-          },
-          "userId": {
-            "description": "归属账号 id",
-            "type": "string"
-          },
-          "username": {
-            "description": "归属账号用户名（无则为 null）",
-            "type": [
-              "string",
-              "null"
-            ]
-          }
-        },
-        "required": [
-          "id",
-          "userId",
-          "username",
-          "label",
-          "fqdn",
-          "url",
-          "mode",
-          "protocol",
-          "client",
-          "status",
-          "targetUrl",
-          "upstreamPathMode",
-          "targetHost",
-          "targetPort",
-          "remotePort",
-          "publicUrl",
-          "headerNames",
-          "bandwidthKbps",
-          "bandwidthMode",
-          "bandwidthWeight",
-          "effectiveBandwidthKbps",
-          "expiresAt",
-          "createdAt",
-          "revokedAt",
-          "lastSeenAt"
-        ],
-        "type": "object"
-      },
-      "EndpointFrpcDTO": {
-        "additionalProperties": false,
-        "properties": {
-          "bandwidthKbps": {
-            "description": "本次配置下发的带宽上限（fixed＝固定预留；elastic＝渲染时份额）；变更需重连 frpc 生效",
-            "format": "int64",
-            "type": "integer"
-          },
-          "fqdn": {
-            "description": "接入点完整域名（TCP 模式下不参与路由）",
-            "type": "string"
-          },
-          "protocol": {
-            "description": "frpc 代理类型",
-            "enum": [
-              "http",
-              "tcp"
-            ],
-            "type": "string"
-          },
-          "proxyName": {
-            "description": "frps proxy 名（全局唯一）",
-            "type": "string"
-          },
-          "publicUrl": {
-            "description": "公网访问地址（tcp://host:port 或 https://fqdn）",
-            "type": "string"
-          },
-          "remotePort": {
-            "description": "TCP 隧道公网端口（仅 TCP）",
-            "format": "int64",
-            "type": [
-              "integer",
-              "null"
-            ]
-          },
-          "serverAddr": {
-            "description": "官方 frps 地址",
-            "type": "string"
-          },
-          "serverPort": {
-            "description": "官方 frps 端口",
-            "format": "int64",
-            "type": "integer"
-          },
-          "subdomain": {
-            "description": "frps subdomain（仅 HTTP 隧道）",
-            "type": "string"
-          },
-          "subdomainHost": {
-            "description": "frps subdomainHost（站点根域）",
-            "type": "string"
-          },
-          "targetHost": {
-            "description": "用户本地服务 host",
-            "type": "string"
-          },
-          "targetPort": {
-            "description": "用户本地服务端口",
-            "format": "int64",
-            "type": "integer"
-          },
-          "tls": {
-            "description": "是否启用传输层 TLS",
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "serverAddr",
-          "serverPort",
-          "tls",
-          "protocol",
-          "fqdn",
-          "subdomain",
-          "subdomainHost",
-          "proxyName",
-          "targetHost",
-          "targetPort",
-          "remotePort",
-          "publicUrl",
-          "bandwidthKbps"
-        ],
-        "type": "object"
-      },
-      "EndpointFrpsDTO": {
-        "additionalProperties": false,
-        "properties": {
-          "serverAddr": {
-            "description": "官方 frps 地址",
-            "type": "string"
-          },
-          "serverPort": {
-            "description": "官方 frps 端口",
-            "format": "int64",
-            "type": "integer"
-          },
-          "tls": {
-            "description": "是否启用传输层 TLS",
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "serverAddr",
-          "serverPort",
-          "tls"
-        ],
-        "type": "object"
-      },
-      "EndpointOptionsDTO": {
-        "additionalProperties": false,
-        "properties": {
-          "accountBandwidthKbps": {
-            "description": "账号带宽总额度",
-            "format": "int64",
-            "type": "integer"
-          },
-          "allocatedKbps": {
-            "description": "已固定预留的带宽（＝fixedAllocatedKbps，保留字段）",
-            "format": "int64",
-            "type": "integer"
-          },
-          "availableKbps": {
-            "description": "剩余可固定预留的带宽（＝elasticPoolKbps）",
-            "format": "int64",
-            "type": "integer"
-          },
-          "bandwidthModes": {
-            "description": "带宽分配模式：fixed＝固定预留；elastic＝按权重共享剩余池",
-            "items": {
-              "enum": [
-                "fixed",
-                "elastic"
-              ],
-              "type": "string"
-            },
-            "type": [
-              "array",
-              "null"
-            ]
-          },
-          "defaultBandwidthKbps": {
-            "description": "固定模式新接入点默认带宽（弹性模式不使用）",
-            "format": "int64",
-            "type": "integer"
-          },
-          "defaultBandwidthWeight": {
-            "description": "弹性模式默认权重",
-            "format": "int64",
-            "type": "integer"
-          },
-          "defaultTarget": {
-            "$ref": "#/components/schemas/EndpointTargetDTO",
-            "description": "隧道模式默认目标"
-          },
-          "elasticPoolKbps": {
-            "description": "弹性共享池（总额度 − TURN 预留 − 固定预留，最小 0）",
-            "format": "int64",
-            "type": "integer"
-          },
-          "elasticWeightTotal": {
-            "description": "当前生效弹性接入点的权重之和",
-            "format": "int64",
-            "type": "integer"
-          },
-          "example": {
-            "description": "fqdn 预览示例（label 已含账号后缀）",
-            "type": "string"
-          },
-          "fixedAllocatedKbps": {
-            "description": "已固定预留的带宽（弹性接入点不占额度）",
-            "format": "int64",
-            "type": "integer"
-          },
-          "frps": {
-            "$ref": "#/components/schemas/EndpointFrpsDTO",
-            "description": "官方 frps 连接信息"
-          },
-          "labelPattern": {
-            "description": "label 正则（前端只做提示，服务端为准）",
-            "type": "string"
-          },
-          "labelSuffix": {
-            "description": "公网地址自动追加的账号后缀（label 后直接拼接，例如 -hiveowner）",
-            "type": "string"
-          },
-          "maxBandwidthKbps": {
-            "description": "固定带宽最大预留（弹性模式不使用）",
-            "format": "int64",
-            "type": "integer"
-          },
-          "maxBandwidthWeight": {
-            "description": "弹性权重上限（1–该值）",
-            "format": "int64",
-            "type": "integer"
-          },
-          "maxHeaderValueBytes": {
-            "description": "单个自定义头值的最大字节数",
-            "format": "int64",
-            "type": "integer"
-          },
-          "maxHeaders": {
-            "description": "每接入点最大自定义头数量",
-            "format": "int64",
-            "type": "integer"
-          },
-          "maxLabelLength": {
-            "description": "label 最大长度",
-            "format": "int64",
-            "type": "integer"
-          },
-          "minBandwidthKbps": {
-            "description": "固定带宽最小预留（弹性模式不使用）",
-            "format": "int64",
-            "type": "integer"
-          },
-          "modes": {
-            "description": "可选接入模式",
-            "items": {
-              "enum": [
-                "proxy",
-                "tunnel"
-              ],
-              "type": "string"
-            },
-            "type": [
-              "array",
-              "null"
-            ]
-          },
-          "pathModes": {
-            "description": "代理路径拼接模式",
-            "items": {
-              "enum": [
-                "prefix",
-                "strip"
-              ],
-              "type": "string"
-            },
-            "type": [
-              "array",
-              "null"
-            ]
-          },
-          "protocols": {
-            "description": "可选协议",
-            "items": {
-              "enum": [
-                "http",
-                "https",
-                "tcp"
-              ],
-              "type": "string"
-            },
-            "type": [
-              "array",
-              "null"
-            ]
-          },
-          "reservedLabels": {
-            "description": "保留 label（创建时拒绝）",
-            "items": {
-              "type": "string"
-            },
-            "type": [
-              "array",
-              "null"
-            ]
-          },
-          "siteDomain": {
-            "description": "站点根域",
-            "type": "string"
-          },
-          "tcpPortRange": {
-            "$ref": "#/components/schemas/TcpPortRangeDTO",
-            "description": "TCP 隧道公网端口段（仅 tunnelProtocols 含 tcp 时有效）"
-          },
-          "tunnelProtocols": {
-            "description": "隧道模式可用协议（前端按此渲染，不只依赖 protocols）",
-            "items": {
-              "enum": [
-                "http",
-                "tcp"
-              ],
-              "type": "string"
-            },
-            "type": [
-              "array",
-              "null"
-            ]
-          },
-          "turnBandwidthKbps": {
-            "description": "TURN 预留带宽",
-            "format": "int64",
-            "type": "integer"
-          },
-          "username": {
-            "description": "当前账号用户名",
-            "type": "string"
-          }
-        },
-        "required": [
-          "siteDomain",
-          "labelPattern",
-          "maxLabelLength",
-          "reservedLabels",
-          "modes",
-          "protocols",
-          "tunnelProtocols",
-          "tcpPortRange",
-          "pathModes",
-          "bandwidthModes",
-          "defaultBandwidthKbps",
-          "minBandwidthKbps",
-          "maxBandwidthKbps",
-          "defaultBandwidthWeight",
-          "maxBandwidthWeight",
-          "accountBandwidthKbps",
-          "turnBandwidthKbps",
-          "allocatedKbps",
-          "fixedAllocatedKbps",
-          "elasticPoolKbps",
-          "elasticWeightTotal",
-          "availableKbps",
-          "maxHeaders",
-          "maxHeaderValueBytes",
-          "defaultTarget",
-          "frps",
-          "username",
-          "labelSuffix",
-          "example"
-        ],
-        "type": "object"
-      },
-      "EndpointResponse": {
-        "additionalProperties": false,
-        "properties": {
-          "clientRestartRequired": {
-            "description": "隧道配置已变，需重启 frpc 生效",
-            "type": "boolean"
-          },
-          "endpoint": {
-            "$ref": "#/components/schemas/EndpointDTO",
-            "description": "接入点"
-          }
-        },
-        "required": [
-          "endpoint"
-        ],
-        "type": "object"
-      },
-      "EndpointRotateResponse": {
-        "additionalProperties": false,
-        "properties": {
-          "endpoint": {
-            "$ref": "#/components/schemas/EndpointDTO",
-            "description": "轮换后的接入点"
-          },
-          "frpcToml": {
-            "description": "可直接粘贴的 frpc 配置（含新令牌；之后可在凭据接口再次查看）",
-            "type": "string"
-          },
-          "token": {
-            "description": "新的隧道令牌（之后可在凭据接口再次查看）",
-            "type": "string"
-          }
-        },
-        "required": [
-          "endpoint",
-          "token",
-          "frpcToml"
-        ],
-        "type": "object"
-      },
-      "EndpointTargetDTO": {
-        "additionalProperties": false,
-        "properties": {
-          "host": {
-            "description": "默认本地服务 host（隧道模式）",
-            "type": "string"
-          },
-          "port": {
-            "description": "默认本地服务端口（隧道模式）",
-            "format": "int64",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "host",
-          "port"
-        ],
-        "type": "object"
-      },
-      "EndpointsPageResponse": {
-        "additionalProperties": false,
-        "properties": {
-          "items": {
-            "description": "当前页接入点",
-            "items": {
-              "$ref": "#/components/schemas/EndpointDTO"
-            },
-            "type": [
-              "array",
-              "null"
-            ]
-          },
-          "page": {
-            "description": "当前页码（从 1 开始）",
-            "format": "int64",
-            "type": "integer"
-          },
-          "pageSize": {
-            "description": "每页条数（默认 20，上限 100）",
-            "format": "int64",
-            "type": "integer"
-          },
-          "total": {
-            "description": "符合条件的总条数",
-            "format": "int64",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "total",
-          "page",
-          "pageSize",
-          "items"
         ],
         "type": "object"
       },
@@ -5403,8 +4664,8 @@
           "key": {
             "description": "指标标识",
             "enum": [
-              "domains",
-              "tunnels",
+              "proxy-tunnels",
+              "client-tunnels",
               "tokens",
               "capabilities"
             ],
@@ -5481,22 +4742,22 @@
             "format": "int64",
             "type": "integer"
           },
-          "domainsActive": {
+          "clientTunnelsActive": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "proxyTunnelsActive": {
             "format": "int64",
             "type": "integer"
           },
           "tokensActive": {
             "format": "int64",
             "type": "integer"
-          },
-          "tunnelsActive": {
-            "format": "int64",
-            "type": "integer"
           }
         },
         "required": [
-          "domainsActive",
-          "tunnelsActive",
+          "proxyTunnelsActive",
+          "clientTunnelsActive",
           "tokensActive",
           "capabilitiesCount"
         ],
@@ -6106,6 +5367,745 @@
         ],
         "type": "object"
       },
+      "TunnelActionResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "ok": {
+            "description": "请求已处理",
+            "type": "boolean"
+          },
+          "revoked": {
+            "description": "true＝本次吊销生效；false＝此前已吊销",
+            "type": "boolean"
+          },
+          "tunnel": {
+            "$ref": "#/components/schemas/TunnelDTO",
+            "description": "操作后的隧道"
+          }
+        },
+        "required": [
+          "ok",
+          "revoked",
+          "tunnel"
+        ],
+        "type": "object"
+      },
+      "TunnelBandwidthDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "allocatedKbps": {
+            "description": "已固定预留的带宽（＝fixedKbps，保留字段；弹性隧道不占额度）",
+            "format": "int64",
+            "type": "integer"
+          },
+          "availableKbps": {
+            "description": "剩余可固定预留的带宽（kbps，＝elasticPoolKbps）",
+            "format": "int64",
+            "type": "integer"
+          },
+          "elasticPoolKbps": {
+            "description": "弹性共享池（总额度 − TURN 预留 − 固定预留，最小 0）",
+            "format": "int64",
+            "type": "integer"
+          },
+          "elasticWeightTotal": {
+            "description": "当前生效弹性隧道的权重之和",
+            "format": "int64",
+            "type": "integer"
+          },
+          "fixedKbps": {
+            "description": "已固定预留的带宽（kbps）",
+            "format": "int64",
+            "type": "integer"
+          },
+          "limitKbps": {
+            "description": "账号带宽总额度（kbps）",
+            "format": "int64",
+            "type": "integer"
+          },
+          "turnKbps": {
+            "description": "TURN 预留带宽（kbps）",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "limitKbps",
+          "allocatedKbps",
+          "fixedKbps",
+          "elasticPoolKbps",
+          "elasticWeightTotal",
+          "turnKbps",
+          "availableKbps"
+        ],
+        "type": "object"
+      },
+      "TunnelCreateResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "frpcToml": {
+            "description": "可直接粘贴的 frpc 配置（含令牌；之后可在凭据接口再次查看）",
+            "type": "string"
+          },
+          "token": {
+            "description": "隧道令牌（仅隧道模式；之后可在凭据接口再次查看）",
+            "type": "string"
+          },
+          "tunnel": {
+            "$ref": "#/components/schemas/TunnelDTO",
+            "description": "创建后的隧道"
+          }
+        },
+        "required": [
+          "tunnel"
+        ],
+        "type": "object"
+      },
+      "TunnelCredentialsResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "frpcToml": {
+            "description": "可直接粘贴的 frpc 配置（含令牌）",
+            "type": "string"
+          },
+          "token": {
+            "description": "隧道令牌明文（响应禁止缓存）",
+            "type": "string"
+          }
+        },
+        "required": [
+          "token",
+          "frpcToml"
+        ],
+        "type": "object"
+      },
+      "TunnelDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "bandwidthKbps": {
+            "description": "固定带宽值（kbps）；弹性模式恒为 0，实际可用量见 effectiveBandwidthKbps",
+            "format": "int64",
+            "type": "integer"
+          },
+          "bandwidthMode": {
+            "description": "带宽分配模式：fixed＝固定预留；elastic＝按权重共享剩余池",
+            "enum": [
+              "fixed",
+              "elastic"
+            ],
+            "type": "string"
+          },
+          "bandwidthWeight": {
+            "description": "弹性权重（1–100）；固定模式恒为 1",
+            "format": "int64",
+            "type": "integer"
+          },
+          "client": {
+            "description": "客户端形态：tunnel 为 frpc；proxy 无客户端（空串）",
+            "type": "string"
+          },
+          "createdAt": {
+            "description": "创建时间",
+            "format": "date-time",
+            "type": "string"
+          },
+          "effectiveBandwidthKbps": {
+            "description": "当前生效带宽（kbps）：fixed＝固定值；elastic＝共享池按权重的份额（随其它隧道变化）",
+            "format": "int64",
+            "type": "integer"
+          },
+          "expiresAt": {
+            "description": "到期时间（null＝永不过期）",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "fqdn": {
+            "description": "完整域名",
+            "type": "string"
+          },
+          "frpc": {
+            "$ref": "#/components/schemas/TunnelFrpcDTO",
+            "description": "隧道连接参数（不含凭据）"
+          },
+          "headerNames": {
+            "description": "自定义请求头名称（值永不回显）",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "id": {
+            "description": "隧道 id",
+            "type": "string"
+          },
+          "label": {
+            "description": "公网子域 label",
+            "type": "string"
+          },
+          "lastSeenAt": {
+            "description": "最近一次隧道连接时间",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "mode": {
+            "description": "接入模式",
+            "enum": [
+              "proxy",
+              "tunnel"
+            ],
+            "type": "string"
+          },
+          "protocol": {
+            "description": "协议（也是 frp 代理类型）",
+            "enum": [
+              "http",
+              "https",
+              "tcp"
+            ],
+            "type": "string"
+          },
+          "publicUrl": {
+            "description": "公网访问地址（TCP 为 tcp://host:port，其余为 https://fqdn）",
+            "type": "string"
+          },
+          "remotePort": {
+            "description": "TCP 隧道公网端口（仅 tunnel+tcp）",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "revokedAt": {
+            "description": "吊销时间（未吊销为 null）",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "status": {
+            "description": "状态（已按到期时间派生）",
+            "enum": [
+              "active",
+              "revoked",
+              "expired"
+            ],
+            "type": "string"
+          },
+          "targetHost": {
+            "description": "隧道目标 host（代理模式为 null）",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "targetPort": {
+            "description": "隧道目标端口（代理模式为 null）",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "targetUrl": {
+            "description": "代理模式的上游 URL（隧道模式为 null）",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "upstreamPathMode": {
+            "description": "代理路径拼接模式",
+            "enum": [
+              "prefix",
+              "strip"
+            ],
+            "type": "string"
+          },
+          "url": {
+            "description": "访问地址（TCP 为 tcp://host:port，其余 https://\u003cfqdn\u003e）",
+            "type": "string"
+          },
+          "userId": {
+            "description": "归属账号 id",
+            "type": "string"
+          },
+          "username": {
+            "description": "归属账号用户名（无则为 null）",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "userId",
+          "username",
+          "label",
+          "fqdn",
+          "url",
+          "mode",
+          "protocol",
+          "client",
+          "status",
+          "targetUrl",
+          "upstreamPathMode",
+          "targetHost",
+          "targetPort",
+          "remotePort",
+          "publicUrl",
+          "headerNames",
+          "bandwidthKbps",
+          "bandwidthMode",
+          "bandwidthWeight",
+          "effectiveBandwidthKbps",
+          "expiresAt",
+          "createdAt",
+          "revokedAt",
+          "lastSeenAt"
+        ],
+        "type": "object"
+      },
+      "TunnelFrpcDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "bandwidthKbps": {
+            "description": "本次配置下发的带宽上限（fixed＝固定预留；elastic＝渲染时份额）；变更需重连 frpc 生效",
+            "format": "int64",
+            "type": "integer"
+          },
+          "fqdn": {
+            "description": "隧道完整域名（TCP 模式下不参与路由）",
+            "type": "string"
+          },
+          "protocol": {
+            "description": "frpc 代理类型",
+            "enum": [
+              "http",
+              "tcp"
+            ],
+            "type": "string"
+          },
+          "proxyName": {
+            "description": "frps proxy 名（全局唯一）",
+            "type": "string"
+          },
+          "publicUrl": {
+            "description": "公网访问地址（tcp://host:port 或 https://fqdn）",
+            "type": "string"
+          },
+          "remotePort": {
+            "description": "TCP 隧道公网端口（仅 TCP）",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "serverAddr": {
+            "description": "官方 frps 地址",
+            "type": "string"
+          },
+          "serverPort": {
+            "description": "官方 frps 端口",
+            "format": "int64",
+            "type": "integer"
+          },
+          "subdomain": {
+            "description": "frps subdomain（仅 HTTP 隧道）",
+            "type": "string"
+          },
+          "subdomainHost": {
+            "description": "frps subdomainHost（站点根域）",
+            "type": "string"
+          },
+          "targetHost": {
+            "description": "用户本地服务 host",
+            "type": "string"
+          },
+          "targetPort": {
+            "description": "用户本地服务端口",
+            "format": "int64",
+            "type": "integer"
+          },
+          "tls": {
+            "description": "是否启用传输层 TLS",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "serverAddr",
+          "serverPort",
+          "tls",
+          "protocol",
+          "fqdn",
+          "subdomain",
+          "subdomainHost",
+          "proxyName",
+          "targetHost",
+          "targetPort",
+          "remotePort",
+          "publicUrl",
+          "bandwidthKbps"
+        ],
+        "type": "object"
+      },
+      "TunnelFrpsDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "serverAddr": {
+            "description": "官方 frps 地址",
+            "type": "string"
+          },
+          "serverPort": {
+            "description": "官方 frps 端口",
+            "format": "int64",
+            "type": "integer"
+          },
+          "tls": {
+            "description": "是否启用传输层 TLS",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "serverAddr",
+          "serverPort",
+          "tls"
+        ],
+        "type": "object"
+      },
+      "TunnelOptionsDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "accountBandwidthKbps": {
+            "description": "账号带宽总额度",
+            "format": "int64",
+            "type": "integer"
+          },
+          "allocatedKbps": {
+            "description": "已固定预留的带宽（＝fixedAllocatedKbps，保留字段）",
+            "format": "int64",
+            "type": "integer"
+          },
+          "availableKbps": {
+            "description": "剩余可固定预留的带宽（＝elasticPoolKbps）",
+            "format": "int64",
+            "type": "integer"
+          },
+          "bandwidthModes": {
+            "description": "带宽分配模式：fixed＝固定预留；elastic＝按权重共享剩余池",
+            "items": {
+              "enum": [
+                "fixed",
+                "elastic"
+              ],
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "defaultBandwidthKbps": {
+            "description": "固定模式新隧道默认带宽（弹性模式不使用）",
+            "format": "int64",
+            "type": "integer"
+          },
+          "defaultBandwidthWeight": {
+            "description": "弹性模式默认权重",
+            "format": "int64",
+            "type": "integer"
+          },
+          "defaultTarget": {
+            "$ref": "#/components/schemas/TunnelTargetDTO",
+            "description": "隧道模式默认目标"
+          },
+          "elasticPoolKbps": {
+            "description": "弹性共享池（总额度 − TURN 预留 − 固定预留，最小 0）",
+            "format": "int64",
+            "type": "integer"
+          },
+          "elasticWeightTotal": {
+            "description": "当前生效弹性隧道的权重之和",
+            "format": "int64",
+            "type": "integer"
+          },
+          "example": {
+            "description": "fqdn 预览示例（label 已含账号后缀）",
+            "type": "string"
+          },
+          "fixedAllocatedKbps": {
+            "description": "已固定预留的带宽（弹性隧道不占额度）",
+            "format": "int64",
+            "type": "integer"
+          },
+          "frps": {
+            "$ref": "#/components/schemas/TunnelFrpsDTO",
+            "description": "官方 frps 连接信息"
+          },
+          "labelPattern": {
+            "description": "label 正则（前端只做提示，服务端为准）",
+            "type": "string"
+          },
+          "labelSuffix": {
+            "description": "公网地址自动追加的账号后缀（label 后直接拼接，例如 -hiveowner）",
+            "type": "string"
+          },
+          "maxBandwidthKbps": {
+            "description": "固定带宽最大预留（弹性模式不使用）",
+            "format": "int64",
+            "type": "integer"
+          },
+          "maxBandwidthWeight": {
+            "description": "弹性权重上限（1–该值）",
+            "format": "int64",
+            "type": "integer"
+          },
+          "maxHeaderValueBytes": {
+            "description": "单个自定义头值的最大字节数",
+            "format": "int64",
+            "type": "integer"
+          },
+          "maxHeaders": {
+            "description": "每隧道最大自定义头数量",
+            "format": "int64",
+            "type": "integer"
+          },
+          "maxLabelLength": {
+            "description": "label 最大长度",
+            "format": "int64",
+            "type": "integer"
+          },
+          "minBandwidthKbps": {
+            "description": "固定带宽最小预留（弹性模式不使用）",
+            "format": "int64",
+            "type": "integer"
+          },
+          "modes": {
+            "description": "可选接入模式",
+            "items": {
+              "enum": [
+                "proxy",
+                "tunnel"
+              ],
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "pathModes": {
+            "description": "代理路径拼接模式",
+            "items": {
+              "enum": [
+                "prefix",
+                "strip"
+              ],
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "protocols": {
+            "description": "可选协议",
+            "items": {
+              "enum": [
+                "http",
+                "https",
+                "tcp"
+              ],
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "reservedLabels": {
+            "description": "保留 label（创建时拒绝）",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "siteDomain": {
+            "description": "站点根域",
+            "type": "string"
+          },
+          "tcpPortRange": {
+            "$ref": "#/components/schemas/TcpPortRangeDTO",
+            "description": "TCP 隧道公网端口段（仅 tunnelProtocols 含 tcp 时有效）"
+          },
+          "tunnelProtocols": {
+            "description": "隧道模式可用协议（前端按此渲染，不只依赖 protocols）",
+            "items": {
+              "enum": [
+                "http",
+                "tcp"
+              ],
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "turnBandwidthKbps": {
+            "description": "TURN 预留带宽",
+            "format": "int64",
+            "type": "integer"
+          },
+          "username": {
+            "description": "当前账号用户名",
+            "type": "string"
+          }
+        },
+        "required": [
+          "siteDomain",
+          "labelPattern",
+          "maxLabelLength",
+          "reservedLabels",
+          "modes",
+          "protocols",
+          "tunnelProtocols",
+          "tcpPortRange",
+          "pathModes",
+          "bandwidthModes",
+          "defaultBandwidthKbps",
+          "minBandwidthKbps",
+          "maxBandwidthKbps",
+          "defaultBandwidthWeight",
+          "maxBandwidthWeight",
+          "accountBandwidthKbps",
+          "turnBandwidthKbps",
+          "allocatedKbps",
+          "fixedAllocatedKbps",
+          "elasticPoolKbps",
+          "elasticWeightTotal",
+          "availableKbps",
+          "maxHeaders",
+          "maxHeaderValueBytes",
+          "defaultTarget",
+          "frps",
+          "username",
+          "labelSuffix",
+          "example"
+        ],
+        "type": "object"
+      },
+      "TunnelResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "clientRestartRequired": {
+            "description": "隧道配置已变，需重启 frpc 生效",
+            "type": "boolean"
+          },
+          "tunnel": {
+            "$ref": "#/components/schemas/TunnelDTO",
+            "description": "隧道"
+          }
+        },
+        "required": [
+          "tunnel"
+        ],
+        "type": "object"
+      },
+      "TunnelRotateResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "frpcToml": {
+            "description": "可直接粘贴的 frpc 配置（含新令牌；之后可在凭据接口再次查看）",
+            "type": "string"
+          },
+          "token": {
+            "description": "新的隧道令牌（之后可在凭据接口再次查看）",
+            "type": "string"
+          },
+          "tunnel": {
+            "$ref": "#/components/schemas/TunnelDTO",
+            "description": "轮换后的隧道"
+          }
+        },
+        "required": [
+          "tunnel",
+          "token",
+          "frpcToml"
+        ],
+        "type": "object"
+      },
+      "TunnelTargetDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "host": {
+            "description": "默认本地服务 host（隧道模式）",
+            "type": "string"
+          },
+          "port": {
+            "description": "默认本地服务端口（隧道模式）",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "host",
+          "port"
+        ],
+        "type": "object"
+      },
+      "TunnelsPageResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "description": "当前页隧道",
+            "items": {
+              "$ref": "#/components/schemas/TunnelDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "page": {
+            "description": "当前页码（从 1 开始）",
+            "format": "int64",
+            "type": "integer"
+          },
+          "pageSize": {
+            "description": "每页条数（默认 20，上限 100）",
+            "format": "int64",
+            "type": "integer"
+          },
+          "total": {
+            "description": "符合条件的总条数",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total",
+          "page",
+          "pageSize",
+          "items"
+        ],
+        "type": "object"
+      },
       "UpdateBandwidthInputBody": {
         "additionalProperties": false,
         "properties": {
@@ -6120,7 +6120,7 @@
         ],
         "type": "object"
       },
-      "UpdateEndpointInputBody": {
+      "UpdateTunnelInputBody": {
         "additionalProperties": false,
         "properties": {
           "bandwidthKbps": {
@@ -6418,7 +6418,7 @@
             "type": "integer"
           },
           "allocatedKbps": {
-            "description": "已固定预留的接入点带宽（kbps；弹性接入点不占额度）",
+            "description": "已固定预留的隧道带宽（kbps；弹性隧道不占额度）",
             "format": "int64",
             "type": "integer"
           },
@@ -6479,7 +6479,7 @@
             "type": "integer"
           },
           "allocatedKbps": {
-            "description": "已固定预留的接入点带宽（kbps；弹性接入点不占额度）",
+            "description": "已固定预留的隧道带宽（kbps；弹性隧道不占额度）",
             "format": "int64",
             "type": "integer"
           },
@@ -13461,1188 +13461,6 @@
         "x-hive-name": "hive auth login"
       }
     },
-    "/api/endpoints": {
-      "get": {
-        "description": "普通账号只看自己的接入点；admin 可用 all=true 看全库、userId 按账号过滤；支持状态、模式与搜索过滤。",
-        "operationId": "endpoints-list",
-        "parameters": [
-          {
-            "description": "页码（从 1 开始）",
-            "explode": false,
-            "in": "query",
-            "name": "page",
-            "schema": {
-              "default": 1,
-              "description": "页码（从 1 开始）",
-              "format": "int64",
-              "type": "integer"
-            }
-          },
-          {
-            "description": "每页条数（默认 20，上限 100）",
-            "explode": false,
-            "in": "query",
-            "name": "pageSize",
-            "schema": {
-              "default": 20,
-              "description": "每页条数（默认 20，上限 100）",
-              "format": "int64",
-              "type": "integer"
-            }
-          },
-          {
-            "description": "状态过滤：active | revoked | expired（省略表示全部）",
-            "explode": false,
-            "in": "query",
-            "name": "status",
-            "schema": {
-              "description": "状态过滤：active | revoked | expired（省略表示全部）",
-              "type": "string"
-            }
-          },
-          {
-            "description": "模式过滤：proxy | tunnel（省略表示全部）",
-            "explode": false,
-            "in": "query",
-            "name": "mode",
-            "schema": {
-              "description": "模式过滤：proxy | tunnel（省略表示全部）",
-              "type": "string"
-            }
-          },
-          {
-            "description": "按 label/fqdn/目标模糊搜索",
-            "explode": false,
-            "in": "query",
-            "name": "search",
-            "schema": {
-              "description": "按 label/fqdn/目标模糊搜索",
-              "type": "string"
-            }
-          },
-          {
-            "description": "仅 admin：true 时跨账号查看",
-            "explode": false,
-            "in": "query",
-            "name": "all",
-            "schema": {
-              "description": "仅 admin：true 时跨账号查看",
-              "type": "boolean"
-            }
-          },
-          {
-            "description": "仅 admin：按归属账号过滤",
-            "explode": false,
-            "in": "query",
-            "name": "userId",
-            "schema": {
-              "description": "仅 admin：按归属账号过滤",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/EndpointsPageResponse"
-                }
-              }
-            },
-            "description": "OK"
-          },
-          "400": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Bad Request"
-          },
-          "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Unauthorized"
-          },
-          "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Forbidden"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Unprocessable Entity"
-          },
-          "500": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Internal Server Error"
-          },
-          "503": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Service Unavailable"
-          }
-        },
-        "summary": "接入点列表（作用域受控）",
-        "tags": [
-          "resources",
-          "endpoints"
-        ],
-        "x-hive-audience": "user",
-        "x-hive-destructive": false,
-        "x-hive-name": "hive endpoints list"
-      },
-      "post": {
-        "description": "代理模式校验 http(s) 目标（SSRF/路径穿越/query/fragment）与自定义请求头（值加密）；隧道模式校验本地目标并返回令牌与 frpc 配置（HTTP 或 TCP；TCP 由服务端在端口段内分配 remotePort）。带宽两种分配：fixed（默认）在账号固定额度内原子校验，超额 409 E_BANDWIDTH_EXHAUSTED；elastic 只配权重（1–100），不占额度，按权重共享剩余池。",
-        "operationId": "endpoints-create",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/CreateEndpointInputBody"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "201": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/EndpointCreateResponse"
-                }
-              }
-            },
-            "description": "Created",
-            "headers": {
-              "Cache-Control": {
-                "schema": {
-                  "description": "一次性凭据相关响应禁止缓存",
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "400": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Bad Request"
-          },
-          "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Unauthorized"
-          },
-          "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Forbidden"
-          },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Conflict"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Unprocessable Entity"
-          },
-          "500": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Internal Server Error"
-          },
-          "503": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Service Unavailable"
-          }
-        },
-        "summary": "创建接入点",
-        "tags": [
-          "resources",
-          "endpoints"
-        ],
-        "x-hive-audience": "user",
-        "x-hive-destructive": true,
-        "x-hive-name": "hive endpoints create"
-      }
-    },
-    "/api/endpoints/bandwidth": {
-      "get": {
-        "description": "返回账号带宽额度、固定已预留（allocatedKbps/fixedKbps）、弹性共享池（elasticPoolKbps）、弹性权重和与 TURN 预留（kbps）。共享池＝总额度 − TURN 预留 − 固定预留；弹性接入点不占额度。",
-        "operationId": "endpoints-bandwidth-get",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/EndpointBandwidthDTO"
-                }
-              }
-            },
-            "description": "OK"
-          },
-          "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Unauthorized"
-          },
-          "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Forbidden"
-          },
-          "500": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Internal Server Error"
-          },
-          "503": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Service Unavailable"
-          }
-        },
-        "summary": "账号带宽分配总览",
-        "tags": [
-          "resources",
-          "endpoints"
-        ],
-        "x-hive-audience": "user",
-        "x-hive-destructive": false,
-        "x-hive-name": "hive endpoints bandwidth"
-      },
-      "put": {
-        "description": "原子校验 Σ(fixed 接入点) + TURN 预留 ≤ 账号额度（弹性接入点不参与）；超额 409 E_BANDWIDTH_EXHAUSTED。",
-        "operationId": "endpoints-bandwidth-update",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/UpdateBandwidthInputBody"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/EndpointBandwidthDTO"
-                }
-              }
-            },
-            "description": "OK"
-          },
-          "400": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Bad Request"
-          },
-          "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Unauthorized"
-          },
-          "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Forbidden"
-          },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Conflict"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Unprocessable Entity"
-          },
-          "500": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Internal Server Error"
-          },
-          "503": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Service Unavailable"
-          }
-        },
-        "summary": "调整 TURN 预留带宽",
-        "tags": [
-          "resources",
-          "endpoints"
-        ],
-        "x-hive-audience": "user",
-        "x-hive-destructive": true,
-        "x-hive-name": "hive endpoints set-turn"
-      }
-    },
-    "/api/endpoints/options": {
-      "get": {
-        "description": "返回站点根域、label 规则与保留字、模式/协议/路径模式、带宽分配模式（fixed 固定预留 / elastic 权重共享剩余池）与额度快照（固定已预留、弹性共享池、弹性权重和）、隧道默认目标与官方 frps 信息；前端不得硬编码这些规则。",
-        "operationId": "endpoints-options",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/EndpointOptionsDTO"
-                }
-              }
-            },
-            "description": "OK"
-          },
-          "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Unauthorized"
-          },
-          "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Forbidden"
-          },
-          "500": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Internal Server Error"
-          },
-          "503": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Service Unavailable"
-          }
-        },
-        "summary": "接入点选项（单一信源）",
-        "tags": [
-          "resources",
-          "endpoints"
-        ],
-        "x-hive-audience": "user",
-        "x-hive-destructive": false,
-        "x-hive-name": "hive endpoints options"
-      }
-    },
-    "/api/endpoints/{id}": {
-      "get": {
-        "description": "属主或 admin 可见；无权限与不存在统一 404；永不含令牌与自定义头值。",
-        "operationId": "endpoints-get",
-        "parameters": [
-          {
-            "description": "接入点 id",
-            "in": "path",
-            "name": "id",
-            "required": true,
-            "schema": {
-              "description": "接入点 id",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/EndpointResponse"
-                }
-              }
-            },
-            "description": "OK"
-          },
-          "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Unauthorized"
-          },
-          "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Forbidden"
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Not Found"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Unprocessable Entity"
-          },
-          "500": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Internal Server Error"
-          },
-          "503": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Service Unavailable"
-          }
-        },
-        "summary": "接入点详情",
-        "tags": [
-          "resources",
-          "endpoints"
-        ],
-        "x-hive-audience": "user",
-        "x-hive-destructive": false,
-        "x-hive-name": "hive endpoints get"
-      },
-      "patch": {
-        "description": "可改协议/目标/路径模式/自定义头/带宽分配（模式/权重/固定值）/到期；label 与 mode 不可改（改名＝吊销后重建）。fixed→elastic 释放预留，elastic→fixed 重新校验固定额度。隧道修改需重启 frpc 生效（含带宽分配变化）。",
-        "operationId": "endpoints-update",
-        "parameters": [
-          {
-            "description": "接入点 id",
-            "in": "path",
-            "name": "id",
-            "required": true,
-            "schema": {
-              "description": "接入点 id",
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/UpdateEndpointInputBody"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/EndpointResponse"
-                }
-              }
-            },
-            "description": "OK"
-          },
-          "400": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Bad Request"
-          },
-          "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Unauthorized"
-          },
-          "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Forbidden"
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Not Found"
-          },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Conflict"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Unprocessable Entity"
-          },
-          "500": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Internal Server Error"
-          },
-          "503": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Service Unavailable"
-          }
-        },
-        "summary": "修改接入点",
-        "tags": [
-          "resources",
-          "endpoints"
-        ],
-        "x-hive-audience": "user",
-        "x-hive-destructive": true,
-        "x-hive-name": "hive endpoints update"
-      }
-    },
-    "/api/endpoints/{id}/credentials": {
-      "get": {
-        "description": "属主或 admin；仅隧道模式。从加密存储解密隧道令牌并返回可直接粘贴的 frpc 配置；无权限与不存在统一 404，proxy 返回 400，早期未保存密文的接入点返回 409 E_CREDENTIAL_NOT_REVEALABLE（轮换一次令牌即可回显）。已停用/过期仍可读取（配置本身不因停用失效）。响应禁止缓存，每次成功查看都写入审计 endpoint.credentials.reveal。",
-        "operationId": "endpoints-credentials",
-        "parameters": [
-          {
-            "description": "接入点 id",
-            "in": "path",
-            "name": "id",
-            "required": true,
-            "schema": {
-              "description": "接入点 id",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/EndpointCredentialsResponse"
-                }
-              }
-            },
-            "description": "OK",
-            "headers": {
-              "Cache-Control": {
-                "schema": {
-                  "description": "凭据响应禁止缓存",
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "400": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Bad Request"
-          },
-          "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Unauthorized"
-          },
-          "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Forbidden"
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Not Found"
-          },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Conflict"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Unprocessable Entity"
-          },
-          "500": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Internal Server Error"
-          },
-          "503": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Service Unavailable"
-          }
-        },
-        "summary": "查看接入点凭据（受控回显）",
-        "tags": [
-          "resources",
-          "endpoints"
-        ],
-        "x-hive-audience": "user",
-        "x-hive-destructive": false,
-        "x-hive-name": "hive endpoints credentials"
-      }
-    },
-    "/api/endpoints/{id}/release": {
-      "post": {
-        "description": "与 revoke 等效：停用公网路由与令牌；保留记录供审计。",
-        "operationId": "endpoints-release",
-        "parameters": [
-          {
-            "description": "接入点 id",
-            "in": "path",
-            "name": "id",
-            "required": true,
-            "schema": {
-              "description": "接入点 id",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/EndpointActionResponse"
-                }
-              }
-            },
-            "description": "OK"
-          },
-          "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Unauthorized"
-          },
-          "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Forbidden"
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Not Found"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Unprocessable Entity"
-          },
-          "500": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Internal Server Error"
-          },
-          "503": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Service Unavailable"
-          }
-        },
-        "summary": "释放接入点（revoke 的语义别名）",
-        "tags": [
-          "resources",
-          "endpoints"
-        ],
-        "x-hive-audience": "user",
-        "x-hive-destructive": true,
-        "x-hive-name": "hive endpoints release"
-      }
-    },
-    "/api/endpoints/{id}/revoke": {
-      "post": {
-        "description": "属主或 admin；立即停止公网路由与隧道令牌新登录。已停用时返回 revoked=false，不产生重复审计。",
-        "operationId": "endpoints-revoke",
-        "parameters": [
-          {
-            "description": "接入点 id",
-            "in": "path",
-            "name": "id",
-            "required": true,
-            "schema": {
-              "description": "接入点 id",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/EndpointActionResponse"
-                }
-              }
-            },
-            "description": "OK"
-          },
-          "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Unauthorized"
-          },
-          "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Forbidden"
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Not Found"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Unprocessable Entity"
-          },
-          "500": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Internal Server Error"
-          },
-          "503": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Service Unavailable"
-          }
-        },
-        "summary": "停用接入点（幂等）",
-        "tags": [
-          "resources",
-          "endpoints"
-        ],
-        "x-hive-audience": "user",
-        "x-hive-destructive": true,
-        "x-hive-name": "hive endpoints revoke"
-      }
-    },
-    "/api/endpoints/{id}/rotate-token": {
-      "post": {
-        "description": "仅隧道模式、仅生效中接入点；旧令牌立即失效，新令牌与 frpc 配置在本次响应返回（此后可从凭据接口再次查看）。",
-        "operationId": "endpoints-rotate-token",
-        "parameters": [
-          {
-            "description": "接入点 id",
-            "in": "path",
-            "name": "id",
-            "required": true,
-            "schema": {
-              "description": "接入点 id",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/EndpointRotateResponse"
-                }
-              }
-            },
-            "description": "OK",
-            "headers": {
-              "Cache-Control": {
-                "schema": {
-                  "description": "一次性凭据相关响应禁止缓存",
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "400": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Bad Request"
-          },
-          "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Unauthorized"
-          },
-          "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Forbidden"
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Not Found"
-          },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Conflict"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Unprocessable Entity"
-          },
-          "500": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Internal Server Error"
-          },
-          "503": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Service Unavailable"
-          }
-        },
-        "summary": "轮换隧道令牌",
-        "tags": [
-          "resources",
-          "endpoints"
-        ],
-        "x-hive-audience": "user",
-        "x-hive-destructive": true,
-        "x-hive-name": "hive endpoints rotate-token"
-      }
-    },
     "/api/mail/me": {
       "get": {
         "description": "返回当前账号的邮箱地址、状态、配额/用量、别名、webmail 与 IMAP/SMTP 客户端参数。无邮箱返回 404 E_MAIL_NOT_FOUND。",
@@ -16664,7 +15482,7 @@
     },
     "/api/overview": {
       "get": {
-        "description": "一次返回账号摘要、代理/隧道接入点与令牌计数、有效能力数与最近 5 条人话审计摘要；首登强改密账号返回 403。",
+        "description": "一次返回账号摘要、HTTP 隧道/客户端隧道与令牌计数、有效能力数与最近 5 条人话审计摘要；首登强改密账号返回 403。",
         "operationId": "overview-get",
         "responses": {
           "200": {
@@ -17015,6 +15833,1188 @@
         "x-hive-audience": "user",
         "x-hive-destructive": true,
         "x-hive-name": "hive tokens revoke"
+      }
+    },
+    "/api/tunnels": {
+      "get": {
+        "description": "普通账号只看自己的隧道；admin 可用 all=true 看全库、userId 按账号过滤；支持状态、模式与搜索过滤。",
+        "operationId": "tunnels-list",
+        "parameters": [
+          {
+            "description": "页码（从 1 开始）",
+            "explode": false,
+            "in": "query",
+            "name": "page",
+            "schema": {
+              "default": 1,
+              "description": "页码（从 1 开始）",
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "每页条数（默认 20，上限 100）",
+            "explode": false,
+            "in": "query",
+            "name": "pageSize",
+            "schema": {
+              "default": 20,
+              "description": "每页条数（默认 20，上限 100）",
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "状态过滤：active | revoked | expired（省略表示全部）",
+            "explode": false,
+            "in": "query",
+            "name": "status",
+            "schema": {
+              "description": "状态过滤：active | revoked | expired（省略表示全部）",
+              "type": "string"
+            }
+          },
+          {
+            "description": "模式过滤：proxy | tunnel（省略表示全部）",
+            "explode": false,
+            "in": "query",
+            "name": "mode",
+            "schema": {
+              "description": "模式过滤：proxy | tunnel（省略表示全部）",
+              "type": "string"
+            }
+          },
+          {
+            "description": "按 label/fqdn/目标模糊搜索",
+            "explode": false,
+            "in": "query",
+            "name": "search",
+            "schema": {
+              "description": "按 label/fqdn/目标模糊搜索",
+              "type": "string"
+            }
+          },
+          {
+            "description": "仅 admin：true 时跨账号查看",
+            "explode": false,
+            "in": "query",
+            "name": "all",
+            "schema": {
+              "description": "仅 admin：true 时跨账号查看",
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "仅 admin：按归属账号过滤",
+            "explode": false,
+            "in": "query",
+            "name": "userId",
+            "schema": {
+              "description": "仅 admin：按归属账号过滤",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TunnelsPageResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "隧道列表（作用域受控）",
+        "tags": [
+          "resources",
+          "tunnels"
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": false,
+        "x-hive-name": "hive tunnels list"
+      },
+      "post": {
+        "description": "HTTP 隧道（代理）校验 http(s) 目标（SSRF/路径穿越/query/fragment）与自定义请求头（值加密）；客户端隧道校验本地目标并返回令牌与 frpc 配置（HTTP 或 TCP；TCP 由服务端在端口段内分配 remotePort）。带宽两种分配：fixed（默认）在账号固定额度内原子校验，超额 409 E_BANDWIDTH_EXHAUSTED；elastic 只配权重（1–100），不占额度，按权重共享剩余池。",
+        "operationId": "tunnels-create",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateTunnelInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TunnelCreateResponse"
+                }
+              }
+            },
+            "description": "Created",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "description": "一次性凭据相关响应禁止缓存",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "创建隧道",
+        "tags": [
+          "resources",
+          "tunnels"
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": true,
+        "x-hive-name": "hive tunnels create"
+      }
+    },
+    "/api/tunnels/bandwidth": {
+      "get": {
+        "description": "返回账号带宽额度、固定已预留（allocatedKbps/fixedKbps）、弹性共享池（elasticPoolKbps）、弹性权重和与 TURN 预留（kbps）。共享池＝总额度 − TURN 预留 − 固定预留；弹性隧道不占额度。",
+        "operationId": "tunnels-bandwidth-get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TunnelBandwidthDTO"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "账号带宽分配总览",
+        "tags": [
+          "resources",
+          "tunnels"
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": false,
+        "x-hive-name": "hive tunnels bandwidth"
+      },
+      "put": {
+        "description": "原子校验 Σ(fixed 隧道) + TURN 预留 ≤ 账号额度（弹性隧道不参与）；超额 409 E_BANDWIDTH_EXHAUSTED。",
+        "operationId": "tunnels-bandwidth-update",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateBandwidthInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TunnelBandwidthDTO"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "调整 TURN 预留带宽",
+        "tags": [
+          "resources",
+          "tunnels"
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": true,
+        "x-hive-name": "hive tunnels set-turn"
+      }
+    },
+    "/api/tunnels/options": {
+      "get": {
+        "description": "返回站点根域、label 规则与保留字、模式/协议/路径模式、带宽分配模式（fixed 固定预留 / elastic 权重共享剩余池）与额度快照（固定已预留、弹性共享池、弹性权重和）、隧道默认目标与官方 frps 信息；前端不得硬编码这些规则。",
+        "operationId": "tunnels-options",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TunnelOptionsDTO"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "隧道选项（单一信源）",
+        "tags": [
+          "resources",
+          "tunnels"
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": false,
+        "x-hive-name": "hive tunnels options"
+      }
+    },
+    "/api/tunnels/{id}": {
+      "get": {
+        "description": "属主或 admin 可见；无权限与不存在统一 404；永不含令牌与自定义头值。",
+        "operationId": "tunnels-get",
+        "parameters": [
+          {
+            "description": "隧道 id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "隧道 id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TunnelResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "隧道详情",
+        "tags": [
+          "resources",
+          "tunnels"
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": false,
+        "x-hive-name": "hive tunnels get"
+      },
+      "patch": {
+        "description": "可改协议/目标/路径模式/自定义头/带宽分配（模式/权重/固定值）/到期；label 与 mode 不可改（改名＝吊销后重建）。fixed→elastic 释放预留，elastic→fixed 重新校验固定额度。隧道修改需重启客户端生效（含带宽分配变化）。",
+        "operationId": "tunnels-update",
+        "parameters": [
+          {
+            "description": "隧道 id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "隧道 id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateTunnelInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TunnelResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "修改隧道",
+        "tags": [
+          "resources",
+          "tunnels"
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": true,
+        "x-hive-name": "hive tunnels update"
+      }
+    },
+    "/api/tunnels/{id}/credentials": {
+      "get": {
+        "description": "属主或 admin；仅客户端隧道。从加密存储解密隧道令牌并返回可直接粘贴的 frpc 配置；无权限与不存在统一 404，proxy 返回 400，早期未保存密文的隧道返回 409 E_CREDENTIAL_NOT_REVEALABLE（轮换一次令牌即可回显）。已停用/过期仍可读取（配置本身不因停用失效）。响应禁止缓存，每次成功查看都写入审计 tunnel.credentials.reveal。",
+        "operationId": "tunnels-credentials",
+        "parameters": [
+          {
+            "description": "隧道 id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "隧道 id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TunnelCredentialsResponse"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "description": "凭据响应禁止缓存",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "查看隧道凭据（受控回显）",
+        "tags": [
+          "resources",
+          "tunnels"
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": false,
+        "x-hive-name": "hive tunnels credentials"
+      }
+    },
+    "/api/tunnels/{id}/release": {
+      "post": {
+        "description": "与 revoke 等效：停用公网路由与令牌；保留记录供审计。",
+        "operationId": "tunnels-release",
+        "parameters": [
+          {
+            "description": "隧道 id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "隧道 id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TunnelActionResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "释放隧道（revoke 的语义别名）",
+        "tags": [
+          "resources",
+          "tunnels"
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": true,
+        "x-hive-name": "hive tunnels release"
+      }
+    },
+    "/api/tunnels/{id}/revoke": {
+      "post": {
+        "description": "属主或 admin；立即停止公网路由与隧道令牌新登录。已停用时返回 revoked=false，不产生重复审计。",
+        "operationId": "tunnels-revoke",
+        "parameters": [
+          {
+            "description": "隧道 id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "隧道 id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TunnelActionResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "停用隧道（幂等）",
+        "tags": [
+          "resources",
+          "tunnels"
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": true,
+        "x-hive-name": "hive tunnels revoke"
+      }
+    },
+    "/api/tunnels/{id}/rotate-token": {
+      "post": {
+        "description": "仅客户端隧道、仅生效中隧道；旧令牌立即失效，新令牌与 frpc 配置在本次响应返回（此后可从凭据接口再次查看）。",
+        "operationId": "tunnels-rotate-token",
+        "parameters": [
+          {
+            "description": "隧道 id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "隧道 id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TunnelRotateResponse"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "description": "一次性凭据相关响应禁止缓存",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "轮换隧道令牌",
+        "tags": [
+          "resources",
+          "tunnels"
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": true,
+        "x-hive-name": "hive tunnels rotate-token"
       }
     },
     "/api/webrtc/credentials/revoke": {

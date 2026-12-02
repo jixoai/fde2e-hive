@@ -1,7 +1,7 @@
 // FDE2E Hive web —— 标识 → 人话单一映射（API 令牌作用域 + 功能能力）
 //
 // 两族标识来源不同：
-// - API 令牌作用域：固定白名单（后端 auth/tokenScopes.ts），形如 `endpoints:read`；
+// - API 令牌作用域：固定白名单（后端 auth/tokenScopes.ts），形如 `tunnels:read`；
 // - 功能能力：管理面自由分配（`chat.basic` / `files.read` …），没有固定全集。
 // 一级视图只显示人话；原始标识由调用方放进 `title` 或「技术标识」折叠。
 // 未知标识**不假装认识**：回退原文并标记 `known: false`，调用方据此标注「未知能力」。
@@ -16,16 +16,15 @@ const CAPABILITY_LABELS: Record<string, string> = {
   // API 令牌作用域（与令牌创建向导的 7 项白名单一一对应）
   "account:read": "读取账户信息",
   "audit:read": "读取审计日志",
-  "endpoints:read": "读取接入点",
-  "endpoints:write": "管理接入点",
+  "tunnels:read": "读取隧道",
+  "tunnels:write": "管理隧道",
+  "tunnels:release": "释放隧道",
   "turn:read": "领取 TURN 凭证",
   "tokens:read": "读取 API 令牌",
   "tokens:write": "管理 API 令牌",
   // 能力目录（服务端 0003 迁移仍保留的旧能力 slug；只做展示映射，不产生新授予）
   "domains:read": "读取域名",
   "domains:write": "管理域名",
-  "tunnels:read": "读取通道",
-  "tunnels:write": "管理通道",
   // 应用能力（0006 迁移：Bugsink / Skills BFF）
   "bugtracker:read": "读取错误监控",
   "bugtracker:triage": "处置错误问题",
