@@ -520,14 +520,22 @@ func (a *api) webmailUploadMiddleware(next http.Handler) http.Handler {
 	})
 }
 
-// webmailAccountParamGuard rejects a client-supplied accountId on every
-// webmail route. The BFF resolves the account from the session only.
+// webmailAccountParamGuard is the router-level browser-only boundary for the
+// whole Webmail surface: machine credentials never reach any handler (including
+// the raw upload path, which bypasses huma), and a client-supplied accountId is
+// rejected because the BFF resolves the account from the session only.
 func webmailAccountParamGuard(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if strings.HasPrefix(r.URL.Path, "/api/mail/webmail/") && r.URL.Query().Get("accountId") != "" {
-			apierr.Write(w, apierr.New(http.StatusBadRequest, apierr.CodeWebmailInvalid, "不接受客户端指定账号").
-				WithHint("账号由登录会话绑定，Webmail 只访问当前账号的邮箱"))
-			return
+		if strings.HasPrefix(r.URL.Path, "/api/mail/webmail/") {
+			if snap, ok := SessionFromContext(r.Context()); ok && snap.Machine() {
+				apierr.Write(w, webmailBrowserOnly())
+				return
+			}
+			if r.URL.Query().Get("accountId") != "" {
+				apierr.Write(w, apierr.New(http.StatusBadRequest, apierr.CodeWebmailInvalid, "不接受客户端指定账号").
+					WithHint("账号由登录会话绑定，Webmail 只访问当前账号的邮箱"))
+				return
+			}
 		}
 		next.ServeHTTP(w, r)
 	})
@@ -537,6 +545,10 @@ func (a *api) handleWebmailUpload(w http.ResponseWriter, r *http.Request) {
 	snap, ok := SessionFromContext(r.Context())
 	if !ok {
 		apierr.Write(w, apierr.New(http.StatusUnauthorized, apierr.CodeUnauthenticated, "请先登录"))
+		return
+	}
+	if snap.Machine() {
+		apierr.Write(w, webmailBrowserOnly())
 		return
 	}
 	if a.webmail == nil || !a.webmail.Enabled() {

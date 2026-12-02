@@ -764,6 +764,12 @@ func TestWebmailRejectsMachineCredentials(t *testing.T) {
 			t.Errorf("%s code = %v, want E_FORBIDDEN", path, code)
 		}
 	}
+	// The raw upload path bypasses huma and must be guarded by the router-level
+	// browser-only boundary too.
+	upload := env.doToken(t, http.MethodPost, "/api/mail/webmail/attachments?name=a.txt&type=text/plain", "hello", token)
+	if upload.status != http.StatusForbidden {
+		t.Fatalf("upload status = %d, want 403 (body %s)", upload.status, upload.body)
+	}
 	if calls := fake.callCount(); calls != 0 {
 		t.Fatalf("engine calls with a machine credential = %d, want 0", calls)
 	}
