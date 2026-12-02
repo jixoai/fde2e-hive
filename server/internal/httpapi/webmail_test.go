@@ -222,12 +222,28 @@ func TestWebmailReadKeywordsMove(t *testing.T) {
 	if !strings.Contains(html, "/api/mail/webmail/attachments?") {
 		t.Errorf("cid image was not rewritten: %s", html)
 	}
-	if detail["remoteImagesBlocked"].(float64) != 1 {
-		t.Errorf("remoteImagesBlocked = %v, want 1", detail["remoteImagesBlocked"])
+	remoteImages, _ := detail["remoteImages"].(map[string]any)
+	if remoteImages["blockedCount"].(float64) != 1 || remoteImages["allowed"].(bool) {
+		t.Errorf("remoteImages = %v, want blockedCount=1 allowed=false", remoteImages)
 	}
 	attachments, _ := detail["attachments"].([]any)
 	if len(attachments) != 2 {
 		t.Fatalf("attachments = %d, want 2", len(attachments))
+	}
+
+	// Explicit opt-in keeps http(s) images and reports allowed=true.
+	res = env.do(t, http.MethodGet, "/api/mail/webmail/emails/e1?remoteImages=1", "", nil)
+	if res.status != http.StatusOK {
+		t.Fatalf("detail remoteImages status = %d, body %s", res.status, res.body)
+	}
+	optedIn := decode(t, res.body)
+	optedHTML, _ := optedIn["html"].(string)
+	if !strings.Contains(optedHTML, ` src="https://tracker.example/p.gif"`) {
+		t.Errorf("remote image not kept after opt-in: %s", optedHTML)
+	}
+	optedRemote, _ := optedIn["remoteImages"].(map[string]any)
+	if optedRemote["allowed"] != true || optedRemote["blockedCount"].(float64) != 0 {
+		t.Errorf("opted-in remoteImages = %v, want allowed=true blockedCount=0", optedRemote)
 	}
 
 	// Cross-account/unknown id is a readable 404.
@@ -276,6 +292,43 @@ func TestWebmailReadKeywordsMove(t *testing.T) {
 	}
 	if items, _ := decode(t, res.body)["items"].([]any); len(items) != 1 {
 		t.Errorf("thread items = %v, want 1", len(items))
+	}
+}
+
+func TestWebmailListAllMailAndKeywordFilters(t *testing.T) {
+	pool := requireDatabase(t)
+	suffix := randomSuffix(t)
+	address := "lf" + suffix + "@fde2e.com"
+	fake := newFakeJMAP(t, address)
+	env := newWebmailEnv(t, pool, fake)
+	accountID := seedAccount(t, pool, accountSeed{Username: "lf" + suffix, Password: "webmail password 123"})
+	seedWebmailMailbox(t, pool, accountID, address, "active")
+	grantCapability(t, pool, accountID, "mail.basic", nil)
+	loginOK(t, env, "lf"+suffix, "webmail password 123")
+
+	fake.addEmail(&fakeEmail{ID: "e1", MailboxID: "inbox", Keywords: map[string]bool{}, Subject: "unread inbox"})
+	fake.addEmail(&fakeEmail{ID: "e2", MailboxID: "junk", Keywords: map[string]bool{"$seen": true, "$flagged": true}, Subject: "starred junk"})
+	fake.addEmail(&fakeEmail{ID: "e3", MailboxID: "inbox", Keywords: map[string]bool{"$seen": true}, Subject: "read inbox"})
+
+	cases := []struct {
+		query string
+		want  int
+	}{
+		{"/api/mail/webmail/emails", 3},
+		{"/api/mail/webmail/emails?mailbox=inbox", 2},
+		{"/api/mail/webmail/emails?unread=1", 1},
+		{"/api/mail/webmail/emails?starred=1", 1},
+		{"/api/mail/webmail/emails?mailbox=inbox&unread=1", 1},
+	}
+	for _, tc := range cases {
+		res := env.do(t, http.MethodGet, tc.query, "", nil)
+		if res.status != http.StatusOK {
+			t.Fatalf("%s status = %d, body %s", tc.query, res.status, res.body)
+		}
+		items, _ := decode(t, res.body)["items"].([]any)
+		if len(items) != tc.want {
+			t.Errorf("%s items = %d, want %d (%s)", tc.query, len(items), tc.want, res.body)
+		}
 	}
 }
 

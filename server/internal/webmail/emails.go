@@ -17,6 +17,8 @@ type EmailQuery struct {
 	Limit     int
 	Search    string
 	ThreadID  string
+	Unread    bool
+	Starred   bool
 }
 
 var summaryProperties = []string{
@@ -67,19 +69,12 @@ func (s *Service) Emails(ctx context.Context, mb *mail.Mailbox, q EmailQuery) (*
 	filter := map[string]any{}
 	if q.MailboxID != "" {
 		filter["inMailbox"] = q.MailboxID
-	} else if q.Search == "" {
-		// Default view is the inbox. A missing inbox falls back to the
-		// account-wide list rather than an empty screen.
-		mailboxes, _, err := s.fetchMailboxes(ctx, mb.Address, account.AccountID)
-		if err != nil {
-			return nil, err
-		}
-		for _, item := range mailboxes {
-			if item.Role == "inbox" {
-				filter["inMailbox"] = item.ID
-				break
-			}
-		}
+	}
+	if q.Unread {
+		filter["notKeyword"] = "$seen"
+	}
+	if q.Starred {
+		filter["hasKeyword"] = "$flagged"
 	}
 	if q.Search != "" {
 		filter["text"] = q.Search
@@ -232,7 +227,9 @@ func parseEmailQuery(resp MethodResponse) (*jmapEmailQuery, error) {
 }
 
 // Email returns one sanitized message. The engine HTML is never returned raw.
-func (s *Service) Email(ctx context.Context, mb *mail.Mailbox, id string) (*EmailDetail, error) {
+// allowRemoteImages is the user's explicit opt-in: remote http(s) images are
+// then kept instead of being replaced by a data-blocked-src placeholder.
+func (s *Service) Email(ctx context.Context, mb *mail.Mailbox, id string, allowRemoteImages bool) (*EmailDetail, error) {
 	if err := ValidateID("id", id); err != nil {
 		return nil, err
 	}
@@ -305,32 +302,35 @@ func (s *Service) Email(ctx context.Context, mb *mail.Mailbox, id string) (*Emai
 			return "", false
 		}
 		return attachmentURL(blobID, cid, "", true), true
-	})
+	}, SanitizeOptions{AllowRemoteImages: allowRemoteImages})
 
 	return &EmailDetail{
-		ID:                  email.ID,
-		ThreadID:            email.ThreadID,
-		MailboxIDs:          nonNilBoolMap(email.MailboxIDs),
-		Keywords:            nonNilBoolMap(email.Keywords),
-		Size:                email.Size,
-		ReceivedAt:          email.ReceivedAt,
-		SentAt:              email.SentAt,
-		Subject:             email.Subject,
-		Preview:             email.Preview,
-		HasAttachment:       email.HasAttachment,
-		From:                addresses(email.From),
-		To:                  addresses(email.To),
-		Cc:                  addresses(email.Cc),
-		Bcc:                 addresses(email.Bcc),
-		ReplyTo:             addresses(email.ReplyTo),
-		MessageID:           email.MessageID,
-		InReplyTo:           email.InReplyTo,
-		References:          email.References,
-		Text:                textValue,
-		HTML:                sanitized.HTML,
-		HTMLTruncated:       htmlTruncated,
-		RemoteImagesBlocked: sanitized.BlockedImages,
-		Attachments:         attachments,
+		ID:            email.ID,
+		ThreadID:      email.ThreadID,
+		MailboxIDs:    nonNilBoolMap(email.MailboxIDs),
+		Keywords:      nonNilBoolMap(email.Keywords),
+		Size:          email.Size,
+		ReceivedAt:    email.ReceivedAt,
+		SentAt:        email.SentAt,
+		Subject:       email.Subject,
+		Preview:       email.Preview,
+		HasAttachment: email.HasAttachment,
+		From:          addresses(email.From),
+		To:            addresses(email.To),
+		Cc:            addresses(email.Cc),
+		Bcc:           addresses(email.Bcc),
+		ReplyTo:       addresses(email.ReplyTo),
+		MessageID:     email.MessageID,
+		InReplyTo:     email.InReplyTo,
+		References:    email.References,
+		Text:          textValue,
+		HTML:          sanitized.HTML,
+		HTMLTruncated: htmlTruncated,
+		RemoteImages: RemoteImagesInfo{
+			BlockedCount: sanitized.BlockedImages,
+			Allowed:      allowRemoteImages,
+		},
+		Attachments: attachments,
 	}, nil
 }
 

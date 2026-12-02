@@ -426,6 +426,8 @@ func (f *fakeJMAP) emailQuery(raw json.RawMessage) any {
 	defer f.mu.Unlock()
 	inMailbox, _ := args.Filter["inMailbox"].(string)
 	text, _ := args.Filter["text"].(string)
+	notKeyword, _ := args.Filter["notKeyword"].(string)
+	hasKeyword, _ := args.Filter["hasKeyword"].(string)
 	text = strings.ToLower(text)
 	var matched []string
 	for _, id := range f.emailOrder {
@@ -434,6 +436,12 @@ func (f *fakeJMAP) emailQuery(raw json.RawMessage) any {
 			continue
 		}
 		if inMailbox != "" && email.MailboxID != inMailbox {
+			continue
+		}
+		if notKeyword != "" && email.Keywords[notKeyword] {
+			continue
+		}
+		if hasKeyword != "" && !email.Keywords[hasKeyword] {
 			continue
 		}
 		if text != "" {

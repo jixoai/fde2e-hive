@@ -357,6 +357,9 @@ export function useWebmailEvents(enabled: boolean): WebmailRealtimeStatus {
       };
       next.addEventListener("state", handleState);
       next.addEventListener("message", handleState);
+      // 首连/重连的 catch-up 帧（无游标时 baseline，有游标时 changes）。
+      next.addEventListener("baseline", handleState);
+      next.addEventListener("changes", handleState);
     };
 
     connect();

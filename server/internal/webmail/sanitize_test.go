@@ -14,7 +14,7 @@ func TestSanitizeHTMLRemovesActiveContent(t *testing.T) {
 		<a href="https://example.com/path" target="_self">ok</a>
 		<iframe src="https://evil"></iframe>
 	</div>`
-	result := SanitizeHTML(src, nil)
+	result := SanitizeHTML(src, nil, SanitizeOptions{})
 	html := result.HTML
 	for _, banned := range []string{"<script", "alert(", "onclick", "onerror", "<style", "<iframe", "javascript:", "style="} {
 		if strings.Contains(strings.ToLower(html), strings.ToLower(banned)) {
@@ -48,7 +48,7 @@ func TestSanitizeHTMLRewritesCID(t *testing.T) {
 			return "/api/mail/webmail/attachments?blobId=b1&inline=1", true
 		}
 		return "", false
-	})
+	}, SanitizeOptions{})
 	if !strings.Contains(result.HTML, `src="/api/mail/webmail/attachments?blobId=b1&amp;inline=1"`) {
 		t.Errorf("cid was not rewritten: %s", result.HTML)
 	}
@@ -62,7 +62,7 @@ func TestSanitizeHTMLRewritesCID(t *testing.T) {
 
 func TestSanitizeHTMLKeepsTables(t *testing.T) {
 	src := `<table border="1" cellpadding="2"><tr><td colspan="2" width="50%" bgcolor="#eee">x</td></tr></table>`
-	result := SanitizeHTML(src, nil)
+	result := SanitizeHTML(src, nil, SanitizeOptions{})
 	for _, want := range []string{`<table border="1" cellpadding="2">`, `<td colspan="2" width="50%" bgcolor="#eee">`} {
 		if !strings.Contains(result.HTML, want) {
 			t.Errorf("expected %q in %s", want, result.HTML)
@@ -71,14 +71,14 @@ func TestSanitizeHTMLKeepsTables(t *testing.T) {
 }
 
 func TestSanitizeHTMLUnwrapsUnknownTags(t *testing.T) {
-	result := SanitizeHTML(`<custom-tag data-x="1"><p>keep</p></custom-tag>`, nil)
+	result := SanitizeHTML(`<custom-tag data-x="1"><p>keep</p></custom-tag>`, nil, SanitizeOptions{})
 	if strings.Contains(result.HTML, "custom-tag") || !strings.Contains(result.HTML, "<p>keep</p>") {
 		t.Errorf("unknown tag handling = %s", result.HTML)
 	}
 }
 
 func TestSanitizeHTMLDropsMalformedInput(t *testing.T) {
-	if got := SanitizeHTML("\x00\x01<<<", nil); got.HTML != "" {
+	if got := SanitizeHTML("\x00\x01<<<", nil, SanitizeOptions{}); got.HTML != "" {
 		// The tokenizer is tolerant; the important contract is that no raw
 		// control bytes or angle-bracket soup survives as markup.
 		if strings.Contains(got.HTML, "\x00") {

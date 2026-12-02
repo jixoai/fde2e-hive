@@ -116,7 +116,7 @@ function handler(options: Options = {}) {
       }
       return json({ ok: true, emailId: "e-sent", submissionId: "sub-1" });
     }
-    if (url.pathname.startsWith("/api/mail/webmail/attachments/")) {
+    if (url.pathname === "/api/mail/webmail/attachments") {
       return new Response("file", { status: 200 });
     }
     return json({ code: "E_NOT_FOUND", message: `unexpected ${url.pathname}` }, 404);
@@ -216,7 +216,7 @@ describe("Webmail /mail", () => {
     expect(screen.getByText("Q4-客户旅程-走查记录.pdf")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "下载附件 Q4-客户旅程-走查记录.pdf" })).toHaveAttribute(
       "href",
-      "/api/mail/webmail/attachments/blob-1?name=Q4-%E5%AE%A2%E6%88%B7%E6%97%85%E7%A8%8B-%E8%B5%B0%E6%9F%A5%E8%AE%B0%E5%BD%95.pdf",
+      "/api/mail/webmail/attachments?blobId=blob-1&name=Q4-%E5%AE%A2%E6%88%B7%E6%97%85%E7%A8%8B-%E8%B5%B0%E6%9F%A5%E8%AE%B0%E5%BD%95.pdf",
     );
 
     // 引用折叠：blockquote 不直接进正文 iframe，由用户展开

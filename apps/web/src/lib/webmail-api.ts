@@ -202,6 +202,9 @@ export type WebmailSendInput = {
 export type WebmailSendResult = {
   emailId: string;
   submissionId: string;
+  /** false＝SMTP 已接收但写入「已发送」失败；smtp 成败与 Sent 副本分开报告 */
+  sent?: boolean;
+  sentError?: string | null;
   sentAt?: string | null;
   deliveryStatus?: WebmailDeliveryStatus | null;
 };
@@ -435,7 +438,7 @@ function normalizeSummary(item: unknown): WebmailEmailSummary | null {
   if (!id) return null;
   const keywords = normalizeKeywords(raw.keywords);
   const mailboxIds = normalizeMailboxIds(raw.mailboxIds);
-  const unread = asBoolean(raw.unread) ?? (Object.keys(keywords).length > 0 ? !keywords.$seen : false);
+  const unread = asBoolean(raw.unread) ?? !keywords.$seen;
   const starred = asBoolean(raw.starred) ?? Boolean(keywords.$flagged);
   const receivedAt =
     asString(raw.receivedAt) ?? asString(raw.sentAt) ?? asString(raw.createdAt) ?? "";
@@ -505,7 +508,11 @@ function normalizeRemoteImages(raw: JsonRecord): WebmailRemoteImages | null {
     };
   }
   const blocked = asBoolean(raw.remoteImagesBlocked);
-  if (blocked === null) return null;
+  if (blocked === null) {
+    const counted = asNumber(raw.remoteImagesBlocked);
+    if (counted === null) return null;
+    return { blockedCount: counted, allowed: asBoolean(raw.remoteImagesAllowed) ?? false };
+  }
   return {
     blockedCount: blocked ? asNumber(raw.remoteImageCount) ?? 1 : 0,
     allowed: asBoolean(raw.remoteImagesAllowed) ?? false,
@@ -530,8 +537,14 @@ export function normalizeEmail(payload: unknown): WebmailEmail {
     textBody: text,
     htmlBody: html,
     attachments: normalizeAttachments(raw.attachments),
-    messageId: asString(raw.messageId),
-    inReplyTo: asString(raw.inReplyTo),
+    messageId:
+      asString(raw.messageId) ??
+      asArray(raw.messageId).find((value): value is string => typeof value === "string") ??
+      null,
+    inReplyTo:
+      asString(raw.inReplyTo) ??
+      asArray(raw.inReplyTo).find((value): value is string => typeof value === "string") ??
+      null,
     references: asArray(raw.references).filter(
       (reference): reference is string => typeof reference === "string",
     ),
@@ -558,6 +571,8 @@ export function normalizeSendResponse(payload: unknown): WebmailSendResponse {
     ok: true,
     emailId: asString(raw.emailId) ?? "",
     submissionId: asString(raw.submissionId) ?? "",
+    sent: asBoolean(raw.sent) ?? true,
+    sentError: asString(raw.sentError),
     sentAt: asString(raw.sentAt),
     deliveryStatus:
       (asRecord(raw.deliveryStatus) as unknown as WebmailDeliveryStatus | null) ?? null,
@@ -585,8 +600,9 @@ export function webmailEmailPath(id: string, options: { remoteImages?: boolean }
 
 /** 附件下载走 BFF 代理；`name` 让浏览器保存为原始文件名。 */
 export function webmailAttachmentUrl(blobId: string, name?: string): string {
-  const path = `/api/mail/webmail/attachments/${encodeURIComponent(blobId)}`;
-  return name ? `${path}?name=${encodeURIComponent(name)}` : path;
+  const params = new URLSearchParams({ blobId });
+  if (name) params.set("name", name);
+  return `/api/mail/webmail/attachments?${params.toString()}`;
 }
 
 export const webmailEventsPath = "/api/mail/webmail/events";
@@ -619,11 +635,16 @@ export const webmailApi = {
   identities: async (): Promise<WebmailIdentity[]> =>
     normalizeIdentities(await webmailFetch<unknown>("/api/mail/webmail/identities")),
 
-  setKeywords: (id: string, input: WebmailKeywordInput): Promise<{ ok: true }> =>
-    webmailFetch<{ ok: true }>(`/api/mail/webmail/emails/${encodeURIComponent(id)}/keywords`, {
+  setKeywords: (id: string, input: WebmailKeywordInput): Promise<{ ok: true }> => {
+    // BFF 接受 JMAP 风格的 keywords 映射；add/remove 在客户端归一，避免两套语义。
+    const keywords: Record<string, boolean> = {};
+    for (const keyword of input.add ?? []) keywords[keyword] = true;
+    for (const keyword of input.remove ?? []) keywords[keyword] = false;
+    return webmailFetch<{ ok: true }>(`/api/mail/webmail/emails/${encodeURIComponent(id)}/keywords`, {
       method: "POST",
-      body: JSON.stringify(input),
-    }),
+      body: JSON.stringify({ keywords }),
+    });
+  },
 
   move: (id: string, input: WebmailMoveInput): Promise<{ ok: true }> =>
     webmailFetch<{ ok: true }>(`/api/mail/webmail/emails/${encodeURIComponent(id)}/move`, {
@@ -637,22 +658,35 @@ export const webmailApi = {
   ): Promise<WebmailSendResponse> => {
     const headers: Record<string, string> = {};
     if (options.idempotencyKey) headers["Idempotency-Key"] = options.idempotencyKey;
+    // BFF 的收件人是 {name,email} 对象；UI 只收集地址，这里做一次结构转换。
+    const body = {
+      ...input,
+      to: input.to.map((email) => ({ email })),
+      cc: input.cc?.map((email) => ({ email })),
+      bcc: input.bcc?.map((email) => ({ email })),
+      inReplyTo: input.inReplyTo ? [input.inReplyTo] : undefined,
+    };
     return normalizeSendResponse(
       await webmailFetch<unknown>("/api/mail/webmail/send", {
         method: "POST",
         headers,
-        body: JSON.stringify(input),
+        body: JSON.stringify(body),
       }),
     );
   },
 
   uploadAttachment: async (file: File): Promise<WebmailAttachment> => {
-    const form = new FormData();
-    form.append("file", file, file.name);
-    const payload = await webmailFetch<unknown>("/api/mail/webmail/attachments", {
-      method: "POST",
-      body: form,
-    });
+    // BFF 以裸字节流接收附件（避免 multipart 在内存中复制 50MB），文件名/类型走 query。
+    const params = new URLSearchParams({ name: file.name });
+    if (file.type) params.set("type", file.type);
+    const payload = await webmailFetch<unknown>(
+      `/api/mail/webmail/attachments?${params.toString()}`,
+      {
+        method: "POST",
+        headers: { "Content-Type": file.type || "application/octet-stream" },
+        body: file,
+      },
+    );
     const raw = asRecord(unwrap(payload, "attachment")) ?? asRecord(payload) ?? {};
     const blobId = asString(raw.blobId) ?? asString(raw.id);
     if (!blobId) {

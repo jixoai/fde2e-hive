@@ -193,7 +193,14 @@ export function ComposeDialog({
       const result = await send.mutateAsync({ input, idempotencyKey });
       setSent(result);
       setIdempotencyKey(newIdempotencyKey());
-      toast.success("邮件已发送", { description: "已保存到「已发送」。" });
+      if (result.sent === false) {
+        // SMTP 已接收但 Sent 副本写入失败：不能让用户误以为整封没发出去。
+        toast.warning("邮件已发送，但未能保存到「已发送」", {
+          description: result.sentError || "可稍后在「已发送」中重试保存。",
+        });
+      } else {
+        toast.success("邮件已发送", { description: "已保存到「已发送」。" });
+      }
       onSent?.(result, input);
     } catch (error) {
       setSendError(error as SendFailure);

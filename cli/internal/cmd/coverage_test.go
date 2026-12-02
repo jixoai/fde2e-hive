@@ -113,6 +113,19 @@ var excludedOperations = map[string]string{
 	"POST /api/admin/mail/reconcile":                "控制台优先：邮件运维不在 CLI 投影内",
 	"GET /api/admin/mail/health":                    "控制台优先：邮件运维不在 CLI 投影内",
 	"POST /api/admin/mail/jobs/retry":               "控制台优先：邮件运维不在 CLI 投影内",
+
+	// Webmail：浏览器会话是当前唯一账号授权来源，BFF 尚未提供 CLI token 等价面。
+	"GET /api/mail/webmail/session":               "浏览器会话面：Webmail 会话绑定浏览器 Cookie，CLI token 尚未实现等价授权",
+	"GET /api/mail/webmail/mailboxes":             "浏览器会话面：Webmail 文件夹视图依赖网页会话，CLI 投影待 L5 对等阶段",
+	"GET /api/mail/webmail/emails":                "浏览器会话面：Webmail 列表与搜索依赖网页会话，CLI 投影待 L5 对等阶段",
+	"GET /api/mail/webmail/emails/{id}":           "浏览器会话面：Webmail 读信依赖网页会话，CLI 投影待 L5 对等阶段",
+	"POST /api/mail/webmail/emails/{id}/keywords": "浏览器会话面：Webmail 标记操作依赖网页会话，CLI 投影待 L5 对等阶段",
+	"POST /api/mail/webmail/emails/{id}/move":     "浏览器会话面：Webmail 移动操作依赖网页会话，CLI 投影待 L5 对等阶段",
+	"POST /api/mail/webmail/send":                 "浏览器会话面：Webmail 发信依赖网页会话与 CSRF 防护，CLI 投影待 L5 对等阶段",
+	"POST /api/mail/webmail/attachments":          "浏览器会话面：Webmail 附件上传依赖网页会话，CLI 投影待 L5 对等阶段",
+	"GET /api/mail/webmail/attachments":           "浏览器会话面：Webmail 附件下载依赖网页会话，CLI 投影待 L5 对等阶段",
+	"GET /api/mail/webmail/events":                "浏览器会话面：Webmail SSE 是浏览器实时通道，CLI 不适用",
+	"GET /api/mail/webmail/identities":            "浏览器会话面：Webmail 发件身份依赖网页会话，CLI 投影待 L5 对等阶段",
 }
 
 // TestGeneratedTableFresh is the in-test drift gate: the committed table must

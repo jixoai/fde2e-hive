@@ -121,33 +121,40 @@ type Attachment struct {
 	DownloadURL string `json:"downloadUrl"`
 }
 
+// RemoteImagesInfo tells the browser whether remote images were blocked and
+// whether this response was rendered with the user's explicit opt-in.
+type RemoteImagesInfo struct {
+	BlockedCount int  `json:"blockedCount"`
+	Allowed      bool `json:"allowed"`
+}
+
 // EmailDetail is GET /api/mail/webmail/emails/{id}. Summary fields are repeated
 // instead of embedded because huma does not flatten anonymous embedded structs
 // into the OpenAPI schema.
 type EmailDetail struct {
-	ID                  string          `json:"id"`
-	ThreadID            string          `json:"threadId"`
-	MailboxIDs          map[string]bool `json:"mailboxIds"`
-	Keywords            map[string]bool `json:"keywords"`
-	Size                int64           `json:"size"`
-	ReceivedAt          string          `json:"receivedAt"`
-	SentAt              string          `json:"sentAt,omitempty"`
-	Subject             string          `json:"subject"`
-	Preview             string          `json:"preview"`
-	HasAttachment       bool            `json:"hasAttachment"`
-	From                []EmailAddress  `json:"from"`
-	To                  []EmailAddress  `json:"to"`
-	Cc                  []EmailAddress  `json:"cc,omitempty"`
-	Bcc                 []EmailAddress  `json:"bcc,omitempty"`
-	ReplyTo             []EmailAddress  `json:"replyTo,omitempty"`
-	MessageID           []string        `json:"messageId,omitempty"`
-	InReplyTo           []string        `json:"inReplyTo,omitempty"`
-	References          []string        `json:"references,omitempty"`
-	Text                string          `json:"text"`
-	HTML                string          `json:"html"`
-	HTMLTruncated       bool            `json:"htmlTruncated"`
-	RemoteImagesBlocked int             `json:"remoteImagesBlocked"`
-	Attachments         []Attachment    `json:"attachments"`
+	ID            string           `json:"id"`
+	ThreadID      string           `json:"threadId"`
+	MailboxIDs    map[string]bool  `json:"mailboxIds"`
+	Keywords      map[string]bool  `json:"keywords"`
+	Size          int64            `json:"size"`
+	ReceivedAt    string           `json:"receivedAt"`
+	SentAt        string           `json:"sentAt,omitempty"`
+	Subject       string           `json:"subject"`
+	Preview       string           `json:"preview"`
+	HasAttachment bool             `json:"hasAttachment"`
+	From          []EmailAddress   `json:"from"`
+	To            []EmailAddress   `json:"to"`
+	Cc            []EmailAddress   `json:"cc,omitempty"`
+	Bcc           []EmailAddress   `json:"bcc,omitempty"`
+	ReplyTo       []EmailAddress   `json:"replyTo,omitempty"`
+	MessageID     []string         `json:"messageId,omitempty"`
+	InReplyTo     []string         `json:"inReplyTo,omitempty"`
+	References    []string         `json:"references,omitempty"`
+	Text          string           `json:"text"`
+	HTML          string           `json:"html"`
+	HTMLTruncated bool             `json:"htmlTruncated"`
+	RemoteImages  RemoteImagesInfo `json:"remoteImages"`
+	Attachments   []Attachment     `json:"attachments"`
 }
 
 // AddressInput is one recipient supplied by the composer.

@@ -57,7 +57,7 @@ func registerWebmail(humaAPI huma.API, a *api) {
 		Method:      http.MethodGet,
 		Path:        "/api/mail/webmail/emails",
 		Summary:     "Webmail 邮件列表",
-		Description: "按 mailbox/position/limit/search/thread 查询；mailbox 为空时默认收件箱，搜索时按全账号文本。",
+		Description: "按 mailbox/position/limit/search/thread/unread/starred 查询；mailbox 为空时跨邮箱返回全部邮件。",
 		Tags:        []string{"mail", "webmail"},
 		Middlewares: noStore,
 		Errors:      []int{400, 401, 403, 404, 409, 429, 502, 503},
@@ -68,7 +68,7 @@ func registerWebmail(humaAPI huma.API, a *api) {
 		Method:      http.MethodGet,
 		Path:        "/api/mail/webmail/emails/{id}",
 		Summary:     "Webmail 读信",
-		Description: "返回 headers、sanitize 后的 HTML/纯文本与附件；HTML 已移除脚本/事件/样式，默认阻止远程图片。",
+		Description: "返回 headers、sanitize 后的 HTML/纯文本与附件；HTML 已移除脚本/事件/样式，默认阻止远程图片，remoteImages=1 为显式放行。",
 		Tags:        []string{"mail", "webmail"},
 		Middlewares: noStore,
 		Errors:      []int{400, 401, 403, 404, 409, 502, 503},
@@ -182,11 +182,13 @@ type webmailMailboxesOutput struct {
 }
 
 type webmailEmailsInput struct {
-	Mailbox  string `query:"mailbox" maxLength:"256" doc:"JMAP mailbox id；为空时默认收件箱"`
+	Mailbox  string `query:"mailbox" maxLength:"256" doc:"JMAP mailbox id；为空时跨邮箱查询全部邮件"`
 	Position int    `query:"position" default:"0" minimum:"0"`
 	Limit    int    `query:"limit" default:"25" minimum:"1" maximum:"100"`
 	Search   string `query:"search" maxLength:"500"`
 	Thread   string `query:"thread" maxLength:"256"`
+	Unread   bool   `query:"unread" doc:"只看未读（JMAP notKeyword:$seen）"`
+	Starred  bool   `query:"starred" doc:"只看星标（JMAP hasKeyword:$flagged）"`
 }
 
 type webmailEmailsOutput struct {
@@ -194,7 +196,8 @@ type webmailEmailsOutput struct {
 }
 
 type webmailEmailInput struct {
-	ID string `path:"id" maxLength:"256"`
+	ID           string `path:"id" maxLength:"256"`
+	RemoteImages bool   `query:"remoteImages" doc:"用户显式同意后放行远程 http(s) 图片"`
 }
 
 type webmailEmailOutput struct {
@@ -310,6 +313,8 @@ func (a *api) webmailEmails(ctx context.Context, in *webmailEmailsInput) (*webma
 		Limit:     in.Limit,
 		Search:    in.Search,
 		ThreadID:  in.Thread,
+		Unread:    in.Unread,
+		Starred:   in.Starred,
 	})
 	if err != nil {
 		return nil, a.webmailError("webmail emails", err)
@@ -322,7 +327,7 @@ func (a *api) webmailEmail(ctx context.Context, in *webmailEmailInput) (*webmail
 	if apiErr != nil {
 		return nil, apiErr
 	}
-	detail, err := a.webmail.Email(ctx, mb, in.ID)
+	detail, err := a.webmail.Email(ctx, mb, in.ID, in.RemoteImages)
 	if err != nil {
 		return nil, a.webmailError("webmail email", err)
 	}

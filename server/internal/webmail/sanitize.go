@@ -14,6 +14,13 @@ type SanitizeResult struct {
 	BlockedImages int
 }
 
+// SanitizeOptions controls the only user-visible relaxation of the sanitizer.
+type SanitizeOptions struct {
+	// AllowRemoteImages keeps remote http(s) <img src> instead of replacing it
+	// with data-blocked-src. It must only be set after an explicit user opt-in.
+	AllowRemoteImages bool
+}
+
 // SanitizeHTML applies a strict allowlist to engine-provided email HTML.
 //
 // The engine returns untrusted HTML verbatim. The sanitizer removes scripts,
@@ -21,7 +28,7 @@ type SanitizeResult struct {
 // and mailto links survive; remote images are blocked by default (their URL is
 // preserved in data-blocked-src for an explicit user opt-in), and cid: images
 // are rewritten to the BFF attachment proxy when a blob mapping exists.
-func SanitizeHTML(src string, rewriteCID func(cid string) (string, bool)) SanitizeResult {
+func SanitizeHTML(src string, rewriteCID func(cid string) (string, bool), opts SanitizeOptions) SanitizeResult {
 	if strings.TrimSpace(src) == "" {
 		return SanitizeResult{}
 	}
@@ -34,7 +41,7 @@ func SanitizeHTML(src string, rewriteCID func(cid string) (string, bool)) Saniti
 	if body == nil {
 		body = doc
 	}
-	s := &sanitizer{rewriteCID: rewriteCID}
+	s := &sanitizer{rewriteCID: rewriteCID, allowRemoteImages: opts.AllowRemoteImages}
 	var out strings.Builder
 	for child := body.FirstChild; child != nil; child = child.NextSibling {
 		s.walk(&out, child)
@@ -43,8 +50,9 @@ func SanitizeHTML(src string, rewriteCID func(cid string) (string, bool)) Saniti
 }
 
 type sanitizer struct {
-	rewriteCID    func(string) (string, bool)
-	blockedImages int
+	rewriteCID        func(string) (string, bool)
+	allowRemoteImages bool
+	blockedImages     int
 }
 
 var allowedTags = map[string]bool{
@@ -226,9 +234,16 @@ func (s *sanitizer) writeImageSrc(out *strings.Builder, raw string) {
 	}
 	// Remote (and relative/data) images are blocked by default. The original
 	// URL is kept on a data attribute so the UI can offer an explicit load
-	// affordance through a future image proxy.
+	// affordance. Once the user opts in, only absolute http(s) images survive.
 	if value == "" {
 		return
+	}
+	if s.allowRemoteImages {
+		if cleaned, ok := safeURL(value, false); ok {
+			writeAttr(out, "src", cleaned)
+			writeAttr(out, "referrerpolicy", "no-referrer")
+			return
+		}
 	}
 	s.blockedImages++
 	writeAttr(out, "data-blocked-src", clip(value, 2000))
