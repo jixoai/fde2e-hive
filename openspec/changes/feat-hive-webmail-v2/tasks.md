@@ -42,5 +42,8 @@
 ## 4. 验证
 
 - [ ] 4.1 Go/Web/spec/OpenSpec 全绿；Webmail 独立 security 复核 P0/P1=0（待复核）
+  - 2026-12-03 自检发现并修复：任意 PAT（即使只有 `account:read`）可通过 BFF 读取邮箱；
+    现 `webmailMailbox` 拒绝机器凭据（403），补 `TestWebmailRejectsMachineCredentials`。
+  - 独立 security 复核仍在后台，结论未出前不勾选。
 - [ ] 4.2 性能：首屏、列表分页、附件、SSE 重连；内存不超限
 - [x] 4.3 回滚演练（SnappyMail 127.0.0.1:8808 保留；vhost pre-deploy 备份）：feature flag 切回 SnappyMail；无数据丢失

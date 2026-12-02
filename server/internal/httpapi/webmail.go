@@ -581,11 +581,23 @@ func (a *api) webmailMailbox(ctx context.Context) (*mail.Mailbox, *apierr.Error)
 	if apiErr != nil {
 		return nil, apiErr
 	}
+	// Mail is browser-session data: the CLI token model has no mail scopes yet
+	// (see docs/cli-parity.md), so a PAT must never reach the mailbox BFF even
+	// when it carries an unrelated scope such as account:read.
+	if snap.Machine() {
+		return nil, webmailBrowserOnly()
+	}
 	mb, err := a.webmail.Resolve(ctx, snap.AccountID)
 	if err != nil {
 		return nil, a.webmailError("webmail resolve", err)
 	}
 	return mb, nil
+}
+
+func webmailBrowserOnly() *apierr.Error {
+	return apierr.New(http.StatusForbidden, apierr.CodeForbidden, "邮箱功能仅支持网页会话").
+		WithHint("机器凭据不能读取或发送邮箱内容；邮箱没有对应的 CLI scope").
+		WithAction("请在浏览器登录 Hive Webmail")
 }
 
 func webmailUnavailable() *apierr.Error {

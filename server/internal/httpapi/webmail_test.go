@@ -740,3 +740,31 @@ func newWebmailEnvWithPassword(t *testing.T, pool *pgxpool.Pool, fake *fakeJMAP,
 	}, newFakeMailEngine(), quietLogger())
 	return newTestEnv(t, pool, func(cfg *httpapi.Config) { cfg.Mail = svc })
 }
+
+// TestWebmailRejectsMachineCredentials pins the browser-only contract: a PAT
+// must not reach the mailbox BFF, regardless of its scopes. Mail is session
+// data (like OAuth consent), not an API operation the CLI token model covers.
+func TestWebmailRejectsMachineCredentials(t *testing.T) {
+	pool := requireDatabase(t)
+	suffix := randomSuffix(t)
+	address := "wmpat" + suffix + "@fde2e.com"
+	fake := newFakeJMAP(t, address)
+	env := newWebmailEnv(t, pool, fake)
+	accountID := seedAccount(t, pool, accountSeed{Username: "wmpat" + suffix, Password: "webmail pat password 123"})
+	seedWebmailMailbox(t, pool, accountID, address, "active")
+	token := "hive_pat_webmail_" + suffix
+	seedPAT(t, pool, accountID, token, "{account:read}")
+
+	for _, path := range []string{"/api/mail/webmail/session", "/api/mail/webmail/mailboxes"} {
+		res := env.doToken(t, http.MethodGet, path, "", token)
+		if res.status != http.StatusForbidden {
+			t.Fatalf("%s status = %d, want 403 (body %s)", path, res.status, res.body)
+		}
+		if code := decode(t, res.body)["code"]; code != "E_FORBIDDEN" {
+			t.Errorf("%s code = %v, want E_FORBIDDEN", path, code)
+		}
+	}
+	if calls := fake.callCount(); calls != 0 {
+		t.Fatalf("engine calls with a machine credential = %d, want 0", calls)
+	}
+}
