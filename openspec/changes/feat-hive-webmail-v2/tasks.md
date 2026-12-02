@@ -1,0 +1,46 @@
+# Tasks: feat-hive-webmail-v2
+
+## 0. Spike（先验证再写 UI）
+
+- [x] 0.1 JMAP 能力探测：`Mailbox/get|query`、`Email/query|get|set`、`Identity/get`、
+  `EmailSubmission/set`、blob upload/download、`/jmap/eventsource`
+- [x] 0.2 BFF 鉴权：Hive session → account → 唯一 mailbox → 固定 accountId；越权/无邮箱/停用
+  的响应矩阵
+- [x] 0.3 HTML/附件安全：sanitize、iframe sandbox、远程图片默认关闭、大小/类型限制
+- [x] 0.4 设计（方向 A 选定；B 批量/快捷键吸收）：OpenDesign brief + 2–3 方向；选定后落 `design/webmail/`；五态/移动端/写信
+- [x] 0.5 输出 spike 报告 + API 契约 + 安全评审（`spike.md`） + API 契约 + 安全评审；未通过不进入 1
+
+## 1. BFF
+
+- [ ] 1.1 `GET /api/mail/webmail/session`：邮箱地址/配额/能力/pending 状态
+- [ ] 1.2 `GET /api/mail/webmail/mailboxes`
+- [ ] 1.3 `GET /api/mail/webmail/emails`（mailbox/position/limit/search/thread）
+- [ ] 1.4 `GET /api/mail/webmail/emails/{id}`（headers/body/attachments）
+- [ ] 1.5 `POST /api/mail/webmail/emails/{id}/keywords|move`
+- [ ] 1.6 `POST /api/mail/webmail/send`（Email/set + EmailSubmission/set；写审计）
+- [ ] 1.7 `GET/POST /api/mail/webmail/attachments`（upload/download 代理）
+- [ ] 1.8 `GET /api/mail/webmail/events`（SSE；changes 游标；重连）
+- [ ] 1.9 错误映射/限流/no-store/OpenAPI/测试
+
+## 2. 前端 MVP
+
+- [ ] 2.1 Webmail shell：邮箱侧栏/线程列表/阅读窗/写信；`/mail` 入口 + 设置页
+- [ ] 2.2 读信：HTML 安全渲染、附件下载、引用折叠、未读/星标
+- [ ] 2.3 写信/回复/转发：收件人补全、主题、正文、附件、发送失败可读
+- [ ] 2.4 搜索/分页/空态/加载/错误/权限/停用五态
+- [ ] 2.5 SSE 新邮件/未读数；断线重连；移动端 375/390
+- [ ] 2.6 组件复用 shadcn 官方件 + solid-glass；OpenDesign 方向映射；无手写仿制
+
+## 3. 对等与 cutover
+
+- [ ] 3.1 草稿/已发送/垃圾箱/归档/标签/批量/签名/身份
+- [ ] 3.2 联系人补全/最近收件人；通知/快捷键
+- [ ] 3.3 alpha 子域验收；1440/390 截图；P0/P1=0
+- [ ] 3.4 `mail.fde2e.com` 切换/跳转；SnappyMail 停用与回滚开关
+- [ ] 3.5 真实收发/附件/搜索 E2E；报告；归档；部署
+
+## 4. 验证
+
+- [ ] 4.1 Go/Web/spec/OpenSpec 全绿；security 复核 P0/P1=0
+- [ ] 4.2 性能：首屏、列表分页、附件、SSE 重连；内存不超限
+- [ ] 4.3 回滚演练：feature flag 切回 SnappyMail；无数据丢失
