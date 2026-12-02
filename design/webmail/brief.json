@@ -1,0 +1,56 @@
+{
+  "source": "OpenDesign MCP collect_brief + confirm_brief (local daemon 0.27.2)",
+  "artifactType": "product-prototype",
+  "projectTitle": "Hive Webmail — 桌面与移动邮箱",
+  "locale": "zh-CN",
+  "briefConfirmationId": "c86a8f91-d115-45fc-9d34-0338a20886b9",
+  "answers": {
+    "prototype.platform": ["cross-platform"],
+    "prototype.scope": ["product-shell"],
+    "prototype.fidelity": ["polished"]
+  },
+  "summary": "原型面向哪个平台？: 跨平台\n产品需要多少可交互内容？: 产品框架\n原型需要多高的完成度？: 精致产品界面",
+  "productRequirements": {
+    "layout": {
+      "desktop": "三栏：邮箱侧栏 + 线程列表 + 阅读窗；写信为右侧浮层/全屏面板",
+      "mobile": "单栏：列表 → 阅读 → 全屏写信；邮箱侧栏用 Sheet，筛选用抽屉"
+    },
+    "coreFlows": [
+      "浏览邮箱与未读/星标邮件",
+      "打开线程、阅读 HTML 正文、下载附件、折叠引用",
+      "写信/回复/转发、添加附件、发送失败重试",
+      "搜索（发件人/主题/正文）与分页",
+      "SSE/EventSource 新邮件与未读数更新、断线重连"
+    ],
+    "states": ["加载", "空", "错误", "权限不足", "成功"],
+    "widths": ["1440 桌面", "390 移动", "375 移动（最小）"],
+    "material": "solid-glass 家族 + shadcn 官方组件 + lucide 单色；暗色为默认，亮色为日用变体",
+    "constraints": [
+      "不手写仿制 shadcn 组件",
+      "不硬编码非语义色",
+      "远程图片默认不加载",
+      "HTML 正文经服务端 sanitize 后放入 sandbox iframe",
+      "BFF 只允许当前 Hive 会话绑定的 mailbox"
+    ]
+  },
+  "directions": [
+    {
+      "id": "focus-inbox",
+      "name": "方向 A · Focus Inbox",
+      "recommended": true,
+      "file": "direction-a-focus.html"
+    },
+    {
+      "id": "command-center",
+      "name": "方向 B · Command Center",
+      "recommended": false,
+      "file": "direction-b-command.html"
+    },
+    {
+      "id": "thread-canvas",
+      "name": "方向 C · Thread Canvas",
+      "recommended": false,
+      "file": "direction-c-canvas.html"
+    }
+  ]
+}

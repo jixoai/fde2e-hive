@@ -1,0 +1,238 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Hive Webmail — 方向 B · Command Center</title>
+<link rel="stylesheet" href="./tokens.css" />
+</head>
+<body>
+<div class="app app-b" id="direction-b">
+  <header class="topbar">
+    <span class="brand-mark"><i data-icon="mail"></i></span>
+    <span class="brand-name">Hive</span>
+    <span class="badge badge-brand">指挥台</span>
+    <div class="search" style="width:420px;margin-left:14px;height:32px">
+      <i data-icon="command"></i>
+      <input placeholder="搜索邮件、联系人或输入命令" aria-label="搜索或命令" />
+      <span class="kbd">⌘ K</span>
+    </div>
+    <div class="topbar-spacer"></div>
+    <span class="badge"><i data-icon="wifi"></i> 已连接</span>
+    <button class="icon-btn" aria-label="筛选"><i data-icon="filter"></i></button>
+    <button class="icon-btn" aria-label="通知"><i data-icon="bell"></i></button>
+    <button class="icon-btn" aria-label="设置"><i data-icon="settings"></i></button>
+    <span class="avatar avatar-sm avatar-brand">陈</span>
+  </header>
+
+  <aside class="sidebar">
+    <button class="btn btn-primary compose-btn"><i data-icon="plus"></i> 写邮件 <span class="kbd" style="margin-left:auto;background:rgba(0,0,0,.12);border-color:rgba(0,0,0,.18);color:#123">C</span></button>
+    <div class="sidebar-section">
+      <div class="eyebrow">邮箱</div>
+      <button class="mailbox-item active"><i data-icon="inbox"></i> 收件箱 <span class="count unread-count">12</span></button>
+      <button class="mailbox-item"><i data-icon="star"></i> 星标 <span class="count">4</span></button>
+      <button class="mailbox-item"><i data-icon="send"></i> 已发送</button>
+      <button class="mailbox-item"><i data-icon="file"></i> 草稿 <span class="count">3</span></button>
+      <button class="mailbox-item"><i data-icon="archive"></i> 归档</button>
+      <button class="mailbox-item"><i data-icon="shield-alert"></i> 垃圾邮件 <span class="count">1</span></button>
+      <button class="mailbox-item"><i data-icon="trash"></i> 已删除</button>
+    </div>
+    <div class="sidebar-section">
+      <div class="eyebrow">标签</div>
+      <button class="mailbox-item"><span class="label-dot" style="background:var(--brand)"></span> 产品</button>
+      <button class="mailbox-item"><span class="label-dot" style="background:var(--warning)"></span> 客户</button>
+      <button class="mailbox-item"><span class="label-dot" style="background:var(--info)"></span> 财务</button>
+    </div>
+    <div class="sidebar-foot">
+      <div class="quota-row"><span class="small muted">配额</span><span class="tiny mono muted">1.8 / 5 GB</span></div>
+      <div class="progress"><span style="width:36%"></span></div>
+      <div class="settings-row"><i data-icon="settings"></i> 邮箱设置</div>
+    </div>
+  </aside>
+
+  <section class="list-col">
+    <div class="list-head">
+      <div class="list-title-row">
+        <span class="list-title">收件箱</span>
+        <span class="badge badge-brand">12 未读</span>
+        <span class="list-sub">同步于 09:44</span>
+        <button class="icon-btn" aria-label="筛选"><i data-icon="filter"></i></button>
+        <button class="icon-btn" aria-label="更多"><i data-icon="more"></i></button>
+      </div>
+      <div class="list-tools">
+        <div class="tabs">
+          <button class="tab active">全部</button>
+          <button class="tab">重要</button>
+          <button class="tab">其他</button>
+        </div>
+        <div class="grow"></div>
+        <button class="chip active">未读 12</button>
+        <button class="chip">有附件 4</button>
+      </div>
+    </div>
+
+    <div class="thread-list" data-glass="flat">
+      <article class="thread-row unread active">
+        <span class="check on"><i data-icon="check-circle"></i></span>
+        <span class="avatar avatar-2">林</span>
+        <div class="thread-main">
+          <div class="thread-top"><span class="thread-sender">林晚</span><span class="badge badge-brand">产品</span><span class="thread-time">2 分钟前</span></div>
+          <div class="thread-subject truncate">Q4 客户旅程复盘：三个需要你拍板的点</div>
+          <div class="thread-snippet truncate">附件里有走查记录，优先看第 2 页的转化断点；明天评审前想听你的意见。</div>
+        </div>
+        <div class="thread-right"><i data-icon="paperclip" class="attachment-mark"></i><i data-icon="star-fill" class="star on"></i></div>
+      </article>
+
+      <article class="thread-row unread">
+        <span class="check on"><i data-icon="check-circle"></i></span>
+        <span class="avatar avatar-3">S</span>
+        <div class="thread-main">
+          <div class="thread-top"><span class="thread-sender">Stripe</span><span class="badge badge-info">账单</span><span class="thread-time">09:42</span></div>
+          <div class="thread-subject truncate">Your invoice for November is available</div>
+          <div class="thread-snippet truncate">Invoice #INV-2026-1182 · ¥12,480.00 · Due Dec 12, 2026.</div>
+        </div>
+        <div class="thread-right"><i data-icon="paperclip" class="attachment-mark"></i></div>
+      </article>
+
+      <article class="thread-row">
+        <span class="check on"><i data-icon="check-circle"></i></span>
+        <span class="avatar avatar-4">周</span>
+        <div class="thread-main">
+          <div class="thread-top"><span class="thread-sender">周启</span><span class="badge">工程</span><span class="thread-time">09:18</span></div>
+          <div class="thread-subject truncate">Webmail alpha：附件上传与事件流联调结果</div>
+          <div class="thread-snippet truncate">50MB 上传、EventSource 重连和 Sent 副本都跑通了，两个边界问题列在下面。</div>
+        </div>
+        <div class="thread-right"><i data-icon="star" class="star"></i></div>
+      </article>
+
+      <article class="thread-row unread">
+        <span class="check"><i data-icon="circle-dashed"></i></span>
+        <span class="avatar avatar-5">N</span>
+        <div class="thread-main">
+          <div class="thread-top"><span class="thread-sender">Notion</span><span class="badge">协作</span><span class="thread-time">昨天</span></div>
+          <div class="thread-subject truncate">你在「Hive 邮箱」中被提及</div>
+          <div class="thread-snippet truncate">陈屿，评审记录里新增了 3 条关于阅读窗密度的评论。</div>
+        </div>
+        <div class="thread-right"></div>
+      </article>
+
+      <article class="thread-row">
+        <span class="check"><i data-icon="circle-dashed"></i></span>
+        <span class="avatar avatar-3">财</span>
+        <div class="thread-main">
+          <div class="thread-top"><span class="thread-sender">财务共享</span><span class="badge badge-warning">财务</span><span class="thread-time">昨天</span></div>
+          <div class="thread-subject truncate">11 月报销单待审批（3 笔）</div>
+          <div class="thread-snippet truncate">合计 ¥4,286.50，最晚请在周五 18:00 前完成审批。</div>
+        </div>
+        <div class="thread-right"><i data-icon="paperclip" class="attachment-mark"></i></div>
+      </article>
+
+      <article class="thread-row">
+        <span class="check"><i data-icon="circle-dashed"></i></span>
+        <span class="avatar avatar-5">G</span>
+        <div class="thread-main">
+          <div class="thread-top"><span class="thread-sender">GitHub</span><span class="badge">Review</span><span class="thread-time">周一</span></div>
+          <div class="thread-subject truncate">[fde2e/hive] PR #428: JMAP master-user for Webmail BFF</div>
+          <div class="thread-snippet truncate">zhouqi requested your review · 6 commits · 18 files changed.</div>
+        </div>
+        <div class="thread-right"></div>
+      </article>
+    </div>
+
+    <div class="bulk-bar">
+      <i data-icon="check"></i> 已选 3 封
+      <button class="btn btn-sm"><i data-icon="archive"></i> 归档</button>
+      <button class="btn btn-sm"><i data-icon="tag"></i> 标签</button>
+      <button class="btn btn-sm btn-danger" style="margin-left:auto"><i data-icon="trash"></i> 删除</button>
+    </div>
+  </section>
+
+  <main class="reader">
+    <div class="reader-toolbar">
+      <button class="icon-btn" aria-label="归档"><i data-icon="archive"></i></button>
+      <button class="icon-btn" aria-label="删除"><i data-icon="trash"></i></button>
+      <button class="icon-btn" aria-label="标签"><i data-icon="tag"></i></button>
+      <span class="vline" style="height:18px;margin:0 6px"></span>
+      <button class="icon-btn active" aria-label="星标"><i data-icon="star-fill"></i></button>
+      <button class="icon-btn" aria-label="标记未读"><i data-icon="mail-open"></i></button>
+      <div class="grow"></div>
+      <button class="chip"><i data-icon="reply"></i> 回复 <span class="kbd">R</span></button>
+      <button class="chip"><i data-icon="forward"></i> 转发</button>
+      <button class="icon-btn" aria-label="更多"><i data-icon="more"></i></button>
+    </div>
+
+    <div class="reader-scroll">
+      <div class="row gap-2" style="margin-bottom:8px"><span class="badge badge-brand">产品</span><span class="badge">客户旅程</span><span class="badge">需要回复</span><span class="tiny muted-2 mono" style="margin-left:auto">thread: 7f3a…c21</span></div>
+      <h1 class="reader-subject">Q4 客户旅程复盘：三个需要你拍板的点</h1>
+      <div class="message-head">
+        <span class="avatar avatar-lg avatar-2">林</span>
+        <div class="who">
+          <div class="line1"><span class="name">林晚</span><span class="email">&lt;linwan@fde2e.com&gt;</span></div>
+          <div class="line2">发给 陈屿、周启 · 抄送 设计评审组 · <span class="mono">09:06</span></div>
+        </div>
+        <div class="time">今天 09:06<br /><span class="muted-2">2 位收件人</span></div>
+      </div>
+
+      <div class="message-body">
+        <p>陈屿，上午好。上周和三家客户走完了完整旅程，整理出三个需要你拍板的点。附件是走查记录和原话摘录，<strong>优先看第 2 页的转化断点</strong>。</p>
+        <div class="decision-list">
+          <div class="decision"><span class="num">1</span><div class="txt"><b>开通引导是否前置到首屏？</b> 客户在「邮箱未开通」状态下停留超过 40 秒，主要是不知道下一步会发生在哪里。</div></div>
+          <div class="decision"><span class="num">2</span><div class="txt"><b>阅读窗默认密度。</b> 三位客户都提到「信息太多」，但也希望保留批量处理。建议默认舒适、可切紧凑。</div></div>
+          <div class="decision"><span class="num">3</span><div class="txt"><b>移动端写信是否全屏。</b> 目前原型是底部抽屉，长正文时键盘会遮住发送按钮，建议改为全屏编辑。</div></div>
+        </div>
+        <p>如果方向没问题，我周三前把高保真和五态补齐。需要你确认的主要是第 1 点，它会影响信息架构。</p>
+        <div class="attachments">
+          <div class="attachment"><span class="file-icon"><i data-icon="file"></i></span><div><div class="file-name">Q4-客户旅程-走查记录.pdf</div><div class="file-size">PDF · 2.4 MB</div></div><span class="dl"><i data-icon="download"></i></span></div>
+          <div class="attachment"><span class="file-icon" style="background:var(--info-soft);color:var(--info)"><i data-icon="file"></i></span><div><div class="file-name">断点截图.fig</div><div class="file-size">Figma · 8.1 MB</div></div><span class="dl"><i data-icon="external-link"></i></span></div>
+        </div>
+        <div class="reply-box">
+          <div class="reply-head"><i data-icon="corner-up-left"></i> 回复 · 当前身份 陈屿 &lt;chenyu@fde2e.com&gt; <span class="badge" style="margin-left:auto">纯文本</span></div>
+          <div class="reply-body">林晚，第 1 点我倾向前置，但保留「稍后开通」出口。周三评审一起看文案。</div>
+          <div class="reply-actions"><button class="btn btn-sm"><i data-icon="paperclip"></i> 附件</button><button class="btn btn-sm"><i data-icon="file"></i> 模板</button><span class="tiny muted-2">⌘↵ 发送</span><button class="btn btn-sm btn-primary send"><i data-icon="send"></i> 发送</button></div>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <aside class="context-rail">
+    <div class="context-card">
+      <div class="eyebrow">会话信息</div>
+      <div class="kv"><span class="k">线程</span><span class="v mono">7f3a…c21</span></div>
+      <div class="kv"><span class="k">邮件数</span><span class="v">3 封</span></div>
+      <div class="kv"><span class="k">最后活动</span><span class="v">2 分钟前</span></div>
+      <div class="kv"><span class="k">安全</span><span class="v" style="color:var(--success)"><i data-icon="shield-alert" style="display:inline-block;width:12px;height:12px;vertical-align:-2px"></i> 已认证</span></div>
+    </div>
+    <div class="context-card">
+      <div class="eyebrow">参与者</div>
+      <div class="person-row"><span class="avatar avatar-sm avatar-2">林</span><div><div class="p-name">林晚</div><div class="p-mail">linwan@fde2e.com</div></div></div>
+      <div class="person-row"><span class="avatar avatar-sm avatar-brand">陈</span><div><div class="p-name">陈屿（你）</div><div class="p-mail">chenyu@fde2e.com</div></div></div>
+      <div class="person-row"><span class="avatar avatar-sm avatar-4">周</span><div><div class="p-name">周启</div><div class="p-mail">zhouqi@fde2e.com</div></div></div>
+    </div>
+    <div class="context-card">
+      <div class="eyebrow">标签与附件</div>
+      <div class="row gap-2" style="flex-wrap:wrap;margin-bottom:9px"><span class="badge badge-brand">产品</span><span class="badge">客户旅程</span><span class="badge">需要回复</span></div>
+      <div class="kv"><span class="k">附件</span><span class="v">2 个 · 10.5 MB</span></div>
+      <div class="kv"><span class="k">收件人</span><span class="v">2 人</span></div>
+    </div>
+    <div class="context-card">
+      <div class="eyebrow">快捷键</div>
+      <div class="kv"><span class="k">回复</span><span class="v mono">R</span></div>
+      <div class="kv"><span class="k">归档</span><span class="v mono">E</span></div>
+      <div class="kv"><span class="k">删除</span><span class="v mono">#</span></div>
+      <div class="kv"><span class="k">命令面板</span><span class="v mono">⌘ K</span></div>
+    </div>
+  </aside>
+</div>
+
+<section class="notes">
+  <h2>方向 B · Command Center</h2>
+  <p>气质：运维指挥台、密度优先、键盘优先；同一屏容纳批量选择、上下文元数据和快捷键。适合 Owner/重度用户，但默认信息密度最高。</p>
+  <ul>
+    <li>实现映射：<code>Command</code>、<code>Kbd</code>、<code>Checkbox</code>、<code>Tabs</code>、<code>Item</code>、<code>Badge</code>、<code>Button</code>、<code>DropdownMenu</code>、<code>ScrollArea</code>、<code>Separator</code>、<code>Tooltip</code>、<code>Sheet</code>、<code>Progress</code>、<code>InputGroup</code>。</li>
+    <li>材质映射：顶栏/侧栏 <code>.glass-panel</code>；列表 <code>data-glass="flat"</code>；右侧上下文栏用 <code>bg-card</code> 但去模糊；批量条用 <code>--color-brand-soft</code>。</li>
+    <li>风险：移动端必须降级为「列表 + 单封阅读 + 抽屉筛选」，否则指纹过密；首次使用需要渐进披露快捷键。</li>
+  </ul>
+</section>
+<script src="./prototype.js"></script>
+</body>
+</html>

@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Hive Webmail — 移动端 390</title>
+<link rel="stylesheet" href="./tokens.css" />
+<style>
+  body { width: max-content; }
+  .phones { padding: 28px 32px 36px; gap: 28px; }
+  .phone-caption { text-align: center; margin-top: 12px; color: var(--muted-2); font-size: 11px; letter-spacing: .08em; text-transform: uppercase; }
+  .mobile-row .right-meta { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
+  .mobile-compose { flex: 1; display: flex; flex-direction: column; min-height: 0; padding: 6px 14px 0; }
+  .compose-line { display: flex; align-items: center; gap: 9px; min-height: 40px; border-bottom: 1px solid var(--line); }
+  .compose-line .k { width: 44px; color: var(--muted-2); font-size: 11.5px; flex: 0 0 auto; }
+  .compose-line .v { font-size: 12px; color: var(--fg-2); }
+  .compose-line .v.placeholder { color: var(--muted-3); }
+  .mobile-compose-body { flex: 1; padding: 12px 2px; color: var(--fg-2); font-size: 12.5px; line-height: 1.7; }
+  .mobile-compose-body .caret { display: inline-block; width: 1px; height: 15px; background: var(--brand); vertical-align: -3px; margin-left: 1px; }
+  .mobile-attach { display: inline-flex; align-items: center; gap: 7px; margin-top: 10px; padding: 7px 9px; border-radius: 8px; border: 1px solid var(--line); background: rgba(255,255,255,.04); font-size: 10.5px; color: var(--muted); }
+  .mobile-compose-foot { display: flex; align-items: center; gap: 4px; padding: 9px 0 12px; border-top: 1px solid var(--line); }
+  .mobile-compose-foot .send { margin-left: auto; }
+  .mobile-actions { display: flex; align-items: center; gap: 4px; }
+  .mobile-actions .icon-btn { width: 34px; height: 34px; }
+  .mobile-reader-tools { display: flex; align-items: center; gap: 4px; padding: 6px 12px; border-bottom: 1px solid var(--line); }
+  .mobile-decision { padding: 8px 10px; border: 1px solid var(--line); border-radius: 9px; background: rgba(255,255,255,.028); margin: 7px 0; font-size: 11px; line-height: 1.5; }
+  .mobile-decision b { color: var(--fg); }
+  .mobile-attach-row { display: flex; gap: 7px; margin-top: 10px; }
+  .mobile-attach-row .attachment { min-width: 0; flex: 1; padding: 7px 8px; }
+  .mobile-attach-row .file-name { font-size: 10px; }
+  .mobile-attach-row .file-size { font-size: 9.5px; }
+  .mobile-attach-row .file-icon { width: 24px; height: 28px; }
+  .mobile-flag { display: flex; align-items: center; gap: 6px; color: var(--muted-2); font-size: 10px; margin-top: 10px; }
+</style>
+</head>
+<body>
+<div class="phones" id="mobile-directions">
+  <!-- A · Focus Inbox list -->
+  <div>
+    <div class="phone">
+      <div class="phone-screen">
+        <div class="statusbar"><span>9:41</span><span class="sig"><i data-icon="signal" style="width:13px;height:13px"></i><i data-icon="wifi" style="width:13px;height:13px"></i><i data-icon="battery" style="width:16px;height:16px"></i></span></div>
+        <div class="mobile-appbar">
+          <button class="icon-btn" aria-label="打开邮箱侧栏"><i data-icon="menu"></i></button>
+          <span class="title">收件箱</span><span class="badge badge-brand">12</span>
+          <div class="grow"></div>
+          <button class="icon-btn" aria-label="搜索"><i data-icon="search"></i></button>
+          <span class="avatar avatar-sm avatar-brand">陈</span>
+        </div>
+        <div class="mobile-search"><div class="search"><i data-icon="search"></i><input placeholder="搜索邮件" /></div></div>
+        <div class="mobile-tabs"><button class="chip active">全部</button><button class="chip">未读 12</button><button class="chip">星标</button><span class="grow"></span><button class="chip"><i data-icon="filter"></i></button></div>
+        <div class="mobile-list">
+          <div class="mobile-row unread">
+            <span class="avatar avatar-sm avatar-2">林</span>
+            <div><div class="row"><span class="sender">林晚</span><span class="unread-dot" style="margin-left:6px"></span></div><div class="subject truncate">Q4 客户旅程复盘：三个需要你拍板的点</div><div class="snippet truncate">附件里有走查记录，优先看第 2 页…</div></div>
+            <div class="right-meta"><span class="when">2 分钟</span><i data-icon="paperclip" class="attachment-mark"></i></div>
+          </div>
+          <div class="mobile-row unread">
+            <span class="avatar avatar-sm avatar-3">S</span>
+            <div><div class="row"><span class="sender">Stripe</span><span class="unread-dot" style="margin-left:6px"></span></div><div class="subject truncate">Your invoice for November is available</div><div class="snippet truncate">Invoice #INV-2026-1182 · ¥12,480.00</div></div>
+            <div class="right-meta"><span class="when">09:42</span></div>
+          </div>
+          <div class="mobile-row">
+            <span class="avatar avatar-sm avatar-4">周</span>
+            <div><div class="row"><span class="sender">周启</span></div><div class="subject truncate">Webmail alpha：附件上传与事件流联调结果</div><div class="snippet truncate">50MB 上传、EventSource 重连…</div></div>
+            <div class="right-meta"><span class="when">09:18</span><i data-icon="star" class="star"></i></div>
+          </div>
+          <div class="mobile-row unread">
+            <span class="avatar avatar-sm avatar-5">N</span>
+            <div><div class="row"><span class="sender">Notion</span><span class="unread-dot" style="margin-left:6px"></span></div><div class="subject truncate">你在「Hive 邮箱」中被提及</div><div class="snippet truncate">评审记录里新增了 3 条评论。</div></div>
+            <div class="right-meta"><span class="when">昨天</span></div>
+          </div>
+          <div class="mobile-row">
+            <span class="avatar avatar-sm avatar-3">财</span>
+            <div><div class="row"><span class="sender">财务共享</span></div><div class="subject truncate">11 月报销单待审批（3 笔）</div><div class="snippet truncate">合计 ¥4,286.50，最晚周五 18:00。</div></div>
+            <div class="right-meta"><span class="when">昨天</span><i data-icon="paperclip" class="attachment-mark"></i></div>
+          </div>
+        </div>
+        <button class="mobile-fab" aria-label="写邮件"><i data-icon="plus"></i></button>
+        <nav class="mobile-bottomnav">
+          <span class="nav-item active"><i data-icon="inbox"></i>邮件</span>
+          <span class="nav-item"><i data-icon="search"></i>搜索</span>
+          <span class="nav-item"><i data-icon="users"></i>联系人</span>
+          <span class="nav-item"><i data-icon="settings"></i>设置</span>
+        </nav>
+      </div>
+    </div>
+    <div class="phone-caption">A · 列表（单栏）</div>
+  </div>
+
+  <!-- B · Reader -->
+  <div>
+    <div class="phone">
+      <div class="phone-screen">
+        <div class="statusbar"><span>9:41</span><span class="sig"><i data-icon="signal" style="width:13px;height:13px"></i><i data-icon="wifi" style="width:13px;height:13px"></i><i data-icon="battery" style="width:16px;height:16px"></i></span></div>
+        <div class="mobile-appbar">
+          <button class="icon-btn" aria-label="返回"><i data-icon="chevron-left"></i></button>
+          <span class="title" style="font-size:14px">会话</span>
+          <div class="grow"></div>
+          <button class="icon-btn" aria-label="归档"><i data-icon="archive"></i></button>
+          <button class="icon-btn" aria-label="更多"><i data-icon="more"></i></button>
+        </div>
+        <div class="mobile-reader-tools">
+          <span class="badge badge-brand">产品</span><span class="badge">3 封</span>
+          <div class="grow"></div>
+          <button class="icon-btn active" aria-label="星标"><i data-icon="star-fill"></i></button>
+        </div>
+        <div class="mobile-reader-head">
+          <div class="subject">Q4 客户旅程复盘：三个需要你拍板的点</div>
+          <div class="row gap-2 mt-2"><span class="avatar avatar-sm avatar-2">林</span><div><div class="small strong">林晚</div><div class="tiny muted-2">发给 陈屿、周启 · 今天 09:06</div></div><span class="badge badge-brand" style="margin-left:auto">最新</span></div>
+        </div>
+        <div class="mobile-reader-body">
+          <p style="margin:0 0 8px">陈屿，上午好。上周和三家客户走完了完整旅程，整理出三个需要你拍板的点。附件是走查记录和原话摘录，<strong style="color:var(--fg)">优先看第 2 页的转化断点</strong>。</p>
+          <div class="mobile-decision"><b>1 · 开通引导是否前置到首屏？</b><br />客户在未开通状态停留超过 40 秒。</div>
+          <div class="mobile-decision"><b>2 · 阅读窗默认密度。</b><br />默认舒适，保留可切紧凑。</div>
+          <div class="mobile-decision"><b>3 · 移动端写信是否全屏。</b><br />底部抽屉会被键盘遮挡。</div>
+          <div class="mobile-attach-row">
+            <div class="attachment"><span class="file-icon"><i data-icon="file"></i></span><div><div class="file-name">Q4-客户旅程-走查记录.pdf</div><div class="file-size">2.4 MB</div></div></div>
+            <div class="attachment"><span class="file-icon" style="background:var(--info-soft);color:var(--info)"><i data-icon="image"></i></span><div><div class="file-name">断点截图.fig</div><div class="file-size">8.1 MB</div></div></div>
+          </div>
+          <div class="mobile-flag"><i data-icon="shield-alert"></i> SPF / DKIM 通过 · 远程图片已拦截</div>
+        </div>
+        <div class="mobile-replybar"><i data-icon="reply"></i> 回复林晚…<span class="grow"></span><button class="icon-btn active" aria-label="发送" style="width:28px;height:28px"><i data-icon="send"></i></button></div>
+      </div>
+    </div>
+    <div class="phone-caption">B · 阅读 / 回复</div>
+  </div>
+
+  <!-- C · Full-screen compose -->
+  <div>
+    <div class="phone">
+      <div class="phone-screen">
+        <div class="statusbar"><span>9:41</span><span class="sig"><i data-icon="signal" style="width:13px;height:13px"></i><i data-icon="wifi" style="width:13px;height:13px"></i><i data-icon="battery" style="width:16px;height:16px"></i></span></div>
+        <div class="mobile-appbar">
+          <button class="icon-btn" aria-label="关闭"><i data-icon="x"></i></button>
+          <span class="title" style="font-size:15px">新邮件</span>
+          <span class="badge" style="margin-left:4px">草稿</span>
+          <div class="grow"></div>
+          <button class="icon-btn" aria-label="保存草稿"><i data-icon="file"></i></button>
+          <button class="btn btn-sm btn-primary"><i data-icon="send"></i> 发送</button>
+        </div>
+        <div class="mobile-compose">
+          <div class="compose-line"><span class="k">收件人</span><span class="badge badge-brand">林晚 &lt;linwan@fde2e.com&gt;</span><span class="tiny muted-2">主收件人</span></div>
+          <div class="compose-line"><span class="k">抄送</span><span class="v placeholder">添加抄送或密送</span><div class="grow"></div><i data-icon="chevron-down" style="color:var(--muted-2)"></i></div>
+          <div class="compose-line"><span class="k">主题</span><span class="v">Re: Q4 客户旅程复盘：三个需要你拍板的点</span></div>
+          <div class="mobile-compose-body">
+            林晚，<br /><br />第 1 点我倾向前置到首屏，但要保留「稍后开通」的出口。周三评审时我们一起看下文案和首屏层级。<br /><br />陈屿<span class="caret"></span>
+            <div class="mobile-attach"><i data-icon="paperclip"></i> 首屏层级-批注.png · 184 KB <span class="grow"></span><i data-icon="x"></i></div>
+          </div>
+          <div class="mobile-compose-foot">
+            <button class="icon-btn" aria-label="添加附件"><i data-icon="paperclip"></i></button>
+            <button class="icon-btn" aria-label="插入图片"><i data-icon="image"></i></button>
+            <button class="icon-btn" aria-label="签名"><i data-icon="file"></i></button>
+            <div class="grow"></div>
+            <span class="tiny muted-2">自动保存</span>
+            <button class="btn btn-sm">存草稿</button>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="phone-caption">C · 全屏写信</div>
+  </div>
+</div>
+<script src="./prototype.js"></script>
+</body>
+</html>

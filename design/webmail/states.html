@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Hive Webmail — 五态与错误矩阵</title>
+<link rel="stylesheet" href="./tokens.css" />
+</head>
+<body>
+<div class="states-page" id="states-page">
+  <div class="states-head">
+    <div>
+      <h1>Webmail 五态与错误矩阵</h1>
+      <p>同一套 shadcn 官方件 + solid-glass 令牌；状态不是裸文案，必须解释发生了什么、能否恢复、下一步做什么。</p>
+    </div>
+    <div class="row gap-2"><span class="badge badge-brand">390 可滚动</span><span class="badge">P0/P1 验收用</span></div>
+  </div>
+
+  <div class="state-grid">
+    <section class="state-card">
+      <div class="state-top"><span class="state-icon brand"><i data-icon="loader"></i></span><span class="state-title">加载中</span><span class="badge" style="margin-left:auto">Skeleton</span></div>
+      <div class="state-body">
+        <div class="skel-row"><span class="skeleton circle"></span><div class="lines"><span class="skeleton l1"></span><span class="skeleton l2"></span><span class="skeleton l3"></span></div></div>
+        <div class="skel-row"><span class="skeleton circle"></span><div class="lines"><span class="skeleton l1"></span><span class="skeleton l2"></span><span class="skeleton l3"></span></div></div>
+        <div class="skel-row"><span class="skeleton circle"></span><div class="lines"><span class="skeleton l1"></span><span class="skeleton l2"></span><span class="skeleton l3"></span></div></div>
+      </div>
+      <div class="state-foot"><span class="tiny muted-2">正在同步 Mailbox 与最近 20 封</span><button class="btn btn-sm" disabled>取消</button></div>
+    </section>
+
+    <section class="state-card">
+      <div class="state-top"><span class="state-icon"><i data-icon="inbox"></i></span><span class="state-title">空</span><span class="badge" style="margin-left:auto">Empty</span></div>
+      <div class="state-body state-center">
+        <span class="state-icon"><i data-icon="inbox"></i></span>
+        <h3>收件箱已经清空</h3>
+        <p>新邮件会自动出现在这里。也可能是当前过滤条件太窄，或邮件已被归档。</p>
+        <div class="state-actions"><button class="btn btn-sm">查看归档</button><button class="btn btn-sm btn-primary">调整过滤</button></div>
+      </div>
+      <div class="state-foot"><i data-icon="check" style="color:var(--success)"></i><span class="tiny muted-2">已同步 · 09:44</span><span class="tiny muted-2" style="margin-left:auto">0 封</span></div>
+    </section>
+
+    <section class="state-card">
+      <div class="state-top"><span class="state-icon danger"><i data-icon="alert-circle"></i></span><span class="state-title">错误</span><span class="badge badge-danger" style="margin-left:auto">Alert</span></div>
+      <div class="state-body state-center">
+        <span class="state-icon danger"><i data-icon="alert-circle"></i></span>
+        <h3>邮件加载失败</h3>
+        <p>Stalwart 暂时没有响应，你的邮件没有丢失。可以重试，或先查看已缓存的会话。</p>
+        <span class="error-code">E_UPSTREAM_TIMEOUT · 已重试 1 次</span>
+        <div class="state-actions"><button class="btn btn-sm"><i data-icon="refresh"></i> 重试</button><button class="btn btn-sm btn-ghost">查看状态</button></div>
+      </div>
+      <div class="state-foot"><span class="tiny muted-2">请求 ID · req_8f3a</span><button class="btn btn-sm btn-ghost">复制日志</button></div>
+    </section>
+
+    <section class="state-card">
+      <div class="state-top"><span class="state-icon warning"><i data-icon="lock"></i></span><span class="state-title">权限不足</span><span class="badge badge-warning" style="margin-left:auto">CapabilityGate</span></div>
+      <div class="state-body state-center">
+        <span class="state-icon warning"><i data-icon="lock"></i></span>
+        <h3>邮箱尚未开通</h3>
+        <p>当前账户缺少 <span class="mono" style="color:var(--fg-2)">mail.basic</span> 能力。管理员开通后会自动出现，通常只需几秒。</p>
+        <div class="state-actions"><button class="btn btn-sm"><i data-icon="refresh"></i> 重新检查</button><button class="btn btn-sm btn-ghost">联系管理员</button></div>
+      </div>
+      <div class="state-foot"><span class="tiny muted-2">状态 · pending</span><span class="badge">只读说明</span></div>
+    </section>
+
+    <section class="state-card">
+      <div class="state-top"><span class="state-icon brand"><i data-icon="check-circle"></i></span><span class="state-title">成功</span><span class="badge badge-brand" style="margin-left:auto">Toast + Card</span></div>
+      <div class="state-body">
+        <div class="sent-card">
+          <div class="row gap-2"><span class="state-icon brand" style="width:28px;height:28px"><i data-icon="check"></i></span><div><div class="small strong">邮件已发送</div><div class="tiny muted-2">已保存到「已发送」</div></div><span class="badge badge-brand" style="margin-left:auto">已投递</span></div>
+          <div class="mt-3">
+            <div class="sent-line"><span class="k">主题</span><span class="v">Re: Q4 客户旅程复盘</span></div>
+            <div class="sent-line"><span class="k">收件人</span><span class="v">林晚、周启</span></div>
+            <div class="sent-line"><span class="k">审计</span><span class="v mono">sub_01J8…K2</span></div>
+          </div>
+        </div>
+        <div class="toast mt-3"><i data-icon="check-circle" style="color:var(--success);flex:0 0 auto"></i><div><div class="t-title">发送成功</div><div class="t-desc">邮件 ID 已写入审计日志，可追溯到邮箱与提交记录。</div></div></div>
+      </div>
+      <div class="state-foot"><button class="btn btn-sm btn-primary">查看已发送</button><button class="btn btn-sm">再写一封</button></div>
+    </section>
+
+    <section class="state-card">
+      <div class="state-top"><span class="state-icon danger"><i data-icon="paperclip"></i></span><span class="state-title">附件超限</span><span class="badge badge-danger" style="margin-left:auto">Error</span></div>
+      <div class="state-body state-center">
+        <span class="state-icon danger"><i data-icon="paperclip"></i></span>
+        <h3>附件超出上限</h3>
+        <p>这封邮件总计 62.4 MB，超过 Stalwart 的 50 MB 限制。请移除大文件或改用共享链接。</p>
+        <span class="error-code">E_ATTACHMENT_TOO_LARGE · 50 MB</span>
+        <div class="state-actions"><button class="btn btn-sm">移除大文件</button><button class="btn btn-sm btn-ghost">改用链接</button></div>
+      </div>
+      <div class="state-foot"><span class="tiny muted-2">附件 3 个 · 62.4 MB</span><span class="badge badge-warning">发送被阻止</span></div>
+    </section>
+  </div>
+</div>
+<section class="notes" style="width:1440px;margin:22px auto 60px">
+  <h2>状态实现映射</h2>
+  <ul>
+    <li>加载：<code>Skeleton</code> + 按钮 <code>disabled</code>（Loading 锁），禁止幽灵操作；超时可取消。</li>
+    <li>空：<code>Empty</code> 必须带「为什么空 + 下一步动作」；不是一句「暂无数据」。</li>
+    <li>错误：<code>Alert</code> + 人话 + 可重试 + <code>errorCode/requestId</code> 可复制；BFF 错误码映射见 spike。</li>
+    <li>权限不足：<code>CapabilityGate</code> + <code>Empty/Alert</code> 说明缺什么能力、如何获取；不是白屏。</li>
+    <li>成功：<code>Sonner</code> toast + 可追溯卡片（主题/收件人/审计 ID）；发送按钮必须有 Loading 锁与失败重试。</li>
+    <li>附件超限：服务端 50MB 上限前置到客户端选择器；超限不进入发送队列，保留草稿与已选附件。</li>
+  </ul>
+</section>
+<script src="./prototype.js"></script>
+</body>
+</html>
