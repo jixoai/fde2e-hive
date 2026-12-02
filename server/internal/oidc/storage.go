@@ -288,8 +288,8 @@ func (s *Store) SaveAuthCode(ctx context.Context, id, code string) error {
 // DeleteAuthRequest implements op.AuthStorage. The request row is kept for
 // audit/traceability but marked consumed so it can never mint again.
 func (s *Store) DeleteAuthRequest(ctx context.Context, id string) error {
-	if _, err := s.queries.DeleteOIDCAuthorizationRequest(ctx, id); err != nil {
-		return fmt.Errorf("oidc: delete authorization request: %w", err)
+	if _, err := s.queries.ConsumeOIDCAuthorizationRequest(ctx, id); err != nil {
+		return fmt.Errorf("oidc: consume authorization request: %w", err)
 	}
 	return nil
 }

@@ -22,6 +22,8 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/jixoai/fde2e-hive/server/internal/auth"
+	"github.com/jixoai/fde2e-hive/server/internal/db/sqlcgen"
+	"github.com/jixoai/fde2e-hive/server/internal/oidc"
 )
 
 // AdminInput is the requested administrator identity.
@@ -147,6 +149,7 @@ type SyncAdminResult struct {
 	DisplayNameUpdated bool
 	SessionsRevoked    int64
 	APITokensRevoked   int64
+	OIDCTokensRevoked  int64
 	Status             string
 }
 
@@ -302,6 +305,12 @@ func SyncAdmin(ctx context.Context, pool *pgxpool.Pool, in SyncAdminInput) (Sync
 				return SyncAdminResult{}, fmt.Errorf("revoke admin API tokens: %w", err)
 			}
 			result.APITokensRevoked = tokensTag.RowsAffected()
+			// OIDC access/refresh tokens are credentials issued under the old
+			// password; revoke them in the same transaction.
+			result.OIDCTokensRevoked, err = oidc.RevokeAccountTokens(ctx, sqlcgen.New(tx), result.AccountID, "password_reset")
+			if err != nil {
+				return SyncAdminResult{}, fmt.Errorf("revoke admin OIDC tokens: %w", err)
+			}
 			// Pending email OTPs are credentials too.
 			if _, err := tx.Exec(ctx, `
 				UPDATE email_login_codes
@@ -322,6 +331,7 @@ func SyncAdmin(ctx context.Context, pool *pgxpool.Pool, in SyncAdminInput) (Sync
 					"source":             "admin_set_password",
 					"revokedSessions":    result.SessionsRevoked,
 					"revokedApiTokens":   result.APITokensRevoked,
+					"revokedOidcTokens":  result.OIDCTokensRevoked,
 					"displayNameUpdated": result.DisplayNameUpdated,
 				}); err != nil {
 				return SyncAdminResult{}, err

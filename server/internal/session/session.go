@@ -151,6 +151,9 @@ type Snapshot struct {
 	AccountID string
 	TokenHash string
 	ExpiresAt time.Time
+	// CreatedAt is when the browser session was authenticated. OIDC uses it as
+	// the auth_time claim and to enforce max_age.
+	CreatedAt time.Time
 	Account   Account
 
 	// AuthSource is "session" for browser cookies and "token" for machine
@@ -205,6 +208,7 @@ func (m *Manager) Lookup(ctx context.Context, rawToken string) (Snapshot, error)
 		AccountID: row.AccountID,
 		TokenHash: row.TokenHash,
 		ExpiresAt: row.ExpiresAt.Time,
+		CreatedAt: row.CreatedAt.Time,
 		Account: Account{
 			ID:                       row.AccountID,
 			Username:                 row.Username,

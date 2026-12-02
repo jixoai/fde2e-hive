@@ -58,6 +58,14 @@ func (a *api) mountOIDCRoutes(router chi.Router) {
 					clientID = id
 				}
 			}
+			// Only a registered client gets its own bucket. Random client_id
+			// values would otherwise let an anonymous flood fill the bounded
+			// map and 429 every new client.
+			if clientID != "" {
+				if _, err := provider.Storage().GetClientByClientID(r.Context(), clientID); err != nil {
+					clientID = ""
+				}
+			}
 			allowed, wait := bucket.allow(rateLimitKey(prefix, clientID, ip))
 			if !allowed {
 				writeRateLimited(w, wait)
@@ -73,7 +81,8 @@ func (a *api) mountOIDCRoutes(router chi.Router) {
 	router.Get("/.well-known/jwks.json", noStore(provider.KeysHandler))
 	authorizeLimited := limited(limiter.authorize, "authorize", func(w http.ResponseWriter, r *http.Request) {
 		a.oidcCleanup()
-		provider.AuthorizeHandler(w, r, a.oidcSessionAccount(r))
+		accountID, authTime := a.oidcSessionAccount(r)
+		provider.AuthorizeHandler(w, r, accountID, authTime)
 	})
 	router.Get("/oauth/authorize", authorizeLimited)
 	router.Post("/oauth/authorize", authorizeLimited)
@@ -104,28 +113,29 @@ func (a *api) oidcCleanup() {
 	}()
 }
 
-// oidcSessionAccount resolves the browser cookie to an account id without ever
-// rejecting the protocol request. An absent/expired cookie means "not logged in";
-// a database error is logged and treated the same, so the library answers
-// login_required rather than Hive inventing a 500.
-func (a *api) oidcSessionAccount(r *http.Request) string {
+// oidcSessionAccount resolves the browser cookie to an account id and its
+// authentication time without ever rejecting the protocol request. An absent or
+// expired cookie means "not logged in"; a database error is logged and treated
+// the same, so the library answers login_required rather than Hive inventing a
+// 500.
+func (a *api) oidcSessionAccount(r *http.Request) (string, time.Time) {
 	cookie, err := r.Cookie(session.CookieName)
 	if err != nil || cookie.Value == "" {
-		return ""
+		return "", time.Time{}
 	}
 	snap, lookupErr := a.sessions.Lookup(r.Context(), cookie.Value)
 	if lookupErr != nil {
 		if !errors.Is(lookupErr, session.ErrInvalidSession) {
 			a.logger.Error("oidc: resolve session failed", "error", lookupErr)
 		}
-		return ""
+		return "", time.Time{}
 	}
 	if snap.Account.Banned() || snap.Account.MustChangePassword {
 		// A banned or must-change-password account cannot complete an OIDC
 		// authorize; the SPA routes it to the login/change-password page.
-		return ""
+		return "", time.Time{}
 	}
-	return snap.AccountID
+	return snap.AccountID, snap.CreatedAt
 }
 
 // oidcClearSession clears the Hive session cookie before RP-initiated logout

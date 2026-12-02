@@ -314,9 +314,10 @@ func validateRedirectURI(raw string, allowEmpty bool) error {
 			return fmt.Errorf("redirect URI %q must use https (plain http is only allowed on loopback)", raw)
 		}
 	default:
-		if !allowEmpty {
-			return fmt.Errorf("redirect URI %q uses an unsupported scheme (https or loopback http)", raw)
-		}
+		// allowEmpty only permits the empty value above; it never permits a
+		// non-http(s) scheme (a post_logout javascript: URI would be a redirect
+		// gadget).
+		return fmt.Errorf("redirect URI %q uses an unsupported scheme (https or loopback http)", raw)
 	}
 	if parsed.User != nil {
 		return fmt.Errorf("redirect URI %q must not embed credentials", raw)

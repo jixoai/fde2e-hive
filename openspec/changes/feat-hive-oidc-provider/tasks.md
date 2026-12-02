@@ -64,7 +64,12 @@
 ## 7. 验证/收尾
 
 - [x] 7.1 Go/CLI/Web/spec/OpenSpec 全绿
-  - 独立安全复核后台进行中；出结论后按 P0/P1 修复再确认本项。
+  - 独立安全复核完成：P0×1（机器凭据可代签 consent）与 P1×6 已全部修复并补回归测试；
+    P2 已修 audit sink、请求单次消费、post_logout scheme、requestId 校验、PKCE method、
+    max_age/prompt=login、auth_time、帧头。残余 P2（logout CSRF、disabled client 500、
+    revoke hint、CORS）转入 hardening change。
+  - 2026-12-03：`go test ./...`（临时 Postgres）、`go vet ./...`、`pnpm typecheck`、
+    `pnpm test`、`pnpm api:spec:check`、`pnpm lint:cli` 全绿。
 - [ ] 7.2 生产验证：已完成 discovery/JWKS + 完整 code+PKCE/refresh/revoke E2E（smoke client）；
   Echo 真实 callback client 待 Echo 开发者提供 redirect URI 后注册验证。
 - [ ] 7.3 子仓已推送 main；主仓指针已更新；archive 待安全复核完成

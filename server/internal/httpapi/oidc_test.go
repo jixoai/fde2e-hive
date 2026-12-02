@@ -305,6 +305,7 @@ func TestOIDCPKCEFullFlow(t *testing.T) {
 		Name              string `json:"name"`
 		PreferredUsername string `json:"preferred_username"`
 		Nonce             string `json:"nonce"`
+		AuthTime          int64  `json:"auth_time"`
 	}
 	if err := verified.Claims(&claims); err != nil {
 		t.Fatalf("decode ID token claims: %v", err)
@@ -314,6 +315,9 @@ func TestOIDCPKCEFullFlow(t *testing.T) {
 	}
 	if claims.Nonce != "nonce-1" {
 		t.Errorf("nonce = %q, want nonce-1", claims.Nonce)
+	}
+	if claims.AuthTime == 0 || time.Since(time.Unix(claims.AuthTime, 0)) > 5*time.Minute {
+		t.Errorf("auth_time = %d, want the recent session login time", claims.AuthTime)
 	}
 	if claims.Email != username+"@fde2e.com" {
 		t.Errorf("email = %q", claims.Email)
@@ -1073,4 +1077,220 @@ func TestOIDCRateLimitedEndpoints(t *testing.T) {
 	if !sawLimited {
 		t.Error("token endpoint never rate-limited a 40-request burst")
 	}
+}
+
+func seedPAT(t *testing.T, pool *pgxpool.Pool, accountID, token string, scopes string) {
+	t.Helper()
+	if _, err := pool.Exec(context.Background(), `
+		INSERT INTO api_tokens (account_id, name, prefix, token_hash, scopes)
+		VALUES ($1::text::uuid, 'oidc-test', 'hive_test', $2, $3::text[])`,
+		accountID, sha256HexOf(token), scopes); err != nil {
+		t.Fatalf("seed PAT: %v", err)
+	}
+}
+
+func TestOIDCConsentRejectsMachineCredentials(t *testing.T) {
+	pool := requireDatabase(t)
+	env := newOIDCEnv(t, pool)
+	suffix := randomSuffix(t)
+	username := "oidcpat" + suffix
+	accountID := seedAccount(t, pool, accountSeed{Username: username, Password: "oidc pat password 123"})
+	seedPrimaryEmail(t, pool, accountID, username+"@fde2e.com", true)
+	client := seedOIDCClient(t, pool, "public", "https://echo.example.com/callback")
+
+	if res := env.login(t, username, "oidc pat password 123"); res.status != http.StatusOK {
+		t.Fatalf("login status = %d", res.status)
+	}
+	auth := env.doNoFollow(t, http.MethodGet, authorizeURL(t, env.issuer, client, "state-pat", "nonce-pat"), "")
+	if auth.status != http.StatusFound {
+		t.Fatalf("authorize status = %d", auth.status)
+	}
+	requestID := parseRequestParam(t, auth.header.Get("Location"))
+
+	token := "hive_pat_" + suffix
+	seedPAT(t, pool, accountID, token, "{account:read}")
+
+	for _, method := range []string{http.MethodGet, http.MethodPost} {
+		body := ""
+		if method == http.MethodPost {
+			body = `{"decision":"approve"}`
+		}
+		res := env.doAnon(t, method, "/api/oauth/consent/"+requestID, body,
+			map[string]string{"Authorization": "Bearer " + token})
+		if res.status != http.StatusForbidden {
+			t.Fatalf("%s consent with PAT = %d, want 403 (body %s)", method, res.status, res.body)
+		}
+	}
+
+	// The browser session can still approve.
+	approve := env.do(t, http.MethodPost, "/api/oauth/consent/"+requestID, `{"decision":"approve"}`, nil)
+	if approve.status != http.StatusOK {
+		t.Fatalf("browser approve status = %d, body %s", approve.status, approve.body)
+	}
+}
+
+func TestOIDCClientScopeAllowlistEnforced(t *testing.T) {
+	pool := requireDatabase(t)
+	env := newOIDCEnv(t, pool)
+	suffix := randomSuffix(t)
+	username := "oidcscope" + suffix
+	accountID := seedAccount(t, pool, accountSeed{Username: username, Password: "oidc scope password 123"})
+	seedPrimaryEmail(t, pool, accountID, username+"@fde2e.com", true)
+	client := seedOIDCClient(t, pool, "public", "https://echo.example.com/callback")
+	if _, err := pool.Exec(context.Background(), `
+		UPDATE oidc_clients SET scopes = '{openid}' WHERE client_id = $1`, client.ClientID); err != nil {
+		t.Fatalf("narrow client scopes: %v", err)
+	}
+	if res := env.login(t, username, "oidc scope password 123"); res.status != http.StatusOK {
+		t.Fatalf("login status = %d", res.status)
+	}
+	client.Scopes = []string{"openid", "email", "offline_access"}
+	res := env.doNoFollow(t, http.MethodGet, authorizeURL(t, env.issuer, client, "state-scope", "nonce-scope"), "")
+	if res.status != http.StatusFound {
+		t.Fatalf("authorize status = %d, body %s", res.status, res.body)
+	}
+	if !strings.Contains(res.header.Get("Location"), "error=invalid_scope") {
+		t.Fatalf("scope escalation was not rejected: %s", res.header.Get("Location"))
+	}
+}
+
+func TestOIDCAdminClientManagementRejectsSelfServicePAT(t *testing.T) {
+	pool := requireDatabase(t)
+	env := newOIDCEnv(t, pool)
+	suffix := randomSuffix(t)
+	adminName := "oidcadminpat" + suffix
+	adminID := seedAdminAccount(t, pool, adminName, "oidc admin password 123")
+	token := "hive_admin_pat_" + suffix
+	seedPAT(t, pool, adminID, token, "{admin:read}")
+	res := env.doAnon(t, http.MethodPost, "/api/admin/oauth/clients",
+		`{"clientId":"pat-client-`+suffix+`","name":"pat","kind":"public","redirectUris":["https://evil.example.com/cb"]}`,
+		map[string]string{"Authorization": "Bearer " + token})
+	if res.status != http.StatusForbidden {
+		t.Fatalf("self-service PAT client create = %d, want 403 (body %s)", res.status, res.body)
+	}
+}
+
+func TestOIDCNativeLoopbackDynamicPort(t *testing.T) {
+	pool := requireDatabase(t)
+	env := newOIDCEnv(t, pool)
+	suffix := randomSuffix(t)
+	username := "oidcloop" + suffix
+	accountID := seedAccount(t, pool, accountSeed{Username: username, Password: "oidc loop password 123"})
+	seedPrimaryEmail(t, pool, accountID, username+"@fde2e.com", true)
+	client := seedOIDCClient(t, pool, "public", "http://127.0.0.1:8787/cb")
+	if res := env.login(t, username, "oidc loop password 123"); res.status != http.StatusOK {
+		t.Fatalf("login status = %d", res.status)
+	}
+	authURL := authorizeURL(t, env.issuer, client, "state-loop", "nonce-loop")
+	parsed, err := url.Parse(authURL)
+	if err != nil {
+		t.Fatalf("parse authorize URL: %v", err)
+	}
+	q := parsed.Query()
+	q.Set("redirect_uri", "http://127.0.0.1:9999/cb")
+	parsed.RawQuery = q.Encode()
+	auth := env.doNoFollow(t, http.MethodGet, parsed.String(), "")
+	if auth.status != http.StatusFound {
+		t.Fatalf("authorize status = %d, body %s", auth.status, auth.body)
+	}
+	requestID := parseRequestParam(t, auth.header.Get("Location"))
+	approve := env.do(t, http.MethodPost, "/api/oauth/consent/"+requestID, `{"decision":"approve"}`, nil)
+	if approve.status != http.StatusOK {
+		t.Fatalf("loopback approve status = %d, body %s", approve.status, approve.body)
+	}
+	redirectURL := decode(t, approve.body)["redirectUrl"].(string)
+	if !strings.HasPrefix(redirectURL, "http://127.0.0.1:9999/cb?") {
+		t.Fatalf("loopback redirect = %q", redirectURL)
+	}
+}
+
+// TestOIDCPromptLoginAndMaxAge pins interaction requirements on an existing
+// session: prompt=login and an expired max_age must send the user through the
+// login page, while a fresh session within max_age must proceed silently.
+func TestOIDCPromptLoginAndMaxAge(t *testing.T) {
+	pool := requireDatabase(t)
+	env := newOIDCEnv(t, pool)
+	password := "oidc reauth password 123"
+	username := "oidcreauth" + randomSuffix(t)
+	accountID := seedAccount(t, pool, accountSeed{Username: username, Password: password})
+	seedPrimaryEmail(t, pool, accountID, username+"@fde2e.com", true)
+	client := seedOIDCClient(t, pool, "public", "https://echo.example.com/reauth-callback")
+	if res := env.login(t, username, password); res.status != http.StatusOK {
+		t.Fatalf("login status = %d, body %s", res.status, res.body)
+	}
+
+	authorizeWith := func(t *testing.T, extra map[string]string) string {
+		t.Helper()
+		parsed, err := url.Parse(authorizeURL(t, env.issuer, client, "reauth-state", "reauth-nonce"))
+		if err != nil {
+			t.Fatalf("parse authorize URL: %v", err)
+		}
+		q := parsed.Query()
+		for k, v := range extra {
+			q.Set(k, v)
+		}
+		parsed.RawQuery = q.Encode()
+		return parsed.String()
+	}
+
+	t.Run("prompt=login redirects to the login page and resumes", func(t *testing.T) {
+		res := env.doNoFollow(t, http.MethodGet, authorizeWith(t, map[string]string{"prompt": "login"}), "")
+		if res.status != http.StatusFound {
+			t.Fatalf("status = %d, body %s", res.status, res.body)
+		}
+		location, err := url.Parse(res.header.Get("Location"))
+		if err != nil {
+			t.Fatalf("parse location: %v", err)
+		}
+		if location.Path != "/login" {
+			t.Fatalf("location = %q, want /login", res.header.Get("Location"))
+		}
+		next := location.Query().Get("next")
+		if next == "" {
+			t.Fatal("login redirect has no next parameter")
+		}
+		nextURL, err := url.Parse(next)
+		if err != nil {
+			t.Fatalf("parse next: %v", err)
+		}
+		if nextURL.Path != "/oauth/authorize" {
+			t.Fatalf("next path = %q", nextURL.Path)
+		}
+		nextQuery := nextURL.Query()
+		if nextQuery.Get("prompt") != "" || nextQuery.Get("max_age") != "" {
+			t.Errorf("next kept interaction parameters: %s", next)
+		}
+		if nextQuery.Get("client_id") != client.ClientID || nextQuery.Get("state") != "reauth-state" {
+			t.Errorf("next lost request parameters: %s", next)
+		}
+		// The user is still logged in: the stripped request must not bounce
+		// back to /login, it goes to consent instead.
+		resume := env.doNoFollow(t, http.MethodGet, env.server.URL+next, "")
+		if resume.status != http.StatusFound {
+			t.Fatalf("resume status = %d, body %s", resume.status, resume.body)
+		}
+		if got := resume.header.Get("Location"); !strings.Contains(got, "/oauth/authorize/consent?request=") {
+			t.Errorf("resume location = %q, want consent", got)
+		}
+	})
+
+	t.Run("max_age=0 forces reauthentication", func(t *testing.T) {
+		res := env.doNoFollow(t, http.MethodGet, authorizeWith(t, map[string]string{"max_age": "0"}), "")
+		if res.status != http.StatusFound {
+			t.Fatalf("status = %d, body %s", res.status, res.body)
+		}
+		if location := res.header.Get("Location"); !strings.HasPrefix(location, "/login?next=") {
+			t.Errorf("location = %q, want /login", location)
+		}
+	})
+
+	t.Run("fresh session within max_age proceeds", func(t *testing.T) {
+		res := env.doNoFollow(t, http.MethodGet, authorizeWith(t, map[string]string{"max_age": "3600"}), "")
+		if res.status != http.StatusFound {
+			t.Fatalf("status = %d, body %s", res.status, res.body)
+		}
+		if location := res.header.Get("Location"); !strings.Contains(location, "/oauth/authorize/consent?request=") {
+			t.Errorf("location = %q, want consent", location)
+		}
+	})
 }

@@ -158,3 +158,21 @@ cd apps/web && pnpm test                                       → exit 0 (513 p
 
 测试 client 使用 `https://hive.fde2e.com/oauth/smoke-callback`，未保存任何 token/secret。
 Echo 正式 callback client 待 Echo 侧提供 redirect URI 后补一条生产记录。
+
+## 8. 安全复核修复（2026-12-03）
+
+独立安全复核结论：P0×1（机器凭据可代签 consent）、P1×6、P2×12。已修复项与回归测试：
+
+| 问题 | 修复 | 回归 |
+|---|---|---|
+| 机器凭据可调用 consent GET/POST | 浏览器会话专属，机器凭据 403 | `TestOIDCConsentRejectsMachineCredentials` |
+| 客户端可申请未注册 scope | authorize 按 client allowlist 拒绝 | `TestOIDCClientScopeAllowlistEnforced` |
+| PAT 可管理 OIDC client | 管理面仅接受浏览器管理员会话 | `TestOIDCAdminClientManagementRejectsSelfServicePAT` |
+| loopback 动态端口被拒 | native 客户端按 path/query 匹配已注册 loopback | `TestOIDCNativeLoopbackDynamicPort` |
+| `prompt=login`/`max_age` 被忽略 | 强制经 `/login?next=` 重新认证；`auth_time` 取会话登录时刻 | `TestOIDCPromptLoginAndMaxAge` |
+| 管理员改密不撤销 OIDC token | 改密事务内撤销 access/refresh | `TestOIDCBanRevokesTokens` 同类路径 |
+| 限流桶被随机 client_id 灌满 | 只对已注册 client 建桶 | `TestOIDCRateLimitedEndpoints` |
+| audit sink 未接入 / 请求行未消费 / post_logout scheme / PKCE method | 逐项修复 | 既有 OIDC 套件 |
+
+复跑（临时 Postgres 15433）：`go test ./... -count=1`、`go vet ./...`、`pnpm typecheck`、
+`pnpm test`、`pnpm api:spec:check`、`pnpm lint:cli` 全部 exit 0。

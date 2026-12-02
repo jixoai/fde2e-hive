@@ -196,11 +196,14 @@ func (p *Provider) Discovery() *oidc.DiscoveryConfiguration {
 //     redirect_uri; otherwise a 400 JSON body)
 //   - no Hive session            → library stores the request and 302s to the
 //     consent route; the SPA sends the user to /login?next=... and returns
+//   - session + prompt=login or  → 302 to /login?next=<authorize URL without
+//     max_age exceeded              prompt/max_age> so the user authenticates
+//     again, then the request resumes
 //   - session, prompt=none, no   → interaction_required
 //     covering consent
 //   - session + covering consent → silent code issuance (no page flash)
 //   - session, needs consent     → 302 to the consent page
-func (p *Provider) AuthorizeHandler(w http.ResponseWriter, r *http.Request, sessionAccountID string) {
+func (p *Provider) AuthorizeHandler(w http.ResponseWriter, r *http.Request, sessionAccountID string, sessionAuthTime time.Time) {
 	ctx := r.Context()
 	authReq, err := op.ParseAuthorizeRequest(r, p.Decoder())
 	if err != nil {
@@ -230,12 +233,22 @@ func (p *Provider) AuthorizeHandler(w http.ResponseWriter, r *http.Request, sess
 	}
 	// Only S256 is published in discovery; `plain` would downgrade PKCE and the
 	// library accepts it by default (RFC 7636 defaults an empty method to plain).
-	if authReq.CodeChallenge != "" && authReq.CodeChallengeMethod != "" &&
-		authReq.CodeChallengeMethod != oidc.CodeChallengeMethodS256 {
+	if authReq.CodeChallenge != "" && authReq.CodeChallengeMethod != oidc.CodeChallengeMethodS256 {
 		op.AuthRequestError(w, r, authReq, oidc.ErrInvalidRequest().WithDescription("only PKCE S256 is supported"), p)
 		return
 	}
 	requestedScopes := stringSlice(authReq.Scopes)
+	// The library only rejects unknown scopes; standard scopes (profile/email/
+	// offline_access) bypass the per-client allowlist. Enforce the client's
+	// registered scopes explicitly and reject any request for an ungranted one.
+	if hc, ok := client.(*Client); ok {
+		filtered := FilterScopes(requestedScopes, hc.Scopes)
+		if len(filtered) != len(requestedScopes) {
+			op.AuthRequestError(w, r, authReq, oidc.ErrInvalidScope().WithDescription("one or more requested scopes are not allowed for this client"), p)
+			return
+		}
+		authReq.Scopes = filtered
+	}
 	if !containsString(requestedScopes, oidc.ScopeOpenID) {
 		op.AuthRequestError(w, r, authReq, oidc.ErrInvalidScope().WithDescription("the openid scope is required"), p)
 		return
@@ -245,7 +258,28 @@ func (p *Provider) AuthorizeHandler(w http.ResponseWriter, r *http.Request, sess
 	promptLogin := hasPrompt(authReq.Prompt, oidc.PromptLogin)
 	promptConsent := hasPrompt(authReq.Prompt, oidc.PromptConsent)
 
-	if sessionAccountID == "" || promptLogin {
+	if sessionAccountID != "" {
+		// A live browser session does not satisfy prompt=login, nor a max_age
+		// older than the session: the user must authenticate again. The library
+		// turns prompt=login into max_age=0, so both cases share one check.
+		reauth := promptLogin
+		if !reauth && authReq.MaxAge != nil {
+			reauth = sessionAuthTime.IsZero() ||
+				time.Since(sessionAuthTime) >= time.Duration(*authReq.MaxAge)*time.Second
+		}
+		if reauth {
+			if promptNone {
+				// prompt=none forbids interaction, so an expired authentication
+				// must surface as login_required instead of a login redirect.
+				op.AuthRequestError(w, r, authReq, oidc.ErrLoginRequired(), p)
+				return
+			}
+			p.redirectToLogin(w, r)
+			return
+		}
+	}
+
+	if sessionAccountID == "" {
 		if promptNone {
 			op.AuthRequestError(w, r, authReq, oidc.ErrLoginRequired(), p)
 			return
@@ -274,7 +308,7 @@ func (p *Provider) AuthorizeHandler(w http.ResponseWriter, r *http.Request, sess
 			op.AuthRequestError(w, r, authReq, oidc.ErrInteractionRequired(), p)
 			return
 		case covered:
-			redirect, issueErr := p.bindAndIssue(ctx, request.GetID(), sessionAccountID)
+			redirect, issueErr := p.bindAndIssue(ctx, request.GetID(), sessionAccountID, sessionAuthTime)
 			if issueErr != nil {
 				op.AuthRequestError(w, r, authReq, oidc.ErrServerError().WithParent(issueErr), p)
 				return
@@ -286,10 +320,31 @@ func (p *Provider) AuthorizeHandler(w http.ResponseWriter, r *http.Request, sess
 	http.Redirect(w, r, "/oauth/authorize/consent?request="+url.QueryEscape(request.GetID()), http.StatusFound)
 }
 
+// redirectToLogin sends the browser to the SPA login page and comes back to
+// the same authorize request afterwards. prompt and max_age are dropped so the
+// request cannot loop: once the user authenticates, a fresh session satisfies
+// both conditions and the authorize proceeds with all other parameters intact.
+func (p *Provider) redirectToLogin(w http.ResponseWriter, r *http.Request) {
+	if r.Form == nil {
+		r.Form = r.URL.Query()
+	}
+	values := make(url.Values, len(r.Form))
+	for key, list := range r.Form {
+		values[key] = append([]string(nil), list...)
+	}
+	values.Del("prompt")
+	values.Del("max_age")
+	target := r.URL.Path
+	if encoded := values.Encode(); encoded != "" {
+		target += "?" + encoded
+	}
+	http.Redirect(w, r, "/login?next="+url.QueryEscape(target), http.StatusFound)
+}
+
 // bindAndIssue binds the request to the account, mints the one-time code and
 // records the authorization fact in one transaction.
-func (p *Provider) bindAndIssue(ctx context.Context, requestID, accountID string) (string, error) {
-	if err := p.storage.BindRequest(ctx, requestID, accountID); err != nil {
+func (p *Provider) bindAndIssue(ctx context.Context, requestID, accountID string, authTime time.Time) (string, error) {
+	if err := p.storage.BindRequest(ctx, requestID, accountID, authTime); err != nil {
 		return "", err
 	}
 	return p.issueCodeForRequest(ctx, requestID, accountID, "oauth.authorize")
@@ -340,8 +395,9 @@ func (p *Provider) issueCodeForRequest(ctx context.Context, requestID, accountID
 	return redirect, nil
 }
 
-// ApproveConsent records consent and issues the code.
-func (p *Provider) ApproveConsent(ctx context.Context, requestID, accountID string) (string, error) {
+// ApproveConsent records consent and issues the code. authTime is the browser
+// session's authentication instant and becomes the ID token auth_time.
+func (p *Provider) ApproveConsent(ctx context.Context, requestID, accountID string, authTime time.Time) (string, error) {
 	row, err := p.storage.GetRequest(ctx, requestID)
 	if err != nil {
 		return "", err
@@ -352,10 +408,14 @@ func (p *Provider) ApproveConsent(ctx context.Context, requestID, accountID stri
 	if err := p.assertRedirectStillRegistered(ctx, row); err != nil {
 		return "", err
 	}
+	if authTime.IsZero() {
+		authTime = time.Now()
+	}
 	var redirect string
 	run := func(ctx context.Context, q *sqlcgen.Queries) error {
 		if _, err := q.BindOIDCAuthorizationRequest(ctx, sqlcgen.BindOIDCAuthorizationRequestParams{
 			AccountID: accountID, ID: requestID,
+			AuthTime: pgtype.Timestamptz{Time: authTime, Valid: true},
 		}); err != nil {
 			if errors.Is(err, pgErrNoRows) {
 				return errors.New("oidc: authorization request is no longer pending")
@@ -611,13 +671,18 @@ func (s *Store) ConsentCovers(ctx context.Context, accountID, clientID string, s
 	return true, nil
 }
 
-// BindRequest binds an unbound request to the session account.
-func (s *Store) BindRequest(ctx context.Context, requestID, accountID string) error {
+// BindRequest binds an unbound request to the session account. authTime is the
+// browser session's authentication instant and becomes the ID token auth_time.
+func (s *Store) BindRequest(ctx context.Context, requestID, accountID string, authTime time.Time) error {
 	if requestID == "" || accountID == "" {
 		return errors.New("oidc: bind requires request and account")
 	}
+	if authTime.IsZero() {
+		authTime = time.Now()
+	}
 	if _, err := s.queries.BindOIDCAuthorizationRequest(ctx, sqlcgen.BindOIDCAuthorizationRequestParams{
 		AccountID: accountID, ID: requestID,
+		AuthTime: pgtype.Timestamptz{Time: authTime, Valid: true},
 	}); err != nil {
 		if errors.Is(err, pgErrNoRows) {
 			return errors.New("oidc: authorization request is no longer pending")
@@ -678,6 +743,19 @@ func (p *Provider) assertRedirectStillRegistered(ctx context.Context, row sqlcge
 	for _, uri := range client.RedirectURIs() {
 		if uri == row.RedirectUri {
 			return nil
+		}
+	}
+	// Native clients may pick a free loopback port at runtime (RFC 8252
+	// §7.3); the library accepts that on the first pass, so the consent-time
+	// recheck must match the same rule instead of exact strings.
+	if client.ApplicationType() == op.ApplicationTypeNative {
+		if requested, ok := op.HTTPLoopbackOrLocalhost(row.RedirectUri); ok {
+			for _, uri := range client.RedirectURIs() {
+				registered, ok := op.HTTPLoopbackOrLocalhost(uri)
+				if ok && registered.Path == requested.Path && registered.RawQuery == requested.RawQuery {
+					return nil
+				}
+			}
 		}
 	}
 	return errors.New("oidc: redirect_uri is no longer registered for this client")

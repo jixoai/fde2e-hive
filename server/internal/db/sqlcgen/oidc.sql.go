@@ -15,16 +15,17 @@ const bindOIDCAuthorizationRequest = `-- name: BindOIDCAuthorizationRequest :one
 UPDATE oidc_authorization_codes
 SET account_id  = $1::text::uuid,
     approved_at = now(),
-    auth_time   = now()
-WHERE id = $2::text::uuid
+    auth_time   = $2::timestamptz
+WHERE id = $3::text::uuid
   AND approved_at IS NULL
   AND expires_at > now()
 RETURNING id::text AS id, expires_at
 `
 
 type BindOIDCAuthorizationRequestParams struct {
-	AccountID string `json:"account_id"`
-	ID        string `json:"id"`
+	AccountID string             `json:"account_id"`
+	AuthTime  pgtype.Timestamptz `json:"auth_time"`
+	ID        string             `json:"id"`
 }
 
 type BindOIDCAuthorizationRequestRow struct {
@@ -33,9 +34,10 @@ type BindOIDCAuthorizationRequestRow struct {
 }
 
 // consent 通过：把请求绑定到当前登录账号（覆盖旧绑定），只允许一次。
+// auth_time 取浏览器会话的认证时刻（max_age/auth_time 语义），而不是审批时刻。
 // code 由库在 AuthResponse 时生成，随后由 SaveOIDCAuthorizationCode 写入哈希。
 func (q *Queries) BindOIDCAuthorizationRequest(ctx context.Context, arg BindOIDCAuthorizationRequestParams) (BindOIDCAuthorizationRequestRow, error) {
-	row := q.db.QueryRow(ctx, bindOIDCAuthorizationRequest, arg.AccountID, arg.ID)
+	row := q.db.QueryRow(ctx, bindOIDCAuthorizationRequest, arg.AccountID, arg.AuthTime, arg.ID)
 	var i BindOIDCAuthorizationRequestRow
 	err := row.Scan(&i.ID, &i.ExpiresAt)
 	return i, err
@@ -135,6 +137,22 @@ func (q *Queries) ConsumeOIDCAuthorizationCode(ctx context.Context, id string) (
 	return result.RowsAffected(), nil
 }
 
+const consumeOIDCAuthorizationRequest = `-- name: ConsumeOIDCAuthorizationRequest :execrows
+UPDATE oidc_authorization_codes
+SET consumed_at = now()
+WHERE id = $1::text::uuid
+  AND consumed_at IS NULL
+`
+
+// DeleteAuthRequest keeps the row for audit: mark it consumed, never mint again.
+func (q *Queries) ConsumeOIDCAuthorizationRequest(ctx context.Context, id string) (int64, error) {
+	result, err := q.db.Exec(ctx, consumeOIDCAuthorizationRequest, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const consumeOIDCRefreshTokenForRotation = `-- name: ConsumeOIDCRefreshTokenForRotation :one
 UPDATE oidc_refresh_tokens
 SET revoked_at     = now(),
@@ -184,18 +202,6 @@ WHERE (expires_at < now() - interval '1 hour')
 // 清理过期授权请求/令牌（只删已过期或已消费的，不触碰活跃行）。
 func (q *Queries) DeleteExpiredOIDCRows(ctx context.Context) (int64, error) {
 	result, err := q.db.Exec(ctx, deleteExpiredOIDCRows)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
-}
-
-const deleteOIDCAuthorizationRequest = `-- name: DeleteOIDCAuthorizationRequest :execrows
-DELETE FROM oidc_authorization_codes WHERE id = $1::text::uuid
-`
-
-func (q *Queries) DeleteOIDCAuthorizationRequest(ctx context.Context, id string) (int64, error) {
-	result, err := q.db.Exec(ctx, deleteOIDCAuthorizationRequest, id)
 	if err != nil {
 		return 0, err
 	}

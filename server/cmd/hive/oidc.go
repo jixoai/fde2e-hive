@@ -57,6 +57,7 @@ func newOIDCProvider(cfg *config.Config, pool *pgxpool.Pool, logger *slog.Logger
 	keyID := oidc.CryptoKeyID(cfg.OIDC.TokenKey, cfg.Auth.Secret)
 
 	store := oidc.NewStore(pool, keys, slogLogger{logger})
+	store.SetAuditSink(auditSink{})
 	provider, err := oidc.NewProvider(oidc.Config{
 		Issuer:      cfg.OIDC.Issuer,
 		Insecure:    cfg.Env == "development",

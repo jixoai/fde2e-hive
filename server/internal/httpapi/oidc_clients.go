@@ -109,6 +109,12 @@ func (a *api) oidcConsentGet(ctx context.Context, in *oidcConsentGetInput) (*oid
 	if apiErr != nil {
 		return nil, apiErr
 	}
+	if snap.Machine() {
+		return nil, consentBrowserOnly()
+	}
+	if !isAccountID(strings.TrimSpace(in.RequestID)) {
+		return nil, apierr.New(http.StatusNotFound, apierr.CodeNotFound, "授权请求不存在或已过期")
+	}
 	view, loadErr := provider.LoadConsentView(ctx, strings.TrimSpace(in.RequestID), snap.AccountID)
 	if loadErr != nil {
 		return nil, oidcConsentLookupError(loadErr)
@@ -137,6 +143,12 @@ func (a *api) oidcConsentDecide(ctx context.Context, in *oidcConsentDecisionInpu
 	if apiErr != nil {
 		return nil, apiErr
 	}
+	if snap.Machine() {
+		return nil, consentBrowserOnly()
+	}
+	if !isAccountID(strings.TrimSpace(in.RequestID)) {
+		return nil, apierr.New(http.StatusNotFound, apierr.CodeNotFound, "授权请求不存在或已过期")
+	}
 	// Consent writes are browser-only, so budget per account+IP (task 3.6) to
 	// stop a scripted click-loop from minting codes in bulk.
 	if a.oidcLimiters != nil {
@@ -158,7 +170,7 @@ func (a *api) oidcConsentDecide(ctx context.Context, in *oidcConsentDecisionInpu
 	)
 	switch decision {
 	case "approve":
-		redirect, decErr = provider.ApproveConsent(ctx, strings.TrimSpace(in.RequestID), snap.AccountID)
+		redirect, decErr = provider.ApproveConsent(ctx, strings.TrimSpace(in.RequestID), snap.AccountID, snap.CreatedAt)
 	case "deny":
 		redirect, decErr = provider.DenyConsent(ctx, strings.TrimSpace(in.RequestID), snap.AccountID)
 	default:
@@ -175,6 +187,14 @@ func (a *api) oidcConsentDecide(ctx context.Context, in *oidcConsentDecisionInpu
 			Decision:    decision,
 		},
 	}, nil
+}
+
+// consentBrowserOnly enforces the product rule that an OAuth consent decision
+// is a user's browser action. A PAT/CLI token must never mint a user grant.
+func consentBrowserOnly() *apierr.Error {
+	return apierr.New(http.StatusForbidden, apierr.CodeForbidden, "授权同意必须由用户在浏览器中完成").
+		WithHint("机器凭据不能替用户批准 OAuth 授权").
+		WithAction("请在浏览器打开授权页并确认")
 }
 
 // oidcConsentLookupError maps the provider's request-state errors to readable
@@ -406,7 +426,7 @@ func (a *api) oidcClientsList(ctx context.Context, _ *struct{}) (*oidcClientsLis
 	if err != nil {
 		return nil, err
 	}
-	if _, apiErr := requireAdmin(ctx); apiErr != nil {
+	if _, apiErr := requireAdminConsole(ctx); apiErr != nil {
 		return nil, apiErr
 	}
 	rows, listErr := a.queries.ListOIDCClients(ctx)
@@ -425,7 +445,7 @@ func (a *api) oidcClientCreate(ctx context.Context, in *oidcClientsCreateInput) 
 	if _, err := a.oidcProviderOrErr(); err != nil {
 		return nil, err
 	}
-	snap, apiErr := requireAdmin(ctx)
+	snap, apiErr := requireAdminConsole(ctx)
 	if apiErr != nil {
 		return nil, apiErr
 	}
@@ -533,7 +553,7 @@ func (a *api) oidcClientGet(ctx context.Context, in *oidcClientsGetInput) (*oidc
 	if _, err := a.oidcProviderOrErr(); err != nil {
 		return nil, err
 	}
-	if _, apiErr := requireAdmin(ctx); apiErr != nil {
+	if _, apiErr := requireAdminConsole(ctx); apiErr != nil {
 		return nil, apiErr
 	}
 	client, loadErr := a.loadOIDCClient(ctx, in.ClientID)
@@ -547,7 +567,7 @@ func (a *api) oidcClientUpdate(ctx context.Context, in *oidcClientsUpdateInput) 
 	if _, err := a.oidcProviderOrErr(); err != nil {
 		return nil, err
 	}
-	snap, apiErr := requireAdmin(ctx)
+	snap, apiErr := requireAdminConsole(ctx)
 	if apiErr != nil {
 		return nil, apiErr
 	}
@@ -640,7 +660,7 @@ func (a *api) oidcClientDisable(ctx context.Context, in *oidcClientsDisableInput
 	if _, err := a.oidcProviderOrErr(); err != nil {
 		return nil, err
 	}
-	snap, apiErr := requireAdmin(ctx)
+	snap, apiErr := requireAdminConsole(ctx)
 	if apiErr != nil {
 		return nil, apiErr
 	}
@@ -676,7 +696,7 @@ func (a *api) oidcClientRotateSecret(ctx context.Context, in *oidcClientsRotateI
 	if _, err := a.oidcProviderOrErr(); err != nil {
 		return nil, err
 	}
-	snap, apiErr := requireAdmin(ctx)
+	snap, apiErr := requireAdminConsole(ctx)
 	if apiErr != nil {
 		return nil, apiErr
 	}

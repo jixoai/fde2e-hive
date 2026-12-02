@@ -140,6 +140,11 @@ hive api POST /api/admin/oauth/clients -d '{
 - redirect_uri 不在注册列表 → 不重定向、直接 400（防开放重定向）。
 - 已同意过且 scope 不变时，`authorize` 直接签发 code（不闪同意页）；`prompt=consent` 强制显示；
   `prompt=none` 无会话 → `login_required`，需同意 → `interaction_required`。
+- `prompt=login` 或 `max_age` 超过会话认证时间时，即使用户已有 Hive 会话也会跳转 `/login`
+  重新认证；返回时已剥离 interaction 参数，不会循环。`prompt=none` 与已过期认证同时出现时
+  按规范返回 `login_required`，不强制交互。
+- ID token 的 `auth_time` 是浏览器会话的登录时刻（不是签发 code 的时刻），客户端可用它实现
+  `max_age` 判断。
 
 ## 5. Token 校验清单（客户端）
 

@@ -133,11 +133,12 @@ WHERE r.id = sqlc.arg('id')::text::uuid;
 
 -- name: BindOIDCAuthorizationRequest :one
 -- consent 通过：把请求绑定到当前登录账号（覆盖旧绑定），只允许一次。
+-- auth_time 取浏览器会话的认证时刻（max_age/auth_time 语义），而不是审批时刻。
 -- code 由库在 AuthResponse 时生成，随后由 SaveOIDCAuthorizationCode 写入哈希。
 UPDATE oidc_authorization_codes
 SET account_id  = sqlc.arg('account_id')::text::uuid,
     approved_at = now(),
-    auth_time   = now()
+    auth_time   = sqlc.arg('auth_time')::timestamptz
 WHERE id = sqlc.arg('id')::text::uuid
   AND approved_at IS NULL
   AND expires_at > now()
@@ -215,8 +216,12 @@ WHERE id = sqlc.arg('id')::text::uuid
   AND consumed_at IS NULL
   AND code_expires_at > now();
 
--- name: DeleteOIDCAuthorizationRequest :execrows
-DELETE FROM oidc_authorization_codes WHERE id = sqlc.arg('id')::text::uuid;
+-- name: ConsumeOIDCAuthorizationRequest :execrows
+-- DeleteAuthRequest keeps the row for audit: mark it consumed, never mint again.
+UPDATE oidc_authorization_codes
+SET consumed_at = now()
+WHERE id = sqlc.arg('id')::text::uuid
+  AND consumed_at IS NULL;
 
 -- name: DeleteExpiredOIDCRows :execrows
 -- 清理过期授权请求/令牌（只删已过期或已消费的，不触碰活跃行）。
