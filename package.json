@@ -20,6 +20,7 @@
     "api:migrate": "cd server && go run ./cmd/hive migrate",
     "api:spec": "cd server && go run ./cmd/hive spec emit",
     "api:spec:check": "cd server && go run ./cmd/hive spec check",
+    "lint:cli": "(cd server && go run ./cmd/hive spec lint-cli) && (cd cli && go test ./internal/cmd -run 'TestGeneratedTableFresh|TestOpenAPICoverage' -count=1)",
     "hive:env-check": "bash scripts/hive-env-check",
     "hive:login": "bash scripts/hive-login.sh"
   },

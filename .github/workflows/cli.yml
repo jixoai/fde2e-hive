@@ -51,6 +51,10 @@ jobs:
       - name: command table drift gate
         run: go run . gen --check
 
+      - name: CLI parity lint
+        working-directory: server
+        run: go run ./cmd/hive spec lint-cli
+
       - name: go test
         run: go test ./...
 

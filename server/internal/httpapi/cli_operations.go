@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/danielgtaylor/huma/v2"
 )
@@ -30,6 +31,10 @@ type cliOperation struct {
 	Name        string
 	Audience    string
 	Destructive bool
+	// Reason is required for browser-only operations and is stamped onto the
+	// OpenAPI document as x-hive-reason. It must mirror the adjacent
+	// `// hive-cli:ignore: ...` comment (checked by cli_operations_test.go).
+	Reason string
 }
 
 const (
@@ -38,6 +43,19 @@ const (
 	cliAudienceAdmin   = "admin"
 	cliAudienceBrowser = "browser"
 )
+
+// Browser-only reasons are the enforced `hive-cli:ignore` annotations. They
+// are stamped onto OpenAPI as x-hive-reason and surfaced by `hive spec lint-cli`.
+const (
+	reasonAuthBrowser    = "浏览器安全面：登录/注册/改密/邮箱验证码必须由用户在网页交互完成，CLI 不得代持网页登录态"
+	reasonMailBrowser    = "邮件控制台当前仅开放网页会话；CLI 邮件命令列入 L5 对等阶段，需先设计参数与权限边界"
+	reasonWebmailBrowser = "Webmail 仅接受浏览器会话与 CSRF 防护；CLI token 等价授权尚未实现，L5 对等阶段再暴露"
+	reasonWebmailSSE     = "SSE 是浏览器实时通道，CLI 无长期连接交互；邮件状态改用列表命令轮询，L5 再评估事件命令"
+)
+
+func browser(reason string) cliOperation {
+	return cliOperation{Audience: cliAudienceBrowser, Reason: reason}
+}
 
 // cliOperations maps operationId → CLI projection. Browser-only operations
 // carry an empty name on purpose.
@@ -48,17 +66,17 @@ var cliOperations = map[string]cliOperation{
 
 	// auth (browser-session surface is intentionally CLI-excluded)
 	"auth-me":                    {Name: "hive auth whoami", Audience: cliAudienceUser},
-	"auth-login":                 {Audience: cliAudienceBrowser},
+	"auth-login":                 browser(reasonAuthBrowser),
 	"auth-logout":                {Name: "hive auth logout", Audience: cliAudienceUser},
-	"auth-password-change":       {Audience: cliAudienceBrowser},
-	"auth-register-invite":       {Audience: cliAudienceBrowser},
-	"auth-register-open":         {Audience: cliAudienceBrowser},
-	"auth-registration-policy":   {Audience: cliAudienceBrowser},
-	"auth-username-availability": {Audience: cliAudienceBrowser},
-	"auth-email-start":           {Audience: cliAudienceBrowser},
-	"auth-email-verify":          {Audience: cliAudienceBrowser},
-	"auth-password-email-start":  {Audience: cliAudienceBrowser},
-	"auth-password-email-verify": {Audience: cliAudienceBrowser},
+	"auth-password-change":       browser(reasonAuthBrowser),
+	"auth-register-invite":       browser(reasonAuthBrowser),
+	"auth-register-open":         browser(reasonAuthBrowser),
+	"auth-registration-policy":   browser(reasonAuthBrowser),
+	"auth-username-availability": browser(reasonAuthBrowser),
+	"auth-email-start":           browser(reasonAuthBrowser),
+	"auth-email-verify":          browser(reasonAuthBrowser),
+	"auth-password-email-start":  browser(reasonAuthBrowser),
+	"auth-password-email-verify": browser(reasonAuthBrowser),
 	"security-cli-token":         {Name: "hive auth login", Audience: cliAudiencePublic},
 
 	// overview / capabilities catalog
@@ -134,34 +152,55 @@ var cliOperations = map[string]cliOperation{
 	"apps-skills-network":  {Name: "hive skills network", Audience: cliAudienceUser},
 
 	// mail (console-first; CLI projection intentionally deferred)
-	"mail-me-get":                    {Audience: cliAudienceBrowser},
-	"mail-me-password-reset":         {Audience: cliAudienceBrowser},
-	"admin-mailboxes-list":           {Audience: cliAudienceBrowser},
-	"admin-mailboxes-create":         {Audience: cliAudienceBrowser},
-	"admin-mailboxes-get":            {Audience: cliAudienceBrowser},
-	"admin-mailboxes-update":         {Audience: cliAudienceBrowser},
-	"admin-mailboxes-delete":         {Audience: cliAudienceBrowser},
-	"admin-mailboxes-password-reset": {Audience: cliAudienceBrowser},
-	"admin-mail-aliases-list":        {Audience: cliAudienceBrowser},
-	"admin-mail-aliases-create":      {Audience: cliAudienceBrowser},
-	"admin-mail-aliases-delete":      {Audience: cliAudienceBrowser},
-	"admin-mail-reconcile":           {Audience: cliAudienceBrowser},
-	"admin-mail-health":              {Audience: cliAudienceBrowser},
-	"admin-mail-jobs-retry":          {Audience: cliAudienceBrowser},
+	"mail-me-get":                    browser(reasonMailBrowser),
+	"mail-me-password-reset":         browser(reasonMailBrowser),
+	"admin-mailboxes-list":           browser(reasonMailBrowser),
+	"admin-mailboxes-create":         browser(reasonMailBrowser),
+	"admin-mailboxes-get":            browser(reasonMailBrowser),
+	"admin-mailboxes-update":         browser(reasonMailBrowser),
+	"admin-mailboxes-delete":         browser(reasonMailBrowser),
+	"admin-mailboxes-password-reset": browser(reasonMailBrowser),
+	"admin-mail-aliases-list":        browser(reasonMailBrowser),
+	"admin-mail-aliases-create":      browser(reasonMailBrowser),
+	"admin-mail-aliases-delete":      browser(reasonMailBrowser),
+	"admin-mail-reconcile":           browser(reasonMailBrowser),
+	"admin-mail-health":              browser(reasonMailBrowser),
+	"admin-mail-jobs-retry":          browser(reasonMailBrowser),
 
 	// webmail (browser-only: the browser session is the sole account authority)
-	"webmail-session-get":        {Audience: cliAudienceBrowser},
-	"webmail-mailboxes-list":     {Audience: cliAudienceBrowser},
-	"webmail-emails-list":        {Audience: cliAudienceBrowser},
-	"webmail-email-get":          {Audience: cliAudienceBrowser},
-	"webmail-email-keywords":     {Audience: cliAudienceBrowser},
-	"webmail-email-move":         {Audience: cliAudienceBrowser},
-	"webmail-send":               {Audience: cliAudienceBrowser},
-	"webmail-attachments-upload": {Audience: cliAudienceBrowser},
-	"webmail-attachment-get":     {Audience: cliAudienceBrowser},
-	"webmail-events":             {Audience: cliAudienceBrowser},
-	"webmail-identities-list":    {Audience: cliAudienceBrowser},
+	"webmail-session-get":        browser(reasonWebmailBrowser),
+	"webmail-mailboxes-list":     browser(reasonWebmailBrowser),
+	"webmail-emails-list":        browser(reasonWebmailBrowser),
+	"webmail-email-get":          browser(reasonWebmailBrowser),
+	"webmail-email-keywords":     browser(reasonWebmailBrowser),
+	"webmail-email-move":         browser(reasonWebmailBrowser),
+	"webmail-send":               browser(reasonWebmailBrowser),
+	"webmail-attachments-upload": browser(reasonWebmailBrowser),
+	"webmail-attachment-get":     browser(reasonWebmailBrowser),
+	"webmail-events":             browser(reasonWebmailSSE),
+	"webmail-identities-list":    browser(reasonWebmailBrowser),
 }
+
+// validateCLIReason enforces that a browser-only exception is a real,
+// reviewable explanation rather than a placeholder.
+func validateCLIReason(reason string) string {
+	reason = strings.TrimSpace(reason)
+	if reason == "" {
+		return "browser-only operation needs a reason"
+	}
+	if utf8.RuneCountInString(reason) < 20 {
+		return "reason is shorter than 20 characters"
+	}
+	switch strings.ToLower(reason) {
+	case "browser", "ui only", "ui-only", "todo", "later", "仅浏览器", "控制台优先":
+		return "reason is a placeholder; explain why the CLI cannot or should not expose it"
+	}
+	return ""
+}
+
+// ValidateCLIReason exposes the browser-exception rule to the spec lint
+// command without duplicating its wording.
+func ValidateCLIReason(reason string) string { return validateCLIReason(reason) }
 
 // applyCLIOperations stamps x-hive-* extensions onto every registered
 // operation. It fails when the document and the table disagree in either
@@ -195,13 +234,23 @@ func applyCLIOperations(doc *huma.OpenAPI) error {
 			if meta.Audience == cliAudienceBrowser && meta.Name != "" {
 				problems = append(problems, fmt.Sprintf("%s: browser-only operation must not expose a CLI name", op.OperationID))
 			}
+			if meta.Audience == cliAudienceBrowser {
+				if problem := validateCLIReason(meta.Reason); problem != "" {
+					problems = append(problems, fmt.Sprintf("%s: %s (add `// hive-cli:ignore: <reason>`; default is to expose the CLI)", op.OperationID, problem))
+				}
+			} else if meta.Reason != "" {
+				problems = append(problems, fmt.Sprintf("%s: x-hive-reason is only valid for browser-only operations", op.OperationID))
+			}
 			if op.Extensions == nil {
-				op.Extensions = make(map[string]any, 3)
+				op.Extensions = make(map[string]any, 4)
 			}
 			op.Extensions["x-hive-audience"] = meta.Audience
 			op.Extensions["x-hive-destructive"] = meta.Destructive
 			if meta.Name != "" {
 				op.Extensions["x-hive-name"] = meta.Name
+			}
+			if meta.Reason != "" {
+				op.Extensions["x-hive-reason"] = meta.Reason
 			}
 		}
 	}
