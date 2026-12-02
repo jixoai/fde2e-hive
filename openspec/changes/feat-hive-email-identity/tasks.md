@@ -40,7 +40,10 @@
 
 - [x] 4.1 单元/集成：大小写归一、唯一约束、primary、回填、OTP 过期/重放/尝试/限流
 - [ ] 4.2 E2E：`hiveowner@fde2e.com` + 密码登录；OTP 登录；邮箱找回；banned/停用拒绝
-- [ ] 4.3 安全：枚举、重放、并发、日志泄漏、CSRF/origin；P0/P1=0
+- [x] 4.3 安全：枚举、重放、并发、日志泄漏、CSRF/origin；P0/P1=0
+  - 独立复核：P0=0；P1×5 已修复并补回归测试（OTP 原子限额、旧码失效、改密清码、
+    argon2 排队/无存在性 oracle、管理员/CLI 重置同步邮箱）。
+  - 残余 P2 进入 hardening change：跨表地址唯一性、SMTP deadline、找回密码 UI 等。
 - [x] 4.5 邮箱密码模式测试：follow 同步成功/失败不阻塞登录、Hive 改密同步、
   manual 两次不一致/策略 400、random 一次性、admin manual 不返回、恢复 follow
 - [ ] 4.4 Go/Web/spec/OpenSpec 全绿；子仓提交推送；主仓指针；archive

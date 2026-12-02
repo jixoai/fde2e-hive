@@ -1,0 +1,67 @@
+# CLI 平价（API-first 默认暴露）
+
+Hive 的 HTTP operation 是单一信源：服务端在 `server/internal/httpapi/cli_operations.go`
+为每个 operation 声明 CLI audience 与命令名，`hive spec emit` 把它们写成 OpenAPI 的
+`x-hive-*`，`hive gen` 再生成 `cli/internal/cmd/operations_generated.go`。
+
+## 规则
+
+1. **默认暴露**：新增业务 operation MUST 标 `user` 或 `admin` 并提供 `hive ...` 命令名。
+   新路由没有元数据时，`hive spec check` / `pnpm lint:cli` 会失败。
+2. **浏览器例外**：只有必须依赖浏览器会话的操作才允许 `browser`，且必须给出
+   `Reason`（≥20 字，不能是 `browser` / `ui only` / `控制台优先` 这类模板词）。
+   理由写入 OpenAPI `x-hive-reason`，`hive spec lint-cli` 会打印完整例外清单。
+3. **单一信源**：CLI 覆盖测试只读 OpenAPI 的 `x-hive-reason`，不再维护第二份
+   `excludedOperations` 表。
+4. **生成漂移**：改 audience/name 后必须运行 `hive gen` 并提交生成表；
+   `hive gen --check` 是 CI 门禁。
+
+## 新增一个 API 的流程
+
+```go
+// server/internal/httpapi/example.go
+huma.Register(humaAPI, huma.Operation{
+    OperationID: "example-list",
+    Method:      http.MethodGet,
+    Path:        "/api/examples",
+    // ...
+}, a.exampleList)
+```
+
+在 `cli_operations.go` 加投影：
+
+```go
+"example-list": {Name: "hive examples list", Audience: cliAudienceUser},
+```
+
+若确定只适合浏览器：
+
+```go
+"example-consent": browser("同意页必须由用户在浏览器交互完成，CLI 无法展示授权上下文"),
+```
+
+然后：
+
+```bash
+pnpm api:spec            # 重生成 OpenAPI（含 x-hive-reason）
+cd cli && go run . gen   # 重生成命令表
+pnpm lint:cli            # 结构 + 理由 + 生成漂移
+```
+
+## 门禁命令
+
+```bash
+pnpm lint:cli
+# = hive spec lint-cli
+# + cli TestGeneratedTableFresh / TestOpenAPICoverage
+```
+
+CI `.github/workflows/cli.yml` 已把 `hive spec lint-cli` 作为独立 step；本地也可以直接
+运行 `hive spec lint-cli` 查看所有 browser-only 例外及理由。
+
+## 例外评审标准
+
+- 登录/注册/改密/邮箱验证码/OAuth 同意等安全会话面：合法。
+- SSE/WebSocket 等浏览器实时通道：合法，但需给出 CLI 的替代查询方式。
+- 业务读写（邮件、Webmail、账号管理）：默认应暴露；确需延后时必须写明阶段
+  （例如 L5 对等）与前置条件，不能只写“控制台优先”。

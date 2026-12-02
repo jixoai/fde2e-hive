@@ -16,5 +16,11 @@
 ALTER TABLE mailboxes
   ADD COLUMN password_follows_hive boolean NOT NULL DEFAULT true;
 
+-- 存量邮箱已经设置过独立密码（password_set_at 非空）时不要静默覆盖为 Hive
+-- 密码，否则既有 IMAP 客户端会在下次登录后失效。新开通邮箱仍默认跟随。
+UPDATE mailboxes
+SET password_follows_hive = false
+WHERE password_set_at IS NOT NULL;
+
 -- +goose Down
 ALTER TABLE mailboxes DROP COLUMN IF EXISTS password_follows_hive;

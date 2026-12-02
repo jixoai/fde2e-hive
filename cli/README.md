@@ -583,6 +583,9 @@ go test ./... -race -count=1
    `hive spec check` 失败）→ `hive gen` 生成 `internal/cmd/operations_generated.go`，
    `hive gen --check` 字节漂移门进 CI；覆盖矩阵改为读生成表。旧 `openapi/hive.openapi.json`
    的删除随 TS CLI（`apps/cli`）退役（P6 发布后）。
+   **CLI 平价 lint**：新增 operation 默认必须暴露 CLI；browser-only 必须在
+   `cli_operations.go` 给出 ≥20 字理由（OpenAPI `x-hive-reason`）。运行
+   `pnpm lint:cli` / `hive spec lint-cli`；规则与示例见 `docs/cli-parity.md`。
 4. **已完成** 发布：单包 `fde2e-hive`（六平台二进制 + 零依赖启动器），npm OIDC trusted
    publishing 发布；见「发布」节。runner 走 self-hosted 池（`BUILD_POOL`）。
    首次发布＝`git tag v0.1.0 && git push origin v0.1.0`（`cli/npm/package.json` 版本须先对齐）。
