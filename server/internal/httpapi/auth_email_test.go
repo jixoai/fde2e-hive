@@ -44,12 +44,17 @@ var sixDigitCode = regexp.MustCompile(`\b\d{6}\b`)
 
 func (f *fakeSystemMailer) lastCode(t *testing.T) string {
 	t.Helper()
+	return f.codeAt(t, f.count()-1)
+}
+
+func (f *fakeSystemMailer) codeAt(t *testing.T, index int) string {
+	t.Helper()
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if len(f.messages) == 0 {
-		t.Fatal("no system mail delivered")
+	if index < 0 || index >= len(f.messages) {
+		t.Fatalf("system mail index %d out of range (%d messages)", index, len(f.messages))
 	}
-	msg := f.messages[len(f.messages)-1]
+	msg := f.messages[index]
 	matches := sixDigitCode.FindAllString(msg.Text, -1)
 	if len(matches) == 0 {
 		t.Fatalf("delivered message has no 6-digit code: %q", msg.Text)
@@ -220,6 +225,194 @@ func TestEmailCodeLogin(t *testing.T) {
 	}
 	if got := decode(t, limited.body)["code"]; got != "E_RATE_LIMITED" {
 		t.Errorf("limited error = %v, want E_RATE_LIMITED", got)
+	}
+}
+
+func TestEmailCodeStartConcurrentLimitIsAtomic(t *testing.T) {
+	pool := requireDatabase(t)
+	mailer := &fakeSystemMailer{}
+	env := newMailerEnv(t, pool, mailer)
+	suffix := randomSuffix(t)
+	username := "cc" + suffix
+	accountID := seedAccount(t, pool, accountSeed{Username: username, Password: "concurrent password 123"})
+	email := username + "@fde2e.com"
+	seedAccountEmail(t, pool, accountID, email, "mailbox", true)
+
+	const requests = 25
+	statuses := make(chan int, requests)
+	var wg sync.WaitGroup
+	for i := 0; i < requests; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			req, err := http.NewRequest(http.MethodPost, env.server.URL+"/api/auth/email/start",
+				strings.NewReader(fmt.Sprintf(`{"email":%q}`, email)))
+			if err != nil {
+				statuses <- 0
+				return
+			}
+			req.Header.Set("Content-Type", "application/json")
+			resp, err := env.client.Do(req)
+			if err != nil {
+				statuses <- 0
+				return
+			}
+			_ = resp.Body.Close()
+			statuses <- resp.StatusCode
+		}()
+	}
+	wg.Wait()
+	close(statuses)
+
+	accepted, limited := 0, 0
+	for status := range statuses {
+		switch status {
+		case http.StatusAccepted:
+			accepted++
+		case http.StatusTooManyRequests:
+			limited++
+		}
+	}
+	if accepted != 5 || limited != requests-5 {
+		t.Fatalf("concurrent starts accepted=%d limited=%d, want 5/%d", accepted, limited, requests-5)
+	}
+	if rows := countRows(t, pool, `SELECT count(*) FROM email_login_codes WHERE address = $1`, email); rows != 5 {
+		t.Errorf("stored codes = %d, want 5", rows)
+	}
+	if live := countRows(t, pool, `SELECT count(*) FROM email_login_codes WHERE address = $1 AND consumed_at IS NULL`, email); live != 1 {
+		t.Errorf("live codes = %d, want 1", live)
+	}
+}
+
+func TestEmailCodeRotationInvalidatesOlderAndPasswordChangeClearsCodes(t *testing.T) {
+	pool := requireDatabase(t)
+	mailer := &fakeSystemMailer{}
+	env := newMailerEnv(t, pool, mailer)
+	suffix := randomSuffix(t)
+	username := "rot" + suffix
+	oldPassword := "rotation password 123"
+	newPassword := "rotation password 456"
+	accountID := seedAccount(t, pool, accountSeed{Username: username, Password: oldPassword})
+	email := username + "@fde2e.com"
+	seedAccountEmail(t, pool, accountID, email, "mailbox", true)
+
+	start := env.do(t, http.MethodPost, "/api/auth/email/start", fmt.Sprintf(`{"email":%q}`, email), nil)
+	if start.status != http.StatusAccepted {
+		t.Fatalf("first start status = %d", start.status)
+	}
+	code1 := mailer.codeAt(t, 0)
+	start = env.do(t, http.MethodPost, "/api/auth/email/start", fmt.Sprintf(`{"email":%q}`, email), nil)
+	if start.status != http.StatusAccepted {
+		t.Fatalf("second start status = %d", start.status)
+	}
+	code2 := mailer.codeAt(t, 1)
+
+	// The second start invalidates the first code.
+	replay := env.do(t, http.MethodPost, "/api/auth/email/verify",
+		fmt.Sprintf(`{"email":%q,"code":%q}`, email, code1), nil)
+	if replay.status != http.StatusUnauthorized {
+		t.Fatalf("old code after second start = %d, want 401 (body %s)", replay.status, replay.body)
+	}
+	verify := env.do(t, http.MethodPost, "/api/auth/email/verify",
+		fmt.Sprintf(`{"email":%q,"code":%q}`, email, code2), nil)
+	if verify.status != http.StatusOK {
+		t.Fatalf("latest code status = %d, want 200 (body %s)", verify.status, verify.body)
+	}
+
+	// A password change must burn any code issued before it.
+	start = env.do(t, http.MethodPost, "/api/auth/email/start", fmt.Sprintf(`{"email":%q}`, email), nil)
+	if start.status != http.StatusAccepted {
+		t.Fatalf("post-login start status = %d", start.status)
+	}
+	code3 := mailer.lastCode(t)
+	change := env.do(t, http.MethodPost, "/api/auth/password",
+		fmt.Sprintf(`{"oldPassword":%q,"newPassword":%q}`, oldPassword, newPassword), nil)
+	if change.status != http.StatusOK {
+		t.Fatalf("password change status = %d, want 200 (body %s)", change.status, change.body)
+	}
+	after := env.do(t, http.MethodPost, "/api/auth/email/verify",
+		fmt.Sprintf(`{"email":%q,"code":%q}`, email, code3), nil)
+	if after.status != http.StatusUnauthorized {
+		t.Fatalf("pre-change code after password change = %d, want 401 (body %s)", after.status, after.body)
+	}
+}
+
+func TestAdminResetInitialPasswordClearsEmailCodes(t *testing.T) {
+	pool := requireDatabase(t)
+	mailer := &fakeSystemMailer{}
+	env := newMailerEnv(t, pool, mailer)
+	suffix := randomSuffix(t)
+	adminUsername := "adm" + suffix
+	seedAdminAccount(t, pool, adminUsername, "admin reset password 123")
+	loginOK(t, env, adminUsername, "admin reset password 123")
+
+	targetUsername := "trg" + suffix
+	targetID := seedAccount(t, pool, accountSeed{Username: targetUsername, Password: "target reset password 123"})
+	email := targetUsername + "@fde2e.com"
+	seedAccountEmail(t, pool, targetID, email, "mailbox", true)
+
+	start := env.do(t, http.MethodPost, "/api/auth/email/start", fmt.Sprintf(`{"email":%q}`, email), nil)
+	if start.status != http.StatusAccepted {
+		t.Fatalf("start status = %d", start.status)
+	}
+	code := mailer.lastCode(t)
+	reset := env.do(t, http.MethodPost, "/api/admin/accounts/"+targetID+"/reset-initial-password", "", nil)
+	if reset.status != http.StatusOK {
+		t.Fatalf("admin reset status = %d, want 200 (body %s)", reset.status, reset.body)
+	}
+	after := env.do(t, http.MethodPost, "/api/auth/email/verify",
+		fmt.Sprintf(`{"email":%q,"code":%q}`, email, code), nil)
+	if after.status != http.StatusUnauthorized {
+		t.Fatalf("OTP after admin reset = %d, want 401 (body %s)", after.status, after.body)
+	}
+}
+
+func TestLoginConcurrentFailureDoesNotLeakIdentifierExistence(t *testing.T) {
+	pool := requireDatabase(t)
+	env := newTestEnv(t, pool, nil)
+	suffix := randomSuffix(t)
+	username := "obf" + suffix
+	seedAccount(t, pool, accountSeed{Username: username, Password: "real obfuscated password 123"})
+
+	run := func(identifier string) []int {
+		const requests = 6
+		statuses := make(chan int, requests)
+		var wg sync.WaitGroup
+		for i := 0; i < requests; i++ {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				req, err := http.NewRequest(http.MethodPost, env.server.URL+"/api/auth/login",
+					strings.NewReader(fmt.Sprintf(`{"identifier":%q,"password":"wrong password"}`, identifier)))
+				if err != nil {
+					statuses <- 0
+					return
+				}
+				req.Header.Set("Content-Type", "application/json")
+				resp, err := env.client.Do(req)
+				if err != nil {
+					statuses <- 0
+					return
+				}
+				_ = resp.Body.Close()
+				statuses <- resp.StatusCode
+			}()
+		}
+		wg.Wait()
+		close(statuses)
+		out := make([]int, 0, requests)
+		for status := range statuses {
+			out = append(out, status)
+		}
+		return out
+	}
+
+	known := run(username)
+	unknown := run("missing" + suffix)
+	for _, status := range append(known, unknown...) {
+		if status != http.StatusUnauthorized {
+			t.Fatalf("concurrent wrong-password statuses known=%v unknown=%v, want all 401", known, unknown)
+		}
 	}
 }
 

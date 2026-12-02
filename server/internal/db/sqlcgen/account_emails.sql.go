@@ -26,6 +26,31 @@ func (q *Queries) ConsumeEmailLoginCode(ctx context.Context, id string) (int64, 
 	return result.RowsAffected(), nil
 }
 
+const consumeEmailLoginCodesForAccount = `-- name: ConsumeEmailLoginCodesForAccount :execrows
+UPDATE email_login_codes
+SET consumed_at = now()
+WHERE consumed_at IS NULL
+  AND (
+    account_id = $1::text::uuid
+    OR (
+      account_id IS NULL
+      AND address IN (
+        SELECT address FROM account_emails
+        WHERE account_id = $1::text::uuid
+      )
+    )
+  )
+`
+
+// 密码轮换必须吊销该账号所有未使用的邮箱验证码（含绑定前写入的未知地址行）。
+func (q *Queries) ConsumeEmailLoginCodesForAccount(ctx context.Context, accountID string) (int64, error) {
+	result, err := q.db.Exec(ctx, consumeEmailLoginCodesForAccount, accountID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const countRecentEmailCodes = `-- name: CountRecentEmailCodes :one
 SELECT count(*)::int AS count
 FROM email_login_codes
@@ -466,7 +491,8 @@ type InsertEmailLoginCodeParams struct {
 	UserAgent *string            `json:"user_agent"`
 }
 
-// 原子限额：超过 5 次/小时/邮箱+IP 时不插入、返回 0 行（handler 映射 429）。
+// 原子限额：调用方必须先在同一事务内 LockEmailCodeAddress；超过 5 次/小时/邮箱+IP
+// 时不插入、返回 0 行（handler 映射 429）。
 func (q *Queries) InsertEmailLoginCode(ctx context.Context, arg InsertEmailLoginCodeParams) (string, error) {
 	row := q.db.QueryRow(ctx, insertEmailLoginCode,
 		arg.AccountID,
@@ -480,6 +506,28 @@ func (q *Queries) InsertEmailLoginCode(ctx context.Context, arg InsertEmailLogin
 	var id string
 	err := row.Scan(&id)
 	return id, err
+}
+
+const invalidateEmailLoginCodes = `-- name: InvalidateEmailLoginCodes :execrows
+UPDATE email_login_codes
+SET consumed_at = now()
+WHERE address = $1::text
+  AND purpose = $2::text
+  AND consumed_at IS NULL
+`
+
+type InvalidateEmailLoginCodesParams struct {
+	Address string `json:"address"`
+	Purpose string `json:"purpose"`
+}
+
+// 新码发出/成功兑换时，旧码立即失效，避免早先泄露的 OTP 被重放。
+func (q *Queries) InvalidateEmailLoginCodes(ctx context.Context, arg InvalidateEmailLoginCodesParams) (int64, error) {
+	result, err := q.db.Exec(ctx, invalidateEmailLoginCodes, arg.Address, arg.Purpose)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const listAccountEmails = `-- name: ListAccountEmails :many
@@ -586,6 +634,16 @@ func (q *Queries) ListAccountEmailsAll(ctx context.Context, accountID string) ([
 		return nil, err
 	}
 	return items, nil
+}
+
+const lockEmailCodeAddress = `-- name: LockEmailCodeAddress :exec
+SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))
+`
+
+// 串行化同一地址的验证码发送：count+insert 与旧码失效必须在同一事务内完成。
+func (q *Queries) LockEmailCodeAddress(ctx context.Context, address string) error {
+	_, err := q.db.Exec(ctx, lockEmailCodeAddress, address)
+	return err
 }
 
 const markAccountEmailVerified = `-- name: MarkAccountEmailVerified :exec

@@ -516,6 +516,11 @@ func (a *api) authFlowChangePassword(ctx context.Context, in *authFlowChangePass
 			}
 			return err
 		}
+		// A password rotation must also burn pending email login/reset codes;
+		// otherwise an OTP issued before the change survives it.
+		if _, err := q.ConsumeEmailLoginCodesForAccount(ctx, snap.AccountID); err != nil {
+			return err
+		}
 		revokedSessions, err = q.DeleteOtherSessionsByAccount(ctx, sqlcgen.DeleteOtherSessionsByAccountParams{
 			AccountID:     snap.AccountID,
 			KeepTokenHash: snap.TokenHash,

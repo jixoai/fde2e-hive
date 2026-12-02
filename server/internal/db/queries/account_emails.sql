@@ -145,8 +145,37 @@ WHERE address = sqlc.arg('address')::text
   AND ip IS NOT DISTINCT FROM sqlc.narg('ip')::text::inet
   AND created_at > now() - interval '1 hour';
 
+-- name: LockEmailCodeAddress :exec
+-- 串行化同一地址的验证码发送：count+insert 与旧码失效必须在同一事务内完成。
+SELECT pg_advisory_xact_lock(hashtextextended(sqlc.arg('address')::text, 0));
+
+-- name: InvalidateEmailLoginCodes :execrows
+-- 新码发出/成功兑换时，旧码立即失效，避免早先泄露的 OTP 被重放。
+UPDATE email_login_codes
+SET consumed_at = now()
+WHERE address = sqlc.arg('address')::text
+  AND purpose = sqlc.arg('purpose')::text
+  AND consumed_at IS NULL;
+
+-- name: ConsumeEmailLoginCodesForAccount :execrows
+-- 密码轮换必须吊销该账号所有未使用的邮箱验证码（含绑定前写入的未知地址行）。
+UPDATE email_login_codes
+SET consumed_at = now()
+WHERE consumed_at IS NULL
+  AND (
+    account_id = sqlc.arg('account_id')::text::uuid
+    OR (
+      account_id IS NULL
+      AND address IN (
+        SELECT address FROM account_emails
+        WHERE account_id = sqlc.arg('account_id')::text::uuid
+      )
+    )
+  );
+
 -- name: InsertEmailLoginCode :one
--- 原子限额：超过 5 次/小时/邮箱+IP 时不插入、返回 0 行（handler 映射 429）。
+-- 原子限额：调用方必须先在同一事务内 LockEmailCodeAddress；超过 5 次/小时/邮箱+IP
+-- 时不插入、返回 0 行（handler 映射 429）。
 INSERT INTO email_login_codes (account_id, address, purpose, code_hash, expires_at, ip, user_agent)
 SELECT
   sqlc.narg('account_id')::text::uuid,

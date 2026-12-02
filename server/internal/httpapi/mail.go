@@ -421,13 +421,11 @@ func (a *api) mailResetOwnPassword(ctx context.Context, in *mailResetPasswordInp
 		return nil, apierr.New(http.StatusForbidden, apierr.CodeForbidden, "工作邮箱能力未开通").
 			WithHint("账号缺少 mail.basic 能力").WithAction("请联系管理员")
 	}
-	select {
-	case a.passwordVerify <- struct{}{}:
-		defer func() { <-a.passwordVerify }()
-	default:
+	if err := a.acquirePasswordVerify(ctx); err != nil {
 		return nil, apierr.New(http.StatusTooManyRequests, apierr.CodeRateLimited, "密码校验繁忙").
 			WithHint("请稍后重试")
 	}
+	defer func() { <-a.passwordVerify }()
 	if allowed, _ := a.mail.BeginPasswordAttempt(snap.AccountID); !allowed {
 		return nil, apierr.New(http.StatusTooManyRequests, apierr.CodeRateLimited, "密码尝试次数过多").
 			WithHint("请稍后重试或联系管理员重置").WithAction("稍后再试")

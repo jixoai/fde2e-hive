@@ -339,6 +339,12 @@ services:
       HIVE_ADMIN_USERNAME: ${HIVE_ADMIN_USERNAME:-}
       HIVE_ADMIN_PASSWORD: ${HIVE_ADMIN_PASSWORD:-}
       HIVE_ADMIN_DISPLAY_NAME: ${HIVE_ADMIN_DISPLAY_NAME:-}
+      # 管理员重置密码时同步邮箱密码（password_follows_hive=true）。
+      MAIL_ENGINE_URL: ${MAIL_ENGINE_URL:-http://stalwart:8080}
+      MAIL_ADMIN_USER: ${MAIL_ADMIN_USER:-admin@fde2e.com}
+      MAIL_ADMIN_PASSWORD: ${MAIL_ADMIN_PASSWORD:-}
+      MAIL_DOMAIN: ${MAIL_DOMAIN:-fde2e.com}
+      MAIL_HOSTNAME: ${MAIL_HOSTNAME:-mail.fde2e.com}
       LOG_LEVEL: ${LOG_LEVEL:-info}
     command: ["admin", "set-password"]
     mem_limit: 64m

@@ -491,6 +491,34 @@ func seedActiveMailbox(t *testing.T, pool *pgxpool.Pool, svc *mail.Service, acco
 	return mailbox
 }
 
+func TestAdminResetInitialPasswordSyncsFollowMailbox(t *testing.T) {
+	pool := requireDatabase(t)
+	svc, engine := newMailTestService(pool)
+	env := newTestEnv(t, pool, func(cfg *httpapi.Config) { cfg.Mail = svc })
+	suffix := randomSuffix(t)
+	adminName := "mra" + suffix
+	seedAdminAccount(t, pool, adminName, "admin mail sync password 123")
+	loginOK(t, env, adminName, "admin mail sync password 123")
+
+	targetName := "mrt" + suffix
+	oldPassword := "old follow password 123"
+	targetID := seedAccount(t, pool, accountSeed{Username: targetName, Password: oldPassword})
+	providerID := "provider-" + suffix
+	seedActiveMailbox(t, pool, svc, targetID, providerID)
+	if err := engine.SetAccountPassword(context.Background(), providerID, oldPassword); err != nil {
+		t.Fatalf("prime engine password: %v", err)
+	}
+
+	res := env.do(t, http.MethodPost, "/api/admin/accounts/"+targetID+"/reset-initial-password", "", nil)
+	body := assertStatus(t, res, http.StatusOK)
+	newPassword := stringField(t, body, "initialPassword")
+	if newPassword == "" || newPassword == oldPassword {
+		t.Fatalf("unexpected reset password")
+	}
+	// The old Hive password must not remain valid for Webmail/IMAP.
+	waitForEnginePassword(t, engine, providerID, newPassword)
+}
+
 func waitForEnginePassword(t *testing.T, engine *fakeMailEngine, providerID, want string) {
 	t.Helper()
 	deadline := time.Now().Add(5 * time.Second)

@@ -302,6 +302,19 @@ func SyncAdmin(ctx context.Context, pool *pgxpool.Pool, in SyncAdminInput) (Sync
 				return SyncAdminResult{}, fmt.Errorf("revoke admin API tokens: %w", err)
 			}
 			result.APITokensRevoked = tokensTag.RowsAffected()
+			// Pending email OTPs are credentials too.
+			if _, err := tx.Exec(ctx, `
+				UPDATE email_login_codes
+				SET consumed_at = now()
+				WHERE consumed_at IS NULL
+				  AND (
+				    account_id = $1::uuid
+				    OR (account_id IS NULL AND address IN (
+				      SELECT address FROM account_emails WHERE account_id = $1::uuid
+				    ))
+				  )`, result.AccountID); err != nil {
+				return SyncAdminResult{}, fmt.Errorf("invalidate admin email codes: %w", err)
+			}
 			result.PasswordReset = true
 
 			if err := writeAdminAudit(ctx, tx, result.AccountID, "password.reset",

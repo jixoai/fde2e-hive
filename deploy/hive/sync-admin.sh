@@ -249,7 +249,7 @@ if [ ! -s "$PWFILE" ]; then
 fi
 PW=$(cat "$PWFILE")
 json_escape() { printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g'; }
-BODY=$(printf '{"username":"%s","password":"%s"}' "$(json_escape "$USER")" "$(json_escape "$PW")")
+BODY=$(printf '{"identifier":"%s","password":"%s"}' "$(json_escape "$USER")" "$(json_escape "$PW")")
 RESP="$WORK/login-resp.$$"
 JAR="$WORK/login-jar.$$"
 CODE=$(printf '%s' "$BODY" | curl -sS --max-time 20 -o "$RESP" -w '%{http_code}' \

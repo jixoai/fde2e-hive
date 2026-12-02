@@ -116,8 +116,10 @@ func (a *api) login(ctx context.Context, in *loginInput) (*loginOutput, error) {
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		// Equalize timing with the found-account path so identifier existence
-		// is not observable through response latency.
-		a.verifyDummyPassword(in.Body.Password)
+		// is not observable through response latency or a busy 429.
+		if verifyErr := a.verifyDummyPassword(ctx, in.Body.Password); errors.Is(verifyErr, errPasswordVerifyBusy) {
+			return nil, passwordVerifyBusyError()
+		}
 		if auditErr := a.auditLoginFailure(ctx, nil, ident.normalized, ident.via, "invalid_credentials", meta); auditErr != nil {
 			return nil, auditErr
 		}
@@ -127,10 +129,9 @@ func (a *api) login(ctx context.Context, in *loginInput) (*loginOutput, error) {
 		return nil, internalError(a.logger, "load account for login", err)
 	}
 
-	valid, verifyErr := a.verifyPassword(in.Body.Password, row.PasswordHash)
+	valid, verifyErr := a.verifyPassword(ctx, in.Body.Password, row.PasswordHash)
 	if errors.Is(verifyErr, errPasswordVerifyBusy) {
-		return nil, apierr.New(http.StatusTooManyRequests, apierr.CodeRateLimited, "登录请求过于频繁，请稍后再试").
-			WithAction("请稍后再试")
+		return nil, passwordVerifyBusyError()
 	}
 	if verifyErr != nil {
 		a.logger.Error("stored password hash is malformed", "error", verifyErr, "account_id", row.ID)
@@ -242,25 +243,44 @@ func (a *api) enforceLoginRateLimit(ctx context.Context, identifier string, meta
 }
 
 // verifyDummyPassword burns the same argon2 parameters as a real verification
-// so an unknown identifier cannot be distinguished by latency.
-func (a *api) verifyDummyPassword(password string) {
-	select {
-	case a.passwordVerify <- struct{}{}:
-		defer func() { <-a.passwordVerify }()
-	default:
-		return
+// so an unknown identifier cannot be distinguished by latency or a busy
+// response. It waits for the same bounded slot as a known identifier.
+func (a *api) verifyDummyPassword(ctx context.Context, password string) error {
+	if err := a.acquirePasswordVerify(ctx); err != nil {
+		return err
 	}
+	defer func() { <-a.passwordVerify }()
 	_, _ = auth.VerifyPassword(dummyPasswordHash(), password)
+	return nil
 }
 
-func (a *api) verifyPassword(password, encoded string) (bool, error) {
+func (a *api) verifyPassword(ctx context.Context, password, encoded string) (bool, error) {
+	if err := a.acquirePasswordVerify(ctx); err != nil {
+		return false, err
+	}
+	defer func() { <-a.passwordVerify }()
+	return auth.VerifyPassword(encoded, password)
+}
+
+// acquirePasswordVerify serialises argon2 in the 48 MiB API container. The
+// wait is bounded so a flood cannot pin request goroutines forever, and both
+// known and unknown identifiers receive the same busy response.
+func (a *api) acquirePasswordVerify(ctx context.Context) error {
+	timer := time.NewTimer(10 * time.Second)
+	defer timer.Stop()
 	select {
 	case a.passwordVerify <- struct{}{}:
-		defer func() { <-a.passwordVerify }()
-	default:
-		return false, errPasswordVerifyBusy
+		return nil
+	case <-ctx.Done():
+		return errPasswordVerifyBusy
+	case <-timer.C:
+		return errPasswordVerifyBusy
 	}
-	return auth.VerifyPassword(encoded, password)
+}
+
+func passwordVerifyBusyError() *apierr.Error {
+	return apierr.New(http.StatusTooManyRequests, apierr.CodeRateLimited, "登录请求过于频繁，请稍后再试").
+		WithAction("请稍后再试")
 }
 
 // auditLoginFailure writes login.fail with the caller's transaction-free

@@ -502,6 +502,11 @@ func (a *api) adminResetInitialPassword(ctx context.Context, in *adminResetIniti
 		if _, err := q.DeleteSessionsByAccount(ctx, id); err != nil {
 			return err
 		}
+		// Pending email OTPs are credentials too; burn them in the same
+		// transaction so a pre-reset code cannot mint a new session.
+		if _, err := q.ConsumeEmailLoginCodesForAccount(ctx, id); err != nil {
+			return err
+		}
 		revokedTokens, err = q.RevokeAllAPITokensForAccount(ctx, id)
 		if err != nil {
 			return err
@@ -522,6 +527,12 @@ func (a *api) adminResetInitialPassword(ctx context.Context, in *adminResetIniti
 	})
 	if err != nil {
 		return nil, a.writeAccountFailure(err, "reset initial password")
+	}
+
+	// The mailbox follows Hive: rotate the engine password now so the old Hive
+	// password cannot keep working over Webmail/IMAP after an admin reset.
+	if a.mail != nil && a.mail.Enabled() && !a.syncMailboxPasswordNow(ctx, id, snap.Account.Username, password) {
+		a.logger.Warn("admin password reset: mailbox password sync skipped or failed", "account_id", id)
 	}
 
 	return &adminResetInitialPasswordOutput{Body: adminResetInitialPasswordResponse{

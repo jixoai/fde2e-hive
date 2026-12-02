@@ -199,7 +199,25 @@ func (a *api) emailCodeStart(ctx context.Context, rawEmail, purpose string) (*em
 	}
 	codeHash := a.hashEmailCode(purpose, email, code)
 
-	_, err = a.queries.InsertEmailLoginCode(ctx, sqlcgen.InsertEmailLoginCodeParams{
+	// Serialise count+insert for this address and invalidate older codes in the
+	// same transaction. Without the advisory lock, concurrent starts all pass
+	// the hourly count and leave multiple replayable codes behind.
+	tx, err := a.pool.Begin(ctx)
+	if err != nil {
+		return nil, internalError(a.logger, "begin email code transaction", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	qtx := a.queries.WithTx(tx)
+	if err := qtx.LockEmailCodeAddress(ctx, email); err != nil {
+		return nil, internalError(a.logger, "lock email code address", err)
+	}
+	if _, err := qtx.InvalidateEmailLoginCodes(ctx, sqlcgen.InvalidateEmailLoginCodesParams{
+		Address: email,
+		Purpose: purpose,
+	}); err != nil {
+		return nil, internalError(a.logger, "invalidate previous email codes", err)
+	}
+	_, err = qtx.InsertEmailLoginCode(ctx, sqlcgen.InsertEmailLoginCodeParams{
 		AccountID: accountID,
 		Address:   email,
 		Purpose:   purpose,
@@ -209,6 +227,11 @@ func (a *api) emailCodeStart(ctx context.Context, rawEmail, purpose string) (*em
 		UserAgent: meta.UserAgent,
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
+		// Release the advisory lock/connection before the audit write: doing
+		// the audit while holding a pool connection can exhaust the pool under
+		// a concurrent burst. The invalidation rolls back, so a code issued
+		// earlier in the hour stays usable.
+		_ = tx.Rollback(ctx)
 		if auditErr := a.auditEmailEvent(ctx, nil, "email.code.rate_limited", accountID, email, purpose, "rate_limited", meta, nil); auditErr != nil {
 			return nil, auditErr
 		}
@@ -217,6 +240,9 @@ func (a *api) emailCodeStart(ctx context.Context, rawEmail, purpose string) (*em
 	}
 	if err != nil {
 		return nil, internalError(a.logger, "insert email login code", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, internalError(a.logger, "commit email login code", err)
 	}
 
 	delivered := false
@@ -353,6 +379,14 @@ func (a *api) authEmailVerify(ctx context.Context, in *emailVerifyInput) (*email
 	}
 	if consumed == 0 {
 		return nil, a.emailVerifyFailure(ctx, nil, email, emailCodePurposeLogin, "replayed", meta)
+	}
+	// A successful login burns every outstanding login code for this address,
+	// not just the newest one.
+	if _, err := qtx.InvalidateEmailLoginCodes(ctx, sqlcgen.InvalidateEmailLoginCodesParams{
+		Address: email,
+		Purpose: emailCodePurposeLogin,
+	}); err != nil {
+		return nil, internalError(a.logger, "invalidate older email login codes", err)
 	}
 	if err := qtx.MarkAccountEmailVerified(ctx, current.ID); err != nil {
 		return nil, internalError(a.logger, "mark email verified", err)
@@ -491,6 +525,11 @@ func (a *api) authPasswordEmailVerify(ctx context.Context, in *passwordEmailVeri
 	}
 	if consumed == 0 {
 		return nil, a.passwordResetFailure(ctx, email, "replayed", meta)
+	}
+	// Rotating the password invalidates every outstanding code for this
+	// account (login and reset), including older codes issued before the reset.
+	if _, err := qtx.ConsumeEmailLoginCodesForAccount(ctx, current.AccountID); err != nil {
+		return nil, internalError(a.logger, "invalidate email codes after password reset", err)
 	}
 	if _, err := qtx.UpdatePassword(ctx, sqlcgen.UpdatePasswordParams{
 		AccountID:    current.AccountID,
