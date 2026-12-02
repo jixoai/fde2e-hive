@@ -235,6 +235,24 @@ DEPLOY_OK=1
 REMOTE
 
 echo "== public smoke =="
-code() { curl -s -o /dev/null -w '%{http_code}' "$@"; }
-echo "home=$(code https://hive.fde2e.com/) login=$(code https://hive.fde2e.com/login) healthz=$(code https://hive.fde2e.com/healthz)"
+# 本机 curl 在部分代理/TLS 栈下会对 hive.fde2e.com 返回 000；用 Python 的
+# OpenSSL 栈做公网探测，避免把本地 curl 假阴性当成部署失败。
+code() {
+  python3 - "$1" <<'PY'
+import sys, urllib.request
+try:
+    with urllib.request.urlopen(sys.argv[1], timeout=10) as response:
+        print(response.status)
+except Exception:
+    print("000")
+PY
+}
+home=$(code https://hive.fde2e.com/)
+login=$(code https://hive.fde2e.com/login)
+healthz=$(code https://hive.fde2e.com/healthz)
+echo "home=$home login=$login healthz=$healthz"
+[ "$home" = 200 ] && [ "$login" = 200 ] && [ "$healthz" = 200 ] || {
+  echo "public smoke failed" >&2
+  exit 1
+}
 echo "DONE tag=$TAG"
