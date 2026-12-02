@@ -21,12 +21,17 @@ WWW=/opt/1panel/apps/openresty/openresty/www/hive/web
 TAG=${HIVE_TAG:-go-$(date +%Y%m%d%H%M)}
 REPO_ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 SKIP_WEB=0
+SKIP_BUILD=0
 ENV_FILE_OVERRIDE=""
 
 while [ $# -gt 0 ]; do
   case "$1" in
     --skip-web)
       SKIP_WEB=1
+      shift
+      ;;
+    --skip-build)
+      SKIP_BUILD=1
       shift
       ;;
     --env-file)
@@ -90,13 +95,14 @@ bash "$REPO_ROOT/scripts/hive-env-check" --env-file "$ENV_FILE" --quiet
 rssh 'sudo -n docker ps --format "{{.Names}}" | grep -q fde2e-hive-pg' || { echo "production pg not running"; exit 1; }
 
 echo "== build (linux/amd64) =="
-cd "$REPO_ROOT/server"
-CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w -X main.version=$TAG" -o /tmp/hive-linux ./cmd/hive
-CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o /tmp/hive-worker-linux ./cmd/hive-worker
-mkdir -p /tmp/hive-image-ctx
-cp /tmp/hive-linux /tmp/hive-image-ctx/hive
-cp /tmp/hive-worker-linux /tmp/hive-image-ctx/hive-worker
-cat > /tmp/hive-image-ctx/Dockerfile <<'EOF'
+if [ "$SKIP_BUILD" = 0 ]; then
+  cd "$REPO_ROOT/server"
+  CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w -X main.version=$TAG" -o /tmp/hive-linux ./cmd/hive
+  CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o /tmp/hive-worker-linux ./cmd/hive-worker
+  mkdir -p /tmp/hive-image-ctx
+  cp /tmp/hive-linux /tmp/hive-image-ctx/hive
+  cp /tmp/hive-worker-linux /tmp/hive-image-ctx/hive-worker
+  cat > /tmp/hive-image-ctx/Dockerfile <<'EOF'
 FROM gcr.io/distroless/static-debian12:nonroot
 COPY hive /usr/local/bin/hive
 COPY hive-worker /usr/local/bin/hive-worker
@@ -105,7 +111,11 @@ EXPOSE 8804 8805 8807 3479/tcp 3479/udp
 ENTRYPOINT ["/usr/local/bin/hive"]
 CMD ["serve"]
 EOF
-(cd /tmp/hive-image-ctx && docker build --platform linux/amd64 -t "fde2e/hive:$TAG" .)
+  (cd /tmp/hive-image-ctx && docker build --platform linux/amd64 -t "fde2e/hive:$TAG" .)
+else
+  echo "skip docker build (--skip-build); expecting fde2e/hive:$TAG to exist locally"
+  docker image inspect "fde2e/hive:$TAG" >/dev/null
+fi
 
 if [ "$SKIP_WEB" = 0 ]; then
   echo "== build web =="
