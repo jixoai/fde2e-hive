@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>Hive · OIDC Back-Channel Logout 验收</title>
+<style>
+  :root { color-scheme: light; --ink:#16181d; --muted:#5b6472; --line:#e3e7ee; --bg:#f6f8fb; --card:#fff; --ok:#0f7b4f; --warn:#9a6700; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:15px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"PingFang SC","Hiragino Sans GB",sans-serif; }
+  main { max-width:1080px; margin:0 auto; padding:40px 24px 80px; }
+  h1 { font-size:30px; line-height:1.2; margin:0 0 8px; letter-spacing:-.02em; }
+  h2 { font-size:20px; margin:40px 0 12px; }
+  p.lead { color:var(--muted); margin:0 0 24px; }
+  .meta { display:flex; flex-wrap:wrap; gap:8px 20px; color:var(--muted); font-size:13px; margin-bottom:28px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:20px; }
+  table { width:100%; border-collapse:collapse; font-size:14px; }
+  th,td { text-align:left; vertical-align:top; padding:10px 12px; border-bottom:1px solid var(--line); }
+  th { color:var(--muted); font-weight:600; font-size:12px; text-transform:uppercase; letter-spacing:.06em; }
+  tr:last-child td { border-bottom:0; }
+  .pass { color:var(--ok); font-weight:600; }
+  .pending { color:var(--warn); font-weight:600; }
+  .facts { display:grid; grid-template-columns:repeat(auto-fit,minmax(220px,1fr)); gap:12px; }
+  .fact { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:14px 16px; }
+  .fact b { display:block; font-size:20px; letter-spacing:-.01em; }
+  .fact span { color:var(--muted); font-size:13px; }
+  figure { margin:0 0 24px; background:var(--card); border:1px solid var(--line); border-radius:14px; overflow:hidden; }
+  figure img { display:block; width:100%; height:auto; }
+  figcaption { padding:12px 16px; color:var(--muted); font-size:13px; }
+  .missing { padding:20px; background:#fff4f4; border:1px solid #f3c2c2; border-radius:12px; color:#a12b2b; }
+  code { font:13px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace; background:#eef1f6; padding:1px 5px; border-radius:5px; }
+  .note { border-left:3px solid #d0d7e2; padding:2px 0 2px 14px; color:var(--muted); }
+</style>
+</head>
+<body>
+<main>
+  <p style="color:#5b6472;font-size:13px;letter-spacing:.08em;text-transform:uppercase">FDE2E Hive · 验收报告</p>
+  <h1>OIDC Back-Channel Logout</h1>
+  <p class="lead">账号停用、改密、撤销授权与浏览器登出时，向已授权 RP 异步投递签名的 logout_token。</p>
+  <div class="meta">
+    <span>日期 2026-12-04</span>
+    <span>子仓提交 <code>0730737</code></span>
+    <span>生产 tag <code>go-202612040300</code></span>
+    <span>OpenSpec <code>feat-hive-oidc-backchannel-logout</code></span>
+  </div>
+
+  <div class="facts">
+    <div class="fact"><b>2</b><span>discovery 标志上线</span></div>
+    <div class="fact"><b>5</b><span>触发点：登出/停用/改密/重置/撤销</span></div>
+    <div class="fact"><b>4</b><span>总尝试次数（首次 + 3 次重试）</span></div>
+    <div class="fact"><b>0</b><span>审计中的 token 明文</span></div>
+  </div>
+
+  <h2>契约核对</h2>
+  <div class="card">
+    <table>
+      <thead><tr><th>契约项</th><th>验证方式</th><th>结果</th><th>状态</th></tr></thead>
+      <tbody><tr><td>discovery 声明</td><td><code>GET https://hive.fde2e.com/.well-known/openid-configuration</code></td><td>backchannel_logout_supported=true；backchannel_logout_session_supported=true</td><td><span class="pass">PASS</span></td></tr>
+<tr><td>client 配置</td><td><code>PATCH /api/admin/oauth/clients/echo-web</code></td><td>https://echo.fde2e.com/v1/auth/oidc/hive/backchannel-logout</td><td><span class="pass">PASS</span></td></tr>
+<tr><td>停用账号通知</td><td><code>集成测试 TestBackchannelLogoutOnAdminBan</code></td><td>mock RP 收到 aud=echo-web、sub=账号、无 sid、含 events 的 logout_token</td><td><span class="pass">PASS</span></td></tr>
+<tr><td>登出携带 sid</td><td><code>集成测试 TestBackchannelLogoutCarriesSessionID</code></td><td>ID token 的 sid 与 logout_token 的 sid 完全一致</td><td><span class="pass">PASS</span></td></tr>
+<tr><td>签名与 claims</td><td><code>单测 TestSignLogoutTokenClaims</code></td><td>kid 非空、typ=logout+jwt、iss/aud/iat/jti/sub/sid/events、无 nonce</td><td><span class="pass">PASS</span></td></tr>
+<tr><td>重试与 4xx</td><td><code>单测 TestBackchannelDeliveryRetriesServerErrors / StopsOn4xx / ExhaustsAttempts</code></td><td>5xx 重试至 3 次、4xx 单次即停、总尝试 4 次</td><td><span class="pass">PASS</span></td></tr>
+<tr><td>非法 URI</td><td><code>单测 TestValidateBackchannelLogoutURI + DB CHECK</code></td><td>非 HTTPS、userinfo、fragment 均拒绝</td><td><span class="pass">PASS</span></td></tr>
+<tr><td>私网保护</td><td><code>netguard 单测 + 出站 DialControl</code></td><td>回环/私网/CGNAT/文档网段拒绝</td><td><span class="pass">PASS</span></td></tr>
+<tr><td>审计</td><td><code>oauth.backchannel_logout</code></td><td>仅 clientId/status/attempts/httpStatus，无 token/URI</td><td><span class="pass">PASS</span></td></tr>
+<tr><td>Echo 真实端点</td><td><code>POST https://echo.fde2e.com/v1/auth/oidc/hive/backchannel-logout</code></td><td>当前 404（Echo 接收端未部署）</td><td><span class="pending">PENDING</span></td></tr></tbody>
+    </table>
+  </div>
+
+  <h2>测试与发布</h2>
+  <div class="card">
+    <table>
+      <thead><tr><th>项目</th><th>命令</th><th>结果</th></tr></thead>
+      <tbody><tr><td>server 全量测试</td><td><code>TEST_DATABASE_URL=…/hive_test_bc go test ./...</code></td><td>全部包 ok；httpapi 17.5s</td></tr>
+<tr><td>go vet</td><td><code>go vet ./...</code></td><td>无输出</td></tr>
+<tr><td>契约漂移</td><td><code>go run ./cmd/hive spec check</code></td><td>spec check: OK</td></tr>
+<tr><td>CLI 测试</td><td><code>cd cli && go test ./...</code></td><td>全部包 ok</td></tr>
+<tr><td>前端类型/测试</td><td><code>pnpm --filter @fde2e-hive/web typecheck && test</code></td><td>543 tests passed</td></tr>
+<tr><td>生产部署</td><td><code>HIVE_TAG=go-202612040300 deploy/hive/deploy-go.sh</code></td><td>api=200 site=200 healthz=200；schema version 21</td></tr></tbody>
+    </table>
+  </div>
+
+  <h2>生产截图</h2>
+  <figure><img src="shots/oidc-clients-list-1440.png" alt="OIDC 应用列表：echo-web 已配置后台登出通知" loading="lazy"/><figcaption>OIDC 应用列表：echo-web 已配置后台登出通知</figcaption></figure>
+  <figure><img src="shots/oidc-wizard-backchannel-1440.png" alt="注册向导第二步：后台登出通知（仅 HTTPS）" loading="lazy"/><figcaption>注册向导第二步：后台登出通知（仅 HTTPS）</figcaption></figure>
+  <figure><img src="shots/oidc-echo-web-detail-1440.png" alt="echo-web 详情：backchannel_logout_uri 精确指向 Echo 端点" loading="lazy"/><figcaption>echo-web 详情：backchannel_logout_uri 精确指向 Echo 端点</figcaption></figure>
+
+  <h2>待办</h2>
+  <p class="note">Echo 接收端部署后，用测试账号执行真实停用/登出 E2E，确认 ≤5 分钟内 401 并回登录页；届时关闭 <code>jixoai/fde2e-hive#3</code> 并归档本 change。</p>
+</main>
+</body>
+</html>
