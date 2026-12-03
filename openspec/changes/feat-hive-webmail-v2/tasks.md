@@ -52,7 +52,11 @@
     生产实测连续上传第 12 次起 429。
 - [x] 4.4 SSE 会话复检：每 30s 用 session hash 复查，登出/封禁/过期即关闭流
 - [x] 4.5 同源 scheme 比较：Origin 的 scheme 必须与请求 scheme（信任代理的 X-Forwarded-Proto）一致
-- [ ] 4.2 性能：首屏、列表分页、附件、SSE 重连；内存不超限
+- [x] 4.2 性能：首屏、列表分页、附件、SSE 重连；内存不超限
   - 2026-12-04 生产（经 SSH 隧道 + 同 commit dist）：first-paint 32–52ms、FCP 96–108ms、
-    `/mail` 列表可见 898–901ms、390/1440 无横向溢出；API 容器 15.6 MB。附件/SSE 重连待补。
+    `/mail` 列表可见 898–901ms、390/1440 无横向溢出；API 容器 15.6 MB。
+  - 2026-12-04 03:10 生产补测附件/SSE（SSH SOCKS5，真实 TLS+BFF）：列表 25 封 TTFB 344ms；
+    1 MiB 附件上传 TTFB 1332ms、下载 TTFB 663ms/total 952ms；SSE 首次 TTFB 240ms、
+    重连 TTFB 450ms（`retry:3000`）；API 10.0 MB、宿主 available 742 MB。
+    数据：`.agents/reports/hive/webmail-acceptance/perf-attachments-sse.json`。
 - [x] 4.3 回滚演练（SnappyMail 127.0.0.1:8808 保留；vhost pre-deploy 备份）：feature flag 切回 SnappyMail；无数据丢失
