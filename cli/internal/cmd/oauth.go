@@ -385,7 +385,40 @@ func newOAuthClientsRotateSecretCommand(a *App) *cobra.Command {
 func newOAuthConsentsCommand(a *App) *cobra.Command {
 	command := &cobra.Command{
 		Use:   "consents",
-		Short: "撤销当前账号授予第三方客户端的 OIDC 授权",
+		Short: "查看/撤销当前账号授予第三方客户端的 OIDC 授权",
+	}
+	list := &cobra.Command{
+		Use:   "list",
+		Short: "列出已授权应用（GET /api/oauth/consents）",
+		Args:  noArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			auth, err := a.requireAuth()
+			if err != nil {
+				return err
+			}
+			value, err := a.callAPI(cmd.Context(), auth.Client, http.MethodGet, "/api/oauth/consents", nil)
+			if err != nil {
+				return err
+			}
+			items, _ := objectOf(value)["items"].([]any)
+			return a.renderValue(auth.Resolved, value, "table", func() error {
+				rows := make([][]string, 0, len(items))
+				for _, item := range items {
+					consent := objectOf(item)
+					rows = append(rows, []string{
+						output.Field(consent, "clientId"),
+						output.Field(consent, "clientName"),
+						strings.Join(stringSliceField(consent, "scopes"), " "),
+						output.Field(consent, "grantedAt"),
+					})
+				}
+				if len(rows) == 0 {
+					fmt.Fprintln(a.Out, "（当前账号还没有授权任何 OIDC 应用）")
+					return nil
+				}
+				return output.Table(a.Out, []string{"CLIENT_ID", "NAME", "SCOPES", "GRANTED_AT"}, rows)
+			})
+		},
 	}
 	var yes bool
 	revoke := &cobra.Command{
@@ -416,7 +449,7 @@ func newOAuthConsentsCommand(a *App) *cobra.Command {
 		},
 	}
 	addYesFlag(revoke, &yes)
-	command.AddCommand(revoke)
+	command.AddCommand(list, revoke)
 	return command
 }
 

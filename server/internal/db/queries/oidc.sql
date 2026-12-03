@@ -366,6 +366,18 @@ WHERE c.account_id = sqlc.arg('account_id')::text::uuid
   AND c.client_id = sqlc.arg('client_id')::text
   AND c.revoked_at IS NULL;
 
+-- name: ListActiveOIDCConsentsByAccount :many
+SELECT c.client_id,
+       cl.name AS client_name,
+       c.scopes,
+       c.created_at,
+       c.updated_at
+FROM oidc_consents c
+JOIN oidc_clients cl ON cl.client_id = c.client_id
+WHERE c.account_id = sqlc.arg('account_id')::text::uuid
+  AND c.revoked_at IS NULL
+ORDER BY c.updated_at DESC, c.client_id;
+
 -- name: UpsertOIDCConsent :exec
 INSERT INTO oidc_consents (account_id, client_id, scopes)
 VALUES (

@@ -411,6 +411,16 @@ func registerOIDCAdminClients(humaAPI huma.API, a *api) {
 	}, a.oidcClientRotateSecret)
 
 	huma.Register(humaAPI, huma.Operation{
+		OperationID: "oauth-consents-list",
+		Method:      http.MethodGet,
+		Path:        "/api/oauth/consents",
+		Summary:     "列出当前账号的 OIDC 授权",
+		Description: "只返回当前账号 active 的授权应用（client 名称、scopes、授权时间），不含 secret/token。",
+		Tags:        []string{"oidc"},
+		Errors:      []int{401, 403, 500, 503},
+	}, a.oidcConsentsList)
+
+	huma.Register(humaAPI, huma.Operation{
 		OperationID: "oauth-consent-revoke",
 		Method:      http.MethodDelete,
 		Path:        "/api/oauth/consents/{clientId}",
@@ -419,6 +429,50 @@ func registerOIDCAdminClients(humaAPI huma.API, a *api) {
 		Tags:        []string{"oidc"},
 		Errors:      []int{401, 404, 500, 503},
 	}, a.oidcConsentRevoke)
+}
+
+type oauthConsentItemDTO struct {
+	ClientID   string    `json:"clientId"`
+	ClientName string    `json:"clientName"`
+	Scopes     []string  `json:"scopes"`
+	GrantedAt  time.Time `json:"grantedAt"`
+	UpdatedAt  time.Time `json:"updatedAt"`
+}
+
+type oauthConsentsListOutput struct {
+	Body struct {
+		Items []oauthConsentItemDTO `json:"items"`
+	}
+}
+
+func (a *api) oidcConsentsList(ctx context.Context, _ *struct{}) (*oauthConsentsListOutput, error) {
+	if _, err := a.oidcProviderOrErr(); err != nil {
+		return nil, err
+	}
+	snap, apiErr := requireSession(ctx)
+	if apiErr != nil {
+		return nil, apiErr
+	}
+	if apiErr := requireScope(ctx, "account:read"); apiErr != nil {
+		return nil, apiErr
+	}
+	rows, listErr := a.queries.ListActiveOIDCConsentsByAccount(ctx, snap.AccountID)
+	if listErr != nil {
+		return nil, internalError(a.logger, "list oidc consents", listErr)
+	}
+	items := make([]oauthConsentItemDTO, 0, len(rows))
+	for _, row := range rows {
+		items = append(items, oauthConsentItemDTO{
+			ClientID:   row.ClientID,
+			ClientName: row.ClientName,
+			Scopes:     append([]string(nil), row.Scopes...),
+			GrantedAt:  row.CreatedAt.Time,
+			UpdatedAt:  row.UpdatedAt.Time,
+		})
+	}
+	out := &oauthConsentsListOutput{}
+	out.Body.Items = items
+	return out, nil
 }
 
 func (a *api) oidcClientsList(ctx context.Context, _ *struct{}) (*oidcClientsListOutput, error) {

@@ -1294,3 +1294,52 @@ func TestOIDCPromptLoginAndMaxAge(t *testing.T) {
 		}
 	})
 }
+
+func TestOIDCConsentsListOwnOnly(t *testing.T) {
+	pool := requireDatabase(t)
+	env := newOIDCEnv(t, pool)
+	suffix := randomSuffix(t)
+	username := "oidcconsent" + suffix
+	accountID := seedAccount(t, pool, accountSeed{Username: username, Password: "oidc consent password 123"})
+	seedPrimaryEmail(t, pool, accountID, username+"@fde2e.com", true)
+	client := seedOIDCClient(t, pool, "public", "https://echo.example.com/consent-list")
+	otherUsername := "oidcother" + suffix
+	otherID := seedAccount(t, pool, accountSeed{Username: otherUsername, Password: "oidc other password 123"})
+
+	for _, row := range []struct{ account, scopes string }{
+		{accountID, "{openid,profile,email}"},
+		{otherID, "{openid}"},
+	} {
+		if _, err := pool.Exec(context.Background(), `
+			INSERT INTO oidc_consents (account_id, client_id, scopes)
+			VALUES ($1::text::uuid, $2, $3::text[])`, row.account, client.ClientID, row.scopes); err != nil {
+			t.Fatalf("seed consent: %v", err)
+		}
+	}
+	if res := env.login(t, username, "oidc consent password 123"); res.status != http.StatusOK {
+		t.Fatalf("login status = %d", res.status)
+	}
+	res := env.do(t, http.MethodGet, "/api/oauth/consents", "", nil)
+	if res.status != http.StatusOK {
+		t.Fatalf("consents list status = %d, body %s", res.status, res.body)
+	}
+	body := decode(t, res.body)
+	items := arrayField(t, body, "items")
+	if len(items) != 1 {
+		t.Fatalf("items = %d, want only the caller's consent", len(items))
+	}
+	item := items[0].(map[string]any)
+	if item["clientId"] != client.ClientID {
+		t.Errorf("clientId = %v, want %s", item["clientId"], client.ClientID)
+	}
+	if strings.Contains(strings.ToLower(string(res.body)), "secret") {
+		t.Errorf("consent list leaked a secret field: %s", res.body)
+	}
+
+	token := "hive_pat_consents_" + suffix
+	seedPAT(t, pool, accountID, token, "{account:read}")
+	res = env.doToken(t, http.MethodGet, "/api/oauth/consents", "", token)
+	if res.status != http.StatusOK {
+		t.Fatalf("PAT consents list status = %d, body %s", res.status, res.body)
+	}
+}

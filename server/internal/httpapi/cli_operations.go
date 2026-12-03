@@ -164,6 +164,7 @@ var cliOperations = map[string]cliOperation{
 	// machine credential (CLI/PAT) must never mint a user's grant.
 	"oauth-consent-get":    browser(reasonOAuthConsent),
 	"oauth-consent-decide": browser(reasonOAuthConsent),
+	"oauth-consents-list":  {Name: "hive oauth consents list", Audience: cliAudienceUser},
 	"oauth-consent-revoke": {Name: "hive oauth consents revoke", Audience: cliAudienceUser, Destructive: true},
 
 	// mail (console-first; CLI projection intentionally deferred)

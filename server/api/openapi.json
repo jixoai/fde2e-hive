@@ -4328,6 +4328,60 @@
         ],
         "type": "object"
       },
+      "OauthConsentItemDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "clientId": {
+            "type": "string"
+          },
+          "clientName": {
+            "type": "string"
+          },
+          "grantedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "scopes": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "updatedAt": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "clientId",
+          "clientName",
+          "scopes",
+          "grantedAt",
+          "updatedAt"
+        ],
+        "type": "object"
+      },
+      "OauthConsentsListOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/OauthConsentItemDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
       "OidcClientDTO": {
         "additionalProperties": false,
         "properties": {
@@ -15392,6 +15446,71 @@
         "x-hive-audience": "browser",
         "x-hive-destructive": false,
         "x-hive-reason": "OAuth 授权同意是用户本人在浏览器中的安全决定，机器凭据不得代签用户授权"
+      }
+    },
+    "/api/oauth/consents": {
+      "get": {
+        "description": "只返回当前账号 active 的授权应用（client 名称、scopes、授权时间），不含 secret/token。",
+        "operationId": "oauth-consents-list",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OauthConsentsListOutputBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "列出当前账号的 OIDC 授权",
+        "tags": [
+          "oidc"
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": false,
+        "x-hive-name": "hive oauth consents list"
       }
     },
     "/api/oauth/consents/{clientId}": {

@@ -775,6 +775,53 @@ func (q *Queries) ListActiveOIDCConsents(ctx context.Context, accountID string) 
 	return items, nil
 }
 
+const listActiveOIDCConsentsByAccount = `-- name: ListActiveOIDCConsentsByAccount :many
+SELECT c.client_id,
+       cl.name AS client_name,
+       c.scopes,
+       c.created_at,
+       c.updated_at
+FROM oidc_consents c
+JOIN oidc_clients cl ON cl.client_id = c.client_id
+WHERE c.account_id = $1::text::uuid
+  AND c.revoked_at IS NULL
+ORDER BY c.updated_at DESC, c.client_id
+`
+
+type ListActiveOIDCConsentsByAccountRow struct {
+	ClientID   string             `json:"client_id"`
+	ClientName string             `json:"client_name"`
+	Scopes     []string           `json:"scopes"`
+	CreatedAt  pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt  pgtype.Timestamptz `json:"updated_at"`
+}
+
+func (q *Queries) ListActiveOIDCConsentsByAccount(ctx context.Context, accountID string) ([]ListActiveOIDCConsentsByAccountRow, error) {
+	rows, err := q.db.Query(ctx, listActiveOIDCConsentsByAccount, accountID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListActiveOIDCConsentsByAccountRow
+	for rows.Next() {
+		var i ListActiveOIDCConsentsByAccountRow
+		if err := rows.Scan(
+			&i.ClientID,
+			&i.ClientName,
+			&i.Scopes,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listOIDCClients = `-- name: ListOIDCClients :many
 
 SELECT

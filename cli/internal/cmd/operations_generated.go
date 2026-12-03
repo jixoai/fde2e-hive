@@ -52,6 +52,7 @@ var generatedOperations = []generatedOperation{
 	{Key: "GET /api/mail/webmail/mailboxes", OperationID: "webmail-mailboxes-list", Command: "", Audience: "browser", Destructive: false},
 	{Key: "GET /api/mail/webmail/session", OperationID: "webmail-session-get", Command: "", Audience: "browser", Destructive: false},
 	{Key: "GET /api/oauth/consent/{requestId}", OperationID: "oauth-consent-get", Command: "", Audience: "browser", Destructive: false},
+	{Key: "GET /api/oauth/consents", OperationID: "oauth-consents-list", Command: "hive oauth consents list", Audience: "user", Destructive: false},
 	{Key: "GET /api/overview", OperationID: "overview-get", Command: "hive overview", Audience: "user", Destructive: false},
 	{Key: "GET /api/tokens", OperationID: "security-tokens-list", Command: "hive tokens list", Audience: "user", Destructive: false},
 	{Key: "GET /api/tunnels", OperationID: "tunnels-list", Command: "hive tunnels list", Audience: "user", Destructive: false},
