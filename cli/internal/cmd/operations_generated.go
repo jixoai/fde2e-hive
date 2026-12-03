@@ -49,6 +49,7 @@ var generatedOperations = []generatedOperation{
 	{Key: "GET /api/mail/webmail/emails/{id}", OperationID: "webmail-email-get", Command: "", Audience: "browser", Destructive: false},
 	{Key: "GET /api/mail/webmail/events", OperationID: "webmail-events", Command: "", Audience: "browser", Destructive: false},
 	{Key: "GET /api/mail/webmail/identities", OperationID: "webmail-identities-list", Command: "", Audience: "browser", Destructive: false},
+	{Key: "GET /api/mail/webmail/images", OperationID: "webmail-image-proxy", Command: "", Audience: "browser", Destructive: false},
 	{Key: "GET /api/mail/webmail/mailboxes", OperationID: "webmail-mailboxes-list", Command: "", Audience: "browser", Destructive: false},
 	{Key: "GET /api/mail/webmail/session", OperationID: "webmail-session-get", Command: "", Audience: "browser", Destructive: false},
 	{Key: "GET /api/oauth/consent/{requestId}", OperationID: "oauth-consent-get", Command: "", Audience: "browser", Destructive: false},

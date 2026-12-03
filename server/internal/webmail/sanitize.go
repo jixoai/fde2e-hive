@@ -19,6 +19,9 @@ type SanitizeOptions struct {
 	// AllowRemoteImages keeps remote http(s) <img src> instead of replacing it
 	// with data-blocked-src. It must only be set after an explicit user opt-in.
 	AllowRemoteImages bool
+	// RemoteImageProxy rewrites a validated remote image URL to the same-origin
+	// BFF proxy. When set, remote images never reach the browser directly.
+	RemoteImageProxy func(string) (string, bool)
 }
 
 // SanitizeHTML applies a strict allowlist to engine-provided email HTML.
@@ -41,7 +44,11 @@ func SanitizeHTML(src string, rewriteCID func(cid string) (string, bool), opts S
 	if body == nil {
 		body = doc
 	}
-	s := &sanitizer{rewriteCID: rewriteCID, allowRemoteImages: opts.AllowRemoteImages}
+	s := &sanitizer{
+		rewriteCID:        rewriteCID,
+		allowRemoteImages: opts.AllowRemoteImages,
+		remoteImageProxy:  opts.RemoteImageProxy,
+	}
 	var out strings.Builder
 	for child := body.FirstChild; child != nil; child = child.NextSibling {
 		s.walk(&out, child)
@@ -52,6 +59,7 @@ func SanitizeHTML(src string, rewriteCID func(cid string) (string, bool), opts S
 type sanitizer struct {
 	rewriteCID        func(string) (string, bool)
 	allowRemoteImages bool
+	remoteImageProxy  func(string) (string, bool)
 	blockedImages     int
 }
 
@@ -240,9 +248,19 @@ func (s *sanitizer) writeImageSrc(out *strings.Builder, raw string) {
 	}
 	if s.allowRemoteImages {
 		if cleaned, ok := safeURL(value, false); ok {
-			writeAttr(out, "src", cleaned)
-			writeAttr(out, "referrerpolicy", "no-referrer")
-			return
+			if s.remoteImageProxy != nil {
+				if proxied, ok := s.remoteImageProxy(cleaned); ok && proxied != "" {
+					writeAttr(out, "src", proxied)
+					writeAttr(out, "referrerpolicy", "no-referrer")
+					return
+				}
+			} else {
+				// Fallback for callers that intentionally do not proxy (tests /
+				// non-browser consumers). Production always supplies a proxy.
+				writeAttr(out, "src", cleaned)
+				writeAttr(out, "referrerpolicy", "no-referrer")
+				return
+			}
 		}
 	}
 	s.blockedImages++

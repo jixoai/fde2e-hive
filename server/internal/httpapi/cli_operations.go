@@ -194,6 +194,7 @@ var cliOperations = map[string]cliOperation{
 	"webmail-attachments-upload": browser(reasonWebmailBrowser),
 	"webmail-attachment-get":     browser(reasonWebmailBrowser),
 	"webmail-events":             browser(reasonWebmailSSE),
+	"webmail-image-proxy":        browser(reasonWebmailBrowser),
 	"webmail-identities-list":    browser(reasonWebmailBrowser),
 }
 

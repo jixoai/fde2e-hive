@@ -244,8 +244,11 @@ func TestWebmailReadKeywordsMove(t *testing.T) {
 	}
 	optedIn := decode(t, res.body)
 	optedHTML, _ := optedIn["html"].(string)
-	if !strings.Contains(optedHTML, ` src="https://tracker.example/p.gif"`) {
-		t.Errorf("remote image not kept after opt-in: %s", optedHTML)
+	if !strings.Contains(optedHTML, ` src="/api/mail/webmail/images?url=https%3A%2F%2Ftracker.example%2Fp.gif"`) {
+		t.Errorf("remote image was not rewritten to the BFF proxy: %s", optedHTML)
+	}
+	if strings.Contains(optedHTML, ` src="https://tracker.example`) {
+		t.Errorf("opted-in HTML still points at the remote origin: %s", optedHTML)
 	}
 	optedRemote, _ := optedIn["remoteImages"].(map[string]any)
 	if optedRemote["allowed"] != true || optedRemote["blockedCount"].(float64) != 0 {
@@ -755,7 +758,12 @@ func TestWebmailRejectsMachineCredentials(t *testing.T) {
 	token := "hive_pat_webmail_" + suffix
 	seedPAT(t, pool, accountID, token, "{account:read}")
 
-	for _, path := range []string{"/api/mail/webmail/session", "/api/mail/webmail/mailboxes", "/api/mail/me"} {
+	for _, path := range []string{
+		"/api/mail/webmail/session",
+		"/api/mail/webmail/mailboxes",
+		"/api/mail/webmail/images?url=https%3A%2F%2Fexample.com%2Fx.png",
+		"/api/mail/me",
+	} {
 		res := env.doToken(t, http.MethodGet, path, "", token)
 		if res.status != http.StatusForbidden {
 			t.Fatalf("%s status = %d, want 403 (body %s)", path, res.status, res.body)

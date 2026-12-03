@@ -302,7 +302,12 @@ func (s *Service) Email(ctx context.Context, mb *mail.Mailbox, id string, allowR
 			return "", false
 		}
 		return attachmentURL(blobID, cid, "", true), true
-	}, SanitizeOptions{AllowRemoteImages: allowRemoteImages})
+	}, SanitizeOptions{
+		AllowRemoteImages: allowRemoteImages,
+		RemoteImageProxy: func(raw string) (string, bool) {
+			return "/api/mail/webmail/images?url=" + url.QueryEscape(raw), true
+		},
+	})
 
 	return &EmailDetail{
 		ID:            email.ID,

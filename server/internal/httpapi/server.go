@@ -121,6 +121,8 @@ type api struct {
 	// shared JMAP/upload worker pool (review P2).
 	webmailSendLimiter   *oidcRateLimiter
 	webmailUploadLimiter *oidcRateLimiter
+	webmailImageLimiter  *oidcRateLimiter
+	webmailImageSem      chan struct{}
 
 	// protected is derived from the registered operations after wiring, so a
 	// new /api/* endpoint is session-gated by default.
@@ -175,6 +177,11 @@ func NewHandler(cfg Config, pool *pgxpool.Pool, logger *slog.Logger) http.Handle
 		// nginx body limit still bound each individual request.
 		a.webmailSendLimiter = newOIDCRateLimiter(30, 10)
 		a.webmailUploadLimiter = newOIDCRateLimiter(20, 10)
+		// Remote images are read-only but can be numerous; 120/min per account
+		// keeps a mail with many trackers from becoming a proxy amplifier.
+		a.webmailImageLimiter = newOIDCRateLimiter(120, 30)
+		// Two concurrent 8 MiB images keep peak memory under the 48 MiB cap.
+		a.webmailImageSem = make(chan struct{}, 2)
 	}
 
 	router := chi.NewMux()

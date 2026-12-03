@@ -140,6 +140,25 @@ func registerWebmail(humaAPI huma.API, a *api) {
 	}, a.webmailAttachment)
 
 	huma.Register(humaAPI, huma.Operation{
+		OperationID: "webmail-image-proxy",
+		Method:      http.MethodGet,
+		Path:        "/api/mail/webmail/images",
+		Summary:     "Webmail 远程图片代理",
+		Description: "用户显式加载远程图片后，由 BFF 以当前登录会话拉取并返回图片。只允许公网 http(s) 80/443、图片 MIME 白名单，限制 10s/10MiB；拒绝私网/环回/元数据地址与非法重定向。",
+		Tags:        []string{"mail", "webmail"},
+		Middlewares: noStore,
+		Errors:      []int{400, 401, 403, 404, 409, 429, 502, 503},
+		Responses: map[string]*huma.Response{
+			"200": {
+				Description: "图片字节流",
+				Content: map[string]*huma.MediaType{
+					"image/*": {Schema: &huma.Schema{Type: huma.TypeString, Format: "binary"}},
+				},
+			},
+		},
+	}, a.webmailImage)
+
+	huma.Register(humaAPI, huma.Operation{
 		OperationID: "webmail-events",
 		Method:      http.MethodGet,
 		Path:        "/api/mail/webmail/events",
@@ -256,6 +275,10 @@ type webmailUploadOutput struct {
 	Body webmail.UploadResult
 }
 
+type webmailImageInput struct {
+	URL string `query:"url" maxLength:"2048" doc:"远程图片绝对 http(s) URL；由服务端二次校验"`
+}
+
 type webmailAttachmentInput struct {
 	BlobID string `query:"blobId" required:"true" maxLength:"256"`
 	Name   string `query:"name" maxLength:"255"`
@@ -332,6 +355,42 @@ func (a *api) webmailEmail(ctx context.Context, in *webmailEmailInput) (*webmail
 		return nil, a.webmailError("webmail email", err)
 	}
 	return &webmailEmailOutput{Body: *detail}, nil
+}
+
+func (a *api) webmailImage(ctx context.Context, in *webmailImageInput) (*huma.StreamResponse, error) {
+	if _, apiErr := a.webmailMailbox(ctx); apiErr != nil {
+		return nil, apiErr
+	}
+	if apiErr, wait := a.webmailRateLimit(ctx, a.webmailImageLimiter, "加载远程图片"); apiErr != nil {
+		return nil, huma.ErrorWithHeaders(apiErr, http.Header{"Retry-After": {strconv.Itoa(int(wait.Seconds()))}})
+	}
+	if a.webmailImageSem != nil {
+		select {
+		case a.webmailImageSem <- struct{}{}:
+			defer func() { <-a.webmailImageSem }()
+		case <-ctx.Done():
+			return nil, apierr.New(http.StatusServiceUnavailable, apierr.CodeUnavailable, "图片代理繁忙，请稍后重试")
+		}
+	}
+	image, err := webmail.FetchRemoteImage(ctx, in.URL)
+	if err != nil {
+		if errors.Is(err, webmail.ErrRemoteImageRejected) {
+			return nil, apierr.New(http.StatusBadRequest, apierr.CodeWebmailInvalid, "图片地址不被允许或无法安全加载").
+				WithHint("仅支持公网 http(s) 图片，单张不超过 10 MiB").
+				WithAction("请检查图片地址后重试")
+		}
+		return nil, internalError(a.logger, "webmail image proxy", err)
+	}
+	return &huma.StreamResponse{Body: func(hctx huma.Context) {
+		hctx.SetHeader("Content-Type", image.ContentType)
+		hctx.SetHeader("Content-Length", strconv.Itoa(len(image.Data)))
+		hctx.SetHeader("Cache-Control", "private, max-age=300")
+		hctx.SetHeader("X-Content-Type-Options", "nosniff")
+		hctx.SetHeader("Referrer-Policy", "no-referrer")
+		hctx.SetHeader("Content-Security-Policy", "default-src 'none'; sandbox")
+		hctx.SetHeader("Cross-Origin-Resource-Policy", "same-origin")
+		_, _ = hctx.BodyWriter().Write(image.Data)
+	}}, nil
 }
 
 func (a *api) webmailKeywords(ctx context.Context, in *webmailKeywordsInput) (*webmailKeywordsOutput, error) {
