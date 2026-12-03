@@ -10,7 +10,7 @@
 import { useState } from "react";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useForm } from "react-hook-form";
-import { useLocation, useNavigate } from "react-router";
+import { Link, useLocation, useNavigate } from "react-router";
 import { z } from "zod";
 
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -155,7 +155,14 @@ export function LoginForm({ className, ...props }: React.ComponentProps<"div">) 
                     {...form.register("password")}
                   />
                   <FieldDescription id="password-hint">
-                    忘记密码？可切换到邮箱验证码登录，或联系管理员重置。
+                    忘记密码？{" "}
+                    <Link
+                      to="/forgot-password"
+                      className="text-foreground underline underline-offset-4 hover:text-primary"
+                    >
+                      使用邮箱验证码找回
+                    </Link>
+                    ，或切换到邮箱验证码登录。
                   </FieldDescription>
                   <FieldError
                     errors={form.formState.errors.password ? [form.formState.errors.password] : undefined}

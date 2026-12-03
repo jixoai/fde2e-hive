@@ -1,0 +1,29 @@
+# password-reset Specification
+
+## ADDED Requirements
+
+### Requirement: 邮箱验证码找回密码
+
+未登录用户 SHALL 能通过 `/forgot-password` 使用已绑定邮箱接收 6 位验证码并设置新密码。
+发送阶段 MUST 使用反枚举文案，不暴露邮箱是否绑定；新密码 MUST 为 10–128 位并要求二次确认。
+重置成功 MUST 回到登录页，服务端 MUST 吊销该账号旧会话与 API 令牌。
+
+#### Scenario: 邮箱已绑定
+
+- **WHEN** 用户输入已绑定邮箱并提交
+- **THEN** 页面提示“如果该邮箱已绑定账号，验证码已发送”，进入验证码步骤
+
+#### Scenario: 重置成功
+
+- **WHEN** 用户输入正确验证码与符合规则的新密码
+- **THEN** 密码更新、旧会话/令牌失效，页面回到 `/login`
+
+#### Scenario: 邮箱未绑定
+
+- **WHEN** 用户输入未绑定邮箱
+- **THEN** 页面仍显示同一成功文案，不暴露账号不存在
+
+#### Scenario: 密码不合规
+
+- **WHEN** 新密码少于 10 位或两次输入不一致
+- **THEN** 就地提示，不发起 verify 请求

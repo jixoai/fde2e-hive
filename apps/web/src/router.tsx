@@ -23,6 +23,7 @@ import {
   RequireAdmin,
   RequireAuth,
 } from "@/routes/guards";
+import { ForgotPasswordPage } from "@/routes/forgot-password-page";
 import { LoginPage } from "@/routes/login-page";
 import { OAuthConsentPage } from "@/routes/oauth-consent-page";
 import { RegisterPage } from "@/routes/register-page";
@@ -209,6 +210,14 @@ export const router = createBrowserRouter([
     element: (
       <RedirectIfAuthenticated>
         <LoginPage />
+      </RedirectIfAuthenticated>
+    ),
+  },
+  {
+    path: "/forgot-password",
+    element: (
+      <RedirectIfAuthenticated>
+        <ForgotPasswordPage />
       </RedirectIfAuthenticated>
     ),
   },

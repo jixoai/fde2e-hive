@@ -666,4 +666,19 @@ export function useRevokeOIDCConsent() {
   });
 }
 
+/** 找回密码：发送邮箱验证码（服务端始终 202，前端不判断邮箱存在性）。 */
+export function usePasswordEmailStart() {
+  return useMutation({
+    mutationFn: (email: string) => api.passwordEmailStart(email),
+  });
+}
+
+/** 找回密码：验证码 + 新密码；成功后旧会话/令牌由服务端吊销。 */
+export function usePasswordEmailVerify() {
+  return useMutation({
+    mutationFn: (input: { email: string; code: string; newPassword: string }) =>
+      api.passwordEmailVerify(input),
+  });
+}
+
 export type { InviteRegistration, RegistrationMode, RegistrationPolicy };
