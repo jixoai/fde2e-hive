@@ -92,7 +92,22 @@ function handler(options: Options = {}) {
     if (url.pathname === "/api/mail/webmail/session") return json(SESSION);
     if (url.pathname === "/api/mail/webmail/mailboxes") return json({ mailboxes: MAILBOXES });
     if (url.pathname === "/api/mail/webmail/identities") {
-      return json({ identities: [{ id: "identity-1", name: "陈屿", email: SESSION.address }] });
+      return json({
+        identities: [
+          {
+            id: "identity-1",
+            name: "陈屿",
+            email: SESSION.address,
+            textSignature: "\n-- \n陈屿 · FDE2E",
+          },
+          {
+            id: "identity-2",
+            name: "Hive Owner",
+            email: "owner@fde2e.com",
+            textSignature: "\n-- \nHive Owner",
+          },
+        ],
+      });
     }
     if (url.pathname === "/api/mail/webmail/emails") {
       if (options.emailsStatus) {
@@ -309,6 +324,32 @@ describe("Webmail /mail", () => {
     expect(sendCall).toBeTruthy();
     const headers = new Headers(initOf(sendCall as string).headers);
     expect(headers.get("Idempotency-Key")).toBeTruthy();
+  });
+
+  it("身份签名：新邮件默认带当前身份签名，发送携带 identityId", async () => {
+    const { calls, initOf } = mountApi(handler());
+    renderPage(<MailPage />, { route: "/mail" });
+
+    fireEvent.click(await screen.findByRole("button", { name: "写邮件" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(
+      (within(dialog).getByLabelText("正文") as HTMLTextAreaElement).value,
+    ).toContain("陈屿 · FDE2E");
+    expect(within(dialog).getByLabelText("发件身份")).toBeInTheDocument();
+
+    fireEvent.change(within(dialog).getByLabelText("收件人"), {
+      target: { value: "linwan@fde2e.com" },
+    });
+    fireEvent.change(within(dialog).getByLabelText("主题"), {
+      target: { value: "签名验证" },
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "发送" }));
+
+    expect(await within(dialog).findByRole("heading", { name: "邮件已发送" })).toBeInTheDocument();
+    const sendCall = calls.find((url) => url.startsWith("/api/mail/webmail/send"));
+    const body = JSON.parse(String(initOf(sendCall as string).body));
+    expect(body.identityId).toBe("identity-1");
+    expect(body.text).toContain("陈屿 · FDE2E");
   });
 
   it("批量：多选后标为已读并清空选择", async () => {

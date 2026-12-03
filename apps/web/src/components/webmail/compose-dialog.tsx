@@ -26,6 +26,13 @@ import {
 import { Field, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Item, ItemContent, ItemDescription, ItemTitle } from "@/components/ui/item";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { Spinner } from "@/components/ui/spinner";
 import { Textarea } from "@/components/ui/textarea";
 import { formatBytes } from "@/lib/format";
@@ -38,6 +45,7 @@ import {
   newIdempotencyKey,
   type WebmailApiError,
   type WebmailAttachment,
+  type WebmailIdentity,
   type WebmailSendInput,
   type WebmailSendResult,
 } from "@/lib/webmail-api";
@@ -51,6 +59,28 @@ import {
   type ComposeDraft,
   type ComposeMode,
 } from "./webmail-utils";
+
+function signatureOf(identity: WebmailIdentity | null): string {
+  return identity?.textSignature?.trim() ?? "";
+}
+
+function stripSignature(text: string, signature: string): string {
+  if (!signature) return text;
+  return text.endsWith(signature) ? text.slice(0, -signature.length).trimEnd() : text;
+}
+
+/** Put the signature above the quoted reply/forward block, below the new body. */
+function insertSignature(text: string, signature: string): string {
+  if (!signature) return text;
+  const lines = text.split("\n");
+  const quoteIndex = lines.findIndex(
+    (line) => line.startsWith(">") || line.startsWith("---------- 转发邮件"),
+  );
+  if (quoteIndex < 0) return `${text.trimEnd()}\n\n${signature}`;
+  const head = lines.slice(0, quoteIndex).join("\n").trimEnd();
+  const tail = lines.slice(quoteIndex).join("\n");
+  return `${head}\n\n${signature}\n\n${tail}`;
+}
 
 const MODE_TITLE: Record<ComposeMode, string> = {
   new: "新邮件",
@@ -82,17 +112,20 @@ export function ComposeDialog({
   open: boolean;
   draft: ComposeDraft;
   selfAddress: string;
-  identities: Array<{ id: string; name?: string | null; email: string }>;
+  identities: WebmailIdentity[];
   onOpenChange: (open: boolean) => void;
   onSent?: (result: WebmailSendResult, input: WebmailSendInput) => void;
   onViewSent?: () => void;
 }) {
+  const defaultIdentity =
+    identities.find((candidate) => candidate.email === selfAddress) ?? identities[0] ?? null;
+  const [identityId, setIdentityId] = useState(defaultIdentity?.id ?? "");
   const [mode, setMode] = useState<ComposeMode>(draft.mode);
   const [to, setTo] = useState(draft.to);
   const [cc, setCc] = useState(draft.cc);
   const [bcc, setBcc] = useState(draft.bcc);
   const [subject, setSubject] = useState(draft.subject);
-  const [text, setText] = useState(draft.text);
+  const [text, setText] = useState(() => insertSignature(draft.text, signatureOf(defaultIdentity)));
   const [showCopies, setShowCopies] = useState(Boolean(draft.cc || draft.bcc));
   const [attachments, setAttachments] = useState<WebmailAttachment[]>(draft.attachments);
   const [uploading, setUploading] = useState(false);
@@ -104,7 +137,7 @@ export function ComposeDialog({
   const send = useSendWebmailEmail();
   const upload = useUploadWebmailAttachment();
 
-  const identity = identities[0] ?? null;
+  const identity = identities.find((candidate) => candidate.id === identityId) ?? defaultIdentity;
   const totalAttachmentBytes = attachments.reduce((sum, attachment) => sum + attachment.size, 0);
 
   const resetForNew = () => {
@@ -114,13 +147,21 @@ export function ComposeDialog({
     setCc(next.cc);
     setBcc(next.bcc);
     setSubject(next.subject);
-    setText(next.text);
+    setText(insertSignature(next.text, signatureOf(identity)));
     setAttachments(next.attachments);
     setShowCopies(false);
     setAttachmentError(null);
     setSendError(null);
     setSent(null);
     setIdempotencyKey(newIdempotencyKey());
+  };
+
+  const switchIdentity = (nextID: string) => {
+    const next = identities.find((candidate) => candidate.id === nextID) ?? null;
+    setText((current) =>
+      insertSignature(stripSignature(current, signatureOf(identity)), signatureOf(next)),
+    );
+    setIdentityId(nextID);
   };
 
   const handleFiles = async (files: FileList | null) => {
@@ -176,6 +217,7 @@ export function ComposeDialog({
     }
 
     const input: WebmailSendInput = {
+      identityId: identity?.id,
       to: toList,
       cc: ccList.length > 0 ? ccList : undefined,
       bcc: bccList.length > 0 ? bccList : undefined,
@@ -240,7 +282,33 @@ export function ComposeDialog({
           <Badge variant="outline">
             纯文本
           </Badge>
-          {identity ? (
+          {identity && identities.length > 1 ? (
+            <span className="min-w-0 max-w-56">
+              <Select
+                value={identity.id}
+                items={identities.map((candidate) => ({
+                  value: candidate.id,
+                  label: candidate.email,
+                }))}
+                onValueChange={(value) => value !== null && switchIdentity(value)}
+              >
+                <SelectTrigger
+                  size="sm"
+                  aria-label="发件身份"
+                  className="border-none bg-transparent font-mono"
+                >
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {identities.map((candidate) => (
+                    <SelectItem key={candidate.id} value={candidate.id}>
+                      {candidate.email}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </span>
+          ) : identity ? (
             <span className="truncate font-mono text-xs text-muted-foreground">
               {identity.email}
             </span>

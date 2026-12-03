@@ -150,6 +150,8 @@ export type WebmailIdentity = {
   id: string;
   name?: string | null;
   email: string;
+  textSignature?: string | null;
+  htmlSignature?: string | null;
 };
 
 export type WebmailIdentitiesResponse = {
@@ -188,6 +190,7 @@ export type WebmailDeliveryStatus = Record<
 >;
 
 export type WebmailSendInput = {
+  identityId?: string;
   to: string[];
   cc?: string[];
   bcc?: string[];
@@ -560,7 +563,13 @@ export function normalizeIdentities(payload: unknown): WebmailIdentity[] {
       const id = asString(raw.id);
       const email = asString(raw.email);
       if (!id || !email) return null;
-      return { id, name: asString(raw.name), email };
+      return {
+        id,
+        name: asString(raw.name),
+        email,
+        textSignature: asString(raw.textSignature),
+        htmlSignature: asString(raw.htmlSignature),
+      };
     })
     .filter((identity): identity is WebmailIdentity => identity !== null);
 }
