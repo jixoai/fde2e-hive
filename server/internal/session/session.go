@@ -189,13 +189,22 @@ func (s Snapshot) HasScope(scope string) bool {
 // Lookup resolves a raw cookie token to a live session and its account.
 // It returns ErrInvalidSession when the token is absent, unknown or expired.
 func (m *Manager) Lookup(ctx context.Context, rawToken string) (Snapshot, error) {
-	if m.q == nil {
-		return Snapshot{}, ErrInvalidSession
-	}
 	if rawToken == "" || len(rawToken) > 128 {
 		return Snapshot{}, ErrInvalidSession
 	}
-	row, err := m.q.GetSessionByTokenHash(ctx, HashToken(rawToken))
+	return m.LookupByHash(ctx, HashToken(rawToken))
+}
+
+// LookupByHash resolves an already-hashed session token. Long-lived streams
+// (SSE) use it to re-check revocation/expiry without retaining the raw token.
+func (m *Manager) LookupByHash(ctx context.Context, tokenHash string) (Snapshot, error) {
+	if m.q == nil {
+		return Snapshot{}, ErrInvalidSession
+	}
+	if len(tokenHash) != 64 {
+		return Snapshot{}, ErrInvalidSession
+	}
+	row, err := m.q.GetSessionByTokenHash(ctx, tokenHash)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Snapshot{}, ErrInvalidSession
 	}

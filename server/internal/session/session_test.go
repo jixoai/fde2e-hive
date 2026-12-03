@@ -97,6 +97,12 @@ func TestLookupRejectsMalformedTokensWithoutDatabase(t *testing.T) {
 	if _, err := m.Lookup(t.Context(), strings.Repeat("x", 129)); err != ErrInvalidSession {
 		t.Errorf("Lookup with an oversized token = %v, want ErrInvalidSession", err)
 	}
+	if _, err := m.LookupByHash(t.Context(), ""); err != ErrInvalidSession {
+		t.Errorf("LookupByHash with an empty hash = %v, want ErrInvalidSession", err)
+	}
+	if _, err := m.LookupByHash(t.Context(), strings.Repeat("x", 63)); err != ErrInvalidSession {
+		t.Errorf("LookupByHash with a short hash = %v, want ErrInvalidSession", err)
+	}
 }
 
 func TestDefaultTTL(t *testing.T) {

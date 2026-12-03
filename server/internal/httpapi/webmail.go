@@ -512,6 +512,7 @@ func (a *api) webmailEvents(ctx context.Context, in *webmailEventsInput) (*huma.
 	if err != nil {
 		return nil, a.webmailError("webmail events", err)
 	}
+	snap, _ := SessionFromContext(ctx)
 	return &huma.StreamResponse{Body: func(hctx huma.Context) {
 		defer subscription.Close()
 		hctx.SetHeader("Content-Type", "text/event-stream; charset=utf-8")
@@ -528,6 +529,10 @@ func (a *api) webmailEvents(ctx context.Context, in *webmailEventsInput) (*huma.
 		flushWriter(writer)
 		ticker := time.NewTicker(20 * time.Second)
 		defer ticker.Stop()
+		// Long-lived streams must not outlive the browser session: re-check
+		// revocation/expiry every 30s and close as soon as it is gone.
+		sessionCheck := time.NewTicker(30 * time.Second)
+		defer sessionCheck.Stop()
 		for {
 			select {
 			case <-hctx.Context().Done():
@@ -545,6 +550,14 @@ func (a *api) webmailEvents(ctx context.Context, in *webmailEventsInput) (*huma.
 					return
 				}
 				flushWriter(writer)
+			case <-sessionCheck.C:
+				if snap.TokenHash == "" {
+					return
+				}
+				fresh, lookupErr := a.sessions.LookupByHash(hctx.Context(), snap.TokenHash)
+				if lookupErr != nil || fresh.AccountID != snap.AccountID || fresh.Account.Banned() {
+					return
+				}
 			}
 		}
 	}}, nil

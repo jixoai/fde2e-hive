@@ -37,8 +37,13 @@ HTML 正文 MUST 经过服务端 sanitize，客户端 MUST 在 sandbox iframe �
 ### Requirement: 实时与五态
 
 Webmail SHALL 使用 SSE/EventSource 推送新邮件与未读数变化，断线使用 changes 游标重连；
-MUST NOT 以 30 秒级轮询作为主通道。页面 MUST 覆盖加载/空/错误/权限不足/成功五态，
-375/390 宽度可用。
+MUST NOT 以 30 秒级轮询作为主通道。长连接 MUST 每 30 秒复查会话，登出/封禁/过期后立即关闭。
+页面 MUST 覆盖加载/空/错误/权限不足/成功五态，375/390 宽度可用。
+
+#### Scenario: 会话失效关闭 SSE
+
+- **WHEN** SSE 连接期间会话被登出、封禁或过期
+- **THEN** 最长 30 秒内连接关闭，不再推送后续邮件事件
 
 #### Scenario: 新邮件到达
 
