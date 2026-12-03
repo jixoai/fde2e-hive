@@ -91,6 +91,11 @@ export const queryKeys = {
 };
 
 function invalidateAuth(queryClient: QueryClient): void {
+  // Remove (not just invalidate) the session snapshot: after login the next
+  // route must start a fresh /auth/me request instead of briefly rendering the
+  // cached unauthenticated null and bouncing back to /login (OIDC authorize
+  // returnTo regression).
+  queryClient.removeQueries({ queryKey: queryKeys.me });
   void queryClient.invalidateQueries({ queryKey: queryKeys.auth });
 }
 

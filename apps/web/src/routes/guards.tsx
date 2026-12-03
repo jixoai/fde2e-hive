@@ -130,7 +130,7 @@ export function RedirectIfAuthenticated({ children }: { children: React.ReactNod
 export function RequireAuth({ children }: { children: React.ReactNode }) {
   const me = useMe();
   const location = useLocation();
-  if (me.isPending) return <FullPageLoading />;
+  if (me.isPending || (me.isFetching && !me.data)) return <FullPageLoading />;
   if (me.isError) return <ErrorScreen message={me.error instanceof Error ? me.error.message : "网络异常"} />;
   if (!me.data) {
     // 保留 query（/cli/authorize?port&state&challenge… 等授权回跳参数登录后仍需在场）
