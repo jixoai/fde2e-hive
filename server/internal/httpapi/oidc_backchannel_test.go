@@ -225,3 +225,65 @@ func TestBackchannelLogoutCarriesSessionID(t *testing.T) {
 		t.Errorf("logout sid = %q, want ID token sid %q", claims.SessionID, idClaims.Sid)
 	}
 }
+
+// TestBackchannelLogoutOnConsentRevoke covers the single-client path: the
+// consent row is deleted before delivery, so the notifier must resolve the
+// client directly and send a subject-wide logout.
+func TestBackchannelLogoutOnConsentRevoke(t *testing.T) {
+	pool := requireDatabase(t)
+	received := make(chan string, 1)
+	rp := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := r.ParseForm(); err != nil {
+			t.Errorf("parse backchannel form: %v", err)
+		}
+		select {
+		case received <- r.FormValue("logout_token"):
+		default:
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer rp.Close()
+
+	env := newOIDCEnvWith(t, pool, func(cfg *serveroidc.Config) {
+		cfg.BackchannelHTTPClient = rp.Client()
+	})
+	suffix := randomSuffix(t)
+	username := "bcrevoke" + suffix
+	password := "backchannel revoke password 123"
+	accountID := seedAccount(t, pool, accountSeed{Username: username, Password: password})
+	client := seedOIDCClient(t, pool, "public", "https://echo.example.com/callback")
+	if _, err := pool.Exec(context.Background(),
+		`UPDATE oidc_clients SET backchannel_logout_uri = $1 WHERE client_id = $2`,
+		rp.URL+"/v1/auth/oidc/hive/backchannel-logout", client.ClientID); err != nil {
+		t.Fatalf("set backchannel uri: %v", err)
+	}
+	q := sqlcgen.New(pool)
+	if err := q.UpsertOIDCConsent(context.Background(), sqlcgen.UpsertOIDCConsentParams{
+		AccountID: accountID,
+		ClientID:  client.ClientID,
+		Scopes:    []string{"openid", "profile"},
+	}); err != nil {
+		t.Fatalf("seed consent: %v", err)
+	}
+	loginOK(t, env.testEnv, username, password)
+
+	res := env.do(t, http.MethodDelete, "/api/oauth/consents/"+client.ClientID, "", nil)
+	assertStatus(t, res, http.StatusOK)
+
+	var token string
+	select {
+	case token = <-received:
+	case <-time.After(10 * time.Second):
+		t.Fatal("RP did not receive a logout_token within 10s")
+	}
+	claims := decodeLogoutToken(t, token)
+	if claims.Subject != accountID {
+		t.Errorf("sub = %q, want %q", claims.Subject, accountID)
+	}
+	if len(claims.Audience) != 1 || claims.Audience[0] != client.ClientID {
+		t.Errorf("aud = %v, want [%s]", claims.Audience, client.ClientID)
+	}
+	if claims.SessionID != "" {
+		t.Errorf("sid = %q, want empty for a consent revocation", claims.SessionID)
+	}
+}

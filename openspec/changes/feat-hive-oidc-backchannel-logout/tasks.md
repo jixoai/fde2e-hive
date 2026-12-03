@@ -8,4 +8,5 @@
 - [x] 2.1 单测：claims、重试、4xx 不重试、目标筛选
 - [x] 2.2a 集成：停用测试账号 / 浏览器登出 → mock RP 收到 token（sid 对齐）
 - [ ] 2.2b Echo 真实端点 E2E
-- [ ] 3.1 配置 echo-web URI；生产验证；文档/归档
+- [x] 3.1a 配置 echo-web URI；生产 discovery/部署验证；对接文档
+- [ ] 3.1b Echo 真实端点 E2E；归档 change；关闭 hive#3
