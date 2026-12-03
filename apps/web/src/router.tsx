@@ -48,6 +48,16 @@ const AdminCapabilitiesPage = lazy(() =>
 const AdminSettingsPage = lazy(() =>
   import("@/routes/admin/settings-page").then((module) => ({ default: module.AdminSettingsPage })),
 );
+const AdminOIDCClientsPage = lazy(() =>
+  import("@/routes/admin/oidc-clients-page").then((module) => ({
+    default: module.OIDCClientsPage,
+  })),
+);
+const AuthorizedAppsPage = lazy(() =>
+  import("@/routes/authorized-apps-page").then((module) => ({
+    default: module.AuthorizedAppsPage,
+  })),
+);
 const TunnelsPage = lazy(() =>
   import("@/routes/tunnels-page").then((module) => ({ default: module.TunnelsPage })),
 );
@@ -126,6 +136,14 @@ export const router = createBrowserRouter([
       // 审计是跨应用治理事实，属管理面（spec app-integrations）。
       { path: "audit", element: <AdminOnly><SuspensePage><AuditPage /></SuspensePage></AdminOnly> },
       { path: "account", element: <AccountPage /> },
+      {
+        path: "account/authorized-apps",
+        element: (
+          <SuspensePage>
+            <AuthorizedAppsPage />
+          </SuspensePage>
+        ),
+      },
       { path: "users", element: <AdminOnly><AdminAccountsPage /></AdminOnly> },
       { path: "mailboxes", element: <AdminOnly><AdminMailboxesPage /></AdminOnly> },
       {
@@ -133,6 +151,7 @@ export const router = createBrowserRouter([
         element: <AdminOnly><AdminInviteRegistrationsPage /></AdminOnly>,
       },
       { path: "capabilities", element: <AdminOnly><AdminCapabilitiesPage /></AdminOnly> },
+      { path: "oauth-clients", element: <AdminOnly><AdminOIDCClientsPage /></AdminOnly> },
       { path: "settings", element: <AdminOnly><AdminSettingsPage /></AdminOnly> },
     ],
   },
@@ -147,6 +166,7 @@ export const router = createBrowserRouter([
   { path: "/admin/subaccounts", element: <Navigate to="/subaccounts" replace /> },
   { path: "/admin/mailboxes", element: <Navigate to="/mailboxes" replace /> },
   { path: "/admin/capabilities", element: <Navigate to="/capabilities" replace /> },
+  { path: "/admin/oauth-clients", element: <Navigate to="/oauth-clients" replace /> },
   { path: "/admin/settings", element: <Navigate to="/settings" replace /> },
   {
     /* 改密页自带独立品牌壳（与登录/注册同构）——不挂 AppShell，避免双品牌头。 */

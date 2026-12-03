@@ -191,6 +191,48 @@ export type OAuthConsentView = {
   alreadyApproved: boolean;
 };
 
+export type OIDCClientKind = "public" | "confidential";
+
+export type OIDCClient = {
+  clientId: string;
+  name: string;
+  kind: OIDCClientKind;
+  redirectUris: string[];
+  postLogoutRedirectUris: string[];
+  scopes: string[];
+  requirePkce: boolean;
+  hasSecret: boolean;
+  disabled: boolean;
+  createdAt: string;
+  updatedAt: string;
+  createdBy?: string;
+  secretRotatedAt?: string;
+};
+
+export type OIDCClientSecretResponse = {
+  client: OIDCClient;
+  secret?: string | null;
+};
+
+export type OIDCConsent = {
+  clientId: string;
+  clientName: string;
+  scopes: string[];
+  grantedAt: string;
+  updatedAt: string;
+};
+
+export type OIDCClientInput = {
+  clientId?: string;
+  name?: string;
+  kind?: OIDCClientKind;
+  redirectUris?: string[];
+  postLogoutRedirectUris?: string[];
+  scopes?: string[];
+  requirePkce?: boolean;
+  disabled?: boolean;
+};
+
 export type CreateSubAccountResponse = {
   account: Account;
   initialPassword: string;
@@ -1016,4 +1058,36 @@ export const api = {
     apiFetch<{ ok: true }>(`/api/oauth/consents/${encodeURIComponent(clientId)}`, {
       method: "DELETE",
     }),
+
+  oauthConsents: () => apiFetch<{ items: OIDCConsent[] }>("/api/oauth/consents"),
+
+  // —— OIDC 应用管理（admin，change feat-hive-oidc-admin-ui）——
+  adminOIDCClients: () =>
+    apiFetch<{ total: number; items: OIDCClient[] }>("/api/admin/oauth/clients"),
+
+  adminOIDCClient: (clientId: string) =>
+    apiFetch<OIDCClient>(`/api/admin/oauth/clients/${encodeURIComponent(clientId)}`),
+
+  adminCreateOIDCClient: (input: OIDCClientInput) =>
+    apiFetch<OIDCClientSecretResponse>("/api/admin/oauth/clients", {
+      method: "POST",
+      body: JSON.stringify(input),
+    }),
+
+  adminUpdateOIDCClient: (clientId: string, input: OIDCClientInput) =>
+    apiFetch<OIDCClientSecretResponse>(`/api/admin/oauth/clients/${encodeURIComponent(clientId)}`, {
+      method: "PATCH",
+      body: JSON.stringify(input),
+    }),
+
+  adminDisableOIDCClient: (clientId: string) =>
+    apiFetch<{ ok: true }>(`/api/admin/oauth/clients/${encodeURIComponent(clientId)}/disable`, {
+      method: "POST",
+    }),
+
+  adminRotateOIDCClientSecret: (clientId: string) =>
+    apiFetch<OIDCClientSecretResponse>(
+      `/api/admin/oauth/clients/${encodeURIComponent(clientId)}/rotate-secret`,
+      { method: "POST" },
+    ),
 };

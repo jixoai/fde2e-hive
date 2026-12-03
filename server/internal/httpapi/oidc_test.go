@@ -1336,6 +1336,46 @@ func TestOIDCConsentsListOwnOnly(t *testing.T) {
 		t.Errorf("consent list leaked a secret field: %s", res.body)
 	}
 
+	// Revoking consent must remove it from the list and revoke outstanding tokens
+	// issued to that account/client pair.
+	var accessID, refreshID string
+	if err := pool.QueryRow(context.Background(), `
+		INSERT INTO oidc_access_tokens (client_id, account_id, scopes, expires_at)
+		VALUES ($1, $2::text::uuid, '{openid}', now() + interval '1 hour')
+		RETURNING id`, client.ClientID, accountID).Scan(&accessID); err != nil {
+		t.Fatalf("seed access token: %v", err)
+	}
+	if err := pool.QueryRow(context.Background(), `
+		INSERT INTO oidc_refresh_tokens (client_id, account_id, token_hash, scopes, auth_time, expires_at)
+		VALUES ($1, $2::text::uuid, $3, '{openid}', now(), now() + interval '24 hours')
+		RETURNING id`, client.ClientID, accountID, strings.Repeat("a", 64)).Scan(&refreshID); err != nil {
+		t.Fatalf("seed refresh token: %v", err)
+	}
+	res = env.do(t, http.MethodDelete, "/api/oauth/consents/"+client.ClientID, "", nil)
+	if res.status != http.StatusOK {
+		t.Fatalf("consent revoke status = %d, body %s", res.status, res.body)
+	}
+	res = env.do(t, http.MethodGet, "/api/oauth/consents", "", nil)
+	if res.status != http.StatusOK {
+		t.Fatalf("consents list after revoke status = %d, body %s", res.status, res.body)
+	}
+	if items := arrayField(t, decode(t, res.body), "items"); len(items) != 0 {
+		t.Errorf("items after revoke = %d, want 0", len(items))
+	}
+	for _, row := range []struct{ table, id string }{
+		{"oidc_access_tokens", accessID},
+		{"oidc_refresh_tokens", refreshID},
+	} {
+		var revokedAt *time.Time
+		if err := pool.QueryRow(context.Background(),
+			`SELECT revoked_at FROM `+row.table+` WHERE id = $1::text::uuid`, row.id).Scan(&revokedAt); err != nil {
+			t.Fatalf("load %s: %v", row.table, err)
+		}
+		if revokedAt == nil {
+			t.Errorf("%s %s was not revoked", row.table, row.id)
+		}
+	}
+
 	token := "hive_pat_consents_" + suffix
 	seedPAT(t, pool, accountID, token, "{account:read}")
 	res = env.doToken(t, http.MethodGet, "/api/oauth/consents", "", token)

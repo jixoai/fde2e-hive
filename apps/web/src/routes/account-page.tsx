@@ -9,6 +9,7 @@ import { Link, useNavigate } from "react-router";
 import {
   ChevronDownIcon,
   KeyRoundIcon,
+  Link2Icon,
   LogOutIcon,
   ShieldCheckIcon,
   UsersIcon,
@@ -334,7 +335,7 @@ export function AccountPage() {
       <Card>
         <CardHeader>
           <CardTitle className="text-base">安全设置</CardTitle>
-          <CardDescription>修改登录密码，或结束当前设备上的登录会话。</CardDescription>
+          <CardDescription>管理登录密码、已授权应用，或结束当前设备上的登录会话。</CardDescription>
         </CardHeader>
         <CardContent>
           <div className="flex flex-wrap items-center gap-2">
@@ -345,6 +346,14 @@ export function AccountPage() {
             >
               <KeyRoundIcon data-icon="inline-start" />
               修改密码
+            </Button>
+            <Button
+              variant="outline"
+              render={<Link to="/account/authorized-apps" />}
+              nativeButton={false}
+            >
+              <Link2Icon data-icon="inline-start" />
+              已授权应用
             </Button>
             <Button variant="destructive" onClick={() => setLogoutOpen(true)}>
               <LogOutIcon data-icon="inline-start" />

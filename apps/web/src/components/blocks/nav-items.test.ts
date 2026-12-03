@@ -90,6 +90,27 @@ describe("ROUTE_META：应用路由的标题与分组", () => {
   });
 });
 
+describe("已授权应用导航：父路径不吞子路径", () => {
+  it("/account/authorized-apps 取最长前缀，不回退到「我的账户」", () => {
+    expect(matchNavItem("/account/authorized-apps")?.title).toBe("已授权应用");
+    expect(matchNavItem("/account")?.title).toBe("我的账户");
+    expect(ROUTE_META["/account/authorized-apps"]).toEqual({
+      title: "已授权应用",
+      group: "账户",
+    });
+  });
+
+  it("管理组 OIDC 应用条目挂 canonical 路径与权限面", () => {
+    const groups = visibleNavGroups({ isAdmin: true, isSub: false });
+    const item = groups
+      .find((group) => group.label === "管理")
+      ?.items.find((entry) => entry.url === "/oauth-clients");
+
+    expect(item?.title).toBe("OIDC 应用");
+    expect(matchNavItem("/oauth-clients")?.title).toBe("OIDC 应用");
+  });
+});
+
 describe("邀请注册导航：功能名与凭证名分离", () => {
   it("管理组条目使用「邀请注册」/ 英文关键词与 canonical 路径", () => {
     const groups = visibleNavGroups({ isAdmin: true, isSub: false });

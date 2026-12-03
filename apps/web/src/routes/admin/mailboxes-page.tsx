@@ -145,7 +145,6 @@ export function AdminMailboxesPage() {
     if (debouncedSearch !== qParam) {
       updateParams({ q: debouncedSearch || undefined, page: "1" }, true);
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [debouncedSearch]);
 
   const query = useAdminMailboxes({
@@ -827,7 +826,6 @@ export function AdminMailboxesPage() {
                   type="button"
                   variant="ghost"
                   size="sm"
-                  className="w-fit px-0"
                   onClick={() => setShowResetPassword((value) => !value)}
                 >
                   {showResetPassword ? <EyeOffIcon data-icon="inline-start" /> : <EyeIcon data-icon="inline-start" />}

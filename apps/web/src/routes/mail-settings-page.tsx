@@ -206,7 +206,6 @@ export function MailSettingsPage() {
                   type="button"
                   variant="ghost"
                   size="sm"
-                  className="w-fit px-0"
                   onClick={() => setShowPassword((value) => !value)}
                 >
                   {showPassword ? <EyeOffIcon data-icon="inline-start" /> : <EyeIcon data-icon="inline-start" />}

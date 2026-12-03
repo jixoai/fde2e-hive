@@ -37,6 +37,7 @@ import {
   type MailboxesPage,
   type MailHealth,
   type MeResponse,
+  type OIDCClientInput,
   type RegisterInviteRegistrationInput,
   type RegisterOpenInput,
   type RegistrationMode,
@@ -88,6 +89,8 @@ export const queryKeys = {
   }) => ["admin", "mailboxes", params] as const,
   adminMailAliases: (mailboxId: string) => ["admin", "mail-aliases", mailboxId] as const,
   adminMailHealth: ["admin", "mail-health"] as const,
+  adminOIDCClients: ["admin", "oidc-clients"] as const,
+  oidcConsents: ["oidc-consents"] as const,
 };
 
 function invalidateAuth(queryClient: QueryClient): void {
@@ -619,6 +622,48 @@ export function useAdminReconcileMail() {
 
 export function useAdminRetryMailJobs() {
   return useAdminMutation((mailboxId?: string) => api.adminRetryMailJobs(mailboxId));
+}
+
+export function useAdminOIDCClients() {
+  return useQuery({
+    queryKey: queryKeys.adminOIDCClients,
+    queryFn: () => api.adminOIDCClients(),
+  });
+}
+
+export function useAdminCreateOIDCClient() {
+  return useAdminMutation(api.adminCreateOIDCClient);
+}
+
+export function useAdminUpdateOIDCClient() {
+  return useAdminMutation((input: { clientId: string; body: OIDCClientInput }) =>
+    api.adminUpdateOIDCClient(input.clientId, input.body),
+  );
+}
+
+export function useAdminDisableOIDCClient() {
+  return useAdminMutation((clientId: string) => api.adminDisableOIDCClient(clientId));
+}
+
+export function useAdminRotateOIDCClientSecret() {
+  return useAdminMutation((clientId: string) => api.adminRotateOIDCClientSecret(clientId));
+}
+
+export function useOIDCConsents() {
+  return useQuery({
+    queryKey: queryKeys.oidcConsents,
+    queryFn: () => api.oauthConsents(),
+  });
+}
+
+export function useRevokeOIDCConsent() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (clientId: string) => api.oauthConsentRevoke(clientId),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.oidcConsents });
+    },
+  });
 }
 
 export type { InviteRegistration, RegistrationMode, RegistrationPolicy };

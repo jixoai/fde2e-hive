@@ -7,9 +7,11 @@
 import {
   BugIcon,
   CircleUserRoundIcon,
+  FingerprintIcon,
   GlobeIcon,
   KeyRoundIcon,
   LayoutDashboardIcon,
+  Link2Icon,
   MailIcon,
   PackageIcon,
   RadioTowerIcon,
@@ -89,6 +91,7 @@ export const NAV_GROUPS: NavGroup[] = [
     label: "账户",
     items: [
       { title: "我的账户", url: "/account", icon: CircleUserRoundIcon },
+      { title: "已授权应用", url: "/account/authorized-apps", icon: Link2Icon },
       { title: "邮件", url: "/mail", icon: MailIcon, capability: "mail.basic" },
       { title: "子账号", url: "/subaccounts", icon: UsersIcon, hideForSub: true },
     ],
@@ -100,6 +103,12 @@ export const NAV_GROUPS: NavGroup[] = [
       { title: "账户管理", url: "/users", icon: UsersIcon },
       { title: "邮箱管理", url: "/mailboxes", icon: MailIcon },
       { title: "能力分配", url: "/capabilities", icon: SparklesIcon },
+      {
+        title: "OIDC 应用",
+        url: "/oauth-clients",
+        icon: FingerprintIcon,
+        keywords: "OIDC SSO 第三方登录 应用",
+      },
       {
         title: "邀请注册",
         url: "/invite-registrations",
@@ -124,12 +133,14 @@ export const ROUTE_META: Record<string, { title: string; group: string }> = {
   "/tokens": { title: "API 令牌", group: "管理" },
   "/audit": { title: "审计日志", group: "管理" },
   "/account": { title: "我的账户", group: "账户" },
+  "/account/authorized-apps": { title: "已授权应用", group: "账户" },
   "/mail": { title: "邮件", group: "账户" },
   "/mail/settings": { title: "邮箱设置", group: "账户" },
   "/users": { title: "账户管理", group: "管理" },
   "/mailboxes": { title: "邮箱管理", group: "管理" },
   "/invite-registrations": { title: "邀请注册", group: "管理" },
   "/capabilities": { title: "能力分配", group: "管理" },
+  "/oauth-clients": { title: "OIDC 应用", group: "管理" },
   "/settings": { title: "注册策略", group: "管理" },
 };
 
@@ -160,12 +171,17 @@ export function visibleNavGroups(options: {
 
 /** 当前路径的导航项（最长前缀匹配；`/` 用精确匹配）。 */
 export function matchNavItem(pathname: string): NavItem | null {
+  let best: NavItem | null = null;
   for (const group of NAV_GROUPS) {
     for (const item of group.items) {
-      if (item.end ? pathname === item.url : pathname === item.url || pathname.startsWith(`${item.url}/`)) {
-        return item;
+      const matched = item.end
+        ? pathname === item.url
+        : pathname === item.url || pathname.startsWith(`${item.url}/`);
+      /* `/account` 与 `/account/authorized-apps` 并存：必须取最长前缀，否则面包屑回退到父项。 */
+      if (matched && (best === null || item.url.length > best.url.length)) {
+        best = item;
       }
     }
   }
-  return null;
+  return best;
 }
