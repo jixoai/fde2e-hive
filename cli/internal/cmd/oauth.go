@@ -122,6 +122,7 @@ func newOAuthClientsCreateCommand(a *App) *cobra.Command {
 		kind        string
 		redirects   []string
 		postLogouts []string
+		backchannel string
 		scopes      []string
 		requirePKCE bool
 		secretOut   string
@@ -172,6 +173,9 @@ CI 建议 --secret-out <path> 写入 0600 文件（内容不打印）。`,
 			if len(postLogouts) > 0 {
 				body["postLogoutRedirectUris"] = trimValues(postLogouts)
 			}
+			if strings.TrimSpace(backchannel) != "" {
+				body["backchannelLogoutUri"] = strings.TrimSpace(backchannel)
+			}
 			if len(scopes) > 0 {
 				body["scopes"] = trimValues(scopes)
 			}
@@ -207,6 +211,7 @@ CI 建议 --secret-out <path> 写入 0600 文件（内容不打印）。`,
 	command.Flags().StringVar(&kind, "kind", "public", "客户端类型：public|confidential")
 	command.Flags().StringSliceVar(&redirects, "redirect-uri", nil, "允许的 redirect_uri（精确匹配，可重复）")
 	command.Flags().StringSliceVar(&postLogouts, "post-logout-redirect-uri", nil, "RP-initiated logout 回跳地址（可重复）")
+	command.Flags().StringVar(&backchannel, "backchannel-logout-uri", "", "OIDC Back-Channel Logout 通知地址（仅 HTTPS）")
 	command.Flags().StringSliceVar(&scopes, "scope", nil, "允许的 scope（缺省 openid）")
 	command.Flags().BoolVar(&requirePKCE, "require-pkce", true, "强制 PKCE（public 客户端恒为 true）")
 	command.Flags().StringVar(&secretOut, "secret-out", "", "把一次性 client secret 写入 0600 文件")
@@ -219,6 +224,7 @@ func newOAuthClientsUpdateCommand(a *App) *cobra.Command {
 		name        string
 		redirects   []string
 		postLogouts []string
+		backchannel string
 		scopes      []string
 		nameSet     bool
 		requirePKCE bool
@@ -251,6 +257,9 @@ func newOAuthClientsUpdateCommand(a *App) *cobra.Command {
 			}
 			if cmd.Flags().Changed("post-logout-redirect-uri") {
 				body["postLogoutRedirectUris"] = trimValues(postLogouts)
+			}
+			if cmd.Flags().Changed("backchannel-logout-uri") {
+				body["backchannelLogoutUri"] = strings.TrimSpace(backchannel)
 			}
 			if cmd.Flags().Changed("scope") {
 				body["scopes"] = trimValues(scopes)
@@ -287,6 +296,7 @@ func newOAuthClientsUpdateCommand(a *App) *cobra.Command {
 	command.Flags().StringVar(&name, "name", "", "展示名")
 	command.Flags().StringSliceVar(&redirects, "redirect-uri", nil, "允许的 redirect_uri（精确匹配，替换原列表）")
 	command.Flags().StringSliceVar(&postLogouts, "post-logout-redirect-uri", nil, "RP-initiated logout 回跳地址")
+	command.Flags().StringVar(&backchannel, "backchannel-logout-uri", "", "Back-Channel Logout 通知地址（仅 HTTPS；传空字符串清除）")
 	command.Flags().StringSliceVar(&scopes, "scope", nil, "允许的 scope（替换原列表）")
 	command.Flags().BoolVar(&requirePKCE, "require-pkce", true, "强制 PKCE")
 	command.Flags().BoolVar(&disable, "disable", false, "停用客户端")
@@ -485,6 +495,7 @@ func oauthClientRows(client map[string]any) [][2]string {
 		{"SCOPES", strings.Join(stringSliceField(client, "scopes"), " ")},
 		{"REDIRECT_URIS", strings.Join(stringSliceField(client, "redirectUris"), "\n")},
 		{"POST_LOGOUT_URIS", strings.Join(stringSliceField(client, "postLogoutRedirectUris"), "\n")},
+		{"BACKCHANNEL_LOGOUT_URI", output.Field(client, "backchannelLogoutUri")},
 		{"REQUIRE_PKCE", pkce},
 		{"SECRET", hasSecretLabel(client)},
 		{"SECRET_ROTATED", rotated},

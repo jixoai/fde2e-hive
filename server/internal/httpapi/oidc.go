@@ -81,8 +81,8 @@ func (a *api) mountOIDCRoutes(router chi.Router) {
 	router.Get("/.well-known/jwks.json", noStore(provider.KeysHandler))
 	authorizeLimited := limited(limiter.authorize, "authorize", func(w http.ResponseWriter, r *http.Request) {
 		a.oidcCleanup()
-		accountID, authTime := a.oidcSessionAccount(r)
-		provider.AuthorizeHandler(w, r, accountID, authTime)
+		accountID, sessionID, authTime := a.oidcSessionAccount(r)
+		provider.AuthorizeHandler(w, r, accountID, sessionID, authTime)
 	})
 	router.Get("/oauth/authorize", authorizeLimited)
 	router.Post("/oauth/authorize", authorizeLimited)
@@ -118,24 +118,24 @@ func (a *api) oidcCleanup() {
 // expired cookie means "not logged in"; a database error is logged and treated
 // the same, so the library answers login_required rather than Hive inventing a
 // 500.
-func (a *api) oidcSessionAccount(r *http.Request) (string, time.Time) {
+func (a *api) oidcSessionAccount(r *http.Request) (string, string, time.Time) {
 	cookie, err := r.Cookie(session.CookieName)
 	if err != nil || cookie.Value == "" {
-		return "", time.Time{}
+		return "", "", time.Time{}
 	}
 	snap, lookupErr := a.sessions.Lookup(r.Context(), cookie.Value)
 	if lookupErr != nil {
 		if !errors.Is(lookupErr, session.ErrInvalidSession) {
 			a.logger.Error("oidc: resolve session failed", "error", lookupErr)
 		}
-		return "", time.Time{}
+		return "", "", time.Time{}
 	}
 	if snap.Account.Banned() || snap.Account.MustChangePassword {
 		// A banned or must-change-password account cannot complete an OIDC
 		// authorize; the SPA routes it to the login/change-password page.
-		return "", time.Time{}
+		return "", "", time.Time{}
 	}
-	return snap.AccountID, snap.CreatedAt
+	return snap.AccountID, snap.SessionID, snap.CreatedAt
 }
 
 // oidcClearSession clears the Hive session cookie before RP-initiated logout
@@ -155,5 +155,10 @@ func (a *api) oidcClearSession(ctx context.Context, w http.ResponseWriter, r *ht
 	}
 	if _, _, delErr := a.sessions.DeleteByHash(ctx, a.queries, snap.TokenHash); delErr != nil {
 		a.logger.Warn("oidc: delete session on logout failed", "error", delErr)
+	}
+	// After the session row is gone, tell every consented RP which browser
+	// session ended. Delivery is asynchronous and never affects the redirect.
+	if a.oidc != nil {
+		a.oidc.NotifyBackchannelLogout(snap.AccountID, snap.SessionID)
 	}
 }

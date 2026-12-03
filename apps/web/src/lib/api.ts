@@ -199,6 +199,7 @@ export type OIDCClient = {
   kind: OIDCClientKind;
   redirectUris: string[];
   postLogoutRedirectUris: string[];
+  backchannelLogoutUri?: string;
   scopes: string[];
   requirePkce: boolean;
   hasSecret: boolean;
@@ -228,6 +229,7 @@ export type OIDCClientInput = {
   kind?: OIDCClientKind;
   redirectUris?: string[];
   postLogoutRedirectUris?: string[];
+  backchannelLogoutUri?: string;
   scopes?: string[];
   requirePkce?: boolean;
   disabled?: boolean;

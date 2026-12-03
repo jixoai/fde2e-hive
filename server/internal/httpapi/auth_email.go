@@ -581,6 +581,9 @@ func (a *api) authPasswordEmailVerify(ctx context.Context, in *passwordEmailVeri
 	}
 	// Best effort, after the reset is durable.
 	a.syncMailboxPassword(ctx, current.AccountID, email, in.Body.NewPassword)
+	if a.oidc != nil {
+		a.oidc.NotifyBackchannelLogout(current.AccountID, "")
+	}
 	return &passwordEmailVerifyOutput{Body: passwordEmailVerifyResponse{OK: true}}, nil
 }
 

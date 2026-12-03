@@ -82,6 +82,7 @@ type CreateForm = {
   kind: OIDCClientKind;
   redirects: string;
   postLogout: string;
+  backchannel: string;
   scopes: string[];
   requirePkce: boolean;
 };
@@ -92,6 +93,7 @@ const EMPTY_FORM: CreateForm = {
   kind: "public",
   redirects: "",
   postLogout: "",
+  backchannel: "",
   scopes: ["openid", "profile", "email"],
   requirePkce: true,
 };
@@ -180,6 +182,7 @@ export function OIDCClientsPage() {
         kind: form.kind,
         redirectUris,
         postLogoutRedirectUris: splitLines(form.postLogout),
+        backchannelLogoutUri: form.backchannel.trim() || undefined,
         scopes: form.scopes,
         requirePkce: form.kind === "public" ? true : form.requirePkce,
       });
@@ -522,6 +525,18 @@ export function OIDCClientsPage() {
                   />
                 </Field>
                 <Field>
+                  <FieldLabel htmlFor="oidc-backchannel">后台登出通知（可选）</FieldLabel>
+                  <Input
+                    id="oidc-backchannel"
+                    value={form.backchannel}
+                    placeholder="https://echo.example.com/v1/auth/oidc/hive/backchannel-logout"
+                    onChange={(event) => setForm({ ...form, backchannel: event.target.value })}
+                  />
+                  <FieldDescription>
+                    仅 HTTPS。账号登出、停用或改密时，Hive 向该地址 POST 签名 logout_token。
+                  </FieldDescription>
+                </Field>
+                <Field>
                   <FieldLabel>scopes</FieldLabel>
                   <div className="flex flex-wrap gap-4">
                     {SCOPES.map((scope) => (
@@ -602,6 +617,10 @@ export function OIDCClientsPage() {
                 <span className="text-muted-foreground">回调地址</span>
                 <span className="break-all font-mono text-xs">
                   {selected.redirectUris.join("\n") || "—"}
+                </span>
+                <span className="text-muted-foreground">后台登出</span>
+                <span className="break-all font-mono text-xs">
+                  {selected.backchannelLogoutUri || "—"}
                 </span>
                 <span className="text-muted-foreground">scopes</span>
                 <span>{selected.scopes.join(" ")}</span>

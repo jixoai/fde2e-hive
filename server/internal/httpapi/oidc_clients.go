@@ -170,7 +170,7 @@ func (a *api) oidcConsentDecide(ctx context.Context, in *oidcConsentDecisionInpu
 	)
 	switch decision {
 	case "approve":
-		redirect, decErr = provider.ApproveConsent(ctx, strings.TrimSpace(in.RequestID), snap.AccountID, snap.CreatedAt)
+		redirect, decErr = provider.ApproveConsent(ctx, strings.TrimSpace(in.RequestID), snap.AccountID, snap.SessionID, snap.CreatedAt)
 	case "deny":
 		redirect, decErr = provider.DenyConsent(ctx, strings.TrimSpace(in.RequestID), snap.AccountID)
 	default:
@@ -246,6 +246,7 @@ type oidcClientDTO struct {
 	Kind                   string    `json:"kind" enum:"public,confidential"`
 	RedirectURIs           []string  `json:"redirectUris"`
 	PostLogoutRedirectURIs []string  `json:"postLogoutRedirectUris"`
+	BackchannelLogoutURI   string    `json:"backchannelLogoutUri,omitempty" doc:"OIDC Back-Channel Logout 通知地址（仅 HTTPS；空表示不通知）"`
 	Scopes                 []string  `json:"scopes"`
 	RequirePKCE            bool      `json:"requirePkce"`
 	HasSecret              bool      `json:"hasSecret" doc:"是否已设置 client secret（secret 本身永不回显）"`
@@ -263,6 +264,7 @@ func clientDTO(c oidc.Client) oidcClientDTO {
 		Kind:                   c.Kind,
 		RedirectURIs:           append([]string(nil), c.RegisteredRedirects...),
 		PostLogoutRedirectURIs: append([]string(nil), c.PostLogoutRedirects...),
+		BackchannelLogoutURI:   c.BackchannelLogoutURI,
 		Scopes:                 append([]string(nil), c.Scopes...),
 		RequirePKCE:            c.RequirePKCE,
 		HasSecret:              c.HasSecret,
@@ -297,6 +299,7 @@ type oidcClientsCreateInput struct {
 		Kind                   string   `json:"kind" enum:"public,confidential" doc:"public 用 PKCE；confidential 需要 client secret"`
 		RedirectURIs           []string `json:"redirectUris" minItems:"1" maxItems:"10" doc:"精确匹配的 redirect_uri"`
 		PostLogoutRedirectURIs []string `json:"postLogoutRedirectUris,omitempty" maxItems:"10" doc:"RP-initiated logout 允许的回跳地址"`
+		BackchannelLogoutURI   string   `json:"backchannelLogoutUri,omitempty" doc:"Back-Channel Logout 通知地址（仅 HTTPS）"`
 		Scopes                 []string `json:"scopes,omitempty" doc:"允许的 scope；缺省 openid"`
 		RequirePKCE            bool     `json:"requirePkce,omitempty" doc:"默认 true；public client 强制 true"`
 	}
@@ -326,6 +329,7 @@ type oidcClientsUpdateInput struct {
 		Name                   *string   `json:"name,omitempty" maxLength:"64"`
 		RedirectURIs           *[]string `json:"redirectUris,omitempty" maxItems:"10"`
 		PostLogoutRedirectURIs *[]string `json:"postLogoutRedirectUris,omitempty" maxItems:"10"`
+		BackchannelLogoutURI   *string   `json:"backchannelLogoutUri,omitempty" doc:"传空字符串表示清除"`
 		Scopes                 *[]string `json:"scopes,omitempty"`
 		RequirePKCE            *bool     `json:"requirePkce,omitempty"`
 		Disabled               *bool     `json:"disabled,omitempty"`
@@ -504,13 +508,14 @@ func (a *api) oidcClientCreate(ctx context.Context, in *oidcClientsCreateInput) 
 		return nil, apiErr
 	}
 	input, validErr := oidc.NormalizeClientInput(oidc.ClientInput{
-		ClientID:            in.Body.ClientID,
-		Name:                in.Body.Name,
-		Kind:                in.Body.Kind,
-		RedirectURIs:        in.Body.RedirectURIs,
-		PostLogoutRedirects: in.Body.PostLogoutRedirectURIs,
-		Scopes:              in.Body.Scopes,
-		RequirePKCE:         in.Body.RequirePKCE,
+		ClientID:             in.Body.ClientID,
+		Name:                 in.Body.Name,
+		Kind:                 in.Body.Kind,
+		RedirectURIs:         in.Body.RedirectURIs,
+		PostLogoutRedirects:  in.Body.PostLogoutRedirectURIs,
+		BackchannelLogoutURI: in.Body.BackchannelLogoutURI,
+		Scopes:               in.Body.Scopes,
+		RequirePKCE:          in.Body.RequirePKCE,
 	})
 	if validErr != nil {
 		return nil, oidcClientValidationError(validErr)
@@ -545,6 +550,7 @@ func (a *api) oidcClientCreate(ctx context.Context, in *oidcClientsCreateInput) 
 			Kind:                   input.Kind,
 			RedirectUris:           input.RedirectURIs,
 			PostLogoutRedirectUris: input.PostLogoutRedirects,
+			BackchannelLogoutUri:   optionalString(input.BackchannelLogoutURI),
 			Scopes:                 input.Scopes,
 			RequirePkce:            input.RequirePKCE,
 			SecretHash:             secretHash,
@@ -586,6 +592,7 @@ func (a *api) oidcClientCreate(ctx context.Context, in *oidcClientsCreateInput) 
 		Kind:                   input.Kind,
 		RedirectURIs:           input.RedirectURIs,
 		PostLogoutRedirectURIs: input.PostLogoutRedirects,
+		BackchannelLogoutURI:   input.BackchannelLogoutURI,
 		Scopes:                 input.Scopes,
 		RequirePKCE:            input.RequirePKCE,
 		HasSecret:              secretHash != nil,
@@ -630,13 +637,14 @@ func (a *api) oidcClientUpdate(ctx context.Context, in *oidcClientsUpdateInput) 
 		return nil, loadErr
 	}
 	input := oidc.ClientInput{
-		ClientID:            current.ClientID,
-		Name:                current.Name,
-		Kind:                current.Kind,
-		RedirectURIs:        current.RegisteredRedirects,
-		PostLogoutRedirects: current.PostLogoutRedirects,
-		Scopes:              current.Scopes,
-		RequirePKCE:         current.RequirePKCE,
+		ClientID:             current.ClientID,
+		Name:                 current.Name,
+		Kind:                 current.Kind,
+		RedirectURIs:         current.RegisteredRedirects,
+		PostLogoutRedirects:  current.PostLogoutRedirects,
+		BackchannelLogoutURI: current.BackchannelLogoutURI,
+		Scopes:               current.Scopes,
+		RequirePKCE:          current.RequirePKCE,
 	}
 	if in.Body.Name != nil {
 		input.Name = *in.Body.Name
@@ -646,6 +654,9 @@ func (a *api) oidcClientUpdate(ctx context.Context, in *oidcClientsUpdateInput) 
 	}
 	if in.Body.PostLogoutRedirectURIs != nil {
 		input.PostLogoutRedirects = *in.Body.PostLogoutRedirectURIs
+	}
+	if in.Body.BackchannelLogoutURI != nil {
+		input.BackchannelLogoutURI = *in.Body.BackchannelLogoutURI
 	}
 	if in.Body.Scopes != nil {
 		input.Scopes = *in.Body.Scopes
@@ -667,6 +678,7 @@ func (a *api) oidcClientUpdate(ctx context.Context, in *oidcClientsUpdateInput) 
 			Name:                   normalized.Name,
 			RedirectUris:           normalized.RedirectURIs,
 			PostLogoutRedirectUris: normalized.PostLogoutRedirects,
+			BackchannelLogoutUri:   optionalString(normalized.BackchannelLogoutURI),
 			Scopes:                 normalized.Scopes,
 			RequirePkce:            normalized.RequirePKCE,
 			Disabled:               disabled,
@@ -818,6 +830,11 @@ func (a *api) oidcConsentRevoke(ctx context.Context, in *oidcClientsDisableInput
 	if _, revokeErr := provider.RevokeConsent(ctx, snap.AccountID, clientID); revokeErr != nil {
 		return nil, internalError(a.logger, "revoke oidc consent", revokeErr)
 	}
+	// The consent row is gone, so the account-wide target query would no
+	// longer include this client; notify it explicitly. Revoking consent ends
+	// the authorization itself, so the RP must terminate every session for this
+	// subject (sub-only, no sid).
+	provider.NotifyBackchannelLogoutClient(snap.AccountID, clientID, "")
 	return &oidcClientOKOutput{Body: oidcClientOKResponse{OK: true}}, nil
 }
 
@@ -841,6 +858,13 @@ func (a *api) loadOIDCClient(ctx context.Context, clientID string) (oidc.Client,
 	}
 	client := oidc.ClientFromRow(row)
 	return client, nil
+}
+
+func optionalString(value string) *string {
+	if value == "" {
+		return nil
+	}
+	return &value
 }
 
 func oidcClientNotFoundError() *apierr.Error {

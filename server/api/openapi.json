@@ -4385,6 +4385,10 @@
       "OidcClientDTO": {
         "additionalProperties": false,
         "properties": {
+          "backchannelLogoutUri": {
+            "description": "OIDC Back-Channel Logout 通知地址（仅 HTTPS；空表示不通知）",
+            "type": "string"
+          },
           "clientId": {
             "type": "string"
           },
@@ -4497,6 +4501,10 @@
       "OidcClientsCreateInputBody": {
         "additionalProperties": false,
         "properties": {
+          "backchannelLogoutUri": {
+            "description": "Back-Channel Logout 通知地址（仅 HTTPS）",
+            "type": "string"
+          },
           "clientId": {
             "description": "client_id（小写字母数字 . _ -）",
             "maxLength": 64,
@@ -4589,6 +4597,10 @@
       "OidcClientsUpdateInputBody": {
         "additionalProperties": false,
         "properties": {
+          "backchannelLogoutUri": {
+            "description": "传空字符串表示清除",
+            "type": "string"
+          },
           "disabled": {
             "type": "boolean"
           },

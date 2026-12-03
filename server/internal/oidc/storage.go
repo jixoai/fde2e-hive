@@ -33,9 +33,13 @@ var (
 
 // AuthRequest is the persisted authorization request/consent ticket.
 type AuthRequest struct {
-	ID            string
-	ClientID      string
-	AccountID     string
+	ID        string
+	ClientID  string
+	AccountID string
+	// SessionID is the browser session id (sessions.id) that created or
+	// approved this request. It becomes the OIDC `sid` claim in the ID token
+	// and the logout token, so an RP can terminate exactly that session.
+	SessionID     string
 	RedirectURI   string
 	Scopes        []string
 	State         string
@@ -73,6 +77,39 @@ func (a *AuthRequest) Done() bool                            { return a.done }
 
 var _ op.AuthRequest = (*AuthRequest)(nil)
 
+type sessionIDContextKey struct{}
+
+// WithSessionID attaches the browser session id when an authorization request
+// is created. The httpapi layer supplies it from the live session.
+func WithSessionID(ctx context.Context, sessionID string) context.Context {
+	if sessionID == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, sessionIDContextKey{}, sessionID)
+}
+
+// SessionIDFromContext returns the session id attached by WithSessionID.
+func SessionIDFromContext(ctx context.Context) string {
+	value, _ := ctx.Value(sessionIDContextKey{}).(string)
+	return value
+}
+
+// sessionIDOf extracts the session id from either token request shape. The
+// value becomes the `sid` claim so RPs can scope a back-channel logout to one
+// browser session.
+func sessionIDOf(request any) string {
+	switch req := request.(type) {
+	case *AuthRequest:
+		return req.SessionID
+	case *RefreshTokenRequest:
+		return req.SessionID
+	default:
+		return ""
+	}
+}
+
+var _ op.CanSetUserinfoFromRequest = (*Store)(nil)
+
 // RefreshTokenRequest is the persisted refresh-token projection.
 type RefreshTokenRequest struct {
 	TokenID      string
@@ -81,6 +118,9 @@ type RefreshTokenRequest struct {
 	Scopes       []string
 	AuthTime     time.Time
 	EmailAtIssue string
+	// SessionID travels with the rotating token so a refreshed ID token keeps
+	// the same `sid`.
+	SessionID string
 }
 
 func (r *RefreshTokenRequest) GetAMR() []string                 { return []string{"pwd"} }
@@ -195,6 +235,11 @@ func (s *Store) CreateAuthRequest(ctx context.Context, req *oidc.AuthRequest, us
 		challenge, method = &c, &m
 	}
 	expiresAt := time.Now().Add(authRequestTTL)
+	sessionID := SessionIDFromContext(ctx)
+	var sessionPtr *string
+	if sessionID != "" {
+		sessionPtr = &sessionID
+	}
 	id, err := s.queries.InsertOIDCAuthorizationRequest(ctx, sqlcgen.InsertOIDCAuthorizationRequestParams{
 		ClientID:            req.ClientID,
 		RedirectUri:         req.RedirectURI,
@@ -206,6 +251,7 @@ func (s *Store) CreateAuthRequest(ctx context.Context, req *oidc.AuthRequest, us
 		Acr:                 "",
 		CodeChallenge:       challenge,
 		CodeChallengeMethod: method,
+		SessionID:           sessionPtr,
 		ExpiresAt:           pgtype.Timestamptz{Time: expiresAt, Valid: true},
 	})
 	if err != nil {
@@ -216,6 +262,7 @@ func (s *Store) CreateAuthRequest(ctx context.Context, req *oidc.AuthRequest, us
 		ID:            id,
 		ClientID:      req.ClientID,
 		AccountID:     userID,
+		SessionID:     sessionID,
 		RedirectURI:   req.RedirectURI,
 		Scopes:        scopes,
 		State:         req.State,
@@ -465,6 +512,10 @@ func (s *Store) mintRefreshToken(ctx context.Context, request op.TokenRequest) (
 	if email != "" {
 		emailPtr = &email
 	}
+	var sessionPtr *string
+	if sid := sessionIDOf(request); sid != "" {
+		sessionPtr = &sid
+	}
 	if _, err := s.queries.InsertOIDCRefreshToken(ctx, sqlcgen.InsertOIDCRefreshTokenParams{
 		ClientID:     clientIDOf(request),
 		AccountID:    request.GetSubject(),
@@ -472,6 +523,7 @@ func (s *Store) mintRefreshToken(ctx context.Context, request op.TokenRequest) (
 		Scopes:       append([]string(nil), request.GetScopes()...),
 		EmailAtIssue: emailPtr,
 		AuthTime:     pgtype.Timestamptz{Time: authTime, Valid: true},
+		SessionID:    sessionPtr,
 		ExpiresAt:    pgtype.Timestamptz{Time: time.Now().Add(refreshTokenTTL), Valid: true},
 	}); err != nil {
 		return "", fmt.Errorf("oidc: insert refresh token: %w", err)
@@ -498,6 +550,10 @@ func (s *Store) mintRefreshTokenWith(ctx context.Context, request op.TokenReques
 	if requested := request.GetScopes(); len(requested) > 0 {
 		scopes = append([]string(nil), requested...)
 	}
+	var sessionPtr *string
+	if consumed.SessionID != "" {
+		sessionPtr = &consumed.SessionID
+	}
 	row, err := s.queries.InsertOIDCRefreshToken(ctx, sqlcgen.InsertOIDCRefreshTokenParams{
 		ClientID:     consumed.ClientID,
 		AccountID:    consumed.AccountID,
@@ -505,6 +561,7 @@ func (s *Store) mintRefreshTokenWith(ctx context.Context, request op.TokenReques
 		Scopes:       scopes,
 		EmailAtIssue: emailPtr,
 		AuthTime:     consumed.AuthTime,
+		SessionID:    sessionPtr,
 		ExpiresAt:    pgtype.Timestamptz{Time: time.Now().Add(refreshTokenTTL), Valid: true},
 	})
 	if err != nil {
@@ -547,6 +604,7 @@ func (s *Store) TokenRequestByRefreshToken(ctx context.Context, refreshToken str
 		Scopes:       append([]string(nil), row.Scopes...),
 		AuthTime:     row.AuthTime.Time,
 		EmailAtIssue: row.EmailAtIssue,
+		SessionID:    row.SessionID,
 	}, nil
 }
 
@@ -624,9 +682,16 @@ func (s *Store) SetUserinfoFromScopes(context.Context, *oidc.UserInfo, string, s
 }
 
 // SetUserinfoFromRequest implements op.CanSetUserinfoFromRequest: ID token
-// claims.
+// claims. `sid` binds the token to the browser session so a back-channel
+// logout can terminate exactly that RP session.
 func (s *Store) SetUserinfoFromRequest(ctx context.Context, userinfo *oidc.UserInfo, request op.IDTokenRequest, scopes []string) error {
-	return s.fillUserinfo(ctx, userinfo, request.GetSubject(), scopes)
+	if err := s.fillUserinfo(ctx, userinfo, request.GetSubject(), scopes); err != nil {
+		return err
+	}
+	if sid := sessionIDOf(request); sid != "" {
+		userinfo.AppendClaims("sid", sid)
+	}
+	return nil
 }
 
 // SetUserinfoFromToken implements op.OPStorage: the userinfo endpoint.
@@ -807,6 +872,7 @@ func authRequestFromRow(row sqlcgen.GetOIDCAuthorizationRequestRow) *AuthRequest
 		ID:            row.ID,
 		ClientID:      row.ClientID,
 		AccountID:     row.AccountID,
+		SessionID:     row.SessionID,
 		RedirectURI:   row.RedirectUri,
 		Scopes:        append([]string(nil), row.Scopes...),
 		State:         row.State,
@@ -831,6 +897,7 @@ func authRequestFromCodeRow(row sqlcgen.GetOIDCAuthorizationByCodeHashRow) *Auth
 		ID:            row.ID,
 		ClientID:      row.ClientID,
 		AccountID:     row.AccountID,
+		SessionID:     row.SessionID,
 		RedirectURI:   row.RedirectUri,
 		Scopes:        append([]string(nil), row.Scopes...),
 		State:         row.State,

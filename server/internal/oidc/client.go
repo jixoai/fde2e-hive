@@ -52,15 +52,19 @@ type Client struct {
 	Kind                string // public | confidential
 	RegisteredRedirects []string
 	PostLogoutRedirects []string
-	Scopes              []string
-	RequirePKCE         bool
-	SecretHash          string // sha256 hex; empty for public clients
-	HasSecret           bool
-	Disabled            bool
-	CreatedAt           time.Time
-	UpdatedAt           time.Time
-	SecretRotatedAt     time.Time
-	CreatedByUsername   string
+	// BackchannelLogoutURI is the exact HTTPS RP endpoint that receives a
+	// signed logout_token when this account's session/token is revoked. Empty
+	// means the client is not notified.
+	BackchannelLogoutURI string
+	Scopes               []string
+	RequirePKCE          bool
+	SecretHash           string // sha256 hex; empty for public clients
+	HasSecret            bool
+	Disabled             bool
+	CreatedAt            time.Time
+	UpdatedAt            time.Time
+	SecretRotatedAt      time.Time
+	CreatedByUsername    string
 }
 
 // IsPublic reports whether the client authenticates with PKCE alone.
@@ -151,51 +155,54 @@ var _ op.Client = (*Client)(nil)
 func ClientFromRow(row sqlcgen.GetOIDCClientByClientIDRow) Client {
 	hasSecret := row.SecretHash != ""
 	return Client{
-		ClientID:            row.ClientID,
-		Name:                row.Name,
-		Kind:                row.Kind,
-		RegisteredRedirects: append([]string(nil), row.RedirectUris...),
-		PostLogoutRedirects: append([]string(nil), row.PostLogoutRedirectUris...),
-		Scopes:              append([]string(nil), row.Scopes...),
-		RequirePKCE:         row.RequirePkce,
-		SecretHash:          row.SecretHash,
-		HasSecret:           hasSecret,
-		Disabled:            row.Disabled,
-		CreatedAt:           row.CreatedAt.Time,
-		UpdatedAt:           row.UpdatedAt.Time,
-		SecretRotatedAt:     row.SecretRotatedAt.Time,
+		ClientID:             row.ClientID,
+		Name:                 row.Name,
+		Kind:                 row.Kind,
+		RegisteredRedirects:  append([]string(nil), row.RedirectUris...),
+		PostLogoutRedirects:  append([]string(nil), row.PostLogoutRedirectUris...),
+		BackchannelLogoutURI: stringOrEmpty(row.BackchannelLogoutUri),
+		Scopes:               append([]string(nil), row.Scopes...),
+		RequirePKCE:          row.RequirePkce,
+		SecretHash:           row.SecretHash,
+		HasSecret:            hasSecret,
+		Disabled:             row.Disabled,
+		CreatedAt:            row.CreatedAt.Time,
+		UpdatedAt:            row.UpdatedAt.Time,
+		SecretRotatedAt:      row.SecretRotatedAt.Time,
 	}
 }
 
 // ClientFromListRow converts the list projection.
 func ClientFromListRow(row sqlcgen.ListOIDCClientsRow) Client {
 	return Client{
-		ClientID:            row.ClientID,
-		Name:                row.Name,
-		Kind:                row.Kind,
-		RegisteredRedirects: append([]string(nil), row.RedirectUris...),
-		PostLogoutRedirects: append([]string(nil), row.PostLogoutRedirectUris...),
-		Scopes:              append([]string(nil), row.Scopes...),
-		RequirePKCE:         row.RequirePkce,
-		HasSecret:           row.HasSecret,
-		Disabled:            row.Disabled,
-		CreatedAt:           row.CreatedAt.Time,
-		UpdatedAt:           row.UpdatedAt.Time,
-		SecretRotatedAt:     row.SecretRotatedAt.Time,
-		CreatedByUsername:   row.CreatedByUsername,
+		ClientID:             row.ClientID,
+		Name:                 row.Name,
+		Kind:                 row.Kind,
+		RegisteredRedirects:  append([]string(nil), row.RedirectUris...),
+		PostLogoutRedirects:  append([]string(nil), row.PostLogoutRedirectUris...),
+		BackchannelLogoutURI: stringOrEmpty(row.BackchannelLogoutUri),
+		Scopes:               append([]string(nil), row.Scopes...),
+		RequirePKCE:          row.RequirePkce,
+		HasSecret:            row.HasSecret,
+		Disabled:             row.Disabled,
+		CreatedAt:            row.CreatedAt.Time,
+		UpdatedAt:            row.UpdatedAt.Time,
+		SecretRotatedAt:      row.SecretRotatedAt.Time,
+		CreatedByUsername:    row.CreatedByUsername,
 	}
 }
 
 // ClientInput is the validated admin registration payload.
 type ClientInput struct {
-	ClientID            string
-	Name                string
-	Kind                string
-	RedirectURIs        []string
-	PostLogoutRedirects []string
-	Scopes              []string
-	RequirePKCE         bool
-	Disabled            bool
+	ClientID             string
+	Name                 string
+	Kind                 string
+	RedirectURIs         []string
+	PostLogoutRedirects  []string
+	BackchannelLogoutURI string
+	Scopes               []string
+	RequirePKCE          bool
+	Disabled             bool
 }
 
 // ValidationError names the first invalid field so the API can render it.
@@ -214,14 +221,15 @@ func invalidField(field, format string, args ...any) error {
 // requirePKCE is forced true for public clients (OAuth 2.1).
 func NormalizeClientInput(in ClientInput) (ClientInput, error) {
 	out := ClientInput{
-		ClientID:            strings.TrimSpace(in.ClientID),
-		Name:                strings.TrimSpace(in.Name),
-		Kind:                strings.ToLower(strings.TrimSpace(in.Kind)),
-		RedirectURIs:        trimAll(in.RedirectURIs),
-		PostLogoutRedirects: trimAll(in.PostLogoutRedirects),
-		Scopes:              trimAll(in.Scopes),
-		RequirePKCE:         in.RequirePKCE,
-		Disabled:            in.Disabled,
+		ClientID:             strings.TrimSpace(in.ClientID),
+		Name:                 strings.TrimSpace(in.Name),
+		Kind:                 strings.ToLower(strings.TrimSpace(in.Kind)),
+		RedirectURIs:         trimAll(in.RedirectURIs),
+		PostLogoutRedirects:  trimAll(in.PostLogoutRedirects),
+		BackchannelLogoutURI: strings.TrimSpace(in.BackchannelLogoutURI),
+		Scopes:               trimAll(in.Scopes),
+		RequirePKCE:          in.RequirePKCE,
+		Disabled:             in.Disabled,
 	}
 	if out.Kind != "public" && out.Kind != "confidential" {
 		return out, invalidField("kind", "must be public or confidential")
@@ -250,6 +258,9 @@ func NormalizeClientInput(in ClientInput) (ClientInput, error) {
 		if err := validateRedirectURI(uri, true); err != nil {
 			return out, invalidField("postLogoutRedirectUris", "%s", err)
 		}
+	}
+	if err := validateBackchannelLogoutURI(out.BackchannelLogoutURI); err != nil {
+		return out, invalidField("backchannelLogoutUri", "%s", err)
 	}
 	if len(out.Scopes) == 0 {
 		out.Scopes = []string{oidc.ScopeOpenID}
@@ -325,6 +336,35 @@ func validateRedirectURI(raw string, allowEmpty bool) error {
 	return nil
 }
 
+// validateBackchannelLogoutURI accepts only an empty value or an exact HTTPS
+// endpoint. Plain http, userinfo, fragments and non-http(s) schemes are
+// rejected so an admin cannot turn the notification into a redirect gadget.
+func validateBackchannelLogoutURI(raw string) error {
+	if raw == "" {
+		return nil
+	}
+	if len(raw) > maxRedirectURILen {
+		return fmt.Errorf("backchannel logout URI exceeds %d characters", maxRedirectURILen)
+	}
+	parsed, err := url.Parse(raw)
+	if err != nil {
+		return fmt.Errorf("backchannel logout URI %q is not a valid URL", raw)
+	}
+	if parsed.Scheme != "https" {
+		return fmt.Errorf("backchannel logout URI %q must use https", raw)
+	}
+	if parsed.Host == "" {
+		return fmt.Errorf("backchannel logout URI %q is missing a host", raw)
+	}
+	if parsed.User != nil {
+		return fmt.Errorf("backchannel logout URI %q must not embed credentials", raw)
+	}
+	if parsed.Fragment != "" {
+		return fmt.Errorf("backchannel logout URI %q must not contain a fragment", raw)
+	}
+	return nil
+}
+
 func trimAll(values []string) []string {
 	out := make([]string, 0, len(values))
 	for _, v := range values {
@@ -333,6 +373,13 @@ func trimAll(values []string) []string {
 		}
 	}
 	return out
+}
+
+func stringOrEmpty(value *string) string {
+	if value == nil {
+		return ""
+	}
+	return *value
 }
 
 func containsString(values []string, target string) bool {

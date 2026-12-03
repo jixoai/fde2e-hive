@@ -409,5 +409,10 @@ func (a *api) logout(ctx context.Context, _ *struct{}) (*logoutOutput, error) {
 	if err := tx.Commit(ctx); err != nil {
 		return nil, internalError(a.logger, "commit logout transaction", err)
 	}
+	// Back-channel logout: asynchronously tell every consented RP that this
+	// browser session ended. A delivery failure never fails the logout.
+	if a.oidc != nil {
+		a.oidc.NotifyBackchannelLogout(snap.AccountID, snap.SessionID)
+	}
 	return out, nil
 }

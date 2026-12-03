@@ -593,6 +593,9 @@ func (a *api) authFlowChangePassword(ctx context.Context, in *authFlowChangePass
 
 	// Best effort, after the password rotation is durable.
 	a.syncMailboxPassword(ctx, snap.AccountID, snap.Account.Username, newPassword)
+	if a.oidc != nil {
+		a.oidc.NotifyBackchannelLogout(snap.AccountID, "")
+	}
 
 	return &authFlowChangePasswordOutput{Body: authFlowChangePasswordResponse{
 		OK:                 true,

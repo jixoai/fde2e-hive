@@ -42,6 +42,10 @@ type Config struct {
 	Runner TxRunner
 	// Logger receives operational events; never token material.
 	Logger Logger
+	// BackchannelHTTPClient overrides the logout delivery client. Production
+	// leaves it nil (safe dialer, no redirects, 5s timeout); tests inject a
+	// client that trusts their loopback TLS endpoint.
+	BackchannelHTTPClient *http.Client
 }
 
 // AuditSink writes an audit fact inside the caller's transaction.
@@ -81,6 +85,8 @@ type Provider struct {
 	audit   AuditSink
 	runner  TxRunner
 	logger  Logger
+
+	backchannel *backchannelNotifier
 }
 
 // NewProvider builds the library provider with the exact endpoint layout Hive
@@ -140,14 +146,19 @@ func NewProvider(cfg Config) (*Provider, error) {
 	if err != nil {
 		return nil, fmt.Errorf("oidc: build provider: %w", err)
 	}
+	logger := cfg.Logger
+	if logger == nil {
+		logger = nopLogger{}
+	}
 	return &Provider{
-		Provider: libProvider,
-		storage:  cfg.Storage,
-		issuer:   cfg.Issuer,
-		keys:     cfg.Keys,
-		audit:    cfg.Audit,
-		runner:   cfg.Runner,
-		logger:   cfg.Logger,
+		Provider:    libProvider,
+		storage:     cfg.Storage,
+		issuer:      cfg.Issuer,
+		keys:        cfg.Keys,
+		audit:       cfg.Audit,
+		runner:      cfg.Runner,
+		logger:      logger,
+		backchannel: newBackchannelNotifier(cfg.Storage, cfg.Issuer, cfg.Keys, cfg.Audit, cfg.Runner, logger, cfg.Insecure, cfg.BackchannelHTTPClient),
 	}, nil
 }
 
@@ -187,6 +198,11 @@ func (p *Provider) Discovery() *oidc.DiscoveryConfiguration {
 		CodeChallengeMethodsSupported:             []oidc.CodeChallengeMethod{oidc.CodeChallengeMethodS256},
 		RequestParameterSupported:                 false,
 		ClaimsParameterSupported:                  false,
+		// Back-channel logout (OpenID Connect Back-Channel Logout 1.0): Hive
+		// notifies RPs with a signed logout_token. Session support means the ID
+		// token and the logout token carry the same `sid`.
+		BackChannelLogoutSupported:        true,
+		BackChannelLogoutSessionSupported: true,
 	}
 }
 
@@ -203,7 +219,7 @@ func (p *Provider) Discovery() *oidc.DiscoveryConfiguration {
 //     covering consent
 //   - session + covering consent → silent code issuance (no page flash)
 //   - session, needs consent     → 302 to the consent page
-func (p *Provider) AuthorizeHandler(w http.ResponseWriter, r *http.Request, sessionAccountID string, sessionAuthTime time.Time) {
+func (p *Provider) AuthorizeHandler(w http.ResponseWriter, r *http.Request, sessionAccountID, sessionID string, sessionAuthTime time.Time) {
 	ctx := r.Context()
 	authReq, err := op.ParseAuthorizeRequest(r, p.Decoder())
 	if err != nil {
@@ -290,7 +306,7 @@ func (p *Provider) AuthorizeHandler(w http.ResponseWriter, r *http.Request, sess
 		return
 	}
 
-	request, err := p.storage.CreateAuthRequest(ctx, authReq, sessionAccountID)
+	request, err := p.storage.CreateAuthRequest(WithSessionID(ctx, sessionID), authReq, sessionAccountID)
 	if err != nil {
 		op.AuthRequestError(w, r, authReq, oidc.ErrServerError().WithParent(err), p)
 		return
@@ -308,7 +324,7 @@ func (p *Provider) AuthorizeHandler(w http.ResponseWriter, r *http.Request, sess
 			op.AuthRequestError(w, r, authReq, oidc.ErrInteractionRequired(), p)
 			return
 		case covered:
-			redirect, issueErr := p.bindAndIssue(ctx, request.GetID(), sessionAccountID, sessionAuthTime)
+			redirect, issueErr := p.bindAndIssue(ctx, request.GetID(), sessionAccountID, sessionID, sessionAuthTime)
 			if issueErr != nil {
 				op.AuthRequestError(w, r, authReq, oidc.ErrServerError().WithParent(issueErr), p)
 				return
@@ -343,8 +359,8 @@ func (p *Provider) redirectToLogin(w http.ResponseWriter, r *http.Request) {
 
 // bindAndIssue binds the request to the account, mints the one-time code and
 // records the authorization fact in one transaction.
-func (p *Provider) bindAndIssue(ctx context.Context, requestID, accountID string, authTime time.Time) (string, error) {
-	if err := p.storage.BindRequest(ctx, requestID, accountID, authTime); err != nil {
+func (p *Provider) bindAndIssue(ctx context.Context, requestID, accountID, sessionID string, authTime time.Time) (string, error) {
+	if err := p.storage.BindRequest(ctx, requestID, accountID, sessionID, authTime); err != nil {
 		return "", err
 	}
 	return p.issueCodeForRequest(ctx, requestID, accountID, "oauth.authorize")
@@ -397,7 +413,7 @@ func (p *Provider) issueCodeForRequest(ctx context.Context, requestID, accountID
 
 // ApproveConsent records consent and issues the code. authTime is the browser
 // session's authentication instant and becomes the ID token auth_time.
-func (p *Provider) ApproveConsent(ctx context.Context, requestID, accountID string, authTime time.Time) (string, error) {
+func (p *Provider) ApproveConsent(ctx context.Context, requestID, accountID, sessionID string, authTime time.Time) (string, error) {
 	row, err := p.storage.GetRequest(ctx, requestID)
 	if err != nil {
 		return "", err
@@ -413,9 +429,14 @@ func (p *Provider) ApproveConsent(ctx context.Context, requestID, accountID stri
 	}
 	var redirect string
 	run := func(ctx context.Context, q *sqlcgen.Queries) error {
+		var sessionPtr *string
+		if sessionID != "" {
+			sessionPtr = &sessionID
+		}
 		if _, err := q.BindOIDCAuthorizationRequest(ctx, sqlcgen.BindOIDCAuthorizationRequestParams{
 			AccountID: accountID, ID: requestID,
-			AuthTime: pgtype.Timestamptz{Time: authTime, Valid: true},
+			AuthTime:  pgtype.Timestamptz{Time: authTime, Valid: true},
+			SessionID: sessionPtr,
 		}); err != nil {
 			if errors.Is(err, pgErrNoRows) {
 				return errors.New("oidc: authorization request is no longer pending")
@@ -673,16 +694,21 @@ func (s *Store) ConsentCovers(ctx context.Context, accountID, clientID string, s
 
 // BindRequest binds an unbound request to the session account. authTime is the
 // browser session's authentication instant and becomes the ID token auth_time.
-func (s *Store) BindRequest(ctx context.Context, requestID, accountID string, authTime time.Time) error {
+func (s *Store) BindRequest(ctx context.Context, requestID, accountID, sessionID string, authTime time.Time) error {
 	if requestID == "" || accountID == "" {
 		return errors.New("oidc: bind requires request and account")
 	}
 	if authTime.IsZero() {
 		authTime = time.Now()
 	}
+	var sessionPtr *string
+	if sessionID != "" {
+		sessionPtr = &sessionID
+	}
 	if _, err := s.queries.BindOIDCAuthorizationRequest(ctx, sqlcgen.BindOIDCAuthorizationRequestParams{
 		AccountID: accountID, ID: requestID,
-		AuthTime: pgtype.Timestamptz{Time: authTime, Valid: true},
+		AuthTime:  pgtype.Timestamptz{Time: authTime, Valid: true},
+		SessionID: sessionPtr,
 	}); err != nil {
 		if errors.Is(err, pgErrNoRows) {
 			return errors.New("oidc: authorization request is no longer pending")
@@ -809,6 +835,11 @@ func auditSummary(eventType, reason string) string {
 		return "OIDC 令牌撤销"
 	case "oauth.logout":
 		return "OIDC 退出登录"
+	case "oauth.backchannel_logout":
+		if reason == "delivered" {
+			return "OIDC 后台登出已送达"
+		}
+		return "OIDC 后台登出投递失败"
 	default:
 		return eventType
 	}

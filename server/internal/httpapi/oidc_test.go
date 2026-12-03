@@ -42,6 +42,11 @@ type oidcEnv struct {
 // the server start serving the handler.
 func newOIDCEnv(t *testing.T, pool *pgxpool.Pool) *oidcEnv {
 	t.Helper()
+	return newOIDCEnvWith(t, pool, nil)
+}
+
+func newOIDCEnvWith(t *testing.T, pool *pgxpool.Pool, mutate func(*serveroidc.Config)) *oidcEnv {
+	t.Helper()
 	keys, err := serveroidc.NewEphemeralKey()
 	if err != nil {
 		t.Fatalf("ephemeral key: %v", err)
@@ -55,7 +60,7 @@ func newOIDCEnv(t *testing.T, pool *pgxpool.Pool) *oidcEnv {
 	issuer := "http://" + unstarted.Listener.Addr().String()
 
 	store := serveroidc.NewStore(pool, keys, oidcTestLogger{})
-	provider, buildErr := serveroidc.NewProvider(serveroidc.Config{
+	providerConfig := serveroidc.Config{
 		Issuer:      issuer,
 		Insecure:    true,
 		Keys:        keys,
@@ -64,7 +69,11 @@ func newOIDCEnv(t *testing.T, pool *pgxpool.Pool) *oidcEnv {
 		Storage:     store,
 		Runner:      oidcTxRunner{pool: pool},
 		Logger:      oidcTestLogger{},
-	})
+	}
+	if mutate != nil {
+		mutate(&providerConfig)
+	}
+	provider, buildErr := serveroidc.NewProvider(providerConfig)
 	if buildErr != nil {
 		unstarted.Close()
 		t.Fatalf("build provider: %v", buildErr)

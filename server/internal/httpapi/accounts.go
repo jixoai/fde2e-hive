@@ -443,6 +443,11 @@ func (a *api) adminBanAccount(ctx context.Context, in *adminAccountBanInput) (*a
 	if err != nil {
 		return nil, a.writeAccountFailure(err, "ban account")
 	}
+	// Every OIDC token for the account is now revoked; notify RPs with the
+	// subject only so they terminate all local sessions for that user.
+	if a.oidc != nil {
+		a.oidc.NotifyBackchannelLogout(id, "")
+	}
 	return &accountsOKOutput{Body: accountsOKResponse{OK: true}}, nil
 }
 
@@ -546,6 +551,9 @@ func (a *api) adminResetInitialPassword(ctx context.Context, in *adminResetIniti
 	// password cannot keep working over Webmail/IMAP after an admin reset.
 	if a.mail != nil && a.mail.Enabled() && !a.syncMailboxPasswordNow(ctx, id, snap.Account.Username, password) {
 		a.logger.Warn("admin password reset: mailbox password sync skipped or failed", "account_id", id)
+	}
+	if a.oidc != nil {
+		a.oidc.NotifyBackchannelLogout(id, "")
 	}
 
 	return &adminResetInitialPasswordOutput{Body: adminResetInitialPasswordResponse{

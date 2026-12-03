@@ -9,6 +9,7 @@ SELECT
   c.kind,
   c.redirect_uris,
   c.post_logout_redirect_uris,
+  c.backchannel_logout_uri,
   c.scopes,
   c.require_pkce,
   c.disabled,
@@ -29,6 +30,7 @@ SELECT
   c.kind,
   c.redirect_uris,
   c.post_logout_redirect_uris,
+  c.backchannel_logout_uri,
   c.scopes,
   c.require_pkce,
   c.disabled,
@@ -42,8 +44,8 @@ WHERE c.client_id = sqlc.arg('client_id')::text;
 
 -- name: InsertOIDCClient :one
 INSERT INTO oidc_clients (
-  client_id, name, kind, redirect_uris, post_logout_redirect_uris, scopes,
-  require_pkce, secret_hash, created_by
+  client_id, name, kind, redirect_uris, post_logout_redirect_uris,
+  backchannel_logout_uri, scopes, require_pkce, secret_hash, created_by
 )
 VALUES (
   sqlc.arg('client_id')::text,
@@ -51,6 +53,7 @@ VALUES (
   sqlc.arg('kind')::text,
   sqlc.arg('redirect_uris')::text[],
   sqlc.arg('post_logout_redirect_uris')::text[],
+  sqlc.narg('backchannel_logout_uri')::text,
   sqlc.arg('scopes')::text[],
   sqlc.arg('require_pkce')::bool,
   sqlc.narg('secret_hash')::text,
@@ -63,6 +66,7 @@ UPDATE oidc_clients
 SET name                      = sqlc.arg('name')::text,
     redirect_uris             = sqlc.arg('redirect_uris')::text[],
     post_logout_redirect_uris = sqlc.arg('post_logout_redirect_uris')::text[],
+    backchannel_logout_uri    = sqlc.narg('backchannel_logout_uri')::text,
     scopes                    = sqlc.arg('scopes')::text[],
     require_pkce              = sqlc.arg('require_pkce')::bool,
     disabled                  = sqlc.arg('disabled')::bool,
@@ -90,7 +94,7 @@ DELETE FROM oidc_clients WHERE client_id = sqlc.arg('client_id')::text;
 -- 授权请求落库（绑定当前会话账号）；返回内部 id 供 consent 页使用。
 INSERT INTO oidc_authorization_codes (
   client_id, redirect_uri, scopes, state, nonce, response_type, prompt, acr,
-  code_challenge, code_challenge_method, expires_at
+  code_challenge, code_challenge_method, session_id, expires_at
 )
 VALUES (
   sqlc.arg('client_id')::text,
@@ -103,6 +107,7 @@ VALUES (
   sqlc.arg('acr')::text,
   sqlc.narg('code_challenge')::text,
   sqlc.narg('code_challenge_method')::text,
+  sqlc.narg('session_id')::text,
   sqlc.arg('expires_at')::timestamptz
 )
 RETURNING id::text AS id;
@@ -126,6 +131,7 @@ SELECT
   r.approved_at,
   r.auth_time,
   (COALESCE(r.code_hash, ''))::text AS code_hash,
+  (COALESCE(r.session_id, ''))::text AS session_id,
   r.code_expires_at,
   r.consumed_at
 FROM oidc_authorization_codes r
@@ -138,7 +144,8 @@ WHERE r.id = sqlc.arg('id')::text::uuid;
 UPDATE oidc_authorization_codes
 SET account_id  = sqlc.arg('account_id')::text::uuid,
     approved_at = now(),
-    auth_time   = sqlc.arg('auth_time')::timestamptz
+    auth_time   = sqlc.arg('auth_time')::timestamptz,
+    session_id  = COALESCE(sqlc.narg('session_id')::text, session_id)
 WHERE id = sqlc.arg('id')::text::uuid
   AND approved_at IS NULL
   AND expires_at > now()
@@ -175,6 +182,7 @@ SELECT
   r.approved_at,
   r.auth_time,
   (COALESCE(r.code_hash, ''))::text AS code_hash,
+  (COALESCE(r.session_id, ''))::text AS session_id,
   r.code_expires_at,
   r.consumed_at
 FROM oidc_authorization_codes r
@@ -206,6 +214,7 @@ RETURNING
   r.approved_at,
   r.auth_time,
   (COALESCE(r.code_hash, ''))::text AS code_hash,
+  (COALESCE(r.session_id, ''))::text AS session_id,
   r.code_expires_at,
   r.consumed_at;
 
@@ -287,7 +296,8 @@ RETURNING
   account_id::text AS account_id,
   scopes,
   (COALESCE(email_at_issue, ''))::text AS email_at_issue,
-  auth_time;
+  auth_time,
+  (COALESCE(session_id, ''))::text AS session_id;
 
 -- name: MarkOIDCRefreshTokenRotatedTo :exec
 UPDATE oidc_refresh_tokens SET rotated_to = sqlc.arg('rotated_to')::text::uuid
@@ -295,7 +305,7 @@ WHERE id = sqlc.arg('id')::text::uuid;
 
 -- name: InsertOIDCRefreshToken :one
 INSERT INTO oidc_refresh_tokens (
-  client_id, account_id, token_hash, scopes, email_at_issue, auth_time, expires_at
+  client_id, account_id, token_hash, scopes, email_at_issue, auth_time, session_id, expires_at
 )
 VALUES (
   sqlc.arg('client_id')::text,
@@ -304,6 +314,7 @@ VALUES (
   sqlc.arg('scopes')::text[],
   sqlc.narg('email_at_issue')::text,
   sqlc.arg('auth_time')::timestamptz,
+  sqlc.narg('session_id')::text,
   sqlc.arg('expires_at')::timestamptz
 )
 RETURNING id::text AS id;
@@ -317,6 +328,7 @@ SELECT
   t.scopes,
   (COALESCE(t.email_at_issue, ''))::text AS email_at_issue,
   t.auth_time,
+  (COALESCE(t.session_id, ''))::text AS session_id,
   t.issued_at,
   t.expires_at,
   t.revoked_at
@@ -377,6 +389,16 @@ JOIN oidc_clients cl ON cl.client_id = c.client_id
 WHERE c.account_id = sqlc.arg('account_id')::text::uuid
   AND c.revoked_at IS NULL
 ORDER BY c.updated_at DESC, c.client_id;
+
+-- name: ListBackchannelLogoutClientsByAccount :many
+SELECT DISTINCT cl.client_id, cl.backchannel_logout_uri
+FROM oidc_consents c
+JOIN oidc_clients cl ON cl.client_id = c.client_id
+WHERE c.account_id = sqlc.arg('account_id')::text::uuid
+  AND c.revoked_at IS NULL
+  AND cl.disabled = false
+  AND cl.backchannel_logout_uri IS NOT NULL
+ORDER BY cl.client_id;
 
 -- name: UpsertOIDCConsent :exec
 INSERT INTO oidc_consents (account_id, client_id, scopes)
