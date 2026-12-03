@@ -300,37 +300,6 @@ services:
         max-size: "10m"
         max-file: "3"
 
-  # 轻量 webmail（PHP-FPM + nginx；无数据库）。仅回环，由 OpenResty mail.fde2e.com 反代。
-  snappymail:
-    image: djmaze/snappymail:v3.2.0
-    container_name: fde2e-hive-snappymail
-    restart: unless-stopped
-    depends_on:
-      stalwart:
-        condition: service_started
-    ports:
-      - "127.0.0.1:${HIVE_WEBMAIL_PORT:-8808}:8888"
-    environment:
-      UPLOAD_MAX_SIZE: 25M
-      MEMORY_LIMIT: 64M
-      SECURE_COOKIES: "true"
-    volumes:
-      - /opt/fde2e/hive/mail/snappymail:/var/lib/snappymail
-    mem_limit: 96m
-    security_opt:
-      - no-new-privileges:true
-    healthcheck:
-      test: ["CMD-SHELL", "wget -q -O - http://127.0.0.1:8888/ >/dev/null || exit 1"]
-      interval: 30s
-      timeout: 5s
-      retries: 3
-      start_period: 10s
-    logging:
-      driver: json-file
-      options:
-        max-size: "10m"
-        max-file: "3"
-
   # 一次性管理员凭据同步（deploy-go.sh 部署后调用；不随 `up -d` 启动）。
   # 用独立 profile/service 承载 HIVE_ADMIN_*，避免常驻 api 容器持有管理员明文口令。
   admin-sync:

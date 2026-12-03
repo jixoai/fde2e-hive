@@ -39,7 +39,7 @@ Internet
  ├─ https://auth.worker.fde2e.com   → 127.0.0.1:8804/v1/*（服务令牌核验：/v1/healthz + /v1/introspect；
  │                                      引擎内嵌 hive，不抽容器；/api/* 与 SPA 不在该域暴露）
  ├─ https://webrtc.fde2e.com        → /v1/ice、/v1/turn-credentials → 8806（失败回退静态 STUN）
- ├─ https://mail.fde2e.com          → 127.0.0.1:8808 SnappyMail（IMAP/SMTP 指向 stalwart）
+ ├─ https://mail.fde2e.com          → 302 https://hive.fde2e.com/mail（Hive 第一方 Webmail）
  ├─ MX fde2e.com → mail.fde2e.com:25 → fde2e-hive-stalwart（465/587/993 同容器）
  ├─ tunnel.fde2e.com:13790/tcp      → fde2e-hive-frps 控制口（frpc 登录；TLS 强制）
  └─ TURN 3479/tcp+udp，relay 49310-49510/udp → fde2e-hive-turn（coturn，use-auth-secret）
@@ -57,7 +57,6 @@ Internet
 | `fde2e-hive-frps` | fatedier/frps:v0.62.1 | 0.0.0.0:13790（控制口）；127.0.0.1:17001（dashboard） | 64m |
 | `fde2e-hive-turn` | fde2e/omni-coturn:latest | 3479/tcp+udp，49310-49510/udp | 96m |
 | `fde2e-hive-stalwart` | stalwartlabs/stalwart:v1.2.2 | 25/465/587/993/tcp（公网）；127.0.0.1:8809（JMAP admin） | 160m |
-| `fde2e-hive-snappymail` | djmaze/snappymail:v3.2.0 | 127.0.0.1:8808 | 96m |
 
 工作邮箱的部署/初始化/备份/排障见 [`mail/README.md`](mail/README.md)；25/465/587/993 为主仓
 `PORT.md` 已登记的段外例外。

@@ -138,7 +138,6 @@ fi
 
 echo "== start Stalwart =="
 docker compose --env-file "$ENV_FILE" -f "$COMPOSE" up -d stalwart
-docker compose --env-file "$ENV_FILE" -f "$COMPOSE" up -d snappymail
 
 set -a
 # shellcheck disable=SC1090
@@ -171,15 +170,10 @@ for _ in $(seq 1 120); do
 done
 [[ "$code" == "200" ]] || { echo "Stalwart restart not ready"; exit 1; }
 
-echo "== configure SnappyMail =="
-python3 "$SCRIPT_DIR/configure-snappymail.py"
-docker restart fde2e-hive-snappymail >/dev/null
-
 echo "== restart Hive API to pick up MAIL_* env =="
 docker compose --env-file "$ENV_FILE" -f "$COMPOSE" up -d --force-recreate api >/dev/null
 
 echo "== health =="
-curl -s -o /dev/null -w 'mail webmail=%{http_code}\n' https://mail.fde2e.com/ || true
-docker ps --filter name=fde2e-hive-stalwart --filter name=fde2e-hive-snappymail \
-  --format '{{.Names}} {{.Status}}'
+curl -s -o /dev/null -w 'mail webmail=%{http_code}\n' -L https://mail.fde2e.com/ || true
+docker ps --filter name=fde2e-hive-stalwart --format '{{.Names}} {{.Status}}'
 echo "mail-bootstrap-complete"
