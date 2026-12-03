@@ -1,7 +1,10 @@
-# Hive 工作邮箱（Stalwart + SnappyMail）运维手册
+# Hive 工作邮箱（Stalwart + Hive Webmail）运维手册
 
 > 归属：change `feat-hive-mail-service`。控制面在 Go `server/`；数据面在
-> Stalwart v1（单二进制）；Webmail 是 SnappyMail。价格/套餐不入库，只做计量。
+> Stalwart v1（单二进制）；Webmail 是 Hive 第一方 `/mail`。
+>
+> **2026-12-03 更新：SnappyMail 已按 Owner 指示永久下线，容器/镜像/数据已删除；
+> `mail.fde2e.com` 仅 302 到 `https://hive.fde2e.com/mail`。以下 SnappyMail 段落为历史存档，不再适用。**
 
 ## 1. 形态
 
@@ -13,13 +16,13 @@ Internet
  │    ├─ 587/tcp   Submission（STARTTLS）
  │    ├─ 993/tcp   IMAPS
  │    └─ 出站 relay → smtp.resend.com:465（隐式 TLS；From 头必须等于认证地址）
- ├─ mail.fde2e.com:443 → OpenResty → 127.0.0.1:8808 SnappyMail
+ ├─ mail.fde2e.com:443 → OpenResty → 302 https://hive.fde2e.com/mail
  └─ Hive API → http://stalwart:8080（JMAP admin）→ PG 控制面
 ```
 
-- 容器：`fde2e-hive-stalwart`（`stalwartlabs/stalwart:v1.2.2`，`mem_limit=160m`）、
-  `fde2e-hive-snappymail`（`djmaze/snappymail:v3.2.0`，`mem_limit=96m`）。
-- 宿主目录：`/opt/fde2e/hive/mail/{stalwart,stalwart-etc,tls,snappymail,secrets}`；
+- 容器：`fde2e-hive-stalwart`（`stalwartlabs/stalwart:v1.2.2`，`mem_limit=160m`）。
+  `fde2e-hive-snappymail` 已永久移除。
+- 宿主目录：`/opt/fde2e/hive/mail/{stalwart,stalwart-etc,tls,secrets}`；
   备份：`/opt/fde2e/hive/backup/mail`。
 - 端口 25/465/587/993 已在阿里云 SWAS 防火墙与主仓 `PORT.md` 登记为段外例外。
 
