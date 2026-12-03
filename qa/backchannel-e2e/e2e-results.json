@@ -1,0 +1,17 @@
+{
+  "capturedAt": "2026-12-04T03:40:00Z",
+  "browserLogout": {
+    "method": "fresh Chrome context via production SOCKS; Hive login -> Echo OIDC start/consent -> Echo session; then POST /api/auth/logout",
+    "echoMeBefore": 200,
+    "echoMeAfter": 401,
+    "hiveAudit": {"eventType": "oauth.backchannel_logout", "status": "delivered", "httpStatus": 200, "attempts": 1},
+    "echoSessionScope": "only the session bound to the logout token sid was revoked; 4 other sessions for the same user stayed unrevoked"
+  },
+  "subOnlyTriggers": {
+    "method": "disposable Hive account with echo-web consent; trigger each action; read Hive audit",
+    "passwordChange": {"status": "delivered", "httpStatus": 200, "attempts": 1},
+    "consentRevoke": {"status": "delivered", "httpStatus": 200, "attempts": 1},
+    "accountBan": {"status": "delivered", "httpStatus": 200, "attempts": 1},
+    "cleanup": "test account deleted from Hive after evidence capture"
+  }
+}

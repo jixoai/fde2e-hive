@@ -7,6 +7,6 @@
 - [x] 1.5 触发：登出、停用、改密、撤销授权
 - [x] 2.1 单测：claims、重试、4xx 不重试、目标筛选
 - [x] 2.2a 集成：停用测试账号 / 浏览器登出 → mock RP 收到 token（sid 对齐）
-- [ ] 2.2b Echo 真实端点 E2E
+- [x] 2.2b Echo 真实端点 E2E：Hive 登录→Echo 会话 200→Hive 登出→Echo 401；审计 delivered/httpStatus=200
 - [x] 3.1a 配置 echo-web URI；生产 discovery/部署验证；对接文档
-- [ ] 3.1b Echo 真实端点 E2E；归档 change；关闭 hive#3
+- [x] 3.1b 归档 change；关闭 hive#3

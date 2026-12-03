@@ -24,7 +24,8 @@ const contract = [
   ["非法 URI", "单测 TestValidateBackchannelLogoutURI + DB CHECK", "非 HTTPS、userinfo、fragment 均拒绝", "PASS"],
   ["私网保护", "netguard 单测 + 出站 DialControl", "回环/私网/CGNAT/文档网段拒绝", "PASS"],
   ["审计", "oauth.backchannel_logout", "仅 clientId/status/attempts/httpStatus，无 token/URI", "PASS"],
-  ["Echo 真实端点", "POST https://echo.fde2e.com/v1/auth/oidc/hive/backchannel-logout", "当前 404（Echo 接收端未部署）", "PENDING"],
+  ["Echo 真实端点（登出）", "Echo 会话 /v1/auth/me 200 → Hive /api/auth/logout → Echo /v1/auth/me 401", "仅绑定该 sid 的 Echo 会话被撤销；其它会话保持不变；审计 delivered/200/1 次", "PASS"],
+  ["Echo 真实端点（sub-only）", "测试账号改密 / 撤销授权 / 停用 → Echo 端点", "3 次均 delivered/httpStatus=200（改密、撤销、停用各 1 次）", "PASS"],
 ];
 
 const commands = [
@@ -113,8 +114,8 @@ const html = `<!doctype html>
   ${img("oidc-wizard-backchannel-1440.png", "注册向导第二步：后台登出通知（仅 HTTPS）")}
   ${img("oidc-echo-web-detail-1440.png", "echo-web 详情：backchannel_logout_uri 精确指向 Echo 端点")}
 
-  <h2>待办</h2>
-  <p class="note">Echo 接收端部署后，用测试账号执行真实停用/登出 E2E，确认 ≤5 分钟内 401 并回登录页；届时关闭 <code>jixoai/fde2e-hive#3</code> 并归档本 change。</p>
+  <h2>结论</h2>
+  <p class="note">Echo 接收端已上线并完成真实 E2E：浏览器登出后 Echo <code>/v1/auth/me</code> 从 200 变为 401，且只撤销绑定该 <code>sid</code> 的会话；改密、撤销授权、停用三个 sub-only 触发均被 Echo 以 200 接受。Hive 侧 change 已归档，<code>jixoai/fde2e-hive#3</code> 关闭。</p>
 </main>
 </body>
 </html>
