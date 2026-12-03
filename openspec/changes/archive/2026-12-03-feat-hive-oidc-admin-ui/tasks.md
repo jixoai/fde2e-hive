@@ -2,9 +2,8 @@
 
 ## 0. 设计与契约
 
-- [ ] 0.1 OpenDesign 原型评审（`hive-oidc-admin`：列表/注册/详情/已授权应用/五态/390）
-  - 运行时 `563cf859-…` 仍在生成、暂无 artifact；页面按已确认 brief（web / 一个核心流程 / 精致产品界面）
-    与 spec 实现，待 artifact 落地后做视觉对表。
+- [x] 0.1 OpenDesign 原型评审（`hive-oidc-admin`：列表/注册/详情/已授权应用/五态/390）
+  - run `563cf859-…` 已产出 `index.html` + `DESIGN.md`；实现按该视觉语言与已确认 brief 对表。
 - [x] 0.2 API 契约：`GET /api/oauth/consents` DTO + operation 元数据；OpenAPI 重生成
 
 ## 1. 后端
@@ -44,4 +43,4 @@
 - [x] 6.1 Go/CLI/Web/typecheck/spec/OpenSpec 全绿
 - [x] 6.2 生产 smoke：注册→列表→轮换→撤销→userinfo 401
 - [x] 6.3 截图 1440/390 亮暗（`.agents/reports/hive/oidc-admin-ui/shots`）；HTML 报告
-- [ ] 6.4 子仓提交/推送/主仓指针；archive
+- [x] 6.4 子仓提交/推送/主仓指针；archive
