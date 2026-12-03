@@ -1,7 +1,7 @@
 # oidc-admin-ui Specification
 
 ## Purpose
-TBD - created by archiving change feat-hive-oidc-admin-ui. Update Purpose after archive.
+让管理员通过控制台治理第三方 OIDC 应用的注册、回调与凭据生命周期，并让账号本人查看、撤销自己的授权；同一能力提供 CLI 平价。
 
 ## Requirements
 
