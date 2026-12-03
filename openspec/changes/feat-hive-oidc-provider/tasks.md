@@ -70,6 +70,8 @@
     revoke hint、CORS）转入 hardening change。
   - 2026-12-03：`go test ./...`（临时 Postgres）、`go vet ./...`、`pnpm typecheck`、
     `pnpm test`、`pnpm api:spec:check`、`pnpm lint:cli` 全绿。
-- [ ] 7.2 生产验证：已完成 discovery/JWKS + 完整 code+PKCE/refresh/revoke E2E（smoke client）；
-  Echo 真实 callback client 待 Echo 开发者提供 redirect URI 后注册验证。
-- [ ] 7.3 子仓已推送 main；主仓指针已更新；archive 待安全复核完成
+- [x] 7.2 生产验证：已完成 discovery/JWKS + 完整 code+PKCE/refresh/revoke E2E（smoke client）；
+  Echo 真实 callback client 已注册 `echo-web` 并通过生产全链路（authorize→consent→code+PKCE
+  →token→userinfo→revoke access/refresh→userinfo 401）；Echo 侧真实 callback/JIT 已验证，
+  Echo #3 已关闭（2026-12-03）。
+- [x] 7.3 子仓已推送 main；主仓指针已更新；安全复核已完成，进入 archive
