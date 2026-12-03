@@ -1,3 +1,9 @@
+# Spec Delta
+
+## Purpose
+
+规定自托管持续集成对 Go 构建与模块缓存的持久复用边界，使重复运行避免不可靠的远程缓存传输，同时保留原有测试、六平台构建和发布完整性约束。
+
 ## ADDED Requirements
 
 ### Requirement: 自托管 Go 缓存必须本地持久化
