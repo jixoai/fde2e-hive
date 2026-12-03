@@ -255,7 +255,15 @@ export function OIDCClientsPage() {
               onChange={(event) => setSearch(event.target.value)}
             />
           </InputGroup>
-          <Select value={kindFilter} onValueChange={(value) => value !== null && setKindFilter(value)}>
+          <Select
+            value={kindFilter}
+            items={[
+              { label: "全部类型", value: "all" },
+              { label: "public", value: "public" },
+              { label: "confidential", value: "confidential" },
+            ]}
+            onValueChange={(value) => value !== null && setKindFilter(value)}
+          >
             <SelectTrigger className="sm:w-36" aria-label="类型筛选">
               <SelectValue placeholder="全部类型" />
             </SelectTrigger>
@@ -265,7 +273,15 @@ export function OIDCClientsPage() {
               <SelectItem value="confidential">confidential</SelectItem>
             </SelectContent>
           </Select>
-          <Select value={statusFilter} onValueChange={(value) => value !== null && setStatusFilter(value)}>
+          <Select
+            value={statusFilter}
+            items={[
+              { label: "全部状态", value: "all" },
+              { label: "启用", value: "active" },
+              { label: "已停用", value: "disabled" },
+            ]}
+            onValueChange={(value) => value !== null && setStatusFilter(value)}
+          >
             <SelectTrigger className="sm:w-36" aria-label="状态筛选">
               <SelectValue placeholder="全部状态" />
             </SelectTrigger>
