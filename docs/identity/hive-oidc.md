@@ -35,6 +35,8 @@ Discovery 只声明真实实现的能力：
 - `token_endpoint_auth_methods_supported`: `client_secret_basic`、`client_secret_post`、`none`
 - `id_token_signing_alg_values_supported`: `RS256`、`ES256`
 - `subject_types_supported`: `["public"]`
+- `backchannel_logout_supported`: `true`
+- `backchannel_logout_session_supported`: `true`（ID token 与 logout token 共享 `sid`）
 - `claims_supported`: `sub`、`iss`、`aud`、`exp`、`iat`、`auth_time`、`nonce`、`name`、
   `preferred_username`、`email`、`email_verified`、`updated_at`
 
@@ -104,8 +106,38 @@ hive api POST /api/admin/oauth/clients -d '{
 - `client_id`：`^[a-z0-9][a-z0-9._-]{1,63}$`，全局唯一。
 - `redirect_uris`：**精确字符串匹配**，不接受通配/前缀；必须是 https（本机回环可用 http）。
 - `post_logout_redirect_uris`：RP-initiated logout 的允许回跳集合。
+- `backchannel_logout_uri`：Back-Channel Logout 通知地址，精确匹配且必须 HTTPS；空表示不通知。
 - `scopes`：`openid`/`profile`/`email`/`offline_access` 子集，`openid` 必选。
 - secret 只在 create / rotate-secret 响应出现一次；读接口只返回 `hasSecret`。
+
+### 3.3 Back-Channel Logout
+
+适用于 public client（不能 introspect、也不应长期保存 refresh token）在账号被停用/改密/
+撤销授权后快速失效本地会话。注册时给 client 配置：
+
+```bash
+hive oauth clients update echo-web \
+  --backchannel-logout-uri https://echo.fde2e.com/v1/auth/oidc/hive/backchannel-logout
+```
+
+Hive 在以下时机向该 URI 异步 `POST application/x-www-form-urlencoded`，单字段
+`logout_token=<JWT>`：
+
+| 触发 | claims |
+|---|---|
+| 浏览器登出（`/api/auth/logout` 或 RP-initiated `/oauth/logout`） | `sub` + 当前会话 `sid` |
+| 账号停用 / 管理员重置密码 / 用户改密 / 邮箱重置密码 | `sub`（终止该用户全部 RP 会话） |
+| 用户撤销单个 client 授权 | `sub`（只通知该 client） |
+
+校验要求：
+
+1. 用 `jwks_uri` 按 JOSE header 的 `kid` 验签（`RS256`/`ES256`）；`typ` 为 `logout+jwt`。
+2. 校验 `iss` = issuer、`aud` 含自己的 client_id、`iat` 新鲜（建议 ≤5 分钟）、`jti` 未见过（防重放）。
+3. `events` 必须含 `http://schemas.openid.net/event/backchannel-logout`；不得含 `nonce`。
+4. 有 `sid` 时只终止对应会话；只有 `sub` 时终止该 subject 的全部本地会话。
+
+投递 5 秒超时，失败重试 3 次（指数退避）；3xx/4xx 不重试。Hive 写
+`oauth.backchannel_logout` 审计（clientId/status/attempts/httpStatus，不含 token）。
 
 ## 4. PKCE 授权码时序
 
@@ -184,7 +216,7 @@ userinfo 的失败按 RFC 6750 返回 401 + `WWW-Authenticate: Bearer error="inv
 | 邮箱身份停用/换主邮箱 | 使用旧 refresh token → `invalid_grant`；新 token 不再断言旧邮箱 |
 | 客户端停用（`disable`） | 新 authorize/token/refresh 立即拒绝；已发 access token 到期前仍有效 |
 | 用户撤销授权（`hive oauth consents revoke` / `DELETE /api/oauth/consents/{clientId}`） | 删除 consent + 撤销该账号×client 的 access/refresh |
-| RP-initiated logout | 清 Hive 会话 + 撤销该账号×client 的令牌（需 `id_token_hint` 或 `client_id`） |
+| RP-initiated logout | 清 Hive 会话 + 撤销该账号×client 的令牌（需 `id_token_hint` 或 `client_id`）；并向配置了 `backchannel_logout_uri` 的 client 发送 logout token |
 | 客户端主动 revoke | `POST /oauth/revoke`，access/refresh 均可；未知 token 也返回 200（RFC 7009） |
 
 introspect：只有 **confidential** 客户端可调用（Basic/POST 认证）；撤销后 `active=false`。
