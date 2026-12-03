@@ -31,10 +31,17 @@ jobs:
     steps:
       - uses: actions/checkout@v7.0.1
 
+      - name: Set persistent Go cache dirs
+        run: |
+          go_cache_root="$RUNNER_WORKSPACE/.cache/go/$GITHUB_REPOSITORY"
+          mkdir -p "$go_cache_root/build" "$go_cache_root/mod"
+          echo "GOCACHE=$go_cache_root/build" >> "$GITHUB_ENV"
+          echo "GOMODCACHE=$go_cache_root/mod" >> "$GITHUB_ENV"
+
       - uses: actions/setup-go@v7.1.0
         with:
           go-version-file: server/go.mod
-          cache-dependency-path: cli/go.sum
+          cache: false # self-hosted uses the persistent native Go caches above
 
       - name: gofmt
         run: |
@@ -65,9 +72,16 @@ jobs:
         working-directory: server
     steps:
       - uses: actions/checkout@v7.0.1
+      - name: Set persistent Go cache dirs
+        run: |
+          go_cache_root="$RUNNER_WORKSPACE/.cache/go/$GITHUB_REPOSITORY"
+          mkdir -p "$go_cache_root/build" "$go_cache_root/mod"
+          echo "GOCACHE=$go_cache_root/build" >> "$GITHUB_ENV"
+          echo "GOMODCACHE=$go_cache_root/mod" >> "$GITHUB_ENV"
       - uses: actions/setup-go@v7.1.0
         with:
           go-version-file: server/go.mod
+          cache: false # self-hosted uses the persistent native Go caches above
       - name: OpenAPI drift gate
         run: go run ./cmd/hive spec check
 
@@ -88,9 +102,16 @@ jobs:
         working-directory: cli
     steps:
       - uses: actions/checkout@v7.0.1
+      - name: Set persistent Go cache dirs
+        run: |
+          go_cache_root="$RUNNER_WORKSPACE/.cache/go/$GITHUB_REPOSITORY"
+          mkdir -p "$go_cache_root/build" "$go_cache_root/mod"
+          echo "GOCACHE=$go_cache_root/build" >> "$GITHUB_ENV"
+          echo "GOMODCACHE=$go_cache_root/mod" >> "$GITHUB_ENV"
       - uses: actions/setup-go@v7.1.0
         with:
           go-version-file: server/go.mod
+          cache: false # self-hosted uses the persistent native Go caches above
       - name: cross compile
         env:
           GOOS: ${{ matrix.goos }}

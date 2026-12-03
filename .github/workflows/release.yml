@@ -52,10 +52,14 @@ jobs:
       id-token: write                 # ← OIDC 换票必需
       contents: read
     steps:
-      - name: Set persistent toolchain dirs
+      - name: Set persistent toolchain and Go cache dirs
         run: |
           echo "RUNNER_TOOL_CACHE=$RUNNER_WORKSPACE/.toolcache" >> "$GITHUB_ENV"
           echo "AGENT_TOOLSDIRECTORY=$RUNNER_WORKSPACE/.toolcache" >> "$GITHUB_ENV"
+          go_cache_root="$RUNNER_WORKSPACE/.cache/go/$GITHUB_REPOSITORY"
+          mkdir -p "$go_cache_root/build" "$go_cache_root/mod"
+          echo "GOCACHE=$go_cache_root/build" >> "$GITHUB_ENV"
+          echo "GOMODCACHE=$go_cache_root/mod" >> "$GITHUB_ENV"
 
       - uses: actions/checkout@v7.0.1
         with:
@@ -64,7 +68,7 @@ jobs:
       - uses: actions/setup-go@v7.1.0
         with:
           go-version-file: server/go.mod
-          cache-dependency-path: cli/go.sum
+          cache: false # self-hosted uses the persistent native Go caches above
 
       - id: v
         name: 版本解析与一致性门（tag ↔ cli/npm/package.json）
