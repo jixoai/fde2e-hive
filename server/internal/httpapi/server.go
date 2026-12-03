@@ -188,7 +188,7 @@ func NewHandler(cfg Config, pool *pgxpool.Pool, logger *slog.Logger) http.Handle
 	router.Use(middleware.RequestID)
 	router.Use(middleware.Recoverer)
 	router.Use(requestMetaMiddleware(cfg.TrustProxy))
-	router.Use(originGuard(cfg.WebOrigins))
+	router.Use(originGuard(cfg.WebOrigins, cfg.TrustProxy))
 	// Skill names are category trees (a/b/c); fold raw multi-segment names into
 	// one encoded segment before the fail-closed session gate sees the path.
 	router.Use(canonicalizeAppSkillPaths)

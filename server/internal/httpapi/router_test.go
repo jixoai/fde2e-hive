@@ -100,6 +100,7 @@ func TestOriginGuard(t *testing.T) {
 		{"cross origin post", http.MethodPost, "https://evil.example", true},
 		{"allowlisted origin post", http.MethodPost, "http://localhost:15434", false},
 		{"same host post", http.MethodPost, "http://hive.test", false},
+		{"same host wrong scheme", http.MethodPost, "https://hive.test", true},
 		{"cross origin get", http.MethodGet, "https://evil.example", false},
 		{"no origin post", http.MethodPost, "", false},
 	}
@@ -115,6 +116,24 @@ func TestOriginGuard(t *testing.T) {
 		if gotForbidden := rec.Code == http.StatusForbidden; gotForbidden != tc.wantForbidden {
 			t.Errorf("%s: status = %d (forbidden=%v), want forbidden=%v", tc.name, rec.Code, gotForbidden, tc.wantForbidden)
 		}
+	}
+
+	// Behind the trusted TLS-terminating proxy the API sees plain HTTP; the
+	// forwarded proto must make https same-host origins pass.
+	trusted := NewHandler(Config{
+		Addr:              "127.0.0.1:0",
+		ReadHeaderTimeout: time.Second,
+		Version:           "test",
+		WebOrigins:        []string{"https://hive.fde2e.com"},
+		TrustProxy:        true,
+	}, nil, logger)
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "http://hive.test/api/auth/login", strings.NewReader("{}"))
+	req.Header.Set("Origin", "https://hive.test")
+	req.Header.Set("X-Forwarded-Proto", "https")
+	trusted.ServeHTTP(rec, req)
+	if rec.Code == http.StatusForbidden {
+		t.Errorf("trusted https proxy origin was rejected: %s", rec.Body.String())
 	}
 }
 

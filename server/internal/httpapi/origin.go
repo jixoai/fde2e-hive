@@ -11,7 +11,7 @@ import (
 // originGuard is the second CSRF line behind SameSite=Lax: every state-changing
 // request must come from an allowlisted origin or from the same Host. Requests
 // with no Origin/Referer (CLI, CI, curl) pass, matching the Node contract.
-func originGuard(allowedOrigins []string) func(http.Handler) http.Handler {
+func originGuard(allowedOrigins []string, trustProxy bool) func(http.Handler) http.Handler {
 	allowed := make(map[string]bool, len(allowedOrigins))
 	for _, origin := range allowedOrigins {
 		if trimmed := strings.TrimSuffix(strings.TrimSpace(origin), "/"); trimmed != "" {
@@ -20,13 +20,14 @@ func originGuard(allowedOrigins []string) func(http.Handler) http.Handler {
 	}
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			scheme := requestScheme(r, trustProxy)
 			switch r.Method {
 			case http.MethodGet, http.MethodHead, http.MethodOptions:
 				next.ServeHTTP(w, r)
 				return
 			}
-			if !originValueAllowed(r.Header.Get("Origin"), allowed, r.Host) ||
-				!originValueAllowed(r.Header.Get("Referer"), allowed, r.Host) {
+			if !originValueAllowed(r.Header.Get("Origin"), allowed, r.Host, scheme) ||
+				!originValueAllowed(r.Header.Get("Referer"), allowed, r.Host, scheme) {
 				apierr.Write(w, apierr.New(http.StatusForbidden, apierr.CodeOriginForbidden, "跨源请求被拒绝").
 					WithHint("请求来源不在允许列表").
 					WithAction("请从控制台重新操作"))
@@ -39,7 +40,7 @@ func originGuard(allowedOrigins []string) func(http.Handler) http.Handler {
 
 // originValueAllowed accepts an empty value (non-browser client), an exact
 // allowlisted origin, or the request's own Host.
-func originValueAllowed(value string, allowed map[string]bool, host string) bool {
+func originValueAllowed(value string, allowed map[string]bool, host, scheme string) bool {
 	if value == "" {
 		return true
 	}
@@ -50,5 +51,23 @@ func originValueAllowed(value string, allowed map[string]bool, host string) bool
 	if allowed[parsed.Scheme+"://"+parsed.Host] {
 		return true
 	}
-	return host != "" && parsed.Host == host
+	// Same-Host fallback must also match the request scheme, otherwise an
+	// http origin could authorize a state-changing request on the https host.
+	return host != "" && parsed.Host == host && strings.EqualFold(parsed.Scheme, scheme)
+}
+
+// requestScheme resolves the browser-facing scheme. Behind the trusted
+// OpenResty proxy the request to the API is plain HTTP, so X-Forwarded-Proto
+// is the only accurate signal; without trust we never read the header.
+func requestScheme(r *http.Request, trustProxy bool) string {
+	if trustProxy {
+		first := strings.TrimSpace(strings.Split(r.Header.Get("X-Forwarded-Proto"), ",")[0])
+		if first == "http" || first == "https" {
+			return first
+		}
+	}
+	if r.TLS != nil {
+		return "https"
+	}
+	return "http"
 }
