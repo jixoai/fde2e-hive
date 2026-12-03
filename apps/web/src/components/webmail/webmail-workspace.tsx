@@ -32,7 +32,7 @@ import type { WebmailEmail, WebmailMailbox } from "@/lib/webmail-api";
 
 import { ComposeDialog } from "./compose-dialog";
 import { MailboxNav } from "./mailbox-nav";
-import { MessageList, type SearchScope } from "./message-list";
+import { MessageList, type SearchScope, type WebmailBulkAction } from "./message-list";
 import { MessageReader, MessageReaderEmpty } from "./message-reader";
 import {
   buildComposeDraft,
@@ -78,6 +78,7 @@ export function WebmailWorkspace() {
 
   const [mailboxId, setMailboxId] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   const [search, setSearch] = useState("");
   const debouncedSearch = useDebouncedValue(search, 300);
   const [scope, setScope] = useState<SearchScope>("mailbox");
@@ -113,6 +114,7 @@ export function WebmailWorkspace() {
   const listIdentity = `${scope}|${mailboxId}|${debouncedSearch}|${filter}`;
   useEffect(() => {
     setSelectedId(null);
+    setSelectedIds(new Set());
   }, [listIdentity]);
 
   useEffect(() => {
@@ -139,6 +141,56 @@ export function WebmailWorkspace() {
 
   const openCompose = (mode: ComposeMode, email: WebmailEmail | null = null) => {
     setCompose({ key: composeKey(mode, email), mode, email });
+  };
+
+  const toggleSelected = (id: string) => {
+    setSelectedIds((current) => {
+      const next = new Set(current);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const runBulkAction = async (action: WebmailBulkAction) => {
+    const ids = [...selectedIds];
+    if (ids.length === 0) return;
+    const targetRole = action === "archive" || action === "trash" ? action : null;
+    const target = targetRole ? findMailboxByRole(mailboxes, targetRole) : null;
+    if (targetRole && !target) {
+      toast.error(targetRole === "archive" ? "当前邮箱没有归档文件夹" : "当前邮箱没有垃圾箱");
+      return;
+    }
+    try {
+      for (const id of ids) {
+        if (targetRole && target) {
+          await moveEmail.mutateAsync({ id, mailboxId: target.id });
+          continue;
+        }
+        const input =
+          action === "read"
+            ? { add: ["$seen"] }
+            : action === "unread"
+              ? { remove: ["$seen"] }
+              : action === "star"
+                ? { add: ["$flagged"] }
+                : { remove: ["$flagged"] };
+        await keywords.mutateAsync({ id, input });
+      }
+      if (targetRole && selectedId && ids.includes(selectedId)) setSelectedId(null);
+      setSelectedIds(new Set());
+      const message: Record<WebmailBulkAction, string> = {
+        read: `已将 ${ids.length} 封标为已读`,
+        unread: `已将 ${ids.length} 封标为未读`,
+        star: `已为 ${ids.length} 封加星标`,
+        unstar: `已取消 ${ids.length} 封的星标`,
+        archive: `已归档 ${ids.length} 封`,
+        trash: `已将 ${ids.length} 封移入垃圾箱`,
+      };
+      toast.success(message[action]);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "批量操作失败");
+    }
   };
 
   const moveReaderToRole = (role: "archive" | "trash") => {
@@ -375,6 +427,7 @@ export function WebmailWorkspace() {
           total={emailsQuery.total}
           unreadCount={unreadCount}
           selectedId={selectedId}
+          selectedIds={selectedIds}
           filter={filter}
           search={search}
           scope={scope}
@@ -386,7 +439,11 @@ export function WebmailWorkspace() {
           hasNextPage={emailsQuery.hasNextPage}
           isFetchingNextPage={emailsQuery.isFetchingNextPage}
           indexing={emailsQuery.indexing}
+          bulkPending={keywords.isPending || moveEmail.isPending}
           onSelect={(email) => setSelectedId(email.id)}
+          onToggleSelected={toggleSelected}
+          onToggleSelectAll={(ids) => setSelectedIds(new Set(ids))}
+          onBulkAction={(action) => void runBulkAction(action)}
           onToggleStar={(email) =>
             keywords.mutate({
               id: email.id,

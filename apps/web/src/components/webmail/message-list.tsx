@@ -3,13 +3,17 @@
 // 列表头部＝邮箱标题/未读/实时状态 + 搜索 + 范围（当前邮箱/全部）+ 过滤 Tabs。
 // 行＝官方 Item 组合；未读/星标/附件用图标与语义色，选中行只借品牌 teal 的软底。
 import {
+  ArchiveIcon,
   InboxIcon,
+  MailIcon,
+  MailOpenIcon,
   MenuIcon,
   PaperclipIcon,
   RefreshCwIcon,
   SearchIcon,
   SearchXIcon,
   StarIcon,
+  Trash2Icon,
   XIcon,
 } from "lucide-react";
 
@@ -17,6 +21,7 @@ import { EmptyState } from "@/components/blocks/empty-state";
 import { ErrorState } from "@/components/blocks/error-state";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
 import { Item } from "@/components/ui/item";
 import { ScrollArea } from "@/components/ui/scroll-area";
@@ -65,16 +70,22 @@ function RealtimeDot({ status }: { status: WebmailRealtimeStatus }) {
   );
 }
 
+export type WebmailBulkAction = "read" | "unread" | "star" | "unstar" | "archive" | "trash";
+
 function MessageRow({
   email,
   selected,
+  checked,
   onSelect,
   onToggleStar,
+  onToggleChecked,
 }: {
   email: WebmailEmailSummary;
   selected: boolean;
+  checked: boolean;
   onSelect: () => void;
   onToggleStar: () => void;
+  onToggleChecked: () => void;
 }) {
   const unread = email.unread ?? false;
   const starred = email.starred ?? false;
@@ -88,6 +99,13 @@ function MessageRow({
       )}
       data-selected={selected ? "true" : undefined}
     >
+      <div className="flex shrink-0 items-start py-2.5 pl-3">
+        <Checkbox
+          checked={checked}
+          onCheckedChange={onToggleChecked}
+          aria-label={`选择邮件：${subjectOrPlaceholder(email.subject)}`}
+        />
+      </div>
       <button
         type="button"
         className="flex min-w-0 flex-1 items-start gap-2.5 px-3 py-2.5 text-left outline-none focus-visible:bg-muted/50"
@@ -181,6 +199,7 @@ export function MessageList({
   total,
   unreadCount,
   selectedId,
+  selectedIds,
   filter,
   search,
   scope,
@@ -192,8 +211,12 @@ export function MessageList({
   hasNextPage,
   isFetchingNextPage,
   indexing,
+  bulkPending,
   onSelect,
   onToggleStar,
+  onToggleSelected,
+  onToggleSelectAll,
+  onBulkAction,
   onFilterChange,
   onSearchChange,
   onScopeChange,
@@ -207,6 +230,7 @@ export function MessageList({
   total: number;
   unreadCount?: number | null;
   selectedId: string | null;
+  selectedIds: Set<string>;
   filter: WebmailEmailFilter;
   search: string;
   scope: SearchScope;
@@ -218,8 +242,12 @@ export function MessageList({
   hasNextPage: boolean;
   isFetchingNextPage: boolean;
   indexing: boolean;
+  bulkPending?: boolean;
   onSelect: (email: WebmailEmailSummary) => void;
   onToggleStar: (email: WebmailEmailSummary) => void;
+  onToggleSelected: (id: string) => void;
+  onToggleSelectAll: (ids: string[]) => void;
+  onBulkAction: (action: WebmailBulkAction) => void;
   onFilterChange: (filter: WebmailEmailFilter) => void;
   onSearchChange: (value: string) => void;
   onScopeChange: (scope: SearchScope) => void;
@@ -230,10 +258,55 @@ export function MessageList({
 }) {
   const unread = unreadBadgeCount(unreadCount);
   const isFiltered = Boolean(search.trim()) || filter !== "all";
+  const selectedCount = selectedIds.size;
+  const allSelected = emails.length > 0 && emails.every((email) => selectedIds.has(email.id));
+
+  const bulkButton = (action: WebmailBulkAction, label: string, icon: React.ReactNode) => (
+    <Button
+      type="button"
+      variant="ghost"
+      size="xs"
+      disabled={bulkPending}
+      onClick={() => onBulkAction(action)}
+    >
+      {icon}
+      {label}
+    </Button>
+  );
 
   return (
     <section className="flex h-full min-h-0 w-full flex-col border-r" aria-label="邮件列表">
       <header className="flex flex-col gap-2.5 border-b px-3 py-3">
+        {selectedCount > 0 ? (
+          <div
+            role="toolbar"
+            aria-label="批量操作"
+            className="flex flex-wrap items-center gap-1 rounded-md bg-brand-500/10 px-2 py-1.5"
+          >
+            <Checkbox
+              checked={allSelected}
+              onCheckedChange={() => onToggleSelectAll(allSelected ? [] : emails.map((email) => email.id))}
+              aria-label="全选本页邮件"
+            />
+            <span className="text-xs font-medium">{selectedCount} 封已选</span>
+            <div className="ml-auto flex flex-wrap items-center gap-0.5">
+              {bulkButton("read", "已读", <MailOpenIcon className="size-3.5" />)}
+              {bulkButton("unread", "未读", <MailIcon className="size-3.5" />)}
+              {bulkButton("star", "星标", <StarIcon className="size-3.5" />)}
+              {bulkButton("archive", "归档", <ArchiveIcon className="size-3.5" />)}
+              {bulkButton("trash", "删除", <Trash2Icon className="size-3.5" />)}
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-xs"
+                aria-label="取消选择"
+                onClick={() => onToggleSelectAll([])}
+              >
+                <XIcon />
+              </Button>
+            </div>
+          </div>
+        ) : null}
         <div className="flex items-center gap-2">
           {onOpenNav ? (
             <Button
@@ -389,8 +462,10 @@ export function MessageList({
                 key={email.id}
                 email={email}
                 selected={selectedId === email.id}
+                checked={selectedIds.has(email.id)}
                 onSelect={() => onSelect(email)}
                 onToggleStar={() => onToggleStar(email)}
+                onToggleChecked={() => onToggleSelected(email.id)}
               />
             ))}
             {hasNextPage ? (

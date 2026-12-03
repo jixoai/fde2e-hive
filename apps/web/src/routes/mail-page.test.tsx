@@ -311,6 +311,24 @@ describe("Webmail /mail", () => {
     expect(headers.get("Idempotency-Key")).toBeTruthy();
   });
 
+  it("批量：多选后标为已读并清空选择", async () => {
+    const { calls, initOf } = mountApi(handler());
+    renderPage(<MailPage />, { route: "/mail" });
+
+    await screen.findByRole("button", { name: /未读邮件：林晚/ }, { timeout: 5_000 });
+    fireEvent.click(screen.getByRole("checkbox", { name: /选择邮件：Q4/ }));
+    expect(await screen.findByText("1 封已选")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "已读" }));
+    await waitFor(() => {
+      expect(calls.some((url) => url.includes("/api/mail/webmail/emails/e1/keywords"))).toBe(true);
+    });
+    const call = calls.find((url) => url.includes("/api/mail/webmail/emails/e1/keywords"));
+    const body = JSON.parse(String(initOf(call as string).body));
+    expect(body.keywords?.$seen).toBe(true);
+    await waitFor(() => expect(screen.queryByText("1 封已选")).not.toBeInTheDocument());
+  });
+
   it("快捷键：r 回复、# 移入垃圾箱、/ 聚焦搜索", async () => {
     const { calls } = mountApi(handler());
     renderPage(<MailPage />, { route: "/mail" });
