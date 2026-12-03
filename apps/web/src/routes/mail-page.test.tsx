@@ -110,6 +110,12 @@ function handler(options: Options = {}) {
     if (url.pathname === "/api/mail/webmail/emails/e1") {
       return json({ email: DETAIL });
     }
+    if (url.pathname === "/api/mail/webmail/emails/e1/move") {
+      return json({ ok: true });
+    }
+    if (url.pathname === "/api/mail/webmail/emails/e1/keywords") {
+      return json({ ok: true });
+    }
     if (url.pathname === "/api/mail/webmail/send") {
       if (options.sendStatus) {
         return json(options.sendStatus.body, options.sendStatus.status);
@@ -303,6 +309,33 @@ describe("Webmail /mail", () => {
     expect(sendCall).toBeTruthy();
     const headers = new Headers(initOf(sendCall as string).headers);
     expect(headers.get("Idempotency-Key")).toBeTruthy();
+  });
+
+  it("快捷键：r 回复、# 移入垃圾箱、/ 聚焦搜索", async () => {
+    const { calls } = mountApi(handler());
+    renderPage(<MailPage />, { route: "/mail" });
+
+    const row = await screen.findByRole(
+      "button",
+      { name: /未读邮件：林晚/ },
+      { timeout: 5_000 },
+    );
+    fireEvent.click(row);
+    await screen.findByRole("heading", { name: /Q4 客户旅程复盘/ });
+
+    fireEvent.keyDown(window, { key: "r" });
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByLabelText("收件人")).toHaveValue("linwan@fde2e.com");
+    fireEvent.click(within(dialog).getByRole("button", { name: "关闭写信" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+
+    fireEvent.keyDown(window, { key: "#" });
+    await waitFor(() => {
+      expect(calls.some((url) => url.includes("/api/mail/webmail/emails/e1/move"))).toBe(true);
+    });
+
+    fireEvent.keyDown(window, { key: "/" });
+    expect(screen.getByLabelText("搜索邮件")).toHaveFocus();
   });
 
   it("SSE：state 事件触发邮件列表与未读数刷新（不依赖轮询）", async () => {

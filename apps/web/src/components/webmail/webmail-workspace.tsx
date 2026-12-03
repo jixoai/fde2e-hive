@@ -5,6 +5,7 @@
 // 列表/读信错误、成功（发送后卡片）；权限门在路由 `mail-page.tsx`。
 import { useEffect, useMemo, useState } from "react";
 import { MailIcon, PlusIcon } from "lucide-react";
+import { toast } from "sonner";
 
 import { EmptyState } from "@/components/blocks/empty-state";
 import { Button } from "@/components/ui/button";
@@ -18,6 +19,7 @@ import { useIsMobile } from "@/hooks/use-mobile";
 import { ApiError } from "@/lib/api";
 import { useDebouncedValue } from "@/lib/hooks";
 import {
+  useMoveWebmailEmail,
   useWebmailEmails,
   useWebmailEvents,
   useWebmailIdentities,
@@ -123,6 +125,7 @@ export function WebmailWorkspace() {
     ? emails.findIndex((email) => email.id === selectedId)
     : -1;
   const selectedSummary = selectedIndex >= 0 ? emails[selectedIndex] : null;
+  const activeReader = selectedSummary ?? (!isMobile ? (emails[0] ?? null) : null);
 
   const mailboxName =
     scope === "all" ? "全部邮件" : selectedMailbox ? mailboxDisplayName(selectedMailbox) : "收件箱";
@@ -132,16 +135,33 @@ export function WebmailWorkspace() {
       : (selectedMailbox?.unreadEmails ?? 0);
 
   const keywords = useSetWebmailKeywords();
+  const moveEmail = useMoveWebmailEmail();
 
   const openCompose = (mode: ComposeMode, email: WebmailEmail | null = null) => {
     setCompose({ key: composeKey(mode, email), mode, email });
   };
 
+  const moveReaderToRole = (role: "archive" | "trash") => {
+    const target = findMailboxByRole(mailboxes, role);
+    if (!target || !activeReader) return;
+    moveEmail.mutate(
+      { id: activeReader.id, mailboxId: target.id },
+      {
+        onSuccess: () => {
+          setSelectedId(null);
+          toast.success(role === "archive" ? "已归档" : "已移入垃圾箱");
+        },
+        onError: (error) => toast.error(error.message),
+      },
+    );
+  };
+
+  // Keyboard model (direction B absorbed into A): c compose, r reply, f forward,
+  // j/k move the reader, e archive, # trash, / focus search.
   useEffect(() => {
-    if (!active) return;
+    if (!active || compose) return;
     const handler = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;
-      if (event.key.toLowerCase() !== "c") return;
       const target = event.target as HTMLElement | null;
       if (
         target &&
@@ -150,12 +170,58 @@ export function WebmailWorkspace() {
       ) {
         return;
       }
-      event.preventDefault();
-      openCompose("new");
+      const key = event.key.toLowerCase();
+      if (key === "c") {
+        event.preventDefault();
+        openCompose("new");
+        return;
+      }
+      if (key === "r") {
+        if (!activeReader) return;
+        event.preventDefault();
+        openCompose("reply", activeReader);
+        return;
+      }
+      if (key === "f") {
+        if (!activeReader) return;
+        event.preventDefault();
+        openCompose("forward", activeReader);
+        return;
+      }
+      if (key === "j") {
+        if (emails.length === 0) return;
+        event.preventDefault();
+        const next = selectedIndex < 0 ? 0 : Math.min(emails.length - 1, selectedIndex + 1);
+        setSelectedId(emails[next]?.id ?? null);
+        return;
+      }
+      if (key === "k") {
+        if (emails.length === 0) return;
+        event.preventDefault();
+        const prev = selectedIndex < 0 ? 0 : Math.max(0, selectedIndex - 1);
+        setSelectedId(emails[prev]?.id ?? null);
+        return;
+      }
+      if (key === "e") {
+        event.preventDefault();
+        moveReaderToRole("archive");
+        return;
+      }
+      if (key === "#") {
+        event.preventDefault();
+        moveReaderToRole("trash");
+        return;
+      }
+      if (event.key === "/") {
+        const input = document.querySelector<HTMLInputElement>('input[aria-label="搜索邮件"]');
+        if (!input) return;
+        event.preventDefault();
+        input.focus();
+      }
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
-  }, [active]);
+  }, [active, compose, emails, selectedIndex, activeReader, mailboxes]);
 
   if (session.isPending) return <WebmailSkeleton />;
 
@@ -251,7 +317,7 @@ export function WebmailWorkspace() {
   };
 
   const readerEmailId = selectedId ?? (isMobile ? null : (emails[0]?.id ?? null));
-  const readerSummary = selectedSummary ?? (!isMobile ? (emails[0] ?? null) : null);
+  const readerSummary = activeReader;
 
   return (
     <div className="relative flex h-full min-h-0 overflow-hidden">
