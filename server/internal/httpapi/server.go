@@ -117,6 +117,11 @@ type api struct {
 	oidc         *oidc.Provider
 	oidcLimiters *oidcRateLimiters
 
+	// Webmail write budgets are per account so one mailbox cannot exhaust the
+	// shared JMAP/upload worker pool (review P2).
+	webmailSendLimiter   *oidcRateLimiter
+	webmailUploadLimiter *oidcRateLimiter
+
 	// protected is derived from the registered operations after wiring, so a
 	// new /api/* endpoint is session-gated by default.
 	protected routePatterns
@@ -163,6 +168,13 @@ func NewHandler(cfg Config, pool *pgxpool.Pool, logger *slog.Logger) http.Handle
 	}
 	if cfg.OIDC != nil {
 		a.oidcLimiters = newOIDCRateLimiters(cfg.OIDCRateLimits)
+	}
+	if webmailSvc != nil {
+		// 30 sends/min (burst 10) and 20 uploads/min (burst 10) per account.
+		// These are abuse ceilings, not product quotas: the mailbox quota and
+		// nginx body limit still bound each individual request.
+		a.webmailSendLimiter = newOIDCRateLimiter(30, 10)
+		a.webmailUploadLimiter = newOIDCRateLimiter(20, 10)
 	}
 
 	router := chi.NewMux()

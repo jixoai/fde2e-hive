@@ -390,6 +390,9 @@ func (a *api) webmailSend(ctx context.Context, in *webmailSendInput) (*webmailSe
 	if apiErr != nil {
 		return nil, apiErr
 	}
+	if apiErr, wait := a.webmailRateLimit(ctx, a.webmailSendLimiter, "发送邮件"); apiErr != nil {
+		return nil, huma.ErrorWithHeaders(apiErr, http.Header{"Retry-After": {strconv.Itoa(int(wait.Seconds()))}})
+	}
 	snap, _ := requireSession(ctx)
 	result, err := a.webmail.Send(ctx, mb, in.Body, in.IdempotencyKey, actorFrom(ctx, snap))
 	if err != nil {
@@ -551,6 +554,11 @@ func (a *api) handleWebmailUpload(w http.ResponseWriter, r *http.Request) {
 		apierr.Write(w, webmailBrowserOnly())
 		return
 	}
+	if apiErr, wait := a.webmailRateLimit(r.Context(), a.webmailUploadLimiter, "上传附件"); apiErr != nil {
+		w.Header().Set("Retry-After", strconv.Itoa(int(wait.Seconds())))
+		apierr.Write(w, apiErr)
+		return
+	}
 	if a.webmail == nil || !a.webmail.Enabled() {
 		apierr.Write(w, webmailUnavailable())
 		return
@@ -584,6 +592,30 @@ func (a *api) handleWebmailUpload(w http.ResponseWriter, r *http.Request) {
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
+
+// webmailRateLimit applies the per-account write budget. It is a no-op when the
+// limiter is not configured (OpenAPI generation) or the request has no session
+// (the auth gate answers first).
+func (a *api) webmailRateLimit(ctx context.Context, limiter *oidcRateLimiter, action string) (*apierr.Error, time.Duration) {
+	if limiter == nil {
+		return nil, 0
+	}
+	snap, ok := SessionFromContext(ctx)
+	if !ok {
+		return nil, 0
+	}
+	allowed, wait := limiter.allow(snap.AccountID)
+	if allowed {
+		return nil, 0
+	}
+	seconds := int(wait.Round(time.Second) / time.Second)
+	if seconds < 1 {
+		seconds = 1
+	}
+	return apierr.New(http.StatusTooManyRequests, apierr.CodeWebmailRateLimited, action+"过于频繁，请稍后再试").
+		WithHint(fmt.Sprintf("单账号请求已触发保护阈值；请等待 %d 秒", seconds)).
+		WithAction("请稍后重试"), time.Duration(seconds) * time.Second
+}
 
 func (a *api) webmailMailbox(ctx context.Context) (*mail.Mailbox, *apierr.Error) {
 	if a.webmail == nil || !a.webmail.Enabled() {

@@ -774,3 +774,36 @@ func TestWebmailRejectsMachineCredentials(t *testing.T) {
 		t.Fatalf("engine calls with a machine credential = %d, want 0", calls)
 	}
 }
+
+// TestWebmailUploadRateLimited pins the per-account upload budget: the 11th
+// rapid upload is refused with 429 + Retry-After instead of consuming another
+// shared JMAP upload slot.
+func TestWebmailUploadRateLimited(t *testing.T) {
+	pool := requireDatabase(t)
+	suffix := randomSuffix(t)
+	address := "wmrate" + suffix + "@fde2e.com"
+	fake := newFakeJMAP(t, address)
+	env := newWebmailEnv(t, pool, fake)
+	accountID := seedAccount(t, pool, accountSeed{Username: "wmrate" + suffix, Password: "webmail rate password 123"})
+	seedWebmailMailbox(t, pool, accountID, address, "active")
+	grantCapability(t, pool, accountID, "mail.basic", nil)
+	loginOK(t, env, "wmrate"+suffix, "webmail rate password 123")
+
+	allowed := 0
+	var last httpResult
+	for i := 0; i < 11; i++ {
+		last = env.doRaw(t, http.MethodPost, "/api/mail/webmail/attachments?name=a.txt&type=text/plain", []byte("hello"), nil)
+		if last.status == http.StatusOK {
+			allowed++
+		}
+	}
+	if allowed != 10 {
+		t.Fatalf("allowed uploads = %d, want burst 10", allowed)
+	}
+	if last.status != http.StatusTooManyRequests {
+		t.Fatalf("11th upload status = %d, want 429 (body %s)", last.status, last.body)
+	}
+	if last.header.Get("Retry-After") == "" {
+		t.Error("429 without Retry-After")
+	}
+}
