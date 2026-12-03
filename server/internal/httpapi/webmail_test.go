@@ -755,7 +755,7 @@ func TestWebmailRejectsMachineCredentials(t *testing.T) {
 	token := "hive_pat_webmail_" + suffix
 	seedPAT(t, pool, accountID, token, "{account:read}")
 
-	for _, path := range []string{"/api/mail/webmail/session", "/api/mail/webmail/mailboxes"} {
+	for _, path := range []string{"/api/mail/webmail/session", "/api/mail/webmail/mailboxes", "/api/mail/me"} {
 		res := env.doToken(t, http.MethodGet, path, "", token)
 		if res.status != http.StatusForbidden {
 			t.Fatalf("%s status = %d, want 403 (body %s)", path, res.status, res.body)

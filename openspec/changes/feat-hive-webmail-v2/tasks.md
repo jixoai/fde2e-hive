@@ -41,10 +41,12 @@
 
 ## 4. 验证
 
-- [ ] 4.1 Go/Web/spec/OpenSpec 全绿；Webmail 独立 security 复核 P0/P1=0（待复核）
+- [x] 4.1 Go/Web/spec/OpenSpec 全绿；Webmail 独立 security 复核 P0/P1=0
   - 2026-12-03 自检发现并修复：任意 PAT（即使只有 `account:read`）可通过 BFF 读取邮箱；
     现 `webmailMailbox` + router 级 webmail 守卫拒绝机器凭据（403），覆盖 raw upload；
     补 `TestWebmailRejectsMachineCredentials`（session/mailboxes/upload，引擎零调用）。
-  - 独立 security 复核仍在后台，结论未出前不勾选。
+  - 独立复核结论：P0=0，P1×1（PAT 边界）已修复并生产验证；P2 转入 hardening backlog
+    （远程图片代理、发送/上传限流、SSE 会话复检、JMAP 明文 HTTP 等）。
+  - 同批 P2 修复：`mail-me`/邮箱改密拒绝机器凭据；附件名剥离 bidi/C0/C1 控制符；生产 vhost 加 HSTS。
 - [ ] 4.2 性能：首屏、列表分页、附件、SSE 重连；内存不超限
 - [x] 4.3 回滚演练（SnappyMail 127.0.0.1:8808 保留；vhost pre-deploy 备份）：feature flag 切回 SnappyMail；无数据丢失

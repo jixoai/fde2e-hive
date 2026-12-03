@@ -706,6 +706,7 @@ func attachmentHeaders(inline bool, upstreamType, requestedType string) (content
 }
 
 func safeAttachmentName(name string) string {
+	name = webmail.StripFilenameControls(name)
 	name = strings.ReplaceAll(name, "\x00", "")
 	name = strings.ReplaceAll(name, "\r", "")
 	name = strings.ReplaceAll(name, "\n", "")

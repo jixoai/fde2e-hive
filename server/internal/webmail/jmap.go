@@ -618,7 +618,23 @@ func (c *Client) Download(ctx context.Context, address, accountID, blobID, name,
 	return resp, nil
 }
 
+// StripFilenameControls removes C0/C1 controls and the Unicode bidirectional
+// overrides/isolates that can disguise an attachment's real extension
+// (U+202E etc.). It is exported so the HTTP layer applies the same rule.
+func StripFilenameControls(name string) string {
+	return strings.Map(func(r rune) rune {
+		if r < 0x20 || (r >= 0x7f && r <= 0x9f) ||
+			(r >= 0x200e && r <= 0x200f) ||
+			(r >= 0x202a && r <= 0x202e) ||
+			(r >= 0x2066 && r <= 0x2069) {
+			return -1
+		}
+		return r
+	}, name)
+}
+
 func sanitizeFilename(name string) string {
+	name = StripFilenameControls(name)
 	name = strings.ReplaceAll(name, "\x00", "")
 	name = strings.ReplaceAll(name, "\r", "")
 	name = strings.ReplaceAll(name, "\n", "")

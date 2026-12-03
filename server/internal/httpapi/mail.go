@@ -380,6 +380,9 @@ func (a *api) mailMe(ctx context.Context, _ *struct{}) (*mailMeOutput, error) {
 	if apiErr != nil {
 		return nil, apiErr
 	}
+	if snap.Machine() {
+		return nil, webmailBrowserOnly()
+	}
 	if a.mail == nil || !a.mail.Enabled() {
 		return nil, mailUnavailable()
 	}
@@ -411,6 +414,9 @@ func (a *api) mailResetOwnPassword(ctx context.Context, in *mailResetPasswordInp
 	snap, apiErr := requireSession(ctx)
 	if apiErr != nil {
 		return nil, apiErr
+	}
+	if snap.Machine() {
+		return nil, webmailBrowserOnly()
 	}
 	if a.mail == nil || !a.mail.Enabled() {
 		return nil, mailUnavailable()
