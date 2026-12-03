@@ -13,7 +13,7 @@ import { CopyButton } from "@/components/blocks/copy-button";
 import { DataPagination } from "@/components/blocks/data-pagination";
 import { ErrorState } from "@/components/blocks/error-state";
 import { ListPageLayout } from "@/components/blocks/list-page-layout";
-import { MobileCardList } from "@/components/blocks/mobile-card-list";
+import { MobileCardList, MobileCardSkeleton } from "@/components/blocks/mobile-card-list";
 import { OneTimeSecretDialog } from "@/components/blocks/one-time-secret-dialog";
 import { StatusBadge } from "@/components/blocks/status-badge";
 import { PageHeader } from "@/components/blocks/page-header";
@@ -70,6 +70,7 @@ import {
   useAdminRotateOIDCClientSecret,
   useAdminUpdateOIDCClient,
 } from "@/lib/hooks";
+import { useIsMobile } from "@/hooks/use-mobile";
 import { errorMessage } from "@/lib/errors";
 import type { OIDCClient, OIDCClientKind } from "@/lib/api";
 
@@ -109,6 +110,7 @@ function splitLines(value: string): string[] {
 }
 
 export function OIDCClientsPage() {
+  const isMobile = useIsMobile();
   const clients = useAdminOIDCClients();
   const create = useAdminCreateOIDCClient();
   const disable = useAdminDisableOIDCClient();
@@ -293,13 +295,17 @@ export function OIDCClientsPage() {
       }
     >
       {clients.isPending ? (
-        <div className="rounded-lg border">
-          <Table>
-            <TableBody>
-              <TableSkeletonRows rows={4} columns={5} />
-            </TableBody>
-          </Table>
-        </div>
+        isMobile ? (
+          <MobileCardSkeleton rows={4} />
+        ) : (
+          <div className="rounded-lg border">
+            <Table>
+              <TableBody>
+                <TableSkeletonRows rows={4} columns={5} />
+              </TableBody>
+            </Table>
+          </div>
+        )
       ) : clients.isError ? (
         <ErrorState
           message={errorMessage(clients.error)}
@@ -325,109 +331,121 @@ export function OIDCClientsPage() {
             <EmptyDescription>调整搜索或筛选条件。</EmptyDescription>
           </EmptyHeader>
         </Empty>
+      ) : isMobile ? (
+        <MobileCardList>
+          {pagedItems.map((client) => (
+            <Item key={client.clientId} variant="outline">
+              <ItemContent className="min-w-0">
+                <ItemTitle>
+                  {client.name}
+                  <StatusBadge
+                    tone={client.disabled ? "neutral" : "success"}
+                    label={client.disabled ? "已停用" : "启用"}
+                  />
+                </ItemTitle>
+                <ItemDescription>
+                  <span className="font-mono">{client.clientId}</span> · {client.kind}
+                </ItemDescription>
+                <ItemDescription className="break-all">
+                  {client.redirectUris[0] ?? "—"}
+                </ItemDescription>
+              </ItemContent>
+              <ItemActions>
+                <Button variant="outline" size="sm" onClick={() => setSelected(client)}>
+                  详情
+                </Button>
+              </ItemActions>
+            </Item>
+          ))}
+        </MobileCardList>
       ) : (
-        <>
-          <div className="hidden rounded-lg border md:block">
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>应用</TableHead>
-                  <TableHead>类型</TableHead>
-                  <TableHead>回调地址</TableHead>
-                  <TableHead>scopes</TableHead>
-                  <TableHead>状态</TableHead>
-                  <TableHead className="text-right">操作</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {pagedItems.map((client) => (
-                  <TableRow key={client.clientId}>
-                    <TableCell>
-                      <div className="flex flex-col gap-0.5">
-                        <span className="font-medium">{client.name}</span>
-                        <span className="font-mono text-xs text-muted-foreground">{client.clientId}</span>
-                      </div>
-                    </TableCell>
-                    <TableCell>
-                      <Badge variant="outline">{client.kind}</Badge>
-                    </TableCell>
-                    <TableCell className="max-w-64 truncate text-xs text-muted-foreground">
-                      {client.redirectUris[0] ?? "—"}
-                      {client.redirectUris.length > 1 ? ` +${client.redirectUris.length - 1}` : ""}
-                    </TableCell>
-                    <TableCell className="max-w-56 truncate text-xs">{client.scopes.join(" ")}</TableCell>
-                    <TableCell>
-                      <StatusBadge
-                        tone={client.disabled ? "neutral" : "success"}
-                        label={client.disabled ? "已停用" : "启用"}
-                      />
-                    </TableCell>
-                    <TableCell className="text-right">
-                      <DropdownMenu>
-                        <DropdownMenuTrigger
-                          render={<Button variant="ghost" size="icon-sm" aria-label={`${client.name} 的更多操作`} />}
-                        >
-                          <MoreHorizontalIcon />
-                        </DropdownMenuTrigger>
-                        <DropdownMenuContent align="end">
-                          <DropdownMenuItem onClick={() => setSelected(client)}>查看详情</DropdownMenuItem>
-                          {client.disabled ? (
-                            <DropdownMenuItem onClick={() => void enableClient(client)}>
-                              启用应用
-                            </DropdownMenuItem>
-                          ) : (
-                            <DropdownMenuItem
-                              onClick={() => {
-                                setSelected(client);
-                                setConfirm("disable");
-                              }}
-                            >
-                              停用应用
-                            </DropdownMenuItem>
-                          )}
-                          <DropdownMenuItem
-                            disabled={client.kind !== "confidential"}
-                            onClick={() => {
-                              setSelected(client);
-                              setConfirm("rotate");
-                            }}
-                          >
-                            轮换 secret
-                          </DropdownMenuItem>
-                        </DropdownMenuContent>
-                      </DropdownMenu>
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          </div>
-
-          <MobileCardList>
-            {pagedItems.map((client) => (
-              <Item key={client.clientId} variant="outline">
-                <ItemContent>
-                  <ItemTitle>
-                    {client.name}
+        <div className="rounded-lg border">
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>应用</TableHead>
+                <TableHead>类型</TableHead>
+                <TableHead>回调地址</TableHead>
+                <TableHead>scopes</TableHead>
+                <TableHead>状态</TableHead>
+                <TableHead className="text-right">操作</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {pagedItems.map((client) => (
+                <TableRow key={client.clientId}>
+                  <TableCell>
+                    <div className="flex flex-col gap-0.5">
+                      <span className="font-medium">{client.name}</span>
+                      <span className="font-mono text-xs text-muted-foreground">
+                        {client.clientId}
+                      </span>
+                    </div>
+                  </TableCell>
+                  <TableCell>
+                    <Badge variant="outline">{client.kind}</Badge>
+                  </TableCell>
+                  <TableCell className="max-w-64 truncate text-xs text-muted-foreground">
+                    {client.redirectUris[0] ?? "—"}
+                    {client.redirectUris.length > 1 ? ` +${client.redirectUris.length - 1}` : ""}
+                  </TableCell>
+                  <TableCell className="max-w-56 truncate text-xs">
+                    {client.scopes.join(" ")}
+                  </TableCell>
+                  <TableCell>
                     <StatusBadge
                       tone={client.disabled ? "neutral" : "success"}
                       label={client.disabled ? "已停用" : "启用"}
                     />
-                  </ItemTitle>
-                  <ItemDescription>
-                    <span className="font-mono">{client.clientId}</span> · {client.kind}
-                  </ItemDescription>
-                  <ItemDescription className="truncate">{client.redirectUris[0] ?? "—"}</ItemDescription>
-                </ItemContent>
-                <ItemActions>
-                  <Button variant="outline" size="sm" onClick={() => setSelected(client)}>
-                    详情
-                  </Button>
-                </ItemActions>
-              </Item>
-            ))}
-          </MobileCardList>
-        </>
+                  </TableCell>
+                  <TableCell className="text-right">
+                    <DropdownMenu>
+                      <DropdownMenuTrigger
+                        render={
+                          <Button
+                            variant="ghost"
+                            size="icon-sm"
+                            aria-label={`${client.name} 的更多操作`}
+                          />
+                        }
+                      >
+                        <MoreHorizontalIcon />
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent align="end">
+                        <DropdownMenuItem onClick={() => setSelected(client)}>
+                          查看详情
+                        </DropdownMenuItem>
+                        {client.disabled ? (
+                          <DropdownMenuItem onClick={() => void enableClient(client)}>
+                            启用应用
+                          </DropdownMenuItem>
+                        ) : (
+                          <DropdownMenuItem
+                            onClick={() => {
+                              setSelected(client);
+                              setConfirm("disable");
+                            }}
+                          >
+                            停用应用
+                          </DropdownMenuItem>
+                        )}
+                        <DropdownMenuItem
+                          disabled={client.kind !== "confidential"}
+                          onClick={() => {
+                            setSelected(client);
+                            setConfirm("rotate");
+                          }}
+                        >
+                          轮换 secret
+                        </DropdownMenuItem>
+                      </DropdownMenuContent>
+                    </DropdownMenu>
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </div>
       )}
 
       {/* 注册向导 */}

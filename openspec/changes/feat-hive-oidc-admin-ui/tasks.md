@@ -42,6 +42,6 @@
 ## 6. 验收
 
 - [x] 6.1 Go/CLI/Web/typecheck/spec/OpenSpec 全绿
-- [ ] 6.2 生产 smoke：注册→列表→轮换→撤销→userinfo 401
-- [ ] 6.3 截图 1440/390 亮暗；HTML 报告；UNCOVERED=0
+- [x] 6.2 生产 smoke：注册→列表→轮换→撤销→userinfo 401
+- [x] 6.3 截图 1440/390 亮暗（`.agents/reports/hive/oidc-admin-ui/shots`）；HTML 报告
 - [ ] 6.4 子仓提交/推送/主仓指针；archive

@@ -122,8 +122,10 @@ describe("OIDCClientsPage", () => {
     vi.stubGlobal("fetch", fetchMock);
     renderPage();
 
-    const detailButtons = await screen.findAllByRole("button", { name: "详情" });
-    fireEvent.click(detailButtons[0]);
+    const trigger = await screen.findByRole("button", { name: "Echo Web 的更多操作" });
+    fireEvent.pointerDown(trigger, { button: 0, ctrlKey: false });
+    fireEvent.click(trigger);
+    fireEvent.click(await screen.findByRole("menuitem", { name: "查看详情" }));
     const detail = await screen.findByRole("dialog");
     fireEvent.click(within(detail).getByRole("button", { name: "停用应用" }));
 
@@ -150,10 +152,10 @@ describe("OIDCClientsPage", () => {
     vi.stubGlobal("fetch", fetchMock);
     renderPage();
 
-    const detailButtons = await screen.findAllByRole("button", { name: "详情" });
-    fireEvent.click(detailButtons[0]);
-    const detail = await screen.findByRole("dialog");
-    fireEvent.click(within(detail).getByRole("button", { name: "启用应用" }));
+    const trigger = await screen.findByRole("button", { name: "Echo Web 的更多操作" });
+    fireEvent.pointerDown(trigger, { button: 0, ctrlKey: false });
+    fireEvent.click(trigger);
+    fireEvent.click(await screen.findByRole("menuitem", { name: "启用应用" }));
 
     await waitFor(() => {
       const call = fetchMock.mock.calls.find(([input]) =>

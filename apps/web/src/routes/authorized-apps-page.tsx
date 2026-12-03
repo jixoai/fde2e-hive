@@ -12,7 +12,7 @@ import { toast } from "sonner";
 import { ConfirmDestructive } from "@/components/blocks/confirm-destructive";
 import { ErrorState } from "@/components/blocks/error-state";
 import { ListPageLayout } from "@/components/blocks/list-page-layout";
-import { MobileCardList } from "@/components/blocks/mobile-card-list";
+import { MobileCardList, MobileCardSkeleton } from "@/components/blocks/mobile-card-list";
 import { PageHeader } from "@/components/blocks/page-header";
 import { TableSkeletonRows } from "@/components/blocks/table-states";
 import { Badge } from "@/components/ui/badge";
@@ -33,6 +33,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { useIsMobile } from "@/hooks/use-mobile";
 import { useOIDCConsents, useRevokeOIDCConsent } from "@/lib/hooks";
 import { errorMessage } from "@/lib/errors";
 import type { OIDCConsent } from "@/lib/api";
@@ -59,6 +60,7 @@ function scopeLabel(scope: string): string {
 }
 
 export function AuthorizedAppsPage() {
+  const isMobile = useIsMobile();
   const consents = useOIDCConsents();
   const revoke = useRevokeOIDCConsent();
   const [selected, setSelected] = useState<OIDCConsent | null>(null);
@@ -84,7 +86,7 @@ export function AuthorizedAppsPage() {
           title="已授权应用"
           description="这些应用可以用你的 Hive 账号登录。撤销后，应用需要重新发起授权。"
           actions={
-            <Button variant="outline" render={<Link to="/account" />}>
+            <Button variant="outline" render={<Link to="/account" />} nativeButton={false}>
               账户安全
             </Button>
           }
@@ -93,13 +95,17 @@ export function AuthorizedAppsPage() {
       isEmpty={(consents.data?.items.length ?? 0) === 0}
     >
       {consents.isPending ? (
-        <div className="rounded-lg border">
-          <Table>
-            <TableBody>
-              <TableSkeletonRows rows={3} columns={4} />
-            </TableBody>
-          </Table>
-        </div>
+        isMobile ? (
+          <MobileCardSkeleton rows={3} />
+        ) : (
+          <div className="rounded-lg border">
+            <Table>
+              <TableBody>
+                <TableSkeletonRows rows={3} columns={4} />
+              </TableBody>
+            </Table>
+          </div>
+        )
       ) : consents.isError ? (
         <ErrorState
           title="授权列表暂时不可用"
@@ -119,76 +125,73 @@ export function AuthorizedAppsPage() {
             </EmptyDescription>
           </EmptyHeader>
         </Empty>
+      ) : isMobile ? (
+        <MobileCardList>
+          {items.map((consent) => (
+            <Item key={consent.clientId} variant="outline">
+              <ItemContent className="min-w-0">
+                <ItemTitle>{consent.clientName}</ItemTitle>
+                <ItemDescription className="break-all font-mono">
+                  {consent.clientId}
+                </ItemDescription>
+                <ItemDescription>
+                  {consent.scopes.map(scopeLabel).join(" · ")} · {formatTime(consent.grantedAt)}
+                </ItemDescription>
+              </ItemContent>
+              <ItemActions>
+                <Button variant="outline" size="sm" onClick={() => setSelected(consent)}>
+                  撤销
+                </Button>
+              </ItemActions>
+            </Item>
+          ))}
+        </MobileCardList>
       ) : (
-        <>
-          <div className="hidden rounded-lg border md:block">
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>应用</TableHead>
-                  <TableHead>授权范围</TableHead>
-                  <TableHead>授权时间</TableHead>
-                  <TableHead className="text-right">操作</TableHead>
+        <div className="rounded-lg border">
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>应用</TableHead>
+                <TableHead>授权范围</TableHead>
+                <TableHead>授权时间</TableHead>
+                <TableHead className="text-right">操作</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {items.map((consent) => (
+                <TableRow key={consent.clientId}>
+                  <TableCell>
+                    <div className="flex flex-col gap-0.5">
+                      <span className="font-medium">{consent.clientName}</span>
+                      <span className="font-mono text-xs text-muted-foreground">
+                        {consent.clientId}
+                      </span>
+                    </div>
+                  </TableCell>
+                  <TableCell>
+                    <div className="flex flex-wrap gap-1">
+                      {consent.scopes.map((scope) => (
+                        <Badge key={scope} variant="outline">
+                          {scopeLabel(scope)}
+                        </Badge>
+                      ))}
+                    </div>
+                  </TableCell>
+                  <TableCell className="text-xs text-muted-foreground">
+                    {formatTime(consent.grantedAt)}
+                  </TableCell>
+                  <TableCell className="text-right">
+                    <Button variant="outline" size="sm" onClick={() => setSelected(consent)}>
+                      撤销授权
+                    </Button>
+                  </TableCell>
                 </TableRow>
-              </TableHeader>
-              <TableBody>
-                {items.map((consent) => (
-                  <TableRow key={consent.clientId}>
-                    <TableCell>
-                      <div className="flex flex-col gap-0.5">
-                        <span className="font-medium">{consent.clientName}</span>
-                        <span className="font-mono text-xs text-muted-foreground">
-                          {consent.clientId}
-                        </span>
-                      </div>
-                    </TableCell>
-                    <TableCell>
-                      <div className="flex flex-wrap gap-1">
-                        {consent.scopes.map((scope) => (
-                          <Badge key={scope} variant="outline">
-                            {scopeLabel(scope)}
-                          </Badge>
-                        ))}
-                      </div>
-                    </TableCell>
-                    <TableCell className="text-xs text-muted-foreground">
-                      {formatTime(consent.grantedAt)}
-                    </TableCell>
-                    <TableCell className="text-right">
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        onClick={() => setSelected(consent)}
-                      >
-                        撤销授权
-                      </Button>
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          </div>
-
-          <MobileCardList>
-            {items.map((consent) => (
-              <Item key={consent.clientId} variant="outline">
-                <ItemContent>
-                  <ItemTitle>{consent.clientName}</ItemTitle>
-                  <ItemDescription className="font-mono">{consent.clientId}</ItemDescription>
-                  <ItemDescription>
-                    {consent.scopes.map(scopeLabel).join(" · ")} · {formatTime(consent.grantedAt)}
-                  </ItemDescription>
-                </ItemContent>
-                <ItemActions>
-                  <Button variant="outline" size="sm" onClick={() => setSelected(consent)}>
-                    撤销
-                  </Button>
-                </ItemActions>
-              </Item>
-            ))}
-          </MobileCardList>
-        </>
+              ))}
+            </TableBody>
+          </Table>
+        </div>
       )}
+
 
       <div className="flex items-start gap-2 rounded-lg border bg-muted/30 p-3 text-xs text-muted-foreground">
         <ShieldCheckIcon className="mt-0.5 size-4 shrink-0" />

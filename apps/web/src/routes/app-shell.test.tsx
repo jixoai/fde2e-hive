@@ -12,13 +12,13 @@ import { AppShell } from "@/routes/app-shell";
 import { Toaster } from "@/components/ui/sonner";
 import { json, makeMe, mountApi } from "@/test/list-harness";
 
-function renderShell() {
+function renderShell(initialPath = "/") {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
   return render(
     <QueryClientProvider client={queryClient}>
-      <MemoryRouter initialEntries={["/"]}>
+      <MemoryRouter initialEntries={[initialPath]}>
         <AppShell />
       </MemoryRouter>
     </QueryClientProvider>,
@@ -50,6 +50,22 @@ describe("AppShell 键盘与可访问性", () => {
       ),
     );
     expect(focusables[0]).toBe(skip);
+  });
+
+  it("子路径只高亮最长匹配项（/account/authorized-apps 不重复高亮我的账户）", async () => {
+    mountApi((url) => {
+      if (url.startsWith("/api/auth/me")) return json(makeMe({ role: "admin" }));
+      if (url.startsWith("/api/oauth/consents")) return json({ items: [] });
+      throw new Error(`unexpected request: ${url}`);
+    });
+    renderShell("/account/authorized-apps");
+    await screen.findByRole("main");
+
+    const current = Array.from(document.querySelectorAll('[aria-current="page"]')).map((node) =>
+      node.textContent?.trim(),
+    );
+    expect(current.length).toBeGreaterThan(0);
+    expect(current.every((label) => label === "已授权应用")).toBe(true);
   });
 
   it("? 打开快捷键说明；输入框内按 ? 不触发", async () => {

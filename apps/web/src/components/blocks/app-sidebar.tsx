@@ -11,7 +11,7 @@ import { Link, NavLink, useLocation } from "react-router";
 
 import { NavUser } from "@/components/blocks/account-menu";
 import { BrandMark } from "@/components/blocks/brand-mark";
-import { visibleNavGroups, type NavItem } from "@/components/blocks/nav-items";
+import { matchNavItem, visibleNavGroups } from "@/components/blocks/nav-items";
 import {
   Sidebar,
   SidebarContent,
@@ -27,13 +27,9 @@ import {
 import type { Account } from "@/lib/api";
 import { useCapabilities } from "@/lib/capability-gate";
 
-function isActive(item: NavItem, pathname: string): boolean {
-  if (item.end) return pathname === item.url;
-  return pathname === item.url || pathname.startsWith(`${item.url}/`);
-}
-
 export function AppSidebar({ account, isAdmin }: { account: Account; isAdmin: boolean }) {
   const { pathname } = useLocation();
+  const activeItem = matchNavItem(pathname);
   const { can } = useCapabilities();
   const groups = visibleNavGroups({ isAdmin, isSub: account.kind === "sub", can });
 
@@ -65,7 +61,7 @@ export function AppSidebar({ account, isAdmin }: { account: Account; isAdmin: bo
                 <SidebarMenuItem key={item.url}>
                   <SidebarMenuButton
                     tooltip={item.title}
-                    isActive={isActive(item, pathname)}
+                    isActive={activeItem?.url === item.url}
                     render={<NavLink to={item.url} end={item.end} />}
                   >
                     <item.icon />

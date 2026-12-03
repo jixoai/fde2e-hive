@@ -90,7 +90,7 @@ export const NAV_GROUPS: NavGroup[] = [
   {
     label: "账户",
     items: [
-      { title: "我的账户", url: "/account", icon: CircleUserRoundIcon },
+      { title: "我的账户", url: "/account", icon: CircleUserRoundIcon, end: true },
       { title: "已授权应用", url: "/account/authorized-apps", icon: Link2Icon },
       { title: "邮件", url: "/mail", icon: MailIcon, capability: "mail.basic" },
       { title: "子账号", url: "/subaccounts", icon: UsersIcon, hideForSub: true },
