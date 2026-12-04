@@ -17,6 +17,17 @@
 
 name: fde2e-hive
 
+networks:
+  # 默认网络：pg / api / dataplane / frps / admin-sync 的业务网络。
+  default:
+  # 邮件管理面专用桥接网络（2026-12-04 加固）：
+  #   * stalwart 只接入 mail-net，dataplane/frps 等默认网络容器无法解析/直达其 8080
+  #     管理面；api 与 admin-sync 同时接入 default（pg）+ mail-net（stalwart）。
+  #   * 不能设 internal: true —— Stalwart 仍需出站到公网 relay（smtp.resend.com:465）
+  #     并收发外部邮件；独立 bridge 只隔离东西向访问，不切断南北向。
+  mail-net:
+    driver: bridge
+
 services:
   pg:
     image: postgres:17-alpine
@@ -47,6 +58,9 @@ services:
     mem_limit: 128m
     security_opt:
       - no-new-privileges:true
+    # 不需要 raw socket（ping/抓包）；保留 NET_BIND_SERVICE 等默认能力。
+    cap_drop:
+      - NET_RAW
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U hive -d hive"]
       interval: 10s
@@ -127,9 +141,16 @@ services:
       LOG_LEVEL: ${LOG_LEVEL:-info}
     volumes:
       - /opt/fde2e/hive/oidc:/etc/hive/oidc:ro
+    # api 需要 default（pg）+ mail-net（stalwart:8080）；不接入公网 TURN/隧道网络。
+    networks:
+      - default
+      - mail-net
     mem_limit: 48m
     security_opt:
       - no-new-privileges:true
+    # 纯 HTTP 控制面，不需要 raw socket。
+    cap_drop:
+      - NET_RAW
     healthcheck:
       test: ["CMD", "/usr/local/bin/hive", "healthcheck", "--url", "http://127.0.0.1:8804/healthz"]
       interval: 30s
@@ -281,9 +302,16 @@ services:
       - /opt/fde2e/hive/mail/stalwart:/var/lib/stalwart
       - /opt/fde2e/hive/mail/stalwart-etc:/etc/stalwart
       - /opt/fde2e/hive/mail/tls:/etc/stalwart/tls:ro
+    # 只加入 mail-net：默认网络（dataplane/frps 等）无法解析或访问 8080 管理面。
+    # 出站 relay 走 NAT，不依赖默认网络。
+    networks:
+      - mail-net
     mem_limit: 160m
     security_opt:
       - no-new-privileges:true
+    # SMTP/IMAP 不需要 raw socket；保留 NET_BIND_SERVICE 以绑定 25/465/587/993。
+    cap_drop:
+      - NET_RAW
     ulimits:
       nofile:
         soft: 65535
@@ -323,9 +351,16 @@ services:
       MAIL_HOSTNAME: ${MAIL_HOSTNAME:-mail.fde2e.com}
       LOG_LEVEL: ${LOG_LEVEL:-info}
     command: ["admin", "set-password"]
+    # 同时需要 default（pg）与 mail-net（stalwart:8080，重置邮箱密码）。
+    networks:
+      - default
+      - mail-net
     mem_limit: 64m
     security_opt:
       - no-new-privileges:true
+    # 一次性管理任务，不需要 raw socket。
+    cap_drop:
+      - NET_RAW
     logging:
       driver: json-file
       options:

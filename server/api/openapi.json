@@ -3805,6 +3805,21 @@
             "format": "int64",
             "type": "integer"
           },
+          "memoryAllocBytes": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "memoryLimitBytes": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "memorySysBytes": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "memoryWarning": {
+            "type": "boolean"
+          },
           "mxError": {
             "type": "string"
           },
@@ -3840,7 +3855,11 @@
           "relayOk",
           "pendingJobs",
           "failedJobs",
-          "dailySendLimit"
+          "dailySendLimit",
+          "memoryAllocBytes",
+          "memorySysBytes",
+          "memoryLimitBytes",
+          "memoryWarning"
         ],
         "type": "object"
       },

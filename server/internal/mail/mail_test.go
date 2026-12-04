@@ -1,6 +1,10 @@
 package mail
 
-import "testing"
+import (
+	"context"
+	"runtime/debug"
+	"testing"
+)
 
 func TestNormalizeLocalPart(t *testing.T) {
 	valid := []string{"abc", "alice", "alice-bob", "a.b.c", "user_01", "Alice"}
@@ -89,5 +93,50 @@ func TestSplitAddress(t *testing.T) {
 	}
 	if _, err := svc.SplitAddress("alice@example.com"); err == nil {
 		t.Fatal("foreign domain expected error")
+	}
+}
+
+func TestCalculateMemoryWarning(t *testing.T) {
+	const mib = int64(1 << 20)
+	cases := []struct {
+		name  string
+		alloc int64
+		limit int64
+		want  bool
+	}{
+		{"well below limit", 10 * mib, 24 * mib, false},
+		{"just below threshold", 20 * mib, 24 * mib, false}, // 85% of 24MiB = 20.4MiB
+		{"at threshold", 85, 100, true},
+		{"above threshold", 22 * mib, 24 * mib, true},
+		{"unlimited", 1 << 30, 0, false},
+		{"negative limit", 1 << 30, -1, false},
+		{"zero alloc", 0, 100, false},
+	}
+	for _, tc := range cases {
+		if got := calculateMemoryWarning(tc.alloc, tc.limit); got != tc.want {
+			t.Errorf("%s: calculateMemoryWarning(%d, %d) = %v, want %v", tc.name, tc.alloc, tc.limit, got, tc.want)
+		}
+	}
+}
+
+func TestHealthReportsMemoryWithoutEngine(t *testing.T) {
+	// Enabled=false keeps Health on the early-return path: no engine, DNS or DB
+	// calls, but the runtime memory snapshot is still populated.
+	svc := New(nil, Config{Enabled: false}, nil, nil)
+	status := svc.Health(context.Background())
+	if status.Enabled {
+		t.Fatal("disabled service reported enabled")
+	}
+	if status.MemoryAllocBytes <= 0 {
+		t.Fatalf("memoryAllocBytes = %d, want > 0", status.MemoryAllocBytes)
+	}
+	if status.MemorySysBytes < status.MemoryAllocBytes {
+		t.Fatalf("memorySysBytes %d < memoryAllocBytes %d", status.MemorySysBytes, status.MemoryAllocBytes)
+	}
+	if got, want := status.MemoryLimitBytes, debug.SetMemoryLimit(-1); got != want {
+		t.Fatalf("memoryLimitBytes = %d, want current soft limit %d", got, want)
+	}
+	if status.MemoryWarning != calculateMemoryWarning(status.MemoryAllocBytes, status.MemoryLimitBytes) {
+		t.Fatalf("memoryWarning = %v, want derived value", status.MemoryWarning)
 	}
 }

@@ -4,27 +4,54 @@
 > Stalwart v1（单二进制）；Webmail 是 Hive 第一方 `/mail`。
 >
 > **2026-12-03 更新：SnappyMail 已按 Owner 指示永久下线，容器/镜像/数据已删除；
-> `mail.fde2e.com` 仅 302 到 `https://hive.fde2e.com/mail`。以下 SnappyMail 段落为历史存档，不再适用。**
+> `mail.fde2e.com` 仅 302 到 `https://hive.fde2e.com/mail`。本文原 SnappyMail 运维
+> 步骤已删除，Webmail 统一由 Hive 第一方 `/mail` 提供。**
 
 ## 1. 形态
 
 ```
 Internet
- ├─ MX fde2e.com → mail.fde2e.com:25 → Stalwart（容器 fde2e-hive-stalwart）
+ ├─ MX fde2e.com → mail.fde2e.com:25 → Stalwart（容器 fde2e-hive-stalwart，仅 mail-net）
  │    ├─ 25/tcp    SMTP 入站（STARTTLS）
  │    ├─ 465/tcp   SMTPS 提交
  │    ├─ 587/tcp   Submission（STARTTLS）
  │    ├─ 993/tcp   IMAPS
  │    └─ 出站 relay → smtp.resend.com:465（隐式 TLS；From 头必须等于认证地址）
  ├─ mail.fde2e.com:443 → OpenResty → 302 https://hive.fde2e.com/mail
- └─ Hive API → http://stalwart:8080（JMAP admin）→ PG 控制面
+ ├─ 127.0.0.1:8809 → Stalwart:8080（JMAP admin；宿主回环发布，不监听 0.0.0.0）
+ └─ Hive API / admin-sync ──(mail-net)──> http://stalwart:8080
 ```
 
-- 容器：`fde2e-hive-stalwart`（`stalwartlabs/stalwart:v1.2.2`，`mem_limit=160m`）。
-  `fde2e-hive-snappymail` 已永久移除。
+- 容器：`fde2e-hive-stalwart`（`stalwartlabs/stalwart:v1.2.2-alpine`，`mem_limit=160m`）。
+  SnappyMail 已于 2026-12-03 永久移除，`fde2e-hive-snappymail` 容器/镜像/数据均不存在。
+- 网络（2026-12-04）：compose 定义独立 bridge `fde2e-hive_mail-net`（**非** `internal`，
+  保证 Stalwart 出站 relay 不断）。成员只有 `stalwart`、`api`、`admin-sync`；Stalwart
+  **不加入**默认网络，dataplane/frps 等默认网络容器无法解析或访问 8080 管理面。
+- 8080 只发布 `127.0.0.1:${HIVE_MAIL_ADMIN_PORT:-8809}`，不监听 0.0.0.0；容器间只有
+  api/admin-sync 经 `mail-net` 访问 `http://stalwart:8080`。
+- `pg`/`api`/`stalwart`/`admin-sync` 均 `cap_drop: [NET_RAW]`；Stalwart 保留
+  `NET_BIND_SERVICE`，仍可绑定 25/465/587/993。
 - 宿主目录：`/opt/fde2e/hive/mail/{stalwart,stalwart-etc,tls,secrets}`；
   备份：`/opt/fde2e/hive/backup/mail`。
 - 端口 25/465/587/993 已在阿里云 SWAS 防火墙与主仓 `PORT.md` 登记为段外例外。
+
+验证（服务器本机；`docker compose` 项目名为 `fde2e-hive`）：
+
+```bash
+# 8809 只能出现在 127.0.0.1，不应出现 0.0.0.0
+sudo ss -lntp | grep ':8809'
+# stalwart 只应在 mail-net；default 网络成员中不应出现 stalwart
+sudo docker network inspect fde2e-hive_mail-net \
+  --format '{{range .Containers}}{{.Name}} {{end}}'
+sudo docker network inspect fde2e-hive_default \
+  --format '{{range .Containers}}{{.Name}} {{end}}'
+sudo docker inspect fde2e-hive-stalwart \
+  --format '{{range $n, $v := .NetworkSettings.Networks}}{{$n}} {{end}}'
+# 管理面本机可达（200）；从仅 default 的 frps 访问应失败
+curl -sS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8809/healthz/live
+sudo docker exec fde2e-hive-frps wget -q -O- --timeout=3 http://stalwart:8080/healthz/live \
+  && echo 'UNEXPECTED: frps reached stalwart' || echo 'expected: unreachable from default'
+```
 
 ## 2. DNS（阿里云 DNS，TTL 600）
 
@@ -68,12 +95,10 @@ sudo bash /opt/fde2e/hive/src/deploy/hive/mail/bootstrap-stalwart.sh
    `MtaOutboundStrategy.route`（本地→local，其余→resend）、587 listener、
    `postmaster/abuse/dmarc` 别名、关闭内容反垃圾（`SpamSettings.enable=false`）、
    DATA-stage `from-header` Sieve（认证提交的 From 头必须等于 envelope sender）。
-5. `configure-snappymail.py`：所有 domain JSON 指向 `stalwart:993/465`（SSL，
-   不校验证书名），`default_domain=fde2e.com`，`allow_admin_panel=Off`；重启 SnappyMail。
-6. 重建 Hive API 容器以读取新的 `MAIL_*`；打印健康。
+5. 重建 Hive API 容器以读取新的 `MAIL_*`；打印健康。
 
-> Webmail 管理面板（`?admin`）在 OpenResty 边缘 403（含无值/编码/混排参数），
-> 且 SnappyMail `allow_admin_panel=Off`；域名配置只走文件层。
+> SnappyMail 已移除，Webmail 由 Hive 第一方 `/mail` 提供；原管理面板/域名 JSON 配置
+> （`configure-snappymail.py`）随容器一并删除，不再执行。
 
 ## 3.1 From 头防冒用
 
@@ -104,7 +129,7 @@ if not string :is "${env.authenticated_as}" "" {
 | `MAIL_AUTO_PROVISION` | 默认 true；reconciler 为活跃账号补建邮箱 |
 | `MAIL_DEFAULT_QUOTA_BYTES` / `MAIL_MAX_QUOTA_BYTES` | 512MiB / 2GiB |
 | `MAIL_WEBMAIL_URL` | `https://mail.fde2e.com` |
-| `HIVE_MAIL_ADMIN_PORT` / `HIVE_WEBMAIL_PORT` | 8809 / 8808（仅回环） |
+| `HIVE_MAIL_ADMIN_PORT` | 8809（Stalwart 8080 的宿主回环映射；不监听 0.0.0.0） |
 
 `MAIL_RELAY_PASSWORD` 只由 Stalwart 的 `MtaRouteRelay.auth.secret`
 （`EnvironmentVariable`）读取，不落数据仓。
@@ -122,11 +147,12 @@ if not string :is "${env.authenticated_as}" "" {
 ## 6. 健康与内存
 
 - `GET https://hive.fde2e.com/api/admin/mail/health`（admin 会话）返回
-  engine/MX/SPF/DMARC/relay/pending/failed。
-- 宿主 `MemAvailable < 120MiB` 持续 10 分钟或 OOM：先
-  `docker stop fde2e-hive-snappymail`（IMAP/Webmail 暂不可用，邮件引擎与
-  客户端仍可用），再评估是否迁移到独立小 VPS。绝不静默拖垮 Hive/omni。
-- 实测：Stalwart ~64MiB、SnappyMail ~42MiB；上限 160m/96m。
+  engine/MX/SPF/DMARC/relay/pending/failed，以及进程内存快照
+  `memoryAllocBytes`/`memorySysBytes`/`memoryLimitBytes`/`memoryWarning`
+  （alloc ≥ GOMEMLIMIT 的 85% 时 `memoryWarning=true`）。
+- 宿主 `MemAvailable < 120MiB` 持续 10 分钟或 OOM：先看 `docker stats` 与健康接口的
+  memory 字段，暂停非关键任务或评估迁移到独立小 VPS；绝不静默拖垮 Hive/omni。
+- 实测：Stalwart ~64MiB；上限 160m。
 
 ## 7. 备份/恢复
 
@@ -153,10 +179,10 @@ cat /etc/cron.d/fde2e-hive-mail                # 每日 03:17 备份 / 03:47 TLS
 |---|---|
 | 外部收不到 | `dig MX`；SWAS 25 入站；`docker logs stalwart`/容器 `/var/log`；RCPT 是否 550 |
 | 出站被拒 | `x:QueuedMessage/get` 的 status；DSN 正文；Resend 域名验证；中继 key |
-| Webmail 登录失败 | `configure-snappymail.py` 是否指向 `stalwart:993/465`；邮箱密码是否已重置 |
+| Webmail 登录失败 | Hive `/mail` 会话、`/api/mail/me`；邮箱密码是否已重置；IMAP 993 直连 `mail.fde2e.com` |
 | 邮箱 pending | `mail_jobs` 的 `last_error`；`POST /api/admin/mail/reconcile`；Stalwart admin API |
 | 健康 bar 缺项 | API 容器的 `MAIL_ADMIN_PASSWORD` 是否已写入并重建；`/api/admin/mail/health` |
-| 内存告警 | `free -h`、`docker stats`；先停 SnappyMail；见 §6 |
+| 内存告警 | `/api/admin/mail/health` 的 memory 字段、`free -h`、`docker stats`；见 §6 |
 
 ## 9. 验收证据
 

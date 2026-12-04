@@ -56,10 +56,45 @@ Internet
 | `fde2e-hive-tunnel-worker` | fde2e/hive-tunnel-worker:<tag> | 127.0.0.1:8807 | 96m |
 | `fde2e-hive-frps` | fatedier/frps:v0.62.1 | 0.0.0.0:13790（控制口）；127.0.0.1:17001（dashboard） | 64m |
 | `fde2e-hive-turn` | fde2e/omni-coturn:latest | 3479/tcp+udp，49310-49510/udp | 96m |
-| `fde2e-hive-stalwart` | stalwartlabs/stalwart:v1.2.2 | 25/465/587/993/tcp（公网）；127.0.0.1:8809（JMAP admin） | 160m |
+| `fde2e-hive-stalwart` | stalwartlabs/stalwart:v1.2.2-alpine | 25/465/587/993/tcp（公网）；127.0.0.1:8809（JMAP admin；容器侧仅 mail-net） | 160m |
 
 工作邮箱的部署/初始化/备份/排障见 [`mail/README.md`](mail/README.md)；25/465/587/993 为主仓
 `PORT.md` 已登记的段外例外。
+
+### 0.1 邮件网络隔离（Go 栈当前实现，2026-12-04）
+
+`docker-compose.go.yml` 定义两个网络，Stalwart 管理面与业务/数据面隔离：
+
+| 网络 | 成员 | 说明 |
+|---|---|---|
+| `fde2e-hive_default` | pg、api、dataplane、frps（+ 运行中的 admin-sync） | 业务/数据面；**不包含 stalwart**，dataplane/frps 无法解析或访问邮件管理面 |
+| `fde2e-hive_mail-net` | stalwart、api、admin-sync | 独立 bridge（**非** `internal`）；邮件控制面专用，Stalwart 仍可经宿主 NAT 出站 relay |
+
+- Stalwart 只加入 `mail-net`：25/465/587/993 为公网邮件端口，8080 只发布
+  `127.0.0.1:${HIVE_MAIL_ADMIN_PORT:-8809}`，不监听 0.0.0.0；容器间仅 api/admin-sync
+  经 `mail-net` 访问 `http://stalwart:8080`。
+- `mail-net` **不能设为 `internal: true`**：Stalwart 需要出站到 `smtp.resend.com:465` 等公网中继。
+- SnappyMail 已于 2026-12-03 永久移除；`mail.fde2e.com` 仅 302 到 Hive 第一方 Webmail。
+- `pg`/`api`/`stalwart`/`admin-sync` 增加 `cap_drop: [NET_RAW]`；Stalwart 保留
+  `NET_BIND_SERVICE`，仍可绑定 25/465/587/993。
+
+验证（服务器本机；`docker compose` 项目名为 `fde2e-hive`）：
+
+```bash
+# 8809 只能出现在 127.0.0.1，不应出现 0.0.0.0
+sudo ss -lntp | grep ':8809'
+# stalwart 只应在 mail-net；default 网络成员中不应出现 stalwart
+sudo docker network inspect fde2e-hive_mail-net \
+  --format '{{range .Containers}}{{.Name}} {{end}}'
+sudo docker network inspect fde2e-hive_default \
+  --format '{{range .Containers}}{{.Name}} {{end}}'
+sudo docker inspect fde2e-hive-stalwart \
+  --format '{{range $n, $v := .NetworkSettings.Networks}}{{$n}} {{end}}'
+# 管理面本机可达（200）；从仅 default 的 frps 访问应失败
+curl -sS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8809/healthz/live
+sudo docker exec fde2e-hive-frps wget -q -O- --timeout=3 http://stalwart:8080/healthz/live \
+  && echo 'UNEXPECTED: frps reached stalwart' || echo 'expected: unreachable from default'
+```
 
 frps vhost（18080）**不发布宿主**：只在 compose 网络内由 site.worker 访问（`http://frps:18080`）。
 

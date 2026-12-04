@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"runtime"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"time"
@@ -68,6 +70,34 @@ type HealthStatus struct {
 	PendingJobs     int    `json:"pendingJobs"`
 	FailedJobs      int    `json:"failedJobs"`
 	DailySendLimit  int    `json:"dailySendLimit"`
+	// 进程内存快照：GOMEMLIMIT 软限（compose 里 24MiB）接近耗尽时提前告警，
+	// 避免 48MiB api 容器被 OOM kill。limit<=0 表示未设置限制。
+	MemoryAllocBytes int64 `json:"memoryAllocBytes"`
+	MemorySysBytes   int64 `json:"memorySysBytes"`
+	MemoryLimitBytes int64 `json:"memoryLimitBytes"`
+	MemoryWarning    bool  `json:"memoryWarning"`
+}
+
+// memoryWarningRatio is the share of the GOMEMLIMIT soft limit at which the
+// admin health payload flags memory pressure. 85% leaves headroom for GC and
+// in-flight request buffers before the kernel would OOM the 48MiB container.
+const memoryWarningRatio = 0.85
+
+// readMemoryStatus snapshots the Go runtime heap. debug.SetMemoryLimit(-1)
+// returns the current soft limit without changing it.
+func readMemoryStatus() (allocBytes, sysBytes, limitBytes int64) {
+	var stats runtime.MemStats
+	runtime.ReadMemStats(&stats)
+	return int64(stats.Alloc), int64(stats.Sys), debug.SetMemoryLimit(-1)
+}
+
+// calculateMemoryWarning reports whether the live heap has reached 85% of the
+// configured soft memory limit. A non-positive limit disables the warning.
+func calculateMemoryWarning(allocBytes, limitBytes int64) bool {
+	if allocBytes <= 0 || limitBytes <= 0 {
+		return false
+	}
+	return float64(allocBytes) >= float64(limitBytes)*memoryWarningRatio
 }
 
 // CreateMailbox validates and inserts a pending mailbox + provision job.
@@ -1011,11 +1041,16 @@ func (s *Service) syncUsage(ctx context.Context) {
 
 // Health reports engine, DNS, relay and job state for the admin health page.
 func (s *Service) Health(ctx context.Context) HealthStatus {
+	allocBytes, sysBytes, limitBytes := readMemoryStatus()
 	status := HealthStatus{
-		Enabled:         s.Enabled(),
-		RelayHost:       s.cfg.RelayHost,
-		RelayConfigured: s.cfg.RelayPassword != "",
-		DailySendLimit:  s.cfg.DailySendLimit,
+		Enabled:          s.Enabled(),
+		RelayHost:        s.cfg.RelayHost,
+		RelayConfigured:  s.cfg.RelayPassword != "",
+		DailySendLimit:   s.cfg.DailySendLimit,
+		MemoryAllocBytes: allocBytes,
+		MemorySysBytes:   sysBytes,
+		MemoryLimitBytes: limitBytes,
+		MemoryWarning:    calculateMemoryWarning(allocBytes, limitBytes),
 	}
 	if !s.Enabled() {
 		return status
