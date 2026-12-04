@@ -198,11 +198,10 @@ func (s *Service) CreateMailbox(ctx context.Context, p CreateMailboxParams) (*Ma
 
 	// Register every configured domain as a first-class row so additional
 	// MAIL_DOMAIN entries do not fail the mailbox FK. The primary domain stays
-	// the only one used for address generation; this is registry-only.
-	for _, domain := range s.cfg.Domains {
-		if _, err := tx.Exec(ctx, `INSERT INTO mail_domains (domain) VALUES ($1) ON CONFLICT (domain) DO NOTHING`, domain); err != nil {
-			return nil, fmt.Errorf("mail: ensure domain row %q: %w", domain, err)
-		}
+	// the only one used for address generation; additional domains are
+	// registry-only and are inserted inactive.
+	if err := ensureConfiguredDomains(ctx, tx, s.cfg.Domain, s.cfg.Domains); err != nil {
+		return nil, err
 	}
 
 	var id string
@@ -794,23 +793,85 @@ func (s *Service) ReconcileOnce(ctx context.Context) bool {
 	return true
 }
 
+// ensureConfiguredDomains inserts configured domains into mail_domains.
+//
+// The primary domain is registered active=true because existing identity
+// backfill (migration 0016) may select an active domain as username@domain.
+// Additional domains are registry-only and are inserted active=false so they
+// can never become that default. ON CONFLICT DO NOTHING keeps this idempotent
+// and never rewrites an existing row's active flag: an operator-set value is
+// left untouched.
+func ensureConfiguredDomains(ctx context.Context, db execer, primary string, domains []string) error {
+	for _, domain := range domains {
+		active := domain == primary
+		if _, err := db.Exec(ctx, `
+			INSERT INTO mail_domains (domain, active) VALUES ($1, $2)
+			ON CONFLICT (domain) DO NOTHING`, domain, active); err != nil {
+			return fmt.Errorf("mail: ensure domain row %q: %w", domain, err)
+		}
+	}
+	return nil
+}
+
+// mailDomainRow is one mail_domains row used by the pure classification step.
+type mailDomainRow struct {
+	Domain string
+	Active bool
+}
+
+// mailDomainReport is the read-only drift summary for mail_domains.
+type mailDomainReport struct {
+	// PrimaryInactive means the configured primary domain exists but is not
+	// active (identity/default-domain selection would skip it).
+	PrimaryInactive bool
+	// ActiveAdditional lists configured non-primary domains that are active.
+	// They are still registry-only; delivery routing never consults this flag.
+	ActiveAdditional []string
+	// UnconfiguredActive lists active rows that MAIL_DOMAIN does not mention.
+	// They are operator-managed and must not be deleted or deactivated here.
+	UnconfiguredActive []string
+}
+
+// classifyMailDomains compares configured domains with mail_domains rows
+// without deciding any writes. Only the primary domain is expected to be
+// active; additional domains are expected to be inactive registry entries.
+func classifyMailDomains(primary string, configured []string, rows []mailDomainRow) mailDomainReport {
+	var report mailDomainReport
+	configuredSet := make(map[string]struct{}, len(configured))
+	for _, domain := range configured {
+		configuredSet[domain] = struct{}{}
+	}
+	for _, row := range rows {
+		if _, ok := configuredSet[row.Domain]; !ok {
+			if row.Active {
+				report.UnconfiguredActive = append(report.UnconfiguredActive, row.Domain)
+			}
+			continue
+		}
+		if row.Domain == primary {
+			if !row.Active {
+				report.PrimaryInactive = true
+			}
+			continue
+		}
+		if row.Active {
+			report.ActiveAdditional = append(report.ActiveAdditional, row.Domain)
+		}
+	}
+	return report
+}
+
 // reconcileDomains upserts every configured MAIL_DOMAIN entry into
-// mail_domains and reports drift in both directions. It never deactivates or
-// deletes rows: extra rows may be operator-managed, and additional domains are
+// mail_domains and reports read-only drift. It never deletes or deactivates
+// rows: extra rows may be operator-managed, and additional domains are
 // registry-only until delivery routing is implemented.
 func (s *Service) reconcileDomains(ctx context.Context) {
 	if s.pool == nil || len(s.cfg.Domains) == 0 {
 		return
 	}
-	configured := make(map[string]struct{}, len(s.cfg.Domains))
-	for _, domain := range s.cfg.Domains {
-		configured[domain] = struct{}{}
-		if _, err := s.pool.Exec(ctx, `
-			INSERT INTO mail_domains (domain) VALUES ($1)
-			ON CONFLICT (domain) DO NOTHING`, domain); err != nil {
-			s.log.Error("mail: reconcile configured domain failed", "domain", domain, "error", err)
-			return
-		}
+	if err := ensureConfiguredDomains(ctx, s.pool, s.cfg.Domain, s.cfg.Domains); err != nil {
+		s.log.Error("mail: reconcile configured domains failed", "error", err)
+		return
 	}
 
 	rows, err := s.pool.Query(ctx, `SELECT domain, active FROM mail_domains ORDER BY domain`)
@@ -819,33 +880,30 @@ func (s *Service) reconcileDomains(ctx context.Context) {
 		return
 	}
 	defer rows.Close()
-	var inactive, unconfigured []string
+	var scanned []mailDomainRow
 	for rows.Next() {
-		var domain string
-		var active bool
-		if err := rows.Scan(&domain, &active); err != nil {
+		var row mailDomainRow
+		if err := rows.Scan(&row.Domain, &row.Active); err != nil {
 			s.log.Warn("mail: scan mail_domains failed", "error", err)
 			return
 		}
-		if _, ok := configured[domain]; !ok {
-			if active {
-				unconfigured = append(unconfigured, domain)
-			}
-			continue
-		}
-		if !active {
-			inactive = append(inactive, domain)
-		}
+		scanned = append(scanned, row)
 	}
 	if err := rows.Err(); err != nil {
 		s.log.Warn("mail: iterate mail_domains failed", "error", err)
 		return
 	}
-	if len(inactive) > 0 {
-		s.log.Warn("mail: configured domain is inactive in mail_domains", "domains", inactive)
+
+	report := classifyMailDomains(s.cfg.Domain, s.cfg.Domains, scanned)
+	if report.PrimaryInactive {
+		s.log.Warn("mail: primary domain is inactive in mail_domains", "domain", s.cfg.Domain)
 	}
-	if len(unconfigured) > 0 {
-		s.log.Info("mail: active mail_domains not listed in MAIL_DOMAIN", "domains", unconfigured)
+	if len(report.ActiveAdditional) > 0 {
+		s.log.Info("mail: additional configured domain is active in mail_domains (registry-only; no delivery routing)",
+			"domains", report.ActiveAdditional)
+	}
+	if len(report.UnconfiguredActive) > 0 {
+		s.log.Info("mail: active mail_domains not listed in MAIL_DOMAIN", "domains", report.UnconfiguredActive)
 	}
 }
 

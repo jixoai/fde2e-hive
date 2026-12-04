@@ -53,11 +53,15 @@ Stalwart、不读取 `MAIL_RELAY_PASSWORD`。适合部署前核对 `.env` 与脚
 MAIL_DOMAIN=fde2e.com,example.org
 ```
 
-- Go 启动时校验每个域名（小写 DNS 名、无 scheme/斜杠/空格、标签长度合法），
+- Go 启动时校验每个域名（归一化为小写；无 scheme/斜杠/空格，标签长度合法），
   拒绝空项、重复项和非法值；主域用于地址生成（`Address()`）、健康检查
   （MX/SPF/DMARC）、Stalwart 域与 `MAIL_HOSTNAME` 默认值。
-- 附加域会登记进 `mail_domains`（幂等 upsert，不删除/不停用其它行），供后续
-  多域数据模型使用。
+- 附加域会登记进 `mail_domains`，插入时 `active=false`；主域保持 `active=true`。
+  `active` 的既有语义只是「可作为 username@domain 默认域/身份回填的候选」
+  （migration 0016 一次性回填使用），不是投递开关；本 change 没有任何运行时按
+  `active` 选择投递域的代码。因此附加域登记为 inactive，避免它们被默认域选择
+  命中，同时不影响外键。已存在的行一律 `ON CONFLICT DO NOTHING`，不删除、不
+  改写 active；若主域被运维设为 inactive 会记录告警。
 - **未实现**：附加域的投递路由、Stalwart `x:Domain` 开通/DKIM、地址生成与
   Webmail 身份校验仍只用主域。写入附加域地址前需要另立 change 扩展数据模型。
 
@@ -65,6 +69,8 @@ MAIL_DOMAIN=fde2e.com,example.org
 
 ```bash
 sudo bash /opt/fde2e/hive/src/deploy/hive/mail/bootstrap-stalwart.sh
+# bootstrap 先执行 configure-stalwart.py --check；非法 MAIL_DOMAIN/
+# MAIL_RELAY_SECURITY 会在触碰 Stalwart 之前以非零退出。
 # 关注 relay: created / updated / unchanged 与 invalid MAIL_RELAY_SECURITY
 ```
 

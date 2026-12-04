@@ -18,6 +18,7 @@ import sys
 import urllib.request
 
 ENV_PATH = "/opt/fde2e/hive/.env"
+DEFAULT_MAIL_DOMAIN = "fde2e.com"
 
 # Relay routes are keyed by this name so reruns update the existing route
 # instead of creating a duplicate. MtaOutboundStrategy also hardcodes it.
@@ -29,28 +30,86 @@ RELAY_SECRET_VARIABLE = "MAIL_RELAY_PASSWORD"
 BASE = "http://127.0.0.1:8809"
 USER = ""
 PASSWORD = ""
-DOMAIN = "fde2e.com"
-DOMAINS = ["fde2e.com"]
+DOMAIN = DEFAULT_MAIL_DOMAIN
+DOMAINS = [DEFAULT_MAIL_DOMAIN]
 RELAY_HOST = "smtp.resend.com"
 RELAY_PORT = 465
 RELAY_USER = "resend"
 RELAY_SECURITY = "implicit"
 RELAY_IMPLICIT_TLS = True
 
+# Same DNS-name contract as server/internal/config/validateMailDomain.
+DNS_LABEL_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
+
 
 def read_env(path):
     out = {}
     if os.path.exists(path):
-        for line in open(path):
-            line = line.strip()
-            if line and not line.startswith("#") and "=" in line:
-                key, value = line.split("=", 1)
-                out[key.strip()] = value.strip().strip("'\"")
+        with open(path) as handle:
+            for line in handle:
+                line = line.strip()
+                if line and not line.startswith("#") and "=" in line:
+                    key, value = line.split("=", 1)
+                    out[key.strip()] = value.strip().strip("'\"")
     return out
 
 
 def env(key, default=""):
     return os.environ.get(key) or read_env(ENV_PATH).get(key) or default
+
+
+def validate_mail_domain(domain):
+    """Validate one canonical (lowercase) DNS name; raise ValueError."""
+    if len(domain) > 253:
+        raise ValueError(f"length {len(domain)} exceeds the DNS limit of 253")
+    labels = domain.split(".")
+    if len(labels) < 2:
+        raise ValueError("must contain at least two labels")
+    for label in labels:
+        if not label:
+            raise ValueError("contains an empty label")
+        if len(label) > 63:
+            raise ValueError(f"label {label!r} exceeds 63 characters")
+        if not DNS_LABEL_RE.match(label):
+            raise ValueError(
+                f"label {label!r} must contain only letters, digits or hyphens "
+                "and may not start/end with a hyphen"
+            )
+    tld = labels[-1]
+    if len(tld) < 2:
+        raise ValueError(f"top-level label {tld!r} is too short")
+    if tld.isdigit():
+        raise ValueError(f"top-level label {tld!r} must not be all digits")
+    return domain
+
+
+def parse_mail_domains(raw):
+    """Parse MAIL_DOMAIN exactly like the Go config loader.
+
+    The first entry is the primary domain. Whitespace and case are normalized;
+    empty entries, duplicates and malformed DNS names raise ValueError so the
+    script can fail before bootstrap instead of after an API restart.
+    """
+    value = (raw or "").strip()
+    if not value:
+        return [DEFAULT_MAIL_DOMAIN]
+    domains = []
+    seen = set()
+    for index, part in enumerate(value.split(","), 1):
+        domain = part.strip().lower()
+        if not domain:
+            raise ValueError(
+                f"item {index} is empty (leading, trailing or doubled comma)"
+            )
+        try:
+            validate_mail_domain(domain)
+        except ValueError as error:
+            raise ValueError(f"item {part!r} is invalid: {error}") from error
+        if domain in seen:
+            raise ValueError(f"domain {domain!r} is duplicated")
+        seen.add(domain)
+        domains.append(domain)
+    return domains
 
 
 def parse_relay_security(raw):
@@ -69,28 +128,32 @@ def parse_relay_security(raw):
     raise ValueError(f"must be one of implicit|starttls, got {raw!r}")
 
 
-def load_environment():
-    """Load MAIL_* globals from the process env or /opt/fde2e/hive/.env."""
+def load_environment(lookup=env):
+    """Load MAIL_* globals from the process env or /opt/fde2e/hive/.env.
+
+    lookup exists so tests can inject a hermetic env map; the default follows
+    process env > ENV_PATH > default.
+    """
     global BASE, USER, PASSWORD, DOMAIN, DOMAINS
     global RELAY_HOST, RELAY_PORT, RELAY_USER, RELAY_SECURITY, RELAY_IMPLICIT_TLS
 
-    BASE = env("MAIL_ADMIN_URL", "http://127.0.0.1:8809").rstrip("/")
-    raw_domains = env("MAIL_DOMAIN", "fde2e.com")
-    DOMAINS = [part.strip().lower() for part in raw_domains.split(",") if part.strip()]
-    if not DOMAINS:
-        DOMAINS = ["fde2e.com"]
-    DOMAIN = DOMAINS[0]  # primary domain; extra entries are registry-only
-    USER = env("MAIL_ADMIN_USER", "admin@" + DOMAIN)
-    PASSWORD = env("MAIL_ADMIN_PASSWORD")
-    RELAY_HOST = env("MAIL_RELAY_HOST", "smtp.resend.com")
+    BASE = lookup("MAIL_ADMIN_URL", "http://127.0.0.1:8809").rstrip("/")
     try:
-        RELAY_PORT = int(env("MAIL_RELAY_PORT", "465"))
+        DOMAINS = parse_mail_domains(lookup("MAIL_DOMAIN", DEFAULT_MAIL_DOMAIN))
+    except ValueError as error:
+        sys.exit(f"invalid MAIL_DOMAIN: {error}")
+    DOMAIN = DOMAINS[0]  # primary domain; extra entries are registry-only
+    USER = lookup("MAIL_ADMIN_USER", "admin@" + DOMAIN)
+    PASSWORD = lookup("MAIL_ADMIN_PASSWORD", "")
+    RELAY_HOST = lookup("MAIL_RELAY_HOST", "smtp.resend.com")
+    try:
+        RELAY_PORT = int(lookup("MAIL_RELAY_PORT", "465"))
     except ValueError as error:
         sys.exit(f"MAIL_RELAY_PORT must be an integer: {error}")
-    RELAY_USER = env("MAIL_RELAY_USER", "resend")
+    RELAY_USER = lookup("MAIL_RELAY_USER", "resend")
     try:
         RELAY_SECURITY, RELAY_IMPLICIT_TLS = parse_relay_security(
-            env("MAIL_RELAY_SECURITY", "implicit")
+            lookup("MAIL_RELAY_SECURITY", "implicit")
         )
     except ValueError as error:
         sys.exit(f"invalid MAIL_RELAY_SECURITY: {error}")
@@ -190,7 +253,15 @@ def relay_route_drift(existing, desired):
 
 def ensure_relay():
     routes = call("x:MtaRoute/get", {}).get("list", [])
-    matches = [route for route in routes if route.get("name") == RELAY_ROUTE_NAME]
+    named = [route for route in routes if route.get("name") == RELAY_ROUTE_NAME]
+    non_relay = [route for route in named if route.get("@type") != "Relay"]
+    if non_relay:
+        types = ", ".join(sorted({str(route.get("@type")) for route in non_relay}))
+        sys.exit(
+            f"relay: route named {RELAY_ROUTE_NAME!r} exists with @type {types}; "
+            "refusing to patch a non-Relay route"
+        )
+    matches = named
     desired = relay_route_fields()
     create = {
         "@type": "Relay",

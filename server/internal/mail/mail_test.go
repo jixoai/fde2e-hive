@@ -6,6 +6,8 @@ import (
 	"runtime/debug"
 	"strings"
 	"testing"
+
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 func TestNormalizeLocalPart(t *testing.T) {
@@ -154,6 +156,130 @@ func TestSplitAddress(t *testing.T) {
 	}
 	if _, err := svc.SplitAddress("alice@example.com"); err == nil {
 		t.Fatal("foreign domain expected error")
+	}
+}
+
+// fakeDomainExecer emulates the INSERT ... ON CONFLICT DO NOTHING semantics
+// of mail_domains so reconcile/insert logic can be tested without PostgreSQL.
+type fakeDomainExecer struct {
+	existing   map[string]bool
+	inserts    []domainInsert
+	statements []string
+	err        error
+}
+
+type domainInsert struct {
+	domain string
+	active bool
+}
+
+func (f *fakeDomainExecer) Exec(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
+	f.statements = append(f.statements, sql)
+	if f.err != nil {
+		return pgconn.CommandTag{}, f.err
+	}
+	domain, _ := args[0].(string)
+	active, _ := args[1].(bool)
+	if f.existing == nil {
+		f.existing = map[string]bool{}
+	}
+	if _, ok := f.existing[domain]; !ok {
+		f.existing[domain] = active
+		f.inserts = append(f.inserts, domainInsert{domain: domain, active: active})
+	}
+	return pgconn.CommandTag{}, nil
+}
+
+func TestEnsureConfiguredDomainsInsertAndIdempotency(t *testing.T) {
+	fake := &fakeDomainExecer{existing: map[string]bool{
+		"fde2e.com":       true,
+		"legacy.example":  true,
+		"retired.example": false,
+	}}
+	domains := []string{"fde2e.com", "example.org"}
+
+	for i := 0; i < 2; i++ {
+		if err := ensureConfiguredDomains(context.Background(), fake, "fde2e.com", domains); err != nil {
+			t.Fatalf("ensureConfiguredDomains pass %d: %v", i+1, err)
+		}
+	}
+
+	if len(fake.inserts) != 1 {
+		t.Fatalf("inserts = %+v, want only the additional domain once", fake.inserts)
+	}
+	if got := fake.inserts[0]; got != (domainInsert{domain: "example.org", active: false}) {
+		t.Fatalf("additional domain insert = %+v, want inactive registry row", got)
+	}
+	if !fake.existing["fde2e.com"] {
+		t.Fatal("primary domain must stay active")
+	}
+	if !fake.existing["legacy.example"] || fake.existing["retired.example"] {
+		t.Fatal("operator-managed rows must not be deleted or deactivated")
+	}
+	if fake.existing["example.org"] {
+		t.Fatal("additional domain must be inserted inactive")
+	}
+	for _, statement := range fake.statements {
+		upper := strings.ToUpper(statement)
+		if strings.Contains(upper, "UPDATE") || strings.Contains(upper, "DELETE") {
+			t.Fatalf("domain reconciliation must not update/delete rows: %q", statement)
+		}
+	}
+}
+
+func TestEnsureConfiguredDomainsInsertsPrimaryActive(t *testing.T) {
+	fake := &fakeDomainExecer{}
+	if err := ensureConfiguredDomains(context.Background(), fake, "fde2e.com", []string{"fde2e.com", "example.org"}); err != nil {
+		t.Fatal(err)
+	}
+	want := []domainInsert{
+		{domain: "fde2e.com", active: true},
+		{domain: "example.org", active: false},
+	}
+	if len(fake.inserts) != len(want) {
+		t.Fatalf("inserts = %+v, want %+v", fake.inserts, want)
+	}
+	for i := range want {
+		if fake.inserts[i] != want[i] {
+			t.Fatalf("inserts[%d] = %+v, want %+v", i, fake.inserts[i], want[i])
+		}
+	}
+}
+
+func TestEnsureConfiguredDomainsError(t *testing.T) {
+	fake := &fakeDomainExecer{err: context.DeadlineExceeded}
+	err := ensureConfiguredDomains(context.Background(), fake, "fde2e.com", []string{"fde2e.com", "example.org"})
+	if err == nil || !strings.Contains(err.Error(), "fde2e.com") {
+		t.Fatalf("error = %v, want domain context", err)
+	}
+}
+
+func TestClassifyMailDomains(t *testing.T) {
+	report := classifyMailDomains("fde2e.com", []string{"fde2e.com", "example.org"}, []mailDomainRow{
+		{Domain: "fde2e.com", Active: true},
+		{Domain: "example.org", Active: false},
+		{Domain: "legacy.example", Active: true},
+		{Domain: "retired.example", Active: false},
+	})
+	if report.PrimaryInactive {
+		t.Error("active primary reported inactive")
+	}
+	if len(report.ActiveAdditional) != 0 {
+		t.Errorf("inactive additional domain reported active: %v", report.ActiveAdditional)
+	}
+	if got := strings.Join(report.UnconfiguredActive, ","); got != "legacy.example" {
+		t.Errorf("unconfigured active = %q", got)
+	}
+
+	report = classifyMailDomains("fde2e.com", []string{"fde2e.com", "example.org"}, []mailDomainRow{
+		{Domain: "fde2e.com", Active: false},
+		{Domain: "example.org", Active: true},
+	})
+	if !report.PrimaryInactive {
+		t.Error("inactive primary not reported")
+	}
+	if got := strings.Join(report.ActiveAdditional, ","); got != "example.org" {
+		t.Errorf("active additional = %q", got)
 	}
 }
 

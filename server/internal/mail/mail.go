@@ -30,7 +30,7 @@ type Config struct {
 	Domain        string
 	// Domains is the comma-separated MAIL_DOMAIN list. Domain is always the
 	// primary (first) entry; additional entries are reconciled into
-	// mail_domains but are not yet routed by the engine.
+	// mail_domains with active=false and are not routed by the engine.
 	Domains           []string
 	Hostname          string
 	RelayHost         string

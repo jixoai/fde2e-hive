@@ -123,8 +123,8 @@ type Mail struct {
 	Domain        string
 	// Domains is MAIL_DOMAIN parsed as a comma-separated list. The first
 	// entry is the primary domain used for address generation; additional
-	// entries are registered in mail_domains but are not (yet) delivery-
-	// routed by this change.
+	// entries are registered in mail_domains with active=false (registry-
+	// only) and are not delivery-routed by this change.
 	Domains           []string
 	Hostname          string
 	RelayHost         string

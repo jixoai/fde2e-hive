@@ -19,6 +19,13 @@ type DB interface {
 	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
 }
 
+// execer is the minimal write surface used by domain reconciliation; both
+// *pgxpool.Pool and pgx.Tx satisfy it. Keeping it narrow makes the offline
+// regression test independent of a real database.
+type execer interface {
+	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
+}
+
 // Mailbox is one control-plane mailbox row plus its owner snapshot.
 type Mailbox struct {
 	ID                string     `json:"id"`

@@ -27,9 +27,17 @@ set -a
 set +a
 
 # MAIL_DOMAIN may be a comma-separated list; bootstrap the primary domain.
+# Mirror Go/Python normalization: take the first item, trim surrounding
+# whitespace and lowercase it before using it as the Stalwart domain/hostname.
 DOMAIN=${MAIL_DOMAIN:-fde2e.com}
 DOMAIN=${DOMAIN%%,*}
+DOMAIN=$(printf '%s' "$DOMAIN" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' | tr '[:upper:]' '[:lower:]')
+[[ -n "$DOMAIN" ]] || DOMAIN=fde2e.com
 HOSTNAME=${MAIL_HOSTNAME:-mail.$DOMAIN}
+
+# Fail before touching Stalwart if MAIL_DOMAIN / MAIL_RELAY_SECURITY are
+# malformed. --check is offline and prints a readable error on stderr.
+python3 "$SCRIPT_DIR/configure-stalwart.py" --check
 
 install -d -m 755 -o 2000 -g 2000 "$MAIL_DIR/stalwart" "$MAIL_DIR/stalwart-etc"
 install -d -m 700 "$MAIL_DIR/secrets"

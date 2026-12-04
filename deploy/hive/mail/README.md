@@ -135,7 +135,7 @@ if not string :is "${env.authenticated_as}" "" {
 
 | 键 | 说明 |
 |---|---|
-| `MAIL_DOMAIN` / `MAIL_HOSTNAME` | 主域 `fde2e.com` / `mail.fde2e.com`。`MAIL_DOMAIN` 可逗号分隔多个域，首个为主域；附加域当前只校验并登记 `mail_domains`，不做投递路由 |
+| `MAIL_DOMAIN` / `MAIL_HOSTNAME` | 主域 `fde2e.com` / `mail.fde2e.com`。`MAIL_DOMAIN` 可逗号分隔多个域，首个为主域；附加域当前只校验并以 `active=false` 登记 `mail_domains`，不做投递路由 |
 | `MAIL_ADMIN_USER` / `MAIL_ADMIN_PASSWORD` | Stalwart JMAP admin（bootstrap 自动生成 secret） |
 | `MAIL_ENGINE_URL` | 容器内 `http://stalwart:8080` |
 | `MAIL_RELAY_HOST/PORT/USER/PASSWORD/SECURITY` | 出站中继；默认 Resend 465 隐式 TLS。`MAIL_RELAY_SECURITY` 只接受 `implicit`（默认）/`starttls` |
