@@ -68,6 +68,106 @@ func TestLoadDefaults(t *testing.T) {
 	if cfg.Turn.Port != 3479 || cfg.Turn.Realm != "fde2e.com" {
 		t.Errorf("Turn defaults = %+v", cfg.Turn)
 	}
+	if cfg.Mail.Domain != "fde2e.com" || strings.Join(cfg.Mail.Domains, ",") != "fde2e.com" {
+		t.Errorf("Mail domain defaults = %q / %v", cfg.Mail.Domain, cfg.Mail.Domains)
+	}
+	if cfg.Mail.Hostname != "mail.fde2e.com" || cfg.Mail.AdminUser != "admin@fde2e.com" {
+		t.Errorf("Mail derived defaults = %q / %q", cfg.Mail.Hostname, cfg.Mail.AdminUser)
+	}
+	if cfg.Mail.RelaySecurity != "implicit" {
+		t.Errorf("Mail.RelaySecurity = %q, want implicit", cfg.Mail.RelaySecurity)
+	}
+}
+
+func TestLoadMailDomains(t *testing.T) {
+	env := minimalEnv()
+	env["MAIL_DOMAIN"] = " FDE2E.com , Example.ORG ,mail.example.net "
+	cfg := mustLoad(t, env)
+
+	want := []string{"fde2e.com", "example.org", "mail.example.net"}
+	if got := strings.Join(cfg.Mail.Domains, ","); got != strings.Join(want, ",") {
+		t.Fatalf("Mail.Domains = %v, want %v", cfg.Mail.Domains, want)
+	}
+	if cfg.Mail.Domain != "fde2e.com" {
+		t.Errorf("Mail.Domain = %q, want first entry", cfg.Mail.Domain)
+	}
+	// Derived defaults must use the primary domain, not the raw CSV.
+	if cfg.Mail.Hostname != "mail.fde2e.com" {
+		t.Errorf("Mail.Hostname = %q", cfg.Mail.Hostname)
+	}
+	if cfg.Mail.AdminUser != "admin@fde2e.com" {
+		t.Errorf("Mail.AdminUser = %q", cfg.Mail.AdminUser)
+	}
+	if cfg.Mail.SystemFrom != "noreply@fde2e.com" {
+		t.Errorf("Mail.SystemFrom = %q", cfg.Mail.SystemFrom)
+	}
+}
+
+func TestParseMailDomains(t *testing.T) {
+	valid := []struct {
+		raw  string
+		want []string
+	}{
+		{"", []string{"fde2e.com"}},
+		{"fde2e.com", []string{"fde2e.com"}},
+		{"fde2e.com,example.org", []string{"fde2e.com", "example.org"}},
+		{"FDE2E.COM,Example.ORG", []string{"fde2e.com", "example.org"}},
+	}
+	for _, tt := range valid {
+		got, problems := parseMailDomains(tt.raw)
+		if len(problems) != 0 {
+			t.Errorf("parseMailDomains(%q) problems = %v", tt.raw, problems)
+			continue
+		}
+		if strings.Join(got, ",") != strings.Join(tt.want, ",") {
+			t.Errorf("parseMailDomains(%q) = %v, want %v", tt.raw, got, tt.want)
+		}
+	}
+
+	invalid := []struct {
+		raw     string
+		wantSub string
+	}{
+		{"fde2e.com,", "empty"},
+		{",fde2e.com", "empty"},
+		{"fde2e.com,,example.org", "empty"},
+		{"fde2e.com,FDE2E.COM", "duplicated"},
+		{"https://fde2e.com", "invalid"},
+		{"fde2e.com/path", "invalid"},
+		{"fde2e.com:25", "invalid"},
+		{"fde2e .com", "invalid"},
+		{"fde2e..com", "empty label"},
+		{"-fde2e.com", "invalid"},
+		{"fde2e-.com", "invalid"},
+		{"localhost", "at least two labels"},
+		{"mail.123", "all digits"},
+		{strings.Repeat("a", 64) + ".com", "63 characters"},
+	}
+	for _, tt := range invalid {
+		_, problems := parseMailDomains(tt.raw)
+		if len(problems) == 0 {
+			t.Errorf("parseMailDomains(%q) expected problems", tt.raw)
+			continue
+		}
+		if !strings.Contains(strings.Join(problems, "; "), tt.wantSub) {
+			t.Errorf("parseMailDomains(%q) problems = %v, want %q", tt.raw, problems, tt.wantSub)
+		}
+	}
+}
+
+func TestLoadMailRelaySecurity(t *testing.T) {
+	env := minimalEnv()
+	env["MAIL_RELAY_SECURITY"] = " STARTTLS "
+	cfg := mustLoad(t, env)
+	if cfg.Mail.RelaySecurity != "starttls" {
+		t.Errorf("Mail.RelaySecurity = %q, want starttls", cfg.Mail.RelaySecurity)
+	}
+
+	env["MAIL_RELAY_SECURITY"] = ""
+	cfg = mustLoad(t, env)
+	if cfg.Mail.RelaySecurity != "implicit" {
+		t.Errorf("Mail.RelaySecurity empty = %q, want implicit", cfg.Mail.RelaySecurity)
+	}
 }
 
 func TestLoadOverridesAndCSV(t *testing.T) {
@@ -136,6 +236,10 @@ func TestLoadErrors(t *testing.T) {
 		{"bad bool", func(env map[string]string) { env["TRUST_PROXY"] = "yes-please" }, "TRUST_PROXY"},
 		{"bad duration", func(env map[string]string) { env["DB_CONNECT_TIMEOUT"] = "soon" }, "DB_CONNECT_TIMEOUT"},
 		{"bad hours", func(env map[string]string) { env["SESSION_TTL_HOURS"] = "0" }, "SESSION_TTL_HOURS"},
+		{"bad mail domain", func(env map[string]string) { env["MAIL_DOMAIN"] = "https://fde2e.com" }, "MAIL_DOMAIN"},
+		{"empty mail domain item", func(env map[string]string) { env["MAIL_DOMAIN"] = "fde2e.com," }, "MAIL_DOMAIN"},
+		{"duplicate mail domain", func(env map[string]string) { env["MAIL_DOMAIN"] = "fde2e.com,FDE2E.COM" }, "MAIL_DOMAIN"},
+		{"bad relay security", func(env map[string]string) { env["MAIL_RELAY_SECURITY"] = "ssl" }, "MAIL_RELAY_SECURITY"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

@@ -23,11 +23,15 @@ import (
 
 // Config is the mail control-plane configuration (MAIL_* env).
 type Config struct {
-	Enabled           bool
-	EngineURL         string
-	AdminUser         string
-	AdminPassword     string
-	Domain            string
+	Enabled       bool
+	EngineURL     string
+	AdminUser     string
+	AdminPassword string
+	Domain        string
+	// Domains is the comma-separated MAIL_DOMAIN list. Domain is always the
+	// primary (first) entry; additional entries are reconciled into
+	// mail_domains but are not yet routed by the engine.
+	Domains           []string
 	Hostname          string
 	RelayHost         string
 	RelayPort         int
@@ -102,6 +106,11 @@ func New(pool *pgxpool.Pool, cfg Config, engine Engine, logger *slog.Logger) *Se
 // Config returns the normalized configuration.
 func (s *Service) Config() Config { return s.cfg }
 
+// Domains returns the configured domains with the primary domain first.
+func (s *Service) Domains() []string {
+	return append([]string(nil), s.cfg.Domains...)
+}
+
 // MailboxForAccount returns the account's non-deleted mailbox. It is the
 // control-plane lookup used by the Webmail BFF; a disabled service returns
 // ErrDisabled so callers can surface a readable 503.
@@ -132,11 +141,32 @@ func (s *Service) Enabled() bool {
 // Hostname is the public mail hostname (MX/webmail/SMTP).
 func (s *Service) Hostname() string { return s.cfg.Hostname }
 
-func normalizeConfig(cfg Config) Config {
-	cfg.Domain = strings.ToLower(strings.TrimSpace(cfg.Domain))
-	if cfg.Domain == "" {
-		cfg.Domain = "fde2e.com"
+// Relay security modes accepted by MAIL_RELAY_SECURITY. The config package
+// rejects anything else during startup; NormalizeRelaySecurity is the shared
+// contract used here and in tests.
+const (
+	RelaySecurityImplicit = "implicit"
+	RelaySecuritySTARTTLS = "starttls"
+)
+
+// NormalizeRelaySecurity lowercases and validates MAIL_RELAY_SECURITY. An
+// empty value keeps the historical Resend 465 behaviour (implicit TLS).
+func NormalizeRelaySecurity(raw string) (string, error) {
+	value := strings.ToLower(strings.TrimSpace(raw))
+	if value == "" {
+		return RelaySecurityImplicit, nil
 	}
+	switch value {
+	case RelaySecurityImplicit, RelaySecuritySTARTTLS:
+		return value, nil
+	default:
+		return "", fmt.Errorf("MAIL_RELAY_SECURITY must be one of implicit|starttls, got %q", raw)
+	}
+}
+
+func normalizeConfig(cfg Config) Config {
+	cfg.Domains = normalizeMailDomains(cfg.Domain, cfg.Domains)
+	cfg.Domain = cfg.Domains[0]
 	cfg.Hostname = strings.ToLower(strings.TrimSpace(cfg.Hostname))
 	if cfg.Hostname == "" {
 		cfg.Hostname = "mail." + cfg.Domain
@@ -154,10 +184,40 @@ func normalizeConfig(cfg Config) Config {
 	if cfg.RelayPort <= 0 || cfg.RelayPort > 65535 {
 		cfg.RelayPort = 465
 	}
-	if cfg.RelaySecurity == "" {
-		cfg.RelaySecurity = "implicit"
+	if security, err := NormalizeRelaySecurity(cfg.RelaySecurity); err == nil {
+		cfg.RelaySecurity = security
+	} else {
+		// Config.Load rejects this before New runs; keep the normalized raw
+		// value for direct constructions instead of silently rewriting it.
+		cfg.RelaySecurity = strings.ToLower(strings.TrimSpace(cfg.RelaySecurity))
 	}
 	return cfg
+}
+
+// normalizeMailDomains lowercases, trims and deduplicates Domain + Domains.
+// Domain, when set, stays primary even if it is not first in Domains.
+func normalizeMailDomains(primary string, domains []string) []string {
+	out := make([]string, 0, len(domains)+1)
+	seen := make(map[string]struct{}, len(domains)+1)
+	add := func(raw string) {
+		domain := strings.ToLower(strings.TrimSpace(raw))
+		if domain == "" {
+			return
+		}
+		if _, ok := seen[domain]; ok {
+			return
+		}
+		seen[domain] = struct{}{}
+		out = append(out, domain)
+	}
+	add(primary)
+	for _, domain := range domains {
+		add(domain)
+	}
+	if len(out) == 0 {
+		out = append(out, "fde2e.com")
+	}
+	return out
 }
 
 // ValidateQuota clamps a requested quota to the configured bounds.

@@ -118,6 +118,7 @@ func newAdminSetPasswordCmd() *cobra.Command {
 					AdminUser:         cfg.Mail.AdminUser,
 					AdminPassword:     cfg.Mail.AdminPassword,
 					Domain:            cfg.Mail.Domain,
+					Domains:           cfg.Mail.Domains,
 					Hostname:          cfg.Mail.Hostname,
 					RelayHost:         cfg.Mail.RelayHost,
 					RelayPort:         cfg.Mail.RelayPort,

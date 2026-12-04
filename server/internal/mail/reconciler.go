@@ -196,10 +196,13 @@ func (s *Service) CreateMailbox(ctx context.Context, p CreateMailboxParams) (*Ma
 	}
 	defer tx.Rollback(ctx)
 
-	// Keep the configured domain as a first-class row so a non-default
-	// MAIL_DOMAIN does not fail the mailbox FK on a fresh install.
-	if _, err := tx.Exec(ctx, `INSERT INTO mail_domains (domain) VALUES ($1) ON CONFLICT (domain) DO NOTHING`, s.cfg.Domain); err != nil {
-		return nil, fmt.Errorf("mail: ensure domain row: %w", err)
+	// Register every configured domain as a first-class row so additional
+	// MAIL_DOMAIN entries do not fail the mailbox FK. The primary domain stays
+	// the only one used for address generation; this is registry-only.
+	for _, domain := range s.cfg.Domains {
+		if _, err := tx.Exec(ctx, `INSERT INTO mail_domains (domain) VALUES ($1) ON CONFLICT (domain) DO NOTHING`, domain); err != nil {
+			return nil, fmt.Errorf("mail: ensure domain row %q: %w", domain, err)
+		}
 	}
 
 	var id string
@@ -782,12 +785,68 @@ func (s *Service) ReconcileOnce(ctx context.Context) bool {
 		return false
 	}
 	defer s.reconcileMu.Unlock()
+	s.reconcileDomains(ctx)
 	s.reapStaleJobs(ctx)
 	s.scanNewAccounts(ctx)
 	s.scanAccountStatus(ctx)
 	s.processJobs(ctx)
 	s.syncUsage(ctx)
 	return true
+}
+
+// reconcileDomains upserts every configured MAIL_DOMAIN entry into
+// mail_domains and reports drift in both directions. It never deactivates or
+// deletes rows: extra rows may be operator-managed, and additional domains are
+// registry-only until delivery routing is implemented.
+func (s *Service) reconcileDomains(ctx context.Context) {
+	if s.pool == nil || len(s.cfg.Domains) == 0 {
+		return
+	}
+	configured := make(map[string]struct{}, len(s.cfg.Domains))
+	for _, domain := range s.cfg.Domains {
+		configured[domain] = struct{}{}
+		if _, err := s.pool.Exec(ctx, `
+			INSERT INTO mail_domains (domain) VALUES ($1)
+			ON CONFLICT (domain) DO NOTHING`, domain); err != nil {
+			s.log.Error("mail: reconcile configured domain failed", "domain", domain, "error", err)
+			return
+		}
+	}
+
+	rows, err := s.pool.Query(ctx, `SELECT domain, active FROM mail_domains ORDER BY domain`)
+	if err != nil {
+		s.log.Warn("mail: read mail_domains failed", "error", err)
+		return
+	}
+	defer rows.Close()
+	var inactive, unconfigured []string
+	for rows.Next() {
+		var domain string
+		var active bool
+		if err := rows.Scan(&domain, &active); err != nil {
+			s.log.Warn("mail: scan mail_domains failed", "error", err)
+			return
+		}
+		if _, ok := configured[domain]; !ok {
+			if active {
+				unconfigured = append(unconfigured, domain)
+			}
+			continue
+		}
+		if !active {
+			inactive = append(inactive, domain)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		s.log.Warn("mail: iterate mail_domains failed", "error", err)
+		return
+	}
+	if len(inactive) > 0 {
+		s.log.Warn("mail: configured domain is inactive in mail_domains", "domains", inactive)
+	}
+	if len(unconfigured) > 0 {
+		s.log.Info("mail: active mail_domains not listed in MAIL_DOMAIN", "domains", unconfigured)
+	}
 }
 
 // reapStaleJobs recovers outbox rows left running by a crashed process. The

@@ -135,10 +135,10 @@ if not string :is "${env.authenticated_as}" "" {
 
 | 键 | 说明 |
 |---|---|
-| `MAIL_DOMAIN` / `MAIL_HOSTNAME` | `fde2e.com` / `mail.fde2e.com` |
+| `MAIL_DOMAIN` / `MAIL_HOSTNAME` | 主域 `fde2e.com` / `mail.fde2e.com`。`MAIL_DOMAIN` 可逗号分隔多个域，首个为主域；附加域当前只校验并登记 `mail_domains`，不做投递路由 |
 | `MAIL_ADMIN_USER` / `MAIL_ADMIN_PASSWORD` | Stalwart JMAP admin（bootstrap 自动生成 secret） |
 | `MAIL_ENGINE_URL` | 容器内 `http://stalwart:8080` |
-| `MAIL_RELAY_HOST/PORT/USER/PASSWORD/SECURITY` | 出站中继；默认 Resend 465 隐式 TLS |
+| `MAIL_RELAY_HOST/PORT/USER/PASSWORD/SECURITY` | 出站中继；默认 Resend 465 隐式 TLS。`MAIL_RELAY_SECURITY` 只接受 `implicit`（默认）/`starttls` |
 | `MAIL_AUTO_PROVISION` | 默认 true；reconciler 为活跃账号补建邮箱 |
 | `MAIL_DEFAULT_QUOTA_BYTES` / `MAIL_MAX_QUOTA_BYTES` | 512MiB / 2GiB |
 | `MAIL_WEBMAIL_URL` | `https://mail.fde2e.com` |
@@ -154,8 +154,11 @@ if not string :is "${env.authenticated_as}" "" {
   验证后无需改代码。
 - 验证方式：Resend 控制台 → Domains → Add `fde2e.com`，按提示加
   DKIM/SPF/MX 记录；或用 Full-access key 调 `POST /domains` 后写 DNS。
-- 换中继：改 `MAIL_RELAY_*`，重建 `stalwart`，更新 DNS SPF/DKIM；路由名保持
-  `resend` 或同步改 `MtaOutboundStrategy.route`。
+- 换中继：改 `MAIL_RELAY_*` 后重跑 `bootstrap-stalwart.sh`（或
+  `python3 configure-stalwart.py`）。脚本按路由名 `resend` 幂等 upsert：已存在时
+  只更新漂移的 host/port/user/security，不新建重复路由、不动其它路由；密码始终是
+  `EnvironmentVariable` 引用，不读取、不打印。`MtaOutboundStrategy.route` 同步指向
+  `resend`。细节见 [RELAY.md](RELAY.md)。
 
 ## 6. 健康与内存
 

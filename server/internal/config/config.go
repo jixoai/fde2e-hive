@@ -20,6 +20,7 @@ import (
 	"log/slog"
 	"net/url"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -28,6 +29,10 @@ import (
 // MinimumSecretLength is the minimum length for shared secrets (32 chars, the
 // same bar as the Node services and deploy/env.example).
 const MinimumSecretLength = 32
+
+// defaultMailDomain is the historical single-domain default; MAIL_DOMAIN may
+// now carry a comma-separated list whose first entry stays the primary domain.
+const defaultMailDomain = "fde2e.com"
 
 // Config is the fully parsed process configuration.
 type Config struct {
@@ -111,11 +116,16 @@ type Frps struct {
 // enabled only when both MAIL_ENGINE_URL and MAIL_ADMIN_PASSWORD are set;
 // an unconfigured Hive still starts and returns a readable 503 from mail APIs.
 type Mail struct {
-	Enabled           bool
-	EngineURL         string
-	AdminUser         string
-	AdminPassword     string
-	Domain            string
+	Enabled       bool
+	EngineURL     string
+	AdminUser     string
+	AdminPassword string
+	Domain        string
+	// Domains is MAIL_DOMAIN parsed as a comma-separated list. The first
+	// entry is the primary domain used for address generation; additional
+	// entries are registered in mail_domains but are not (yet) delivery-
+	// routed by this change.
+	Domains           []string
 	Hostname          string
 	RelayHost         string
 	RelayPort         int
@@ -179,7 +189,22 @@ func LoadFrom(lookup func(key string) (string, bool)) (*Config, error) {
 
 	mailURL := r.str("MAIL_ENGINE_URL", "")
 	mailAdminPassword := r.str("MAIL_ADMIN_PASSWORD", "")
-	mailDomain := r.str("MAIL_DOMAIN", "fde2e.com")
+	mailDomains, domainProblems := parseMailDomains(r.raw("MAIL_DOMAIN"))
+	for _, problem := range domainProblems {
+		r.failf("MAIL_DOMAIN", "%s", problem)
+	}
+	// Keep deriving defaults from the primary domain even when later entries
+	// are invalid; Load already records the error and will not return a config.
+	if len(mailDomains) == 0 {
+		mailDomains = []string{defaultMailDomain}
+	}
+	mailDomain := mailDomains[0]
+	mailRelaySecurity := strings.ToLower(r.str("MAIL_RELAY_SECURITY", "implicit"))
+	switch mailRelaySecurity {
+	case "implicit", "starttls":
+	default:
+		r.failf("MAIL_RELAY_SECURITY", "must be one of implicit|starttls, got %q", mailRelaySecurity)
+	}
 	mailHostname := r.str("MAIL_HOSTNAME", "mail."+mailDomain)
 	mailAdminUser := r.str("MAIL_ADMIN_USER", "admin@"+mailDomain)
 	mailWebmail := r.str("MAIL_WEBMAIL_URL", "https://mail."+mailDomain)
@@ -237,12 +262,13 @@ func LoadFrom(lookup func(key string) (string, bool)) (*Config, error) {
 			AdminUser:         mailAdminUser,
 			AdminPassword:     mailAdminPassword,
 			Domain:            mailDomain,
+			Domains:           mailDomains,
 			Hostname:          mailHostname,
 			RelayHost:         r.str("MAIL_RELAY_HOST", "smtp.resend.com"),
 			RelayPort:         r.intRange("MAIL_RELAY_PORT", 465, 1, 65535),
 			RelayUser:         r.str("MAIL_RELAY_USER", "resend"),
 			RelayPassword:     r.str("MAIL_RELAY_PASSWORD", ""),
-			RelaySecurity:     r.str("MAIL_RELAY_SECURITY", "implicit"),
+			RelaySecurity:     mailRelaySecurity,
 			AutoProvision:     r.boolean("MAIL_AUTO_PROVISION", true),
 			DefaultQuotaBytes: int64(r.intRange("MAIL_DEFAULT_QUOTA_BYTES", 536870912, 64<<20, 1<<40)),
 			MaxQuotaBytes:     int64(r.intRange("MAIL_MAX_QUOTA_BYTES", 2147483648, 64<<20, 1<<40)),
@@ -469,6 +495,81 @@ func (r *reader) logLevel(key string, def slog.Level) slog.Level {
 
 func (r *reader) failf(key, format string, args ...any) {
 	r.errs = append(r.errs, fmt.Errorf("%s: %s", key, fmt.Sprintf(format, args...)))
+}
+
+var dnsLabelRE = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$`)
+
+// parseMailDomains parses MAIL_DOMAIN as a comma-separated list. The first
+// entry is the primary domain; whitespace and case are normalized, but empty
+// entries, duplicates and malformed DNS names are reported so startup fails
+// loudly instead of silently dropping a domain.
+func parseMailDomains(raw string) ([]string, []string) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return []string{defaultMailDomain}, nil
+	}
+	parts := strings.Split(raw, ",")
+	domains := make([]string, 0, len(parts))
+	seen := make(map[string]struct{}, len(parts))
+	var problems []string
+	for i, part := range parts {
+		domain := strings.ToLower(strings.TrimSpace(part))
+		if domain == "" {
+			problems = append(problems, fmt.Sprintf("item %d is empty (leading, trailing or doubled comma)", i+1))
+			continue
+		}
+		if err := validateMailDomain(domain); err != nil {
+			problems = append(problems, fmt.Sprintf("item %q is invalid: %v", part, err))
+			continue
+		}
+		if _, ok := seen[domain]; ok {
+			problems = append(problems, fmt.Sprintf("domain %q is duplicated", domain))
+			continue
+		}
+		seen[domain] = struct{}{}
+		domains = append(domains, domain)
+	}
+	return domains, problems
+}
+
+// validateMailDomain enforces the conservative shape accepted for MAIL_DOMAIN:
+// a plain DNS name (no scheme, slash, port or whitespace), at most 253 bytes,
+// labels of 1-63 characters that do not start or end with a hyphen, and at
+// least one dot.
+func validateMailDomain(domain string) error {
+	if len(domain) > 253 {
+		return fmt.Errorf("length %d exceeds the DNS limit of 253", len(domain))
+	}
+	labels := strings.Split(domain, ".")
+	if len(labels) < 2 {
+		return fmt.Errorf("must contain at least two labels")
+	}
+	for _, label := range labels {
+		if label == "" {
+			return fmt.Errorf("contains an empty label")
+		}
+		if len(label) > 63 {
+			return fmt.Errorf("label %q exceeds 63 characters", label)
+		}
+		if !dnsLabelRE.MatchString(label) {
+			return fmt.Errorf("label %q must contain only letters, digits or hyphens and may not start/end with a hyphen", label)
+		}
+	}
+	tld := labels[len(labels)-1]
+	if len(tld) < 2 {
+		return fmt.Errorf("top-level label %q is too short", tld)
+	}
+	numeric := true
+	for _, r := range tld {
+		if r < '0' || r > '9' {
+			numeric = false
+			break
+		}
+	}
+	if numeric {
+		return fmt.Errorf("top-level label %q must not be all digits", tld)
+	}
+	return nil
 }
 
 func lookupOS(key string) (string, bool) {

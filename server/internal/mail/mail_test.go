@@ -4,6 +4,7 @@ import (
 	"context"
 	"math"
 	"runtime/debug"
+	"strings"
 	"testing"
 )
 
@@ -54,6 +55,65 @@ func TestNormalizeConfig(t *testing.T) {
 	}
 	if cfg.MaxQuotaBytes < cfg.DefaultQuotaBytes {
 		t.Fatalf("max quota must not be below default: %d/%d", cfg.DefaultQuotaBytes, cfg.MaxQuotaBytes)
+	}
+}
+
+func TestNormalizeConfigDomains(t *testing.T) {
+	cfg := normalizeConfig(Config{
+		Domain:  "FDE2E.com",
+		Domains: []string{"example.org", "FDE2E.COM", " mail.example.net "},
+	})
+	if got := strings.Join(cfg.Domains, ","); got != "fde2e.com,example.org,mail.example.net" {
+		t.Fatalf("Domains = %q", got)
+	}
+	if cfg.Domain != "fde2e.com" {
+		t.Fatalf("Domain = %q, want primary entry", cfg.Domain)
+	}
+
+	// A direct Config with only Domains still gets a usable primary domain.
+	cfg = normalizeConfig(Config{Domains: []string{"A.example", "b.example"}})
+	if cfg.Domain != "a.example" || strings.Join(cfg.Domains, ",") != "a.example,b.example" {
+		t.Fatalf("domain-only config = %q / %v", cfg.Domain, cfg.Domains)
+	}
+	if cfg.Hostname != "mail.a.example" || cfg.AdminUser != "admin@a.example" {
+		t.Fatalf("derived defaults = %q / %q", cfg.Hostname, cfg.AdminUser)
+	}
+}
+
+func TestNormalizeRelaySecurity(t *testing.T) {
+	cases := []struct {
+		raw  string
+		want string
+	}{
+		{"", RelaySecurityImplicit},
+		{" implicit ", RelaySecurityImplicit},
+		{"IMPLICIT", RelaySecurityImplicit},
+		{" starttls ", RelaySecuritySTARTTLS},
+		{"STARTTLS", RelaySecuritySTARTTLS},
+	}
+	for _, tt := range cases {
+		got, err := NormalizeRelaySecurity(tt.raw)
+		if err != nil || got != tt.want {
+			t.Errorf("NormalizeRelaySecurity(%q) = %q, %v; want %q", tt.raw, got, err, tt.want)
+		}
+	}
+	if _, err := NormalizeRelaySecurity("ssl"); err == nil {
+		t.Fatal("NormalizeRelaySecurity(ssl) expected error")
+	}
+}
+
+func TestNormalizeConfigRelaySecurity(t *testing.T) {
+	if cfg := normalizeConfig(Config{}); cfg.RelaySecurity != RelaySecurityImplicit {
+		t.Fatalf("default relay security = %q", cfg.RelaySecurity)
+	}
+	if cfg := normalizeConfig(Config{RelaySecurity: " StartTLS "}); cfg.RelaySecurity != RelaySecuritySTARTTLS {
+		t.Fatalf("relay security = %q, want starttls", cfg.RelaySecurity)
+	}
+	// The config package rejects invalid values at startup; direct
+	// constructions keep the lowercased raw value instead of silently
+	// reverting to implicit.
+	if cfg := normalizeConfig(Config{RelaySecurity: "SSL"}); cfg.RelaySecurity != "ssl" {
+		t.Fatalf("invalid relay security = %q, want lowercased raw value", cfg.RelaySecurity)
 	}
 }
 

@@ -26,7 +26,9 @@ set -a
 . "$ENV_FILE"
 set +a
 
+# MAIL_DOMAIN may be a comma-separated list; bootstrap the primary domain.
 DOMAIN=${MAIL_DOMAIN:-fde2e.com}
+DOMAIN=${DOMAIN%%,*}
 HOSTNAME=${MAIL_HOSTNAME:-mail.$DOMAIN}
 
 install -d -m 755 -o 2000 -g 2000 "$MAIL_DIR/stalwart" "$MAIL_DIR/stalwart-etc"
