@@ -1,12 +1,17 @@
 #!/usr/bin/env bash
-# Issue/renew the dedicated mail.fde2e.com certificate with Let's Encrypt
-# HTTP-01. Run as root on fde2e-cloud:
+# Issue/renew the dedicated mail.fde2e.com certificate with Let's Encrypt.
+# Run as root on fde2e-cloud:
 #
-#   sudo bash /opt/fde2e/hive/src/deploy/hive/mail/issue-cert.sh --staging
-#   sudo bash /opt/fde2e/hive/src/deploy/hive/mail/issue-cert.sh --force
+#   sudo bash .../issue-cert.sh --staging --dns dns_ali
+#   sudo bash .../issue-cert.sh --force   --dns dns_ali
 #
-# HTTP-01 is served by OpenResty from $WEBROOT (no DNS API token, no DNS
-# changes). Staging is validation-only: it never installs or reloads anything.
+# Validation modes:
+#   * default: HTTP-01 through the OpenResty webroot on port 80.
+#   * --dns dns_ali: DNS-01 through the existing acme.sh Aliyun credentials.
+#     Production currently uses DNS-01 because overseas port 80 is intercepted
+#     before nginx (HTTP-01 gets 403 from Let's Encrypt).
+#
+# Staging is validation-only: it never installs or reloads anything.
 # Production issues, installs the key/fullchain under OpenResty's _ssl dir,
 # reloads nginx and syncs Stalwart through mail-cert-reload.sh.
 set -euo pipefail
@@ -56,21 +61,25 @@ KEY=$SSL_DIR/$HOST.key
 STAGING=0
 FORCE=0
 INSTALL=1
+DNS_PLUGIN=""
 
 usage() {
   cat <<'EOF'
-Issue/renew the dedicated mail.fde2e.com certificate with Let's Encrypt
-HTTP-01. Run as root on fde2e-cloud:
+Issue/renew the dedicated mail.fde2e.com certificate with Let's Encrypt.
+Run as root on fde2e-cloud:
 
-  sudo bash /opt/fde2e/hive/src/deploy/hive/mail/issue-cert.sh --staging
-  sudo bash /opt/fde2e/hive/src/deploy/hive/mail/issue-cert.sh --force
+  sudo bash /opt/fde2e/hive/src/deploy/hive/mail/issue-cert.sh --staging --dns dns_ali
+  sudo bash /opt/fde2e/hive/src/deploy/hive/mail/issue-cert.sh --force   --dns dns_ali
 
-HTTP-01 is served by OpenResty from the webroot (no DNS API token, no DNS
-changes). Staging is validation-only: it never installs or reloads anything.
+Default validation is HTTP-01 through the OpenResty webroot on port 80.
+Use --dns dns_ali for DNS-01 with the existing acme.sh Aliyun credentials;
+production currently uses DNS-01 because overseas port 80 is intercepted.
+
+Staging is validation-only: it never installs or reloads anything.
 Production issues, installs the key/fullchain under OpenResty's _ssl dir,
 reloads nginx and syncs Stalwart through mail-cert-reload.sh.
 
-usage: issue-cert.sh [--staging|--production] [--force] [--no-install]
+usage: issue-cert.sh [--staging|--production] [--force] [--no-install] [--dns dns_ali]
 EOF
 }
 
@@ -80,6 +89,15 @@ while [[ $# -gt 0 ]]; do
     --production) STAGING=0 ;;
     --force) FORCE=1 ;;
     --no-install) INSTALL=0 ;;
+    --dns)
+      [[ $# -ge 2 && -n "$2" ]] || { echo "missing value for --dns" >&2; exit 2; }
+      DNS_PLUGIN=$2
+      shift
+      ;;
+    --dns=*)
+      DNS_PLUGIN=${1#*=}
+      [[ -n "$DNS_PLUGIN" ]] || { echo "missing value for --dns" >&2; exit 2; }
+      ;;
     -h|--help) usage; exit 0 ;;
     *) echo "unknown option: $1" >&2; usage >&2; exit 2 ;;
   esac
@@ -92,6 +110,18 @@ die() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 [[ $(id -u) -eq 0 ]] || die "run as root (sudo bash $0)"
 [[ -x "$ACME" ]] || die "acme.sh not found at $ACME"
 [[ -d "$SSL_DIR" ]] || die "OpenResty ssl dir not found: $SSL_DIR"
+
+# A staging run rewrites the same acme.sh record as production. Refuse once a
+# production certificate is installed or recorded, otherwise a later staging
+# re-validation could make the cron/renewal hook deploy a staging certificate.
+if [[ "$STAGING" -eq 1 ]]; then
+  [[ -f "$CERT" ]] \
+    && die "refusing --staging: production cert already installed at $CERT; use a separate ACME_HOME for staging"
+  ACME_CONF=$ACME_HOME/${HOST}_ecc/${HOST}.conf
+  if [[ -f "$ACME_CONF" ]] && grep -q 'acme-v02.api.letsencrypt.org' "$ACME_CONF"; then
+    die "refusing --staging: $ACME_CONF already tracks a production certificate; use a separate ACME_HOME"
+  fi
+fi
 
 nginx_container() {
   docker ps --format '{{.Names}}' | grep -m1 '^1Panel-openresty-' || true
@@ -190,10 +220,15 @@ http01_preflight() {
 
 issue() {
   local server=$1 args
-  args=(--issue --home "$ACME_HOME" --server "$server" --webroot "$WEBROOT"
-    -d "$HOST" --keylength ec-256)
+  if [[ -n "$DNS_PLUGIN" ]]; then
+    args=(--issue --home "$ACME_HOME" --server "$server"
+      -d "$HOST" --keylength ec-256 --dns "$DNS_PLUGIN")
+  else
+    args=(--issue --home "$ACME_HOME" --server "$server" --webroot "$WEBROOT"
+      -d "$HOST" --keylength ec-256)
+  fi
   [[ "$FORCE" -eq 1 ]] && args+=(--force)
-  log "requesting certificate for $HOST via $server"
+  log "requesting certificate for $HOST via $server (${DNS_PLUGIN:-http-01})"
   if ! "$ACME" "${args[@]}"; then
     die "acme.sh failed; see $ACME_HOME/acme.sh.log (no private key is printed)"
   fi
@@ -207,8 +242,14 @@ show_cert() {
     | grep -A1 'Subject Alternative Name' || true
 }
 
-prepare_vhost
-http01_preflight
+if [[ -n "$DNS_PLUGIN" ]]; then
+  [[ -f "$ACME_HOME/dnsapi/$DNS_PLUGIN.sh" ]] \
+    || die "acme.sh DNS plugin not found: $ACME_HOME/dnsapi/$DNS_PLUGIN.sh"
+  log "validation mode: DNS-01 via $DNS_PLUGIN (nginx is not touched)"
+else
+  prepare_vhost
+  http01_preflight
+fi
 
 if [[ "$STAGING" -eq 1 ]]; then
   issue "$STAGING_SERVER"

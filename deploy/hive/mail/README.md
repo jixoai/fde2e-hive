@@ -91,9 +91,9 @@ DKIM/SPF/DMARC 的权威来源是 Stalwart 的 `x:Domain/get.dnsZoneFile`；
 # 1) 本机发布（含邮件资产；服务器零编译）
 bash deploy/hive/deploy-go.sh
 
-# 2) 首次签发专用证书（HTTP-01；先 staging 再生产；详见 §7.1）
-sudo bash /opt/fde2e/hive/src/deploy/hive/mail/issue-cert.sh --staging
-sudo bash /opt/fde2e/hive/src/deploy/hive/mail/issue-cert.sh --force
+# 2) 首次签发专用证书（生产 DNS-01 dns_ali；先 staging 再生产；详见 §7.1）
+sudo bash /opt/fde2e/hive/src/deploy/hive/mail/issue-cert.sh --staging --dns dns_ali
+sudo bash /opt/fde2e/hive/src/deploy/hive/mail/issue-cert.sh --force --dns dns_ali
 
 # 3) 在服务器 bootstrap（幂等；已初始化则只跑配置）
 sudo bash /opt/fde2e/hive/src/deploy/hive/mail/bootstrap-stalwart.sh
@@ -196,22 +196,29 @@ cat /etc/cron.d/fde2e-hive-mail                # 每日 03:17 备份 / 03:47 TLS
   再调用 `mail-tls-sync.sh` 把专用证书同步到 Stalwart；文件未变化时不重启。
   见 §7.1。
 
-## 7.1 专用证书（mail.fde2e.com，HTTP-01）
+## 7.1 专用证书（mail.fde2e.com，生产 DNS-01 / 备用 HTTP-01）
 
-`mail.fde2e.com` 使用独立证书，不再复制 `*.fde2e.com` 泛域名私钥。签发走
-Let's Encrypt HTTP-01（OpenResty 80 端口），不需要 DNS Token：
+`mail.fde2e.com` 使用独立证书，不再复制 `*.fde2e.com` 泛域名私钥。生产签发走
+Let's Encrypt **DNS-01**（acme.sh `dns_ali`，复用 `*.fde2e.com` 已在用的阿里云 DNS
+凭据，凭据只存在 `/root/.acme.sh/account.conf`，不打印）。HTTP-01 仍保留为备用：
+境外访问本机 80 会在到达 nginx 前被拦截（staging 实测 403），因此不作为生产路径。
 
 | 项 | 路径 |
 |---|---|
 | acme.sh home | `/root/.acme.sh`（`acme.sh` 已在 root crontab 03/09/15/21 跑 `--cron`） |
-| HTTP-01 webroot | `/opt/1panel/apps/openresty/openresty/www/alpha/acme`（容器 `/www/alpha/acme`） |
+| DNS-01 插件 | `/root/.acme.sh/dnsapi/dns_ali.sh`（`SAVED_Ali_Key` / `SAVED_Ali_Secret` 已存在） |
+| HTTP-01 webroot（备用） | `/opt/1panel/apps/openresty/openresty/www/alpha/acme`（容器 `/www/alpha/acme`） |
 | nginx 证书 | `/opt/1panel/apps/openresty/openresty/www/alpha/_ssl/mail.fde2e.com.fullchain.pem` / `.key` |
 | Stalwart 证书 | `/opt/fde2e/hive/mail/tls/fullchain.pem` / `privkey.pem`（uid 2000，640） |
 
 ```bash
-# staging：只验证 HTTP-01 与域名可达，不安装、不 reload
-sudo bash /opt/fde2e/hive/src/deploy/hive/mail/issue-cert.sh --staging
+# staging：只验证 DNS-01 与域名可达，不安装、不 reload
+sudo bash /opt/fde2e/hive/src/deploy/hive/mail/issue-cert.sh --staging --dns dns_ali
 # 生产：签发/续期 → 安装到 _ssl → reload nginx → 同步 Stalwart 并等待就绪
+sudo bash /opt/fde2e/hive/src/deploy/hive/mail/issue-cert.sh --force --dns dns_ali
+
+# 备用 HTTP-01（仅当境外 80 可达时）
+sudo bash /opt/fde2e/hive/src/deploy/hive/mail/issue-cert.sh --staging
 sudo bash /opt/fde2e/hive/src/deploy/hive/mail/issue-cert.sh --force
 
 # 验证 nginx（本机绕过代理）
@@ -231,8 +238,13 @@ curl -sS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8809/healthz/live
 
 - acme.sh 续期后自动执行 `mail-cert-reload.sh`（per-cert `--reloadcmd`）；
   每日 03:47 的 cron 是兜底，即使某次 reload 失败也会在 24h 内重试并同步。
-- 80 端口必须保持对公网开放，且 `/.well-known/acme-challenge/` 不能被 301；
-  若云防火墙/运营商阻断 80，HTTP-01 会失败，此时停止并改走 DNS-01，不要硬切。
+- DNS-01 不依赖 80；签发只增加/删除 `_acme-challenge.mail.fde2e.com` TXT，
+  不改 `*.fde2e.com` 证书与其 `_acme-challenge` 记录。
+- 生产证书安装后不要再对同一 `ACME_HOME` 跑 `--staging`：staging 会改写同一个
+  acme.sh 证书记录，后续 cron 可能把 staging 证书装到生产。脚本已对此加拒绝保护；
+  复验 staging 请使用独立 `ACME_HOME`。
+- 若改用 HTTP-01：80 端口必须保持对公网开放，且 `/.well-known/acme-challenge/`
+  不能被 301；若云防火墙/运营商阻断 80，HTTP-01 会失败，改用 `--dns dns_ali`。
 - 回滚到泛域名（不删专用证书也可）：
   ```bash
   # 1) 恢复 nginx vhost；备份名见 issue-cert.sh 输出的 .pre-cert-<stamp>
