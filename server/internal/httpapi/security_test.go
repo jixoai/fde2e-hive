@@ -1002,8 +1002,8 @@ func TestSecurityCLIFlow(t *testing.T) {
 		t.Errorf("exchange name = %v, want cli-testhost", exchangedBody["name"])
 	}
 	scopes := exchangedBody["scopes"].([]any)
-	if len(scopes) != 7 {
-		t.Errorf("exchange scopes = %v, want the seven-scope whitelist", scopes)
+	if len(scopes) != 9 {
+		t.Errorf("exchange scopes = %v, want the nine-scope whitelist", scopes)
 	}
 	if exchangedBody["tokenId"] == nil || exchangedBody["expiresAt"] == nil {
 		t.Errorf("exchange response missing metadata: %s", exchanged.body)
@@ -1021,7 +1021,7 @@ func TestSecurityCLIFlow(t *testing.T) {
 	).Scan(&cliTokenHash, &cliTokenScopes); err != nil {
 		t.Fatalf("load CLI token: %v", err)
 	}
-	if cliTokenHash != sha256HexOf(token) || len(cliTokenScopes) != 7 {
+	if cliTokenHash != sha256HexOf(token) || len(cliTokenScopes) != 9 {
 		t.Errorf("stored CLI token = hash ok:%v scopes:%d", cliTokenHash == sha256HexOf(token), len(cliTokenScopes))
 	}
 

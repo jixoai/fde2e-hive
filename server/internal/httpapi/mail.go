@@ -507,6 +507,9 @@ func (a *api) adminListMailboxes(ctx context.Context, in *adminMailboxesInput) (
 	if _, apiErr := requireAdmin(ctx); apiErr != nil {
 		return nil, apiErr
 	}
+	if apiErr := requireScope(ctx, "mail:read"); apiErr != nil {
+		return nil, apiErr
+	}
 	if a.mail == nil || !a.mail.Enabled() {
 		return nil, mailUnavailable()
 	}
@@ -536,6 +539,9 @@ func (a *api) adminGetMailbox(ctx context.Context, in *adminMailboxInput) (*admi
 	if _, apiErr := requireAdmin(ctx); apiErr != nil {
 		return nil, apiErr
 	}
+	if apiErr := requireScope(ctx, "mail:read"); apiErr != nil {
+		return nil, apiErr
+	}
 	if a.mail == nil || !a.mail.Enabled() {
 		return nil, mailUnavailable()
 	}
@@ -556,6 +562,9 @@ func (a *api) adminGetMailbox(ctx context.Context, in *adminMailboxInput) (*admi
 func (a *api) adminCreateMailbox(ctx context.Context, in *adminMailboxCreateInput) (*adminMailboxCreateOutput, error) {
 	snap, apiErr := requireAdmin(ctx)
 	if apiErr != nil {
+		return nil, apiErr
+	}
+	if apiErr := requireScope(ctx, "mail:admin"); apiErr != nil {
 		return nil, apiErr
 	}
 	if a.mail == nil || !a.mail.Enabled() {
@@ -590,6 +599,9 @@ func (a *api) adminUpdateMailbox(ctx context.Context, in *adminMailboxUpdateInpu
 	if apiErr != nil {
 		return nil, apiErr
 	}
+	if apiErr := requireScope(ctx, "mail:admin"); apiErr != nil {
+		return nil, apiErr
+	}
 	if a.mail == nil || !a.mail.Enabled() {
 		return nil, mailUnavailable()
 	}
@@ -612,6 +624,9 @@ func (a *api) adminUpdateMailbox(ctx context.Context, in *adminMailboxUpdateInpu
 func (a *api) adminDeleteMailbox(ctx context.Context, in *adminMailboxDeleteInput) (*adminMailOKOutput, error) {
 	snap, apiErr := requireAdmin(ctx)
 	if apiErr != nil {
+		return nil, apiErr
+	}
+	if apiErr := requireScope(ctx, "mail:admin"); apiErr != nil {
 		return nil, apiErr
 	}
 	if a.mail == nil || !a.mail.Enabled() {
@@ -639,6 +654,9 @@ func (a *api) adminDeleteMailbox(ctx context.Context, in *adminMailboxDeleteInpu
 func (a *api) adminResetMailboxPassword(ctx context.Context, in *adminMailboxPasswordResetInput) (*adminMailboxPasswordResetOutput, error) {
 	snap, apiErr := requireAdmin(ctx)
 	if apiErr != nil {
+		return nil, apiErr
+	}
+	if apiErr := requireScope(ctx, "mail:admin"); apiErr != nil {
 		return nil, apiErr
 	}
 	if a.mail == nil || !a.mail.Enabled() {
@@ -728,6 +746,9 @@ func (a *api) adminListAliases(ctx context.Context, in *adminAliasesInput) (*adm
 	if _, apiErr := requireAdmin(ctx); apiErr != nil {
 		return nil, apiErr
 	}
+	if apiErr := requireScope(ctx, "mail:read"); apiErr != nil {
+		return nil, apiErr
+	}
 	if a.mail == nil || !a.mail.Enabled() {
 		return nil, mailUnavailable()
 	}
@@ -757,6 +778,9 @@ func (a *api) adminCreateAlias(ctx context.Context, in *adminAliasCreateInput) (
 	if apiErr != nil {
 		return nil, apiErr
 	}
+	if apiErr := requireScope(ctx, "mail:admin"); apiErr != nil {
+		return nil, apiErr
+	}
 	if a.mail == nil || !a.mail.Enabled() {
 		return nil, mailUnavailable()
 	}
@@ -782,6 +806,9 @@ func (a *api) adminDeleteAlias(ctx context.Context, in *adminAliasInput) (*admin
 	if apiErr != nil {
 		return nil, apiErr
 	}
+	if apiErr := requireScope(ctx, "mail:admin"); apiErr != nil {
+		return nil, apiErr
+	}
 	if a.mail == nil || !a.mail.Enabled() {
 		return nil, mailUnavailable()
 	}
@@ -805,6 +832,9 @@ func (a *api) adminReconcileMail(ctx context.Context, _ *struct{}) (*adminMailOK
 	if apiErr != nil {
 		return nil, apiErr
 	}
+	if apiErr := requireScope(ctx, "mail:admin"); apiErr != nil {
+		return nil, apiErr
+	}
 	if a.mail == nil || !a.mail.Enabled() {
 		return nil, mailUnavailable()
 	}
@@ -821,6 +851,9 @@ func (a *api) adminReconcileMail(ctx context.Context, _ *struct{}) (*adminMailOK
 func (a *api) adminRetryMailJobs(ctx context.Context, in *adminMailJobsRetryInput) (*adminMailJobsRetryOutput, error) {
 	snap, apiErr := requireAdmin(ctx)
 	if apiErr != nil {
+		return nil, apiErr
+	}
+	if apiErr := requireScope(ctx, "mail:admin"); apiErr != nil {
 		return nil, apiErr
 	}
 	if a.mail == nil || !a.mail.Enabled() {
@@ -842,6 +875,9 @@ func (a *api) adminRetryMailJobs(ctx context.Context, in *adminMailJobsRetryInpu
 
 func (a *api) adminMailHealth(ctx context.Context, _ *struct{}) (*adminMailHealthOutput, error) {
 	if _, apiErr := requireAdmin(ctx); apiErr != nil {
+		return nil, apiErr
+	}
+	if apiErr := requireScope(ctx, "mail:read"); apiErr != nil {
 		return nil, apiErr
 	}
 	if a.mail == nil || !a.mail.Enabled() {

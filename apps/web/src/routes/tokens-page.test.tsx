@@ -140,7 +140,8 @@ describe("TokensPage", () => {
     };
     expect(post.name).toBe("新令牌");
     expect(post.expiresInDays).toBe(30);
-    expect(post.scopes).toHaveLength(5);
+    expect(post.scopes).toHaveLength(6);
+    expect(post.scopes).toContain("mail:read");
     expect(post.scopes).not.toContain("tunnels:write");
     expect(post.scopes).not.toContain("tokens:write");
 
@@ -178,7 +179,7 @@ describe("TokensPage", () => {
     fireEvent.change(within(dialog).getByLabelText("名称"), {
       target: { value: "部署令牌" },
     });
-    /* 选择器里的复选框仍是 7 项 scope（不是能力目录）。 */
+    /* 选择器里的复选框仍是固定 scope 白名单（不是能力目录）。 */
     expect(within(dialog).getByRole("checkbox", { name: "读取隧道" })).toBeInTheDocument();
     expect(within(dialog).queryByRole("checkbox", { name: "查看域名" })).toBeNull();
     fireEvent.click(within(dialog).getByRole("button", { name: /^部署/ }));

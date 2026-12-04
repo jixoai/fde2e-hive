@@ -54,11 +54,14 @@ const (
 
 // tokenScopeOrder is the v1 whitelist (the single source for default scopes,
 // CLI scopes and validation). Keep it aligned with the console token dictionary:
-// resource:action; admin operations are intentionally not grantable to personal
-// tokens. The unified tunnel model replaced the domains/tunnels pairs with tunnels:*.
+// resource:action. mail:admin is only usable by an admin account (requireAdmin
+// still enforces the role); it narrows an admin token, never elevates one.
+// The unified tunnel model replaced the domains/tunnels pairs with tunnels:*.
 var tokenScopeOrder = []string{
 	"account:read",
 	"audit:read",
+	"mail:read",
+	"mail:admin",
 	"tunnels:read",
 	"tunnels:write",
 	"turn:read",

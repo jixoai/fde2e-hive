@@ -1,4 +1,4 @@
-// FDE2E Hive web —— 令牌 scope 适配层单测（7 项映射 / 往返不变形 / 预设白名单内）
+// FDE2E Hive web —— 令牌 scope 适配层单测（9 项映射 / 往返不变形 / 预设白名单内）
 import { describe, expect, it } from "vitest";
 
 import {
@@ -17,6 +17,8 @@ import {
 const BACKEND_WHITELIST = [
   "account:read",
   "audit:read",
+  "mail:read",
+  "mail:admin",
   "tunnels:read",
   "tunnels:write",
   "turn:read",
@@ -25,8 +27,8 @@ const BACKEND_WHITELIST = [
 ];
 
 describe("令牌 scope 适配层", () => {
-  it("恰好映射 7 项白名单，slug 与后端一一对应", () => {
-    expect(TOKEN_SCOPE_ITEMS).toHaveLength(7);
+  it("恰好映射 9 项白名单，slug 与后端一一对应", () => {
+    expect(TOKEN_SCOPE_ITEMS).toHaveLength(9);
     expect(new Set(TOKEN_SCOPE_SLUGS)).toEqual(new Set(BACKEND_WHITELIST));
     expect(TOKEN_SCOPE_SLUGS.every(isTokenScopeSlug)).toBe(true);
     expect(isTokenScopeSlug("webrtc:issue")).toBe(false);
@@ -36,13 +38,18 @@ describe("令牌 scope 适配层", () => {
 
   it("risk 只取 read|write：写权限项与 `:write` 后缀严格一致", () => {
     for (const item of TOKEN_SCOPE_ITEMS) {
-      expect(item.risk).toBe(item.slug.endsWith(":write") ? "write" : "read");
+      const write = item.slug.endsWith(":write") || item.slug.endsWith(":admin");
+      expect(item.risk).toBe(write ? "write" : "read");
     }
     expect(new Set(TOKEN_WRITE_SCOPES)).toEqual(
-      new Set(["tunnels:write", "tokens:write"]),
+      new Set(["mail:admin", "tunnels:write", "tokens:write"]),
     );
     expect(new Set(DEFAULT_TOKEN_SCOPES)).toEqual(
-      new Set(BACKEND_WHITELIST.filter((scope) => !scope.endsWith(":write"))),
+      new Set(
+        BACKEND_WHITELIST.filter(
+          (scope) => !scope.endsWith(":write") && !scope.endsWith(":admin"),
+        ),
+      ),
     );
   });
 
@@ -71,15 +78,21 @@ describe("令牌 scope 适配层", () => {
       for (const slug of preset.slugs) expect(isTokenScopeSlug(slug)).toBe(true);
     }
     const ciRead = TOKEN_SCOPE_PRESETS.find((preset) => preset.id === "ci-read");
-    expect(ciRead?.slugs.every((slug) => !slug.endsWith(":write"))).toBe(true);
+    expect(ciRead?.slugs.every((slug) => !slug.endsWith(":write") && !slug.endsWith(":admin"))).toBe(true);
     const full = TOKEN_SCOPE_PRESETS.find((preset) => preset.id === "full");
     expect(new Set(full?.slugs)).toEqual(new Set(BACKEND_WHITELIST));
   });
 
   it("selectedWriteScopes 只挑出管理类", () => {
     expect(
-      selectedWriteScopes(["account:read", "tunnels:write", "tokens:write", "turn:read"]),
-    ).toEqual(["tunnels:write", "tokens:write"]);
+      selectedWriteScopes([
+        "account:read",
+        "mail:admin",
+        "tunnels:write",
+        "tokens:write",
+        "turn:read",
+      ]),
+    ).toEqual(["mail:admin", "tunnels:write", "tokens:write"]);
     expect(selectedWriteScopes(["account:read"])).toEqual([]);
   });
 });

@@ -1,10 +1,10 @@
 // FDE2E Hive web —— API 令牌 scope ↔ 权限选择器适配层（change hive-console-ux-v2 W2.7）
 //
 // 原始需求：/tokens 的创建对话框与 /capabilities、/invite-registrations 共用同一个 PermissionPicker；
-// 但令牌 scope 仍是后端的 **7 项白名单**（`资源:动作`），不能被能力目录顶替。
+// 但令牌 scope 仍是后端的 **9 项白名单**（`资源:动作`），不能被能力目录顶替。
 //
 // 正交意图（≤5）：
-//   1. 7 项白名单的唯一定义：slug 即提交值，risk 只取 read|write（令牌永远没有 danger 项）；
+//   1. 9 项白名单的唯一定义：slug 即提交值，risk 只取 read|write（令牌永远没有 danger 项）；
 //   2. 资源组与中文组名的适配（`account` / `turn` 不在 22 项目录的组表里）；
 //   3. 令牌专用预设（CI 只读 / 部署 / 全权）——不把 22 项目录的「CI 部署」塞进令牌；
 //   4. 提交往返：选择值原样提交，不擅自补隐含关系（写权限不自动包含读权限）。
@@ -33,6 +33,13 @@ type TokenScopeMeta = {
 export const TOKEN_SCOPE_META: readonly TokenScopeMeta[] = [
   { slug: "account:read", group: "account", risk: "read", description: "读取账户资料与身份" },
   { slug: "audit:read", group: "audit", risk: "read", description: "查看自己的操作记录" },
+  { slug: "mail:read", group: "mail", risk: "read", description: "查看邮箱、别名与邮件健康" },
+  {
+    slug: "mail:admin",
+    group: "mail",
+    risk: "write",
+    description: "创建/修改/删除邮箱与别名，重置邮箱密码",
+  },
   { slug: "tunnels:read", group: "tunnels", risk: "read", description: "查看隧道列表与连接配置" },
   {
     slug: "tunnels:write",
@@ -49,12 +56,13 @@ export const TOKEN_SCOPE_META: readonly TokenScopeMeta[] = [
 export const TOKEN_SCOPE_GROUP_NAMES: Readonly<Record<string, string>> = {
   account: "账户",
   audit: "审计",
+  mail: "邮件",
   tunnels: "隧道",
   turn: "TURN 凭证",
   tokens: "令牌",
 };
 
-/** 供 PermissionPicker 消费的 7 项。`slug` 即 scope 字符串，`name` 走统一人话字典。 */
+/** 供 PermissionPicker 消费的 9 项。`slug` 即 scope 字符串，`name` 走统一人话字典。 */
 export const TOKEN_SCOPE_ITEMS: readonly PermissionItem[] = TOKEN_SCOPE_META.map((meta) => ({
   slug: meta.slug,
   name: capabilityLabel(meta.slug),
@@ -77,7 +85,7 @@ export const TOKEN_WRITE_SCOPES: readonly string[] = TOKEN_SCOPE_ITEMS.filter(
 ).map((item) => item.slug);
 
 /**
- * 令牌专用预设。成员全部落在 7 项白名单内，避免 22 项目录的 slug 混进提交体。
+ * 令牌专用预设。成员全部落在 9 项白名单内，避免 22 项目录的 slug 混进提交体。
  * 「CI 只读」是默认安全档，绝不含写权限。
  */
 export const TOKEN_SCOPE_PRESETS: readonly PermissionPreset[] = [
@@ -96,7 +104,7 @@ export const TOKEN_SCOPE_PRESETS: readonly PermissionPreset[] = [
   {
     id: "full",
     name: "全权",
-    description: "包含全部 7 项作用域",
+    description: "包含全部 9 项作用域",
     slugs: TOKEN_SCOPE_SLUGS,
   },
 ];

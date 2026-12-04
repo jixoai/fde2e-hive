@@ -761,3 +761,48 @@ func TestAdminMailboxPasswordModes(t *testing.T) {
 	noBody := adminEnv.do(t, http.MethodPost, resetPath, "", nil)
 	assertStatus(t, noBody, http.StatusOK)
 }
+
+func TestAdminMailTokenScopes(t *testing.T) {
+	pool := requireDatabase(t)
+	svc, _ := newMailTestService(pool)
+	env := newTestEnv(t, pool, func(cfg *httpapi.Config) { cfg.Mail = svc })
+	suffix := randomSuffix(t)
+	adminID := seedAccount(t, pool, accountSeed{Username: "mscope" + suffix, Password: "mail scope password 123"})
+	if _, err := pool.Exec(context.Background(),
+		`UPDATE accounts SET role='admin' WHERE id=$1::uuid`, adminID); err != nil {
+		t.Fatalf("promote admin: %v", err)
+	}
+	targetID := seedAccount(t, pool, accountSeed{Username: "mscopeuser" + suffix, Password: "mail scope user 123"})
+
+	readToken := "hive_pat_mailread_" + suffix
+	adminToken := "hive_pat_mailadmin_" + suffix
+	writeOnlyToken := "hive_pat_mailwrite_" + suffix
+	seedPAT(t, pool, adminID, readToken, "{mail:read}")
+	seedPAT(t, pool, adminID, adminToken, "{mail:read,mail:admin}")
+	seedPAT(t, pool, adminID, writeOnlyToken, "{mail:admin}")
+
+	res := env.doToken(t, http.MethodGet, "/api/admin/mailboxes", "", readToken)
+	if res.status != http.StatusOK {
+		t.Fatalf("mail:read list status = %d, body %s", res.status, res.body)
+	}
+	createBody := fmt.Sprintf(`{"ownerType":"account","ownerAccountId":%q,"displayName":"Scope Mailbox"}`, targetID)
+	res = env.doToken(t, http.MethodPost, "/api/admin/mailboxes", createBody, readToken)
+	if res.status != http.StatusForbidden {
+		t.Fatalf("mail:read create status = %d, want 403 (body %s)", res.status, res.body)
+	}
+	if code := decode(t, res.body)["code"]; code != "E_FORBIDDEN" {
+		t.Errorf("mail:read create code = %v, want E_FORBIDDEN", code)
+	}
+	res = env.doToken(t, http.MethodGet, "/api/admin/mailboxes", "", adminToken)
+	if res.status != http.StatusOK {
+		t.Fatalf("mail:admin list status = %d (read grant included)", res.status)
+	}
+	res = env.doToken(t, http.MethodPost, "/api/admin/mailboxes", createBody, adminToken)
+	if res.status != http.StatusCreated {
+		t.Fatalf("mail:admin create status = %d, body %s", res.status, res.body)
+	}
+	res = env.doToken(t, http.MethodGet, "/api/admin/mailboxes", "", writeOnlyToken)
+	if res.status != http.StatusForbidden {
+		t.Fatalf("mail:admin-only list status = %d, want 403 (body %s)", res.status, res.body)
+	}
+}

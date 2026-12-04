@@ -11,8 +11,14 @@
   - 生产 E2E：额度 200 → 预置 200 后发送被 429 拒绝并显示「今日发送额度已用完」→
     恢复后 remaining=200；设置页显示 0/200；审计行 reason=daily_limit 已落库。
     提交失败释放额度由 Go 测试覆盖；Web 通知类型/文案测试补充。
-- [ ] 1.2 API Token scope：`mail:read` / `mail:admin`；管理/BFF 操作 `requireScope`；
+- [x] 1.2 API Token scope：`mail:read` / `mail:admin`；管理/BFF 操作 `requireScope`；
   admin session 不被 scope 误伤
+  - 2026-12-04 已上线：token 白名单加入 `mail:read` / `mail:admin`；12 个
+    `/api/admin/mail*` 操作在 `requireAdmin` 后分别要求读/管理 scope；browser
+    session 由 `HasScope` 直接放行。令牌创建 UI/人话字典同步 9 项。
+  - 生产 E2E：mail:read 令牌 list=200、create=403；mail:read+mail:admin list=200、
+    create 进入参数校验（404，非 403）；仅 mail:admin list=403；browser session
+    list=200；3 个测试令牌已撤销。Go `TestAdminMailTokenScopes` + Web 559 全绿。
 - [ ] 1.3 创建/别名/重置管理端限流（按 admin + IP）；429 可读
 
 ## 2. 网络与运行时
