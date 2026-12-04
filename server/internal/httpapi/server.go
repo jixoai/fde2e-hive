@@ -108,9 +108,16 @@ type api struct {
 	mailDomain   string
 	systemMailer systemmail.Mailer
 
-	// passwordVerify serialises argon2 verification in the mail self-reset
-	// path: each hash is ~19 MiB and the API container is capped at 48 MiB.
+	// passwordVerify is the single argon2 gate shared by login (known and
+	// unknown identifiers) and the mail self-reset path: each hash is ~19 MiB
+	// and the API container is capped at 48 MiB. Capacity 1; waits are bounded
+	// in acquirePasswordVerify.
 	passwordVerify chan struct{}
+
+	// Mail admin write budgets (change feat-hive-mail-hardening task 1.3):
+	// mailbox/alias creation per admin+IP and password resets per admin+IP.
+	mailAdminWriteLimiter *oidcRateLimiter
+	mailAdminResetLimiter *oidcRateLimiter
 
 	// oidc is the OpenID Provider (nil when not configured). oidcLimiters holds
 	// the protocol endpoint budgets (authorize/token/consent).
@@ -169,6 +176,7 @@ func NewHandler(cfg Config, pool *pgxpool.Pool, logger *slog.Logger) http.Handle
 		systemMailer:   cfg.SystemMailer,
 		oidc:           cfg.OIDC,
 	}
+	a.mailAdminWriteLimiter, a.mailAdminResetLimiter = newMailAdminRateLimiters()
 	if cfg.OIDC != nil {
 		a.oidcLimiters = newOIDCRateLimiters(cfg.OIDCRateLimits)
 	}

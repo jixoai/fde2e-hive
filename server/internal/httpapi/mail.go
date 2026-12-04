@@ -66,7 +66,7 @@ func registerMail(humaAPI huma.API, a *api) {
 		Summary:       "开通邮箱",
 		Description:   "为账号或 AI 员工创建待开通邮箱；引擎调用由 reconciler 异步完成，创建不返回密码（用重置密码获取一次性明文）。",
 		Tags:          []string{"admin", "mail"},
-		Errors:        []int{400, 401, 403, 409, 500, 503},
+		Errors:        []int{400, 401, 403, 409, 429, 500, 503},
 		DefaultStatus: http.StatusCreated,
 	}, a.adminCreateMailbox)
 
@@ -105,7 +105,7 @@ func registerMail(humaAPI huma.API, a *api) {
 		Summary:     "管理员重置邮箱密码",
 		Description: "一次性返回新密码；明文不落库、不进日志。",
 		Tags:        []string{"admin", "mail"},
-		Errors:      []int{401, 403, 404, 409, 500, 503},
+		Errors:      []int{401, 403, 404, 409, 429, 500, 503},
 		Middlewares: []func(huma.Context, func(huma.Context)){noStoreMiddleware},
 	}, a.adminResetMailboxPassword)
 
@@ -124,7 +124,7 @@ func registerMail(humaAPI huma.API, a *api) {
 		Path:        "/api/admin/mail-aliases",
 		Summary:     "新增邮箱别名",
 		Tags:        []string{"admin", "mail"},
-		Errors:      []int{400, 401, 403, 404, 409, 500, 503},
+		Errors:      []int{400, 401, 403, 404, 409, 429, 500, 503},
 	}, a.adminCreateAlias)
 
 	huma.Register(humaAPI, huma.Operation{
@@ -427,6 +427,8 @@ func (a *api) mailResetOwnPassword(ctx context.Context, in *mailResetPasswordInp
 		return nil, apierr.New(http.StatusForbidden, apierr.CodeForbidden, "工作邮箱能力未开通").
 			WithHint("账号缺少 mail.basic 能力").WithAction("请联系管理员")
 	}
+	// Self-service reset shares the login argon2 gate (capacity 1, bounded
+	// wait); the slot is held until the handler returns.
 	if err := a.acquirePasswordVerify(ctx); err != nil {
 		return nil, apierr.New(http.StatusTooManyRequests, apierr.CodeRateLimited, "密码校验繁忙").
 			WithHint("请稍后重试")
@@ -570,6 +572,12 @@ func (a *api) adminCreateMailbox(ctx context.Context, in *adminMailboxCreateInpu
 	if a.mail == nil || !a.mail.Enabled() {
 		return nil, mailUnavailable()
 	}
+	// Permission and scope checks above run before the budget is consumed, so
+	// an unauthorised caller cannot exhaust an admin's quota. The limit itself
+	// still precedes every validation/DB/engine write below.
+	if err := a.enforceMailAdminRateLimit(ctx, snap, a.mailAdminWriteLimiter, "mailbox-create", "创建邮箱"); err != nil {
+		return nil, err
+	}
 	if in.Body.OwnerAccountID != nil && *in.Body.OwnerAccountID != "" {
 		if err := validateMailID(*in.Body.OwnerAccountID, "body.ownerAccountId"); err != nil {
 			return nil, err
@@ -661,6 +669,9 @@ func (a *api) adminResetMailboxPassword(ctx context.Context, in *adminMailboxPas
 	}
 	if a.mail == nil || !a.mail.Enabled() {
 		return nil, mailUnavailable()
+	}
+	if err := a.enforceMailAdminRateLimit(ctx, snap, a.mailAdminResetLimiter, "password-reset", "密码重置"); err != nil {
+		return nil, err
 	}
 	if err := validateMailID(in.ID, "path.id"); err != nil {
 		return nil, err
@@ -783,6 +794,9 @@ func (a *api) adminCreateAlias(ctx context.Context, in *adminAliasCreateInput) (
 	}
 	if a.mail == nil || !a.mail.Enabled() {
 		return nil, mailUnavailable()
+	}
+	if err := a.enforceMailAdminRateLimit(ctx, snap, a.mailAdminWriteLimiter, "alias-create", "新增别名"); err != nil {
+		return nil, err
 	}
 	if err := validateMailID(in.Body.MailboxID, "body.mailboxId"); err != nil {
 		return nil, err

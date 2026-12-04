@@ -262,9 +262,10 @@ func (a *api) verifyPassword(ctx context.Context, password, encoded string) (boo
 	return auth.VerifyPassword(encoded, password)
 }
 
-// acquirePasswordVerify serialises argon2 in the 48 MiB API container. The
-// wait is bounded so a flood cannot pin request goroutines forever, and both
-// known and unknown identifiers receive the same busy response.
+// acquirePasswordVerify serialises argon2 across login and the mail
+// self-reset path in the 48 MiB API container. The wait is bounded so a flood
+// cannot pin request goroutines forever, and both known and unknown
+// identifiers receive the same busy response.
 func (a *api) acquirePasswordVerify(ctx context.Context) error {
 	timer := time.NewTimer(10 * time.Second)
 	defer timer.Stop()
