@@ -196,6 +196,7 @@ function MessageRow({
 
 export function MessageList({
   mailboxName,
+  emptyDescription,
   emails,
   total,
   unreadCount,
@@ -227,6 +228,8 @@ export function MessageList({
   onOpenNav,
 }: {
   mailboxName: string;
+  /** 空列表时按文件夹解释；缺省为收件箱口径 */
+  emptyDescription?: string;
   emails: WebmailEmailSummary[];
   total: number;
   unreadCount?: number | null;
@@ -441,7 +444,7 @@ export function MessageList({
               description={
                 isFiltered
                   ? "换个关键词，或把范围切到「全部邮件」；也可以清除过滤条件。"
-                  : "新邮件会自动出现在这里；也可以先从写邮件开始。"
+                  : (emptyDescription ?? "新邮件会自动出现在这里；也可以先从写邮件开始。")
               }
               action={
                 isFiltered ? (

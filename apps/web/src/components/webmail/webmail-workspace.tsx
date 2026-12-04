@@ -127,10 +127,21 @@ export function WebmailWorkspace() {
   }, [listIdentity]);
 
   useEffect(() => {
-    if (isMobile || selectedId) return;
+    // While a mailbox/search switch is still showing the previous page
+    // (keepPreviousData), emails[0] belongs to the old scope. Auto-selecting it
+    // would leave the reader on a message that is not in the visible list.
+    if (isMobile || selectedId || emailsQuery.isPlaceholderData) return;
     const first = emails[0];
     if (first) setSelectedId(first.id);
-  }, [emails, isMobile, selectedId]);
+  }, [emails, emailsQuery.isPlaceholderData, isMobile, selectedId]);
+
+  useEffect(() => {
+    // A selected snapshot can disappear when the draft is replaced (new JMAP
+    // id), the message is moved, or another client deletes it. Clearing the id
+    // prevents the reader from requesting a dead id and showing "不存在".
+    if (!selectedId || emailsQuery.isPlaceholderData || emailsQuery.isFetching) return;
+    if (!emails.some((email) => email.id === selectedId)) setSelectedId(null);
+  }, [emails, emailsQuery.isFetching, emailsQuery.isPlaceholderData, selectedId]);
 
   const selectedIndex = selectedId
     ? emails.findIndex((email) => email.id === selectedId)
@@ -140,6 +151,20 @@ export function WebmailWorkspace() {
 
   const mailboxName =
     scope === "all" ? "全部邮件" : selectedMailbox ? mailboxDisplayName(selectedMailbox) : "收件箱";
+  const emptyDescription =
+    scope === "all"
+      ? "所有邮箱里还没有邮件。"
+      : selectedMailbox?.role === "drafts"
+        ? "还没有草稿；写信内容会自动保存到这里。"
+        : selectedMailbox?.role === "sent"
+          ? "还没有已发送邮件。"
+          : selectedMailbox?.role === "trash"
+            ? "垃圾箱是空的。"
+            : selectedMailbox?.role === "archive"
+              ? "还没有归档邮件。"
+              : selectedMailbox?.role === "junk"
+                ? "没有垃圾邮件。"
+                : undefined;
   const unreadCount =
     scope === "all"
       ? mailboxes.reduce((sum, mailbox) => sum + (mailbox.unreadEmails ?? 0), 0)
@@ -402,7 +427,8 @@ export function WebmailWorkspace() {
     setSelectedId(null);
   };
 
-  const readerEmailId = selectedId ?? (isMobile ? null : (emails[0]?.id ?? null));
+  const readerEmailId =
+    selectedIndex >= 0 ? selectedId : (isMobile ? null : (emails[0]?.id ?? null));
   const readerSummary = activeReader;
 
   return (
@@ -457,6 +483,7 @@ export function WebmailWorkspace() {
       >
         <MessageList
           mailboxName={mailboxName}
+          emptyDescription={emptyDescription}
           emails={emails}
           total={emailsQuery.total}
           unreadCount={unreadCount}
