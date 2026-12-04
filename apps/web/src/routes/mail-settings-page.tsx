@@ -10,6 +10,7 @@ import {
   EyeOffIcon,
   KeyRoundIcon,
   MailIcon,
+  PencilIcon,
   RefreshCwIcon,
   Trash2Icon,
   UserPlusIcon,
@@ -24,6 +25,16 @@ import { OneTimeSecretDialog } from "@/components/blocks/one-time-secret-dialog"
 import { PageHeader } from "@/components/blocks/page-header";
 import { StatusBadge } from "@/components/blocks/status-badge";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { Button, buttonVariants } from "@/components/ui/button";
 import {
   Card,
@@ -57,12 +68,17 @@ import { ApiError, type Mailbox } from "@/lib/api";
 import { CapabilityGate, useCapabilities } from "@/lib/capability-gate";
 import { formatBytes } from "@/lib/format";
 import { useMailMe, useResetMailPassword } from "@/lib/hooks";
+import type { WebmailMailbox } from "@/lib/webmail-api";
 import {
   useCreateWebmailContact,
+  useCreateWebmailMailbox,
   useDeleteWebmailContact,
+  useDeleteWebmailMailbox,
+  useRenameWebmailMailbox,
   useUpdateWebmailIdentity,
   useWebmailContacts,
   useWebmailIdentities,
+  useWebmailMailboxes,
   useWebmailSession,
 } from "@/lib/webmail-hooks";
 import { toneFor } from "@/lib/status";
@@ -457,6 +473,7 @@ function MailContent({
 
       <MailSignatureCard enabled={mailbox.status === "active"} />
       <MailContactsCard enabled={mailbox.status === "active"} />
+      <MailLabelsCard enabled={mailbox.status === "active"} />
     </div>
   );
 }
@@ -669,6 +686,173 @@ function MailContactsCard({ enabled }: { enabled: boolean }) {
             ))}
           </ul>
         )}
+      </CardContent>
+    </Card>
+  );
+}
+
+function MailLabelsCard({ enabled }: { enabled: boolean }) {
+  const session = useWebmailSession();
+  const active = enabled && session.data?.status === "active";
+  const mailboxesQuery = useWebmailMailboxes(active);
+  const create = useCreateWebmailMailbox();
+  const rename = useRenameWebmailMailbox();
+  const remove = useDeleteWebmailMailbox();
+  const [name, setName] = useState("");
+  const [editing, setEditing] = useState<WebmailMailbox | null>(null);
+  const [editingName, setEditingName] = useState("");
+  const [deleteTarget, setDeleteTarget] = useState<WebmailMailbox | null>(null);
+  const labels = (mailboxesQuery.data?.mailboxes ?? []).filter((mailbox) => !mailbox.role);
+
+  if (!enabled) return null;
+
+  const submit = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!name.trim()) return;
+    try {
+      await create.mutateAsync({ name: name.trim() });
+      setName("");
+      toast.success("标签已创建");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "标签创建失败");
+    }
+  };
+
+  const startRename = (mailbox: WebmailMailbox) => {
+    setEditing(mailbox);
+    setEditingName(mailbox.name);
+  };
+
+  const saveRename = async () => {
+    if (!editing || !editingName.trim()) return;
+    try {
+      await rename.mutateAsync({ id: editing.id, name: editingName.trim() });
+      toast.success("标签已重命名");
+      setEditing(null);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "标签重命名失败");
+    }
+  };
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>标签</CardTitle>
+        <CardDescription>
+          自定义标签/文件夹；读信时可添加标签，邮件仍保留在收件箱。删除标签不会删除邮件。
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="flex flex-col gap-4">
+        <form className="flex flex-col gap-2 sm:flex-row" onSubmit={(event) => void submit(event)}>
+          <Input
+            id="label-name"
+            value={name}
+            maxLength={100}
+            placeholder="新标签名称，例如 客户 / 待办"
+            autoComplete="off"
+            onChange={(event) => setName(event.target.value)}
+          />
+          <Button type="submit" disabled={create.isPending || !name.trim()}>
+            {create.isPending ? "创建中…" : "创建标签"}
+          </Button>
+        </form>
+
+        {mailboxesQuery.isPending ? (
+          <Skeleton className="h-20 w-full" />
+        ) : mailboxesQuery.isError ? (
+          <p className="text-sm text-muted-foreground">
+            标签暂时无法加载：{mailboxesQuery.error.message}
+          </p>
+        ) : labels.length === 0 ? (
+          <p className="text-sm text-muted-foreground">还没有自定义标签。</p>
+        ) : (
+          <ul className="flex flex-col divide-y rounded-md border">
+            {labels.map((label) => (
+              <li key={label.id} className="flex items-center gap-2 px-3 py-2">
+                {editing?.id === label.id ? (
+                  <>
+                    <Input
+                      value={editingName}
+                      maxLength={100}
+                      aria-label={`重命名 ${label.name}`}
+                      onChange={(event) => setEditingName(event.target.value)}
+                    />
+                    <Button
+                      size="sm"
+                      disabled={rename.isPending || !editingName.trim()}
+                      onClick={() => void saveRename()}
+                    >
+                      保存
+                    </Button>
+                    <Button size="sm" variant="ghost" onClick={() => setEditing(null)}>
+                      取消
+                    </Button>
+                  </>
+                ) : (
+                  <>
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-sm font-medium">{label.name}</p>
+                      <p className="text-xs text-muted-foreground">
+                        {label.totalEmails ?? 0} 封邮件
+                      </p>
+                    </div>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon-sm"
+                      aria-label={`重命名标签 ${label.name}`}
+                      onClick={() => startRename(label)}
+                    >
+                      <PencilIcon />
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon-sm"
+                      aria-label={`删除标签 ${label.name}`}
+                      onClick={() => setDeleteTarget(label)}
+                    >
+                      <Trash2Icon />
+                    </Button>
+                  </>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+
+        <AlertDialog
+          open={deleteTarget !== null}
+          onOpenChange={(open) => {
+            if (!open) setDeleteTarget(null);
+          }}
+        >
+          <AlertDialogContent>
+            <AlertDialogHeader>
+              <AlertDialogTitle>删除标签「{deleteTarget?.name}」？</AlertDialogTitle>
+              <AlertDialogDescription>
+                邮件不会被删除，只是不再属于这个标签；此操作不可撤销。
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel>取消</AlertDialogCancel>
+              <AlertDialogAction
+                className={buttonVariants({ variant: "destructive" })}
+                onClick={() => {
+                  const target = deleteTarget;
+                  if (!target) return;
+                  remove.mutate(target.id, {
+                    onSuccess: () => toast.success("标签已删除"),
+                    onError: (error) => toast.error(error.message),
+                  });
+                  setDeleteTarget(null);
+                }}
+              >
+                删除标签
+              </AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
       </CardContent>
     </Card>
   );

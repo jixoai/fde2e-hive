@@ -234,6 +234,26 @@ type ContactInput struct {
 	Email string `json:"email" maxLength:"320"`
 }
 
+// MailboxInput is POST /api/mail/webmail/mailboxes.
+type MailboxInput struct {
+	Name     string `json:"name" maxLength:"100"`
+	ParentID string `json:"parentId,omitempty" maxLength:"256"`
+}
+
+// MailboxResult is the created/renamed custom mailbox.
+type MailboxResult struct {
+	ID       string `json:"id"`
+	Name     string `json:"name"`
+	Role     string `json:"role,omitempty"`
+	ParentID string `json:"parentId,omitempty"`
+}
+
+// EmailMailboxInput adds/removes custom label memberships on one email.
+type EmailMailboxInput struct {
+	Add    []string `json:"add,omitempty"`
+	Remove []string `json:"remove,omitempty"`
+}
+
 // DeliveryStatus is one recipient's SMTP delivery result.
 type DeliveryStatus struct {
 	Delivered string `json:"delivered"`

@@ -689,6 +689,82 @@ func TestWebmailContactsCRUD(t *testing.T) {
 	}
 }
 
+func TestWebmailLabelsCRUDAndApply(t *testing.T) {
+	pool := requireDatabase(t)
+	suffix := randomSuffix(t)
+	address := "lb" + suffix + "@fde2e.com"
+	fake := newFakeJMAP(t, address)
+	env := newWebmailEnv(t, pool, fake)
+	accountID := seedAccount(t, pool, accountSeed{Username: "lb" + suffix, Password: "webmail password 123"})
+	seedWebmailMailbox(t, pool, accountID, address, "active")
+	grantCapability(t, pool, accountID, "mail.basic", nil)
+	loginOK(t, env, "lb"+suffix, "webmail password 123")
+
+	res := env.do(t, http.MethodPost, "/api/mail/webmail/mailboxes",
+		`{"name":"客户 A"}`, nil)
+	if res.status != http.StatusOK {
+		t.Fatalf("create label status = %d, body %s", res.status, res.body)
+	}
+	label := decode(t, res.body)
+	labelID, _ := label["id"].(string)
+	if labelID == "" || label["name"] != "客户 A" || label["role"] != nil {
+		t.Fatalf("created label = %v", label)
+	}
+
+	res = env.do(t, http.MethodPatch, "/api/mail/webmail/mailboxes/"+labelID,
+		`{"name":"客户 B"}`, nil)
+	if res.status != http.StatusOK {
+		t.Fatalf("rename label status = %d, body %s", res.status, res.body)
+	}
+	res = env.do(t, http.MethodGet, "/api/mail/webmail/mailboxes", "", nil)
+	mailboxesBody := string(res.body)
+	if !strings.Contains(mailboxesBody, `"name":"客户 B"`) {
+		t.Errorf("renamed label missing from mailboxes: %s", mailboxesBody)
+	}
+
+	// System folders cannot be renamed or deleted through the label API.
+	res = env.do(t, http.MethodPatch, "/api/mail/webmail/mailboxes/inbox", `{"name":"X"}`, nil)
+	if res.status != http.StatusBadRequest {
+		t.Fatalf("rename system mailbox status = %d, want 400 (body %s)", res.status, res.body)
+	}
+	res = env.do(t, http.MethodDelete, "/api/mail/webmail/mailboxes/inbox", "", nil)
+	if res.status != http.StatusBadRequest {
+		t.Fatalf("delete system mailbox status = %d, want 400 (body %s)", res.status, res.body)
+	}
+
+	email := &fakeEmail{ID: "label-mail", ThreadID: "t-label", MailboxID: "inbox", Keywords: map[string]bool{}}
+	fake.addEmail(email)
+	res = env.do(t, http.MethodPost, "/api/mail/webmail/emails/label-mail/mailboxes",
+		fmt.Sprintf(`{"add":[%q]}`, labelID), nil)
+	if res.status != http.StatusOK {
+		t.Fatalf("apply label status = %d, body %s", res.status, res.body)
+	}
+	if applied := fake.emailSnapshot("label-mail"); applied == nil || applied.MailboxID != labelID {
+		t.Fatalf("label not applied: %+v", applied)
+	}
+
+	// Only custom mailboxes may be toggled, and an email keeps at least one.
+	res = env.do(t, http.MethodPost, "/api/mail/webmail/emails/label-mail/mailboxes",
+		`{"add":["inbox"]}`, nil)
+	if res.status != http.StatusBadRequest {
+		t.Fatalf("add system mailbox as label status = %d, want 400 (body %s)", res.status, res.body)
+	}
+	res = env.do(t, http.MethodPost, "/api/mail/webmail/emails/label-mail/mailboxes",
+		fmt.Sprintf(`{"remove":[%q]}`, labelID), nil)
+	if res.status != http.StatusBadRequest {
+		t.Fatalf("remove last mailbox status = %d, want 400 (body %s)", res.status, res.body)
+	}
+
+	res = env.do(t, http.MethodDelete, "/api/mail/webmail/mailboxes/"+labelID, "", nil)
+	if res.status != http.StatusOK {
+		t.Fatalf("delete label status = %d, body %s", res.status, res.body)
+	}
+	res = env.do(t, http.MethodGet, "/api/mail/webmail/mailboxes", "", nil)
+	if strings.Contains(string(res.body), labelID) {
+		t.Errorf("deleted label still present: %s", res.body)
+	}
+}
+
 func TestWebmailAttachmentProxy(t *testing.T) {
 	pool := requireDatabase(t)
 	suffix := randomSuffix(t)

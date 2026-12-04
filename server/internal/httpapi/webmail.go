@@ -53,6 +53,50 @@ func registerWebmail(humaAPI huma.API, a *api) {
 	}, a.webmailMailboxes)
 
 	huma.Register(humaAPI, huma.Operation{
+		OperationID: "webmail-mailbox-create",
+		Method:      http.MethodPost,
+		Path:        "/api/mail/webmail/mailboxes",
+		Summary:     "Webmail 新建标签/文件夹",
+		Description: "创建自定义 mailbox（role 为空）；系统文件夹由引擎管理，不能经此创建。",
+		Tags:        []string{"mail", "webmail"},
+		Middlewares: noStore,
+		Errors:      []int{400, 401, 403, 404, 409, 502, 503},
+	}, a.webmailMailboxCreate)
+
+	huma.Register(humaAPI, huma.Operation{
+		OperationID: "webmail-mailbox-rename",
+		Method:      http.MethodPatch,
+		Path:        "/api/mail/webmail/mailboxes/{id}",
+		Summary:     "Webmail 重命名标签/文件夹",
+		Description: "只允许自定义 mailbox；系统文件夹拒绝。",
+		Tags:        []string{"mail", "webmail"},
+		Middlewares: noStore,
+		Errors:      []int{400, 401, 403, 404, 409, 502, 503},
+	}, a.webmailMailboxRename)
+
+	huma.Register(humaAPI, huma.Operation{
+		OperationID: "webmail-mailbox-delete",
+		Method:      http.MethodDelete,
+		Path:        "/api/mail/webmail/mailboxes/{id}",
+		Summary:     "Webmail 删除标签/文件夹",
+		Description: "只允许自定义 mailbox；邮件仍保留在其它文件夹。",
+		Tags:        []string{"mail", "webmail"},
+		Middlewares: noStore,
+		Errors:      []int{400, 401, 403, 404, 409, 502, 503},
+	}, a.webmailMailboxDelete)
+
+	huma.Register(humaAPI, huma.Operation{
+		OperationID: "webmail-email-labels",
+		Method:      http.MethodPost,
+		Path:        "/api/mail/webmail/emails/{id}/mailboxes",
+		Summary:     "Webmail 添加/移除邮件标签",
+		Description: "只变更自定义 mailbox 成员关系，不把邮件移出收件箱；至少保留一个文件夹。",
+		Tags:        []string{"mail", "webmail"},
+		Middlewares: noStore,
+		Errors:      []int{400, 401, 403, 404, 409, 502, 503},
+	}, a.webmailEmailLabels)
+
+	huma.Register(humaAPI, huma.Operation{
 		OperationID: "webmail-emails-list",
 		Method:      http.MethodGet,
 		Path:        "/api/mail/webmail/emails",
@@ -355,6 +399,30 @@ type webmailContactsOutput struct {
 	Body webmail.ContactList
 }
 
+type webmailMailboxCreateInput struct {
+	Body webmail.MailboxInput
+}
+
+type webmailMailboxOutput struct {
+	Body webmail.MailboxResult
+}
+
+type webmailMailboxRenameInput struct {
+	ID   string `path:"id" maxLength:"256"`
+	Body struct {
+		Name string `json:"name" maxLength:"100"`
+	}
+}
+
+type webmailMailboxDeleteInput struct {
+	ID string `path:"id" maxLength:"256"`
+}
+
+type webmailEmailLabelsInput struct {
+	ID   string `path:"id" maxLength:"256"`
+	Body webmail.EmailMailboxInput
+}
+
 type webmailContactCreateInput struct {
 	Body webmail.ContactInput
 }
@@ -451,6 +519,58 @@ func (a *api) webmailMailboxes(ctx context.Context, _ *struct{}) (*webmailMailbo
 		return nil, a.webmailError("webmail mailboxes", err)
 	}
 	return &webmailMailboxesOutput{Body: *list}, nil
+}
+
+func (a *api) webmailMailboxCreate(ctx context.Context, in *webmailMailboxCreateInput) (*webmailMailboxOutput, error) {
+	mb, apiErr := a.webmailMailbox(ctx)
+	if apiErr != nil {
+		return nil, apiErr
+	}
+	result, err := a.webmail.CreateMailbox(ctx, mb, in.Body)
+	if err != nil {
+		return nil, a.webmailError("webmail mailbox create", err)
+	}
+	return &webmailMailboxOutput{Body: *result}, nil
+}
+
+func (a *api) webmailMailboxRename(ctx context.Context, in *webmailMailboxRenameInput) (*webmailMailboxOutput, error) {
+	mb, apiErr := a.webmailMailbox(ctx)
+	if apiErr != nil {
+		return nil, apiErr
+	}
+	result, err := a.webmail.RenameMailbox(ctx, mb, in.ID, in.Body.Name)
+	if err != nil {
+		return nil, a.webmailError("webmail mailbox rename", err)
+	}
+	return &webmailMailboxOutput{Body: *result}, nil
+}
+
+func (a *api) webmailMailboxDelete(ctx context.Context, in *webmailMailboxDeleteInput) (*webmailOKOutput, error) {
+	mb, apiErr := a.webmailMailbox(ctx)
+	if apiErr != nil {
+		return nil, apiErr
+	}
+	if err := a.webmail.DeleteMailbox(ctx, mb, in.ID); err != nil {
+		return nil, a.webmailError("webmail mailbox delete", err)
+	}
+	return &webmailOKOutput{Body: struct {
+		OK      bool   `json:"ok"`
+		EmailID string `json:"emailId,omitempty"`
+	}{OK: true}}, nil
+}
+
+func (a *api) webmailEmailLabels(ctx context.Context, in *webmailEmailLabelsInput) (*webmailOKOutput, error) {
+	mb, apiErr := a.webmailMailbox(ctx)
+	if apiErr != nil {
+		return nil, apiErr
+	}
+	if err := a.webmail.UpdateEmailLabels(ctx, mb, in.ID, in.Body); err != nil {
+		return nil, a.webmailError("webmail email labels", err)
+	}
+	return &webmailOKOutput{Body: struct {
+		OK      bool   `json:"ok"`
+		EmailID string `json:"emailId,omitempty"`
+	}{OK: true, EmailID: in.ID}}, nil
 }
 
 func (a *api) webmailEmails(ctx context.Context, in *webmailEmailsInput) (*webmailEmailsOutput, error) {

@@ -186,6 +186,10 @@ var cliOperations = map[string]cliOperation{
 	// webmail (browser-only: the browser session is the sole account authority)
 	"webmail-session-get":        browser(reasonWebmailBrowser),
 	"webmail-mailboxes-list":     browser(reasonWebmailBrowser),
+	"webmail-mailbox-create":     browser(reasonWebmailBrowser),
+	"webmail-mailbox-rename":     browser(reasonWebmailBrowser),
+	"webmail-mailbox-delete":     browser(reasonWebmailBrowser),
+	"webmail-email-labels":       browser(reasonWebmailBrowser),
 	"webmail-emails-list":        browser(reasonWebmailBrowser),
 	"webmail-email-get":          browser(reasonWebmailBrowser),
 	"webmail-email-keywords":     browser(reasonWebmailBrowser),

@@ -15,6 +15,7 @@ import {
   MoreHorizontalIcon,
   ReplyIcon,
   StarIcon,
+  TagIcon,
   Trash2Icon,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -24,9 +25,19 @@ import { ErrorState } from "@/components/blocks/error-state";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import {
   DropdownMenu,
   DropdownMenuContent,
+  DropdownMenuGroup,
   DropdownMenuItem,
   DropdownMenuLabel,
   DropdownMenuSeparator,
@@ -38,7 +49,12 @@ import { Separator } from "@/components/ui/separator";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
 import { formatBytes } from "@/lib/format";
-import { useMoveWebmailEmail, useSetWebmailKeywords, useWebmailEmail } from "@/lib/webmail-hooks";
+import {
+  useMoveWebmailEmail,
+  useSetWebmailKeywords,
+  useUpdateWebmailEmailLabels,
+  useWebmailEmail,
+} from "@/lib/webmail-hooks";
 import {
   webmailAttachmentUrl,
   type WebmailAttachment,
@@ -220,12 +236,14 @@ export function MessageReader({
   onClose?: () => void;
 }) {
   const [allowRemoteImages, setAllowRemoteImages] = useState(false);
+  const [labelsOpen, setLabelsOpen] = useState(false);
   const { data: email, isPending, isError, error, refetch, isFetching } = useWebmailEmail(
     emailId,
     { remoteImages: allowRemoteImages },
   );
   const keywords = useSetWebmailKeywords();
   const move = useMoveWebmailEmail();
+  const labelUpdate = useUpdateWebmailEmailLabels();
   const markedReadFor = useRef<string | null>(null);
 
   const markRead = keywords.mutate;
@@ -239,6 +257,15 @@ export function MessageReader({
   const trash = findMailboxByRole(mailboxes, "trash");
   const currentMailboxIds = new Set(email?.mailboxIds ?? []);
   const moveTargets = mailboxes.filter((mailbox) => !currentMailboxIds.has(mailbox.id));
+  const labels = mailboxes.filter((mailbox) => !mailbox.role);
+
+  const toggleLabel = (label: WebmailMailbox, checked: boolean) => {
+    if (!email) return;
+    labelUpdate.mutate(
+      { id: email.id, input: checked ? { add: [label.id] } : { remove: [label.id] } },
+      { onError: (error) => toast.error(error.message) },
+    );
+  };
 
   const toggleStar = () => {
     if (!email) return;
@@ -354,21 +381,28 @@ export function MessageReader({
             <MoreHorizontalIcon />
           </DropdownMenuTrigger>
           <DropdownMenuContent align="start" className="w-44">
-            <DropdownMenuLabel>移动到</DropdownMenuLabel>
+            <DropdownMenuGroup>
+              <DropdownMenuLabel>移动到</DropdownMenuLabel>
+              <DropdownMenuSeparator />
+              {moveTargets.length > 0 ? (
+                moveTargets.map((mailbox) => (
+                  <DropdownMenuItem
+                    key={mailbox.id}
+                    onClick={() => moveTo(mailbox)}
+                    disabled={move.isPending}
+                  >
+                    {mailbox.name}
+                  </DropdownMenuItem>
+                ))
+              ) : (
+                <DropdownMenuItem disabled>没有其它邮箱</DropdownMenuItem>
+              )}
+            </DropdownMenuGroup>
             <DropdownMenuSeparator />
-            {moveTargets.length > 0 ? (
-              moveTargets.map((mailbox) => (
-                <DropdownMenuItem
-                  key={mailbox.id}
-                  onClick={() => moveTo(mailbox)}
-                  disabled={move.isPending}
-                >
-                  {mailbox.name}
-                </DropdownMenuItem>
-              ))
-            ) : (
-              <DropdownMenuItem disabled>没有其它邮箱</DropdownMenuItem>
-            )}
+            <DropdownMenuItem onClick={() => setLabelsOpen(true)}>
+              <TagIcon />
+              标签…
+            </DropdownMenuItem>
             <DropdownMenuSeparator />
             <DropdownMenuItem onClick={() => void refetch()} disabled={isFetching}>
               {isFetching ? "刷新中…" : "刷新这封邮件"}
@@ -451,6 +485,51 @@ export function MessageReader({
           </div>
         </article>
       </ScrollArea>
+
+      <Dialog open={labelsOpen} onOpenChange={setLabelsOpen}>
+        <DialogContent className="max-w-sm">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <TagIcon className="size-4 text-muted-foreground" />
+              邮件标签
+            </DialogTitle>
+            <DialogDescription>
+              添加标签不会把邮件移出收件箱；在「邮箱设置」里可以创建、重命名或删除标签。
+            </DialogDescription>
+          </DialogHeader>
+          {labels.length === 0 ? (
+            <p className="text-sm text-muted-foreground">还没有自定义标签。</p>
+          ) : (
+            <div className="flex max-h-80 flex-col gap-1 overflow-y-auto">
+              {labels.map((label) => {
+                const checked = currentMailboxIds.has(label.id);
+                return (
+                  <div
+                    key={label.id}
+                    className="flex items-center gap-2 rounded-md px-2 py-2 text-sm hover:bg-muted/60"
+                  >
+                    <Checkbox
+                      checked={checked}
+                      disabled={labelUpdate.isPending}
+                      aria-label={`标签 ${label.name}`}
+                      onCheckedChange={(value) => toggleLabel(label, value === true)}
+                    />
+                    <span className="min-w-0 flex-1 truncate">{label.name}</span>
+                    <span className="text-xs text-muted-foreground">
+                      {label.totalEmails ?? 0}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+          <DialogFooter>
+            <Button size="sm" onClick={() => setLabelsOpen(false)}>
+              完成
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

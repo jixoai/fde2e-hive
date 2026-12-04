@@ -155,4 +155,33 @@ describe("webmailApi 与 BFF 契约", () => {
     expect(JSON.parse(String(init.body))).toEqual({ name: "Bob", email: "bob@example.com" });
     expect(created).toEqual({ id: "c3", name: "Bob", emails: ["bob@example.com"] });
   });
+
+  it("标签：创建/重命名/删除走 mailbox 接口；邮件标签走 mailboxes 成员接口", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse({ id: "lb1", name: "客户" }))
+      .mockResolvedValueOnce(jsonResponse({ id: "lb1", name: "客户 A" }))
+      .mockResolvedValueOnce(jsonResponse({ ok: true }))
+      .mockResolvedValueOnce(jsonResponse({ ok: true }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const created = await webmailApi.createMailbox({ name: "客户" });
+    expect(fetchMock.mock.calls[0][0]).toBe("/api/mail/webmail/mailboxes");
+    expect((fetchMock.mock.calls[0][1] as RequestInit).method).toBe("POST");
+    expect(created).toMatchObject({ id: "lb1", name: "客户" });
+
+    const renamed = await webmailApi.renameMailbox("lb1", "客户 A");
+    expect(fetchMock.mock.calls[1][0]).toBe("/api/mail/webmail/mailboxes/lb1");
+    expect((fetchMock.mock.calls[1][1] as RequestInit).method).toBe("PATCH");
+    expect(renamed.name).toBe("客户 A");
+
+    await webmailApi.deleteMailbox("lb1");
+    expect((fetchMock.mock.calls[2][1] as RequestInit).method).toBe("DELETE");
+
+    await webmailApi.updateEmailLabels("e1", { add: ["lb1"] });
+    expect(fetchMock.mock.calls[3][0]).toBe("/api/mail/webmail/emails/e1/mailboxes");
+    expect(JSON.parse(String((fetchMock.mock.calls[3][1] as RequestInit).body))).toEqual({
+      add: ["lb1"],
+    });
+  });
 });

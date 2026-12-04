@@ -99,6 +99,7 @@ type fakeJMAP struct {
 	nextBlob             int
 	nextSub              int
 	nextContact          int
+	nextMailbox          int
 	calls                []string
 	authUsers            []string
 	eventUsers           []string
@@ -332,6 +333,8 @@ func (f *fakeJMAP) dispatch(name string, raw json.RawMessage) (string, any) {
 	switch name {
 	case "Mailbox/get":
 		return name, f.mailboxGet()
+	case "Mailbox/set":
+		return f.mailboxSet(raw)
 	case "Mailbox/changes":
 		var args struct {
 			SinceState string `json:"sinceState"`
@@ -441,6 +444,83 @@ func (f *fakeJMAP) mailboxGet() any {
 		})
 	}
 	return map[string]any{"accountId": f.accountID, "state": "m1", "list": list, "notFound": []string{}}
+}
+
+func (f *fakeJMAP) mailboxSet(raw json.RawMessage) (string, any) {
+	var args struct {
+		AccountID string                     `json:"accountId"`
+		Create    map[string]json.RawMessage `json:"create"`
+		Update    map[string]json.RawMessage `json:"update"`
+		Destroy   []string                   `json:"destroy"`
+	}
+	_ = json.Unmarshal(raw, &args)
+	if args.AccountID != "" && args.AccountID != f.accountID {
+		return "error", map[string]any{"type": "accountNotFound", "description": "wrong account"}
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	created := map[string]any{}
+	notCreated := map[string]any{}
+	updated := map[string]any{}
+	notUpdated := map[string]any{}
+	destroyed := []string{}
+	notDestroyed := map[string]any{}
+	for key, rawCreate := range args.Create {
+		var create struct {
+			Name string `json:"name"`
+		}
+		if err := json.Unmarshal(rawCreate, &create); err != nil || strings.TrimSpace(create.Name) == "" {
+			notCreated[key] = map[string]any{"type": "invalidProperties", "description": "invalid name"}
+			continue
+		}
+		f.nextMailbox++
+		id := "label" + strconv.Itoa(f.nextMailbox)
+		f.mailboxes = append(f.mailboxes, fakeMailbox{ID: id, Name: create.Name, SortOrder: 10 + f.nextMailbox})
+		created[key] = map[string]any{"id": id}
+	}
+	for id, rawUpdate := range args.Update {
+		var patch struct {
+			Name string `json:"name"`
+		}
+		index := -1
+		for i := range f.mailboxes {
+			if f.mailboxes[i].ID == id {
+				index = i
+				break
+			}
+		}
+		if index < 0 {
+			notUpdated[id] = map[string]any{"type": "notFound", "description": "mailbox not found"}
+			continue
+		}
+		if err := json.Unmarshal(rawUpdate, &patch); err != nil || strings.TrimSpace(patch.Name) == "" {
+			notUpdated[id] = map[string]any{"type": "invalidProperties", "description": "invalid name"}
+			continue
+		}
+		f.mailboxes[index].Name = patch.Name
+		updated[id] = nil
+	}
+	for _, id := range args.Destroy {
+		index := -1
+		for i := range f.mailboxes {
+			if f.mailboxes[i].ID == id {
+				index = i
+				break
+			}
+		}
+		if index < 0 {
+			notDestroyed[id] = map[string]any{"type": "notFound", "description": "mailbox not found"}
+			continue
+		}
+		f.mailboxes = append(f.mailboxes[:index], f.mailboxes[index+1:]...)
+		destroyed = append(destroyed, id)
+	}
+	return "Mailbox/set", map[string]any{
+		"accountId": f.accountID, "oldState": "m1", "newState": "m2",
+		"created": created, "notCreated": notCreated,
+		"updated": updated, "notUpdated": notUpdated,
+		"destroyed": destroyed, "notDestroyed": notDestroyed,
+	}
 }
 
 func boolFromFilter(value any) bool {

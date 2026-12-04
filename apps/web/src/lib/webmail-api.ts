@@ -176,6 +176,23 @@ export type WebmailContactInput = {
   email: string;
 };
 
+export type WebmailMailboxInput = {
+  name: string;
+  parentId?: string;
+};
+
+export type WebmailMailboxResult = {
+  id: string;
+  name: string;
+  role?: string | null;
+  parentId?: string | null;
+};
+
+export type WebmailEmailLabelsInput = {
+  add?: string[];
+  remove?: string[];
+};
+
 export type WebmailEmailQuery = {
   /** null/省略＝全部邮件（跨邮箱搜索）；首版由 UI 的「当前邮箱/全部」控制 */
   mailbox?: string | null;
@@ -672,6 +689,45 @@ export const webmailApi = {
 
   mailboxes: async (): Promise<WebmailMailboxResponse> =>
     normalizeMailboxes(await webmailFetch<unknown>("/api/mail/webmail/mailboxes")),
+
+  createMailbox: async (input: WebmailMailboxInput): Promise<WebmailMailboxResult> => {
+    const payload = await webmailFetch<unknown>("/api/mail/webmail/mailboxes", {
+      method: "POST",
+      body: JSON.stringify(input),
+    });
+    const raw = asRecord(unwrap(payload, "mailbox")) ?? asRecord(payload) ?? {};
+    const id = asString(raw.id);
+    const name = asString(raw.name);
+    if (!id || !name) {
+      throw new WebmailApiError(502, "E_WEBMAIL_BAD_PAYLOAD", "标签创建响应缺少 id/name");
+    }
+    return { id, name, role: asString(raw.role), parentId: asString(raw.parentId) };
+  },
+
+  renameMailbox: async (id: string, name: string): Promise<WebmailMailboxResult> => {
+    const payload = await webmailFetch<unknown>(
+      `/api/mail/webmail/mailboxes/${encodeURIComponent(id)}`,
+      { method: "PATCH", body: JSON.stringify({ name }) },
+    );
+    const raw = asRecord(unwrap(payload, "mailbox")) ?? asRecord(payload) ?? {};
+    return {
+      id: asString(raw.id) ?? id,
+      name: asString(raw.name) ?? name,
+      role: asString(raw.role),
+      parentId: asString(raw.parentId),
+    };
+  },
+
+  deleteMailbox: (id: string): Promise<{ ok: true }> =>
+    webmailFetch<{ ok: true }>(`/api/mail/webmail/mailboxes/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    }),
+
+  updateEmailLabels: (id: string, input: WebmailEmailLabelsInput): Promise<{ ok: true }> =>
+    webmailFetch<{ ok: true }>(`/api/mail/webmail/emails/${encodeURIComponent(id)}/mailboxes`, {
+      method: "POST",
+      body: JSON.stringify(input),
+    }),
 
   emails: async (query: WebmailEmailQuery): Promise<WebmailEmailsResponse> =>
     normalizeEmails(

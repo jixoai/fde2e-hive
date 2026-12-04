@@ -25,6 +25,9 @@ import {
   type WebmailContactInput,
   type WebmailDraftInput,
   type WebmailDraftResult,
+  type WebmailEmailLabelsInput,
+  type WebmailMailboxInput,
+  type WebmailMailboxResult,
   type WebmailEmail,
   type WebmailEmailsResponse,
   type WebmailEmailSummary,
@@ -269,6 +272,48 @@ export function useDeleteWebmailContact() {
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: webmailKeys.contacts });
     },
+  });
+}
+
+function invalidateMailboxSurfaces(queryClient: ReturnType<typeof useQueryClient>) {
+  void queryClient.invalidateQueries({ queryKey: webmailKeys.emailsRoot });
+  void queryClient.invalidateQueries({ queryKey: webmailKeys.emailRoot });
+  void queryClient.invalidateQueries({ queryKey: webmailKeys.mailboxes });
+}
+
+export function useCreateWebmailMailbox() {
+  const queryClient = useQueryClient();
+  return useMutation<WebmailMailboxResult, Error, WebmailMailboxInput>({
+    mutationFn: (input) => webmailApi.createMailbox(input),
+    onSuccess: () => invalidateMailboxSurfaces(queryClient),
+  });
+}
+
+export function useRenameWebmailMailbox() {
+  const queryClient = useQueryClient();
+  return useMutation<WebmailMailboxResult, Error, { id: string; name: string }>({
+    mutationFn: ({ id, name }) => webmailApi.renameMailbox(id, name),
+    onSuccess: () => invalidateMailboxSurfaces(queryClient),
+  });
+}
+
+export function useDeleteWebmailMailbox() {
+  const queryClient = useQueryClient();
+  return useMutation<{ ok: true }, Error, string>({
+    mutationFn: (id) => webmailApi.deleteMailbox(id),
+    onSuccess: () => invalidateMailboxSurfaces(queryClient),
+  });
+}
+
+export function useUpdateWebmailEmailLabels() {
+  const queryClient = useQueryClient();
+  return useMutation<
+    { ok: true },
+    Error,
+    { id: string; input: WebmailEmailLabelsInput }
+  >({
+    mutationFn: ({ id, input }) => webmailApi.updateEmailLabels(id, input),
+    onSuccess: () => invalidateMailboxSurfaces(queryClient),
   });
 }
 
