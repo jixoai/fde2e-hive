@@ -186,6 +186,17 @@ func registerWebmail(humaAPI huma.API, a *api) {
 		Middlewares: noStore,
 		Errors:      []int{401, 403, 404, 409, 502, 503},
 	}, a.webmailIdentities)
+
+	huma.Register(humaAPI, huma.Operation{
+		OperationID: "webmail-identity-update",
+		Method:      http.MethodPatch,
+		Path:        "/api/mail/webmail/identities/{id}",
+		Summary:     "更新发件身份签名",
+		Description: "只允许改 textSignature（明文签名，最多 2000 字符）；身份本身由邮箱引擎管理。",
+		Tags:        []string{"mail", "webmail"},
+		Middlewares: noStore,
+		Errors:      []int{400, 401, 403, 404, 409, 502, 503},
+	}, a.webmailIdentityUpdate)
 }
 
 // ---------------------------------------------------------------------------
@@ -294,6 +305,19 @@ type webmailEventsInput struct {
 type webmailIdentitiesOutput struct {
 	Body struct {
 		Items []webmail.Identity `json:"items"`
+	}
+}
+
+type webmailIdentityUpdateInput struct {
+	ID   string `path:"id" maxLength:"128" doc:"JMAP Identity id"`
+	Body struct {
+		TextSignature string `json:"textSignature" maxLength:"2000" doc:"纯文本签名；空字符串清除"`
+	}
+}
+
+type webmailIdentityUpdateOutput struct {
+	Body struct {
+		OK bool `json:"ok"`
 	}
 }
 
@@ -458,6 +482,19 @@ func (a *api) webmailSend(ctx context.Context, in *webmailSendInput) (*webmailSe
 		return nil, a.webmailError("webmail send", err)
 	}
 	return &webmailSendOutput{Body: *result}, nil
+}
+
+func (a *api) webmailIdentityUpdate(ctx context.Context, in *webmailIdentityUpdateInput) (*webmailIdentityUpdateOutput, error) {
+	mb, apiErr := a.webmailMailbox(ctx)
+	if apiErr != nil {
+		return nil, apiErr
+	}
+	if err := a.webmail.UpdateIdentitySignature(ctx, mb, in.ID, in.Body.TextSignature); err != nil {
+		return nil, a.webmailError("webmail identity update", err)
+	}
+	return &webmailIdentityUpdateOutput{Body: struct {
+		OK bool `json:"ok"`
+	}{OK: true}}, nil
 }
 
 func (a *api) webmailUpload(ctx context.Context, in *webmailUploadInput) (*webmailUploadOutput, error) {

@@ -227,6 +227,16 @@ export function useSetWebmailKeywords() {
 }
 
 /** 移动邮件（归档/删除/切换文件夹）。 */
+export function useUpdateWebmailIdentity() {
+  const queryClient = useQueryClient();
+  return useMutation<{ ok: true }, Error, { id: string; textSignature: string }>({
+    mutationFn: ({ id, textSignature }) => webmailApi.updateIdentitySignature(id, textSignature),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: webmailKeys.identities });
+    },
+  });
+}
+
 export function useMoveWebmailEmail() {
   const queryClient = useQueryClient();
   return useMutation<{ ok: true }, Error, { id: string; mailboxId: string }>({

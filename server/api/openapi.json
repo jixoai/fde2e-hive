@@ -6298,6 +6298,32 @@
         ],
         "type": "object"
       },
+      "WebmailIdentityUpdateInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "textSignature": {
+            "description": "纯文本签名；空字符串清除",
+            "maxLength": 2000,
+            "type": "string"
+          }
+        },
+        "required": [
+          "textSignature"
+        ],
+        "type": "object"
+      },
+      "WebmailIdentityUpdateOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok"
+        ],
+        "type": "object"
+      },
       "WebmailKeywordsInputBody": {
         "additionalProperties": false,
         "properties": {
@@ -14882,6 +14908,145 @@
           }
         },
         "summary": "Webmail 发件身份",
+        "tags": [
+          "mail",
+          "webmail"
+        ],
+        "x-hive-audience": "browser",
+        "x-hive-destructive": false,
+        "x-hive-reason": "Webmail 仅接受浏览器会话与 CSRF 防护；CLI token 等价授权尚未实现，L5 对等阶段再暴露"
+      }
+    },
+    "/api/mail/webmail/identities/{id}": {
+      "patch": {
+        "description": "只允许改 textSignature（明文签名，最多 2000 字符）；身份本身由邮箱引擎管理。",
+        "operationId": "webmail-identity-update",
+        "parameters": [
+          {
+            "description": "JMAP Identity id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "JMAP Identity id",
+              "maxLength": 128,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WebmailIdentityUpdateInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebmailIdentityUpdateOutputBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Gateway"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "更新发件身份签名",
         "tags": [
           "mail",
           "webmail"

@@ -3,7 +3,7 @@
 // 五态：加载骨架 / 空（管理员未开通）/ 错误（可重试）/ 权限不足（缺 mail.basic）/
 // 成功（地址、状态、配额、客户端参数、别名、webmail、一次性密码重置）。
 // 邮箱密码与 Hive 登录密码分离：重置需当前 Hive 密码，明文只显示一次。
-import { useId, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import {
   ExternalLinkIcon,
   EyeIcon,
@@ -42,11 +42,24 @@ import { Field, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Progress } from "@/components/ui/progress";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Textarea } from "@/components/ui/textarea";
 import { ApiError, type Mailbox } from "@/lib/api";
 import { CapabilityGate, useCapabilities } from "@/lib/capability-gate";
 import { formatBytes } from "@/lib/format";
 import { useMailMe, useResetMailPassword } from "@/lib/hooks";
+import {
+  useUpdateWebmailIdentity,
+  useWebmailIdentities,
+  useWebmailSession,
+} from "@/lib/webmail-hooks";
 import { toneFor } from "@/lib/status";
 
 export function MailSettingsPage() {
@@ -436,6 +449,111 @@ function MailContent({
           )}
         </CardContent>
       </Card>
+
+      <MailSignatureCard enabled={mailbox.status === "active"} />
     </div>
+  );
+}
+
+function MailSignatureCard({ enabled }: { enabled: boolean }) {
+  const session = useWebmailSession();
+  const active = enabled && session.data?.status === "active";
+  const identitiesQuery = useWebmailIdentities(active);
+  const identities = identitiesQuery.data ?? [];
+  const update = useUpdateWebmailIdentity();
+  const [identityId, setIdentityId] = useState("");
+  const identity = identities.find((candidate) => candidate.id === identityId) ?? identities[0] ?? null;
+  const [signature, setSignature] = useState("");
+
+  useEffect(() => {
+    if (!identity) return;
+    setIdentityId(identity.id);
+    setSignature(identity.textSignature ?? "");
+  }, [identity?.id, identity?.textSignature]);
+
+  if (!enabled) return null;
+
+  const dirty = Boolean(identity) && signature !== (identity?.textSignature ?? "");
+
+  const save = async () => {
+    if (!identity) return;
+    try {
+      await update.mutateAsync({ id: identity.id, textSignature: signature });
+      toast.success("签名已保存");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "签名保存失败");
+    }
+  };
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>邮件签名</CardTitle>
+        <CardDescription>
+          纯文本签名，写信时自动插入到引用/转发内容之前；最多 2000 个字符。
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="flex flex-col gap-3">
+        {identitiesQuery.isPending ? (
+          <Skeleton className="h-24 w-full" />
+        ) : identitiesQuery.isError ? (
+          <p className="text-sm text-muted-foreground">
+            签名暂时无法加载：{identitiesQuery.error.message}
+          </p>
+        ) : identities.length === 0 ? (
+          <p className="text-sm text-muted-foreground">邮箱引擎暂未返回发件身份。</p>
+        ) : (
+          <>
+            {identities.length > 1 ? (
+              <Field>
+                <FieldLabel>发件身份</FieldLabel>
+                <Select
+                  value={identity?.id ?? ""}
+                  items={identities.map((candidate) => ({
+                    value: candidate.id,
+                    label: candidate.email,
+                  }))}
+                  onValueChange={(value) => value !== null && setIdentityId(value)}
+                >
+                  <SelectTrigger aria-label="签名发件身份">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {identities.map((candidate) => (
+                      <SelectItem key={candidate.id} value={candidate.id}>
+                        {candidate.email}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </Field>
+            ) : (
+              <p className="font-mono text-xs text-muted-foreground">{identity?.email}</p>
+            )}
+            <Field>
+              <FieldLabel htmlFor="mail-signature">签名内容</FieldLabel>
+              <Textarea
+                id="mail-signature"
+                rows={4}
+                maxLength={2000}
+                value={signature}
+                placeholder={"-- \n陈屿 · FDE2E"}
+                onChange={(event) => setSignature(event.target.value)}
+              />
+            </Field>
+            <div className="flex items-center gap-2">
+              <Button
+                size="sm"
+                disabled={!dirty || update.isPending}
+                onClick={() => void save()}
+              >
+                {update.isPending ? "保存中…" : "保存签名"}
+              </Button>
+              <span className="text-xs text-muted-foreground">{signature.length}/2000</span>
+            </div>
+          </>
+        )}
+      </CardContent>
+    </Card>
   );
 }

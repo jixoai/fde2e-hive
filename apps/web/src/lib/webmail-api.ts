@@ -655,6 +655,12 @@ export const webmailApi = {
     });
   },
 
+  updateIdentitySignature: (id: string, textSignature: string): Promise<{ ok: true }> =>
+    webmailFetch<{ ok: true }>(`/api/mail/webmail/identities/${encodeURIComponent(id)}`, {
+      method: "PATCH",
+      body: JSON.stringify({ textSignature }),
+    }),
+
   move: (id: string, input: WebmailMoveInput): Promise<{ ok: true }> =>
     webmailFetch<{ ok: true }>(`/api/mail/webmail/emails/${encodeURIComponent(id)}/move`, {
       method: "POST",

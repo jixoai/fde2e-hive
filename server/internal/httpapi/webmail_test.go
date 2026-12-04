@@ -815,3 +815,38 @@ func TestWebmailUploadRateLimited(t *testing.T) {
 		t.Error("429 without Retry-After")
 	}
 }
+
+func TestWebmailUpdateIdentitySignature(t *testing.T) {
+	pool := requireDatabase(t)
+	suffix := randomSuffix(t)
+	address := "sig" + suffix + "@fde2e.com"
+	fake := newFakeJMAP(t, address)
+	env := newWebmailEnv(t, pool, fake)
+	accountID := seedAccount(t, pool, accountSeed{Username: "sig" + suffix, Password: "webmail password 123"})
+	seedWebmailMailbox(t, pool, accountID, address, "active")
+	grantCapability(t, pool, accountID, "mail.basic", nil)
+	loginOK(t, env, "sig"+suffix, "webmail password 123")
+
+	res := env.do(t, http.MethodPatch, "/api/mail/webmail/identities/i1",
+		`{"textSignature":"-- \nHive Owner"}`, nil)
+	if res.status != http.StatusOK {
+		t.Fatalf("signature update status = %d, body %s", res.status, res.body)
+	}
+	found := false
+	for _, method := range fake.methods() {
+		if method == "Identity/set" {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("engine methods = %v, want Identity/set", fake.methods())
+	}
+
+	tooLong := strings.Repeat("x", 2001)
+	res = env.do(t, http.MethodPatch, "/api/mail/webmail/identities/i1",
+		fmt.Sprintf(`{"textSignature":%q}`, tooLong), nil)
+	if res.status != http.StatusUnprocessableEntity {
+		t.Fatalf("oversize signature status = %d, want 422 (body %s)", res.status, res.body)
+	}
+}

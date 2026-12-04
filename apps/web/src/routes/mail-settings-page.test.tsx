@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { screen } from "@testing-library/react";
+import { fireEvent, screen, waitFor } from "@testing-library/react";
 
 import type { Mailbox } from "@/lib/api";
 import { MailSettingsPage } from "@/routes/mail-settings-page";
@@ -64,6 +64,54 @@ describe("MailPage", () => {
       "https://mail.fde2e.com",
     );
     expect(screen.getByText("hello@fde2e.com")).toBeInTheDocument();
+  });
+
+  it("签名：加载当前身份签名并保存到引擎", async () => {
+    const { calls, initOf } = mountApi((url, init) => {
+      if (url === "/api/auth/me") return json(meWithMailCapability());
+      if (url === "/api/mail/me") return json(makeMailbox());
+      if (url === "/api/mail/webmail/session") {
+        return json({
+          address: "alice@fde2e.com",
+          displayName: "Alice",
+          status: "active",
+          followsHive: true,
+          quota: null,
+          capabilities: null,
+        });
+      }
+      if (url === "/api/mail/webmail/identities") {
+        return json({
+          items: [
+            {
+              id: "i1",
+              name: "Alice",
+              email: "alice@fde2e.com",
+              textSignature: "-- \nAlice",
+            },
+          ],
+        });
+      }
+      if (url === "/api/mail/webmail/identities/i1" && init?.method === "PATCH") {
+        return json({ ok: true });
+      }
+      return json({ code: "E_NOT_FOUND", message: "not found" }, 404);
+    });
+    renderPage(<MailSettingsPage />, { route: "/mail/settings" });
+
+    expect(await screen.findByText("邮件签名")).toBeInTheDocument();
+    const textarea = await screen.findByLabelText("签名内容");
+    expect((textarea as HTMLTextAreaElement).value).toContain("Alice");
+    fireEvent.change(textarea, { target: { value: "-- \nAlice · FDE2E" } });
+    fireEvent.click(screen.getByRole("button", { name: "保存签名" }));
+
+    await waitFor(() => {
+      expect(calls.some((url) => url === "/api/mail/webmail/identities/i1")).toBe(true);
+    });
+    const body = JSON.parse(
+      String(initOf("/api/mail/webmail/identities/i1").body),
+    );
+    expect(body.textSignature).toContain("Alice · FDE2E");
   });
 
   it("空态：没有邮箱时给出管理员开通指引", async () => {

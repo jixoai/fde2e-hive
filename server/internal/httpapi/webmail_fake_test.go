@@ -374,6 +374,11 @@ func (f *fakeJMAP) dispatch(name string, raw json.RawMessage) (string, any) {
 			}},
 			"notFound": []string{},
 		}
+	case "Identity/set":
+		return name, map[string]any{
+			"accountId": f.accountID, "oldState": "i1", "newState": "i2",
+			"updated": map[string]any{"i1": map[string]any{}}, "notUpdated": map[string]any{},
+		}
 	case "Quota/get":
 		return name, map[string]any{
 			"accountId": f.accountID,

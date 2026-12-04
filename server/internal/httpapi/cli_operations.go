@@ -196,6 +196,7 @@ var cliOperations = map[string]cliOperation{
 	"webmail-events":             browser(reasonWebmailSSE),
 	"webmail-image-proxy":        browser(reasonWebmailBrowser),
 	"webmail-identities-list":    browser(reasonWebmailBrowser),
+	"webmail-identity-update":    browser(reasonWebmailBrowser),
 }
 
 // validateCLIReason enforces that a browser-only exception is a real,
