@@ -1,4 +1,7 @@
 # /etc/cron.d/fde2e-hive-mail — installed by deploy-go.sh
+# 03:17 backup: cold Stalwart -> encrypted /opt/fde2e/hive/backup/mail/hive-mail-<stamp>.zip
+#       password MAIL_BACKUP_ZIP_PASSWORD in /opt/fde2e/hive/.env (never logged)
+# 03:47 TLS backstop: reload OpenResty + sync dedicated mail cert to Stalwart when changed
 SHELL=/bin/bash
 PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 17 3 * * * root /opt/fde2e/hive/bin/mail-backup.sh >> /var/log/fde2e-hive-mail-backup.log 2>&1

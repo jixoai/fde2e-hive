@@ -254,6 +254,7 @@ require_key TURN_EXTERNAL_IP
 require_key FRPS_PLUGIN_SECRET
 require_key FRPS_ADMIN_PASSWORD
 require_key MAIL_ADMIN_PASSWORD
+require_key MAIL_BACKUP_ZIP_PASSWORD
 require_key HIVE_ADMIN_USERNAME
 require_key HIVE_ADMIN_PASSWORD
 require_key HIVE_ADMIN_DISPLAY_NAME
@@ -270,6 +271,7 @@ check_min_len TURN_SECRET 16
 check_min_len FRPS_PLUGIN_SECRET 16
 check_min_len FRPS_ADMIN_PASSWORD 16
 check_min_len MAIL_ADMIN_PASSWORD 16
+check_min_len MAIL_BACKUP_ZIP_PASSWORD 16
 
 ADMIN_USER=$(read_env_value HIVE_ADMIN_USERNAME || read_env_value ADMIN_USERNAME || true)
 if [ -n "${ADMIN_USER:-}" ] && ! printf '%s' "$ADMIN_USER" | grep -qE '^[a-z0-9]{3,30}$'; then
@@ -331,7 +333,7 @@ while IFS= read -r key; do
   [ -n "$key" ] || continue
   TOTAL_KEYS=$((TOTAL_KEYS + 1))
   case "$key" in
-    POSTGRES_PASSWORD|BETTER_AUTH_SECRET|AUTH_SECRET|SERVICE_SECRET|TUNNEL_SERVICE_SECRET|TURN_SECRET|FRPS_PLUGIN_SECRET|FRPS_ADMIN_PASSWORD|MAIL_ADMIN_PASSWORD|HIVE_ADMIN_PASSWORD|HIVE_ADMIN_USERNAME|HIVE_ADMIN_DISPLAY_NAME|HIVE_ADMIN_EMAIL|MAIL_SYSTEM_FROM) continue ;;
+    POSTGRES_PASSWORD|BETTER_AUTH_SECRET|AUTH_SECRET|SERVICE_SECRET|TUNNEL_SERVICE_SECRET|TURN_SECRET|FRPS_PLUGIN_SECRET|FRPS_ADMIN_PASSWORD|MAIL_ADMIN_PASSWORD|MAIL_BACKUP_ZIP_PASSWORD|HIVE_ADMIN_PASSWORD|HIVE_ADMIN_USERNAME|HIVE_ADMIN_DISPLAY_NAME|HIVE_ADMIN_EMAIL|MAIL_SYSTEM_FROM) continue ;;
   esac
   value=$(read_env_value "$key" || true)
   ok_line "$key" "$(display_value "$key" "$value")"
@@ -350,7 +352,7 @@ else
 fi
 
 echo "-- summary --"
-echo "  keys=${TOTAL_KEYS} required=14 errors=${ERRORS}"
+echo "  keys=${TOTAL_KEYS} required=15 errors=${ERRORS}"
 echo "  login=${LOGIN_ORIGIN}/login username=${LOGIN_USER:-<unset>} password_key=${LOGIN_PW_KEY}"
 if [ "$ERRORS" -ne 0 ]; then
   echo "hive-env-check: FAILED (${ERRORS} error(s)); fix the keys above" >&2

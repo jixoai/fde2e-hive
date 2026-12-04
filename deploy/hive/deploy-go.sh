@@ -220,6 +220,7 @@ sudo -n install -m 644 /tmp/hive-tcp-dnat.service /etc/systemd/system/fde2e-hive
 # 邮件资产：运行脚本、备份/TLS cron、webmail vhost；容器内 nginx 测试后 reload。
 sudo -n tar -xzf /tmp/hive-mail-src.tgz -C \$ROOT/src/deploy/hive
 sudo -n install -m 755 \$ROOT/src/deploy/hive/mail/backup.sh \$ROOT/bin/mail-backup.sh
+sudo -n install -m 755 \$ROOT/src/deploy/hive/mail/restore-drill.sh \$ROOT/bin/mail-restore-drill.sh
 sudo -n install -m 755 \$ROOT/src/deploy/hive/mail/tls-sync.sh \$ROOT/bin/mail-tls-sync.sh
 sudo -n install -m 755 \$ROOT/src/deploy/hive/mail/issue-cert.sh \$ROOT/bin/mail-issue-cert.sh
 sudo -n install -m 755 \$ROOT/src/deploy/hive/mail/cert-reload.sh \$ROOT/bin/mail-cert-reload.sh

@@ -332,6 +332,8 @@ TURN 数据面（外网机器）：用 `deploy/webrtc-worker/request-token.mjs` 
 ## 7. 备份
 
 - 数据：`pg_dump -U hive hive`（容器内）→ gzip → 30 天轮转；pgdata 可直接整目录冷备。
+- 邮件栈：`mail-backup.sh` 每日生成加密 zip（Stalwart 数据/config/secrets/.env + PG 快照，
+  14 天），密码与恢复演练见 `deploy/hive/mail/README.md` §7；与本节的通用 PG 轮转相互独立。
 - 配置：`/opt/fde2e/hive/.env`、`secrets/`、compose 与 vhost 模板随仓库/服务器文档留档。
 - 恢复：停 api/site/webrtc → `pg_restore` 或替换 pgdata → 起栈 → healthz 断言。
 

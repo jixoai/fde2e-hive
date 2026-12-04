@@ -84,14 +84,14 @@ DKIM/SPF/DMARC 的权威来源是 Stalwart 的 `x:Domain/get.dnsZoneFile`；
 ## 3. 首次/重建
 
 前置：`deploy-go.sh` 已把 `docker-compose.go.yml`、本目录脚本、`nginx/mail.fde2e.com.conf`、
-`mail-backup.sh`/`mail-tls-sync.sh`/`mail-cert-reload.sh`/`mail-issue-cert.sh` 与
+`mail-backup.sh`/`mail-restore-drill.sh`/`mail-tls-sync.sh`/`mail-cert-reload.sh`/`mail-issue-cert.sh` 与
 `/etc/cron.d/fde2e-hive-mail` 投递到服务器；`/opt/fde2e/hive/.env` 已有 `MAIL_*`。
 
 ```bash
 # 1) 本机发布（含邮件资产；服务器零编译）
 bash deploy/hive/deploy-go.sh
 
-# 2) 首次签发专用证书（生产 DNS-01 dns_ali；先 staging 再生产；详见 §7.1）
+# 2) 首次签发专用证书（生产 DNS-01 dns_ali；先 staging 再生产；详见 §7.5）
 sudo bash /opt/fde2e/hive/src/deploy/hive/mail/issue-cert.sh --staging --dns dns_ali
 sudo bash /opt/fde2e/hive/src/deploy/hive/mail/issue-cert.sh --force --dns dns_ali
 
@@ -141,6 +141,7 @@ if not string :is "${env.authenticated_as}" "" {
 |---|---|
 | `MAIL_DOMAIN` / `MAIL_HOSTNAME` | 主域 `fde2e.com` / `mail.fde2e.com`。`MAIL_DOMAIN` 可逗号分隔多个域，首个为主域；附加域当前只校验并以 `active=false` 登记 `mail_domains`，不做投递路由 |
 | `MAIL_ADMIN_USER` / `MAIL_ADMIN_PASSWORD` | Stalwart JMAP admin（bootstrap 自动生成 secret） |
+| `MAIL_BACKUP_ZIP_PASSWORD` | 邮件备份加密密码（≥16 位；`openssl rand -base64 32`）。脚本只读、不回显；缺失时备份在停 Stalwart 前失败，不生成明文包 |
 | `MAIL_ENGINE_URL` | 容器内 `http://stalwart:8080` |
 | `MAIL_RELAY_HOST/PORT/USER/PASSWORD/SECURITY` | 出站中继；默认 Resend 465 隐式 TLS。`MAIL_RELAY_SECURITY` 只接受 `implicit`（默认）/`starttls` |
 | `MAIL_AUTO_PROVISION` | 默认 true；reconciler 为活跃账号补建邮箱 |
@@ -179,24 +180,115 @@ if not string :is "${env.authenticated_as}" "" {
 ## 7. 备份/恢复
 
 ```bash
-sudo bash /opt/fde2e/hive/bin/mail-backup.sh   # 手动跑一次（会短暂停 Stalwart）
-cat /etc/cron.d/fde2e-hive-mail                # 每日 03:17 备份 / 03:47 TLS 同步
+sudo bash /opt/fde2e/hive/bin/mail-backup.sh          # 手动跑一次（会短暂停 Stalwart）
+cat /etc/cron.d/fde2e-hive-mail                       # 每日 03:17 备份 / 03:47 TLS 续期同步
+sudo bash /opt/fde2e/hive/bin/mail-restore-drill.sh   # 恢复演练（临时容器，不动生产）
 ```
 
-- 冷备：先 `docker stop` Stalwart，再 tar RocksDB/config/secrets，随后立即启动；
-  SMTP 入站在秒级窗口内由发件方重试。
-- 产物：`backup/mail/stalwart-<stamp>.tgz`（RocksDB + config + admin secret）
-  与 `hive-<stamp>.sql.gz`（控制面 PG）；保留 14 天；0600。
-- 回读校验：`tar -tzf` + `gzip -t`；每季度做一次临时容器恢复演练（解包到临时目录、
-  独立端口启动 Stalwart、`/healthz/ready` 200）。
-- 恢复：停 `stalwart` → 解包 tgz 到 `/opt/fde2e/hive/mail`（保留属主 2000）→
-  `psql` 恢复 Hive 库 → `docker compose up -d`；随后用
-  `x:Account/get` 与 IMAP 登录抽检。
-- TLS：`mail-cert-reload.sh`（每日 03:47 + acme.sh 续期 hook）先 reload OpenResty，
-  再调用 `mail-tls-sync.sh` 把专用证书同步到 Stalwart；文件未变化时不重启。
-  见 §7.1。
+### 7.1 加密产物与保留
 
-## 7.1 专用证书（mail.fde2e.com，生产 DNS-01 / 备用 HTTP-01）
+- 每次备份生成一个加密 ZIP：`/opt/fde2e/hive/backup/mail/hive-mail-<stamp>.zip`
+  （目录 0700，文件 0600）。包内：
+  - `stalwart-<stamp>.tar.gz`：`mail/stalwart`（RocksDB）+ `mail/stalwart-etc`（config）+
+    `mail/secrets` + `mail/tls`（存在时）；
+  - `hive-<stamp>.env`：`/opt/fde2e/hive/.env` 副本，已剔除
+    `MAIL_BACKUP_ZIP_PASSWORD` 行；其余密钥/密码在包内；
+  - `hive-<stamp>.sql.gz`：控制面 PostgreSQL `pg_dump`。
+- 密码：`/opt/fde2e/hive/.env` 的 `MAIL_BACKUP_ZIP_PASSWORD`（0600，root:root）。
+  生成：`openssl rand -base64 32`。脚本只读取、不回显；缺失/为空/短于 16 位时在
+  `docker stop` **之前**失败，绝不生成明文包。该密码请另行离线保管：`.env` 丢失后
+  历史包无法解密。
+- 上线顺序：**先**在服务器安装 `7z`（或 `zip`+`unzip`），**再**把
+  `MAIL_BACKUP_ZIP_PASSWORD` 写入 `deploy-go.sh` 使用的本地 env（`HIVE_ENV_FILE` /
+  `../../fde2e-hive-v0/.env`；部署会以 0600 覆盖服务器 `.env`，只改服务器会被下次部署冲掉），
+  最后部署本脚本。`scripts/hive-env-check` 已把该键设为必需；缺失时部署前置失败。
+  否则 03:17 cron 会失败（不会产生明文包，但当晚没有新备份；旧包仍在，按 7.4 可恢复）。
+- 加密工具：优先 `7z`（AES-256 zip；`dnf install -y p7zip p7zip-plugins`）；否则
+  `zip` + `unzip`（ZipCrypto，兼容但较弱；`dnf install -y zip unzip`）。两者都缺失时
+  备份失败并提示安装。可用 `HIVE_MAIL_BACKUP_ZIP_TOOL=auto|7z|zip` 强制选择。
+- 保留 14 天：`hive-mail-*.zip`；同时清理历史遗留的 `stalwart-*.tgz` / `hive-*.sql.gz`。
+- 历史明文产物不再新增；旧 `stalwart-*.tgz` + `hive-*.sql.gz` 保留到 14 天轮转，
+  仍可按 7.4 恢复。
+- 冷备窗口：先 `docker stop` Stalwart，tar 后立即启动；SMTP 入站在秒级窗口内由发件方
+  重试。ZIP 生成与回读在 Stalwart 已恢复后进行。
+
+### 7.2 恢复（新加密包）
+
+先跑 7.3 的演练确认包可解密、可启动；再按以下步骤恢复。全程不要把密码写进日志/命令输出。
+
+```bash
+# 1) 解包到临时目录（7z 交互提示输入 MAIL_BACKUP_ZIP_PASSWORD；不落 shell 历史值）
+TMP=$(mktemp -d)
+sudo 7z x /opt/fde2e/hive/backup/mail/hive-mail-<stamp>.zip -o"$TMP"
+sudo mkdir -p "$TMP/mail"
+sudo tar -xzf "$TMP"/stalwart-*.tar.gz -C "$TMP/mail"
+
+# 2) 校验属主/配置（期望 stalwart/stalwart-etc/tls 为 2000:2000，secrets 700 root:root）
+sudo stat -c '%a %u:%g %n' "$TMP"/mail/stalwart "$TMP"/mail/stalwart-etc \
+  "$TMP"/mail/secrets "$TMP"/mail/tls
+sudo test -f "$TMP"/mail/stalwart-etc/config.json
+# $TMP/hive-*.env 是 .env 副本；恢复前先对比，不要覆盖当前备份密码。
+
+# 3) 停服、保留现场、替换数据
+sudo docker stop fde2e-hive-stalwart
+STAMP=$(date +%Y%m%d-%H%M%S)
+for d in stalwart stalwart-etc secrets tls; do
+  [ -d "$TMP/mail/$d" ] || continue
+  if [ -e "/opt/fde2e/hive/mail/$d" ]; then
+    sudo mv "/opt/fde2e/hive/mail/$d" "/opt/fde2e/hive/mail/$d.pre-restore.$STAMP"
+  fi
+  sudo cp -a "$TMP/mail/$d" /opt/fde2e/hive/mail/
+done
+sudo docker start fde2e-hive-stalwart
+curl -fsS http://127.0.0.1:8809/healthz/ready
+
+# 4) 控制面 PG（按需；会覆盖 hive 库，先自行冷备并停 api/admin-sync）
+sudo gunzip -c "$TMP"/hive-*.sql.gz | \
+  sudo docker exec -i fde2e-hive-pg psql -U hive -d hive
+
+# 5) .env（按需）：对比 $TMP/hive-*.env 与 /opt/fde2e/hive/.env 后合并；
+#    保留当前 .env 的 MAIL_BACKUP_ZIP_PASSWORD（归档副本刻意不含该键）。
+# 6) 抽检：x:Account/get、IMAP 993 登录、健康接口 relay/pending。
+```
+
+> 恢复完成后删除 `$TMP`（含明文 secret）。AES-256 包必须用 `7z` 解；只有 `unzip` 时
+> 仅能解 ZipCrypto 包（`unzip -P "$PW" ...`）。
+
+### 7.3 恢复演练
+
+```bash
+sudo bash /opt/fde2e/hive/bin/mail-restore-drill.sh
+sudo bash /opt/fde2e/hive/bin/mail-restore-drill.sh \
+  --archive /opt/fde2e/hive/backup/mail/hive-mail-<stamp>.zip
+sudo bash /opt/fde2e/hive/bin/mail-restore-drill.sh --extract-only   # 只解密/解包/验属主
+```
+
+- 流程：解密最新包到 0700 临时目录 → `tar -tzf` 回读并校验 `stalwart/`、`stalwart-etc/`、
+  `hive-*.env`（含 `MAIL_ADMIN_PASSWORD`）→ 解包并校验属主 → 用生产同款 Stalwart 镜像
+  起临时容器（不同容器名、`127.0.0.1` 随机端口、临时挂载）→ 等
+  `/healthz/live` 与 `/healthz/ready` 均 200 → 删除临时容器/目录。
+- 安全边界：不 stop/restart/mount 生产 `fde2e-hive-stalwart`；不 pull 镜像；失败只清理
+  自己命名的临时容器与 `mktemp` 目录。`--keep` 保留临时目录供排查（含明文数据，需手工删除）。
+- 记录：`/opt/fde2e/hive/backup/mail/restore-drill.log`（0600，PASS/FAIL + 包名 + 镜像 + 端口）。
+- 频率：每季度一次；证书/镜像/数据布局变更后补一次。
+
+### 7.4 旧明文包恢复（回滚）
+
+历史 `stalwart-<stamp>.tgz` 仍可直接恢复；它不含 `tls` 和 `.env`，按需从现有目录保留：
+
+```bash
+sudo docker stop fde2e-hive-stalwart
+sudo tar -xzf /opt/fde2e/hive/backup/mail/stalwart-<stamp>.tgz -C /opt/fde2e/hive/mail
+sudo gunzip -c /opt/fde2e/hive/backup/mail/hive-<stamp>.sql.gz | \
+  sudo docker exec -i fde2e-hive-pg psql -U hive -d hive
+sudo docker start fde2e-hive-stalwart
+curl -fsS http://127.0.0.1:8809/healthz/ready
+```
+
+回滚：恢复前旧目录已保留为 `*.pre-restore.<stamp>`；应用镜像回滚见 §8；`.env` 变更
+先备份再替换。
+
+### 7.5 专用证书（mail.fde2e.com，生产 DNS-01 / 备用 HTTP-01）
 
 `mail.fde2e.com` 使用独立证书，不再复制 `*.fde2e.com` 泛域名私钥。生产签发走
 Let's Encrypt **DNS-01**（acme.sh `dns_ali`，复用 `*.fde2e.com` 已在用的阿里云 DNS
@@ -277,6 +369,7 @@ curl -sS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8809/healthz/live
 - 防冒用：认证提交 `From: ceo@fde2e.com` → 550 5.7.1；本人 From → 正常。
 - 控制面：API 创建 agent → reconciler active → 重置密码 → IMAP 登录 → 删除；
   pending 期别名随 provision 同步；失败任务可重试。
-- 备份/恢复：冷备 2.5MB，回读通过，临时容器 healthz=200。
+- 备份/恢复：加密 zip 回读通过；临时容器恢复演练见 §7.3（生产窗口执行并记录
+  `restore-drill.log`）。历史冷备约 2.5MB。
 - 截图：`qa/mail-e2e/shots/`（工作邮箱/邮箱管理四档 + webmail 两档）；
   报告：https://hive.fde2e.com/mail-e2e/report.html 。
