@@ -120,6 +120,7 @@ type api struct {
 	// Webmail write budgets are per account so one mailbox cannot exhaust the
 	// shared JMAP/upload worker pool (review P2).
 	webmailSendLimiter   *oidcRateLimiter
+	webmailDraftLimiter  *oidcRateLimiter
 	webmailUploadLimiter *oidcRateLimiter
 	webmailImageLimiter  *oidcRateLimiter
 	webmailImageSem      chan struct{}
@@ -177,6 +178,10 @@ func NewHandler(cfg Config, pool *pgxpool.Pool, logger *slog.Logger) http.Handle
 		// nginx body limit still bound each individual request.
 		a.webmailSendLimiter = newOIDCRateLimiter(30, 10)
 		a.webmailUploadLimiter = newOIDCRateLimiter(20, 10)
+		// Autosave writes a new snapshot (JMAP content is immutable), so the
+		// budget leaves room for a 2s debounce without letting a stuck client
+		// hammer the engine.
+		a.webmailDraftLimiter = newOIDCRateLimiter(60, 20)
 		// Remote images are read-only but can be numerous; 120/min per account
 		// keeps a mail with many trackers from becoming a proxy amplifier.
 		a.webmailImageLimiter = newOIDCRateLimiter(120, 30)

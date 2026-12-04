@@ -512,6 +512,105 @@ func TestWebmailSendSentAndIdempotency(t *testing.T) {
 	}
 }
 
+func TestWebmailDraftSaveReplaceDelete(t *testing.T) {
+	pool := requireDatabase(t)
+	suffix := randomSuffix(t)
+	address := "dr" + suffix + "@fde2e.com"
+	fake := newFakeJMAP(t, address)
+	env := newWebmailEnv(t, pool, fake)
+	accountID := seedAccount(t, pool, accountSeed{Username: "dr" + suffix, Password: "webmail password 123"})
+	seedWebmailMailbox(t, pool, accountID, address, "active")
+	grantCapability(t, pool, accountID, "mail.basic", nil)
+	loginOK(t, env, "dr"+suffix, "webmail password 123")
+
+	// Draft with no recipients must still be storable: the composer saves
+	// while the user is still writing.
+	res := env.do(t, http.MethodPost, "/api/mail/webmail/drafts",
+		`{"subject":"半成品","text":"第一行"}`, nil)
+	if res.status != http.StatusOK {
+		t.Fatalf("create draft status = %d, body %s", res.status, res.body)
+	}
+	first := decode(t, res.body)
+	firstID, _ := first["id"].(string)
+	if firstID == "" || first["savedAt"] == "" {
+		t.Fatalf("create draft response = %v", first)
+	}
+	created := fake.emailSnapshot(firstID)
+	if created == nil || created.MailboxID != "drafts" || !created.Keywords["$draft"] {
+		t.Fatalf("created draft = %+v", created)
+	}
+	if created.Text != "第一行" || created.FromEmail != address {
+		t.Errorf("created draft body/from = %q/%q", created.Text, created.FromEmail)
+	}
+
+	// Replacing a draft creates a new snapshot and retires the old one
+	// (JMAP content is immutable).
+	res = env.do(t, http.MethodPost, "/api/mail/webmail/drafts",
+		fmt.Sprintf(`{"draftId":%q,"to":[{"email":"bob@example.com"}],"subject":"完成","text":"第二行",
+			"attachments":[{"blobId":"blob-1","name":"a.txt","type":"text/plain","size":5}]}`, firstID), nil)
+	if res.status != http.StatusOK {
+		t.Fatalf("replace draft status = %d, body %s", res.status, res.body)
+	}
+	second := decode(t, res.body)
+	secondID, _ := second["id"].(string)
+	if secondID == "" || secondID == firstID {
+		t.Fatalf("replace draft ids = %v", second)
+	}
+	if fake.emailSnapshot(firstID) != nil {
+		t.Error("replaced draft was not retired")
+	}
+	replaced := fake.emailSnapshot(secondID)
+	if replaced == nil || replaced.Subject != "完成" || replaced.ToEmail != "bob@example.com" {
+		t.Fatalf("replaced draft = %+v", replaced)
+	}
+	if len(replaced.Attachments) != 1 || replaced.Attachments[0].BlobID != "blob-1" {
+		t.Errorf("replaced draft attachments = %+v", replaced.Attachments)
+	}
+
+	// Only drafts may be deleted through the draft endpoint.
+	inbox := &fakeEmail{ID: "mail-inbox", ThreadID: "t-inbox", MailboxID: "inbox", Keywords: map[string]bool{}}
+	fake.addEmail(inbox)
+	res = env.do(t, http.MethodDelete, "/api/mail/webmail/drafts/mail-inbox", "", nil)
+	if res.status != http.StatusBadRequest {
+		t.Fatalf("delete non-draft status = %d, want 400 (body %s)", res.status, res.body)
+	}
+	if fake.emailSnapshot("mail-inbox") == nil {
+		t.Error("non-draft email was destroyed")
+	}
+
+	res = env.do(t, http.MethodDelete, "/api/mail/webmail/drafts/"+secondID, "", nil)
+	if res.status != http.StatusOK {
+		t.Fatalf("delete draft status = %d, body %s", res.status, res.body)
+	}
+	if fake.emailSnapshot(secondID) != nil {
+		t.Error("deleted draft still exists")
+	}
+
+	// Sending from a saved draft retires that draft after submission.
+	res = env.do(t, http.MethodPost, "/api/mail/webmail/drafts",
+		`{"subject":"待发送","text":"发送我"}`, nil)
+	if res.status != http.StatusOK {
+		t.Fatalf("create send draft status = %d, body %s", res.status, res.body)
+	}
+	sendDraftID, _ := decode(t, res.body)["id"].(string)
+	res = env.do(t, http.MethodPost, "/api/mail/webmail/send",
+		fmt.Sprintf(`{"requestId":"draft-send-0001","draftId":%q,"to":[{"email":"bob@example.com"}],
+			"subject":"待发送","text":"发送我"}`, sendDraftID), nil)
+	if res.status != http.StatusOK {
+		t.Fatalf("send from draft status = %d, body %s", res.status, res.body)
+	}
+	if fake.emailSnapshot(sendDraftID) != nil {
+		t.Error("sent-from draft was not retired")
+	}
+
+	// Invalid recipient input is rejected before any engine write.
+	res = env.do(t, http.MethodPost, "/api/mail/webmail/drafts",
+		`{"to":[{"email":"not-an-email"}],"subject":"x","text":"x"}`, nil)
+	if res.status != http.StatusBadRequest {
+		t.Fatalf("invalid draft recipient status = %d, want 400 (body %s)", res.status, res.body)
+	}
+}
+
 func TestWebmailAttachmentProxy(t *testing.T) {
 	pool := requireDatabase(t)
 	suffix := randomSuffix(t)

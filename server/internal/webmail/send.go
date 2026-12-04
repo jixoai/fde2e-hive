@@ -249,6 +249,15 @@ func (s *Service) doSend(ctx context.Context, mb *mail.Mailbox, req SendRequest,
 		result.Sent = true
 	}
 
+	// A composer draft saved earlier is a separate Email created by
+	// POST /drafts. Once the submission exists the old snapshot must not stay
+	// in Drafts as a duplicate. Best-effort: the message is already sent.
+	if oldID := strings.TrimSpace(req.DraftID); oldID != "" && oldID != emailID {
+		if err := s.destroyDraft(ctx, mb.Address, account.AccountID, draftID, oldID); err != nil {
+			s.log.Warn("webmail: retire sent draft failed", "draft", oldID, "error", err)
+		}
+	}
+
 	s.auditSend(ctx, mb, req, actor, result)
 	return result, sendOutcome{accountID: account.AccountID, emailID: emailID, draftID: draftID, sentID: sentID}, nil
 }
@@ -263,6 +272,11 @@ type parsedRecipients struct {
 func (s *Service) validateSendRequest(mb *mail.Mailbox, req SendRequest) (*parsedRecipients, error) {
 	if req.AccountID != "" || req.Address != "" {
 		return nil, Invalidf("accountId", "不接受客户端指定账号或邮箱地址")
+	}
+	if draftID := strings.TrimSpace(req.DraftID); draftID != "" {
+		if err := ValidateID("draftId", draftID); err != nil {
+			return nil, err
+		}
 	}
 	total := len(req.To) + len(req.Cc) + len(req.Bcc)
 	if total == 0 {

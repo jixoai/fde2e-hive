@@ -22,6 +22,7 @@ import { useDebouncedValue } from "@/lib/hooks";
 import {
   useMoveWebmailEmail,
   useWebmailEmails,
+  useWebmailEmail,
   useWebmailEvents,
   useWebmailIdentities,
   useWebmailMailboxes,
@@ -87,6 +88,13 @@ export function WebmailWorkspace() {
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [compose, setCompose] = useState<ComposeState | null>(null);
 
+  // Draft rows carry headers only; the composer needs the stored body and
+  // attachments, so load the full Email before mounting the dialog.
+  const composeDraftEmailId = compose?.mode === "draft" ? (compose.email?.id ?? null) : null;
+  const composeEmailQuery = useWebmailEmail(composeDraftEmailId, {
+    enabled: active && Boolean(composeDraftEmailId),
+  });
+
   const mailboxes = mailboxesQuery.data?.mailboxes ?? [];
   const identities = identitiesQuery.data ?? [];
   const selectedMailbox = mailboxes.find((mailbox) => mailbox.id === mailboxId) ?? null;
@@ -151,6 +159,12 @@ export function WebmailWorkspace() {
   const openCompose = (mode: ComposeMode, email: WebmailEmail | null = null) => {
     setCompose({ key: composeKey(mode, email), mode, email });
   };
+
+  useEffect(() => {
+    if (compose?.mode !== "draft" || !composeEmailQuery.isError) return;
+    toast.error("草稿加载失败", { description: composeEmailQuery.error.message });
+    setCompose(null);
+  }, [compose, composeEmailQuery.error, composeEmailQuery.isError]);
 
   const toggleSelected = (id: string) => {
     setSelectedIds((current) => {
@@ -362,12 +376,23 @@ export function WebmailWorkspace() {
     );
   }
 
-  const composeDraft = compose
-    ? buildComposeDraft({
-        mode: compose.mode,
-        email: compose.email,
-        selfAddress: sessionData.address,
-      })
+  const composeDraftDetail =
+    composeEmailQuery.data && composeEmailQuery.data.id === composeDraftEmailId
+      ? composeEmailQuery.data
+      : null;
+  const composeSource = compose?.mode === "draft" ? composeDraftDetail : (compose?.email ?? null);
+  const composeDraft =
+    compose && (compose.mode !== "draft" || composeSource)
+      ? buildComposeDraft({
+          mode: compose.mode,
+          email: composeSource,
+          selfAddress: sessionData.address,
+        })
+      : null;
+  const composeFromEmail =
+    compose?.mode === "draft" ? (composeSource?.from?.[0]?.email?.toLowerCase() ?? null) : null;
+  const composeIdentityId = composeFromEmail
+    ? (identities.find((identity) => identity.email.toLowerCase() === composeFromEmail)?.id ?? null)
     : null;
 
   const selectMailbox = (mailbox: WebmailMailbox) => {
@@ -449,7 +474,13 @@ export function WebmailWorkspace() {
           isFetchingNextPage={emailsQuery.isFetchingNextPage}
           indexing={emailsQuery.indexing}
           bulkPending={keywords.isPending || moveEmail.isPending}
-          onSelect={(email) => setSelectedId(email.id)}
+          onSelect={(email) => {
+            if (email.draft) {
+              openCompose("draft", email);
+              return;
+            }
+            setSelectedId(email.id);
+          }}
           onToggleSelected={toggleSelected}
           onToggleSelectAll={(ids) => setSelectedIds(new Set(ids))}
           onBulkAction={(action) => void runBulkAction(action)}
@@ -531,6 +562,8 @@ export function WebmailWorkspace() {
           draft={composeDraft}
           selfAddress={sessionData.address}
           identities={identities}
+          initialDraftId={compose.mode === "draft" ? (compose.email?.id ?? null) : null}
+          initialIdentityId={composeIdentityId}
           onOpenChange={(open) => {
             if (!open) setCompose(null);
           }}

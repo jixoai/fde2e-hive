@@ -16,7 +16,7 @@ import type {
 
 export const WEBMAIL_MAX_ATTACHMENT_BYTES = 50_000_000;
 
-export type ComposeMode = "new" | "reply" | "replyAll" | "forward";
+export type ComposeMode = "new" | "reply" | "replyAll" | "forward" | "draft";
 
 export type ComposeDraft = {
   mode: ComposeMode;
@@ -300,6 +300,24 @@ export function buildComposeDraft(options: {
       inReplyTo: null,
       references: [],
       attachments: [],
+    };
+  }
+
+  if (mode === "draft") {
+    return {
+      mode,
+      to: (email.to ?? []).map((address) => address.email).join(", "),
+      cc: (email.cc ?? []).map((address) => address.email).join(", "),
+      bcc: (email.bcc ?? []).map((address) => address.email).join(", "),
+      subject: email.subject ?? "",
+      // A saved draft already contains the signature (and any quote); do not
+      // re-insert either when reopening it.
+      text: email.textBody?.trim() || htmlToText(email.htmlBody ?? ""),
+      inReplyTo: email.inReplyTo ?? null,
+      references: email.references ?? [],
+      attachments: (email.attachments ?? []).filter(
+        (attachment) => attachment.disposition !== "inline",
+      ),
     };
   }
 

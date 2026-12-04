@@ -175,6 +175,7 @@ type AttachmentInput struct {
 type SendRequest struct {
 	RequestID   string            `json:"requestId,omitempty"`
 	IdentityID  string            `json:"identityId,omitempty"`
+	DraftID     string            `json:"draftId,omitempty" maxLength:"256" doc:"先前保存的草稿 id；发送成功后删除"`
 	To          []AddressInput    `json:"to,omitempty"`
 	Cc          []AddressInput    `json:"cc,omitempty"`
 	Bcc         []AddressInput    `json:"bcc,omitempty"`
@@ -189,6 +190,29 @@ type SendRequest struct {
 	// ignored.
 	AccountID string `json:"accountId,omitempty" doc:"不接受；账号由登录会话绑定"`
 	Address   string `json:"address,omitempty" doc:"不接受；邮箱地址由服务端解析"`
+}
+
+// DraftRequest is POST /api/mail/webmail/drafts. Recipients are optional:
+// a draft may be saved while the composer is still incomplete. When DraftID
+// is set the old draft is replaced (JMAP message content is immutable, so the
+// engine stores a new message and retires the previous one).
+type DraftRequest struct {
+	DraftID     string            `json:"draftId,omitempty" maxLength:"256" doc:"要替换的草稿 id；成功后删除"`
+	IdentityID  string            `json:"identityId,omitempty"`
+	To          []AddressInput    `json:"to,omitempty"`
+	Cc          []AddressInput    `json:"cc,omitempty"`
+	Bcc         []AddressInput    `json:"bcc,omitempty"`
+	Subject     string            `json:"subject,omitempty" maxLength:"1000"`
+	Text        string            `json:"text,omitempty"`
+	HTML        string            `json:"html,omitempty"`
+	Attachments []AttachmentInput `json:"attachments,omitempty"`
+}
+
+// DraftResult is the saved draft identity. savedAt is a server timestamp for
+// the composer's "last saved" affordance.
+type DraftResult struct {
+	ID      string `json:"id"`
+	SavedAt string `json:"savedAt"`
 }
 
 // DeliveryStatus is one recipient's SMTP delivery result.

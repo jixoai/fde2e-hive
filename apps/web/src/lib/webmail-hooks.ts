@@ -21,6 +21,8 @@ import {
   webmailApi,
   webmailEventsPath,
   WebmailApiError,
+  type WebmailDraftInput,
+  type WebmailDraftResult,
   type WebmailEmail,
   type WebmailEmailsResponse,
   type WebmailEmailSummary,
@@ -268,6 +270,33 @@ export function useSendWebmailEmail() {
     { input: WebmailSendInput; idempotencyKey: string }
   >({
     mutationFn: ({ input, idempotencyKey }) => webmailApi.send(input, { idempotencyKey }),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: webmailKeys.emailsRoot });
+      void queryClient.invalidateQueries({ queryKey: webmailKeys.mailboxes });
+    },
+  });
+}
+
+/**
+ * 草稿自动保存：BFF 每次写入新快照并删除旧 id，因此成功后会失效草稿列表
+ * 与文件夹计数；写信组件只在关闭/发送时使用返回的 id，不会因重渲染丢内容。
+ */
+export function useSaveWebmailDraft() {
+  const queryClient = useQueryClient();
+  return useMutation<WebmailDraftResult, Error, WebmailDraftInput>({
+    mutationFn: (input) => webmailApi.saveDraft(input),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: webmailKeys.emailsRoot });
+      void queryClient.invalidateQueries({ queryKey: webmailKeys.mailboxes });
+    },
+  });
+}
+
+/** 放弃空草稿或删除已保存草稿（仅草稿箱邮件可删）。 */
+export function useDeleteWebmailDraft() {
+  const queryClient = useQueryClient();
+  return useMutation<{ ok: true }, Error, string>({
+    mutationFn: (id) => webmailApi.deleteDraft(id),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: webmailKeys.emailsRoot });
       void queryClient.invalidateQueries({ queryKey: webmailKeys.mailboxes });

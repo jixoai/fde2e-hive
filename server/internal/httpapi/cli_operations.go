@@ -191,6 +191,8 @@ var cliOperations = map[string]cliOperation{
 	"webmail-email-keywords":     browser(reasonWebmailBrowser),
 	"webmail-email-move":         browser(reasonWebmailBrowser),
 	"webmail-send":               browser(reasonWebmailBrowser),
+	"webmail-draft-save":         browser(reasonWebmailBrowser),
+	"webmail-draft-delete":       browser(reasonWebmailBrowser),
 	"webmail-attachments-upload": browser(reasonWebmailBrowser),
 	"webmail-attachment-get":     browser(reasonWebmailBrowser),
 	"webmail-events":             browser(reasonWebmailSSE),

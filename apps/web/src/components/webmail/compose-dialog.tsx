@@ -3,7 +3,7 @@
 // 发送链路（design.md §3）：附件先经 BFF 上传拿 blobId → BFF `Email/set` 草稿 +
 // `EmailSubmission/set` + 显式写 Sent。前端用幂等键防重复；失败保留收件人/正文/附件，
 // 可重试；成功后展示可追溯卡片（主题/收件人/提交 id）而不是只弹 toast。
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   CheckCircle2Icon,
   ChevronDownIcon,
@@ -38,6 +38,8 @@ import { Textarea } from "@/components/ui/textarea";
 import { formatBytes } from "@/lib/format";
 import {
   isWebmailApiError,
+  useDeleteWebmailDraft,
+  useSaveWebmailDraft,
   useSendWebmailEmail,
   useUploadWebmailAttachment,
   useWebmailRecipients,
@@ -46,6 +48,7 @@ import {
   newIdempotencyKey,
   type WebmailApiError,
   type WebmailAttachment,
+  type WebmailDraftInput,
   type WebmailIdentity,
   type WebmailSendInput,
   type WebmailSendResult,
@@ -55,6 +58,7 @@ import {
   buildComposeDraft,
   formatAddressList,
   invalidRecipients,
+  isValidEmail,
   parseRecipientList,
   WEBMAIL_MAX_ATTACHMENT_BYTES,
   type ComposeDraft,
@@ -88,6 +92,7 @@ const MODE_TITLE: Record<ComposeMode, string> = {
   reply: "回复",
   replyAll: "全部回复",
   forward: "转发",
+  draft: "草稿",
 };
 
 function smtpReplies(error: WebmailApiError): string[] {
@@ -106,6 +111,8 @@ export function ComposeDialog({
   draft,
   selfAddress,
   identities,
+  initialDraftId = null,
+  initialIdentityId = null,
   onOpenChange,
   onSent,
   onViewSent,
@@ -114,19 +121,30 @@ export function ComposeDialog({
   draft: ComposeDraft;
   selfAddress: string;
   identities: WebmailIdentity[];
+  /** 编辑草稿时传入草稿箱 Email id；首次保存会替换它 */
+  initialDraftId?: string | null;
+  /** 草稿原始发件身份；多身份时不回落到主身份 */
+  initialIdentityId?: string | null;
   onOpenChange: (open: boolean) => void;
   onSent?: (result: WebmailSendResult, input: WebmailSendInput) => void;
   onViewSent?: () => void;
 }) {
   const defaultIdentity =
-    identities.find((candidate) => candidate.email === selfAddress) ?? identities[0] ?? null;
+    identities.find((candidate) => candidate.id === initialIdentityId) ??
+    identities.find((candidate) => candidate.email === selfAddress) ??
+    identities[0] ??
+    null;
   const [identityId, setIdentityId] = useState(defaultIdentity?.id ?? "");
   const [mode, setMode] = useState<ComposeMode>(draft.mode);
   const [to, setTo] = useState(draft.to);
   const [cc, setCc] = useState(draft.cc);
   const [bcc, setBcc] = useState(draft.bcc);
   const [subject, setSubject] = useState(draft.subject);
-  const [text, setText] = useState(() => insertSignature(draft.text, signatureOf(defaultIdentity)));
+  const [text, setText] = useState(() =>
+    draft.mode === "draft"
+      ? draft.text
+      : insertSignature(draft.text, signatureOf(defaultIdentity)),
+  );
   const [showCopies, setShowCopies] = useState(Boolean(draft.cc || draft.bcc));
   const [attachments, setAttachments] = useState<WebmailAttachment[]>(draft.attachments);
   const [uploading, setUploading] = useState(false);
@@ -134,13 +152,146 @@ export function ComposeDialog({
   const [sendError, setSendError] = useState<SendFailure | null>(null);
   const [sent, setSent] = useState<WebmailSendResult | null>(null);
   const [idempotencyKey, setIdempotencyKey] = useState(() => newIdempotencyKey());
+  const [, setDraftId] = useState<string | null>(initialDraftId);
+  const [draftStatus, setDraftStatus] = useState<"idle" | "saving" | "saved" | "error">("idle");
+  const [draftSavedAt, setDraftSavedAt] = useState<Date | null>(null);
+  const [dirty, setDirty] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
+  const draftIdRef = useRef<string | null>(initialDraftId);
+  const savedFingerprintRef = useRef("");
+  const saveChainRef = useRef<Promise<boolean>>(Promise.resolve(true));
   const send = useSendWebmailEmail();
+  const saveDraft = useSaveWebmailDraft();
+  const deleteDraft = useDeleteWebmailDraft();
   const upload = useUploadWebmailAttachment();
   const recentRecipients = useWebmailRecipients(open, 20).data ?? [];
 
   const identity = identities.find((candidate) => candidate.id === identityId) ?? defaultIdentity;
   const totalAttachmentBytes = attachments.reduce((sum, attachment) => sum + attachment.size, 0);
+
+  const validTo = parseRecipientList(to).filter(isValidEmail);
+  const validCc = parseRecipientList(cc).filter(isValidEmail);
+  const validBcc = parseRecipientList(bcc).filter(isValidEmail);
+  const signature = signatureOf(identity);
+  const bodyWithoutSignature = stripSignature(text, signature).trim();
+  const meaningful =
+    validTo.length + validCc.length + validBcc.length > 0 ||
+    subject.trim() !== "" ||
+    bodyWithoutSignature !== "" ||
+    attachments.length > 0;
+  const fingerprint = JSON.stringify({
+    identityId: identity?.id ?? "",
+    to: validTo,
+    cc: validCc,
+    bcc: validBcc,
+    subject,
+    text,
+    attachments: attachments.map((attachment) => attachment.blobId),
+  });
+
+  // Refs let the queued save always read the newest composer state, even if
+  // several keystrokes land while a previous request is still in flight.
+  const draftInputRef = useRef<WebmailDraftInput>({
+    to: validTo,
+    subject,
+    text,
+  });
+  draftInputRef.current = {
+    draftId: draftIdRef.current ?? undefined,
+    identityId: identity?.id,
+    to: validTo,
+    cc: validCc.length > 0 ? validCc : undefined,
+    bcc: validBcc.length > 0 ? validBcc : undefined,
+    subject,
+    text,
+    attachments:
+      attachments.length > 0
+        ? attachments.map(({ blobId, name, type, size }) => ({ blobId, name, type, size }))
+        : undefined,
+  };
+  const meaningfulRef = useRef(meaningful);
+  meaningfulRef.current = meaningful;
+  const fingerprintRef = useRef(fingerprint);
+  fingerprintRef.current = fingerprint;
+  const saveRef = useRef(saveDraft.mutateAsync);
+  saveRef.current = saveDraft.mutateAsync;
+
+  const queueSave = (): Promise<boolean> => {
+    saveChainRef.current = saveChainRef.current.then(async () => {
+      const currentFingerprint = fingerprintRef.current;
+      // Signature-only edits and fully-empty composers never become drafts.
+      if (!meaningfulRef.current || currentFingerprint === savedFingerprintRef.current) {
+        return true;
+      }
+      setDraftStatus("saving");
+      try {
+        const result = await saveRef.current(draftInputRef.current);
+        draftIdRef.current = result.id;
+        setDraftId(result.id);
+        savedFingerprintRef.current = currentFingerprint;
+        setDraftStatus("saved");
+        setDraftSavedAt(new Date());
+        setDirty(false);
+        return true;
+      } catch (error) {
+        setDraftStatus("error");
+        toast.error("草稿保存失败", {
+          description:
+            error instanceof Error ? error.message : "网络异常；关闭写信前请重试。",
+        });
+        return false;
+      }
+    });
+    return saveChainRef.current;
+  };
+  const queueSaveRef = useRef(queueSave);
+  queueSaveRef.current = queueSave;
+
+  useEffect(() => {
+    if (!open || sent || send.isPending || uploading || !dirty || !meaningful) return;
+    const timer = window.setTimeout(() => {
+      void queueSaveRef.current();
+    }, 1500);
+    return () => window.clearTimeout(timer);
+  }, [fingerprint, open, sent, send.isPending, uploading, dirty, meaningful]);
+
+  const requestClose = async () => {
+    if (send.isPending) return;
+    if (sent) {
+      onOpenChange(false);
+      return;
+    }
+    if (!dirty) {
+      onOpenChange(false);
+      return;
+    }
+    if (!meaningful) {
+      const currentID = draftIdRef.current;
+      if (currentID) {
+        try {
+          await deleteDraft.mutateAsync(currentID);
+          draftIdRef.current = null;
+          setDraftId(null);
+        } catch {
+          // The draft stays in Drafts; the list still allows deleting it.
+        }
+      }
+      onOpenChange(false);
+      return;
+    }
+    const saved = await queueSaveRef.current();
+    if (!saved) return; // Keep the composer open so nothing is silently lost.
+    onOpenChange(false);
+  };
+
+  const saveAndClose = async () => {
+    if (send.isPending) return;
+    if (meaningful && dirty) {
+      const saved = await queueSaveRef.current();
+      if (!saved) return;
+    }
+    onOpenChange(false);
+  };
 
   const resetForNew = () => {
     const next = buildComposeDraft({ mode: "new", selfAddress });
@@ -156,6 +307,12 @@ export function ComposeDialog({
     setSendError(null);
     setSent(null);
     setIdempotencyKey(newIdempotencyKey());
+    draftIdRef.current = null;
+    setDraftId(null);
+    savedFingerprintRef.current = "";
+    setDraftStatus("idle");
+    setDraftSavedAt(null);
+    setDirty(false);
   };
 
   const switchIdentity = (nextID: string) => {
@@ -164,6 +321,7 @@ export function ComposeDialog({
       insertSignature(stripSignature(current, signatureOf(identity)), signatureOf(next)),
     );
     setIdentityId(nextID);
+    setDirty(true);
   };
 
   const handleFiles = async (files: FileList | null) => {
@@ -189,6 +347,7 @@ export function ComposeDialog({
     }
     if (uploaded.length > 0) {
       setAttachments((previous) => [...previous, ...uploaded]);
+      setDirty(true);
     }
     setUploading(false);
     if (fileRef.current) fileRef.current.value = "";
@@ -220,6 +379,7 @@ export function ComposeDialog({
 
     const input: WebmailSendInput = {
       identityId: identity?.id,
+      draftId: draftIdRef.current ?? undefined,
       to: toList,
       cc: ccList.length > 0 ? ccList : undefined,
       bcc: bccList.length > 0 ? bccList : undefined,
@@ -236,6 +396,11 @@ export function ComposeDialog({
     try {
       const result = await send.mutateAsync({ input, idempotencyKey });
       setSent(result);
+      // BFF retires the composer draft after a successful submission.
+      draftIdRef.current = null;
+      setDraftId(null);
+      savedFingerprintRef.current = fingerprintRef.current;
+      setDirty(false);
       setIdempotencyKey(newIdempotencyKey());
       if (result.sent === false) {
         // SMTP 已接收但 Sent 副本写入失败：不能让用户误以为整封没发出去。
@@ -270,8 +435,26 @@ export function ComposeDialog({
     }
   };
 
+  const draftLabel =
+    draftStatus === "saving"
+      ? "草稿保存中…"
+      : draftStatus === "error"
+        ? "草稿未保存"
+        : draftStatus === "saved" && draftSavedAt
+          ? `草稿已保存 ${draftSavedAt.toLocaleTimeString("zh-CN", {
+              hour: "2-digit",
+              minute: "2-digit",
+            })}`
+          : null;
+
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        if (next) onOpenChange(true);
+        else void requestClose();
+      }}
+    >
       <DialogContent
         showCloseButton={false}
         className="flex h-[min(640px,calc(100dvh-3rem))] w-[min(560px,calc(100vw-2rem))] max-w-[560px] flex-col gap-0 p-0 sm:top-auto sm:right-6 sm:bottom-6 sm:left-auto sm:max-w-[560px] sm:translate-x-0 sm:translate-y-0 max-sm:inset-0 max-sm:h-dvh max-sm:w-full max-sm:max-w-none max-sm:translate-x-0 max-sm:translate-y-0 max-sm:rounded-none"
@@ -320,7 +503,7 @@ export function ComposeDialog({
             size="icon-sm"
             className="ml-auto"
             aria-label="关闭写信"
-            onClick={() => onOpenChange(false)}
+            onClick={() => void requestClose()}
             disabled={send.isPending}
           >
             <XIcon />
@@ -376,7 +559,10 @@ export function ComposeDialog({
                 <Input
                   id="webmail-compose-to"
                   value={to}
-                  onChange={(event) => setTo(event.target.value)}
+                  onChange={(event) => {
+                    setTo(event.target.value);
+                    setDirty(true);
+                  }}
                   placeholder="name@example.com，多个地址用逗号分隔"
                   autoComplete="off"
                   inputMode="email"
@@ -412,7 +598,10 @@ export function ComposeDialog({
                     <Input
                       id="webmail-compose-cc"
                       value={cc}
-                      onChange={(event) => setCc(event.target.value)}
+                      onChange={(event) => {
+                        setCc(event.target.value);
+                        setDirty(true);
+                      }}
                       placeholder="cc@example.com"
                       autoComplete="off"
                       list="webmail-recipient-suggestions"
@@ -423,7 +612,10 @@ export function ComposeDialog({
                     <Input
                       id="webmail-compose-bcc"
                       value={bcc}
-                      onChange={(event) => setBcc(event.target.value)}
+                      onChange={(event) => {
+                        setBcc(event.target.value);
+                        setDirty(true);
+                      }}
                       placeholder="bcc@example.com"
                       autoComplete="off"
                       list="webmail-recipient-suggestions"
@@ -437,7 +629,10 @@ export function ComposeDialog({
                 <Input
                   id="webmail-compose-subject"
                   value={subject}
-                  onChange={(event) => setSubject(event.target.value)}
+                  onChange={(event) => {
+                    setSubject(event.target.value);
+                    setDirty(true);
+                  }}
                   placeholder="主题"
                   autoComplete="off"
                 />
@@ -450,7 +645,10 @@ export function ComposeDialog({
                 <Textarea
                   id="webmail-compose-body"
                   value={text}
-                  onChange={(event) => setText(event.target.value)}
+                  onChange={(event) => {
+                    setText(event.target.value);
+                    setDirty(true);
+                  }}
                   placeholder="写点什么…"
                   className="min-h-44 flex-1 resize-none"
                 />
@@ -471,14 +669,15 @@ export function ComposeDialog({
                         variant="ghost"
                         size="icon-xs"
                         aria-label={`移除附件 ${attachment.name}`}
-                        onClick={() =>
+                        onClick={() => {
                           setAttachments((previous) =>
                             previous.filter(
                               (item) =>
                                 !(item.blobId === attachment.blobId && item.name === attachment.name),
                             ),
-                          )
-                        }
+                          );
+                          setDirty(true);
+                        }}
                       >
                         <XIcon />
                       </Button>
@@ -547,8 +746,22 @@ export function ComposeDialog({
                     ? `${attachments.length} 个附件`
                     : "纯文本邮件"}
               </span>
+              {draftLabel ? (
+                <span className="hidden truncate text-xs text-muted-foreground sm:inline">
+                  {draftLabel}
+                </span>
+              ) : null}
               <Button
                 className="ml-auto"
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => void saveAndClose()}
+                disabled={saveDraft.isPending || send.isPending || uploading}
+              >
+                存草稿
+              </Button>
+              <Button
                 size="sm"
                 onClick={() => void handleSend()}
                 disabled={send.isPending || uploading}

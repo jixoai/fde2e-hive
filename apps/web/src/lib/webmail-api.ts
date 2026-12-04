@@ -96,6 +96,8 @@ export type WebmailEmailSummary = {
   unread?: boolean;
   /** 星标＝keywords 含 $flagged */
   starred?: boolean;
+  /** 草稿＝keywords 含 $draft；点击后直接打开写信继续编辑 */
+  draft?: boolean;
   /** 所在邮箱 id（可多邮箱；首版 UI 用第一个展示） */
   mailboxIds?: string[];
   /** 同会话邮件数（BFF 可选提供；列表用它做「会话」提示，不做聚合） */
@@ -202,9 +204,29 @@ export type WebmailSendInput = {
   subject: string;
   text: string;
   html?: string;
+  /** 来自草稿箱的旧快照；发送成功后由 BFF 删除，避免草稿与已发送重复 */
+  draftId?: string;
   inReplyTo?: string | null;
   references?: string[];
   attachments?: Array<Pick<WebmailAttachment, "blobId" | "name" | "type" | "size">>;
+};
+
+export type WebmailDraftInput = {
+  /** 替换既有草稿时传入；BFF 创建新快照后删除旧草稿 */
+  draftId?: string;
+  identityId?: string;
+  to: string[];
+  cc?: string[];
+  bcc?: string[];
+  subject: string;
+  text: string;
+  html?: string;
+  attachments?: Array<Pick<WebmailAttachment, "blobId" | "name" | "type" | "size">>;
+};
+
+export type WebmailDraftResult = {
+  id: string;
+  savedAt?: string;
 };
 
 export type WebmailSendResult = {
@@ -448,6 +470,7 @@ function normalizeSummary(item: unknown): WebmailEmailSummary | null {
   const mailboxIds = normalizeMailboxIds(raw.mailboxIds);
   const unread = asBoolean(raw.unread) ?? !keywords.$seen;
   const starred = asBoolean(raw.starred) ?? Boolean(keywords.$flagged);
+  const draft = asBoolean(raw.draft) ?? Boolean(keywords.$draft);
   const receivedAt =
     asString(raw.receivedAt) ?? asString(raw.sentAt) ?? asString(raw.createdAt) ?? "";
   return {
@@ -463,6 +486,7 @@ function normalizeSummary(item: unknown): WebmailEmailSummary | null {
     hasAttachment: asBoolean(raw.hasAttachment) ?? asArray(raw.attachments).length > 0,
     unread,
     starred,
+    draft,
     mailboxIds,
     threadCount: asNumber(raw.threadCount),
   };
@@ -706,6 +730,33 @@ export const webmailApi = {
       }),
     );
   },
+
+  saveDraft: async (input: WebmailDraftInput): Promise<WebmailDraftResult> => {
+    // The BFF replaces a draft by inserting a fresh snapshot and retiring the
+    // previous id; callers must keep the returned id for the next save.
+    const body = {
+      ...input,
+      draftId: input.draftId || undefined,
+      to: input.to.map((email) => ({ email })),
+      cc: input.cc?.map((email) => ({ email })),
+      bcc: input.bcc?.map((email) => ({ email })),
+    };
+    const payload = await webmailFetch<unknown>("/api/mail/webmail/drafts", {
+      method: "POST",
+      body: JSON.stringify(body),
+    });
+    const raw = asRecord(unwrap(payload, "draft")) ?? asRecord(payload) ?? {};
+    const id = asString(raw.id);
+    if (!id) {
+      throw new WebmailApiError(502, "E_WEBMAIL_BAD_PAYLOAD", "草稿保存响应缺少 id");
+    }
+    return { id, savedAt: asString(raw.savedAt) ?? undefined };
+  },
+
+  deleteDraft: (id: string): Promise<{ ok: true }> =>
+    webmailFetch<{ ok: true }>(`/api/mail/webmail/drafts/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    }),
 
   uploadAttachment: async (file: File): Promise<WebmailAttachment> => {
     // BFF 以裸字节流接收附件（避免 multipart 在内存中复制 50MB），文件名/类型走 query。

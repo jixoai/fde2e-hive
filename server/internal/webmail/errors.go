@@ -47,6 +47,8 @@ var (
 	ErrUpstream = errors.New("webmail: mail engine unavailable")
 	// ErrSendFailed means EmailSubmission/set refused the message.
 	ErrSendFailed = errors.New("webmail: submission failed")
+	// ErrDraftFailed means Email/set refused to store or retire a draft.
+	ErrDraftFailed = errors.New("webmail: draft save failed")
 	// ErrCannotCalculateChanges tells the events layer to fall back to a
 	// baseline snapshot because the client's state is no longer valid.
 	ErrCannotCalculateChanges = errors.New("webmail: cannot calculate changes")

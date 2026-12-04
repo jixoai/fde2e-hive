@@ -109,6 +109,29 @@ func registerWebmail(humaAPI huma.API, a *api) {
 	}, a.webmailSend)
 
 	huma.Register(humaAPI, huma.Operation{
+		OperationID:  "webmail-draft-save",
+		Method:       http.MethodPost,
+		Path:         "/api/mail/webmail/drafts",
+		Summary:      "Webmail 保存草稿",
+		Description:  "把写信快照写入草稿箱；带 draftId 时创建新快照再删除旧草稿（JMAP 正文不可变更）。收件人可为空。",
+		Tags:         []string{"mail", "webmail"},
+		Middlewares:  noStore,
+		MaxBodyBytes: webmail.MaxRequestBytes,
+		Errors:       []int{400, 401, 403, 404, 409, 413, 429, 502, 503},
+	}, a.webmailDraftSave)
+
+	huma.Register(humaAPI, huma.Operation{
+		OperationID: "webmail-draft-delete",
+		Method:      http.MethodDelete,
+		Path:        "/api/mail/webmail/drafts/{id}",
+		Summary:     "Webmail 删除草稿",
+		Description: "只删除草稿箱中的邮件；普通收件/已发送邮件会被拒绝。",
+		Tags:        []string{"mail", "webmail"},
+		Middlewares: noStore,
+		Errors:      []int{400, 401, 403, 404, 409, 502, 503},
+	}, a.webmailDraftDelete)
+
+	huma.Register(humaAPI, huma.Operation{
 		OperationID:  "webmail-attachments-upload",
 		Method:       http.MethodPost,
 		Path:         "/api/mail/webmail/attachments",
@@ -282,6 +305,18 @@ type webmailSendInput struct {
 
 type webmailSendOutput struct {
 	Body webmail.SendResult
+}
+
+type webmailDraftInput struct {
+	Body webmail.DraftRequest
+}
+
+type webmailDraftOutput struct {
+	Body webmail.DraftResult
+}
+
+type webmailDraftDeleteInput struct {
+	ID string `path:"id" maxLength:"256"`
 }
 
 type webmailUploadInput struct {
@@ -503,6 +538,35 @@ func (a *api) webmailSend(ctx context.Context, in *webmailSendInput) (*webmailSe
 		return nil, a.webmailError("webmail send", err)
 	}
 	return &webmailSendOutput{Body: *result}, nil
+}
+
+func (a *api) webmailDraftSave(ctx context.Context, in *webmailDraftInput) (*webmailDraftOutput, error) {
+	mb, apiErr := a.webmailMailbox(ctx)
+	if apiErr != nil {
+		return nil, apiErr
+	}
+	if apiErr, wait := a.webmailRateLimit(ctx, a.webmailDraftLimiter, "保存草稿"); apiErr != nil {
+		return nil, huma.ErrorWithHeaders(apiErr, http.Header{"Retry-After": {strconv.Itoa(int(wait.Seconds()))}})
+	}
+	result, err := a.webmail.SaveDraft(ctx, mb, in.Body)
+	if err != nil {
+		return nil, a.webmailError("webmail draft save", err)
+	}
+	return &webmailDraftOutput{Body: *result}, nil
+}
+
+func (a *api) webmailDraftDelete(ctx context.Context, in *webmailDraftDeleteInput) (*webmailOKOutput, error) {
+	mb, apiErr := a.webmailMailbox(ctx)
+	if apiErr != nil {
+		return nil, apiErr
+	}
+	if err := a.webmail.DeleteDraft(ctx, mb, in.ID); err != nil {
+		return nil, a.webmailError("webmail draft delete", err)
+	}
+	return &webmailOKOutput{Body: struct {
+		OK      bool   `json:"ok"`
+		EmailID string `json:"emailId,omitempty"`
+	}{OK: true, EmailID: in.ID}}, nil
 }
 
 func (a *api) webmailRecipients(ctx context.Context, in *webmailRecipientsInput) (*webmailRecipientsOutput, error) {
@@ -835,6 +899,8 @@ func (a *api) webmailError(op string, err error) *apierr.Error {
 			WithAction("请联系管理员检查邮件引擎配置")
 	case errors.Is(err, webmail.ErrSendFailed):
 		return apierr.New(http.StatusBadGateway, apierr.CodeWebmailSendFailed, "邮件提交失败，请稍后重试")
+	case errors.Is(err, webmail.ErrDraftFailed):
+		return apierr.New(http.StatusBadGateway, apierr.CodeWebmailUpstream, "草稿保存失败，请稍后重试")
 	case errors.Is(err, webmail.ErrUpstream):
 		return apierr.New(http.StatusBadGateway, apierr.CodeWebmailUpstream, "邮件引擎暂时不可用，请稍后重试")
 	default:

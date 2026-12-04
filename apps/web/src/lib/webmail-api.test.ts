@@ -90,4 +90,39 @@ describe("webmailApi 与 BFF 契约", () => {
     expect(detail.inReplyTo).toBe("<m0@example.com>");
     expect(detail.remoteImages).toEqual({ blockedCount: 2, allowed: false });
   });
+
+  it("草稿列表按 $draft 标记；保存草稿走 /drafts 并返回新 id", async () => {
+    const list = normalizeEmails({
+      items: [
+        { id: "d1", keywords: { $draft: true }, receivedAt: "2026-12-04T00:00:00Z" },
+        { id: "e1", keywords: {}, receivedAt: "2026-12-04T00:00:00Z" },
+      ],
+    });
+    expect(list.emails[0].draft).toBe(true);
+    expect(list.emails[1].draft).toBe(false);
+
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(jsonResponse({ id: "d2", savedAt: "2026-12-04T03:00:00Z" }));
+    vi.stubGlobal("fetch", fetchMock);
+    const result = await webmailApi.saveDraft({
+      draftId: "d1",
+      to: ["alice@example.com"],
+      cc: ["bob@example.com"],
+      subject: "草稿",
+      text: "还在写",
+    });
+
+    const [path, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(path).toBe("/api/mail/webmail/drafts");
+    expect(init.method).toBe("POST");
+    expect(JSON.parse(String(init.body))).toMatchObject({
+      draftId: "d1",
+      to: [{ email: "alice@example.com" }],
+      cc: [{ email: "bob@example.com" }],
+      subject: "草稿",
+      text: "还在写",
+    });
+    expect(result).toEqual({ id: "d2", savedAt: "2026-12-04T03:00:00Z" });
+  });
 });
