@@ -67,6 +67,7 @@ type HealthStatus struct {
 	RelayError      string `json:"relayError,omitempty"`
 	PendingJobs     int    `json:"pendingJobs"`
 	FailedJobs      int    `json:"failedJobs"`
+	DailySendLimit  int    `json:"dailySendLimit"`
 }
 
 // CreateMailbox validates and inserts a pending mailbox + provision job.
@@ -1010,7 +1011,12 @@ func (s *Service) syncUsage(ctx context.Context) {
 
 // Health reports engine, DNS, relay and job state for the admin health page.
 func (s *Service) Health(ctx context.Context) HealthStatus {
-	status := HealthStatus{Enabled: s.Enabled(), RelayHost: s.cfg.RelayHost, RelayConfigured: s.cfg.RelayPassword != ""}
+	status := HealthStatus{
+		Enabled:         s.Enabled(),
+		RelayHost:       s.cfg.RelayHost,
+		RelayConfigured: s.cfg.RelayPassword != "",
+		DailySendLimit:  s.cfg.DailySendLimit,
+	}
 	if !s.Enabled() {
 		return status
 	}

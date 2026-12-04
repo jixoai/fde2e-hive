@@ -37,6 +37,7 @@ type Config struct {
 	AutoProvision     bool
 	DefaultQuotaBytes int64
 	MaxQuotaBytes     int64
+	DailySendLimit    int
 	WebmailURL        string
 }
 

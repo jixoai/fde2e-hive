@@ -127,6 +127,7 @@ func newAdminSetPasswordCmd() *cobra.Command {
 					AutoProvision:     cfg.Mail.AutoProvision,
 					DefaultQuotaBytes: cfg.Mail.DefaultQuotaBytes,
 					MaxQuotaBytes:     cfg.Mail.MaxQuotaBytes,
+					DailySendLimit:    cfg.Mail.DailySendLimit,
 					WebmailURL:        cfg.Mail.WebmailURL,
 				}
 				mailSvc := mail.New(pool, mailCfg, mail.NewStalwartEngine(mailCfg), logger)

@@ -76,7 +76,23 @@ func (s *Service) Send(ctx context.Context, mb *mail.Mailbox, req SendRequest, i
 		}
 	}
 
+	if err := s.reserveDailySend(ctx, mb); err != nil {
+		if errors.Is(err, ErrDailySendLimit) {
+			s.auditSendFailure(ctx, mb, req, actor, err)
+		}
+		s.sendMu.Lock()
+		entry.err = err
+		close(entry.done)
+		delete(s.sends, mapKey)
+		s.sendMu.Unlock()
+		return nil, err
+	}
+
 	result, outcome, err := s.doSend(ctx, mb, req, actor)
+	if err != nil {
+		// The submission was not accepted; give the reserved slot back.
+		s.releaseDailySend(ctx, mb)
+	}
 	s.sendMu.Lock()
 	if err != nil {
 		entry.err = err
@@ -672,6 +688,8 @@ func (s *Service) auditSendFailure(ctx context.Context, mb *mail.Mailbox, req Se
 		reason = "auth"
 	case errors.Is(cause, ErrUpstream):
 		reason = "upstream"
+	case errors.Is(cause, ErrDailySendLimit):
+		reason = "daily_limit"
 	}
 	meta := map[string]any{
 		"mailboxId":       mb.ID,

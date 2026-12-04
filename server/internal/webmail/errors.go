@@ -49,6 +49,8 @@ var (
 	ErrSendFailed = errors.New("webmail: submission failed")
 	// ErrDraftFailed means Email/set refused to store or retire a draft.
 	ErrDraftFailed = errors.New("webmail: draft save failed")
+	// ErrDailySendLimit means the mailbox exhausted its daily outbound quota.
+	ErrDailySendLimit = errors.New("webmail: daily send limit reached")
 	// ErrCannotCalculateChanges tells the events layer to fall back to a
 	// baseline snapshot because the client's state is no longer valid.
 	ErrCannotCalculateChanges = errors.New("webmail: cannot calculate changes")

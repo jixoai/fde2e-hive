@@ -150,6 +150,7 @@ func newServeCmd() *cobra.Command {
 				AutoProvision:     cfg.Mail.AutoProvision,
 				DefaultQuotaBytes: cfg.Mail.DefaultQuotaBytes,
 				MaxQuotaBytes:     cfg.Mail.MaxQuotaBytes,
+				DailySendLimit:    cfg.Mail.DailySendLimit,
 				WebmailURL:        cfg.Mail.WebmailURL,
 			}, nil, logger)
 			if mailSvc.Enabled() {

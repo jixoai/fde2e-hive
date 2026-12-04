@@ -649,6 +649,7 @@ export type MailHealth = {
   relayError?: string;
   pendingJobs: number;
   failedJobs: number;
+  dailySendLimit?: number;
 };
 
 // —— 端点 ——

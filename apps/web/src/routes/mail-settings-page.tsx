@@ -325,6 +325,8 @@ function MailContent({
   resetDisabled: boolean;
 }) {
   const status = toneFor("mailbox", mailbox.status);
+  const webmailSession = useWebmailSession();
+  const sendQuota = webmailSession.data?.sendQuota;
   const percent =
     mailbox.quotaBytes > 0
       ? Math.min(100, Math.round((mailbox.usedBytes / mailbox.quotaBytes) * 100))
@@ -401,6 +403,12 @@ function MailContent({
               已用 {formatBytes(mailbox.usedBytes)} / {formatBytes(mailbox.quotaBytes)}（{percent}%）
             </p>
           </div>
+          {sendQuota ? (
+            <p className="text-xs text-muted-foreground">
+              今日发送 {sendQuota.used} / {sendQuota.limit} 封，剩余 {sendQuota.remaining} 封；
+              UTC 00:00 重置。
+            </p>
+          ) : null}
           <p className="text-xs text-muted-foreground">
             {mailbox.passwordFollowsHive
               ? "邮箱密码与 Hive 登录密码同步"

@@ -2,8 +2,15 @@
 
 ## 1. 限额与授权
 
-- [ ] 1.1 出站日限额：每邮箱默认 200/日（`MAIL_DAILY_SEND_LIMIT` 可调），超额拒绝 + 审计 +
+- [x] 1.1 出站日限额：每邮箱默认 200/日（`MAIL_DAILY_SEND_LIMIT` 可调），超额拒绝 + 审计 +
   健康/自助页显示剩余
+  - 2026-12-04 已上线：migration 0022 `mail_daily_send`（address+UTC day 主键）；
+    发送前原子预占、提交失败释放；429 `E_WEBMAIL_SEND_LIMIT` + 审计 reason `daily_limit`；
+    `session.sendQuota` 返回 limit/used/remaining/resetsAt；/mail/settings 显示今日额度；
+    管理端健康卡显示部署级出站限额。
+  - 生产 E2E：额度 200 → 预置 200 后发送被 429 拒绝并显示「今日发送额度已用完」→
+    恢复后 remaining=200；设置页显示 0/200；审计行 reason=daily_limit 已落库。
+    提交失败释放额度由 Go 测试覆盖；Web 通知类型/文案测试补充。
 - [ ] 1.2 API Token scope：`mail:read` / `mail:admin`；管理/BFF 操作 `requireScope`；
   admin session 不被 scope 误伤
 - [ ] 1.3 创建/别名/重置管理端限流（按 admin + IP）；429 可读

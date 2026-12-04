@@ -3744,6 +3744,7 @@
               "E_WEBMAIL_INVALID",
               "E_WEBMAIL_TOO_LARGE",
               "E_WEBMAIL_RATE_LIMITED",
+              "E_WEBMAIL_SEND_LIMIT",
               "E_WEBMAIL_AUTH",
               "E_WEBMAIL_UPSTREAM",
               "E_WEBMAIL_SEND_FAILED"
@@ -3784,6 +3785,10 @@
       "HealthStatus": {
         "additionalProperties": false,
         "properties": {
+          "dailySendLimit": {
+            "format": "int64",
+            "type": "integer"
+          },
           "dmarcOk": {
             "type": "boolean"
           },
@@ -3834,7 +3839,8 @@
           "relayConfigured",
           "relayOk",
           "pendingJobs",
-          "failedJobs"
+          "failedJobs",
+          "dailySendLimit"
         ],
         "type": "object"
       },
@@ -5158,6 +5164,33 @@
         ],
         "type": "object"
       },
+      "SendQuota": {
+        "additionalProperties": false,
+        "properties": {
+          "limit": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "remaining": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "resetsAt": {
+            "type": "string"
+          },
+          "used": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "limit",
+          "used",
+          "remaining",
+          "resetsAt"
+        ],
+        "type": "object"
+      },
       "SendRequest": {
         "additionalProperties": false,
         "properties": {
@@ -5342,6 +5375,9 @@
               "type": "string"
             },
             "type": "object"
+          },
+          "sendQuota": {
+            "$ref": "#/components/schemas/SendQuota"
           },
           "status": {
             "type": "string"

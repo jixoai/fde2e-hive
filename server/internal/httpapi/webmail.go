@@ -1105,6 +1105,10 @@ func (a *api) webmailError(op string, err error) *apierr.Error {
 			WithAction("请联系管理员检查邮件引擎配置")
 	case errors.Is(err, webmail.ErrSendFailed):
 		return apierr.New(http.StatusBadGateway, apierr.CodeWebmailSendFailed, "邮件提交失败，请稍后重试")
+	case errors.Is(err, webmail.ErrDailySendLimit):
+		return apierr.New(http.StatusTooManyRequests, apierr.CodeWebmailSendLimit, "今日发送额度已用完").
+			WithHint("每邮箱每日出站限额，UTC 00:00 重置").
+			WithAction("请明天再试或联系管理员调整额度")
 	case errors.Is(err, webmail.ErrDraftFailed):
 		return apierr.New(http.StatusBadGateway, apierr.CodeWebmailUpstream, "草稿保存失败，请稍后重试")
 	case errors.Is(err, webmail.ErrUpstream):

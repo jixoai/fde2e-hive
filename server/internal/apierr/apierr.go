@@ -65,6 +65,7 @@ const (
 	CodeWebmailInvalid        Code = "E_WEBMAIL_INVALID"
 	CodeWebmailTooLarge       Code = "E_WEBMAIL_TOO_LARGE"
 	CodeWebmailRateLimited    Code = "E_WEBMAIL_RATE_LIMITED"
+	CodeWebmailSendLimit      Code = "E_WEBMAIL_SEND_LIMIT"
 	CodeWebmailAuth           Code = "E_WEBMAIL_AUTH"
 	CodeWebmailUpstream       Code = "E_WEBMAIL_UPSTREAM"
 	CodeWebmailSendFailed     Code = "E_WEBMAIL_SEND_FAILED"
@@ -103,6 +104,7 @@ var AllCodes = []Code{
 	CodeWebmailInvalid,
 	CodeWebmailTooLarge,
 	CodeWebmailRateLimited,
+	CodeWebmailSendLimit,
 	CodeWebmailAuth,
 	CodeWebmailUpstream,
 	CodeWebmailSendFailed,

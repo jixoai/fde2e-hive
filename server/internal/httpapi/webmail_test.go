@@ -512,6 +512,60 @@ func TestWebmailSendSentAndIdempotency(t *testing.T) {
 	}
 }
 
+func TestWebmailDailySendLimit(t *testing.T) {
+	pool := requireDatabase(t)
+	suffix := randomSuffix(t)
+	address := "dl" + suffix + "@fde2e.com"
+	fake := newFakeJMAP(t, address)
+	env := newWebmailEnvWithDailyLimit(t, pool, fake, 2)
+	accountID := seedAccount(t, pool, accountSeed{Username: "dl" + suffix, Password: "webmail password 123"})
+	seedWebmailMailbox(t, pool, accountID, address, "active")
+	grantCapability(t, pool, accountID, "mail.basic", nil)
+	loginOK(t, env, "dl"+suffix, "webmail password 123")
+
+	body := func(requestID string) string {
+		return fmt.Sprintf(`{"requestId":%q,"to":[{"email":"bob@example.com"}],"subject":"limit","text":"hi"}`, requestID)
+	}
+
+	// A failed submission releases the reserved slot.
+	fake.setFailSubmission(true)
+	res := env.do(t, http.MethodPost, "/api/mail/webmail/send", body("limit-1"), nil)
+	if res.status != http.StatusBadGateway {
+		t.Fatalf("failed send status = %d, body %s", res.status, res.body)
+	}
+	fake.setFailSubmission(false)
+
+	for _, key := range []string{"limit-2", "limit-3"} {
+		res = env.do(t, http.MethodPost, "/api/mail/webmail/send", body(key), nil)
+		if res.status != http.StatusOK {
+			t.Fatalf("send %s status = %d, body %s", key, res.status, res.body)
+		}
+	}
+
+	res = env.do(t, http.MethodPost, "/api/mail/webmail/send", body("limit-4"), nil)
+	if res.status != http.StatusTooManyRequests {
+		t.Fatalf("over-limit status = %d, want 429 (body %s)", res.status, res.body)
+	}
+	if code := decode(t, res.body)["code"]; code != "E_WEBMAIL_SEND_LIMIT" {
+		t.Errorf("over-limit code = %v, want E_WEBMAIL_SEND_LIMIT", code)
+	}
+	if attempts, created := fake.submissionCounts(); created != 2 {
+		t.Fatalf("engine submissions = %d/%d, want 2 created (limit must block before engine)", attempts, created)
+	}
+
+	res = env.do(t, http.MethodGet, "/api/mail/webmail/session", "", nil)
+	if res.status != http.StatusOK {
+		t.Fatalf("session status = %d, body %s", res.status, res.body)
+	}
+	quota, _ := decode(t, res.body)["sendQuota"].(map[string]any)
+	if quota["limit"] != float64(2) || quota["used"] != float64(2) || quota["remaining"] != float64(0) {
+		t.Errorf("sendQuota = %v, want limit=2 used=2 remaining=0", quota)
+	}
+	if quota["resetsAt"] == "" {
+		t.Errorf("sendQuota resetsAt missing: %v", quota)
+	}
+}
+
 func TestWebmailDraftSaveReplaceDelete(t *testing.T) {
 	pool := requireDatabase(t)
 	suffix := randomSuffix(t)
@@ -992,6 +1046,24 @@ func newWebmailEnvWithPassword(t *testing.T, pool *pgxpool.Pool, fake *fakeJMAP,
 		AutoProvision:     true,
 		DefaultQuotaBytes: 512 << 20,
 		MaxQuotaBytes:     2 << 30,
+		WebmailURL:        "https://mail.fde2e.com",
+	}, newFakeMailEngine(), quietLogger())
+	return newTestEnv(t, pool, func(cfg *httpapi.Config) { cfg.Mail = svc })
+}
+
+func newWebmailEnvWithDailyLimit(t *testing.T, pool *pgxpool.Pool, fake *fakeJMAP, limit int) *testEnv {
+	t.Helper()
+	svc := mail.New(pool, mail.Config{
+		Enabled:           true,
+		EngineURL:         fake.server.URL,
+		AdminUser:         fake.adminUser,
+		AdminPassword:     fake.adminPassword,
+		Domain:            "fde2e.com",
+		Hostname:          "mail.fde2e.com",
+		AutoProvision:     true,
+		DefaultQuotaBytes: 512 << 20,
+		MaxQuotaBytes:     2 << 30,
+		DailySendLimit:    limit,
 		WebmailURL:        "https://mail.fde2e.com",
 	}, newFakeMailEngine(), quietLogger())
 	return newTestEnv(t, pool, func(cfg *httpapi.Config) { cfg.Mail = svc })

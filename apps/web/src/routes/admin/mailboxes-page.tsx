@@ -944,6 +944,9 @@ function MailHealthBar({ health }: { health: ReturnType<typeof useAdminMailHealt
           中继：{data.relayConfigured ? data.relayHost ?? "已配置" : "未配置"}
           {data.relayError ? `（${data.relayError}）` : data.relayOk ? "（连通）" : ""}
         </span>
+        <span className="text-muted-foreground">
+          出站限额：{data.dailySendLimit ? `${data.dailySendLimit} 封/日/邮箱` : "未启用"}
+        </span>
         <span className={data.failedJobs > 0 ? "text-destructive" : "text-muted-foreground"}>
           后台任务：待处理 {data.pendingJobs} / 失败 {data.failedJobs}
         </span>

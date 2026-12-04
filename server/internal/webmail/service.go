@@ -228,6 +228,7 @@ func (s *Service) SessionInfo(ctx context.Context, mb *mail.Mailbox) (*SessionIn
 		Status:      mb.Status,
 		FollowsHive: true,
 		Quota:       quota,
+		SendQuota:   s.sendQuota(ctx, mb),
 		Identity:    primary,
 		Roles:       mailboxRoles(mailboxes),
 		Capabilities: SessionCapabilities{

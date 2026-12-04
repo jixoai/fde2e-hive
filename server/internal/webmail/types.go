@@ -46,6 +46,15 @@ type Quota struct {
 	UsedPercent float64 `json:"usedPercent"`
 }
 
+// SendQuota is the per-mailbox daily outbound budget. Limit=0 means the
+// deployment disabled the cap and the field is omitted from SessionInfo.
+type SendQuota struct {
+	Limit     int    `json:"limit"`
+	Used      int    `json:"used"`
+	Remaining int    `json:"remaining"`
+	ResetsAt  string `json:"resetsAt"`
+}
+
 // Identity is one JMAP identity (account-local id; never a global identifier).
 type Identity struct {
 	ID            string         `json:"id"`
@@ -74,6 +83,7 @@ type SessionInfo struct {
 	Status       string              `json:"status"`
 	FollowsHive  bool                `json:"followsHive"`
 	Quota        *Quota              `json:"quota,omitempty"`
+	SendQuota    *SendQuota          `json:"sendQuota,omitempty"`
 	Identity     Identity            `json:"identity"`
 	Roles        map[string]string   `json:"roles"`
 	Capabilities SessionCapabilities `json:"capabilities"`

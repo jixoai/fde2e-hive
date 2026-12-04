@@ -125,6 +125,7 @@ type Mail struct {
 	AutoProvision     bool
 	DefaultQuotaBytes int64
 	MaxQuotaBytes     int64
+	DailySendLimit    int
 	WebmailURL        string
 
 	// System mail (login codes / password resets). From is the visible sender
@@ -245,6 +246,7 @@ func LoadFrom(lookup func(key string) (string, bool)) (*Config, error) {
 			AutoProvision:     r.boolean("MAIL_AUTO_PROVISION", true),
 			DefaultQuotaBytes: int64(r.intRange("MAIL_DEFAULT_QUOTA_BYTES", 536870912, 64<<20, 1<<40)),
 			MaxQuotaBytes:     int64(r.intRange("MAIL_MAX_QUOTA_BYTES", 2147483648, 64<<20, 1<<40)),
+			DailySendLimit:    r.intRange("MAIL_DAILY_SEND_LIMIT", 200, 0, 100000),
 			WebmailURL:        mailWebmail,
 
 			SystemFrom:         mailSystemFrom,

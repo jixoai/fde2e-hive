@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   normalizeEmail,
   normalizeEmails,
+  normalizeSession,
   webmailApi,
   webmailAttachmentUrl,
 } from "./webmail-api";
@@ -183,5 +184,20 @@ describe("webmailApi 与 BFF 契约", () => {
     expect(JSON.parse(String((fetchMock.mock.calls[3][1] as RequestInit).body))).toEqual({
       add: ["lb1"],
     });
+  });
+
+  it("会话：归一化每日发送额度；limit<=0 视为未启用", () => {
+    const session = normalizeSession({
+      address: "me@fde2e.com",
+      status: "active",
+      sendQuota: { limit: 200, used: 3, remaining: 197, resetsAt: "2026-12-05T00:00:00Z" },
+    });
+    expect(session.sendQuota).toEqual({
+      limit: 200,
+      used: 3,
+      remaining: 197,
+      resetsAt: "2026-12-05T00:00:00Z",
+    });
+    expect(normalizeSession({ address: "me@fde2e.com", sendQuota: { limit: 0 } }).sendQuota).toBeNull();
   });
 });

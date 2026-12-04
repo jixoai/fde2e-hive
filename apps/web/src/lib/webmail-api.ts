@@ -44,6 +44,14 @@ export type WebmailQuota = {
   limitBytes: number;
 };
 
+export type WebmailSendQuota = {
+  limit: number;
+  used: number;
+  remaining: number;
+  /** UTC 次日 00:00（RFC3339） */
+  resetsAt?: string | null;
+};
+
 export type WebmailCapabilities = {
   /** 可发送（Stalwart submission 可用） */
   send?: boolean;
@@ -61,6 +69,7 @@ export type WebmailSession = {
   /** true＝邮箱地址跟随 Hive 控制面账号（当前唯一形态） */
   followsHive: boolean;
   quota?: WebmailQuota | null;
+  sendQuota?: WebmailSendQuota | null;
   capabilities?: WebmailCapabilities | null;
 };
 
@@ -443,6 +452,20 @@ function normalizeQuota(raw: JsonRecord): WebmailQuota | null {
   return { usedBytes: Math.max(0, used), limitBytes: limit };
 }
 
+function normalizeSendQuota(raw: JsonRecord): WebmailSendQuota | null {
+  const quota = asRecord(raw.sendQuota);
+  if (!quota) return null;
+  const limit = asNumber(quota.limit) ?? 0;
+  if (limit <= 0) return null;
+  const used = Math.max(0, asNumber(quota.used) ?? 0);
+  return {
+    limit,
+    used,
+    remaining: Math.max(0, asNumber(quota.remaining) ?? limit - used),
+    resetsAt: asString(quota.resetsAt),
+  };
+}
+
 export function normalizeSession(payload: unknown): WebmailSession {
   const raw = asRecord(unwrap(payload, "session")) ?? {};
   const status = asString(raw.status);
@@ -456,6 +479,7 @@ export function normalizeSession(payload: unknown): WebmailSession {
         : "active",
     followsHive: asBoolean(raw.followsHive) ?? true,
     quota: normalizeQuota(raw),
+    sendQuota: normalizeSendQuota(raw),
     capabilities: capabilities
       ? {
           send: asBoolean(capabilities.send) ?? true,
