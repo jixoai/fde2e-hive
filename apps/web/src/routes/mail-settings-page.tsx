@@ -376,15 +376,6 @@ function MailSkeleton() {
       </Card>
       <Card>
         <CardHeader>
-          <Skeleton className="h-5 w-12" />
-          <Skeleton className="h-4 w-72 max-w-full" />
-        </CardHeader>
-        <CardContent>
-          <Skeleton className="h-10 w-full" />
-        </CardContent>
-      </Card>
-      <Card>
-        <CardHeader>
           <Skeleton className="h-5 w-20" />
           <Skeleton className="h-4 w-64 max-w-full" />
         </CardHeader>

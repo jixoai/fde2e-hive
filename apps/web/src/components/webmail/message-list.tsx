@@ -351,7 +351,7 @@ export function MessageList({
             onChange={(event) => onSearchChange(event.target.value)}
           />
           {search ? (
-            <InputGroupAddon align="inline-end">
+            <InputGroupAddon align="inline-end" className="max-md:py-0 pointer-coarse:py-0">
               <Button
                 variant="ghost"
                 size="icon-xs"
