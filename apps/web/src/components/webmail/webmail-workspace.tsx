@@ -3,7 +3,7 @@
 // 桌面三栏：邮箱侧栏 / 线程列表 / 阅读窗；<lg 收起邮箱侧栏（Sheet），<md 列表与阅读
 // 单栏切换。写信桌面右下浮动、移动全屏。五态：骨架（页面级）、无邮箱、pending/停用、
 // 列表/读信错误、成功（发送后卡片）；权限门在路由 `mail-page.tsx`。
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { MailIcon, PlusIcon } from "lucide-react";
 import { toast } from "sonner";
 
@@ -17,6 +17,7 @@ import {
 } from "@/components/ui/sheet";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { ApiError } from "@/lib/api";
+import { showNewMailNotification } from "@/lib/notifications";
 import { useDebouncedValue } from "@/lib/hooks";
 import {
   useMoveWebmailEmail,
@@ -135,6 +136,14 @@ export function WebmailWorkspace() {
     scope === "all"
       ? mailboxes.reduce((sum, mailbox) => sum + (mailbox.unreadEmails ?? 0), 0)
       : (selectedMailbox?.unreadEmails ?? 0);
+
+  const previousUnread = useRef<number | null>(null);
+  useEffect(() => {
+    const previous = previousUnread.current;
+    previousUnread.current = unreadCount;
+    if (previous === null || unreadCount <= previous) return;
+    showNewMailNotification({ mailboxName, count: unreadCount - previous });
+  }, [unreadCount, mailboxName]);
 
   const keywords = useSetWebmailKeywords();
   const moveEmail = useMoveWebmailEmail();

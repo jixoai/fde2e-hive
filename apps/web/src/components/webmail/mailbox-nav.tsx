@@ -2,8 +2,11 @@
 //
 // 结构：写邮件主操作 → 系统邮箱（role）→ 星标视图 → 自定义标签 → 配额/设置。
 // 全部用官方 Button/Badge/Progress 组合；品牌 teal 只出现在「选中/未读」与主操作。
+import { useState } from "react";
 import {
   ArchiveIcon,
+  BellIcon,
+  BellRingIcon,
   FileTextIcon,
   FolderIcon,
   InboxIcon,
@@ -22,6 +25,11 @@ import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
 import { Separator } from "@/components/ui/separator";
 import { formatBytes } from "@/lib/format";
+import {
+  notificationPermission,
+  notificationsSupported,
+  requestNotificationPermission,
+} from "@/lib/notifications";
 import type { WebmailMailbox, WebmailQuota } from "@/lib/webmail-api";
 import type { WebmailEmailFilter } from "@/lib/webmail-hooks";
 import { cn } from "@/lib/utils";
@@ -195,6 +203,7 @@ export function MailboxNav({
           </span>
         </div>
         <Progress value={percent} aria-label="邮箱配额使用率" />
+        <NotificationToggle />
         <Button
           variant="ghost"
           size="sm"
@@ -208,5 +217,38 @@ export function MailboxNav({
         </Button>
       </div>
     </div>
+  );
+}
+
+function NotificationToggle() {
+  const [permission, setPermission] = useState(notificationPermission);
+  if (!notificationsSupported()) return null;
+  if (permission === "granted") {
+    return (
+      <p className="flex items-center gap-2 px-2 text-xs text-muted-foreground">
+        <BellRingIcon className="size-3.5 text-success" />
+        桌面通知已开启
+      </p>
+    );
+  }
+  if (permission === "denied") {
+    return (
+      <p className="px-2 text-xs text-muted-foreground">
+        桌面通知已被浏览器阻止
+      </p>
+    );
+  }
+  return (
+    <Button
+      variant="ghost"
+      size="sm"
+      className="w-full justify-start text-muted-foreground"
+      onClick={() =>
+        void requestNotificationPermission().then((next) => setPermission(next))
+      }
+    >
+      <BellIcon className="size-4" />
+      开启桌面通知
+    </Button>
   );
 }
