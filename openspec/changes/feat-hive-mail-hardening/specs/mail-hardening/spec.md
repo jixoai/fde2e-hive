@@ -25,16 +25,22 @@
 
 ### Requirement: 管理端邮件写操作限流
 
-系统 SHALL 对管理端邮件写操作按管理员账号与客户端 IP 分桶限流。限流仅覆盖
-`adminCreateMailbox`、`adminCreateAlias`、`adminResetMailboxPassword` 三个写操作，
-读接口 MUST NOT 受该限流影响。管理员角色与 API Token scope 校验 MUST 先于额度扣减，
-未授权请求 MUST NOT 消耗任何管理员额度。超限 MUST 返回 429 与 `E_RATE_LIMITED`，并携带
-`Retry-After`（至少 1 秒），且请求 MUST NOT 产生数据库或邮件引擎写入。
+系统 SHALL 对以下三个管理端邮件写操作按管理员账号与客户端 IP 分桶限流：
+`POST /api/admin/mailboxes`（`admin-mailboxes-create`）、
+`POST /api/admin/mail-aliases`（`admin-mail-aliases-create`）、
+`POST /api/admin/mailboxes/{id}/reset-password`（`admin-mailboxes-password-reset`）。
+读接口 MUST NOT 受该限流影响。预算分组：创建邮箱与新增别名共享 30 次/60 秒（burst 30），
+密码重置独立 10 次/60 秒（burst 10），窗口为 60 秒；阈值当前为实现常量，后续可配置。
+管理员角色与 API Token scope 校验 MUST 先于额度扣减，未授权请求 MUST NOT 消耗任何管理员额度。
+超限 MUST 返回 429 与 `E_RATE_LIMITED`，并携带 `Retry-After`（至少 1 秒）；请求 MUST NOT
+产生邮箱/别名/凭据/审计等业务写入，或进入 mail domain/engine 写路径（认证中间件更新
+`api_tokens.last_used_at` 等通用访问记录不在此范围）。
 
 #### Scenario: 超限拒绝
 
 - **WHEN** 同一管理员从同一 IP 在窗口内超过创建/别名或密码重置的限额
-- **THEN** 返回 429 `E_RATE_LIMITED` 与 `Retry-After`；请求不产生数据库或邮件引擎写入
+- **THEN** 返回 429 `E_RATE_LIMITED` 与 `Retry-After`；请求不产生邮箱/别名/凭据/审计等
+  业务写入，也不进入 mail domain/engine 写路径
 
 #### Scenario: 不同管理员或 IP 互不影响
 

@@ -76,7 +76,7 @@ func registerAuth(humaAPI huma.API, a *api) {
 		Summary:     "用户名密码登录并建立会话",
 		Description: "校验 argon2id 密码凭证；成功时在同一事务中写入会话与 login.ok 审计，审计写入失败则整体回滚（fail-closed）。",
 		Tags:        []string{"auth"},
-		Errors:      []int{401, 403, 422, 500, 503},
+		Errors:      []int{401, 403, 422, 429, 500, 503},
 	}, a.login)
 
 	huma.Register(humaAPI, huma.Operation{

@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -440,19 +441,20 @@ func (a *api) mailResetOwnPassword(ctx context.Context, in *mailResetPasswordInp
 	if err := a.acquirePasswordVerify(ctx); err != nil {
 		return nil, passwordVerifyBusyError("密码校验繁忙，请稍后再试")
 	}
+	// releaseSlot is idempotent and deferred so every early return or panic
+	// frees the single argon2 slot. The explicit call after VerifyPassword
+	// releases it before the mailbox lookup/engine write/audit below.
+	var releaseOnce sync.Once
+	releaseSlot := func() { releaseOnce.Do(func() { <-a.passwordVerify }) }
+	defer releaseSlot()
 	if allowed, _ := a.mail.BeginPasswordAttempt(snap.AccountID); !allowed {
-		<-a.passwordVerify
 		return nil, apierr.New(http.StatusTooManyRequests, apierr.CodeRateLimited, "密码尝试次数过多").
 			WithHint("请稍后重试或联系管理员重置").WithAction("稍后再试")
 	}
 	verified := false
 	defer func() { a.mail.FinishPasswordAttempt(snap.AccountID, verified) }()
-	// Defer the release inside the closure so every VerifyPassword return path
-	// frees the slot immediately, including a malformed stored hash.
-	valid, verifyErr := func() (bool, error) {
-		defer func() { <-a.passwordVerify }()
-		return auth.VerifyPassword(row.PasswordHash, in.Body.CurrentPassword)
-	}()
+	valid, verifyErr := auth.VerifyPassword(row.PasswordHash, in.Body.CurrentPassword)
+	releaseSlot()
 	if verifyErr != nil || !valid {
 		return nil, apierr.New(http.StatusUnauthorized, apierr.CodeInvalidCredentials, "当前密码不正确")
 	}
