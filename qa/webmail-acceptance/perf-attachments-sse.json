@@ -1,0 +1,45 @@
+{
+  "capturedAt": "2026-12-04T03:10:00Z",
+  "target": "https://hive.fde2e.com",
+  "method": "curl over SSH SOCKS5 (real TLS + production BFF), admin browser session",
+  "list": {
+    "endpoint": "GET /api/mail/webmail/emails?limit=25",
+    "status": 200,
+    "ttfbMs": 344,
+    "totalMs": 345,
+    "bytes": 6817
+  },
+  "attachment": {
+    "sizeBytes": 1048576,
+    "upload": {
+      "endpoint": "POST /api/mail/webmail/attachments?name=perf-1mb.bin&type=application/octet-stream",
+      "status": 200,
+      "ttfbMs": 1332,
+      "totalMs": 1332,
+      "bytesUp": 1048576
+    },
+    "download": {
+      "endpoint": "GET /api/mail/webmail/attachments?blobId=...&name=perf-1mb.bin",
+      "status": 200,
+      "ttfbMs": 663,
+      "totalMs": 952,
+      "bytesDown": 1048576
+    }
+  },
+  "sse": {
+    "endpoint": "GET /api/mail/webmail/events",
+    "connect1TtfbMs": 240,
+    "connect2TtfbMs": 450,
+    "bytesBefore3sTimeout": 1144,
+    "retryHintMs": 3000,
+    "note": "两次连续连接均 200 并收到 ready/changes 帧；第二次即重连握手，客户端按 retry:3000 退避"
+  },
+  "memory": {
+    "apiMiB": 10.04,
+    "dataplaneMiB": 4.95,
+    "frpsMiB": 7.06,
+    "pgMiB": 42.84,
+    "stalwartMiB": 90.51,
+    "hostAvailableMiB": 742
+  }
+}

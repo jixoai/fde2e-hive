@@ -1,0 +1,50 @@
+[
+  {
+    "theme": "light",
+    "width": 1440,
+    "listMs": 1041,
+    "paints": {
+      "first-paint": 224,
+      "first-contentful-paint": 240
+    },
+    "scrollWidth": 1440,
+    "clientWidth": 1440,
+    "file": "qa/webmail-acceptance/shots/webmail-1440-light.png"
+  },
+  {
+    "theme": "light",
+    "width": 390,
+    "listMs": 875,
+    "paints": {
+      "first-paint": 64,
+      "first-contentful-paint": 84
+    },
+    "scrollWidth": 390,
+    "clientWidth": 390,
+    "file": "qa/webmail-acceptance/shots/webmail-390-light.png"
+  },
+  {
+    "theme": "dark",
+    "width": 1440,
+    "listMs": 887,
+    "paints": {
+      "first-paint": 80,
+      "first-contentful-paint": 100
+    },
+    "scrollWidth": 1440,
+    "clientWidth": 1440,
+    "file": "qa/webmail-acceptance/shots/webmail-1440-dark.png"
+  },
+  {
+    "theme": "dark",
+    "width": 390,
+    "listMs": 871,
+    "paints": {
+      "first-paint": 60,
+      "first-contentful-paint": 84
+    },
+    "scrollWidth": 390,
+    "clientWidth": 390,
+    "file": "qa/webmail-acceptance/shots/webmail-390-dark.png"
+  }
+]

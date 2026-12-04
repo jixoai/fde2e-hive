@@ -49,7 +49,10 @@
   - 生产 smoke：`j` 选中行从 hiveowner 邮件切到登录验证码邮件；`r` 打开已填收件人的回复；
     `/` 聚焦搜索框。Web 544 tests、typecheck、lint、build 全绿。
   - 待补：联系人/最近收件人、桌面通知、快捷键帮助面板（渐进披露）。
-- [ ] 3.3 alpha 子域验收（1440 已走查；390 截图待补）；1440/390 截图；P0/P1=0
+- [x] 3.3 验收：production cutover 取代 alpha 子域；1440/390 × 亮/暗 4 张截图；P0/P1=0
+  - 2026-12-04 生产复测：FCP 84–240ms、列表 871–1041ms、390/1440 无横向溢出；
+    批量选择框/移动端布局无裁剪。报告 https://hive.fde2e.com/webmail-acceptance/report.html
+    证据：`qa/webmail-acceptance/`（metrics + report + shots）。
 - [x] 3.4 `mail.fde2e.com` 切换/跳转；SnappyMail 停用与回滚开关
 - [x] 3.5 真实收发/附件/搜索 E2E；报告；归档；部署
 
