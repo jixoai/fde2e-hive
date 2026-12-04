@@ -36,6 +36,7 @@ import { ComposeDialog } from "./compose-dialog";
 import { MailboxNav } from "./mailbox-nav";
 import { MessageList, type SearchScope, type WebmailBulkAction } from "./message-list";
 import { MessageReader, MessageReaderEmpty } from "./message-reader";
+import { KeyboardShortcutsDialog } from "./shortcuts-dialog";
 import {
   buildComposeDraft,
   findMailboxByRole,
@@ -86,6 +87,7 @@ export function WebmailWorkspace() {
   const [scope, setScope] = useState<SearchScope>("mailbox");
   const [filter, setFilter] = useState<WebmailEmailFilter>("all");
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [compose, setCompose] = useState<ComposeState | null>(null);
 
   // Draft rows carry headers only; the composer needs the stored body and
@@ -257,11 +259,15 @@ export function WebmailWorkspace() {
   };
 
   // Keyboard model (direction B absorbed into A): c compose, r reply, f forward,
-  // j/k move the reader, e archive, # trash, / focus search.
+  // j/k move the reader, e archive, # trash, / focus search. `?` belongs to the
+  // console-wide shortcut help (components/blocks/shortcut-help.tsx).
   useEffect(() => {
-    if (!active || compose) return;
+    if (!active || compose || shortcutsOpen) return;
     const handler = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;
+      // Any modal (this help, command palette, global shortcuts) owns keys
+      // while it is open.
+      if (document.querySelector('[role="dialog"]')) return;
       const target = event.target as HTMLElement | null;
       if (
         target &&
@@ -321,7 +327,7 @@ export function WebmailWorkspace() {
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
-  }, [active, compose, emails, selectedIndex, activeReader, mailboxes]);
+  }, [active, compose, emails, selectedIndex, activeReader, mailboxes, shortcutsOpen]);
 
   if (session.isPending) return <WebmailSkeleton />;
 
@@ -447,6 +453,7 @@ export function WebmailWorkspace() {
             setSelectedId(null);
           }}
           onCompose={() => openCompose("new")}
+          onShowShortcuts={() => setShortcutsOpen(true)}
         />
       </aside>
 
@@ -469,6 +476,7 @@ export function WebmailWorkspace() {
               setSelectedId(null);
             }}
             onCompose={() => openCompose("new")}
+          onShowShortcuts={() => setShortcutsOpen(true)}
             onNavigate={() => setMobileNavOpen(false)}
           />
         </SheetContent>
@@ -606,6 +614,8 @@ export function WebmailWorkspace() {
           }}
         />
       ) : null}
+
+      <KeyboardShortcutsDialog open={shortcutsOpen} onOpenChange={setShortcutsOpen} />
     </div>
   );
 }

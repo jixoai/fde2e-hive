@@ -10,6 +10,7 @@ import {
   FileTextIcon,
   FolderIcon,
   InboxIcon,
+  KeyboardIcon,
   PlusIcon,
   SendIcon,
   SettingsIcon,
@@ -99,6 +100,7 @@ export function MailboxNav({
   onSelectStarred,
   onCompose,
   onNavigate,
+  onShowShortcuts,
 }: {
   address: string;
   displayName?: string | null;
@@ -111,6 +113,7 @@ export function MailboxNav({
   onCompose: () => void;
   /** 移动端点击后关闭 Sheet；桌面端无需动作 */
   onNavigate?: () => void;
+  onShowShortcuts?: () => void;
 }) {
   const sorted = sortMailboxes(mailboxes);
   const system = sorted.filter((mailbox) => Boolean(mailbox.role));
@@ -204,6 +207,17 @@ export function MailboxNav({
         </div>
         <Progress value={percent} aria-label="邮箱配额使用率" />
         <NotificationToggle />
+        {onShowShortcuts ? (
+          <Button
+            variant="ghost"
+            size="sm"
+            className="w-full justify-start text-muted-foreground"
+            onClick={onShowShortcuts}
+          >
+            <KeyboardIcon className="size-4" />
+            快捷键
+          </Button>
+        ) : null}
         <Button
           variant="ghost"
           size="sm"
