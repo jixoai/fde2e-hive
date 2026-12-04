@@ -42,7 +42,14 @@
     多身份时显示发件身份选择器；发送携带 `identityId`。
   - 2026-12-04 签名编辑：`/mail/settings` 新增签名卡片，`PATCH /api/mail/webmail/identities/{id}`
     经 JMAP Identity/set 持久化；生产 E2E 保存 → 刷新仍在 → 清空恢复通过。
-  - 待补：草稿持久化、标签管理 UX。
+  - 2026-12-04 草稿持久化：写信 1.5s 防抖自动保存、关闭时落库、「存草稿」显式保存；
+    草稿箱行直接打开续写，收件人/主题/正文/附件原样恢复；发送成功后 BFF 删除旧草稿。
+    `POST /api/mail/webmail/drafts`（带 draftId 先建新快照再删旧）与
+    `DELETE /api/mail/webmail/drafts/{id}`（校验目标必须是草稿，普通邮件不可删）。
+    生产 E2E：自动保存 → 关闭 → 草稿箱出现 → 重开内容一致 → 修改后仍只有一行且为新正文
+    → 批量删除后列表不再出现。Go 全量/vet/spec/CLI 新鲜度、Web 554 tests、typecheck、
+    lint 0/0、build 全绿。
+  - 待补：标签管理 UX。
 - [ ] 3.2 联系人补全/最近收件人；通知/快捷键
   - 2026-12-04 最近收件人：`GET /api/mail/webmail/recipients?limit=20` 从「已发送」最近 50 封
     去重提取 To/Cc，写信收件人/抄送/密送输入接入原生 datalist 补全。
