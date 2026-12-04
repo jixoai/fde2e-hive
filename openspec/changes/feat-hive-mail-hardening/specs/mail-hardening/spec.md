@@ -23,33 +23,36 @@
 - **WHEN** 持有非邮件 scope 的 API Token 调用邮箱管理/BFF 写操作
 - **THEN** 返回 403；不产生数据变化
 
-### Requirement: 管理端邮件写操作限流
+### Requirement: 管理端邮件写操作限流范围与预算
 
 系统 SHALL 对以下三个管理端邮件写操作按管理员账号与客户端 IP 分桶限流：
 `POST /api/admin/mailboxes`（`admin-mailboxes-create`）、
 `POST /api/admin/mail-aliases`（`admin-mail-aliases-create`）、
 `POST /api/admin/mailboxes/{id}/reset-password`（`admin-mailboxes-password-reset`）。
-读接口 MUST NOT 受该限流影响。预算分组：创建邮箱与新增别名共享 30 次/60 秒（burst 30），
-密码重置独立 10 次/60 秒（burst 10），窗口为 60 秒；阈值当前为实现常量，后续可配置。
-管理员角色与 API Token scope 校验 MUST 先于额度扣减，未授权请求 MUST NOT 消耗任何管理员额度。
-超限 MUST 返回 429 与 `E_RATE_LIMITED`，并携带 `Retry-After`（至少 1 秒）；请求 MUST NOT
-产生邮箱/别名/凭据/审计等业务写入，或进入 mail domain/engine 写路径（认证中间件更新
-`api_tokens.last_used_at` 等通用访问记录不在此范围）。
-
-#### Scenario: 超限拒绝
-
-- **WHEN** 同一管理员从同一 IP 在窗口内超过创建/别名或密码重置的限额
-- **THEN** 返回 429 `E_RATE_LIMITED` 与 `Retry-After`；请求不产生邮箱/别名/凭据/审计等
-  业务写入，也不进入 mail domain/engine 写路径
+读接口 MUST NOT 受该限流影响。创建邮箱与新增别名共享 30 次/60 秒（burst 30），密码重置独立
+10 次/60 秒（burst 10），窗口 60 秒；阈值当前为实现常量，后续可配置。
 
 #### Scenario: 不同管理员或 IP 互不影响
 
 - **WHEN** 管理员 A 在 IP1 达到限额后，管理员 B 从 IP1 或管理员 A 从 IP2 发起同一操作
 - **THEN** 各自使用独立额度，不被 A 在 IP1 的超限影响
 
+### Requirement: 管理端邮件写操作限流拒绝与授权顺序
+
+管理员角色与 API Token scope 校验 MUST 先于额度扣减，未授权请求 MUST NOT 消耗任何管理员额度。
+超限 MUST 返回 429 与 `E_RATE_LIMITED`，并携带 `Retry-After`（至少 1 秒）；请求 MUST NOT
+产生邮箱/别名/凭据/审计等业务写入，或进入 mail domain/engine 写路径（认证中间件更新
+`api_tokens.last_used_at` 等通用访问记录不在此范围）。
+
+#### Scenario: 管理端写操作超限拒绝
+
+- **WHEN** 同一管理员从同一 IP 在窗口内超过创建/别名或密码重置的限额
+- **THEN** 返回 429 `E_RATE_LIMITED` 与 `Retry-After`；请求不产生邮箱/别名/凭据/审计等
+  业务写入，也不进入 mail domain/engine 写路径
+
 #### Scenario: 未授权请求不消耗额度
 
-- **WHEN** 非管理员账号，或缺少 `mail:admin` scope 的 API Token 调用上述写操作
+- **WHEN** 非管理员账号，或缺少 `mail:admin` scope 的 API Token 调用上述三个管理端写操作
 - **THEN** 返回 403，且不扣减任何管理员额度
 
 ### Requirement: 运行时隔离与并发保护
