@@ -99,9 +99,14 @@ describe("PermissionPicker · 组头与三态", () => {
 
     fireEvent.click(within(domains).getByRole("checkbox", { name: "查看域名" }));
     expect(tri()).toHaveAttribute("aria-checked", "mixed");
+    /* 部分选中必须显示混合态（横杠），而不是全选勾。 */
+    expect(tri()).toHaveAttribute("data-indeterminate");
+    const mixedIndicator = tri().querySelector('[data-slot="checkbox-indicator"]');
+    expect(mixedIndicator?.innerHTML).toContain("group-data-[indeterminate]:block");
 
     fireEvent.click(tri());
     expect(tri()).toHaveAttribute("aria-checked", "true");
+    expect(tri()).not.toHaveAttribute("data-indeterminate");
     expect(within(group("域名")).getByText("已选 3/3")).toBeInTheDocument();
   });
 

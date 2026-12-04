@@ -36,6 +36,10 @@ const health = {
   pendingJobs: 0,
   failedJobs: 0,
   mxHost: "mail.fde2e.com",
+  memoryAllocBytes: 128 * 1024 * 1024,
+  memorySysBytes: 160 * 1024 * 1024,
+  memoryLimitBytes: 512 * 1024 * 1024,
+  memoryWarning: false,
 };
 
 function adminMe() {
@@ -60,6 +64,61 @@ describe("AdminMailboxesPage", () => {
     expect(await screen.findByText("alice@fde2e.com")).toBeInTheDocument();
     expect(await screen.findByText("引擎正常")).toBeInTheDocument();
     expect(screen.getByText(/MX：mail\.fde2e\.com/)).toBeInTheDocument();
+    expect(screen.getByText("内存：128 MiB / 512 MiB")).toBeInTheDocument();
+  });
+
+  it("健康条：内存字段缺失时不显示占位值", async () => {
+    mountApi((url) => {
+      if (url === "/api/auth/me") return json(adminMe());
+      if (url.startsWith("/api/admin/mailboxes?")) {
+        return json({ total: 1, page: 1, pageSize: 20, items: [makeMailbox()] });
+      }
+      if (url === "/api/admin/mail/health") {
+        return json({
+          enabled: true,
+          engineOk: true,
+          spfOk: true,
+          dmarcOk: true,
+          relayConfigured: false,
+          pendingJobs: 0,
+          failedJobs: 0,
+          mxHost: "mail.fde2e.com",
+        });
+      }
+      if (url.startsWith("/api/admin/accounts?")) {
+        return json({ total: 0, page: 1, pageSize: 100, items: [] });
+      }
+      return json({ code: "E_NOT_FOUND", message: "not found" }, 404);
+    });
+    renderPage(<AdminMailboxesPage />, { route: "/mailboxes", isAdmin: true });
+
+    expect(await screen.findByText("引擎正常")).toBeInTheDocument();
+    expect(screen.queryByText(/内存：/)).toBeNull();
+  });
+
+  it("健康条：内存告警用 destructive 样式", async () => {
+    mountApi((url) => {
+      if (url === "/api/auth/me") return json(adminMe());
+      if (url.startsWith("/api/admin/mailboxes?")) {
+        return json({ total: 1, page: 1, pageSize: 20, items: [makeMailbox()] });
+      }
+      if (url === "/api/admin/mail/health") {
+        return json({
+          ...health,
+          memoryAllocBytes: 500 * 1024 * 1024,
+          memoryLimitBytes: 512 * 1024 * 1024,
+          memoryWarning: true,
+        });
+      }
+      if (url.startsWith("/api/admin/accounts?")) {
+        return json({ total: 0, page: 1, pageSize: 100, items: [] });
+      }
+      return json({ code: "E_NOT_FOUND", message: "not found" }, 404);
+    });
+    renderPage(<AdminMailboxesPage />, { route: "/mailboxes", isAdmin: true });
+
+    const memory = await screen.findByText("内存：500 MiB / 512 MiB（接近上限）");
+    expect(memory.closest("span")).toHaveClass("text-destructive");
   });
 
   it("空态：引导开通第一个邮箱", async () => {

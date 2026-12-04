@@ -65,7 +65,7 @@ function MailboxButton({
       type="button"
       variant="ghost"
       className={cn(
-        "h-9 w-full justify-start gap-2.5 px-2.5 font-normal",
+        "h-9 max-md:h-11 pointer-coarse:h-11 w-full justify-start gap-2.5 px-2.5 font-normal",
         active && "bg-brand-500/10 text-brand-700 hover:bg-brand-500/15 dark:text-brand-400",
       )}
       aria-current={active ? "page" : undefined}
@@ -138,7 +138,7 @@ export function MailboxNav({
         </div>
       </div>
 
-      <Button className="w-full justify-start" onClick={onCompose}>
+      <Button className="w-full justify-start max-md:h-11 pointer-coarse:h-11" onClick={onCompose}>
         <PlusIcon data-icon="inline-start" />
         写邮件
       </Button>
@@ -199,19 +199,26 @@ export function MailboxNav({
 
       <Separator />
       <div className="flex flex-col gap-1.5 px-1">
-        <div className="flex items-center justify-between text-xs text-muted-foreground">
+        <div className="flex flex-wrap items-center justify-between gap-x-2 text-xs text-muted-foreground">
           <span>邮箱配额</span>
           <span className="font-mono">
-            {quota ? `${formatBytes(quota.usedBytes)} / ${formatBytes(quota.limitBytes)}` : "—"}
+            {quota
+              ? `${formatBytes(quota.usedBytes)} / ${formatBytes(quota.limitBytes)} · ${percent}%`
+              : "—"}
           </span>
         </div>
-        <Progress value={percent} aria-label="邮箱配额使用率" />
+        <Progress
+          value={percent}
+          aria-label="邮箱配额使用率"
+          aria-valuetext={`${percent}%`}
+          className="[&_[data-slot=progress-indicator]]:min-w-1"
+        />
         <NotificationToggle />
         {onShowShortcuts ? (
           <Button
             variant="ghost"
             size="sm"
-            className="w-full justify-start text-muted-foreground"
+            className="w-full justify-start text-muted-foreground max-md:h-11 pointer-coarse:h-11"
             onClick={onShowShortcuts}
           >
             <KeyboardIcon className="size-4" />
@@ -221,7 +228,7 @@ export function MailboxNav({
         <Button
           variant="ghost"
           size="sm"
-          className="mt-1 w-full justify-start text-muted-foreground"
+          className="mt-1 w-full justify-start text-muted-foreground max-md:h-11 pointer-coarse:h-11"
           render={<Link to="/mail/settings" />}
           nativeButton={false}
         >
@@ -256,7 +263,7 @@ function NotificationToggle() {
     <Button
       variant="ghost"
       size="sm"
-      className="w-full justify-start text-muted-foreground"
+      className="w-full justify-start text-muted-foreground max-md:h-11 pointer-coarse:h-11"
       onClick={() =>
         void requestNotificationPermission().then((next) => setPermission(next))
       }

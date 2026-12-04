@@ -62,6 +62,7 @@ import {
   isValidEmail,
   parseRecipientList,
   WEBMAIL_MAX_ATTACHMENT_BYTES,
+  webmailErrorMessage,
   type ComposeDraft,
   type ComposeMode,
 } from "./webmail-utils";
@@ -253,8 +254,10 @@ export function ComposeDialog({
       } catch (error) {
         setDraftStatus("error");
         toast.error("草稿保存失败", {
-          description:
-            error instanceof Error ? error.message : "网络异常；关闭写信前请重试。",
+          description: webmailErrorMessage(
+            error,
+            "网络异常，草稿未能保存；关闭前请重试。",
+          ),
         });
         return false;
       }
@@ -359,7 +362,9 @@ export function ComposeDialog({
         uploaded.push(attachment);
         total += attachment.size;
       } catch (error) {
-        setAttachmentError(error instanceof Error ? error.message : "附件上传失败，请重试。");
+        setAttachmentError(
+          webmailErrorMessage(error, "附件上传失败，请重试。"),
+        );
       }
     }
     if (uploaded.length > 0) {
@@ -497,7 +502,7 @@ export function ComposeDialog({
                 <SelectTrigger
                   size="sm"
                   aria-label="发件身份"
-                  className="border-none bg-transparent font-mono"
+                  className="border-none bg-transparent font-mono max-md:h-11 pointer-coarse:h-11"
                 >
                   <SelectValue />
                 </SelectTrigger>
@@ -518,7 +523,7 @@ export function ComposeDialog({
           <Button
             variant="ghost"
             size="icon-sm"
-            className="ml-auto"
+            className="ml-auto max-md:size-11 pointer-coarse:size-11"
             aria-label="关闭写信"
             onClick={() => void requestClose()}
             disabled={send.isPending}
@@ -558,11 +563,20 @@ export function ComposeDialog({
             </dl>
             <div className="flex flex-wrap items-center justify-center gap-2">
               {onViewSent ? (
-                <Button variant="outline" onClick={onViewSent}>
+                <Button
+                  variant="outline"
+                  className="max-md:h-11 pointer-coarse:h-11"
+                  onClick={onViewSent}
+                >
                   查看已发送
                 </Button>
               ) : null}
-              <Button onClick={resetForNew}>再写一封</Button>
+              <Button
+                className="max-md:h-11 pointer-coarse:h-11"
+                onClick={resetForNew}
+              >
+                再写一封
+              </Button>
             </div>
           </div>
         ) : (
@@ -580,6 +594,7 @@ export function ComposeDialog({
                     setTo(event.target.value);
                     setDirty(true);
                   }}
+                  className="max-md:h-11 pointer-coarse:h-11"
                   placeholder="name@example.com，多个地址用逗号分隔"
                   autoComplete="off"
                   inputMode="email"
@@ -598,7 +613,7 @@ export function ComposeDialog({
                 type="button"
                 variant="ghost"
                 size="xs"
-                className="self-start text-muted-foreground"
+                className="max-md:h-11 pointer-coarse:h-11 self-start text-muted-foreground"
                 aria-expanded={showCopies}
                 onClick={() => setShowCopies((value) => !value)}
               >
@@ -619,6 +634,7 @@ export function ComposeDialog({
                         setCc(event.target.value);
                         setDirty(true);
                       }}
+                      className="max-md:h-11 pointer-coarse:h-11"
                       placeholder="cc@example.com"
                       autoComplete="off"
                       list="webmail-recipient-suggestions"
@@ -633,6 +649,7 @@ export function ComposeDialog({
                         setBcc(event.target.value);
                         setDirty(true);
                       }}
+                      className="max-md:h-11 pointer-coarse:h-11"
                       placeholder="bcc@example.com"
                       autoComplete="off"
                       list="webmail-recipient-suggestions"
@@ -650,6 +667,7 @@ export function ComposeDialog({
                     setSubject(event.target.value);
                     setDirty(true);
                   }}
+                  className="max-md:h-11 pointer-coarse:h-11"
                   placeholder="主题"
                   autoComplete="off"
                 />
@@ -685,6 +703,7 @@ export function ComposeDialog({
                         type="button"
                         variant="ghost"
                         size="icon-xs"
+                        className="max-md:size-9"
                         aria-label={`移除附件 ${attachment.name}`}
                         onClick={() => {
                           setAttachments((previous) =>
@@ -719,7 +738,7 @@ export function ComposeDialog({
                   <SendIcon />
                   <AlertTitle>发送失败</AlertTitle>
                   <AlertDescription>
-                    <p>{sendError.message}</p>
+                    <p>{webmailErrorMessage(sendError, "邮件发送失败，请稍后重试。")}</p>
                     {sendError.code ? (
                       <p className="font-mono text-xs">错误码：{sendError.code}</p>
                     ) : null}
@@ -750,13 +769,14 @@ export function ComposeDialog({
                 type="button"
                 variant="ghost"
                 size="icon-sm"
+                className="max-md:size-11 pointer-coarse:size-11"
                 aria-label="添加附件"
                 disabled={uploading || send.isPending}
                 onClick={() => fileRef.current?.click()}
               >
                 {uploading ? <Spinner className="size-4" /> : <PaperclipIcon />}
               </Button>
-              <span className="text-xs text-muted-foreground">
+              <span className="min-w-0 truncate text-xs text-muted-foreground">
                 {uploading
                   ? "附件上传中…"
                   : attachments.length > 0
@@ -769,7 +789,7 @@ export function ComposeDialog({
                 </span>
               ) : null}
               <Button
-                className="ml-auto"
+                className="ml-auto max-md:h-11 pointer-coarse:h-11 max-md:px-4 pointer-coarse:px-4"
                 type="button"
                 variant="ghost"
                 size="sm"
@@ -780,6 +800,7 @@ export function ComposeDialog({
               </Button>
               <Button
                 size="sm"
+                className="max-md:h-11 pointer-coarse:h-11 max-md:px-4 pointer-coarse:px-4"
                 onClick={() => void handleSend()}
                 disabled={send.isPending || uploading}
               >

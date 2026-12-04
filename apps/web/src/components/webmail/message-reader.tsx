@@ -73,7 +73,11 @@ import {
   senderLabel,
   senderOf,
   subjectOrPlaceholder,
+  webmailErrorMessage,
 } from "./webmail-utils";
+
+/** 窄屏/触控指针下图标按钮至少 44×44 CSS px；桌面保持原有密度。 */
+const TOUCH_ICON = "max-md:size-11 pointer-coarse:size-11";
 
 export function MessageReaderEmpty() {
   return (
@@ -88,20 +92,29 @@ export function MessageReaderEmpty() {
   );
 }
 
-function ReaderSkeleton() {
+export function MessageReaderSkeleton() {
   return (
     <div className="flex h-full flex-col gap-4 p-5" aria-busy="true" aria-label="正在加载邮件">
-      <div className="flex gap-2">
-        <Skeleton className="size-8" />
-        <Skeleton className="size-8" />
-        <Skeleton className="size-8" />
+      <div className="flex items-center gap-0.5 border-b pb-1.5">
+        {Array.from({ length: 5 }, (_, index) => (
+          <Skeleton key={index} className="size-7" />
+        ))}
+        <div className="ml-auto flex items-center gap-1">
+          <Skeleton className="mr-1 h-3 w-9" />
+          <Skeleton className="size-7" />
+          <Skeleton className="size-7" />
+        </div>
       </div>
-      <Skeleton className="mt-2 h-7 w-3/4" />
+      <Skeleton className="h-7 w-3/4" />
       <div className="flex items-center gap-3">
         <Skeleton className="size-10 rounded-full" />
-        <div className="flex flex-col gap-1.5">
+        <div className="flex flex-1 flex-col gap-1.5">
           <Skeleton className="h-4 w-40" />
           <Skeleton className="h-3 w-56" />
+        </div>
+        <div className="flex flex-col items-end gap-1">
+          <Skeleton className="h-3 w-16" />
+          <Skeleton className="h-3 w-12" />
         </div>
       </div>
       <Separator />
@@ -109,6 +122,10 @@ function ReaderSkeleton() {
         {Array.from({ length: 8 }, (_, index) => (
           <Skeleton key={index} className={index === 7 ? "h-3 w-2/3" : "h-3.5 w-full"} />
         ))}
+      </div>
+      <div className="flex gap-2 border-t pt-4">
+        <Skeleton className="h-8 w-16" />
+        <Skeleton className="h-8 w-16" />
       </div>
     </div>
   );
@@ -127,7 +144,11 @@ function AttachmentRow({ attachment }: { attachment: WebmailAttachment }) {
         </ItemDescription>
       </ItemContent>
       <a
-        className={buttonVariants({ variant: "ghost", size: "icon-sm" })}
+        className={buttonVariants({
+          variant: "ghost",
+          size: "icon-sm",
+          className: TOUCH_ICON,
+        })}
         aria-label={`下载附件 ${attachment.name}`}
         href={webmailAttachmentUrl(attachment.blobId, attachment.name)}
         download={attachment.name}
@@ -161,6 +182,7 @@ function EmailHeader({
         <Button
           variant="ghost"
           size="icon-sm"
+          className={TOUCH_ICON}
           aria-label={starred ? "取消星标" : "星标"}
           aria-pressed={starred}
           onClick={onToggleStar}
@@ -301,13 +323,13 @@ export function MessageReader({
     );
   };
 
-  if (isPending) return <ReaderSkeleton />;
+  if (isPending) return <MessageReaderSkeleton />;
   if (isError || !email) {
     return (
       <div className="flex h-full items-center justify-center p-6">
         <ErrorState
           title="这封邮件加载失败"
-          message={error?.message ?? "邮件服务暂时没有响应"}
+          message={webmailErrorMessage(error, "邮件服务暂时没有响应，请稍后重试")}
           hint="邮件仍在邮箱里；可以重试，或返回列表选择其它邮件。"
           code={error && "code" in error ? String(error.code) : null}
           onRetry={() => void refetch()}
@@ -325,9 +347,15 @@ export function MessageReader({
 
   return (
     <div className="flex h-full min-h-0 flex-col" aria-label="邮件阅读窗">
-      <div className="flex items-center gap-0.5 border-b px-2 py-1.5">
+      <div className="flex flex-wrap items-center gap-0.5 border-b px-2 py-1.5">
         {onBack ? (
-          <Button variant="ghost" size="icon-sm" aria-label="返回邮件列表" className="md:hidden" onClick={onBack}>
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            className={cn(TOUCH_ICON, "md:hidden")}
+            aria-label="返回邮件列表"
+            onClick={onBack}
+          >
             <ChevronLeftIcon />
           </Button>
         ) : null}
@@ -335,6 +363,7 @@ export function MessageReader({
           <Button
             variant="ghost"
             size="icon-sm"
+            className={TOUCH_ICON}
             aria-label={`归档到 ${archive.name}`}
             onClick={() => moveTo(archive)}
             disabled={move.isPending}
@@ -346,6 +375,7 @@ export function MessageReader({
           <Button
             variant="ghost"
             size="icon-sm"
+            className={TOUCH_ICON}
             aria-label={`删除到 ${trash.name}`}
             onClick={() => moveTo(trash)}
             disabled={move.isPending}
@@ -357,6 +387,7 @@ export function MessageReader({
         <Button
           variant="ghost"
           size="icon-sm"
+          className={TOUCH_ICON}
           aria-label={unread ? "标记为已读" : "标记为未读"}
           aria-pressed={unread}
           onClick={toggleUnread}
@@ -367,6 +398,7 @@ export function MessageReader({
         <Button
           variant="ghost"
           size="icon-sm"
+          className={TOUCH_ICON}
           aria-label={starred ? "取消星标" : "星标"}
           aria-pressed={starred}
           onClick={toggleStar}
@@ -376,7 +408,14 @@ export function MessageReader({
         </Button>
         <DropdownMenu>
           <DropdownMenuTrigger
-            render={<Button variant="ghost" size="icon-sm" aria-label="移动到其它邮箱" />}
+            render={
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                className={TOUCH_ICON}
+                aria-label="移动到其它邮箱"
+              />
+            }
           >
             <MoreHorizontalIcon />
           </DropdownMenuTrigger>
@@ -418,6 +457,7 @@ export function MessageReader({
           <Button
             variant="ghost"
             size="icon-sm"
+            className={TOUCH_ICON}
             aria-label="上一封"
             onClick={onPrevious}
             disabled={!hasPrevious}
@@ -427,6 +467,7 @@ export function MessageReader({
           <Button
             variant="ghost"
             size="icon-sm"
+            className={TOUCH_ICON}
             aria-label="下一封"
             onClick={onNext}
             disabled={!hasNext}
@@ -468,11 +509,21 @@ export function MessageReader({
           ) : null}
 
           <div className="flex flex-wrap items-center gap-2 border-t pt-4">
-            <Button variant="outline" size="sm" onClick={() => onReply?.(email)}>
+            <Button
+              variant="outline"
+              size="sm"
+              className="max-md:h-11 pointer-coarse:h-11"
+              onClick={() => onReply?.(email)}
+            >
               <ReplyIcon data-icon="inline-start" />
               回复
             </Button>
-            <Button variant="ghost" size="sm" onClick={() => onForward?.(email)}>
+            <Button
+              variant="ghost"
+              size="sm"
+              className="max-md:h-11 pointer-coarse:h-11"
+              onClick={() => onForward?.(email)}
+            >
               <ForwardIcon data-icon="inline-start" />
               转发
             </Button>
@@ -524,7 +575,11 @@ export function MessageReader({
             </div>
           )}
           <DialogFooter>
-            <Button size="sm" onClick={() => setLabelsOpen(false)}>
+            <Button
+              size="sm"
+              className="max-md:h-11 pointer-coarse:h-11"
+              onClick={() => setLabelsOpen(false)}
+            >
               完成
             </Button>
           </DialogFooter>

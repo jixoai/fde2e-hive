@@ -7,6 +7,7 @@ import { differenceInCalendarDays, format, isToday, isYesterday } from "date-fns
 import { zhCN } from "date-fns/locale";
 
 import { formatDateTime } from "@/lib/format";
+import { humanizeErrorMessage } from "@/lib/errors";
 import type {
   WebmailAddress,
   WebmailAttachment,
@@ -370,4 +371,32 @@ export function buildComposeDraft(options: {
     references,
     attachments: [],
   };
+}
+
+/** Webmail 已知错误码的人话兜底：服务端已给中文时优先保留，否则用这里。 */
+const WEBMAIL_ERROR_COPY: Readonly<Record<string, string>> = {
+  E_WEBMAIL_NO_MAILBOX: "当前账号还没有工作邮箱；管理员开通后会自动出现。",
+  E_WEBMAIL_MAILBOX_NOT_FOUND: "这个邮箱文件夹不存在或已被删除，请刷新后重试。",
+  E_WEBMAIL_SEND_LIMIT: "今日发送额度已用完，UTC 00:00 重置后再试。",
+  E_WEBMAIL_SEND_FAILED: "邮件暂时无法提交，请稍后重试；草稿与附件已保留。",
+  E_WEBMAIL_UPSTREAM: "邮件服务暂时不可用，请稍后重试。",
+  E_WEBMAIL_BAD_PAYLOAD: "邮件服务返回的数据不完整，请重试；持续出现请联系管理员。",
+  E_WEBMAIL_ATTACHMENT_TOO_LARGE: "附件超过大小上限，请移除大文件或改用共享链接。",
+  E_RATE_LIMITED: "请求过于频繁，请稍后再试。",
+  E_FORBIDDEN: "当前账号没有执行此操作的权限；请联系管理员确认能力分配。",
+  E_UNAUTHENTICATED: "登录状态已失效，请重新登录后再试。",
+};
+
+/**
+ * Webmail 错误 → 一级视图人话。中文业务原句优先；英文原文、内部 slug 与
+ * `E_*` 码只应出现在「技术详情」/错误码折叠行，不直接当主文案。
+ */
+export function webmailErrorMessage(error: unknown, fallback: string): string {
+  const human = humanizeErrorMessage(error, "");
+  if (human) return human;
+  const code =
+    error && typeof error === "object" && "code" in error
+      ? String((error as { code?: unknown }).code ?? "")
+      : "";
+  return WEBMAIL_ERROR_COPY[code] ?? fallback;
 }

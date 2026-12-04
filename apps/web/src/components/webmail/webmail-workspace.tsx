@@ -35,12 +35,17 @@ import type { WebmailEmail, WebmailMailbox } from "@/lib/webmail-api";
 import { ComposeDialog } from "./compose-dialog";
 import { MailboxNav } from "./mailbox-nav";
 import { MessageList, type SearchScope, type WebmailBulkAction } from "./message-list";
-import { MessageReader, MessageReaderEmpty } from "./message-reader";
+import {
+  MessageReader,
+  MessageReaderEmpty,
+  MessageReaderSkeleton,
+} from "./message-reader";
 import { KeyboardShortcutsDialog } from "./shortcuts-dialog";
 import {
   buildComposeDraft,
   findMailboxByRole,
   mailboxDisplayName,
+  webmailErrorMessage,
   type ComposeMode,
 } from "./webmail-utils";
 import {
@@ -189,7 +194,12 @@ export function WebmailWorkspace() {
 
   useEffect(() => {
     if (compose?.mode !== "draft" || !composeEmailQuery.isError) return;
-    toast.error("草稿加载失败", { description: composeEmailQuery.error.message });
+    toast.error("草稿加载失败", {
+      description: webmailErrorMessage(
+        composeEmailQuery.error,
+        "草稿暂时无法打开，请稍后重试。",
+      ),
+    });
     setCompose(null);
   }, [compose, composeEmailQuery.error, composeEmailQuery.isError]);
 
@@ -239,7 +249,9 @@ export function WebmailWorkspace() {
       };
       toast.success(message[action]);
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "批量操作失败");
+      toast.error(
+        webmailErrorMessage(error, "批量操作失败，请稍后重试。"),
+      );
     }
   };
 
@@ -357,7 +369,7 @@ export function WebmailWorkspace() {
     }
     return (
       <WebmailLoadError
-        message={error.message}
+        message={webmailErrorMessage(error, "邮件服务暂时不可用，请稍后重试。")}
         code={code || null}
         onRetry={() => void session.refetch()}
       />
@@ -382,7 +394,10 @@ export function WebmailWorkspace() {
   if (mailboxesQuery.isError) {
     return (
       <WebmailLoadError
-        message={mailboxesQuery.error.message}
+        message={webmailErrorMessage(
+          mailboxesQuery.error,
+          "邮箱文件夹暂时无法加载，请稍后重试。",
+        )}
         code={errorCode(mailboxesQuery.error)}
         onRetry={() => void mailboxesQuery.refetch()}
       />
@@ -398,7 +413,11 @@ export function WebmailWorkspace() {
           description="邮件引擎刚刚初始化，或文件夹同步尚未完成。稍后重新检查；持续出现请联系管理员。"
           className="w-full max-w-xl"
           action={
-            <Button variant="outline" onClick={() => void mailboxesQuery.refetch()}>
+            <Button
+              variant="outline"
+              className="max-md:h-11 pointer-coarse:h-11"
+              onClick={() => void mailboxesQuery.refetch()}
+            >
               重新检查
             </Button>
           }
@@ -574,6 +593,8 @@ export function WebmailWorkspace() {
             hasNext={selectedIndex >= 0 && (selectedIndex < emails.length - 1 || emailsQuery.hasNextPage)}
             onClose={() => setSelectedId(null)}
           />
+        ) : emailsQuery.isPending ? (
+          <MessageReaderSkeleton />
         ) : (
           <MessageReaderEmpty />
         )}

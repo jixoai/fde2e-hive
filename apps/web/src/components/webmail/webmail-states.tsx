@@ -8,6 +8,7 @@ import { Link } from "react-router";
 import { EmptyState } from "@/components/blocks/empty-state";
 import { ErrorState } from "@/components/blocks/error-state";
 import { Button } from "@/components/ui/button";
+import { Separator } from "@/components/ui/separator";
 import { Skeleton } from "@/components/ui/skeleton";
 import type { WebmailAccountStatus } from "@/lib/webmail-api";
 
@@ -18,29 +19,48 @@ export function WebmailSkeleton() {
       aria-busy="true"
       aria-label="正在加载邮件"
     >
-      <aside className="hidden w-56 shrink-0 flex-col gap-3 border-r p-4 lg:flex">
-        <Skeleton className="h-9 w-full" />
-        <Skeleton className="mt-2 h-4 w-12" />
-        {Array.from({ length: 6 }, (_, index) => (
-          <Skeleton key={index} className="h-8 w-full" />
-        ))}
-        <div className="mt-auto flex flex-col gap-2">
-          <Skeleton className="h-3 w-full" />
-          <Skeleton className="h-2 w-full" />
+      <aside className="hidden w-56 shrink-0 flex-col gap-3 border-r p-3 lg:flex">
+        <div className="flex items-center gap-2 px-1">
+          <Skeleton className="size-7 rounded-full" />
+          <div className="flex min-w-0 flex-1 flex-col gap-1">
+            <Skeleton className="h-3.5 w-20" />
+            <Skeleton className="h-3 w-28" />
+          </div>
+        </div>
+        <Skeleton className="h-8 w-full" />
+        <div className="flex flex-col gap-2">
+          <Skeleton className="h-3 w-10" />
+          {Array.from({ length: 6 }, (_, index) => (
+            <Skeleton key={index} className="h-9 w-full" />
+          ))}
+        </div>
+        <div className="mt-auto flex flex-col gap-1.5">
+          <div className="flex items-center justify-between gap-2">
+            <Skeleton className="h-3 w-14" />
+            <Skeleton className="h-3 w-24" />
+          </div>
+          <Skeleton className="h-1 w-full rounded-full" />
+          <Skeleton className="h-7 w-full" />
+          <Skeleton className="h-7 w-full" />
         </div>
       </aside>
-      <section className="flex w-full min-w-0 flex-col gap-3 border-r p-4 md:w-90 md:shrink-0">
+      <section className="flex w-full min-w-0 flex-col gap-2.5 border-r p-3 md:w-90 md:shrink-0">
         <div className="flex items-center gap-2">
           <Skeleton className="h-6 w-24" />
           <Skeleton className="h-5 w-12 rounded-full" />
-          <Skeleton className="ml-auto h-8 w-8" />
+          <Skeleton className="ml-auto size-7" />
         </div>
-        <Skeleton className="h-8 w-full" />
-        <Skeleton className="h-7 w-44" />
+        <Skeleton className="h-9 w-full" />
+        <div className="flex items-center gap-2">
+          <Skeleton className="h-6 w-24" />
+          <Skeleton className="ml-auto h-3 w-20" />
+        </div>
+        <Skeleton className="h-8 w-40" />
         {Array.from({ length: 6 }, (_, index) => (
-          <div key={index} className="flex items-start gap-3 py-2">
-            <Skeleton className="size-9 shrink-0 rounded-full" />
-            <div className="flex flex-1 flex-col gap-1.5">
+          <div key={index} className="flex items-start gap-2.5 border-b border-border/60 py-2.5">
+            <Skeleton className="size-4 shrink-0 rounded-sm" />
+            <Skeleton className="size-8 shrink-0 rounded-full" />
+            <div className="flex min-w-0 flex-1 flex-col gap-1.5">
               <div className="flex items-center gap-2">
                 <Skeleton className="h-3.5 w-24" />
                 <Skeleton className="ml-auto h-3 w-10" />
@@ -48,27 +68,42 @@ export function WebmailSkeleton() {
               <Skeleton className="h-4 w-4/5" />
               <Skeleton className="h-3 w-full" />
             </div>
+            <Skeleton className="size-7 shrink-0 rounded-md" />
           </div>
         ))}
       </section>
       <section className="hidden min-w-0 flex-1 flex-col gap-4 p-6 md:flex">
-        <div className="flex gap-2">
-          <Skeleton className="size-8" />
-          <Skeleton className="size-8" />
-          <Skeleton className="size-8" />
+        <div className="flex items-center gap-0.5 border-b pb-1.5">
+          {Array.from({ length: 5 }, (_, index) => (
+            <Skeleton key={index} className="size-7" />
+          ))}
+          <div className="ml-auto flex items-center gap-1">
+            <Skeleton className="mr-1 h-3 w-9" />
+            <Skeleton className="size-7" />
+            <Skeleton className="size-7" />
+          </div>
         </div>
-        <Skeleton className="mt-2 h-7 w-3/4" />
+        <Skeleton className="h-7 w-3/4" />
         <div className="flex items-center gap-3">
           <Skeleton className="size-10 rounded-full" />
-          <div className="flex flex-col gap-1.5">
+          <div className="flex flex-1 flex-col gap-1.5">
             <Skeleton className="h-4 w-32" />
             <Skeleton className="h-3 w-48" />
           </div>
+          <div className="flex flex-col items-end gap-1">
+            <Skeleton className="h-3 w-16" />
+            <Skeleton className="h-3 w-12" />
+          </div>
         </div>
+        <Separator />
         <div className="flex flex-col gap-2.5">
           {Array.from({ length: 7 }, (_, index) => (
             <Skeleton key={index} className={index === 6 ? "h-3 w-2/3" : "h-3.5 w-full"} />
           ))}
+        </div>
+        <div className="flex gap-2 border-t pt-4">
+          <Skeleton className="h-8 w-16" />
+          <Skeleton className="h-8 w-16" />
         </div>
       </section>
       <span className="sr-only">正在同步邮箱与最近邮件…</span>
@@ -86,7 +121,11 @@ export function WebmailNoMailbox({ onRetry }: { onRetry?: () => void }) {
         className="w-full max-w-xl"
         action={
           onRetry ? (
-            <Button variant="outline" onClick={onRetry}>
+            <Button
+              variant="outline"
+              className="max-md:h-11 pointer-coarse:h-11"
+              onClick={onRetry}
+            >
               <RefreshCwIcon data-icon="inline-start" />
               重新检查
             </Button>
@@ -153,7 +192,11 @@ export function WebmailStatusScreen({
         }
         action={
           status === "pending" && onRetry ? (
-            <Button variant="outline" onClick={onRetry}>
+            <Button
+              variant="outline"
+              className="max-md:h-11 pointer-coarse:h-11"
+              onClick={onRetry}
+            >
               <RefreshCwIcon data-icon="inline-start" />
               重新检查
             </Button>

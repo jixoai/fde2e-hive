@@ -2,7 +2,7 @@
 import { describe, expect, it } from "vitest";
 
 import { ApiError } from "@/lib/api";
-import { errorInfo, errorMessage, type ErrorAction } from "@/lib/errors";
+import { errorInfo, errorMessage, humanizeErrorMessage, type ErrorAction } from "@/lib/errors";
 
 function apiError(
   status: number,
@@ -161,5 +161,40 @@ describe("errorMessage（既有调用签名兼容）", () => {
 
   it("网络错误返回网络文案", () => {
     expect(errorMessage(new Error("offline"))).toBe("网络异常，请稍后重试");
+  });
+});
+
+describe("humanizeErrorMessage（一级视图不泄露英文原文/错误码）", () => {
+  it("服务端中文原句优先保留", () => {
+    expect(
+      humanizeErrorMessage(
+        apiError(502, "E_WEBMAIL_UPSTREAM", "邮件服务暂时不可用，请稍后重试"),
+        "兜底",
+      ),
+    ).toBe("邮件服务暂时不可用，请稍后重试");
+  });
+
+  it("英文原文不上一级视图：已知业务码回退中文分型", () => {
+    expect(
+      humanizeErrorMessage(
+        apiError(502, "E_UNAVAILABLE", "upstream connect error or disconnect/reset"),
+        "兜底",
+      ),
+    ).toBe("服务暂时不可用，请稍后重试");
+  });
+
+  it("未知业务码 + 英文原文回退调用方兜底，错误码仍可由调用方放进技术详情", () => {
+    expect(
+      humanizeErrorMessage(
+        apiError(502, "E_SOMETHING_NEW", "upstream unavailable"),
+        "请稍后重试。",
+      ),
+    ).toBe("请稍后重试。");
+  });
+
+  it("普通 Error 的中文校验文案保留（不被网络兜底覆盖）", () => {
+    expect(humanizeErrorMessage(new Error("请至少填写一个收件人。"), "兜底")).toBe(
+      "请至少填写一个收件人。",
+    );
   });
 });

@@ -1176,7 +1176,7 @@ export function PermissionPicker({
                     }}
                   >
                     {/* 分组吸顶条 z-0：页内条不得盖住全站玻璃顶栏（z-10），但仍高于同容器静态行。 */}
-                    <div className="sticky top-0 z-0 flex items-center gap-2 bg-surface-card px-1 py-1.5">
+                    <div className="sticky top-0 z-0 flex items-center gap-2 border border-transparent bg-surface-card px-2 py-1.5">
                       <Checkbox
                         checked={stats.triState === "true"}
                         indeterminate={stats.triState === "mixed"}

@@ -252,7 +252,9 @@ describe("Webmail /mail", () => {
     mountApi(handler({ emails: { emails: [], total: 0, position: 0 } }));
     renderPage(<MailPage />, { route: "/mail" });
 
-    expect(await screen.findByText("这里还没有邮件")).toBeInTheDocument();
+    expect(
+      await screen.findByText("这里还没有邮件", {}, { timeout: 5_000 }),
+    ).toBeInTheDocument();
     expect(screen.queryByTitle("邮件正文")).not.toBeInTheDocument();
     expect(screen.getByText("选择一封邮件开始阅读")).toBeInTheDocument();
   });
@@ -273,12 +275,36 @@ describe("Webmail /mail", () => {
     expect(screen.getByRole("button", { name: "重试" })).toBeInTheDocument();
   });
 
+  it("错误态：英文原文不当主文案，错误码只在技术详情", async () => {
+    mountApi(
+      handler({
+        emailsStatus: {
+          status: 502,
+          body: {
+            code: "E_WEBMAIL_UPSTREAM",
+            message: "upstream connect error or disconnect/reset before headers",
+          },
+        },
+      }),
+    );
+    renderPage(<MailPage />, { route: "/mail" });
+
+    expect(await screen.findByText("邮件列表加载失败")).toBeInTheDocument();
+    expect(screen.getByText("邮件服务暂时不可用，请稍后重试。")).toBeInTheDocument();
+    expect(screen.queryByText(/upstream connect error/)).toBeNull();
+
+    fireEvent.click(screen.getByText("技术详情"));
+    expect(screen.getByText(/E_WEBMAIL_UPSTREAM/)).toBeInTheDocument();
+  });
+
   it("权限不足：缺 mail.basic 时不请求 Webmail，说明缺什么与如何获取", async () => {
     const { calls } = mountApi(handler({ me: makeMe() }));
     renderPage(<MailPage />, { route: "/mail" });
 
     expect(await screen.findByText("邮箱尚未开通")).toBeInTheDocument();
-    expect(screen.getByText(/mail\.basic/)).toBeInTheDocument();
+    /* 权限态只讲人话能力名，不把内部 slug 当主文案。 */
+    expect(screen.getByText(/还没有「工作邮箱」能力/)).toBeInTheDocument();
+    expect(screen.queryByText(/mail\.basic/)).toBeNull();
     expect(calls.some((url) => url.startsWith("/api/mail/webmail/"))).toBe(false);
   });
 

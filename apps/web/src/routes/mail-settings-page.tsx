@@ -66,6 +66,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
 import { ApiError, type Mailbox } from "@/lib/api";
 import { CapabilityGate, useCapabilities } from "@/lib/capability-gate";
+import { humanizeErrorMessage } from "@/lib/errors";
 import { formatBytes } from "@/lib/format";
 import { useMailMe, useResetMailPassword } from "@/lib/hooks";
 import type { WebmailMailbox } from "@/lib/webmail-api";
@@ -106,11 +107,22 @@ export function MailSettingsPage() {
         description="你的公司邮箱地址、配额与客户端设置。邮箱密码默认与 Hive 登录密码同步，也可设为独立密码。"
         actions={
           <div className="flex flex-wrap gap-2">
-            <Button variant="outline" size="sm" render={<Link to="/mail" />} nativeButton={false}>
+            <Button
+              variant="outline"
+              size="sm"
+              className="max-md:h-11 pointer-coarse:h-11"
+              render={<Link to="/mail" />}
+              nativeButton={false}
+            >
               <MailIcon data-icon="inline-start" />
               进入邮箱
             </Button>
-            <Button variant="outline" size="sm" onClick={() => void mail.refetch()}>
+            <Button
+              variant="outline"
+              size="sm"
+              className="max-md:h-11 pointer-coarse:h-11"
+              onClick={() => void mail.refetch()}
+            >
               <RefreshCwIcon data-icon="inline-start" />
               刷新
             </Button>
@@ -128,7 +140,11 @@ export function MailSettingsPage() {
               title="还没有工作邮箱"
               description="管理员开通后会自动出现在这里；开通通常几秒内完成。"
               action={
-                <Button variant="outline" onClick={() => void mail.refetch()}>
+                <Button
+                  variant="outline"
+                  className="max-md:h-11 pointer-coarse:h-11"
+                  onClick={() => void mail.refetch()}
+                >
                   重新检查
                 </Button>
               }
@@ -136,7 +152,10 @@ export function MailSettingsPage() {
           ) : (
             <ErrorState
               title="工作邮箱加载失败"
-              message={mail.error.message}
+              message={humanizeErrorMessage(
+                mail.error,
+                "工作邮箱信息暂时无法加载，请稍后重试。",
+              )}
               code={mail.error instanceof ApiError ? mail.error.code : null}
               onRetry={() => void mail.refetch()}
             />
@@ -249,7 +268,12 @@ export function MailSettingsPage() {
             </>
           ) : null}
           {reset.error ? (
-            <p className="text-sm text-destructive">{reset.error.message}</p>
+            <p className="text-sm text-destructive">
+              {humanizeErrorMessage(
+                reset.error,
+                "密码设置失败，请检查当前密码后重试。",
+              )}
+            </p>
           ) : null}
           <DialogFooter>
             <Button variant="outline" onClick={() => setResetOpen(false)}>
@@ -308,9 +332,51 @@ export function MailSettingsPage() {
 
 function MailSkeleton() {
   return (
-    <div className="flex flex-col gap-4">
-      <Skeleton className="h-32 w-full" />
-      <Skeleton className="h-40 w-full" />
+    <div
+      className="flex flex-col gap-4"
+      aria-busy="true"
+      aria-label="正在加载工作邮箱"
+    >
+      <Card>
+        <CardHeader>
+          <Skeleton className="h-5 w-56 max-w-full" />
+          <Skeleton className="h-4 w-72 max-w-full" />
+        </CardHeader>
+        <CardContent className="flex flex-col gap-3">
+          <div className="flex flex-wrap gap-2">
+            <Skeleton className="h-7 w-28" />
+            <Skeleton className="h-7 w-28" />
+            <Skeleton className="h-7 w-24" />
+          </div>
+          <Skeleton className="h-1 w-full rounded-full" />
+          <Skeleton className="h-3 w-56 max-w-full" />
+          <Skeleton className="h-3 w-40 max-w-full" />
+        </CardContent>
+      </Card>
+      <Card>
+        <CardHeader>
+          <Skeleton className="h-5 w-28" />
+          <Skeleton className="h-4 w-64 max-w-full" />
+        </CardHeader>
+        <CardContent className="grid gap-3 lg:grid-cols-2">
+          {Array.from({ length: 4 }, (_, index) => (
+            <div key={index} className="flex flex-col gap-1">
+              <Skeleton className="h-3 w-16" />
+              <Skeleton className="h-4 w-44 max-w-full" />
+            </div>
+          ))}
+        </CardContent>
+      </Card>
+      <Card>
+        <CardHeader>
+          <Skeleton className="h-5 w-12" />
+          <Skeleton className="h-4 w-72 max-w-full" />
+        </CardHeader>
+        <CardContent>
+          <Skeleton className="h-10 w-full" />
+        </CardContent>
+      </Card>
+      <span className="sr-only">正在加载邮箱地址、配额与客户端设置…</span>
     </div>
   );
 }
@@ -332,6 +398,7 @@ function MailContent({
       ? Math.min(100, Math.round((mailbox.usedBytes / mailbox.quotaBytes) * 100))
       : 0;
   const client = mailbox.client;
+  const aliasDomain = mailbox.address.split("@")[1] || "你的域名";
   const clientText = client
     ? [
         `IMAP：${client.imapHost}:${client.imapPort}（${client.imapSecure ? "SSL/TLS" : "明文"}）`,
@@ -371,10 +438,21 @@ function MailContent({
         </CardHeader>
         <CardContent className="flex flex-col gap-3">
           <div className="flex flex-wrap gap-2">
-            <CopyButton value={mailbox.address} label="复制邮箱地址" size="sm" variant="outline" showLabel />
+            <CopyButton
+              value={mailbox.address}
+              label="复制邮箱地址"
+              size="sm"
+              variant="outline"
+              showLabel
+              className="max-md:h-11 pointer-coarse:h-11"
+            />
             {mailbox.webmailUrl ? (
               <a
-                className={buttonVariants({ variant: "outline", size: "sm" })}
+                className={buttonVariants({
+                  variant: "outline",
+                  size: "sm",
+                  className: "max-md:h-11 pointer-coarse:h-11",
+                })}
                 href={mailbox.webmailUrl}
                 target="_blank"
                 rel="noreferrer"
@@ -386,6 +464,7 @@ function MailContent({
             <Button
               variant="outline"
               size="sm"
+              className="max-md:h-11 pointer-coarse:h-11"
               onClick={onReset}
               disabled={resetDisabled || mailbox.status !== "active"}
             >
@@ -398,9 +477,11 @@ function MailContent({
               value={percent}
               aria-label="邮箱配额使用率"
               aria-valuetext={`${percent}%`}
+              className="[&_[data-slot=progress-indicator]]:min-w-1"
             />
             <p className="text-xs text-muted-foreground">
-              已用 {formatBytes(mailbox.usedBytes)} / {formatBytes(mailbox.quotaBytes)}（{percent}%）
+              已用 {formatBytes(mailbox.usedBytes)} / {formatBytes(mailbox.quotaBytes)}（{percent}%
+              {mailbox.usedBytes === 0 ? "，尚未使用" : ""}）
             </p>
           </div>
           {sendQuota ? (
@@ -452,7 +533,14 @@ function MailContent({
               </div>
             </dl>
             <div>
-              <CopyButton value={clientText} label="复制客户端配置" size="sm" variant="outline" showLabel />
+              <CopyButton
+                value={clientText}
+                label="复制客户端配置"
+                size="sm"
+                variant="outline"
+                showLabel
+                className="max-md:h-11 pointer-coarse:h-11"
+              />
             </div>
           </CardContent>
         </Card>
@@ -469,12 +557,21 @@ function MailContent({
               {mailbox.aliases.map((alias) => (
                 <li key={alias.id} className="flex items-center justify-between gap-2">
                   <span className="font-mono">{alias.address}</span>
-                  <CopyButton value={alias.address} label={`复制 ${alias.address}`} size="icon-sm" />
+                  <CopyButton
+                    value={alias.address}
+                    label={`复制 ${alias.address}`}
+                    size="icon-sm"
+                    className="max-md:size-11 pointer-coarse:size-11"
+                  />
                 </li>
               ))}
             </ul>
           ) : (
-            <p className="text-sm text-muted-foreground">暂无别名。</p>
+            <p className="text-sm text-muted-foreground">
+              还没有别名。别名只收不发；请联系管理员，在「邮箱管理 → 管理别名」里为
+              <span className="font-mono"> {mailbox.address} </span>
+              创建第一个别名（例如 <span className="font-mono">hello@{aliasDomain}</span>）。
+            </p>
           )}
         </CardContent>
       </Card>
@@ -512,7 +609,7 @@ function MailSignatureCard({ enabled }: { enabled: boolean }) {
       await update.mutateAsync({ id: identity.id, textSignature: signature });
       toast.success("签名已保存");
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "签名保存失败");
+      toast.error(humanizeErrorMessage(error, "签名保存失败，请稍后重试。"));
     }
   };
 
@@ -529,7 +626,8 @@ function MailSignatureCard({ enabled }: { enabled: boolean }) {
           <Skeleton className="h-24 w-full" />
         ) : identitiesQuery.isError ? (
           <p className="text-sm text-muted-foreground">
-            签名暂时无法加载：{identitiesQuery.error.message}
+            签名暂时无法加载：
+            {humanizeErrorMessage(identitiesQuery.error, "请稍后重试。")}
           </p>
         ) : identities.length === 0 ? (
           <p className="text-sm text-muted-foreground">邮箱引擎暂未返回发件身份。</p>
@@ -575,6 +673,7 @@ function MailSignatureCard({ enabled }: { enabled: boolean }) {
             <div className="flex items-center gap-2">
               <Button
                 size="sm"
+                className="max-md:h-11 pointer-coarse:h-11"
                 disabled={!dirty || update.isPending}
                 onClick={() => void save()}
               >
@@ -610,7 +709,7 @@ function MailContactsCard({ enabled }: { enabled: boolean }) {
       setEmail("");
       toast.success("联系人已添加");
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "联系人添加失败");
+      toast.error(humanizeErrorMessage(error, "联系人添加失败，请稍后重试。"));
     }
   };
 
@@ -648,7 +747,11 @@ function MailContactsCard({ enabled }: { enabled: boolean }) {
               onChange={(event) => setEmail(event.target.value)}
             />
           </Field>
-          <Button type="submit" disabled={create.isPending || !email.trim()}>
+          <Button
+            type="submit"
+            className="max-md:h-11 pointer-coarse:h-11"
+            disabled={create.isPending || !email.trim()}
+          >
             <UserPlusIcon data-icon="inline-start" />
             {create.isPending ? "添加中…" : "添加"}
           </Button>
@@ -658,7 +761,8 @@ function MailContactsCard({ enabled }: { enabled: boolean }) {
           <Skeleton className="h-20 w-full" />
         ) : contactsQuery.isError ? (
           <p className="text-sm text-muted-foreground">
-            通讯录暂时无法加载：{contactsQuery.error.message}
+            通讯录暂时无法加载：
+            {humanizeErrorMessage(contactsQuery.error, "请稍后重试。")}
           </p>
         ) : contacts.length === 0 ? (
           <p className="text-sm text-muted-foreground">
@@ -679,12 +783,14 @@ function MailContactsCard({ enabled }: { enabled: boolean }) {
                   type="button"
                   variant="ghost"
                   size="icon-sm"
+                  className="max-md:size-11 pointer-coarse:size-11"
                   aria-label={`删除联系人 ${contact.name || contact.emails[0]}`}
                   disabled={remove.isPending}
                   onClick={() => {
                     remove.mutate(contact.id, {
                       onSuccess: () => toast.success("联系人已删除"),
-                      onError: (error) => toast.error(error.message),
+                      onError: (error) =>
+                        toast.error(humanizeErrorMessage(error, "联系人删除失败，请稍后重试。")),
                     });
                   }}
                 >
@@ -722,7 +828,7 @@ function MailLabelsCard({ enabled }: { enabled: boolean }) {
       setName("");
       toast.success("标签已创建");
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "标签创建失败");
+      toast.error(humanizeErrorMessage(error, "标签创建失败，请稍后重试。"));
     }
   };
 
@@ -738,7 +844,7 @@ function MailLabelsCard({ enabled }: { enabled: boolean }) {
       toast.success("标签已重命名");
       setEditing(null);
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "标签重命名失败");
+      toast.error(humanizeErrorMessage(error, "标签重命名失败，请稍后重试。"));
     }
   };
 
@@ -760,7 +866,11 @@ function MailLabelsCard({ enabled }: { enabled: boolean }) {
             autoComplete="off"
             onChange={(event) => setName(event.target.value)}
           />
-          <Button type="submit" disabled={create.isPending || !name.trim()}>
+          <Button
+            type="submit"
+            className="max-md:h-11 pointer-coarse:h-11"
+            disabled={create.isPending || !name.trim()}
+          >
             {create.isPending ? "创建中…" : "创建标签"}
           </Button>
         </form>
@@ -769,7 +879,8 @@ function MailLabelsCard({ enabled }: { enabled: boolean }) {
           <Skeleton className="h-20 w-full" />
         ) : mailboxesQuery.isError ? (
           <p className="text-sm text-muted-foreground">
-            标签暂时无法加载：{mailboxesQuery.error.message}
+            标签暂时无法加载：
+            {humanizeErrorMessage(mailboxesQuery.error, "请稍后重试。")}
           </p>
         ) : labels.length === 0 ? (
           <p className="text-sm text-muted-foreground">还没有自定义标签。</p>
@@ -808,6 +919,7 @@ function MailLabelsCard({ enabled }: { enabled: boolean }) {
                       type="button"
                       variant="ghost"
                       size="icon-sm"
+                      className="max-md:size-11 pointer-coarse:size-11"
                       aria-label={`重命名标签 ${label.name}`}
                       onClick={() => startRename(label)}
                     >
@@ -817,6 +929,7 @@ function MailLabelsCard({ enabled }: { enabled: boolean }) {
                       type="button"
                       variant="ghost"
                       size="icon-sm"
+                      className="max-md:size-11 pointer-coarse:size-11"
                       aria-label={`删除标签 ${label.name}`}
                       onClick={() => setDeleteTarget(label)}
                     >
@@ -851,7 +964,8 @@ function MailLabelsCard({ enabled }: { enabled: boolean }) {
                   if (!target) return;
                   remove.mutate(target.id, {
                     onSuccess: () => toast.success("标签已删除"),
-                    onError: (error) => toast.error(error.message),
+                    onError: (error) =>
+                      toast.error(humanizeErrorMessage(error, "标签删除失败，请稍后重试。")),
                   });
                   setDeleteTarget(null);
                 }}

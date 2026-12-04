@@ -290,3 +290,23 @@ export function errorInfo(error: unknown): ErrorInfo {
 export function errorMessage(error: unknown): string {
   return errorInfo(error).message;
 }
+
+function hasCJK(value: string): boolean {
+  return /[\u3400-\u9fff]/.test(value);
+}
+
+/**
+ * 一级视图用人话：优先保留服务端中文业务原句，其次用错误码/状态分型，
+ * 最后退回调用方给的兜底文案。英文原文、内部 slug 与 `E_*` 码不再当主文案；
+ * 需要排查时仍可由调用方把 code/details 放进「技术详情」。
+ */
+export function humanizeErrorMessage(error: unknown, fallback: string): string {
+  if (error instanceof Error && hasCJK(error.message)) return error.message;
+  const info = errorInfo(error);
+  if (info.message && hasCJK(info.message)) return info.message;
+  if (error instanceof ApiError) {
+    const coded = byCode(error.code, error.retryAfterSec);
+    if (coded && hasCJK(coded.message)) return coded.message;
+  }
+  return fallback;
+}

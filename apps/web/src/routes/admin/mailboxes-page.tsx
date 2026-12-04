@@ -83,6 +83,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import type { Mailbox, MailboxOwnerType } from "@/lib/api";
+import { humanizeErrorMessage } from "@/lib/errors";
 import { formatBytes, formatDateTime } from "@/lib/format";
 import {
   useAdminAccounts,
@@ -331,7 +332,11 @@ export function AdminMailboxesPage() {
         }
         items={STATUS_OPTIONS}
       >
-        <SelectTrigger size="sm" className="w-32" aria-label="按状态筛选">
+        <SelectTrigger
+          size="sm"
+          className="w-32 max-sm:w-[calc(50%-0.25rem)]"
+          aria-label="按状态筛选"
+        >
           <SelectValue />
         </SelectTrigger>
         <SelectContent>
@@ -351,7 +356,11 @@ export function AdminMailboxesPage() {
         }
         items={OWNER_OPTIONS}
       >
-        <SelectTrigger size="sm" className="w-32" aria-label="按归属筛选">
+        <SelectTrigger
+          size="sm"
+          className="w-32 max-sm:w-[calc(50%-0.25rem)]"
+          aria-label="按归属筛选"
+        >
           <SelectValue />
         </SelectTrigger>
         <SelectContent>
@@ -364,7 +373,12 @@ export function AdminMailboxesPage() {
           </SelectGroup>
         </SelectContent>
       </Select>
-      <Button variant="outline" size="sm" onClick={() => void query.refetch()}>
+      <Button
+        variant="outline"
+        size="sm"
+        className="max-sm:h-11 max-sm:w-full"
+        onClick={() => void query.refetch()}
+      >
         <RefreshCwIcon data-icon="inline-start" />
         刷新
       </Button>
@@ -423,7 +437,11 @@ export function AdminMailboxesPage() {
         {query.isError ? (
           <ErrorState
             title="邮箱列表加载失败"
-            message={query.error.message}
+            message={humanizeErrorMessage(
+              query.error,
+              "邮箱列表暂时无法加载，请稍后重试。",
+            )}
+            code={query.error instanceof Error && "code" in query.error ? String(query.error.code) : null}
             onRetry={() => void query.refetch()}
           />
         ) : isMobile ? (
@@ -695,11 +713,21 @@ export function AdminMailboxesPage() {
           ) : aliasesQuery.isError ? (
             <ErrorState
               title="别名加载失败"
-              message={aliasesQuery.error.message}
+              message={humanizeErrorMessage(
+                aliasesQuery.error,
+                "别名暂时无法加载，请稍后重试。",
+              )}
+              code={
+                aliasesQuery.error instanceof Error && "code" in aliasesQuery.error
+                  ? String(aliasesQuery.error.code)
+                  : null
+              }
               onRetry={() => void aliasesQuery.refetch()}
             />
           ) : aliases.length === 0 ? (
-            <p className="text-sm text-muted-foreground">暂无别名。</p>
+            <p className="text-sm text-muted-foreground">
+              还没有别名。输入前缀（如 hello）后点「添加」，即可得到一个只收不发的收信地址。
+            </p>
           ) : (
             <ul className="flex flex-col gap-2">
               {aliases.map((alias) => (
@@ -910,6 +938,24 @@ export function AdminMailboxesPage() {
   }
 }
 
+const MIB = 1024 * 1024;
+
+function toMiB(bytes: number): string {
+  return `${Math.round((bytes / MIB) * 10) / 10} MiB`;
+}
+
+/** 仅在服务端下发内存字段时展示；缺字段不伪造数值。 */
+function memorySummary(data: {
+  memoryAllocBytes?: number;
+  memorySysBytes?: number;
+  memoryLimitBytes?: number;
+}): string | null {
+  const used = data.memoryAllocBytes ?? data.memorySysBytes;
+  if (used === undefined) return null;
+  if (data.memoryLimitBytes === undefined) return toMiB(used);
+  return `${toMiB(used)} / ${toMiB(data.memoryLimitBytes)}`;
+}
+
 function MailHealthBar({ health }: { health: ReturnType<typeof useAdminMailHealth> }) {
   const retry = useAdminRetryMailJobs();
   if (health.isPending) return <Skeleton className="h-12 w-full" />;
@@ -917,7 +963,9 @@ function MailHealthBar({ health }: { health: ReturnType<typeof useAdminMailHealt
     return (
       <Alert variant="destructive">
         <AlertTitle>邮件健康检查失败</AlertTitle>
-        <AlertDescription>{health.error.message}</AlertDescription>
+        <AlertDescription>
+          {humanizeErrorMessage(health.error, "健康检查暂时无法完成，请稍后重试。")}
+        </AlertDescription>
       </Alert>
     );
   }
@@ -947,6 +995,15 @@ function MailHealthBar({ health }: { health: ReturnType<typeof useAdminMailHealt
         <span className="text-muted-foreground">
           出站限额：{data.dailySendLimit ? `${data.dailySendLimit} 封/日/邮箱` : "未启用"}
         </span>
+        {memorySummary(data) ? (
+          <span
+            className={data.memoryWarning ? "text-destructive" : "text-muted-foreground"}
+            title={data.memoryWarning ? "进程内存接近上限，建议检查邮件服务负载或调高内存限额。" : undefined}
+          >
+            内存：{memorySummary(data)}
+            {data.memoryWarning ? "（接近上限）" : ""}
+          </span>
+        ) : null}
         <span className={data.failedJobs > 0 ? "text-destructive" : "text-muted-foreground"}>
           后台任务：待处理 {data.pendingJobs} / 失败 {data.failedJobs}
         </span>

@@ -39,6 +39,7 @@ import {
   senderLabel,
   subjectOrPlaceholder,
   unreadBadgeCount,
+  webmailErrorMessage,
 } from "./webmail-utils";
 
 export type SearchScope = "mailbox" | "all";
@@ -183,6 +184,7 @@ function MessageRow({
           type="button"
           variant="ghost"
           size="icon-sm"
+          className="max-md:size-11 pointer-coarse:size-11"
           aria-label={starred ? "取消星标" : "星标"}
           aria-pressed={starred}
           onClick={onToggleStar}
@@ -270,6 +272,7 @@ export function MessageList({
       type="button"
       variant="ghost"
       size="xs"
+      className="max-md:h-11 pointer-coarse:h-11"
       disabled={bulkPending}
       onClick={() => onBulkAction(action)}
     >
@@ -303,6 +306,7 @@ export function MessageList({
                 type="button"
                 variant="ghost"
                 size="icon-xs"
+                className="max-md:size-11 pointer-coarse:size-11"
                 aria-label="取消选择"
                 onClick={() => onToggleSelectAll([])}
               >
@@ -316,7 +320,7 @@ export function MessageList({
             <Button
               variant="ghost"
               size="icon-sm"
-              className="lg:hidden"
+              className="max-md:size-11 pointer-coarse:size-11 lg:hidden"
               aria-label="打开邮箱侧栏"
               onClick={onOpenNav}
             >
@@ -334,6 +338,7 @@ export function MessageList({
             <Button
               variant="ghost"
               size="icon-sm"
+              className="max-md:size-11 pointer-coarse:size-11"
               aria-label="刷新邮件"
               onClick={onRefresh}
               disabled={isFetching}
@@ -343,7 +348,7 @@ export function MessageList({
           </div>
         </div>
 
-        <InputGroup className="h-9">
+        <InputGroup className="h-9 max-md:h-11 pointer-coarse:h-11">
           <InputGroupAddon>
             <SearchIcon />
           </InputGroupAddon>
@@ -368,11 +373,12 @@ export function MessageList({
           ) : null}
         </InputGroup>
 
-        <div className="flex flex-wrap items-center gap-1.5">
+        <div className="flex min-w-0 flex-wrap items-center gap-1.5">
           <div className="flex items-center gap-1" role="group" aria-label="搜索范围">
             <Button
               type="button"
               size="xs"
+              className="max-md:h-11 pointer-coarse:h-11"
               variant={scope === "mailbox" ? "secondary" : "ghost"}
               aria-pressed={scope === "mailbox"}
               onClick={() => onScopeChange("mailbox")}
@@ -382,6 +388,7 @@ export function MessageList({
             <Button
               type="button"
               size="xs"
+              className="max-md:h-11 pointer-coarse:h-11"
               variant={scope === "all" ? "secondary" : "ghost"}
               aria-pressed={scope === "all"}
               onClick={() => onScopeChange("all")}
@@ -398,10 +405,20 @@ export function MessageList({
           value={filter}
           onValueChange={(value) => onFilterChange(value as WebmailEmailFilter)}
         >
-          <TabsList variant="line" aria-label="邮件过滤" className="w-fit justify-start gap-3">
-            <TabsTrigger value="all">全部</TabsTrigger>
-            <TabsTrigger value="unread">未读{unread ? ` ${unread}` : ""}</TabsTrigger>
-            <TabsTrigger value="starred">星标</TabsTrigger>
+          <TabsList
+            variant="line"
+            aria-label="邮件过滤"
+            className="w-fit justify-start gap-3 max-md:h-12 max-md:w-full"
+          >
+            <TabsTrigger value="all" className="max-md:h-11 pointer-coarse:h-11">
+              全部
+            </TabsTrigger>
+            <TabsTrigger value="unread" className="max-md:h-11 pointer-coarse:h-11">
+              未读{unread ? ` ${unread}` : ""}
+            </TabsTrigger>
+            <TabsTrigger value="starred" className="max-md:h-11 pointer-coarse:h-11">
+              星标
+            </TabsTrigger>
           </TabsList>
         </Tabs>
         {indexing ? (
@@ -414,15 +431,24 @@ export function MessageList({
       <div className="min-h-0 flex-1 pb-20 md:pb-0">
         <ScrollArea className="h-full" data-glass="flat">
         {isPending ? (
-          <div className="flex flex-col gap-1 p-3" aria-busy="true" aria-label="正在加载邮件列表">
+          <div className="flex flex-col p-3" aria-busy="true" aria-label="正在加载邮件列表">
             {Array.from({ length: 6 }, (_, index) => (
-              <div key={index} className="flex items-start gap-2.5 py-2">
+              <div
+                key={index}
+                className="flex items-start gap-2.5 border-b border-border/60 py-2.5"
+              >
+                <Skeleton className="size-4 shrink-0 rounded-sm" />
                 <Skeleton className="size-8 shrink-0 rounded-full" />
-                <div className="flex flex-1 flex-col gap-1.5">
-                  <Skeleton className="h-3.5 w-24" />
+                <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+                  <div className="flex items-center gap-2">
+                    <Skeleton className="h-3.5 w-24" />
+                    <Skeleton className="ml-auto h-3 w-10" />
+                  </div>
                   <Skeleton className="h-4 w-4/5" />
                   <Skeleton className="h-3 w-full" />
+                  <Skeleton className="h-3 w-2/3" />
                 </div>
+                <Skeleton className="mt-1 size-7 shrink-0 rounded-md" />
               </div>
             ))}
           </div>
@@ -430,7 +456,7 @@ export function MessageList({
           <div className="p-3">
             <ErrorState
               title="邮件列表加载失败"
-              message={error?.message ?? "邮件服务暂时没有响应"}
+              message={webmailErrorMessage(error, "邮件服务暂时不可用，请稍后重试")}
               hint="你的邮件没有丢失；可以重试，或切换邮箱后再回来。"
               code={error instanceof Error && "code" in error ? String(error.code) : null}
               onRetry={onRefresh}
@@ -448,11 +474,19 @@ export function MessageList({
               }
               action={
                 isFiltered ? (
-                  <Button variant="outline" onClick={onClearFilters}>
+                  <Button
+                    variant="outline"
+                    className="max-md:h-11 pointer-coarse:h-11"
+                    onClick={onClearFilters}
+                  >
                     清除过滤
                   </Button>
                 ) : (
-                  <Button variant="outline" onClick={onRefresh}>
+                  <Button
+                    variant="outline"
+                    className="max-md:h-11 pointer-coarse:h-11"
+                    onClick={onRefresh}
+                  >
                     <RefreshCwIcon data-icon="inline-start" />
                     重新检查
                   </Button>
@@ -477,7 +511,7 @@ export function MessageList({
               <div className="p-3">
                 <Button
                   variant="outline"
-                  className="w-full"
+                  className="w-full max-md:h-11 pointer-coarse:h-11"
                   onClick={onLoadMore}
                   disabled={isFetchingNextPage}
                 >
