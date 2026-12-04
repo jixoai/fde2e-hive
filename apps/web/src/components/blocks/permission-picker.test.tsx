@@ -102,7 +102,12 @@ describe("PermissionPicker · 组头与三态", () => {
     /* 部分选中必须显示混合态（横杠），而不是全选勾。 */
     expect(tri()).toHaveAttribute("data-indeterminate");
     const mixedIndicator = tri().querySelector('[data-slot="checkbox-indicator"]');
-    expect(mixedIndicator?.innerHTML).toContain("group-data-[indeterminate]:block");
+    const icons = Array.from(mixedIndicator?.querySelectorAll("svg") ?? []);
+    expect(icons).toHaveLength(2);
+    const minus = icons.find((icon) => icon.classList.contains("lucide-minus"));
+    const check = icons.find((icon) => icon.classList.contains("lucide-check"));
+    expect(minus).toHaveClass("group-data-[indeterminate]:block");
+    expect(check).toHaveClass("group-data-[indeterminate]:hidden");
 
     fireEvent.click(tri());
     expect(tri()).toHaveAttribute("aria-checked", "true");

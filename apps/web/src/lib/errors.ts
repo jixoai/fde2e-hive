@@ -301,6 +301,13 @@ function hasCJK(value: string): boolean {
  * 需要排查时仍可由调用方把 code/details 放进「技术详情」。
  */
 export function humanizeErrorMessage(error: unknown, fallback: string): string {
+  /* apiFetch/webmailFetch 对非 JSON 错误没有业务原句，兜底串不应绕过状态分型。 */
+  if (
+    error instanceof ApiError &&
+    /^(?:邮件)?请求失败（\d{3}）$/.test(error.message)
+  ) {
+    return byStatus(error.status, error.code).message;
+  }
   if (error instanceof Error && hasCJK(error.message)) return error.message;
   const info = errorInfo(error);
   if (info.message && hasCJK(info.message)) return info.message;

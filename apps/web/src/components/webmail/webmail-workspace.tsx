@@ -63,8 +63,8 @@ type ComposeState = {
 
 const NO_MAILBOX_CODES = new Set([
   "E_MAIL_NOT_FOUND",
-  "E_WEBMAIL_NO_MAILBOX",
-  "E_WEBMAIL_MAILBOX_NOT_FOUND",
+  "E_WEBMAIL_MAILBOX_MISSING",
+  "E_WEBMAIL_NOT_FOUND",
 ]);
 
 function errorCode(error: Error | null | undefined): string | null {
@@ -265,7 +265,8 @@ export function WebmailWorkspace() {
           setSelectedId(null);
           toast.success(role === "archive" ? "已归档" : "已移入垃圾箱");
         },
-        onError: (error) => toast.error(error.message),
+        onError: (error) =>
+          toast.error(webmailErrorMessage(error, "移动邮件失败，请稍后重试。")),
       },
     );
   };

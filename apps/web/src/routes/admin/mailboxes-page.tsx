@@ -229,7 +229,8 @@ export function AdminMailboxesPage() {
           void query.refetch();
           void health.refetch();
         },
-        onError: (error) => toast.error(error.message),
+        onError: (error) =>
+          toast.error(humanizeErrorMessage(error, "邮箱开通失败，请稍后重试。")),
       },
     );
   };
@@ -262,7 +263,8 @@ export function AdminMailboxesPage() {
           setResetTarget(null);
           void query.refetch();
         },
-        onError: (error) => toast.error(error.message),
+        onError: (error) =>
+          toast.error(humanizeErrorMessage(error, "邮箱密码设置失败，请稍后重试。")),
       },
     );
   };
@@ -276,7 +278,8 @@ export function AdminMailboxesPage() {
           toast.success(next === "suspended" ? "邮箱已停用" : "邮箱已恢复");
           void query.refetch();
         },
-        onError: (error) => toast.error(error.message),
+        onError: (error) =>
+          toast.error(humanizeErrorMessage(error, "邮箱状态更新失败，请稍后重试。")),
       },
     );
   };
@@ -288,7 +291,8 @@ export function AdminMailboxesPage() {
         void query.refetch();
         void health.refetch();
       },
-      onError: (error) => toast.error(error.message),
+      onError: (error) =>
+        toast.error(humanizeErrorMessage(error, "同步失败，请稍后重试。")),
     });
   };
 
@@ -299,11 +303,21 @@ export function AdminMailboxesPage() {
       description="为账号或 AI 员工开通 @fde2e.com 工作邮箱；停用、配额、别名与一次性密码重置都在这里。"
       actions={
         <>
-          <Button variant="outline" size="sm" onClick={reconcile} disabled={reconcileMutation.isPending}>
+          <Button
+            variant="outline"
+            size="sm"
+            className="max-md:h-11 pointer-coarse:h-11"
+            onClick={reconcile}
+            disabled={reconcileMutation.isPending}
+          >
             <RefreshCwIcon data-icon="inline-start" />
             {reconcileMutation.isPending ? "同步中…" : "同步"}
           </Button>
-          <Button size="sm" onClick={openCreate}>
+          <Button
+            size="sm"
+            className="max-md:h-11 pointer-coarse:h-11"
+            onClick={openCreate}
+          >
             <PlusIcon data-icon="inline-start" />
             新建邮箱
           </Button>
@@ -334,7 +348,7 @@ export function AdminMailboxesPage() {
       >
         <SelectTrigger
           size="sm"
-          className="w-32 max-sm:w-[calc(50%-0.25rem)]"
+          className="w-32 max-sm:w-auto max-sm:min-w-0 max-sm:flex-1 max-md:min-h-11 pointer-coarse:min-h-11"
           aria-label="按状态筛选"
         >
           <SelectValue />
@@ -358,7 +372,7 @@ export function AdminMailboxesPage() {
       >
         <SelectTrigger
           size="sm"
-          className="w-32 max-sm:w-[calc(50%-0.25rem)]"
+          className="w-32 max-sm:w-auto max-sm:min-w-0 max-sm:flex-1 max-md:min-h-11 pointer-coarse:min-h-11"
           aria-label="按归属筛选"
         >
           <SelectValue />
@@ -376,11 +390,12 @@ export function AdminMailboxesPage() {
       <Button
         variant="outline"
         size="sm"
-        className="max-sm:h-11 max-sm:w-full"
+        className="max-sm:size-11 max-sm:px-0 max-md:h-11 pointer-coarse:h-11"
+        aria-label="刷新邮箱列表"
         onClick={() => void query.refetch()}
       >
-        <RefreshCwIcon data-icon="inline-start" />
-        刷新
+        <RefreshCwIcon data-icon="inline-start" className="max-sm:size-4" />
+        <span className="max-sm:sr-only">刷新</span>
       </Button>
     </Toolbar>
   );
@@ -646,7 +661,9 @@ export function AdminMailboxesPage() {
               <FieldDescription>默认 512 MiB；上限由服务端配置决定。</FieldDescription>
             </Field>
             {createMutation.error ? (
-              <p className="text-sm text-destructive">{createMutation.error.message}</p>
+              <p className="text-sm text-destructive">
+                {humanizeErrorMessage(createMutation.error, "邮箱开通失败，请稍后重试。")}
+              </p>
             ) : null}
           </div>
           <DialogFooter>
@@ -700,7 +717,8 @@ export function AdminMailboxesPage() {
                       toast.success("别名已添加");
                       void aliasesQuery.refetch();
                     },
-                    onError: (error) => toast.error(error.message),
+                    onError: (error) =>
+                      toast.error(humanizeErrorMessage(error, "别名添加失败，请稍后重试。")),
                   },
                 );
               }}
@@ -744,7 +762,8 @@ export function AdminMailboxesPage() {
                           toast.success("别名已删除");
                           void aliasesQuery.refetch();
                         },
-                        onError: (error) => toast.error(error.message),
+                        onError: (error) =>
+                          toast.error(humanizeErrorMessage(error, "别名删除失败，请稍后重试。")),
                       });
                     }}
                   >
@@ -783,7 +802,8 @@ export function AdminMailboxesPage() {
                 toast.success("邮箱已删除");
                 void query.refetch();
               },
-              onError: (error) => toast.error(error.message),
+              onError: (error) =>
+                toast.error(humanizeErrorMessage(error, "邮箱删除失败，请稍后重试。")),
             },
           );
         }}
@@ -863,7 +883,9 @@ export function AdminMailboxesPage() {
             </>
           ) : null}
           {resetMutation.error ? (
-            <p className="text-sm text-destructive">{resetMutation.error.message}</p>
+            <p className="text-sm text-destructive">
+                {humanizeErrorMessage(resetMutation.error, "邮箱密码设置失败，请稍后重试。")}
+              </p>
           ) : null}
           <DialogFooter>
             <Button variant="outline" onClick={() => setResetTarget(null)}>

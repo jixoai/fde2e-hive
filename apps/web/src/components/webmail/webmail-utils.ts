@@ -375,16 +375,20 @@ export function buildComposeDraft(options: {
 
 /** Webmail 已知错误码的人话兜底：服务端已给中文时优先保留，否则用这里。 */
 const WEBMAIL_ERROR_COPY: Readonly<Record<string, string>> = {
-  E_WEBMAIL_NO_MAILBOX: "当前账号还没有工作邮箱；管理员开通后会自动出现。",
-  E_WEBMAIL_MAILBOX_NOT_FOUND: "这个邮箱文件夹不存在或已被删除，请刷新后重试。",
+  E_WEBMAIL_UNAVAILABLE: "邮件服务暂时不可用，请稍后重试。",
+  E_WEBMAIL_MAILBOX_MISSING: "当前账号还没有工作邮箱；管理员开通后会自动出现。",
+  E_WEBMAIL_MAILBOX_PENDING: "邮箱正在开通，通常几秒内完成；请稍后刷新。",
+  E_WEBMAIL_FORBIDDEN: "当前账号没有访问工作邮箱的权限；请联系管理员确认开通状态。",
+  E_WEBMAIL_ACCOUNT_INVALID: "邮箱账号状态异常；请联系管理员处理。",
+  E_WEBMAIL_NOT_FOUND: "这封邮件不存在或已被删除，请刷新列表后重试。",
+  E_WEBMAIL_INVALID: "邮件请求内容有误，请检查后重试。",
+  E_WEBMAIL_TOO_LARGE: "附件超过大小上限，请移除大文件或改用共享链接。",
+  E_WEBMAIL_RATE_LIMITED: "请求过于频繁，请稍后再试。",
   E_WEBMAIL_SEND_LIMIT: "今日发送额度已用完，UTC 00:00 重置后再试。",
   E_WEBMAIL_SEND_FAILED: "邮件暂时无法提交，请稍后重试；草稿与附件已保留。",
   E_WEBMAIL_UPSTREAM: "邮件服务暂时不可用，请稍后重试。",
+  E_WEBMAIL_AUTH: "邮箱登录凭据已失效；请联系管理员重新设置密码。",
   E_WEBMAIL_BAD_PAYLOAD: "邮件服务返回的数据不完整，请重试；持续出现请联系管理员。",
-  E_WEBMAIL_ATTACHMENT_TOO_LARGE: "附件超过大小上限，请移除大文件或改用共享链接。",
-  E_RATE_LIMITED: "请求过于频繁，请稍后再试。",
-  E_FORBIDDEN: "当前账号没有执行此操作的权限；请联系管理员确认能力分配。",
-  E_UNAUTHENTICATED: "登录状态已失效，请重新登录后再试。",
 };
 
 /**

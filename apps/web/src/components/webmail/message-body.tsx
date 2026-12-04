@@ -92,7 +92,7 @@ function SandboxedHtml({ html }: { html: string }) {
     try {
       const body = frameRef.current?.contentDocument?.body;
       if (!body) return;
-      const next = Math.max(160, Math.min(6000, body.scrollHeight + 24));
+      const next = Math.max(48, Math.min(6000, body.scrollHeight + 8));
       setHeight(next);
     } catch {
       /* 沙箱/跨域情况下无法测量：保留默认高度，正文仍可滚动查看 */
@@ -153,6 +153,7 @@ export function MessageBody({
               <Button
                 variant="outline"
                 size="sm"
+                className="max-md:h-11 pointer-coarse:h-11"
                 onClick={onLoadRemoteImages}
                 disabled={remoteImagesPending}
               >
@@ -180,7 +181,7 @@ export function MessageBody({
               <Button
                 variant="ghost"
                 size="sm"
-                className="self-start text-muted-foreground"
+                className="self-start text-muted-foreground max-md:h-11 pointer-coarse:h-11"
               />
             }
           >

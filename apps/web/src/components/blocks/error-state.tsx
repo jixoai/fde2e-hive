@@ -45,7 +45,7 @@ export function ErrorState({
         {hint ? <p className="mt-1">{hint}</p> : null}
         {hasDetails ? (
           <Collapsible className="mt-1.5">
-            <CollapsibleTrigger className="inline-flex items-center gap-1 text-xs underline-offset-4 hover:underline">
+            <CollapsibleTrigger className="inline-flex min-h-5 items-center gap-1 text-xs underline-offset-4 hover:underline max-md:min-h-11 pointer-coarse:min-h-11">
               技术详情
               <ChevronDownIcon className="size-3 transition-transform data-[panel-open]:rotate-180" />
             </CollapsibleTrigger>
@@ -58,7 +58,12 @@ export function ErrorState({
       </AlertDescription>
       {onRetry ? (
         <AlertAction>
-          <Button variant="outline" size="sm" onClick={onRetry}>
+          <Button
+            variant="outline"
+            size="sm"
+            className="max-md:h-11 pointer-coarse:h-11"
+            onClick={onRetry}
+          >
             {retryLabel}
           </Button>
         </AlertAction>

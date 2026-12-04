@@ -129,10 +129,10 @@ function MessageRow({
           {senderInitials(email)}
         </span>
         <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <span className="flex items-center gap-1.5">
+          <span className="flex min-w-0 items-center gap-1.5">
             <span
               className={cn(
-                "truncate text-sm",
+                "min-w-0 truncate text-sm",
                 unread ? "font-semibold text-foreground" : "font-medium text-foreground/85",
               )}
             >
@@ -140,6 +140,18 @@ function MessageRow({
             </span>
             {unread ? (
               <span aria-label="未读" className="size-1.5 shrink-0 rounded-full bg-brand-500" />
+            ) : null}
+            {email.threadCount && email.threadCount > 1 ? (
+              <Badge variant="outline" className="shrink-0">
+                会话 {email.threadCount} 封
+              </Badge>
+            ) : null}
+            {email.hasAttachment ? (
+              <PaperclipIcon
+                className="size-3 shrink-0 text-muted-foreground"
+                aria-label="含附件"
+                role="img"
+              />
             ) : null}
             <span className="ml-auto shrink-0 text-xs text-muted-foreground tabular-nums">
               {formatMailTime(email.receivedAt)}
@@ -155,27 +167,6 @@ function MessageRow({
           </span>
           <span className="line-clamp-2 text-xs leading-relaxed text-muted-foreground">
             {previewOrPlaceholder(email.preview)}
-          </span>
-          <span className="mt-0.5 flex items-center gap-1.5">
-            {email.threadCount && email.threadCount > 1 ? (
-              <Badge variant="outline">
-                会话 {email.threadCount} 封
-              </Badge>
-            ) : null}
-            {email.hasAttachment ? (
-              <PaperclipIcon
-                className="size-3 text-muted-foreground"
-                aria-label="含附件"
-                role="img"
-              />
-            ) : null}
-            {starred ? (
-              <StarIcon
-                className="size-3 fill-current text-warning"
-                aria-label="已星标"
-                role="img"
-              />
-            ) : null}
           </span>
         </span>
       </button>
@@ -364,6 +355,7 @@ export function MessageList({
               <Button
                 variant="ghost"
                 size="icon-xs"
+                className="max-md:size-11 pointer-coarse:size-11"
                 aria-label="清除搜索"
                 onClick={() => onSearchChange("")}
               >
@@ -439,14 +431,16 @@ export function MessageList({
               >
                 <Skeleton className="size-4 shrink-0 rounded-sm" />
                 <Skeleton className="size-8 shrink-0 rounded-full" />
-                <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+                <div className="flex min-w-0 flex-1 flex-col gap-0.5">
                   <div className="flex items-center gap-2">
-                    <Skeleton className="h-3.5 w-24" />
-                    <Skeleton className="ml-auto h-3 w-10" />
+                    <Skeleton className="h-5 w-24" />
+                    <Skeleton className="ml-auto h-4 w-10" />
                   </div>
-                  <Skeleton className="h-4 w-4/5" />
-                  <Skeleton className="h-3 w-full" />
-                  <Skeleton className="h-3 w-2/3" />
+                  <Skeleton className="h-5 w-4/5" />
+                  <div className="flex flex-col gap-1.5">
+                    <Skeleton className="h-4 w-full" />
+                    <Skeleton className="h-4 w-2/3" />
+                  </div>
                 </div>
                 <Skeleton className="mt-1 size-7 shrink-0 rounded-md" />
               </div>

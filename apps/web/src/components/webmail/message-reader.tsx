@@ -285,7 +285,7 @@ export function MessageReader({
     if (!email) return;
     labelUpdate.mutate(
       { id: email.id, input: checked ? { add: [label.id] } : { remove: [label.id] } },
-      { onError: (error) => toast.error(error.message) },
+      { onError: (error) => toast.error(webmailErrorMessage(error, "标签更新失败，请稍后重试。")) },
     );
   };
 
@@ -317,7 +317,9 @@ export function MessageReader({
           onClose?.();
         },
         onError: (mutationError) => {
-          toast.error("移动失败", { description: mutationError.message });
+          toast.error("移动失败", {
+            description: webmailErrorMessage(mutationError, "请稍后重试。"),
+          });
         },
       },
     );

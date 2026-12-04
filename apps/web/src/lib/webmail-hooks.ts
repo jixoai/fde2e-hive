@@ -132,6 +132,7 @@ export function useWebmailEmails(
       return next;
     },
     enabled: options.enabled ?? true,
+    retry: false,
     staleTime: 5_000,
     placeholderData: keepPreviousData,
   });

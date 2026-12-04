@@ -192,6 +192,21 @@ describe("humanizeErrorMessage（一级视图不泄露英文原文/错误码）"
     ).toBe("请稍后重试。");
   });
 
+  it("非 JSON 5xx 的「请求失败（502）」走统一 5xx 人话", () => {
+    expect(
+      humanizeErrorMessage(
+        apiError(502, "E_INTERNAL", "请求失败（502）"),
+        "兜底",
+      ),
+    ).toBe("服务暂时不可用，请稍后重试");
+    expect(
+      humanizeErrorMessage(
+        apiError(502, "E_INTERNAL", "邮件请求失败（502）"),
+        "兜底",
+      ),
+    ).toBe("服务暂时不可用，请稍后重试");
+  });
+
   it("普通 Error 的中文校验文案保留（不被网络兜底覆盖）", () => {
     expect(humanizeErrorMessage(new Error("请至少填写一个收件人。"), "兜底")).toBe(
       "请至少填写一个收件人。",

@@ -211,7 +211,7 @@ export function MailboxNav({
           value={percent}
           aria-label="邮箱配额使用率"
           aria-valuetext={`${percent}%`}
-          className="[&_[data-slot=progress-indicator]]:min-w-1"
+          className="[&_[data-slot=progress-indicator]]:min-w-2"
         />
         <NotificationToggle />
         {onShowShortcuts ? (
@@ -234,7 +234,6 @@ export function MailboxNav({
         >
           <SettingsIcon className="size-4" />
           邮箱设置
-          <span className="ml-auto font-mono text-xs">{percent}%</span>
         </Button>
       </div>
     </div>

@@ -703,7 +703,7 @@ export function ComposeDialog({
                         type="button"
                         variant="ghost"
                         size="icon-xs"
-                        className="max-md:size-9"
+                        className="max-md:size-11 pointer-coarse:size-11"
                         aria-label={`移除附件 ${attachment.name}`}
                         onClick={() => {
                           setAttachments((previous) =>

@@ -68,7 +68,8 @@ import { ApiError, type Mailbox } from "@/lib/api";
 import { CapabilityGate, useCapabilities } from "@/lib/capability-gate";
 import { humanizeErrorMessage } from "@/lib/errors";
 import { formatBytes } from "@/lib/format";
-import { useMailMe, useResetMailPassword } from "@/lib/hooks";
+import { useMailMe, useMe, useResetMailPassword } from "@/lib/hooks";
+import { isAdminAccount } from "@/lib/scope";
 import type { WebmailMailbox } from "@/lib/webmail-api";
 import {
   useCreateWebmailContact,
@@ -259,6 +260,7 @@ export function MailSettingsPage() {
                   type="button"
                   variant="ghost"
                   size="sm"
+                  className="max-md:h-11 pointer-coarse:h-11"
                   onClick={() => setShowPassword((value) => !value)}
                 >
                   {showPassword ? <EyeOffIcon data-icon="inline-start" /> : <EyeIcon data-icon="inline-start" />}
@@ -276,10 +278,15 @@ export function MailSettingsPage() {
             </p>
           ) : null}
           <DialogFooter>
-            <Button variant="outline" onClick={() => setResetOpen(false)}>
+            <Button
+              variant="outline"
+              className="max-md:h-11 pointer-coarse:h-11"
+              onClick={() => setResetOpen(false)}
+            >
               取消
             </Button>
             <Button
+              className="max-md:h-11 pointer-coarse:h-11"
               disabled={
                 reset.isPending ||
                 currentPassword.length < 10 ||
@@ -376,6 +383,55 @@ function MailSkeleton() {
           <Skeleton className="h-10 w-full" />
         </CardContent>
       </Card>
+      <Card>
+        <CardHeader>
+          <Skeleton className="h-5 w-20" />
+          <Skeleton className="h-4 w-64 max-w-full" />
+        </CardHeader>
+        <CardContent className="flex flex-col gap-2">
+          <Skeleton className="h-4 w-52 max-w-full" />
+          <Skeleton className="h-3 w-36 max-w-full" />
+        </CardContent>
+      </Card>
+      <Card>
+        <CardHeader>
+          <Skeleton className="h-5 w-12" />
+          <Skeleton className="h-4 w-72 max-w-full" />
+        </CardHeader>
+        <CardContent className="flex flex-col gap-3">
+          <Skeleton className="h-3 w-20" />
+          <Skeleton className="h-24 w-full" />
+          <Skeleton className="h-7 w-24" />
+        </CardContent>
+      </Card>
+      <Card>
+        <CardHeader>
+          <Skeleton className="h-5 w-12" />
+          <Skeleton className="h-4 w-64 max-w-full" />
+        </CardHeader>
+        <CardContent className="flex flex-col gap-3">
+          <div className="flex flex-col gap-2 sm:flex-row">
+            <Skeleton className="h-8 flex-1" />
+            <Skeleton className="h-8 flex-1" />
+            <Skeleton className="h-8 w-20" />
+          </div>
+          <Skeleton className="h-10 w-full" />
+          <Skeleton className="h-10 w-full" />
+        </CardContent>
+      </Card>
+      <Card>
+        <CardHeader>
+          <Skeleton className="h-5 w-10" />
+          <Skeleton className="h-4 w-72 max-w-full" />
+        </CardHeader>
+        <CardContent className="flex flex-col gap-3">
+          <div className="flex flex-col gap-2 sm:flex-row">
+            <Skeleton className="h-8 flex-1" />
+            <Skeleton className="h-8 w-24" />
+          </div>
+          <Skeleton className="h-12 w-full" />
+        </CardContent>
+      </Card>
       <span className="sr-only">正在加载邮箱地址、配额与客户端设置…</span>
     </div>
   );
@@ -397,6 +453,8 @@ function MailContent({
     mailbox.quotaBytes > 0
       ? Math.min(100, Math.round((mailbox.usedBytes / mailbox.quotaBytes) * 100))
       : 0;
+  const me = useMe();
+  const isAdmin = isAdminAccount(me.data?.account?.role);
   const client = mailbox.client;
   const aliasDomain = mailbox.address.split("@")[1] || "你的域名";
   const clientText = client
@@ -477,7 +535,7 @@ function MailContent({
               value={percent}
               aria-label="邮箱配额使用率"
               aria-valuetext={`${percent}%`}
-              className="[&_[data-slot=progress-indicator]]:min-w-1"
+              className="[&_[data-slot=progress-indicator]]:min-w-2"
             />
             <p className="text-xs text-muted-foreground">
               已用 {formatBytes(mailbox.usedBytes)} / {formatBytes(mailbox.quotaBytes)}（{percent}%
@@ -549,7 +607,7 @@ function MailContent({
       <Card>
         <CardHeader>
           <CardTitle>别名</CardTitle>
-          <CardDescription>别名只收不发；由管理员在「邮箱管理」里维护。</CardDescription>
+          <CardDescription>别名只收不发。</CardDescription>
         </CardHeader>
         <CardContent>
           {mailbox.aliases && mailbox.aliases.length > 0 ? (
@@ -566,11 +624,26 @@ function MailContent({
                 </li>
               ))}
             </ul>
+          ) : isAdmin ? (
+            <div className="flex flex-col items-start gap-2">
+              <p className="text-sm text-muted-foreground">
+                还没有别名。为
+                <span className="font-mono"> {mailbox.address} </span>
+                创建第一个别名（例如 <span className="font-mono">hello@{aliasDomain}</span>）。
+              </p>
+              <Button
+                variant="outline"
+                size="sm"
+                className="max-md:h-11 pointer-coarse:h-11"
+                render={<Link to="/mailboxes" />}
+                nativeButton={false}
+              >
+                去邮箱管理 → 管理别名
+              </Button>
+            </div>
           ) : (
             <p className="text-sm text-muted-foreground">
-              还没有别名。别名只收不发；请联系管理员，在「邮箱管理 → 管理别名」里为
-              <span className="font-mono"> {mailbox.address} </span>
-              创建第一个别名（例如 <span className="font-mono">hello@{aliasDomain}</span>）。
+              还没有别名。如需使用别名收信，请联系管理员开通。
             </p>
           )}
         </CardContent>
