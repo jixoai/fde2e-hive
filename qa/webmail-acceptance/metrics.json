@@ -2,10 +2,10 @@
   {
     "theme": "light",
     "width": 1440,
-    "listMs": 1041,
+    "listMs": 890,
     "paints": {
-      "first-paint": 224,
-      "first-contentful-paint": 240
+      "first-paint": 100,
+      "first-contentful-paint": 100
     },
     "scrollWidth": 1440,
     "clientWidth": 1440,
@@ -14,10 +14,10 @@
   {
     "theme": "light",
     "width": 390,
-    "listMs": 875,
+    "listMs": 902,
     "paints": {
-      "first-paint": 64,
-      "first-contentful-paint": 84
+      "first-paint": 96,
+      "first-contentful-paint": 116
     },
     "scrollWidth": 390,
     "clientWidth": 390,
@@ -26,9 +26,9 @@
   {
     "theme": "dark",
     "width": 1440,
-    "listMs": 887,
+    "listMs": 897,
     "paints": {
-      "first-paint": 80,
+      "first-paint": 72,
       "first-contentful-paint": 100
     },
     "scrollWidth": 1440,
@@ -38,10 +38,10 @@
   {
     "theme": "dark",
     "width": 390,
-    "listMs": 871,
+    "listMs": 920,
     "paints": {
-      "first-paint": 60,
-      "first-contentful-paint": 84
+      "first-paint": 120,
+      "first-contentful-paint": 120
     },
     "scrollWidth": 390,
     "clientWidth": 390,

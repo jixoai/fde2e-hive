@@ -53,6 +53,8 @@
   - 2026-12-04 生产复测：FCP 84–240ms、列表 871–1041ms、390/1440 无横向溢出；
     批量选择框/移动端布局无裁剪。报告 https://hive.fde2e.com/webmail-acceptance/report.html
     证据：`qa/webmail-acceptance/`（metrics + report + shots）。
+  - 视觉复核修复：移动端写信 FAB 在滚动视口外预留 80px，不再遮挡最后一行的星标/时间；
+    行选择框加深描边，亮暗主题对比度可辨；390 亮暗重截复核通过。
 - [x] 3.4 `mail.fde2e.com` 切换/跳转；SnappyMail 停用与回滚开关
 - [x] 3.5 真实收发/附件/搜索 E2E；报告；归档；部署
 

@@ -104,6 +104,7 @@ function MessageRow({
           checked={checked}
           onCheckedChange={onToggleChecked}
           aria-label={`选择邮件：${subjectOrPlaceholder(email.subject)}`}
+          className="border-muted-foreground/60 dark:border-muted-foreground/70"
         />
       </div>
       <button
@@ -407,7 +408,8 @@ export function MessageList({
         ) : null}
       </header>
 
-      <ScrollArea className="min-h-0 flex-1" data-glass="flat">
+      <div className="min-h-0 flex-1 pb-20 md:pb-0">
+        <ScrollArea className="h-full" data-glass="flat">
         {isPending ? (
           <div className="flex flex-col gap-1 p-3" aria-busy="true" aria-label="正在加载邮件列表">
             {Array.from({ length: 6 }, (_, index) => (
@@ -493,7 +495,8 @@ export function MessageList({
             )}
           </div>
         )}
-      </ScrollArea>
+        </ScrollArea>
+      </div>
     </section>
   );
 }
