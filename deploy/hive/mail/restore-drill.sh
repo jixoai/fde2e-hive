@@ -4,9 +4,11 @@
 #
 # Decrypts the newest hive-mail-*.zip into a private temp dir, verifies the
 # Stalwart tar and file ownership, starts a throwaway Stalwart container from
-# the extracted data on an ephemeral loopback port, waits for /healthz/live and
-# /healthz/ready 200, then removes the container and temp dir. It never stops,
-# restarts, or mounts the production Stalwart container.
+# the extracted data with no network (--network none, no published ports),
+# waits for /healthz/ready 200 via docker exec on the container's loopback
+# (falling back to /healthz/live only if the image returns 404), then removes
+# the container and temp dir. It never stops, restarts, or mounts the
+# production Stalwart container.
 #
 # Usage:
 #   sudo bash /opt/fde2e/hive/bin/mail-restore-drill.sh [--archive PATH] [--keep] [--extract-only]
@@ -48,7 +50,7 @@ log() { printf '%s\n' "$*"; }
 record_result() {
   local status=$1 detail=${2:-}
   mkdir -p "$(dirname "$DRILL_LOG")" 2>/dev/null || true
-  printf '%s status=%s archive=%s image=%s %s\n' \
+  printf '%s status=%s archive=%s image=%s network=none %s\n' \
     "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$status" \
     "$(basename "${ARCHIVE:-none}")" "${DRILL_IMAGE:-none}" "$detail" \
     >> "$DRILL_LOG" 2>/dev/null || true
@@ -239,7 +241,6 @@ if [ -z "$DRILL_IMAGE" ]; then
 fi
 docker image inspect "$DRILL_IMAGE" >/dev/null 2>&1 \
   || die "image not present locally: $DRILL_IMAGE (drill never pulls)"
-command -v curl >/dev/null 2>&1 || die "curl not found"
 
 TLS_SRC=""
 if [ -f "$MAILROOT/tls/fullchain.pem" ]; then
@@ -250,14 +251,18 @@ else
   die "no TLS material in archive or $ROOT/mail/tls"
 fi
 
+# The relay secret is only needed for config resolution. The container runs
+# with --network none, so it cannot reach the relay or deliver queued mail.
 RELAY_VALUE=$(read_env_value "$ENV_MEMBER" MAIL_RELAY_PASSWORD || true)
 printf 'MAIL_RELAY_PASSWORD=%s\n' "$RELAY_VALUE" > "$DRILL_ENV"
 chmod 600 "$DRILL_ENV"
 unset RELAY_VALUE
 
 CONTAINER_STARTED=1
+log "restore-drill: starting drill container (network=none, no published ports)"
 docker run -d \
   --name "$DRILL_NAME" \
+  --network none \
   --label fde2e.hive.role=mail-restore-drill \
   --memory 160m \
   --cap-drop NET_RAW \
@@ -269,34 +274,62 @@ docker run -d \
   -v "$MAILROOT/stalwart:/var/lib/stalwart" \
   -v "$MAILROOT/stalwart-etc:/etc/stalwart" \
   -v "$TLS_SRC:/etc/stalwart/tls:ro" \
-  -p 127.0.0.1::8080 \
   "$DRILL_IMAGE" >/dev/null || die "docker run failed"
 
-PORT=$(docker port "$DRILL_NAME" 8080/tcp | head -n 1 | awk -F: '{print $NF}')
-[ -n "$PORT" ] || die "could not determine drill port"
+# No published port exists; probe from inside the container's loopback
+# namespace. /healthz/ready is primary (the OpenSpec drill scenario); only a
+# 404 falls back to /healthz/live because that image lacks the endpoint. curl
+# is preferred (the image healthcheck uses it); wget is the fallback.
+PROBE_CMD=""
+if docker exec "$DRILL_NAME" sh -c 'command -v curl >/dev/null 2>&1'; then
+  PROBE_CMD=curl
+elif docker exec "$DRILL_NAME" sh -c 'command -v wget >/dev/null 2>&1'; then
+  PROBE_CMD=wget
+else
+  die "drill image has neither curl nor wget; cannot probe health offline"
+fi
 
+probe_http_status() {
+  local path=$1
+  if [ "$PROBE_CMD" = curl ]; then
+    docker exec "$DRILL_NAME" curl -sS -o /dev/null -w '%{http_code}' \
+      "http://127.0.0.1:8080$path" 2>/dev/null || true
+  elif docker exec "$DRILL_NAME" wget -q -O /dev/null \
+      "http://127.0.0.1:8080$path" >/dev/null 2>&1; then
+    printf '200'
+  else
+    docker exec "$DRILL_NAME" wget -S -O /dev/null \
+      "http://127.0.0.1:8080$path" 2>&1 \
+      | sed -n 's/.*HTTP\/[0-9.]* \([0-9][0-9][0-9]\).*/\1/p' | tail -n 1 || true
+  fi
+}
+
+READY_PATH=/healthz/ready
+log "restore-drill: probing $READY_PATH (fallback /healthz/live only on 404)"
 DEADLINE=$(( $(date +%s) + DRILL_TIMEOUT ))
 while :; do
   if ! docker inspect -f '{{.State.Running}}' "$DRILL_NAME" 2>/dev/null | grep -q true; then
     docker logs --tail 50 "$DRILL_NAME" >&2 2>/dev/null || true
     die "drill container exited before becoming healthy"
   fi
-  LIVE=$(curl -sS -o /dev/null -w '%{http_code}' \
-    "http://127.0.0.1:$PORT/healthz/live" 2>/dev/null || true)
-  [ "$LIVE" = 200 ] && break
+  STATUS=$(probe_http_status "$READY_PATH")
+  [ "$STATUS" = 200 ] && break
+  if [ "$READY_PATH" = /healthz/ready ] && [ "$STATUS" = 404 ]; then
+    log "restore-drill: /healthz/ready returned 404 (endpoint absent in this image); falling back to /healthz/live"
+    READY_PATH=/healthz/live
+    continue
+  fi
   if [ "$(date +%s)" -ge "$DEADLINE" ]; then
     docker logs --tail 50 "$DRILL_NAME" >&2 2>/dev/null || true
-    die "timeout waiting for /healthz/live (last=$LIVE)"
+    die "timeout waiting for $READY_PATH inside network=none container (last=${STATUS:-no-response})"
   fi
   sleep 1
 done
 
-READY=$(curl -sS -o /dev/null -w '%{http_code}' \
-  "http://127.0.0.1:$PORT/healthz/ready" 2>/dev/null || true)
-if [ "$READY" != 200 ]; then
-  docker logs --tail 50 "$DRILL_NAME" >&2 2>/dev/null || true
-  die "/healthz/ready=$READY (want 200)"
+if [ "$READY_PATH" = /healthz/live ]; then
+  record_result PASS "ready=404 fallback=live live=200"
+  log "restore-drill: PASS archive=$(basename "$ARCHIVE") image=$DRILL_IMAGE network=none ready=404 fallback=live live=200 (image has no /healthz/ready)"
+else
+  record_result PASS "ready=200"
+  log "restore-drill: PASS archive=$(basename "$ARCHIVE") image=$DRILL_IMAGE network=none ready=200"
 fi
-
-record_result PASS "port=$PORT live=200 ready=200"
-log "restore-drill: PASS archive=$(basename "$ARCHIVE") image=$DRILL_IMAGE port=$PORT live=200 ready=200"

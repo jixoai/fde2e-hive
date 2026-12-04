@@ -265,11 +265,16 @@ sudo bash /opt/fde2e/hive/bin/mail-restore-drill.sh --extract-only   # 只解密
 
 - 流程：解密最新包到 0700 临时目录 → `tar -tzf` 回读并校验 `stalwart/`、`stalwart-etc/`、
   `hive-*.env`（含 `MAIL_ADMIN_PASSWORD`）→ 解包并校验属主 → 用生产同款 Stalwart 镜像
-  起临时容器（不同容器名、`127.0.0.1` 随机端口、临时挂载）→ 等
-  `/healthz/live` 与 `/healthz/ready` 均 200 → 删除临时容器/目录。
-- 安全边界：不 stop/restart/mount 生产 `fde2e-hive-stalwart`；不 pull 镜像；失败只清理
-  自己命名的临时容器与 `mktemp` 目录。`--keep` 保留临时目录供排查（含明文数据，需手工删除）。
-- 记录：`/opt/fde2e/hive/backup/mail/restore-drill.log`（0600，PASS/FAIL + 包名 + 镜像 + 端口）。
+  起临时容器（不同容器名、`--network none` 完全断网、不发布端口、临时挂载）→
+  在容器内经 loopback 用 `docker exec` 探测：优先 `/healthz/ready`（OpenSpec 3.2 场景），
+  仅当镜像返回 404（例如 v1.2.2 未提供该端点）才回退 `/healthz/live`，并在输出/日志记录
+  `ready=404 fallback=live` 及原因；通过后删除临时容器/目录。
+- 安全边界：演练容器 `--network none`，无任何网络接口/路由，也不发布端口；relay 密码
+  仅用于配置解析，容器不可能连接中继或发送队列邮件。不 stop/restart/mount 生产
+  `fde2e-hive-stalwart`；不 pull 镜像；失败只清理自己命名的临时容器与 `mktemp` 目录。
+  `--keep` 保留临时目录供排查（含明文数据，需手工删除）。
+- 记录：`/opt/fde2e/hive/backup/mail/restore-drill.log`（0600，PASS/FAIL + 包名 + 镜像 +
+  `network=none` + 探针结果：`ready=200`，或 `ready=404 fallback=live live=200`）。
 - 频率：每季度一次；证书/镜像/数据布局变更后补一次。
 
 ### 7.4 旧明文包恢复（回滚）
