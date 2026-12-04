@@ -188,7 +188,7 @@ chmod 600 "$STAGING/$ENV_NAME"
 
 PG_OK=0
 if [ "$SKIP_DB" != 1 ]; then
-  if docker exec -T "$PG_CONTAINER" pg_dump -U hive -d hive | gzip -1 > "$STAGING/$DUMP_NAME" \
+  if docker exec "$PG_CONTAINER" pg_dump -U hive -d hive | gzip -1 > "$STAGING/$DUMP_NAME" \
       && gzip -t "$STAGING/$DUMP_NAME"; then
     PG_OK=1
   else
