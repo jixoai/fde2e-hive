@@ -163,7 +163,7 @@ if not string :is "${env.authenticated_as}" "" {
   engine/MX/SPF/DMARC/relay/pending/failed，以及进程内存快照
   `memoryAllocBytes`/`memorySysBytes`/`memoryUsedBytes`/`memoryLimitBytes`/`memoryWarning`
   （`memoryUsedBytes` = Sys-HeapReleased；达到 GOMEMLIMIT 的 85% 时 `memoryWarning=true`；
-  `memoryLimitBytes=0` 表示未设置限制）。
+  `memoryLimitBytes=0` 表示未设置限制或显式零预算，此时不告警）。
 - 宿主 `MemAvailable < 120MiB` 持续 10 分钟或 OOM：先看 `docker stats` 与健康接口的
   memory 字段，暂停非关键任务或评估迁移到独立小 VPS；绝不静默拖垮 Hive/omni。
 - 实测：Stalwart ~64MiB；上限 160m。

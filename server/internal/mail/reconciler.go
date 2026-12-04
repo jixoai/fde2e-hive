@@ -73,7 +73,8 @@ type HealthStatus struct {
 	DailySendLimit  int    `json:"dailySendLimit"`
 	// 进程内存快照：GOMEMLIMIT 约束的是 Sys-HeapReleased（memoryUsedBytes），
 	// 不是 Alloc；接近软限时提前告警，避免 48MiB api 容器被 OOM kill。
-	// memoryLimitBytes=0 表示未设置限制（已把 runtime 的 MaxInt64 哨兵归一）。
+	// memoryLimitBytes=0 既表示未设置限制（runtime MaxInt64 哨兵归一），也表示
+	// 显式 GOMEMLIMIT=0 的零预算；两种情况下均不触发 memoryWarning。
 	MemoryAllocBytes int64 `json:"memoryAllocBytes"`
 	MemorySysBytes   int64 `json:"memorySysBytes"`
 	MemoryUsedBytes  int64 `json:"memoryUsedBytes"`

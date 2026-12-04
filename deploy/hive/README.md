@@ -19,9 +19,8 @@
 - 校验配置：`pnpm hive:env-check`（输出脱敏摘要；必需键缺失/格式错误时退出非零）
 - 同步/重置：`bash deploy/hive/deploy-go.sh` 部署时幂等执行 `hive admin set-password`，
   按 env 创建/提升/重置管理员并写审计；改密码 = 修改本地 env 的 `HIVE_ADMIN_PASSWORD`
-  后重新部署。脚本在 admin-sync 前最多等待 Stalwart `127.0.0.1:8809/healthz/live`
-  180s；若超时（如首次部署尚未 bootstrap）会跳过 admin-sync 并打印重跑命令，
-  邮件就绪后按提示重跑，确保管理员密码同步。
+  后重新部署。admin-sync **无条件执行**（先落 PG 侧管理员建号/提升/重置）；若 Stalwart
+  尚未就绪，只会让附带的邮箱密码同步 Warn 跳过，不影响 Hive 管理员账号/新密码。
 - 管理员 env 是唯一来源：服务器 `/opt/fde2e/hive/.env` 由部署脚本生成（旧文件备份为
   `.env.pre-deploy.<stamp>`，0600），不要直接编辑服务器文件。
 
