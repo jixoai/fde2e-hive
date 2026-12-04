@@ -19,7 +19,9 @@
 - 校验配置：`pnpm hive:env-check`（输出脱敏摘要；必需键缺失/格式错误时退出非零）
 - 同步/重置：`bash deploy/hive/deploy-go.sh` 部署时幂等执行 `hive admin set-password`，
   按 env 创建/提升/重置管理员并写审计；改密码 = 修改本地 env 的 `HIVE_ADMIN_PASSWORD`
-  后重新部署。
+  后重新部署。脚本在 admin-sync 前最多等待 Stalwart `127.0.0.1:8809/healthz/live`
+  180s；若超时（如首次部署尚未 bootstrap）会跳过 admin-sync 并打印重跑命令，
+  邮件就绪后按提示重跑，确保管理员密码同步。
 - 管理员 env 是唯一来源：服务器 `/opt/fde2e/hive/.env` 由部署脚本生成（旧文件备份为
   `.env.pre-deploy.<stamp>`，0600），不要直接编辑服务器文件。
 
@@ -74,7 +76,8 @@ Internet
   `127.0.0.1:${HIVE_MAIL_ADMIN_PORT:-8809}`，不监听 0.0.0.0；容器间仅 api/admin-sync
   经 `mail-net` 访问 `http://stalwart:8080`。
 - `mail-net` **不能设为 `internal: true`**：Stalwart 需要出站到 `smtp.resend.com:465` 等公网中继。
-- SnappyMail 已于 2026-12-03 永久移除；`mail.fde2e.com` 仅 302 到 Hive 第一方 Webmail。
+- SnappyMail 已于 2026-12-03 永久下线，生产数据是否保留尚未核实；`mail.fde2e.com`
+  仅 302 到 Hive 第一方 Webmail。
 - `pg`/`api`/`stalwart`/`admin-sync` 增加 `cap_drop: [NET_RAW]`；Stalwart 保留
   `NET_BIND_SERVICE`，仍可绑定 25/465/587/993。
 
@@ -90,10 +93,21 @@ sudo docker network inspect fde2e-hive_default \
   --format '{{range .Containers}}{{.Name}} {{end}}'
 sudo docker inspect fde2e-hive-stalwart \
   --format '{{range $n, $v := .NetworkSettings.Networks}}{{$n}} {{end}}'
-# 管理面本机可达（200）；从仅 default 的 frps 访问应失败
+# 管理面本机可达（200）
 curl -sS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8809/healthz/live
-sudo docker exec fde2e-hive-frps wget -q -O- --timeout=3 http://stalwart:8080/healthz/live \
-  && echo 'UNEXPECTED: frps reached stalwart' || echo 'expected: unreachable from default'
+
+# 反向验证：先确认 frps 在运行，再断言 default 网络解析不到 stalwart。
+# 只把 DNS 失败（bad address）当预期；其他错误必须暴露。
+[ "$(sudo docker inspect -f '{{.State.Running}}' fde2e-hive-frps)" = "true" ] \
+  || { echo "frps container is not running"; exit 1; }
+if out=$(sudo docker exec fde2e-hive-frps \
+  wget -q -O- --timeout=3 http://stalwart:8080/healthz/live 2>&1); then
+  echo "UNEXPECTED: frps reached stalwart"; exit 1
+fi
+case "$out" in
+  *"bad address"*) echo "expected: stalwart not resolvable from default network" ;;
+  *) echo "UNEXPECTED: non-DNS failure: $out"; exit 1 ;;
+esac
 ```
 
 frps vhost（18080）**不发布宿主**：只在 compose 网络内由 site.worker 访问（`http://frps:18080`）。

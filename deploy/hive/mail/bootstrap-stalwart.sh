@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Bootstrap + configure Stalwart v1 and SnappyMail on the Hive host.
+# Bootstrap + configure Stalwart v1 on the Hive host.
 #
 # Run as root on fde2e-cloud after deploy-go.sh has shipped the compose file:
 #   sudo bash /opt/fde2e/hive/src/deploy/hive/mail/bootstrap-stalwart.sh

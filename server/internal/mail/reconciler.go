@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"net"
 	"runtime"
 	"runtime/debug"
@@ -70,10 +71,12 @@ type HealthStatus struct {
 	PendingJobs     int    `json:"pendingJobs"`
 	FailedJobs      int    `json:"failedJobs"`
 	DailySendLimit  int    `json:"dailySendLimit"`
-	// 进程内存快照：GOMEMLIMIT 软限（compose 里 24MiB）接近耗尽时提前告警，
-	// 避免 48MiB api 容器被 OOM kill。limit<=0 表示未设置限制。
+	// 进程内存快照：GOMEMLIMIT 约束的是 Sys-HeapReleased（memoryUsedBytes），
+	// 不是 Alloc；接近软限时提前告警，避免 48MiB api 容器被 OOM kill。
+	// memoryLimitBytes=0 表示未设置限制（已把 runtime 的 MaxInt64 哨兵归一）。
 	MemoryAllocBytes int64 `json:"memoryAllocBytes"`
 	MemorySysBytes   int64 `json:"memorySysBytes"`
+	MemoryUsedBytes  int64 `json:"memoryUsedBytes"`
 	MemoryLimitBytes int64 `json:"memoryLimitBytes"`
 	MemoryWarning    bool  `json:"memoryWarning"`
 }
@@ -83,21 +86,47 @@ type HealthStatus struct {
 // in-flight request buffers before the kernel would OOM the 48MiB container.
 const memoryWarningRatio = 0.85
 
-// readMemoryStatus snapshots the Go runtime heap. debug.SetMemoryLimit(-1)
-// returns the current soft limit without changing it.
-func readMemoryStatus() (allocBytes, sysBytes, limitBytes int64) {
-	var stats runtime.MemStats
-	runtime.ReadMemStats(&stats)
-	return int64(stats.Alloc), int64(stats.Sys), debug.SetMemoryLimit(-1)
+// normalizeMemoryLimit maps the runtime's "unlimited" sentinel
+// (math.MaxInt64) and negative values to 0 so JSON consumers can distinguish
+// "no configured limit" from a real byte budget.
+func normalizeMemoryLimit(limitBytes int64) int64 {
+	if limitBytes <= 0 || limitBytes == math.MaxInt64 {
+		return 0
+	}
+	return limitBytes
 }
 
-// calculateMemoryWarning reports whether the live heap has reached 85% of the
-// configured soft memory limit. A non-positive limit disables the warning.
-func calculateMemoryWarning(allocBytes, limitBytes int64) bool {
-	if allocBytes <= 0 || limitBytes <= 0 {
+// calculateMemoryUsed returns the memory the Go runtime counts against
+// GOMEMLIMIT: total Sys memory minus memory already released to the OS,
+// clamped at zero.
+func calculateMemoryUsed(sysBytes, heapReleasedBytes int64) int64 {
+	used := sysBytes - heapReleasedBytes
+	if used < 0 {
+		return 0
+	}
+	return used
+}
+
+// readMemoryStatus snapshots the Go runtime heap. debug.SetMemoryLimit(-1)
+// returns the current soft limit without changing it; normalizeMemoryLimit
+// turns the unset sentinel into 0.
+func readMemoryStatus() (allocBytes, sysBytes, usedBytes, limitBytes int64) {
+	var stats runtime.MemStats
+	runtime.ReadMemStats(&stats)
+	sysBytes = int64(stats.Sys)
+	return int64(stats.Alloc), sysBytes,
+		calculateMemoryUsed(sysBytes, int64(stats.HeapReleased)),
+		normalizeMemoryLimit(debug.SetMemoryLimit(-1))
+}
+
+// calculateMemoryWarning reports whether memory used against GOMEMLIMIT has
+// reached 85% of the configured soft limit. A non-positive limit disables the
+// warning.
+func calculateMemoryWarning(usedBytes, limitBytes int64) bool {
+	if usedBytes <= 0 || limitBytes <= 0 {
 		return false
 	}
-	return float64(allocBytes) >= float64(limitBytes)*memoryWarningRatio
+	return float64(usedBytes) >= float64(limitBytes)*memoryWarningRatio
 }
 
 // CreateMailbox validates and inserts a pending mailbox + provision job.
@@ -1041,7 +1070,7 @@ func (s *Service) syncUsage(ctx context.Context) {
 
 // Health reports engine, DNS, relay and job state for the admin health page.
 func (s *Service) Health(ctx context.Context) HealthStatus {
-	allocBytes, sysBytes, limitBytes := readMemoryStatus()
+	allocBytes, sysBytes, usedBytes, limitBytes := readMemoryStatus()
 	status := HealthStatus{
 		Enabled:          s.Enabled(),
 		RelayHost:        s.cfg.RelayHost,
@@ -1049,8 +1078,9 @@ func (s *Service) Health(ctx context.Context) HealthStatus {
 		DailySendLimit:   s.cfg.DailySendLimit,
 		MemoryAllocBytes: allocBytes,
 		MemorySysBytes:   sysBytes,
+		MemoryUsedBytes:  usedBytes,
 		MemoryLimitBytes: limitBytes,
-		MemoryWarning:    calculateMemoryWarning(allocBytes, limitBytes),
+		MemoryWarning:    calculateMemoryWarning(usedBytes, limitBytes),
 	}
 	if !s.Enabled() {
 		return status

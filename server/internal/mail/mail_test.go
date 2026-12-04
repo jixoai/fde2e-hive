@@ -2,6 +2,7 @@ package mail
 
 import (
 	"context"
+	"math"
 	"runtime/debug"
 	"testing"
 )
@@ -96,11 +97,48 @@ func TestSplitAddress(t *testing.T) {
 	}
 }
 
+func TestNormalizeMemoryLimit(t *testing.T) {
+	cases := []struct {
+		name string
+		in   int64
+		want int64
+	}{
+		{"unset sentinel", math.MaxInt64, 0},
+		{"zero", 0, 0},
+		{"negative", -1, 0},
+		{"configured", 24 << 20, 24 << 20},
+	}
+	for _, tc := range cases {
+		if got := normalizeMemoryLimit(tc.in); got != tc.want {
+			t.Errorf("%s: normalizeMemoryLimit(%d) = %d, want %d", tc.name, tc.in, got, tc.want)
+		}
+	}
+}
+
+func TestCalculateMemoryUsed(t *testing.T) {
+	cases := []struct {
+		name     string
+		sys      int64
+		released int64
+		want     int64
+	}{
+		{"normal", 100, 20, 80},
+		{"fully released", 100, 100, 0},
+		{"over released clamps to zero", 100, 120, 0},
+		{"nothing released", 100, 0, 100},
+	}
+	for _, tc := range cases {
+		if got := calculateMemoryUsed(tc.sys, tc.released); got != tc.want {
+			t.Errorf("%s: calculateMemoryUsed(%d, %d) = %d, want %d", tc.name, tc.sys, tc.released, got, tc.want)
+		}
+	}
+}
+
 func TestCalculateMemoryWarning(t *testing.T) {
 	const mib = int64(1 << 20)
 	cases := []struct {
 		name  string
-		alloc int64
+		used  int64
 		limit int64
 		want  bool
 	}{
@@ -110,11 +148,12 @@ func TestCalculateMemoryWarning(t *testing.T) {
 		{"above threshold", 22 * mib, 24 * mib, true},
 		{"unlimited", 1 << 30, 0, false},
 		{"negative limit", 1 << 30, -1, false},
-		{"zero alloc", 0, 100, false},
+		{"zero used", 0, 100, false},
+		{"default sentinel never warns", 1 << 30, math.MaxInt64, false},
 	}
 	for _, tc := range cases {
-		if got := calculateMemoryWarning(tc.alloc, tc.limit); got != tc.want {
-			t.Errorf("%s: calculateMemoryWarning(%d, %d) = %v, want %v", tc.name, tc.alloc, tc.limit, got, tc.want)
+		if got := calculateMemoryWarning(tc.used, tc.limit); got != tc.want {
+			t.Errorf("%s: calculateMemoryWarning(%d, %d) = %v, want %v", tc.name, tc.used, tc.limit, got, tc.want)
 		}
 	}
 }
@@ -133,10 +172,25 @@ func TestHealthReportsMemoryWithoutEngine(t *testing.T) {
 	if status.MemorySysBytes < status.MemoryAllocBytes {
 		t.Fatalf("memorySysBytes %d < memoryAllocBytes %d", status.MemorySysBytes, status.MemoryAllocBytes)
 	}
-	if got, want := status.MemoryLimitBytes, debug.SetMemoryLimit(-1); got != want {
-		t.Fatalf("memoryLimitBytes = %d, want current soft limit %d", got, want)
+	if status.MemoryUsedBytes < 0 || status.MemoryUsedBytes > status.MemorySysBytes {
+		t.Fatalf("memoryUsedBytes = %d, want 0..memorySysBytes(%d)", status.MemoryUsedBytes, status.MemorySysBytes)
 	}
-	if status.MemoryWarning != calculateMemoryWarning(status.MemoryAllocBytes, status.MemoryLimitBytes) {
+	rawLimit := debug.SetMemoryLimit(-1)
+	if got, want := status.MemoryLimitBytes, normalizeMemoryLimit(rawLimit); got != want {
+		t.Fatalf("memoryLimitBytes = %d, want normalized current soft limit %d (raw %d)", got, want, rawLimit)
+	}
+	if status.MemoryWarning != calculateMemoryWarning(status.MemoryUsedBytes, status.MemoryLimitBytes) {
 		t.Fatalf("memoryWarning = %v, want derived value", status.MemoryWarning)
+	}
+	// The default process-wide limit is math.MaxInt64 ("unset"); it must be
+	// reported as 0 and must not raise a warning. Skip this exact assertion if
+	// the test runner configured GOMEMLIMIT explicitly.
+	if rawLimit == math.MaxInt64 {
+		if status.MemoryLimitBytes != 0 {
+			t.Fatalf("unset limit normalized to %d, want 0", status.MemoryLimitBytes)
+		}
+		if status.MemoryWarning {
+			t.Fatal("unset limit must not raise memoryWarning")
+		}
 	}
 }

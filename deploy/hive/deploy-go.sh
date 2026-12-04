@@ -255,9 +255,29 @@ done
 echo "api=\$a site=\$s"
 [ "\$a" = 200 ] && [ "\$s" = 200 ]
 
-# 管理员凭据幂等同步（独立 ops profile；不进入常驻 api 容器环境）。
-echo "== admin sync =="
-sudo -n env HIVE_IMAGE_TAG=\$TAG docker compose --env-file \$ROOT/.env -f docker-compose.go.yml --profile ops run -T --rm --no-deps admin-sync </dev/null
+# Stalwart 管理面就绪后再跑 admin-sync：重建/首次部署时 8809 可能尚未监听，
+# 直接 run 会因连接失败让整个部署回滚。最多等 180s；超时（例如首次部署还没
+# bootstrap）跳过并打印重跑命令，避免邮件侧问题回滚 Hive 主体。
+echo "== wait stalwart admin =="
+STALWART_CODE=""
+for i in \$(seq 1 90); do
+  STALWART_CODE=\$(curl -s --max-time 3 -o /dev/null -w '%{http_code}' http://127.0.0.1:8809/healthz/live || true)
+  [ "\$STALWART_CODE" = 200 ] && break
+  if [ \$((i % 10)) -eq 0 ]; then
+    echo "waiting for stalwart admin healthz (\$i/90, last=\$STALWART_CODE)"
+  fi
+  sleep 2
+done
+echo "stalwart admin healthz=\$STALWART_CODE"
+if [ "\$STALWART_CODE" = 200 ]; then
+  # 管理员凭据幂等同步（独立 ops profile；不进入常驻 api 容器环境）。
+  echo "== admin sync =="
+  sudo -n env HIVE_IMAGE_TAG=\$TAG docker compose --env-file \$ROOT/.env -f docker-compose.go.yml --profile ops run -T --rm --no-deps admin-sync </dev/null
+else
+  echo "WARN: Stalwart admin not ready after 180s; admin-sync skipped" >&2
+  echo "WARN: once mail is ready, re-run from \$ROOT/src/deploy/hive:" >&2
+  echo "WARN:   sudo -n env HIVE_IMAGE_TAG=\$TAG docker compose --env-file \$ROOT/.env -f docker-compose.go.yml --profile ops run -T --rm --no-deps admin-sync" >&2
+fi
 DEPLOY_OK=1
 REMOTE
 

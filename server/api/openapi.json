@@ -3817,6 +3817,10 @@
             "format": "int64",
             "type": "integer"
           },
+          "memoryUsedBytes": {
+            "format": "int64",
+            "type": "integer"
+          },
           "memoryWarning": {
             "type": "boolean"
           },
@@ -3858,6 +3862,7 @@
           "dailySendLimit",
           "memoryAllocBytes",
           "memorySysBytes",
+          "memoryUsedBytes",
           "memoryLimitBytes",
           "memoryWarning"
         ],

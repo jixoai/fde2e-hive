@@ -3,9 +3,10 @@
 > 归属：change `feat-hive-mail-service`。控制面在 Go `server/`；数据面在
 > Stalwart v1（单二进制）；Webmail 是 Hive 第一方 `/mail`。
 >
-> **2026-12-03 更新：SnappyMail 已按 Owner 指示永久下线，容器/镜像/数据已删除；
-> `mail.fde2e.com` 仅 302 到 `https://hive.fde2e.com/mail`。本文原 SnappyMail 运维
-> 步骤已删除，Webmail 统一由 Hive 第一方 `/mail` 提供。**
+> **2026-12-03 更新：SnappyMail 已按 Owner 指示永久下线；`mail.fde2e.com` 仅 302 到
+> `https://hive.fde2e.com/mail`。生产容器/镜像/数据是否仍保留尚未核实（以服务器
+> `docker ps -a` 与 `/opt/fde2e/hive/mail/snappymail` 为准）；Webmail 统一由 Hive
+> 第一方 `/mail` 提供。**
 
 ## 1. 形态
 
@@ -23,7 +24,8 @@ Internet
 ```
 
 - 容器：`fde2e-hive-stalwart`（`stalwartlabs/stalwart:v1.2.2-alpine`，`mem_limit=160m`）。
-  SnappyMail 已于 2026-12-03 永久移除，`fde2e-hive-snappymail` 容器/镜像/数据均不存在。
+  SnappyMail 已于 2026-12-03 永久下线；生产容器/镜像/数据是否仍保留尚未核实
+  （以服务器 `docker ps -a` 与 `/opt/fde2e/hive/mail/snappymail` 为准）。
 - 网络（2026-12-04）：compose 定义独立 bridge `fde2e-hive_mail-net`（**非** `internal`，
   保证 Stalwart 出站 relay 不断）。成员只有 `stalwart`、`api`、`admin-sync`；Stalwart
   **不加入**默认网络，dataplane/frps 等默认网络容器无法解析或访问 8080 管理面。
@@ -47,10 +49,21 @@ sudo docker network inspect fde2e-hive_default \
   --format '{{range .Containers}}{{.Name}} {{end}}'
 sudo docker inspect fde2e-hive-stalwart \
   --format '{{range $n, $v := .NetworkSettings.Networks}}{{$n}} {{end}}'
-# 管理面本机可达（200）；从仅 default 的 frps 访问应失败
+# 管理面本机可达（200）
 curl -sS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8809/healthz/live
-sudo docker exec fde2e-hive-frps wget -q -O- --timeout=3 http://stalwart:8080/healthz/live \
-  && echo 'UNEXPECTED: frps reached stalwart' || echo 'expected: unreachable from default'
+
+# 反向验证：先确认 frps 在运行，再断言 default 网络解析不到 stalwart。
+# 只把 DNS 失败（bad address）当预期；其他错误必须暴露。
+[ "$(sudo docker inspect -f '{{.State.Running}}' fde2e-hive-frps)" = "true" ] \
+  || { echo "frps container is not running"; exit 1; }
+if out=$(sudo docker exec fde2e-hive-frps \
+  wget -q -O- --timeout=3 http://stalwart:8080/healthz/live 2>&1); then
+  echo "UNEXPECTED: frps reached stalwart"; exit 1
+fi
+case "$out" in
+  *"bad address"*) echo "expected: stalwart not resolvable from default network" ;;
+  *) echo "UNEXPECTED: non-DNS failure: $out"; exit 1 ;;
+esac
 ```
 
 ## 2. DNS（阿里云 DNS，TTL 600）
@@ -97,8 +110,8 @@ sudo bash /opt/fde2e/hive/src/deploy/hive/mail/bootstrap-stalwart.sh
    DATA-stage `from-header` Sieve（认证提交的 From 头必须等于 envelope sender）。
 5. 重建 Hive API 容器以读取新的 `MAIL_*`；打印健康。
 
-> SnappyMail 已移除，Webmail 由 Hive 第一方 `/mail` 提供；原管理面板/域名 JSON 配置
-> （`configure-snappymail.py`）随容器一并删除，不再执行。
+> SnappyMail 已下线，Webmail 由 Hive 第一方 `/mail` 提供；原管理面板/域名 JSON 配置
+> （`configure-snappymail.py`）已从本仓库移除，不再执行。
 
 ## 3.1 From 头防冒用
 
@@ -148,8 +161,9 @@ if not string :is "${env.authenticated_as}" "" {
 
 - `GET https://hive.fde2e.com/api/admin/mail/health`（admin 会话）返回
   engine/MX/SPF/DMARC/relay/pending/failed，以及进程内存快照
-  `memoryAllocBytes`/`memorySysBytes`/`memoryLimitBytes`/`memoryWarning`
-  （alloc ≥ GOMEMLIMIT 的 85% 时 `memoryWarning=true`）。
+  `memoryAllocBytes`/`memorySysBytes`/`memoryUsedBytes`/`memoryLimitBytes`/`memoryWarning`
+  （`memoryUsedBytes` = Sys-HeapReleased；达到 GOMEMLIMIT 的 85% 时 `memoryWarning=true`；
+  `memoryLimitBytes=0` 表示未设置限制）。
 - 宿主 `MemAvailable < 120MiB` 持续 10 分钟或 OOM：先看 `docker stats` 与健康接口的
   memory 字段，暂停非关键任务或评估迁移到独立小 VPS；绝不静默拖垮 Hive/omni。
 - 实测：Stalwart ~64MiB；上限 160m。
