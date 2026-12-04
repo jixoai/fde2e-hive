@@ -23,6 +23,29 @@
 - **WHEN** 持有非邮件 scope 的 API Token 调用邮箱管理/BFF 写操作
 - **THEN** 返回 403；不产生数据变化
 
+### Requirement: 管理端邮件写操作限流
+
+系统 SHALL 对管理端邮件写操作按管理员账号与客户端 IP 分桶限流。限流仅覆盖
+`adminCreateMailbox`、`adminCreateAlias`、`adminResetMailboxPassword` 三个写操作，
+读接口 MUST NOT 受该限流影响。管理员角色与 API Token scope 校验 MUST 先于额度扣减，
+未授权请求 MUST NOT 消耗任何管理员额度。超限 MUST 返回 429 与 `E_RATE_LIMITED`，并携带
+`Retry-After`（至少 1 秒），且请求 MUST NOT 产生数据库或邮件引擎写入。
+
+#### Scenario: 超限拒绝
+
+- **WHEN** 同一管理员从同一 IP 在窗口内超过创建/别名或密码重置的限额
+- **THEN** 返回 429 `E_RATE_LIMITED` 与 `Retry-After`；请求不产生数据库或邮件引擎写入
+
+#### Scenario: 不同管理员或 IP 互不影响
+
+- **WHEN** 管理员 A 在 IP1 达到限额后，管理员 B 从 IP1 或管理员 A 从 IP2 发起同一操作
+- **THEN** 各自使用独立额度，不被 A 在 IP1 的超限影响
+
+#### Scenario: 未授权请求不消耗额度
+
+- **WHEN** 非管理员账号，或缺少 `mail:admin` scope 的 API Token 调用上述写操作
+- **THEN** 返回 403，且不扣减任何管理员额度
+
 ### Requirement: 运行时隔离与并发保护
 
 Stalwart admin MUST 只对 API 内网可见；SnappyMail MUST NOT 访问 admin；登录与自助重置的

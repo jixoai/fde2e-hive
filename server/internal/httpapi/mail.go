@@ -427,24 +427,32 @@ func (a *api) mailResetOwnPassword(ctx context.Context, in *mailResetPasswordInp
 		return nil, apierr.New(http.StatusForbidden, apierr.CodeForbidden, "工作邮箱能力未开通").
 			WithHint("账号缺少 mail.basic 能力").WithAction("请联系管理员")
 	}
-	// Self-service reset shares the login argon2 gate (capacity 1, bounded
-	// wait); the slot is held until the handler returns.
-	if err := a.acquirePasswordVerify(ctx); err != nil {
-		return nil, apierr.New(http.StatusTooManyRequests, apierr.CodeRateLimited, "密码校验繁忙").
-			WithHint("请稍后重试")
+	// The shared argon2 slot (capacity 1, bounded wait) covers only the hash
+	// check. The account read happens before the slot, and the slot is released
+	// before the mailbox lookup/engine write/audit below so slow mail work does
+	// not block logins. The manual acquire (instead of verifyPassword) keeps
+	// BeginPasswordAttempt behind the gate: a busy system must not consume one
+	// of the user's five failed-password attempts.
+	row, err := a.queries.GetAccountByUsername(ctx, snap.Account.Username)
+	if err != nil {
+		return nil, internalError(a.logger, "load account credentials", err)
 	}
-	defer func() { <-a.passwordVerify }()
+	if err := a.acquirePasswordVerify(ctx); err != nil {
+		return nil, passwordVerifyBusyError("密码校验繁忙，请稍后再试")
+	}
 	if allowed, _ := a.mail.BeginPasswordAttempt(snap.AccountID); !allowed {
+		<-a.passwordVerify
 		return nil, apierr.New(http.StatusTooManyRequests, apierr.CodeRateLimited, "密码尝试次数过多").
 			WithHint("请稍后重试或联系管理员重置").WithAction("稍后再试")
 	}
 	verified := false
 	defer func() { a.mail.FinishPasswordAttempt(snap.AccountID, verified) }()
-	row, err := a.queries.GetAccountByUsername(ctx, snap.Account.Username)
-	if err != nil {
-		return nil, internalError(a.logger, "load account credentials", err)
-	}
-	valid, verifyErr := auth.VerifyPassword(row.PasswordHash, in.Body.CurrentPassword)
+	// Defer the release inside the closure so every VerifyPassword return path
+	// frees the slot immediately, including a malformed stored hash.
+	valid, verifyErr := func() (bool, error) {
+		defer func() { <-a.passwordVerify }()
+		return auth.VerifyPassword(row.PasswordHash, in.Body.CurrentPassword)
+	}()
 	if verifyErr != nil || !valid {
 		return nil, apierr.New(http.StatusUnauthorized, apierr.CodeInvalidCredentials, "当前密码不正确")
 	}

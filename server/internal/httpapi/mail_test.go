@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -804,5 +805,35 @@ func TestAdminMailTokenScopes(t *testing.T) {
 	res = env.doToken(t, http.MethodGet, "/api/admin/mailboxes", "", writeOnlyToken)
 	if res.status != http.StatusForbidden {
 		t.Fatalf("mail:admin-only list status = %d, want 403 (body %s)", res.status, res.body)
+	}
+}
+
+// TestAdminMailResetPasswordRateLimitedHTTP exercises the rate limit through
+// the real router/Huma response path: ten requests consume the reset budget
+// (each stops at UUID validation with 400), and the eleventh is a rendered 429
+// with a positive Retry-After.
+func TestAdminMailResetPasswordRateLimitedHTTP(t *testing.T) {
+	pool := requireDatabase(t)
+	svc, _ := newMailTestService(pool)
+	env := newTestEnv(t, pool, func(cfg *httpapi.Config) { cfg.Mail = svc })
+	suffix := randomSuffix(t)
+	adminName := "mrl" + suffix
+	seedAdminAccount(t, pool, adminName, "admin mail limit password 123")
+	loginOK(t, env, adminName, "admin mail limit password 123")
+
+	path := "/api/admin/mailboxes/not-a-uuid/reset-password"
+	for i := 0; i < 10; i++ {
+		res := env.do(t, http.MethodPost, path, "", nil)
+		if res.status != http.StatusBadRequest {
+			t.Fatalf("request %d status = %d, want 400 before the limiter trips (body %s)", i+1, res.status, res.body)
+		}
+	}
+	res := env.do(t, http.MethodPost, path, "", nil)
+	body := assertStatus(t, res, http.StatusTooManyRequests)
+	assertErrorCode(t, body, "E_RATE_LIMITED")
+	raw := res.header.Get("Retry-After")
+	seconds, err := strconv.Atoi(raw)
+	if err != nil || seconds < 1 {
+		t.Fatalf("Retry-After = %q, want a positive integer", raw)
 	}
 }

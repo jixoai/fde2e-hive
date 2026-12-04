@@ -118,7 +118,7 @@ func (a *api) login(ctx context.Context, in *loginInput) (*loginOutput, error) {
 		// Equalize timing with the found-account path so identifier existence
 		// is not observable through response latency or a busy 429.
 		if verifyErr := a.verifyDummyPassword(ctx, in.Body.Password); errors.Is(verifyErr, errPasswordVerifyBusy) {
-			return nil, passwordVerifyBusyError()
+			return nil, passwordVerifyBusyError("登录请求过于频繁，请稍后再试")
 		}
 		if auditErr := a.auditLoginFailure(ctx, nil, ident.normalized, ident.via, "invalid_credentials", meta); auditErr != nil {
 			return nil, auditErr
@@ -131,7 +131,7 @@ func (a *api) login(ctx context.Context, in *loginInput) (*loginOutput, error) {
 
 	valid, verifyErr := a.verifyPassword(ctx, in.Body.Password, row.PasswordHash)
 	if errors.Is(verifyErr, errPasswordVerifyBusy) {
-		return nil, passwordVerifyBusyError()
+		return nil, passwordVerifyBusyError("登录请求过于频繁，请稍后再试")
 	}
 	if verifyErr != nil {
 		a.logger.Error("stored password hash is malformed", "error", verifyErr, "account_id", row.ID)
@@ -279,9 +279,14 @@ func (a *api) acquirePasswordVerify(ctx context.Context) error {
 	}
 }
 
-func passwordVerifyBusyError() *apierr.Error {
-	return apierr.New(http.StatusTooManyRequests, apierr.CodeRateLimited, "登录请求过于频繁，请稍后再试").
+// passwordVerifyBusyError answers an occupied argon2 slot with the shared
+// E_RATE_LIMITED contract. Retry-After is one second: a slot covers a single
+// hash and is released as soon as it completes, so this is a conservative
+// interactive hint.
+func passwordVerifyBusyError(message string) error {
+	apiErr := apierr.New(http.StatusTooManyRequests, apierr.CodeRateLimited, message).
 		WithAction("请稍后再试")
+	return huma.ErrorWithHeaders(apiErr, http.Header{"Retry-After": {"1"}})
 }
 
 // auditLoginFailure writes login.fail with the caller's transaction-free
