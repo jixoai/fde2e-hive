@@ -652,6 +652,8 @@ export type MailHealth = {
   dailySendLimit?: number;
   /** 当前进程已分配内存（字节；旧服务端可能不下发）。 */
   memoryAllocBytes?: number;
+  /** 进程实际使用内存（字节；旧服务端可能不下发）。 */
+  memoryUsedBytes?: number;
   /** 进程从系统取得的内存（字节；旧服务端可能不下发）。 */
   memorySysBytes?: number;
   /** cgroup/主机内存上限（字节；旧服务端可能不下发）。 */

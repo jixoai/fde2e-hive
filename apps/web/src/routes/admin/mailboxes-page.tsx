@@ -968,11 +968,12 @@ function toMiB(bytes: number): string {
 
 /** 仅在服务端下发内存字段时展示；缺字段不伪造数值。 */
 function memorySummary(data: {
+  memoryUsedBytes?: number;
   memoryAllocBytes?: number;
   memorySysBytes?: number;
   memoryLimitBytes?: number;
 }): string | null {
-  const used = data.memoryAllocBytes ?? data.memorySysBytes;
+  const used = data.memoryUsedBytes ?? data.memoryAllocBytes ?? data.memorySysBytes;
   if (used === undefined) return null;
   if (data.memoryLimitBytes === undefined) return toMiB(used);
   return `${toMiB(used)} / ${toMiB(data.memoryLimitBytes)}`;

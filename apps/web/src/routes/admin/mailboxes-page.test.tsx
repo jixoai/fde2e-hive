@@ -37,6 +37,7 @@ const health = {
   failedJobs: 0,
   mxHost: "mail.fde2e.com",
   memoryAllocBytes: 128 * 1024 * 1024,
+  memoryUsedBytes: 96 * 1024 * 1024,
   memorySysBytes: 160 * 1024 * 1024,
   memoryLimitBytes: 512 * 1024 * 1024,
   memoryWarning: false,
@@ -64,7 +65,7 @@ describe("AdminMailboxesPage", () => {
     expect(await screen.findByText("alice@fde2e.com")).toBeInTheDocument();
     expect(await screen.findByText("引擎正常")).toBeInTheDocument();
     expect(screen.getByText(/MX：mail\.fde2e\.com/)).toBeInTheDocument();
-    expect(screen.getByText("内存：128 MiB / 512 MiB")).toBeInTheDocument();
+    expect(screen.getByText("内存：96 MiB / 512 MiB")).toBeInTheDocument();
   });
 
   it("健康条：内存字段缺失时不显示占位值", async () => {
@@ -105,7 +106,8 @@ describe("AdminMailboxesPage", () => {
       if (url === "/api/admin/mail/health") {
         return json({
           ...health,
-          memoryAllocBytes: 500 * 1024 * 1024,
+          memoryAllocBytes: 128 * 1024 * 1024,
+          memoryUsedBytes: 500 * 1024 * 1024,
           memoryLimitBytes: 512 * 1024 * 1024,
           memoryWarning: true,
         });
