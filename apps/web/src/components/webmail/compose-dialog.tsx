@@ -42,6 +42,7 @@ import {
   useSaveWebmailDraft,
   useSendWebmailEmail,
   useUploadWebmailAttachment,
+  useWebmailContacts,
   useWebmailRecipients,
 } from "@/lib/webmail-hooks";
 import {
@@ -165,6 +166,22 @@ export function ComposeDialog({
   const deleteDraft = useDeleteWebmailDraft();
   const upload = useUploadWebmailAttachment();
   const recentRecipients = useWebmailRecipients(open, 20).data ?? [];
+  const contacts = useWebmailContacts(open).data ?? [];
+  const suggestions = (() => {
+    const seen = new Set<string>();
+    const out: Array<{ name: string | null; email: string }> = [];
+    const add = (name: string | null | undefined, email: string) => {
+      const key = email.trim().toLowerCase();
+      if (!key || seen.has(key)) return;
+      seen.add(key);
+      out.push({ name: name?.trim() || null, email: email.trim() });
+    };
+    for (const contact of contacts) {
+      for (const email of contact.emails) add(contact.name, email);
+    }
+    for (const recipient of recentRecipients) add(recipient.name, recipient.email);
+    return out;
+  })();
 
   const identity = identities.find((candidate) => candidate.id === identityId) ?? defaultIdentity;
   const totalAttachmentBytes = attachments.reduce((sum, attachment) => sum + attachment.size, 0);
@@ -569,7 +586,7 @@ export function ComposeDialog({
                   list="webmail-recipient-suggestions"
                 />
                 <datalist id="webmail-recipient-suggestions">
-                  {recentRecipients.map((recipient) => (
+                  {suggestions.map((recipient) => (
                     <option key={recipient.email} value={recipient.email}>
                       {recipient.name || recipient.email}
                     </option>

@@ -611,6 +611,84 @@ func TestWebmailDraftSaveReplaceDelete(t *testing.T) {
 	}
 }
 
+func TestWebmailContactsCRUD(t *testing.T) {
+	pool := requireDatabase(t)
+	suffix := randomSuffix(t)
+	address := "ct" + suffix + "@fde2e.com"
+	fake := newFakeJMAP(t, address)
+	env := newWebmailEnv(t, pool, fake)
+	accountID := seedAccount(t, pool, accountSeed{Username: "ct" + suffix, Password: "webmail password 123"})
+	seedWebmailMailbox(t, pool, accountID, address, "active")
+	grantCapability(t, pool, accountID, "mail.basic", nil)
+	loginOK(t, env, "ct"+suffix, "webmail password 123")
+
+	res := env.do(t, http.MethodGet, "/api/mail/webmail/contacts", "", nil)
+	if res.status != http.StatusOK {
+		t.Fatalf("empty contacts status = %d, body %s", res.status, res.body)
+	}
+	if items, _ := decode(t, res.body)["items"].([]any); len(items) != 0 {
+		t.Fatalf("empty contacts items = %d, want 0", len(items))
+	}
+
+	res = env.do(t, http.MethodPost, "/api/mail/webmail/contacts",
+		`{"email":"not-an-email"}`, nil)
+	if res.status != http.StatusBadRequest {
+		t.Fatalf("invalid contact status = %d, want 400 (body %s)", res.status, res.body)
+	}
+
+	res = env.do(t, http.MethodPost, "/api/mail/webmail/contacts",
+		`{"name":"Alice Zhang","email":"alice@example.com"}`, nil)
+	if res.status != http.StatusOK {
+		t.Fatalf("create contact status = %d, body %s", res.status, res.body)
+	}
+	contact := decode(t, res.body)
+	contactID, _ := contact["id"].(string)
+	if contactID == "" || contact["name"] != "Alice Zhang" {
+		t.Fatalf("created contact = %v", contact)
+	}
+	emails, _ := contact["emails"].([]any)
+	if len(emails) != 1 || emails[0] != "alice@example.com" {
+		t.Errorf("created contact emails = %v", emails)
+	}
+
+	// A card without a name falls back to the local part.
+	res = env.do(t, http.MethodPost, "/api/mail/webmail/contacts",
+		`{"email":"bob@example.com"}`, nil)
+	if res.status != http.StatusOK {
+		t.Fatalf("create unnamed contact status = %d, body %s", res.status, res.body)
+	}
+	if name := decode(t, res.body)["name"]; name != "bob" {
+		t.Errorf("unnamed contact name = %v, want bob", name)
+	}
+
+	res = env.do(t, http.MethodGet, "/api/mail/webmail/contacts", "", nil)
+	if res.status != http.StatusOK {
+		t.Fatalf("list contacts status = %d, body %s", res.status, res.body)
+	}
+	items, _ := decode(t, res.body)["items"].([]any)
+	if len(items) != 2 {
+		t.Fatalf("contacts items = %d, want 2 (%s)", len(items), res.body)
+	}
+	first, _ := items[0].(map[string]any)
+	if first["name"] != "Alice Zhang" {
+		t.Errorf("contacts must be name-sorted, first = %v", first)
+	}
+
+	res = env.do(t, http.MethodDelete, "/api/mail/webmail/contacts/"+contactID, "", nil)
+	if res.status != http.StatusOK {
+		t.Fatalf("delete contact status = %d, body %s", res.status, res.body)
+	}
+	res = env.do(t, http.MethodDelete, "/api/mail/webmail/contacts/missing", "", nil)
+	if res.status != http.StatusNotFound {
+		t.Fatalf("delete missing contact status = %d, want 404 (body %s)", res.status, res.body)
+	}
+	res = env.do(t, http.MethodGet, "/api/mail/webmail/contacts", "", nil)
+	items, _ = decode(t, res.body)["items"].([]any)
+	if len(items) != 1 {
+		t.Fatalf("contacts after delete = %d, want 1", len(items))
+	}
+}
+
 func TestWebmailAttachmentProxy(t *testing.T) {
 	pool := requireDatabase(t)
 	suffix := randomSuffix(t)

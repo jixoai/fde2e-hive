@@ -21,6 +21,7 @@ const (
 	CapMail       = "urn:ietf:params:jmap:mail"
 	CapSubmission = "urn:ietf:params:jmap:submission"
 	CapQuota      = "urn:ietf:params:jmap:quota"
+	CapContacts   = "urn:ietf:params:jmap:contacts"
 )
 
 const (
@@ -151,6 +152,17 @@ func (c *Client) masterUsername(address string) (string, error) {
 // method errors stay in the returned responses so callers can treat optional
 // calls (identity/quota) tolerantly.
 func (c *Client) Invoke(ctx context.Context, address string, calls []Call) ([]MethodResponse, error) {
+	return c.invoke(ctx, address, calls, jmapDefaultUsing)
+}
+
+// InvokeContacts uses the JMAP Contacts capability. Contact methods must not
+// be sent with the mail-only `using` set; engines that do not advertise
+// contacts would reject the whole request.
+func (c *Client) InvokeContacts(ctx context.Context, address string, calls []Call) ([]MethodResponse, error) {
+	return c.invoke(ctx, address, calls, []string{CapCore, CapContacts})
+}
+
+func (c *Client) invoke(ctx context.Context, address string, calls []Call, using []string) ([]MethodResponse, error) {
 	if len(calls) == 0 {
 		return nil, fmt.Errorf("%w: empty method call list", ErrInvalid)
 	}
@@ -173,7 +185,7 @@ func (c *Client) Invoke(ctx context.Context, address string, calls []Call) ([]Me
 		wireCalls = append(wireCalls, []any{call.Name, call.Args, id})
 	}
 	payload, err := json.Marshal(map[string]any{
-		"using":       jmapDefaultUsing,
+		"using":       using,
 		"methodCalls": wireCalls,
 	})
 	if err != nil {

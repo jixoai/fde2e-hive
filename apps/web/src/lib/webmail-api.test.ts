@@ -125,4 +125,34 @@ describe("webmailApi 与 BFF 契约", () => {
     });
     expect(result).toEqual({ id: "d2", savedAt: "2026-12-04T03:00:00Z" });
   });
+
+  it("通讯录：读取时过滤空卡/无邮箱卡；创建走 POST 并回传 id", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        jsonResponse({
+          items: [
+            { id: "c1", name: "Alice", emails: ["alice@example.com", "a2@example.com"] },
+            { id: "c2", name: "No Mail", emails: [] },
+            { id: "", name: "Bad", emails: ["bad@example.com"] },
+          ],
+        }),
+      )
+      .mockResolvedValueOnce(
+        jsonResponse({ id: "c3", name: "Bob", emails: ["bob@example.com"] }),
+      );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const contacts = await webmailApi.contacts();
+    expect(contacts).toEqual([
+      { id: "c1", name: "Alice", emails: ["alice@example.com", "a2@example.com"] },
+    ]);
+
+    const created = await webmailApi.createContact({ name: "Bob", email: "bob@example.com" });
+    const [path, init] = fetchMock.mock.calls[1] as [string, RequestInit];
+    expect(path).toBe("/api/mail/webmail/contacts");
+    expect(init.method).toBe("POST");
+    expect(JSON.parse(String(init.body))).toEqual({ name: "Bob", email: "bob@example.com" });
+    expect(created).toEqual({ id: "c3", name: "Bob", emails: ["bob@example.com"] });
+  });
 });

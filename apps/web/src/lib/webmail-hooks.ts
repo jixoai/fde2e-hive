@@ -21,6 +21,8 @@ import {
   webmailApi,
   webmailEventsPath,
   WebmailApiError,
+  type WebmailContact,
+  type WebmailContactInput,
   type WebmailDraftInput,
   type WebmailDraftResult,
   type WebmailEmail,
@@ -40,6 +42,7 @@ export const webmailKeys = {
   mailboxes: ["webmail", "mailboxes"] as const,
   identities: ["webmail", "identities"] as const,
   recipients: ["webmail", "recipients"] as const,
+  contacts: ["webmail", "contacts"] as const,
   emailsRoot: ["webmail", "emails"] as const,
   emailRoot: ["webmail", "email"] as const,
   emails: (params: { mailbox: string | null; search: string; filter: string; limit: number }) =>
@@ -236,6 +239,36 @@ export function useWebmailRecipients(enabled: boolean, limit = 20) {
     queryFn: () => webmailApi.recipients(limit),
     enabled,
     staleTime: 60_000,
+  });
+}
+
+/** 通讯录（默认地址簿，最多 200 张卡片）。 */
+export function useWebmailContacts(enabled: boolean) {
+  return useQuery<WebmailContact[]>({
+    queryKey: webmailKeys.contacts,
+    queryFn: () => webmailApi.contacts(),
+    enabled,
+    staleTime: 60_000,
+  });
+}
+
+export function useCreateWebmailContact() {
+  const queryClient = useQueryClient();
+  return useMutation<WebmailContact, Error, WebmailContactInput>({
+    mutationFn: (input) => webmailApi.createContact(input),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: webmailKeys.contacts });
+    },
+  });
+}
+
+export function useDeleteWebmailContact() {
+  const queryClient = useQueryClient();
+  return useMutation<{ ok: true }, Error, string>({
+    mutationFn: (id) => webmailApi.deleteContact(id),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: webmailKeys.contacts });
+    },
   });
 }
 

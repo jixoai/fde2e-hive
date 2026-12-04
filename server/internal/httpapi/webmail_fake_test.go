@@ -68,6 +68,12 @@ type fakeSubmission struct {
 	DeliveryStatus map[string]map[string]string
 }
 
+type fakeContact struct {
+	ID     string
+	Name   string
+	Emails []string
+}
+
 type fakeBlob struct {
 	ID   string
 	Type string
@@ -88,9 +94,11 @@ type fakeJMAP struct {
 	emailOrder           []string
 	blobs                map[string]*fakeBlob
 	submissions          map[string]*fakeSubmission
+	contacts             map[string]*fakeContact
 	nextEmail            int
 	nextBlob             int
 	nextSub              int
+	nextContact          int
 	calls                []string
 	authUsers            []string
 	eventUsers           []string
@@ -126,6 +134,7 @@ func newFakeJMAP(t *testing.T, address string) *fakeJMAP {
 		emails:       map[string]*fakeEmail{},
 		blobs:        map[string]*fakeBlob{},
 		submissions:  map[string]*fakeSubmission{},
+		contacts:     map[string]*fakeContact{},
 		eventChanged: map[string]string{"Mailbox": "m2", "Email": "e2"},
 	}
 	mux := http.NewServeMux()
@@ -389,6 +398,30 @@ func (f *fakeJMAP) dispatch(name string, raw json.RawMessage) (string, any) {
 		}
 	case "Thread/get":
 		return name, f.threadGet(raw)
+	case "AddressBook/get":
+		return name, map[string]any{
+			"accountId": f.accountID,
+			"state":     "ab1",
+			"list": []map[string]any{{
+				"id": "book", "name": "Stalwart Address Book", "isDefault": true, "isSubscribed": true,
+			}},
+			"notFound": []string{},
+		}
+	case "ContactCard/query":
+		f.mu.Lock()
+		ids := make([]string, 0, len(f.contacts))
+		for id := range f.contacts {
+			ids = append(ids, id)
+		}
+		f.mu.Unlock()
+		return name, map[string]any{
+			"accountId": f.accountID, "queryState": "cc1", "canCalculateChanges": true,
+			"position": 0, "ids": ids,
+		}
+	case "ContactCard/get":
+		return name, f.contactCardGet()
+	case "ContactCard/set":
+		return f.contactCardSet(raw)
 	default:
 		return "error", map[string]any{"type": "unknownMethod", "description": name}
 	}
@@ -780,6 +813,78 @@ func (f *fakeJMAP) submissionGet(raw json.RawMessage) any {
 		})
 	}
 	return map[string]any{"accountId": f.accountID, "state": "s2", "list": list, "notFound": []string{}}
+}
+
+func (f *fakeJMAP) contactCardGet() any {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	list := make([]map[string]any, 0, len(f.contacts))
+	for _, contact := range f.contacts {
+		emails := map[string]any{}
+		for index, address := range contact.Emails {
+			emails["e"+strconv.Itoa(index+1)] = map[string]any{"address": address}
+		}
+		list = append(list, map[string]any{
+			"@type": "Card", "version": "1.0", "kind": "individual",
+			"id": contact.ID, "name": map[string]any{"full": contact.Name},
+			"emails": emails, "addressBookIds": map[string]bool{"book": true},
+		})
+	}
+	return map[string]any{"accountId": f.accountID, "state": "cc1", "list": list, "notFound": []string{}}
+}
+
+func (f *fakeJMAP) contactCardSet(raw json.RawMessage) (string, any) {
+	var args struct {
+		AccountID string                     `json:"accountId"`
+		Create    map[string]json.RawMessage `json:"create"`
+		Destroy   []string                   `json:"destroy"`
+	}
+	_ = json.Unmarshal(raw, &args)
+	if args.AccountID != "" && args.AccountID != f.accountID {
+		return "error", map[string]any{"type": "accountNotFound", "description": "wrong account"}
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	created := map[string]any{}
+	notCreated := map[string]any{}
+	destroyed := []string{}
+	notDestroyed := map[string]any{}
+	for key, rawCreate := range args.Create {
+		var card struct {
+			Name struct {
+				Full string `json:"full"`
+			} `json:"name"`
+			Emails map[string]struct {
+				Address string `json:"address"`
+			} `json:"emails"`
+		}
+		if err := json.Unmarshal(rawCreate, &card); err != nil {
+			notCreated[key] = map[string]any{"type": "invalidProperties", "description": err.Error()}
+			continue
+		}
+		f.nextContact++
+		id := "card" + strconv.Itoa(f.nextContact)
+		emails := []string{}
+		for _, entry := range card.Emails {
+			emails = append(emails, entry.Address)
+		}
+		f.contacts[id] = &fakeContact{ID: id, Name: card.Name.Full, Emails: emails}
+		created[key] = map[string]any{"id": id}
+	}
+	for _, id := range args.Destroy {
+		if _, ok := f.contacts[id]; !ok {
+			notDestroyed[id] = map[string]any{"type": "notFound", "description": "contact not found"}
+			continue
+		}
+		delete(f.contacts, id)
+		destroyed = append(destroyed, id)
+	}
+	return "ContactCard/set", map[string]any{
+		"accountId": f.accountID, "oldState": "cc1", "newState": "cc2",
+		"created": created, "notCreated": notCreated,
+		"updated": map[string]any{}, "notUpdated": map[string]any{},
+		"destroyed": destroyed, "notDestroyed": notDestroyed,
+	}
 }
 
 func (f *fakeJMAP) threadGet(raw json.RawMessage) any {

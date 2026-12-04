@@ -215,6 +215,25 @@ type DraftResult struct {
 	SavedAt string `json:"savedAt"`
 }
 
+// Contact is one address-book card flattened for recipient completion.
+type Contact struct {
+	ID     string   `json:"id"`
+	Name   string   `json:"name,omitempty"`
+	Emails []string `json:"emails"`
+}
+
+// ContactList is GET /api/mail/webmail/contacts.
+type ContactList struct {
+	Items []Contact `json:"items"`
+	State string    `json:"state,omitempty"`
+}
+
+// ContactInput is POST /api/mail/webmail/contacts.
+type ContactInput struct {
+	Name  string `json:"name,omitempty" maxLength:"200"`
+	Email string `json:"email" maxLength:"320"`
+}
+
 // DeliveryStatus is one recipient's SMTP delivery result.
 type DeliveryStatus struct {
 	Delivered string `json:"delivered"`

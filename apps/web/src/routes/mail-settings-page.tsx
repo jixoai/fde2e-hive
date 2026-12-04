@@ -11,6 +11,8 @@ import {
   KeyRoundIcon,
   MailIcon,
   RefreshCwIcon,
+  Trash2Icon,
+  UserPlusIcon,
 } from "lucide-react";
 import { Link } from "react-router";
 import { toast } from "sonner";
@@ -56,7 +58,10 @@ import { CapabilityGate, useCapabilities } from "@/lib/capability-gate";
 import { formatBytes } from "@/lib/format";
 import { useMailMe, useResetMailPassword } from "@/lib/hooks";
 import {
+  useCreateWebmailContact,
+  useDeleteWebmailContact,
   useUpdateWebmailIdentity,
+  useWebmailContacts,
   useWebmailIdentities,
   useWebmailSession,
 } from "@/lib/webmail-hooks";
@@ -451,6 +456,7 @@ function MailContent({
       </Card>
 
       <MailSignatureCard enabled={mailbox.status === "active"} />
+      <MailContactsCard enabled={mailbox.status === "active"} />
     </div>
   );
 }
@@ -552,6 +558,116 @@ function MailSignatureCard({ enabled }: { enabled: boolean }) {
               <span className="text-xs text-muted-foreground">{signature.length}/2000</span>
             </div>
           </>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
+
+function MailContactsCard({ enabled }: { enabled: boolean }) {
+  const session = useWebmailSession();
+  const active = enabled && session.data?.status === "active";
+  const contactsQuery = useWebmailContacts(active);
+  const create = useCreateWebmailContact();
+  const remove = useDeleteWebmailContact();
+  const [name, setName] = useState("");
+  const [email, setEmail] = useState("");
+  const contacts = contactsQuery.data ?? [];
+
+  if (!enabled) return null;
+
+  const submit = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!email.trim()) return;
+    try {
+      await create.mutateAsync({ name: name.trim() || undefined, email: email.trim() });
+      setName("");
+      setEmail("");
+      toast.success("联系人已添加");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "联系人添加失败");
+    }
+  };
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>通讯录</CardTitle>
+        <CardDescription>
+          写信时自动补全收件人；联系人保存在邮箱默认地址簿，最多读取 200 条。
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="flex flex-col gap-4">
+        <form className="flex flex-col gap-2 sm:flex-row sm:items-end" onSubmit={(event) => void submit(event)}>
+          <Field className="min-w-0 flex-1">
+            <FieldLabel htmlFor="contact-name">姓名</FieldLabel>
+            <Input
+              id="contact-name"
+              value={name}
+              maxLength={200}
+              placeholder="例如 张三"
+              autoComplete="off"
+              onChange={(event) => setName(event.target.value)}
+            />
+          </Field>
+          <Field className="min-w-0 flex-1">
+            <FieldLabel htmlFor="contact-email">邮箱</FieldLabel>
+            <Input
+              id="contact-email"
+              type="email"
+              required
+              value={email}
+              maxLength={320}
+              placeholder="name@example.com"
+              autoComplete="off"
+              onChange={(event) => setEmail(event.target.value)}
+            />
+          </Field>
+          <Button type="submit" disabled={create.isPending || !email.trim()}>
+            <UserPlusIcon data-icon="inline-start" />
+            {create.isPending ? "添加中…" : "添加"}
+          </Button>
+        </form>
+
+        {contactsQuery.isPending ? (
+          <Skeleton className="h-20 w-full" />
+        ) : contactsQuery.isError ? (
+          <p className="text-sm text-muted-foreground">
+            通讯录暂时无法加载：{contactsQuery.error.message}
+          </p>
+        ) : contacts.length === 0 ? (
+          <p className="text-sm text-muted-foreground">
+            通讯录还是空的；添加后写信时会自动补全。
+          </p>
+        ) : (
+          <ul className="flex flex-col divide-y rounded-md border">
+            {contacts.map((contact) => (
+              <li key={contact.id} className="flex items-center gap-3 px-3 py-2">
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-sm font-medium">{contact.name || contact.emails[0]}</p>
+                  <p className="truncate font-mono text-xs text-muted-foreground">
+                    {contact.emails[0]}
+                    {contact.emails.length > 1 ? ` +${contact.emails.length - 1}` : ""}
+                  </p>
+                </div>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label={`删除联系人 ${contact.name || contact.emails[0]}`}
+                  disabled={remove.isPending}
+                  onClick={() => {
+                    remove.mutate(contact.id, {
+                      onSuccess: () => toast.success("联系人已删除"),
+                      onError: (error) => toast.error(error.message),
+                    });
+                  }}
+                >
+                  <Trash2Icon />
+                </Button>
+              </li>
+            ))}
+          </ul>
         )}
       </CardContent>
     </Card>

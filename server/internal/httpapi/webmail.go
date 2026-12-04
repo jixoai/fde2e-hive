@@ -132,6 +132,38 @@ func registerWebmail(humaAPI huma.API, a *api) {
 	}, a.webmailDraftDelete)
 
 	huma.Register(humaAPI, huma.Operation{
+		OperationID: "webmail-contacts-list",
+		Method:      http.MethodGet,
+		Path:        "/api/mail/webmail/contacts",
+		Summary:     "Webmail 通讯录",
+		Description: "读取邮箱引擎默认通讯录的卡片（姓名 + 最多 5 个邮箱），供写信补全与设置页管理；最多 200 条。",
+		Tags:        []string{"mail", "webmail"},
+		Middlewares: noStore,
+		Errors:      []int{401, 403, 404, 502, 503},
+	}, a.webmailContacts)
+
+	huma.Register(humaAPI, huma.Operation{
+		OperationID: "webmail-contact-create",
+		Method:      http.MethodPost,
+		Path:        "/api/mail/webmail/contacts",
+		Summary:     "Webmail 新建联系人",
+		Description: "写入默认通讯录；姓名可空（回退邮箱前缀）。",
+		Tags:        []string{"mail", "webmail"},
+		Middlewares: noStore,
+		Errors:      []int{400, 401, 403, 404, 502, 503},
+	}, a.webmailContactCreate)
+
+	huma.Register(humaAPI, huma.Operation{
+		OperationID: "webmail-contact-delete",
+		Method:      http.MethodDelete,
+		Path:        "/api/mail/webmail/contacts/{id}",
+		Summary:     "Webmail 删除联系人",
+		Tags:        []string{"mail", "webmail"},
+		Middlewares: noStore,
+		Errors:      []int{400, 401, 403, 404, 502, 503},
+	}, a.webmailContactDelete)
+
+	huma.Register(humaAPI, huma.Operation{
 		OperationID:  "webmail-attachments-upload",
 		Method:       http.MethodPost,
 		Path:         "/api/mail/webmail/attachments",
@@ -316,6 +348,22 @@ type webmailDraftOutput struct {
 }
 
 type webmailDraftDeleteInput struct {
+	ID string `path:"id" maxLength:"256"`
+}
+
+type webmailContactsOutput struct {
+	Body webmail.ContactList
+}
+
+type webmailContactCreateInput struct {
+	Body webmail.ContactInput
+}
+
+type webmailContactOutput struct {
+	Body webmail.Contact
+}
+
+type webmailContactDeleteInput struct {
 	ID string `path:"id" maxLength:"256"`
 }
 
@@ -567,6 +615,44 @@ func (a *api) webmailDraftDelete(ctx context.Context, in *webmailDraftDeleteInpu
 		OK      bool   `json:"ok"`
 		EmailID string `json:"emailId,omitempty"`
 	}{OK: true, EmailID: in.ID}}, nil
+}
+
+func (a *api) webmailContacts(ctx context.Context, _ *struct{}) (*webmailContactsOutput, error) {
+	mb, apiErr := a.webmailMailbox(ctx)
+	if apiErr != nil {
+		return nil, apiErr
+	}
+	list, err := a.webmail.Contacts(ctx, mb)
+	if err != nil {
+		return nil, a.webmailError("webmail contacts", err)
+	}
+	return &webmailContactsOutput{Body: *list}, nil
+}
+
+func (a *api) webmailContactCreate(ctx context.Context, in *webmailContactCreateInput) (*webmailContactOutput, error) {
+	mb, apiErr := a.webmailMailbox(ctx)
+	if apiErr != nil {
+		return nil, apiErr
+	}
+	contact, err := a.webmail.CreateContact(ctx, mb, in.Body)
+	if err != nil {
+		return nil, a.webmailError("webmail contact create", err)
+	}
+	return &webmailContactOutput{Body: *contact}, nil
+}
+
+func (a *api) webmailContactDelete(ctx context.Context, in *webmailContactDeleteInput) (*webmailOKOutput, error) {
+	mb, apiErr := a.webmailMailbox(ctx)
+	if apiErr != nil {
+		return nil, apiErr
+	}
+	if err := a.webmail.DeleteContact(ctx, mb, in.ID); err != nil {
+		return nil, a.webmailError("webmail contact delete", err)
+	}
+	return &webmailOKOutput{Body: struct {
+		OK      bool   `json:"ok"`
+		EmailID string `json:"emailId,omitempty"`
+	}{OK: true}}, nil
 }
 
 func (a *api) webmailRecipients(ctx context.Context, in *webmailRecipientsInput) (*webmailRecipientsOutput, error) {

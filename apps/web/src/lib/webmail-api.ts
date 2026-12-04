@@ -165,6 +165,17 @@ export type WebmailRecipient = {
   email: string;
 };
 
+export type WebmailContact = {
+  id: string;
+  name?: string | null;
+  emails: string[];
+};
+
+export type WebmailContactInput = {
+  name?: string;
+  email: string;
+};
+
 export type WebmailEmailQuery = {
   /** null/省略＝全部邮件（跨邮箱搜索）；首版由 UI 的「当前邮箱/全部」控制 */
   mailbox?: string | null;
@@ -695,6 +706,43 @@ export const webmailApi = {
       )
       .map((item) => ({ name: item.name ?? null, email: item.email.trim() }));
   },
+
+  contacts: async (): Promise<WebmailContact[]> => {
+    const payload = await webmailFetch<{ items?: unknown[] }>("/api/mail/webmail/contacts");
+    return (payload.items ?? [])
+      .map((item): WebmailContact | null => {
+        const raw = asRecord(item);
+        if (!raw) return null;
+        const id = asString(raw.id);
+        const emails = asArray(raw.emails)
+          .map((email) => asString(email)?.trim() ?? "")
+          .filter((email) => email.includes("@"));
+        if (!id || emails.length === 0) return null;
+        return { id, name: asString(raw.name) ?? null, emails };
+      })
+      .filter((contact): contact is WebmailContact => contact !== null);
+  },
+
+  createContact: async (input: WebmailContactInput): Promise<WebmailContact> => {
+    const payload = await webmailFetch<unknown>("/api/mail/webmail/contacts", {
+      method: "POST",
+      body: JSON.stringify(input),
+    });
+    const raw = asRecord(unwrap(payload, "contact")) ?? asRecord(payload) ?? {};
+    const id = asString(raw.id);
+    const emails = asArray(raw.emails)
+      .map((email) => asString(email)?.trim() ?? "")
+      .filter(Boolean);
+    if (!id) {
+      throw new WebmailApiError(502, "E_WEBMAIL_BAD_PAYLOAD", "联系人创建响应缺少 id");
+    }
+    return { id, name: asString(raw.name) ?? null, emails };
+  },
+
+  deleteContact: (id: string): Promise<{ ok: true }> =>
+    webmailFetch<{ ok: true }>(`/api/mail/webmail/contacts/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    }),
 
   updateIdentitySignature: (id: string, textSignature: string): Promise<{ ok: true }> =>
     webmailFetch<{ ok: true }>(`/api/mail/webmail/identities/${encodeURIComponent(id)}`, {

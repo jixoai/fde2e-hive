@@ -55,7 +55,7 @@
     各自空态文案。生产复测：草稿箱读信与列表一致，删除唯一草稿后草稿箱空态 +
     空读信区同时出现。
   - 待补：标签管理 UX。
-- [ ] 3.2 联系人补全/最近收件人；通知/快捷键
+- [x] 3.2 联系人补全/最近收件人；通知/快捷键
   - 2026-12-04 最近收件人：`GET /api/mail/webmail/recipients?limit=20` 从「已发送」最近 50 封
     去重提取 To/Cc，写信收件人/抄送/密送输入接入原生 datalist 补全。
     生产 smoke：接口返回 5 个地址，写信 datalist 同步 5 个选项。
@@ -70,7 +70,11 @@
     显式说明 `?` 打开的是控制台全局说明；任何 dialog 打开时列表快捷键不再穿透。
     生产 smoke：`?` 打开全局说明、侧栏打开 Webmail 键位表、关闭后 `c` 正常写信。
     Web 60 files / 556 tests、typecheck、lint 0/0、build 全绿。
-  - 待补：通讯录/联系人补全（地址簿，非最近收件人）。
+  - 2026-12-04 通讯录：`GET/POST /api/mail/webmail/contacts`、`DELETE /contacts/{id}` 经
+    JMAP Contacts 读写默认地址簿（ContactCard/query|get|set，最多 200 条）；`/mail/settings`
+    新增通讯录卡片可添加/删除；写信 datalist 先合并通讯录、再合并最近收件人并去重。
+    生产 E2E：添加 → 刷新仍在 → 写信 datalist 出现 → 删除 → 刷新消失 → datalist 移除。
+    Go 全量/vet/spec/CLI、Web 60 files / 557 tests、typecheck、lint 0/0、build 全绿。
 - [x] 3.3 验收：production cutover 取代 alpha 子域；1440/390 × 亮/暗 4 张截图；P0/P1=0
   - 2026-12-04 生产复测：FCP 84–240ms、列表 871–1041ms、390/1440 无横向溢出；
     批量选择框/移动端布局无裁剪。报告 https://hive.fde2e.com/webmail-acceptance/report.html
