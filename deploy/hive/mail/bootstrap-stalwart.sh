@@ -21,10 +21,30 @@ PROD_CONTAINER=fde2e-hive-stalwart
 BOOTSTRAP_PORT=18080
 
 [[ -f "$ENV_FILE" ]] || { echo "missing $ENV_FILE"; exit 1; }
-set -a
-# shellcheck disable=SC1090
-. "$ENV_FILE"
-set +a
+
+# Read only the keys we need; sourcing the whole .env breaks on values with
+# spaces in unquoted shell assignments (e.g. a display name).
+env_value() {
+  local key=$1 line value=""
+  while IFS= read -r line; do
+    case "$line" in
+      "$key="*) value=${line#"$key="} ;;
+    esac
+  done < "$ENV_FILE"
+  value=${value%$'\r'}
+  if [[ ${#value} -ge 2 ]]; then
+    case "$value" in
+      \"*\") value=${value:1:${#value}-2} ;;
+      \'*\') value=${value:1:${#value}-2} ;;
+    esac
+  fi
+  printf '%s' "$value"
+}
+
+MAIL_DOMAIN=$(env_value MAIL_DOMAIN)
+MAIL_HOSTNAME=$(env_value MAIL_HOSTNAME)
+MAIL_ADMIN_USER=$(env_value MAIL_ADMIN_USER)
+MAIL_ADMIN_PASSWORD=$(env_value MAIL_ADMIN_PASSWORD)
 
 # MAIL_DOMAIN may be a comma-separated list; bootstrap the primary domain.
 # Mirror Go/Python normalization: take the first item, trim surrounding
@@ -42,10 +62,15 @@ python3 "$SCRIPT_DIR/configure-stalwart.py" --check
 install -d -m 755 -o 2000 -g 2000 "$MAIL_DIR/stalwart" "$MAIL_DIR/stalwart-etc"
 install -d -m 700 "$MAIL_DIR/secrets"
 install -d -m 750 -o 2000 -g 2000 "$MAIL_DIR/tls"
-install -m 640 -o 2000 -g 2000 \
-  /opt/1panel/apps/openresty/openresty/www/alpha/_ssl/fullchain.pem "$MAIL_DIR/tls/fullchain.pem"
-install -m 640 -o 2000 -g 2000 \
-  /opt/1panel/apps/openresty/openresty/www/alpha/_ssl/privkey.pem "$MAIL_DIR/tls/privkey.pem"
+SSL_DIR=/opt/1panel/apps/openresty/openresty/www/alpha/_ssl
+if [[ -f "$SSL_DIR/$HOSTNAME.fullchain.pem" && -f "$SSL_DIR/$HOSTNAME.key" ]]; then
+  install -m 640 -o 2000 -g 2000 "$SSL_DIR/$HOSTNAME.fullchain.pem" "$MAIL_DIR/tls/fullchain.pem"
+  install -m 640 -o 2000 -g 2000 "$SSL_DIR/$HOSTNAME.key" "$MAIL_DIR/tls/privkey.pem"
+else
+  echo "dedicated $HOSTNAME cert missing; using wildcard for Stalwart" >&2
+  install -m 640 -o 2000 -g 2000 "$SSL_DIR/fullchain.pem" "$MAIL_DIR/tls/fullchain.pem"
+  install -m 640 -o 2000 -g 2000 "$SSL_DIR/privkey.pem" "$MAIL_DIR/tls/privkey.pem"
+fi
 
 if [[ ! -f "$MAIL_DIR/stalwart-etc/config.json" ]]; then
   echo "== Stalwart bootstrap =="
@@ -149,10 +174,8 @@ fi
 echo "== start Stalwart =="
 docker compose --env-file "$ENV_FILE" -f "$COMPOSE" up -d stalwart
 
-set -a
-# shellcheck disable=SC1090
-. "$ENV_FILE"
-set +a
+MAIL_ADMIN_USER=$(env_value MAIL_ADMIN_USER)
+MAIL_ADMIN_PASSWORD=$(env_value MAIL_ADMIN_PASSWORD)
 code=""
 for _ in $(seq 1 120); do
   code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 3 \

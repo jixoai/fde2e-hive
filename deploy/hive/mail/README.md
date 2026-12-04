@@ -84,21 +84,25 @@ DKIM/SPF/DMARC 的权威来源是 Stalwart 的 `x:Domain/get.dnsZoneFile`；
 ## 3. 首次/重建
 
 前置：`deploy-go.sh` 已把 `docker-compose.go.yml`、本目录脚本、`nginx/mail.fde2e.com.conf`、
-`mail-backup.sh`/`mail-tls-sync.sh` 与 `/etc/cron.d/fde2e-hive-mail` 投递到服务器；
-`/opt/fde2e/hive/.env` 已有 `MAIL_*`。
+`mail-backup.sh`/`mail-tls-sync.sh`/`mail-cert-reload.sh`/`mail-issue-cert.sh` 与
+`/etc/cron.d/fde2e-hive-mail` 投递到服务器；`/opt/fde2e/hive/.env` 已有 `MAIL_*`。
 
 ```bash
 # 1) 本机发布（含邮件资产；服务器零编译）
 bash deploy/hive/deploy-go.sh
 
-# 2) 在服务器 bootstrap（幂等；已初始化则只跑配置）
+# 2) 首次签发专用证书（HTTP-01；先 staging 再生产；详见 §7.1）
+sudo bash /opt/fde2e/hive/src/deploy/hive/mail/issue-cert.sh --staging
+sudo bash /opt/fde2e/hive/src/deploy/hive/mail/issue-cert.sh --force
+
+# 3) 在服务器 bootstrap（幂等；已初始化则只跑配置）
 sudo bash /opt/fde2e/hive/src/deploy/hive/mail/bootstrap-stalwart.sh
 ```
 
 `bootstrap-stalwart.sh` 做：
 
-1. 目录/权限、从 OpenResty 泛证书复制 `fullchain.pem`/`privkey.pem` 到
-   `mail/tls`（uid 2000，640）。
+1. 目录/权限、复制专用 `mail.fde2e.com` 证书到 `mail/tls`（uid 2000，640）；
+   专用证书尚未签发时回退泛域名并打印警告，签发后重跑即切换。
 2. 若 `stalwart-etc/config.json` 不存在：起临时 bootstrap 容器（127.0.0.1:18080），
    提交 Bootstrap 对象（`defaultHostname=mail.fde2e.com`、`defaultDomain=fde2e.com`、
    RocksDB、关闭 ACME、生成 DKIM），捕获一次性 admin secret，写入 `.env` 与
@@ -143,6 +147,7 @@ if not string :is "${env.authenticated_as}" "" {
 | `MAIL_DEFAULT_QUOTA_BYTES` / `MAIL_MAX_QUOTA_BYTES` | 512MiB / 2GiB |
 | `MAIL_WEBMAIL_URL` | `https://mail.fde2e.com` |
 | `HIVE_MAIL_ADMIN_PORT` | 8809（Stalwart 8080 的宿主回环映射；不监听 0.0.0.0） |
+| `MAIL_ACME_WEBROOT` / `MAIL_TLS_SRC_DIR` | 可选覆盖：HTTP-01 webroot（默认 `/opt/1panel/.../www/alpha/acme`）与专用证书目录（默认 `.../www/alpha/_ssl`） |
 
 `MAIL_RELAY_PASSWORD` 只由 Stalwart 的 `MtaRouteRelay.auth.secret`
 （`EnvironmentVariable`）读取，不落数据仓。
@@ -187,8 +192,59 @@ cat /etc/cron.d/fde2e-hive-mail                # 每日 03:17 备份 / 03:47 TLS
 - 恢复：停 `stalwart` → 解包 tgz 到 `/opt/fde2e/hive/mail`（保留属主 2000）→
   `psql` 恢复 Hive 库 → `docker compose up -d`；随后用
   `x:Account/get` 与 IMAP 登录抽检。
-- TLS：`mail-tls-sync.sh` 每日比对 OpenResty 泛证书，变更时复制并重启 Stalwart；
-  未变更时幂等退出。
+- TLS：`mail-cert-reload.sh`（每日 03:47 + acme.sh 续期 hook）先 reload OpenResty，
+  再调用 `mail-tls-sync.sh` 把专用证书同步到 Stalwart；文件未变化时不重启。
+  见 §7.1。
+
+## 7.1 专用证书（mail.fde2e.com，HTTP-01）
+
+`mail.fde2e.com` 使用独立证书，不再复制 `*.fde2e.com` 泛域名私钥。签发走
+Let's Encrypt HTTP-01（OpenResty 80 端口），不需要 DNS Token：
+
+| 项 | 路径 |
+|---|---|
+| acme.sh home | `/root/.acme.sh`（`acme.sh` 已在 root crontab 03/09/15/21 跑 `--cron`） |
+| HTTP-01 webroot | `/opt/1panel/apps/openresty/openresty/www/alpha/acme`（容器 `/www/alpha/acme`） |
+| nginx 证书 | `/opt/1panel/apps/openresty/openresty/www/alpha/_ssl/mail.fde2e.com.fullchain.pem` / `.key` |
+| Stalwart 证书 | `/opt/fde2e/hive/mail/tls/fullchain.pem` / `privkey.pem`（uid 2000，640） |
+
+```bash
+# staging：只验证 HTTP-01 与域名可达，不安装、不 reload
+sudo bash /opt/fde2e/hive/src/deploy/hive/mail/issue-cert.sh --staging
+# 生产：签发/续期 → 安装到 _ssl → reload nginx → 同步 Stalwart 并等待就绪
+sudo bash /opt/fde2e/hive/src/deploy/hive/mail/issue-cert.sh --force
+
+# 验证 nginx（本机绕过代理）
+curl --noproxy '*' -sS -o /dev/null -w '%{http_code}\n' https://127.0.0.1/healthz \
+  --resolve mail.fde2e.com:443:127.0.0.1 -k
+# 验证证书 SAN（应含 DNS:mail.fde2e.com，而不是只有 DNS:*.fde2e.com）
+echo | openssl s_client -connect 127.0.0.1:993 -servername mail.fde2e.com 2>/dev/null \
+  | openssl x509 -noout -subject -dates -text | grep -A1 'Subject Alternative Name'
+# 验证邮件端口（25/587 用 STARTTLS，465/993 隐式 TLS）
+echo | openssl s_client -connect 127.0.0.1:465 -servername mail.fde2e.com 2>/dev/null | openssl x509 -noout -subject
+echo | openssl s_client -starttls smtp -connect 127.0.0.1:587 -servername mail.fde2e.com 2>/dev/null | openssl x509 -noout -subject
+echo | openssl s_client -starttls smtp -connect 127.0.0.1:25 -servername mail.fde2e.com 2>/dev/null | openssl x509 -noout -subject
+curl -sS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8809/healthz/live
+```
+
+续期与回滚：
+
+- acme.sh 续期后自动执行 `mail-cert-reload.sh`（per-cert `--reloadcmd`）；
+  每日 03:47 的 cron 是兜底，即使某次 reload 失败也会在 24h 内重试并同步。
+- 80 端口必须保持对公网开放，且 `/.well-known/acme-challenge/` 不能被 301；
+  若云防火墙/运营商阻断 80，HTTP-01 会失败，此时停止并改走 DNS-01，不要硬切。
+- 回滚到泛域名（不删专用证书也可）：
+  ```bash
+  # 1) 恢复 nginx vhost；备份名见 issue-cert.sh 输出的 .pre-cert-<stamp>
+  sudo install -m 644 /opt/1panel/apps/openresty/openresty/conf/conf.d/mail.fde2e.com.conf.pre-cert-<stamp> \
+    /opt/1panel/apps/openresty/openresty/conf/conf.d/mail.fde2e.com.conf
+  sudo docker exec <1Panel-openresty-容器> nginx -t && sudo docker exec <容器> nginx -s reload
+  # 2) 让 tls-sync 回退泛域名：临时移走专用证书，再跑同步
+  sudo mv .../_ssl/mail.fde2e.com.fullchain.pem .../_ssl/mail.fde2e.com.fullchain.pem.disabled
+  sudo mv .../_ssl/mail.fde2e.com.key .../_ssl/mail.fde2e.com.key.disabled
+  sudo /opt/fde2e/hive/bin/mail-tls-sync.sh
+  ```
+- Stalwart 重启窗口为秒级；SMTP 发件方会自动重试，IMAP 客户端短暂断线。
 
 ## 8. 排障
 
@@ -196,6 +252,7 @@ cat /etc/cron.d/fde2e-hive-mail                # 每日 03:17 备份 / 03:47 TLS
 |---|---|
 | 外部收不到 | `dig MX`；SWAS 25 入站；`docker logs stalwart`/容器 `/var/log`；RCPT 是否 550 |
 | 出站被拒 | `x:QueuedMessage/get` 的 status；DSN 正文；Resend 域名验证；中继 key |
+| 证书过期/客户端名不匹配 | `echo \| openssl s_client -connect mail.fde2e.com:993 -servername mail.fde2e.com` 的 SAN；`/var/log/fde2e-hive-mail-tls.log`；acme.sh list；issue-cert.sh --staging |
 | Webmail 登录失败 | Hive `/mail` 会话、`/api/mail/me`；邮箱密码是否已重置；IMAP 993 直连 `mail.fde2e.com` |
 | 邮箱 pending | `mail_jobs` 的 `last_error`；`POST /api/admin/mail/reconcile`；Stalwart admin API |
 | 健康 bar 缺项 | API 容器的 `MAIL_ADMIN_PASSWORD` 是否已写入并重建；`/api/admin/mail/health` |

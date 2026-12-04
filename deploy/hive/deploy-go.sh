@@ -221,9 +221,24 @@ sudo -n install -m 644 /tmp/hive-tcp-dnat.service /etc/systemd/system/fde2e-hive
 sudo -n tar -xzf /tmp/hive-mail-src.tgz -C \$ROOT/src/deploy/hive
 sudo -n install -m 755 \$ROOT/src/deploy/hive/mail/backup.sh \$ROOT/bin/mail-backup.sh
 sudo -n install -m 755 \$ROOT/src/deploy/hive/mail/tls-sync.sh \$ROOT/bin/mail-tls-sync.sh
+sudo -n install -m 755 \$ROOT/src/deploy/hive/mail/issue-cert.sh \$ROOT/bin/mail-issue-cert.sh
+sudo -n install -m 755 \$ROOT/src/deploy/hive/mail/cert-reload.sh \$ROOT/bin/mail-cert-reload.sh
 sudo -n install -m 644 \$ROOT/src/deploy/hive/mail/cron /etc/cron.d/fde2e-hive-mail
-sudo -n install -m 644 \$ROOT/src/deploy/hive/nginx/mail.fde2e.com.conf \
-  /opt/1panel/apps/openresty/openresty/conf/conf.d/mail.fde2e.com.conf
+# 专用证书签发前，443 仍用泛域名，但保留 80 的 ACME location 供 issue-cert.sh
+# bootstrap；证书就绪后自动切到 mail.fde2e.com 专用证书。
+MAIL_VHOST=/opt/1panel/apps/openresty/openresty/conf/conf.d/mail.fde2e.com.conf
+MAIL_CERT=/opt/1panel/apps/openresty/openresty/www/alpha/_ssl/mail.fde2e.com.fullchain.pem
+MAIL_KEY=/opt/1panel/apps/openresty/openresty/www/alpha/_ssl/mail.fde2e.com.key
+if sudo -n test -f "\$MAIL_CERT" && sudo -n test -f "\$MAIL_KEY"; then
+  sudo -n install -m 644 \$ROOT/src/deploy/hive/nginx/mail.fde2e.com.conf "\$MAIL_VHOST"
+else
+  sudo -n sed -e 's#/www/alpha/_ssl/[^; ]*fullchain\.pem#/www/alpha/_ssl/fullchain.pem#' \
+    -e 's#/www/alpha/_ssl/[^; ]*\.key#/www/alpha/_ssl/privkey.pem#' \
+    \$ROOT/src/deploy/hive/nginx/mail.fde2e.com.conf > /tmp/hive-mail-vhost-bootstrap.conf
+  sudo -n install -m 644 /tmp/hive-mail-vhost-bootstrap.conf "\$MAIL_VHOST"
+  sudo -n rm -f /tmp/hive-mail-vhost-bootstrap.conf
+  echo "mail vhost: dedicated cert missing, installed wildcard bootstrap"
+fi
 # OIDC discovery/JWKS/oauth 需要直达 API；先备份再替换 vhost。
 HIVE_VHOST=/opt/1panel/apps/openresty/openresty/conf/conf.d/hive.fde2e.com.conf
 if ! sudo -n cmp -s \$ROOT/src/deploy/hive/nginx/hive.fde2e.com.conf "\$HIVE_VHOST"; then
