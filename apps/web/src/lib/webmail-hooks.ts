@@ -37,6 +37,7 @@ export const webmailKeys = {
   session: ["webmail", "session"] as const,
   mailboxes: ["webmail", "mailboxes"] as const,
   identities: ["webmail", "identities"] as const,
+  recipients: ["webmail", "recipients"] as const,
   emailsRoot: ["webmail", "emails"] as const,
   emailRoot: ["webmail", "email"] as const,
   emails: (params: { mailbox: string | null; search: string; filter: string; limit: number }) =>
@@ -227,6 +228,15 @@ export function useSetWebmailKeywords() {
 }
 
 /** 移动邮件（归档/删除/切换文件夹）。 */
+export function useWebmailRecipients(enabled: boolean, limit = 20) {
+  return useQuery({
+    queryKey: [...webmailKeys.recipients, limit] as const,
+    queryFn: () => webmailApi.recipients(limit),
+    enabled,
+    staleTime: 60_000,
+  });
+}
+
 export function useUpdateWebmailIdentity() {
   const queryClient = useQueryClient();
   return useMutation<{ ok: true }, Error, { id: string; textSignature: string }>({

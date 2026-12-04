@@ -188,6 +188,17 @@ func registerWebmail(humaAPI huma.API, a *api) {
 	}, a.webmailIdentities)
 
 	huma.Register(humaAPI, huma.Operation{
+		OperationID: "webmail-recipients-list",
+		Method:      http.MethodGet,
+		Path:        "/api/mail/webmail/recipients",
+		Summary:     "最近收件人",
+		Description: "从「已发送」最近 50 封中提取去重后的收件人/抄送地址，供写信补全；最多 50 条。",
+		Tags:        []string{"mail", "webmail"},
+		Middlewares: noStore,
+		Errors:      []int{401, 403, 404, 409, 502, 503},
+	}, a.webmailRecipients)
+
+	huma.Register(humaAPI, huma.Operation{
 		OperationID: "webmail-identity-update",
 		Method:      http.MethodPatch,
 		Path:        "/api/mail/webmail/identities/{id}",
@@ -305,6 +316,16 @@ type webmailEventsInput struct {
 type webmailIdentitiesOutput struct {
 	Body struct {
 		Items []webmail.Identity `json:"items"`
+	}
+}
+
+type webmailRecipientsInput struct {
+	Limit int `query:"limit" default:"20" minimum:"1" maximum:"50"`
+}
+
+type webmailRecipientsOutput struct {
+	Body struct {
+		Items []webmail.EmailAddress `json:"items"`
 	}
 }
 
@@ -482,6 +503,20 @@ func (a *api) webmailSend(ctx context.Context, in *webmailSendInput) (*webmailSe
 		return nil, a.webmailError("webmail send", err)
 	}
 	return &webmailSendOutput{Body: *result}, nil
+}
+
+func (a *api) webmailRecipients(ctx context.Context, in *webmailRecipientsInput) (*webmailRecipientsOutput, error) {
+	mb, apiErr := a.webmailMailbox(ctx)
+	if apiErr != nil {
+		return nil, apiErr
+	}
+	items, err := a.webmail.RecentRecipients(ctx, mb, in.Limit)
+	if err != nil {
+		return nil, a.webmailError("webmail recipients", err)
+	}
+	return &webmailRecipientsOutput{Body: struct {
+		Items []webmail.EmailAddress `json:"items"`
+	}{Items: items}}, nil
 }
 
 func (a *api) webmailIdentityUpdate(ctx context.Context, in *webmailIdentityUpdateInput) (*webmailIdentityUpdateOutput, error) {

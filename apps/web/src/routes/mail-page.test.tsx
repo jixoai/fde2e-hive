@@ -91,6 +91,9 @@ function handler(options: Options = {}) {
     if (url.pathname === "/api/auth/me") return json(options.me ?? meWithMailCapability());
     if (url.pathname === "/api/mail/webmail/session") return json(SESSION);
     if (url.pathname === "/api/mail/webmail/mailboxes") return json({ mailboxes: MAILBOXES });
+    if (url.pathname === "/api/mail/webmail/recipients") {
+      return json({ items: [{ name: "林晚", email: "linwan@fde2e.com" }] });
+    }
     if (url.pathname === "/api/mail/webmail/identities") {
       return json({
         identities: [
@@ -336,6 +339,11 @@ describe("Webmail /mail", () => {
       (within(dialog).getByLabelText("正文") as HTMLTextAreaElement).value,
     ).toContain("陈屿 · FDE2E");
     expect(within(dialog).getByLabelText("发件身份")).toBeInTheDocument();
+    await waitFor(() => {
+      expect(
+        dialog.querySelector('datalist#webmail-recipient-suggestions option[value="linwan@fde2e.com"]'),
+      ).not.toBeNull();
+    });
 
     fireEvent.change(within(dialog).getByLabelText("收件人"), {
       target: { value: "linwan@fde2e.com" },

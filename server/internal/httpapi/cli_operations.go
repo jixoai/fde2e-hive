@@ -196,6 +196,7 @@ var cliOperations = map[string]cliOperation{
 	"webmail-events":             browser(reasonWebmailSSE),
 	"webmail-image-proxy":        browser(reasonWebmailBrowser),
 	"webmail-identities-list":    browser(reasonWebmailBrowser),
+	"webmail-recipients-list":    browser(reasonWebmailBrowser),
 	"webmail-identity-update":    browser(reasonWebmailBrowser),
 }
 

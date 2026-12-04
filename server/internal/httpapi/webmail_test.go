@@ -850,3 +850,30 @@ func TestWebmailUpdateIdentitySignature(t *testing.T) {
 		t.Fatalf("oversize signature status = %d, want 422 (body %s)", res.status, res.body)
 	}
 }
+
+func TestWebmailRecentRecipients(t *testing.T) {
+	pool := requireDatabase(t)
+	suffix := randomSuffix(t)
+	address := "rcp" + suffix + "@fde2e.com"
+	fake := newFakeJMAP(t, address)
+	env := newWebmailEnv(t, pool, fake)
+	accountID := seedAccount(t, pool, accountSeed{Username: "rcp" + suffix, Password: "webmail password 123"})
+	seedWebmailMailbox(t, pool, accountID, address, "active")
+	grantCapability(t, pool, accountID, "mail.basic", nil)
+	loginOK(t, env, "rcp"+suffix, "webmail password 123")
+
+	fake.addEmail(&fakeEmail{ID: "s1", MailboxID: "sent", ToEmail: "bob@example.com", Subject: "one"})
+	fake.addEmail(&fakeEmail{ID: "s2", MailboxID: "sent", ToEmail: "carol@example.com", Subject: "two"})
+
+	res := env.do(t, http.MethodGet, "/api/mail/webmail/recipients?limit=10", "", nil)
+	body := assertStatus(t, res, http.StatusOK)
+	items, _ := body["items"].([]any)
+	if len(items) != 2 {
+		t.Fatalf("recipients = %v, want 2", body["items"])
+	}
+	first, _ := items[0].(map[string]any)
+	second, _ := items[1].(map[string]any)
+	if first["email"] != "carol@example.com" || second["email"] != "bob@example.com" {
+		t.Errorf("recipient order = %v, %v; want newest first", first["email"], second["email"])
+	}
+}

@@ -40,6 +40,7 @@ import {
   isWebmailApiError,
   useSendWebmailEmail,
   useUploadWebmailAttachment,
+  useWebmailRecipients,
 } from "@/lib/webmail-hooks";
 import {
   newIdempotencyKey,
@@ -136,6 +137,7 @@ export function ComposeDialog({
   const fileRef = useRef<HTMLInputElement>(null);
   const send = useSendWebmailEmail();
   const upload = useUploadWebmailAttachment();
+  const recentRecipients = useWebmailRecipients(open, 20).data ?? [];
 
   const identity = identities.find((candidate) => candidate.id === identityId) ?? defaultIdentity;
   const totalAttachmentBytes = attachments.reduce((sum, attachment) => sum + attachment.size, 0);
@@ -378,7 +380,15 @@ export function ComposeDialog({
                   placeholder="name@example.com，多个地址用逗号分隔"
                   autoComplete="off"
                   inputMode="email"
+                  list="webmail-recipient-suggestions"
                 />
+                <datalist id="webmail-recipient-suggestions">
+                  {recentRecipients.map((recipient) => (
+                    <option key={recipient.email} value={recipient.email}>
+                      {recipient.name || recipient.email}
+                    </option>
+                  ))}
+                </datalist>
               </Field>
 
               <Button
@@ -405,6 +415,7 @@ export function ComposeDialog({
                       onChange={(event) => setCc(event.target.value)}
                       placeholder="cc@example.com"
                       autoComplete="off"
+                      list="webmail-recipient-suggestions"
                     />
                   </Field>
                   <Field>
@@ -415,6 +426,7 @@ export function ComposeDialog({
                       onChange={(event) => setBcc(event.target.value)}
                       placeholder="bcc@example.com"
                       autoComplete="off"
+                      list="webmail-recipient-suggestions"
                     />
                   </Field>
                 </div>

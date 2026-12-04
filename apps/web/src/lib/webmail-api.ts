@@ -158,6 +158,11 @@ export type WebmailIdentitiesResponse = {
   identities: WebmailIdentity[];
 };
 
+export type WebmailRecipient = {
+  name?: string | null;
+  email: string;
+};
+
 export type WebmailEmailQuery = {
   /** null/省略＝全部邮件（跨邮箱搜索）；首版由 UI 的「当前邮箱/全部」控制 */
   mailbox?: string | null;
@@ -653,6 +658,18 @@ export const webmailApi = {
       method: "POST",
       body: JSON.stringify({ keywords }),
     });
+  },
+
+  recipients: async (limit = 20): Promise<WebmailRecipient[]> => {
+    const payload = await webmailFetch<{ items?: WebmailRecipient[] }>(
+      `/api/mail/webmail/recipients?limit=${encodeURIComponent(String(limit))}`,
+    );
+    return (payload.items ?? [])
+      .filter(
+        (item): item is WebmailRecipient =>
+          Boolean(item && typeof item.email === "string" && item.email.trim()),
+      )
+      .map((item) => ({ name: item.name ?? null, email: item.email.trim() }));
   },
 
   updateIdentitySignature: (id: string, textSignature: string): Promise<{ ok: true }> =>
