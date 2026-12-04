@@ -54,9 +54,14 @@
 - [ ] 3.2 备份加密/分离 admin secret；恢复演练记录（冷备 + 临时容器）
   - 阻塞：等待 Owner [#6](https://github.com/jixoai/fde2e-hive/issues/6) 拍板密钥托管/
     演练窗口；未动生产备份。
-- [ ] 3.3 专用 `mail.fde2e.com` 证书（DNS-01）替代泛域名私钥复制；续期 hook
-  - 阻塞：等待 Owner [#5](https://github.com/jixoai/fde2e-hive/issues/5) 拍板 DNS 服务商/
-    Token 交付/切换窗口；未动生产 TLS。
+- [x] 3.3 专用 `mail.fde2e.com` 证书（DNS-01）替代泛域名私钥复制；续期 hook
+  - 2026-12-05 已上线（`1c938b5`）：HTTP-01 被境外到 80 的拦截阻断（403 Beaver），
+    改用服务器已有 acme.sh `dns_ali` DNS-01；staging→生产签发 `CN=mail.fde2e.com`
+    （SAN 仅该域），安装到 nginx `_ssl`（644/600）与 Stalwart `mail/tls`（640 2000），
+    `mail-cert-reload.sh` 续期 reload + `tls-sync.sh` 同步；旧泛域名证书未改。
+  - 生产验证：443/993/465/587/25 SAN=`mail.fde2e.com`、verify 0；`hive.fde2e.com`
+    仍为 `*.fde2e.com`；acme 记录含 `mail.fde2e.com`（dns_ali）与 `*.fde2e.com`；
+    回滚目录 `/opt/fde2e/hive/backup/cert-dns-20261205-013309`。
 - [x] 3.4 `MAIL_RELAY_SECURITY` 生效；relay 同名更新；`MAIL_DOMAIN` 多域/`mail_domains` 校验
   - 2026-12-04 已上线（`65eb68b`/`2d90123`）：Go 严格校验 implicit|starttls；
     configure-stalwart.py 写入 `implicitTls`，relay 按名 upsert（只更新漂移字段，
@@ -92,4 +97,4 @@
   - 未完成：3.2 备份恢复演练（等 #6）。
 - [ ] 5.3 子仓提交推送；主仓指针；archive
   - 子仓 main `78fe757` 已推送；主仓指针 `4297af65a` 已推送。
-  - archive 阻塞：3.2/3.3 未完成，change 不能整体归档。
+  - archive 阻塞：3.2 备份/恢复演练未完成，change 不能整体归档；3.3 已完成。
