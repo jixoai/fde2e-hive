@@ -51,9 +51,13 @@
     沿用并展示；管理页显示「内存 x/y MiB（接近上限）」。
   - 生产：`memoryUsed=24.7MB / limit=25.2MB`，`memoryWarning=true`，`relayOk=true`，
     `failedJobs=0`；API 容器仍 healthy。
-- [ ] 3.2 备份加密/分离 admin secret；恢复演练记录（冷备 + 临时容器）
-  - 阻塞：等待 Owner [#6](https://github.com/jixoai/fde2e-hive/issues/6) 拍板密钥托管/
-    演练窗口；未动生产备份。
+- [x] 3.2 备份加密/分离 admin secret；恢复演练记录（冷备 + 临时容器）
+  - 2026-12-05 已上线：加密 zip（AES-256，`MAIL_BACKUP_ZIP_PASSWORD` 只存 `.env` 0600）；
+    `backup.sh` 冷备 Stalwart + PG dump，归档内 `.env` 剔除备份密码；`restore-drill.sh`
+    在 `--network none` 临时容器恢复，优先 `/healthz/ready`，不碰生产。
+  - 生产证据：`hive-mail-20261205-034746.zip`（1,427,173B，0600；3 成员），
+    `mode=aes`；`--extract-only` PASS；完整演练 `network=none ready=200` PASS，
+    无临时容器/目录残留；Stalwart 备份后 healthy。
 - [x] 3.3 专用 `mail.fde2e.com` 证书（DNS-01）替代泛域名私钥复制；续期 hook
   - 2026-12-05 已上线（`1c938b5`）：HTTP-01 被境外到 80 的拦截阻断（403 Beaver），
     改用服务器已有 acme.sh `dns_ali` DNS-01；staging→生产签发 `CN=mail.fde2e.com`
@@ -91,10 +95,9 @@
   - Go 全量 `go test ./...` + `go vet ./...` 绿；Web 60 files/576 tests、typecheck、
     lint 0/0、build 绿；OpenAPI spec check、OpenSpec strict 绿。
   - 四路独立 reviewer 均 PASS/PASS WITH P2；无未修复 P0/P1。
-- [ ] 5.2 限额/scope/并发/网络隔离/备份恢复 E2E
-  - 已完成：1.1 限额、1.2 scope、1.3 限流、2.1/2.2 网络隔离、3.1 健康、3.4 relay
-    生产取证；2.3 并发由 unit/race 覆盖。
-  - 未完成：3.2 备份恢复演练（等 #6）。
-- [ ] 5.3 子仓提交推送；主仓指针；archive
-  - 子仓 main `78fe757` 已推送；主仓指针 `4297af65a` 已推送。
-  - archive 阻塞：3.2 备份/恢复演练未完成，change 不能整体归档；3.3 已完成。
+- [x] 5.2 限额/scope/并发/网络隔离/备份恢复 E2E
+  - 已完成：1.1 限额、1.2 scope、1.3 限流、2.1/2.2 网络隔离、3.1 健康、3.3 专用证书、
+    3.4 relay 生产取证；2.3 并发由 unit/race 覆盖；3.2 加密备份 + 断网恢复演练 PASS。
+- [x] 5.3 子仓提交推送；主仓指针；archive
+  - 子仓 main `f8e7ca9` 已推送；主仓指针 `97ce4c89f` 已推送。
+  - 3.2/3.3 均已完成，执行 archive。
