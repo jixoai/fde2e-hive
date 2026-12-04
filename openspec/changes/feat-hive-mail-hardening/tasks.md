@@ -24,6 +24,9 @@
     10/60s burst10；鉴权/scope 先于扣额度；429 `E_RATE_LIMITED` + `Retry-After`。
   - 生产 E2E：同一管理员对不存在邮箱连续 11 次重置，前 10 次 404、第 11 次 429
     `Retry-After: 5`；无业务写入。Go 全量 + race 测试通过；spec strict 通过。
+
+## 2. 网络与运行时
+
 - [x] 2.1 Compose 网络隔离：API↔Stalwart admin 内网；SnappyMail 仅数据面；
   `cap_drop: NET_RAW`（如兼容）
   - 2026-12-04 已上线（`7c215e3`）：新增 `mail-net` bridge；stalwart 仅 mail-net，
