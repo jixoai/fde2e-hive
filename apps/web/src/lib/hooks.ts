@@ -12,6 +12,7 @@ import {
 import {
   api,
   isUnauthenticated,
+  type AdminAccountEmailsResponse,
   type AccountsPage,
   type AuditPage,
   type AuditQuery,
@@ -62,6 +63,8 @@ export const queryKeys = {
   adminInviteRegistrations: (page: number, pageSize: number) =>
     ["admin", "invite-registrations", { page, pageSize }] as const,
   adminCapabilities: (accountId: string) => ["admin", "capabilities", accountId] as const,
+  adminAccountEmails: (accountId: string) =>
+    ["admin", "account-emails", accountId] as const,
   adminSettings: ["admin", "settings"] as const,
   subAccounts: (params: { page: number; pageSize: number; search: string; parentAccountId: string }) =>
     ["admin", "subaccounts", params] as const,
@@ -256,6 +259,38 @@ export function useAdminCapabilities(accountId: string | null) {
     queryFn: () => api.adminCapabilities(accountId as string),
     enabled: accountId !== null,
   });
+}
+
+/**
+ * 账号邮箱身份（管理面）。tenant 只在目标账号非空时请求；详情面板关闭即不挂查询。
+ * 变更（新增/停用/启用/设 primary）由 useAdminMutation 统一失效 ["admin"] 命名空间。
+ */
+export function useAdminAccountEmails(accountId: string | null) {
+  return useQuery<AdminAccountEmailsResponse>({
+    queryKey: queryKeys.adminAccountEmails(accountId ?? ""),
+    queryFn: () => api.adminAccountEmails(accountId as string),
+    enabled: accountId !== null,
+  });
+}
+
+export function useAdminAddAccountEmail() {
+  return useAdminMutation(
+    (input: { accountId: string; email: string; primary?: boolean }) =>
+      api.adminAddAccountEmail(input.accountId, {
+        email: input.email,
+        primary: input.primary,
+      }),
+  );
+}
+
+export function useAdminUpdateAccountEmail() {
+  return useAdminMutation(
+    (input: {
+      accountId: string;
+      emailId: string;
+      patch: { isPrimary?: true; active?: boolean };
+    }) => api.adminUpdateAccountEmail(input.accountId, input.emailId, input.patch),
+  );
 }
 
 export function useAdminSettings() {

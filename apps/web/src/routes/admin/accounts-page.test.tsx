@@ -278,4 +278,44 @@ describe("AdminAccountsPage", () => {
     fireEvent.click(screen.getByRole("button", { name: "重试" }));
     await waitFor(() => expect(fetchMock.mock.calls.length).toBeGreaterThan(before));
   });
+
+  it("详情抽屉承载邮箱身份区块：查看详情后按账号 id 拉取身份列表", async () => {
+    fetchMock.mockImplementation((input) => {
+      const url = String(input);
+      if (url.startsWith("/api/admin/accounts/") && url.endsWith("/emails")) {
+        return Promise.resolve(
+          json({
+            primaryEmail: "alice@fde2e.com",
+            items: [
+              {
+                id: "e1",
+                address: "alice@fde2e.com",
+                source: "mailbox",
+                isPrimary: true,
+                active: true,
+                status: "active",
+                verified: true,
+              },
+            ],
+          }),
+        );
+      }
+      return Promise.resolve(json(PAGE));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    renderPage();
+
+    await screen.findByText("alice");
+    await openRowMenu(0);
+    fireEvent.click(await screen.findByRole("menuitem", { name: "查看详情" }));
+
+    /* 详情面是右侧 Sheet；账户事实与邮箱身份在同一处。 */
+    expect(await screen.findByText("账户详情")).toBeInTheDocument();
+    expect(await screen.findByText("邮箱身份")).toBeInTheDocument();
+    expect(await screen.findByText("alice@fde2e.com")).toBeInTheDocument();
+    expect(screen.getByText("主邮箱")).toBeInTheDocument();
+    expect(
+      calledUrls().some((url) => url === "/api/admin/accounts/u1/emails"),
+    ).toBe(true);
+  });
 });

@@ -88,6 +88,7 @@ import {
   ItemTitle,
 } from "@/components/ui/item";
 import { Label } from "@/components/ui/label";
+import { Separator } from "@/components/ui/separator";
 import {
   Select,
   SelectContent,
@@ -96,6 +97,14 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import {
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetFooter,
+  SheetHeader,
+  SheetTitle,
+} from "@/components/ui/sheet";
 import { Spinner } from "@/components/ui/spinner";
 import {
   Table,
@@ -120,6 +129,7 @@ import {
 } from "@/lib/hooks";
 import { useScope } from "@/lib/scope";
 import { toneFor } from "@/lib/status";
+import { AccountEmailIdentitySection } from "@/routes/admin/account-email-identities";
 
 const features = tableFeatures({ columnVisibilityFeature });
 
@@ -866,61 +876,67 @@ function AccountDetailDialog({
   onOpenChange: (open: boolean) => void;
 }) {
   return (
-    <Dialog open={target !== null} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-lg">
-        <DialogHeader>
-          <DialogTitle>账户详情</DialogTitle>
-          <DialogDescription>
+    <Sheet open={target !== null} onOpenChange={onOpenChange}>
+      <SheetContent side="right" className="w-full sm:max-w-lg">
+        <SheetHeader>
+          <SheetTitle>账户详情</SheetTitle>
+          <SheetDescription>
             {target?.username} · {target?.displayName}
-          </DialogDescription>
-        </DialogHeader>
+          </SheetDescription>
+        </SheetHeader>
         {target ? (
-          <dl className="flex flex-col gap-3">
-            <DetailRow label="用户名">
-              <span className="font-mono">{target.username ?? "—"}</span>
-            </DetailRow>
-            <DetailRow label="显示名">{target.displayName || "—"}</DetailRow>
-            <DetailRow label="邮箱（系统生成）">
-              <span className="font-mono">{target.email || "—"}</span>
-            </DetailRow>
-            <DetailRow label="类型">{kindLabel[target.kind] ?? "账号"}</DetailRow>
-            <DetailRow label="角色">{roleBadge(target.role)}</DetailRow>
-            <DetailRow label="注册方式">
-              {createdViaLabel[target.createdVia ?? ""] ?? "未知"}
-            </DetailRow>
-            <DetailRow label="状态">
-              <span className="flex flex-wrap items-center justify-end gap-1.5">
-                {statusBadge(target)}
-                {target.banned && target.banReason ? (
-                  <span className="text-xs font-normal text-muted-foreground">
-                    {target.banReason}
-                  </span>
-                ) : null}
-              </span>
-            </DetailRow>
-            <DetailRow label="创建时间">{formatDateTime(target.createdAt)}</DetailRow>
-            <DetailRow label="能力">
-              {target.capabilities.length === 0 ? (
-                "无"
-              ) : (
-                <span className="flex flex-wrap justify-end gap-1">
-                  {target.capabilities.map((capability) => (
-                    <Badge key={capability.capability} variant="outline" className="font-mono">
-                      {capability.capability}
-                    </Badge>
-                  ))}
+          <div className="flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto px-4 pb-4">
+            <dl className="flex flex-col gap-3">
+              <DetailRow label="用户名">
+                <span className="font-mono">{target.username ?? "—"}</span>
+              </DetailRow>
+              <DetailRow label="显示名">{target.displayName || "—"}</DetailRow>
+              <DetailRow label="邮箱（系统生成）">
+                <span className="font-mono">{target.email || "—"}</span>
+              </DetailRow>
+              <DetailRow label="类型">{kindLabel[target.kind] ?? "账号"}</DetailRow>
+              <DetailRow label="角色">{roleBadge(target.role)}</DetailRow>
+              <DetailRow label="注册方式">
+                {createdViaLabel[target.createdVia ?? ""] ?? "未知"}
+              </DetailRow>
+              <DetailRow label="状态">
+                <span className="flex flex-wrap items-center justify-end gap-1.5">
+                  {statusBadge(target)}
+                  {target.banned && target.banReason ? (
+                    <span className="text-xs font-normal text-muted-foreground">
+                      {target.banReason}
+                    </span>
+                  ) : null}
                 </span>
-              )}
-            </DetailRow>
-          </dl>
+              </DetailRow>
+              <DetailRow label="创建时间">{formatDateTime(target.createdAt)}</DetailRow>
+              <DetailRow label="能力">
+                {target.capabilities.length === 0 ? (
+                  "无"
+                ) : (
+                  <span className="flex flex-wrap justify-end gap-1">
+                    {target.capabilities.map((capability) => (
+                      <Badge key={capability.capability} variant="outline" className="font-mono">
+                        {capability.capability}
+                      </Badge>
+                    ))}
+                  </span>
+                )}
+              </DetailRow>
+            </dl>
+            <Separator />
+            {/* 邮箱身份管理（change feat-hive-email-identity 任务 3.3）：
+                与账户事实同处一个详情面，避免为「加/停邮箱」另开页面。 */}
+            <AccountEmailIdentitySection accountId={target.id} />
+          </div>
         ) : null}
-        <DialogFooter>
+        <SheetFooter className="flex-row justify-end border-t">
           <Button variant="outline" onClick={() => onOpenChange(false)}>
             关闭
           </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+        </SheetFooter>
+      </SheetContent>
+    </Sheet>
   );
 }
 

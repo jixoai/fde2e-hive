@@ -19,7 +19,8 @@ export type StatusKind =
   | "invite-registration"
   | "capability"
   | "skill"
-  | "mailbox";
+  | "mailbox"
+  | "email-identity";
 
 export type StatusMeta = {
   tone: StatusTone;
@@ -80,6 +81,15 @@ const STATUS: Record<StatusKind, Record<string, StatusMeta>> = {
     active: { tone: "success", label: "正常", description: "可正常收发邮件。" },
     suspended: { tone: "danger", label: "已停用", description: "邮箱已停用，IMAP/SMTP 认证会失败。" },
     deleted: { tone: "neutral", label: "已删除", description: "邮箱已删除，地址可能重新分配。" },
+  },
+  // 登录邮箱身份（account_emails）：停用是软停用，行仍在身份历史里。
+  "email-identity": {
+    active: { tone: "success", label: "可用于登录", description: "该邮箱可用于登录与找回密码。" },
+    disabled: {
+      tone: "neutral",
+      label: "已停用",
+      description: "已停止用于登录与找回；地址保留在身份历史中，可再次启用。",
+    },
   },
 };
 

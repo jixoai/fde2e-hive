@@ -124,6 +124,28 @@ export type AccountsPage = {
   items: AdminAccount[];
 };
 
+/**
+ * 管理面邮箱身份行（change feat-hive-email-identity 任务 3.3；对齐后端
+ * `AdminAccountEmailDTO`）。`status` 是库内原值，`active` 是它的布尔投影；
+ * 停用行保留为登录身份历史，不代表地址已被删除。
+ */
+export type AdminAccountEmail = {
+  id: string;
+  address: string;
+  source: EmailIdentity["source"];
+  isPrimary: boolean;
+  active: boolean;
+  status: "active" | "disabled";
+  verified: boolean;
+  verifiedAt?: string;
+};
+
+/** 读写共用载荷：任何变更都返回完整列表（停用可能顺带提升主邮箱）。 */
+export type AdminAccountEmailsResponse = {
+  items: AdminAccountEmail[];
+  primaryEmail: string | null;
+};
+
 export type InviteRegistrationStatus = "active" | "revoked" | "expired" | "exhausted";
 
 export type InviteRegistration = {
@@ -890,6 +912,34 @@ export const api = {
     apiFetch<ResetInitialPasswordResponse>(
       `/api/admin/accounts/${encodeURIComponent(id)}/reset-initial-password`,
       { method: "POST" },
+    ),
+
+  /**
+   * 账号邮箱身份（管理面）。「删除」在服务端是**软停用**：行保留为登录身份历史，
+   * 可再次启用；停用最后一个 active 身份会 409。
+   */
+  adminAccountEmails: (id: string) =>
+    apiFetch<AdminAccountEmailsResponse>(
+      `/api/admin/accounts/${encodeURIComponent(id)}/emails`,
+    ),
+
+  adminAddAccountEmail: (
+    id: string,
+    input: { email: string; primary?: boolean },
+  ) =>
+    apiFetch<AdminAccountEmailsResponse>(
+      `/api/admin/accounts/${encodeURIComponent(id)}/emails`,
+      { method: "POST", body: JSON.stringify(input) },
+    ),
+
+  adminUpdateAccountEmail: (
+    id: string,
+    emailId: string,
+    patch: { isPrimary?: true; active?: boolean },
+  ) =>
+    apiFetch<AdminAccountEmailsResponse>(
+      `/api/admin/accounts/${encodeURIComponent(id)}/emails/${encodeURIComponent(emailId)}`,
+      { method: "PATCH", body: JSON.stringify(patch) },
     ),
 
   adminCapabilities: (id: string) =>

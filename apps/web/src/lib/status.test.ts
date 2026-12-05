@@ -53,6 +53,10 @@ const EXPECTED: Record<StatusKind, ExpectedEntry[]> = {
     { value: "suspended", tone: "danger", label: "已停用" },
     { value: "deleted", tone: "neutral", label: "已删除" },
   ],
+  "email-identity": [
+    { value: "active", tone: "success", label: "可用于登录" },
+    { value: "disabled", tone: "neutral", label: "已停用" },
+  ],
 };
 
 const KINDS = Object.keys(EXPECTED) as StatusKind[];
