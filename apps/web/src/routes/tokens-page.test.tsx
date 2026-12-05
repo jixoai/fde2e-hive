@@ -142,6 +142,8 @@ describe("TokensPage", () => {
     expect(post.expiresInDays).toBe(30);
     expect(post.scopes).toHaveLength(6);
     expect(post.scopes).toContain("mail:read");
+    expect(post.scopes).not.toContain("mail:write");
+    expect(post.scopes).not.toContain("mail:send");
     expect(post.scopes).not.toContain("tunnels:write");
     expect(post.scopes).not.toContain("tokens:write");
 
@@ -182,6 +184,12 @@ describe("TokensPage", () => {
     /* 选择器里的复选框仍是固定 scope 白名单（不是能力目录）。 */
     expect(within(dialog).getByRole("checkbox", { name: "读取隧道" })).toBeInTheDocument();
     expect(within(dialog).queryByRole("checkbox", { name: "查看域名" })).toBeNull();
+    /* 邮件能力按敏感度拆开：读/写/发信是三个独立勾选项。 */
+    expect(within(dialog).getByRole("checkbox", { name: "读取邮箱与邮件" })).toBeInTheDocument();
+    expect(
+      within(dialog).getByRole("checkbox", { name: "管理邮箱数据（草稿/标签/通讯录/附件）" }),
+    ).toBeInTheDocument();
+    expect(within(dialog).getByRole("checkbox", { name: "发送邮件" })).toBeInTheDocument();
     fireEvent.click(within(dialog).getByRole("button", { name: /^部署/ }));
     fireEvent.click(within(dialog).getByRole("button", { name: "创建令牌" }));
 

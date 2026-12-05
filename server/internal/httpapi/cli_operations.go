@@ -47,15 +47,14 @@ const (
 // Browser-only reasons are the enforced `hive-cli:ignore` annotations. They
 // are stamped onto OpenAPI as x-hive-reason and surfaced by `hive spec lint-cli`.
 const (
-	reasonAuthBrowser    = "浏览器安全面：登录/注册/改密/邮箱验证码必须由用户在网页交互完成，CLI 不得代持网页登录态"
-	reasonMailBrowser    = "邮件控制台当前仅开放网页会话；CLI 邮件命令列入 L5 对等阶段，需先设计参数与权限边界"
-	reasonWebmailBrowser = "Webmail 仅接受浏览器会话与 CSRF 防护；CLI token 等价授权尚未实现，L5 对等阶段再暴露"
-	reasonWebmailSSE     = "SSE 是浏览器实时通道，CLI 无长期连接交互；邮件状态改用列表命令轮询，L5 再评估事件命令"
-	reasonOAuthConsent   = "OAuth 授权同意是用户本人在浏览器中的安全决定，机器凭据不得代签用户授权"
-	// Email identity administration is part of the same console surface as the
-	// mail control plane: the CLI commands and their argument/权限边界 are
-	// designed in the L5 parity phase, together with mailbox administration.
+	reasonAuthBrowser         = "浏览器安全面：登录/注册/改密/邮箱验证码必须由用户在网页交互完成，CLI 不得代持网页登录态"
+	reasonWebmailSSE          = "SSE 是浏览器实时通道，CLI 无长期连接交互；邮件状态改用列表命令轮询，L5 再评估事件命令"
+	reasonOAuthConsent        = "OAuth 授权同意是用户本人在浏览器中的安全决定，机器凭据不得代签用户授权"
 	reasonAccountEmailBrowser = "账号邮箱身份是管理员控制台面：写操作直接改变登录标识，CLI 命令与权限边界随邮件控制台 L5 对等阶段统一设计"
+	// Resetting the caller's own mailbox password verifies the current Hive
+	// password inside the same request; a machine credential cannot prove
+	// possession of that password, so this stays a browser-only operation.
+	reasonMailPasswordBrowser = "自助重置邮箱密码需要提交并校验当前 Hive 密码，机器凭据不得代持这一证明；管理员重置仍由 `hive mail admin mailboxes reset-password` 覆盖"
 )
 
 func browser(reason string) cliOperation {
@@ -176,46 +175,53 @@ var cliOperations = map[string]cliOperation{
 	"oauth-consents-list":  {Name: "hive oauth consents list", Audience: cliAudienceUser},
 	"oauth-consent-revoke": {Name: "hive oauth consents revoke", Audience: cliAudienceUser, Destructive: true},
 
-	// mail (console-first; CLI projection intentionally deferred)
-	"mail-me-get":                    browser(reasonMailBrowser),
-	"mail-me-password-reset":         browser(reasonMailBrowser),
-	"admin-mailboxes-list":           browser(reasonMailBrowser),
-	"admin-mailboxes-create":         browser(reasonMailBrowser),
-	"admin-mailboxes-get":            browser(reasonMailBrowser),
-	"admin-mailboxes-update":         browser(reasonMailBrowser),
-	"admin-mailboxes-delete":         browser(reasonMailBrowser),
-	"admin-mailboxes-password-reset": browser(reasonMailBrowser),
-	"admin-mail-aliases-list":        browser(reasonMailBrowser),
-	"admin-mail-aliases-create":      browser(reasonMailBrowser),
-	"admin-mail-aliases-delete":      browser(reasonMailBrowser),
-	"admin-mail-reconcile":           browser(reasonMailBrowser),
-	"admin-mail-health":              browser(reasonMailBrowser),
-	"admin-mail-jobs-retry":          browser(reasonMailBrowser),
+	// mail: self-service control plane (user) and mailbox administration (admin).
+	// Self-service reads need mail:read; mailbox/alias writes need mail:admin.
+	// mail-me-password-reset stays browser-only: it verifies the caller's Hive
+	// password, which a machine credential must not stand in for.
+	"mail-me-get":            {Name: "hive mail me", Audience: cliAudienceUser},
+	"mail-me-password-reset": browser(reasonMailPasswordBrowser),
+	"admin-mailboxes-list":   {Name: "hive mail admin mailboxes list", Audience: cliAudienceAdmin},
+	"admin-mailboxes-create": {Name: "hive mail admin mailboxes create", Audience: cliAudienceAdmin, Destructive: true},
+	"admin-mailboxes-get":    {Name: "hive mail admin mailboxes get", Audience: cliAudienceAdmin},
+	"admin-mailboxes-update": {Name: "hive mail admin mailboxes update", Audience: cliAudienceAdmin, Destructive: true},
+	"admin-mailboxes-delete": {Name: "hive mail admin mailboxes delete", Audience: cliAudienceAdmin, Destructive: true},
+	// Resetting a mailbox password prints a one-time plaintext secret; the CLI
+	// treats it like any other destructive command (plan + --yes).
+	"admin-mailboxes-password-reset": {Name: "hive mail admin mailboxes reset-password", Audience: cliAudienceAdmin, Destructive: true},
+	"admin-mail-aliases-list":        {Name: "hive mail admin aliases list", Audience: cliAudienceAdmin},
+	"admin-mail-aliases-create":      {Name: "hive mail admin aliases create", Audience: cliAudienceAdmin},
+	"admin-mail-aliases-delete":      {Name: "hive mail admin aliases delete", Audience: cliAudienceAdmin, Destructive: true},
+	"admin-mail-reconcile":           {Name: "hive mail admin reconcile", Audience: cliAudienceAdmin},
+	"admin-mail-health":              {Name: "hive mail admin health", Audience: cliAudienceAdmin},
+	"admin-mail-jobs-retry":          {Name: "hive mail admin retry-jobs", Audience: cliAudienceAdmin},
 
-	// webmail (browser-only: the browser session is the sole account authority)
-	"webmail-session-get":        browser(reasonWebmailBrowser),
-	"webmail-mailboxes-list":     browser(reasonWebmailBrowser),
-	"webmail-mailbox-create":     browser(reasonWebmailBrowser),
-	"webmail-mailbox-rename":     browser(reasonWebmailBrowser),
-	"webmail-mailbox-delete":     browser(reasonWebmailBrowser),
-	"webmail-email-labels":       browser(reasonWebmailBrowser),
-	"webmail-emails-list":        browser(reasonWebmailBrowser),
-	"webmail-email-get":          browser(reasonWebmailBrowser),
-	"webmail-email-keywords":     browser(reasonWebmailBrowser),
-	"webmail-email-move":         browser(reasonWebmailBrowser),
-	"webmail-send":               browser(reasonWebmailBrowser),
-	"webmail-draft-save":         browser(reasonWebmailBrowser),
-	"webmail-draft-delete":       browser(reasonWebmailBrowser),
-	"webmail-contacts-list":      browser(reasonWebmailBrowser),
-	"webmail-contact-create":     browser(reasonWebmailBrowser),
-	"webmail-contact-delete":     browser(reasonWebmailBrowser),
-	"webmail-attachments-upload": browser(reasonWebmailBrowser),
-	"webmail-attachment-get":     browser(reasonWebmailBrowser),
+	// webmail: self-service mailbox data for the account bound to the credential.
+	// Reads need mail:read; drafts/labels/contacts/attachments need mail:write;
+	// submission needs mail:send. A PAT never addresses another account.
+	"webmail-session-get":        {Name: "hive mail inbox", Audience: cliAudienceUser},
+	"webmail-mailboxes-list":     {Name: "hive mail mailboxes list", Audience: cliAudienceUser},
+	"webmail-mailbox-create":     {Name: "hive mail mailboxes create", Audience: cliAudienceUser},
+	"webmail-mailbox-rename":     {Name: "hive mail mailboxes rename", Audience: cliAudienceUser},
+	"webmail-mailbox-delete":     {Name: "hive mail mailboxes delete", Audience: cliAudienceUser, Destructive: true},
+	"webmail-email-labels":       {Name: "hive mail label", Audience: cliAudienceUser},
+	"webmail-emails-list":        {Name: "hive mail list", Audience: cliAudienceUser},
+	"webmail-email-get":          {Name: "hive mail read", Audience: cliAudienceUser},
+	"webmail-email-keywords":     {Name: "hive mail mark", Audience: cliAudienceUser},
+	"webmail-email-move":         {Name: "hive mail move", Audience: cliAudienceUser},
+	"webmail-send":               {Name: "hive mail send", Audience: cliAudienceUser, Destructive: true},
+	"webmail-draft-save":         {Name: "hive mail draft save", Audience: cliAudienceUser},
+	"webmail-draft-delete":       {Name: "hive mail draft delete", Audience: cliAudienceUser, Destructive: true},
+	"webmail-contacts-list":      {Name: "hive mail contacts list", Audience: cliAudienceUser},
+	"webmail-contact-create":     {Name: "hive mail contacts create", Audience: cliAudienceUser},
+	"webmail-contact-delete":     {Name: "hive mail contacts delete", Audience: cliAudienceUser, Destructive: true},
+	"webmail-attachments-upload": {Name: "hive mail attach", Audience: cliAudienceUser},
+	"webmail-attachment-get":     {Name: "hive mail attachment", Audience: cliAudienceUser},
 	"webmail-events":             browser(reasonWebmailSSE),
-	"webmail-image-proxy":        browser(reasonWebmailBrowser),
-	"webmail-identities-list":    browser(reasonWebmailBrowser),
-	"webmail-recipients-list":    browser(reasonWebmailBrowser),
-	"webmail-identity-update":    browser(reasonWebmailBrowser),
+	"webmail-image-proxy":        {Name: "hive mail image", Audience: cliAudienceUser},
+	"webmail-identities-list":    {Name: "hive mail identities list", Audience: cliAudienceUser},
+	"webmail-recipients-list":    {Name: "hive mail recipients", Audience: cliAudienceUser},
+	"webmail-identity-update":    {Name: "hive mail identities update", Audience: cliAudienceUser},
 }
 
 // validateCLIReason enforces that a browser-only exception is a real,

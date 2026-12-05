@@ -57,10 +57,18 @@ const (
 // resource:action. mail:admin is only usable by an admin account (requireAdmin
 // still enforces the role); it narrows an admin token, never elevates one.
 // The unified tunnel model replaced the domains/tunnels pairs with tunnels:*.
+//
+// Self-service Webmail is split by blast radius: mail:read is read-only, while
+// mail:write (drafts/labels/contacts/attachments) and mail:send (submission)
+// are separate grants so a token cannot mail a stranger merely because it may
+// save a draft. Scopes only narrow machine credentials; browser sessions still
+// derive authority from the capability model.
 var tokenScopeOrder = []string{
 	"account:read",
 	"audit:read",
 	"mail:read",
+	"mail:write",
+	"mail:send",
 	"mail:admin",
 	"tunnels:read",
 	"tunnels:write",
@@ -68,6 +76,15 @@ var tokenScopeOrder = []string{
 	"tokens:read",
 	"tokens:write",
 }
+
+// Mail token scopes shared by the Webmail BFF gates and the admin mail
+// handlers. Declared here so a typo cannot create a second spelling.
+const (
+	mailScopeRead  = "mail:read"
+	mailScopeWrite = "mail:write"
+	mailScopeSend  = "mail:send"
+	mailScopeAdmin = "mail:admin"
+)
 
 var tokenScopeSet = func() map[string]bool {
 	out := make(map[string]bool, len(tokenScopeOrder))

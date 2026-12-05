@@ -1002,8 +1002,23 @@ func TestSecurityCLIFlow(t *testing.T) {
 		t.Errorf("exchange name = %v, want cli-testhost", exchangedBody["name"])
 	}
 	scopes := exchangedBody["scopes"].([]any)
-	if len(scopes) != 9 {
-		t.Errorf("exchange scopes = %v, want the nine-scope whitelist", scopes)
+	// The CLI exchange issues the whole v1 whitelist. The test package is
+	// black-box, so pin the mail scopes by name rather than importing the
+	// server-internal list.
+	if len(scopes) != 11 {
+		t.Errorf("exchange scopes = %v, want the full 11-scope whitelist", scopes)
+	}
+	for _, required := range []string{"mail:read", "mail:write", "mail:send", "mail:admin"} {
+		found := false
+		for _, got := range scopes {
+			if got == required {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Errorf("exchange scopes missing %s: %v", required, scopes)
+		}
 	}
 	if exchangedBody["tokenId"] == nil || exchangedBody["expiresAt"] == nil {
 		t.Errorf("exchange response missing metadata: %s", exchanged.body)
@@ -1021,8 +1036,8 @@ func TestSecurityCLIFlow(t *testing.T) {
 	).Scan(&cliTokenHash, &cliTokenScopes); err != nil {
 		t.Fatalf("load CLI token: %v", err)
 	}
-	if cliTokenHash != sha256HexOf(token) || len(cliTokenScopes) != 9 {
-		t.Errorf("stored CLI token = hash ok:%v scopes:%d", cliTokenHash == sha256HexOf(token), len(cliTokenScopes))
+	if cliTokenHash != sha256HexOf(token) || len(cliTokenScopes) != 11 {
+		t.Errorf("stored CLI token = hash ok:%v scopes:%d want:11", cliTokenHash == sha256HexOf(token), len(cliTokenScopes))
 	}
 
 	// Replay -> 401.

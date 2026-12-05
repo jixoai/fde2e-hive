@@ -13,11 +13,13 @@ export type CapabilityLabelInfo = {
 };
 
 const CAPABILITY_LABELS: Record<string, string> = {
-  // API 令牌作用域（与令牌创建向导的 9 项白名单一一对应）
+  // API 令牌作用域（与令牌创建向导的白名单一一对应）
   "account:read": "读取账户信息",
   "audit:read": "读取审计日志",
-  "mail:read": "读取邮件管理",
-  "mail:admin": "管理邮件",
+  "mail:read": "读取邮箱与邮件",
+  "mail:write": "管理邮箱数据（草稿/标签/通讯录/附件）",
+  "mail:send": "发送邮件",
+  "mail:admin": "管理邮箱控制面",
   "tunnels:read": "读取隧道",
   "tunnels:write": "管理隧道",
   "tunnels:release": "释放隧道",

@@ -728,9 +728,9 @@ function CreateTokenDialog({
                 <TriangleAlertIcon />
                 <AlertTitle>写权限会改变你的资源</AlertTitle>
                 <AlertDescription>
-                  任何持有该令牌的脚本都能修改或删除你的域名、通道或令牌（
+                  任何持有该令牌的脚本都能修改或删除你的邮箱数据、外发邮件、隧道或令牌（
                   {writeScopes.map(scopeLabel).join("、")}
-                  ）；请只放进受控环境，泄漏后立即吊销。
+                  ）；外发邮件无法撤回。请只放进受控环境，泄漏后立即吊销。
                 </AlertDescription>
               </Alert>
               <div className="rounded-lg border bg-muted/40 p-3 text-sm">

@@ -9064,9 +9064,9 @@
           "admin",
           "mail"
         ],
-        "x-hive-audience": "browser",
+        "x-hive-audience": "admin",
         "x-hive-destructive": false,
-        "x-hive-reason": "邮件控制台当前仅开放网页会话；CLI 邮件命令列入 L5 对等阶段，需先设计参数与权限边界"
+        "x-hive-name": "hive mail admin aliases list"
       },
       "post": {
         "operationId": "admin-mail-aliases-create",
@@ -9187,9 +9187,9 @@
           "admin",
           "mail"
         ],
-        "x-hive-audience": "browser",
+        "x-hive-audience": "admin",
         "x-hive-destructive": false,
-        "x-hive-reason": "邮件控制台当前仅开放网页会话；CLI 邮件命令列入 L5 对等阶段，需先设计参数与权限边界"
+        "x-hive-name": "hive mail admin aliases create"
       }
     },
     "/api/admin/mail-aliases/{id}": {
@@ -9282,9 +9282,9 @@
           "admin",
           "mail"
         ],
-        "x-hive-audience": "browser",
-        "x-hive-destructive": false,
-        "x-hive-reason": "邮件控制台当前仅开放网页会话；CLI 邮件命令列入 L5 对等阶段，需先设计参数与权限边界"
+        "x-hive-audience": "admin",
+        "x-hive-destructive": true,
+        "x-hive-name": "hive mail admin aliases delete"
       }
     },
     "/api/admin/mail/health": {
@@ -9347,9 +9347,9 @@
           "admin",
           "mail"
         ],
-        "x-hive-audience": "browser",
+        "x-hive-audience": "admin",
         "x-hive-destructive": false,
-        "x-hive-reason": "邮件控制台当前仅开放网页会话；CLI 邮件命令列入 L5 对等阶段，需先设计参数与权限边界"
+        "x-hive-name": "hive mail admin health"
       }
     },
     "/api/admin/mail/jobs/retry": {
@@ -9453,9 +9453,9 @@
           "admin",
           "mail"
         ],
-        "x-hive-audience": "browser",
+        "x-hive-audience": "admin",
         "x-hive-destructive": false,
-        "x-hive-reason": "邮件控制台当前仅开放网页会话；CLI 邮件命令列入 L5 对等阶段，需先设计参数与权限边界"
+        "x-hive-name": "hive mail admin retry-jobs"
       }
     },
     "/api/admin/mail/reconcile": {
@@ -9518,9 +9518,9 @@
           "admin",
           "mail"
         ],
-        "x-hive-audience": "browser",
+        "x-hive-audience": "admin",
         "x-hive-destructive": false,
-        "x-hive-reason": "邮件控制台当前仅开放网页会话；CLI 邮件命令列入 L5 对等阶段，需先设计参数与权限边界"
+        "x-hive-name": "hive mail admin reconcile"
       }
     },
     "/api/admin/mailboxes": {
@@ -9650,9 +9650,9 @@
           "admin",
           "mail"
         ],
-        "x-hive-audience": "browser",
+        "x-hive-audience": "admin",
         "x-hive-destructive": false,
-        "x-hive-reason": "邮件控制台当前仅开放网页会话；CLI 邮件命令列入 L5 对等阶段，需先设计参数与权限边界"
+        "x-hive-name": "hive mail admin mailboxes list"
       },
       "post": {
         "description": "为账号或 AI 员工创建待开通邮箱；引擎调用由 reconciler 异步完成，创建不返回密码（用重置密码获取一次性明文）。",
@@ -9764,9 +9764,9 @@
           "admin",
           "mail"
         ],
-        "x-hive-audience": "browser",
-        "x-hive-destructive": false,
-        "x-hive-reason": "邮件控制台当前仅开放网页会话；CLI 邮件命令列入 L5 对等阶段，需先设计参数与权限边界"
+        "x-hive-audience": "admin",
+        "x-hive-destructive": true,
+        "x-hive-name": "hive mail admin mailboxes create"
       }
     },
     "/api/admin/mailboxes/{id}": {
@@ -9880,9 +9880,9 @@
           "admin",
           "mail"
         ],
-        "x-hive-audience": "browser",
-        "x-hive-destructive": false,
-        "x-hive-reason": "邮件控制台当前仅开放网页会话；CLI 邮件命令列入 L5 对等阶段，需先设计参数与权限边界"
+        "x-hive-audience": "admin",
+        "x-hive-destructive": true,
+        "x-hive-name": "hive mail admin mailboxes delete"
       },
       "get": {
         "operationId": "admin-mailboxes-get",
@@ -9975,9 +9975,9 @@
           "admin",
           "mail"
         ],
-        "x-hive-audience": "browser",
+        "x-hive-audience": "admin",
         "x-hive-destructive": false,
-        "x-hive-reason": "邮件控制台当前仅开放网页会话；CLI 邮件命令列入 L5 对等阶段，需先设计参数与权限边界"
+        "x-hive-name": "hive mail admin mailboxes get"
       },
       "patch": {
         "operationId": "admin-mailboxes-update",
@@ -10098,9 +10098,9 @@
           "admin",
           "mail"
         ],
-        "x-hive-audience": "browser",
-        "x-hive-destructive": false,
-        "x-hive-reason": "邮件控制台当前仅开放网页会话；CLI 邮件命令列入 L5 对等阶段，需先设计参数与权限边界"
+        "x-hive-audience": "admin",
+        "x-hive-destructive": true,
+        "x-hive-name": "hive mail admin mailboxes update"
       }
     },
     "/api/admin/mailboxes/{id}/reset-password": {
@@ -10223,9 +10223,9 @@
           "admin",
           "mail"
         ],
-        "x-hive-audience": "browser",
-        "x-hive-destructive": false,
-        "x-hive-reason": "邮件控制台当前仅开放网页会话；CLI 邮件命令列入 L5 对等阶段，需先设计参数与权限边界"
+        "x-hive-audience": "admin",
+        "x-hive-destructive": true,
+        "x-hive-name": "hive mail admin mailboxes reset-password"
       }
     },
     "/api/admin/oauth/clients": {
@@ -14430,9 +14430,9 @@
         "tags": [
           "mail"
         ],
-        "x-hive-audience": "browser",
+        "x-hive-audience": "user",
         "x-hive-destructive": false,
-        "x-hive-reason": "邮件控制台当前仅开放网页会话；CLI 邮件命令列入 L5 对等阶段，需先设计参数与权限边界"
+        "x-hive-name": "hive mail me"
       }
     },
     "/api/mail/me/password": {
@@ -14557,7 +14557,7 @@
         ],
         "x-hive-audience": "browser",
         "x-hive-destructive": false,
-        "x-hive-reason": "邮件控制台当前仅开放网页会话；CLI 邮件命令列入 L5 对等阶段，需先设计参数与权限边界"
+        "x-hive-reason": "自助重置邮箱密码需要提交并校验当前 Hive 密码，机器凭据不得代持这一证明；管理员重置仍由 `hive mail admin mailboxes reset-password` 覆盖"
       }
     },
     "/api/mail/webmail/attachments": {
@@ -14713,9 +14713,9 @@
           "mail",
           "webmail"
         ],
-        "x-hive-audience": "browser",
+        "x-hive-audience": "user",
         "x-hive-destructive": false,
-        "x-hive-reason": "Webmail 仅接受浏览器会话与 CSRF 防护；CLI token 等价授权尚未实现，L5 对等阶段再暴露"
+        "x-hive-name": "hive mail attachment"
       },
       "post": {
         "description": "原始二进制流式上传到 JMAP blob，单附件上限 50 MB。?name= 文件名，?type= Content-Type。",
@@ -14883,9 +14883,9 @@
           "mail",
           "webmail"
         ],
-        "x-hive-audience": "browser",
+        "x-hive-audience": "user",
         "x-hive-destructive": false,
-        "x-hive-reason": "Webmail 仅接受浏览器会话与 CSRF 防护；CLI token 等价授权尚未实现，L5 对等阶段再暴露"
+        "x-hive-name": "hive mail attach"
       }
     },
     "/api/mail/webmail/contacts": {
@@ -14969,9 +14969,9 @@
           "mail",
           "webmail"
         ],
-        "x-hive-audience": "browser",
+        "x-hive-audience": "user",
         "x-hive-destructive": false,
-        "x-hive-reason": "Webmail 仅接受浏览器会话与 CSRF 防护；CLI token 等价授权尚未实现，L5 对等阶段再暴露"
+        "x-hive-name": "hive mail contacts list"
       },
       "post": {
         "description": "写入默认通讯录；姓名可空（回退邮箱前缀）。",
@@ -15083,9 +15083,9 @@
           "mail",
           "webmail"
         ],
-        "x-hive-audience": "browser",
+        "x-hive-audience": "user",
         "x-hive-destructive": false,
-        "x-hive-reason": "Webmail 仅接受浏览器会话与 CSRF 防护；CLI token 等价授权尚未实现，L5 对等阶段再暴露"
+        "x-hive-name": "hive mail contacts create"
       }
     },
     "/api/mail/webmail/contacts/{id}": {
@@ -15199,9 +15199,9 @@
           "mail",
           "webmail"
         ],
-        "x-hive-audience": "browser",
-        "x-hive-destructive": false,
-        "x-hive-reason": "Webmail 仅接受浏览器会话与 CSRF 防护；CLI token 等价授权尚未实现，L5 对等阶段再暴露"
+        "x-hive-audience": "user",
+        "x-hive-destructive": true,
+        "x-hive-name": "hive mail contacts delete"
       }
     },
     "/api/mail/webmail/drafts": {
@@ -15345,9 +15345,9 @@
           "mail",
           "webmail"
         ],
-        "x-hive-audience": "browser",
+        "x-hive-audience": "user",
         "x-hive-destructive": false,
-        "x-hive-reason": "Webmail 仅接受浏览器会话与 CSRF 防护；CLI token 等价授权尚未实现，L5 对等阶段再暴露"
+        "x-hive-name": "hive mail draft save"
       }
     },
     "/api/mail/webmail/drafts/{id}": {
@@ -15472,9 +15472,9 @@
           "mail",
           "webmail"
         ],
-        "x-hive-audience": "browser",
-        "x-hive-destructive": false,
-        "x-hive-reason": "Webmail 仅接受浏览器会话与 CSRF 防护；CLI token 等价授权尚未实现，L5 对等阶段再暴露"
+        "x-hive-audience": "user",
+        "x-hive-destructive": true,
+        "x-hive-name": "hive mail draft delete"
       }
     },
     "/api/mail/webmail/emails": {
@@ -15672,9 +15672,9 @@
           "mail",
           "webmail"
         ],
-        "x-hive-audience": "browser",
+        "x-hive-audience": "user",
         "x-hive-destructive": false,
-        "x-hive-reason": "Webmail 仅接受浏览器会话与 CSRF 防护；CLI token 等价授权尚未实现，L5 对等阶段再暴露"
+        "x-hive-name": "hive mail list"
       }
     },
     "/api/mail/webmail/emails/{id}": {
@@ -15809,9 +15809,9 @@
           "mail",
           "webmail"
         ],
-        "x-hive-audience": "browser",
+        "x-hive-audience": "user",
         "x-hive-destructive": false,
-        "x-hive-reason": "Webmail 仅接受浏览器会话与 CSRF 防护；CLI token 等价授权尚未实现，L5 对等阶段再暴露"
+        "x-hive-name": "hive mail read"
       }
     },
     "/api/mail/webmail/emails/{id}/keywords": {
@@ -15946,9 +15946,9 @@
           "mail",
           "webmail"
         ],
-        "x-hive-audience": "browser",
+        "x-hive-audience": "user",
         "x-hive-destructive": false,
-        "x-hive-reason": "Webmail 仅接受浏览器会话与 CSRF 防护；CLI token 等价授权尚未实现，L5 对等阶段再暴露"
+        "x-hive-name": "hive mail mark"
       }
     },
     "/api/mail/webmail/emails/{id}/mailboxes": {
@@ -16083,9 +16083,9 @@
           "mail",
           "webmail"
         ],
-        "x-hive-audience": "browser",
+        "x-hive-audience": "user",
         "x-hive-destructive": false,
-        "x-hive-reason": "Webmail 仅接受浏览器会话与 CSRF 防护；CLI token 等价授权尚未实现，L5 对等阶段再暴露"
+        "x-hive-name": "hive mail label"
       }
     },
     "/api/mail/webmail/emails/{id}/move": {
@@ -16220,9 +16220,9 @@
           "mail",
           "webmail"
         ],
-        "x-hive-audience": "browser",
+        "x-hive-audience": "user",
         "x-hive-destructive": false,
-        "x-hive-reason": "Webmail 仅接受浏览器会话与 CSRF 防护；CLI token 等价授权尚未实现，L5 对等阶段再暴露"
+        "x-hive-name": "hive mail move"
       }
     },
     "/api/mail/webmail/events": {
@@ -16445,9 +16445,9 @@
           "mail",
           "webmail"
         ],
-        "x-hive-audience": "browser",
+        "x-hive-audience": "user",
         "x-hive-destructive": false,
-        "x-hive-reason": "Webmail 仅接受浏览器会话与 CSRF 防护；CLI token 等价授权尚未实现，L5 对等阶段再暴露"
+        "x-hive-name": "hive mail identities list"
       }
     },
     "/api/mail/webmail/identities/{id}": {
@@ -16584,9 +16584,9 @@
           "mail",
           "webmail"
         ],
-        "x-hive-audience": "browser",
+        "x-hive-audience": "user",
         "x-hive-destructive": false,
-        "x-hive-reason": "Webmail 仅接受浏览器会话与 CSRF 防护；CLI token 等价授权尚未实现，L5 对等阶段再暴露"
+        "x-hive-name": "hive mail identities update"
       }
     },
     "/api/mail/webmail/images": {
@@ -16725,9 +16725,9 @@
           "mail",
           "webmail"
         ],
-        "x-hive-audience": "browser",
+        "x-hive-audience": "user",
         "x-hive-destructive": false,
-        "x-hive-reason": "Webmail 仅接受浏览器会话与 CSRF 防护；CLI token 等价授权尚未实现，L5 对等阶段再暴露"
+        "x-hive-name": "hive mail image"
       }
     },
     "/api/mail/webmail/mailboxes": {
@@ -16820,9 +16820,9 @@
           "mail",
           "webmail"
         ],
-        "x-hive-audience": "browser",
+        "x-hive-audience": "user",
         "x-hive-destructive": false,
-        "x-hive-reason": "Webmail 仅接受浏览器会话与 CSRF 防护；CLI token 等价授权尚未实现，L5 对等阶段再暴露"
+        "x-hive-name": "hive mail mailboxes list"
       },
       "post": {
         "description": "创建自定义 mailbox（role 为空）；系统文件夹由引擎管理，不能经此创建。",
@@ -16944,9 +16944,9 @@
           "mail",
           "webmail"
         ],
-        "x-hive-audience": "browser",
+        "x-hive-audience": "user",
         "x-hive-destructive": false,
-        "x-hive-reason": "Webmail 仅接受浏览器会话与 CSRF 防护；CLI token 等价授权尚未实现，L5 对等阶段再暴露"
+        "x-hive-name": "hive mail mailboxes create"
       }
     },
     "/api/mail/webmail/mailboxes/{id}": {
@@ -17071,9 +17071,9 @@
           "mail",
           "webmail"
         ],
-        "x-hive-audience": "browser",
-        "x-hive-destructive": false,
-        "x-hive-reason": "Webmail 仅接受浏览器会话与 CSRF 防护；CLI token 等价授权尚未实现，L5 对等阶段再暴露"
+        "x-hive-audience": "user",
+        "x-hive-destructive": true,
+        "x-hive-name": "hive mail mailboxes delete"
       },
       "patch": {
         "description": "只允许自定义 mailbox；系统文件夹拒绝。",
@@ -17206,9 +17206,9 @@
           "mail",
           "webmail"
         ],
-        "x-hive-audience": "browser",
+        "x-hive-audience": "user",
         "x-hive-destructive": false,
-        "x-hive-reason": "Webmail 仅接受浏览器会话与 CSRF 防护；CLI token 等价授权尚未实现，L5 对等阶段再暴露"
+        "x-hive-name": "hive mail mailboxes rename"
       }
     },
     "/api/mail/webmail/recipients": {
@@ -17326,9 +17326,9 @@
           "mail",
           "webmail"
         ],
-        "x-hive-audience": "browser",
+        "x-hive-audience": "user",
         "x-hive-destructive": false,
-        "x-hive-reason": "Webmail 仅接受浏览器会话与 CSRF 防护；CLI token 等价授权尚未实现，L5 对等阶段再暴露"
+        "x-hive-name": "hive mail recipients"
       }
     },
     "/api/mail/webmail/send": {
@@ -17484,9 +17484,9 @@
           "mail",
           "webmail"
         ],
-        "x-hive-audience": "browser",
-        "x-hive-destructive": false,
-        "x-hive-reason": "Webmail 仅接受浏览器会话与 CSRF 防护；CLI token 等价授权尚未实现，L5 对等阶段再暴露"
+        "x-hive-audience": "user",
+        "x-hive-destructive": true,
+        "x-hive-name": "hive mail send"
       }
     },
     "/api/mail/webmail/session": {
@@ -17580,9 +17580,9 @@
           "mail",
           "webmail"
         ],
-        "x-hive-audience": "browser",
+        "x-hive-audience": "user",
         "x-hive-destructive": false,
-        "x-hive-reason": "Webmail 仅接受浏览器会话与 CSRF 防护；CLI token 等价授权尚未实现，L5 对等阶段再暴露"
+        "x-hive-name": "hive mail inbox"
       }
     },
     "/api/oauth/consent/{requestId}": {

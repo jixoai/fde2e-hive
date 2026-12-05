@@ -24,7 +24,9 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 
 	"github.com/jixoai/fde2e-hive/server/internal/apierr"
+	"github.com/jixoai/fde2e-hive/server/internal/audit"
 	"github.com/jixoai/fde2e-hive/server/internal/mail"
+	"github.com/jixoai/fde2e-hive/server/internal/session"
 	"github.com/jixoai/fde2e-hive/server/internal/webmail"
 )
 
@@ -937,25 +939,163 @@ func (a *api) webmailUploadMiddleware(next http.Handler) http.Handler {
 	})
 }
 
-// webmailAccountParamGuard is the router-level browser-only boundary for the
-// whole Webmail surface: machine credentials never reach any handler (including
-// the raw upload path, which bypasses huma), and a client-supplied accountId is
-// rejected because the BFF resolves the account from the session only.
-func webmailAccountParamGuard(next http.Handler) http.Handler {
+// webmailAccountParamGuard is the router-level token boundary for the whole
+// Webmail surface. Browser sessions are unchanged (cookie + CSRF origin guard
+// stay the authority). Machine credentials are allowed only when the PAT was
+// issued the exact scope the operation needs, so a leaked token cannot read,
+// modify or send mail beyond its grant. A client-supplied accountId is rejected
+// because the BFF resolves the account from the credential only, which keeps
+// PATs pinned to their own mailbox.
+func (a *api) webmailAccountParamGuard(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasPrefix(r.URL.Path, "/api/mail/webmail/") {
-			if snap, ok := SessionFromContext(r.Context()); ok && snap.Machine() {
-				apierr.Write(w, webmailBrowserOnly())
-				return
-			}
 			if r.URL.Query().Get("accountId") != "" {
 				apierr.Write(w, apierr.New(http.StatusBadRequest, apierr.CodeWebmailInvalid, "不接受客户端指定账号").
 					WithHint("账号由登录会话绑定，Webmail 只访问当前账号的邮箱"))
 				return
 			}
+			if snap, ok := SessionFromContext(r.Context()); ok && snap.Machine() {
+				scope, known := webmailTokenScope(r.Method, r.URL.Path)
+				if !known {
+					// Fail closed: a route added without a scope decision must not
+					// silently become token-accessible.
+					apierr.Write(w, webmailTokenRouteUnmapped())
+					return
+				}
+				if scope == "" {
+					apierr.Write(w, webmailBrowserOnly("该邮箱操作依赖浏览器实时通道，机器凭据不适用"))
+					return
+				}
+				if !snap.HasScope(scope) {
+					apierr.Write(w, webmailTokenScopeDenied(scope))
+					return
+				}
+				// Mutating calls leave an audit fact naming the account and the
+				// credential shape (token, issuance source, scope). Reads rely on
+				// api_tokens.last_used_at instead of writing a row per poll.
+				if scope != mailScopeRead {
+					a.auditWebmailTokenWrite(r, snap, scope)
+				}
+			}
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+// auditWebmailTokenWrite records one machine-credential Webmail mutation. It is
+// best effort: an audit outage must not fail a request the caller was authorized
+// to make, and the actor is always the token's own account.
+func (a *api) auditWebmailTokenWrite(r *http.Request, snap session.Snapshot, scope string) {
+	if a.queries == nil {
+		return
+	}
+	meta := requestMetaFrom(r.Context())
+	actor := snap.Account.Username
+	if actor == "" {
+		actor = snap.AccountID
+	}
+	accountID := snap.AccountID
+	// The path is logged without query values: mailbox/email ids are opaque and
+	// the query may carry attachment names, which are user content.
+	event := audit.Event{
+		AccountID:  &accountID,
+		ActorName:  actor,
+		EventType:  "mail.webmail.token.write",
+		TargetKind: "mailbox",
+		Summary:    "机器凭据调用邮箱写操作",
+		Severity:   audit.SeverityInfo,
+		IP:         meta.IP,
+		UserAgent:  meta.UserAgent,
+		Meta: map[string]any{
+			"method":     r.Method,
+			"path":       r.URL.Path,
+			"scope":      scope,
+			"credential": "token",
+			"issuedVia":  snap.TokenIssuedVia,
+		},
+	}
+	if err := audit.Insert(r.Context(), a.queries, event); err != nil && a.logger != nil {
+		a.logger.Warn("webmail: token write audit failed", "error", err, "account_id", accountID)
+	}
+}
+
+// webmailScopeRule maps one Webmail route shape to the token scope it needs.
+// An empty scope means the route is browser-only (no token equivalent yet).
+type webmailScopeRule struct {
+	Method  string
+	Pattern string
+	Scope   string
+}
+
+// webmailScopeRules is the single source for "what may a PAT do in Webmail".
+// Keep in step with registerWebmail: an unknown route fails closed for tokens.
+var webmailScopeRules = []webmailScopeRule{
+	{http.MethodGet, "session", mailScopeRead},
+	{http.MethodGet, "mailboxes", mailScopeRead},
+	{http.MethodPost, "mailboxes", mailScopeWrite},
+	{http.MethodPatch, "mailboxes/{id}", mailScopeWrite},
+	{http.MethodDelete, "mailboxes/{id}", mailScopeWrite},
+	{http.MethodPost, "emails/{id}/mailboxes", mailScopeWrite},
+	{http.MethodGet, "emails", mailScopeRead},
+	{http.MethodGet, "emails/{id}", mailScopeRead},
+	{http.MethodPost, "emails/{id}/keywords", mailScopeWrite},
+	{http.MethodPost, "emails/{id}/move", mailScopeWrite},
+	{http.MethodPost, "send", mailScopeSend},
+	{http.MethodPost, "drafts", mailScopeWrite},
+	{http.MethodDelete, "drafts/{id}", mailScopeWrite},
+	{http.MethodGet, "contacts", mailScopeRead},
+	{http.MethodPost, "contacts", mailScopeWrite},
+	{http.MethodDelete, "contacts/{id}", mailScopeWrite},
+	{http.MethodPost, "attachments", mailScopeWrite},
+	{http.MethodGet, "attachments", mailScopeRead},
+	{http.MethodGet, "images", mailScopeRead},
+	// SSE is a browser channel; the CLI polls the list command instead.
+	{http.MethodGet, "events", ""},
+	{http.MethodGet, "identities", mailScopeRead},
+	{http.MethodGet, "recipients", mailScopeRead},
+	{http.MethodPatch, "identities/{id}", mailScopeWrite},
+}
+
+// webmailTokenScope resolves the required scope for a concrete request path.
+// known=false means no rule covers the route (the token must be refused).
+func webmailTokenScope(method, requestPath string) (string, bool) {
+	relative := strings.TrimPrefix(requestPath, "/api/mail/webmail/")
+	relative = strings.Trim(relative, "/")
+	segments := strings.Split(relative, "/")
+	if relative == "" {
+		segments = nil
+	}
+	for _, rule := range webmailScopeRules {
+		if rule.Method != method {
+			continue
+		}
+		if matchWebmailRule(rule.Pattern, segments) {
+			return rule.Scope, true
+		}
+	}
+	return "", false
+}
+
+func matchWebmailRule(pattern string, segments []string) bool {
+	if pattern == "" {
+		return len(segments) == 0
+	}
+	want := strings.Split(pattern, "/")
+	if len(want) != len(segments) {
+		return false
+	}
+	for i, part := range want {
+		if strings.HasPrefix(part, "{") && strings.HasSuffix(part, "}") {
+			if segments[i] == "" {
+				return false
+			}
+			continue
+		}
+		if part != segments[i] {
+			return false
+		}
+	}
+	return true
 }
 
 func (a *api) handleWebmailUpload(w http.ResponseWriter, r *http.Request) {
@@ -964,8 +1104,11 @@ func (a *api) handleWebmailUpload(w http.ResponseWriter, r *http.Request) {
 		apierr.Write(w, apierr.New(http.StatusUnauthorized, apierr.CodeUnauthenticated, "请先登录"))
 		return
 	}
-	if snap.Machine() {
-		apierr.Write(w, webmailBrowserOnly())
+	// The router guard already enforced mail:write; this repeats the check
+	// because the raw upload path bypasses huma and must not depend on middleware
+	// ordering alone.
+	if snap.Machine() && !snap.HasScope(mailScopeWrite) {
+		apierr.Write(w, webmailTokenScopeDenied(mailScopeWrite))
 		return
 	}
 	if apiErr, wait := a.webmailRateLimit(r.Context(), a.webmailUploadLimiter, "上传附件"); apiErr != nil {
@@ -1039,12 +1182,10 @@ func (a *api) webmailMailbox(ctx context.Context) (*mail.Mailbox, *apierr.Error)
 	if apiErr != nil {
 		return nil, apiErr
 	}
-	// Mail is browser-session data: the CLI token model has no mail scopes yet
-	// (see docs/cli-parity.md), so a PAT must never reach the mailbox BFF even
-	// when it carries an unrelated scope such as account:read.
-	if snap.Machine() {
-		return nil, webmailBrowserOnly()
-	}
+	// Machine credentials were scope-checked by webmailAccountParamGuard at the
+	// router boundary; reaching here means the operation's scope was granted.
+	// The mailbox still resolves from the credential's own account, so a PAT can
+	// never address another person's mailbox.
 	mb, err := a.webmail.Resolve(ctx, snap.AccountID)
 	if err != nil {
 		return nil, a.webmailError("webmail resolve", err)
@@ -1052,9 +1193,25 @@ func (a *api) webmailMailbox(ctx context.Context) (*mail.Mailbox, *apierr.Error)
 	return mb, nil
 }
 
-func webmailBrowserOnly() *apierr.Error {
-	return apierr.New(http.StatusForbidden, apierr.CodeForbidden, "邮箱功能仅支持网页会话").
-		WithHint("机器凭据不能读取或发送邮箱内容；邮箱没有对应的 CLI scope").
+// webmailTokenScopeDenied is the readable 403 for a token that lacks the
+// operation's mail scope.
+func webmailTokenScopeDenied(scope string) *apierr.Error {
+	return apierr.New(http.StatusForbidden, apierr.CodeForbidden, "此令牌没有该邮箱操作的权限").
+		WithHint("机器凭据访问 Webmail 需要显式邮件 scope").
+		WithAction("请新建包含 " + scope + " 的令牌，或使用浏览器登录 Hive Webmail")
+}
+
+// webmailTokenRouteUnmapped is the fail-closed 403 for a Webmail route with no
+// token scope decision (a new endpoint the table does not cover yet).
+func webmailTokenRouteUnmapped() *apierr.Error {
+	return apierr.New(http.StatusForbidden, apierr.CodeForbidden, "该邮箱操作未开放给机器凭据").
+		WithHint("该端点尚未设计 token 等价授权").
+		WithAction("请在浏览器登录 Hive Webmail")
+}
+
+func webmailBrowserOnly(reason string) *apierr.Error {
+	return apierr.New(http.StatusForbidden, apierr.CodeForbidden, "该邮箱操作仅支持网页会话").
+		WithHint(reason).
 		WithAction("请在浏览器登录 Hive Webmail")
 }
 

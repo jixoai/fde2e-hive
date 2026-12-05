@@ -25,6 +25,9 @@ const rootLong = `FDE2E Hive 命令行客户端。
   hive audit list                 查看审计事件
   hive bugsink issues             错误监控 issue（Bugsink BFF）
   hive skills catalog             技能库目录（Skills BFF）
+  hive mail inbox                 工作邮箱（Webmail 自助面）
+  hive mail send                  发信（--yes 确认后提交）
+  hive mail admin mailboxes list  邮箱管理面（管理员）
   hive api GET /api/auth/me       任意 API 逃生口
 
 输出：默认人类表格；-o json / -o yaml 供脚本使用。
@@ -41,7 +44,9 @@ const rootLong = `FDE2E Hive 命令行客户端。
   /api/auth/register/open         自助注册           → 网页注册页
   /api/auth/register/invite       邀请注册           → 网页注册页
   /api/auth/registration-policy   注册策略查询       → 网页注册页
-  /api/auth/username-available    用户名校验         → 网页注册页`
+  /api/auth/username-available    用户名校验         → 网页注册页
+  /api/mail/me/password           自助改邮箱密码     → 网页「邮箱设置」
+  /api/mail/webmail/events        SSE 实时事件流     → 用 hive mail list 轮询`
 
 func (a *App) newRootCommand() *cobra.Command {
 	g := &globalFlags{}
@@ -113,6 +118,7 @@ func (a *App) newRootCommand() *cobra.Command {
 		newHealthCommand(a),
 		newBugsinkCommand(a),
 		newSkillsCommand(a),
+		newMailCommand(a),
 		newGenCommand(a),
 	)
 	return root

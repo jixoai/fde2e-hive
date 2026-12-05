@@ -210,7 +210,7 @@ func NewHandler(cfg Config, pool *pgxpool.Pool, logger *slog.Logger) http.Handle
 	// Webmail upload must bypass huma's body buffering (50 MB attachments are
 	// streamed to JMAP); the account-id guard rejects client-selected accounts
 	// on every webmail route.
-	router.Use(webmailAccountParamGuard)
+	router.Use(a.webmailAccountParamGuard)
 	router.Use(a.webmailUploadMiddleware)
 
 	// Protocol endpoints live outside /api/* and are intentionally not huma

@@ -1,4 +1,4 @@
-// FDE2E Hive web —— 令牌 scope 适配层单测（9 项映射 / 往返不变形 / 预设白名单内）
+// FDE2E Hive web —— 令牌 scope 适配层单测（白名单映射 / 往返不变形 / 预设白名单内）
 import { describe, expect, it } from "vitest";
 
 import {
@@ -18,6 +18,8 @@ const BACKEND_WHITELIST = [
   "account:read",
   "audit:read",
   "mail:read",
+  "mail:write",
+  "mail:send",
   "mail:admin",
   "tunnels:read",
   "tunnels:write",
@@ -27,8 +29,8 @@ const BACKEND_WHITELIST = [
 ];
 
 describe("令牌 scope 适配层", () => {
-  it("恰好映射 9 项白名单，slug 与后端一一对应", () => {
-    expect(TOKEN_SCOPE_ITEMS).toHaveLength(9);
+  it("映射完整白名单，slug 与后端一一对应", () => {
+    expect(TOKEN_SCOPE_ITEMS).toHaveLength(BACKEND_WHITELIST.length);
     expect(new Set(TOKEN_SCOPE_SLUGS)).toEqual(new Set(BACKEND_WHITELIST));
     expect(TOKEN_SCOPE_SLUGS.every(isTokenScopeSlug)).toBe(true);
     expect(isTokenScopeSlug("webrtc:issue")).toBe(false);
@@ -36,18 +38,22 @@ describe("令牌 scope 适配层", () => {
     expect(isTokenScopeSlug("tunnels:release")).toBe(false);
   });
 
-  it("risk 只取 read|write：写权限项与 `:write` 后缀严格一致", () => {
+  it("risk 只取 read|write：写权限项与 `:write`/`:admin`/`:send` 后缀严格一致", () => {
     for (const item of TOKEN_SCOPE_ITEMS) {
-      const write = item.slug.endsWith(":write") || item.slug.endsWith(":admin");
+      /* `mail:send` 外发邮件属于敏感写权限，但没有 `:write` 后缀；后缀集合是
+         唯一的判据，避免 UI 与后端对同一 scope 给出不同风险等级。 */
+      const write =
+        item.slug.endsWith(":write") || item.slug.endsWith(":admin") || item.slug.endsWith(":send");
       expect(item.risk).toBe(write ? "write" : "read");
     }
     expect(new Set(TOKEN_WRITE_SCOPES)).toEqual(
-      new Set(["mail:admin", "tunnels:write", "tokens:write"]),
+      new Set(["mail:write", "mail:send", "mail:admin", "tunnels:write", "tokens:write"]),
     );
     expect(new Set(DEFAULT_TOKEN_SCOPES)).toEqual(
       new Set(
         BACKEND_WHITELIST.filter(
-          (scope) => !scope.endsWith(":write") && !scope.endsWith(":admin"),
+          (scope) =>
+            !scope.endsWith(":write") && !scope.endsWith(":admin") && !scope.endsWith(":send"),
         ),
       ),
     );
@@ -78,7 +84,11 @@ describe("令牌 scope 适配层", () => {
       for (const slug of preset.slugs) expect(isTokenScopeSlug(slug)).toBe(true);
     }
     const ciRead = TOKEN_SCOPE_PRESETS.find((preset) => preset.id === "ci-read");
-    expect(ciRead?.slugs.every((slug) => !slug.endsWith(":write") && !slug.endsWith(":admin"))).toBe(true);
+    expect(
+      ciRead?.slugs.every(
+        (slug) => !slug.endsWith(":write") && !slug.endsWith(":admin") && !slug.endsWith(":send"),
+      ),
+    ).toBe(true);
     const full = TOKEN_SCOPE_PRESETS.find((preset) => preset.id === "full");
     expect(new Set(full?.slugs)).toEqual(new Set(BACKEND_WHITELIST));
   });
@@ -87,12 +97,13 @@ describe("令牌 scope 适配层", () => {
     expect(
       selectedWriteScopes([
         "account:read",
+        "mail:send",
         "mail:admin",
         "tunnels:write",
         "tokens:write",
         "turn:read",
       ]),
-    ).toEqual(["mail:admin", "tunnels:write", "tokens:write"]);
+    ).toEqual(["mail:send", "mail:admin", "tunnels:write", "tokens:write"]);
     expect(selectedWriteScopes(["account:read"])).toEqual([]);
   });
 });

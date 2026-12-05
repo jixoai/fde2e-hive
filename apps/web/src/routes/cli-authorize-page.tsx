@@ -116,12 +116,14 @@ export function buildCliCallbackUrl(
   return url.toString();
 }
 
-/** 请求能力的中文说明（与后端 CLI_TOKEN_SCOPES 固定集合一一对应） */
+/** 请求能力的中文说明（与后端 tokenScopeOrder 白名单一一对应） */
 const SCOPE_LABELS: Record<string, { title: string; description: string }> = {
   "account:read": { title: "账号信息", description: "读取当前账号与有效能力" },
   "audit:read": { title: "审计日志", description: "读取本人审计事件" },
-  "domains:read": { title: "查看域名", description: "列出与查看已申请的域名" },
-  "domains:write": { title: "管理域名", description: "申请与释放域名" },
+  "mail:read": { title: "读取邮箱", description: "读取本人邮箱、邮件、附件与通讯录" },
+  "mail:write": { title: "管理邮箱数据", description: "草稿、标签、已读/星标、通讯录与附件" },
+  "mail:send": { title: "发送邮件", description: "以本人邮箱外发邮件（不可撤回）" },
+  "mail:admin": { title: "邮箱控制面", description: "管理员：邮箱与别名管理、密码重置" },
   "tunnels:read": { title: "查看隧道", description: "列出与查看隧道" },
   "tunnels:write": { title: "管理隧道", description: "创建与吊销隧道" },
   "turn:read": { title: "TURN 凭证", description: "领取 WebRTC 临时凭证" },

@@ -177,10 +177,46 @@ hive bugsink   projects|issues|issue|events|event|history
 hive bugsink   resolve|resolve-next|resolve-latest|mute|unmute|comment|batch|setup
 hive skills    catalog|show|content|files|download|inbox|activity|network
 
+hive mail      inbox|me|list|read|send|image|attach|attachment|move|mark|label|recipients
+hive mail      mailboxes list|create|rename|delete
+hive mail      draft save|delete
+hive mail      contacts list|create|delete
+hive mail      identities list|update
+hive mail      admin mailboxes list|get|create|update|delete|reset-password
+hive mail      admin aliases list|create|delete
+hive mail      admin health|reconcile|retry-jobs
+
 hive api <METHOD> <PATH>            （任意 API；-d/--data，支持 @file）
 hive completion bash|zsh|fish|powershell
 hive version
 ```
+
+### 邮件（mail）
+
+自助面走 Webmail BFF，命令行的身份就是令牌所属账号——**不能指定他人邮箱**；
+管理面走 `/api/admin/mail*`，需要管理员账号。服务端按 scope 拒绝：
+
+| scope | 覆盖 |
+|---|---|
+| `mail:read` | `inbox` / `me` / `list` / `read` / `attachment` / `image` / `recipients` / `contacts list` / `identities list` / `mailboxes list` |
+| `mail:write` | `mailboxes create|rename|delete`（自定义文件夹）、`mark` / `move` / `label`、`draft save|delete`、`contacts create|delete`、`attach`、`identities update` |
+| `mail:send` | `send`（外发；与 `mail:write` 分开授权） |
+| `mail:admin` | `admin *` 写操作（另需管理员身份；读操作要 `mail:read`） |
+
+```bash
+hive mail inbox                       # 地址/配额/发件身份
+hive mail list --unread --limit 10
+hive mail read <id> -o json           # 默认只给纯文本；--html 打印清洗后的 HTML
+hive mail read <id> --out ./mail.txt  # 0600 落盘
+hive mail attach ./report.pdf          # 返回 blobId
+hive mail send --to alice@example.com --subject "周报" --text-file body.txt --yes
+hive mail image https://example.com/a.png --out ./a.png   # 代理远程图片
+hive mail attachment <blobId> --out ./report.pdf
+```
+
+- `send` 是破坏性命令：先打印计划，未加 `--yes` 且非交互时拒绝；`--idempotency-key` 防重发。
+- `attachment` / `image` 必须给 `--out`，CLI 不把二进制打印到终端；写入走临时文件 + 重命名。
+- 浏览器会话仍然是 Webpage 全功能；CLI 没有 SSE，用 `hive mail list` 轮询代替。
 
 ### 隧道（tunnels）
 
@@ -455,8 +491,11 @@ hive api DELETE /api/tokens/<id>
 | `POST /api/auth/register/invite` | 网页注册页（邀请注册） |
 | `GET /api/auth/registration-policy` | 网页注册页 |
 | `GET /api/auth/username-available` | 网页注册页（表单实时校验） |
+| `POST /api/mail/me/password` | 网页「邮箱设置」；管理员重置走 `hive mail admin mailboxes reset-password` |
+| `GET /api/mail/webmail/events`（SSE） | `hive mail list` 轮询 |
+| `GET/POST /api/oauth/consent/{requestId}` | 浏览器 OAuth 同意页 |
 
-服务端把这六条标为 `x-hive-audience: browser`，CLI 覆盖守卫要求每条都有排除理由
+服务端把这些标为 `x-hive-audience: browser`，CLI 覆盖守卫要求每条都有排除理由
 （服务端 `cli_operations.go` 的 `Reason` 单一信源），新增此类端点会先红再补理由。
 
 ### 错误与退出码

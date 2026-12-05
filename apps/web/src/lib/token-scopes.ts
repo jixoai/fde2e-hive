@@ -1,10 +1,10 @@
 // FDE2E Hive web —— API 令牌 scope ↔ 权限选择器适配层（change hive-console-ux-v2 W2.7）
 //
 // 原始需求：/tokens 的创建对话框与 /capabilities、/invite-registrations 共用同一个 PermissionPicker；
-// 但令牌 scope 仍是后端的 **9 项白名单**（`资源:动作`），不能被能力目录顶替。
+// 但令牌 scope 仍是后端的 **白名单**（`资源:动作`），不能被能力目录顶替。
 //
 // 正交意图（≤5）：
-//   1. 9 项白名单的唯一定义：slug 即提交值，risk 只取 read|write（令牌永远没有 danger 项）；
+//   1. 白名单的唯一定义：slug 即提交值，risk 只取 read|write（令牌永远没有 danger 项）；
 //   2. 资源组与中文组名的适配（`account` / `turn` 不在 22 项目录的组表里）；
 //   3. 令牌专用预设（CI 只读 / 部署 / 全权）——不把 22 项目录的「CI 部署」塞进令牌；
 //   4. 提交往返：选择值原样提交，不擅自补隐含关系（写权限不自动包含读权限）。
@@ -33,12 +33,24 @@ type TokenScopeMeta = {
 export const TOKEN_SCOPE_META: readonly TokenScopeMeta[] = [
   { slug: "account:read", group: "account", risk: "read", description: "读取账户资料与身份" },
   { slug: "audit:read", group: "audit", risk: "read", description: "查看自己的操作记录" },
-  { slug: "mail:read", group: "mail", risk: "read", description: "查看邮箱、别名与邮件健康" },
+  { slug: "mail:read", group: "mail", risk: "read", description: "读取邮箱、邮件、附件与通讯录" },
+  {
+    slug: "mail:write",
+    group: "mail",
+    risk: "write",
+    description: "写邮箱数据：草稿、标签、已读/星标、移动、通讯录、附件与签名",
+  },
+  {
+    slug: "mail:send",
+    group: "mail",
+    risk: "write",
+    description: "以本人邮箱发信（收件人由调用方指定，外发不可撤回）",
+  },
   {
     slug: "mail:admin",
     group: "mail",
     risk: "write",
-    description: "创建/修改/删除邮箱与别名，重置邮箱密码",
+    description: "管理员：创建/修改/删除邮箱与别名，重置邮箱密码",
   },
   { slug: "tunnels:read", group: "tunnels", risk: "read", description: "查看隧道列表与连接配置" },
   {
@@ -104,7 +116,7 @@ export const TOKEN_SCOPE_PRESETS: readonly PermissionPreset[] = [
   {
     id: "full",
     name: "全权",
-    description: "包含全部 9 项作用域",
+    description: "包含全部白名单作用域（含邮件与发送）",
     slugs: TOKEN_SCOPE_SLUGS,
   },
 ];

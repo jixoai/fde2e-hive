@@ -65,3 +65,23 @@ CI `.github/workflows/cli.yml` 已把 `hive spec lint-cli` 作为独立 step；�
 - SSE/WebSocket 等浏览器实时通道：合法，但需给出 CLI 的替代查询方式。
 - 业务读写（邮件、Webmail、账号管理）：默认应暴露；确需延后时必须写明阶段
   （例如 L5 对等）与前置条件，不能只写“控制台优先”。
+
+## 邮件与 Webmail 的 token 授权矩阵
+
+Webmail BFF 现在对机器凭据开放，但按操作要求显式 scope；浏览器会话完全不变
+（cookie + CSRF origin guard + 能力门）。PAT 永远只读写自己账号的邮箱：
+`accountId` 查询参数一律 400，BFF 从凭据行解析账号。
+
+| 操作 | HTTP | token scope | 说明 |
+|---|---|---|---|
+| session / mailboxes 列表 / list / read / attachment / images / contacts / identities / recipients | GET | `mail:read` | 只读 |
+| `GET /api/mail/me`（控制面邮箱信息） | GET | `mail:read` | 只读 |
+| mailbox 增改删、邮件标签/已读/移动、草稿、联系人、附件上传、身份签名 | POST/PATCH/DELETE | `mail:write` | 写邮箱数据 |
+| `POST /api/mail/webmail/send` | POST | `mail:send` | 外发；与 `mail:write` 分开，避免“能存草稿就能发信” |
+| `GET /api/mail/webmail/events` | GET | —（browser） | SSE 只给浏览器；CLI 用 `hive mail list` 轮询 |
+| `POST /api/mail/me/password` | POST | —（browser） | 需要证明当前 Hive 密码 |
+| `/api/admin/mail*` | 全部 | `mail:read`（读）/ `mail:admin`（写） + 管理员账号 | 新增 scope 不放宽管理面 |
+
+审计：机器凭据的每次写操作记 `mail.webmail.token.write`（actor＝令牌所属账号，
+meta 含 method/path/scope/issuedVia），发信另有 `mail.webmail.send`；读操作不逐条写审计，
+依赖 `api_tokens.last_used_at`。

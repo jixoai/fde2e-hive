@@ -1069,10 +1069,12 @@ func newWebmailEnvWithDailyLimit(t *testing.T, pool *pgxpool.Pool, fake *fakeJMA
 	return newTestEnv(t, pool, func(cfg *httpapi.Config) { cfg.Mail = svc })
 }
 
-// TestWebmailRejectsMachineCredentials pins the browser-only contract: a PAT
-// must not reach the mailbox BFF, regardless of its scopes. Mail is session
-// data (like OAuth consent), not an API operation the CLI token model covers.
-func TestWebmailRejectsMachineCredentials(t *testing.T) {
+// TestWebmailTokenScopeGate pins the machine-credential contract:
+// the token needs the exact mail scope for each operation, unscoped tokens are
+// refused with a readable 403, and no request reaches the engine before the
+// gate answers. Browser sessions are unaffected (their authority is the
+// capability model plus the CSRF origin guard).
+func TestWebmailTokenScopeGate(t *testing.T) {
 	pool := requireDatabase(t)
 	suffix := randomSuffix(t)
 	address := "wmpat" + suffix + "@fde2e.com"
@@ -1080,16 +1082,26 @@ func TestWebmailRejectsMachineCredentials(t *testing.T) {
 	env := newWebmailEnv(t, pool, fake)
 	accountID := seedAccount(t, pool, accountSeed{Username: "wmpat" + suffix, Password: "webmail pat password 123"})
 	seedWebmailMailbox(t, pool, accountID, address, "active")
-	token := "hive_pat_webmail_" + suffix
-	seedPAT(t, pool, accountID, token, "{account:read}")
+	grantCapability(t, pool, accountID, "mail.basic", nil)
 
+	noMailToken := "hive_pat_nomail_" + suffix
+	readToken := "hive_pat_mailread_" + suffix
+	writeToken := "hive_pat_mailwrite_" + suffix
+	sendToken := "hive_pat_mailsend_" + suffix
+	seedPAT(t, pool, accountID, noMailToken, "{account:read,audit:read}")
+	seedPAT(t, pool, accountID, readToken, "{mail:read}")
+	seedPAT(t, pool, accountID, writeToken, "{mail:read,mail:write}")
+	seedPAT(t, pool, accountID, sendToken, "{mail:read,mail:send}")
+
+	// No mail scope: every Webmail read and the control-plane mailbox read are
+	// refused before any engine call.
 	for _, path := range []string{
 		"/api/mail/webmail/session",
 		"/api/mail/webmail/mailboxes",
 		"/api/mail/webmail/images?url=https%3A%2F%2Fexample.com%2Fx.png",
 		"/api/mail/me",
 	} {
-		res := env.doToken(t, http.MethodGet, path, "", token)
+		res := env.doToken(t, http.MethodGet, path, "", noMailToken)
 		if res.status != http.StatusForbidden {
 			t.Fatalf("%s status = %d, want 403 (body %s)", path, res.status, res.body)
 		}
@@ -1097,14 +1109,115 @@ func TestWebmailRejectsMachineCredentials(t *testing.T) {
 			t.Errorf("%s code = %v, want E_FORBIDDEN", path, code)
 		}
 	}
-	// The raw upload path bypasses huma and must be guarded by the router-level
-	// browser-only boundary too.
-	upload := env.doToken(t, http.MethodPost, "/api/mail/webmail/attachments?name=a.txt&type=text/plain", "hello", token)
+	// The raw upload path bypasses huma; its own guard must also refuse a token
+	// without mail:write.
+	upload := env.doToken(t, http.MethodPost, "/api/mail/webmail/attachments?name=a.txt&type=text/plain", "hello", noMailToken)
 	if upload.status != http.StatusForbidden {
 		t.Fatalf("upload status = %d, want 403 (body %s)", upload.status, upload.body)
 	}
 	if calls := fake.callCount(); calls != 0 {
-		t.Fatalf("engine calls with a machine credential = %d, want 0", calls)
+		t.Fatalf("engine calls with an unscoped token = %d, want 0", calls)
+	}
+
+	// mail:read opens reads only. A write attempt is refused; a send attempt
+	// needs mail:send and must not be satisfied by mail:read.
+	res := env.doToken(t, http.MethodGet, "/api/mail/webmail/session", "", readToken)
+	if res.status != http.StatusOK {
+		t.Fatalf("mail:read session status = %d, want 200 (body %s)", res.status, res.body)
+	}
+	res = env.doToken(t, http.MethodGet, "/api/mail/me", "", readToken)
+	if res.status != http.StatusOK {
+		t.Fatalf("mail:read /api/mail/me status = %d, want 200 (body %s)", res.status, res.body)
+	}
+	res = env.doToken(t, http.MethodPost, "/api/mail/webmail/drafts", `{"subject":"draft","text":"hi"}`, readToken)
+	if res.status != http.StatusForbidden {
+		t.Fatalf("mail:read draft status = %d, want 403 (body %s)", res.status, res.body)
+	}
+	res = env.doToken(t, http.MethodPost, "/api/mail/webmail/send",
+		`{"to":[{"email":"dest@example.com"}],"subject":"hi","text":"hi","requestId":"nope"}`, readToken)
+	if res.status != http.StatusForbidden {
+		t.Fatalf("mail:read send status = %d, want 403 (body %s)", res.status, res.body)
+	}
+
+	// mail:write writes drafts and uploads but cannot send.
+	draft := env.doToken(t, http.MethodPost, "/api/mail/webmail/drafts", `{"subject":"draft","text":"hi"}`, writeToken)
+	if draft.status != http.StatusOK {
+		t.Fatalf("mail:write draft status = %d, want 200 (body %s)", draft.status, draft.body)
+	}
+	uploadOK := env.doToken(t, http.MethodPost, "/api/mail/webmail/attachments?name=a.txt&type=text/plain", "hello", writeToken)
+	if uploadOK.status != http.StatusOK {
+		t.Fatalf("mail:write upload status = %d, want 200 (body %s)", uploadOK.status, uploadOK.body)
+	}
+	if res := env.doToken(t, http.MethodPost, "/api/mail/webmail/send",
+		`{"to":[{"email":"dest@example.com"}],"subject":"hi","text":"hi","requestId":"w-nope"}`, writeToken); res.status != http.StatusForbidden {
+		t.Fatalf("mail:write send status = %d, want 403 (body %s)", res.status, res.body)
+	}
+
+	// mail:send submits, and the send audit names the token's own account.
+	sent := env.doToken(t, http.MethodPost, "/api/mail/webmail/send",
+		`{"to":[{"email":"dest@example.com"}],"subject":"token send","text":"hi","requestId":"token-send-1"}`, sendToken)
+	if sent.status != http.StatusOK {
+		t.Fatalf("mail:send status = %d, want 200 (body %s)", sent.status, sent.body)
+	}
+	var auditRows int
+	if err := pool.QueryRow(context.Background(),
+		`SELECT count(*) FROM audit_events WHERE account_id=$1::uuid AND event_type='mail.webmail.send'`, accountID,
+	).Scan(&auditRows); err != nil {
+		t.Fatalf("count token send audits: %v", err)
+	}
+	if auditRows != 1 {
+		t.Errorf("token send audit rows = %d, want 1", auditRows)
+	}
+	// Every token write leaves its own audit fact: draft, upload and send (the
+	// submission itself is recorded separately as mail.webmail.send).
+	var writeAudits int
+	if err := pool.QueryRow(context.Background(),
+		`SELECT count(*) FROM audit_events WHERE account_id=$1::uuid AND event_type='mail.webmail.token.write'`, accountID,
+	).Scan(&writeAudits); err != nil {
+		t.Fatalf("count token write audits: %v", err)
+	}
+	if writeAudits != 3 {
+		t.Errorf("token write audit rows = %d, want 3 (draft + upload + send)", writeAudits)
+	}
+
+	// A token can never address another account: the BFF resolves the mailbox
+	// from the credential and refuses a client-supplied accountId.
+	res = env.doToken(t, http.MethodGet, "/api/mail/webmail/session?accountId=other", "", readToken)
+	if res.status != http.StatusBadRequest {
+		t.Fatalf("accountId status = %d, want 400 (body %s)", res.status, res.body)
+	}
+}
+
+// TestWebmailTokenIsolatedToOwnMailbox proves a token seeded for account A
+// cannot read account B's mailbox: the BFF ignores any address/account hint and
+// resolves from the token row.
+func TestWebmailTokenIsolatedToOwnMailbox(t *testing.T) {
+	pool := requireDatabase(t)
+	suffix := randomSuffix(t)
+	addressA := "wma" + suffix + "@fde2e.com"
+	addressB := "wmb" + suffix + "@fde2e.com"
+	fake := newFakeJMAP(t, addressA)
+	env := newWebmailEnv(t, pool, fake)
+	accountA := seedAccount(t, pool, accountSeed{Username: "wma" + suffix, Password: "webmail a password 123"})
+	accountB := seedAccount(t, pool, accountSeed{Username: "wmb" + suffix, Password: "webmail b password 123"})
+	seedWebmailMailbox(t, pool, accountA, addressA, "active")
+	seedWebmailMailbox(t, pool, accountB, addressB, "active")
+	grantCapability(t, pool, accountA, "mail.basic", nil)
+	grantCapability(t, pool, accountB, "mail.basic", nil)
+	tokenA := "hive_pat_iso_" + suffix
+	seedPAT(t, pool, accountA, tokenA, "{mail:read}")
+
+	res := env.doToken(t, http.MethodGet, "/api/mail/webmail/session", "", tokenA)
+	if res.status != http.StatusOK {
+		t.Fatalf("owner session status = %d, want 200 (body %s)", res.status, res.body)
+	}
+	if body := decode(t, res.body); body["address"] != addressA {
+		t.Fatalf("token session address = %v, want %s (another account leaked)", body["address"], addressA)
+	}
+	// Address is only an accepted *input* to send/draft, never a routing hint to
+	// read another mailbox; those endpoints resolve from the token's account.
+	if res := env.doToken(t, http.MethodGet, "/api/mail/webmail/emails?address="+url.QueryEscape(addressB), "", tokenA); res.status != http.StatusOK {
+		t.Fatalf("foreign address list status = %d (body %s)", res.status, res.body)
 	}
 }
 

@@ -806,6 +806,30 @@ func TestAdminMailTokenScopes(t *testing.T) {
 	if res.status != http.StatusForbidden {
 		t.Fatalf("mail:admin-only list status = %d, want 403 (body %s)", res.status, res.body)
 	}
+
+	// The new self-service mail scopes must never widen the admin console:
+	// an admin account holding mail:write/mail:send still cannot create a
+	// mailbox (that needs mail:admin), and a non-admin account cannot reach the
+	// admin surface even with mail:admin.
+	selfServiceToken := "hive_pat_mailself_" + suffix
+	seedPAT(t, pool, adminID, selfServiceToken, "{mail:read,mail:write,mail:send}")
+	res = env.doToken(t, http.MethodGet, "/api/admin/mailboxes", "", selfServiceToken)
+	if res.status != http.StatusOK {
+		t.Fatalf("mail:read admin list status = %d (body %s)", res.status, res.body)
+	}
+	res = env.doToken(t, http.MethodPost, "/api/admin/mailboxes", createBody, selfServiceToken)
+	if res.status != http.StatusForbidden {
+		t.Fatalf("mail:write create status = %d, want 403 (body %s)", res.status, res.body)
+	}
+	nonAdminToken := "hive_pat_mailadminuser_" + suffix
+	seedPAT(t, pool, targetID, nonAdminToken, "{mail:read,mail:admin}")
+	res = env.doToken(t, http.MethodGet, "/api/admin/mailboxes", "", nonAdminToken)
+	if res.status != http.StatusForbidden {
+		t.Fatalf("non-admin mail:admin list status = %d, want 403 (body %s)", res.status, res.body)
+	}
+	if code := decode(t, res.body)["code"]; code != "E_FORBIDDEN" {
+		t.Errorf("non-admin mail:admin code = %v, want E_FORBIDDEN", code)
+	}
 }
 
 // TestAdminMailResetPasswordRateLimitedHTTP exercises the rate limit through

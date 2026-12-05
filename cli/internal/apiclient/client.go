@@ -30,6 +30,12 @@ type Request struct {
 	Method string
 	Path   string
 	Body   []byte
+	// ContentType overrides the JSON default for binary/raw uploads (Webmail
+	// attachments are streamed as their own media type). Empty means JSON.
+	ContentType string
+	// Headers carries extra request headers (Idempotency-Key). They are
+	// overwritten by the transport-level headers this client owns.
+	Headers http.Header
 }
 
 // Response is a buffered successful response.
@@ -95,10 +101,24 @@ func (c *Client) newRequest(ctx context.Context, request Request, accept string)
 		req.Header.Set("User-Agent", c.UserAgent)
 	}
 	if request.Body != nil {
-		req.Header.Set("Content-Type", "application/json")
+		contentType := request.ContentType
+		if contentType == "" {
+			contentType = "application/json"
+		}
+		req.Header.Set("Content-Type", contentType)
 	}
 	if c.Token != "" {
 		req.Header.Set("Authorization", "Bearer "+c.Token)
+	}
+	// Caller-supplied headers last so Accept/Accept-Encoding negotiation stays
+	// client-owned, but Authorization cannot be overridden by a command.
+	for name, values := range request.Headers {
+		if strings.EqualFold(name, "Authorization") {
+			continue
+		}
+		for _, value := range values {
+			req.Header.Add(name, value)
+		}
 	}
 	return req, nil
 }

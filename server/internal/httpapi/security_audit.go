@@ -291,6 +291,10 @@ var auditMetaReadAllowlist = map[string]bool{
 	// Webmail send facts.
 	"emailId": true, "submissionId": true, "rcptTo": true, "attachmentCount": true,
 	"sent": true, "result": true, "smtpReply": true,
+	// Webmail machine-credential write facts. `credential`/`issuedVia` are not
+	// secret material (token kind + issuance source), so the console can show
+	// which credential shape performed the write.
+	"credential": true, "issuedVia": true,
 }
 
 func sanitizeAuditMeta(raw json.RawMessage) map[string]any {
