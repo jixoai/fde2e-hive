@@ -15,6 +15,7 @@ package cmd
 // sends an accountId, and the server rejects one if supplied.
 
 import (
+	"crypto/rand"
 	"encoding/json"
 	"fmt"
 	"mime"
@@ -29,6 +30,7 @@ import (
 
 	"github.com/jixoai/fde2e-hive/cli/internal/apiclient"
 	"github.com/jixoai/fde2e-hive/cli/internal/output"
+	"github.com/jixoai/fde2e-hive/cli/internal/pkce"
 )
 
 const (
@@ -353,6 +355,10 @@ func newMailSendCommand(a *App) *cobra.Command {
 		Short: "发信（POST /api/mail/webmail/send；需 mail:send）",
 		Long: `提交一封邮件。草稿 → EmailSubmission → 写入已发送，幂等键避免重试重复发送。
 
+幂等键（服务端要求必须带 requestId 或 Idempotency-Key 之一）：
+  缺省时 CLI 自动生成一个随机 requestId 写入请求体；
+  重试同一次发送要复用同一 key，请显式传 --request-id（或 --idempotency-key）。
+
 正文来源（二选一，可都不填）：
   --text "..."       直接给纯文本
   --text-file <path> 从文件读取纯文本
@@ -417,8 +423,19 @@ func newMailSendCommand(a *App) *cobra.Command {
 			if strings.TrimSpace(inReplyTo) != "" {
 				body["inReplyTo"] = []string{strings.TrimSpace(inReplyTo)}
 			}
-			if strings.TrimSpace(requestID) != "" {
-				body["requestId"] = strings.TrimSpace(requestID)
+			// The server rejects a send without an idempotency key (400
+			// E_WEBMAIL_INVALID). An explicit --request-id always wins; when
+			// neither flag is set the CLI generates one so a bare
+			// `hive mail send` works. A retry must reuse the same key, which
+			// means passing --request-id/--idempotency-key explicitly.
+			if value := strings.TrimSpace(requestID); value != "" {
+				body["requestId"] = value
+			} else if strings.TrimSpace(idempotency) == "" {
+				key, err := a.mailSendRequestID()
+				if err != nil {
+					return err
+				}
+				body["requestId"] = key
 			}
 			plan := "发送邮件到 " + strings.Join(mailRecipientEmails(recipients), ", ")
 			if subject != "" {
@@ -471,8 +488,8 @@ func newMailSendCommand(a *App) *cobra.Command {
 	command.Flags().StringVar(&draftID, "draft-id", "", "复用已保存的草稿（发送成功后删除）")
 	command.Flags().StringVar(&identityID, "identity-id", "", "发件身份 id（缺省用账号默认身份）")
 	command.Flags().StringVar(&inReplyTo, "in-reply-to", "", "回复的 Message-ID")
-	command.Flags().StringVar(&requestID, "request-id", "", "幂等键（缺省由服务端按内容判重）")
-	command.Flags().StringVar(&idempotency, "idempotency-key", "", "Idempotency-Key 请求头（覆盖 --request-id）")
+	command.Flags().StringVar(&requestID, "request-id", "", "幂等键；缺省由 CLI 自动生成随机值（重试请显式复用同一 key）")
+	command.Flags().StringVar(&idempotency, "idempotency-key", "", "Idempotency-Key 请求头（服务端优先于 --request-id）")
 	addYesFlag(command, &yes)
 	return command
 }
@@ -1326,6 +1343,24 @@ func parseAttachmentFlags(values []string) ([]map[string]any, error) {
 		out = append(out, item)
 	}
 	return out, nil
+}
+
+// mailSendRequestID generates the default idempotency key for `mail send`.
+// It reuses the PKCE nonce helper (16 random bytes from a.Rand, hex encoded →
+// 32 visible-ASCII characters), which satisfies the server's key rules
+// (non-empty, ≤128 bytes, printable ASCII only) and keeps the randomness
+// injectable in tests. The value is unique per command invocation, so a retry
+// call gets a NEW key unless the user passes --request-id/--idempotency-key.
+func (a *App) mailSendRequestID() (string, error) {
+	random := a.Rand
+	if random == nil {
+		random = rand.Reader
+	}
+	key, err := pkce.NewState(random)
+	if err != nil {
+		return "", newCLIError("生成幂等键失败：" + err.Error())
+	}
+	return key, nil
 }
 
 func mailTextBody(text, textFile string) (string, error) {

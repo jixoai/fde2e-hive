@@ -6,6 +6,7 @@ package cmd
 // command is confirmation-gated.
 
 import (
+	"encoding/json"
 	"io"
 	"net/http"
 	"os"
@@ -20,11 +21,12 @@ type mailRecorder struct {
 }
 
 type mailRecordedRequest struct {
-	Method      string
-	Path        string
-	Query       string
-	Body        string
-	ContentType string
+	Method         string
+	Path           string
+	Query          string
+	Body           string
+	ContentType    string
+	IdempotencyKey string
 }
 
 func (r *mailRecorder) handler(t *testing.T, body string) http.Handler {
@@ -32,11 +34,12 @@ func (r *mailRecorder) handler(t *testing.T, body string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		r.mu.Lock()
 		r.requests = append(r.requests, mailRecordedRequest{
-			Method:      req.Method,
-			Path:        req.URL.Path,
-			Query:       req.URL.RawQuery,
-			Body:        readBody(t, req),
-			ContentType: req.Header.Get("Content-Type"),
+			Method:         req.Method,
+			Path:           req.URL.Path,
+			Query:          req.URL.RawQuery,
+			Body:           readBody(t, req),
+			ContentType:    req.Header.Get("Content-Type"),
+			IdempotencyKey: req.Header.Get("Idempotency-Key"),
 		})
 		r.mu.Unlock()
 		writeJSON(w, http.StatusOK, body)
@@ -158,6 +161,123 @@ func TestMailSendRequiresYesAndPostsRecipients(t *testing.T) {
 	if strings.Contains(last.Body, "accountId") {
 		t.Fatalf("send body selected an account: %s", last.Body)
 	}
+}
+
+func TestMailSendGeneratesDefaultIdempotencyKey(t *testing.T) {
+	// The server rejects a submission without requestId/Idempotency-Key
+	// (400 E_WEBMAIL_INVALID), so a bare `hive mail send` must still carry one.
+	recorder := &mailRecorder{}
+	app, _ := apiTestApp(t, recorder.handler(t, `{"sent":true,"emailId":"e9","submissionId":"s9"}`))
+	app.IsTerminal = func() bool { return false }
+
+	code, _, stderr := runCLI(t, app, "", "mail", "send", "--to", "bob@example.com",
+		"--subject", "Hi", "--text", "body", "--yes")
+	if code != 0 {
+		t.Fatalf("send exit = %d\nstderr=%s", code, stderr)
+	}
+	first := recorder.last(t)
+	if first.Path != "/api/mail/webmail/send" {
+		t.Fatalf("send path = %s", first.Path)
+	}
+	key := sendBodyRequestID(t, first.Body)
+	if key == "" {
+		t.Fatalf("send body has no generated requestId: %s", first.Body)
+	}
+	if first.IdempotencyKey != "" {
+		t.Fatalf("CLI sent an Idempotency-Key header without being asked: %q", first.IdempotencyKey)
+	}
+	if len(key) > 128 {
+		t.Fatalf("generated requestId is %d bytes, server limit is 128", len(key))
+	}
+	for _, r := range key {
+		if r < 0x21 || r > 0x7e {
+			t.Fatalf("generated requestId has a non-printable character: %q", key)
+		}
+	}
+
+	// Every invocation must mint a fresh key; otherwise two unrelated sends
+	// would collide into one server-side idempotency record.
+	code, _, stderr = runCLI(t, app, "", "mail", "send", "--to", "bob@example.com",
+		"--subject", "Hi", "--text", "body", "--yes")
+	if code != 0 {
+		t.Fatalf("second send exit = %d\nstderr=%s", code, stderr)
+	}
+	second := recorder.last(t)
+	if next := sendBodyRequestID(t, second.Body); next == key || next == "" {
+		t.Fatalf("second send requestId = %q, want a fresh non-empty key (first was %q)", next, key)
+	}
+}
+
+func TestMailSendExplicitRequestIDIsSentVerbatim(t *testing.T) {
+	recorder := &mailRecorder{}
+	app, _ := apiTestApp(t, recorder.handler(t, `{"sent":true,"emailId":"e9","submissionId":"s9"}`))
+	app.IsTerminal = func() bool { return false }
+
+	code, _, stderr := runCLI(t, app, "", "mail", "send", "--to", "bob@example.com",
+		"--subject", "Hi", "--text", "body", "--request-id", "retry-key-001", "--yes")
+	if code != 0 {
+		t.Fatalf("send exit = %d\nstderr=%s", code, stderr)
+	}
+	last := recorder.last(t)
+	if got := sendBodyRequestID(t, last.Body); got != "retry-key-001" {
+		t.Fatalf("send body requestId = %q, want the explicit retry-key-001", got)
+	}
+	if last.IdempotencyKey != "" {
+		t.Fatalf("--request-id must not also set the header, got %q", last.IdempotencyKey)
+	}
+}
+
+func TestMailSendIdempotencyKeyUsesHeader(t *testing.T) {
+	recorder := &mailRecorder{}
+	app, _ := apiTestApp(t, recorder.handler(t, `{"sent":true,"emailId":"e9","submissionId":"s9"}`))
+	app.IsTerminal = func() bool { return false }
+
+	code, _, stderr := runCLI(t, app, "", "mail", "send", "--to", "bob@example.com",
+		"--subject", "Hi", "--text", "body", "--idempotency-key", "header-key-001", "--yes")
+	if code != 0 {
+		t.Fatalf("send exit = %d\nstderr=%s", code, stderr)
+	}
+	last := recorder.last(t)
+	if last.IdempotencyKey != "header-key-001" {
+		t.Fatalf("Idempotency-Key header = %q, want header-key-001", last.IdempotencyKey)
+	}
+	// The header already satisfies the server, so the CLI must not mint a
+	// second key that would contradict it.
+	if bodyKey := sendBodyRequestID(t, last.Body); bodyKey != "" {
+		t.Fatalf("send body carries requestId %q alongside --idempotency-key", bodyKey)
+	}
+}
+
+func TestMailSendIdempotencyKeyKeepsExplicitRequestID(t *testing.T) {
+	recorder := &mailRecorder{}
+	app, _ := apiTestApp(t, recorder.handler(t, `{"sent":true,"emailId":"e9","submissionId":"s9"}`))
+	app.IsTerminal = func() bool { return false }
+
+	code, _, stderr := runCLI(t, app, "", "mail", "send", "--to", "bob@example.com",
+		"--subject", "Hi", "--text", "body", "--request-id", "body-key-001",
+		"--idempotency-key", "header-key-002", "--yes")
+	if code != 0 {
+		t.Fatalf("send exit = %d\nstderr=%s", code, stderr)
+	}
+	last := recorder.last(t)
+	if last.IdempotencyKey != "header-key-002" {
+		t.Fatalf("Idempotency-Key header = %q, want header-key-002", last.IdempotencyKey)
+	}
+	if got := sendBodyRequestID(t, last.Body); got != "body-key-001" {
+		t.Fatalf("explicit --request-id was not preserved in the body: %q", got)
+	}
+}
+
+// sendBodyRequestID decodes the send body and returns its requestId field.
+func sendBodyRequestID(t *testing.T, body string) string {
+	t.Helper()
+	var payload struct {
+		RequestID string `json:"requestId"`
+	}
+	if err := json.Unmarshal([]byte(body), &payload); err != nil {
+		t.Fatalf("decode send body: %v (body=%s)", err, body)
+	}
+	return payload.RequestID
 }
 
 func TestMailAttachUsesRawContentType(t *testing.T) {
