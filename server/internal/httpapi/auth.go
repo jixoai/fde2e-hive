@@ -259,7 +259,38 @@ func (a *api) verifyPassword(ctx context.Context, password, encoded string) (boo
 		return false, err
 	}
 	defer func() { <-a.passwordVerify }()
+	if a.verifyPasswordFn != nil {
+		return a.verifyPasswordFn(password, encoded)
+	}
 	return auth.VerifyPassword(encoded, password)
+}
+
+// hashPassword runs auth.HashPassword behind the same gate every request-path
+// verification uses. The slot covers only the hash: it is released as soon as
+// the PHC string exists, so transaction/audit/mail tails never hold it. A
+// busy gate returns errPasswordVerifyBusy; callers map that to
+// passwordVerifyBusyError (429 + Retry-After), never to a validation or
+// credential failure.
+func (a *api) hashPassword(ctx context.Context, password string) (string, error) {
+	if err := a.acquirePasswordVerify(ctx); err != nil {
+		return "", err
+	}
+	defer func() { <-a.passwordVerify }()
+	if a.hashPasswordFn != nil {
+		return a.hashPasswordFn(password)
+	}
+	return auth.HashPassword(password)
+}
+
+// passwordVerifyBusyErrorFrom maps a busy argon2 slot onto the shared 429
+// contract and returns nil for every other error. Every gated call site uses
+// it so a busy slot can never degrade into a validation, credential or
+// internal failure (change-password in particular must answer 429, not 401).
+func passwordVerifyBusyErrorFrom(err error, message string) error {
+	if errors.Is(err, errPasswordVerifyBusy) {
+		return passwordVerifyBusyError(message)
+	}
+	return nil
 }
 
 // acquirePasswordVerify serialises argon2 across login and the mail

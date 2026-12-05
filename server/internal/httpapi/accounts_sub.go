@@ -233,14 +233,14 @@ func (a *api) createSubAccount(ctx context.Context, in *createSubAccountInput) (
 			return nil, apiErr
 		}
 	}
-	hash, apiErr := accountPasswordHash(password)
-	if apiErr != nil {
-		return nil, apiErr
+	hash, err := a.accountPasswordHash(ctx, password)
+	if err != nil {
+		return nil, err
 	}
 
 	limit := subAccountLimit()
 	var created sqlcgen.CreateAccountRow
-	err := db.WithTx(ctx, a.pool, func(ctx context.Context, q *sqlcgen.Queries) error {
+	err = db.WithTx(ctx, a.pool, func(ctx context.Context, q *sqlcgen.Queries) error {
 		// Serialise quota accounting for this parent; the lock releases with
 		// the transaction (commit or rollback).
 		if err := q.AcquireSubAccountQuotaLock(ctx, parentID); err != nil {

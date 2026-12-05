@@ -108,11 +108,20 @@ type api struct {
 	mailDomain   string
 	systemMailer systemmail.Mailer
 
-	// passwordVerify is the single argon2 gate shared by login (known and
-	// unknown identifiers) and the mail self-reset path: each hash is ~19 MiB
-	// and the API container is capped at 48 MiB. Capacity 1; waits are bounded
-	// in acquirePasswordVerify.
+	// passwordVerify is the single argon2 gate shared by every request path
+	// that hashes or verifies a password (login, registration, self-service
+	// and email-code password changes, admin create/reset, sub-account
+	// creation, mail self-reset): each argon2 call is ~19 MiB and the API
+	// container is capped at 48 MiB. Capacity 1; waits are bounded in
+	// acquirePasswordVerify.
 	passwordVerify chan struct{}
+
+	// hashPasswordFn / verifyPasswordFn replace auth.HashPassword /
+	// auth.VerifyPassword when set. Both run inside the acquired slot; tests
+	// inject wrappers to observe in-flight argon2 work or to pin a busy
+	// second verification. Production leaves both nil.
+	hashPasswordFn   func(string) (string, error)
+	verifyPasswordFn func(password, encoded string) (bool, error)
 
 	// Mail admin write budgets (change feat-hive-mail-hardening task 1.3):
 	// mailbox/alias creation per admin+IP and password resets per admin+IP.

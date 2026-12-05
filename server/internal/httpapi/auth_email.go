@@ -470,8 +470,12 @@ func (a *api) authPasswordEmailVerify(ctx context.Context, in *passwordEmailVeri
 	}
 
 	// Hash after the code proves ownership; an invalid code never burns argon2.
-	newHash, err := auth.HashPassword(in.Body.NewPassword)
+	// The hash runs behind the shared argon2 gate like every other request path.
+	newHash, err := a.hashPassword(ctx, in.Body.NewPassword)
 	if err != nil {
+		if busyErr := passwordVerifyBusyErrorFrom(err, "密码校验繁忙，请稍后再试"); busyErr != nil {
+			return nil, busyErr
+		}
 		return nil, internalError(a.logger, "hash reset password", err)
 	}
 

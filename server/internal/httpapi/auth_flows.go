@@ -243,8 +243,11 @@ func (a *api) authFlowRegisterOpen(ctx context.Context, in *authFlowRegisterOpen
 		return nil, apiErr
 	}
 
-	passwordHash, err := auth.HashPassword(in.Body.Password)
+	passwordHash, err := a.hashPassword(ctx, in.Body.Password)
 	if err != nil {
+		if busyErr := passwordVerifyBusyErrorFrom(err, "注册请求过于频繁，请稍后再试"); busyErr != nil {
+			return nil, busyErr
+		}
 		return nil, internalError(a.logger, "hash registration password", err)
 	}
 	prepared, err := a.sessions.Prepare()
@@ -369,8 +372,9 @@ func (a *api) authFlowRegisterInviteRegistration(ctx context.Context, in *authFl
 
 		// Password hashing happens after the invite proves usable, so an
 		// invalid code cannot burn argon2 CPU; the row lock is held for the
-		// same span the Node hook does (lock -> create).
-		passwordHash, err := auth.HashPassword(in.Body.Password)
+		// same span the Node hook does (lock -> create). The hash itself runs
+		// behind the shared argon2 gate.
+		passwordHash, err := a.hashPassword(ctx, in.Body.Password)
 		if err != nil {
 			return err
 		}
@@ -419,6 +423,10 @@ func (a *api) authFlowRegisterInviteRegistration(ctx context.Context, in *authFl
 	})
 	if err != nil {
 		switch {
+		case errors.Is(err, errPasswordVerifyBusy):
+			// The argon2 slot was occupied: the transaction rolled back before
+			// any account write, so answer the shared 429 retry contract.
+			return nil, passwordVerifyBusyError("注册请求过于频繁，请稍后再试")
 		case errors.Is(err, errAuthFlowUsernameTaken), authFlowIsUniqueViolation(err):
 			return nil, authFlowUsernameTakenError()
 		case auditFailed:
@@ -470,7 +478,14 @@ func (a *api) authFlowChangePassword(ctx context.Context, in *authFlowChangePass
 	if err != nil {
 		return nil, internalError(a.logger, "load password credential", err)
 	}
-	valid, verifyErr := auth.VerifyPassword(credential.PasswordHash, oldPassword)
+	// Both verifications and the new hash run behind the shared argon2 gate,
+	// one acquire/release each: an interactive request must never hold the
+	// single slot across the transaction. A busy slot is a 429, never a
+	// credential failure ("当前密码不正确") or a silent same-password pass.
+	valid, verifyErr := a.verifyPassword(ctx, oldPassword, credential.PasswordHash)
+	if busyErr := passwordVerifyBusyErrorFrom(verifyErr, "密码校验繁忙，请稍后再试"); busyErr != nil {
+		return nil, busyErr
+	}
 	if verifyErr != nil {
 		a.logger.Error("stored password hash is malformed", "error", verifyErr, "account_id", snap.AccountID)
 		valid = false
@@ -479,13 +494,22 @@ func (a *api) authFlowChangePassword(ctx context.Context, in *authFlowChangePass
 		return nil, authFlowInvalidOldPasswordError()
 	}
 	// Same-password guard beyond string equality: a differently encoded but
-	// equal value must not satisfy the forced-change gate.
-	if same, sameErr := auth.VerifyPassword(credential.PasswordHash, newPassword); sameErr == nil && same {
+	// equal value must not satisfy the forced-change gate. A busy slot here is
+	// also a 429: silently treating it as "not the same password" would let a
+	// caller past the guard on an unverified comparison.
+	same, sameErr := a.verifyPassword(ctx, newPassword, credential.PasswordHash)
+	if busyErr := passwordVerifyBusyErrorFrom(sameErr, "密码校验繁忙，请稍后再试"); busyErr != nil {
+		return nil, busyErr
+	}
+	if sameErr == nil && same {
 		return nil, authFlowPasswordSameError()
 	}
 
-	newHash, err := auth.HashPassword(newPassword)
+	newHash, err := a.hashPassword(ctx, newPassword)
 	if err != nil {
+		if busyErr := passwordVerifyBusyErrorFrom(err, "密码校验繁忙，请稍后再试"); busyErr != nil {
+			return nil, busyErr
+		}
 		return nil, internalError(a.logger, "hash new password", err)
 	}
 	meta := requestMetaFrom(ctx)

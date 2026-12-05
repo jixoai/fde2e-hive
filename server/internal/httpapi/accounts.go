@@ -335,14 +335,14 @@ func (a *api) adminCreateAccount(ctx context.Context, in *adminCreateAccountInpu
 			return nil, apiErr
 		}
 	}
-	hash, apiErr := accountPasswordHash(password)
-	if apiErr != nil {
-		return nil, apiErr
+	hash, err := a.accountPasswordHash(ctx, password)
+	if err != nil {
+		return nil, err
 	}
 
 	var created sqlcgen.CreateAccountRow
 	var expiresAt time.Time
-	err := db.WithTx(ctx, a.pool, func(ctx context.Context, q *sqlcgen.Queries) error {
+	err = db.WithTx(ctx, a.pool, func(ctx context.Context, q *sqlcgen.Queries) error {
 		expiry, err := initialPasswordExpiry(ctx, q)
 		if err != nil {
 			return err
@@ -489,9 +489,9 @@ func (a *api) adminResetInitialPassword(ctx context.Context, in *adminResetIniti
 	if err != nil {
 		return nil, internalError(a.logger, "generate initial password", err)
 	}
-	hash, apiErr := accountPasswordHash(password)
-	if apiErr != nil {
-		return nil, apiErr
+	hash, err := a.accountPasswordHash(ctx, password)
+	if err != nil {
+		return nil, err
 	}
 
 	var revokedTokens, revokedOIDC int64
@@ -626,14 +626,19 @@ func validateAccountPassword(password string) *apierr.Error {
 	return nil
 }
 
-// accountPasswordHash hashes a password that already passed the policy check.
-func accountPasswordHash(password string) (string, *apierr.Error) {
-	hash, err := auth.HashPassword(password)
-	if err != nil {
-		return "", apierr.New(http.StatusBadRequest, apierr.CodeValidation,
-			fmt.Sprintf("密码须为 %d-%d 个字符", auth.MinPasswordLength, auth.MaxPasswordLength))
+// accountPasswordHash hashes a password that already passed the policy check,
+// behind the shared argon2 gate. A busy gate keeps the 429 + Retry-After
+// contract; a policy/hash failure stays the shared 400 E_VALIDATION.
+func (a *api) accountPasswordHash(ctx context.Context, password string) (string, error) {
+	hash, err := a.hashPassword(ctx, password)
+	if err == nil {
+		return hash, nil
 	}
-	return hash, nil
+	if busyErr := passwordVerifyBusyErrorFrom(err, "密码校验繁忙，请稍后再试"); busyErr != nil {
+		return "", busyErr
+	}
+	return "", apierr.New(http.StatusBadRequest, apierr.CodeValidation,
+		fmt.Sprintf("密码须为 %d-%d 个字符", auth.MinPasswordLength, auth.MaxPasswordLength))
 }
 
 // initialPasswordExpiry reads the runtime TTL (default 72h, clamped like the
