@@ -64,18 +64,10 @@
 
 ### Requirement: 邮箱密码跟随 Hive 密码
 
-系统 SHALL 默认让邮箱密码跟随 Hive 登录密码（`mailboxes.password_follows_hive`
-默认 true）：Hive 密码登录成功或 Hive 改密成功后，若该账号有 active mailbox 且
-跟随开关为 true，系统 SHALL 把刚刚验证的明文 Hive 密码同步到 Stalwart，并更新
-`password_set_at`。同步失败 MUST NOT 阻塞登录/改密成功，只记录/审计，并在下一次
-Hive 密码登录时重试。系统 SHALL 接受「邮箱密码泄露即 Hive 密码泄露」的风险。
-
-自助 `POST /api/mail/me/password` SHALL 支持 `mode=follow_hive|random|manual`：
-follow_hive 校验当前 Hive 密码后同步并置 follow=true，不返回明文；random 生成
-一次性密码并置 follow=false，明文只返回一次；manual 校验两次一致与密码策略后
-置 follow=false，不返回明文。缺省 mode 等价 random。管理员重置 SHALL 只允许
-random|manual，MUST NOT 使用 follow_hive。任何模式下明文 MUST NOT 落库、写日志
-或写审计。
+系统 SHALL 默认让邮箱密码跟随 Hive 登录密码（`mailboxes.password_follows_hive` 默认 true）：
+Hive 密码登录成功或改密成功后，若账号有 active mailbox 且 follow=true，SHALL 把刚验证的
+明文同步到 Stalwart 并更新 `password_set_at`。同步失败 MUST NOT 阻塞登录/改密，只记录/审计，
+并在下次 Hive 密码登录重试；接受「邮箱密码泄露即 Hive 密码泄露」的风险。
 
 #### Scenario: 首次登录即可用同一密码登录 Webmail
 
@@ -94,6 +86,14 @@ random|manual，MUST NOT 使用 follow_hive。任何模式下明文 MUST NOT 落
 
 - **WHEN** 用户以 manual/random 模式设置邮箱密码（follow=false）后修改 Hive 密码
 - **THEN** 邮箱密码保持不变；用户可再次选择 follow_hive 恢复同步
+
+### Requirement: 邮箱密码模式与管理员重置
+
+自助 `POST /api/mail/me/password` SHALL 支持 `mode=follow_hive|random|manual`：
+follow 校验当前 Hive 密码后同步并置 follow=true，不返回明文；random 生成一次性密码并置
+follow=false，明文只返回一次；manual 校验两次一致与策略后置 follow=false，不返回明文；
+缺省等价 random。管理员重置 SHALL 只允许 random|manual，MUST NOT 使用 follow_hive；
+任何模式明文 MUST NOT 落库、写日志或写审计。
 
 #### Scenario: manual 校验
 
