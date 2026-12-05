@@ -1,7 +1,8 @@
 # cli-parity Specification
 
 ## Purpose
-TBD - created by archiving change feat-hive-cli-parity. Update Purpose after archive.
+保证每个 HTTP 能力都有明确的 CLI 投影或可审计的浏览器例外，防止业务能力静默变成
+UI-only；CLI 命令表只由 OpenAPI 的 `x-hive-*` 元数据生成，例外必须给出可复核的理由。
 
 ## Requirements
 
