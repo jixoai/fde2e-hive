@@ -448,6 +448,121 @@
         ],
         "type": "object"
       },
+      "AdminAccountEmailAddInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "email": {
+            "description": "登录邮箱（trim/lower；大小写不敏感）",
+            "maxLength": 254,
+            "minLength": 3,
+            "type": "string"
+          },
+          "primary": {
+            "description": "是否设为主邮箱（缺省＝账号无 active 邮箱时自动设为主邮箱）",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "email"
+        ],
+        "type": "object"
+      },
+      "AdminAccountEmailDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "active": {
+            "description": "active 身份参与登录/找回；false 为软停用（保留历史）",
+            "type": "boolean"
+          },
+          "address": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "isPrimary": {
+            "description": "是否主邮箱（active 集合内每个账号最多一个）",
+            "type": "boolean"
+          },
+          "source": {
+            "description": "身份来源",
+            "enum": [
+              "mailbox",
+              "username",
+              "manual",
+              "registration"
+            ],
+            "type": "string"
+          },
+          "status": {
+            "description": "库内状态原值",
+            "enum": [
+              "active",
+              "disabled"
+            ],
+            "type": "string"
+          },
+          "verified": {
+            "description": "是否已验证（验证码或邮箱开通）",
+            "type": "boolean"
+          },
+          "verifiedAt": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "address",
+          "source",
+          "isPrimary",
+          "active",
+          "status",
+          "verified"
+        ],
+        "type": "object"
+      },
+      "AdminAccountEmailUpdateInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "active": {
+            "description": "false＝软停用；true＝重新启用",
+            "type": "boolean"
+          },
+          "isPrimary": {
+            "description": "true＝设为主邮箱（原子切换）；不支持 false（改设其它邮箱即取消原主邮箱）",
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      },
+      "AdminAccountEmailsResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "description": "全部邮箱身份（按主邮箱、创建时间排序）",
+            "items": {
+              "$ref": "#/components/schemas/AdminAccountEmailDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "primaryEmail": {
+            "description": "主邮箱地址；无主邮箱时为 null",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items",
+          "primaryEmail"
+        ],
+        "type": "object"
+      },
       "AdminAccountsResponse": {
         "additionalProperties": false,
         "properties": {
@@ -7942,6 +8057,360 @@
         "x-hive-audience": "admin",
         "x-hive-destructive": true,
         "x-hive-name": "hive accounts revoke-capability"
+      }
+    },
+    "/api/admin/accounts/{id}/emails": {
+      "get": {
+        "description": "管理面读取账号全部邮箱身份：active 与 disabled 都返回（disabled 行是登录身份历史，不代表删除）。primaryEmail 为主邮箱地址，无主邮箱时为 null。",
+        "operationId": "admin-account-emails-list",
+        "parameters": [
+          {
+            "description": "账号 id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "账号 id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminAccountEmailsResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "账号邮箱身份（含已停用）",
+        "tags": [
+          "admin",
+          "accounts",
+          "email-identity"
+        ],
+        "x-hive-audience": "browser",
+        "x-hive-destructive": false,
+        "x-hive-reason": "账号邮箱身份是管理员控制台面：写操作直接改变登录标识，CLI 命令与权限边界随邮件控制台 L5 对等阶段统一设计"
+      },
+      "post": {
+        "description": "管理员手工添加登录邮箱：地址 trim/lower 并校验格式；active 集合内全局唯一，已被登录身份或工作邮箱/别名占用时 409。账号尚无 active 邮箱时默认成为主邮箱。新增与审计同事务。",
+        "operationId": "admin-account-email-add",
+        "parameters": [
+          {
+            "description": "账号 id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "账号 id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdminAccountEmailAddInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminAccountEmailsResponse"
+                }
+              }
+            },
+            "description": "Created"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "新增账号邮箱身份",
+        "tags": [
+          "admin",
+          "accounts",
+          "email-identity"
+        ],
+        "x-hive-audience": "browser",
+        "x-hive-destructive": false,
+        "x-hive-reason": "账号邮箱身份是管理员控制台面：写操作直接改变登录标识，CLI 命令与权限边界随邮件控制台 L5 对等阶段统一设计"
+      }
+    },
+    "/api/admin/accounts/{id}/emails/{emailId}": {
+      "patch": {
+        "description": "isPrimary=true 原子切换主邮箱（旧主邮箱取消与新主邮箱设置同事务）；active=false 软停用（保留历史行），active=true 重新启用。不能停用最后一个 active 邮箱（409）；停用主邮箱时自动把最早的其它 active 邮箱提升为主邮箱。",
+        "operationId": "admin-account-email-update",
+        "parameters": [
+          {
+            "description": "账号 id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "账号 id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "邮箱身份 id",
+            "in": "path",
+            "name": "emailId",
+            "required": true,
+            "schema": {
+              "description": "邮箱身份 id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdminAccountEmailUpdateInputBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminAccountEmailsResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "设置主邮箱 / 停用或启用邮箱身份",
+        "tags": [
+          "admin",
+          "accounts",
+          "email-identity"
+        ],
+        "x-hive-audience": "browser",
+        "x-hive-destructive": false,
+        "x-hive-reason": "账号邮箱身份是管理员控制台面：写操作直接改变登录标识，CLI 命令与权限边界随邮件控制台 L5 对等阶段统一设计"
       }
     },
     "/api/admin/accounts/{id}/reset-initial-password": {

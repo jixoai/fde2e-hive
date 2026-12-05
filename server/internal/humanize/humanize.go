@@ -165,6 +165,10 @@ var eventTypeLabels = map[string]string{
 	"mail.mailbox.password.follow_hive": "邮箱密码跟随 Hive 密码",
 	"mail.password.sync":                "同步 Hive 密码到邮箱",
 	"mail.password.sync.fail":           "同步 Hive 密码到邮箱失败",
+	"account.email.add":                 "新增账号登录邮箱",
+	"account.email.primary":             "切换主邮箱",
+	"account.email.disable":             "停用账号登录邮箱",
+	"account.email.enable":              "启用账号登录邮箱",
 }
 
 // reasonLabels maps login/other audit reasons to Chinese.

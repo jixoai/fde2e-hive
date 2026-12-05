@@ -11,6 +11,48 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const activateAccountEmail = `-- name: ActivateAccountEmail :execrows
+UPDATE account_emails
+SET status = 'active', updated_at = now()
+WHERE id = $1::text::uuid
+  AND account_id = $2::text::uuid
+  AND status = 'disabled'
+`
+
+type ActivateAccountEmailParams struct {
+	ID        string `json:"id"`
+	AccountID string `json:"account_id"`
+}
+
+// 重新启用一个 disabled 身份；地址在 active 集合中已被占用时由唯一索引
+// 抛出 23505（handler 映射 409）。
+func (q *Queries) ActivateAccountEmail(ctx context.Context, arg ActivateAccountEmailParams) (int64, error) {
+	result, err := q.db.Exec(ctx, activateAccountEmail, arg.ID, arg.AccountID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const clearAccountPrimaryEmails = `-- name: ClearAccountPrimaryEmails :execrows
+UPDATE account_emails
+SET is_primary = false, updated_at = now()
+WHERE account_id = $1::text::uuid
+  AND status = 'active'
+  AND is_primary
+`
+
+// 主邮箱切换的第一步：先清掉该账号全部 active primary，再设置目标行。
+// 两条语句必须同事务，才能不依赖单条 UPDATE 的行处理顺序（部分唯一索引
+// 在语句执行中即时校验，先处理目标行会撞 23505）。
+func (q *Queries) ClearAccountPrimaryEmails(ctx context.Context, accountID string) (int64, error) {
+	result, err := q.db.Exec(ctx, clearAccountPrimaryEmails, accountID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const consumeEmailLoginCode = `-- name: ConsumeEmailLoginCode :execrows
 UPDATE email_login_codes
 SET consumed_at = now(), attempts = attempts + 1
@@ -49,6 +91,22 @@ func (q *Queries) ConsumeEmailLoginCodesForAccount(ctx context.Context, accountI
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const countActiveMailAddressesByAddress = `-- name: CountActiveMailAddressesByAddress :one
+SELECT count(*)::int AS count
+FROM mail_addresses
+WHERE address = $1::text
+  AND status = 'active'
+`
+
+// 管理面新增身份前的跨表占用检查：mail_addresses（邮箱/别名）仍 active
+// 意味着该地址的投递落在另一个实体上，不能同时成为登录身份。
+func (q *Queries) CountActiveMailAddressesByAddress(ctx context.Context, address string) (int32, error) {
+	row := q.db.QueryRow(ctx, countActiveMailAddressesByAddress, address)
+	var count int32
+	err := row.Scan(&count)
+	return count, err
 }
 
 const countRecentEmailCodes = `-- name: CountRecentEmailCodes :one
@@ -92,6 +150,34 @@ func (q *Queries) CountRecentLoginFailures(ctx context.Context, arg CountRecentL
 	var count int32
 	err := row.Scan(&count)
 	return count, err
+}
+
+const disableAccountEmailIfNotLast = `-- name: DisableAccountEmailIfNotLast :execrows
+UPDATE account_emails
+SET status = 'disabled', is_primary = false, updated_at = now()
+WHERE id = $1::text::uuid
+  AND account_id = $2::text::uuid
+  AND status = 'active'
+  AND (
+    SELECT count(*) FROM account_emails e
+    WHERE e.account_id = $2::text::uuid
+      AND e.status = 'active'
+  ) > 1
+`
+
+type DisableAccountEmailIfNotLastParams struct {
+	ID        string `json:"id"`
+	AccountID string `json:"account_id"`
+}
+
+// 软停用身份：同一条语句里判定「不能停用最后 active 邮箱」。
+// 子查询按语句快照执行，因此 > 1 表示停用后仍至少保留一个 active 身份。
+func (q *Queries) DisableAccountEmailIfNotLast(ctx context.Context, arg DisableAccountEmailIfNotLastParams) (int64, error) {
+	result, err := q.db.Exec(ctx, disableAccountEmailIfNotLast, arg.ID, arg.AccountID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const getAccountByIdentifier = `-- name: GetAccountByIdentifier :one
@@ -462,6 +548,41 @@ func (q *Queries) InsertAccountEmailIfFree(ctx context.Context, arg InsertAccoun
 	return result.RowsAffected(), nil
 }
 
+const insertAccountEmailReturning = `-- name: InsertAccountEmailReturning :one
+INSERT INTO account_emails (account_id, address, source, is_primary, verified_at)
+VALUES (
+  $1::text::uuid,
+  $2::text,
+  $3::text,
+  $4::bool,
+  $5::timestamptz
+)
+RETURNING id::text AS id
+`
+
+type InsertAccountEmailReturningParams struct {
+	AccountID  string             `json:"account_id"`
+	Address    string             `json:"address"`
+	Source     string             `json:"source"`
+	IsPrimary  bool               `json:"is_primary"`
+	VerifiedAt pgtype.Timestamptz `json:"verified_at"`
+}
+
+// 管理面新增身份：冲突必须冒泡为 23505（由 handler 映射 409），
+// 因此不能沿用 ON CONFLICT DO NOTHING 的静默形态。
+func (q *Queries) InsertAccountEmailReturning(ctx context.Context, arg InsertAccountEmailReturningParams) (string, error) {
+	row := q.db.QueryRow(ctx, insertAccountEmailReturning,
+		arg.AccountID,
+		arg.Address,
+		arg.Source,
+		arg.IsPrimary,
+		arg.VerifiedAt,
+	)
+	var id string
+	err := row.Scan(&id)
+	return id, err
+}
+
 const insertEmailLoginCode = `-- name: InsertEmailLoginCode :one
 INSERT INTO email_login_codes (account_id, address, purpose, code_hash, expires_at, ip, user_agent)
 SELECT
@@ -620,6 +741,122 @@ func (q *Queries) ListAccountEmailsAll(ctx context.Context, accountID string) ([
 		if err := rows.Scan(
 			&i.ID,
 			&i.AccountID,
+			&i.Address,
+			&i.Source,
+			&i.IsPrimary,
+			&i.VerifiedAt,
+			&i.Status,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listAccountEmailsByAddressAnyStatus = `-- name: ListAccountEmailsByAddressAnyStatus :many
+SELECT
+  e.id::text AS id,
+  e.account_id::text AS account_id,
+  e.address,
+  e.source,
+  e.is_primary,
+  e.verified_at,
+  e.status
+FROM account_emails e
+WHERE e.address = $1::text
+ORDER BY e.created_at, e.id
+`
+
+type ListAccountEmailsByAddressAnyStatusRow struct {
+	ID         string             `json:"id"`
+	AccountID  string             `json:"account_id"`
+	Address    string             `json:"address"`
+	Source     string             `json:"source"`
+	IsPrimary  bool               `json:"is_primary"`
+	VerifiedAt pgtype.Timestamptz `json:"verified_at"`
+	Status     string             `json:"status"`
+}
+
+// 管理面冲突预检：一个地址在任意账号、任意状态下是否已有历史行。
+func (q *Queries) ListAccountEmailsByAddressAnyStatus(ctx context.Context, address string) ([]ListAccountEmailsByAddressAnyStatusRow, error) {
+	rows, err := q.db.Query(ctx, listAccountEmailsByAddressAnyStatus, address)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListAccountEmailsByAddressAnyStatusRow
+	for rows.Next() {
+		var i ListAccountEmailsByAddressAnyStatusRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.AccountID,
+			&i.Address,
+			&i.Source,
+			&i.IsPrimary,
+			&i.VerifiedAt,
+			&i.Status,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const lockAccountEmailMutations = `-- name: LockAccountEmailMutations :exec
+SELECT pg_advisory_xact_lock(hashtextextended('account_emails:' || $1::text, 0))
+`
+
+// 串行化同一账号的身份写操作。FOR UPDATE 只锁已存在的行，挡不住两个
+// 「首个身份」并发新增时都判定「尚无 primary」；咨询锁补齐这个空档。
+// hashtextextended 的种子与验证码锁不同（账号 id 不含 @，不会互撞）。
+func (q *Queries) LockAccountEmailMutations(ctx context.Context, accountID string) error {
+	_, err := q.db.Exec(ctx, lockAccountEmailMutations, accountID)
+	return err
+}
+
+const lockAccountEmails = `-- name: LockAccountEmails :many
+SELECT
+  e.id::text AS id,
+  e.address,
+  e.source,
+  e.is_primary,
+  e.verified_at,
+  e.status
+FROM account_emails e
+WHERE e.account_id = $1::text::uuid
+ORDER BY e.created_at, e.id
+FOR UPDATE
+`
+
+type LockAccountEmailsRow struct {
+	ID         string             `json:"id"`
+	Address    string             `json:"address"`
+	Source     string             `json:"source"`
+	IsPrimary  bool               `json:"is_primary"`
+	VerifiedAt pgtype.Timestamptz `json:"verified_at"`
+	Status     string             `json:"status"`
+}
+
+// 管理面写操作串行化：同一账号的身份集合在任何写事务开始时整体加锁。
+func (q *Queries) LockAccountEmails(ctx context.Context, accountID string) ([]LockAccountEmailsRow, error) {
+	rows, err := q.db.Query(ctx, lockAccountEmails, accountID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []LockAccountEmailsRow
+	for rows.Next() {
+		var i LockAccountEmailsRow
+		if err := rows.Scan(
+			&i.ID,
 			&i.Address,
 			&i.Source,
 			&i.IsPrimary,

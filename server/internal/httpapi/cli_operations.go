@@ -52,6 +52,10 @@ const (
 	reasonWebmailBrowser = "Webmail 仅接受浏览器会话与 CSRF 防护；CLI token 等价授权尚未实现，L5 对等阶段再暴露"
 	reasonWebmailSSE     = "SSE 是浏览器实时通道，CLI 无长期连接交互；邮件状态改用列表命令轮询，L5 再评估事件命令"
 	reasonOAuthConsent   = "OAuth 授权同意是用户本人在浏览器中的安全决定，机器凭据不得代签用户授权"
+	// Email identity administration is part of the same console surface as the
+	// mail control plane: the CLI commands and their argument/权限边界 are
+	// designed in the L5 parity phase, together with mailbox administration.
+	reasonAccountEmailBrowser = "账号邮箱身份是管理员控制台面：写操作直接改变登录标识，CLI 命令与权限边界随邮件控制台 L5 对等阶段统一设计"
 )
 
 func browser(reason string) cliOperation {
@@ -94,6 +98,11 @@ var cliOperations = map[string]cliOperation{
 	"admin-account-capability-grant":       {Name: "hive accounts grant", Audience: cliAudienceAdmin},
 	"admin-account-capabilities-put":       {Name: "hive accounts set-capabilities", Audience: cliAudienceAdmin, Destructive: true},
 	"admin-account-capability-revoke":      {Name: "hive accounts revoke-capability", Audience: cliAudienceAdmin, Destructive: true},
+
+	// account email identities (admin console; CLI parity deferred with mail)
+	"admin-account-emails-list":  browser(reasonAccountEmailBrowser),
+	"admin-account-email-add":    browser(reasonAccountEmailBrowser),
+	"admin-account-email-update": browser(reasonAccountEmailBrowser),
 
 	// sub accounts
 	"sub-accounts-list":  {Name: "hive subaccounts list", Audience: cliAudienceUser},

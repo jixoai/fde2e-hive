@@ -104,6 +104,94 @@ VALUES (
 )
 ON CONFLICT DO NOTHING;
 
+-- name: InsertAccountEmailReturning :one
+-- 管理面新增身份：冲突必须冒泡为 23505（由 handler 映射 409），
+-- 因此不能沿用 ON CONFLICT DO NOTHING 的静默形态。
+INSERT INTO account_emails (account_id, address, source, is_primary, verified_at)
+VALUES (
+  sqlc.arg('account_id')::text::uuid,
+  sqlc.arg('address')::text,
+  sqlc.arg('source')::text,
+  sqlc.arg('is_primary')::bool,
+  sqlc.narg('verified_at')::timestamptz
+)
+RETURNING id::text AS id;
+
+-- name: ListAccountEmailsByAddressAnyStatus :many
+-- 管理面冲突预检：一个地址在任意账号、任意状态下是否已有历史行。
+SELECT
+  e.id::text AS id,
+  e.account_id::text AS account_id,
+  e.address,
+  e.source,
+  e.is_primary,
+  e.verified_at,
+  e.status
+FROM account_emails e
+WHERE e.address = sqlc.arg('address')::text
+ORDER BY e.created_at, e.id;
+
+-- name: CountActiveMailAddressesByAddress :one
+-- 管理面新增身份前的跨表占用检查：mail_addresses（邮箱/别名）仍 active
+-- 意味着该地址的投递落在另一个实体上，不能同时成为登录身份。
+SELECT count(*)::int AS count
+FROM mail_addresses
+WHERE address = sqlc.arg('address')::text
+  AND status = 'active';
+
+-- name: LockAccountEmailMutations :exec
+-- 串行化同一账号的身份写操作。FOR UPDATE 只锁已存在的行，挡不住两个
+-- 「首个身份」并发新增时都判定「尚无 primary」；咨询锁补齐这个空档。
+-- hashtextextended 的种子与验证码锁不同（账号 id 不含 @，不会互撞）。
+SELECT pg_advisory_xact_lock(hashtextextended('account_emails:' || sqlc.arg('account_id')::text, 0));
+
+-- name: LockAccountEmails :many
+-- 管理面写操作串行化：同一账号的身份集合在任何写事务开始时整体加锁。
+SELECT
+  e.id::text AS id,
+  e.address,
+  e.source,
+  e.is_primary,
+  e.verified_at,
+  e.status
+FROM account_emails e
+WHERE e.account_id = sqlc.arg('account_id')::text::uuid
+ORDER BY e.created_at, e.id
+FOR UPDATE;
+
+-- name: DisableAccountEmailIfNotLast :execrows
+-- 软停用身份：同一条语句里判定「不能停用最后 active 邮箱」。
+-- 子查询按语句快照执行，因此 > 1 表示停用后仍至少保留一个 active 身份。
+UPDATE account_emails
+SET status = 'disabled', is_primary = false, updated_at = now()
+WHERE id = sqlc.arg('id')::text::uuid
+  AND account_id = sqlc.arg('account_id')::text::uuid
+  AND status = 'active'
+  AND (
+    SELECT count(*) FROM account_emails e
+    WHERE e.account_id = sqlc.arg('account_id')::text::uuid
+      AND e.status = 'active'
+  ) > 1;
+
+-- name: ActivateAccountEmail :execrows
+-- 重新启用一个 disabled 身份；地址在 active 集合中已被占用时由唯一索引
+-- 抛出 23505（handler 映射 409）。
+UPDATE account_emails
+SET status = 'active', updated_at = now()
+WHERE id = sqlc.arg('id')::text::uuid
+  AND account_id = sqlc.arg('account_id')::text::uuid
+  AND status = 'disabled';
+
+-- name: ClearAccountPrimaryEmails :execrows
+-- 主邮箱切换的第一步：先清掉该账号全部 active primary，再设置目标行。
+-- 两条语句必须同事务，才能不依赖单条 UPDATE 的行处理顺序（部分唯一索引
+-- 在语句执行中即时校验，先处理目标行会撞 23505）。
+UPDATE account_emails
+SET is_primary = false, updated_at = now()
+WHERE account_id = sqlc.arg('account_id')::text::uuid
+  AND status = 'active'
+  AND is_primary;
+
 -- name: InsertAccountEmailIfFree :execrows
 -- 注册时写入 username@域名：仅当地址既未被 account_emails 也未被
 -- mail_addresses（邮箱/别名）占用时成功。
