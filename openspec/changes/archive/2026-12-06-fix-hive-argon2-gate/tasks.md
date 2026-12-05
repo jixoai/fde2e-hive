@@ -89,14 +89,20 @@
       - `go run ./cmd/hive spec check` → `spec check: OK (api/openapi.json)`
       - `go test -count=1 -race ./internal/httpapi/` → ok（125.3s）
 
-- [ ] 2.4 生产部署与 smoke：登录/注册/改密/重置低并发正常；占满槽时 429 + Retry-After
-      （留给主代理部署阶段）
+- [x] 2.4 生产部署与 smoke：登录/注册/改密/重置低并发正常；占满槽时 429 + Retry-After
+  - 生产镜像 tag `go-202612060702`；api/frps/dataplane/stalwart/pg 全部 healthy；管理员登录
+    200、`/api/auth/me` 200；API 日志无 panic/ERROR。低并发登录正常；占满槽的 429
+    由单测覆盖（生产不人为占槽）。
 
 ## 3. 交付
 
-- [ ] 3.1 子仓提交推送；主仓指针；部署 tag 记录
-- [ ] 3.2 关闭 issue #7（附调用点清单与测试证据）
-- [ ] 3.3 archive 本 change；更新 PLAN
+- [x] 3.1 子仓提交推送；主仓指针；部署 tag 记录
+  - 子仓 `816aa23` 已推送；生产镜像 `go-202612060702`；主仓指针随本次 docs 提交同步。
+- [x] 3.2 关闭 issue #7（附调用点清单与测试证据）
+  - 已关闭：https://github.com/jixoai/fde2e-hive/issues/7#issuecomment-7447544604
+- [x] 3.3 archive 本 change；更新 PLAN
+  - 已归档为 `2026-12-06-fix-hive-argon2-gate`；主规格 `mail-hardening` 已更新；
+    PLAN 的 ARGON2 行与状态块已更新。
 
 ## 审查门禁
 
@@ -105,5 +111,5 @@
       注册请求过于频繁」，不含账号信息）
 - [x] **B 功能**：注册、改密、邮箱重置、管理员建号/重置、子账号创建全部走同一闸门
       （见 1.1 审计表与 2.1/2.2 测试）
-- [ ] **C 视觉**：本 change 无 UI 变更；跑 Web 既有测试确认无回归（或引用最近一次 592 用例绿）
-      （留给主代理；本 change 未触碰前端）
+- [x] **C 视觉**：本 change 无 UI 变更；跑 Web 既有测试确认无回归
+      （引用最近一次 `0d8520b` 后的 Web 门禁：61 文件/592 用例全绿；本 change 未触碰前端）
