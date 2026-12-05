@@ -85,3 +85,7 @@ Webmail BFF 现在对机器凭据开放，但按操作要求显式 scope；浏�
 审计：机器凭据的每次写操作记 `mail.webmail.token.write`（actor＝令牌所属账号，
 meta 含 method/path/scope/issuedVia），发信另有 `mail.webmail.send`；读操作不逐条写审计，
 依赖 `api_tokens.last_used_at`。
+
+> 默认 scope 提醒：`POST /api/tokens` 显式传 `scopes` 才按最小权限签发；省略时仍按既有契约
+> 发全量白名单（现在包含 `mail:send`）。Web UI 与 `hive tokens create` 都应显式选择 scope；
+> 脚本直接调用 API 时不要省略，否则令牌会同时获得发信权。

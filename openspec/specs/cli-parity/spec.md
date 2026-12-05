@@ -1,0 +1,46 @@
+# cli-parity Specification
+
+## Purpose
+TBD - created by archiving change feat-hive-cli-parity. Update Purpose after archive.
+
+## Requirements
+
+### Requirement: 默认暴露 CLI
+
+每个 HTTP operation SHALL 声明 CLI audience 与命令名。新增业务 operation 的默认策略 MUST
+为 `user` 或 `admin` 暴露；仅浏览器会话可用的 operation MUST 使用
+`// hive-cli:ignore: <reason>` 显式排除并给出理由。缺少 audience/name 的新 operation
+MUST 使 lint/CI 失败，不得静默成为 UI-only。
+
+#### Scenario: 新业务操作未投影
+
+- **WHEN** 新增 `POST /api/mail/webmail/send` 但未声明 CLI 元数据
+- **THEN** lint 失败，错误提示默认应暴露，并给出 `x-hive-name`/ignore 二选一
+
+#### Scenario: 合法 browser 例外
+
+- **WHEN** OAuth 同意页操作声明 `browser` 且带
+  `// hive-cli:ignore: OAuth 同意必须由用户在浏览器交互完成`
+- **THEN** lint 通过，并在例外清单中列出该 operation 与理由
+
+### Requirement: 单一信源与生成漂移
+
+CLI 命令表 MUST 只由 OpenAPI `x-hive-*` 生成；browser 理由 MUST 存在服务端
+`x-hive-reason`，不得在 CLI 测试维护第二份排除表。`hive spec check`、`hive gen --check`
+与 parity lint MUST 在 CI 中阻止元数据/生成表漂移。
+
+#### Scenario: 生成表落后
+
+- **WHEN** 修改 operation audience/name 但未运行 `hive gen`
+- **THEN** CLI 测试/CI 失败并提示重生成
+
+### Requirement: 例外可审计
+
+lint SHALL 输出所有 browser-only 例外及理由；理由 MUST 至少 20 字且不得为
+`browser`/`ui only` 等模板词。安全会话面（登录/注册/改密/OAuth 同意）是合法例外；
+邮件/Webmail 等业务能力 MUST NOT 以 browser 排除，除非有明确产品决策与理由。
+
+#### Scenario: 过短理由被拒
+
+- **WHEN** browser 理由为 `ui only`
+- **THEN** lint 失败，要求写明为什么 CLI 无法或不应暴露
