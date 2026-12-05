@@ -842,7 +842,7 @@ function CreateInviteRegistrationDialog({
             onOpenChange(next);
           }}
         >
-          <DialogContent className="flex h-[min(760px,88vh)] w-[min(860px,calc(100vw-2rem))] flex-col gap-3 sm:max-w-none md:flex-row">
+          <DialogContent className="flex h-[min(760px,88vh)] w-[min(860px,calc(100vw-2rem))] flex-col gap-3 sm:max-w-none md:flex-row max-md:h-auto max-md:max-h-[88vh] max-md:overflow-y-auto">
             <div className="flex shrink-0 flex-col gap-3 md:w-60">
               <DialogHeader className="gap-1 pr-8 md:pr-0">
                 <DialogTitle>创建邀请注册</DialogTitle>
@@ -928,7 +928,8 @@ function CreateInviteRegistrationDialog({
               saving={createInvite.isPending}
               onCancel={() => onOpenChange(false)}
               onSave={(next) => submit(next)}
-              className="min-h-0 flex-1"
+              /* <md 与 /tokens 同步：卡片按内容自然长高，由外层对话框滚动；md+ 吃满右栏。 */
+              className="min-h-0 max-md:flex-none md:flex-1"
             />
           </DialogContent>
         </Dialog>

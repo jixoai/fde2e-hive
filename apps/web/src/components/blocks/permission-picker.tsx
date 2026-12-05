@@ -333,14 +333,16 @@ type ChipsProps = {
   onRemove: (item: PermissionItem) => void;
   readOnly: boolean;
   className?: string;
+  /** 窄屏：单行 chip（文本不换行、超长截断），整行横向滚动，避免 chip 撑高底部条。 */
+  singleLine?: boolean;
 };
 
-function SelectionChips({ items, onRemove, readOnly, className }: ChipsProps) {
+function SelectionChips({ items, onRemove, readOnly, className, singleLine = false }: ChipsProps) {
   if (items.length === 0) {
     return <p className="py-0.5 text-xs text-muted-foreground">尚未选择任何能力</p>;
   }
   return (
-    <div className={cn("flex flex-wrap gap-1", className)}>
+    <div className={cn("flex flex-wrap gap-1", singleLine && "max-md:flex-nowrap", className)}>
       {items.map((item) => {
         const inherited = isInherited(item);
         return (
@@ -349,6 +351,7 @@ function SelectionChips({ items, onRemove, readOnly, className }: ChipsProps) {
             className={cn(
               "inline-flex max-w-full items-center gap-1 rounded-sm border border-border bg-muted px-1.5 py-0.5 text-xs leading-snug text-foreground",
               inherited && "border-info-line bg-info-soft",
+              singleLine && "max-md:shrink-0",
             )}
           >
             <span
@@ -356,7 +359,9 @@ function SelectionChips({ items, onRemove, readOnly, className }: ChipsProps) {
               aria-hidden
             />
             {inherited ? <LockIcon className="shrink-0 text-info" aria-hidden /> : null}
-            <span className="min-w-0 break-words">{item.name}</span>
+            <span className={cn("min-w-0", singleLine ? "max-md:max-w-36 max-md:truncate" : "break-words")}>
+              {item.name}
+            </span>
             {inherited ? (
               <span className="sr-only">继承项，不可移除</span>
             ) : readOnly ? null : (
@@ -969,7 +974,11 @@ export function PermissionPicker({
       data-variant={variant}
       className={cn(
         "min-w-0 gap-0 overflow-hidden py-0",
-        variant === "page" ? "flex flex-col" : "flex h-full min-h-0 flex-col ring-0",
+        variant === "page"
+          ? "flex flex-col"
+          /* dialog：md+ 是整高一栏（内部列表滚动）；<md 卡片不再固定高度，随内容自然增高，
+             由外层 DialogContent 承担唯一滚动（避免列表视口被压成 0 或双层滚动）。 */
+          : "flex flex-col md:h-full md:min-h-0 ring-0",
       )}
     >
       <div className="flex flex-col gap-2.5 p-3">
@@ -1044,7 +1053,17 @@ export function PermissionPicker({
             <SparklesIcon aria-hidden />
             角色预设
           </span>
-          <div role="group" aria-label="能力预设" className="grid grid-cols-2 gap-1.5">
+          {/* dialog 形态：桌面单行三档（头部不挤占目录视口）；窄屏同样单行横向可滚，
+              且正文隐藏说明——390 宽下两列三行预设曾占 164px，把目录视口吃成 0。 */}
+          <div
+            role="group"
+            aria-label="能力预设"
+            className={cn(
+              "grid gap-1.5",
+              variant === "dialog" ? "grid-cols-3" : "grid-cols-2",
+              variant === "dialog" && "max-md:flex max-md:flex-nowrap max-md:gap-1 max-md:overflow-x-auto max-md:pb-0.5",
+            )}
+          >
             {presetOptions.map(({ preset, summary }) => {
               const active = activePreset === preset.id;
               return (
@@ -1055,6 +1074,7 @@ export function PermissionPicker({
                   size="sm"
                   className={cn(
                     "h-auto min-w-0 flex-col items-stretch gap-0.5 px-2 py-1.5 text-left whitespace-normal",
+                    variant === "dialog" && "max-md:shrink-0 max-md:gap-0 max-md:py-1",
                     active && "border-primary/40 bg-primary/10 hover:bg-primary/15",
                   )}
                   onClick={() => handleApplyPreset(preset)}
@@ -1070,11 +1090,23 @@ export function PermissionPicker({
                       {summary.effectiveCount} 项
                     </span>
                   </span>
-                  <span className="text-xs leading-snug font-normal text-muted-foreground">
+                  <span
+                    className={cn(
+                      "text-xs leading-snug font-normal text-muted-foreground",
+                      variant === "dialog" && "max-md:hidden",
+                    )}
+                  >
                     {preset.description}
                   </span>
                   {summary.inheritedCount > 0 ? (
-                    <span className="text-xs font-normal text-info">含 {summary.inheritedCount} 项继承</span>
+                    <span
+                      className={cn(
+                        "text-xs font-normal text-info",
+                        variant === "dialog" && "max-md:hidden",
+                      )}
+                    >
+                      含 {summary.inheritedCount} 项继承
+                    </span>
                   ) : null}
                 </Button>
               );
@@ -1143,7 +1175,10 @@ export function PermissionPicker({
         <ScrollArea
           className={cn(
             "min-h-0",
-            variant === "page" ? "h-110" : "min-h-0 flex-1",
+            /* page：固定 440px 目录窗；dialog md+：吃满剩余高度（不设 min-h 下限，否则矮视口
+               ——如 1024×600——会让目录把卡片撑破、主按钮被裁出可视区）；<md 交给外层对话框
+               滚动，故去掉高度约束让内容自然展开。 */
+            variant === "page" ? "h-110" : "flex-1 max-md:flex-none",
           )}
         >
           <div className="flex flex-col px-2 pb-2">
@@ -1239,9 +1274,11 @@ export function PermissionPicker({
       )}
 
       {variant === "dialog" ? (
-        <div className="flex flex-none flex-col gap-2 border-t border-border bg-muted/30 p-3">
+        /* 底部摘要条：窄屏压缩内边距/间距，chips 转单行横向滚动（不换行、不撑高），
+           把高度让给目录视口；md+ 保持原多行 chips + 内滚。 */
+        <div className="flex flex-none flex-col gap-2 border-t border-border bg-muted/30 p-3 max-md:gap-1.5 max-md:p-2">
           <div className="flex items-baseline justify-between gap-2">
-            <span className="text-xs text-muted-foreground">
+            <span className="text-xs whitespace-nowrap text-muted-foreground">
               已选{" "}
               <b className="font-mono text-base leading-none font-semibold text-foreground">
                 {totals.total}
@@ -1267,7 +1304,8 @@ export function PermissionPicker({
             items={effectiveSelection(items, value)}
             onRemove={handleRemoveChip}
             readOnly={readOnly}
-            className="max-h-16 overflow-y-auto"
+            className="max-h-16 overflow-y-auto max-md:max-h-none max-md:overflow-x-auto max-md:overflow-y-visible"
+            singleLine
           />
           {pendingDangerItems.length > 0 ? (
             <>

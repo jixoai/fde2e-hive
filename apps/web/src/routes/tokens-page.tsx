@@ -711,8 +711,11 @@ function CreateTokenDialog({
           stage === "confirm"
             ? "sm:max-w-lg"
             : /* 两栏：左侧主体信息，右侧能力选择器——让选择器拿到设计稿的整高（560×760 里
-                 目录不被表单挤压）。窄屏回落为上下堆叠。 */
-              "flex h-[min(760px,88vh)] w-[min(860px,calc(100vw-2rem))] flex-col gap-3 sm:max-w-none md:flex-row"
+                 目录不被表单挤压）。窄屏回落为上下堆叠：
+                 · <md 高度 auto + max-h 88vh，内容超出时整层对话框滚动（单一滚动容器，
+                   列表不做内部滚动，避免双层滚动并把「创建令牌」按钮挤出可视区）；
+                 · md+ 固定两栏整高，列表在自己的 ScrollArea 内滚动。 */
+              "flex h-[min(760px,88vh)] w-[min(860px,calc(100vw-2rem))] flex-col gap-3 sm:max-w-none md:flex-row max-md:h-auto max-md:max-h-[88vh] max-md:overflow-y-auto"
         }
       >
         {stage === "confirm" ? (
@@ -762,10 +765,12 @@ function CreateTokenDialog({
           </>
         ) : (
           <>
-          <div className="flex shrink-0 flex-col gap-3 md:w-56">
+          {/* 窄屏把表单压成一行两列（名称/天数），说明文字转读屏专用、提示段落收起：
+             390 下完整说明会让选择器落到第二屏，作用域列表首屏不可见。md+ 恢复完整左栏。 */}
+          <div className="flex shrink-0 flex-col gap-3 max-md:gap-2.5 md:w-56">
             <DialogHeader className="gap-1 pr-8 md:pr-0">
               <DialogTitle>创建 API 令牌</DialogTitle>
-              <DialogDescription>
+              <DialogDescription className="max-md:sr-only">
                 令牌以你的账户身份调用 Hive API；默认只授予读取类权限，按需再追加。
               </DialogDescription>
             </DialogHeader>
@@ -777,45 +782,51 @@ function CreateTokenDialog({
               </Alert>
             ) : null}
 
-            <Field data-invalid={nameError ? true : undefined}>
-              <FieldLabel htmlFor="token-name">名称</FieldLabel>
-              <Input
-                id="token-name"
-                ref={nameRef}
-                placeholder="例如：CI 部署"
-                maxLength={64}
-                value={name}
-                aria-invalid={nameError ? true : undefined}
-                onChange={(event) => setName(event.target.value)}
-              />
-              {nameError ? (
-                <FieldError>{nameError}</FieldError>
-              ) : (
-                <FieldDescription>吊销时需键入此名称。</FieldDescription>
-              )}
-            </Field>
+            <div className="grid gap-2.5 max-md:grid-cols-2 md:gap-3">
+              <Field data-invalid={nameError ? true : undefined}>
+                <FieldLabel htmlFor="token-name">名称</FieldLabel>
+                <Input
+                  id="token-name"
+                  ref={nameRef}
+                  placeholder="例如：CI 部署"
+                  maxLength={64}
+                  value={name}
+                  aria-invalid={nameError ? true : undefined}
+                  onChange={(event) => setName(event.target.value)}
+                />
+                {nameError ? (
+                  <FieldError>{nameError}</FieldError>
+                ) : (
+                  <FieldDescription className="max-md:sr-only">
+                    吊销时需键入此名称。
+                  </FieldDescription>
+                )}
+              </Field>
 
-            <Field data-invalid={expiresError ? true : undefined}>
-              <FieldLabel htmlFor="token-expires">过期天数</FieldLabel>
-              <Input
-                id="token-expires"
-                type="number"
-                min={1}
-                max={MAX_EXPIRES_DAYS}
-                inputMode="numeric"
-                className="font-mono"
-                value={expiresInDays}
-                aria-invalid={expiresError ? true : undefined}
-                onChange={(event) => setExpiresInDays(event.target.value)}
-              />
-              {expiresError ? (
-                <FieldError>{expiresError}</FieldError>
-              ) : (
-                <FieldDescription>1–{MAX_EXPIRES_DAYS} 天，到期后自动失效。</FieldDescription>
-              )}
-            </Field>
+              <Field data-invalid={expiresError ? true : undefined}>
+                <FieldLabel htmlFor="token-expires">过期天数</FieldLabel>
+                <Input
+                  id="token-expires"
+                  type="number"
+                  min={1}
+                  max={MAX_EXPIRES_DAYS}
+                  inputMode="numeric"
+                  className="font-mono"
+                  value={expiresInDays}
+                  aria-invalid={expiresError ? true : undefined}
+                  onChange={(event) => setExpiresInDays(event.target.value)}
+                />
+                {expiresError ? (
+                  <FieldError>{expiresError}</FieldError>
+                ) : (
+                  <FieldDescription className="max-md:sr-only">
+                    1–{MAX_EXPIRES_DAYS} 天，到期后自动失效。
+                  </FieldDescription>
+                )}
+              </Field>
+            </div>
 
-            <p className="rounded-md border border-border bg-muted/40 p-2 text-xs leading-snug text-muted-foreground">
+            <p className="rounded-md border border-border bg-muted/40 p-2 text-xs leading-snug text-muted-foreground max-md:hidden">
               写权限令牌在创建前会再确认一次；泄漏后立即吊销，使用中的请求会即刻返回 401。
             </p>
           </div>
@@ -834,7 +845,9 @@ function CreateTokenDialog({
             saving={create.isPending}
             onCancel={() => onOpenChange(false)}
             onSave={(next) => submit(next)}
-            className="min-h-0 flex-1"
+            /* <md 不参与 flex 分配：卡片按内容自然长高，整段由外层对话框滚动（单一滚动容器）；
+               md+ 吃满右栏剩余高度，列表在自己的 ScrollArea 内滚动。 */
+            className="min-h-0 max-md:flex-none md:flex-1"
           />
           </>
         )}
