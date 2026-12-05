@@ -36,7 +36,8 @@ CI MUST 在重跑「目录 → OpenAPI → CLI 生成」后检查零漂移（含
 CLI SHALL 依据操作目录生成资源命令族：`hive accounts me|sub create|sub list`、
 `hive capabilities list`、`hive domains options|create|list|release <id>`、
 `hive tunnels options|create|list|show <id>|revoke <id>`、`hive turn credentials get`、
-`hive tokens create|list|revoke <id>`、`hive invite-registrations list|create|revoke`、
+`hive tokens create|list|revoke <id>`、
+`hive invite-registrations list|create|revoke`、
 `hive admin accounts|capabilities|settings`。
 path 末段参数 SHALL 生成为位置参数，其余 path 参数 SHALL 生成为必填 `--flag`；
 每条命令 MUST 映射到目录中恰好一个 HTTP 操作。
