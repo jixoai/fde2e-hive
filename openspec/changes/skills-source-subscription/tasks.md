@@ -108,6 +108,12 @@
       - 前置（R2 §7.3）：**二进制安全存储**（`skill_files.content` 现为 TEXT/UTF-8 → 改
         BLOB 或编码列），否则含二进制源丢字节、跨端锚不一致；G7：仅完整成功摄取才判 gone
       - 形态（R7）：`<path>/<name>/SKILL.md` 与「根 SKILL.md 即单技能」两种都要认
+      **前置进展（2026-12-06，skills 仓 `4592b50`）**：migration id=11
+      `skill-files-binary-safe-content` 将 `skill_files.content` 改为 BLOB affinity；
+      历史 TEXT 行原样保留，新写入按「合法 UTF-8→TEXT / 其余→BLOB」；字节面 API、
+      严格 UTF-8 解码、byte 级 v2 锚与 catalog/MCP 文本分派已落地；新增 30 例，
+      server 485/485 + tsc 通过。**未接线**：S2 GitHub 摄取核、
+      `source_candidate_files`/败者内容读取；生产仍未部署。
 - [ ] S3 摄取核（well-known / fde2e-node 型）：读 `/.well-known/skills/index.json` 或
       `sync/manifest`+`bundle`；Basic 凭据只存 secret 引用；统一换算 v2 锚
       - 验收：本地 fixture 两路径各跑通；响应/日志/DB 无明文凭据
