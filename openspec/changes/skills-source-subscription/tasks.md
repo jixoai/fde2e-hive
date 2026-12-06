@@ -65,19 +65,27 @@
       `GET/POST/PATCH/DELETE /admin/api/sources`（仅 admin Bearer；`grant_change` 入账）
       - 验收：未知 kind 拒绝；老库升级幂等；未知字段/价格字段拒绝；401/403 语义；
         group 唯一性/范围校验；sync_interval ≥15m
-      **结果（2026-11-14，skills 仓 `b340934`，feat/sources→main 快进）**：迁移 id=9
+      **结果（2026-11-14，skills 仓 `b340934`；2026-11-28 经 `b11113a` 并入 `origin/main`）**：迁移 id=9
       `sources-registry`；schema `packages/schema/src/sources.ts`（strict+noPriceFields，
       kind 五类：github-repo/well-known/fde2e-node/skills-sh/url）；admin CRUD +
       `sources-repo.ts`（响应显式构造经 strict 复核，auth_ref 绝不回显，只给 `auth_ref_set`）。
       门：`pnpm -r run check` 3/3、`pnpm -r run test` schema 65/65 + server 314/314 + web 7/7。
       口径裁定：group 允许共享（同级），唯一性＝source.id；`sync_interval` 单位分钟（≥15）；
       私网 endpoint 拦截落 S3 抓取路径 + V3（S1 只拦 userinfo/空白）。
-- [ ] S1b **优先级解析器**：group 升序 → 组内 semver → published_at → source.id 兜底；
+      **复核（2026-12-06）**：代码/测试完成，但生产 skills 镜像仍 `20261113-003646`、
+      DB `user_version=8`，`sources` 表未上线；私网 endpoint 待 S3/V3。
+- [x] S1b **优先级解析器**：group 升序 → 组内 semver → published_at → source.id 兜底；
       输出胜者 + 败者原因，写 `source_resolution` 审计；`?source=<id>` 可显式读败者
       - 验收：四条 spec scenario（组间优先/组内版本/组内时间/字典序兜底）全绿；
         共享测试向量供消费端复用
       - 前置（design §2.5）：迁移 id=10 `source_candidates`（候选元数据）+
         events CHECK 扩三类（source_sync/skill_ingest/source_resolution，重建表保触发器）
+      **结果（2026-12-06 复核，skills 仓 `1addce7`，已在 `origin/main` `b11113a`）**：
+      migration id=10 `source_candidates` + events 11 类 CHECK；`source-resolution.ts` /
+      `source-candidates-repo.ts`；`source_resolution` 审计；`sources-vectors.ts` 16 条
+      共享向量；定向测试 53/53、schema 向量 83/83、全量 server 367/367 + schema 148/148 +
+      web 7/7 通过。生产未部署（DB v8）；`?source=<id>` 目前只返回候选元数据/原因，
+      败者内容读取依赖 S2 的 `source_candidate_files`。
 - [ ] S1c **调度器**：manual/auto 双模式共用摄取；同源幂等锁（至多一个 running）；
       指数退避 1m→2m→…→interval；连续 5 次 degraded；进程重启从 DB 恢复
       - 验收：mock 时钟测退避序列；并发触发只有一个执行；重启后 next_sync_at 不丢
