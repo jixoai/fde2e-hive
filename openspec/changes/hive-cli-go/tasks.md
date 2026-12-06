@@ -55,6 +55,10 @@
   - [ ] 冒烟：`HIVE_CLI_BINARY` 指向刚构建的本平台二进制验证 `version`，不依赖网络
   - [ ] 实证：`git tag v0.2.0 && git push` 后 Release 资产齐全、`npm i -g fde2e-hive && hive version`
         首次运行下载成功（未验证项，见交付报告）
+  **实现进展（2026-12-06，`5d28a09` 已合入 main）**：launcher/release/docs 全部落地；
+  `npm test` 29/29、`npm pack --dry-run` 仅 5 文件无 `binaries/**`、actionlint/YAML 通过。
+  **未发 v0.2.0**：仓库 private 导致匿名 Release/gh-proxy 404，等 Owner 决定转 public 或内网
+  `HIVE_CLI_BINARY_BASE` 镜像；未决前不 tag/不发布。
 
 ## P. 下一期（Phase 2）CLI 完备化（2026-11-14 Owner 立项）
 
