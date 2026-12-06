@@ -92,6 +92,10 @@
       - 前置（R5）：全局令牌桶（200 容量/1 token·s⁻¹，余量以响应头为准）+ 每源预算
         （≤120 REST/轮、≤6 轮/h、≤2000 文件/轮）；429/403 按响应头等待封顶 5–15min；
         401 标 `credential_invalid` 不转匿名；404 不重试
+      **前置进展（2026-12-06，skills 仓 `723a878` + `94ead66`）**：R5 可复用模块已交付
+      `apps/server/src/lib/source-ingest-budget.ts`（全局令牌桶/每源预算/响应分类），
+      39 用例 + server 406/406 + tsc 通过；主配额 reset 优先于 Retry-After 已按 design §5.5
+      修正。**尚未接 S1c 调度器**；统一 `ingest(source)`、S2/S3 摄取核仍未开始。
 - [ ] S2 摄取核（GitHub repo 型）：列 `<path>` 下 SKILL.md（社区 3 层规则）→ v2 锚 →
       name+hash diff → 新内容建 draft（lineage.origin_peer/distilled_from/metadata.source）→
       published 内容变更生成新 draft；删除标记 `source_gone`；扫描门 critical 停留 draft
