@@ -15,6 +15,8 @@
 ## G. 命令生成与覆盖
 
 - [ ] G1 OpenAPI → 资源命令生成器（参数/分页/过滤/输出），`generate --check` 漂移门
+      **现状**：P5 已交付 v1 操作投影表 + `gen --check`；OpenAPI parameters/requestBody/
+      responses 未进入生成物，参数/分页/输出仍手写。接受 v1 还是补全量生成器，见 issue #10。
 - [x] G2a 手写：accounts(admin)/invites/tokens/audit/settings/api（现有 47/65 操作覆盖）
 - [x] G2b 管理面补齐（服务端 op 已就绪，纯 CLI）：accounts create/reset-initial-password、
       subaccounts list/create、capabilities catalog、overview、webrtc ice/usage/credentials revoke、health
@@ -31,34 +33,34 @@
       **结果（2026-11-14）**：本地干净 DB 全链 53 步 0 unexpected；生产 PKCE 登录 + 只读链 11 项全 0；
       报告 `https://local-gaubee-hive-cli-admin-ops.fde2e.com/report.html`（79 PASS / 0 FAIL）
 - [x] V3 多 profile：两个 origin 切换互不串凭据（单测覆盖）
-- [ ] V4 发布：CI 产物 + SHA256SUMS + 聚合仓 + 镜像下载页；归档本 change
+- [x] V4 发布：CI 产物 + SHA256SUMS + 聚合仓 + 镜像下载页；归档本 change
   **改道（Owner 2026-12-06，issue #9）**：npm 包只做 JS 启动器 + 按需下载器，二进制与
-  `SHA256SUMS` 走 GitHub Release，多通路回退下载。验收草稿（待发 `v0.2.0` 实证后勾选）：
-  - [ ] `cli/npm/package.json` `files` 仅 `bin/hive.js`+`lib/**`+README/LICENSE，版本 `0.2.0`，
+  `SHA256SUMS` 走 GitHub Release，多通路回退下载。验收（`v0.2.0` 已实证）：
+  - [x] `cli/npm/package.json` `files` 仅 `bin/hive.js`+`lib/**`+README/LICENSE，版本 `0.2.0`，
         `npm pack --dry-run` 无 `binaries/**`；`bin.hive` 保持
-  - [ ] 启动器（`lib/launcher.js`）：六平台探测、不支持平台明确报错；缓存
+  - [x] 启动器（`lib/launcher.js`）：六平台探测、不支持平台明确报错；缓存
         `~/.hive/bin/v<ver>/<platform>/hive[.exe]`（`HIVE_CLI_CACHE_DIR` 可覆盖），命中校验通过直接 exec
-  - [ ] 下载源顺序 `HIVE_CLI_BINARY_BASE` → GitHub Release 直链 → gh-proxy 镜像（`HIVE_CLI_MIRRORS`
+  - [x] 下载源顺序 `HIVE_CLI_BINARY_BASE` → GitHub Release 直链 → gh-proxy 镜像（`HIVE_CLI_MIRRORS`
         逗号列表可配）；每源都取 `SHA256SUMS` 与二进制
-  - [ ] SHA256 通过才落盘（临时文件 + 原子 rename + chmod 755，win 不 chmod），校验失败换源，
+  - [x] SHA256 通过才落盘（临时文件 + 原子 rename + chmod 755，win 不 chmod），校验失败换源，
         全失败退出非 0 且给手动下载路径/缓存落位/`HIVE_CLI_BINARY` 用法
-  - [ ] exec 透传 stdio/退出码/信号；不打印令牌，日志不含 URL 查询串
-  - [ ] `HIVE_CLI_BINARY` 本地直跑（CI/离线）与 `HIVE_CLI_NO_DOWNLOAD=1` 明确失败
-  - [ ] `node --test` 套件（本地 mock server，零真实网络）：缓存命中不下载、首次下载+校验+exec、
+  - [x] exec 透传 stdio/退出码/信号；不打印令牌，日志不含 URL 查询串
+  - [x] `HIVE_CLI_BINARY` 本地直跑（CI/离线）与 `HIVE_CLI_NO_DOWNLOAD=1` 明确失败
+  - [x] `node --test` 套件（本地 mock server，零真实网络）：缓存命中不下载、首次下载+校验+exec、
         首源 404/校验失败回退、全源失败、mismatch 不落盘、原子替换、两个覆盖开关、不支持平台
-  - [ ] 私有仓凭据：`HIVE_CLI_GITHUB_TOKEN`/`GITHUB_TOKEN`/`GH_TOKEN` 只发给 `github.com`/
-        `api.github.com`，镜像与自建基址不带（单测断言请求头）。**阻塞项**：`jixoai/fde2e-hive`
-        当前 private，Release 资产匿名 404（2026-12-06 实测），公网分发须转 public 或走内网基址
-  - [ ] `release.yml`：`dist/cli-binaries/<platform>/hive[.exe]` + `dist/cli-binaries/SHA256SUMS`
+  - [x] 私有仓凭据：`HIVE_CLI_GITHUB_TOKEN`/`GITHUB_TOKEN`/`GH_TOKEN` 只发给 `github.com`/
+        `api.github.com`，镜像与自建基址不带（单测断言请求头）。
+        **已解决**：Owner 2026-12-06 决定并已将 `jixoai/fde2e-hive` 转 public，匿名 Release 200。
+  - [x] `release.yml`：`dist/cli-binaries/<platform>/hive[.exe]` + `dist/cli-binaries/SHA256SUMS`
         （sha256sum 格式、扁平资产名）；tag push 时 `gh release create/upload`（`contents: write`），
         已有 Release 幂等校验不覆盖；npm 只 pack 启动器，OIDC 与版本门保持
-  - [ ] 冒烟：`HIVE_CLI_BINARY` 指向刚构建的本平台二进制验证 `version`，不依赖网络
-  - [ ] 实证：`git tag v0.2.0 && git push` 后 Release 资产齐全、`npm i -g fde2e-hive && hive version`
-        首次运行下载成功（未验证项，见交付报告）
-  **实现进展（2026-12-06，`5d28a09` 已合入 main）**：launcher/release/docs 全部落地；
-  `npm test` 29/29、`npm pack --dry-run` 仅 5 文件无 `binaries/**`、actionlint/YAML 通过。
-  **未发 v0.2.0**：仓库 private 导致匿名 Release/gh-proxy 404，等 Owner 决定转 public 或内网
-  `HIVE_CLI_BINARY_BASE` 镜像；未决前不 tag/不发布。
+  - [x] 冒烟：`HIVE_CLI_BINARY` 指向刚构建的本平台二进制验证 `version`，不依赖网络
+  - [x] 实证：`v0.2.0` run `47678134089` 全绿；GitHub Release 7 资产（六平台 + SHA256SUMS）、
+        npm `fde2e-hive@0.2.0` latest；真实 `npm i -g fde2e-hive@0.2.0` 首次运行从 GitHub 下载
+        darwin-arm64、SHA256 校验、缓存；二次零下载；`hive mail --help` 含邮件命令。
+  **结果（2026-12-06，`5d28a09` + `c8a0f9f`）**：npm 包 5 文件无二进制；公开仓改用
+  `ubuntu-latest` hosted runner（原 self-hosted Linux 池无匹配 runner 长期 queued）。
+  G1 生成器口径另见 issue #10。
 
 ## P. 下一期（Phase 2）CLI 完备化（2026-11-14 Owner 立项）
 
