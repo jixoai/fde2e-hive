@@ -21,30 +21,76 @@ GOOS=linux   GOARCH=amd64 CGO_ENABLED=0 go build -o dist/hive-linux-amd64 .
 GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -o dist/hive-windows-amd64.exe .
 ```
 
-## 发布（`v*` tag → npm `fde2e-hive`）
+## 发布（`v*` tag → GitHub Release 资产 + npm `fde2e-hive`）
 
-分发形态＝**单个 npm 包** `fde2e-hive`：包内 `binaries/<os>-<arch>/hive[.exe]` 携带
-darwin/linux/win32 × x64/arm64 六份真实 Go 二进制，`bin/hive.js` 是零依赖启动器
-（stdio 与退出码直通，SIGINT/SIGTERM 语义还原）。
+分发形态＝**npm 包只做 JS 启动器 + 按需下载器**（Owner 2026-12-06 口径，issue #9）：
+npm 包里只有 `bin/hive.js` + `lib/launcher.js`，**不含任何二进制**；六平台真实 Go 二进制
+与 `SHA256SUMS` 作为 GitHub Release `v<ver>` 的资产发布，启动器首次运行按平台下载、
+SHA256 校验通过后缓存并 exec。
 
 ```bash
 npm i -g fde2e-hive
-hive version
+hive version          # 首次运行自动下载本平台二进制（约 15 MB），之后走缓存
 ```
 
-发布链路 `.github/workflows/release.yml`（**文件名与环境名是 npm 侧的绑定条件，不可改名**）：
+### 首次运行与缓存
 
-1. `resolve`：版本门——tag `v<ver>` 必须等于 `cli/npm/package.json` 的 version（npm 内容
-   不可覆盖，版本必须逐次递增，因此发版前先 bump 该文件）。
-2. `build`：六平台交叉编译注入 ldflags（`Version/Commit/BuildDate`），产物直接落
-   `cli/npm/binaries/<os>-<arch>/`。
-3. `verify`：六份二进制齐全 + 本平台 `hive version` 回显版本 + 启动器实跑。
-4. `publish`：`environment: npm-publish` + `permissions.id-token: write` → **OIDC trusted
-   publishing**（无任何长期 token；同版本重跑按 E409 幂等），`npm publish --access public`。
+- 平台：`darwin/linux/win32 × x64/arm64`；其它平台启动器直接报错并给手动下载路径。
+- 缓存：`~/.hive/bin/v<version>/<platform>/hive[.exe]`，旁边 `<binary>.sha256` 是期望值；
+  每次启动都重算二进制哈希对表，不一致即重新下载（防本地篡改/半损坏）。
+- `HIVE_CLI_CACHE_DIR` 可覆盖缓存根（CI 隔离/多版本共存）。
+- 下载成功才落盘：临时文件 → 校验 → 原子 rename → `chmod 755`（Windows 不改权限）；
+  失败清理临时文件，绝不把未校验内容放到缓存路径。
+
+### 下载通路（按顺序回退）
+
+每个源都必须同时提供 `hive-<platform>[.exe]` 与 `SHA256SUMS`，SHA256 不匹配即换下一个源：
+
+1. `HIVE_CLI_BINARY_BASE`（显式基址，内网镜像/本地产物用）
+2. GitHub Releases 直链：`https://github.com/jixoai/fde2e-hive/releases/download/v<ver>/`
+   （默认主分发源；`HIVE_CLI_GITHUB_RELEASE_BASE` 可整体覆盖）
+3. `HIVE_CLI_MIRRORS`（逗号分隔模板，默认 `https://gh-proxy.com/{url}`、
+   `https://ghproxy.net/{url}`；`{url}` 替换为 GitHub 资产直链，不含 `{url}` 时按基址拼接）
+
+全部源失败时退出码 2，stderr 逐源列出失败原因，并给手动下载 URL（二进制 + SHA256SUMS）、
+缓存落位与 `HIVE_CLI_BINARY` 用法。日志只打 origin+path（查询串会被剥掉）。
+
+> **私有仓库注意**：`jixoai/fde2e-hive` 目前是 private，GitHub Release 资产不带凭据会 404
+> （gh-proxy 镜像同理）。此时需要 `HIVE_CLI_GITHUB_TOKEN` / `GITHUB_TOKEN` / `GH_TOKEN`
+> 之一；token **只发给 `github.com` / `api.github.com`**，镜像与自建基址一律不带。
+> 公开分发前必须把仓库转 public，或改用内网 `HIVE_CLI_BINARY_BASE`。
+
+### 离线 / CI
+
+- `HIVE_CLI_BINARY=/path/to/hive`：直接跑本地二进制（零网络、零缓存写入），CI 冒烟用这个。
+- `HIVE_CLI_NO_DOWNLOAD=1`：无可用缓存时明确失败（退出 2 + 手动下载提示），绝不静默联网。
+- `HIVE_CLI_GITHUB_TOKEN` / `GITHUB_TOKEN` / `GH_TOKEN`：私有仓下载 Release 资产时用
+  （只发给 GitHub 官方主机；不进日志）。
+- 手动安装（内网）：下载 `hive-<platform>[.exe]` 与 `SHA256SUMS`，`sha256sum -c` 后
+  放到 `~/.hive/bin/v<version>/<platform>/` 并写入期望哈希，或直接用 `HIVE_CLI_BINARY`。
+- 启动器测试 `cd cli/npm && npm test`（`node --test` + 本地 mock server，零真实网络）。
+
+### 发布链路 `.github/workflows/release.yml`
+
+文件名与环境名是 npm 侧的绑定条件，不可改名。单 job（self-hosted Linux，零 artifact 中转）：
+
+1. 版本门：tag `v<ver>` 必须等于 `cli/npm/package.json` 的 version（npm 内容不可覆盖，
+   发版前先 bump 该文件；本次起为 `0.2.0`）。
+2. 启动器单测（`npm test`）→ 六平台交叉编译注入 ldflags（`Version/Commit/BuildDate`），
+   产物落 `dist/cli-binaries/<platform>/hive[.exe]`。
+3. 生成扁平资产 `dist/cli-binaries/hive-<platform>[.exe]` 与 `SHA256SUMS`（sha256sum 格式，
+   行首哈希 + 资产名，启动器按 basename 匹配；不再混入 `<platform>/hive` 路径口径）。
+4. GitHub Release：`--verify-tag` 创建并上传六平台资产 + `SHA256SUMS`；Release 已存在时
+   下载已有资产逐项哈希比对——一致即通过、缺失才补传、**不一致直接红（绝不 --clobber）**。
+5. 冒烟：本平台二进制 `hive version` 回显 → `HIVE_CLI_BINARY` 指向刚构建的二进制跑
+   `node cli/npm/bin/hive.js version`（不依赖网络）→ `npm pack` 预检断言包内无
+   `binaries/**` 且含 `bin/hive.js`/`lib/launcher.js`/README/LICENSE。
+6. npm 发布：`environment: npm-publish` + `permissions.id-token: write` → **OIDC trusted
+   publishing**（无长期 token；同版本重跑按 E409 幂等），`npm publish --access public`。
 
 - npm 侧三元组（Owner 2026-11-14 配置）：`jixoai/fde2e-hive` × `release.yml` × `npm-publish`。
-- **已上线（2026-11-15）**：`fde2e-hive@0.1.0` 经 OIDC 首发（run 43616006976）；
-  `npm i -g fde2e-hive && hive version` → `hive 0.1.0` 实测可用。
+- **已上线（2026-11-15）**：`fde2e-hive@0.1.0` 经 OIDC 首发（run 43616006976），
+  该版仍是「包内自带六平台二进制」的旧形态。
 - runner 全部走 self-hosted 池（仓库变量 `BUILD_POOL`），绕开 GH-hosted 的账户 billing 拦截；
   billing 恢复只需改变量值。
 - 坑（bu 仓实证，已内置防线）：self-hosted 机器级 `NODE_AUTH_TOKEN` 会让 npm 用失效 classic
@@ -642,9 +688,10 @@ go test ./... -race -count=1
    **CLI 平价 lint**：新增 operation 默认必须暴露 CLI；browser-only 必须在
    `cli_operations.go` 给出 ≥20 字理由（OpenAPI `x-hive-reason`）。运行
    `pnpm lint:cli` / `hive spec lint-cli`；规则与示例见 `docs/cli-parity.md`。
-4. **已完成** 发布：单包 `fde2e-hive`（六平台二进制 + 零依赖启动器），npm OIDC trusted
-   publishing 发布；见「发布」节。runner 走 self-hosted 池（`BUILD_POOL`）。
-   首次发布＝`git tag v0.1.0 && git push origin v0.1.0`（`cli/npm/package.json` 版本须先对齐）。
+4. **已完成** 发布：npm 包 `fde2e-hive`（**只含 JS 启动器 + 按需下载器**，二进制走
+   GitHub Release 多通路下载）+ OIDC trusted publishing；见「发布」节。
+   runner 走 self-hosted 池（`BUILD_POOL`）。
+   发版＝先 bump `cli/npm/package.json` version，再 `git tag v<ver> && git push origin v<ver>`。
 5. **已完成** 契约收口：`--quiet` / `--debug` / `--dry-run`（零网络，覆盖全部 API 调用与
    下载）、`config unset`、匿名 `hive api --anonymous`；浏览器会话面白名单写入 `hive --help`
    与本文档（见「仅网页会话可用的操作」）。动态补全沿用 cobra 的 `Gen*Completion`

@@ -1,7 +1,7 @@
 {
   "name": "fde2e-hive",
-  "version": "0.1.0",
-  "description": "FDE2E Hive 命令行客户端（hive CLI）——浏览器授权登录、账号/令牌/邀请码/审计、隧道与隧道、Skills/Bugsink 集成",
+  "version": "0.2.0",
+  "description": "FDE2E Hive 命令行客户端（hive CLI）——JS 启动器 + 按需下载器：浏览器授权登录、账号/令牌/邀请码/审计、隧道与隧道、Skills/Bugsink 集成",
   "license": "SEE LICENSE IN LICENSE",
   "homepage": "https://www.fde2e.com/downloads",
   "repository": {
@@ -17,10 +17,13 @@
   },
   "files": [
     "bin/hive.js",
-    "binaries/**",
+    "lib/**",
     "README.md",
     "LICENSE"
   ],
+  "scripts": {
+    "test": "node --test test/*.test.js"
+  },
   "engines": {
     "node": ">=18"
   },

@@ -1,5 +1,9 @@
 name: release
-# hive CLI 发布：npm（OIDC trusted publishing）＋ 六平台二进制随包分发。
+# hive CLI 发布：GitHub Release（六平台二进制 + SHA256SUMS）＋ npm（OIDC trusted publishing）。
+#
+# 分发口径（Owner 2026-12-06，issue #9）：npm 包 `fde2e-hive` **只承载 JS 启动器 + 按需下载器**，
+# 不再打包二进制；六平台二进制与 `SHA256SUMS` 作为 GitHub Release 资产发布，启动器首次运行
+# 按平台多通路下载（GitHub → gh-proxy 镜像）并 SHA256 校验后缓存到 ~/.hive/bin。
 #
 # npm 侧三元组（Owner 2026-11-14 已配置，见 npm 包 fde2e-hive 的 Trusted Publisher）：
 #   repository: jixoai/fde2e-hive × workflow: release.yml × environment: npm-publish
@@ -7,20 +11,17 @@ name: release
 #   且 permissions.id-token: write；否则 OIDC 换票失败（npm 侧报 "not yet validated"）。
 #
 # 触发：
-#   - push tag `v<ver>`：构建 + 发布（版本号取自 tag，必须与 cli/npm/package.json 一致）
-#   - workflow_dispatch：默认只构建不发布；勾 publish 才发（版本取输入）
-#
-# 交付形态：单包 `fde2e-hive`，内含 `binaries/<os>-<arch>/hive[.exe]` 六份真实二进制
-# ＋ Node 启动器 `bin/hive.js`（按平台选择并 exec，stdio/退出码直通）。
-# 只需一份 trusted publisher 配置，`npm i -g fde2e-hive` 即得可执行 hive。
+#   - push tag `v<ver>`：构建 → GitHub Release → npm 发布（版本号取自 tag，必须与 cli/npm/package.json 一致）
+#   - workflow_dispatch：默认只构建不发布；勾 publish 才发（版本取输入；远端无 v<ver> tag 时跳过 Release）
 #
 # 单 job 设计（2026-11-15 改造）：GitHub Actions **artifact 存储配额满**
 # （"Artifact storage quota has been hit"）会让 upload/download-artifact 整腿红；
-# self-hosted 单机池本来也不需要 artifact 中转——build/verify/publish 合并在同一 job，
+# self-hosted 单机池本来也不需要 artifact 中转——build/verify/release/publish 合并在同一 job，
 # 二进制落在 runner 工作区里直接消费，零 artifact、零中转。
 # 六平台交叉编译在 Linux runner 上运行（CGO_ENABLED=0）。
 #
-# 纪律：已发布版本绝不重建（npm 内容寻址不可覆盖；同版本重跑按 E409 幂等处理）。
+# 纪律：已公布版本绝不重建——npm 内容寻址不可覆盖（同版本按 E409 幂等）；
+# GitHub Release 已有资产按哈希比对，一致即通过、缺失才补传，**绝不 --clobber 覆盖**。
 
 on:
   push:
@@ -29,10 +30,10 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "版本号（不带 v 前缀，如 0.1.0）；勾选 publish 时必填"
+        description: "版本号（不带 v 前缀，如 0.2.0）；勾选 publish 时必填"
         required: false
       publish:
-        description: "发布到 npm（需 version）"
+        description: "发布到 GitHub Release + npm（需 version）"
         type: boolean
         default: false
 
@@ -45,12 +46,12 @@ concurrency:
 
 jobs:
   release:
-    name: 构建六平台 → 冒烟 → npm 发布（OIDC）
+    name: 构建六平台 → GitHub Release → 冒烟 → npm 发布（OIDC）
     runs-on: [self-hosted, Linux, X64]
     environment: npm-publish          # ← npm trusted publisher 绑定的 environment，删不得
     permissions:
       id-token: write                 # ← OIDC 换票必需
-      contents: read
+      contents: write                 # ← gh release create/upload 必需
     steps:
       - name: Set persistent toolchain and Go cache dirs
         run: |
@@ -83,18 +84,22 @@ jobs:
             version="${REF#v}"
           fi
           if ! printf '%s' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$'; then
-            echo "非法版本号：$version（期望 0.1.0 或 0.1.0-rc1）"; exit 1
+            echo "非法版本号：${version}（期望 0.2.0 或 0.2.0-rc1）"; exit 1
           fi
           meta=$(node -p "require('./cli/npm/package.json').version")
-          echo "目标版本=$version；cli/npm/package.json=$meta"
-          if [ "$EVENT" = "push" ] && [ "$meta" != "$version" ]; then
-            echo "版本门失败：tag 是 v$version，但 cli/npm/package.json 是 $meta。"
+          echo "目标版本=${version}；cli/npm/package.json=$meta"
+          if [ "$meta" != "$version" ]; then
+            echo "版本门失败：目标是 v${version}，但 cli/npm/package.json 是 ${meta}。"
             echo "发布前必须 bump cli/npm/package.json（npm 内容不可覆盖，版本必须逐次递增）。"
             exit 1
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
-      - name: 六平台构建（产物直落 cli/npm/binaries）
+      - name: 启动器单测（node --test；本地 mock server，零真实网络）
+        working-directory: cli/npm
+        run: npm test
+
+      - name: 六平台构建（产物落 dist/cli-binaries/<platform>/hive[.exe]）
         working-directory: cli
         env:
           VERSION: ${{ steps.v.outputs.version }}
@@ -105,25 +110,70 @@ jobs:
             for goarch in amd64 arm64; do
               ext=""
               [ "$goos" = "windows" ] && ext=".exe"
-              key="$goos-$( [ "$goarch" = amd64 ] && echo x64 || echo "$goarch")"
-              mkdir -p "npm/binaries/$key"
+              [ "$goos" = "windows" ] && osname=win32 || osname="$goos"
+              [ "$goarch" = "amd64" ] && arch=x64 || arch=arm64
+              key="$osname-$arch"
+              mkdir -p "../dist/cli-binaries/$key"
               GOOS=$goos GOARCH=$goarch CGO_ENABLED=0 go build -trimpath \
                 -ldflags "-s -w \
                   -X github.com/jixoai/fde2e-hive/cli/internal/buildinfo.Version=${VERSION} \
                   -X github.com/jixoai/fde2e-hive/cli/internal/buildinfo.Commit=${GITHUB_SHA::7} \
                   -X github.com/jixoai/fde2e-hive/cli/internal/buildinfo.BuildDate=$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
-                -o "npm/binaries/$key/hive${ext}" .
+                -o "../dist/cli-binaries/$key/hive${ext}" .
               built=$((built+1))
               echo "ok $key"
             done
           done
-          [ "$built" = 6 ] || { echo "构建数量=$built，期望 6"; exit 1; }
-          find npm/binaries -type f | sort
+          [ "$built" = 6 ] || { echo "构建数量=${built}，期望 6"; exit 1; }
+          find ../dist/cli-binaries -type f | sort
 
-      - name: 冒烟（本平台版本回显 + 启动器实跑）
+      - name: 生成发布资产与 SHA256SUMS（扁平资产名 hive-<platform>[.exe]）
+        env:
+          VERSION: ${{ steps.v.outputs.version }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -eu
+          src=dist/cli-binaries
+          rm -f "$src/SHA256SUMS"
+          for key in darwin-x64 darwin-arm64 linux-x64 linux-arm64 win32-x64 win32-arm64; do
+            ext=""
+            case "$key" in win32-*) ext=".exe" ;; esac
+            cp "$src/$key/hive$ext" "$src/hive-$key$ext"
+            chmod 755 "$src/hive-$key$ext"
+          done
+          ( cd "$src" && sha256sum hive-* > SHA256SUMS )
+          # BSD/GNU wc 对管道输入的空白填充不同，用 grep -c 计数更稳。
+          [ "$(grep -c . "$src/SHA256SUMS")" = 6 ] || { echo "SHA256SUMS 行数异常"; exit 1; }
+          echo "--- SHA256SUMS"
+          cat "$src/SHA256SUMS"
+          cat > "$src/release-notes.md" <<EOF
+          hive CLI v${VERSION}
+
+          安装（npm 包只含 JS 启动器 + 按需下载器；首次运行自动下载本平台二进制并 SHA256 校验）：
+
+          \`\`\`bash
+          npm i -g fde2e-hive
+          hive version
+          \`\`\`
+
+          手动下载（离线/内网），用 SHA256SUMS 校验：
+
+          \`\`\`bash
+          curl -LO https://github.com/${REPO}/releases/download/v${VERSION}/hive-<platform>
+          curl -LO https://github.com/${REPO}/releases/download/v${VERSION}/SHA256SUMS
+          sha256sum -c SHA256SUMS --ignore-missing
+          \`\`\`
+
+          - 平台：darwin-x64 / darwin-arm64 / linux-x64 / linux-arm64 / win32-x64 / win32-arm64
+          - 离线：\`HIVE_CLI_BINARY=/path/to/hive hive version\` 直接跑本地二进制；
+            \`HIVE_CLI_BINARY_BASE\` 或 \`HIVE_CLI_MIRRORS\` 可替换下载源。
+          EOF
+
+      - name: 冒烟（本平台版本回显 + 启动器本地直跑，不依赖网络）
         env:
           VERSION: ${{ steps.v.outputs.version }}
         run: |
+          set -eu
           case "$(uname -s)-$(uname -m)" in
             Darwin-arm64)  key=darwin-arm64 ;;
             Darwin-x86_64) key=darwin-x64 ;;
@@ -131,18 +181,119 @@ jobs:
             Linux-aarch64) key=linux-arm64 ;;
             *) echo "未知宿主平台，跳过硬冒烟"; exit 0 ;;
           esac
-          ./cli/npm/binaries/$key/hive version
-          ./cli/npm/binaries/$key/hive version | grep -q "v\?${VERSION}" || {
-            echo "版本注入失败（期望 $VERSION）"; exit 1; }
-          echo "--- 启动器路径（npm bin → 平台二进制）"
-          node cli/npm/bin/hive.js version
+          binary="dist/cli-binaries/$key/hive"
+          "$binary" version
+          "$binary" version | grep -q "v\?${VERSION}" || {
+            echo "版本注入失败（期望 ${VERSION}）"; exit 1; }
+          echo "--- 启动器路径（node CLI/bin → HIVE_CLI_BINARY 本地直跑，零下载）"
+          HIVE_CLI_BINARY="$PWD/$binary" node cli/npm/bin/hive.js version | tee /tmp/hive-launcher-version.txt
+          grep -q "v\?${VERSION}" /tmp/hive-launcher-version.txt || {
+            echo "启动器冒烟失败（期望 ${VERSION}）"; exit 1; }
 
-      - name: npm pack 预检（发布前看包内容）
+      - name: npm pack 预检（必须无 binaries，只含启动器/库/README/LICENSE）
         working-directory: cli/npm
         run: |
-          npm pack --dry-run 2>&1 | tail -20
+          set -eu
+          npm pack --dry-run --json > /tmp/hive-npm-pack.json
+          node - <<'EOF'
+          const fs = require('node:fs');
+          const [info] = JSON.parse(fs.readFileSync('/tmp/hive-npm-pack.json', 'utf8'));
+          const files = info.files.map((f) => f.path);
+          const fail = (msg) => {
+            console.error(`npm pack 预检失败：${msg}`);
+            console.error(files.join('\n'));
+            process.exit(1);
+          };
+          if (files.some((p) => p.startsWith('binaries/'))) fail('包内出现 binaries/**（npm 包只应有启动器）');
+          for (const required of ['bin/hive.js', 'lib/launcher.js', 'README.md', 'LICENSE', 'package.json']) {
+            if (!files.includes(required)) fail(`缺少 ${required}`);
+          }
+          console.log(`pack 预检通过：${files.length} 个文件，无二进制`);
+          console.log(files.join('\n'));
+          EOF
 
-      - name: npm 发布（OIDC trusted publishing）
+      - name: GitHub Release（六平台二进制 + SHA256SUMS；已有则幂等校验，不覆盖）
+        if: github.event_name == 'push' || inputs.publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.v.outputs.version }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          set -eu
+          tag="v$VERSION"
+          if [ "$EVENT" != "push" ]; then
+            if ! git ls-remote --tags --exit-code origin "refs/tags/$tag" >/dev/null 2>&1; then
+              echo "dispatch 模式：远端无 tag ${tag}，跳过 GitHub Release（先 push tag 再发）"
+              exit 0
+            fi
+          fi
+          command -v gh >/dev/null 2>&1 || { echo "runner 缺少 gh CLI，无法发布 Release 资产"; exit 1; }
+          src=dist/cli-binaries
+          # bash 数组：逐项引用，避免 glob/分词引起的 shellcheck SC2086。
+          assets=(
+            "$src/hive-darwin-x64"
+            "$src/hive-darwin-arm64"
+            "$src/hive-linux-x64"
+            "$src/hive-linux-arm64"
+            "$src/hive-win32-x64.exe"
+            "$src/hive-win32-arm64.exe"
+            "$src/SHA256SUMS"
+          )
+
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "GitHub Release $tag 已存在——幂等校验（绝不 --clobber 覆盖已公布资产）"
+            tmpdir=$(mktemp -d)
+            trap 'rm -rf "$tmpdir"' EXIT
+            gh release download "$tag" --repo "$GITHUB_REPOSITORY" --dir "$tmpdir"
+            mismatch=0
+            missing_names=()
+            # 先判不一致/缺失，全部检查完再决定补传，避免「补传一半又发现不一致」。
+            for local_asset in "${assets[@]}"; do
+              name=$(basename "$local_asset")
+              if [ -f "$tmpdir/$name" ]; then
+                remote_hash=$(sha256sum "$tmpdir/$name" | cut -d' ' -f1)
+                local_hash=$(sha256sum "$local_asset" | cut -d' ' -f1)
+                if [ "$remote_hash" != "$local_hash" ]; then
+                  echo "✗ 已公布资产 $name 与本次构建不一致（remote=$remote_hash local=${local_hash}）"
+                  mismatch=1
+                else
+                  echo "✓ $name 一致"
+                fi
+              else
+                echo "↷ $name 在 Release 中缺失"
+                missing_names+=("$name")
+              fi
+            done
+            if [ "$mismatch" -ne 0 ]; then
+              echo "已公布 SHA 不重建：请 bump 版本重发，或人工核查该 Release。"; exit 1
+            fi
+            if [ "${#missing_names[@]}" -ne 0 ]; then
+              for name in "${missing_names[@]}"; do
+                echo "补传缺失资产：${name}（只增不改）"
+                gh release upload "$tag" "$src/$name" --repo "$GITHUB_REPOSITORY"
+              done
+            fi
+          else
+            echo "创建 GitHub Release $tag"
+            # `--verify-tag`：git 仓里有该 tag（push 触发时必然有）；
+            # dispatch 已在上方校验远端 tag 存在，故两种入口都满足。
+            gh release create "$tag" --repo "$GITHUB_REPOSITORY" --verify-tag \
+              --title "hive CLI v$VERSION" --notes-file "$src/release-notes.md" \
+              "${assets[@]}"
+            echo "已上传：$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json assets --jq '[.assets[].name] | join(" ")')"
+            exit 0
+          fi
+
+
+          listed=$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' | sort)
+          echo "--- Release 资产清单"; echo "$listed"
+          for name in hive-darwin-x64 hive-darwin-arm64 hive-linux-x64 hive-linux-arm64 \
+                      hive-win32-x64.exe hive-win32-arm64.exe SHA256SUMS; do
+            printf '%s\n' "$listed" | grep -qx "$name" || { echo "Release 缺资产：$name"; exit 1; }
+          done
+          echo "Release 资产完整（SHA256SUMS + 六平台二进制）"
+
+      - name: npm 发布（OIDC trusted publishing；包内只有启动器，首次运行按需下载）
         if: github.event_name == 'push' || inputs.publish
         working-directory: cli/npm
         env:
@@ -175,5 +326,6 @@ jobs:
         env:
           VERSION: ${{ steps.v.outputs.version }}
         run: |
-          echo "已发布：https://www.npmjs.com/package/fde2e-hive/v/$VERSION"
-          echo "安装：npm i -g fde2e-hive && hive version"
+          echo "GitHub Release：https://github.com/$GITHUB_REPOSITORY/releases/tag/v$VERSION"
+          echo "npm：https://www.npmjs.com/package/fde2e-hive/v/$VERSION"
+          echo "安装：npm i -g fde2e-hive && hive version（首次运行按需下载本平台二进制）"

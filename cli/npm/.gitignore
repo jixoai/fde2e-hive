@@ -1,2 +1,2 @@
-# 六平台二进制由 CI（release.yml）构建注入；仓库不存二进制。
+# 六平台二进制由 CI（release.yml）构建到 dist/cli-binaries，不进 npm 包、不入库。
 binaries/
