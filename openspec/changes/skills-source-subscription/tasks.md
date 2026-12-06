@@ -101,19 +101,21 @@
       1m→2m→…→interval 退避、连续 5 次 degraded、重启从 DB 恢复、错误脱敏；
       新增 49 例，server 455/455 + tsc 通过。**未接线**：S2/S3 摄取核、HTTP 手动触发、
       生产启动循环；S1c 尚不能勾选。
-- [ ] S2 摄取核（GitHub repo 型）：列 `<path>` 下 SKILL.md（社区 3 层规则）→ v2 锚 →
+- [x] S2 摄取核（GitHub repo 型）：列 `<path>` 下 SKILL.md（社区 3 层规则）→ v2 锚 →
       name+hash diff → 新内容建 draft（lineage.origin_peer/distilled_from/metadata.source）→
       published 内容变更生成新 draft；删除标记 `source_gone`；扫描门 critical 停留 draft
       - 验收：连续两次运行零变更；改名检测；fixture 仓真跑（网络外逻辑不 mock）
       - 前置（R2 §7.3）：**二进制安全存储**（`skill_files.content` 现为 TEXT/UTF-8 → 改
         BLOB 或编码列），否则含二进制源丢字节、跨端锚不一致；G7：仅完整成功摄取才判 gone
       - 形态（R7）：`<path>/<name>/SKILL.md` 与「根 SKILL.md 即单技能」两种都要认
-      **前置进展（2026-12-06，skills 仓 `4592b50`）**：migration id=11
-      `skill-files-binary-safe-content` 将 `skill_files.content` 改为 BLOB affinity；
-      历史 TEXT 行原样保留，新写入按「合法 UTF-8→TEXT / 其余→BLOB」；字节面 API、
-      严格 UTF-8 解码、byte 级 v2 锚与 catalog/MCP 文本分派已落地；新增 30 例，
-      server 485/485 + tsc 通过。**未接线**：S2 GitHub 摄取核、
-      `source_candidate_files`/败者内容读取；生产仍未部署。
+      **结果（2026-12-06，skills 仓 `f96ec7f`；前置 `4592b50`）**：migration id=11 字节安全存储 +
+      id=12 `source_candidate_files` + `metadata_json`；`github-client.ts`（ref 解析→commit 钉扎→
+      Tree/raw/Contents 回退，401 不转匿名、token 不入错误）；`source-github-ingest.ts`
+      （3 层规则/根单技能、v2 字节锚、name+hash diff、draft-only、完整成功才 gone、
+      rename_suspected、scanner critical 停留 draft、discover-only）；
+      `source-candidate-files-repo.ts` 字节读写。28 例，server 513/513 + tsc 通过。
+      **边界**：local HTTP fixture 验证，未连真实 GitHub；未接 S1c 调度/HTTP 触发；
+      生产未部署（DB v8）。
 - [ ] S3 摄取核（well-known / fde2e-node 型）：读 `/.well-known/skills/index.json` 或
       `sync/manifest`+`bundle`；Basic 凭据只存 secret 引用；统一换算 v2 锚
       - 验收：本地 fixture 两路径各跑通；响应/日志/DB 无明文凭据
