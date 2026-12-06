@@ -95,7 +95,12 @@
       **前置进展（2026-12-06，skills 仓 `723a878` + `94ead66`）**：R5 可复用模块已交付
       `apps/server/src/lib/source-ingest-budget.ts`（全局令牌桶/每源预算/响应分类），
       39 用例 + server 406/406 + tsc 通过；主配额 reset 优先于 Retry-After 已按 design §5.5
-      修正。**尚未接 S1c 调度器**；统一 `ingest(source)`、S2/S3 摄取核仍未开始。
+      修正。
+      **调度器外壳进展（2026-12-06，skills 仓 `b40686c`）**：`SourceSyncScheduler` +
+      store 接口/内存/SQLite 适配 + R5 budget gate 已交付；manual/auto 共用、租约单飞、
+      1m→2m→…→interval 退避、连续 5 次 degraded、重启从 DB 恢复、错误脱敏；
+      新增 49 例，server 455/455 + tsc 通过。**未接线**：S2/S3 摄取核、HTTP 手动触发、
+      生产启动循环；S1c 尚不能勾选。
 - [ ] S2 摄取核（GitHub repo 型）：列 `<path>` 下 SKILL.md（社区 3 层规则）→ v2 锚 →
       name+hash diff → 新内容建 draft（lineage.origin_peer/distilled_from/metadata.source）→
       published 内容变更生成新 draft；删除标记 `source_gone`；扫描门 critical 停留 draft
