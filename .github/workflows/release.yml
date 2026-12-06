@@ -47,7 +47,9 @@ concurrency:
 jobs:
   release:
     name: 构建六平台 → GitHub Release → 冒烟 → npm 发布（OIDC）
-    runs-on: [self-hosted, Linux, X64]
+    # 公开仓库使用 GitHub 托管 runner（public repo 免费）；self-hosted Linux 池曾因
+    # 无匹配 runner 长期 queued。构建仍是 CGO 关闭的六平台交叉编译，不依赖宿主架构。
+    runs-on: ubuntu-latest
     environment: npm-publish          # ← npm trusted publisher 绑定的 environment，删不得
     permissions:
       id-token: write                 # ← OIDC 换票必需
