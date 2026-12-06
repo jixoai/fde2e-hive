@@ -116,9 +116,16 @@
       `source-candidate-files-repo.ts` 字节读写。28 例，server 513/513 + tsc 通过。
       **边界**：local HTTP fixture 验证，未连真实 GitHub；未接 S1c 调度/HTTP 触发；
       生产未部署（DB v8）。
-- [ ] S3 摄取核（well-known / fde2e-node 型）：读 `/.well-known/skills/index.json` 或
+- [x] S3 摄取核（well-known / fde2e-node 型）：读 `/.well-known/skills/index.json` 或
       `sync/manifest`+`bundle`；Basic 凭据只存 secret 引用；统一换算 v2 锚
       - 验收：本地 fixture 两路径各跑通；响应/日志/DB 无明文凭据
+      **结果（2026-12-06，skills 仓 `fb7bc07`）**：`source-well-known-ingest.ts` /
+      `source-fde2e-node-ingest.ts` / 共享 `source-http.ts`（SSRF 字面量守卫、Basic 唯一
+      编码点、URL/secret 脱敏）/ `tarball-extract.ts`（路径/大小/文件数/炸弹守卫）/
+      `source-candidate-ingest.ts`；well-known 首建/二次/变更/gone/非法 UTF-8 拒绝；
+      fde2e-node manifest 验签三态、bundle 锚 fail-closed、撤回优先；Basic 凭据全库
+      逐表零泄漏断言。新增 39 例，server 552/552 + tsc。**未接线**：S4 供给面、
+      S1c 调度/HTTP 触发；生产未部署。
 - [ ] S4 供给面 well-known：`GET /.well-known/skills/index.json` + `/<name>/SKILL.md` +
       `/<name>/<file>`；仅 published 未撤回；files 限 UTF-8 文本且必含 SKILL.md；限速；
       Cache-Control 明确
