@@ -14,9 +14,20 @@
 
 ## G. 命令生成与覆盖
 
-- [ ] G1 OpenAPI → 资源命令生成器（参数/分页/过滤/输出），`generate --check` 漂移门
-      **现状**：P5 已交付 v1 操作投影表 + `gen --check`；OpenAPI parameters/requestBody/
-      responses 未进入生成物，参数/分页/输出仍手写。接受 v1 还是补全量生成器，见 issue #10。
+- [x] G1a OpenAPI → 操作投影表 v1（P5 已交付）：65 操作登记 `x-hive-{audience,name,destructive}`，
+      `hive gen` 生成表驱动命令表，`gen --check` 字节漂移门 + 覆盖守卫进 CI
+- [ ] G1b **OpenAPI → 资源命令全量生成**（Owner 2026-12-07 issue #10 裁决「继续补做 2」，
+      不归档本 change；完整生成参数/分页/过滤/输出，迁移现有手写命令）
+      - 生成输入：OpenAPI `parameters`（path/query：类型/必填/enum/default/min/max/描述）+
+        `requestBody` schema（对象字段→flags；嵌套/数组按 JSON flag 兜底）+ response 形态；
+      - 生成输出：cobra 命令树（资源/子命令层级）、flags、分页（`--page/--page-size/--all-pages`）、
+        过滤、输出（`--json/--yaml/--table`），危险操作确认与 `--yes` 双向对表；
+      - 迁移策略：accounts/endpoints/tokens/audit/invites/settings 等资源命令优先迁入生成器；
+        auth/config/skills download 等复杂交互保留手写并由白名单说明；迁移期手写与生成双跑对表；
+      - `gen --check` 覆盖全部生成物字节（含参数 flag），服务端新增参数未重生成即红；
+      - 验收：给某 GET 操作新增一个 query 参数 → 重跑 `hive gen` 后 CLI 自动出现对应 flag 并可透传；
+        删除/改类型/必填变化同样反映；现有 V2 E2E 53 步与覆盖守卫全绿；
+      - 现状（2026-12-07）：v1 表只覆盖命令名/audience/destructive；参数、分页、过滤、输出仍手写。
 - [x] G2a 手写：accounts(admin)/invites/tokens/audit/settings/api（现有 47/65 操作覆盖）
 - [x] G2b 管理面补齐（服务端 op 已就绪，纯 CLI）：accounts create/reset-initial-password、
       subaccounts list/create、capabilities catalog、overview、webrtc ice/usage/credentials revoke、health
