@@ -168,13 +168,40 @@
       验收）；draft/revoked 索引与文件面均 404 已断言。**R8 修复后（2026-12-07，
       hermes main `5bec01f1`）嵌套名真机已通过**（search/inspect/install/check/uninstall）。
       **未接线**：S1c 调度/HTTP 触发、生产部署（DB v8）仍待（S1c 已于同日接线，见下）。
-- [ ] S5 锚单源：文档化三套算法映射；提供三来源 → v2 换算脚本；CI 对拍向量
+- [x] S5 锚单源：文档化三套算法映射；提供三来源 → v2 换算脚本；CI 对拍向量
       - 验收：同一 fixture 三路径同 hash；截断 16hex 明确不可作跨源身份
       - 前置（R2 §7.2 方案 A）：`content_hash=v2` / `bundle_hash=m2:` 拆分 + 一次性重锚迁移
         （`manifest_version`+1、账本加 `hash_kind` 时代标注、消费端 dual-read）；
         换算脚本输入＝目录或 bundle（哈希字符串不可逆）
       - CI 向量（R2 §8）：V1 跨语言 manifest 常量（改前缀不改值）、V2 主 fixture（含二进制）、
         V3 CRLF 归一、V4 消歧（防裸拼接回退）、V5 skills.sh 官方三向量、V6 短锚不可扩展
+      **结果（2026-12-07，skills 仓 `6f0fd7c`；主体 `8576b84` + 补洞 `30080b2`，rebase 到
+      `021b8bf`）**：
+      - `tarball.ts` 双算法单源：`bundle_hash=m2:`（原 manifest 锚值不变只换前缀）/
+        `content_hash=v2:`（skills.sh 逐字节同构：UTF-8 字节序、`path\0len\0content`、
+        无 NUL 文本 CRLF→LF、二进制原样、mode 不参与）；fileset 排除面（`metadata.json`/
+        `.fde2e-install.json`/`.git`/`__pycache__`/`__pypackages__`）只属 v2，收敛在
+        `contentHashOfBytes` 算法入口（DB/摄取/目录/脚本同一口径），m2 照收；
+      - migration 13（`bundle_hash` 回填旧值、`events.hash_kind` legacy/v2、版本键 pending）
+        + migration 14（排除面修正后强制重锚一次）；启动 `makeCtx` → `ensureHashAnchors`
+        全量重算/幂等修复/形态终检，fail-closed（字节不可读、缺 SKILL.md、混合时代拒启）；
+        `manifest_version` 仅在实际变化时 +1；历史事件不回写；
+      - `scripts/hash-anchors.mjs`：dir / tar.gz bundle / skills.sh 项目锁三输入实算；
+        拒绝哈希串换算与 16hex 短锚；bundle 缺根级 SKILL.md 退出码 3；
+      - 服务面：sync manifest 两锚同出，bundle 寻址 `m2:`/裸 hex→bundle_hash、`v2:`→
+        content_hash（缓存按 bundle_hash 命名，旧缓存文件免改名）；公开卡/管理卡/MCP
+        同时暴露两锚；fde2e-node 供方协议新增可选 `bundle_hash`（双锚声明须两轴自洽）。
+      - 测试：合并后 server **689/689**（47 文件；S5 净增 88 例）+ schema 148/148 +
+        `pnpm -r run check` 3/3；V1–V6 常量全绿，新增 V7 排除面（v2 同 / m2 异）与
+        「字节入口 == 目录入口」、迁移 14 纠正存量旧口径、活体脚本证据。
+      - **v2t 裁决**：well-known 投影锚改为 v2 同族算法（文本子集输入，前缀 `v2t:`），
+        不再借用 m2 聚合；S4 已交付的 `projection_hash` 值会变——S4 未部署、无存量
+        消费端缓存，属预期内一次性变化。
+      - **部署前置（重要）**：`fde2e_skills` 旧消费端按 manifest 锚校验、裸 hex 拉 bundle，
+        新 manifest 下会全量失败；C 组 dual-read（插件）完成并发布前**不得上线 skills 生产**。
+        迁移 14 会让部署后首启做一次全量重锚，含排除文件的技能 `content_hash` 变一次
+        （消费端重拉一次），无排除文件零写入。
+
 - [ ] S6 账本/审计：新增 `source_sync`、`skill_ingest`（含 source_id、counts、error），
       append-only 触发器沿用；Hive 可投影
       - 验收：事件不可改删；失败同步有 error 记录且不阻塞下次
