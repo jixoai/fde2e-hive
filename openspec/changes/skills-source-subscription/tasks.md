@@ -126,13 +126,23 @@
       fde2e-node manifest 验签三态、bundle 锚 fail-closed、撤回优先；Basic 凭据全库
       逐表零泄漏断言。新增 39 例，server 552/552 + tsc。**未接线**：S4 供给面、
       S1c 调度/HTTP 触发；生产未部署。
-- [ ] S4 供给面 well-known：`GET /.well-known/skills/index.json` + `/<name>/SKILL.md` +
+- [x] S4 供给面 well-known：`GET /.well-known/skills/index.json` + `/<name>/SKILL.md` +
       `/<name>/<file>`；仅 published 未撤回；files 限 UTF-8 文本且必含 SKILL.md；限速；
       Cache-Control 明确
       - 验收：schema 合规；Hermes well-known 能发现并安装 ≥1 个测试技能（嵌套名依赖 R8 的 fork
         修复）；draft/revoked 不可见
       - 投影锚（R2 §7.3）：well-known 只承载文本子集，索引给独立投影锚 `v2t:`（绝不冒充完整
         `v2:`）；可选加 `version/tags/license` 字段（客户端忽略未知键）
+      **结果（2026-12-07，skills 仓 `c3c7b42`）**：`well-known-supply.ts`（纯数据面：仅
+      `status='published' AND revoked_at IS NULL`、文本子集严格 UTF-8/无 NUL/≤2MB/URL 可寻址、
+      必含 SKILL.md、`v2t:` 投影锚）+ `modules/well-known/index.ts`（索引 30/min/IP、文件
+      300/min/IP，429 带 Retry-After；`Cache-Control: public, max-age=300` + `Vary: Host` +
+      nosniff + ETag/304；路径穿越与 `%2e/%2f/%5c/%00` 双重编码拒绝；最长已发布名前缀消歧）。
+      测试 15 例，server 567/567 + `pnpm -r run check` 3/3。Hermes 真机（本地 fixture +
+      隔离 HERMES_HOME）：search/install/check/update **扁平名全链路可用**；嵌套名 install 仍
+      被 Hermes `allow_nested` 拒绝（R8 fork 未修，报错误导为 stale index——已知缺陷，不阻塞本项
+      验收）；draft/revoked 索引与文件面均 404 已断言。**未接线**：S1c 调度/HTTP 触发、生产
+      部署（DB v8）仍待。
 - [ ] S5 锚单源：文档化三套算法映射；提供三来源 → v2 换算脚本；CI 对拍向量
       - 验收：同一 fixture 三路径同 hash；截断 16hex 明确不可作跨源身份
       - 前置（R2 §7.2 方案 A）：`content_hash=v2` / `bundle_hash=m2:` 拆分 + 一次性重锚迁移
