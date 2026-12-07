@@ -86,7 +86,7 @@
       共享向量；定向测试 53/53、schema 向量 83/83、全量 server 367/367 + schema 148/148 +
       web 7/7 通过。生产未部署（DB v8）；`?source=<id>` 目前只返回候选元数据/原因，
       败者内容读取依赖 S2 的 `source_candidate_files`。
-- [ ] S1c **调度器**：manual/auto 双模式共用摄取；同源幂等锁（至多一个 running）；
+- [x] S1c **调度器**：manual/auto 双模式共用摄取；同源幂等锁（至多一个 running）；
       指数退避 1m→2m→…→interval；连续 5 次 degraded；进程重启从 DB 恢复
       - 验收：mock 时钟测退避序列；并发触发只有一个执行；重启后 next_sync_at 不丢
       - 前置（R5）：全局令牌桶（200 容量/1 token·s⁻¹，余量以响应头为准）+ 每源预算
@@ -99,8 +99,18 @@
       **调度器外壳进展（2026-12-06，skills 仓 `b40686c`）**：`SourceSyncScheduler` +
       store 接口/内存/SQLite 适配 + R5 budget gate 已交付；manual/auto 共用、租约单飞、
       1m→2m→…→interval 退避、连续 5 次 degraded、重启从 DB 恢复、错误脱敏；
-      新增 49 例，server 455/455 + tsc 通过。**未接线**：S2/S3 摄取核、HTTP 手动触发、
-      生产启动循环；S1c 尚不能勾选。
+      新增 49 例，server 455/455 + tsc 通过。
+      **接线结果（2026-12-07，skills 仓 `cc8a70f` + `021b8bf`）**：
+      `source-ingest-dispatch.ts` 三 kind 分派（github-repo/well-known/fde2e-node；
+      skills-sh/url 显式失败不假装成功），disabled/部分失败按失败退避；`auth_ref`
+      解析 `env:`/`file:`/`secret:`（GitHub PAT；fde2e-node 与私有 well-known 为 Basic，
+      `vault:` 明确未实现），服务级 `SKILLS_GITHUB_TOKEN` 兜底且 per-source 优先；
+      `POST /admin/api/sources/:id/sync`（admin Bearer；`force` 在租约内原子清零
+      退避/降级，不绕过单飞）；`index.ts` listen 后启动 auto 循环
+      （`SKILLS_SYNC_AUTO=0` 只关 auto），SIGINT/SIGTERM 幂等 stop。
+      新增 34 例，server 601/601 + `pnpm -r run check` 3/3。三条验收：退避
+      1m/2m/4m/8m/16m 封顶；并发 POST 只调用一次 ingest（恰一个 coalesced）；重启后
+      next_sync_at/failure_count 从 DB 续跑。
 - [x] S2 摄取核（GitHub repo 型）：列 `<path>` 下 SKILL.md（社区 3 层规则）→ v2 锚 →
       name+hash diff → 新内容建 draft（lineage.origin_peer/distilled_from/metadata.source）→
       published 内容变更生成新 draft；删除标记 `source_gone`；扫描门 critical 停留 draft
