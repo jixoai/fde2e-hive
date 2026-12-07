@@ -18,10 +18,24 @@
       **结论（同上报告）**：`search --source well-known` 与 `install <SKILL.md URL|well-known:…>`
       均跑通；落盘 `$HERMES_HOME/skills/<name>/`；lock `sha256:<16hex>`（本地）/`<64hex>`（scan）；
       重复安装需 `--force`（仍全量下载）；无 revision 探针。已回写 design.md §5.1 第 4 条。
-- [ ] **R8（新增，R1 结论）**：Hermes fork 最小修复——well-known 适配器 index 推导按
+- [x] **R8（新增，R1 结论）**：Hermes fork 最小修复——well-known 适配器 index 推导按
       `BASE_PATH`、放开嵌套名（目录命名策略随修复定）、二进制 guard（宁可失败不静默损坏）；
       F-xxx 标注 + rebase 上游纪律；修后供 S4 验收闭环（本项属内核修复，非新增 source id，
       与 Non-Goals 不冲突）
+      **结果（2026-12-07，hermes-agent `458e9035` + `5bec01f1`，F-028）**：
+      - index 恒按 `<origin>/.well-known/skills/index.json` 推导，技能名＝BASE_PATH 之后全部段；
+        名称逐段 `quote(segment, safe="")`；well-known 专用嵌套校验（全局 `_validate_skill_name`
+        未放宽），拒 `..`/绝对/空段/NUL/`%2F` 绕过；
+      - 二进制 guard：取原始字节 + 严格 UTF-8/NUL 解码，非法即整包失败（绝不写替换字符）；
+      - 安装目录＝`skills/<category...>/<skill>/`（末段 name、前缀 category，与 official 同语义），
+        lock/uninstall/check 往返一致；CLI 失败文案优先真实原因；
+      - `FORK-CHANGES.md` 已登记 F-028（14 处行内标记）；rebase 到 `85a1caef03` 后复测
+        `tests/tools/test_skills_hub.py + tests/hermes_cli/test_skills_hub.py` **162 passed /
+        1 skipped**，ruff 全过；
+      - **真机走查（非 mock）**：本地 S4 供给面（skills main `021b8bf`）+ Hermes 嵌套名
+        `acme/social/x-writer`：search→inspect→install→check(up_to_date)→uninstall 全通；
+        落盘与上游字节 sha256 对表一致；父目录 index 请求 **0 次**（修复前必 404）；
+        扁平名回归通过。**未随产品镜像发布**（Hermes 内核部署属后续发布）。
 - [x] R2 三套哈希锚对拍：同一 fixture 目录分别在 Skills(tarball)、Hermes(installed)、
       skills.sh(lock) 计算；输出对照表、选定口径（建议 v2:）与 CI 常量
       **结论（2026-11-14，报告 research/R2-hash-anchors.md）**：
@@ -151,8 +165,9 @@
       测试 15 例，server 567/567 + `pnpm -r run check` 3/3。Hermes 真机（本地 fixture +
       隔离 HERMES_HOME）：search/install/check/update **扁平名全链路可用**；嵌套名 install 仍
       被 Hermes `allow_nested` 拒绝（R8 fork 未修，报错误导为 stale index——已知缺陷，不阻塞本项
-      验收）；draft/revoked 索引与文件面均 404 已断言。**未接线**：S1c 调度/HTTP 触发、生产
-      部署（DB v8）仍待。
+      验收）；draft/revoked 索引与文件面均 404 已断言。**R8 修复后（2026-12-07，
+      hermes main `5bec01f1`）嵌套名真机已通过**（search/inspect/install/check/uninstall）。
+      **未接线**：S1c 调度/HTTP 触发、生产部署（DB v8）仍待（S1c 已于同日接线，见下）。
 - [ ] S5 锚单源：文档化三套算法映射；提供三来源 → v2 换算脚本；CI 对拍向量
       - 验收：同一 fixture 三路径同 hash；截断 16hex 明确不可作跨源身份
       - 前置（R2 §7.2 方案 A）：`content_hash=v2` / `bundle_hash=m2:` 拆分 + 一次性重锚迁移
