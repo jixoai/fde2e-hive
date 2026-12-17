@@ -27,18 +27,21 @@ const (
 var errAppleNotaryRejected = errors.New("Apple notarization was not accepted")
 
 var signingAliasPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
+var apkSignerSHA256Pattern = regexp.MustCompile(`(?m)^Signer(?: #[0-9]+| \([^\n]+\)) certificate SHA-256 digest: ([0-9a-fA-F]{64})\s*$`)
 
 // androidSigningBundle points only to provider-local files. The password file
 // is mode 0600, and the keystore itself is never sent to Hive or to a caller.
 type androidSigningBundle struct {
-	KeystorePath              string
-	PasswordPath              string
-	Alias                     string
-	LineagePath               string
-	ExpectedPackageID         string
-	LineageSignerKeystorePath string
-	LineageSignerPasswordPath string
-	LineageSignerAlias        string
+	KeystorePath               string
+	PasswordPath               string
+	Alias                      string
+	LineagePath                string
+	ExpectedPackageID          string
+	ExpectedFingerprint        string
+	AllowedLineageFingerprints []string
+	LineageSignerKeystorePath  string
+	LineageSignerPasswordPath  string
+	LineageSignerAlias         string
 }
 
 // createAndroidSigningBundle creates a local PKCS#12 keystore on first use.
@@ -224,16 +227,38 @@ func signAndroidArtifact(ctx context.Context, inputPath, outputPath string, bund
 	}
 	verifyCtx, verifyCancel := context.WithTimeout(ctx, androidSigningTimeout)
 	defer verifyCancel()
-	verifyArgs := []string{"verify", "--verbose", tempOutput}
+	verifyArgs := []string{"verify", "--verbose", "--print-certs", tempOutput}
 	verify := exec.CommandContext(verifyCtx, tool, verifyArgs...)
 	verify.Env = signingCommandEnvWithSecrets(environmentSecrets)
-	verify.Stdout = io.Discard
-	verify.Stderr = io.Discard
+	var verifyStdout, verifyStderr limitedBuffer
+	verifyStdout.limit = 1 << 20
+	verifyStderr.limit = 1 << 20
+	verify.Stdout = &verifyStdout
+	verify.Stderr = &verifyStderr
 	if err := verify.Run(); err != nil {
 		if errors.Is(verifyCtx.Err(), context.DeadlineExceeded) {
 			return fmt.Errorf("apksigner verification timed out")
 		}
 		return fmt.Errorf("apksigner verification failed; refusing to publish the APK")
+	}
+	verifyOutput := verifyStdout.String() + "\n" + verifyStderr.String()
+	outputSigners := apkSignerSHA256Pattern.FindAllStringSubmatch(verifyOutput, -1)
+	allowedFingerprints := map[string]struct{}{strings.ToLower(bundle.ExpectedFingerprint): {}}
+	for _, fingerprint := range bundle.AllowedLineageFingerprints {
+		allowedFingerprints[strings.ToLower(fingerprint)] = struct{}{}
+	}
+	activeSignerFound := false
+	for _, signer := range outputSigners {
+		fingerprint := strings.ToLower(signer[1])
+		if fingerprint == strings.ToLower(bundle.ExpectedFingerprint) {
+			activeSignerFound = true
+		}
+		if _, allowed := allowedFingerprints[fingerprint]; !allowed {
+			return fmt.Errorf("apksigner output includes unregistered signer %s", fingerprint)
+		}
+	}
+	if len(outputSigners) == 0 || !activeSignerFound || bundle.ExpectedFingerprint == "" {
+		return fmt.Errorf("apksigner output does not include active Hive signing key %s", strings.ToLower(bundle.ExpectedFingerprint))
 	}
 	if bundle.LineagePath != "" {
 		if err := verifyAndroidSigningLineage(ctx, bundle.LineagePath, tempOutput); err != nil {

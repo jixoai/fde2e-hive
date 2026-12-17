@@ -33,6 +33,7 @@ const (
 	serviceWSAuthInterval               = 15 * time.Second
 	serviceMaxActiveTransfers           = 256
 	serviceMaxActiveTransfersPerAccount = 16
+	serviceMaxProviderLeases            = 32
 )
 
 type serviceEvent struct {
@@ -57,26 +58,29 @@ type serviceEvent struct {
 }
 
 type serviceProviderConn struct {
-	device      string
-	conn        *websocket.Conn
-	leaseOwner  string
-	mu          sync.Mutex
-	leaseMu     sync.RWMutex
-	leaseTokens map[string]string
+	device         string
+	credentialHash string
+	conn           *websocket.Conn
+	leaseOwner     string
+	mu             sync.Mutex
+	claimMu        sync.Mutex
+	leaseMu        sync.RWMutex
+	leaseTokens    map[string]string
 }
 
 type serviceTransferPair struct {
-	id        string
-	jobID     string
-	serviceID string
-	mu        sync.Mutex
-	peers     map[string]*websocket.Conn
-	devices   map[string]struct{}
-	ready     chan struct{}
-	done      chan struct{}
-	readyOnce sync.Once
-	doneOnce  sync.Once
-	relayOnce sync.Once
+	id             string
+	jobID          string
+	serviceID      string
+	leaseTokenHash string
+	mu             sync.Mutex
+	peers          map[string]*websocket.Conn
+	devices        map[string]struct{}
+	ready          chan struct{}
+	done           chan struct{}
+	readyOnce      sync.Once
+	doneOnce       sync.Once
+	relayOnce      sync.Once
 }
 
 type serviceHub struct {
@@ -238,6 +242,12 @@ func (h *serviceHub) providerConnections(device string) []*serviceProviderConn {
 	return connections
 }
 
+func (h *serviceHub) clearLeaseToken(deviceID, jobID string) {
+	for _, provider := range h.providerConnections(deviceID) {
+		provider.clearLeaseToken(jobID)
+	}
+}
+
 func (h *serviceHub) publishToProvider(conn *serviceProviderConn, event serviceEvent) error {
 	data, err := json.Marshal(event)
 	if err != nil {
@@ -261,6 +271,18 @@ func (conn *serviceProviderConn) setLeaseToken(jobID, token string) {
 		conn.leaseTokens = make(map[string]string)
 	}
 	conn.leaseTokens[jobID] = token
+	conn.leaseMu.Unlock()
+}
+
+func (conn *serviceProviderConn) hasLeaseCapacity() bool {
+	conn.leaseMu.RLock()
+	defer conn.leaseMu.RUnlock()
+	return len(conn.leaseTokens) < serviceMaxProviderLeases
+}
+
+func (conn *serviceProviderConn) clearLeaseToken(jobID string) {
+	conn.leaseMu.Lock()
+	delete(conn.leaseTokens, jobID)
 	conn.leaseMu.Unlock()
 }
 
@@ -357,14 +379,15 @@ type serviceP2PComplete struct {
 }
 
 type serviceTransferAccess struct {
-	JobID        string
-	ServiceID    string
-	Direction    string
-	CallerID     string
-	ProviderID   string
-	SourceSide   string
-	Expected     int64
-	ExpectedHash string
+	JobID          string
+	ServiceID      string
+	Direction      string
+	CallerID       string
+	ProviderID     string
+	SourceSide     string
+	Expected       int64
+	ExpectedHash   string
+	LeaseTokenHash string
 }
 
 type serviceTransferVerifier struct {
@@ -409,10 +432,23 @@ func (v *serviceTransferVerifier) Complete() bool {
 }
 
 func (s *serviceAPI) expireJobs(ctx context.Context) error {
-	_, err := s.pool.Exec(ctx, `UPDATE service_jobs SET state='failed',failure='timeout',finished_at=now(),
-		execution_lease_hash=NULL,execution_lease_owner_hash=NULL,execution_lease_expires_at=NULL
-		WHERE finished_at IS NULL AND expires_at<=now()`)
+	_, err := s.expireJobsBatch(ctx)
 	return err
+}
+
+func (s *serviceAPI) expireJobsBatch(ctx context.Context) (int64, error) {
+	tag, err := s.pool.Exec(ctx, `WITH expired AS (
+		SELECT id FROM service_jobs
+		WHERE finished_at IS NULL AND expires_at<=now()
+		ORDER BY expires_at,id LIMIT 100 FOR UPDATE SKIP LOCKED
+	)
+	UPDATE service_jobs j SET state='failed',failure='timeout',finished_at=now(),
+		execution_lease_hash=NULL,execution_lease_owner_hash=NULL,execution_lease_expires_at=NULL
+	FROM expired WHERE j.id=expired.id AND j.finished_at IS NULL`)
+	if err != nil {
+		return 0, err
+	}
+	return tag.RowsAffected(), nil
 }
 
 func (s *serviceAPI) listen(ctx context.Context, in *serviceListenEventInput) (*serviceWSOutput, error) {
@@ -422,11 +458,11 @@ func (s *serviceAPI) listen(ctx context.Context, in *serviceListenEventInput) (*
 	}
 	return &serviceWSOutput{Body: func(hctx huma.Context) {
 		req, writer := humachi.Unwrap(hctx)
-		s.listenProvider(hctx.Context(), writer, req, actor)
+		s.listenProvider(hctx.Context(), writer, req, actor, hashSecret(in.DeviceSecret))
 	}}, nil
 }
 
-func (s *serviceAPI) listenProvider(ctx context.Context, writer http.ResponseWriter, req *http.Request, actor serviceActor) {
+func (s *serviceAPI) listenProvider(ctx context.Context, writer http.ResponseWriter, req *http.Request, actor serviceActor, credentialHash string) {
 	conn, err := websocket.Accept(writer, req, nil)
 	if err != nil {
 		return
@@ -438,8 +474,12 @@ func (s *serviceAPI) listenProvider(ctx context.Context, writer http.ResponseWri
 		_ = conn.Close(websocket.StatusInternalError, "could not create execution lease owner")
 		return
 	}
-	provider := &serviceProviderConn{device: actor.device, conn: conn, leaseOwner: leaseOwner, leaseTokens: make(map[string]string)}
-	s.hub.addProvider(provider)
+	provider := &serviceProviderConn{device: actor.device, credentialHash: credentialHash, conn: conn, leaseOwner: leaseOwner, leaseTokens: make(map[string]string)}
+	if err := s.registerServiceProvider(ctx, provider); err != nil {
+		s.logger.Warn("private service: provider registration rejected", "device_id", actor.device, "error", err)
+		_ = conn.Close(websocket.StatusPolicyViolation, "provider device is no longer authorized")
+		return
+	}
 	defer s.hub.removeProvider(provider)
 	_, _ = s.pool.Exec(ctx, `UPDATE service_devices SET last_seen_at=now() WHERE id=$1 AND revoked_at IS NULL`, actor.device)
 
@@ -477,17 +517,37 @@ func (s *serviceAPI) listenProvider(ctx context.Context, writer http.ResponseWri
 			if _, err := s.pool.Exec(ctx, `UPDATE service_devices SET last_seen_at=now() WHERE id=$1 AND revoked_at IS NULL`, actor.device); err != nil {
 				return
 			}
-			if err := s.renewServiceLeases(ctx, actor.device, provider.leaseOwner); err != nil {
+			if err := s.renewServiceLeases(ctx, provider); err != nil {
 				s.logger.Warn("private service: renew execution leases", "error", err)
 				return
 			}
 			if err := s.publishPendingJobs(ctx, provider); err != nil {
 				s.logger.Warn("private service: replay pending jobs", "error", err)
 			}
+			if err := s.publishPendingDownloads(ctx, provider); err != nil {
+				s.logger.Warn("private service: replay pending downloads", "error", err)
+			}
 		case <-ctx.Done():
 			return
 		}
 	}
+}
+
+func (s *serviceAPI) registerServiceProvider(ctx context.Context, provider *serviceProviderConn) error {
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		var deviceID string
+		if err := tx.QueryRow(ctx, `SELECT id::text FROM service_devices
+			WHERE id=$1 AND revoked_at IS NULL AND
+			((secret_hash=$2 AND secret_expires_at>now()) OR
+			 (previous_secret_hash=$2 AND previous_secret_expires_at>now()))
+			FOR SHARE`, provider.device, provider.credentialHash).Scan(&deviceID); err != nil {
+			return err
+		}
+		// Keep the shared device lock until the in-memory provider entry exists.
+		// Device revocation takes FOR UPDATE before removing provider entries.
+		s.hub.addProvider(provider)
+		return nil
+	})
 }
 
 const serviceExecutionLeaseDuration = 90 * time.Second
@@ -502,7 +562,7 @@ func (s *serviceAPI) publishPendingJobs(ctx context.Context, provider *servicePr
 		LEFT JOIN service_transfers t ON t.job_id=j.id AND t.direction='upload'
 		WHERE p.provider_id=$1 AND p.removed_at IS NULL AND j.state IN ('uploading','running')
 		AND j.expires_at>now()
-		ORDER BY j.created_at`, provider.device)
+		ORDER BY j.created_at LIMIT $2`, provider.device, serviceMaxProviderLeases)
 	if err != nil {
 		return err
 	}
@@ -529,11 +589,17 @@ func (s *serviceAPI) publishPendingJobs(ctx context.Context, provider *servicePr
 }
 
 func (s *serviceAPI) claimAndPublishJob(ctx context.Context, provider *serviceProviderConn, jobID string) (bool, error) {
+	provider.claimMu.Lock()
+	defer provider.claimMu.Unlock()
+	if !provider.hasLeaseCapacity() {
+		return false, nil
+	}
 	event, claimed, err := s.claimProviderJob(ctx, provider, jobID)
 	if err != nil || !claimed {
 		return false, err
 	}
 	if err := s.hub.publishToProvider(provider, *event); err != nil {
+		provider.clearLeaseToken(event.JobID)
 		releaseCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()
 		_, _ = s.pool.Exec(releaseCtx, `UPDATE service_jobs SET execution_lease_hash=NULL,execution_lease_owner_hash=NULL,execution_lease_expires_at=NULL
@@ -578,6 +644,7 @@ func (s *serviceAPI) publishLeasedJobEvent(ctx context.Context, providerID strin
 		if err != nil {
 			s.logger.Warn("private service: verify execution lease", "job_id", event.JobID, "error", err)
 		}
+		provider.clearLeaseToken(event.JobID)
 	}
 }
 
@@ -614,6 +681,29 @@ func (s *serviceAPI) claimProviderJob(ctx context.Context, provider *serviceProv
 	}
 	var event serviceEvent
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		if err := lockServiceDevices(ctx, tx, provider.device); err != nil {
+			if isNoRows(err) {
+				return nil
+			}
+			return err
+		}
+		var serviceID string
+		if err := tx.QueryRow(ctx, `SELECT p.id::text FROM service_jobs j
+			JOIN private_services p ON p.id=j.service_id
+			WHERE j.id=$1 AND p.provider_id=$2 AND p.removed_at IS NULL`, jobID, provider.device).Scan(&serviceID); err != nil {
+			if isNoRows(err) {
+				return nil
+			}
+			return err
+		}
+		var lockedService string
+		if err := tx.QueryRow(ctx, `SELECT id::text FROM private_services
+			WHERE id=$1 AND provider_id=$2 AND removed_at IS NULL FOR SHARE`, serviceID, provider.device).Scan(&lockedService); err != nil {
+			if isNoRows(err) {
+				return nil
+			}
+			return err
+		}
 		var state string
 		var encryptedArgs []byte
 		var uploadComplete bool
@@ -672,25 +762,82 @@ func (s *serviceAPI) claimProviderJob(ctx context.Context, provider *serviceProv
 	return &event, true, nil
 }
 
-func (s *serviceAPI) renewServiceLeases(ctx context.Context, deviceID, owner string) error {
-	_, err := s.pool.Exec(ctx, `UPDATE service_jobs j SET execution_lease_expires_at=now()+($3 * interval '1 second')
+func (s *serviceAPI) providerCredentialValid(ctx context.Context, provider *serviceProviderConn) (bool, error) {
+	var valid bool
+	err := s.pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM service_devices
+		WHERE id=$1 AND revoked_at IS NULL AND
+		((secret_hash=$2 AND secret_expires_at>now()) OR
+		 (previous_secret_hash=$2 AND previous_secret_expires_at>now())))`,
+		provider.device, provider.credentialHash).Scan(&valid)
+	return valid, err
+}
+
+func (s *serviceAPI) renewServiceLeases(ctx context.Context, provider *serviceProviderConn) error {
+	valid, err := s.providerCredentialValid(ctx, provider)
+	if err != nil {
+		return err
+	}
+	if !valid {
+		return fmt.Errorf("provider device was revoked or its credential expired")
+	}
+	_, err = s.pool.Exec(ctx, `UPDATE service_jobs j SET execution_lease_expires_at=now()+($3 * interval '1 second')
 		WHERE j.execution_lease_owner_hash=$1 AND j.execution_lease_expires_at>now()
 		AND j.state IN ('uploading','running') AND j.finished_at IS NULL AND j.expires_at>now()
 		AND EXISTS(SELECT 1 FROM private_services p JOIN service_devices d ON d.id=p.provider_id
 			WHERE p.id=j.service_id AND p.provider_id=$2 AND p.removed_at IS NULL AND d.revoked_at IS NULL)`,
-		hashServiceLeaseToken(owner), deviceID, serviceExecutionLeaseDuration.Seconds())
-	return err
+		hashServiceLeaseToken(provider.leaseOwner), provider.device, serviceExecutionLeaseDuration.Seconds())
+	if err != nil {
+		return err
+	}
+	rows, err := s.pool.Query(ctx, `SELECT j.id::text FROM service_jobs j
+		JOIN private_services p ON p.id=j.service_id
+		WHERE j.execution_lease_owner_hash=$1 AND j.execution_lease_expires_at>now()
+		AND j.state IN ('uploading','running') AND j.finished_at IS NULL AND j.expires_at>now()
+		AND p.provider_id=$2 AND p.removed_at IS NULL`, hashServiceLeaseToken(provider.leaseOwner), provider.device)
+	if err != nil {
+		return err
+	}
+	active := make(map[string]struct{}, serviceMaxProviderLeases)
+	for rows.Next() {
+		var jobID string
+		if err := rows.Scan(&jobID); err != nil {
+			rows.Close()
+			return err
+		}
+		active[jobID] = struct{}{}
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	rows.Close()
+	provider.leaseMu.Lock()
+	for jobID := range provider.leaseTokens {
+		if _, ok := active[jobID]; !ok {
+			delete(provider.leaseTokens, jobID)
+		}
+	}
+	provider.leaseMu.Unlock()
+	return nil
 }
 
 func (s *serviceAPI) publishPendingDownloads(ctx context.Context, provider *serviceProviderConn) error {
-	rows, err := s.pool.Query(ctx, `SELECT t.id::text,j.id::text
+	rows, err := s.pool.Query(ctx, `WITH due AS (
+		SELECT t.id,t.job_id
 		FROM service_transfers t JOIN service_jobs j ON j.id=t.job_id
 		JOIN private_services p ON p.id=j.service_id
 		JOIN service_devices requester ON requester.id=t.requester_id AND requester.revoked_at IS NULL
-	WHERE p.provider_id=$1 AND p.removed_at IS NULL AND j.state='succeeded'
+		WHERE p.provider_id=$1 AND p.removed_at IS NULL AND j.state='succeeded'
 		AND j.expires_at>now() AND t.direction='download' AND t.completed_at IS NULL AND t.failure=''
+		AND (t.started_at IS NULL OR t.started_at<now()-interval '2 minutes')
 		AND (requester.id::text=ANY(p.allowed_devices) OR p.provider_id=requester.id)
-		ORDER BY t.created_at`, provider.device)
+		ORDER BY t.created_at LIMIT 32 FOR UPDATE OF t SKIP LOCKED
+	), marked AS (
+		UPDATE service_transfers t SET started_at=now()
+		FROM due WHERE t.id=due.id
+		RETURNING t.id::text AS transfer_id,t.job_id
+	)
+	SELECT marked.transfer_id,marked.job_id::text FROM marked ORDER BY marked.job_id`, provider.device)
 	if err != nil {
 		return err
 	}
@@ -737,7 +884,8 @@ func (s *serviceAPI) transfer(ctx context.Context, in *serviceTransferInput) (*s
 			($3='caller' AND ((t.direction='upload' AND d.id=j.caller_id) OR
 				(t.direction='download' AND t.requester_id=d.id
 				AND (d.id::text=ANY(p.allowed_devices) OR p.provider_id=d.id)))))
-		AND t.completed_at IS NULL AND (t.failure='' OR ($4='ws' AND t.failure IN ('peer_timeout','p2p_timeout','signaling_disconnected','invalid_signal','unsupported_signal'))) AND j.expires_at>now()`, in.ID, actor.device, in.Side, in.Transport).Scan(
+		AND t.completed_at IS NULL AND (t.failure='' OR ($4='ws' AND t.failure IN ('peer_timeout','p2p_timeout','signaling_disconnected','invalid_signal','unsupported_signal'))) AND j.expires_at>now()
+		FOR SHARE OF t,j,p,d,provider_device`, in.ID, actor.device, in.Side, in.Transport).Scan(
 		&access.JobID, &access.ServiceID, &access.Direction, &access.CallerID, &access.ProviderID, &access.Expected, &access.ExpectedHash)
 	if err != nil {
 		if isNoRows(err) {
@@ -769,6 +917,7 @@ func (s *serviceAPI) transfer(ctx context.Context, in *serviceTransferInput) (*s
 		if !leaseValid {
 			return nil, conflictError("上传传输的执行租约已失效或不匹配")
 		}
+		access.LeaseTokenHash = hashServiceLeaseToken(in.LeaseToken)
 	}
 	if !s.hub.reserveTransfer(in.ID, actor.account) {
 		return nil, apierr.New(http.StatusTooManyRequests, apierr.CodeRateLimited, "当前设备服务传输连接数已达上限，请稍后重试")
@@ -800,11 +949,37 @@ func (s *serviceAPI) openTransfer(ctx context.Context, writer http.ResponseWrite
 		_ = conn.Close(websocket.StatusPolicyViolation, "duplicate peer")
 		return
 	}
+	if side == "provider" && access.Direction == "upload" {
+		pair.mu.Lock()
+		pair.leaseTokenHash = access.LeaseTokenHash
+		pair.mu.Unlock()
+	}
 	defer s.hub.leaveTransfer(pair)
+	if !s.serviceTransferPeersAuthorized(ctx, transferID, access) {
+		s.hub.leaveTransfer(pair)
+		_ = conn.Close(websocket.StatusPolicyViolation, "transfer is no longer authorized")
+		return
+	}
 	timer := time.NewTimer(servicePairTimeout)
 	defer timer.Stop()
 	select {
 	case <-pair.ready:
+		pair.mu.Lock()
+		access.LeaseTokenHash = pair.leaseTokenHash
+		pair.mu.Unlock()
+		// P2P failure writes a recoverable transfer failure before notifying
+		// both peers. A second peer may still be waking from pair.ready at that
+		// moment, so its post-ready check must not turn a valid fallback into a
+		// terminal job failure. Device revocation still closes the registered
+		// pair, and each peer was checked after joining above.
+		if transport != "p2p" && !s.serviceTransferPeersAuthorized(ctx, transferID, access) {
+			s.failTransfer(ctx, transferID, access, 0, "unavailable")
+			s.hub.leaveTransfer(pair)
+			for _, peer := range pair.peers {
+				_ = peer.CloseNow()
+			}
+			return
+		}
 		pair.relayOnce.Do(func() {
 			if transport == "p2p" {
 				go s.relayServiceP2PSignals(ctx, transferID, pair, access)
@@ -833,14 +1008,6 @@ func (s *serviceAPI) openTransfer(ctx context.Context, writer http.ResponseWrite
 	case <-ctx.Done():
 		return
 	}
-	if !s.serviceTransferPeersAuthorized(ctx, transferID, access) {
-		s.failTransfer(ctx, transferID, access, 0, "signaling_disconnected")
-		s.hub.leaveTransfer(pair)
-		for _, peer := range pair.peers {
-			_ = peer.CloseNow()
-		}
-		return
-	}
 	select {
 	case <-pair.done:
 	case <-ctx.Done():
@@ -849,6 +1016,24 @@ func (s *serviceAPI) openTransfer(ctx context.Context, writer http.ResponseWrite
 
 func (s *serviceAPI) transferStillAuthorized(ctx context.Context, transferID string, access serviceTransferAccess) bool {
 	return s.serviceTransferPeersAuthorized(ctx, transferID, access)
+}
+
+func (s *serviceAPI) serviceTransferHasRecoverableP2PFailure(ctx context.Context, transferID string, access serviceTransferAccess) bool {
+	var recoverable bool
+	err := s.pool.QueryRow(ctx, `SELECT EXISTS(
+		SELECT 1 FROM service_transfers t
+		JOIN service_jobs j ON j.id=t.job_id
+		JOIN private_services p ON p.id=j.service_id
+		JOIN service_devices caller ON caller.id=j.caller_id
+		JOIN service_devices provider ON provider.id=p.provider_id
+		WHERE t.id=$1 AND j.id=$2 AND p.id=$3 AND t.direction='upload'
+		AND caller.id=$4 AND provider.id=$5
+		AND caller.account_id=j.account_id AND caller.group_name=j.group_name AND caller.revoked_at IS NULL
+		AND provider.revoked_at IS NULL AND p.removed_at IS NULL
+		AND j.state='uploading' AND j.finished_at IS NULL AND j.expires_at>now()
+		AND t.completed_at IS NULL AND t.failure IN ('peer_timeout','p2p_timeout','signaling_disconnected','invalid_signal','unsupported_signal')
+	)`, transferID, access.JobID, access.ServiceID, access.CallerID, access.ProviderID).Scan(&recoverable)
+	return err == nil && recoverable
 }
 
 func (s *serviceAPI) completeServiceTransfer(ctx context.Context, transferID string, access serviceTransferAccess, transport string, bytes int64) (bool, error) {
@@ -881,8 +1066,11 @@ func (s *serviceAPI) completeServiceTransfer(ctx context.Context, transferID str
 			WHERE t.id=$1 AND j.id=$2 AND j.service_id=$3
 			AND ((t.direction='upload' AND j.caller_id=$4) OR (t.direction='download' AND t.requester_id=$4))
 			AND t.direction=$5 AND t.expected_bytes=$6 AND t.completed_at IS NULL AND t.failure='' AND j.expires_at>now()
+			AND ($7='' OR EXISTS(SELECT 1 FROM service_jobs leased WHERE leased.id=j.id
+				AND leased.execution_lease_hash=$7 AND leased.execution_lease_expires_at>now()
+				AND leased.finished_at IS NULL AND leased.state='uploading'))
 			AND ((t.direction='upload' AND j.state='uploading') OR (t.direction='download' AND j.state='succeeded'))
-			FOR UPDATE OF t,j`, transferID, access.JobID, access.ServiceID, access.CallerID, access.Direction, bytes).Scan(&lockedTransfer); err != nil {
+			FOR UPDATE OF t,j`, transferID, access.JobID, access.ServiceID, access.CallerID, access.Direction, bytes, access.LeaseTokenHash).Scan(&lockedTransfer); err != nil {
 			if isNoRows(err) {
 				return nil
 			}
@@ -903,8 +1091,15 @@ func (s *serviceAPI) completeServiceTransfer(ctx context.Context, transferID str
 
 func (s *serviceAPI) serviceTransferPeersAuthorized(ctx context.Context, transferID string, access serviceTransferAccess) bool {
 	var authorized bool
-	err := s.pool.QueryRow(ctx, `SELECT EXISTS(
-		SELECT 1 FROM service_transfers t
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		if err := lockServiceDevices(ctx, tx, access.CallerID, access.ProviderID); err != nil {
+			if isNoRows(err) {
+				return nil
+			}
+			return err
+		}
+		var transfer string
+		err := tx.QueryRow(ctx, `SELECT t.id::text FROM service_transfers t
 		JOIN service_jobs j ON j.id=t.job_id
 		JOIN private_services p ON p.id=j.service_id
 		JOIN service_devices caller ON caller.id=CASE WHEN t.direction='download' THEN t.requester_id ELSE j.caller_id END
@@ -914,8 +1109,20 @@ func (s *serviceAPI) serviceTransferPeersAuthorized(ctx context.Context, transfe
 		AND (t.direction='upload' OR caller.id::text=ANY(p.allowed_devices) OR p.provider_id=caller.id)
 		AND provider.revoked_at IS NULL AND p.removed_at IS NULL
 		AND j.expires_at>now() AND t.completed_at IS NULL AND t.failure=''
+		AND ($6='' OR EXISTS(SELECT 1 FROM service_jobs leased WHERE leased.id=j.id
+			AND leased.execution_lease_hash=$6 AND leased.execution_lease_expires_at>now()
+			AND leased.finished_at IS NULL AND leased.state='uploading'))
 		AND ((t.direction='upload' AND j.state='uploading') OR (t.direction='download' AND j.state='succeeded'))
-	)`, transferID, access.JobID, access.CallerID, access.ProviderID, access.ServiceID).Scan(&authorized)
+		FOR SHARE OF t,j,p,caller,provider`, transferID, access.JobID, access.CallerID, access.ProviderID, access.ServiceID, access.LeaseTokenHash).Scan(&transfer)
+		if isNoRows(err) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		authorized = true
+		return nil
+	})
 	return err == nil && authorized
 }
 
@@ -1100,6 +1307,9 @@ func (s *serviceAPI) relayServiceP2PSignals(ctx context.Context, transferID stri
 				return
 			}
 			if !s.transferStillAuthorized(ctx, transferID, access) {
+				if s.serviceTransferHasRecoverableP2PFailure(ctx, transferID, access) {
+					return
+				}
 				fallback("unavailable")
 				return
 			}

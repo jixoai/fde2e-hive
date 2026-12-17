@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -21,11 +22,12 @@ import (
 // home directory. The server sees neither the executable argv nor device
 // secrets after the one-time bind response.
 type localServiceDevice struct {
-	ID     string `json:"id"`
-	Name   string `json:"name"`
-	Group  string `json:"group"`
-	Secret string `json:"secret"`
-	Origin string `json:"origin"`
+	ID                    string `json:"id"`
+	Name                  string `json:"name"`
+	Group                 string `json:"group"`
+	Secret                string `json:"secret"`
+	CredentialRotationKey string `json:"credentialRotationKey,omitempty"`
+	Origin                string `json:"origin"`
 }
 
 type localServiceDefinition struct {
@@ -41,6 +43,7 @@ type localServiceDefinition struct {
 	AndroidPackageID          string   `json:"androidPackageId,omitempty"`
 	SigningKeyRotationPending bool     `json:"signingKeyRotationPending,omitempty"`
 	Command                   []string `json:"command,omitempty"`
+	WorkingDirectory          string   `json:"workingDirectory,omitempty"`
 	// These fields contain runtime-resolved local signing identities and are
 	// intentionally excluded from the on-disk service definition.
 	AndroidBundle *androidSigningBundle `json:"-"`
@@ -92,7 +95,7 @@ func newDeviceCommand(a *App) *cobra.Command {
 		Use:   "device",
 		Short: "管理本组内部服务设备",
 	}
-	command.AddCommand(newDeviceBindCommand(a), newDeviceListCommand(a), newDeviceRevokeCommand(a))
+	command.AddCommand(newDeviceBindCommand(a), newDeviceListCommand(a), newDeviceCredentialRotateCommand(a), newDeviceRevokeCommand(a))
 	return command
 }
 
@@ -188,6 +191,82 @@ func newDeviceListCommand(a *App) *cobra.Command {
 	}
 }
 
+func newDeviceCredentialRotateCommand(a *App) *cobra.Command {
+	var yes bool
+	command := &cobra.Command{
+		Use:   "rotate-credential <device-id>",
+		Short: "轮换设备凭据并更新本机安全存储",
+		Args:  exactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			id := strings.TrimSpace(args[0])
+			if !signingKeyIDPattern.MatchString(id) {
+				return newUsageError("device id 必须是 UUID")
+			}
+			if err := a.confirmDestructive("轮换设备 "+id+" 的服务凭据", yes); err != nil {
+				return err
+			}
+			auth, err := a.requireAuth()
+			if err != nil {
+				return err
+			}
+			devicePath, err := privateServiceFile(a, auth.Resolved.Profile, "devices", id)
+			if err != nil {
+				return err
+			}
+			device, err := readLocalDevice(devicePath)
+			if err != nil {
+				return newCLIError("读取设备本地凭据失败：" + err.Error())
+			}
+			if device.ID != id || strings.TrimRight(device.Origin, "/") != strings.TrimRight(auth.Resolved.Origin, "/") {
+				return newCLIError("本地设备凭据与目标设备或 Hive origin 不匹配")
+			}
+			if auth.Client.DryRun {
+				return nil
+			}
+			if device.CredentialRotationKey == "" {
+				var keyBytes [32]byte
+				if _, err := rand.Read(keyBytes[:]); err != nil {
+					return newCLIError("无法生成设备凭据轮换重试键：" + err.Error())
+				}
+				device.CredentialRotationKey = base64.RawURLEncoding.EncodeToString(keyBytes[:])
+				for i := range keyBytes {
+					keyBytes[i] = 0
+				}
+				if err := writePrivateJSON(devicePath, device); err != nil {
+					return newCLIError("无法安全保存凭据轮换重试状态；Hive 尚未收到轮换请求：" + err.Error())
+				}
+			}
+			headers := http.Header{"Idempotency-Key": []string{device.CredentialRotationKey}}
+			value, err := callAPIWithHeaders(cmd, auth.Client, http.MethodPost, "/api/devices/"+url.PathEscape(id)+"/rotate-secret", map[string]any{}, headers)
+			if err != nil {
+				return newCLIError("设备凭据轮换结果未确认；本地已保存同一重试键。检查网络后再次运行该命令可安全取回同一凭据：" + err.Error())
+			}
+			response := objectOf(value)
+			remoteDevice := objectOf(response["device"])
+			secret, _ := response["secret"].(string)
+			if output.Field(remoteDevice, "id") != id || secret == "" {
+				return newCLIError("Hive 已可能轮换凭据，但响应不完整；本地保留了同一重试键，再次运行该命令可安全取回同一凭据。")
+			}
+			device.Secret = secret
+			device.CredentialRotationKey = ""
+			if err := writePrivateJSON(devicePath, device); err != nil {
+				return newCLIError("Hive 已轮换凭据，但新凭据未能安全保存；本地仍保留同一重试键，再次运行该命令可安全重取凭据：" + err.Error())
+			}
+			return a.renderValue(auth.Resolved, map[string]any{
+				"deviceId": id, "credentialStored": true,
+				"secretExpiresAt": remoteDevice["secretExpiresAt"], "previousSecretExpiresAt": remoteDevice["previousSecretExpiresAt"],
+			}, "table", func() error {
+				return writeDetailTable(a.Out, [][2]string{
+					{"DEVICE", id}, {"CREDENTIAL", "rotated and stored locally (0600)"},
+					{"EXPIRES", output.Field(remoteDevice, "secretExpiresAt")},
+				})
+			})
+		},
+	}
+	command.Flags().BoolVar(&yes, "yes", false, "确认轮换设备凭据")
+	return command
+}
+
 func newDeviceRevokeCommand(a *App) *cobra.Command {
 	var yes bool
 	command := &cobra.Command{
@@ -279,11 +358,16 @@ func newServiceAddCommand(a *App) *cobra.Command {
 				return newUsageError("--preset 只能是 command、android-sign、apple-sign 或 apple-notarize")
 			}
 			var argv []string
+			workingDirectory := ""
 			var err error
 			if preset == "command" {
 				argv, err = parseLocalCommand(args[1:])
 				if err != nil {
 					return err
+				}
+				workingDirectory, err = serviceWorkingDirectoryAtRegistration()
+				if err != nil {
+					return newUsageError("无法安全确定提供端工作目录：" + err.Error())
 				}
 			}
 			if preset != "command" && !signingKeyIDPattern.MatchString(strings.TrimSpace(signingKeyID)) {
@@ -362,7 +446,8 @@ func newServiceAddCommand(a *App) *cobra.Command {
 			}
 			definition := localServiceDefinition{
 				ID: id, Name: name, Group: group, Preset: preset, DeviceID: device.ID,
-				SigningKeyID: strings.TrimSpace(signingKeyID), AndroidPackageID: androidPackageID, Command: argv, Origin: auth.Resolved.Origin,
+				SigningKeyID: strings.TrimSpace(signingKeyID), AndroidPackageID: androidPackageID, Command: argv,
+				WorkingDirectory: workingDirectory, Origin: auth.Resolved.Origin,
 			}
 			err = writePrivateJSON(servicePath, definition)
 			if err != nil {
@@ -559,6 +644,73 @@ func privateServiceFile(a *App, profile, category, id string) (string, error) {
 		return "", err
 	}
 	return filepath.Join(directory, id+".json"), nil
+}
+
+func serviceWorkingDirectoryAtRegistration() (string, error) {
+	workingDirectory, err := os.Getwd()
+	if err != nil {
+		return "", err
+	}
+	abs, err := filepath.Abs(workingDirectory)
+	if err != nil {
+		return "", err
+	}
+	resolved, err := filepath.EvalSymlinks(abs)
+	if err != nil {
+		return "", err
+	}
+	if err := validateServiceWorkingDirectoryPath(resolved); err != nil {
+		return "", err
+	}
+	return resolved, nil
+}
+
+func validateServiceWorkingDirectoryPath(path string) error {
+	if !filepath.IsAbs(path) || filepath.Clean(path) != path {
+		return fmt.Errorf("工作目录必须是规范化的绝对路径")
+	}
+	resolved, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return fmt.Errorf("工作目录无法解析：%w", err)
+	}
+	if filepath.Clean(resolved) != path {
+		return fmt.Errorf("工作目录路径含符号链接")
+	}
+	if err := rejectServiceWorkingDirectorySymlinkComponents(path); err != nil {
+		return err
+	}
+	info, err := os.Lstat(path)
+	if err != nil {
+		return err
+	}
+	if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+		return fmt.Errorf("工作目录必须是普通目录，且不能是符号链接")
+	}
+	return nil
+}
+
+func rejectServiceWorkingDirectorySymlinkComponents(path string) error {
+	volume := filepath.VolumeName(path)
+	remainder := strings.TrimPrefix(path, volume)
+	current := volume
+	if strings.HasPrefix(remainder, string(filepath.Separator)) {
+		current += string(filepath.Separator)
+		remainder = strings.TrimLeft(remainder, string(filepath.Separator))
+	}
+	for _, component := range strings.Split(remainder, string(filepath.Separator)) {
+		if component == "" || component == "." {
+			continue
+		}
+		current = filepath.Join(current, component)
+		info, err := os.Lstat(current)
+		if err != nil {
+			return err
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("工作目录路径组件 %q 是符号链接", current)
+		}
+	}
+	return nil
 }
 
 func writePrivateJSON(path string, value any) error {

@@ -91,6 +91,15 @@ func (s *serviceAPI) addSigningKey(ctx context.Context, in *serviceSigningKeyInp
 		if err := lockServiceDevices(ctx, tx, actor.device); err != nil {
 			return "", err
 		}
+		var duplicateFingerprint bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM service_signing_keys
+			WHERE account_id=$1 AND group_name=$2 AND provider_id=$3 AND fingerprint=$4 AND revoked_at IS NULL)`,
+			actor.account, actor.group, actor.device, b.Fingerprint).Scan(&duplicateFingerprint); err != nil {
+			return "", err
+		}
+		if duplicateFingerprint {
+			return "", conflictError("提供端已经登记此证书指纹")
+		}
 		key := &out.Body
 		err := tx.QueryRow(ctx, `INSERT INTO service_signing_keys(account_id,group_name,provider_id,name,kind,fingerprint_algorithm,fingerprint,valid_until,notarization_configured)
 			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
@@ -100,6 +109,9 @@ func (s *serviceAPI) addSigningKey(ctx context.Context, in *serviceSigningKeyInp
 		return key.ID, err
 	})
 	if err != nil {
+		if _, duplicate := uniqueViolation(err); duplicate {
+			return nil, conflictError("提供端已登记此证书指纹或密钥名称")
+		}
 		return nil, err
 	}
 	return &out, nil
@@ -285,7 +297,7 @@ func (s *serviceAPI) rotateServiceKey(ctx context.Context, in *serviceSigningKey
 					return "", validationError("Android lineage key IDs 必须唯一且不能包含新密钥", "body.androidLineageKeyIds")
 				}
 				seen[strings.ToLower(id)] = true
-				if err := validateServiceSigningKey(ctx, tx, actor, preset, id); err != nil {
+				if err := validateHistoricalAndroidSigningKey(ctx, tx, actor, id); err != nil {
 					return "", err
 				}
 			}
@@ -339,6 +351,20 @@ func validateServiceSigningKey(ctx context.Context, tx pgx.Tx, actor serviceActo
 	}
 	if preset == "apple-notarize" && !notarizationConfigured {
 		return validationError("Apple 密钥未配置提供端本地公证凭据", "body.signingKeyId")
+	}
+	return nil
+}
+
+func validateHistoricalAndroidSigningKey(ctx context.Context, tx pgx.Tx, actor serviceActor, keyID string) error {
+	var kind string
+	err := tx.QueryRow(ctx, `SELECT kind FROM service_signing_keys
+		WHERE id=$1 AND account_id=$2 AND group_name=$3 AND provider_id=$4 AND revoked_at IS NULL AND kind='android' FOR SHARE`,
+		keyID, actor.account, actor.group, actor.device).Scan(&kind)
+	if err != nil {
+		if isNoRows(err) {
+			return validationError("Android lineage 历史密钥不属于当前提供端、已撤销或类型无效", "body.androidLineageKeyIds")
+		}
+		return err
 	}
 	return nil
 }

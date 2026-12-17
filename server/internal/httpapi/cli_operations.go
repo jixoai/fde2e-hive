@@ -23,7 +23,8 @@ import (
 //   - public:  no session required (health, CLI token exchange)
 //   - user:    any authenticated account (browser session or personal token)
 //   - admin:   admin console operations (admin session or admin's CLI token)
-//   - browser: browser-session-only; the CLI must not expose it
+//   - browser: browser-console interaction; the CLI must not expose it
+//   - client:  first-party desktop/client API; it has no `hive` CLI command
 //
 // Destructive means the CLI gates the operation behind an explicit --yes
 // (non-interactive callers are refused without it), not that it deletes rows.
@@ -42,6 +43,7 @@ const (
 	cliAudienceUser    = "user"
 	cliAudienceAdmin   = "admin"
 	cliAudienceBrowser = "browser"
+	cliAudienceClient  = "client"
 )
 
 // Browser-only reasons are the enforced `hive-cli:ignore` annotations. They
@@ -50,6 +52,8 @@ const (
 	reasonAuthBrowser         = "浏览器安全面：登录/注册/改密/邮箱验证码必须由用户在网页交互完成，CLI 不得代持网页登录态"
 	reasonWebmailSSE          = "SSE 是浏览器实时通道，CLI 无长期连接交互；邮件状态改用列表命令轮询，L5 再评估事件命令"
 	reasonContactSSE          = "SSE 是浏览器实时通道，CLI 无长期连接交互；联系线索状态改用 list/get 命令轮询"
+	reasonContactConsole      = "联系线索提交与后台管理由网站表单和联系工作台提供；当前没有对应的 hive CLI 工作流"
+	reasonDiveClient          = "这些接口由 Dive 桌面端携带设备专属密钥调用；Hive CLI 没有本地 Dive 客户端或等价命令"
 	reasonOAuthConsent        = "OAuth 授权同意是用户本人在浏览器中的安全决定，机器凭据不得代签用户授权"
 	reasonAccountEmailBrowser = "账号邮箱身份是管理员控制台面：写操作直接改变登录标识，CLI 命令与权限边界随邮件控制台 L5 对等阶段统一设计"
 	// Resetting the caller's own mailbox password verifies the current Hive
@@ -61,6 +65,10 @@ const (
 
 func browser(reason string) cliOperation {
 	return cliOperation{Audience: cliAudienceBrowser, Reason: reason}
+}
+
+func externalClient(reason string) cliOperation {
+	return cliOperation{Audience: cliAudienceClient, Reason: reason}
 }
 
 // cliOperations maps operationId → CLI projection. Browser-only operations
@@ -86,19 +94,19 @@ var cliOperations = map[string]cliOperation{
 	"security-cli-token":         {Name: "hive auth login", Audience: cliAudiencePublic},
 
 	// dive: remote config sync (profiles / devices / long-poll)
-	"dive-profiles-list":          {Name: "hive dive profiles list", Audience: cliAudienceUser},
-	"dive-profiles-create":        {Name: "hive dive profiles create", Audience: cliAudienceUser, Destructive: true},
-	"dive-profiles-get":           {Name: "hive dive profiles get", Audience: cliAudienceUser},
-	"dive-profiles-update":        {Name: "hive dive profiles update", Audience: cliAudienceUser, Destructive: true},
-	"dive-profiles-delete":        {Name: "hive dive profiles delete", Audience: cliAudienceUser, Destructive: true},
-	"dive-profiles-copy":          {Name: "hive dive profiles copy", Audience: cliAudienceUser, Destructive: true},
-	"dive-devices-register":       {Name: "hive dive devices register", Audience: cliAudienceUser},
-	"dive-devices-list":           {Name: "hive dive devices list", Audience: cliAudienceUser},
-	"dive-devices-select-profile": {Name: "hive dive devices select-profile", Audience: cliAudienceUser, Destructive: true},
-	"dive-devices-heartbeat":      {Name: "hive dive devices heartbeat", Audience: cliAudienceUser},
-	"dive-devices-sync":           {Name: "hive dive devices sync", Audience: cliAudienceUser},
-	"dive-devices-save-profile":   {Name: "hive dive devices save-profile", Audience: cliAudienceUser, Destructive: true},
-	"dive-devices-offline":        {Name: "hive dive devices offline", Audience: cliAudienceUser},
+	"dive-profiles-list":          externalClient(reasonDiveClient),
+	"dive-profiles-create":        externalClient(reasonDiveClient),
+	"dive-profiles-get":           externalClient(reasonDiveClient),
+	"dive-profiles-update":        externalClient(reasonDiveClient),
+	"dive-profiles-delete":        externalClient(reasonDiveClient),
+	"dive-profiles-copy":          externalClient(reasonDiveClient),
+	"dive-devices-register":       externalClient(reasonDiveClient),
+	"dive-devices-list":           externalClient(reasonDiveClient),
+	"dive-devices-select-profile": externalClient(reasonDiveClient),
+	"dive-devices-heartbeat":      externalClient(reasonDiveClient),
+	"dive-devices-sync":           externalClient(reasonDiveClient),
+	"dive-devices-save-profile":   externalClient(reasonDiveClient),
+	"dive-devices-offline":        externalClient(reasonDiveClient),
 
 	// overview / capabilities catalog
 	"overview-get":           {Name: "hive overview", Audience: cliAudienceUser},
@@ -151,23 +159,24 @@ var cliOperations = map[string]cliOperation{
 	"tunnels-rotate-token":     {Name: "hive tunnels rotate-token", Audience: cliAudienceUser, Destructive: true},
 
 	// private device services
-	"devices-bind":         {Name: "hive device bind", Audience: cliAudienceUser},
-	"devices-list":         {Name: "hive device list", Audience: cliAudienceUser},
-	"devices-revoke":       {Name: "hive device revoke", Audience: cliAudienceUser, Destructive: true},
-	"services-add":         {Name: "hive service add", Audience: cliAudienceUser},
-	"services-list":        {Name: "hive service list", Audience: cliAudienceUser},
-	"services-remove":      {Name: "hive service remove", Audience: cliAudienceUser, Destructive: true},
-	"services-key-rotate":  {Name: "hive service key rotate", Audience: cliAudienceUser, Destructive: true},
-	"service-keys-list":    {Name: "hive service key list", Audience: cliAudienceUser},
-	"service-keys-inspect": {Name: "hive service key inspect|hive service key verify", Audience: cliAudienceUser},
-	"service-keys-add":     {Name: "hive service key generate|hive service key import", Audience: cliAudienceUser},
-	"service-keys-revoke":  {Name: "hive service key revoke", Audience: cliAudienceUser, Destructive: true},
-	"services-use":         {Name: "hive service use", Audience: cliAudienceUser},
-	"services-status":      {Name: "hive service status", Audience: cliAudienceUser},
-	"services-fetch":       {Name: "hive service fetch", Audience: cliAudienceUser},
-	"services-report":      browser(reasonServiceInternal),
-	"services-listen":      {Name: "hive service serve", Audience: cliAudienceUser},
-	"services-transfer":    browser(reasonServiceInternal),
+	"devices-bind":          {Name: "hive device bind", Audience: cliAudienceUser},
+	"devices-list":          {Name: "hive device list", Audience: cliAudienceUser},
+	"devices-rotate-secret": {Name: "hive device rotate-credential", Audience: cliAudienceUser, Destructive: true},
+	"devices-revoke":        {Name: "hive device revoke", Audience: cliAudienceUser, Destructive: true},
+	"services-add":          {Name: "hive service add", Audience: cliAudienceUser},
+	"services-list":         {Name: "hive service list", Audience: cliAudienceUser},
+	"services-remove":       {Name: "hive service remove", Audience: cliAudienceUser, Destructive: true},
+	"services-key-rotate":   {Name: "hive service key rotate", Audience: cliAudienceUser, Destructive: true},
+	"service-keys-list":     {Name: "hive service key list", Audience: cliAudienceUser},
+	"service-keys-inspect":  {Name: "hive service key inspect|hive service key verify", Audience: cliAudienceUser},
+	"service-keys-add":      {Name: "hive service key generate|hive service key import", Audience: cliAudienceUser},
+	"service-keys-revoke":   {Name: "hive service key revoke", Audience: cliAudienceUser, Destructive: true},
+	"services-use":          {Name: "hive service use", Audience: cliAudienceUser},
+	"services-status":       {Name: "hive service status", Audience: cliAudienceUser},
+	"services-fetch":        {Name: "hive service fetch", Audience: cliAudienceUser},
+	"services-report":       browser(reasonServiceInternal),
+	"services-listen":       {Name: "hive service serve", Audience: cliAudienceUser},
+	"services-transfer":     browser(reasonServiceInternal),
 
 	// webrtc
 	"webrtc-ice":                {Name: "hive webrtc ice", Audience: cliAudienceUser},
@@ -232,16 +241,15 @@ var cliOperations = map[string]cliOperation{
 	"admin-mail-health":              {Name: "hive mail admin health", Audience: cliAudienceAdmin},
 	"admin-mail-jobs-retry":          {Name: "hive mail admin retry-jobs", Audience: cliAudienceAdmin},
 
-	// contact hub: the anonymous form is a public operation; the console
-	// surface is admin-console work (the capability gate mirrors the audience).
-	"contact-submit":                    {Name: "hive contact submit", Audience: cliAudiencePublic},
-	"admin-contact-submissions-list":    {Name: "hive contact list", Audience: cliAudienceAdmin},
+	// contact hub: the website form and admin console are not Hive CLI workflows.
+	"contact-submit":                    externalClient(reasonContactConsole),
+	"admin-contact-submissions-list":    browser(reasonContactConsole),
 	"admin-contact-events":              browser(reasonContactSSE),
-	"admin-contact-submission-update":   {Name: "hive contact set-status", Audience: cliAudienceAdmin, Destructive: true},
-	"admin-contact-export":              {Name: "hive contact export", Audience: cliAudienceAdmin},
-	"admin-contact-subscriptions-list":  {Name: "hive contact subscriptions list", Audience: cliAudienceAdmin},
-	"admin-contact-subscription-add":    {Name: "hive contact subscriptions add", Audience: cliAudienceAdmin},
-	"admin-contact-subscription-remove": {Name: "hive contact subscriptions remove", Audience: cliAudienceAdmin, Destructive: true},
+	"admin-contact-submission-update":   browser(reasonContactConsole),
+	"admin-contact-export":              browser(reasonContactConsole),
+	"admin-contact-subscriptions-list":  browser(reasonContactConsole),
+	"admin-contact-subscription-add":    browser(reasonContactConsole),
+	"admin-contact-subscription-remove": browser(reasonContactConsole),
 
 	// webmail: self-service mailbox data for the account bound to the credential.
 	// Reads need mail:read; drafts/labels/contacts/attachments need mail:write;
@@ -271,24 +279,24 @@ var cliOperations = map[string]cliOperation{
 	"webmail-identity-update":    {Name: "hive mail identities update", Audience: cliAudienceUser},
 }
 
-// validateCLIReason enforces that a browser-only exception is a real,
-// reviewable explanation rather than a placeholder.
+// validateCLIReason enforces that a non-CLI operation has a real, reviewable
+// explanation rather than a placeholder.
 func validateCLIReason(reason string) string {
 	reason = strings.TrimSpace(reason)
 	if reason == "" {
-		return "browser-only operation needs a reason"
+		return "non-CLI operation needs a reason"
 	}
 	if utf8.RuneCountInString(reason) < 20 {
 		return "reason is shorter than 20 characters"
 	}
 	switch strings.ToLower(reason) {
 	case "browser", "ui only", "ui-only", "todo", "later", "仅浏览器", "控制台优先":
-		return "reason is a placeholder; explain why the CLI cannot or should not expose it"
+		return "reason is a placeholder; explain why the Hive CLI cannot or should not expose it"
 	}
 	return ""
 }
 
-// ValidateCLIReason exposes the browser-exception rule to the spec lint
+// ValidateCLIReason exposes the non-CLI exception rule to the spec lint
 // command without duplicating its wording.
 func ValidateCLIReason(reason string) string { return validateCLIReason(reason) }
 
@@ -318,13 +326,14 @@ func applyCLIOperations(doc *huma.OpenAPI) error {
 				continue
 			}
 			seen[op.OperationID] = true
-			if meta.Audience != cliAudienceBrowser && meta.Name == "" {
+			excludedFromCLI := meta.Audience == cliAudienceBrowser || meta.Audience == cliAudienceClient
+			if !excludedFromCLI && meta.Name == "" {
 				problems = append(problems, fmt.Sprintf("%s: CLI-visible operation needs x-hive-name", op.OperationID))
 			}
-			if meta.Audience == cliAudienceBrowser && meta.Name != "" {
-				problems = append(problems, fmt.Sprintf("%s: browser-only operation must not expose a CLI name", op.OperationID))
+			if excludedFromCLI && meta.Name != "" {
+				problems = append(problems, fmt.Sprintf("%s: non-CLI operation must not expose a CLI name", op.OperationID))
 			}
-			if meta.Audience == cliAudienceBrowser {
+			if excludedFromCLI {
 				if problem := validateCLIReason(meta.Reason); problem != "" {
 					problems = append(problems, fmt.Sprintf("%s: %s (add `// hive-cli:ignore: <reason>`; default is to expose the CLI)", op.OperationID, problem))
 				}

@@ -59,18 +59,22 @@ func newSpecLintCLICmd() *cobra.Command {
 	var out string
 	cmd := &cobra.Command{
 		Use:   "lint-cli",
-		Short: "Enforce CLI parity: default exposure, browser-only reasons, no drift",
+		Short: "Enforce CLI parity: default exposure, explicit non-CLI audiences, no drift",
 		Long: "Every operation must declare its CLI audience. New business operations are\n" +
 			"expected to be user/admin visible; browser-only operations need a concrete\n" +
-			"`// hive-cli:ignore: <reason>` explanation (at least 20 characters).",
+			"`// hive-cli:ignore: <reason>` explanation (at least 20 characters). External\n" +
+			"desktop-client operations may use the client audience with the same reviewable reason.",
 		RunE: func(_ *cobra.Command, _ []string) error {
 			report, err := spec.LintCLI(out)
 			if err != nil {
 				return err
 			}
-			fmt.Printf("cli parity: OK (%d operations, %d browser-only exceptions)\n", report.Operations, len(report.Browser))
+			fmt.Printf("cli parity: OK (%d operations, %d browser exceptions, %d external-client exceptions)\n", report.Operations, len(report.Browser), len(report.Client))
 			for _, exception := range report.Browser {
 				fmt.Printf("  - %s %s (%s): %s\n", exception.Method, exception.Path, exception.OperationID, exception.Reason)
+			}
+			for _, exception := range report.Client {
+				fmt.Printf("  - client %s %s (%s): %s\n", exception.Method, exception.Path, exception.OperationID, exception.Reason)
 			}
 			return nil
 		},

@@ -3,8 +3,10 @@ package db_test
 import (
 	"context"
 	"crypto/rand"
+	"database/sql"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"strings"
 	"testing"
@@ -12,7 +14,11 @@ import (
 
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
+	_ "github.com/jackc/pgx/v5/stdlib"
+	"github.com/pressly/goose/v3"
+	"github.com/pressly/goose/v3/lock"
 
+	migrations "github.com/jixoai/fde2e-hive/server/db/migrations"
 	"github.com/jixoai/fde2e-hive/server/internal/db"
 )
 
@@ -76,6 +82,123 @@ func TestMigrateIdempotent(t *testing.T) {
 	}
 	if first.Version != second.Version {
 		t.Errorf("version changed between runs: %d -> %d", first.Version, second.Version)
+	}
+}
+
+func TestServiceHardeningMigrationRecoversDuplicateLegacyFingerprints(t *testing.T) {
+	adminURL, err := url.Parse(testDatabaseURL())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	adminPool, err := db.Open(ctx, db.Options{URL: adminURL.String(), MaxConns: 2, ApplicationName: "hive-migration-fixture"})
+	if err != nil {
+		if os.Getenv("TEST_DATABASE_URL") != "" {
+			t.Fatalf("connect TEST_DATABASE_URL for migration fixture: %v", err)
+		}
+		t.Skipf("DB integration tests skipped: %v", err)
+	}
+	defer adminPool.Close()
+
+	suffix := randomHex(t, 32)
+	schema := "issue11_p2_" + suffix[:20]
+	if _, err := adminPool.Exec(ctx, `CREATE SCHEMA `+schema); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cleanupCancel()
+		_, _ = adminPool.Exec(cleanupCtx, `DROP SCHEMA `+schema+` CASCADE`)
+	})
+
+	isolatedURL := *adminURL
+	query := isolatedURL.Query()
+	query.Set("search_path", schema)
+	isolatedURL.RawQuery = query.Encode()
+	sqlDB, err := sql.Open("pgx", isolatedURL.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sqlDB.Close()
+	locker, err := lock.NewPostgresSessionLocker(lock.WithLockID(0x68697665))
+	if err != nil {
+		t.Fatal(err)
+	}
+	provider, err := goose.NewProvider(goose.DialectPostgres, sqlDB, migrations.FS,
+		goose.WithTableName(db.VersionTable),
+		goose.WithSessionLocker(locker),
+		goose.WithAllowOutofOrder(true),
+		goose.WithVerbose(false),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := provider.UpTo(ctx, 32); err != nil {
+		t.Fatalf("apply migrations through 0032: %v", err)
+	}
+
+	var accountID, deviceID, firstKeyID, secondKeyID, serviceID, jobID string
+	if err := sqlDB.QueryRowContext(ctx, `INSERT INTO accounts(username,display_name,created_via)
+		VALUES ($1,'Migration Fixture','open') RETURNING id::text`, "mig"+suffix[:27]).Scan(&accountID); err != nil {
+		t.Fatal(err)
+	}
+	if err := sqlDB.QueryRowContext(ctx, `INSERT INTO service_devices(account_id,name,group_name,secret_hash)
+		VALUES ($1,$2,'default',$3) RETURNING id::text`, accountID, "provider-"+suffix[:20], strings.Repeat("a", 64)).Scan(&deviceID); err != nil {
+		t.Fatal(err)
+	}
+	for i, name := range []string{"legacy-key-one-", "legacy-key-two-"} {
+		var id string
+		if err := sqlDB.QueryRowContext(ctx, `INSERT INTO service_signing_keys(account_id,group_name,provider_id,name,kind,fingerprint_algorithm,fingerprint,valid_until)
+			VALUES ($1,'default',$2,$3,'android','sha256',$4,now()+interval '5 years') RETURNING id::text`,
+			accountID, deviceID, name+suffix[:12], strings.Repeat("f", 64)).Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		if i == 0 {
+			firstKeyID = id
+		} else {
+			secondKeyID = id
+		}
+	}
+	if err := sqlDB.QueryRowContext(ctx, `INSERT INTO private_services(account_id,group_name,provider_id,name,preset,allowed_devices,signing_key_id,android_package_id)
+		VALUES ($1,'default',$2,$3,'android-sign',ARRAY[($2::uuid)::text],$4,'org.example.fixture') RETURNING id::text`,
+		accountID, deviceID, "legacy-service-"+suffix[:12], firstKeyID).Scan(&serviceID); err != nil {
+		t.Fatal(err)
+	}
+	if err := sqlDB.QueryRowContext(ctx, `INSERT INTO service_jobs(account_id,group_name,service_id,caller_id,input_bytes,input_hash,input_format)
+		VALUES ($1,'default',$2,$3,0,$4,'apk') RETURNING id::text`,
+		accountID, serviceID, deviceID, "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855").Scan(&jobID); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := provider.UpByOne(ctx); err != nil {
+		t.Fatalf("apply service-hardening migration 0033: %v", err)
+	}
+	var revokedKeys, removedService, failedJob int
+	if err := sqlDB.QueryRowContext(ctx, `SELECT count(*) FROM service_signing_keys WHERE id=ANY($1::uuid[]) AND revoked_at IS NOT NULL`, []string{firstKeyID, secondKeyID}).Scan(&revokedKeys); err != nil {
+		t.Fatal(err)
+	}
+	if err := sqlDB.QueryRowContext(ctx, `SELECT count(*) FROM private_services WHERE id=$1 AND removed_at IS NOT NULL`, serviceID).Scan(&removedService); err != nil {
+		t.Fatal(err)
+	}
+	if err := sqlDB.QueryRowContext(ctx, `SELECT count(*) FROM service_jobs WHERE id=$1 AND state='failed' AND failure='signing_failed'`, jobID).Scan(&failedJob); err != nil {
+		t.Fatal(err)
+	}
+	if revokedKeys != 2 || removedService != 1 || failedJob != 1 {
+		t.Fatalf("legacy duplicate migration result revoked_keys=%d removed_services=%d failed_jobs=%d", revokedKeys, removedService, failedJob)
+	}
+	if _, err := provider.Up(ctx); err != nil {
+		t.Fatalf("repeat migration run: %v", err)
+	}
+	if _, err := sqlDB.ExecContext(ctx, `INSERT INTO service_signing_keys(account_id,group_name,provider_id,name,kind,fingerprint_algorithm,fingerprint,valid_until)
+		VALUES ($1,'default',$2,'active-unique-one','android','sha256',$3,now()+interval '5 years')`,
+		accountID, deviceID, strings.Repeat("e", 64)); err != nil {
+		t.Fatalf("insert first active fingerprint fixture: %v", err)
+	}
+	if _, err := sqlDB.ExecContext(ctx, `INSERT INTO service_signing_keys(account_id,group_name,provider_id,name,kind,fingerprint_algorithm,fingerprint,valid_until)
+		VALUES ($1,'default',$2,'active-unique-two','android','sha256',$3,now()+interval '5 years')`,
+		accountID, deviceID, strings.Repeat("e", 64)); err == nil {
+		t.Fatal("migration did not enforce active provider fingerprint uniqueness")
 	}
 }
 

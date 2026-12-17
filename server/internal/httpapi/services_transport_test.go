@@ -53,6 +53,24 @@ func TestServiceHubBoundsConcurrentTransferReservations(t *testing.T) {
 	}
 }
 
+func TestServiceProviderLeaseTokenMapHasALimitAndReleasesTerminalJobs(t *testing.T) {
+	provider := &serviceProviderConn{device: "provider-a"}
+	for i := 0; i < serviceMaxProviderLeases; i++ {
+		jobID := fmt.Sprintf("job-%02d", i)
+		if !provider.hasLeaseCapacity() {
+			t.Fatalf("lease map reported full before token %d", i)
+		}
+		provider.setLeaseToken(jobID, "opaque-token")
+	}
+	if provider.hasLeaseCapacity() || len(provider.leaseTokens) != serviceMaxProviderLeases {
+		t.Fatalf("lease map exceeded its bound: capacity=%v entries=%d", provider.hasLeaseCapacity(), len(provider.leaseTokens))
+	}
+	provider.clearLeaseToken("job-00")
+	if !provider.hasLeaseCapacity() || provider.leaseToken("job-00") != "" {
+		t.Fatal("terminal-job lease cleanup did not free the bounded slot")
+	}
+}
+
 func TestServiceP2PFallbackReasonsAreExplicitlyBounded(t *testing.T) {
 	for _, reason := range []string{"peer_timeout", "p2p_timeout", "signaling_disconnected", "invalid_signal", "unsupported_signal"} {
 		if !isServiceP2PFallbackReason(reason) {

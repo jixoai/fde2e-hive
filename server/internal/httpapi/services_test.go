@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"strings"
@@ -164,6 +165,35 @@ func TestPrivateServicesRejectsCommandWithoutExplicitAllowlist(t *testing.T) {
 	}
 }
 
+func TestPrivateServiceManageTokenCanReconcileProviderServiceBindings(t *testing.T) {
+	pool := requireSecurityDatabase(t)
+	env := newTestEnv(t, pool, nil)
+	suffix := randomSuffix(t)
+	password := "service manage list " + suffix + " 123"
+	username := "svcmanagelist" + suffix
+	accountID := seedAccount(t, pool, accountSeed{Username: username, Password: password})
+	loginOK(t, env, username, password)
+	provider := env.do(t, http.MethodPost, "/api/devices", mustJSON(t, map[string]any{
+		"name": "provider-" + suffix, "group": "default",
+	}), nil)
+	if provider.status != http.StatusOK {
+		t.Fatalf("bind provider status=%d body=%s", provider.status, provider.body)
+	}
+	providerSecret := decode(t, provider.body)["secret"].(string)
+	service := env.do(t, http.MethodPost, "/api/services", mustJSON(t, map[string]any{
+		"name": "manage-list-" + suffix, "group": "default", "preset": "command", "allowedDevices": []string{decode(t, provider.body)["device"].(map[string]any)["id"].(string)},
+	}), map[string]string{"X-Hive-Device": providerSecret})
+	if service.status != http.StatusOK {
+		t.Fatalf("register provider service status=%d body=%s", service.status, service.body)
+	}
+	token := "hive_service_manage_" + suffix
+	seedPAT(t, pool, accountID, token, "{services:manage}")
+	listed := env.doAnon(t, http.MethodGet, "/api/services", "", map[string]string{"Authorization": "Bearer " + token, "X-Hive-Device": providerSecret})
+	if listed.status != http.StatusOK || !strings.Contains(string(listed.body), decode(t, service.body)["id"].(string)) {
+		t.Fatalf("services:manage token could not read current provider bindings: status=%d body=%s", listed.status, listed.body)
+	}
+}
+
 func TestPrivateServicesRejectsAndroidServiceWithoutPackageID(t *testing.T) {
 	pool := requireSecurityDatabase(t)
 	env := newTestEnv(t, pool, func(cfg *httpapi.Config) { cfg.AuthSecret = strings.Repeat("x", 32) })
@@ -196,6 +226,211 @@ func TestPrivateServicesRejectsAndroidServiceWithoutPackageID(t *testing.T) {
 	}), map[string]string{"X-Hive-Device": providerSecret})
 	if withoutPackage.status != http.StatusBadRequest && withoutPackage.status != http.StatusUnprocessableEntity {
 		t.Fatalf("Android service without package ID status=%d body=%s", withoutPackage.status, withoutPackage.body)
+	}
+}
+
+func TestServiceDeviceCredentialRotationExpiresAndHasShortOverlap(t *testing.T) {
+	pool := requireSecurityDatabase(t)
+	env := newTestEnv(t, pool, func(cfg *httpapi.Config) { cfg.AuthSecret = strings.Repeat("x", 32) })
+	suffix := randomSuffix(t)
+	password := "device credential " + suffix + " 123"
+	username := "devcred" + suffix
+	seedAccount(t, pool, accountSeed{Username: username, Password: password})
+	loginOK(t, env, username, password)
+	bind := env.do(t, http.MethodPost, "/api/devices", mustJSON(t, map[string]any{"name": "provider-" + suffix, "group": "default"}), nil)
+	if bind.status != http.StatusOK {
+		t.Fatalf("bind provider status=%d body=%s", bind.status, bind.body)
+	}
+	bindBody := decode(t, bind.body)
+	deviceID := bindBody["device"].(map[string]any)["id"].(string)
+	oldSecret := bindBody["secret"].(string)
+	if bindBody["device"].(map[string]any)["secretExpiresAt"] == nil {
+		t.Fatalf("device bind response omitted credential expiration: %s", bind.body)
+	}
+
+	const rotationKey = "device-rotation-retry-0123456789"
+	rotate := env.do(t, http.MethodPost, "/api/devices/"+url.PathEscape(deviceID)+"/rotate-secret", "{}", map[string]string{"Idempotency-Key": rotationKey})
+	if rotate.status != http.StatusOK {
+		t.Fatalf("rotate device credential status=%d body=%s", rotate.status, rotate.body)
+	}
+	rotateBody := decode(t, rotate.body)
+	newSecret := rotateBody["secret"].(string)
+	deviceInfo := rotateBody["device"].(map[string]any)
+	if newSecret == oldSecret || deviceInfo["secretExpiresAt"] == nil || deviceInfo["previousSecretExpiresAt"] == nil {
+		t.Fatalf("rotated device response did not expose a new bounded credential and overlap: %s", rotate.body)
+	}
+	replayedRotation := env.do(t, http.MethodPost, "/api/devices/"+url.PathEscape(deviceID)+"/rotate-secret", "{}", map[string]string{"Idempotency-Key": rotationKey})
+	if replayedRotation.status != http.StatusOK || decode(t, replayedRotation.body)["secret"] != newSecret {
+		t.Fatalf("lost-response credential rotation did not return the same secret: status=%d body=%s", replayedRotation.status, replayedRotation.body)
+	}
+	if countRows(t, pool, `SELECT count(*) FROM audit_events WHERE event_type='service.device.secret.rotate' AND target_id=$1`, deviceID) != 1 {
+		t.Fatal("replayed credential rotation duplicated its audit record")
+	}
+	concurrentRotation := env.do(t, http.MethodPost, "/api/devices/"+url.PathEscape(deviceID)+"/rotate-secret", "{}", map[string]string{"Idempotency-Key": "device-rotation-second-012345"})
+	if concurrentRotation.status != http.StatusConflict {
+		t.Fatalf("different credential rotation overlapped the grace period: status=%d body=%s", concurrentRotation.status, concurrentRotation.body)
+	}
+	if listed := env.do(t, http.MethodGet, "/api/devices", "", nil); listed.status != http.StatusOK || strings.Contains(string(listed.body), oldSecret) || strings.Contains(string(listed.body), newSecret) {
+		t.Fatalf("device list leaked credential material or failed: status=%d body=%s", listed.status, listed.body)
+	}
+	for label, secret := range map[string]string{"current": newSecret, "overlap": oldSecret} {
+		response := env.do(t, http.MethodGet, "/api/services", "", map[string]string{"X-Hive-Device": secret})
+		if response.status != http.StatusOK {
+			t.Fatalf("%s credential rejected during rotation overlap: status=%d body=%s", label, response.status, response.body)
+		}
+	}
+	if _, err := pool.Exec(context.Background(), `UPDATE service_devices SET previous_secret_expires_at=now()-interval '1 second' WHERE id=$1`, deviceID); err != nil {
+		t.Fatal(err)
+	}
+	oldExpired := env.do(t, http.MethodGet, "/api/services", "", map[string]string{"X-Hive-Device": oldSecret})
+	if oldExpired.status != http.StatusForbidden {
+		t.Fatalf("expired previous credential status=%d body=%s, want 403", oldExpired.status, oldExpired.body)
+	}
+	if _, err := pool.Exec(context.Background(), `UPDATE service_devices SET secret_expires_at=now()-interval '1 second' WHERE id=$1`, deviceID); err != nil {
+		t.Fatal(err)
+	}
+	currentExpired := env.do(t, http.MethodGet, "/api/services", "", map[string]string{"X-Hive-Device": newSecret})
+	if currentExpired.status != http.StatusForbidden {
+		t.Fatalf("expired current credential status=%d body=%s, want 403", currentExpired.status, currentExpired.body)
+	}
+}
+
+func TestPrivateServiceJobIdempotencyReturnsExistingJobWithoutDuplicateAudit(t *testing.T) {
+	pool := requireSecurityDatabase(t)
+	env := newTestEnv(t, pool, func(cfg *httpapi.Config) { cfg.AuthSecret = strings.Repeat("x", 32) })
+	suffix := randomSuffix(t)
+	password := "service idempotency " + suffix + " 123"
+	username := "svcidem" + suffix
+	seedAccount(t, pool, accountSeed{Username: username, Password: password})
+	loginOK(t, env, username, password)
+	bind := func(name string) (string, string) {
+		t.Helper()
+		response := env.do(t, http.MethodPost, "/api/devices", mustJSON(t, map[string]any{"name": name + suffix, "group": "default"}), nil)
+		if response.status != http.StatusOK {
+			t.Fatalf("bind device status=%d body=%s", response.status, response.body)
+		}
+		body := decode(t, response.body)
+		return body["device"].(map[string]any)["id"].(string), body["secret"].(string)
+	}
+	_, providerSecret := bind("provider-")
+	callerID, callerSecret := bind("caller-")
+	service := env.do(t, http.MethodPost, "/api/services", mustJSON(t, map[string]any{
+		"name": "idempotent-" + suffix, "group": "default", "preset": "command", "allowedDevices": []string{callerID},
+	}), map[string]string{"X-Hive-Device": providerSecret})
+	if service.status != http.StatusOK {
+		t.Fatalf("register command service status=%d body=%s", service.status, service.body)
+	}
+	serviceID := decode(t, service.body)["id"].(string)
+	const idempotencyKey = "job-retry-0123456789"
+	request := map[string]any{
+		"serviceId": serviceID, "inputPresent": false, "inputBytes": 0,
+		"inputSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+		"inputFormat": "bin", "args": []string{"--target", "linux"}, "idempotencyKey": idempotencyKey,
+	}
+	create := func(body map[string]any) httpResult {
+		t.Helper()
+		return env.do(t, http.MethodPost, "/api/service-jobs", mustJSON(t, body), map[string]string{"X-Hive-Device": callerSecret})
+	}
+	first := create(request)
+	if first.status != http.StatusOK {
+		t.Fatalf("first idempotent job create status=%d body=%s", first.status, first.body)
+	}
+	second := create(request)
+	if second.status != http.StatusOK {
+		t.Fatalf("replayed idempotent job create status=%d body=%s", second.status, second.body)
+	}
+	firstID := decode(t, first.body)["job"].(map[string]any)["id"].(string)
+	secondID := decode(t, second.body)["job"].(map[string]any)["id"].(string)
+	if firstID != secondID {
+		t.Fatalf("idempotent retry created a new job: first=%s second=%s", firstID, secondID)
+	}
+	if countRows(t, pool, `SELECT count(*) FROM service_jobs WHERE id=$1`, firstID) != 1 || countRows(t, pool, `SELECT count(*) FROM audit_events WHERE event_type='service.job.create' AND target_id=$1`, firstID) != 1 {
+		t.Fatal("idempotent retry duplicated the service job or its audit/measurement event")
+	}
+	differentRequest := map[string]any{}
+	for key, value := range request {
+		differentRequest[key] = value
+	}
+	differentRequest["args"] = []string{"--target", "macos"}
+	reusedKey := create(differentRequest)
+	if reusedKey.status != http.StatusConflict {
+		t.Fatalf("same idempotency key with different payload status=%d body=%s", reusedKey.status, reusedKey.body)
+	}
+	if _, err := pool.Exec(context.Background(), `UPDATE service_jobs SET state='succeeded',finished_at=now(),output_bytes=0,output_hash=$2 WHERE id=$1`, firstID, "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"); err != nil {
+		t.Fatal(err)
+	}
+	fetch := func() httpResult {
+		t.Helper()
+		return env.do(t, http.MethodPost, "/api/service-jobs/"+url.PathEscape(firstID)+"/downloads", "{}", map[string]string{
+			"X-Hive-Device": callerSecret, "Idempotency-Key": "fetch-retry-0123456789",
+		})
+	}
+	firstFetch, secondFetch := fetch(), fetch()
+	if firstFetch.status != http.StatusOK || secondFetch.status != http.StatusOK {
+		t.Fatalf("idempotent fetch responses = %d/%d, bodies %s / %s", firstFetch.status, secondFetch.status, firstFetch.body, secondFetch.body)
+	}
+	firstTransfer := decode(t, firstFetch.body)["downloadTransferId"].(string)
+	secondTransfer := decode(t, secondFetch.body)["downloadTransferId"].(string)
+	if firstTransfer != secondTransfer || countRows(t, pool, `SELECT count(*) FROM service_transfers WHERE job_id=$1 AND direction='download' AND requester_id=$2`, firstID, callerID) != 1 {
+		t.Fatalf("idempotent fetch created duplicate transfers: %s / %s", firstTransfer, secondTransfer)
+	}
+	foreignDevice := env.do(t, http.MethodPost, "/api/devices", mustJSON(t, map[string]any{
+		"name": "foreign-group-" + suffix, "group": "other-group",
+	}), nil)
+	if foreignDevice.status != http.StatusOK {
+		t.Fatalf("bind cross-group requester status=%d body=%s", foreignDevice.status, foreignDevice.body)
+	}
+	foreignRequesterID := decode(t, foreignDevice.body)["device"].(map[string]any)["id"].(string)
+	if _, err := pool.Exec(context.Background(), `UPDATE service_transfers SET requester_id=$1 WHERE id=$2`, foreignRequesterID, firstTransfer); err == nil {
+		t.Fatal("database allowed a download requester from another group")
+	}
+	if countRows(t, pool, `SELECT count(*) FROM audit_events WHERE event_type='service.job.fetch' AND target_id=$1`, firstID) != 1 {
+		t.Fatal("idempotent fetch retry duplicated its audit/measurement event")
+	}
+	if _, err := pool.Exec(context.Background(), `UPDATE service_jobs SET expires_at=now()-interval '1 second' WHERE id=$1`, firstID); err != nil {
+		t.Fatal(err)
+	}
+	expiredFetch := env.do(t, http.MethodPost, "/api/service-jobs/"+url.PathEscape(firstID)+"/downloads", "{}", map[string]string{
+		"X-Hive-Device": callerSecret, "Idempotency-Key": "fetch-expired-012345",
+	})
+	if expiredFetch.status != http.StatusNotFound && expiredFetch.status != http.StatusConflict {
+		t.Fatalf("expired fetch status=%d body=%s, want 404 or 409", expiredFetch.status, expiredFetch.body)
+	}
+	if countRows(t, pool, `SELECT count(*) FROM service_transfers WHERE job_id=$1 AND direction='download'`, firstID) != 1 {
+		t.Fatal("expired fetch created an unusable download transfer")
+	}
+}
+
+func TestPrivateServiceJobAndFetchRateLimitsAreBounded(t *testing.T) {
+	pool := requireSecurityDatabase(t)
+	env := newTestEnv(t, pool, func(cfg *httpapi.Config) { cfg.AuthSecret = strings.Repeat("x", 32) })
+	suffix := randomSuffix(t)
+	password := "service rate limit " + suffix + " 123"
+	username := "svcrate" + suffix
+	seedAccount(t, pool, accountSeed{Username: username, Password: password})
+	loginOK(t, env, username, password)
+	device := env.do(t, http.MethodPost, "/api/devices", mustJSON(t, map[string]any{"name": "caller-" + suffix, "group": "default"}), nil)
+	if device.status != http.StatusOK {
+		t.Fatalf("bind caller status=%d body=%s", device.status, device.body)
+	}
+	deviceSecret := decode(t, device.body)["secret"].(string)
+	validNoInput := mustJSON(t, map[string]any{
+		"serviceId": "11111111-2222-4333-8444-555555555555", "inputPresent": false,
+		"inputBytes": 0, "inputSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+	})
+	lastJob := httpResult{}
+	for i := 0; i < 11; i++ {
+		lastJob = env.do(t, http.MethodPost, "/api/service-jobs", validNoInput, map[string]string{"X-Hive-Device": deviceSecret})
+	}
+	if lastJob.status != http.StatusTooManyRequests || lastJob.header.Get("Retry-After") == "" {
+		t.Fatalf("job create over-limit status=%d retry-after=%q body=%s", lastJob.status, lastJob.header.Get("Retry-After"), lastJob.body)
+	}
+	lastFetch := httpResult{}
+	for i := 0; i < 21; i++ {
+		lastFetch = env.do(t, http.MethodPost, "/api/service-jobs/11111111-2222-4333-8444-555555555555/downloads", "{}", map[string]string{"X-Hive-Device": deviceSecret})
+	}
+	if lastFetch.status != http.StatusTooManyRequests || lastFetch.header.Get("Retry-After") == "" {
+		t.Fatalf("fetch over-limit status=%d retry-after=%q body=%s", lastFetch.status, lastFetch.header.Get("Retry-After"), lastFetch.body)
 	}
 }
 
@@ -638,7 +873,8 @@ func dialPrivateServiceTestWS(t *testing.T, ctx context.Context, env *testEnv, p
 	conn, response, err := websocket.Dial(ctx, base.String(), &websocket.DialOptions{HTTPClient: env.client, HTTPHeader: header})
 	if err != nil {
 		if response != nil {
-			t.Fatalf("dial internal service WebSocket: %v (HTTP %d)", err, response.StatusCode)
+			body, _ := io.ReadAll(response.Body)
+			t.Fatalf("dial internal service WebSocket: %v (HTTP %d body=%s)", err, response.StatusCode, body)
 		}
 		t.Fatalf("dial internal service WebSocket: %v", err)
 	}
@@ -684,6 +920,7 @@ func TestPrivateServiceP2PFailureAllowsWebSocketFallback(t *testing.T) {
 		t.Fatalf("read provider job lease: %v", err)
 	}
 	var jobEvent struct {
+		JobID      string `json:"jobId"`
 		LeaseToken string `json:"leaseToken"`
 	}
 	if err := json.Unmarshal(jobEventData, &jobEvent); err != nil || jobEvent.LeaseToken == "" {
@@ -706,6 +943,37 @@ func TestPrivateServiceP2PFailureAllowsWebSocketFallback(t *testing.T) {
 	var fallbackFrame []byte
 	if _, fallbackFrame, err = p2pCaller.Read(providerCtx); err != nil || !bytes.Contains(fallbackFrame, []byte(`"type":"p2p_fallback"`)) {
 		t.Fatalf("read P2P fallback frame=%s error=%v", fallbackFrame, err)
+	}
+	var leaseState, leaseHash, transferFailure string
+	var leaseExpiry *time.Time
+	if err := pool.QueryRow(context.Background(), `SELECT j.state,j.execution_lease_hash,j.execution_lease_expires_at,t.failure
+		FROM service_jobs j JOIN service_transfers t ON t.job_id=j.id WHERE j.id=$1`, jobEvent.JobID).Scan(&leaseState, &leaseHash, &leaseExpiry, &transferFailure); err != nil {
+		t.Fatal(err)
+	}
+	if leaseHash != sha256HexOf(jobEvent.LeaseToken) {
+		t.Fatalf("P2P fallback changed execution lease state=%s hash=%s expiry=%v failure=%s want=%s", leaseState, leaseHash, leaseExpiry, transferFailure, sha256HexOf(jobEvent.LeaseToken))
+	}
+	if leaseState != "uploading" || transferFailure != "signaling_disconnected" {
+		t.Fatalf("recoverable P2P fallback changed job/transfer state: job=%s transfer=%s leaseExpiry=%v", leaseState, transferFailure, leaseExpiry)
+	}
+	var routeAllowed bool
+	if err := pool.QueryRow(context.Background(), `SELECT EXISTS(
+		SELECT 1 FROM service_transfers t JOIN service_jobs j ON j.id=t.job_id
+		JOIN private_services p ON p.id=j.service_id
+		JOIN service_devices d ON d.id=$2 AND d.revoked_at IS NULL
+		JOIN service_devices provider_device ON provider_device.id=p.provider_id AND provider_device.revoked_at IS NULL
+		WHERE t.id=$1 AND d.account_id=j.account_id AND d.group_name=j.group_name AND p.removed_at IS NULL
+		AND ((t.direction='upload' AND j.state='uploading') OR (t.direction='download' AND j.state='succeeded'))
+		AND (($3='provider' AND d.id=p.provider_id) OR ($3='caller' AND ((t.direction='upload' AND d.id=j.caller_id) OR
+			(t.direction='download' AND t.requester_id=d.id AND (d.id::text=ANY(p.allowed_devices) OR p.provider_id=d.id)))))
+		AND ($3<>'provider' OR t.direction<>'upload' OR EXISTS(SELECT 1 FROM service_jobs leased WHERE leased.id=j.id
+			AND leased.execution_lease_hash=$5 AND leased.execution_lease_expires_at>now() AND leased.finished_at IS NULL AND leased.state='uploading'))
+		AND t.completed_at IS NULL AND (t.failure='' OR ($4='ws' AND t.failure IN ('peer_timeout','p2p_timeout','signaling_disconnected','invalid_signal','unsupported_signal')))
+		AND j.expires_at>now())`, transferID, providerID, "provider", "ws", sha256HexOf(jobEvent.LeaseToken)).Scan(&routeAllowed); err != nil {
+		t.Fatal(err)
+	}
+	if !routeAllowed {
+		t.Fatal("recoverable P2P failure did not leave the same transfer eligible for WebSocket fallback")
 	}
 	wsProvider := dialPrivateServiceTestWS(t, providerCtx, env, "/api/service-transfers/"+url.PathEscape(transferID)+"?side=provider&transport=ws", providerSecret, jobEvent.LeaseToken)
 	defer wsProvider.CloseNow()
@@ -841,6 +1109,148 @@ func TestPrivateServiceReportAndRemovalSerialize(t *testing.T) {
 	}
 }
 
+func TestPrivateServiceDeviceRevocationSerializesWithTransferHandshake(t *testing.T) {
+	pool := requireSecurityDatabase(t)
+	env := newTestEnv(t, pool, func(cfg *httpapi.Config) { cfg.AuthSecret = strings.Repeat("x", 32) })
+	suffix := randomSuffix(t)
+	password := "service transfer revoke " + suffix + " 123"
+	username := "svcrevoke" + suffix
+	seedAccount(t, pool, accountSeed{Username: username, Password: password})
+	loginOK(t, env, username, password)
+	bind := func(name string) (string, string) {
+		t.Helper()
+		response := env.do(t, http.MethodPost, "/api/devices", mustJSON(t, map[string]any{"name": name + suffix, "group": "default"}), nil)
+		if response.status != http.StatusOK {
+			t.Fatalf("bind device status=%d body=%s", response.status, response.body)
+		}
+		body := decode(t, response.body)
+		return body["device"].(map[string]any)["id"].(string), body["secret"].(string)
+	}
+	providerID, providerSecret := bind("provider-")
+	callerID, callerSecret := bind("caller-")
+	serviceRes := env.do(t, http.MethodPost, "/api/services", mustJSON(t, map[string]any{
+		"name": "transfer-race-" + suffix, "group": "default", "preset": "command", "allowedDevices": []string{callerID},
+	}), map[string]string{"X-Hive-Device": providerSecret})
+	if serviceRes.status != http.StatusOK {
+		t.Fatalf("register service status=%d body=%s", serviceRes.status, serviceRes.body)
+	}
+	serviceID := decode(t, serviceRes.body)["id"].(string)
+	jobRes := env.do(t, http.MethodPost, "/api/service-jobs", mustJSON(t, map[string]any{
+		"serviceId": serviceID, "inputPresent": true, "inputBytes": 4, "inputSha256": sha256HexOf("data"), "inputFormat": "bin",
+	}), map[string]string{"X-Hive-Device": callerSecret})
+	if jobRes.status != http.StatusOK {
+		t.Fatalf("create upload job status=%d body=%s", jobRes.status, jobRes.body)
+	}
+	transferID := decode(t, jobRes.body)["uploadTransferId"].(string)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	providerJobs := dialPrivateServiceTestWS(t, ctx, env, "/api/services/listen", providerSecret)
+	defer providerJobs.CloseNow()
+	_, data, err := providerJobs.Read(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var event struct {
+		LeaseToken string `json:"leaseToken"`
+	}
+	if err := json.Unmarshal(data, &event); err != nil || event.LeaseToken == "" {
+		t.Fatalf("provider job lease=%s error=%v", data, err)
+	}
+	barrier := make(chan struct{})
+	var group sync.WaitGroup
+	group.Add(2)
+	var transferResult, revokeResult httpResult
+	go func() {
+		defer group.Done()
+		<-barrier
+		transferResult = env.do(t, http.MethodGet, "/api/service-transfers/"+url.PathEscape(transferID)+"?side=provider&transport=ws", "", map[string]string{
+			"X-Hive-Device": providerSecret, "X-Hive-Execution-Lease": event.LeaseToken,
+		})
+	}()
+	go func() {
+		defer group.Done()
+		<-barrier
+		revokeResult = env.do(t, http.MethodDelete, "/api/devices/"+url.PathEscape(providerID), "", nil)
+	}()
+	close(barrier)
+	group.Wait()
+	if revokeResult.status != http.StatusOK {
+		t.Fatalf("revoke provider status=%d body=%s", revokeResult.status, revokeResult.body)
+	}
+	if transferResult.status == http.StatusSwitchingProtocols {
+		t.Fatalf("transfer handshake upgraded while concurrent provider revocation completed: %#v", transferResult)
+	}
+	if countRows(t, pool, `SELECT count(*) FROM service_devices WHERE id=$1 AND revoked_at IS NOT NULL`, providerID) != 1 {
+		t.Fatal("provider device did not reach revoked state")
+	}
+}
+
+func TestPrivateServiceDeviceRevocationSerializesWithListenHandshake(t *testing.T) {
+	pool := requireSecurityDatabase(t)
+	env := newTestEnv(t, pool, func(cfg *httpapi.Config) { cfg.AuthSecret = strings.Repeat("x", 32) })
+	suffix := randomSuffix(t)
+	password := "service listen revoke " + suffix + " 123"
+	username := "svclistenrevoke" + suffix
+	seedAccount(t, pool, accountSeed{Username: username, Password: password})
+	loginOK(t, env, username, password)
+	provider := env.do(t, http.MethodPost, "/api/devices", mustJSON(t, map[string]any{
+		"name": "provider-" + suffix, "group": "default",
+	}), nil)
+	if provider.status != http.StatusOK {
+		t.Fatalf("bind provider status=%d body=%s", provider.status, provider.body)
+	}
+	providerID := decode(t, provider.body)["device"].(map[string]any)["id"].(string)
+	providerSecret := decode(t, provider.body)["secret"].(string)
+	base, err := url.Parse(env.server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	base.Scheme = "ws"
+	base.Path = "/api/services/listen"
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	start := make(chan struct{})
+	type listenResult struct {
+		conn *websocket.Conn
+		err  error
+		resp *http.Response
+	}
+	connected := make(chan listenResult, 1)
+	go func() {
+		<-start
+		conn, response, dialErr := websocket.Dial(ctx, base.String(), &websocket.DialOptions{
+			HTTPClient: env.client,
+			HTTPHeader: http.Header{"X-Hive-Device": []string{providerSecret}},
+		})
+		connected <- listenResult{conn: conn, err: dialErr, resp: response}
+	}()
+	type revokeResult struct{ response httpResult }
+	revoked := make(chan revokeResult, 1)
+	go func() {
+		<-start
+		revoked <- revokeResult{response: env.do(t, http.MethodDelete, "/api/devices/"+url.PathEscape(providerID), "", nil)}
+	}()
+	close(start)
+	revoke := <-revoked
+	if revoke.response.status != http.StatusOK {
+		t.Fatalf("revoke provider status=%d body=%s", revoke.response.status, revoke.response.body)
+	}
+	result := <-connected
+	if result.conn != nil {
+		defer result.conn.CloseNow()
+		readCtx, readCancel := context.WithTimeout(context.Background(), time.Second)
+		defer readCancel()
+		if _, _, err := result.conn.Read(readCtx); err == nil {
+			t.Fatal("listen connection stayed active after device revocation")
+		}
+	} else if result.resp != nil && result.resp.StatusCode == http.StatusSwitchingProtocols {
+		t.Fatalf("listen handshake returned 101 without a usable connection: %v", result.err)
+	}
+	if countRows(t, pool, `SELECT count(*) FROM service_devices WHERE id=$1 AND revoked_at IS NOT NULL`, providerID) != 1 {
+		t.Fatal("provider device did not reach revoked state")
+	}
+}
+
 func TestPrivateServicesRejectsInvalidSigningAllowlist(t *testing.T) {
 	pool := requireSecurityDatabase(t)
 	env := newTestEnv(t, pool, nil)
@@ -909,11 +1319,29 @@ func TestServiceSigningKeyRegistryAndServiceRotation(t *testing.T) {
 		}
 		return decode(t, res.body)["id"].(string)
 	}
+	registerForeignKey := func(deviceSecret, name, fingerprint string) string {
+		t.Helper()
+		res := env.do(t, http.MethodPost, "/api/service-keys", mustJSON(t, map[string]any{
+			"name": name, "kind": "android", "fingerprint": fingerprint, "fingerprintAlgorithm": "sha256",
+			"validUntil": time.Now().AddDate(5, 0, 0),
+		}), map[string]string{"X-Hive-Device": deviceSecret})
+		if res.status != http.StatusOK {
+			t.Fatalf("register foreign provider key %s status=%d body=%s", name, res.status, res.body)
+		}
+		return decode(t, res.body)["id"].(string)
+	}
 	firstKeyID := registerKey("android-release-"+suffix, "android", strings.Repeat("a", 64), false)
 	secondKeyID := registerKey("android-release-v2-"+suffix, "android", strings.Repeat("b", 64), false)
 	thirdKeyID := registerKey("android-release-v3-"+suffix, "android", strings.Repeat("e", 64), false)
 	appleKeyID := registerKey("apple-identity-"+suffix, "apple", strings.Repeat("c", 64), false)
 	appleNotaryKeyID := registerKey("apple-notary-"+suffix, "apple", strings.Repeat("d", 64), true)
+	duplicateFingerprint := env.do(t, http.MethodPost, "/api/service-keys", mustJSON(t, map[string]any{
+		"name": "duplicate-fingerprint-" + suffix, "kind": "android", "fingerprint": strings.Repeat("a", 64),
+		"fingerprintAlgorithm": "sha256", "validUntil": time.Now().AddDate(5, 0, 0),
+	}), map[string]string{"X-Hive-Device": providerSecret})
+	if duplicateFingerprint.status != http.StatusConflict {
+		t.Fatalf("duplicate active certificate fingerprint status=%d body=%s, want 409", duplicateFingerprint.status, duplicateFingerprint.body)
+	}
 	var auditedTarget, auditSummary, auditMeta string
 	if err := pool.QueryRow(context.Background(), `SELECT target_id,summary,meta::text FROM audit_events
 		WHERE event_type='service.key.register' AND target_id=$1 ORDER BY id DESC LIMIT 1`, firstKeyID).
@@ -1082,6 +1510,14 @@ func TestServiceSigningKeyRegistryAndServiceRotation(t *testing.T) {
 	revokeLineageIntermediate := env.do(t, http.MethodDelete, "/api/service-keys/"+url.PathEscape(secondKeyID), "", map[string]string{"X-Hive-Device": providerSecret})
 	if revokeLineageIntermediate.status != http.StatusConflict {
 		t.Fatalf("revoke key retained by Android signing lineage status=%d body=%s", revokeLineageIntermediate.status, revokeLineageIntermediate.body)
+	}
+	if _, err := pool.Exec(context.Background(), `UPDATE service_signing_keys SET revoked_at=now() WHERE id=$1`, firstKeyID); err == nil {
+		t.Fatal("database allowed revoking an active Android lineage key")
+	}
+	otherProviderID, otherProviderSecret := bind("other-provider-" + suffix)
+	foreignLineageKey := registerForeignKey(otherProviderSecret, "foreign-lineage-"+suffix, strings.Repeat("f", 64))
+	if _, err := pool.Exec(context.Background(), `UPDATE private_services SET lineage_key_ids=$1 WHERE id=$2`, []string{firstKeyID, foreignLineageKey}, serviceID); err == nil {
+		t.Fatalf("database allowed cross-provider Android lineage key from %s", otherProviderID)
 	}
 	missingRotationMode := env.do(t, http.MethodPost, "/api/services/"+url.PathEscape(serviceID)+"/signing-key", mustJSON(t, map[string]any{
 		"previousKeyId": thirdKeyID, "signingKeyId": secondKeyID,

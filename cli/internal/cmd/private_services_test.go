@@ -88,6 +88,76 @@ func TestDeviceBindStoresSecretWithoutPrintingIt(t *testing.T) {
 	}
 }
 
+func TestDeviceCredentialRotatePersistsNewSecretOnlyLocally(t *testing.T) {
+	const oldSecret = "old-device-secret"
+	const newSecret = "new-device-secret-not-for-output"
+	var rotationKey string
+	var requests int
+	app, server := apiTestApp(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/api/devices/"+serviceDeviceFixture+"/rotate-secret" {
+			t.Errorf("request = %s %s", r.Method, r.URL.Path)
+			http.NotFound(w, r)
+			return
+		}
+		if r.Header.Get("X-Hive-Device") != "" {
+			t.Error("credential rotation must use the account session, not the expiring device secret")
+		}
+		key := r.Header.Get("Idempotency-Key")
+		if key == "" || len(key) < 16 || len(key) > 128 {
+			t.Errorf("credential rotation Idempotency-Key is invalid: %q", key)
+		}
+		if requests == 0 {
+			rotationKey = key
+		} else if key != rotationKey {
+			t.Errorf("retry changed rotation key from %q to %q", rotationKey, key)
+		}
+		requests++
+		if requests == 1 {
+			writeJSON(w, http.StatusServiceUnavailable, `{"code":"E_UNAVAILABLE","message":"simulated lost response"}`)
+			return
+		}
+		writeJSON(w, http.StatusOK, `{"device":{"id":"`+serviceDeviceFixture+`","name":"provider","group":"default","secretExpiresAt":"2027-03-18T00:00:00Z","previousSecretExpiresAt":"2026-12-18T01:00:00Z"},"secret":"`+newSecret+`"}`)
+	}))
+	devicePath, err := privateServiceFile(app, "default", "devices", serviceDeviceFixture)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := writePrivateJSON(devicePath, localServiceDevice{
+		ID: serviceDeviceFixture, Name: "provider", Group: "default", Secret: oldSecret, Origin: server.URL,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	code, stdout, stderr := runCLI(t, app, "", "device", "rotate-credential", serviceDeviceFixture, "--yes")
+	if code == 0 {
+		t.Fatalf("first rotation should report uncertain network response: stdout=%s stderr=%s", stdout, stderr)
+	}
+	pending, err := readLocalDevice(devicePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pending.Secret != oldSecret || pending.CredentialRotationKey == "" || pending.CredentialRotationKey != rotationKey {
+		t.Fatalf("uncertain rotation did not persist only the retry key: %#v header=%q", pending, rotationKey)
+	}
+	code, stdout, stderr = runCLI(t, app, "", "device", "rotate-credential", serviceDeviceFixture, "--yes")
+	if code != 0 {
+		t.Fatalf("rotate credential exit=%d stdout=%s stderr=%s", code, stdout, stderr)
+	}
+	if strings.Contains(stdout+stderr, newSecret) {
+		t.Fatal("rotated device credential leaked to command output")
+	}
+	device, err := readLocalDevice(devicePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if device.Secret != newSecret || device.CredentialRotationKey != "" || requests != 2 {
+		t.Fatalf("stored device secret=%q, want the rotated credential", device.Secret)
+	}
+	info, err := os.Stat(devicePath)
+	if err != nil || !privateFileIsProtected(info, devicePath) {
+		t.Fatalf("rotated credential file is not protected: %v, %v", info, err)
+	}
+}
+
 func TestServiceAddKeepsCommandLocalAndUsesDeviceCredential(t *testing.T) {
 	const deviceSecret = "device-secret-for-test"
 	var requestBody map[string]any
@@ -394,7 +464,7 @@ if [ "$1" = sign ]; then
   cp "$input" "$output"
   exit $?
 fi
-if [ "$1" = verify ]; then exit 0; fi
+if [ "$1" = verify ]; then printf 'Signer (minSdkVersion=24, maxSdkVersion=2147483647) certificate SHA-256 digest: `+certificateSHA256(cert)+`\n'; exit 0; fi
 exit 21
 `)
 	writeSigningTool(t, toolDir, "apkanalyzer", `
@@ -490,7 +560,7 @@ exit 1
 	defer cancel()
 	localMetadata.RevokedAt = timePointer(time.Now())
 	verificationErr := processPrivateServiceJob(ctx, auth, device, serviceEventMessage{
-		Type: "job", JobID: "revoked-key-job", TransferID: "upload-sign", ServiceID: serviceIDFixture,
+		Type: "job", JobID: "bbbbbbbb-cccc-dddd-eeee-ffffffffffff", TransferID: "upload-sign", ServiceID: serviceIDFixture,
 		Preset: "android-sign", AndroidPackageID: "org.example.hivetest", SigningKeyID: serviceKeyFixture, LeaseToken: "revoked-key-lease",
 		InputPresent: true, InputBytes: int64(len(input)), InputSHA256: hex.EncodeToString(inputHash[:]), InputFormat: "apk",
 	}, app)
@@ -501,7 +571,7 @@ exit 1
 		t.Fatalf("revoked signing key report = %#v, want terminal signing_failed", reports)
 	}
 	workDir, _ := privateServiceDir(app, "default", "jobs")
-	if _, err := os.Lstat(filepath.Join(workDir, "revoked-key-job.output")); !os.IsNotExist(err) {
+	if _, err := os.Lstat(filepath.Join(workDir, "bbbbbbbb-cccc-dddd-eeee-ffffffffffff.output")); !os.IsNotExist(err) {
 		t.Fatalf("revoked-key job published or retained an output, stat error=%v", err)
 	}
 	reports = nil
@@ -644,6 +714,7 @@ func TestServiceUseStreamsInputAndReturnsJobID(t *testing.T) {
 	inputData := []byte("apk bytes over websocket")
 	inputHash := sha256.Sum256(inputData)
 	var uploaded []byte
+	const idempotencyKey = "use-retry-0123456789"
 	app, server := apiTestApp(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/api/services":
@@ -658,6 +729,9 @@ func TestServiceUseStreamsInputAndReturnsJobID(t *testing.T) {
 			}
 			if _, found := body["command"]; found {
 				t.Error("local executable leaked in job request")
+			}
+			if body["idempotencyKey"] != idempotencyKey {
+				t.Errorf("job idempotency key = %v, want %q", body["idempotencyKey"], idempotencyKey)
 			}
 			if got, ok := body["args"].([]any); !ok || len(got) != 2 || got[0] != "--profile=release" || got[1] != "literal $HOME; echo unsafe" {
 				t.Errorf("job args = %#v", body["args"])
@@ -709,7 +783,7 @@ func TestServiceUseStreamsInputAndReturnsJobID(t *testing.T) {
 		t.Fatal(err)
 	}
 	code, stdout, stderr := runCLI(t, app, "", "service", "use", "sign", "--input", path, "--device", serviceDeviceFixture,
-		"--", "--profile=release", `literal $HOME; echo unsafe`)
+		"--idempotency-key", idempotencyKey, "--", "--profile=release", `literal $HOME; echo unsafe`)
 	if code != 0 {
 		t.Fatalf("exit = %d\nstdout=%s\nstderr=%s", code, stdout, stderr)
 	}
@@ -972,6 +1046,7 @@ func TestP2PPeerClosedStateDoesNotOverrideTransferResult(t *testing.T) {
 
 func TestServiceFetchDownloadsAndVerifiesOutput(t *testing.T) {
 	const deviceSecret = "fetch-device-secret"
+	const idempotencyKey = "fetch-retry-0123456789"
 	outputData := []byte("signed artifact")
 	outputHash := sha256.Sum256(outputData)
 	app, server := apiTestApp(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -979,6 +1054,9 @@ func TestServiceFetchDownloadsAndVerifiesOutput(t *testing.T) {
 		case r.Method == http.MethodPost && r.URL.Path == "/api/service-jobs/"+serviceIDFixture+"/downloads":
 			if got := r.Header.Get("X-Hive-Device"); got != deviceSecret {
 				t.Errorf("X-Hive-Device = %q", got)
+			}
+			if got := r.Header.Get("Idempotency-Key"); got != idempotencyKey {
+				t.Errorf("Idempotency-Key = %q, want %q", got, idempotencyKey)
 			}
 			writeJSON(w, http.StatusOK, fmt.Sprintf(`{"downloadTransferId":"download-1","outputBytes":%d,"outputSha256":"%s"}`, len(outputData), hex.EncodeToString(outputHash[:])))
 		case r.Method == http.MethodGet && r.URL.Path == "/api/service-transfers/download-1":
@@ -1011,7 +1089,7 @@ func TestServiceFetchDownloadsAndVerifiesOutput(t *testing.T) {
 		t.Fatal(err)
 	}
 	destination := filepath.Join(t.TempDir(), "artifact.apk")
-	code, stdout, stderr := runCLI(t, app, "", "service", "fetch", serviceIDFixture, "--device", serviceDeviceFixture, "--out", destination)
+	code, stdout, stderr := runCLI(t, app, "", "service", "fetch", serviceIDFixture, "--device", serviceDeviceFixture, "--out", destination, "--idempotency-key", idempotencyKey)
 	if code != 0 {
 		t.Fatalf("exit=%d stdout=%s stderr=%s", code, stdout, stderr)
 	}

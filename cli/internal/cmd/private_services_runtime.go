@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -26,6 +27,14 @@ import (
 )
 
 var emptyServiceInputSHA256 = sha256.Sum256(nil)
+var serviceIdempotencyKeyPattern = regexp.MustCompile(`^[A-Za-z0-9._:-]{16,128}$`)
+
+const (
+	serviceTaskWorkerCount     = 4
+	serviceDownloadWorkerCount = 2
+	serviceWorkerQueueSize     = 32
+)
+
 var (
 	errServiceSigningKeyRotationPending = errors.New("service signing key rotation is pending")
 	errSigningIdentityUnverified        = errors.New("signing identity verification failed")
@@ -128,7 +137,8 @@ func newServiceUseCommand(a *App) *cobra.Command {
 		Long: `创建任务、通过 Hive DataChannel / WebSocket 传送可选的 --input 文件，并在提供端持久受理后返回任务 ID。
 提供端可在 hive service serve 中接收并运行已登记的本地服务。
 		无 --input 时只调用登记的 command argv + 服务名后的参数，提供端把 stdout 作为任务产物。
---input 和 --device 是 Hive 选项；若服务本身也要使用这些名称，可用 -- 分隔。`,
+--input、--device 和 --idempotency-key 是 Hive 选项；若服务本身也要使用这些名称，可用 -- 分隔。
+重试同一调用时传入相同的 --idempotency-key，可避免创建重复任务。`,
 		Args: func(cmd *cobra.Command, args []string) error {
 			if len(args) == 1 && (args[0] == "--help" || args[0] == "-h") {
 				return nil
@@ -140,7 +150,7 @@ func newServiceUseCommand(a *App) *cobra.Command {
 			if len(args) == 1 && (args[0] == "--help" || args[0] == "-h") {
 				return cmd.Help()
 			}
-			name, inputPath, deviceID, serviceArgs, err := parsePrivateServiceUseArgs(a.flags, args)
+			name, inputPath, deviceID, idempotencyKey, serviceArgs, err := parsePrivateServiceUseArgsWithKey(a.flags, args)
 			if err != nil {
 				return err
 			}
@@ -208,6 +218,9 @@ func newServiceUseCommand(a *App) *cobra.Command {
 				return newUsageError("签名预设不接受自定义 argv；参数仅支持本地 command 预设")
 			}
 			jobRequest := map[string]any{"serviceId": serviceID, "inputBytes": inputBytes, "inputSha256": inputHash, "inputFormat": inputFormat, "inputPresent": inputPresent, "args": serviceArgs}
+			if idempotencyKey != "" {
+				jobRequest["idempotencyKey"] = idempotencyKey
+			}
 			created, err := callAPIWithHeaders(cmd, auth.Client, http.MethodPost, "/api/service-jobs", jobRequest,
 				http.Header{"X-Hive-Device": []string{device.Secret}})
 			if err != nil {
@@ -217,12 +230,12 @@ func newServiceUseCommand(a *App) *cobra.Command {
 			job := objectOf(createdBody["job"])
 			jobID := output.Field(job, "id")
 			transferID := output.Field(createdBody, "uploadTransferId")
-			if jobID == "" || inputPresent && transferID == "" || !inputPresent && transferID != "" {
+			if jobID == "" || !inputPresent && transferID != "" {
 				return newCLIError("创建任务响应与 inputPresent 状态不一致")
 			}
 			transferCtx, cancel := context.WithTimeout(cmd.Context(), 6*time.Hour)
 			defer cancel()
-			if inputPresent {
+			if transferID != "" {
 				if err := streamUpload(transferCtx, auth, device, transferID, input, inputBytes, inputHash, "caller"); err != nil {
 					return newCLIError(fmt.Sprintf("任务 %s 已创建，但输入上传失败：%v", jobID, err)).withHint("上传未完成时提供端不会执行服务；查询任务：hive service status " + jobID)
 				}
@@ -242,8 +255,13 @@ func newServiceUseCommand(a *App) *cobra.Command {
 }
 
 func parsePrivateServiceUseArgs(global *globalFlags, args []string) (name, inputPath, deviceID string, serviceArgs []string, err error) {
+	name, inputPath, deviceID, _, serviceArgs, err = parsePrivateServiceUseArgsWithKey(global, args)
+	return name, inputPath, deviceID, serviceArgs, err
+}
+
+func parsePrivateServiceUseArgsWithKey(global *globalFlags, args []string) (name, inputPath, deviceID, idempotencyKey string, serviceArgs []string, err error) {
 	if len(args) < 1 {
-		return "", "", "", nil, newUsageError("需要服务名")
+		return "", "", "", "", nil, newUsageError("需要服务名")
 	}
 	name = strings.TrimSpace(args[0])
 	for i := 1; i < len(args); i++ {
@@ -254,35 +272,47 @@ func parsePrivateServiceUseArgs(global *globalFlags, args []string) (name, input
 		}
 		if consumed, parseErr := parseServiceUseGlobalFlag(global, args, &i); consumed {
 			if parseErr != nil {
-				return "", "", "", nil, parseErr
+				return "", "", "", "", nil, parseErr
 			}
 			continue
 		}
 		if strings.HasPrefix(arg, "--input=") {
 			inputPath = strings.TrimPrefix(arg, "--input=")
 			if inputPath == "" {
-				return "", "", "", nil, newUsageError("--input 不能为空")
+				return "", "", "", "", nil, newUsageError("--input 不能为空")
 			}
 			continue
 		}
 		if strings.HasPrefix(arg, "--device=") {
 			deviceID = strings.TrimPrefix(arg, "--device=")
 			if deviceID == "" {
-				return "", "", "", nil, newUsageError("--device 不能为空")
+				return "", "", "", "", nil, newUsageError("--device 不能为空")
 			}
 			continue
 		}
-		if arg == "--input" || arg == "--device" {
+		if strings.HasPrefix(arg, "--idempotency-key=") {
+			idempotencyKey = strings.TrimPrefix(arg, "--idempotency-key=")
+			if !serviceIdempotencyKeyPattern.MatchString(idempotencyKey) {
+				return "", "", "", "", nil, newUsageError("--idempotency-key 需要 16–128 位字母、数字、点、下划线、冒号或短横线")
+			}
+			continue
+		}
+		if arg == "--input" || arg == "--device" || arg == "--idempotency-key" {
 			if i+1 >= len(args) || args[i+1] == "--" {
-				return "", "", "", nil, newUsageError(arg + " 需要一个值")
+				return "", "", "", "", nil, newUsageError(arg + " 需要一个值")
 			}
 			if args[i+1] == "" {
-				return "", "", "", nil, newUsageError(arg + " 不能为空")
+				return "", "", "", "", nil, newUsageError(arg + " 不能为空")
 			}
 			if arg == "--input" {
 				inputPath = args[i+1]
-			} else {
+			} else if arg == "--device" {
 				deviceID = args[i+1]
+			} else {
+				idempotencyKey = args[i+1]
+				if !serviceIdempotencyKeyPattern.MatchString(idempotencyKey) {
+					return "", "", "", "", nil, newUsageError("--idempotency-key 需要 16–128 位字母、数字、点、下划线、冒号或短横线")
+				}
 			}
 			i++
 			continue
@@ -290,22 +320,22 @@ func parsePrivateServiceUseArgs(global *globalFlags, args []string) (name, input
 		serviceArgs = append(serviceArgs, arg)
 	}
 	if !validServiceName(name) {
-		return "", "", "", nil, newUsageError("服务名需要 1-63 位小写字母、数字、点、下划线或短横线，且以字母或数字开头")
+		return "", "", "", "", nil, newUsageError("服务名需要 1-63 位小写字母、数字、点、下划线或短横线，且以字母或数字开头")
 	}
 	if len(serviceArgs) > 64 {
-		return "", "", "", nil, newUsageError("服务名之后最多允许 64 个服务参数")
+		return "", "", "", "", nil, newUsageError("服务名之后最多允许 64 个服务参数")
 	}
 	total := 0
 	for _, arg := range serviceArgs {
 		if strings.IndexByte(arg, 0) >= 0 || len(arg) > 4096 {
-			return "", "", "", nil, newUsageError("服务参数不能含 NUL，且单个参数不能超过 4096 字节")
+			return "", "", "", "", nil, newUsageError("服务参数不能含 NUL，且单个参数不能超过 4096 字节")
 		}
 		total += len(arg)
 	}
 	if total > 8<<10 {
-		return "", "", "", nil, newUsageError("服务参数总长度不能超过 8 KiB")
+		return "", "", "", "", nil, newUsageError("服务参数总长度不能超过 8 KiB")
 	}
-	return name, inputPath, deviceID, serviceArgs, nil
+	return name, inputPath, deviceID, idempotencyKey, serviceArgs, nil
 }
 
 func parseServiceUseGlobalFlag(global *globalFlags, args []string, index *int) (bool, error) {
@@ -461,7 +491,7 @@ func newServiceStatusCommand(a *App) *cobra.Command {
 }
 
 func newServiceFetchCommand(a *App) *cobra.Command {
-	var deviceID, destination string
+	var deviceID, destination, idempotencyKey string
 	command := &cobra.Command{
 		Use:   "fetch <job-id>",
 		Short: "领取并校验服务任务产物",
@@ -473,6 +503,9 @@ func newServiceFetchCommand(a *App) *cobra.Command {
 			}
 			if strings.TrimSpace(destination) == "" {
 				return newUsageError("--out 必填")
+			}
+			if idempotencyKey != "" && !serviceIdempotencyKeyPattern.MatchString(idempotencyKey) {
+				return newUsageError("--idempotency-key 需要 16–128 位字母、数字、点、下划线、冒号或短横线")
 			}
 			outputFile, err := prepareOutputFile(destination)
 			if err != nil {
@@ -487,8 +520,11 @@ func newServiceFetchCommand(a *App) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			value, err := callAPIWithHeaders(cmd, auth.Client, http.MethodPost, "/api/service-jobs/"+url.PathEscape(id)+"/downloads", map[string]any{},
-				http.Header{"X-Hive-Device": []string{device.Secret}})
+			headers := http.Header{"X-Hive-Device": []string{device.Secret}}
+			if idempotencyKey != "" {
+				headers.Set("Idempotency-Key", idempotencyKey)
+			}
+			value, err := callAPIWithHeaders(cmd, auth.Client, http.MethodPost, "/api/service-jobs/"+url.PathEscape(id)+"/downloads", map[string]any{}, headers)
 			if err != nil {
 				return err
 			}
@@ -519,6 +555,7 @@ func newServiceFetchCommand(a *App) *cobra.Command {
 	}
 	command.Flags().StringVar(&deviceID, "device", "", "创建任务的本地设备 ID（多个时必填）")
 	command.Flags().StringVar(&destination, "out", "", "产物保存路径（必填）")
+	command.Flags().StringVar(&idempotencyKey, "idempotency-key", "", "领取结果时用于安全重试的幂等键")
 	_ = command.MarkFlagRequired("out")
 	return command
 }
@@ -552,9 +589,11 @@ func newServiceServeCommand(a *App) *cobra.Command {
 	return command
 }
 
-type serviceWorkerError struct {
-	jobID string
-	err   error
+type serviceWorkerResult struct {
+	jobID      string
+	transferID string
+	download   bool
+	err        error
 }
 
 type privateServiceOutputManifest struct {
@@ -666,7 +705,7 @@ func (c *serviceTaskControllers) cancel(jobID string) {
 }
 
 func cleanupCancelledPrivateServiceJob(app *App, auth *authContext, event serviceEventMessage) {
-	if event.JobID == "" || filepath.Base(event.JobID) != event.JobID {
+	if !signingKeyIDPattern.MatchString(event.JobID) {
 		return
 	}
 	workDir, err := privateServiceDir(app, auth.Resolved.Profile, "jobs")
@@ -714,11 +753,17 @@ func (w *privateServiceLockedWriter) Write(data []byte) (int, error) {
 }
 
 func servePrivateServices(ctx context.Context, auth *authContext, device *localServiceDevice, app *App) error {
+	artifactCleaner, err := newServiceArtifactCleaner(app, auth.Resolved.Profile)
+	if err != nil {
+		return err
+	}
+	defer artifactCleaner.close()
 	backoff := time.Second
 	for {
 		if err := ctx.Err(); err != nil {
 			return nil
 		}
+		cleanServiceArtifactBatch(artifactCleaner, app)
 		conn, _, err := dialPrivateWebSocket(ctx, auth, "/api/services/listen", url.Values{}, device.Secret)
 		if err != nil {
 			app.warn("服务任务连接失败：%v；%s 后重试", err, backoff)
@@ -766,48 +811,86 @@ func servePrivateServices(ctx context.Context, auth *authContext, device *localS
 				}
 			}
 		}()
-		taskEvents := make(chan serviceEventMessage, 32)
-		workerErrors := make(chan serviceWorkerError, 32)
+		taskEvents := make(chan serviceEventMessage, serviceWorkerQueueSize)
+		downloadEvents := make(chan serviceEventMessage, serviceWorkerQueueSize)
+		workerResults := make(chan serviceWorkerResult, serviceWorkerQueueSize*2)
 		workerDone := make(chan struct{})
 		taskControllers := newServiceTaskControllers()
-		go func() {
-			defer close(workerDone)
-			for {
-				select {
-				case <-providerCtx.Done():
-					return
-				case event := <-taskEvents:
-					taskCtx, taskCancel, allowed := taskControllers.start(providerCtx, event.JobID)
-					if !allowed {
-						continue
-					}
-					var err error
-					switch event.Type {
-					case "job":
-						err = processPrivateServiceJob(taskCtx, auth, device, event, &connectionApp)
-					case "resume_running", "input_ready":
-						err = recoverPrivateServiceJob(taskCtx, auth, device, event, &connectionApp)
-					case "job_error":
-						err = reportPrivateServiceJobError(taskCtx, auth, device, event)
-					}
-					wasCancelled := taskCtx.Err() != nil
-					explicitlyCancelled := taskControllers.wasCancelled(event.JobID)
-					taskControllers.finish(event.JobID)
-					taskCancel()
-					if explicitlyCancelled {
-						cleanupCancelledPrivateServiceJob(&connectionApp, auth, event)
-					}
-					if err != nil && !wasCancelled {
+		var workers sync.WaitGroup
+		for range serviceTaskWorkerCount {
+			workers.Add(1)
+			go func() {
+				defer workers.Done()
+				for {
+					select {
+					case <-providerCtx.Done():
+						return
+					case event := <-taskEvents:
+						taskCtx, taskCancel, allowed := taskControllers.start(providerCtx, event.JobID)
+						if !allowed {
+							select {
+							case workerResults <- serviceWorkerResult{jobID: event.JobID}:
+							case <-providerCtx.Done():
+								return
+							}
+							continue
+						}
+						var taskErr error
+						switch event.Type {
+						case "job":
+							taskErr = processPrivateServiceJob(taskCtx, auth, device, event, &connectionApp)
+						case "resume_running", "input_ready":
+							taskErr = recoverPrivateServiceJob(taskCtx, auth, device, event, &connectionApp)
+						case "job_error":
+							taskErr = reportPrivateServiceJobError(taskCtx, auth, device, event)
+						}
+						wasCancelled := taskCtx.Err() != nil
+						explicitlyCancelled := taskControllers.wasCancelled(event.JobID)
+						taskControllers.finish(event.JobID)
+						taskCancel()
+						if explicitlyCancelled {
+							cleanupCancelledPrivateServiceJob(&connectionApp, auth, event)
+						}
+						result := serviceWorkerResult{jobID: event.JobID}
+						if taskErr != nil && !wasCancelled {
+							result.err = taskErr
+						}
 						select {
-						case workerErrors <- serviceWorkerError{jobID: event.JobID, err: err}:
+						case workerResults <- result:
 						case <-providerCtx.Done():
 							return
 						}
 					}
 				}
-			}
+			}()
+		}
+		for range serviceDownloadWorkerCount {
+			workers.Add(1)
+			go func() {
+				defer workers.Done()
+				for {
+					select {
+					case <-providerCtx.Done():
+						return
+					case event := <-downloadEvents:
+						err := servePrivateServiceDownload(providerCtx, auth, device, event, &connectionApp)
+						result := serviceWorkerResult{jobID: event.JobID, transferID: event.TransferID, download: true, err: err}
+						select {
+						case workerResults <- result:
+						case <-providerCtx.Done():
+							return
+						}
+					}
+				}
+			}()
+		}
+		go func() {
+			workers.Wait()
+			close(workerDone)
 		}()
 		scheduledJobs := make(map[string]struct{})
+		scheduledDownloads := make(map[string]struct{})
+		artifactGCTicker := time.NewTicker(time.Minute)
 		connected := true
 		for connected {
 			select {
@@ -820,17 +903,31 @@ func servePrivateServices(ctx context.Context, auth *authContext, device *localS
 					connectionApp.warn("服务任务连接已断开：%v", err)
 				}
 				connected = false
-			case result := <-workerErrors:
-				connectionApp.warn("任务 %s 执行未完成：%v", result.jobID, result.err)
-				providerCancel()
-				connected = false
+			case <-artifactGCTicker.C:
+				cleanServiceArtifactBatch(artifactCleaner, &connectionApp)
+			case result := <-workerResults:
+				if result.download {
+					delete(scheduledDownloads, result.transferID)
+					if result.err != nil && providerCtx.Err() == nil {
+						connectionApp.warn("任务 %s 产物发送失败，将由服务端轮询补投：%v", result.jobID, result.err)
+					}
+					continue
+				}
+				delete(scheduledJobs, result.jobID)
+				if result.err != nil && providerCtx.Err() == nil {
+					connectionApp.warn("任务 %s 执行未完成：%v", result.jobID, result.err)
+					providerCancel()
+					connected = false
+				}
 			case event, ok := <-events:
 				if !ok {
 					connected = false
 					continue
 				}
 				if event.Type == "cancel" {
-					taskControllers.cancel(event.JobID)
+					if _, exists := scheduledJobs[event.JobID]; exists {
+						taskControllers.cancel(event.JobID)
+					}
 					continue
 				}
 				if event.Type == "job" || event.Type == "resume_running" || event.Type == "input_ready" || event.Type == "job_error" {
@@ -846,13 +943,23 @@ func servePrivateServices(ctx context.Context, auth *authContext, device *localS
 						connected = false
 					}
 				} else if event.Type == "download" {
-					if err := servePrivateServiceDownload(providerCtx, auth, device, event, &connectionApp); err != nil {
-						connectionApp.warn("任务 %s 产物发送失败：%v", event.JobID, err)
+					if event.TransferID == "" {
+						continue
+					}
+					if _, exists := scheduledDownloads[event.TransferID]; exists {
+						continue
+					}
+					scheduledDownloads[event.TransferID] = struct{}{}
+					select {
+					case downloadEvents <- event:
+					case <-providerCtx.Done():
+						connected = false
 					}
 				}
 			}
 		}
 		providerCancel()
+		artifactGCTicker.Stop()
 		_ = conn.CloseNow()
 		<-workerDone
 		if ctx.Err() != nil {
@@ -861,6 +968,17 @@ func servePrivateServices(ctx context.Context, auth *authContext, device *localS
 		if !waitContext(ctx, backoff) {
 			return nil
 		}
+	}
+}
+
+func cleanServiceArtifactBatch(cleaner *serviceArtifactCleaner, app *App) {
+	removed, err := cleaner.cleanBatch(time.Now(), serviceLocalGCBatchSize)
+	if err != nil {
+		app.warn("旧服务任务文件清理失败：%v", err)
+		return
+	}
+	if removed > 0 {
+		app.info("已清理 %d 个超过 14 天的服务任务文件。", removed)
 	}
 }
 
@@ -881,7 +999,8 @@ func processPrivateServiceJob(ctx context.Context, auth *authContext, device *lo
 	if event.LeaseToken == "" {
 		return fmt.Errorf("任务事件缺少执行租约令牌")
 	}
-	if event.JobID == "" || event.ServiceID == "" || event.InputPresent && event.TransferID == "" || !event.InputPresent && event.TransferID != "" {
+	if !signingKeyIDPattern.MatchString(event.JobID) || !signingKeyIDPattern.MatchString(event.ServiceID) ||
+		(event.InputPresent && event.TransferID == "") || (!event.InputPresent && event.TransferID != "") {
 		return fmt.Errorf("任务事件缺少 jobId/serviceId，或 transferId 与 inputPresent 不一致")
 	}
 	definition, err := readStableLocalServiceDefinition(ctx, app, auth, event.ServiceID)
@@ -1000,6 +1119,8 @@ func localInputFormat(inputPath, preset string) (string, error) {
 		format = "pkg"
 	case ".zip":
 		format = "zip"
+	case ".tar":
+		format = "tar"
 	}
 	switch preset {
 	case "command":
@@ -1021,7 +1142,7 @@ func localInputFormat(inputPath, preset string) (string, error) {
 func servicePresetAcceptsFormat(preset, format string) bool {
 	switch preset {
 	case "command":
-		return format == "bin" || format == "apk" || format == "dmg" || format == "pkg" || format == "zip"
+		return format == "bin" || format == "apk" || format == "dmg" || format == "pkg" || format == "zip" || format == "tar"
 	case "android-sign":
 		return format == "apk"
 	case "apple-sign", "apple-notarize":
@@ -1032,7 +1153,7 @@ func servicePresetAcceptsFormat(preset, format string) bool {
 }
 
 func recoverPrivateServiceJob(ctx context.Context, auth *authContext, device *localServiceDevice, event serviceEventMessage, app *App) error {
-	if event.JobID == "" || event.ServiceID == "" {
+	if !signingKeyIDPattern.MatchString(event.JobID) || !signingKeyIDPattern.MatchString(event.ServiceID) {
 		return fmt.Errorf("input_ready 事件缺少 jobId 或 serviceId")
 	}
 	if event.LeaseToken == "" {
@@ -1166,9 +1287,11 @@ func executeVerifiedPrivateService(ctx context.Context, auth *authContext, devic
 		argv := append([]string(nil), definition.Command[1:]...)
 		argv = append(argv, event.Args...)
 		process := exec.CommandContext(execCtx, definition.Command[0], argv...)
+		process.Dir = definition.WorkingDirectory
 		if event.InputPresent {
 			argv = append(argv, inputPath, outputPath)
 			process = exec.CommandContext(execCtx, definition.Command[0], argv...)
+			process.Dir = definition.WorkingDirectory
 			process.Env = serviceCommandEnvironment(inputPath, outputPath, event.JobID)
 			executeErr = runServiceCommandWithOutputLimit(execCtx, process, outputPath, serviceMaxTransferBytes)
 		} else {
@@ -1407,7 +1530,7 @@ func serviceOutputManifestMatchesEvent(manifest *privateServiceOutputManifest, e
 }
 
 func servePrivateServiceDownload(ctx context.Context, auth *authContext, device *localServiceDevice, event serviceEventMessage, app *App) error {
-	if event.JobID == "" || event.TransferID == "" {
+	if !signingKeyIDPattern.MatchString(event.JobID) || event.TransferID == "" {
 		return fmt.Errorf("下载事件缺少 jobId 或 transferId")
 	}
 	workDir, err := privateServiceDir(app, auth.Resolved.Profile, "jobs")
@@ -1466,6 +1589,14 @@ func readLocalServiceDefinition(app *App, auth *authContext, id string) (*localS
 		if len(definition.Command) == 0 || strings.TrimSpace(definition.Command[0]) == "" {
 			return nil, fmt.Errorf("本地 command 服务定义缺少有效 argv")
 		}
+		if definition.WorkingDirectory == "" {
+			definition.WorkingDirectory, err = serviceWorkingDirectoryAtRegistration()
+			if err != nil {
+				return nil, fmt.Errorf("旧版 command 服务缺少安全工作目录")
+			}
+		} else if err := validateServiceWorkingDirectoryPath(definition.WorkingDirectory); err != nil {
+			return nil, fmt.Errorf("本地 command 工作目录不安全：%w", err)
+		}
 	case "android-sign":
 		if definition.SigningKeyID == "" {
 			return nil, fmt.Errorf("旧版 Android 签名服务缺少 key ID，请登记本机密钥并重新绑定服务")
@@ -1495,11 +1626,17 @@ func readLocalServiceDefinition(app *App, auth *authContext, id string) (*localS
 				return nil, fmt.Errorf("Android lineage 根密钥和历史 key ID 列表无效")
 			}
 			seenLineageKeys := make(map[string]bool, len(definition.AndroidLineageKeyIDs))
+			bundle.AllowedLineageFingerprints = make([]string, 0, len(definition.AndroidLineageKeyIDs))
 			for _, keyID := range definition.AndroidLineageKeyIDs {
 				if !signingKeyIDPattern.MatchString(keyID) || seenLineageKeys[strings.ToLower(keyID)] {
 					return nil, fmt.Errorf("Android lineage key ID 重复或格式无效")
 				}
 				seenLineageKeys[strings.ToLower(keyID)] = true
+				historicalKey, historicalErr := readLocalSigningKey(app, auth.Resolved.Profile, keyID)
+				if historicalErr != nil || historicalKey.Kind != "android" || historicalKey.ProviderID != definition.DeviceID || historicalKey.Group != definition.Group || !signingFingerprintPattern.MatchString(historicalKey.Fingerprint) {
+					return nil, fmt.Errorf("Android lineage 历史密钥记录缺失或不匹配")
+				}
+				bundle.AllowedLineageFingerprints = append(bundle.AllowedLineageFingerprints, historicalKey.Fingerprint)
 			}
 			rootKey, rootErr := readLocalSigningKey(app, auth.Resolved.Profile, definition.AndroidLineageRootID)
 			if rootErr != nil || rootKey.Android == nil || rootKey.Kind != "android" || rootKey.ProviderID != definition.DeviceID || rootKey.Group != definition.Group {
@@ -1516,6 +1653,11 @@ func readLocalServiceDefinition(app *App, auth *authContext, id string) (*localS
 			return nil, fmt.Errorf("Android lineage 文件缺少根密钥 ID 或历史 key ID")
 		}
 		bundle.ExpectedPackageID = definition.AndroidPackageID
+		activeKey, activeKeyErr := readLocalSigningKey(app, auth.Resolved.Profile, definition.SigningKeyID)
+		if activeKeyErr != nil || activeKey.Kind != "android" || !signingFingerprintPattern.MatchString(activeKey.Fingerprint) {
+			return nil, fmt.Errorf("本地 Android 活动签名密钥指纹无效")
+		}
+		bundle.ExpectedFingerprint = activeKey.Fingerprint
 		definition.AndroidBundle = &bundle
 	case "apple-sign":
 		if definition.SigningKeyID == "" {
@@ -1609,7 +1751,7 @@ func verifyServiceDefinitionSigningKey(ctx context.Context, app *App, auth *auth
 			return fmt.Errorf("Android signing lineage 与 Hive 密钥历史不匹配")
 		}
 		for i, keyID := range definition.AndroidLineageKeyIDs {
-			historical, err := verifyLocalSigningKey(ctx, app, auth, device, keyID)
+			historical, err := verifyLocalSigningKeyWithExpiredHistory(ctx, app, auth, device, keyID, true)
 			if err != nil {
 				return fmt.Errorf("Android lineage 历史密钥校验失败：%w", err)
 			}

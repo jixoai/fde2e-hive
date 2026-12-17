@@ -2,6 +2,9 @@ package httpapi
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
 	"net/http"
 	"regexp"
 	"sort"
@@ -32,7 +35,9 @@ type serviceAPI struct {
 func init() {
 	registerAPISlice("private-services", func(h huma.API, a *api) {
 		s := &serviceAPI{api: a, hub: newServiceHub(), stun: loadResourceSettings().TurnSTUNURL}
+		a.privateServices = s
 		huma.Register(h, serviceOp("devices-bind", "POST", "/api/devices", "绑定本组设备"), s.bind)
+		huma.Register(h, serviceOp("devices-rotate-secret", "POST", "/api/devices/{id}/rotate-secret", "轮换设备凭据"), s.rotateDeviceSecret)
 		huma.Register(h, serviceOp("devices-list", "GET", "/api/devices", "查看本账号设备"), s.devices)
 		huma.Register(h, serviceOp("devices-revoke", "DELETE", "/api/devices/{id}", "撤销设备并停用服务"), s.revoke)
 		huma.Register(h, serviceOp("services-add", "POST", "/api/services", "注册本机服务"), s.add)
@@ -57,11 +62,13 @@ func serviceOp(id, method, path, summary string) huma.Operation {
 }
 
 type serviceDevice struct {
-	ID       string     `json:"id"`
-	Name     string     `json:"name"`
-	Group    string     `json:"group"`
-	Revoked  *time.Time `json:"revokedAt,omitempty"`
-	LastSeen *time.Time `json:"lastSeenAt,omitempty"`
+	ID                    string     `json:"id"`
+	Name                  string     `json:"name"`
+	Group                 string     `json:"group"`
+	SecretExpiresAt       *time.Time `json:"secretExpiresAt,omitempty"`
+	PreviousSecretExpires *time.Time `json:"previousSecretExpiresAt,omitempty"`
+	Revoked               *time.Time `json:"revokedAt,omitempty"`
+	LastSeen              *time.Time `json:"lastSeenAt,omitempty"`
 }
 type deviceBindInput struct {
 	Body struct {
@@ -78,6 +85,16 @@ type deviceBindOutput struct {
 type devicesOutput struct {
 	Body struct {
 		Items []serviceDevice `json:"items"`
+	}
+}
+type deviceSecretRotateInput struct {
+	ID             string `path:"id" format:"uuid"`
+	IdempotencyKey string `header:"Idempotency-Key" required:"true" pattern:"^[A-Za-z0-9._:-]{16,128}$" minLength:"16" maxLength:"128" doc:"断线重试时复用；相同请求会返回同一个新凭据"`
+}
+type deviceSecretRotateOutput struct {
+	Body struct {
+		Device serviceDevice `json:"device"`
+		Secret string        `json:"secret" doc:"新的一次性设备凭据，仅本次响应返回"`
 	}
 }
 type serviceIDInput struct {
@@ -97,13 +114,16 @@ type serviceOK struct {
 	}
 }
 type serviceInfo struct {
-	ID               string `json:"id"`
-	Group            string `json:"group"`
-	Name             string `json:"name"`
-	Provider         string `json:"providerId"`
-	Preset           string `json:"preset"`
-	AndroidPackageID string `json:"androidPackageId,omitempty"`
-	Online           bool   `json:"online"`
+	ID               string   `json:"id"`
+	Group            string   `json:"group"`
+	Name             string   `json:"name"`
+	Provider         string   `json:"providerId"`
+	Preset           string   `json:"preset"`
+	SigningKeyID     string   `json:"signingKeyId,omitempty"`
+	LineageRootID    string   `json:"lineageRootId,omitempty"`
+	LineageKeyIDs    []string `json:"lineageKeyIds,omitempty"`
+	AndroidPackageID string   `json:"androidPackageId,omitempty"`
+	Online           bool     `json:"online"`
 }
 type serviceAddInput struct {
 	DeviceSecret string `header:"X-Hive-Device" required:"true" maxLength:"128"`
@@ -152,9 +172,31 @@ func (s *serviceAPI) actor(ctx context.Context, secret, scope string) (serviceAc
 	if e := requireScope(ctx, scope); e != nil {
 		return actor, e
 	}
+	return s.deviceActor(ctx, secret)
+}
+
+func (s *serviceAPI) listActor(ctx context.Context, secret string) (serviceActor, error) {
+	var actor serviceActor
+	snap, err := requireSession(ctx)
+	if err != nil {
+		return actor, err
+	}
+	if !snap.HasScope(serviceUse) && !snap.HasScope(serviceManage) {
+		return actor, apierr.New(http.StatusForbidden, apierr.CodeForbidden, "此令牌没有该操作的权限").
+			WithHint("需要 services:use 或 services:manage").
+			WithAction("请新建包含 services:use 或 services:manage 的令牌")
+	}
+	return s.deviceActor(ctx, secret)
+}
+
+func (s *serviceAPI) deviceActor(ctx context.Context, secret string) (serviceActor, error) {
+	var actor serviceActor
 	snap, _ := SessionFromContext(ctx)
 	actor.account = snap.AccountID
-	err := s.pool.QueryRow(ctx, `SELECT id::text,group_name FROM service_devices WHERE account_id=$1 AND secret_hash=$2 AND revoked_at IS NULL`, actor.account, hashSecret(secret)).Scan(&actor.device, &actor.group)
+	err := s.pool.QueryRow(ctx, `SELECT id::text,group_name FROM service_devices
+		WHERE account_id=$1 AND revoked_at IS NULL AND
+			((secret_hash=$2 AND secret_expires_at>now()) OR
+			 (previous_secret_hash=$2 AND previous_secret_expires_at>now()))`, actor.account, hashSecret(secret)).Scan(&actor.device, &actor.group)
 	if isNoRows(err) {
 		return actor, serviceDenied()
 	}
@@ -169,11 +211,21 @@ func (s *serviceAPI) write(ctx context.Context, event, summary string, change fu
 }
 
 func (s *serviceAPI) writeWithAuditMeta(ctx context.Context, event, summary string, meta map[string]any, change func(pgx.Tx) (string, error)) error {
+	return s.writeWithAuditMetaReplay(ctx, event, summary, meta, nil, change)
+}
+
+// writeWithAuditMetaReplay keeps idempotent retries inside the same row-locking
+// transaction while suppressing a duplicate audit event for an already-created
+// job. A nil replay predicate retains the usual write-and-audit behavior.
+func (s *serviceAPI) writeWithAuditMetaReplay(ctx context.Context, event, summary string, meta map[string]any, isReplay func() bool, change func(pgx.Tx) (string, error)) error {
 	snap, _ := SessionFromContext(ctx)
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		id, err := change(tx)
 		if err != nil {
 			return err
+		}
+		if isReplay != nil && isReplay() {
+			return nil
 		}
 		return audit.Insert(ctx, sqlcgen.New(tx), audit.Event{AccountID: &snap.AccountID, ActorName: snap.Account.Username, EventType: event, Summary: summary, TargetKind: "service", TargetID: &id, IP: requestMetaFrom(ctx).IP, Meta: meta})
 	})
@@ -205,7 +257,7 @@ func (s *serviceAPI) bind(ctx context.Context, in *deviceBindInput) (*deviceBind
 	d := &out.Body.Device
 	d.Name, d.Group, out.Body.Secret = in.Body.Name, in.Body.Group, secret
 	err = s.write(ctx, "service.device.bind", "绑定内部服务设备", func(tx pgx.Tx) (string, error) {
-		e := tx.QueryRow(ctx, `INSERT INTO service_devices(account_id,name,group_name,secret_hash) VALUES ($1,$2,$3,$4) RETURNING id::text`, snap.AccountID, d.Name, d.Group, hashSecret(secret)).Scan(&d.ID)
+		e := tx.QueryRow(ctx, `INSERT INTO service_devices(account_id,name,group_name,secret_hash) VALUES ($1,$2,$3,$4) RETURNING id::text,secret_expires_at`, snap.AccountID, d.Name, d.Group, hashSecret(secret)).Scan(&d.ID, &d.SecretExpiresAt)
 		return d.ID, e
 	})
 	return out, err
@@ -216,7 +268,7 @@ func (s *serviceAPI) devices(ctx context.Context, _ *struct{}) (*devicesOutput, 
 		return nil, e
 	}
 	snap, _ := SessionFromContext(ctx)
-	rows, err := s.pool.Query(ctx, `SELECT id::text,name,group_name,revoked_at,last_seen_at FROM service_devices WHERE account_id=$1 ORDER BY created_at DESC`, snap.AccountID)
+	rows, err := s.pool.Query(ctx, `SELECT id::text,name,group_name,secret_expires_at,previous_secret_expires_at,revoked_at,last_seen_at FROM service_devices WHERE account_id=$1 ORDER BY created_at DESC`, snap.AccountID)
 	if err != nil {
 		return nil, databaseError(err)
 	}
@@ -226,6 +278,66 @@ func (s *serviceAPI) devices(ctx context.Context, _ *struct{}) (*devicesOutput, 
 		return nil, databaseError(err)
 	}
 	return out, nil
+}
+
+func (s *serviceAPI) rotateDeviceSecret(ctx context.Context, in *deviceSecretRotateInput) (*deviceSecretRotateOutput, error) {
+	if err := requireScope(ctx, serviceManage); err != nil {
+		return nil, err
+	}
+	snap, _ := SessionFromContext(ctx)
+	if !serviceIdempotencyKeyPattern.MatchString(in.IdempotencyKey) {
+		return nil, validationError("Idempotency-Key 格式无效", "header.Idempotency-Key")
+	}
+	if strings.TrimSpace(s.cfg.AuthSecret) == "" {
+		return nil, apierr.New(http.StatusServiceUnavailable, apierr.CodeUnavailable, "Hive 尚未配置设备凭据派生密钥")
+	}
+	out := new(deviceSecretRotateOutput)
+	rotationKeyHash := hashSecret(in.IdempotencyKey)
+	secret := deriveServiceDeviceCredential(s.cfg.AuthSecret, in.ID, in.IdempotencyKey)
+	replayed := false
+	err := s.writeWithAuditMetaReplay(ctx, "service.device.secret.rotate", "轮换内部服务设备凭据", map[string]any{"deviceId": in.ID}, func() bool { return replayed }, func(tx pgx.Tx) (string, error) {
+		var name, group, storedKeyHash string
+		var currentSecretHash string
+		var currentSecretExpires, previousSecretExpires *time.Time
+		if err := tx.QueryRow(ctx, `SELECT name,group_name,secret_hash,secret_expires_at,previous_secret_expires_at,COALESCE(credential_rotation_key_hash,'')
+			FROM service_devices WHERE id=$1 AND account_id=$2 AND revoked_at IS NULL FOR UPDATE`,
+			in.ID, snap.AccountID).Scan(&name, &group, &currentSecretHash, &currentSecretExpires, &previousSecretExpires, &storedKeyHash); err != nil {
+			return "", err
+		}
+		if storedKeyHash == rotationKeyHash {
+			if !hmac.Equal([]byte(currentSecretHash), []byte(hashSecret(secret))) {
+				return "", conflictError("凭据轮换密钥已使用，但当前 Hive 配置无法复算凭据；请等待过渡期结束后重新轮换")
+			}
+			out.Body.Device = serviceDevice{ID: in.ID, Name: name, Group: group, SecretExpiresAt: currentSecretExpires, PreviousSecretExpires: previousSecretExpires}
+			out.Body.Secret = secret
+			replayed = true
+			return in.ID, nil
+		}
+		if previousSecretExpires != nil && previousSecretExpires.After(time.Now()) {
+			return "", conflictError("另一项设备凭据轮换仍在一小时安全过渡期内；请用原 Idempotency-Key 重试或等待过渡期结束")
+		}
+		if err := tx.QueryRow(ctx, `UPDATE service_devices
+			SET previous_secret_hash=secret_hash,previous_secret_expires_at=now()+interval '1 hour',
+				secret_hash=$3,secret_expires_at=now()+interval '90 days',credential_rotation_key_hash=$4
+			WHERE id=$1 AND account_id=$2 AND revoked_at IS NULL
+			RETURNING secret_expires_at,previous_secret_expires_at`,
+			in.ID, snap.AccountID, hashSecret(secret), rotationKeyHash).Scan(&currentSecretExpires, &previousSecretExpires); err != nil {
+			return "", err
+		}
+		out.Body.Device = serviceDevice{ID: in.ID, Name: name, Group: group, SecretExpiresAt: currentSecretExpires, PreviousSecretExpires: previousSecretExpires}
+		out.Body.Secret = secret
+		return in.ID, nil
+	})
+	if err != nil {
+		return nil, s.serviceWriteError("rotate private service device credential", err)
+	}
+	return out, nil
+}
+
+func deriveServiceDeviceCredential(authSecret, deviceID, idempotencyKey string) string {
+	mac := hmac.New(sha256.New, []byte(authSecret))
+	_, _ = mac.Write([]byte("hive-service-device-credential-v1\x00" + deviceID + "\x00" + idempotencyKey))
+	return hex.EncodeToString(mac.Sum(nil))
 }
 
 func (s *serviceAPI) revoke(ctx context.Context, in *serviceIDInput) (*serviceOK, error) {
@@ -366,11 +478,13 @@ func (s *serviceAPI) add(ctx context.Context, in *serviceAddInput) (*serviceAddO
 }
 
 func (s *serviceAPI) list(ctx context.Context, in *serviceDeviceInput) (*servicesOutput, error) {
-	a, err := s.actor(ctx, in.DeviceSecret, serviceUse)
+	a, err := s.listActor(ctx, in.DeviceSecret)
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.pool.Query(ctx, `SELECT p.id::text,p.group_name,p.name,p.provider_id::text,p.preset,COALESCE(p.android_package_id,''),false FROM private_services p
+	rows, err := s.pool.Query(ctx, `SELECT p.id::text,p.group_name,p.name,p.provider_id::text,p.preset,
+		COALESCE(p.signing_key_id::text,''),COALESCE(p.lineage_root_id::text,''),COALESCE(p.lineage_key_ids,'{}'::uuid[]),
+		COALESCE(p.android_package_id,''),false FROM private_services p
  JOIN service_devices caller ON caller.id=$3 AND caller.account_id=p.account_id AND caller.group_name=p.group_name AND caller.revoked_at IS NULL
  JOIN service_devices provider ON provider.id=p.provider_id AND provider.revoked_at IS NULL
  WHERE p.account_id=$1 AND p.group_name=$2 AND p.removed_at IS NULL
@@ -383,12 +497,12 @@ func (s *serviceAPI) list(ctx context.Context, in *serviceDeviceInput) (*service
 		AND (p.preset<>'apple-notarize' OR k.notarization_configured)))
 	AND (p.lineage_root_id IS NULL OR EXISTS(
 		SELECT 1 FROM service_signing_keys root WHERE root.id=p.lineage_root_id AND root.account_id=p.account_id AND root.group_name=p.group_name
-		AND root.provider_id=p.provider_id AND root.kind='android' AND root.revoked_at IS NULL AND root.valid_until>now()))
+		AND root.provider_id=p.provider_id AND root.kind='android' AND root.revoked_at IS NULL))
 	AND NOT EXISTS (
 		SELECT 1 FROM unnest(p.lineage_key_ids) lineage(key_id)
 		LEFT JOIN service_signing_keys historical ON historical.id=lineage.key_id AND historical.account_id=p.account_id
 			AND historical.group_name=p.group_name AND historical.provider_id=p.provider_id
-		WHERE historical.id IS NULL OR historical.kind<>'android' OR historical.revoked_at IS NOT NULL OR historical.valid_until<=now())
+		WHERE historical.id IS NULL OR historical.kind<>'android' OR historical.revoked_at IS NOT NULL)
 	ORDER BY p.name`, a.account, a.group, a.device)
 	if err != nil {
 		return nil, databaseError(err)
@@ -445,6 +559,7 @@ func (s *serviceAPI) remove(ctx context.Context, in *serviceRequest) (*serviceOK
 	})
 	if err == nil {
 		for _, jobID := range activeJobs {
+			s.hub.clearLeaseToken(providerID, jobID)
 			s.hub.publish(providerID, serviceEvent{Type: "cancel", JobID: jobID})
 		}
 		s.hub.disconnectService(in.ID)

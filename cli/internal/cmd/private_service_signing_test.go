@@ -123,6 +123,7 @@ func TestSignAndroidArtifactUsesSecretByEnvironmentAndVerifiesBeforeInstall(t *t
 	}
 	argsFile := filepath.Join(root, "apksigner.args")
 	secretSeen := filepath.Join(root, "apksigner.secret-seen")
+	wantFingerprint := strings.Repeat("a", 64)
 	writeSigningTool(t, toolDir, "apksigner", `
 printf '%s\n' "$@" >> "$HOME/apksigner.args"
 if [ -z "$HIVE_ANDROID_SIGNING_PASSWORD" ]; then exit 30; fi
@@ -141,8 +142,9 @@ if [ "$1" = sign ]; then
 fi
 if [ "$1" = verify ]; then
   for artifact do :; done
-  [ -f "$artifact" ] && exit 0
-  exit 32
+  [ -f "$artifact" ] || exit 32
+  printf 'Signer (minSdkVersion=24, maxSdkVersion=2147483647) certificate SHA-256 digest: `+wantFingerprint+`\n'
+  exit 0
 fi
 exit 33
 `)
@@ -152,7 +154,7 @@ exit 33
 	passwordFile := filepath.Join(root, "android-signing.password")
 	writePrivateTestFile(t, keystore, []byte("keystore"))
 	writePrivateTestFile(t, passwordFile, []byte("a-strong-local-only-password-0123456789\n"))
-	bundle := androidSigningBundle{KeystorePath: keystore, PasswordPath: passwordFile, Alias: "release"}
+	bundle := androidSigningBundle{KeystorePath: keystore, PasswordPath: passwordFile, Alias: "release", ExpectedFingerprint: wantFingerprint}
 	input := filepath.Join(root, "input.apk")
 	output := filepath.Join(root, "signed.apk")
 	if err := os.WriteFile(input, []byte("apk bytes"), 0o600); err != nil {
@@ -180,6 +182,46 @@ exit 33
 	}
 	if seen, err := os.ReadFile(secretSeen); err != nil || string(seen) != "set" {
 		t.Fatalf("apksigner did not receive password in environment: %q, %v", seen, err)
+	}
+}
+
+func TestSignAndroidArtifactRejectsWrongActiveSigner(t *testing.T) {
+	requirePOSIXSigningFixtures(t)
+	root := t.TempDir()
+	toolDir := filepath.Join(root, "tools")
+	if err := os.Mkdir(toolDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeSigningTool(t, toolDir, "apksigner", `
+if [ "$1" = sign ]; then
+  shift
+  output=''
+  while [ "$#" -gt 0 ]; do
+    if [ "$1" = '--out' ]; then shift; output="$1"; else input="$1"; fi
+    shift
+  done
+  cp "$input" "$output"
+  exit $?
+fi
+if [ "$1" = verify ]; then printf 'Signer (minSdkVersion=24, maxSdkVersion=2147483647) certificate SHA-256 digest: `+strings.Repeat("b", 64)+`\\n'; exit 0; fi
+exit 1
+`)
+	t.Setenv("PATH", toolDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	keystore := filepath.Join(root, "android-signing.p12")
+	passwordPath := filepath.Join(root, "android-signing.password")
+	writePrivateTestFile(t, keystore, []byte("keystore"))
+	writePrivateTestFile(t, passwordPath, []byte("a-local-signing-password-for-tests"))
+	input := filepath.Join(root, "input.apk")
+	output := filepath.Join(root, "signed.apk")
+	if err := os.WriteFile(input, []byte("apk bytes"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	bundle := androidSigningBundle{KeystorePath: keystore, PasswordPath: passwordPath, Alias: "release", ExpectedFingerprint: strings.Repeat("a", 64)}
+	if err := signAndroidArtifact(context.Background(), input, output, bundle); err == nil {
+		t.Fatal("Android signing published output with a different active signer fingerprint")
+	}
+	if _, err := os.Lstat(output); !os.IsNotExist(err) {
+		t.Fatalf("wrong-signer output was installed, stat error=%v", err)
 	}
 }
 

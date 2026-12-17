@@ -34,6 +34,7 @@ const (
 
 var signingKeyIDPattern = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
 var androidPackageIDPattern = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$`)
+var signingFingerprintPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
 var appleIdentityLinePattern = regexp.MustCompile(`^\s*[0-9]+\)\s+([0-9A-Fa-f]{40})\s+"([^"]+)"\s*$`)
 var androidLineageDigestPattern = regexp.MustCompile(`Signer #[0-9]+ in lineage certificate SHA-256 digest: ([0-9a-fA-F]{64})`)
 
@@ -451,7 +452,7 @@ func newServiceKeyRotateCommand(a *App) *cobra.Command {
 			if definition.Preset == "android-sign" {
 				switch {
 				case strings.TrimSpace(lineagePath) != "":
-					oldKey, verifyErr := verifyLocalSigningKey(cmd.Context(), a, auth, device, definition.SigningKeyID)
+					oldKey, verifyErr := verifyLocalSigningKeyWithExpiredHistory(cmd.Context(), a, auth, device, definition.SigningKeyID, true)
 					if verifyErr != nil {
 						return newCLIError("当前 Android 密钥验证失败：" + verifyErr.Error())
 					}
@@ -459,7 +460,7 @@ func newServiceKeyRotateCommand(a *App) *cobra.Command {
 					if rootID == "" {
 						rootID = definition.SigningKeyID
 					}
-					rootKey, verifyErr := verifyLocalSigningKey(cmd.Context(), a, auth, device, rootID)
+					rootKey, verifyErr := verifyLocalSigningKeyWithExpiredHistory(cmd.Context(), a, auth, device, rootID, true)
 					if verifyErr != nil {
 						return newCLIError("Android lineage 根密钥验证失败：" + verifyErr.Error())
 					}
@@ -516,27 +517,29 @@ func newServiceKeyRotateCommand(a *App) *cobra.Command {
 			path := "/api/services/" + url.PathEscape(serviceID) + "/signing-key"
 			_, err = callAPIWithHeaders(cmd, auth.Client, http.MethodPost, path, request, http.Header{"X-Hive-Device": []string{device.Secret}})
 			if err != nil {
-				_ = writePrivateJSON(servicePath, &oldDefinition)
-				cleanupLineage()
-				return err
+				remote, reconcileErr := readRemoteServiceBinding(cmd, auth.Client, device.Secret, serviceID)
+				if reconcileErr != nil {
+					return newCLIError("轮换请求结果不确定；本地服务仍保持停用。请恢复网络后重试核对状态：" + reconcileErr.Error())
+				}
+				if serviceBindingMatches(remote, definition) {
+					definition.SigningKeyRotationPending = false
+					if saveErr := writePrivateJSON(servicePath, definition); saveErr != nil {
+						return newCLIError("Hive 已切换到新密钥，但本地仍保持 pending；请修复本地存储后重新核对：" + saveErr.Error())
+					}
+					a.warn("轮换 API 响应异常，但已从 Hive 核实新密钥绑定并同步本地状态。")
+				} else if serviceBindingMatches(remote, &oldDefinition) {
+					if saveErr := writePrivateJSON(servicePath, &oldDefinition); saveErr != nil {
+						return newCLIError("已核实 Hive 保留旧密钥，但本地 pending 状态无法恢复；服务保持停用：" + saveErr.Error())
+					}
+					cleanupLineage()
+					return err
+				} else {
+					return newCLIError("轮换请求结果与本地新旧服务定义都不一致；本地保持 pending，需核对 Hive 服务状态")
+				}
 			}
 			definition.SigningKeyRotationPending = false
 			if err := writePrivateJSON(servicePath, definition); err != nil {
-				rollback := map[string]any{"signingKeyId": oldDefinition.SigningKeyID, "previousKeyId": keyID}
-				if definition.Preset == "android-sign" {
-					if oldDefinition.AndroidLineageRootID != "" {
-						rollback["androidRotationMode"] = "lineage"
-						rollback["androidLineageKeyIds"] = oldDefinition.AndroidLineageKeyIDs
-					} else {
-						rollback["androidRotationMode"] = "new-package"
-					}
-				}
-				_, rollbackErr := callAPIWithHeaders(cmd, auth.Client, http.MethodPost, path, rollback, http.Header{"X-Hive-Device": []string{device.Secret}})
-				if rollbackErr == nil {
-					_ = writePrivateJSON(servicePath, &oldDefinition)
-					cleanupLineage()
-				}
-				return newCLIError("密钥已在 Hive 切换，但无法完成本地服务定义更新；已尝试恢复旧密钥引用。若服务保持停用状态，请使用 service key inspect 核对：" + err.Error())
+				return newCLIError("Hive 已切换密钥，但本地服务定义无法安全保存，pending 状态仍保留。修复本地存储后重新运行轮换以核对 Hive 状态：" + err.Error())
 			}
 			return a.renderValue(auth.Resolved, map[string]any{"serviceId": serviceID, "signingKeyId": keyID, "rotationMode": rotationMode, "rotated": true}, "table", func() error {
 				return writeDetailTable(a.Out, [][2]string{{"SERVICE", serviceID}, {"NEW KEY", keyID}, {"ROTATION MODE", rotationMode}, {"STATUS", "rotated"}})
@@ -548,6 +551,51 @@ func newServiceKeyRotateCommand(a *App) *cobra.Command {
 	command.Flags().StringVar(&newPackageID, "new-package-id", "", "显式绑定到新的 Android 应用包名")
 	addYesFlag(command, &yes)
 	return command
+}
+
+func readRemoteServiceBinding(cmd *cobra.Command, client *apiclient.Client, deviceSecret, serviceID string) (map[string]any, error) {
+	value, err := callAPIWithHeaders(cmd, client, http.MethodGet, "/api/services", nil, http.Header{"X-Hive-Device": []string{deviceSecret}})
+	if err != nil {
+		return nil, err
+	}
+	items, err := responseItems(value, "服务")
+	if err != nil {
+		return nil, err
+	}
+	for _, item := range items {
+		service := objectOf(item)
+		if strings.EqualFold(output.Field(service, "id"), serviceID) {
+			return service, nil
+		}
+	}
+	return nil, fmt.Errorf("Hive 服务列表中找不到 service ID %s", serviceID)
+}
+
+func serviceBindingMatches(remote map[string]any, expected *localServiceDefinition) bool {
+	if expected == nil || !strings.EqualFold(optionalServiceString(remote, "id"), expected.ID) ||
+		!strings.EqualFold(optionalServiceString(remote, "signingKeyId"), expected.SigningKeyID) ||
+		!strings.EqualFold(optionalServiceString(remote, "lineageRootId"), expected.AndroidLineageRootID) ||
+		!strings.EqualFold(optionalServiceString(remote, "androidPackageId"), expected.AndroidPackageID) {
+		return false
+	}
+	remoteLineage, ok := remote["lineageKeyIds"].([]any)
+	if !ok {
+		return len(expected.AndroidLineageKeyIDs) == 0
+	}
+	ids := make([]string, 0, len(remoteLineage))
+	for _, value := range remoteLineage {
+		id, ok := value.(string)
+		if !ok {
+			return false
+		}
+		ids = append(ids, id)
+	}
+	return equalCaseInsensitiveStrings(ids, expected.AndroidLineageKeyIDs)
+}
+
+func optionalServiceString(object map[string]any, field string) string {
+	value, _ := object[field].(string)
+	return value
 }
 
 func newServiceKeyRevokeCommand(a *App) *cobra.Command {
@@ -720,6 +768,10 @@ func readLocalServiceSigningBundle(a *App, auth *authContext, definition *localS
 }
 
 func verifyLocalSigningKey(ctx context.Context, a *App, auth *authContext, device *localServiceDevice, id string) (signingKeyMetadata, error) {
+	return verifyLocalSigningKeyWithExpiredHistory(ctx, a, auth, device, id, false)
+}
+
+func verifyLocalSigningKeyWithExpiredHistory(ctx context.Context, a *App, auth *authContext, device *localServiceDevice, id string, allowExpired bool) (signingKeyMetadata, error) {
 	local, err := readLocalSigningKey(a, auth.Resolved.Profile, id)
 	if err != nil {
 		return signingKeyMetadata{}, fmt.Errorf("本机未保存可用密钥记录：%w", err)
@@ -758,7 +810,7 @@ func verifyLocalSigningKey(ctx context.Context, a *App, auth *authContext, devic
 	if !sameOptionalTime(remote.ValidUntil, local.ValidUntil) {
 		return signingKeyMetadata{}, fmt.Errorf("Hive 与本机登记的密钥有效期不一致")
 	}
-	if remote.ValidUntil != nil && !remote.ValidUntil.After(time.Now()) {
+	if rejectExpiredSigningCertificate(*remote.ValidUntil, time.Now(), allowExpired) {
 		return signingKeyMetadata{}, fmt.Errorf("签名证书已过期")
 	}
 	if local.NotarizationConfigured != remote.NotarizationConfigured {
@@ -775,7 +827,7 @@ func verifyLocalSigningKey(ctx context.Context, a *App, auth *authContext, devic
 			return signingKeyMetadata{}, dirErr
 		}
 		bundle := androidSigningBundle{KeystorePath: filepath.Join(keyDir, local.Android.KeystoreFile), PasswordPath: filepath.Join(keyDir, local.Android.PasswordFile), Alias: local.Android.Alias}
-		cert, err = inspectAndroidSigningBundle(ctx, bundle)
+		cert, err = inspectAndroidSigningBundleWithExpiredCertificate(ctx, bundle, allowExpired)
 	case "apple":
 		if local.Apple == nil {
 			return signingKeyMetadata{}, fmt.Errorf("本机 Apple 身份信息缺失")
@@ -796,10 +848,14 @@ func verifyLocalSigningKey(ctx context.Context, a *App, auth *authContext, devic
 	if certificateSHA256(cert) != strings.ToLower(remote.Fingerprint) || cert.NotAfter.UTC().Format(time.RFC3339Nano) != remote.ValidUntil.UTC().Format(time.RFC3339Nano) {
 		return signingKeyMetadata{}, fmt.Errorf("本机证书指纹或有效期与 Hive 清单不匹配")
 	}
-	if !cert.NotAfter.After(time.Now()) {
+	if rejectExpiredSigningCertificate(cert.NotAfter, time.Now(), allowExpired) {
 		return signingKeyMetadata{}, fmt.Errorf("本机签名证书已过期")
 	}
 	return remote, nil
+}
+
+func rejectExpiredSigningCertificate(notAfter, now time.Time, allowExpired bool) bool {
+	return !allowExpired && !notAfter.After(now)
 }
 
 func registerLocalSigningKey(cmd *cobra.Command, a *App, auth *authContext, device *localServiceDevice, metadata signingKeyMetadata, stagingDir string, local *localSigningKey) error {
@@ -1005,6 +1061,10 @@ func readImportPassword(path string) ([]byte, error) {
 }
 
 func inspectAndroidSigningBundle(ctx context.Context, bundle androidSigningBundle) (*x509.Certificate, error) {
+	return inspectAndroidSigningBundleWithExpiredCertificate(ctx, bundle, false)
+}
+
+func inspectAndroidSigningBundleWithExpiredCertificate(ctx context.Context, bundle androidSigningBundle, allowExpired bool) (*x509.Certificate, error) {
 	if !signingAliasPattern.MatchString(bundle.Alias) {
 		return nil, fmt.Errorf("Android key alias is invalid")
 	}
@@ -1047,7 +1107,7 @@ func inspectAndroidSigningBundle(ctx context.Context, bundle androidSigningBundl
 	if err != nil {
 		return nil, fmt.Errorf("keytool certificate is invalid")
 	}
-	if !cert.NotAfter.After(time.Now()) {
+	if rejectExpiredSigningCertificate(cert.NotAfter, time.Now(), allowExpired) {
 		return nil, fmt.Errorf("certificate is expired")
 	}
 	if cert.NotBefore.After(time.Now()) {

@@ -241,6 +241,21 @@ func TestInstalledAndroidSDKSignsAPKWithPreservedLineage(t *testing.T) {
 	}
 }
 
+func TestExpiredSigningCertificateIsAllowedOnlyForLineageHistory(t *testing.T) {
+	now := time.Date(2026, 12, 18, 0, 0, 0, 0, time.UTC)
+	expired := now.Add(-time.Second)
+	active := now.Add(time.Hour)
+	if !rejectExpiredSigningCertificate(expired, now, false) {
+		t.Fatal("expired active signing certificate was accepted")
+	}
+	if rejectExpiredSigningCertificate(expired, now, true) {
+		t.Fatal("expired historical lineage certificate was rejected")
+	}
+	if rejectExpiredSigningCertificate(active, now, false) || rejectExpiredSigningCertificate(active, now, true) {
+		t.Fatal("unexpired signing certificate was rejected")
+	}
+}
+
 func TestServiceKeyListExposesDeviceSelectionFlag(t *testing.T) {
 	command := newServiceKeyListCommand(&App{})
 	if command.Flags().Lookup("device") == nil {

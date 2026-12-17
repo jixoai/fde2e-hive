@@ -9,12 +9,24 @@ on:
   push:
     paths:
       - "cli/**"
+      - "server/**"
+      - "apps/web/**"
+      - "packages/shared/**"
+      - "package.json"
+      - "pnpm-lock.yaml"
+      - "pnpm-workspace.yaml"
       - "server/api/openapi.json"
       - "server/internal/httpapi/**"
       - ".github/workflows/cli.yml"
   pull_request:
     paths:
       - "cli/**"
+      - "server/**"
+      - "apps/web/**"
+      - "packages/shared/**"
+      - "package.json"
+      - "pnpm-lock.yaml"
+      - "pnpm-workspace.yaml"
       - "server/api/openapi.json"
       - "server/internal/httpapi/**"
       - ".github/workflows/cli.yml"
@@ -115,3 +127,52 @@ jobs:
           go build -trimpath \
             -ldflags "-s -w -X main.version=ci -X main.commit=${GITHUB_SHA::7} -X main.buildDate=$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
             -o "/tmp/hive-${GOOS}-${GOARCH}${ext}" .
+
+  server-test:
+    name: server tests
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: hive
+          POSTGRES_PASSWORD: hive
+          POSTGRES_DB: hive_go_dev
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U hive -d hive_go_dev"
+          --health-interval 2s
+          --health-timeout 3s
+          --health-retries 30
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-go@v7.1.0
+        with:
+          go-version-file: server/go.mod
+          cache: true
+          cache-dependency-path: server/go.sum
+      - name: server tests with migrations and PostgreSQL
+        working-directory: server
+        env:
+          TEST_DATABASE_URL: postgres://hive:hive@127.0.0.1:5432/hive_go_dev?sslmode=disable
+        run: go test ./... -count=1
+
+  web-test:
+    name: web tests and typecheck
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-node@v5.0.0
+        with:
+          node-version: 24
+      - uses: pnpm/action-setup@v4.1.0
+        with:
+          version: 12.6.0
+          run_install: false
+      - name: install workspace dependencies
+        run: pnpm install --frozen-lockfile
+      - name: web tests
+        run: pnpm test:web
+      - name: workspace typecheck
+        run: pnpm typecheck
