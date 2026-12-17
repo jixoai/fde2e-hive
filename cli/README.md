@@ -353,7 +353,7 @@ update 时 `--header` 整体替换，`--clear-headers` 清空。
 ```bash
 hive device bind --name build-mac --group default
 hive device list
-hive service add local-build --group default "node ./build.js"
+hive service add local-build --group default --allow-device <caller-device-id> "node ./build.js"
 hive service list
 hive service serve --device <provider-device-id>
 
@@ -377,7 +377,7 @@ hive service key verify <key-id>
 
 # 签名服务显式引用提供端已登记的 key ID。
 hive service add apk-sign --group default --preset android-sign --key-id <android-key-id> \
-  --allow-device <caller-device-id>
+  --package-id org.example.app --allow-device <caller-device-id>
 hive service add mac-notary --group default --preset apple-notarize --key-id <apple-key-id> \
   --allow-device <caller-device-id>
 
@@ -387,7 +387,7 @@ hive service key rotate <service-id> <new-key-id> --new-package-id org.example.n
 hive service key revoke <key-id> --yes
 ```
 
-`service use` 先尝试 WebRTC DataChannel 直传，信令或 ICE 超时后用相同传输 ID 回退到分块 WebSocket 中继；两条路径都校验长度和 SHA-256。命令只有在提供端已持久保存输入并确认受理后才成功返回任务 ID，最长等待 90 秒。`--input` 和 `--device` 是 Hive 选项；服务自身需要同名选项时，用 `--` 分隔。`service serve` 不经过 shell 执行登记的 argv，输入与输出临时文件权限为 `0600`。自定义命令的完成结果保存在提供端供重连恢复；如果运行期间断开且没有可验证的结果，为避免重复外部操作，旧任务会失败结束，不会自动重跑。Android 密钥导入使用权限受限的口令文件，口令不会出现在命令参数或请求中。`services:manage` 还用于列出、登记、验证、轮换和撤销提供端签名密钥。密钥轮换遇到未完成任务时会被拒绝，管理员应先完成或取消任务，再以原 key ID 为前置条件重试；Android lineage 会登记和保留链上的每个历史 key ID，撤销其中任一仍被活动服务引用的密钥都会被拒绝。旧版本地签名服务定义需要重建并绑定 key ID 后才能使用。Android 提供端需要 JDK `keytool` 与 Android SDK Build Tools `apksigner`；指定新包身份时还需要 `apkanalyzer`。Apple 流程需要 macOS 钥匙串身份、Xcode 命令行工具和预先配置的 `notarytool` profile。`.pkg` 使用 `productsign` 并以 `pkgutil --check-signature` 验证。Windows 上本机服务凭据、签名密钥、lineage 和任务状态使用当前用户专属 ACL；其它平台使用 `0700` 目录与 `0600` 文件权限。
+`service add` 所有预设都必须显式提供至少一个 `--allow-device`，空列表不会默认开放给整个分组。 Android 签名预设还必须绑定服务端记录的 `--package-id`，新包轮换由 Hive 与当前包名核对。`service use` 先尝试 WebRTC DataChannel 直传，信令或 ICE 超时后用相同传输 ID 回退到分块 WebSocket 中继；两条路径都校验长度和 SHA-256。命令只有在提供端已持久保存输入并确认受理后才成功返回任务 ID，最长等待 90 秒。`--input` 和 `--device` 是 Hive 选项；服务自身需要同名选项时，用 `--` 分隔。`service serve` 不经过 shell 执行登记的 argv，输入与输出临时文件权限为 `0600`。自定义命令的完成结果保存在提供端供重连恢复；如果运行期间断开且没有可验证的结果，为避免重复外部操作，旧任务会失败结束，不会自动重跑。Android 密钥导入使用权限受限的口令文件，口令不会出现在命令参数或请求中。`services:manage` 还用于列出、登记、验证、轮换和撤销提供端签名密钥。密钥轮换遇到未完成任务时会被拒绝，管理员应先完成或取消任务，再以原 key ID 为前置条件重试；Android lineage 会登记和保留链上的每个历史 key ID，撤销其中任一仍被活动服务引用的密钥都会被拒绝。旧版本地签名服务定义需要重建并绑定 key ID 后才能使用。Android 提供端需要 JDK `keytool` 与 Android SDK Build Tools `apksigner`；指定新包身份时还需要 `apkanalyzer`。Apple 流程需要 macOS 钥匙串身份、Xcode 命令行工具和预先配置的 `notarytool` profile。`.pkg` 使用 `productsign` 并以 `pkgutil --check-signature` 验证。Windows 上本机服务凭据、签名密钥、lineage 和任务状态使用当前用户专属 ACL；其它平台使用 `0700` 目录与 `0600` 文件权限。
 
 后续流水线进程可以在同账号、同组并获得服务授权后，使用自己的已绑定设备凭据和 Hive token 查询任务并领取产物。每次下载都绑定提出申请的设备，其他设备不能冒领该传输。
 

@@ -164,7 +164,7 @@ func TestInstalledAndroidSDKSignsAPKWithPreservedLineage(t *testing.T) {
 	}
 	initialDefinition := localServiceDefinition{
 		ID: serviceIDFixture, Name: "android-release", Group: "default", Preset: "android-sign", DeviceID: serviceDeviceFixture,
-		SigningKeyID: serviceKeyFixture, AndroidLineageFile: previousLineageFile,
+		SigningKeyID: serviceKeyFixture, AndroidPackageID: "org.example.hivetest", AndroidLineageFile: previousLineageFile,
 		AndroidLineageRootID: lineageRootKeyFixture, AndroidLineageKeyIDs: []string{lineageRootKeyFixture}, Origin: server.URL,
 	}
 	if err := writePrivateJSON(servicePath, initialDefinition); err != nil {
@@ -205,7 +205,7 @@ func TestInstalledAndroidSDKSignsAPKWithPreservedLineage(t *testing.T) {
 		}
 	}
 	event := serviceEventMessage{
-		Preset: "android-sign", SigningKeyID: lineageNextKeyFixture, LineageRootID: lineageRootKeyFixture,
+		Preset: "android-sign", AndroidPackageID: "org.example.hivetest", SigningKeyID: lineageNextKeyFixture, LineageRootID: lineageRootKeyFixture,
 		LineageKeyIDs: []string{lineageRootKeyFixture, serviceKeyFixture},
 	}
 	if err := verifyServiceDefinitionSigningKey(context.Background(), app, auth, provider, event, definition); err != nil {

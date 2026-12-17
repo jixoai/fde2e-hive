@@ -55,23 +55,24 @@ const (
 )
 
 type serviceEventMessage struct {
-	Type          string   `json:"type"`
-	JobID         string   `json:"jobId"`
-	TransferID    string   `json:"transferId"`
-	ServiceID     string   `json:"serviceId"`
-	SigningKeyID  string   `json:"signingKeyId"`
-	LineageRootID string   `json:"lineageRootId"`
-	LineageKeyIDs []string `json:"lineageKeyIds"`
-	Name          string   `json:"name"`
-	Preset        string   `json:"preset"`
-	InputBytes    int64    `json:"inputBytes"`
-	InputSHA256   string   `json:"inputSha256"`
-	InputFormat   string   `json:"inputFormat"`
-	InputPresent  bool     `json:"inputPresent"`
-	LeaseToken    string   `json:"leaseToken"`
-	Args          []string `json:"args,omitempty"`
-	Failure       string   `json:"failure"`
-	State         string   `json:"state"`
+	Type             string   `json:"type"`
+	JobID            string   `json:"jobId"`
+	TransferID       string   `json:"transferId"`
+	ServiceID        string   `json:"serviceId"`
+	SigningKeyID     string   `json:"signingKeyId"`
+	LineageRootID    string   `json:"lineageRootId"`
+	LineageKeyIDs    []string `json:"lineageKeyIds"`
+	Name             string   `json:"name"`
+	Preset           string   `json:"preset"`
+	AndroidPackageID string   `json:"androidPackageId"`
+	InputBytes       int64    `json:"inputBytes"`
+	InputSHA256      string   `json:"inputSha256"`
+	InputFormat      string   `json:"inputFormat"`
+	InputPresent     bool     `json:"inputPresent"`
+	LeaseToken       string   `json:"leaseToken"`
+	Args             []string `json:"args,omitempty"`
+	Failure          string   `json:"failure"`
+	State            string   `json:"state"`
 }
 
 type serviceJobResult struct {
@@ -241,7 +242,7 @@ func newServiceCommand(a *App) *cobra.Command {
 }
 
 func newServiceAddCommand(a *App) *cobra.Command {
-	var group, deviceID, preset, signingKeyID string
+	var group, deviceID, preset, signingKeyID, androidPackageID string
 	var allowed []string
 	command := &cobra.Command{
 		Use:   "add <name> [local-command]",
@@ -288,6 +289,13 @@ func newServiceAddCommand(a *App) *cobra.Command {
 			if preset != "command" && !signingKeyIDPattern.MatchString(strings.TrimSpace(signingKeyID)) {
 				return newUsageError("签名预设必须通过 --key-id 引用有效的本机密钥 UUID")
 			}
+			androidPackageID = strings.TrimSpace(androidPackageID)
+			if preset == "android-sign" && !androidPackageIDPattern.MatchString(androidPackageID) {
+				return newUsageError("android-sign 预设必须指定有效的 --package-id 应用包名")
+			}
+			if preset != "android-sign" && androidPackageID != "" {
+				return newUsageError("--package-id 只适用于 android-sign 预设")
+			}
 			if len(allowed) > 64 {
 				return newUsageError("--allow-device 最多可重复 64 次")
 			}
@@ -297,8 +305,8 @@ func newServiceAddCommand(a *App) *cobra.Command {
 					return newUsageError("--allow-device 不能为空")
 				}
 			}
-			if preset != "command" && len(allowed) == 0 {
-				return newUsageError("签名类预设必须至少指定一个 --allow-device")
+			if len(allowed) == 0 {
+				return newUsageError("所有服务预设必须至少指定一个 --allow-device")
 			}
 			auth, err := a.requireAuth()
 			if err != nil {
@@ -332,6 +340,9 @@ func newServiceAddCommand(a *App) *cobra.Command {
 			if preset != "command" {
 				request["signingKeyId"] = strings.TrimSpace(signingKeyID)
 			}
+			if preset == "android-sign" {
+				request["androidPackageId"] = androidPackageID
+			}
 			value, err := callAPIWithHeaders(cmd, auth.Client, http.MethodPost, "/api/services", request, http.Header{"X-Hive-Device": []string{device.Secret}})
 			if err != nil {
 				return err
@@ -351,7 +362,7 @@ func newServiceAddCommand(a *App) *cobra.Command {
 			}
 			definition := localServiceDefinition{
 				ID: id, Name: name, Group: group, Preset: preset, DeviceID: device.ID,
-				SigningKeyID: strings.TrimSpace(signingKeyID), Command: argv, Origin: auth.Resolved.Origin,
+				SigningKeyID: strings.TrimSpace(signingKeyID), AndroidPackageID: androidPackageID, Command: argv, Origin: auth.Resolved.Origin,
 			}
 			err = writePrivateJSON(servicePath, definition)
 			if err != nil {
@@ -374,7 +385,8 @@ func newServiceAddCommand(a *App) *cobra.Command {
 	command.Flags().StringVar(&deviceID, "device", "", "提供服务的本地设备 ID（多个时必填）")
 	command.Flags().StringVar(&preset, "preset", "command", "服务预设：command|android-sign|apple-sign|apple-notarize")
 	command.Flags().StringVar(&signingKeyID, "key-id", "", "签名预设引用的本地服务密钥 UUID")
-	command.Flags().StringArrayVar(&allowed, "allow-device", nil, "可调用设备 ID；签名预设必填，可重复")
+	command.Flags().StringVar(&androidPackageID, "package-id", "", "Android 应用包名；android-sign 预设必填")
+	command.Flags().StringArrayVar(&allowed, "allow-device", nil, "可调用设备 ID；必填，可重复")
 	return command
 }
 

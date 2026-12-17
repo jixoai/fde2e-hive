@@ -93,6 +93,10 @@ func TestPrivateServicesDeviceRegistryAndJobIsolation(t *testing.T) {
 	if _, leaked := items[0]["secret"]; leaked {
 		t.Fatalf("service discovery exposed a device credential: %v", items[0])
 	}
+	otherCallerServices := env.do(t, http.MethodGet, "/api/services", "", map[string]string{"X-Hive-Device": otherCallerSecret})
+	if otherCallerServices.status != http.StatusOK || len(findItems(t, otherCallerServices.body, "items")) != 0 {
+		t.Fatalf("same-group unlisted device discovered service status=%d body=%s", otherCallerServices.status, otherCallerServices.body)
+	}
 
 	input := []byte("artifact bytes remain outside the control plane")
 	inputHash := sha256HexOf(string(input))
@@ -137,6 +141,62 @@ func TestPrivateServicesDeviceRegistryAndJobIsolation(t *testing.T) {
 		t.Errorf("revoked caller service list = %d, want 403 (body %s)", denied.status, denied.body)
 	}
 
+}
+
+func TestPrivateServicesRejectsCommandWithoutExplicitAllowlist(t *testing.T) {
+	pool := requireSecurityDatabase(t)
+	env := newTestEnv(t, pool, func(cfg *httpapi.Config) { cfg.AuthSecret = strings.Repeat("x", 32) })
+	suffix := randomSuffix(t)
+	password := "allowlist " + suffix + " 123"
+	username := "allow" + suffix
+	seedAccount(t, pool, accountSeed{Username: username, Password: password})
+	loginOK(t, env, username, password)
+	response := env.do(t, http.MethodPost, "/api/devices", mustJSON(t, map[string]any{"name": "provider-" + suffix, "group": "default"}), nil)
+	if response.status != http.StatusOK {
+		t.Fatalf("bind provider status=%d body=%s", response.status, response.body)
+	}
+	providerSecret := decode(t, response.body)["secret"].(string)
+	service := env.do(t, http.MethodPost, "/api/services", mustJSON(t, map[string]any{
+		"name": "open-command-" + suffix, "group": "default", "preset": "command",
+	}), map[string]string{"X-Hive-Device": providerSecret})
+	if service.status != http.StatusBadRequest && service.status != http.StatusUnprocessableEntity {
+		t.Fatalf("command without allowlist status=%d body=%s", service.status, service.body)
+	}
+}
+
+func TestPrivateServicesRejectsAndroidServiceWithoutPackageID(t *testing.T) {
+	pool := requireSecurityDatabase(t)
+	env := newTestEnv(t, pool, func(cfg *httpapi.Config) { cfg.AuthSecret = strings.Repeat("x", 32) })
+	suffix := randomSuffix(t)
+	password := "android package " + suffix + " 123"
+	username := "androidpkg" + suffix
+	seedAccount(t, pool, accountSeed{Username: username, Password: password})
+	loginOK(t, env, username, password)
+	bind := func(name string) (string, string) {
+		t.Helper()
+		response := env.do(t, http.MethodPost, "/api/devices", mustJSON(t, map[string]any{"name": name + suffix, "group": "default"}), nil)
+		if response.status != http.StatusOK {
+			t.Fatalf("bind device status=%d body=%s", response.status, response.body)
+		}
+		body := decode(t, response.body)
+		return body["device"].(map[string]any)["id"].(string), body["secret"].(string)
+	}
+	callerID, _ := bind("caller-")
+	_, providerSecret := bind("provider-")
+	key := env.do(t, http.MethodPost, "/api/service-keys", mustJSON(t, map[string]any{
+		"name": "key-" + suffix, "kind": "android", "fingerprint": strings.Repeat("a", 64),
+		"fingerprintAlgorithm": "sha256", "validUntil": time.Now().AddDate(2, 0, 0),
+	}), map[string]string{"X-Hive-Device": providerSecret})
+	if key.status != http.StatusOK {
+		t.Fatalf("register key status=%d body=%s", key.status, key.body)
+	}
+	withoutPackage := env.do(t, http.MethodPost, "/api/services", mustJSON(t, map[string]any{
+		"name": "android-no-package-" + suffix, "group": "default", "preset": "android-sign",
+		"signingKeyId": decode(t, key.body)["id"], "allowedDevices": []string{callerID},
+	}), map[string]string{"X-Hive-Device": providerSecret})
+	if withoutPackage.status != http.StatusBadRequest && withoutPackage.status != http.StatusUnprocessableEntity {
+		t.Fatalf("Android service without package ID status=%d body=%s", withoutPackage.status, withoutPackage.body)
+	}
 }
 
 func TestPrivateServiceNoInputExecutionAndWebSocketResultRoundTrip(t *testing.T) {
@@ -585,6 +645,85 @@ func dialPrivateServiceTestWS(t *testing.T, ctx context.Context, env *testEnv, p
 	return conn
 }
 
+func TestPrivateServiceP2PFailureAllowsWebSocketFallback(t *testing.T) {
+	pool := requireSecurityDatabase(t)
+	env := newTestEnv(t, pool, func(cfg *httpapi.Config) { cfg.AuthSecret = strings.Repeat("x", 32) })
+	suffix := randomSuffix(t)
+	password := "fallback " + suffix + " 123"
+	username := "fallback" + suffix
+	seedAccount(t, pool, accountSeed{Username: username, Password: password})
+	loginOK(t, env, username, password)
+	bind := func(name string) (string, string) {
+		t.Helper()
+		response := env.do(t, http.MethodPost, "/api/devices", mustJSON(t, map[string]any{"name": name, "group": "default"}), nil)
+		if response.status != http.StatusOK {
+			t.Fatalf("bind status=%d body=%s", response.status, response.body)
+		}
+		body := decode(t, response.body)
+		return body["device"].(map[string]any)["id"].(string), body["secret"].(string)
+	}
+	providerID, providerSecret := bind("provider-" + suffix)
+	callerID, callerSecret := bind("caller-" + suffix)
+	serviceResponse := env.do(t, http.MethodPost, "/api/services", mustJSON(t, map[string]any{"name": "fallback-" + suffix, "group": "default", "preset": "command", "allowedDevices": []string{callerID}}), map[string]string{"X-Hive-Device": providerSecret})
+	if serviceResponse.status != http.StatusOK {
+		t.Fatalf("register service status=%d body=%s", serviceResponse.status, serviceResponse.body)
+	}
+	serviceID := decode(t, serviceResponse.body)["id"].(string)
+	jobResponse := env.do(t, http.MethodPost, "/api/service-jobs", mustJSON(t, map[string]any{"serviceId": serviceID, "inputPresent": true, "inputBytes": 4, "inputSha256": sha256HexOf("data"), "inputFormat": "bin"}), map[string]string{"X-Hive-Device": callerSecret})
+	if jobResponse.status != http.StatusOK {
+		t.Fatalf("create job status=%d body=%s", jobResponse.status, jobResponse.body)
+	}
+	body := decode(t, jobResponse.body)
+	transferID := body["uploadTransferId"].(string)
+	providerCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	providerJobs := dialPrivateServiceTestWS(t, providerCtx, env, "/api/services/listen", providerSecret)
+	defer providerJobs.CloseNow()
+	_, jobEventData, err := providerJobs.Read(providerCtx)
+	if err != nil {
+		t.Fatalf("read provider job lease: %v", err)
+	}
+	var jobEvent struct {
+		LeaseToken string `json:"leaseToken"`
+	}
+	if err := json.Unmarshal(jobEventData, &jobEvent); err != nil || jobEvent.LeaseToken == "" {
+		t.Fatalf("provider job event=%s error=%v", jobEventData, err)
+	}
+	p2pProvider := dialPrivateServiceTestWS(t, providerCtx, env, "/api/service-transfers/"+url.PathEscape(transferID)+"?side=provider&transport=p2p", providerSecret, jobEvent.LeaseToken)
+	defer p2pProvider.CloseNow()
+	p2pCaller := dialPrivateServiceTestWS(t, providerCtx, env, "/api/service-transfers/"+url.PathEscape(transferID)+"?side=caller&transport=p2p", callerSecret)
+	defer p2pCaller.CloseNow()
+	for _, conn := range []*websocket.Conn{p2pProvider, p2pCaller} {
+		typ, frame, readErr := conn.Read(providerCtx)
+		if readErr != nil || typ != websocket.MessageText || !bytes.Contains(frame, []byte(`"type":"p2p_config"`)) {
+			t.Fatalf("read P2P fallback config type=%v frame=%s error=%v", typ, frame, readErr)
+		}
+	}
+	// Close one P2P peer after both sides joined. The server's signaling reader
+	// records a controlled fallback reason and the same transfer can be reopened
+	// over WebSocket.
+	_ = p2pProvider.Close(websocket.StatusNormalClosure, "force fallback")
+	var fallbackFrame []byte
+	if _, fallbackFrame, err = p2pCaller.Read(providerCtx); err != nil || !bytes.Contains(fallbackFrame, []byte(`"type":"p2p_fallback"`)) {
+		t.Fatalf("read P2P fallback frame=%s error=%v", fallbackFrame, err)
+	}
+	wsProvider := dialPrivateServiceTestWS(t, providerCtx, env, "/api/service-transfers/"+url.PathEscape(transferID)+"?side=provider&transport=ws", providerSecret, jobEvent.LeaseToken)
+	defer wsProvider.CloseNow()
+	wsCaller := dialPrivateServiceTestWS(t, providerCtx, env, "/api/service-transfers/"+url.PathEscape(transferID)+"?side=caller&transport=ws", callerSecret)
+	defer wsCaller.CloseNow()
+	if err := wsCaller.Write(providerCtx, websocket.MessageBinary, []byte("data")); err != nil {
+		t.Fatalf("write fallback input: %v", err)
+	}
+	if err := wsCaller.Close(websocket.StatusNormalClosure, "complete"); err != nil {
+		t.Fatalf("close fallback input: %v", err)
+	}
+	typ, data, err := wsProvider.Read(providerCtx)
+	if err != nil || typ != websocket.MessageBinary || string(data) != "data" {
+		t.Fatalf("fallback provider frame type=%v data=%q err=%v", typ, data, err)
+	}
+	_ = providerID
+}
+
 func TestPrivateServiceReportAndRemovalSerialize(t *testing.T) {
 	pool := requireSecurityDatabase(t)
 	env := newTestEnv(t, pool, func(cfg *httpapi.Config) { cfg.AuthSecret = strings.Repeat("x", 32) })
@@ -849,7 +988,7 @@ func TestServiceSigningKeyRegistryAndServiceRotation(t *testing.T) {
 	}
 	androidServiceResponse := env.do(t, http.MethodPost, "/api/services", mustJSON(t, map[string]any{
 		"name": "android-" + suffix, "group": "default", "preset": "android-sign",
-		"signingKeyId": firstKeyID, "allowedDevices": []string{callerID},
+		"signingKeyId": firstKeyID, "androidPackageId": "org.example.old", "allowedDevices": []string{callerID},
 	}), map[string]string{"X-Hive-Device": providerSecret})
 	if androidServiceResponse.status != http.StatusOK {
 		t.Fatalf("register Android signing service status=%d body=%s", androidServiceResponse.status, androidServiceResponse.body)
@@ -860,12 +999,13 @@ func TestServiceSigningKeyRegistryAndServiceRotation(t *testing.T) {
 		t.Fatalf("inspect signing key status=%d body=%s", inspected.status, inspected.body)
 	}
 	var storedKeyID string
-	if err := pool.QueryRow(context.Background(), `SELECT signing_key_id::text FROM private_services WHERE id=$1`, serviceID).Scan(&storedKeyID); err != nil || storedKeyID != firstKeyID {
-		t.Fatalf("stored service key id=%q err=%v want %q", storedKeyID, err, firstKeyID)
+	var storedPackageID *string
+	if err := pool.QueryRow(context.Background(), `SELECT signing_key_id::text,android_package_id FROM private_services WHERE id=$1`, serviceID).Scan(&storedKeyID, &storedPackageID); err != nil || storedKeyID != firstKeyID || storedPackageID == nil || *storedPackageID != "org.example.old" {
+		t.Fatalf("stored service key id=%q package=%v err=%v want %q and org.example.old", storedKeyID, storedPackageID, err, firstKeyID)
 	}
 	wrongKind := env.do(t, http.MethodPost, "/api/services", mustJSON(t, map[string]any{
 		"name": "wrong-kind-" + suffix, "group": "default", "preset": "android-sign",
-		"signingKeyId": appleKeyID, "allowedDevices": []string{callerID},
+		"signingKeyId": appleKeyID, "androidPackageId": "org.example.old", "allowedDevices": []string{callerID},
 	}), map[string]string{"X-Hive-Device": providerSecret})
 	if wrongKind.status != http.StatusUnprocessableEntity && wrongKind.status != http.StatusBadRequest {
 		t.Fatalf("register wrong-kind key service status=%d body=%s", wrongKind.status, wrongKind.body)
@@ -950,19 +1090,31 @@ func TestServiceSigningKeyRegistryAndServiceRotation(t *testing.T) {
 		t.Fatalf("Android key rotation without explicit lineage mode status=%d body=%s", missingRotationMode.status, missingRotationMode.body)
 	}
 	staleRotation := env.do(t, http.MethodPost, "/api/services/"+url.PathEscape(serviceID)+"/signing-key", mustJSON(t, map[string]any{
-		"previousKeyId": secondKeyID, "signingKeyId": firstKeyID, "androidRotationMode": "new-package",
+		"previousKeyId": secondKeyID, "signingKeyId": firstKeyID, "androidRotationMode": "new-package", "previousAndroidPackageId": "org.example.old", "androidPackageId": "org.example.new",
 	}), map[string]string{"X-Hive-Device": providerSecret})
 	if staleRotation.status != http.StatusConflict {
 		t.Fatalf("stale Android rotation version status=%d body=%s", staleRotation.status, staleRotation.body)
 	}
+	samePackageRotation := env.do(t, http.MethodPost, "/api/services/"+url.PathEscape(serviceID)+"/signing-key", mustJSON(t, map[string]any{
+		"previousKeyId": thirdKeyID, "signingKeyId": secondKeyID, "androidRotationMode": "new-package", "previousAndroidPackageId": "org.example.old", "androidPackageId": "org.example.old",
+	}), map[string]string{"X-Hive-Device": providerSecret})
+	if samePackageRotation.status != http.StatusConflict {
+		t.Fatalf("same Android package new-package rotation status=%d body=%s", samePackageRotation.status, samePackageRotation.body)
+	}
+	wrongPreviousPackage := env.do(t, http.MethodPost, "/api/services/"+url.PathEscape(serviceID)+"/signing-key", mustJSON(t, map[string]any{
+		"previousKeyId": thirdKeyID, "signingKeyId": secondKeyID, "androidRotationMode": "new-package", "previousAndroidPackageId": "org.example.forged", "androidPackageId": "org.example.new",
+	}), map[string]string{"X-Hive-Device": providerSecret})
+	if wrongPreviousPackage.status != http.StatusConflict {
+		t.Fatalf("forged previous Android package status=%d body=%s", wrongPreviousPackage.status, wrongPreviousPackage.body)
+	}
 	newPackageRotation := env.do(t, http.MethodPost, "/api/services/"+url.PathEscape(serviceID)+"/signing-key", mustJSON(t, map[string]any{
-		"previousKeyId": thirdKeyID, "signingKeyId": secondKeyID, "androidRotationMode": "new-package",
+		"previousKeyId": thirdKeyID, "signingKeyId": secondKeyID, "androidRotationMode": "new-package", "previousAndroidPackageId": "org.example.old", "androidPackageId": "org.example.new",
 	}), map[string]string{"X-Hive-Device": providerSecret})
 	if newPackageRotation.status != http.StatusOK {
 		t.Fatalf("explicit new package rotation status=%d body=%s", newPackageRotation.status, newPackageRotation.body)
 	}
-	if err := pool.QueryRow(context.Background(), `SELECT signing_key_id::text,lineage_root_id::text,lineage_key_ids::text[] FROM private_services WHERE id=$1`, serviceID).Scan(&storedKeyID, &storedLineageRoot, &storedLineageKeyIDs); err != nil || storedKeyID != secondKeyID || storedLineageRoot != nil || len(storedLineageKeyIDs) != 0 {
-		t.Fatalf("new-package rotation retained old signing lineage key=%q root=%v err=%v", storedKeyID, storedLineageRoot, err)
+	if err := pool.QueryRow(context.Background(), `SELECT signing_key_id::text,lineage_root_id::text,lineage_key_ids::text[],android_package_id FROM private_services WHERE id=$1`, serviceID).Scan(&storedKeyID, &storedLineageRoot, &storedLineageKeyIDs, &storedPackageID); err != nil || storedKeyID != secondKeyID || storedLineageRoot != nil || len(storedLineageKeyIDs) != 0 || storedPackageID == nil || *storedPackageID != "org.example.new" {
+		t.Fatalf("new-package rotation stored key=%q lineage=%v package=%v err=%v", storedKeyID, storedLineageRoot, storedPackageID, err)
 	}
 	appleService := env.do(t, http.MethodPost, "/api/services", mustJSON(t, map[string]any{
 		"name": "apple-notary-" + suffix, "group": "default", "preset": "apple-notarize",
@@ -981,7 +1133,7 @@ func TestServiceSigningKeyRegistryAndServiceRotation(t *testing.T) {
 	}
 	revokedKeyService := env.do(t, http.MethodPost, "/api/services", mustJSON(t, map[string]any{
 		"name": "revoked-key-" + suffix, "group": "default", "preset": "android-sign",
-		"signingKeyId": thirdKeyID, "allowedDevices": []string{callerID},
+		"signingKeyId": thirdKeyID, "androidPackageId": "org.example.revoked", "allowedDevices": []string{callerID},
 	}), map[string]string{"X-Hive-Device": providerSecret})
 	if revokedKeyService.status != http.StatusUnprocessableEntity && revokedKeyService.status != http.StatusBadRequest {
 		t.Fatalf("service creation accepted a revoked signing key status=%d body=%s", revokedKeyService.status, revokedKeyService.body)

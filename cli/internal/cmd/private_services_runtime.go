@@ -1470,6 +1470,9 @@ func readLocalServiceDefinition(app *App, auth *authContext, id string) (*localS
 		if definition.SigningKeyID == "" {
 			return nil, fmt.Errorf("旧版 Android 签名服务缺少 key ID，请登记本机密钥并重新绑定服务")
 		}
+		if !androidPackageIDPattern.MatchString(definition.AndroidPackageID) {
+			return nil, fmt.Errorf("Android 签名服务缺少有效应用包名，请重新注册并指定 --package-id")
+		}
 		bundle, _, keyErr := readLocalServiceSigningBundle(app, auth, &definition)
 		if keyErr != nil {
 			return nil, keyErr
@@ -1511,9 +1514,6 @@ func readLocalServiceDefinition(app *App, auth *authContext, id string) (*localS
 			bundle.LineageSignerAlias = rootKey.Android.Alias
 		} else if definition.AndroidLineageFile != "" || len(definition.AndroidLineageKeyIDs) != 0 {
 			return nil, fmt.Errorf("Android lineage 文件缺少根密钥 ID 或历史 key ID")
-		}
-		if definition.AndroidPackageID != "" && !androidPackageIDPattern.MatchString(definition.AndroidPackageID) {
-			return nil, fmt.Errorf("本地 Android 应用包名无效")
 		}
 		bundle.ExpectedPackageID = definition.AndroidPackageID
 		definition.AndroidBundle = &bundle
@@ -1571,6 +1571,9 @@ func verifyServiceDefinitionSigningKey(ctx context.Context, app *App, auth *auth
 	}
 	if event.Preset != "" && event.Preset != definition.Preset {
 		return fmt.Errorf("Hive 服务预设与本地服务配置不一致")
+	}
+	if definition.Preset == "android-sign" && (!androidPackageIDPattern.MatchString(event.AndroidPackageID) || !strings.EqualFold(event.AndroidPackageID, definition.AndroidPackageID)) {
+		return fmt.Errorf("Hive 服务 Android 包名与本地服务配置不一致")
 	}
 	if definition.Preset == "command" {
 		if event.SigningKeyID != "" || event.LineageRootID != "" || len(event.LineageKeyIDs) != 0 {

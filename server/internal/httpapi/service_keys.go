@@ -53,10 +53,12 @@ type serviceSigningKeyRotateInput struct {
 	DeviceSecret string `header:"X-Hive-Device" required:"true" maxLength:"128"`
 	ID           string `path:"id" format:"uuid"`
 	Body         struct {
-		PreviousKeyID        string   `json:"previousKeyId" required:"true" format:"uuid"`
-		SigningKeyID         string   `json:"signingKeyId" required:"true" format:"uuid"`
-		AndroidRotationMode  string   `json:"androidRotationMode,omitempty" enum:"lineage,new-package"`
-		AndroidLineageKeyIDs []string `json:"androidLineageKeyIds,omitempty" minItems:"0" maxItems:"32"`
+		PreviousKeyID            string   `json:"previousKeyId" required:"true" format:"uuid"`
+		SigningKeyID             string   `json:"signingKeyId" required:"true" format:"uuid"`
+		AndroidRotationMode      string   `json:"androidRotationMode,omitempty" enum:"lineage,new-package"`
+		AndroidLineageKeyIDs     []string `json:"androidLineageKeyIds,omitempty" minItems:"0" maxItems:"32"`
+		PreviousAndroidPackageID string   `json:"previousAndroidPackageId,omitempty" pattern:"^[A-Za-z][A-Za-z0-9_]*([.][A-Za-z][A-Za-z0-9_]*)+$"`
+		AndroidPackageID         string   `json:"androidPackageId,omitempty" pattern:"^[A-Za-z][A-Za-z0-9_]*([.][A-Za-z][A-Za-z0-9_]*)+$"`
 	}
 }
 
@@ -196,18 +198,23 @@ func (s *serviceAPI) rotateServiceKey(ctx context.Context, in *serviceSigningKey
 	if strings.TrimSpace(in.Body.PreviousKeyID) == "" {
 		return nil, validationError("previousKeyId 不能为空", "body.previousKeyId")
 	}
-	err = s.writeWithAuditMeta(ctx, "service.key.rotate", "轮换服务签名密钥", map[string]any{
+	meta := map[string]any{
 		"serviceId": in.ID, "previousKeyId": in.Body.PreviousKeyID, "signingKeyId": in.Body.SigningKeyID,
 		"androidRotationMode": in.Body.AndroidRotationMode,
-	}, func(tx pgx.Tx) (string, error) {
+	}
+	if in.Body.AndroidRotationMode == "new-package" {
+		meta["previousAndroidPackageId"] = strings.TrimSpace(in.Body.PreviousAndroidPackageID)
+		meta["androidPackageId"] = strings.TrimSpace(in.Body.AndroidPackageID)
+	}
+	err = s.writeWithAuditMeta(ctx, "service.key.rotate", "轮换服务签名密钥", meta, func(tx pgx.Tx) (string, error) {
 		if err := lockServiceDevices(ctx, tx, actor.device); err != nil {
 			return "", err
 		}
 		var preset string
-		var oldKeyID, lineageRootID *string
+		var oldKeyID, lineageRootID, currentAndroidPackageID *string
 		var lineageKeyIDs []string
-		if err := tx.QueryRow(ctx, `SELECT preset,signing_key_id::text,lineage_root_id::text,lineage_key_ids::text[] FROM private_services
-			WHERE id=$1 AND provider_id=$2 AND removed_at IS NULL FOR UPDATE`, in.ID, actor.device).Scan(&preset, &oldKeyID, &lineageRootID, &lineageKeyIDs); err != nil {
+		if err := tx.QueryRow(ctx, `SELECT preset,signing_key_id::text,lineage_root_id::text,lineage_key_ids::text[],android_package_id FROM private_services
+			WHERE id=$1 AND provider_id=$2 AND removed_at IS NULL FOR UPDATE`, in.ID, actor.device).Scan(&preset, &oldKeyID, &lineageRootID, &lineageKeyIDs, &currentAndroidPackageID); err != nil {
 			return "", err
 		}
 		if preset == "command" {
@@ -218,6 +225,27 @@ func (s *serviceAPI) rotateServiceKey(ctx context.Context, in *serviceSigningKey
 		}
 		if preset != "android-sign" && in.Body.AndroidRotationMode != "" {
 			return "", validationError("androidRotationMode 只适用于 Android 签名服务", "body.androidRotationMode")
+		}
+		if preset == "android-sign" && in.Body.AndroidRotationMode == "new-package" {
+			previousPackageID := strings.TrimSpace(in.Body.PreviousAndroidPackageID)
+			packageID := strings.TrimSpace(in.Body.AndroidPackageID)
+			if previousPackageID == "" || packageID == "" {
+				return "", validationError("new-package 轮换必须提供新的 Android 应用包名", "body.androidPackageId")
+			}
+			if currentAndroidPackageID == nil || !androidPackageIDPattern.MatchString(*currentAndroidPackageID) {
+				return "", conflictError("Android 签名服务尚未绑定有效的当前应用包名，请重新注册服务")
+			}
+			if !strings.EqualFold(previousPackageID, *currentAndroidPackageID) {
+				return "", conflictError("服务端当前 Android 包名与 previousAndroidPackageId 不一致，请重新检查轮换目标")
+			}
+			if strings.EqualFold(*currentAndroidPackageID, packageID) {
+				return "", conflictError("new-package 轮换必须使用不同的 Android 应用包名")
+			}
+			if !androidPackageIDPattern.MatchString(packageID) {
+				return "", validationError("Android 应用包名格式无效", "body.androidPackageId")
+			}
+		} else if in.Body.PreviousAndroidPackageID != "" || in.Body.AndroidPackageID != "" {
+			return "", validationError("Android 应用包名只适用于 new-package 轮换", "body.androidPackageId")
 		}
 		if (preset != "android-sign" || in.Body.AndroidRotationMode != "lineage") && len(in.Body.AndroidLineageKeyIDs) > 0 {
 			return "", validationError("androidLineageKeyIds 只适用于 lineage 轮换", "body.androidLineageKeyIds")
@@ -278,7 +306,12 @@ func (s *serviceAPI) rotateServiceKey(ctx context.Context, in *serviceSigningKey
 			lineageRootID = nil
 			lineageKeyIDs = []string{}
 		}
-		_, err := tx.Exec(ctx, `UPDATE private_services SET signing_key_id=$2,lineage_root_id=$3,lineage_key_ids=$4 WHERE id=$1 AND removed_at IS NULL`, in.ID, in.Body.SigningKeyID, lineageRootID, lineageKeyIDs)
+		androidPackageIDToSave := currentAndroidPackageID
+		if preset == "android-sign" && in.Body.AndroidRotationMode == "new-package" {
+			packageID := strings.TrimSpace(in.Body.AndroidPackageID)
+			androidPackageIDToSave = &packageID
+		}
+		_, err := tx.Exec(ctx, `UPDATE private_services SET signing_key_id=$2,lineage_root_id=$3,lineage_key_ids=$4,android_package_id=$5 WHERE id=$1 AND removed_at IS NULL`, in.ID, in.Body.SigningKeyID, lineageRootID, lineageKeyIDs, androidPackageIDToSave)
 		return in.ID, err
 	})
 	if err != nil {

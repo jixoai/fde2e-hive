@@ -6,6 +6,8 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -16,6 +18,93 @@ import (
 
 	"github.com/jixoai/fde2e-hive/server/internal/endpointcrypto"
 )
+
+func TestServiceHubBoundsConcurrentTransferReservations(t *testing.T) {
+	hub := newServiceHub()
+	const account = "account-a"
+	for i := 0; i < serviceMaxActiveTransfersPerAccount; i++ {
+		if !hub.reserveTransfer(fmt.Sprintf("transfer-%d", i), account) {
+			t.Fatalf("reservation %d rejected below per-account limit", i)
+		}
+	}
+	if hub.reserveTransfer("over-limit", account) {
+		t.Fatal("reservation exceeded per-account transfer limit")
+	}
+	if !hub.reserveTransfer("transfer-0", account) {
+		t.Fatal("second peer reservation for an active transfer should share its quota slot")
+	}
+	if hub.reserveTransfer("transfer-0", "account-b") {
+		t.Fatal("transfer reservation was reused by a different account")
+	}
+	hub.releaseTransfer("transfer-0", account)
+	if hub.reserveTransfer("still-active", account) {
+		t.Fatal("releasing one peer incorrectly freed a transfer quota slot")
+	}
+	hub.releaseTransfer("transfer-0", account)
+	if !hub.reserveTransfer("after-release", account) {
+		t.Fatal("released transfer quota slot was not made available")
+	}
+	for i := 1; i < serviceMaxActiveTransfersPerAccount; i++ {
+		hub.releaseTransfer(fmt.Sprintf("transfer-%d", i), account)
+	}
+	hub.releaseTransfer("after-release", account)
+	if hub.activeTransfers != 0 || hub.activeByAccount[account] != 0 || len(hub.transferReservations) != 0 {
+		t.Fatalf("released transfer reservations remain active: total=%d account=%d reservations=%d", hub.activeTransfers, hub.activeByAccount[account], len(hub.transferReservations))
+	}
+}
+
+func TestServiceP2PFallbackReasonsAreExplicitlyBounded(t *testing.T) {
+	for _, reason := range []string{"peer_timeout", "p2p_timeout", "signaling_disconnected", "invalid_signal", "unsupported_signal"} {
+		if !isServiceP2PFallbackReason(reason) {
+			t.Errorf("recoverable P2P fallback reason %q was rejected", reason)
+		}
+	}
+	for _, reason := range []string{"", "integrity_mismatch", "unavailable", "invalid_frame", "connection_lost"} {
+		if isServiceP2PFallbackReason(reason) {
+			t.Errorf("non-recoverable transfer failure %q was accepted as P2P fallback", reason)
+		}
+	}
+}
+
+func TestServiceWebSocketRelayLimits(t *testing.T) {
+	if validServiceWSChunk(0, 0, 0) || validServiceWSChunk(1, 0, 4) || validServiceWSChunk(5, 0, 4) {
+		t.Fatal("relay accepted an empty, undersized non-final, or oversized chunk")
+	}
+	if !validServiceWSChunk(4, 0, 4) || !validServiceWSChunk(serviceWSMinChunk, 0, serviceWSMinChunk+1) {
+		t.Fatal("relay rejected a final short chunk or a full-sized chunk")
+	}
+
+	ctx, cancel := serviceTransferContext(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	<-ctx.Done()
+	if !errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		t.Fatalf("transfer max-duration context error = %v", ctx.Err())
+	}
+
+	accepted := make(chan *websocket.Conn, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			return
+		}
+		accepted <- conn
+		<-r.Context().Done()
+	}))
+	defer server.Close()
+
+	clientConn, _, err := websocket.Dial(context.Background(), "ws"+strings.TrimPrefix(server.URL, "http"), nil)
+	if err != nil {
+		t.Fatalf("dial idle relay test websocket: %v", err)
+	}
+	defer clientConn.CloseNow()
+	serverConn := <-accepted
+	defer serverConn.CloseNow()
+	started := time.Now()
+	_, _, err = readServiceTransferFrame(context.Background(), serverConn, 20*time.Millisecond)
+	if err == nil || time.Since(started) > time.Second {
+		t.Fatalf("idle relay read error=%v duration=%s, want a bounded idle timeout", err, time.Since(started))
+	}
+}
 
 func TestServiceHubPublishesCancellationToProvider(t *testing.T) {
 	connected := make(chan *websocket.Conn, 1)

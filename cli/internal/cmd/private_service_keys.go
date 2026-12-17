@@ -478,6 +478,12 @@ func newServiceKeyRotateCommand(a *App) *cobra.Command {
 					cleanupLineage = cleanup
 					rotationMode = "lineage"
 				case strings.TrimSpace(newPackageID) != "":
+					if strings.TrimSpace(oldDefinition.AndroidPackageID) == "" {
+						return newUsageError("--new-package-id 轮换要求服务已绑定当前 Android 应用包名")
+					}
+					if oldDefinition.AndroidPackageID != "" && strings.EqualFold(strings.TrimSpace(newPackageID), oldDefinition.AndroidPackageID) {
+						return newUsageError("--new-package-id 必须与当前 Android 应用包名不同")
+					}
 					definition.AndroidLineageFile = ""
 					definition.AndroidLineageRootID = ""
 					definition.AndroidLineageKeyIDs = nil
@@ -499,6 +505,10 @@ func newServiceKeyRotateCommand(a *App) *cobra.Command {
 			request["previousKeyId"] = oldDefinition.SigningKeyID
 			if rotationMode != "" {
 				request["androidRotationMode"] = rotationMode
+			}
+			if rotationMode == "new-package" {
+				request["previousAndroidPackageId"] = oldDefinition.AndroidPackageID
+				request["androidPackageId"] = definition.AndroidPackageID
 			}
 			if rotationMode == "lineage" {
 				request["androidLineageKeyIds"] = definition.AndroidLineageKeyIDs

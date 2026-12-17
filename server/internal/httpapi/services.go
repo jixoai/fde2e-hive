@@ -3,7 +3,9 @@ package httpapi
 import (
 	"context"
 	"net/http"
+	"regexp"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -18,6 +20,8 @@ const (
 	serviceUse    = "services:use"
 	serviceManage = "services:manage"
 )
+
+var androidPackageIDPattern = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]*([.][A-Za-z][A-Za-z0-9_]*)+$`)
 
 type serviceAPI struct {
 	*api
@@ -49,7 +53,7 @@ func init() {
 }
 
 func serviceOp(id, method, path, summary string) huma.Operation {
-	return huma.Operation{OperationID: id, Method: method, Path: path, Summary: summary, Tags: []string{"services"}, Middlewares: noStore, MaxBodyBytes: 16384, Errors: []int{400, 401, 403, 404, 409, 503}}
+	return huma.Operation{OperationID: id, Method: method, Path: path, Summary: summary, Tags: []string{"services"}, Middlewares: noStore, MaxBodyBytes: 16384, Errors: []int{400, 401, 403, 404, 409, 429, 503}}
 }
 
 type serviceDevice struct {
@@ -93,21 +97,23 @@ type serviceOK struct {
 	}
 }
 type serviceInfo struct {
-	ID       string `json:"id"`
-	Group    string `json:"group"`
-	Name     string `json:"name"`
-	Provider string `json:"providerId"`
-	Preset   string `json:"preset"`
-	Online   bool   `json:"online"`
+	ID               string `json:"id"`
+	Group            string `json:"group"`
+	Name             string `json:"name"`
+	Provider         string `json:"providerId"`
+	Preset           string `json:"preset"`
+	AndroidPackageID string `json:"androidPackageId,omitempty"`
+	Online           bool   `json:"online"`
 }
 type serviceAddInput struct {
 	DeviceSecret string `header:"X-Hive-Device" required:"true" maxLength:"128"`
 	Body         struct {
-		Name         string   `json:"name" pattern:"^[a-z0-9][a-z0-9._-]{0,62}$"`
-		Group        string   `json:"group" pattern:"^[a-z0-9][a-z0-9_-]{0,62}$"`
-		Preset       string   `json:"preset" enum:"command,android-sign,apple-sign,apple-notarize"`
-		SigningKeyID string   `json:"signingKeyId,omitempty" format:"uuid"`
-		Allowed      []string `json:"allowedDevices,omitempty" maxItems:"64"`
+		Name             string   `json:"name" pattern:"^[a-z0-9][a-z0-9._-]{0,62}$"`
+		Group            string   `json:"group" pattern:"^[a-z0-9][a-z0-9_-]{0,62}$"`
+		Preset           string   `json:"preset" enum:"command,android-sign,apple-sign,apple-notarize"`
+		SigningKeyID     string   `json:"signingKeyId,omitempty" format:"uuid"`
+		AndroidPackageID string   `json:"androidPackageId,omitempty" pattern:"^[A-Za-z][A-Za-z0-9_]*([.][A-Za-z][A-Za-z0-9_]*)+$"`
+		Allowed          []string `json:"allowedDevices,omitempty" maxItems:"64"`
 	}
 }
 type serviceAddOutput struct{ Body serviceInfo }
@@ -306,14 +312,15 @@ func (s *serviceAPI) add(ctx context.Context, in *serviceAddInput) (*serviceAddO
 		return nil, err
 	}
 	b := in.Body
+	b.AndroidPackageID = strings.TrimSpace(b.AndroidPackageID)
 	if a.group != b.Group {
 		return nil, serviceDenied()
 	}
 	if b.Allowed == nil {
 		b.Allowed = []string{}
 	}
-	if b.Preset != "command" && len(b.Allowed) == 0 {
-		return nil, validationError("签名服务须明确指定允许调用的设备", "body.allowedDevices")
+	if len(b.Allowed) == 0 {
+		return nil, validationError("服务须明确指定允许调用的设备", "body.allowedDevices")
 	}
 	if b.Preset == "command" && b.SigningKeyID != "" {
 		return nil, validationError("command 预设不接受签名密钥", "body.signingKeyId")
@@ -321,9 +328,15 @@ func (s *serviceAPI) add(ctx context.Context, in *serviceAddInput) (*serviceAddO
 	if b.Preset != "command" && b.SigningKeyID == "" {
 		return nil, validationError("签名预设必须绑定本机已登记的密钥", "body.signingKeyId")
 	}
+	if b.Preset == "android-sign" && !androidPackageIDPattern.MatchString(b.AndroidPackageID) {
+		return nil, validationError("Android 签名服务必须绑定有效的应用包名", "body.androidPackageId")
+	}
+	if b.Preset != "android-sign" && b.AndroidPackageID != "" {
+		return nil, validationError("Android 应用包名只适用于 android-sign 服务", "body.androidPackageId")
+	}
 	out := new(serviceAddOutput)
 	v := &out.Body
-	v.Name, v.Group, v.Preset, v.Provider = b.Name, a.group, b.Preset, a.device
+	v.Name, v.Group, v.Preset, v.Provider, v.AndroidPackageID = b.Name, a.group, b.Preset, a.device, b.AndroidPackageID
 	err = s.write(ctx, "service.add", "注册内部服务", func(tx pgx.Tx) (string, error) {
 		deviceIDs := append(append([]string(nil), b.Allowed...), a.device)
 		if e := lockServiceDevices(ctx, tx, deviceIDs...); e != nil {
@@ -344,9 +357,9 @@ func (s *serviceAPI) add(ctx context.Context, in *serviceAddInput) (*serviceAddO
 		if n != len(b.Allowed) {
 			return "", validationError("允许列表须为本组不重复的有效设备 ID", "body.allowedDevices")
 		}
-		e := tx.QueryRow(ctx, `INSERT INTO private_services(account_id,group_name,provider_id,name,preset,allowed_devices,signing_key_id)
- SELECT account_id,group_name,id,$2,$3,$4,$5 FROM service_devices WHERE id=$1 AND revoked_at IS NULL FOR SHARE RETURNING id::text`,
-			a.device, b.Name, b.Preset, b.Allowed, nullableString(b.SigningKeyID)).Scan(&v.ID)
+		e := tx.QueryRow(ctx, `INSERT INTO private_services(account_id,group_name,provider_id,name,preset,allowed_devices,signing_key_id,android_package_id)
+ SELECT account_id,group_name,id,$2,$3,$4,$5,$6 FROM service_devices WHERE id=$1 AND revoked_at IS NULL FOR SHARE RETURNING id::text`,
+			a.device, b.Name, b.Preset, b.Allowed, nullableString(b.SigningKeyID), nullableString(b.AndroidPackageID)).Scan(&v.ID)
 		return v.ID, e
 	})
 	return out, err
@@ -357,11 +370,12 @@ func (s *serviceAPI) list(ctx context.Context, in *serviceDeviceInput) (*service
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.pool.Query(ctx, `SELECT p.id::text,p.group_name,p.name,p.provider_id::text,p.preset,false FROM private_services p
+	rows, err := s.pool.Query(ctx, `SELECT p.id::text,p.group_name,p.name,p.provider_id::text,p.preset,COALESCE(p.android_package_id,''),false FROM private_services p
  JOIN service_devices caller ON caller.id=$3 AND caller.account_id=p.account_id AND caller.group_name=p.group_name AND caller.revoked_at IS NULL
  JOIN service_devices provider ON provider.id=p.provider_id AND provider.revoked_at IS NULL
  WHERE p.account_id=$1 AND p.group_name=$2 AND p.removed_at IS NULL
-	AND (cardinality(p.allowed_devices)=0 OR caller.id::text=ANY(p.allowed_devices) OR p.provider_id=caller.id)
+	AND (caller.id::text=ANY(p.allowed_devices) OR p.provider_id=caller.id)
+	AND (p.preset<>'android-sign' OR p.android_package_id IS NOT NULL)
 	AND (p.preset='command' OR EXISTS(
 		SELECT 1 FROM service_signing_keys k WHERE k.id=p.signing_key_id AND k.account_id=p.account_id AND k.group_name=p.group_name
 		AND k.provider_id=p.provider_id AND k.revoked_at IS NULL AND (k.valid_until IS NULL OR k.valid_until>now())

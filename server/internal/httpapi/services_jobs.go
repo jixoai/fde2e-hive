@@ -139,7 +139,8 @@ func (s *serviceAPI) use(ctx context.Context, in *serviceJobCreateInput) (*servi
 	var providerID, serviceName, preset string
 	if err := s.pool.QueryRow(ctx, `SELECT p.provider_id::text,p.name,p.preset FROM private_services p
 		WHERE id=$1 AND account_id=$2 AND group_name=$3 AND removed_at IS NULL
-		AND (cardinality(p.allowed_devices)=0 OR $4=ANY(p.allowed_devices) OR p.provider_id::text=$4)
+		AND ($4=ANY(p.allowed_devices) OR p.provider_id::text=$4)
+		AND (p.preset<>'android-sign' OR p.android_package_id IS NOT NULL)
 		AND (p.preset='command' OR EXISTS(
 			SELECT 1 FROM service_signing_keys k WHERE k.id=p.signing_key_id AND k.account_id=p.account_id AND k.group_name=p.group_name
 			AND k.provider_id=p.provider_id AND k.revoked_at IS NULL AND (k.valid_until IS NULL OR k.valid_until>now())
@@ -193,7 +194,8 @@ func (s *serviceAPI) use(ctx context.Context, in *serviceJobCreateInput) (*servi
 			JOIN service_devices provider ON provider.id=p.provider_id AND provider.revoked_at IS NULL
 			WHERE p.id=$1 AND p.account_id=$2 AND p.group_name=$3 AND p.removed_at IS NULL
 			AND caller.revoked_at IS NULL
-			AND (cardinality(p.allowed_devices)=0 OR caller.id::text=ANY(p.allowed_devices) OR provider.id=caller.id)
+			AND (caller.id::text=ANY(p.allowed_devices) OR provider.id=caller.id)
+			AND (p.preset<>'android-sign' OR p.android_package_id IS NOT NULL)
 			AND (p.preset='command' OR EXISTS(
 				SELECT 1 FROM service_signing_keys k WHERE k.id=p.signing_key_id AND k.account_id=p.account_id AND k.group_name=p.group_name
 				AND k.provider_id=p.provider_id AND k.revoked_at IS NULL AND (k.valid_until IS NULL OR k.valid_until>now())
@@ -308,7 +310,8 @@ func (s *serviceAPI) status(ctx context.Context, in *serviceJobInput) (*serviceJ
 		JOIN service_devices requester ON requester.id=$4 AND requester.account_id=j.account_id AND requester.group_name=j.group_name AND requester.revoked_at IS NULL
 		JOIN service_devices provider ON provider.id=p.provider_id AND provider.revoked_at IS NULL
 		WHERE j.id=$1 AND j.account_id=$2 AND j.group_name=$3 AND p.removed_at IS NULL
-		AND (cardinality(p.allowed_devices)=0 OR requester.id::text=ANY(p.allowed_devices) OR p.provider_id=requester.id)`,
+		AND (requester.id::text=ANY(p.allowed_devices) OR p.provider_id=requester.id)
+		AND (p.preset<>'android-sign' OR p.android_package_id IS NOT NULL)`,
 		in.ID, actor.account, actor.group, actor.device).Scan(
 		&out.Body.ID, &out.Body.ServiceID, &out.Body.ServiceName, &out.Body.State,
 		&out.Body.InputBytes, &out.Body.InputSHA256, &out.Body.InputFormat, &out.Body.InputPresent, &out.Body.OutputBytes, &out.Body.OutputSHA256,
@@ -334,7 +337,8 @@ func (s *serviceAPI) fetch(ctx context.Context, in *serviceJobInput) (*serviceFe
 			JOIN private_services p ON p.id=j.service_id
 			JOIN service_devices requester ON requester.id=$4 AND requester.account_id=j.account_id AND requester.group_name=j.group_name AND requester.revoked_at IS NULL
 			WHERE j.id=$1 AND j.account_id=$2 AND j.group_name=$3 AND p.removed_at IS NULL
-			AND (cardinality(p.allowed_devices)=0 OR requester.id::text=ANY(p.allowed_devices) OR p.provider_id=requester.id)`,
+			AND (requester.id::text=ANY(p.allowed_devices) OR p.provider_id=requester.id)
+			AND (p.preset<>'android-sign' OR p.android_package_id IS NOT NULL)`,
 			in.ID, actor.account, actor.group, actor.device).Scan(&providerID); err != nil {
 			return "", err
 		}
@@ -348,7 +352,8 @@ func (s *serviceAPI) fetch(ctx context.Context, in *serviceJobInput) (*serviceFe
 			JOIN service_devices requester ON requester.id=$4 AND requester.account_id=j.account_id AND requester.group_name=j.group_name AND requester.revoked_at IS NULL
 			JOIN service_devices provider ON provider.id=p.provider_id AND provider.revoked_at IS NULL
 			WHERE j.id=$1 AND j.account_id=$2 AND j.group_name=$3 AND j.state='succeeded'
-			AND (cardinality(p.allowed_devices)=0 OR requester.id::text=ANY(p.allowed_devices) OR p.provider_id=requester.id)
+			AND (requester.id::text=ANY(p.allowed_devices) OR p.provider_id=requester.id)
+			AND (p.preset<>'android-sign' OR p.android_package_id IS NOT NULL)
 			FOR SHARE OF p,requester,provider`,
 			in.ID, actor.account, actor.group, actor.device).Scan(&outputBytes, &outputHash); err != nil {
 			return "", err

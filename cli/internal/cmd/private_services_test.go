@@ -112,7 +112,7 @@ func TestServiceAddKeepsCommandLocalAndUsesDeviceCredential(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	code, stdout, stderr := runCLI(t, app, "", "service", "add", "build", "--group=default", `node "my server.js" --quiet`)
+	code, stdout, stderr := runCLI(t, app, "", "service", "add", "build", "--group=default", "--allow-device", "22222222-3333-4444-5555-666666666666", `node "my server.js" --quiet`)
 	if code != 0 {
 		t.Fatalf("exit = %d\nstdout=%s\nstderr=%s", code, stdout, stderr)
 	}
@@ -270,13 +270,25 @@ exit 2
 			if err := writePrivateJSON(keyFile, localKey); err != nil {
 				t.Fatal(err)
 			}
-			code, stdout, stderr := runCLI(t, app, "", "service", "add", "sign", "--preset", kind+"-sign", "--key-id", serviceKeyFixture,
-				"--allow-device", "22222222-2222-3333-4444-555555555555")
+			serviceArgs := []string{"service", "add", "sign", "--preset", kind + "-sign", "--key-id", serviceKeyFixture,
+				"--allow-device", "22222222-2222-3333-4444-555555555555"}
+			if kind == "android" {
+				missingPackageArgs := append(append([]string(nil), serviceArgs...), "--package-id", "")
+				missingCode, _, missingErr := runCLI(t, app, "", missingPackageArgs...)
+				if missingCode == 0 || !strings.Contains(missingErr, "--package-id") {
+					t.Fatalf("Android service without package ID exit=%d stderr=%s", missingCode, missingErr)
+				}
+				serviceArgs = append(serviceArgs, "--package-id", "org.example.release")
+			}
+			code, stdout, stderr := runCLI(t, app, "", serviceArgs...)
 			if code != 0 {
 				t.Fatalf("exit = %d\nstdout=%s\nstderr=%s", code, stdout, stderr)
 			}
 			if request["signingKeyId"] != serviceKeyFixture || request["preset"] != kind+"-sign" {
 				t.Fatalf("service request = %#v", request)
+			}
+			if kind == "android" && request["androidPackageId"] != "org.example.release" {
+				t.Fatalf("Android service package ID request = %#v", request)
 			}
 			for _, secretField := range []string{"command", "argv", "alias", "keystore", "password", "passwordFile", "identity", "notaryProfile", "privateKey", "certificate", "localPath"} {
 				if _, ok := request[secretField]; ok {
@@ -296,7 +308,7 @@ exit 2
 			if err := json.Unmarshal(data, &definition); err != nil {
 				t.Fatal(err)
 			}
-			if definition.Preset != kind+"-sign" || definition.SigningKeyID != serviceKeyFixture || definition.AndroidBundle != nil || definition.AppleIdentity != "" || definition.NotaryProfile != "" || len(definition.Command) != 0 {
+			if definition.Preset != kind+"-sign" || definition.SigningKeyID != serviceKeyFixture || definition.AndroidPackageID != map[bool]string{true: "org.example.release"}[kind == "android"] || definition.AndroidBundle != nil || definition.AppleIdentity != "" || definition.NotaryProfile != "" || len(definition.Command) != 0 {
 				t.Fatalf("local service definition = %#v", definition)
 			}
 			if strings.Contains(string(data), root) || strings.Contains(string(data), "Developer ID Application") {
@@ -385,6 +397,10 @@ fi
 if [ "$1" = verify ]; then exit 0; fi
 exit 21
 `)
+	writeSigningTool(t, toolDir, "apkanalyzer", `
+if [ "$1" = manifest ] && [ "$2" = application-id ]; then printf 'org.example.hivetest\n'; exit 0; fi
+exit 1
+`)
 	t.Setenv("PATH", toolDir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	t.Setenv("HOME", root)
 	localMetadata := signingKeyMetadata{
@@ -460,7 +476,7 @@ exit 21
 	}
 	definition := localServiceDefinition{
 		ID: serviceIDFixture, Name: "sign", Group: "default", Preset: "android-sign", DeviceID: serviceDeviceFixture,
-		SigningKeyID: serviceKeyFixture, Origin: server.URL,
+		SigningKeyID: serviceKeyFixture, AndroidPackageID: "org.example.hivetest", Origin: server.URL,
 	}
 	if err := writePrivateJSON(servicePath, definition); err != nil {
 		t.Fatal(err)
@@ -475,7 +491,7 @@ exit 21
 	localMetadata.RevokedAt = timePointer(time.Now())
 	verificationErr := processPrivateServiceJob(ctx, auth, device, serviceEventMessage{
 		Type: "job", JobID: "revoked-key-job", TransferID: "upload-sign", ServiceID: serviceIDFixture,
-		Preset: "android-sign", SigningKeyID: serviceKeyFixture, LeaseToken: "revoked-key-lease",
+		Preset: "android-sign", AndroidPackageID: "org.example.hivetest", SigningKeyID: serviceKeyFixture, LeaseToken: "revoked-key-lease",
 		InputPresent: true, InputBytes: int64(len(input)), InputSHA256: hex.EncodeToString(inputHash[:]), InputFormat: "apk",
 	}, app)
 	if verificationErr == nil {
@@ -492,7 +508,7 @@ exit 21
 	localMetadata.RevokedAt = nil
 	err = processPrivateServiceJob(ctx, auth, device, serviceEventMessage{
 		Type: "job", JobID: serviceIDFixture, TransferID: "upload-sign", ServiceID: serviceIDFixture,
-		Preset: "android-sign", SigningKeyID: serviceKeyFixture,
+		Preset: "android-sign", AndroidPackageID: "org.example.hivetest", SigningKeyID: serviceKeyFixture,
 		LeaseToken:   "sign-lease-token",
 		InputPresent: true,
 		InputBytes:   int64(len(input)), InputSHA256: hex.EncodeToString(inputHash[:]), InputFormat: "apk",

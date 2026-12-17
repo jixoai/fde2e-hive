@@ -16,34 +16,44 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/danielgtaylor/huma/v2/adapters/humachi"
 	"github.com/jackc/pgx/v5"
+
+	"github.com/jixoai/fde2e-hive/server/internal/apierr"
 )
 
 const (
-	serviceWSReadLimit    = 256 << 10
-	serviceWSTextLimit    = 16 << 10
-	servicePairTimeout    = 30 * time.Second
-	serviceP2PTimeout     = 45 * time.Second
-	serviceP2PMaxDuration = 6 * time.Hour
+	serviceWSReadLimit                  = 256 << 10
+	serviceWSTextLimit                  = 16 << 10
+	servicePairTimeout                  = 30 * time.Second
+	serviceP2PTimeout                   = 45 * time.Second
+	serviceP2PMaxDuration               = 6 * time.Hour
+	serviceWSIdleTimeout                = 60 * time.Second
+	serviceWSMaxDuration                = 6 * time.Hour
+	serviceWSMinChunk                   = 4 << 10
+	serviceWSWriteTimeout               = 30 * time.Second
+	serviceWSAuthInterval               = 15 * time.Second
+	serviceMaxActiveTransfers           = 256
+	serviceMaxActiveTransfersPerAccount = 16
 )
 
 type serviceEvent struct {
-	Type          string   `json:"type"`
-	JobID         string   `json:"jobId,omitempty"`
-	TransferID    string   `json:"transferId,omitempty"`
-	ServiceID     string   `json:"serviceId,omitempty"`
-	SigningKeyID  string   `json:"signingKeyId,omitempty"`
-	LineageRootID string   `json:"lineageRootId,omitempty"`
-	LineageKeyIDs []string `json:"lineageKeyIds,omitempty"`
-	Name          string   `json:"name,omitempty"`
-	Preset        string   `json:"preset,omitempty"`
-	InputBytes    int64    `json:"inputBytes,omitempty"`
-	InputSHA256   string   `json:"inputSha256,omitempty"`
-	InputFormat   string   `json:"inputFormat,omitempty"`
-	InputPresent  bool     `json:"inputPresent,omitempty"`
-	Args          []string `json:"args,omitempty"`
-	Failure       string   `json:"failure,omitempty"`
-	State         string   `json:"state,omitempty"`
-	LeaseToken    string   `json:"leaseToken,omitempty"`
+	Type             string   `json:"type"`
+	JobID            string   `json:"jobId,omitempty"`
+	TransferID       string   `json:"transferId,omitempty"`
+	ServiceID        string   `json:"serviceId,omitempty"`
+	SigningKeyID     string   `json:"signingKeyId,omitempty"`
+	LineageRootID    string   `json:"lineageRootId,omitempty"`
+	LineageKeyIDs    []string `json:"lineageKeyIds,omitempty"`
+	Name             string   `json:"name,omitempty"`
+	Preset           string   `json:"preset,omitempty"`
+	AndroidPackageID string   `json:"androidPackageId,omitempty"`
+	InputBytes       int64    `json:"inputBytes,omitempty"`
+	InputSHA256      string   `json:"inputSha256,omitempty"`
+	InputFormat      string   `json:"inputFormat,omitempty"`
+	InputPresent     bool     `json:"inputPresent,omitempty"`
+	Args             []string `json:"args,omitempty"`
+	Failure          string   `json:"failure,omitempty"`
+	State            string   `json:"state,omitempty"`
+	LeaseToken       string   `json:"leaseToken,omitempty"`
 }
 
 type serviceProviderConn struct {
@@ -70,13 +80,64 @@ type serviceTransferPair struct {
 }
 
 type serviceHub struct {
-	mu        sync.RWMutex
-	providers map[string]map[*serviceProviderConn]struct{}
-	transfers map[string]*serviceTransferPair
+	mu                   sync.RWMutex
+	providers            map[string]map[*serviceProviderConn]struct{}
+	transfers            map[string]*serviceTransferPair
+	transferReservations map[string]serviceTransferReservation
+	activeTransfers      int
+	activeByAccount      map[string]int
+}
+
+type serviceTransferReservation struct {
+	accountID string
+	refs      int
 }
 
 func newServiceHub() *serviceHub {
-	return &serviceHub{providers: make(map[string]map[*serviceProviderConn]struct{}), transfers: make(map[string]*serviceTransferPair)}
+	return &serviceHub{
+		providers: make(map[string]map[*serviceProviderConn]struct{}), transfers: make(map[string]*serviceTransferPair),
+		transferReservations: make(map[string]serviceTransferReservation), activeByAccount: make(map[string]int),
+	}
+}
+
+func (h *serviceHub) reserveTransfer(id, accountID string) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if reservation, ok := h.transferReservations[id]; ok {
+		if reservation.accountID != accountID {
+			return false
+		}
+		reservation.refs++
+		h.transferReservations[id] = reservation
+		return true
+	}
+	if h.activeTransfers >= serviceMaxActiveTransfers || h.activeByAccount[accountID] >= serviceMaxActiveTransfersPerAccount {
+		return false
+	}
+	h.activeTransfers++
+	h.activeByAccount[accountID]++
+	h.transferReservations[id] = serviceTransferReservation{accountID: accountID, refs: 1}
+	return true
+}
+
+func (h *serviceHub) releaseTransfer(id, accountID string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	reservation, ok := h.transferReservations[id]
+	if !ok || reservation.accountID != accountID {
+		return
+	}
+	if reservation.refs <= 1 {
+		delete(h.transferReservations, id)
+		h.activeTransfers--
+		h.activeByAccount[accountID]--
+		if h.activeByAccount[accountID] <= 0 {
+			delete(h.activeByAccount, accountID)
+		}
+		return
+	}
+	reservation.refs--
+	h.transferReservations[id] = reservation
 }
 
 func (h *serviceHub) online(device string) bool {
@@ -317,6 +378,23 @@ func newServiceTransferVerifier(expectedBytes int64, expectedHash string) *servi
 	return &serviceTransferVerifier{expectedBytes: expectedBytes, expectedHash: expectedHash, digest: sha256.New()}
 }
 
+func readServiceTransferFrame(ctx context.Context, source *websocket.Conn, idleTimeout time.Duration) (websocket.MessageType, []byte, error) {
+	readCtx, cancel := context.WithTimeout(ctx, idleTimeout)
+	defer cancel()
+	return source.Read(readCtx)
+}
+
+func serviceTransferContext(ctx context.Context, maxDuration time.Duration) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(ctx, maxDuration)
+}
+
+func validServiceWSChunk(chunkBytes, transferredBytes, expectedBytes int64) bool {
+	if chunkBytes <= 0 || transferredBytes < 0 || expectedBytes < 0 || transferredBytes+chunkBytes > expectedBytes {
+		return false
+	}
+	return chunkBytes >= serviceWSMinChunk || transferredBytes+chunkBytes == expectedBytes
+}
+
 func (v *serviceTransferVerifier) Write(chunk []byte) error {
 	if int64(len(chunk)) > v.expectedBytes-v.bytes {
 		return fmt.Errorf("transfer exceeded expected length")
@@ -507,13 +585,13 @@ func (s *serviceAPI) publishUploadedJobReady(ctx context.Context, jobID, transfe
 	var event serviceEvent
 	var providerID string
 	var encryptedArgs []byte
-	err := s.pool.QueryRow(ctx, `SELECT j.id::text,t.id::text,p.id::text,p.name,p.preset,
+	err := s.pool.QueryRow(ctx, `SELECT j.id::text,t.id::text,p.id::text,p.name,p.preset,COALESCE(p.android_package_id,''),
 		COALESCE(p.signing_key_id::text,''),COALESCE(p.lineage_root_id::text,''),COALESCE(p.lineage_key_ids,'{}'::uuid[]),
 		j.input_bytes,j.input_hash,j.input_format,j.input_present,j.input_args_enc,j.state,p.provider_id::text
 		FROM service_jobs j JOIN private_services p ON p.id=j.service_id
 		JOIN service_transfers t ON t.job_id=j.id AND t.id=$2 AND t.direction='upload'
 		WHERE j.id=$1 AND t.completed_at IS NOT NULL AND t.failure=''`, jobID, transferID).Scan(
-		&event.JobID, &event.TransferID, &event.ServiceID, &event.Name, &event.Preset,
+		&event.JobID, &event.TransferID, &event.ServiceID, &event.Name, &event.Preset, &event.AndroidPackageID,
 		&event.SigningKeyID, &event.LineageRootID, &event.LineageKeyIDs,
 		&event.InputBytes, &event.InputSHA256, &event.InputFormat, &event.InputPresent, &encryptedArgs, &event.State, &providerID)
 	if err != nil {
@@ -540,7 +618,7 @@ func (s *serviceAPI) claimProviderJob(ctx context.Context, provider *serviceProv
 		var encryptedArgs []byte
 		var uploadComplete bool
 		var leaseExpiresAt, leaseNow time.Time
-		if err := tx.QueryRow(ctx, `SELECT j.id::text,COALESCE(t.id::text,''),p.id::text,p.name,p.preset,
+		if err := tx.QueryRow(ctx, `SELECT j.id::text,COALESCE(t.id::text,''),p.id::text,p.name,p.preset,COALESCE(p.android_package_id,''),
 			COALESCE(p.signing_key_id::text,''),COALESCE(p.lineage_root_id::text,''),COALESCE(p.lineage_key_ids,'{}'::uuid[]),
 			j.input_bytes,j.input_hash,j.input_format,j.input_present,j.input_args_enc,j.state,(j.input_present=false OR t.completed_at IS NOT NULL),
 			COALESCE(j.execution_lease_expires_at,to_timestamp(0)),clock_timestamp()
@@ -550,7 +628,7 @@ func (s *serviceAPI) claimProviderJob(ctx context.Context, provider *serviceProv
 			WHERE j.id=$1 AND p.provider_id=$2 AND p.removed_at IS NULL
 			AND j.state IN ('uploading','running') AND j.finished_at IS NULL AND j.expires_at>now()
 			FOR UPDATE OF j SKIP LOCKED`, jobID, provider.device).Scan(
-			&event.JobID, &event.TransferID, &event.ServiceID, &event.Name, &event.Preset, &event.SigningKeyID, &event.LineageRootID, &event.LineageKeyIDs,
+			&event.JobID, &event.TransferID, &event.ServiceID, &event.Name, &event.Preset, &event.AndroidPackageID, &event.SigningKeyID, &event.LineageRootID, &event.LineageKeyIDs,
 			&event.InputBytes, &event.InputSHA256, &event.InputFormat, &event.InputPresent, &encryptedArgs, &state, &uploadComplete, &leaseExpiresAt, &leaseNow); err != nil {
 			if isNoRows(err) {
 				return nil
@@ -611,7 +689,7 @@ func (s *serviceAPI) publishPendingDownloads(ctx context.Context, provider *serv
 		JOIN service_devices requester ON requester.id=t.requester_id AND requester.revoked_at IS NULL
 	WHERE p.provider_id=$1 AND p.removed_at IS NULL AND j.state='succeeded'
 		AND j.expires_at>now() AND t.direction='download' AND t.completed_at IS NULL AND t.failure=''
-		AND (cardinality(p.allowed_devices)=0 OR requester.id::text=ANY(p.allowed_devices) OR p.provider_id=requester.id)
+		AND (requester.id::text=ANY(p.allowed_devices) OR p.provider_id=requester.id)
 		ORDER BY t.created_at`, provider.device)
 	if err != nil {
 		return err
@@ -641,6 +719,9 @@ func (s *serviceAPI) transfer(ctx context.Context, in *serviceTransferInput) (*s
 	if in.Side != "caller" && in.Side != "provider" {
 		return nil, validationError("side 必须是 caller 或 provider", "query.side")
 	}
+	if in.Transport == "" {
+		in.Transport = "ws"
+	}
 	var access serviceTransferAccess
 	err = s.pool.QueryRow(ctx, `SELECT j.id::text,p.id::text,t.direction,
 		CASE WHEN t.direction='download' THEN t.requester_id::text ELSE j.caller_id::text END,p.provider_id::text,
@@ -655,8 +736,8 @@ func (s *serviceAPI) transfer(ctx context.Context, in *serviceTransferInput) (*s
 		AND (( $3='provider' AND d.id=p.provider_id) OR
 			($3='caller' AND ((t.direction='upload' AND d.id=j.caller_id) OR
 				(t.direction='download' AND t.requester_id=d.id
-					AND (cardinality(p.allowed_devices)=0 OR d.id::text=ANY(p.allowed_devices) OR p.provider_id=d.id)))))
-		AND t.completed_at IS NULL AND t.failure='' AND j.expires_at>now()`, in.ID, actor.device, in.Side).Scan(
+				AND (d.id::text=ANY(p.allowed_devices) OR p.provider_id=d.id)))))
+		AND t.completed_at IS NULL AND (t.failure='' OR ($4='ws' AND t.failure IN ('peer_timeout','p2p_timeout','signaling_disconnected','invalid_signal','unsupported_signal'))) AND j.expires_at>now()`, in.ID, actor.device, in.Side, in.Transport).Scan(
 		&access.JobID, &access.ServiceID, &access.Direction, &access.CallerID, &access.ProviderID, &access.Expected, &access.ExpectedHash)
 	if err != nil {
 		if isNoRows(err) {
@@ -689,7 +770,11 @@ func (s *serviceAPI) transfer(ctx context.Context, in *serviceTransferInput) (*s
 			return nil, conflictError("上传传输的执行租约已失效或不匹配")
 		}
 	}
+	if !s.hub.reserveTransfer(in.ID, actor.account) {
+		return nil, apierr.New(http.StatusTooManyRequests, apierr.CodeRateLimited, "当前设备服务传输连接数已达上限，请稍后重试")
+	}
 	return &serviceWSOutput{Body: func(hctx huma.Context) {
+		defer s.hub.releaseTransfer(in.ID, actor.account)
 		req, writer := humachi.Unwrap(hctx)
 		s.openTransfer(hctx.Context(), writer, req, in.ID, in.Side, in.Transport, access)
 	}}, nil
@@ -731,13 +816,17 @@ func (s *serviceAPI) openTransfer(ctx context.Context, writer http.ResponseWrite
 		return
 	case <-timer.C:
 		if transport == "p2p" {
-			_ = conn.Write(ctx, websocket.MessageText, []byte(`{"type":"p2p_fallback","reason":"peer_timeout"}`))
-			_, _ = s.pool.Exec(ctx, `UPDATE service_transfers SET transport=NULL,started_at=NULL,failure='peer_timeout' WHERE id=$1 AND completed_at IS NULL`, transferID)
+			writeCtx, writeCancel := context.WithTimeout(context.Background(), serviceWSWriteTimeout)
+			_, _ = s.pool.Exec(writeCtx, `UPDATE service_transfers SET transport=NULL,started_at=NULL,failure='peer_timeout' WHERE id=$1 AND completed_at IS NULL`, transferID)
+			_ = conn.Write(writeCtx, websocket.MessageText, []byte(`{"type":"p2p_fallback","reason":"peer_timeout"}`))
+			writeCancel()
 			s.hub.leaveTransfer(pair)
 			_ = conn.Close(websocket.StatusServiceRestart, "retry using websocket relay")
 		} else {
-			_ = conn.Write(ctx, websocket.MessageText, []byte(`{"type":"error","failure":"peer_timeout"}`))
-			_, _ = s.pool.Exec(ctx, `UPDATE service_transfers SET transport=NULL,started_at=NULL,failure='peer_timeout' WHERE id=$1 AND completed_at IS NULL`, transferID)
+			writeCtx, writeCancel := context.WithTimeout(context.Background(), serviceWSWriteTimeout)
+			_, _ = s.pool.Exec(writeCtx, `UPDATE service_transfers SET transport=NULL,started_at=NULL,failure='peer_timeout' WHERE id=$1 AND completed_at IS NULL`, transferID)
+			_ = conn.Write(writeCtx, websocket.MessageText, []byte(`{"type":"error","failure":"peer_timeout"}`))
+			writeCancel()
 			_ = conn.Close(websocket.StatusPolicyViolation, "peer did not connect")
 		}
 		return
@@ -822,7 +911,7 @@ func (s *serviceAPI) serviceTransferPeersAuthorized(ctx context.Context, transfe
 		JOIN service_devices provider ON provider.id=p.provider_id
 		WHERE t.id=$1 AND j.id=$2 AND caller.id=$3 AND p.provider_id=$4 AND p.id=$5
 		AND caller.account_id=j.account_id AND caller.group_name=j.group_name AND caller.revoked_at IS NULL
-		AND (t.direction='upload' OR cardinality(p.allowed_devices)=0 OR caller.id::text=ANY(p.allowed_devices) OR p.provider_id=caller.id)
+		AND (t.direction='upload' OR caller.id::text=ANY(p.allowed_devices) OR p.provider_id=caller.id)
 		AND provider.revoked_at IS NULL AND p.removed_at IS NULL
 		AND j.expires_at>now() AND t.completed_at IS NULL AND t.failure=''
 		AND ((t.direction='upload' AND j.state='uploading') OR (t.direction='download' AND j.state='succeeded'))
@@ -832,6 +921,8 @@ func (s *serviceAPI) serviceTransferPeersAuthorized(ctx context.Context, transfe
 
 func (s *serviceAPI) relayTransfer(ctx context.Context, transferID string, pair *serviceTransferPair, access serviceTransferAccess) {
 	defer s.hub.leaveTransfer(pair)
+	relayCtx, cancel := serviceTransferContext(ctx, serviceWSMaxDuration)
+	defer cancel()
 	pair.mu.Lock()
 	source, destination := pair.peers[access.SourceSide], pair.peers[oppositeServiceSide(access.SourceSide)]
 	pair.mu.Unlock()
@@ -840,13 +931,17 @@ func (s *serviceAPI) relayTransfer(ctx context.Context, transferID string, pair 
 	}
 	verifier := newServiceTransferVerifier(access.Expected, access.ExpectedHash)
 	completed := false
+	lastAuthorized := time.Time{}
 	for {
-		if !s.transferStillAuthorized(ctx, transferID, access) {
-			s.failTransfer(ctx, transferID, access, verifier.bytes, "unavailable")
-			_ = destination.CloseNow()
-			return
+		if lastAuthorized.IsZero() || time.Since(lastAuthorized) >= serviceWSAuthInterval {
+			if !s.transferStillAuthorized(relayCtx, transferID, access) {
+				s.failTransfer(relayCtx, transferID, access, verifier.bytes, "unavailable")
+				_ = destination.CloseNow()
+				return
+			}
+			lastAuthorized = time.Now()
 		}
-		typ, payload, err := source.Read(ctx)
+		typ, payload, err := readServiceTransferFrame(relayCtx, source, serviceWSIdleTimeout)
 		if err != nil {
 			if websocket.CloseStatus(err) == websocket.StatusNormalClosure {
 				completed = verifier.Complete()
@@ -858,44 +953,50 @@ func (s *serviceAPI) relayTransfer(ctx context.Context, transferID string, pair 
 			if verifier.bytes != access.Expected || websocket.CloseStatus(err) == websocket.StatusNormalClosure {
 				failure = "integrity_mismatch"
 			}
-			s.failTransfer(ctx, transferID, access, verifier.bytes, failure)
-			_ = destination.Write(ctx, websocket.MessageText, []byte(`{"type":"error","failure":"`+failure+`"}`))
+			s.failTransfer(relayCtx, transferID, access, verifier.bytes, failure)
+			writeCtx, writeCancel := context.WithTimeout(context.Background(), serviceWSWriteTimeout)
+			_ = destination.Write(writeCtx, websocket.MessageText, []byte(`{"type":"error","failure":"`+failure+`"}`))
+			writeCancel()
 			_ = destination.Close(websocket.StatusPolicyViolation, "transfer incomplete")
 			return
 		}
 		if typ == websocket.MessageBinary {
+			if !validServiceWSChunk(int64(len(payload)), verifier.bytes, access.Expected) {
+				s.failTransfer(relayCtx, transferID, access, verifier.bytes, "invalid_frame")
+				return
+			}
 			if err := verifier.Write(payload); err != nil || verifier.bytes > serviceMaxFileBytes {
-				s.failTransfer(ctx, transferID, access, verifier.bytes, "integrity_mismatch")
-				_ = destination.Write(ctx, websocket.MessageText, []byte(`{"type":"error","failure":"integrity_mismatch"}`))
-				_ = destination.Close(websocket.StatusPolicyViolation, "unexpected bytes")
+				s.failTransfer(relayCtx, transferID, access, verifier.bytes, "integrity_mismatch")
 				return
 			}
 		} else if typ != websocket.MessageText || len(payload) > serviceWSTextLimit {
-			s.failTransfer(ctx, transferID, access, verifier.bytes, "invalid_frame")
-			_ = destination.Close(websocket.StatusPolicyViolation, "invalid transfer frame")
+			s.failTransfer(relayCtx, transferID, access, verifier.bytes, "invalid_frame")
 			return
 		}
-		if err := destination.Write(ctx, typ, payload); err != nil {
-			s.failTransfer(ctx, transferID, access, verifier.bytes, "connection_lost")
+		writeCtx, writeCancel := context.WithTimeout(relayCtx, serviceWSWriteTimeout)
+		writeErr := destination.Write(writeCtx, typ, payload)
+		writeCancel()
+		if writeErr != nil {
+			s.failTransfer(relayCtx, transferID, access, verifier.bytes, "connection_lost")
 			return
 		}
 		if verifier.bytes%(16<<20) < int64(len(payload)) {
-			if _, err := s.pool.Exec(ctx, `UPDATE service_transfers SET relayed_bytes=$2,transferred_bytes=$2 WHERE id=$1 AND completed_at IS NULL`, transferID, verifier.bytes); err != nil {
-				s.failTransfer(ctx, transferID, access, verifier.bytes, "unavailable")
+			if _, err := s.pool.Exec(relayCtx, `UPDATE service_transfers SET relayed_bytes=$2,transferred_bytes=$2 WHERE id=$1 AND completed_at IS NULL`, transferID, verifier.bytes); err != nil {
+				s.failTransfer(relayCtx, transferID, access, verifier.bytes, "unavailable")
 				return
 			}
 		}
 	}
 	if !completed {
-		s.failTransfer(ctx, transferID, access, verifier.bytes, "integrity_mismatch")
+		s.failTransfer(relayCtx, transferID, access, verifier.bytes, "integrity_mismatch")
 		return
 	}
-	if !s.transferStillAuthorized(ctx, transferID, access) {
+	if !s.transferStillAuthorized(relayCtx, transferID, access) {
 		s.failTransfer(ctx, transferID, access, verifier.bytes, "unavailable")
 		_ = destination.CloseNow()
 		return
 	}
-	committed, err := s.completeServiceTransfer(ctx, transferID, access, "ws", verifier.bytes)
+	committed, err := s.completeServiceTransfer(relayCtx, transferID, access, "ws", verifier.bytes)
 	if err != nil || !committed {
 		s.failTransfer(ctx, transferID, access, verifier.bytes, "unavailable")
 		return
@@ -936,12 +1037,17 @@ func (s *serviceAPI) relayServiceP2PSignals(ctx context.Context, transferID stri
 		go func(side string, conn *websocket.Conn) {
 			for {
 				typ, data, err := conn.Read(ctx)
-				frames <- struct {
+				frame := struct {
 					side string
 					typ  websocket.MessageType
 					data []byte
 					err  error
 				}{side: side, typ: typ, data: data, err: err}
+				select {
+				case frames <- frame:
+				case <-ctx.Done():
+					return
+				}
 				if err != nil {
 					return
 				}
@@ -954,9 +1060,20 @@ func (s *serviceAPI) relayServiceP2PSignals(ctx context.Context, transferID stri
 	completed := make(map[string]bool, 2)
 	ready := make(map[string]bool, 2)
 	fallback := func(reason string) {
-		payload, _ := json.Marshal(map[string]string{"type": "p2p_fallback", "reason": reason})
+		writeCtx, cancel := context.WithTimeout(context.Background(), serviceWSWriteTimeout)
+		if isServiceP2PFallbackReason(reason) {
+			_, _ = s.pool.Exec(writeCtx, `UPDATE service_transfers SET transport=NULL,started_at=NULL,failure=$2 WHERE id=$1 AND completed_at IS NULL`, transferID, reason)
+		} else {
+			s.failTransfer(writeCtx, transferID, access, 0, reason)
+		}
+		cancel()
+		payloadType := "p2p_fallback"
+		if !isServiceP2PFallbackReason(reason) {
+			payloadType = "error"
+		}
+		payload, _ := json.Marshal(map[string]string{"type": payloadType, "reason": reason, "failure": reason})
 		for _, conn := range peers {
-			writeCtx, cancel := context.WithTimeout(context.Background(), time.Second)
+			writeCtx, cancel := context.WithTimeout(context.Background(), serviceWSWriteTimeout)
 			_ = conn.Write(writeCtx, websocket.MessageText, payload)
 			cancel()
 		}
@@ -964,7 +1081,6 @@ func (s *serviceAPI) relayServiceP2PSignals(ctx context.Context, transferID stri
 		for _, conn := range peers {
 			_ = conn.Close(websocket.StatusServiceRestart, "retry using websocket relay")
 		}
-		_, _ = s.pool.Exec(ctx, `UPDATE service_transfers SET transport=NULL,started_at=NULL,failure=$2 WHERE id=$1 AND completed_at IS NULL`, transferID, reason)
 	}
 	for {
 		select {
@@ -1060,6 +1176,15 @@ func (s *serviceAPI) relayServiceP2PSignals(ctx context.Context, transferID stri
 	}
 }
 
+func isServiceP2PFallbackReason(reason string) bool {
+	switch reason {
+	case "peer_timeout", "p2p_timeout", "signaling_disconnected", "invalid_signal", "unsupported_signal":
+		return true
+	default:
+		return false
+	}
+}
+
 func oppositeServiceSide(side string) string {
 	if side == "caller" {
 		return "provider"
@@ -1068,9 +1193,15 @@ func oppositeServiceSide(side string) string {
 }
 
 func (s *serviceAPI) failTransfer(ctx context.Context, transferID string, access serviceTransferAccess, bytes int64, failure string) {
-	_, _ = s.pool.Exec(ctx, `UPDATE service_transfers SET relayed_bytes=$2,transferred_bytes=$2,failure=$3 WHERE id=$1 AND completed_at IS NULL`, transferID, bytes, failure)
+	writeCtx := ctx
+	var cancel context.CancelFunc
+	if ctx.Err() != nil {
+		writeCtx, cancel = context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+	}
+	_, _ = s.pool.Exec(writeCtx, `UPDATE service_transfers SET relayed_bytes=$2,transferred_bytes=$2,failure=$3 WHERE id=$1 AND completed_at IS NULL`, transferID, bytes, failure)
 	if access.Direction == "upload" {
-		_, _ = s.pool.Exec(ctx, `UPDATE service_jobs SET state='failed',failure=$2,finished_at=now(),
+		_, _ = s.pool.Exec(writeCtx, `UPDATE service_jobs SET state='failed',failure=$2,finished_at=now(),
 			execution_lease_hash=NULL,execution_lease_owner_hash=NULL,execution_lease_expires_at=NULL
 			WHERE id=$1 AND state='uploading' AND finished_at IS NULL`, access.JobID, failure)
 	}
