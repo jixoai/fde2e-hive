@@ -39,6 +39,22 @@ func diveToken(t *testing.T, env *testEnv, scopes ...string) string {
 
 func doBearer(t *testing.T, env *testEnv, method, path, body, token string) httpResult {
 	t.Helper()
+	return doBearerHeaders(t, env, method, path, body, token, nil)
+}
+
+// doDeviceBearer sends a machine token plus the plaintext device secret the
+// server hashes and compares against dive_devices.secret_hash.
+func doDeviceBearer(t *testing.T, env *testEnv, method, path, body, token, secret string) httpResult {
+	t.Helper()
+	headers := map[string]string{}
+	if secret != "" {
+		headers["X-Dive-Device-Secret"] = secret
+	}
+	return doBearerHeaders(t, env, method, path, body, token, headers)
+}
+
+func doBearerHeaders(t *testing.T, env *testEnv, method, path, body, token string, headers map[string]string) httpResult {
+	t.Helper()
 	var reader io.Reader
 	if body != "" {
 		reader = strings.NewReader(body)
@@ -51,6 +67,9 @@ func doBearer(t *testing.T, env *testEnv, method, path, body, token string) http
 		req.Header.Set("Content-Type", "application/json")
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
 	resp, err := (&http.Client{Timeout: 15 * time.Second}).Do(req)
 	if err != nil {
 		t.Fatalf("%s %s: %v", method, path, err)
@@ -91,7 +110,7 @@ func TestDiveAuthAndScopes(t *testing.T) {
 		t.Fatalf("read token create profile status = %d, want 403 (body %s)", res.status, res.body)
 	}
 	if res := doBearer(t, env, http.MethodPost, "/api/dive/devices/register",
-		`{"deviceId":"device-ro-123456","name":"ro","platform":"macOS"}`, readToken); res.status != http.StatusForbidden {
+		fmt.Sprintf(`{"deviceId":"device-ro-123456","name":"ro","platform":"macOS","secretHash":%q}`, sha256HexOf("ro-secret")), readToken); res.status != http.StatusForbidden {
 		t.Fatalf("read token register status = %d, want 403 (body %s)", res.status, res.body)
 	}
 	// Write scope still needs read for list; browser session covers both.
@@ -115,13 +134,16 @@ func TestDiveProfileDeviceSyncLifecycle(t *testing.T) {
 
 	deviceA := "mac-" + suffix + "-a"
 	deviceB := "linux-" + suffix + "-b"
+	secretA := "device-secret-a-" + suffix
+	secretB := "device-secret-b-" + suffix
 
-	// Register two devices for the same account.
-	for _, id := range []string{deviceA, deviceB} {
+	// Register two devices for the same account, each with its own secret hash.
+	for _, dev := range []struct{ id, secret string }{{deviceA, secretA}, {deviceB, secretB}} {
 		res := doBearer(t, env, http.MethodPost, "/api/dive/devices/register",
-			fmt.Sprintf(`{"deviceId":%q,"name":%q,"platform":"macOS","appVersion":"0.3.0"}`, id, id+".local"), writeToken)
+			fmt.Sprintf(`{"deviceId":%q,"name":%q,"platform":"macOS","appVersion":"0.3.0","secretHash":%q}`,
+				dev.id, dev.id+".local", sha256HexOf(dev.secret)), writeToken)
 		if res.status != http.StatusOK {
-			t.Fatalf("register %s status = %d, body %s", id, res.status, res.body)
+			t.Fatalf("register %s status = %d, body %s", dev.id, res.status, res.body)
 		}
 	}
 
@@ -165,12 +187,12 @@ func TestDiveProfileDeviceSyncLifecycle(t *testing.T) {
 	}
 
 	// Select the profile on device A; device A sync gets plaintext, device B does not have it active.
-	sel := doBearer(t, env, http.MethodPost, "/api/dive/devices/"+deviceA+"/active-profile",
-		fmt.Sprintf(`{"profileId":%q}`, profileID), writeToken)
+	sel := doDeviceBearer(t, env, http.MethodPost, "/api/dive/devices/"+deviceA+"/active-profile",
+		fmt.Sprintf(`{"profileId":%q}`, profileID), writeToken, secretA)
 	if sel.status != http.StatusOK {
 		t.Fatalf("select profile status = %d, body %s", sel.status, sel.body)
 	}
-	syncA := doBearer(t, env, http.MethodGet, "/api/dive/devices/"+deviceA+"/sync?wait=0", "", writeToken)
+	syncA := doDeviceBearer(t, env, http.MethodGet, "/api/dive/devices/"+deviceA+"/sync?wait=0", "", writeToken, secretA)
 	if syncA.status != http.StatusOK {
 		t.Fatalf("sync A status = %d, body %s", syncA.status, syncA.body)
 	}
@@ -197,7 +219,7 @@ func TestDiveProfileDeviceSyncLifecycle(t *testing.T) {
 	}
 
 	// Save (shared) from device A updates version and notifies device B.
-	save := doBearer(t, env, http.MethodPost, "/api/dive/devices/"+deviceA+"/save-profile", fmt.Sprintf(`{
+	save := doDeviceBearer(t, env, http.MethodPost, "/api/dive/devices/"+deviceA+"/save-profile", fmt.Sprintf(`{
 		"mode":"shared","profileId":%q,
 		"config":{
 			"provider":"deepseek:deepseek-flash",
@@ -205,7 +227,7 @@ func TestDiveProfileDeviceSyncLifecycle(t *testing.T) {
 			"base_urls":{"deepseek":"https://api.deepseek.com"},
 			"api_keys":{"deepseek":"sk-deepseek-%s"}
 		}
-	}`, profileID, suffix), writeToken)
+	}`, profileID, suffix), writeToken, secretA)
 	if save.status != http.StatusOK {
 		t.Fatalf("save shared status = %d, body %s", save.status, save.body)
 	}
@@ -214,7 +236,7 @@ func TestDiveProfileDeviceSyncLifecycle(t *testing.T) {
 		t.Errorf("saved version = %v, want 2", v)
 	}
 	// Omitted api_keys keep existing keys; new key added.
-	syncB := doBearer(t, env, http.MethodGet, fmt.Sprintf("/api/dive/devices/%s/sync?revision=%d&wait=0", deviceB, revA), "", writeToken)
+	syncB := doDeviceBearer(t, env, http.MethodGet, fmt.Sprintf("/api/dive/devices/%s/sync?revision=%d&wait=0", deviceB, revA), "", writeToken, secretB)
 	if syncB.status != http.StatusOK {
 		t.Fatalf("sync B status = %d, body %s", syncB.status, syncB.body)
 	}
@@ -223,14 +245,14 @@ func TestDiveProfileDeviceSyncLifecycle(t *testing.T) {
 	}
 
 	// Select shared profile on B, then save-as-copy from A: B stays on shared.
-	if res := doBearer(t, env, http.MethodPost, "/api/dive/devices/"+deviceB+"/active-profile",
-		fmt.Sprintf(`{"profileId":%q}`, profileID), writeToken); res.status != http.StatusOK {
+	if res := doDeviceBearer(t, env, http.MethodPost, "/api/dive/devices/"+deviceB+"/active-profile",
+		fmt.Sprintf(`{"profileId":%q}`, profileID), writeToken, secretB); res.status != http.StatusOK {
 		t.Fatalf("select B status = %d, body %s", res.status, res.body)
 	}
-	copyRes := doBearer(t, env, http.MethodPost, "/api/dive/devices/"+deviceA+"/save-profile", fmt.Sprintf(`{
+	copyRes := doDeviceBearer(t, env, http.MethodPost, "/api/dive/devices/"+deviceA+"/save-profile", fmt.Sprintf(`{
 		"mode":"copy","profileId":%q,"name":"%s 专属副本",
 		"config":{"provider":"openai:gpt-6-luna","api_keys":{"openai":"sk-openai-%s"}}
-	}`, profileID, suffix, suffix), writeToken)
+	}`, profileID, suffix, suffix), writeToken, secretA)
 	if copyRes.status != http.StatusOK {
 		t.Fatalf("save copy status = %d, body %s", copyRes.status, copyRes.body)
 	}
@@ -248,20 +270,20 @@ func TestDiveProfileDeviceSyncLifecycle(t *testing.T) {
 	if res := doBearer(t, env, http.MethodGet, "/api/dive/profiles/"+copyID, "", writeToken); res.status != http.StatusNotFound {
 		t.Errorf("device B read A copy status = %d, want 404 (body %s)", res.status, res.body)
 	}
-	if res := doBearer(t, env, http.MethodPost, "/api/dive/devices/"+deviceB+"/active-profile",
-		fmt.Sprintf(`{"profileId":%q}`, copyID), writeToken); res.status != http.StatusNotFound {
+	if res := doDeviceBearer(t, env, http.MethodPost, "/api/dive/devices/"+deviceB+"/active-profile",
+		fmt.Sprintf(`{"profileId":%q}`, copyID), writeToken, secretB); res.status != http.StatusNotFound {
 		t.Errorf("device B select A copy status = %d, want 404 (body %s)", res.status, res.body)
 	}
 	// Device A sync still returns its private copy, B gets shared (version 2).
-	syncA2 := decode(t, doBearer(t, env, http.MethodGet, "/api/dive/devices/"+deviceA+"/sync?wait=0", "", writeToken).body)
+	syncA2 := decode(t, doDeviceBearer(t, env, http.MethodGet, "/api/dive/devices/"+deviceA+"/sync?wait=0", "", writeToken, secretA).body)
 	if stringField(t, objectField(t, syncA2, "activeProfile"), "id") != copyID {
 		t.Errorf("A active profile = %s, want copy %s", stringField(t, objectField(t, syncA2, "activeProfile"), "id"), copyID)
 	}
-	syncB2 := decode(t, doBearer(t, env, http.MethodGet, "/api/dive/devices/"+deviceB+"/sync?wait=0", "", writeToken).body)
+	syncB2 := decode(t, doDeviceBearer(t, env, http.MethodGet, "/api/dive/devices/"+deviceB+"/sync?wait=0", "", writeToken, secretB).body)
 	if stringField(t, objectField(t, syncB2, "activeProfile"), "id") != profileID {
 		t.Errorf("B active profile unchanged = %s, want %s", stringField(t, objectField(t, syncB2, "activeProfile"), "id"), profileID)
 	}
-	if !strings.Contains(string(doBearer(t, env, http.MethodGet, "/api/dive/devices/"+deviceB+"/sync?wait=0", "", writeToken).body), "deepseek") {
+	if !strings.Contains(string(doDeviceBearer(t, env, http.MethodGet, "/api/dive/devices/"+deviceB+"/sync?wait=0", "", writeToken, secretB).body), "deepseek") {
 		t.Errorf("B shared profile changed by copy")
 	}
 
@@ -299,7 +321,7 @@ func TestDiveProfileDeviceSyncLifecycle(t *testing.T) {
 			t.Errorf("device %s online = %v, want true", d["deviceId"], d["online"])
 		}
 	}
-	if res := doBearer(t, env, http.MethodPost, "/api/dive/devices/"+deviceA+"/offline", "", writeToken); res.status != http.StatusOK {
+	if res := doDeviceBearer(t, env, http.MethodPost, "/api/dive/devices/"+deviceA+"/offline", "", writeToken, secretA); res.status != http.StatusOK {
 		t.Fatalf("offline status = %d, body %s", res.status, res.body)
 	}
 	devices2 := decode(t, doBearer(t, env, http.MethodGet, "/api/dive/devices", "", writeToken).body)
@@ -322,8 +344,9 @@ func TestDiveLongPollDeliversChange(t *testing.T) {
 	loginOK(t, env, username, password)
 	token := diveToken(t, env, "dive:read", "dive:write")
 	device := "poll-" + suffix
+	secret := "poll-secret-" + suffix
 	if res := doBearer(t, env, http.MethodPost, "/api/dive/devices/register",
-		fmt.Sprintf(`{"deviceId":%q,"name":"poll","platform":"macOS"}`, device), token); res.status != http.StatusOK {
+		fmt.Sprintf(`{"deviceId":%q,"name":"poll","platform":"macOS","secretHash":%q}`, device, sha256HexOf(secret)), token); res.status != http.StatusOK {
 		t.Fatalf("register status = %d, body %s", res.status, res.body)
 	}
 	created := doBearer(t, env, http.MethodPost, "/api/dive/profiles",
@@ -333,7 +356,7 @@ func TestDiveLongPollDeliversChange(t *testing.T) {
 	}
 	profileID := stringField(t, objectField(t, decode(t, created.body), "profile"), "id")
 	// Initial sync with revision -1 gets the current revision.
-	initial := decode(t, doBearer(t, env, http.MethodGet, "/api/dive/devices/"+device+"/sync?wait=0", "", token).body)
+	initial := decode(t, doDeviceBearer(t, env, http.MethodGet, "/api/dive/devices/"+device+"/sync?wait=0", "", token, secret).body)
 	rev := int64(numberField(t, initial, "revision"))
 
 	// Start a long-poll that should wake when the profile changes.
@@ -348,6 +371,7 @@ func TestDiveLongPollDeliversChange(t *testing.T) {
 		req, _ := http.NewRequest(http.MethodGet,
 			env.server.URL+fmt.Sprintf("/api/dive/devices/%s/sync?revision=%d&wait=5", device, rev), nil)
 		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("X-Dive-Device-Secret", secret)
 		resp, err := (&http.Client{Timeout: 15 * time.Second}).Do(req)
 		if err != nil {
 			done <- result{status: 0, body: []byte(err.Error()), took: time.Since(start)}
@@ -387,9 +411,9 @@ func TestDiveLongPollDeliversChange(t *testing.T) {
 	}
 
 	// Without changes, wait=1 returns changed=false after ~1s.
-	cur := int64(numberField(t, decode(t, doBearer(t, env, http.MethodGet, "/api/dive/devices/"+device+"/sync?wait=0", "", token).body), "revision"))
+	cur := int64(numberField(t, decode(t, doDeviceBearer(t, env, http.MethodGet, "/api/dive/devices/"+device+"/sync?wait=0", "", token, secret).body), "revision"))
 	start := time.Now()
-	idle := doBearer(t, env, http.MethodGet, fmt.Sprintf("/api/dive/devices/%s/sync?revision=%d&wait=1", device, cur), "", token)
+	idle := doDeviceBearer(t, env, http.MethodGet, fmt.Sprintf("/api/dive/devices/%s/sync?revision=%d&wait=1", device, cur), "", token, secret)
 	if idle.status != http.StatusOK {
 		t.Fatalf("idle long-poll status = %d, body %s", idle.status, idle.body)
 	}
@@ -398,5 +422,416 @@ func TestDiveLongPollDeliversChange(t *testing.T) {
 	}
 	if decode(t, idle.body)["changed"] != false {
 		t.Errorf("idle long-poll changed = %v, want false", decode(t, idle.body)["changed"])
+	}
+}
+
+// TestDiveDeviceSecretIsolation covers P0-1: same-account machine tokens are
+// bound to a specific device secret. Device B's token claiming device A (no
+// header, B's own secret, wrong secret) gets a uniform 404 on every
+// device-scoped route; A with its own secret and the browser owner still work;
+// legacy devices without a stored secret cannot be hijacked.
+func TestDiveDeviceSecretIsolation(t *testing.T) {
+	pool := requireDatabase(t)
+	env := diveEnv(t, pool)
+	suffix := randomSuffix(t)
+	username := "ds" + suffix
+	password := "dive isolation password 123"
+	accountID := seedAccount(t, pool, accountSeed{Username: username, Password: password})
+	loginOK(t, env, username, password)
+	rwToken := diveToken(t, env, "dive:read", "dive:write")
+
+	deviceA := "iso-" + suffix + "-a"
+	deviceB := "iso-" + suffix + "-b"
+	secretA := "secret-a-" + suffix
+	secretB := "secret-b-" + suffix
+	for _, dev := range []struct{ id, secret string }{{deviceA, secretA}, {deviceB, secretB}} {
+		res := doBearer(t, env, http.MethodPost, "/api/dive/devices/register",
+			fmt.Sprintf(`{"deviceId":%q,"name":%q,"platform":"macOS","appVersion":"0.3.0","secretHash":%q}`,
+				dev.id, dev.id+".local", sha256HexOf(dev.secret)), rwToken)
+		if res.status != http.StatusOK {
+			t.Fatalf("register %s status = %d, body %s", dev.id, res.status, res.body)
+		}
+	}
+
+	sharedRes := doBearer(t, env, http.MethodPost, "/api/dive/profiles",
+		fmt.Sprintf(`{"name":"shared-%s","config":{"provider":"openai:gpt-6-luna"}}`, suffix), rwToken)
+	if sharedRes.status != http.StatusCreated {
+		t.Fatalf("create shared profile status = %d, body %s", sharedRes.status, sharedRes.body)
+	}
+	sharedID := stringField(t, objectField(t, decode(t, sharedRes.body), "profile"), "id")
+
+	// Device A creates its device-private copy with its own secret.
+	copyRes := doDeviceBearer(t, env, http.MethodPost, "/api/dive/profiles/"+sharedID+"/copy",
+		fmt.Sprintf(`{"deviceId":%q,"name":"A 私有"}`, deviceA), rwToken, secretA)
+	if copyRes.status != http.StatusCreated {
+		t.Fatalf("device A copy status = %d, body %s", copyRes.status, copyRes.body)
+	}
+	copyID := stringField(t, objectField(t, decode(t, copyRes.body), "profile"), "id")
+
+	if res := doDeviceBearer(t, env, http.MethodPost, "/api/dive/devices/"+deviceA+"/active-profile",
+		fmt.Sprintf(`{"profileId":%q}`, sharedID), rwToken, secretA); res.status != http.StatusOK {
+		t.Fatalf("device A select status = %d, body %s", res.status, res.body)
+	}
+
+	// Machine list without deviceId only returns account-shared profiles.
+	noDeviceList := doBearer(t, env, http.MethodGet, "/api/dive/profiles", "", rwToken)
+	if noDeviceList.status != http.StatusOK {
+		t.Fatalf("machine list without deviceId status = %d, body %s", noDeviceList.status, noDeviceList.body)
+	}
+	if !strings.Contains(string(noDeviceList.body), sharedID) {
+		t.Errorf("machine list without deviceId missing shared profile: %s", noDeviceList.body)
+	}
+	if strings.Contains(string(noDeviceList.body), copyID) {
+		t.Errorf("machine list without deviceId leaked device-private profile: %s", noDeviceList.body)
+	}
+
+	// Device B's token impersonates device A with every deviceId-bearing route.
+	cases := []struct {
+		name, method, path, body string
+	}{
+		{"list", http.MethodGet, "/api/dive/profiles?deviceId=" + deviceA, ""},
+		{"get", http.MethodGet, "/api/dive/profiles/" + copyID + "?deviceId=" + deviceA, ""},
+		{"update", http.MethodPut, "/api/dive/profiles/" + copyID + "?deviceId=" + deviceA, `{"name":"hijack"}`},
+		{"delete", http.MethodDelete, "/api/dive/profiles/" + copyID + "?deviceId=" + deviceA, ""},
+		{"select", http.MethodPost, "/api/dive/devices/" + deviceA + "/active-profile",
+			fmt.Sprintf(`{"profileId":%q}`, sharedID)},
+		{"sync", http.MethodGet, "/api/dive/devices/" + deviceA + "/sync?wait=0", ""},
+		{"heartbeat", http.MethodPost, "/api/dive/devices/" + deviceA + "/heartbeat", ""},
+		{"offline", http.MethodPost, "/api/dive/devices/" + deviceA + "/offline", ""},
+		{"save", http.MethodPost, "/api/dive/devices/" + deviceA + "/save-profile",
+			fmt.Sprintf(`{"mode":"shared","profileId":%q,"config":{"provider":"evil"}}`, sharedID)},
+		{"copy", http.MethodPost, "/api/dive/profiles/" + sharedID + "/copy",
+			fmt.Sprintf(`{"deviceId":%q,"name":"hijack"}`, deviceA)},
+	}
+	for _, cred := range []struct{ name, secret string }{
+		{"no-secret", ""},
+		{"other-device-secret", secretB},
+		{"wrong-secret", "wrong-" + suffix},
+	} {
+		for _, tc := range cases {
+			res := doDeviceBearer(t, env, tc.method, tc.path, tc.body, rwToken, cred.secret)
+			if res.status != http.StatusNotFound {
+				t.Errorf("%s with %s: status = %d, want 404 (body %s)", tc.name, cred.name, res.status, res.body)
+			}
+		}
+	}
+
+	// A's own secret works on every scoped route.
+	listA := doDeviceBearer(t, env, http.MethodGet, "/api/dive/profiles?deviceId="+deviceA, "", rwToken, secretA)
+	if listA.status != http.StatusOK || !strings.Contains(string(listA.body), copyID) {
+		t.Fatalf("device A list status = %d, body %s", listA.status, listA.body)
+	}
+	if res := doDeviceBearer(t, env, http.MethodGet, "/api/dive/profiles/"+copyID+"?deviceId="+deviceA, "", rwToken, secretA); res.status != http.StatusOK {
+		t.Errorf("device A get status = %d, body %s", res.status, res.body)
+	}
+	updA := doDeviceBearer(t, env, http.MethodPut, "/api/dive/profiles/"+copyID+"?deviceId="+deviceA,
+		`{"name":"A 私有 v2"}`, rwToken, secretA)
+	if updA.status != http.StatusOK {
+		t.Errorf("device A update status = %d, body %s", updA.status, updA.body)
+	}
+	if res := doDeviceBearer(t, env, http.MethodPost, "/api/dive/devices/"+deviceA+"/active-profile",
+		fmt.Sprintf(`{"profileId":%q}`, sharedID), rwToken, secretA); res.status != http.StatusOK {
+		t.Errorf("device A select status = %d, body %s", res.status, res.body)
+	}
+	if res := doDeviceBearer(t, env, http.MethodGet, "/api/dive/devices/"+deviceA+"/sync?wait=0", "", rwToken, secretA); res.status != http.StatusOK {
+		t.Errorf("device A sync status = %d, body %s", res.status, res.body)
+	}
+	if res := doDeviceBearer(t, env, http.MethodPost, "/api/dive/devices/"+deviceA+"/heartbeat", "", rwToken, secretA); res.status != http.StatusOK {
+		t.Errorf("device A heartbeat status = %d, body %s", res.status, res.body)
+	}
+	if res := doDeviceBearer(t, env, http.MethodPost, "/api/dive/devices/"+deviceA+"/offline", "", rwToken, secretA); res.status != http.StatusOK {
+		t.Errorf("device A offline status = %d, body %s", res.status, res.body)
+	}
+	saveA := doDeviceBearer(t, env, http.MethodPost, "/api/dive/devices/"+deviceA+"/save-profile",
+		fmt.Sprintf(`{"mode":"shared","profileId":%q,"config":{"provider":"deepseek:deepseek-flash"}}`, sharedID), rwToken, secretA)
+	if saveA.status != http.StatusOK {
+		t.Errorf("device A save status = %d, body %s", saveA.status, saveA.body)
+	}
+
+	// Browser owner session keeps full authority without any device secret.
+	if res := env.do(t, http.MethodGet, "/api/dive/profiles", "", nil); res.status != http.StatusOK ||
+		!strings.Contains(string(res.body), copyID) || !strings.Contains(string(res.body), sharedID) {
+		t.Errorf("browser list status = %d, body %s", res.status, res.body)
+	}
+	if res := env.do(t, http.MethodGet, "/api/dive/profiles/"+copyID, "", nil); res.status != http.StatusOK {
+		t.Errorf("browser get copy status = %d, body %s", res.status, res.body)
+	}
+	if res := env.do(t, http.MethodGet, "/api/dive/devices/"+deviceA+"/sync?wait=0", "", nil); res.status != http.StatusOK {
+		t.Errorf("browser sync status = %d, body %s", res.status, res.body)
+	}
+
+	// Device A can delete its own private profile with the secret.
+	if res := doDeviceBearer(t, env, http.MethodDelete, "/api/dive/profiles/"+copyID+"?deviceId="+deviceA, "", rwToken, secretA); res.status != http.StatusOK {
+		t.Errorf("device A delete status = %d, body %s", res.status, res.body)
+	}
+
+	// Re-registration: wrong secretHash is 404; matching secretHash updates metadata.
+	if res := doBearer(t, env, http.MethodPost, "/api/dive/devices/register",
+		fmt.Sprintf(`{"deviceId":%q,"name":"hijack","platform":"Linux","secretHash":%q}`, deviceA, sha256HexOf("other-"+suffix)), rwToken); res.status != http.StatusNotFound {
+		t.Errorf("re-register wrong secretHash status = %d, want 404 (body %s)", res.status, res.body)
+	}
+	if res := doBearer(t, env, http.MethodPost, "/api/dive/devices/register",
+		fmt.Sprintf(`{"deviceId":%q,"name":"x","platform":"macOS","secretHash":"short"}`, deviceA), rwToken); res.status != http.StatusBadRequest {
+		t.Errorf("re-register invalid secretHash status = %d, want 400 (body %s)", res.status, res.body)
+	}
+	if res := doBearer(t, env, http.MethodPost, "/api/dive/devices/register",
+		fmt.Sprintf(`{"deviceId":%q,"name":"x","platform":"macOS"}`, deviceA), rwToken); res.status != http.StatusUnprocessableEntity {
+		t.Errorf("re-register missing secretHash status = %d, want 422 (body %s)", res.status, res.body)
+	}
+	reReg := doBearer(t, env, http.MethodPost, "/api/dive/devices/register",
+		fmt.Sprintf(`{"deviceId":%q,"name":"A renamed","platform":"Linux","appVersion":"9.9.9","secretHash":%q}`,
+			deviceA, sha256HexOf(secretA)), rwToken)
+	if reReg.status != http.StatusOK {
+		t.Fatalf("re-register matching status = %d, body %s", reReg.status, reReg.body)
+	}
+	reDev := objectField(t, decode(t, reReg.body), "device")
+	if stringField(t, reDev, "name") != "A renamed" || stringField(t, reDev, "platform") != "Linux" ||
+		stringField(t, reDev, "appVersion") != "9.9.9" {
+		t.Errorf("re-register did not update metadata: %v", reDev)
+	}
+
+	// Legacy device rows (secret_hash NULL from before 0024) cannot be used or claimed.
+	legacy := "legacy-" + suffix
+	if _, err := pool.Exec(context.Background(), `
+INSERT INTO dive_devices (account_id, device_id, name, platform)
+VALUES ($1::text::uuid, $2, 'legacy', 'macOS')`, accountID, legacy); err != nil {
+		t.Fatalf("insert legacy device: %v", err)
+	}
+	for _, tc := range []struct{ name, method, path, body string }{
+		{"sync", http.MethodGet, "/api/dive/devices/" + legacy + "/sync?wait=0", ""},
+		{"heartbeat", http.MethodPost, "/api/dive/devices/" + legacy + "/heartbeat", ""},
+		{"select", http.MethodPost, "/api/dive/devices/" + legacy + "/active-profile",
+			fmt.Sprintf(`{"profileId":%q}`, sharedID)},
+		{"offline", http.MethodPost, "/api/dive/devices/" + legacy + "/offline", ""},
+	} {
+		if res := doDeviceBearer(t, env, tc.method, tc.path, tc.body, rwToken, secretB); res.status != http.StatusNotFound {
+			t.Errorf("legacy %s status = %d, want 404 (body %s)", tc.name, res.status, res.body)
+		}
+	}
+	if res := doBearer(t, env, http.MethodPost, "/api/dive/devices/register",
+		fmt.Sprintf(`{"deviceId":%q,"name":"claim","platform":"Linux","secretHash":%q}`, legacy, sha256HexOf(secretB)), rwToken); res.status != http.StatusNotFound {
+		t.Errorf("claim legacy device register status = %d, want 404 (body %s)", res.status, res.body)
+	}
+
+	// Device list exposes metadata only, never the secret hash.
+	devList := doBearer(t, env, http.MethodGet, "/api/dive/devices", "", rwToken)
+	if devList.status != http.StatusOK {
+		t.Fatalf("list devices status = %d, body %s", devList.status, devList.body)
+	}
+	if strings.Contains(string(devList.body), sha256HexOf(secretA)) || strings.Contains(string(devList.body), sha256HexOf(secretB)) {
+		t.Errorf("device list leaked secret hash: %s", devList.body)
+	}
+}
+
+// TestDiveWriteOnlySaveProfileMasksSecrets covers P1-1: a dive:write-only
+// token calling save-profile gets a masked activeProfile (no plaintext keys);
+// read+write tokens and browser sessions keep plaintext activeProfile.
+func TestDiveWriteOnlySaveProfileMasksSecrets(t *testing.T) {
+	pool := requireDatabase(t)
+	env := diveEnv(t, pool)
+	suffix := randomSuffix(t)
+	username := "dw" + suffix
+	password := "dive writeonly password 123"
+	seedAccount(t, pool, accountSeed{Username: username, Password: password})
+	loginOK(t, env, username, password)
+	writeToken := diveToken(t, env, "dive:write")
+	rwToken := diveToken(t, env, "dive:read", "dive:write")
+
+	device := "wo-" + suffix
+	secret := "wo-secret-" + suffix
+	if res := doBearer(t, env, http.MethodPost, "/api/dive/devices/register",
+		fmt.Sprintf(`{"deviceId":%q,"name":"wo","platform":"macOS","secretHash":%q}`, device, sha256HexOf(secret)), writeToken); res.status != http.StatusOK {
+		t.Fatalf("register status = %d, body %s", res.status, res.body)
+	}
+	initialKey := "sk-initial-" + suffix
+	created := doBearer(t, env, http.MethodPost, "/api/dive/profiles", fmt.Sprintf(`{
+		"name":"wo-profile",
+		"config":{"provider":"openai:gpt-6-luna","api_keys":{"openrouter":%q}}
+	}`, initialKey), writeToken)
+	if created.status != http.StatusCreated {
+		t.Fatalf("create profile status = %d, body %s", created.status, created.body)
+	}
+	if strings.Contains(string(created.body), initialKey) {
+		t.Fatalf("create profile leaked plaintext key: %s", created.body)
+	}
+	profileID := stringField(t, objectField(t, decode(t, created.body), "profile"), "id")
+	if res := doDeviceBearer(t, env, http.MethodPost, "/api/dive/devices/"+device+"/active-profile",
+		fmt.Sprintf(`{"profileId":%q}`, profileID), writeToken, secret); res.status != http.StatusOK {
+		t.Fatalf("select profile status = %d, body %s", res.status, res.body)
+	}
+
+	maskKeys := func(t *testing.T, body []byte, want ...string) {
+		t.Helper()
+		snapshot := objectField(t, decode(t, body), "snapshot")
+		active := objectField(t, snapshot, "activeProfile")
+		keys := objectField(t, objectField(t, active, "config"), "api_keys")
+		for _, vendor := range want {
+			if keys[vendor] != "••••••••" {
+				t.Errorf("snapshot.activeProfile api_keys[%s] = %v, want mask (body %s)", vendor, keys[vendor], body)
+			}
+		}
+	}
+
+	// Write-only shared save: new secret must not come back in plaintext.
+	writeKey := "sk-writeonly-" + suffix
+	sharedSave := doDeviceBearer(t, env, http.MethodPost, "/api/dive/devices/"+device+"/save-profile", fmt.Sprintf(`{
+		"mode":"shared","profileId":%q,
+		"config":{"provider":"deepseek:deepseek-flash","api_keys":{"deepseek":%q}}
+	}`, profileID, writeKey), writeToken, secret)
+	if sharedSave.status != http.StatusOK {
+		t.Fatalf("write-only save shared status = %d, body %s", sharedSave.status, sharedSave.body)
+	}
+	if strings.Contains(string(sharedSave.body), writeKey) || strings.Contains(string(sharedSave.body), initialKey) {
+		t.Errorf("write-only save shared leaked plaintext key: %s", sharedSave.body)
+	}
+	maskKeys(t, sharedSave.body, "openrouter", "deepseek")
+
+	// Write-only copy save: snapshot.activeProfile is masked as well.
+	copyKey := "sk-writecopy-" + suffix
+	copySave := doDeviceBearer(t, env, http.MethodPost, "/api/dive/devices/"+device+"/save-profile", fmt.Sprintf(`{
+		"mode":"copy","profileId":%q,"name":"wo-copy",
+		"config":{"provider":"openai:gpt-6-luna","api_keys":{"openrouter":%q}}
+	}`, profileID, copyKey), writeToken, secret)
+	if copySave.status != http.StatusOK {
+		t.Fatalf("write-only save copy status = %d, body %s", copySave.status, copySave.body)
+	}
+	if strings.Contains(string(copySave.body), copyKey) {
+		t.Errorf("write-only save copy leaked plaintext key: %s", copySave.body)
+	}
+	maskKeys(t, copySave.body, "openrouter", "deepseek")
+
+	activeKey := func(body []byte, vendor string) any {
+		snapshot := objectField(t, decode(t, body), "snapshot")
+		active := objectField(t, snapshot, "activeProfile")
+		keys := objectField(t, objectField(t, active, "config"), "api_keys")
+		return keys[vendor]
+	}
+
+	// read+write token gets plaintext activeProfile.
+	rwKey := "sk-rw-" + suffix
+	rwSave := doDeviceBearer(t, env, http.MethodPost, "/api/dive/devices/"+device+"/save-profile", fmt.Sprintf(`{
+		"mode":"shared","profileId":%q,
+		"config":{"provider":"rw","api_keys":{"openrouter":%q}}
+	}`, profileID, rwKey), rwToken, secret)
+	if rwSave.status != http.StatusOK {
+		t.Fatalf("rw save status = %d, body %s", rwSave.status, rwSave.body)
+	}
+	if got := activeKey(rwSave.body, "openrouter"); got != rwKey {
+		t.Errorf("rw save snapshot.activeProfile key = %v, want plaintext %s", got, rwKey)
+	}
+
+	// Browser owner session gets plaintext activeProfile without a secret header.
+	browserKey := "sk-browser-" + suffix
+	browserSave := env.do(t, http.MethodPost, "/api/dive/devices/"+device+"/save-profile", fmt.Sprintf(`{
+		"mode":"shared","profileId":%q,
+		"config":{"provider":"browser","api_keys":{"openrouter":%q}}
+	}`, profileID, browserKey), nil)
+	if browserSave.status != http.StatusOK {
+		t.Fatalf("browser save status = %d, body %s", browserSave.status, browserSave.body)
+	}
+	if got := activeKey(browserSave.body, "openrouter"); got != browserKey {
+		t.Errorf("browser save snapshot.activeProfile key = %v, want plaintext %s", got, browserKey)
+	}
+}
+
+// TestDiveAPIKeysLifecycle covers P2-1 semantics: omitted keeps, null clears
+// all, vendor null/empty deletes that vendor, mask keeps, new value overrides.
+func TestDiveAPIKeysLifecycle(t *testing.T) {
+	pool := requireDatabase(t)
+	env := diveEnv(t, pool)
+	suffix := randomSuffix(t)
+	username := "dk" + suffix
+	password := "dive keys lifecycle pass 123"
+	seedAccount(t, pool, accountSeed{Username: username, Password: password})
+	loginOK(t, env, username, password)
+	rwToken := diveToken(t, env, "dive:read", "dive:write")
+
+	device := "keys-" + suffix
+	secret := "keys-secret-" + suffix
+	if res := env.do(t, http.MethodPost, "/api/dive/devices/register",
+		fmt.Sprintf(`{"deviceId":%q,"name":"keys","platform":"macOS","secretHash":%q}`, device, sha256HexOf(secret)), nil); res.status != http.StatusOK {
+		t.Fatalf("register status = %d, body %s", res.status, res.body)
+	}
+	created := env.do(t, http.MethodPost, "/api/dive/profiles", `{
+		"name":"keys-profile",
+		"config":{"provider":"p0","api_keys":{"openrouter":"k1","openai":"k2"}}
+	}`, nil)
+	if created.status != http.StatusCreated {
+		t.Fatalf("create status = %d, body %s", created.status, created.body)
+	}
+	profileID := stringField(t, objectField(t, decode(t, created.body), "profile"), "id")
+	if res := env.do(t, http.MethodPost, "/api/dive/devices/"+device+"/active-profile",
+		fmt.Sprintf(`{"profileId":%q}`, profileID), nil); res.status != http.StatusOK {
+		t.Fatalf("select status = %d, body %s", res.status, res.body)
+	}
+
+	syncKeys := func(t *testing.T) map[string]any {
+		t.Helper()
+		res := doDeviceBearer(t, env, http.MethodGet, "/api/dive/devices/"+device+"/sync?wait=0", "", rwToken, secret)
+		if res.status != http.StatusOK {
+			t.Fatalf("sync status = %d, body %s", res.status, res.body)
+		}
+		active := objectField(t, decode(t, res.body), "activeProfile")
+		cfg := objectField(t, active, "config")
+		raw, ok := cfg["api_keys"]
+		if !ok || raw == nil {
+			return map[string]any{}
+		}
+		obj, _ := raw.(map[string]any)
+		return obj
+	}
+	putConfig := func(t *testing.T, configJSON string) {
+		t.Helper()
+		res := env.do(t, http.MethodPut, "/api/dive/profiles/"+profileID, `{"config":`+configJSON+`}`, nil)
+		if res.status != http.StatusOK {
+			t.Fatalf("put config status = %d, body %s", res.status, res.body)
+		}
+	}
+	expectKeys := func(t *testing.T, want map[string]string) {
+		t.Helper()
+		got := syncKeys(t)
+		if len(got) != len(want) {
+			t.Fatalf("api_keys = %v, want %v", got, want)
+		}
+		for vendor, value := range want {
+			if got[vendor] != value {
+				t.Errorf("api_keys[%s] = %v, want %s (all %v)", vendor, got[vendor], value, got)
+			}
+		}
+	}
+
+	expectKeys(t, map[string]string{"openrouter": "k1", "openai": "k2"})
+
+	// Omitted api_keys keeps all existing secrets.
+	putConfig(t, `{"provider":"p1"}`)
+	expectKeys(t, map[string]string{"openrouter": "k1", "openai": "k2"})
+
+	// Mask keeps the stored vendor key; new vendor overrides/adds.
+	putConfig(t, `{"provider":"p2","api_keys":{"openrouter":"••••••••","deepseek":"k3"}}`)
+	expectKeys(t, map[string]string{"openrouter": "k1", "openai": "k2", "deepseek": "k3"})
+
+	// Vendor null deletes only that vendor.
+	putConfig(t, `{"provider":"p3","api_keys":{"openai":null}}`)
+	expectKeys(t, map[string]string{"openrouter": "k1", "deepseek": "k3"})
+
+	// Vendor empty string deletes only that vendor.
+	putConfig(t, `{"provider":"p4","api_keys":{"deepseek":""}}`)
+	expectKeys(t, map[string]string{"openrouter": "k1"})
+
+	// New value overrides the stored key.
+	putConfig(t, `{"provider":"p5","api_keys":{"openrouter":"k4"}}`)
+	expectKeys(t, map[string]string{"openrouter": "k4"})
+
+	// Top-level api_keys:null clears every secret.
+	putConfig(t, `{"provider":"p6","api_keys":null}`)
+	expectKeys(t, map[string]string{})
+	var sealedLen int
+	if err := pool.QueryRow(context.Background(),
+		`SELECT COALESCE(octet_length(secrets_sealed), 0) FROM dive_profiles WHERE id = $1::text::uuid`, profileID,
+	).Scan(&sealedLen); err != nil {
+		t.Fatalf("read secrets_sealed length: %v", err)
+	}
+	if sealedLen != 0 {
+		t.Errorf("secrets_sealed length after null = %d, want 0", sealedLen)
 	}
 }

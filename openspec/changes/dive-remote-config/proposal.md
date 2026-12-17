@@ -8,8 +8,9 @@ FDE2E Dive（`jixoai/fde2e-dive`，基于 Freefall 二开的语音＋屏幕 Agen
 
 ## What Changes
 
-1. **Dive 数据模型**（`0023_dive.sql`）：`dive_profiles`（shared / device 私有 + 加密
-   `secrets_sealed`）、`dive_devices`（账号×设备绑定、当前档、`last_seen_at`）、
+1. **Dive 数据模型**（`0023_dive.sql` + 安全修复 `0024_dive_device_secret.sql`）：
+   `dive_profiles`（shared / device 私有 + 加密 `secrets_sealed`）、`dive_devices`
+   （账号×设备绑定、当前档、`last_seen_at`、设备凭据 `secret_hash`）、
    `dive_account_states`（账号 revision）。
 2. **Dive API slice**（`server/internal/httpapi/dive.go`）：
    - 配置档：list/create/get/update/delete/copy（device 私有副本）；
@@ -17,7 +18,9 @@ FDE2E Dive（`jixoai/fde2e-dive`，基于 Freefall 二开的语音＋屏幕 Agen
    - 同步：账号 revision + 进程内广播唤醒，长轮询最长 25s；activeProfile 明文下发，
      列表/详情掩码。
 3. **权限与 scope**：token 白名单新增 `dive:read` / `dive:write`；浏览器会话直通；
-   所有查询按 `account_id` 过滤，device 档校验 `device_id`（机器凭据必须匹配，浏览器属主可全览）。
+   所有查询按 `account_id` 过滤。机器凭据额外绑定设备 secret（`X-Dive-Device-Secret` +
+   `dive_devices.secret_hash`），device-scoped 请求不匹配统一 404；write-only 令牌的
+   save-profile 响应掩码 activeProfile 密钥；浏览器属主可全览。
 4. **密钥加密**：`endpointcrypto` 派生 AES-256-GCM key，AAD=`dive-profile/<id>`；
    审计只记录 profile/device 元数据。
 5. **OpenAPI / CLI**：重生成 `server/api/openapi.json` 与 CLI 生成表；新增 `hive dive ...`
@@ -32,6 +35,7 @@ FDE2E Dive（`jixoai/fde2e-dive`，基于 Freefall 二开的语音＋屏幕 Agen
 
 ## Impact
 
-- `server/db/migrations/0023_dive.sql`、`server/internal/httpapi/dive*.go`、`security.go`、
+- `server/db/migrations/0023_dive.sql`、`server/db/migrations/0024_dive_device_secret.sql`、
+  `server/internal/httpapi/dive*.go`、`security.go`、
   `cli_operations.go`、`humanize.go`、`server/api/openapi.json`、`cli/internal/cmd/operations_generated.go`、
   `apps/web/src/**`。

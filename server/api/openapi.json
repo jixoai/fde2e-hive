@@ -3365,7 +3365,7 @@
         "properties": {
           "config": {
             "additionalProperties": {},
-            "description": "模型/服务配置（含 base_urls、api_keys 等）",
+            "description": "模型/服务配置（含 base_urls、api_keys 等；api_keys 省略/空对象＝无密钥；null 或空串值＝删除；掩码＝保持）",
             "type": "object"
           },
           "description": {
@@ -3642,12 +3642,17 @@
           "platform": {
             "description": "平台",
             "type": "string"
+          },
+          "secretHash": {
+            "description": "设备凭据的 sha256 hex（客户端计算 sha256(deviceSecret)，64 位小写十六进制）；同 deviceId 再次注册须匹配，否则 404",
+            "type": "string"
           }
         },
         "required": [
           "deviceId",
           "name",
-          "platform"
+          "platform",
+          "secretHash"
         ],
         "type": "object"
       },
@@ -3656,7 +3661,7 @@
         "properties": {
           "config": {
             "additionalProperties": {},
-            "description": "修改后的配置（api_keys 同更新规则）",
+            "description": "修改后的配置（api_keys 省略＝保持；api_keys:null＝清空全部；对象内 vendor 为 null/空串＝删除该 vendor；掩码＝保持；新值＝覆盖）",
             "type": "object"
           },
           "mode": {
@@ -3692,7 +3697,7 @@
           },
           "snapshot": {
             "$ref": "#/components/schemas/DiveSnapshotDTO",
-            "description": "最新设备快照"
+            "description": "最新设备快照（仅浏览器会话或具备 dive:read 的令牌含明文 activeProfile.api_keys；仅 dive:write 时为掩码）"
           }
         },
         "required": [
@@ -3764,7 +3769,7 @@
         "properties": {
           "config": {
             "additionalProperties": {},
-            "description": "新配置（api_keys 省略＝保持；null＝删除；掩码值＝保持）",
+            "description": "新配置（api_keys 省略＝保持；api_keys:null＝清空全部；对象内 vendor 为 null/空串＝删除该 vendor；掩码值＝保持；新值＝覆盖）",
             "type": "object"
           },
           "description": {
@@ -14893,7 +14898,7 @@
     },
     "/api/dive/devices/register": {
       "post": {
-        "description": "按当前账号 upsert 设备绑定并刷新 last_seen。",
+        "description": "按当前账号绑定设备并刷新 last_seen；首次注册保存 secretHash（客户端 sha256(deviceSecret)）。同 deviceId 已存在时 secretHash 必须匹配（不匹配/旧设备无 secret 返回 404），匹配则幂等更新 name/platform/appVersion。",
         "operationId": "dive-devices-register",
         "requestBody": {
           "content": {
@@ -14953,6 +14958,16 @@
             },
             "description": "Forbidden"
           },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
           "422": {
             "content": {
               "application/json": {
@@ -14996,7 +15011,7 @@
     },
     "/api/dive/devices/{deviceId}/active-profile": {
       "post": {
-        "description": "校验配置档对该设备可见后切换当前档并广播变更。",
+        "description": "校验配置档对该设备可见后切换当前档并广播变更。机器令牌须提交 X-Dive-Device-Secret。",
         "operationId": "dive-devices-select-profile",
         "parameters": [
           {
@@ -15006,6 +15021,15 @@
             "required": true,
             "schema": {
               "description": "设备 id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "设备凭据明文 secret（机器令牌必填）",
+            "in": "header",
+            "name": "X-Dive-Device-Secret",
+            "schema": {
+              "description": "设备凭据明文 secret（机器令牌必填）",
               "type": "string"
             }
           }
@@ -15121,7 +15145,7 @@
     },
     "/api/dive/devices/{deviceId}/heartbeat": {
       "post": {
-        "description": "刷新设备 last_seen，返回当前 revision 与服务端时间。",
+        "description": "刷新设备 last_seen，返回当前 revision 与服务端时间。机器令牌须提交 X-Dive-Device-Secret。",
         "operationId": "dive-devices-heartbeat",
         "parameters": [
           {
@@ -15131,6 +15155,15 @@
             "required": true,
             "schema": {
               "description": "设备 id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "设备凭据明文 secret（机器令牌必填）",
+            "in": "header",
+            "name": "X-Dive-Device-Secret",
+            "schema": {
+              "description": "设备凭据明文 secret（机器令牌必填）",
               "type": "string"
             }
           }
@@ -15226,7 +15259,7 @@
     },
     "/api/dive/devices/{deviceId}/offline": {
       "post": {
-        "description": "可选：设备退出同步时主动标记离线（last_seen 归零）。",
+        "description": "可选：设备退出同步时主动标记离线（last_seen 归零）。机器令牌须提交 X-Dive-Device-Secret。",
         "operationId": "dive-devices-offline",
         "parameters": [
           {
@@ -15236,6 +15269,15 @@
             "required": true,
             "schema": {
               "description": "设备 id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "设备凭据明文 secret（机器令牌必填）",
+            "in": "header",
+            "name": "X-Dive-Device-Secret",
+            "schema": {
+              "description": "设备凭据明文 secret（机器令牌必填）",
               "type": "string"
             }
           }
@@ -15331,7 +15373,7 @@
     },
     "/api/dive/devices/{deviceId}/save-profile": {
       "post": {
-        "description": "mode=shared 更新原配置档（多设备同步）；mode=copy 新建仅当前设备的副本并切换。",
+        "description": "mode=shared 更新原配置档（多设备同步）；mode=copy 新建仅当前设备的副本并切换。机器令牌须提交 X-Dive-Device-Secret；响应内嵌 snapshot.activeProfile 仅浏览器会话或带 dive:read 的令牌含明文密钥，仅 dive:write 时为掩码。",
         "operationId": "dive-devices-save-profile",
         "parameters": [
           {
@@ -15341,6 +15383,15 @@
             "required": true,
             "schema": {
               "description": "设备 id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "设备凭据明文 secret（机器令牌必填）",
+            "in": "header",
+            "name": "X-Dive-Device-Secret",
+            "schema": {
+              "description": "设备凭据明文 secret（机器令牌必填）",
               "type": "string"
             }
           }
@@ -15456,7 +15507,7 @@
     },
     "/api/dive/devices/{deviceId}/sync": {
       "get": {
-        "description": "返回账号/设备/配置档快照；revision 未变且 wait\u003e0 时最多挂起 wait 秒等待变更。activeProfile 含明文密钥。",
+        "description": "返回账号/设备/配置档快照；revision 未变且 wait\u003e0 时最多挂起 wait 秒等待变更。activeProfile 含明文密钥。机器令牌须提交 X-Dive-Device-Secret。",
         "operationId": "dive-devices-sync",
         "parameters": [
           {
@@ -15466,6 +15517,15 @@
             "required": true,
             "schema": {
               "description": "设备 id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "设备凭据明文 secret（机器令牌必填）",
+            "in": "header",
+            "name": "X-Dive-Device-Secret",
+            "schema": {
+              "description": "设备凭据明文 secret（机器令牌必填）",
               "type": "string"
             }
           },
@@ -15585,7 +15645,7 @@
     },
     "/api/dive/profiles": {
       "get": {
-        "description": "返回当前账号的配置档；带 deviceId 时仅返回该设备可见（shared + 该设备私有）。api_keys 掩码。",
+        "description": "返回当前账号的配置档；带 deviceId 时仅返回该设备可见（shared + 该设备私有），api_keys 掩码。机器令牌不带 deviceId 时只返回 shared；带 deviceId 必须同时提交 X-Dive-Device-Secret（不匹配 404）。",
         "operationId": "dive-profiles-list",
         "parameters": [
           {
@@ -15595,6 +15655,15 @@
             "name": "deviceId",
             "schema": {
               "description": "设备 id；给定后只返回该设备可见的配置档（shared + 该设备私有）",
+              "type": "string"
+            }
+          },
+          {
+            "description": "设备凭据明文 secret（机器令牌带 deviceId 时必填）",
+            "in": "header",
+            "name": "X-Dive-Device-Secret",
+            "schema": {
+              "description": "设备凭据明文 secret（机器令牌带 deviceId 时必填）",
               "type": "string"
             }
           }
@@ -15636,6 +15705,16 @@
               }
             },
             "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
           },
           "422": {
             "content": {
@@ -15791,7 +15870,7 @@
     },
     "/api/dive/profiles/{id}": {
       "delete": {
-        "description": "属主删除配置档；使用该档的设备 activeProfileId 置空。",
+        "description": "属主删除配置档；使用该档的设备 activeProfileId 置空。机器令牌携带 deviceId 时须提交 X-Dive-Device-Secret。",
         "operationId": "dive-profiles-delete",
         "parameters": [
           {
@@ -15805,12 +15884,21 @@
             }
           },
           {
-            "description": "设备 id（机器凭据访问 device 档时必填）",
+            "description": "设备 id（机器凭据访问 device 档时必填，且须带设备 secret）",
             "explode": false,
             "in": "query",
             "name": "deviceId",
             "schema": {
-              "description": "设备 id（机器凭据访问 device 档时必填）",
+              "description": "设备 id（机器凭据访问 device 档时必填，且须带设备 secret）",
+              "type": "string"
+            }
+          },
+          {
+            "description": "设备凭据明文 secret（机器令牌携带 deviceId 时必填）",
+            "in": "header",
+            "name": "X-Dive-Device-Secret",
+            "schema": {
+              "description": "设备凭据明文 secret（机器令牌携带 deviceId 时必填）",
               "type": "string"
             }
           }
@@ -15904,7 +15992,7 @@
         "x-hive-name": "hive dive profiles delete"
       },
       "get": {
-        "description": "属主可见；device 档对机器凭据需要匹配的 deviceId。api_keys 掩码。",
+        "description": "属主可见；device 档对机器凭据需要匹配的 deviceId，且携带 deviceId 的机器请求须提交 X-Dive-Device-Secret。api_keys 掩码。",
         "operationId": "dive-profiles-get",
         "parameters": [
           {
@@ -15918,12 +16006,21 @@
             }
           },
           {
-            "description": "设备 id（机器凭据访问 device 档时必填）",
+            "description": "设备 id（机器凭据访问 device 档时必填，且须带设备 secret）",
             "explode": false,
             "in": "query",
             "name": "deviceId",
             "schema": {
-              "description": "设备 id（机器凭据访问 device 档时必填）",
+              "description": "设备 id（机器凭据访问 device 档时必填，且须带设备 secret）",
+              "type": "string"
+            }
+          },
+          {
+            "description": "设备凭据明文 secret（机器令牌携带 deviceId 时必填）",
+            "in": "header",
+            "name": "X-Dive-Device-Secret",
+            "schema": {
+              "description": "设备凭据明文 secret（机器令牌携带 deviceId 时必填）",
               "type": "string"
             }
           }
@@ -16017,7 +16114,7 @@
         "x-hive-name": "hive dive profiles get"
       },
       "put": {
-        "description": "更新配置档并递增 version；所有使用该档的设备在下次同步拿到新配置。",
+        "description": "更新配置档并递增 version；所有使用该档的设备在下次同步拿到新配置。api_keys 省略＝保持；null＝清空全部；对象内 vendor 为 null/空串＝删除；掩码＝保持。机器令牌携带 deviceId 时须提交 X-Dive-Device-Secret。",
         "operationId": "dive-profiles-update",
         "parameters": [
           {
@@ -16031,12 +16128,21 @@
             }
           },
           {
-            "description": "设备 id（机器凭据访问 device 档时必填）",
+            "description": "设备 id（机器凭据访问 device 档时必填，且须带设备 secret）",
             "explode": false,
             "in": "query",
             "name": "deviceId",
             "schema": {
-              "description": "设备 id（机器凭据访问 device 档时必填）",
+              "description": "设备 id（机器凭据访问 device 档时必填，且须带设备 secret）",
+              "type": "string"
+            }
+          },
+          {
+            "description": "设备凭据明文 secret（机器令牌携带 deviceId 时必填）",
+            "in": "header",
+            "name": "X-Dive-Device-Secret",
+            "schema": {
+              "description": "设备凭据明文 secret（机器令牌携带 deviceId 时必填）",
               "type": "string"
             }
           }
@@ -16162,7 +16268,7 @@
     },
     "/api/dive/profiles/{id}/copy": {
       "post": {
-        "description": "复制源配置档为绑定 deviceId 的 device 私有档，并设为该设备当前档；其他设备不受影响。",
+        "description": "复制源配置档为绑定 deviceId 的 device 私有档，并设为该设备当前档；其他设备不受影响。机器令牌须提交目标设备的 X-Dive-Device-Secret。",
         "operationId": "dive-profiles-copy",
         "parameters": [
           {
@@ -16172,6 +16278,15 @@
             "required": true,
             "schema": {
               "description": "源配置档 id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "设备凭据明文 secret（机器令牌访问时必填）",
+            "in": "header",
+            "name": "X-Dive-Device-Secret",
+            "schema": {
+              "description": "设备凭据明文 secret（机器令牌访问时必填）",
               "type": "string"
             }
           }

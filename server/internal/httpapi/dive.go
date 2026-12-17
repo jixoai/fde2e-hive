@@ -6,9 +6,14 @@
 //   - sync: long-poll snapshot with revision + active profile (plaintext keys).
 //
 // Security: every query is scoped to the session account; device-private
-// profiles are visible only to their device; provider API keys are sealed at
-// rest (AES-256-GCM, AAD bound to the profile id) and masked in non-device
-// responses. No config or secret is ever written to audit/logs.
+// profiles are visible only to their device. Machine credentials (account
+// PATs) are additionally device-bound: every device-scoped request must send
+// the device's own secret in X-Dive-Device-Secret and the server compares
+// sha256(secret) against dive_devices.secret_hash in constant time (mismatch
+// is a uniform 404 so device existence never leaks). Provider API keys are
+// sealed at rest (AES-256-GCM, AAD bound to the profile id) and masked in
+// non-device responses and in write-only save responses. No config or secret
+// is ever written to audit/logs.
 package httpapi
 
 import (
@@ -50,9 +55,10 @@ const (
 )
 
 var (
-	diveDeviceIDPattern = regexp.MustCompile(`^[A-Za-z0-9._:-]{8,128}$`)
-	diveVendorPattern   = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
-	diveProfileAADPfx   = "dive-profile/"
+	diveDeviceIDPattern   = regexp.MustCompile(`^[A-Za-z0-9._:-]{8,128}$`)
+	diveVendorPattern     = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
+	diveSecretHashPattern = regexp.MustCompile(`^[a-f0-9]{64}$`)
+	diveProfileAADPfx     = "dive-profile/"
 )
 
 // ---------------------------------------------------------------------------
@@ -113,7 +119,8 @@ type diveDevicesResponse struct {
 // ---------------------------------------------------------------------------
 
 type diveProfilesListInput struct {
-	DeviceID string `query:"deviceId" doc:"设备 id；给定后只返回该设备可见的配置档（shared + 该设备私有）"`
+	DeviceID     string `query:"deviceId" doc:"设备 id；给定后只返回该设备可见的配置档（shared + 该设备私有）"`
+	DeviceSecret string `header:"X-Dive-Device-Secret" doc:"设备凭据明文 secret（机器令牌带 deviceId 时必填）"`
 }
 
 type diveProfilesListOutput struct {
@@ -125,7 +132,7 @@ type diveCreateProfileInput struct {
 	Body struct {
 		Name        string            `json:"name" doc:"配置档名称（1–64）"`
 		Description string            `json:"description,omitempty" doc:"描述（≤500）"`
-		Config      diveProfileConfig `json:"config" doc:"模型/服务配置（含 base_urls、api_keys 等）"`
+		Config      diveProfileConfig `json:"config" doc:"模型/服务配置（含 base_urls、api_keys 等；api_keys 省略/空对象＝无密钥；null 或空串值＝删除；掩码＝保持）"`
 	}
 }
 
@@ -144,23 +151,26 @@ type diveDeleteProfileOutput struct {
 }
 
 type diveProfileIDInput struct {
-	ID       string `path:"id" doc:"配置档 id"`
-	DeviceID string `query:"deviceId,omitempty" doc:"设备 id（机器凭据访问 device 档时必填）"`
+	ID           string `path:"id" doc:"配置档 id"`
+	DeviceID     string `query:"deviceId,omitempty" doc:"设备 id（机器凭据访问 device 档时必填，且须带设备 secret）"`
+	DeviceSecret string `header:"X-Dive-Device-Secret" doc:"设备凭据明文 secret（机器令牌携带 deviceId 时必填）"`
 }
 
 type diveUpdateProfileInput struct {
-	ID       string `path:"id" doc:"配置档 id"`
-	DeviceID string `query:"deviceId,omitempty" doc:"设备 id（机器凭据访问 device 档时必填）"`
-	Body     struct {
+	ID           string `path:"id" doc:"配置档 id"`
+	DeviceID     string `query:"deviceId,omitempty" doc:"设备 id（机器凭据访问 device 档时必填，且须带设备 secret）"`
+	DeviceSecret string `header:"X-Dive-Device-Secret" doc:"设备凭据明文 secret（机器令牌携带 deviceId 时必填）"`
+	Body         struct {
 		Name        *string            `json:"name,omitempty" doc:"新名称"`
 		Description *string            `json:"description,omitempty" doc:"新描述"`
-		Config      *diveProfileConfig `json:"config,omitempty" doc:"新配置（api_keys 省略＝保持；null＝删除；掩码值＝保持）"`
+		Config      *diveProfileConfig `json:"config,omitempty" doc:"新配置（api_keys 省略＝保持；api_keys:null＝清空全部；对象内 vendor 为 null/空串＝删除该 vendor；掩码值＝保持；新值＝覆盖）"`
 	}
 }
 
 type diveCopyProfileInput struct {
-	ID   string `path:"id" doc:"源配置档 id"`
-	Body struct {
+	ID           string `path:"id" doc:"源配置档 id"`
+	DeviceSecret string `header:"X-Dive-Device-Secret" doc:"设备凭据明文 secret（机器令牌访问时必填）"`
+	Body         struct {
 		DeviceID string `json:"deviceId" doc:"目标设备 id"`
 		Name     string `json:"name,omitempty" doc:"副本名称（默认“<原名> 副本”）"`
 	}
@@ -172,6 +182,7 @@ type diveRegisterDeviceInput struct {
 		Name       string `json:"name" doc:"设备名称"`
 		Platform   string `json:"platform" doc:"平台"`
 		AppVersion string `json:"appVersion,omitempty" doc:"Dive 版本"`
+		SecretHash string `json:"secretHash" doc:"设备凭据的 sha256 hex（客户端计算 sha256(deviceSecret)，64 位小写十六进制）；同 deviceId 再次注册须匹配，否则 404"`
 	}
 }
 
@@ -188,12 +199,14 @@ type diveDevicesListOutput struct {
 }
 
 type diveDeviceIDInput struct {
-	DeviceID string `path:"deviceId" doc:"设备 id"`
+	DeviceID     string `path:"deviceId" doc:"设备 id"`
+	DeviceSecret string `header:"X-Dive-Device-Secret" doc:"设备凭据明文 secret（机器令牌必填）"`
 }
 
 type diveSelectProfileInput struct {
-	DeviceID string `path:"deviceId" doc:"设备 id"`
-	Body     struct {
+	DeviceID     string `path:"deviceId" doc:"设备 id"`
+	DeviceSecret string `header:"X-Dive-Device-Secret" doc:"设备凭据明文 secret（机器令牌必填）"`
+	Body         struct {
 		ProfileID string `json:"profileId" doc:"要选用的配置档 id"`
 	}
 }
@@ -208,9 +221,10 @@ type diveHeartbeatOutput struct {
 }
 
 type diveSyncInput struct {
-	DeviceID string `path:"deviceId" doc:"设备 id"`
-	Revision int64  `query:"revision" default:"-1" doc:"客户端上次拿到的 revision（省略/负数＝强制返回快照）；相等时服务端可长轮询等待"`
-	Wait     int    `query:"wait" default:"0" doc:"长轮询等待秒数（0–25）"`
+	DeviceID     string `path:"deviceId" doc:"设备 id"`
+	DeviceSecret string `header:"X-Dive-Device-Secret" doc:"设备凭据明文 secret（机器令牌必填）"`
+	Revision     int64  `query:"revision" default:"-1" doc:"客户端上次拿到的 revision（省略/负数＝强制返回快照）；相等时服务端可长轮询等待"`
+	Wait         int    `query:"wait" default:"0" doc:"长轮询等待秒数（0–25）"`
 }
 
 type diveSyncOutput struct {
@@ -219,12 +233,13 @@ type diveSyncOutput struct {
 }
 
 type diveSaveProfileInput struct {
-	DeviceID string `path:"deviceId" doc:"设备 id"`
-	Body     struct {
+	DeviceID     string `path:"deviceId" doc:"设备 id"`
+	DeviceSecret string `header:"X-Dive-Device-Secret" doc:"设备凭据明文 secret（机器令牌必填）"`
+	Body         struct {
 		Mode      string            `json:"mode" enum:"shared,copy" doc:"shared＝保存回原档（多设备同步）；copy＝另存副本（仅当前设备）"`
 		ProfileID string            `json:"profileId" doc:"源配置档 id"`
 		Name      string            `json:"name,omitempty" doc:"另存副本时的名称"`
-		Config    diveProfileConfig `json:"config" doc:"修改后的配置（api_keys 同更新规则）"`
+		Config    diveProfileConfig `json:"config" doc:"修改后的配置（api_keys 省略＝保持；api_keys:null＝清空全部；对象内 vendor 为 null/空串＝删除该 vendor；掩码＝保持；新值＝覆盖）"`
 	}
 }
 
@@ -232,12 +247,13 @@ type diveSaveProfileOutput struct {
 	CacheControl string `header:"Cache-Control"`
 	Body         struct {
 		Profile  diveProfileDTO  `json:"profile" doc:"保存后的配置档（掩码）"`
-		Snapshot diveSnapshotDTO `json:"snapshot" doc:"最新设备快照"`
+		Snapshot diveSnapshotDTO `json:"snapshot" doc:"最新设备快照（仅浏览器会话或具备 dive:read 的令牌含明文 activeProfile.api_keys；仅 dive:write 时为掩码）"`
 	}
 }
 
 type diveOfflineInput struct {
-	DeviceID string `path:"deviceId" doc:"设备 id"`
+	DeviceID     string `path:"deviceId" doc:"设备 id"`
+	DeviceSecret string `header:"X-Dive-Device-Secret" doc:"设备凭据明文 secret（机器令牌必填）"`
 }
 
 type diveOfflineOutput struct {
@@ -301,10 +317,10 @@ func registerDive(humaAPI huma.API, a *api) {
 	huma.Register(humaAPI, huma.Operation{
 		OperationID: "dive-profiles-list", Method: http.MethodGet, Path: "/api/dive/profiles",
 		Summary:     "列出 Dive 配置档",
-		Description: "返回当前账号的配置档；带 deviceId 时仅返回该设备可见（shared + 该设备私有）。api_keys 掩码。",
+		Description: "返回当前账号的配置档；带 deviceId 时仅返回该设备可见（shared + 该设备私有），api_keys 掩码。机器令牌不带 deviceId 时只返回 shared；带 deviceId 必须同时提交 X-Dive-Device-Secret（不匹配 404）。",
 		Tags:        []string{"dive", "profiles"},
 		Middlewares: noStore,
-		Errors:      []int{401, 403, 500, 503},
+		Errors:      []int{401, 403, 404, 500, 503},
 	}, func(ctx context.Context, in *diveProfilesListInput) (*diveProfilesListOutput, error) {
 		return a.diveListProfiles(ctx, in)
 	})
@@ -324,7 +340,7 @@ func registerDive(humaAPI huma.API, a *api) {
 	huma.Register(humaAPI, huma.Operation{
 		OperationID: "dive-profiles-get", Method: http.MethodGet, Path: "/api/dive/profiles/{id}",
 		Summary:     "Dive 配置档详情",
-		Description: "属主可见；device 档对机器凭据需要匹配的 deviceId。api_keys 掩码。",
+		Description: "属主可见；device 档对机器凭据需要匹配的 deviceId，且携带 deviceId 的机器请求须提交 X-Dive-Device-Secret。api_keys 掩码。",
 		Tags:        []string{"dive", "profiles"},
 		Middlewares: noStore,
 		Errors:      []int{401, 403, 404, 500, 503},
@@ -335,7 +351,7 @@ func registerDive(humaAPI huma.API, a *api) {
 	huma.Register(humaAPI, huma.Operation{
 		OperationID: "dive-profiles-update", Method: http.MethodPut, Path: "/api/dive/profiles/{id}",
 		Summary:     "更新 Dive 配置档",
-		Description: "更新配置档并递增 version；所有使用该档的设备在下次同步拿到新配置。",
+		Description: "更新配置档并递增 version；所有使用该档的设备在下次同步拿到新配置。api_keys 省略＝保持；null＝清空全部；对象内 vendor 为 null/空串＝删除；掩码＝保持。机器令牌携带 deviceId 时须提交 X-Dive-Device-Secret。",
 		Tags:        []string{"dive", "profiles"},
 		Middlewares: noStore,
 		Errors:      []int{400, 401, 403, 404, 409, 500, 503},
@@ -346,7 +362,7 @@ func registerDive(humaAPI huma.API, a *api) {
 	huma.Register(humaAPI, huma.Operation{
 		OperationID: "dive-profiles-delete", Method: http.MethodDelete, Path: "/api/dive/profiles/{id}",
 		Summary:     "删除 Dive 配置档",
-		Description: "属主删除配置档；使用该档的设备 activeProfileId 置空。",
+		Description: "属主删除配置档；使用该档的设备 activeProfileId 置空。机器令牌携带 deviceId 时须提交 X-Dive-Device-Secret。",
 		Tags:        []string{"dive", "profiles"},
 		Middlewares: noStore,
 		Errors:      []int{401, 403, 404, 500, 503},
@@ -357,7 +373,7 @@ func registerDive(humaAPI huma.API, a *api) {
 	huma.Register(humaAPI, huma.Operation{
 		OperationID: "dive-profiles-copy", Method: http.MethodPost, Path: "/api/dive/profiles/{id}/copy",
 		Summary:       "另存配置档副本（仅指定设备）",
-		Description:   "复制源配置档为绑定 deviceId 的 device 私有档，并设为该设备当前档；其他设备不受影响。",
+		Description:   "复制源配置档为绑定 deviceId 的 device 私有档，并设为该设备当前档；其他设备不受影响。机器令牌须提交目标设备的 X-Dive-Device-Secret。",
 		Tags:          []string{"dive", "profiles"},
 		DefaultStatus: http.StatusCreated,
 		Middlewares:   noStore,
@@ -369,10 +385,10 @@ func registerDive(humaAPI huma.API, a *api) {
 	huma.Register(humaAPI, huma.Operation{
 		OperationID: "dive-devices-register", Method: http.MethodPost, Path: "/api/dive/devices/register",
 		Summary:     "注册/更新 Dive 设备",
-		Description: "按当前账号 upsert 设备绑定并刷新 last_seen。",
+		Description: "按当前账号绑定设备并刷新 last_seen；首次注册保存 secretHash（客户端 sha256(deviceSecret)）。同 deviceId 已存在时 secretHash 必须匹配（不匹配/旧设备无 secret 返回 404），匹配则幂等更新 name/platform/appVersion。",
 		Tags:        []string{"dive", "devices"},
 		Middlewares: noStore,
-		Errors:      []int{400, 401, 403, 500, 503},
+		Errors:      []int{400, 401, 403, 404, 500, 503},
 	}, func(ctx context.Context, in *diveRegisterDeviceInput) (*diveDeviceOutput, error) {
 		return a.diveRegisterDevice(ctx, in)
 	})
@@ -391,7 +407,7 @@ func registerDive(humaAPI huma.API, a *api) {
 	huma.Register(humaAPI, huma.Operation{
 		OperationID: "dive-devices-select-profile", Method: http.MethodPost, Path: "/api/dive/devices/{deviceId}/active-profile",
 		Summary:     "设备选择配置档",
-		Description: "校验配置档对该设备可见后切换当前档并广播变更。",
+		Description: "校验配置档对该设备可见后切换当前档并广播变更。机器令牌须提交 X-Dive-Device-Secret。",
 		Tags:        []string{"dive", "devices"},
 		Middlewares: noStore,
 		Errors:      []int{400, 401, 403, 404, 500, 503},
@@ -402,7 +418,7 @@ func registerDive(humaAPI huma.API, a *api) {
 	huma.Register(humaAPI, huma.Operation{
 		OperationID: "dive-devices-heartbeat", Method: http.MethodPost, Path: "/api/dive/devices/{deviceId}/heartbeat",
 		Summary:     "Dive 设备心跳",
-		Description: "刷新设备 last_seen，返回当前 revision 与服务端时间。",
+		Description: "刷新设备 last_seen，返回当前 revision 与服务端时间。机器令牌须提交 X-Dive-Device-Secret。",
 		Tags:        []string{"dive", "devices"},
 		Middlewares: noStore,
 		Errors:      []int{401, 403, 404, 500, 503},
@@ -413,7 +429,7 @@ func registerDive(humaAPI huma.API, a *api) {
 	huma.Register(humaAPI, huma.Operation{
 		OperationID: "dive-devices-sync", Method: http.MethodGet, Path: "/api/dive/devices/{deviceId}/sync",
 		Summary:     "Dive 设备同步（长轮询）",
-		Description: "返回账号/设备/配置档快照；revision 未变且 wait>0 时最多挂起 wait 秒等待变更。activeProfile 含明文密钥。",
+		Description: "返回账号/设备/配置档快照；revision 未变且 wait>0 时最多挂起 wait 秒等待变更。activeProfile 含明文密钥。机器令牌须提交 X-Dive-Device-Secret。",
 		Tags:        []string{"dive", "devices"},
 		Middlewares: noStore,
 		Errors:      []int{401, 403, 404, 500, 503},
@@ -422,7 +438,7 @@ func registerDive(humaAPI huma.API, a *api) {
 	huma.Register(humaAPI, huma.Operation{
 		OperationID: "dive-devices-save-profile", Method: http.MethodPost, Path: "/api/dive/devices/{deviceId}/save-profile",
 		Summary:     "设备保存配置（shared 或 copy）",
-		Description: "mode=shared 更新原配置档（多设备同步）；mode=copy 新建仅当前设备的副本并切换。",
+		Description: "mode=shared 更新原配置档（多设备同步）；mode=copy 新建仅当前设备的副本并切换。机器令牌须提交 X-Dive-Device-Secret；响应内嵌 snapshot.activeProfile 仅浏览器会话或带 dive:read 的令牌含明文密钥，仅 dive:write 时为掩码。",
 		Tags:        []string{"dive", "devices"},
 		Middlewares: noStore,
 		Errors:      []int{400, 401, 403, 404, 500, 503},
@@ -433,7 +449,7 @@ func registerDive(humaAPI huma.API, a *api) {
 	huma.Register(humaAPI, huma.Operation{
 		OperationID: "dive-devices-offline", Method: http.MethodPost, Path: "/api/dive/devices/{deviceId}/offline",
 		Summary:     "Dive 设备离线",
-		Description: "可选：设备退出同步时主动标记离线（last_seen 归零）。",
+		Description: "可选：设备退出同步时主动标记离线（last_seen 归零）。机器令牌须提交 X-Dive-Device-Secret。",
 		Tags:        []string{"dive", "devices"},
 		Middlewares: noStore,
 		Errors:      []int{401, 403, 404, 500, 503},
@@ -465,6 +481,73 @@ func diveValidateDeviceID(raw string) (string, *apierr.Error) {
 			WithDetails(apierr.Detail{Message: "deviceId 长度 8–128，字符集 A-Za-z0-9._:-", Location: "body.deviceId"})
 	}
 	return id, nil
+}
+
+// diveDeviceAccessDenied is the single response for every failed device
+// binding check (unknown device, legacy device without secret, missing or
+// mismatched secret). A uniform 404 keeps device existence private.
+func diveDeviceAccessDenied() *apierr.Error {
+	return apierr.New(http.StatusNotFound, apierr.CodeNotFound, "设备不存在或凭据不匹配")
+}
+
+// diveCheckDeviceSecret enforces per-device credential isolation for machine
+// requests. Browser sessions are the account owner and skip the check (their
+// authority is capability-gated); machine tokens must prove possession of the
+// device secret whose sha256 is stored on dive_devices.secret_hash.
+func (a *api) diveCheckDeviceSecret(ctx context.Context, snap session.Snapshot, deviceID, rawSecret string) *apierr.Error {
+	if !snap.Machine() {
+		return nil
+	}
+	// Hash before touching the database so missing/unknown/mismatch paths
+	// perform the same work up to the constant-time compare.
+	digest := hashSecret(rawSecret)
+	if rawSecret == "" {
+		return diveDeviceAccessDenied()
+	}
+	var stored pgtype.Text
+	err := a.pool.QueryRow(ctx, `
+SELECT secret_hash FROM dive_devices
+WHERE account_id = $1::text::uuid AND device_id = $2::text`, snap.AccountID, deviceID).Scan(&stored)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return diveDeviceAccessDenied()
+	}
+	if err != nil {
+		return internalError(a.logger, "load dive device secret", err)
+	}
+	if !stored.Valid || !constantTimeEqual(stored.String, digest) {
+		return diveDeviceAccessDenied()
+	}
+	return nil
+}
+
+// diveValidateSecretHash normalizes and validates the client-computed
+// sha256(deviceSecret) sent on device registration.
+func diveValidateSecretHash(raw string) (string, *apierr.Error) {
+	hash := strings.ToLower(strings.TrimSpace(raw))
+	if !diveSecretHashPattern.MatchString(hash) {
+		return "", apierr.New(http.StatusBadRequest, apierr.CodeValidation,
+			"参数校验失败：secretHash 须为 64 位十六进制字符串").
+			WithDetails(apierr.Detail{Message: "sha256(deviceSecret) 的 64 位小写 hex", Location: "body.secretHash"})
+	}
+	return hash, nil
+}
+
+// diveScopeDeviceID resolves the optional deviceId carried by profile
+// list/get/update/delete requests. For machine credentials a non-empty
+// deviceId is validated and requires the matching X-Dive-Device-Secret.
+func (a *api) diveScopeDeviceID(ctx context.Context, snap session.Snapshot, rawDeviceID, rawSecret string) (string, *apierr.Error) {
+	deviceID := strings.TrimSpace(rawDeviceID)
+	if deviceID == "" {
+		return "", nil
+	}
+	validated, apiErr := diveValidateDeviceID(deviceID)
+	if apiErr != nil {
+		return "", apiErr
+	}
+	if apiErr := a.diveCheckDeviceSecret(ctx, snap, validated, rawSecret); apiErr != nil {
+		return "", apiErr
+	}
+	return validated, nil
 }
 
 func diveValidateName(raw string, fallback string) (string, *apierr.Error) {
@@ -519,44 +602,49 @@ func splitProfileConfig(raw diveProfileConfig, existingSecrets map[string]string
 	}
 	rawKeys, hasKeys := raw["api_keys"]
 	delete(nonSecret, "api_keys")
-	if hasKeys && rawKeys != nil {
-		obj, ok := rawKeys.(map[string]any)
-		if !ok {
-			return nil, nil, apierr.New(http.StatusBadRequest, apierr.CodeValidation,
-				"参数校验失败：config.api_keys 必须是对象").
-				WithDetails(apierr.Detail{Message: "api_keys 形状 { vendor: key }", Location: "body.config.api_keys"})
-		}
-		for rawVendor, rawValue := range obj {
-			vendor := strings.ToLower(strings.TrimSpace(rawVendor))
-			if !diveVendorPattern.MatchString(vendor) {
-				return nil, nil, apierr.New(http.StatusBadRequest, apierr.CodeValidation,
-					"参数校验失败：api_keys 的供应商标识非法").
-					WithDetails(apierr.Detail{Message: "vendor 仅允许小写字母数字 . _ -", Location: "body.config.api_keys"})
-			}
-			if rawValue == nil {
-				delete(secrets, vendor)
-				continue
-			}
-			value, ok := rawValue.(string)
+	if hasKeys {
+		if rawKeys == nil {
+			// Explicit null clears every stored secret.
+			secrets = map[string]string{}
+		} else {
+			obj, ok := rawKeys.(map[string]any)
 			if !ok {
 				return nil, nil, apierr.New(http.StatusBadRequest, apierr.CodeValidation,
-					"参数校验失败：api_keys 的值必须是字符串或 null").
-					WithDetails(apierr.Detail{Message: "value 类型错误", Location: "body.config.api_keys." + vendor})
+					"参数校验失败：config.api_keys 必须是对象").
+					WithDetails(apierr.Detail{Message: "api_keys 形状 { vendor: key } 或 null", Location: "body.config.api_keys"})
 			}
-			if value == diveSecretMask || (strings.HasPrefix(value, diveSecretMask) && strings.HasSuffix(value, diveSecretMask)) {
-				// Masked value sent back by a UI edit: keep the stored key.
-				continue
+			for rawVendor, rawValue := range obj {
+				vendor := strings.ToLower(strings.TrimSpace(rawVendor))
+				if !diveVendorPattern.MatchString(vendor) {
+					return nil, nil, apierr.New(http.StatusBadRequest, apierr.CodeValidation,
+						"参数校验失败：api_keys 的供应商标识非法").
+						WithDetails(apierr.Detail{Message: "vendor 仅允许小写字母数字 . _ -", Location: "body.config.api_keys"})
+				}
+				if rawValue == nil {
+					delete(secrets, vendor)
+					continue
+				}
+				value, ok := rawValue.(string)
+				if !ok {
+					return nil, nil, apierr.New(http.StatusBadRequest, apierr.CodeValidation,
+						"参数校验失败：api_keys 的值必须是字符串或 null").
+						WithDetails(apierr.Detail{Message: "value 类型错误", Location: "body.config.api_keys." + vendor})
+				}
+				if value == diveSecretMask || (strings.HasPrefix(value, diveSecretMask) && strings.HasSuffix(value, diveSecretMask)) {
+					// Masked value sent back by a UI edit: keep the stored key.
+					continue
+				}
+				if value == "" {
+					delete(secrets, vendor)
+					continue
+				}
+				if len(value) > 4096 {
+					return nil, nil, apierr.New(http.StatusBadRequest, apierr.CodeValidation,
+						"参数校验失败：单个 API key 过长").
+						WithDetails(apierr.Detail{Message: "key 上限 4096 字节", Location: "body.config.api_keys." + vendor})
+				}
+				secrets[vendor] = value
 			}
-			if value == "" {
-				delete(secrets, vendor)
-				continue
-			}
-			if len(value) > 4096 {
-				return nil, nil, apierr.New(http.StatusBadRequest, apierr.CodeValidation,
-					"参数校验失败：单个 API key 过长").
-					WithDetails(apierr.Detail{Message: "key 上限 4096 字节", Location: "body.config.api_keys." + vendor})
-			}
-			secrets[vendor] = value
 		}
 	}
 	// base_urls must be a string map when present.
@@ -824,7 +912,16 @@ FROM dive_devices WHERE account_id = $1::text::uuid AND device_id = $2::text`
 	return dto, nil
 }
 
-func (a *api) diveBuildSnapshot(ctx context.Context, snap session.Snapshot, deviceID string) (diveSnapshotDTO, *apierr.Error) {
+// diveCanRevealSecrets reports whether the caller may receive plaintext API
+// keys in an activeProfile. Browser sessions stay full-access for the owner;
+// machine credentials need dive:read in addition to whatever write scope
+// authorized the call (prevents a write-only token from reading keys back via
+// save-profile's embedded snapshot).
+func diveCanRevealSecrets(snap session.Snapshot) bool {
+	return !snap.Machine() || snap.HasScope(diveScopeRead)
+}
+
+func (a *api) diveBuildSnapshot(ctx context.Context, snap session.Snapshot, deviceID string, revealActive bool) (diveSnapshotDTO, *apierr.Error) {
 	rev, err := a.diveRevision(ctx, snap.AccountID)
 	if err != nil {
 		return diveSnapshotDTO{}, internalError(a.logger, "dive revision", err)
@@ -869,7 +966,7 @@ ORDER BY created_at DESC, id DESC`, snap.AccountID, deviceID)
 	if device.ActiveProfileID != nil {
 		row, loadErr := a.diveLoadProfile(ctx, *device.ActiveProfileID)
 		if loadErr == nil && diveProfileVisible(row, snap, deviceID) {
-			dto, apiErr := a.diveProfileDTO(ctx, row, true)
+			dto, apiErr := a.diveProfileDTO(ctx, row, revealActive)
 			if apiErr != nil {
 				return diveSnapshotDTO{}, apiErr
 			}
@@ -902,13 +999,13 @@ func (a *api) diveListProfiles(ctx context.Context, in *diveProfilesListInput) (
 	if apiErr != nil {
 		return nil, apiErr
 	}
-	deviceID := strings.TrimSpace(in.DeviceID)
+	deviceID, apiErr := a.diveScopeDeviceID(ctx, snap, in.DeviceID, in.DeviceSecret)
+	if apiErr != nil {
+		return nil, apiErr
+	}
 	var rows pgx.Rows
 	var err error
 	if deviceID != "" {
-		if _, apiErr := diveValidateDeviceID(deviceID); apiErr != nil {
-			return nil, apiErr
-		}
 		rows, err = a.pool.Query(ctx, `
 SELECT id::text, account_id::text, name, description, scope, device_id, config,
        secrets_sealed, version, created_at, updated_at
@@ -916,6 +1013,15 @@ FROM dive_profiles
 WHERE account_id = $1::text::uuid
   AND (scope = 'shared' OR (scope = 'device' AND device_id = $2::text))
 ORDER BY created_at DESC, id DESC`, snap.AccountID, deviceID)
+	} else if snap.Machine() {
+		// Machine tokens without a deviceId only see account-shared profiles;
+		// device-private copies require proving the device secret.
+		rows, err = a.pool.Query(ctx, `
+SELECT id::text, account_id::text, name, description, scope, device_id, config,
+       secrets_sealed, version, created_at, updated_at
+FROM dive_profiles
+WHERE account_id = $1::text::uuid AND scope = 'shared'
+ORDER BY created_at DESC, id DESC`, snap.AccountID)
 	} else {
 		rows, err = a.pool.Query(ctx, `
 SELECT id::text, account_id::text, name, description, scope, device_id, config,
@@ -1022,7 +1128,11 @@ func (a *api) diveGetProfile(ctx context.Context, in *diveProfileIDInput) (*dive
 	if err != nil {
 		return nil, internalError(a.logger, "load dive profile", err)
 	}
-	if !diveProfileVisible(row, snap, strings.TrimSpace(in.DeviceID)) {
+	deviceID, deviceErr := a.diveScopeDeviceID(ctx, snap, in.DeviceID, in.DeviceSecret)
+	if deviceErr != nil {
+		return nil, deviceErr
+	}
+	if !diveProfileVisible(row, snap, deviceID) {
 		return nil, apierr.New(http.StatusNotFound, apierr.CodeNotFound, "配置档不存在")
 	}
 	dto, apiErr := a.diveProfileDTO(ctx, row, false)
@@ -1049,7 +1159,11 @@ func (a *api) diveUpdateProfile(ctx context.Context, in *diveUpdateProfileInput)
 	if err != nil {
 		return nil, internalError(a.logger, "load dive profile", err)
 	}
-	if !diveProfileVisible(row, snap, strings.TrimSpace(in.DeviceID)) {
+	deviceID, deviceErr := a.diveScopeDeviceID(ctx, snap, in.DeviceID, in.DeviceSecret)
+	if deviceErr != nil {
+		return nil, deviceErr
+	}
+	if !diveProfileVisible(row, snap, deviceID) {
 		return nil, apierr.New(http.StatusNotFound, apierr.CodeNotFound, "配置档不存在")
 	}
 	name := row.Name
@@ -1139,7 +1253,11 @@ func (a *api) diveDeleteProfile(ctx context.Context, in *diveProfileIDInput) (*d
 	if err != nil {
 		return nil, internalError(a.logger, "load dive profile", err)
 	}
-	if !diveProfileVisible(row, snap, strings.TrimSpace(in.DeviceID)) {
+	deviceID, deviceErr := a.diveScopeDeviceID(ctx, snap, in.DeviceID, in.DeviceSecret)
+	if deviceErr != nil {
+		return nil, deviceErr
+	}
+	if !diveProfileVisible(row, snap, deviceID) {
 		return nil, apierr.New(http.StatusNotFound, apierr.CodeNotFound, "配置档不存在")
 	}
 	tx, qtx, apiErr := a.diveBegin(ctx)
@@ -1174,6 +1292,9 @@ func (a *api) diveCopyProfile(ctx context.Context, in *diveCopyProfileInput) (*d
 	}
 	deviceID, apiErr := diveValidateDeviceID(in.Body.DeviceID)
 	if apiErr != nil {
+		return nil, apiErr
+	}
+	if apiErr := a.diveCheckDeviceSecret(ctx, snap, deviceID, in.DeviceSecret); apiErr != nil {
 		return nil, apiErr
 	}
 	if !uuidPattern.MatchString(in.ID) {
@@ -1284,18 +1405,44 @@ func (a *api) diveRegisterDevice(ctx context.Context, in *diveRegisterDeviceInpu
 	if utf8.RuneCountInString(version) > 64 {
 		version = version[:64]
 	}
+	secretHash, apiErr := diveValidateSecretHash(in.Body.SecretHash)
+	if apiErr != nil {
+		return nil, apiErr
+	}
 	tx, qtx, apiErr := a.diveBegin(ctx)
 	if apiErr != nil {
 		return nil, apiErr
 	}
 	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
-	if _, err := tx.Exec(ctx, `
-INSERT INTO dive_devices (account_id, device_id, name, platform, app_version, last_seen_at)
-VALUES ($1::text::uuid, $2::text, $3, $4, $5, now())
-ON CONFLICT (account_id, device_id) DO UPDATE
-SET name = EXCLUDED.name, platform = EXCLUDED.platform, app_version = EXCLUDED.app_version,
-    last_seen_at = now(), updated_at = now()`, snap.AccountID, deviceID, name, platform, version); err != nil {
-		return nil, internalError(a.logger, "register dive device", err)
+	var existingSecret pgtype.Text
+	err := tx.QueryRow(ctx, `
+SELECT secret_hash FROM dive_devices
+WHERE account_id = $1::text::uuid AND device_id = $2::text
+FOR UPDATE`, snap.AccountID, deviceID).Scan(&existingSecret)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		if _, err := tx.Exec(ctx, `
+INSERT INTO dive_devices (account_id, device_id, name, platform, app_version, secret_hash, last_seen_at)
+VALUES ($1::text::uuid, $2::text, $3, $4, $5, $6, now())`,
+			snap.AccountID, deviceID, name, platform, version, secretHash); err != nil {
+			return nil, internalError(a.logger, "register dive device", err)
+		}
+	case err != nil:
+		return nil, internalError(a.logger, "load dive device for register", err)
+	default:
+		// Existing bindings (including legacy rows without a secret) can only
+		// be updated by a caller that proves the same device secret; anything
+		// else is a uniform 404 (no existence oracle, no hijack path).
+		if !existingSecret.Valid || !constantTimeEqual(existingSecret.String, secretHash) {
+			return nil, diveDeviceAccessDenied()
+		}
+		if _, err := tx.Exec(ctx, `
+UPDATE dive_devices
+SET name = $3, platform = $4, app_version = $5, last_seen_at = now(), updated_at = now()
+WHERE account_id = $1::text::uuid AND device_id = $2::text`,
+			snap.AccountID, deviceID, name, platform, version); err != nil {
+			return nil, internalError(a.logger, "update dive device register", err)
+		}
 	}
 	if err := a.diveAudit(ctx, qtx, snap, "dive.device.register", map[string]any{
 		"deviceId": deviceID, "name": name, "platform": platform,
@@ -1366,6 +1513,9 @@ func (a *api) diveSelectProfile(ctx context.Context, in *diveSelectProfileInput)
 	if apiErr != nil {
 		return nil, apiErr
 	}
+	if apiErr := a.diveCheckDeviceSecret(ctx, snap, deviceID, in.DeviceSecret); apiErr != nil {
+		return nil, apiErr
+	}
 	if _, err := a.diveDeviceRow(ctx, snap.AccountID, deviceID); errors.Is(err, pgx.ErrNoRows) {
 		return nil, apierr.New(http.StatusNotFound, apierr.CodeNotFound, "设备尚未注册")
 	} else if err != nil {
@@ -1424,6 +1574,9 @@ func (a *api) diveHeartbeat(ctx context.Context, in *diveDeviceIDInput) (*diveHe
 	if apiErr != nil {
 		return nil, apiErr
 	}
+	if apiErr := a.diveCheckDeviceSecret(ctx, snap, deviceID, in.DeviceSecret); apiErr != nil {
+		return nil, apiErr
+	}
 	tag, err := a.pool.Exec(ctx, `
 UPDATE dive_devices SET last_seen_at = now(), updated_at = now()
 WHERE account_id = $1::text::uuid AND device_id = $2::text`, snap.AccountID, deviceID)
@@ -1451,6 +1604,9 @@ func (a *api) diveSync(ctx context.Context, in *diveSyncInput) (*diveSyncOutput,
 	}
 	deviceID, apiErr := diveValidateDeviceID(in.DeviceID)
 	if apiErr != nil {
+		return nil, apiErr
+	}
+	if apiErr := a.diveCheckDeviceSecret(ctx, snap, deviceID, in.DeviceSecret); apiErr != nil {
 		return nil, apiErr
 	}
 	wait := in.Wait
@@ -1496,7 +1652,7 @@ WHERE account_id = $1::text::uuid AND device_id = $2::text`, snap.AccountID, dev
 		}
 	}
 
-	snapshot, apiErr := a.diveBuildSnapshot(ctx, snap, deviceID)
+	snapshot, apiErr := a.diveBuildSnapshot(ctx, snap, deviceID, true)
 	if apiErr != nil {
 		return nil, apiErr
 	}
@@ -1516,6 +1672,10 @@ func (a *api) diveSaveProfile(ctx context.Context, in *diveSaveProfileInput) (*d
 	if apiErr != nil {
 		return nil, apiErr
 	}
+	if apiErr := a.diveCheckDeviceSecret(ctx, snap, deviceID, in.DeviceSecret); apiErr != nil {
+		return nil, apiErr
+	}
+	revealActive := diveCanRevealSecrets(snap)
 	if in.Body.Mode != "shared" && in.Body.Mode != "copy" {
 		return nil, apierr.New(http.StatusBadRequest, apierr.CodeValidation,
 			"参数校验失败：mode 只能是 shared 或 copy").
@@ -1588,13 +1748,13 @@ WHERE account_id = $1::text::uuid AND device_id = $2::text`, snap.AccountID, dev
 		if apiErr != nil {
 			return nil, apiErr
 		}
-		snapshot, apiErr := a.diveBuildSnapshot(ctx, snap, deviceID)
+		snapshot, apiErr := a.diveBuildSnapshot(ctx, snap, deviceID, revealActive)
 		if apiErr != nil {
 			return nil, apiErr
 		}
 		return &diveSaveProfileOutput{CacheControl: "no-store", Body: struct {
 			Profile  diveProfileDTO  `json:"profile" doc:"保存后的配置档（掩码）"`
-			Snapshot diveSnapshotDTO `json:"snapshot" doc:"最新设备快照"`
+			Snapshot diveSnapshotDTO `json:"snapshot" doc:"最新设备快照（仅浏览器会话或具备 dive:read 的令牌含明文 activeProfile.api_keys；仅 dive:write 时为掩码）"`
 		}{Profile: dto, Snapshot: snapshot}}, nil
 	}
 
@@ -1648,13 +1808,13 @@ WHERE account_id = $1::text::uuid AND device_id = $2::text`, snap.AccountID, dev
 	if apiErr != nil {
 		return nil, apiErr
 	}
-	snapshot, apiErr := a.diveBuildSnapshot(ctx, snap, deviceID)
+	snapshot, apiErr := a.diveBuildSnapshot(ctx, snap, deviceID, revealActive)
 	if apiErr != nil {
 		return nil, apiErr
 	}
 	return &diveSaveProfileOutput{CacheControl: "no-store", Body: struct {
 		Profile  diveProfileDTO  `json:"profile" doc:"保存后的配置档（掩码）"`
-		Snapshot diveSnapshotDTO `json:"snapshot" doc:"最新设备快照"`
+		Snapshot diveSnapshotDTO `json:"snapshot" doc:"最新设备快照（仅浏览器会话或具备 dive:read 的令牌含明文 activeProfile.api_keys；仅 dive:write 时为掩码）"`
 	}{Profile: dto, Snapshot: snapshot}}, nil
 }
 
@@ -1665,6 +1825,9 @@ func (a *api) diveOffline(ctx context.Context, in *diveOfflineInput) (*diveOffli
 	}
 	deviceID, apiErr := diveValidateDeviceID(in.DeviceID)
 	if apiErr != nil {
+		return nil, apiErr
+	}
+	if apiErr := a.diveCheckDeviceSecret(ctx, snap, deviceID, in.DeviceSecret); apiErr != nil {
 		return nil, apiErr
 	}
 	tag, err := a.pool.Exec(ctx, `
