@@ -44,6 +44,12 @@
 - [x] 4.7 B 链路复核 P2 收口：create profile 响应补 `api_keys` 掩码；掩码识别统一为任意以 `•` 开头即保持
   （对齐 Dive `materialize` 的 `startswith("•")`）；`platform`/`appVersion` 按 rune 安全截断，消除多字节
   截断导致的非法 UTF-8 500；OpenAPI 描述再生 + 回归测试（`TestDiveRegisterDeviceMultibyteTruncation`）。
+- [x] 4.8 C 轴视觉/设备门禁修复（独立 C 基线复核发现 2 P1，提交 `4b4581f`）：
+  - C-P1-1 新建/编辑配置档弹窗 375/390 横向溢出：`Textarea` 基类 `min-w-0` + `DialogContent grid-cols-1` +
+    `form`/字段 `grid min-w-0`，阻断 `field-sizing-content` + 长 placeholder 撑开 grid 轨道；四档探针 375/390
+    `sw==cw`（343/343、358/358），按钮在视口内且可点击，textarea 自动高度/placeholder 保留。
+  - C-P1-2 destructive 按钮对比度：`bg-destructive/5 hover:/7 dark:bg-/7 dark:hover:/9` 并补 `data-variant` 保留
+    solid-glass 描边/内高光；暗 4.84/4.70、亮 4.88/4.71（normal/hover），同页最小文本 ≥4.75。
 
 ## 审查门禁（交付前必须全勾）
 
@@ -54,7 +60,12 @@
   `cli gen --check` 全过；Dive `tests/test_dive_*.py` 51 passed + config/CLI 49 passed + OpenSpec valid。
   复核发现的 Dive 同步容错 P1-1/P1-2 与 on_error 回调 P1 已由 `dive-sync-resilience`（`3237672` + `279d853`）
   修复并复核清零；Hive P2-1/2/3 已由 `0c977af` 修复并复核。残余 P2 进 backlog（见下）。
-- [ ] **C 视觉与设备红队**（独立子代理）：Web 页四档截图与五态
+- [x] **C 视觉与设备红队**（独立子代理）：Web 页四档截图与五态
+  — 2026-12-18 两轮独立 C 复核闭环：基线 51 张真实浏览器截图（375/390/768/1440 × loading/empty/error/
+  forbidden/success，暗/亮 + 设备页签）991 checks，gate 798 中 21 失败，P0=0/P1=2；修复 `4b4581f` 后独立重跑
+  51 张截图 + 9 张补充证据，gate **798/798 全过**，P0=0/P1=0，P2=6 类 backlog（768 顶栏折行、移动端热区、
+  文字 alpha 修饰、aria-modal/背景 live、CardTitle 语义、sr-only 英文）。报告本地
+  `.agents/reports/hive/dive-web-2026-12-18{,-rerun}/report.html`（不入库）；进程/端口已回收。
 - [x] **P0/P1 清零**；P2 进 backlog
   — P0-1/P1-1（设备凭据隔离、write-only 掩码）、P2-1（api_keys 语义/创建掩码/掩码前缀/UTF-8 截断）已清零；
   独立 B 复核无剩余 P0/P1。P2 backlog：Hive/Dive `base_urls` 校验契约未统一（Hive 接受但 Dive 物化拒绝，
