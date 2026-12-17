@@ -1,7 +1,8 @@
 # dive-remote-config Specification
 
 ## Purpose
-TBD - created by archiving change dive-remote-config. Update Purpose after archive.
+
+为 FDE2E Dive 桌面/CLI 提供 Hive 账号下的远程模型配置能力：管理 shared/device 配置档与加密 API key，绑定设备凭据并追踪在线状态，通过长轮询同步配置到多台设备，并在 Hive Web `/apps/dive` 提供配置档/设备控制台。
 
 ## Requirements
 
