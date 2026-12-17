@@ -59,6 +59,8 @@ func CreatedViaLabel(via string) string {
 }
 
 // CapabilitySourceLabel maps capability_grants.source to the Chinese label.
+// "admin" is a synthetic source: the catalog entry is held by role, not by a
+// stored grant (see /api/auth/me).
 func CapabilitySourceLabel(source string) string {
 	switch source {
 	case "manual":
@@ -67,6 +69,8 @@ func CapabilitySourceLabel(source string) string {
 		return "邀请注册预置"
 	case "plan":
 		return "套餐预置"
+	case "admin":
+		return "管理员直通"
 	default:
 		return "其他来源"
 	}

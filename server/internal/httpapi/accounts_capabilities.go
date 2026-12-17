@@ -25,6 +25,7 @@ import (
 	"github.com/jixoai/fde2e-hive/server/internal/db"
 	"github.com/jixoai/fde2e-hive/server/internal/db/sqlcgen"
 	"github.com/jixoai/fde2e-hive/server/internal/humanize"
+	"github.com/jixoai/fde2e-hive/server/internal/session"
 )
 
 // capabilitySlugMaxLength mirrors the Node validation bound; longer values are
@@ -307,6 +308,9 @@ func (a *api) adminPutCapabilities(ctx context.Context, in *adminPutCapabilities
 	if err != nil {
 		return nil, a.writeAccountFailure(err, "replace account capabilities")
 	}
+	if apiErr := a.cleanupContactSubscriptionsIfNoManage(ctx, account, snap); apiErr != nil {
+		return nil, apiErr
+	}
 	return &adminCapabilitiesOutput{Body: *payload}, nil
 }
 
@@ -381,7 +385,82 @@ func (a *api) adminRevokeCapability(ctx context.Context, in *adminRevokeCapabili
 	if err != nil {
 		return nil, a.writeAccountFailure(err, "revoke capability")
 	}
+	// A revoked principal must stop receiving new lead PII. Only disable when
+	// the account has no remaining effective contact:manage (own, inherited or
+	// admin bypass), so a second grant/source does not cause a false cleanup.
+	if apiErr := a.cleanupContactSubscriptionsIfNoManage(ctx, account, snap); apiErr != nil {
+		return nil, apiErr
+	}
 	return &accountsOKOutput{Body: accountsOKResponse{OK: true}}, nil
+}
+
+// cleanupContactSubscriptionsIfNoManage disables subscriptions created by an
+// account that no longer has contact:manage from any source. Shared by the
+// single revoke and bulk replace endpoints; a permissions editor commonly uses
+// the latter, so handling only DELETE /capabilities would leave a gap.
+func (a *api) cleanupContactSubscriptionsIfNoManage(
+	ctx context.Context,
+	account sqlcgen.GetAccountAdminByIDRow,
+	snap session.Snapshot,
+) *apierr.Error {
+	if account.Role == "admin" || a.contact == nil || !a.contact.Enabled() {
+		return nil
+	}
+	rows, err := a.queries.ListEffectiveCapabilities(ctx, sqlcgen.ListEffectiveCapabilitiesParams{
+		AccountID:       account.ID,
+		ParentAccountID: nullableString(account.ParentAccountID),
+	})
+	if err != nil {
+		return internalError(a.logger, "check remaining contact manage", err)
+	}
+	if capabilityGranted(rows, contactScopeManage) {
+		return nil
+	}
+	actor := a.contactActor(ctx, snap)
+	if _, err := a.contact.DisableSubscriptionsCreatedBy(ctx, account.ID, actor); err != nil {
+		return internalError(a.logger, "disable subscriptions after capability loss", err)
+	}
+	// Parent grants are inherited by sub-accounts. When the parent loses manage,
+	// children without their own grant lose it too and must be cleaned now, not
+	// only by the worker sweep.
+	children, err := a.pool.Query(ctx, `
+SELECT id::text FROM accounts WHERE parent_id = $1::uuid AND status = 'active'`, account.ID)
+	if err != nil {
+		return internalError(a.logger, "list subaccounts for contact cleanup", err)
+	}
+	var childIDs []string
+	for children.Next() {
+		var childID string
+		if err := children.Scan(&childID); err != nil {
+			children.Close()
+			return internalError(a.logger, "scan subaccount for contact cleanup", err)
+		}
+		childIDs = append(childIDs, childID)
+	}
+	children.Close()
+	if err := children.Err(); err != nil {
+		return internalError(a.logger, "read subaccounts for contact cleanup", err)
+	}
+	for _, childID := range childIDs {
+		child, lookupErr := a.accountByID(ctx, a.queries, childID)
+		if lookupErr != nil {
+			return lookupErr
+		}
+		childRows, capsErr := a.queries.ListEffectiveCapabilities(ctx, sqlcgen.ListEffectiveCapabilitiesParams{
+			AccountID:       child.ID,
+			ParentAccountID: nullableString(child.ParentAccountID),
+		})
+		if capsErr != nil {
+			return internalError(a.logger, "check subaccount contact manage", capsErr)
+		}
+		if capabilityGranted(childRows, contactScopeManage) {
+			continue
+		}
+		if _, disableErr := a.contact.DisableSubscriptionsCreatedBy(ctx, child.ID, actor); disableErr != nil {
+			return internalError(a.logger, "disable subaccount subscriptions after parent capability loss", disableErr)
+		}
+	}
+	return nil
 }
 
 // ---------------------------------------------------------------------------

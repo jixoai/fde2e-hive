@@ -27,6 +27,7 @@ import { ForgotPasswordPage } from "@/routes/forgot-password-page";
 import { LoginPage } from "@/routes/login-page";
 import { OAuthConsentPage } from "@/routes/oauth-consent-page";
 import { RegisterPage } from "@/routes/register-page";
+import { CapabilityDenied, CapabilityGate } from "@/lib/capability-gate";
 
 const AdminAccountsPage = lazy(() =>
   import("@/routes/admin/accounts-page").then((module) => ({ default: module.AdminAccountsPage })),
@@ -84,6 +85,10 @@ const MailSettingsPage = lazy(() =>
     default: module.MailSettingsPage,
   })),
 );
+/* 联系线索（contact-hub）：非 admin 也可经能力分配进入，故用 CapabilityGate 而非 RequireAdmin。 */
+const ContactPage = lazy(() =>
+  import("@/routes/contact-page").then((module) => ({ default: module.ContactPage })),
+);
 /* 应用组（hive-app-integrations）：容器只做壳与能力门，子路由由容器内部承接（`apps/*` 通配）。 */
 const BugsinkApp = lazy(() =>
   import("@/routes/apps/bugsink-app").then((module) => ({ default: module.BugsinkApp })),
@@ -126,6 +131,26 @@ export const router = createBrowserRouter([
       { path: "apps/bugsink/*", element: <SuspensePage><BugsinkApp /></SuspensePage> },
       { path: "apps/skills/*", element: <SuspensePage><SkillsApp /></SuspensePage> },
       { path: "apps/dive/*", element: <SuspensePage><DiveApp /></SuspensePage> },
+      {
+        path: "contact",
+        element: (
+          <SuspensePage>
+            <CapabilityGate
+              need="contact:read"
+              pendingFallback={<FullPageLoading chrome={false} />}
+              fallback={
+                <CapabilityDenied
+                  need="contact:read"
+                  title="无法查看联系线索"
+                  description="查看联系线索需要「查看联系线索」能力；请联系管理员为你的账号开通。"
+                />
+              }
+            >
+              <ContactPage />
+            </CapabilityGate>
+          </SuspensePage>
+        ),
+      },
       { path: "subaccounts", element: <SuspensePage><SubAccountsPage /></SuspensePage> },
       { path: "mail", element: <SuspensePage><MailPage /></SuspensePage> },
       {

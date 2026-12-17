@@ -77,6 +77,65 @@ func TestLoadDefaults(t *testing.T) {
 	if cfg.Mail.RelaySecurity != "implicit" {
 		t.Errorf("Mail.RelaySecurity = %q, want implicit", cfg.Mail.RelaySecurity)
 	}
+	if cfg.Contact.Enabled {
+		t.Error("Contact.Enabled default = true, want false")
+	}
+	if cfg.Contact.Mailbox != "contact@fde2e.com" {
+		t.Errorf("Contact.Mailbox default = %q", cfg.Contact.Mailbox)
+	}
+	if cfg.Contact.PollInterval != 60*time.Second {
+		t.Errorf("Contact.PollInterval default = %s, want 60s", cfg.Contact.PollInterval)
+	}
+	if len(cfg.Contact.SeedSubscribers) != 0 {
+		t.Errorf("Contact.SeedSubscribers default = %v, want empty", cfg.Contact.SeedSubscribers)
+	}
+}
+
+func TestLoadContactConfig(t *testing.T) {
+	env := minimalEnv()
+	env["CONTACT_ENABLED"] = "true"
+	env["CONTACT_MAILBOX"] = " Contact@FDE2E.com "
+	env["CONTACT_POLL_SECONDS"] = "30"
+	env["CONTACT_SEED_SUBSCRIBERS"] = " a@example.com , B@Example.com "
+	cfg := mustLoad(t, env)
+
+	if !cfg.Contact.Enabled {
+		t.Error("Contact.Enabled = false, want true")
+	}
+	if cfg.Contact.Mailbox != "contact@fde2e.com" {
+		t.Errorf("Contact.Mailbox = %q, want lowercase", cfg.Contact.Mailbox)
+	}
+	if cfg.Contact.PollInterval != 30*time.Second {
+		t.Errorf("Contact.PollInterval = %s, want 30s", cfg.Contact.PollInterval)
+	}
+	if got := strings.Join(cfg.Contact.SeedSubscribers, ","); got != "a@example.com,B@Example.com" {
+		t.Errorf("Contact.SeedSubscribers = %q", got)
+	}
+}
+
+func TestLoadContactMailboxValidation(t *testing.T) {
+	cases := []struct {
+		name    string
+		mailbox string
+	}{
+		{"missing at", "contact"},
+		{"missing local part", "@fde2e.com"},
+		{"foreign domain", "contact@other.com"},
+		{"bad local chars", "contact us@fde2e.com"},
+	}
+	for _, tc := range cases {
+		env := minimalEnv()
+		env["CONTACT_ENABLED"] = "true"
+		env["CONTACT_MAILBOX"] = tc.mailbox
+		if _, err := load(t, env); err == nil {
+			t.Errorf("%s: CONTACT_MAILBOX %q accepted", tc.name, tc.mailbox)
+		}
+	}
+	env := minimalEnv()
+	env["CONTACT_POLL_SECONDS"] = "1"
+	if _, err := load(t, env); err == nil {
+		t.Error("CONTACT_POLL_SECONDS=1 accepted, want range error")
+	}
 }
 
 func TestLoadMailDomains(t *testing.T) {

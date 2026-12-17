@@ -18,11 +18,32 @@ function itemTitles(groups: NavGroup[], label: string): string[] {
 }
 
 describe("visibleNavGroups：应用能力可见性", () => {
-  it("admin 直通：无任何能力也是完整分组（应用组在接入之后、账户之前）", () => {
+  it("admin 直通：无任何能力也是完整分组（应用组在接入之后、业务组在应用之后）", () => {
     const groups = visibleNavGroups({ isAdmin: true, isSub: false });
 
-    expect(groupLabels(groups)).toEqual(["总览", "接入", "应用", "账户", "管理"]);
+    expect(groupLabels(groups)).toEqual(["总览", "接入", "应用", "业务", "账户", "管理"]);
     expect(itemTitles(groups, "应用")).toEqual(["错误监控", "技能库", "Dive 远程配置"]);
+    expect(itemTitles(groups, "业务")).toEqual(["联系线索"]);
+  });
+
+  it("业务组按 contact:read 可见：非 admin 被授予能力后也能看到入口", () => {
+    const groups = visibleNavGroups({
+      isAdmin: false,
+      isSub: false,
+      can: (need) => need === "contact:read",
+    });
+
+    expect(itemTitles(groups, "业务")).toEqual(["联系线索"]);
+    expect(
+      groups.flatMap((group) => group.items.map((item) => item.url)),
+    ).toContain("/contact");
+  });
+
+  it("没有 contact:read 时业务组整组消失（管理组仍仅 admin）", () => {
+    const groups = visibleNavGroups({ isAdmin: false, isSub: false, can: () => false });
+
+    expect(groupLabels(groups)).not.toContain("业务");
+    expect(groupLabels(groups)).not.toContain("管理");
   });
 
   it("非 admin 具备 bugtracker:read：只看到错误监控与公开的 Dive 入口", () => {
@@ -75,6 +96,11 @@ describe("ROUTE_META：应用路由的标题与分组", () => {
     expect(ROUTE_META["/apps/bugsink"]).toEqual({ title: "错误监控", group: "应用" });
     expect(ROUTE_META["/apps/skills"]).toEqual({ title: "技能库", group: "应用" });
     expect(ROUTE_META["/apps/dive"]).toEqual({ title: "Dive 远程配置", group: "应用" });
+  });
+
+  it("/contact 落在「业务」组，面包屑与命令面板同源", () => {
+    expect(ROUTE_META["/contact"]).toEqual({ title: "联系线索", group: "业务" });
+    expect(matchNavItem("/contact")?.title).toBe("联系线索");
   });
 
   it("子路径面包屑回退到父项（壳层用 matchNavItem 的最长前缀）", () => {

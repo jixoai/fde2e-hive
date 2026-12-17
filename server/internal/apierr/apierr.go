@@ -69,6 +69,9 @@ const (
 	CodeWebmailAuth           Code = "E_WEBMAIL_AUTH"
 	CodeWebmailUpstream       Code = "E_WEBMAIL_UPSTREAM"
 	CodeWebmailSendFailed     Code = "E_WEBMAIL_SEND_FAILED"
+	// Contact-hub code. The public form returns this (422) when a personal lead
+	// is missing company/contact/message; generic field errors stay E_VALIDATION.
+	CodeContactIncompletePersonal Code = "E_CONTACT_INCOMPLETE_PERSONAL"
 )
 
 // AllCodes is the published catalog (order is the order shown in OpenAPI).
@@ -108,6 +111,7 @@ var AllCodes = []Code{
 	CodeWebmailAuth,
 	CodeWebmailUpstream,
 	CodeWebmailSendFailed,
+	CodeContactIncompletePersonal,
 }
 
 // Detail is one machine-readable validation/structure detail.

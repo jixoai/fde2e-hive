@@ -37,6 +37,10 @@ const CAPABILITY_LABELS: Record<string, string> = {
   "bugtracker:manage": "管理错误监控",
   "skills:read": "浏览技能库",
   "skills:manage": "治理技能库",
+  // 联系线索（contact-hub：官网表单 / 订阅邮箱管理）
+  "contact:read": "查看联系线索",
+  "contact:write": "跟进联系线索",
+  "contact:manage": "管理联系订阅",
   // 功能能力（当前控制台与演示数据在用的 slug）
   "chat.basic": "基础对话",
   "files.read": "读取文件",

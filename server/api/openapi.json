@@ -806,6 +806,107 @@
         ],
         "type": "object"
       },
+      "AdminContactOKOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "ok": {
+            "description": "是否成功",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok"
+        ],
+        "type": "object"
+      },
+      "AdminContactSubmissionInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "status": {
+            "description": "目标状态",
+            "enum": [
+              "new",
+              "reached",
+              "won",
+              "archived"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "type": "object"
+      },
+      "AdminContactSubmissionsOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "description": "线索列表",
+            "items": {
+              "$ref": "#/components/schemas/ContactSubmissionDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "page": {
+            "description": "页码",
+            "format": "int64",
+            "type": "integer"
+          },
+          "pageSize": {
+            "description": "每页数量",
+            "format": "int64",
+            "type": "integer"
+          },
+          "total": {
+            "description": "匹配总数",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "page",
+          "pageSize"
+        ],
+        "type": "object"
+      },
+      "AdminContactSubscriptionAddInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "email": {
+            "description": "订阅邮箱地址",
+            "type": "string"
+          }
+        },
+        "required": [
+          "email"
+        ],
+        "type": "object"
+      },
+      "AdminContactSubscriptionsOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "description": "订阅邮箱列表",
+            "items": {
+              "$ref": "#/components/schemas/ContactSubscriptionDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
       "AdminCreateAccountInputBody": {
         "additionalProperties": false,
         "properties": {
@@ -2926,11 +3027,12 @@
             "type": "string"
           },
           "source": {
-            "description": "授予来源原始值",
+            "description": "授予来源原始值；admin＝管理员直通",
             "enum": [
               "manual",
               "invite",
-              "plan"
+              "plan",
+              "admin"
             ],
             "type": "string"
           },
@@ -2973,7 +3075,8 @@
             "enum": [
               "manual",
               "invite",
-              "plan"
+              "plan",
+              "admin"
             ],
             "type": "string"
           }
@@ -3141,6 +3244,122 @@
         },
         "required": [
           "items"
+        ],
+        "type": "object"
+      },
+      "ContactSubmissionDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "company": {
+            "description": "公司或昵称",
+            "type": "string"
+          },
+          "contact": {
+            "description": "联系方式（电话/微信/邮箱）",
+            "type": "string"
+          },
+          "contactName": {
+            "description": "联系人",
+            "type": "string"
+          },
+          "createdAt": {
+            "description": "提交时间",
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "description": "线索 id",
+            "type": "string"
+          },
+          "industry": {
+            "description": "行业；个人线索为「个人联系」",
+            "type": "string"
+          },
+          "payload": {
+            "additionalProperties": {},
+            "description": "原始表单对象（openA/openB/depts/painPoints/profile*）",
+            "type": "object"
+          },
+          "source": {
+            "description": "来源：表单/邮件",
+            "enum": [
+              "form",
+              "email"
+            ],
+            "type": "string"
+          },
+          "status": {
+            "description": "流转状态",
+            "enum": [
+              "new",
+              "reached",
+              "won",
+              "archived"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "source",
+          "company",
+          "industry",
+          "contactName",
+          "contact",
+          "payload",
+          "status",
+          "createdAt"
+        ],
+        "type": "object"
+      },
+      "ContactSubmitOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "description": "线索 id",
+            "type": "string"
+          },
+          "ok": {
+            "description": "是否受理",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "id"
+        ],
+        "type": "object"
+      },
+      "ContactSubscriptionDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "active": {
+            "description": "是否接收通知",
+            "type": "boolean"
+          },
+          "createdAt": {
+            "description": "创建时间",
+            "format": "date-time",
+            "type": "string"
+          },
+          "createdByName": {
+            "description": "创建者用户名；系统/历史数据为空",
+            "type": "string"
+          },
+          "email": {
+            "description": "订阅邮箱（小写）",
+            "type": "string"
+          },
+          "id": {
+            "description": "订阅 id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "email",
+          "active",
+          "createdAt"
         ],
         "type": "object"
       },
@@ -4325,7 +4544,8 @@
               "E_WEBMAIL_SEND_LIMIT",
               "E_WEBMAIL_AUTH",
               "E_WEBMAIL_UPSTREAM",
-              "E_WEBMAIL_SEND_FAILED"
+              "E_WEBMAIL_SEND_FAILED",
+              "E_CONTACT_INCOMPLETE_PERSONAL"
             ],
             "type": "string"
           },
@@ -6160,6 +6380,51 @@
           "limit",
           "items"
         ],
+        "type": "object"
+      },
+      "SubmitInput": {
+        "additionalProperties": false,
+        "properties": {
+          "company": {
+            "type": "string"
+          },
+          "contact": {
+            "type": "string"
+          },
+          "contactName": {
+            "type": "string"
+          },
+          "industry": {
+            "type": "string"
+          },
+          "openA": {
+            "type": "string"
+          },
+          "openB": {
+            "type": "string"
+          },
+          "profileCompany": {
+            "type": "string"
+          },
+          "profileIndustry": {
+            "type": "string"
+          },
+          "profileRole": {
+            "type": "string"
+          },
+          "scale": {
+            "type": "string"
+          },
+          "topics": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
         "type": "object"
       },
       "TcpPortRangeDTO": {
@@ -9100,6 +9365,710 @@
         "x-hive-audience": "admin",
         "x-hive-destructive": true,
         "x-hive-name": "hive accounts set-status"
+      }
+    },
+    "/api/admin/contact/events": {
+      "get": {
+        "description": "需要 contact:read（admin 直通）。线索提交/状态流转/订阅变更后推送 change 事件；前端据此失效联系线索查询。",
+        "operationId": "admin-contact-events",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "联系线索变更事件流（SSE）",
+        "tags": [
+          "admin",
+          "contact"
+        ],
+        "x-hive-audience": "browser",
+        "x-hive-destructive": false,
+        "x-hive-reason": "SSE 是浏览器实时通道，CLI 无长期连接交互；联系线索状态改用 list/get 命令轮询"
+      }
+    },
+    "/api/admin/contact/export": {
+      "get": {
+        "description": "需要 contact:read。UTF-8 BOM；公式与 CR/LF 中和；列固定为 18 列契约。",
+        "operationId": "admin-contact-export",
+        "parameters": [
+          {
+            "description": "状态过滤",
+            "explode": false,
+            "in": "query",
+            "name": "status",
+            "schema": {
+              "description": "状态过滤",
+              "type": "string"
+            }
+          },
+          {
+            "description": "类型过滤：personal|company",
+            "explode": false,
+            "in": "query",
+            "name": "type",
+            "schema": {
+              "description": "类型过滤：personal|company",
+              "type": "string"
+            }
+          },
+          {
+            "description": "搜索",
+            "explode": false,
+            "in": "query",
+            "name": "q",
+            "schema": {
+              "description": "搜索",
+              "type": "string"
+            }
+          },
+          {
+            "description": "可选：逗号分隔的线索 id；仅导出这些记录（最多 100 个）",
+            "explode": false,
+            "in": "query",
+            "name": "ids",
+            "schema": {
+              "description": "可选：逗号分隔的线索 id；仅导出这些记录（最多 100 个）",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "导出联系线索 CSV（18 列）",
+        "tags": [
+          "admin",
+          "contact"
+        ],
+        "x-hive-audience": "admin",
+        "x-hive-destructive": false,
+        "x-hive-name": "hive contact export"
+      }
+    },
+    "/api/admin/contact/submissions": {
+      "get": {
+        "description": "需要 contact:read（admin 直通）。payload 为原始 JSON 对象；个人/企业按 industry 与 openB 派生。",
+        "operationId": "admin-contact-submissions-list",
+        "parameters": [
+          {
+            "description": "状态过滤：new|reached|won|archived",
+            "explode": false,
+            "in": "query",
+            "name": "status",
+            "schema": {
+              "description": "状态过滤：new|reached|won|archived",
+              "type": "string"
+            }
+          },
+          {
+            "description": "类型过滤：personal|company",
+            "explode": false,
+            "in": "query",
+            "name": "type",
+            "schema": {
+              "description": "类型过滤：personal|company",
+              "type": "string"
+            }
+          },
+          {
+            "description": "公司/联系人/联系方式/摘要搜索",
+            "explode": false,
+            "in": "query",
+            "name": "q",
+            "schema": {
+              "description": "公司/联系人/联系方式/摘要搜索",
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "page",
+            "schema": {
+              "default": 1,
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "pageSize",
+            "schema": {
+              "default": 20,
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminContactSubmissionsOutputBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "联系线索列表",
+        "tags": [
+          "admin",
+          "contact"
+        ],
+        "x-hive-audience": "admin",
+        "x-hive-destructive": false,
+        "x-hive-name": "hive contact list"
+      }
+    },
+    "/api/admin/contact/submissions/{id}": {
+      "patch": {
+        "description": "需要 contact:write（admin 直通）；写 contact.submission.update 审计。",
+        "operationId": "admin-contact-submission-update",
+        "parameters": [
+          {
+            "description": "线索 id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "线索 id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdminContactSubmissionInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminContactOKOutputBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "更新线索状态",
+        "tags": [
+          "admin",
+          "contact"
+        ],
+        "x-hive-audience": "admin",
+        "x-hive-destructive": true,
+        "x-hive-name": "hive contact set-status"
+      }
+    },
+    "/api/admin/contact/subscriptions": {
+      "get": {
+        "description": "需要 contact:read（admin 直通）。",
+        "operationId": "admin-contact-subscriptions-list",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminContactSubscriptionsOutputBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "联系订阅邮箱列表",
+        "tags": [
+          "admin",
+          "contact"
+        ],
+        "x-hive-audience": "admin",
+        "x-hive-destructive": false,
+        "x-hive-name": "hive contact subscriptions list"
+      },
+      "post": {
+        "description": "需要 contact:manage（admin 直通）；地址小写归一，重复添加即重新激活。写 contact.subscription.add 审计。",
+        "operationId": "admin-contact-subscription-add",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdminContactSubscriptionAddInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContactSubscriptionDTO"
+                }
+              }
+            },
+            "description": "Created"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "新增/恢复订阅邮箱",
+        "tags": [
+          "admin",
+          "contact"
+        ],
+        "x-hive-audience": "admin",
+        "x-hive-destructive": false,
+        "x-hive-name": "hive contact subscriptions add"
+      }
+    },
+    "/api/admin/contact/subscriptions/{id}": {
+      "delete": {
+        "description": "需要 contact:manage（admin 直通）；软停用并写 contact.subscription.remove 审计。",
+        "operationId": "admin-contact-subscription-remove",
+        "parameters": [
+          {
+            "description": "订阅 id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "订阅 id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminContactOKOutputBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "停用订阅邮箱",
+        "tags": [
+          "admin",
+          "contact"
+        ],
+        "x-hive-audience": "admin",
+        "x-hive-destructive": true,
+        "x-hive-name": "hive contact subscriptions remove"
       }
     },
     "/api/admin/invite-registrations": {
@@ -14821,6 +15790,91 @@
         "x-hive-audience": "public",
         "x-hive-destructive": false,
         "x-hive-name": "hive auth login"
+      }
+    },
+    "/api/contact": {
+      "post": {
+        "description": "官网 contact-us 表单入口；每 IP 每小时 20 次。个人线索（industry=个人联系 或 openB 含 page=contact-personal）必须填写公司/联系方式/留言。通知异步发送，失败不回滚线索。",
+        "operationId": "contact-submit",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SubmitInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContactSubmitOutputBody"
+                }
+              }
+            },
+            "description": "Created"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "提交联系表单（匿名）",
+        "tags": [
+          "contact"
+        ],
+        "x-hive-audience": "public",
+        "x-hive-destructive": false,
+        "x-hive-name": "hive contact submit"
       }
     },
     "/api/dive/devices": {

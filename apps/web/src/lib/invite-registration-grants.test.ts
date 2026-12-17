@@ -1,4 +1,4 @@
-// FDE2E Hive web —— 邀请注册预置能力适配层单测（22 项目录映射 / 预设去 CI / 往返）
+// FDE2E Hive web —— 邀请注册预置能力适配层单测（25 项目录映射 / 预设去 CI / 往返）
 import { describe, expect, it } from "vitest";
 
 import { CAPABILITY_CATALOG } from "@/lib/capability-catalog";
@@ -10,8 +10,8 @@ import {
 } from "@/lib/invite-registration-grants";
 
 describe("邀请注册预置能力适配层", () => {
-  it("22 项目录逐项映射，字段不改写", () => {
-    expect(INVITE_REGISTRATION_GRANT_ITEMS).toHaveLength(22);
+  it("25 项目录逐项映射，字段不改写", () => {
+    expect(INVITE_REGISTRATION_GRANT_ITEMS).toHaveLength(25);
     expect(INVITE_REGISTRATION_GRANT_ITEMS.map((item) => item.slug)).toEqual(
       CAPABILITY_CATALOG.map((item) => item.slug),
     );

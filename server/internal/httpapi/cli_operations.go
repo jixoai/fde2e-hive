@@ -49,6 +49,7 @@ const (
 const (
 	reasonAuthBrowser         = "浏览器安全面：登录/注册/改密/邮箱验证码必须由用户在网页交互完成，CLI 不得代持网页登录态"
 	reasonWebmailSSE          = "SSE 是浏览器实时通道，CLI 无长期连接交互；邮件状态改用列表命令轮询，L5 再评估事件命令"
+	reasonContactSSE          = "SSE 是浏览器实时通道，CLI 无长期连接交互；联系线索状态改用 list/get 命令轮询"
 	reasonOAuthConsent        = "OAuth 授权同意是用户本人在浏览器中的安全决定，机器凭据不得代签用户授权"
 	reasonAccountEmailBrowser = "账号邮箱身份是管理员控制台面：写操作直接改变登录标识，CLI 命令与权限边界随邮件控制台 L5 对等阶段统一设计"
 	// Resetting the caller's own mailbox password verifies the current Hive
@@ -210,6 +211,17 @@ var cliOperations = map[string]cliOperation{
 	"admin-mail-reconcile":           {Name: "hive mail admin reconcile", Audience: cliAudienceAdmin},
 	"admin-mail-health":              {Name: "hive mail admin health", Audience: cliAudienceAdmin},
 	"admin-mail-jobs-retry":          {Name: "hive mail admin retry-jobs", Audience: cliAudienceAdmin},
+
+	// contact hub: the anonymous form is a public operation; the console
+	// surface is admin-console work (the capability gate mirrors the audience).
+	"contact-submit":                    {Name: "hive contact submit", Audience: cliAudiencePublic},
+	"admin-contact-submissions-list":    {Name: "hive contact list", Audience: cliAudienceAdmin},
+	"admin-contact-events":              browser(reasonContactSSE),
+	"admin-contact-submission-update":   {Name: "hive contact set-status", Audience: cliAudienceAdmin, Destructive: true},
+	"admin-contact-export":              {Name: "hive contact export", Audience: cliAudienceAdmin},
+	"admin-contact-subscriptions-list":  {Name: "hive contact subscriptions list", Audience: cliAudienceAdmin},
+	"admin-contact-subscription-add":    {Name: "hive contact subscriptions add", Audience: cliAudienceAdmin},
+	"admin-contact-subscription-remove": {Name: "hive contact subscriptions remove", Audience: cliAudienceAdmin, Destructive: true},
 
 	// webmail: self-service mailbox data for the account bound to the credential.
 	// Reads need mail:read; drafts/labels/contacts/attachments need mail:write;
