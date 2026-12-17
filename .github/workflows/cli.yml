@@ -3,7 +3,7 @@ name: CLI
 # Hive Go CLI: contract drift gate, lint, cross-compile, tests.
 # The CLI ships as its own module under cli/ (github.com/jixoai/fde2e-hive/cli).
 #
-# runner：self-hosted Linux；测试与 CGO_DISABLED Go 交叉编译不要求 macOS 工具链。
+# 使用 GitHub-hosted Linux runner；Go 交叉编译不要求对应目标系统工具链。
 
 on:
   push:
@@ -16,6 +16,8 @@ on:
     paths:
       - "cli/**"
       - "server/api/openapi.json"
+      - "server/internal/httpapi/**"
+      - ".github/workflows/cli.yml"
   workflow_dispatch:
 
 concurrency:
@@ -24,24 +26,20 @@ concurrency:
 
 jobs:
   test:
-    runs-on: [self-hosted, Linux, X64]
+    runs-on: ubuntu-latest
     defaults:
       run:
         working-directory: cli
     steps:
       - uses: actions/checkout@v7.0.1
 
-      - name: Set persistent Go cache dirs
-        run: |
-          go_cache_root="$RUNNER_WORKSPACE/.cache/go/$GITHUB_REPOSITORY"
-          mkdir -p "$go_cache_root/build" "$go_cache_root/mod"
-          echo "GOCACHE=$go_cache_root/build" >> "$GITHUB_ENV"
-          echo "GOMODCACHE=$go_cache_root/mod" >> "$GITHUB_ENV"
-
       - uses: actions/setup-go@v7.1.0
         with:
           go-version-file: server/go.mod
-          cache: false # self-hosted uses the persistent native Go caches above
+          cache: true
+          cache-dependency-path: |
+            cli/go.sum
+            server/go.sum
 
       - name: gofmt
         run: |
@@ -66,27 +64,24 @@ jobs:
         run: go test ./...
 
   spec-drift:
-    runs-on: [self-hosted, Linux, X64]
+    runs-on: ubuntu-latest
     defaults:
       run:
         working-directory: server
     steps:
       - uses: actions/checkout@v7.0.1
-      - name: Set persistent Go cache dirs
-        run: |
-          go_cache_root="$RUNNER_WORKSPACE/.cache/go/$GITHUB_REPOSITORY"
-          mkdir -p "$go_cache_root/build" "$go_cache_root/mod"
-          echo "GOCACHE=$go_cache_root/build" >> "$GITHUB_ENV"
-          echo "GOMODCACHE=$go_cache_root/mod" >> "$GITHUB_ENV"
       - uses: actions/setup-go@v7.1.0
         with:
           go-version-file: server/go.mod
-          cache: false # self-hosted uses the persistent native Go caches above
+          cache: true
+          cache-dependency-path: |
+            cli/go.sum
+            server/go.sum
       - name: OpenAPI drift gate
         run: go run ./cmd/hive spec check
 
   build-matrix:
-    runs-on: [self-hosted, Linux, X64]
+    runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
@@ -102,16 +97,13 @@ jobs:
         working-directory: cli
     steps:
       - uses: actions/checkout@v7.0.1
-      - name: Set persistent Go cache dirs
-        run: |
-          go_cache_root="$RUNNER_WORKSPACE/.cache/go/$GITHUB_REPOSITORY"
-          mkdir -p "$go_cache_root/build" "$go_cache_root/mod"
-          echo "GOCACHE=$go_cache_root/build" >> "$GITHUB_ENV"
-          echo "GOMODCACHE=$go_cache_root/mod" >> "$GITHUB_ENV"
       - uses: actions/setup-go@v7.1.0
         with:
           go-version-file: server/go.mod
-          cache: false # self-hosted uses the persistent native Go caches above
+          cache: true
+          cache-dependency-path: |
+            cli/go.sum
+            server/go.sum
       - name: cross compile
         env:
           GOOS: ${{ matrix.goos }}
