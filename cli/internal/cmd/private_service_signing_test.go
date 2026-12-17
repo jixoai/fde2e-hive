@@ -12,6 +12,52 @@ import (
 	"time"
 )
 
+func TestParseAPKSignerSHA256Fingerprints(t *testing.T) {
+	current := strings.Repeat("a", 64)
+	historical := strings.Repeat("b", 64)
+	colonSeparated := strings.TrimSuffix(strings.Repeat("ab:", 31)+"ab", ":")
+	cases := []struct {
+		name   string
+		output string
+		want   []string
+	}{
+		{
+			name:   "numbered signer output",
+			output: "Signer #1 certificate SHA-256 digest: " + current,
+			want:   []string{current},
+		},
+		{
+			name: "versioned signer output",
+			output: "V3.1 Signer: (minSdkVersion=33, maxSdkVersion=2147483647) certificate SHA-256 digest: " + current + "\n" +
+				"V3.0 Signer: (minSdkVersion=24, maxSdkVersion=32) certificate SHA-256 digest: " + historical,
+			want: []string{current, historical},
+		},
+		{
+			name:   "colon-separated digest",
+			output: "Signer (minSdkVersion=24, maxSdkVersion=2147483647) certificate SHA-256 digest: " + colonSeparated,
+			want:   []string{strings.Repeat("ab", 32)},
+		},
+		{
+			name:   "unrecognized output is ignored",
+			output: "certificate SHA-256 digest: " + current,
+			want:   nil,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := parseAPKSignerSHA256Fingerprints(tc.output)
+			if len(got) != len(tc.want) {
+				t.Fatalf("fingerprints = %v, want %v", got, tc.want)
+			}
+			for i := range tc.want {
+				if got[i] != tc.want[i] {
+					t.Fatalf("fingerprints = %v, want %v", got, tc.want)
+				}
+			}
+		})
+	}
+}
+
 func TestCreateAndroidSigningBundleUsesEnvSecretAndPrivateFiles(t *testing.T) {
 	requirePOSIXSigningFixtures(t)
 	root := t.TempDir()

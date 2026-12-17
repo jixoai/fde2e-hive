@@ -27,7 +27,16 @@ const (
 var errAppleNotaryRejected = errors.New("Apple notarization was not accepted")
 
 var signingAliasPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
-var apkSignerSHA256Pattern = regexp.MustCompile(`(?m)^Signer(?: #[0-9]+| \([^\n]+\)) certificate SHA-256 digest: ([0-9a-fA-F]{64})\s*$`)
+var apkSignerSHA256Pattern = regexp.MustCompile(`(?m)^(?:V[0-9]+(?:\.[0-9]+)* )?Signer(?: #[0-9]+|:?\s+\([^\n]+\)) certificate SHA-256 digest: ((?:[0-9a-fA-F]{2}:){31}[0-9a-fA-F]{2}|[0-9a-fA-F]{64})\s*$`)
+
+func parseAPKSignerSHA256Fingerprints(output string) []string {
+	matches := apkSignerSHA256Pattern.FindAllStringSubmatch(output, -1)
+	fingerprints := make([]string, 0, len(matches))
+	for _, match := range matches {
+		fingerprints = append(fingerprints, strings.ToLower(strings.ReplaceAll(match[1], ":", "")))
+	}
+	return fingerprints
+}
 
 // androidSigningBundle points only to provider-local files. The password file
 // is mode 0600, and the keystore itself is never sent to Hive or to a caller.
@@ -242,14 +251,13 @@ func signAndroidArtifact(ctx context.Context, inputPath, outputPath string, bund
 		return fmt.Errorf("apksigner verification failed; refusing to publish the APK")
 	}
 	verifyOutput := verifyStdout.String() + "\n" + verifyStderr.String()
-	outputSigners := apkSignerSHA256Pattern.FindAllStringSubmatch(verifyOutput, -1)
+	outputSigners := parseAPKSignerSHA256Fingerprints(verifyOutput)
 	allowedFingerprints := map[string]struct{}{strings.ToLower(bundle.ExpectedFingerprint): {}}
 	for _, fingerprint := range bundle.AllowedLineageFingerprints {
 		allowedFingerprints[strings.ToLower(fingerprint)] = struct{}{}
 	}
 	activeSignerFound := false
-	for _, signer := range outputSigners {
-		fingerprint := strings.ToLower(signer[1])
+	for _, fingerprint := range outputSigners {
 		if fingerprint == strings.ToLower(bundle.ExpectedFingerprint) {
 			activeSignerFound = true
 		}

@@ -13,16 +13,19 @@
 - [x] `pnpm test` 通过，CLI 129 项、Web 613 项、40 项语义颜色对比断言均通过；workspace TypeScript 类型检查通过。TTY 颜色用例显式去除宿主继承的 `NO_COLOR`，以免环境变量掩盖其默认着色路径。
 - [x] Android SDK Build Tools `apksigner` 和 JDK 在本机可用。使用本机生成的 key 和 APK，扩展 signing lineage 后实际签名并读取 `apksigner --print-certs` 输出；测试确认当前活动 key 必须出现，lineage 内其它签名证书可按 SDK 区间出现，未登记证书会被拒绝。
 - [x] 单测覆盖 Android 活动证书到期拒绝、lineage 历史证书过期容许、非 lineage 错误 signer 拒绝、工作目录重开与符号链接拒绝、tar 输入格式契约、幂等键 CLI 透传、旧任务文件分批清理和符号链接安全清理。
+- [x] GitHub runner 的 Android Build Tools 37.0.0 signer 输出格式在隔离 SDK 根目录下复现。解析器现在识别 `V3.1 Signer:`、`V3.0 Signer:` 与旧版编号格式，并覆盖冒号分隔摘要；真实 lineage 签名集成测试和格式单测通过。
+- [x] 修复后在隔离的 Build Tools 37.0.0 SDK 环境重跑 CLI 全量 `go test ./... -count=1` 与 `go vet ./...`，并再次通过 `actionlint .github/workflows/cli.yml` 和 `git diff --check`。
 - [x] 服务端集成测试覆盖凭据有效期与轮换、任务/领取幂等和速率限制、相同 transfer ID 的 P2P 到 WebSocket 回退、设备撤销与 listen/transfer 并发、跨组 requester 外键拒绝、跨 provider lineage 引用拒绝、重复指纹拒绝、活动 lineage key 撤销拒绝，以及只有 `services:manage` scope 的令牌读取服务绑定用于轮换对账。
 - [x] `hive spec emit` 后 `hive spec check`、CLI parity、生成命令表检查、OpenSpec strict、`actionlint .github/workflows/cli.yml` 和 `git diff --check` 通过。
 - [x] GitHub Actions workflow 使用 GitHub-hosted `ubuntu-latest` runner。服务端 job 启动 PostgreSQL 18 并运行全量 Go 测试，Web job 运行全量测试和类型检查，同时保留 CLI 测试、OpenAPI 漂移和六目标交叉构建。
+- [x] Web job 关闭 `setup-node` 的自动包管理器缓存探测，避免在 `pnpm/action-setup` 安装 pnpm 之前因找不到 `pnpm` 而中断。
 
 ## 未在本机覆盖的外部条件
 
 - 本机没有 Apple Developer ID 和获授权的 `notarytool` Keychain profile，因此未向 Apple 提交真实公证任务。Apple 工具流程已有隔离 fake-tool 测试。
 - 本机执行了 Windows amd64/arm64 交叉构建，没有 Windows 主机上的运行时与 ACL 验收。
 - Pion/WebRTC 的本地集成覆盖传输和 Hive 信令，但不同公网 NAT、企业防火墙、TURN 部署拓扑仍需目标部署环境实测。
-- 代码已推送后还需以 GitHub Actions 的实际结果确认远程 runner。此记录将在 PR CI 完成后补充 run/check 状态。
+- 先前 GitHub Actions run `50154678374` 和 `50154667393` 分别暴露 Build Tools 37.0.0 signer 输出兼容问题与 pnpm 初始化顺序问题，已在本地复现并修复。修复提交推送后仍需用新一轮 GitHub Actions 结果确认远程 runner，此记录会补充最终 run/check 状态。
 
 ## 可复现命令
 
