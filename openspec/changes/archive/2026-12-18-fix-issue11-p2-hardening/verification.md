@@ -25,7 +25,7 @@
 - 本机没有 Apple Developer ID 和获授权的 `notarytool` Keychain profile，因此未向 Apple 提交真实公证任务。Apple 工具流程已有隔离 fake-tool 测试。
 - 本机执行了 Windows amd64/arm64 交叉构建，没有 Windows 主机上的运行时与 ACL 验收。
 - Pion/WebRTC 的本地集成覆盖传输和 Hive 信令，但不同公网 NAT、企业防火墙、TURN 部署拓扑仍需目标部署环境实测。
-- 先前 GitHub Actions run `50154678374` 和 `50154667393` 分别暴露 Build Tools 37.0.0 signer 输出兼容问题与 pnpm 初始化顺序问题，已在本地复现并修复。修复提交推送后仍需用新一轮 GitHub Actions 结果确认远程 runner，此记录会补充最终 run/check 状态。
+- [x] 先前 GitHub Actions run `50154678374` 和 `50154667393` 暴露了 Build Tools 37.0.0 signer 输出兼容问题与 pnpm 初始化顺序问题。修复提交 `98dbb3235b8f2cd7be63a69491d4aed72126e968` 推送后，GitHub-hosted `push` run `50160155554` 与 `pull_request` run `50160164736` 均成功；PR 检查页显示 20/20 检查通过。
 
 ## 可复现命令
 
