@@ -107,7 +107,7 @@ export function DiveProfileDialog({
         onOpenChange(next);
       }}
     >
-      <DialogContent className="max-h-[90vh] w-[calc(100vw-2rem)] overflow-y-auto sm:max-w-2xl">
+      <DialogContent className="max-h-[90vh] w-[calc(100vw-2rem)] grid-cols-1 overflow-y-auto sm:max-w-2xl">
         <DialogHeader>
           <DialogTitle>{editing ? "编辑配置档" : "新建配置档"}</DialogTitle>
           <DialogDescription>
@@ -125,14 +125,14 @@ export function DiveProfileDialog({
         ) : null}
 
         <form
-          className="flex flex-col gap-3"
+          className="flex min-w-0 flex-col gap-3"
           noValidate
           onSubmit={(event) => {
             event.preventDefault();
             submit();
           }}
         >
-          <div className="grid gap-3 sm:grid-cols-2">
+          <div className="grid min-w-0 gap-3 sm:grid-cols-2">
             <Field data-invalid={errors.name ? true : undefined}>
               <FieldLabel htmlFor="dive-profile-name">名称</FieldLabel>
               <Input
