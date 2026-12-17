@@ -80,7 +80,7 @@ describe("CommandPalette", () => {
     expect(within(dialog).queryByText("技能库")).not.toBeInTheDocument();
   });
 
-  it("导航同源：无应用能力时「应用」组整组消失（含组标签）", async () => {
+  it("导航同源：无应用能力时能力门应用隐藏，公开的 Dive 入口仍在", async () => {
     stubMe();
     renderPalette();
 
@@ -88,8 +88,9 @@ describe("CommandPalette", () => {
     const dialog = await screen.findByRole("dialog");
 
     expect(within(dialog).getByText("接入")).toBeInTheDocument();
-    expect(within(dialog).queryByText("应用")).not.toBeInTheDocument();
+    expect(within(dialog).getByText("应用")).toBeInTheDocument();
     expect(within(dialog).queryByText("错误监控")).not.toBeInTheDocument();
     expect(within(dialog).queryByText("技能库")).not.toBeInTheDocument();
+    expect(within(dialog).getByText("Dive 远程配置")).toBeInTheDocument();
   });
 });

@@ -353,12 +353,27 @@ func (a *api) me(ctx context.Context, _ *struct{}) (*meOutput, error) {
 		return nil, apierr.New(http.StatusUnauthorized, apierr.CodeUnauthenticated, "请先登录")
 	}
 
-	rows, err := a.queries.ListEffectiveCapabilities(ctx, sqlcgen.ListEffectiveCapabilitiesParams{
-		AccountID:       snap.AccountID,
-		ParentAccountID: nullableString(snap.Account.ParentAccountID),
-	})
-	if err != nil {
-		return nil, internalError(a.logger, "list effective capabilities", err)
+	// Admins bypass every capability check in the backend, so /me publishes the
+	// full catalog with source=admin. This keeps the console's CapabilityGate
+	// and can(x) consistent with what the API actually allows without writing
+	// synthetic capability_grants rows. Regular/sub accounts keep the stored
+	// effective set (own grants + parent inheritance).
+	var capabilities []CapabilityDTO
+	if isAdmin(snap) {
+		definitions, defErr := a.queries.ListCapabilityDefinitions(ctx)
+		if defErr != nil {
+			return nil, internalError(a.logger, "list capability definitions", defErr)
+		}
+		capabilities = adminCapabilityDTOs(definitions)
+	} else {
+		rows, rowsErr := a.queries.ListEffectiveCapabilities(ctx, sqlcgen.ListEffectiveCapabilitiesParams{
+			AccountID:       snap.AccountID,
+			ParentAccountID: nullableString(snap.Account.ParentAccountID),
+		})
+		if rowsErr != nil {
+			return nil, internalError(a.logger, "list effective capabilities", rowsErr)
+		}
+		capabilities = capabilityDTOs(rows)
 	}
 
 	emails, primaryEmail, err := a.accountEmailIdentities(ctx, snap.AccountID)
@@ -372,7 +387,7 @@ func (a *api) me(ctx context.Context, _ *struct{}) (*meOutput, error) {
 
 	return &meOutput{Body: meResponse{
 		Account:            account,
-		Capabilities:       capabilityDTOs(rows),
+		Capabilities:       capabilities,
 		MustChangePassword: snap.Account.MustChangePassword,
 		PrimaryEmail:       primaryEmail,
 		Emails:             emails,

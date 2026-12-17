@@ -9,6 +9,7 @@ import {
   CircleUserRoundIcon,
   FingerprintIcon,
   GlobeIcon,
+  InboxIcon,
   KeyRoundIcon,
   LayoutDashboardIcon,
   Link2Icon,
@@ -17,6 +18,7 @@ import {
   RadioTowerIcon,
   ScrollTextIcon,
   Settings2Icon,
+  SlidersHorizontalIcon,
   SparklesIcon,
   TicketIcon,
   UsersIcon,
@@ -54,9 +56,11 @@ export type NavGroup = {
   items: NavItem[];
 };
 
-// 分组＝「我用什么 / 我管什么」：总览 → 接入（对外暴露）→ 应用（内部工具）→ 账户（我是谁）
-// → 管理（对整个 Hive 的治理）。API 令牌能控制全部能力、审计是全局事实，二者属管理面，
-// 不随“我的账户”落在账户组。`应用` 组条目按能力可见（admin 直通；其余须 can(capability)）。
+// 分组＝「我用什么 / 我管什么」：总览 → 接入（对外暴露）→ 应用（内部工具）→ 业务（可委派
+// 的业务模块）→ 账户（我是谁）→ 管理（对整个 Hive 的治理）。API 令牌能控制全部能力、
+// 审计是全局事实，二者属管理面，不随“我的账户”落在账户组。`应用`/`业务` 组条目按能力
+// 可见（admin 直通；其余须 can(capability)）——业务组不放 `admin: true`，否则非 admin
+// 即使被授予 contact:read 也看不到入口。
 export const NAV_GROUPS: NavGroup[] = [
   {
     label: "总览",
@@ -84,6 +88,24 @@ export const NAV_GROUPS: NavGroup[] = [
         url: "/apps/skills",
         icon: PackageIcon,
         capability: "skills:read",
+      },
+      {
+        title: "Dive 远程配置",
+        url: "/apps/dive",
+        icon: SlidersHorizontalIcon,
+        keywords: "Dive remote config profiles devices freefall",
+      },
+    ],
+  },
+  {
+    label: "业务",
+    items: [
+      {
+        title: "联系线索",
+        url: "/contact",
+        icon: InboxIcon,
+        keywords: "contact leads 联系 线索 表单 订阅",
+        capability: "contact:read",
       },
     ],
   },
@@ -129,6 +151,8 @@ export const ROUTE_META: Record<string, { title: string; group: string }> = {
   "/webrtc": { title: "WebRTC", group: "接入" },
   "/apps/bugsink": { title: "错误监控", group: "应用" },
   "/apps/skills": { title: "技能库", group: "应用" },
+  "/apps/dive": { title: "Dive 远程配置", group: "应用" },
+  "/contact": { title: "联系线索", group: "业务" },
   "/subaccounts": { title: "子账号", group: "账户" },
   "/tokens": { title: "API 令牌", group: "管理" },
   "/audit": { title: "审计日志", group: "管理" },

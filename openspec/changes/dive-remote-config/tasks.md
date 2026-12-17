@@ -1,0 +1,52 @@
+# dive-remote-config — Tasks
+
+## 0. 规格与契约
+
+- [x] 0.1 proposal / design / specs 增量落盘
+- [x] 0.2 CLI 元数据与 scope 白名单登记（`cli_operations.go` / `security.go`）
+
+## 1. 后端
+
+- [x] 1.1 迁移 `0023_dive.sql`
+- [x] 1.2 `httpapi/dive.go`：profiles/device/sync/save/offline 全部操作
+- [x] 1.3 密钥 AES-256-GCM 加密 + 掩码/明文规则
+- [x] 1.4 长轮询 revision 广播 + 在线窗口
+- [x] 1.5 OpenAPI `spec emit` + CLI `gen` + `spec check`
+- [x] 1.6 Go 契约测试 `dive_test.go`（含跨账号/跨设备隔离、密文、长轮询）
+
+## 2. Web
+
+- [x] 2.1 `/apps/dive` 页面（配置档 / 设备 / 编辑 / 另存副本）
+- [x] 2.2 页面单测与 typecheck
+
+## 3. 验证
+
+- [x] 3.1 `TEST_DATABASE_URL=... go test ./... -count=1`（全绿）
+- [x] 3.2 `pnpm test` / `pnpm typecheck`
+- [x] 3.3 `pnpm lint:cli`（Go spec lint-cli + CLI tests）
+
+## 4. 安全红队修复（P0/P1 清零；主代理复核后提交）
+
+- [x] 4.1 **P0-1 设备凭据隔离**：迁移 `0024_dive_device_secret.sql` 增 `dive_devices.secret_hash`
+  （sha256 hex check）；`register` 必填 `secretHash`（64 hex），冲突不匹配/旧设备无 secret 404；
+  新增 `X-Dive-Device-Secret`，所有 device-scoped 机器请求（profiles list/get/update/delete 带
+  deviceId、active-profile/heartbeat/sync/save-profile/offline、copy）强制 sha256 常量时间比对，
+  失败统一 404；机器 list 不带 deviceId 只返回 shared；devices 列表不泄露 hash；旧无 secret 设备
+  不可冒用/接管（alpha 零兼容）。
+- [x] 4.2 **P1-1 write-only scope 掩码**：`save-profile` 内嵌 `snapshot.activeProfile` 仅浏览器
+  会话或带 `dive:read` 令牌明文；仅 `dive:write` 时 api_keys 掩码；write-only shared/copy 回归测试。
+- [x] 4.3 **P2-1 api_keys 语义**：省略＝保持；`api_keys:null`＝清空全部；vendor null/空串＝删除该
+  vendor；掩码＝保持；新值＝覆盖；生命周期测试 + OpenAPI/openspec 对齐。
+- [x] 4.4 Go 测试覆盖：同账号 A/B 设备伪造矩阵（无/B secret/错 secret 全 404）、A 自有 secret 与
+  浏览器属主正常、旧设备不可冒用、write-only save-profile、api_keys 生命周期。
+- [x] 4.5 契约再生：`go run ./cmd/hive spec emit`、`go run . gen --check`（CLI 生成表无漂移）。
+- [x] 4.6 独立复核与提交/推送：已提交 510fe87 并推送 main；独立复核确认无剩余 P0/P1。
+
+## 审查门禁（交付前必须全勾）
+
+- [x] **A 安全红队**（独立子代理）：未登录/错 scope/跨账号/跨设备/密钥泄露/长轮询越权
+  — 首轮发现 P0-1/P1-1/P2-1 已修复并回归（见 §4），独立复核确认无剩余 P0/P1
+- [ ] **B 功能与链路红队**（独立子代理）：Dive 设备注册→选档→同步→共享保存→另存副本
+- [ ] **C 视觉与设备红队**（独立子代理）：Web 页四档截图与五态
+- [ ] **P0/P1 清零**；P2 进 backlog
+  — 当前状态：P0-1、P1-1 已修复；P2-1 已修复（一并清零）；待独立复核确认后勾选

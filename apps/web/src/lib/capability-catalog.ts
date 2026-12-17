@@ -1,7 +1,7 @@
 // FDE2E Hive web —— 能力目录单源（change hive-console-ux-v2 W2.7；Owner 需求 2026-11-11「一个选择器，三处共用」）
 //
 // 原始需求：/capabilities 的整套分配、/tokens 的作用域、/invite-registrations 的预置能力共用同一个
-// 能力选择器；目录固定为 22 项 / 9 个资源组，风险分 read|write|danger。
+// 能力选择器；目录固定为 25 项 / 10 个资源组，风险分 read|write|danger。
 //
 // 正交意图（≤5）：
 //   1. 后端 `GET /api/capabilities/catalog` 落地前的 UI 单源——切换时只换数据源；
@@ -57,7 +57,7 @@ export const CAPABILITY_STATE_LABEL: Readonly<Record<CapabilityState, string>> =
 };
 
 /**
- * 9 个资源组，顺序即目录展示顺序。
+ * 10 个资源组，顺序即目录展示顺序。
  * 新增能力时先归组；新增组时同时补这里与 `CAPABILITY_GROUP_NAME`。
  */
 export const CAPABILITY_GROUPS: readonly CapabilityGroup[] = [
@@ -71,6 +71,8 @@ export const CAPABILITY_GROUPS: readonly CapabilityGroup[] = [
   { id: "invites", name: "邀请注册" },
   { id: "capabilities", name: "能力管理" },
   { id: "settings", name: "设置" },
+  // contact-hub：联系线索模块（与后端 migration 0024 的 contact 组同源）。
+  { id: "contact", name: "联系线索" },
 ];
 
 /** 组 id → 中文组名（供选择器对远端目录做兜底命名）。 */
@@ -79,8 +81,8 @@ export const CAPABILITY_GROUP_NAME: Readonly<Record<string, string>> = Object.fr
 );
 
 /**
- * 22 项能力目录（设计稿 `permission-picker-design.html` 的 DATA 逐项搬运）。
- * 修改时保持 7 个只读族说明的语义：read 安全、write 敏感、danger 不可逆。
+ * 25 项能力目录（设计稿 `permission-picker-design.html` 的 DATA + contact-hub 3 项）。
+ * 修改时保持只读族说明的语义：read 安全、write 敏感、danger 不可逆。
  */
 export const CAPABILITY_CATALOG: readonly CapabilityCatalogItem[] = [
   {
@@ -236,6 +238,27 @@ export const CAPABILITY_CATALOG: readonly CapabilityCatalogItem[] = [
     group: "settings",
     risk: "write",
     description: "修改组织级配置与安全策略",
+  },
+  {
+    slug: "contact:read",
+    name: "查看联系线索",
+    group: "contact",
+    risk: "read",
+    description: "查看/搜索联系表单线索并导出 CSV，可看到订阅邮箱",
+  },
+  {
+    slug: "contact:write",
+    name: "跟进联系线索",
+    group: "contact",
+    risk: "write",
+    description: "流转线索状态（未处理/已跟进/已成交/归档）",
+  },
+  {
+    slug: "contact:manage",
+    name: "管理联系订阅",
+    group: "contact",
+    risk: "write",
+    description: "新增/停用订阅邮箱，管理 contact@ 收件通知",
   },
 ];
 

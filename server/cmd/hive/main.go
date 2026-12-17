@@ -23,11 +23,13 @@ import (
 
 	"github.com/jixoai/fde2e-hive/server/internal/bootstrap"
 	"github.com/jixoai/fde2e-hive/server/internal/config"
+	"github.com/jixoai/fde2e-hive/server/internal/contact"
 	"github.com/jixoai/fde2e-hive/server/internal/db"
 	"github.com/jixoai/fde2e-hive/server/internal/httpapi"
 	"github.com/jixoai/fde2e-hive/server/internal/logging"
 	"github.com/jixoai/fde2e-hive/server/internal/mail"
 	"github.com/jixoai/fde2e-hive/server/internal/systemmail"
+	"github.com/jixoai/fde2e-hive/server/internal/webmail"
 )
 
 // Set with -ldflags "-X main.version=... -X main.commit=... -X main.buildTime=...".
@@ -158,6 +160,22 @@ func newServeCmd() *cobra.Command {
 				go mailSvc.Run(ctx)
 			}
 
+			// Contact hub reuses the mail control plane (mailbox provisioning)
+			// and the Webmail BFF (JMAP send/list/get); it never talks to
+			// Stalwart directly. A disabled mail service turns the hub off.
+			webmailSvc := webmail.New(pool, mailSvc, logger)
+			contactSvc := contact.New(pool, mailSvc, webmailSvc, contact.Config{
+				Enabled:         cfg.Contact.Enabled,
+				Mailbox:         cfg.Contact.Mailbox,
+				PollInterval:    cfg.Contact.PollInterval,
+				SeedSubscribers: cfg.Contact.SeedSubscribers,
+			}, logger)
+			if contactSvc.Enabled() {
+				go contactSvc.Run(ctx)
+			} else if cfg.Contact.Enabled {
+				logger.Warn("contact hub enabled but mail service is not configured; contact APIs answer 503")
+			}
+
 			var systemMailer systemmail.Mailer
 			if cfg.Mail.SystemFrom != "" && cfg.Mail.SystemSMTPAddr != "" {
 				systemMailer = systemmail.NewSMTP(systemmail.Config{
@@ -188,6 +206,8 @@ func newServeCmd() *cobra.Command {
 				TrustProxy:   cfg.TrustProxy,
 				WebOrigins:   cfg.WebOrigins,
 				Mail:         mailSvc,
+				Webmail:      webmailSvc,
+				Contact:      contactSvc,
 				MailDomain:   cfg.Mail.Domain,
 				SystemMailer: systemMailer,
 				OIDC:         oidcProvider,

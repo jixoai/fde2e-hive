@@ -32,6 +32,8 @@ type TokenScopeMeta = {
  */
 export const TOKEN_SCOPE_META: readonly TokenScopeMeta[] = [
   { slug: "account:read", group: "account", risk: "read", description: "读取账户资料与身份" },
+  { slug: "dive:read", group: "dive", risk: "read", description: "读取 Dive 配置档/设备并同步配置" },
+  { slug: "dive:write", group: "dive", risk: "write", description: "管理 Dive 配置档、设备选档与保存" },
   { slug: "audit:read", group: "audit", risk: "read", description: "查看自己的操作记录" },
   { slug: "mail:read", group: "mail", risk: "read", description: "读取邮箱、邮件、附件与通讯录" },
   {
@@ -69,6 +71,7 @@ export const TOKEN_SCOPE_META: readonly TokenScopeMeta[] = [
 /** 组 id → 中文组名（`account`/`turn` 由本适配层命名，其余与能力目录同名）。 */
 export const TOKEN_SCOPE_GROUP_NAMES: Readonly<Record<string, string>> = {
   account: "账户",
+  dive: "Dive 远程配置",
   audit: "审计",
   mail: "邮件",
   tunnels: "隧道",

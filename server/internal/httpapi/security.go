@@ -65,6 +65,8 @@ const (
 // derive authority from the capability model.
 var tokenScopeOrder = []string{
 	"account:read",
+	"dive:read",
+	"dive:write",
 	"audit:read",
 	"mail:read",
 	"mail:write",

@@ -119,6 +119,8 @@ export function buildCliCallbackUrl(
 /** 请求能力的中文说明（与后端 tokenScopeOrder 白名单一一对应） */
 const SCOPE_LABELS: Record<string, { title: string; description: string }> = {
   "account:read": { title: "账号信息", description: "读取当前账号与有效能力" },
+  "dive:read": { title: "Dive 配置同步", description: "读取 Dive 配置档/设备并拉取远程配置" },
+  "dive:write": { title: "Dive 配置管理", description: "修改 Dive 配置档、选档与保存" },
   "audit:read": { title: "审计日志", description: "读取本人审计事件" },
   "mail:read": { title: "读取邮箱", description: "读取本人邮箱、邮件、附件与通讯录" },
   "mail:write": { title: "管理邮箱数据", description: "草稿、标签、已读/星标、通讯录与附件" },

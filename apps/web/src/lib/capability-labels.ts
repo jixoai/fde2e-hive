@@ -15,6 +15,8 @@ export type CapabilityLabelInfo = {
 const CAPABILITY_LABELS: Record<string, string> = {
   // API 令牌作用域（与令牌创建向导的白名单一一对应）
   "account:read": "读取账户信息",
+  "dive:read": "读取 Dive 配置",
+  "dive:write": "管理 Dive 配置",
   "audit:read": "读取审计日志",
   "mail:read": "读取邮箱与邮件",
   "mail:write": "管理邮箱数据（草稿/标签/通讯录/附件）",
@@ -37,6 +39,10 @@ const CAPABILITY_LABELS: Record<string, string> = {
   "bugtracker:manage": "管理错误监控",
   "skills:read": "浏览技能库",
   "skills:manage": "治理技能库",
+  // 联系线索（contact-hub：官网表单 / 订阅邮箱管理）
+  "contact:read": "查看联系线索",
+  "contact:write": "跟进联系线索",
+  "contact:manage": "管理联系订阅",
   // 功能能力（当前控制台与演示数据在用的 slug）
   "chat.basic": "基础对话",
   "files.read": "读取文件",

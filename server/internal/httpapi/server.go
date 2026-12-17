@@ -19,6 +19,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/jixoai/fde2e-hive/server/internal/apierr"
+	"github.com/jixoai/fde2e-hive/server/internal/contact"
 	"github.com/jixoai/fde2e-hive/server/internal/db"
 	"github.com/jixoai/fde2e-hive/server/internal/db/sqlcgen"
 	"github.com/jixoai/fde2e-hive/server/internal/mail"
@@ -79,6 +80,11 @@ type Config struct {
 	// Mail is enabled, NewHandler builds it from the mail configuration.
 	Webmail *webmail.Service
 
+	// Contact is the contact-hub service (form submissions, subscriptions,
+	// contact@ worker). nil or a disabled service makes the contact APIs return
+	// a readable 503 without affecting the rest of Hive.
+	Contact *contact.Service
+
 	// OIDC is the OpenID Provider. nil keeps the /oauth and /.well-known
 	// endpoints unregistered (an unconfigured Hive behaves exactly as before).
 	OIDC *oidc.Provider
@@ -102,6 +108,7 @@ type api struct {
 	logger   *slog.Logger
 	mail     *mail.Service
 	webmail  *webmail.Service
+	contact  *contact.Service
 
 	// mailDomain backs username@domain email identities; systemMailer is nil
 	// when system mail delivery is not configured.
@@ -144,6 +151,10 @@ type api struct {
 	// protected is derived from the registered operations after wiring, so a
 	// new /api/* endpoint is session-gated by default.
 	protected routePatterns
+
+	// contactSubmitLimiter is the anonymous POST /api/contact budget
+	// (20 requests/hour per IP).
+	contactSubmitLimiter *oidcRateLimiter
 }
 
 // New builds the HTTP server. A nil pool is only acceptable for OpenAPI
@@ -185,11 +196,13 @@ func NewHandler(cfg Config, pool *pgxpool.Pool, logger *slog.Logger) http.Handle
 		logger:         logger,
 		mail:           cfg.Mail,
 		webmail:        webmailSvc,
+		contact:        cfg.Contact,
 		passwordVerify: make(chan struct{}, 1),
 		mailDomain:     cfg.MailDomain,
 		systemMailer:   cfg.SystemMailer,
 		oidc:           cfg.OIDC,
 	}
+	a.contactSubmitLimiter = newContactSubmitLimiter()
 	a.mailAdminWriteLimiter, a.mailAdminResetLimiter = newMailAdminRateLimiters()
 	if cfg.OIDC != nil {
 		a.oidcLimiters = newOIDCRateLimiters(cfg.OIDCRateLimits)

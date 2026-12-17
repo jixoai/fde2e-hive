@@ -16,6 +16,8 @@ import {
 /** 后端白名单（server/internal/httpapi/security.go::tokenScopeOrder）——手写一份防漂移。 */
 const BACKEND_WHITELIST = [
   "account:read",
+  "dive:read",
+  "dive:write",
   "audit:read",
   "mail:read",
   "mail:write",
@@ -51,7 +53,7 @@ describe("令牌 scope 适配层", () => {
       expect(item.risk).toBe(write ? "write" : "read");
     }
     expect(new Set(TOKEN_WRITE_SCOPES)).toEqual(
-      new Set(["mail:write", "mail:send", "mail:admin", "tunnels:write", "services:use", "services:manage", "tokens:write"]),
+new Set(["dive:write", "mail:write", "mail:send", "mail:admin", "tunnels:write", "services:use", "services:manage", "tokens:write"]),
     );
     expect(new Set(DEFAULT_TOKEN_SCOPES)).toEqual(
       new Set(
@@ -111,10 +113,11 @@ describe("令牌 scope 适配层", () => {
         "mail:send",
         "mail:admin",
         "tunnels:write",
+        "dive:write",
         "tokens:write",
         "turn:read",
       ]),
-    ).toEqual(["mail:send", "mail:admin", "tunnels:write", "tokens:write"]);
+    ).toEqual(["mail:send", "mail:admin", "tunnels:write", "dive:write", "tokens:write"]);
     expect(selectedWriteScopes(["account:read"])).toEqual([]);
   });
 });

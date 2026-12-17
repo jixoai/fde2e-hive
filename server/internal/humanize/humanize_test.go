@@ -18,6 +18,7 @@ func TestEnumLabels(t *testing.T) {
 		{AccountStatusLabel("banned"), "已封禁"},
 		{CreatedViaLabel("internal"), "管理员代开"},
 		{CapabilitySourceLabel("manual"), "手动授予"},
+		{CapabilitySourceLabel("admin"), "管理员直通"},
 		{SeverityLabel("warning"), "提醒"},
 		{EventTypeLabel("login.ok"), "登录成功"},
 		{EventTypeLabel("never.seen"), "其他事件"},

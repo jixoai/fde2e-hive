@@ -111,7 +111,9 @@ EXPOSE 8804 8805 8807 3479/tcp 3479/udp
 ENTRYPOINT ["/usr/local/bin/hive"]
 CMD ["serve"]
 EOF
-  (cd /tmp/hive-image-ctx && docker build --platform linux/amd64 -t "fde2e/hive:$TAG" .)
+  # docker-container buildx drivers (Kiri/Docker Desktop) keep the result in the
+  # builder cache; --load also writes it to the local image store for docker save.
+  (cd /tmp/hive-image-ctx && docker buildx build --load --platform linux/amd64 -t "fde2e/hive:$TAG" .)
 else
   echo "skip docker build (--skip-build); expecting fde2e/hive:$TAG to exist locally"
   docker image inspect "fde2e/hive:$TAG" >/dev/null

@@ -26,7 +26,7 @@ var reservedUsernames = map[string]struct{}{
 	"app": {}, "billing": {}, "blog": {}, "cache": {}, "cloud": {}, "console": {},
 	"dashboard": {}, "db": {}, "dev": {}, "docs": {}, "edge": {}, "ftp": {},
 	"gateway": {}, "git": {}, "help": {}, "imap": {}, "internal": {}, "localhost": {},
-	"login": {}, "media": {}, "monitor": {}, "mysql": {}, "noreply": {}, "pay": {},
+	"login": {}, "media": {}, "monitor": {}, "mysql": {}, "noreply": {}, "pay": {}, "contact": {},
 	"pop": {}, "postgres": {}, "prod": {}, "proxy": {}, "redis": {}, "register": {},
 	"security": {}, "server": {}, "shop": {}, "sso": {}, "staging": {}, "status": {},
 	"store": {}, "test": {}, "vpn": {}, "web": {}, "ws": {}, "wss": {},

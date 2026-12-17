@@ -40,6 +40,9 @@ var publicAPIPaths = map[string]bool{
 	"/api/auth/email/verify":          true,
 	"/api/auth/password/email/start":  true,
 	"/api/auth/password/email/verify": true,
+	// The marketing contact form is anonymous by contract (IP rate limited and
+	// validated; the admin surface behind it stays capability-gated).
+	"/api/contact": true,
 }
 
 // routePatterns matches concrete request paths against huma patterns, where a

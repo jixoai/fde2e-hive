@@ -24,6 +24,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/jixoai/fde2e-hive/server/internal/mail"
 )
 
 // MinimumSecretLength is the minimum length for shared secrets (32 chars, the
@@ -49,6 +51,10 @@ type Config struct {
 	Frps        Frps
 	Mail        Mail
 	OIDC        OIDC
+	// Contact is the contact-hub configuration (form submissions, contact@
+	// notifications/forwarding). It is inert unless CONTACT_ENABLED=true and the
+	// mail control plane is configured.
+	Contact Contact
 
 	// TrustProxy enables X-Forwarded-For parsing for audit/rate-limit IPs.
 	// Keep false unless the process is only reachable through the trusted
@@ -177,6 +183,20 @@ func (o OIDC) Enabled() bool {
 	return o.SigningKey != "" || o.SigningKeyFile != ""
 }
 
+// Contact holds the contact-hub configuration (CONTACT_* env).
+type Contact struct {
+	// Enabled is CONTACT_ENABLED (default false). When false the public form and
+	// the admin surface answer 503 and no worker starts.
+	Enabled bool
+	// Mailbox is CONTACT_MAILBOX (default contact@MAIL_DOMAIN), lowercase.
+	Mailbox string
+	// PollInterval is CONTACT_POLL_SECONDS (default 60s).
+	PollInterval time.Duration
+	// SeedSubscribers is CONTACT_SEED_SUBSCRIBERS: addresses inserted once at
+	// worker start; existing rows are never rewritten.
+	SeedSubscribers []string
+}
+
 // Load reads configuration from the process environment.
 func Load() (*Config, error) {
 	return LoadFrom(lookupOS)
@@ -215,6 +235,12 @@ func LoadFrom(lookup func(key string) (string, bool)) (*Config, error) {
 	case "none", "starttls", "implicit":
 	default:
 		r.failf("MAIL_SYSTEM_SMTP_SECURITY", "must be one of none|starttls|implicit, got %q", mailSystemSecurity)
+	}
+
+	contactEnabled := r.boolean("CONTACT_ENABLED", false)
+	contactMailbox := strings.ToLower(r.str("CONTACT_MAILBOX", "contact@"+mailDomain))
+	if problem := validateContactMailbox(contactMailbox, mailDomain); problem != "" {
+		r.failf("CONTACT_MAILBOX", "%s", problem)
 	}
 
 	cfg := &Config{
@@ -290,6 +316,12 @@ func LoadFrom(lookup func(key string) (string, bool)) (*Config, error) {
 			SigningKeyFile:     r.str("OIDC_SIGNING_KEY_FILE", ""),
 			SigningKeyNextFile: r.str("OIDC_SIGNING_KEY_NEXT_FILE", ""),
 			TokenKey:           r.str("OIDC_TOKEN_KEY", ""),
+		},
+		Contact: Contact{
+			Enabled:         contactEnabled,
+			Mailbox:         contactMailbox,
+			PollInterval:    time.Duration(r.intRange("CONTACT_POLL_SECONDS", 60, 5, 3600)) * time.Second,
+			SeedSubscribers: r.csv("CONTACT_SEED_SUBSCRIBERS"),
 		},
 		TrustProxy: r.boolean("TRUST_PROXY", false),
 		LogLevel:   r.logLevel("LOG_LEVEL", slog.LevelInfo),
@@ -570,6 +602,28 @@ func validateMailDomain(domain string) error {
 		return fmt.Errorf("top-level label %q must not be all digits", tld)
 	}
 	return nil
+}
+
+// validateContactMailbox enforces the CONTACT_MAILBOX shape: a lowercase
+// local part @ the primary MAIL_DOMAIN. The mail control plane can only create
+// addresses under its primary domain, so a mismatch would silently provision a
+// different mailbox.
+func validateContactMailbox(address, primaryDomain string) string {
+	at := strings.LastIndex(address, "@")
+	if at <= 0 || at == len(address)-1 {
+		return fmt.Sprintf("must be a full lowercase address local@%s, got %q", primaryDomain, address)
+	}
+	local, domain := address[:at], address[at+1:]
+	if _, err := mail.NormalizeLocalPart(local, false); err != nil {
+		return fmt.Sprintf("local part %q is not a valid, non-reserved mailbox local part", local)
+	}
+	if domain != primaryDomain {
+		return fmt.Sprintf("domain %q must equal the primary MAIL_DOMAIN %q", domain, primaryDomain)
+	}
+	if address != strings.ToLower(address) {
+		return "must be lowercase"
+	}
+	return ""
 }
 
 func lookupOS(key string) (string, bool) {

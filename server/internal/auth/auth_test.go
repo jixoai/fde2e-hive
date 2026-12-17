@@ -125,6 +125,7 @@ func TestValidateUsername(t *testing.T) {
 		{"control chars", "ali\u0000ce", "", "format"},
 		{"reserved lowercase", "admin", "", "reserved"},
 		{"reserved mixed case", "AdMiN", "", "reserved"},
+		{"reserved contact mailbox", "Contact", "", "reserved"},
 		{"reserved infra", "webrtc", "", "reserved"},
 	}
 	for _, tt := range tests {

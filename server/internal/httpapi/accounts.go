@@ -405,6 +405,30 @@ func (a *api) adminBanAccount(ctx context.Context, in *adminAccountBanInput) (*a
 		reason = strings.TrimSpace(in.Body.Reason)
 	}
 
+	// A banned parent must not leave inherited contact subscriptions alive in
+	// its active sub-accounts. Collect them before the ban and disable the whole
+	// one-level tree after commit; admin-role children are left alone.
+	contactTargets := []string{id}
+	if a.contact != nil && a.contact.Enabled() {
+		rows, queryErr := a.pool.Query(ctx, `
+SELECT id::text FROM accounts WHERE parent_id = $1::uuid AND status = 'active' AND role <> 'admin'`, id)
+		if queryErr != nil {
+			return nil, internalError(a.logger, "list subaccounts for contact ban cleanup", queryErr)
+		}
+		for rows.Next() {
+			var childID string
+			if err := rows.Scan(&childID); err != nil {
+				rows.Close()
+				return nil, internalError(a.logger, "scan subaccount for contact ban cleanup", err)
+			}
+			contactTargets = append(contactTargets, childID)
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return nil, internalError(a.logger, "read subaccounts for contact ban cleanup", err)
+		}
+	}
+
 	var revoked int64
 	err := db.WithTx(ctx, a.pool, func(ctx context.Context, q *sqlcgen.Queries) error {
 		if _, err := q.BanAccount(ctx, id); err != nil && !errors.Is(err, pgx.ErrNoRows) {
@@ -442,6 +466,16 @@ func (a *api) adminBanAccount(ctx context.Context, in *adminAccountBanInput) (*a
 	})
 	if err != nil {
 		return nil, a.writeAccountFailure(err, "ban account")
+	}
+	// Banning ends the principal's access everywhere; its contact subscriptions
+	// must not keep delivering lead PII to an address it controls.
+	if a.contact != nil && a.contact.Enabled() {
+		actor := a.contactActor(ctx, snap)
+		for _, targetID := range contactTargets {
+			if _, disableErr := a.contact.DisableSubscriptionsCreatedBy(ctx, targetID, actor); disableErr != nil {
+				return nil, internalError(a.logger, "disable subscriptions after account ban", disableErr)
+			}
+		}
 	}
 	// Every OIDC token for the account is now revoked; notify RPs with the
 	// subject only so they terminate all local sessions for that user.

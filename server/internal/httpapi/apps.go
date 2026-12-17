@@ -163,6 +163,12 @@ func (s *appsAPI) requireCapability(ctx context.Context, required string) (sessi
 	if apiErr != nil {
 		return snap, apiErr
 	}
+	// Admin bypass matches /me (which publishes the full catalog) and the
+	// console's navigation rule; without it an admin sees app entries but every
+	// API call answers 403.
+	if isAdmin(snap) {
+		return snap, nil
+	}
 	held, apiErr := s.api.effectiveCapabilities(ctx, snap)
 	if apiErr != nil {
 		return snap, apiErr

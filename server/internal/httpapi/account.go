@@ -133,6 +133,12 @@ func accountFromLoginRow(row sqlcgen.GetAccountByUsernameRow) session.Account {
 	}
 }
 
+// CapabilitySourceAdmin marks capabilities an admin holds by role rather than
+// by a stored grant. /api/auth/me publishes the whole catalog for admins with
+// this source so the console's CapabilityGate/can(x) matches the backend's
+// admin bypass; no capability_grants rows are written for it.
+const CapabilitySourceAdmin = "admin"
+
 // CapabilityDTO is one effective capability (can(x) source of truth).
 type CapabilityDTO struct {
 	// Console compatibility projections: the shipped web reads `capability`
@@ -144,7 +150,7 @@ type CapabilityDTO struct {
 	Name        string              `json:"name" doc:"能力中文名"`
 	Description string              `json:"description" doc:"能力说明"`
 	Group       string              `json:"group" doc:"能力分组"`
-	Source      string              `json:"source" enum:"manual,invite,plan" doc:"授予来源原始值"`
+	Source      string              `json:"source" enum:"manual,invite,plan,admin" doc:"授予来源原始值；admin＝管理员直通"`
 	SourceLabel string              `json:"sourceLabel" doc:"授予来源人话"`
 	ExpiresAt   *time.Time          `json:"expiresAt,omitempty" doc:"授权到期时间（无则表示永久）"`
 	Inherited   bool                `json:"inherited" doc:"true＝继承自父账号"`
@@ -155,7 +161,7 @@ type CapabilityDTO struct {
 type CapabilityTechnical struct {
 	Slug      string `json:"slug"`
 	Group     string `json:"group"`
-	Source    string `json:"source" enum:"manual,invite,plan"`
+	Source    string `json:"source" enum:"manual,invite,plan,admin"`
 	Inherited bool   `json:"inherited"`
 }
 
@@ -179,6 +185,30 @@ func capabilityDTOs(rows []sqlcgen.ListEffectiveCapabilitiesRow) []CapabilityDTO
 				Group:     row.GroupKey,
 				Source:    row.Source,
 				Inherited: row.Inherited,
+			},
+		})
+	}
+	return out
+}
+
+// adminCapabilityDTOs renders the full catalog as an admin's effective set.
+// Admins bypass per-slug checks in the backend, so /me mirrors that authority
+// without writing capability_grants rows.
+func adminCapabilityDTOs(rows []sqlcgen.ListCapabilityDefinitionsRow) []CapabilityDTO {
+	out := make([]CapabilityDTO, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, CapabilityDTO{
+			Capability:  row.Slug,
+			Slug:        row.Slug,
+			Name:        row.Name,
+			Description: row.Description,
+			Group:       row.GroupKey,
+			Source:      CapabilitySourceAdmin,
+			SourceLabel: humanize.CapabilitySourceLabel(CapabilitySourceAdmin),
+			Technical: CapabilityTechnical{
+				Slug:   row.Slug,
+				Group:  row.GroupKey,
+				Source: CapabilitySourceAdmin,
 			},
 		})
 	}

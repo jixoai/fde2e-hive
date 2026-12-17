@@ -133,6 +133,15 @@ services:
       MAIL_DEFAULT_QUOTA_BYTES: "${MAIL_DEFAULT_QUOTA_BYTES:-536870912}"
       MAIL_MAX_QUOTA_BYTES: "${MAIL_MAX_QUOTA_BYTES:-2147483648}"
       MAIL_WEBMAIL_URL: ${MAIL_WEBMAIL_URL:-https://mail.fde2e.com}
+      # 每日发件上限（按邮箱）。默认 1000 给 contact@ 通知/转发留出余量；
+      # 额度耗尽时 contact outbox 保持 pending、入站 failed 可重试，额度重置后补发。
+      MAIL_DAILY_SEND_LIMIT: ${MAIL_DAILY_SEND_LIMIT:-1000}
+      # 联系中台（contact-hub）：官网表单 + contact@ 收件通知/转发。
+      # 默认关闭；与上面的邮件控制面同生共死（邮件未配置时 contact API 返回 503）。
+      CONTACT_ENABLED: ${CONTACT_ENABLED:-false}
+      CONTACT_MAILBOX: ${CONTACT_MAILBOX:-contact@fde2e.com}
+      CONTACT_POLL_SECONDS: "${CONTACT_POLL_SECONDS:-60}"
+      CONTACT_SEED_SUBSCRIBERS: ${CONTACT_SEED_SUBSCRIBERS:-}
       # OIDC Provider（签名密钥由 deploy-go.sh 投递到只读挂载目录）
       OIDC_ISSUER: ${OIDC_ISSUER:-https://hive.fde2e.com}
       OIDC_SIGNING_KEY_FILE: ${OIDC_SIGNING_KEY_FILE:-}

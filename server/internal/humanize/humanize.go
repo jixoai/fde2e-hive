@@ -59,6 +59,8 @@ func CreatedViaLabel(via string) string {
 }
 
 // CapabilitySourceLabel maps capability_grants.source to the Chinese label.
+// "admin" is a synthetic source: the catalog entry is held by role, not by a
+// stored grant (see /api/auth/me).
 func CapabilitySourceLabel(source string) string {
 	switch source {
 	case "manual":
@@ -67,6 +69,8 @@ func CapabilitySourceLabel(source string) string {
 		return "邀请注册预置"
 	case "plan":
 		return "套餐预置"
+	case "admin":
+		return "管理员直通"
 	default:
 		return "其他来源"
 	}
@@ -146,6 +150,12 @@ var eventTypeLabels = map[string]string{
 	"token.revoke":                      "吊销令牌",
 	"cli.authorize":                     "CLI 授权",
 	"cli.token.exchange":                "CLI 换取令牌",
+	"dive.profile.create":               "创建 Dive 配置档",
+	"dive.profile.update":               "更新 Dive 配置档",
+	"dive.profile.copy":                 "另存 Dive 配置档副本",
+	"dive.profile.delete":               "删除 Dive 配置档",
+	"dive.device.register":              "注册 Dive 设备",
+	"dive.device.select_profile":        "Dive 设备选择配置档",
 	"mail.mailbox.create":               "开通工作邮箱",
 	"mail.mailbox.update":               "更新工作邮箱",
 	"mail.mailbox.suspend":              "停用工作邮箱",
