@@ -88,6 +88,7 @@ func TestBaselineTablesAndIndexes(t *testing.T) {
 		"invite_registrations", "invite_registration_redemptions",
 		"capability_definitions", "capability_grants",
 		"tunnel_endpoints", "tunnel_endpoint_headers", "turn_credentials", "turn_leases",
+		"service_devices", "service_signing_keys", "private_services", "service_jobs", "service_transfers",
 		"audit_events", "settings",
 	}
 	for _, table := range wantTables {
@@ -152,6 +153,8 @@ func TestBaselineTablesAndIndexes(t *testing.T) {
 		"tunnel_endpoints_account_mode_idx",
 		"tunnel_endpoints_expiry_idx",
 		"turn_credentials_username_uq",
+		"service_device_name", "service_signing_key_name", "service_signing_keys_provider", "private_service_name", "private_services_signing_key", "service_jobs_pending", "service_jobs_execution_lease",
+		"service_transfers_job", "service_transfers_requester", "service_once",
 		"audit_events_account_time_idx",
 		"audit_events_type_time_idx",
 		"audit_events_time_idx",
@@ -190,6 +193,53 @@ func TestBaselineTablesAndIndexes(t *testing.T) {
 	validMode := mode == `"open"` || mode == `"invite"` || mode == `"closed"`
 	if !validMode || got["auth.initial_password_ttl_hours"] != "72" {
 		t.Errorf("settings seed = %v", got)
+	}
+}
+
+func TestSigningKeyRegistrySchemaStoresPublicMetadataOnly(t *testing.T) {
+	pool := requireDatabase(t)
+	ctx := context.Background()
+	columns, err := pool.Query(ctx, `SELECT column_name,is_nullable FROM information_schema.columns
+		WHERE table_schema=current_schema() AND table_name='service_signing_keys' ORDER BY ordinal_position`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer columns.Close()
+	allowed := map[string]bool{
+		"id": true, "account_id": true, "group_name": true, "provider_id": true, "name": true,
+		"kind": true, "fingerprint_algorithm": true, "fingerprint": true, "valid_until": true,
+		"notarization_configured": true, "created_at": true, "revoked_at": true,
+	}
+	seen := make(map[string]bool)
+	for columns.Next() {
+		var name, nullable string
+		if err := columns.Scan(&name, &nullable); err != nil {
+			t.Fatal(err)
+		}
+		if !allowed[name] {
+			t.Errorf("signing key registry contains non-public column %q", name)
+		}
+		seen[name] = true
+		if name == "valid_until" && nullable != "NO" {
+			t.Errorf("valid_until nullable = %q, want NO", nullable)
+		}
+	}
+	if err := columns.Err(); err != nil {
+		t.Fatal(err)
+	}
+	for name := range allowed {
+		if !seen[name] {
+			t.Errorf("signing key registry is missing metadata column %q", name)
+		}
+	}
+	var lineageColumnExists bool
+	if err := pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM information_schema.columns
+		WHERE table_schema=current_schema() AND table_name='private_services' AND column_name='lineage_root_id')
+		AND EXISTS(SELECT 1 FROM information_schema.columns WHERE table_schema=current_schema() AND table_name='private_services' AND column_name='lineage_key_ids')`).Scan(&lineageColumnExists); err != nil {
+		t.Fatal(err)
+	}
+	if !lineageColumnExists {
+		t.Fatal("private_services lineage root or historical key ID column is missing")
 	}
 }
 

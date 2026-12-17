@@ -22,6 +22,8 @@ const CAPABILITY_LABELS: Record<string, string> = {
   "mail:admin": "管理邮箱控制面",
   "tunnels:read": "读取隧道",
   "tunnels:write": "管理隧道",
+  "services:use": "调用内部服务",
+  "services:manage": "管理设备、服务与签名密钥",
   "tunnels:release": "释放隧道",
   "turn:read": "领取 TURN 凭证",
   "tokens:read": "读取 API 令牌",

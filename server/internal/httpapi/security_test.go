@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/http/cookiejar"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -1005,10 +1006,10 @@ func TestSecurityCLIFlow(t *testing.T) {
 	// The CLI exchange issues the whole v1 whitelist. The test package is
 	// black-box, so pin the mail scopes by name rather than importing the
 	// server-internal list.
-	if len(scopes) != 11 {
-		t.Errorf("exchange scopes = %v, want the full 11-scope whitelist", scopes)
+	if len(scopes) != 13 {
+		t.Errorf("exchange scopes = %v, want the full 13-scope whitelist", scopes)
 	}
-	for _, required := range []string{"mail:read", "mail:write", "mail:send", "mail:admin"} {
+	for _, required := range []string{"mail:read", "mail:write", "mail:send", "mail:admin", "services:use", "services:manage"} {
 		found := false
 		for _, got := range scopes {
 			if got == required {
@@ -1036,8 +1037,13 @@ func TestSecurityCLIFlow(t *testing.T) {
 	).Scan(&cliTokenHash, &cliTokenScopes); err != nil {
 		t.Fatalf("load CLI token: %v", err)
 	}
-	if cliTokenHash != sha256HexOf(token) || len(cliTokenScopes) != 11 {
-		t.Errorf("stored CLI token = hash ok:%v scopes:%d want:11", cliTokenHash == sha256HexOf(token), len(cliTokenScopes))
+	if cliTokenHash != sha256HexOf(token) || len(cliTokenScopes) != 13 {
+		t.Errorf("stored CLI token = hash ok:%v scopes:%d want:13", cliTokenHash == sha256HexOf(token), len(cliTokenScopes))
+	}
+	for _, required := range []string{"services:use", "services:manage"} {
+		if !slices.Contains(cliTokenScopes, required) {
+			t.Errorf("stored CLI token scopes missing %s: %v", required, cliTokenScopes)
+		}
 	}
 
 	// Replay -> 401.

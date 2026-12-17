@@ -55,6 +55,7 @@ const (
 	// password inside the same request; a machine credential cannot prove
 	// possession of that password, so this stays a browser-only operation.
 	reasonMailPasswordBrowser = "自助重置邮箱密码需要提交并校验当前 Hive 密码，机器凭据不得代持这一证明；管理员重置仍由 `hive mail admin mailboxes reset-password` 覆盖"
+	reasonServiceInternal     = "这是设备间传输或提供端报告的内部协议端点；hive service use、fetch、serve 会统一处理本地凭据和文件完整性校验。"
 )
 
 func browser(reason string) cliOperation {
@@ -132,6 +133,25 @@ var cliOperations = map[string]cliOperation{
 	"tunnels-revoke":           {Name: "hive tunnels revoke", Audience: cliAudienceUser, Destructive: true},
 	"tunnels-release":          {Name: "hive tunnels release", Audience: cliAudienceUser, Destructive: true},
 	"tunnels-rotate-token":     {Name: "hive tunnels rotate-token", Audience: cliAudienceUser, Destructive: true},
+
+	// private device services
+	"devices-bind":         {Name: "hive device bind", Audience: cliAudienceUser},
+	"devices-list":         {Name: "hive device list", Audience: cliAudienceUser},
+	"devices-revoke":       {Name: "hive device revoke", Audience: cliAudienceUser, Destructive: true},
+	"services-add":         {Name: "hive service add", Audience: cliAudienceUser},
+	"services-list":        {Name: "hive service list", Audience: cliAudienceUser},
+	"services-remove":      {Name: "hive service remove", Audience: cliAudienceUser, Destructive: true},
+	"services-key-rotate":  {Name: "hive service key rotate", Audience: cliAudienceUser, Destructive: true},
+	"service-keys-list":    {Name: "hive service key list", Audience: cliAudienceUser},
+	"service-keys-inspect": {Name: "hive service key inspect|hive service key verify", Audience: cliAudienceUser},
+	"service-keys-add":     {Name: "hive service key generate|hive service key import", Audience: cliAudienceUser},
+	"service-keys-revoke":  {Name: "hive service key revoke", Audience: cliAudienceUser, Destructive: true},
+	"services-use":         {Name: "hive service use", Audience: cliAudienceUser},
+	"services-status":      {Name: "hive service status", Audience: cliAudienceUser},
+	"services-fetch":       {Name: "hive service fetch", Audience: cliAudienceUser},
+	"services-report":      browser(reasonServiceInternal),
+	"services-listen":      {Name: "hive service serve", Audience: cliAudienceUser},
+	"services-transfer":    browser(reasonServiceInternal),
 
 	// webrtc
 	"webrtc-ice":                {Name: "hive webrtc ice", Audience: cliAudienceUser},

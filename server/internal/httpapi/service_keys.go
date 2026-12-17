@@ -1,0 +1,311 @@
+package httpapi
+
+import (
+	"context"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+)
+
+type serviceSigningKey struct {
+	ID                     string     `json:"id"`
+	Name                   string     `json:"name"`
+	Group                  string     `json:"group"`
+	ProviderID             string     `json:"providerId"`
+	Kind                   string     `json:"kind"`
+	Fingerprint            string     `json:"fingerprint"`
+	FingerprintAlgorithm   string     `json:"fingerprintAlgorithm"`
+	ValidUntil             *time.Time `json:"validUntil"`
+	NotarizationConfigured bool       `json:"notarizationConfigured"`
+	CreatedAt              time.Time  `json:"createdAt"`
+	RevokedAt              *time.Time `json:"revokedAt,omitempty"`
+}
+
+type serviceSigningKeyInput struct {
+	DeviceSecret string `header:"X-Hive-Device" required:"true" maxLength:"128"`
+	Body         struct {
+		Name                   string     `json:"name" pattern:"^[a-z0-9][a-z0-9._-]{0,62}$"`
+		Kind                   string     `json:"kind" enum:"android,apple"`
+		Fingerprint            string     `json:"fingerprint" pattern:"^[0-9a-fA-F]{64}$" minLength:"64" maxLength:"64"`
+		FingerprintAlgorithm   string     `json:"fingerprintAlgorithm" enum:"sha256"`
+		ValidUntil             *time.Time `json:"validUntil" required:"true" format:"date-time"`
+		NotarizationConfigured bool       `json:"notarizationConfigured,omitempty"`
+	}
+}
+
+type serviceSigningKeyOutput struct {
+	Body serviceSigningKey
+}
+
+type serviceSigningKeysOutput struct {
+	Body struct {
+		Items []serviceSigningKey `json:"items"`
+	}
+}
+
+type serviceSigningKeyPathInput struct {
+	DeviceSecret string `header:"X-Hive-Device" required:"true" maxLength:"128"`
+	ID           string `path:"id" format:"uuid"`
+}
+
+type serviceSigningKeyRotateInput struct {
+	DeviceSecret string `header:"X-Hive-Device" required:"true" maxLength:"128"`
+	ID           string `path:"id" format:"uuid"`
+	Body         struct {
+		PreviousKeyID        string   `json:"previousKeyId" required:"true" format:"uuid"`
+		SigningKeyID         string   `json:"signingKeyId" required:"true" format:"uuid"`
+		AndroidRotationMode  string   `json:"androidRotationMode,omitempty" enum:"lineage,new-package"`
+		AndroidLineageKeyIDs []string `json:"androidLineageKeyIds,omitempty" minItems:"0" maxItems:"32"`
+	}
+}
+
+func (s *serviceAPI) addSigningKey(ctx context.Context, in *serviceSigningKeyInput) (*serviceSigningKeyOutput, error) {
+	actor, err := s.actor(ctx, in.DeviceSecret, serviceManage)
+	if err != nil {
+		return nil, err
+	}
+	b := in.Body
+	b.Name = strings.TrimSpace(b.Name)
+	b.Fingerprint = strings.ToLower(strings.TrimSpace(b.Fingerprint))
+	b.FingerprintAlgorithm = strings.ToLower(strings.TrimSpace(b.FingerprintAlgorithm))
+	if b.Name == "" || len(b.Name) > 63 || b.Fingerprint == "" {
+		return nil, validationError("密钥名称和证书指纹不能为空", "body.name")
+	}
+	if b.FingerprintAlgorithm != "sha256" || len(b.Fingerprint) != 64 {
+		return nil, validationError("密钥证书指纹必须是 64 位 sha256", "body.fingerprint")
+	}
+	if b.ValidUntil == nil {
+		return nil, validationError("证书有效期不能为空", "body.validUntil")
+	}
+	if !b.ValidUntil.After(time.Now()) {
+		return nil, validationError("密钥有效期必须晚于当前时间", "body.validUntil")
+	}
+	if b.Kind != "apple" && b.NotarizationConfigured {
+		return nil, validationError("只有 Apple 密钥可以声明公证配置", "body.notarizationConfigured")
+	}
+	var out serviceSigningKeyOutput
+	err = s.write(ctx, "service.key.register", "登记提供端签名密钥元数据", func(tx pgx.Tx) (string, error) {
+		if err := lockServiceDevices(ctx, tx, actor.device); err != nil {
+			return "", err
+		}
+		key := &out.Body
+		err := tx.QueryRow(ctx, `INSERT INTO service_signing_keys(account_id,group_name,provider_id,name,kind,fingerprint_algorithm,fingerprint,valid_until,notarization_configured)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
+			RETURNING id::text,name,group_name,provider_id::text,kind,fingerprint,fingerprint_algorithm,valid_until,notarization_configured,created_at,revoked_at`,
+			actor.account, actor.group, actor.device, b.Name, b.Kind, b.FingerprintAlgorithm, b.Fingerprint, b.ValidUntil, b.NotarizationConfigured).
+			Scan(&key.ID, &key.Name, &key.Group, &key.ProviderID, &key.Kind, &key.Fingerprint, &key.FingerprintAlgorithm, &key.ValidUntil, &key.NotarizationConfigured, &key.CreatedAt, &key.RevokedAt)
+		return key.ID, err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+func (s *serviceAPI) inspectSigningKey(ctx context.Context, in *serviceSigningKeyPathInput) (*serviceSigningKeyOutput, error) {
+	actor, err := s.actor(ctx, in.DeviceSecret, serviceManage)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.pool.Query(ctx, `SELECT id::text,name,group_name,provider_id::text,kind,fingerprint,fingerprint_algorithm,valid_until,notarization_configured,created_at,revoked_at
+		FROM service_signing_keys WHERE account_id=$1 AND group_name=$2 AND id=$3`, actor.account, actor.group, in.ID)
+	if err != nil {
+		return nil, databaseError(err)
+	}
+	key, err := pgx.CollectOneRow(rows, pgx.RowToStructByPos[serviceSigningKey])
+	if isNoRows(err) {
+		return nil, notFoundError("密钥不存在或无权查看")
+	}
+	if err != nil {
+		return nil, databaseError(err)
+	}
+	return &serviceSigningKeyOutput{Body: key}, nil
+}
+
+func (s *serviceAPI) listSigningKeys(ctx context.Context, in *serviceDeviceInput) (*serviceSigningKeysOutput, error) {
+	actor, err := s.actor(ctx, in.DeviceSecret, serviceManage)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.pool.Query(ctx, `SELECT id::text,name,group_name,provider_id::text,kind,fingerprint,fingerprint_algorithm,valid_until,notarization_configured,created_at,revoked_at
+		FROM service_signing_keys WHERE account_id=$1 AND group_name=$2 ORDER BY created_at DESC,id`, actor.account, actor.group)
+	if err != nil {
+		return nil, databaseError(err)
+	}
+	out := new(serviceSigningKeysOutput)
+	out.Body.Items, err = pgx.CollectRows(rows, pgx.RowToStructByPos[serviceSigningKey])
+	if err != nil {
+		return nil, databaseError(err)
+	}
+	return out, nil
+}
+
+func (s *serviceAPI) revokeSigningKey(ctx context.Context, in *serviceSigningKeyPathInput) (*serviceOK, error) {
+	actor, err := s.actor(ctx, in.DeviceSecret, serviceManage)
+	if err != nil {
+		return nil, err
+	}
+	err = s.write(ctx, "service.key.revoke", "撤销提供端签名密钥", func(tx pgx.Tx) (string, error) {
+		var providerID string
+		if err := tx.QueryRow(ctx, `SELECT provider_id::text FROM service_signing_keys
+			WHERE id=$1 AND account_id=$2 AND group_name=$3 AND revoked_at IS NULL`, in.ID, actor.account, actor.group).Scan(&providerID); err != nil {
+			return "", err
+		}
+		if providerID != actor.device {
+			return "", serviceDenied()
+		}
+		var lockedDevice string
+		if err := tx.QueryRow(ctx, `SELECT id::text FROM service_devices WHERE id=$1 AND revoked_at IS NULL FOR UPDATE`, providerID).Scan(&lockedDevice); err != nil {
+			return "", err
+		}
+		var keyID string
+		if err := tx.QueryRow(ctx, `SELECT id::text FROM service_signing_keys
+			WHERE id=$1 AND account_id=$2 AND group_name=$3 AND provider_id=$4 AND revoked_at IS NULL FOR UPDATE`,
+			in.ID, actor.account, actor.group, providerID).Scan(&keyID); err != nil {
+			return "", err
+		}
+		var serviceID string
+		err := tx.QueryRow(ctx, `SELECT id::text FROM private_services
+			WHERE (signing_key_id=$1 OR lineage_root_id=$1 OR $1=ANY(lineage_key_ids)) AND removed_at IS NULL LIMIT 1`, in.ID).Scan(&serviceID)
+		if err == nil {
+			return "", conflictError("密钥仍被活动签名服务引用，请先轮换或停用服务")
+		}
+		if !isNoRows(err) {
+			return "", err
+		}
+		_, err = tx.Exec(ctx, `UPDATE service_signing_keys SET revoked_at=now() WHERE id=$1 AND revoked_at IS NULL`, in.ID)
+		return in.ID, err
+	})
+	if err != nil {
+		return nil, s.serviceWriteError("revoke signing key", err)
+	}
+	return &serviceOK{Body: struct {
+		OK bool `json:"ok"`
+	}{OK: true}}, nil
+}
+
+func (s *serviceAPI) rotateServiceKey(ctx context.Context, in *serviceSigningKeyRotateInput) (*serviceOK, error) {
+	actor, err := s.actor(ctx, in.DeviceSecret, serviceManage)
+	if err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(in.Body.SigningKeyID) == "" {
+		return nil, validationError("signingKeyId 不能为空", "body.signingKeyId")
+	}
+	if strings.TrimSpace(in.Body.PreviousKeyID) == "" {
+		return nil, validationError("previousKeyId 不能为空", "body.previousKeyId")
+	}
+	err = s.writeWithAuditMeta(ctx, "service.key.rotate", "轮换服务签名密钥", map[string]any{
+		"serviceId": in.ID, "previousKeyId": in.Body.PreviousKeyID, "signingKeyId": in.Body.SigningKeyID,
+		"androidRotationMode": in.Body.AndroidRotationMode,
+	}, func(tx pgx.Tx) (string, error) {
+		if err := lockServiceDevices(ctx, tx, actor.device); err != nil {
+			return "", err
+		}
+		var preset string
+		var oldKeyID, lineageRootID *string
+		var lineageKeyIDs []string
+		if err := tx.QueryRow(ctx, `SELECT preset,signing_key_id::text,lineage_root_id::text,lineage_key_ids::text[] FROM private_services
+			WHERE id=$1 AND provider_id=$2 AND removed_at IS NULL FOR UPDATE`, in.ID, actor.device).Scan(&preset, &oldKeyID, &lineageRootID, &lineageKeyIDs); err != nil {
+			return "", err
+		}
+		if preset == "command" {
+			return "", validationError("command 服务没有签名密钥", "path.id")
+		}
+		if preset == "android-sign" && in.Body.AndroidRotationMode != "lineage" && in.Body.AndroidRotationMode != "new-package" {
+			return "", validationError("Android 密钥轮换必须明确选择 lineage 或新包身份", "body.androidRotationMode")
+		}
+		if preset != "android-sign" && in.Body.AndroidRotationMode != "" {
+			return "", validationError("androidRotationMode 只适用于 Android 签名服务", "body.androidRotationMode")
+		}
+		if (preset != "android-sign" || in.Body.AndroidRotationMode != "lineage") && len(in.Body.AndroidLineageKeyIDs) > 0 {
+			return "", validationError("androidLineageKeyIds 只适用于 lineage 轮换", "body.androidLineageKeyIds")
+		}
+		for _, keyID := range in.Body.AndroidLineageKeyIDs {
+			if !uuidPattern.MatchString(keyID) {
+				return "", validationError("Android lineage key ID 必须是 UUID", "body.androidLineageKeyIds")
+			}
+		}
+		if oldKeyID == nil || !strings.EqualFold(*oldKeyID, in.Body.PreviousKeyID) {
+			return "", conflictError("服务当前密钥与 previousKeyId 不一致，请重新检查轮换目标")
+		}
+		var jobs int
+		if err := tx.QueryRow(ctx, `SELECT count(*) FROM service_jobs WHERE service_id=$1 AND finished_at IS NULL`, in.ID).Scan(&jobs); err != nil {
+			return "", err
+		}
+		if jobs != 0 {
+			return "", conflictError("服务仍有未完成任务，请完成或取消后再轮换密钥")
+		}
+		if err := validateServiceSigningKey(ctx, tx, actor, preset, in.Body.SigningKeyID); err != nil {
+			return "", err
+		}
+		if strings.EqualFold(*oldKeyID, in.Body.SigningKeyID) {
+			return "", conflictError("服务已经绑定该密钥")
+		}
+		if preset == "android-sign" && in.Body.AndroidRotationMode == "lineage" {
+			if lineageRootID == nil {
+				lineageRootID = oldKeyID
+			}
+			ids := in.Body.AndroidLineageKeyIDs
+			if lineageRootID == nil || len(ids) == 0 || len(ids) > 32 || !strings.EqualFold(ids[0], *lineageRootID) || !strings.EqualFold(ids[len(ids)-1], *oldKeyID) || strings.EqualFold(ids[len(ids)-1], in.Body.SigningKeyID) {
+				return "", validationError("Android signing lineage 必须保留不同的初始签名密钥", "body.signingKeyId")
+			}
+			seen := make(map[string]bool, len(ids))
+			for _, id := range ids {
+				if seen[strings.ToLower(id)] || strings.EqualFold(id, in.Body.SigningKeyID) {
+					return "", validationError("Android lineage key IDs 必须唯一且不能包含新密钥", "body.androidLineageKeyIds")
+				}
+				seen[strings.ToLower(id)] = true
+				if err := validateServiceSigningKey(ctx, tx, actor, preset, id); err != nil {
+					return "", err
+				}
+			}
+			if len(lineageKeyIDs) > 0 {
+				if len(ids) != len(lineageKeyIDs)+1 {
+					return "", conflictError("Android signing lineage 必须保留此前全部版本")
+				}
+				for i := range lineageKeyIDs {
+					if !strings.EqualFold(ids[i], lineageKeyIDs[i]) {
+						return "", conflictError("Android signing lineage 与当前版本历史不一致")
+					}
+				}
+			} else if len(ids) != 1 || !strings.EqualFold(ids[0], *oldKeyID) {
+				return "", conflictError("首次 Android lineage 轮换必须从当前密钥建立完整历史")
+			}
+			lineageKeyIDs = append([]string(nil), ids...)
+		} else {
+			lineageRootID = nil
+			lineageKeyIDs = []string{}
+		}
+		_, err := tx.Exec(ctx, `UPDATE private_services SET signing_key_id=$2,lineage_root_id=$3,lineage_key_ids=$4 WHERE id=$1 AND removed_at IS NULL`, in.ID, in.Body.SigningKeyID, lineageRootID, lineageKeyIDs)
+		return in.ID, err
+	})
+	if err != nil {
+		return nil, s.serviceWriteError("rotate service signing key", err)
+	}
+	return &serviceOK{Body: struct {
+		OK bool `json:"ok"`
+	}{OK: true}}, nil
+}
+
+func validateServiceSigningKey(ctx context.Context, tx pgx.Tx, actor serviceActor, preset, keyID string) error {
+	var kind string
+	var notarizationConfigured bool
+	err := tx.QueryRow(ctx, `SELECT kind,notarization_configured FROM service_signing_keys
+		WHERE id=$1 AND account_id=$2 AND group_name=$3 AND provider_id=$4 AND revoked_at IS NULL AND valid_until>now() FOR SHARE`,
+		keyID, actor.account, actor.group, actor.device).Scan(&kind, &notarizationConfigured)
+	if err != nil {
+		if isNoRows(err) {
+			return validationError("签名密钥不属于当前提供端、已撤销或已过期", "body.signingKeyId")
+		}
+		return err
+	}
+	if (preset == "android-sign" && kind != "android") || ((preset == "apple-sign" || preset == "apple-notarize") && kind != "apple") {
+		return validationError("签名密钥类型与服务预设不匹配", "body.signingKeyId")
+	}
+	if preset == "apple-notarize" && !notarizationConfigured {
+		return validationError("Apple 密钥未配置提供端本地公证凭据", "body.signingKeyId")
+	}
+	return nil
+}

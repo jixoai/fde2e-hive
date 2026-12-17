@@ -126,6 +126,8 @@ const SCOPE_LABELS: Record<string, { title: string; description: string }> = {
   "mail:admin": { title: "邮箱控制面", description: "管理员：邮箱与别名管理、密码重置" },
   "tunnels:read": { title: "查看隧道", description: "列出与查看隧道" },
   "tunnels:write": { title: "管理隧道", description: "创建与吊销隧道" },
+  "services:use": { title: "调用内部服务", description: "用已绑定设备调用服务并领取结果" },
+  "services:manage": { title: "管理设备、服务与签名密钥", description: "绑定或撤销设备、注册服务并管理提供端签名密钥" },
   "turn:read": { title: "TURN 凭证", description: "领取 WebRTC 临时凭证" },
   "tokens:read": { title: "查看令牌", description: "列出本人 API 令牌" },
   "tokens:write": { title: "管理令牌", description: "创建与吊销 API 令牌" },

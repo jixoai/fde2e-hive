@@ -1,0 +1,993 @@
+package httpapi_test
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/url"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/coder/websocket"
+	"github.com/jixoai/fde2e-hive/server/internal/httpapi"
+)
+
+func TestPrivateServicesDeviceRegistryAndJobIsolation(t *testing.T) {
+	pool := requireSecurityDatabase(t)
+	env := newTestEnv(t, pool, func(cfg *httpapi.Config) { cfg.AuthSecret = strings.Repeat("x", 32) })
+	suffix := randomSuffix(t)
+	password := "private services " + suffix + " 123"
+	username := "svc" + suffix
+	seedAccount(t, pool, accountSeed{Username: username, Password: password})
+	loginOK(t, env, username, password)
+
+	bind := func(name string) (id, secret string) {
+		t.Helper()
+		res := env.do(t, http.MethodPost, "/api/devices", mustJSON(t, map[string]any{
+			"name": name, "group": "default",
+		}), nil)
+		if res.status != http.StatusOK {
+			t.Fatalf("bind %s status = %d, body %s", name, res.status, res.body)
+		}
+		body := decode(t, res.body)
+		device, ok := body["device"].(map[string]any)
+		if !ok {
+			t.Fatalf("bind %s missing device object: %s", name, res.body)
+		}
+		id, _ = device["id"].(string)
+		secret, _ = body["secret"].(string)
+		if id == "" || secret == "" {
+			t.Fatalf("bind %s missing id or one-time secret: %s", name, res.body)
+		}
+		return id, secret
+	}
+
+	_, providerSecret := bind("provider-" + suffix)
+	callerID, callerSecret := bind("caller-" + suffix)
+	_, otherCallerSecret := bind("other-" + suffix)
+
+	devices := env.do(t, http.MethodGet, "/api/devices", "", nil)
+	if devices.status != http.StatusOK {
+		t.Fatalf("device list status = %d, body %s", devices.status, devices.body)
+	}
+	if strings.Contains(string(devices.body), providerSecret) || strings.Contains(string(devices.body), callerSecret) || strings.Contains(string(devices.body), otherCallerSecret) {
+		t.Fatalf("device list leaked one-time credentials: %s", devices.body)
+	}
+	listedDevices := findItems(t, devices.body, "items")
+	if len(listedDevices) < 3 {
+		t.Fatalf("listed %d devices, want the three just bound: %s", len(listedDevices), devices.body)
+	}
+
+	serviceResponse := env.do(t, http.MethodPost, "/api/services", mustJSON(t, map[string]any{
+		"name":           "signing-" + suffix,
+		"group":          "default",
+		"preset":         "command",
+		"allowedDevices": []string{callerID},
+	}), map[string]string{"X-Hive-Device": providerSecret})
+	if serviceResponse.status != http.StatusOK {
+		t.Fatalf("register service status = %d, body %s", serviceResponse.status, serviceResponse.body)
+	}
+	service := decode(t, serviceResponse.body)
+	serviceID, _ := service["id"].(string)
+	if serviceID == "" {
+		t.Fatalf("registered service missing id: %s", serviceResponse.body)
+	}
+
+	callerServices := env.do(t, http.MethodGet, "/api/services", "", map[string]string{"X-Hive-Device": callerSecret})
+	if callerServices.status != http.StatusOK {
+		t.Fatalf("authorized caller service list status = %d, body %s", callerServices.status, callerServices.body)
+	}
+	items := findItems(t, callerServices.body, "items")
+	if len(items) != 1 || items[0]["id"] != serviceID || items[0]["name"] != service["name"] {
+		t.Fatalf("authorized caller services = %v, want registered service %s", items, serviceID)
+	}
+	if _, leaked := items[0]["command"]; leaked {
+		t.Fatalf("service discovery exposed a local command: %v", items[0])
+	}
+	if _, leaked := items[0]["secret"]; leaked {
+		t.Fatalf("service discovery exposed a device credential: %v", items[0])
+	}
+
+	input := []byte("artifact bytes remain outside the control plane")
+	inputHash := sha256HexOf(string(input))
+	jobResponse := env.do(t, http.MethodPost, "/api/service-jobs", mustJSON(t, map[string]any{
+		"serviceId": serviceID, "inputBytes": len(input), "inputSha256": inputHash,
+	}), map[string]string{"X-Hive-Device": callerSecret})
+	if jobResponse.status != http.StatusOK {
+		t.Fatalf("create job status = %d, body %s", jobResponse.status, jobResponse.body)
+	}
+	jobBody := decode(t, jobResponse.body)
+	job, ok := jobBody["job"].(map[string]any)
+	if !ok {
+		t.Fatalf("create job missing job object: %s", jobResponse.body)
+	}
+	jobID, _ := job["id"].(string)
+	transferID, _ := jobBody["uploadTransferId"].(string)
+	if jobID == "" || transferID == "" || job["state"] != "uploading" {
+		t.Fatalf("created job = %v, transfer = %q", job, transferID)
+	}
+	if strings.Contains(string(jobResponse.body), string(input)) {
+		t.Fatalf("job control-plane response leaked artifact bytes: %s", jobResponse.body)
+	}
+
+	otherStatus := env.do(t, http.MethodGet, "/api/service-jobs/"+jobID, "", map[string]string{"X-Hive-Device": otherCallerSecret})
+	if otherStatus.status != http.StatusNotFound {
+		t.Errorf("another device status = %d, want 404 (body %s)", otherStatus.status, otherStatus.body)
+	}
+
+	acceptedTooEarly := env.do(t, http.MethodPost, "/api/service-jobs/"+jobID+"/report", mustJSON(t, map[string]any{
+		"action": "accepted", "inputBytes": len(input), "inputSha256": inputHash, "leaseToken": "not-the-provider-lease",
+	}), map[string]string{"X-Hive-Device": providerSecret})
+	if acceptedTooEarly.status != http.StatusConflict {
+		t.Errorf("provider accepted before upload completion = %d, want 409 (body %s)", acceptedTooEarly.status, acceptedTooEarly.body)
+	}
+
+	revoked := env.do(t, http.MethodDelete, "/api/devices/"+callerID, "", nil)
+	if revoked.status != http.StatusOK {
+		t.Fatalf("revoke caller device status = %d, body %s", revoked.status, revoked.body)
+	}
+	denied := env.do(t, http.MethodGet, "/api/services", "", map[string]string{"X-Hive-Device": callerSecret})
+	if denied.status != http.StatusForbidden {
+		t.Errorf("revoked caller service list = %d, want 403 (body %s)", denied.status, denied.body)
+	}
+
+}
+
+func TestPrivateServiceNoInputExecutionAndWebSocketResultRoundTrip(t *testing.T) {
+	pool := requireSecurityDatabase(t)
+	env := newTestEnv(t, pool, func(cfg *httpapi.Config) { cfg.AuthSecret = strings.Repeat("x", 32) })
+	suffix := randomSuffix(t)
+	password := "private service no-input " + suffix + " 123"
+	username := "nsi" + suffix
+	seedAccount(t, pool, accountSeed{Username: username, Password: password})
+	loginOK(t, env, username, password)
+
+	bind := func(name string) (string, string) {
+		t.Helper()
+		res := env.do(t, http.MethodPost, "/api/devices", mustJSON(t, map[string]any{"name": name, "group": "default"}), nil)
+		if res.status != http.StatusOK {
+			t.Fatalf("bind %s status = %d, body %s", name, res.status, res.body)
+		}
+		response := decode(t, res.body)
+		device := response["device"].(map[string]any)
+		return device["id"].(string), response["secret"].(string)
+	}
+	_, providerSecret := bind("provider-" + suffix)
+	callerID, callerSecret := bind("caller-" + suffix)
+	followupID, followupSecret := bind("followup-" + suffix)
+	_, unauthorizedSecret := bind("unauthorized-" + suffix)
+	serviceRes := env.do(t, http.MethodPost, "/api/services", mustJSON(t, map[string]any{
+		"name": "argv-" + suffix, "group": "default", "preset": "command", "allowedDevices": []string{callerID, followupID},
+	}), map[string]string{"X-Hive-Device": providerSecret})
+	if serviceRes.status != http.StatusOK {
+		t.Fatalf("register service status = %d, body %s", serviceRes.status, serviceRes.body)
+	}
+	serviceID := decode(t, serviceRes.body)["id"].(string)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	providerConn := dialPrivateServiceTestWS(t, ctx, env, "/api/services/listen", providerSecret)
+	defer providerConn.CloseNow()
+
+	args := []string{"--repository", "owner/project with spaces", ";$(touch /tmp/hive-should-not-expand)"}
+	const emptyHash = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+	createRes := env.do(t, http.MethodPost, "/api/service-jobs", mustJSON(t, map[string]any{
+		"serviceId": serviceID, "inputBytes": 0, "inputSha256": emptyHash, "inputFormat": "bin", "inputPresent": false, "args": args,
+	}), map[string]string{"X-Hive-Device": callerSecret})
+	if createRes.status != http.StatusOK {
+		t.Fatalf("create no-input service job status = %d, body %s", createRes.status, createRes.body)
+	}
+	created := decode(t, createRes.body)
+	job := created["job"].(map[string]any)
+	jobID := job["id"].(string)
+	followupStatus := env.do(t, http.MethodGet, "/api/service-jobs/"+jobID, "", map[string]string{"X-Hive-Device": followupSecret})
+	if followupStatus.status != http.StatusOK {
+		t.Fatalf("authorized follow-up device status = %d, body %s", followupStatus.status, followupStatus.body)
+	}
+	unauthorizedStatus := env.do(t, http.MethodGet, "/api/service-jobs/"+jobID, "", map[string]string{"X-Hive-Device": unauthorizedSecret})
+	if unauthorizedStatus.status != http.StatusNotFound {
+		t.Fatalf("unauthorized follow-up device status = %d, want 404, body %s", unauthorizedStatus.status, unauthorizedStatus.body)
+	}
+	if _, exists := created["uploadTransferId"]; exists {
+		t.Fatalf("no-input request created a fake upload transfer: %s", createRes.body)
+	}
+	if job["inputPresent"] != false || job["inputBytes"] != float64(0) || job["inputSha256"] != emptyHash {
+		t.Fatalf("no-input job metadata = %v", job)
+	}
+	if got := countRows(t, pool, `SELECT count(*) FROM service_transfers WHERE job_id=$1 AND direction='upload'`, jobID); got != 0 {
+		t.Fatalf("no-input job recorded %d upload transfers, want 0", got)
+	}
+	statusRes := env.do(t, http.MethodGet, "/api/service-jobs/"+jobID, "", map[string]string{"X-Hive-Device": callerSecret})
+	if statusRes.status != http.StatusOK {
+		t.Fatalf("query no-input job status = %d, body %s", statusRes.status, statusRes.body)
+	}
+	statusBody := decode(t, statusRes.body)
+	statusJob, ok := statusBody["job"].(map[string]any)
+	if !ok {
+		statusJob = statusBody
+	}
+	if statusJob["inputPresent"] != false || statusJob["inputBytes"] != float64(0) {
+		t.Fatalf("no-input status metadata = %v", statusJob)
+	}
+	var encryptedArgs []byte
+	if err := pool.QueryRow(context.Background(), `SELECT input_args_enc FROM service_jobs WHERE id=$1`, jobID).Scan(&encryptedArgs); err != nil {
+		t.Fatal(err)
+	}
+	for _, argument := range args {
+		if strings.Contains(string(encryptedArgs), argument) {
+			t.Fatalf("argv %q appears in stored ciphertext", argument)
+		}
+	}
+
+	_, eventData, err := providerConn.Read(ctx)
+	if err != nil {
+		t.Fatalf("read provider job: %v", err)
+	}
+	var event struct {
+		Type         string   `json:"type"`
+		JobID        string   `json:"jobId"`
+		TransferID   string   `json:"transferId"`
+		InputPresent bool     `json:"inputPresent"`
+		InputBytes   int64    `json:"inputBytes"`
+		InputSHA256  string   `json:"inputSha256"`
+		Args         []string `json:"args"`
+		LeaseToken   string   `json:"leaseToken"`
+	}
+	if err := json.Unmarshal(eventData, &event); err != nil {
+		t.Fatalf("decode provider event: %v", err)
+	}
+	if event.Type != "job" || event.JobID != jobID || event.TransferID != "" || event.InputPresent || event.InputBytes != 0 || event.InputSHA256 != emptyHash || event.LeaseToken == "" || strings.Join(event.Args, "\x00") != strings.Join(args, "\x00") {
+		t.Fatalf("provider received invalid no-input event: %+v", event)
+	}
+	acceptedRes := env.do(t, http.MethodPost, "/api/service-jobs/"+jobID+"/report", mustJSON(t, map[string]any{
+		"action": "accepted", "inputBytes": 0, "inputSha256": emptyHash, "leaseToken": event.LeaseToken,
+	}), map[string]string{"X-Hive-Device": providerSecret})
+	if acceptedRes.status != http.StatusOK {
+		t.Fatalf("provider accept no-input task status = %d, body %s", acceptedRes.status, acceptedRes.body)
+	}
+
+	output := []byte("local stdout result")
+	outputHash := sha256HexOf(string(output))
+	succeededRes := env.do(t, http.MethodPost, "/api/service-jobs/"+jobID+"/report", mustJSON(t, map[string]any{
+		"action": "succeeded", "inputBytes": 0, "inputSha256": emptyHash,
+		"outputBytes": len(output), "outputSha256": outputHash, "leaseToken": event.LeaseToken,
+	}), map[string]string{"X-Hive-Device": providerSecret})
+	if succeededRes.status != http.StatusOK {
+		t.Fatalf("provider complete no-input task status = %d, body %s", succeededRes.status, succeededRes.body)
+	}
+	unauthorizedFetch := env.do(t, http.MethodPost, "/api/service-jobs/"+jobID+"/downloads", "{}", map[string]string{"X-Hive-Device": unauthorizedSecret})
+	if unauthorizedFetch.status != http.StatusNotFound {
+		t.Fatalf("unauthorized follow-up device fetch = %d, want 404, body %s", unauthorizedFetch.status, unauthorizedFetch.body)
+	}
+	followupFetchRes := env.do(t, http.MethodPost, "/api/service-jobs/"+jobID+"/downloads", "{}", map[string]string{"X-Hive-Device": followupSecret})
+	if followupFetchRes.status != http.StatusOK {
+		t.Fatalf("authorized follow-up device fetch = %d, body %s", followupFetchRes.status, followupFetchRes.body)
+	}
+	followupTransferID := decode(t, followupFetchRes.body)["downloadTransferId"].(string)
+	if got := countRows(t, pool, `SELECT count(*) FROM service_transfers WHERE id=$1 AND requester_id=$2`, followupTransferID, followupID); got != 1 {
+		t.Fatalf("follow-up download transfer requester rows = %d, want 1", got)
+	}
+	wrongTransferDevice := env.do(t, http.MethodGet, "/api/service-transfers/"+url.PathEscape(followupTransferID)+"?side=caller", "", map[string]string{"X-Hive-Device": callerSecret})
+	if wrongTransferDevice.status != http.StatusNotFound {
+		t.Fatalf("different authorized device joined another device's transfer = %d, want 404, body %s", wrongTransferDevice.status, wrongTransferDevice.body)
+	}
+	_, followupDownloadEvent, err := providerConn.Read(ctx)
+	if err != nil {
+		t.Fatalf("read follow-up provider download event: %v", err)
+	}
+	var followupEvent struct {
+		Type       string `json:"type"`
+		JobID      string `json:"jobId"`
+		TransferID string `json:"transferId"`
+	}
+	if err := json.Unmarshal(followupDownloadEvent, &followupEvent); err != nil {
+		t.Fatal(err)
+	}
+	if followupEvent.Type != "download" || followupEvent.JobID != jobID || followupEvent.TransferID != followupTransferID {
+		t.Fatalf("follow-up provider download event = %+v", followupEvent)
+	}
+	providerFollowup := dialPrivateServiceTestWS(t, ctx, env, "/api/service-transfers/"+url.PathEscape(followupTransferID)+"?side=provider&transport=ws", providerSecret)
+	defer providerFollowup.CloseNow()
+	callerFollowup := dialPrivateServiceTestWS(t, ctx, env, "/api/service-transfers/"+url.PathEscape(followupTransferID)+"?side=caller&transport=ws", followupSecret)
+	defer callerFollowup.CloseNow()
+	if err := providerFollowup.Write(ctx, websocket.MessageBinary, output); err != nil {
+		t.Fatalf("send follow-up result bytes: %v", err)
+	}
+	if err := providerFollowup.Close(websocket.StatusNormalClosure, "complete"); err != nil {
+		t.Fatalf("finish follow-up result transfer: %v", err)
+	}
+	if typ, received, err := callerFollowup.Read(ctx); err != nil || typ != websocket.MessageBinary || string(received) != string(output) {
+		t.Fatalf("follow-up received result type=%v payload=%q error=%v", typ, received, err)
+	}
+	if _, _, err := callerFollowup.Read(ctx); err == nil || websocket.CloseStatus(err) != websocket.StatusNormalClosure {
+		t.Fatalf("follow-up relay did not close normally after integrity verification: %v", err)
+	}
+
+	fetchRes := env.do(t, http.MethodPost, "/api/service-jobs/"+jobID+"/downloads", "{}", map[string]string{"X-Hive-Device": callerSecret})
+	if fetchRes.status != http.StatusOK {
+		t.Fatalf("request result download status = %d, body %s", fetchRes.status, fetchRes.body)
+	}
+	fetch := decode(t, fetchRes.body)
+	transferID := fetch["downloadTransferId"].(string)
+	_, downloadEventData, err := providerConn.Read(ctx)
+	if err != nil {
+		t.Fatalf("read provider download event: %v", err)
+	}
+	var downloadEvent struct {
+		Type       string `json:"type"`
+		JobID      string `json:"jobId"`
+		TransferID string `json:"transferId"`
+	}
+	if err := json.Unmarshal(downloadEventData, &downloadEvent); err != nil {
+		t.Fatal(err)
+	}
+	if downloadEvent.Type != "download" || downloadEvent.JobID != jobID || downloadEvent.TransferID != transferID {
+		t.Fatalf("provider download event = %+v", downloadEvent)
+	}
+	providerTransfer := dialPrivateServiceTestWS(t, ctx, env, "/api/service-transfers/"+url.PathEscape(transferID)+"?side=provider&transport=ws", providerSecret)
+	defer providerTransfer.CloseNow()
+	callerTransfer := dialPrivateServiceTestWS(t, ctx, env, "/api/service-transfers/"+url.PathEscape(transferID)+"?side=caller&transport=ws", callerSecret)
+	defer callerTransfer.CloseNow()
+	if err := providerTransfer.Write(ctx, websocket.MessageBinary, output); err != nil {
+		t.Fatalf("send result bytes: %v", err)
+	}
+	if err := providerTransfer.Close(websocket.StatusNormalClosure, "complete"); err != nil {
+		t.Fatalf("finish result transfer: %v", err)
+	}
+	typ, received, err := callerTransfer.Read(ctx)
+	if err != nil || typ != websocket.MessageBinary || string(received) != string(output) {
+		t.Fatalf("received result frame type=%v payload=%q error=%v", typ, received, err)
+	}
+	if _, _, err := callerTransfer.Read(ctx); err == nil || websocket.CloseStatus(err) != websocket.StatusNormalClosure {
+		t.Fatalf("result relay did not close normally after integrity verification: %v", err)
+	}
+	if got := countRows(t, pool, `SELECT count(*) FROM service_transfers WHERE id=$1 AND direction='download' AND transport='ws' AND transferred_bytes=$2 AND completed_at IS NOT NULL`, transferID, len(output)); got != 1 {
+		t.Fatalf("completed metered download rows = %d, want 1", got)
+	}
+
+	// A second authorized result claim negotiates P2P. The server sees only
+	// signaling and matching endpoint completion reports, while relay bytes stay
+	// zero. The separate CLI Pion test covers the actual local DataChannel.
+	fetchP2PRes := env.do(t, http.MethodPost, "/api/service-jobs/"+jobID+"/downloads", "{}", map[string]string{"X-Hive-Device": followupSecret})
+	if fetchP2PRes.status != http.StatusOK {
+		t.Fatalf("request P2P result download status = %d, body %s", fetchP2PRes.status, fetchP2PRes.body)
+	}
+	p2pTransferID := decode(t, fetchP2PRes.body)["downloadTransferId"].(string)
+	if _, _, err := providerConn.Read(ctx); err != nil {
+		t.Fatalf("read second provider download event: %v", err)
+	}
+	providerP2P := dialPrivateServiceTestWS(t, ctx, env, "/api/service-transfers/"+url.PathEscape(p2pTransferID)+"?side=provider&transport=p2p", providerSecret)
+	defer providerP2P.CloseNow()
+	callerP2P := dialPrivateServiceTestWS(t, ctx, env, "/api/service-transfers/"+url.PathEscape(p2pTransferID)+"?side=caller&transport=p2p", followupSecret)
+	defer callerP2P.CloseNow()
+	readSignal := func(conn *websocket.Conn, wantType string) map[string]any {
+		t.Helper()
+		frameType, data, readErr := conn.Read(ctx)
+		if readErr != nil || frameType != websocket.MessageText {
+			t.Fatalf("read P2P %s frame type=%v error=%v", wantType, frameType, readErr)
+		}
+		var frame map[string]any
+		if err := json.Unmarshal(data, &frame); err != nil {
+			t.Fatalf("decode P2P signaling frame: %v", err)
+		}
+		if frame["type"] != wantType {
+			t.Fatalf("P2P frame = %v, want type %q", frame, wantType)
+		}
+		return frame
+	}
+	readSignal(providerP2P, "p2p_config")
+	readSignal(callerP2P, "p2p_config")
+	readyFrame := []byte(`{"type":"p2p_ready"}`)
+	if err := callerP2P.Write(ctx, websocket.MessageText, readyFrame); err != nil {
+		t.Fatal(err)
+	}
+	if err := providerP2P.Write(ctx, websocket.MessageText, readyFrame); err != nil {
+		t.Fatal(err)
+	}
+	readSignal(providerP2P, "p2p_ready")
+	readSignal(callerP2P, "p2p_ready")
+	if err := callerP2P.Write(ctx, websocket.MessageText, []byte(`{"type":"p2p_signal","kind":"offer","data":"offer-sdp"}`)); err != nil {
+		t.Fatal(err)
+	}
+	if got := readSignal(providerP2P, "p2p_signal"); got["data"] != "offer-sdp" {
+		t.Fatalf("relayed offer = %v", got)
+	}
+	if err := providerP2P.Write(ctx, websocket.MessageText, []byte(`{"type":"p2p_signal","kind":"answer","data":"answer-sdp"}`)); err != nil {
+		t.Fatal(err)
+	}
+	if got := readSignal(callerP2P, "p2p_signal"); got["data"] != "answer-sdp" {
+		t.Fatalf("relayed answer = %v", got)
+	}
+	completeFrame, _ := json.Marshal(map[string]any{"type": "p2p_complete", "bytes": len(output), "sha256": outputHash})
+	if err := callerP2P.Write(ctx, websocket.MessageText, completeFrame); err != nil {
+		t.Fatal(err)
+	}
+	if err := providerP2P.Write(ctx, websocket.MessageText, completeFrame); err != nil {
+		t.Fatal(err)
+	}
+	readSignal(providerP2P, "p2p_committed")
+	readSignal(callerP2P, "p2p_committed")
+	if got := countRows(t, pool, `SELECT count(*) FROM service_transfers WHERE id=$1 AND direction='download' AND transport='p2p' AND relayed_bytes=0 AND transferred_bytes=$2 AND completed_at IS NOT NULL`, p2pTransferID, len(output)); got != 1 {
+		t.Fatalf("P2P completion report rows = %d, want 1", got)
+	}
+
+	fetchRemoveRes := env.do(t, http.MethodPost, "/api/service-jobs/"+jobID+"/downloads", "{}", map[string]string{"X-Hive-Device": callerSecret})
+	if fetchRemoveRes.status != http.StatusOK {
+		t.Fatalf("request removal-check download status = %d, body %s", fetchRemoveRes.status, fetchRemoveRes.body)
+	}
+	removeTransferID := decode(t, fetchRemoveRes.body)["downloadTransferId"].(string)
+	if _, _, err := providerConn.Read(ctx); err != nil {
+		t.Fatalf("read service-removal provider event: %v", err)
+	}
+	providerRemoval := dialPrivateServiceTestWS(t, ctx, env, "/api/service-transfers/"+url.PathEscape(removeTransferID)+"?side=provider&transport=p2p", providerSecret)
+	defer providerRemoval.CloseNow()
+	callerRemoval := dialPrivateServiceTestWS(t, ctx, env, "/api/service-transfers/"+url.PathEscape(removeTransferID)+"?side=caller&transport=p2p", callerSecret)
+	defer callerRemoval.CloseNow()
+	for _, conn := range []*websocket.Conn{providerRemoval, callerRemoval} {
+		typ, frame, readErr := conn.Read(ctx)
+		if readErr != nil || typ != websocket.MessageText || !bytes.Contains(frame, []byte(`"type":"p2p_config"`)) {
+			t.Fatalf("read P2P config before service removal: type=%v frame=%s error=%v", typ, frame, readErr)
+		}
+	}
+	removeService := env.do(t, http.MethodDelete, "/api/services/"+url.PathEscape(serviceID), "", map[string]string{"X-Hive-Device": providerSecret})
+	if removeService.status != http.StatusOK {
+		t.Fatalf("remove service during output transfer status = %d, body %s", removeService.status, removeService.body)
+	}
+	for _, conn := range []*websocket.Conn{providerRemoval, callerRemoval} {
+		closed := false
+		for !closed {
+			typ, frame, err := conn.Read(ctx)
+			if err != nil {
+				closed = true
+				continue
+			}
+			if typ != websocket.MessageText || !bytes.Contains(frame, []byte(`"type":"p2p_fallback"`)) {
+				t.Fatalf("unexpected P2P application signaling after service removal: %s", frame)
+			}
+		}
+	}
+	if got := countRows(t, pool, `SELECT count(*) FROM service_transfers WHERE id=$1 AND completed_at IS NOT NULL`, removeTransferID); got != 0 {
+		t.Fatalf("removed service P2P transfer completed %d times", got)
+	}
+
+}
+
+func TestPrivateServiceUploadReadyEventRetainsInputMetadataAndArgs(t *testing.T) {
+	pool := requireSecurityDatabase(t)
+	env := newTestEnv(t, pool, func(cfg *httpapi.Config) { cfg.AuthSecret = strings.Repeat("x", 32) })
+	suffix := randomSuffix(t)
+	password := "upload event " + suffix + " 123"
+	username := "up" + suffix
+	seedAccount(t, pool, accountSeed{Username: username, Password: password})
+	loginOK(t, env, username, password)
+	bind := func(name string) (string, string) {
+		t.Helper()
+		response := env.do(t, http.MethodPost, "/api/devices", mustJSON(t, map[string]any{"name": name, "group": "default"}), nil)
+		if response.status != http.StatusOK {
+			t.Fatalf("bind device status=%d body=%s", response.status, response.body)
+		}
+		body := decode(t, response.body)
+		device := body["device"].(map[string]any)
+		return device["id"].(string), body["secret"].(string)
+	}
+	_, providerSecret := bind("provider-" + suffix)
+	callerID, callerSecret := bind("caller-" + suffix)
+	serviceResponse := env.do(t, http.MethodPost, "/api/services", mustJSON(t, map[string]any{
+		"name": "upload-" + suffix, "group": "default", "preset": "command", "allowedDevices": []string{callerID},
+	}), map[string]string{"X-Hive-Device": providerSecret})
+	if serviceResponse.status != http.StatusOK {
+		t.Fatalf("register service status=%d body=%s", serviceResponse.status, serviceResponse.body)
+	}
+	serviceID := decode(t, serviceResponse.body)["id"].(string)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	providerJobs := dialPrivateServiceTestWS(t, ctx, env, "/api/services/listen", providerSecret)
+	defer providerJobs.CloseNow()
+	input := []byte("unsigned apk bytes")
+	inputHash := sha256.Sum256(input)
+	args := []string{"--channel", "release candidate"}
+	jobResponse := env.do(t, http.MethodPost, "/api/service-jobs", mustJSON(t, map[string]any{
+		"serviceId": serviceID, "inputPresent": true, "inputBytes": len(input), "inputSha256": hex.EncodeToString(inputHash[:]),
+		"inputFormat": "apk", "args": args,
+	}), map[string]string{"X-Hive-Device": callerSecret})
+	if jobResponse.status != http.StatusOK {
+		t.Fatalf("create upload job status=%d body=%s", jobResponse.status, jobResponse.body)
+	}
+	responseBody := decode(t, jobResponse.body)
+	job := responseBody["job"].(map[string]any)
+	jobID := job["id"].(string)
+	transferID := responseBody["uploadTransferId"].(string)
+	_, initialData, err := providerJobs.Read(ctx)
+	if err != nil {
+		t.Fatalf("read initial provider job event: %v", err)
+	}
+	var initial serviceEventTestJSON
+	if err := json.Unmarshal(initialData, &initial); err != nil || initial.Type != "job" || initial.JobID != jobID || initial.TransferID != transferID {
+		t.Fatalf("initial provider event=%+v err=%v", initial, err)
+	}
+	callerUpload := dialPrivateServiceTestWS(t, ctx, env, "/api/service-transfers/"+url.PathEscape(transferID)+"?side=caller", callerSecret)
+	providerUpload := dialPrivateServiceTestWS(t, ctx, env, "/api/service-transfers/"+url.PathEscape(transferID)+"?side=provider", providerSecret, initial.LeaseToken)
+	defer callerUpload.CloseNow()
+	defer providerUpload.CloseNow()
+	if err := callerUpload.Write(ctx, websocket.MessageBinary, input); err != nil {
+		t.Fatalf("send upload input: %v", err)
+	}
+	if err := callerUpload.Close(websocket.StatusNormalClosure, "complete"); err != nil {
+		t.Fatalf("close completed upload source: %v", err)
+	}
+	messageType, receivedInput, err := providerUpload.Read(ctx)
+	if err != nil || messageType != websocket.MessageBinary || !bytes.Equal(receivedInput, input) {
+		t.Fatalf("provider upload frame type=%v bytes=%q err=%v", messageType, receivedInput, err)
+	}
+	if _, _, err := providerUpload.Read(ctx); websocket.CloseStatus(err) != websocket.StatusNormalClosure {
+		t.Fatalf("provider upload completion status error=%v", err)
+	}
+	_, readyData, err := providerJobs.Read(ctx)
+	if err != nil {
+		t.Fatalf("read upload-ready event: %v", err)
+	}
+	var ready serviceEventTestJSON
+	if err := json.Unmarshal(readyData, &ready); err != nil {
+		t.Fatal(err)
+	}
+	if ready.Type != "input_ready" || ready.JobID != jobID || ready.TransferID != transferID || ready.InputFormat != "apk" || !ready.InputPresent || ready.InputBytes != int64(len(input)) || ready.InputSHA256 != hex.EncodeToString(inputHash[:]) || strings.Join(ready.Args, "\x00") != strings.Join(args, "\x00") || ready.LeaseToken != initial.LeaseToken {
+		t.Fatalf("upload-ready event did not retain complete job metadata: initial=%+v ready=%+v", initial, ready)
+	}
+}
+
+type serviceEventTestJSON struct {
+	Type         string   `json:"type"`
+	JobID        string   `json:"jobId"`
+	TransferID   string   `json:"transferId"`
+	InputBytes   int64    `json:"inputBytes"`
+	InputSHA256  string   `json:"inputSha256"`
+	InputFormat  string   `json:"inputFormat"`
+	InputPresent bool     `json:"inputPresent"`
+	Args         []string `json:"args"`
+	LeaseToken   string   `json:"leaseToken"`
+}
+
+func dialPrivateServiceTestWS(t *testing.T, ctx context.Context, env *testEnv, path, deviceSecret string, executionLease ...string) *websocket.Conn {
+	t.Helper()
+	base, err := url.Parse(env.server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if base.Scheme == "http" {
+		base.Scheme = "ws"
+	} else {
+		base.Scheme = "wss"
+	}
+	relative, err := url.Parse(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	base.Path = relative.Path
+	base.RawQuery = relative.RawQuery
+	header := make(http.Header)
+	header.Set("X-Hive-Device", deviceSecret)
+	if len(executionLease) > 0 && executionLease[0] != "" {
+		header.Set("X-Hive-Execution-Lease", executionLease[0])
+	}
+	conn, response, err := websocket.Dial(ctx, base.String(), &websocket.DialOptions{HTTPClient: env.client, HTTPHeader: header})
+	if err != nil {
+		if response != nil {
+			t.Fatalf("dial internal service WebSocket: %v (HTTP %d)", err, response.StatusCode)
+		}
+		t.Fatalf("dial internal service WebSocket: %v", err)
+	}
+	return conn
+}
+
+func TestPrivateServiceReportAndRemovalSerialize(t *testing.T) {
+	pool := requireSecurityDatabase(t)
+	env := newTestEnv(t, pool, func(cfg *httpapi.Config) { cfg.AuthSecret = strings.Repeat("x", 32) })
+	suffix := randomSuffix(t)
+	password := "service report removal " + suffix + " 123"
+	username := "rmr" + suffix
+	seedAccount(t, pool, accountSeed{Username: username, Password: password})
+	loginOK(t, env, username, password)
+	bind := func(name string) (string, string) {
+		t.Helper()
+		res := env.do(t, http.MethodPost, "/api/devices", mustJSON(t, map[string]any{"name": name, "group": "default"}), nil)
+		if res.status != http.StatusOK {
+			t.Fatalf("bind device status=%d body=%s", res.status, res.body)
+		}
+		body := decode(t, res.body)
+		return body["device"].(map[string]any)["id"].(string), body["secret"].(string)
+	}
+	_, providerSecret := bind("provider-" + suffix)
+	callerID, callerSecret := bind("caller-" + suffix)
+	providerCtx, providerCancel := context.WithCancel(context.Background())
+	defer providerCancel()
+	providerWS := dialPrivateServiceTestWS(t, providerCtx, env, "/api/services/listen", providerSecret)
+	defer providerWS.CloseNow()
+	const emptyHash = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+	for i := range 8 {
+		serviceRes := env.do(t, http.MethodPost, "/api/services", mustJSON(t, map[string]any{
+			"name": fmt.Sprintf("race-%s-%d", suffix, i), "group": "default", "preset": "command", "allowedDevices": []string{callerID},
+		}), map[string]string{"X-Hive-Device": providerSecret})
+		if serviceRes.status != http.StatusOK {
+			t.Fatalf("register race service %d status=%d body=%s", i, serviceRes.status, serviceRes.body)
+		}
+		serviceID := decode(t, serviceRes.body)["id"].(string)
+		jobRes := env.do(t, http.MethodPost, "/api/service-jobs", mustJSON(t, map[string]any{
+			"serviceId": serviceID, "inputPresent": false, "inputBytes": 0, "inputSha256": emptyHash, "inputFormat": "bin",
+		}), map[string]string{"X-Hive-Device": callerSecret})
+		if jobRes.status != http.StatusOK {
+			t.Fatalf("create race job %d status=%d body=%s", i, jobRes.status, jobRes.body)
+		}
+		jobID := decode(t, jobRes.body)["job"].(map[string]any)["id"].(string)
+		var event struct {
+			Type       string `json:"type"`
+			JobID      string `json:"jobId"`
+			LeaseToken string `json:"leaseToken"`
+		}
+		deadline, cancelRead := context.WithTimeout(providerCtx, 5*time.Second)
+		for {
+			_, data, err := providerWS.Read(deadline)
+			if err != nil {
+				cancelRead()
+				t.Fatalf("read race job %d event: %v", i, err)
+			}
+			if err := json.Unmarshal(data, &event); err != nil {
+				continue
+			}
+			if event.Type == "job" && event.JobID == jobID {
+				break
+			}
+		}
+		cancelRead()
+		accepted := env.do(t, http.MethodPost, "/api/service-jobs/"+jobID+"/report", mustJSON(t, map[string]any{
+			"action": "accepted", "inputBytes": 0, "inputSha256": emptyHash, "leaseToken": event.LeaseToken,
+		}), map[string]string{"X-Hive-Device": providerSecret})
+		if accepted.status != http.StatusOK {
+			t.Fatalf("accept race job %d status=%d body=%s", i, accepted.status, accepted.body)
+		}
+		barrier := make(chan struct{})
+		reportPayload := mustJSON(t, map[string]any{
+			"action": "succeeded", "inputBytes": 0, "inputSha256": emptyHash,
+			"outputBytes": 0, "outputSha256": emptyHash, "leaseToken": event.LeaseToken,
+		})
+		var wait sync.WaitGroup
+		wait.Add(2)
+		type endpointResult struct {
+			name string
+			res  httpResult
+		}
+		results := make(chan endpointResult, 2)
+		go func() {
+			defer wait.Done()
+			<-barrier
+			results <- endpointResult{name: "report", res: env.do(t, http.MethodPost, "/api/service-jobs/"+jobID+"/report", reportPayload, map[string]string{"X-Hive-Device": providerSecret})}
+		}()
+		go func() {
+			defer wait.Done()
+			<-barrier
+			results <- endpointResult{name: "remove", res: env.do(t, http.MethodDelete, "/api/services/"+serviceID, "", map[string]string{"X-Hive-Device": providerSecret})}
+		}()
+		close(barrier)
+		wait.Wait()
+		close(results)
+		var reportStatus, removeStatus int
+		for result := range results {
+			if result.name == "report" {
+				reportStatus = result.res.status
+				if reportStatus != http.StatusOK && reportStatus != http.StatusNotFound {
+					t.Fatalf("concurrent report status=%d body=%s", reportStatus, result.res.body)
+				}
+			} else {
+				removeStatus = result.res.status
+				if removeStatus != http.StatusOK {
+					t.Fatalf("concurrent remove status=%d body=%s", removeStatus, result.res.body)
+				}
+			}
+		}
+		if reportStatus == 0 || removeStatus == 0 {
+			t.Fatalf("missing concurrent endpoint result: report=%d remove=%d", reportStatus, removeStatus)
+		}
+		var state string
+		if err := pool.QueryRow(context.Background(), `SELECT state FROM service_jobs WHERE id=$1`, jobID).Scan(&state); err != nil {
+			t.Fatal(err)
+		}
+		if state != "succeeded" && state != "failed" {
+			t.Fatalf("serialized report/removal produced state %q", state)
+		}
+	}
+}
+
+func TestPrivateServicesRejectsInvalidSigningAllowlist(t *testing.T) {
+	pool := requireSecurityDatabase(t)
+	env := newTestEnv(t, pool, nil)
+	suffix := randomSuffix(t)
+	password := fmt.Sprintf("signing services %s 123", suffix)
+	username := "sgn" + suffix
+	seedAccount(t, pool, accountSeed{Username: username, Password: password})
+	loginOK(t, env, username, password)
+
+	bound := env.do(t, http.MethodPost, "/api/devices", mustJSON(t, map[string]any{
+		"name": "provider-" + suffix, "group": "default",
+	}), nil)
+	if bound.status != http.StatusOK {
+		t.Fatalf("bind provider status = %d, body %s", bound.status, bound.body)
+	}
+	device := decode(t, bound.body)
+	secret, _ := device["secret"].(string)
+	if secret == "" {
+		t.Fatalf("bind response missing secret: %s", bound.body)
+	}
+
+	res := env.do(t, http.MethodPost, "/api/services", mustJSON(t, map[string]any{
+		"name": "apple-notary-" + suffix, "group": "default", "preset": "apple-notarize",
+	}), map[string]string{"X-Hive-Device": secret})
+	if res.status != http.StatusBadRequest {
+		t.Errorf("signing preset without allowlist = %d, want 400 (body %s)", res.status, res.body)
+	}
+}
+
+func TestServiceSigningKeyRegistryAndServiceRotation(t *testing.T) {
+	pool := requireSecurityDatabase(t)
+	env := newTestEnv(t, pool, nil)
+	suffix := randomSuffix(t)
+	password := "service keys " + suffix + " 123"
+	username := "key" + suffix
+	seedAccount(t, pool, accountSeed{Username: username, Password: password})
+	loginOK(t, env, username, password)
+	bind := func(name string, groups ...string) (string, string) {
+		t.Helper()
+		group := "default"
+		if len(groups) > 0 {
+			group = groups[0]
+		}
+		res := env.do(t, http.MethodPost, "/api/devices", mustJSON(t, map[string]any{"name": name, "group": group}), nil)
+		if res.status != http.StatusOK {
+			t.Fatalf("bind %s status=%d body=%s", name, res.status, res.body)
+		}
+		body := decode(t, res.body)
+		device := body["device"].(map[string]any)
+		return device["id"].(string), body["secret"].(string)
+	}
+	providerID, providerSecret := bind("provider-" + suffix)
+	callerID, callerSecret := bind("caller-" + suffix)
+	registerKey := func(name, kind, fingerprint string, notarizationConfigured bool) string {
+		t.Helper()
+		algorithm := "sha256"
+		res := env.do(t, http.MethodPost, "/api/service-keys", mustJSON(t, map[string]any{
+			"name": name, "kind": kind, "fingerprint": fingerprint, "fingerprintAlgorithm": algorithm,
+			"validUntil": time.Now().AddDate(5, 0, 0), "notarizationConfigured": notarizationConfigured,
+		}), map[string]string{"X-Hive-Device": providerSecret})
+		if res.status != http.StatusOK {
+			t.Fatalf("register key %s status=%d body=%s", name, res.status, res.body)
+		}
+		if strings.Contains(string(res.body), "privateKey") || strings.Contains(string(res.body), "password") || strings.Contains(string(res.body), "localPath") {
+			t.Fatalf("key registry response leaked secret or path: %s", res.body)
+		}
+		return decode(t, res.body)["id"].(string)
+	}
+	firstKeyID := registerKey("android-release-"+suffix, "android", strings.Repeat("a", 64), false)
+	secondKeyID := registerKey("android-release-v2-"+suffix, "android", strings.Repeat("b", 64), false)
+	thirdKeyID := registerKey("android-release-v3-"+suffix, "android", strings.Repeat("e", 64), false)
+	appleKeyID := registerKey("apple-identity-"+suffix, "apple", strings.Repeat("c", 64), false)
+	appleNotaryKeyID := registerKey("apple-notary-"+suffix, "apple", strings.Repeat("d", 64), true)
+	var auditedTarget, auditSummary, auditMeta string
+	if err := pool.QueryRow(context.Background(), `SELECT target_id,summary,meta::text FROM audit_events
+		WHERE event_type='service.key.register' AND target_id=$1 ORDER BY id DESC LIMIT 1`, firstKeyID).
+		Scan(&auditedTarget, &auditSummary, &auditMeta); err != nil {
+		t.Fatalf("read signing key audit: %v", err)
+	}
+	if auditedTarget != firstKeyID {
+		t.Fatalf("signing key audit target=%q want %q", auditedTarget, firstKeyID)
+	}
+	for _, localSecret := range []string{"privateKey", "password", "keystore", "notary", "localPath", "private-key-marker"} {
+		if strings.Contains(strings.ToLower(auditSummary+auditMeta), strings.ToLower(localSecret)) {
+			t.Fatalf("signing key audit contains secret/local-data marker %q: summary=%q meta=%s", localSecret, auditSummary, auditMeta)
+		}
+	}
+
+	listed := env.do(t, http.MethodGet, "/api/service-keys", "", map[string]string{"X-Hive-Device": callerSecret})
+	if listed.status != http.StatusOK {
+		t.Fatalf("list signing keys status=%d body=%s", listed.status, listed.body)
+	}
+	keyItems := findItems(t, listed.body, "items")
+	if len(keyItems) != 5 {
+		t.Fatalf("listed signing keys=%d want 5 body=%s", len(keyItems), listed.body)
+	}
+	for _, item := range keyItems {
+		if item["providerId"] != providerID {
+			t.Fatalf("key inventory provider=%v want %s", item["providerId"], providerID)
+		}
+	}
+	wrongDeviceRevoke := env.do(t, http.MethodDelete, "/api/service-keys/"+url.PathEscape(firstKeyID), "", map[string]string{"X-Hive-Device": callerSecret})
+	if wrongDeviceRevoke.status != http.StatusForbidden {
+		t.Fatalf("non-provider device revoked a signing key status=%d body=%s", wrongDeviceRevoke.status, wrongDeviceRevoke.body)
+	}
+	_, foreignGroupSecret := bind("other-group-"+suffix, "other")
+	foreignKey := env.do(t, http.MethodGet, "/api/service-keys/"+url.PathEscape(firstKeyID), "", map[string]string{"X-Hive-Device": foreignGroupSecret})
+	if foreignKey.status != http.StatusNotFound {
+		t.Fatalf("cross-group signing key inspection status=%d body=%s", foreignKey.status, foreignKey.body)
+	}
+	otherEnv := newTestEnv(t, pool, nil)
+	otherSuffix := randomSuffix(t)
+	otherUsername := "foreign" + otherSuffix
+	otherPassword := "foreign key " + otherSuffix + " 123"
+	seedAccount(t, pool, accountSeed{Username: otherUsername, Password: otherPassword})
+	loginOK(t, otherEnv, otherUsername, otherPassword)
+	foreignAccountBind := otherEnv.do(t, http.MethodPost, "/api/devices", mustJSON(t, map[string]any{"name": "foreign-provider", "group": "default"}), nil)
+	if foreignAccountBind.status != http.StatusOK {
+		t.Fatalf("bind foreign account device status=%d body=%s", foreignAccountBind.status, foreignAccountBind.body)
+	}
+	foreignAccountSecret := decode(t, foreignAccountBind.body)["secret"].(string)
+	foreignAccountKey := otherEnv.do(t, http.MethodGet, "/api/service-keys/"+url.PathEscape(firstKeyID), "", map[string]string{"X-Hive-Device": foreignAccountSecret})
+	if foreignAccountKey.status != http.StatusNotFound {
+		t.Fatalf("cross-account signing key inspection status=%d body=%s", foreignAccountKey.status, foreignAccountKey.body)
+	}
+	malformedFingerprint := env.do(t, http.MethodPost, "/api/service-keys", mustJSON(t, map[string]any{
+		"name": "malformed-" + suffix, "kind": "android", "fingerprint": strings.Repeat("a", 40),
+		"fingerprintAlgorithm": "sha256", "validUntil": time.Now().AddDate(5, 0, 0),
+	}), map[string]string{"X-Hive-Device": providerSecret})
+	if malformedFingerprint.status != http.StatusBadRequest && malformedFingerprint.status != http.StatusUnprocessableEntity {
+		t.Fatalf("malformed signing fingerprint status=%d body=%s", malformedFingerprint.status, malformedFingerprint.body)
+	}
+	missingValidity := env.do(t, http.MethodPost, "/api/service-keys", mustJSON(t, map[string]any{
+		"name": "no-validity-" + suffix, "kind": "android", "fingerprint": strings.Repeat("a", 64), "fingerprintAlgorithm": "sha256",
+	}), map[string]string{"X-Hive-Device": providerSecret})
+	if missingValidity.status != http.StatusBadRequest && missingValidity.status != http.StatusUnprocessableEntity {
+		t.Fatalf("missing signing validity status=%d body=%s", missingValidity.status, missingValidity.body)
+	}
+	expiredKey := env.do(t, http.MethodPost, "/api/service-keys", mustJSON(t, map[string]any{
+		"name": "expired-" + suffix, "kind": "android", "fingerprint": strings.Repeat("a", 64),
+		"fingerprintAlgorithm": "sha256", "validUntil": time.Now().Add(-time.Hour),
+	}), map[string]string{"X-Hive-Device": providerSecret})
+	if expiredKey.status != http.StatusBadRequest && expiredKey.status != http.StatusUnprocessableEntity {
+		t.Fatalf("expired signing validity status=%d body=%s", expiredKey.status, expiredKey.body)
+	}
+	androidServiceResponse := env.do(t, http.MethodPost, "/api/services", mustJSON(t, map[string]any{
+		"name": "android-" + suffix, "group": "default", "preset": "android-sign",
+		"signingKeyId": firstKeyID, "allowedDevices": []string{callerID},
+	}), map[string]string{"X-Hive-Device": providerSecret})
+	if androidServiceResponse.status != http.StatusOK {
+		t.Fatalf("register Android signing service status=%d body=%s", androidServiceResponse.status, androidServiceResponse.body)
+	}
+	serviceID := decode(t, androidServiceResponse.body)["id"].(string)
+	inspected := env.do(t, http.MethodGet, "/api/service-keys/"+url.PathEscape(firstKeyID), "", map[string]string{"X-Hive-Device": callerSecret})
+	if inspected.status != http.StatusOK || decode(t, inspected.body)["id"] != firstKeyID {
+		t.Fatalf("inspect signing key status=%d body=%s", inspected.status, inspected.body)
+	}
+	var storedKeyID string
+	if err := pool.QueryRow(context.Background(), `SELECT signing_key_id::text FROM private_services WHERE id=$1`, serviceID).Scan(&storedKeyID); err != nil || storedKeyID != firstKeyID {
+		t.Fatalf("stored service key id=%q err=%v want %q", storedKeyID, err, firstKeyID)
+	}
+	wrongKind := env.do(t, http.MethodPost, "/api/services", mustJSON(t, map[string]any{
+		"name": "wrong-kind-" + suffix, "group": "default", "preset": "android-sign",
+		"signingKeyId": appleKeyID, "allowedDevices": []string{callerID},
+	}), map[string]string{"X-Hive-Device": providerSecret})
+	if wrongKind.status != http.StatusUnprocessableEntity && wrongKind.status != http.StatusBadRequest {
+		t.Fatalf("register wrong-kind key service status=%d body=%s", wrongKind.status, wrongKind.body)
+	}
+	missingNotary := env.do(t, http.MethodPost, "/api/services", mustJSON(t, map[string]any{
+		"name": "missing-notary-" + suffix, "group": "default", "preset": "apple-notarize",
+		"signingKeyId": appleKeyID, "allowedDevices": []string{callerID},
+	}), map[string]string{"X-Hive-Device": providerSecret})
+	if missingNotary.status != http.StatusUnprocessableEntity && missingNotary.status != http.StatusBadRequest {
+		t.Fatalf("register Apple notarization without local profile status=%d body=%s", missingNotary.status, missingNotary.body)
+	}
+	pendingJobResponse := env.do(t, http.MethodPost, "/api/service-jobs", mustJSON(t, map[string]any{
+		"serviceId": serviceID, "inputPresent": true, "inputBytes": 8,
+		"inputSha256": sha256HexOf("rotation"), "inputFormat": "apk",
+	}), map[string]string{"X-Hive-Device": callerSecret})
+	if pendingJobResponse.status != http.StatusOK {
+		t.Fatalf("create pending signed job status=%d body=%s", pendingJobResponse.status, pendingJobResponse.body)
+	}
+	pendingJob := decode(t, pendingJobResponse.body)["job"].(map[string]any)["id"].(string)
+	blockedRotation := env.do(t, http.MethodPost, "/api/services/"+url.PathEscape(serviceID)+"/signing-key", mustJSON(t, map[string]any{
+		"previousKeyId": firstKeyID, "signingKeyId": secondKeyID, "androidRotationMode": "lineage", "androidLineageKeyIds": []string{firstKeyID},
+	}), map[string]string{"X-Hive-Device": providerSecret})
+	if blockedRotation.status != http.StatusConflict {
+		t.Fatalf("rotation with pending signing job status=%d body=%s", blockedRotation.status, blockedRotation.body)
+	}
+	if _, err := pool.Exec(context.Background(), `UPDATE service_jobs SET state='failed',failure='test',finished_at=now() WHERE id=$1`, pendingJob); err != nil {
+		t.Fatal(err)
+	}
+
+	rotate := env.do(t, http.MethodPost, "/api/services/"+url.PathEscape(serviceID)+"/signing-key", mustJSON(t, map[string]any{
+		"previousKeyId": firstKeyID, "signingKeyId": secondKeyID, "androidRotationMode": "lineage", "androidLineageKeyIds": []string{firstKeyID},
+	}), map[string]string{"X-Hive-Device": providerSecret})
+	if rotate.status != http.StatusOK {
+		t.Fatalf("rotate service key status=%d body=%s", rotate.status, rotate.body)
+	}
+	var storedLineageRoot *string
+	var storedLineageKeyIDs []string
+	if err := pool.QueryRow(context.Background(), `SELECT signing_key_id::text,lineage_root_id::text,lineage_key_ids::text[] FROM private_services WHERE id=$1`, serviceID).Scan(&storedKeyID, &storedLineageRoot, &storedLineageKeyIDs); err != nil || storedKeyID != secondKeyID || storedLineageRoot == nil || *storedLineageRoot != firstKeyID || len(storedLineageKeyIDs) != 1 || storedLineageKeyIDs[0] != firstKeyID {
+		t.Fatalf("rotated service key id=%q lineageRoot=%v err=%v want %q and root %q", storedKeyID, storedLineageRoot, err, secondKeyID, firstKeyID)
+	}
+	var rotationAuditMeta string
+	if err := pool.QueryRow(context.Background(), `SELECT meta::text FROM audit_events WHERE event_type='service.key.rotate' AND target_id=$1 ORDER BY id DESC LIMIT 1`, serviceID).Scan(&rotationAuditMeta); err != nil {
+		t.Fatalf("read signing key rotation audit: %v", err)
+	}
+	for _, keyID := range []string{firstKeyID, secondKeyID} {
+		if !strings.Contains(rotationAuditMeta, keyID) {
+			t.Fatalf("rotation audit omitted key ID %q: %s", keyID, rotationAuditMeta)
+		}
+	}
+	for _, localSecret := range []string{"privateKey", "password", "keystore", "notaryProfile", "localPath"} {
+		if strings.Contains(strings.ToLower(rotationAuditMeta), strings.ToLower(localSecret)) {
+			t.Fatalf("rotation audit contains secret/local-data marker %q: %s", localSecret, rotationAuditMeta)
+		}
+	}
+	revokeLineageRoot := env.do(t, http.MethodDelete, "/api/service-keys/"+url.PathEscape(firstKeyID), "", map[string]string{"X-Hive-Device": providerSecret})
+	if revokeLineageRoot.status != http.StatusConflict {
+		t.Fatalf("revoke key retained by Android lineage status=%d body=%s", revokeLineageRoot.status, revokeLineageRoot.body)
+	}
+	omittedHistoryRotation := env.do(t, http.MethodPost, "/api/services/"+url.PathEscape(serviceID)+"/signing-key", mustJSON(t, map[string]any{
+		"previousKeyId": secondKeyID, "signingKeyId": thirdKeyID, "androidRotationMode": "lineage", "androidLineageKeyIds": []string{secondKeyID},
+	}), map[string]string{"X-Hive-Device": providerSecret})
+	if omittedHistoryRotation.status != http.StatusBadRequest && omittedHistoryRotation.status != http.StatusUnprocessableEntity && omittedHistoryRotation.status != http.StatusConflict {
+		t.Fatalf("Android lineage rotation omitted an earlier historical key status=%d body=%s", omittedHistoryRotation.status, omittedHistoryRotation.body)
+	}
+	rotateAgain := env.do(t, http.MethodPost, "/api/services/"+url.PathEscape(serviceID)+"/signing-key", mustJSON(t, map[string]any{
+		"previousKeyId": secondKeyID, "signingKeyId": thirdKeyID, "androidRotationMode": "lineage", "androidLineageKeyIds": []string{firstKeyID, secondKeyID},
+	}), map[string]string{"X-Hive-Device": providerSecret})
+	if rotateAgain.status != http.StatusOK {
+		t.Fatalf("extend Android lineage rotation status=%d body=%s", rotateAgain.status, rotateAgain.body)
+	}
+	if err := pool.QueryRow(context.Background(), `SELECT signing_key_id::text,lineage_root_id::text,lineage_key_ids::text[] FROM private_services WHERE id=$1`, serviceID).Scan(&storedKeyID, &storedLineageRoot, &storedLineageKeyIDs); err != nil || storedKeyID != thirdKeyID || storedLineageRoot == nil || *storedLineageRoot != firstKeyID || len(storedLineageKeyIDs) != 2 || storedLineageKeyIDs[1] != secondKeyID {
+		t.Fatalf("extended lineage service key=%q root=%v keys=%v err=%v", storedKeyID, storedLineageRoot, storedLineageKeyIDs, err)
+	}
+	revokeLineageIntermediate := env.do(t, http.MethodDelete, "/api/service-keys/"+url.PathEscape(secondKeyID), "", map[string]string{"X-Hive-Device": providerSecret})
+	if revokeLineageIntermediate.status != http.StatusConflict {
+		t.Fatalf("revoke key retained by Android signing lineage status=%d body=%s", revokeLineageIntermediate.status, revokeLineageIntermediate.body)
+	}
+	missingRotationMode := env.do(t, http.MethodPost, "/api/services/"+url.PathEscape(serviceID)+"/signing-key", mustJSON(t, map[string]any{
+		"previousKeyId": thirdKeyID, "signingKeyId": secondKeyID,
+	}), map[string]string{"X-Hive-Device": providerSecret})
+	if missingRotationMode.status != http.StatusUnprocessableEntity && missingRotationMode.status != http.StatusBadRequest {
+		t.Fatalf("Android key rotation without explicit lineage mode status=%d body=%s", missingRotationMode.status, missingRotationMode.body)
+	}
+	staleRotation := env.do(t, http.MethodPost, "/api/services/"+url.PathEscape(serviceID)+"/signing-key", mustJSON(t, map[string]any{
+		"previousKeyId": secondKeyID, "signingKeyId": firstKeyID, "androidRotationMode": "new-package",
+	}), map[string]string{"X-Hive-Device": providerSecret})
+	if staleRotation.status != http.StatusConflict {
+		t.Fatalf("stale Android rotation version status=%d body=%s", staleRotation.status, staleRotation.body)
+	}
+	newPackageRotation := env.do(t, http.MethodPost, "/api/services/"+url.PathEscape(serviceID)+"/signing-key", mustJSON(t, map[string]any{
+		"previousKeyId": thirdKeyID, "signingKeyId": secondKeyID, "androidRotationMode": "new-package",
+	}), map[string]string{"X-Hive-Device": providerSecret})
+	if newPackageRotation.status != http.StatusOK {
+		t.Fatalf("explicit new package rotation status=%d body=%s", newPackageRotation.status, newPackageRotation.body)
+	}
+	if err := pool.QueryRow(context.Background(), `SELECT signing_key_id::text,lineage_root_id::text,lineage_key_ids::text[] FROM private_services WHERE id=$1`, serviceID).Scan(&storedKeyID, &storedLineageRoot, &storedLineageKeyIDs); err != nil || storedKeyID != secondKeyID || storedLineageRoot != nil || len(storedLineageKeyIDs) != 0 {
+		t.Fatalf("new-package rotation retained old signing lineage key=%q root=%v err=%v", storedKeyID, storedLineageRoot, err)
+	}
+	appleService := env.do(t, http.MethodPost, "/api/services", mustJSON(t, map[string]any{
+		"name": "apple-notary-" + suffix, "group": "default", "preset": "apple-notarize",
+		"signingKeyId": appleNotaryKeyID, "allowedDevices": []string{callerID},
+	}), map[string]string{"X-Hive-Device": providerSecret})
+	if appleService.status != http.StatusOK {
+		t.Fatalf("register Apple notarization service status=%d body=%s", appleService.status, appleService.body)
+	}
+	revokeOld := env.do(t, http.MethodDelete, "/api/service-keys/"+url.PathEscape(firstKeyID), "", map[string]string{"X-Hive-Device": providerSecret})
+	if revokeOld.status != http.StatusOK {
+		t.Fatalf("revoke old unused key status=%d body=%s", revokeOld.status, revokeOld.body)
+	}
+	revokeUnbound := env.do(t, http.MethodDelete, "/api/service-keys/"+url.PathEscape(thirdKeyID), "", map[string]string{"X-Hive-Device": providerSecret})
+	if revokeUnbound.status != http.StatusOK {
+		t.Fatalf("revoke unbound intermediate signing key status=%d body=%s", revokeUnbound.status, revokeUnbound.body)
+	}
+	revokedKeyService := env.do(t, http.MethodPost, "/api/services", mustJSON(t, map[string]any{
+		"name": "revoked-key-" + suffix, "group": "default", "preset": "android-sign",
+		"signingKeyId": thirdKeyID, "allowedDevices": []string{callerID},
+	}), map[string]string{"X-Hive-Device": providerSecret})
+	if revokedKeyService.status != http.StatusUnprocessableEntity && revokedKeyService.status != http.StatusBadRequest {
+		t.Fatalf("service creation accepted a revoked signing key status=%d body=%s", revokedKeyService.status, revokedKeyService.body)
+	}
+	revokeActive := env.do(t, http.MethodDelete, "/api/service-keys/"+url.PathEscape(secondKeyID), "", map[string]string{"X-Hive-Device": providerSecret})
+	if revokeActive.status != http.StatusConflict {
+		t.Fatalf("revoke key bound to active service status=%d body=%s", revokeActive.status, revokeActive.body)
+	}
+}

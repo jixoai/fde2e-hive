@@ -1,0 +1,443 @@
+package httpapi
+
+import (
+	"context"
+	"net/http"
+	"sort"
+	"time"
+
+	"github.com/danielgtaylor/huma/v2"
+	"github.com/jackc/pgx/v5"
+
+	"github.com/jixoai/fde2e-hive/server/internal/apierr"
+	"github.com/jixoai/fde2e-hive/server/internal/audit"
+	"github.com/jixoai/fde2e-hive/server/internal/db/sqlcgen"
+)
+
+const (
+	serviceUse    = "services:use"
+	serviceManage = "services:manage"
+)
+
+type serviceAPI struct {
+	*api
+	hub  *serviceHub
+	stun string
+}
+
+func init() {
+	registerAPISlice("private-services", func(h huma.API, a *api) {
+		s := &serviceAPI{api: a, hub: newServiceHub(), stun: loadResourceSettings().TurnSTUNURL}
+		huma.Register(h, serviceOp("devices-bind", "POST", "/api/devices", "绑定本组设备"), s.bind)
+		huma.Register(h, serviceOp("devices-list", "GET", "/api/devices", "查看本账号设备"), s.devices)
+		huma.Register(h, serviceOp("devices-revoke", "DELETE", "/api/devices/{id}", "撤销设备并停用服务"), s.revoke)
+		huma.Register(h, serviceOp("services-add", "POST", "/api/services", "注册本机服务"), s.add)
+		huma.Register(h, serviceOp("services-list", "GET", "/api/services", "发现本组授权服务"), s.list)
+		huma.Register(h, serviceOp("services-remove", "DELETE", "/api/services/{id}", "停用本机服务"), s.remove)
+		huma.Register(h, serviceOp("services-key-rotate", "POST", "/api/services/{id}/signing-key", "轮换服务签名密钥"), s.rotateServiceKey)
+		huma.Register(h, serviceOp("service-keys-list", "GET", "/api/service-keys", "列出本组签名密钥元数据"), s.listSigningKeys)
+		huma.Register(h, serviceOp("service-keys-inspect", "GET", "/api/service-keys/{id}", "查看本组签名密钥元数据"), s.inspectSigningKey)
+		huma.Register(h, serviceOp("service-keys-add", "POST", "/api/service-keys", "登记提供端签名密钥元数据"), s.addSigningKey)
+		huma.Register(h, serviceOp("service-keys-revoke", "DELETE", "/api/service-keys/{id}", "撤销签名密钥"), s.revokeSigningKey)
+		huma.Register(h, serviceOp("services-use", "POST", "/api/service-jobs", "创建异步服务调用"), s.use)
+		huma.Register(h, serviceOp("services-status", "GET", "/api/service-jobs/{id}", "查询服务任务"), s.status)
+		huma.Register(h, serviceOp("services-fetch", "POST", "/api/service-jobs/{id}/downloads", "申请领取制品"), s.fetch)
+		huma.Register(h, serviceOp("services-report", "POST", "/api/service-jobs/{id}/report", "提供端受理或报告执行结果"), s.report)
+		huma.Register(h, serviceOp("services-listen", "GET", "/api/services/listen", "WebSocket 提供端任务订阅"), s.listen)
+		huma.Register(h, serviceOp("services-transfer", "GET", "/api/service-transfers/{id}", "WebSocket 直连协商及中继"), s.transfer)
+	})
+}
+
+func serviceOp(id, method, path, summary string) huma.Operation {
+	return huma.Operation{OperationID: id, Method: method, Path: path, Summary: summary, Tags: []string{"services"}, Middlewares: noStore, MaxBodyBytes: 16384, Errors: []int{400, 401, 403, 404, 409, 503}}
+}
+
+type serviceDevice struct {
+	ID       string     `json:"id"`
+	Name     string     `json:"name"`
+	Group    string     `json:"group"`
+	Revoked  *time.Time `json:"revokedAt,omitempty"`
+	LastSeen *time.Time `json:"lastSeenAt,omitempty"`
+}
+type deviceBindInput struct {
+	Body struct {
+		Name  string `json:"name" pattern:"^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$"`
+		Group string `json:"group" pattern:"^[a-z0-9][a-z0-9_-]{0,62}$"`
+	}
+}
+type deviceBindOutput struct {
+	Body struct {
+		Device serviceDevice `json:"device"`
+		Secret string        `json:"secret" doc:"一次性设备凭据，仅在本机保存"`
+	}
+}
+type devicesOutput struct {
+	Body struct {
+		Items []serviceDevice `json:"items"`
+	}
+}
+type serviceIDInput struct {
+	ID string `path:"id" format:"uuid"`
+}
+type serviceDeviceInput struct {
+	DeviceSecret string `header:"X-Hive-Device" required:"true" maxLength:"128"`
+}
+type serviceRequest struct {
+	DeviceSecret string `header:"X-Hive-Device" required:"true" maxLength:"128"`
+	ID           string `path:"id" format:"uuid"`
+}
+type serviceActor struct{ account, device, group string }
+type serviceOK struct {
+	Body struct {
+		OK bool `json:"ok"`
+	}
+}
+type serviceInfo struct {
+	ID       string `json:"id"`
+	Group    string `json:"group"`
+	Name     string `json:"name"`
+	Provider string `json:"providerId"`
+	Preset   string `json:"preset"`
+	Online   bool   `json:"online"`
+}
+type serviceAddInput struct {
+	DeviceSecret string `header:"X-Hive-Device" required:"true" maxLength:"128"`
+	Body         struct {
+		Name         string   `json:"name" pattern:"^[a-z0-9][a-z0-9._-]{0,62}$"`
+		Group        string   `json:"group" pattern:"^[a-z0-9][a-z0-9_-]{0,62}$"`
+		Preset       string   `json:"preset" enum:"command,android-sign,apple-sign,apple-notarize"`
+		SigningKeyID string   `json:"signingKeyId,omitempty" format:"uuid"`
+		Allowed      []string `json:"allowedDevices,omitempty" maxItems:"64"`
+	}
+}
+type serviceAddOutput struct{ Body serviceInfo }
+type servicesOutput struct {
+	Body struct {
+		Items []serviceInfo `json:"items"`
+	}
+}
+
+func serviceDenied() *apierr.Error {
+	return apierr.New(http.StatusForbidden, apierr.CodeForbidden, "设备未绑定、已撤销或不在授权组内")
+}
+
+// Device rows are always locked in sorted ID order before service/job rows.
+// This is shared by call, fetch and revocation paths so concurrent lifecycle
+// changes serialize without acquiring the same row classes in opposite order.
+func lockServiceDevices(ctx context.Context, tx pgx.Tx, deviceIDs ...string) error {
+	ids := append([]string(nil), deviceIDs...)
+	sort.Strings(ids)
+	previous := ""
+	for _, id := range ids {
+		if id == "" || id == previous {
+			continue
+		}
+		var locked string
+		if err := tx.QueryRow(ctx, `SELECT id::text FROM service_devices WHERE id=$1 AND revoked_at IS NULL FOR SHARE`, id).Scan(&locked); err != nil {
+			return err
+		}
+		previous = id
+	}
+	return nil
+}
+
+func (s *serviceAPI) actor(ctx context.Context, secret, scope string) (serviceActor, error) {
+	var actor serviceActor
+	if e := requireScope(ctx, scope); e != nil {
+		return actor, e
+	}
+	snap, _ := SessionFromContext(ctx)
+	actor.account = snap.AccountID
+	err := s.pool.QueryRow(ctx, `SELECT id::text,group_name FROM service_devices WHERE account_id=$1 AND secret_hash=$2 AND revoked_at IS NULL`, actor.account, hashSecret(secret)).Scan(&actor.device, &actor.group)
+	if isNoRows(err) {
+		return actor, serviceDenied()
+	}
+	if err != nil {
+		return actor, databaseError(err)
+	}
+	return actor, nil
+}
+
+func (s *serviceAPI) write(ctx context.Context, event, summary string, change func(pgx.Tx) (string, error)) error {
+	return s.writeWithAuditMeta(ctx, event, summary, nil, change)
+}
+
+func (s *serviceAPI) writeWithAuditMeta(ctx context.Context, event, summary string, meta map[string]any, change func(pgx.Tx) (string, error)) error {
+	snap, _ := SessionFromContext(ctx)
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		id, err := change(tx)
+		if err != nil {
+			return err
+		}
+		return audit.Insert(ctx, sqlcgen.New(tx), audit.Event{AccountID: &snap.AccountID, ActorName: snap.Account.Username, EventType: event, Summary: summary, TargetKind: "service", TargetID: &id, IP: requestMetaFrom(ctx).IP, Meta: meta})
+	})
+	if err == nil {
+		return nil
+	}
+	if e, ok := err.(*apierr.Error); ok {
+		return e
+	}
+	if isNoRows(err) {
+		return notFoundError("设备、服务或任务不存在，或无权操作")
+	}
+	if _, dup := uniqueViolation(err); dup {
+		return conflictError("此名称已被占用，请先停用旧注册或更换名称")
+	}
+	return internalError(s.logger, "private service write", err)
+}
+
+func (s *serviceAPI) bind(ctx context.Context, in *deviceBindInput) (*deviceBindOutput, error) {
+	if e := requireScope(ctx, serviceManage); e != nil {
+		return nil, e
+	}
+	snap, _ := SessionFromContext(ctx)
+	secret, err := newOpaqueToken(32)
+	if err != nil {
+		return nil, databaseError(err)
+	}
+	out := new(deviceBindOutput)
+	d := &out.Body.Device
+	d.Name, d.Group, out.Body.Secret = in.Body.Name, in.Body.Group, secret
+	err = s.write(ctx, "service.device.bind", "绑定内部服务设备", func(tx pgx.Tx) (string, error) {
+		e := tx.QueryRow(ctx, `INSERT INTO service_devices(account_id,name,group_name,secret_hash) VALUES ($1,$2,$3,$4) RETURNING id::text`, snap.AccountID, d.Name, d.Group, hashSecret(secret)).Scan(&d.ID)
+		return d.ID, e
+	})
+	return out, err
+}
+
+func (s *serviceAPI) devices(ctx context.Context, _ *struct{}) (*devicesOutput, error) {
+	if e := requireScope(ctx, serviceManage); e != nil {
+		return nil, e
+	}
+	snap, _ := SessionFromContext(ctx)
+	rows, err := s.pool.Query(ctx, `SELECT id::text,name,group_name,revoked_at,last_seen_at FROM service_devices WHERE account_id=$1 ORDER BY created_at DESC`, snap.AccountID)
+	if err != nil {
+		return nil, databaseError(err)
+	}
+	out := new(devicesOutput)
+	out.Body.Items, err = pgx.CollectRows(rows, pgx.RowToStructByPos[serviceDevice])
+	if err != nil {
+		return nil, databaseError(err)
+	}
+	return out, nil
+}
+
+func (s *serviceAPI) revoke(ctx context.Context, in *serviceIDInput) (*serviceOK, error) {
+	if e := requireScope(ctx, serviceManage); e != nil {
+		return nil, e
+	}
+	snap, _ := SessionFromContext(ctx)
+	type cancelledServiceJob struct{ jobID, providerID string }
+	var cancelledJobs []cancelledServiceJob
+	err := s.write(ctx, "service.device.revoke", "撤销内部服务设备", func(tx pgx.Tx) (string, error) {
+		var lockedDevice string
+		if e := tx.QueryRow(ctx, `SELECT id::text FROM service_devices WHERE id=$1 AND account_id=$2 AND revoked_at IS NULL FOR UPDATE`, in.ID, snap.AccountID).Scan(&lockedDevice); e != nil {
+			return "", e
+		}
+		serviceRows, e := tx.Query(ctx, `SELECT id::text FROM private_services WHERE provider_id=$1 AND removed_at IS NULL ORDER BY id FOR UPDATE`, in.ID)
+		if e != nil {
+			return "", e
+		}
+		serviceIDs := make([]string, 0)
+		for serviceRows.Next() {
+			var serviceID string
+			if e := serviceRows.Scan(&serviceID); e != nil {
+				serviceRows.Close()
+				return "", e
+			}
+			serviceIDs = append(serviceIDs, serviceID)
+		}
+		if e := serviceRows.Err(); e != nil {
+			serviceRows.Close()
+			return "", e
+		}
+		serviceRows.Close()
+		rows, e := tx.Query(ctx, `SELECT j.id::text,p.provider_id::text FROM service_jobs j JOIN private_services p ON p.id=j.service_id
+			WHERE (j.caller_id=$1 OR p.id::text=ANY($2::text[])) AND j.finished_at IS NULL ORDER BY j.id FOR UPDATE OF j`, in.ID, serviceIDs)
+		if e != nil {
+			return "", e
+		}
+		for rows.Next() {
+			var job cancelledServiceJob
+			if e := rows.Scan(&job.jobID, &job.providerID); e != nil {
+				rows.Close()
+				return "", e
+			}
+			cancelledJobs = append(cancelledJobs, job)
+		}
+		if e := rows.Err(); e != nil {
+			rows.Close()
+			return "", e
+		}
+		rows.Close()
+		if e := tx.QueryRow(ctx, `UPDATE service_devices SET revoked_at=now() WHERE id=$1 AND account_id=$2 AND revoked_at IS NULL RETURNING id::text`, in.ID, snap.AccountID).Scan(&in.ID); e != nil {
+			return "", e
+		}
+		if _, e := tx.Exec(ctx, `UPDATE private_services SET removed_at=now() WHERE id::text=ANY($1::text[]) AND removed_at IS NULL`, serviceIDs); e != nil {
+			return "", e
+		}
+		if _, e := tx.Exec(ctx, `UPDATE service_transfers SET failure='unavailable'
+			WHERE requester_id=$1 AND completed_at IS NULL AND failure=''`, in.ID); e != nil {
+			return "", e
+		}
+		if _, e := tx.Exec(ctx, `UPDATE service_signing_keys SET revoked_at=now() WHERE provider_id=$1 AND revoked_at IS NULL`, in.ID); e != nil {
+			return "", e
+		}
+		_, e = tx.Exec(ctx, `UPDATE service_jobs SET state='failed',failure='revoked',finished_at=now(),execution_lease_hash=NULL,execution_lease_owner_hash=NULL,execution_lease_expires_at=NULL
+			WHERE (caller_id=$1 OR service_id::text=ANY($2::text[])) AND finished_at IS NULL`, in.ID, serviceIDs)
+		return in.ID, e
+	})
+	out := new(serviceOK)
+	if err == nil {
+		for _, job := range cancelledJobs {
+			if job.providerID != in.ID {
+				s.hub.publish(job.providerID, serviceEvent{Type: "cancel", JobID: job.jobID})
+			}
+		}
+		s.hub.disconnect(in.ID)
+		out.Body.OK = true
+	}
+	return out, err
+}
+
+func (s *serviceAPI) add(ctx context.Context, in *serviceAddInput) (*serviceAddOutput, error) {
+	a, err := s.actor(ctx, in.DeviceSecret, serviceManage)
+	if err != nil {
+		return nil, err
+	}
+	b := in.Body
+	if a.group != b.Group {
+		return nil, serviceDenied()
+	}
+	if b.Allowed == nil {
+		b.Allowed = []string{}
+	}
+	if b.Preset != "command" && len(b.Allowed) == 0 {
+		return nil, validationError("签名服务须明确指定允许调用的设备", "body.allowedDevices")
+	}
+	if b.Preset == "command" && b.SigningKeyID != "" {
+		return nil, validationError("command 预设不接受签名密钥", "body.signingKeyId")
+	}
+	if b.Preset != "command" && b.SigningKeyID == "" {
+		return nil, validationError("签名预设必须绑定本机已登记的密钥", "body.signingKeyId")
+	}
+	out := new(serviceAddOutput)
+	v := &out.Body
+	v.Name, v.Group, v.Preset, v.Provider = b.Name, a.group, b.Preset, a.device
+	err = s.write(ctx, "service.add", "注册内部服务", func(tx pgx.Tx) (string, error) {
+		deviceIDs := append(append([]string(nil), b.Allowed...), a.device)
+		if e := lockServiceDevices(ctx, tx, deviceIDs...); e != nil {
+			if isNoRows(e) {
+				return "", validationError("允许列表须为本组不重复的有效设备 ID", "body.allowedDevices")
+			}
+			return "", e
+		}
+		if b.SigningKeyID != "" {
+			if e := validateServiceSigningKey(ctx, tx, a, b.Preset, b.SigningKeyID); e != nil {
+				return "", e
+			}
+		}
+		var n int
+		if e := tx.QueryRow(ctx, `SELECT count(*) FROM service_devices WHERE account_id=$1 AND group_name=$2 AND revoked_at IS NULL AND id::text=ANY($3::text[])`, a.account, a.group, b.Allowed).Scan(&n); e != nil {
+			return "", e
+		}
+		if n != len(b.Allowed) {
+			return "", validationError("允许列表须为本组不重复的有效设备 ID", "body.allowedDevices")
+		}
+		e := tx.QueryRow(ctx, `INSERT INTO private_services(account_id,group_name,provider_id,name,preset,allowed_devices,signing_key_id)
+ SELECT account_id,group_name,id,$2,$3,$4,$5 FROM service_devices WHERE id=$1 AND revoked_at IS NULL FOR SHARE RETURNING id::text`,
+			a.device, b.Name, b.Preset, b.Allowed, nullableString(b.SigningKeyID)).Scan(&v.ID)
+		return v.ID, e
+	})
+	return out, err
+}
+
+func (s *serviceAPI) list(ctx context.Context, in *serviceDeviceInput) (*servicesOutput, error) {
+	a, err := s.actor(ctx, in.DeviceSecret, serviceUse)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.pool.Query(ctx, `SELECT p.id::text,p.group_name,p.name,p.provider_id::text,p.preset,false FROM private_services p
+ JOIN service_devices caller ON caller.id=$3 AND caller.account_id=p.account_id AND caller.group_name=p.group_name AND caller.revoked_at IS NULL
+ JOIN service_devices provider ON provider.id=p.provider_id AND provider.revoked_at IS NULL
+ WHERE p.account_id=$1 AND p.group_name=$2 AND p.removed_at IS NULL
+	AND (cardinality(p.allowed_devices)=0 OR caller.id::text=ANY(p.allowed_devices) OR p.provider_id=caller.id)
+	AND (p.preset='command' OR EXISTS(
+		SELECT 1 FROM service_signing_keys k WHERE k.id=p.signing_key_id AND k.account_id=p.account_id AND k.group_name=p.group_name
+		AND k.provider_id=p.provider_id AND k.revoked_at IS NULL AND (k.valid_until IS NULL OR k.valid_until>now())
+		AND k.kind=CASE WHEN p.preset='android-sign' THEN 'android' ELSE 'apple' END
+		AND (p.preset<>'apple-notarize' OR k.notarization_configured)))
+	AND (p.lineage_root_id IS NULL OR EXISTS(
+		SELECT 1 FROM service_signing_keys root WHERE root.id=p.lineage_root_id AND root.account_id=p.account_id AND root.group_name=p.group_name
+		AND root.provider_id=p.provider_id AND root.kind='android' AND root.revoked_at IS NULL AND root.valid_until>now()))
+	AND NOT EXISTS (
+		SELECT 1 FROM unnest(p.lineage_key_ids) lineage(key_id)
+		LEFT JOIN service_signing_keys historical ON historical.id=lineage.key_id AND historical.account_id=p.account_id
+			AND historical.group_name=p.group_name AND historical.provider_id=p.provider_id
+		WHERE historical.id IS NULL OR historical.kind<>'android' OR historical.revoked_at IS NOT NULL OR historical.valid_until<=now())
+	ORDER BY p.name`, a.account, a.group, a.device)
+	if err != nil {
+		return nil, databaseError(err)
+	}
+	out := new(servicesOutput)
+	out.Body.Items, err = pgx.CollectRows(rows, pgx.RowToStructByPos[serviceInfo])
+	if err != nil {
+		return nil, databaseError(err)
+	}
+	for i := range out.Body.Items {
+		v := &out.Body.Items[i]
+		v.Online = s.hub.online(v.Provider)
+	}
+	return out, nil
+}
+
+func (s *serviceAPI) remove(ctx context.Context, in *serviceRequest) (*serviceOK, error) {
+	a, err := s.actor(ctx, in.DeviceSecret, serviceManage)
+	if err != nil {
+		return nil, err
+	}
+	var activeJobs []string
+	var providerID string
+	err = s.write(ctx, "service.remove", "停用内部服务", func(tx pgx.Tx) (string, error) {
+		if e := lockServiceDevices(ctx, tx, a.device); e != nil {
+			return "", e
+		}
+		if e := tx.QueryRow(ctx, `SELECT provider_id::text FROM private_services WHERE id=$1 AND provider_id=$2 AND removed_at IS NULL FOR UPDATE`, in.ID, a.device).Scan(&providerID); e != nil {
+			return "", e
+		}
+		rows, e := tx.Query(ctx, `SELECT id::text FROM service_jobs WHERE service_id=$1 AND finished_at IS NULL FOR UPDATE`, in.ID)
+		if e != nil {
+			return "", e
+		}
+		for rows.Next() {
+			var jobID string
+			if e := rows.Scan(&jobID); e != nil {
+				rows.Close()
+				return "", e
+			}
+			activeJobs = append(activeJobs, jobID)
+		}
+		if e := rows.Err(); e != nil {
+			rows.Close()
+			return "", e
+		}
+		rows.Close()
+		if e := tx.QueryRow(ctx, `UPDATE private_services SET removed_at=now() WHERE id=$1 AND provider_id=$2 AND removed_at IS NULL RETURNING id::text`, in.ID, a.device).Scan(&in.ID); e != nil {
+			return "", e
+		}
+		_, e = tx.Exec(ctx, `UPDATE service_jobs SET state='failed',failure='removed',finished_at=now(),execution_lease_hash=NULL,execution_lease_owner_hash=NULL,execution_lease_expires_at=NULL
+			WHERE service_id=$1 AND finished_at IS NULL`, in.ID)
+		return in.ID, e
+	})
+	if err == nil {
+		for _, jobID := range activeJobs {
+			s.hub.publish(providerID, serviceEvent{Type: "cancel", JobID: jobID})
+		}
+		s.hub.disconnectService(in.ID)
+		_, _ = s.pool.Exec(ctx, `UPDATE service_transfers t SET failure='unavailable'
+			FROM service_jobs j WHERE t.job_id=j.id AND j.service_id=$1 AND t.completed_at IS NULL`, in.ID)
+	}
+	out := new(serviceOK)
+	out.Body.OK = err == nil
+	return out, err
+}

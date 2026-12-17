@@ -116,7 +116,7 @@ const STICKY_ACTIONS_CELL = "sticky right-0 border-l bg-surface-card group-hover
 const SECONDARY_COLUMN = "max-xl:hidden";
 
 /*
- * 作用域选择整体交给共享 `PermissionPicker`；9 项白名单、人话标签、资源组与预设的
+ * 作用域选择整体交给共享 `PermissionPicker`；后端白名单、人话标签、资源组与预设的
  * 适配单源在 `lib/token-scopes.ts`（纯函数，可独立单测）。本页不再维护第二份 scope 清单。
  */
 const DEFAULT_EXPIRES_DAYS = 30;

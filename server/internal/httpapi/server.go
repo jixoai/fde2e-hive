@@ -149,11 +149,16 @@ type api struct {
 // New builds the HTTP server. A nil pool is only acceptable for OpenAPI
 // generation (handlers are never invoked); tests and serve always pass one.
 func New(cfg Config, pool *pgxpool.Pool, logger *slog.Logger) *Server {
-	return &Server{srv: &http.Server{
-		Addr:              cfg.Addr,
-		Handler:           NewHandler(cfg, pool, logger),
-		ReadHeaderTimeout: cfg.ReadHeaderTimeout,
-	}}
+	if logger == nil {
+		logger = slog.Default()
+	}
+	return &Server{
+		srv: &http.Server{
+			Addr:              cfg.Addr,
+			Handler:           NewHandler(cfg, pool, logger),
+			ReadHeaderTimeout: cfg.ReadHeaderTimeout,
+		},
+	}
 }
 
 // NewHandler builds the router graph. It is exported for httptest-based
