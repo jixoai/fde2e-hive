@@ -49,9 +49,16 @@
 
 - [x] **A 安全红队**（独立子代理）：未登录/错 scope/跨账号/跨设备/密钥泄露/长轮询越权
   — 首轮发现 P0-1/P1-1/P2-1 已修复并回归（见 §4），独立复核确认无剩余 P0/P1
-- [ ] **B 功能与链路红队**（独立子代理）：Dive 设备注册→选档→同步→共享保存→另存副本
-  — Hive API 侧 7 项 TestDive + `-race` + spec/gen 全过；独立 B 复核发现 Dive 客户端同步容错 P1
-  （注册/物化异常杀后台循环，见 issue #5 的 `dive-sync-resilience` 修复），修复并复核后再勾选
+- [x] **B 功能与链路红队**（独立子代理）：Dive 设备注册→选档→同步→共享保存→另存副本
+  — 独立 B 复核确认通过（2026-12-18）：Hive `TestDive` 7 项 + `-race`（11.647s）+ `spec check` +
+  `cli gen --check` 全过；Dive `tests/test_dive_*.py` 51 passed + config/CLI 49 passed + OpenSpec valid。
+  复核发现的 Dive 同步容错 P1-1/P1-2 与 on_error 回调 P1 已由 `dive-sync-resilience`（`3237672` + `279d853`）
+  修复并复核清零；Hive P2-1/2/3 已由 `0c977af` 修复并复核。残余 P2 进 backlog（见下）。
 - [ ] **C 视觉与设备红队**（独立子代理）：Web 页四档截图与五态
-- [ ] **P0/P1 清零**；P2 进 backlog
-  — 当前状态：P0-1、P1-1 已修复；P2-1 已修复（一并清零）；待独立复核确认后勾选
+- [x] **P0/P1 清零**；P2 进 backlog
+  — P0-1/P1-1（设备凭据隔离、write-only 掩码）、P2-1（api_keys 语义/创建掩码/掩码前缀/UTF-8 截断）已清零；
+  独立 B 复核无剩余 P0/P1。P2 backlog：Hive/Dive `base_urls` 校验契约未统一（Hive 接受但 Dive 物化拒绝，
+  已不杀循环/保留本地文件，可恢复）；停止中在途长轮询 3s join / ~40s HTTP timeout 有界尾部；
+  shared 保存无 version/If-Match 乐观并发；多实例长轮询仅进程内广播；无设备解绑/secret reset；
+  未注册设备 `profile list/show` 仍 404；删除 active 后本地旧物化文件保留（离线策略待产品语义确认）；
+  `docs/hive-api.md` 仍有 `active-config`/平台示例漂移。
