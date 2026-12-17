@@ -41,12 +41,17 @@
   浏览器属主正常、旧设备不可冒用、write-only save-profile、api_keys 生命周期。
 - [x] 4.5 契约再生：`go run ./cmd/hive spec emit`、`go run . gen --check`（CLI 生成表无漂移）。
 - [x] 4.6 独立复核与提交/推送：已提交 510fe87 并推送 main；独立复核确认无剩余 P0/P1。
+- [x] 4.7 B 链路复核 P2 收口：create profile 响应补 `api_keys` 掩码；掩码识别统一为任意以 `•` 开头即保持
+  （对齐 Dive `materialize` 的 `startswith("•")`）；`platform`/`appVersion` 按 rune 安全截断，消除多字节
+  截断导致的非法 UTF-8 500；OpenAPI 描述再生 + 回归测试（`TestDiveRegisterDeviceMultibyteTruncation`）。
 
 ## 审查门禁（交付前必须全勾）
 
 - [x] **A 安全红队**（独立子代理）：未登录/错 scope/跨账号/跨设备/密钥泄露/长轮询越权
   — 首轮发现 P0-1/P1-1/P2-1 已修复并回归（见 §4），独立复核确认无剩余 P0/P1
 - [ ] **B 功能与链路红队**（独立子代理）：Dive 设备注册→选档→同步→共享保存→另存副本
+  — Hive API 侧 7 项 TestDive + `-race` + spec/gen 全过；独立 B 复核发现 Dive 客户端同步容错 P1
+  （注册/物化异常杀后台循环，见 issue #5 的 `dive-sync-resilience` 修复），修复并复核后再勾选
 - [ ] **C 视觉与设备红队**（独立子代理）：Web 页四档截图与五态
 - [ ] **P0/P1 清零**；P2 进 backlog
   — 当前状态：P0-1、P1-1 已修复；P2-1 已修复（一并清零）；待独立复核确认后勾选
