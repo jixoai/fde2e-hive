@@ -133,6 +133,20 @@ pnpm dev:tunnel-worker                               # http://127.0.0.1:15470
 - 本地全链路实证：`pnpm e2e:tunnel`（docker compose 起 frps+frpc+echo；断言 200→吊销 404
   →配额 409→审计行；自动清理，保留 `hive-dev-db`）。
 
+### Dive 远程配置同步（change `dive-remote-config`）
+
+- 面向 FDE2E Dive 设备（`/api/dive/*`）：配置档 `dive_profiles`（shared 账号共享 / device
+  设备私有副本 + AES-256-GCM 加密的 `secrets_sealed`）、设备 `dive_devices`（账号×设备绑定、
+  `active_profile_id`、`last_seen_at`）、账号 revision `dive_account_states`（迁移 `0023_dive.sql`）。
+- 登录复用 Hive CLI 浏览器授权（`/cli/authorize` + `POST /api/cli/token`）；PAT scope 新增
+  `dive:read` / `dive:write`。设备路径：`POST /api/dive/devices/register` →
+  `GET /api/dive/devices/{deviceId}/sync?revision=&wait=25`（长轮询 ≤25s，`online` 60s 窗口）→
+  `POST /api/dive/devices/{deviceId}/save-profile`（`mode=shared|copy`）。
+- 密钥：`config` 存非敏感字段，`api_keys` 加密落库；列表/详情掩码，设备 `sync` 的
+  `activeProfile` 明文下发。控制台 `/apps/dive` 管配置档与设备在线/选档。
+- 契约与消费摘要：`server/api/openapi.json`、Dive 仓 `docs/hive-api.md`；测试：`dive_test.go`
+  （`TEST_DATABASE_URL` 真 PG）。
+
 ### Hive CLI（规格：change `hive-cli`）
 
 - 聚合型 CLI：管理 hive 自身资源（命令树由 API 操作目录**生成**）＋ `hive <product> …`

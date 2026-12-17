@@ -684,6 +684,62 @@ export type MailHealth = {
   memoryWarning?: boolean;
 };
 
+// —— Dive 远程配置（账号共享/设备私有配置档 + 设备绑定）——
+
+export type DiveProfileConfig = {
+  provider?: string;
+  decider?: string;
+  live_provider?: string;
+  stt?: string;
+  grounder?: string;
+  base_urls?: Record<string, string>;
+  /** 服务端返回掩码；编辑提交时掩码/省略＝不改，null 或空串＝删除，新值＝覆盖。 */
+  api_keys?: Record<string, string | null>;
+  settings?: Record<string, unknown>;
+  [key: string]: unknown;
+};
+
+export type DiveProfile = {
+  id: string;
+  name: string;
+  description: string;
+  scope: "shared" | "device";
+  deviceId: string | null;
+  version: number;
+  config: DiveProfileConfig;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type DiveDevice = {
+  deviceId: string;
+  name: string;
+  platform: string;
+  appVersion: string;
+  online: boolean;
+  activeProfileId: string | null;
+  lastSeenAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type DiveCreateProfileInput = {
+  name: string;
+  description?: string;
+  config: DiveProfileConfig;
+};
+
+export type DiveUpdateProfileInput = {
+  name?: string;
+  description?: string;
+  config?: DiveProfileConfig;
+};
+
+export type DiveCopyProfileInput = {
+  deviceId: string;
+  name?: string;
+};
+
 // —— 端点 ——
 
 export type RegisterOpenInput = { username: string; password: string; displayName?: string };
@@ -1152,5 +1208,44 @@ export const api = {
     apiFetch<OIDCClientSecretResponse>(
       `/api/admin/oauth/clients/${encodeURIComponent(clientId)}/rotate-secret`,
       { method: "POST" },
+    ),
+
+  // —— Dive 远程配置（浏览器会话即可；按账号隔离）——
+
+  diveProfiles: () =>
+    apiFetch<{ items: DiveProfile[] }>("/api/dive/profiles"),
+
+  diveProfile: (id: string) =>
+    apiFetch<{ profile: DiveProfile }>(`/api/dive/profiles/${encodeURIComponent(id)}`),
+
+  createDiveProfile: (input: DiveCreateProfileInput) =>
+    apiFetch<{ profile: DiveProfile }>("/api/dive/profiles", {
+      method: "POST",
+      body: JSON.stringify(input),
+    }),
+
+  updateDiveProfile: (id: string, input: DiveUpdateProfileInput) =>
+    apiFetch<{ profile: DiveProfile }>(`/api/dive/profiles/${encodeURIComponent(id)}`, {
+      method: "PUT",
+      body: JSON.stringify(input),
+    }),
+
+  deleteDiveProfile: (id: string) =>
+    apiFetch<{ ok: boolean }>(`/api/dive/profiles/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    }),
+
+  copyDiveProfile: (id: string, input: DiveCopyProfileInput) =>
+    apiFetch<{ profile: DiveProfile }>(`/api/dive/profiles/${encodeURIComponent(id)}/copy`, {
+      method: "POST",
+      body: JSON.stringify(input),
+    }),
+
+  diveDevices: () => apiFetch<{ items: DiveDevice[] }>("/api/dive/devices"),
+
+  setDiveActiveProfile: (deviceId: string, profileId: string) =>
+    apiFetch<{ device: DiveDevice }>(
+      `/api/dive/devices/${encodeURIComponent(deviceId)}/active-profile`,
+      { method: "POST", body: JSON.stringify({ profileId }) },
     ),
 };

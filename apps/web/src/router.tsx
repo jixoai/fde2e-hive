@@ -91,6 +91,9 @@ const BugsinkApp = lazy(() =>
 const SkillsApp = lazy(() =>
   import("@/routes/apps/skills-app").then((module) => ({ default: module.SkillsApp })),
 );
+const DiveApp = lazy(() =>
+  import("@/routes/apps/dive-app").then((module) => ({ default: module.DiveApp })),
+);
 
 function SuspensePage({ children }: { children: React.ReactNode }) {
   return <Suspense fallback={<FullPageLoading chrome={false} />}>{children}</Suspense>;
@@ -122,6 +125,7 @@ export const router = createBrowserRouter([
          兜底直接 URL 访问；`*` 通配交容器内部分工子路由，router 路径不再细分。 */
       { path: "apps/bugsink/*", element: <SuspensePage><BugsinkApp /></SuspensePage> },
       { path: "apps/skills/*", element: <SuspensePage><SkillsApp /></SuspensePage> },
+      { path: "apps/dive/*", element: <SuspensePage><DiveApp /></SuspensePage> },
       { path: "subaccounts", element: <SuspensePage><SubAccountsPage /></SuspensePage> },
       { path: "mail", element: <SuspensePage><MailPage /></SuspensePage> },
       {

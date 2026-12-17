@@ -3320,6 +3320,464 @@
         ],
         "type": "object"
       },
+      "DiveAccountDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "displayName": {
+            "description": "展示名",
+            "type": "string"
+          },
+          "id": {
+            "description": "账号 id（Hive sub）",
+            "type": "string"
+          },
+          "username": {
+            "description": "用户名",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "username",
+          "displayName"
+        ],
+        "type": "object"
+      },
+      "DiveCopyProfileInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "deviceId": {
+            "description": "目标设备 id",
+            "type": "string"
+          },
+          "name": {
+            "description": "副本名称（默认“\u003c原名\u003e 副本”）",
+            "type": "string"
+          }
+        },
+        "required": [
+          "deviceId"
+        ],
+        "type": "object"
+      },
+      "DiveCreateProfileInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "config": {
+            "additionalProperties": {},
+            "description": "模型/服务配置（含 base_urls、api_keys 等）",
+            "type": "object"
+          },
+          "description": {
+            "description": "描述（≤500）",
+            "type": "string"
+          },
+          "name": {
+            "description": "配置档名称（1–64）",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "config"
+        ],
+        "type": "object"
+      },
+      "DiveDeleteProfileOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "ok": {
+            "description": "是否已删除",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok"
+        ],
+        "type": "object"
+      },
+      "DiveDeviceDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "activeProfileId": {
+            "description": "当前选中的配置档 id（未选为 null）",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "appVersion": {
+            "description": "Dive 版本",
+            "type": "string"
+          },
+          "createdAt": {
+            "description": "绑定时间",
+            "format": "date-time",
+            "type": "string"
+          },
+          "deviceId": {
+            "description": "设备稳定 id",
+            "type": "string"
+          },
+          "lastSeenAt": {
+            "description": "最近一次长轮询/心跳时间",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "description": "设备名称",
+            "type": "string"
+          },
+          "online": {
+            "description": "是否在线（last_seen 在 60s 内）",
+            "type": "boolean"
+          },
+          "platform": {
+            "description": "平台（macOS/Windows/Linux）",
+            "type": "string"
+          },
+          "updatedAt": {
+            "description": "更新时间",
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "deviceId",
+          "name",
+          "platform",
+          "appVersion",
+          "online",
+          "activeProfileId",
+          "lastSeenAt",
+          "createdAt",
+          "updatedAt"
+        ],
+        "type": "object"
+      },
+      "DiveDeviceOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "device": {
+            "$ref": "#/components/schemas/DiveDeviceDTO",
+            "description": "设备"
+          }
+        },
+        "required": [
+          "device"
+        ],
+        "type": "object"
+      },
+      "DiveDevicesResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "description": "设备列表",
+            "items": {
+              "$ref": "#/components/schemas/DiveDeviceDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "DiveHeartbeatOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "online": {
+            "description": "在线",
+            "type": "boolean"
+          },
+          "revision": {
+            "description": "当前账号 revision",
+            "format": "int64",
+            "type": "integer"
+          },
+          "serverTime": {
+            "description": "服务端时间",
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "online",
+          "revision",
+          "serverTime"
+        ],
+        "type": "object"
+      },
+      "DiveOfflineOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "ok": {
+            "description": "是否标记离线",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok"
+        ],
+        "type": "object"
+      },
+      "DiveProfileDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "config": {
+            "additionalProperties": {},
+            "description": "模型与服务配置；api_keys 在非设备响应中为掩码",
+            "type": "object"
+          },
+          "createdAt": {
+            "description": "创建时间",
+            "format": "date-time",
+            "type": "string"
+          },
+          "description": {
+            "description": "描述",
+            "type": "string"
+          },
+          "deviceId": {
+            "description": "device 档绑定的设备 id（shared 档为 null）",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "description": "配置档 id",
+            "type": "string"
+          },
+          "name": {
+            "description": "配置档名称",
+            "type": "string"
+          },
+          "scope": {
+            "description": "shared＝账号共享；device＝设备私有副本",
+            "enum": [
+              "shared",
+              "device"
+            ],
+            "type": "string"
+          },
+          "updatedAt": {
+            "description": "更新时间",
+            "format": "date-time",
+            "type": "string"
+          },
+          "version": {
+            "description": "版本号（每次更新 +1）",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "description",
+          "scope",
+          "deviceId",
+          "version",
+          "config",
+          "createdAt",
+          "updatedAt"
+        ],
+        "type": "object"
+      },
+      "DiveProfileOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "profile": {
+            "$ref": "#/components/schemas/DiveProfileDTO",
+            "description": "配置档"
+          }
+        },
+        "required": [
+          "profile"
+        ],
+        "type": "object"
+      },
+      "DiveProfilesResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "description": "配置档列表",
+            "items": {
+              "$ref": "#/components/schemas/DiveProfileDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "DiveRegisterDeviceInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "appVersion": {
+            "description": "Dive 版本",
+            "type": "string"
+          },
+          "deviceId": {
+            "description": "设备稳定 id（8–128）",
+            "type": "string"
+          },
+          "name": {
+            "description": "设备名称",
+            "type": "string"
+          },
+          "platform": {
+            "description": "平台",
+            "type": "string"
+          }
+        },
+        "required": [
+          "deviceId",
+          "name",
+          "platform"
+        ],
+        "type": "object"
+      },
+      "DiveSaveProfileInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "config": {
+            "additionalProperties": {},
+            "description": "修改后的配置（api_keys 同更新规则）",
+            "type": "object"
+          },
+          "mode": {
+            "description": "shared＝保存回原档（多设备同步）；copy＝另存副本（仅当前设备）",
+            "enum": [
+              "shared",
+              "copy"
+            ],
+            "type": "string"
+          },
+          "name": {
+            "description": "另存副本时的名称",
+            "type": "string"
+          },
+          "profileId": {
+            "description": "源配置档 id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "mode",
+          "profileId",
+          "config"
+        ],
+        "type": "object"
+      },
+      "DiveSaveProfileOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "profile": {
+            "$ref": "#/components/schemas/DiveProfileDTO",
+            "description": "保存后的配置档（掩码）"
+          },
+          "snapshot": {
+            "$ref": "#/components/schemas/DiveSnapshotDTO",
+            "description": "最新设备快照"
+          }
+        },
+        "required": [
+          "profile",
+          "snapshot"
+        ],
+        "type": "object"
+      },
+      "DiveSelectProfileInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "profileId": {
+            "description": "要选用的配置档 id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "profileId"
+        ],
+        "type": "object"
+      },
+      "DiveSnapshotDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "account": {
+            "$ref": "#/components/schemas/DiveAccountDTO",
+            "description": "当前账号"
+          },
+          "activeProfile": {
+            "$ref": "#/components/schemas/DiveProfileDTO",
+            "description": "当前档（明文配置，供设备物化）；未选为 null"
+          },
+          "changed": {
+            "description": "本次长轮询期间是否有变更",
+            "type": "boolean"
+          },
+          "device": {
+            "$ref": "#/components/schemas/DiveDeviceDTO",
+            "description": "当前设备状态"
+          },
+          "profiles": {
+            "description": "设备可见配置档（api_keys 掩码）",
+            "items": {
+              "$ref": "#/components/schemas/DiveProfileDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "revision": {
+            "description": "账号配置 revision（变更时递增）",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "account",
+          "revision",
+          "changed",
+          "device",
+          "profiles",
+          "activeProfile"
+        ],
+        "type": "object"
+      },
+      "DiveUpdateProfileInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "config": {
+            "additionalProperties": {},
+            "description": "新配置（api_keys 省略＝保持；null＝删除；掩码值＝保持）",
+            "type": "object"
+          },
+          "description": {
+            "description": "新描述",
+            "type": "string"
+          },
+          "name": {
+            "description": "新名称",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "DraftRequest": {
         "additionalProperties": false,
         "properties": {
@@ -14358,6 +14816,1473 @@
         "x-hive-audience": "public",
         "x-hive-destructive": false,
         "x-hive-name": "hive auth login"
+      }
+    },
+    "/api/dive/devices": {
+      "get": {
+        "description": "返回当前账号绑定的设备、在线状态与当前配置档。",
+        "operationId": "dive-devices-list",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DiveDevicesResponse"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "列出 Dive 设备",
+        "tags": [
+          "dive",
+          "devices"
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": false,
+        "x-hive-name": "hive dive devices list"
+      }
+    },
+    "/api/dive/devices/register": {
+      "post": {
+        "description": "按当前账号 upsert 设备绑定并刷新 last_seen。",
+        "operationId": "dive-devices-register",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DiveRegisterDeviceInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DiveDeviceOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "注册/更新 Dive 设备",
+        "tags": [
+          "dive",
+          "devices"
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": false,
+        "x-hive-name": "hive dive devices register"
+      }
+    },
+    "/api/dive/devices/{deviceId}/active-profile": {
+      "post": {
+        "description": "校验配置档对该设备可见后切换当前档并广播变更。",
+        "operationId": "dive-devices-select-profile",
+        "parameters": [
+          {
+            "description": "设备 id",
+            "in": "path",
+            "name": "deviceId",
+            "required": true,
+            "schema": {
+              "description": "设备 id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DiveSelectProfileInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DiveDeviceOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "设备选择配置档",
+        "tags": [
+          "dive",
+          "devices"
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": true,
+        "x-hive-name": "hive dive devices select-profile"
+      }
+    },
+    "/api/dive/devices/{deviceId}/heartbeat": {
+      "post": {
+        "description": "刷新设备 last_seen，返回当前 revision 与服务端时间。",
+        "operationId": "dive-devices-heartbeat",
+        "parameters": [
+          {
+            "description": "设备 id",
+            "in": "path",
+            "name": "deviceId",
+            "required": true,
+            "schema": {
+              "description": "设备 id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DiveHeartbeatOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Dive 设备心跳",
+        "tags": [
+          "dive",
+          "devices"
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": false,
+        "x-hive-name": "hive dive devices heartbeat"
+      }
+    },
+    "/api/dive/devices/{deviceId}/offline": {
+      "post": {
+        "description": "可选：设备退出同步时主动标记离线（last_seen 归零）。",
+        "operationId": "dive-devices-offline",
+        "parameters": [
+          {
+            "description": "设备 id",
+            "in": "path",
+            "name": "deviceId",
+            "required": true,
+            "schema": {
+              "description": "设备 id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DiveOfflineOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Dive 设备离线",
+        "tags": [
+          "dive",
+          "devices"
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": false,
+        "x-hive-name": "hive dive devices offline"
+      }
+    },
+    "/api/dive/devices/{deviceId}/save-profile": {
+      "post": {
+        "description": "mode=shared 更新原配置档（多设备同步）；mode=copy 新建仅当前设备的副本并切换。",
+        "operationId": "dive-devices-save-profile",
+        "parameters": [
+          {
+            "description": "设备 id",
+            "in": "path",
+            "name": "deviceId",
+            "required": true,
+            "schema": {
+              "description": "设备 id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DiveSaveProfileInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DiveSaveProfileOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "设备保存配置（shared 或 copy）",
+        "tags": [
+          "dive",
+          "devices"
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": true,
+        "x-hive-name": "hive dive devices save-profile"
+      }
+    },
+    "/api/dive/devices/{deviceId}/sync": {
+      "get": {
+        "description": "返回账号/设备/配置档快照；revision 未变且 wait\u003e0 时最多挂起 wait 秒等待变更。activeProfile 含明文密钥。",
+        "operationId": "dive-devices-sync",
+        "parameters": [
+          {
+            "description": "设备 id",
+            "in": "path",
+            "name": "deviceId",
+            "required": true,
+            "schema": {
+              "description": "设备 id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "客户端上次拿到的 revision（省略/负数＝强制返回快照）；相等时服务端可长轮询等待",
+            "explode": false,
+            "in": "query",
+            "name": "revision",
+            "schema": {
+              "default": -1,
+              "description": "客户端上次拿到的 revision（省略/负数＝强制返回快照）；相等时服务端可长轮询等待",
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "长轮询等待秒数（0–25）",
+            "explode": false,
+            "in": "query",
+            "name": "wait",
+            "schema": {
+              "default": 0,
+              "description": "长轮询等待秒数（0–25）",
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DiveSnapshotDTO"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Dive 设备同步（长轮询）",
+        "tags": [
+          "dive",
+          "devices"
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": false,
+        "x-hive-name": "hive dive devices sync"
+      }
+    },
+    "/api/dive/profiles": {
+      "get": {
+        "description": "返回当前账号的配置档；带 deviceId 时仅返回该设备可见（shared + 该设备私有）。api_keys 掩码。",
+        "operationId": "dive-profiles-list",
+        "parameters": [
+          {
+            "description": "设备 id；给定后只返回该设备可见的配置档（shared + 该设备私有）",
+            "explode": false,
+            "in": "query",
+            "name": "deviceId",
+            "schema": {
+              "description": "设备 id；给定后只返回该设备可见的配置档（shared + 该设备私有）",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DiveProfilesResponse"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "列出 Dive 配置档",
+        "tags": [
+          "dive",
+          "profiles"
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": false,
+        "x-hive-name": "hive dive profiles list"
+      },
+      "post": {
+        "description": "创建账号级 shared 配置档，api_keys 加密存储（AES-256-GCM）。",
+        "operationId": "dive-profiles-create",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DiveCreateProfileInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DiveProfileOutputBody"
+                }
+              }
+            },
+            "description": "Created",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "创建 Dive 配置档",
+        "tags": [
+          "dive",
+          "profiles"
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": true,
+        "x-hive-name": "hive dive profiles create"
+      }
+    },
+    "/api/dive/profiles/{id}": {
+      "delete": {
+        "description": "属主删除配置档；使用该档的设备 activeProfileId 置空。",
+        "operationId": "dive-profiles-delete",
+        "parameters": [
+          {
+            "description": "配置档 id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "配置档 id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "设备 id（机器凭据访问 device 档时必填）",
+            "explode": false,
+            "in": "query",
+            "name": "deviceId",
+            "schema": {
+              "description": "设备 id（机器凭据访问 device 档时必填）",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DiveDeleteProfileOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "删除 Dive 配置档",
+        "tags": [
+          "dive",
+          "profiles"
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": true,
+        "x-hive-name": "hive dive profiles delete"
+      },
+      "get": {
+        "description": "属主可见；device 档对机器凭据需要匹配的 deviceId。api_keys 掩码。",
+        "operationId": "dive-profiles-get",
+        "parameters": [
+          {
+            "description": "配置档 id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "配置档 id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "设备 id（机器凭据访问 device 档时必填）",
+            "explode": false,
+            "in": "query",
+            "name": "deviceId",
+            "schema": {
+              "description": "设备 id（机器凭据访问 device 档时必填）",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DiveProfileOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Dive 配置档详情",
+        "tags": [
+          "dive",
+          "profiles"
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": false,
+        "x-hive-name": "hive dive profiles get"
+      },
+      "put": {
+        "description": "更新配置档并递增 version；所有使用该档的设备在下次同步拿到新配置。",
+        "operationId": "dive-profiles-update",
+        "parameters": [
+          {
+            "description": "配置档 id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "配置档 id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "设备 id（机器凭据访问 device 档时必填）",
+            "explode": false,
+            "in": "query",
+            "name": "deviceId",
+            "schema": {
+              "description": "设备 id（机器凭据访问 device 档时必填）",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DiveUpdateProfileInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DiveProfileOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "更新 Dive 配置档",
+        "tags": [
+          "dive",
+          "profiles"
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": true,
+        "x-hive-name": "hive dive profiles update"
+      }
+    },
+    "/api/dive/profiles/{id}/copy": {
+      "post": {
+        "description": "复制源配置档为绑定 deviceId 的 device 私有档，并设为该设备当前档；其他设备不受影响。",
+        "operationId": "dive-profiles-copy",
+        "parameters": [
+          {
+            "description": "源配置档 id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "源配置档 id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DiveCopyProfileInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DiveProfileOutputBody"
+                }
+              }
+            },
+            "description": "Created",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "另存配置档副本（仅指定设备）",
+        "tags": [
+          "dive",
+          "profiles"
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": true,
+        "x-hive-name": "hive dive profiles copy"
       }
     },
     "/api/mail/me": {

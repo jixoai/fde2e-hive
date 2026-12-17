@@ -83,6 +83,21 @@ var cliOperations = map[string]cliOperation{
 	"auth-password-email-verify": browser(reasonAuthBrowser),
 	"security-cli-token":         {Name: "hive auth login", Audience: cliAudiencePublic},
 
+	// dive: remote config sync (profiles / devices / long-poll)
+	"dive-profiles-list":          {Name: "hive dive profiles list", Audience: cliAudienceUser},
+	"dive-profiles-create":        {Name: "hive dive profiles create", Audience: cliAudienceUser, Destructive: true},
+	"dive-profiles-get":           {Name: "hive dive profiles get", Audience: cliAudienceUser},
+	"dive-profiles-update":        {Name: "hive dive profiles update", Audience: cliAudienceUser, Destructive: true},
+	"dive-profiles-delete":        {Name: "hive dive profiles delete", Audience: cliAudienceUser, Destructive: true},
+	"dive-profiles-copy":          {Name: "hive dive profiles copy", Audience: cliAudienceUser, Destructive: true},
+	"dive-devices-register":       {Name: "hive dive devices register", Audience: cliAudienceUser},
+	"dive-devices-list":           {Name: "hive dive devices list", Audience: cliAudienceUser},
+	"dive-devices-select-profile": {Name: "hive dive devices select-profile", Audience: cliAudienceUser, Destructive: true},
+	"dive-devices-heartbeat":      {Name: "hive dive devices heartbeat", Audience: cliAudienceUser},
+	"dive-devices-sync":           {Name: "hive dive devices sync", Audience: cliAudienceUser},
+	"dive-devices-save-profile":   {Name: "hive dive devices save-profile", Audience: cliAudienceUser, Destructive: true},
+	"dive-devices-offline":        {Name: "hive dive devices offline", Audience: cliAudienceUser},
+
 	// overview / capabilities catalog
 	"overview-get":           {Name: "hive overview", Audience: cliAudienceUser},
 	"capability-catalog-get": {Name: "hive capabilities catalog", Audience: cliAudienceUser},

@@ -17,6 +17,7 @@ import {
   RadioTowerIcon,
   ScrollTextIcon,
   Settings2Icon,
+  SlidersHorizontalIcon,
   SparklesIcon,
   TicketIcon,
   UsersIcon,
@@ -85,6 +86,12 @@ export const NAV_GROUPS: NavGroup[] = [
         icon: PackageIcon,
         capability: "skills:read",
       },
+      {
+        title: "Dive 远程配置",
+        url: "/apps/dive",
+        icon: SlidersHorizontalIcon,
+        keywords: "Dive remote config profiles devices freefall",
+      },
     ],
   },
   {
@@ -129,6 +136,7 @@ export const ROUTE_META: Record<string, { title: string; group: string }> = {
   "/webrtc": { title: "WebRTC", group: "接入" },
   "/apps/bugsink": { title: "错误监控", group: "应用" },
   "/apps/skills": { title: "技能库", group: "应用" },
+  "/apps/dive": { title: "Dive 远程配置", group: "应用" },
   "/subaccounts": { title: "子账号", group: "账户" },
   "/tokens": { title: "API 令牌", group: "管理" },
   "/audit": { title: "审计日志", group: "管理" },
