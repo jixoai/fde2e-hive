@@ -31,25 +31,34 @@ type localServiceDevice struct {
 }
 
 type localServiceDefinition struct {
-	ID                        string   `json:"id"`
-	Name                      string   `json:"name"`
-	Group                     string   `json:"group"`
-	Preset                    string   `json:"preset"`
-	DeviceID                  string   `json:"deviceId"`
-	SigningKeyID              string   `json:"signingKeyId,omitempty"`
-	AndroidLineageFile        string   `json:"androidLineageFile,omitempty"`
-	AndroidLineageRootID      string   `json:"androidLineageRootId,omitempty"`
-	AndroidLineageKeyIDs      []string `json:"androidLineageKeyIds,omitempty"`
-	AndroidPackageID          string   `json:"androidPackageId,omitempty"`
-	SigningKeyRotationPending bool     `json:"signingKeyRotationPending,omitempty"`
-	Command                   []string `json:"command,omitempty"`
-	WorkingDirectory          string   `json:"workingDirectory,omitempty"`
+	ID                        string                      `json:"id"`
+	Name                      string                      `json:"name"`
+	Group                     string                      `json:"group"`
+	Preset                    string                      `json:"preset"`
+	DeviceID                  string                      `json:"deviceId"`
+	SigningKeyID              string                      `json:"signingKeyId,omitempty"`
+	AndroidLineageFile        string                      `json:"androidLineageFile,omitempty"`
+	AndroidLineageRootID      string                      `json:"androidLineageRootId,omitempty"`
+	AndroidLineageKeyIDs      []string                    `json:"androidLineageKeyIds,omitempty"`
+	AndroidPackageID          string                      `json:"androidPackageId,omitempty"`
+	SigningKeyRotationPending bool                        `json:"signingKeyRotationPending,omitempty"`
+	PendingPreviousBinding    *localServiceSigningBinding `json:"pendingPreviousBinding,omitempty"`
+	Command                   []string                    `json:"command,omitempty"`
+	WorkingDirectory          string                      `json:"workingDirectory,omitempty"`
 	// These fields contain runtime-resolved local signing identities and are
 	// intentionally excluded from the on-disk service definition.
 	AndroidBundle *androidSigningBundle `json:"-"`
 	AppleIdentity string                `json:"-"`
 	NotaryProfile string                `json:"-"`
 	Origin        string                `json:"origin"`
+}
+
+type localServiceSigningBinding struct {
+	SigningKeyID         string   `json:"signingKeyId,omitempty"`
+	AndroidLineageFile   string   `json:"androidLineageFile,omitempty"`
+	AndroidLineageRootID string   `json:"androidLineageRootId,omitempty"`
+	AndroidLineageKeyIDs []string `json:"androidLineageKeyIds,omitempty"`
+	AndroidPackageID     string   `json:"androidPackageId,omitempty"`
 }
 
 const (

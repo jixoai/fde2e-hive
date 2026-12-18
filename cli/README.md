@@ -213,7 +213,7 @@ hive auth login|logout|whoami
 hive config get|set|list|path
 
 hive tunnels list|get|create|update|revoke|release|rotate-token|credentials|connect|bandwidth|set-turn|options
-hive device   bind|list|revoke
+hive device   bind|list|rotate-credential|revoke
 hive service  add|list|remove|use|status|fetch|serve|key
 hive accounts  list|set-status|capabilities|grant|revoke-capability|set-capabilities
 hive invite-registrations list|create|revoke
@@ -348,7 +348,7 @@ update 时 `--header` 整体替换，`--clear-headers` 清空。
 
 ### 内部设备服务（device / service）
 
-内部服务让同账号、同分组且已授权的设备调用提供端本机程序。设备凭据、本地命令与 Android 签名库保存在提供端权限受限的 `~/.hive/services/` 目录；Apple 签名身份和公证凭据留在 macOS 钥匙串。Hive 的签名密钥清单只保存 UUID、类型、SHA-256 证书指纹、设备归属、有效期和生命周期状态。`services:manage` 用于绑定/撤销设备与注册/运行服务，`services:use` 用于发现、调用和领取产物。
+内部服务让同账号、同分组且已授权的设备调用提供端本机程序。设备凭据、本地命令与本地签名库保存在提供端权限受限的 `~/.hive/services/` 目录；签名密钥清单保存 UUID、类型、SHA-256 证书指纹、设备归属、有效期、托管模式（`local_only` / `hive_encrypted`）与生命周期状态。Android 密钥库与 Apple `.p12` 证书支持默认以 AES-256-GCM（绑定 AAD）加密托管到 Hive 供同组设备灾备拉取，也可使用 `--local-only` 仅留本机或继续通过 macOS 钥匙串 `--identity` 引用。`services:manage` 用于绑定/撤销设备与注册/运行服务，`services:use` 用于发现、调用和领取产物。
 
 ```bash
 hive device bind --name build-mac --group default
@@ -362,18 +362,32 @@ hive service serve --device <provider-device-id>
 hive service use local-build --device <caller-device-id> --input ./source.tar \
   --idempotency-key build-release-20261218 \
   --target linux --label "nightly build"
+# 长耗时任务可配置 GitHub repository_dispatch / Webhook 或 Hive Tunnel 异步回调。
+hive service use mac-notary --device <caller-device-id> --input ./app.pkg \
+  --callback-url https://api.github.com/repos/owner/project/dispatches \
+  --callback-event-type mac-notary-done \
+  --callback-header "Accept: application/vnd.github+json" \
+  --callback-header "Authorization: @./gh-auth.header" \
+  --callback-secret-file ./webhook.secret
+hive service use mac-notary --device <caller-device-id> --input ./app.pkg \
+  --callback-tunnel <tunnel-id> --callback-secret-file ./webhook.secret
 # 无制品命令的 stdout 会成为可领取结果。
 hive service use gh --device <caller-device-id> --repo owner/project workflow run publish.yml --ref main
 hive service status <job-id> --device <caller-device-id>
 hive service fetch <job-id> --device <caller-device-id> --out ./artifact.tar \
   --idempotency-key fetch-release-20261218
 
-# 签名密钥清单只包含公开证书信息；Android 私钥和 Apple 钥匙串身份仍留在提供端。
+# Android 密钥库与 Apple .p12 导入默认加密托管到 Hive（--local-only 仅留本机）。
 hive service key generate android android-release --alias release
+hive service key generate android local-android --alias release --local-only
 hive service key import android legacy-release --keystore ./release.p12 \
   --alias release --password-file ./release.password
+hive service key import apple developer-id-p12 --p12 ./dev-id.p12 \
+  --p12-password-file ./dev-id.password [--import-keychain]
 hive service key import apple developer-id --identity "Developer ID Application: Example" \
   --notary-profile hive-notary
+hive service key upload <key-id>
+hive service key pull <key-id> [--force] [--import-keychain]
 hive service key list [--device <provider-device-id>]
 hive service key inspect <key-id>
 hive service key verify <key-id>
@@ -390,11 +404,15 @@ hive service key rotate <service-id> <new-key-id> --new-package-id org.example.n
 hive service key revoke <key-id> --yes
 ```
 
-`service add` 所有预设都必须显式提供至少一个 `--allow-device`，空列表不会默认开放给整个分组。Android 签名预设还必须绑定服务端记录的 `--package-id`，新包轮换由 Hive 与当前包名核对。设备凭据有效期为 90 天，轮换后旧凭据只在 1 小时过渡期内有效。轮换命令会先在本机安全文件保存随机重试键；如果响应丢失或新凭据落盘失败，再次运行同一命令会取回同一个新凭据，不会覆盖当前轮换。过渡期内 Hive 拒绝不同重试键发起的另一轮轮换。`service use` 会先尝试 WebRTC DataChannel 直传，信令或 ICE 超时后使用相同传输 ID 回退到分块 WebSocket 中继；两条路径都校验长度和 SHA-256。命令只有在提供端已持久保存输入并确认受理后才成功返回任务 ID，最长等待 90 秒。重试同一调用时，应重复使用同一个 `--idempotency-key`；领取结果时也可提供幂等键，避免网络重试创建多个下载请求。`--input`、`--device` 和 `--idempotency-key` 是 Hive 选项；服务自身需要同名选项时，用 `--` 分隔。command 服务登记时会保存提供端工作目录，之后从其它目录运行 `service serve` 也会在原目录启动命令。提供端拒绝失效或含符号链接的工作目录。`service serve` 不经过 shell 执行登记的 argv，输入与输出临时文件权限为 `0600`。任务完成后输出保留以供领取和断线恢复，超过保留期限的输入、输出、manifest 与公证恢复文件会分批清理。自定义命令的完成结果保存在提供端供重连恢复；如果运行期间断开且没有可验证的结果，为避免重复外部操作，旧任务会失败结束，不会自动重跑。Android 密钥导入使用权限受限的口令文件，口令不会出现在命令参数或请求中。`services:manage` 还用于列出、登记、验证、轮换和撤销提供端签名密钥。密钥轮换遇到未完成任务时会被拒绝，管理员应先完成或取消任务，再以原 key ID 为前置条件重试；Android lineage 会登记和保留链上的每个历史 key ID，历史证书到期后仍可验证 lineage，活动密钥到期或历史密钥撤销后则拒绝任务。撤销仍被活动服务引用的密钥会被拒绝。旧版本地签名服务定义需要重建并绑定 key ID 后才能使用。Android 提供端需要 JDK `keytool` 与 Android SDK Build Tools `apksigner`；指定新包身份时还需要 `apkanalyzer`。Apple 流程需要 macOS 钥匙串身份、Xcode 命令行工具和预先配置的 `notarytool` profile。`.pkg` 使用 `productsign` 并以 `pkgutil --check-signature` 验证。Windows 上本机服务凭据、签名密钥、lineage 和任务状态使用当前用户专属 ACL；其它平台使用 `0700` 目录与 `0600` 文件权限。
+同账号同组的新提供端可拉取托管密钥，并用原 key ID 注册服务。Apple `.p12` 可以在任意平台导入、托管和核验。要在 macOS 上用恢复的证书执行签名或公证，还需在 import 或 pull 时指定 `--import-keychain`，让系统签名工具读取该身份。
+
+加密托管的 PKCS#12 文件上限为 512 KiB，解锁口令上限为 4 KiB。CLI 会在 Hive 登记元数据前检查文件大小与口令格式，超限材料可用 `--local-only` 保存在本机。
+
+`service add` 所有预设都必须显式提供至少一个 `--allow-device`，空列表不会默认开放给整个分组。Android 签名预设还必须绑定服务端记录的 `--package-id`，新包轮换由 Hive 与当前包名核对。设备凭据有效期为 90 天，轮换后旧凭据只在 1 小时过渡期内有效。轮换命令会先在本机安全文件保存随机重试键；如果响应丢失或新凭据落盘失败，再次运行同一命令会取回同一个新凭据，不会覆盖当前轮换。过渡期内 Hive 拒绝不同重试键发起的另一轮轮换。`service use` 会先尝试 WebRTC DataChannel 直传，信令或 ICE 超时后使用相同传输 ID 回退到分块 WebSocket 中继；两条路径都校验长度和 SHA-256。命令只有在提供端已持久保存输入并确认受理后才成功返回任务 ID，最长等待 90 秒。重试同一调用时，应重复使用同一个 `--idempotency-key`；领取结果时也可提供幂等键，避免网络重试创建多个下载请求。`--input`、`--device`、`--idempotency-key` 与 `--callback-*` 是 Hive 选项；服务自身需要同名选项时，用 `--` 分隔。command 服务登记时会保存提供端工作目录，之后从其它目录运行 `service serve` 也会在原目录启动命令。提供端拒绝失效或含符号链接的工作目录。`service serve` 不经过 shell 执行登记的 argv，输入与输出临时文件权限为 `0600`。任务完成后输出保留以供领取和断线恢复，超过保留期限的输入、输出、manifest 与公证恢复文件会分批清理。自定义命令的完成结果保存在提供端供重连恢复；如果运行期间断开且没有可验证的结果，为避免重复外部操作，旧任务会失败结束，不会自动重跑。Android 与 Apple `.p12` 导入均使用权限受限的口令文件，口令不会出现在命令参数或注册元数据请求中；启用加密托管时仅通过 `POST /api/service-keys/{id}/custody` 传给服务端并用绑定 AAD 的 AES-256-GCM 加密存储，`--local-only` 模式下不会上传任何材料或口令。`hive service key pull` 在落盘或导入 macOS 钥匙串前会复核 PKCS#12 SHA-256、证书指纹与有效期。`services:manage` 还用于列出、登记、验证、轮换和撤销提供端签名密钥。密钥轮换遇到未完成任务时会被拒绝，管理员应先完成或取消任务，再以原 key ID 为前置条件重试；Android lineage 会登记和保留链上的每个历史 key ID，历史证书到期后仍可验证 lineage，活动密钥到期或历史密钥撤销后则拒绝任务。撤销仍被活动服务引用的密钥会被拒绝。旧版本地签名服务定义需要重建并绑定 key ID 后才能使用。Android 提供端需要 JDK `keytool` 与 Android SDK Build Tools `apksigner`；指定新包身份时还需要 `apkanalyzer`。Apple 流程需要 macOS 钥匙串身份、Xcode 命令行工具和预先配置的 `notarytool` profile。`.pkg` 使用 `productsign` 并以 `pkgutil --check-signature` 验证。Windows 上本机服务凭据、签名密钥、lineage 和任务状态使用当前用户专属 ACL；其它平台使用 `0700` 目录与 `0600` 文件权限。
 
 后续流水线进程可以在同账号、同组并获得服务授权后，使用自己的已绑定设备凭据和 Hive token 查询任务并领取产物。每次下载都绑定提出申请的设备，其他设备不能冒领该传输。
 
-GitHub CLI 等业务工具由服务提供端开发者自行注册和运行。Hive 只做设备授权、任务与制品传输，不持有 GitHub 凭据、不代发 Repository Dispatch，也不负责业务 callback 的配置、触发或重试；需要 callback 的工作流由本地登记命令及其本机凭据完成。
+任务异步回调支持公网 HTTPS Webhook（含 `api.github.com/repos/<owner>/<repo>/dispatches` 或 `--callback-event-type` 封装的 `repository_dispatch` 载荷）与同账号活跃 HTTP/HTTPS Hive Tunnel（`--callback-tunnel` 或匹配活跃隧道域名的 HTTPS 地址）。回调自定义请求头（`--callback-header Name: @/path/to/secret` 读取权限受限文件）与 HMAC-SHA256 签名密钥（`--callback-secret-file`，用于 `X-Hive-Signature-256`）在服务端按任务与账号 AAD 加密存储且不回传明文；出站请求经 `netguard` 拦截私网/回环地址并禁用重定向，终态按退避策略最多重试 5 次并写入脱敏审计。
 
 #### 带宽与令牌回显
 

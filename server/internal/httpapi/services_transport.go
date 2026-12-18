@@ -24,6 +24,7 @@ const (
 	serviceWSReadLimit                  = 256 << 10
 	serviceWSTextLimit                  = 16 << 10
 	servicePairTimeout                  = 30 * time.Second
+	serviceDownloadPollInterval         = 5 * time.Second
 	serviceP2PTimeout                   = 45 * time.Second
 	serviceP2PMaxDuration               = 6 * time.Hour
 	serviceWSIdleTimeout                = 60 * time.Second
@@ -68,8 +69,14 @@ type serviceProviderConn struct {
 	leaseTokens    map[string]string
 }
 
+type serviceTransferKey struct {
+	id        string
+	transport string
+}
+
 type serviceTransferPair struct {
 	id             string
+	transport      string
 	jobID          string
 	serviceID      string
 	leaseTokenHash string
@@ -81,12 +88,28 @@ type serviceTransferPair struct {
 	readyOnce      sync.Once
 	doneOnce       sync.Once
 	relayOnce      sync.Once
+	relayCtx       context.Context
+	cancelRelay    context.CancelFunc
+}
+
+func (p *serviceTransferPair) key() serviceTransferKey {
+	return serviceTransferKey{id: p.id, transport: p.transport}
+}
+
+func (p *serviceTransferPair) snapshotPeers() []*websocket.Conn {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	conns := make([]*websocket.Conn, 0, len(p.peers))
+	for _, conn := range p.peers {
+		conns = append(conns, conn)
+	}
+	return conns
 }
 
 type serviceHub struct {
 	mu                   sync.RWMutex
 	providers            map[string]map[*serviceProviderConn]struct{}
-	transfers            map[string]*serviceTransferPair
+	transfers            map[serviceTransferKey]*serviceTransferPair
 	transferReservations map[string]serviceTransferReservation
 	activeTransfers      int
 	activeByAccount      map[string]int
@@ -99,7 +122,7 @@ type serviceTransferReservation struct {
 
 func newServiceHub() *serviceHub {
 	return &serviceHub{
-		providers: make(map[string]map[*serviceProviderConn]struct{}), transfers: make(map[string]*serviceTransferPair),
+		providers: make(map[string]map[*serviceProviderConn]struct{}), transfers: make(map[serviceTransferKey]*serviceTransferPair),
 		transferReservations: make(map[string]serviceTransferReservation), activeByAccount: make(map[string]int),
 	}
 }
@@ -311,12 +334,25 @@ func (h *serviceHub) removeProvider(conn *serviceProviderConn) {
 	}
 }
 
-func (h *serviceHub) joinTransfer(id, side string, conn *websocket.Conn, jobID, serviceID string, devices ...string) (*serviceTransferPair, bool, error) {
+func (h *serviceHub) hasActiveTransfer(id string) bool {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	_, ws := h.transfers[serviceTransferKey{id: id, transport: "ws"}]
+	_, p2p := h.transfers[serviceTransferKey{id: id, transport: "p2p"}]
+	return ws || p2p
+}
+
+func (h *serviceHub) joinTransfer(id, transport, side string, conn *websocket.Conn, jobID, serviceID, leaseTokenHash string, devices ...string) (*serviceTransferPair, bool, error) {
+	if transport == "" {
+		transport = "ws"
+	}
+	key := serviceTransferKey{id: id, transport: transport}
 	h.mu.Lock()
-	pair := h.transfers[id]
+	pair := h.transfers[key]
 	if pair == nil {
-		pair = &serviceTransferPair{id: id, peers: make(map[string]*websocket.Conn), devices: make(map[string]struct{}), ready: make(chan struct{}), done: make(chan struct{})}
-		h.transfers[id] = pair
+		relayCtx, cancelRelay := context.WithCancel(context.Background())
+		pair = &serviceTransferPair{id: id, transport: transport, peers: make(map[string]*websocket.Conn), devices: make(map[string]struct{}), ready: make(chan struct{}), done: make(chan struct{}), relayCtx: relayCtx, cancelRelay: cancelRelay}
+		h.transfers[key] = pair
 	}
 	h.mu.Unlock()
 
@@ -328,6 +364,9 @@ func (h *serviceHub) joinTransfer(id, side string, conn *websocket.Conn, jobID, 
 	pair.peers[side] = conn
 	pair.jobID = jobID
 	pair.serviceID = serviceID
+	if leaseTokenHash != "" {
+		pair.leaseTokenHash = leaseTokenHash
+	}
 	for _, device := range devices {
 		if device != "" {
 			pair.devices[device] = struct{}{}
@@ -342,10 +381,15 @@ func (h *serviceHub) joinTransfer(id, side string, conn *websocket.Conn, jobID, 
 }
 
 func (h *serviceHub) leaveTransfer(pair *serviceTransferPair) {
-	pair.doneOnce.Do(func() { close(pair.done) })
+	pair.doneOnce.Do(func() {
+		if pair.cancelRelay != nil {
+			pair.cancelRelay()
+		}
+		close(pair.done)
+	})
 	h.mu.Lock()
-	if h.transfers[pair.id] == pair {
-		delete(h.transfers, pair.id)
+	if h.transfers[pair.key()] == pair {
+		delete(h.transfers, pair.key())
 	}
 	h.mu.Unlock()
 }
@@ -443,10 +487,15 @@ func (s *serviceAPI) expireJobsBatch(ctx context.Context) (int64, error) {
 		ORDER BY expires_at,id LIMIT 100 FOR UPDATE SKIP LOCKED
 	)
 	UPDATE service_jobs j SET state='failed',failure='timeout',finished_at=now(),
-		execution_lease_hash=NULL,execution_lease_owner_hash=NULL,execution_lease_expires_at=NULL
+		execution_lease_hash=NULL,execution_lease_owner_hash=NULL,execution_lease_expires_at=NULL,
+		callback_status=CASE WHEN j.callback_status='armed' THEN 'pending' ELSE j.callback_status END,
+		callback_next_attempt_at=CASE WHEN j.callback_status='armed' THEN now() ELSE j.callback_next_attempt_at END
 	FROM expired WHERE j.id=expired.id AND j.finished_at IS NULL`)
 	if err != nil {
 		return 0, err
+	}
+	if tag.RowsAffected() > 0 {
+		s.notifyCallbackDispatch()
 	}
 	return tag.RowsAffected(), nil
 }
@@ -491,6 +540,8 @@ func (s *serviceAPI) listenProvider(ctx context.Context, writer http.ResponseWri
 	}
 	ticker := time.NewTicker(30 * time.Second)
 	defer ticker.Stop()
+	downloadTicker := time.NewTicker(serviceDownloadPollInterval)
+	defer downloadTicker.Stop()
 	read := make(chan error, 1)
 	go func() {
 		for {
@@ -506,6 +557,10 @@ func (s *serviceAPI) listenProvider(ctx context.Context, writer http.ResponseWri
 		case err := <-read:
 			if err != nil {
 				return
+			}
+		case <-downloadTicker.C:
+			if err := s.publishPendingDownloads(ctx, provider); err != nil {
+				s.logger.Warn("private service: replay pending downloads", "error", err)
 			}
 		case <-ticker.C:
 			pingCtx, cancelPing := context.WithTimeout(ctx, 5*time.Second)
@@ -847,6 +902,9 @@ func (s *serviceAPI) publishPendingDownloads(ctx context.Context, provider *serv
 		if err := rows.Scan(&transferID, &jobID); err != nil {
 			return err
 		}
+		if s.hub.hasActiveTransfer(transferID) {
+			continue
+		}
 		if err := s.hub.publishToProvider(provider, serviceEvent{Type: "download", JobID: jobID, TransferID: transferID}); err != nil {
 			return err
 		}
@@ -939,23 +997,17 @@ func (s *serviceAPI) openTransfer(ctx context.Context, writer http.ResponseWrite
 	if transport == "" {
 		transport = "ws"
 	}
-	_, err = s.pool.Exec(ctx, `UPDATE service_transfers SET transport=$2,started_at=COALESCE(started_at,now()),failure='' WHERE id=$1 AND completed_at IS NULL`, transferID, transport)
-	if err != nil {
-		_ = conn.Write(ctx, websocket.MessageText, []byte(`{"type":"error","failure":"unavailable"}`))
-		return
+	leaseTokenHash := ""
+	if side == "provider" && access.Direction == "upload" {
+		leaseTokenHash = access.LeaseTokenHash
 	}
-	pair, _, err := s.hub.joinTransfer(transferID, side, conn, access.JobID, access.ServiceID, access.CallerID, access.ProviderID)
+	pair, _, err := s.hub.joinTransfer(transferID, transport, side, conn, access.JobID, access.ServiceID, leaseTokenHash, access.CallerID, access.ProviderID)
 	if err != nil {
 		_ = conn.Close(websocket.StatusPolicyViolation, "duplicate peer")
 		return
 	}
-	if side == "provider" && access.Direction == "upload" {
-		pair.mu.Lock()
-		pair.leaseTokenHash = access.LeaseTokenHash
-		pair.mu.Unlock()
-	}
 	defer s.hub.leaveTransfer(pair)
-	if !s.serviceTransferPeersAuthorized(ctx, transferID, access) {
+	if !s.serviceTransferPeersAuthorizedForMode(ctx, transferID, access, transport == "ws", side == "provider") {
 		s.hub.leaveTransfer(pair)
 		_ = conn.Close(websocket.StatusPolicyViolation, "transfer is no longer authorized")
 		return
@@ -967,24 +1019,21 @@ func (s *serviceAPI) openTransfer(ctx context.Context, writer http.ResponseWrite
 		pair.mu.Lock()
 		access.LeaseTokenHash = pair.leaseTokenHash
 		pair.mu.Unlock()
-		// P2P failure writes a recoverable transfer failure before notifying
-		// both peers. A second peer may still be waking from pair.ready at that
-		// moment, so its post-ready check must not turn a valid fallback into a
-		// terminal job failure. Device revocation still closes the registered
-		// pair, and each peer was checked after joining above.
-		if transport != "p2p" && !s.serviceTransferPeersAuthorized(ctx, transferID, access) {
-			s.failTransfer(ctx, transferID, access, 0, "unavailable")
-			s.hub.leaveTransfer(pair)
-			for _, peer := range pair.peers {
-				_ = peer.CloseNow()
-			}
-			return
-		}
 		pair.relayOnce.Do(func() {
+			if !s.activatePairedTransfer(ctx, transferID, transport, access) {
+				if transport != "p2p" || !s.serviceTransferHasRecoverableP2PFailure(ctx, transferID, access) {
+					s.failTransfer(ctx, transferID, access, 0, "unavailable")
+				}
+				s.hub.leaveTransfer(pair)
+				for _, peer := range pair.snapshotPeers() {
+					_ = peer.CloseNow()
+				}
+				return
+			}
 			if transport == "p2p" {
-				go s.relayServiceP2PSignals(ctx, transferID, pair, access)
+				go s.relayServiceP2PSignals(pair.relayCtx, transferID, pair, access)
 			} else {
-				go s.relayTransfer(ctx, transferID, pair, access)
+				go s.relayTransfer(pair.relayCtx, transferID, pair, access)
 			}
 		})
 	case <-pair.done:
@@ -992,14 +1041,16 @@ func (s *serviceAPI) openTransfer(ctx context.Context, writer http.ResponseWrite
 	case <-timer.C:
 		if transport == "p2p" {
 			writeCtx, writeCancel := context.WithTimeout(context.Background(), serviceWSWriteTimeout)
-			_, _ = s.pool.Exec(writeCtx, `UPDATE service_transfers SET transport=NULL,started_at=NULL,failure='peer_timeout' WHERE id=$1 AND completed_at IS NULL`, transferID)
+			_, _ = s.pool.Exec(writeCtx, `UPDATE service_transfers SET transport=NULL,started_at=NULL,failure='peer_timeout'
+				WHERE id=$1 AND completed_at IS NULL AND (failure='' OR failure IN ('peer_timeout','p2p_timeout','signaling_disconnected','invalid_signal','unsupported_signal'))`, transferID)
 			_ = conn.Write(writeCtx, websocket.MessageText, []byte(`{"type":"p2p_fallback","reason":"peer_timeout"}`))
 			writeCancel()
 			s.hub.leaveTransfer(pair)
 			_ = conn.Close(websocket.StatusServiceRestart, "retry using websocket relay")
 		} else {
 			writeCtx, writeCancel := context.WithTimeout(context.Background(), serviceWSWriteTimeout)
-			_, _ = s.pool.Exec(writeCtx, `UPDATE service_transfers SET transport=NULL,started_at=NULL,failure='peer_timeout' WHERE id=$1 AND completed_at IS NULL`, transferID)
+			_, _ = s.pool.Exec(writeCtx, `UPDATE service_transfers SET transport=NULL,started_at=NULL,failure='peer_timeout'
+				WHERE id=$1 AND completed_at IS NULL AND (failure='' OR failure IN ('peer_timeout','p2p_timeout','signaling_disconnected','invalid_signal','unsupported_signal'))`, transferID)
 			_ = conn.Write(writeCtx, websocket.MessageText, []byte(`{"type":"error","failure":"peer_timeout"}`))
 			writeCancel()
 			_ = conn.Close(websocket.StatusPolicyViolation, "peer did not connect")
@@ -1014,8 +1065,50 @@ func (s *serviceAPI) openTransfer(ctx context.Context, writer http.ResponseWrite
 	}
 }
 
+func (s *serviceAPI) activatePairedTransfer(ctx context.Context, transferID, transport string, access serviceTransferAccess) bool {
+	activated := false
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		if err := lockServiceDevices(ctx, tx, access.CallerID, access.ProviderID); err != nil {
+			if isNoRows(err) {
+				return nil
+			}
+			return err
+		}
+		var lockedTransfer string
+		err := tx.QueryRow(ctx, `SELECT t.id::text FROM service_transfers t
+		JOIN service_jobs j ON j.id=t.job_id
+		JOIN private_services p ON p.id=j.service_id
+		JOIN service_devices caller ON caller.id=CASE WHEN t.direction='download' THEN t.requester_id ELSE j.caller_id END
+		JOIN service_devices provider ON provider.id=p.provider_id
+		WHERE t.id=$1 AND j.id=$2 AND caller.id=$3 AND p.provider_id=$4 AND p.id=$5
+		AND caller.account_id=j.account_id AND caller.group_name=j.group_name AND caller.revoked_at IS NULL
+		AND (t.direction='upload' OR caller.id::text=ANY(p.allowed_devices) OR p.provider_id=caller.id)
+		AND provider.revoked_at IS NULL AND p.removed_at IS NULL
+		AND j.expires_at>now() AND t.completed_at IS NULL
+		AND (t.failure='' OR ($7='ws' AND t.failure IN ('peer_timeout','p2p_timeout','signaling_disconnected','invalid_signal','unsupported_signal')))
+		AND (t.direction<>'upload' OR ($6<>'' AND EXISTS(SELECT 1 FROM service_jobs leased WHERE leased.id=j.id
+			AND leased.execution_lease_hash=$6 AND leased.execution_lease_expires_at>now()
+			AND leased.finished_at IS NULL AND leased.state='uploading')))
+		AND ((t.direction='upload' AND j.state='uploading') OR (t.direction='download' AND j.state='succeeded'))
+		FOR UPDATE OF t,j`, transferID, access.JobID, access.CallerID, access.ProviderID, access.ServiceID, access.LeaseTokenHash, transport).Scan(&lockedTransfer)
+		if isNoRows(err) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		tag, err := tx.Exec(ctx, `UPDATE service_transfers SET transport=$2,started_at=COALESCE(started_at,now()),failure='' WHERE id=$1 AND completed_at IS NULL`, transferID, transport)
+		if err != nil {
+			return err
+		}
+		activated = tag.RowsAffected() == 1
+		return nil
+	})
+	return err == nil && activated
+}
+
 func (s *serviceAPI) transferStillAuthorized(ctx context.Context, transferID string, access serviceTransferAccess) bool {
-	return s.serviceTransferPeersAuthorized(ctx, transferID, access)
+	return s.serviceTransferPeersAuthorizedForMode(ctx, transferID, access, false, true)
 }
 
 func (s *serviceAPI) serviceTransferHasRecoverableP2PFailure(ctx context.Context, transferID string, access serviceTransferAccess) bool {
@@ -1024,13 +1117,15 @@ func (s *serviceAPI) serviceTransferHasRecoverableP2PFailure(ctx context.Context
 		SELECT 1 FROM service_transfers t
 		JOIN service_jobs j ON j.id=t.job_id
 		JOIN private_services p ON p.id=j.service_id
-		JOIN service_devices caller ON caller.id=j.caller_id
+		JOIN service_devices caller ON caller.id=CASE WHEN t.direction='download' THEN t.requester_id ELSE j.caller_id END
 		JOIN service_devices provider ON provider.id=p.provider_id
-		WHERE t.id=$1 AND j.id=$2 AND p.id=$3 AND t.direction='upload'
+		WHERE t.id=$1 AND j.id=$2 AND p.id=$3
 		AND caller.id=$4 AND provider.id=$5
 		AND caller.account_id=j.account_id AND caller.group_name=j.group_name AND caller.revoked_at IS NULL
+		AND (t.direction='upload' OR caller.id::text=ANY(p.allowed_devices) OR p.provider_id=caller.id)
 		AND provider.revoked_at IS NULL AND p.removed_at IS NULL
-		AND j.state='uploading' AND j.finished_at IS NULL AND j.expires_at>now()
+		AND ((t.direction='upload' AND j.state='uploading' AND j.finished_at IS NULL) OR (t.direction='download' AND j.state='succeeded'))
+		AND j.expires_at>now()
 		AND t.completed_at IS NULL AND t.failure IN ('peer_timeout','p2p_timeout','signaling_disconnected','invalid_signal','unsupported_signal')
 	)`, transferID, access.JobID, access.ServiceID, access.CallerID, access.ProviderID).Scan(&recoverable)
 	return err == nil && recoverable
@@ -1066,9 +1161,9 @@ func (s *serviceAPI) completeServiceTransfer(ctx context.Context, transferID str
 			WHERE t.id=$1 AND j.id=$2 AND j.service_id=$3
 			AND ((t.direction='upload' AND j.caller_id=$4) OR (t.direction='download' AND t.requester_id=$4))
 			AND t.direction=$5 AND t.expected_bytes=$6 AND t.completed_at IS NULL AND t.failure='' AND j.expires_at>now()
-			AND ($7='' OR EXISTS(SELECT 1 FROM service_jobs leased WHERE leased.id=j.id
+			AND (t.direction<>'upload' OR ($7<>'' AND EXISTS(SELECT 1 FROM service_jobs leased WHERE leased.id=j.id
 				AND leased.execution_lease_hash=$7 AND leased.execution_lease_expires_at>now()
-				AND leased.finished_at IS NULL AND leased.state='uploading'))
+				AND leased.finished_at IS NULL AND leased.state='uploading')))
 			AND ((t.direction='upload' AND j.state='uploading') OR (t.direction='download' AND j.state='succeeded'))
 			FOR UPDATE OF t,j`, transferID, access.JobID, access.ServiceID, access.CallerID, access.Direction, bytes, access.LeaseTokenHash).Scan(&lockedTransfer); err != nil {
 			if isNoRows(err) {
@@ -1089,7 +1184,7 @@ func (s *serviceAPI) completeServiceTransfer(ctx context.Context, transferID str
 	return completed, err
 }
 
-func (s *serviceAPI) serviceTransferPeersAuthorized(ctx context.Context, transferID string, access serviceTransferAccess) bool {
+func (s *serviceAPI) serviceTransferPeersAuthorizedForMode(ctx context.Context, transferID string, access serviceTransferAccess, allowRecoverableFailure, requireUploadLease bool) bool {
 	var authorized bool
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		if err := lockServiceDevices(ctx, tx, access.CallerID, access.ProviderID); err != nil {
@@ -1108,12 +1203,13 @@ func (s *serviceAPI) serviceTransferPeersAuthorized(ctx context.Context, transfe
 		AND caller.account_id=j.account_id AND caller.group_name=j.group_name AND caller.revoked_at IS NULL
 		AND (t.direction='upload' OR caller.id::text=ANY(p.allowed_devices) OR p.provider_id=caller.id)
 		AND provider.revoked_at IS NULL AND p.removed_at IS NULL
-		AND j.expires_at>now() AND t.completed_at IS NULL AND t.failure=''
-		AND ($6='' OR EXISTS(SELECT 1 FROM service_jobs leased WHERE leased.id=j.id
+		AND j.expires_at>now() AND t.completed_at IS NULL
+		AND (t.failure='' OR ($7 AND t.failure IN ('peer_timeout','p2p_timeout','signaling_disconnected','invalid_signal','unsupported_signal')))
+		AND ((NOT $8 AND $6='') OR t.direction<>'upload' OR ($6<>'' AND EXISTS(SELECT 1 FROM service_jobs leased WHERE leased.id=j.id
 			AND leased.execution_lease_hash=$6 AND leased.execution_lease_expires_at>now()
-			AND leased.finished_at IS NULL AND leased.state='uploading'))
+			AND leased.finished_at IS NULL AND leased.state='uploading')))
 		AND ((t.direction='upload' AND j.state='uploading') OR (t.direction='download' AND j.state='succeeded'))
-		FOR SHARE OF t,j,p,caller,provider`, transferID, access.JobID, access.CallerID, access.ProviderID, access.ServiceID, access.LeaseTokenHash).Scan(&transfer)
+		FOR SHARE OF t,j,p,caller,provider`, transferID, access.JobID, access.CallerID, access.ProviderID, access.ServiceID, access.LeaseTokenHash, allowRecoverableFailure, requireUploadLease).Scan(&transfer)
 		if isNoRows(err) {
 			return nil
 		}
@@ -1167,17 +1263,25 @@ func (s *serviceAPI) relayTransfer(ctx context.Context, transferID string, pair 
 			_ = destination.Close(websocket.StatusPolicyViolation, "transfer incomplete")
 			return
 		}
-		if typ == websocket.MessageBinary {
-			if !validServiceWSChunk(int64(len(payload)), verifier.bytes, access.Expected) {
-				s.failTransfer(relayCtx, transferID, access, verifier.bytes, "invalid_frame")
-				return
-			}
-			if err := verifier.Write(payload); err != nil || verifier.bytes > serviceMaxFileBytes {
-				s.failTransfer(relayCtx, transferID, access, verifier.bytes, "integrity_mismatch")
-				return
-			}
-		} else if typ != websocket.MessageText || len(payload) > serviceWSTextLimit {
+		if typ != websocket.MessageBinary {
 			s.failTransfer(relayCtx, transferID, access, verifier.bytes, "invalid_frame")
+			writeCtx, writeCancel := context.WithTimeout(context.Background(), serviceWSWriteTimeout)
+			_ = destination.Write(writeCtx, websocket.MessageText, []byte(`{"type":"error","failure":"invalid_frame"}`))
+			writeCancel()
+			_ = destination.Close(websocket.StatusPolicyViolation, "invalid transfer frame")
+			_ = source.Close(websocket.StatusPolicyViolation, "invalid transfer frame")
+			return
+		}
+		if !validServiceWSChunk(int64(len(payload)), verifier.bytes, access.Expected) {
+			s.failTransfer(relayCtx, transferID, access, verifier.bytes, "invalid_frame")
+			_ = destination.Close(websocket.StatusPolicyViolation, "invalid transfer chunk")
+			_ = source.Close(websocket.StatusPolicyViolation, "invalid transfer chunk")
+			return
+		}
+		if err := verifier.Write(payload); err != nil || verifier.bytes > serviceMaxFileBytes {
+			s.failTransfer(relayCtx, transferID, access, verifier.bytes, "integrity_mismatch")
+			_ = destination.Close(websocket.StatusPolicyViolation, "integrity mismatch")
+			_ = source.Close(websocket.StatusPolicyViolation, "integrity mismatch")
 			return
 		}
 		writeCtx, writeCancel := context.WithTimeout(relayCtx, serviceWSWriteTimeout)
@@ -1199,23 +1303,28 @@ func (s *serviceAPI) relayTransfer(ctx context.Context, transferID string, pair 
 		return
 	}
 	if !s.transferStillAuthorized(relayCtx, transferID, access) {
-		s.failTransfer(ctx, transferID, access, verifier.bytes, "unavailable")
+		s.failTransfer(relayCtx, transferID, access, verifier.bytes, "unavailable")
 		_ = destination.CloseNow()
 		return
 	}
 	committed, err := s.completeServiceTransfer(relayCtx, transferID, access, "ws", verifier.bytes)
 	if err != nil || !committed {
-		s.failTransfer(ctx, transferID, access, verifier.bytes, "unavailable")
+		s.failTransfer(relayCtx, transferID, access, verifier.bytes, "unavailable")
+		_ = destination.CloseNow()
 		return
 	}
 	if access.Direction == "upload" {
-		s.publishUploadedJobReady(ctx, access.JobID, transferID)
+		s.publishUploadedJobReady(relayCtx, access.JobID, transferID)
 	}
 	_ = destination.Close(websocket.StatusNormalClosure, "transfer complete")
 }
 
 func (s *serviceAPI) relayServiceP2PSignals(ctx context.Context, transferID string, pair *serviceTransferPair, access serviceTransferAccess) {
-	defer s.hub.leaveTransfer(pair)
+	relayCtx, cancelRelay := context.WithCancel(ctx)
+	defer func() {
+		cancelRelay()
+		s.hub.leaveTransfer(pair)
+	}()
 	pair.mu.Lock()
 	caller, provider := pair.peers["caller"], pair.peers["provider"]
 	pair.mu.Unlock()
@@ -1223,53 +1332,11 @@ func (s *serviceAPI) relayServiceP2PSignals(ctx context.Context, transferID stri
 		return
 	}
 	peers := map[string]*websocket.Conn{"caller": caller, "provider": provider}
-	iceServers := []map[string][]string{}
-	if s.stun != "" {
-		iceServers = append(iceServers, map[string][]string{"urls": {s.stun}})
-	}
-	config, _ := json.Marshal(map[string]any{"type": "p2p_config", "iceServers": iceServers})
-	for _, conn := range peers {
-		if err := conn.Write(ctx, websocket.MessageText, config); err != nil {
-			_, _ = s.pool.Exec(ctx, `UPDATE service_transfers SET transport=NULL,started_at=NULL,failure='signaling_disconnected' WHERE id=$1 AND completed_at IS NULL`, transferID)
-			return
-		}
-	}
-	frames := make(chan struct {
-		side string
-		typ  websocket.MessageType
-		data []byte
-		err  error
-	}, 2)
-	for side, conn := range peers {
-		go func(side string, conn *websocket.Conn) {
-			for {
-				typ, data, err := conn.Read(ctx)
-				frame := struct {
-					side string
-					typ  websocket.MessageType
-					data []byte
-					err  error
-				}{side: side, typ: typ, data: data, err: err}
-				select {
-				case frames <- frame:
-				case <-ctx.Done():
-					return
-				}
-				if err != nil {
-					return
-				}
-			}
-		}(side, conn)
-	}
-	timer := time.NewTimer(serviceP2PTimeout)
-	defer timer.Stop()
-	timerC := timer.C
-	completed := make(map[string]bool, 2)
-	ready := make(map[string]bool, 2)
 	fallback := func(reason string) {
 		writeCtx, cancel := context.WithTimeout(context.Background(), serviceWSWriteTimeout)
 		if isServiceP2PFallbackReason(reason) {
-			_, _ = s.pool.Exec(writeCtx, `UPDATE service_transfers SET transport=NULL,started_at=NULL,failure=$2 WHERE id=$1 AND completed_at IS NULL`, transferID, reason)
+			_, _ = s.pool.Exec(writeCtx, `UPDATE service_transfers SET transport=NULL,started_at=NULL,failure=$2
+				WHERE id=$1 AND completed_at IS NULL AND (failure='' OR failure IN ('peer_timeout','p2p_timeout','signaling_disconnected','invalid_signal','unsupported_signal'))`, transferID, reason)
 		} else {
 			s.failTransfer(writeCtx, transferID, access, 0, reason)
 		}
@@ -1289,9 +1356,59 @@ func (s *serviceAPI) relayServiceP2PSignals(ctx context.Context, transferID stri
 			_ = conn.Close(websocket.StatusServiceRestart, "retry using websocket relay")
 		}
 	}
+	iceServers := []map[string][]string{}
+	if s.stun != "" {
+		iceServers = append(iceServers, map[string][]string{"urls": {s.stun}})
+	}
+	config, _ := json.Marshal(map[string]any{"type": "p2p_config", "iceServers": iceServers})
+	for _, conn := range peers {
+		if err := conn.Write(relayCtx, websocket.MessageText, config); err != nil {
+			fallback("signaling_disconnected")
+			return
+		}
+	}
+	frames := make(chan struct {
+		side string
+		typ  websocket.MessageType
+		data []byte
+		err  error
+	}, 2)
+	var readers sync.WaitGroup
+	defer func() {
+		cancelRelay()
+		readers.Wait()
+	}()
+	for side, conn := range peers {
+		readers.Add(1)
+		go func(side string, conn *websocket.Conn) {
+			defer readers.Done()
+			for {
+				typ, data, err := conn.Read(relayCtx)
+				frame := struct {
+					side string
+					typ  websocket.MessageType
+					data []byte
+					err  error
+				}{side: side, typ: typ, data: data, err: err}
+				select {
+				case frames <- frame:
+				case <-relayCtx.Done():
+					return
+				}
+				if err != nil {
+					return
+				}
+			}
+		}(side, conn)
+	}
+	timer := time.NewTimer(serviceP2PTimeout)
+	defer timer.Stop()
+	timerC := timer.C
+	completed := make(map[string]bool, 2)
+	ready := make(map[string]bool, 2)
 	for {
 		select {
-		case <-ctx.Done():
+		case <-relayCtx.Done():
 			fallback("signaling_disconnected")
 			return
 		case <-timerC:
@@ -1306,8 +1423,8 @@ func (s *serviceAPI) relayServiceP2PSignals(ctx context.Context, transferID stri
 				fallback("invalid_signal")
 				return
 			}
-			if !s.transferStillAuthorized(ctx, transferID, access) {
-				if s.serviceTransferHasRecoverableP2PFailure(ctx, transferID, access) {
+			if !s.transferStillAuthorized(relayCtx, transferID, access) {
+				if s.serviceTransferHasRecoverableP2PFailure(relayCtx, transferID, access) {
 					return
 				}
 				fallback("unavailable")
@@ -1328,7 +1445,7 @@ func (s *serviceAPI) relayServiceP2PSignals(ctx context.Context, transferID stri
 			case "p2p_ready":
 				ready[frame.side] = true
 				peer := peers[oppositeServiceSide(frame.side)]
-				if err := peer.Write(ctx, websocket.MessageText, frame.data); err != nil {
+				if err := peer.Write(relayCtx, websocket.MessageText, frame.data); err != nil {
 					fallback("signaling_disconnected")
 					return
 				}
@@ -1348,7 +1465,7 @@ func (s *serviceAPI) relayServiceP2PSignals(ctx context.Context, transferID stri
 					return
 				}
 				peer := peers[oppositeServiceSide(frame.side)]
-				if err := peer.Write(ctx, websocket.MessageText, frame.data); err != nil {
+				if err := peer.Write(relayCtx, websocket.MessageText, frame.data); err != nil {
 					fallback("signaling_disconnected")
 					return
 				}
@@ -1359,22 +1476,22 @@ func (s *serviceAPI) relayServiceP2PSignals(ctx context.Context, transferID stri
 				}
 				completed[frame.side] = true
 				if completed["caller"] && completed["provider"] {
-					if !s.transferStillAuthorized(ctx, transferID, access) {
+					if !s.transferStillAuthorized(relayCtx, transferID, access) {
 						fallback("unavailable")
 						return
 					}
-					committed, err := s.completeServiceTransfer(ctx, transferID, access, "p2p", access.Expected)
+					committed, err := s.completeServiceTransfer(relayCtx, transferID, access, "p2p", access.Expected)
 					if err != nil || !committed {
 						fallback("unavailable")
 						return
 					}
 					payload := []byte(`{"type":"p2p_committed"}`)
 					for _, conn := range peers {
-						_ = conn.Write(ctx, websocket.MessageText, payload)
+						_ = conn.Write(relayCtx, websocket.MessageText, payload)
 						_ = conn.Close(websocket.StatusNormalClosure, "p2p transfer committed")
 					}
 					if access.Direction == "upload" {
-						s.publishUploadedJobReady(ctx, access.JobID, transferID)
+						s.publishUploadedJobReady(relayCtx, access.JobID, transferID)
 					}
 					return
 				}
@@ -1411,8 +1528,13 @@ func (s *serviceAPI) failTransfer(ctx context.Context, transferID string, access
 	}
 	_, _ = s.pool.Exec(writeCtx, `UPDATE service_transfers SET relayed_bytes=$2,transferred_bytes=$2,failure=$3 WHERE id=$1 AND completed_at IS NULL`, transferID, bytes, failure)
 	if access.Direction == "upload" {
-		_, _ = s.pool.Exec(writeCtx, `UPDATE service_jobs SET state='failed',failure=$2,finished_at=now(),
-			execution_lease_hash=NULL,execution_lease_owner_hash=NULL,execution_lease_expires_at=NULL
+		tag, err := s.pool.Exec(writeCtx, `UPDATE service_jobs SET state='failed',failure=$2,finished_at=now(),
+			execution_lease_hash=NULL,execution_lease_owner_hash=NULL,execution_lease_expires_at=NULL,
+			callback_status=CASE WHEN callback_status='armed' THEN 'pending' ELSE callback_status END,
+			callback_next_attempt_at=CASE WHEN callback_status='armed' THEN now() ELSE callback_next_attempt_at END
 			WHERE id=$1 AND state='uploading' AND finished_at IS NULL`, access.JobID, failure)
+		if err == nil && tag.RowsAffected() > 0 {
+			s.notifyCallbackDispatch()
+		}
 	}
 }

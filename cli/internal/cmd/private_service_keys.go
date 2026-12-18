@@ -3,9 +3,11 @@ package cmd
 import (
 	"bytes"
 	"context"
+	"crypto"
 	"crypto/sha1"
 	"crypto/sha256"
 	"crypto/x509"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
@@ -18,8 +20,10 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jixoai/fde2e-hive/cli/internal/apiclient"
 	"github.com/jixoai/fde2e-hive/cli/internal/output"
@@ -27,9 +31,13 @@ import (
 )
 
 const (
-	androidKeystoreFile = "android-signing.p12"
-	androidPasswordFile = "android-signing.password"
-	maxImportedKeystore = int64(256 << 20)
+	androidKeystoreFile   = "android-signing.p12"
+	androidPasswordFile   = "android-signing.password"
+	applePKCS12File       = "apple-signing.p12"
+	applePasswordFile     = "apple-signing.password"
+	applePasswordEnv      = "HIVE_APPLE_SIGNING_PASSWORD"
+	maxImportedKeystore   = int64(256 << 20)
+	maxCustodyPKCS12Bytes = 512 << 10
 )
 
 var signingKeyIDPattern = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
@@ -63,8 +71,10 @@ type localAndroidSigningKey struct {
 }
 
 type localAppleSigningKey struct {
-	Identity      string `json:"identity"`
+	Identity      string `json:"identity,omitempty"`
 	NotaryProfile string `json:"notaryProfile,omitempty"`
+	PKCS12File    string `json:"pkcs12File,omitempty"`
+	PasswordFile  string `json:"passwordFile,omitempty"`
 }
 
 type signingKeyMetadata struct {
@@ -77,6 +87,8 @@ type signingKeyMetadata struct {
 	FingerprintAlgorithm   string     `json:"fingerprintAlgorithm"`
 	ValidUntil             *time.Time `json:"validUntil,omitempty"`
 	NotarizationConfigured bool       `json:"notarizationConfigured"`
+	CustodyMode            string     `json:"custodyMode,omitempty"`
+	CustodyUpdatedAt       *time.Time `json:"custodyUpdatedAt,omitempty"`
 	CreatedAt              *time.Time `json:"createdAt,omitempty"`
 	RevokedAt              *time.Time `json:"revokedAt,omitempty"`
 }
@@ -88,6 +100,8 @@ func newServiceKeyCommand(a *App) *cobra.Command {
 		newServiceKeyInspectCommand(a),
 		newServiceKeyGenerateCommand(a),
 		newServiceKeyImportCommand(a),
+		newServiceKeyUploadCommand(a),
+		newServiceKeyPullCommand(a),
 		newServiceKeyVerifyCommand(a),
 		newServiceKeyRotateCommand(a),
 		newServiceKeyRevokeCommand(a),
@@ -124,11 +138,14 @@ func newServiceKeyListCommand(a *App) *cobra.Command {
 				id := output.Field(item, "id")
 				_, localErr := readLocalSigningKey(a, auth.Resolved.Profile, id)
 				item["localAvailable"] = localErr == nil
+				if output.Field(item, "custodyMode") == "" {
+					item["custodyMode"] = "local_only"
+				}
 				items[i] = item
 			}
 			return a.writeList(auth.Resolved, items,
-				[]string{"ID", "NAME", "KIND", "FINGERPRINT", "VALID UNTIL", "PROVIDER", "REVOKED", "LOCAL"},
-				mapRows(items, "id", "name", "kind", "fingerprint", "validUntil", "providerId", "revokedAt", "localAvailable"))
+				[]string{"ID", "NAME", "KIND", "CUSTODY", "FINGERPRINT", "VALID UNTIL", "PROVIDER", "REVOKED", "LOCAL"},
+				mapRows(items, "id", "name", "kind", "custodyMode", "fingerprint", "validUntil", "providerId", "revokedAt", "localAvailable"))
 		},
 	}
 	command.Flags().StringVar(&deviceID, "device", "", "提供服务的本机设备 ID")
@@ -171,7 +188,7 @@ func newServiceKeyInspectCommand(a *App) *cobra.Command {
 			local, localErr := readLocalSigningKey(a, auth.Resolved.Profile, id)
 			if localErr == nil {
 				result["localAvailable"] = true
-				result["localProviderMatches"] = local.ProviderID == metadata.ProviderID && local.ProviderID == device.ID
+				result["localProviderMatches"] = (local.ProviderID == metadata.ProviderID || metadata.CustodyMode == "hive_encrypted") && local.ProviderID == device.ID
 				result["localFingerprintMatches"] = strings.EqualFold(local.Fingerprint, metadata.Fingerprint)
 				result["localStatus"] = "available"
 			} else if !errors.Is(localErr, os.ErrNotExist) {
@@ -185,6 +202,8 @@ func newServiceKeyInspectCommand(a *App) *cobra.Command {
 					{"GROUP", metadata.Group}, {"PROVIDER", metadata.ProviderID},
 					{"FINGERPRINT", metadata.Fingerprint}, {"FINGERPRINT ALGORITHM", metadata.FingerprintAlgorithm},
 					{"VALID UNTIL", formatOptionalTime(metadata.ValidUntil)},
+					{"CUSTODY", signingKeyCustodyLabel(metadata.CustodyMode)},
+					{"CUSTODY UPDATED", formatOptionalTime(metadata.CustodyUpdatedAt)},
 					{"NOTARIZATION PROFILE", fmt.Sprint(metadata.NotarizationConfigured)},
 					{"REVOKED", formatOptionalTime(metadata.RevokedAt)},
 					{"LOCAL STATUS", result["localStatus"].(string)},
@@ -198,9 +217,10 @@ func newServiceKeyInspectCommand(a *App) *cobra.Command {
 
 func newServiceKeyGenerateCommand(a *App) *cobra.Command {
 	var deviceID, alias string
+	var localOnly bool
 	command := &cobra.Command{
 		Use: "generate <kind> <name>", Short: "在提供端生成并登记 Android 签名密钥", Args: exactArgs(2),
-		Long: "当前仅支持 generate android。密钥库和随机解锁口令只写入本机受限目录，Hive 只收到公钥证书指纹与有效期。",
+		Long: "当前仅支持 generate android。密钥库和随机解锁口令写入本机受限目录，并默认以 AES-256-GCM 绑定 AAD 加密托管至 Hive 以便同组设备灾备拉取；传入 --local-only 可仅留本机。",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			kind, name := strings.TrimSpace(args[0]), strings.TrimSpace(args[1])
 			if kind != "android" {
@@ -247,19 +267,21 @@ func newServiceKeyGenerateCommand(a *App) *cobra.Command {
 				Name: name, Group: device.Group, ProviderID: device.ID, Kind: "android",
 				Fingerprint: certificateSHA256(cert), FingerprintAlgorithm: "sha256", ValidUntil: timePointer(cert.NotAfter), Origin: auth.Resolved.Origin,
 				Android: &localAndroidSigningKey{KeystoreFile: androidKeystoreFile, PasswordFile: androidPasswordFile, Alias: strings.TrimSpace(alias)},
-			})
+			}, !localOnly)
 		},
 	}
 	command.Flags().StringVar(&deviceID, "device", "", "登记密钥的本机设备 ID")
 	command.Flags().StringVar(&alias, "alias", "release", "Android 密钥别名")
+	command.Flags().BoolVar(&localOnly, "local-only", false, "仅保留密钥材料在本机，不上传加密托管到 Hive")
 	return command
 }
 
 func newServiceKeyImportCommand(a *App) *cobra.Command {
-	var deviceID, keystorePath, alias, passwordPath, identity, notaryProfile string
+	var deviceID, keystorePath, alias, passwordPath, p12Path, p12PasswordPath, identity, notaryProfile string
+	var localOnly, importKeychain bool
 	command := &cobra.Command{
-		Use: "import <kind> <name>", Short: "导入 Android 密钥库或登记本机 Apple 钥匙串身份", Args: exactArgs(2),
-		Long: "Android 导入使用 --keystore、--alias 和权限受限的 --password-file，文件会复制到本机密钥目录。Apple 只引用当前 macOS 用户钥匙串中的身份，不上传证书或凭据。",
+		Use: "import <kind> <name>", Short: "导入 Android/Apple 签名密钥库或登记本机 Apple 钥匙串身份", Args: exactArgs(2),
+		Long: "Android 导入使用 --keystore、--alias 和权限受限的 --password-file，文件复制到本机受限目录并默认加密托管至 Hive（--local-only 可关闭）。Apple 支持 --p12 与 --p12-password-file 导入并默认加密托管（可选 --import-keychain），也兼容 --identity 仅引用当前 macOS 用户钥匙串身份。",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			kind, name := strings.TrimSpace(args[0]), strings.TrimSpace(args[1])
 			if kind != "android" && kind != "apple" {
@@ -283,7 +305,7 @@ func newServiceKeyImportCommand(a *App) *cobra.Command {
 				if strings.TrimSpace(keystorePath) == "" || strings.TrimSpace(passwordPath) == "" || !signingAliasPattern.MatchString(strings.TrimSpace(alias)) {
 					return newUsageError("Android 导入需要 --keystore、--alias 和 --password-file")
 				}
-				if identity != "" || notaryProfile != "" {
+				if identity != "" || notaryProfile != "" || strings.TrimSpace(p12Path) != "" || strings.TrimSpace(p12PasswordPath) != "" || importKeychain {
 					return newUsageError("Android 导入不接受 Apple 身份参数")
 				}
 				keysDir, err := privateServiceDir(a, auth.Resolved.Profile, "keys")
@@ -316,22 +338,81 @@ func newServiceKeyImportCommand(a *App) *cobra.Command {
 					Name: name, Group: device.Group, ProviderID: device.ID, Kind: "android", Fingerprint: fingerprint,
 					FingerprintAlgorithm: "sha256", ValidUntil: timePointer(cert.NotAfter), Origin: auth.Resolved.Origin,
 					Android: &localAndroidSigningKey{KeystoreFile: androidKeystoreFile, PasswordFile: androidPasswordFile, Alias: strings.TrimSpace(alias)},
-				})
+				}, !localOnly)
 			}
 			if strings.TrimSpace(keystorePath) != "" || strings.TrimSpace(passwordPath) != "" || alias != "" {
 				return newUsageError("Apple 身份登记不接受 Android 参数")
 			}
+			p12Path = strings.TrimSpace(p12Path)
+			p12PasswordPath = strings.TrimSpace(p12PasswordPath)
 			identity = strings.TrimSpace(identity)
+			notaryProfile = strings.TrimSpace(notaryProfile)
+			if p12Path != "" || p12PasswordPath != "" {
+				if identity != "" {
+					return newUsageError("Apple 导入不能同时指定 --p12 与 --identity")
+				}
+				if p12Path == "" || p12PasswordPath == "" {
+					return newUsageError("Apple PKCS#12 导入需要同时指定 --p12 和 --p12-password-file")
+				}
+				keysDir, err := privateServiceDir(a, auth.Resolved.Profile, "keys")
+				if err != nil {
+					return err
+				}
+				stage, err := newSigningKeyStagingDirectory(keysDir)
+				if err != nil {
+					return err
+				}
+				defer os.RemoveAll(stage)
+				password, err := readImportPassword(p12PasswordPath)
+				if err != nil {
+					return newCLIError("读取 Apple PKCS#12 口令文件失败：" + err.Error())
+				}
+				defer zeroSigningSecret(password)
+				stagedP12, stagedPass, err := importApplePKCS12Bundle(p12Path, stage, password)
+				if err != nil {
+					return newCLIError("Apple PKCS#12 导入失败：" + err.Error())
+				}
+				cert, err := inspectApplePKCS12Bundle(cmd.Context(), stagedP12, stagedPass, false)
+				if err != nil {
+					return newCLIError("无法验证 Apple PKCS#12 证书与私钥：" + err.Error())
+				}
+				configured := notaryProfile != ""
+				if configured {
+					if err := verifyAppleNotaryProfile(cmd.Context(), notaryProfile); err != nil {
+						return newCLIError("本机 Apple 公证 profile 不可用或未配置：" + err.Error())
+					}
+				}
+				resolvedIdentity := ""
+				if importKeychain {
+					if err := importApplePKCS12ToKeychain(cmd.Context(), stagedP12, stagedPass); err != nil {
+						return newCLIError("导入 Apple PKCS#12 到本机钥匙串失败：" + err.Error())
+					}
+					sum := sha1.Sum(cert.Raw)
+					resolvedIdentity = strings.ToUpper(hex.EncodeToString(sum[:]))
+				}
+				fingerprint := certificateSHA256(cert)
+				return registerLocalSigningKey(cmd, a, auth, device, signingKeyMetadata{
+					Name: name, Group: device.Group, ProviderID: device.ID, Kind: "apple", Fingerprint: fingerprint,
+					FingerprintAlgorithm: "sha256", ValidUntil: timePointer(cert.NotAfter), NotarizationConfigured: configured,
+				}, stage, &localSigningKey{
+					Name: name, Group: device.Group, ProviderID: device.ID, Kind: "apple", Fingerprint: fingerprint,
+					FingerprintAlgorithm: "sha256", ValidUntil: timePointer(cert.NotAfter), NotarizationConfigured: configured, Origin: auth.Resolved.Origin,
+					Apple: &localAppleSigningKey{Identity: resolvedIdentity, NotaryProfile: notaryProfile, PKCS12File: applePKCS12File, PasswordFile: applePasswordFile},
+				}, !localOnly)
+			}
+			if importKeychain {
+				return newUsageError("--import-keychain 仅适用于 --p12 导入")
+			}
 			if identity == "" {
-				return newUsageError("Apple 身份登记需要 --identity")
+				return newUsageError("Apple 身份登记需要 --identity，或使用 --p12 与 --p12-password-file")
 			}
 			cert, resolvedIdentity, err := inspectAppleSigningIdentity(cmd.Context(), identity)
 			if err != nil {
 				return newCLIError("无法验证本机 Apple 钥匙串身份：" + err.Error())
 			}
-			configured := strings.TrimSpace(notaryProfile) != ""
+			configured := notaryProfile != ""
 			if configured {
-				if err := verifyAppleNotaryProfile(cmd.Context(), strings.TrimSpace(notaryProfile)); err != nil {
+				if err := verifyAppleNotaryProfile(cmd.Context(), notaryProfile); err != nil {
 					return newCLIError("本机 Apple 公证 profile 不可用或未配置：" + err.Error())
 				}
 			}
@@ -342,16 +423,20 @@ func newServiceKeyImportCommand(a *App) *cobra.Command {
 			}, "", &localSigningKey{
 				Name: name, Group: device.Group, ProviderID: device.ID, Kind: "apple", Fingerprint: fingerprint,
 				FingerprintAlgorithm: "sha256", ValidUntil: timePointer(cert.NotAfter), NotarizationConfigured: configured, Origin: auth.Resolved.Origin,
-				Apple: &localAppleSigningKey{Identity: resolvedIdentity, NotaryProfile: strings.TrimSpace(notaryProfile)},
-			})
+				Apple: &localAppleSigningKey{Identity: resolvedIdentity, NotaryProfile: notaryProfile},
+			}, false)
 		},
 	}
 	command.Flags().StringVar(&deviceID, "device", "", "登记密钥的本机设备 ID")
 	command.Flags().StringVar(&keystorePath, "keystore", "", "Android 本地 PKCS#12 密钥库路径")
 	command.Flags().StringVar(&alias, "alias", "", "Android 密钥别名")
 	command.Flags().StringVar(&passwordPath, "password-file", "", "Android 密钥库口令文件路径，权限不得向组或其它用户开放")
+	command.Flags().StringVar(&p12Path, "p12", "", "Apple 本地 PKCS#12 (.p12) 证书路径")
+	command.Flags().StringVar(&p12PasswordPath, "p12-password-file", "", "Apple PKCS#12 口令文件路径，权限不得向组或其它用户开放")
 	command.Flags().StringVar(&identity, "identity", "", "Apple 钥匙串中的代码签名身份名称或 SHA-1 指纹")
 	command.Flags().StringVar(&notaryProfile, "notary-profile", "", "已保存到本机钥匙串的 notarytool profile 名称")
+	command.Flags().BoolVar(&localOnly, "local-only", false, "仅保留密钥材料在本机，不上传加密托管到 Hive")
+	command.Flags().BoolVar(&importKeychain, "import-keychain", false, "macOS 下同时将 --p12 导入当前用户钥匙串")
 	return command
 }
 
@@ -419,7 +504,7 @@ func newServiceKeyRotateCommand(a *App) *cobra.Command {
 			if auth.Client.DryRun {
 				return nil
 			}
-			definition, err := readLocalServiceDefinition(a, auth, serviceID)
+			definition, err := readLocalServiceDefinitionAllowPending(a, auth, serviceID)
 			if err != nil {
 				return newCLIError("读取本机服务定义失败：" + err.Error())
 			}
@@ -428,6 +513,61 @@ func newServiceKeyRotateCommand(a *App) *cobra.Command {
 			}
 			if definition.SigningKeyID == "" {
 				return newUsageError("旧版服务定义没有 key ID，请先为服务登记并绑定密钥")
+			}
+			servicePath, err := privateServiceFile(a, auth.Resolved.Profile, "services", serviceID)
+			if err != nil {
+				return err
+			}
+			rotationMode := ""
+			if definition.SigningKeyRotationPending {
+				remote, reconcileErr := readRemoteServiceBinding(cmd, auth.Client, device.Secret, serviceID)
+				if reconcileErr != nil {
+					return newCLIError("本地服务处于待核对轮换状态，且暂时无法核对 Hive 状态：" + reconcileErr.Error())
+				}
+				if serviceBindingMatches(remote, definition) {
+					definition.SigningKeyRotationPending = false
+					definition.PendingPreviousBinding = nil
+					if saveErr := writePrivateJSON(servicePath, definition); saveErr != nil {
+						return newCLIError("Hive 已切换到新密钥，但本地仍无法清除 pending 状态：" + saveErr.Error())
+					}
+					if strings.EqualFold(definition.SigningKeyID, keyID) &&
+						(strings.TrimSpace(newPackageID) == "" || strings.EqualFold(definition.AndroidPackageID, strings.TrimSpace(newPackageID))) {
+						if definition.Preset == "android-sign" {
+							if definition.AndroidLineageRootID != "" {
+								rotationMode = "lineage"
+							} else if strings.TrimSpace(newPackageID) != "" {
+								rotationMode = "new-package"
+							}
+						}
+						a.warn("已从 Hive 核实此前中断的密钥轮换绑定并解除本地 pending 状态。")
+						return a.renderValue(auth.Resolved, map[string]any{"serviceId": serviceID, "signingKeyId": definition.SigningKeyID, "rotationMode": rotationMode, "rotated": true}, "table", func() error {
+							return writeDetailTable(a.Out, [][2]string{{"SERVICE", serviceID}, {"NEW KEY", definition.SigningKeyID}, {"ROTATION MODE", rotationMode}, {"STATUS", "rotated"}})
+						})
+					}
+					a.warn("已先核实并解除此前中断的密钥轮换 pending 状态，继续切换到目标密钥。")
+				} else if definition.PendingPreviousBinding != nil {
+					restored := *definition
+					restored.SigningKeyID = definition.PendingPreviousBinding.SigningKeyID
+					restored.AndroidLineageFile = definition.PendingPreviousBinding.AndroidLineageFile
+					restored.AndroidLineageRootID = definition.PendingPreviousBinding.AndroidLineageRootID
+					restored.AndroidLineageKeyIDs = append([]string(nil), definition.PendingPreviousBinding.AndroidLineageKeyIDs...)
+					restored.AndroidPackageID = definition.PendingPreviousBinding.AndroidPackageID
+					restored.SigningKeyRotationPending = false
+					restored.PendingPreviousBinding = nil
+					if !serviceBindingMatches(remote, &restored) {
+						return newCLIError("本地服务处于 pending 状态，且 Hive 绑定既不匹配待提交新密钥也不匹配轮换前旧密钥；请核对 Hive 服务状态")
+					}
+					if definition.AndroidLineageFile != "" && definition.AndroidLineageFile != restored.AndroidLineageFile {
+						_ = os.Remove(filepath.Join(filepath.Dir(servicePath), serviceID, definition.AndroidLineageFile))
+					}
+					if saveErr := writePrivateJSON(servicePath, &restored); saveErr != nil {
+						return newCLIError("已核实 Hive 保留旧密钥，但无法恢复本地服务定义：" + saveErr.Error())
+					}
+					a.warn("已从 Hive 核实前一次轮换未生效并恢复本地旧绑定，继续执行本次轮换。")
+					definition = &restored
+				} else {
+					return newCLIError("本地服务处于 pending 状态，且 Hive 绑定与当前本地定义不一致；请核对 Hive 服务状态或重新登记服务")
+				}
 			}
 			newKey, err := verifyLocalSigningKey(cmd.Context(), a, auth, device, keyID)
 			if err != nil {
@@ -442,12 +582,10 @@ func newServiceKeyRotateCommand(a *App) *cobra.Command {
 			if definition.Preset == "apple-notarize" && !newKey.NotarizationConfigured {
 				return newUsageError("新 Apple 密钥没有登记本机公证 profile")
 			}
-			rotationMode := ""
-			servicePath, err := privateServiceFile(a, auth.Resolved.Profile, "services", serviceID)
-			if err != nil {
-				return err
-			}
 			oldDefinition := *definition
+			oldDefinition.SigningKeyRotationPending = false
+			oldDefinition.PendingPreviousBinding = nil
+			oldDefinition.AndroidLineageKeyIDs = append([]string(nil), definition.AndroidLineageKeyIDs...)
 			cleanupLineage := func() {}
 			if definition.Preset == "android-sign" {
 				switch {
@@ -498,6 +636,13 @@ func newServiceKeyRotateCommand(a *App) *cobra.Command {
 			}
 			definition.SigningKeyID = keyID
 			definition.SigningKeyRotationPending = true
+			definition.PendingPreviousBinding = &localServiceSigningBinding{
+				SigningKeyID:         oldDefinition.SigningKeyID,
+				AndroidLineageFile:   oldDefinition.AndroidLineageFile,
+				AndroidLineageRootID: oldDefinition.AndroidLineageRootID,
+				AndroidLineageKeyIDs: append([]string(nil), oldDefinition.AndroidLineageKeyIDs...),
+				AndroidPackageID:     oldDefinition.AndroidPackageID,
+			}
 			if err := writePrivateJSON(servicePath, definition); err != nil {
 				cleanupLineage()
 				return newCLIError("无法安全写入待轮换服务定义：" + err.Error())
@@ -523,6 +668,7 @@ func newServiceKeyRotateCommand(a *App) *cobra.Command {
 				}
 				if serviceBindingMatches(remote, definition) {
 					definition.SigningKeyRotationPending = false
+					definition.PendingPreviousBinding = nil
 					if saveErr := writePrivateJSON(servicePath, definition); saveErr != nil {
 						return newCLIError("Hive 已切换到新密钥，但本地仍保持 pending；请修复本地存储后重新核对：" + saveErr.Error())
 					}
@@ -538,6 +684,7 @@ func newServiceKeyRotateCommand(a *App) *cobra.Command {
 				}
 			}
 			definition.SigningKeyRotationPending = false
+			definition.PendingPreviousBinding = nil
 			if err := writePrivateJSON(servicePath, definition); err != nil {
 				return newCLIError("Hive 已切换密钥，但本地服务定义无法安全保存，pending 状态仍保留。修复本地存储后重新运行轮换以核对 Hive 状态：" + err.Error())
 			}
@@ -755,7 +902,13 @@ func readLocalServiceSigningBundle(a *App, auth *authContext, definition *localS
 		}
 		return androidSigningBundle{KeystorePath: filepath.Join(keyDir, key.Android.KeystoreFile), PasswordPath: filepath.Join(keyDir, key.Android.PasswordFile), Alias: key.Android.Alias}, key, nil
 	case "apple-sign", "apple-notarize":
-		if key.Kind != "apple" || key.Apple == nil || !validAppleReference(key.Apple.Identity, 40) {
+		if key.Kind != "apple" || key.Apple == nil {
+			return androidSigningBundle{}, nil, fmt.Errorf("服务引用的本地 Apple 身份定义无效")
+		}
+		if !validAppleReference(key.Apple.Identity, 40) {
+			if key.Apple.PKCS12File == applePKCS12File && key.Apple.PasswordFile == applePasswordFile {
+				return androidSigningBundle{}, nil, fmt.Errorf("Apple PKCS#12 已恢复，但签名服务需要先在 macOS 执行 import apple --import-keychain 或 key pull --import-keychain")
+			}
 			return androidSigningBundle{}, nil, fmt.Errorf("服务引用的本地 Apple 身份定义无效")
 		}
 		if definition.Preset == "apple-notarize" && (!key.NotarizationConfigured || !validAppleReference(key.Apple.NotaryProfile, 128)) {
@@ -798,7 +951,7 @@ func verifyLocalSigningKeyWithExpiredHistory(ctx context.Context, a *App, auth *
 	if remote.RevokedAt != nil {
 		return signingKeyMetadata{}, fmt.Errorf("密钥已撤销")
 	}
-	if remote.ProviderID != device.ID || remote.Group != device.Group || remote.Kind != local.Kind {
+	if (remote.ProviderID != device.ID && remote.CustodyMode != "hive_encrypted") || remote.Group != device.Group || remote.Kind != local.Kind {
 		return signingKeyMetadata{}, fmt.Errorf("Hive 中的密钥归属或类型与本机记录不一致")
 	}
 	if !strings.EqualFold(remote.Fingerprint, local.Fingerprint) || !strings.EqualFold(remote.FingerprintAlgorithm, local.FingerprintAlgorithm) {
@@ -832,7 +985,17 @@ func verifyLocalSigningKeyWithExpiredHistory(ctx context.Context, a *App, auth *
 		if local.Apple == nil {
 			return signingKeyMetadata{}, fmt.Errorf("本机 Apple 身份信息缺失")
 		}
-		cert, _, err = inspectAppleSigningIdentity(ctx, local.Apple.Identity)
+		if local.Apple.Identity != "" {
+			cert, _, err = inspectAppleSigningIdentity(ctx, local.Apple.Identity)
+		} else if local.Apple.PKCS12File == applePKCS12File && local.Apple.PasswordFile == applePasswordFile {
+			keyDir, dirErr := privateSigningKeyDirectory(a, auth.Resolved.Profile, local.ID)
+			if dirErr != nil {
+				return signingKeyMetadata{}, dirErr
+			}
+			cert, err = inspectApplePKCS12Bundle(ctx, filepath.Join(keyDir, local.Apple.PKCS12File), filepath.Join(keyDir, local.Apple.PasswordFile), allowExpired)
+		} else {
+			return signingKeyMetadata{}, fmt.Errorf("本机 Apple 身份或 PKCS#12 信息缺失")
+		}
 		if err == nil && local.NotarizationConfigured {
 			err = verifyAppleNotaryProfile(ctx, local.Apple.NotaryProfile)
 		}
@@ -858,7 +1021,12 @@ func rejectExpiredSigningCertificate(notAfter, now time.Time, allowExpired bool)
 	return !allowExpired && !notAfter.After(now)
 }
 
-func registerLocalSigningKey(cmd *cobra.Command, a *App, auth *authContext, device *localServiceDevice, metadata signingKeyMetadata, stagingDir string, local *localSigningKey) error {
+func registerLocalSigningKey(cmd *cobra.Command, a *App, auth *authContext, device *localServiceDevice, metadata signingKeyMetadata, stagingDir string, local *localSigningKey, uploadCustody bool) error {
+	if uploadCustody {
+		if err := preflightSigningKeyCustodySize(stagingDir, local); err != nil {
+			return err
+		}
+	}
 	body := map[string]any{
 		"name": metadata.Name, "kind": metadata.Kind, "fingerprint": metadata.Fingerprint,
 		"fingerprintAlgorithm": metadata.FingerprintAlgorithm, "validUntil": metadata.ValidUntil,
@@ -929,9 +1097,17 @@ func registerLocalSigningKey(cmd *cobra.Command, a *App, auth *authContext, devi
 		}
 		return revokeOrphanedSigningKey(cmd, auth, device, metadata.ID, "", err)
 	}
-	view := map[string]any{"id": metadata.ID, "name": metadata.Name, "kind": metadata.Kind, "fingerprint": metadata.Fingerprint, "validUntil": metadata.ValidUntil, "registered": true, "localMaterialStored": true}
+	custodyMode := "local_only"
+	if uploadCustody {
+		uploaded, uploadErr := uploadLocalSigningKeyCustody(cmd, auth, device, finalDir, local)
+		if uploadErr != nil {
+			return newCLIError(fmt.Sprintf("密钥 %s 已在 Hive 登记并保存在本机，但上传加密托管失败：%v", metadata.ID, uploadErr)).withHint("可稍后重试：hive service key upload " + metadata.ID)
+		}
+		custodyMode = uploaded
+	}
+	view := map[string]any{"id": metadata.ID, "name": metadata.Name, "kind": metadata.Kind, "custodyMode": custodyMode, "fingerprint": metadata.Fingerprint, "validUntil": metadata.ValidUntil, "registered": true, "localMaterialStored": true}
 	return a.renderValue(auth.Resolved, view, "table", func() error {
-		return writeDetailTable(a.Out, [][2]string{{"ID", metadata.ID}, {"NAME", metadata.Name}, {"KIND", metadata.Kind}, {"FINGERPRINT", metadata.Fingerprint}, {"VALID UNTIL", formatOptionalTime(metadata.ValidUntil)}, {"LOCAL MATERIAL", "stored on provider"}})
+		return writeDetailTable(a.Out, [][2]string{{"ID", metadata.ID}, {"NAME", metadata.Name}, {"KIND", metadata.Kind}, {"CUSTODY", custodyMode}, {"FINGERPRINT", metadata.Fingerprint}, {"VALID UNTIL", formatOptionalTime(metadata.ValidUntil)}, {"LOCAL MATERIAL", "stored on provider"}})
 	})
 }
 
@@ -1381,4 +1557,545 @@ func inspectAndroidPackageID(ctx context.Context, apkPath string) (string, error
 		return "", fmt.Errorf("APK application ID is invalid")
 	}
 	return packageID, nil
+}
+
+func signingKeyCustodyLabel(mode string) string {
+	if strings.TrimSpace(mode) == "" {
+		return "local_only"
+	}
+	return mode
+}
+
+func newServiceKeyUploadCommand(a *App) *cobra.Command {
+	var deviceID string
+	command := &cobra.Command{
+		Use: "upload <key-id>", Short: "将本机已登记的签名密钥加密托管到 Hive", Args: exactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			id := strings.ToLower(strings.TrimSpace(args[0]))
+			if !signingKeyIDPattern.MatchString(id) {
+				return newUsageError("key id 必须是 UUID")
+			}
+			auth, err := a.requireAuth()
+			if err != nil {
+				return err
+			}
+			device, _, err := a.selectServiceDevice(auth, deviceID)
+			if err != nil {
+				return err
+			}
+			if auth.Client.DryRun {
+				return nil
+			}
+			local, err := readLocalSigningKey(a, auth.Resolved.Profile, id)
+			if err != nil {
+				return newCLIError("读取本机签名密钥失败：" + err.Error())
+			}
+			if strings.TrimRight(local.Origin, "/") != strings.TrimRight(auth.Resolved.Origin, "/") || local.ProviderID != device.ID {
+				return newCLIError("只有登记该密钥的当前提供端设备可以上传加密托管")
+			}
+			keyDir, err := privateSigningKeyDirectory(a, auth.Resolved.Profile, id)
+			if err != nil {
+				return err
+			}
+			custodyMode, err := uploadLocalSigningKeyCustody(cmd, auth, device, keyDir, local)
+			if err != nil {
+				return newCLIError("上传加密托管失败：" + err.Error())
+			}
+			view := map[string]any{"keyId": id, "kind": local.Kind, "custodyMode": custodyMode}
+			return a.renderValue(auth.Resolved, view, "table", func() error {
+				return writeDetailTable(a.Out, [][2]string{{"KEY ID", id}, {"KIND", local.Kind}, {"CUSTODY", custodyMode}})
+			})
+		},
+	}
+	command.Flags().StringVar(&deviceID, "device", "", "上传密钥的本机设备 ID")
+	return command
+}
+
+func newServiceKeyPullCommand(a *App) *cobra.Command {
+	var deviceID string
+	var force, importKeychain bool
+	command := &cobra.Command{
+		Use: "pull <key-id>", Short: "从 Hive 拉取加密托管的签名密钥并校验落盘", Args: exactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			id := strings.ToLower(strings.TrimSpace(args[0]))
+			if !signingKeyIDPattern.MatchString(id) {
+				return newUsageError("key id 必须是 UUID")
+			}
+			auth, err := a.requireAuth()
+			if err != nil {
+				return err
+			}
+			device, _, err := a.selectServiceDevice(auth, deviceID)
+			if err != nil {
+				return err
+			}
+			if auth.Client.DryRun {
+				return nil
+			}
+			localPath, err := privateServiceFile(a, auth.Resolved.Profile, "keys", id)
+			if err != nil {
+				return err
+			}
+			finalDirCheck, _ := privateSigningKeyDirectory(a, auth.Resolved.Profile, id)
+			if !force {
+				if _, statErr := os.Lstat(localPath); statErr == nil {
+					return newUsageError("本机已存在该密钥记录；如需覆盖请传入 --force")
+				}
+				if finalDirCheck != "" {
+					if _, statErr := os.Lstat(finalDirCheck); statErr == nil {
+						return newUsageError("本机已存在该密钥目录；如需覆盖请传入 --force")
+					}
+				}
+			}
+			value, err := callAPIWithHeaders(cmd, auth.Client, http.MethodGet, "/api/service-keys/"+url.PathEscape(id)+"/custody", nil, http.Header{"X-Hive-Device": []string{device.Secret}})
+			if err != nil {
+				return err
+			}
+			encoded, err := json.Marshal(objectOf(value))
+			if err != nil {
+				return newCLIError("解析托管密钥响应失败")
+			}
+			var payload struct {
+				Key           signingKeyMetadata `json:"key"`
+				PKCS12Base64  string             `json:"pkcs12Base64"`
+				Password      string             `json:"password"`
+				Alias         string             `json:"alias"`
+				Identity      string             `json:"identity"`
+				NotaryProfile string             `json:"notaryProfile"`
+				CustodySHA256 string             `json:"custodySha256"`
+			}
+			if err := json.Unmarshal(encoded, &payload); err != nil || !strings.EqualFold(payload.Key.ID, id) {
+				return newCLIError("解析托管密钥响应失败：缺少有效密钥元数据")
+			}
+			if payload.Key.Group != device.Group {
+				return newCLIError("托管密钥所属分组与当前设备不一致")
+			}
+			if payload.Key.RevokedAt != nil || payload.Key.CustodyMode != "hive_encrypted" ||
+				payload.Key.FingerprintAlgorithm != "sha256" || payload.Key.ValidUntil == nil ||
+				!signingFingerprintPattern.MatchString(strings.ToLower(payload.Key.Fingerprint)) {
+				return newCLIError("托管密钥元数据缺少有效指纹或有效期")
+			}
+			rawP12, err := base64.StdEncoding.DecodeString(strings.TrimSpace(payload.PKCS12Base64))
+			if err != nil || len(rawP12) == 0 || len(rawP12) > maxCustodyPKCS12Bytes {
+				return newCLIError("托管 PKCS#12 载荷解码失败或超过大小上限")
+			}
+			sum := sha256.Sum256(rawP12)
+			if !strings.EqualFold(hex.EncodeToString(sum[:]), strings.TrimSpace(payload.CustodySHA256)) {
+				return newCLIError("托管 PKCS#12 载荷 SHA-256 校验失败，已拒绝落盘")
+			}
+			if payload.Password == "" || strings.ContainsAny(payload.Password, "\x00\r\n") {
+				return newCLIError("托管密钥缺少有效解锁口令")
+			}
+			keysRoot, err := privateServiceDir(a, auth.Resolved.Profile, "keys")
+			if err != nil {
+				return err
+			}
+			stage, err := newSigningKeyStagingDirectory(keysRoot)
+			if err != nil {
+				return err
+			}
+			defer os.RemoveAll(stage)
+
+			local := &localSigningKey{
+				ID:                     id,
+				Name:                   payload.Key.Name,
+				Group:                  payload.Key.Group,
+				ProviderID:             device.ID,
+				Kind:                   payload.Key.Kind,
+				Fingerprint:            strings.ToLower(payload.Key.Fingerprint),
+				FingerprintAlgorithm:   strings.ToLower(payload.Key.FingerprintAlgorithm),
+				ValidUntil:             payload.Key.ValidUntil,
+				NotarizationConfigured: payload.Key.NotarizationConfigured,
+				Origin:                 auth.Resolved.Origin,
+			}
+			var cert *x509.Certificate
+			switch payload.Key.Kind {
+			case "android":
+				if importKeychain {
+					return newUsageError("--import-keychain 仅适用于 Apple 密钥")
+				}
+				alias := strings.TrimSpace(payload.Alias)
+				if !signingAliasPattern.MatchString(alias) {
+					return newCLIError("托管 Android 密钥缺少有效 alias")
+				}
+				ksPath := filepath.Join(stage, androidKeystoreFile)
+				pwPath := filepath.Join(stage, androidPasswordFile)
+				if err := writePrivateBinaryFile(ksPath, rawP12); err != nil {
+					return newCLIError("写入暂存 Android 密钥库失败：" + err.Error())
+				}
+				if err := writeSigningSecretFile(pwPath, payload.Password); err != nil {
+					return newCLIError("写入暂存 Android 密钥口令失败：" + err.Error())
+				}
+				cert, err = inspectAndroidSigningBundle(cmd.Context(), androidSigningBundle{KeystorePath: ksPath, PasswordPath: pwPath, Alias: alias})
+				if err != nil {
+					return newCLIError("校验拉取的 Android 密钥库失败，已拒绝落盘：" + err.Error())
+				}
+				local.Android = &localAndroidSigningKey{KeystoreFile: androidKeystoreFile, PasswordFile: androidPasswordFile, Alias: alias}
+			case "apple":
+				p12File := filepath.Join(stage, applePKCS12File)
+				pwPath := filepath.Join(stage, applePasswordFile)
+				if err := writePrivateBinaryFile(p12File, rawP12); err != nil {
+					return newCLIError("写入暂存 Apple PKCS#12 失败：" + err.Error())
+				}
+				if err := writeSigningSecretFile(pwPath, payload.Password); err != nil {
+					return newCLIError("写入暂存 Apple 口令失败：" + err.Error())
+				}
+				cert, err = inspectApplePKCS12Bundle(cmd.Context(), p12File, pwPath, false)
+				if err != nil {
+					return newCLIError("校验拉取的 Apple PKCS#12 失败，已拒绝落盘：" + err.Error())
+				}
+				local.Apple = &localAppleSigningKey{
+					NotaryProfile: strings.TrimSpace(payload.NotaryProfile),
+					PKCS12File:    applePKCS12File,
+					PasswordFile:  applePasswordFile,
+				}
+			default:
+				return newCLIError("不支持的签名密钥类型：" + payload.Key.Kind)
+			}
+			if !strings.EqualFold(certificateSHA256(cert), payload.Key.Fingerprint) {
+				return newCLIError("拉取证书的 SHA-256 指纹与 Hive 清单不匹配，已拒绝落盘")
+			}
+			if cert.NotAfter.UTC().Format(time.RFC3339Nano) != payload.Key.ValidUntil.UTC().Format(time.RFC3339Nano) {
+				return newCLIError("拉取证书的有效期与 Hive 清单不匹配，已拒绝落盘")
+			}
+			if payload.Key.Kind == "apple" && importKeychain {
+				if err := importApplePKCS12ToKeychain(cmd.Context(), filepath.Join(stage, applePKCS12File), filepath.Join(stage, applePasswordFile)); err != nil {
+					return newCLIError("导入 Apple PKCS#12 到本机钥匙串失败：" + err.Error())
+				}
+				sha1Sum := sha1.Sum(cert.Raw)
+				local.Apple.Identity = strings.ToUpper(hex.EncodeToString(sha1Sum[:]))
+			}
+			finalDir, err := privateSigningKeyDirectory(a, auth.Resolved.Profile, id)
+			if err != nil {
+				return err
+			}
+			backupDir := ""
+			if force {
+				if _, statErr := os.Lstat(finalDir); statErr == nil {
+					backupDir = finalDir + ".bak-" + strconv.FormatInt(time.Now().UnixNano(), 10)
+					if err := os.Rename(finalDir, backupDir); err != nil {
+						return newCLIError("备份旧本机密钥目录失败：" + err.Error())
+					}
+				}
+			}
+			if err := os.Rename(stage, finalDir); err != nil {
+				if backupDir != "" {
+					_ = os.Rename(backupDir, finalDir)
+				}
+				return newCLIError("安装本机密钥目录失败：" + err.Error())
+			}
+			if err := writePrivateJSON(localPath, local); err != nil {
+				_ = os.RemoveAll(finalDir)
+				if backupDir != "" {
+					_ = os.Rename(backupDir, finalDir)
+				}
+				return newCLIError("写入本机密钥元数据失败：" + err.Error())
+			}
+			if backupDir != "" {
+				_ = os.RemoveAll(backupDir)
+			}
+			view := map[string]any{
+				"id": id, "name": payload.Key.Name, "kind": payload.Key.Kind,
+				"fingerprint": local.Fingerprint, "validUntil": local.ValidUntil,
+				"custodyMode": "hive_encrypted", "pulled": true,
+			}
+			return a.renderValue(auth.Resolved, view, "table", func() error {
+				return writeDetailTable(a.Out, [][2]string{
+					{"ID", id}, {"NAME", payload.Key.Name}, {"KIND", payload.Key.Kind},
+					{"FINGERPRINT", local.Fingerprint}, {"VALID UNTIL", formatOptionalTime(local.ValidUntil)},
+					{"STATUS", "pulled and verified"},
+				})
+			})
+		},
+	}
+	command.Flags().StringVar(&deviceID, "device", "", "接收密钥的本机设备 ID")
+	command.Flags().BoolVar(&force, "force", false, "覆盖本机已存在的同 ID 密钥目录")
+	command.Flags().BoolVar(&importKeychain, "import-keychain", false, "macOS 下同时将拉取的 Apple PKCS#12 导入当前用户钥匙串")
+	return command
+}
+
+func uploadLocalSigningKeyCustody(cmd *cobra.Command, auth *authContext, device *localServiceDevice, keyDir string, local *localSigningKey) (string, error) {
+	var p12Path, passPath, alias, identity, notaryProfile string
+	switch local.Kind {
+	case "android":
+		if local.Android == nil || local.Android.KeystoreFile != androidKeystoreFile || local.Android.PasswordFile != androidPasswordFile || !signingAliasPattern.MatchString(local.Android.Alias) {
+			return "", fmt.Errorf("本机 Android 密钥材料不完整")
+		}
+		p12Path = filepath.Join(keyDir, local.Android.KeystoreFile)
+		passPath = filepath.Join(keyDir, local.Android.PasswordFile)
+		alias = local.Android.Alias
+	case "apple":
+		if local.Apple == nil || local.Apple.PKCS12File != applePKCS12File || local.Apple.PasswordFile != applePasswordFile {
+			return "", fmt.Errorf("该 Apple 密钥仅引用本机钥匙串身份，不包含可托管的 .p12 文件；请使用 import apple --p12 导入")
+		}
+		p12Path = filepath.Join(keyDir, local.Apple.PKCS12File)
+		passPath = filepath.Join(keyDir, local.Apple.PasswordFile)
+		identity = local.Apple.Identity
+		notaryProfile = local.Apple.NotaryProfile
+	default:
+		return "", fmt.Errorf("不支持的密钥类型：%s", local.Kind)
+	}
+	if err := requirePrivateRegularFile(p12Path); err != nil {
+		return "", fmt.Errorf("密钥库文件不可用或权限不安全")
+	}
+	rawP12, err := os.ReadFile(p12Path)
+	if err != nil || len(rawP12) == 0 || len(rawP12) > maxCustodyPKCS12Bytes {
+		return "", fmt.Errorf("密钥库文件无法读取或超过 512 KiB 托管上限")
+	}
+	password, err := readPrivateSecretFile(passPath)
+	if err != nil {
+		return "", fmt.Errorf("密钥库口令文件不可用或权限不安全")
+	}
+	defer zeroSigningSecret(password)
+	var cert *x509.Certificate
+	switch local.Kind {
+	case "android":
+		cert, err = inspectAndroidSigningBundle(cmd.Context(), androidSigningBundle{KeystorePath: p12Path, PasswordPath: passPath, Alias: alias})
+	case "apple":
+		cert, err = inspectApplePKCS12Bundle(cmd.Context(), p12Path, passPath, false)
+	}
+	if err != nil || cert == nil || local.ValidUntil == nil ||
+		!strings.EqualFold(certificateSHA256(cert), local.Fingerprint) ||
+		cert.NotAfter.UTC().Format(time.RFC3339Nano) != local.ValidUntil.UTC().Format(time.RFC3339Nano) {
+		return "", fmt.Errorf("本机密钥材料与登记的 SHA-256 指纹或有效期不一致")
+	}
+	body := map[string]any{
+		"pkcs12Base64": base64.StdEncoding.EncodeToString(rawP12),
+		"password":     string(password),
+	}
+	if alias != "" {
+		body["alias"] = alias
+	}
+	if identity != "" {
+		body["identity"] = identity
+	}
+	if notaryProfile != "" {
+		body["notaryProfile"] = notaryProfile
+	}
+	value, err := callAPIWithHeaders(cmd, auth.Client, http.MethodPost, "/api/service-keys/"+url.PathEscape(local.ID)+"/custody", body, http.Header{"X-Hive-Device": []string{device.Secret}})
+	if err != nil {
+		return "", err
+	}
+	response := objectOf(value)
+	mode := output.Field(response, "custodyMode")
+	digest := sha256.Sum256(rawP12)
+	if output.Field(response, "keyId") != local.ID || mode != "hive_encrypted" ||
+		!strings.EqualFold(output.Field(response, "custodySha256"), hex.EncodeToString(digest[:])) {
+		return "", fmt.Errorf("Hive 未确认已托管与本机文件摘要匹配的密钥材料")
+	}
+	return mode, nil
+}
+
+func preflightSigningKeyCustodySize(stagingDir string, local *localSigningKey) error {
+	if stagingDir == "" || local == nil {
+		return newUsageError("加密托管需要可读取的本地 PKCS#12 密钥库")
+	}
+	var fileName, passwordFileName string
+	switch local.Kind {
+	case "android":
+		if local.Android == nil || local.Android.KeystoreFile != androidKeystoreFile || local.Android.PasswordFile != androidPasswordFile {
+			return newUsageError("Android 托管密钥库信息无效")
+		}
+		fileName = local.Android.KeystoreFile
+		passwordFileName = local.Android.PasswordFile
+	case "apple":
+		if local.Apple == nil || local.Apple.PKCS12File != applePKCS12File || local.Apple.PasswordFile != applePasswordFile {
+			return newUsageError("Apple 托管密钥库信息无效")
+		}
+		fileName = local.Apple.PKCS12File
+		passwordFileName = local.Apple.PasswordFile
+	default:
+		return newUsageError("不支持该类型的签名密钥托管")
+	}
+	path := filepath.Join(stagingDir, fileName)
+	if err := requirePrivateRegularFile(path); err != nil {
+		return newCLIError("本地 PKCS#12 文件不可用或权限不安全")
+	}
+	info, err := os.Stat(path)
+	if err != nil || info.Size() <= 0 || info.Size() > maxCustodyPKCS12Bytes {
+		return newUsageError("加密托管要求 PKCS#12 文件大小不超过 512 KiB，可使用 --local-only 仅保存在本机")
+	}
+	password, err := readPrivateSecretFile(filepath.Join(stagingDir, passwordFileName))
+	if err != nil {
+		return newCLIError("密钥口令文件不可用或权限不安全")
+	}
+	defer zeroSigningSecret(password)
+	if len(password) == 0 || !utf8.Valid(password) || strings.ContainsAny(string(password), "\x00\r\n") {
+		return newUsageError("密钥口令必须是有效 UTF-8 且不能包含控制字符")
+	}
+	return nil
+}
+
+func importApplePKCS12Bundle(source, stagingDir string, password []byte) (string, string, error) {
+	if len(password) == 0 || bytes.IndexAny(password, "\x00\r\n") >= 0 {
+		return "", "", fmt.Errorf("Apple PKCS#12 口令格式无效")
+	}
+	p12Dest := filepath.Join(stagingDir, applePKCS12File)
+	if err := copyImportedKeystore(source, p12Dest); err != nil {
+		return "", "", err
+	}
+	passDest := filepath.Join(stagingDir, applePasswordFile)
+	if err := writeSigningSecretFile(passDest, string(password)); err != nil {
+		return "", "", fmt.Errorf("无法保护本地 Apple PKCS#12 口令")
+	}
+	return p12Dest, passDest, nil
+}
+
+func writePrivateBinaryFile(destination string, data []byte) error {
+	file, err := os.OpenFile(destination, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	_, writeErr := file.Write(data)
+	syncErr := file.Sync()
+	closeErr := file.Close()
+	if writeErr != nil || syncErr != nil || closeErr != nil {
+		_ = os.Remove(destination)
+		return fmt.Errorf("写入私钥库文件失败")
+	}
+	return chmodRegularFile(destination, 0o600)
+}
+
+func inspectApplePKCS12Bundle(ctx context.Context, p12Path, passwordPath string, allowExpired bool) (*x509.Certificate, error) {
+	if err := requirePrivateRegularFile(p12Path); err != nil {
+		return nil, fmt.Errorf("Apple PKCS#12 文件不可用或权限不安全")
+	}
+	password, err := readPrivateSecretFile(passwordPath)
+	if err != nil {
+		return nil, fmt.Errorf("Apple PKCS#12 口令文件不可用或权限不安全")
+	}
+	defer zeroSigningSecret(password)
+	tool, err := exec.LookPath("openssl")
+	if err != nil {
+		return nil, fmt.Errorf("openssl is unavailable for Apple PKCS#12 inspection")
+	}
+	cmdCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	runOpenSSL := func(extraArgs ...string) ([]byte, error) {
+		baseArgs := append([]string{"pkcs12", "-in", p12Path, "-passin", "env:" + applePasswordEnv}, extraArgs...)
+		cmd := exec.CommandContext(cmdCtx, tool, baseArgs...)
+		cmd.Env = signingCommandEnv(applePasswordEnv, string(password))
+		cmd.Stderr = io.Discard
+		out, runErr := cmd.Output()
+		if runErr == nil {
+			return out, nil
+		}
+		// Retry with -legacy for older Apple-exported PKCS#12 bundles on OpenSSL 3+.
+		legacyArgs := append([]string{"pkcs12", "-legacy", "-in", p12Path, "-passin", "env:" + applePasswordEnv}, extraArgs...)
+		legacyCmd := exec.CommandContext(cmdCtx, tool, legacyArgs...)
+		legacyCmd.Env = signingCommandEnv(applePasswordEnv, string(password))
+		legacyCmd.Stderr = io.Discard
+		return legacyCmd.Output()
+	}
+	keyOut, err := runOpenSSL("-nocerts", "-nodes")
+	if err != nil {
+		return nil, fmt.Errorf("PKCS#12 文件不包含可用的私钥或口令错误")
+	}
+	defer zeroSigningSecret(keyOut)
+	keyBlock, _ := pem.Decode(keyOut)
+	if keyBlock == nil || !strings.Contains(keyBlock.Type, "PRIVATE KEY") {
+		return nil, fmt.Errorf("PKCS#12 文件不包含可用的私钥或口令错误")
+	}
+	privateKey, err := parseApplePKCS12PrivateKey(keyBlock)
+	if err != nil {
+		return nil, fmt.Errorf("PKCS#12 私钥无效")
+	}
+	certOut, err := runOpenSSL("-clcerts", "-nokeys")
+	if err != nil {
+		return nil, fmt.Errorf("无法从 PKCS#12 读取签名证书")
+	}
+	var block *pem.Block
+	rest := certOut
+	for {
+		block, rest = pem.Decode(rest)
+		if block == nil || block.Type == "CERTIFICATE" {
+			break
+		}
+	}
+	if block == nil || block.Type != "CERTIFICATE" {
+		return nil, fmt.Errorf("PKCS#12 文件未包含 X.509 证书")
+	}
+	cert, err := x509.ParseCertificate(block.Bytes)
+	if err != nil {
+		return nil, fmt.Errorf("PKCS#12 证书解析失败")
+	}
+	privatePublicKey, err := x509.MarshalPKIXPublicKey(privateKey.Public())
+	if err != nil {
+		return nil, fmt.Errorf("PKCS#12 私钥公钥无法编码")
+	}
+	certificatePublicKey, err := x509.MarshalPKIXPublicKey(cert.PublicKey)
+	if err != nil || !bytes.Equal(privatePublicKey, certificatePublicKey) {
+		return nil, fmt.Errorf("PKCS#12 私钥与代码签名证书不匹配")
+	}
+	if rejectExpiredSigningCertificate(cert.NotAfter, time.Now(), allowExpired) {
+		return nil, fmt.Errorf("certificate is expired")
+	}
+	if cert.NotBefore.After(time.Now()) {
+		return nil, fmt.Errorf("certificate is not yet valid")
+	}
+	return cert, nil
+}
+
+func parseApplePKCS12PrivateKey(block *pem.Block) (crypto.Signer, error) {
+	if block == nil {
+		return nil, fmt.Errorf("missing private key")
+	}
+	if key, err := x509.ParsePKCS8PrivateKey(block.Bytes); err == nil {
+		if signer, ok := key.(crypto.Signer); ok {
+			return signer, nil
+		}
+	}
+	if key, err := x509.ParsePKCS1PrivateKey(block.Bytes); err == nil {
+		return key, nil
+	}
+	if key, err := x509.ParseECPrivateKey(block.Bytes); err == nil {
+		return key, nil
+	}
+	return nil, fmt.Errorf("unsupported private key")
+}
+
+func importApplePKCS12ToKeychain(ctx context.Context, p12Path, passwordPath string) error {
+	if runtimeGOOS() != "darwin" {
+		return fmt.Errorf("--import-keychain requires macOS")
+	}
+	if strings.ContainsAny(p12Path, "\x00\r\n") {
+		return fmt.Errorf("Apple PKCS#12 路径包含非法控制字符")
+	}
+	security, err := exec.LookPath("security")
+	if err != nil {
+		return fmt.Errorf("macOS security tool is unavailable")
+	}
+	password, err := readPrivateSecretFile(passwordPath)
+	if err != nil {
+		return fmt.Errorf("Apple PKCS#12 口令文件不可用")
+	}
+	defer zeroSigningSecret(password)
+	// Use `security -i` so the PKCS#12 password is supplied over stdin instead of process argv.
+	cmdCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	line := fmt.Sprintf("import %s -f pkcs12 -P %s -T /usr/bin/codesign -T /usr/bin/productsign -T /usr/bin/security\n",
+		quoteSecurityInteractiveArg(p12Path), quoteSecurityInteractiveArg(string(password)))
+	cmd := exec.CommandContext(cmdCtx, security, "-i")
+	cmd.Env = signingCommandEnv(applePasswordEnv, "")
+	cmd.Stdin = strings.NewReader(line)
+	cmd.Stdout = io.Discard
+	cmd.Stderr = io.Discard
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("security import failed")
+	}
+	return nil
+}
+
+func quoteSecurityInteractiveArg(value string) string {
+	var b strings.Builder
+	b.WriteByte('"')
+	for i := 0; i < len(value); i++ {
+		c := value[i]
+		if c == '\\' || c == '"' {
+			b.WriteByte('\\')
+		}
+		b.WriteByte(c)
+	}
+	b.WriteByte('"')
+	return b.String()
 }

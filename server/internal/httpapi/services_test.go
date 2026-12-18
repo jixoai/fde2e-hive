@@ -1579,3 +1579,249 @@ func TestServiceSigningKeyRegistryAndServiceRotation(t *testing.T) {
 		t.Fatalf("revoke key bound to active service status=%d body=%s", revokeActive.status, revokeActive.body)
 	}
 }
+
+func TestPrivateServiceUploadCallerFirstEnforcesLeaseAndRejectsTextFrames(t *testing.T) {
+	pool := requireSecurityDatabase(t)
+	env := newTestEnv(t, pool, func(cfg *httpapi.Config) { cfg.AuthSecret = strings.Repeat("x", 32) })
+	suffix := randomSuffix(t)
+	password := "callerfirst " + suffix + " 123"
+	username := "callerfirst" + suffix
+	seedAccount(t, pool, accountSeed{Username: username, Password: password})
+	loginOK(t, env, username, password)
+	bind := func(name string) (string, string) {
+		t.Helper()
+		response := env.do(t, http.MethodPost, "/api/devices", mustJSON(t, map[string]any{"name": name, "group": "default"}), nil)
+		if response.status != http.StatusOK {
+			t.Fatalf("bind status=%d body=%s", response.status, response.body)
+		}
+		body := decode(t, response.body)
+		return body["device"].(map[string]any)["id"].(string), body["secret"].(string)
+	}
+	_, providerSecret := bind("provider-" + suffix)
+	callerID, callerSecret := bind("caller-" + suffix)
+	serviceRes := env.do(t, http.MethodPost, "/api/services", mustJSON(t, map[string]any{
+		"name": "caller-first-" + suffix, "group": "default", "preset": "command", "allowedDevices": []string{callerID},
+	}), map[string]string{"X-Hive-Device": providerSecret})
+	if serviceRes.status != http.StatusOK {
+		t.Fatalf("register service status=%d body=%s", serviceRes.status, serviceRes.body)
+	}
+	serviceID := decode(t, serviceRes.body)["id"].(string)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	providerJobs := dialPrivateServiceTestWS(t, ctx, env, "/api/services/listen", providerSecret)
+	defer providerJobs.CloseNow()
+
+	// Case 1: Caller connects BEFORE provider; lease expires mid-transfer -> commit MUST fail (never skipped by empty lease hash).
+	payload := make([]byte, 8192)
+	for i := range payload {
+		payload[i] = byte('a' + (i % 26))
+	}
+	job1Res := env.do(t, http.MethodPost, "/api/service-jobs", mustJSON(t, map[string]any{
+		"serviceId": serviceID, "inputPresent": true, "inputBytes": len(payload), "inputSha256": sha256HexOf(string(payload)), "inputFormat": "bin",
+	}), map[string]string{"X-Hive-Device": callerSecret})
+	if job1Res.status != http.StatusOK {
+		t.Fatalf("create job1 status=%d body=%s", job1Res.status, job1Res.body)
+	}
+	job1Body := decode(t, job1Res.body)
+	job1ID := job1Body["job"].(map[string]any)["id"].(string)
+	transfer1ID := job1Body["uploadTransferId"].(string)
+	_, ev1Data, err := providerJobs.Read(ctx)
+	if err != nil {
+		t.Fatalf("read job1 event: %v", err)
+	}
+	var ev1 struct {
+		LeaseToken string `json:"leaseToken"`
+	}
+	if err := json.Unmarshal(ev1Data, &ev1); err != nil || ev1.LeaseToken == "" {
+		t.Fatalf("job1 event=%s err=%v", ev1Data, err)
+	}
+
+	// Connect caller FIRST and let it wait on pair.ready before provider connects.
+	wsCaller1 := dialPrivateServiceTestWS(t, ctx, env, "/api/service-transfers/"+url.PathEscape(transfer1ID)+"?side=caller&transport=ws", callerSecret)
+	defer wsCaller1.CloseNow()
+	time.Sleep(50 * time.Millisecond)
+	wsProvider1 := dialPrivateServiceTestWS(t, ctx, env, "/api/service-transfers/"+url.PathEscape(transfer1ID)+"?side=provider&transport=ws", providerSecret, ev1.LeaseToken)
+	defer wsProvider1.CloseNow()
+
+	// Send first half so relay starts with paired leaseTokenHash, then invalidate the lease in DB before closing.
+	if err := wsCaller1.Write(ctx, websocket.MessageBinary, payload[:4096]); err != nil {
+		t.Fatalf("write first chunk: %v", err)
+	}
+	if typ, chunk, err := wsProvider1.Read(ctx); err != nil || typ != websocket.MessageBinary || len(chunk) != 4096 {
+		t.Fatalf("read first chunk type=%v len=%d err=%v", typ, len(chunk), err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE service_jobs SET execution_lease_expires_at=now()-interval '1 second' WHERE id=$1`, job1ID); err != nil {
+		t.Fatalf("expire execution lease: %v", err)
+	}
+	if err := wsCaller1.Write(ctx, websocket.MessageBinary, payload[4096:]); err != nil {
+		t.Fatalf("write second chunk: %v", err)
+	}
+	if err := wsCaller1.Close(websocket.StatusNormalClosure, "complete"); err != nil {
+		t.Fatalf("close caller1: %v", err)
+	}
+	// Provider should observe non-normal close or failure, and transfer1 must NOT commit.
+	for {
+		_, _, readErr := wsProvider1.Read(ctx)
+		if readErr != nil {
+			if websocket.CloseStatus(readErr) == websocket.StatusNormalClosure {
+				t.Fatal("upload committed with NormalClosure despite expired execution lease when caller connected first")
+			}
+			break
+		}
+	}
+	if got := countRows(t, pool, `SELECT count(*) FROM service_transfers WHERE id=$1 AND completed_at IS NULL AND failure='unavailable'`, transfer1ID); got != 1 {
+		t.Fatalf("expected upload with expired lease to fail with unavailable, matching rows=%d", got)
+	}
+
+	// Case 2: Source sends an unexpected MessageText frame on WS binary relay -> rejected with invalid_frame.
+	job2Res := env.do(t, http.MethodPost, "/api/service-jobs", mustJSON(t, map[string]any{
+		"serviceId": serviceID, "inputPresent": true, "inputBytes": 4, "inputSha256": sha256HexOf("data"), "inputFormat": "bin",
+	}), map[string]string{"X-Hive-Device": callerSecret})
+	if job2Res.status != http.StatusOK {
+		t.Fatalf("create job2 status=%d body=%s", job2Res.status, job2Res.body)
+	}
+	job2Body := decode(t, job2Res.body)
+	transfer2ID := job2Body["uploadTransferId"].(string)
+	_, ev2Data, err := providerJobs.Read(ctx)
+	if err != nil {
+		t.Fatalf("read job2 event: %v", err)
+	}
+	var ev2 struct {
+		LeaseToken string `json:"leaseToken"`
+	}
+	if err := json.Unmarshal(ev2Data, &ev2); err != nil || ev2.LeaseToken == "" {
+		t.Fatalf("job2 event=%s err=%v", ev2Data, err)
+	}
+	wsCaller2 := dialPrivateServiceTestWS(t, ctx, env, "/api/service-transfers/"+url.PathEscape(transfer2ID)+"?side=caller&transport=ws", callerSecret)
+	defer wsCaller2.CloseNow()
+	wsProvider2 := dialPrivateServiceTestWS(t, ctx, env, "/api/service-transfers/"+url.PathEscape(transfer2ID)+"?side=provider&transport=ws", providerSecret, ev2.LeaseToken)
+	defer wsProvider2.CloseNow()
+	if err := wsCaller2.Write(ctx, websocket.MessageText, []byte(`{"unexpected":"frame"}`)); err != nil {
+		t.Fatalf("write unexpected text frame: %v", err)
+	}
+	typ, errFrame, err := wsProvider2.Read(ctx)
+	if err != nil || typ != websocket.MessageText || !bytes.Contains(errFrame, []byte(`"failure":"invalid_frame"`)) {
+		t.Fatalf("expected invalid_frame error frame on provider, got type=%v frame=%s err=%v", typ, errFrame, err)
+	}
+	if got := countRows(t, pool, `SELECT count(*) FROM service_transfers WHERE id=$1 AND completed_at IS NULL AND failure='invalid_frame'`, transfer2ID); got != 1 {
+		t.Fatalf("expected transfer2 failure=invalid_frame, rows=%d", got)
+	}
+}
+
+func TestPrivateServiceDownloadP2PFallbackAndTransportIsolation(t *testing.T) {
+	pool := requireSecurityDatabase(t)
+	env := newTestEnv(t, pool, func(cfg *httpapi.Config) { cfg.AuthSecret = strings.Repeat("x", 32) })
+	suffix := randomSuffix(t)
+	password := "dlfallback " + suffix + " 123"
+	username := "dlfallback" + suffix
+	seedAccount(t, pool, accountSeed{Username: username, Password: password})
+	loginOK(t, env, username, password)
+	bind := func(name string) (string, string) {
+		t.Helper()
+		response := env.do(t, http.MethodPost, "/api/devices", mustJSON(t, map[string]any{"name": name, "group": "default"}), nil)
+		if response.status != http.StatusOK {
+			t.Fatalf("bind status=%d body=%s", response.status, response.body)
+		}
+		body := decode(t, response.body)
+		return body["device"].(map[string]any)["id"].(string), body["secret"].(string)
+	}
+	_, providerSecret := bind("provider-" + suffix)
+	callerID, callerSecret := bind("caller-" + suffix)
+	serviceRes := env.do(t, http.MethodPost, "/api/services", mustJSON(t, map[string]any{
+		"name": "dl-fallback-" + suffix, "group": "default", "preset": "command", "allowedDevices": []string{callerID},
+	}), map[string]string{"X-Hive-Device": providerSecret})
+	if serviceRes.status != http.StatusOK {
+		t.Fatalf("register service status=%d body=%s", serviceRes.status, serviceRes.body)
+	}
+	serviceID := decode(t, serviceRes.body)["id"].(string)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	providerJobs := dialPrivateServiceTestWS(t, ctx, env, "/api/services/listen", providerSecret)
+	defer providerJobs.CloseNow()
+
+	emptyHash := sha256HexOf("")
+	jobRes := env.do(t, http.MethodPost, "/api/service-jobs", mustJSON(t, map[string]any{
+		"serviceId": serviceID, "inputPresent": false, "inputBytes": 0, "inputSha256": emptyHash, "inputFormat": "bin",
+	}), map[string]string{"X-Hive-Device": callerSecret})
+	if jobRes.status != http.StatusOK {
+		t.Fatalf("create no-input job status=%d body=%s", jobRes.status, jobRes.body)
+	}
+	jobID := decode(t, jobRes.body)["job"].(map[string]any)["id"].(string)
+	_, jobEvData, err := providerJobs.Read(ctx)
+	if err != nil {
+		t.Fatalf("read job event: %v", err)
+	}
+	var jobEv struct {
+		LeaseToken string `json:"leaseToken"`
+	}
+	if err := json.Unmarshal(jobEvData, &jobEv); err != nil || jobEv.LeaseToken == "" {
+		t.Fatalf("job event=%s err=%v", jobEvData, err)
+	}
+	output := []byte("signed-download-artifact")
+	outputHash := sha256HexOf(string(output))
+	for _, report := range []map[string]any{
+		{"action": "accepted", "inputBytes": 0, "inputSha256": emptyHash, "leaseToken": jobEv.LeaseToken},
+		{"action": "succeeded", "inputBytes": 0, "inputSha256": emptyHash, "outputBytes": len(output), "outputSha256": outputHash, "leaseToken": jobEv.LeaseToken},
+	} {
+		repRes := env.do(t, http.MethodPost, "/api/service-jobs/"+url.PathEscape(jobID)+"/report", mustJSON(t, report), map[string]string{"X-Hive-Device": providerSecret})
+		if repRes.status != http.StatusOK {
+			t.Fatalf("report %v status=%d body=%s", report["action"], repRes.status, repRes.body)
+		}
+	}
+
+	fetchRes := env.do(t, http.MethodPost, "/api/service-jobs/"+url.PathEscape(jobID)+"/downloads", "", map[string]string{"X-Hive-Device": callerSecret})
+	if fetchRes.status != http.StatusOK {
+		t.Fatalf("fetch status=%d body=%s", fetchRes.status, fetchRes.body)
+	}
+	transferID := decode(t, fetchRes.body)["downloadTransferId"].(string)
+
+	// Start P2P download pair, then force signaling disconnect so transfer enters recoverable fallback.
+	p2pCaller := dialPrivateServiceTestWS(t, ctx, env, "/api/service-transfers/"+url.PathEscape(transferID)+"?side=caller&transport=p2p", callerSecret)
+	defer p2pCaller.CloseNow()
+	p2pProvider := dialPrivateServiceTestWS(t, ctx, env, "/api/service-transfers/"+url.PathEscape(transferID)+"?side=provider&transport=p2p", providerSecret)
+	defer p2pProvider.CloseNow()
+	for _, conn := range []*websocket.Conn{p2pCaller, p2pProvider} {
+		typ, frame, readErr := conn.Read(ctx)
+		if readErr != nil || typ != websocket.MessageText || !bytes.Contains(frame, []byte(`"type":"p2p_config"`)) {
+			t.Fatalf("read download P2P config type=%v frame=%s err=%v", typ, frame, readErr)
+		}
+	}
+	_ = p2pProvider.Close(websocket.StatusNormalClosure, "force download fallback")
+	if _, fallbackFrame, err := p2pCaller.Read(ctx); err != nil || !bytes.Contains(fallbackFrame, []byte(`"type":"p2p_fallback"`)) {
+		t.Fatalf("read download p2p_fallback frame=%s err=%v", fallbackFrame, err)
+	}
+	_ = p2pCaller.CloseNow()
+
+	// Caller reconnects on WS first; failure must stay recoverable until provider also connects on WS,
+	// so a late transport=p2p retry from provider must be rejected (404), never paired with the WS caller!
+	wsCaller := dialPrivateServiceTestWS(t, ctx, env, "/api/service-transfers/"+url.PathEscape(transferID)+"?side=caller&transport=ws", callerSecret)
+	defer wsCaller.CloseNow()
+	time.Sleep(50 * time.Millisecond)
+
+	lateP2P := env.do(t, http.MethodGet, "/api/service-transfers/"+url.PathEscape(transferID)+"?side=provider&transport=p2p", "", map[string]string{"X-Hive-Device": providerSecret})
+	if lateP2P.status != http.StatusNotFound {
+		t.Fatalf("expected late p2p retry during ws fallback to be rejected with 404, got status=%d body=%s", lateP2P.status, lateP2P.body)
+	}
+
+	// Now provider connects on WS and completes the download transfer cleanly.
+	wsProvider := dialPrivateServiceTestWS(t, ctx, env, "/api/service-transfers/"+url.PathEscape(transferID)+"?side=provider&transport=ws", providerSecret)
+	defer wsProvider.CloseNow()
+	if err := wsProvider.Write(ctx, websocket.MessageBinary, output); err != nil {
+		t.Fatalf("write download output over ws fallback: %v", err)
+	}
+	if err := wsProvider.Close(websocket.StatusNormalClosure, "complete"); err != nil {
+		t.Fatalf("close ws download provider: %v", err)
+	}
+	typ, received, err := wsCaller.Read(ctx)
+	if err != nil || typ != websocket.MessageBinary || !bytes.Equal(received, output) {
+		t.Fatalf("read ws fallback download type=%v data=%q err=%v", typ, received, err)
+	}
+	if _, _, err := wsCaller.Read(ctx); websocket.CloseStatus(err) != websocket.StatusNormalClosure {
+		t.Fatalf("expected NormalClosure on ws download caller, got %v", err)
+	}
+	if got := countRows(t, pool, `SELECT count(*) FROM service_transfers WHERE id=$1 AND direction='download' AND transport='ws' AND completed_at IS NOT NULL AND failure=''`, transferID); got != 1 {
+		t.Fatalf("expected completed download ws fallback transfer, rows=%d", got)
+	}
+}

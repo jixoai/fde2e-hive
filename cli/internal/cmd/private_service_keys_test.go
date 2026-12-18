@@ -461,7 +461,7 @@ exit 23
 	if err := writePrivateJSON(devicePath, localServiceDevice{ID: serviceDeviceFixture, Name: "provider", Group: "default", Secret: "generate-device-secret", Origin: server.URL}); err != nil {
 		t.Fatal(err)
 	}
-	code, stdout, stderr := runCLI(t, app, "", "service", "key", "generate", "android", "android-release", "--alias", "release")
+	code, stdout, stderr := runCLI(t, app, "", "service", "key", "generate", "android", "android-release", "--alias", "release", "--local-only")
 	if code != 0 {
 		t.Fatalf("exit = %d\nstdout=%s\nstderr=%s", code, stdout, stderr)
 	}
@@ -554,7 +554,7 @@ exit 25
 		t.Fatal(err)
 	}
 	code, stdout, stderr := runCLI(t, app, "", "service", "key", "import", "android", "imported-release",
-		"--keystore", keystoreSource, "--alias", "release", "--password-file", passwordSource)
+		"--keystore", keystoreSource, "--alias", "release", "--password-file", passwordSource, "--local-only")
 	if code != 0 {
 		t.Fatalf("exit = %d\nstdout=%s\nstderr=%s", code, stdout, stderr)
 	}
@@ -723,5 +723,144 @@ func TestServiceSigningWorkerWaitsForRotationCommit(t *testing.T) {
 	}
 	if elapsed := time.Since(started); elapsed < 100*time.Millisecond || elapsed >= time.Second {
 		t.Fatalf("rotation wait duration = %s, want a short commit wait", elapsed)
+	}
+}
+
+func TestServiceKeyRotateReconcilesPendingRotationAfterInterruption(t *testing.T) {
+	requirePOSIXSigningFixtures(t)
+	root := t.TempDir()
+	keytoolPath, err := exec.LookPath("keytool")
+	if err != nil {
+		t.Skip("JDK keytool is not installed")
+	}
+	_ = keytoolPath
+	oldSigner, err := createAndroidSigningBundle(context.Background(), filepath.Join(root, "old-key"), "old")
+	if err != nil {
+		t.Fatalf("create old Android key: %v", err)
+	}
+	newSigner, err := createAndroidSigningBundle(context.Background(), filepath.Join(root, "new-key"), "new")
+	if err != nil {
+		t.Fatalf("create new Android key: %v", err)
+	}
+
+	remoteBinding := map[string]any{
+		"id":               serviceIDFixture,
+		"name":             "android-release",
+		"group":            "default",
+		"preset":           "android-sign",
+		"signingKeyId":     lineageNextKeyFixture,
+		"androidPackageId": "org.example.nextapp",
+	}
+	postCalls := 0
+	var keyMetadata map[string]signingKeyMetadata
+	app, server := apiTestApp(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/api/services":
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{"items": []any{remoteBinding}})
+		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/api/service-keys/"):
+			id := strings.TrimPrefix(r.URL.Path, "/api/service-keys/")
+			metadata, ok := keyMetadata[id]
+			if !ok {
+				http.NotFound(w, r)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(metadata)
+		case r.Method == http.MethodPost && r.URL.Path == "/api/services/"+serviceIDFixture+"/signing-key":
+			postCalls++
+			var body map[string]any
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+				t.Errorf("decode rotate request: %v", err)
+			}
+			remoteBinding["signingKeyId"] = body["signingKeyId"]
+			remoteBinding["androidPackageId"] = body["androidPackageId"]
+			writeJSON(w, http.StatusOK, `{"ok":true}`)
+		default:
+			t.Errorf("unexpected request %s %s", r.Method, r.URL.String())
+			http.NotFound(w, r)
+		}
+	}))
+	devicePath, err := privateServiceFile(app, "default", "devices", serviceDeviceFixture)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := writePrivateJSON(devicePath, localServiceDevice{
+		ID: serviceDeviceFixture, Name: "android-signer", Group: "default", Secret: "provider-device-secret", Origin: server.URL,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	keyMetadata = map[string]signingKeyMetadata{
+		serviceKeyFixture:     storeAndroidTestSigningKey(t, app, serviceKeyFixture, oldSigner, serviceDeviceFixture, "default", server.URL),
+		lineageNextKeyFixture: storeAndroidTestSigningKey(t, app, lineageNextKeyFixture, newSigner, serviceDeviceFixture, "default", server.URL),
+	}
+
+	// Case A: Hive already committed the new key, but local file stayed SigningKeyRotationPending=true.
+	servicePath, err := privateServiceFile(app, "default", "services", serviceIDFixture)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := writePrivateJSON(servicePath, localServiceDefinition{
+		ID: serviceIDFixture, Name: "android-release", Group: "default", Preset: "android-sign", DeviceID: serviceDeviceFixture,
+		SigningKeyID: lineageNextKeyFixture, AndroidPackageID: "org.example.nextapp", SigningKeyRotationPending: true,
+		PendingPreviousBinding: &localServiceSigningBinding{
+			SigningKeyID: serviceKeyFixture, AndroidPackageID: "org.example.oldapp",
+		},
+		Origin: server.URL,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// Execution reader must still refuse pending definition before reconcile.
+	auth, err := app.requireAuth()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readLocalServiceDefinition(app, auth, serviceIDFixture); err == nil {
+		t.Fatal("readLocalServiceDefinition unexpectedly accepted a pending rotation definition")
+	}
+
+	code, stdout, stderr := runCLI(t, app, "", "service", "key", "rotate", serviceIDFixture, lineageNextKeyFixture,
+		"--device", serviceDeviceFixture, "--new-package-id", "org.example.nextapp", "--yes")
+	if code != 0 {
+		t.Fatalf("pending reconcile rotate failed: exit=%d stdout=%s stderr=%s", code, stdout, stderr)
+	}
+	if postCalls != 0 {
+		t.Fatalf("reconciling an already-committed rotation made %d redundant POST calls", postCalls)
+	}
+	reconciled, err := readLocalServiceDefinition(app, auth, serviceIDFixture)
+	if err != nil {
+		t.Fatalf("read reconciled service definition: %v", err)
+	}
+	if reconciled.SigningKeyRotationPending || reconciled.PendingPreviousBinding != nil || reconciled.SigningKeyID != lineageNextKeyFixture || reconciled.AndroidPackageID != "org.example.nextapp" {
+		t.Fatalf("reconciled definition = %#v", reconciled)
+	}
+
+	// Case B: Hive still holds the old binding while local file is stuck in pending; retrying rotate restores old binding and completes rotation cleanly.
+	remoteBinding["signingKeyId"] = serviceKeyFixture
+	remoteBinding["androidPackageId"] = "org.example.oldapp"
+	if err := writePrivateJSON(servicePath, localServiceDefinition{
+		ID: serviceIDFixture, Name: "android-release", Group: "default", Preset: "android-sign", DeviceID: serviceDeviceFixture,
+		SigningKeyID: lineageNextKeyFixture, AndroidPackageID: "org.example.nextapp", SigningKeyRotationPending: true,
+		PendingPreviousBinding: &localServiceSigningBinding{
+			SigningKeyID: serviceKeyFixture, AndroidPackageID: "org.example.oldapp",
+		},
+		Origin: server.URL,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	code, stdout, stderr = runCLI(t, app, "", "service", "key", "rotate", serviceIDFixture, lineageNextKeyFixture,
+		"--device", serviceDeviceFixture, "--new-package-id", "org.example.nextapp", "--yes")
+	if code != 0 {
+		t.Fatalf("pending rollback-and-retry rotate failed: exit=%d stdout=%s stderr=%s", code, stdout, stderr)
+	}
+	if postCalls != 1 {
+		t.Fatalf("expected 1 POST rotate call after restoring old binding, got %d", postCalls)
+	}
+	reconciled, err = readLocalServiceDefinition(app, auth, serviceIDFixture)
+	if err != nil {
+		t.Fatalf("read rotated service definition: %v", err)
+	}
+	if reconciled.SigningKeyRotationPending || reconciled.PendingPreviousBinding != nil || reconciled.SigningKeyID != lineageNextKeyFixture || reconciled.AndroidPackageID != "org.example.nextapp" {
+		t.Fatalf("post-retry definition = %#v", reconciled)
 	}
 }

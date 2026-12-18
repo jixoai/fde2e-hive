@@ -230,3 +230,56 @@ func TestServiceJobArgumentsAreBoundAndEncryptedAtRest(t *testing.T) {
 		t.Fatal("service args ciphertext replayed to another job")
 	}
 }
+
+func TestServiceHubIsolatesTransportsAndPublishesLeaseBeforeReady(t *testing.T) {
+	hub := newServiceHub()
+	const transferID = "transfer-isolated"
+	const leaseHash = "lease-hash-value"
+
+	// Caller connects on ws first and waits on pair.ready.
+	wsPair, wsReady, err := hub.joinTransfer(transferID, "ws", "caller", nil, "job-1", "svc-1", "", "caller-1", "provider-1")
+	if err != nil || wsReady {
+		t.Fatalf("caller ws join ready=%v err=%v", wsReady, err)
+	}
+	// A delayed provider connecting on p2p must NOT pair with the ws caller.
+	p2pPair, p2pReady, err := hub.joinTransfer(transferID, "p2p", "provider", nil, "job-1", "svc-1", leaseHash, "caller-1", "provider-1")
+	if err != nil || p2pReady {
+		t.Fatalf("provider p2p join ready=%v err=%v", p2pReady, err)
+	}
+	if p2pPair == wsPair {
+		t.Fatal("p2p peer was paired into an active ws transfer pair")
+	}
+	select {
+	case <-wsPair.ready:
+		t.Fatal("ws pair became ready from a p2p peer")
+	default:
+	}
+
+	observedLease := make(chan string, 1)
+	go func() {
+		<-wsPair.ready
+		wsPair.mu.Lock()
+		observedLease <- wsPair.leaseTokenHash
+		wsPair.mu.Unlock()
+	}()
+
+	// Provider connects on ws with lease hash; caller waking on pair.ready must see it immediately.
+	joinedPair, ready, err := hub.joinTransfer(transferID, "ws", "provider", nil, "job-1", "svc-1", leaseHash, "caller-1", "provider-1")
+	if err != nil || !ready || joinedPair != wsPair {
+		t.Fatalf("provider ws join pairSame=%v ready=%v err=%v", joinedPair == wsPair, ready, err)
+	}
+	select {
+	case got := <-observedLease:
+		if got != leaseHash {
+			t.Fatalf("caller observed leaseTokenHash = %q after pair.ready, want %q", got, leaseHash)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("caller did not wake from pair.ready")
+	}
+
+	hub.leaveTransfer(wsPair)
+	hub.leaveTransfer(p2pPair)
+	if hub.hasActiveTransfer(transferID) {
+		t.Fatal("released transfer pairs remained active in hub")
+	}
+}

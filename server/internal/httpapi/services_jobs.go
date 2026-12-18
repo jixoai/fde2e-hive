@@ -37,31 +37,37 @@ func serviceRateLimitedError(message string, wait time.Duration) error {
 }
 
 type serviceJob struct {
-	ID           string     `json:"id"`
-	ServiceID    string     `json:"serviceId"`
-	ServiceName  string     `json:"serviceName"`
-	State        string     `json:"state"`
-	InputBytes   int64      `json:"inputBytes"`
-	InputSHA256  string     `json:"inputSha256"`
-	InputFormat  string     `json:"inputFormat"`
-	InputPresent bool       `json:"inputPresent"`
-	OutputBytes  int64      `json:"outputBytes"`
-	OutputSHA256 string     `json:"outputSha256,omitempty"`
-	Failure      string     `json:"failure,omitempty"`
-	CreatedAt    time.Time  `json:"createdAt"`
-	FinishedAt   *time.Time `json:"finishedAt,omitempty"`
+	ID           string                  `json:"id"`
+	ServiceID    string                  `json:"serviceId"`
+	ServiceName  string                  `json:"serviceName"`
+	State        string                  `json:"state"`
+	InputBytes   int64                   `json:"inputBytes"`
+	InputSHA256  string                  `json:"inputSha256"`
+	InputFormat  string                  `json:"inputFormat"`
+	InputPresent bool                    `json:"inputPresent"`
+	OutputBytes  int64                   `json:"outputBytes"`
+	OutputSHA256 string                  `json:"outputSha256,omitempty"`
+	Failure      string                  `json:"failure,omitempty"`
+	CreatedAt    time.Time               `json:"createdAt"`
+	FinishedAt   *time.Time              `json:"finishedAt,omitempty"`
+	Callback     *serviceJobCallbackInfo `json:"callback,omitempty"`
 }
 
 type serviceJobCreateInput struct {
 	DeviceSecret string `header:"X-Hive-Device" required:"true" maxLength:"128"`
 	Body         struct {
-		ServiceID      string   `json:"serviceId" format:"uuid"`
-		InputBytes     int64    `json:"inputBytes" minimum:"0" maximum:"8589934592"`
-		InputSHA256    string   `json:"inputSha256" pattern:"^[0-9a-f]{64}$"`
-		InputFormat    string   `json:"inputFormat,omitempty" enum:"apk,dmg,pkg,zip,tar,bin"`
-		InputPresent   bool     `json:"inputPresent,omitempty"`
-		Args           []string `json:"args,omitempty" maxItems:"64"`
-		IdempotencyKey string   `json:"idempotencyKey,omitempty" pattern:"^[A-Za-z0-9._:-]{16,128}$" minLength:"16" maxLength:"128" doc:"同一调用设备安全重试用的幂等键"`
+		ServiceID         string            `json:"serviceId" format:"uuid"`
+		InputBytes        int64             `json:"inputBytes" minimum:"0" maximum:"8589934592"`
+		InputSHA256       string            `json:"inputSha256" pattern:"^[0-9a-f]{64}$"`
+		InputFormat       string            `json:"inputFormat,omitempty" enum:"apk,dmg,pkg,zip,tar,bin"`
+		InputPresent      bool              `json:"inputPresent,omitempty"`
+		Args              []string          `json:"args,omitempty" maxItems:"64"`
+		IdempotencyKey    string            `json:"idempotencyKey,omitempty" pattern:"^[A-Za-z0-9._:-]{16,128}$" minLength:"16" maxLength:"128" doc:"同一调用设备安全重试用的幂等键"`
+		CallbackURL       string            `json:"callbackUrl,omitempty" maxLength:"2048" doc:"任务终态异步回调 HTTPS 地址（支持 GitHub Webhook / repository_dispatch 或 Hive Tunnel 公网域名）"`
+		CallbackTunnelID  string            `json:"callbackTunnelId,omitempty" format:"uuid" doc:"同账号下活跃 HTTP/HTTPS Hive Tunnel 的 ID"`
+		CallbackEventType string            `json:"callbackEventType,omitempty" maxLength:"100" doc:"可选事件类型；设置后或命中 GitHub dispatches 地址时按 repository_dispatch 载荷投递"`
+		CallbackHeaders   map[string]string `json:"callbackHeaders,omitempty" doc:"可选自定义回调请求头（例如 GitHub Authorization），服务端加密存储不回传明文"`
+		CallbackSecret    string            `json:"callbackSecret,omitempty" minLength:"16" maxLength:"256" doc:"可选 HMAC-SHA256 回调签名密钥（用于 X-Hive-Signature-256），服务端加密存储不回传明文"`
 	}
 }
 
@@ -148,9 +154,14 @@ func (s *serviceAPI) use(ctx context.Context, in *serviceJobCreateInput) (*servi
 	if argsBytes > 8192 {
 		return nil, validationError("服务参数总长度不得超过 8192 字节", "body.args")
 	}
+	callbackCfg, err := s.validateServiceCallback(ctx, actor.account, in.Body.CallbackURL, in.Body.CallbackTunnelID, in.Body.CallbackEventType, in.Body.CallbackHeaders, in.Body.CallbackSecret)
+	if err != nil {
+		return nil, err
+	}
 	var argsKey, encodedArgs []byte
+	var encodedCallbackHeaders []byte
 	var idempotencyFingerprint string
-	if len(in.Body.Args) > 0 || in.Body.IdempotencyKey != "" {
+	if len(in.Body.Args) > 0 || in.Body.IdempotencyKey != "" || len(callbackCfg.Headers) > 0 || callbackCfg.Secret != "" {
 		argsKey, err = endpointcrypto.DeriveKey(s.cfg.AuthSecret)
 		if err != nil {
 			return nil, apierr.New(http.StatusServiceUnavailable, apierr.CodeUnavailable, "Hive 尚未配置参数加密，请联系管理员")
@@ -159,15 +170,29 @@ func (s *serviceAPI) use(ctx context.Context, in *serviceJobCreateInput) (*servi
 		if len(in.Body.Args) > 0 && err != nil {
 			return nil, databaseError(err)
 		}
+		if len(callbackCfg.Headers) > 0 {
+			encodedCallbackHeaders, err = json.Marshal(callbackCfg.Headers)
+			if err != nil {
+				return nil, databaseError(err)
+			}
+		}
 		if in.Body.IdempotencyKey != "" {
 			canonical, marshalErr := json.Marshal(struct {
-				ServiceID    string   `json:"serviceId"`
-				InputBytes   int64    `json:"inputBytes"`
-				InputSHA256  string   `json:"inputSha256"`
-				InputFormat  string   `json:"inputFormat"`
-				InputPresent bool     `json:"inputPresent"`
-				Args         []string `json:"args"`
-			}{in.Body.ServiceID, in.Body.InputBytes, in.Body.InputSHA256, in.Body.InputFormat, in.Body.InputPresent, in.Body.Args})
+				ServiceID         string      `json:"serviceId"`
+				InputBytes        int64       `json:"inputBytes"`
+				InputSHA256       string      `json:"inputSha256"`
+				InputFormat       string      `json:"inputFormat"`
+				InputPresent      bool        `json:"inputPresent"`
+				Args              []string    `json:"args"`
+				CallbackURL       string      `json:"callbackUrl,omitempty"`
+				CallbackTunnelID  string      `json:"callbackTunnelId,omitempty"`
+				CallbackEventType string      `json:"callbackEventType,omitempty"`
+				CallbackHeaders   [][2]string `json:"callbackHeaders,omitempty"`
+				CallbackSecret    string      `json:"callbackSecret,omitempty"`
+			}{
+				in.Body.ServiceID, in.Body.InputBytes, in.Body.InputSHA256, in.Body.InputFormat, in.Body.InputPresent, in.Body.Args,
+				callbackCfg.URL, callbackCfg.TunnelID, callbackCfg.EventType, canonicalCallbackHeaders(callbackCfg.Headers), callbackCfg.Secret,
+			})
 			if marshalErr != nil {
 				return nil, databaseError(marshalErr)
 			}
@@ -187,16 +212,16 @@ func (s *serviceAPI) use(ctx context.Context, in *serviceJobCreateInput) (*servi
 		AND (p.preset<>'android-sign' OR p.android_package_id IS NOT NULL)
 		AND (p.preset='command' OR EXISTS(
 			SELECT 1 FROM service_signing_keys k WHERE k.id=p.signing_key_id AND k.account_id=p.account_id AND k.group_name=p.group_name
-			AND k.provider_id=p.provider_id AND k.revoked_at IS NULL AND (k.valid_until IS NULL OR k.valid_until>now())
+			AND (k.provider_id=p.provider_id OR k.custody_mode='hive_encrypted') AND k.revoked_at IS NULL AND (k.valid_until IS NULL OR k.valid_until>now())
 			AND k.kind=CASE WHEN p.preset='android-sign' THEN 'android' ELSE 'apple' END
 			AND (p.preset<>'apple-notarize' OR k.notarization_configured)))
 		AND (p.lineage_root_id IS NULL OR EXISTS(
 			SELECT 1 FROM service_signing_keys root WHERE root.id=p.lineage_root_id AND root.account_id=p.account_id AND root.group_name=p.group_name
-			AND root.provider_id=p.provider_id AND root.kind='android' AND root.revoked_at IS NULL))
+			AND (root.provider_id=p.provider_id OR root.custody_mode='hive_encrypted') AND root.kind='android' AND root.revoked_at IS NULL))
 		AND NOT EXISTS (
 			SELECT 1 FROM unnest(p.lineage_key_ids) lineage(key_id)
 			LEFT JOIN service_signing_keys historical ON historical.id=lineage.key_id AND historical.account_id=p.account_id
-				AND historical.group_name=p.group_name AND historical.provider_id=p.provider_id
+				AND historical.group_name=p.group_name AND (historical.provider_id=p.provider_id OR historical.custody_mode='hive_encrypted')
 			WHERE historical.id IS NULL OR historical.kind<>'android' OR historical.revoked_at IS NOT NULL)`,
 		in.Body.ServiceID, actor.account, actor.group, actor.device).Scan(&providerID, &serviceName, &preset); err != nil {
 		if isNoRows(err) {
@@ -225,14 +250,23 @@ func (s *serviceAPI) use(ctx context.Context, in *serviceJobCreateInput) (*servi
 			var inputPresent, uploadComplete, serviceActive, jobUnexpired bool
 			var createdAt time.Time
 			var finishedAt *time.Time
+			var cbURL, cbKind, cbTunnelID, cbEventType, cbStatus, cbLastError string
+			var cbAttempts int
+			var cbLastStatus *int
+			var cbDeliveredAt *time.Time
 			lookupErr := tx.QueryRow(ctx, `SELECT j.id::text,j.service_id::text,p.name,j.state,j.input_bytes,j.input_hash,j.input_format,j.input_present,
-				j.output_bytes,j.output_hash,j.failure,j.created_at,j.finished_at,COALESCE(t.id::text,''),COALESCE(t.completed_at IS NOT NULL,FALSE),j.idempotency_fingerprint,p.removed_at IS NULL,j.expires_at>now()
+				j.output_bytes,j.output_hash,j.failure,j.created_at,j.finished_at,
+				COALESCE(j.callback_url,''),COALESCE(j.callback_kind,''),COALESCE(j.callback_tunnel_id::text,''),COALESCE(j.callback_event_type,''),
+				j.callback_status,j.callback_attempts,j.callback_last_status,j.callback_last_error,j.callback_delivered_at,
+				COALESCE(t.id::text,''),COALESCE(t.completed_at IS NOT NULL,FALSE),j.idempotency_fingerprint,p.removed_at IS NULL,j.expires_at>now()
 				FROM service_jobs j JOIN private_services p ON p.id=j.service_id
 				LEFT JOIN service_transfers t ON t.job_id=j.id AND t.direction='upload'
 				WHERE j.account_id=$1 AND j.caller_id=$2 AND j.idempotency_key=$3`,
 				actor.account, actor.device, in.Body.IdempotencyKey).Scan(
 				&job.ID, &serviceID, &serviceName, &state, &inputBytes, &inputHash, &inputFormat, &inputPresent,
-				&outputBytes, &outputHash, &failure, &createdAt, &finishedAt, &uploadID, &uploadComplete, &storedFingerprint, &serviceActive, &jobUnexpired)
+				&outputBytes, &outputHash, &failure, &createdAt, &finishedAt,
+				&cbURL, &cbKind, &cbTunnelID, &cbEventType, &cbStatus, &cbAttempts, &cbLastStatus, &cbLastError, &cbDeliveredAt,
+				&uploadID, &uploadComplete, &storedFingerprint, &serviceActive, &jobUnexpired)
 			if lookupErr == nil {
 				if !serviceActive || !jobUnexpired {
 					return "", conflictError("该幂等键对应的服务任务已停用或过期，请为新任务使用新的幂等键")
@@ -243,6 +277,7 @@ func (s *serviceAPI) use(ctx context.Context, in *serviceJobCreateInput) (*servi
 				job.ServiceID, job.ServiceName, job.State = serviceID, serviceName, state
 				job.InputBytes, job.InputSHA256, job.InputFormat, job.InputPresent = inputBytes, inputHash, inputFormat, inputPresent
 				job.OutputBytes, job.OutputSHA256, job.Failure, job.CreatedAt, job.FinishedAt = outputBytes, outputHash, failure, createdAt, finishedAt
+				job.Callback = buildServiceJobCallbackInfo(cbURL, cbKind, cbTunnelID, cbEventType, cbStatus, cbAttempts, cbLastStatus, cbLastError, cbDeliveredAt)
 				if inputPresent && !uploadComplete {
 					transferID = uploadID
 					out.Body.TransferID = uploadID
@@ -254,13 +289,21 @@ func (s *serviceAPI) use(ctx context.Context, in *serviceJobCreateInput) (*servi
 				return "", lookupErr
 			}
 		}
-		var lockedProvider string
-		if err := tx.QueryRow(ctx, `SELECT provider_id::text FROM private_services
+		var lockedProvider, signingKeyID, lineageRootID string
+		var lineageKeyIDs []string
+		if err := tx.QueryRow(ctx, `SELECT provider_id::text,COALESCE(signing_key_id::text,''),
+			COALESCE(lineage_root_id::text,''),COALESCE(lineage_key_ids::text[],'{}'::text[]) FROM private_services
 			WHERE id=$1 AND account_id=$2 AND group_name=$3 AND removed_at IS NULL`,
-			in.Body.ServiceID, actor.account, actor.group).Scan(&lockedProvider); err != nil {
+			in.Body.ServiceID, actor.account, actor.group).Scan(&lockedProvider, &signingKeyID, &lineageRootID, &lineageKeyIDs); err != nil {
 			return "", err
 		}
-		if err := lockServiceDevices(ctx, tx, actor.device, lockedProvider); err != nil {
+		keyIDs := append([]string{signingKeyID, lineageRootID}, lineageKeyIDs...)
+		keyProviders, err := hostedSigningKeyProviderIDs(ctx, tx, actor, keyIDs...)
+		if err != nil {
+			return "", err
+		}
+		deviceIDs := append([]string{actor.device, lockedProvider}, keyProviders...)
+		if err := lockServiceDevices(ctx, tx, deviceIDs...); err != nil {
 			return "", err
 		}
 		var lockedService string
@@ -280,16 +323,16 @@ func (s *serviceAPI) use(ctx context.Context, in *serviceJobCreateInput) (*servi
 			AND (p.preset<>'android-sign' OR p.android_package_id IS NOT NULL)
 			AND (p.preset='command' OR EXISTS(
 				SELECT 1 FROM service_signing_keys k WHERE k.id=p.signing_key_id AND k.account_id=p.account_id AND k.group_name=p.group_name
-				AND k.provider_id=p.provider_id AND k.revoked_at IS NULL AND (k.valid_until IS NULL OR k.valid_until>now())
+				AND (k.provider_id=p.provider_id OR k.custody_mode='hive_encrypted') AND k.revoked_at IS NULL AND (k.valid_until IS NULL OR k.valid_until>now())
 				AND k.kind=CASE WHEN p.preset='android-sign' THEN 'android' ELSE 'apple' END
 				AND (p.preset<>'apple-notarize' OR k.notarization_configured)))
 			AND (p.lineage_root_id IS NULL OR EXISTS(
 				SELECT 1 FROM service_signing_keys root WHERE root.id=p.lineage_root_id AND root.account_id=p.account_id AND root.group_name=p.group_name
-				AND root.provider_id=p.provider_id AND root.kind='android' AND root.revoked_at IS NULL))
+				AND (root.provider_id=p.provider_id OR root.custody_mode='hive_encrypted') AND root.kind='android' AND root.revoked_at IS NULL))
 			AND NOT EXISTS (
 				SELECT 1 FROM unnest(p.lineage_key_ids) lineage(key_id)
 				LEFT JOIN service_signing_keys historical ON historical.id=lineage.key_id AND historical.account_id=p.account_id
-					AND historical.group_name=p.group_name AND historical.provider_id=p.provider_id
+					AND historical.group_name=p.group_name AND (historical.provider_id=p.provider_id OR historical.custody_mode='hive_encrypted')
 				WHERE historical.id IS NULL OR historical.kind<>'android' OR historical.revoked_at IS NOT NULL)
 			FOR SHARE OF p,caller,provider`, in.Body.ServiceID, actor.account, actor.group, actor.device).Scan(&eligibleService); err != nil {
 			if isNoRows(err) {
@@ -297,10 +340,15 @@ func (s *serviceAPI) use(ctx context.Context, in *serviceJobCreateInput) (*servi
 			}
 			return "", err
 		}
-		if err := tx.QueryRow(ctx, `INSERT INTO service_jobs(account_id,group_name,service_id,caller_id,input_bytes,input_hash,input_format,input_present,idempotency_key,idempotency_fingerprint)
-			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id::text,state,created_at`,
+		callbackStatus := "none"
+		if callbackCfg.Configured {
+			callbackStatus = "armed"
+		}
+		if err := tx.QueryRow(ctx, `INSERT INTO service_jobs(account_id,group_name,service_id,caller_id,input_bytes,input_hash,input_format,input_present,idempotency_key,idempotency_fingerprint,callback_url,callback_kind,callback_tunnel_id,callback_event_type,callback_status)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) RETURNING id::text,state,created_at`,
 			actor.account, actor.group, in.Body.ServiceID, actor.device, in.Body.InputBytes, in.Body.InputSHA256, in.Body.InputFormat, in.Body.InputPresent,
-			nullableString(in.Body.IdempotencyKey), nullableString(idempotencyFingerprint)).
+			nullableString(in.Body.IdempotencyKey), nullableString(idempotencyFingerprint),
+			nullableString(callbackCfg.URL), nullableString(callbackCfg.Kind), nullableString(callbackCfg.TunnelID), nullableString(callbackCfg.EventType), callbackStatus).
 			Scan(&job.ID, &job.State, &job.CreatedAt); err != nil {
 			return "", err
 		}
@@ -313,12 +361,31 @@ func (s *serviceAPI) use(ctx context.Context, in *serviceJobCreateInput) (*servi
 		job.ServiceID, job.ServiceName = in.Body.ServiceID, serviceName
 		job.InputBytes, job.InputSHA256, job.InputPresent = in.Body.InputBytes, in.Body.InputSHA256, in.Body.InputPresent
 		job.InputFormat = in.Body.InputFormat
+		job.Callback = buildServiceJobCallbackInfo(callbackCfg.URL, callbackCfg.Kind, callbackCfg.TunnelID, callbackCfg.EventType, callbackStatus, 0, nil, "", nil)
 		if len(encodedArgs) > 0 {
 			sealed, err := sealServiceArgs(argsKey, job.ID, in.Body.ServiceID, encodedArgs)
 			if err != nil {
 				return "", err
 			}
 			if _, err := tx.Exec(ctx, `UPDATE service_jobs SET input_args_enc=$2 WHERE id=$1`, job.ID, sealed); err != nil {
+				return "", err
+			}
+		}
+		if len(encodedCallbackHeaders) > 0 || callbackCfg.Secret != "" {
+			var sealedHeaders, sealedSecret []byte
+			if len(encodedCallbackHeaders) > 0 {
+				sealedHeaders, err = endpointcrypto.Encrypt(argsKey, encodedCallbackHeaders, serviceCallbackHeadersAAD(job.ID, actor.account))
+				if err != nil {
+					return "", err
+				}
+			}
+			if callbackCfg.Secret != "" {
+				sealedSecret, err = endpointcrypto.Encrypt(argsKey, []byte(callbackCfg.Secret), serviceCallbackSecretAAD(job.ID, actor.account))
+				if err != nil {
+					return "", err
+				}
+			}
+			if _, err := tx.Exec(ctx, `UPDATE service_jobs SET callback_headers_enc=$2,callback_secret_enc=$3 WHERE id=$1`, job.ID, sealedHeaders, sealedSecret); err != nil {
 				return "", err
 			}
 		}
@@ -405,10 +472,16 @@ func (s *serviceAPI) status(ctx context.Context, in *serviceJobInput) (*serviceJ
 		return nil, databaseError(err)
 	}
 	var out serviceJobOutput
+	var cbURL, cbKind, cbTunnelID, cbEventType, cbStatus, cbLastError string
+	var cbAttempts int
+	var cbLastStatus *int
+	var cbDeliveredAt *time.Time
 	err = s.pool.QueryRow(ctx, `SELECT j.id::text,j.service_id::text,p.name,
 		CASE WHEN j.finished_at IS NULL AND j.expires_at<=now() THEN 'failed' ELSE j.state END,
 		j.input_bytes,j.input_hash,j.input_format,j.input_present,j.output_bytes,j.output_hash,
-		CASE WHEN j.finished_at IS NULL AND j.expires_at<=now() THEN 'timeout' ELSE j.failure END,j.created_at,j.finished_at
+		CASE WHEN j.finished_at IS NULL AND j.expires_at<=now() THEN 'timeout' ELSE j.failure END,j.created_at,j.finished_at,
+		COALESCE(j.callback_url,''),COALESCE(j.callback_kind,''),COALESCE(j.callback_tunnel_id::text,''),COALESCE(j.callback_event_type,''),
+		j.callback_status,j.callback_attempts,j.callback_last_status,j.callback_last_error,j.callback_delivered_at
 		FROM service_jobs j JOIN private_services p ON p.id=j.service_id
 		JOIN service_devices requester ON requester.id=$4 AND requester.account_id=j.account_id AND requester.group_name=j.group_name AND requester.revoked_at IS NULL
 		JOIN service_devices provider ON provider.id=p.provider_id AND provider.revoked_at IS NULL
@@ -418,13 +491,15 @@ func (s *serviceAPI) status(ctx context.Context, in *serviceJobInput) (*serviceJ
 		in.ID, actor.account, actor.group, actor.device).Scan(
 		&out.Body.ID, &out.Body.ServiceID, &out.Body.ServiceName, &out.Body.State,
 		&out.Body.InputBytes, &out.Body.InputSHA256, &out.Body.InputFormat, &out.Body.InputPresent, &out.Body.OutputBytes, &out.Body.OutputSHA256,
-		&out.Body.Failure, &out.Body.CreatedAt, &out.Body.FinishedAt)
+		&out.Body.Failure, &out.Body.CreatedAt, &out.Body.FinishedAt,
+		&cbURL, &cbKind, &cbTunnelID, &cbEventType, &cbStatus, &cbAttempts, &cbLastStatus, &cbLastError, &cbDeliveredAt)
 	if err != nil {
 		if isNoRows(err) {
 			return nil, notFoundError("任务不存在，或无权访问")
 		}
 		return nil, databaseError(err)
 	}
+	out.Body.Callback = buildServiceJobCallbackInfo(cbURL, cbKind, cbTunnelID, cbEventType, cbStatus, cbAttempts, cbLastStatus, cbLastError, cbDeliveredAt)
 	return &out, nil
 }
 
@@ -575,7 +650,10 @@ func (s *serviceAPI) report(ctx context.Context, in *serviceJobReportInput) (*se
 				return "", conflictError("任务未受理或输入校验不匹配")
 			}
 			_, err := tx.Exec(ctx, `UPDATE service_jobs SET state='succeeded',output_bytes=$2,output_hash=$3,finished_at=now(),
-				execution_lease_hash=NULL,execution_lease_owner_hash=NULL,execution_lease_expires_at=NULL WHERE id=$1`,
+				execution_lease_hash=NULL,execution_lease_owner_hash=NULL,execution_lease_expires_at=NULL,
+				callback_status=CASE WHEN callback_status='armed' THEN 'pending' ELSE callback_status END,
+				callback_next_attempt_at=CASE WHEN callback_status='armed' THEN now() ELSE callback_next_attempt_at END
+				WHERE id=$1`,
 				in.ID, in.Body.OutputBytes, in.Body.OutputSHA256)
 			return in.ID, err
 		}
@@ -583,7 +661,10 @@ func (s *serviceAPI) report(ctx context.Context, in *serviceJobReportInput) (*se
 			return "", conflictError("任务已经结束")
 		}
 		_, err := tx.Exec(ctx, `UPDATE service_jobs SET state='failed',failure=$2,finished_at=now(),
-			execution_lease_hash=NULL,execution_lease_owner_hash=NULL,execution_lease_expires_at=NULL WHERE id=$1`,
+			execution_lease_hash=NULL,execution_lease_owner_hash=NULL,execution_lease_expires_at=NULL,
+			callback_status=CASE WHEN callback_status='armed' THEN 'pending' ELSE callback_status END,
+			callback_next_attempt_at=CASE WHEN callback_status='armed' THEN now() ELSE callback_next_attempt_at END
+			WHERE id=$1`,
 			in.ID, in.Body.Failure)
 		return in.ID, err
 	})
@@ -592,6 +673,7 @@ func (s *serviceAPI) report(ctx context.Context, in *serviceJobReportInput) (*se
 	}
 	if in.Body.Action == "succeeded" || in.Body.Action == "failed" {
 		s.hub.clearLeaseToken(actor.device, in.ID)
+		s.notifyCallbackDispatch()
 	}
 	var callerID string
 	if err := s.pool.QueryRow(ctx, `SELECT caller_id::text FROM service_jobs WHERE id=$1`, in.ID).Scan(&callerID); err == nil {

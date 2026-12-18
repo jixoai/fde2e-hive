@@ -28,13 +28,27 @@ var androidPackageIDPattern = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]*([.][A-Z
 
 type serviceAPI struct {
 	*api
-	hub  *serviceHub
-	stun string
+	hub             *serviceHub
+	stun            string
+	callbackClient  *http.Client
+	callbackWake    chan struct{}
+	callbackBackoff []time.Duration
 }
 
 func init() {
 	registerAPISlice("private-services", func(h huma.API, a *api) {
-		s := &serviceAPI{api: a, hub: newServiceHub(), stun: loadResourceSettings().TurnSTUNURL}
+		backoff := append([]time.Duration(nil), serviceCallbackBackoff...)
+		if len(a.cfg.ServiceCallbackBackoff) > 0 {
+			backoff = append([]time.Duration(nil), a.cfg.ServiceCallbackBackoff...)
+		}
+		s := &serviceAPI{
+			api:             a,
+			hub:             newServiceHub(),
+			stun:            loadResourceSettings().TurnSTUNURL,
+			callbackClient:  newServiceCallbackHTTPClient(a.cfg),
+			callbackWake:    make(chan struct{}, 1),
+			callbackBackoff: backoff,
+		}
 		a.privateServices = s
 		huma.Register(h, serviceOp("devices-bind", "POST", "/api/devices", "绑定本组设备"), s.bind)
 		huma.Register(h, serviceOp("devices-rotate-secret", "POST", "/api/devices/{id}/rotate-secret", "轮换设备凭据"), s.rotateDeviceSecret)
@@ -48,6 +62,10 @@ func init() {
 		huma.Register(h, serviceOp("service-keys-inspect", "GET", "/api/service-keys/{id}", "查看本组签名密钥元数据"), s.inspectSigningKey)
 		huma.Register(h, serviceOp("service-keys-add", "POST", "/api/service-keys", "登记提供端签名密钥元数据"), s.addSigningKey)
 		huma.Register(h, serviceOp("service-keys-revoke", "DELETE", "/api/service-keys/{id}", "撤销签名密钥"), s.revokeSigningKey)
+		custodyUploadOp := serviceOp("service-keys-custody-upload", "POST", "/api/service-keys/{id}/custody", "上传加密托管的签名密钥材料")
+		custodyUploadOp.MaxBodyBytes = serviceSigningCustodyMaxBodyBytes
+		huma.Register(h, custodyUploadOp, s.uploadSigningKeyCustody)
+		huma.Register(h, serviceOp("service-keys-custody-pull", "GET", "/api/service-keys/{id}/custody", "拉取加密托管的签名密钥材料"), s.pullSigningKeyCustody)
 		huma.Register(h, serviceOp("services-use", "POST", "/api/service-jobs", "创建异步服务调用"), s.use)
 		huma.Register(h, serviceOp("services-status", "GET", "/api/service-jobs/{id}", "查询服务任务"), s.status)
 		huma.Register(h, serviceOp("services-fetch", "POST", "/api/service-jobs/{id}/downloads", "申请领取制品"), s.fetch)
@@ -165,6 +183,35 @@ func lockServiceDevices(ctx context.Context, tx pgx.Tx, deviceIDs ...string) err
 		previous = id
 	}
 	return nil
+}
+
+func hostedSigningKeyProviderIDs(ctx context.Context, tx pgx.Tx, actor serviceActor, keyIDs ...string) ([]string, error) {
+	validIDs := make([]string, 0, len(keyIDs))
+	for _, keyID := range keyIDs {
+		if uuidPattern.MatchString(keyID) {
+			validIDs = append(validIDs, keyID)
+		}
+	}
+	if len(validIDs) == 0 {
+		return nil, nil
+	}
+	rows, err := tx.Query(ctx, `SELECT DISTINCT provider_id::text FROM service_signing_keys
+		WHERE account_id=$1 AND group_name=$2 AND id=ANY($3::uuid[])
+		AND custody_mode='hive_encrypted' AND revoked_at IS NULL ORDER BY provider_id`,
+		actor.account, actor.group, validIDs)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	providers := make([]string, 0)
+	for rows.Next() {
+		var providerID string
+		if err := rows.Scan(&providerID); err != nil {
+			return nil, err
+		}
+		providers = append(providers, providerID)
+	}
+	return providers, rows.Err()
 }
 
 func (s *serviceAPI) actor(ctx context.Context, secret, scope string) (serviceActor, error) {
@@ -352,7 +399,11 @@ func (s *serviceAPI) revoke(ctx context.Context, in *serviceIDInput) (*serviceOK
 		if e := tx.QueryRow(ctx, `SELECT id::text FROM service_devices WHERE id=$1 AND account_id=$2 AND revoked_at IS NULL FOR UPDATE`, in.ID, snap.AccountID).Scan(&lockedDevice); e != nil {
 			return "", e
 		}
-		serviceRows, e := tx.Query(ctx, `SELECT id::text FROM private_services WHERE provider_id=$1 AND removed_at IS NULL ORDER BY id FOR UPDATE`, in.ID)
+		serviceRows, e := tx.Query(ctx, `SELECT p.id::text FROM private_services p
+			WHERE p.removed_at IS NULL AND (p.provider_id=$1 OR EXISTS(
+				SELECT 1 FROM service_signing_keys k WHERE k.provider_id=$1 AND
+					(k.id=p.signing_key_id OR k.id=p.lineage_root_id OR k.id=ANY(p.lineage_key_ids))))
+			ORDER BY p.id FOR UPDATE OF p`, in.ID)
 		if e != nil {
 			return "", e
 		}
@@ -398,10 +449,15 @@ func (s *serviceAPI) revoke(ctx context.Context, in *serviceIDInput) (*serviceOK
 			WHERE requester_id=$1 AND completed_at IS NULL AND failure=''`, in.ID); e != nil {
 			return "", e
 		}
-		if _, e := tx.Exec(ctx, `UPDATE service_signing_keys SET revoked_at=now() WHERE provider_id=$1 AND revoked_at IS NULL`, in.ID); e != nil {
+		if _, e := tx.Exec(ctx, `UPDATE service_signing_keys SET revoked_at=now(),
+				custody_mode='local_only',custody_blob_enc=NULL,custody_meta_enc=NULL,custody_sha256=NULL,custody_updated_at=NULL
+				WHERE provider_id=$1 AND revoked_at IS NULL`, in.ID); e != nil {
 			return "", e
 		}
-		_, e = tx.Exec(ctx, `UPDATE service_jobs SET state='failed',failure='revoked',finished_at=now(),execution_lease_hash=NULL,execution_lease_owner_hash=NULL,execution_lease_expires_at=NULL
+		_, e = tx.Exec(ctx, `UPDATE service_jobs SET state='failed',failure='revoked',finished_at=now(),
+				execution_lease_hash=NULL,execution_lease_owner_hash=NULL,execution_lease_expires_at=NULL,
+				callback_status=CASE WHEN callback_status='armed' THEN 'pending' ELSE callback_status END,
+				callback_next_attempt_at=CASE WHEN callback_status='armed' THEN now() ELSE callback_next_attempt_at END
 			WHERE (caller_id=$1 OR service_id::text=ANY($2::text[])) AND finished_at IS NULL`, in.ID, serviceIDs)
 		return in.ID, e
 	})
@@ -413,6 +469,9 @@ func (s *serviceAPI) revoke(ctx context.Context, in *serviceIDInput) (*serviceOK
 			}
 		}
 		s.hub.disconnect(in.ID)
+		if len(cancelledJobs) > 0 {
+			s.notifyCallbackDispatch()
+		}
 		out.Body.OK = true
 	}
 	return out, err
@@ -451,6 +510,13 @@ func (s *serviceAPI) add(ctx context.Context, in *serviceAddInput) (*serviceAddO
 	v.Name, v.Group, v.Preset, v.Provider, v.AndroidPackageID = b.Name, a.group, b.Preset, a.device, b.AndroidPackageID
 	err = s.write(ctx, "service.add", "注册内部服务", func(tx pgx.Tx) (string, error) {
 		deviceIDs := append(append([]string(nil), b.Allowed...), a.device)
+		if b.SigningKeyID != "" {
+			keyProviders, err := hostedSigningKeyProviderIDs(ctx, tx, a, b.SigningKeyID)
+			if err != nil {
+				return "", err
+			}
+			deviceIDs = append(deviceIDs, keyProviders...)
+		}
 		if e := lockServiceDevices(ctx, tx, deviceIDs...); e != nil {
 			if isNoRows(e) {
 				return "", validationError("允许列表须为本组不重复的有效设备 ID", "body.allowedDevices")
@@ -492,16 +558,16 @@ func (s *serviceAPI) list(ctx context.Context, in *serviceDeviceInput) (*service
 	AND (p.preset<>'android-sign' OR p.android_package_id IS NOT NULL)
 	AND (p.preset='command' OR EXISTS(
 		SELECT 1 FROM service_signing_keys k WHERE k.id=p.signing_key_id AND k.account_id=p.account_id AND k.group_name=p.group_name
-		AND k.provider_id=p.provider_id AND k.revoked_at IS NULL AND (k.valid_until IS NULL OR k.valid_until>now())
+		AND (k.provider_id=p.provider_id OR k.custody_mode='hive_encrypted') AND k.revoked_at IS NULL AND (k.valid_until IS NULL OR k.valid_until>now())
 		AND k.kind=CASE WHEN p.preset='android-sign' THEN 'android' ELSE 'apple' END
 		AND (p.preset<>'apple-notarize' OR k.notarization_configured)))
 	AND (p.lineage_root_id IS NULL OR EXISTS(
 		SELECT 1 FROM service_signing_keys root WHERE root.id=p.lineage_root_id AND root.account_id=p.account_id AND root.group_name=p.group_name
-		AND root.provider_id=p.provider_id AND root.kind='android' AND root.revoked_at IS NULL))
+		AND (root.provider_id=p.provider_id OR root.custody_mode='hive_encrypted') AND root.kind='android' AND root.revoked_at IS NULL))
 	AND NOT EXISTS (
 		SELECT 1 FROM unnest(p.lineage_key_ids) lineage(key_id)
 		LEFT JOIN service_signing_keys historical ON historical.id=lineage.key_id AND historical.account_id=p.account_id
-			AND historical.group_name=p.group_name AND historical.provider_id=p.provider_id
+			AND historical.group_name=p.group_name AND (historical.provider_id=p.provider_id OR historical.custody_mode='hive_encrypted')
 		WHERE historical.id IS NULL OR historical.kind<>'android' OR historical.revoked_at IS NOT NULL)
 	ORDER BY p.name`, a.account, a.group, a.device)
 	if err != nil {
@@ -553,7 +619,10 @@ func (s *serviceAPI) remove(ctx context.Context, in *serviceRequest) (*serviceOK
 		if e := tx.QueryRow(ctx, `UPDATE private_services SET removed_at=now() WHERE id=$1 AND provider_id=$2 AND removed_at IS NULL RETURNING id::text`, in.ID, a.device).Scan(&in.ID); e != nil {
 			return "", e
 		}
-		_, e = tx.Exec(ctx, `UPDATE service_jobs SET state='failed',failure='removed',finished_at=now(),execution_lease_hash=NULL,execution_lease_owner_hash=NULL,execution_lease_expires_at=NULL
+		_, e = tx.Exec(ctx, `UPDATE service_jobs SET state='failed',failure='removed',finished_at=now(),
+				execution_lease_hash=NULL,execution_lease_owner_hash=NULL,execution_lease_expires_at=NULL,
+				callback_status=CASE WHEN callback_status='armed' THEN 'pending' ELSE callback_status END,
+				callback_next_attempt_at=CASE WHEN callback_status='armed' THEN now() ELSE callback_next_attempt_at END
 			WHERE service_id=$1 AND finished_at IS NULL`, in.ID)
 		return in.ID, e
 	})
@@ -565,6 +634,9 @@ func (s *serviceAPI) remove(ctx context.Context, in *serviceRequest) (*serviceOK
 		s.hub.disconnectService(in.ID)
 		_, _ = s.pool.Exec(ctx, `UPDATE service_transfers t SET failure='unavailable'
 			FROM service_jobs j WHERE t.job_id=j.id AND j.service_id=$1 AND t.completed_at IS NULL`, in.ID)
+		if len(activeJobs) > 0 {
+			s.notifyCallbackDispatch()
+		}
 	}
 	out := new(serviceOK)
 	out.Body.OK = err == nil

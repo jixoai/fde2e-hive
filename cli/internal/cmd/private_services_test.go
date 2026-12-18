@@ -2060,3 +2060,130 @@ func TestHashReaderEmptyFile(t *testing.T) {
 		t.Fatalf("hashReader = %d, %s, %v", bytes, digest, err)
 	}
 }
+
+func TestServiceServeSingleJobFailureDoesNotInterruptConcurrentJob(t *testing.T) {
+	shPath, err := exec.LookPath("sh")
+	if err != nil {
+		t.Skip("sh executable unavailable")
+	}
+	const (
+		failingServiceID = "01960000-0000-7000-8000-000000000101"
+		slowServiceID    = "01960000-0000-7000-8000-000000000102"
+		failingJobID     = "01960000-0000-7000-8000-000000000201"
+		slowJobID        = "01960000-0000-7000-8000-000000000202"
+		emptyHash        = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+	)
+	var listenMu sync.Mutex
+	listenCount := 0
+	type jobReport struct {
+		jobID  string
+		action string
+	}
+	reports := make(chan jobReport, 16)
+	app, server := apiTestApp(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/api/services/listen":
+			listenMu.Lock()
+			listenCount++
+			current := listenCount
+			listenMu.Unlock()
+			conn, err := websocket.Accept(w, r, nil)
+			if err != nil {
+				t.Errorf("accept provider connection: %v", err)
+				return
+			}
+			defer conn.Close(websocket.StatusNormalClosure, "test complete")
+			if current == 1 {
+				for _, payload := range []string{
+					`{"type":"job","jobId":"` + slowJobID + `","serviceId":"` + slowServiceID + `","preset":"command","inputPresent":false,"inputBytes":0,"inputSha256":"` + emptyHash + `","inputFormat":"bin","leaseToken":"lease-slow"}`,
+					`{"type":"job","jobId":"` + failingJobID + `","serviceId":"` + failingServiceID + `","preset":"command","inputPresent":false,"inputBytes":0,"inputSha256":"` + emptyHash + `","inputFormat":"bin","leaseToken":"lease-fail"}`,
+				} {
+					if err := conn.Write(r.Context(), websocket.MessageText, []byte(payload)); err != nil {
+						t.Errorf("send job event: %v", err)
+						return
+					}
+				}
+			}
+			_, _, _ = conn.Read(r.Context())
+		case r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/api/service-jobs/") && strings.HasSuffix(r.URL.Path, "/report"):
+			jobID := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/api/service-jobs/"), "/report")
+			var body map[string]any
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+				t.Errorf("decode report: %v", err)
+			}
+			writeJSON(w, http.StatusOK, `{"ok":true}`)
+			action, _ := body["action"].(string)
+			reports <- jobReport{jobID: jobID, action: action}
+		default:
+			t.Errorf("unexpected request %s %s", r.Method, r.URL.String())
+			http.NotFound(w, r)
+		}
+	}))
+	device := &localServiceDevice{ID: serviceDeviceFixture, Secret: "concurrent-provider-secret", Origin: server.URL}
+	for id, argv := range map[string][]string{
+		failingServiceID: {shPath, "-c", "sleep 0.05; exit 1"},
+		slowServiceID:    {shPath, "-c", "sleep 0.25; printf 'slow-ok'"},
+	} {
+		servicePath, err := privateServiceFile(app, "default", "services", id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := writePrivateJSON(servicePath, localServiceDefinition{
+			ID: id, Preset: "command", DeviceID: serviceDeviceFixture,
+			Command: argv, Origin: server.URL,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	auth, err := app.requireAuth()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- servePrivateServices(ctx, auth, device, app) }()
+
+	failedSeen := false
+	slowSucceeded := false
+	deadline := time.After(5 * time.Second)
+	for !failedSeen || !slowSucceeded {
+		select {
+		case rep := <-reports:
+			if rep.jobID == failingJobID && rep.action == "failed" {
+				failedSeen = true
+			}
+			if rep.jobID == slowJobID && rep.action == "succeeded" {
+				slowSucceeded = true
+			}
+			if rep.jobID == slowJobID && rep.action == "failed" {
+				t.Fatalf("slow concurrent job failed when sibling job errored")
+			}
+		case err := <-done:
+			t.Fatalf("servePrivateServices exited early: %v", err)
+		case <-deadline:
+			t.Fatalf("timed out waiting for concurrent reports (failedSeen=%v slowSucceeded=%v)", failedSeen, slowSucceeded)
+		}
+	}
+	listenMu.Lock()
+	reconnects := listenCount
+	listenMu.Unlock()
+	if reconnects != 1 {
+		t.Fatalf("provider listener reconnected %d times after single job failure, want 1 connection", reconnects)
+	}
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatalf("servePrivateServices stop: %v", err)
+	}
+}
+
+func TestServiceUseHelpDocumentsIdempotencyKeyFlag(t *testing.T) {
+	app, _ := apiTestApp(t, http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	code, stdout, stderr := runCLI(t, app, "", "service", "use", "--help")
+	if code != 0 {
+		t.Fatalf("service use --help exit=%d stdout=%s stderr=%s", code, stdout, stderr)
+	}
+	if !strings.Contains(stdout, "--idempotency-key") {
+		t.Fatalf("service use --help flags table omitted --idempotency-key:\n%s", stdout)
+	}
+}

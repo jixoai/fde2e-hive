@@ -128,29 +128,50 @@ func (w *boundedServiceWriter) Write(data []byte) (int, error) {
 	return n, err
 }
 
+type privateServiceUseOptions struct {
+	Name               string
+	InputPath          string
+	DeviceID           string
+	IdempotencyKey     string
+	CallbackURL        string
+	CallbackTunnelID   string
+	CallbackEventType  string
+	CallbackSecretFile string
+	CallbackHeaders    []string
+	ServiceArgs        []string
+}
+
 func newServiceUseCommand(a *App) *cobra.Command {
-	var inputPath, deviceID string
+	var inputPath, deviceID, idempotencyKey string
+	var callbackURL, callbackTunnel, callbackEventType, callbackSecretFile string
+	var callbackHeaders []string
 	command := &cobra.Command{
 		Use:                "use <name>",
 		Short:              "异步调用内部服务并上传输入制品",
 		DisableFlagParsing: true,
 		Long: `创建任务、通过 Hive DataChannel / WebSocket 传送可选的 --input 文件，并在提供端持久受理后返回任务 ID。
 提供端可在 hive service serve 中接收并运行已登记的本地服务。
-		无 --input 时只调用登记的 command argv + 服务名后的参数，提供端把 stdout 作为任务产物。
---input、--device 和 --idempotency-key 是 Hive 选项；若服务本身也要使用这些名称，可用 -- 分隔。
-重试同一调用时传入相同的 --idempotency-key，可避免创建重复任务。`,
+无 --input 时只调用登记的 command argv + 服务名后的参数，提供端把 stdout 作为任务产物。
+--input、--device、--idempotency-key 与 --callback-* 是 Hive 选项；若服务本身也要使用这些名称，可用 -- 分隔。
+重试同一调用时传入相同的 --idempotency-key，可避免创建重复任务。
+长耗时任务可指定 --callback-url（公网 HTTPS Webhook 或 GitHub repository_dispatch）或 --callback-tunnel（本账号活跃 HTTP/HTTPS 隧道 ID），配合 --callback-secret-file 与 --callback-header（支持 Name: @/path/to/secret）在终态异步通知。`,
 		Args: func(cmd *cobra.Command, args []string) error {
 			if len(args) == 1 && (args[0] == "--help" || args[0] == "-h") {
 				return nil
 			}
-			_, _, _, _, err := parsePrivateServiceUseArgs(a.flags, args)
+			_, err := parsePrivateServiceUseOptions(a.flags, args)
 			return err
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if len(args) == 1 && (args[0] == "--help" || args[0] == "-h") {
 				return cmd.Help()
 			}
-			name, inputPath, deviceID, idempotencyKey, serviceArgs, err := parsePrivateServiceUseArgsWithKey(a.flags, args)
+			opts, err := parsePrivateServiceUseOptions(a.flags, args)
+			if err != nil {
+				return err
+			}
+			name, inputPath, deviceID, idempotencyKey, serviceArgs := opts.Name, opts.InputPath, opts.DeviceID, opts.IdempotencyKey, opts.ServiceArgs
+			resolvedCallbackHeaders, resolvedCallbackSecret, err := resolveServiceUseCallbackSecrets(opts)
 			if err != nil {
 				return err
 			}
@@ -221,6 +242,21 @@ func newServiceUseCommand(a *App) *cobra.Command {
 			if idempotencyKey != "" {
 				jobRequest["idempotencyKey"] = idempotencyKey
 			}
+			if opts.CallbackURL != "" {
+				jobRequest["callbackUrl"] = opts.CallbackURL
+			}
+			if opts.CallbackTunnelID != "" {
+				jobRequest["callbackTunnelId"] = opts.CallbackTunnelID
+			}
+			if opts.CallbackEventType != "" {
+				jobRequest["callbackEventType"] = opts.CallbackEventType
+			}
+			if len(resolvedCallbackHeaders) > 0 {
+				jobRequest["callbackHeaders"] = resolvedCallbackHeaders
+			}
+			if resolvedCallbackSecret != "" {
+				jobRequest["callbackSecret"] = resolvedCallbackSecret
+			}
 			created, err := callAPIWithHeaders(cmd, auth.Client, http.MethodPost, "/api/service-jobs", jobRequest,
 				http.Header{"X-Hive-Device": []string{device.Secret}})
 			if err != nil {
@@ -244,98 +280,241 @@ func newServiceUseCommand(a *App) *cobra.Command {
 			if err != nil {
 				return newCLIError(fmt.Sprintf("任务 %s 已创建，但提供端尚未确认持久受理：%v", jobID, err)).withHint("保持提供端在线后查询任务状态：hive service status " + jobID)
 			}
-			return a.renderValue(auth.Resolved, map[string]any{"jobId": jobID, "service": name, "state": state}, "table", func() error {
-				return writeDetailTable(a.Out, [][2]string{{"JOB ID", jobID}, {"SERVICE", name}, {"STATE", state}})
+			view := map[string]any{"jobId": jobID, "service": name, "state": state}
+			rows := [][2]string{{"JOB ID", jobID}, {"SERVICE", name}, {"STATE", state}}
+			if cbSummary := formatServiceJobCallbackSummary(objectOf(job["callback"])); cbSummary != "" {
+				view["callback"] = objectOf(job["callback"])
+				rows = append(rows, [2]string{"CALLBACK", cbSummary})
+			}
+			return a.renderValue(auth.Resolved, view, "table", func() error {
+				return writeDetailTable(a.Out, rows)
 			})
 		},
 	}
 	command.Flags().StringVar(&inputPath, "input", "", "可选输入制品；省略时命令 stdout 为产物")
 	command.Flags().StringVar(&deviceID, "device", "", "调用方本地设备 ID（多个时必填）")
+	command.Flags().StringVar(&idempotencyKey, "idempotency-key", "", "安全重试用的 16–128 位幂等键，避免重复创建任务")
+	command.Flags().StringVar(&callbackURL, "callback-url", "", "任务终态异步回调 HTTPS 地址（支持 GitHub Webhook / repository_dispatch 或 Hive Tunnel 域名）")
+	command.Flags().StringVar(&callbackTunnel, "callback-tunnel", "", "同账号下活跃 HTTP/HTTPS Hive Tunnel 的 UUID")
+	command.Flags().StringVar(&callbackEventType, "callback-event-type", "", "可选事件类型；设置后按 GitHub repository_dispatch 载荷封装")
+	command.Flags().StringVar(&callbackSecretFile, "callback-secret-file", "", "可选 HMAC-SHA256 回调签名密钥文件（16–256 字节，权限受限）")
+	command.Flags().StringArrayVar(&callbackHeaders, "callback-header", nil, "可选自定义回调请求头（可重复），格式为 Name: Value 或 Name: @/path/to/secret")
 	return command
 }
 
+func formatServiceJobCallbackSummary(cb map[string]any) string {
+	if len(cb) == 0 {
+		return ""
+	}
+	status := output.Field(cb, "status")
+	if status == "" || status == "none" {
+		return ""
+	}
+	parts := []string{status}
+	if kind := output.Field(cb, "kind"); kind != "" {
+		parts = append(parts, kind)
+	}
+	if host := output.Field(cb, "urlHost"); host != "" {
+		parts = append(parts, host)
+	}
+	if eventType := output.Field(cb, "eventType"); eventType != "" {
+		parts = append(parts, "event="+eventType)
+	}
+	if attempts := output.Field(cb, "attempts"); attempts != "" && attempts != "0" {
+		parts = append(parts, "attempts="+attempts)
+	}
+	if lastStatus := output.Field(cb, "lastStatus"); lastStatus != "" {
+		parts = append(parts, "http="+lastStatus)
+	}
+	if lastErr := output.Field(cb, "lastError"); lastErr != "" {
+		parts = append(parts, "error="+lastErr)
+	}
+	return strings.Join(parts, " | ")
+}
+
+func resolveServiceUseCallbackSecrets(opts privateServiceUseOptions) (map[string]string, string, error) {
+	var headers map[string]string
+	if len(opts.CallbackHeaders) > 0 {
+		headers = make(map[string]string, len(opts.CallbackHeaders))
+		for _, raw := range opts.CallbackHeaders {
+			colon := strings.IndexByte(raw, ':')
+			if colon <= 0 {
+				return nil, "", newUsageError("--callback-header 格式须为 Name: Value 或 Name: @/path/to/secret")
+			}
+			name := strings.TrimSpace(raw[:colon])
+			value := strings.TrimSpace(raw[colon+1:])
+			if name == "" || value == "" {
+				return nil, "", newUsageError("--callback-header 的名称与值不能为空")
+			}
+			if strings.HasPrefix(value, "@") {
+				secretPath := strings.TrimSpace(strings.TrimPrefix(value, "@"))
+				if secretPath == "" {
+					return nil, "", newUsageError("--callback-header @ 后必须提供密钥文件路径")
+				}
+				secretBytes, err := readImportPassword(secretPath)
+				if err != nil {
+					return nil, "", newUsageError("读取 --callback-header 密钥文件失败：" + err.Error())
+				}
+				value = string(secretBytes)
+				zeroSigningSecret(secretBytes)
+			}
+			if strings.ContainsAny(name, "\x00\r\n") || strings.ContainsAny(value, "\x00\r\n") {
+				return nil, "", newUsageError("--callback-header 不能包含控制字符")
+			}
+			headers[name] = value
+		}
+	}
+	var secret string
+	if opts.CallbackSecretFile != "" {
+		secretBytes, err := readImportPassword(opts.CallbackSecretFile)
+		if err != nil {
+			return nil, "", newUsageError("读取 --callback-secret-file 失败：" + err.Error())
+		}
+		secret = string(secretBytes)
+		zeroSigningSecret(secretBytes)
+		if len(secret) < 16 || len(secret) > 256 || strings.ContainsAny(secret, "\x00\r\n") {
+			return nil, "", newUsageError("--callback-secret-file 内容长度须为 16–256 字节且不能包含控制字符")
+		}
+	}
+	return headers, secret, nil
+}
+
 func parsePrivateServiceUseArgs(global *globalFlags, args []string) (name, inputPath, deviceID string, serviceArgs []string, err error) {
-	name, inputPath, deviceID, _, serviceArgs, err = parsePrivateServiceUseArgsWithKey(global, args)
-	return name, inputPath, deviceID, serviceArgs, err
+	opts, err := parsePrivateServiceUseOptions(global, args)
+	return opts.Name, opts.InputPath, opts.DeviceID, opts.ServiceArgs, err
 }
 
 func parsePrivateServiceUseArgsWithKey(global *globalFlags, args []string) (name, inputPath, deviceID, idempotencyKey string, serviceArgs []string, err error) {
+	opts, err := parsePrivateServiceUseOptions(global, args)
+	return opts.Name, opts.InputPath, opts.DeviceID, opts.IdempotencyKey, opts.ServiceArgs, err
+}
+
+func parsePrivateServiceUseOptions(global *globalFlags, args []string) (privateServiceUseOptions, error) {
+	var opts privateServiceUseOptions
 	if len(args) < 1 {
-		return "", "", "", "", nil, newUsageError("需要服务名")
+		return opts, newUsageError("需要服务名")
 	}
-	name = strings.TrimSpace(args[0])
+	opts.Name = strings.TrimSpace(args[0])
+	consumeValue := func(flag string, index *int) (string, bool, error) {
+		arg := args[*index]
+		if strings.HasPrefix(arg, flag+"=") {
+			val := strings.TrimPrefix(arg, flag+"=")
+			if val == "" {
+				return "", true, newUsageError(flag + " 不能为空")
+			}
+			return val, true, nil
+		}
+		if arg == flag {
+			if *index+1 >= len(args) || args[*index+1] == "--" {
+				return "", true, newUsageError(flag + " 需要一个值")
+			}
+			if args[*index+1] == "" {
+				return "", true, newUsageError(flag + " 不能为空")
+			}
+			*index++
+			return args[*index], true, nil
+		}
+		return "", false, nil
+	}
 	for i := 1; i < len(args); i++ {
 		arg := args[i]
 		if arg == "--" {
-			serviceArgs = append(serviceArgs, args[i+1:]...)
+			opts.ServiceArgs = append(opts.ServiceArgs, args[i+1:]...)
 			break
 		}
 		if consumed, parseErr := parseServiceUseGlobalFlag(global, args, &i); consumed {
 			if parseErr != nil {
-				return "", "", "", "", nil, parseErr
+				return opts, parseErr
 			}
 			continue
 		}
-		if strings.HasPrefix(arg, "--input=") {
-			inputPath = strings.TrimPrefix(arg, "--input=")
-			if inputPath == "" {
-				return "", "", "", "", nil, newUsageError("--input 不能为空")
+		if val, ok, err := consumeValue("--input", &i); ok {
+			if err != nil {
+				return opts, err
 			}
+			opts.InputPath = val
 			continue
 		}
-		if strings.HasPrefix(arg, "--device=") {
-			deviceID = strings.TrimPrefix(arg, "--device=")
-			if deviceID == "" {
-				return "", "", "", "", nil, newUsageError("--device 不能为空")
+		if val, ok, err := consumeValue("--device", &i); ok {
+			if err != nil {
+				return opts, err
 			}
+			opts.DeviceID = val
 			continue
 		}
-		if strings.HasPrefix(arg, "--idempotency-key=") {
-			idempotencyKey = strings.TrimPrefix(arg, "--idempotency-key=")
-			if !serviceIdempotencyKeyPattern.MatchString(idempotencyKey) {
-				return "", "", "", "", nil, newUsageError("--idempotency-key 需要 16–128 位字母、数字、点、下划线、冒号或短横线")
+		if val, ok, err := consumeValue("--idempotency-key", &i); ok {
+			if err != nil {
+				return opts, err
 			}
+			if !serviceIdempotencyKeyPattern.MatchString(val) {
+				return opts, newUsageError("--idempotency-key 需要 16–128 位字母、数字、点、下划线、冒号或短横线")
+			}
+			opts.IdempotencyKey = val
 			continue
 		}
-		if arg == "--input" || arg == "--device" || arg == "--idempotency-key" {
-			if i+1 >= len(args) || args[i+1] == "--" {
-				return "", "", "", "", nil, newUsageError(arg + " 需要一个值")
+		if val, ok, err := consumeValue("--callback-url", &i); ok {
+			if err != nil {
+				return opts, err
 			}
-			if args[i+1] == "" {
-				return "", "", "", "", nil, newUsageError(arg + " 不能为空")
-			}
-			if arg == "--input" {
-				inputPath = args[i+1]
-			} else if arg == "--device" {
-				deviceID = args[i+1]
-			} else {
-				idempotencyKey = args[i+1]
-				if !serviceIdempotencyKeyPattern.MatchString(idempotencyKey) {
-					return "", "", "", "", nil, newUsageError("--idempotency-key 需要 16–128 位字母、数字、点、下划线、冒号或短横线")
-				}
-			}
-			i++
+			opts.CallbackURL = strings.TrimSpace(val)
 			continue
 		}
-		serviceArgs = append(serviceArgs, arg)
+		if val, ok, err := consumeValue("--callback-tunnel", &i); ok {
+			if err != nil {
+				return opts, err
+			}
+			opts.CallbackTunnelID = strings.TrimSpace(val)
+			continue
+		}
+		if val, ok, err := consumeValue("--callback-event-type", &i); ok {
+			if err != nil {
+				return opts, err
+			}
+			opts.CallbackEventType = strings.TrimSpace(val)
+			continue
+		}
+		if val, ok, err := consumeValue("--callback-secret-file", &i); ok {
+			if err != nil {
+				return opts, err
+			}
+			opts.CallbackSecretFile = strings.TrimSpace(val)
+			continue
+		}
+		if val, ok, err := consumeValue("--callback-header", &i); ok {
+			if err != nil {
+				return opts, err
+			}
+			opts.CallbackHeaders = append(opts.CallbackHeaders, val)
+			continue
+		}
+		opts.ServiceArgs = append(opts.ServiceArgs, arg)
 	}
-	if !validServiceName(name) {
-		return "", "", "", "", nil, newUsageError("服务名需要 1-63 位小写字母、数字、点、下划线或短横线，且以字母或数字开头")
+	if !validServiceName(opts.Name) {
+		return opts, newUsageError("服务名需要 1-63 位小写字母、数字、点、下划线或短横线，且以字母或数字开头")
 	}
-	if len(serviceArgs) > 64 {
-		return "", "", "", "", nil, newUsageError("服务名之后最多允许 64 个服务参数")
+	if opts.CallbackTunnelID != "" && !signingKeyIDPattern.MatchString(opts.CallbackTunnelID) {
+		return opts, newUsageError("--callback-tunnel 必须是有效 UUID")
+	}
+	if opts.CallbackURL == "" && opts.CallbackTunnelID == "" && (opts.CallbackEventType != "" || opts.CallbackSecretFile != "" || len(opts.CallbackHeaders) > 0) {
+		return opts, newUsageError("设置回调事件类型、签名密钥或自定义请求头时必须指定 --callback-url 或 --callback-tunnel")
+	}
+	if len(opts.CallbackHeaders) > 8 {
+		return opts, newUsageError("--callback-header 最多允许 8 个自定义请求头")
+	}
+	if len(opts.ServiceArgs) > 64 {
+		return opts, newUsageError("服务名之后最多允许 64 个服务参数")
 	}
 	total := 0
-	for _, arg := range serviceArgs {
+	for _, arg := range opts.ServiceArgs {
 		if strings.IndexByte(arg, 0) >= 0 || len(arg) > 4096 {
-			return "", "", "", "", nil, newUsageError("服务参数不能含 NUL，且单个参数不能超过 4096 字节")
+			return opts, newUsageError("服务参数不能含 NUL，且单个参数不能超过 4096 字节")
 		}
 		total += len(arg)
 	}
 	if total > 8<<10 {
-		return "", "", "", "", nil, newUsageError("服务参数总长度不能超过 8 KiB")
+		return opts, newUsageError("服务参数总长度不能超过 8 KiB")
 	}
-	return name, inputPath, deviceID, idempotencyKey, serviceArgs, nil
+	return opts, nil
 }
 
 func parseServiceUseGlobalFlag(global *globalFlags, args []string, index *int) (bool, error) {
@@ -475,14 +654,18 @@ func newServiceStatusCommand(a *App) *cobra.Command {
 				return newCLIError("解析任务状态响应失败：对象为空")
 			}
 			return a.renderValue(auth.Resolved, job, "table", func() error {
-				return writeDetailTable(a.Out, [][2]string{
+				rows := [][2]string{
 					{"JOB ID", output.Field(job, "id")},
 					{"SERVICE", output.Field(job, "serviceName")},
 					{"STATE", output.Field(job, "state")},
 					{"INPUT", fmt.Sprintf("%s bytes / %s", output.Field(job, "inputBytes"), output.Field(job, "inputSha256"))},
 					{"OUTPUT", fmt.Sprintf("%s bytes / %s", output.Field(job, "outputBytes"), output.Field(job, "outputSha256"))},
 					{"FAILURE", output.Field(job, "failure")},
-				})
+				}
+				if cbSummary := formatServiceJobCallbackSummary(objectOf(job["callback"])); cbSummary != "" {
+					rows = append(rows, [2]string{"CALLBACK", cbSummary})
+				}
+				return writeDetailTable(a.Out, rows)
 			})
 		},
 	}
@@ -916,8 +1099,6 @@ func servePrivateServices(ctx context.Context, auth *authContext, device *localS
 				delete(scheduledJobs, result.jobID)
 				if result.err != nil && providerCtx.Err() == nil {
 					connectionApp.warn("任务 %s 执行未完成：%v", result.jobID, result.err)
-					providerCancel()
-					connected = false
 				}
 			case event, ok := <-events:
 				if !ok {
@@ -1559,6 +1740,14 @@ func servePrivateServiceDownload(ctx context.Context, auth *authContext, device 
 }
 
 func readLocalServiceDefinition(app *App, auth *authContext, id string) (*localServiceDefinition, error) {
+	return readLocalServiceDefinitionWithOptions(app, auth, id, false)
+}
+
+func readLocalServiceDefinitionAllowPending(app *App, auth *authContext, id string) (*localServiceDefinition, error) {
+	return readLocalServiceDefinitionWithOptions(app, auth, id, true)
+}
+
+func readLocalServiceDefinitionWithOptions(app *App, auth *authContext, id string, allowPending bool) (*localServiceDefinition, error) {
 	path, err := privateServiceFile(app, auth.Resolved.Profile, "services", id)
 	if err != nil {
 		return nil, err
@@ -1581,7 +1770,7 @@ func readLocalServiceDefinition(app *App, auth *authContext, id string) (*localS
 	if definition.ID != id {
 		return nil, fmt.Errorf("本地服务定义 ID 不匹配")
 	}
-	if definition.SigningKeyRotationPending {
+	if definition.SigningKeyRotationPending && !allowPending {
 		return nil, errServiceSigningKeyRotationPending
 	}
 	switch definition.Preset {

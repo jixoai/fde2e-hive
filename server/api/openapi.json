@@ -6364,6 +6364,9 @@
       "ServiceJob": {
         "additionalProperties": false,
         "properties": {
+          "callback": {
+            "$ref": "#/components/schemas/ServiceJobCallbackInfo"
+          },
           "createdAt": {
             "format": "date-time",
             "type": "string"
@@ -6422,6 +6425,50 @@
         ],
         "type": "object"
       },
+      "ServiceJobCallbackInfo": {
+        "additionalProperties": false,
+        "properties": {
+          "attempts": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "configured": {
+            "type": "boolean"
+          },
+          "deliveredAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "eventType": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "lastError": {
+            "type": "string"
+          },
+          "lastStatus": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "status": {
+            "type": "string"
+          },
+          "tunnelId": {
+            "type": "string"
+          },
+          "urlHost": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "configured",
+          "status",
+          "attempts"
+        ],
+        "type": "object"
+      },
       "ServiceJobCreateInputBody": {
         "additionalProperties": false,
         "properties": {
@@ -6434,6 +6481,34 @@
               "array",
               "null"
             ]
+          },
+          "callbackEventType": {
+            "description": "可选事件类型；设置后或命中 GitHub dispatches 地址时按 repository_dispatch 载荷投递",
+            "maxLength": 100,
+            "type": "string"
+          },
+          "callbackHeaders": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "可选自定义回调请求头（例如 GitHub Authorization），服务端加密存储不回传明文",
+            "type": "object"
+          },
+          "callbackSecret": {
+            "description": "可选 HMAC-SHA256 回调签名密钥（用于 X-Hive-Signature-256），服务端加密存储不回传明文",
+            "maxLength": 256,
+            "minLength": 16,
+            "type": "string"
+          },
+          "callbackTunnelId": {
+            "description": "同账号下活跃 HTTP/HTTPS Hive Tunnel 的 ID",
+            "format": "uuid",
+            "type": "string"
+          },
+          "callbackUrl": {
+            "description": "任务终态异步回调 HTTPS 地址（支持 GitHub Webhook / repository_dispatch 或 Hive Tunnel 公网域名）",
+            "maxLength": 2048,
+            "type": "string"
           },
           "idempotencyKey": {
             "description": "同一调用设备安全重试用的幂等键",
@@ -6566,6 +6641,13 @@
             "format": "date-time",
             "type": "string"
           },
+          "custodyMode": {
+            "type": "string"
+          },
+          "custodyUpdatedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
           "fingerprint": {
             "type": "string"
           },
@@ -6612,7 +6694,100 @@
           "fingerprintAlgorithm",
           "validUntil",
           "notarizationConfigured",
+          "custodyMode",
           "createdAt"
+        ],
+        "type": "object"
+      },
+      "ServiceSigningKeyCustodyPullOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "alias": {
+            "type": "string"
+          },
+          "custodySha256": {
+            "type": "string"
+          },
+          "identity": {
+            "type": "string"
+          },
+          "key": {
+            "$ref": "#/components/schemas/ServiceSigningKey"
+          },
+          "notaryProfile": {
+            "type": "string"
+          },
+          "password": {
+            "type": "string"
+          },
+          "pkcs12Base64": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "pkcs12Base64",
+          "password",
+          "custodySha256"
+        ],
+        "type": "object"
+      },
+      "ServiceSigningKeyCustodyUploadInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "alias": {
+            "description": "Android 密钥库别名",
+            "maxLength": 64,
+            "type": "string"
+          },
+          "identity": {
+            "description": "可选 Apple 代码签名身份描述",
+            "maxLength": 256,
+            "type": "string"
+          },
+          "notaryProfile": {
+            "description": "可选 Apple 公证 profile 名称",
+            "maxLength": 128,
+            "type": "string"
+          },
+          "password": {
+            "description": "PKCS#12 解锁口令；服务端使用绑定 AAD 的 AES-256-GCM 加密存储",
+            "maxLength": 4096,
+            "type": "string"
+          },
+          "pkcs12Base64": {
+            "description": "受口令保护的 PKCS#12 证书库 base64 编码（解码后上限 512 KiB）",
+            "type": "string"
+          }
+        },
+        "required": [
+          "pkcs12Base64",
+          "password"
+        ],
+        "type": "object"
+      },
+      "ServiceSigningKeyCustodyUploadOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "custodyMode": {
+            "type": "string"
+          },
+          "custodySha256": {
+            "type": "string"
+          },
+          "custodyUpdatedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "keyId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "keyId",
+          "custodyMode",
+          "custodySha256",
+          "custodyUpdatedAt"
         ],
         "type": "object"
       },
@@ -23288,6 +23463,282 @@
         "x-hive-audience": "user",
         "x-hive-destructive": false,
         "x-hive-name": "hive service key inspect|hive service key verify"
+      }
+    },
+    "/api/service-keys/{id}/custody": {
+      "get": {
+        "operationId": "service-keys-custody-pull",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-Hive-Device",
+            "required": true,
+            "schema": {
+              "maxLength": 128,
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceSigningKeyCustodyPullOutputBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "拉取加密托管的签名密钥材料",
+        "tags": [
+          "services"
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": false,
+        "x-hive-name": "hive service key pull"
+      },
+      "post": {
+        "operationId": "service-keys-custody-upload",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-Hive-Device",
+            "required": true,
+            "schema": {
+              "maxLength": 128,
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ServiceSigningKeyCustodyUploadInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceSigningKeyCustodyUploadOutputBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "上传加密托管的签名密钥材料",
+        "tags": [
+          "services"
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": false,
+        "x-hive-name": "hive service key upload|hive service key generate|hive service key import"
       }
     },
     "/api/service-transfers/{id}": {

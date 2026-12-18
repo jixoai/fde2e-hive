@@ -72,4 +72,7 @@ func (s *serviceAPI) runMaintenanceSweep(ctx context.Context) {
 	if expiredJobs > 0 || deletedJobs > 0 {
 		s.api.logger.Info("private service: lifecycle cleanup complete", "expired_jobs", expiredJobs, "deleted_jobs", deletedJobs)
 	}
+	if expiredJobs > 0 {
+		s.notifyCallbackDispatch()
+	}
 }

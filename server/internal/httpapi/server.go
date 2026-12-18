@@ -93,6 +93,16 @@ type Config struct {
 	// OIDCRateLimits configures the protocol endpoint budgets (zero = defaults
 	// in oidc_ratelimit.go).
 	OIDCRateLimits OIDCRateLimitConfig
+
+	// ServiceCallbackHTTPClient overrides the outbound HTTP client used to deliver
+	// asynchronous private-service job callbacks (tests).
+	ServiceCallbackHTTPClient *http.Client
+	// ServiceCallbackAllowPrivate permits loopback/private callback URLs and plain
+	// http:// in local tests. Keep false in production so netguard blocks SSRF.
+	ServiceCallbackAllowPrivate bool
+	// ServiceCallbackBackoff overrides the retry schedule between failed callback
+	// delivery attempts (tests).
+	ServiceCallbackBackoff []time.Duration
 }
 
 // Server owns the net/http server and its handler graph.
@@ -398,6 +408,7 @@ func (s *Server) Start() error {
 	s.maintenanceStart.Do(func() {
 		if s.privateServices != nil {
 			go s.privateServices.runMaintenance(s.maintenanceCtx)
+			go s.privateServices.runCallbackDispatcher(s.maintenanceCtx)
 		}
 	})
 	if err := s.srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
@@ -410,6 +421,20 @@ func (s *Server) Start() error {
 		s.cancelMaintenance()
 	}
 	return nil
+}
+
+// Handler returns the configured root HTTP handler (useful with httptest).
+func (s *Server) Handler() http.Handler {
+	return s.srv.Handler
+}
+
+// DispatchServiceCallbacksOnce claims and delivers due asynchronous private
+// service callbacks once. Exported for deterministic integration tests.
+func (s *Server) DispatchServiceCallbacksOnce(ctx context.Context) int {
+	if s.privateServices == nil {
+		return 0
+	}
+	return s.privateServices.dispatchPendingCallbacks(ctx)
 }
 
 // Shutdown gracefully stops the server.

@@ -85,7 +85,7 @@ func TestMigrateIdempotent(t *testing.T) {
 	}
 }
 
-func TestServiceHardeningMigrationRecoversDuplicateLegacyFingerprints(t *testing.T) {
+func TestServiceSigningMigrationsRecoverDuplicatesAndDowngradeCustody(t *testing.T) {
 	adminURL, err := url.Parse(testDatabaseURL())
 	if err != nil {
 		t.Fatal(err)
@@ -199,6 +199,48 @@ func TestServiceHardeningMigrationRecoversDuplicateLegacyFingerprints(t *testing
 		VALUES ($1,'default',$2,'active-unique-two','android','sha256',$3,now()+interval '5 years')`,
 		accountID, deviceID, strings.Repeat("e", 64)); err == nil {
 		t.Fatal("migration did not enforce active provider fingerprint uniqueness")
+	}
+
+	var otherDeviceID, hostedKeyID, hostedServiceID string
+	if err := sqlDB.QueryRowContext(ctx, `INSERT INTO service_devices(account_id,name,group_name,secret_hash)
+		VALUES ($1,$2,'default',$3) RETURNING id::text`, accountID, "provider-copy-"+suffix[:12], strings.Repeat("b", 64)).Scan(&otherDeviceID); err != nil {
+		t.Fatal(err)
+	}
+	if err := sqlDB.QueryRowContext(ctx, `INSERT INTO service_signing_keys(account_id,group_name,provider_id,name,kind,fingerprint_algorithm,fingerprint,valid_until)
+		VALUES ($1,'default',$2,$3,'android','sha256',$4,now()+interval '5 years') RETURNING id::text`,
+		accountID, deviceID, "custody-key-"+suffix[:12], strings.Repeat("c", 64)).Scan(&hostedKeyID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sqlDB.ExecContext(ctx, `INSERT INTO private_services(account_id,group_name,provider_id,name,preset,allowed_devices,signing_key_id,android_package_id)
+		VALUES ($1,'default',$2,$3,'android-sign',ARRAY[($2::uuid)::text],$4,'org.example.custody')`,
+		accountID, otherDeviceID, "local-only-cross-provider-"+suffix[:12], hostedKeyID); err == nil {
+		t.Fatal("database accepted a cross-provider service using a local_only key")
+	}
+	if _, err := sqlDB.ExecContext(ctx, `UPDATE service_signing_keys SET custody_mode='hive_encrypted',custody_blob_enc=decode('beef','hex'),custody_sha256=$2 WHERE id=$1`, hostedKeyID, strings.Repeat("d", 64)); err != nil {
+		t.Fatal(err)
+	}
+	if err := sqlDB.QueryRowContext(ctx, `INSERT INTO private_services(account_id,group_name,provider_id,name,preset,allowed_devices,signing_key_id,android_package_id)
+		VALUES ($1,'default',$2,$3,'android-sign',ARRAY[($2::uuid)::text],$4,'org.example.custody') RETURNING id::text`,
+		accountID, otherDeviceID, "cross-provider-"+suffix[:12], hostedKeyID).Scan(&hostedServiceID); err != nil {
+		t.Fatalf("insert service using a pulled hosted key: %v", err)
+	}
+	if _, err := provider.DownTo(ctx, 33); err != nil {
+		t.Fatalf("roll back custody migration with cross-provider service: %v", err)
+	}
+	var removedAt *time.Time
+	var signingKeyID *string
+	var custodyColumnExists bool
+	if err := sqlDB.QueryRowContext(ctx, `SELECT removed_at,signing_key_id::text FROM private_services WHERE id=$1`, hostedServiceID).Scan(&removedAt, &signingKeyID); err != nil {
+		t.Fatal(err)
+	}
+	if removedAt == nil || signingKeyID != nil {
+		t.Fatalf("downgrade did not safely retire cross-provider service: removed_at=%v signing_key_id=%v", removedAt, signingKeyID)
+	}
+	if err := sqlDB.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM information_schema.columns WHERE table_schema=$1 AND table_name='service_signing_keys' AND column_name='custody_mode')`, schema).Scan(&custodyColumnExists); err != nil {
+		t.Fatal(err)
+	}
+	if custodyColumnExists {
+		t.Fatal("downgrade left custody columns in place")
 	}
 }
 
@@ -319,10 +361,10 @@ func TestBaselineTablesAndIndexes(t *testing.T) {
 	}
 }
 
-func TestSigningKeyRegistrySchemaStoresPublicMetadataOnly(t *testing.T) {
+func TestSigningKeyRegistrySchemaStoresPublicMetadataAndEncryptedCustody(t *testing.T) {
 	pool := requireDatabase(t)
 	ctx := context.Background()
-	columns, err := pool.Query(ctx, `SELECT column_name,is_nullable FROM information_schema.columns
+	columns, err := pool.Query(ctx, `SELECT column_name,is_nullable,data_type FROM information_schema.columns
 		WHERE table_schema=current_schema() AND table_name='service_signing_keys' ORDER BY ordinal_position`)
 	if err != nil {
 		t.Fatal(err)
@@ -332,11 +374,13 @@ func TestSigningKeyRegistrySchemaStoresPublicMetadataOnly(t *testing.T) {
 		"id": true, "account_id": true, "group_name": true, "provider_id": true, "name": true,
 		"kind": true, "fingerprint_algorithm": true, "fingerprint": true, "valid_until": true,
 		"notarization_configured": true, "created_at": true, "revoked_at": true,
+		"custody_mode": true, "custody_blob_enc": true, "custody_meta_enc": true,
+		"custody_sha256": true, "custody_updated_at": true,
 	}
 	seen := make(map[string]bool)
 	for columns.Next() {
-		var name, nullable string
-		if err := columns.Scan(&name, &nullable); err != nil {
+		var name, nullable, dataType string
+		if err := columns.Scan(&name, &nullable, &dataType); err != nil {
 			t.Fatal(err)
 		}
 		if !allowed[name] {
@@ -345,6 +389,9 @@ func TestSigningKeyRegistrySchemaStoresPublicMetadataOnly(t *testing.T) {
 		seen[name] = true
 		if name == "valid_until" && nullable != "NO" {
 			t.Errorf("valid_until nullable = %q, want NO", nullable)
+		}
+		if (name == "custody_blob_enc" || name == "custody_meta_enc") && dataType != "bytea" {
+			t.Errorf("%s type = %q, want bytea ciphertext", name, dataType)
 		}
 	}
 	if err := columns.Err(); err != nil {

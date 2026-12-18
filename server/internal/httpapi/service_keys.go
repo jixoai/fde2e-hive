@@ -2,11 +2,29 @@ package httpapi
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"net/http"
+	"os"
+	"regexp"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/jixoai/fde2e-hive/server/internal/apierr"
+	"github.com/jixoai/fde2e-hive/server/internal/endpointcrypto"
 )
+
+const (
+	serviceSigningCustodyMaxRawBytes  = 512 << 10
+	serviceSigningCustodyMaxBodyBytes = 1 << 20
+)
+
+var serviceSigningAliasPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$`)
 
 type serviceSigningKey struct {
 	ID                     string     `json:"id"`
@@ -18,6 +36,8 @@ type serviceSigningKey struct {
 	FingerprintAlgorithm   string     `json:"fingerprintAlgorithm"`
 	ValidUntil             *time.Time `json:"validUntil"`
 	NotarizationConfigured bool       `json:"notarizationConfigured"`
+	CustodyMode            string     `json:"custodyMode"`
+	CustodyUpdatedAt       *time.Time `json:"custodyUpdatedAt,omitempty"`
 	CreatedAt              time.Time  `json:"createdAt"`
 	RevokedAt              *time.Time `json:"revokedAt,omitempty"`
 }
@@ -47,6 +67,65 @@ type serviceSigningKeysOutput struct {
 type serviceSigningKeyPathInput struct {
 	DeviceSecret string `header:"X-Hive-Device" required:"true" maxLength:"128"`
 	ID           string `path:"id" format:"uuid"`
+}
+
+type serviceSigningKeyCustodyUploadInput struct {
+	DeviceSecret string `header:"X-Hive-Device" required:"true" maxLength:"128"`
+	ID           string `path:"id" format:"uuid"`
+	Body         struct {
+		PKCS12Base64  string `json:"pkcs12Base64" required:"true" doc:"受口令保护的 PKCS#12 证书库 base64 编码（解码后上限 512 KiB）"`
+		Password      string `json:"password" required:"true" maxLength:"4096" doc:"PKCS#12 解锁口令；服务端使用绑定 AAD 的 AES-256-GCM 加密存储"`
+		Alias         string `json:"alias,omitempty" maxLength:"64" doc:"Android 密钥库别名"`
+		Identity      string `json:"identity,omitempty" maxLength:"256" doc:"可选 Apple 代码签名身份描述"`
+		NotaryProfile string `json:"notaryProfile,omitempty" maxLength:"128" doc:"可选 Apple 公证 profile 名称"`
+	}
+}
+
+type serviceSigningKeyCustodyUploadOutput struct {
+	Body struct {
+		KeyID            string    `json:"keyId"`
+		CustodyMode      string    `json:"custodyMode"`
+		CustodySHA256    string    `json:"custodySha256"`
+		CustodyUpdatedAt time.Time `json:"custodyUpdatedAt"`
+	}
+}
+
+type serviceSigningKeyCustodyPullOutput struct {
+	Body struct {
+		Key           serviceSigningKey `json:"key"`
+		PKCS12Base64  string            `json:"pkcs12Base64"`
+		Password      string            `json:"password"`
+		Alias         string            `json:"alias,omitempty"`
+		Identity      string            `json:"identity,omitempty"`
+		NotaryProfile string            `json:"notaryProfile,omitempty"`
+		CustodySHA256 string            `json:"custodySha256"`
+	}
+}
+
+type signingKeyCustodyBlob struct {
+	PKCS12Base64 string `json:"pkcs12Base64"`
+	Password     string `json:"password"`
+}
+
+type signingKeyCustodyMeta struct {
+	Alias         string `json:"alias,omitempty"`
+	Identity      string `json:"identity,omitempty"`
+	NotaryProfile string `json:"notaryProfile,omitempty"`
+}
+
+func (s *serviceAPI) signingCustodyKey() ([]byte, error) {
+	if secret := strings.TrimSpace(os.Getenv("HIVE_SIGNING_CUSTODY_KEY")); secret != "" {
+		return endpointcrypto.DeriveKey(secret)
+	}
+	return endpointcrypto.DeriveKey(s.cfg.AuthSecret)
+}
+
+func signingKeyCustodyBlobAAD(accountID, groupName, keyID, kind, fingerprint string) []byte {
+	return []byte("service-signing-custody-blob\x00" + accountID + "\x00" + groupName + "\x00" + keyID + "\x00" + kind + "\x00" + strings.ToLower(fingerprint))
+}
+
+func signingKeyCustodyMetaAAD(accountID, groupName, keyID, kind, fingerprint string) []byte {
+	return []byte("service-signing-custody-meta\x00" + accountID + "\x00" + groupName + "\x00" + keyID + "\x00" + kind + "\x00" + strings.ToLower(fingerprint))
 }
 
 type serviceSigningKeyRotateInput struct {
@@ -103,9 +182,9 @@ func (s *serviceAPI) addSigningKey(ctx context.Context, in *serviceSigningKeyInp
 		key := &out.Body
 		err := tx.QueryRow(ctx, `INSERT INTO service_signing_keys(account_id,group_name,provider_id,name,kind,fingerprint_algorithm,fingerprint,valid_until,notarization_configured)
 			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
-			RETURNING id::text,name,group_name,provider_id::text,kind,fingerprint,fingerprint_algorithm,valid_until,notarization_configured,created_at,revoked_at`,
+			RETURNING id::text,name,group_name,provider_id::text,kind,fingerprint,fingerprint_algorithm,valid_until,notarization_configured,custody_mode,custody_updated_at,created_at,revoked_at`,
 			actor.account, actor.group, actor.device, b.Name, b.Kind, b.FingerprintAlgorithm, b.Fingerprint, b.ValidUntil, b.NotarizationConfigured).
-			Scan(&key.ID, &key.Name, &key.Group, &key.ProviderID, &key.Kind, &key.Fingerprint, &key.FingerprintAlgorithm, &key.ValidUntil, &key.NotarizationConfigured, &key.CreatedAt, &key.RevokedAt)
+			Scan(&key.ID, &key.Name, &key.Group, &key.ProviderID, &key.Kind, &key.Fingerprint, &key.FingerprintAlgorithm, &key.ValidUntil, &key.NotarizationConfigured, &key.CustodyMode, &key.CustodyUpdatedAt, &key.CreatedAt, &key.RevokedAt)
 		return key.ID, err
 	})
 	if err != nil {
@@ -122,7 +201,7 @@ func (s *serviceAPI) inspectSigningKey(ctx context.Context, in *serviceSigningKe
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.pool.Query(ctx, `SELECT id::text,name,group_name,provider_id::text,kind,fingerprint,fingerprint_algorithm,valid_until,notarization_configured,created_at,revoked_at
+	rows, err := s.pool.Query(ctx, `SELECT id::text,name,group_name,provider_id::text,kind,fingerprint,fingerprint_algorithm,valid_until,notarization_configured,custody_mode,custody_updated_at,created_at,revoked_at
 		FROM service_signing_keys WHERE account_id=$1 AND group_name=$2 AND id=$3`, actor.account, actor.group, in.ID)
 	if err != nil {
 		return nil, databaseError(err)
@@ -142,7 +221,7 @@ func (s *serviceAPI) listSigningKeys(ctx context.Context, in *serviceDeviceInput
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.pool.Query(ctx, `SELECT id::text,name,group_name,provider_id::text,kind,fingerprint,fingerprint_algorithm,valid_until,notarization_configured,created_at,revoked_at
+	rows, err := s.pool.Query(ctx, `SELECT id::text,name,group_name,provider_id::text,kind,fingerprint,fingerprint_algorithm,valid_until,notarization_configured,custody_mode,custody_updated_at,created_at,revoked_at
 		FROM service_signing_keys WHERE account_id=$1 AND group_name=$2 ORDER BY created_at DESC,id`, actor.account, actor.group)
 	if err != nil {
 		return nil, databaseError(err)
@@ -188,7 +267,9 @@ func (s *serviceAPI) revokeSigningKey(ctx context.Context, in *serviceSigningKey
 		if !isNoRows(err) {
 			return "", err
 		}
-		_, err = tx.Exec(ctx, `UPDATE service_signing_keys SET revoked_at=now() WHERE id=$1 AND revoked_at IS NULL`, in.ID)
+		_, err = tx.Exec(ctx, `UPDATE service_signing_keys SET revoked_at=now(),
+			custody_mode='local_only',custody_blob_enc=NULL,custody_meta_enc=NULL,custody_sha256=NULL,custody_updated_at=NULL
+			WHERE id=$1 AND revoked_at IS NULL`, in.ID)
 		return in.ID, err
 	})
 	if err != nil {
@@ -197,6 +278,182 @@ func (s *serviceAPI) revokeSigningKey(ctx context.Context, in *serviceSigningKey
 	return &serviceOK{Body: struct {
 		OK bool `json:"ok"`
 	}{OK: true}}, nil
+}
+
+func (s *serviceAPI) uploadSigningKeyCustody(ctx context.Context, in *serviceSigningKeyCustodyUploadInput) (*serviceSigningKeyCustodyUploadOutput, error) {
+	actor, err := s.actor(ctx, in.DeviceSecret, serviceManage)
+	if err != nil {
+		return nil, err
+	}
+	custodyKey, err := s.signingCustodyKey()
+	if err != nil {
+		return nil, apierr.New(http.StatusServiceUnavailable, apierr.CodeUnavailable, "Hive 尚未配置证书托管加密密钥，请联系管理员")
+	}
+	encodedP12 := strings.TrimSpace(in.Body.PKCS12Base64)
+	rawP12, err := base64.StdEncoding.DecodeString(encodedP12)
+	if err != nil || len(rawP12) == 0 {
+		return nil, validationError("pkcs12Base64 必须是非空的合法 base64 数据", "body.pkcs12Base64")
+	}
+	if len(rawP12) > serviceSigningCustodyMaxRawBytes {
+		return nil, validationError("托管 PKCS#12 证书库大小不得超过 512 KiB", "body.pkcs12Base64")
+	}
+	password := in.Body.Password
+	if strings.TrimSpace(password) == "" || len(password) > 4096 || !utf8.ValidString(password) || strings.ContainsAny(password, "\x00\r\n") {
+		return nil, validationError("password 必须为非空有效字符串且不超过 4 KiB，不能包含控制字符", "body.password")
+	}
+	alias := strings.TrimSpace(in.Body.Alias)
+	identity := strings.TrimSpace(in.Body.Identity)
+	notaryProfile := strings.TrimSpace(in.Body.NotaryProfile)
+	if strings.ContainsAny(identity, "\x00\r\n") || len(identity) > 256 {
+		return nil, validationError("identity 格式无效", "body.identity")
+	}
+	if strings.ContainsAny(notaryProfile, "\x00\r\n") || len(notaryProfile) > 128 {
+		return nil, validationError("notaryProfile 格式无效", "body.notaryProfile")
+	}
+
+	canonicalP12 := base64.StdEncoding.EncodeToString(rawP12)
+	digestBytes := sha256.Sum256(rawP12)
+	custodySHA := hex.EncodeToString(digestBytes[:])
+	out := new(serviceSigningKeyCustodyUploadOutput)
+	auditMeta := map[string]any{"keyId": in.ID, "custodySha256": custodySHA, "bytes": len(rawP12)}
+
+	err = s.writeWithAuditMeta(ctx, "service.key.custody.upload", "上传加密托管签名密钥", auditMeta, func(tx pgx.Tx) (string, error) {
+		var providerID, kind, fingerprint string
+		var validUntil time.Time
+		if err := tx.QueryRow(ctx, `SELECT provider_id::text,kind,fingerprint,valid_until FROM service_signing_keys
+			WHERE id=$1 AND account_id=$2 AND group_name=$3 AND revoked_at IS NULL`, in.ID, actor.account, actor.group).
+			Scan(&providerID, &kind, &fingerprint, &validUntil); err != nil {
+			return "", err
+		}
+		if providerID != actor.device {
+			return "", serviceDenied()
+		}
+		if err := lockServiceDevices(ctx, tx, providerID); err != nil {
+			return "", err
+		}
+		if err := tx.QueryRow(ctx, `SELECT kind,fingerprint,valid_until FROM service_signing_keys
+			WHERE id=$1 AND account_id=$2 AND group_name=$3 AND provider_id=$4 AND revoked_at IS NULL FOR UPDATE`,
+			in.ID, actor.account, actor.group, providerID).Scan(&kind, &fingerprint, &validUntil); err != nil {
+			return "", err
+		}
+		if !validUntil.After(time.Now()) {
+			return "", conflictError("已过期的签名密钥不允许上传托管")
+		}
+		if kind == "android" {
+			if !serviceSigningAliasPattern.MatchString(alias) {
+				return "", validationError("Android 密钥托管必须提供有效的 alias", "body.alias")
+			}
+			if identity != "" || notaryProfile != "" {
+				return "", validationError("Android 密钥托管不接受 Apple 身份参数", "body.identity")
+			}
+		} else if alias != "" {
+			return "", validationError("Apple 密钥托管不接受 Android alias 参数", "body.alias")
+		}
+		blobPlain, err := json.Marshal(signingKeyCustodyBlob{PKCS12Base64: canonicalP12, Password: password})
+		if err != nil {
+			return "", err
+		}
+		metaPlain, err := json.Marshal(signingKeyCustodyMeta{Alias: alias, Identity: identity, NotaryProfile: notaryProfile})
+		if err != nil {
+			return "", err
+		}
+		blobEnc, err := endpointcrypto.Encrypt(custodyKey, blobPlain, signingKeyCustodyBlobAAD(actor.account, actor.group, in.ID, kind, fingerprint))
+		if err != nil {
+			return "", err
+		}
+		metaEnc, err := endpointcrypto.Encrypt(custodyKey, metaPlain, signingKeyCustodyMetaAAD(actor.account, actor.group, in.ID, kind, fingerprint))
+		if err != nil {
+			return "", err
+		}
+		var updatedAt time.Time
+		if err := tx.QueryRow(ctx, `UPDATE service_signing_keys SET
+			custody_mode='hive_encrypted',custody_blob_enc=$2,custody_meta_enc=$3,custody_sha256=$4,custody_updated_at=now()
+			WHERE id=$1 AND revoked_at IS NULL RETURNING custody_updated_at`,
+			in.ID, blobEnc, metaEnc, custodySHA).Scan(&updatedAt); err != nil {
+			return "", err
+		}
+		auditMeta["kind"] = kind
+		out.Body.KeyID = in.ID
+		out.Body.CustodyMode = "hive_encrypted"
+		out.Body.CustodySHA256 = custodySHA
+		out.Body.CustodyUpdatedAt = updatedAt
+		return in.ID, nil
+	})
+	if err != nil {
+		return nil, s.serviceWriteError("upload signing key custody", err)
+	}
+	return out, nil
+}
+
+func (s *serviceAPI) pullSigningKeyCustody(ctx context.Context, in *serviceSigningKeyPathInput) (*serviceSigningKeyCustodyPullOutput, error) {
+	actor, err := s.actor(ctx, in.DeviceSecret, serviceManage)
+	if err != nil {
+		return nil, err
+	}
+	custodyKey, err := s.signingCustodyKey()
+	if err != nil {
+		return nil, apierr.New(http.StatusServiceUnavailable, apierr.CodeUnavailable, "Hive 尚未配置证书托管加密密钥，请联系管理员")
+	}
+	out := new(serviceSigningKeyCustodyPullOutput)
+	auditMeta := map[string]any{"keyId": in.ID, "requesterDeviceId": actor.device}
+	err = s.writeWithAuditMeta(ctx, "service.key.custody.pull", "拉取加密托管签名密钥", auditMeta, func(tx pgx.Tx) (string, error) {
+		var ownerDeviceID string
+		if err := tx.QueryRow(ctx, `SELECT provider_id::text FROM service_signing_keys
+			WHERE id=$1 AND account_id=$2 AND group_name=$3 AND revoked_at IS NULL`,
+			in.ID, actor.account, actor.group).Scan(&ownerDeviceID); err != nil {
+			return "", err
+		}
+		if err := lockServiceDevices(ctx, tx, actor.device, ownerDeviceID); err != nil {
+			return "", err
+		}
+		var key serviceSigningKey
+		var blobEnc, metaEnc []byte
+		var custodySHA *string
+		err := tx.QueryRow(ctx, `SELECT id::text,name,group_name,provider_id::text,kind,fingerprint,fingerprint_algorithm,valid_until,
+			notarization_configured,custody_mode,custody_updated_at,created_at,revoked_at,custody_blob_enc,custody_meta_enc,custody_sha256
+			FROM service_signing_keys WHERE id=$1 AND account_id=$2 AND group_name=$3 AND revoked_at IS NULL FOR SHARE`,
+			in.ID, actor.account, actor.group).Scan(
+			&key.ID, &key.Name, &key.Group, &key.ProviderID, &key.Kind, &key.Fingerprint, &key.FingerprintAlgorithm, &key.ValidUntil,
+			&key.NotarizationConfigured, &key.CustodyMode, &key.CustodyUpdatedAt, &key.CreatedAt, &key.RevokedAt, &blobEnc, &metaEnc, &custodySHA)
+		if err != nil {
+			return "", err
+		}
+		if key.CustodyMode != "hive_encrypted" || len(blobEnc) == 0 || custodySHA == nil {
+			return "", notFoundError("该签名密钥未在 Hive 启用加密托管")
+		}
+		blobPlain, err := endpointcrypto.Decrypt(custodyKey, blobEnc, signingKeyCustodyBlobAAD(actor.account, actor.group, key.ID, key.Kind, key.Fingerprint))
+		if err != nil {
+			return "", apierr.New(http.StatusServiceUnavailable, apierr.CodeUnavailable, "无法解密 Hive 托管的签名密钥材料")
+		}
+		var blob signingKeyCustodyBlob
+		if err := json.Unmarshal(blobPlain, &blob); err != nil || blob.PKCS12Base64 == "" || blob.Password == "" {
+			return "", apierr.New(http.StatusServiceUnavailable, apierr.CodeUnavailable, "Hive 托管的签名密钥载荷无效")
+		}
+		var meta signingKeyCustodyMeta
+		if len(metaEnc) > 0 {
+			metaPlain, err := endpointcrypto.Decrypt(custodyKey, metaEnc, signingKeyCustodyMetaAAD(actor.account, actor.group, key.ID, key.Kind, key.Fingerprint))
+			if err != nil {
+				return "", apierr.New(http.StatusServiceUnavailable, apierr.CodeUnavailable, "无法解密 Hive 托管的签名密钥元数据")
+			}
+			if err := json.Unmarshal(metaPlain, &meta); err != nil {
+				return "", apierr.New(http.StatusServiceUnavailable, apierr.CodeUnavailable, "Hive 托管的签名密钥元数据无效")
+			}
+		}
+		auditMeta["kind"] = key.Kind
+		auditMeta["custodySha256"] = *custodySHA
+		out.Body.Key = key
+		out.Body.PKCS12Base64 = blob.PKCS12Base64
+		out.Body.Password = blob.Password
+		out.Body.Alias = meta.Alias
+		out.Body.Identity = meta.Identity
+		out.Body.NotaryProfile = meta.NotaryProfile
+		out.Body.CustodySHA256 = *custodySHA
+		return key.ID, nil
+	})
+	if err != nil {
+		return nil, s.serviceWriteError("pull signing key custody", err)
+	}
+	return out, nil
 }
 
 func (s *serviceAPI) rotateServiceKey(ctx context.Context, in *serviceSigningKeyRotateInput) (*serviceOK, error) {
@@ -219,7 +476,13 @@ func (s *serviceAPI) rotateServiceKey(ctx context.Context, in *serviceSigningKey
 		meta["androidPackageId"] = strings.TrimSpace(in.Body.AndroidPackageID)
 	}
 	err = s.writeWithAuditMeta(ctx, "service.key.rotate", "轮换服务签名密钥", meta, func(tx pgx.Tx) (string, error) {
-		if err := lockServiceDevices(ctx, tx, actor.device); err != nil {
+		keyIDs := append([]string{in.Body.SigningKeyID}, in.Body.AndroidLineageKeyIDs...)
+		keyProviders, err := hostedSigningKeyProviderIDs(ctx, tx, actor, keyIDs...)
+		if err != nil {
+			return "", err
+		}
+		devices := append([]string{actor.device}, keyProviders...)
+		if err := lockServiceDevices(ctx, tx, devices...); err != nil {
 			return "", err
 		}
 		var preset string
@@ -323,7 +586,7 @@ func (s *serviceAPI) rotateServiceKey(ctx context.Context, in *serviceSigningKey
 			packageID := strings.TrimSpace(in.Body.AndroidPackageID)
 			androidPackageIDToSave = &packageID
 		}
-		_, err := tx.Exec(ctx, `UPDATE private_services SET signing_key_id=$2,lineage_root_id=$3,lineage_key_ids=$4,android_package_id=$5 WHERE id=$1 AND removed_at IS NULL`, in.ID, in.Body.SigningKeyID, lineageRootID, lineageKeyIDs, androidPackageIDToSave)
+		_, err = tx.Exec(ctx, `UPDATE private_services SET signing_key_id=$2,lineage_root_id=$3,lineage_key_ids=$4,android_package_id=$5 WHERE id=$1 AND removed_at IS NULL`, in.ID, in.Body.SigningKeyID, lineageRootID, lineageKeyIDs, androidPackageIDToSave)
 		return in.ID, err
 	})
 	if err != nil {
@@ -338,7 +601,7 @@ func validateServiceSigningKey(ctx context.Context, tx pgx.Tx, actor serviceActo
 	var kind string
 	var notarizationConfigured bool
 	err := tx.QueryRow(ctx, `SELECT kind,notarization_configured FROM service_signing_keys
-		WHERE id=$1 AND account_id=$2 AND group_name=$3 AND provider_id=$4 AND revoked_at IS NULL AND valid_until>now() FOR SHARE`,
+		WHERE id=$1 AND account_id=$2 AND group_name=$3 AND (provider_id=$4 OR custody_mode='hive_encrypted') AND revoked_at IS NULL AND valid_until>now() FOR SHARE`,
 		keyID, actor.account, actor.group, actor.device).Scan(&kind, &notarizationConfigured)
 	if err != nil {
 		if isNoRows(err) {
@@ -358,7 +621,7 @@ func validateServiceSigningKey(ctx context.Context, tx pgx.Tx, actor serviceActo
 func validateHistoricalAndroidSigningKey(ctx context.Context, tx pgx.Tx, actor serviceActor, keyID string) error {
 	var kind string
 	err := tx.QueryRow(ctx, `SELECT kind FROM service_signing_keys
-		WHERE id=$1 AND account_id=$2 AND group_name=$3 AND provider_id=$4 AND revoked_at IS NULL AND kind='android' FOR SHARE`,
+		WHERE id=$1 AND account_id=$2 AND group_name=$3 AND (provider_id=$4 OR custody_mode='hive_encrypted') AND revoked_at IS NULL AND kind='android' FOR SHARE`,
 		keyID, actor.account, actor.group, actor.device).Scan(&kind)
 	if err != nil {
 		if isNoRows(err) {
