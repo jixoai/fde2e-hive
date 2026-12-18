@@ -169,7 +169,15 @@ export function DiveProfileDialog({
                 <Input
                   id={`dive-profile-${field}`}
                   value={values[field]}
-                  placeholder="小写供应商标识，例如 openai"
+                  placeholder={
+                    {
+                      provider: "例如 deepseek:deepseek-v4.1-flash",
+                      decider: "例如 openai:gpt-6-luna 或 local",
+                      live_provider: "例如 gemini-live:gemini-live-1",
+                      stt: "例如 openai:gpt-4o-mini-transcribe 或 whisper-local",
+                      grounder: "例如 gemini-computer-use:gemini-3.5-flash-lite",
+                    }[field]
+                  }
                   aria-invalid={errors[field] ? true : undefined}
                   onChange={(event) => setField(field, event.target.value)}
                 />

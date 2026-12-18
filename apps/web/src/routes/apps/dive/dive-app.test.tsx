@@ -340,6 +340,49 @@ describe("Dive 远程配置 /apps/dive", () => {
     expect(await screen.findByText("新配置")).toBeInTheDocument();
   });
 
+  it("配置档模型字段接受 vendor:model 完整规格（如 deepseek:deepseek-v4.1-flash）", async () => {
+    const { requests } = mountDive({ profiles: [], devices: [] });
+
+    expect(await screen.findByText("还没有 Dive 配置档")).toBeInTheDocument();
+    fireEvent.click(screen.getAllByRole("button", { name: /新建配置档/ })[0]!);
+    const dialog = await screen.findByRole("dialog");
+
+    fireEvent.change(within(dialog).getByLabelText("名称"), { target: { value: "DeepSeek" } });
+    fireEvent.change(within(dialog).getByLabelText("provider"), {
+      target: { value: "deepseek:deepseek-v4.1-flash" },
+    });
+    fireEvent.change(within(dialog).getByLabelText("decider"), { target: { value: "local" } });
+    fireEvent.change(within(dialog).getByLabelText("grounder"), {
+      target: { value: "gemini-computer-use:gemini-3.5-flash-lite" },
+    });
+    fireEvent.change(within(dialog).getByLabelText("base_urls（供应商=URL，每行一项）"), {
+      target: { value: "deepseek=https://api.deepseek.com/v1" },
+    });
+    fireEvent.change(within(dialog).getByLabelText("api_keys（供应商=API Key，每行一项）"), {
+      target: { value: "deepseek=sk-test" },
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "创建配置档" }));
+
+    await waitFor(() => {
+      const post = requests.find(
+        (request) => request.method === "POST" && request.path === "/api/dive/profiles",
+      );
+      expect(post).toBeTruthy();
+      expect(post?.body).toEqual({
+        name: "DeepSeek",
+        description: "",
+        config: {
+          provider: "deepseek:deepseek-v4.1-flash",
+          decider: "local",
+          grounder: "gemini-computer-use:gemini-3.5-flash-lite",
+          base_urls: { deepseek: "https://api.deepseek.com/v1" },
+          api_keys: { deepseek: "sk-test" },
+        },
+      });
+    });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
   it("另存副本：选择目标设备后 POST copy 并刷新配置档与设备列表", async () => {
     const shared = makeProfile({
       id: "p-shared",

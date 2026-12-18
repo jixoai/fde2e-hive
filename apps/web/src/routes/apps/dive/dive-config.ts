@@ -8,6 +8,9 @@ import type { DiveProfile, DiveProfileConfig } from "@/lib/api";
 
 export const DIVE_SECRET_MASK = "••••••••";
 export const DIVE_VENDOR_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/;
+// Model/service specs use Freefall's `vendor:model` form (or bare values such
+// as `local` / `whisper-local`): model ids may contain `/`, `:`, `@`, `+`, `~`.
+export const DIVE_MODEL_SPEC_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:/@+~-]{0,199}$/;
 
 export const PROFILE_SCALAR_FIELDS = [
   "provider",
@@ -38,6 +41,8 @@ export type KeyValueEntry = { key: string; value: string; line: number };
 
 const VENDOR_ERROR =
   "供应商标识格式不合法：须以小写字母或数字开头，仅含小写字母、数字、. _ -，最长 64 字符";
+const MODEL_SPEC_ERROR =
+  "模型格式不合法：应形如 供应商:模型（例如 deepseek:deepseek-v4.1-flash）或 local / whisper-local，仅含字母数字及 . _ : / @ + ~ -，最长 200 字符";
 
 /** 多行「key=value」解析：按首个 `=` 切分；忽略空行；校验供应商标识与重复行。 */
 export function parseKeyValueLines(
@@ -231,8 +236,8 @@ export function buildDiveProfilePayload(
       delete config[field];
       continue;
     }
-    if (!DIVE_VENDOR_PATTERN.test(raw)) {
-      errors[field] = `${field} ${VENDOR_ERROR}`;
+    if (!DIVE_MODEL_SPEC_PATTERN.test(raw)) {
+      errors[field] = `${field} ${MODEL_SPEC_ERROR}`;
       continue;
     }
     config[field] = raw;
