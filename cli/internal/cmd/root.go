@@ -19,6 +19,8 @@ const rootLong = `FDE2E Hive 命令行客户端。
   hive tunnels list             隧道（HTTP 隧道 / 客户端隧道）
   hive tunnels create           创建隧道（客户端隧道返回令牌）
   hive tunnels connect <id>    本机直连隧道（进程内 frp client，无需安装 frpc）
+  hive device bind             绑定本机为内部服务设备
+  hive service add             注册仅在本机执行的内部服务
   hive accounts list              列出账号（管理员）
   hive invite-registrations create 创建邀请注册（管理员）
   hive tokens create              创建 API 令牌（明文只显示一次）
@@ -110,6 +112,8 @@ func (a *App) newRootCommand() *cobra.Command {
 		newSettingsCommand(a),
 		newInviteRegistrationsCommand(a),
 		newTunnelsCommand(a),
+		newDeviceCommand(a),
+		newServiceCommand(a),
 		newCapabilitiesCommand(a),
 		newOverviewCommand(a),
 		newSubAccountsCommand(a),

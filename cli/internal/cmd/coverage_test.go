@@ -129,7 +129,7 @@ func TestOpenAPICoverage(t *testing.T) {
 			continue
 		}
 		switch row.Audience {
-		case "browser":
+		case "browser", "client":
 			if problem := cliReasonProblem(op.Reason); problem != "" {
 				missingReason = append(missingReason, key+" ("+op.ID+"): "+problem)
 			}

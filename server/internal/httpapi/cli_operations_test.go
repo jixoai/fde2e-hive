@@ -43,7 +43,7 @@ func TestBrowserOperationsDeclareReason(t *testing.T) {
 				continue
 			}
 			audience, _ := op["x-hive-audience"].(string)
-			if audience != cliAudienceBrowser {
+			if audience != cliAudienceBrowser && audience != cliAudienceClient {
 				continue
 			}
 			browserCount++

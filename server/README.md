@@ -119,6 +119,7 @@ curl -s -X POST http://127.0.0.1:8804/api/auth/logout -b /tmp/hive.jar
 | `DATABASE_URL` | 是 | — | `postgres://` / `postgresql://` |
 | `AUTH_SECRET` | serve 必填 | — | ≥32 字符；兼容回退 `BETTER_AUTH_SECRET`。**D2 会话不使用它**——会话令牌是 32B CSPRNG，库里只存 sha256（比签名派生更强）；保留变量供后续服务互联/兼容 |
 | `HOST` / `PORT` | 否 | `127.0.0.1:8804` | 监听地址（宿主侧回环） |
+| `HIVE_SIGNING_CUSTODY_KEY` | 否 | 回退 `AUTH_SECRET` | 内部设备服务签名密钥加密托管（`service_signing_keys.custody_*_enc`）的 AES-256-GCM 派生主密钥 |
 | `HIVE_ENV` | 否 | `development` | 日志环境标签；**也是 Cookie Secure 的开关**：`development` → 不加 Secure（本机 http），其余环境恒加 |
 | `SESSION_TTL_HOURS` | 否 | `168` | 会话绝对有效期 |
 | `LOG_LEVEL` | 否 | `info` | `debug|info|warn|error` |
@@ -257,6 +258,8 @@ greenfield：旧 Node 迁移 `db/migrations/0001–0006` 与 better-auth 引擎�
 | `credentials` | 密码凭证（PHC） | PK `(account_id, provider)`；PHC 形态 CHECK；`expires_at` 初始密码有效期 |
 | `sessions` | 会话（不透明令牌） | `token_hash` sha256 hex CHECK + 唯一；`(account_id, expires_at desc)` 改密全吊销/列表；`expires_at` 清扫 |
 | `api_tokens` | 个人 API 令牌 | `token_hash` 唯一 + sha256 CHECK；`scopes text[]` 非空；`(account_id, created_at desc)` 列表；未吊销过期索引 |
+| `service_devices` / `private_services` | 设备凭据摘要、分组服务登记与允许调用设备 | 账号/组复合外键；凭据只存 sha256；active 名称部分唯一；设备撤销后提供端会话和服务失效 |
+| `service_jobs` / `service_transfers` | 内部服务异步调用、制品摘要、传输计量、执行租约与终态回调 | 任务/领取先写传输记录；下载传输绑定授权请求设备；输入 argv 与回调 header/secret 使用 `AUTH_SECRET` 派生 AES-GCM + AAD 加密；记录 P2P/WS 方式和传输字节数，不存制品内容或价格 |
 | `invite_registrations` / `invite_registration_redemptions` | 邀请注册与核销 | `code_hash` 唯一；`used_count <= max_uses`；`(status, created_at desc)` 列表；核销 PK `(invite_registration_id, account_id)` 防重复；`grant_slugs[]` 预置能力 |
 | `capability_definitions` / `capability_grants` | 能力目录与授予 | slug 命名空间格式；grant `UNIQUE(account_id, capability_slug)`（整套替换幂等）；`capability_slug` 反查；按账号继承查询走唯一索引前缀 |
 | `domains` | 租户域名 | active 部分唯一 `(fqdn)` / `(account_id, service_slug)`；`(account_id, created_at desc)` 列表；`(fqdn, cooldown_until desc) WHERE released` 冷却核查；`status/released_at` 一致性 CHECK |
@@ -273,6 +276,16 @@ greenfield：旧 Node 迁移 `db/migrations/0001–0006` 与 better-auth 引擎�
 - **迁移**：goose 嵌入运行（`//go:embed`），版本表 **`hive_schema_migrations`**（与 Node 的
   `schema_migrations` / `*_schema_migrations` 互不干扰），PostgreSQL advisory lock `0x68697665`
   串行化并发 runner，单文件单事务，重跑零变更。
+
+### 内部设备服务（Issue #11）
+
+`hive_encrypted` 密钥由登记设备持有上传权限，同账号同组且持 `services:manage` 的其他设备可拉取。拉取后该提供端可用相同 key ID 注册签名服务，数据库继续约束账号和分组归属。登记设备撤销会同时撤销其托管密钥，并停用引用这些密钥的服务。
+
+迁移 `0033` 还保存设备凭据轮换幂等键摘要，让调用端在响应丢失时取回同一新凭据；数据库不保存明文设备凭据。
+
+`0029_private_services.sql` 建立同账号分组设备、预设服务、异步任务和传输记录。所有服务必须显式授权至少一台调用设备，空 allow-list 不会默认向全组开放。`0030_service_transfer_requester.sql` 将每次下载绑定到提出领取的设备，允许同服务授权范围内的后续设备接续领取。`0031_service_signing_keys.sql` 增加仅保存 SHA-256 证书元数据的签名密钥清单、服务 key ID 绑定和 Android lineage 历史 key ID。 `0032_private_service_review_guards.sql` 停用旧的隐式全组服务，并要求 Android 签名服务持久化有效的应用包名；Android 新服务须使用 `--package-id`，新包轮换以服务端当前包名作比较。`0033_service_credentials_idempotency.sql` 为设备凭据加入 90 天有效期和一小时轮换过渡，增加 job/download 幂等键、有限保留清理索引、transfer requester 的账号/分组/任务复合外键、活动签名指纹唯一索引和 Android lineage 跨提供端校验触发器。重复的旧活动指纹会在建唯一索引前撤销，相关服务会停用，进行中的任务会失败终止。`local_only` 模式下私钥、密钥库口令与 Apple 钥匙串材料留在提供端；仍被活动服务或 lineage 引用的历史密钥不能撤销；密钥轮换在服务存在未完成任务时会被拒绝，审计记录保留轮换前后的 key ID。设备/API 请求仍需 Hive 用户会话或 PAT scope；服务设备另持 `X-Hive-Device` 凭据，Hive 只存凭据摘要。上传和结果领取先尝试 Pion/WebRTC DataChannel，信令连接或 ICE 失败时以同一 transfer ID 回退到受空闲/总时长、最小帧和并发连接额度限制的 WebSocket 中继，授权按固定间隔复核而非逐帧查询数据库。允许的 P2P fallback 状态可被同一授权 transfer 的 WS 重连消费，但完整性错误和过期状态不会重置。两条路径都核对长度和 SHA-256，完整上传后才可受理任务。`0034_service_callbacks_and_key_custody.sql` 补齐 Issue #11 的两项能力：（1）异步任务回调（`webhook` 公网 HTTPS / GitHub `repository_dispatch` 与同账号活跃 HTTP/HTTPS `hive_tunnel`），自定义头与 HMAC 密钥按任务与账号 AAD 加密存储（`callback_headers_enc` / `callback_secret_enc`）且不回传明文，出站拨号强制挂载 `netguard.DialControl` 防 SSRF 并禁用重定向，终态流转（`report`/`failTransfer`/`remove`/`revoke`/`expireJobsBatch`）统一入队并由后台 worker 按退避最多重试 5 次，写入脱敏 `service.job.callback` 审计；（2）Android/Apple 签名密钥加密托管（`custody_mode='hive_encrypted'`），使用 `HIVE_SIGNING_CUSTODY_KEY`（未配置时回退 `AUTH_SECRET`）派生 AES-256-GCM 密钥并绑定账号/分组/密钥 ID/类型/指纹 AAD 存储（原始 PKCS#12 上限 512 KiB，路由上限 1 MiB），仅密钥所属提供端可上传、同账号同组持 `services:manage` 凭据可受审计拉取，密钥或设备撤销时在同一事务中清空密文并重置为 `local_only`。
+
+提供端 argv 在 PostgreSQL 中以 `AUTH_SECRET` 派生的 AES-256-GCM 密文保存，执行租约只存随机令牌摘要并有短时有效期，避免并发订阅重复执行。Hive 负责设备与服务调用链路、终态加密回调投递以及可选的签名密钥加密托管；提供方自己的业务程序（包含 `gh` CLI）仍在本地受限进程树执行。Android 与 Apple 签名命令在提供端调用系统工具；Apple notarization 需要提供端 macOS 钥匙串身份和 `notarytool` profile，并在本地保存提交 ID 以支持重连恢复。
 - **bootstrap-admin**：单事务内建号 + 凭证 + 审计（审计写失败整体回滚，fail-closed）。
   新建账号 `role=admin, created_via=internal, must_change_password=false,
   initial_password_expires_at=NULL`；已存在 admin → no-op；已存在非 admin → 提升为 admin

@@ -27,7 +27,7 @@ type TokenScopeMeta = {
 
 /**
  * scope 白名单（与后端 `server/internal/httpapi/security.go::tokenScopeOrder` 一一对应）。
- * 顺序＝目录展示顺序：账户 / 审计 / 隧道 / TURN / 令牌。
+ * 顺序＝目录展示顺序：账户 / 审计 / 邮件 / 隧道 / 内部服务 / TURN / 令牌。
  * 旧 domains/tunnels 两对 scope 已合并为 tunnels:*（feat-hive-cli-tunnel）。
  */
 export const TOKEN_SCOPE_META: readonly TokenScopeMeta[] = [
@@ -61,6 +61,8 @@ export const TOKEN_SCOPE_META: readonly TokenScopeMeta[] = [
     risk: "write",
     description: "创建、修改或停用隧道（含轮换隧道令牌）",
   },
+  { slug: "services:use", group: "services", risk: "write", description: "用已绑定设备调用组内服务、查询任务与领取结果" },
+  { slug: "services:manage", group: "services", risk: "write", description: "绑定或撤销设备、注册服务并管理提供端签名密钥" },
   { slug: "turn:read", group: "turn", risk: "read", description: "申请临时 TURN 凭证（计入日额度）" },
   { slug: "tokens:read", group: "tokens", risk: "read", description: "查看令牌列表与元数据" },
   { slug: "tokens:write", group: "tokens", risk: "write", description: "创建或吊销令牌" },
@@ -73,11 +75,12 @@ export const TOKEN_SCOPE_GROUP_NAMES: Readonly<Record<string, string>> = {
   audit: "审计",
   mail: "邮件",
   tunnels: "隧道",
+  services: "内部服务",
   turn: "TURN 凭证",
   tokens: "令牌",
 };
 
-/** 供 PermissionPicker 消费的 9 项。`slug` 即 scope 字符串，`name` 走统一人话字典。 */
+/** 供 PermissionPicker 消费的后端白名单。`slug` 即 scope 字符串，`name` 走统一人话字典。 */
 export const TOKEN_SCOPE_ITEMS: readonly PermissionItem[] = TOKEN_SCOPE_META.map((meta) => ({
   slug: meta.slug,
   name: capabilityLabel(meta.slug),
@@ -100,7 +103,7 @@ export const TOKEN_WRITE_SCOPES: readonly string[] = TOKEN_SCOPE_ITEMS.filter(
 ).map((item) => item.slug);
 
 /**
- * 令牌专用预设。成员全部落在 9 项白名单内，避免 22 项目录的 slug 混进提交体。
+ * 令牌专用预设。成员全部落在白名单内，避免 22 项目录的 slug 混进提交体。
  * 「CI 只读」是默认安全档，绝不含写权限。
  */
 export const TOKEN_SCOPE_PRESETS: readonly PermissionPreset[] = [

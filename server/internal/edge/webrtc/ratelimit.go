@@ -290,8 +290,10 @@ func (g *limitedRelayGenerator) AllocatePacketConn(conf turn.AllocateListenerCon
 		PacketConn: conn,
 		registry:   g.registry,
 		accountID:  conf.UserID,
+		registered: make(chan struct{}),
 	}
 	wrapped.remove = g.registry.Track(conf.UserID, wrapped)
+	close(wrapped.registered)
 	return wrapped, addr, nil
 }
 
@@ -301,12 +303,14 @@ func (g *limitedRelayGenerator) AllocateListener(conf turn.AllocateListenerConfi
 		return nil, nil, err
 	}
 	wrapped := &trackedListener{
-		Listener:  listener,
-		registry:  g.registry,
-		accountID: conf.UserID,
-		conns:     make(map[*trackedConn]struct{}),
+		Listener:   listener,
+		registry:   g.registry,
+		accountID:  conf.UserID,
+		conns:      make(map[*trackedConn]struct{}),
+		registered: make(chan struct{}),
 	}
 	wrapped.remove = g.registry.Track(conf.UserID, wrapped)
+	close(wrapped.registered)
 	return wrapped, addr, nil
 }
 
@@ -316,11 +320,13 @@ func (g *limitedRelayGenerator) AllocateConn(conf turn.AllocateConnConfig) (net.
 		return nil, err
 	}
 	wrapped := &trackedConn{
-		Conn:      conn,
-		registry:  g.registry,
-		accountID: conf.UserID,
+		Conn:       conn,
+		registry:   g.registry,
+		accountID:  conf.UserID,
+		registered: make(chan struct{}),
 	}
 	wrapped.remove = g.registry.Track(conf.UserID, wrapped)
+	close(wrapped.registered)
 	return wrapped, nil
 }
 
@@ -330,11 +336,12 @@ func (g *limitedRelayGenerator) AllocateConn(conf turn.AllocateConnConfig) (net.
 
 type trackedPacketConn struct {
 	net.PacketConn
-	registry  *AllocationRegistry
-	accountID string
-	remove    func()
-	closeOnce sync.Once
-	closeErr  error
+	registry   *AllocationRegistry
+	accountID  string
+	remove     func()
+	registered chan struct{}
+	closeOnce  sync.Once
+	closeErr   error
 }
 
 func (c *trackedPacketConn) ReadFrom(b []byte) (int, net.Addr, error) {
@@ -359,6 +366,9 @@ func (c *trackedPacketConn) WriteTo(b []byte, addr net.Addr) (int, error) {
 }
 
 func (c *trackedPacketConn) Close() error {
+	if c.registered != nil {
+		<-c.registered
+	}
 	c.closeOnce.Do(func() {
 		if c.remove != nil {
 			c.remove()
@@ -370,9 +380,10 @@ func (c *trackedPacketConn) Close() error {
 
 type trackedListener struct {
 	net.Listener
-	registry  *AllocationRegistry
-	accountID string
-	remove    func()
+	registry   *AllocationRegistry
+	accountID  string
+	remove     func()
+	registered chan struct{}
 
 	mu        sync.Mutex
 	conns     map[*trackedConn]struct{}
@@ -410,6 +421,9 @@ func (l *trackedListener) removeConn(conn *trackedConn) {
 }
 
 func (l *trackedListener) Close() error {
+	if l.registered != nil {
+		<-l.registered
+	}
 	l.closeOnce.Do(func() {
 		l.mu.Lock()
 		l.closed = true
@@ -432,12 +446,13 @@ func (l *trackedListener) Close() error {
 
 type trackedConn struct {
 	net.Conn
-	registry  *AllocationRegistry
-	accountID string
-	remove    func()
-	onClose   func(*trackedConn)
-	closeOnce sync.Once
-	closeErr  error
+	registry   *AllocationRegistry
+	accountID  string
+	remove     func()
+	registered chan struct{}
+	onClose    func(*trackedConn)
+	closeOnce  sync.Once
+	closeErr   error
 }
 
 func (c *trackedConn) Read(b []byte) (int, error) {
@@ -458,6 +473,9 @@ func (c *trackedConn) Write(b []byte) (int, error) {
 }
 
 func (c *trackedConn) Close() error {
+	if c.registered != nil {
+		<-c.registered
+	}
 	c.closeOnce.Do(func() {
 		if c.onClose != nil {
 			c.onClose(c)

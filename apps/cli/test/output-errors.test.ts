@@ -87,7 +87,10 @@ describe("stdout/stderr 纪律", () => {
     });
     try {
       // 沙箱环境可能带 TERM=dumb（CI 常驻）：显式给可着色终端语义
-      const env = { ...box.env, HIVE_API_URL: api.baseUrl, HIVE_API_TOKEN: "hive_T", TERM: "xterm-256color" };
+      const env: Record<string, string | undefined> = { ...box.env, HIVE_API_URL: api.baseUrl, HIVE_API_TOKEN: "hive_T", TERM: "xterm-256color" };
+      // This assertion checks the default TTY color path, so isolate the host's
+      // opt-out even when the developer/CI shell exports NO_COLOR globally.
+      delete env.NO_COLOR;
       const coloredStdout = memoryStream({ isTTY: true });
       await runCli({
         argv: ["tunnels", "list"],
