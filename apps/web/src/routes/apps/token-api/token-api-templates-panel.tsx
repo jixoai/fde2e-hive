@@ -32,7 +32,7 @@ import {
   useTokenApiCodes,
   useTokenApiTemplates,
 } from "./token-api-hooks";
-import { TokenApiCardsSkeleton, TokenApiPanelError } from "./token-api-states";
+import { isTokenApiForbidden, TokenApiCardsSkeleton, TokenApiPanelError, TokenApiPermissionDenied } from "./token-api-states";
 import { TokenApiTemplateDialog } from "./token-api-template-dialog";
 
 function TemplateCard({
@@ -130,6 +130,8 @@ export function TokenApiTemplatesPanel({
   let content: ReactNode;
   if (templatesQuery.isPending && items.length === 0) {
     content = <TokenApiCardsSkeleton label="Token API 模板加载中" />;
+  } else if (isTokenApiForbidden(templatesQuery.error)) {
+    content = <TokenApiPermissionDenied onRetry={() => void templatesQuery.refetch()} />;
   } else if (templatesQuery.isError) {
     content = (
       <TokenApiPanelError

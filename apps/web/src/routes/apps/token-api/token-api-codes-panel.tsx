@@ -47,7 +47,7 @@ import {
   useTokenApiCodes,
   useTokenApiTemplates,
 } from "./token-api-hooks";
-import { TokenApiCardsSkeleton, TokenApiPanelError } from "./token-api-states";
+import { isTokenApiForbidden, TokenApiCardsSkeleton, TokenApiPanelError, TokenApiPermissionDenied } from "./token-api-states";
 
 function TokenApiCodeCard({
   code,
@@ -217,6 +217,8 @@ export function TokenApiCodesPanel({
   let content: ReactNode;
   if (codesQuery.isPending && items.length === 0) {
     content = <TokenApiCardsSkeleton label="Token API 授权码加载中" />;
+  } else if (isTokenApiForbidden(codesQuery.error)) {
+    content = <TokenApiPermissionDenied onRetry={() => void codesQuery.refetch()} />;
   } else if (codesQuery.isError) {
     content = (
       <TokenApiPanelError

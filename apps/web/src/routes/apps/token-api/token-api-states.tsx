@@ -1,9 +1,34 @@
 // FDE2E Hive web —— Token API 面板共用状态（错误 / 加载骨架）
+import { ShieldAlertIcon } from "lucide-react";
+
+import { EmptyState } from "@/components/blocks/empty-state";
 import { ErrorState } from "@/components/blocks/error-state";
+import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardFooter, CardHeader } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ApiError } from "@/lib/api";
 import { errorMessage } from "@/lib/errors";
+
+export function isTokenApiForbidden(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 403;
+}
+
+export function TokenApiPermissionDenied({ onRetry }: { onRetry?: () => void }) {
+  return (
+    <EmptyState
+      icon={<ShieldAlertIcon />}
+      title="权限不足"
+      description="当前账号或 API 令牌没有 Token API 的读取/写入权限，请联系管理员确认 tokenapi:read / tokenapi:write 授权后重试。"
+      action={
+        onRetry ? (
+          <Button variant="outline" onClick={onRetry}>
+            重试
+          </Button>
+        ) : undefined
+      }
+    />
+  );
+}
 
 export function TokenApiPanelError({
   title,

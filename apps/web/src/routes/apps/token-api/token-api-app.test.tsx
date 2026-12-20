@@ -389,6 +389,20 @@ describe("Token API /apps/token-api", () => {
     expect(await screen.findByText("Token API 模板暂时无法加载")).toBeInTheDocument();
   });
 
+  it("权限不足（403）：显示权限态而不白屏", async () => {
+    mountTokenApi({
+      codesError: { code: "E_FORBIDDEN", message: "当前账号没有执行此操作的权限", status: 403 },
+      templatesError: { code: "E_FORBIDDEN", message: "当前账号没有执行此操作的权限", status: 403 },
+    });
+
+    expect(await screen.findByText("权限不足")).toBeInTheDocument();
+    expect(screen.getByText(/tokenapi:read/)).toBeInTheDocument();
+    expect(screen.queryByText("Token API 授权码暂时无法加载")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("tab", { name: "配置模板" }));
+    expect(await screen.findByText("权限不足")).toBeInTheDocument();
+  });
+
   it("授权码列表：显示名称/掩码/状态/席位/在线/模板与创建时间", async () => {
     mountTokenApi({
       templates: [makeTemplate()],
