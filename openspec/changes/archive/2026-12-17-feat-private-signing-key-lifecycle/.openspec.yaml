@@ -1,0 +1,4 @@
+schema: spec-driven
+created: 2026-12-17
+goal: Give operators one auditable view of Apple and Android signing identities
+  while keeping private key material on provider devices

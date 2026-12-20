@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -45,6 +46,11 @@ type Config struct {
 	// AuthSecret keys the email-code HMAC (AUTH_SECRET). Email codes are
 	// unrecoverable without it, so it never appears in logs or responses.
 	AuthSecret string
+	// ServiceSigningCustodyKey is the active AES-GCM key for signing custody.
+	ServiceSigningCustodyKey string
+	// ServiceSigningCustodyPreviousKeys are decryption-only keys retained while
+	// migrating existing custody ciphertext after key rotation.
+	ServiceSigningCustodyPreviousKeys []string
 	// CookieSecure adds the Secure attribute. Local development over plain
 	// http sets this false; every other environment must keep it true.
 	CookieSecure bool
@@ -92,11 +98,25 @@ type Config struct {
 	// OIDCRateLimits configures the protocol endpoint budgets (zero = defaults
 	// in oidc_ratelimit.go).
 	OIDCRateLimits OIDCRateLimitConfig
+
+	// ServiceCallbackHTTPClient overrides the outbound HTTP client used to deliver
+	// asynchronous private-service job callbacks (tests).
+	ServiceCallbackHTTPClient *http.Client
+	// ServiceCallbackAllowPrivate permits loopback/private callback URLs and plain
+	// http:// in local tests. Keep false in production so netguard blocks SSRF.
+	ServiceCallbackAllowPrivate bool
+	// ServiceCallbackBackoff overrides the retry schedule between failed callback
+	// delivery attempts (tests).
+	ServiceCallbackBackoff []time.Duration
 }
 
 // Server owns the net/http server and its handler graph.
 type Server struct {
-	srv *http.Server
+	srv               *http.Server
+	privateServices   *serviceAPI
+	maintenanceCtx    context.Context
+	cancelMaintenance context.CancelFunc
+	maintenanceStart  sync.Once
 }
 
 // api bundles the dependencies shared by the huma handlers.
@@ -155,21 +175,41 @@ type api struct {
 	// contactSubmitLimiter is the anonymous POST /api/contact budget
 	// (20 requests/hour per IP).
 	contactSubmitLimiter *oidcRateLimiter
+
+	// Private service state-changing requests are bounded per account/device.
+	serviceJobLimiter   *oidcRateLimiter
+	serviceFetchLimiter *oidcRateLimiter
+	privateServices     *serviceAPI
 }
 
 // New builds the HTTP server. A nil pool is only acceptable for OpenAPI
 // generation (handlers are never invoked); tests and serve always pass one.
 func New(cfg Config, pool *pgxpool.Pool, logger *slog.Logger) *Server {
-	return &Server{srv: &http.Server{
-		Addr:              cfg.Addr,
-		Handler:           NewHandler(cfg, pool, logger),
-		ReadHeaderTimeout: cfg.ReadHeaderTimeout,
-	}}
+	if logger == nil {
+		logger = slog.Default()
+	}
+	handler, deps := newHandler(cfg, pool, logger)
+	maintenanceCtx, cancelMaintenance := context.WithCancel(context.Background())
+	return &Server{
+		srv: &http.Server{
+			Addr:              cfg.Addr,
+			Handler:           handler,
+			ReadHeaderTimeout: cfg.ReadHeaderTimeout,
+		},
+		privateServices:   deps.privateServices,
+		maintenanceCtx:    maintenanceCtx,
+		cancelMaintenance: cancelMaintenance,
+	}
 }
 
 // NewHandler builds the router graph. It is exported for httptest-based
 // integration tests.
 func NewHandler(cfg Config, pool *pgxpool.Pool, logger *slog.Logger) http.Handler {
+	handler, _ := newHandler(cfg, pool, logger)
+	return handler
+}
+
+func newHandler(cfg Config, pool *pgxpool.Pool, logger *slog.Logger) (http.Handler, *api) {
 	if logger == nil {
 		logger = slog.Default()
 	}
@@ -198,6 +238,8 @@ func NewHandler(cfg Config, pool *pgxpool.Pool, logger *slog.Logger) http.Handle
 		oidc:           cfg.OIDC,
 	}
 	a.contactSubmitLimiter = newContactSubmitLimiter()
+	a.serviceJobLimiter = newOIDCRateLimiter(60, 10)
+	a.serviceFetchLimiter = newOIDCRateLimiter(120, 20)
 	a.mailAdminWriteLimiter, a.mailAdminResetLimiter = newMailAdminRateLimiters()
 	if cfg.OIDC != nil {
 		a.oidcLimiters = newOIDCRateLimiters(cfg.OIDCRateLimits)
@@ -279,7 +321,7 @@ func NewHandler(cfg Config, pool *pgxpool.Pool, logger *slog.Logger) http.Handle
 	// Error schema after every operation has contributed its error responses.
 	apierr.ApplyOpenAPIEnum(humaAPI.OpenAPI())
 
-	return router
+	return router, a
 }
 
 func registerHealth(humaAPI huma.API, pool *pgxpool.Pool, logger *slog.Logger) {
@@ -368,13 +410,42 @@ type healthOutput struct {
 
 // Start blocks until the server stops. A clean Shutdown is reported as nil.
 func (s *Server) Start() error {
+	s.maintenanceStart.Do(func() {
+		if s.privateServices != nil {
+			go s.privateServices.runMaintenance(s.maintenanceCtx)
+			go s.privateServices.runCallbackDispatcher(s.maintenanceCtx)
+		}
+	})
 	if err := s.srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		if s.cancelMaintenance != nil {
+			s.cancelMaintenance()
+		}
 		return err
+	}
+	if s.cancelMaintenance != nil {
+		s.cancelMaintenance()
 	}
 	return nil
 }
 
+// Handler returns the configured root HTTP handler (useful with httptest).
+func (s *Server) Handler() http.Handler {
+	return s.srv.Handler
+}
+
+// DispatchServiceCallbacksOnce claims and delivers due asynchronous private
+// service callbacks once. Exported for deterministic integration tests.
+func (s *Server) DispatchServiceCallbacksOnce(ctx context.Context) int {
+	if s.privateServices == nil {
+		return 0
+	}
+	return s.privateServices.dispatchPendingCallbacks(ctx)
+}
+
 // Shutdown gracefully stops the server.
 func (s *Server) Shutdown(ctx context.Context) error {
+	if s.cancelMaintenance != nil {
+		s.cancelMaintenance()
+	}
 	return s.srv.Shutdown(ctx)
 }

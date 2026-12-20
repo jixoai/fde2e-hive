@@ -3,8 +3,10 @@ package db_test
 import (
 	"context"
 	"crypto/rand"
+	"database/sql"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"strings"
 	"testing"
@@ -12,7 +14,11 @@ import (
 
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
+	_ "github.com/jackc/pgx/v5/stdlib"
+	"github.com/pressly/goose/v3"
+	"github.com/pressly/goose/v3/lock"
 
+	migrations "github.com/jixoai/fde2e-hive/server/db/migrations"
 	"github.com/jixoai/fde2e-hive/server/internal/db"
 )
 
@@ -79,6 +85,179 @@ func TestMigrateIdempotent(t *testing.T) {
 	}
 }
 
+func TestServiceSigningMigrationsRecoverDuplicatesAndDowngradeCustody(t *testing.T) {
+	adminURL, err := url.Parse(testDatabaseURL())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	adminPool, err := db.Open(ctx, db.Options{URL: adminURL.String(), MaxConns: 2, ApplicationName: "hive-migration-fixture"})
+	if err != nil {
+		if os.Getenv("TEST_DATABASE_URL") != "" {
+			t.Fatalf("connect TEST_DATABASE_URL for migration fixture: %v", err)
+		}
+		t.Skipf("DB integration tests skipped: %v", err)
+	}
+	defer adminPool.Close()
+
+	suffix := randomHex(t, 32)
+	schema := "issue11_p2_" + suffix[:20]
+	if _, err := adminPool.Exec(ctx, `CREATE SCHEMA `+schema); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cleanupCancel()
+		_, _ = adminPool.Exec(cleanupCtx, `DROP SCHEMA `+schema+` CASCADE`)
+	})
+
+	isolatedURL := *adminURL
+	query := isolatedURL.Query()
+	query.Set("search_path", schema)
+	isolatedURL.RawQuery = query.Encode()
+	sqlDB, err := sql.Open("pgx", isolatedURL.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sqlDB.Close()
+	locker, err := lock.NewPostgresSessionLocker(lock.WithLockID(0x68697665))
+	if err != nil {
+		t.Fatal(err)
+	}
+	provider, err := goose.NewProvider(goose.DialectPostgres, sqlDB, migrations.FS,
+		goose.WithTableName(db.VersionTable),
+		goose.WithSessionLocker(locker),
+		goose.WithAllowOutofOrder(true),
+		goose.WithVerbose(false),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := provider.UpTo(ctx, 32); err != nil {
+		t.Fatalf("apply migrations through 0032: %v", err)
+	}
+
+	var accountID, deviceID, firstKeyID, secondKeyID, serviceID, jobID string
+	if err := sqlDB.QueryRowContext(ctx, `INSERT INTO accounts(username,display_name,created_via)
+		VALUES ($1,'Migration Fixture','open') RETURNING id::text`, "mig"+suffix[:27]).Scan(&accountID); err != nil {
+		t.Fatal(err)
+	}
+	if err := sqlDB.QueryRowContext(ctx, `INSERT INTO service_devices(account_id,name,group_name,secret_hash)
+		VALUES ($1,$2,'default',$3) RETURNING id::text`, accountID, "provider-"+suffix[:20], strings.Repeat("a", 64)).Scan(&deviceID); err != nil {
+		t.Fatal(err)
+	}
+	for i, name := range []string{"legacy-key-one-", "legacy-key-two-"} {
+		var id string
+		if err := sqlDB.QueryRowContext(ctx, `INSERT INTO service_signing_keys(account_id,group_name,provider_id,name,kind,fingerprint_algorithm,fingerprint,valid_until)
+			VALUES ($1,'default',$2,$3,'android','sha256',$4,now()+interval '5 years') RETURNING id::text`,
+			accountID, deviceID, name+suffix[:12], strings.Repeat("f", 64)).Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		if i == 0 {
+			firstKeyID = id
+		} else {
+			secondKeyID = id
+		}
+	}
+	if err := sqlDB.QueryRowContext(ctx, `INSERT INTO private_services(account_id,group_name,provider_id,name,preset,allowed_devices,signing_key_id,android_package_id)
+		VALUES ($1,'default',$2,$3,'android-sign',ARRAY[($2::uuid)::text],$4,'org.example.fixture') RETURNING id::text`,
+		accountID, deviceID, "legacy-service-"+suffix[:12], firstKeyID).Scan(&serviceID); err != nil {
+		t.Fatal(err)
+	}
+	if err := sqlDB.QueryRowContext(ctx, `INSERT INTO service_jobs(account_id,group_name,service_id,caller_id,input_bytes,input_hash,input_format)
+		VALUES ($1,'default',$2,$3,0,$4,'apk') RETURNING id::text`,
+		accountID, serviceID, deviceID, "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855").Scan(&jobID); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := provider.UpByOne(ctx); err != nil {
+		t.Fatalf("apply service-hardening migration 0033: %v", err)
+	}
+	var revokedKeys, removedService, failedJob int
+	if err := sqlDB.QueryRowContext(ctx, `SELECT count(*) FROM service_signing_keys WHERE id=ANY($1::uuid[]) AND revoked_at IS NOT NULL`, []string{firstKeyID, secondKeyID}).Scan(&revokedKeys); err != nil {
+		t.Fatal(err)
+	}
+	if err := sqlDB.QueryRowContext(ctx, `SELECT count(*) FROM private_services WHERE id=$1 AND removed_at IS NOT NULL`, serviceID).Scan(&removedService); err != nil {
+		t.Fatal(err)
+	}
+	if err := sqlDB.QueryRowContext(ctx, `SELECT count(*) FROM service_jobs WHERE id=$1 AND state='failed' AND failure='signing_failed'`, jobID).Scan(&failedJob); err != nil {
+		t.Fatal(err)
+	}
+	if revokedKeys != 2 || removedService != 1 || failedJob != 1 {
+		t.Fatalf("legacy duplicate migration result revoked_keys=%d removed_services=%d failed_jobs=%d", revokedKeys, removedService, failedJob)
+	}
+	if _, err := provider.Up(ctx); err != nil {
+		t.Fatalf("repeat migration run: %v", err)
+	}
+	if _, err := sqlDB.ExecContext(ctx, `INSERT INTO service_signing_keys(account_id,group_name,provider_id,name,kind,fingerprint_algorithm,fingerprint,valid_until)
+		VALUES ($1,'default',$2,'active-unique-one','android','sha256',$3,now()+interval '5 years')`,
+		accountID, deviceID, strings.Repeat("e", 64)); err != nil {
+		t.Fatalf("insert first active fingerprint fixture: %v", err)
+	}
+	if _, err := sqlDB.ExecContext(ctx, `INSERT INTO service_signing_keys(account_id,group_name,provider_id,name,kind,fingerprint_algorithm,fingerprint,valid_until)
+		VALUES ($1,'default',$2,'active-unique-two','android','sha256',$3,now()+interval '5 years')`,
+		accountID, deviceID, strings.Repeat("e", 64)); err == nil {
+		t.Fatal("migration did not enforce active provider fingerprint uniqueness")
+	}
+
+	var otherDeviceID, hostedKeyID, hostedServiceID string
+	if err := sqlDB.QueryRowContext(ctx, `INSERT INTO service_devices(account_id,name,group_name,secret_hash)
+		VALUES ($1,$2,'default',$3) RETURNING id::text`, accountID, "provider-copy-"+suffix[:12], strings.Repeat("b", 64)).Scan(&otherDeviceID); err != nil {
+		t.Fatal(err)
+	}
+	if err := sqlDB.QueryRowContext(ctx, `INSERT INTO service_signing_keys(account_id,group_name,provider_id,name,kind,fingerprint_algorithm,fingerprint,valid_until)
+		VALUES ($1,'default',$2,$3,'android','sha256',$4,now()+interval '5 years') RETURNING id::text`,
+		accountID, deviceID, "custody-key-"+suffix[:12], strings.Repeat("c", 64)).Scan(&hostedKeyID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sqlDB.ExecContext(ctx, `INSERT INTO private_services(account_id,group_name,provider_id,name,preset,allowed_devices,signing_key_id,android_package_id)
+		VALUES ($1,'default',$2,$3,'android-sign',ARRAY[($2::uuid)::text],$4,'org.example.custody')`,
+		accountID, otherDeviceID, "local-only-cross-provider-"+suffix[:12], hostedKeyID); err == nil {
+		t.Fatal("database accepted a cross-provider service using a local_only key")
+	}
+	if _, err := sqlDB.ExecContext(ctx, `UPDATE service_signing_keys SET custody_mode='hive_encrypted',custody_blob_enc=decode('beef','hex'),custody_sha256=$2 WHERE id=$1`, hostedKeyID, strings.Repeat("d", 64)); err != nil {
+		t.Fatal(err)
+	}
+	if err := sqlDB.QueryRowContext(ctx, `INSERT INTO private_services(account_id,group_name,provider_id,name,preset,allowed_devices,signing_key_id,android_package_id)
+		VALUES ($1,'default',$2,$3,'android-sign',ARRAY[($2::uuid)::text],$4,'org.example.custody') RETURNING id::text`,
+		accountID, otherDeviceID, "cross-provider-"+suffix[:12], hostedKeyID).Scan(&hostedServiceID); err != nil {
+		t.Fatalf("insert service using a pulled hosted key: %v", err)
+	}
+	var removedHostedServiceID string
+	if err := sqlDB.QueryRowContext(ctx, `INSERT INTO private_services(account_id,group_name,provider_id,name,preset,allowed_devices,signing_key_id,android_package_id,removed_at)
+		VALUES ($1,'default',$2,$3,'android-sign',ARRAY[($2::uuid)::text],$4,'org.example.removed',now()) RETURNING id::text`,
+		accountID, otherDeviceID, "previously-removed-"+suffix[:12], hostedKeyID).Scan(&removedHostedServiceID); err != nil {
+		t.Fatalf("insert previously removed service using a pulled hosted key: %v", err)
+	}
+	if _, err := provider.DownTo(ctx, 33); err != nil {
+		t.Fatalf("roll back custody migration with cross-provider service: %v", err)
+	}
+	var removedAt *time.Time
+	var signingKeyID *string
+	var custodyColumnExists bool
+	if err := sqlDB.QueryRowContext(ctx, `SELECT removed_at,signing_key_id::text FROM private_services WHERE id=$1`, hostedServiceID).Scan(&removedAt, &signingKeyID); err != nil {
+		t.Fatal(err)
+	}
+	if removedAt == nil || signingKeyID != nil {
+		t.Fatalf("downgrade did not safely retire cross-provider service: removed_at=%v signing_key_id=%v", removedAt, signingKeyID)
+	}
+	var removedAt2 *time.Time
+	var signingKeyID2 *string
+	if err := sqlDB.QueryRowContext(ctx, `SELECT removed_at,signing_key_id::text FROM private_services WHERE id=$1`, removedHostedServiceID).Scan(&removedAt2, &signingKeyID2); err != nil {
+		t.Fatal(err)
+	}
+	if removedAt2 == nil || signingKeyID2 != nil {
+		t.Fatalf("downgrade left a cross-provider reference on an already-removed service: removed_at=%v signing_key_id=%v", removedAt2, signingKeyID2)
+	}
+	if err := sqlDB.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM information_schema.columns WHERE table_schema=$1 AND table_name='service_signing_keys' AND column_name='custody_mode')`, schema).Scan(&custodyColumnExists); err != nil {
+		t.Fatal(err)
+	}
+	if custodyColumnExists {
+		t.Fatal("downgrade left custody columns in place")
+	}
+}
+
 func TestBaselineTablesAndIndexes(t *testing.T) {
 	pool := requireDatabase(t)
 	ctx := context.Background()
@@ -88,6 +267,7 @@ func TestBaselineTablesAndIndexes(t *testing.T) {
 		"invite_registrations", "invite_registration_redemptions",
 		"capability_definitions", "capability_grants",
 		"tunnel_endpoints", "tunnel_endpoint_headers", "turn_credentials", "turn_leases",
+		"service_devices", "service_signing_keys", "private_services", "service_jobs", "service_transfers",
 		"audit_events", "settings",
 	}
 	for _, table := range wantTables {
@@ -152,6 +332,8 @@ func TestBaselineTablesAndIndexes(t *testing.T) {
 		"tunnel_endpoints_account_mode_idx",
 		"tunnel_endpoints_expiry_idx",
 		"turn_credentials_username_uq",
+		"service_device_name", "service_signing_key_name", "service_signing_keys_provider", "private_service_name", "private_services_signing_key", "service_jobs_pending", "service_jobs_execution_lease",
+		"service_transfers_job", "service_transfers_requester", "service_once",
 		"audit_events_account_time_idx",
 		"audit_events_type_time_idx",
 		"audit_events_time_idx",
@@ -190,6 +372,58 @@ func TestBaselineTablesAndIndexes(t *testing.T) {
 	validMode := mode == `"open"` || mode == `"invite"` || mode == `"closed"`
 	if !validMode || got["auth.initial_password_ttl_hours"] != "72" {
 		t.Errorf("settings seed = %v", got)
+	}
+}
+
+func TestSigningKeyRegistrySchemaStoresPublicMetadataAndEncryptedCustody(t *testing.T) {
+	pool := requireDatabase(t)
+	ctx := context.Background()
+	columns, err := pool.Query(ctx, `SELECT column_name,is_nullable,data_type FROM information_schema.columns
+		WHERE table_schema=current_schema() AND table_name='service_signing_keys' ORDER BY ordinal_position`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer columns.Close()
+	allowed := map[string]bool{
+		"id": true, "account_id": true, "group_name": true, "provider_id": true, "name": true,
+		"kind": true, "fingerprint_algorithm": true, "fingerprint": true, "valid_until": true,
+		"notarization_configured": true, "created_at": true, "revoked_at": true,
+		"custody_mode": true, "custody_blob_enc": true, "custody_meta_enc": true,
+		"custody_sha256": true, "custody_updated_at": true,
+	}
+	seen := make(map[string]bool)
+	for columns.Next() {
+		var name, nullable, dataType string
+		if err := columns.Scan(&name, &nullable, &dataType); err != nil {
+			t.Fatal(err)
+		}
+		if !allowed[name] {
+			t.Errorf("signing key registry contains non-public column %q", name)
+		}
+		seen[name] = true
+		if name == "valid_until" && nullable != "NO" {
+			t.Errorf("valid_until nullable = %q, want NO", nullable)
+		}
+		if (name == "custody_blob_enc" || name == "custody_meta_enc") && dataType != "bytea" {
+			t.Errorf("%s type = %q, want bytea ciphertext", name, dataType)
+		}
+	}
+	if err := columns.Err(); err != nil {
+		t.Fatal(err)
+	}
+	for name := range allowed {
+		if !seen[name] {
+			t.Errorf("signing key registry is missing metadata column %q", name)
+		}
+	}
+	var lineageColumnExists bool
+	if err := pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM information_schema.columns
+		WHERE table_schema=current_schema() AND table_name='private_services' AND column_name='lineage_root_id')
+		AND EXISTS(SELECT 1 FROM information_schema.columns WHERE table_schema=current_schema() AND table_name='private_services' AND column_name='lineage_key_ids')`).Scan(&lineageColumnExists); err != nil {
+		t.Fatal(err)
+	}
+	if !lineageColumnExists {
+		t.Fatal("private_services lineage root or historical key ID column is missing")
 	}
 }
 

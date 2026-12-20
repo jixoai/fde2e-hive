@@ -10,7 +10,7 @@ import (
 	"github.com/jixoai/fde2e-hive/server/internal/httpapi"
 )
 
-// CLIException is one browser-only operation and the reason it is exempt.
+// CLIException is one non-CLI operation and the reason it is exempt.
 type CLIException struct {
 	Method      string
 	Path        string
@@ -22,6 +22,7 @@ type CLIException struct {
 type CLIReport struct {
 	Operations int
 	Browser    []CLIException
+	Client     []CLIException
 }
 
 type cliLintDocument struct {
@@ -69,14 +70,19 @@ func LintCLI(path string) (*CLIReport, error) {
 				}
 			case "public":
 				// Public operations may legitimately be unnamed (health probes).
-			case "browser":
+			case "browser", "client":
 				if problem := httpapi.ValidateCLIReason(op.Reason); problem != "" {
 					problems = append(problems, fmt.Sprintf("%s %s (%s): %s; add `// hive-cli:ignore: <reason>`", strings.ToUpper(method), path, op.OperationID, problem))
 					continue
 				}
-				report.Browser = append(report.Browser, CLIException{
+				exception := CLIException{
 					Method: strings.ToUpper(method), Path: path, OperationID: op.OperationID, Reason: op.Reason,
-				})
+				}
+				if op.Audience == "client" {
+					report.Client = append(report.Client, exception)
+				} else {
+					report.Browser = append(report.Browser, exception)
+				}
 			default:
 				problems = append(problems, fmt.Sprintf("%s %s (%s): invalid x-hive-audience %q", strings.ToUpper(method), path, op.OperationID, op.Audience))
 			}
@@ -91,6 +97,12 @@ func LintCLI(path string) (*CLIReport, error) {
 			return report.Browser[i].Method < report.Browser[j].Method
 		}
 		return report.Browser[i].Path < report.Browser[j].Path
+	})
+	sort.Slice(report.Client, func(i, j int) bool {
+		if report.Client[i].Path == report.Client[j].Path {
+			return report.Client[i].Method < report.Client[j].Method
+		}
+		return report.Client[i].Path < report.Client[j].Path
 	})
 	return report, nil
 }

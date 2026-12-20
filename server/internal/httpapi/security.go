@@ -74,6 +74,8 @@ var tokenScopeOrder = []string{
 	"mail:admin",
 	"tunnels:read",
 	"tunnels:write",
+	"services:use",
+	"services:manage",
 	"turn:read",
 	"tokens:read",
 	"tokens:write",

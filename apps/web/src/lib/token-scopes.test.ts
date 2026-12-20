@@ -25,6 +25,8 @@ const BACKEND_WHITELIST = [
   "mail:admin",
   "tunnels:read",
   "tunnels:write",
+  "services:use",
+  "services:manage",
   "turn:read",
   "tokens:read",
   "tokens:write",
@@ -42,20 +44,25 @@ describe("令牌 scope 适配层", () => {
 
   it("risk 只取 read|write：写权限项与 `:write`/`:admin`/`:send` 后缀严格一致", () => {
     for (const item of TOKEN_SCOPE_ITEMS) {
-      /* `mail:send` 外发邮件属于敏感写权限，但没有 `:write` 后缀；后缀集合是
-         唯一的判据，避免 UI 与后端对同一 scope 给出不同风险等级。 */
+      /* `mail:send` 与内部服务使用 scope 都是会触发写操作的权限，即使 slug 没有 `:write` 后缀。 */
       const write =
-        item.slug.endsWith(":write") || item.slug.endsWith(":admin") || item.slug.endsWith(":send");
+        item.slug.endsWith(":write") ||
+        item.slug.endsWith(":admin") ||
+        item.slug.endsWith(":send") ||
+        item.slug.startsWith("services:");
       expect(item.risk).toBe(write ? "write" : "read");
     }
     expect(new Set(TOKEN_WRITE_SCOPES)).toEqual(
-      new Set(["dive:write", "mail:write", "mail:send", "mail:admin", "tunnels:write", "tokens:write"]),
+new Set(["dive:write", "mail:write", "mail:send", "mail:admin", "tunnels:write", "services:use", "services:manage", "tokens:write"]),
     );
     expect(new Set(DEFAULT_TOKEN_SCOPES)).toEqual(
       new Set(
         BACKEND_WHITELIST.filter(
           (scope) =>
-            !scope.endsWith(":write") && !scope.endsWith(":admin") && !scope.endsWith(":send"),
+            !scope.endsWith(":write") &&
+            !scope.endsWith(":admin") &&
+            !scope.endsWith(":send") &&
+            !scope.startsWith("services:"),
         ),
       ),
     );
@@ -88,7 +95,11 @@ describe("令牌 scope 适配层", () => {
     const ciRead = TOKEN_SCOPE_PRESETS.find((preset) => preset.id === "ci-read");
     expect(
       ciRead?.slugs.every(
-        (slug) => !slug.endsWith(":write") && !slug.endsWith(":admin") && !slug.endsWith(":send"),
+        (slug) =>
+          !slug.endsWith(":write") &&
+          !slug.endsWith(":admin") &&
+          !slug.endsWith(":send") &&
+          !slug.startsWith("services:"),
       ),
     ).toBe(true);
     const full = TOKEN_SCOPE_PRESETS.find((preset) => preset.id === "full");

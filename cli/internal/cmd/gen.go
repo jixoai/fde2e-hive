@@ -30,6 +30,7 @@ type specOperation struct {
 	OperationID string `json:"operationId"`
 	Audience    string `json:"x-hive-audience"`
 	Name        string `json:"x-hive-name"`
+	Reason      string `json:"x-hive-reason"`
 	Destructive *bool  `json:"x-hive-destructive"`
 }
 
@@ -68,9 +69,12 @@ func GenerateOperations(specPath string) ([]byte, error) {
 				if !strings.HasPrefix(op.Name, "hive ") {
 					problems = append(problems, fmt.Sprintf("%s: x-hive-name must start with \"hive \" (got %q)", op.OperationID, op.Name))
 				}
-			case "browser":
+			case "browser", "client":
 				if op.Name != "" {
-					problems = append(problems, fmt.Sprintf("%s: browser audience must not declare x-hive-name", op.OperationID))
+					problems = append(problems, fmt.Sprintf("%s: non-CLI audience must not declare x-hive-name", op.OperationID))
+				}
+				if strings.TrimSpace(op.Reason) == "" || len([]rune(strings.TrimSpace(op.Reason))) < 20 {
+					problems = append(problems, fmt.Sprintf("%s: non-CLI audience needs a reason of at least 20 characters", op.OperationID))
 				}
 			default:
 				problems = append(problems, fmt.Sprintf("%s: invalid x-hive-audience %q", op.OperationID, op.Audience))

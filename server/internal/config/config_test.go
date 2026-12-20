@@ -280,6 +280,21 @@ func TestLoadLegacyBetterAuthSecretFallback(t *testing.T) {
 	}
 }
 
+func TestLoadSigningCustodyKeyAndPreviousKeys(t *testing.T) {
+	env := minimalEnv()
+	active := strings.Repeat("a", 32)
+	previous := strings.Repeat("b", 32)
+	env["HIVE_SIGNING_CUSTODY_KEY"] = active
+	env["HIVE_SIGNING_CUSTODY_PREVIOUS_KEYS"] = previous
+	cfg := mustLoad(t, env)
+	if cfg.Auth.SigningCustodyKey != active {
+		t.Errorf("SigningCustodyKey = %q, want active key", cfg.Auth.SigningCustodyKey)
+	}
+	if len(cfg.Auth.SigningCustodyPreviousKeys) != 1 || cfg.Auth.SigningCustodyPreviousKeys[0] != previous {
+		t.Errorf("SigningCustodyPreviousKeys = %v, want [%s]", cfg.Auth.SigningCustodyPreviousKeys, previous)
+	}
+}
+
 func TestLoadErrors(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -291,6 +306,18 @@ func TestLoadErrors(t *testing.T) {
 		{"bad port", func(env map[string]string) { env["PORT"] = "70000" }, "PORT"},
 		{"non numeric port", func(env map[string]string) { env["PORT"] = "abc" }, "PORT"},
 		{"short auth secret", func(env map[string]string) { env["AUTH_SECRET"] = "short" }, "AUTH_SECRET"},
+		{"short custody key", func(env map[string]string) { env["HIVE_SIGNING_CUSTODY_KEY"] = "short" }, "HIVE_SIGNING_CUSTODY_KEY"},
+		{"short previous custody key", func(env map[string]string) { env["HIVE_SIGNING_CUSTODY_PREVIOUS_KEYS"] = "short" }, "HIVE_SIGNING_CUSTODY_PREVIOUS_KEYS"},
+		{"previous custody key without active", func(env map[string]string) {
+			env["HIVE_SIGNING_CUSTODY_PREVIOUS_KEYS"] = testSecret
+		}, "HIVE_SIGNING_CUSTODY_KEY"},
+		{"duplicate previous custody keys", func(env map[string]string) {
+			env["HIVE_SIGNING_CUSTODY_PREVIOUS_KEYS"] = testSecret + "," + testSecret
+		}, "HIVE_SIGNING_CUSTODY_PREVIOUS_KEYS"},
+		{"previous custody key equals active", func(env map[string]string) {
+			env["HIVE_SIGNING_CUSTODY_KEY"] = testSecret
+			env["HIVE_SIGNING_CUSTODY_PREVIOUS_KEYS"] = testSecret
+		}, "HIVE_SIGNING_CUSTODY_PREVIOUS_KEYS"},
 		{"bad log level", func(env map[string]string) { env["LOG_LEVEL"] = "loud" }, "LOG_LEVEL"},
 		{"bad bool", func(env map[string]string) { env["TRUST_PROXY"] = "yes-please" }, "TRUST_PROXY"},
 		{"bad duration", func(env map[string]string) { env["DB_CONNECT_TIMEOUT"] = "soon" }, "DB_CONNECT_TIMEOUT"},

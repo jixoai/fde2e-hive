@@ -270,10 +270,11 @@ func TestInboundThrottlesForwardBurst(t *testing.T) {
 func TestInboundForwardsExternalMail(t *testing.T) {
 	web := newFakeWebmail(summary("m1", "lead@example.com", "合作咨询"))
 	web.details["m1"] = &webmail.EmailDetail{
-		ID:      "m1",
-		From:    []webmail.EmailAddress{{Name: "李雷", Email: "lead@example.com"}},
-		Subject: "合作咨询",
-		Text:    "我们想了解 AI 客服。",
+		ID:         "m1",
+		From:       []webmail.EmailAddress{{Name: "李雷", Email: "lead@example.com"}},
+		Subject:    "合作咨询",
+		ReceivedAt: "2026-12-17T08:00:00Z",
+		Text:       "我们想了解 AI 客服。",
 	}
 	store := newFakeSeen("old")
 	stats, err := RunInboundPass(context.Background(), web, store, inboundMailbox(),
