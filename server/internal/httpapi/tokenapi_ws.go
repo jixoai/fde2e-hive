@@ -469,6 +469,11 @@ func (a *api) tokenAPIWebSocket(w http.ResponseWriter, r *http.Request) {
 	seats := tokenAPISeatsPayload{MaxDevices: row.MaxDevices, Used: len(devices), Devices: make([]tokenAPIDeviceDTO, len(devices))}
 	for i, d := range devices {
 		d.Self = d.DeviceID == deviceID
+		if d.Self {
+			// The welcome is built before the session is registered in the hub;
+			// the connecting device itself is online by definition.
+			d.Online = true
+		}
 		seats.Devices[i] = d
 	}
 	welcome := map[string]any{
