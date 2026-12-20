@@ -241,6 +241,18 @@ func TestInstalledAndroidSDKSignsAPKWithPreservedLineage(t *testing.T) {
 	}
 }
 
+func TestSigningKeyAvailableToDeviceAllowsHostedCustody(t *testing.T) {
+	if !signingKeyAvailableToDevice(signingKeyMetadata{ProviderID: serviceDeviceFixture}, serviceDeviceFixture) {
+		t.Fatal("provider-owned key was rejected")
+	}
+	if signingKeyAvailableToDevice(signingKeyMetadata{ProviderID: "other-device"}, serviceDeviceFixture) {
+		t.Fatal("local_only key from another provider was accepted")
+	}
+	if !signingKeyAvailableToDevice(signingKeyMetadata{ProviderID: "other-device", CustodyMode: "hive_encrypted"}, serviceDeviceFixture) {
+		t.Fatal("same-group hosted custody key was rejected")
+	}
+}
+
 func TestExpiredSigningCertificateIsAllowedOnlyForLineageHistory(t *testing.T) {
 	now := time.Date(2026, 12, 18, 0, 0, 0, 0, time.UTC)
 	expired := now.Add(-time.Second)
@@ -342,7 +354,12 @@ func findInstalledApkanalyzer() (string, error) {
 
 func storeAndroidTestSigningKey(t *testing.T, app *App, id string, bundle androidSigningBundle, providerID, group, origin string) signingKeyMetadata {
 	t.Helper()
-	cert, err := inspectAndroidSigningBundle(context.Background(), bundle)
+	return storeAndroidTestSigningKeyWithExpiry(t, app, id, bundle, providerID, group, origin, false)
+}
+
+func storeAndroidTestSigningKeyWithExpiry(t *testing.T, app *App, id string, bundle androidSigningBundle, providerID, group, origin string, allowExpired bool) signingKeyMetadata {
+	t.Helper()
+	cert, err := inspectAndroidSigningBundleWithExpiredCertificate(context.Background(), bundle, allowExpired)
 	if err != nil {
 		t.Fatalf("inspect test Android signing key %s: %v", id, err)
 	}
@@ -726,6 +743,61 @@ func TestServiceSigningWorkerWaitsForRotationCommit(t *testing.T) {
 	}
 }
 
+func TestServiceKeyRotateAcceptsSameGroupHostedKeyFromAnotherProvider(t *testing.T) {
+	requirePOSIXSigningFixtures(t)
+	root := t.TempDir()
+	oldSigner, err := createAndroidSigningBundle(context.Background(), filepath.Join(root, "old-key"), "old")
+	if err != nil {
+		t.Fatalf("create old Android key: %v", err)
+	}
+	hostedSigner, err := createAndroidSigningBundle(context.Background(), filepath.Join(root, "hosted-key"), "hosted")
+	if err != nil {
+		t.Fatalf("create hosted Android key: %v", err)
+	}
+	const originalProviderID = "01960000-0000-7000-8000-000000000999"
+	var keyMetadata map[string]signingKeyMetadata
+	app, server := apiTestApp(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && r.URL.Path == "/api/service-keys/"+lineageNextKeyFixture {
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(keyMetadata[lineageNextKeyFixture])
+			return
+		}
+		t.Errorf("unexpected request %s %s", r.Method, r.URL.String())
+		http.NotFound(w, r)
+	}))
+	t.Setenv("HOME", root)
+	devicePath, err := privateServiceFile(app, "default", "devices", serviceDeviceFixture)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := writePrivateJSON(devicePath, localServiceDevice{ID: serviceDeviceFixture, Name: "provider", Group: "default", Secret: "provider-secret", Origin: server.URL}); err != nil {
+		t.Fatal(err)
+	}
+	oldMetadata := storeAndroidTestSigningKey(t, app, serviceKeyFixture, oldSigner, serviceDeviceFixture, "default", server.URL)
+	hostedMetadata := storeAndroidTestSigningKey(t, app, lineageNextKeyFixture, hostedSigner, serviceDeviceFixture, "default", server.URL)
+	hostedMetadata.ProviderID = originalProviderID
+	hostedMetadata.CustodyMode = "hive_encrypted"
+	keyMetadata = map[string]signingKeyMetadata{
+		serviceKeyFixture:     oldMetadata,
+		lineageNextKeyFixture: hostedMetadata,
+	}
+	auth, err := app.requireAuth()
+	if err != nil {
+		t.Fatal(err)
+	}
+	device, _, err := app.selectServiceDevice(auth, serviceDeviceFixture)
+	if err != nil {
+		t.Fatal(err)
+	}
+	verified, err := verifyLocalSigningKey(context.Background(), app, auth, device, lineageNextKeyFixture)
+	if err != nil {
+		t.Fatalf("same-group hosted key from another provider was rejected: %v", err)
+	}
+	if verified.ProviderID != originalProviderID || verified.CustodyMode != "hive_encrypted" {
+		t.Fatalf("verified hosted key metadata = %#v", verified)
+	}
+}
+
 func TestServiceKeyRotateReconcilesPendingRotationAfterInterruption(t *testing.T) {
 	requirePOSIXSigningFixtures(t)
 	root := t.TempDir()
@@ -862,5 +934,213 @@ func TestServiceKeyRotateReconcilesPendingRotationAfterInterruption(t *testing.T
 	}
 	if reconciled.SigningKeyRotationPending || reconciled.PendingPreviousBinding != nil || reconciled.SigningKeyID != lineageNextKeyFixture || reconciled.AndroidPackageID != "org.example.nextapp" {
 		t.Fatalf("post-retry definition = %#v", reconciled)
+	}
+}
+
+// createExpiredAndroidSigningBundle generates a real Android keystore whose
+// self-signed certificate already expired, mirroring a long-lived lineage
+// root whose validity has passed.
+func createExpiredAndroidSigningBundle(t *testing.T, ctx context.Context, directory, alias string) androidSigningBundle {
+	t.Helper()
+	bundle, err := createAndroidSigningBundle(ctx, directory, alias)
+	if err != nil {
+		t.Fatalf("create Android bundle: %v", err)
+	}
+	password, err := readPrivateSecretFile(bundle.PasswordPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer zeroSigningSecret(password)
+	keytool, err := exec.LookPath("keytool")
+	if err != nil {
+		t.Skip("JDK keytool is not installed")
+	}
+	if err := os.Remove(bundle.KeystorePath); err != nil {
+		t.Fatal(err)
+	}
+	cmdCtx, cancel := context.WithTimeout(ctx, androidSigningTimeout)
+	defer cancel()
+	command := exec.CommandContext(cmdCtx, keytool,
+		"-genkeypair",
+		"-keystore", bundle.KeystorePath,
+		"-storetype", "PKCS12",
+		"-alias", alias,
+		"-keyalg", "RSA",
+		"-keysize", "2048",
+		"-validity", "1",
+		"-startdate", "2020/01/01 00:00:00",
+		"-dname", "CN=FDE2E Hive Expired Signing",
+		"-storepass:env", androidPasswordEnv,
+		"-keypass:env", androidPasswordEnv,
+		"-noprompt",
+	)
+	command.Env = signingCommandEnv(androidPasswordEnv, string(password))
+	command.Stdout, command.Stderr = io.Discard, io.Discard
+	if err := command.Run(); err != nil {
+		t.Fatalf("keytool failed to generate an expired Android keystore: %v", err)
+	}
+	if err := chmodRegularFile(bundle.KeystorePath, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := inspectAndroidSigningBundle(ctx, bundle); err == nil {
+		t.Fatal("expired test Android keystore unexpectedly passed active certificate validation")
+	}
+	return bundle
+}
+
+func extendAndroidLineage(t *testing.T, tool, previousPath, outPath string, oldSigner, newSigner androidSigningBundle) {
+	t.Helper()
+	oldPassword, err := readPrivateSecretFile(oldSigner.PasswordPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer zeroSigningSecret(oldPassword)
+	newPassword, err := readPrivateSecretFile(newSigner.PasswordPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer zeroSigningSecret(newPassword)
+	ctx, cancel := context.WithTimeout(context.Background(), androidSigningTimeout)
+	defer cancel()
+	args := []string{"rotate"}
+	if previousPath != "" {
+		args = append(args, "--in", previousPath)
+	}
+	args = append(args, "--out", outPath,
+		"--old-signer", "--ks", oldSigner.KeystorePath, "--ks-pass", "env:HIVE_ANDROID_OLD_PASSWORD", "--key-pass", "env:HIVE_ANDROID_OLD_PASSWORD",
+		"--new-signer", "--ks", newSigner.KeystorePath, "--ks-pass", "env:HIVE_ANDROID_NEW_PASSWORD", "--key-pass", "env:HIVE_ANDROID_NEW_PASSWORD",
+	)
+	command := exec.CommandContext(ctx, tool, args...)
+	command.Env = signingCommandEnvWithSecrets(map[string]string{
+		"HIVE_ANDROID_OLD_PASSWORD": string(oldPassword),
+		"HIVE_ANDROID_NEW_PASSWORD": string(newPassword),
+	})
+	command.Stdout, command.Stderr = io.Discard, io.Discard
+	if err := command.Run(); err != nil {
+		t.Fatalf("apksigner rotate: %v", err)
+	}
+	if err := chmodRegularFile(outPath, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestServiceKeyRotateLineageAcceptsExpiredHostedHistoricalKey(t *testing.T) {
+	requirePOSIXSigningFixtures(t)
+	root := t.TempDir()
+	if _, err := exec.LookPath("keytool"); err != nil {
+		t.Skip("JDK keytool is not installed")
+	}
+	tool, err := findInstalledApksigner()
+	if err != nil {
+		t.Skip("Android SDK apksigner is not installed")
+	}
+	t.Setenv("PATH", filepath.Dir(tool)+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	rootSigner := createExpiredAndroidSigningBundle(t, context.Background(), filepath.Join(root, "root-key"), "root")
+	currentSigner, err := createAndroidSigningBundle(context.Background(), filepath.Join(root, "current-key"), "current")
+	if err != nil {
+		t.Fatalf("create current Android key: %v", err)
+	}
+	nextSigner, err := createAndroidSigningBundle(context.Background(), filepath.Join(root, "next-key"), "next")
+	if err != nil {
+		t.Fatalf("create next Android key: %v", err)
+	}
+	previousLineage := filepath.Join(root, "release-lineage.bin")
+	extendAndroidLineage(t, tool, "", previousLineage, rootSigner, currentSigner)
+	extendedLineage := filepath.Join(root, "release-lineage-extended.bin")
+	extendAndroidLineage(t, tool, previousLineage, extendedLineage, currentSigner, nextSigner)
+
+	keyMetadata := make(map[string]signingKeyMetadata)
+	var rotationRequest map[string]any
+	app, server := apiTestApp(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/api/service-keys":
+			items := make([]signingKeyMetadata, 0, len(keyMetadata))
+			for _, metadata := range keyMetadata {
+				items = append(items, metadata)
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{"items": items})
+		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/api/service-keys/"):
+			id := strings.TrimPrefix(r.URL.Path, "/api/service-keys/")
+			metadata, ok := keyMetadata[id]
+			if !ok {
+				http.NotFound(w, r)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(metadata)
+		case r.Method == http.MethodPost && r.URL.Path == "/api/services/"+serviceIDFixture+"/signing-key":
+			if err := json.NewDecoder(r.Body).Decode(&rotationRequest); err != nil {
+				t.Errorf("decode signing key rotation: %v", err)
+			}
+			writeJSON(w, http.StatusOK, `{"ok":true}`)
+		default:
+			t.Errorf("unexpected request %s %s", r.Method, r.URL.String())
+			http.NotFound(w, r)
+		}
+	}))
+	t.Setenv("HOME", root)
+	devicePath, err := privateServiceFile(app, "default", "devices", serviceDeviceFixture)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := writePrivateJSON(devicePath, localServiceDevice{
+		ID: serviceDeviceFixture, Name: "android-signer", Group: "default", Secret: "provider-device-secret", Origin: server.URL,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// The lineage root was registered by another provider, pulled through
+	// Hive encrypted custody (local record carries this device), and its
+	// certificate is already expired.
+	expiredRootMetadata := storeAndroidTestSigningKeyWithExpiry(t, app, lineageRootKeyFixture, rootSigner, serviceDeviceFixture, "default", server.URL, true)
+	expiredRootMetadata.ProviderID = "01960000-0000-7000-8000-000000000999"
+	expiredRootMetadata.CustodyMode = "hive_encrypted"
+	keyMetadata[lineageRootKeyFixture] = expiredRootMetadata
+	keyMetadata[serviceKeyFixture] = storeAndroidTestSigningKey(t, app, serviceKeyFixture, currentSigner, serviceDeviceFixture, "default", server.URL)
+	// The rotation target is also a same-group hosted key originally registered
+	// by another provider, mirroring `service key pull` on the new provider.
+	nextMetadata := storeAndroidTestSigningKey(t, app, lineageNextKeyFixture, nextSigner, serviceDeviceFixture, "default", server.URL)
+	nextMetadata.ProviderID = "01960000-0000-7000-8000-000000000998"
+	nextMetadata.CustodyMode = "hive_encrypted"
+	keyMetadata[lineageNextKeyFixture] = nextMetadata
+	if expiredRootMetadata.ValidUntil == nil || !expiredRootMetadata.ValidUntil.Before(time.Now()) {
+		t.Fatalf("historical fixture key is not expired: %#v", expiredRootMetadata)
+	}
+	if expiredRootMetadata.ProviderID == serviceDeviceFixture || expiredRootMetadata.CustodyMode != "hive_encrypted" {
+		t.Fatalf("historical fixture key is not hosted custody: %#v", expiredRootMetadata)
+	}
+
+	servicePath, err := privateServiceFile(app, "default", "services", serviceIDFixture)
+	if err != nil {
+		t.Fatal(err)
+	}
+	serviceDir := filepath.Join(filepath.Dir(servicePath), serviceIDFixture)
+	if _, err := ensurePrivateSigningDirectory(serviceDir); err != nil {
+		t.Fatal(err)
+	}
+	previousLineageFile := "android-lineage-before-rotation.bin"
+	if err := copyImportedKeystore(previousLineage, filepath.Join(serviceDir, previousLineageFile)); err != nil {
+		t.Fatal(err)
+	}
+	if err := writePrivateJSON(servicePath, localServiceDefinition{
+		ID: serviceIDFixture, Name: "android-release", Group: "default", Preset: "android-sign", DeviceID: serviceDeviceFixture,
+		SigningKeyID: serviceKeyFixture, AndroidPackageID: "org.example.hivetest", AndroidLineageFile: previousLineageFile,
+		AndroidLineageRootID: lineageRootKeyFixture, AndroidLineageKeyIDs: []string{lineageRootKeyFixture}, Origin: server.URL,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	code, stdout, stderr := runCLI(t, app, "", "service", "key", "rotate", serviceIDFixture, lineageNextKeyFixture,
+		"--device", serviceDeviceFixture, "--lineage", extendedLineage, "--yes")
+	if code != 0 {
+		t.Fatalf("CLI lineage rotation with expired hosted history exit=%d stdout=%s stderr=%s", code, stdout, stderr)
+	}
+	lineageIDs, ok := rotationRequest["androidLineageKeyIds"].([]any)
+	if rotationRequest["previousKeyId"] != serviceKeyFixture || rotationRequest["signingKeyId"] != lineageNextKeyFixture ||
+		rotationRequest["androidRotationMode"] != "lineage" || !ok || len(lineageIDs) != 2 ||
+		lineageIDs[0] != lineageRootKeyFixture || lineageIDs[1] != serviceKeyFixture {
+		t.Fatalf("CLI lineage rotation request = %#v", rotationRequest)
 	}
 }

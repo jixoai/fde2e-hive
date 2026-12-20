@@ -573,8 +573,8 @@ func newServiceKeyRotateCommand(a *App) *cobra.Command {
 			if err != nil {
 				return newCLIError("新签名密钥验证失败：" + err.Error())
 			}
-			if newKey.ProviderID != device.ID {
-				return newUsageError("新密钥必须属于当前提供端设备")
+			if !signingKeyAvailableToDevice(newKey, device.ID) {
+				return newUsageError("新密钥必须属于当前提供端设备，或是同组 Hive 加密托管密钥")
 			}
 			if definition.Preset == "android-sign" && newKey.Kind != "android" || definition.Preset != "android-sign" && newKey.Kind != "apple" {
 				return newUsageError("新密钥类型与服务预设不匹配")
@@ -920,6 +920,14 @@ func readLocalServiceSigningBundle(a *App, auth *authContext, definition *localS
 	}
 }
 
+// signingKeyAvailableToDevice reports whether a key may be used by the current
+// provider. Locally-held keys must belong to the device; same-account/group
+// hive_encrypted keys may have been pulled from another provider and are
+// therefore valid for rotation regardless of their original provider ID.
+func signingKeyAvailableToDevice(key signingKeyMetadata, deviceID string) bool {
+	return strings.EqualFold(key.ProviderID, deviceID) || key.CustodyMode == "hive_encrypted"
+}
+
 func verifyLocalSigningKey(ctx context.Context, a *App, auth *authContext, device *localServiceDevice, id string) (signingKeyMetadata, error) {
 	return verifyLocalSigningKeyWithExpiredHistory(ctx, a, auth, device, id, false)
 }
@@ -951,7 +959,7 @@ func verifyLocalSigningKeyWithExpiredHistory(ctx context.Context, a *App, auth *
 	if remote.RevokedAt != nil {
 		return signingKeyMetadata{}, fmt.Errorf("密钥已撤销")
 	}
-	if (remote.ProviderID != device.ID && remote.CustodyMode != "hive_encrypted") || remote.Group != device.Group || remote.Kind != local.Kind {
+	if !signingKeyAvailableToDevice(remote, device.ID) || remote.Group != device.Group || remote.Kind != local.Kind {
 		return signingKeyMetadata{}, fmt.Errorf("Hive 中的密钥归属或类型与本机记录不一致")
 	}
 	if !strings.EqualFold(remote.Fingerprint, local.Fingerprint) || !strings.EqualFold(remote.FingerprintAlgorithm, local.FingerprintAlgorithm) {
@@ -1434,20 +1442,22 @@ func installAndroidSigningLineage(ctx context.Context, a *App, auth *authContext
 		var match *signingKeyMetadata
 		for i := range registeredKeys {
 			candidate := &registeredKeys[i]
-			if candidate.Kind != "android" || !strings.EqualFold(candidate.Fingerprint, fingerprint) || candidate.ProviderID != device.ID || candidate.Group != device.Group {
+			if candidate.Kind != "android" || !strings.EqualFold(candidate.Fingerprint, fingerprint) || !signingKeyAvailableToDevice(*candidate, device.ID) || candidate.Group != device.Group {
 				continue
 			}
-			if candidate.RevokedAt != nil || candidate.ValidUntil == nil || !candidate.ValidUntil.After(time.Now()) || match != nil {
+			// Historical lineage certificates may already be expired; only the
+			// active target key is required to be currently valid.
+			if candidate.RevokedAt != nil || candidate.ValidUntil == nil || match != nil {
 				_ = os.Remove(destination)
-				return "", nil, func() {}, fmt.Errorf("lineage 中的签名证书未在 Hive 中唯一登记或已经过期/撤销")
+				return "", nil, func() {}, fmt.Errorf("lineage 中的签名证书未在 Hive 中唯一登记或已撤销")
 			}
 			match = candidate
 		}
 		if match == nil {
 			_ = os.Remove(destination)
-			return "", nil, func() {}, fmt.Errorf("lineage 中的历史证书缺少当前设备的 Hive key ID")
+			return "", nil, func() {}, fmt.Errorf("lineage 中的历史证书缺少可用的 Hive key ID")
 		}
-		if _, err := verifyLocalSigningKey(ctx, a, auth, device, match.ID); err != nil {
+		if _, err := verifyLocalSigningKeyWithExpiredHistory(ctx, a, auth, device, match.ID, true); err != nil {
 			_ = os.Remove(destination)
 			return "", nil, func() {}, fmt.Errorf("验证 lineage 历史签名密钥失败：%w", err)
 		}

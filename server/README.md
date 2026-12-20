@@ -119,7 +119,8 @@ curl -s -X POST http://127.0.0.1:8804/api/auth/logout -b /tmp/hive.jar
 | `DATABASE_URL` | 是 | — | `postgres://` / `postgresql://` |
 | `AUTH_SECRET` | serve 必填 | — | ≥32 字符；兼容回退 `BETTER_AUTH_SECRET`。**D2 会话不使用它**——会话令牌是 32B CSPRNG，库里只存 sha256（比签名派生更强）；保留变量供后续服务互联/兼容 |
 | `HOST` / `PORT` | 否 | `127.0.0.1:8804` | 监听地址（宿主侧回环） |
-| `HIVE_SIGNING_CUSTODY_KEY` | 否 | 回退 `AUTH_SECRET` | 内部设备服务签名密钥加密托管（`service_signing_keys.custody_*_enc`）的 AES-256-GCM 派生主密钥 |
+| `HIVE_SIGNING_CUSTODY_KEY` | 否 | 回退 `AUTH_SECRET` | 内部设备服务签名密钥加密托管（`service_signing_keys.custody_*_enc`）的 AES-256-GCM 派生主密钥，≥32 字符 |
+| `HIVE_SIGNING_CUSTODY_PREVIOUS_KEYS` | 否 | 空 | 逗号分隔的历史托管密钥，仅用于解密轮换前的密文；新写入始终使用当前 key（设置本项时必须同时设置 `HIVE_SIGNING_CUSTODY_KEY`） |
 | `HIVE_ENV` | 否 | `development` | 日志环境标签；**也是 Cookie Secure 的开关**：`development` → 不加 Secure（本机 http），其余环境恒加 |
 | `SESSION_TTL_HOURS` | 否 | `168` | 会话绝对有效期 |
 | `LOG_LEVEL` | 否 | `info` | `debug|info|warn|error` |
@@ -132,6 +133,14 @@ curl -s -X POST http://127.0.0.1:8804/api/auth/logout -b /tmp/hive.jar
 | `SERVICE_SECRET` / `TUNNEL_SERVICE_SECRET` | 否 | 空 | 服务互联 HMAC（后续切片） |
 | `TURN_*` / `FRPS_*` | 否 | 见 config.go | TURN 凭证与 frps 集成（后续切片） |
 | `ADMIN_USERNAME` / `ADMIN_PASSWORD` / `ADMIN_DISPLAY_NAME` | bootstrap-admin | — | 首管输入；密码不落日志 |
+
+签名托管主密钥轮换必须保留旧 key 作为 `HIVE_SIGNING_CUSTODY_PREVIOUS_KEYS`：新 key
+写入新密文，旧 key 仍可解密并在下一次受审计 `pull` 时重加密；移除旧 key 后无法解密的
+密文会返回 503（fail-closed），不会静默回退到另一把 key。操作步骤：
+
+1. 生成新 key（`openssl rand -hex 32`），设为 `HIVE_SIGNING_CUSTODY_KEY`，把旧 key 加入 `HIVE_SIGNING_CUSTODY_PREVIOUS_KEYS`，重启 API。
+2. 让各提供端重新 `hive service key pull`，确认所有托管密文已完成重加密。
+3. 从 `HIVE_SIGNING_CUSTODY_PREVIOUS_KEYS` 移除旧 key 并重启；若仍有旧密文，拉取会返回 503，此时把旧 key 放回 `previous keys` 后重试。
 
 ## 4. 门（CI / 本地验收）
 

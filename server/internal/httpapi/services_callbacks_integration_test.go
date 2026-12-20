@@ -347,10 +347,10 @@ func TestPrivateServiceCallbacksWebhookRetryTunnelAndSSRF(t *testing.T) {
 }
 
 func TestServiceSigningKeyEncryptedCustodyLifecycle(t *testing.T) {
-	t.Setenv("HIVE_SIGNING_CUSTODY_KEY", strings.Repeat("c", 40))
 	pool := requireSecurityDatabase(t)
 	ctx := context.Background()
-	env, _ := newServerTestEnv(t, pool, nil)
+	custodyKey := strings.Repeat("c", 40)
+	env, _ := newServerTestEnv(t, pool, func(cfg *httpapi.Config) { cfg.ServiceSigningCustodyKey = custodyKey })
 	suffix := randomSuffix(t)
 	password := "custody-pass-" + suffix + "-123"
 	user := "cust" + suffix

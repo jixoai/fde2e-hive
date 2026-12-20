@@ -224,6 +224,12 @@ func TestServiceSigningMigrationsRecoverDuplicatesAndDowngradeCustody(t *testing
 		accountID, otherDeviceID, "cross-provider-"+suffix[:12], hostedKeyID).Scan(&hostedServiceID); err != nil {
 		t.Fatalf("insert service using a pulled hosted key: %v", err)
 	}
+	var removedHostedServiceID string
+	if err := sqlDB.QueryRowContext(ctx, `INSERT INTO private_services(account_id,group_name,provider_id,name,preset,allowed_devices,signing_key_id,android_package_id,removed_at)
+		VALUES ($1,'default',$2,$3,'android-sign',ARRAY[($2::uuid)::text],$4,'org.example.removed',now()) RETURNING id::text`,
+		accountID, otherDeviceID, "previously-removed-"+suffix[:12], hostedKeyID).Scan(&removedHostedServiceID); err != nil {
+		t.Fatalf("insert previously removed service using a pulled hosted key: %v", err)
+	}
 	if _, err := provider.DownTo(ctx, 33); err != nil {
 		t.Fatalf("roll back custody migration with cross-provider service: %v", err)
 	}
@@ -235,6 +241,14 @@ func TestServiceSigningMigrationsRecoverDuplicatesAndDowngradeCustody(t *testing
 	}
 	if removedAt == nil || signingKeyID != nil {
 		t.Fatalf("downgrade did not safely retire cross-provider service: removed_at=%v signing_key_id=%v", removedAt, signingKeyID)
+	}
+	var removedAt2 *time.Time
+	var signingKeyID2 *string
+	if err := sqlDB.QueryRowContext(ctx, `SELECT removed_at,signing_key_id::text FROM private_services WHERE id=$1`, removedHostedServiceID).Scan(&removedAt2, &signingKeyID2); err != nil {
+		t.Fatal(err)
+	}
+	if removedAt2 == nil || signingKeyID2 != nil {
+		t.Fatalf("downgrade left a cross-provider reference on an already-removed service: removed_at=%v signing_key_id=%v", removedAt2, signingKeyID2)
 	}
 	if err := sqlDB.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM information_schema.columns WHERE table_schema=$1 AND table_name='service_signing_keys' AND column_name='custody_mode')`, schema).Scan(&custodyColumnExists); err != nil {
 		t.Fatal(err)

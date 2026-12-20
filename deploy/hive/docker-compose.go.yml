@@ -86,6 +86,9 @@ services:
       # 兼容 Node 时代的 BETTER_AUTH_SECRET：Go 侧 AUTH_SECRET 为空时回落该变量。
       AUTH_SECRET: ${AUTH_SECRET:-}
       BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:-}
+      # 签名密钥加密托管主密钥（≥32 字符）；轮换时用 previous keys 保留旧 key 解密。
+      HIVE_SIGNING_CUSTODY_KEY: ${HIVE_SIGNING_CUSTODY_KEY:-}
+      HIVE_SIGNING_CUSTODY_PREVIOUS_KEYS: ${HIVE_SIGNING_CUSTODY_PREVIOUS_KEYS:-}
       SESSION_TTL_HOURS: "${SESSION_TTL_HOURS:-168}"
       WEB_ORIGINS: ${WEB_ORIGINS:-https://hive.fde2e.com}
       TRUST_PROXY: "true"

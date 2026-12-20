@@ -195,11 +195,13 @@ func newServeCmd() *cobra.Command {
 			}
 
 			srv := httpapi.New(httpapi.Config{
-				Addr:              cfg.Address(),
-				ReadHeaderTimeout: cfg.HTTP.ReadHeaderTimeout,
-				Version:           version,
-				SessionTTL:        cfg.Auth.SessionTTL,
-				AuthSecret:        cfg.Auth.Secret,
+				Addr:                              cfg.Address(),
+				ReadHeaderTimeout:                 cfg.HTTP.ReadHeaderTimeout,
+				Version:                           version,
+				SessionTTL:                        cfg.Auth.SessionTTL,
+				AuthSecret:                        cfg.Auth.Secret,
+				ServiceSigningCustodyKey:          cfg.Auth.SigningCustodyKey,
+				ServiceSigningCustodyPreviousKeys: cfg.Auth.SigningCustodyPreviousKeys,
 				// The accounts spec allows plain http in local development only;
 				// every other environment keeps the Secure attribute.
 				CookieSecure: cfg.Env != "development",

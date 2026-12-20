@@ -148,6 +148,8 @@ const (
 // Snapshot is the resolved session plus its account snapshot.
 type Snapshot struct {
 	SessionID string
+	// TokenID is set for API-token authentication and empty for browser sessions.
+	TokenID   string
 	AccountID string
 	TokenHash string
 	ExpiresAt time.Time

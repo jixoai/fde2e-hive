@@ -85,6 +85,7 @@ WHERE t.token_hash = $1
 	}
 
 	snap.AccountID = principal.AccountID
+	snap.TokenID = principal.TokenID
 	snap.TokenHash = session.HashToken(raw)
 	snap.Account.ID = principal.AccountID
 	snap.Account.ParentAccountID = parentID

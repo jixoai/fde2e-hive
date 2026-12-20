@@ -71,6 +71,56 @@ func TestServiceProviderLeaseTokenMapHasALimitAndReleasesTerminalJobs(t *testing
 	}
 }
 
+func TestServiceCustodyKeyDerivationHonorsFallbackOrder(t *testing.T) {
+	authSecret := strings.Repeat("s", 40)
+	active := strings.Repeat("n", 40)
+	previous := strings.Repeat("p", 40)
+	keys, err := deriveServiceSigningCustodyKeys(Config{AuthSecret: authSecret, ServiceSigningCustodyKey: active, ServiceSigningCustodyPreviousKeys: []string{previous}})
+	if err != nil {
+		t.Fatalf("derive keys: %v", err)
+	}
+	if len(keys) != 3 {
+		t.Fatalf("derived %d keys, want active+previous+auth fallback", len(keys))
+	}
+	activeKey, _ := endpointcrypto.DeriveKey(active)
+	previousKey, _ := endpointcrypto.DeriveKey(previous)
+	authKey, _ := endpointcrypto.DeriveKey(authSecret)
+	if !bytes.Equal(keys[0], activeKey) || !bytes.Equal(keys[1], previousKey) || !bytes.Equal(keys[2], authKey) {
+		t.Fatal("custody key order must be active, previous keys, then AUTH_SECRET fallback")
+	}
+	if _, err := deriveServiceSigningCustodyKeys(Config{}); err == nil {
+		t.Fatal("empty custody configuration did not fail closed")
+	}
+	if _, err := deriveServiceSigningCustodyKeys(Config{AuthSecret: authSecret, ServiceSigningCustodyPreviousKeys: []string{previous}}); err == nil {
+		t.Fatal("previous custody keys without an active key did not fail closed")
+	}
+	duplicate, err := deriveServiceSigningCustodyKeys(Config{AuthSecret: authSecret, ServiceSigningCustodyKey: active, ServiceSigningCustodyPreviousKeys: []string{active, authSecret}})
+	if err != nil {
+		t.Fatalf("dedupe custody keys: %v", err)
+	}
+	if len(duplicate) != 2 {
+		t.Fatalf("duplicate secrets produced %d keys, want 2", len(duplicate))
+	}
+}
+
+func TestServiceP2PReadyTrackerArmsWindowOnce(t *testing.T) {
+	tracker := &serviceP2PReadyTracker{}
+	if tracker.markReady("caller") {
+		t.Fatal("single peer armed the P2P duration window")
+	}
+	if tracker.markReady("caller") {
+		t.Fatal("duplicate caller ready armed the P2P duration window")
+	}
+	if !tracker.markReady("provider") {
+		t.Fatal("first provider ready did not arm the P2P duration window")
+	}
+	for _, side := range []string{"caller", "provider", "caller", "provider"} {
+		if tracker.markReady(side) {
+			t.Fatalf("repeated %s ready reset the P2P duration window", side)
+		}
+	}
+}
+
 func TestServiceP2PFallbackReasonsAreExplicitlyBounded(t *testing.T) {
 	for _, reason := range []string{"peer_timeout", "p2p_timeout", "signaling_disconnected", "invalid_signal", "unsupported_signal"} {
 		if !isServiceP2PFallbackReason(reason) {

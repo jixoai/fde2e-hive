@@ -605,7 +605,8 @@ func (s *serviceAPI) report(ctx context.Context, in *serviceJobReportInput) (*se
 		return nil, validationError("失败任务必须提供失败类别", "body.failure")
 	}
 
-	err = s.write(ctx, "service.job.report", "提供端更新内部服务任务", func(tx pgx.Tx) (string, error) {
+	replayed := false
+	err = s.writeWithAuditMetaReplay(ctx, "service.job.report", "提供端更新内部服务任务", nil, func() bool { return replayed }, func(tx pgx.Tx) (string, error) {
 		var callerID, providerID string
 		if err := tx.QueryRow(ctx, `SELECT j.caller_id::text,p.provider_id::text FROM service_jobs j
 			JOIN private_services p ON p.id=j.service_id
@@ -639,8 +640,17 @@ func (s *serviceAPI) report(ctx context.Context, in *serviceJobReportInput) (*se
 			return "", conflictError("提供端任务领取租约已失效或不匹配")
 		}
 		if in.Body.Action == "accepted" {
-			if job.State != "uploading" || !transferComplete || in.Body.InputBytes != job.InputBytes || in.Body.InputSHA256 != job.InputSHA256 {
+			if !transferComplete || in.Body.InputBytes != job.InputBytes || in.Body.InputSHA256 != job.InputSHA256 {
 				return "", conflictError("上传未完成或输入完整性校验失败，禁止启动服务")
+			}
+			if job.State == "running" {
+				// Retry of an acceptance whose response was lost: keep the
+				// original transition without a new attempt count or audit.
+				replayed = true
+				return in.ID, nil
+			}
+			if job.State != "uploading" {
+				return "", conflictError("任务状态不允许受理")
 			}
 			_, err := tx.Exec(ctx, `UPDATE service_jobs SET state='running',attempts=attempts+1 WHERE id=$1`, in.ID)
 			return in.ID, err
@@ -675,9 +685,11 @@ func (s *serviceAPI) report(ctx context.Context, in *serviceJobReportInput) (*se
 		s.hub.clearLeaseToken(actor.device, in.ID)
 		s.notifyCallbackDispatch()
 	}
-	var callerID string
-	if err := s.pool.QueryRow(ctx, `SELECT caller_id::text FROM service_jobs WHERE id=$1`, in.ID).Scan(&callerID); err == nil {
-		s.hub.publish(callerID, serviceEvent{Type: "job_state", JobID: in.ID, State: in.Body.Action})
+	if !replayed {
+		var callerID string
+		if err := s.pool.QueryRow(ctx, `SELECT caller_id::text FROM service_jobs WHERE id=$1`, in.ID).Scan(&callerID); err == nil {
+			s.hub.publish(callerID, serviceEvent{Type: "job_state", JobID: in.ID, State: in.Body.Action})
+		}
 	}
 	out := new(serviceOK)
 	out.Body.OK = true

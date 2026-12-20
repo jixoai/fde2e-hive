@@ -155,7 +155,7 @@ UPDATE service_jobs j SET state='failed',failure='removed',finished_at=now(),
   callback_status=CASE WHEN callback_status='armed' THEN 'pending' ELSE callback_status END,
   callback_next_attempt_at=CASE WHEN callback_status='armed' THEN now() ELSE callback_next_attempt_at END
 FROM private_services p
-WHERE p.id=j.service_id AND j.finished_at IS NULL AND p.removed_at IS NULL AND (
+WHERE p.id=j.service_id AND j.finished_at IS NULL AND (
   EXISTS (SELECT 1 FROM service_signing_keys k WHERE k.id=p.signing_key_id AND k.provider_id<>p.provider_id)
   OR EXISTS (SELECT 1 FROM service_signing_keys k WHERE k.id=p.lineage_root_id AND k.provider_id<>p.provider_id)
   OR EXISTS (SELECT 1 FROM unnest(p.lineage_key_ids) lineage(key_id)
@@ -164,7 +164,7 @@ WHERE p.id=j.service_id AND j.finished_at IS NULL AND p.removed_at IS NULL AND (
 
 UPDATE private_services p SET removed_at=COALESCE(removed_at,now()),
   signing_key_id=NULL,lineage_root_id=NULL,lineage_key_ids='{}'::uuid[]
-WHERE p.removed_at IS NULL AND (
+WHERE (
   EXISTS (SELECT 1 FROM service_signing_keys k WHERE k.id=p.signing_key_id AND k.provider_id<>p.provider_id)
   OR EXISTS (SELECT 1 FROM service_signing_keys k WHERE k.id=p.lineage_root_id AND k.provider_id<>p.provider_id)
   OR EXISTS (SELECT 1 FROM unnest(p.lineage_key_ids) lineage(key_id)

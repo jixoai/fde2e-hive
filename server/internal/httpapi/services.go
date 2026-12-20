@@ -28,11 +28,13 @@ var androidPackageIDPattern = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]*([.][A-Z
 
 type serviceAPI struct {
 	*api
-	hub             *serviceHub
-	stun            string
-	callbackClient  *http.Client
-	callbackWake    chan struct{}
-	callbackBackoff []time.Duration
+	hub                  *serviceHub
+	stun                 string
+	callbackClient       *http.Client
+	callbackWake         chan struct{}
+	callbackBackoff      []time.Duration
+	signingCustodyKeys   [][]byte
+	signingCustodyKeyErr error
 }
 
 func init() {
@@ -49,6 +51,7 @@ func init() {
 			callbackWake:    make(chan struct{}, 1),
 			callbackBackoff: backoff,
 		}
+		s.signingCustodyKeys, s.signingCustodyKeyErr = deriveServiceSigningCustodyKeys(a.cfg)
 		a.privateServices = s
 		huma.Register(h, serviceOp("devices-bind", "POST", "/api/devices", "绑定本组设备"), s.bind)
 		huma.Register(h, serviceOp("devices-rotate-secret", "POST", "/api/devices/{id}/rotate-secret", "轮换设备凭据"), s.rotateDeviceSecret)

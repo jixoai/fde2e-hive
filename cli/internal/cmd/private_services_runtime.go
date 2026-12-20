@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -38,6 +39,12 @@ const (
 var (
 	errServiceSigningKeyRotationPending = errors.New("service signing key rotation is pending")
 	errSigningIdentityUnverified        = errors.New("signing identity verification failed")
+	errServiceTransientWorker           = errors.New("transient service worker failure")
+	// errServiceAcceptancePending marks a transient failure while reporting the
+	// provider's "accepted" acknowledgement. No command has run yet, so the
+	// reconciler resumes at input_ready and retries acceptance instead of
+	// treating the job as an ambiguous execution.
+	errServiceAcceptancePending = errors.New("service job acceptance report pending")
 )
 
 type boundedServiceWriter struct {
@@ -49,8 +56,17 @@ type boundedServiceWriter struct {
 	limitOnce    sync.Once
 }
 
+// backgroundPipeWaitDelay bounds how long exec.Cmd.Wait may block on a
+// descendant that inherited stdout/stderr after the direct command exited.
+var backgroundPipeWaitDelay = 250 * time.Millisecond
+
 func runServiceCommandWithOutputLimit(ctx context.Context, process *exec.Cmd, outputPath string, limit int64) error {
 	configureServiceProcessGroup(process)
+	// A background child that inherits stdout/stderr keeps the copy goroutine
+	// alive even after the direct process exits. WaitDelay makes Wait return
+	// exec.ErrWaitDelay at that boundary instead of hanging until the job
+	// timeout; callers treat it as a failure and never publish partial output.
+	process.WaitDelay = backgroundPipeWaitDelay
 	var limitReached <-chan struct{}
 	if writer, ok := process.Stdout.(*boundedServiceWriter); ok {
 		if writer.limitReached == nil {
@@ -777,6 +793,100 @@ type serviceWorkerResult struct {
 	transferID string
 	download   bool
 	err        error
+	event      serviceEventMessage
+}
+
+// serviceJobReconciler retries a failed worker against the same job. An
+// acceptance-report failure resumes at input_ready so the command is not
+// executed before the server acknowledges the job; all other transient
+// failures resume at resume_running. It never replays the original job event,
+// so a custom command is not executed a second time. Attempts are bounded per
+// connection; once exhausted the server lease expiry path remains the only
+// recovery.
+type serviceReconcileState struct {
+	event    serviceEventMessage
+	attempts int
+	due      time.Time
+	inflight bool
+}
+
+type serviceJobReconciler struct {
+	entries     map[string]*serviceReconcileState
+	maxAttempts int
+	baseDelay   time.Duration
+}
+
+func newServiceJobReconciler() *serviceJobReconciler {
+	return &serviceJobReconciler{entries: make(map[string]*serviceReconcileState), maxAttempts: 3, baseDelay: time.Second}
+}
+
+func (r *serviceJobReconciler) Schedule(event serviceEventMessage, cause error, now time.Time) bool {
+	if event.JobID == "" {
+		return false
+	}
+	state := r.entries[event.JobID]
+	if state == nil {
+		state = &serviceReconcileState{}
+		r.entries[event.JobID] = state
+	}
+	state.attempts++
+	if state.attempts > r.maxAttempts {
+		delete(r.entries, event.JobID)
+		return false
+	}
+	if errors.Is(cause, errServiceAcceptancePending) {
+		event.Type = "input_ready"
+	} else {
+		event.Type = "resume_running"
+	}
+	state.event = event
+	state.inflight = false
+	delay := r.baseDelay * time.Duration(1<<(state.attempts-1))
+	if delay > 5*time.Second {
+		delay = 5 * time.Second
+	}
+	state.due = now.Add(delay)
+	return true
+}
+
+func (r *serviceJobReconciler) Due(now time.Time) []serviceEventMessage {
+	out := make([]serviceEventMessage, 0)
+	for _, state := range r.entries {
+		if state.inflight || state.due.After(now) {
+			continue
+		}
+		state.inflight = true
+		out = append(out, state.event)
+	}
+	return out
+}
+
+func (r *serviceJobReconciler) Finish(jobID string) {
+	delete(r.entries, jobID)
+}
+
+// isTransientServiceWorkerError decides whether the same job may be
+// reconciled locally. Explicit 4xx/business outcomes and local validation
+// failures are terminal for this attempt.
+func isTransientServiceWorkerError(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, errServiceTransientWorker) {
+		return true
+	}
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+		return true
+	}
+	var apiErr *apiclient.Error
+	if errors.As(err, &apiErr) {
+		return apiErr.Status >= 500 || apiErr.Status == http.StatusTooManyRequests || apiErr.Status == http.StatusRequestTimeout
+	}
+	var netErr net.Error
+	if errors.As(err, &netErr) {
+		return true
+	}
+	return false
 }
 
 type privateServiceOutputManifest struct {
@@ -947,6 +1057,36 @@ func servePrivateServices(ctx context.Context, auth *authContext, device *localS
 			return nil
 		}
 		cleanServiceArtifactBatch(artifactCleaner, app)
+		// Re-read the device credential before every websocket attempt so a rotation
+		// that happened while serve was running (and whose old overlap ended) is
+		// picked up instead of retrying forever with the revoked secret.
+		refreshed, _, reloadErr := app.selectServiceDevice(auth, device.ID)
+		if reloadErr != nil {
+			// In-memory devices (tests and ephemeral callers) need no file reload;
+			// only a stored credential is refreshed between connections.
+			if device.ID == "" || device.Secret == "" {
+				app.warn("服务设备凭据读取失败：%v；%s 后重试", reloadErr, backoff)
+				if !waitContext(ctx, backoff) {
+					return nil
+				}
+				if backoff < 30*time.Second {
+					backoff *= 2
+				}
+				continue
+			}
+		} else if refreshed != nil && refreshed.Secret != "" {
+			device = refreshed
+		}
+		if device.Secret == "" {
+			app.warn("服务设备凭据为空；%s 后重试", backoff)
+			if !waitContext(ctx, backoff) {
+				return nil
+			}
+			if backoff < 30*time.Second {
+				backoff *= 2
+			}
+			continue
+		}
 		conn, _, err := dialPrivateWebSocket(ctx, auth, "/api/services/listen", url.Values{}, device.Secret)
 		if err != nil {
 			app.warn("服务任务连接失败：%v；%s 后重试", err, backoff)
@@ -1034,7 +1174,7 @@ func servePrivateServices(ctx context.Context, auth *authContext, device *localS
 						if explicitlyCancelled {
 							cleanupCancelledPrivateServiceJob(&connectionApp, auth, event)
 						}
-						result := serviceWorkerResult{jobID: event.JobID}
+						result := serviceWorkerResult{jobID: event.JobID, event: event}
 						if taskErr != nil && !wasCancelled {
 							result.err = taskErr
 						}
@@ -1073,6 +1213,8 @@ func servePrivateServices(ctx context.Context, auth *authContext, device *localS
 		}()
 		scheduledJobs := make(map[string]struct{})
 		scheduledDownloads := make(map[string]struct{})
+		reconciler := newServiceJobReconciler()
+		reconcileTicker := time.NewTicker(250 * time.Millisecond)
 		artifactGCTicker := time.NewTicker(time.Minute)
 		connected := true
 		for connected {
@@ -1088,6 +1230,14 @@ func servePrivateServices(ctx context.Context, auth *authContext, device *localS
 				connected = false
 			case <-artifactGCTicker.C:
 				cleanServiceArtifactBatch(artifactCleaner, &connectionApp)
+			case <-reconcileTicker.C:
+				for _, event := range reconciler.Due(time.Now()) {
+					select {
+					case taskEvents <- event:
+					case <-providerCtx.Done():
+						connected = false
+					}
+				}
 			case result := <-workerResults:
 				if result.download {
 					delete(scheduledDownloads, result.transferID)
@@ -1096,6 +1246,14 @@ func servePrivateServices(ctx context.Context, auth *authContext, device *localS
 					}
 					continue
 				}
+				if result.err != nil && providerCtx.Err() == nil && isTransientServiceWorkerError(result.err) && result.event.JobID != "" && result.event.Type != "job_error" {
+					if reconciler.Schedule(result.event, result.err, time.Now()) {
+						connectionApp.warn("任务 %s 暂时失败，将在同一任务上有限重试：%v", result.jobID, result.err)
+						continue
+					}
+					connectionApp.warn("任务 %s 临时错误重试已耗尽，将继续依赖服务端租约恢复：%v", result.jobID, result.err)
+				}
+				reconciler.Finish(result.jobID)
 				delete(scheduledJobs, result.jobID)
 				if result.err != nil && providerCtx.Err() == nil {
 					connectionApp.warn("任务 %s 执行未完成：%v", result.jobID, result.err)
@@ -1106,6 +1264,7 @@ func servePrivateServices(ctx context.Context, auth *authContext, device *localS
 					continue
 				}
 				if event.Type == "cancel" {
+					reconciler.Finish(event.JobID)
 					if _, exists := scheduledJobs[event.JobID]; exists {
 						taskControllers.cancel(event.JobID)
 					}
@@ -1140,6 +1299,7 @@ func servePrivateServices(ctx context.Context, auth *authContext, device *localS
 			}
 		}
 		providerCancel()
+		reconcileTicker.Stop()
 		artifactGCTicker.Stop()
 		_ = conn.CloseNow()
 		<-workerDone
@@ -1280,9 +1440,7 @@ func processPrivateServiceJob(ctx context.Context, auth *authContext, device *lo
 			return fmt.Errorf("输入文件目录项未能持久化")
 		}
 	}
-	if err := reportServiceJob(ctx, auth, device, event.JobID, event.LeaseToken, map[string]any{
-		"action": "accepted", "inputBytes": inputBytes, "inputSha256": inputHash,
-	}); err != nil {
+	if err := reportServiceJobAccepted(ctx, auth, device, event.JobID, event.LeaseToken, inputBytes, inputHash); err != nil {
 		return err
 	}
 	return executeVerifiedPrivateService(ctx, auth, device, event, definition, inputPath, workDir, inputBytes, inputHash, app)
@@ -1400,7 +1558,7 @@ func recoverPrivateServiceJob(ctx context.Context, auth *authContext, device *lo
 			return fmt.Errorf("无输入恢复任务元数据无效")
 		}
 		if event.Type != "resume_running" {
-			if err := reportServiceJob(ctx, auth, device, event.JobID, event.LeaseToken, map[string]any{"action": "accepted", "inputBytes": 0, "inputSha256": event.InputSHA256}); err != nil {
+			if err := reportServiceJobAccepted(ctx, auth, device, event.JobID, event.LeaseToken, 0, event.InputSHA256); err != nil {
 				return fmt.Errorf("受理无输入服务任务失败：%w", err)
 			}
 		}
@@ -1439,9 +1597,7 @@ func recoverPrivateServiceJob(ctx context.Context, auth *authContext, device *lo
 		return fmt.Errorf("恢复事件的参数数量超过限制")
 	}
 	if event.Type != "resume_running" {
-		if err := reportServiceJob(ctx, auth, device, event.JobID, event.LeaseToken, map[string]any{
-			"action": "accepted", "inputBytes": inputBytes, "inputSha256": inputHash,
-		}); err != nil {
+		if err := reportServiceJobAccepted(ctx, auth, device, event.JobID, event.LeaseToken, inputBytes, inputHash); err != nil {
 			return fmt.Errorf("重新受理已完成上传的任务失败：%w", err)
 		}
 	}
@@ -1966,6 +2122,16 @@ func equalCaseInsensitiveStrings(left, right []string) bool {
 	return true
 }
 
+func reportServiceJobAccepted(ctx context.Context, auth *authContext, device *localServiceDevice, jobID, leaseToken string, inputBytes int64, inputHash string) error {
+	err := reportServiceJob(ctx, auth, device, jobID, leaseToken, map[string]any{
+		"action": "accepted", "inputBytes": inputBytes, "inputSha256": inputHash,
+	})
+	if err != nil && isTransientServiceWorkerError(err) {
+		return fmt.Errorf("%w: %w", errServiceAcceptancePending, err)
+	}
+	return err
+}
+
 func reportServiceJob(ctx context.Context, auth *authContext, device *localServiceDevice, jobID, leaseToken string, body map[string]any) error {
 	if strings.TrimSpace(leaseToken) == "" {
 		return fmt.Errorf("任务报告缺少执行租约令牌")
@@ -1979,7 +2145,14 @@ func reportServiceJob(ctx context.Context, auth *authContext, device *localServi
 		Method: http.MethodPost, Path: "/api/service-jobs/" + url.PathEscape(jobID) + "/report", Body: encoded,
 		Headers: http.Header{"X-Hive-Device": []string{device.Secret}},
 	})
-	return err
+	if err == nil {
+		return nil
+	}
+	var apiErr *apiclient.Error
+	if errors.As(err, &apiErr) && apiErr.Status < 500 && apiErr.Status != http.StatusTooManyRequests && apiErr.Status != http.StatusRequestTimeout {
+		return err
+	}
+	return fmt.Errorf("%w: %v", errServiceTransientWorker, err)
 }
 
 type preparedOutput struct {

@@ -11,6 +11,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"io"
 	"math/big"
@@ -968,6 +969,208 @@ func TestRunServiceCommandReapsChildrenWhenParentExits(t *testing.T) {
 	}
 	if info.Size() != initial {
 		t.Fatalf("background writer survived command completion: size %d -> %d", initial, info.Size())
+	}
+}
+
+func TestServiceJobReconcilerBoundsResumeRetries(t *testing.T) {
+	r := newServiceJobReconciler()
+	r.baseDelay = time.Millisecond
+	r.maxAttempts = 2
+	event := serviceEventMessage{JobID: "job-1", Type: "job", ServiceID: "svc-1", LeaseToken: "lease"}
+	now := time.Now()
+	if !r.Schedule(event, nil, now) {
+		t.Fatal("first transient failure was not scheduled")
+	}
+	due := r.Due(now.Add(time.Hour))
+	if len(due) != 1 || due[0].Type != "resume_running" || due[0].LeaseToken != "lease" {
+		t.Fatalf("reconcile due event = %#v, want one resume_running event", due)
+	}
+	if again := r.Due(now.Add(time.Hour)); len(again) != 0 {
+		t.Fatalf("inflight reconcile event was returned twice: %#v", again)
+	}
+	if !r.Schedule(event, nil, now) {
+		t.Fatal("second transient failure was not scheduled")
+	}
+	if r.Schedule(event, nil, now) {
+		t.Fatal("reconciler exceeded its bounded attempts")
+	}
+}
+
+func TestServiceJobReconcilerResumesAcceptanceFailuresAtInputReady(t *testing.T) {
+	r := newServiceJobReconciler()
+	r.baseDelay = time.Millisecond
+	event := serviceEventMessage{JobID: "job-1", Type: "job", ServiceID: "svc-1", LeaseToken: "lease"}
+	now := time.Now()
+	cause := fmt.Errorf("%w: %w", errServiceAcceptancePending, errServiceTransientWorker)
+	if !r.Schedule(event, cause, now) {
+		t.Fatal("acceptance transient failure was not scheduled")
+	}
+	due := r.Due(now.Add(time.Hour))
+	if len(due) != 1 || due[0].Type != "input_ready" {
+		t.Fatalf("acceptance reconcile due event = %#v, want one input_ready event", due)
+	}
+}
+
+func TestServiceServeTransientAcceptanceReportRunsCommandOnce(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("test uses a POSIX command")
+	}
+	const (
+		jobID     = "01960000-0000-7000-8000-000000000411"
+		serviceID = "01960000-0000-7000-8000-000000000412"
+	)
+	sideEffectPath := filepath.Join(t.TempDir(), "command-side-effect")
+	t.Setenv("HIVE_TEST_SIDE_EFFECT", sideEffectPath)
+	var mu sync.Mutex
+	var reports []map[string]any
+	acceptedFailures := 0
+	done := make(chan struct{})
+	var doneOnce sync.Once
+	app, server := apiTestApp(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/api/services/listen":
+			conn, err := websocket.Accept(w, r, nil)
+			if err != nil {
+				t.Errorf("accept provider connection: %v", err)
+				return
+			}
+			defer conn.Close(websocket.StatusNormalClosure, "test complete")
+			event := serviceEventMessage{
+				Type: "job", JobID: jobID, ServiceID: serviceID, Preset: "command", LeaseToken: "accept-retry-lease",
+				InputPresent: false, InputBytes: 0, InputSHA256: hex.EncodeToString(emptyServiceInputSHA256[:]), InputFormat: "bin",
+			}
+			encoded, err := json.Marshal(event)
+			if err != nil {
+				t.Errorf("encode job event: %v", err)
+				return
+			}
+			if err := conn.Write(r.Context(), websocket.MessageText, encoded); err != nil {
+				t.Errorf("send job event: %v", err)
+				return
+			}
+			_, _, _ = conn.Read(r.Context())
+		case r.Method == http.MethodPost && r.URL.Path == "/api/service-jobs/"+jobID+"/report":
+			var report map[string]any
+			if err := json.NewDecoder(r.Body).Decode(&report); err != nil {
+				t.Errorf("decode report: %v", err)
+			}
+			mu.Lock()
+			reports = append(reports, report)
+			fail := report["action"] == "accepted" && acceptedFailures == 0
+			if fail {
+				acceptedFailures++
+			}
+			mu.Unlock()
+			if fail {
+				writeJSON(w, http.StatusServiceUnavailable, `{"code":"E_UNAVAILABLE","message":"temporary"}`)
+				return
+			}
+			if report["action"] == "succeeded" {
+				doneOnce.Do(func() { close(done) })
+			}
+			writeJSON(w, http.StatusOK, `{"ok":true}`)
+		default:
+			t.Errorf("unexpected request %s %s", r.Method, r.URL.String())
+			http.NotFound(w, r)
+		}
+	}))
+	devicePath, err := privateServiceFile(app, "default", "devices", serviceDeviceFixture)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := writePrivateJSON(devicePath, localServiceDevice{ID: serviceDeviceFixture, Secret: "{{SECRET_l6cgvczi}}", Origin: server.URL}); err != nil {
+		t.Fatal(err)
+	}
+	servicePath, err := privateServiceFile(app, "default", "services", serviceID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	workingDir := t.TempDir()
+	if resolved, resolveErr := filepath.EvalSymlinks(workingDir); resolveErr == nil {
+		workingDir = resolved
+	}
+	if err := writePrivateJSON(servicePath, localServiceDefinition{
+		ID: serviceID, Preset: "command", DeviceID: serviceDeviceFixture, WorkingDirectory: workingDir,
+		Command: []string{"/bin/sh", "-c", `printf 'ok' > "$HIVE_SERVICE_OUTPUT_FILE"; printf x >> "$HIVE_TEST_SIDE_EFFECT"`}, Origin: server.URL,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	auth, err := app.requireAuth()
+	if err != nil {
+		t.Fatal(err)
+	}
+	device, err := readLocalDevice(devicePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	serveDone := make(chan error, 1)
+	go func() { serveDone <- servePrivateServices(ctx, auth, device, app) }()
+	select {
+	case <-done:
+	case err := <-serveDone:
+		t.Fatalf("serve exited before completing the job: %v", err)
+	case <-time.After(10 * time.Second):
+		t.Fatal("timed out waiting for job completion after acceptance retry")
+	}
+	cancel()
+	if err := <-serveDone; err != nil {
+		t.Fatalf("serve stop: %v", err)
+	}
+	if data, err := os.ReadFile(sideEffectPath); err != nil || string(data) != "x" {
+		t.Fatalf("command side effect = %q, err=%v, want exactly one execution", data, err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(reports) != 3 || reports[0]["action"] != "accepted" || reports[1]["action"] != "accepted" || reports[2]["action"] != "succeeded" {
+		t.Fatalf("reports = %#v, want accepted + retried accepted + succeeded", reports)
+	}
+}
+
+func TestTransientServiceWorkerErrorClassification(t *testing.T) {
+	if isTransientServiceWorkerError(nil) {
+		t.Fatal("nil error classified as transient")
+	}
+	if !isTransientServiceWorkerError(&apiclient.Error{Status: http.StatusServiceUnavailable}) ||
+		!isTransientServiceWorkerError(&apiclient.Error{Status: http.StatusTooManyRequests}) ||
+		!isTransientServiceWorkerError(context.DeadlineExceeded) ||
+		!isTransientServiceWorkerError(errServiceTransientWorker) {
+		t.Fatal("retryable worker error was classified as terminal")
+	}
+	if isTransientServiceWorkerError(&apiclient.Error{Status: http.StatusForbidden}) ||
+		isTransientServiceWorkerError(fmt.Errorf("local validation failed")) {
+		t.Fatal("terminal worker error was classified as transient")
+	}
+}
+
+func TestRunServiceCommandWaitDelayFailsWhenBackgroundChildHoldsStdout(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("test uses a POSIX command tree")
+	}
+	outputPath := filepath.Join(t.TempDir(), "pipe-holder-output")
+	stdoutFile := filepath.Join(t.TempDir(), "pipe-holder-stdout")
+	output, err := os.OpenFile(stdoutFile, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer output.Close()
+
+	// The direct shell exits immediately after printing; its background child
+	// stays alive holding the inherited stdout pipe. Wait must not block past
+	// WaitDelay, and the caller receives exec.ErrWaitDelay as a failure.
+	command := exec.Command("/bin/sh", "-c", `sleep 30 & printf 'partial-output'`)
+	command.Stdout = &boundedServiceWriter{writer: output, limit: 1 << 20}
+	command.Stderr = io.Discard
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	started := time.Now()
+	err = runServiceCommandWithOutputLimit(ctx, command, outputPath, 1<<20)
+	if !errors.Is(err, exec.ErrWaitDelay) {
+		t.Fatalf("background pipe holder error = %v, want exec.ErrWaitDelay", err)
+	}
+	if elapsed := time.Since(started); elapsed > 3*time.Second {
+		t.Fatalf("WaitDelay did not bound pipe drain: elapsed=%s", elapsed)
 	}
 }
 
@@ -2058,6 +2261,316 @@ func TestHashReaderEmptyFile(t *testing.T) {
 	bytes, digest, err := hashReader(strings.NewReader(""))
 	if err != nil || bytes != 0 || digest != "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" {
 		t.Fatalf("hashReader = %d, %s, %v", bytes, digest, err)
+	}
+}
+
+func TestServiceServeReloadsDeviceCredentialBeforeReconnect(t *testing.T) {
+	const deviceID = "01960000-0000-7000-8000-000000000301"
+	deviceSecrets := make(chan string, 4)
+	app, server := apiTestApp(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != "/api/services/listen" {
+			t.Errorf("unexpected request %s %s", r.Method, r.URL.String())
+			http.NotFound(w, r)
+			return
+		}
+		deviceSecrets <- r.Header.Get("X-Hive-Device")
+		conn, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			t.Errorf("accept provider connection: %v", err)
+			return
+		}
+		_ = conn.Close(websocket.StatusNormalClosure, "test reconnect")
+	}))
+	devicePath, err := privateServiceFile(app, "default", "devices", deviceID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := writePrivateJSON(devicePath, localServiceDevice{ID: deviceID, Name: "provider", Group: "default", Secret: "old-credential", Origin: server.URL}); err != nil {
+		t.Fatal(err)
+	}
+	auth, err := app.requireAuth()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		done <- servePrivateServices(ctx, auth, &localServiceDevice{ID: deviceID, Name: "provider", Group: "default", Secret: "old-credential", Origin: server.URL}, app)
+	}()
+
+	select {
+	case got := <-deviceSecrets:
+		if got != "old-credential" {
+			t.Fatalf("first connection X-Hive-Device = %q", got)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("serve did not open its first provider connection")
+	}
+	// Rotate locally while serve is backing off before its next reconnect.
+	if err := writePrivateJSON(devicePath, localServiceDevice{ID: deviceID, Name: "provider", Group: "default", Secret: "new-credential", Origin: server.URL}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case got := <-deviceSecrets:
+		if got != "new-credential" {
+			t.Fatalf("reconnect reused stale X-Hive-Device = %q", got)
+		}
+	case <-time.After(4 * time.Second):
+		t.Fatal("serve did not reconnect after the first connection closed")
+	}
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatalf("serve stop: %v", err)
+	}
+}
+
+func TestServiceServeTransientResultReportCanCompleteWithoutRerunningCommand(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("test uses a POSIX command")
+	}
+	const (
+		jobID     = "01960000-0000-7000-8000-000000000401"
+		serviceID = "01960000-0000-7000-8000-000000000402"
+	)
+	sideEffectPath := filepath.Join(t.TempDir(), "command-side-effect")
+	t.Setenv("HIVE_TEST_SIDE_EFFECT", sideEffectPath)
+	var mu sync.Mutex
+	var reports []map[string]any
+	succeededFailures := 0
+	app, server := apiTestApp(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/api/service-jobs/"+jobID+"/report" {
+			t.Errorf("unexpected request %s %s", r.Method, r.URL.String())
+			http.NotFound(w, r)
+			return
+		}
+		var report map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&report); err != nil {
+			t.Errorf("decode report: %v", err)
+		}
+		mu.Lock()
+		reports = append(reports, report)
+		fail := report["action"] == "succeeded" && succeededFailures == 0
+		if fail {
+			succeededFailures++
+		}
+		mu.Unlock()
+		if fail {
+			writeJSON(w, http.StatusServiceUnavailable, `{"code":"E_UNAVAILABLE","message":"temporary"}`)
+			return
+		}
+		writeJSON(w, http.StatusOK, `{"ok":true}`)
+	}))
+	devicePath, err := privateServiceFile(app, "default", "devices", serviceDeviceFixture)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := writePrivateJSON(devicePath, localServiceDevice{ID: serviceDeviceFixture, Secret: "report-retry-secret", Origin: server.URL}); err != nil {
+		t.Fatal(err)
+	}
+	servicePath, err := privateServiceFile(app, "default", "services", serviceID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	workingDir := t.TempDir()
+	if resolved, resolveErr := filepath.EvalSymlinks(workingDir); resolveErr == nil {
+		workingDir = resolved
+	}
+	if err := writePrivateJSON(servicePath, localServiceDefinition{
+		ID: serviceID, Preset: "command", DeviceID: serviceDeviceFixture, WorkingDirectory: workingDir,
+		Command: []string{"/bin/sh", "-c", `printf 'ok' > "$HIVE_SERVICE_OUTPUT_FILE"; printf x >> "$HIVE_TEST_SIDE_EFFECT"`}, Origin: server.URL,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	auth, err := app.requireAuth()
+	if err != nil {
+		t.Fatal(err)
+	}
+	device, err := readLocalDevice(devicePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	event := serviceEventMessage{
+		Type: "job", JobID: jobID, ServiceID: serviceID, Preset: "command", LeaseToken: "report-retry-lease",
+		InputPresent: false, InputBytes: 0, InputSHA256: hex.EncodeToString(emptyServiceInputSHA256[:]), InputFormat: "bin",
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	firstErr := processPrivateServiceJob(ctx, auth, device, event, app)
+	if firstErr == nil || !isTransientServiceWorkerError(firstErr) {
+		t.Fatalf("temporary report failure = %v, want a transient worker error", firstErr)
+	}
+	if data, err := os.ReadFile(sideEffectPath); err != nil || string(data) != "x" {
+		t.Fatalf("command side effect after first attempt = %q, err=%v", data, err)
+	}
+	event.Type = "resume_running"
+	if err := recoverPrivateServiceJob(ctx, auth, device, event, app); err != nil {
+		t.Fatalf("resume result report: %v", err)
+	}
+	if data, err := os.ReadFile(sideEffectPath); err != nil || string(data) != "x" {
+		t.Fatalf("command was rerun during report reconciliation: side effect=%q err=%v", data, err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(reports) != 3 || reports[0]["action"] != "accepted" || reports[1]["action"] != "succeeded" || reports[2]["action"] != "succeeded" {
+		t.Fatalf("reports = %#v, want accepted + failed succeeded + retried succeeded", reports)
+	}
+}
+
+func TestServiceServeTransientAcceptanceReusesLocalInput(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("test uses a POSIX command")
+	}
+	const (
+		jobID      = "01960000-0000-7000-8000-000000000421"
+		serviceID  = "01960000-0000-7000-8000-000000000422"
+		transferID = "01960000-0000-7000-8000-000000000423"
+	)
+	input := []byte("local input must be reused after acceptance retry")
+	inputSum := sha256.Sum256(input)
+	inputHash := hex.EncodeToString(inputSum[:])
+	sideEffectPath := filepath.Join(t.TempDir(), "command-side-effect")
+	t.Setenv("HIVE_TEST_SIDE_EFFECT", sideEffectPath)
+	var mu sync.Mutex
+	var reports []map[string]any
+	acceptedFailures, succeededFailures := 0, 0
+	transferDials := 0
+	p2pDials := 0
+	done := make(chan struct{})
+	var doneOnce sync.Once
+	app, server := apiTestApp(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/api/services/listen":
+			conn, err := websocket.Accept(w, r, nil)
+			if err != nil {
+				t.Errorf("accept provider connection: %v", err)
+				return
+			}
+			defer conn.Close(websocket.StatusNormalClosure, "test complete")
+			event := serviceEventMessage{
+				Type: "job", JobID: jobID, TransferID: transferID, ServiceID: serviceID, Preset: "command", LeaseToken: "accept-input-lease",
+				InputPresent: true, InputBytes: int64(len(input)), InputSHA256: inputHash, InputFormat: "bin",
+			}
+			encoded, err := json.Marshal(event)
+			if err != nil {
+				t.Errorf("encode job event: %v", err)
+				return
+			}
+			if err := conn.Write(r.Context(), websocket.MessageText, encoded); err != nil {
+				t.Errorf("send job event: %v", err)
+				return
+			}
+			_, _, _ = conn.Read(r.Context())
+		case r.Method == http.MethodGet && r.URL.Path == "/api/service-transfers/"+transferID:
+			if r.URL.Query().Get("transport") == "p2p" {
+				mu.Lock()
+				p2pDials++
+				mu.Unlock()
+				http.NotFound(w, r)
+				return
+			}
+			mu.Lock()
+			transferDials++
+			mu.Unlock()
+			conn, err := websocket.Accept(w, r, nil)
+			if err != nil {
+				t.Errorf("accept transfer connection: %v", err)
+				return
+			}
+			if err := conn.Write(r.Context(), websocket.MessageBinary, input); err != nil {
+				t.Errorf("send transfer input: %v", err)
+				return
+			}
+			_ = conn.Close(websocket.StatusNormalClosure, "input complete")
+		case r.Method == http.MethodPost && r.URL.Path == "/api/service-jobs/"+jobID+"/report":
+			var report map[string]any
+			if err := json.NewDecoder(r.Body).Decode(&report); err != nil {
+				t.Errorf("decode report: %v", err)
+			}
+			mu.Lock()
+			reports = append(reports, report)
+			fail := false
+			if report["action"] == "accepted" && acceptedFailures == 0 {
+				acceptedFailures++
+				fail = true
+			}
+			if report["action"] == "succeeded" && succeededFailures == 0 {
+				succeededFailures++
+				fail = true
+			}
+			mu.Unlock()
+			if fail {
+				writeJSON(w, http.StatusServiceUnavailable, `{"code":"E_UNAVAILABLE","message":"temporary"}`)
+				return
+			}
+			if report["action"] == "succeeded" {
+				doneOnce.Do(func() { close(done) })
+			}
+			writeJSON(w, http.StatusOK, `{"ok":true}`)
+		default:
+			t.Errorf("unexpected request %s %s", r.Method, r.URL.String())
+			http.NotFound(w, r)
+		}
+	}))
+	devicePath, err := privateServiceFile(app, "default", "devices", serviceDeviceFixture)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := writePrivateJSON(devicePath, localServiceDevice{ID: serviceDeviceFixture, Secret: "input-reuse-secret", Origin: server.URL}); err != nil {
+		t.Fatal(err)
+	}
+	servicePath, err := privateServiceFile(app, "default", "services", serviceID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	workingDir := t.TempDir()
+	if resolved, resolveErr := filepath.EvalSymlinks(workingDir); resolveErr == nil {
+		workingDir = resolved
+	}
+	if err := writePrivateJSON(servicePath, localServiceDefinition{
+		ID: serviceID, Preset: "command", DeviceID: serviceDeviceFixture, WorkingDirectory: workingDir,
+		Command: []string{"/bin/sh", "-c", `printf x >> "$HIVE_TEST_SIDE_EFFECT"; cp "$HIVE_SERVICE_INPUT_FILE" "$HIVE_SERVICE_OUTPUT_FILE"`}, Origin: server.URL,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	auth, err := app.requireAuth()
+	if err != nil {
+		t.Fatal(err)
+	}
+	device, err := readLocalDevice(devicePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	serveDone := make(chan error, 1)
+	go func() { serveDone <- servePrivateServices(ctx, auth, device, app) }()
+	select {
+	case <-done:
+	case err := <-serveDone:
+		t.Fatalf("serve exited before completing the input job: %v", err)
+	case <-time.After(10 * time.Second):
+		t.Fatal("timed out waiting for input job completion after acceptance retry")
+	}
+	cancel()
+	if err := <-serveDone; err != nil {
+		t.Fatalf("serve stop: %v", err)
+	}
+	if data, err := os.ReadFile(sideEffectPath); err != nil || string(data) != "x" {
+		t.Fatalf("command side effect = %q, err=%v, want exactly one execution", data, err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if transferDials != 1 {
+		t.Fatalf("input transfer connections=%d, want 1 (reuse local input)", transferDials)
+	}
+	if p2pDials != 1 {
+		t.Fatalf("p2p transfer dials=%d, want 1 (fallback probe)", p2pDials)
+	}
+	if len(reports) != 4 || reports[0]["action"] != "accepted" || reports[1]["action"] != "accepted" || reports[2]["action"] != "succeeded" || reports[3]["action"] != "succeeded" {
+		t.Fatalf("reports = %#v, want accepted + retried accepted + failed succeeded + retried succeeded", reports)
+	}
+	if reports[3]["outputBytes"] != float64(len(input)) || reports[3]["outputSha256"] != inputHash {
+		t.Fatalf("succeeded report output = %#v, want copied input bytes", reports[3])
 	}
 }
 

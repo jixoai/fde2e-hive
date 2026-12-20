@@ -2,12 +2,13 @@ package httpapi
 
 import (
 	"context"
+	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"net/http"
-	"os"
 	"regexp"
 	"strings"
 	"time"
@@ -114,10 +115,60 @@ type signingKeyCustodyMeta struct {
 }
 
 func (s *serviceAPI) signingCustodyKey() ([]byte, error) {
-	if secret := strings.TrimSpace(os.Getenv("HIVE_SIGNING_CUSTODY_KEY")); secret != "" {
-		return endpointcrypto.DeriveKey(secret)
+	if s.signingCustodyKeyErr != nil {
+		return nil, s.signingCustodyKeyErr
 	}
-	return endpointcrypto.DeriveKey(s.cfg.AuthSecret)
+	if len(s.signingCustodyKeys) == 0 {
+		return nil, fmt.Errorf("signing custody encryption key is not configured")
+	}
+	return s.signingCustodyKeys[0], nil
+}
+
+func deriveServiceSigningCustodyKeys(cfg Config) ([][]byte, error) {
+	if len(cfg.ServiceSigningCustodyPreviousKeys) > 0 && strings.TrimSpace(cfg.ServiceSigningCustodyKey) == "" {
+		return nil, fmt.Errorf("HIVE_SIGNING_CUSTODY_PREVIOUS_KEYS requires HIVE_SIGNING_CUSTODY_KEY")
+	}
+	secrets := make([]string, 0, 2+len(cfg.ServiceSigningCustodyPreviousKeys))
+	if key := strings.TrimSpace(cfg.ServiceSigningCustodyKey); key != "" {
+		secrets = append(secrets, key)
+	}
+	for _, key := range cfg.ServiceSigningCustodyPreviousKeys {
+		if key = strings.TrimSpace(key); key != "" {
+			secrets = append(secrets, key)
+		}
+	}
+	if key := strings.TrimSpace(cfg.AuthSecret); key != "" {
+		secrets = append(secrets, key)
+	}
+	keys := make([][]byte, 0, len(secrets))
+	seen := make(map[string]struct{}, len(secrets))
+	for _, secret := range secrets {
+		if _, exists := seen[secret]; exists {
+			continue
+		}
+		key, err := endpointcrypto.DeriveKey(secret)
+		if err != nil {
+			return nil, fmt.Errorf("derive signing custody key: %w", err)
+		}
+		keys = append(keys, key)
+		seen[secret] = struct{}{}
+	}
+	if len(keys) == 0 {
+		return nil, fmt.Errorf("signing custody encryption key is not configured")
+	}
+	return keys, nil
+}
+
+func decryptSigningCustody(keys [][]byte, ciphertext, aad []byte) ([]byte, int, error) {
+	var lastErr error
+	for index, key := range keys {
+		plaintext, err := endpointcrypto.Decrypt(key, ciphertext, aad)
+		if err == nil {
+			return plaintext, index, nil
+		}
+		lastErr = err
+	}
+	return nil, -1, lastErr
 }
 
 func signingKeyCustodyBlobAAD(accountID, groupName, keyID, kind, fingerprint string) []byte {
@@ -411,7 +462,7 @@ func (s *serviceAPI) pullSigningKeyCustody(ctx context.Context, in *serviceSigni
 		var custodySHA *string
 		err := tx.QueryRow(ctx, `SELECT id::text,name,group_name,provider_id::text,kind,fingerprint,fingerprint_algorithm,valid_until,
 			notarization_configured,custody_mode,custody_updated_at,created_at,revoked_at,custody_blob_enc,custody_meta_enc,custody_sha256
-			FROM service_signing_keys WHERE id=$1 AND account_id=$2 AND group_name=$3 AND revoked_at IS NULL FOR SHARE`,
+			FROM service_signing_keys WHERE id=$1 AND account_id=$2 AND group_name=$3 AND revoked_at IS NULL FOR UPDATE`,
 			in.ID, actor.account, actor.group).Scan(
 			&key.ID, &key.Name, &key.Group, &key.ProviderID, &key.Kind, &key.Fingerprint, &key.FingerprintAlgorithm, &key.ValidUntil,
 			&key.NotarizationConfigured, &key.CustodyMode, &key.CustodyUpdatedAt, &key.CreatedAt, &key.RevokedAt, &blobEnc, &metaEnc, &custodySHA)
@@ -421,7 +472,8 @@ func (s *serviceAPI) pullSigningKeyCustody(ctx context.Context, in *serviceSigni
 		if key.CustodyMode != "hive_encrypted" || len(blobEnc) == 0 || custodySHA == nil {
 			return "", notFoundError("该签名密钥未在 Hive 启用加密托管")
 		}
-		blobPlain, err := endpointcrypto.Decrypt(custodyKey, blobEnc, signingKeyCustodyBlobAAD(actor.account, actor.group, key.ID, key.Kind, key.Fingerprint))
+		blobAAD := signingKeyCustodyBlobAAD(actor.account, actor.group, key.ID, key.Kind, key.Fingerprint)
+		blobPlain, blobKeyIndex, err := decryptSigningCustody(s.signingCustodyKeys, blobEnc, blobAAD)
 		if err != nil {
 			return "", apierr.New(http.StatusServiceUnavailable, apierr.CodeUnavailable, "无法解密 Hive 托管的签名密钥材料")
 		}
@@ -430,13 +482,43 @@ func (s *serviceAPI) pullSigningKeyCustody(ctx context.Context, in *serviceSigni
 			return "", apierr.New(http.StatusServiceUnavailable, apierr.CodeUnavailable, "Hive 托管的签名密钥载荷无效")
 		}
 		var meta signingKeyCustodyMeta
+		var metaPlain []byte
+		metaKeyIndex := 0
 		if len(metaEnc) > 0 {
-			metaPlain, err := endpointcrypto.Decrypt(custodyKey, metaEnc, signingKeyCustodyMetaAAD(actor.account, actor.group, key.ID, key.Kind, key.Fingerprint))
+			metaAAD := signingKeyCustodyMetaAAD(actor.account, actor.group, key.ID, key.Kind, key.Fingerprint)
+			var usedKeyIndex int
+			metaPlain, usedKeyIndex, err = decryptSigningCustody(s.signingCustodyKeys, metaEnc, metaAAD)
 			if err != nil {
 				return "", apierr.New(http.StatusServiceUnavailable, apierr.CodeUnavailable, "无法解密 Hive 托管的签名密钥元数据")
 			}
+			metaKeyIndex = usedKeyIndex
 			if err := json.Unmarshal(metaPlain, &meta); err != nil {
 				return "", apierr.New(http.StatusServiceUnavailable, apierr.CodeUnavailable, "Hive 托管的签名密钥元数据无效")
+			}
+		}
+		rawP12, err := base64.StdEncoding.DecodeString(blob.PKCS12Base64)
+		if err != nil || len(rawP12) == 0 || len(rawP12) > serviceSigningCustodyMaxRawBytes {
+			return "", apierr.New(http.StatusServiceUnavailable, apierr.CodeUnavailable, "Hive 托管的 PKCS#12 数据无效")
+		}
+		digest := sha256.Sum256(rawP12)
+		if custodySHA == nil || !hmac.Equal([]byte(hex.EncodeToString(digest[:])), []byte(*custodySHA)) {
+			return "", apierr.New(http.StatusServiceUnavailable, apierr.CodeUnavailable, "Hive 托管的 PKCS#12 摘要不匹配")
+		}
+		if blobKeyIndex > 0 || metaKeyIndex > 0 {
+			newBlob, err := endpointcrypto.Encrypt(custodyKey, blobPlain, blobAAD)
+			if err != nil {
+				return "", err
+			}
+			newMeta := metaEnc
+			if len(metaEnc) > 0 {
+				newMeta, err = endpointcrypto.Encrypt(custodyKey, metaPlain, signingKeyCustodyMetaAAD(actor.account, actor.group, key.ID, key.Kind, key.Fingerprint))
+				if err != nil {
+					return "", err
+				}
+			}
+			if _, err := tx.Exec(ctx, `UPDATE service_signing_keys SET custody_blob_enc=$2,custody_meta_enc=$3,custody_updated_at=now()
+				WHERE id=$1 AND custody_mode='hive_encrypted' AND revoked_at IS NULL`, key.ID, newBlob, newMeta); err != nil {
+				return "", err
 			}
 		}
 		auditMeta["kind"] = key.Kind

@@ -20,6 +20,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/jixoai/fde2e-hive/server/internal/audit"
 	"github.com/jixoai/fde2e-hive/server/internal/db/sqlcgen"
@@ -36,8 +37,8 @@ const (
 	serviceCallbackMaxSecretLen     = 256
 	serviceCallbackMaxAttempts      = 5
 	serviceCallbackRequestTimeout   = 10 * time.Second
-	serviceCallbackBatchSize        = 20
-	serviceCallbackLeaseWindow      = 30 * time.Second
+	serviceCallbackBatchSize        = 1
+	serviceCallbackLeaseWindow      = 60 * time.Second
 	serviceCallbackPollInterval     = 2 * time.Second
 	serviceCallbackDefaultPath      = "/hive-callback"
 	serviceCallbackEventHeaderName  = "service.job.completed"
@@ -404,9 +405,65 @@ func (s *serviceAPI) dispatchPendingCallbacks(ctx context.Context) int {
 func (s *serviceAPI) claimPendingCallbacksBatch(ctx context.Context, limit int) ([]pendingServiceCallback, error) {
 	claimCtx, cancel := context.WithTimeout(ctx, serviceCleanupQueryTimeout)
 	defer cancel()
+	if limit > serviceCallbackBatchSize {
+		limit = serviceCallbackBatchSize
+	}
+	if limit < 1 {
+		limit = 1
+	}
+	err := pgx.BeginFunc(claimCtx, s.pool, func(tx pgx.Tx) error {
+		rows, err := tx.Query(claimCtx, `WITH exhausted AS (
+			SELECT id FROM service_jobs
+			WHERE callback_status='pending' AND callback_attempts >= $1
+			AND callback_next_attempt_at <= now()
+			ORDER BY callback_next_attempt_at,id LIMIT 100 FOR UPDATE SKIP LOCKED
+		), failed AS (
+			UPDATE service_jobs j SET callback_status='failed',
+				callback_last_error='maximum attempts exhausted after interrupted delivery',
+				callback_next_attempt_at=NULL
+			FROM exhausted WHERE j.id=exhausted.id AND j.callback_status='pending'
+			RETURNING j.id::text,j.account_id::text,j.callback_kind,j.callback_url,j.callback_attempts
+		) SELECT id,account_id,callback_kind,callback_url,callback_attempts FROM failed`, serviceCallbackMaxAttempts)
+		if err != nil {
+			return err
+		}
+		// pgx allows only one active statement per connection; drain and close the
+		// cursor before writing the terminal audit rows in the same transaction.
+		type exhaustedCallback struct {
+			jobID, accountID, kind, callbackURL string
+			attempt                             int
+		}
+		exhausted := make([]exhaustedCallback, 0)
+		for rows.Next() {
+			var row exhaustedCallback
+			if err := rows.Scan(&row.jobID, &row.accountID, &row.kind, &row.callbackURL, &row.attempt); err != nil {
+				rows.Close()
+				return err
+			}
+			exhausted = append(exhausted, row)
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		for _, row := range exhausted {
+			meta := map[string]any{"jobId": row.jobID, "callbackKind": row.kind, "status": "failed", "attempt": row.attempt, "urlHost": serviceCallbackURLHost(row.callbackURL), "error": "maximum attempts exhausted after interrupted delivery"}
+			if err := audit.Insert(claimCtx, sqlcgen.New(tx), audit.Event{
+				AccountID: &row.accountID, ActorName: "system:callback", EventType: "service.job.callback",
+				Summary: "异步服务任务回调投递结果", TargetKind: "service", TargetID: &row.jobID, Meta: meta,
+			}); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
 	rows, err := s.pool.Query(claimCtx, `WITH due AS (
 		SELECT j.id FROM service_jobs j
 		WHERE j.callback_status='pending' AND j.callback_url IS NOT NULL
+		AND j.callback_attempts < $3
 		AND (j.callback_next_attempt_at IS NULL OR j.callback_next_attempt_at<=now())
 		ORDER BY j.callback_next_attempt_at NULLS FIRST,j.id
 		LIMIT $1 FOR UPDATE OF j SKIP LOCKED
@@ -414,7 +471,7 @@ func (s *serviceAPI) claimPendingCallbacksBatch(ctx context.Context, limit int) 
 		UPDATE service_jobs j SET
 			callback_attempts=j.callback_attempts+1,
 			callback_next_attempt_at=now()+($2 * interval '1 second')
-		FROM due WHERE j.id=due.id
+		FROM due WHERE j.id=due.id AND j.callback_status='pending' AND j.callback_attempts < $3
 		RETURNING j.id,j.account_id,j.service_id,j.state,j.input_bytes,j.input_hash,j.input_format,j.input_present,
 			j.output_bytes,j.output_hash,j.failure,j.created_at,j.finished_at,
 			j.callback_url,j.callback_kind,COALESCE(j.callback_tunnel_id::text,'') AS callback_tunnel_id,COALESCE(j.callback_event_type,'') AS callback_event_type,
@@ -425,7 +482,7 @@ func (s *serviceAPI) claimPendingCallbacksBatch(ctx context.Context, limit int) 
 		c.output_bytes,c.output_hash,c.failure,c.created_at,c.finished_at,
 		c.callback_url,c.callback_kind,c.callback_tunnel_id,c.callback_event_type,
 		c.callback_headers_enc,c.callback_secret_enc,c.callback_attempts
-	FROM claimed c JOIN private_services p ON p.id=c.service_id`, limit, serviceCallbackLeaseWindow.Seconds())
+	FROM claimed c JOIN private_services p ON p.id=c.service_id`, limit, serviceCallbackLeaseWindow.Seconds(), serviceCallbackMaxAttempts)
 	if err != nil {
 		return nil, err
 	}
@@ -578,22 +635,28 @@ func (s *serviceAPI) recordCallbackOutcome(ctx context.Context, item pendingServ
 	if statusCode > 0 {
 		statusPtr = &statusCode
 	}
-	_ = pgx.BeginFunc(writeCtx, s.pool, func(tx pgx.Tx) error {
+	if err := pgx.BeginFunc(writeCtx, s.pool, func(tx pgx.Tx) error {
+		var tag pgconn.CommandTag
 		if delivered {
-			_, err := tx.Exec(writeCtx, `UPDATE service_jobs SET
+			var err error
+			tag, err = tx.Exec(writeCtx, `UPDATE service_jobs SET
 				callback_status='delivered',callback_last_status=$2,callback_last_error='',
 				callback_delivered_at=now(),callback_next_attempt_at=NULL
-				WHERE id=$1 AND callback_status='pending'`, item.Job.ID, statusPtr)
+				WHERE id=$1 AND callback_status='pending' AND callback_attempts=$3`, item.Job.ID, statusPtr, item.Attempt)
 			if err != nil {
 				return err
 			}
 		} else {
-			_, err := tx.Exec(writeCtx, `UPDATE service_jobs SET
+			var err error
+			tag, err = tx.Exec(writeCtx, `UPDATE service_jobs SET
 				callback_status=$2,callback_last_status=$3,callback_last_error=$4,callback_next_attempt_at=$5
-				WHERE id=$1 AND callback_status='pending'`, item.Job.ID, nextStatus, statusPtr, sanitizeCallbackError(errMsg), nextAttemptAt)
+				WHERE id=$1 AND callback_status='pending' AND callback_attempts=$6`, item.Job.ID, nextStatus, statusPtr, sanitizeCallbackError(errMsg), nextAttemptAt, item.Attempt)
 			if err != nil {
 				return err
 			}
+		}
+		if tag.RowsAffected() != 1 {
+			return nil
 		}
 		if nextStatus == "delivered" || nextStatus == "failed" {
 			accountID := item.AccountID
@@ -622,5 +685,7 @@ func (s *serviceAPI) recordCallbackOutcome(ctx context.Context, item pendingServ
 			})
 		}
 		return nil
-	})
+	}); err != nil && ctx.Err() == nil {
+		s.logger.Warn("private service: record callback outcome", "job_id", item.Job.ID, "attempt", item.Attempt, "error", err)
+	}
 }

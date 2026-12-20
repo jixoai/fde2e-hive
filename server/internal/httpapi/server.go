@@ -46,6 +46,11 @@ type Config struct {
 	// AuthSecret keys the email-code HMAC (AUTH_SECRET). Email codes are
 	// unrecoverable without it, so it never appears in logs or responses.
 	AuthSecret string
+	// ServiceSigningCustodyKey is the active AES-GCM key for signing custody.
+	ServiceSigningCustodyKey string
+	// ServiceSigningCustodyPreviousKeys are decryption-only keys retained while
+	// migrating existing custody ciphertext after key rotation.
+	ServiceSigningCustodyPreviousKeys []string
 	// CookieSecure adds the Secure attribute. Local development over plain
 	// http sets this false; every other environment must keep it true.
 	CookieSecure bool

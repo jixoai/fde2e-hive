@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -23,6 +24,282 @@ import (
 // provider/caller path against the real HTTPAPI and Pion peers. The application
 // data traverses only the Pion DataChannel. Hive receives signaling and matching
 // completion digests.
+func TestPrivateServiceTransferRejectsSessionRevokedBeforeCommit(t *testing.T) {
+	pool := requireSecurityDatabase(t)
+	env := newTestEnv(t, pool, func(cfg *httpapi.Config) { cfg.AuthSecret = strings.Repeat("x", 32) })
+	suffix := randomSuffix(t)
+	password := "transfer revoke " + suffix + " 123"
+	username := "xferrev" + suffix
+	accountID := seedAccount(t, pool, accountSeed{Username: username, Password: password})
+	loginOK(t, env, username, password)
+	nbind := func(name string) (string, string) {
+		res := env.do(t, http.MethodPost, "/api/devices", mustJSON(t, map[string]any{"name": name, "group": "default"}), nil)
+		if res.status != http.StatusOK {
+			t.Fatalf("bind device status=%d body=%s", res.status, res.body)
+		}
+		body := decode(t, res.body)
+		return body["device"].(map[string]any)["id"].(string), body["secret"].(string)
+	}
+	_, providerSecret := nbind("provider-" + suffix)
+	callerID, callerSecret := nbind("caller-" + suffix)
+	serviceRes := env.do(t, http.MethodPost, "/api/services", mustJSON(t, map[string]any{
+		"name": "xferrev-" + suffix, "group": "default", "preset": "command", "allowedDevices": []string{callerID},
+	}), map[string]string{"X-Hive-Device": providerSecret})
+	if serviceRes.status != http.StatusOK {
+		t.Fatalf("register service status=%d body=%s", serviceRes.status, serviceRes.body)
+	}
+	serviceID := decode(t, serviceRes.body)["id"].(string)
+	const emptyHash = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+	providerCtx, providerCancel := context.WithCancel(context.Background())
+	defer providerCancel()
+	providerWS := dialPrivateServiceTestWS(t, providerCtx, env, "/api/services/listen", providerSecret)
+	defer providerWS.CloseNow()
+	jobRes := env.do(t, http.MethodPost, "/api/service-jobs", mustJSON(t, map[string]any{
+		"serviceId": serviceID, "inputPresent": false, "inputBytes": 0, "inputSha256": emptyHash, "inputFormat": "bin",
+	}), map[string]string{"X-Hive-Device": callerSecret})
+	if jobRes.status != http.StatusOK {
+		t.Fatalf("create job status=%d body=%s", jobRes.status, jobRes.body)
+	}
+	jobID := decode(t, jobRes.body)["job"].(map[string]any)["id"].(string)
+	_, evData, err := providerWS.Read(providerCtx)
+	if err != nil {
+		t.Fatalf("read provider event: %v", err)
+	}
+	var ev struct {
+		LeaseToken string `json:"leaseToken"`
+	}
+	if err := json.Unmarshal(evData, &ev); err != nil || ev.LeaseToken == "" {
+		t.Fatalf("provider event=%s err=%v", evData, err)
+	}
+	accepted := env.do(t, http.MethodPost, "/api/service-jobs/"+jobID+"/report", mustJSON(t, map[string]any{
+		"action": "accepted", "inputBytes": 0, "inputSha256": emptyHash, "leaseToken": ev.LeaseToken,
+	}), map[string]string{"X-Hive-Device": providerSecret})
+	if accepted.status != http.StatusOK {
+		t.Fatalf("accept status=%d body=%s", accepted.status, accepted.body)
+	}
+	artifact := bytes.Repeat([]byte("a"), 4101)
+	artifactHash := sha256.Sum256(artifact)
+	succeeded := env.do(t, http.MethodPost, "/api/service-jobs/"+jobID+"/report", mustJSON(t, map[string]any{
+		"action": "succeeded", "inputBytes": 0, "inputSha256": emptyHash,
+		"outputBytes": len(artifact), "outputSha256": hex.EncodeToString(artifactHash[:]), "leaseToken": ev.LeaseToken,
+	}), map[string]string{"X-Hive-Device": providerSecret})
+	if succeeded.status != http.StatusOK {
+		t.Fatalf("report succeeded status=%d body=%s", succeeded.status, succeeded.body)
+	}
+	fetch := env.do(t, http.MethodPost, "/api/service-jobs/"+jobID+"/downloads", "{}", map[string]string{"X-Hive-Device": callerSecret})
+	if fetch.status != http.StatusOK {
+		t.Fatalf("fetch status=%d body=%s", fetch.status, fetch.body)
+	}
+	transferID := decode(t, fetch.body)["downloadTransferId"].(string)
+	_, dlData, err := providerWS.Read(providerCtx)
+	if err != nil || !bytes.Contains(dlData, []byte(`"type":"download"`)) {
+		t.Fatalf("download event=%s err=%v", dlData, err)
+	}
+	providerXfer := dialPrivateServiceTestWS(t, providerCtx, env, "/api/service-transfers/"+url.PathEscape(transferID)+"?side=provider&transport=ws", providerSecret)
+	defer providerXfer.CloseNow()
+	callerXfer := dialPrivateServiceTestWS(t, providerCtx, env, "/api/service-transfers/"+url.PathEscape(transferID)+"?side=caller&transport=ws", callerSecret)
+	defer callerXfer.CloseNow()
+	// First authorized chunk proves the relay passed its initial authorization
+	// check and is actively relaying.
+	if err := providerXfer.Write(providerCtx, websocket.MessageBinary, artifact[:4096]); err != nil {
+		t.Fatalf("write first chunk: %v", err)
+	}
+	readCtx, readCancel := context.WithTimeout(providerCtx, 5*time.Second)
+	_, got, err := callerXfer.Read(readCtx)
+	readCancel()
+	if err != nil || len(got) != 4096 {
+		t.Fatalf("read first chunk len=%d err=%v", len(got), err)
+	}
+	// Hold an uncommitted logout transaction while the relay reaches its final
+	// commit. The commit transaction must block on the locked session row and,
+	// once the delete commits first, observe the revoked identity and reject.
+	revokeTx, err := pool.Begin(providerCtx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = revokeTx.Rollback(providerCtx) }()
+	if _, err := revokeTx.Exec(providerCtx, `DELETE FROM sessions WHERE account_id=$1`, accountID); err != nil {
+		t.Fatal(err)
+	}
+	if err := providerXfer.Write(providerCtx, websocket.MessageBinary, artifact[4096:]); err != nil {
+		t.Fatalf("write final chunk: %v", err)
+	}
+	if err := providerXfer.Close(websocket.StatusNormalClosure, "source complete"); err != nil {
+		t.Fatalf("close source after final chunk: %v", err)
+	}
+	readCtx, readCancel = context.WithTimeout(providerCtx, 5*time.Second)
+	_, _, _ = callerXfer.Read(readCtx)
+	readCancel()
+	time.Sleep(250 * time.Millisecond)
+	var completedEarly bool
+	if err := pool.QueryRow(providerCtx, `SELECT completed_at IS NOT NULL FROM service_transfers WHERE id=$1`, transferID).Scan(&completedEarly); err != nil {
+		t.Fatal(err)
+	}
+	if completedEarly {
+		t.Fatal("transfer committed while the revocation transaction still held the session lock")
+	}
+	if err := revokeTx.Commit(providerCtx); err != nil {
+		t.Fatal(err)
+	}
+	if cnt := countRows(t, pool, `SELECT count(*) FROM sessions WHERE account_id=$1`, accountID); cnt != 0 {
+		t.Fatalf("sessions remaining after logout: %d", cnt)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		var failure string
+		var completed bool
+		var transferred int64
+		if err := pool.QueryRow(providerCtx, `SELECT failure,completed_at IS NOT NULL,transferred_bytes FROM service_transfers WHERE id=$1`, transferID).Scan(&failure, &completed, &transferred); err != nil {
+			t.Fatal(err)
+		}
+		if failure == "unavailable" && !completed {
+			break
+		}
+		if completed {
+			t.Fatal("transfer committed after its session was revoked")
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("revoked transfer was not failed: failure=%q transferred=%d", failure, transferred)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+func TestPrivateServiceP2PRepeatedReadyDoesNotExtendDurationWindow(t *testing.T) {
+	pool := requireSecurityDatabase(t)
+	env := newTestEnv(t, pool, func(cfg *httpapi.Config) { cfg.AuthSecret = strings.Repeat("x", 32) })
+	suffix := randomSuffix(t)
+	password := "p2p ready repeat " + suffix + " 123"
+	username := "p2pread" + suffix
+	seedAccount(t, pool, accountSeed{Username: username, Password: password})
+	loginOK(t, env, username, password)
+	nbind := func(name string) (string, string) {
+		res := env.do(t, http.MethodPost, "/api/devices", mustJSON(t, map[string]any{"name": name, "group": "default"}), nil)
+		if res.status != http.StatusOK {
+			t.Fatalf("bind device status=%d body=%s", res.status, res.body)
+		}
+		body := decode(t, res.body)
+		return body["device"].(map[string]any)["id"].(string), body["secret"].(string)
+	}
+	providerID, providerSecret := nbind("provider-" + suffix)
+	callerID, callerSecret := nbind("caller-" + suffix)
+	serviceRes := env.do(t, http.MethodPost, "/api/services", mustJSON(t, map[string]any{
+		"name": "p2prepeat-" + suffix, "group": "default", "preset": "command", "allowedDevices": []string{callerID},
+	}), map[string]string{"X-Hive-Device": providerSecret})
+	if serviceRes.status != http.StatusOK {
+		t.Fatalf("register service status=%d body=%s", serviceRes.status, serviceRes.body)
+	}
+	serviceID := decode(t, serviceRes.body)["id"].(string)
+	providerCtx, providerCancel := context.WithCancel(context.Background())
+	defer providerCancel()
+	providerWS := dialPrivateServiceTestWS(t, providerCtx, env, "/api/services/listen", providerSecret)
+	defer providerWS.CloseNow()
+	const emptyHash = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+	njobRes := env.do(t, http.MethodPost, "/api/service-jobs", mustJSON(t, map[string]any{
+		"serviceId": serviceID, "inputPresent": false, "inputBytes": 0, "inputSha256": emptyHash, "inputFormat": "bin",
+	}), map[string]string{"X-Hive-Device": callerSecret})
+	if njobRes.status != http.StatusOK {
+		t.Fatalf("create job status=%d body=%s", njobRes.status, njobRes.body)
+	}
+	jobID := decode(t, njobRes.body)["job"].(map[string]any)["id"].(string)
+	_, evData, err := providerWS.Read(providerCtx)
+	if err != nil {
+		t.Fatalf("read provider job event: %v", err)
+	}
+	var ev struct {
+		LeaseToken string `json:"leaseToken"`
+	}
+	if err := json.Unmarshal(evData, &ev); err != nil || ev.LeaseToken == "" {
+		t.Fatalf("provider event=%s err=%v", evData, err)
+	}
+	accepted := env.do(t, http.MethodPost, "/api/service-jobs/"+jobID+"/report", mustJSON(t, map[string]any{
+		"action": "accepted", "inputBytes": 0, "inputSha256": emptyHash, "leaseToken": ev.LeaseToken,
+	}), map[string]string{"X-Hive-Device": providerSecret})
+	if accepted.status != http.StatusOK {
+		t.Fatalf("accept status=%d body=%s", accepted.status, accepted.body)
+	}
+	artifact := []byte("p2p ready repeat output")
+	artifactHash := sha256.Sum256(artifact)
+	succeeded := env.do(t, http.MethodPost, "/api/service-jobs/"+jobID+"/report", mustJSON(t, map[string]any{
+		"action": "succeeded", "inputBytes": 0, "inputSha256": emptyHash,
+		"outputBytes": len(artifact), "outputSha256": hex.EncodeToString(artifactHash[:]), "leaseToken": ev.LeaseToken,
+	}), map[string]string{"X-Hive-Device": providerSecret})
+	if succeeded.status != http.StatusOK {
+		t.Fatalf("report succeeded status=%d body=%s", succeeded.status, succeeded.body)
+	}
+	fetch := env.do(t, http.MethodPost, "/api/service-jobs/"+jobID+"/downloads", "{}", map[string]string{"X-Hive-Device": callerSecret})
+	if fetch.status != http.StatusOK {
+		t.Fatalf("fetch status=%d body=%s", fetch.status, fetch.body)
+	}
+	transferID := decode(t, fetch.body)["downloadTransferId"].(string)
+	_, dlData, err := providerWS.Read(providerCtx)
+	if err != nil {
+		t.Fatalf("read download event: %v", err)
+	}
+	if err := json.Unmarshal(dlData, &ev); err != nil {
+		t.Fatalf("decode download event: %v", err)
+	}
+	providerSignal := dialPrivateServiceTestWS(t, providerCtx, env, "/api/service-transfers/"+url.PathEscape(transferID)+"?side=provider&transport=p2p", providerSecret)
+	defer providerSignal.CloseNow()
+	callerCtx, callerCancel := context.WithCancel(context.Background())
+	defer callerCancel()
+	callerSignal := dialPrivateServiceTestWS(t, callerCtx, env, "/api/service-transfers/"+url.PathEscape(transferID)+"?side=caller&transport=p2p", callerSecret)
+	defer callerSignal.CloseNow()
+	// Both peers must see p2p_config before sending readiness.
+	for _, conn := range []*websocket.Conn{providerSignal, callerSignal} {
+		typ, frame, err := conn.Read(providerCtx)
+		if err != nil || typ != websocket.MessageText || !bytes.Contains(frame, []byte(`"type":"p2p_config"`)) {
+			t.Fatalf("initial P2P frame type=%v frame=%s err=%v", typ, frame, err)
+		}
+	}
+	readyFrame := []byte(`{"type":"p2p_ready"}`)
+	if err := callerSignal.Write(providerCtx, websocket.MessageText, readyFrame); err != nil {
+		t.Fatalf("write caller ready: %v", err)
+	}
+	if _, frame, err := providerSignal.Read(providerCtx); err != nil || !bytes.Equal(frame, readyFrame) {
+		t.Fatalf("relay caller ready frame=%s err=%v", frame, err)
+	}
+	if err := providerSignal.Write(providerCtx, websocket.MessageText, readyFrame); err != nil {
+		t.Fatalf("write provider ready: %v", err)
+	}
+	if _, frame, err := callerSignal.Read(providerCtx); err != nil || !bytes.Equal(frame, readyFrame) {
+		t.Fatalf("relay provider ready frame=%s err=%v", frame, err)
+	}
+	// Repeated ready frames are relayed but must not reset the fixed window.
+	for i := 0; i < 3; i++ {
+		if err := callerSignal.Write(providerCtx, websocket.MessageText, readyFrame); err != nil {
+			t.Fatalf("repeat caller ready %d: %v", i, err)
+		}
+		if _, _, err := providerSignal.Read(providerCtx); err != nil {
+			t.Fatalf("relay repeated caller ready %d: %v", i, err)
+		}
+		if err := providerSignal.Write(providerCtx, websocket.MessageText, readyFrame); err != nil {
+			t.Fatalf("repeat provider ready %d: %v", i, err)
+		}
+		if _, _, err := callerSignal.Read(providerCtx); err != nil {
+			t.Fatalf("relay repeated provider ready %d: %v", i, err)
+		}
+	}
+	// The pair stays usable after repeated ready and can still be completed.
+	completeFrame := []byte(`{"type":"p2p_complete","bytes":` + strconv.Itoa(len(artifact)) + `,"sha256":"` + hex.EncodeToString(artifactHash[:]) + `"}`)
+	if err := callerSignal.Write(providerCtx, websocket.MessageText, completeFrame); err != nil {
+		t.Fatalf("write caller complete: %v", err)
+	}
+	if err := providerSignal.Write(providerCtx, websocket.MessageText, completeFrame); err != nil {
+		t.Fatalf("write provider complete: %v", err)
+	}
+	for _, conn := range []*websocket.Conn{callerSignal, providerSignal} {
+		typ, frame, err := conn.Read(providerCtx)
+		if err != nil || typ != websocket.MessageText || !bytes.Contains(frame, []byte(`"type":"p2p_committed"`)) {
+			t.Fatalf("commit frame type=%v frame=%s err=%v", typ, frame, err)
+		}
+	}
+	if got := countRows(t, pool, `SELECT count(*) FROM service_transfers WHERE id=$1 AND transport='p2p' AND completed_at IS NOT NULL AND failure=''`, transferID); got != 1 {
+		t.Fatalf("completed P2P transfer rows=%d", got)
+	}
+	_ = providerID
+}
+
 func TestPrivateServiceP2PDataChannelThroughHiveSignaling(t *testing.T) {
 	pool := requireSecurityDatabase(t)
 	env := newTestEnv(t, pool, func(cfg *httpapi.Config) { cfg.AuthSecret = strings.Repeat("x", 32) })

@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"hash"
 	"net/http"
@@ -18,7 +19,10 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/jixoai/fde2e-hive/server/internal/apierr"
+	"github.com/jixoai/fde2e-hive/server/internal/session"
 )
+
+var errServiceAuthorizationInvalid = errors.New("service authorization is invalid")
 
 const (
 	serviceWSReadLimit                  = 256 << 10
@@ -61,6 +65,7 @@ type serviceEvent struct {
 type serviceProviderConn struct {
 	device         string
 	credentialHash string
+	auth           session.Snapshot
 	conn           *websocket.Conn
 	leaseOwner     string
 	mu             sync.Mutex
@@ -74,6 +79,26 @@ type serviceTransferKey struct {
 	transport string
 }
 
+// serviceP2PReadyTracker arms the fixed P2P transmission window exactly once,
+// when both peers report ready for the first time. Repeated p2p_ready frames
+// must not extend the quota/transfer lifetime.
+type serviceP2PReadyTracker struct {
+	ready map[string]bool
+	armed bool
+}
+
+func (t *serviceP2PReadyTracker) markReady(side string) bool {
+	if t.ready == nil {
+		t.ready = make(map[string]bool, 2)
+	}
+	t.ready[side] = true
+	if t.armed || !t.ready["caller"] || !t.ready["provider"] {
+		return false
+	}
+	t.armed = true
+	return true
+}
+
 type serviceTransferPair struct {
 	id             string
 	transport      string
@@ -83,6 +108,8 @@ type serviceTransferPair struct {
 	mu             sync.Mutex
 	peers          map[string]*websocket.Conn
 	devices        map[string]struct{}
+	auth           map[string]session.Snapshot
+	credentials    map[string]string
 	ready          chan struct{}
 	done           chan struct{}
 	readyOnce      sync.Once
@@ -343,6 +370,10 @@ func (h *serviceHub) hasActiveTransfer(id string) bool {
 }
 
 func (h *serviceHub) joinTransfer(id, transport, side string, conn *websocket.Conn, jobID, serviceID, leaseTokenHash string, devices ...string) (*serviceTransferPair, bool, error) {
+	return h.joinTransferWithAuth(id, transport, side, conn, jobID, serviceID, leaseTokenHash, session.Snapshot{}, "", devices...)
+}
+
+func (h *serviceHub) joinTransferWithAuth(id, transport, side string, conn *websocket.Conn, jobID, serviceID, leaseTokenHash string, auth session.Snapshot, credentialHash string, devices ...string) (*serviceTransferPair, bool, error) {
 	if transport == "" {
 		transport = "ws"
 	}
@@ -351,7 +382,7 @@ func (h *serviceHub) joinTransfer(id, transport, side string, conn *websocket.Co
 	pair := h.transfers[key]
 	if pair == nil {
 		relayCtx, cancelRelay := context.WithCancel(context.Background())
-		pair = &serviceTransferPair{id: id, transport: transport, peers: make(map[string]*websocket.Conn), devices: make(map[string]struct{}), ready: make(chan struct{}), done: make(chan struct{}), relayCtx: relayCtx, cancelRelay: cancelRelay}
+		pair = &serviceTransferPair{id: id, transport: transport, peers: make(map[string]*websocket.Conn), devices: make(map[string]struct{}), auth: make(map[string]session.Snapshot), credentials: make(map[string]string), ready: make(chan struct{}), done: make(chan struct{}), relayCtx: relayCtx, cancelRelay: cancelRelay}
 		h.transfers[key] = pair
 	}
 	h.mu.Unlock()
@@ -362,6 +393,12 @@ func (h *serviceHub) joinTransfer(id, transport, side string, conn *websocket.Co
 		return nil, false, fmt.Errorf("duplicate %s peer", side)
 	}
 	pair.peers[side] = conn
+	if auth.AccountID != "" {
+		pair.auth[side] = auth
+	}
+	if credentialHash != "" {
+		pair.credentials[side] = credentialHash
+	}
 	pair.jobID = jobID
 	pair.serviceID = serviceID
 	if leaseTokenHash != "" {
@@ -432,6 +469,17 @@ type serviceTransferAccess struct {
 	Expected       int64
 	ExpectedHash   string
 	LeaseTokenHash string
+	// CallerAuth/ProviderAuth and the presented credential hashes are captured
+	// when the pair is joined and re-checked at every authorization interval and
+	// commit. Empty values fail closed for authenticated HTTP paths.
+	CallerAuth             session.Snapshot
+	ProviderAuth           session.Snapshot
+	CallerCredentialHash   string
+	ProviderCredentialHash string
+	// AttemptGeneration identifies this transfer attempt. It is captured at
+	// request time and advanced on each successful pair activation; every
+	// transfer write from a superseded attempt affects zero rows.
+	AttemptGeneration int
 }
 
 type serviceTransferVerifier struct {
@@ -505,13 +553,14 @@ func (s *serviceAPI) listen(ctx context.Context, in *serviceListenEventInput) (*
 	if err != nil {
 		return nil, err
 	}
+	snap, _ := SessionFromContext(ctx)
 	return &serviceWSOutput{Body: func(hctx huma.Context) {
 		req, writer := humachi.Unwrap(hctx)
-		s.listenProvider(hctx.Context(), writer, req, actor, hashSecret(in.DeviceSecret))
+		s.listenProvider(hctx.Context(), writer, req, actor, hashSecret(in.DeviceSecret), snap)
 	}}, nil
 }
 
-func (s *serviceAPI) listenProvider(ctx context.Context, writer http.ResponseWriter, req *http.Request, actor serviceActor, credentialHash string) {
+func (s *serviceAPI) listenProvider(ctx context.Context, writer http.ResponseWriter, req *http.Request, actor serviceActor, credentialHash string, auth session.Snapshot) {
 	conn, err := websocket.Accept(writer, req, nil)
 	if err != nil {
 		return
@@ -523,7 +572,12 @@ func (s *serviceAPI) listenProvider(ctx context.Context, writer http.ResponseWri
 		_ = conn.Close(websocket.StatusInternalError, "could not create execution lease owner")
 		return
 	}
-	provider := &serviceProviderConn{device: actor.device, credentialHash: credentialHash, conn: conn, leaseOwner: leaseOwner, leaseTokens: make(map[string]string)}
+	provider := &serviceProviderConn{device: actor.device, credentialHash: credentialHash, auth: auth, conn: conn, leaseOwner: leaseOwner, leaseTokens: make(map[string]string)}
+	if err := s.serviceAuthValid(ctx, provider.auth, serviceManage); err != nil {
+		s.logger.Warn("private service: provider registration rejected", "device_id", actor.device, "error", err)
+		_ = conn.Close(websocket.StatusPolicyViolation, "Hive identity is no longer authorized")
+		return
+	}
 	if err := s.registerServiceProvider(ctx, provider); err != nil {
 		s.logger.Warn("private service: provider registration rejected", "device_id", actor.device, "error", err)
 		_ = conn.Close(websocket.StatusPolicyViolation, "provider device is no longer authorized")
@@ -538,7 +592,7 @@ func (s *serviceAPI) listenProvider(ctx context.Context, writer http.ResponseWri
 	if err := s.publishPendingDownloads(ctx, provider); err != nil {
 		s.logger.Warn("private service: replay pending downloads", "error", err)
 	}
-	ticker := time.NewTicker(30 * time.Second)
+	ticker := time.NewTicker(serviceWSAuthInterval)
 	defer ticker.Stop()
 	downloadTicker := time.NewTicker(serviceDownloadPollInterval)
 	defer downloadTicker.Stop()
@@ -573,7 +627,10 @@ func (s *serviceAPI) listenProvider(ctx context.Context, writer http.ResponseWri
 				return
 			}
 			if err := s.renewServiceLeases(ctx, provider); err != nil {
-				s.logger.Warn("private service: renew execution leases", "error", err)
+				if errors.Is(err, errServiceAuthorizationInvalid) {
+					s.failProviderJobs(ctx, provider, "unavailable")
+				}
+				s.logger.Warn("private service: renew execution leases", "device_id", actor.device, "error", err)
 				return
 			}
 			if err := s.publishPendingJobs(ctx, provider); err != nil {
@@ -608,6 +665,9 @@ func (s *serviceAPI) registerServiceProvider(ctx context.Context, provider *serv
 const serviceExecutionLeaseDuration = 90 * time.Second
 
 func (s *serviceAPI) publishPendingJobs(ctx context.Context, provider *serviceProviderConn) error {
+	if err := s.providerStillAuthorized(ctx, provider); err != nil {
+		return err
+	}
 	if err := s.expireJobs(ctx); err != nil {
 		return err
 	}
@@ -648,6 +708,11 @@ func (s *serviceAPI) claimAndPublishJob(ctx context.Context, provider *servicePr
 	defer provider.claimMu.Unlock()
 	if !provider.hasLeaseCapacity() {
 		return false, nil
+	}
+	// Revalidate immediately before a task leaves Hive. A provider may have
+	// been admitted before its PAT/session or device credential was revoked.
+	if err := s.providerStillAuthorized(ctx, provider); err != nil {
+		return false, err
 	}
 	event, claimed, err := s.claimProviderJob(ctx, provider, jobID)
 	if err != nil || !claimed {
@@ -817,6 +882,83 @@ func (s *serviceAPI) claimProviderJob(ctx context.Context, provider *serviceProv
 	return &event, true, nil
 }
 
+// serviceIdentityQuerier lets the same authorization checks run against the
+// pool (short-lived requests) and inside a transaction (transfer commit).
+type serviceIdentityQuerier interface {
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+}
+
+func invalidServiceAuthorization(format string, args ...any) error {
+	return fmt.Errorf("%w: %s", errServiceAuthorizationInvalid, fmt.Sprintf(format, args...))
+}
+
+// validateServiceAuth re-resolves the Hive-side identity captured when a
+// long-lived service connection was admitted. Invalid credentials return an
+// error wrapping errServiceAuthorizationInvalid; database/context failures are
+// returned unchanged so callers do not mistake a dependency outage for a
+// revocation. When lock is true the identity and account rows are locked FOR
+// SHARE, serializing the caller with logout/revoke/ban transactions.
+func validateServiceAuth(ctx context.Context, q serviceIdentityQuerier, auth session.Snapshot, scope string, lock bool) error {
+	if auth.TokenHash == "" || auth.AccountID == "" {
+		return invalidServiceAuthorization("missing Hive identity snapshot")
+	}
+	if auth.Machine() {
+		query := `SELECT t.account_id::text,a.status,t.scopes
+			FROM api_tokens t JOIN accounts a ON a.id=t.account_id
+			WHERE t.token_hash=$1 AND t.revoked_at IS NULL
+			AND (t.expires_at IS NULL OR t.expires_at>now())`
+		if lock {
+			query += ` FOR SHARE OF t,a`
+		}
+		var accountID, status string
+		var scopes []string
+		err := q.QueryRow(ctx, query, auth.TokenHash).Scan(&accountID, &status, &scopes)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return invalidServiceAuthorization("Hive PAT revoked or expired")
+		}
+		if err != nil {
+			return fmt.Errorf("query Hive PAT identity: %w", err)
+		}
+		if accountID != auth.AccountID {
+			return invalidServiceAuthorization("Hive PAT account changed")
+		}
+		if status == "banned" {
+			return invalidServiceAuthorization("Hive account is banned")
+		}
+		if scope != "" {
+			for _, got := range scopes {
+				if got == scope {
+					return nil
+				}
+			}
+			return invalidServiceAuthorization("Hive PAT missing %s scope", scope)
+		}
+		return nil
+	}
+	query := `SELECT s.account_id::text,a.status
+		FROM sessions s JOIN accounts a ON a.id=s.account_id
+		WHERE s.token_hash=$1 AND s.expires_at>now()`
+	if lock {
+		query += ` FOR SHARE OF s,a`
+	}
+	var accountID, status string
+	err := q.QueryRow(ctx, query, auth.TokenHash).Scan(&accountID, &status)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return invalidServiceAuthorization("Hive session logged out or expired")
+	}
+	if err != nil {
+		return fmt.Errorf("query Hive session identity: %w", err)
+	}
+	if accountID != auth.AccountID || status == "banned" {
+		return invalidServiceAuthorization("Hive session identity is no longer valid")
+	}
+	return nil
+}
+
+func (s *serviceAPI) serviceAuthValid(ctx context.Context, auth session.Snapshot, scope string) error {
+	return validateServiceAuth(ctx, s.pool, auth, scope, false)
+}
+
 func (s *serviceAPI) providerCredentialValid(ctx context.Context, provider *serviceProviderConn) (bool, error) {
 	var valid bool
 	err := s.pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM service_devices
@@ -827,15 +969,45 @@ func (s *serviceAPI) providerCredentialValid(ctx context.Context, provider *serv
 	return valid, err
 }
 
-func (s *serviceAPI) renewServiceLeases(ctx context.Context, provider *serviceProviderConn) error {
+func (s *serviceAPI) providerStillAuthorized(ctx context.Context, provider *serviceProviderConn) error {
+	if err := s.serviceAuthValid(ctx, provider.auth, serviceManage); err != nil {
+		return err
+	}
 	valid, err := s.providerCredentialValid(ctx, provider)
 	if err != nil {
 		return err
 	}
 	if !valid {
-		return fmt.Errorf("provider device was revoked or its credential expired")
+		return invalidServiceAuthorization("provider device revoked or credential expired")
 	}
-	_, err = s.pool.Exec(ctx, `UPDATE service_jobs j SET execution_lease_expires_at=now()+($3 * interval '1 second')
+	return nil
+}
+
+// failProviderJobs terminates every unfinished job owned by this provider
+// connection. It is used when Hive-side identity revalidation fails: jobs that
+// can no longer finish must fail and arm their configured terminal callbacks
+// instead of waiting for an unrelated lease expiry.
+func (s *serviceAPI) failProviderJobs(ctx context.Context, provider *serviceProviderConn, failure string) int {
+	tag, err := s.pool.Exec(ctx, `UPDATE service_jobs SET state='failed',failure=$2,finished_at=now(),
+		execution_lease_hash=NULL,execution_lease_owner_hash=NULL,execution_lease_expires_at=NULL,
+		callback_status=CASE WHEN callback_status='armed' THEN 'pending' ELSE callback_status END,
+		callback_next_attempt_at=CASE WHEN callback_status='armed' THEN now() ELSE callback_next_attempt_at END
+		WHERE execution_lease_owner_hash=$1 AND finished_at IS NULL`, hashServiceLeaseToken(provider.leaseOwner), failure)
+	if err != nil {
+		s.logger.Warn("private service: fail revoked provider jobs", "device_id", provider.device, "error", err)
+		return 0
+	}
+	if tag.RowsAffected() > 0 {
+		s.notifyCallbackDispatch()
+	}
+	return int(tag.RowsAffected())
+}
+
+func (s *serviceAPI) renewServiceLeases(ctx context.Context, provider *serviceProviderConn) error {
+	if err := s.providerStillAuthorized(ctx, provider); err != nil {
+		return err
+	}
+	_, err := s.pool.Exec(ctx, `UPDATE service_jobs j SET execution_lease_expires_at=now()+($3 * interval '1 second')
 		WHERE j.execution_lease_owner_hash=$1 AND j.execution_lease_expires_at>now()
 		AND j.state IN ('uploading','running') AND j.finished_at IS NULL AND j.expires_at>now()
 		AND EXISTS(SELECT 1 FROM private_services p JOIN service_devices d ON d.id=p.provider_id
@@ -877,6 +1049,9 @@ func (s *serviceAPI) renewServiceLeases(ctx context.Context, provider *servicePr
 }
 
 func (s *serviceAPI) publishPendingDownloads(ctx context.Context, provider *serviceProviderConn) error {
+	if err := s.providerStillAuthorized(ctx, provider); err != nil {
+		return err
+	}
 	rows, err := s.pool.Query(ctx, `WITH due AS (
 		SELECT t.id,t.job_id
 		FROM service_transfers t JOIN service_jobs j ON j.id=t.job_id
@@ -930,7 +1105,8 @@ func (s *serviceAPI) transfer(ctx context.Context, in *serviceTransferInput) (*s
 	var access serviceTransferAccess
 	err = s.pool.QueryRow(ctx, `SELECT j.id::text,p.id::text,t.direction,
 		CASE WHEN t.direction='download' THEN t.requester_id::text ELSE j.caller_id::text END,p.provider_id::text,
-		t.expected_bytes,CASE WHEN t.direction='upload' THEN j.input_hash ELSE j.output_hash END
+		t.expected_bytes,CASE WHEN t.direction='upload' THEN j.input_hash ELSE j.output_hash END,
+		t.attempt_generation
 		FROM service_transfers t JOIN service_jobs j ON j.id=t.job_id
 		JOIN private_services p ON p.id=j.service_id
 		JOIN service_devices d ON d.id=$2 AND d.revoked_at IS NULL
@@ -944,7 +1120,7 @@ func (s *serviceAPI) transfer(ctx context.Context, in *serviceTransferInput) (*s
 				AND (d.id::text=ANY(p.allowed_devices) OR p.provider_id=d.id)))))
 		AND t.completed_at IS NULL AND (t.failure='' OR ($4='ws' AND t.failure IN ('peer_timeout','p2p_timeout','signaling_disconnected','invalid_signal','unsupported_signal'))) AND j.expires_at>now()
 		FOR SHARE OF t,j,p,d,provider_device`, in.ID, actor.device, in.Side, in.Transport).Scan(
-		&access.JobID, &access.ServiceID, &access.Direction, &access.CallerID, &access.ProviderID, &access.Expected, &access.ExpectedHash)
+		&access.JobID, &access.ServiceID, &access.Direction, &access.CallerID, &access.ProviderID, &access.Expected, &access.ExpectedHash, &access.AttemptGeneration)
 	if err != nil {
 		if isNoRows(err) {
 			return nil, notFoundError("传输不存在、已结束或无权访问")
@@ -980,14 +1156,15 @@ func (s *serviceAPI) transfer(ctx context.Context, in *serviceTransferInput) (*s
 	if !s.hub.reserveTransfer(in.ID, actor.account) {
 		return nil, apierr.New(http.StatusTooManyRequests, apierr.CodeRateLimited, "当前设备服务传输连接数已达上限，请稍后重试")
 	}
+	snap, _ := SessionFromContext(ctx)
 	return &serviceWSOutput{Body: func(hctx huma.Context) {
 		defer s.hub.releaseTransfer(in.ID, actor.account)
 		req, writer := humachi.Unwrap(hctx)
-		s.openTransfer(hctx.Context(), writer, req, in.ID, in.Side, in.Transport, access)
+		s.openTransfer(hctx.Context(), writer, req, in.ID, in.Side, in.Transport, access, snap, hashSecret(in.DeviceSecret))
 	}}, nil
 }
 
-func (s *serviceAPI) openTransfer(ctx context.Context, writer http.ResponseWriter, req *http.Request, transferID, side, transport string, access serviceTransferAccess) {
+func (s *serviceAPI) openTransfer(ctx context.Context, writer http.ResponseWriter, req *http.Request, transferID, side, transport string, access serviceTransferAccess, auth session.Snapshot, credentialHash string) {
 	conn, err := websocket.Accept(writer, req, nil)
 	if err != nil {
 		return
@@ -1001,13 +1178,18 @@ func (s *serviceAPI) openTransfer(ctx context.Context, writer http.ResponseWrite
 	if side == "provider" && access.Direction == "upload" {
 		leaseTokenHash = access.LeaseTokenHash
 	}
-	pair, _, err := s.hub.joinTransfer(transferID, transport, side, conn, access.JobID, access.ServiceID, leaseTokenHash, access.CallerID, access.ProviderID)
+	pair, _, err := s.hub.joinTransferWithAuth(transferID, transport, side, conn, access.JobID, access.ServiceID, leaseTokenHash, auth, credentialHash, access.CallerID, access.ProviderID)
 	if err != nil {
 		_ = conn.Close(websocket.StatusPolicyViolation, "duplicate peer")
 		return
 	}
 	defer s.hub.leaveTransfer(pair)
-	if !s.serviceTransferPeersAuthorizedForMode(ctx, transferID, access, transport == "ws", side == "provider") {
+	pair.mu.Lock()
+	access.CallerAuth, access.ProviderAuth = pair.auth["caller"], pair.auth["provider"]
+	access.CallerCredentialHash, access.ProviderCredentialHash = pair.credentials["caller"], pair.credentials["provider"]
+	pair.mu.Unlock()
+	authorized, authErr := s.serviceTransferPeersAuthorizedForMode(ctx, transferID, access, transport == "ws", side == "provider", false)
+	if authErr != nil || !authorized {
 		s.hub.leaveTransfer(pair)
 		_ = conn.Close(websocket.StatusPolicyViolation, "transfer is no longer authorized")
 		return
@@ -1018,9 +1200,21 @@ func (s *serviceAPI) openTransfer(ctx context.Context, writer http.ResponseWrite
 	case <-pair.ready:
 		pair.mu.Lock()
 		access.LeaseTokenHash = pair.leaseTokenHash
+		access.CallerAuth, access.ProviderAuth = pair.auth["caller"], pair.auth["provider"]
+		access.CallerCredentialHash, access.ProviderCredentialHash = pair.credentials["caller"], pair.credentials["provider"]
 		pair.mu.Unlock()
 		pair.relayOnce.Do(func() {
-			if !s.activatePairedTransfer(ctx, transferID, transport, access) {
+			activated, activateErr := s.activatePairedTransfer(ctx, transferID, transport, &access)
+			if activateErr != nil {
+				// Dependency failure: close this pair without writing a terminal
+				// failure so lease/republish recovery can take over.
+				s.hub.leaveTransfer(pair)
+				for _, peer := range pair.snapshotPeers() {
+					_ = peer.CloseNow()
+				}
+				return
+			}
+			if !activated {
 				if transport != "p2p" || !s.serviceTransferHasRecoverableP2PFailure(ctx, transferID, access) {
 					s.failTransfer(ctx, transferID, access, 0, "unavailable")
 				}
@@ -1042,7 +1236,7 @@ func (s *serviceAPI) openTransfer(ctx context.Context, writer http.ResponseWrite
 		if transport == "p2p" {
 			writeCtx, writeCancel := context.WithTimeout(context.Background(), serviceWSWriteTimeout)
 			_, _ = s.pool.Exec(writeCtx, `UPDATE service_transfers SET transport=NULL,started_at=NULL,failure='peer_timeout'
-				WHERE id=$1 AND completed_at IS NULL AND (failure='' OR failure IN ('peer_timeout','p2p_timeout','signaling_disconnected','invalid_signal','unsupported_signal'))`, transferID)
+				WHERE id=$1 AND completed_at IS NULL AND attempt_generation=$2 AND (failure='' OR failure IN ('peer_timeout','p2p_timeout','signaling_disconnected','invalid_signal','unsupported_signal'))`, transferID, access.AttemptGeneration)
 			_ = conn.Write(writeCtx, websocket.MessageText, []byte(`{"type":"p2p_fallback","reason":"peer_timeout"}`))
 			writeCancel()
 			s.hub.leaveTransfer(pair)
@@ -1050,7 +1244,7 @@ func (s *serviceAPI) openTransfer(ctx context.Context, writer http.ResponseWrite
 		} else {
 			writeCtx, writeCancel := context.WithTimeout(context.Background(), serviceWSWriteTimeout)
 			_, _ = s.pool.Exec(writeCtx, `UPDATE service_transfers SET transport=NULL,started_at=NULL,failure='peer_timeout'
-				WHERE id=$1 AND completed_at IS NULL AND (failure='' OR failure IN ('peer_timeout','p2p_timeout','signaling_disconnected','invalid_signal','unsupported_signal'))`, transferID)
+				WHERE id=$1 AND completed_at IS NULL AND attempt_generation=$2 AND (failure='' OR failure IN ('peer_timeout','p2p_timeout','signaling_disconnected','invalid_signal','unsupported_signal'))`, transferID, access.AttemptGeneration)
 			_ = conn.Write(writeCtx, websocket.MessageText, []byte(`{"type":"error","failure":"peer_timeout"}`))
 			writeCancel()
 			_ = conn.Close(websocket.StatusPolicyViolation, "peer did not connect")
@@ -1065,7 +1259,7 @@ func (s *serviceAPI) openTransfer(ctx context.Context, writer http.ResponseWrite
 	}
 }
 
-func (s *serviceAPI) activatePairedTransfer(ctx context.Context, transferID, transport string, access serviceTransferAccess) bool {
+func (s *serviceAPI) activatePairedTransfer(ctx context.Context, transferID, transport string, access *serviceTransferAccess) (bool, error) {
 	activated := false
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		if err := lockServiceDevices(ctx, tx, access.CallerID, access.ProviderID); err != nil {
@@ -1097,18 +1291,27 @@ func (s *serviceAPI) activatePairedTransfer(ctx context.Context, transferID, tra
 		if err != nil {
 			return err
 		}
-		tag, err := tx.Exec(ctx, `UPDATE service_transfers SET transport=$2,started_at=COALESCE(started_at,now()),failure='' WHERE id=$1 AND completed_at IS NULL`, transferID, transport)
+		var generation int
+		err = tx.QueryRow(ctx, `UPDATE service_transfers SET transport=$2,started_at=COALESCE(started_at,now()),failure='',attempt_generation=attempt_generation+1
+			WHERE id=$1 AND completed_at IS NULL RETURNING attempt_generation`, transferID, transport).Scan(&generation)
+		if isNoRows(err) {
+			return nil
+		}
 		if err != nil {
 			return err
 		}
-		activated = tag.RowsAffected() == 1
+		access.AttemptGeneration = generation
+		activated = true
 		return nil
 	})
-	return err == nil && activated
+	if err != nil {
+		return false, err
+	}
+	return activated, nil
 }
 
-func (s *serviceAPI) transferStillAuthorized(ctx context.Context, transferID string, access serviceTransferAccess) bool {
-	return s.serviceTransferPeersAuthorizedForMode(ctx, transferID, access, false, true)
+func (s *serviceAPI) transferStillAuthorized(ctx context.Context, transferID string, access serviceTransferAccess) (bool, error) {
+	return s.serviceTransferPeersAuthorizedForMode(ctx, transferID, access, false, true, true)
 }
 
 func (s *serviceAPI) serviceTransferHasRecoverableP2PFailure(ctx context.Context, transferID string, access serviceTransferAccess) bool {
@@ -1131,22 +1334,90 @@ func (s *serviceAPI) serviceTransferHasRecoverableP2PFailure(ctx context.Context
 	return err == nil && recoverable
 }
 
+// lockServiceTransferIdentityTx locks and verifies both transfer peers' Hive
+// identities and device credentials inside the caller's transaction. Identity
+// rows are locked before device rows so revocation transactions (logout, PAT
+// revoke, account ban, device rotate/revoke) serialize with the commit.
+func (s *serviceAPI) lockServiceTransferIdentityTx(ctx context.Context, tx pgx.Tx, access serviceTransferAccess, requireBoth bool) error {
+	if access.CallerAuth.TokenHash != "" {
+		if err := validateServiceAuth(ctx, tx, access.CallerAuth, serviceUse, true); err != nil {
+			return err
+		}
+	} else if requireBoth {
+		return invalidServiceAuthorization("caller auth snapshot missing")
+	}
+	if access.ProviderAuth.TokenHash != "" {
+		if err := validateServiceAuth(ctx, tx, access.ProviderAuth, serviceManage, true); err != nil {
+			return err
+		}
+	} else if requireBoth {
+		return invalidServiceAuthorization("provider auth snapshot missing")
+	}
+	if requireBoth && (access.CallerCredentialHash == "" || access.ProviderCredentialHash == "") {
+		return invalidServiceAuthorization("transfer credential hash missing")
+	}
+	type deviceCheck struct {
+		id     string
+		hashes []string
+	}
+	checks := make([]deviceCheck, 0, 2)
+	add := func(id, hash string) {
+		if id == "" {
+			return
+		}
+		for i := range checks {
+			if checks[i].id == id {
+				if hash != "" {
+					checks[i].hashes = append(checks[i].hashes, hash)
+				}
+				return
+			}
+		}
+		check := deviceCheck{id: id}
+		if hash != "" {
+			check.hashes = append(check.hashes, hash)
+		}
+		checks = append(checks, check)
+	}
+	add(access.CallerID, access.CallerCredentialHash)
+	add(access.ProviderID, access.ProviderCredentialHash)
+	if len(checks) == 0 {
+		return invalidServiceAuthorization("transfer devices missing")
+	}
+	sort.Slice(checks, func(i, j int) bool { return checks[i].id < checks[j].id })
+	for _, check := range checks {
+		var secretHash string
+		var secretExpiresAt time.Time
+		var previousHash *string
+		var previousExpiresAt *time.Time
+		var now time.Time
+		err := tx.QueryRow(ctx, `SELECT secret_hash,secret_expires_at,previous_secret_hash,previous_secret_expires_at,now()
+			FROM service_devices WHERE id=$1 AND revoked_at IS NULL FOR SHARE`, check.id).Scan(
+			&secretHash, &secretExpiresAt, &previousHash, &previousExpiresAt, &now)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return invalidServiceAuthorization("transfer device revoked or missing")
+		}
+		if err != nil {
+			return fmt.Errorf("lock transfer device: %w", err)
+		}
+		for _, hash := range check.hashes {
+			valid := (hash == secretHash && secretExpiresAt.After(now)) ||
+				(previousHash != nil && hash == *previousHash && previousExpiresAt != nil && previousExpiresAt.After(now))
+			if !valid {
+				return invalidServiceAuthorization("transfer device credential expired or mismatched")
+			}
+		}
+	}
+	return nil
+}
+
 func (s *serviceAPI) completeServiceTransfer(ctx context.Context, transferID string, access serviceTransferAccess, transport string, bytes int64) (bool, error) {
 	completed := false
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		deviceIDs := []string{access.CallerID, access.ProviderID}
-		sort.Strings(deviceIDs)
-		for i, id := range deviceIDs {
-			if i > 0 && id == deviceIDs[i-1] {
-				continue
-			}
-			var lockedID string
-			if err := tx.QueryRow(ctx, `SELECT id::text FROM service_devices WHERE id=$1 AND revoked_at IS NULL FOR SHARE`, id).Scan(&lockedID); err != nil {
-				if isNoRows(err) {
-					return nil
-				}
-				return err
-			}
+		// The final authorization decision belongs to this transaction; a
+		// revocation committed before this lock is acquired must win.
+		if err := s.lockServiceTransferIdentityTx(ctx, tx, access, true); err != nil {
+			return err
 		}
 		var lockedService string
 		if err := tx.QueryRow(ctx, `SELECT id::text FROM private_services WHERE id=$1 AND provider_id=$2 AND removed_at IS NULL FOR SHARE`, access.ServiceID, access.ProviderID).Scan(&lockedService); err != nil {
@@ -1160,12 +1431,12 @@ func (s *serviceAPI) completeServiceTransfer(ctx context.Context, transferID str
 			JOIN service_jobs j ON j.id=t.job_id
 			WHERE t.id=$1 AND j.id=$2 AND j.service_id=$3
 			AND ((t.direction='upload' AND j.caller_id=$4) OR (t.direction='download' AND t.requester_id=$4))
-			AND t.direction=$5 AND t.expected_bytes=$6 AND t.completed_at IS NULL AND t.failure='' AND j.expires_at>now()
+			AND t.direction=$5 AND t.expected_bytes=$6 AND t.completed_at IS NULL AND t.failure='' AND t.attempt_generation=$8 AND j.expires_at>now()
 			AND (t.direction<>'upload' OR ($7<>'' AND EXISTS(SELECT 1 FROM service_jobs leased WHERE leased.id=j.id
 				AND leased.execution_lease_hash=$7 AND leased.execution_lease_expires_at>now()
 				AND leased.finished_at IS NULL AND leased.state='uploading')))
 			AND ((t.direction='upload' AND j.state='uploading') OR (t.direction='download' AND j.state='succeeded'))
-			FOR UPDATE OF t,j`, transferID, access.JobID, access.ServiceID, access.CallerID, access.Direction, bytes, access.LeaseTokenHash).Scan(&lockedTransfer); err != nil {
+			FOR UPDATE OF t,j`, transferID, access.JobID, access.ServiceID, access.CallerID, access.Direction, bytes, access.LeaseTokenHash, access.AttemptGeneration).Scan(&lockedTransfer); err != nil {
 			if isNoRows(err) {
 				return nil
 			}
@@ -1174,23 +1445,31 @@ func (s *serviceAPI) completeServiceTransfer(ctx context.Context, transferID str
 		commandTag, err := tx.Exec(ctx, `UPDATE service_transfers SET transport=$2,
 			relayed_bytes=CASE WHEN $2='p2p' THEN 0 ELSE $3 END,
 			transferred_bytes=$3,completed_at=now(),failure=''
-			WHERE id=$1 AND completed_at IS NULL`, transferID, transport, bytes)
+			WHERE id=$1 AND completed_at IS NULL AND attempt_generation=$4`, transferID, transport, bytes, access.AttemptGeneration)
 		if err != nil {
 			return err
 		}
 		completed = commandTag.RowsAffected() == 1
 		return nil
 	})
-	return completed, err
+	if errors.Is(err, errServiceAuthorizationInvalid) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return completed, nil
 }
 
-func (s *serviceAPI) serviceTransferPeersAuthorizedForMode(ctx context.Context, transferID string, access serviceTransferAccess, allowRecoverableFailure, requireUploadLease bool) bool {
+func (s *serviceAPI) serviceTransferPeersAuthorizedForMode(ctx context.Context, transferID string, access serviceTransferAccess, allowRecoverableFailure, requireUploadLease, requireBothAuth bool) (bool, error) {
+	// Re-resolve both Hive identities before trusting the transfer row. The
+	// device hashes below bind each side to the exact credential presented at
+	// join time, so an expired rotation overlap also stops the transfer. Before
+	// the second peer joins, only the side that just connected has an identity;
+	// the relay interval and commit points pass requireBothAuth=true.
 	var authorized bool
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		if err := lockServiceDevices(ctx, tx, access.CallerID, access.ProviderID); err != nil {
-			if isNoRows(err) {
-				return nil
-			}
+		if err := s.lockServiceTransferIdentityTx(ctx, tx, access, requireBothAuth); err != nil {
 			return err
 		}
 		var transfer string
@@ -1201,15 +1480,19 @@ func (s *serviceAPI) serviceTransferPeersAuthorizedForMode(ctx context.Context, 
 		JOIN service_devices provider ON provider.id=p.provider_id
 		WHERE t.id=$1 AND j.id=$2 AND caller.id=$3 AND p.provider_id=$4 AND p.id=$5
 		AND caller.account_id=j.account_id AND caller.group_name=j.group_name AND caller.revoked_at IS NULL
+		AND ($9='' OR (caller.secret_hash=$9 AND caller.secret_expires_at>now())
+			OR (caller.previous_secret_hash=$9 AND caller.previous_secret_expires_at>now()))
 		AND (t.direction='upload' OR caller.id::text=ANY(p.allowed_devices) OR p.provider_id=caller.id)
 		AND provider.revoked_at IS NULL AND p.removed_at IS NULL
-		AND j.expires_at>now() AND t.completed_at IS NULL
+		AND ($10='' OR (provider.secret_hash=$10 AND provider.secret_expires_at>now())
+			OR (provider.previous_secret_hash=$10 AND provider.previous_secret_expires_at>now()))
+		AND j.expires_at>now() AND t.completed_at IS NULL AND (NOT $12 OR t.attempt_generation=$11)
 		AND (t.failure='' OR ($7 AND t.failure IN ('peer_timeout','p2p_timeout','signaling_disconnected','invalid_signal','unsupported_signal')))
 		AND ((NOT $8 AND $6='') OR t.direction<>'upload' OR ($6<>'' AND EXISTS(SELECT 1 FROM service_jobs leased WHERE leased.id=j.id
 			AND leased.execution_lease_hash=$6 AND leased.execution_lease_expires_at>now()
 			AND leased.finished_at IS NULL AND leased.state='uploading')))
 		AND ((t.direction='upload' AND j.state='uploading') OR (t.direction='download' AND j.state='succeeded'))
-		FOR SHARE OF t,j,p,caller,provider`, transferID, access.JobID, access.CallerID, access.ProviderID, access.ServiceID, access.LeaseTokenHash, allowRecoverableFailure, requireUploadLease).Scan(&transfer)
+		FOR SHARE OF t,j,p,caller,provider`, transferID, access.JobID, access.CallerID, access.ProviderID, access.ServiceID, access.LeaseTokenHash, allowRecoverableFailure, requireUploadLease, access.CallerCredentialHash, access.ProviderCredentialHash, access.AttemptGeneration, requireBothAuth).Scan(&transfer)
 		if isNoRows(err) {
 			return nil
 		}
@@ -1219,7 +1502,13 @@ func (s *serviceAPI) serviceTransferPeersAuthorizedForMode(ctx context.Context, 
 		authorized = true
 		return nil
 	})
-	return err == nil && authorized
+	if errors.Is(err, errServiceAuthorizationInvalid) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return authorized, nil
 }
 
 func (s *serviceAPI) relayTransfer(ctx context.Context, transferID string, pair *serviceTransferPair, access serviceTransferAccess) {
@@ -1237,7 +1526,14 @@ func (s *serviceAPI) relayTransfer(ctx context.Context, transferID string, pair 
 	lastAuthorized := time.Time{}
 	for {
 		if lastAuthorized.IsZero() || time.Since(lastAuthorized) >= serviceWSAuthInterval {
-			if !s.transferStillAuthorized(relayCtx, transferID, access) {
+			authorized, authErr := s.transferStillAuthorized(relayCtx, transferID, access)
+			if authErr != nil {
+				// Dependency unavailable: stop relaying without writing a
+				// terminal failure so lease/republish recovery can continue.
+				_ = destination.CloseNow()
+				return
+			}
+			if !authorized {
 				s.failTransfer(relayCtx, transferID, access, verifier.bytes, "unavailable")
 				_ = destination.CloseNow()
 				return
@@ -1292,9 +1588,10 @@ func (s *serviceAPI) relayTransfer(ctx context.Context, transferID string, pair 
 			return
 		}
 		if verifier.bytes%(16<<20) < int64(len(payload)) {
-			if _, err := s.pool.Exec(relayCtx, `UPDATE service_transfers SET relayed_bytes=$2,transferred_bytes=$2 WHERE id=$1 AND completed_at IS NULL`, transferID, verifier.bytes); err != nil {
-				s.failTransfer(relayCtx, transferID, access, verifier.bytes, "unavailable")
-				return
+			if _, err := s.pool.Exec(relayCtx, `UPDATE service_transfers SET relayed_bytes=$2,transferred_bytes=$2 WHERE id=$1 AND completed_at IS NULL AND attempt_generation=$3`, transferID, verifier.bytes, access.AttemptGeneration); err != nil {
+				// Progress accounting is best-effort; a transient DB error must
+				// not turn into a terminal credential/transfer failure.
+				s.logger.Warn("private service: update transfer progress", "transfer_id", transferID, "error", err)
 			}
 		}
 	}
@@ -1302,13 +1599,14 @@ func (s *serviceAPI) relayTransfer(ctx context.Context, transferID string, pair 
 		s.failTransfer(relayCtx, transferID, access, verifier.bytes, "integrity_mismatch")
 		return
 	}
-	if !s.transferStillAuthorized(relayCtx, transferID, access) {
-		s.failTransfer(relayCtx, transferID, access, verifier.bytes, "unavailable")
+	committed, err := s.completeServiceTransfer(relayCtx, transferID, access, "ws", verifier.bytes)
+	if err != nil {
+		// Commit failed operationally; fail closed but do not mark the
+		// transfer/job terminally failed so recovery can retry.
 		_ = destination.CloseNow()
 		return
 	}
-	committed, err := s.completeServiceTransfer(relayCtx, transferID, access, "ws", verifier.bytes)
-	if err != nil || !committed {
+	if !committed {
 		s.failTransfer(relayCtx, transferID, access, verifier.bytes, "unavailable")
 		_ = destination.CloseNow()
 		return
@@ -1336,7 +1634,7 @@ func (s *serviceAPI) relayServiceP2PSignals(ctx context.Context, transferID stri
 		writeCtx, cancel := context.WithTimeout(context.Background(), serviceWSWriteTimeout)
 		if isServiceP2PFallbackReason(reason) {
 			_, _ = s.pool.Exec(writeCtx, `UPDATE service_transfers SET transport=NULL,started_at=NULL,failure=$2
-				WHERE id=$1 AND completed_at IS NULL AND (failure='' OR failure IN ('peer_timeout','p2p_timeout','signaling_disconnected','invalid_signal','unsupported_signal'))`, transferID, reason)
+				WHERE id=$1 AND completed_at IS NULL AND attempt_generation=$3 AND (failure='' OR failure IN ('peer_timeout','p2p_timeout','signaling_disconnected','invalid_signal','unsupported_signal'))`, transferID, reason, access.AttemptGeneration)
 		} else {
 			s.failTransfer(writeCtx, transferID, access, 0, reason)
 		}
@@ -1405,7 +1703,7 @@ func (s *serviceAPI) relayServiceP2PSignals(ctx context.Context, transferID stri
 	defer timer.Stop()
 	timerC := timer.C
 	completed := make(map[string]bool, 2)
-	ready := make(map[string]bool, 2)
+	ready := &serviceP2PReadyTracker{}
 	for {
 		select {
 		case <-relayCtx.Done():
@@ -1423,7 +1721,14 @@ func (s *serviceAPI) relayServiceP2PSignals(ctx context.Context, transferID stri
 				fallback("invalid_signal")
 				return
 			}
-			if !s.transferStillAuthorized(relayCtx, transferID, access) {
+			authorized, authErr := s.transferStillAuthorized(relayCtx, transferID, access)
+			if authErr != nil {
+				// Transient dependency failure: retry on websocket without
+				// declaring a terminal authorization failure.
+				fallback("signaling_disconnected")
+				return
+			}
+			if !authorized {
 				if s.serviceTransferHasRecoverableP2PFailure(relayCtx, transferID, access) {
 					return
 				}
@@ -1443,13 +1748,12 @@ func (s *serviceAPI) relayServiceP2PSignals(ctx context.Context, transferID stri
 			}
 			switch envelope.Type {
 			case "p2p_ready":
-				ready[frame.side] = true
 				peer := peers[oppositeServiceSide(frame.side)]
 				if err := peer.Write(relayCtx, websocket.MessageText, frame.data); err != nil {
 					fallback("signaling_disconnected")
 					return
 				}
-				if ready["caller"] && ready["provider"] {
+				if ready.markReady(frame.side) {
 					if !timer.Stop() {
 						select {
 						case <-timer.C:
@@ -1476,12 +1780,14 @@ func (s *serviceAPI) relayServiceP2PSignals(ctx context.Context, transferID stri
 				}
 				completed[frame.side] = true
 				if completed["caller"] && completed["provider"] {
-					if !s.transferStillAuthorized(relayCtx, transferID, access) {
-						fallback("unavailable")
+					committed, err := s.completeServiceTransfer(relayCtx, transferID, access, "p2p", access.Expected)
+					if err != nil {
+						// Operational failure: keep the transfer recoverable instead of
+						// treating a dependency outage as credential revocation.
+						fallback("signaling_disconnected")
 						return
 					}
-					committed, err := s.completeServiceTransfer(relayCtx, transferID, access, "p2p", access.Expected)
-					if err != nil || !committed {
+					if !committed {
 						fallback("unavailable")
 						return
 					}
@@ -1519,6 +1825,11 @@ func oppositeServiceSide(side string) string {
 	return "caller"
 }
 
+// failTransfer records a terminal transfer failure for the current attempt.
+// Writes are compare-and-set on the attempt generation; upload jobs are only
+// failed when this attempt still holds the live execution lease, so a late
+// failure from a superseded worker cannot kill a newer worker's job or
+// transfer.
 func (s *serviceAPI) failTransfer(ctx context.Context, transferID string, access serviceTransferAccess, bytes int64, failure string) {
 	writeCtx := ctx
 	var cancel context.CancelFunc
@@ -1526,15 +1837,61 @@ func (s *serviceAPI) failTransfer(ctx context.Context, transferID string, access
 		writeCtx, cancel = context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 	}
-	_, _ = s.pool.Exec(writeCtx, `UPDATE service_transfers SET relayed_bytes=$2,transferred_bytes=$2,failure=$3 WHERE id=$1 AND completed_at IS NULL`, transferID, bytes, failure)
-	if access.Direction == "upload" {
-		tag, err := s.pool.Exec(writeCtx, `UPDATE service_jobs SET state='failed',failure=$2,finished_at=now(),
-			execution_lease_hash=NULL,execution_lease_owner_hash=NULL,execution_lease_expires_at=NULL,
-			callback_status=CASE WHEN callback_status='armed' THEN 'pending' ELSE callback_status END,
-			callback_next_attempt_at=CASE WHEN callback_status='armed' THEN now() ELSE callback_next_attempt_at END
-			WHERE id=$1 AND state='uploading' AND finished_at IS NULL`, access.JobID, failure)
-		if err == nil && tag.RowsAffected() > 0 {
-			s.notifyCallbackDispatch()
+	notified := false
+	err := pgx.BeginFunc(writeCtx, s.pool, func(tx pgx.Tx) error {
+		if access.Direction == "upload" {
+			if access.LeaseTokenHash == "" {
+				return nil
+			}
+			var completed, jobFinished, leaseValid bool
+			var generation int
+			var jobState, leaseHash string
+			err := tx.QueryRow(writeCtx, `SELECT t.completed_at IS NOT NULL,t.attempt_generation,
+				j.state,j.finished_at IS NOT NULL,COALESCE(j.execution_lease_hash,''),
+				COALESCE(j.execution_lease_expires_at>now(),false)
+				FROM service_transfers t JOIN service_jobs j ON j.id=t.job_id
+				WHERE t.id=$1 FOR UPDATE OF t,j`, transferID).Scan(
+				&completed, &generation, &jobState, &jobFinished, &leaseHash, &leaseValid)
+			if isNoRows(err) {
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			if completed || generation != access.AttemptGeneration || jobFinished || jobState != "uploading" ||
+				!leaseValid || leaseHash != access.LeaseTokenHash {
+				return nil
+			}
+			tag, err := tx.Exec(writeCtx, `UPDATE service_transfers SET relayed_bytes=$2,transferred_bytes=$2,failure=$3
+				WHERE id=$1 AND completed_at IS NULL AND attempt_generation=$4`, transferID, bytes, failure, access.AttemptGeneration)
+			if err != nil {
+				return err
+			}
+			if tag.RowsAffected() != 1 {
+				return nil
+			}
+			tag, err = tx.Exec(writeCtx, `UPDATE service_jobs SET state='failed',failure=$2,finished_at=now(),
+				execution_lease_hash=NULL,execution_lease_owner_hash=NULL,execution_lease_expires_at=NULL,
+				callback_status=CASE WHEN callback_status='armed' THEN 'pending' ELSE callback_status END,
+				callback_next_attempt_at=CASE WHEN callback_status='armed' THEN now() ELSE callback_next_attempt_at END
+				WHERE id=$1 AND state='uploading' AND finished_at IS NULL AND execution_lease_hash=$3 AND execution_lease_expires_at>now()`, access.JobID, failure, access.LeaseTokenHash)
+			if err != nil {
+				return err
+			}
+			notified = tag.RowsAffected() > 0
+			return nil
 		}
+		_, err := tx.Exec(writeCtx, `UPDATE service_transfers SET relayed_bytes=$2,transferred_bytes=$2,failure=$3
+			WHERE id=$1 AND completed_at IS NULL AND attempt_generation=$4`, transferID, bytes, failure, access.AttemptGeneration)
+		return err
+	})
+	if err != nil {
+		if writeCtx.Err() == nil {
+			s.logger.Warn("private service: fail transfer", "transfer_id", transferID, "error", err)
+		}
+		return
+	}
+	if notified {
+		s.notifyCallbackDispatch()
 	}
 }

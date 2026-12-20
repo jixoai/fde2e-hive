@@ -144,6 +144,94 @@ func TestPrivateServicesDeviceRegistryAndJobIsolation(t *testing.T) {
 
 }
 
+// TestPrivateServiceAcceptedReportIsIdempotentForSameLease covers the server
+// half of acceptance retries: if the first accepted response is lost, the
+// provider resends accepted and must succeed without counting a new attempt
+// or writing duplicate audit rows.
+func TestPrivateServiceAcceptedReportIsIdempotentForSameLease(t *testing.T) {
+	pool := requireSecurityDatabase(t)
+	env := newTestEnv(t, pool, func(cfg *httpapi.Config) { cfg.AuthSecret = strings.Repeat("x", 32) })
+	suffix := randomSuffix(t)
+	password := "accept idem " + suffix + " 123"
+	username := "acceptidem" + suffix
+	seedAccount(t, pool, accountSeed{Username: username, Password: password})
+	loginOK(t, env, username, password)
+	bind := func(name string) (string, string) {
+		t.Helper()
+		res := env.do(t, http.MethodPost, "/api/devices", mustJSON(t, map[string]any{"name": name, "group": "default"}), nil)
+		if res.status != http.StatusOK {
+			t.Fatalf("bind device status=%d body=%s", res.status, res.body)
+		}
+		body := decode(t, res.body)
+		return body["device"].(map[string]any)["id"].(string), body["secret"].(string)
+	}
+	_, providerSecret := bind("provider-" + suffix)
+	callerID, callerSecret := bind("caller-" + suffix)
+	serviceRes := env.do(t, http.MethodPost, "/api/services", mustJSON(t, map[string]any{
+		"name": "acceptidem-" + suffix, "group": "default", "preset": "command", "allowedDevices": []string{callerID},
+	}), map[string]string{"X-Hive-Device": providerSecret})
+	if serviceRes.status != http.StatusOK {
+		t.Fatalf("register service status=%d body=%s", serviceRes.status, serviceRes.body)
+	}
+	serviceID := decode(t, serviceRes.body)["id"].(string)
+	const emptyHash = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	providerWS := dialPrivateServiceTestWS(t, ctx, env, "/api/services/listen", providerSecret)
+	defer providerWS.CloseNow()
+	jobRes := env.do(t, http.MethodPost, "/api/service-jobs", mustJSON(t, map[string]any{
+		"serviceId": serviceID, "inputPresent": false, "inputBytes": 0, "inputSha256": emptyHash, "inputFormat": "bin",
+	}), map[string]string{"X-Hive-Device": callerSecret})
+	if jobRes.status != http.StatusOK {
+		t.Fatalf("create job status=%d body=%s", jobRes.status, jobRes.body)
+	}
+	jobID := decode(t, jobRes.body)["job"].(map[string]any)["id"].(string)
+	_, evData, err := providerWS.Read(ctx)
+	if err != nil {
+		t.Fatalf("read provider event: %v", err)
+	}
+	var ev struct {
+		LeaseToken string `json:"leaseToken"`
+	}
+	if err := json.Unmarshal(evData, &ev); err != nil || ev.LeaseToken == "" {
+		t.Fatalf("provider event=%s err=%v", evData, err)
+	}
+	reportBody := mustJSON(t, map[string]any{
+		"action": "accepted", "inputBytes": 0, "inputSha256": emptyHash, "leaseToken": ev.LeaseToken,
+	})
+	first := env.do(t, http.MethodPost, "/api/service-jobs/"+jobID+"/report", reportBody, map[string]string{"X-Hive-Device": providerSecret})
+	if first.status != http.StatusOK {
+		t.Fatalf("first accepted status=%d body=%s", first.status, first.body)
+	}
+	var attempts int
+	if err := pool.QueryRow(ctx, `SELECT attempts FROM service_jobs WHERE id=$1`, jobID).Scan(&attempts); err != nil {
+		t.Fatal(err)
+	}
+	if attempts != 1 {
+		t.Fatalf("attempts=%d want 1 after first accepted", attempts)
+	}
+	second := env.do(t, http.MethodPost, "/api/service-jobs/"+jobID+"/report", reportBody, map[string]string{"X-Hive-Device": providerSecret})
+	if second.status != http.StatusOK {
+		t.Fatalf("retried accepted status=%d body=%s", second.status, second.body)
+	}
+	if err := pool.QueryRow(ctx, `SELECT attempts FROM service_jobs WHERE id=$1`, jobID).Scan(&attempts); err != nil {
+		t.Fatal(err)
+	}
+	if attempts != 1 {
+		t.Fatalf("attempts=%d want 1 after retried accepted", attempts)
+	}
+	if got := countRows(t, pool, `SELECT count(*) FROM audit_events WHERE event_type='service.job.report' AND target_id=$1`, jobID); got != 1 {
+		t.Fatalf("service.job.report audit rows=%d want 1", got)
+	}
+	// A different lease cannot reuse the idempotent acceptance path.
+	stale := env.do(t, http.MethodPost, "/api/service-jobs/"+jobID+"/report", mustJSON(t, map[string]any{
+		"action": "accepted", "inputBytes": 0, "inputSha256": emptyHash, "leaseToken": "stale-lease-" + suffix,
+	}), map[string]string{"X-Hive-Device": providerSecret})
+	if stale.status != http.StatusConflict {
+		t.Fatalf("stale lease accepted status=%d body=%s, want 409", stale.status, stale.body)
+	}
+}
+
 func TestPrivateServicesRejectsCommandWithoutExplicitAllowlist(t *testing.T) {
 	pool := requireSecurityDatabase(t)
 	env := newTestEnv(t, pool, func(cfg *httpapi.Config) { cfg.AuthSecret = strings.Repeat("x", 32) })
@@ -1613,6 +1701,7 @@ func TestPrivateServiceUploadCallerFirstEnforcesLeaseAndRejectsTextFrames(t *tes
 	defer providerJobs.CloseNow()
 
 	// Case 1: Caller connects BEFORE provider; lease expires mid-transfer -> commit MUST fail (never skipped by empty lease hash).
+	// The stale attempt must not finalize the transfer or fail the job without a live lease.
 	payload := make([]byte, 8192)
 	for i := range payload {
 		payload[i] = byte('a' + (i % 26))
@@ -1670,8 +1759,11 @@ func TestPrivateServiceUploadCallerFirstEnforcesLeaseAndRejectsTextFrames(t *tes
 			break
 		}
 	}
-	if got := countRows(t, pool, `SELECT count(*) FROM service_transfers WHERE id=$1 AND completed_at IS NULL AND failure='unavailable'`, transfer1ID); got != 1 {
-		t.Fatalf("expected upload with expired lease to fail with unavailable, matching rows=%d", got)
+	if got := countRows(t, pool, `SELECT count(*) FROM service_transfers WHERE id=$1 AND completed_at IS NULL AND failure='' AND attempt_generation=1`, transfer1ID); got != 1 {
+		t.Fatalf("expected upload with expired lease to stay recoverable after stale failure, matching rows=%d", got)
+	}
+	if got := countRows(t, pool, `SELECT count(*) FROM service_jobs WHERE id=$1 AND state='uploading' AND finished_at IS NULL AND execution_lease_hash IS NOT NULL`, job1ID); got != 1 {
+		t.Fatalf("expected stale upload failure after lease expiry to leave the job reclaimable, matching rows=%d", got)
 	}
 
 	// Case 2: Source sends an unexpected MessageText frame on WS binary relay -> rejected with invalid_frame.

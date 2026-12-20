@@ -85,6 +85,11 @@ type Auth struct {
 	// Secret is AUTH_SECRET (fallback BETTER_AUTH_SECRET). Used to derive
 	// session token hashes / cookie signing once D2 wires sessions.
 	Secret string
+	// SigningCustodyKey is the active key for encrypted signing material.
+	SigningCustodyKey string
+	// SigningCustodyPreviousKeys can decrypt existing custody blobs during
+	// rotation. New writes always use SigningCustodyKey.
+	SigningCustodyPreviousKeys []string
 	// SessionTTL is the absolute session lifetime (SESSION_TTL_HOURS).
 	SessionTTL time.Duration
 	// AllowedHosts mirrors BETTER_AUTH_ALLOWED_HOSTS (dynamic base URL host
@@ -259,9 +264,11 @@ func LoadFrom(lookup func(key string) (string, bool)) (*Config, error) {
 			ShutdownTimeout:   r.duration("HTTP_SHUTDOWN_TIMEOUT", 10*time.Second),
 		},
 		Auth: Auth{
-			Secret:       firstNonEmpty(r.str("AUTH_SECRET", ""), r.str("BETTER_AUTH_SECRET", "")),
-			SessionTTL:   r.duration("SESSION_TTL_HOURS", 168*time.Hour),
-			AllowedHosts: r.csv("BETTER_AUTH_ALLOWED_HOSTS"),
+			Secret:                     firstNonEmpty(r.str("AUTH_SECRET", ""), r.str("BETTER_AUTH_SECRET", "")),
+			SigningCustodyKey:          r.str("HIVE_SIGNING_CUSTODY_KEY", ""),
+			SigningCustodyPreviousKeys: r.csv("HIVE_SIGNING_CUSTODY_PREVIOUS_KEYS"),
+			SessionTTL:                 r.duration("SESSION_TTL_HOURS", 168*time.Hour),
+			AllowedHosts:               r.csv("BETTER_AUTH_ALLOWED_HOSTS"),
 		},
 		WebOrigins: r.csv("WEB_ORIGINS"),
 		Service: Service{
@@ -332,6 +339,25 @@ func LoadFrom(lookup func(key string) (string, bool)) (*Config, error) {
 	}
 	if cfg.Auth.Secret != "" && len(cfg.Auth.Secret) < MinimumSecretLength {
 		r.failf("AUTH_SECRET", "must be at least %d characters (BETTER_AUTH_SECRET legacy fallback counts)", MinimumSecretLength)
+	}
+	if cfg.Auth.SigningCustodyKey != "" && len(cfg.Auth.SigningCustodyKey) < MinimumSecretLength {
+		r.failf("HIVE_SIGNING_CUSTODY_KEY", "must be at least %d characters", MinimumSecretLength)
+	}
+	if len(cfg.Auth.SigningCustodyPreviousKeys) > 0 && cfg.Auth.SigningCustodyKey == "" {
+		r.failf("HIVE_SIGNING_CUSTODY_PREVIOUS_KEYS", "requires HIVE_SIGNING_CUSTODY_KEY")
+	}
+	seenCustodyKeys := make(map[string]struct{}, len(cfg.Auth.SigningCustodyPreviousKeys)+1)
+	if cfg.Auth.SigningCustodyKey != "" {
+		seenCustodyKeys[cfg.Auth.SigningCustodyKey] = struct{}{}
+	}
+	for _, key := range cfg.Auth.SigningCustodyPreviousKeys {
+		if len(key) < MinimumSecretLength {
+			r.failf("HIVE_SIGNING_CUSTODY_PREVIOUS_KEYS", "each previous key must be at least %d characters", MinimumSecretLength)
+		}
+		if _, exists := seenCustodyKeys[key]; exists {
+			r.failf("HIVE_SIGNING_CUSTODY_PREVIOUS_KEYS", "keys must be unique")
+		}
+		seenCustodyKeys[key] = struct{}{}
 	}
 	if cfg.Service.Secret != "" && len(cfg.Service.Secret) < MinimumSecretLength {
 		r.failf("SERVICE_SECRET", "must be at least %d characters", MinimumSecretLength)
