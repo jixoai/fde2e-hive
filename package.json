@@ -25,6 +25,7 @@
     "hive:login": "bash scripts/hive-login.sh"
   },
   "devDependencies": {
+    "pkg-pr-new": "0.0.96",
     "vite-plus": "^1.4.0"
   }
 }

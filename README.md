@@ -147,6 +147,29 @@ pnpm dev:tunnel-worker                               # http://127.0.0.1:15470
 - 契约与消费摘要：`server/api/openapi.json`、Dive 仓 `docs/hive-api.md`；测试：`dive_test.go`
   （`TEST_DATABASE_URL` 真 PG）。
 
+### 试用 PR 的 Go CLI（不替换正式版）
+
+仓库管理员先为此仓库启用 [pkg.pr.new GitHub App](https://github.com/apps/pkg-pr-new)。
+有写权限的维护者确认 PR 代码可信后，在打开的 PR 下单独评论 `/pkg-pr-new`，
+或在 Actions → `pkg-pr-new preview` → Run workflow 选择默认分支并填写 PR 号：
+
+```bash
+gh workflow run pkg-pr-new.yml --ref main -f pull_request=12
+```
+
+机器人会更新一条评论，附上运行日志和锁定**该次提交**的命令。复制评论中的命令，先核对
+`hive version` 的完整 commit，再将 `version` 换成要测的子命令。推送新提交后需重新触发。
+
+```bash
+# 将 URL 换成机器人给出的完整地址；不必 npm install -g
+npx --yes --package='https://pkg.pr.new/jixoai/fde2e-hive/fde2e-hive@<完整提交号>' hive version
+```
+
+预览包内含 macOS、Linux、Windows 的 x64 和 arm64 六个二进制，不使用正式版下载缓存或
+`HIVE_CLI_BINARY`。只在信任该提交时执行，建议使用测试账号和独立的 `HIVE_PROFILE`。
+工作流只发布 CLI 预览，不更新 npm 正式版或 GitHub Release，也不部署服务端；涉及新 API 时，
+请将 `HIVE_ORIGIN` 指向已部署相应代码和迁移的测试环境。
+
 ### Hive CLI（规格：change `hive-cli`）
 
 - 聚合型 CLI：管理 hive 自身资源（命令树由 API 操作目录**生成**）＋ `hive <product> …`
