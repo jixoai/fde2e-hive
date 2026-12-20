@@ -107,7 +107,7 @@ export function DiveProfileDialog({
         onOpenChange(next);
       }}
     >
-      <DialogContent className="max-h-[90vh] w-[calc(100vw-2rem)] overflow-y-auto sm:max-w-2xl">
+      <DialogContent className="max-h-[90vh] w-[calc(100vw-2rem)] grid-cols-1 overflow-y-auto sm:max-w-2xl">
         <DialogHeader>
           <DialogTitle>{editing ? "编辑配置档" : "新建配置档"}</DialogTitle>
           <DialogDescription>
@@ -125,14 +125,14 @@ export function DiveProfileDialog({
         ) : null}
 
         <form
-          className="flex flex-col gap-3"
+          className="flex min-w-0 flex-col gap-3"
           noValidate
           onSubmit={(event) => {
             event.preventDefault();
             submit();
           }}
         >
-          <div className="grid gap-3 sm:grid-cols-2">
+          <div className="grid min-w-0 gap-3 sm:grid-cols-2">
             <Field data-invalid={errors.name ? true : undefined}>
               <FieldLabel htmlFor="dive-profile-name">名称</FieldLabel>
               <Input
@@ -169,7 +169,15 @@ export function DiveProfileDialog({
                 <Input
                   id={`dive-profile-${field}`}
                   value={values[field]}
-                  placeholder="小写供应商标识，例如 openai"
+                  placeholder={
+                    {
+                      provider: "例如 deepseek:deepseek-v4.1-flash",
+                      decider: "例如 openai:gpt-6-luna 或 local",
+                      live_provider: "例如 gemini-live:gemini-live-1",
+                      stt: "例如 openai:gpt-4o-mini-transcribe 或 whisper-local",
+                      grounder: "例如 gemini-computer-use:gemini-3.5-flash-lite",
+                    }[field]
+                  }
                   aria-invalid={errors[field] ? true : undefined}
                   onChange={(event) => setField(field, event.target.value)}
                 />

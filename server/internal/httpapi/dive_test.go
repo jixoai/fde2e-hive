@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -161,6 +162,12 @@ func TestDiveProfileDeviceSyncLifecycle(t *testing.T) {
 	}`, suffix, secretKey), writeToken)
 	if res.status != http.StatusCreated {
 		t.Fatalf("create profile status = %d, body %s", res.status, res.body)
+	}
+	if strings.Contains(string(res.body), secretKey) {
+		t.Fatalf("create profile leaked plaintext key: %s", res.body)
+	}
+	if !strings.Contains(string(res.body), "••••••••") {
+		t.Errorf("create profile response missing api_keys mask: %s", res.body)
 	}
 	profile := objectField(t, decode(t, res.body), "profile")
 	profileID := stringField(t, profile, "id")
@@ -734,6 +741,65 @@ func TestDiveWriteOnlySaveProfileMasksSecrets(t *testing.T) {
 	}
 }
 
+// TestDiveRegisterDeviceMultibyteTruncation ensures platform/appVersion are
+// truncated by rune count, not byte offset: multibyte values stay valid UTF-8
+// so Postgres accepts them (no 500) and store the first N runes.
+func TestDiveRegisterDeviceMultibyteTruncation(t *testing.T) {
+	pool := requireDatabase(t)
+	env := diveEnv(t, pool)
+	suffix := randomSuffix(t)
+	username := "dm" + suffix
+	password := "dive multibyte password 123"
+	seedAccount(t, pool, accountSeed{Username: username, Password: password})
+	loginOK(t, env, username, password)
+	token := diveToken(t, env, "dive:read", "dive:write")
+
+	device := "mb-" + suffix
+	secret := "mb-secret-" + suffix
+	platform := strings.Repeat("平台", 20)   // 40 runes
+	appVersion := strings.Repeat("版本", 40) // 80 runes
+	wantPlatform := strings.Repeat("平台", 16)
+	wantVersion := strings.Repeat("版本", 32)
+	res := doBearer(t, env, http.MethodPost, "/api/dive/devices/register",
+		fmt.Sprintf(`{"deviceId":%q,"name":"中文设备","platform":%q,"appVersion":%q,"secretHash":%q}`,
+			device, platform, appVersion, sha256HexOf(secret)), token)
+	if res.status != http.StatusOK {
+		t.Fatalf("register multibyte status = %d, want 200, body %s", res.status, res.body)
+	}
+	dev := objectField(t, decode(t, res.body), "device")
+	gotPlatform := stringField(t, dev, "platform")
+	gotVersion := stringField(t, dev, "appVersion")
+	if !utf8.ValidString(gotPlatform) || !utf8.ValidString(gotVersion) {
+		t.Fatalf("truncated device fields are not valid UTF-8: platform=%q appVersion=%q", gotPlatform, gotVersion)
+	}
+	if gotPlatform != wantPlatform {
+		t.Errorf("platform = %q (%d runes), want %q (%d runes)", gotPlatform, utf8.RuneCountInString(gotPlatform), wantPlatform, utf8.RuneCountInString(wantPlatform))
+	}
+	if gotVersion != wantVersion {
+		t.Errorf("appVersion = %q (%d runes), want %q (%d runes)", gotVersion, utf8.RuneCountInString(gotVersion), wantVersion, utf8.RuneCountInString(wantVersion))
+	}
+	listed := doBearer(t, env, http.MethodGet, "/api/dive/devices", "", token)
+	if listed.status != http.StatusOK || !strings.Contains(string(listed.body), wantPlatform) || !strings.Contains(string(listed.body), wantVersion) {
+		t.Errorf("device list missing persisted truncated values: status=%d body=%s", listed.status, listed.body)
+	}
+
+	// Within the rune limit, multibyte values are preserved unchanged.
+	device2 := "mb2-" + suffix
+	shortPlatform := "鸿蒙/Linux"
+	shortVersion := "测试版 0.3.0"
+	res2 := doBearer(t, env, http.MethodPost, "/api/dive/devices/register",
+		fmt.Sprintf(`{"deviceId":%q,"name":"中文设备2","platform":%q,"appVersion":%q,"secretHash":%q}`,
+			device2, shortPlatform, shortVersion, sha256HexOf(secret)), token)
+	if res2.status != http.StatusOK {
+		t.Fatalf("register short multibyte status = %d, want 200, body %s", res2.status, res2.body)
+	}
+	dev2 := objectField(t, decode(t, res2.body), "device")
+	if stringField(t, dev2, "platform") != shortPlatform || stringField(t, dev2, "appVersion") != shortVersion {
+		t.Errorf("short multibyte metadata altered: platform=%q appVersion=%q",
+			stringField(t, dev2, "platform"), stringField(t, dev2, "appVersion"))
+	}
+}
+
 // TestDiveAPIKeysLifecycle covers P2-1 semantics: omitted keeps, null clears
 // all, vendor null/empty deletes that vendor, mask keeps, new value overrides.
 func TestDiveAPIKeysLifecycle(t *testing.T) {
@@ -809,6 +875,39 @@ func TestDiveAPIKeysLifecycle(t *testing.T) {
 	// Mask keeps the stored vendor key; new vendor overrides/adds.
 	putConfig(t, `{"provider":"p2","api_keys":{"openrouter":"••••••••","deepseek":"k3"}}`)
 	expectKeys(t, map[string]string{"openrouter": "k1", "openai": "k2", "deepseek": "k3"})
+
+	// Any value starting with the mask rune ("•") keeps the stored vendor key
+	// (Dive materialize's startswith("•") contract); it must not be written as
+	// a new key. List/sync profile metadata still return masks only.
+	putConfig(t, `{"provider":"p2b","api_keys":{"openai":"••••abcd"}}`)
+	expectKeys(t, map[string]string{"openrouter": "k1", "openai": "k2", "deepseek": "k3"})
+	listed := env.do(t, http.MethodGet, "/api/dive/profiles", "", nil)
+	if listed.status != http.StatusOK {
+		t.Fatalf("list status = %d, body %s", listed.status, listed.body)
+	}
+	if !strings.Contains(string(listed.body), "••••••••") {
+		t.Errorf("list missing mask: %s", listed.body)
+	}
+	for _, leaked := range []string{"k1", "k2", "k3", "••••abcd"} {
+		if strings.Contains(string(listed.body), leaked) {
+			t.Errorf("list leaked %q: %s", leaked, listed.body)
+		}
+	}
+	syncRes := doDeviceBearer(t, env, http.MethodGet, "/api/dive/devices/"+device+"/sync?wait=0", "", rwToken, secret)
+	if syncRes.status != http.StatusOK {
+		t.Fatalf("sync status = %d, body %s", syncRes.status, syncRes.body)
+	}
+	profilesRaw, _ := decode(t, syncRes.body)["profiles"].([]any)
+	if len(profilesRaw) != 1 {
+		t.Fatalf("sync profiles = %v, want 1 profile", profilesRaw)
+	}
+	syncProfile := profilesRaw[0].(map[string]any)
+	syncKeysObj := objectField(t, objectField(t, syncProfile, "config"), "api_keys")
+	for _, vendor := range []string{"openrouter", "openai", "deepseek"} {
+		if syncKeysObj[vendor] != "••••••••" {
+			t.Errorf("sync profiles api_keys[%s] = %v, want mask", vendor, syncKeysObj[vendor])
+		}
+	}
 
 	// Vendor null deletes only that vendor.
 	putConfig(t, `{"provider":"p3","api_keys":{"openai":null}}`)

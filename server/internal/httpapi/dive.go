@@ -51,7 +51,8 @@ const (
 	diveMaxWait      = 25
 	diveMaxConfigLen = 64 * 1024
 
-	diveSecretMask = "••••••••"
+	diveSecretMask       = "••••••••"
+	diveSecretMaskPrefix = "•"
 )
 
 var (
@@ -132,7 +133,7 @@ type diveCreateProfileInput struct {
 	Body struct {
 		Name        string            `json:"name" doc:"配置档名称（1–64）"`
 		Description string            `json:"description,omitempty" doc:"描述（≤500）"`
-		Config      diveProfileConfig `json:"config" doc:"模型/服务配置（含 base_urls、api_keys 等；api_keys 省略/空对象＝无密钥；null 或空串值＝删除；掩码＝保持）"`
+		Config      diveProfileConfig `json:"config" doc:"模型/服务配置（含 base_urls、api_keys 等；api_keys 省略/空对象＝无密钥；null 或空串值＝删除；以 • 开头的掩码值＝保持）"`
 	}
 }
 
@@ -163,7 +164,7 @@ type diveUpdateProfileInput struct {
 	Body         struct {
 		Name        *string            `json:"name,omitempty" doc:"新名称"`
 		Description *string            `json:"description,omitempty" doc:"新描述"`
-		Config      *diveProfileConfig `json:"config,omitempty" doc:"新配置（api_keys 省略＝保持；api_keys:null＝清空全部；对象内 vendor 为 null/空串＝删除该 vendor；掩码值＝保持；新值＝覆盖）"`
+		Config      *diveProfileConfig `json:"config,omitempty" doc:"新配置（api_keys 省略＝保持；api_keys:null＝清空全部；对象内 vendor 为 null/空串＝删除该 vendor；以 • 开头的掩码值＝保持；新值＝覆盖）"`
 	}
 }
 
@@ -239,7 +240,7 @@ type diveSaveProfileInput struct {
 		Mode      string            `json:"mode" enum:"shared,copy" doc:"shared＝保存回原档（多设备同步）；copy＝另存副本（仅当前设备）"`
 		ProfileID string            `json:"profileId" doc:"源配置档 id"`
 		Name      string            `json:"name,omitempty" doc:"另存副本时的名称"`
-		Config    diveProfileConfig `json:"config" doc:"修改后的配置（api_keys 省略＝保持；api_keys:null＝清空全部；对象内 vendor 为 null/空串＝删除该 vendor；掩码＝保持；新值＝覆盖）"`
+		Config    diveProfileConfig `json:"config" doc:"修改后的配置（api_keys 省略＝保持；api_keys:null＝清空全部；对象内 vendor 为 null/空串＝删除该 vendor；以 • 开头的掩码值＝保持；新值＝覆盖）"`
 	}
 }
 
@@ -351,7 +352,7 @@ func registerDive(humaAPI huma.API, a *api) {
 	huma.Register(humaAPI, huma.Operation{
 		OperationID: "dive-profiles-update", Method: http.MethodPut, Path: "/api/dive/profiles/{id}",
 		Summary:     "更新 Dive 配置档",
-		Description: "更新配置档并递增 version；所有使用该档的设备在下次同步拿到新配置。api_keys 省略＝保持；null＝清空全部；对象内 vendor 为 null/空串＝删除；掩码＝保持。机器令牌携带 deviceId 时须提交 X-Dive-Device-Secret。",
+		Description: "更新配置档并递增 version；所有使用该档的设备在下次同步拿到新配置。api_keys 省略＝保持；null＝清空全部；对象内 vendor 为 null/空串＝删除；以 • 开头的掩码值＝保持。机器令牌携带 deviceId 时须提交 X-Dive-Device-Secret。",
 		Tags:        []string{"dive", "profiles"},
 		Middlewares: noStore,
 		Errors:      []int{400, 401, 403, 404, 409, 500, 503},
@@ -563,6 +564,15 @@ func diveValidateName(raw string, fallback string) (string, *apierr.Error) {
 	return name, nil
 }
 
+// diveTruncateRunes truncates s to at most maxRunes Unicode code points
+// without splitting a multibyte sequence (never produces invalid UTF-8).
+func diveTruncateRunes(s string, maxRunes int) string {
+	if maxRunes <= 0 || utf8.RuneCountInString(s) <= maxRunes {
+		return s
+	}
+	return string([]rune(s)[:maxRunes])
+}
+
 func diveNewUUID() (string, error) {
 	b := make([]byte, 16)
 	if _, err := rand.Read(b); err != nil {
@@ -576,7 +586,8 @@ func diveNewUUID() (string, error) {
 
 // splitProfileConfig validates the incoming config and splits non-secret
 // settings from api_keys. api_keys may contain string values, null (delete),
-// or the mask (keep existing). existingSecrets are the current plaintext keys.
+// or a masked value (any rune string starting with "•", keep existing).
+// existingSecrets are the current plaintext keys.
 func splitProfileConfig(raw diveProfileConfig, existingSecrets map[string]string) (json.RawMessage, map[string]string, *apierr.Error) {
 	if raw == nil {
 		return nil, nil, apierr.New(http.StatusBadRequest, apierr.CodeValidation, "参数校验失败：缺少 config").
@@ -630,8 +641,9 @@ func splitProfileConfig(raw diveProfileConfig, existingSecrets map[string]string
 						"参数校验失败：api_keys 的值必须是字符串或 null").
 						WithDetails(apierr.Detail{Message: "value 类型错误", Location: "body.config.api_keys." + vendor})
 				}
-				if value == diveSecretMask || (strings.HasPrefix(value, diveSecretMask) && strings.HasSuffix(value, diveSecretMask)) {
-					// Masked value sent back by a UI edit: keep the stored key.
+				if strings.HasPrefix(value, diveSecretMaskPrefix) {
+					// Any leading mask rune (same rule as Dive materialize's
+					// startswith("•")): keep the stored key untouched.
 					continue
 				}
 				if value == "" {
@@ -1103,7 +1115,7 @@ RETURNING created_at, updated_at`, id, snap.AccountID, name, desc, configJSON, s
 	}
 	diveHub.notify(snap.AccountID)
 	row := diveProfileRow{ID: id, AccountID: snap.AccountID, Name: name, Description: desc, Scope: "shared",
-		Config: configJSON, Version: 1, CreatedAt: createdAt, UpdatedAt: updatedAt}
+		Config: configJSON, Secrets: sealed, Version: 1, CreatedAt: createdAt, UpdatedAt: updatedAt}
 	dto, apiErr := a.diveProfileDTO(ctx, row, false)
 	if apiErr != nil {
 		return nil, apiErr
@@ -1397,14 +1409,8 @@ func (a *api) diveRegisterDevice(ctx context.Context, in *diveRegisterDeviceInpu
 		return nil, apierr.New(http.StatusBadRequest, apierr.CodeValidation, "参数校验失败：设备名过长").
 			WithDetails(apierr.Detail{Message: "最多 64 字符", Location: "body.name"})
 	}
-	platform := strings.TrimSpace(in.Body.Platform)
-	if utf8.RuneCountInString(platform) > 32 {
-		platform = platform[:32]
-	}
-	version := strings.TrimSpace(in.Body.AppVersion)
-	if utf8.RuneCountInString(version) > 64 {
-		version = version[:64]
-	}
+	platform := diveTruncateRunes(strings.TrimSpace(in.Body.Platform), 32)
+	version := diveTruncateRunes(strings.TrimSpace(in.Body.AppVersion), 64)
 	secretHash, apiErr := diveValidateSecretHash(in.Body.SecretHash)
 	if apiErr != nil {
 		return nil, apiErr

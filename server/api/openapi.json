@@ -3654,7 +3654,7 @@
         "properties": {
           "config": {
             "additionalProperties": {},
-            "description": "模型/服务配置（含 base_urls、api_keys 等；api_keys 省略/空对象＝无密钥；null 或空串值＝删除；掩码＝保持）",
+            "description": "模型/服务配置（含 base_urls、api_keys 等；api_keys 省略/空对象＝无密钥；null 或空串值＝删除；以 • 开头的掩码值＝保持）",
             "type": "object"
           },
           "description": {
@@ -3950,7 +3950,7 @@
         "properties": {
           "config": {
             "additionalProperties": {},
-            "description": "修改后的配置（api_keys 省略＝保持；api_keys:null＝清空全部；对象内 vendor 为 null/空串＝删除该 vendor；掩码＝保持；新值＝覆盖）",
+            "description": "修改后的配置（api_keys 省略＝保持；api_keys:null＝清空全部；对象内 vendor 为 null/空串＝删除该 vendor；以 • 开头的掩码值＝保持；新值＝覆盖）",
             "type": "object"
           },
           "mode": {
@@ -4058,7 +4058,7 @@
         "properties": {
           "config": {
             "additionalProperties": {},
-            "description": "新配置（api_keys 省略＝保持；api_keys:null＝清空全部；对象内 vendor 为 null/空串＝删除该 vendor；掩码值＝保持；新值＝覆盖）",
+            "description": "新配置（api_keys 省略＝保持；api_keys:null＝清空全部；对象内 vendor 为 null/空串＝删除该 vendor；以 • 开头的掩码值＝保持；新值＝覆盖）",
             "type": "object"
           },
           "description": {
@@ -18436,7 +18436,7 @@
         "x-hive-reason": "这些接口由 Dive 桌面端携带设备专属密钥调用；Hive CLI 没有本地 Dive 客户端或等价命令"
       },
       "put": {
-        "description": "更新配置档并递增 version；所有使用该档的设备在下次同步拿到新配置。api_keys 省略＝保持；null＝清空全部；对象内 vendor 为 null/空串＝删除；掩码＝保持。机器令牌携带 deviceId 时须提交 X-Dive-Device-Secret。",
+        "description": "更新配置档并递增 version；所有使用该档的设备在下次同步拿到新配置。api_keys 省略＝保持；null＝清空全部；对象内 vendor 为 null/空串＝删除；以 • 开头的掩码值＝保持。机器令牌携带 deviceId 时须提交 X-Dive-Device-Secret。",
         "operationId": "dive-profiles-update",
         "parameters": [
           {
