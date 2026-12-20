@@ -1,0 +1,161 @@
+name: pkg-pr-new preview
+
+on:
+  issue_comment:
+    types: [created]
+  workflow_dispatch:
+    inputs:
+      pull_request:
+        description: Open PR number to preview
+        required: true
+        type: string
+  # Changes to the preview tooling get a local-only packaging check, never a publish.
+  pull_request:
+    paths:
+      - .github/workflows/pkg-pr-new.yml
+      - scripts/build-cli-preview.mjs
+      - scripts/pkg-pr-new-report*.mjs
+
+permissions: {}
+
+jobs:
+  check:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: cli/go.mod
+          cache: false
+      - run: node --test scripts/pkg-pr-new-report.test.mjs
+      - run: npm --prefix cli/npm test
+      - run: node scripts/build-cli-preview.mjs "$GITHUB_SHA"
+
+  resolve:
+    if: >-
+      (github.event_name == 'issue_comment' && github.event.issue.pull_request != null &&
+       github.event.comment.body == '/pkg-pr-new' &&
+       contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association)) ||
+      (github.event_name == 'workflow_dispatch' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch))
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: read
+    outputs:
+      number: ${{ steps.target.outputs.number }}
+      sha: ${{ steps.target.outputs.sha }}
+      repository: ${{ steps.target.outputs.repository }}
+    steps:
+      - id: target
+        name: Resolve an open PR and pin its head
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NUMBER: ${{ github.event.issue.number || inputs.pull_request }}
+          COMMENT: ${{ github.event.comment.body }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$NUMBER" =~ ^[1-9][0-9]*$ ]] || { echo 'Expected a positive PR number'; exit 1; }
+          if [[ "$GITHUB_EVENT_NAME" == issue_comment ]]; then
+            test "$COMMENT" = /pkg-pr-new || exit 1
+            gh api "repos/$GITHUB_REPOSITORY/collaborators/$GITHUB_ACTOR/permission" --jq '.user.permissions.push' | grep -qx true
+          fi
+          pr=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$NUMBER")
+          jq -e --arg repo "$GITHUB_REPOSITORY" '.state == "open" and .base.repo.full_name == $repo' <<< "$pr" >/dev/null
+          repo=$(jq -r '.head.repo.full_name // empty' <<< "$pr")
+          sha=$(jq -r '.head.sha' <<< "$pr")
+          [[ "$repo" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ && "$sha" =~ ^[0-9a-f]{40}$ ]]
+          printf 'number=%s\nrepository=%s\nsha=%s\n' "$NUMBER" "$repo" "$sha" >> "$GITHUB_OUTPUT"
+
+  preview:
+    needs: resolve
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    concurrency:
+      group: pkg-pr-new-${{ needs.resolve.outputs.number }}
+      cancel-in-progress: true
+    outputs:
+      url: ${{ steps.publish.outputs.url }}
+    env:
+      PREVIEW_SHA: ${{ needs.resolve.outputs.sha }}
+    steps:
+      # Keep the locked publisher available even for PRs predating this workflow.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: tooling
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ needs.resolve.outputs.repository }}
+          ref: ${{ needs.resolve.outputs.sha }}
+          path: source
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: tooling/package.json
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: source/cli/go.mod
+          cache: false
+      - run: pnpm install --filter fde2e-hive --frozen-lockfile --ignore-scripts
+        working-directory: tooling
+      - run: go test ./...
+        working-directory: source/cli
+      - run: npm test
+        working-directory: source/cli/npm
+      - name: Build and smoke-test the packed CLI
+        id: build
+        working-directory: source
+        run: node ../tooling/scripts/build-cli-preview.mjs "$PREVIEW_SHA"
+      - name: Publish the verified tarball for this commit
+        id: publish
+        working-directory: source
+        env:
+          TARBALL: ${{ steps.build.outputs.tarball }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$PREVIEW_SHA"
+          test -f "$TARBALL"
+          ../tooling/node_modules/.bin/pkg-pr-new publish "$TARBALL" --no-compact --comment=off --commentWithSha --json "$RUNNER_TEMP/preview.json"
+          url="https://pkg.pr.new/$GITHUB_REPOSITORY/fde2e-hive@$PREVIEW_SHA"
+          jq -e --arg url "$url" '(.packages | length) == 1 and .packages[0].name == "fde2e-hive" and .packages[0].url == $url' "$RUNNER_TEMP/preview.json"
+          echo "url=$url" >> "$GITHUB_OUTPUT"
+
+  report:
+    needs: [resolve, preview]
+    if: >-
+      always() && needs.resolve.result == 'success' &&
+      (needs.preview.result == 'success' || needs.preview.result == 'failure')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+      - name: Update the preview comment from trusted code only
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ needs.resolve.outputs.number }}
+          PREVIEW_SHA: ${{ needs.resolve.outputs.sha }}
+          PREVIEW_URL: ${{ needs.preview.outputs.url }}
+          PREVIEW_RESULT: ${{ needs.preview.result }}
+        run: node scripts/pkg-pr-new-report.mjs
