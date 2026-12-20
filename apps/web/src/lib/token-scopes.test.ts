@@ -18,6 +18,8 @@ const BACKEND_WHITELIST = [
   "account:read",
   "dive:read",
   "dive:write",
+  "tokenapi:read",
+  "tokenapi:write",
   "audit:read",
   "mail:read",
   "mail:write",
@@ -49,7 +51,15 @@ describe("令牌 scope 适配层", () => {
       expect(item.risk).toBe(write ? "write" : "read");
     }
     expect(new Set(TOKEN_WRITE_SCOPES)).toEqual(
-      new Set(["dive:write", "mail:write", "mail:send", "mail:admin", "tunnels:write", "tokens:write"]),
+      new Set([
+        "dive:write",
+        "tokenapi:write",
+        "mail:write",
+        "mail:send",
+        "mail:admin",
+        "tunnels:write",
+        "tokens:write",
+      ]),
     );
     expect(new Set(DEFAULT_TOKEN_SCOPES)).toEqual(
       new Set(

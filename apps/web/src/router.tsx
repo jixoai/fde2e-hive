@@ -99,6 +99,9 @@ const SkillsApp = lazy(() =>
 const DiveApp = lazy(() =>
   import("@/routes/apps/dive-app").then((module) => ({ default: module.DiveApp })),
 );
+const TokenApiApp = lazy(() =>
+  import("@/routes/apps/token-api-app").then((module) => ({ default: module.TokenApiApp })),
+);
 
 function SuspensePage({ children }: { children: React.ReactNode }) {
   return <Suspense fallback={<FullPageLoading chrome={false} />}>{children}</Suspense>;
@@ -131,6 +134,7 @@ export const router = createBrowserRouter([
       { path: "apps/bugsink/*", element: <SuspensePage><BugsinkApp /></SuspensePage> },
       { path: "apps/skills/*", element: <SuspensePage><SkillsApp /></SuspensePage> },
       { path: "apps/dive/*", element: <SuspensePage><DiveApp /></SuspensePage> },
+      { path: "apps/token-api/*", element: <SuspensePage><TokenApiApp /></SuspensePage> },
       {
         path: "contact",
         element: (

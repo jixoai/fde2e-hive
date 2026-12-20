@@ -740,6 +740,118 @@ export type DiveCopyProfileInput = {
   name?: string;
 };
 
+// —— Token API（授权码 / 配置模板 / 设备席位）——
+
+export type TokenAPITemplateParam = {
+  key: string;
+  label: string;
+  description?: string;
+  secret: boolean;
+  placeholder?: string;
+};
+
+export type TokenAPITemplateParamInput = {
+  key: string;
+  label?: string;
+  description?: string;
+  placeholder?: string;
+  secret?: boolean;
+};
+
+export type TokenAPITemplate = {
+  id: string;
+  accountId: string;
+  name: string;
+  description: string;
+  body: string;
+  params: TokenAPITemplateParam[];
+  version: number;
+  usedBy: number;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type TokenAPICreateTemplateInput = {
+  name: string;
+  description?: string;
+  body: string;
+  params?: TokenAPITemplateParamInput[];
+};
+
+export type TokenAPIUpdateTemplateInput = {
+  name?: string;
+  description?: string;
+  body?: string;
+  params?: TokenAPITemplateParamInput[];
+};
+
+export type TokenAPITemplateRef = {
+  id: string;
+  name: string;
+  version: number;
+};
+
+export type TokenAPIDevice = {
+  deviceId: string;
+  name: string;
+  platform: string;
+  appVersion: string;
+  online: boolean;
+  self?: boolean;
+  lastSeenAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type TokenAPICodeStatus = "active" | "revoked";
+
+export type TokenAPICode = {
+  id: string;
+  accountId: string;
+  name: string;
+  codeMasked: string;
+  status: TokenAPICodeStatus;
+  maxDevices: number;
+  deviceCount: number;
+  onlineCount: number;
+  template: TokenAPITemplateRef | null;
+  params: Record<string, string>;
+  appliedAt: string | null;
+  revokedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+  devices?: TokenAPIDevice[];
+};
+
+export type TokenAPICreateCodeInput = {
+  name: string;
+  maxDevices?: number;
+};
+
+export type TokenAPIUpdateCodeInput = {
+  name?: string;
+  maxDevices?: number;
+};
+
+export type TokenAPICodeCreateResult = {
+  code: TokenAPICode;
+  plaintext: string;
+};
+
+export type TokenAPIApplyItem = {
+  codeId: string;
+  params: Record<string, string>;
+};
+
+export type TokenAPITemplateApplyInput = {
+  items: TokenAPIApplyItem[];
+};
+
+export type TokenAPITemplateApplyResult = {
+  count: number;
+  items: TokenAPICode[];
+};
+
 // —— 端点 ——
 
 export type RegisterOpenInput = { username: string; password: string; displayName?: string };
@@ -1247,5 +1359,85 @@ export const api = {
     apiFetch<{ device: DiveDevice }>(
       `/api/dive/devices/${encodeURIComponent(deviceId)}/active-profile`,
       { method: "POST", body: JSON.stringify({ profileId }) },
+    ),
+
+  // —— Token API（浏览器会话即可；按账号隔离）——
+
+  tokenApiTemplates: () =>
+    apiFetch<{ items: TokenAPITemplate[] }>("/api/token-api/templates"),
+
+  createTokenApiTemplate: (input: TokenAPICreateTemplateInput) =>
+    apiFetch<{ template: TokenAPITemplate }>("/api/token-api/templates", {
+      method: "POST",
+      body: JSON.stringify(input),
+    }),
+
+  updateTokenApiTemplate: (id: string, input: TokenAPIUpdateTemplateInput) =>
+    apiFetch<{ template: TokenAPITemplate }>(
+      `/api/token-api/templates/${encodeURIComponent(id)}`,
+      { method: "PUT", body: JSON.stringify(input) },
+    ),
+
+  deleteTokenApiTemplate: (id: string) =>
+    apiFetch<{ ok: boolean }>(`/api/token-api/templates/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    }),
+
+  applyTokenApiTemplate: (id: string, input: TokenAPITemplateApplyInput) =>
+    apiFetch<TokenAPITemplateApplyResult>(
+      `/api/token-api/templates/${encodeURIComponent(id)}/apply`,
+      { method: "POST", body: JSON.stringify(input) },
+    ),
+
+  tokenApiCodes: () => apiFetch<{ items: TokenAPICode[] }>("/api/token-api/codes"),
+
+  tokenApiCode: (id: string) =>
+    apiFetch<{ code: TokenAPICode }>(`/api/token-api/codes/${encodeURIComponent(id)}`),
+
+  createTokenApiCode: (input: TokenAPICreateCodeInput) =>
+    apiFetch<TokenAPICodeCreateResult>("/api/token-api/codes", {
+      method: "POST",
+      body: JSON.stringify(input),
+    }),
+
+  updateTokenApiCode: (id: string, input: TokenAPIUpdateCodeInput) =>
+    apiFetch<{ code: TokenAPICode }>(`/api/token-api/codes/${encodeURIComponent(id)}`, {
+      method: "PATCH",
+      body: JSON.stringify(input),
+    }),
+
+  revokeTokenApiCode: (id: string) =>
+    apiFetch<{ code: TokenAPICode }>(
+      `/api/token-api/codes/${encodeURIComponent(id)}/revoke`,
+      { method: "POST" },
+    ),
+
+  restoreTokenApiCode: (id: string) =>
+    apiFetch<{ code: TokenAPICode }>(
+      `/api/token-api/codes/${encodeURIComponent(id)}/restore`,
+      { method: "POST" },
+    ),
+
+  revealTokenApiCode: (id: string) =>
+    apiFetch<{ plaintext: string }>(
+      `/api/token-api/codes/${encodeURIComponent(id)}/reveal`,
+      { method: "POST" },
+    ),
+
+  deleteTokenApiCode: (id: string) =>
+    apiFetch<{ ok: boolean }>(`/api/token-api/codes/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    }),
+
+  detachTokenApiTemplate: (id: string) =>
+    apiFetch<{ code: TokenAPICode }>(
+      `/api/token-api/codes/${encodeURIComponent(id)}/template`,
+      { method: "DELETE" },
+    ),
+
+  unbindTokenApiDevice: (id: string, deviceId: string) =>
+    apiFetch<{ ok: boolean }>(
+      `/api/token-api/codes/${encodeURIComponent(id)}/devices/${encodeURIComponent(deviceId)}`,
+      { method: "DELETE" },
     ),
 };

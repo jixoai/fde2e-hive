@@ -101,6 +101,9 @@ services:
       SKILLS_BFF_PASS: ${SKILLS_BFF_PASS:-}
       SKILLS_ADMIN_USER: ${SKILLS_ADMIN_USER:-}
       SKILLS_ADMIN_PASS: ${SKILLS_ADMIN_PASS:-}
+      # Token API 用量代理（可选；缺失时该能力返回 503 E_APP_NOT_CONFIGURED）。
+      MAGPIE_WEB_URL: ${MAGPIE_WEB_URL:-https://magpie.aiweb.xin}
+      MAGPIE_WEB_KEY: ${MAGPIE_WEB_KEY:-}
       # 内存硬门（design §7）：软限触发 GC，超限不 OOM
       GOMEMLIMIT: 24MiB
       GOGC: "50"

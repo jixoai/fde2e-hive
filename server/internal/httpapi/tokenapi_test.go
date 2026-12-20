@@ -1,0 +1,771 @@
+package httpapi_test
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"regexp"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/coder/websocket"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/jixoai/fde2e-hive/server/internal/httpapi"
+	"github.com/jixoai/fde2e-hive/server/internal/magpie"
+)
+
+const tokenAPITemplateBody = `{
+  "listen": "127.0.0.1:18899",
+  "apiKey": "{{apiKey}}",
+  "injectHeaders": {
+    "Authorization": "Bearer {{apiKey}}",
+    "x-api-key": "{{apiKey}}"
+  },
+  "routes": [
+    {"id": "magpie", "kind": "direct", "server": "magpie.aiweb.xin:28444", "serverName": "magpie.aiweb.xin"}
+  ]
+}`
+
+func tokenAPIEnv(t *testing.T, pool *pgxpool.Pool, mutate func(*httpapi.Config)) *testEnv {
+	t.Helper()
+	t.Setenv("AUTH_SECRET", testAuthSecret)
+	cfg := func(c *httpapi.Config) {
+		c.AuthSecret = testAuthSecret
+		if mutate != nil {
+			mutate(c)
+		}
+	}
+	return newTestEnv(t, pool, cfg)
+}
+
+func fakeMagpieServer(t *testing.T, apiKeyMasked string) *httptest.Server {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/":
+			if r.URL.Query().Get("k") == "web-key" {
+				http.SetCookie(w, &http.Cookie{Name: "magpie", Value: "ok", Path: "/"})
+				http.Redirect(w, r, "/", http.StatusSeeOther)
+				return
+			}
+			if cookie, err := r.Cookie("magpie"); err == nil && cookie.Value == "ok" {
+				w.WriteHeader(http.StatusOK)
+				return
+			}
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+		case "/api/caller-keys":
+			http.SetCookie(w, &http.Cookie{Name: "magpie", Value: "ok", Path: "/"})
+			writeTestJSON(w, map[string]any{
+				"keys": []map[string]any{
+					{"id": "key-aaa", "name": "aaa", "masked": apiKeyMasked},
+					{"id": "key-bbb", "name": "bbb", "masked": "sk-magpie-key-…bbbbbb"},
+				},
+			})
+		case "/api/usage/requests":
+			caller := r.URL.Query().Get("callerKey")
+			writeTestJSON(w, map[string]any{
+				"callerKeys": []map[string]any{
+					{"callerKeyId": "key-aaa", "callerKeyName": "aaa", "calls": 2},
+					{"callerKeyId": "key-bbb", "callerKeyName": "bbb", "calls": 99},
+				},
+				"period": r.URL.Query().Get("period"),
+				"total":  2,
+				"rows": []map[string]any{
+					{"route_id": 1, "callerKeyId": caller, "model": "deepseek", "in": 10, "out": 5, "status": 200},
+				},
+				"by": map[string]any{
+					"callerKey": []map[string]any{
+						{"id": "key-aaa", "calls": 2},
+						{"id": "key-bbb", "calls": 99},
+					},
+					"model": []map[string]any{{"id": "deepseek", "calls": 2}},
+				},
+				"series": []map[string]any{{"label": "today", "calls": 2}},
+			})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+func writeTestJSON(w http.ResponseWriter, payload any) {
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(payload)
+}
+
+func tokenAPICreateTemplate(t *testing.T, env *testEnv, name string) map[string]any {
+	t.Helper()
+	res := env.do(t, http.MethodPost, "/api/token-api/templates",
+		`{"name":"`+name+`","description":"模板","body":`+mustJSONString(tokenAPITemplateBody)+`}`, nil)
+	if res.status != http.StatusCreated {
+		t.Fatalf("create template status = %d, body %s", res.status, res.body)
+	}
+	return objectField(t, decode(t, res.body), "template")
+}
+
+func mustJSONString(raw string) string {
+	data, _ := json.Marshal(raw)
+	return string(data)
+}
+
+func tokenAPICreateCode(t *testing.T, env *testEnv, name string, maxDevices int) (map[string]any, string) {
+	t.Helper()
+	body := `{"name":"` + name + `"}`
+	if maxDevices > 0 {
+		body = `{"name":"` + name + `","maxDevices":` + itoa(maxDevices) + `}`
+	}
+	res := env.do(t, http.MethodPost, "/api/token-api/codes", body, nil)
+	if res.status != http.StatusCreated {
+		t.Fatalf("create code status = %d, body %s", res.status, res.body)
+	}
+	payload := decode(t, res.body)
+	code := objectField(t, payload, "code")
+	plaintext, _ := payload["plaintext"].(string)
+	if !regexp.MustCompile(`^TK(-[A-Z0-9]{4}){4}$`).MatchString(plaintext) {
+		t.Fatalf("plaintext code = %q, want TK-...", plaintext)
+	}
+	return code, plaintext
+}
+
+func itoa(v int) string {
+	b, _ := json.Marshal(v)
+	return string(b)
+}
+
+func tokenAPIApply(t *testing.T, env *testEnv, templateID string, items []map[string]any) httpResult {
+	t.Helper()
+	raw, _ := json.Marshal(map[string]any{"items": items})
+	return env.do(t, http.MethodPost, "/api/token-api/templates/"+templateID+"/apply", string(raw), nil)
+}
+
+func tokenAPIToken(t *testing.T, env *testEnv, scopes ...string) string {
+	t.Helper()
+	quoted := make([]string, 0, len(scopes))
+	for _, scope := range scopes {
+		quoted = append(quoted, `"`+scope+`"`)
+	}
+	res := env.do(t, http.MethodPost, "/api/tokens",
+		`{"name":"tokenapi-test","scopes":[`+strings.Join(quoted, ",")+`]}`, nil)
+	if res.status != http.StatusCreated {
+		t.Fatalf("create token status = %d, body %s", res.status, res.body)
+	}
+	tok, _ := decode(t, res.body)["token"].(string)
+	return tok
+}
+
+func TestTokenAPITemplatesCodesAndScopes(t *testing.T) {
+	pool := requireDatabase(t)
+	env := tokenAPIEnv(t, pool, nil)
+	suffix := randomSuffix(t)
+	username := "ta" + suffix
+	password := "token api password 123"
+	accountID := seedAccount(t, pool, accountSeed{Username: username, Password: password})
+
+	// Anonymous access is refused by the fail-closed session gate.
+	if res := env.do(t, http.MethodGet, "/api/token-api/codes", "", nil); res.status != http.StatusUnauthorized {
+		t.Fatalf("anonymous codes list status = %d, want 401", res.status)
+	}
+	loginOK(t, env, username, password)
+
+	// Template creation detects {{apiKey}} and defaults secret=true.
+	tpl := tokenAPICreateTemplate(t, env, "Magpie 模板")
+	tplID := stringField(t, tpl, "id")
+	params := arrayField(t, tpl, "params")
+	if len(params) != 1 {
+		t.Fatalf("template params = %v, want 1 detected field", params)
+	}
+	param := params[0].(map[string]any)
+	if param["key"] != "apiKey" || param["secret"] != true {
+		t.Fatalf("detected param = %v, want apiKey secret=true", param)
+	}
+
+	// Template validation rejects non-JSON / missing routes / unknown params.
+	bad := env.do(t, http.MethodPost, "/api/token-api/templates",
+		`{"name":"bad","body":"not json"}`, nil)
+	if bad.status != http.StatusBadRequest {
+		t.Fatalf("bad template body status = %d, want 400 (body %s)", bad.status, bad.body)
+	}
+	bad = env.do(t, http.MethodPost, "/api/token-api/templates",
+		`{"name":"bad","body":"{\"routes\":[{\"id\":\"r\",\"server\":\"x:1\"}]}","params":[{"key":"ghost"}]}`, nil)
+	if bad.status != http.StatusBadRequest {
+		t.Fatalf("unknown param metadata status = %d, want 400 (body %s)", bad.status, bad.body)
+	}
+	// Security/robustness validation: loopback-only listen, safe headers, unique route ids.
+	for _, unsafeBody := range []string{
+		`{"listen":"0.0.0.0:18899","routes":[{"id":"r","server":"magpie.aiweb.xin:28444"}]}`,
+		`{"listen":"127.0.0.1:18899","injectHeaders":{"Host":"x"},"routes":[{"id":"r","server":"magpie.aiweb.xin:28444"}]}`,
+		`{"listen":"127.0.0.1:18899","injectHeaders":{"x-test":"bad\nvalue"},"routes":[{"id":"r","server":"magpie.aiweb.xin:28444"}]}`,
+		`{"listen":"127.0.0.1:18899","routes":[{"id":"r","server":"a:1"},{"id":"r","server":"b:2"}]}`,
+	} {
+		res := env.do(t, http.MethodPost, "/api/token-api/templates",
+			`{"name":"bad2","body":`+mustJSONString(unsafeBody)+`}`, nil)
+		if res.status != http.StatusBadRequest {
+			t.Fatalf("unsafe template %s status = %d, want 400 (body %s)", unsafeBody, res.status, res.body)
+		}
+	}
+
+	// Update bumps version.
+	updateBody := `{"description":"新描述","body":` + mustJSONString(strings.Replace(tokenAPITemplateBody, "28444", "28443", 1)) + `}`
+	upd := env.do(t, http.MethodPut, "/api/token-api/templates/"+tplID, updateBody, nil)
+	if upd.status != http.StatusOK {
+		t.Fatalf("update template status = %d, body %s", upd.status, upd.body)
+	}
+	updatedTpl := objectField(t, decode(t, upd.body), "template")
+	if numberField(t, updatedTpl, "version") != 2 {
+		t.Fatalf("template version = %v, want 2", updatedTpl["version"])
+	}
+
+	// Code creation: default seats 3, plaintext returned once, hash+sealed at rest.
+	code, plaintext := tokenAPICreateCode(t, env, "客户 A", 0)
+	codeID := stringField(t, code, "id")
+	if numberField(t, code, "maxDevices") != 3 {
+		t.Fatalf("default maxDevices = %v, want 3", code["maxDevices"])
+	}
+	if code["status"] != "active" {
+		t.Fatalf("code status = %v, want active", code["status"])
+	}
+	if masked := stringField(t, code, "codeMasked"); strings.Contains(masked, plaintext) {
+		t.Fatalf("codeMasked %q contains full plaintext", masked)
+	}
+	var storedHash string
+	var sealed []byte
+	if err := pool.QueryRow(context.Background(),
+		`SELECT code_hash, code_sealed FROM token_api_codes WHERE id = $1::uuid`, codeID).Scan(&storedHash, &sealed); err != nil {
+		t.Fatalf("load stored code: %v", err)
+	}
+	if storedHash == plaintext || storedHash != sha256HexOf(strings.ToUpper(plaintext)) {
+		t.Fatalf("code_hash = %q, want sha256(upper(plaintext))", storedHash)
+	}
+	if strings.Contains(string(sealed), plaintext) {
+		t.Fatal("code_sealed contains plaintext")
+	}
+	// Reveal returns the same plaintext and writes an audit row.
+	rev := env.do(t, http.MethodPost, "/api/token-api/codes/"+codeID+"/reveal", "", nil)
+	if rev.status != http.StatusOK || stringField(t, decode(t, rev.body), "plaintext") != plaintext {
+		t.Fatalf("reveal status = %d body %s", rev.status, rev.body)
+	}
+	if n := countRows(t, pool, `SELECT count(*) FROM audit_events WHERE account_id = $1::uuid AND event_type = 'token-api.code.reveal'`, accountID); n != 1 {
+		t.Fatalf("reveal audit rows = %d, want 1", n)
+	}
+
+	// Batch apply: missing param rejects everything without writing.
+	code2, _ := tokenAPICreateCode(t, env, "客户 B", 0)
+	code2ID := stringField(t, code2, "id")
+	missing := tokenAPIApply(t, env, tplID, []map[string]any{
+		{"codeId": codeID, "params": map[string]string{"apiKey": "sk-magpie-key-aaa-aaaaaa"}},
+		{"codeId": code2ID, "params": map[string]string{}},
+	})
+	if missing.status != http.StatusBadRequest {
+		t.Fatalf("missing param apply status = %d, want 400 (body %s)", missing.status, missing.body)
+	}
+	getAfter := env.do(t, http.MethodGet, "/api/token-api/codes/"+codeID, "", nil)
+	if got := objectField(t, decode(t, getAfter.body), "code"); got["template"] != nil {
+		t.Fatalf("failed batch apply wrote template binding: %v", got["template"])
+	}
+	// Unknown param also rejected.
+	unknown := tokenAPIApply(t, env, tplID, []map[string]any{
+		{"codeId": codeID, "params": map[string]string{"apiKey": "k", "extra": "x"}},
+	})
+	if unknown.status != http.StatusBadRequest {
+		t.Fatalf("unknown param apply status = %d, want 400 (body %s)", unknown.status, unknown.body)
+	}
+	// Successful batch apply with different per-code keys.
+	ok := tokenAPIApply(t, env, tplID, []map[string]any{
+		{"codeId": codeID, "params": map[string]string{"apiKey": "sk-magpie-key-aaa-aaaaaa"}},
+		{"codeId": code2ID, "params": map[string]string{"apiKey": "sk-magpie-key-bbb-bbbbbb"}},
+	})
+	if ok.status != http.StatusOK {
+		t.Fatalf("apply status = %d, body %s", ok.status, ok.body)
+	}
+	applied := decode(t, ok.body)
+	if numberField(t, applied, "count") != 2 {
+		t.Fatalf("apply count = %v, want 2", applied["count"])
+	}
+	detail := objectField(t, decode(t, env.do(t, http.MethodGet, "/api/token-api/codes/"+codeID, "", nil).body), "code")
+	tplRef, _ := detail["template"].(map[string]any)
+	if tplRef == nil || tplRef["id"] != tplID {
+		t.Fatalf("code template = %v, want %s", detail["template"], tplID)
+	}
+	paramsMap := detail["params"].(map[string]any)
+	if paramsMap["apiKey"] != "••••••••" {
+		t.Fatalf("params.apiKey = %v, want mask", paramsMap["apiKey"])
+	}
+	var sealedParams []byte
+	if err := pool.QueryRow(context.Background(),
+		`SELECT secrets_sealed FROM token_api_codes WHERE id = $1::uuid`, codeID).Scan(&sealedParams); err != nil {
+		t.Fatalf("load sealed params: %v", err)
+	}
+	if strings.Contains(string(sealedParams), "sk-magpie-key-aaa-aaaaaa") {
+		t.Fatal("secrets_sealed contains plaintext apiKey")
+	}
+	if n := countRows(t, pool, `SELECT count(*) FROM token_api_templates WHERE id = $1::uuid AND version = 2`, tplID); n != 1 {
+		t.Fatalf("template version persisted wrong")
+	}
+	// Template in use cannot be deleted.
+	del := env.do(t, http.MethodDelete, "/api/token-api/templates/"+tplID, "", nil)
+	if del.status != http.StatusConflict {
+		t.Fatalf("delete in-use template status = %d, want 409 (body %s)", del.status, del.body)
+	}
+	// Detach clears the binding.
+	det := env.do(t, http.MethodDelete, "/api/token-api/codes/"+codeID+"/template", "", nil)
+	if det.status != http.StatusOK {
+		t.Fatalf("detach template status = %d, body %s", det.status, det.body)
+	}
+	afterDetach := objectField(t, decode(t, det.body), "code")
+	if afterDetach["template"] != nil {
+		t.Fatalf("detached template = %v, want null", afterDetach["template"])
+	}
+
+	// Scope enforcement: read-only PAT cannot write; write-only cannot read.
+	readToken := tokenAPIToken(t, env, "tokenapi:read")
+	writeToken := tokenAPIToken(t, env, "tokenapi:write")
+	if res := doBearer(t, env, http.MethodGet, "/api/token-api/codes", "", readToken); res.status != http.StatusOK {
+		t.Fatalf("read PAT list status = %d, want 200 (body %s)", res.status, res.body)
+	}
+	if res := doBearer(t, env, http.MethodPost, "/api/token-api/codes", `{"name":"x"}`, readToken); res.status != http.StatusForbidden {
+		t.Fatalf("read PAT create status = %d, want 403 (body %s)", res.status, res.body)
+	}
+	if res := doBearer(t, env, http.MethodGet, "/api/token-api/codes", "", writeToken); res.status != http.StatusForbidden {
+		t.Fatalf("write PAT list status = %d, want 403 (body %s)", res.status, res.body)
+	}
+	if res := doBearer(t, env, http.MethodPost, "/api/token-api/codes", `{"name":"pat"}`, writeToken); res.status != http.StatusCreated {
+		t.Fatalf("write PAT create status = %d, want 201 (body %s)", res.status, res.body)
+	}
+
+	// Cross-account isolation: another account sees nothing.
+	other := tokenAPIEnv(t, pool, nil)
+	otherUser := "tb" + suffix
+	otherPass := "token api other 123"
+	seedAccount(t, pool, accountSeed{Username: otherUser, Password: otherPass})
+	loginOK(t, other, otherUser, otherPass)
+	if res := other.do(t, http.MethodGet, "/api/token-api/codes/"+code2ID, "", nil); res.status != http.StatusNotFound {
+		t.Fatalf("cross-account get status = %d, want 404", res.status)
+	}
+	if res := other.do(t, http.MethodPut, "/api/token-api/templates/"+tplID, `{"name":"x"}`, nil); res.status != http.StatusNotFound {
+		t.Fatalf("cross-account template update status = %d, want 404", res.status)
+	}
+	list := other.do(t, http.MethodGet, "/api/token-api/codes", "", nil)
+	if strings.Contains(string(list.body), codeID) || strings.Contains(string(list.body), code2ID) {
+		t.Fatalf("other account list leaked codes: %s", list.body)
+	}
+
+	// Admin all=1 sees both accounts; non-admin all=1 is refused.
+	adminUser := "tadm" + suffix
+	adminPass := "token api admin 123"
+	adminID := seedAccount(t, pool, accountSeed{Username: adminUser, Password: adminPass})
+	if _, err := pool.Exec(context.Background(), `UPDATE accounts SET role = 'admin' WHERE id = $1::uuid`, adminID); err != nil {
+		t.Fatalf("promote admin: %v", err)
+	}
+	adminEnv := tokenAPIEnv(t, pool, nil)
+	loginOK(t, adminEnv, adminUser, adminPass)
+	if res := other.do(t, http.MethodGet, "/api/token-api/codes?all=1", "", nil); res.status != http.StatusForbidden {
+		t.Fatalf("non-admin all=1 status = %d, want 403", res.status)
+	}
+	allRes := adminEnv.do(t, http.MethodGet, "/api/token-api/codes?all=1", "", nil)
+	if allRes.status != http.StatusOK || !strings.Contains(string(allRes.body), codeID) {
+		t.Fatalf("admin all=1 status = %d body %s", allRes.status, allRes.body)
+	}
+}
+
+func wsTestURL(env *testEnv) string {
+	return "ws" + strings.TrimPrefix(env.server.URL, "http") + "/api/token-api/ws"
+}
+
+func wsDial(t *testing.T, env *testEnv) *websocket.Conn {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	conn, _, err := websocket.Dial(ctx, wsTestURL(env), nil)
+	if err != nil {
+		t.Fatalf("dial ws: %v", err)
+	}
+	t.Cleanup(func() { _ = conn.CloseNow() })
+	return conn
+}
+
+func wsSend(t *testing.T, conn *websocket.Conn, payload any) {
+	t.Helper()
+	data, err := json.Marshal(payload)
+	if err != nil {
+		t.Fatalf("marshal ws payload: %v", err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := conn.Write(ctx, websocket.MessageText, data); err != nil {
+		t.Fatalf("write ws: %v", err)
+	}
+}
+
+func wsRead(t *testing.T, conn *websocket.Conn) map[string]any {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_, data, err := conn.Read(ctx)
+	if err != nil {
+		t.Fatalf("read ws: %v", err)
+	}
+	var out map[string]any
+	if err := json.Unmarshal(data, &out); err != nil {
+		t.Fatalf("decode ws message %s: %v", data, err)
+	}
+	return out
+}
+
+func wsReadType(t *testing.T, conn *websocket.Conn, want string) map[string]any {
+	t.Helper()
+	for i := 0; i < 8; i++ {
+		msg := wsRead(t, conn)
+		if msg["type"] == want {
+			return msg
+		}
+	}
+	t.Fatalf("did not receive ws message type %q", want)
+	return nil
+}
+
+func wsHello(t *testing.T, conn *websocket.Conn, code, deviceID, secret, name, platform string) {
+	t.Helper()
+	wsSend(t, conn, map[string]any{
+		"type": "hello", "code": code, "deviceId": deviceID, "deviceSecret": secret,
+		"name": name, "platform": platform, "appVersion": "0.1.0",
+	})
+}
+
+func TestTokenAPIWebSocketLifecycleAndUsage(t *testing.T) {
+	pool := requireDatabase(t)
+	magpieSrv := fakeMagpieServer(t, "sk-magpie-key-…aaaaaa")
+	env := tokenAPIEnv(t, pool, func(c *httpapi.Config) {
+		c.Magpie = magpie.New(magpieSrv.URL, "web-key")
+	})
+	suffix := randomSuffix(t)
+	username := "tw" + suffix
+	password := "token api ws password 123"
+	seedAccount(t, pool, accountSeed{Username: username, Password: password})
+	loginOK(t, env, username, password)
+
+	tpl := tokenAPICreateTemplate(t, env, "WS 模板")
+	tplID := stringField(t, tpl, "id")
+	code, plaintext := tokenAPICreateCode(t, env, "WS 授权码", 3)
+	codeID := stringField(t, code, "id")
+	if res := tokenAPIApply(t, env, tplID, []map[string]any{
+		{"codeId": codeID, "params": map[string]string{"apiKey": "sk-magpie-key-aaa-aaaaaa"}},
+	}); res.status != http.StatusOK {
+		t.Fatalf("apply template status = %d, body %s", res.status, res.body)
+	}
+
+	// Device A connects and receives welcome with resolved config + seats.
+	connA := wsDial(t, env)
+	wsHello(t, connA, plaintext, "device-aaaa-0001", "secret-aaaa-0001", "MacBook Pro", "macOS")
+	welcome := wsReadType(t, connA, "welcome")
+	data := welcome["data"].(map[string]any)
+	cfg := data["config"].(map[string]any)
+	if cfg["apiKey"] != "sk-magpie-key-aaa-aaaaaa" {
+		t.Fatalf("welcome config apiKey = %v", cfg["apiKey"])
+	}
+	headers := cfg["injectHeaders"].(map[string]any)
+	if headers["Authorization"] != "Bearer sk-magpie-key-aaa-aaaaaa" {
+		t.Fatalf("welcome injectHeaders = %v", headers)
+	}
+	seats := data["seats"].(map[string]any)
+	if numberField(t, seats, "maxDevices") != 3 || numberField(t, seats, "used") != 1 {
+		t.Fatalf("seats = %v, want 3/1", seats)
+	}
+	devices := seats["devices"].([]any)
+	if len(devices) != 1 || devices[0].(map[string]any)["self"] != true {
+		t.Fatalf("seats devices = %v, want one self device", devices)
+	}
+	if tplRef, ok := data["template"].(map[string]any); !ok || tplRef["id"] != tplID {
+		t.Fatalf("welcome template = %v, want %s", data["template"], tplID)
+	}
+
+	// Device B connects; A sees the seats broadcast, B sees both devices.
+	connB := wsDial(t, env)
+	wsHello(t, connB, plaintext, "device-bbbb-0002", "secret-bbbb-0002", "Linux Box", "Linux")
+	welcomeB := wsReadType(t, connB, "welcome")
+	seatsB := welcomeB["data"].(map[string]any)["seats"].(map[string]any)
+	if numberField(t, seatsB, "used") != 2 {
+		t.Fatalf("B seats used = %v, want 2", seatsB["used"])
+	}
+	seatsEvent := wsReadType(t, connA, "seats")
+	dataA := seatsEvent["data"].(map[string]any)
+	if numberField(t, dataA, "used") != 2 {
+		t.Fatalf("A seats event used = %v, want 2", dataA["used"])
+	}
+	// A appears in B's seats with self=false, online=true.
+	foundA := false
+	for _, raw := range seatsB["devices"].([]any) {
+		d := raw.(map[string]any)
+		if d["deviceId"] == "device-aaaa-0001" {
+			foundA = true
+			if d["self"] == true || d["online"] != true {
+				t.Fatalf("B view of A = %v, want self=false online=true", d)
+			}
+		}
+	}
+	if !foundA {
+		t.Fatal("B seats missing device A")
+	}
+
+	// REST detail reports online count.
+	detail := objectField(t, decode(t, env.do(t, http.MethodGet, "/api/token-api/codes/"+codeID, "", nil).body), "code")
+	if numberField(t, detail, "deviceCount") != 2 || numberField(t, detail, "onlineCount") != 2 {
+		t.Fatalf("detail counts = %v/%v, want 2/2", detail["deviceCount"], detail["onlineCount"])
+	}
+
+	// Wrong device secret is rejected without leaking whether the device exists.
+	connBad := wsDial(t, env)
+	wsHello(t, connBad, plaintext, "device-aaaa-0001", "wrong-secret-xxxx", "Fake", "macOS")
+	badMsg := wsReadType(t, connBad, "error")
+	if badMsg["error"].(map[string]any)["code"] != "invalid_device_secret" {
+		t.Fatalf("bad secret error = %v", badMsg)
+	}
+
+	// Device limit: lower maxDevices to 2, then a third device is refused.
+	patch := env.do(t, http.MethodPatch, "/api/token-api/codes/"+codeID, `{"maxDevices":2}`, nil)
+	if patch.status != http.StatusOK {
+		t.Fatalf("patch maxDevices status = %d body %s", patch.status, patch.body)
+	}
+	connC := wsDial(t, env)
+	wsHello(t, connC, plaintext, "device-cccc-0003", "secret-cccc-0003", "Third", "Windows")
+	limitMsg := wsReadType(t, connC, "error")
+	if limitMsg["error"].(map[string]any)["code"] != "device_limit" {
+		t.Fatalf("third device error = %v, want device_limit", limitMsg)
+	}
+	// Lowering maxDevices below bound devices is refused.
+	if res := env.do(t, http.MethodPatch, "/api/token-api/codes/"+codeID, `{"maxDevices":1}`, nil); res.status != http.StatusConflict {
+		t.Fatalf("patch below bound status = %d, want 409 (body %s)", res.status, res.body)
+	}
+
+	// Ping/pong.
+	wsSend(t, connA, map[string]any{"type": "ping"})
+	wsReadType(t, connA, "pong")
+
+	// Usage query over WS returns Magpie shape scoped to the API key.
+	wsSend(t, connA, map[string]any{
+		"type": "usage.query", "id": "u1",
+		"params": map[string]any{"period": "24h", "limit": 10},
+	})
+	usageMsg := wsReadType(t, connA, "usage.result")
+	if usageMsg["id"] != "u1" {
+		t.Fatalf("usage result id = %v, want u1", usageMsg["id"])
+	}
+	usageData := usageMsg["data"].(map[string]any)
+	if usageData["period"] != "24h" {
+		t.Fatalf("usage period = %v, want 24h", usageData["period"])
+	}
+	usageKeys := usageData["callerKeys"].([]any)
+	if len(usageKeys) != 1 || usageKeys[0].(map[string]any)["callerKeyId"] != "key-aaa" {
+		t.Fatalf("usage callerKeys = %v, want only key-aaa", usageKeys)
+	}
+	if _, ok := usageData["rows"]; !ok {
+		t.Fatal("usage response missing rows")
+	}
+
+	// REST usage endpoint works with the API key and rejects unknown keys.
+	usageRes := env.do(t, http.MethodPost, "/api/token-api/magpie/usage",
+		`{"apiKey":"sk-magpie-key-aaa-aaaaaa","period":"7d"}`, nil)
+	if usageRes.status != http.StatusOK {
+		t.Fatalf("magpie usage status = %d body %s", usageRes.status, usageRes.body)
+	}
+	usageREST := decode(t, usageRes.body)
+	if usageREST["period"] != "7d" {
+		t.Fatalf("REST usage period = %v, want 7d", usageREST["period"])
+	}
+	unknownUsage := env.do(t, http.MethodPost, "/api/token-api/magpie/usage",
+		`{"apiKey":"sk-magpie-key-unknown-zzzzzz"}`, nil)
+	if unknownUsage.status != http.StatusNotFound {
+		t.Fatalf("unknown apiKey usage status = %d, want 404 (body %s)", unknownUsage.status, unknownUsage.body)
+	}
+
+	// Template update pushes a new config to online devices.
+	updatedBody := strings.Replace(tokenAPITemplateBody, "28444", "28443", 1)
+	upd := env.do(t, http.MethodPut, "/api/token-api/templates/"+tplID,
+		`{"body":`+mustJSONString(updatedBody)+`}`, nil)
+	if upd.status != http.StatusOK {
+		t.Fatalf("update template status = %d body %s", upd.status, upd.body)
+	}
+	cfgEvent := wsReadType(t, connA, "config")
+	cfgData := cfgEvent["data"].(map[string]any)
+	routes := cfgData["config"].(map[string]any)["routes"].([]any)
+	if routes[0].(map[string]any)["server"] != "magpie.aiweb.xin:28443" {
+		t.Fatalf("pushed config routes = %v", routes)
+	}
+
+	// Re-applying with a new key pushes config too.
+	if res := tokenAPIApply(t, env, tplID, []map[string]any{
+		{"codeId": codeID, "params": map[string]string{"apiKey": "sk-magpie-key-aaa-aaaaaa"}},
+	}); res.status != http.StatusOK {
+		t.Fatalf("re-apply status = %d body %s", res.status, res.body)
+	}
+	_ = wsReadType(t, connA, "config")
+
+	// Unbinding device B notifies it and broadcasts seats to A.
+	unbind := env.do(t, http.MethodDelete, "/api/token-api/codes/"+codeID+"/devices/device-bbbb-0002", "", nil)
+	if unbind.status != http.StatusOK {
+		t.Fatalf("unbind status = %d body %s", unbind.status, unbind.body)
+	}
+	unbound := wsReadType(t, connB, "unbound")
+	if unbound["type"] != "unbound" {
+		t.Fatalf("B unbound message = %v", unbound)
+	}
+	seatsAfterUnbind := wsReadType(t, connA, "seats")
+	if numberField(t, seatsAfterUnbind["data"].(map[string]any), "used") != 1 {
+		t.Fatalf("seats after unbind = %v, want used=1", seatsAfterUnbind)
+	}
+
+	// Revoke disconnects A; reconnect reports code_revoked; restore allows it again.
+	rev := env.do(t, http.MethodPost, "/api/token-api/codes/"+codeID+"/revoke", "", nil)
+	if rev.status != http.StatusOK {
+		t.Fatalf("revoke status = %d body %s", rev.status, rev.body)
+	}
+	revokedMsg := wsReadType(t, connA, "revoked")
+	if revokedMsg["type"] != "revoked" {
+		t.Fatalf("revoked message = %v", revokedMsg)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	_, _, readErr := connA.Read(ctx)
+	cancel()
+	if readErr == nil {
+		t.Fatal("connection A stayed open after revoke")
+	}
+	if code := websocket.CloseStatus(readErr); code != 4001 {
+		t.Fatalf("close status after revoke = %v, want 4001", code)
+	}
+	connAgain := wsDial(t, env)
+	wsHello(t, connAgain, plaintext, "device-aaaa-0001", "secret-aaaa-0001", "MacBook Pro", "macOS")
+	revoked := wsReadType(t, connAgain, "error")
+	if revoked["error"].(map[string]any)["code"] != "code_revoked" {
+		t.Fatalf("reconnect revoked error = %v", revoked)
+	}
+	if res := env.do(t, http.MethodPost, "/api/token-api/codes/"+codeID+"/restore", "", nil); res.status != http.StatusOK {
+		t.Fatalf("restore status = %d body %s", res.status, res.body)
+	}
+	connRestored := wsDial(t, env)
+	wsHello(t, connRestored, plaintext, "device-aaaa-0001", "secret-aaaa-0001", "MacBook Pro", "macOS")
+	_ = wsReadType(t, connRestored, "welcome")
+
+	// Invalid code gets a readable error, not a silent close.
+	connInvalid := wsDial(t, env)
+	wsHello(t, connInvalid, "TK-AAAA-BBBB-CCCC-DDDD", "device-invalid-0004", "secret-invalid-0004", "X", "macOS")
+	invalid := wsReadType(t, connInvalid, "error")
+	if invalid["error"].(map[string]any)["code"] != "invalid_code" {
+		t.Fatalf("invalid code error = %v", invalid)
+	}
+}
+
+func TestTokenAPIUsageNotConfigured(t *testing.T) {
+	pool := requireDatabase(t)
+	env := tokenAPIEnv(t, pool, func(c *httpapi.Config) {
+		c.Magpie = magpie.New("http://127.0.0.1:1", "")
+	})
+	suffix := randomSuffix(t)
+	username := "tm" + suffix
+	password := "token api magpie 123"
+	seedAccount(t, pool, accountSeed{Username: username, Password: password})
+	loginOK(t, env, username, password)
+	res := env.do(t, http.MethodPost, "/api/token-api/magpie/usage", `{"apiKey":"sk-x"}`, nil)
+	if res.status != http.StatusServiceUnavailable {
+		t.Fatalf("unconfigured magpie status = %d, want 503 (body %s)", res.status, res.body)
+	}
+	if decode(t, res.body)["code"] != "E_APP_NOT_CONFIGURED" {
+		t.Fatalf("code = %v, want E_APP_NOT_CONFIGURED", decode(t, res.body)["code"])
+	}
+}
+
+// Banning the account must close live Token API WebSockets and refuse new
+// hello frames with account_banned.
+func TestTokenAPIAccountBanClosesWebSockets(t *testing.T) {
+	pool := requireDatabase(t)
+	env := tokenAPIEnv(t, pool, nil)
+	suffix := randomSuffix(t)
+	username := "tb" + suffix
+	password := "token api ban password 123"
+	accountID := seedAccount(t, pool, accountSeed{Username: username, Password: password})
+	loginOK(t, env, username, password)
+
+	tpl := tokenAPICreateTemplate(t, env, "封禁模板")
+	tplID := stringField(t, tpl, "id")
+	code, plaintext := tokenAPICreateCode(t, env, "封禁授权码", 3)
+	codeID := stringField(t, code, "id")
+	if res := tokenAPIApply(t, env, tplID, []map[string]any{
+		{"codeId": codeID, "params": map[string]string{"apiKey": "sk-magpie-key-aaa-aaaaaa"}},
+	}); res.status != http.StatusOK {
+		t.Fatalf("apply template status = %d body %s", res.status, res.body)
+	}
+
+	conn := wsDial(t, env)
+	wsHello(t, conn, plaintext, "device-ban-0001", "secret-ban-0001", "Ban Mac", "macOS")
+	_ = wsReadType(t, conn, "welcome")
+
+	adminUsername := "ab" + suffix
+	adminPassword := "admin ban password 123"
+	seedAdminAccount(t, pool, adminUsername, adminPassword)
+	// Use the same server (and therefore the same in-process WebSocket hub) as
+	// the user's connection; logging in as admin replaces the session cookie.
+	loginOK(t, env, adminUsername, adminPassword)
+	ban := env.do(t, http.MethodPost, "/api/admin/accounts/"+accountID+"/ban", `{"reason":"token api ban test"}`, nil)
+	if ban.status != http.StatusOK {
+		t.Fatalf("ban status = %d body %s", ban.status, ban.body)
+	}
+
+	msg := wsReadType(t, conn, "error")
+	if msg["error"].(map[string]any)["code"] != "account_banned" {
+		t.Fatalf("ban ws error = %v, want account_banned", msg)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	_, _, readErr := conn.Read(ctx)
+	cancel()
+	if readErr == nil {
+		t.Fatal("banned account websocket stayed open")
+	}
+
+	conn2 := wsDial(t, env)
+	wsHello(t, conn2, plaintext, "device-ban-0001", "secret-ban-0001", "Ban Mac", "macOS")
+	rejected := wsReadType(t, conn2, "error")
+	if rejected["error"].(map[string]any)["code"] != "account_banned" {
+		t.Fatalf("banned reconnect error = %v, want account_banned", rejected)
+	}
+}
+
+// Updating a template so it needs a parameter that a bound code does not have
+// must be rejected instead of pushing a null config to its online devices.
+func TestTokenAPIUpdateTemplateRejectsMissingBoundParams(t *testing.T) {
+	pool := requireDatabase(t)
+	env := tokenAPIEnv(t, pool, nil)
+	suffix := randomSuffix(t)
+	username := "tu" + suffix
+	password := "token api update password 123"
+	seedAccount(t, pool, accountSeed{Username: username, Password: password})
+	loginOK(t, env, username, password)
+
+	tpl := tokenAPICreateTemplate(t, env, "更新模板")
+	tplID := stringField(t, tpl, "id")
+	code, _ := tokenAPICreateCode(t, env, "更新授权码", 3)
+	codeID := stringField(t, code, "id")
+	if res := tokenAPIApply(t, env, tplID, []map[string]any{
+		{"codeId": codeID, "params": map[string]string{"apiKey": "sk-magpie-key-aaa-aaaaaa"}},
+	}); res.status != http.StatusOK {
+		t.Fatalf("apply template status = %d body %s", res.status, res.body)
+	}
+
+	bodyWithExtra := strings.Replace(tokenAPITemplateBody, `"apiKey": "{{apiKey}}",`, `"apiKey": "{{apiKey}}", "region": "{{region}}",`, 1)
+	upd := env.do(t, http.MethodPut, "/api/token-api/templates/"+tplID,
+		`{"body":`+mustJSONString(bodyWithExtra)+`}`, nil)
+	if upd.status != http.StatusConflict {
+		t.Fatalf("update with new param status = %d, want 409 (body %s)", upd.status, upd.body)
+	}
+	if decode(t, upd.body)["code"] != "E_VALIDATION" {
+		t.Fatalf("update error code = %v, want E_VALIDATION", decode(t, upd.body)["code"])
+	}
+
+	// The template version and bound config remain intact after the rejection.
+	current := objectField(t, decode(t, env.do(t, http.MethodGet, "/api/token-api/templates/"+tplID, "", nil).body), "template")
+	if numberField(t, current, "version") != 1 {
+		t.Fatalf("template version changed despite rejection: %v", current["version"])
+	}
+}

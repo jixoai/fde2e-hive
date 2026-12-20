@@ -50,13 +50,30 @@ var ErrDecrypt = errors.New("endpointcrypto: cannot decrypt header value")
 
 // DeriveKey turns AUTH_SECRET into a 32-byte AES key with HKDF-SHA256.
 func DeriveKey(authSecret string) ([]byte, error) {
+	return deriveKeyWithLabel(authSecret, hkdfSalt, hkdfInfo)
+}
+
+// tokenAPIKeySalt/Info isolate Token API sealed codes and parameters from the
+// endpoint-header key: a compromised dataplane holding AUTH_SECRET cannot
+// decrypt token_api_* rows with the header key it knows.
+var (
+	tokenAPIKeySalt = []byte("fde2e-hive/token-api")
+	tokenAPIKeyInfo = []byte("aes-256-gcm/v1")
+)
+
+// DeriveTokenAPIKey turns AUTH_SECRET into the Token API AES-256 key.
+func DeriveTokenAPIKey(authSecret string) ([]byte, error) {
+	return deriveKeyWithLabel(authSecret, tokenAPIKeySalt, tokenAPIKeyInfo)
+}
+
+func deriveKeyWithLabel(authSecret string, salt []byte, info []byte) ([]byte, error) {
 	secret := strings.TrimSpace(authSecret)
 	if len(secret) < MinSecretLength {
 		return nil, fmt.Errorf("%w: need at least %d characters", ErrInvalidKey, MinSecretLength)
 	}
-	key, err := hkdf.Key(sha256.New, []byte(secret), hkdfSalt, string(hkdfInfo), KeySize)
+	key, err := hkdf.Key(sha256.New, []byte(secret), salt, string(info), KeySize)
 	if err != nil {
-		return nil, fmt.Errorf("derive endpoint header key: %w", err)
+		return nil, fmt.Errorf("derive encryption key: %w", err)
 	}
 	return key, nil
 }

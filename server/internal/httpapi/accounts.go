@@ -467,6 +467,10 @@ SELECT id::text FROM accounts WHERE parent_id = $1::uuid AND status = 'active' A
 	if err != nil {
 		return nil, a.writeAccountFailure(err, "ban account")
 	}
+	// Close live Token API WebSockets for the banned account immediately.
+	if a.tokenAPIHub != nil {
+		a.tokenAPIHub.closeAccount(id, "账号已被封禁，连接已断开")
+	}
 	// Banning ends the principal's access everywhere; its contact subscriptions
 	// must not keep delivering lead PII to an address it controls.
 	if a.contact != nil && a.contact.Enabled() {

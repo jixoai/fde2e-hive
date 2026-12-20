@@ -99,6 +99,25 @@ var cliOperations = map[string]cliOperation{
 	"dive-devices-save-profile":   {Name: "hive dive devices save-profile", Audience: cliAudienceUser, Destructive: true},
 	"dive-devices-offline":        {Name: "hive dive devices offline", Audience: cliAudienceUser},
 
+	// Token API app service (templates / codes / devices / Magpie usage)
+	"tokenapi-templates-list":        {Name: "hive token-api templates list", Audience: cliAudienceUser},
+	"tokenapi-templates-create":      {Name: "hive token-api templates create", Audience: cliAudienceUser},
+	"tokenapi-templates-get":         {Name: "hive token-api templates get", Audience: cliAudienceUser},
+	"tokenapi-templates-update":      {Name: "hive token-api templates update", Audience: cliAudienceUser, Destructive: true},
+	"tokenapi-templates-delete":      {Name: "hive token-api templates delete", Audience: cliAudienceUser, Destructive: true},
+	"tokenapi-templates-apply":       {Name: "hive token-api templates apply", Audience: cliAudienceUser, Destructive: true},
+	"tokenapi-codes-list":            {Name: "hive token-api codes list", Audience: cliAudienceUser},
+	"tokenapi-codes-create":          {Name: "hive token-api codes create", Audience: cliAudienceUser},
+	"tokenapi-codes-get":             {Name: "hive token-api codes get", Audience: cliAudienceUser},
+	"tokenapi-codes-update":          {Name: "hive token-api codes update", Audience: cliAudienceUser, Destructive: true},
+	"tokenapi-codes-revoke":          {Name: "hive token-api codes revoke", Audience: cliAudienceUser, Destructive: true},
+	"tokenapi-codes-restore":         {Name: "hive token-api codes restore", Audience: cliAudienceUser},
+	"tokenapi-codes-reveal":          {Name: "hive token-api codes reveal", Audience: cliAudienceUser},
+	"tokenapi-codes-delete":          {Name: "hive token-api codes delete", Audience: cliAudienceUser, Destructive: true},
+	"tokenapi-codes-template-detach": {Name: "hive token-api codes detach-template", Audience: cliAudienceUser, Destructive: true},
+	"tokenapi-devices-delete":        {Name: "hive token-api devices delete", Audience: cliAudienceUser, Destructive: true},
+	"tokenapi-magpie-usage":          {Name: "hive token-api usage", Audience: cliAudienceUser},
+
 	// overview / capabilities catalog
 	"overview-get":           {Name: "hive overview", Audience: cliAudienceUser},
 	"capability-catalog-get": {Name: "hive capabilities catalog", Audience: cliAudienceUser},

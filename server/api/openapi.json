@@ -6474,6 +6474,691 @@
         },
         "type": "object"
       },
+      "TokenAPIApplyItem": {
+        "additionalProperties": false,
+        "properties": {
+          "codeId": {
+            "description": "目标授权码 id",
+            "type": "string"
+          },
+          "params": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "模板参数值（每个识别到的字段都必须填写）",
+            "type": "object"
+          }
+        },
+        "required": [
+          "codeId",
+          "params"
+        ],
+        "type": "object"
+      },
+      "TokenAPICodeCreateInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "maxDevices": {
+            "description": "最大设备席位（默认 3，1–100）",
+            "format": "int64",
+            "type": "integer"
+          },
+          "name": {
+            "description": "授权码名称（1–64）",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "TokenAPICodeCreatedDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "$ref": "#/components/schemas/TokenAPICodeDTO",
+            "description": "创建的授权码"
+          },
+          "plaintext": {
+            "description": "授权码明文（仅本次响应返回）",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "plaintext"
+        ],
+        "type": "object"
+      },
+      "TokenAPICodeDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "accountId": {
+            "description": "所属账号 id",
+            "type": "string"
+          },
+          "appliedAt": {
+            "description": "最近应用模板时间",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "codeMasked": {
+            "description": "掩码授权码",
+            "type": "string"
+          },
+          "createdAt": {
+            "description": "创建时间",
+            "format": "date-time",
+            "type": "string"
+          },
+          "deviceCount": {
+            "description": "已绑定设备数",
+            "format": "int64",
+            "type": "integer"
+          },
+          "devices": {
+            "description": "设备列表（详情接口返回）",
+            "items": {
+              "$ref": "#/components/schemas/TokenAPIDeviceDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "id": {
+            "description": "授权码 id",
+            "type": "string"
+          },
+          "maxDevices": {
+            "description": "最大设备席位",
+            "format": "int64",
+            "type": "integer"
+          },
+          "name": {
+            "description": "授权码名称",
+            "type": "string"
+          },
+          "onlineCount": {
+            "description": "当前在线设备连接数",
+            "format": "int64",
+            "type": "integer"
+          },
+          "params": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "模板参数（敏感值掩码）",
+            "type": "object"
+          },
+          "revokedAt": {
+            "description": "注销时间",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "status": {
+            "description": "状态",
+            "enum": [
+              "active",
+              "revoked"
+            ],
+            "type": "string"
+          },
+          "template": {
+            "$ref": "#/components/schemas/TokenAPITemplateRef",
+            "description": "已应用模板（未应用为 null）"
+          },
+          "updatedAt": {
+            "description": "更新时间",
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "accountId",
+          "name",
+          "codeMasked",
+          "status",
+          "maxDevices",
+          "deviceCount",
+          "onlineCount",
+          "template",
+          "params",
+          "appliedAt",
+          "revokedAt",
+          "createdAt",
+          "updatedAt"
+        ],
+        "type": "object"
+      },
+      "TokenAPICodeDeleteOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "ok": {
+            "description": "是否已删除",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok"
+        ],
+        "type": "object"
+      },
+      "TokenAPICodeOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "$ref": "#/components/schemas/TokenAPICodeDTO",
+            "description": "授权码"
+          }
+        },
+        "required": [
+          "code"
+        ],
+        "type": "object"
+      },
+      "TokenAPICodeRevealOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "plaintext": {
+            "description": "授权码明文",
+            "type": "string"
+          }
+        },
+        "required": [
+          "plaintext"
+        ],
+        "type": "object"
+      },
+      "TokenAPICodeUpdateInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "maxDevices": {
+            "description": "最大设备席位（1–100，不得低于已绑定设备数）",
+            "format": "int64",
+            "type": "integer"
+          },
+          "name": {
+            "description": "新名称",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "TokenAPICodesOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "description": "授权码列表",
+            "items": {
+              "$ref": "#/components/schemas/TokenAPICodeDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "TokenAPIDeviceDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "appVersion": {
+            "description": "应用版本",
+            "type": "string"
+          },
+          "createdAt": {
+            "description": "绑定时间",
+            "format": "date-time",
+            "type": "string"
+          },
+          "deviceId": {
+            "description": "设备稳定 id",
+            "type": "string"
+          },
+          "lastSeenAt": {
+            "description": "最近一次活动时间",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "description": "设备名称",
+            "type": "string"
+          },
+          "online": {
+            "description": "是否有活跃 WebSocket 连接",
+            "type": "boolean"
+          },
+          "platform": {
+            "description": "平台",
+            "type": "string"
+          },
+          "self": {
+            "description": "是否为当前连接设备（仅 WebSocket seats 使用）",
+            "type": "boolean"
+          },
+          "updatedAt": {
+            "description": "更新时间",
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "deviceId",
+          "name",
+          "platform",
+          "appVersion",
+          "online",
+          "lastSeenAt",
+          "createdAt",
+          "updatedAt"
+        ],
+        "type": "object"
+      },
+      "TokenAPIDeviceDeleteOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "ok": {
+            "description": "是否已解绑",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok"
+        ],
+        "type": "object"
+      },
+      "TokenAPIMagpieUsageInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "account": {
+            "description": "账号筛选",
+            "type": "string"
+          },
+          "agent": {
+            "description": "Agent 筛选",
+            "type": "string"
+          },
+          "apiKey": {
+            "description": "Magpie gateway API Key（服务端据此解析 caller key）",
+            "type": "string"
+          },
+          "computer": {
+            "description": "主机筛选",
+            "type": "string"
+          },
+          "day": {
+            "description": "单日筛选 YYYY-MM-DD",
+            "type": "string"
+          },
+          "failed": {
+            "description": "只看失败请求",
+            "type": "boolean"
+          },
+          "limit": {
+            "description": "每页条数（1–200，默认 100）",
+            "format": "int64",
+            "type": "integer"
+          },
+          "model": {
+            "description": "模型筛选",
+            "type": "string"
+          },
+          "offset": {
+            "description": "分页偏移（默认 0）",
+            "format": "int64",
+            "type": "integer"
+          },
+          "period": {
+            "description": "时间范围，如 24h / 7d / 30d / all（默认 30d）",
+            "type": "string"
+          },
+          "provider": {
+            "description": "供应商筛选",
+            "type": "string"
+          },
+          "purpose": {
+            "description": "用途筛选",
+            "type": "string"
+          },
+          "q": {
+            "description": "关键词搜索",
+            "type": "string"
+          },
+          "retried": {
+            "description": "只看重试请求",
+            "type": "boolean"
+          },
+          "tz": {
+            "description": "时区标识",
+            "type": "string"
+          },
+          "via": {
+            "description": "路由筛选",
+            "type": "string"
+          }
+        },
+        "required": [
+          "apiKey"
+        ],
+        "type": "object"
+      },
+      "TokenAPIParam": {
+        "additionalProperties": false,
+        "properties": {
+          "description": {
+            "description": "字段说明",
+            "type": "string"
+          },
+          "key": {
+            "description": "参数名（模板中的 {{key}}）",
+            "type": "string"
+          },
+          "label": {
+            "description": "展示名",
+            "type": "string"
+          },
+          "placeholder": {
+            "description": "输入提示",
+            "type": "string"
+          },
+          "secret": {
+            "description": "是否敏感字段（密文存储、掩码返回）",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "key",
+          "label",
+          "secret"
+        ],
+        "type": "object"
+      },
+      "TokenAPIParamInput": {
+        "additionalProperties": false,
+        "properties": {
+          "description": {
+            "description": "字段说明",
+            "type": "string"
+          },
+          "key": {
+            "description": "参数名（必须与模板占位符一致）",
+            "type": "string"
+          },
+          "label": {
+            "description": "展示名（缺省＝参数名）",
+            "type": "string"
+          },
+          "placeholder": {
+            "description": "输入提示",
+            "type": "string"
+          },
+          "secret": {
+            "description": "是否敏感字段（缺省按名称自动判断）",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "key"
+        ],
+        "type": "object"
+      },
+      "TokenAPITemplateApplyInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "description": "逐授权码填写参数并应用模板（1–200 项）",
+            "items": {
+              "$ref": "#/components/schemas/TokenAPIApplyItem"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "TokenAPITemplateApplyOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "count": {
+            "description": "成功应用的授权码数量",
+            "format": "int64",
+            "type": "integer"
+          },
+          "items": {
+            "description": "应用后的授权码",
+            "items": {
+              "$ref": "#/components/schemas/TokenAPICodeDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "count",
+          "items"
+        ],
+        "type": "object"
+      },
+      "TokenAPITemplateCreateInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "body": {
+            "description": "模板 JSON 文本（routes/listen/injectHeaders/apiKey 等，可用 {{param}} 占位）",
+            "type": "string"
+          },
+          "description": {
+            "description": "描述（≤500）",
+            "type": "string"
+          },
+          "name": {
+            "description": "模板名称（1–64）",
+            "type": "string"
+          },
+          "params": {
+            "description": "参数字段元数据（缺省自动生成）",
+            "items": {
+              "$ref": "#/components/schemas/TokenAPIParamInput"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "name",
+          "body"
+        ],
+        "type": "object"
+      },
+      "TokenAPITemplateDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "accountId": {
+            "description": "所属账号 id",
+            "type": "string"
+          },
+          "body": {
+            "description": "模板 JSON 文本（含 {{param}} 占位符）",
+            "type": "string"
+          },
+          "createdAt": {
+            "description": "创建时间",
+            "format": "date-time",
+            "type": "string"
+          },
+          "description": {
+            "description": "描述",
+            "type": "string"
+          },
+          "id": {
+            "description": "模板 id",
+            "type": "string"
+          },
+          "name": {
+            "description": "模板名称",
+            "type": "string"
+          },
+          "params": {
+            "description": "自动识别的参数字段",
+            "items": {
+              "$ref": "#/components/schemas/TokenAPIParam"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "updatedAt": {
+            "description": "更新时间",
+            "format": "date-time",
+            "type": "string"
+          },
+          "usedBy": {
+            "description": "绑定的授权码数量",
+            "format": "int64",
+            "type": "integer"
+          },
+          "version": {
+            "description": "版本号（每次更新 +1）",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "accountId",
+          "name",
+          "description",
+          "body",
+          "params",
+          "version",
+          "usedBy",
+          "createdAt",
+          "updatedAt"
+        ],
+        "type": "object"
+      },
+      "TokenAPITemplateDeleteOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "ok": {
+            "description": "是否已删除",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok"
+        ],
+        "type": "object"
+      },
+      "TokenAPITemplateOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "template": {
+            "$ref": "#/components/schemas/TokenAPITemplateDTO",
+            "description": "模板"
+          }
+        },
+        "required": [
+          "template"
+        ],
+        "type": "object"
+      },
+      "TokenAPITemplateRef": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "description": "模板 id",
+            "type": "string"
+          },
+          "name": {
+            "description": "模板名称",
+            "type": "string"
+          },
+          "version": {
+            "description": "模板版本",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "version"
+        ],
+        "type": "object"
+      },
+      "TokenAPITemplateUpdateInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "body": {
+            "description": "新模板 JSON 文本",
+            "type": "string"
+          },
+          "description": {
+            "description": "新描述",
+            "type": "string"
+          },
+          "name": {
+            "description": "新名称",
+            "type": "string"
+          },
+          "params": {
+            "description": "参数字段元数据覆盖",
+            "items": {
+              "$ref": "#/components/schemas/TokenAPIParamInput"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "TokenAPITemplatesOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "description": "模板列表",
+            "items": {
+              "$ref": "#/components/schemas/TokenAPITemplateDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
       "TokensCreateInputBody": {
         "additionalProperties": false,
         "properties": {
@@ -21113,6 +21798,1884 @@
         "x-hive-audience": "user",
         "x-hive-destructive": false,
         "x-hive-name": "hive overview"
+      }
+    },
+    "/api/token-api/codes": {
+      "get": {
+        "description": "返回当前账号的授权码（管理员 all=1 可见全部）；包含设备数、在线连接数与模板摘要。",
+        "operationId": "tokenapi-codes-list",
+        "parameters": [
+          {
+            "description": "管理员跨账号查看（非管理员传 true 返回 403）",
+            "explode": false,
+            "in": "query",
+            "name": "all",
+            "schema": {
+              "description": "管理员跨账号查看（非管理员传 true 返回 403）",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TokenAPICodesOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "列出 Token API 授权码",
+        "tags": [
+          "token-api",
+          "codes"
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": false,
+        "x-hive-name": "hive token-api codes list"
+      },
+      "post": {
+        "description": "生成 TK-XXXX-XXXX-XXXX-XXXX 授权码；明文仅在本次响应返回；默认 maxDevices=3。",
+        "operationId": "tokenapi-codes-create",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TokenAPICodeCreateInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TokenAPICodeCreatedDTO"
+                }
+              }
+            },
+            "description": "Created",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "生成 Token API 授权码",
+        "tags": [
+          "token-api",
+          "codes"
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": false,
+        "x-hive-name": "hive token-api codes create"
+      }
+    },
+    "/api/token-api/codes/{id}": {
+      "delete": {
+        "description": "删除授权码及其设备席位，并断开在线连接。",
+        "operationId": "tokenapi-codes-delete",
+        "parameters": [
+          {
+            "description": "授权码 id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "授权码 id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TokenAPICodeDeleteOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "删除 Token API 授权码",
+        "tags": [
+          "token-api",
+          "codes"
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": true,
+        "x-hive-name": "hive token-api codes delete"
+      },
+      "get": {
+        "description": "返回授权码、模板摘要与已绑定设备席位（含在线状态）。",
+        "operationId": "tokenapi-codes-get",
+        "parameters": [
+          {
+            "description": "授权码 id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "授权码 id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TokenAPICodeOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Token API 授权码详情",
+        "tags": [
+          "token-api",
+          "codes"
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": false,
+        "x-hive-name": "hive token-api codes get"
+      },
+      "patch": {
+        "description": "修改名称或设备席位上限；上限不得低于已绑定设备数。",
+        "operationId": "tokenapi-codes-update",
+        "parameters": [
+          {
+            "description": "授权码 id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "授权码 id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TokenAPICodeUpdateInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TokenAPICodeOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "修改 Token API 授权码",
+        "tags": [
+          "token-api",
+          "codes"
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": true,
+        "x-hive-name": "hive token-api codes update"
+      }
+    },
+    "/api/token-api/codes/{id}/devices/{deviceId}": {
+      "delete": {
+        "description": "移除设备席位、断开其 WebSocket，并向同授权码其它设备广播最新席位。",
+        "operationId": "tokenapi-devices-delete",
+        "parameters": [
+          {
+            "description": "授权码 id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "授权码 id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "设备 id",
+            "in": "path",
+            "name": "deviceId",
+            "required": true,
+            "schema": {
+              "description": "设备 id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TokenAPIDeviceDeleteOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "解绑授权码设备",
+        "tags": [
+          "token-api",
+          "devices"
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": true,
+        "x-hive-name": "hive token-api devices delete"
+      }
+    },
+    "/api/token-api/codes/{id}/restore": {
+      "post": {
+        "description": "已注销授权码恢复为 active（已绑定设备保持不变）。",
+        "operationId": "tokenapi-codes-restore",
+        "parameters": [
+          {
+            "description": "授权码 id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "授权码 id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TokenAPICodeOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "恢复 Token API 授权码",
+        "tags": [
+          "token-api",
+          "codes"
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": false,
+        "x-hive-name": "hive token-api codes restore"
+      }
+    },
+    "/api/token-api/codes/{id}/reveal": {
+      "post": {
+        "description": "解密并返回授权码明文，同时写入审计事件。",
+        "operationId": "tokenapi-codes-reveal",
+        "parameters": [
+          {
+            "description": "授权码 id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "授权码 id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TokenAPICodeRevealOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "查看 Token API 授权码明文",
+        "tags": [
+          "token-api",
+          "codes"
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": false,
+        "x-hive-name": "hive token-api codes reveal"
+      }
+    },
+    "/api/token-api/codes/{id}/revoke": {
+      "post": {
+        "description": "状态置为 revoked，在线设备收到 revoked 后断开；后续 WebSocket hello 返回 code_revoked。",
+        "operationId": "tokenapi-codes-revoke",
+        "parameters": [
+          {
+            "description": "授权码 id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "授权码 id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TokenAPICodeOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "注销 Token API 授权码",
+        "tags": [
+          "token-api",
+          "codes"
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": true,
+        "x-hive-name": "hive token-api codes revoke"
+      }
+    },
+    "/api/token-api/codes/{id}/template": {
+      "delete": {
+        "description": "清空模板绑定与参数；在线设备收到 config=null 并停止内核服务。",
+        "operationId": "tokenapi-codes-template-detach",
+        "parameters": [
+          {
+            "description": "授权码 id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "授权码 id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TokenAPICodeOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "解除授权码的模板绑定",
+        "tags": [
+          "token-api",
+          "codes"
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": true,
+        "x-hive-name": "hive token-api codes detach-template"
+      }
+    },
+    "/api/token-api/magpie/usage": {
+      "post": {
+        "description": "服务端用 MAGPIE_WEB_KEY 登录 Magpie Web，把 API-KEY 解析为 caller key 后代理 /api/usage/requests；返回结构与 Magpie 一致，且 callerKeys / by.callerKey 仅保留该 API-KEY 自身。",
+        "operationId": "tokenapi-magpie-usage",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TokenAPIMagpieUsageInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {},
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Gateway"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "按 API-KEY 查询 Magpie 用量",
+        "tags": [
+          "token-api",
+          "magpie"
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": false,
+        "x-hive-name": "hive token-api usage"
+      }
+    },
+    "/api/token-api/templates": {
+      "get": {
+        "description": "返回当前账号的配置模板（管理员 all=1 可见全部）；含服务端自动识别的参数字段列表与绑定授权码数量。",
+        "operationId": "tokenapi-templates-list",
+        "parameters": [
+          {
+            "description": "管理员跨账号查看（非管理员传 true 返回 403）",
+            "explode": false,
+            "in": "query",
+            "name": "all",
+            "schema": {
+              "description": "管理员跨账号查看（非管理员传 true 返回 403）",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TokenAPITemplatesOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "列出 Token API 配置模板",
+        "tags": [
+          "token-api",
+          "templates"
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": false,
+        "x-hive-name": "hive token-api templates list"
+      },
+      "post": {
+        "description": "body 必须是 JSON 对象且含非空 routes 数组；服务端识别全部 {{param}} 占位符形成参数字段。",
+        "operationId": "tokenapi-templates-create",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TokenAPITemplateCreateInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TokenAPITemplateOutputBody"
+                }
+              }
+            },
+            "description": "Created",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "创建 Token API 配置模板",
+        "tags": [
+          "token-api",
+          "templates"
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": false,
+        "x-hive-name": "hive token-api templates create"
+      }
+    },
+    "/api/token-api/templates/{id}": {
+      "delete": {
+        "description": "仍有授权码绑定该模板时返回 409。",
+        "operationId": "tokenapi-templates-delete",
+        "parameters": [
+          {
+            "description": "模板 id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "模板 id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TokenAPITemplateDeleteOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "删除 Token API 配置模板",
+        "tags": [
+          "token-api",
+          "templates"
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": true,
+        "x-hive-name": "hive token-api templates delete"
+      },
+      "get": {
+        "description": "属主或管理员可见。",
+        "operationId": "tokenapi-templates-get",
+        "parameters": [
+          {
+            "description": "模板 id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "模板 id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TokenAPITemplateOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Token API 配置模板详情",
+        "tags": [
+          "token-api",
+          "templates"
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": false,
+        "x-hive-name": "hive token-api templates get"
+      },
+      "put": {
+        "description": "更新模板并递增 version；绑定该模板的在线设备会收到最新 config 推送。",
+        "operationId": "tokenapi-templates-update",
+        "parameters": [
+          {
+            "description": "模板 id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "模板 id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TokenAPITemplateUpdateInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TokenAPITemplateOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "更新 Token API 配置模板",
+        "tags": [
+          "token-api",
+          "templates"
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": true,
+        "x-hive-name": "hive token-api templates update"
+      }
+    },
+    "/api/token-api/templates/{id}/apply": {
+      "post": {
+        "description": "为每个授权码分别填写模板参数字段并应用同一模板；任一授权码缺少参数则整体拒绝（不写入任何行）。",
+        "operationId": "tokenapi-templates-apply",
+        "parameters": [
+          {
+            "description": "模板 id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "模板 id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TokenAPITemplateApplyInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TokenAPITemplateApplyOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "批量应用配置模板到授权码",
+        "tags": [
+          "token-api",
+          "templates"
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": true,
+        "x-hive-name": "hive token-api templates apply"
       }
     },
     "/api/tokens": {

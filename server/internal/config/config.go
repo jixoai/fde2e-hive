@@ -62,6 +62,15 @@ type Config struct {
 	TrustProxy bool
 
 	LogLevel slog.Level
+
+	// Magpie holds the Token API usage-query upstream (MAGPIE_* env).
+	Magpie Magpie
+}
+
+// Magpie is the Magpie web API configuration for Token API usage queries.
+type Magpie struct {
+	WebURL string
+	WebKey string
 }
 
 // DB holds connection-pool sizing and timeouts.
@@ -325,6 +334,10 @@ func LoadFrom(lookup func(key string) (string, bool)) (*Config, error) {
 		},
 		TrustProxy: r.boolean("TRUST_PROXY", false),
 		LogLevel:   r.logLevel("LOG_LEVEL", slog.LevelInfo),
+		Magpie: Magpie{
+			WebURL: r.str("MAGPIE_WEB_URL", "https://magpie.aiweb.xin"),
+			WebKey: r.str("MAGPIE_WEB_KEY", ""),
+		},
 	}
 
 	if cfg.DatabaseURL != "" && !isPostgresURL(cfg.DatabaseURL) {

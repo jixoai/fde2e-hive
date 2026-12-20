@@ -1,0 +1,211 @@
+package httpapi
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+
+	"github.com/danielgtaylor/huma/v2"
+
+	"github.com/jixoai/fde2e-hive/server/internal/apierr"
+	"github.com/jixoai/fde2e-hive/server/internal/magpie"
+)
+
+// tokenAPIMagpieUsageInput is the REST form of the Magpie usage query. The
+// response body is Magpie's /api/usage/requests JSON object verbatim (with
+// caller-key summaries scoped to the requested API key).
+type tokenAPIMagpieUsageInput struct {
+	Body struct {
+		APIKey   string `json:"apiKey" doc:"Magpie gateway API Key（服务端据此解析 caller key）"`
+		Period   string `json:"period,omitempty" doc:"时间范围，如 24h / 7d / 30d / all（默认 30d）"`
+		Offset   int    `json:"offset,omitempty" doc:"分页偏移（默认 0）"`
+		Limit    int    `json:"limit,omitempty" doc:"每页条数（1–200，默认 100）"`
+		TZ       string `json:"tz,omitempty" doc:"时区标识"`
+		Day      string `json:"day,omitempty" doc:"单日筛选 YYYY-MM-DD"`
+		Agent    string `json:"agent,omitempty" doc:"Agent 筛选"`
+		Purpose  string `json:"purpose,omitempty" doc:"用途筛选"`
+		Provider string `json:"provider,omitempty" doc:"供应商筛选"`
+		Account  string `json:"account,omitempty" doc:"账号筛选"`
+		Computer string `json:"computer,omitempty" doc:"主机筛选"`
+		Via      string `json:"via,omitempty" doc:"路由筛选"`
+		Model    string `json:"model,omitempty" doc:"模型筛选"`
+		Query    string `json:"q,omitempty" doc:"关键词搜索"`
+		Failed   bool   `json:"failed,omitempty" doc:"只看失败请求"`
+		Retried  bool   `json:"retried,omitempty" doc:"只看重试请求"`
+	}
+}
+
+type tokenAPIMagpieUsageBody map[string]json.RawMessage
+
+type tokenAPIMagpieUsageOutput struct {
+	CacheControl string `header:"Cache-Control"`
+	Body         tokenAPIMagpieUsageBody
+}
+
+func init() { registerAPISlice("tokenapi-magpie", registerTokenAPIMagpie) }
+
+func registerTokenAPIMagpie(humaAPI huma.API, a *api) {
+	huma.Register(humaAPI, huma.Operation{
+		OperationID: "tokenapi-magpie-usage",
+		Method:      http.MethodPost,
+		Path:        "/api/token-api/magpie/usage",
+		Summary:     "按 API-KEY 查询 Magpie 用量",
+		Description: "服务端用 MAGPIE_WEB_KEY 登录 Magpie Web，把 API-KEY 解析为 caller key 后代理 /api/usage/requests；返回结构与 Magpie 一致，且 callerKeys / by.callerKey 仅保留该 API-KEY 自身。",
+		Tags:        []string{"token-api", "magpie"},
+		Middlewares: noStore,
+		Errors:      []int{400, 401, 403, 404, 409, 500, 502, 503},
+	}, func(ctx context.Context, in *tokenAPIMagpieUsageInput) (*tokenAPIMagpieUsageOutput, error) {
+		return a.tokenAPIMagpieUsageHandler(ctx, in)
+	})
+}
+
+func (a *api) tokenAPIMagpieUsageHandler(ctx context.Context, in *tokenAPIMagpieUsageInput) (*tokenAPIMagpieUsageOutput, error) {
+	snap, apiErr := a.tokenAPIRequireScope(ctx, tokenAPIScopeRead)
+	if apiErr != nil {
+		return nil, apiErr
+	}
+	apiKey := strings.TrimSpace(in.Body.APIKey)
+	if apiKey == "" {
+		return nil, tokenAPIValidation("apiKey 不能为空：填写要查询用量的 Magpie API Key", "body.apiKey")
+	}
+	if a.tokenAPIUsageLimiter != nil {
+		if allowed, wait := a.tokenAPIUsageLimiter.allow("account:" + snap.AccountID); !allowed {
+			return nil, apierr.New(http.StatusTooManyRequests, apierr.CodeRateLimited,
+				"用量查询过于频繁，请稍后重试").
+				WithHint(fmt.Sprintf("约 %d 秒后可重试", int(wait.Seconds())+1))
+		}
+	}
+	if a.cfg.Magpie == nil || !a.cfg.Magpie.Configured() {
+		return nil, apierr.New(http.StatusServiceUnavailable, apierr.CodeAppNotConfigured,
+			"Magpie 用量查询尚未配置").
+			WithHint("服务端缺少 MAGPIE_WEB_KEY").
+			WithAction("请联系管理员配置 MAGPIE_WEB_KEY 后重试")
+	}
+	if !tokenAPIAdminConsole(snap) {
+		owned, ownErr := a.tokenAPIAccountHasUsageKey(ctx, snap.AccountID, apiKey)
+		if ownErr != nil {
+			return nil, ownErr
+		}
+		if !owned {
+			return nil, apierr.New(http.StatusNotFound, apierr.CodeNotFound,
+				"未找到该 API Key 对应的授权码").
+				WithHint("只能查询本账号授权码模板中配置的 API Key").
+				WithAction("确认 API Key 已应用到本账号的授权码，或通过客户端查询")
+		}
+	}
+	params := url.Values{}
+	set := func(key, value string) {
+		if v := strings.TrimSpace(value); v != "" {
+			params.Set(key, v)
+		}
+	}
+	set("period", in.Body.Period)
+	if in.Body.Offset > 0 {
+		params.Set("offset", strconv.Itoa(in.Body.Offset))
+	}
+	if in.Body.Limit > 0 {
+		params.Set("limit", strconv.Itoa(in.Body.Limit))
+	}
+	set("tz", in.Body.TZ)
+	set("day", in.Body.Day)
+	set("agent", in.Body.Agent)
+	set("purpose", in.Body.Purpose)
+	set("provider", in.Body.Provider)
+	set("account", in.Body.Account)
+	set("computer", in.Body.Computer)
+	set("via", in.Body.Via)
+	set("model", in.Body.Model)
+	set("q", in.Body.Query)
+	if in.Body.Failed {
+		params.Set("failed", "1")
+	}
+	if in.Body.Retried {
+		params.Set("retried", "1")
+	}
+	body, apiErr := a.tokenAPIMagpieUsage(ctx, apiKey, params)
+	if apiErr != nil {
+		return nil, apiErr
+	}
+	return &tokenAPIMagpieUsageOutput{CacheControl: "no-store", Body: body}, nil
+}
+
+// tokenAPIAccountHasUsageKey reports whether apiKey is the exact resolved
+// usage key of one of the account's authorized codes. The REST endpoint uses
+// it to keep mask-only Magpie matching from becoming a cross-account oracle.
+func (a *api) tokenAPIAccountHasUsageKey(ctx context.Context, accountID, apiKey string) (bool, *apierr.Error) {
+	rows, err := a.pool.Query(ctx, `
+SELECT id::text FROM token_api_codes WHERE account_id = $1::text::uuid`, accountID)
+	if err != nil {
+		return false, internalError(a.logger, "token-api: list codes for usage ownership", err)
+	}
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return false, internalError(a.logger, "token-api: scan code for usage ownership", err)
+		}
+		ids = append(ids, id)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return false, internalError(a.logger, "token-api: read codes for usage ownership", err)
+	}
+	rows.Close()
+	for _, id := range ids {
+		key, apiErr := a.tokenAPICodeUsageKey(ctx, id)
+		if apiErr != nil {
+			continue
+		}
+		if constantTimeEqual(key, apiKey) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// tokenAPIMagpieUsage maps the Magpie client errors to the Hive error
+// contract. Upstream bodies are never echoed (they may contain account data).
+func (a *api) tokenAPIMagpieUsage(ctx context.Context, apiKey string, params url.Values) (map[string]json.RawMessage, *apierr.Error) {
+	client := a.cfg.Magpie
+	if client == nil || !client.Configured() {
+		return nil, apierr.New(http.StatusServiceUnavailable, apierr.CodeAppNotConfigured,
+			"Magpie 用量查询尚未配置").
+			WithHint("服务端缺少 MAGPIE_WEB_KEY").
+			WithAction("请联系管理员配置 MAGPIE_WEB_KEY 后重试")
+	}
+	body, err := client.Usage(ctx, apiKey, params)
+	switch {
+	case err == nil:
+		return body, nil
+	case errors.Is(err, magpie.ErrKeyNotFound):
+		return nil, apierr.New(http.StatusNotFound, apierr.CodeNotFound,
+			"未在 Magpie 中找到该 API Key 对应的用量记录").
+			WithHint("确认填写的是 Magpie 网关 API Key，且该 key 仍存在").
+			WithAction("检查 API Key 是否填写完整或已被删除")
+	case errors.Is(err, magpie.ErrKeyAmbiguous):
+		return nil, apierr.New(http.StatusConflict, apierr.CodeConflict,
+			"该 API Key 在 Magpie 中匹配到多个调用方 key").
+			WithHint("掩码前缀与后缀不足以唯一识别").WithAction("请联系管理员在 Magpie 中核对 key")
+	case errors.Is(err, magpie.ErrUnauthorized):
+		a.logger.Warn("token-api: magpie web login rejected")
+		return nil, apierr.New(http.StatusBadGateway, apierr.CodeAppUnavailable,
+			"Magpie 用量查询暂时不可用").
+			WithHint("服务端无法登录 Magpie Web（MAGPIE_WEB_KEY 可能已失效）").
+			WithAction("请联系管理员检查 MAGPIE_WEB_KEY")
+	case errors.Is(err, magpie.ErrNotConfigured):
+		return nil, apierr.New(http.StatusServiceUnavailable, apierr.CodeAppNotConfigured,
+			"Magpie 用量查询尚未配置")
+	default:
+		a.logger.Warn("token-api: magpie usage query failed", "error", err)
+		return nil, apierr.New(http.StatusBadGateway, apierr.CodeAppUnavailable,
+			"Magpie 用量查询暂时不可用").
+			WithHint("Magpie 上游返回异常或网络不可达").
+			WithAction("稍后重试；持续失败请联系管理员")
+	}
+}

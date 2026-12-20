@@ -9,6 +9,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"os"
 	"strings"
 	"time"
 
@@ -22,6 +23,7 @@ import (
 	"github.com/jixoai/fde2e-hive/server/internal/contact"
 	"github.com/jixoai/fde2e-hive/server/internal/db"
 	"github.com/jixoai/fde2e-hive/server/internal/db/sqlcgen"
+	"github.com/jixoai/fde2e-hive/server/internal/magpie"
 	"github.com/jixoai/fde2e-hive/server/internal/mail"
 	"github.com/jixoai/fde2e-hive/server/internal/oidc"
 	"github.com/jixoai/fde2e-hive/server/internal/session"
@@ -89,6 +91,11 @@ type Config struct {
 	// endpoints unregistered (an unconfigured Hive behaves exactly as before).
 	OIDC *oidc.Provider
 
+	// Magpie queries Magpie usage for Token API. nil falls back to
+	// MAGPIE_WEB_URL / MAGPIE_WEB_KEY from the process environment (tests
+	// inject a fake client here).
+	Magpie *magpie.Client
+
 	// OIDCRateLimits configures the protocol endpoint budgets (zero = defaults
 	// in oidc_ratelimit.go).
 	OIDCRateLimits OIDCRateLimitConfig
@@ -155,6 +162,14 @@ type api struct {
 	// contactSubmitLimiter is the anonymous POST /api/contact budget
 	// (20 requests/hour per IP).
 	contactSubmitLimiter *oidcRateLimiter
+
+	// tokenAPIHub tracks live Token API WebSocket sessions (online counts,
+	// seat/config broadcasts, forced disconnects).
+	tokenAPIHub *tokenAPIHub
+	// tokenAPIUsageLimiter bounds Magpie usage queries per account/code.
+	tokenAPIUsageLimiter *oidcRateLimiter
+	// tokenAPIWSLimiter bounds Token API WebSocket handshakes per client IP.
+	tokenAPIWSLimiter *oidcRateLimiter
 }
 
 // New builds the HTTP server. A nil pool is only acceptable for OpenAPI
@@ -179,6 +194,9 @@ func NewHandler(cfg Config, pool *pgxpool.Pool, logger *slog.Logger) http.Handle
 	if cfg.MailDomain == "" {
 		cfg.MailDomain = "fde2e.com"
 	}
+	if cfg.Magpie == nil {
+		cfg.Magpie = magpie.New(os.Getenv("MAGPIE_WEB_URL"), os.Getenv("MAGPIE_WEB_KEY"))
+	}
 	webmailSvc := cfg.Webmail
 	if webmailSvc == nil && cfg.Mail != nil && cfg.Mail.Enabled() {
 		webmailSvc = webmail.New(pool, cfg.Mail, logger)
@@ -197,6 +215,9 @@ func NewHandler(cfg Config, pool *pgxpool.Pool, logger *slog.Logger) http.Handle
 		systemMailer:   cfg.SystemMailer,
 		oidc:           cfg.OIDC,
 	}
+	a.tokenAPIHub = newTokenAPIHub()
+	a.tokenAPIUsageLimiter = newOIDCRateLimiter(120, 20)
+	a.tokenAPIWSLimiter = newOIDCRateLimiter(600, 60)
 	a.contactSubmitLimiter = newContactSubmitLimiter()
 	a.mailAdminWriteLimiter, a.mailAdminResetLimiter = newMailAdminRateLimiters()
 	if cfg.OIDC != nil {
@@ -239,6 +260,10 @@ func NewHandler(cfg Config, pool *pgxpool.Pool, logger *slog.Logger) http.Handle
 	// operations (no CLI projection). They must be mounted before huma's
 	// catch-all registrations.
 	a.mountOIDCRoutes(router)
+
+	// Token API WebSocket authenticates in its first frame; it is not a huma
+	// operation and must be mounted before huma's catch-all registrations.
+	router.HandleFunc("/api/token-api/ws", a.tokenAPIWebSocket)
 
 	// huma derives the OpenAPI document from the real registrations, so the
 	// committed spec cannot describe endpoints that do not exist.

@@ -1,0 +1,825 @@
+package httpapi
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"net/http"
+	"net/url"
+	"strings"
+	"sync"
+	"time"
+	"unicode/utf8"
+
+	"github.com/coder/websocket"
+	"github.com/jackc/pgx/v5"
+
+	"github.com/jixoai/fde2e-hive/server/internal/apierr"
+)
+
+// token-api WebSocket (change token-api-service).
+//
+// The desktop client authenticates in the first JSON frame (`hello`) with the
+// authorization code + its own device id/secret, then receives the resolved
+// template config and the seats list. Hive pushes seat/config updates and
+// forces a close when the code is revoked or the device unbound. The client
+// runs its embedded reply9842-rs kernel only while this connection is open.
+//
+// The route is mounted directly on chi (not as a huma operation) because
+// WebSockets cannot be described by the OpenAPI contract; it authenticates
+// itself and is therefore skipped by the session middleware.
+
+const (
+	tokenAPIWSHelloTimeout     = 10 * time.Second
+	tokenAPIWSHeartbeatTimeout = 45 * time.Second
+	tokenAPIWSWriteTimeout     = 10 * time.Second
+	tokenAPIWSReadLimit        = 1 << 20
+	tokenAPIWSSendBuffer       = 32
+
+	tokenAPIWSCloseRevoked = websocket.StatusCode(4001)
+	tokenAPIWSCloseUnbound = websocket.StatusCode(4003)
+)
+
+type tokenAPIWSError struct {
+	Code    string `json:"code"`
+	Message string `json:"message"`
+}
+
+type tokenAPIWSServerError struct {
+	Type  string          `json:"type"`
+	Error tokenAPIWSError `json:"error"`
+}
+
+type tokenAPIWSSession struct {
+	codeID     string
+	accountID  string
+	deviceID   string
+	conn       *websocket.Conn
+	send       chan []byte
+	closeReq   chan tokenAPIWSCloseRequest
+	closeOnce  sync.Once
+	writerDone chan struct{}
+}
+
+type tokenAPIWSCloseRequest struct {
+	code   websocket.StatusCode
+	reason string
+}
+
+func newTokenAPIWSSession(codeID, accountID, deviceID string, conn *websocket.Conn) *tokenAPIWSSession {
+	return &tokenAPIWSSession{
+		codeID:     codeID,
+		accountID:  accountID,
+		deviceID:   deviceID,
+		conn:       conn,
+		send:       make(chan []byte, tokenAPIWSSendBuffer),
+		closeReq:   make(chan tokenAPIWSCloseRequest, 1),
+		writerDone: make(chan struct{}),
+	}
+}
+
+func (s *tokenAPIWSSession) enqueue(data []byte) bool {
+	select {
+	case s.send <- data:
+		return true
+	default:
+		return false
+	}
+}
+
+func (s *tokenAPIWSSession) closeWith(code websocket.StatusCode, reason string, final []byte) {
+	s.closeOnce.Do(func() {
+		if len(final) > 0 {
+			select {
+			case s.send <- final:
+			default:
+			}
+		}
+		select {
+		case s.closeReq <- tokenAPIWSCloseRequest{code: code, reason: reason}:
+		default:
+		}
+	})
+}
+
+func (s *tokenAPIWSSession) writeLoop() {
+	defer close(s.writerDone)
+	ctx := context.Background()
+	for {
+		select {
+		case data := <-s.send:
+			writeCtx, cancel := context.WithTimeout(ctx, tokenAPIWSWriteTimeout)
+			err := s.conn.Write(writeCtx, websocket.MessageText, data)
+			cancel()
+			if err != nil {
+				return
+			}
+		case req := <-s.closeReq:
+			// Drain anything already queued (including the final message) so
+			// the peer reads the event before the close frame.
+			for {
+				select {
+				case data := <-s.send:
+					writeCtx, cancel := context.WithTimeout(ctx, tokenAPIWSWriteTimeout)
+					_ = s.conn.Write(writeCtx, websocket.MessageText, data)
+					cancel()
+				default:
+					_ = s.conn.Close(req.code, req.reason)
+					return
+				}
+			}
+		}
+	}
+}
+
+type tokenAPIHub struct {
+	mu     sync.Mutex
+	byCode map[string]map[*tokenAPIWSSession]struct{}
+}
+
+func newTokenAPIHub() *tokenAPIHub {
+	return &tokenAPIHub{byCode: map[string]map[*tokenAPIWSSession]struct{}{}}
+}
+
+func (h *tokenAPIHub) register(s *tokenAPIWSSession) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	set := h.byCode[s.codeID]
+	if set == nil {
+		set = map[*tokenAPIWSSession]struct{}{}
+		h.byCode[s.codeID] = set
+	}
+	set[s] = struct{}{}
+}
+
+func (h *tokenAPIHub) unregister(s *tokenAPIWSSession) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	set := h.byCode[s.codeID]
+	if set == nil {
+		return
+	}
+	delete(set, s)
+	if len(set) == 0 {
+		delete(h.byCode, s.codeID)
+	}
+}
+
+func (h *tokenAPIHub) sessionsForCode(codeID string) []*tokenAPIWSSession {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	set := h.byCode[codeID]
+	out := make([]*tokenAPIWSSession, 0, len(set))
+	for s := range set {
+		out = append(out, s)
+	}
+	return out
+}
+
+func (h *tokenAPIHub) onlineCount(codeID string) int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	devices := map[string]struct{}{}
+	for s := range h.byCode[codeID] {
+		devices[s.deviceID] = struct{}{}
+	}
+	return len(devices)
+}
+
+func (h *tokenAPIHub) onlineDevices(codeID string) map[string]bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	out := map[string]bool{}
+	for s := range h.byCode[codeID] {
+		out[s.deviceID] = true
+	}
+	return out
+}
+
+func (h *tokenAPIHub) closeCode(codeID, reason string) {
+	final := mustJSON(map[string]any{"type": reason})
+	for _, s := range h.sessionsForCode(codeID) {
+		s.closeWith(tokenAPIWSCloseRevoked, reason, final)
+	}
+}
+
+// closeAccount terminates every WebSocket session owned by accountID (used
+// when the account is banned). It sends an error frame before closing.
+func (h *tokenAPIHub) closeAccount(accountID, message string) {
+	h.mu.Lock()
+	var sessions []*tokenAPIWSSession
+	for _, set := range h.byCode {
+		for s := range set {
+			if s.accountID == accountID {
+				sessions = append(sessions, s)
+			}
+		}
+	}
+	h.mu.Unlock()
+	if len(sessions) == 0 {
+		return
+	}
+	final := mustJSON(map[string]any{
+		"type":  "error",
+		"error": tokenAPIWSError{Code: "account_banned", Message: message},
+	})
+	for _, s := range sessions {
+		s.closeWith(websocket.StatusPolicyViolation, "account_banned", final)
+	}
+}
+
+func (h *tokenAPIHub) closeDevice(codeID, deviceID, reason string) {
+	final := mustJSON(map[string]any{"type": reason})
+	for _, s := range h.sessionsForCode(codeID) {
+		if s.deviceID == deviceID {
+			s.closeWith(tokenAPIWSCloseUnbound, reason, final)
+		}
+	}
+}
+
+func (h *tokenAPIHub) broadcastSeats(ctx context.Context, a *api, codeID string, skip *tokenAPIWSSession) {
+	sessions := h.sessionsForCode(codeID)
+	if len(sessions) == 0 {
+		return
+	}
+	var maxDevices int
+	if err := a.pool.QueryRow(ctx, `
+SELECT max_devices FROM token_api_codes WHERE id = $1::text::uuid`, codeID).Scan(&maxDevices); err != nil {
+		return
+	}
+	devices, err := a.tokenAPILoadDevices(ctx, codeID)
+	if err != nil {
+		return
+	}
+	for _, s := range sessions {
+		if s == skip {
+			continue
+		}
+		seats := tokenAPISeatsPayload{
+			MaxDevices: maxDevices,
+			Used:       len(devices),
+			Devices:    make([]tokenAPIDeviceDTO, len(devices)),
+		}
+		for i, d := range devices {
+			d.Self = d.DeviceID == s.deviceID
+			seats.Devices[i] = d
+		}
+		payload := mustJSON(map[string]any{"type": "seats", "data": seats})
+		if !s.enqueue(payload) {
+			s.closeWith(websocket.StatusPolicyViolation, "slow consumer", nil)
+		}
+	}
+}
+
+func (h *tokenAPIHub) broadcastConfig(ctx context.Context, a *api, codeID string) {
+	sessions := h.sessionsForCode(codeID)
+	if len(sessions) == 0 {
+		return
+	}
+	row, err := a.tokenAPILoadCodeByID(ctx, codeID)
+	if err != nil {
+		a.logger.Warn("token-api: push config load code failed", "code_id", codeID, "error", err)
+		return
+	}
+	config, ref, apiErr := a.tokenAPIResolveConfig(ctx, row)
+	if apiErr != nil {
+		a.logger.Warn("token-api: push config resolve failed", "code_id", codeID, "error", apiErr.Error())
+		config = nil
+		ref = nil
+	}
+	payload := mustJSON(map[string]any{
+		"type": "config",
+		"data": map[string]any{"config": config, "template": ref},
+	})
+	for _, s := range sessions {
+		if !s.enqueue(payload) {
+			s.closeWith(websocket.StatusPolicyViolation, "slow consumer", nil)
+		}
+	}
+}
+
+type tokenAPISeatsPayload struct {
+	MaxDevices int                 `json:"maxDevices"`
+	Used       int                 `json:"used"`
+	Devices    []tokenAPIDeviceDTO `json:"devices"`
+}
+
+type tokenAPIWSCodeRef struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
+type tokenAPIWSDeviceRef struct {
+	DeviceID   string `json:"deviceId"`
+	Name       string `json:"name"`
+	Platform   string `json:"platform"`
+	AppVersion string `json:"appVersion"`
+}
+
+type tokenAPIWSWelcomeData struct {
+	Code     tokenAPIWSCodeRef    `json:"code"`
+	Device   tokenAPIWSDeviceRef  `json:"device"`
+	Seats    tokenAPISeatsPayload `json:"seats"`
+	Config   map[string]any       `json:"config"`
+	Template *tokenAPITemplateRef `json:"template"`
+}
+
+type tokenAPIWSClientMessage struct {
+	Type         string          `json:"type"`
+	ID           string          `json:"id,omitempty"`
+	Code         string          `json:"code,omitempty"`
+	DeviceID     string          `json:"deviceId,omitempty"`
+	DeviceSecret string          `json:"deviceSecret,omitempty"`
+	Name         string          `json:"name,omitempty"`
+	Platform     string          `json:"platform,omitempty"`
+	AppVersion   string          `json:"appVersion,omitempty"`
+	Params       json.RawMessage `json:"params,omitempty"`
+}
+
+func mustJSON(value any) []byte {
+	data, err := json.Marshal(value)
+	if err != nil {
+		return []byte(`{"type":"error","error":{"code":"internal","message":"消息编码失败"}}`)
+	}
+	return data
+}
+
+// tokenAPICleanText removes C0 control characters (including NUL) and DEL so
+// device-supplied names cannot break SQL text or terminal output.
+func tokenAPICleanText(s string, max int) string {
+	var b strings.Builder
+	for _, r := range s {
+		if (r < 0x20 && r != '\t') || r == 0x7f {
+			continue
+		}
+		b.WriteRune(r)
+	}
+	if utf8.RuneCountInString(b.String()) > max {
+		return string([]rune(b.String())[:max])
+	}
+	return b.String()
+}
+
+func tokenAPITruncateRunes(s string, max int) string {
+	s = strings.TrimSpace(s)
+	if utf8.RuneCountInString(s) <= max {
+		return s
+	}
+	runes := []rune(s)
+	return string(runes[:max])
+}
+
+// tokenAPIWebSocket is mounted directly on the chi router.
+func (a *api) tokenAPIWebSocket(w http.ResponseWriter, r *http.Request) {
+	if a.tokenAPIHub == nil {
+		a.tokenAPIHub = newTokenAPIHub()
+	}
+	if a.tokenAPIWSLimiter != nil {
+		ip := r.RemoteAddr
+		if host, _, err := net.SplitHostPort(ip); err == nil {
+			ip = host
+		}
+		if allowed, _ := a.tokenAPIWSLimiter.allow("ws:" + ip); !allowed {
+			http.Error(w, "too many token-api websocket attempts", http.StatusTooManyRequests)
+			return
+		}
+	}
+	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{
+		// Native clients authenticate in the first frame with an explicit
+		// authorization code + device secret (no ambient cookie), so origin
+		// verification cannot be used as a CSRF boundary here.
+		InsecureSkipVerify: true,
+	})
+	if err != nil {
+		return
+	}
+	conn.SetReadLimit(tokenAPIWSReadLimit)
+
+	helloCtx, cancel := context.WithTimeout(context.Background(), tokenAPIWSHelloTimeout)
+	msgType, data, err := conn.Read(helloCtx)
+	cancel()
+	if err != nil || msgType != websocket.MessageText {
+		writeWSFatal(conn, "invalid_hello", "连接后需先发送 hello 消息", websocket.StatusPolicyViolation, "hello required")
+		return
+	}
+	var hello tokenAPIWSClientMessage
+	if err := json.Unmarshal(data, &hello); err != nil || hello.Type != "hello" {
+		writeWSFatal(conn, "invalid_hello", "hello 消息格式不合法", websocket.StatusPolicyViolation, "invalid hello")
+		return
+	}
+	code := tokenAPINormalizeCode(hello.Code)
+	deviceID := strings.TrimSpace(hello.DeviceID)
+	deviceSecret := hello.DeviceSecret
+	if !tokenAPICodePattern.MatchString(code) {
+		writeWSFatal(conn, "invalid_code", "授权码格式不正确（应为 TK-XXXX-XXXX-XXXX-XXXX）", websocket.StatusPolicyViolation, "invalid code")
+		return
+	}
+	if !tokenAPIDeviceIDPattern.MatchString(deviceID) {
+		writeWSFatal(conn, "invalid_device", "设备 id 不合法", websocket.StatusPolicyViolation, "invalid device")
+		return
+	}
+	if len(deviceSecret) < 8 || len(deviceSecret) > 256 {
+		writeWSFatal(conn, "invalid_device_secret", "设备凭据缺失或不合法", websocket.StatusPolicyViolation, "invalid secret")
+		return
+	}
+	name := tokenAPITruncateRunes(tokenAPICleanText(hello.Name, 64), 64)
+	platform := tokenAPITruncateRunes(tokenAPICleanText(hello.Platform, 32), 32)
+	appVersion := tokenAPITruncateRunes(tokenAPICleanText(hello.AppVersion, 64), 64)
+
+	codeID, accountID, _, wsErr := a.tokenAPILookupCodeForWS(r.Context(), code)
+	if wsErr != nil {
+		writeWSFatal(conn, wsErr.Code, wsErr.Message, websocket.StatusPolicyViolation, wsErr.Code)
+		return
+	}
+	if wsErr := a.tokenAPIBindDevice(r.Context(), codeID, deviceID, deviceSecret, name, platform, appVersion); wsErr != nil {
+		writeWSFatal(conn, wsErr.Code, wsErr.Message, websocket.StatusPolicyViolation, wsErr.Code)
+		return
+	}
+
+	sess := newTokenAPIWSSession(codeID, accountID, deviceID, conn)
+	go sess.writeLoop()
+
+	row, loadErr := a.tokenAPILoadCodeByID(r.Context(), codeID)
+	if loadErr != nil {
+		a.tokenAPIHub.unregister(sess)
+		sess.closeWith(websocket.StatusInternalError, "load code failed", mustJSON(map[string]any{
+			"type": "error", "error": tokenAPIWSError{Code: "internal", Message: "服务端读取授权码失败"},
+		}))
+		a.tokenAPIWSWaitClose(sess)
+		return
+	}
+	config, templateRef, resolveErr := a.tokenAPIResolveConfig(r.Context(), row)
+	if resolveErr != nil {
+		a.logger.Warn("token-api: ws resolve config failed", "code_id", codeID, "error", resolveErr.Error())
+		config = nil
+		templateRef = nil
+	}
+	devices, devicesErr := a.tokenAPILoadDevices(r.Context(), codeID)
+	if devicesErr != nil {
+		a.tokenAPIHub.unregister(sess)
+		sess.closeWith(websocket.StatusInternalError, "load seats failed", mustJSON(map[string]any{
+			"type": "error", "error": tokenAPIWSError{Code: "internal", Message: "服务端读取设备席位失败"},
+		}))
+		a.tokenAPIWSWaitClose(sess)
+		return
+	}
+	seats := tokenAPISeatsPayload{MaxDevices: row.MaxDevices, Used: len(devices), Devices: make([]tokenAPIDeviceDTO, len(devices))}
+	for i, d := range devices {
+		d.Self = d.DeviceID == deviceID
+		seats.Devices[i] = d
+	}
+	welcome := map[string]any{
+		"type": "welcome",
+		"data": tokenAPIWSWelcomeData{
+			Code:     tokenAPIWSCodeRef{ID: row.ID, Name: row.Name},
+			Device:   tokenAPIWSDeviceRef{DeviceID: deviceID, Name: name, Platform: platform, AppVersion: appVersion},
+			Seats:    seats,
+			Config:   config,
+			Template: templateRef,
+		},
+	}
+	if !sess.enqueue(mustJSON(welcome)) {
+		sess.closeWith(websocket.StatusPolicyViolation, "slow consumer", nil)
+	}
+	a.tokenAPIHub.register(sess)
+	a.tokenAPIHub.broadcastSeats(context.Background(), a, codeID, sess)
+
+	// Reader loop.
+	for {
+		readCtx, cancel := context.WithTimeout(context.Background(), tokenAPIWSHeartbeatTimeout)
+		msgType, payload, readErr := conn.Read(readCtx)
+		cancel()
+		if readErr != nil {
+			break
+		}
+		if msgType != websocket.MessageText {
+			continue
+		}
+		var msg tokenAPIWSClientMessage
+		if err := json.Unmarshal(payload, &msg); err != nil {
+			continue
+		}
+		switch msg.Type {
+		case "ping":
+			a.tokenAPITouchDevice(context.Background(), codeID, deviceID)
+			if !sess.enqueue(mustJSON(map[string]any{"type": "pong"})) {
+				sess.closeWith(websocket.StatusPolicyViolation, "slow consumer", nil)
+			}
+		case "usage.query":
+			a.tokenAPIWSHandleUsage(context.Background(), sess, codeID, msg)
+			a.tokenAPITouchDevice(context.Background(), codeID, deviceID)
+		default:
+			// Unknown message types are ignored so future client versions can
+			// add fields without breaking older servers.
+		}
+	}
+
+	a.tokenAPIHub.unregister(sess)
+	sess.closeWith(websocket.StatusNormalClosure, "bye", nil)
+	a.tokenAPIWSWaitClose(sess)
+	a.tokenAPIHub.broadcastSeats(context.Background(), a, codeID, nil)
+}
+
+func (a *api) tokenAPIWSWaitClose(sess *tokenAPIWSSession) {
+	select {
+	case <-sess.writerDone:
+	case <-time.After(2 * time.Second):
+	}
+	_ = sess.conn.CloseNow()
+}
+
+func writeWSFatal(conn *websocket.Conn, code, message string, closeCode websocket.StatusCode, reason string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	data := mustJSON(tokenAPIWSServerError{
+		Type:  "error",
+		Error: tokenAPIWSError{Code: code, Message: message},
+	})
+	_ = conn.Write(ctx, websocket.MessageText, data)
+	_ = conn.Close(closeCode, reason)
+}
+
+// tokenAPILookupCodeForWS resolves an authorization code hash to its row
+// identity; invalid and revoked codes get distinct readable errors.
+func (a *api) tokenAPILookupCodeForWS(ctx context.Context, code string) (id, accountID, name string, wsErr *tokenAPIWSError) {
+	var status, accountStatus string
+	err := a.pool.QueryRow(ctx, `
+SELECT c.id::text, c.account_id::text, c.name, c.status, a.status
+FROM token_api_codes c JOIN accounts a ON a.id = c.account_id
+WHERE c.code_hash = $1::text`, tokenAPICodeHash(code)).Scan(&id, &accountID, &name, &status, &accountStatus)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", "", "", &tokenAPIWSError{Code: "invalid_code", Message: "授权码无效：请检查是否输入完整或联系管理员"}
+	}
+	if err != nil {
+		a.logger.Error("token-api: ws lookup code failed", "error", err)
+		return "", "", "", &tokenAPIWSError{Code: "internal", Message: "服务端读取授权码失败"}
+	}
+	if accountStatus != "active" {
+		return "", "", "", &tokenAPIWSError{Code: "account_banned", Message: "账号已被封禁：请联系管理员"}
+	}
+	if status == "revoked" {
+		return "", "", "", &tokenAPIWSError{Code: "code_revoked", Message: "授权码已注销：请联系管理员恢复或更换授权码"}
+	}
+	return id, accountID, name, nil
+}
+
+// tokenAPIBindDevice verifies or creates the device seat inside a transaction
+// that serializes seat-count checks per code.
+func (a *api) tokenAPIBindDevice(ctx context.Context, codeID, deviceID, deviceSecret, name, platform, appVersion string) *tokenAPIWSError {
+	tx, err := a.pool.Begin(ctx)
+	if err != nil {
+		a.logger.Error("token-api: ws begin bind tx failed", "error", err)
+		return &tokenAPIWSError{Code: "internal", Message: "服务端绑定设备失败"}
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	var status, accountStatus string
+	var maxDevices int
+	if err := tx.QueryRow(ctx, `
+SELECT c.status, c.max_devices, a.status
+FROM token_api_codes c JOIN accounts a ON a.id = c.account_id
+WHERE c.id = $1::text::uuid FOR UPDATE OF c`,
+		codeID).Scan(&status, &maxDevices, &accountStatus); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return &tokenAPIWSError{Code: "invalid_code", Message: "授权码无效"}
+		}
+		a.logger.Error("token-api: ws lock code failed", "error", err)
+		return &tokenAPIWSError{Code: "internal", Message: "服务端读取授权码失败"}
+	}
+	if accountStatus != "active" {
+		return &tokenAPIWSError{Code: "account_banned", Message: "账号已被封禁：请联系管理员"}
+	}
+	if status == "revoked" {
+		return &tokenAPIWSError{Code: "code_revoked", Message: "授权码已注销：请联系管理员恢复或更换授权码"}
+	}
+	digest := hashSecret(deviceSecret)
+	var stored string
+	err = tx.QueryRow(ctx, `
+SELECT secret_hash FROM token_api_devices
+WHERE code_id = $1::text::uuid AND device_id = $2::text`, codeID, deviceID).Scan(&stored)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		var count int
+		if err := tx.QueryRow(ctx, `
+SELECT count(*) FROM token_api_devices WHERE code_id = $1::text::uuid`, codeID).Scan(&count); err != nil {
+			a.logger.Error("token-api: ws count devices failed", "error", err)
+			return &tokenAPIWSError{Code: "internal", Message: "服务端读取设备席位失败"}
+		}
+		if count >= maxDevices {
+			return &tokenAPIWSError{
+				Code:    "device_limit",
+				Message: fmt.Sprintf("设备席位已满（%d/%d）：请在后台解绑旧设备或提高席位上限后重试", count, maxDevices),
+			}
+		}
+		if _, err := tx.Exec(ctx, `
+INSERT INTO token_api_devices (code_id, device_id, name, platform, app_version, secret_hash, last_seen_at)
+VALUES ($1::text::uuid, $2::text, $3, $4, $5, $6, now())`,
+			codeID, deviceID, name, platform, appVersion, digest); err != nil {
+			a.logger.Error("token-api: ws insert device failed", "error", err)
+			return &tokenAPIWSError{Code: "internal", Message: "服务端绑定设备失败"}
+		}
+	case err != nil:
+		a.logger.Error("token-api: ws load device failed", "error", err)
+		return &tokenAPIWSError{Code: "internal", Message: "服务端读取设备失败"}
+	default:
+		if !constantTimeEqual(stored, digest) {
+			return &tokenAPIWSError{Code: "invalid_device_secret", Message: "设备凭据不匹配：请重新生成设备身份或联系管理员解绑后重试"}
+		}
+		if _, err := tx.Exec(ctx, `
+UPDATE token_api_devices
+SET name = $3, platform = $4, app_version = $5, last_seen_at = now(), updated_at = now()
+WHERE code_id = $1::text::uuid AND device_id = $2::text`,
+			codeID, deviceID, name, platform, appVersion); err != nil {
+			a.logger.Error("token-api: ws update device failed", "error", err)
+			return &tokenAPIWSError{Code: "internal", Message: "服务端更新设备失败"}
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		a.logger.Error("token-api: ws commit bind failed", "error", err)
+		return &tokenAPIWSError{Code: "internal", Message: "服务端绑定设备失败"}
+	}
+	return nil
+}
+
+func (a *api) tokenAPITouchDevice(ctx context.Context, codeID, deviceID string) {
+	_, _ = a.pool.Exec(ctx, `
+UPDATE token_api_devices SET last_seen_at = now(), updated_at = now()
+WHERE code_id = $1::text::uuid AND device_id = $2::text`, codeID, deviceID)
+}
+
+func (a *api) tokenAPIWSHandleUsage(ctx context.Context, sess *tokenAPIWSSession, codeID string, msg tokenAPIWSClientMessage) {
+	reply := func(payload map[string]any) {
+		if !sess.enqueue(mustJSON(payload)) {
+			sess.closeWith(websocket.StatusPolicyViolation, "slow consumer", nil)
+		}
+	}
+	if strings.TrimSpace(msg.ID) == "" {
+		reply(map[string]any{"type": "usage.error", "id": msg.ID, "error": tokenAPIWSError{Code: "invalid_request", Message: "usage.query 缺少 id"}})
+		return
+	}
+	params, err := tokenAPIUsageParamsFromJSON(msg.Params)
+	if err != nil {
+		reply(map[string]any{"type": "usage.error", "id": msg.ID, "error": tokenAPIWSError{Code: "invalid_request", Message: "usage.query 参数不合法"}})
+		return
+	}
+	if a.tokenAPIUsageLimiter != nil {
+		if allowed, wait := a.tokenAPIUsageLimiter.allow("code:" + codeID); !allowed {
+			reply(map[string]any{
+				"type": "usage.error", "id": msg.ID,
+				"error": tokenAPIWSError{Code: "rate_limited", Message: fmt.Sprintf("用量查询过于频繁，请约 %d 秒后重试", int(wait.Seconds())+1)},
+			})
+			return
+		}
+	}
+	apiKey, apiErr := a.tokenAPICodeUsageKey(ctx, codeID)
+	if apiErr != nil {
+		code := "api_key_missing"
+		if apiErr.Code != apierr.CodeValidation {
+			code = "usage_unavailable"
+		}
+		reply(map[string]any{"type": "usage.error", "id": msg.ID, "error": tokenAPIWSError{Code: code, Message: apiErr.Message}})
+		return
+	}
+	body, apiErr := a.tokenAPIMagpieUsage(ctx, apiKey, params)
+	if apiErr != nil {
+		reply(map[string]any{"type": "usage.error", "id": msg.ID, "error": tokenAPIWSError{Code: string(apiErr.Code), Message: apiErr.Message}})
+		return
+	}
+	reply(map[string]any{"type": "usage.result", "id": msg.ID, "data": body})
+}
+
+func tokenAPIUsageParamsFromJSON(raw json.RawMessage) (url.Values, error) {
+	out := url.Values{}
+	if len(raw) == 0 || string(raw) == "null" {
+		return out, nil
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	var values map[string]any
+	if err := dec.Decode(&values); err != nil {
+		return nil, err
+	}
+	for key, value := range values {
+		switch v := value.(type) {
+		case string:
+			if strings.TrimSpace(v) != "" {
+				out.Set(key, strings.TrimSpace(v))
+			}
+		case json.Number:
+			out.Set(key, v.String())
+		case bool:
+			if v {
+				out.Set(key, "1")
+			}
+		}
+	}
+	return out, nil
+}
+
+// tokenAPILoadCodeByID loads a code row without a session check (WS/hub paths
+// already proved possession of the code or act on behalf of an authorized
+// admin mutation).
+func (a *api) tokenAPILoadCodeByID(ctx context.Context, id string) (tokenAPICodeRow, error) {
+	row, err := tokenAPIScanCode(a.pool.QueryRow(ctx, `
+SELECT `+tokenAPICodeColumns+`
+FROM token_api_codes c LEFT JOIN token_api_templates t ON t.id = c.template_id
+WHERE c.id = $1::text::uuid`, id), false)
+	return row, err
+}
+
+// tokenAPIResolveConfig decrypts the code's params and renders its template
+// body. A code without a template returns nil config.
+func (a *api) tokenAPIResolveConfig(ctx context.Context, row tokenAPICodeRow) (map[string]any, *tokenAPITemplateRef, *apierr.Error) {
+	if row.TemplateID == nil || row.TemplateName == nil || row.TemplateVer == nil {
+		return nil, nil, nil
+	}
+	var body string
+	var rawParams []byte
+	if err := a.pool.QueryRow(ctx, `
+SELECT body, params FROM token_api_templates WHERE id = $1::text::uuid`, *row.TemplateID).Scan(&body, &rawParams); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, nil, tokenAPINotFound("模板不存在")
+		}
+		return nil, nil, internalError(a.logger, "token-api: load template for resolve", err)
+	}
+	var params []tokenAPIParam
+	if err := json.Unmarshal(rawParams, &params); err != nil {
+		return nil, nil, internalError(a.logger, "token-api: decode template params", err)
+	}
+	secrets, apiErr := tokenAPIOpenSecrets(a, row.ID, row.Secrets)
+	if apiErr != nil {
+		return nil, nil, apiErr
+	}
+	values := make(map[string]string, len(row.Params)+len(secrets))
+	for k, v := range row.Params {
+		values[k] = v
+	}
+	for k, v := range secrets {
+		values[k] = v
+	}
+	cfg, renderErr := tokenAPIRenderConfig(params, body, values)
+	if renderErr != nil {
+		return nil, nil, renderErr
+	}
+	ref := &tokenAPITemplateRef{ID: *row.TemplateID, Name: *row.TemplateName, Version: *row.TemplateVer}
+	return cfg, ref, nil
+}
+
+func (a *api) tokenAPICodeUsageKey(ctx context.Context, codeID string) (string, *apierr.Error) {
+	row, err := a.tokenAPILoadCodeByID(ctx, codeID)
+	if err != nil {
+		return "", internalError(a.logger, "token-api: load code for usage", err)
+	}
+	cfg, _, apiErr := a.tokenAPIResolveConfig(ctx, row)
+	if apiErr != nil {
+		return "", apiErr
+	}
+	if cfg == nil {
+		return "", apierr.New(http.StatusBadRequest, apierr.CodeValidation,
+			"该授权码尚未应用配置模板，无法查询用量").
+			WithHint("请管理员在后台为授权码应用含 apiKey 参数的模板")
+	}
+	extract := func(key string) string {
+		if raw, ok := cfg[key]; ok {
+			if value, ok := raw.(string); ok {
+				return strings.TrimSpace(value)
+			}
+		}
+		return ""
+	}
+	if key := extract("apiKey"); key != "" {
+		return key, nil
+	}
+	if key := extract("magpieApiKey"); key != "" {
+		return key, nil
+	}
+	// Fall back to an Authorization / x-api-key header the template injects
+	// into upstream requests (e.g. "Authorization": "Bearer {{apiKey}}").
+	if rawHeaders, ok := cfg["injectHeaders"]; ok {
+		if headers, ok := rawHeaders.(map[string]any); ok {
+			for name, rawValue := range headers {
+				value, ok := rawValue.(string)
+				if !ok {
+					continue
+				}
+				lower := strings.ToLower(strings.TrimSpace(name))
+				if lower != "authorization" && lower != "x-api-key" {
+					continue
+				}
+				value = strings.TrimSpace(value)
+				if len(value) > 7 && strings.EqualFold(value[:7], "bearer ") {
+					value = strings.TrimSpace(value[7:])
+				}
+				if value != "" {
+					return value, nil
+				}
+			}
+		}
+	}
+	return "", apierr.New(http.StatusBadRequest, apierr.CodeValidation,
+		"模板未配置 apiKey：无法查询用量").
+		WithHint("在模板 body 顶层加 \"apiKey\": \"{{apiKey}}\" 并重新应用")
+}

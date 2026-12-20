@@ -67,6 +67,8 @@ var tokenScopeOrder = []string{
 	"account:read",
 	"dive:read",
 	"dive:write",
+	"tokenapi:read",
+	"tokenapi:write",
 	"audit:read",
 	"mail:read",
 	"mail:write",

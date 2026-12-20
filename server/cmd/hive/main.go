@@ -27,6 +27,7 @@ import (
 	"github.com/jixoai/fde2e-hive/server/internal/db"
 	"github.com/jixoai/fde2e-hive/server/internal/httpapi"
 	"github.com/jixoai/fde2e-hive/server/internal/logging"
+	"github.com/jixoai/fde2e-hive/server/internal/magpie"
 	"github.com/jixoai/fde2e-hive/server/internal/mail"
 	"github.com/jixoai/fde2e-hive/server/internal/systemmail"
 	"github.com/jixoai/fde2e-hive/server/internal/webmail"
@@ -211,6 +212,7 @@ func newServeCmd() *cobra.Command {
 				MailDomain:   cfg.Mail.Domain,
 				SystemMailer: systemMailer,
 				OIDC:         oidcProvider,
+				Magpie:       magpie.New(cfg.Magpie.WebURL, cfg.Magpie.WebKey),
 			}, pool, logger)
 
 			logger.Info("http server starting", "addr", cfg.Address())

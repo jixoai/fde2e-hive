@@ -11,6 +11,7 @@ import {
   GlobeIcon,
   InboxIcon,
   KeyRoundIcon,
+  KeySquareIcon,
   LayoutDashboardIcon,
   Link2Icon,
   MailIcon,
@@ -95,6 +96,12 @@ export const NAV_GROUPS: NavGroup[] = [
         icon: SlidersHorizontalIcon,
         keywords: "Dive remote config profiles devices freefall",
       },
+      {
+        title: "Token API",
+        url: "/apps/token-api",
+        icon: KeySquareIcon,
+        keywords: "Token API 授权码 配置模板 tokenapi",
+      },
     ],
   },
   {
@@ -152,6 +159,7 @@ export const ROUTE_META: Record<string, { title: string; group: string }> = {
   "/apps/bugsink": { title: "错误监控", group: "应用" },
   "/apps/skills": { title: "技能库", group: "应用" },
   "/apps/dive": { title: "Dive 远程配置", group: "应用" },
+  "/apps/token-api": { title: "Token API", group: "应用" },
   "/contact": { title: "联系线索", group: "业务" },
   "/subaccounts": { title: "子账号", group: "账户" },
   "/tokens": { title: "API 令牌", group: "管理" },

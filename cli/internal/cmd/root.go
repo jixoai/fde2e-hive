@@ -119,6 +119,7 @@ func (a *App) newRootCommand() *cobra.Command {
 		newBugsinkCommand(a),
 		newSkillsCommand(a),
 		newMailCommand(a),
+		newTokenAPICommand(a),
 		newGenCommand(a),
 	)
 	return root
