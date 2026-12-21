@@ -23,7 +23,9 @@ export function TokenApiPermissionDenied({ onRetry }: { onRetry?: () => void }) 
         <>
           当前账号或 API 令牌没有 Token API 的读取/写入权限，请联系管理员确认{" "}
           <code className="font-mono whitespace-nowrap">tokenapi:read</code> /{" "}
-          <code className="font-mono whitespace-nowrap">tokenapi:write</code> 授权后重试。
+          <code className="font-mono whitespace-nowrap">tokenapi:write</code>{" "}
+          （查看授权码明文还需{" "}
+          <code className="font-mono whitespace-nowrap">tokenapi:reveal</code>）授权后重试。
         </>
       }
       action={

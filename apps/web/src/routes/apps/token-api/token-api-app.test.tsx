@@ -72,6 +72,7 @@ function mountTokenApi(
     applyError?: ApiErrorSpec;
     deleteTemplateError?: ApiErrorSpec;
     updateCodeError?: ApiErrorSpec;
+    revealError?: ApiErrorSpec;
   } = {},
 ): { requests: RecordedRequest[] } {
   const templates = [...(options.templates ?? [])];
@@ -274,6 +275,12 @@ function mountTokenApi(
       const current = codes[index];
       if (!current) return json({ code: "E_NOT_FOUND", message: "未找到" }, 404);
       if (action === "reveal") {
+        if (options.revealError) {
+          return json(
+            { code: options.revealError.code, message: options.revealError.message },
+            options.revealError.status ?? 500,
+          );
+        }
         return json({ plaintext: "TK-PLAIN-SECRET-9999" });
       }
       const next: TokenAPICode =
@@ -456,7 +463,7 @@ describe("Token API /apps/token-api", () => {
     expect(screen.getAllByText(/创建于 /).length).toBe(2);
   });
 
-  it("生成授权码：创建成功后一次性明文只显示一次", async () => {
+  it("生成授权码：创建成功后可复制明文，并提示可随时再次查看", async () => {
     const { requests } = mountTokenApi({ templates: [], codes: [] });
 
     expect(await screen.findByText("还没有授权码")).toBeInTheDocument();
@@ -477,7 +484,10 @@ describe("Token API /apps/token-api", () => {
     });
 
     const plaintextDialog = await screen.findByRole("dialog", { name: "授权码已创建" });
-    expect(within(plaintextDialog).getByText("仅显示一次")).toBeInTheDocument();
+    expect(within(plaintextDialog).getByText("可随时再次查看")).toBeInTheDocument();
+    expect(within(plaintextDialog).getAllByText(/随时再次查看/).length).toBeGreaterThan(0);
+    expect(within(plaintextDialog).queryByText(/仅显示一次/)).not.toBeInTheDocument();
+    expect(within(plaintextDialog).queryByText(/无法再次查看/)).not.toBeInTheDocument();
     expect(
       within(plaintextDialog).getByDisplayValue("TK-ABCD-EFGH-IJKL-MNOP"),
     ).toBeInTheDocument();
@@ -495,14 +505,17 @@ describe("Token API /apps/token-api", () => {
     expect(await screen.findByText("设计部")).toBeInTheDocument();
   });
 
-  it("显示授权码：reveal 后复制到剪贴板并提示", async () => {
+  it("查看授权码：点击 reveal 打开弹窗显示完整明文，可复制，关闭后可再次查看", async () => {
     const { requests } = mountTokenApi({
       templates: [makeTemplate()],
       codes: [makeCode({ id: "c-1", name: "设计部" })],
     });
 
     expect(await screen.findByText("设计部")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "显示授权码" }));
+    fireEvent.click(screen.getByRole("button", { name: "查看授权码" }));
+    const revealDialog = await screen.findByRole("dialog", { name: "查看授权码" });
+    expect(within(revealDialog).getByRole("status")).toBeInTheDocument();
+
     await waitFor(() => {
       expect(
         requests.find(
@@ -511,10 +524,50 @@ describe("Token API /apps/token-api", () => {
         ),
       ).toBeTruthy();
     });
+    expect(
+      await within(revealDialog).findByDisplayValue("TK-PLAIN-SECRET-9999"),
+    ).toBeInTheDocument();
+    expect(within(revealDialog).getByText(/关闭后仍可.*重新查看/)).toBeInTheDocument();
+
+    fireEvent.click(within(revealDialog).getByRole("button", { name: "复制授权码" }));
     await waitFor(() => {
       expect(writeText).toHaveBeenCalledWith("TK-PLAIN-SECRET-9999");
     });
-    expect(toast.success).toHaveBeenCalled();
+
+    fireEvent.click(within(revealDialog).getByRole("button", { name: "关闭" }));
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog", { name: "查看授权码" })).not.toBeInTheDocument();
+    });
+
+    // Reopen: reveal is called again and the full plaintext is shown again.
+    fireEvent.click(screen.getByRole("button", { name: "查看授权码" }));
+    const reopened = await screen.findByRole("dialog", { name: "查看授权码" });
+    expect(
+      await within(reopened).findByDisplayValue("TK-PLAIN-SECRET-9999"),
+    ).toBeInTheDocument();
+    await waitFor(() => {
+      const reveals = requests.filter(
+        (request) =>
+          request.method === "POST" && request.path === "/api/token-api/codes/c-1/reveal",
+      );
+      expect(reveals).toHaveLength(2);
+    });
+  });
+
+  it("查看授权码：reveal 失败时在弹窗内显示错误", async () => {
+    mountTokenApi({
+      templates: [makeTemplate()],
+      codes: [makeCode({ id: "c-1", name: "设计部" })],
+      revealError: { code: "E_FORBIDDEN", message: "此令牌没有该操作的权限", status: 403 },
+    });
+
+    expect(await screen.findByText("设计部")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "查看授权码" }));
+    const revealDialog = await screen.findByRole("dialog", { name: "查看授权码" });
+    expect(
+      await within(revealDialog).findByText("此令牌没有该操作的权限"),
+    ).toBeInTheDocument();
+    expect(toast.error).toHaveBeenCalledWith("此令牌没有该操作的权限");
   });
 
   it("注销/恢复：确认后调用 revoke，恢复直接调用 restore", async () => {

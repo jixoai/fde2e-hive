@@ -2,6 +2,7 @@
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 
+import { CopyButton } from "@/components/blocks/copy-button";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import {
@@ -14,6 +15,11 @@ import {
 } from "@/components/ui/dialog";
 import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
+import {
+  InputGroup,
+  InputGroupAddon,
+  InputGroupInput,
+} from "@/components/ui/input-group";
 import { Spinner } from "@/components/ui/spinner";
 import type { TokenAPICode, TokenAPICodeCreateResult } from "@/lib/api";
 import { errorMessage } from "@/lib/errors";
@@ -106,7 +112,7 @@ export function TokenApiCreateCodeDialog({
         <DialogHeader>
           <DialogTitle>生成授权码</DialogTitle>
           <DialogDescription>
-            创建后授权码明文只显示一次，请立即复制并妥善保存。
+            创建后将显示授权码明文，可立即复制；之后也可在授权码列表随时再次查看。
           </DialogDescription>
         </DialogHeader>
 
@@ -311,6 +317,86 @@ export function TokenApiEditCodeDialog({
             </Button>
           </DialogFooter>
         </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/** 查看授权码明文弹窗：加载/错误/明文三态，关闭后可再次打开重新查看。 */
+export function TokenApiRevealCodeDialog({
+  open,
+  code,
+  plaintext,
+  pending,
+  error,
+  onOpenChange,
+}: {
+  open: boolean;
+  code: TokenAPICode | null;
+  plaintext: string | null;
+  pending: boolean;
+  error: string | null;
+  onOpenChange: (open: boolean) => void;
+}) {
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="w-[calc(100vw-2rem)] sm:max-w-md" showCloseButton={false}>
+        <DialogHeader>
+          <DialogTitle>查看授权码</DialogTitle>
+          <DialogDescription>
+            {code
+              ? `授权码「${code.name}」的完整明文；关闭后仍可在列表再次点击「查看授权码」重新查看。`
+              : "授权码的完整明文；关闭后仍可再次查看。"}
+          </DialogDescription>
+        </DialogHeader>
+
+        {error ? (
+          <Alert variant="destructive">
+            <AlertTitle>查看授权码失败</AlertTitle>
+            <AlertDescription>{error}</AlertDescription>
+          </Alert>
+        ) : null}
+
+        {pending && !plaintext ? (
+          <div role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
+            <Spinner />
+            正在解密授权码…
+          </div>
+        ) : null}
+
+        {plaintext ? (
+          <Field>
+            <FieldLabel htmlFor="token-api-revealed-code">授权码</FieldLabel>
+            <InputGroup>
+              <InputGroupInput
+                id="token-api-revealed-code"
+                readOnly
+                value={plaintext}
+                aria-label="授权码"
+                className="font-mono"
+                onFocus={(event) => {
+                  event.currentTarget.setSelectionRange(0, 0);
+                  event.currentTarget.scrollLeft = 0;
+                }}
+              />
+              <InputGroupAddon align="inline-end">
+                <CopyButton
+                  value={plaintext}
+                  label="复制授权码"
+                  size="xs"
+                  variant="ghost"
+                  showLabel
+                />
+              </InputGroupAddon>
+            </InputGroup>
+          </Field>
+        ) : null}
+
+        <DialogFooter className="mt-1">
+          <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
+            关闭
+          </Button>
+        </DialogFooter>
       </DialogContent>
     </Dialog>
   );

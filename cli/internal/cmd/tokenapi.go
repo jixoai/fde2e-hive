@@ -16,18 +16,20 @@ import (
 //
 // The command paths mirror the server's x-hive-* projection in
 // operations_generated.go; the server enforces account scoping and the
-// tokenapi:read / tokenapi:write scopes.
+// tokenapi:read / tokenapi:write / tokenapi:reveal scopes (reveal requires
+// tokenapi:reveal).
 
 func newTokenAPICommand(a *App) *cobra.Command {
 	command := &cobra.Command{
 		Use:   "token-api",
-		Short: "Token API 应用服务（配置模板、授权码、设备、Magpie 用量）",
+		Short: "Token API 应用服务（配置模板、授权码、设备、Magpie 用量与服务信息）",
 	}
 	command.AddCommand(
 		newTokenAPITemplatesCommand(a),
 		newTokenAPICodesCommand(a),
 		newTokenAPIDevicesCommand(a),
 		newTokenAPIUsageCommand(a),
+		newTokenAPIMeCommand(a),
 	)
 	return command
 }
@@ -608,6 +610,38 @@ func newTokenAPIUsageCommand(a *App) *cobra.Command {
 	command.Flags().StringVar(&period, "period", "30d", "统计周期：24h/7d/30d/all")
 	command.Flags().IntVar(&limit, "limit", 100, "每页条数（1–200）")
 	command.Flags().IntVar(&offset, "offset", 0, "分页偏移")
+	_ = command.MarkFlagRequired("api-key")
+	return command
+}
+
+// ---------------------------------------------------------------------------
+// me（Magpie 网关服务信息）
+// ---------------------------------------------------------------------------
+
+func newTokenAPIMeCommand(a *App) *cobra.Command {
+	var apiKey string
+	command := &cobra.Command{
+		Use:   "me --api-key <key>",
+		Short: "按 API-KEY 查询 Magpie 网关服务信息（POST /api/token-api/magpie/me）",
+		Long:  "返回结构与官方 Magpie /v1/magpie/me 一致（name/readOnly/version/tiers/models/limits/usage/topModels）；服务端只返回该 API-KEY 的服务信息。",
+		Args:  noArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			auth, err := a.requireAuth()
+			if err != nil {
+				return err
+			}
+			value, err := a.callAPI(cmd.Context(), auth.Client, http.MethodPost, "/api/token-api/magpie/me", map[string]any{"apiKey": apiKey})
+			if err != nil {
+				return err
+			}
+			return a.renderValue(auth.Resolved, value, "table", func() error {
+				payload := objectOf(value)
+				return writeDetailTable(a.Out, tokenAPIRows(payload,
+					"name", "readOnly", "version", "tiers", "models", "limits", "usage", "topModels"))
+			})
+		},
+	}
+	command.Flags().StringVar(&apiKey, "api-key", "", "Magpie 网关 API Key")
 	_ = command.MarkFlagRequired("api-key")
 	return command
 }

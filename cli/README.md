@@ -232,6 +232,12 @@ hive mail      admin mailboxes list|get|create|update|delete|reset-password
 hive mail      admin aliases list|create|delete
 hive mail      admin health|reconcile|retry-jobs
 
+hive token-api templates list|get|create|update|delete|apply
+hive token-api codes list|get|create|update|revoke|restore|reveal|delete|detach-template
+hive token-api devices delete
+hive token-api usage --api-key <key>
+hive token-api me --api-key <key>
+
 hive api <METHOD> <PATH>            （任意 API；-d/--data，支持 @file）
 hive completion bash|zsh|fish|powershell
 hive version
@@ -485,6 +491,28 @@ hive skills network
   先写同目录临时文件、成功后重命名（失败不留半成品），落盘 0600 并打印字节数与 sha256。
 - **降级状态**：issue 详情的标签/堆栈、skills inbox 的聚合块、network 的节点/peers
   都可能按块降级；CLI 在 stderr 说明哪一块不可用，退出码仍为 0。
+
+### Token API
+
+`/api/token-api/*`，服务端按 scope 拒绝：
+
+| scope | 覆盖 |
+|---|---|
+| `tokenapi:read` | templates/codes 读取、`usage`、`me` |
+| `tokenapi:write` | templates create/update/delete/apply、codes create/update/revoke/restore/delete/detach-template、devices delete |
+| `tokenapi:reveal` | `codes reveal`（查看授权码明文；授权码可随时再次查看） |
+
+```bash
+hive token-api templates list
+hive token-api codes create --name "设计部 Mac" --max-devices 3
+hive token-api codes reveal <id>           # 需要 tokenapi:reveal；可随时再次查看
+hive token-api usage --api-key <magpie-key> --period 7d
+hive token-api me --api-key <magpie-key>   # 官方 /v1/magpie/me 服务信息（模型/额度/用量）
+```
+
+- 授权码不是一次性凭据：创建响应与 `codes reveal` 都会返回完整明文，每次 reveal 写入审计。
+- `codes reveal` 的 API 令牌必须带 `tokenapi:reveal`；仅有 `tokenapi:read` 或 `tokenapi:write` 会被服务端 403 拒绝。
+- `hive token-api me` / `usage` 需要 `--api-key`（Magpie 网关 API Key）；`--period` 支持 `24h/7d/30d/all` 等。
 
 ### 确认门（--yes）
 

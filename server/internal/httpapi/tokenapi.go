@@ -11,9 +11,10 @@
 //
 // Every query is scoped to the session account; admins may list across
 // accounts with all=1 and manage rows by id. Machine credentials require the
-// tokenapi:read / tokenapi:write scopes. Authorization-code plaintext is only
-// returned on creation and explicit reveal; the database stores sha256(code)
-// plus an AES-256-GCM sealed copy.
+// tokenapi:read / tokenapi:write / tokenapi:reveal scopes. Authorization-code
+// plaintext is returned on creation and can be revealed at any time (with
+// tokenapi:reveal); the database stores sha256(code) plus an AES-256-GCM
+// sealed copy.
 package httpapi
 
 import (
@@ -47,8 +48,9 @@ import (
 func init() { registerAPISlice("tokenapi", registerTokenAPI) }
 
 const (
-	tokenAPIScopeRead  = "tokenapi:read"
-	tokenAPIScopeWrite = "tokenapi:write"
+	tokenAPIScopeRead   = "tokenapi:read"
+	tokenAPIScopeWrite  = "tokenapi:write"
+	tokenAPIScopeReveal = "tokenapi:reveal"
 
 	tokenAPIDefaultMaxDevices = 3
 	tokenAPIMaxDevices        = 100
@@ -140,7 +142,7 @@ type tokenAPICodeDTO struct {
 
 type tokenAPICodeCreatedDTO struct {
 	Code      tokenAPICodeDTO `json:"code" doc:"创建的授权码"`
-	Plaintext string          `json:"plaintext" doc:"授权码明文（仅本次响应返回）"`
+	Plaintext string          `json:"plaintext" doc:"授权码明文（创建响应返回；之后可随时通过 reveal 再次查看）"`
 }
 
 type tokenAPIApplyItem struct {
@@ -432,7 +434,7 @@ func registerTokenAPI(humaAPI huma.API, a *api) {
 	huma.Register(humaAPI, huma.Operation{
 		OperationID: "tokenapi-codes-reveal", Method: http.MethodPost, Path: "/api/token-api/codes/{id}/reveal",
 		Summary:     "查看 Token API 授权码明文",
-		Description: "解密并返回授权码明文，同时写入审计事件。",
+		Description: "解密并返回授权码明文（授权码可随时再次查看；API 令牌需要 tokenapi:reveal scope），同时写入审计事件。",
 		Tags:        []string{"token-api", "codes"},
 		Middlewares: noStore,
 		Errors:      []int{401, 403, 404, 500, 503},
@@ -2146,7 +2148,7 @@ func (a *api) tokenAPIRestoreCode(ctx context.Context, in *tokenAPICodeIDInput) 
 }
 
 func (a *api) tokenAPIRevealCode(ctx context.Context, in *tokenAPICodeIDInput) (*tokenAPICodeRevealOutput, error) {
-	snap, apiErr := a.tokenAPIRequireScope(ctx, tokenAPIScopeWrite)
+	snap, apiErr := a.tokenAPIRequireScope(ctx, tokenAPIScopeReveal)
 	if apiErr != nil {
 		return nil, apiErr
 	}

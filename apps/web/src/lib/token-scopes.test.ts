@@ -20,6 +20,7 @@ const BACKEND_WHITELIST = [
   "dive:write",
   "tokenapi:read",
   "tokenapi:write",
+  "tokenapi:reveal",
   "audit:read",
   "mail:read",
   "mail:write",
@@ -47,13 +48,17 @@ describe("令牌 scope 适配层", () => {
       /* `mail:send` 外发邮件属于敏感写权限，但没有 `:write` 后缀；后缀集合是
          唯一的判据，避免 UI 与后端对同一 scope 给出不同风险等级。 */
       const write =
-        item.slug.endsWith(":write") || item.slug.endsWith(":admin") || item.slug.endsWith(":send");
+        item.slug.endsWith(":write") ||
+        item.slug.endsWith(":admin") ||
+        item.slug.endsWith(":send") ||
+        item.slug.endsWith(":reveal");
       expect(item.risk).toBe(write ? "write" : "read");
     }
     expect(new Set(TOKEN_WRITE_SCOPES)).toEqual(
       new Set([
         "dive:write",
         "tokenapi:write",
+        "tokenapi:reveal",
         "mail:write",
         "mail:send",
         "mail:admin",
@@ -65,7 +70,10 @@ describe("令牌 scope 适配层", () => {
       new Set(
         BACKEND_WHITELIST.filter(
           (scope) =>
-            !scope.endsWith(":write") && !scope.endsWith(":admin") && !scope.endsWith(":send"),
+            !scope.endsWith(":write") &&
+            !scope.endsWith(":admin") &&
+            !scope.endsWith(":send") &&
+            !scope.endsWith(":reveal"),
         ),
       ),
     );
@@ -98,7 +106,11 @@ describe("令牌 scope 适配层", () => {
     const ciRead = TOKEN_SCOPE_PRESETS.find((preset) => preset.id === "ci-read");
     expect(
       ciRead?.slugs.every(
-        (slug) => !slug.endsWith(":write") && !slug.endsWith(":admin") && !slug.endsWith(":send"),
+        (slug) =>
+          !slug.endsWith(":write") &&
+          !slug.endsWith(":admin") &&
+          !slug.endsWith(":send") &&
+          !slug.endsWith(":reveal"),
       ),
     ).toBe(true);
     const full = TOKEN_SCOPE_PRESETS.find((preset) => preset.id === "full");
@@ -114,9 +126,17 @@ describe("令牌 scope 适配层", () => {
         "tunnels:write",
         "dive:write",
         "tokens:write",
+        "tokenapi:reveal",
         "turn:read",
       ]),
-    ).toEqual(["mail:send", "mail:admin", "tunnels:write", "dive:write", "tokens:write"]);
+    ).toEqual([
+      "mail:send",
+      "mail:admin",
+      "tunnels:write",
+      "dive:write",
+      "tokens:write",
+      "tokenapi:reveal",
+    ]);
     expect(selectedWriteScopes(["account:read"])).toEqual([]);
   });
 });

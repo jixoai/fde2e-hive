@@ -14,7 +14,6 @@ import {
 import { toast } from "sonner";
 
 import { ConfirmDestructive } from "@/components/blocks/confirm-destructive";
-import { copyToClipboard } from "@/components/blocks/copy-button";
 import { EmptyState } from "@/components/blocks/empty-state";
 import { StatusBadge } from "@/components/blocks/status-badge";
 import { Button } from "@/components/ui/button";
@@ -36,6 +35,7 @@ import { TokenApiApplyDialog } from "./token-api-apply-dialog";
 import {
   TokenApiCreateCodeDialog,
   TokenApiEditCodeDialog,
+  TokenApiRevealCodeDialog,
 } from "./token-api-code-dialogs";
 import { TokenApiDevicesDialog } from "./token-api-devices-dialog";
 import {
@@ -115,7 +115,7 @@ function TokenApiCodeCard({
           ) : (
             <EyeIcon data-icon="inline-start" />
           )}
-          显示授权码
+          查看授权码
         </Button>
         <Button variant="outline" size="sm" className="w-full justify-center" onClick={onDevices}>
           <MonitorSmartphoneIcon data-icon="inline-start" />
@@ -188,16 +188,26 @@ export function TokenApiCodesPanel({
     codeIds: string[];
   } | null>(null);
   const [created, setCreated] = useState<TokenAPICodeCreateResult | null>(null);
+  const [revealTarget, setRevealTarget] = useState<TokenAPICode | null>(null);
+  const [revealedPlaintext, setRevealedPlaintext] = useState<string | null>(null);
+  const [revealError, setRevealError] = useState<string | null>(null);
 
   const items = codesQuery.data?.items ?? [];
   const templates = templatesQuery.data?.items ?? [];
 
   const handleReveal = (code: TokenAPICode) => {
+    setRevealTarget(code);
+    setRevealedPlaintext(null);
+    setRevealError(null);
     reveal.mutate(code.id, {
-      onSuccess: async (result) => {
-        await copyToClipboard(result.plaintext);
+      onSuccess: (result) => {
+        setRevealedPlaintext(result.plaintext);
       },
-      onError: (error) => toast.error(errorMessage(error)),
+      onError: (error) => {
+        const message = errorMessage(error);
+        setRevealError(message);
+        toast.error(message);
+      },
     });
   };
 
@@ -313,10 +323,26 @@ export function TokenApiCodesPanel({
           title="授权码已创建"
           description={`授权码「${created.code.name}」已生成。`}
           fields={[{ label: "授权码", value: created.plaintext, copyLabel: "复制授权码" }]}
-          note="关闭后将无法再次查看本次生成的明文，请立即复制并妥善保存。"
+          alertTitle="可随时再次查看"
+          note="之后可在授权码列表点击「查看授权码」随时再次查看完整明文；建议仍妥善保管。"
           confirmLabel="完成"
         />
       ) : null}
+
+      <TokenApiRevealCodeDialog
+        open={revealTarget !== null}
+        code={revealTarget}
+        plaintext={revealedPlaintext}
+        pending={reveal.isPending}
+        error={revealError}
+        onOpenChange={(next) => {
+          if (!next) {
+            setRevealTarget(null);
+            setRevealedPlaintext(null);
+            setRevealError(null);
+          }
+        }}
+      />
 
       <TokenApiEditCodeDialog
         open={editing !== null}

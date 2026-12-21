@@ -346,6 +346,7 @@ func TestTokenAPITemplatesCodesAndScopes(t *testing.T) {
 	// Scope enforcement: read-only PAT cannot write; write-only cannot read.
 	readToken := tokenAPIToken(t, env, "tokenapi:read")
 	writeToken := tokenAPIToken(t, env, "tokenapi:write")
+	revealToken := tokenAPIToken(t, env, "tokenapi:reveal")
 	if res := doBearer(t, env, http.MethodGet, "/api/token-api/codes", "", readToken); res.status != http.StatusOK {
 		t.Fatalf("read PAT list status = %d, want 200 (body %s)", res.status, res.body)
 	}
@@ -357,6 +358,22 @@ func TestTokenAPITemplatesCodesAndScopes(t *testing.T) {
 	}
 	if res := doBearer(t, env, http.MethodPost, "/api/token-api/codes", `{"name":"pat"}`, writeToken); res.status != http.StatusCreated {
 		t.Fatalf("write PAT create status = %d, want 201 (body %s)", res.status, res.body)
+	}
+
+	// Reveal requires tokenapi:reveal on machine credentials: read-only and
+	// write-only PATs are refused (403); a reveal PAT succeeds at any time.
+	revealPath := "/api/token-api/codes/" + codeID + "/reveal"
+	if res := doBearer(t, env, http.MethodPost, revealPath, "", readToken); res.status != http.StatusForbidden {
+		t.Fatalf("read PAT reveal status = %d, want 403 (body %s)", res.status, res.body)
+	}
+	if res := doBearer(t, env, http.MethodPost, revealPath, "", writeToken); res.status != http.StatusForbidden {
+		t.Fatalf("write PAT reveal status = %d, want 403 (body %s)", res.status, res.body)
+	}
+	if res := doBearer(t, env, http.MethodPost, revealPath, "", revealToken); res.status != http.StatusOK || stringField(t, decode(t, res.body), "plaintext") != plaintext {
+		t.Fatalf("reveal PAT status = %d, want 200 with plaintext (body %s)", res.status, res.body)
+	}
+	if n := countRows(t, pool, `SELECT count(*) FROM audit_events WHERE account_id = $1::uuid AND event_type = 'token-api.code.reveal'`, accountID); n != 2 {
+		t.Fatalf("reveal audit rows = %d, want 2 (browser + reveal PAT)", n)
 	}
 
 	// Cross-account isolation: another account sees nothing.

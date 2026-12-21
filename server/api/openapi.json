@@ -6521,7 +6521,7 @@
             "description": "创建的授权码"
           },
           "plaintext": {
-            "description": "授权码明文（仅本次响应返回）",
+            "description": "授权码明文（创建响应返回；之后可随时通过 reveal 再次查看）",
             "type": "string"
           }
         },
@@ -22586,7 +22586,7 @@
     },
     "/api/token-api/codes/{id}/reveal": {
       "post": {
-        "description": "解密并返回授权码明文，同时写入审计事件。",
+        "description": "解密并返回授权码明文（授权码可随时再次查看；API 令牌需要 tokenapi:reveal scope），同时写入审计事件。",
         "operationId": "tokenapi-codes-reveal",
         "parameters": [
           {

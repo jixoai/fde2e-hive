@@ -36,6 +36,7 @@ export const TOKEN_SCOPE_META: readonly TokenScopeMeta[] = [
   { slug: "dive:write", group: "dive", risk: "write", description: "管理 Dive 配置档、设备选档与保存" },
   { slug: "tokenapi:read", group: "tokenapi", risk: "read", description: "读取 Token API 授权码、模板与设备" },
   { slug: "tokenapi:write", group: "tokenapi", risk: "write", description: "管理 Token API 授权码、模板与设备" },
+  { slug: "tokenapi:reveal", group: "tokenapi", risk: "write", description: "查看 Token API 授权码明文（可随时再次查看）" },
   { slug: "audit:read", group: "audit", risk: "read", description: "查看自己的操作记录" },
   { slug: "mail:read", group: "mail", risk: "read", description: "读取邮箱、邮件、附件与通讯录" },
   {
