@@ -114,3 +114,47 @@ func TestFormBackoffLadder(t *testing.T) {
 		}
 	}
 }
+
+func TestFormNotificationHTMLContainsSolidGlassFrame(t *testing.T) {
+	item := notificationFixture(t, SubmitInput{
+		Company:         "小明",
+		Industry:        "个人联系",
+		Contact:         "wx: xiaoming",
+		OpenA:           "想做一个个人知识库\n第二行",
+		OpenB:           "page=contact-personal;t=1",
+		ProfileCompany:  "个人工作室",
+		ProfileRole:     "独立开发者",
+		ProfileIndustry: "软件",
+	})
+	htmlBody := formNotificationHTML(item)
+	for _, want := range []string{
+		"<!doctype html>", "FDE2E™ Hive", "个人", "未处理", "小明",
+		"留言", "想做一个个人知识库", "画像", "公司 · 个人工作室",
+		"wx: xiaoming", "<table", "background-color:#e4e6eb",
+	} {
+		if !strings.Contains(htmlBody, want) {
+			t.Errorf("html body missing %q", want)
+		}
+	}
+	if strings.Contains(htmlBody, "<style") || strings.Contains(htmlBody, "backdrop-filter") || strings.Contains(htmlBody, "var(--") {
+		t.Errorf("mail HTML must be inline-style and client-safe (no <style>/backdrop-filter/vars)")
+	}
+}
+
+func TestEnterpriseNotificationHTMLContainsStructure(t *testing.T) {
+	item := notificationFixture(t, SubmitInput{
+		Company:  "ACME 制造",
+		Industry: "制造业",
+		Contact:  "13800000000",
+		Scale:    "200 人",
+		Topics:   []string{"AI 客服"},
+		OpenA:    "客服响应慢，工单堆积。",
+		OpenB:    "page=contact-v3;qs=12",
+	})
+	htmlBody := formNotificationHTML(item)
+	for _, want := range []string{"企业", "诊断摘要", "客服响应慢，工单堆积。", "关注话题", "200 人"} {
+		if !strings.Contains(htmlBody, want) {
+			t.Errorf("enterprise html missing %q", want)
+		}
+	}
+}

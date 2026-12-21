@@ -12,6 +12,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/jixoai/fde2e-hive/server/internal/contact/export"
 	"github.com/jixoai/fde2e-hive/server/internal/mail"
 )
 
@@ -196,6 +197,63 @@ func (s *Service) List(ctx context.Context, filter ListFilter) ([]Submission, in
 // ExportCSV returns every matching submission as an 18-column CSV document
 // (UTF-8 BOM included). The export is not paginated.
 func (s *Service) ExportCSV(ctx context.Context, filter ListFilter) ([]byte, error) {
+	items, err := s.exportSubmissions(ctx, filter)
+	if err != nil {
+		return nil, err
+	}
+	return RenderCSV(items), nil
+}
+
+// ExportResult is one rendered export document.
+type ExportResult struct {
+	Bytes       []byte
+	Filename    string
+	ContentType string
+}
+
+// ExportDocument renders every matching submission in the requested format
+// (csv|xlsx|html|pdf|png). CSV keeps the legacy 18-column contract; the other
+// formats share the solid-glass presentation model in internal/contact/export.
+func (s *Service) ExportDocument(ctx context.Context, filter ListFilter, format export.Format) (ExportResult, error) {
+	items, err := s.exportSubmissions(ctx, filter)
+	if err != nil {
+		return ExportResult{}, err
+	}
+	now := s.now()
+	docFilter := export.Filter{
+		Status: filter.Status, Type: filter.Type, Query: filter.Q, IDs: len(filter.IDs),
+	}
+	doc := export.NewDocument(toExportSubmissions(items), docFilter, RenderCSV(items), now)
+	payload, err := doc.Render(format)
+	if err != nil {
+		return ExportResult{}, err
+	}
+	return ExportResult{
+		Bytes:       payload,
+		Filename:    export.Filename(format, now),
+		ContentType: format.ContentType(),
+	}, nil
+}
+
+func toExportSubmissions(items []Submission) []export.Submission {
+	out := make([]export.Submission, 0, len(items))
+	for _, item := range items {
+		out = append(out, export.Submission{
+			ID:          item.ID,
+			Source:      item.Source,
+			Company:     item.Company,
+			Industry:    item.Industry,
+			ContactName: item.ContactName,
+			Contact:     item.Contact,
+			Payload:     item.Payload,
+			Status:      item.Status,
+			CreatedAt:   item.CreatedAt,
+		})
+	}
+	return out
+}
+
+func (s *Service) exportSubmissions(ctx context.Context, filter ListFilter) ([]Submission, error) {
 	if !s.Enabled() {
 		return nil, ErrDisabled
 	}
@@ -224,7 +282,7 @@ func (s *Service) ExportCSV(ctx context.Context, filter ListFilter) ([]byte, err
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("contact: iterate export rows: %w", err)
 	}
-	return RenderCSV(items), nil
+	return items, nil
 }
 
 // PatchStatus moves one lead to another status and writes the audit fact in

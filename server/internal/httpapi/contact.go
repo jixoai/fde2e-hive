@@ -23,6 +23,7 @@ import (
 
 	"github.com/jixoai/fde2e-hive/server/internal/apierr"
 	"github.com/jixoai/fde2e-hive/server/internal/contact"
+	"github.com/jixoai/fde2e-hive/server/internal/contact/export"
 	"github.com/jixoai/fde2e-hive/server/internal/db/sqlcgen"
 	"github.com/jixoai/fde2e-hive/server/internal/mail"
 	"github.com/jixoai/fde2e-hive/server/internal/session"
@@ -115,6 +116,7 @@ type adminContactOKOutput struct {
 }
 
 type adminContactExportInput struct {
+	Format string `query:"format" doc:"导出格式：csv | xlsx | html | pdf | png（缺省 csv）"`
 	Status string `query:"status" doc:"状态过滤"`
 	Type   string `query:"type" doc:"类型过滤：personal|company"`
 	Q      string `query:"q" doc:"搜索"`
@@ -185,8 +187,8 @@ func registerContact(humaAPI huma.API, a *api) {
 		OperationID: "admin-contact-export",
 		Method:      http.MethodGet,
 		Path:        "/api/admin/contact/export",
-		Summary:     "导出联系线索 CSV（18 列）",
-		Description: "需要 contact:read。UTF-8 BOM；公式与 CR/LF 中和；列固定为 18 列契约。",
+		Summary:     "导出联系线索（csv / xlsx / html / pdf / png）",
+		Description: "需要 contact:read。format 缺省 csv：18 列契约、UTF-8 BOM、公式与 CR/LF 中和；xlsx/html/pdf/png 共享 solid-glass 展示模型（pdf 为 A4 矢量可检索文本，png 为 Pad 标准 1536px 长图）。",
 		Tags:        []string{"admin", "contact"},
 		Middlewares: []func(huma.Context, func(huma.Context)){noStoreMiddleware},
 		Errors:      []int{400, 401, 403, 500, 503},
@@ -344,22 +346,34 @@ func (a *api) adminContactExport(ctx context.Context, in *adminContactExportInpu
 	if a.contact == nil || !a.contact.Enabled() {
 		return nil, contactUnavailable()
 	}
+	format, formatErr := export.ParseFormat(in.Format)
+	if formatErr != nil {
+		return nil, apierr.New(http.StatusBadRequest, apierr.CodeValidation, "导出格式不支持").
+			WithHint("format 必须是 csv、xlsx、html、pdf 或 png").
+			WithDetails(apierr.Detail{Message: "format 必须是 csv/xlsx/html/pdf/png", Location: "query.format"})
+	}
 	ids, idErr := parseContactExportIDs(in.IDs)
 	if idErr != nil {
 		return nil, idErr
 	}
-	payload, err := a.contact.ExportCSV(ctx, contact.ListFilter{
+	result, err := a.contact.ExportDocument(ctx, contact.ListFilter{
 		Status: in.Status, Type: in.Type, Q: in.Q, IDs: ids,
-	})
+	}, format)
 	if err != nil {
-		return nil, contactAPIError(a, "export contact submissions", err)
+		switch {
+		case errors.Is(err, export.ErrTooManyForPNG):
+			return nil, apierr.New(http.StatusBadRequest, apierr.CodeValidation, "线索数量过多，无法生成 PNG 长图").
+				WithHint("PNG 单次最多导出 120 条；更多线索请选择 CSV、XLSX、HTML 或 PDF").
+				WithDetails(apierr.Detail{Message: "PNG 单次最多 120 条", Location: "query.format"})
+		default:
+			return nil, contactAPIError(a, "export contact submissions", err)
+		}
 	}
-	name := "fde2e-leads-" + time.Now().UTC().Format("2006-01-02") + ".csv"
 	return &huma.StreamResponse{Body: func(hctx huma.Context) {
-		hctx.SetHeader("Content-Type", "text/csv; charset=utf-8")
-		hctx.SetHeader("Content-Disposition", `attachment; filename="`+name+`"`)
+		hctx.SetHeader("Content-Type", result.ContentType)
+		hctx.SetHeader("Content-Disposition", `attachment; filename="`+result.Filename+`"`)
 		hctx.SetHeader("Cache-Control", "no-store")
-		_, _ = hctx.BodyWriter().Write(payload)
+		_, _ = hctx.BodyWriter().Write(result.Bytes)
 	}}, nil
 }
 
