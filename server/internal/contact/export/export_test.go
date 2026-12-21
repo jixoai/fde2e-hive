@@ -161,6 +161,15 @@ func TestHTMLExportEscapesAndCarriesFields(t *testing.T) {
 	if !strings.Contains(html, "&lt;script&gt;alert(1)&lt;/script&gt;") {
 		t.Errorf("escaped script text should be present verbatim")
 	}
+	if n := strings.Count(html, "邮件来信"); n != 1 {
+		t.Errorf("email source appears %d times, want 1 (card foot only)", n)
+	}
+	rhythm := strings.Index(html, ".card>*+*{margin-top:12px}")
+	for _, reset := range []string{".lead-name{margin:0", ".lead-meta{margin:0", ".block{margin:0", ".facts{margin:0"} {
+		if idx := strings.Index(html, reset); idx > rhythm {
+			t.Errorf("card rhythm rule must come after %q to win on specificity", reset)
+		}
+	}
 	if strings.Contains(html, "<link") || strings.Contains(html, "http://") || strings.Contains(html, "https://") {
 		t.Errorf("standalone HTML must not depend on external resources")
 	}
@@ -193,7 +202,7 @@ func TestXLSXExportStructure(t *testing.T) {
 	for _, content := range names {
 		all += content
 	}
-	for _, want := range []string{"提交时间", "曲睿", "橙医健康科技（珠海）有限公司", "未处理", "已跟进", "已归档", "状态图例", "联系页 · 个人版", "联系页 v3"} {
+	for _, want := range []string{"提交时间", "曲睿", "橙医健康科技（珠海）有限公司", "未处理", "已跟进", "已归档", "状态图例", "联系页 · 个人版", "联系页 v3 · 12 问"} {
 		if !strings.Contains(all, want) {
 			t.Errorf("xlsx missing %q", want)
 		}
