@@ -1,4 +1,4 @@
-// FDE2E Hive web —— Token API 授权码设备详情弹窗（设备列表 + 逐设备解绑确认）
+// FDE2E Hive web —— Token API 主体设备详情弹窗（访客授权码 / 企业成员账号共用；逐设备解绑确认）
 import { useState } from "react";
 import { MonitorSmartphoneIcon, RefreshCcwIcon } from "lucide-react";
 import { toast } from "sonner";
@@ -21,27 +21,44 @@ import { ApiError, type TokenAPICode, type TokenAPIDevice } from "@/lib/api";
 import { errorMessage } from "@/lib/errors";
 import { formatDateTime } from "@/lib/format";
 
-import { useTokenApiCodeDetail, useUnbindTokenApiDevice } from "./token-api-hooks";
+import {
+  useTokenApiCodeDetail,
+  useTokenApiMemberDetail,
+  useUnbindTokenApiSubjectDevice,
+} from "./token-api-hooks";
+import {
+  tokenApiKindNoun,
+  tokenApiSubjectIsMember,
+  tokenApiSubjectSecondary,
+  tokenApiSubjectTitle,
+} from "./token-api-model";
 
 export function TokenApiDevicesDialog({
-  code,
+  subject,
   onOpenChange,
 }: {
-  code: TokenAPICode | null;
+  subject: TokenAPICode | null;
   onOpenChange: (open: boolean) => void;
 }) {
-  const detailQuery = useTokenApiCodeDetail(code?.id ?? null);
-  const unbind = useUnbindTokenApiDevice();
+  const member = subject ? tokenApiSubjectIsMember(subject) : false;
+  const codeDetailQuery = useTokenApiCodeDetail(member ? null : (subject?.id ?? null));
+  const memberDetailQuery = useTokenApiMemberDetail(member ? (subject?.id ?? null) : null);
+  const detailQuery = member ? memberDetailQuery : codeDetailQuery;
+  const unbind = useUnbindTokenApiSubjectDevice();
   const [unbindTarget, setUnbindTarget] = useState<TokenAPIDevice | null>(null);
 
-  const detail = detailQuery.data?.code ?? code;
+  const detail = member
+    ? (memberDetailQuery.data?.member ?? subject)
+    : (codeDetailQuery.data?.code ?? subject);
   const devices = detail?.devices ?? [];
   const pending = unbind.isPending;
+  const kind = member ? "member" : "guest";
+  const noun = tokenApiKindNoun(kind);
 
   return (
     <>
       <Dialog
-        open={code !== null}
+        open={subject !== null}
         onOpenChange={(next) => {
           if (!next) {
             setUnbindTarget(null);
@@ -51,8 +68,12 @@ export function TokenApiDevicesDialog({
       >
         <DialogContent className="max-h-[90vh] w-[calc(100vw-2rem)] overflow-y-auto sm:max-w-xl">
           <DialogHeader>
-            <DialogTitle>设备详情 · {code?.name ?? ""}</DialogTitle>
-            <DialogDescription>{code?.codeMasked ?? ""}</DialogDescription>
+            <DialogTitle>
+              {`设备详情 · ${subject ? tokenApiSubjectTitle(subject) : ""}`}
+            </DialogTitle>
+            <DialogDescription>
+              {subject ? tokenApiSubjectSecondary(subject) : ""}
+            </DialogDescription>
           </DialogHeader>
 
           {detail ? (
@@ -76,7 +97,7 @@ export function TokenApiDevicesDialog({
             </div>
           ) : null}
 
-          {detailQuery.isPending && code ? (
+          {detailQuery.isPending && subject ? (
             <div
               role="status"
               aria-label="设备详情加载中"
@@ -96,7 +117,11 @@ export function TokenApiDevicesDialog({
             <EmptyState
               icon={<MonitorSmartphoneIcon />}
               title="还没有绑定设备"
-              description="Token API 客户端使用授权码登录后会在这里出现，并占用一个设备席位。"
+              description={
+                member
+                  ? "成员在 Token API 客户端使用 Hive 账号登录后会在这里出现，并占用一个设备席位。"
+                  : "Token API 客户端使用授权码登录后会在这里出现，并占用一个设备席位。"
+              }
             />
           ) : (
             <div className="flex flex-col gap-2">
@@ -108,7 +133,7 @@ export function TokenApiDevicesDialog({
                   <div className="flex flex-wrap items-start justify-between gap-2">
                     <div className="flex min-w-0 flex-col gap-0.5">
                       <span className="flex flex-wrap items-center gap-1.5">
-                        <span className="text-sm font-medium text-foreground">
+                        <span className="text-sm font-medium break-words text-foreground">
                           {device.name || device.deviceId}
                         </span>
                         <StatusBadge
@@ -158,17 +183,21 @@ export function TokenApiDevicesDialog({
         title="解绑设备？"
         description={
           <>
-            将解绑设备「{unbindTarget?.name || unbindTarget?.deviceId || ""}」与授权码「
-            {code?.name ?? ""}」的绑定，该设备将立即断开并释放席位；重新使用授权码登录并绑定即可再次使用。此操作不可撤销。
+            将解绑设备「{unbindTarget?.name || unbindTarget?.deviceId || ""}」与{noun}「
+            {subject ? tokenApiSubjectTitle(subject) : ""}」的绑定，该设备将立即断开并释放席位；
+            {member
+              ? "成员在客户端重新使用 Hive 账号登录即可再次绑定。"
+              : "重新使用授权码登录并绑定即可再次使用。"}
+            此操作不可撤销。
           </>
         }
         confirmLabel="解绑设备"
         pending={pending}
         onConfirm={() => {
           const target = unbindTarget;
-          if (!target || !code) return;
+          if (!target || !subject) return;
           unbind.mutate(
-            { codeId: code.id, deviceId: target.deviceId },
+            { kind, subjectId: subject.id, deviceId: target.deviceId },
             {
               onSuccess: () => {
                 toast.success(`已解绑设备「${target.name || target.deviceId}」`);

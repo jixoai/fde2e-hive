@@ -1,0 +1,201 @@
+# token-api Specification
+
+## ADDED Requirements
+
+### Requirement: 成员账号直接登录（Token API members）
+
+Hive SHALL 在既有 Token API 授权码底座上提供企业成员账号直接登录：成员 access 与访客授权码
+共用 `token_api_codes` 行（`kind='guest'|'member'`）、设备席位、模板参数、WebSocket、用量/
+服务信息底座。一个成员账号全局 MUST 只能在一个工作区启用一条 member 记录（含 revoked 行，
+重复创建 409 可读提示）；member 行 MUST 保留内部随机 TK 码但 UI/CLI 永不展示其明文
+（`reveal` 返回 400 `E_VALIDATION`「成员账号没有授权码明文」）。成员管理 SHALL 提供列表
+（仅 kind=member，管理员 all=1）、创建（目标账号必须存在且 active；非管理员只能启用自己名下
+`kind='sub'` 且 `parent_id` 为自己的成员账号；admin 可启用任意 active 账号）、详情、修改
+（名称/席位，不得低于已绑定设备数）、注销、恢复、删除与设备解绑，并写对应审计事件
+（`token-api.member.*`，只记元数据）。公共登录端点 `POST /api/token-api/member/login`
+MUST 匿名可用（不走 session，加入 publicAPIPaths），复用 Hive 登录安全语义（用户名或邮箱
+identifier、argon2 校验与假哈希、限流 429；未知账号/错密码统一 401「账号或密码错误」；
+banned 与凭据错误同响应；初始密码过期 403 `E_INITIAL_PASSWORD_EXPIRED`；`mustChangePassword`
+403 `E_PASSWORD_CHANGE_REQUIRED` 并提示「首次登录须先在 Hive 网页修改初始密码」）；未启用或
+已注销 403 可读「该成员账号尚未启用 Token API 或已注销，请联系管理员」；事务内绑定/校验设备
+席位（席位满 409 可读、deviceSecret 恒定时间比对），签发 30 天有效 `hm_` 成员设备令牌
+（库内只存 sha256，同 (access_id, device_id) 重新登录替换旧令牌），返回
+`{token, expiresAt, access}` 且 `Cache-Control: no-store`；成功审计 `token-api.member.login`
+只记元数据（禁止密码/令牌明文）。
+
+#### Scenario: 成员启用与隔离
+- GIVEN 主账号 A 名下有子账号成员 M，另有他人账号 B
+- WHEN A 用 M 的用户名创建成员 access（默认 maxDevices=3）
+- THEN 返回 201 `{member: {... kind:"member", member:{accountId,username,displayName}}}`；
+  A 再次创建同一成员返回 409；A 用 B 或其他 personal/他人子账号创建被拒绝；非 admin 的
+  all=1 返回 403；另一账号读取/修改/注销/删除 M 的 access 返回 404。
+
+#### Scenario: 成员登录换取设备令牌
+- GIVEN 成员 M 的 access 为 active、未到期凭证且 `mustChangePassword=false`
+- WHEN 客户端调用 `POST /api/token-api/member/login` 提交 M 的用户名/密码/deviceId/deviceSecret
+- THEN 返回 200 `{token:"hm_...", expiresAt, access}`（no-store），库内 `token_api_member_tokens`
+  只存 sha256，审计写入 `token-api.member.login` 且不含密码/令牌明文；同设备重复登录替换旧令牌；
+  错误密码/不存在账号 401「账号或密码错误」；banned 401/403；`mustChangePassword=true` 403
+  提示先网页改密；未启用/已注销 403 可读；deviceSecret 不匹配 403；席位已满 409 可读
+  「设备席位已满」；高频失败 429。
+
+#### Scenario: 成员 WS 全链路
+- GIVEN 成员 M 已通过登录获得 memberToken 且 access 已应用模板参数
+- WHEN 成员客户端以 `{type:"hello", memberToken, deviceId, deviceSecret}` 连接
+  `GET /api/token-api/ws`
+- THEN 首帧校验通过下发 `welcome`（`kind:"member"`、`member:{accountId,username,displayName}`、
+  `code:{id,name}`、seats/config）；模板更新、批量应用、席位修改推送 `config`/`seats`；
+  `service.query`/`usage.query` 按该成员 access 模板的 APIKEY 返回；注销收到 `revoked` 并以
+  4001 关闭；解绑设备收到 `unbound` 并以 4003 关闭；封禁成员账号断开在线会话并拒绝新连接；
+  伪造/过期令牌与 deviceSecret 不匹配被拒绝；同一 (access_id, device_id) 不可绕过 secret。
+
+### Requirement: 成员 access 与授权码共用模板
+
+Hive SHALL 允许 `POST /api/token-api/templates/{id}/apply` 的 `items[].codeId` 同时接受
+guest 授权码 id 与 member access id；同一模板批量应用时每个目标的参数 MUST 独立存储与
+解析。`GET/PATCH/DELETE /api/token-api/codes/{id}`、`POST /codes/{id}/revoke|restore`、
+`DELETE /codes/{id}/devices/{deviceId}` MUST 仅作用于 guest 授权码（member id 返回 404）；
+`POST /api/token-api/codes/{id}/reveal` 对 member id 返回 400 `E_VALIDATION`。
+`GET /api/token-api/codes` 只返回 guest 授权码，`GET /api/token-api/members` 只返回 member
+access。
+
+#### Scenario: 给成员应用模板参数
+- GIVEN 同一模板与一个 guest 授权码、一个成员 M
+- WHEN 批量应用分别为两个 codeId 填写不同 apiKey
+- THEN 两者均绑定模板且参数各自独立；成员 WS welcome/config 使用成员自己的 apiKey；
+  guest 授权码流程与 reveal 不回归。
+
+#### Scenario: 成员 reveal 拒绝
+- GIVEN 成员 M 的 access id
+- WHEN 调用 `POST /api/token-api/codes/{id}/reveal`
+- THEN 返回 400 `E_VALIDATION`，message 含「成员账号没有授权码明文」，且不写入明文审计。
+
+## MODIFIED Requirements
+
+### Requirement: 配置模板参数化
+
+Hive SHALL 提供账号级 Token API 配置模板 CRUD；模板 body MUST 为 JSON object，服务端
+MUST 自动识别 body 中全部 `{{name}}` 占位符并形成参数字段列表（含 label/secret 元数据）。
+应用模板到授权码或成员 access 时 MUST 要求每个参数字段非空，否则整体拒绝且不写入任何
+目标；替换后 MUST 不存在未解析占位符。
+
+#### Scenario: 自动识别参数字段
+- GIVEN 管理员提交 body 含 `"apiKey": "{{apiKey}}"` 与 `"server": "magpie.aiweb.xin:28444"`
+- WHEN 保存模板
+- THEN 响应 params 包含 `apiKey` 字段（默认 secret=true），不包含 `server`。
+
+#### Scenario: 缺少参数拒绝应用
+- GIVEN 模板声明参数 `apiKey`
+- WHEN `POST /api/token-api/templates/{id}/apply` 对某授权码或成员 access 未提供 `apiKey` 或为空
+- THEN 返回 400，响应指明缺失字段，且该目标模板绑定保持不变。
+
+#### Scenario: 批量应用逐码参数
+- GIVEN 同一模板与两个授权码
+- WHEN 批量应用请求为两个授权码分别提供不同的 `apiKey`
+- THEN 两个授权码均绑定该模板，解析后的配置分别包含各自的 APIKEY；在线设备收到 `config`
+  推送。
+
+#### Scenario: 批量应用逐目标参数
+- GIVEN 同一模板与两个目标（授权码或成员 access）
+- WHEN 批量应用请求为两个目标分别提供不同的 `apiKey`
+- THEN 两者均绑定该模板，解析后的配置分别包含各自的 APIKEY；在线设备（含成员设备）收到
+  `config` 推送。
+
+### Requirement: 授权码与设备席位
+
+Hive SHALL 为账号提供访客授权码生成、列表、详情、修改（名称/席位上限）、注销、恢复、删除
+与 reveal；授权码默认 `max_devices = 3`，后台可改但 MUST NOT 低于已绑定设备数；授权码
+明文 SHALL 在创建响应返回，并可在任意时刻通过显式 reveal 再次查看（授权码不是一次性
+凭据；每次 reveal MUST 写入审计），库内只存 sha256 hash 与 AES-256-GCM 密文。成员 access
+共用 `token_api_codes` 行（kind=member）与同一设备席位表，但成员行没有可展示的授权码明文。
+
+#### Scenario: 生成与注销
+- GIVEN 已登录用户
+- WHEN 创建授权码（未指定 maxDevices）
+- THEN 返回 `TK-` 开头的 4 组授权码明文与 `maxDevices=3`；注销后状态为 `revoked`，在线
+  WebSocket 收到 `revoked` 并断开，后续 `hello` 返回 `code_revoked`。
+
+#### Scenario: 授权码始终可查看
+- GIVEN 访客授权码已创建并已绑定设备
+- WHEN 属主或管理员再次点击「查看授权码」/ 调用 reveal
+- THEN 返回与创建时相同的完整明文；关闭弹窗后仍可再次点击查看，且不依赖剪贴板保留。
+
+#### Scenario: 设备可见席位与其它设备
+- GIVEN 授权码绑定设备 A 与 B，A 在线、B 离线
+- WHEN 设备 A 发送 `hello` 并通过校验
+- THEN `welcome.data.seats` 包含 `maxDevices=2`、`used=2` 与两台设备（A `self=true`,
+  B `self=false`、`online=false`）；B 上线后 A 收到 `seats` 广播。
+
+#### Scenario: 席位上限
+- GIVEN 授权码（或成员 access）`max_devices=1` 且已绑定设备 A
+- WHEN 设备 B 通过 WebSocket `hello` 绑定该授权码
+- THEN 服务端返回 `device_limit` 错误并关闭，不新增设备行；设备 A 仍在线。
+
+#### Scenario: 跨账号隔离
+- GIVEN 账号 X 的授权码/模板/成员 access
+- WHEN 账号 Y（非 admin）读取/修改/注销/应用
+- THEN 返回 404，不泄露存在性或配置。
+
+### Requirement: WebSocket 在线与配置推送
+
+Hive SHALL 提供 `GET /api/token-api/ws` WebSocket；首帧 `hello` MUST 提交授权码（guest 分支）
+或 `memberToken`（成员分支）、设备 id 与设备 secret；校验通过后下发 `welcome`（含
+`kind`、成员分支 `member`、解析后的模板配置与席位）。模板更新、模板应用、席位变更 MUST
+向该 access 在线连接推送最新 `seats` / `config`。成员 access 注销/删除、设备解绑或成员
+账号/工作区封禁 MUST 主动断开会话（注销 4001 `revoked`、解绑 4003 `unbound`、封禁错误帧）。
+
+#### Scenario: 成员令牌校验与断开
+- GIVEN 成员已登录取得 memberToken
+- WHEN 用正确 token+deviceId+deviceSecret 连接并 `hello`
+- THEN 收到 `welcome.data.kind="member"` 与 `member` 信息；注销后收到 `revoked` 并以 4001
+  关闭；解绑设备收到 `unbound` 并以 4003 关闭；封禁成员账号收到 `account_banned` 并断开；
+  伪造/过期 token 返回 `invalid_member_token`，撤销后返回 `member_revoked`。
+
+#### Scenario: 模板更新推送
+- GIVEN 设备 A（guest 或成员）已连接某 access
+- WHEN 管理员更新其绑定模板 body（如改服务器地址）或批量应用新参数
+- THEN A 收到 `config` 消息，config 为最新解析结果。
+
+#### Scenario: 解绑断开
+- GIVEN 设备 A 已连接
+- WHEN 属主解绑设备 A
+- THEN A 收到 `unbound` 并断开，席位 used 减 1，其它设备收到 `seats` 广播。
+
+#### Scenario: 心跳超时
+- GIVEN 设备连接后长时间无任何消息
+- WHEN 超过 45 秒
+- THEN 服务端关闭连接并广播该设备离线。
+
+### Requirement: Token scope 与 CLI 契约
+
+Token API 读写操作（含成员管理）SHALL 受 `tokenapi:read` / `tokenapi:write` scope 约束，
+reveal MUST 要求 `tokenapi:reveal` scope（`tokenapi:read` 与 `tokenapi:write` 均不足以
+reveal，除非同时带有 `tokenapi:reveal`；浏览器会话按 `requireScope` 语义放行并保持属主/
+管理员边界）；`tokenapi:reveal` MUST 属于 scope 白名单；`POST /api/token-api/member/login`
+MUST 是匿名公开端点（不走 session gate），其 CLI projection MUST 为 browser-only 并写明
+「不得代持成员密码」理由。所有 HTTP 操作 MUST 登记 CLI projection 并通过 `hive spec check`、
+`hive spec lint-cli` 与 CLI `gen --check`；CLI SHALL 提供
+`hive token-api members list|get|create|update|revoke|restore|delete|devices-delete`；
+`hive token-api me --api-key` MUST 覆盖 `POST /api/token-api/magpie/me`。
+
+#### Scenario: 只读令牌拒绝写操作
+- GIVEN 仅有 `tokenapi:read` 的 PAT
+- WHEN 调用创建授权码/应用模板/创建或注销成员
+- THEN 返回 403；列表/详情读取成功。
+
+#### Scenario: reveal 需要 tokenapi:reveal
+- GIVEN 仅有 `tokenapi:read` 或仅有 `tokenapi:write` 的 PAT
+- WHEN 调用 `POST /api/token-api/codes/{id}/reveal`
+- THEN 返回 403；带有 `tokenapi:reveal` 的 PAT 返回 200 与完整明文并写审计。
+
+#### Scenario: 成员登录公开与 CLI 不代持密码
+- GIVEN 未登录客户端
+- WHEN 调用 `POST /api/token-api/member/login`
+- THEN 不被 session gate 401，按成员登录规则返回 200/401/403/409/429；`hive spec lint-cli`
+  将该 operation 列为 browser-only 例外并给出理由；`hive token-api members` 命令树可解析执行。
+
+#### Scenario: 契约无漂移
+- GIVEN 改动已提交
+- WHEN 运行 `go run ./cmd/hive spec check` 与 `go run ./cmd/hive spec lint-cli` 及 CLI `hive gen --check`
+- THEN 均以 0 退出；`hive token-api me`、`hive token-api codes reveal` 与
+  `hive token-api members list` 均可解析执行。

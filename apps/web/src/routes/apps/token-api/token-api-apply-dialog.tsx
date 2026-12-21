@@ -1,4 +1,4 @@
-// FDE2E Hive web —— Token API 批量应用模板弹窗（多选授权码 + 逐授权码填写参数）
+// FDE2E Hive web —— Token API 应用模板弹窗（批量/单个主体：访客授权码或企业成员账号 + 逐主体填写参数）
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 
@@ -14,7 +14,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { Field, FieldError, FieldLabel } from "@/components/ui/field";
+import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
@@ -36,6 +36,7 @@ import {
   initialApplyValues,
   type ApplyFormValues,
 } from "./token-api-model";
+import { TokenApiSubjectIcon } from "./token-api-subject";
 
 export function TokenApiApplyDialog({
   open,
@@ -44,6 +45,8 @@ export function TokenApiApplyDialog({
   codes,
   initialTemplateId = null,
   initialCodeIds = [],
+  lockSelection = false,
+  title,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -51,6 +54,10 @@ export function TokenApiApplyDialog({
   codes: TokenAPICode[];
   initialTemplateId?: string | null;
   initialCodeIds?: readonly string[];
+  /** true＝单主体定向应用（成员卡片入口）：只展示唯一目标，不提供勾选列表。 */
+  lockSelection?: boolean;
+  /** 覆盖弹窗标题（如成员单对象入口用「应用模板」）。 */
+  title?: string;
 }) {
   const apply = useApplyTokenApiTemplate();
   const [templateId, setTemplateId] = useState("");
@@ -61,6 +68,7 @@ export function TokenApiApplyDialog({
   const [serverError, setServerError] = useState<string | null>(null);
 
   const template = templates.find((item) => item.id === templateId) ?? null;
+  const dialogTitle = title ?? (lockSelection ? "应用模板" : "批量应用模板");
 
   useEffect(() => {
     if (!open) return;
@@ -76,7 +84,7 @@ export function TokenApiApplyDialog({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
 
-  /** 打开时模板/授权码列表可能尚未加载完：数据到达后补齐默认模板与初始值。 */
+  /** 打开时模板/主体列表可能尚未加载完：数据到达后补齐默认模板与初始值。 */
   useEffect(() => {
     if (!open || templateId) return;
     const preferred = templates.find((item) => item.id === initialTemplateId) ?? templates[0] ?? null;
@@ -124,6 +132,7 @@ export function TokenApiApplyDialog({
 
   const selectedCodes = codes.filter((code) => selectedIds.has(code.id));
   const pending = apply.isPending;
+  const hasMembers = codes.some((code) => code.kind === "member");
 
   const submit = () => {
     setAttempted(true);
@@ -134,7 +143,7 @@ export function TokenApiApplyDialog({
       return;
     }
     if (selectedCodes.length === 0) {
-      setFormError("请至少选择一个授权码");
+      setFormError(lockSelection ? "未找到目标成员" : "请至少选择一个授权码或成员账号");
       return;
     }
     const items = selectedCodes.map((code) => {
@@ -148,7 +157,11 @@ export function TokenApiApplyDialog({
       { templateId: template.id, payload: { items } },
       {
         onSuccess: (result) => {
-          toast.success(`已向 ${result.count} 个授权码应用模板「${template.name}」`);
+          const count = result.count ?? items.length;
+          const onlyMembers = selectedCodes.every((code) => code.kind === "member");
+          const onlyGuests = selectedCodes.every((code) => code.kind !== "member");
+          const noun = onlyMembers ? "成员账号" : onlyGuests ? "授权码" : "授权主体";
+          toast.success(`已向 ${count} 个${noun}应用模板「${template.name}」`);
           onOpenChange(false);
         },
         onError: (error) => setServerError(errorMessage(error)),
@@ -170,9 +183,11 @@ export function TokenApiApplyDialog({
     >
       <DialogContent className="max-h-[90vh] w-[calc(100vw-2rem)] overflow-y-auto sm:max-w-2xl">
         <DialogHeader>
-          <DialogTitle>批量应用模板</DialogTitle>
+          <DialogTitle>{dialogTitle}</DialogTitle>
           <DialogDescription>
-            选择授权码并为每个授权码填写模板参数；所有选中的授权码必须填写完整后才会一次性应用。
+            {lockSelection
+              ? "选择模板并为该成员填写模板参数；所有参数字段填写完整后一次性应用。"
+              : "选择授权码或成员账号并为每个主体填写模板参数；所有选中的主体填写完整后一次性应用。"}
           </DialogDescription>
         </DialogHeader>
 
@@ -221,45 +236,88 @@ export function TokenApiApplyDialog({
             )}
           </Field>
 
-          <div className="flex flex-col gap-2">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-sm font-medium">选择授权码</span>
-              <span className="text-xs text-muted-foreground tabular-nums">
-                已选 {selectedCodes.length} / {codes.length}
-              </span>
-            </div>
-            {codes.length === 0 ? (
-              <p className="text-sm text-muted-foreground">还没有授权码，请先生成授权码。</p>
-            ) : (
-              <div className="flex max-h-48 flex-col gap-1 overflow-y-auto rounded-lg border border-border p-1.5">
-                {codes.map((code) => (
-                  <Label
+          {lockSelection ? (
+            <div className="flex flex-col gap-2">
+              <span className="text-sm font-medium">应用对象</span>
+              {selectedCodes.length === 0 ? (
+                <p className="text-sm text-muted-foreground">未找到目标成员。</p>
+              ) : (
+                selectedCodes.map((code) => (
+                  <div
                     key={code.id}
-                    className="flex cursor-pointer items-center gap-2.5 rounded-md px-1.5 py-1.5 font-normal hover:bg-muted/50"
+                    className="flex items-center gap-2.5 rounded-lg border border-border px-2.5 py-2"
                   >
-                    <Checkbox
-                      checked={selectedIds.has(code.id)}
-                      onCheckedChange={(checked) => handleToggleCode(code.id, checked === true)}
-                      aria-label={`选择授权码 ${code.name}`}
-                    />
+                    <TokenApiSubjectIcon subject={code} />
                     <span className="min-w-0 flex-1">
-                      <span className="flex flex-wrap items-center gap-1.5">
-                        <span className="text-sm font-medium text-foreground">{code.name}</span>
-                        <span className="font-mono text-xs text-muted-foreground">
-                          {code.codeMasked}
-                        </span>
+                      <span className="block text-sm font-medium break-words text-foreground">
+                        {code.name}
                       </span>
-                      <span className="block text-xs text-muted-foreground">
-                        {code.template
-                          ? `当前模板：${code.template.name} v${code.template.version}`
-                          : "未应用模板"}
+                      <span className="block font-mono text-xs break-all text-muted-foreground">
+                        {code.kind === "member" && code.member
+                          ? `@${code.member.username}`
+                          : code.codeMasked}
                       </span>
                     </span>
-                  </Label>
-                ))}
+                  </div>
+                ))
+              )}
+            </div>
+          ) : (
+            <div className="flex flex-col gap-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-sm font-medium">
+                  {hasMembers ? "选择授权码或成员账号" : "选择授权码"}
+                </span>
+                <span className="text-xs text-muted-foreground tabular-nums">
+                  已选 {selectedCodes.length} / {codes.length}
+                </span>
               </div>
-            )}
-          </div>
+              {codes.length === 0 ? (
+                <p className="text-sm text-muted-foreground">
+                  还没有授权码或成员账号，请先生成授权码或启用成员账号。
+                </p>
+              ) : (
+                <div className="flex max-h-48 flex-col gap-1 overflow-y-auto rounded-lg border border-border p-1.5">
+                  {codes.map((code) => {
+                    const member = code.kind === "member";
+                    const secondary =
+                      member && code.member ? `@${code.member.username}` : code.codeMasked;
+                    return (
+                      <Label
+                        key={code.id}
+                        className="flex cursor-pointer items-center gap-2.5 rounded-md px-1.5 py-1.5 font-normal hover:bg-muted/50"
+                      >
+                        <Checkbox
+                          checked={selectedIds.has(code.id)}
+                          onCheckedChange={(checked) => handleToggleCode(code.id, checked === true)}
+                          aria-label={
+                            member
+                              ? `选择成员 ${code.name}`
+                              : `选择授权码 ${code.name}`
+                          }
+                        />
+                        <span className="min-w-0 flex-1">
+                          <span className="flex flex-wrap items-center gap-1.5">
+                            <span className="text-sm font-medium break-words text-foreground">
+                              {code.name}
+                            </span>
+                            <span className="font-mono text-xs break-all text-muted-foreground">
+                              {secondary}
+                            </span>
+                          </span>
+                          <span className="block text-xs text-muted-foreground">
+                            {code.template
+                              ? `当前模板：${code.template.name} v${code.template.version}`
+                              : "未应用模板"}
+                          </span>
+                        </span>
+                      </Label>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
 
           {selectedCodes.length > 0 ? (
             <div className="flex flex-col gap-2">
@@ -270,13 +328,17 @@ export function TokenApiApplyDialog({
               {template
                 ? selectedCodes.map((code) => {
                     const headingId = `token-api-apply-code-${code.id}`;
+                    const secondary =
+                      code.kind === "member" && code.member
+                        ? `@${code.member.username}`
+                        : code.codeMasked;
                     return (
                       <Card key={code.id} size="sm">
                         <CardHeader className="gap-1">
                           <CardTitle id={headingId} className="flex flex-wrap items-center gap-1.5 text-sm">
-                            <span>{code.name}</span>
-                            <code className="font-mono text-xs font-normal text-muted-foreground">
-                              {code.codeMasked}
+                            <span className="break-words">{code.name}</span>
+                            <code className="font-mono text-xs font-normal break-all text-muted-foreground">
+                              {secondary}
                             </code>
                           </CardTitle>
                         </CardHeader>
@@ -306,6 +368,9 @@ export function TokenApiApplyDialog({
                                       setParamValue(code.id, param.key, event.target.value)
                                     }
                                   />
+                                  {param.description ? (
+                                    <FieldDescription>{param.description}</FieldDescription>
+                                  ) : null}
                                   {missing ? (
                                     <FieldError>请填写{label}</FieldError>
                                   ) : null}

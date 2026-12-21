@@ -805,9 +805,21 @@ export type TokenAPIDevice = {
 
 export type TokenAPICodeStatus = "active" | "revoked";
 
+/** Token API 授权主体：guest＝访客授权码（TK 码） / member＝企业成员账号（账号密码登录）。 */
+export type TokenAPICodeKind = "guest" | "member";
+
+/** 成员主体摘要（kind=member 时有值，否则 null）。 */
+export type TokenAPIMemberRef = {
+  accountId: string;
+  username: string;
+  displayName: string;
+};
+
 export type TokenAPICode = {
   id: string;
   accountId: string;
+  kind: TokenAPICodeKind;
+  member: TokenAPIMemberRef | null;
   name: string;
   codeMasked: string;
   status: TokenAPICodeStatus;
@@ -836,6 +848,17 @@ export type TokenAPIUpdateCodeInput = {
 export type TokenAPICodeCreateResult = {
   code: TokenAPICode;
   plaintext: string;
+};
+
+export type TokenAPICreateMemberInput = {
+  username: string;
+  name?: string;
+  maxDevices?: number;
+};
+
+export type TokenAPIUpdateMemberInput = {
+  name?: string;
+  maxDevices?: number;
 };
 
 export type TokenAPIApplyItem = {
@@ -1438,6 +1461,51 @@ export const api = {
   unbindTokenApiDevice: (id: string, deviceId: string) =>
     apiFetch<{ ok: boolean }>(
       `/api/token-api/codes/${encodeURIComponent(id)}/devices/${encodeURIComponent(deviceId)}`,
+      { method: "DELETE" },
+    ),
+
+  // —— Token API 成员账号（企业成员用 Hive 账号密码直接登录；无授权码明文）——
+
+  tokenApiMembers: (options: { all?: boolean } = {}) =>
+    apiFetch<{ items: TokenAPICode[] }>(
+      `/api/token-api/members${options.all ? "?all=1" : ""}`,
+    ),
+
+  tokenApiMember: (id: string) =>
+    apiFetch<{ member: TokenAPICode }>(`/api/token-api/members/${encodeURIComponent(id)}`),
+
+  createTokenApiMember: (input: TokenAPICreateMemberInput) =>
+    apiFetch<{ member: TokenAPICode }>("/api/token-api/members", {
+      method: "POST",
+      body: JSON.stringify(input),
+    }),
+
+  updateTokenApiMember: (id: string, input: TokenAPIUpdateMemberInput) =>
+    apiFetch<{ member: TokenAPICode }>(`/api/token-api/members/${encodeURIComponent(id)}`, {
+      method: "PATCH",
+      body: JSON.stringify(input),
+    }),
+
+  revokeTokenApiMember: (id: string) =>
+    apiFetch<{ member: TokenAPICode }>(
+      `/api/token-api/members/${encodeURIComponent(id)}/revoke`,
+      { method: "POST" },
+    ),
+
+  restoreTokenApiMember: (id: string) =>
+    apiFetch<{ member: TokenAPICode }>(
+      `/api/token-api/members/${encodeURIComponent(id)}/restore`,
+      { method: "POST" },
+    ),
+
+  deleteTokenApiMember: (id: string) =>
+    apiFetch<{ ok: boolean }>(`/api/token-api/members/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    }),
+
+  unbindTokenApiMemberDevice: (id: string, deviceId: string) =>
+    apiFetch<{ ok: boolean }>(
+      `/api/token-api/members/${encodeURIComponent(id)}/devices/${encodeURIComponent(deviceId)}`,
       { method: "DELETE" },
     ),
 };

@@ -15,15 +15,11 @@ import { toast } from "sonner";
 
 import { ConfirmDestructive } from "@/components/blocks/confirm-destructive";
 import { EmptyState } from "@/components/blocks/empty-state";
-import { StatusBadge } from "@/components/blocks/status-badge";
 import { Button } from "@/components/ui/button";
 import {
   Card,
   CardContent,
-  CardDescription,
   CardFooter,
-  CardHeader,
-  CardTitle,
 } from "@/components/ui/card";
 import { Spinner } from "@/components/ui/spinner";
 import { OneTimeSecretDialog } from "@/components/blocks/one-time-secret-dialog";
@@ -48,6 +44,7 @@ import {
   useTokenApiTemplates,
 } from "./token-api-hooks";
 import { isTokenApiForbidden, TokenApiCardsSkeleton, TokenApiPanelError, TokenApiPermissionDenied } from "./token-api-states";
+import { TokenApiSubjectHeader, TokenApiSubjectParams } from "./token-api-subject";
 
 function TokenApiCodeCard({
   code,
@@ -80,31 +77,24 @@ function TokenApiCodeCard({
 
   return (
     <Card className="min-w-0">
-      <CardHeader className="gap-2">
-        <div className="flex flex-wrap items-start justify-between gap-2">
-          <div className="flex min-w-0 flex-1 flex-col gap-1">
-            <CardTitle className="break-words">{code.name}</CardTitle>
-            <CardDescription className="font-mono break-all">{code.codeMasked}</CardDescription>
-          </div>
-          <StatusBadge tone={active ? "success" : "neutral"} label={active ? "有效" : "已注销"} />
-        </div>
-      </CardHeader>
+      <TokenApiSubjectHeader subject={code} className="gap-2" />
 
       <CardContent className="flex flex-col gap-2">
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm">
-          <span className="text-muted-foreground">{`设备席位 ${code.deviceCount}/${code.maxDevices}`}</span>
-          <span className="text-muted-foreground">{`在线 ${code.onlineCount}`}</span>
+          <span className="text-muted-foreground tabular-nums">{`设备席位 ${code.deviceCount}/${code.maxDevices}`}</span>
+          <span className="text-muted-foreground tabular-nums">{`在线 ${code.onlineCount}`}</span>
         </div>
         <div className="flex flex-wrap items-center gap-1.5 text-sm">
           <span className="text-muted-foreground">模板</span>
           {code.template ? (
-            <span className="font-medium text-foreground">
+            <span className="font-medium break-words text-foreground">
               {`${code.template.name} v${code.template.version}`}
             </span>
           ) : (
             <span className="text-muted-foreground">未应用模板</span>
           )}
         </div>
+        <TokenApiSubjectParams subject={code} />
         <p className="text-xs text-muted-foreground">{`创建于 ${formatDateTime(code.createdAt)}`}</p>
       </CardContent>
 
@@ -243,7 +233,7 @@ export function TokenApiCodesPanel({
       <EmptyState
         icon={<KeySquareIcon />}
         title="还没有授权码"
-        description="生成授权码后，可在 Token API 客户端登录并绑定设备席位。"
+        description="生成授权码后，访客可在 Token API 客户端使用授权码登录并绑定设备席位。"
         action={
           <Button variant="outline" onClick={() => onCreateOpenChange(true)}>
             <PlusIcon data-icon="inline-start" />
@@ -256,7 +246,7 @@ export function TokenApiCodesPanel({
     content = (
       <>
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <p className="text-sm text-muted-foreground" aria-live="polite">
+          <p className="text-sm text-muted-foreground tabular-nums" aria-live="polite">
             {`共 ${items.length} 个授权码`}
           </p>
           <Button
@@ -353,7 +343,7 @@ export function TokenApiCodesPanel({
       />
 
       <TokenApiDevicesDialog
-        code={devicesTarget}
+        subject={devicesTarget}
         onOpenChange={(next) => {
           if (!next) setDevicesTarget(null);
         }}

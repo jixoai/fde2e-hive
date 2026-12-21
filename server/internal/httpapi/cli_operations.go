@@ -56,6 +56,9 @@ const (
 	// password inside the same request; a machine credential cannot prove
 	// possession of that password, so this stays a browser-only operation.
 	reasonMailPasswordBrowser = "自助重置邮箱密码需要提交并校验当前 Hive 密码，机器凭据不得代持这一证明；管理员重置仍由 `hive mail admin mailboxes reset-password` 覆盖"
+	// Member login verifies the member's Hive password and returns a 30-day
+	// device token; a machine credential must not carry member passwords.
+	reasonTokenAPIMemberLogin = "桌面客户端成员密码登录换取设备令牌，CLI 使用 hive auth login 密码/设备流程不得代持成员密码"
 )
 
 func browser(reason string) cliOperation {
@@ -100,24 +103,35 @@ var cliOperations = map[string]cliOperation{
 	"dive-devices-offline":        {Name: "hive dive devices offline", Audience: cliAudienceUser},
 
 	// Token API app service (templates / codes / devices / Magpie usage)
-	"tokenapi-templates-list":        {Name: "hive token-api templates list", Audience: cliAudienceUser},
-	"tokenapi-templates-create":      {Name: "hive token-api templates create", Audience: cliAudienceUser},
-	"tokenapi-templates-get":         {Name: "hive token-api templates get", Audience: cliAudienceUser},
-	"tokenapi-templates-update":      {Name: "hive token-api templates update", Audience: cliAudienceUser, Destructive: true},
-	"tokenapi-templates-delete":      {Name: "hive token-api templates delete", Audience: cliAudienceUser, Destructive: true},
-	"tokenapi-templates-apply":       {Name: "hive token-api templates apply", Audience: cliAudienceUser, Destructive: true},
-	"tokenapi-codes-list":            {Name: "hive token-api codes list", Audience: cliAudienceUser},
-	"tokenapi-codes-create":          {Name: "hive token-api codes create", Audience: cliAudienceUser},
-	"tokenapi-codes-get":             {Name: "hive token-api codes get", Audience: cliAudienceUser},
-	"tokenapi-codes-update":          {Name: "hive token-api codes update", Audience: cliAudienceUser, Destructive: true},
-	"tokenapi-codes-revoke":          {Name: "hive token-api codes revoke", Audience: cliAudienceUser, Destructive: true},
-	"tokenapi-codes-restore":         {Name: "hive token-api codes restore", Audience: cliAudienceUser},
-	"tokenapi-codes-reveal":          {Name: "hive token-api codes reveal", Audience: cliAudienceUser},
-	"tokenapi-codes-delete":          {Name: "hive token-api codes delete", Audience: cliAudienceUser, Destructive: true},
-	"tokenapi-codes-template-detach": {Name: "hive token-api codes detach-template", Audience: cliAudienceUser, Destructive: true},
-	"tokenapi-devices-delete":        {Name: "hive token-api devices delete", Audience: cliAudienceUser, Destructive: true},
-	"tokenapi-magpie-usage":          {Name: "hive token-api usage", Audience: cliAudienceUser},
-	"tokenapi-magpie-me":             {Name: "hive token-api me", Audience: cliAudienceUser},
+	"tokenapi-templates-list":         {Name: "hive token-api templates list", Audience: cliAudienceUser},
+	"tokenapi-templates-create":       {Name: "hive token-api templates create", Audience: cliAudienceUser},
+	"tokenapi-templates-get":          {Name: "hive token-api templates get", Audience: cliAudienceUser},
+	"tokenapi-templates-update":       {Name: "hive token-api templates update", Audience: cliAudienceUser, Destructive: true},
+	"tokenapi-templates-delete":       {Name: "hive token-api templates delete", Audience: cliAudienceUser, Destructive: true},
+	"tokenapi-templates-apply":        {Name: "hive token-api templates apply", Audience: cliAudienceUser, Destructive: true},
+	"tokenapi-codes-list":             {Name: "hive token-api codes list", Audience: cliAudienceUser},
+	"tokenapi-codes-create":           {Name: "hive token-api codes create", Audience: cliAudienceUser},
+	"tokenapi-codes-get":              {Name: "hive token-api codes get", Audience: cliAudienceUser},
+	"tokenapi-codes-update":           {Name: "hive token-api codes update", Audience: cliAudienceUser, Destructive: true},
+	"tokenapi-codes-revoke":           {Name: "hive token-api codes revoke", Audience: cliAudienceUser, Destructive: true},
+	"tokenapi-codes-restore":          {Name: "hive token-api codes restore", Audience: cliAudienceUser},
+	"tokenapi-codes-reveal":           {Name: "hive token-api codes reveal", Audience: cliAudienceUser},
+	"tokenapi-codes-delete":           {Name: "hive token-api codes delete", Audience: cliAudienceUser, Destructive: true},
+	"tokenapi-codes-template-detach":  {Name: "hive token-api codes detach-template", Audience: cliAudienceUser, Destructive: true},
+	"tokenapi-devices-delete":         {Name: "hive token-api devices delete", Audience: cliAudienceUser, Destructive: true},
+	"tokenapi-magpie-usage":           {Name: "hive token-api usage", Audience: cliAudienceUser},
+	"tokenapi-magpie-me":              {Name: "hive token-api me", Audience: cliAudienceUser},
+	"tokenapi-members-list":           {Name: "hive token-api members list", Audience: cliAudienceUser},
+	"tokenapi-members-create":         {Name: "hive token-api members create", Audience: cliAudienceUser},
+	"tokenapi-members-get":            {Name: "hive token-api members get", Audience: cliAudienceUser},
+	"tokenapi-members-update":         {Name: "hive token-api members update", Audience: cliAudienceUser, Destructive: true},
+	"tokenapi-members-revoke":         {Name: "hive token-api members revoke", Audience: cliAudienceUser, Destructive: true},
+	"tokenapi-members-restore":        {Name: "hive token-api members restore", Audience: cliAudienceUser},
+	"tokenapi-members-delete":         {Name: "hive token-api members delete", Audience: cliAudienceUser, Destructive: true},
+	"tokenapi-members-devices-delete": {Name: "hive token-api members devices-delete", Audience: cliAudienceUser, Destructive: true},
+	// Member login exchanges a member's Hive password for a device token; the
+	// CLI must not hold member passwords (it uses its own device/PKCE flow).
+	"tokenapi-member-login": browser(reasonTokenAPIMemberLogin),
 
 	// overview / capabilities catalog
 	"overview-get":           {Name: "hive overview", Audience: cliAudienceUser},

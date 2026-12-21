@@ -4,9 +4,11 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   api,
   type TokenAPICreateCodeInput,
+  type TokenAPICreateMemberInput,
   type TokenAPICreateTemplateInput,
   type TokenAPITemplateApplyInput,
   type TokenAPIUpdateCodeInput,
+  type TokenAPIUpdateMemberInput,
   type TokenAPIUpdateTemplateInput,
 } from "@/lib/api";
 
@@ -15,6 +17,8 @@ export const tokenApiQueryKeys = {
   templates: ["token-api", "templates"] as const,
   codes: ["token-api", "codes"] as const,
   code: (id: string) => ["token-api", "codes", id] as const,
+  members: ["token-api", "members"] as const,
+  member: (id: string) => ["token-api", "members", id] as const,
 };
 
 export function useTokenApiTemplates() {
@@ -39,7 +43,32 @@ export function useTokenApiCodeDetail(id: string | null) {
   });
 }
 
-/** 写操作一律失效整个 ["token-api"]：模板变更会影响授权码的模板版本/usedBy，反之亦然。 */
+export function useTokenApiMembers() {
+  return useQuery({
+    queryKey: tokenApiQueryKeys.members,
+    queryFn: () => api.tokenApiMembers(),
+  });
+}
+
+export function useTokenApiMemberDetail(id: string | null) {
+  return useQuery({
+    queryKey: tokenApiQueryKeys.member(id ?? ""),
+    queryFn: () => api.tokenApiMember(id ?? ""),
+    enabled: Boolean(id),
+  });
+}
+
+/** 名下子账号候选（启用成员对话框快捷填入；仅对话框打开时读取，失败由调用方静默降级）。 */
+export function useSubAccountsQuery(enabled: boolean) {
+  return useQuery({
+    queryKey: ["accounts", "sub", "token-api-member-picker"],
+    queryFn: () => api.subAccounts({ page: 1, pageSize: 100 }),
+    enabled,
+    retry: false,
+  });
+}
+
+/** 写操作一律失效整个 ["token-api"]：模板/授权码/成员互相影响数（usedBy、席位、模板版本）。 */
 function useTokenApiMutation<TInput, TResult>(mutationFn: (input: TInput) => Promise<TResult>) {
   const queryClient = useQueryClient();
   return useMutation({
@@ -108,5 +137,39 @@ export function useDetachTokenApiTemplate() {
 export function useUnbindTokenApiDevice() {
   return useTokenApiMutation((input: { codeId: string; deviceId: string }) =>
     api.unbindTokenApiDevice(input.codeId, input.deviceId),
+  );
+}
+
+export function useCreateTokenApiMember() {
+  return useTokenApiMutation((input: TokenAPICreateMemberInput) =>
+    api.createTokenApiMember(input),
+  );
+}
+
+export function useUpdateTokenApiMember() {
+  return useTokenApiMutation((input: { id: string; patch: TokenAPIUpdateMemberInput }) =>
+    api.updateTokenApiMember(input.id, input.patch),
+  );
+}
+
+export function useRevokeTokenApiMember() {
+  return useTokenApiMutation((id: string) => api.revokeTokenApiMember(id));
+}
+
+export function useRestoreTokenApiMember() {
+  return useTokenApiMutation((id: string) => api.restoreTokenApiMember(id));
+}
+
+export function useDeleteTokenApiMember() {
+  return useTokenApiMutation((id: string) => api.deleteTokenApiMember(id));
+}
+
+/** 解绑设备：按主体类型分派 guest / member 端点。 */
+export function useUnbindTokenApiSubjectDevice() {
+  return useTokenApiMutation(
+    (input: { kind: "guest" | "member"; subjectId: string; deviceId: string }) =>
+      input.kind === "member"
+        ? api.unbindTokenApiMemberDevice(input.subjectId, input.deviceId)
+        : api.unbindTokenApiDevice(input.subjectId, input.deviceId),
   );
 }

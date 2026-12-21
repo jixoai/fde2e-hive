@@ -122,9 +122,17 @@ type tokenAPIDeviceDTO struct {
 	UpdatedAt  time.Time  `json:"updatedAt" doc:"更新时间"`
 }
 
+type tokenAPIMemberRef struct {
+	AccountID   string `json:"accountId" doc:"成员账号 id"`
+	Username    string `json:"username" doc:"成员用户名"`
+	DisplayName string `json:"displayName" doc:"成员显示名"`
+}
+
 type tokenAPICodeDTO struct {
 	ID          string               `json:"id" doc:"授权码 id"`
 	AccountID   string               `json:"accountId" doc:"所属账号 id"`
+	Kind        string               `json:"kind" enum:"guest,member" doc:"授权主体类型"`
+	Member      *tokenAPIMemberRef   `json:"member" doc:"成员信息（kind=member 时有值，否则 null）"`
 	Name        string               `json:"name" doc:"授权码名称"`
 	CodeMasked  string               `json:"codeMasked" doc:"掩码授权码"`
 	Status      string               `json:"status" enum:"active,revoked" doc:"状态"`
@@ -146,7 +154,7 @@ type tokenAPICodeCreatedDTO struct {
 }
 
 type tokenAPIApplyItem struct {
-	CodeID string            `json:"codeId" doc:"目标授权码 id"`
+	CodeID string            `json:"codeId" doc:"目标授权码或成员 access id"`
 	Params map[string]string `json:"params" doc:"模板参数值（每个识别到的字段都必须填写）"`
 }
 
@@ -262,6 +270,52 @@ type tokenAPICodeRevealOutput struct {
 	}
 }
 
+type tokenAPIMemberOutput struct {
+	CacheControl string `header:"Cache-Control"`
+	Body         struct {
+		Member tokenAPICodeDTO `json:"member" doc:"成员访问"`
+	}
+}
+
+type tokenAPIMemberCreateInput struct {
+	Body struct {
+		Username   string `json:"username" minLength:"1" maxLength:"64" doc:"成员账号用户名（大小写不敏感）"`
+		Name       string `json:"name,omitempty" doc:"成员显示名称（缺省＝成员账号显示名/用户名）"`
+		MaxDevices int    `json:"maxDevices,omitempty" doc:"最大设备席位（默认 3，1–100）"`
+	}
+}
+
+type tokenAPIMemberUpdateInput struct {
+	ID   string `path:"id" doc:"成员访问 id"`
+	Body struct {
+		Name       *string `json:"name,omitempty" doc:"新成员显示名称"`
+		MaxDevices *int    `json:"maxDevices,omitempty" doc:"最大设备席位（1–100，不得低于已绑定设备数）"`
+	}
+}
+
+type tokenAPIMemberLoginInput struct {
+	Body struct {
+		Identifier   string `json:"identifier" minLength:"1" maxLength:"254" doc:"用户名或邮箱（大小写不敏感，同 Hive 登录）"`
+		Password     string `json:"password" minLength:"1" maxLength:"256" doc:"成员账号密码（只在请求体中出现，不写入日志/审计）"`
+		DeviceID     string `json:"deviceId" minLength:"1" maxLength:"128" doc:"设备稳定 id（8–128 位字母数字 . _ : -）"`
+		DeviceSecret string `json:"deviceSecret" minLength:"1" maxLength:"256" doc:"设备凭据（客户端生成；服务端只存 sha256）"`
+		Name         string `json:"name,omitempty" doc:"设备名称"`
+		Platform     string `json:"platform,omitempty" doc:"设备平台"`
+		AppVersion   string `json:"appVersion,omitempty" doc:"客户端版本"`
+	}
+}
+
+type tokenAPIMemberLoginResponse struct {
+	Token     string          `json:"token" doc:"成员设备令牌（hm_ 开头，仅本次响应返回；库内只存 sha256）"`
+	ExpiresAt time.Time       `json:"expiresAt" doc:"令牌过期时间（30 天）"`
+	Access    tokenAPICodeDTO `json:"access" doc:"成员访问"`
+}
+
+type tokenAPIMemberLoginOutput struct {
+	CacheControl string `header:"Cache-Control"`
+	Body         tokenAPIMemberLoginResponse
+}
+
 type tokenAPICodeDeleteOutput struct {
 	CacheControl string `header:"Cache-Control"`
 	Body         struct {
@@ -355,13 +409,102 @@ func registerTokenAPI(humaAPI huma.API, a *api) {
 
 	huma.Register(humaAPI, huma.Operation{
 		OperationID: "tokenapi-templates-apply", Method: http.MethodPost, Path: "/api/token-api/templates/{id}/apply",
-		Summary:     "批量应用配置模板到授权码",
-		Description: "为每个授权码分别填写模板参数字段并应用同一模板；任一授权码缺少参数则整体拒绝（不写入任何行）。",
+		Summary:     "批量应用配置模板到授权码或成员访问",
+		Description: "为每个授权码或成员 access id 分别填写模板参数字段并应用同一模板；任一目标缺少参数则整体拒绝（不写入任何行）。",
 		Tags:        []string{"token-api", "templates"},
 		Middlewares: noStore,
 		Errors:      []int{400, 401, 403, 404, 409, 500, 503},
 	}, func(ctx context.Context, in *tokenAPITemplateApplyInput) (*tokenAPITemplateApplyOutput, error) {
 		return a.tokenAPIApplyTemplate(ctx, in)
+	})
+
+	huma.Register(humaAPI, huma.Operation{
+		OperationID: "tokenapi-members-list", Method: http.MethodGet, Path: "/api/token-api/members",
+		Summary:     "列出 Token API 成员账号",
+		Description: "返回当前账号已启用的成员账号访问（管理员 all=1 可见全部）；只包含 kind=member 的行。",
+		Tags:        []string{"token-api", "members"},
+		Middlewares: noStore,
+		Errors:      []int{401, 403, 500, 503},
+	}, func(ctx context.Context, in *tokenAPIListInput) (*tokenAPICodesOutput, error) {
+		return a.tokenAPIListMembers(ctx, in)
+	})
+
+	huma.Register(humaAPI, huma.Operation{
+		OperationID: "tokenapi-members-create", Method: http.MethodPost, Path: "/api/token-api/members",
+		Summary:       "启用成员账号 Token API",
+		Description:   "把企业成员账号（username）启用为 Token API 成员；一个成员账号全局只能在一个工作区启用一次。",
+		Tags:          []string{"token-api", "members"},
+		DefaultStatus: http.StatusCreated,
+		Middlewares:   noStore,
+		Errors:        []int{400, 401, 403, 409, 500, 503},
+	}, func(ctx context.Context, in *tokenAPIMemberCreateInput) (*tokenAPIMemberOutput, error) {
+		return a.tokenAPICreateMember(ctx, in)
+	})
+
+	huma.Register(humaAPI, huma.Operation{
+		OperationID: "tokenapi-members-get", Method: http.MethodGet, Path: "/api/token-api/members/{id}",
+		Summary:     "Token API 成员详情",
+		Description: "返回成员访问、模板摘要与已绑定设备席位（含在线状态）。",
+		Tags:        []string{"token-api", "members"},
+		Middlewares: noStore,
+		Errors:      []int{401, 403, 404, 500, 503},
+	}, func(ctx context.Context, in *tokenAPICodeIDInput) (*tokenAPIMemberOutput, error) {
+		return a.tokenAPIGetMember(ctx, in)
+	})
+
+	huma.Register(humaAPI, huma.Operation{
+		OperationID: "tokenapi-members-update", Method: http.MethodPatch, Path: "/api/token-api/members/{id}",
+		Summary:     "修改 Token API 成员",
+		Description: "修改成员显示名称或设备席位上限；上限不得低于已绑定设备数，席位变更广播 seats。",
+		Tags:        []string{"token-api", "members"},
+		Middlewares: noStore,
+		Errors:      []int{400, 401, 403, 404, 409, 500, 503},
+	}, func(ctx context.Context, in *tokenAPIMemberUpdateInput) (*tokenAPIMemberOutput, error) {
+		return a.tokenAPIUpdateMember(ctx, in)
+	})
+
+	huma.Register(humaAPI, huma.Operation{
+		OperationID: "tokenapi-members-revoke", Method: http.MethodPost, Path: "/api/token-api/members/{id}/revoke",
+		Summary:     "注销 Token API 成员访问",
+		Description: "状态置为 revoked，在线设备收到 revoked 后以 4001 断开；后续成员登录与 WebSocket hello 被拒绝。",
+		Tags:        []string{"token-api", "members"},
+		Middlewares: noStore,
+		Errors:      []int{401, 403, 404, 500, 503},
+	}, func(ctx context.Context, in *tokenAPICodeIDInput) (*tokenAPIMemberOutput, error) {
+		return a.tokenAPIRevokeMember(ctx, in)
+	})
+
+	huma.Register(humaAPI, huma.Operation{
+		OperationID: "tokenapi-members-restore", Method: http.MethodPost, Path: "/api/token-api/members/{id}/restore",
+		Summary:     "恢复 Token API 成员访问",
+		Description: "已注销的成员访问恢复为 active（已绑定设备保持不变）。",
+		Tags:        []string{"token-api", "members"},
+		Middlewares: noStore,
+		Errors:      []int{401, 403, 404, 500, 503},
+	}, func(ctx context.Context, in *tokenAPICodeIDInput) (*tokenAPIMemberOutput, error) {
+		return a.tokenAPIRestoreMember(ctx, in)
+	})
+
+	huma.Register(humaAPI, huma.Operation{
+		OperationID: "tokenapi-members-delete", Method: http.MethodDelete, Path: "/api/token-api/members/{id}",
+		Summary:     "删除 Token API 成员访问",
+		Description: "删除成员访问及其设备席位与成员令牌，并断开在线连接。",
+		Tags:        []string{"token-api", "members"},
+		Middlewares: noStore,
+		Errors:      []int{401, 403, 404, 500, 503},
+	}, func(ctx context.Context, in *tokenAPICodeIDInput) (*tokenAPICodeDeleteOutput, error) {
+		return a.tokenAPIDeleteMember(ctx, in)
+	})
+
+	huma.Register(humaAPI, huma.Operation{
+		OperationID: "tokenapi-members-devices-delete", Method: http.MethodDelete, Path: "/api/token-api/members/{id}/devices/{deviceId}",
+		Summary:     "解绑 Token API 成员设备",
+		Description: "移除成员设备席位并断开其 WebSocket（unbound + 4003），向同成员其它设备广播最新席位。",
+		Tags:        []string{"token-api", "members"},
+		Middlewares: noStore,
+		Errors:      []int{401, 403, 404, 500, 503},
+	}, func(ctx context.Context, in *tokenAPIDeviceIDInput) (*tokenAPIDeviceDeleteOutput, error) {
+		return a.tokenAPIUnbindMemberDevice(ctx, in)
 	})
 
 	huma.Register(humaAPI, huma.Operation{
@@ -473,6 +616,16 @@ func registerTokenAPI(humaAPI huma.API, a *api) {
 		Errors:      []int{401, 403, 404, 500, 503},
 	}, func(ctx context.Context, in *tokenAPIDeviceIDInput) (*tokenAPIDeviceDeleteOutput, error) {
 		return a.tokenAPIUnbindDevice(ctx, in)
+	})
+	huma.Register(humaAPI, huma.Operation{
+		OperationID: "tokenapi-member-login", Method: http.MethodPost, Path: "/api/token-api/member/login",
+		Summary:     "成员账号登录换取 Token API 设备令牌",
+		Description: "公开端点：校验成员账号密码与设备席位后签发 30 天有效的 hm_ 成员设备令牌；一个成员账号只允许在一个工作区启用 Token API。",
+		Tags:        []string{"token-api", "members"},
+		Middlewares: noStore,
+		Errors:      []int{400, 401, 403, 409, 422, 429, 500, 503},
+	}, func(ctx context.Context, in *tokenAPIMemberLoginInput) (*tokenAPIMemberLoginOutput, error) {
+		return a.tokenAPIMemberLogin(ctx, in)
 	})
 }
 
@@ -1068,31 +1221,36 @@ FROM token_api_templates t WHERE t.id = $1::text::uuid`, id))
 }
 
 type tokenAPICodeRow struct {
-	ID           string
-	AccountID    string
-	Name         string
-	CodeSealed   []byte
-	Status       string
-	MaxDevices   int
-	TemplateID   *string
-	TemplateName *string
-	TemplateVer  *int
-	Params       map[string]string
-	Secrets      []byte
-	AppliedAt    *time.Time
-	RevokedAt    *time.Time
-	CreatedAt    time.Time
-	UpdatedAt    time.Time
-	DeviceCount  int
+	ID                string
+	AccountID         string
+	Kind              string
+	MemberAccountID   *string
+	MemberUsername    *string
+	MemberDisplayName *string
+	Name              string
+	CodeSealed        []byte
+	Status            string
+	MaxDevices        int
+	TemplateID        *string
+	TemplateName      *string
+	TemplateVer       *int
+	Params            map[string]string
+	Secrets           []byte
+	AppliedAt         *time.Time
+	RevokedAt         *time.Time
+	CreatedAt         time.Time
+	UpdatedAt         time.Time
+	DeviceCount       int
 }
 
 func tokenAPIScanCode(row pgx.Row, withDevices bool) (tokenAPICodeRow, error) {
 	var r tokenAPICodeRow
-	var templateID, templateName pgtype.Text
+	var templateID, templateName, memberAccountID, memberUsername, memberDisplayName pgtype.Text
 	var templateVer pgtype.Int4
 	var paramsRaw []byte
 	var appliedAt, revokedAt pgtype.Timestamptz
-	err := row.Scan(&r.ID, &r.AccountID, &r.Name, &r.CodeSealed, &r.Status, &r.MaxDevices,
+	err := row.Scan(&r.ID, &r.AccountID, &r.Kind, &memberAccountID, &memberUsername, &memberDisplayName,
+		&r.Name, &r.CodeSealed, &r.Status, &r.MaxDevices,
 		&templateID, &templateName, &templateVer, &paramsRaw, &r.Secrets,
 		&appliedAt, &revokedAt, &r.CreatedAt, &r.UpdatedAt, &r.DeviceCount)
 	if err != nil {
@@ -1109,6 +1267,18 @@ func tokenAPIScanCode(row pgx.Row, withDevices bool) (tokenAPICodeRow, error) {
 	if templateVer.Valid {
 		v := int(templateVer.Int32)
 		r.TemplateVer = &v
+	}
+	if memberAccountID.Valid {
+		v := memberAccountID.String
+		r.MemberAccountID = &v
+	}
+	if memberUsername.Valid {
+		v := memberUsername.String
+		r.MemberUsername = &v
+	}
+	if memberDisplayName.Valid {
+		v := memberDisplayName.String
+		r.MemberDisplayName = &v
 	}
 	if appliedAt.Valid {
 		v := appliedAt.Time
@@ -1127,10 +1297,16 @@ func tokenAPIScanCode(row pgx.Row, withDevices bool) (tokenAPICodeRow, error) {
 }
 
 const tokenAPICodeColumns = `
-c.id::text, c.account_id::text, c.name, c.code_sealed, c.status, c.max_devices,
+c.id::text, c.account_id::text, c.kind, c.member_account_id::text, m.username, m.display_name,
+c.name, c.code_sealed, c.status, c.max_devices,
 c.template_id::text, t.name, t.version, c.params, c.secrets_sealed,
 c.applied_at, c.revoked_at, c.created_at, c.updated_at,
 (SELECT count(*) FROM token_api_devices d WHERE d.code_id = c.id) AS device_count`
+
+const tokenAPICodeFrom = `
+FROM token_api_codes c
+LEFT JOIN token_api_templates t ON t.id = c.template_id
+LEFT JOIN accounts m ON m.id = c.member_account_id`
 
 func (a *api) tokenAPILoadCode(ctx context.Context, snap session.Snapshot, id string) (tokenAPICodeRow, *apierr.Error) {
 	if !isUUID(id) {
@@ -1138,7 +1314,7 @@ func (a *api) tokenAPILoadCode(ctx context.Context, snap session.Snapshot, id st
 	}
 	row, err := tokenAPIScanCode(a.pool.QueryRow(ctx, `
 SELECT `+tokenAPICodeColumns+`
-FROM token_api_codes c LEFT JOIN token_api_templates t ON t.id = c.template_id
+`+tokenAPICodeFrom+`
 WHERE c.id = $1::text::uuid`, id), false)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return tokenAPICodeRow{}, tokenAPINotFound("授权码不存在")
@@ -1192,6 +1368,7 @@ func (a *api) tokenAPICodeDTO(ctx context.Context, row tokenAPICodeRow, devices 
 	dto := tokenAPICodeDTO{
 		ID:          row.ID,
 		AccountID:   row.AccountID,
+		Kind:        row.Kind,
 		Name:        row.Name,
 		CodeMasked:  tokenAPIMaskCode(plain),
 		Status:      row.Status,
@@ -1204,6 +1381,17 @@ func (a *api) tokenAPICodeDTO(ctx context.Context, row tokenAPICodeRow, devices 
 		CreatedAt:   row.CreatedAt,
 		UpdatedAt:   row.UpdatedAt,
 		Devices:     devices,
+	}
+	if row.Kind == "member" && row.MemberAccountID != nil {
+		username := ""
+		if row.MemberUsername != nil {
+			username = *row.MemberUsername
+		}
+		displayName := ""
+		if row.MemberDisplayName != nil {
+			displayName = *row.MemberDisplayName
+		}
+		dto.Member = &tokenAPIMemberRef{AccountID: *row.MemberAccountID, Username: username, DisplayName: displayName}
 	}
 	if row.TemplateID != nil && row.TemplateName != nil && row.TemplateVer != nil {
 		dto.Template = &tokenAPITemplateRef{ID: *row.TemplateID, Name: *row.TemplateName, Version: *row.TemplateVer}
@@ -1879,12 +2067,13 @@ func (a *api) tokenAPIListCodes(ctx context.Context, in *tokenAPIListInput) (*to
 	var err error
 	if accountID == "" {
 		rows, err = a.pool.Query(ctx, `SELECT `+tokenAPICodeColumns+`
-FROM token_api_codes c LEFT JOIN token_api_templates t ON t.id = c.template_id
+`+tokenAPICodeFrom+`
+WHERE c.kind = 'guest'
 ORDER BY c.created_at DESC, c.id DESC`)
 	} else {
 		rows, err = a.pool.Query(ctx, `SELECT `+tokenAPICodeColumns+`
-FROM token_api_codes c LEFT JOIN token_api_templates t ON t.id = c.template_id
-WHERE c.account_id = $1::text::uuid
+`+tokenAPICodeFrom+`
+WHERE c.kind = 'guest' AND c.account_id = $1::text::uuid
 ORDER BY c.created_at DESC, c.id DESC`, accountID)
 	}
 	if err != nil {
@@ -1962,7 +2151,7 @@ RETURNING created_at, updated_at`,
 		return nil, internalError(a.logger, "token-api: commit code create", err)
 	}
 	row := tokenAPICodeRow{
-		ID: id, AccountID: snap.AccountID, Name: name, CodeSealed: sealed,
+		ID: id, AccountID: snap.AccountID, Kind: "guest", Name: name, CodeSealed: sealed,
 		Status: "active", MaxDevices: maxDevices, Params: map[string]string{},
 		CreatedAt: createdAt, UpdatedAt: updatedAt,
 	}
@@ -1981,7 +2170,7 @@ func (a *api) tokenAPIGetCode(ctx context.Context, in *tokenAPICodeIDInput) (*to
 	if apiErr != nil {
 		return nil, apiErr
 	}
-	row, apiErr := a.tokenAPILoadCode(ctx, snap, in.ID)
+	row, apiErr := a.tokenAPILoadGuestCode(ctx, snap, in.ID)
 	if apiErr != nil {
 		return nil, apiErr
 	}
@@ -2003,7 +2192,7 @@ func (a *api) tokenAPIUpdateCode(ctx context.Context, in *tokenAPICodeUpdateInpu
 	if apiErr != nil {
 		return nil, apiErr
 	}
-	row, apiErr := a.tokenAPILoadCode(ctx, snap, in.ID)
+	row, apiErr := a.tokenAPILoadGuestCode(ctx, snap, in.ID)
 	if apiErr != nil {
 		return nil, apiErr
 	}
@@ -2080,7 +2269,7 @@ WHERE id = $1::text::uuid`, row.ID, name, maxDevices); err != nil {
 }
 
 func (a *api) tokenAPISetCodeStatus(ctx context.Context, snap session.Snapshot, id, status string) (*tokenAPICodeOutput, error) {
-	row, apiErr := a.tokenAPILoadCode(ctx, snap, id)
+	row, apiErr := a.tokenAPILoadGuestCode(ctx, snap, id)
 	if apiErr != nil {
 		return nil, apiErr
 	}
@@ -2156,6 +2345,9 @@ func (a *api) tokenAPIRevealCode(ctx context.Context, in *tokenAPICodeIDInput) (
 	if apiErr != nil {
 		return nil, apiErr
 	}
+	if row.Kind == "member" {
+		return nil, tokenAPIValidation("成员账号没有授权码明文", "path.id")
+	}
 	plain, apiErr := tokenAPIOpenString(a, tokenAPICodeAADPrefix+row.ID, row.CodeSealed)
 	if apiErr != nil {
 		return nil, apiErr
@@ -2181,7 +2373,7 @@ func (a *api) tokenAPIDeleteCode(ctx context.Context, in *tokenAPICodeIDInput) (
 	if apiErr != nil {
 		return nil, apiErr
 	}
-	row, apiErr := a.tokenAPILoadCode(ctx, snap, in.ID)
+	row, apiErr := a.tokenAPILoadGuestCode(ctx, snap, in.ID)
 	if apiErr != nil {
 		return nil, apiErr
 	}
@@ -2210,7 +2402,7 @@ func (a *api) tokenAPIDetachTemplate(ctx context.Context, in *tokenAPICodeIDInpu
 	if apiErr != nil {
 		return nil, apiErr
 	}
-	row, apiErr := a.tokenAPILoadCode(ctx, snap, in.ID)
+	row, apiErr := a.tokenAPILoadGuestCode(ctx, snap, in.ID)
 	if apiErr != nil {
 		return nil, apiErr
 	}
@@ -2255,7 +2447,7 @@ func (a *api) tokenAPIUnbindDevice(ctx context.Context, in *tokenAPIDeviceIDInpu
 	if apiErr != nil {
 		return nil, apiErr
 	}
-	row, apiErr := a.tokenAPILoadCode(ctx, snap, in.ID)
+	row, apiErr := a.tokenAPILoadGuestCode(ctx, snap, in.ID)
 	if apiErr != nil {
 		return nil, apiErr
 	}

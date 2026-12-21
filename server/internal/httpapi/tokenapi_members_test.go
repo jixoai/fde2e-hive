@@ -1,0 +1,809 @@
+package httpapi_test
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"regexp"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/coder/websocket"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/jixoai/fde2e-hive/server/internal/httpapi"
+	"github.com/jixoai/fde2e-hive/server/internal/magpie"
+)
+
+// ---------------------------------------------------------------------------
+// helpers
+// ---------------------------------------------------------------------------
+
+func tokenAPIMemberCreate(t *testing.T, env *testEnv, body string) httpResult {
+	t.Helper()
+	return env.do(t, http.MethodPost, "/api/token-api/members", body, nil)
+}
+
+func tokenAPIMemberLogin(t *testing.T, env *testEnv, body string) httpResult {
+	t.Helper()
+	return env.do(t, http.MethodPost, "/api/token-api/member/login", body, nil)
+}
+
+func tokenAPIMemberLoginBody(t *testing.T, identifier, password, deviceID, secret string) string {
+	t.Helper()
+	payload := map[string]any{
+		"identifier": identifier, "password": password,
+		"deviceId": deviceID, "deviceSecret": secret,
+		"name": "Member Mac", "platform": "macOS", "appVersion": "0.1.0",
+	}
+	raw, _ := json.Marshal(payload)
+	return string(raw)
+}
+
+func tokenAPIMemberRef(t *testing.T, member map[string]any) map[string]any {
+	t.Helper()
+	ref, ok := member["member"].(map[string]any)
+	if !ok {
+		t.Fatalf("member object missing member ref: %v", member)
+	}
+	return ref
+}
+
+func wsMemberHello(t *testing.T, conn *websocket.Conn, memberToken, deviceID, secret, name, platform string) {
+	t.Helper()
+	wsSend(t, conn, map[string]any{
+		"type": "hello", "memberToken": memberToken, "deviceId": deviceID, "deviceSecret": secret,
+		"name": name, "platform": platform, "appVersion": "0.1.0",
+	})
+}
+
+func wsReadCloseStatus(t *testing.T, conn *websocket.Conn) websocket.StatusCode {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	for {
+		_, _, err := conn.Read(ctx)
+		if err != nil {
+			return websocket.CloseStatus(err)
+		}
+	}
+}
+
+// seedMemberAccount creates a sub account under parentID.
+func seedMemberAccount(t *testing.T, pool *pgxpool.Pool, username, password, parentID string) string {
+	t.Helper()
+	return seedAccount(t, pool, accountSeed{
+		Username: username, Password: password, Kind: "sub", ParentID: parentID,
+	})
+}
+
+// ---------------------------------------------------------------------------
+// governance: create/list/update/revoke/restore/delete/devices
+// ---------------------------------------------------------------------------
+
+func TestTokenAPIMembersGovernance(t *testing.T) {
+	pool := requireDatabase(t)
+	env := tokenAPIEnv(t, pool, nil)
+	suffix := randomSuffix(t)
+	ownerUser := "mo" + suffix
+	ownerPass := "token api member owner 123"
+	ownerID := seedAccount(t, pool, accountSeed{Username: ownerUser, Password: ownerPass})
+
+	loginOK(t, env, ownerUser, ownerPass)
+
+	// Non-admin can enable a sub account under themselves.
+	subUser := "ms" + suffix
+	subPass := "token api member sub 123"
+	subID := seedMemberAccount(t, pool, subUser, subPass, ownerID)
+	res := tokenAPIMemberCreate(t, env, `{"username":"`+strings.ToUpper(subUser)+`"}`)
+	if res.status != http.StatusCreated {
+		t.Fatalf("create member status = %d, body %s", res.status, res.body)
+	}
+	member := objectField(t, decode(t, res.body), "member")
+	memberID := stringField(t, member, "id")
+	ref := tokenAPIMemberRef(t, member)
+	if ref["accountId"] != subID || ref["username"] != subUser {
+		t.Fatalf("member ref = %v, want account %s/%s", ref, subID, subUser)
+	}
+	if stringField(t, member, "kind") != "member" || numberField(t, member, "maxDevices") != 3 {
+		t.Fatalf("member kind/maxDevices = %v/%v, want member/3", member["kind"], member["maxDevices"])
+	}
+	if stringField(t, member, "codeMasked") == "" || regexp.MustCompile(`TK-[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}`).Match(res.body) {
+		t.Fatalf("member response leaked a usable code: %s", res.body)
+	}
+	// Audit: metadata only, never code plaintext.
+	if n := countRows(t, pool, `SELECT count(*) FROM audit_events WHERE account_id = $1::uuid AND event_type = 'token-api.member.create'`, ownerID); n != 1 {
+		t.Fatalf("member create audit rows = %d, want 1", n)
+	}
+	// Duplicate (including revoked later) conflicts with readable 409.
+	dup := tokenAPIMemberCreate(t, env, `{"username":"`+subUser+`"}`)
+	if dup.status != http.StatusConflict || decode(t, dup.body)["code"] != "E_CONFLICT" {
+		t.Fatalf("duplicate member status = %d body %s, want 409 conflict", dup.status, dup.body)
+	}
+
+	// Cannot enable other people's sub, a personal account, or an unknown/other parent's child.
+	otherUser := "mt" + suffix
+	otherPass := "token api member other 123"
+	otherID := seedAccount(t, pool, accountSeed{Username: otherUser, Password: otherPass})
+	otherSub := "mu" + suffix
+	seedMemberAccount(t, pool, otherSub, otherPass, otherID)
+	for _, body := range []string{
+		`{"username":"` + otherUser + `"}`,
+		`{"username":"` + otherSub + `"}`,
+		`{"username":"nosuch` + suffix + `"}`,
+	} {
+		res := tokenAPIMemberCreate(t, env, body)
+		if res.status != http.StatusForbidden && res.status != http.StatusBadRequest && res.status != http.StatusNotFound {
+			t.Fatalf("forbidden member create %s status = %d body %s", body, res.status, res.body)
+		}
+		if res.status == http.StatusCreated {
+			t.Fatalf("forbidden member create succeeded: %s", body)
+		}
+	}
+
+	// List only kind=member; guest codes are excluded from members and vice versa.
+	guestCode, guestPlain := tokenAPICreateCode(t, env, "guest", 3)
+	guestID := stringField(t, guestCode, "id")
+	list := env.do(t, http.MethodGet, "/api/token-api/members", "", nil)
+	if list.status != http.StatusOK || !strings.Contains(string(list.body), memberID) || strings.Contains(string(list.body), guestID) {
+		t.Fatalf("members list status = %d body %s", list.status, list.body)
+	}
+	codesList := env.do(t, http.MethodGet, "/api/token-api/codes", "", nil)
+	if codesList.status != http.StatusOK || !strings.Contains(string(codesList.body), guestID) || strings.Contains(string(codesList.body), memberID) {
+		t.Fatalf("codes list status = %d body %s", codesList.status, codesList.body)
+	}
+
+	// Get detail by member id; guest id on members endpoint is 404 and member id
+	// on codes endpoints is 404.
+	if res := env.do(t, http.MethodGet, "/api/token-api/members/"+guestID, "", nil); res.status != http.StatusNotFound {
+		t.Fatalf("members get guest id status = %d, want 404", res.status)
+	}
+	if res := env.do(t, http.MethodGet, "/api/token-api/codes/"+memberID, "", nil); res.status != http.StatusNotFound {
+		t.Fatalf("codes get member id status = %d, want 404", res.status)
+	}
+	// Reveal on a member row returns 400 E_VALIDATION with readable message.
+	revMember := env.do(t, http.MethodPost, "/api/token-api/codes/"+memberID+"/reveal", "", nil)
+	if revMember.status != http.StatusBadRequest || decode(t, revMember.body)["code"] != "E_VALIDATION" {
+		t.Fatalf("reveal member status = %d body %s, want 400 E_VALIDATION", revMember.status, revMember.body)
+	}
+	if !strings.Contains(string(revMember.body), "成员账号没有授权码明文") {
+		t.Fatalf("reveal member message = %s", revMember.body)
+	}
+	// Guest reveal still works (regression).
+	if res := env.do(t, http.MethodPost, "/api/token-api/codes/"+guestID+"/reveal", "", nil); res.status != http.StatusOK ||
+		stringField(t, decode(t, res.body), "plaintext") != guestPlain {
+		t.Fatalf("guest reveal status = %d body %s", res.status, res.body)
+	}
+
+	// Update name and seats; lowering seats below bound devices conflicts after login.
+	if res := env.do(t, http.MethodPatch, "/api/token-api/members/"+memberID, `{"name":"Alice","maxDevices":5}`, nil); res.status != http.StatusOK {
+		t.Fatalf("update member status = %d body %s", res.status, res.body)
+	}
+	loginRes := tokenAPIMemberLogin(t, env, tokenAPIMemberLoginBody(t, subUser, subPass, "member-device-0001", "member-secret-0001"))
+	if loginRes.status != http.StatusOK {
+		t.Fatalf("member login status = %d body %s", loginRes.status, loginRes.body)
+	}
+	if res := env.do(t, http.MethodPatch, "/api/token-api/members/"+memberID, `{"maxDevices":0}`, nil); res.status != http.StatusBadRequest {
+		t.Fatalf("invalid seats status = %d body %s, want 400", res.status, res.body)
+	}
+
+	// Revoke -> login 403; restore -> login succeeds again.
+	rev := env.do(t, http.MethodPost, "/api/token-api/members/"+memberID+"/revoke", "", nil)
+	if rev.status != http.StatusOK || stringField(t, objectField(t, decode(t, rev.body), "member"), "status") != "revoked" {
+		t.Fatalf("revoke member status = %d body %s", rev.status, rev.body)
+	}
+	blocked := tokenAPIMemberLogin(t, env, tokenAPIMemberLoginBody(t, subUser, subPass, "member-device-0001", "member-secret-0001"))
+	if blocked.status != http.StatusForbidden || !strings.Contains(string(blocked.body), "尚未启用 Token API 或已注销") {
+		t.Fatalf("login after revoke status = %d body %s, want 403 readable", blocked.status, blocked.body)
+	}
+	if res := tokenAPIMemberCreate(t, env, `{"username":"`+subUser+`"}`); res.status != http.StatusConflict {
+		t.Fatalf("create after revoke status = %d body %s, want 409 (row still exists)", res.status, res.body)
+	}
+	if res := env.do(t, http.MethodPost, "/api/token-api/members/"+memberID+"/restore", "", nil); res.status != http.StatusOK {
+		t.Fatalf("restore member status = %d body %s", res.status, res.body)
+	}
+
+	// Device unbind removes the device seat.
+	if res := env.do(t, http.MethodDelete, "/api/token-api/members/"+memberID+"/devices/member-device-0001", "", nil); res.status != http.StatusOK {
+		t.Fatalf("unbind member device status = %d body %s", res.status, res.body)
+	}
+	detail := objectField(t, decode(t, env.do(t, http.MethodGet, "/api/token-api/members/"+memberID, "", nil).body), "member")
+	if numberField(t, detail, "deviceCount") != 0 {
+		t.Fatalf("deviceCount after unbind = %v, want 0", detail["deviceCount"])
+	}
+
+	// Delete member; login now 403 and list no longer includes it.
+	if res := env.do(t, http.MethodDelete, "/api/token-api/members/"+memberID, "", nil); res.status != http.StatusOK {
+		t.Fatalf("delete member status = %d body %s", res.status, res.body)
+	}
+	if res := env.do(t, http.MethodGet, "/api/token-api/members/"+memberID, "", nil); res.status != http.StatusNotFound {
+		t.Fatalf("get deleted member status = %d, want 404", res.status)
+	}
+	if res := tokenAPIMemberLogin(t, env, tokenAPIMemberLoginBody(t, subUser, subPass, "member-device-0001", "member-secret-0001")); res.status != http.StatusForbidden {
+		t.Fatalf("login after delete status = %d body %s, want 403", res.status, res.body)
+	}
+}
+
+func TestTokenAPIMembersAdminListAndIsolation(t *testing.T) {
+	pool := requireDatabase(t)
+	env := tokenAPIEnv(t, pool, nil)
+	suffix := randomSuffix(t)
+	ownerUser := "ma" + suffix
+	ownerPass := "token api member admin 123"
+	ownerID := seedAccount(t, pool, accountSeed{Username: ownerUser, Password: ownerPass})
+	loginOK(t, env, ownerUser, ownerPass)
+	subUser := "mb" + suffix
+	subPass := "token api member sub pass 123"
+	subID := seedAccount(t, pool, accountSeed{Username: subUser, Password: subPass, Kind: "sub", ParentID: ownerID})
+	created := tokenAPIMemberCreate(t, env, `{"username":"`+subUser+`","name":"Member B","maxDevices":2}`)
+	if created.status != http.StatusCreated {
+		t.Fatalf("create member status = %d body %s", created.status, created.body)
+	}
+	memberID := stringField(t, objectField(t, decode(t, created.body), "member"), "id")
+
+	// Another account sees nothing and is refused all=1.
+	otherEnv := tokenAPIEnv(t, pool, nil)
+	otherUser := "mc" + suffix
+	otherPass := "token api other member 123"
+	seedAccount(t, pool, accountSeed{Username: otherUser, Password: otherPass})
+	loginOK(t, otherEnv, otherUser, otherPass)
+	if res := otherEnv.do(t, http.MethodGet, "/api/token-api/members/"+memberID, "", nil); res.status != http.StatusNotFound {
+		t.Fatalf("cross-account member get status = %d, want 404", res.status)
+	}
+	if res := otherEnv.do(t, http.MethodPatch, "/api/token-api/members/"+memberID, `{"name":"x"}`, nil); res.status != http.StatusNotFound {
+		t.Fatalf("cross-account member update status = %d, want 404", res.status)
+	}
+	if res := otherEnv.do(t, http.MethodDelete, "/api/token-api/members/"+memberID, "", nil); res.status != http.StatusNotFound {
+		t.Fatalf("cross-account member delete status = %d, want 404", res.status)
+	}
+	if res := otherEnv.do(t, http.MethodGet, "/api/token-api/members?all=1", "", nil); res.status != http.StatusForbidden {
+		t.Fatalf("non-admin all=1 status = %d, want 403", res.status)
+	}
+	// Cross-account create target is refused.
+	if res := tokenAPIMemberCreate(t, otherEnv, `{"username":"`+subUser+`"}`); res.status != http.StatusForbidden {
+		t.Fatalf("cross-account create target status = %d body %s, want 403", res.status, res.body)
+	}
+
+	// Admin can enable any active account and list all=1.
+	adminUser := "md" + suffix
+	adminPass := "token api admin member 123"
+	seedAdminAccount(t, pool, adminUser, adminPass)
+	adminEnv := tokenAPIEnv(t, pool, nil)
+	loginOK(t, adminEnv, adminUser, adminPass)
+	personalUser := "me" + suffix
+	personalPass := "token api personal member 123"
+	personalID := seedAccount(t, pool, accountSeed{Username: personalUser, Password: personalPass})
+	adminCreated := tokenAPIMemberCreate(t, adminEnv, `{"username":"`+personalUser+`"}`)
+	if adminCreated.status != http.StatusCreated {
+		t.Fatalf("admin create member status = %d body %s", adminCreated.status, adminCreated.body)
+	}
+	adminMember := objectField(t, decode(t, adminCreated.body), "member")
+	if tokenAPIMemberRef(t, adminMember)["accountId"] != personalID {
+		t.Fatalf("admin member ref = %v", adminMember["member"])
+	}
+	all := adminEnv.do(t, http.MethodGet, "/api/token-api/members?all=1", "", nil)
+	if all.status != http.StatusOK || !strings.Contains(string(all.body), memberID) || !strings.Contains(string(all.body), stringField(t, adminMember, "id")) {
+		t.Fatalf("admin all=1 status = %d body %s", all.status, all.body)
+	}
+	// Banned account cannot be enabled.
+	bannedUser := "mf" + suffix
+	bannedID := seedAccount(t, pool, accountSeed{Username: bannedUser, Password: "token api banned member 123", Status: "banned"})
+	_ = bannedID
+	if res := tokenAPIMemberCreate(t, adminEnv, `{"username":"`+bannedUser+`"}`); res.status != http.StatusBadRequest {
+		t.Fatalf("banned target create status = %d body %s, want 400", res.status, res.body)
+	}
+	_ = subID
+}
+
+// ---------------------------------------------------------------------------
+// member login security semantics
+// ---------------------------------------------------------------------------
+
+func TestTokenAPIMemberLoginSecurity(t *testing.T) {
+	pool := requireDatabase(t)
+	env := tokenAPIEnv(t, pool, nil)
+	suffix := randomSuffix(t)
+	ownerUser := "ml" + suffix
+	ownerPass := "token api member login owner 123"
+	ownerID := seedAccount(t, pool, accountSeed{Username: ownerUser, Password: ownerPass})
+	loginOK(t, env, ownerUser, ownerPass)
+
+	subUser := "mn" + suffix
+	subPass := "token api member login sub 123"
+	subID := seedMemberAccount(t, pool, subUser, subPass, ownerID)
+
+	// Not enabled yet -> password succeeds but 403 readable; no token row created.
+	before := tokenAPIMemberLogin(t, env, tokenAPIMemberLoginBody(t, subUser, subPass, "member-login-dev-0001", "member-login-sec-0001"))
+	if before.status != http.StatusForbidden {
+		t.Fatalf("login before enable status = %d body %s, want 403", before.status, before.body)
+	}
+	if !strings.Contains(string(before.body), "尚未启用 Token API 或已注销") {
+		t.Fatalf("login before enable message = %s", before.body)
+	}
+	if n := countRows(t, pool, `SELECT count(*) FROM token_api_member_tokens WHERE member_account_id = $1::uuid`, subID); n != 0 {
+		t.Fatalf("member token rows before enable = %d, want 0", n)
+	}
+
+	// Enable with 2 seats (default). Wrong password / unknown account are 401.
+	if res := tokenAPIMemberCreate(t, env, `{"username":"`+subUser+`"}`); res.status != http.StatusCreated {
+		t.Fatalf("create member status = %d body %s", res.status, res.body)
+	}
+	wrong := tokenAPIMemberLogin(t, env, tokenAPIMemberLoginBody(t, subUser, "wrong password 000", "member-login-dev-0001", "member-login-sec-0001"))
+	if wrong.status != http.StatusUnauthorized || decode(t, wrong.body)["code"] != "E_INVALID_CREDENTIALS" {
+		t.Fatalf("wrong password status = %d body %s, want 401 E_INVALID_CREDENTIALS", wrong.status, wrong.body)
+	}
+	unknown := tokenAPIMemberLogin(t, env, tokenAPIMemberLoginBody(t, "nouser"+suffix, subPass, "member-login-dev-0001", "member-login-sec-0001"))
+	if unknown.status != http.StatusUnauthorized || decode(t, unknown.body)["code"] != "E_INVALID_CREDENTIALS" {
+		t.Fatalf("unknown account status = %d body %s, want 401 E_INVALID_CREDENTIALS", unknown.status, unknown.body)
+	}
+
+	// Success: hm_ token returned once, stored only as sha256, 30 day TTL, audit metadata only.
+	ok := tokenAPIMemberLogin(t, env, tokenAPIMemberLoginBody(t, subUser, subPass, "member-login-dev-0001", "member-login-sec-0001"))
+	if ok.status != http.StatusOK {
+		t.Fatalf("member login status = %d body %s", ok.status, ok.body)
+	}
+	if !strings.Contains(ok.header.Get("Cache-Control"), "no-store") {
+		t.Fatalf("member login Cache-Control = %q, want no-store", ok.header.Get("Cache-Control"))
+	}
+	payload := decode(t, ok.body)
+	tokenPlain, _ := payload["token"].(string)
+	if !strings.HasPrefix(tokenPlain, "hm_") || len(tokenPlain) < 20 {
+		t.Fatalf("member token = %q, want hm_...", tokenPlain)
+	}
+	expiresAt, _ := payload["expiresAt"].(string)
+	parsed, err := time.Parse(time.RFC3339, expiresAt)
+	if err != nil || parsed.Before(time.Now().Add(29*24*time.Hour)) || parsed.After(time.Now().Add(31*24*time.Hour)) {
+		t.Fatalf("expiresAt = %q, want ~30 days", expiresAt)
+	}
+	access := objectField(t, payload, "access")
+	if stringField(t, access, "kind") != "member" || tokenAPIMemberRef(t, access)["accountId"] != subID {
+		t.Fatalf("login access = %v", access)
+	}
+	accessID := stringField(t, access, "id")
+	var storedHash string
+	if err := pool.QueryRow(context.Background(), `
+SELECT token_hash FROM token_api_member_tokens WHERE access_id = $1::uuid AND device_id = 'member-login-dev-0001'`, accessID).Scan(&storedHash); err != nil {
+		t.Fatalf("load member token: %v", err)
+	}
+	if storedHash == tokenPlain || storedHash != sha256HexOf(tokenPlain) {
+		t.Fatalf("stored token_hash = %q, want sha256(token)", storedHash)
+	}
+	if n := countRows(t, pool, `SELECT count(*) FROM audit_events WHERE account_id = $1::uuid AND event_type = 'token-api.member.login'`, subID); n != 1 {
+		t.Fatalf("member login audit rows = %d, want 1", n)
+	}
+	if n := countRows(t, pool, `SELECT count(*) FROM audit_events WHERE account_id = $1::uuid AND event_type = 'token-api.member.login' AND meta::text LIKE $2`, subID, "%"+tokenPlain+"%"); n != 0 {
+		t.Fatalf("audit meta leaked token plaintext")
+	}
+	if n := countRows(t, pool, `SELECT count(*) FROM audit_events WHERE account_id = $1::uuid AND event_type = 'token-api.member.login' AND meta::text LIKE $2`, subID, "%"+subPass+"%"); n != 0 {
+		t.Fatalf("audit meta leaked password")
+	}
+
+	// Re-login same device replaces the token row (still one row).
+	ok2 := tokenAPIMemberLogin(t, env, tokenAPIMemberLoginBody(t, subUser, subPass, "member-login-dev-0001", "member-login-sec-0001"))
+	if ok2.status != http.StatusOK {
+		t.Fatalf("re-login status = %d body %s", ok2.status, ok2.body)
+	}
+	token2 := stringField(t, decode(t, ok2.body), "token")
+	if token2 == tokenPlain {
+		t.Fatal("re-login reused the previous token plaintext")
+	}
+	if n := countRows(t, pool, `SELECT count(*) FROM token_api_member_tokens WHERE access_id = $1::uuid AND device_id = 'member-login-dev-0001'`, accessID); n != 1 {
+		t.Fatalf("member token rows after re-login = %d, want 1", n)
+	}
+
+	// Same deviceId with wrong secret is rejected (device binds the identity).
+	badSecret := tokenAPIMemberLogin(t, env, tokenAPIMemberLoginBody(t, subUser, subPass, "member-login-dev-0001", "different-secret-999"))
+	if badSecret.status != http.StatusForbidden {
+		t.Fatalf("wrong deviceSecret status = %d body %s, want 403", badSecret.status, badSecret.body)
+	}
+
+	// Device limit: second device refused with readable 409 conflict.
+	limitBody := tokenAPIMemberLoginBody(t, subUser, subPass, "member-login-dev-0002", "member-login-sec-0002")
+	// Lower seats to 1 first.
+	patch := env.do(t, http.MethodPatch, "/api/token-api/members/"+accessID, `{"maxDevices":1}`, nil)
+	if patch.status != http.StatusOK {
+		t.Fatalf("patch member seats status = %d body %s", patch.status, patch.body)
+	}
+	limit := tokenAPIMemberLogin(t, env, limitBody)
+	if limit.status != http.StatusConflict || decode(t, limit.body)["code"] != "E_CONFLICT" {
+		t.Fatalf("device limit login status = %d body %s, want 409 E_CONFLICT", limit.status, limit.body)
+	}
+	if !strings.Contains(string(limit.body), "设备席位已满") {
+		t.Fatalf("device limit message = %s", limit.body)
+	}
+	// Raise back to 3 for the remaining checks.
+	if res := env.do(t, http.MethodPatch, "/api/token-api/members/"+accessID, `{"maxDevices":3}`, nil); res.status != http.StatusOK {
+		t.Fatalf("patch member seats back status = %d body %s", res.status, res.body)
+	}
+
+	// Banned member account shares the credential-failure 401.
+	bannedUser := "mo" + suffix
+	bannedPass := "token api banned member login 123"
+	seedMemberAccount(t, pool, bannedUser, bannedPass, ownerID)
+	if res := tokenAPIMemberCreate(t, env, `{"username":"`+bannedUser+`"}`); res.status != http.StatusCreated {
+		t.Fatalf("create banned member status = %d body %s", res.status, res.body)
+	}
+	if _, err := pool.Exec(context.Background(), `UPDATE accounts SET status = 'banned' WHERE username = $1`, bannedUser); err != nil {
+		t.Fatalf("ban member account: %v", err)
+	}
+	banned := tokenAPIMemberLogin(t, env, tokenAPIMemberLoginBody(t, bannedUser, bannedPass, "member-login-dev-0003", "member-login-sec-0003"))
+	if banned.status != http.StatusUnauthorized && banned.status != http.StatusForbidden {
+		t.Fatalf("banned login status = %d body %s, want 401/403", banned.status, banned.body)
+	}
+
+	// mustChangePassword rejects with E_PASSWORD_CHANGE_REQUIRED.
+	firstUser := "mp" + suffix
+	firstPass := "token api first login 123"
+	seedAccount(t, pool, accountSeed{Username: firstUser, Password: firstPass, Kind: "sub", ParentID: ownerID, MustChangePassword: true})
+	if res := tokenAPIMemberCreate(t, env, `{"username":"`+firstUser+`"}`); res.status != http.StatusCreated {
+		t.Fatalf("create must-change member status = %d body %s", res.status, res.body)
+	}
+	must := tokenAPIMemberLogin(t, env, tokenAPIMemberLoginBody(t, firstUser, firstPass, "member-login-dev-0004", "member-login-sec-0004"))
+	if must.status != http.StatusForbidden || decode(t, must.body)["code"] != "E_PASSWORD_CHANGE_REQUIRED" {
+		t.Fatalf("mustChangePassword status = %d body %s, want 403 E_PASSWORD_CHANGE_REQUIRED", must.status, must.body)
+	}
+	if !strings.Contains(string(must.body), "首次登录须先在 Hive 网页修改初始密码") {
+		t.Fatalf("mustChangePassword message = %s", must.body)
+	}
+
+	// Expired initial password is rejected with E_INITIAL_PASSWORD_EXPIRED.
+	expiredUser := "mq" + suffix
+	expiredPass := "token api expired login 123"
+	past := time.Now().Add(-time.Hour)
+	seedAccount(t, pool, accountSeed{Username: expiredUser, Password: expiredPass, Kind: "sub", ParentID: ownerID, CredentialExpiresAt: &past})
+	if res := tokenAPIMemberCreate(t, env, `{"username":"`+expiredUser+`"}`); res.status != http.StatusCreated {
+		t.Fatalf("create expired member status = %d body %s", res.status, res.body)
+	}
+	expired := tokenAPIMemberLogin(t, env, tokenAPIMemberLoginBody(t, expiredUser, expiredPass, "member-login-dev-0005", "member-login-sec-0005"))
+	if expired.status != http.StatusForbidden || decode(t, expired.body)["code"] != "E_INITIAL_PASSWORD_EXPIRED" {
+		t.Fatalf("expired credential status = %d body %s, want 403 E_INITIAL_PASSWORD_EXPIRED", expired.status, expired.body)
+	}
+
+	// Public route ignores session cookies: a fresh client with no session works.
+	fresh := tokenAPIEnv(t, pool, nil)
+	if res := tokenAPIMemberLogin(t, fresh, tokenAPIMemberLoginBody(t, subUser, subPass, "member-login-dev-0001", "member-login-sec-0001")); res.status != http.StatusOK {
+		t.Fatalf("public member login without session status = %d body %s", res.status, res.body)
+	}
+}
+
+// ---------------------------------------------------------------------------
+// scopes
+// ---------------------------------------------------------------------------
+
+func TestTokenAPIMembersScopes(t *testing.T) {
+	pool := requireDatabase(t)
+	env := tokenAPIEnv(t, pool, nil)
+	suffix := randomSuffix(t)
+	ownerUser := "mv" + suffix
+	ownerPass := "token api member scope 123"
+	ownerID := seedAccount(t, pool, accountSeed{Username: ownerUser, Password: ownerPass})
+	loginOK(t, env, ownerUser, ownerPass)
+	subUser := "mw" + suffix
+	subPass := "token api member scope sub 123"
+	seedMemberAccount(t, pool, subUser, subPass, ownerID)
+	readToken := tokenAPIToken(t, env, "tokenapi:read")
+	writeToken := tokenAPIToken(t, env, "tokenapi:write")
+
+	// Anonymous management endpoints are session-gated.
+	anon := tokenAPIEnv(t, pool, nil)
+	if res := anon.do(t, http.MethodGet, "/api/token-api/members", "", nil); res.status != http.StatusUnauthorized {
+		t.Fatalf("anonymous members list status = %d, want 401", res.status)
+	}
+	if res := anon.do(t, http.MethodPost, "/api/token-api/members", `{"username":"`+subUser+`"}`, nil); res.status != http.StatusUnauthorized {
+		t.Fatalf("anonymous members create status = %d, want 401", res.status)
+	}
+	// Read only: list ok, create 403.
+	if res := doBearer(t, env, http.MethodGet, "/api/token-api/members", "", readToken); res.status != http.StatusOK {
+		t.Fatalf("read PAT members list status = %d body %s", res.status, res.body)
+	}
+	if res := doBearer(t, env, http.MethodPost, "/api/token-api/members", `{"username":"`+subUser+`"}`, readToken); res.status != http.StatusForbidden {
+		t.Fatalf("read PAT members create status = %d body %s, want 403", res.status, res.body)
+	}
+	// Write only: list 403, create allowed.
+	if res := doBearer(t, env, http.MethodGet, "/api/token-api/members", "", writeToken); res.status != http.StatusForbidden {
+		t.Fatalf("write PAT members list status = %d body %s, want 403", res.status, res.body)
+	}
+	created := doBearer(t, env, http.MethodPost, "/api/token-api/members", `{"username":"`+subUser+`"}`, writeToken)
+	if created.status != http.StatusCreated {
+		t.Fatalf("write PAT members create status = %d body %s", created.status, created.body)
+	}
+	memberID := stringField(t, objectField(t, decode(t, created.body), "member"), "id")
+	// A write PAT self-service token cannot use all=1 to cross accounts.
+	if res := doBearer(t, env, http.MethodGet, "/api/token-api/members?all=1", "", readToken); res.status != http.StatusForbidden {
+		t.Fatalf("PAT all=1 status = %d body %s, want 403", res.status, res.body)
+	}
+	// Write PAT cannot update/create members outside its own account (self-service PAT
+	// is never admin console) -> cross-account create target is 403.
+	otherUser := "mx" + suffix
+	otherID := seedAccount(t, pool, accountSeed{Username: otherUser, Password: "token api member scope other 123"})
+	_ = otherID
+	if res := doBearer(t, env, http.MethodPost, "/api/token-api/members", `{"username":"`+ownerUser+`"}`, writeToken); res.status != http.StatusForbidden {
+		t.Fatalf("PAT create self (personal, non-sub) status = %d body %s, want 403", res.status, res.body)
+	}
+	// Member login is public and does not need any scope.
+	sub := tokenAPIMemberLogin(t, env, tokenAPIMemberLoginBody(t, subUser, subPass, "member-scope-dev-0001", "member-scope-sec-0001"))
+	if sub.status != http.StatusOK {
+		t.Fatalf("member login public status = %d body %s", sub.status, sub.body)
+	}
+	// Member management mutation with read PAT is 403.
+	if res := doBearer(t, env, http.MethodPost, "/api/token-api/members/"+memberID+"/revoke", "", readToken); res.status != http.StatusForbidden {
+		t.Fatalf("read PAT member revoke status = %d body %s, want 403", res.status, res.body)
+	}
+}
+
+// ---------------------------------------------------------------------------
+// template apply to member + WS full lifecycle
+// ---------------------------------------------------------------------------
+
+func TestTokenAPIMemberTemplateApplyAndWS(t *testing.T) {
+	pool := requireDatabase(t)
+	magpieSrv := fakeMagpieServer(t, "sk-magpie-key-…aaaaaa")
+	env := tokenAPIEnv(t, pool, func(c *httpapi.Config) {
+		c.Magpie = magpie.New(magpieSrv.URL, "web-key")
+	})
+	suffix := randomSuffix(t)
+	ownerUser := "my" + suffix
+	ownerPass := "token api member ws owner 123"
+	ownerID := seedAccount(t, pool, accountSeed{Username: ownerUser, Password: ownerPass})
+	loginOK(t, env, ownerUser, ownerPass)
+
+	subUser := "mz" + suffix
+	subPass := "token api member ws sub 123"
+	subID := seedMemberAccount(t, pool, subUser, subPass, ownerID)
+
+	// Create member, template, and a guest code to verify independent params.
+	created := tokenAPIMemberCreate(t, env, `{"username":"`+subUser+`"}`)
+	if created.status != http.StatusCreated {
+		t.Fatalf("create member status = %d body %s", created.status, created.body)
+	}
+	memberID := stringField(t, objectField(t, decode(t, created.body), "member"), "id")
+	tpl := tokenAPICreateTemplate(t, env, "成员模板")
+	tplID := stringField(t, tpl, "id")
+	guestCode, _ := tokenAPICreateCode(t, env, "guest code", 3)
+	guestID := stringField(t, guestCode, "id")
+	apply := tokenAPIApply(t, env, tplID, []map[string]any{
+		{"codeId": guestID, "params": map[string]string{"apiKey": "sk-magpie-key-bbb-bbbbbb"}},
+		{"codeId": memberID, "params": map[string]string{"apiKey": "sk-magpie-key-aaa-aaaaaa"}},
+	})
+	if apply.status != http.StatusOK {
+		t.Fatalf("apply template status = %d body %s", apply.status, apply.body)
+	}
+	if numberField(t, decode(t, apply.body), "count") != 2 {
+		t.Fatalf("apply count = %v, want 2", decode(t, apply.body)["count"])
+	}
+	memberDetail := objectField(t, decode(t, env.do(t, http.MethodGet, "/api/token-api/members/"+memberID, "", nil).body), "member")
+	if tplRef, ok := memberDetail["template"].(map[string]any); !ok || tplRef["id"] != tplID {
+		t.Fatalf("member template = %v, want %s", memberDetail["template"], tplID)
+	}
+	// Independent API keys: WS config + usage/service resolve the member's key.
+	login := tokenAPIMemberLogin(t, env, tokenAPIMemberLoginBody(t, subUser, subPass, "member-ws-dev-0001", "member-ws-sec-0001"))
+	if login.status != http.StatusOK {
+		t.Fatalf("member login status = %d body %s", login.status, login.body)
+	}
+	memberToken := stringField(t, decode(t, login.body), "token")
+
+	connA := wsDial(t, env)
+	wsMemberHello(t, connA, memberToken, "member-ws-dev-0001", "member-ws-sec-0001", "Member Mac", "macOS")
+	welcome := wsReadType(t, connA, "welcome")
+	data := welcome["data"].(map[string]any)
+	if data["kind"] != "member" {
+		t.Fatalf("welcome kind = %v, want member", data["kind"])
+	}
+	memberRef, ok := data["member"].(map[string]any)
+	if !ok || memberRef["accountId"] != subID || memberRef["username"] != subUser {
+		t.Fatalf("welcome member = %v, want %s/%s", data["member"], subID, subUser)
+	}
+	codeRef := data["code"].(map[string]any)
+	if codeRef["id"] != memberID {
+		t.Fatalf("welcome code = %v, want access id %s", codeRef, memberID)
+	}
+	cfg := data["config"].(map[string]any)
+	if cfg["apiKey"] != "sk-magpie-key-aaa-aaaaaa" {
+		t.Fatalf("member welcome config apiKey = %v", cfg["apiKey"])
+	}
+	seats := data["seats"].(map[string]any)
+	if numberField(t, seats, "maxDevices") != 3 || numberField(t, seats, "used") != 1 {
+		t.Fatalf("member welcome seats = %v, want 3/1", seats)
+	}
+	devices := seats["devices"].([]any)
+	if len(devices) != 1 || devices[0].(map[string]any)["self"] != true {
+		t.Fatalf("member welcome devices = %v", devices)
+	}
+
+	// Second device logs in via REST and connects over WS; A gets seats broadcast.
+	loginB := tokenAPIMemberLogin(t, env, tokenAPIMemberLoginBody(t, subUser, subPass, "member-ws-dev-0002", "member-ws-sec-0002"))
+	if loginB.status != http.StatusOK {
+		t.Fatalf("member B login status = %d body %s", loginB.status, loginB.body)
+	}
+	memberTokenB := stringField(t, decode(t, loginB.body), "token")
+	connB := wsDial(t, env)
+	wsMemberHello(t, connB, memberTokenB, "member-ws-dev-0002", "member-ws-sec-0002", "Member Linux", "Linux")
+	welcomeB := wsReadType(t, connB, "welcome")
+	if seatsB := welcomeB["data"].(map[string]any)["seats"].(map[string]any); numberField(t, seatsB, "used") != 2 {
+		t.Fatalf("B seats used = %v, want 2", seatsB["used"])
+	}
+	seatsEvent := wsReadType(t, connA, "seats")
+	if numberField(t, seatsEvent["data"].(map[string]any), "used") != 2 {
+		t.Fatalf("A seats broadcast = %v, want used=2", seatsEvent)
+	}
+
+	// Updating member seats broadcasts seats to online member devices.
+	if res := env.do(t, http.MethodPatch, "/api/token-api/members/"+memberID, `{"maxDevices":5}`, nil); res.status != http.StatusOK {
+		t.Fatalf("patch member seats status = %d body %s", res.status, res.body)
+	}
+	seatsAfterPatch := wsReadType(t, connA, "seats")
+	if numberField(t, seatsAfterPatch["data"].(map[string]any), "maxDevices") != 5 {
+		t.Fatalf("seats after patch = %v, want maxDevices=5", seatsAfterPatch)
+	}
+
+	// Wrong deviceSecret on WS is rejected (never bypasses the secret check).
+	connBadSecret := wsDial(t, env)
+	wsMemberHello(t, connBadSecret, memberToken, "member-ws-dev-0001", "wrong-member-secret-x", "Fake", "macOS")
+	badSecretMsg := wsReadType(t, connBadSecret, "error")
+	if badSecretMsg["error"].(map[string]any)["code"] != "invalid_device_secret" {
+		t.Fatalf("bad member secret error = %v, want invalid_device_secret", badSecretMsg)
+	}
+	// Device mismatch: token belongs to dev-0001 but hello says dev-0002.
+	connMismatch := wsDial(t, env)
+	wsMemberHello(t, connMismatch, memberToken, "member-ws-dev-0002", "member-ws-sec-0002", "Fake", "macOS")
+	mismatchMsg := wsReadType(t, connMismatch, "error")
+	if mismatchMsg["error"].(map[string]any)["code"] != "invalid_member_token" {
+		t.Fatalf("device mismatch error = %v, want invalid_member_token", mismatchMsg)
+	}
+	// Forged/expired tokens are rejected.
+	connForged := wsDial(t, env)
+	wsMemberHello(t, connForged, "hm_forged_token_value_000000000000000000000000000", "member-ws-dev-0001", "member-ws-sec-0001", "Fake", "macOS")
+	forgedMsg := wsReadType(t, connForged, "error")
+	if forgedMsg["error"].(map[string]any)["code"] != "invalid_member_token" {
+		t.Fatalf("forged token error = %v, want invalid_member_token", forgedMsg)
+	}
+	if _, err := pool.Exec(context.Background(), `
+UPDATE token_api_member_tokens SET expires_at = now() - interval '1 minute'
+WHERE access_id = $1::uuid AND device_id = 'member-ws-dev-0002'`, memberID); err != nil {
+		t.Fatalf("expire member token: %v", err)
+	}
+	connExpired := wsDial(t, env)
+	wsMemberHello(t, connExpired, memberTokenB, "member-ws-dev-0002", "member-ws-sec-0002", "Expired", "Linux")
+	expiredMsg := wsReadType(t, connExpired, "error")
+	if expiredMsg["error"].(map[string]any)["code"] != "invalid_member_token" || !strings.Contains(string(expiredMsg["error"].(map[string]any)["message"].(string)), "过期") {
+		t.Fatalf("expired token error = %v, want invalid_member_token readable", expiredMsg)
+	}
+
+	// Service + usage queries use the member access template API key.
+	wsSend(t, connA, map[string]any{"type": "service.query", "id": "ms1"})
+	serviceMsg := wsReadType(t, connA, "service.result")
+	if serviceMsg["id"] != "ms1" || serviceMsg["data"].(map[string]any)["name"] != "token-api-test" {
+		t.Fatalf("member service result = %v", serviceMsg)
+	}
+	wsSend(t, connA, map[string]any{
+		"type": "usage.query", "id": "mu1",
+		"params": map[string]any{"period": "24h"},
+	})
+	usageMsg := wsReadType(t, connA, "usage.result")
+	usageData := usageMsg["data"].(map[string]any)
+	if usageMsg["id"] != "mu1" || usageData["period"] != "last:24h" {
+		t.Fatalf("member usage result = %v", usageMsg)
+	}
+
+	// Template update pushes config to the online member device.
+	updatedBody := strings.Replace(tokenAPITemplateBody, "28444", "28445", 1)
+	if res := env.do(t, http.MethodPut, "/api/token-api/templates/"+tplID,
+		`{"body":`+mustJSONString(updatedBody)+`}`, nil); res.status != http.StatusOK {
+		t.Fatalf("update template status = %d body %s", res.status, res.body)
+	}
+	cfgEvent := wsReadType(t, connA, "config")
+	if cfgEvent["data"].(map[string]any)["config"].(map[string]any)["apiKey"] != "sk-magpie-key-aaa-aaaaaa" {
+		t.Fatalf("member config push = %v", cfgEvent)
+	}
+	// Re-apply template with new key pushes config too.
+	if res := tokenAPIApply(t, env, tplID, []map[string]any{
+		{"codeId": memberID, "params": map[string]string{"apiKey": "sk-magpie-key-aaa-aaaaaa"}},
+	}); res.status != http.StatusOK {
+		t.Fatalf("re-apply member template status = %d body %s", res.status, res.body)
+	}
+	_ = wsReadType(t, connA, "config")
+
+	// Revoke member access closes A with revoked frame + 4001.
+	rev := env.do(t, http.MethodPost, "/api/token-api/members/"+memberID+"/revoke", "", nil)
+	if rev.status != http.StatusOK {
+		t.Fatalf("revoke member status = %d body %s", rev.status, rev.body)
+	}
+	revokedMsg := wsReadType(t, connA, "revoked")
+	if revokedMsg["type"] != "revoked" {
+		t.Fatalf("member revoked frame = %v", revokedMsg)
+	}
+	if status := wsReadCloseStatus(t, connA); status != 4001 {
+		t.Fatalf("member revoke close status = %v, want 4001", status)
+	}
+	// Reconnect with the old memberToken after revoke reports member_revoked.
+	connRevoked := wsDial(t, env)
+	wsMemberHello(t, connRevoked, memberToken, "member-ws-dev-0001", "member-ws-sec-0001", "Member Mac", "macOS")
+	revErr := wsReadType(t, connRevoked, "error")
+	if revErr["error"].(map[string]any)["code"] != "member_revoked" {
+		t.Fatalf("member revoked reconnect error = %v, want member_revoked", revErr)
+	}
+
+	// Restore, reconnect, then unbind device A: A gets unbound + 4003.
+	if res := env.do(t, http.MethodPost, "/api/token-api/members/"+memberID+"/restore", "", nil); res.status != http.StatusOK {
+		t.Fatalf("restore member status = %d body %s", res.status, res.body)
+	}
+	// Re-login A to refresh its token after revoke/restore (same device).
+	loginA2 := tokenAPIMemberLogin(t, env, tokenAPIMemberLoginBody(t, subUser, subPass, "member-ws-dev-0001", "member-ws-sec-0001"))
+	if loginA2.status != http.StatusOK {
+		t.Fatalf("member re-login status = %d body %s", loginA2.status, loginA2.body)
+	}
+	memberTokenA2 := stringField(t, decode(t, loginA2.body), "token")
+	connA2 := wsDial(t, env)
+	wsMemberHello(t, connA2, memberTokenA2, "member-ws-dev-0001", "member-ws-sec-0001", "Member Mac", "macOS")
+	_ = wsReadType(t, connA2, "welcome")
+	// B's token was expired above; log B in again to observe unbind broadcast later.
+	loginB2 := tokenAPIMemberLogin(t, env, tokenAPIMemberLoginBody(t, subUser, subPass, "member-ws-dev-0002", "member-ws-sec-0002"))
+	if loginB2.status != http.StatusOK {
+		t.Fatalf("member B re-login status = %d body %s", loginB2.status, loginB2.body)
+	}
+	connB2 := wsDial(t, env)
+	wsMemberHello(t, connB2, stringField(t, decode(t, loginB2.body), "token"), "member-ws-dev-0002", "member-ws-sec-0002", "Member Linux", "Linux")
+	_ = wsReadType(t, connB2, "welcome")
+	if res := env.do(t, http.MethodDelete, "/api/token-api/members/"+memberID+"/devices/member-ws-dev-0001", "", nil); res.status != http.StatusOK {
+		t.Fatalf("unbind member device status = %d body %s", res.status, res.body)
+	}
+	unbound := wsReadType(t, connA2, "unbound")
+	if unbound["type"] != "unbound" {
+		t.Fatalf("member unbound frame = %v", unbound)
+	}
+	if status := wsReadCloseStatus(t, connA2); status != 4003 {
+		t.Fatalf("member unbind close status = %v, want 4003", status)
+	}
+	seatsAfterUnbind := wsReadType(t, connB2, "seats")
+	if numberField(t, seatsAfterUnbind["data"].(map[string]any), "used") != 1 {
+		t.Fatalf("seats after member unbind = %v, want used=1", seatsAfterUnbind)
+	}
+
+	// Banning the member account closes the online member session and refuses new ones.
+	adminUser := "mba" + suffix
+	adminPass := "token api member ban admin 123"
+	seedAdminAccount(t, pool, adminUser, adminPass)
+	loginOK(t, env, adminUser, adminPass)
+	ban := env.do(t, http.MethodPost, "/api/admin/accounts/"+subID+"/ban", `{"reason":"member ban test"}`, nil)
+	if ban.status != http.StatusOK {
+		t.Fatalf("ban member account status = %d body %s", ban.status, ban.body)
+	}
+	banMsg := wsReadType(t, connB2, "error")
+	if banMsg["error"].(map[string]any)["code"] != "account_banned" {
+		t.Fatalf("member ban ws error = %v, want account_banned", banMsg)
+	}
+	_ = wsReadCloseStatus(t, connB2)
+	connBanned := wsDial(t, env)
+	wsMemberHello(t, connBanned, stringField(t, decode(t, loginB2.body), "token"), "member-ws-dev-0002", "member-ws-sec-0002", "Member Linux", "Linux")
+	banErr := wsReadType(t, connBanned, "error")
+	if banErr["error"].(map[string]any)["code"] != "account_banned" {
+		t.Fatalf("banned member reconnect error = %v, want account_banned", banErr)
+	}
+}
+
+// Guest authorization-code WS flow remains intact with the member DTO/WS changes
+// (kind=guest, member=null, code branch still works).
+func TestTokenAPIGuestRegression(t *testing.T) {
+	pool := requireDatabase(t)
+	env := tokenAPIEnv(t, pool, nil)
+	suffix := randomSuffix(t)
+	username := "mg" + suffix
+	password := "token api guest regression 123"
+	seedAccount(t, pool, accountSeed{Username: username, Password: password})
+	loginOK(t, env, username, password)
+	code, plaintext := tokenAPICreateCode(t, env, "guest regression", 3)
+	if stringField(t, code, "kind") != "guest" || code["member"] != nil {
+		t.Fatalf("guest code kind/member = %v/%v, want guest/null", code["kind"], code["member"])
+	}
+	conn := wsDial(t, env)
+	wsHello(t, conn, plaintext, "guest-reg-dev-0001", "guest-reg-sec-0001", "Guest Mac", "macOS")
+	welcome := wsReadType(t, conn, "welcome")
+	data := welcome["data"].(map[string]any)
+	if data["kind"] != "guest" {
+		t.Fatalf("guest welcome kind = %v", data["kind"])
+	}
+	if _, ok := data["member"]; ok && data["member"] != nil {
+		t.Fatalf("guest welcome member = %v, want absent/null", data["member"])
+	}
+}

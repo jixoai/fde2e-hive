@@ -1,9 +1,10 @@
-// FDE2E Hive web —— Token API 页单测（五态/授权码/模板/批量应用/设备解绑）
+// FDE2E Hive web —— Token API 页单测（五态/成员账号/授权码/模板/批量应用/设备解绑）
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { toast } from "sonner";
 
 import type {
+  Account,
   TokenAPICode,
   TokenAPITemplate,
   TokenAPITemplateParam,
@@ -43,6 +44,8 @@ function makeCode(overrides: Partial<TokenAPICode> = {}): TokenAPICode {
   return {
     id: "c-1",
     accountId: "u-self",
+    kind: "guest",
+    member: null,
     name: "设计部",
     codeMasked: "TK-AB12…WXYZ",
     status: "active",
@@ -59,6 +62,41 @@ function makeCode(overrides: Partial<TokenAPICode> = {}): TokenAPICode {
   };
 }
 
+function makeMember(overrides: Partial<TokenAPICode> = {}): TokenAPICode {
+  return {
+    id: "m-1",
+    accountId: "u-self",
+    kind: "member",
+    member: { accountId: "acc-1", username: "zhangsan", displayName: "张三" },
+    name: "设计部 张三",
+    codeMasked: "",
+    status: "active",
+    maxDevices: 3,
+    deviceCount: 1,
+    onlineCount: 1,
+    template: { id: "t-1", name: "Magpie 线路", version: 2 },
+    params: { apiKey: "••••••••" },
+    appliedAt: "2026-12-18T09:35:00.000Z",
+    revokedAt: null,
+    createdAt: "2026-12-17T10:00:00.000Z",
+    updatedAt: "2026-12-18T09:35:00.000Z",
+    ...overrides,
+  };
+}
+
+function makeSubAccount(overrides: Partial<Account> = {}): Account {
+  return {
+    ...makeMe().account,
+    id: "acc-2",
+    username: "lisi",
+    displayName: "李四",
+    email: "lisi@users.hive.internal",
+    kind: "sub",
+    parentAccountId: "u-self",
+    ...overrides,
+  };
+}
+
 type ApiErrorSpec = { code: string; message: string; status?: number };
 type RecordedRequest = { raw: string; path: string; method: string; body: unknown };
 
@@ -66,17 +104,24 @@ function mountTokenApi(
   options: {
     templates?: TokenAPITemplate[];
     codes?: TokenAPICode[];
+    members?: TokenAPICode[];
+    subAccounts?: Account[];
     templatesError?: ApiErrorSpec;
     codesError?: ApiErrorSpec;
+    membersError?: ApiErrorSpec;
     createTemplateError?: ApiErrorSpec;
     applyError?: ApiErrorSpec;
     deleteTemplateError?: ApiErrorSpec;
     updateCodeError?: ApiErrorSpec;
     revealError?: ApiErrorSpec;
+    createMemberError?: ApiErrorSpec;
+    updateMemberError?: ApiErrorSpec;
   } = {},
 ): { requests: RecordedRequest[] } {
   const templates = [...(options.templates ?? [])];
   const codes = [...(options.codes ?? [])];
+  const members = [...(options.members ?? [])];
+  const subAccounts = [...(options.subAccounts ?? [])];
   const requests: RecordedRequest[] = [];
 
   mountApi((raw, init) => {
@@ -93,6 +138,16 @@ function mountTokenApi(
     requests.push({ raw, path: url.pathname, method, body });
 
     if (url.pathname === "/api/auth/me") return json(makeMe());
+
+    if (url.pathname === "/api/accounts/sub" && method === "GET") {
+      return json({
+        total: subAccounts.length,
+        page: 1,
+        pageSize: 100,
+        limit: 10,
+        items: subAccounts.map((account) => ({ ...account, parentUsername: "alice" })),
+      });
+    }
 
     if (url.pathname === "/api/token-api/templates" && method === "GET") {
       if (options.templatesError) {
@@ -152,9 +207,11 @@ function mountTokenApi(
       };
       const updated: TokenAPICode[] = [];
       for (const item of payload.items ?? []) {
-        const index = codes.findIndex((code) => code.id === item.codeId);
-        if (index < 0 || !template) continue;
-        const current = codes[index]!;
+        const codeIndex = codes.findIndex((code) => code.id === item.codeId);
+        const memberIndex = members.findIndex((member) => member.id === item.codeId);
+        if (!template) continue;
+        if (codeIndex < 0 && memberIndex < 0) continue;
+        const current = codeIndex >= 0 ? codes[codeIndex]! : members[memberIndex]!;
         const params: Record<string, string> = {};
         for (const param of template.params) {
           const value = item.params[param.key] ?? "";
@@ -167,7 +224,8 @@ function mountTokenApi(
           appliedAt: NOW,
           updatedAt: NOW,
         };
-        codes[index] = next;
+        if (codeIndex >= 0) codes[codeIndex] = next;
+        else members[memberIndex] = next;
         updated.push(next);
       }
       return json({ count: updated.length, items: updated });
@@ -336,6 +394,126 @@ function mountTokenApi(
       return json({ ok: true });
     }
 
+    // —— 成员账号 endpoints ——
+    if (url.pathname === "/api/token-api/members" && method === "GET") {
+      if (options.membersError) {
+        return json(
+          { code: options.membersError.code, message: options.membersError.message },
+          options.membersError.status ?? 500,
+        );
+      }
+      return json({ items: members.map(({ devices: _devices, ...rest }) => rest) });
+    }
+    if (url.pathname === "/api/token-api/members" && method === "POST") {
+      if (options.createMemberError) {
+        return json(
+          { code: options.createMemberError.code, message: options.createMemberError.message },
+          options.createMemberError.status ?? 400,
+        );
+      }
+      const payload = (body ?? {}) as { username?: string; name?: string; maxDevices?: number };
+      const username = payload.username ?? "member";
+      const existing = members.find((item) => item.member?.username === username);
+      if (existing) {
+        return json(
+          { code: "E_CONFLICT", message: "该成员账号已启用 Token API" },
+          409,
+        );
+      }
+      const known = subAccounts.find((account) => account.username === username);
+      const created = makeMember({
+        id: "m-new",
+        member: {
+          accountId: known?.id ?? "acc-new",
+          username,
+          displayName: known?.displayName ?? username,
+        },
+        name: payload.name || known?.displayName || username,
+        maxDevices: payload.maxDevices ?? 3,
+        deviceCount: 0,
+        onlineCount: 0,
+        template: null,
+        params: {},
+        appliedAt: null,
+        createdAt: NOW,
+        updatedAt: NOW,
+      });
+      members.unshift(created);
+      return json({ member: created }, 201);
+    }
+
+    const memberDeviceMatch = /^\/api\/token-api\/members\/([^/]+)\/devices\/([^/]+)$/.exec(
+      url.pathname,
+    );
+    if (memberDeviceMatch && method === "DELETE") {
+      const memberId = decodeURIComponent(memberDeviceMatch[1] ?? "");
+      const deviceId = decodeURIComponent(memberDeviceMatch[2] ?? "");
+      const index = members.findIndex((member) => member.id === memberId);
+      const current = members[index];
+      if (current) {
+        const devices = (current.devices ?? []).filter((device) => device.deviceId !== deviceId);
+        members[index] = {
+          ...current,
+          devices,
+          deviceCount: devices.length,
+          onlineCount: devices.filter((device) => device.online).length,
+          updatedAt: NOW,
+        };
+      }
+      return json({ ok: true });
+    }
+
+    const memberActionMatch = /^\/api\/token-api\/members\/([^/]+)\/(revoke|restore)$/.exec(
+      url.pathname,
+    );
+    if (memberActionMatch && method === "POST") {
+      const memberId = decodeURIComponent(memberActionMatch[1] ?? "");
+      const action = memberActionMatch[2];
+      const index = members.findIndex((member) => member.id === memberId);
+      const current = members[index];
+      if (!current) return json({ code: "E_NOT_FOUND", message: "未找到" }, 404);
+      const next: TokenAPICode =
+        action === "revoke"
+          ? { ...current, status: "revoked", revokedAt: NOW, updatedAt: NOW }
+          : { ...current, status: "active", revokedAt: null, updatedAt: NOW };
+      members[index] = next;
+      return json({ member: next });
+    }
+
+    const memberMatch = /^\/api\/token-api\/members\/([^/]+)$/.exec(url.pathname);
+    if (memberMatch && method === "GET") {
+      const memberId = decodeURIComponent(memberMatch[1] ?? "");
+      const member = members.find((item) => item.id === memberId);
+      if (!member) return json({ code: "E_NOT_FOUND", message: "未找到" }, 404);
+      return json({ member: { ...member, devices: member.devices ?? [] } });
+    }
+    if (memberMatch && method === "PATCH") {
+      if (options.updateMemberError) {
+        return json(
+          { code: options.updateMemberError.code, message: options.updateMemberError.message },
+          options.updateMemberError.status ?? 409,
+        );
+      }
+      const memberId = decodeURIComponent(memberMatch[1] ?? "");
+      const index = members.findIndex((item) => item.id === memberId);
+      const current = members[index] ?? makeMember({ id: memberId });
+      const patch = (body ?? {}) as { name?: string; maxDevices?: number };
+      const next: TokenAPICode = {
+        ...current,
+        name: patch.name ?? current.name,
+        maxDevices: patch.maxDevices ?? current.maxDevices,
+        updatedAt: NOW,
+      };
+      if (index >= 0) members[index] = next;
+      return json({ member: next });
+    }
+    if (memberMatch && method === "DELETE") {
+      const memberId = decodeURIComponent(memberMatch[1] ?? "");
+      const index = members.findIndex((item) => item.id === memberId);
+      if (index >= 0) members.splice(index, 1);
+      return json({ ok: true });
+    }
+
     return json({ code: "E_NOT_FOUND", message: "未找到" }, 404);
   });
 
@@ -362,19 +540,30 @@ afterEach(() => {
 });
 
 describe("Token API /apps/token-api", () => {
-  it("加载态：显示骨架", () => {
+  it("加载态：成员账号与授权码面板分别显示骨架", async () => {
     mountApi(() => new Promise<Response>(() => {}) as unknown as Response);
     renderPage(<TokenApiApp />, { route: "/apps/token-api" });
 
     expect(
-      screen.getByRole("status", { name: "Token API 授权码加载中" }),
+      screen.getByRole("status", { name: "Token API 成员账号加载中" }),
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("tab", { name: "访客授权码" }));
+    expect(
+      await screen.findByRole("status", { name: "Token API 授权码加载中" }),
     ).toBeInTheDocument();
   });
 
-  it("空态：授权码与配置模板两个面板都给出引导", async () => {
-    mountTokenApi({ templates: [], codes: [] });
+  it("空态：成员、授权码与配置模板三个面板都给出引导且仅一个 primary CTA", async () => {
+    mountTokenApi({ templates: [], codes: [], members: [] });
 
     expect(await screen.findByRole("heading", { name: "Token API" })).toBeInTheDocument();
+    expect(await screen.findByText("还没有成员账号")).toBeInTheDocument();
+    const memberCtas = screen.getAllByRole("button", { name: /启用成员账号/ });
+    expect(memberCtas.length).toBe(2);
+    expect(memberCtas.filter((button) => button.getAttribute("data-variant") === "default")).toHaveLength(1);
+
+    fireEvent.click(screen.getByRole("tab", { name: "访客授权码" }));
     expect(await screen.findByText("还没有授权码")).toBeInTheDocument();
     expect(screen.getAllByRole("button", { name: /生成授权码/ }).length).toBeGreaterThan(0);
 
@@ -387,8 +576,13 @@ describe("Token API /apps/token-api", () => {
     mountTokenApi({
       codesError: { code: "E_INTERNAL", message: "服务端异常", status: 500 },
       templatesError: { code: "E_INTERNAL", message: "服务端异常", status: 500 },
+      membersError: { code: "E_INTERNAL", message: "服务端异常", status: 500 },
     });
 
+    expect(await screen.findByText("Token API 成员账号暂时无法加载")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "重试" })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("tab", { name: "访客授权码" }));
     expect(await screen.findByText("Token API 授权码暂时无法加载")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "重试" })).toBeInTheDocument();
 
@@ -402,6 +596,7 @@ describe("Token API /apps/token-api", () => {
       templatesError: { code: "E_INTERNAL", message: "服务端异常", status: 500 },
     });
 
+    fireEvent.click(screen.getByRole("tab", { name: "访客授权码" }));
     expect(await screen.findByText("Token API 授权码暂时无法加载")).toBeInTheDocument();
     const alert = screen.getByRole("alert");
     expect(alert.querySelector("svg")).not.toBeNull();
@@ -413,10 +608,15 @@ describe("Token API /apps/token-api", () => {
     mountTokenApi({
       codesError: { code: "E_FORBIDDEN", message: "当前账号没有执行此操作的权限", status: 403 },
       templatesError: { code: "E_FORBIDDEN", message: "当前账号没有执行此操作的权限", status: 403 },
+      membersError: { code: "E_FORBIDDEN", message: "当前账号没有执行此操作的权限", status: 403 },
     });
 
     expect(await screen.findByText("权限不足")).toBeInTheDocument();
     expect(screen.getByText(/tokenapi:read/)).toBeInTheDocument();
+    expect(screen.queryByText("Token API 授权码暂时无法加载")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("tab", { name: "访客授权码" }));
+    expect(await screen.findByText("权限不足")).toBeInTheDocument();
     expect(screen.queryByText("Token API 授权码暂时无法加载")).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("tab", { name: "配置模板" }));
@@ -450,6 +650,7 @@ describe("Token API /apps/token-api", () => {
       ],
     });
 
+    fireEvent.click(screen.getByRole("tab", { name: "访客授权码" }));
     expect(await screen.findByText("设计部")).toBeInTheDocument();
     expect(screen.getByText("TK-AB12…WXYZ")).toBeInTheDocument();
     expect(screen.getByText("有效")).toBeInTheDocument();
@@ -466,6 +667,7 @@ describe("Token API /apps/token-api", () => {
   it("生成授权码：创建成功后可复制明文，并提示可随时再次查看", async () => {
     const { requests } = mountTokenApi({ templates: [], codes: [] });
 
+    fireEvent.click(screen.getByRole("tab", { name: "访客授权码" }));
     expect(await screen.findByText("还没有授权码")).toBeInTheDocument();
     fireEvent.click(screen.getAllByRole("button", { name: /生成授权码/ })[0]!);
     const dialog = await screen.findByRole("dialog", { name: "生成授权码" });
@@ -511,6 +713,7 @@ describe("Token API /apps/token-api", () => {
       codes: [makeCode({ id: "c-1", name: "设计部" })],
     });
 
+    fireEvent.click(screen.getByRole("tab", { name: "访客授权码" }));
     expect(await screen.findByText("设计部")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "查看授权码" }));
     const revealDialog = await screen.findByRole("dialog", { name: "查看授权码" });
@@ -561,6 +764,7 @@ describe("Token API /apps/token-api", () => {
       revealError: { code: "E_FORBIDDEN", message: "此令牌没有该操作的权限", status: 403 },
     });
 
+    fireEvent.click(screen.getByRole("tab", { name: "访客授权码" }));
     expect(await screen.findByText("设计部")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "查看授权码" }));
     const revealDialog = await screen.findByRole("dialog", { name: "查看授权码" });
@@ -576,6 +780,7 @@ describe("Token API /apps/token-api", () => {
       codes: [makeCode({ id: "c-1", name: "设计部", status: "active" })],
     });
 
+    fireEvent.click(screen.getByRole("tab", { name: "访客授权码" }));
     expect(await screen.findByText("设计部")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "注销" }));
     const confirmDialog = await screen.findByRole("alertdialog");
@@ -639,6 +844,7 @@ describe("Token API /apps/token-api", () => {
       codes: [codeWithDevices],
     });
 
+    fireEvent.click(screen.getByRole("tab", { name: "访客授权码" }));
     expect(await screen.findByText("设计部")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "设备详情" }));
     const dialog = await screen.findByRole("dialog", { name: /设备详情/ });
@@ -681,6 +887,7 @@ describe("Token API /apps/token-api", () => {
       codes: [makeCode()],
     });
 
+    fireEvent.click(screen.getByRole("tab", { name: "访客授权码" }));
     expect(await screen.findByText("设计部")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("tab", { name: "配置模板" }));
     expect(await screen.findByText("Magpie 线路")).toBeInTheDocument();
@@ -779,6 +986,7 @@ describe("Token API /apps/token-api", () => {
       ],
     });
 
+    fireEvent.click(screen.getByRole("tab", { name: "访客授权码" }));
     expect(await screen.findByText("设计部")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("tab", { name: "配置模板" }));
     expect(await screen.findByText("Magpie 线路")).toBeInTheDocument();
@@ -828,6 +1036,7 @@ describe("Token API /apps/token-api", () => {
       },
     });
 
+    fireEvent.click(screen.getByRole("tab", { name: "访客授权码" }));
     expect(await screen.findByText("设计部")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("tab", { name: "配置模板" }));
     expect(await screen.findByText("Magpie 线路")).toBeInTheDocument();
@@ -865,6 +1074,7 @@ describe("Token API /apps/token-api", () => {
       },
     });
 
+    fireEvent.click(screen.getByRole("tab", { name: "访客授权码" }));
     expect(await screen.findByText("设计部")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("tab", { name: "配置模板" }));
     expect(await screen.findByText("Magpie 线路")).toBeInTheDocument();
@@ -875,5 +1085,452 @@ describe("Token API /apps/token-api", () => {
     await waitFor(() => {
       expect(toast.error).toHaveBeenCalledWith("模板仍被 4 个授权码使用，无法删除");
     });
+  });
+
+  // —— 企业成员账号 ——
+
+  it("启用概览：由真实成员/授权码数据计算有效数与在线设备，并切到对应 Tab", async () => {
+    mountTokenApi({
+      templates: [makeTemplate()],
+      members: [
+        makeMember({ id: "m-1", onlineCount: 2, deviceCount: 2, maxDevices: 3 }),
+        makeMember({
+          id: "m-2",
+          name: "运营部 李四",
+          member: { accountId: "acc-2", username: "lisi", displayName: "李四" },
+          status: "revoked",
+          onlineCount: 0,
+          deviceCount: 0,
+          maxDevices: 4,
+          template: null,
+          params: {},
+        }),
+      ],
+      codes: [
+        makeCode({ id: "c-1", onlineCount: 1, deviceCount: 2, maxDevices: 3 }),
+        makeCode({ id: "c-2", onlineCount: 0, deviceCount: 0, maxDevices: 5, status: "revoked" }),
+      ],
+    });
+
+    expect(await screen.findByText("启用概览")).toBeInTheDocument();
+    expect(await screen.findByText("在线设备 3 台 · 已用席位 4/15")).toBeInTheDocument();
+    expect(screen.getByText("个有效成员账号")).toBeInTheDocument();
+    expect(screen.getByText("个有效授权码")).toBeInTheDocument();
+    expect(screen.getByText("共 2 个 · 在线 2 台")).toBeInTheDocument();
+    expect(screen.getByText("共 2 个 · 在线 1 台")).toBeInTheDocument();
+
+    const overview = screen.getByText("启用概览").closest("[data-slot=token-api-overview]")!;
+    fireEvent.click(within(overview as HTMLElement).getByRole("button", { name: /管理授权码/ }));
+    expect((await screen.findAllByRole("button", { name: "查看授权码" })).length).toBeGreaterThan(0);
+    expect(screen.getByRole("tab", { name: "访客授权码" })).toHaveAttribute("aria-selected", "true");
+  });
+
+  it("启用概览：单侧加载失败时显示不可用而不编造数字，另一侧仍可进入", async () => {
+    mountTokenApi({
+      templates: [makeTemplate()],
+      membersError: { code: "E_INTERNAL", message: "服务端异常", status: 500 },
+      codes: [makeCode({ id: "c-1" })],
+    });
+
+    expect(await screen.findByText("启用概览")).toBeInTheDocument();
+    expect(await screen.findByText("部分数据暂时无法加载")).toBeInTheDocument();
+    expect(await screen.findByText("暂时无法加载")).toBeInTheDocument();
+    const overview = screen.getByText("启用概览").closest("[data-slot=token-api-overview]")!;
+    fireEvent.click(within(overview as HTMLElement).getByRole("button", { name: /管理授权码/ }));
+    expect(screen.getByRole("tab", { name: "访客授权码" })).toHaveAttribute("aria-selected", "true");
+    expect(await screen.findByText("TK-AB12…WXYZ")).toBeInTheDocument();
+  });
+
+  it("成员列表：显示用户名/显示名/席位/在线/模板参数/状态，且不存在查看授权码或明文按钮", async () => {
+    mountTokenApi({
+      templates: [makeTemplate()],
+      members: [
+        makeMember({
+          id: "m-1",
+          name: "设计部 张三",
+          deviceCount: 2,
+          maxDevices: 3,
+          onlineCount: 1,
+          template: { id: "t-1", name: "Magpie 线路", version: 2 },
+          params: { apiKey: "••••••••" },
+        }),
+        makeMember({
+          id: "m-2",
+          name: "",
+          member: { accountId: "acc-2", username: "lisi", displayName: "李四" },
+          status: "revoked",
+          deviceCount: 0,
+          maxDevices: 5,
+          onlineCount: 0,
+          template: null,
+          params: {},
+          revokedAt: NOW,
+        }),
+      ],
+    });
+
+    expect(await screen.findByText("设计部 张三")).toBeInTheDocument();
+    expect(screen.getByText("@zhangsan")).toBeInTheDocument();
+    expect(screen.getByText("显示名 张三")).toBeInTheDocument();
+    expect(screen.getByText("设备席位 2/3")).toBeInTheDocument();
+    expect(screen.getByText("在线 1")).toBeInTheDocument();
+    expect(screen.getByText("Magpie 线路 v2")).toBeInTheDocument();
+    expect(screen.getByText("应用参数")).toBeInTheDocument();
+    expect(screen.getByText("apiKey: ••••••••")).toBeInTheDocument();
+    // 名称为空时回退到 Hive 显示名
+    expect(screen.getByText("李四")).toBeInTheDocument();
+    expect(screen.getByText("@lisi")).toBeInTheDocument();
+    expect(screen.getByText("设备席位 0/5")).toBeInTheDocument();
+    expect(screen.getByText("未应用模板")).toBeInTheDocument();
+    expect(screen.getByText("已注销")).toBeInTheDocument();
+
+    expect(screen.queryByRole("button", { name: /查看授权码/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /复制授权码/ })).not.toBeInTheDocument();
+    expect(screen.queryByText(/TK-/)).not.toBeInTheDocument();
+  });
+
+  it("启用成员：可点击名下子账号填入，提交 POST /members 并提示 Hive 账号密码登录且无明文", async () => {
+    const { requests } = mountTokenApi({
+      templates: [],
+      codes: [],
+      members: [],
+      subAccounts: [makeSubAccount({ id: "acc-2", username: "lisi", displayName: "李四" })],
+    });
+
+    expect(await screen.findByText("还没有成员账号")).toBeInTheDocument();
+    fireEvent.click(screen.getAllByRole("button", { name: /启用成员账号/ })[0]!);
+    const dialog = await screen.findByRole("dialog", { name: "启用成员账号" });
+
+    await waitFor(() => {
+      expect(requests.some((request) => request.path === "/api/accounts/sub")).toBe(true);
+    });
+    const pick = await within(dialog).findByRole("button", { name: /lisi/ });
+    fireEvent.click(pick);
+    expect(within(dialog).getByLabelText("成员用户名")).toHaveValue("lisi");
+    expect(within(dialog).getByLabelText("名称（可选）")).toHaveValue("李四");
+    expect(within(dialog).getByLabelText("设备席位上限")).toHaveValue(3);
+
+    fireEvent.change(within(dialog).getByLabelText("设备席位上限"), { target: { value: "5" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "启用成员" }));
+
+    await waitFor(() => {
+      const post = requests.find(
+        (request) => request.method === "POST" && request.path === "/api/token-api/members",
+      );
+      expect(post?.body).toEqual({ username: "lisi", name: "李四", maxDevices: 5 });
+    });
+
+    const createdDialog = await screen.findByRole("dialog", { name: "成员账号已启用" });
+    expect(within(createdDialog).getByText("使用 Hive 账号密码直接登录")).toBeInTheDocument();
+    expect(within(createdDialog).getByText(/Token API 客户端使用 Hive 账号密码直接登录/)).toBeInTheDocument();
+    expect(within(createdDialog).queryByRole("button", { name: /复制/ })).not.toBeInTheDocument();
+    expect(within(createdDialog).queryByDisplayValue(/TK-/)).not.toBeInTheDocument();
+    expect(createdDialog.querySelector("input")).toBeNull();
+
+    fireEvent.click(within(createdDialog).getByRole("button", { name: "完成" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(await screen.findByText("李四")).toBeInTheDocument();
+    expect(screen.getByText("@lisi")).toBeInTheDocument();
+    expect(screen.getByText("设备席位 0/5")).toBeInTheDocument();
+    expect(toast.success).not.toHaveBeenCalled();
+  });
+
+  it("启用成员：服务端失败（409/无权/用户名不存在）在弹窗内可读", async () => {
+    mountTokenApi({
+      templates: [],
+      codes: [],
+      members: [],
+      createMemberError: {
+        code: "E_CONFLICT",
+        message: "该成员账号已启用 Token API",
+        status: 409,
+      },
+    });
+
+    expect(await screen.findByText("还没有成员账号")).toBeInTheDocument();
+    fireEvent.click(screen.getAllByRole("button", { name: /启用成员账号/ })[0]!);
+    const dialog = await screen.findByRole("dialog", { name: "启用成员账号" });
+
+    fireEvent.change(within(dialog).getByLabelText("成员用户名"), { target: { value: "zhangsan" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "启用成员" }));
+
+    expect(await within(dialog).findByText("该成员账号已启用 Token API")).toBeInTheDocument();
+    expect(within(dialog).getByText("启用失败")).toBeInTheDocument();
+    // 输入保留，弹窗不关闭
+    expect(within(dialog).getByLabelText("成员用户名")).toHaveValue("zhangsan");
+    expect(screen.getByRole("dialog", { name: "启用成员账号" })).toBeInTheDocument();
+  });
+
+  it("启用成员：空用户名/非法席位在客户端校验，不发请求", async () => {
+    const { requests } = mountTokenApi({ templates: [], codes: [], members: [] });
+
+    fireEvent.click(screen.getAllByRole("button", { name: /启用成员账号/ })[0]!);
+    const dialog = await screen.findByRole("dialog", { name: "启用成员账号" });
+    fireEvent.change(within(dialog).getByLabelText("设备席位上限"), { target: { value: "0" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "启用成员" }));
+
+    expect(await within(dialog).findByText("请输入成员用户名")).toBeInTheDocument();
+    expect(within(dialog).getByText("设备席位上限须为 1–100 的整数")).toBeInTheDocument();
+    expect(
+      requests.some((request) => request.method === "POST" && request.path === "/api/token-api/members"),
+    ).toBe(false);
+  });
+
+  it("修改成员名称与席位：PATCH /members/{id} 后列表反映新值", async () => {
+    const { requests } = mountTokenApi({
+      templates: [makeTemplate()],
+      members: [makeMember({ id: "m-1", name: "设计部 张三", maxDevices: 3 })],
+    });
+
+    expect(await screen.findByText("设计部 张三")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "修改席位" }));
+    const dialog = await screen.findByRole("dialog", { name: "修改名称与席位" });
+    expect(within(dialog).getByLabelText("名称")).toHaveValue("设计部 张三");
+    expect(within(dialog).getByLabelText("设备席位上限")).toHaveValue(3);
+
+    fireEvent.change(within(dialog).getByLabelText("名称"), { target: { value: "设计部 张三（新）" } });
+    fireEvent.change(within(dialog).getByLabelText("设备席位上限"), { target: { value: "4" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "保存席位" }));
+
+    await waitFor(() => {
+      const patch = requests.find(
+        (request) => request.method === "PATCH" && request.path === "/api/token-api/members/m-1",
+      );
+      expect(patch?.body).toEqual({ name: "设计部 张三（新）", maxDevices: 4 });
+    });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(await screen.findByText("设计部 张三（新）")).toBeInTheDocument();
+    expect(screen.getByText("设备席位 1/4")).toBeInTheDocument();
+    expect(toast.success).toHaveBeenCalled();
+  });
+
+  it("修改成员：服务端冲突错误在弹窗内可读", async () => {
+    mountTokenApi({
+      templates: [makeTemplate()],
+      members: [makeMember({ id: "m-1", name: "设计部 张三", deviceCount: 2, maxDevices: 3 })],
+      updateMemberError: {
+        code: "E_CONFLICT",
+        message: "席位上限不能低于已绑定设备数（2）",
+        status: 409,
+      },
+    });
+
+    expect(await screen.findByText("设计部 张三")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "修改席位" }));
+    const dialog = await screen.findByRole("dialog", { name: "修改名称与席位" });
+    fireEvent.change(within(dialog).getByLabelText("设备席位上限"), { target: { value: "1" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "保存席位" }));
+
+    expect(
+      await within(dialog).findByText("席位上限不能低于已绑定设备数（2）"),
+    ).toBeInTheDocument();
+    expect(within(dialog).getByText("保存失败")).toBeInTheDocument();
+    expect(screen.getByRole("dialog", { name: "修改名称与席位" })).toBeInTheDocument();
+  });
+
+  it("成员注销/恢复：确认后调用 revoke，恢复调用 restore 并反映状态", async () => {
+    const { requests } = mountTokenApi({
+      templates: [makeTemplate()],
+      members: [makeMember({ id: "m-1", name: "设计部 张三", status: "active" })],
+    });
+
+    expect(await screen.findByText("设计部 张三")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "注销" }));
+    const confirmDialog = await screen.findByRole("alertdialog");
+    expect(within(confirmDialog).getByText("注销成员账号？")).toBeInTheDocument();
+    fireEvent.click(within(confirmDialog).getByRole("button", { name: "注销成员账号" }));
+
+    await waitFor(() => {
+      expect(
+        requests.find(
+          (request) =>
+            request.method === "POST" && request.path === "/api/token-api/members/m-1/revoke",
+        ),
+      ).toBeTruthy();
+    });
+    expect(await screen.findByText("已注销")).toBeInTheDocument();
+
+    fireEvent.click(await screen.findByRole("button", { name: "恢复" }));
+    await waitFor(() => {
+      expect(
+        requests.find(
+          (request) =>
+            request.method === "POST" && request.path === "/api/token-api/members/m-1/restore",
+        ),
+      ).toBeTruthy();
+    });
+    expect(await screen.findByText("有效")).toBeInTheDocument();
+    expect(toast.success).toHaveBeenCalled();
+  });
+
+  it("删除成员：确认后 DELETE /members/{id} 并从列表移除", async () => {
+    const { requests } = mountTokenApi({
+      templates: [makeTemplate()],
+      members: [makeMember({ id: "m-1", name: "设计部 张三" })],
+    });
+
+    expect(await screen.findByText("设计部 张三")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "删除" }));
+    const confirmDialog = await screen.findByRole("alertdialog");
+    expect(within(confirmDialog).getByText("删除成员账号？")).toBeInTheDocument();
+    fireEvent.click(within(confirmDialog).getByRole("button", { name: "删除成员账号" }));
+
+    await waitFor(() => {
+      expect(
+        requests.find(
+          (request) =>
+            request.method === "DELETE" && request.path === "/api/token-api/members/m-1",
+        ),
+      ).toBeTruthy();
+    });
+    await waitFor(() => {
+      expect(screen.queryByText("设计部 张三")).not.toBeInTheDocument();
+    });
+    expect(await screen.findByText("还没有成员账号")).toBeInTheDocument();
+    expect(toast.success).toHaveBeenCalled();
+  });
+
+  it("成员设备：查看设备走 /members/{id} 并在解绑时确认后调用成员设备端点", async () => {
+    const memberWithDevices = makeMember({
+      id: "m-1",
+      name: "设计部 张三",
+      deviceCount: 2,
+      maxDevices: 3,
+      onlineCount: 1,
+      devices: [
+        {
+          deviceId: "mdev-1",
+          name: "MacBook Pro",
+          platform: "macOS",
+          appVersion: "1.2.3",
+          online: true,
+          lastSeenAt: "2026-12-21T09:59:00.000Z",
+          createdAt: "2026-12-01T08:00:00.000Z",
+          updatedAt: "2026-12-21T09:59:00.000Z",
+        },
+        {
+          deviceId: "mdev-2",
+          name: "Office Linux",
+          platform: "Linux",
+          appVersion: "1.0.0",
+          online: false,
+          lastSeenAt: null,
+          createdAt: "2026-12-02T08:00:00.000Z",
+          updatedAt: "2026-12-02T08:00:00.000Z",
+        },
+      ],
+    });
+    const { requests } = mountTokenApi({
+      templates: [makeTemplate()],
+      members: [memberWithDevices],
+    });
+
+    expect(await screen.findByText("设计部 张三")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "查看设备" }));
+    const dialog = await screen.findByRole("dialog", { name: /设备详情/ });
+    expect(await within(dialog).findByText("MacBook Pro")).toBeInTheDocument();
+    expect(await within(dialog).findByText("Office Linux")).toBeInTheDocument();
+    expect(within(dialog).getByText("设备席位 2/3")).toBeInTheDocument();
+    await waitFor(() => {
+      expect(
+        requests.find(
+          (request) => request.method === "GET" && request.path === "/api/token-api/members/m-1",
+        ),
+      ).toBeTruthy();
+    });
+
+    fireEvent.click(within(dialog).getAllByRole("button", { name: "解绑设备" })[0]!);
+    const confirmDialog = await screen.findByRole("alertdialog");
+    expect(within(confirmDialog).getByText("解绑设备？")).toBeInTheDocument();
+    fireEvent.click(within(confirmDialog).getByRole("button", { name: "解绑设备" }));
+
+    await waitFor(() => {
+      expect(
+        requests.find(
+          (request) =>
+            request.method === "DELETE" && request.path === "/api/token-api/members/m-1/devices/mdev-1",
+        ),
+      ).toBeTruthy();
+    });
+    await waitFor(() => {
+      expect(within(dialog).queryByText("MacBook Pro")).not.toBeInTheDocument();
+    });
+    expect(toast.success).toHaveBeenCalled();
+  });
+
+  it("成员应用模板：单对象填参后 POST /templates/{id}/apply（codeId=成员 access id）", async () => {
+    const { requests } = mountTokenApi({
+      templates: [makeTemplate({ id: "t-1", name: "Magpie 线路" })],
+      members: [
+        makeMember({
+          id: "m-1",
+          name: "设计部 张三",
+          template: { id: "t-1", name: "Magpie 线路", version: 2 },
+        }),
+      ],
+    });
+
+    expect(await screen.findByText("设计部 张三")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "应用模板" }));
+    const dialog = await screen.findByRole("dialog", { name: "应用模板" });
+    expect(within(dialog).getByText("应用对象")).toBeInTheDocument();
+    expect(within(dialog).queryByRole("checkbox")).not.toBeInTheDocument();
+    expect(within(dialog).getAllByText("@zhangsan").length).toBeGreaterThan(0);
+
+    const input = within(dialog).getByLabelText("API Key");
+    expect(input).toHaveAttribute("placeholder", "••••••••");
+    fireEvent.change(input, { target: { value: "sk-member" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "应用模板" }));
+
+    await waitFor(() => {
+      const post = requests.find(
+        (request) =>
+          request.method === "POST" && request.path === "/api/token-api/templates/t-1/apply",
+      );
+      expect(post?.body).toEqual({
+        items: [{ codeId: "m-1", params: { apiKey: "sk-member" } }],
+      });
+    });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(toast.success).toHaveBeenCalled();
+  });
+
+  it("批量应用：候选同时包含成员账号与访客授权码，按各自 id 提交", async () => {
+    const { requests } = mountTokenApi({
+      templates: [makeTemplate({ id: "t-1", name: "Magpie 线路" })],
+      members: [makeMember({ id: "m-1", name: "设计部 张三", template: null, params: {} })],
+      codes: [makeCode({ id: "c-1", name: "设计部", template: null, params: {} })],
+    });
+
+    expect(await screen.findByText("设计部 张三")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("tab", { name: "配置模板" }));
+    expect(await screen.findByText("Magpie 线路")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "批量应用" }));
+    const dialog = await screen.findByRole("dialog", { name: "批量应用模板" });
+
+    expect(within(dialog).getByText("选择授权码或成员账号")).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole("checkbox", { name: "选择成员 设计部 张三" }));
+    fireEvent.click(within(dialog).getByRole("checkbox", { name: "选择授权码 设计部" }));
+
+    const inputs = within(dialog).getAllByLabelText("API Key");
+    expect(inputs).toHaveLength(2);
+    fireEvent.change(inputs[0]!, { target: { value: "sk-member" } });
+    fireEvent.change(inputs[1]!, { target: { value: "sk-guest" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "应用模板" }));
+
+    await waitFor(() => {
+      const post = requests.find(
+        (request) =>
+          request.method === "POST" && request.path === "/api/token-api/templates/t-1/apply",
+      );
+      expect(post?.body).toEqual({
+        items: [
+          { codeId: "m-1", params: { apiKey: "sk-member" } },
+          { codeId: "c-1", params: { apiKey: "sk-guest" } },
+        ],
+      });
+    });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(toast.success).toHaveBeenCalled();
   });
 });

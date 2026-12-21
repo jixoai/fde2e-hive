@@ -234,6 +234,7 @@ hive mail      admin health|reconcile|retry-jobs
 
 hive token-api templates list|get|create|update|delete|apply
 hive token-api codes list|get|create|update|revoke|restore|reveal|delete|detach-template
+hive token-api members list|get|create|update|revoke|restore|delete|devices-delete
 hive token-api devices delete
 hive token-api usage --api-key <key>
 hive token-api me --api-key <key>
@@ -498,14 +499,17 @@ hive skills network
 
 | scope | 覆盖 |
 |---|---|
-| `tokenapi:read` | templates/codes 读取、`usage`、`me` |
-| `tokenapi:write` | templates create/update/delete/apply、codes create/update/revoke/restore/delete/detach-template、devices delete |
+| `tokenapi:read` | templates/codes/members 读取、`usage`、`me` |
+| `tokenapi:write` | templates create/update/delete/apply、codes create/update/revoke/restore/delete/detach-template、members create/update/revoke/restore/delete/devices-delete、devices delete |
 | `tokenapi:reveal` | `codes reveal`（查看授权码明文；授权码可随时再次查看） |
 
 ```bash
 hive token-api templates list
 hive token-api codes create --name "设计部 Mac" --max-devices 3
 hive token-api codes reveal <id>           # 需要 tokenapi:reveal；可随时再次查看
+hive token-api members create --username alice --max-devices 3
+hive token-api members list                # 只列 kind=member 的成员 access
+hive token-api members revoke <id> --yes   # 在线成员设备收到 revoked 并断开
 hive token-api usage --api-key <magpie-key> --period 7d
 hive token-api me --api-key <magpie-key>   # 官方 /v1/magpie/me 服务信息（模型/额度/用量）
 ```
@@ -513,6 +517,8 @@ hive token-api me --api-key <magpie-key>   # 官方 /v1/magpie/me 服务信息�
 - 授权码不是一次性凭据：创建响应与 `codes reveal` 都会返回完整明文，每次 reveal 写入审计。
 - `codes reveal` 的 API 令牌必须带 `tokenapi:reveal`；仅有 `tokenapi:read` 或 `tokenapi:write` 会被服务端 403 拒绝。
 - `hive token-api me` / `usage` 需要 `--api-key`（Magpie 网关 API Key）；`--period` 支持 `24h/7d/30d/all` 等。
+- 成员账号直接用 Hive 账号密码登录：桌面客户端调用公开的 `POST /api/token-api/member/login` 换取 30 天 `hm_` 设备令牌，再以 `memberToken` 连接 WebSocket；CLI 不提供该登录命令（不得代持成员密码），成员管理走 `members` 子命令。
+- 成员 access 与授权码共用模板/席位/WS/用量底座：`templates apply --items` 的 `codeId` 同时接受授权码 id 与成员 access id；成员行不支持 `codes reveal`（返回 400）。
 
 ### 确认门（--yes）
 

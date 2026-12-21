@@ -43,6 +43,9 @@ var publicAPIPaths = map[string]bool{
 	// The marketing contact form is anonymous by contract (IP rate limited and
 	// validated; the admin surface behind it stays capability-gated).
 	"/api/contact": true,
+	// Member Token API login is anonymous by contract: members authenticate with
+	// their Hive username/password and device identity (rate limited, audited).
+	"/api/token-api/member/login": true,
 }
 
 // routePatterns matches concrete request paths against huma patterns, where a

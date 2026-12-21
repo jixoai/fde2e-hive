@@ -27,6 +27,7 @@ func newTokenAPICommand(a *App) *cobra.Command {
 	command.AddCommand(
 		newTokenAPITemplatesCommand(a),
 		newTokenAPICodesCommand(a),
+		newTokenAPIMembersCommand(a),
 		newTokenAPIDevicesCommand(a),
 		newTokenAPIUsageCommand(a),
 		newTokenAPIMeCommand(a),

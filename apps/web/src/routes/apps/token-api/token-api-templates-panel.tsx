@@ -30,6 +30,7 @@ import { TokenApiApplyDialog } from "./token-api-apply-dialog";
 import {
   useDeleteTokenApiTemplate,
   useTokenApiCodes,
+  useTokenApiMembers,
   useTokenApiTemplates,
 } from "./token-api-hooks";
 import { isTokenApiForbidden, TokenApiCardsSkeleton, TokenApiPanelError, TokenApiPermissionDenied } from "./token-api-states";
@@ -118,6 +119,7 @@ export function TokenApiTemplatesPanel({
 }) {
   const templatesQuery = useTokenApiTemplates();
   const codesQuery = useTokenApiCodes();
+  const membersQuery = useTokenApiMembers();
   const remove = useDeleteTokenApiTemplate();
 
   const [editing, setEditing] = useState<TokenAPITemplate | null>(null);
@@ -126,6 +128,7 @@ export function TokenApiTemplatesPanel({
 
   const items = templatesQuery.data?.items ?? [];
   const codes = codesQuery.data?.items ?? [];
+  const members = membersQuery.data?.items ?? [];
 
   let content: ReactNode;
   if (templatesQuery.isPending && items.length === 0) {
@@ -167,6 +170,7 @@ export function TokenApiTemplatesPanel({
             onClick={() => {
               void templatesQuery.refetch();
               void codesQuery.refetch();
+              void membersQuery.refetch();
             }}
             disabled={templatesQuery.isFetching}
           >
@@ -215,7 +219,7 @@ export function TokenApiTemplatesPanel({
             if (!next) setApplyTarget(null);
           }}
           templates={items}
-          codes={codes}
+          codes={[...members, ...codes]}
           initialTemplateId={applyTarget.id}
           initialCodeIds={[]}
         />

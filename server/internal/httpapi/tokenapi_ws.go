@@ -54,14 +54,15 @@ type tokenAPIWSServerError struct {
 }
 
 type tokenAPIWSSession struct {
-	codeID     string
-	accountID  string
-	deviceID   string
-	conn       *websocket.Conn
-	send       chan []byte
-	closeReq   chan tokenAPIWSCloseRequest
-	closeOnce  sync.Once
-	writerDone chan struct{}
+	codeID          string
+	accountID       string
+	memberAccountID string
+	deviceID        string
+	conn            *websocket.Conn
+	send            chan []byte
+	closeReq        chan tokenAPIWSCloseRequest
+	closeOnce       sync.Once
+	writerDone      chan struct{}
 
 	// Usage subscription state. A session may have at most one active
 	// subscription (a newer usage.subscribe replaces it); stop/wake are nil
@@ -274,13 +275,15 @@ func (h *tokenAPIHub) closeCode(codeID, reason string) {
 }
 
 // closeAccount terminates every WebSocket session owned by accountID (used
-// when the account is banned). It sends an error frame before closing.
+// when the account is banned). It matches both the workspace owner account
+// and a member account enabled under a workspace. It sends an error frame
+// before closing.
 func (h *tokenAPIHub) closeAccount(accountID, message string) {
 	h.mu.Lock()
 	var sessions []*tokenAPIWSSession
 	for _, set := range h.byCode {
 		for s := range set {
-			if s.accountID == accountID {
+			if s.accountID == accountID || s.memberAccountID == accountID {
 				sessions = append(sessions, s)
 			}
 		}
@@ -390,7 +393,15 @@ type tokenAPIWSDeviceRef struct {
 	AppVersion string `json:"appVersion"`
 }
 
+type tokenAPIWSMemberRef struct {
+	AccountID   string `json:"accountId"`
+	Username    string `json:"username"`
+	DisplayName string `json:"displayName"`
+}
+
 type tokenAPIWSWelcomeData struct {
+	Kind     string               `json:"kind" enum:"guest,member"`
+	Member   *tokenAPIWSMemberRef `json:"member,omitempty"`
 	Code     tokenAPIWSCodeRef    `json:"code"`
 	Device   tokenAPIWSDeviceRef  `json:"device"`
 	Seats    tokenAPISeatsPayload `json:"seats"`
@@ -402,6 +413,7 @@ type tokenAPIWSClientMessage struct {
 	Type         string          `json:"type"`
 	ID           string          `json:"id,omitempty"`
 	Code         string          `json:"code,omitempty"`
+	MemberToken  string          `json:"memberToken,omitempty"`
 	DeviceID     string          `json:"deviceId,omitempty"`
 	DeviceSecret string          `json:"deviceSecret,omitempty"`
 	Name         string          `json:"name,omitempty"`
@@ -482,10 +494,16 @@ func (a *api) tokenAPIWebSocket(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	code := tokenAPINormalizeCode(hello.Code)
+	memberToken := strings.TrimSpace(hello.MemberToken)
 	deviceID := strings.TrimSpace(hello.DeviceID)
 	deviceSecret := hello.DeviceSecret
-	if !tokenAPICodePattern.MatchString(code) {
+	useMember := code == "" && memberToken != ""
+	if !useMember && !tokenAPICodePattern.MatchString(code) {
 		writeWSFatal(conn, "invalid_code", "授权码格式不正确（应为 TK-XXXX-XXXX-XXXX-XXXX）", websocket.StatusPolicyViolation, "invalid code")
+		return
+	}
+	if useMember && (len(memberToken) < 16 || len(memberToken) > 128) {
+		writeWSFatal(conn, "invalid_member_token", "成员令牌缺失或不合法", websocket.StatusPolicyViolation, "invalid member token")
 		return
 	}
 	if !tokenAPIDeviceIDPattern.MatchString(deviceID) {
@@ -500,17 +518,29 @@ func (a *api) tokenAPIWebSocket(w http.ResponseWriter, r *http.Request) {
 	platform := tokenAPITruncateRunes(tokenAPICleanText(hello.Platform, 32), 32)
 	appVersion := tokenAPITruncateRunes(tokenAPICleanText(hello.AppVersion, 64), 64)
 
-	codeID, accountID, _, wsErr := a.tokenAPILookupCodeForWS(r.Context(), code)
-	if wsErr != nil {
-		writeWSFatal(conn, wsErr.Code, wsErr.Message, websocket.StatusPolicyViolation, wsErr.Code)
-		return
-	}
-	if wsErr := a.tokenAPIBindDevice(r.Context(), codeID, deviceID, deviceSecret, name, platform, appVersion); wsErr != nil {
-		writeWSFatal(conn, wsErr.Code, wsErr.Message, websocket.StatusPolicyViolation, wsErr.Code)
-		return
+	var codeID, accountID, memberAccountID string
+	if useMember {
+		var wsErr *tokenAPIWSError
+		codeID, accountID, memberAccountID, wsErr = a.tokenAPIWSBindMemberSession(r.Context(), memberToken, deviceID, deviceSecret, name, platform, appVersion)
+		if wsErr != nil {
+			writeWSFatal(conn, wsErr.Code, wsErr.Message, websocket.StatusPolicyViolation, wsErr.Code)
+			return
+		}
+	} else {
+		var wsErr *tokenAPIWSError
+		codeID, accountID, _, wsErr = a.tokenAPILookupCodeForWS(r.Context(), code)
+		if wsErr != nil {
+			writeWSFatal(conn, wsErr.Code, wsErr.Message, websocket.StatusPolicyViolation, wsErr.Code)
+			return
+		}
+		if wsErr := a.tokenAPIBindDevice(r.Context(), codeID, deviceID, deviceSecret, name, platform, appVersion); wsErr != nil {
+			writeWSFatal(conn, wsErr.Code, wsErr.Message, websocket.StatusPolicyViolation, wsErr.Code)
+			return
+		}
 	}
 
 	sess := newTokenAPIWSSession(codeID, accountID, deviceID, conn)
+	sess.memberAccountID = memberAccountID
 	go sess.writeLoop()
 
 	row, loadErr := a.tokenAPILoadCodeByID(r.Context(), codeID)
@@ -547,15 +577,30 @@ func (a *api) tokenAPIWebSocket(w http.ResponseWriter, r *http.Request) {
 		}
 		seats.Devices[i] = d
 	}
+	welcomeData := tokenAPIWSWelcomeData{
+		Kind:     row.Kind,
+		Code:     tokenAPIWSCodeRef{ID: row.ID, Name: row.Name},
+		Device:   tokenAPIWSDeviceRef{DeviceID: deviceID, Name: name, Platform: platform, AppVersion: appVersion},
+		Seats:    seats,
+		Config:   config,
+		Template: templateRef,
+	}
+	if row.Kind == "member" && row.MemberAccountID != nil {
+		username := ""
+		if row.MemberUsername != nil {
+			username = *row.MemberUsername
+		}
+		displayName := ""
+		if row.MemberDisplayName != nil {
+			displayName = *row.MemberDisplayName
+		}
+		welcomeData.Member = &tokenAPIWSMemberRef{
+			AccountID: *row.MemberAccountID, Username: username, DisplayName: displayName,
+		}
+	}
 	welcome := map[string]any{
 		"type": "welcome",
-		"data": tokenAPIWSWelcomeData{
-			Code:     tokenAPIWSCodeRef{ID: row.ID, Name: row.Name},
-			Device:   tokenAPIWSDeviceRef{DeviceID: deviceID, Name: name, Platform: platform, AppVersion: appVersion},
-			Seats:    seats,
-			Config:   config,
-			Template: templateRef,
-		},
+		"data": welcomeData,
 	}
 	if !sess.enqueue(mustJSON(welcome)) {
 		sess.closeWith(websocket.StatusPolicyViolation, "slow consumer", nil)
@@ -627,13 +672,15 @@ func writeWSFatal(conn *websocket.Conn, code, message string, closeCode websocke
 }
 
 // tokenAPILookupCodeForWS resolves an authorization code hash to its row
-// identity; invalid and revoked codes get distinct readable errors.
+// identity; invalid and revoked codes get distinct readable errors. Only
+// guest rows match: member rows keep an internal random code hash that is
+// never revealed and must connect through memberToken.
 func (a *api) tokenAPILookupCodeForWS(ctx context.Context, code string) (id, accountID, name string, wsErr *tokenAPIWSError) {
 	var status, accountStatus string
 	err := a.pool.QueryRow(ctx, `
 SELECT c.id::text, c.account_id::text, c.name, c.status, a.status
 FROM token_api_codes c JOIN accounts a ON a.id = c.account_id
-WHERE c.code_hash = $1::text`, tokenAPICodeHash(code)).Scan(&id, &accountID, &name, &status, &accountStatus)
+WHERE c.code_hash = $1::text AND c.kind = 'guest'`, tokenAPICodeHash(code)).Scan(&id, &accountID, &name, &status, &accountStatus)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", "", "", &tokenAPIWSError{Code: "invalid_code", Message: "授权码无效：请检查是否输入完整或联系管理员"}
 	}
@@ -726,6 +773,88 @@ WHERE code_id = $1::text::uuid AND device_id = $2::text`,
 		return &tokenAPIWSError{Code: "internal", Message: "服务端绑定设备失败"}
 	}
 	return nil
+}
+
+// tokenAPIWSBindMemberSession authenticates a member WebSocket hello by the
+// device token issued from POST /api/token-api/member/login. The device was
+// already bound at login: this path verifies (never creates) the seat and
+// requires the device secret to match.
+func (a *api) tokenAPIWSBindMemberSession(ctx context.Context, memberToken, deviceID, deviceSecret, name, platform, appVersion string) (codeID, accountID, memberAccountID string, wsErr *tokenAPIWSError) {
+	tx, err := a.pool.Begin(ctx)
+	if err != nil {
+		a.logger.Error("token-api: ws begin member tx failed", "error", err)
+		return "", "", "", &tokenAPIWSError{Code: "internal", Message: "服务端校验成员令牌失败"}
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	var tokenID, tokenDeviceID string
+	var expiresAt time.Time
+	var kind, codeStatus, ownerStatus, memberStatus string
+	err = tx.QueryRow(ctx, `
+SELECT t.id::text, t.device_id, t.expires_at, c.id::text, c.kind, c.status, c.account_id::text,
+       c.member_account_id::text, a.status, m.status
+FROM token_api_member_tokens t
+JOIN token_api_codes c ON c.id = t.access_id
+JOIN accounts a ON a.id = c.account_id
+JOIN accounts m ON m.id = c.member_account_id
+WHERE t.token_hash = $1::text FOR UPDATE OF t`, tokenAPIMemberTokenHash(memberToken)).Scan(
+		&tokenID, &tokenDeviceID, &expiresAt, &codeID, &kind, &codeStatus, &accountID,
+		&memberAccountID, &ownerStatus, &memberStatus)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", "", "", &tokenAPIWSError{Code: "invalid_member_token", Message: "成员令牌无效：请重新使用账号密码登录"}
+	}
+	if err != nil {
+		a.logger.Error("token-api: ws lookup member token failed", "error", err)
+		return "", "", "", &tokenAPIWSError{Code: "internal", Message: "服务端校验成员令牌失败"}
+	}
+	if ownerStatus != "active" || memberStatus != "active" {
+		return "", "", "", &tokenAPIWSError{Code: "account_banned", Message: "账号已被封禁：请联系管理员"}
+	}
+	if kind != "member" || codeStatus == "revoked" {
+		return "", "", "", &tokenAPIWSError{Code: "member_revoked", Message: "成员 Token API 访问已注销：请联系管理员恢复"}
+	}
+	if codeStatus != "active" {
+		return "", "", "", &tokenAPIWSError{Code: "member_revoked", Message: "成员 Token API 访问不可用：请联系管理员"}
+	}
+	if !expiresAt.After(time.Now()) {
+		return "", "", "", &tokenAPIWSError{Code: "invalid_member_token", Message: "成员令牌已过期：请重新使用账号密码登录"}
+	}
+	if tokenDeviceID != deviceID {
+		return "", "", "", &tokenAPIWSError{Code: "invalid_member_token", Message: "设备与成员令牌不匹配：请重新登录"}
+	}
+	digest := hashSecret(deviceSecret)
+	var stored string
+	err = tx.QueryRow(ctx, `
+SELECT secret_hash FROM token_api_devices
+WHERE code_id = $1::text::uuid AND device_id = $2::text`, codeID, deviceID).Scan(&stored)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", "", "", &tokenAPIWSError{Code: "invalid_device_secret", Message: "设备未绑定或已解绑：请重新使用账号密码登录"}
+	}
+	if err != nil {
+		a.logger.Error("token-api: ws load member device failed", "error", err)
+		return "", "", "", &tokenAPIWSError{Code: "internal", Message: "服务端读取设备失败"}
+	}
+	if !constantTimeEqual(stored, digest) {
+		return "", "", "", &tokenAPIWSError{Code: "invalid_device_secret", Message: "设备凭据不匹配：请检查设备身份或联系管理员解绑后重试"}
+	}
+	if _, err := tx.Exec(ctx, `
+UPDATE token_api_devices
+SET name = $3, platform = $4, app_version = $5, last_seen_at = now(), updated_at = now()
+WHERE code_id = $1::text::uuid AND device_id = $2::text`,
+		codeID, deviceID, name, platform, appVersion); err != nil {
+		a.logger.Error("token-api: ws update member device failed", "error", err)
+		return "", "", "", &tokenAPIWSError{Code: "internal", Message: "服务端更新设备失败"}
+	}
+	if _, err := tx.Exec(ctx, `
+UPDATE token_api_member_tokens SET last_used_at = now() WHERE id = $1::text::uuid`, tokenID); err != nil {
+		a.logger.Error("token-api: ws touch member token failed", "error", err)
+		return "", "", "", &tokenAPIWSError{Code: "internal", Message: "服务端更新成员令牌失败"}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		a.logger.Error("token-api: ws commit member bind failed", "error", err)
+		return "", "", "", &tokenAPIWSError{Code: "internal", Message: "服务端校验成员令牌失败"}
+	}
+	return codeID, accountID, memberAccountID, nil
 }
 
 func (a *api) tokenAPITouchDevice(ctx context.Context, codeID, deviceID string) {
@@ -958,7 +1087,7 @@ var tokenAPIUsageParamKeys = map[string]struct{}{
 func (a *api) tokenAPILoadCodeByID(ctx context.Context, id string) (tokenAPICodeRow, error) {
 	row, err := tokenAPIScanCode(a.pool.QueryRow(ctx, `
 SELECT `+tokenAPICodeColumns+`
-FROM token_api_codes c LEFT JOIN token_api_templates t ON t.id = c.template_id
+`+tokenAPICodeFrom+`
 WHERE c.id = $1::text::uuid`, id), false)
 	return row, err
 }

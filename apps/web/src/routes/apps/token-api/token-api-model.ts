@@ -1,5 +1,10 @@
-// FDE2E Hive web —— Token API 纯函数与默认值（模板占位符识别 / 参数元数据 / 批量应用表单）
-import type { TokenAPICode, TokenAPITemplate, TokenAPITemplateParam } from "@/lib/api";
+// FDE2E Hive web —— Token API 纯函数与默认值（模板占位符识别 / 参数元数据 / 批量应用表单 / 主体辅助）
+import type {
+  TokenAPICode,
+  TokenAPICodeKind,
+  TokenAPITemplate,
+  TokenAPITemplateParam,
+} from "@/lib/api";
 
 /** 与后端 tokenAPIParamPattern 一致：{{ key }} 内的参数名。 */
 const TEMPLATE_PARAM_PATTERN = /\{\{\s*([A-Za-z_][A-Za-z0-9_.-]*)\s*\}\}/g;
@@ -127,4 +132,100 @@ export function applyInputPlaceholder(
     if (existing) return existing;
   }
   return param.placeholder || undefined;
+}
+
+// —— 授权主体（访客授权码 / 企业成员账号）辅助 ——
+
+export type TokenApiTab = "members" | "codes" | "templates";
+
+/** 兼容旧响应：缺省 kind 视为 guest。 */
+export function tokenApiSubjectKind(subject: TokenAPICode): TokenAPICodeKind {
+  return subject.kind === "member" ? "member" : "guest";
+}
+
+export function tokenApiSubjectIsMember(subject: TokenAPICode): boolean {
+  return tokenApiSubjectKind(subject) === "member";
+}
+
+/** 卡片主标题：成员优先启用名称，其次 Hive 显示名/用户名；访客为授权码名称。 */
+export function tokenApiSubjectTitle(subject: TokenAPICode): string {
+  if (tokenApiSubjectIsMember(subject) && subject.member) {
+    return subject.name || subject.member.displayName || subject.member.username;
+  }
+  return subject.name;
+}
+
+/** 成员用户名（访客返回 null）。 */
+export function tokenApiSubjectUsername(subject: TokenAPICode): string | null {
+  return tokenApiSubjectIsMember(subject) && subject.member ? subject.member.username : null;
+}
+
+/** 列表/弹窗里替代掩码授权码的副标识：成员为 @username，访客为 codeMasked。 */
+export function tokenApiSubjectSecondary(subject: TokenAPICode): string {
+  const username = tokenApiSubjectUsername(subject);
+  if (username) return `@${username}`;
+  return subject.codeMasked;
+}
+
+/** 成员显示名（访客返回 null）。 */
+export function tokenApiSubjectDisplayName(subject: TokenAPICode): string | null {
+  return tokenApiSubjectIsMember(subject) && subject.member
+    ? subject.member.displayName || subject.member.username
+    : null;
+}
+
+export function tokenApiKindNoun(kind: TokenAPICodeKind): string {
+  return kind === "member" ? "成员账号" : "授权码";
+}
+
+export const MEMBER_DEFAULT_MAX_DEVICES = 3;
+
+export type MemberFormField = "username" | "name" | "maxDevices";
+
+export function validateMemberCreateForm(
+  username: string,
+  name: string,
+  maxDevicesRaw: string,
+): {
+  errors: Partial<Record<MemberFormField, string>>;
+  username: string;
+  name: string;
+  maxDevices: number;
+} {
+  const errors: Partial<Record<MemberFormField, string>> = {};
+  const trimmedUsername = username.trim();
+  if (trimmedUsername.length < 1) {
+    errors.username = "请输入成员用户名";
+  } else if (trimmedUsername.length > 64 || /\s/.test(trimmedUsername)) {
+    errors.username = "用户名须为 1–64 个字符且不含空格";
+  }
+  const trimmedName = name.trim();
+  if (trimmedName.length > 64) {
+    errors.name = "名称不能超过 64 个字符";
+  }
+  const parsed = Number(maxDevicesRaw.trim());
+  if (maxDevicesRaw.trim() === "" || !Number.isInteger(parsed) || parsed < 1 || parsed > 100) {
+    errors.maxDevices = "设备席位上限须为 1–100 的整数";
+  }
+  return { errors, username: trimmedUsername, name: trimmedName, maxDevices: parsed };
+}
+
+export function validateMemberEditForm(
+  name: string,
+  maxDevicesRaw: string,
+): {
+  errors: Partial<Record<MemberFormField, string>>;
+  name: string;
+  maxDevices: number;
+} {
+  const errors: Partial<Record<MemberFormField, string>> = {};
+  const trimmedName = name.trim();
+  if (trimmedName.length < 1 || trimmedName.length > 64) {
+    errors.name = "名称须为 1–64 个字符";
+  }
+  const parsed = Number(maxDevicesRaw.trim());
+  if (maxDevicesRaw.trim() === "" || !Number.isInteger(parsed) || parsed < 1 || parsed > 100) {
+    errors.maxDevices = "设备席位上限须为 1–100 的整数";
+  }
+  return { errors, name: trimmedName, maxDevices: parsed };
 }
