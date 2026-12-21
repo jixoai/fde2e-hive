@@ -1,4 +1,4 @@
--- 0030_model_manager.sql — 独立模型管理（change hive-model-manager）
+-- 0031_model_manager.sql — 独立模型管理（change hive-model-manager）
 --
 -- 归属：FDE2E Hive 模型控制面（app 无关，schema 对齐 Keel v2 模型文档）。
 --   * model_profiles：账号级 shared 模型配置档与绑定单设备的 device 私有副本；
