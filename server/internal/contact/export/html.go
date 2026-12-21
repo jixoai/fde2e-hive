@@ -226,7 +226,6 @@ body{margin:0;background-color:var(--background);color:var(--foreground);font-fa
 .stat-label{font-size:12px;color:var(--muted-foreground)}
 .masonry{columns:3 320px;column-gap:16px;column-fill:balance}
 .card{display:inline-block;width:100%;margin:0 0 16px;padding:18px 18px 15px;vertical-align:top;break-inside:avoid;overflow-wrap:anywhere}
-.card>*+*{margin-top:12px}
 .card-top{display:flex;align-items:center;justify-content:space-between;gap:8px}
 .badges{display:flex;gap:6px;flex-wrap:wrap}
 .badge{display:inline-flex;align-items:center;padding:2px 10px;border-radius:999px;font-size:12px;font-weight:600;background:var(--secondary);color:var(--muted-foreground);white-space:nowrap;line-height:1.55}
@@ -249,6 +248,7 @@ body{margin:0;background-color:var(--background);color:var(--foreground);font-fa
 .pain-task{font-weight:600}
 .pain-meta{font-size:11.5px;color:var(--muted-foreground)}
 .muted{margin:0;color:var(--muted-foreground);font-size:13px}
+.card>*+*{margin-top:12px}
 .card-foot{display:flex;align-items:center;justify-content:space-between;gap:8px;color:var(--muted-foreground);font-size:11.5px}
 .card-foot code{font-family:"Geist Mono Variable",ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11px;color:var(--muted-foreground)}
 .empty{padding:40px 24px;text-align:center;color:var(--muted-foreground)}
