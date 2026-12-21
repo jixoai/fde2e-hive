@@ -6,7 +6,7 @@ import (
 )
 
 func TestSanitizeHTMLRemovesActiveContent(t *testing.T) {
-	src := `<div onclick="alert(1)" style="color:red">
+	src := `<div onclick="alert(1)" style="color:red;background:url(https://evil/x)">
 		<script>alert(2)</script>
 		<style>body{display:none}</style>
 		<p>Hello <b>world</b><img src="https://tracker.example/p.gif" alt="x" onerror="alert(3)"></p>
@@ -16,10 +16,13 @@ func TestSanitizeHTMLRemovesActiveContent(t *testing.T) {
 	</div>`
 	result := SanitizeHTML(src, nil, SanitizeOptions{})
 	html := result.HTML
-	for _, banned := range []string{"<script", "alert(", "onclick", "onerror", "<style", "<iframe", "javascript:", "style="} {
+	for _, banned := range []string{"<script", "alert(", "onclick", "onerror", "<style", "<iframe", "javascript:", "url("} {
 		if strings.Contains(strings.ToLower(html), strings.ToLower(banned)) {
 			t.Errorf("sanitized HTML still contains %q: %s", banned, html)
 		}
+	}
+	if !strings.Contains(html, `style="color: red"`) {
+		t.Errorf("safe inline style was lost: %s", html)
 	}
 	if !strings.Contains(html, "<b>world</b>") {
 		t.Errorf("safe formatting was lost: %s", html)
@@ -84,5 +87,74 @@ func TestSanitizeHTMLDropsMalformedInput(t *testing.T) {
 		if strings.Contains(got.HTML, "\x00") {
 			t.Errorf("NUL survived: %q", got.HTML)
 		}
+	}
+}
+
+func TestSanitizeInlineStyleAllowlist(t *testing.T) {
+	src := `<p style="color:#141414; background:url(https://evil/x); font-family:'Segoe UI', Arial; position:fixed; --x:1; width:expression(alert(1)); margin:0 auto;">x</p>`
+	result := SanitizeHTML(src, nil, SanitizeOptions{})
+	html := result.HTML
+	for _, banned := range []string{"url(", "position", "--x", "expression"} {
+		if strings.Contains(strings.ToLower(html), banned) {
+			t.Errorf("dangerous style survived %q: %s", banned, html)
+		}
+	}
+	for _, want := range []string{"color: #141414", "font-family: &#39;Segoe UI&#39;, Arial", "margin: 0 auto"} {
+		if !strings.Contains(html, want) {
+			t.Errorf("safe declaration %q lost: %s", want, html)
+		}
+	}
+}
+
+func TestSanitizeInlineSVGKeepsPresentationDropsActive(t *testing.T) {
+	safe := `<div><svg width="40" height="40" viewBox="0 0 100 100" xmlns="http://www.w3.org/2000/svg">
+	  <path fill="#202020" d="M1 2L3 4" fill-rule="evenodd"/>
+	</svg></div>`
+	result := SanitizeHTML(safe, nil, SanitizeOptions{})
+	html := result.HTML
+	if !strings.Contains(html, `<svg`) || !strings.Contains(html, `viewBox="0 0 100 100"`) {
+		t.Errorf("inline SVG was dropped: %s", html)
+	}
+	if !strings.Contains(html, `<path fill="#202020" d="M1 2L3 4"`) {
+		t.Errorf("SVG path lost: %s", html)
+	}
+
+	active := `<div><svg width="40" height="40" viewBox="0 0 100 100">
+	  <path fill="#202020" d="M1 2L3 4"/>
+	  <script>alert(2)</script>
+	  <a href="https://evil"><text>bad</text></a>
+	  <foreignObject><div>evil</div></foreignObject>
+	  <use href="https://evil/s.svg#x"/>
+	</svg></div>`
+	activeHTML := SanitizeHTML(active, nil, SanitizeOptions{}).HTML
+	for _, banned := range []string{"<script", "alert(", "<foreignObject", "<foreignobject", "<use", "https://evil", "<a "} {
+		if strings.Contains(activeHTML, banned) {
+			t.Errorf("active SVG content survived %q: %s", banned, activeHTML)
+		}
+	}
+	if !strings.Contains(activeHTML, `<path fill="#202020" d="M1 2L3 4"`) {
+		t.Errorf("safe path was dropped with the active children: %s", activeHTML)
+	}
+
+	// A script attribute invalidates the whole SVG element.
+	attrs := SanitizeHTML(`<svg onload="alert(1)"><path d="M1 2"/></svg>`, nil, SanitizeOptions{}).HTML
+	if strings.Contains(attrs, "<svg") || strings.Contains(attrs, "alert(") {
+		t.Errorf("SVG with event attribute survived: %s", attrs)
+	}
+}
+
+func TestSanitizeDropsHiddenTrackingPixel(t *testing.T) {
+	src := `<p>hi</p><img alt="" src="https://track.example/p.gif" style="display: none; width: 1px; height: 1px;">`
+	result := SanitizeHTML(src, nil, SanitizeOptions{})
+	if strings.Contains(result.HTML, "track.example") {
+		t.Errorf("tracking pixel survived: %s", result.HTML)
+	}
+	if result.BlockedImages != 0 {
+		t.Errorf("BlockedImages = %d, want 0 for a hidden tracking pixel", result.BlockedImages)
+	}
+	// Visible remote image still requires opt-in and is counted.
+	visible := SanitizeHTML(`<img src="https://cdn.example/logo.png" width="100" height="40">`, nil, SanitizeOptions{})
+	if visible.BlockedImages != 1 {
+		t.Errorf("visible remote image BlockedImages = %d, want 1", visible.BlockedImages)
 	}
 }
