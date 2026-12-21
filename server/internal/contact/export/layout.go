@@ -230,6 +230,7 @@ func (r *renderer) buildLeadBlocks(lead Lead, m cardMetrics) []block {
 		well := block{height: wellH}
 		well.ops = append(well.ops,
 			op{kind: opRoundRect, x: 0, y: 0, w: inner, h: wellH, r: 2.2, col: t.Popover},
+			op{kind: opRect, x: 2.4, y: 0.35, w: inner - 4.8, h: 0.35, col: t.Rim},
 			op{kind: opText, x: wellPad, ty: wellPad, text: labelText},
 			op{kind: opText, x: wellPad, ty: wellPad + labelText.Height + 0.8, text: msg},
 		)
@@ -400,6 +401,7 @@ func (r *renderer) labeledWell(label, body string, width float64, m cardMetrics)
 	height := wellPad + lab.Height + 0.7 + txt.Height + wellPad
 	blk := block{height: height, ops: []op{
 		{kind: opRoundRect, x: 0, y: 0, w: width, h: height, r: 2.2, col: r.theme.Popover},
+		{kind: opRect, x: 2.4, y: 0.35, w: width - 4.8, h: 0.35, col: r.theme.Rim},
 		{kind: opText, x: wellPad, ty: wellPad, text: lab},
 		{kind: opText, x: wellPad, ty: wellPad + lab.Height + 0.7, text: txt},
 	}}

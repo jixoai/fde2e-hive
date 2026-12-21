@@ -95,9 +95,8 @@ func RenderPNG(d Document) ([]byte, error) {
 	footLeft := r.text("FDE2E Hive · 联系线索导出 · "+GeneratedAt(d.Now), contentW*0.7, 9, false, t.Subtle, canvas.Left)
 	footRight := r.text(fmt.Sprintf("共 %d 条 · %s", d.Summary.Total, d.Filter.Describe()), contentW*0.3, 9, false, t.Subtle, canvas.Right)
 	ops = append(ops,
-		op{kind: opLine, x: pad, y: footerY, w: contentW, col: t.Edge, sw: 0.25},
 		op{kind: opText, x: pad, ty: footerY + 2.4, text: footLeft},
-		op{kind: opText, x: pageW - pad - footRight.Width, ty: footerY + 2.4, text: footRight},
+		op{kind: opText, x: pageW - pad - contentW*0.3, ty: footerY + 2.4, text: footRight},
 	)
 
 	// --- Raster geometry. ---

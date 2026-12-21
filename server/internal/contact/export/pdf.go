@@ -76,7 +76,7 @@ func RenderPDF(d Document) ([]byte, error) {
 		blocks := r.buildLeadBlocks(lead, cardM)
 		flow := &flowDoc{blocks: blocks}
 		contentH := flow.totalHeight()
-		cardH := contentH + 2*cardM.padding + 4.4 // footer padding already inside content
+		cardH := contentH + 2*cardM.padding
 		// Keep a card whole when it fits a page; very tall single cards still get
 		// placed on a fresh page (clipped at page bottom only when taller than a
 		// full page, which the 2000-rune openA cap keeps rare).
@@ -110,7 +110,6 @@ func RenderPDF(d Document) ([]byte, error) {
 		footerLeft := r.text("FDE2E Hive · 联系线索导出 · "+GeneratedAt(d.Now), footerLeftW, 7.8, false, t.Secondary, canvas.Left)
 		footerRight := r.text(fmt.Sprintf("第 %d / %d 页", i+1, totalPages), footerRightW, 7.8, false, t.Secondary, canvas.Right)
 		appendOps(pg, []op{
-			{kind: opLine, x: pdfMargin, y: pdfPageH - 12.5, w: contentW, col: t.Edge, sw: 0.2},
 			{kind: opText, x: pdfMargin, ty: pdfPageH - 10.8, text: footerLeft},
 			{kind: opText, x: pdfPageW - pdfMargin - footerRightW, ty: pdfPageH - 10.8, text: footerRight},
 		})
