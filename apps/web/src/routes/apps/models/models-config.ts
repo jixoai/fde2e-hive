@@ -121,15 +121,38 @@ function firstProvider(config: ModelsProfileConfig | undefined): Record<string, 
   return (providers[0] ?? {}) as Record<string, unknown>;
 }
 
-function modelsByKind(config: ModelsProfileConfig | undefined, kind: string): string[] {
+function modelsByKind(
+  config: ModelsProfileConfig | undefined,
+  kind: string,
+  providerId: string,
+): string[] {
   const models = config?.models;
   if (!Array.isArray(models)) return [];
   const out: string[] = [];
   for (const raw of models) {
     const model = (raw ?? {}) as Record<string, unknown>;
-    if (str(model.kind) === kind && str(model.id)) out.push(str(model.id));
+    if (str(model.kind) !== kind || !str(model.id)) continue;
+    if (providerId && str(model.providerId) !== providerId) continue;
+    out.push(str(model.id));
   }
   return out;
+}
+
+function textModelsHaveImageInput(
+  config: ModelsProfileConfig | undefined,
+  providerId: string,
+): boolean {
+  const models = config?.models;
+  if (!Array.isArray(models)) return false;
+  for (const raw of models) {
+    const model = (raw ?? {}) as Record<string, unknown>;
+    if (str(model.kind) !== "text") continue;
+    if (providerId && str(model.providerId) !== providerId) continue;
+    const capabilities = (model.capabilities ?? {}) as Record<string, unknown>;
+    const input = Array.isArray(capabilities.input) ? capabilities.input : [];
+    if (input.includes("image")) return true;
+  }
+  return false;
 }
 
 function routeValue(config: ModelsProfileConfig | undefined, role: string): string {
@@ -151,29 +174,29 @@ export function modelsFormValuesFromProfile(profile: ModelsProfile | null): Mode
   if (!profile) return emptyModelsFormValues();
   const config = profile.config ?? {};
   const provider = firstProvider(config);
+  const providerId = str(provider.id);
   const wire = (provider.wire ?? {}) as Record<string, unknown>;
   const textWire = (wire.text ?? {}) as Record<string, unknown>;
   const credentialName = secretRefName(provider);
   const credentials = (config.credentials ?? {}) as Record<string, unknown>;
   const hasSecret = typeof credentials[credentialName] === "string";
-  const textModels = modelsByKind(config, "text");
-  const visionRoute = routeValue(config, "vision");
+  const textModels = modelsByKind(config, "text", providerId);
   return {
     name: profile.name ?? "",
     description: profile.description ?? "",
-    providerId: str(provider.id),
+    providerId,
     providerName: str(provider.name),
     baseUrl: str(textWire.baseUrl),
     credentialName,
     credentialValue: hasSecret ? MODELS_SECRET_MASK : "",
-    vision: visionRoute !== "" || textModels.length > 0,
+    vision: textModelsHaveImageInput(config, providerId),
     textModels: textModels.join("\n"),
-    imageModels: modelsByKind(config, "image").join("\n"),
-    videoModels: modelsByKind(config, "video").join("\n"),
-    ttsModels: modelsByKind(config, "tts").join("\n"),
-    asrModels: modelsByKind(config, "asr").join("\n"),
+    imageModels: modelsByKind(config, "image", providerId).join("\n"),
+    videoModels: modelsByKind(config, "video", providerId).join("\n"),
+    ttsModels: modelsByKind(config, "tts", providerId).join("\n"),
+    asrModels: modelsByKind(config, "asr", providerId).join("\n"),
     route_text: routeValue(config, "text"),
-    route_vision: visionRoute,
+    route_vision: routeValue(config, "vision"),
     route_image: routeValue(config, "image"),
     route_video: routeValue(config, "video"),
     route_tts: routeValue(config, "tts"),
@@ -275,7 +298,7 @@ export function buildModelsProfilePayload(
 
   const routeInputs: Array<{ role: RouteRole; value: string }> = [
     { role: "text", value: values.route_text.trim() },
-    { role: "vision", value: values.route_vision.trim() },
+    { role: "vision", value: values.vision ? values.route_vision.trim() : "" },
     { role: "image", value: values.route_image.trim() },
     { role: "video", value: values.route_video.trim() },
     { role: "tts", value: values.route_tts.trim() },
@@ -293,11 +316,15 @@ export function buildModelsProfilePayload(
 
   const editingConfig = editing?.config ?? {};
   const editingProvider = firstProvider(editingConfig) as Record<string, unknown>;
+  const editingProviderId = str(editingProvider.id);
   const editingWire = (editingProvider.wire ?? {}) as Record<string, Record<string, unknown>>;
   const editingModels = Array.isArray(editingConfig.models)
     ? (editingConfig.models as Array<Record<string, unknown>>)
     : [];
   const editingCredentials = (editingConfig.credentials ?? {}) as Record<string, string>;
+  const otherProviders = Array.isArray(editingConfig.providers)
+    ? (editingConfig.providers as unknown[]).slice(1)
+    : [];
 
   // Determine which wires this provider needs based on declared model kinds.
   const kindHasModels: Record<string, boolean> = {
@@ -360,10 +387,13 @@ export function buildModelsProfilePayload(
   if (providerName) provider.name = providerName;
   else delete provider.name;
 
-  // Preserve extra capability fields of existing models on edit.
+  // Preserve extra capability fields of existing models on edit. Only models
+  // of the edited (first) provider are matched; other providers' models are
+  // kept verbatim below.
   const existingCaps = new Map<string, Record<string, unknown>>();
   const existingExtras = new Map<string, Record<string, unknown>>();
   for (const model of editingModels) {
+    if (str(model.providerId) !== editingProviderId) continue;
     const key = `${str(model.kind)}:${str(model.id)}`;
     if (model.capabilities && typeof model.capabilities === "object") {
       existingCaps.set(key, model.capabilities as Record<string, unknown>);
@@ -391,6 +421,20 @@ export function buildModelsProfilePayload(
   for (const id of ttsModels) addModel(id, "tts", {});
   for (const id of asrModels) addModel(id, "asr", {});
 
+  // Preserve models the form does not manage: models on any other provider
+  // (multi-provider documents) and models of unmanaged kinds (realtime,
+  // decision, embedding, rerank) on the edited provider. They round-trip
+  // untouched so editing a managed field never drops or rebinds them.
+  const managedKinds = new Set(formRoles);
+  for (const model of editingModels) {
+    const onEditedProvider = str(model.providerId) === editingProviderId;
+    const kind = str(model.kind);
+    if (onEditedProvider && managedKinds.has(kind as ProviderWireRole)) continue;
+    const preserved: Record<string, unknown> = { ...model };
+    if (onEditedProvider) preserved.providerId = providerId;
+    modelList.push(preserved);
+  }
+
   const firstText = textModels[0] ?? "";
   const routeMap: Record<string, string> = {};
   for (const { role, value } of routeInputs) {
@@ -405,15 +449,21 @@ export function buildModelsProfilePayload(
   if (!routeMap.tts && ttsModels[0]) routeMap.tts = `${providerId}/${ttsModels[0]}`;
   if (!routeMap.asr && asrModels[0]) routeMap.asr = `${providerId}/${asrModels[0]}`;
   // Preserve any route roles the form does not edit (realtime/decision/embedding/rerank).
+  // The vision route is owned by the vision checkbox: unchecked means the text
+  // model is text-only and no vision route may survive.
   const editingRoutes = (editingConfig.routes ?? {}) as Record<string, string>;
   for (const [role, value] of Object.entries(editingRoutes)) {
+    if (role === "vision") continue;
     if (!(role in routeMap)) routeMap[role] = value;
   }
 
   const config: ModelsProfileConfig = {
     ...editingConfig,
     schemaVersion: 2,
-    providers: [provider as ModelsProfileConfig["providers"] extends Array<infer T> ? T : never],
+    providers: [
+      provider as ModelsProfileConfig["providers"] extends Array<infer T> ? T : never,
+      ...(otherProviders as ModelsProfileConfig["providers"] extends Array<infer T> ? T[] : never),
+    ],
     models: modelList as ModelsProfileConfig["models"],
     routes: routeMap,
   };

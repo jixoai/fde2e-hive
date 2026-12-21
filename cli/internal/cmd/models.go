@@ -261,7 +261,7 @@ func newModelsProfilesUpdateCommand(a *App) *cobra.Command {
 			if len(payload) == 0 {
 				return newUsageError("至少提供 --name / --description / --config 之一")
 			}
-			if err := a.confirmDestructive("更新模型配置档 "+args[0]+"（使用它的设备下次同步生效）", yes); err != nil {
+			if err := a.confirmDestructive("更新模型配置档 "+args[0]+"（当前使用该配置档的设备下次同步生效）", yes); err != nil {
 				return err
 			}
 			auth, err := a.requireAuth()
@@ -412,13 +412,13 @@ func newModelsDevicesListCommand(a *App) *cobra.Command {
 
 func newModelsDevicesRegisterCommand(a *App) *cobra.Command {
 	var (
-		deviceID     string
-		name         string
-		platform     string
-		appVersion   string
-		secret       string
-		secretOut    string
-		secretHash   string
+		deviceID   string
+		name       string
+		platform   string
+		appVersion string
+		secret     string
+		secretOut  string
+		secretHash string
 	)
 	command := &cobra.Command{
 		Use:   "register",

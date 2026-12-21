@@ -22707,7 +22707,7 @@
     },
     "/api/models/profiles/{id}": {
       "delete": {
-        "description": "属主删除配置档；使用该档的设备 activeProfileId 置空。机器令牌携带 deviceId 时须提交 X-Model-Device-Secret。",
+        "description": "属主删除配置档；当前使用该配置档的设备（activeProfileId 指向它）会被置空。机器令牌携带 deviceId 时须提交 X-Model-Device-Secret。",
         "operationId": "models-profiles-delete",
         "parameters": [
           {
@@ -22951,7 +22951,7 @@
         "x-hive-name": "hive models profiles get"
       },
       "put": {
-        "description": "更新配置档并递增 version；所有使用该档的设备在下次 sync 拿到新配置。credentials 省略＝保持；null＝清空全部；对象内键为 null/空串＝删除；以 • 开头的掩码值＝保持；新值＝覆盖。机器令牌携带 deviceId 时须提交 X-Model-Device-Secret。",
+        "description": "更新配置档并递增 version；当前使用该配置档的设备（activeProfileId 指向它）在下次 sync 拿到新配置。credentials 省略＝保持；null＝清空全部；对象内键为 null/空串＝删除；以 • 开头的掩码值＝保持；新值＝覆盖。机器令牌携带 deviceId 时须提交 X-Model-Device-Secret。",
         "operationId": "models-profiles-update",
         "parameters": [
           {

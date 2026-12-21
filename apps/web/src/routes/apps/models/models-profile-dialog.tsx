@@ -135,7 +135,7 @@ export function ModelsProfileDialog({
           <DialogTitle>{editing ? "编辑模型配置档" : "新建模型配置档"}</DialogTitle>
           <DialogDescription>
             {editing
-              ? "修改供应商端点、凭据或模型组合；使用该档的设备下次同步生效。"
+              ? "修改供应商端点、凭据或模型组合；当前使用该配置档的设备（activeProfileId 指向它）下次同步生效。"
               : "V1 建议只配置带视觉的文本模型，由应用侧用它经 skills 模拟图片/视频生成；图片/视频/语音模型可选填。"}
           </DialogDescription>
         </DialogHeader>

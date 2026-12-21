@@ -332,7 +332,7 @@ func registerModels(humaAPI huma.API, a *api) {
 	huma.Register(humaAPI, huma.Operation{
 		OperationID: "models-profiles-update", Method: http.MethodPut, Path: "/api/models/profiles/{id}",
 		Summary:     "更新模型配置档",
-		Description: "更新配置档并递增 version；所有使用该档的设备在下次 sync 拿到新配置。credentials 省略＝保持；null＝清空全部；对象内键为 null/空串＝删除；以 • 开头的掩码值＝保持；新值＝覆盖。机器令牌携带 deviceId 时须提交 X-Model-Device-Secret。",
+		Description: "更新配置档并递增 version；当前使用该配置档的设备（activeProfileId 指向它）在下次 sync 拿到新配置。credentials 省略＝保持；null＝清空全部；对象内键为 null/空串＝删除；以 • 开头的掩码值＝保持；新值＝覆盖。机器令牌携带 deviceId 时须提交 X-Model-Device-Secret。",
 		Tags:        []string{"models", "profiles"},
 		Middlewares: noStore,
 		Errors:      []int{400, 401, 403, 404, 500, 503},
@@ -343,7 +343,7 @@ func registerModels(humaAPI huma.API, a *api) {
 	huma.Register(humaAPI, huma.Operation{
 		OperationID: "models-profiles-delete", Method: http.MethodDelete, Path: "/api/models/profiles/{id}",
 		Summary:     "删除模型配置档",
-		Description: "属主删除配置档；使用该档的设备 activeProfileId 置空。机器令牌携带 deviceId 时须提交 X-Model-Device-Secret。",
+		Description: "属主删除配置档；当前使用该配置档的设备（activeProfileId 指向它）会被置空。机器令牌携带 deviceId 时须提交 X-Model-Device-Secret。",
 		Tags:        []string{"models", "profiles"},
 		Middlewares: noStore,
 		Errors:      []int{401, 403, 404, 500, 503},

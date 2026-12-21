@@ -369,19 +369,39 @@ func ValidateRoute(role, value string) error {
 			return fmt.Errorf("routes.%s: must not contain whitespace or control characters", role)
 		}
 	}
+	if isExternalRouteSpec(trimmed) {
+		if !externalSpecRe.MatchString(trimmed) {
+			return fmt.Errorf("routes.%s: %q must be <providerId>/<modelId> or a vendor:model spec", role, trimmed)
+		}
+		return nil
+	}
 	if strings.Contains(trimmed, "/") {
 		return nil // providerId/modelId (resolved in ResolveRouteValue)
 	}
-	if !externalSpecRe.MatchString(trimmed) {
-		return fmt.Errorf("routes.%s: %q must be <providerId>/<modelId> or a vendor:model spec", role, trimmed)
+	return fmt.Errorf("routes.%s: %q must be <providerId>/<modelId> or a vendor:model spec", role, trimmed)
+}
+
+// isExternalRouteSpec reports whether a route value is an external vendor:model
+// spec (a colon before any slash), e.g. "openrouter:anthropic/claude-3.5".
+func isExternalRouteSpec(value string) bool {
+	colon := strings.Index(value, ":")
+	if colon <= 0 {
+		return false
 	}
-	return nil
+	slash := strings.Index(value, "/")
+	return slash < 0 || colon < slash
 }
 
 // ResolveRouteValue resolves a route value against declared providers/models.
 // A value containing "/" must name a declared provider and model whose kind
 // matches the route role; otherwise it is an external vendor:model spec.
 func ResolveRouteValue(role, value string, providers map[string]Provider, models map[string]Model) error {
+	if isExternalRouteSpec(value) {
+		if !externalSpecRe.MatchString(value) {
+			return fmt.Errorf("routes.%s: %q must be <providerId>/<modelId> or a vendor:model spec", role, value)
+		}
+		return nil
+	}
 	slash := strings.Index(value, "/")
 	if slash < 0 {
 		return nil // validated external spec
@@ -392,8 +412,7 @@ func ResolveRouteValue(role, value string, providers map[string]Provider, models
 		return fmt.Errorf("routes.%s: %q must be <providerId>/<modelId>", role, value)
 	}
 	if _, ok := providers[providerID]; !ok {
-		// Not a declared provider: treat as an external spec only if it looks
-		// like vendor:model (a slash after a colon) - otherwise it is a typo.
+		// Not a declared provider and not shaped like vendor:model: a typo.
 		return fmt.Errorf("routes.%s: provider %q is not declared", role, providerID)
 	}
 	model, ok := models[providerID+"\x00"+modelID]
@@ -667,7 +686,132 @@ func validateBaseURL(raw string, schemes ...string) error {
 	if parsed.User != nil {
 		return errors.New("must not embed credentials; use access")
 	}
+	if err := validateBaseURLQuery(parsed); err != nil {
+		return err
+	}
 	return nil
+}
+
+// baseUrlQuerySecretSegments are the query-parameter name tokens that indicate
+// an inline credential (API key, token, signature, ...). Plain `api-version`
+// style parameters are not affected.
+var baseUrlQuerySecretSegments = map[string]bool{
+	"key":         true,
+	"apikey":      true,
+	"token":       true,
+	"secret":      true,
+	"sig":         true,
+	"signature":   true,
+	"password":    true,
+	"passwd":      true,
+	"credential":  true,
+	"credentials": true,
+	"auth":        true,
+}
+
+func validateBaseURLQuery(parsed *url.URL) error {
+	if parsed.RawQuery == "" {
+		return nil
+	}
+	query := parsed.Query()
+	names := make([]string, 0, len(query))
+	for name := range query {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		lower := strings.ToLower(name)
+		segments := strings.FieldsFunc(lower, func(r rune) bool {
+			return !(r >= 'a' && r <= 'z' || r >= '0' && r <= '9')
+		})
+		normalized := strings.Join(segments, "")
+		looksSecret := false
+		for _, segment := range segments {
+			if baseUrlQuerySecretSegments[segment] {
+				looksSecret = true
+				break
+			}
+		}
+		if !looksSecret {
+			// camelCase / concatenated names such as apiKey, authToken, access_key.
+			for _, token := range []string{"apikey", "authtoken", "accesstoken", "accesskey", "secretkey", "privatekey", "clientsecret"} {
+				if normalized == token || (strings.HasPrefix(normalized, token) && len(normalized) > len(token)) {
+					looksSecret = true
+					break
+				}
+			}
+		}
+		if looksSecret {
+			return fmt.Errorf("baseUrl query parameter %q must not carry a credential; use access", name)
+		}
+	}
+	return nil
+}
+
+// headerSecretNameSegments are the header-name fragments that indicate an
+// authentication/credential header. Names are split on any non-alphanumeric
+// separator, so X-Auth-Token, X-Goog-Key and X_API_KEY are all rejected.
+var headerSecretNameSegments = map[string]bool{
+	"authorization": true,
+	"auth":          true,
+	"cookie":        true,
+	"token":         true,
+	"secret":        true,
+	"password":      true,
+	"passwd":        true,
+	"credential":    true,
+	"credentials":   true,
+	"signature":     true,
+	"sig":           true,
+	"key":           true,
+	"apikey":        true,
+	"bearer":        true,
+}
+
+// credentialValuePrefixes match common literal secret formats that must never
+// appear in a header value (defense in depth for custom header names).
+var credentialValuePrefixes = []string{
+	"sk-", "sk_", "pk_", "rk_", "ghp_", "gho_", "ghu_", "ghs_", "github_pat_",
+	"glpat-", "xoxb-", "xoxp-", "xoxa-", "xoxr-", "AKIA", "ASIA", "AIza",
+	"eyJ", "nvapi-", "hf_", "gsk_",
+}
+
+func headerLooksLikeSecret(value string) bool {
+	trimmed := strings.TrimSpace(value)
+	if trimmed == "" {
+		return false
+	}
+	if strings.HasPrefix(strings.ToLower(trimmed), "bearer ") ||
+		strings.HasPrefix(strings.ToLower(trimmed), "basic ") {
+		return true
+	}
+	for _, prefix := range credentialValuePrefixes {
+		if strings.HasPrefix(trimmed, prefix) {
+			return true
+		}
+	}
+	// JWT-shaped value: three dot-separated base64url segments.
+	if strings.Count(trimmed, ".") == 2 && !strings.ContainsAny(trimmed, " \t") {
+		parts := strings.Split(trimmed, ".")
+		if len(parts[0]) >= 8 && len(parts[1]) >= 8 && len(parts[2]) >= 8 {
+			jwtLike := true
+			for _, part := range parts {
+				for _, r := range part {
+					if !(r >= 'A' && r <= 'Z' || r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '-' || r == '_') {
+						jwtLike = false
+						break
+					}
+				}
+				if !jwtLike {
+					break
+				}
+			}
+			if jwtLike {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func validateHeaders(headers map[string]string) error {
@@ -681,14 +825,39 @@ func validateHeaders(headers map[string]string) error {
 		if strings.ContainsAny(value, "\r\n") {
 			return fmt.Errorf("headers[%q] must not contain line breaks", name)
 		}
-		switch strings.ToLower(name) {
-		case "authorization", "proxy-authorization", "x-api-key", "api-key", "x-goog-api-key":
+		if headerNameLooksCredential(name) {
 			if value != "" {
 				return fmt.Errorf("headers[%q] must not carry a credential; use access", name)
 			}
 		}
+		if headerLooksLikeSecret(value) {
+			return fmt.Errorf("headers[%q] value looks like a credential; use access", name)
+		}
 	}
 	return nil
+}
+
+// headerNameLooksCredential rejects common auth header names (Authorization,
+// X-API-Key, X-Auth-Token, X-Goog-Key, Cookie, ...) so a custom header cannot
+// smuggle a plaintext key into stored config.
+func headerNameLooksCredential(name string) bool {
+	segments := strings.FieldsFunc(strings.ToLower(name), func(r rune) bool {
+		return !(r >= 'a' && r <= 'z' || r >= '0' && r <= '9')
+	})
+	normalized := strings.Join(segments, "")
+	if normalized == "" {
+		return false
+	}
+	if headerSecretNameSegments[normalized] {
+		return true
+	}
+	for _, segment := range segments {
+		if headerSecretNameSegments[segment] {
+			return true
+		}
+	}
+	// "apikey" appears in single-token names like X-ApiKey, XAPIKEY.
+	return strings.Contains(normalized, "apikey") || strings.Contains(normalized, "secretkey")
 }
 
 // ValidateCredentialsRefs ensures every provider api-key access that references

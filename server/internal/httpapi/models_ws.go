@@ -18,6 +18,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/coder/websocket"
@@ -81,6 +82,17 @@ func (a *api) modelsWebSocket(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
 
+	// coder/websocket permits only one concurrent writer; the reader loop
+	// (pong replies) and the revision notifier both write, so serialize them.
+	var writeMu sync.Mutex
+	writeMessage := func(payload []byte) error {
+		writeMu.Lock()
+		defer writeMu.Unlock()
+		writeCtx, writeCancel := context.WithTimeout(ctx, modelsWSWriteTimeout)
+		defer writeCancel()
+		return conn.Write(writeCtx, websocket.MessageText, payload)
+	}
+
 	// Reader loop: drains client pings and detects disconnect.
 	go func() {
 		defer cancel()
@@ -100,9 +112,7 @@ func (a *api) modelsWebSocket(w http.ResponseWriter, r *http.Request) {
 			}
 			if msg.Type == "ping" {
 				_ = a.modelsUpsertDeviceSeen(context.Background(), snap.AccountID, deviceID)
-				writeCtx, writeCancel := context.WithTimeout(ctx, modelsWSWriteTimeout)
-				_ = conn.Write(writeCtx, websocket.MessageText, []byte(`{"type":"pong"}`))
-				writeCancel()
+				_ = writeMessage([]byte(`{"type":"pong"}`))
 			}
 		}
 	}()
@@ -121,10 +131,7 @@ func (a *api) modelsWebSocket(w http.ResponseWriter, r *http.Request) {
 			return true
 		}
 		lastRev = rev
-		writeCtx, writeCancel := context.WithTimeout(ctx, modelsWSWriteTimeout)
-		writeErr := conn.Write(writeCtx, websocket.MessageText,
-			[]byte(`{"type":"revision","revision":`+strconv.FormatInt(rev, 10)+`}`))
-		writeCancel()
+		writeErr := writeMessage([]byte(`{"type":"revision","revision":` + strconv.FormatInt(rev, 10) + `}`))
 		return writeErr == nil
 	}
 

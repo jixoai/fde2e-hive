@@ -76,10 +76,22 @@ func TestParseStrictRoutesAllowVendorModelExternalSpecs(t *testing.T) {
 	  "schemaVersion": 2,
 	  "providers": [],
 	  "models": [],
-	  "routes": {"text": "deepseek:deepseek-v4.1-flash", "image": "openai:gpt-image-2"}
+	  "routes": {
+	    "text": "deepseek:deepseek-v4.1-flash",
+	    "image": "openai:gpt-image-2",
+	    "vision": "openrouter:anthropic/claude-3.5-sonnet",
+	    "decision": "openrouter:anthropic/claude-sonnet-5"
+	  }
 	}`
 	if _, err := modeldoc.ParseStrict([]byte(raw)); err != nil {
 		t.Fatalf("external vendor:model routes rejected: %v", err)
+	}
+}
+
+func TestParseStrictAllowsBenignHeaderAndBaseURLQuery(t *testing.T) {
+	raw := `{"schemaVersion":2,"providers":[{"id":"p","access":{"type":"none"},"wire":{"text":{"type":"openai-chat-completions","baseUrl":"https://x.test/v1?api-version=2024-10-01","headers":{"X-Trace-Id":"trace-123"}}}}],"models":[]}`
+	if _, err := modeldoc.ParseStrict([]byte(raw)); err != nil {
+		t.Fatalf("benign header/baseUrl query rejected: %v", err)
 	}
 }
 
@@ -124,22 +136,52 @@ func TestParseStrictRejectsInvalidDocs(t *testing.T) {
 		},
 		{
 			name: "literal credential in access",
-			raw: `{"schemaVersion":2,"providers":[{"id":"p","access":{"type":"api-key","ref":"sk-literal"},"wire":{"text":{"type":"openai-chat-completions","baseUrl":"https://x.test/v1"}}}],"models":[]}`,
+			raw:  `{"schemaVersion":2,"providers":[{"id":"p","access":{"type":"api-key","ref":"sk-literal"},"wire":{"text":{"type":"openai-chat-completions","baseUrl":"https://x.test/v1"}}}],"models":[]}`,
 			want: "literal secrets are not allowed",
 		},
 		{
 			name: "credential in header",
-			raw: `{"schemaVersion":2,"providers":[{"id":"p","access":{"type":"none"},"wire":{"text":{"type":"openai-chat-completions","baseUrl":"https://x.test/v1","headers":{"Authorization":"Bearer x"}}}}],"models":[]}`,
+			raw:  `{"schemaVersion":2,"providers":[{"id":"p","access":{"type":"none"},"wire":{"text":{"type":"openai-chat-completions","baseUrl":"https://x.test/v1","headers":{"Authorization":"Bearer x"}}}}],"models":[]}`,
+			want: "must not carry a credential",
+		},
+		{
+			name: "custom auth header name X-Auth-Token",
+			raw:  `{"schemaVersion":2,"providers":[{"id":"p","access":{"type":"none"},"wire":{"text":{"type":"openai-chat-completions","baseUrl":"https://x.test/v1","headers":{"X-Auth-Token":"plain-value"}}}}],"models":[]}`,
+			want: "must not carry a credential",
+		},
+		{
+			name: "custom key header name X-Goog-Key",
+			raw:  `{"schemaVersion":2,"providers":[{"id":"p","access":{"type":"none"},"wire":{"text":{"type":"openai-chat-completions","baseUrl":"https://x.test/v1","headers":{"X-Goog-Key":"plain-value"}}}}],"models":[]}`,
+			want: "must not carry a credential",
+		},
+		{
+			name: "custom header value looks like secret",
+			raw:  `{"schemaVersion":2,"providers":[{"id":"p","access":{"type":"none"},"wire":{"text":{"type":"openai-chat-completions","baseUrl":"https://x.test/v1","headers":{"X-Custom":"sk-live-secret123"}}}}],"models":[]}`,
+			want: "value looks like a credential",
+		},
+		{
+			name: "baseUrl query with key rejected",
+			raw:  `{"schemaVersion":2,"providers":[{"id":"p","access":{"type":"none"},"wire":{"text":{"type":"openai-chat-completions","baseUrl":"https://x.test/v1?api_key=sk-abc"}}}],"models":[]}`,
+			want: "must not carry a credential",
+		},
+		{
+			name: "baseUrl query with token rejected",
+			raw:  `{"schemaVersion":2,"providers":[{"id":"p","access":{"type":"none"},"wire":{"text":{"type":"openai-chat-completions","baseUrl":"https://x.test/v1?token=abc"}}}],"models":[]}`,
+			want: "must not carry a credential",
+		},
+		{
+			name: "baseUrl query with sig rejected",
+			raw:  `{"schemaVersion":2,"providers":[{"id":"p","access":{"type":"none"},"wire":{"text":{"type":"openai-chat-completions","baseUrl":"https://x.test/v1?X-Amz-Signature=abc"}}}],"models":[]}`,
 			want: "must not carry a credential",
 		},
 		{
 			name: "baseUrl with embedded userinfo",
-			raw: `{"schemaVersion":2,"providers":[{"id":"p","access":{"type":"none"},"wire":{"text":{"type":"openai-chat-completions","baseUrl":"https://user:pass@x.test/v1"}}}],"models":[]}`,
+			raw:  `{"schemaVersion":2,"providers":[{"id":"p","access":{"type":"none"},"wire":{"text":{"type":"openai-chat-completions","baseUrl":"https://user:pass@x.test/v1"}}}],"models":[]}`,
 			want: "must not embed credentials",
 		},
 		{
 			name: "video wire requires job",
-			raw: `{"schemaVersion":2,"providers":[{"id":"p","access":{"type":"none"},"wire":{"video":{"type":"openai-videos","baseUrl":"https://x.test/v1"}}}],"models":[]}`,
+			raw:  `{"schemaVersion":2,"providers":[{"id":"p","access":{"type":"none"},"wire":{"video":{"type":"openai-videos","baseUrl":"https://x.test/v1"}}}],"models":[]}`,
 			want: "job is required",
 		},
 		{
@@ -206,7 +248,7 @@ func TestParseStrictRejectsBadRealtimeAndRanges(t *testing.T) {
 	cases := []struct{ name, raw, want string }{
 		{
 			name: "realtime baseUrl must allow ws or http",
-			raw: `{"schemaVersion":2,"providers":[{"id":"rt","access":{"type":"none"},"wire":{"realtime":{"type":"openai-realtime","baseUrl":"ftp://rt.test/v1"}}}],"models":[]}`,
+			raw:  `{"schemaVersion":2,"providers":[{"id":"rt","access":{"type":"none"},"wire":{"realtime":{"type":"openai-realtime","baseUrl":"ftp://rt.test/v1"}}}],"models":[]}`,
 			want: "must use http or https or ws or wss",
 		},
 		{

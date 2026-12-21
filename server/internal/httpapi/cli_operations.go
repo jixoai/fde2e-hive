@@ -99,7 +99,6 @@ var cliOperations = map[string]cliOperation{
 	"dive-devices-save-profile":   {Name: "hive dive devices save-profile", Audience: cliAudienceUser, Destructive: true},
 	"dive-devices-offline":        {Name: "hive dive devices offline", Audience: cliAudienceUser},
 
-
 	// models: app-neutral model manager (Keel-normalized profiles / devices / sync)
 	"models-profiles-list":          {Name: "hive models profiles list", Audience: cliAudienceUser},
 	"models-profiles-create":        {Name: "hive models profiles create", Audience: cliAudienceUser, Destructive: true},

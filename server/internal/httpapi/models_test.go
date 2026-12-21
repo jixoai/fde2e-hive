@@ -508,7 +508,7 @@ func TestModelsDeviceSecretIsolation(t *testing.T) {
 	}
 }
 
-func TestModelsWriteOnlyPlaceholderAndCredentialLifecycle(t *testing.T) {
+func TestModelsCredentialLifecycleAndWriteOnlyGuard(t *testing.T) {
 	pool := requireDatabase(t)
 	env := modelsEnv(t, pool)
 	suffix := randomSuffix(t)
