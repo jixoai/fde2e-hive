@@ -233,6 +233,9 @@ describe("Webmail /mail", () => {
     expect(frame).toHaveAttribute("sandbox", "allow-same-origin");
     expect(frame.getAttribute("srcdoc")).toContain("default-src 'none'");
     expect(frame.getAttribute("srcdoc")).toContain("img-src 'self' data: blob: cid:");
+    // The iframe must not inject borders/padding onto email table cells; email
+    // authors control their own table layout.
+    expect(frame.getAttribute("srcdoc")).not.toMatch(/td,\s*th\s*\{[^}]*border/);
 
     // 远程图片默认拦截，给用户显式加载入口
     expect(screen.getByText("远程图片已拦截")).toBeInTheDocument();

@@ -72,8 +72,7 @@ export function buildSandboxDocument(html: string, colors: ThemeColors): string 
   blockquote { margin: 0.85em 0; padding-left: 0.85em; border-left: 2px solid ${colors.border};
     color: ${colors.muted}; }
   pre { white-space: pre-wrap; overflow-wrap: anywhere; }
-  table { max-width: 100%; border-collapse: collapse; }
-  td, th { padding: 4px 6px; border: 1px solid ${colors.border}; }
+  table { max-width: 100%; }
   h1, h2, h3, h4 { line-height: 1.3; margin: 0.9em 0 0.45em; }
   p { margin: 0 0 0.85em; }
   ul, ol { padding-left: 1.4em; }

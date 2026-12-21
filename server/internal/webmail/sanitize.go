@@ -2,6 +2,7 @@ package webmail
 
 import (
 	"net/url"
+	"strconv"
 	"strings"
 
 	"golang.org/x/net/html"
@@ -115,7 +116,17 @@ func (s *sanitizer) walk(out *strings.Builder, n *html.Node) {
 		return // comments, doctype, raw nodes
 	}
 	tag := strings.ToLower(n.Data)
+	// Inline SVG is handled by the dedicated presentation-only sanitizer.
+	if tag == "svg" && n.Namespace == "svg" {
+		s.walkSVG(out, n)
+		return
+	}
 	if dropSubtree[tag] {
+		return
+	}
+	// Hidden 1x1 remote images are tracking pixels: drop them silently so they
+	// neither render nor raise the "remote images blocked" banner.
+	if tag == "img" && s.isHiddenTrackingPixel(n) {
 		return
 	}
 	if !allowedTags[tag] {
@@ -201,6 +212,10 @@ func (s *sanitizer) walk(out *strings.Builder, n *html.Node) {
 			if v := langValue(attr.Val); v != "" {
 				writeAttr(out, key, v)
 			}
+		case "style":
+			if v := sanitizeInlineStyle(attr.Val); v != "" {
+				writeAttr(out, key, v)
+			}
 		case "class":
 			if v := classValue(attr.Val); v != "" {
 				writeAttr(out, key, v)
@@ -225,6 +240,56 @@ func (s *sanitizer) walk(out *strings.Builder, n *html.Node) {
 	out.WriteString("</")
 	out.WriteString(tag)
 	out.WriteString(">")
+}
+
+// isHiddenTrackingPixel reports whether an img is invisible (display/visibility
+// hidden or a <=1px box) AND points at a remote URL. Such nodes are tracking
+// beacons used by mail senders; they should not be shown in the blocked banner.
+func (s *sanitizer) isHiddenTrackingPixel(n *html.Node) bool {
+	var src string
+	hidden := false
+	tiny := false
+	var width, height int
+	hasW, hasH := false, false
+	for _, attr := range n.Attr {
+		key := strings.ToLower(attr.Key)
+		switch key {
+		case "src":
+			src = strings.TrimSpace(attr.Val)
+		case "style":
+			clean := strings.ToLower(sanitizeInlineStyle(attr.Val))
+			if strings.Contains(clean, "display: none") || strings.Contains(clean, "visibility: hidden") {
+				hidden = true
+			}
+			if strings.Contains(clean, "width: 1px") || strings.Contains(clean, "width: 0px") ||
+				strings.Contains(clean, "height: 1px") || strings.Contains(clean, "height: 0px") {
+				tiny = true
+			}
+		case "width":
+			if v, err := strconv.Atoi(strings.TrimSpace(strings.TrimSuffix(strings.ToLower(attr.Val), "px"))); err == nil {
+				width, hasW = v, true
+			}
+		case "height":
+			if v, err := strconv.Atoi(strings.TrimSpace(strings.TrimSuffix(strings.ToLower(attr.Val), "px"))); err == nil {
+				height, hasH = v, true
+			}
+		}
+	}
+	lowerSrc := strings.ToLower(src)
+	remote := strings.HasPrefix(lowerSrc, "http://") || strings.HasPrefix(lowerSrc, "https://")
+	if !remote {
+		return false
+	}
+	if hidden {
+		return true
+	}
+	if hasW && hasH && width <= 1 && height <= 1 {
+		return true
+	}
+	if tiny && ((hasW && width <= 1) || (hasH && height <= 1)) {
+		return true
+	}
+	return false
 }
 
 func (s *sanitizer) writeImageSrc(out *strings.Builder, raw string) {
