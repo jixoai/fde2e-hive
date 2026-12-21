@@ -18,6 +18,8 @@ const BACKEND_WHITELIST = [
   "account:read",
   "dive:read",
   "dive:write",
+  "models:read",
+  "models:write",
   "tokenapi:read",
   "tokenapi:write",
   "tokenapi:reveal",
@@ -57,6 +59,7 @@ describe("令牌 scope 适配层", () => {
     expect(new Set(TOKEN_WRITE_SCOPES)).toEqual(
       new Set([
         "dive:write",
+        "models:write",
         "tokenapi:write",
         "tokenapi:reveal",
         "mail:write",

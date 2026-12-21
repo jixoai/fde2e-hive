@@ -99,6 +99,9 @@ const SkillsApp = lazy(() =>
 const DiveApp = lazy(() =>
   import("@/routes/apps/dive-app").then((module) => ({ default: module.DiveApp })),
 );
+const ModelsApp = lazy(() =>
+  import("@/routes/apps/models-app").then((module) => ({ default: module.ModelsApp })),
+);
 const TokenApiApp = lazy(() =>
   import("@/routes/apps/token-api-app").then((module) => ({ default: module.TokenApiApp })),
 );
@@ -134,6 +137,7 @@ export const router = createBrowserRouter([
       { path: "apps/bugsink/*", element: <SuspensePage><BugsinkApp /></SuspensePage> },
       { path: "apps/skills/*", element: <SuspensePage><SkillsApp /></SuspensePage> },
       { path: "apps/dive/*", element: <SuspensePage><DiveApp /></SuspensePage> },
+      { path: "apps/models/*", element: <SuspensePage><ModelsApp /></SuspensePage> },
       { path: "apps/token-api/*", element: <SuspensePage><TokenApiApp /></SuspensePage> },
       {
         path: "contact",

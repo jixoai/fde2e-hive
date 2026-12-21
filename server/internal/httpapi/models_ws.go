@@ -1,0 +1,188 @@
+// Model manager WebSocket: revision-change notification only (change
+// hive-model-manager). The device connects with its Hive credential (bearer
+// token with models:read, or the browser owner cookie) plus
+// X-Model-Device-Secret, receives the current revision immediately, then one
+// {"type":"revision","revision":N} message whenever the account's model
+// revision changes. Configuration is never pushed over this socket; the device
+// pulls the snapshot via GET /api/models/devices/{deviceId}/sync.
+//
+// Mounted directly on chi (not a huma operation) because WebSockets cannot be
+// described by the OpenAPI contract; it authenticates itself and is therefore
+// skipped by the session middleware.
+package httpapi
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/coder/websocket"
+	"github.com/jackc/pgx/v5"
+
+	"github.com/jixoai/fde2e-hive/server/internal/apierr"
+	"github.com/jixoai/fde2e-hive/server/internal/session"
+)
+
+const (
+	modelsWSReadLimit        = 1 << 16
+	modelsWSWriteTimeout     = 10 * time.Second
+	modelsWSHeartbeatTimeout = 45 * time.Second
+	modelsWSAuthTimeout      = 10 * time.Second
+)
+
+type modelsWSClientMessage struct {
+	Type string `json:"type"`
+}
+
+// modelsWebSocket is mounted directly on the chi router at /api/models/ws.
+func (a *api) modelsWebSocket(w http.ResponseWriter, r *http.Request) {
+	deviceID, apiErr := modelsValidateDeviceID(r.URL.Query().Get("deviceId"))
+	if apiErr != nil {
+		apierr.Write(w, apiErr)
+		return
+	}
+	// Authenticate before accepting the upgrade so an unauthenticated caller
+	// receives a normal HTTP error instead of an ambiguous socket close.
+	snap, apiErr := a.modelsWSAuthenticate(r)
+	if apiErr != nil {
+		apierr.Write(w, apiErr)
+		return
+	}
+	if apiErr := a.modelsCheckDeviceSecret(r.Context(), snap, deviceID, r.Header.Get(modelsDeviceSecretHdr)); apiErr != nil {
+		apierr.Write(w, apiErr)
+		return
+	}
+	if _, err := a.modelsDeviceRow(r.Context(), snap.AccountID, deviceID); errors.Is(err, pgx.ErrNoRows) {
+		apierr.Write(w, apierr.New(http.StatusNotFound, apierr.CodeNotFound, "设备尚未注册").
+			WithAction("请先调用 /api/models/devices/register"))
+		return
+	} else if err != nil {
+		apierr.Write(w, internalError(a.logger, "load models device for ws", err))
+		return
+	}
+	if err := a.modelsUpsertDeviceSeen(r.Context(), snap.AccountID, deviceID); err != nil {
+		a.logger.Warn("models ws touch device failed", "error", err)
+	}
+
+	// Default origin policy (same-host only when an Origin header is present):
+	// browser cookie sessions keep the same-origin CSWSH boundary while machine
+	// clients (no Origin header) authenticate explicitly with Bearer + secret.
+	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{})
+	if err != nil {
+		return
+	}
+	conn.SetReadLimit(modelsWSReadLimit)
+	defer conn.CloseNow()
+
+	ctx, cancel := context.WithCancel(r.Context())
+	defer cancel()
+
+	// Reader loop: drains client pings and detects disconnect.
+	go func() {
+		defer cancel()
+		for {
+			readCtx, readCancel := context.WithTimeout(ctx, modelsWSHeartbeatTimeout)
+			msgType, payload, readErr := conn.Read(readCtx)
+			readCancel()
+			if readErr != nil {
+				return
+			}
+			if msgType != websocket.MessageText {
+				continue
+			}
+			var msg modelsWSClientMessage
+			if err := json.Unmarshal(payload, &msg); err != nil {
+				continue
+			}
+			if msg.Type == "ping" {
+				_ = a.modelsUpsertDeviceSeen(context.Background(), snap.AccountID, deviceID)
+				writeCtx, writeCancel := context.WithTimeout(ctx, modelsWSWriteTimeout)
+				_ = conn.Write(writeCtx, websocket.MessageText, []byte(`{"type":"pong"}`))
+				writeCancel()
+			}
+		}
+	}()
+
+	notify := modelsHub.subscribe(snap.AccountID)
+	defer modelsHub.unsubscribe(snap.AccountID, notify)
+
+	lastRev := int64(-1)
+	sendRev := func() bool {
+		rev, revErr := a.modelsRevision(ctx, snap.AccountID)
+		if revErr != nil {
+			a.logger.Warn("models ws read revision failed", "error", revErr)
+			return true
+		}
+		if rev == lastRev {
+			return true
+		}
+		lastRev = rev
+		writeCtx, writeCancel := context.WithTimeout(ctx, modelsWSWriteTimeout)
+		writeErr := conn.Write(writeCtx, websocket.MessageText,
+			[]byte(`{"type":"revision","revision":`+strconv.FormatInt(rev, 10)+`}`))
+		writeCancel()
+		return writeErr == nil
+	}
+
+	if !sendRev() {
+		return
+	}
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-notify:
+			if !sendRev() {
+				return
+			}
+		}
+	}
+}
+
+// modelsWSAuthenticate resolves the browser cookie or machine bearer token.
+func (a *api) modelsWSAuthenticate(r *http.Request) (session.Snapshot, *apierr.Error) {
+	var snap session.Snapshot
+	var have bool
+	if cookie, err := r.Cookie(session.CookieName); err == nil && cookie.Value != "" {
+		if resolved, lookupErr := a.sessions.Lookup(r.Context(), cookie.Value); lookupErr == nil {
+			snap, have = resolved, true
+		} else if !errors.Is(lookupErr, session.ErrInvalidSession) {
+			return snap, internalError(a.logger, "resolve models ws session", lookupErr)
+		}
+	}
+	if !have {
+		raw, ok := readTokenCredential(r.Header)
+		if !ok {
+			return snap, apierr.New(http.StatusUnauthorized, apierr.CodeUnauthenticated, "请先登录").
+				WithAction("WS 需携带 Bearer 令牌或登录 Cookie")
+		}
+		resolved, _, tokenErr := a.resolveToken(r.Context(), raw)
+		if tokenErr != nil {
+			if errors.Is(tokenErr, errInvalidToken) {
+				return snap, apierr.New(http.StatusUnauthorized, apierr.CodeUnauthenticated, "请先登录")
+			}
+			return snap, internalError(a.logger, "resolve models ws token", tokenErr)
+		}
+		snap, have = resolved, true
+	}
+	if !have {
+		return snap, apierr.New(http.StatusUnauthorized, apierr.CodeUnauthenticated, "请先登录")
+	}
+	if snap.Account.Banned() {
+		return snap, apierr.New(http.StatusUnauthorized, apierr.CodeAccountBanned, "账号已被禁用，请联系管理员")
+	}
+	if snap.Machine() && !snap.HasScope(modelsScopeRead) {
+		return snap, apierr.New(http.StatusForbidden, apierr.CodeForbidden, "此令牌没有该操作的权限").
+			WithHint("令牌作用域为 " + strings.Join(snap.TokenScopes, ", ")).
+			WithAction("请新建包含 " + modelsScopeRead + " 的令牌")
+	}
+	if snap.Account.MustChangePassword {
+		return snap, apierr.New(http.StatusForbidden, apierr.CodePasswordChangeRequired, "首次登录须先修改初始密码，之后才能使用其它功能").
+			WithAction("请先修改初始密码")
+	}
+	return snap, nil
+}

@@ -147,6 +147,22 @@ pnpm dev:tunnel-worker                               # http://127.0.0.1:15470
 - 契约与消费摘要：`server/api/openapi.json`、Dive 仓 `docs/hive-api.md`；测试：`dive_test.go`
   （`TEST_DATABASE_URL` 真 PG）。
 
+### 独立模型管理（change `hive-model-manager`）
+
+- 面向 Void / Dive 等应用的 app 无关模型控制面（`/api/models/*`）：配置档
+  `model_profiles`（shared / device 私有副本 + AES-256-GCM 加密 `credentials`）、
+  设备 `model_devices`（账号×设备、`secret_hash`、当前档、`last_seen_at`）、账号 revision
+  `model_account_states`（迁移 `0030_model_manager.sql`）。
+- 模型文档对齐 Keel v2：`schemaVersion=2`、`providers[]`（access/wire）、`models[]`
+  （kind 闭集九类 + 能力校验）、`routes`（text/vision/image/video/tts/asr/... 能力路由，
+  值可解析为 `providerId/modelId` 或外部 `vendor:model`）；V1 只需配置带视觉的文本模型。
+- 同步：`GET /api/models/ws?deviceId=` WS 订阅 revision 通知 → `GET /api/models/devices/{deviceId}/sync`
+  拉快照（`activeProfile` 含明文 `credentials`，`profiles[]` 掩码）；25s 长轮询保留兜底。
+- 权限与设备隔离：PAT scope 新增 `models:read` / `models:write`；设备请求带
+  `X-Model-Device-Secret`（服务端仅存 sha256），同账号伪造 deviceId 一律 404。
+- 控制台 `/apps/models`；CLI `hive models ...`；Void 契约文档 `docs/models/hive-model-api.md`；
+  测试 `server/internal/httpapi/models_test.go` + `server/internal/modeldoc/modeldoc_test.go`。
+
 ### 试用 PR 的 Go CLI（不替换正式版）
 
 仓库管理员先为此仓库启用 [pkg.pr.new GitHub App](https://github.com/apps/pkg-pr-new)。

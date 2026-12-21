@@ -5358,6 +5358,419 @@
         ],
         "type": "object"
       },
+      "ModelsAccountDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "displayName": {
+            "description": "展示名",
+            "type": "string"
+          },
+          "id": {
+            "description": "账号 id（Hive sub）",
+            "type": "string"
+          },
+          "username": {
+            "description": "用户名",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "username",
+          "displayName"
+        ],
+        "type": "object"
+      },
+      "ModelsCopyProfileInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "deviceId": {
+            "description": "目标设备 id",
+            "type": "string"
+          },
+          "name": {
+            "description": "副本名称（默认“\u003c原名\u003e 副本”）",
+            "type": "string"
+          }
+        },
+        "required": [
+          "deviceId"
+        ],
+        "type": "object"
+      },
+      "ModelsCreateProfileInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "config": {
+            "additionalProperties": {},
+            "description": "Keel 归一模型文档（schemaVersion=2 / providers / models / routes）；credentials 为 provider 凭据（加密存储，响应掩码）",
+            "type": "object"
+          },
+          "description": {
+            "description": "描述（≤500）",
+            "type": "string"
+          },
+          "name": {
+            "description": "配置档名称（1–64）",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "config"
+        ],
+        "type": "object"
+      },
+      "ModelsDeleteProfileOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "ok": {
+            "description": "是否已删除",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok"
+        ],
+        "type": "object"
+      },
+      "ModelsDeviceDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "activeProfileId": {
+            "description": "当前选中的配置档 id（未选为 null）",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "appVersion": {
+            "description": "应用版本",
+            "type": "string"
+          },
+          "createdAt": {
+            "description": "绑定时间",
+            "format": "date-time",
+            "type": "string"
+          },
+          "deviceId": {
+            "description": "设备稳定 id",
+            "type": "string"
+          },
+          "lastSeenAt": {
+            "description": "最近一次长轮询/心跳时间",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "description": "设备名称",
+            "type": "string"
+          },
+          "online": {
+            "description": "是否在线（last_seen 在 60s 内）",
+            "type": "boolean"
+          },
+          "platform": {
+            "description": "平台（macOS/Windows/Linux）",
+            "type": "string"
+          },
+          "updatedAt": {
+            "description": "更新时间",
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "deviceId",
+          "name",
+          "platform",
+          "appVersion",
+          "online",
+          "activeProfileId",
+          "lastSeenAt",
+          "createdAt",
+          "updatedAt"
+        ],
+        "type": "object"
+      },
+      "ModelsDeviceOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "device": {
+            "$ref": "#/components/schemas/ModelsDeviceDTO",
+            "description": "设备"
+          }
+        },
+        "required": [
+          "device"
+        ],
+        "type": "object"
+      },
+      "ModelsDevicesResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "description": "设备列表",
+            "items": {
+              "$ref": "#/components/schemas/ModelsDeviceDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "ModelsHeartbeatOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "online": {
+            "description": "在线",
+            "type": "boolean"
+          },
+          "revision": {
+            "description": "当前账号 revision",
+            "format": "int64",
+            "type": "integer"
+          },
+          "serverTime": {
+            "description": "服务端时间",
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "online",
+          "revision",
+          "serverTime"
+        ],
+        "type": "object"
+      },
+      "ModelsOfflineOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "ok": {
+            "description": "是否标记离线",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok"
+        ],
+        "type": "object"
+      },
+      "ModelsProfileDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "config": {
+            "additionalProperties": {},
+            "description": "Keel 归一模型文档（schemaVersion=2 / providers / models / routes）；credentials 在非设备响应中为掩码",
+            "type": "object"
+          },
+          "createdAt": {
+            "description": "创建时间",
+            "format": "date-time",
+            "type": "string"
+          },
+          "description": {
+            "description": "描述",
+            "type": "string"
+          },
+          "deviceId": {
+            "description": "device 档绑定的设备 id（shared 档为 null）",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "description": "配置档 id",
+            "type": "string"
+          },
+          "name": {
+            "description": "配置档名称",
+            "type": "string"
+          },
+          "scope": {
+            "description": "shared＝账号共享；device＝设备私有副本",
+            "enum": [
+              "shared",
+              "device"
+            ],
+            "type": "string"
+          },
+          "updatedAt": {
+            "description": "更新时间",
+            "format": "date-time",
+            "type": "string"
+          },
+          "version": {
+            "description": "版本号（每次更新 +1）",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "description",
+          "scope",
+          "deviceId",
+          "version",
+          "config",
+          "createdAt",
+          "updatedAt"
+        ],
+        "type": "object"
+      },
+      "ModelsProfileOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "profile": {
+            "$ref": "#/components/schemas/ModelsProfileDTO",
+            "description": "配置档"
+          }
+        },
+        "required": [
+          "profile"
+        ],
+        "type": "object"
+      },
+      "ModelsProfilesResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "description": "配置档列表",
+            "items": {
+              "$ref": "#/components/schemas/ModelsProfileDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "ModelsRegisterDeviceInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "appVersion": {
+            "description": "应用版本",
+            "type": "string"
+          },
+          "deviceId": {
+            "description": "设备稳定 id（8–128）",
+            "type": "string"
+          },
+          "name": {
+            "description": "设备名称",
+            "type": "string"
+          },
+          "platform": {
+            "description": "平台",
+            "type": "string"
+          },
+          "secretHash": {
+            "description": "设备凭据的 sha256 hex（客户端计算 sha256(deviceSecret)，64 位小写十六进制）；同 deviceId 再次注册须匹配，否则 404",
+            "type": "string"
+          }
+        },
+        "required": [
+          "deviceId",
+          "name",
+          "platform",
+          "secretHash"
+        ],
+        "type": "object"
+      },
+      "ModelsSelectProfileInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "profileId": {
+            "description": "要选用的配置档 id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "profileId"
+        ],
+        "type": "object"
+      },
+      "ModelsSnapshotDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "account": {
+            "$ref": "#/components/schemas/ModelsAccountDTO",
+            "description": "当前账号"
+          },
+          "activeProfile": {
+            "$ref": "#/components/schemas/ModelsProfileDTO",
+            "description": "当前档（明文 credentials，供设备物化）；未选为 null"
+          },
+          "changed": {
+            "description": "本次长轮询期间是否有变更",
+            "type": "boolean"
+          },
+          "device": {
+            "$ref": "#/components/schemas/ModelsDeviceDTO",
+            "description": "当前设备状态"
+          },
+          "profiles": {
+            "description": "设备可见配置档（credentials 掩码）",
+            "items": {
+              "$ref": "#/components/schemas/ModelsProfileDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "revision": {
+            "description": "账号配置 revision（变更时递增）",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "account",
+          "revision",
+          "changed",
+          "device",
+          "profiles",
+          "activeProfile"
+        ],
+        "type": "object"
+      },
+      "ModelsUpdateProfileInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "config": {
+            "additionalProperties": {},
+            "description": "新模型文档（credentials 省略＝保持；credentials:null＝清空全部；对象内键为 null/空串＝删除；以 • 开头的掩码值＝保持；新值＝覆盖）",
+            "type": "object"
+          },
+          "description": {
+            "description": "新描述",
+            "type": "string"
+          },
+          "name": {
+            "description": "新名称",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "OauthConsentItemDTO": {
         "additionalProperties": false,
         "properties": {
@@ -21389,6 +21802,1429 @@
         "x-hive-audience": "user",
         "x-hive-destructive": false,
         "x-hive-name": "hive mail inbox"
+      }
+    },
+    "/api/models/devices": {
+      "get": {
+        "description": "返回当前账号绑定的设备、在线状态与当前配置档。",
+        "operationId": "models-devices-list",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelsDevicesResponse"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "列出模型设备",
+        "tags": [
+          "models",
+          "devices"
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": false,
+        "x-hive-name": "hive models devices list"
+      }
+    },
+    "/api/models/devices/register": {
+      "post": {
+        "description": "按当前账号绑定设备并刷新 last_seen；首次注册保存 secretHash（客户端 sha256(deviceSecret)）。同 deviceId 已存在时 secretHash 必须匹配（不匹配返回 404），匹配则幂等更新 name/platform/appVersion。",
+        "operationId": "models-devices-register",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ModelsRegisterDeviceInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelsDeviceOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "注册/更新模型设备",
+        "tags": [
+          "models",
+          "devices"
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": false,
+        "x-hive-name": "hive models devices register"
+      }
+    },
+    "/api/models/devices/{deviceId}/active-profile": {
+      "post": {
+        "description": "校验配置档对该设备可见后切换当前档并广播变更。机器令牌须提交 X-Model-Device-Secret。",
+        "operationId": "models-devices-select-profile",
+        "parameters": [
+          {
+            "description": "设备 id",
+            "in": "path",
+            "name": "deviceId",
+            "required": true,
+            "schema": {
+              "description": "设备 id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "设备凭据明文 secret（机器令牌必填）",
+            "in": "header",
+            "name": "X-Model-Device-Secret",
+            "schema": {
+              "description": "设备凭据明文 secret（机器令牌必填）",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ModelsSelectProfileInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelsDeviceOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "设备选择配置档",
+        "tags": [
+          "models",
+          "devices"
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": true,
+        "x-hive-name": "hive models devices select-profile"
+      }
+    },
+    "/api/models/devices/{deviceId}/heartbeat": {
+      "post": {
+        "description": "刷新设备 last_seen，返回当前 revision 与服务端时间。机器令牌须提交 X-Model-Device-Secret。",
+        "operationId": "models-devices-heartbeat",
+        "parameters": [
+          {
+            "description": "设备 id",
+            "in": "path",
+            "name": "deviceId",
+            "required": true,
+            "schema": {
+              "description": "设备 id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "设备凭据明文 secret（机器令牌必填）",
+            "in": "header",
+            "name": "X-Model-Device-Secret",
+            "schema": {
+              "description": "设备凭据明文 secret（机器令牌必填）",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelsHeartbeatOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "模型设备心跳",
+        "tags": [
+          "models",
+          "devices"
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": false,
+        "x-hive-name": "hive models devices heartbeat"
+      }
+    },
+    "/api/models/devices/{deviceId}/offline": {
+      "post": {
+        "description": "可选：设备退出同步时主动标记离线（last_seen 归零）。机器令牌须提交 X-Model-Device-Secret。",
+        "operationId": "models-devices-offline",
+        "parameters": [
+          {
+            "description": "设备 id",
+            "in": "path",
+            "name": "deviceId",
+            "required": true,
+            "schema": {
+              "description": "设备 id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "设备凭据明文 secret（机器令牌必填）",
+            "in": "header",
+            "name": "X-Model-Device-Secret",
+            "schema": {
+              "description": "设备凭据明文 secret（机器令牌必填）",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelsOfflineOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "模型设备离线",
+        "tags": [
+          "models",
+          "devices"
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": false,
+        "x-hive-name": "hive models devices offline"
+      }
+    },
+    "/api/models/devices/{deviceId}/sync": {
+      "get": {
+        "description": "返回账号/设备/配置档快照；revision 未变且 wait\u003e0 时最多挂起 wait 秒等待变更。activeProfile 含明文 credentials。WS 订阅（/api/models/ws）为推荐主路径，本接口为拉取与兼容兜底。机器令牌须提交 X-Model-Device-Secret。",
+        "operationId": "models-devices-sync",
+        "parameters": [
+          {
+            "description": "设备 id",
+            "in": "path",
+            "name": "deviceId",
+            "required": true,
+            "schema": {
+              "description": "设备 id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "设备凭据明文 secret（机器令牌必填）",
+            "in": "header",
+            "name": "X-Model-Device-Secret",
+            "schema": {
+              "description": "设备凭据明文 secret（机器令牌必填）",
+              "type": "string"
+            }
+          },
+          {
+            "description": "客户端上次拿到的 revision（省略/负数＝强制返回快照）；相等时服务端可长轮询等待（WS 订阅为推荐主路径）",
+            "explode": false,
+            "in": "query",
+            "name": "revision",
+            "schema": {
+              "default": -1,
+              "description": "客户端上次拿到的 revision（省略/负数＝强制返回快照）；相等时服务端可长轮询等待（WS 订阅为推荐主路径）",
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "长轮询等待秒数（0–25）",
+            "explode": false,
+            "in": "query",
+            "name": "wait",
+            "schema": {
+              "default": 0,
+              "description": "长轮询等待秒数（0–25）",
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelsSnapshotDTO"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "模型设备同步（长轮询）",
+        "tags": [
+          "models",
+          "devices"
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": false,
+        "x-hive-name": "hive models devices sync"
+      }
+    },
+    "/api/models/profiles": {
+      "get": {
+        "description": "返回当前账号的模型配置档（Keel 归一模型文档）；带 deviceId 时仅返回该设备可见（shared + 该设备私有），credentials 掩码。机器令牌不带 deviceId 时只返回 shared；带 deviceId 必须同时提交 X-Model-Device-Secret（不匹配 404）。",
+        "operationId": "models-profiles-list",
+        "parameters": [
+          {
+            "description": "设备 id；给定后只返回该设备可见的配置档（shared + 该设备私有）",
+            "explode": false,
+            "in": "query",
+            "name": "deviceId",
+            "schema": {
+              "description": "设备 id；给定后只返回该设备可见的配置档（shared + 该设备私有）",
+              "type": "string"
+            }
+          },
+          {
+            "description": "设备凭据明文 secret（机器令牌带 deviceId 时必填）",
+            "in": "header",
+            "name": "X-Model-Device-Secret",
+            "schema": {
+              "description": "设备凭据明文 secret（机器令牌带 deviceId 时必填）",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelsProfilesResponse"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "列出模型配置档",
+        "tags": [
+          "models",
+          "profiles"
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": false,
+        "x-hive-name": "hive models profiles list"
+      },
+      "post": {
+        "description": "创建账号级 shared 模型配置档；config 按 Keel v2 模型文档严格校验（providers/models/routes），credentials 加密存储（AES-256-GCM，AAD 绑定 profile id），响应掩码。",
+        "operationId": "models-profiles-create",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ModelsCreateProfileInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelsProfileOutputBody"
+                }
+              }
+            },
+            "description": "Created",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "创建模型配置档",
+        "tags": [
+          "models",
+          "profiles"
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": true,
+        "x-hive-name": "hive models profiles create"
+      }
+    },
+    "/api/models/profiles/{id}": {
+      "delete": {
+        "description": "属主删除配置档；使用该档的设备 activeProfileId 置空。机器令牌携带 deviceId 时须提交 X-Model-Device-Secret。",
+        "operationId": "models-profiles-delete",
+        "parameters": [
+          {
+            "description": "配置档 id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "配置档 id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "设备 id（机器凭据访问 device 档时必填，且须带设备 secret）",
+            "explode": false,
+            "in": "query",
+            "name": "deviceId",
+            "schema": {
+              "description": "设备 id（机器凭据访问 device 档时必填，且须带设备 secret）",
+              "type": "string"
+            }
+          },
+          {
+            "description": "设备凭据明文 secret（机器令牌携带 deviceId 时必填）",
+            "in": "header",
+            "name": "X-Model-Device-Secret",
+            "schema": {
+              "description": "设备凭据明文 secret（机器令牌携带 deviceId 时必填）",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelsDeleteProfileOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "删除模型配置档",
+        "tags": [
+          "models",
+          "profiles"
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": true,
+        "x-hive-name": "hive models profiles delete"
+      },
+      "get": {
+        "description": "属主可见；device 档对机器凭据需要匹配的 deviceId，且携带 deviceId 的机器请求须提交 X-Model-Device-Secret。credentials 掩码。",
+        "operationId": "models-profiles-get",
+        "parameters": [
+          {
+            "description": "配置档 id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "配置档 id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "设备 id（机器凭据访问 device 档时必填，且须带设备 secret）",
+            "explode": false,
+            "in": "query",
+            "name": "deviceId",
+            "schema": {
+              "description": "设备 id（机器凭据访问 device 档时必填，且须带设备 secret）",
+              "type": "string"
+            }
+          },
+          {
+            "description": "设备凭据明文 secret（机器令牌携带 deviceId 时必填）",
+            "in": "header",
+            "name": "X-Model-Device-Secret",
+            "schema": {
+              "description": "设备凭据明文 secret（机器令牌携带 deviceId 时必填）",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelsProfileOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "模型配置档详情",
+        "tags": [
+          "models",
+          "profiles"
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": false,
+        "x-hive-name": "hive models profiles get"
+      },
+      "put": {
+        "description": "更新配置档并递增 version；所有使用该档的设备在下次 sync 拿到新配置。credentials 省略＝保持；null＝清空全部；对象内键为 null/空串＝删除；以 • 开头的掩码值＝保持；新值＝覆盖。机器令牌携带 deviceId 时须提交 X-Model-Device-Secret。",
+        "operationId": "models-profiles-update",
+        "parameters": [
+          {
+            "description": "配置档 id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "配置档 id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "设备 id（机器凭据访问 device 档时必填，且须带设备 secret）",
+            "explode": false,
+            "in": "query",
+            "name": "deviceId",
+            "schema": {
+              "description": "设备 id（机器凭据访问 device 档时必填，且须带设备 secret）",
+              "type": "string"
+            }
+          },
+          {
+            "description": "设备凭据明文 secret（机器令牌携带 deviceId 时必填）",
+            "in": "header",
+            "name": "X-Model-Device-Secret",
+            "schema": {
+              "description": "设备凭据明文 secret（机器令牌携带 deviceId 时必填）",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ModelsUpdateProfileInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelsProfileOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "更新模型配置档",
+        "tags": [
+          "models",
+          "profiles"
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": true,
+        "x-hive-name": "hive models profiles update"
+      }
+    },
+    "/api/models/profiles/{id}/copy": {
+      "post": {
+        "description": "复制源配置档为绑定 deviceId 的 device 私有档，并设为该设备当前档；其他设备不受影响。机器令牌须提交目标设备的 X-Model-Device-Secret。",
+        "operationId": "models-profiles-copy",
+        "parameters": [
+          {
+            "description": "源配置档 id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "源配置档 id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "设备凭据明文 secret（机器令牌访问时必填）",
+            "in": "header",
+            "name": "X-Model-Device-Secret",
+            "schema": {
+              "description": "设备凭据明文 secret（机器令牌访问时必填）",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ModelsCopyProfileInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelsProfileOutputBody"
+                }
+              }
+            },
+            "description": "Created",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "另存配置档副本（仅指定设备）",
+        "tags": [
+          "models",
+          "profiles"
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": true,
+        "x-hive-name": "hive models profiles copy"
       }
     },
     "/api/oauth/consent/{requestId}": {

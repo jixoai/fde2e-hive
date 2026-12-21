@@ -295,6 +295,8 @@ var auditMetaReadAllowlist = map[string]bool{
 	// secret material (token kind + issuance source), so the console can show
 	// which credential shape performed the write.
 	"credential": true, "issuedVia": true,
+	// Model manager profile/device facts (no config, no credentials).
+	"profileId": true, "sourceProfileId": true, "deviceId": true, "version": true, "profileVersion": true, "platform": true,
 }
 
 func sanitizeAuditMeta(raw json.RawMessage) map[string]any {
