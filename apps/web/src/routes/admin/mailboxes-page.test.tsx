@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { screen } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 
 import type { Mailbox } from "@/lib/api";
 import { AdminMailboxesPage } from "@/routes/admin/mailboxes-page";
@@ -151,5 +151,36 @@ describe("AdminMailboxesPage", () => {
 
     expect(await screen.findByText("没有匹配的邮箱")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "清除筛选" })).toBeInTheDocument();
+  });
+
+  it("设置密码（随机）：请求体只含 mode，不把路径 id 混进 body", async () => {
+    const api = mountApi((url, init) => {
+      if (url === "/api/auth/me") return json(adminMe());
+      if (url.startsWith("/api/admin/mailboxes?")) {
+        return json({ total: 1, page: 1, pageSize: 20, items: [makeMailbox()] });
+      }
+      if (url === "/api/admin/mail/health") return json(health);
+      if (url === "/api/admin/mailboxes/mb-1/reset-password" && init.method === "POST") {
+        const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+        if ("id" in body) {
+          return json({ code: "E_VALIDATION", message: "请求参数校验失败" }, 422);
+        }
+        return json({ ok: true, mode: "random", password: "one-time-secret", passwordFollowsHive: false });
+      }
+      return json({ code: "E_NOT_FOUND", message: "not found" }, 404);
+    });
+    renderPage(<AdminMailboxesPage />, { route: "/mailboxes", isAdmin: true });
+
+    fireEvent.click(await screen.findByRole("button", { name: "操作 alice@fde2e.com" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "设置密码" }));
+    const dialog = await screen.findByRole("dialog", { name: "设置邮箱密码" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "保存" }));
+
+    await waitFor(() => {
+      const reset = api.initOf("/api/admin/mailboxes/mb-1/reset-password");
+      expect(reset.method).toBe("POST");
+      expect(JSON.parse(String(reset.body))).toEqual({ mode: "random" });
+    });
+    expect(await screen.findByDisplayValue("one-time-secret")).toBeInTheDocument();
   });
 });

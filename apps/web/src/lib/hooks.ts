@@ -639,7 +639,12 @@ export function useAdminResetMailboxPassword() {
       mode?: "random" | "manual";
       newPassword?: string;
       confirmPassword?: string;
-    }) => api.adminResetMailboxPassword(input.id, input),
+    }) =>
+      api.adminResetMailboxPassword(input.id, {
+        mode: input.mode,
+        newPassword: input.newPassword,
+        confirmPassword: input.confirmPassword,
+      }),
   );
 }
 
