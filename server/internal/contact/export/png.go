@@ -47,19 +47,16 @@ func RenderPNG(d Document) ([]byte, error) {
 
 	// --- Layout: masthead on top, then masonry columns of whole cards. ---
 	ops := make([]op, 0, len(d.Leads)*48)
-	mastBlocks := r.buildMasthead(d, contentW, false)
-	mastOps, mastH := emitBlocks(&flowDoc{blocks: mastBlocks}, pad, pad)
-	// Glass pane behind the masthead.
 	panePad := pt(20)
-	ops = append(ops,
-		op{kind: opRoundRect, x: pad, y: pad, w: contentW, h: mastH + 2*panePad, r: 6.0, col: t.Card},
-		op{kind: opRect, x: pad + 2, y: pad + 0.35, w: contentW - 4, h: 0.5, col: t.Rim},
-	)
-	// Shift masthead content inside the pane.
+	mastBlocks := r.buildMasthead(d, contentW-2*panePad, false)
+	mastOps, mastH := emitBlocks(&flowDoc{blocks: mastBlocks}, 0, 0)
+	// Glass pane behind the masthead.
+	ops = append(ops, glassPaneOps(pad, pad, contentW, mastH+2*panePad, 6.0, t)...)
+	// Shift masthead content inside the pane: page margin + pane inset.
 	for _, o := range mastOps {
-		o.x += panePad - pad
-		o.y += panePad
-		o.ty += panePad
+		o.x += pad + panePad
+		o.y += pad + panePad
+		o.ty += pad + panePad
 		ops = append(ops, o)
 	}
 	colsY := [2]float64{pad + mastH + 2*panePad + 6.4, pad + mastH + 2*panePad + 6.4}
@@ -85,12 +82,7 @@ func RenderPNG(d Document) ([]byte, error) {
 		cardH := contentH + 2*cardM.padding
 		x := pad + float64(col)*(cardW+gutter)
 		y := colsY[col]
-		// Glass pane + rim highlight + bottom shade line.
-		ops = append(ops,
-			op{kind: opRoundRect, x: x, y: y, w: cardW, h: cardH, r: 6.0, col: t.Card},
-			op{kind: opRect, x: x + 2, y: y + 0.35, w: cardW - 4, h: 0.5, col: t.Rim},
-			op{kind: opRect, x: x + 1, y: y + cardH - 0.6, w: cardW - 2, h: 0.6, col: t.Shade},
-		)
+		ops = append(ops, glassPaneOps(x, y, cardW, cardH, 6.0, t)...)
 		cardOps, _ := emitBlocks(flow, x+cardM.padding, y+cardM.padding)
 		ops = append(ops, cardOps...)
 		colsY[col] = y + cardH + cardGap

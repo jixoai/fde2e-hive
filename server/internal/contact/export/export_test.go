@@ -78,6 +78,21 @@ func TestLeadFromSubmissionPersonalAndCompany(t *testing.T) {
 	}
 }
 
+func TestPageSourceLabel(t *testing.T) {
+	cases := map[string]string{
+		"page=contact-personal;mode=personal;t=179": "联系页 · 个人版",
+		"page=contact-v3;qs=12;t=179":               "联系页 v3 · 12 问",
+		"page=contact":                              "联系页",
+		"":                                          "—",
+		"utm_source=wechat":                         "utm_source=wechat",
+	}
+	for openB, want := range cases {
+		if got := PageSourceLabel(openB); got != want {
+			t.Errorf("PageSourceLabel(%q) = %q, want %q", openB, got, want)
+		}
+	}
+}
+
 func TestSummarizeAndFilterDescribe(t *testing.T) {
 	doc := sampleDocument()
 	if doc.Summary.Total != 3 || doc.Summary.Personal != 1 || doc.Summary.Company != 2 {
@@ -126,9 +141,14 @@ func TestHTMLExportEscapesAndCarriesFields(t *testing.T) {
 		t.Fatalf("RenderHTML: %v", err)
 	}
 	html := string(out)
-	for _, want := range []string{"<!doctype html>", "联系线索汇总", "曲睿", "AI获客", "橙医健康科技（珠海）有限公司", "销售部 · 12 人", "核算考勤", "工资表必须人工复核", "masthead"} {
+	for _, want := range []string{"<!doctype html>", "联系线索汇总", "曲睿", "AI获客", "橙医健康科技（珠海）有限公司", "销售部 · 12 人", "核算考勤", "工资表必须人工复核", "masthead", "class=\"masonry\"", "columns:3 320px"} {
 		if !strings.Contains(html, want) {
 			t.Errorf("html missing %q", want)
+		}
+	}
+	for _, banned := range []string{"未填写部门结构", "未填写繁琐任务", "未填写公司 / 职务 / 行业画像", "grid-template-columns:repeat(auto-fill"} {
+		if strings.Contains(html, banned) {
+			t.Errorf("html still contains %q", banned)
 		}
 	}
 	for _, banned := range []string{"<script>alert(1)</script>", "<img src=x", "<script>"} {
@@ -171,10 +191,13 @@ func TestXLSXExportStructure(t *testing.T) {
 	for _, content := range names {
 		all += content
 	}
-	for _, want := range []string{"提交时间", "曲睿", "橙医健康科技（珠海）有限公司", "未处理", "已跟进", "已归档", "状态图例"} {
+	for _, want := range []string{"提交时间", "曲睿", "橙医健康科技（珠海）有限公司", "未处理", "已跟进", "已归档", "状态图例", "联系页 · 个人版", "联系页 v3"} {
 		if !strings.Contains(all, want) {
 			t.Errorf("xlsx missing %q", want)
 		}
+	}
+	if strings.Contains(all, "page=contact-personal") || strings.Contains(all, "page=contact-v3") {
+		t.Errorf("xlsx 页面来源 leaked the raw openB tracking token")
 	}
 	// Formula neutralization: a value starting with "=" must be prefixed with '.
 	if strings.Contains(all, ">=") && !strings.Contains(all, "'=") {
