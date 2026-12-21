@@ -45,6 +45,7 @@ token_api_devices (code_id, device_id, name, platform, app_version,
 - `{"type":"seats","data":{...}}`
 - `{"type":"config","data":{"config":{...}|null,"template":{...}|null}}`
 - `{"type":"usage.result","id":"...","data":{<Magpie JSON>}}` / `{"type":"usage.error","id":"...","error":{"code","message"}}`
+- `{"type":"service.result","id":"...","data":{<Magpie /v1/magpie/me JSON>}}` / `{"type":"service.error","id":"...","error":{"code","message"}}`（`service.query` 响应；代理模型/额度/用量）
 - `{"type":"error","error":{"code","message"}}`（随后关闭）
 - `{"type":"revoked"}` / `{"type":"unbound"}`（随后关闭 4001 / 4003）
 - `{"type":"pong"}`
@@ -78,3 +79,14 @@ token_api_devices (code_id, device_id, name, platform, app_version,
 - 模板删除被绑定中：409；授权码删除/注销后 WS 立即断开。
 - 审计：`token-api.code.create/revoke/restore/delete/reveal/unbind`,
   `token-api.template.apply/update/delete`（只记元数据，不记授权码明文/参数值）。
+
+## 服务信息代理（2026-12-21 第四轮）
+
+- `magpie.Client.Me(ctx, apiKey)`：`GET {baseURL}/v1/magpie/me`，`Authorization: Bearer <apiKey>`，
+  不依赖 Web 登录 cookie；401/403 → `ErrInvalidAPIKey`；响应原样解析为 `map[string]json.RawMessage`。
+- REST `POST /api/token-api/magpie/me`（`tokenapi:read`）：非管理员需校验 apiKey 属于本账号授权码
+  （复用 `tokenAPIAccountHasUsageKey`）；返回原 JSON，Cache-Control no-store；上游错误体不回显。
+- WS `service.query`（带 id）：解析授权码 `tokenAPICodeUsageKey` → `tokenAPIMagpieMe`；
+  成功 `service.result`，失败 `service.error`（`api_key_missing`/`~rate_limited`/`E_*`）。
+- `usage.subscribe` 的 stop/wake 通道保持不变；`usage.unsubscribe` 停止定时循环，
+  客户端按需订阅即依赖此机制避免后台空转。

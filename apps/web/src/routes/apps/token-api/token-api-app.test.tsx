@@ -389,6 +389,19 @@ describe("Token API /apps/token-api", () => {
     expect(await screen.findByText("Token API 模板暂时无法加载")).toBeInTheDocument();
   });
 
+  it("错误态：带警示图标，技术详情为 muted 次级层级", async () => {
+    mountTokenApi({
+      codesError: { code: "E_INTERNAL", message: "服务端异常", status: 500 },
+      templatesError: { code: "E_INTERNAL", message: "服务端异常", status: 500 },
+    });
+
+    expect(await screen.findByText("Token API 授权码暂时无法加载")).toBeInTheDocument();
+    const alert = screen.getByRole("alert");
+    expect(alert.querySelector("svg")).not.toBeNull();
+    const details = screen.getByText("技术详情");
+    expect(details.closest(".text-muted-foreground")).not.toBeNull();
+  });
+
   it("权限不足（403）：显示权限态而不白屏", async () => {
     mountTokenApi({
       codesError: { code: "E_FORBIDDEN", message: "当前账号没有执行此操作的权限", status: 403 },

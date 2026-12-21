@@ -28,3 +28,25 @@
 
 ## 清理
 - 已停止并回收本地 Hive、假 Magpie、FDE2ETokenAPI 进程；无残留 18433/18434/18951 监听
+
+
+## 第四轮补测（2026-12-21）：/v1/magpie/me 与 service.query
+
+- 本地 E2E 栈（Hive 18433 + 假 Magpie 18434，`hive` 重新编译自 cd7f6f8）：
+  - `python3 -I ws_probe.py` 输出 `ALL_WS_E2E_PASSED`（11 项 PASS）：
+    welcome/seats/usage.query/usage.subscribe/**service.query**/invalid_device_secret/unbind/
+    模板更新 409/config push/revoke 4001/restore；其中
+    `PASS service.query: /v1/magpie/me models/limits/usage proxied`。
+  - 假 Magpie `/v1/magpie/me` 校验 `Authorization: Bearer sk-magpie-key-1234e5a63e`，
+    返回 name/version/models(2)/limits(1, costLimit 300)/usage(today/7d/30d)。
+- Go 测试（原命令复跑）：
+  - `go test ./internal/magpie -count=1` → `ok ... 0.460s`（含 `TestMeProxiesGatewaySelfEndpoint`）
+  - `TEST_DATABASE_URL=postgres://hive:hive@127.0.0.1:15432/hive_go_dev go test ./internal/httpapi -run TestTokenAPI -count=1`
+    → `ok ... 6.224s`（含 WS `service.query` + REST `/api/token-api/magpie/me` 断言）
+  - `go vet ./...` → 无输出（exit 0）；`pnpm api:spec:check` OK；`pnpm lint:cli` OK
+- Web 控制台 token-api 页面单测：`pnpm vitest run src/routes/apps/token-api/token-api-app.test.tsx`
+  → 15/15 passed（含 403 权限态）。
+- 截图矩阵：`tools/screenshot-token-api.mjs`（四档 375/390/768/1440 × 五态
+  loading/empty/error/forbidden/success，共 20 张 + manifest.json，`evidence/web-console/`）。
+- 生产核对：`POST https://hive.fde2e.com/api/token-api/magpie/me` → 401（接口已上线，
+  未认证拒绝）；`GET /apps/token-api` 200；`GET /healthz` `{"ok":true}`。

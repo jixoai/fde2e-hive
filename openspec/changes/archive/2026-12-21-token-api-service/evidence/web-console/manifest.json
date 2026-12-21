@@ -1,0 +1,146 @@
+{
+  "generatedAt": "2026-12-21T12:57:17.523Z",
+  "baseUrl": "http://localhost:15446",
+  "shots": [
+    {
+      "state": "loading",
+      "path": "/apps/token-api",
+      "viewport": "375",
+      "theme": "dark",
+      "file": "token-api-loading__375.png"
+    },
+    {
+      "state": "loading",
+      "path": "/apps/token-api",
+      "viewport": "390",
+      "theme": "dark",
+      "file": "token-api-loading__390.png"
+    },
+    {
+      "state": "loading",
+      "path": "/apps/token-api",
+      "viewport": "768",
+      "theme": "dark",
+      "file": "token-api-loading__768.png"
+    },
+    {
+      "state": "loading",
+      "path": "/apps/token-api",
+      "viewport": "1440",
+      "theme": "dark",
+      "file": "token-api-loading__1440.png"
+    },
+    {
+      "state": "empty",
+      "path": "/apps/token-api",
+      "viewport": "375",
+      "theme": "dark",
+      "file": "token-api-empty__375.png"
+    },
+    {
+      "state": "empty",
+      "path": "/apps/token-api",
+      "viewport": "390",
+      "theme": "dark",
+      "file": "token-api-empty__390.png"
+    },
+    {
+      "state": "empty",
+      "path": "/apps/token-api",
+      "viewport": "768",
+      "theme": "dark",
+      "file": "token-api-empty__768.png"
+    },
+    {
+      "state": "empty",
+      "path": "/apps/token-api",
+      "viewport": "1440",
+      "theme": "dark",
+      "file": "token-api-empty__1440.png"
+    },
+    {
+      "state": "error",
+      "path": "/apps/token-api",
+      "viewport": "375",
+      "theme": "dark",
+      "file": "token-api-error__375.png"
+    },
+    {
+      "state": "error",
+      "path": "/apps/token-api",
+      "viewport": "390",
+      "theme": "dark",
+      "file": "token-api-error__390.png"
+    },
+    {
+      "state": "error",
+      "path": "/apps/token-api",
+      "viewport": "768",
+      "theme": "dark",
+      "file": "token-api-error__768.png"
+    },
+    {
+      "state": "error",
+      "path": "/apps/token-api",
+      "viewport": "1440",
+      "theme": "dark",
+      "file": "token-api-error__1440.png"
+    },
+    {
+      "state": "forbidden",
+      "path": "/apps/token-api",
+      "viewport": "375",
+      "theme": "dark",
+      "file": "token-api-forbidden__375.png"
+    },
+    {
+      "state": "forbidden",
+      "path": "/apps/token-api",
+      "viewport": "390",
+      "theme": "dark",
+      "file": "token-api-forbidden__390.png"
+    },
+    {
+      "state": "forbidden",
+      "path": "/apps/token-api",
+      "viewport": "768",
+      "theme": "dark",
+      "file": "token-api-forbidden__768.png"
+    },
+    {
+      "state": "forbidden",
+      "path": "/apps/token-api",
+      "viewport": "1440",
+      "theme": "dark",
+      "file": "token-api-forbidden__1440.png"
+    },
+    {
+      "state": "success",
+      "path": "/apps/token-api",
+      "viewport": "375",
+      "theme": "dark",
+      "file": "token-api-success__375.png"
+    },
+    {
+      "state": "success",
+      "path": "/apps/token-api",
+      "viewport": "390",
+      "theme": "dark",
+      "file": "token-api-success__390.png"
+    },
+    {
+      "state": "success",
+      "path": "/apps/token-api",
+      "viewport": "768",
+      "theme": "dark",
+      "file": "token-api-success__768.png"
+    },
+    {
+      "state": "success",
+      "path": "/apps/token-api",
+      "viewport": "1440",
+      "theme": "dark",
+      "file": "token-api-success__1440.png"
+    }
+  ]
+}

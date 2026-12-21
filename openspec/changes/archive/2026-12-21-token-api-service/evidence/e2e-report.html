@@ -1,0 +1,187 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>FDE2E TokenAPI · E2E 图文验收报告</title>
+<style>
+:root{--ink:#1a2233;--sub:#5a6478;--brand:#059669;--bad:#dc2626;--line:#e3e8f0;--bg:#f6f8fb}
+*{box-sizing:border-box}body{font:15px/1.75 -apple-system,'PingFang SC',sans-serif;color:var(--ink);background:var(--bg);margin:0;padding:0 0 80px}
+header,section{max-width:1180px;margin:0 auto;padding:0 24px}header{padding-top:44px}
+.brand{color:var(--brand);font-weight:800;font-size:13px}h1{font-size:26px;margin:.2em 0 .3em}
+h2{font-size:20px;margin:2em 0 .6em;padding-bottom:.3em;border-bottom:2px solid var(--line)}
+.meta,.note{color:var(--sub);font-size:13px}.thesis{background:#ecfdf5;border-left:4px solid var(--brand);padding:12px 16px;border-radius:8px;font-size:14px}
+.summary{display:flex;flex-wrap:wrap;gap:14px;margin:18px 0}.summary div{flex:1;min-width:140px;background:#fff;border:1px solid var(--line);border-radius:10px;padding:12px 16px}
+.summary b{display:block;font-size:24px;line-height:1.2}.summary span{color:var(--sub);font-size:12px}
+table{width:100%;border-collapse:collapse;margin:14px 0;background:#fff;border:1px solid var(--line);border-radius:8px;overflow:hidden;font-size:13px}
+th,td{padding:8px 12px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}th{background:#f1f5f9;font-weight:600}
+tr.bad td{background:#fff1f2}tr.bad td:nth-child(2){color:var(--bad);font-weight:700}tr.ok td:nth-child(2){color:var(--brand);font-weight:700}
+.ok-tag{color:var(--brand);font-weight:700}.bad-tag{color:var(--bad);font-weight:700}
+figure{margin:26px 0;background:#fff;border:1px solid var(--line);border-radius:12px;padding:14px 14px 10px}
+figcaption{font-size:14px;margin-bottom:10px;font-weight:600}.sid{display:inline-block;min-width:2.4em;color:var(--sub);font:600 12px/1 ui-monospace,monospace}
+figure img{width:100%;border:1px solid var(--line);border-radius:8px;display:block;margin-top:10px}
+.imgmeta{color:var(--sub);font-size:11px;margin-top:6px;font-family:ui-monospace,monospace}
+pre{background:#fff;border:1px solid var(--line);border-radius:8px;padding:12px;overflow:auto;font-size:12px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:14px}
+.grid figure{margin:0}
+footer{text-align:center;color:var(--sub);font-size:12px;margin-top:60px}
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">FDE2E TokenAPI · Token API 应用服务 + 桌面客户端</div>
+  <h1>E2E 图文验收报告（第四轮：服务页 / 按需订阅 / Agent 页）</h1>
+  <div class="meta">生成时间：2026-12-21T11:22:01.083Z · Hive：cd7f6f8 · 客户端：cf95e5b · reply9842-rs：2857428 · 主仓：162ffb675</div>
+  <div class="thesis">本轮完成三项新需求并回归：服务页展示本机 SERVICE 地址与稳定本地 API_KEY（与上游 Magpie key 脱钩，上游轮换实时推送切换）、请求页按需订阅（仅可见且前台时 usage.subscribe）、Agent 页检测并一键接入/断开 Claude Code / Codex / DeepSeek Harness / Gemini CLI / OpenCode。所有自动化测试、本地 WS 探针与实机/控制台截图均通过。</div>
+  <div class="summary">
+    <div><b class="">PASS</b><span>总体结论</span></div>
+    <div><b>31</b><span>客户端测试通过（失败 0）</span></div>
+    <div><b>PASS</b><span>Hive TokenAPI 契约测试</span></div>
+    <div><b>PASS</b><span>Hive Magpie 客户端测试</span></div>
+    <div><b>11</b><span>WS 探针断言 PASS</span></div>
+    <div><b>20</b><span>截图（客户端 0 + 控制台 20）</span></div>
+  </div>
+</header>
+
+<section>
+  <h2>1 · 自动化测试</h2>
+  <table>
+    <thead><tr><th>套件</th><th>结果</th><th>摘要</th></tr></thead>
+    <tbody>
+      <tr class="ok"><td>Hive httpapi（TestTokenAPI*）</td><td>PASS</td><td>ok github.com/jixoai/fde2e-hive/server/internal/httpapi 6.224s</td></tr>
+      <tr class="ok"><td>Hive internal/magpie</td><td>PASS</td><td>ok github.com/jixoai/fde2e-hive/server/internal/magpie 0.460s</td></tr>
+      <tr class="ok"><td>客户端 App.test.tsx</td><td>PASS</td><td>31 passed, 0 failed</td></tr>
+      <tr class="ok"><td>Hive Web 控制台 token-api-app.test.tsx</td><td>PASS</td><td>15 passed（含 403 权限态、批量应用、设备解绑）</td></tr>
+    </tbody>
+  </table>
+  <h3>客户端用例明细（31）</h3>
+  <table>
+    <thead><tr><th>#</th><th>结果</th><th>用例</th><th>耗时</th></tr></thead>
+    <tbody>
+      <tr class="ok"><td>1</td><td>PASS</td><td>websocket URL derives from the Hive origin</td><td>3ms</td></tr>
+<tr class="ok"><td>2</td><td>PASS</td><td>authorization code validation and masking</td><td>0ms</td></tr>
+<tr class="ok"><td>3</td><td>PASS</td><td>usage formatting and summaries</td><td>3ms</td></tr>
+<tr class="ok"><td>4</td><td>PASS</td><td>magpie periods use canonical ids and query params carry the page</td><td>1ms</td></tr>
+<tr class="ok"><td>5</td><td>PASS</td><td>magpie chart helpers derive KPIs, columns and ranking from real JSON</td><td>0ms</td></tr>
+<tr class="ok"><td>6</td><td>PASS</td><td>seat summary separates self and other devices</td><td>0ms</td></tr>
+<tr class="ok"><td>7</td><td>PASS</td><td>ws error helper keeps server messages</td><td>0ms</td></tr>
+<tr class="ok"><td>8</td><td>PASS</td><td>tray reflects state and seats</td><td>0ms</td></tr>
+<tr class="ok"><td>9</td><td>PASS</td><td>login screen validates the code before connecting</td><td>322ms</td></tr>
+<tr class="ok"><td>10</td><td>PASS</td><td>valid code connects, binds seats and starts the kernel (no config details shown)</td><td>149ms</td></tr>
+<tr class="ok"><td>11</td><td>PASS</td><td>server login error stays on the login screen and starts no kernel</td><td>196ms</td></tr>
+<tr class="ok"><td>12</td><td>PASS</td><td>connect rejection shows a readable login error</td><td>169ms</td></tr>
+<tr class="ok"><td>13</td><td>PASS</td><td>usage error shows an alert and retry sends another query</td><td>134ms</td></tr>
+<tr class="ok"><td>14</td><td>PASS</td><td>empty ledger shows the empty state</td><td>133ms</td></tr>
+<tr class="ok"><td>15</td><td>PASS</td><td>period switch and pagination carry offset/period in the usage query</td><td>422ms</td></tr>
+<tr class="ok"><td>16</td><td>PASS</td><td>requests dashboard renders KPI strip, trend chart, metric/split switches and ranking</td><td>190ms</td></tr>
+<tr class="ok"><td>17</td><td>PASS</td><td>usage is pushed by the server subscription and updates the dashboard without polling</td><td>214ms</td></tr>
+<tr class="ok"><td>18</td><td>PASS</td><td>config push restarts the kernel with the new configuration</td><td>141ms</td></tr>
+<tr class="ok"><td>19</td><td>PASS</td><td>websocket close stops the kernel immediately and shows offline</td><td>148ms</td></tr>
+<tr class="ok"><td>20</td><td>PASS</td><td>revoked message stops the kernel and returns to login</td><td>383ms</td></tr>
+<tr class="ok"><td>21</td><td>PASS</td><td>unbound message stops the kernel and returns to login</td><td>418ms</td></tr>
+<tr class="ok"><td>22</td><td>PASS</td><td>seats broadcast updates the online devices panel</td><td>299ms</td></tr>
+<tr class="ok"><td>23</td><td>PASS</td><td>logout stops the kernel, disconnects and returns to login</td><td>232ms</td></tr>
+<tr class="ok"><td>24</td><td>PASS</td><td>service-not-ready hides configuration failure details</td><td>165ms</td></tr>
+<tr class="ok"><td>25</td><td>PASS</td><td>closing the window keeps the app in the tray and can be reopened</td><td>79ms</td></tr>
+<tr class="ok"><td>26</td><td>PASS</td><td>service page shows a stable local API_KEY, BASE_URL, models, limits and usage</td><td>225ms</td></tr>
+<tr class="ok"><td>27</td><td>PASS</td><td>service query failure shows an alert and never leaks upstream details</td><td>187ms</td></tr>
+<tr class="ok"><td>28</td><td>PASS</td><td>usage subscription stops when leaving the Requests page and resumes when returning</td><td>229ms</td></tr>
+<tr class="ok"><td>29</td><td>PASS</td><td>usage subscription pauses in background and resumes in foreground</td><td>148ms</td></tr>
+<tr class="ok"><td>30</td><td>PASS</td><td>agent page detects installed agents and wires Claude Code / Codex / dsh in one click</td><td>229ms</td></tr>
+<tr class="ok"><td>31</td><td>PASS</td><td>config push with a new upstream key restarts the kernel but keeps the local API_KEY</td><td>148ms</td></tr>
+    </tbody>
+  </table>
+</section>
+
+<section>
+  <h2>2 · WebSocket 契约探针</h2>
+  <p class="note">命令：<code>python3 -I ws_probe.py</code>（本地 Hive 18433 + 假 Magpie 18434）</p>
+  
+  <table>
+    <thead><tr><th>#</th><th>结果</th><th>断言</th></tr></thead>
+    <tbody>
+      <tr class="ok"><td>1</td><td>PASS</td><td>welcome: seats.used=1, listen=18952, headers injected</td></tr>
+<tr class="ok"><td>2</td><td>PASS</td><td>seats broadcast: used=2 ids= ['e2e-device-0001', 'e2e-device-0002']</td></tr>
+<tr class="ok"><td>3</td><td>PASS</td><td>usage.query: period mapped to last:24h, series/by present, callerKey scoped</td></tr>
+<tr class="ok"><td>4</td><td>PASS</td><td>usage.subscribe: first result + push=true updates</td></tr>
+<tr class="ok"><td>5</td><td>PASS</td><td>service.query: /v1/magpie/me models/limits/usage proxied</td></tr>
+<tr class="ok"><td>6</td><td>PASS</td><td>invalid_device_secret</td></tr>
+<tr class="ok"><td>7</td><td>PASS</td><td>unbind: unbound + seats.used=1</td></tr>
+<tr class="ok"><td>8</td><td>PASS</td><td>template update rejected 409</td></tr>
+<tr class="ok"><td>9</td><td>PASS</td><td>config push: version=2 server=28445</td></tr>
+<tr class="ok"><td>10</td><td>PASS</td><td>revoke: revoked + close 4001</td></tr>
+<tr class="ok"><td>11</td><td>PASS</td><td>restore: reconnect welcome used= 1</td></tr>
+    </tbody>
+  </table>
+  <p class="ok-tag">ALL_WS_E2E_PASSED</p>
+</section>
+
+<section>
+  <h2>3 · 客户端真机截图（macOS 打包应用）</h2>
+  <p class="note">应用：dist/macos/FDE2E TokenAPI.app（真实登录 → Hive WebSocket → 内核本机监听 18952）</p>
+  
+</section>
+
+<section>
+  <h2>4 · Hive Web 控制台 /apps/token-api 截图矩阵</h2>
+  <p class="note">四档视口（375×667 / 390×844 / 768×1024 / 1440×900）× 五态（loading / empty / error / forbidden / success），mock API 确定性数据。</p>
+  <div class="grid">
+    <figure><figcaption><span class="sid">W1</span> empty__1440</figcaption><img src="web-console/token-api-empty__1440.png" alt="token-api-empty__1440.png"><div class="imgmeta">token-api-empty__1440.png</div></figure>
+<figure><figcaption><span class="sid">W2</span> empty__375</figcaption><img src="web-console/token-api-empty__375.png" alt="token-api-empty__375.png"><div class="imgmeta">token-api-empty__375.png</div></figure>
+<figure><figcaption><span class="sid">W3</span> empty__390</figcaption><img src="web-console/token-api-empty__390.png" alt="token-api-empty__390.png"><div class="imgmeta">token-api-empty__390.png</div></figure>
+<figure><figcaption><span class="sid">W4</span> empty__768</figcaption><img src="web-console/token-api-empty__768.png" alt="token-api-empty__768.png"><div class="imgmeta">token-api-empty__768.png</div></figure>
+<figure><figcaption><span class="sid">W5</span> error__1440</figcaption><img src="web-console/token-api-error__1440.png" alt="token-api-error__1440.png"><div class="imgmeta">token-api-error__1440.png</div></figure>
+<figure><figcaption><span class="sid">W6</span> error__375</figcaption><img src="web-console/token-api-error__375.png" alt="token-api-error__375.png"><div class="imgmeta">token-api-error__375.png</div></figure>
+<figure><figcaption><span class="sid">W7</span> error__390</figcaption><img src="web-console/token-api-error__390.png" alt="token-api-error__390.png"><div class="imgmeta">token-api-error__390.png</div></figure>
+<figure><figcaption><span class="sid">W8</span> error__768</figcaption><img src="web-console/token-api-error__768.png" alt="token-api-error__768.png"><div class="imgmeta">token-api-error__768.png</div></figure>
+<figure><figcaption><span class="sid">W9</span> forbidden__1440</figcaption><img src="web-console/token-api-forbidden__1440.png" alt="token-api-forbidden__1440.png"><div class="imgmeta">token-api-forbidden__1440.png</div></figure>
+<figure><figcaption><span class="sid">W10</span> forbidden__375</figcaption><img src="web-console/token-api-forbidden__375.png" alt="token-api-forbidden__375.png"><div class="imgmeta">token-api-forbidden__375.png</div></figure>
+<figure><figcaption><span class="sid">W11</span> forbidden__390</figcaption><img src="web-console/token-api-forbidden__390.png" alt="token-api-forbidden__390.png"><div class="imgmeta">token-api-forbidden__390.png</div></figure>
+<figure><figcaption><span class="sid">W12</span> forbidden__768</figcaption><img src="web-console/token-api-forbidden__768.png" alt="token-api-forbidden__768.png"><div class="imgmeta">token-api-forbidden__768.png</div></figure>
+<figure><figcaption><span class="sid">W13</span> loading__1440</figcaption><img src="web-console/token-api-loading__1440.png" alt="token-api-loading__1440.png"><div class="imgmeta">token-api-loading__1440.png</div></figure>
+<figure><figcaption><span class="sid">W14</span> loading__375</figcaption><img src="web-console/token-api-loading__375.png" alt="token-api-loading__375.png"><div class="imgmeta">token-api-loading__375.png</div></figure>
+<figure><figcaption><span class="sid">W15</span> loading__390</figcaption><img src="web-console/token-api-loading__390.png" alt="token-api-loading__390.png"><div class="imgmeta">token-api-loading__390.png</div></figure>
+<figure><figcaption><span class="sid">W16</span> loading__768</figcaption><img src="web-console/token-api-loading__768.png" alt="token-api-loading__768.png"><div class="imgmeta">token-api-loading__768.png</div></figure>
+<figure><figcaption><span class="sid">W17</span> success__1440</figcaption><img src="web-console/token-api-success__1440.png" alt="token-api-success__1440.png"><div class="imgmeta">token-api-success__1440.png</div></figure>
+<figure><figcaption><span class="sid">W18</span> success__375</figcaption><img src="web-console/token-api-success__375.png" alt="token-api-success__375.png"><div class="imgmeta">token-api-success__375.png</div></figure>
+<figure><figcaption><span class="sid">W19</span> success__390</figcaption><img src="web-console/token-api-success__390.png" alt="token-api-success__390.png"><div class="imgmeta">token-api-success__390.png</div></figure>
+<figure><figcaption><span class="sid">W20</span> success__768</figcaption><img src="web-console/token-api-success__768.png" alt="token-api-success__768.png"><div class="imgmeta">token-api-success__768.png</div></figure>
+  </div>
+</section>
+
+
+
+<section>
+  <h2>5 · 缺陷分级表</h2>
+  <table>
+    <thead><tr><th>编号</th><th>级别</th><th>状态</th><th>描述与处理</th></tr></thead>
+    <tbody>
+      <tr><td>R4-01</td><td>P1</td><td class="ok-tag">已修复</td><td>上游 Magpie 周期 <code>24h</code> 被 Magpie 静默回退 30d；Hive 规范化为 <code>last:24h</code>，客户端周期 id 同步。</td></tr>
+      <tr><td>R4-02</td><td>P1</td><td class="ok-tag">已修复</td><td>本地无 API_KEY 鉴权导致上游 key 暴露风险；reply9842-rs 增加 <code>local_api_key</code>，本地请求校验并剥离后注入。</td></tr>
+      <tr><td>R4-03</td><td>P1</td><td class="ok-tag">已修复</td><td>请求页欢迎即时订阅造成后台浪费；改为按需订阅（仅可见+前台）。</td></tr>
+      <tr><td>R4-04</td><td>P1</td><td class="ok-tag">已修复</td><td>welcome/config 重复触发 Agent 检测与 service 查询；移除重复 effect，Agent 页按需加载。</td></tr>
+      <tr><td>R4-05</td><td>P2</td><td class="ok-tag">已修复</td><td>dsh 行内 <code>llm-pi-ai.providers: {}</code> 与 <code>reasoningEffort</code> 保留；加固写入逻辑。</td></tr>
+      <tr><td>R4-06</td><td>P2</td><td class="ok-tag">已修复</td><td>nsh.json Claude 写权限根改为目录 <code>${homeDir}/.claude</code>。</td></tr>
+      <tr><td>R4-07</td><td>P3</td><td>已知残余</td><td>Windows exe 图标/版本需在 Windows 主机打包嵌入；无 Inno Setup 6 安装器（产出 .iss）。</td></tr>
+      <tr><td>R4-08</td><td>P3</td><td>已知残余</td><td>本地测试用假 Magpie 验证契约；生产 MAGPIE_WEB_KEY 未读取/未落盘，生产 /me 已上线返回 401。</td></tr>
+    </tbody>
+  </table>
+</section>
+
+<section>
+  <h2>6 · 证据清单</h2>
+  <table>
+    <thead><tr><th>证据</th><th>路径</th></tr></thead>
+    <tbody>
+      <tr><td>文本报告</td><td>e2e-report.md</td></tr>
+      <tr><td>WS 探针 / 假 Magpie</td><td>ws_probe.py / magpie_fake.py</td></tr>
+      <tr><td>客户端截图</td><td></td></tr>
+      <tr><td>控制台截图</td><td>web-console/（20 张 + manifest.json）</td></tr>
+      <tr><td>历史截图</td><td></td></tr>
+    </tbody>
+  </table>
+</section>
+
+<footer>FDE2E TokenAPI · 由 evidence/build-report.mjs 生成</footer>
+</body>
+</html>

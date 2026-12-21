@@ -147,7 +147,7 @@ export function TokenApiTemplatesPanel({
         title="还没有配置模板"
         description="新建包含 {{参数}} 占位符的 JSON 模板，再批量应用到授权码。"
         action={
-          <Button onClick={() => onCreateOpenChange(true)}>
+          <Button variant="outline" onClick={() => onCreateOpenChange(true)}>
             <PlusIcon data-icon="inline-start" />
             新建模板
           </Button>

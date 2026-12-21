@@ -108,8 +108,8 @@ function TokenApiCodeCard({
         <p className="text-xs text-muted-foreground">{`创建于 ${formatDateTime(code.createdAt)}`}</p>
       </CardContent>
 
-      <CardFooter className="flex flex-wrap items-center gap-2">
-        <Button variant="outline" size="sm" onClick={onReveal} disabled={revealPending}>
+      <CardFooter className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4">
+        <Button variant="outline" size="sm" className="w-full justify-center" onClick={onReveal} disabled={revealPending}>
           {revealPending ? (
             <Spinner data-icon="inline-start" />
           ) : (
@@ -117,20 +117,20 @@ function TokenApiCodeCard({
           )}
           显示授权码
         </Button>
-        <Button variant="outline" size="sm" onClick={onDevices}>
+        <Button variant="outline" size="sm" className="w-full justify-center" onClick={onDevices}>
           <MonitorSmartphoneIcon data-icon="inline-start" />
           设备详情
         </Button>
-        <Button variant="outline" size="sm" onClick={onEdit}>
+        <Button variant="outline" size="sm" className="w-full justify-center" onClick={onEdit}>
           <PencilIcon data-icon="inline-start" />
           修改席位
         </Button>
-        <Button variant="outline" size="sm" onClick={onApply}>
+        <Button variant="outline" size="sm" className="w-full justify-center" onClick={onApply}>
           <LayersIcon data-icon="inline-start" />
           应用模板
         </Button>
         {code.template ? (
-          <Button variant="outline" size="sm" onClick={onDetach} disabled={detachPending}>
+          <Button variant="outline" size="sm" className="w-full justify-center" onClick={onDetach} disabled={detachPending}>
             {detachPending ? (
               <Spinner data-icon="inline-start" />
             ) : (
@@ -140,13 +140,14 @@ function TokenApiCodeCard({
           </Button>
         ) : null}
         {active ? (
-          <Button variant="outline" size="sm" onClick={onRevoke}>
+          <Button variant="outline" size="sm" className="w-full justify-center" onClick={onRevoke}>
             注销
           </Button>
         ) : (
           <Button
             variant="outline"
             size="sm"
+            className="w-full justify-center"
             onClick={onRestore}
             disabled={restorePending}
           >
@@ -154,7 +155,7 @@ function TokenApiCodeCard({
             恢复
           </Button>
         )}
-        <Button variant="destructive" size="sm" onClick={onDelete}>
+        <Button variant="destructive" size="sm" className="w-full justify-center" onClick={onDelete}>
           <Trash2Icon data-icon="inline-start" />
           删除
         </Button>
@@ -234,7 +235,7 @@ export function TokenApiCodesPanel({
         title="还没有授权码"
         description="生成授权码后，可在 Token API 客户端登录并绑定设备席位。"
         action={
-          <Button onClick={() => onCreateOpenChange(true)}>
+          <Button variant="outline" onClick={() => onCreateOpenChange(true)}>
             <PlusIcon data-icon="inline-start" />
             生成授权码
           </Button>

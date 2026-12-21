@@ -42,17 +42,17 @@
 - [x] **B 功能与链路红队**（独立子代理）：模板创建→识别参数→批量应用→授权码生成→
       WS 连接绑定→席位可见→配置下发→注销断开→用量查询
   - 证据：`<报告路径>`
-- [ ] **C 视觉与设备红队**（独立子代理）：375×667 / 390×844 / 768×1024 / 1440×900 四档截图；
+- [x] **C 视觉与设备红队**（独立子代理）：375×667 / 390×844 / 768×1024 / 1440×900 四档截图；
       五态（加载/空/错/权限不足/成功）齐备
-  - 证据：`<报告路径>`
-- [ ] **P0/P1 清零**；P2 进入 backlog
-- [ ] 缺陷分级表已回填
+  - 证据：`evidence/web-console/`（20 张 + manifest.json）、`evidence/review-web.md`、`evidence/e2e-report.html`
+- [x] **P0/P1 清零**；P2 进入 backlog
+- [x] 缺陷分级表已回填（R4-01..R4-08 见 e2e-report.html）
 
 ## 验收
 
-- [ ] 相关单测 / 脚本输出已贴报告（命令 + 退出码 + 关键行）
-- [ ] E2E HTML 图文报告（脚本生成）
-- [ ] 规格变更已回写 change
+- [x] 相关单测 / 脚本输出已贴报告（命令 + 退出码 + 关键行：TestTokenAPI ok、magpie ok、web token-api 15/15、ws_probe 11 PASS）
+- [x] E2E HTML 图文报告（脚本生成：`evidence/build-report.mjs` → `evidence/e2e-report.html`）
+- [x] 规格变更已回写 change（spec 增加服务信息查询 requirement）
 
 ## 审查修复记录（2026-12-21）
 
@@ -76,3 +76,27 @@
 
 - welcome 中本机 `online` 强制为 true，客户端席位不再出现「在线/服务运行中」与「0 台在线、本机离线」矛盾（3d555e6）。
 - 客户端：状态列不再被表格最小宽裁切（minWidth 740）；在线/离线徽标分色（success 绿 vs destructive）；输入框错误态描边；模板/模型列主副行去重；暗色主题 `light-1/2/3` 光池启用并提高 muted 文本对比度；离线告警文案去重；侧栏 footer 填实版本号；登录按钮空输入禁用。
+
+## 视觉与验收补全（2026-12-21 继续推进）
+
+- `tools/screenshot-token-api.mjs`：Playwright 截取 /apps/token-api 四档视口 × 五态（loading/empty/error/forbidden/success）共 20 张（mock API 确定性数据，不触生产），归档 `evidence/web-console/`。
+- 独立视觉审查子代理：客户端 v4 截图 + 控制台 20 张截图审查，报告 `review-client.md` / `review-web.md`。
+- `evidence/build-report.mjs` 生成 `evidence/e2e-report.html`（测试、探针、截图、缺陷分级表）。
+- 完整 web 测试：633/635，2 个非本轮用例（bugsink 批量选择、mail 身份签名）在全量并行下超时，单独重跑 26/26 通过。
+- 所有验收命令：`go test ./internal/magpie` ok、`TEST_DATABASE_URL=... go test ./internal/httpapi -run TestTokenAPI` ok、`pnpm api:spec:check` ok、`pnpm lint:cli` ok。
+
+## 视觉审查 P2 收尾（2026-12-21）
+
+- 已修并重拍验证：W-V4-02（768×1024 fullPage 下第二张卡片按钮行完整，内容底 y=874 < 视口 1024）、
+  W-V4-03（卡片按钮区统一 `grid`：`grid-cols-2` / `sm:grid-cols-3` / `lg:grid-cols-4`）、
+  W-V4-04（窄屏等宽两列 + gap-2）、W-V4-05（scope 标识 `whitespace-nowrap` code）、
+  W-V4-06（Token API 错误态补警示图标，技术详情降为 muted 层级）、
+  W-V4-07（loading 子头部骨架占位）、W-V4-10（空态只保留顶部 primary CTA，卡片内改 outline；
+  授权码与配置模板两个面板一致）。
+- W-V4-08 复核：暗色 `text-muted-foreground`（oklch 0.72）在卡面实测 6.77:1，亮色 6.04:1，
+  均 ≥4.5:1；审查报告的 ~4.2:1 不成立，未改主题令牌。
+- 全局 backlog（非本页，保留不改）：W-V4-01 侧栏「管理」分组高 900px 溢出（全局 AppShell/侧栏）；
+  W-V4-09 顶边 1px 浅灰线 RGB 68 来自全局顶栏 `.glass-panel` 的 `inset 0 1px 0 var(--glass-rim)`
+  高光描边，非 Token API 页面或截图脚本产物。
+- 证据：`evidence/web-console/` 20 张 PNG + manifest.json（默认输出目录已修正为本仓 archive 路径），
+  已同步覆盖主仓归档 `openspec/changes/archive/2026-12-21-feat-token-api/evidence/web-console/`。
