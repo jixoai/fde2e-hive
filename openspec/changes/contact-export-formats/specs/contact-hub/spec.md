@@ -9,7 +9,14 @@
 `status/type/q/ids` 过滤、`contact:read` 能力门与 `Cache-Control: no-store`；
 非法 format MUST 返回 400 `E_VALIDATION`。导出 MUST 响应
 `Content-Disposition: attachment` 且文件名形如 `fde2e-leads-<UTC日期>.<ext>`。
-`csv` SHALL 保持 18 列、UTF-8 BOM、CRLF、公式中和契约零变化。
+`csv` SHALL 保持 18 列、UTF-8 BOM、CRLF、公式中和契约零变化。导出 MUST 有单次行数
+上限（PNG 120、PDF 300、CSV/XLSX/HTML 5000）；超出 MUST 在渲染前返回 400
+`E_VALIDATION` 并提示缩小筛选，MUST NOT 在进程内展开无界文档。
+
+#### Scenario: 超出格式行数上限
+
+- **WHEN** 当前筛选命中 301 条，管理员请求 `format=pdf`
+- **THEN** 返回 400 `E_VALIDATION`，提示 pdf 单次最多 300 条；不返回部分文件
 
 #### Scenario: 按筛选导出多种格式
 

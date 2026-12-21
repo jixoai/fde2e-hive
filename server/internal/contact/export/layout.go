@@ -46,6 +46,27 @@ func (r *renderer) text(s string, width float64, size float64, bold bool, col co
 	})
 }
 
+// fitText truncates a single-line chip label to maxW with an ellipsis. Chips
+// are measured and drawn on one line, so an over-long CJK topic must not leak
+// past the card edge.
+func (r *renderer) fitText(s string, size float64, bold bool, maxW float64) string {
+	if maxW <= 0 {
+		return ""
+	}
+	if r.text(s, 0, size, bold, r.theme.Ink, canvas.Left).Width <= maxW {
+		return s
+	}
+	runes := []rune(s)
+	for len(runes) > 1 {
+		runes = runes[:len(runes)-1]
+		candidate := string(runes) + "…"
+		if r.text(candidate, 0, size, bold, r.theme.Ink, canvas.Left).Width <= maxW {
+			return candidate
+		}
+	}
+	return "…"
+}
+
 // measure returns the rendered height of a wrapped text box.
 func (r *renderer) measure(s string, width float64, size float64, bold bool) float64 {
 	if strings.TrimSpace(s) == "" {
@@ -333,9 +354,9 @@ func (r *renderer) buildLeadBlocks(lead Lead, m cardMetrics) []block {
 	}
 
 	// Card footer: source + id. The id box spans the card's inner width so a
-	// 36-char UUID right-aligns to the card edge even at our smallest font.
+	// 36-char UUID right-aligns to the card edge at a legible print size.
 	foot := r.text(SourceLabel(lead.Source), inner/2, 7.2, false, t.Secondary, canvas.Left)
-	idText := r.text(lead.ID, inner, 6.6, false, t.Subtle, canvas.Right)
+	idText := r.text(lead.ID, inner, 7.2, false, t.Secondary, canvas.Right)
 	footH := math.Max(foot.Height, idText.Height) + 1.2
 	footBlock := block{height: footH}
 	footBlock.ops = append(footBlock.ops,
@@ -393,7 +414,12 @@ func (r *renderer) chipsBlock(labels []string, width float64, m cardMetrics, fg,
 		width float64
 	}
 	chips := make([]chip, 0, len(labels))
+	maxTextW := width - 2*chipPadX
+	if maxTextW < 1 {
+		maxTextW = 1
+	}
 	for _, label := range labels {
+		label = r.fitText(label, ptSize, false, maxTextW)
 		tb := r.text(label, 0, ptSize, false, fg, canvas.Left)
 		chips = append(chips, chip{text: label, width: tb.Width + 2*chipPadX})
 	}
@@ -515,7 +541,7 @@ func (r *renderer) buildMasthead(d Document, width float64, narrow bool) []block
 		x := float64(col) * (tileW + gap)
 		y := float64(row) * (tileH + gap)
 		statBlock.ops = append(statBlock.ops,
-			op{kind: opRoundRect, x: x, y: y, w: tileW, h: tileH, r: 2.6, col: t.Panel},
+			op{kind: opRoundRect, x: x, y: y, w: tileW, h: tileH, r: 2.6, col: t.Popover},
 			op{kind: opText, x: x + 3.0, ty: y + 2.1, text: r.text(fmt.Sprintf("%d", tile.value), 0, 17, true, tile.accent, canvas.Left)},
 			op{kind: opText, x: x + 3.0, ty: y + 8.7, text: r.text(tile.label, 0, 7.8, false, t.Secondary, canvas.Left)},
 		)

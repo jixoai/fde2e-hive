@@ -258,10 +258,21 @@ func TestPNGExportRejectsTooManyLeads(t *testing.T) {
 		items[i] = Submission{ID: "id", Status: "new", CreatedAt: time.Now()}
 	}
 	doc := NewDocument(items, Filter{}, nil, time.Now())
-	// NewDocument does not enforce the PNG cap; Render (the HTTP path) does.
+	// NewDocument does not enforce the cap; Render (the HTTP path) does.
 	_, err := doc.Render(FormatPNG)
-	if !errors.Is(err, ErrTooManyForPNG) {
-		t.Errorf("err = %v, want ErrTooManyForPNG", err)
+	if !errors.Is(err, ErrTooManyLeads) {
+		t.Errorf("err = %v, want ErrTooManyLeads", err)
+	}
+}
+
+func TestPDFExportRejectsTooManyLeads(t *testing.T) {
+	items := make([]Submission, MaxLeadsFor(FormatPDF)+1)
+	for i := range items {
+		items[i] = Submission{ID: "id", Status: "new", CreatedAt: time.Now()}
+	}
+	doc := NewDocument(items, Filter{}, nil, time.Now())
+	if _, err := doc.Render(FormatPDF); !errors.Is(err, ErrTooManyLeads) {
+		t.Errorf("err = %v, want ErrTooManyLeads", err)
 	}
 }
 
@@ -369,4 +380,30 @@ func verifyPNGStream(data []byte) error {
 		return errors.New("decoded scanline bytes mismatch")
 	}
 	return nil
+}
+
+func TestXLSXNeutralizesFormulaCells(t *testing.T) {
+	items := []Submission{
+		{ID: "11111111-1111-4111-8111-111111111111", Source: "form", Company: "=1+1", Industry: "x",
+			Contact: "\u00a0=cmd", Status: "new", CreatedAt: time.Now()},
+	}
+	out, err := RenderXLSX(NewDocument(items, Filter{}, nil, time.Now()))
+	if err != nil {
+		t.Fatalf("RenderXLSX: %v", err)
+	}
+	reader, err := newZipReader(out)
+	if err != nil {
+		t.Fatalf("open zip: %v", err)
+	}
+	all := ""
+	for _, name := range reader.fileNames() {
+		all += string(reader.read(name))
+	}
+	// excelize XML-escapes the apostrophe and drops the leading NBSP; the
+	// apostrophe prefix is what keeps both cells literal in Excel.
+	for _, want := range []string{"&#39;=1+1", "&#39;=cmd"} {
+		if !strings.Contains(all, want) {
+			t.Errorf("xlsx missing neutralized cell %q", want)
+		}
+	}
 }

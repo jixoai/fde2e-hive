@@ -12,6 +12,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"strconv"
@@ -361,10 +362,15 @@ func (a *api) adminContactExport(ctx context.Context, in *adminContactExportInpu
 	}, format)
 	if err != nil {
 		switch {
+		case errors.Is(err, export.ErrTooManyLeads):
+			limit := export.MaxLeadsFor(format)
+			return nil, apierr.New(http.StatusBadRequest, apierr.CodeValidation, "线索数量过多，当前格式无法一次导出").
+				WithHint(fmt.Sprintf("当前格式单次最多 %d 条；请缩小筛选或改用 CSV/XLSX", limit)).
+				WithDetails(apierr.Detail{Message: fmt.Sprintf("单次最多 %d 条", limit), Location: "query.format"})
 		case errors.Is(err, export.ErrTooManyForPNG):
-			return nil, apierr.New(http.StatusBadRequest, apierr.CodeValidation, "线索数量过多，无法生成 PNG 长图").
-				WithHint("PNG 单次最多导出 120 条；更多线索请选择 CSV、XLSX、HTML 或 PDF").
-				WithDetails(apierr.Detail{Message: "PNG 单次最多 120 条", Location: "query.format"})
+			return nil, apierr.New(http.StatusBadRequest, apierr.CodeValidation, "PNG 图片尺寸超出上限").
+				WithHint("请缩小筛选后重试，或改用 PDF/HTML").
+				WithDetails(apierr.Detail{Message: "PNG 尺寸超出上限", Location: "query.format"})
 		default:
 			return nil, contactAPIError(a, "export contact submissions", err)
 		}

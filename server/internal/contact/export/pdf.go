@@ -113,15 +113,19 @@ func RenderPDF(d Document) ([]byte, error) {
 		y += cardH + cardGap
 	}
 
-	// Footer per page: page number + generated timestamp.
+	// Footer per page: page number + generated timestamp. The right text starts
+	// at the right box's left edge and right-aligns inside its full width, so a
+	// narrow TextBox.Width cannot push the page number off the page.
 	totalPages := len(pages)
+	footerLeftW := contentW * 0.7
+	footerRightW := contentW * 0.3
 	for i, pg := range pages {
-		footerLeft := r.text("FDE2E Hive · 联系线索导出 · "+GeneratedAt(d.Now), contentW*0.7, 7.6, false, t.Subtle, canvas.Left)
-		footerRight := r.text(fmt.Sprintf("第 %d / %d 页", i+1, totalPages), contentW*0.3, 7.6, false, t.Subtle, canvas.Right)
+		footerLeft := r.text("FDE2E Hive · 联系线索导出 · "+GeneratedAt(d.Now), footerLeftW, 7.8, false, t.Secondary, canvas.Left)
+		footerRight := r.text(fmt.Sprintf("第 %d / %d 页", i+1, totalPages), footerRightW, 7.8, false, t.Secondary, canvas.Right)
 		appendOps(pg, []op{
 			{kind: opLine, x: pdfMargin, y: pdfPageH - 12.5, w: contentW, col: t.Edge, sw: 0.2},
 			{kind: opText, x: pdfMargin, ty: pdfPageH - 10.8, text: footerLeft},
-			{kind: opText, x: pdfPageW - pdfMargin - footerRight.Width, ty: pdfPageH - 10.8, text: footerRight},
+			{kind: opText, x: pdfPageW - pdfMargin - footerRightW, ty: pdfPageH - 10.8, text: footerRight},
 		})
 	}
 

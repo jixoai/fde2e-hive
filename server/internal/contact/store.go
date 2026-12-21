@@ -73,7 +73,10 @@ type ListFilter struct {
 
 // personalExpr is shared by the list, count and export queries so a filtered
 // page always matches its total. It is a constant expression, not user input.
-const personalExpr = `(regexp_replace(industry, '^[[:space:]]+|[[:space:]]+$', '', 'g') = '个人联系' OR regexp_replace(COALESCE(payload->>'openB', ''), '[[:space:]]', '', 'g') ~ '(^|;)page=contact-personal(;|$)')`
+// `payload.mode=personal` is included because the export view model and the web
+// client already treat it as a personal lead; leaving it out made type filters
+// and summary counts diverge for historical rows.
+const personalExpr = `(regexp_replace(industry, '^[[:space:]]+|[[:space:]]+$', '', 'g') = '个人联系' OR regexp_replace(COALESCE(payload->>'openB', ''), '[[:space:]]', '', 'g') ~ '(^|;)page=contact-personal(;|$)' OR COALESCE(payload->>'mode', '') = 'personal')`
 
 const submissionSelect = `
 SELECT id::text, source, company, industry, contact_name, contact, payload, status,
@@ -195,11 +198,16 @@ func (s *Service) List(ctx context.Context, filter ListFilter) ([]Submission, in
 }
 
 // ExportCSV returns every matching submission as an 18-column CSV document
-// (UTF-8 BOM included). The export is not paginated.
+// (UTF-8 BOM included). The export is not paginated, but it is bounded by the
+// same row budget as the other tabular formats.
 func (s *Service) ExportCSV(ctx context.Context, filter ListFilter) ([]byte, error) {
-	items, err := s.exportSubmissions(ctx, filter)
+	max := export.MaxLeadsFor(export.FormatCSV)
+	items, err := s.exportSubmissions(ctx, filter, max+1)
 	if err != nil {
 		return nil, err
+	}
+	if len(items) > max {
+		return nil, fmt.Errorf("%w: csv supports at most %d leads", export.ErrTooManyLeads, max)
 	}
 	return RenderCSV(items), nil
 }
@@ -215,15 +223,23 @@ type ExportResult struct {
 // (csv|xlsx|html|pdf|png). CSV keeps the legacy 18-column contract; the other
 // formats share the solid-glass presentation model in internal/contact/export.
 func (s *Service) ExportDocument(ctx context.Context, filter ListFilter, format export.Format) (ExportResult, error) {
-	items, err := s.exportSubmissions(ctx, filter)
+	max := export.MaxLeadsFor(format)
+	items, err := s.exportSubmissions(ctx, filter, max+1)
 	if err != nil {
 		return ExportResult{}, err
+	}
+	if len(items) > max {
+		return ExportResult{}, fmt.Errorf("%w: %s supports at most %d leads", export.ErrTooManyLeads, format, max)
 	}
 	now := s.now()
 	docFilter := export.Filter{
 		Status: filter.Status, Type: filter.Type, Query: filter.Q, IDs: len(filter.IDs),
 	}
-	doc := export.NewDocument(toExportSubmissions(items), docFilter, RenderCSV(items), now)
+	var csvPayload []byte
+	if format == export.FormatCSV {
+		csvPayload = RenderCSV(items)
+	}
+	doc := export.NewDocument(toExportSubmissions(items), docFilter, csvPayload, now)
 	payload, err := doc.Render(format)
 	if err != nil {
 		return ExportResult{}, err
@@ -253,7 +269,7 @@ func toExportSubmissions(items []Submission) []export.Submission {
 	return out
 }
 
-func (s *Service) exportSubmissions(ctx context.Context, filter ListFilter) ([]Submission, error) {
+func (s *Service) exportSubmissions(ctx context.Context, filter ListFilter, limit int) ([]Submission, error) {
 	if !s.Enabled() {
 		return nil, ErrDisabled
 	}
@@ -266,7 +282,12 @@ func (s *Service) exportSubmissions(ctx context.Context, filter ListFilter) ([]S
 	if len(where) > 0 {
 		clause = " WHERE " + strings.Join(where, " AND ")
 	}
-	rows, err := s.pool.Query(ctx, submissionSelect+clause+` ORDER BY created_at DESC, id DESC`, args...)
+	query := submissionSelect + clause + ` ORDER BY created_at DESC, id DESC`
+	if limit > 0 {
+		args = append(args, limit)
+		query += fmt.Sprintf(" LIMIT $%d", len(args))
+	}
+	rows, err := s.pool.Query(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("contact: export submissions: %w", err)
 	}

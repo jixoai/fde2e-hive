@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"image/color"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/xuri/excelize/v2"
@@ -66,7 +67,7 @@ func RenderXLSX(d Document) ([]byte, error) {
 		"规模", "关注话题", "诊断摘要 / 留言", "部门结构", "繁琐任务", "必须人审", "期望",
 		"画像公司", "画像职务", "画像行业", "来源", "页面来源",
 	}
-	widths := []float64{38, 17, 9, 7, 24, 16, 12, 20, 12, 28, 52, 34, 40, 26, 30, 18, 16, 16, 11, 34}
+	widths := []float64{42, 17, 9, 7, 24, 16, 12, 20, 12, 28, 52, 34, 40, 26, 30, 18, 16, 16, 11, 34}
 	for i, header := range headers {
 		cell, _ := excelize.CoordinatesToCellName(i+1, 1)
 		if err := f.SetCellValue(leadsSheet, cell, header); err != nil {
@@ -326,9 +327,13 @@ func xlsxPains(pains []Pain) string {
 }
 
 // sanitizeCell neutralizes values that Excel would interpret as formulas
-// (same rule as the CSV export) while leaving ordinary text untouched.
+// (same rule as the CSV export) while leaving ordinary text untouched. The
+// prefix scan mirrors csvSafe: Unicode whitespace/control/format characters are
+// skipped because Excel ignores them before deciding a cell is a formula.
 func sanitizeCell(value string) string {
-	trimmed := strings.TrimLeft(value, " \t")
+	trimmed := strings.TrimLeftFunc(value, func(r rune) bool {
+		return unicode.IsSpace(r) || unicode.IsControl(r) || unicode.Is(unicode.Cf, r)
+	})
 	if trimmed == "" {
 		return value
 	}
@@ -359,8 +364,8 @@ func estimateRowHeight(values []string, widths []float64) float64 {
 			maxLines = lines
 		}
 	}
-	if maxLines > 12 {
-		maxLines = 12
+	if maxLines > 24 {
+		maxLines = 24
 	}
 	height := float64(maxLines)*14 + 6
 	if height < 20 {

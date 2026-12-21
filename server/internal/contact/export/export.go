@@ -29,9 +29,28 @@ var ErrUnsupportedFormat = errors.New("export: unsupported format")
 // memory budget and PNG's 31-bit dimension limit.
 var ErrTooManyForPNG = errors.New("export: too many leads for PNG")
 
+// ErrTooManyLeads rejects an export whose row count exceeds the format's
+// budget. The cap is enforced before rendering so a large filter cannot pin
+// CPU/memory on the API process.
+var ErrTooManyLeads = errors.New("export: too many leads")
+
 // MaxPNGLeads is the cap for the raster export (each lead card is ~350pt high
 // at 768pt width, 2x raster => 1536px wide; 200 leads stays under 32760px).
 const MaxPNGLeads = 120
+
+// MaxLeadsFor returns the per-format row budget. PNG is a single long raster,
+// PDF lays out every card synchronously, and the tabular formats stay bounded
+// but generous enough for a full audit export.
+func MaxLeadsFor(format Format) int {
+	switch format {
+	case FormatPNG:
+		return MaxPNGLeads
+	case FormatPDF:
+		return 300
+	default:
+		return 5000
+	}
+}
 
 // ParseFormat normalizes a query value; empty means CSV (the legacy default).
 func ParseFormat(raw string) (Format, error) {
@@ -114,6 +133,9 @@ func NewDocument(items []Submission, filter Filter, csvPayload []byte, now time.
 
 // Render dispatches to the format renderer.
 func (d Document) Render(format Format) ([]byte, error) {
+	if max := MaxLeadsFor(format); max > 0 && len(d.Leads) > max {
+		return nil, fmt.Errorf("%w: %s supports at most %d leads", ErrTooManyLeads, format, max)
+	}
 	switch format {
 	case FormatCSV:
 		return d.CSV, nil
@@ -124,9 +146,6 @@ func (d Document) Render(format Format) ([]byte, error) {
 	case FormatPDF:
 		return RenderPDF(d)
 	case FormatPNG:
-		if len(d.Leads) > MaxPNGLeads {
-			return nil, ErrTooManyForPNG
-		}
 		return RenderPNG(d)
 	default:
 		return nil, fmt.Errorf("%w: %s", ErrUnsupportedFormat, format)
