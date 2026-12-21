@@ -4,7 +4,8 @@
 // - 列表 `GET /api/admin/contact/submissions?status=&type=&q=&page=&pageSize=`
 //   → `{ items, total, page, pageSize }`
 // - 状态流转 `PATCH /api/admin/contact/submissions/{id}` body `{status}` → `{ok:true}`
-// - 导出 `GET /api/admin/contact/export` → CSV Blob（错误体仍是 JSON 错误信封）
+// - 导出 `GET /api/admin/contact/export?format=csv|xlsx|html|pdf|png&status=&type=&q=&ids=`
+//   → 按 format 返回文件 Blob + Content-Disposition 文件名（错误体仍是 JSON 错误信封）
 // - 订阅 `GET/POST /api/admin/contact/subscriptions`、`DELETE /{id}`
 //
 // 鉴权只用 Hive 会话 Cookie（`credentials: "include"`），**不再**有独立 admin token；
@@ -120,6 +121,32 @@ export type ContactListParams = {
   q?: string;
 };
 
+export type ContactExportFormat = "csv" | "xlsx" | "html" | "pdf" | "png";
+
+export type ContactExportFormatMeta = {
+  format: ContactExportFormat;
+  label: string;
+  ext: string;
+  hint: string;
+};
+
+/** 导出格式菜单单一映射：标签/扩展名/用途提示与后端 format 取值一一对应。 */
+export const CONTACT_EXPORT_FORMATS: readonly ContactExportFormatMeta[] = [
+  { format: "csv", label: "CSV 表格", ext: ".csv", hint: "适合 Excel/表格程序" },
+  { format: "xlsx", label: "Excel 工作簿", ext: ".xlsx", hint: "带格式的表格，便于二次整理" },
+  { format: "html", label: "HTML 网页", ext: ".html", hint: "浏览器直接打开，可打印为 PDF" },
+  { format: "pdf", label: "PDF 文档", ext: ".pdf", hint: "适合打印、归档与转发" },
+  { format: "png", label: "PNG 长图", ext: ".png", hint: "适合平板/移动查看长图" },
+];
+
+const EXPORT_ACCEPT: Record<ContactExportFormat, string> = {
+  csv: "text/csv",
+  xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  html: "text/html",
+  pdf: "application/pdf",
+  png: "image/png",
+};
+
 export type ContactExportParams = {
   status?: ContactStatus;
   kind?: ContactKind;
@@ -196,7 +223,29 @@ function filterQuery(params: ContactExportParams): string {
   return value ? `?${value}` : "";
 }
 
-/** CSV 导出不是 JSON，不能走 apiFetch；错误体仍按同一 {code,message} 信封映射。 */
+/** Content-Disposition → 下载文件名；优先 RFC 5987 `filename*`，其次普通 filename，
+ *  都没有时按格式回退 `fde2e-leads-<UTC 日期>.<format>`。 */
+function exportFilename(
+  disposition: string | null,
+  format: ContactExportFormat,
+): string {
+  const fallback = `fde2e-leads-${new Date().toISOString().slice(0, 10)}.${format}`;
+  if (!disposition) return fallback;
+  const extended = /filename\*\s*=\s*(?:UTF-8'')?([^;]+)/i.exec(disposition);
+  if (extended) {
+    try {
+      const decoded = decodeURIComponent(extended[1].trim().replace(/^"|"$/g, ""));
+      if (decoded) return decoded;
+    } catch {
+      /* 非法百分号编码：继续尝试普通 filename */
+    }
+  }
+  const plain = /filename\s*=\s*"([^"]+)"|filename\s*=\s*([^;]+)/i.exec(disposition);
+  const value = (plain?.[1] ?? plain?.[2] ?? "").trim();
+  return value || fallback;
+}
+
+/** 导出不是 JSON，不能走 apiFetch；错误体仍按同一 {code,message} 信封映射。 */
 async function exportError(response: Response): Promise<ApiError> {
   let payload: Partial<ApiErrorPayload> = {};
   try {
@@ -225,17 +274,27 @@ export const contactApi = {
       { method: "PATCH", body: JSON.stringify({ status }) },
     ),
 
-  /** 导出是 text/csv（不是 JSON）：只复用错误信封映射，成功时返回 Blob。
-   *  带上当前筛选，导出的 CSV 与列表看到的是同一批线索。 */
-  exportSubmissionsCsv: async (params: ContactExportParams = {}): Promise<Blob> => {
-    const response = await fetch(`/api/admin/contact/export${filterQuery(params)}`, {
-      credentials: "include",
-      headers: { Accept: "text/csv" },
-    });
+  /** 导出不是 JSON：只复用错误信封映射，成功时返回 Blob 与文件名。
+   *  带上当前筛选（或选中 ids），导出的文件与列表看到的是同一批线索。 */
+  exportSubmissions: async (
+    format: ContactExportFormat,
+    params: ContactExportParams = {},
+  ): Promise<{ blob: Blob; filename: string }> => {
+    const filters = filterQuery(params);
+    const response = await fetch(
+      `/api/admin/contact/export${filters}${filters ? "&" : "?"}format=${format}`,
+      {
+        credentials: "include",
+        headers: { Accept: EXPORT_ACCEPT[format] },
+      },
+    );
     if (!response.ok) {
       throw await exportError(response);
     }
-    return response.blob();
+    return {
+      blob: await response.blob(),
+      filename: exportFilename(response.headers.get("Content-Disposition"), format),
+    };
   },
 
   listSubscriptions: () =>

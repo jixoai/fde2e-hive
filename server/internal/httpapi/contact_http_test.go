@@ -187,4 +187,51 @@ func TestContactHTTPFlow(t *testing.T) {
 	if lines := strings.Count(string(export.body), "\n"); lines != 3 {
 		t.Errorf("export lines = %d, want 3 (header + one row with an embedded newline)", lines)
 	}
+
+	// Multi-format export: each format carries its own content type and a dated
+	// attachment filename; CSV stays byte-compatible with the legacy contract.
+	formats := []struct {
+		format        string
+		contentType   string
+		ext           string
+		magic         string
+		missingDetail []string
+	}{
+		{"csv", "text/csv", ".csv", "\ufeff", []string{company}},
+		{"xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", ".xlsx", "PK", []string{}},
+		{"html", "text/html", ".html", "<!doctype html>", []string{company, "联系线索汇总"}},
+		{"pdf", "application/pdf", ".pdf", "%PDF-", []string{}},
+		{"png", "image/png", ".png", "\x89PNG\r\n\x1a\n", []string{}},
+	}
+	for _, tc := range formats {
+		res := env.do(t, http.MethodGet, "/api/admin/contact/export?q="+suffix+"&format="+tc.format, "", nil)
+		if res.status != http.StatusOK {
+			t.Fatalf("export format=%s status = %d, body %s", tc.format, res.status, res.body)
+		}
+		if got := res.header.Get("Cache-Control"); got != "no-store" {
+			t.Errorf("export format=%s Cache-Control = %q, want no-store", tc.format, got)
+		}
+		if got := res.header.Get("Content-Type"); !strings.HasPrefix(got, tc.contentType) {
+			t.Errorf("export format=%s Content-Type = %q, want prefix %q", tc.format, got, tc.contentType)
+		}
+		disposition := res.header.Get("Content-Disposition")
+		if !strings.Contains(disposition, "attachment") || !strings.Contains(disposition, tc.ext) || !strings.Contains(disposition, "fde2e-leads-") {
+			t.Errorf("export format=%s Content-Disposition = %q", tc.format, disposition)
+		}
+		if !strings.HasPrefix(string(res.body), tc.magic) {
+			t.Errorf("export format=%s body magic mismatch: %q", tc.format, string(res.body[:min(len(res.body), 8)]))
+		}
+		for _, want := range tc.missingDetail {
+			if !strings.Contains(string(res.body), want) {
+				t.Errorf("export format=%s body missing %q", tc.format, want)
+			}
+		}
+	}
+
+	// Invalid format is a 400 E_VALIDATION error envelope, never a file.
+	bad := env.do(t, http.MethodGet, "/api/admin/contact/export?format=docx", "", nil)
+	if bad.status != http.StatusBadRequest {
+		t.Fatalf("invalid format status = %d, want 400 (body %s)", bad.status, bad.body)
+	}
+	assertErrorCode(t, decode(t, bad.body), "E_VALIDATION")
 }

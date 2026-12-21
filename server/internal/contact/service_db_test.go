@@ -472,3 +472,30 @@ func TestFormJobRetriesBeyondOldAttemptCap(t *testing.T) {
 		t.Fatalf("job = %s/%d, want pending/100 (quota exhaustion must not drop the notification)", status, attempts)
 	}
 }
+
+func TestPersonalFilterIncludesModeOnlyRows(t *testing.T) {
+	pool := requireDatabase(t)
+	svc, _ := newDBService(t, pool, "contact@fde2e.com")
+	company := "历史模式行 " + time.Now().Format("150405.000000000")
+	var id string
+	if err := pool.QueryRow(t.Context(), `
+		INSERT INTO contact_submissions (source, company, industry, contact, payload, status)
+		VALUES ('form', $1, '其他行业', 'wx: legacy', '{"mode":"personal"}'::jsonb, 'new')
+		RETURNING id::text`, company).Scan(&id); err != nil {
+		t.Fatalf("insert mode-only row: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = pool.Exec(t.Context(), `DELETE FROM contact_submissions WHERE id = $1::uuid`, id)
+	})
+
+	items, total, err := svc.List(t.Context(), ListFilter{Q: company, Type: "personal"})
+	if err != nil {
+		t.Fatalf("personal filter: %v", err)
+	}
+	if total != 1 || len(items) != 1 || items[0].ID != id {
+		t.Errorf("mode-only personal filter = %d/%d, want the row", len(items), total)
+	}
+	if _, total, err := svc.List(t.Context(), ListFilter{Q: company, Type: "company"}); err != nil || total != 0 {
+		t.Errorf("company filter total = %d, err %v, want 0", total, err)
+	}
+}

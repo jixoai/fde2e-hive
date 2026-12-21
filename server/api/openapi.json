@@ -10117,9 +10117,19 @@
     },
     "/api/admin/contact/export": {
       "get": {
-        "description": "需要 contact:read。UTF-8 BOM；公式与 CR/LF 中和；列固定为 18 列契约。",
+        "description": "需要 contact:read。format 缺省 csv：18 列契约、UTF-8 BOM、公式与 CR/LF 中和；xlsx/html/pdf/png 共享 solid-glass 展示模型（pdf 为 A4 矢量可检索文本，png 为 Pad 标准 1536px 长图）。",
         "operationId": "admin-contact-export",
         "parameters": [
+          {
+            "description": "导出格式：csv | xlsx | html | pdf | png（缺省 csv）",
+            "explode": false,
+            "in": "query",
+            "name": "format",
+            "schema": {
+              "description": "导出格式：csv | xlsx | html | pdf | png（缺省 csv）",
+              "type": "string"
+            }
+          },
           {
             "description": "状态过滤",
             "explode": false,
@@ -10226,7 +10236,7 @@
             "description": "Service Unavailable"
           }
         },
-        "summary": "导出联系线索 CSV（18 列）",
+        "summary": "导出联系线索（csv / xlsx / html / pdf / png）",
         "tags": [
           "admin",
           "contact"

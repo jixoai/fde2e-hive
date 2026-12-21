@@ -5,8 +5,9 @@
 // ② 空态、错误重试、权限不足；无 contact:read 不发列表请求；
 // ③ 动作能力门：无 write 不出状态下拉；无 manage 订阅只读且文案点明 contact:manage；
 //    具备能力时 PATCH / POST / DELETE 才真的发出（停用先确认）；
-// ④ 筛选/搜索/分页与 URL 同步；导出按当前筛选计数；选中模式只导出选中项。
-import { describe, expect, it } from "vitest";
+// ④ 筛选/搜索/分页与 URL 同步；导出格式菜单按当前筛选计数并带 format；
+//    选中模式只导出选中项；下载文件名取 Content-Disposition。
+import { describe, expect, it, vi } from "vitest";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 
 import type { ContactStatus, ContactSubmission } from "@/lib/contact-api";
@@ -138,9 +139,21 @@ function mountContactApi(options: {
       });
     }
     if (parsed.pathname === "/api/admin/contact/export") {
-      return new Response(new Blob(["id\r\nc-1\r\n"]), {
+      const format = parsed.searchParams.get("format") ?? "csv";
+      const contentType: Record<string, string> = {
+        csv: "text/csv; charset=utf-8",
+        xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        html: "text/html; charset=utf-8",
+        pdf: "application/pdf",
+        png: "image/png",
+      };
+      /* jsdom 的 Blob 没有 stream()，Response 用字符串体仍会生成 Blob，避免消费响应体时抛错。 */
+      return new Response(`export:${format}\n`, {
         status: 200,
-        headers: { "Content-Type": "text/csv; charset=utf-8" },
+        headers: {
+          "Content-Type": contentType[format] ?? "application/octet-stream",
+          "Content-Disposition": `attachment; filename=fde2e-leads-2026-12-21.${format}`,
+        },
       });
     }
     if (parsed.pathname === "/api/admin/contact/subscriptions" && init.method === "POST") {
@@ -170,6 +183,35 @@ function mountContactApi(options: {
     return json({ code: "E_NOT_FOUND", message: "not found" }, 404);
   });
   return { ...api, requests };
+}
+
+/** 打开导出格式菜单并点选指定格式项。 */
+async function chooseExportFormat(triggerName: string, format: "CSV" | "Excel" | "HTML" | "PDF" | "PNG") {
+  const trigger = screen.getByRole("button", { name: triggerName });
+  fireEvent.pointerDown(trigger, { button: 0, ctrlKey: false });
+  fireEvent.click(trigger);
+  fireEvent.click(await screen.findByRole("menuitem", { name: new RegExp(`^${format}`) }));
+}
+
+/** jsdom 没有 createObjectURL：桩掉下载链路并记录 anchor.download / href。 */
+function stubDownload() {
+  const downloads: Array<{ download: string; href: string }> = [];
+  Object.defineProperty(URL, "createObjectURL", {
+    configurable: true,
+    writable: true,
+    value: vi.fn(() => "blob:mock-download"),
+  });
+  Object.defineProperty(URL, "revokeObjectURL", {
+    configurable: true,
+    writable: true,
+    value: vi.fn(),
+  });
+  const clickSpy = vi
+    .spyOn(HTMLAnchorElement.prototype, "click")
+    .mockImplementation(function (this: HTMLAnchorElement) {
+      downloads.push({ download: this.download, href: this.href });
+    });
+  return { downloads, clickSpy };
 }
 
 async function selectFirstPersonal() {
@@ -361,6 +403,7 @@ describe("ContactPage workspace", () => {
   });
 
   it("选中模式：按筛选计数导出，选中后只导出选中项", async () => {
+    stubDownload();
     const api = mountContactApi({
       capabilities: ["contact:read", "contact:write"],
       page: { total: 2, items: [PERSONAL, ENTERPRISE] },
@@ -380,13 +423,14 @@ describe("ContactPage workspace", () => {
     expect(screen.getByRole("checkbox", { name: "全选本页线索" })).toHaveAttribute(
       "data-indeterminate",
     );
-    fireEvent.click(screen.getByRole("button", { name: "导出选中" }));
+    await chooseExportFormat("导出选中", "CSV");
     await waitFor(() => {
       const request = api.requests.find((entry) => {
         const parsed = new URL(entry.url, "http://localhost");
         return (
           parsed.pathname === "/api/admin/contact/export" &&
-          parsed.searchParams.get("ids") === "c-personal"
+          parsed.searchParams.get("ids") === "c-personal" &&
+          parsed.searchParams.get("format") === "csv"
         );
       });
       if (!request) throw new Error("未发出选中导出请求");
@@ -397,6 +441,78 @@ describe("ContactPage workspace", () => {
     expect(screen.getByRole("checkbox", { name: "取消全选本页" })).toBeChecked();
     fireEvent.click(screen.getByRole("button", { name: "退出选择模式" }));
     expect(await screen.findByRole("button", { name: "选择" })).toBeInTheDocument();
+  });
+
+  it("导出格式菜单：默认筛选带 format，多种格式各自请求并用 Content-Disposition 文件名下载", async () => {
+    const { downloads } = stubDownload();
+    const api = mountContactApi({
+      capabilities: ["contact:read"],
+      page: { total: 2, items: [PERSONAL, ENTERPRISE] },
+    });
+    renderPage(<ContactPage />, { route: "/contact?status=new&type=personal&q=小王" });
+
+    await screen.findByRole("button", { name: "查看线索：小王" });
+    const trigger = screen.getByRole("button", { name: "导出当前筛选的 2 条线索" });
+    fireEvent.pointerDown(trigger, { button: 0, ctrlKey: false });
+    fireEvent.click(trigger);
+    expect(await screen.findByRole("menuitem", { name: /^CSV 表格 · \.csv/ })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: /^Excel 工作簿 · \.xlsx/ })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: /^HTML 网页 · \.html/ })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: /^PDF 文档 · \.pdf/ })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: /^PNG 长图 · \.png/ })).toBeInTheDocument();
+    fireEvent.keyDown(document.body, { key: "Escape" });
+
+    await chooseExportFormat("导出当前筛选的 2 条线索", "Excel");
+    await waitFor(() => {
+      const request = api.requests.find((entry) => {
+        const parsed = new URL(entry.url, "http://localhost");
+        return (
+          parsed.pathname === "/api/admin/contact/export" &&
+          parsed.searchParams.get("format") === "xlsx" &&
+          parsed.searchParams.get("status") === "new" &&
+          parsed.searchParams.get("type") === "personal" &&
+          parsed.searchParams.get("q") === "小王"
+        );
+      });
+      if (!request) throw new Error("未发出 Excel 导出请求");
+      expect((request.init.headers as Record<string, string>).Accept).toBe(
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      );
+    });
+    await waitFor(() =>
+      expect(downloads.map((entry) => entry.download)).toContain(
+        "fde2e-leads-2026-12-21.xlsx",
+      ),
+    );
+
+    await chooseExportFormat("导出当前筛选的 2 条线索", "PDF");
+    await waitFor(() => {
+      const request = api.requests.find((entry) => {
+        const parsed = new URL(entry.url, "http://localhost");
+        return (
+          parsed.pathname === "/api/admin/contact/export" &&
+          parsed.searchParams.get("format") === "pdf"
+        );
+      });
+      if (!request) throw new Error("未发出 PDF 导出请求");
+    });
+    await waitFor(() =>
+      expect(downloads.map((entry) => entry.download)).toContain(
+        "fde2e-leads-2026-12-21.pdf",
+      ),
+    );
+  });
+
+  it("导出：没有线索时导出菜单触发器禁用", async () => {
+    mountContactApi({
+      capabilities: ["contact:read"],
+      page: { total: 0, items: [] },
+      stats: { total: 0, personal: 0, company: 0, byStatus: { new: 0, reached: 0, won: 0, archived: 0 } },
+    });
+    renderPage(<ContactPage />, { route: "/contact" });
+
+    expect(await screen.findByText("还没有联系线索")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "导出当前筛选的 0 条线索" })).toBeDisabled();
   });
 
   it("筛选/搜索/分页与 URL 同步", async () => {

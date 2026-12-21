@@ -270,10 +270,11 @@ func TestInboundThrottlesForwardBurst(t *testing.T) {
 func TestInboundForwardsExternalMail(t *testing.T) {
 	web := newFakeWebmail(summary("m1", "lead@example.com", "合作咨询"))
 	web.details["m1"] = &webmail.EmailDetail{
-		ID:      "m1",
-		From:    []webmail.EmailAddress{{Name: "李雷", Email: "lead@example.com"}},
-		Subject: "合作咨询",
-		Text:    "我们想了解 AI 客服。",
+		ID:         "m1",
+		From:       []webmail.EmailAddress{{Name: "李雷", Email: "lead@example.com"}},
+		Subject:    "合作咨询",
+		ReceivedAt: "2026-12-17T08:00:00Z",
+		Text:       "我们想了解 AI 客服。",
 	}
 	store := newFakeSeen("old")
 	stats, err := RunInboundPass(context.Background(), web, store, inboundMailbox(),
@@ -303,6 +304,14 @@ func TestInboundForwardsExternalMail(t *testing.T) {
 		if !strings.Contains(req.Text, want) {
 			t.Errorf("forward body missing %q:\n%s", want, req.Text)
 		}
+	}
+	for _, want := range []string{"<!doctype html>", "邮件来信", "合作咨询", "李雷", "lead@example.com", "我们想了解 AI 客服。"} {
+		if !strings.Contains(req.HTML, want) {
+			t.Errorf("forward html missing %q", want)
+		}
+	}
+	if strings.Contains(req.HTML, "<style") || strings.Contains(req.HTML, "backdrop-filter") {
+		t.Errorf("forward html must be inline-style and client-safe")
 	}
 	if len(web.sendKeys) != 1 || !strings.HasPrefix(web.sendKeys[0], "contact-fwd-") {
 		t.Errorf("idempotency key = %v", web.sendKeys)

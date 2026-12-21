@@ -12,6 +12,7 @@ import {
   ArchiveIcon,
   Building2Icon,
   CheckCircle2Icon,
+  ChevronDownIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
   ClockIcon,
@@ -47,6 +48,14 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuGroup,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import {
   InputGroup,
   InputGroupAddon,
   InputGroupInput,
@@ -80,9 +89,11 @@ import {
   contactKindOf,
   contactPayloadOf,
   contactStatusMeta,
+  CONTACT_EXPORT_FORMATS,
   CONTACT_STATUS_META,
   CONTACT_STATUS_VALUES,
   isContactStatus,
+  type ContactExportFormat,
   type ContactKind,
   type ContactStatus,
   type ContactSubmission,
@@ -371,7 +382,7 @@ function ContactSidebar({
         >
           <MailIcon className="size-4" />
           <span>订阅邮箱</span>
-          <span className="ml-auto text-[11px] text-muted-foreground">
+          <span className="ml-auto text-xs text-muted-foreground">
             {canManage ? "可管理" : "只读"}
           </span>
         </Button>
@@ -470,7 +481,7 @@ function ContactListRow({
           <span className="line-clamp-1 text-xs leading-relaxed text-muted-foreground">
             {summary}
           </span>
-          <span className="flex items-center gap-1 text-[11px] text-muted-foreground">
+          <span className="flex items-center gap-1 text-xs text-muted-foreground">
             <span>{personal ? "个人" : "企业"}</span>
             {submission.industry && !personal ? (
               <>
@@ -587,6 +598,60 @@ function ContactListPagination({
   );
 }
 
+/** 导出格式菜单：官方 DropdownMenu 承载 5 种格式（csv/xlsx/html/pdf/png），
+ *  触发器沿用原来的导出按钮文案与无障碍名，执行中禁用并显示「导出中…」。 */
+function ContactExportMenu({
+  ariaLabel,
+  label,
+  disabled,
+  onSelect,
+}: {
+  ariaLabel?: string;
+  label: string;
+  disabled: boolean;
+  onSelect: (format: ContactExportFormat) => void;
+}) {
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger
+        render={
+          <Button
+            type="button"
+            variant="ghost"
+            size="xs"
+            className={TOUCH_BUTTON}
+            aria-label={ariaLabel}
+            disabled={disabled}
+          />
+        }
+      >
+        <DownloadIcon data-icon="inline-start" className="size-3.5" />
+        <span className="tabular-nums">{label}</span>
+        <ChevronDownIcon data-icon="inline-end" className="size-3.5" />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="w-64">
+        <DropdownMenuGroup>
+          <DropdownMenuLabel>选择导出格式</DropdownMenuLabel>
+          {CONTACT_EXPORT_FORMATS.map((meta) => (
+            <DropdownMenuItem
+              key={meta.format}
+              className={TOUCH_ITEM}
+              onClick={() => onSelect(meta.format)}
+            >
+              <div className="flex flex-col gap-0.5">
+                <span className="font-medium">
+                  {meta.label} · {meta.ext}
+                </span>
+                <span className="text-xs text-muted-foreground">{meta.hint}</span>
+              </div>
+            </DropdownMenuItem>
+          ))}
+        </DropdownMenuGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
 function ContactListPane({
   items,
   total,
@@ -644,8 +709,8 @@ function ContactListPane({
   onToggleChecked: (id: string) => void;
   onToggleSelectionMode: () => void;
   onToggleSelectAll: () => void;
-  onExport: () => void;
-  onExportSelected: () => void;
+  onExport: (format: ContactExportFormat) => void;
+  onExportSelected: (format: ContactExportFormat) => void;
   onArchiveSelected: () => void;
   onRefresh: () => void;
   onRetry: () => void;
@@ -673,17 +738,11 @@ function ContactListPane({
             />
             <span className="text-xs font-medium tabular-nums">{selectedCount} 条已选</span>
             <div className="ml-auto flex flex-wrap items-center gap-0.5">
-              <Button
-                type="button"
-                variant="ghost"
-                size="xs"
-                className={TOUCH_BUTTON}
+              <ContactExportMenu
+                label={exporting ? "导出中…" : "导出选中"}
                 disabled={selectedCount === 0 || exporting}
-                onClick={onExportSelected}
-              >
-                <DownloadIcon data-icon="inline-start" className="size-3.5" />
-                导出选中
-              </Button>
+                onSelect={onExportSelected}
+              />
               {canWrite ? (
                 <Button
                   type="button"
@@ -731,18 +790,12 @@ function ContactListPane({
               </div>
             </div>
             <div className="ml-auto flex shrink-0 items-center gap-1">
-              <Button
-                type="button"
-                variant="ghost"
-                size="xs"
-                className={TOUCH_BUTTON}
-                aria-label={`导出当前筛选的 ${total} 条线索`}
+              <ContactExportMenu
+                ariaLabel={`导出当前筛选的 ${total} 条线索`}
+                label={exporting ? "导出中…" : `导出 ${total} 条`}
                 disabled={total === 0 || exporting}
-                onClick={onExport}
-              >
-                <DownloadIcon data-icon="inline-start" className="size-3.5" />
-                <span className="tabular-nums">{exporting ? "导出中…" : `导出 ${total} 条`}</span>
-              </Button>
+                onSelect={onExport}
+              />
               <Button
                 type="button"
                 variant="ghost"
@@ -1261,8 +1314,7 @@ function ContactSubscriptionsSheet({
         <SheetContent
           side="right"
           showCloseButton={false}
-          className="gap-0 p-0"
-          style={{ width: "min(100%, 28rem)", maxWidth: "28rem" }}
+          className="w-full max-w-md gap-0 p-0"
         >
           <div className="flex items-start justify-between gap-2 border-b p-4">
             <SheetHeader className="p-0">
@@ -1644,14 +1696,15 @@ export function ContactPage() {
     }
   };
 
-  const exportCsv = async (ids?: string[]) => {
+  const exportFile = async (format: ContactExportFormat, ids?: string[]) => {
     if (exporting) return;
     const selected = ids && ids.length > 0 ? ids : null;
     const count = selected ? selected.length : total;
     if (count === 0) return;
     setExporting(true);
     try {
-      const blob = await contactApi.exportSubmissionsCsv(
+      const { blob, filename } = await contactApi.exportSubmissions(
+        format,
         selected
           ? { ids: selected }
           : {
@@ -1663,14 +1716,14 @@ export function ContactPage() {
       const url = URL.createObjectURL(blob);
       const anchor = document.createElement("a");
       anchor.href = url;
-      anchor.download = `fde2e-leads-${new Date().toISOString().slice(0, 10)}.csv`;
+      anchor.download = filename;
       document.body.append(anchor);
       anchor.click();
       anchor.remove();
       // Safari can cancel the download if the object URL is revoked in the same
       // task as click(); release it on the next macrotask instead.
       window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-      toast.success(`CSV 已开始下载（${count} 条）`);
+      toast.success(`已导出 ${filename}（${count} 条）`);
     } catch (error) {
       toast.error(humanizeErrorMessage(error, "导出失败，请稍后重试。"));
     } finally {
@@ -1713,8 +1766,7 @@ export function ContactPage() {
         <SheetContent
           side="left"
           showCloseButton={false}
-          className="gap-0 p-3"
-          style={{ width: "min(88vw, 18rem)", maxWidth: "18rem" }}
+          className="w-72 gap-0 p-3"
         >
           <div className="flex justify-end">
             <Button
@@ -1781,8 +1833,8 @@ export function ContactPage() {
           onToggleChecked={toggleChecked}
           onToggleSelectionMode={toggleSelectionMode}
           onToggleSelectAll={toggleSelectAll}
-          onExport={() => void exportCsv()}
-          onExportSelected={() => void exportCsv([...selectedIds])}
+          onExport={(format) => void exportFile(format)}
+          onExportSelected={(format) => void exportFile(format, [...selectedIds])}
           onArchiveSelected={() => void archiveSelected()}
           onRefresh={() => void query.refetch()}
           onRetry={() => void query.refetch()}

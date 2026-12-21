@@ -12,6 +12,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/jixoai/fde2e-hive/server/internal/contact/export"
 	"github.com/jixoai/fde2e-hive/server/internal/mail"
 	"github.com/jixoai/fde2e-hive/server/internal/webmail"
 )
@@ -464,6 +465,7 @@ func forwardInbound(ctx context.Context, w Webmail, mb *mail.Mailbox, emailID st
 		Bcc:       subscriberInputs(emails),
 		Subject:   clipRunes("[转发] "+subject, 900),
 		Text:      b.String(),
+		HTML:      export.MailForwardHTML(fromName, fromEmail, subject, received, text, mb.Address, time.Now()),
 	}, key, mail.Actor{Name: workerActorName})
 	if err != nil {
 		return fmt.Errorf("send forward: %w", err)

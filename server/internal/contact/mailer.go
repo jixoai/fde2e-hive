@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jixoai/fde2e-hive/server/internal/contact/export"
 	"github.com/jixoai/fde2e-hive/server/internal/mail"
 	"github.com/jixoai/fde2e-hive/server/internal/webmail"
 )
@@ -111,6 +112,7 @@ func (s *Service) processFormJob(ctx context.Context, job formJob) error {
 		Bcc:       subscriberInputs(subscribers),
 		Subject:   subject,
 		Text:      body,
+		HTML:      formNotificationHTML(item),
 	}, "contact-form-"+job.ID, mail.Actor{Name: workerActorName})
 	if err != nil {
 		return fmt.Errorf("contact: send form notification: %w", err)
@@ -255,4 +257,22 @@ func writeKV(b *strings.Builder, label, value string) {
 		value = "—"
 	}
 	fmt.Fprintf(b, "%s：%s\n", label, value)
+}
+
+// formNotificationHTML renders the email-safe solid-glass HTML companion of
+// formNotification. Both bodies are sent (multipart/alternative): the plain
+// text keeps the legacy contract for text-only clients.
+func formNotificationHTML(item Submission) string {
+	lead := export.LeadFromSubmission(export.Submission{
+		ID:          item.ID,
+		Source:      item.Source,
+		Company:     item.Company,
+		Industry:    item.Industry,
+		ContactName: item.ContactName,
+		Contact:     item.Contact,
+		Payload:     item.Payload,
+		Status:      item.Status,
+		CreatedAt:   item.CreatedAt,
+	})
+	return export.MailFormHTML(lead, item.CreatedAt)
 }
