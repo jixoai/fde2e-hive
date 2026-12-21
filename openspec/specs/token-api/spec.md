@@ -10,7 +10,12 @@ FDE2E Hive 的 Token API 应用服务：参数化配置模板与批量应用、�
 Hive SHALL 提供账号级 Token API 配置模板 CRUD；模板 body MUST 为 JSON object，服务端
 MUST 自动识别 body 中全部 `{{name}}` 占位符并形成参数字段列表（含 label/secret 元数据）。
 应用模板到授权码或成员 access 时 MUST 要求每个参数字段非空，否则整体拒绝且不写入任何
-目标；替换后 MUST 不存在未解析占位符。
+目标；替换后 MUST 不存在未解析占位符。模板 `routes[*].kind` MUST 仅允许空、
+`direct`/`proxy`/`relay`/`service`；`service` 表示经服务方 HTTPS（ALPN HTTP/1.1）直连
+线路，作为 IP 直连等主线路不可用时的兜底（仅当所有非 service 线路均不可用时选用）。
+默认模板 MUST 提供双线路：`ip-direct`（`154.81.12.236:28444`，`kind:"direct"`，
+`serverName:"magpie.aiweb.xin"`）与 `service-direct`（`magpie.aiweb.xin:443`，
+`kind:"service"`，`serverName:"magpie.aiweb.xin"`）。
 
 #### Scenario: 自动识别参数字段
 - GIVEN 管理员提交 body 含 `"apiKey": "{{apiKey}}"` 与 `"server": "magpie.aiweb.xin:28444"`
@@ -33,6 +38,13 @@ MUST 自动识别 body 中全部 `{{name}}` 占位符并形成参数字段列表
 - WHEN 批量应用请求为两个目标分别提供不同的 `apiKey`
 - THEN 两者均绑定该模板，解析后的配置分别包含各自的 APIKEY；在线设备（含成员设备）收到
   `config` 推送。
+
+#### Scenario: 双线路模板与 service 兜底校验
+- GIVEN 管理员提交含 `kind:"service"` 线路的模板或打开默认模板
+- WHEN 保存模板 / 解析配置
+- THEN `service` kind 通过校验（其它未支持 kind 返回 400），默认模板同时包含
+  `ip-direct`（154.81.12.236:28444）与 `service-direct`（magpie.aiweb.xin:443）；客户端内核
+  优先使用主线路，所有主线路失败时回退到 service 直连线路。
 
 ### Requirement: 授权码与设备席位
 
@@ -83,6 +95,14 @@ Hive SHALL 提供 `GET /api/token-api/ws` WebSocket；首帧 `hello` MUST 提交
 - THEN 收到 `welcome.data.kind="member"` 与 `member` 信息；注销后收到 `revoked` 并以 4001
   关闭；解绑设备收到 `unbound` 并以 4003 关闭；封禁成员账号收到 `account_banned` 并断开；
   伪造/过期 token 返回 `invalid_member_token`，撤销后返回 `member_revoked`。
+
+#### Scenario: 密码轮换失效成员令牌
+- GIVEN 成员持有有效 `hm_` 设备令牌并可能在线连接
+- WHEN 管理员重置初始密码、成员改密或邮箱验证码重置密码成功
+- THEN 该成员全部 `token_api_member_tokens` 被删除，在线 Token API WebSocket 收到
+  `invalid_member_token` 错误帧并关闭（`member_credentials_rotated`）；后续 `hello.memberToken`
+  校验亦拒绝（须重新登录）；WS 绑定同时复核 `must_change_password=false`、凭据未过期且
+  令牌签发不早于凭据更新时间。
 
 #### Scenario: 模板更新推送
 - GIVEN 设备 A（guest 或成员）已连接某 access
