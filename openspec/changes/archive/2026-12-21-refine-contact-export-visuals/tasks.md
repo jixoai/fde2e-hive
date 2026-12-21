@@ -29,4 +29,4 @@
 - [x] 4.1 单测：页面来源标签、HTML 瀑布/无空占位、XLSX 标签、PDF/PNG 既有契约
 - [x] 4.2 重渲染 QA 快照：HTML 1440/1024/768/390、PDF 页、PNG 顶/底
 - [x] 4.3 `go test ./internal/contact/...` + `go vet`
-- [ ] 4.4 提交 / PR / 部署 / 生产复验
+- [x] 4.4 提交 / PR / 部署 / 生产复验
