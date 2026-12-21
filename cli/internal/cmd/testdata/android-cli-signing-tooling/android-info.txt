@@ -1,0 +1,3 @@
+sdk: /Users/provider/Library/Android/sdk
+version: 1.1.17205650
+launcher_version: 0.7.15232955

@@ -753,7 +753,7 @@ func signingCommandEnv(name, value string) []string {
 func signingCommandEnvWithSecrets(secrets map[string]string) []string {
 	allowed := map[string]bool{
 		"PATH": true, "HOME": true, "USER": true, "LOGNAME": true, "TMPDIR": true, "TMP": true, "TEMP": true,
-		"LANG": true, "LC_ALL": true, "JAVA_HOME": true, "ANDROID_HOME": true, "ANDROID_SDK_ROOT": true,
+		"LANG": true, "LC_ALL": true, "JAVA_HOME": true, "ANDROID_HOME": true, "ANDROID_SDK_ROOT": true, "ANDROID_USER_HOME": true,
 		"DEVELOPER_DIR": true, "SDKROOT": true, "HTTP_PROXY": true, "HTTPS_PROXY": true, "NO_PROXY": true,
 		"http_proxy": true, "https_proxy": true, "no_proxy": true,
 		"SystemRoot": true, "WINDIR": true, "ComSpec": true, "PATHEXT": true,

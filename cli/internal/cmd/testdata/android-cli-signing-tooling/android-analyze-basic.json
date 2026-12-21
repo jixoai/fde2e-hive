@@ -1,0 +1,13 @@
+{
+  "results": [
+    {
+      "artifactPath": "<APK>",
+      "basic": {
+        "appInfo": {
+          "packageName": "org.example.hivetest",
+          "versionCode": "1"
+        }
+      }
+    }
+  ]
+}

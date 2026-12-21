@@ -1546,29 +1546,6 @@ func (b *limitedBuffer) Write(data []byte) (int, error) {
 	return b.Buffer.Write(data)
 }
 
-func inspectAndroidPackageID(ctx context.Context, apkPath string) (string, error) {
-	tool, err := exec.LookPath("apkanalyzer")
-	if err != nil {
-		return "", fmt.Errorf("apkanalyzer from Android SDK command-line tools is unavailable")
-	}
-	commandCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
-	defer cancel()
-	command := exec.CommandContext(commandCtx, tool, "manifest", "application-id", apkPath)
-	command.Env = signingCommandEnv(androidPasswordEnv, "")
-	command.Stderr = io.Discard
-	var result limitedBuffer
-	result.limit = 1024
-	command.Stdout = &result
-	if err := command.Run(); err != nil {
-		return "", fmt.Errorf("could not read APK application ID")
-	}
-	packageID := strings.TrimSpace(result.String())
-	if !androidPackageIDPattern.MatchString(packageID) {
-		return "", fmt.Errorf("APK application ID is invalid")
-	}
-	return packageID, nil
-}
-
 func signingKeyCustodyLabel(mode string) string {
 	if strings.TrimSpace(mode) == "" {
 		return "local_only"

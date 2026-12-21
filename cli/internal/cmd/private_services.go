@@ -325,6 +325,7 @@ func newServiceCommand(a *App) *cobra.Command {
 		newServiceStatusCommand(a),
 		newServiceFetchCommand(a),
 		newServiceServeCommand(a),
+		newServiceDoctorCommand(a),
 	)
 	return command
 }
