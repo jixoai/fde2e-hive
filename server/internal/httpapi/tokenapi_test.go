@@ -934,3 +934,25 @@ func TestTokenAPIUpdateTemplateRejectsMissingBoundParams(t *testing.T) {
 		t.Fatalf("template version changed despite rejection: %v", current["version"])
 	}
 }
+
+func TestTokenAPITemplateAcceptsServiceDirectRoute(t *testing.T) {
+	pool := requireDatabase(t)
+	env := tokenAPIEnv(t, pool, nil)
+	suffix := randomSuffix(t)
+	username := "sd" + suffix
+	password := "token api service direct 123"
+	seedAccount(t, pool, accountSeed{Username: username, Password: password})
+	loginOK(t, env, username, password)
+
+	body := `{"listen":"127.0.0.1:18899","apiKey":"sk-test","routes":[{"id":"ip-direct","server":"154.81.12.236:28444","serverName":"magpie.aiweb.xin","kind":"direct","enabled":true},{"id":"service-direct","server":"magpie.aiweb.xin:443","serverName":"magpie.aiweb.xin","kind":"service","enabled":true}]}`
+	res := env.do(t, http.MethodPost, "/api/token-api/templates",
+		`{"name":"双线路模板","body":`+mustJSONString(body)+`}`, nil)
+	if res.status != http.StatusCreated {
+		t.Fatalf("service route template status = %d body %s", res.status, res.body)
+	}
+	bad := `{"routes":[{"id":"x","server":"magpie.aiweb.xin:443","kind":"edge"}]}`
+	if res := env.do(t, http.MethodPost, "/api/token-api/templates",
+		`{"name":"坏线路","body":`+mustJSONString(bad)+`}`, nil); res.status != http.StatusBadRequest {
+		t.Fatalf("unknown kind status = %d body %s, want 400", res.status, res.body)
+	}
+}

@@ -715,9 +715,9 @@ func tokenAPIValidateTemplateBody(raw string) (string, []string, *apierr.Error) 
 				return "", nil, tokenAPIValidation("线路 kind 必须是字符串", loc+".kind")
 			}
 			switch value {
-			case "", "direct", "proxy", "relay":
+			case "", "direct", "proxy", "relay", "service":
 			default:
-				return "", nil, tokenAPIValidation("线路 kind 只支持 direct / proxy / relay", loc+".kind")
+				return "", nil, tokenAPIValidation("线路 kind 只支持 direct / proxy / relay / service", loc+".kind")
 			}
 		}
 		if rawProxy, ok := route["proxy"]; ok {

@@ -21,10 +21,17 @@ export const DEFAULT_TEMPLATE_BODY = `{
   },
   "routes": [
     {
-      "id": "magpie",
-      "server": "magpie.aiweb.xin:28444",
+      "id": "ip-direct",
+      "server": "154.81.12.236:28444",
       "serverName": "magpie.aiweb.xin",
-      "kind": "proxy",
+      "kind": "direct",
+      "enabled": true
+    },
+    {
+      "id": "service-direct",
+      "server": "magpie.aiweb.xin:443",
+      "serverName": "magpie.aiweb.xin",
+      "kind": "service",
       "enabled": true
     }
   ]
