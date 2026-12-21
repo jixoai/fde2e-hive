@@ -102,6 +102,20 @@ var cliOperations = map[string]cliOperation{
 	"dive-devices-save-profile":   {Name: "hive dive devices save-profile", Audience: cliAudienceUser, Destructive: true},
 	"dive-devices-offline":        {Name: "hive dive devices offline", Audience: cliAudienceUser},
 
+	// models: app-neutral model manager (Keel-normalized profiles / devices / sync)
+	"models-profiles-list":          {Name: "hive models profiles list", Audience: cliAudienceUser},
+	"models-profiles-create":        {Name: "hive models profiles create", Audience: cliAudienceUser, Destructive: true},
+	"models-profiles-get":           {Name: "hive models profiles get", Audience: cliAudienceUser},
+	"models-profiles-update":        {Name: "hive models profiles update", Audience: cliAudienceUser, Destructive: true},
+	"models-profiles-delete":        {Name: "hive models profiles delete", Audience: cliAudienceUser, Destructive: true},
+	"models-profiles-copy":          {Name: "hive models profiles copy", Audience: cliAudienceUser, Destructive: true},
+	"models-devices-register":       {Name: "hive models devices register", Audience: cliAudienceUser},
+	"models-devices-list":           {Name: "hive models devices list", Audience: cliAudienceUser},
+	"models-devices-select-profile": {Name: "hive models devices select-profile", Audience: cliAudienceUser, Destructive: true},
+	"models-devices-heartbeat":      {Name: "hive models devices heartbeat", Audience: cliAudienceUser},
+	"models-devices-sync":           {Name: "hive models devices sync", Audience: cliAudienceUser},
+	"models-devices-offline":        {Name: "hive models devices offline", Audience: cliAudienceUser},
+
 	// Token API app service (templates / codes / devices / Magpie usage)
 	"tokenapi-templates-list":         {Name: "hive token-api templates list", Audience: cliAudienceUser},
 	"tokenapi-templates-create":       {Name: "hive token-api templates create", Audience: cliAudienceUser},

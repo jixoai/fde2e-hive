@@ -268,6 +268,9 @@ func NewHandler(cfg Config, pool *pgxpool.Pool, logger *slog.Logger) http.Handle
 	// Token API WebSocket authenticates in its first frame; it is not a huma
 	// operation and must be mounted before huma's catch-all registrations.
 	router.HandleFunc("/api/token-api/ws", a.tokenAPIWebSocket)
+	// Model manager WebSocket: revision-change notification for devices; same
+	// mount-before-huma rule (not an OpenAPI operation).
+	router.HandleFunc("/api/models/ws", a.modelsWebSocket)
 
 	// huma derives the OpenAPI document from the real registrations, so the
 	// committed spec cannot describe endpoints that do not exist.

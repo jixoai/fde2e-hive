@@ -17,6 +17,8 @@ const CAPABILITY_LABELS: Record<string, string> = {
   "account:read": "读取账户信息",
   "dive:read": "读取 Dive 配置",
   "dive:write": "管理 Dive 配置",
+  "models:read": "读取模型配置",
+  "models:write": "管理模型配置",
   "tokenapi:read": "读取 Token API",
   "tokenapi:write": "管理 Token API",
   "tokenapi:reveal": "查看 Token API 授权码明文",

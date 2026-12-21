@@ -740,6 +740,84 @@ export type DiveCopyProfileInput = {
   name?: string;
 };
 
+// —— 模型管理（app 无关，Keel v2 归一模型文档 + 设备同步）——
+
+export type ModelsProviderWire = {
+  type: string;
+  baseUrl?: string;
+  headers?: Record<string, string>;
+  job?: string;
+};
+
+export type ModelsProvider = {
+  id: string;
+  name?: string;
+  access: { type: "api-key" | "none"; env?: string; ref?: string };
+  wire: Record<string, ModelsProviderWire>;
+  capabilities?: Record<string, unknown>;
+  [key: string]: unknown;
+};
+
+export type ModelsModel = {
+  id: string;
+  providerId: string;
+  kind: string;
+  name?: string;
+  capabilities: Record<string, unknown>;
+  [key: string]: unknown;
+};
+
+export type ModelsProfileConfig = {
+  schemaVersion?: number;
+  providers?: ModelsProvider[];
+  models?: ModelsModel[];
+  routes?: Record<string, string>;
+  /** 服务端返回掩码；编辑提交时掩码/省略＝不改，null＝清空，新值＝覆盖。 */
+  credentials?: Record<string, string | null>;
+  [key: string]: unknown;
+};
+
+export type ModelsProfile = {
+  id: string;
+  name: string;
+  description: string;
+  scope: "shared" | "device";
+  deviceId: string | null;
+  version: number;
+  config: ModelsProfileConfig;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type ModelsDevice = {
+  deviceId: string;
+  name: string;
+  platform: string;
+  appVersion: string;
+  online: boolean;
+  activeProfileId: string | null;
+  lastSeenAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type ModelsCreateProfileInput = {
+  name: string;
+  description?: string;
+  config: ModelsProfileConfig;
+};
+
+export type ModelsUpdateProfileInput = {
+  name?: string;
+  description?: string;
+  config?: ModelsProfileConfig;
+};
+
+export type ModelsCopyProfileInput = {
+  deviceId: string;
+  name?: string;
+};
+
 // —— Token API（授权码 / 配置模板 / 设备席位）——
 
 export type TokenAPITemplateParam = {
@@ -1381,6 +1459,45 @@ export const api = {
   setDiveActiveProfile: (deviceId: string, profileId: string) =>
     apiFetch<{ device: DiveDevice }>(
       `/api/dive/devices/${encodeURIComponent(deviceId)}/active-profile`,
+      { method: "POST", body: JSON.stringify({ profileId }) },
+    ),
+
+  // —— 模型管理（浏览器会话即可；按账号隔离）——
+
+  modelsProfiles: () =>
+    apiFetch<{ items: ModelsProfile[] }>("/api/models/profiles"),
+
+  modelsProfile: (id: string) =>
+    apiFetch<{ profile: ModelsProfile }>(`/api/models/profiles/${encodeURIComponent(id)}`),
+
+  createModelsProfile: (input: ModelsCreateProfileInput) =>
+    apiFetch<{ profile: ModelsProfile }>("/api/models/profiles", {
+      method: "POST",
+      body: JSON.stringify(input),
+    }),
+
+  updateModelsProfile: (id: string, input: ModelsUpdateProfileInput) =>
+    apiFetch<{ profile: ModelsProfile }>(`/api/models/profiles/${encodeURIComponent(id)}`, {
+      method: "PUT",
+      body: JSON.stringify(input),
+    }),
+
+  deleteModelsProfile: (id: string) =>
+    apiFetch<{ ok: boolean }>(`/api/models/profiles/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    }),
+
+  copyModelsProfile: (id: string, input: ModelsCopyProfileInput) =>
+    apiFetch<{ profile: ModelsProfile }>(`/api/models/profiles/${encodeURIComponent(id)}/copy`, {
+      method: "POST",
+      body: JSON.stringify(input),
+    }),
+
+  modelsDevices: () => apiFetch<{ items: ModelsDevice[] }>("/api/models/devices"),
+
+  setModelsActiveProfile: (deviceId: string, profileId: string) =>
+    apiFetch<{ device: ModelsDevice }>(
+      `/api/models/devices/${encodeURIComponent(deviceId)}/active-profile`,
       { method: "POST", body: JSON.stringify({ profileId }) },
     ),
 

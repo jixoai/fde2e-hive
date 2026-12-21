@@ -34,6 +34,8 @@ export const TOKEN_SCOPE_META: readonly TokenScopeMeta[] = [
   { slug: "account:read", group: "account", risk: "read", description: "读取账户资料与身份" },
   { slug: "dive:read", group: "dive", risk: "read", description: "读取 Dive 配置档/设备并同步配置" },
   { slug: "dive:write", group: "dive", risk: "write", description: "管理 Dive 配置档、设备选档与保存" },
+  { slug: "models:read", group: "models", risk: "read", description: "读取模型配置档/设备并拉取同步快照" },
+  { slug: "models:write", group: "models", risk: "write", description: "管理模型配置档、设备选档与另存副本" },
   { slug: "tokenapi:read", group: "tokenapi", risk: "read", description: "读取 Token API 授权码、模板与设备" },
   { slug: "tokenapi:write", group: "tokenapi", risk: "write", description: "管理 Token API 授权码、模板与设备" },
   { slug: "tokenapi:reveal", group: "tokenapi", risk: "write", description: "查看 Token API 授权码明文（可随时再次查看）" },
@@ -73,6 +75,7 @@ export const TOKEN_SCOPE_META: readonly TokenScopeMeta[] = [
 export const TOKEN_SCOPE_GROUP_NAMES: Readonly<Record<string, string>> = {
   account: "账户",
   dive: "Dive 远程配置",
+  models: "模型管理",
   tokenapi: "Token API",
   audit: "审计",
   mail: "邮件",

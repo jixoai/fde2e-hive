@@ -23,6 +23,7 @@ import {
   SparklesIcon,
   TicketIcon,
   UsersIcon,
+  WaypointsIcon,
   type LucideIcon,
 } from "lucide-react";
 
@@ -97,6 +98,12 @@ export const NAV_GROUPS: NavGroup[] = [
         keywords: "Dive remote config profiles devices freefall",
       },
       {
+        title: "模型管理",
+        url: "/apps/models",
+        icon: WaypointsIcon,
+        keywords: "模型管理 model manager provider models routes hive sync void keel",
+      },
+      {
         title: "Token API",
         url: "/apps/token-api",
         icon: KeySquareIcon,
@@ -159,6 +166,7 @@ export const ROUTE_META: Record<string, { title: string; group: string }> = {
   "/apps/bugsink": { title: "错误监控", group: "应用" },
   "/apps/skills": { title: "技能库", group: "应用" },
   "/apps/dive": { title: "Dive 远程配置", group: "应用" },
+  "/apps/models": { title: "模型管理", group: "应用" },
   "/apps/token-api": { title: "Token API", group: "应用" },
   "/contact": { title: "联系线索", group: "业务" },
   "/subaccounts": { title: "子账号", group: "账户" },
