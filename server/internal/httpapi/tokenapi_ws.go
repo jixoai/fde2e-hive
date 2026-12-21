@@ -62,6 +62,14 @@ type tokenAPIWSSession struct {
 	closeReq   chan tokenAPIWSCloseRequest
 	closeOnce  sync.Once
 	writerDone chan struct{}
+
+	// Usage subscription state. A session may have at most one active
+	// subscription (a newer usage.subscribe replaces it); stop/wake are nil
+	// while none is active.
+	mu        sync.Mutex
+	closed    bool
+	usageStop chan struct{}
+	usageWake chan struct{}
 }
 
 type tokenAPIWSCloseRequest struct {
@@ -82,6 +90,12 @@ func newTokenAPIWSSession(codeID, accountID, deviceID string, conn *websocket.Co
 }
 
 func (s *tokenAPIWSSession) enqueue(data []byte) bool {
+	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		return false
+	}
+	s.mu.Unlock()
 	select {
 	case s.send <- data:
 		return true
@@ -92,6 +106,14 @@ func (s *tokenAPIWSSession) enqueue(data []byte) bool {
 
 func (s *tokenAPIWSSession) closeWith(code websocket.StatusCode, reason string, final []byte) {
 	s.closeOnce.Do(func() {
+		s.mu.Lock()
+		s.closed = true
+		if s.usageStop != nil {
+			close(s.usageStop)
+			s.usageStop = nil
+		}
+		s.usageWake = nil
+		s.mu.Unlock()
 		if len(final) > 0 {
 			select {
 			case s.send <- final:
@@ -103,6 +125,50 @@ func (s *tokenAPIWSSession) closeWith(code websocket.StatusCode, reason string, 
 		default:
 		}
 	})
+}
+
+// startUsageSubscription replaces (or starts) this session's single usage
+// subscription and launches the server-driven push loop.
+func (a *api) startUsageSubscription(s *tokenAPIWSSession, codeID, id string, params url.Values) {
+	stop := make(chan struct{})
+	wake := make(chan struct{}, 1)
+	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		return
+	}
+	if s.usageStop != nil {
+		close(s.usageStop)
+	}
+	s.usageStop = stop
+	s.usageWake = wake
+	s.mu.Unlock()
+	go a.tokenAPIRunUsageSubscription(s, codeID, id, params, stop, wake)
+}
+
+func (s *tokenAPIWSSession) stopUsageSubscription() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.usageStop != nil {
+		close(s.usageStop)
+		s.usageStop = nil
+	}
+	s.usageWake = nil
+}
+
+// wakeUsage asks the active subscription to refresh immediately (used when a
+// config push changes the API key or route data).
+func (s *tokenAPIWSSession) wakeUsage() {
+	s.mu.Lock()
+	wake := s.usageWake
+	s.mu.Unlock()
+	if wake == nil {
+		return
+	}
+	select {
+	case wake <- struct{}{}:
+	default:
+	}
 }
 
 func (s *tokenAPIWSSession) writeLoop() {
@@ -156,6 +222,7 @@ func (h *tokenAPIHub) register(s *tokenAPIWSSession) {
 }
 
 func (h *tokenAPIHub) unregister(s *tokenAPIWSSession) {
+	s.stopUsageSubscription()
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	set := h.byCode[s.codeID]
@@ -297,7 +364,11 @@ func (h *tokenAPIHub) broadcastConfig(ctx context.Context, a *api, codeID string
 	for _, s := range sessions {
 		if !s.enqueue(payload) {
 			s.closeWith(websocket.StatusPolicyViolation, "slow consumer", nil)
+			continue
 		}
+		// A new template or API key may change the usage data; refresh any
+		// active usage subscription immediately.
+		s.wakeUsage()
 	}
 }
 
@@ -516,6 +587,11 @@ func (a *api) tokenAPIWebSocket(w http.ResponseWriter, r *http.Request) {
 		case "usage.query":
 			a.tokenAPIWSHandleUsage(context.Background(), sess, codeID, msg)
 			a.tokenAPITouchDevice(context.Background(), codeID, deviceID)
+		case "usage.subscribe":
+			a.tokenAPIWSHandleUsageSubscribe(context.Background(), sess, codeID, msg)
+			a.tokenAPITouchDevice(context.Background(), codeID, deviceID)
+		case "usage.unsubscribe":
+			sess.stopUsageSubscription()
 		default:
 			// Unknown message types are ignored so future client versions can
 			// add fields without breaking older servers.
@@ -656,44 +732,144 @@ WHERE code_id = $1::text::uuid AND device_id = $2::text`, codeID, deviceID)
 }
 
 func (a *api) tokenAPIWSHandleUsage(ctx context.Context, sess *tokenAPIWSSession, codeID string, msg tokenAPIWSClientMessage) {
-	reply := func(payload map[string]any) {
-		if !sess.enqueue(mustJSON(payload)) {
-			sess.closeWith(websocket.StatusPolicyViolation, "slow consumer", nil)
-		}
-	}
 	if strings.TrimSpace(msg.ID) == "" {
-		reply(map[string]any{"type": "usage.error", "id": msg.ID, "error": tokenAPIWSError{Code: "invalid_request", Message: "usage.query 缺少 id"}})
+		a.tokenAPIWSReplyUsageError(sess, msg.ID, "invalid_request", "usage.query 缺少 id")
 		return
 	}
 	params, err := tokenAPIUsageParamsFromJSON(msg.Params)
 	if err != nil {
-		reply(map[string]any{"type": "usage.error", "id": msg.ID, "error": tokenAPIWSError{Code: "invalid_request", Message: "usage.query 参数不合法"}})
+		a.tokenAPIWSReplyUsageError(sess, msg.ID, "invalid_request", "usage.query 参数不合法")
 		return
 	}
 	if a.tokenAPIUsageLimiter != nil {
 		if allowed, wait := a.tokenAPIUsageLimiter.allow("code:" + codeID); !allowed {
-			reply(map[string]any{
-				"type": "usage.error", "id": msg.ID,
-				"error": tokenAPIWSError{Code: "rate_limited", Message: fmt.Sprintf("用量查询过于频繁，请约 %d 秒后重试", int(wait.Seconds())+1)},
-			})
+			a.tokenAPIWSReplyUsageError(sess, msg.ID, "rate_limited", fmt.Sprintf("用量查询过于频繁，请约 %d 秒后重试", int(wait.Seconds())+1))
 			return
 		}
 	}
+	body, usageErr := a.tokenAPIFetchUsage(ctx, codeID, params)
+	if usageErr != nil {
+		a.tokenAPIWSReplyUsageError(sess, msg.ID, usageErr.code, usageErr.message)
+		return
+	}
+	a.tokenAPIWSReplyUsageResult(sess, msg.ID, body, false)
+}
+
+func (a *api) tokenAPIWSHandleUsageSubscribe(ctx context.Context, sess *tokenAPIWSSession, codeID string, msg tokenAPIWSClientMessage) {
+	if strings.TrimSpace(msg.ID) == "" {
+		a.tokenAPIWSReplyUsageError(sess, msg.ID, "invalid_request", "usage.subscribe 缺少 id")
+		return
+	}
+	params, err := tokenAPIUsageParamsFromJSON(msg.Params)
+	if err != nil {
+		a.tokenAPIWSReplyUsageError(sess, msg.ID, "invalid_request", "usage.subscribe 参数不合法")
+		return
+	}
+	a.startUsageSubscription(sess, codeID, msg.ID, params)
+}
+
+type tokenAPIUsageFetchError struct {
+	code    string
+	message string
+}
+
+func (a *api) tokenAPIFetchUsage(ctx context.Context, codeID string, params url.Values) (map[string]json.RawMessage, *tokenAPIUsageFetchError) {
 	apiKey, apiErr := a.tokenAPICodeUsageKey(ctx, codeID)
 	if apiErr != nil {
 		code := "api_key_missing"
 		if apiErr.Code != apierr.CodeValidation {
 			code = "usage_unavailable"
 		}
-		reply(map[string]any{"type": "usage.error", "id": msg.ID, "error": tokenAPIWSError{Code: code, Message: apiErr.Message}})
-		return
+		return nil, &tokenAPIUsageFetchError{code: code, message: apiErr.Message}
 	}
 	body, apiErr := a.tokenAPIMagpieUsage(ctx, apiKey, params)
 	if apiErr != nil {
-		reply(map[string]any{"type": "usage.error", "id": msg.ID, "error": tokenAPIWSError{Code: string(apiErr.Code), Message: apiErr.Message}})
-		return
+		return nil, &tokenAPIUsageFetchError{code: string(apiErr.Code), message: apiErr.Message}
 	}
-	reply(map[string]any{"type": "usage.result", "id": msg.ID, "data": body})
+	return body, nil
+}
+
+func (a *api) tokenAPIWSReplyUsageError(sess *tokenAPIWSSession, id, code, message string) {
+	if !sess.enqueue(mustJSON(map[string]any{
+		"type": "usage.error", "id": id, "error": tokenAPIWSError{Code: code, Message: message},
+	})) {
+		sess.closeWith(websocket.StatusPolicyViolation, "slow consumer", nil)
+	}
+}
+
+func (a *api) tokenAPIWSReplyUsageResult(sess *tokenAPIWSSession, id string, body map[string]json.RawMessage, push bool) {
+	payload := map[string]any{"type": "usage.result", "id": id, "data": body}
+	if push {
+		payload["push"] = true
+	}
+	if !sess.enqueue(mustJSON(payload)) {
+		sess.closeWith(websocket.StatusPolicyViolation, "slow consumer", nil)
+	}
+}
+
+func (a *api) tokenAPIUsagePushInterval() time.Duration {
+	if a.cfg.TokenAPIUsagePushInterval > 0 {
+		return a.cfg.TokenAPIUsagePushInterval
+	}
+	return 5 * time.Second
+}
+
+// tokenAPIRunUsageSubscription is the server-driven push loop behind
+// usage.subscribe: it queries immediately, then again on every interval (or
+// when a config push wakes it) until the subscription is replaced, unsubscribed
+// or the session closes.
+func (a *api) tokenAPIRunUsageSubscription(sess *tokenAPIWSSession, codeID, id string, params url.Values, stop, wake <-chan struct{}) {
+	interval := a.tokenAPIUsagePushInterval()
+	first := true
+	lastErr := ""
+	run := func() {
+		select {
+		case <-stop:
+			return
+		default:
+		}
+		if a.tokenAPIUsageLimiter != nil {
+			if allowed, wait := a.tokenAPIUsageLimiter.allow("code:" + codeID); !allowed {
+				if first {
+					first = false
+					a.tokenAPIWSReplyUsageError(sess, id, "rate_limited", fmt.Sprintf("用量查询过于频繁，请约 %d 秒后重试", int(wait.Seconds())+1))
+				}
+				return
+			}
+		}
+		body, usageErr := a.tokenAPIFetchUsage(context.Background(), codeID, params)
+		select {
+		case <-stop:
+			return
+		default:
+		}
+		if usageErr != nil {
+			first = false
+			// Do not repeat the same failure every tick; a changed error or a
+			// later success (which resets lastErr) reports again.
+			if usageErr.code+":"+usageErr.message != lastErr {
+				lastErr = usageErr.code + ":" + usageErr.message
+				a.tokenAPIWSReplyUsageError(sess, id, usageErr.code, usageErr.message)
+			}
+			return
+		}
+		lastErr = ""
+		a.tokenAPIWSReplyUsageResult(sess, id, body, !first)
+		first = false
+	}
+	run()
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-stop:
+			return
+		case <-ticker.C:
+			run()
+		case <-wake:
+			run()
+		}
+	}
 }
 
 func tokenAPIUsageParamsFromJSON(raw json.RawMessage) (url.Values, error) {
@@ -708,6 +884,9 @@ func tokenAPIUsageParamsFromJSON(raw json.RawMessage) (url.Values, error) {
 		return nil, err
 	}
 	for key, value := range values {
+		if _, ok := tokenAPIUsageParamKeys[key]; !ok {
+			return nil, fmt.Errorf("unknown usage parameter %q", key)
+		}
 		switch v := value.(type) {
 		case string:
 			if strings.TrimSpace(v) != "" {
@@ -722,6 +901,14 @@ func tokenAPIUsageParamsFromJSON(raw json.RawMessage) (url.Values, error) {
 		}
 	}
 	return out, nil
+}
+
+// tokenAPIUsageParamKeys mirrors the Magpie client's whitelist so unknown
+// client-supplied filters are rejected instead of being silently dropped.
+var tokenAPIUsageParamKeys = map[string]struct{}{
+	"period": {}, "offset": {}, "limit": {}, "tz": {}, "day": {}, "agent": {},
+	"purpose": {}, "provider": {}, "account": {}, "computer": {}, "via": {},
+	"route": {}, "failed": {}, "retried": {}, "model": {}, "q": {},
 }
 
 // tokenAPILoadCodeByID loads a code row without a session check (WS/hub paths

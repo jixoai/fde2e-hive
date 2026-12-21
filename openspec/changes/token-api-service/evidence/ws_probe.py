@@ -66,7 +66,7 @@ def recv_type(ws, want):
             return msg
     raise RuntimeError("no " + want)
 
-env = dict(line.strip().split("=", 1) for line in open("e2e-vars2.env"))
+env = dict(line.strip().split("=", 1) for line in open("e2e-vars3.env"))
 
 # Login page session for admin calls
 cj = http.cookiejar.CookieJar()
@@ -88,9 +88,11 @@ ws = WS("ws://127.0.0.1:18433/api/token-api/ws")
 ws.send({"type":"hello","code":env["PLAIN2"],"deviceId":"e2e-device-0001","deviceSecret":"e2e-secret-0001-abcdef","name":"E2E Mac","platform":"macos","appVersion":"0.1.0"})
 welcome = recv_type(ws, "welcome")
 assert welcome["data"]["seats"]["used"] == 1
-assert welcome["data"]["config"]["listen"] == "127.0.0.1:18951"
+self_dev = [d for d in welcome["data"]["seats"]["devices"] if d.get("self")]
+assert self_dev and self_dev[0]["online"] is True, self_dev
+assert welcome["data"]["config"]["listen"] == "127.0.0.1:18952"
 assert welcome["data"]["config"]["injectHeaders"]["Authorization"] == "Bearer sk-magpie-key-1234e5a63e"
-print("PASS welcome: seats.used=1, listen=18951, headers injected")
+print("PASS welcome: seats.used=1, listen=18952, headers injected")
 
 ws2 = WS("ws://127.0.0.1:18433/api/token-api/ws")
 ws2.send({"type":"hello","code":env["PLAIN2"],"deviceId":"e2e-device-0002","deviceSecret":"e2e-secret-0002-abcdef","name":"E2E Linux","platform":"linux","appVersion":"0.1.0"})
@@ -102,12 +104,29 @@ ids = [d["deviceId"] for d in seats["data"]["devices"]]
 assert "e2e-device-0001" in ids and "e2e-device-0002" in ids
 print("PASS seats broadcast: used=2 ids=", ids)
 
-ws.send({"type":"usage.query","id":"u1","params":{"period":"7d","limit":10}})
+ws.send({"type":"usage.query","id":"u1","params":{"period":"24h","limit":10}})
 usage = recv_type(ws, "usage.result")
-assert usage["data"]["period"] == "7d"
-assert len(usage["data"]["callerKeys"]) == 1 and usage["data"]["callerKeys"][0]["callerKeyId"] == "key-e2e"
-assert all(r["callerKeyId"] == "key-e2e" for r in usage["data"]["rows"])
-print("PASS usage.query: calls=", usage["data"]["calls"], "rows=", len(usage["data"]["rows"]))
+assert usage["data"]["period"] == "last:24h", usage["data"]["period"]
+assert len(usage["data"]["series"]) == 3 and usage["data"]["series"][0]["by"]["model"]
+assert all("key-other" not in p["by"].get("callerKey", {}) for p in usage["data"]["series"])
+assert all("key-e2e" in p["by"].get("callerKey", {"key-e2e": 1}) for p in usage["data"]["series"])
+assert usage["data"]["by"]["model"][0]["id"] == "deepseek-v4.1-flash"
+print("PASS usage.query: period mapped to last:24h, series/by present, callerKey scoped")
+
+# usage.subscribe: immediate result (no push flag), then server-driven push frames.
+ws.send({"type":"usage.subscribe","id":"sub-1","params":{"period":"7d","limit":10}})
+first = recv_type(ws, "usage.result")
+assert first["id"] == "sub-1" and not first.get("push"), first
+def wait_push():
+    for _ in range(20):
+        msg = ws.recv()
+        if msg.get("type") == "usage.result" and msg.get("push") is True:
+            return msg
+    raise RuntimeError("no pushed usage.result")
+pushed = wait_push()
+assert pushed["id"] == "sub-1" and pushed["data"]["period"] == "7d"
+print("PASS usage.subscribe: first result + push=true updates")
+ws.send({"type":"usage.unsubscribe"})
 
 # Wrong secret for existing device id is rejected.
 ws_bad = WS("ws://127.0.0.1:18433/api/token-api/ws")

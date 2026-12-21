@@ -52,7 +52,23 @@ const maxUsageBody = 16 << 20
 // set) is dropped; Hive sets callerKey itself from the resolved API key.
 var allowedUsageParams = []string{
 	"period", "offset", "limit", "tz", "day", "agent", "purpose", "provider",
-	"account", "computer", "via", "failed", "retried", "model", "q",
+	"account", "computer", "via", "route", "failed", "retried", "model", "q",
+}
+
+// normalizePeriod maps the client-friendly "24h" spelling onto Magpie's own
+// period id. Magpie accepts today, last:24h, 7d, 30d and all; an unknown value
+// silently falls back to 30d there, so Hive always sends a canonical id.
+func normalizePeriod(period string) string {
+	switch strings.TrimSpace(period) {
+	case "", "30d":
+		return "30d"
+	case "24h", "last:24h":
+		return "last:24h"
+	case "today", "7d", "all":
+		return strings.TrimSpace(period)
+	default:
+		return strings.TrimSpace(period)
+	}
 }
 
 type keyCacheEntry struct {
@@ -268,9 +284,7 @@ func (c *Client) Usage(ctx context.Context, apiKey string, params url.Values) (m
 		}
 	}
 	out.Set("callerKey", callerKeyID)
-	if out.Get("period") == "" {
-		out.Set("period", "30d")
-	}
+	out.Set("period", normalizePeriod(out.Get("period")))
 	offset := 0
 	if raw := out.Get("offset"); raw != "" {
 		if parsed, err := strconv.Atoi(raw); err == nil && parsed >= 0 {
@@ -339,7 +353,63 @@ func scopeUsageResponse(result map[string]json.RawMessage, callerKeyID string) e
 		return fmt.Errorf("%w: encode by object: %v", ErrUpstream, err)
 	}
 	result["by"] = encodedBy
+	if rawSeries, ok := result["series"]; ok {
+		scoped, err := scopeSeriesCallerKeys(rawSeries, callerKeyID)
+		if err != nil {
+			return err
+		}
+		result["series"] = scoped
+	}
 	return nil
+}
+
+// scopeSeriesCallerKeys keeps only the requested caller key inside every
+// series point's by.callerKey map. The other splits (model/provider/agent) are
+// already scoped by Magpie's callerKey filter; this is defense in depth so a
+// future upstream change cannot leak another customer's series breakdown.
+func scopeSeriesCallerKeys(raw json.RawMessage, callerKeyID string) (json.RawMessage, error) {
+	var points []map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &points); err != nil {
+		return nil, fmt.Errorf("%w: decode series list: %v", ErrUpstream, err)
+	}
+	for i, point := range points {
+		rawBy, ok := point["by"]
+		if !ok {
+			continue
+		}
+		var by map[string]json.RawMessage
+		if err := json.Unmarshal(rawBy, &by); err != nil {
+			return nil, fmt.Errorf("%w: decode series by object: %v", ErrUpstream, err)
+		}
+		rawKeys, ok := by["callerKey"]
+		if !ok {
+			continue
+		}
+		var keys map[string]json.RawMessage
+		if err := json.Unmarshal(rawKeys, &keys); err != nil {
+			return nil, fmt.Errorf("%w: decode series callerKey map: %v", ErrUpstream, err)
+		}
+		filtered := map[string]json.RawMessage{}
+		if value, ok := keys[callerKeyID]; ok {
+			filtered[callerKeyID] = value
+		}
+		encoded, err := json.Marshal(filtered)
+		if err != nil {
+			return nil, fmt.Errorf("%w: encode series callerKey map: %v", ErrUpstream, err)
+		}
+		by["callerKey"] = encoded
+		encodedBy, err := json.Marshal(by)
+		if err != nil {
+			return nil, fmt.Errorf("%w: encode series by object: %v", ErrUpstream, err)
+		}
+		point["by"] = encodedBy
+		points[i] = point
+	}
+	encoded, err := json.Marshal(points)
+	if err != nil {
+		return nil, fmt.Errorf("%w: encode series list: %v", ErrUpstream, err)
+	}
+	return encoded, nil
 }
 
 // filterRowsByCallerKey keeps rows without a caller-key field (older Magpie

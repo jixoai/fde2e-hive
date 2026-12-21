@@ -6825,7 +6825,7 @@
             "type": "integer"
           },
           "period": {
-            "description": "时间范围，如 24h / 7d / 30d / all（默认 30d）",
+            "description": "时间范围：today / last:24h / 7d / 30d / all（24h 别名会映射为 last:24h；默认 30d）",
             "type": "string"
           },
           "provider": {
@@ -6843,6 +6843,10 @@
           "retried": {
             "description": "只看重试请求",
             "type": "boolean"
+          },
+          "route": {
+            "description": "线路筛选",
+            "type": "string"
           },
           "tz": {
             "description": "时区标识",

@@ -555,8 +555,8 @@ func TestTokenAPIWebSocketLifecycleAndUsage(t *testing.T) {
 		t.Fatalf("usage result id = %v, want u1", usageMsg["id"])
 	}
 	usageData := usageMsg["data"].(map[string]any)
-	if usageData["period"] != "24h" {
-		t.Fatalf("usage period = %v, want 24h", usageData["period"])
+	if usageData["period"] != "last:24h" {
+		t.Fatalf("usage period = %v, want last:24h (24h maps to Magpie's canonical id)", usageData["period"])
 	}
 	usageKeys := usageData["callerKeys"].([]any)
 	if len(usageKeys) != 1 || usageKeys[0].(map[string]any)["callerKeyId"] != "key-aaa" {
@@ -655,6 +655,101 @@ func TestTokenAPIWebSocketLifecycleAndUsage(t *testing.T) {
 	invalid := wsReadType(t, connInvalid, "error")
 	if invalid["error"].(map[string]any)["code"] != "invalid_code" {
 		t.Fatalf("invalid code error = %v", invalid)
+	}
+}
+
+// usage.subscribe starts a server-driven push loop: the first result answers
+// the subscribe id without push=true, then subsequent ticks arrive as push=true
+// usage.result messages. usage.unsubscribe stops them.
+func TestTokenAPIUsageSubscriptionPush(t *testing.T) {
+	pool := requireDatabase(t)
+	magpieSrv := fakeMagpieServer(t, "sk-magpie-key-…aaaaaa")
+	env := tokenAPIEnv(t, pool, func(c *httpapi.Config) {
+		c.Magpie = magpie.New(magpieSrv.URL, "web-key")
+		c.TokenAPIUsagePushInterval = 40 * time.Millisecond
+	})
+	suffix := randomSuffix(t)
+	username := "ts" + suffix
+	password := "token api push password 123"
+	seedAccount(t, pool, accountSeed{Username: username, Password: password})
+	loginOK(t, env, username, password)
+
+	tpl := tokenAPICreateTemplate(t, env, "推送模板")
+	tplID := stringField(t, tpl, "id")
+	code, plaintext := tokenAPICreateCode(t, env, "推送授权码", 3)
+	codeID := stringField(t, code, "id")
+	if res := tokenAPIApply(t, env, tplID, []map[string]any{
+		{"codeId": codeID, "params": map[string]string{"apiKey": "sk-magpie-key-aaa-aaaaaa"}},
+	}); res.status != http.StatusOK {
+		t.Fatalf("apply template status = %d body %s", res.status, res.body)
+	}
+	conn := wsDial(t, env)
+	wsHello(t, conn, plaintext, "device-push-0001", "secret-push-0001", "Push Mac", "macOS")
+	_ = wsReadType(t, conn, "welcome")
+
+	wsSend(t, conn, map[string]any{
+		"type": "usage.subscribe", "id": "sub-1",
+		"params": map[string]any{"period": "last:24h", "offset": 0, "limit": 100},
+	})
+	first := wsReadType(t, conn, "usage.result")
+	if first["id"] != "sub-1" {
+		t.Fatalf("first usage result id = %v, want sub-1", first["id"])
+	}
+	if _, pushed := first["push"]; pushed {
+		t.Fatalf("first result must not be marked push: %v", first)
+	}
+	second := wsReadType(t, conn, "usage.result")
+	if second["id"] != "sub-1" || second["push"] != true {
+		t.Fatalf("second result = %v, want push=true for sub-1", second)
+	}
+	data := second["data"].(map[string]any)
+	if data["period"] != "last:24h" {
+		t.Fatalf("pushed period = %v, want last:24h", data["period"])
+	}
+
+	// Unknown parameters are rejected instead of forwarded/dropped silently.
+	wsSend(t, conn, map[string]any{
+		"type": "usage.query", "id": "bad-1",
+		"params": map[string]any{"period": "7d", "callerKey": "key-b"},
+	})
+	errMsg := wsReadType(t, conn, "usage.error")
+	if errMsg["id"] != "bad-1" || errMsg["error"].(map[string]any)["code"] != "invalid_request" {
+		t.Fatalf("unknown param error = %v", errMsg)
+	}
+
+	// Unsubscribe stops push results. Drain anything already queued for sub-1,
+	// then send a fresh query and make sure only that answer follows.
+	wsSend(t, conn, map[string]any{"type": "usage.unsubscribe"})
+	time.Sleep(120 * time.Millisecond)
+	wsSend(t, conn, map[string]any{
+		"type": "usage.query", "id": "q-after",
+		"params": map[string]any{"period": "7d"},
+	})
+	after := wsReadType(t, conn, "usage.result")
+	if after["id"] != "q-after" {
+		t.Fatalf("query after unsubscribe id = %v, want q-after", after["id"])
+	}
+	// No further push should arrive. Read from a goroutine with a short wait so
+	// the read context cannot close the socket if the assertion succeeds.
+	next := make(chan map[string]any, 1)
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_, payload, err := conn.Read(ctx)
+		if err != nil {
+			return
+		}
+		var msg map[string]any
+		if json.Unmarshal(payload, &msg) == nil {
+			next <- msg
+		}
+	}()
+	select {
+	case msg := <-next:
+		if msg["type"] == "usage.result" {
+			t.Fatalf("received usage.result after unsubscribe: %v", msg)
+		}
+	case <-time.After(180 * time.Millisecond):
 	}
 }
 

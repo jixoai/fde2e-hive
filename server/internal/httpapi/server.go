@@ -96,6 +96,10 @@ type Config struct {
 	// inject a fake client here).
 	Magpie *magpie.Client
 
+	// TokenAPIUsagePushInterval is how often a WebSocket usage subscription
+	// refreshes Magpie data (default 5s; tests shorten it).
+	TokenAPIUsagePushInterval time.Duration
+
 	// OIDCRateLimits configures the protocol endpoint budgets (zero = defaults
 	// in oidc_ratelimit.go).
 	OIDCRateLimits OIDCRateLimitConfig

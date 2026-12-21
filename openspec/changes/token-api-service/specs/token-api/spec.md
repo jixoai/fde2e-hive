@@ -78,10 +78,15 @@ id 与设备 secret；校验通过后下发 `welcome`（含解析后的模板配
 ### Requirement: Magpie 用量查询
 
 Hive SHALL 提供基于 API-KEY 的 Magpie 用量查询：`POST /api/token-api/magpie/usage`
-（Hive 认证）与 WebSocket `usage.query`（使用授权码解析配置中的 `apiKey`）。服务端 MUST
-用 `MAGPIE_WEB_KEY` 登录 Magpie Web，解析 API-KEY 对应 caller key，代理
+（Hive 认证）、WebSocket `usage.query`（单次查询）以及 WebSocket `usage.subscribe`
+（服务端驱动的推送订阅；`usage.unsubscribe` 取消，新订阅替换旧订阅）。服务端 MUST 用
+`MAGPIE_WEB_KEY` 登录 Magpie Web，解析 API-KEY 对应 caller key，代理
 `/api/usage/requests`；返回 JSON MUST 保持 Magpie 顶层结构一致，且 `callerKeys` /
-`by.callerKey` 只包含该 API-KEY 自身，不泄露其它 key 的用量。
+`by.callerKey` / `series[*].by.callerKey` 只包含该 API-KEY 自身，不泄露其它 key 的用量。
+周期值 MUST 规范化为 Magpie 原生 id：`24h` 映射为 `last:24h`（Magpie 对未识别的周期会
+静默回退 30d），并支持 `today/last:24h/7d/30d/all`。`usage.subscribe` 首帧立即返回
+结果（无 push 标志），随后按间隔（默认 5s）与配置推送时推送 `push=true` 的
+`usage.result`，直至会话关闭或取消订阅。
 
 #### Scenario: 未配置 Magpie
 - GIVEN 服务端未配置 `MAGPIE_WEB_KEY`
@@ -92,7 +97,14 @@ Hive SHALL 提供基于 API-KEY 的 Magpie 用量查询：`POST /api/token-api/m
 - GIVEN `MAGPIE_WEB_KEY` 已配置且 API-KEY 匹配某 caller key
 - WHEN 调用用量查询（指定 period=24h 等筛选）
 - THEN 返回包含 `rows/total/callerKeys/by/series` 的 Magpie 结构；rows 仅含该 key，
-  callerKeys 仅含该 key，其它 key 不出现在响应中。
+  callerKeys/by.callerKey/series[*].by.callerKey 仅含该 key，其它 key 不出现在响应中；
+  请求 Magpie 时 period 被映射为 `last:24h` 并原样返回 `period: "last:24h"`。
+
+#### Scenario: WebSocket 订阅推送
+- GIVEN 设备已连接并发送 `usage.subscribe`（含 id 与 period/offset/limit 参数）
+- WHEN 首帧查询完成
+- THEN 立即返回同 id 的 `usage.result`（不带 `push`）；随后服务端按间隔或配置变更推送
+  `push=true`、同 id 的 `usage.result`；发送 `usage.unsubscribe` 后不再推送。
 
 #### Scenario: 未知 API-KEY
 - GIVEN 提供的 API-KEY 不在 Magpie caller keys 中

@@ -22,7 +22,7 @@ import (
 type tokenAPIMagpieUsageInput struct {
 	Body struct {
 		APIKey   string `json:"apiKey" doc:"Magpie gateway API Key（服务端据此解析 caller key）"`
-		Period   string `json:"period,omitempty" doc:"时间范围，如 24h / 7d / 30d / all（默认 30d）"`
+		Period   string `json:"period,omitempty" doc:"时间范围：today / last:24h / 7d / 30d / all（24h 别名会映射为 last:24h；默认 30d）"`
 		Offset   int    `json:"offset,omitempty" doc:"分页偏移（默认 0）"`
 		Limit    int    `json:"limit,omitempty" doc:"每页条数（1–200，默认 100）"`
 		TZ       string `json:"tz,omitempty" doc:"时区标识"`
@@ -33,6 +33,7 @@ type tokenAPIMagpieUsageInput struct {
 		Account  string `json:"account,omitempty" doc:"账号筛选"`
 		Computer string `json:"computer,omitempty" doc:"主机筛选"`
 		Via      string `json:"via,omitempty" doc:"路由筛选"`
+		Route    string `json:"route,omitempty" doc:"线路筛选"`
 		Model    string `json:"model,omitempty" doc:"模型筛选"`
 		Query    string `json:"q,omitempty" doc:"关键词搜索"`
 		Failed   bool   `json:"failed,omitempty" doc:"只看失败请求"`
@@ -119,6 +120,7 @@ func (a *api) tokenAPIMagpieUsageHandler(ctx context.Context, in *tokenAPIMagpie
 	set("account", in.Body.Account)
 	set("computer", in.Body.Computer)
 	set("via", in.Body.Via)
+	set("route", in.Body.Route)
 	set("model", in.Body.Model)
 	set("q", in.Body.Query)
 	if in.Body.Failed {

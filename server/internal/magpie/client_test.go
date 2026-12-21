@@ -68,7 +68,16 @@ func fakeMagpie(t *testing.T) (*httptest.Server, *atomic.Int32, *atomic.Int32) {
 					},
 					"model": []map[string]any{{"id": "m", "calls": 2}},
 				},
-				"series": []map[string]any{{"label": "today", "calls": 2}},
+				"series": []map[string]any{{
+					"label": "today", "calls": 2,
+					"by": map[string]any{
+						"callerKey": map[string]any{
+							"key-a": map[string]any{"calls": 2},
+							"key-b": map[string]any{"calls": 99},
+						},
+						"model": map[string]any{"m": map[string]any{"calls": 2}},
+					},
+				}},
 			})
 		default:
 			http.NotFound(w, r)
@@ -97,8 +106,8 @@ func TestUsageResolvesKeyAndScopesResponse(t *testing.T) {
 	if usageCalls.Load() != 1 {
 		t.Fatalf("usage calls = %d, want 1", usageCalls.Load())
 	}
-	if got := string(out["period"]); got != `"24h"` {
-		t.Fatalf("period = %s, want 24h", got)
+	if got := string(out["period"]); got != `"last:24h"` {
+		t.Fatalf("period = %s, want last:24h (Magpie's canonical 24h id)", got)
 	}
 	var keys []map[string]any
 	if err := json.Unmarshal(out["callerKeys"], &keys); err != nil {
@@ -120,6 +129,24 @@ func TestUsageResolvesKeyAndScopesResponse(t *testing.T) {
 	}
 	if _, ok := by["model"]; !ok {
 		t.Fatal("by.model was dropped")
+	}
+	var series []map[string]any
+	if err := json.Unmarshal(out["series"], &series); err != nil {
+		t.Fatalf("decode series: %v", err)
+	}
+	if len(series) != 1 {
+		t.Fatalf("series len = %d, want 1", len(series))
+	}
+	seriesBy := series[0]["by"].(map[string]any)
+	seriesKeys := seriesBy["callerKey"].(map[string]any)
+	if _, ok := seriesKeys["key-b"]; ok {
+		t.Fatalf("series by.callerKey leaked key-b: %v", seriesKeys)
+	}
+	if _, ok := seriesKeys["key-a"]; !ok {
+		t.Fatalf("series by.callerKey missing key-a: %v", seriesKeys)
+	}
+	if _, ok := seriesBy["model"]; !ok {
+		t.Fatal("series by.model was dropped")
 	}
 	var rows []map[string]any
 	if err := json.Unmarshal(out["rows"], &rows); err != nil {
