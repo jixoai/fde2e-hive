@@ -47,7 +47,7 @@ func TestPersonalNotificationContainsMessageAndProfile(t *testing.T) {
 	for _, want := range []string{
 		"新的个人联系提交", "留言：", "想做一个个人知识库",
 		"画像公司：个人工作室", "画像职务：独立开发者", "画像行业：软件",
-		"联系方式：wx: xiaoming",
+		"联系方式：wx: xiaoming", "页面来源：联系页 · 个人版",
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("body missing %q:\n%s", want, body)
@@ -73,6 +73,7 @@ func TestEnterpriseNotificationContainsDiagnosis(t *testing.T) {
 	for _, want := range []string{
 		"新的企业联系提交", "诊断摘要：", "客服响应慢，工单堆积。",
 		"关注话题：AI 客服 / 数据分析", "规模：200 人", "联系人：张三",
+		"页面来源：联系页 v3 · 12 问",
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("body missing %q:\n%s", want, body)

@@ -45,10 +45,7 @@ func RenderPDF(d Document) ([]byte, error) {
 	mastBlocks := r.buildMasthead(d, headerInnerW, false)
 	mastOps, mastH := emitBlocks(&flowDoc{blocks: mastBlocks}, 0, 0)
 	mastPanelH := mastH + 2*panePad
-	paneBg := block{ops: []op{
-		{kind: opRoundRect, x: pdfMargin, y: pdfMargin, w: contentW, h: mastPanelH, r: 4.2, col: t.Card},
-		{kind: opRoundRect, x: pdfMargin + 0.5, y: pdfMargin + 0.5, w: contentW - 1, h: mastPanelH - 1, r: 3.8, col: t.Card},
-	}}
+	paneBg := block{ops: glassPaneOps(pdfMargin, pdfMargin, contentW, mastPanelH, 4.2, t)}
 	appendOps(pages[0], paneBg.ops)
 	translatedMast := make([]op, 0, len(mastOps))
 	for _, o := range mastOps {
@@ -79,7 +76,7 @@ func RenderPDF(d Document) ([]byte, error) {
 		blocks := r.buildLeadBlocks(lead, cardM)
 		flow := &flowDoc{blocks: blocks}
 		contentH := flow.totalHeight()
-		cardH := contentH + 2*cardM.padding + 4.4 // footer padding already inside content
+		cardH := contentH + 2*cardM.padding
 		// Keep a card whole when it fits a page; very tall single cards still get
 		// placed on a fresh page (clipped at page bottom only when taller than a
 		// full page, which the 2000-rune openA cap keeps rare).
@@ -93,23 +90,13 @@ func RenderPDF(d Document) ([]byte, error) {
 			y = pdfMargin + 6
 		}
 		current := pages[len(pages)-1]
-		// Card glass panel.
-		appendOps(current, []op{
-			{kind: opRoundRect, x: pdfMargin, y: y, w: cardW, h: cardH, r: 4.0, col: t.Card},
-			// top rim hairline (reads as the lit edge in print)
-			{kind: opRoundRect, x: pdfMargin + 0.6, y: y + 0.6, w: cardW - 1.2, h: cardH - 1.2, r: 3.4, col: t.Card},
-		})
+		// Card glass panel (edge / face / rim / shade).
+		appendOps(current, glassPaneOps(pdfMargin, y, cardW, cardH, 4.0, t))
 		// Lowest ops first: panel, then content.
 		innerX := pdfMargin + cardM.padding
 		innerY := y + cardM.padding
 		ops, _ := emitBlocks(flow, innerX, innerY)
 		appendOps(current, ops)
-		// Rim / edge hairlines drawn as thin rectangles on top (top highlight +
-		// outer edge) keep the solid-glass pane readable in vector output.
-		appendOps(current, []op{
-			{kind: opRect, x: pdfMargin + 1.2, y: y + 0.55, w: cardW - 2.4, h: 0.35, col: t.Rim},
-			{kind: opRect, x: pdfMargin, y: y + cardH - 0.5, w: cardW, h: 0.5, col: t.Shade},
-		})
 		y += cardH + cardGap
 	}
 
@@ -123,7 +110,6 @@ func RenderPDF(d Document) ([]byte, error) {
 		footerLeft := r.text("FDE2E Hive · 联系线索导出 · "+GeneratedAt(d.Now), footerLeftW, 7.8, false, t.Secondary, canvas.Left)
 		footerRight := r.text(fmt.Sprintf("第 %d / %d 页", i+1, totalPages), footerRightW, 7.8, false, t.Secondary, canvas.Right)
 		appendOps(pg, []op{
-			{kind: opLine, x: pdfMargin, y: pdfPageH - 12.5, w: contentW, col: t.Edge, sw: 0.2},
 			{kind: opText, x: pdfMargin, ty: pdfPageH - 10.8, text: footerLeft},
 			{kind: opText, x: pdfPageW - pdfMargin - footerRightW, ty: pdfPageH - 10.8, text: footerRight},
 		})

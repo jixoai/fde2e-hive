@@ -247,7 +247,7 @@ func formNotification(item Submission) (subject, body string) {
 	writeKV(&b, "画像公司", fields.ProfileCompany)
 	writeKV(&b, "画像职务", fields.ProfileRole)
 	writeKV(&b, "画像行业", fields.ProfileIndustry)
-	writeKV(&b, "页面来源", fields.OpenB)
+	writeKV(&b, "页面来源", export.PageSourceLabel(fields.OpenB))
 	return subject, b.String()
 }
 

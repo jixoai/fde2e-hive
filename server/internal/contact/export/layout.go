@@ -178,16 +178,6 @@ func (r *renderer) buildLeadBlocks(lead Lead, m cardMetrics) []block {
 		op{kind: opRoundRect, x: 0, y: 0, w: kw, h: badgeH, r: badgeH / 2, col: kindBgCol},
 		op{kind: opText, x: (kw - r.text(kindLabel, 0, badgePt, true, kindCol, canvas.Left).Width) / 2, ty: 0.45, text: r.text(kindLabel, 0, badgePt, true, kindCol, canvas.Left)},
 	)
-	offsetX := kw
-	if lead.Source == "email" {
-		label := "邮件来信"
-		w2 := badgeWidth(label, badgePt, false)
-		row1.ops = append(row1.ops,
-			op{kind: opRoundRect, x: offsetX + 1.6, y: 0, w: w2, h: badgeH, r: badgeH / 2, col: t.Muted},
-			op{kind: opText, x: offsetX + 1.6 + (w2-r.text(label, 0, badgePt, false, t.Secondary, canvas.Left).Width)/2, ty: 0.55, text: r.text(label, 0, badgePt, false, t.Secondary, canvas.Left)},
-		)
-		offsetX += w2 + 1.6
-	}
 	statusLabel := StatusLabel(lead.Status)
 	sw := badgeWidth(statusLabel, badgePt, true)
 	// draw status badge
@@ -211,7 +201,7 @@ func (r *renderer) buildLeadBlocks(lead Lead, m cardMetrics) []block {
 	if lead.Industry != "" {
 		metaLine += "  ·  " + lead.Industry
 	}
-	metaLine += "  ·  " + SourceLabel(lead.Source) + "  ·  " + FormatTime(lead.CreatedAt)
+	metaLine += "  ·  " + FormatTime(lead.CreatedAt)
 	metaText := r.text(metaLine, inner, m.smallPt, false, t.Secondary, canvas.Left)
 	blocks = append(blocks, block{height: metaText.Height, ops: []op{{kind: opText, x: 0, ty: 0, text: metaText}}})
 	blocks = append(blocks, spacer(m.gap))
@@ -230,10 +220,11 @@ func (r *renderer) buildLeadBlocks(lead Lead, m cardMetrics) []block {
 		well := block{height: wellH}
 		well.ops = append(well.ops,
 			op{kind: opRoundRect, x: 0, y: 0, w: inner, h: wellH, r: 2.2, col: t.Popover},
+			op{kind: opRect, x: 2.4, y: 0.35, w: inner - 4.8, h: 0.35, col: t.Rim},
 			op{kind: opText, x: wellPad, ty: wellPad, text: labelText},
 			op{kind: opText, x: wellPad, ty: wellPad + labelText.Height + 0.8, text: msg},
 		)
-		blocks = append(blocks, well)
+		blocks = append(blocks, well, spacer(m.gap))
 	}
 
 	// Facts grid: 3 columns on wide cards, 2 on narrow? Card inner ≥ 80mm so 3.
@@ -303,9 +294,9 @@ func (r *renderer) buildLeadBlocks(lead Lead, m cardMetrics) []block {
 			blocks = append(blocks, spacer(m.gap))
 		}
 	} else {
-		// Departments.
-		blocks = append(blocks, r.sectionLabel("部门结构", inner, m)...)
+		// Departments: omit the whole section when the lead left it blank.
 		if len(lead.Depts) > 0 {
+			blocks = append(blocks, r.sectionLabel("部门结构", inner, m)...)
 			labels := make([]string, 0, len(lead.Depts))
 			for _, d := range lead.Depts {
 				label := d.Name
@@ -315,14 +306,12 @@ func (r *renderer) buildLeadBlocks(lead Lead, m cardMetrics) []block {
 				labels = append(labels, label)
 			}
 			blocks = append(blocks, r.chipsBlock(labels, inner, m, t.Secondary, t.Popover, t.Edge)...)
-		} else {
-			blocks = append(blocks, r.paragraph("未填写部门结构。", inner, m.smallPt, false, t.Secondary)...)
+			blocks = append(blocks, spacer(m.gap))
 		}
-		blocks = append(blocks, spacer(m.gap))
 
-		// Pain points.
-		blocks = append(blocks, r.sectionLabel("繁琐任务", inner, m)...)
+		// Pain points: likewise omit when empty.
 		if len(lead.Pains) > 0 {
+			blocks = append(blocks, r.sectionLabel("繁琐任务", inner, m)...)
 			lines := make([]string, 0, len(lead.Pains))
 			for _, p := range lead.Pains {
 				line := "• " + p.Task
@@ -338,10 +327,8 @@ func (r *renderer) buildLeadBlocks(lead Lead, m cardMetrics) []block {
 				lines = append(lines, line)
 			}
 			blocks = append(blocks, r.paragraph(strings.Join(lines, "\n"), inner, m.fontSize, false, t.Ink)...)
-		} else {
-			blocks = append(blocks, r.paragraph("未填写繁琐任务。", inner, m.smallPt, false, t.Secondary)...)
+			blocks = append(blocks, spacer(m.gap))
 		}
-		blocks = append(blocks, spacer(m.gap))
 
 		if lead.HumanReview != "" {
 			blocks = append(blocks, r.labeledWell("必须人审", lead.HumanReview, inner, m)...)
@@ -360,12 +347,24 @@ func (r *renderer) buildLeadBlocks(lead Lead, m cardMetrics) []block {
 	footH := math.Max(foot.Height, idText.Height) + 1.2
 	footBlock := block{height: footH}
 	footBlock.ops = append(footBlock.ops,
-		op{kind: opLine, x: 0, y: 0, w: inner, col: t.Edge, sw: 0.25},
 		op{kind: opText, x: 0, ty: 1.2, text: foot},
 		op{kind: opText, x: 0, ty: 1.2, text: idText},
 	)
 	blocks = append(blocks, footBlock)
 	return blocks
+}
+
+// glassPaneOps paints one solid-glass pane: a hairline edge, the card face
+// inset inside it, a lit top rim and a soft shade along the foot. Vector and
+// raster renderers share the same four primitives so PDF/PNG match HTML.
+func glassPaneOps(x, y, w, h, r float64, t Theme) []op {
+	const edge = 0.28
+	return []op{
+		{kind: opRoundRect, x: x, y: y, w: w, h: h, r: r, col: t.Shade},
+		{kind: opRoundRect, x: x + edge, y: y + edge, w: w - 2*edge, h: h - 2*edge, r: r - edge, col: t.Card},
+		{kind: opRect, x: x + r, y: y + 0.55, w: w - 2*r, h: 0.35, col: t.Rim},
+		{kind: opRect, x: x + r, y: y + h - edge - 0.5, w: w - 2*r, h: 0.5, col: t.Shade},
+	}
 }
 
 // sectionLabel renders a small uppercase-ish section heading.
@@ -392,6 +391,7 @@ func (r *renderer) labeledWell(label, body string, width float64, m cardMetrics)
 	height := wellPad + lab.Height + 0.7 + txt.Height + wellPad
 	blk := block{height: height, ops: []op{
 		{kind: opRoundRect, x: 0, y: 0, w: width, h: height, r: 2.2, col: r.theme.Popover},
+		{kind: opRect, x: 2.4, y: 0.35, w: width - 4.8, h: 0.35, col: r.theme.Rim},
 		{kind: opText, x: wellPad, ty: wellPad, text: lab},
 		{kind: opText, x: wellPad, ty: wellPad + lab.Height + 0.7, text: txt},
 	}}

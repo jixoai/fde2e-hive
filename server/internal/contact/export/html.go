@@ -3,8 +3,6 @@ package export
 import (
 	"fmt"
 	"html"
-	"image/color"
-	"math"
 	"strings"
 )
 
@@ -50,7 +48,7 @@ func RenderHTML(d Document) ([]byte, error) {
 	if len(d.Leads) == 0 {
 		b.WriteString("<section class=\"empty glass panel\"><p>当前筛选没有命中线索。</p></section>\n")
 	} else {
-		b.WriteString("<section class=\"grid\" aria-label=\"线索列表\">\n")
+		b.WriteString("<section class=\"masonry\" aria-label=\"线索列表\">\n")
 		for _, lead := range d.Leads {
 			writeLeadCard(&b, t, lead)
 		}
@@ -76,25 +74,19 @@ func writeLeadCard(b *strings.Builder, t Theme, lead Lead) {
 	kindLabel := KindLabel(lead.Kind)
 	kindColor := t.Info
 	kindSoft := t.InfoSoft
-	kindLine := t.InfoLine
 	if lead.Kind == KindPersonal {
 		kindColor = t.BrandStrong
 		kindSoft = t.BrandSoft
-		kindLine = t.Brand
 	}
 
 	b.WriteString("  <article class=\"card glass\">\n")
 	b.WriteString("    <div class=\"card-top\">\n")
 	b.WriteString("      <div class=\"badges\">\n")
-	fmt.Fprintf(b, "        <span class=\"badge\" style=\"color:%s;background:%s;border-color:%s\">%s</span>\n",
-		t.CSS(kindColor), t.CSS(kindSoft), t.CSS(kindLine), html.EscapeString(kindLabel))
-	if lead.Source == "email" {
-		fmt.Fprintf(b, "        <span class=\"badge\" style=\"color:%s;background:%s;border-color:%s\">邮件来信</span>\n",
-			t.CSS(t.Secondary), t.CSS(t.Muted), t.CSS(t.Edge))
-	}
+	fmt.Fprintf(b, "        <span class=\"badge\" style=\"color:%s;background:%s\">%s</span>\n",
+		t.CSS(kindColor), t.CSS(kindSoft), html.EscapeString(kindLabel))
 	b.WriteString("      </div>\n")
-	fmt.Fprintf(b, "      <span class=\"badge\" style=\"color:%s;background:%s;border-color:%s\">%s</span>\n",
-		pal.Fg.Hex(), pal.Bg.Hex(), pal.Line.Hex(), html.EscapeString(StatusLabel(lead.Status)))
+	fmt.Fprintf(b, "      <span class=\"badge\" style=\"color:%s;background:%s\">%s</span>\n",
+		pal.Fg.Hex(), pal.Bg.Hex(), html.EscapeString(StatusLabel(lead.Status)))
 	b.WriteString("    </div>\n")
 
 	fmt.Fprintf(b, "    <h2 class=\"lead-name\">%s</h2>\n", html.EscapeString(lead.Name))
@@ -111,41 +103,38 @@ func writeLeadCard(b *strings.Builder, t Theme, lead Lead) {
 			html.EscapeString(messageLabel(lead)), html.EscapeString(lead.Message))
 	}
 
-	b.WriteString("    <dl class=\"facts\">\n")
-	if lead.Scale != "" {
-		writeFact(b, "规模", lead.Scale)
+	if lead.Scale != "" || (lead.ContactName != "" && lead.ContactName != lead.Name) {
+		b.WriteString("    <dl class=\"facts\">\n")
+		if lead.Scale != "" {
+			writeFact(b, "规模", lead.Scale)
+		}
+		if lead.ContactName != "" && lead.ContactName != lead.Name {
+			writeFact(b, "联系人", lead.ContactName)
+		}
+		b.WriteString("    </dl>\n")
 	}
-	if lead.ContactName != "" && lead.ContactName != lead.Name {
-		writeFact(b, "联系人", lead.ContactName)
-	}
-	b.WriteString("    </dl>\n")
 
 	if len(lead.Topics) > 0 {
 		b.WriteString("    <div class=\"chips\">\n")
 		for _, topic := range lead.Topics {
-			fmt.Fprintf(b, "      <span class=\"chip\" style=\"color:%s;background:%s;border-color:%s\">%s</span>\n",
-				t.CSS(t.Secondary), t.CSS(t.Popover), t.CSS(t.Edge), html.EscapeString(topic))
+			fmt.Fprintf(b, "      <span class=\"chip\">%s</span>\n", html.EscapeString(topic))
 		}
 		b.WriteString("    </div>\n")
 	}
 
 	if lead.Kind == KindPersonal {
 		entries := lead.ProfileEntries()
-		b.WriteString("    <section class=\"block\">\n      <h3>画像</h3>\n")
 		if len(entries) > 0 {
+			b.WriteString("    <section class=\"block\">\n      <h3>画像</h3>\n")
 			b.WriteString("      <div class=\"chips\">\n")
 			for _, entry := range entries {
 				fmt.Fprintf(b, "        <span class=\"chip\">%s · %s</span>\n", html.EscapeString(entry[0]), html.EscapeString(entry[1]))
 			}
-			b.WriteString("      </div>\n")
-		} else {
-			b.WriteString("      <p class=\"muted\">未填写公司 / 职务 / 行业画像。</p>\n")
+			b.WriteString("      </div>\n    </section>\n")
 		}
-		b.WriteString("    </section>\n")
 	} else {
-		b.WriteString("    <section class=\"block\">\n      <h3>部门结构</h3>\n")
 		if len(lead.Depts) > 0 {
-			b.WriteString("      <div class=\"chips\">\n")
+			b.WriteString("    <section class=\"block\">\n      <h3>部门结构</h3>\n      <div class=\"chips\">\n")
 			for _, dept := range lead.Depts {
 				label := dept.Name
 				if dept.HasHeadcount() {
@@ -153,15 +142,11 @@ func writeLeadCard(b *strings.Builder, t Theme, lead Lead) {
 				}
 				fmt.Fprintf(b, "        <span class=\"chip\">%s</span>\n", html.EscapeString(label))
 			}
-			b.WriteString("      </div>\n")
-		} else {
-			b.WriteString("      <p class=\"muted\">未填写部门结构。</p>\n")
+			b.WriteString("      </div>\n    </section>\n")
 		}
-		b.WriteString("    </section>\n")
 
-		b.WriteString("    <section class=\"block\">\n      <h3>繁琐任务</h3>\n")
 		if len(lead.Pains) > 0 {
-			b.WriteString("      <ul class=\"pains\">\n")
+			b.WriteString("    <section class=\"block\">\n      <h3>繁琐任务</h3>\n      <ul class=\"pains\">\n")
 			for _, pain := range lead.Pains {
 				fmt.Fprintf(b, "        <li><span class=\"pain-task\">%s</span>", html.EscapeString(pain.Task))
 				if pain.Freq != "" {
@@ -175,11 +160,8 @@ func writeLeadCard(b *strings.Builder, t Theme, lead Lead) {
 				}
 				b.WriteString("</li>\n")
 			}
-			b.WriteString("      </ul>\n")
-		} else {
-			b.WriteString("      <p class=\"muted\">未填写繁琐任务。</p>\n")
+			b.WriteString("      </ul>\n    </section>\n")
 		}
-		b.WriteString("    </section>\n")
 
 		if lead.HumanReview != "" {
 			fmt.Fprintf(b, "    <section class=\"block\">\n      <h3>必须人审</h3>\n      <p class=\"message small\">%s</p>\n    </section>\n",
@@ -215,119 +197,62 @@ func orDash(value string) string {
 	return value
 }
 
-// writeHTMLCSS emits the inline stylesheet. Every color comes from the theme.
-func writeHTMLCSS(b *strings.Builder, t Theme) {
-	fmt.Fprintf(b, `:root{color-scheme:light}
+// writeHTMLCSS emits the inline stylesheet. It mirrors the daylight panes and
+// material rules of apps/web/vendor/solid-glass.css: the page is an even grey,
+// a pane finishes at its edge (rim + hairline + shade), and small surfaces are
+// tinted panes rather than bordered boxes. The export is standalone, so the
+// tokens are inlined; Tailwind is not available at render time.
+func writeHTMLCSS(b *strings.Builder, _ Theme) {
+	b.WriteString(`:root{color-scheme:light;--radius:0.875rem;--background:oklch(0.925 0.007 265);--foreground:oklch(0.16 0 0);--panel:oklch(0.975 0.004 265 / 44%);--card:oklch(0.98 0.004 265 / 60%);--popover:oklch(0.985 0.003 265 / 96%);--secondary:oklch(0.3 0.02 265 / 9%);--muted:oklch(0.3 0.02 265 / 7%);--muted-foreground:oklch(0.47 0 0);--glass-rim:oklch(1 0 0 / 90%);--glass-inner:oklch(1 0 0 / 35%);--glass-edge:oklch(0.38 0.03 265 / 10%);--glass-shade:oklch(0.3 0.06 265 / 28%);--glass-contact:oklch(0.25 0.03 265 / 6%);--light-1:oklch(0.68 0.13 165 / 7%);--light-2:oklch(0.75 0.08 240 / 11%);--light-3:oklch(0.68 0.13 165 / 4%);--brand:oklch(0.68 0.13 165);--brand-muted:oklch(0.68 0.13 165 / 12%);--brand-strong:#1e7e5e}
 *{box-sizing:border-box}
-html{-webkit-text-size-adjust:100%%}
-body{margin:0;background:%s;color:%s;font-family:"Geist Variable","PingFang SC","Hiragino Sans GB","Microsoft YaHei UI","Microsoft YaHei",system-ui,-apple-system,sans-serif;font-size:14px;line-height:1.65;font-synthesis-weight:none;background-image:radial-gradient(62rem 42rem at 12%% -6rem,%s,transparent 62%%),radial-gradient(52rem 38rem at 92%% 4rem,%s,transparent 60%%),radial-gradient(64rem 46rem at 55%% 110%% ,%s,transparent 62%%);background-repeat:no-repeat}
+html{-webkit-text-size-adjust:100%;-webkit-font-smoothing:antialiased}
+body{margin:0;background-color:var(--background);color:var(--foreground);font-family:"Geist Variable","PingFang SC","Hiragino Sans GB","Microsoft YaHei UI","Microsoft YaHei",system-ui,-apple-system,sans-serif;font-size:14px;line-height:1.65;font-synthesis-weight:none;background-image:radial-gradient(62rem 42rem at 12% -6rem,var(--light-1),transparent 62%),radial-gradient(52rem 38rem at 92% 4rem,var(--light-2),transparent 60%),radial-gradient(64rem 46rem at 55% 110%,var(--light-3),transparent 62%);background-repeat:no-repeat;background-attachment:fixed}
 .page{max-width:1120px;margin:0 auto;padding:32px 24px 40px}
-.glass{background:%s;border-radius:16px;box-shadow:inset 0 1px 0 %s,inset 0 0 0 1px %s,0 0 0 1px %s,0 1px 2px %s,0 12px 32px -14px %s}
-.panel{background:%s}
-.masthead{padding:28px 28px 24px;margin-bottom:24px}
+.glass{background-color:var(--card);border-radius:calc(var(--radius) * 1.15);box-shadow:inset 0 1px 0 var(--glass-rim),inset 0 0 0 1px var(--glass-inner),0 0 0 1px var(--glass-edge),0 1px 2px var(--glass-contact),0 12px 32px -14px var(--glass-shade)}
+@supports ((-webkit-backdrop-filter:blur(1px)) or (backdrop-filter:blur(1px))){.glass{-webkit-backdrop-filter:blur(26px) saturate(180%);backdrop-filter:blur(26px) saturate(180%)}}
+.panel{background-color:var(--panel)}
+.masthead{padding:28px 28px 26px;margin-bottom:18px}
 .brand-row{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
 .brand{display:flex;align-items:center;gap:10px}
-.brand-mark{display:inline-flex;width:34px;height:34px;border-radius:10px;background:%s;align-items:center;justify-content:center;box-shadow:inset 0 1px 0 %s,0 0 0 1px %s}
+.brand-mark{display:inline-flex;width:34px;height:34px;border-radius:calc(var(--radius) * .8);background:var(--brand);align-items:center;justify-content:center;box-shadow:inset 0 1px 0 var(--glass-rim),0 0 0 1px var(--glass-edge)}
 .brand-name{font-weight:700;font-size:16px;letter-spacing:.2px}
 .brand-name sup{font-size:9px;margin-left:1px}
-.pill{display:inline-flex;align-items:center;padding:4px 12px;border-radius:999px;background:%s;color:%s;font-size:12px;font-weight:600;border:1px solid %s}
+.pill{display:inline-flex;align-items:center;padding:4px 12px;border-radius:999px;background:var(--brand-muted);color:var(--brand-strong);font-size:12px;font-weight:600}
 .masthead h1{margin:20px 0 4px;font-size:28px;line-height:1.25;letter-spacing:-.3px}
-.sub{margin:0;color:%s;font-size:13px}
+.sub{margin:0;color:var(--muted-foreground);font-size:13px}
 .stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:10px;margin-top:20px}
-.stat{display:flex;flex-direction:column;gap:2px;padding:12px 14px;border-radius:12px;background:%s;border:1px solid %s}
+.stat{display:flex;flex-direction:column;gap:2px;padding:12px 14px;border-radius:calc(var(--radius) * .8);background:var(--popover);box-shadow:inset 0 1px 0 var(--glass-rim),0 1px 2px var(--glass-contact)}
 .stat-value{font-size:24px;font-weight:700;font-variant-numeric:tabular-nums;line-height:1.2}
-.stat-label{font-size:12px;color:%s}
-.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:16px;align-items:start}
-.card{padding:18px 18px 14px;display:flex;flex-direction:column;gap:12px;break-inside:avoid;overflow-wrap:anywhere}
+.stat-label{font-size:12px;color:var(--muted-foreground)}
+.masonry{columns:3 320px;column-gap:16px;column-fill:balance}
+.card{display:inline-block;width:100%;margin:0 0 16px;padding:18px 18px 15px;vertical-align:top;break-inside:avoid;overflow-wrap:anywhere}
+.card>*+*{margin-top:12px}
 .card-top{display:flex;align-items:center;justify-content:space-between;gap:8px}
 .badges{display:flex;gap:6px;flex-wrap:wrap}
-.badge{display:inline-flex;align-items:center;padding:2px 10px;border-radius:999px;font-size:12px;font-weight:600;border:1px solid transparent;white-space:nowrap;line-height:1.55}
+.badge{display:inline-flex;align-items:center;padding:2px 10px;border-radius:999px;font-size:12px;font-weight:600;background:var(--secondary);color:var(--muted-foreground);white-space:nowrap;line-height:1.55}
 .lead-name{margin:0;font-size:18px;line-height:1.35;font-weight:700;letter-spacing:-.1px}
-.lead-meta{margin:0;display:flex;flex-wrap:wrap;align-items:center;gap:6px;color:%s;font-size:12.5px}
-.lead-meta .contact{color:%s;font-weight:600;font-variant-numeric:tabular-nums}
+.lead-meta{margin:0;display:flex;flex-wrap:wrap;align-items:center;gap:6px;color:var(--muted-foreground);font-size:12.5px}
+.lead-meta .contact{color:var(--foreground);font-weight:600;font-variant-numeric:tabular-nums}
 .dot{opacity:.55}
 .block{margin:0}
-.block h3{margin:0 0 6px;font-size:11px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:%s}
-.message{margin:0;padding:10px 12px;border-radius:10px;background:%s;border:1px solid %s;white-space:pre-wrap;word-break:break-word;font-size:13.5px;line-height:1.7}
+.block h3{margin:0 0 6px;font-size:11px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--muted-foreground)}
+.message{margin:0;padding:11px 13px;border-radius:calc(var(--radius) * .75);background:var(--popover);box-shadow:inset 0 1px 0 var(--glass-rim),0 1px 2px var(--glass-contact);white-space:pre-wrap;word-break:break-word;font-size:13.5px;line-height:1.7}
 .message.small{font-size:13px}
-.facts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px 12px;margin:0}
+.facts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px 12px;margin:0}
 .fact{display:flex;flex-direction:column;gap:1px;min-width:0}
-.fact dt{font-size:11px;color:%s}
+.fact dt{font-size:11px;color:var(--muted-foreground)}
 .fact dd{margin:0;font-size:13px;font-weight:500;overflow-wrap:anywhere}
 .chips{display:flex;flex-wrap:wrap;gap:6px}
-.chip{display:inline-flex;align-items:center;padding:3px 9px;border-radius:8px;font-size:12px;background:%s;border:1px solid %s;color:%s;line-height:1.5;overflow-wrap:anywhere}
+.chip{display:inline-flex;align-items:center;padding:3px 9px;border-radius:8px;font-size:12px;background:var(--secondary);color:var(--muted-foreground);line-height:1.5;overflow-wrap:anywhere}
 .pains{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:6px;font-size:13px}
 .pains li{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 8px}
 .pain-task{font-weight:600}
-.pain-meta{font-size:11.5px;color:%s}
-.muted{margin:0;color:%s;font-size:13px}
-.card-foot{display:flex;align-items:center;justify-content:space-between;gap:8px;padding-top:10px;border-top:1px solid %s;color:%s;font-size:11.5px}
-.card-foot code{font-family:"Geist Mono Variable",ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11px;color:%s}
-.empty{padding:40px 24px;text-align:center;color:%s}
-.doc-foot{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-top:24px;padding:0 4px;color:%s;font-size:12px}
-@media (max-width:640px){
-  .page{padding:16px 12px 28px}
-  .masthead{padding:20px 16px 18px}
-  .masthead h1{font-size:22px}
-  .grid{grid-template-columns:1fr;gap:12px}
-  .card{padding:16px}
-  .facts{grid-template-columns:repeat(2,minmax(0,1fr))}
-}
-@media print{
-  body{background:#fff;background-image:none}
-  .page{max-width:none;padding:0}
-  .glass,.panel{background:#fff;box-shadow:none;border:1px solid %s}
-  .masthead{margin-bottom:12px}
-  .card{page-break-inside:avoid;break-inside:avoid}
-  a{color:inherit}
-}
-`, t.CSS(t.Bg), // 1 body bg
-		t.CSS(t.Ink),                        // 2 body ink
-		blend(t.Bg, t.Brand, 0.07).Hex(),    // 3 radial 1
-		blend(t.Bg, t.InfoLine, 0.11).Hex(), // 4 radial 2
-		blend(t.Bg, t.Brand, 0.04).Hex(),    // 5 radial 3
-		t.CSS(t.Card),                       // 6 .glass bg
-		t.CSS(t.Rim),                        // 7 glass rim
-		t.CSS(t.Inner),                      // 8 glass inner
-		t.CSS(t.Edge),                       // 9 glass edge
-		t.CSS(t.Shade),                      // 10 contact
-		t.CSS(t.Shade),                      // 11 shade
-		t.CSS(t.Panel),                      // 12 .panel bg
-		t.CSS(t.Brand),                      // 13 brand-mark bg
-		t.CSS(t.Rim),                        // 14 brand-mark rim
-		t.CSS(t.Brand),                      // 15 brand-mark edge
-		t.CSS(t.BrandSoft),                  // 16 pill bg
-		t.CSS(t.BrandStrong),                // 17 pill color
-		t.CSS(t.Brand),                      // 18 pill border
-		t.CSS(t.Secondary),                  // 19 sub
-		t.CSS(t.Panel),                      // 20 stat bg
-		t.CSS(t.Edge),                       // 21 stat border
-		t.CSS(t.Secondary),                  // 22 stat-label
-		t.CSS(t.Secondary),                  // 23 lead-meta
-		t.CSS(t.Ink),                        // 24 contact
-		t.CSS(t.Subtle),                     // 25 block h3
-		t.CSS(t.Popover),                    // 26 message bg
-		t.CSS(t.Edge),                       // 27 message border
-		t.CSS(t.Subtle),                     // 28 fact dt
-		t.CSS(t.Popover),                    // 29 chip bg
-		t.CSS(t.Edge),                       // 30 chip border
-		t.CSS(t.Secondary),                  // 31 chip color
-		t.CSS(t.Subtle),                     // 32 pain-meta
-		t.CSS(t.Secondary),                  // 33 muted
-		t.CSS(t.Edge),                       // 34 card-foot border
-		t.CSS(t.Secondary),                  // 35 card-foot color
-		t.CSS(t.Subtle),                     // 36 card-foot code
-		t.CSS(t.Secondary),                  // 37 empty
-		t.CSS(t.Secondary),                  // 38 doc-foot
-		t.CSS(t.Edge),                       // 39 print border
-	)
-}
-
-// blend mixes a color over the theme background so the CSS uses flat hex
-// values (older mail/print renderers drop rgb(r g b / a) syntax).
-func blend(base, over color.RGBA, alpha float64) RGB {
-	mix := func(a, b uint8) uint8 {
-		return uint8(math.Round(alpha*float64(b) + (1-alpha)*float64(a)))
-	}
-	return RGB{mix(base.R, over.R), mix(base.G, over.G), mix(base.B, over.B)}
+.pain-meta{font-size:11.5px;color:var(--muted-foreground)}
+.muted{margin:0;color:var(--muted-foreground);font-size:13px}
+.card-foot{display:flex;align-items:center;justify-content:space-between;gap:8px;color:var(--muted-foreground);font-size:11.5px}
+.card-foot code{font-family:"Geist Mono Variable",ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11px;color:var(--muted-foreground)}
+.empty{padding:40px 24px;text-align:center;color:var(--muted-foreground)}
+.doc-foot{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-top:24px;padding:0 4px;color:var(--muted-foreground);font-size:12px}
+@media (max-width:720px){.stat:last-child:nth-child(odd){grid-column:1/-1}.page{padding:16px 12px 28px}.masthead{padding:20px 16px 18px}.masthead h1{font-size:22px}.masonry{columns:1;column-gap:0}.card{padding:16px}.facts{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media print{body{background:#fff;background-image:none}.page{max-width:none;padding:0}.glass,.panel{background:#fff;box-shadow:none;border:1px solid #d5d8dc}.masonry{columns:1}.masthead{margin-bottom:12px}.card{page-break-inside:avoid;break-inside:avoid}a{color:inherit}}`)
 }

@@ -156,6 +156,48 @@ func SourceLabel(source string) string {
 	}
 }
 
+// PageSourceLabel turns the stored openB tracking token into the page a lead
+// came from. Legacy rows carry a query-like string such as
+// "page=contact-personal;mode=personal;t=179..."; the XLSX and mail bodies
+// show the human label, while CSV keeps the raw value for contract stability.
+func PageSourceLabel(openB string) string {
+	openB = strings.TrimSpace(openB)
+	if openB == "" {
+		return "—"
+	}
+	page, qs := "", ""
+	for _, part := range strings.Split(openB, ";") {
+		key, value, ok := strings.Cut(strings.TrimSpace(part), "=")
+		if !ok {
+			continue
+		}
+		switch strings.TrimSpace(key) {
+		case "page":
+			page = strings.TrimSpace(value)
+		case "qs":
+			qs = strings.TrimSpace(value)
+		}
+	}
+	label := ""
+	switch page {
+	case "contact-personal":
+		label = "联系页 · 个人版"
+	case "contact-v3":
+		label = "联系页 v3"
+	case "contact":
+		label = "联系页"
+	case "":
+		// No page token: do not echo raw tracking parameters such as mode/t.
+		return "—"
+	default:
+		label = page
+	}
+	if qs != "" {
+		label += " · " + qs + " 问"
+	}
+	return label
+}
+
 // Tone is the semantic status tone shared by all renderers.
 type Tone string
 

@@ -47,19 +47,16 @@ func RenderPNG(d Document) ([]byte, error) {
 
 	// --- Layout: masthead on top, then masonry columns of whole cards. ---
 	ops := make([]op, 0, len(d.Leads)*48)
-	mastBlocks := r.buildMasthead(d, contentW, false)
-	mastOps, mastH := emitBlocks(&flowDoc{blocks: mastBlocks}, pad, pad)
-	// Glass pane behind the masthead.
 	panePad := pt(20)
-	ops = append(ops,
-		op{kind: opRoundRect, x: pad, y: pad, w: contentW, h: mastH + 2*panePad, r: 6.0, col: t.Card},
-		op{kind: opRect, x: pad + 2, y: pad + 0.35, w: contentW - 4, h: 0.5, col: t.Rim},
-	)
-	// Shift masthead content inside the pane.
+	mastBlocks := r.buildMasthead(d, contentW-2*panePad, false)
+	mastOps, mastH := emitBlocks(&flowDoc{blocks: mastBlocks}, 0, 0)
+	// Glass pane behind the masthead.
+	ops = append(ops, glassPaneOps(pad, pad, contentW, mastH+2*panePad, 6.0, t)...)
+	// Shift masthead content inside the pane: page margin + pane inset.
 	for _, o := range mastOps {
-		o.x += panePad - pad
-		o.y += panePad
-		o.ty += panePad
+		o.x += pad + panePad
+		o.y += pad + panePad
+		o.ty += pad + panePad
 		ops = append(ops, o)
 	}
 	colsY := [2]float64{pad + mastH + 2*panePad + 6.4, pad + mastH + 2*panePad + 6.4}
@@ -85,12 +82,7 @@ func RenderPNG(d Document) ([]byte, error) {
 		cardH := contentH + 2*cardM.padding
 		x := pad + float64(col)*(cardW+gutter)
 		y := colsY[col]
-		// Glass pane + rim highlight + bottom shade line.
-		ops = append(ops,
-			op{kind: opRoundRect, x: x, y: y, w: cardW, h: cardH, r: 6.0, col: t.Card},
-			op{kind: opRect, x: x + 2, y: y + 0.35, w: cardW - 4, h: 0.5, col: t.Rim},
-			op{kind: opRect, x: x + 1, y: y + cardH - 0.6, w: cardW - 2, h: 0.6, col: t.Shade},
-		)
+		ops = append(ops, glassPaneOps(x, y, cardW, cardH, 6.0, t)...)
 		cardOps, _ := emitBlocks(flow, x+cardM.padding, y+cardM.padding)
 		ops = append(ops, cardOps...)
 		colsY[col] = y + cardH + cardGap
@@ -103,9 +95,8 @@ func RenderPNG(d Document) ([]byte, error) {
 	footLeft := r.text("FDE2E Hive · 联系线索导出 · "+GeneratedAt(d.Now), contentW*0.7, 9, false, t.Subtle, canvas.Left)
 	footRight := r.text(fmt.Sprintf("共 %d 条 · %s", d.Summary.Total, d.Filter.Describe()), contentW*0.3, 9, false, t.Subtle, canvas.Right)
 	ops = append(ops,
-		op{kind: opLine, x: pad, y: footerY, w: contentW, col: t.Edge, sw: 0.25},
 		op{kind: opText, x: pad, ty: footerY + 2.4, text: footLeft},
-		op{kind: opText, x: pageW - pad - footRight.Width, ty: footerY + 2.4, text: footRight},
+		op{kind: opText, x: pageW - pad - contentW*0.3, ty: footerY + 2.4, text: footRight},
 	)
 
 	// --- Raster geometry. ---
@@ -133,8 +124,15 @@ func RenderPNG(d Document) ([]byte, error) {
 		bandPx := minInt(bandPX, imgH-topPx)
 		bandH := float64(bandPx) / pxPerMm
 		y0 := float64(topPx) / pxPerMm
-		// Reuse the pixel buffer; zero it not required because background is
-		// painted first for every band.
+		// The buffer is reused across bands. Fill it with the page colour so
+		// pixels outside the background path (e.g. the final rounding row)
+		// stay daylight instead of blending with stale/transparent black.
+		for i := 0; i < len(pixels.Pix); i += 4 {
+			pixels.Pix[i] = t.Bg.R
+			pixels.Pix[i+1] = t.Bg.G
+			pixels.Pix[i+2] = t.Bg.B
+			pixels.Pix[i+3] = 0xff
+		}
 		ras := rasterizer.FromImage(pixels, resolution, canvas.DefaultColorSpace)
 		ctx := canvas.NewContext(ras)
 		ctx.SetCoordSystem(canvas.CartesianIV)

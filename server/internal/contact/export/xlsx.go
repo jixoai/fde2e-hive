@@ -149,7 +149,7 @@ func RenderXLSX(d Document) ([]byte, error) {
 			lead.ProfileRole,
 			lead.ProfileIndustry,
 			SourceLabel(lead.Source),
-			lead.OpenB,
+			PageSourceLabel(lead.OpenB),
 		}
 		for col, value := range values {
 			cell, _ := excelize.CoordinatesToCellName(col+1, rowNum)
