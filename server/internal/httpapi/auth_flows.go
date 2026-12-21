@@ -515,10 +515,11 @@ func (a *api) authFlowChangePassword(ctx context.Context, in *authFlowChangePass
 	meta := requestMetaFrom(ctx)
 
 	var (
-		revokedSessions int64
-		revokedTokens   int64
-		revokedOIDC     int64
-		auditFailed     bool
+		revokedSessions     int64
+		revokedTokens       int64
+		revokedOIDC         int64
+		revokedMemberTokens int64
+		auditFailed         bool
 	)
 	err = db.WithTx(ctx, a.pool, func(ctx context.Context, q *sqlcgen.Queries) error {
 		// Optimistic guard: the verification above ran outside the
@@ -567,6 +568,12 @@ func (a *api) authFlowChangePassword(ctx context.Context, in *authFlowChangePass
 		if err != nil {
 			return err
 		}
+		// Token API member device tokens are credentials and must die with the
+		// password rotation too (the member WS bind also rejects stale tokens).
+		revokedMemberTokens, err = q.DeleteTokenAPIMemberTokensByAccount(ctx, snap.AccountID)
+		if err != nil {
+			return err
+		}
 		if err := audit.Insert(ctx, q, audit.Event{
 			AccountID: &snap.AccountID,
 			ActorName: snap.Account.Username,
@@ -576,9 +583,10 @@ func (a *api) authFlowChangePassword(ctx context.Context, in *authFlowChangePass
 			IP:        meta.IP,
 			UserAgent: meta.UserAgent,
 			Meta: map[string]any{
-				"revokedSessions":   revokedSessions,
-				"revokedApiTokens":  revokedTokens,
-				"revokedOidcTokens": revokedOIDC,
+				"revokedSessions":     revokedSessions,
+				"revokedApiTokens":    revokedTokens,
+				"revokedOidcTokens":   revokedOIDC,
+				"revokedMemberTokens": revokedMemberTokens,
 			},
 		}); err != nil {
 			auditFailed = true
@@ -615,6 +623,10 @@ func (a *api) authFlowChangePassword(ctx context.Context, in *authFlowChangePass
 		return nil, internalError(a.logger, "change password", err)
 	}
 
+	// Credentials rotated: terminate live Token API member WebSockets now.
+	if a.tokenAPIHub != nil {
+		a.tokenAPIHub.closeMemberAccount(snap.AccountID, "密码已变更，请重新登录")
+	}
 	// Best effort, after the password rotation is durable.
 	a.syncMailboxPassword(ctx, snap.AccountID, snap.Account.Username, newPassword)
 	if a.oidc != nil {

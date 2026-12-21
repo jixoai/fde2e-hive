@@ -119,6 +119,22 @@ func (q *Queries) CreateAPIToken(ctx context.Context, arg CreateAPITokenParams) 
 	return i, err
 }
 
+const deleteTokenAPIMemberTokensByAccount = `-- name: DeleteTokenAPIMemberTokensByAccount :execrows
+DELETE FROM token_api_member_tokens
+WHERE member_account_id = $1::text::uuid
+`
+
+// Credential rotation (password reset/change/email reset) invalidates every
+// hm_ member device token issued to the account; otherwise a stolen token
+// survives the rotation for its 30-day TTL.
+func (q *Queries) DeleteTokenAPIMemberTokensByAccount(ctx context.Context, accountID string) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteTokenAPIMemberTokensByAccount, accountID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const getAPITokenByHash = `-- name: GetAPITokenByHash :one
 SELECT
   k.id::text AS id,

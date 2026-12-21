@@ -553,6 +553,10 @@ func (a *api) authPasswordEmailVerify(ctx context.Context, in *passwordEmailVeri
 	if err != nil {
 		return nil, internalError(a.logger, "revoke tokens after email reset", err)
 	}
+	revokedMemberTokens, err := qtx.DeleteTokenAPIMemberTokensByAccount(ctx, current.AccountID)
+	if err != nil {
+		return nil, internalError(a.logger, "revoke token-api member tokens after email reset", err)
+	}
 	revokedOIDC, err := oidc.RevokeAccountTokens(ctx, qtx, current.AccountID, "password_reset")
 	if err != nil {
 		return nil, internalError(a.logger, "revoke OIDC tokens after email reset", err)
@@ -569,11 +573,12 @@ func (a *api) authPasswordEmailVerify(ctx context.Context, in *passwordEmailVeri
 		IP:        meta.IP,
 		UserAgent: meta.UserAgent,
 		Meta: map[string]any{
-			"identifier":        email,
-			"via":               "email",
-			"revokedSessions":   revokedSessions,
-			"revokedApiTokens":  revokedTokens,
-			"revokedOidcTokens": revokedOIDC,
+			"identifier":          email,
+			"via":                 "email",
+			"revokedSessions":     revokedSessions,
+			"revokedApiTokens":    revokedTokens,
+			"revokedOidcTokens":   revokedOIDC,
+			"revokedMemberTokens": revokedMemberTokens,
 		},
 	}); err != nil {
 		a.logger.Error("audit write failed; refusing to reset the password", "error", err, "account_id", current.AccountID)
@@ -582,6 +587,10 @@ func (a *api) authPasswordEmailVerify(ctx context.Context, in *passwordEmailVeri
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return nil, internalError(a.logger, "commit password reset transaction", err)
+	}
+	// Credentials rotated: terminate live Token API member WebSockets now.
+	if a.tokenAPIHub != nil {
+		a.tokenAPIHub.closeMemberAccount(current.AccountID, "密码已重置，请重新登录")
 	}
 	// Best effort, after the reset is durable.
 	a.syncMailboxPassword(ctx, current.AccountID, email, in.Body.NewPassword)

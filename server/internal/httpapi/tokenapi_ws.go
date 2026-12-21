@@ -16,6 +16,7 @@ import (
 
 	"github.com/coder/websocket"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/jixoai/fde2e-hive/server/internal/apierr"
 )
@@ -298,6 +299,33 @@ func (h *tokenAPIHub) closeAccount(accountID, message string) {
 	})
 	for _, s := range sessions {
 		s.closeWith(websocket.StatusPolicyViolation, "account_banned", final)
+	}
+}
+
+// closeMemberAccount terminates WebSocket sessions for a member account after
+// its credentials were rotated. Guest sessions owned by the same workspace are
+// untouched: they authenticate with their own authorization code, not the
+// member's password.
+func (h *tokenAPIHub) closeMemberAccount(accountID, message string) {
+	h.mu.Lock()
+	var sessions []*tokenAPIWSSession
+	for _, set := range h.byCode {
+		for s := range set {
+			if s.memberAccountID == accountID {
+				sessions = append(sessions, s)
+			}
+		}
+	}
+	h.mu.Unlock()
+	if len(sessions) == 0 {
+		return
+	}
+	final := mustJSON(map[string]any{
+		"type":  "error",
+		"error": tokenAPIWSError{Code: "invalid_member_token", Message: message},
+	})
+	for _, s := range sessions {
+		s.closeWith(websocket.StatusPolicyViolation, "member_credentials_rotated", final)
 	}
 }
 
@@ -788,18 +816,23 @@ func (a *api) tokenAPIWSBindMemberSession(ctx context.Context, memberToken, devi
 	defer func() { _ = tx.Rollback(ctx) }()
 
 	var tokenID, tokenDeviceID string
-	var expiresAt time.Time
+	var expiresAt, tokenCreatedAt time.Time
 	var kind, codeStatus, ownerStatus, memberStatus string
+	var mustChangePassword bool
+	var credentialExpiresAt, credentialUpdatedAt pgtype.Timestamptz
 	err = tx.QueryRow(ctx, `
-SELECT t.id::text, t.device_id, t.expires_at, c.id::text, c.kind, c.status, c.account_id::text,
-       c.member_account_id::text, a.status, m.status
+SELECT t.id::text, t.device_id, t.expires_at, t.created_at, c.id::text, c.kind, c.status, c.account_id::text,
+       c.member_account_id::text, a.status, m.status, m.must_change_password,
+       cred.expires_at, cred.updated_at
 FROM token_api_member_tokens t
 JOIN token_api_codes c ON c.id = t.access_id
 JOIN accounts a ON a.id = c.account_id
 JOIN accounts m ON m.id = c.member_account_id
+LEFT JOIN credentials cred ON cred.account_id = m.id AND cred.provider = 'password'
 WHERE t.token_hash = $1::text FOR UPDATE OF t`, tokenAPIMemberTokenHash(memberToken)).Scan(
-		&tokenID, &tokenDeviceID, &expiresAt, &codeID, &kind, &codeStatus, &accountID,
-		&memberAccountID, &ownerStatus, &memberStatus)
+		&tokenID, &tokenDeviceID, &expiresAt, &tokenCreatedAt, &codeID, &kind, &codeStatus, &accountID,
+		&memberAccountID, &ownerStatus, &memberStatus, &mustChangePassword,
+		&credentialExpiresAt, &credentialUpdatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", "", "", &tokenAPIWSError{Code: "invalid_member_token", Message: "成员令牌无效：请重新使用账号密码登录"}
 	}
@@ -818,6 +851,15 @@ WHERE t.token_hash = $1::text FOR UPDATE OF t`, tokenAPIMemberTokenHash(memberTo
 	}
 	if !expiresAt.After(time.Now()) {
 		return "", "", "", &tokenAPIWSError{Code: "invalid_member_token", Message: "成员令牌已过期：请重新使用账号密码登录"}
+	}
+	if credentialExpiresAt.Valid && credentialExpiresAt.Time.Before(time.Now()) {
+		return "", "", "", &tokenAPIWSError{Code: "invalid_member_token", Message: "初始密码已过期：请重新使用账号密码登录"}
+	}
+	if mustChangePassword {
+		return "", "", "", &tokenAPIWSError{Code: "invalid_member_token", Message: "首次登录须先在 Hive 网页修改初始密码"}
+	}
+	if credentialUpdatedAt.Valid && tokenCreatedAt.Before(credentialUpdatedAt.Time) {
+		return "", "", "", &tokenAPIWSError{Code: "invalid_member_token", Message: "成员登录已失效（密码已变更）：请重新登录"}
 	}
 	if tokenDeviceID != deviceID {
 		return "", "", "", &tokenAPIWSError{Code: "invalid_member_token", Message: "设备与成员令牌不匹配：请重新登录"}

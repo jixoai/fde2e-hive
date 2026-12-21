@@ -139,3 +139,10 @@ UPDATE api_tokens
 SET revoked_at = now()
 WHERE account_id = sqlc.arg('account_id')::text::uuid
   AND revoked_at IS NULL;
+
+-- name: DeleteTokenAPIMemberTokensByAccount :execrows
+-- Credential rotation (password reset/change/email reset) invalidates every
+-- hm_ member device token issued to the account; otherwise a stolen token
+-- survives the rotation for its 30-day TTL.
+DELETE FROM token_api_member_tokens
+WHERE member_account_id = sqlc.arg('account_id')::text::uuid;

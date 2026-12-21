@@ -532,7 +532,7 @@ func (a *api) adminResetInitialPassword(ctx context.Context, in *adminResetIniti
 		return nil, err
 	}
 
-	var revokedTokens, revokedOIDC int64
+	var revokedTokens, revokedOIDC, revokedMemberTokens int64
 	err = db.WithTx(ctx, a.pool, func(ctx context.Context, q *sqlcgen.Queries) error {
 		expiry, err := initialPasswordExpiry(ctx, q)
 		if err != nil {
@@ -566,12 +566,19 @@ func (a *api) adminResetInitialPassword(ctx context.Context, in *adminResetIniti
 		if err != nil {
 			return err
 		}
+		// Token API member device tokens are credentials too: a password reset
+		// must invalidate every hm_ token issued before the rotation.
+		revokedMemberTokens, err = q.DeleteTokenAPIMemberTokensByAccount(ctx, id)
+		if err != nil {
+			return err
+		}
 		if err := a.auditAccountEvent(ctx, q, snap.Account.Username, "password.reset", id, audit.SeverityWarning,
 			map[string]any{
 				"operatorId":               snap.AccountID,
 				"initialPasswordExpiresAt": expiry.UTC().Format(time.RFC3339),
 				"revokedApiTokens":         revokedTokens,
 				"revokedOidcTokens":        revokedOIDC,
+				"revokedMemberTokens":      revokedMemberTokens,
 			}); err != nil {
 			return err
 		}
@@ -583,6 +590,12 @@ func (a *api) adminResetInitialPassword(ctx context.Context, in *adminResetIniti
 	})
 	if err != nil {
 		return nil, a.writeAccountFailure(err, "reset initial password")
+	}
+
+	// Close live Token API member WebSockets immediately; their device tokens
+	// were deleted in the same transaction.
+	if a.tokenAPIHub != nil {
+		a.tokenAPIHub.closeMemberAccount(id, "密码已重置，请重新登录")
 	}
 
 	// The mailbox follows Hive: rotate the engine password now so the old Hive

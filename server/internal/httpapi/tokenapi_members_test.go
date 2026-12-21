@@ -807,3 +807,241 @@ func TestTokenAPIGuestRegression(t *testing.T) {
 		t.Fatalf("guest welcome member = %v, want absent/null", data["member"])
 	}
 }
+
+// Password rotation (self change, admin reset, email reset) must invalidate
+// hm_ member device tokens, close live member WebSockets, and reject stale
+// device tokens on reconnect; the member can log in again with the new password.
+func TestTokenAPIMemberCredentialRotationInvalidatesTokens(t *testing.T) {
+	pool := requireDatabase(t)
+	suffix := randomSuffix(t)
+	ownerUser := "mro" + suffix
+	ownerPass := "token api rotation owner 123"
+	ownerID := seedAccount(t, pool, accountSeed{Username: ownerUser, Password: ownerPass})
+	env := tokenAPIEnv(t, pool, nil)
+	loginOK(t, env, ownerUser, ownerPass)
+
+	// --- path 1: member self change-password ---
+	subUser := "mrc" + suffix
+	subOld := "member rotate old 123"
+	subNew := "member rotate new 456"
+	subID := seedMemberAccount(t, pool, subUser, subOld, ownerID)
+	if res := tokenAPIMemberCreate(t, env, `{"username":"`+subUser+`"}`); res.status != http.StatusCreated {
+		t.Fatalf("create change-pw member status = %d body %s", res.status, res.body)
+	}
+	login := tokenAPIMemberLogin(t, env, tokenAPIMemberLoginBody(t, subUser, subOld, "rot-dev-change-0001", "rot-sec-change-0001"))
+	if login.status != http.StatusOK {
+		t.Fatalf("member login status = %d body %s", login.status, login.body)
+	}
+	token := stringField(t, decode(t, login.body), "token")
+	conn := wsDial(t, env)
+	wsMemberHello(t, conn, token, "rot-dev-change-0001", "rot-sec-change-0001", "Rot Mac", "macOS")
+	_ = wsReadType(t, conn, "welcome")
+
+	// Member logs into Hive web on the same server instance (one hub per API
+	// process in production) and changes its password.
+	loginOK(t, env, subUser, subOld)
+	chg := env.do(t, http.MethodPost, "/api/auth/password",
+		`{"oldPassword":"`+subOld+`","newPassword":"`+subNew+`"}`, nil)
+	if chg.status != http.StatusOK {
+		t.Fatalf("member change password status = %d body %s", chg.status, chg.body)
+	}
+	// Restore the owner session for the remaining admin operations below.
+	loginOK(t, env, ownerUser, ownerPass)
+	// Live WebSocket receives invalid_member_token and closes.
+	rotMsg := wsReadType(t, conn, "error")
+	if rotMsg["error"].(map[string]any)["code"] != "invalid_member_token" {
+		t.Fatalf("change-password ws error = %v, want invalid_member_token", rotMsg)
+	}
+	_ = wsReadCloseStatus(t, conn)
+	if n := countRows(t, pool, `SELECT count(*) FROM token_api_member_tokens WHERE member_account_id = $1::uuid`, subID); n != 0 {
+		t.Fatalf("member token rows after password change = %d, want 0", n)
+	}
+	// Old token can no longer bind WS.
+	connStale := wsDial(t, env)
+	wsMemberHello(t, connStale, token, "rot-dev-change-0001", "rot-sec-change-0001", "Rot Mac", "macOS")
+	staleMsg := wsReadType(t, connStale, "error")
+	if staleMsg["error"].(map[string]any)["code"] != "invalid_member_token" {
+		t.Fatalf("stale token after password change error = %v", staleMsg)
+	}
+	// Re-login with the new password succeeds and issues a fresh token.
+	relogin := tokenAPIMemberLogin(t, env, tokenAPIMemberLoginBody(t, subUser, subNew, "rot-dev-change-0001", "rot-sec-change-0001"))
+	if relogin.status != http.StatusOK {
+		t.Fatalf("member re-login after change status = %d body %s", relogin.status, relogin.body)
+	}
+	connFresh := wsDial(t, env)
+	wsMemberHello(t, connFresh, stringField(t, decode(t, relogin.body), "token"), "rot-dev-change-0001", "rot-sec-change-0001", "Rot Mac", "macOS")
+	_ = wsReadType(t, connFresh, "welcome")
+
+	// --- path 2: admin reset-initial-password ---
+	sub2User := "mra" + suffix
+	sub2Old := "member rotate admin 123"
+	sub2ID := seedMemberAccount(t, pool, sub2User, sub2Old, ownerID)
+	if res := tokenAPIMemberCreate(t, env, `{"username":"`+sub2User+`"}`); res.status != http.StatusCreated {
+		t.Fatalf("create admin-reset member status = %d body %s", res.status, res.body)
+	}
+	login2 := tokenAPIMemberLogin(t, env, tokenAPIMemberLoginBody(t, sub2User, sub2Old, "rot-dev-admin-0001", "rot-sec-admin-0001"))
+	if login2.status != http.StatusOK {
+		t.Fatalf("member2 login status = %d body %s", login2.status, login2.body)
+	}
+	token2 := stringField(t, decode(t, login2.body), "token")
+	conn2 := wsDial(t, env)
+	wsMemberHello(t, conn2, token2, "rot-dev-admin-0001", "rot-sec-admin-0001", "Rot Admin", "macOS")
+	_ = wsReadType(t, conn2, "welcome")
+	_ = conn2
+	adminUser := "mradm" + suffix
+	adminPass := "token api rotation admin 123"
+	seedAdminAccount(t, pool, adminUser, adminPass)
+	adminEnv := tokenAPIEnv(t, pool, nil)
+	loginOK(t, adminEnv, adminUser, adminPass)
+	// conn2 must live on the same API instance (one hub per process) that
+	// performs the admin reset.
+	_ = conn2.CloseNow()
+	conn2 = wsDial(t, adminEnv)
+	wsMemberHello(t, conn2, token2, "rot-dev-admin-0001", "rot-sec-admin-0001", "Rot Admin", "macOS")
+	_ = wsReadType(t, conn2, "welcome")
+	reset := adminEnv.do(t, http.MethodPost, "/api/admin/accounts/"+sub2ID+"/reset-initial-password", "", nil)
+	if reset.status != http.StatusOK {
+		t.Fatalf("admin reset initial password status = %d body %s", reset.status, reset.body)
+	}
+	rotMsg2 := wsReadType(t, conn2, "error")
+	if rotMsg2["error"].(map[string]any)["code"] != "invalid_member_token" {
+		t.Fatalf("admin reset ws error = %v, want invalid_member_token", rotMsg2)
+	}
+	_ = wsReadCloseStatus(t, conn2)
+	if n := countRows(t, pool, `SELECT count(*) FROM token_api_member_tokens WHERE member_account_id = $1::uuid`, sub2ID); n != 0 {
+		t.Fatalf("member2 token rows after admin reset = %d, want 0", n)
+	}
+	conn2Stale := wsDial(t, env)
+	wsMemberHello(t, conn2Stale, token2, "rot-dev-admin-0001", "rot-sec-admin-0001", "Rot Admin", "macOS")
+	stale2 := wsReadType(t, conn2Stale, "error")
+	if stale2["error"].(map[string]any)["code"] != "invalid_member_token" {
+		t.Fatalf("stale token after admin reset error = %v", stale2)
+	}
+
+	// --- path 3: email password reset ---
+	mailer := &fakeSystemMailer{}
+	mailEnv := newTestEnv(t, pool, func(c *httpapi.Config) {
+		c.AuthSecret = testAuthSecret
+		c.SystemMailer = mailer
+	})
+	loginOK(t, mailEnv, ownerUser, ownerPass)
+	sub3User := "mre" + suffix
+	sub3Old := "member rotate email 123"
+	sub3New := "member rotate email new 456"
+	sub3ID := seedMemberAccount(t, pool, sub3User, sub3Old, ownerID)
+	email := sub3User + "@fde2e.com"
+	seedAccountEmail(t, pool, sub3ID, email, "mailbox", true)
+	if res := tokenAPIMemberCreate(t, mailEnv, `{"username":"`+sub3User+`"}`); res.status != http.StatusCreated {
+		t.Fatalf("create email-reset member status = %d body %s", res.status, res.body)
+	}
+	login3 := tokenAPIMemberLogin(t, mailEnv, tokenAPIMemberLoginBody(t, sub3User, sub3Old, "rot-dev-email-0001", "rot-sec-email-0001"))
+	if login3.status != http.StatusOK {
+		t.Fatalf("member3 login status = %d body %s", login3.status, login3.body)
+	}
+	token3 := stringField(t, decode(t, login3.body), "token")
+	conn3 := wsDial(t, mailEnv)
+	wsMemberHello(t, conn3, token3, "rot-dev-email-0001", "rot-sec-email-0001", "Rot Email", "macOS")
+	_ = wsReadType(t, conn3, "welcome")
+	start := mailEnv.do(t, http.MethodPost, "/api/auth/password/email/start", `{"email":"`+email+`"}`, nil)
+	if start.status != http.StatusAccepted {
+		t.Fatalf("email reset start status = %d body %s", start.status, start.body)
+	}
+	code := mailer.lastCode(t)
+	verify := mailEnv.do(t, http.MethodPost, "/api/auth/password/email/verify",
+		`{"email":"`+email+`","code":"`+code+`","newPassword":"`+sub3New+`"}`, nil)
+	if verify.status != http.StatusOK {
+		t.Fatalf("email reset verify status = %d body %s", verify.status, verify.body)
+	}
+	rotMsg3 := wsReadType(t, conn3, "error")
+	if rotMsg3["error"].(map[string]any)["code"] != "invalid_member_token" {
+		t.Fatalf("email reset ws error = %v, want invalid_member_token", rotMsg3)
+	}
+	_ = wsReadCloseStatus(t, conn3)
+	if n := countRows(t, pool, `SELECT count(*) FROM token_api_member_tokens WHERE member_account_id = $1::uuid`, sub3ID); n != 0 {
+		t.Fatalf("member3 token rows after email reset = %d, want 0", n)
+	}
+	conn3Stale := wsDial(t, mailEnv)
+	wsMemberHello(t, conn3Stale, token3, "rot-dev-email-0001", "rot-sec-email-0001", "Rot Email", "macOS")
+	stale3 := wsReadType(t, conn3Stale, "error")
+	if stale3["error"].(map[string]any)["code"] != "invalid_member_token" {
+		t.Fatalf("stale token after email reset error = %v", stale3)
+	}
+	login3New := tokenAPIMemberLogin(t, mailEnv, tokenAPIMemberLoginBody(t, sub3User, sub3New, "rot-dev-email-0001", "rot-sec-email-0001"))
+	if login3New.status != http.StatusOK {
+		t.Fatalf("member3 re-login after email reset status = %d body %s", login3New.status, login3New.body)
+	}
+}
+
+// The WS bind re-checks account-level gates even when the hm_ token row itself
+// still exists and is not expired: must_change_password, an expired password
+// credential, and a token created before the last password update are rejected.
+func TestTokenAPIMemberWSBindRechecksCredentialGates(t *testing.T) {
+	pool := requireDatabase(t)
+	env := tokenAPIEnv(t, pool, nil)
+	suffix := randomSuffix(t)
+	ownerUser := "mgo" + suffix
+	ownerPass := "token api gate owner 123"
+	ownerID := seedAccount(t, pool, accountSeed{Username: ownerUser, Password: ownerPass})
+	loginOK(t, env, ownerUser, ownerPass)
+
+	subUser := "mgs" + suffix
+	subPass := "token api gate sub 123"
+	subID := seedMemberAccount(t, pool, subUser, subPass, ownerID)
+	if res := tokenAPIMemberCreate(t, env, `{"username":"`+subUser+`"}`); res.status != http.StatusCreated {
+		t.Fatalf("create gate member status = %d body %s", res.status, res.body)
+	}
+	login := tokenAPIMemberLogin(t, env, tokenAPIMemberLoginBody(t, subUser, subPass, "gate-dev-0001", "gate-sec-0001"))
+	if login.status != http.StatusOK {
+		t.Fatalf("gate member login status = %d body %s", login.status, login.body)
+	}
+	token := stringField(t, decode(t, login.body), "token")
+
+	// must_change_password flips on after the token was issued.
+	if _, err := pool.Exec(context.Background(), `UPDATE accounts SET must_change_password = true WHERE id = $1::uuid`, subID); err != nil {
+		t.Fatalf("set must_change_password: %v", err)
+	}
+	connMust := wsDial(t, env)
+	wsMemberHello(t, connMust, token, "gate-dev-0001", "gate-sec-0001", "Gate", "macOS")
+	mustMsg := wsReadType(t, connMust, "error")
+	if mustMsg["error"].(map[string]any)["code"] != "invalid_member_token" {
+		t.Fatalf("must_change_password bind error = %v", mustMsg)
+	}
+	if _, err := pool.Exec(context.Background(), `UPDATE accounts SET must_change_password = false WHERE id = $1::uuid`, subID); err != nil {
+		t.Fatalf("clear must_change_password: %v", err)
+	}
+
+	// Password credential expired.
+	if _, err := pool.Exec(context.Background(), `UPDATE credentials SET expires_at = now() - interval '1 minute' WHERE account_id = $1::uuid AND provider = 'password'`, subID); err != nil {
+		t.Fatalf("expire credential: %v", err)
+	}
+	connExp := wsDial(t, env)
+	wsMemberHello(t, connExp, token, "gate-dev-0001", "gate-sec-0001", "Gate", "macOS")
+	expMsg := wsReadType(t, connExp, "error")
+	if expMsg["error"].(map[string]any)["code"] != "invalid_member_token" {
+		t.Fatalf("expired credential bind error = %v", expMsg)
+	}
+	if _, err := pool.Exec(context.Background(), `UPDATE credentials SET expires_at = NULL WHERE account_id = $1::uuid AND provider = 'password'`, subID); err != nil {
+		t.Fatalf("clear credential expiry: %v", err)
+	}
+
+	// Token created before the credential's updated_at (late-binding check).
+	if _, err := pool.Exec(context.Background(), `UPDATE token_api_member_tokens SET created_at = now() - interval '2 hours' WHERE member_account_id = $1::uuid`, subID); err != nil {
+		t.Fatalf("age token: %v", err)
+	}
+	if _, err := pool.Exec(context.Background(), `UPDATE credentials SET updated_at = now() - interval '1 hour' WHERE account_id = $1::uuid AND provider = 'password'`, subID); err != nil {
+		t.Fatalf("backdate credential: %v", err)
+	}
+	connOld := wsDial(t, env)
+	wsMemberHello(t, connOld, token, "gate-dev-0001", "gate-sec-0001", "Gate", "macOS")
+	oldMsg := wsReadType(t, connOld, "error")
+	if oldMsg["error"].(map[string]any)["code"] != "invalid_member_token" {
+		t.Fatalf("pre-update token bind error = %v", oldMsg)
+	}
+	if _, err := pool.Exec(context.Background(), `UPDATE credentials SET updated_at = now() - interval '3 hours' WHERE account_id = $1::uuid AND provider = 'password'`, subID); err != nil {
+		t.Fatalf("restore credential timestamp: %v", err)
+	}
+	// Sanity: with the gates restored the same token still binds.
+	connOK := wsDial(t, env)
+	wsMemberHello(t, connOK, token, "gate-dev-0001", "gate-sec-0001", "Gate", "macOS")
+	_ = wsReadType(t, connOK, "welcome")
+}
