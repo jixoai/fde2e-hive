@@ -189,6 +189,7 @@ var eventTypeLabels = map[string]string{
 	"mail.password.sync.fail":           "同步 Hive 密码到邮箱失败",
 	"mail.webmail.send":                 "发送邮件",
 	"mail.webmail.send.fail":            "发送邮件失败",
+	"mail.webmail.open":                 "管理员代读邮箱",
 	"mail.webmail.token.write":          "令牌写邮箱",
 	"account.email.add":                 "新增账号登录邮箱",
 	"account.email.primary":             "切换主邮箱",

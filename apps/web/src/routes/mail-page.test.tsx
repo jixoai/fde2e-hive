@@ -13,6 +13,7 @@ import type {
   WebmailMailbox,
   WebmailSession,
 } from "@/lib/webmail-api";
+import { setWebmailMailboxScope } from "@/lib/webmail-api";
 import { json, makeMe, mountApi, renderPage } from "@/test/list-harness";
 
 vi.mock("sonner", () => ({
@@ -197,6 +198,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  setWebmailMailboxScope(null);
   vi.unstubAllGlobals();
   vi.clearAllMocks();
 });
@@ -449,5 +451,39 @@ describe("Webmail /mail", () => {
       },
       { timeout: 2_000 },
     );
+  });
+});
+
+describe("Webmail 管理员代读", () => {
+  const MAILBOX_ID = "11111111-1111-1111-1111-111111111111";
+
+  it("带 mailboxId 打开：不走 mail.basic 能力门，所有请求与 SSE 都带作用域", async () => {
+    const base = handler({ me: makeMe() });
+    const { calls } = mountApi((raw) => {
+      const url = new URL(raw, "http://localhost");
+      if (url.pathname === "/api/mail/webmail/session") {
+        return json({ ...SESSION, address: "aloe1996@fde2e.com", displayName: "AI 员工" });
+      }
+      return base(raw);
+    });
+
+    renderPage(<MailPage />, { route: `/mail?mailbox=${MAILBOX_ID}` });
+
+    await screen.findByRole("button", { name: /未读邮件：林晚/ }, { timeout: 5_000 });
+
+    await waitFor(() => {
+      const webmailCalls = calls.filter((url) => url.startsWith("/api/mail/webmail/"));
+      expect(webmailCalls.length).toBeGreaterThan(0);
+      for (const url of webmailCalls) {
+        expect(url).toContain(`mailboxId=${MAILBOX_ID}`);
+      }
+    });
+
+    const source = FakeEventSource.instances.at(-1);
+    expect(source?.url).toContain(`mailboxId=${MAILBOX_ID}`);
+
+    expect(screen.getByText("管理员代读")).toBeInTheDocument();
+    expect(screen.getAllByText("aloe1996@fde2e.com").length).toBeGreaterThan(0);
+    expect(screen.getByText("退出代读").closest("a")).toHaveAttribute("href", "/mail");
   });
 });

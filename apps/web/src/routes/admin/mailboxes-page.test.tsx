@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { useLocation } from "react-router";
 
 import type { Mailbox } from "@/lib/api";
 import { AdminMailboxesPage } from "@/routes/admin/mailboxes-page";
@@ -182,5 +183,83 @@ describe("AdminMailboxesPage", () => {
       expect(JSON.parse(String(reset.body))).toEqual({ mode: "random" });
     });
     expect(await screen.findByDisplayValue("one-time-secret")).toBeInTheDocument();
+  });
+});
+
+function LocationProbe() {
+  const location = useLocation();
+  return <div data-testid="location">{location.pathname + location.search}</div>;
+}
+
+describe("AdminMailboxesPage · AI 员工邮箱", () => {
+  const agentMailbox = makeMailbox({
+    id: "0190f0aa-1111-7abc-8def-0123456789ab",
+    address: "aloe1996@fde2e.com",
+    localPart: "aloe1996",
+    ownerType: "agent",
+    ownerAccountId: null,
+    ownerRef: "aloe1996",
+    ownerUsername: null,
+    ownerDisplayName: null,
+    passwordFollowsHive: false,
+    client: {
+      imapHost: "mail.fde2e.com",
+      imapPort: 993,
+      imapSecure: true,
+      smtpHost: "mail.fde2e.com",
+      smtpPort: 465,
+      smtpSecure: true,
+      submissionPort: 587,
+      username: "aloe1996@fde2e.com",
+    },
+  });
+
+  function mountAgentPage() {
+    return mountApi((url) => {
+      if (url === "/api/auth/me") return json(adminMe());
+      if (url.startsWith("/api/admin/mailboxes?")) {
+        return json({ total: 1, page: 1, pageSize: 20, items: [agentMailbox] });
+      }
+      if (url === "/api/admin/mail/health") return json(health);
+      return json({ code: "E_NOT_FOUND", message: "not found" }, 404);
+    });
+  }
+
+  it("标注客户端登录，重置对话框给出 IMAP/SMTP 与不能登录 Hive 的说明", async () => {
+    mountAgentPage();
+    renderPage(<AdminMailboxesPage />, { route: "/mailboxes", isAdmin: true });
+
+    expect(await screen.findByText("aloe1996@fde2e.com")).toBeInTheDocument();
+    expect(screen.getAllByText(/客户端登录（IMAP\/SMTP）/).length).toBeGreaterThan(0);
+
+    fireEvent.click(await screen.findByRole("button", { name: "操作 aloe1996@fde2e.com" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "设置密码" }));
+    const dialog = await screen.findByRole("dialog", { name: "设置邮箱密码" });
+    expect(
+      within(dialog).getByText(/AI 员工邮箱没有 Hive 账号/),
+    ).toBeInTheDocument();
+    expect(within(dialog).getByText(/993/)).toBeInTheDocument();
+    expect(within(dialog).getByText(/587/)).toBeInTheDocument();
+    expect(within(dialog).getAllByText(/aloe1996@fde2e\.com/).length).toBeGreaterThan(0);
+  });
+
+  it("打开邮箱跳到 /mail?mailbox=<id>", async () => {
+    mountAgentPage();
+    renderPage(
+      <>
+        <AdminMailboxesPage />
+        <LocationProbe />
+      </>,
+      { route: "/mailboxes", isAdmin: true },
+    );
+
+    fireEvent.click(await screen.findByRole("button", { name: "操作 aloe1996@fde2e.com" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "打开邮箱" }));
+
+    await waitFor(() => {
+      expect(screen.getByTestId("location")).toHaveTextContent(
+        `/mail?mailbox=${agentMailbox.id}`,
+      );
+    });
   });
 });

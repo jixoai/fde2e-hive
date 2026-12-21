@@ -130,6 +130,39 @@ func (s *Service) Resolve(ctx context.Context, accountID string) (*mail.Mailbox,
 	return mb, nil
 }
 
+// ResolveMailbox loads one mailbox by id for the admin console "open mailbox"
+// scope. Authorization (admin console + mail:admin) belongs to the HTTP layer;
+// this method only enforces mailbox state and address safety.
+func (s *Service) ResolveMailbox(ctx context.Context, mailboxID string) (*mail.Mailbox, error) {
+	if !s.Enabled() {
+		return nil, ErrDisabled
+	}
+	if err := ValidateID("mailboxId", mailboxID); err != nil {
+		return nil, err
+	}
+	mb, err := mail.GetMailboxByID(ctx, s.pool, mailboxID)
+	if err != nil {
+		if errors.Is(err, mail.ErrNotFound) {
+			return nil, ErrNoMailbox
+		}
+		return nil, fmt.Errorf("webmail: load mailbox by id: %w", err)
+	}
+	if mb.Status == "deleted" {
+		return nil, ErrNoMailbox
+	}
+	switch mb.Status {
+	case "active":
+	case "pending":
+		return nil, ErrMailboxPending
+	default:
+		return nil, ErrMailboxSuspended
+	}
+	if err := ValidateMailboxAddress(mb.Address, s.mailSvc.Config().AdminUser); err != nil {
+		return nil, err
+	}
+	return mb, nil
+}
+
 func (s *Service) account(ctx context.Context, mb *mail.Mailbox) (*cachedAccount, error) {
 	s.cacheMu.Lock()
 	if cached, ok := s.accounts[mb.ID]; ok && now().Sub(cached.FetchedAt) < sessionCacheTTL {

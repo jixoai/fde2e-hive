@@ -360,13 +360,37 @@ export class WebmailApiError extends ApiError {
   }
 }
 
+// —— 管理员代读作用域 ——
+
+// `/mail?mailbox=<id>` 让管理员代读一个 agent 邮箱。作用域放在模块级而不是逐层
+// 传参：SSE、附件 <a href>、远程图片 <img src> 都无法携带自定义头，统一用
+// `mailboxId` 查询参数才能覆盖全部通道。
+let mailboxScope: string | null = null;
+
+/** 设置/清除代读作用域；`/mail` 路由进入与离开时调用。 */
+export function setWebmailMailboxScope(id: string | null): void {
+  const next = id?.trim() ?? "";
+  mailboxScope = next === "" ? null : next;
+}
+
+export function getWebmailMailboxScope(): string | null {
+  return mailboxScope;
+}
+
+/** 给 Webmail URL 追加当前代读作用域（幂等：已带 mailboxId 不再追加）。 */
+export function withWebmailMailboxScope(path: string): string {
+  if (!mailboxScope || /[?&]mailboxId=/.test(path)) return path;
+  const separator = path.includes("?") ? "&" : "?";
+  return `${path}${separator}mailboxId=${encodeURIComponent(mailboxScope)}`;
+}
+
 async function webmailFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
   const headers = new Headers(init.headers);
   headers.set("Accept", "application/json");
   if (init.body !== undefined && !(init.body instanceof FormData) && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");
   }
-  const response = await fetch(path, {
+  const response = await fetch(withWebmailMailboxScope(path), {
     credentials: "include",
     cache: "no-store",
     ...init,
@@ -685,17 +709,22 @@ export function webmailEmailsQuery(query: WebmailEmailQuery): string {
 
 export function webmailEmailPath(id: string, options: { remoteImages?: boolean } = {}): string {
   const path = `/api/mail/webmail/emails/${encodeURIComponent(id)}`;
-  return options.remoteImages ? `${path}?remoteImages=1` : path;
+  return withWebmailMailboxScope(options.remoteImages ? `${path}?remoteImages=1` : path);
 }
 
 /** 附件下载走 BFF 代理；`name` 让浏览器保存为原始文件名。 */
 export function webmailAttachmentUrl(blobId: string, name?: string): string {
   const params = new URLSearchParams({ blobId });
   if (name) params.set("name", name);
-  return `/api/mail/webmail/attachments?${params.toString()}`;
+  return withWebmailMailboxScope(`/api/mail/webmail/attachments?${params.toString()}`);
 }
 
 export const webmailEventsPath = "/api/mail/webmail/events";
+
+/** 当前作用域下的 SSE 地址（代读时带 `mailboxId`）。 */
+export function webmailEventsUrl(): string {
+  return withWebmailMailboxScope(webmailEventsPath);
+}
 
 /** 客户端幂等键（失败重试复用；成功后换新）。 */
 export function newIdempotencyKey(): string {
