@@ -95,6 +95,10 @@ type requestMeta struct {
 	IP        *string
 	UserAgent *string
 	RequestID string
+	// WebmailMailboxID is the optional admin console "read this mailbox"
+	// scope. It only takes effect in webmailMailbox, where non-admin callers
+	// are rejected before the id is used.
+	WebmailMailboxID string
 }
 
 func withRequestMeta(ctx context.Context, meta requestMeta) context.Context {
@@ -115,9 +119,13 @@ func requestMetaMiddleware(trustProxy bool) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			meta := requestMeta{
-				IP:        clientIP(r, trustProxy),
-				UserAgent: userAgent(r),
-				RequestID: middleware.GetReqID(r.Context()),
+				IP:               clientIP(r, trustProxy),
+				UserAgent:        userAgent(r),
+				RequestID:        middleware.GetReqID(r.Context()),
+				WebmailMailboxID: strings.TrimSpace(r.URL.Query().Get("mailboxId")),
+			}
+			if len(meta.WebmailMailboxID) > 64 {
+				meta.WebmailMailboxID = ""
 			}
 			next.ServeHTTP(w, r.WithContext(withRequestMeta(r.Context(), meta)))
 		})

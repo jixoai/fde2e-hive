@@ -19,7 +19,7 @@ import {
 
 import {
   webmailApi,
-  webmailEventsPath,
+  webmailEventsUrl,
   WebmailApiError,
   type WebmailContact,
   type WebmailContactInput,
@@ -467,7 +467,7 @@ export function useWebmailEvents(enabled: boolean): WebmailRealtimeStatus {
     const connect = () => {
       if (disposed) return;
       setStatus(attempt > 0 ? "reconnecting" : "connecting");
-      const next = new EventSource(webmailEventsPath, { withCredentials: true });
+      const next = new EventSource(webmailEventsUrl(), { withCredentials: true });
       source = next;
       next.onopen = () => {
         if (disposed) return;

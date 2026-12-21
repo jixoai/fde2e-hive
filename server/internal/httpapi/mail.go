@@ -541,7 +541,9 @@ func (a *api) adminListMailboxes(ctx context.Context, in *adminMailboxesInput) (
 	}
 	dtos := make([]mailboxDTO, 0, len(items))
 	for i := range items {
-		dtos = append(dtos, toMailboxDTO(&items[i], nil, a.mail, false))
+		// includeClient: the reset dialog shows IMAP/SMTP parameters, especially
+		// for agent mailboxes that have no Hive login surface.
+		dtos = append(dtos, toMailboxDTO(&items[i], nil, a.mail, true))
 	}
 	var out adminMailboxesOutput
 	out.Body.Total = total

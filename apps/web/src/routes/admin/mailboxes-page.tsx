@@ -4,7 +4,7 @@
 // → 别名维护 → 删除（键入地址确认）→ 健康条（引擎/MX/SPF/DMARC/中继/任务）。
 // 桌面表格 + 390 卡片双分支；开通后由 reconciler 异步激活，pending 行 5s 轮询。
 import { useEffect, useMemo, useState } from "react";
-import { useSearchParams } from "react-router";
+import { useNavigate, useSearchParams } from "react-router";
 import {
   AtSignIcon,
   BanIcon,
@@ -13,6 +13,7 @@ import {
   EyeOffIcon,
   KeyRoundIcon,
   MailIcon,
+  MailOpenIcon,
   PlusIcon,
   RefreshCwIcon,
   RotateCcwIcon,
@@ -122,8 +123,15 @@ const OWNER_TYPE_OPTIONS = [
   { value: "agent", label: "AI 员工" },
 ];
 
+/** 列表行的密码语义：agent 邮箱没有 Hive 身份，只能用于邮件客户端。 */
+function passwordHint(mailbox: Mailbox): string {
+  if (mailbox.ownerType === "agent") return "客户端登录（IMAP/SMTP）";
+  return mailbox.passwordFollowsHive ? "与 Hive 密码同步" : "独立邮箱密码";
+}
+
 export function AdminMailboxesPage() {
   const isMobile = useIsMobile(1024);
+  const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const page = Math.max(1, Number(searchParams.get("page") ?? "1") || 1);
   const pageSize = Math.max(1, Number(searchParams.get("pageSize") ?? "20") || 20);
@@ -485,7 +493,7 @@ export function AdminMailboxesPage() {
                       </span>
                     </div>
                     <span className="text-xs text-muted-foreground">
-                      {mailbox.passwordFollowsHive ? "与 Hive 密码同步" : "独立邮箱密码"}
+                      {passwordHint(mailbox)}
                     </span>
                   </ItemContent>
                   <ItemActions>{renderRowActions(mailbox, "icon-lg")}</ItemActions>
@@ -526,7 +534,7 @@ export function AdminMailboxesPage() {
                             <span className="font-mono font-medium">{mailbox.address}</span>
                             <span className="text-xs text-muted-foreground">
                               {mailbox.displayName || "—"} ·{" "}
-                              {mailbox.passwordFollowsHive ? "与 Hive 密码同步" : "独立邮箱密码"}
+                              {passwordHint(mailbox)}
                             </span>
                           </div>
                         </TableCell>
@@ -826,6 +834,27 @@ export function AdminMailboxesPage() {
               不能把邮箱密码设为用户的 Hive 密码。
             </DialogDescription>
           </DialogHeader>
+          {resetTarget?.ownerType === "agent" ? (
+            <div className="rounded-lg border bg-muted/40 p-3 text-xs leading-relaxed text-muted-foreground">
+              <p className="font-medium text-foreground">AI 员工邮箱没有 Hive 账号，此密码用于邮件客户端，不能登录 Hive 控制台。</p>
+              {resetTarget.client ? (
+                <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 font-mono">
+                  <dt>IMAP</dt>
+                  <dd>
+                    {resetTarget.client.imapHost}:{resetTarget.client.imapPort}
+                    {resetTarget.client.imapSecure ? "（SSL/TLS）" : "（STARTTLS）"}
+                  </dd>
+                  <dt>SMTP</dt>
+                  <dd>
+                    {resetTarget.client.smtpHost}:{resetTarget.client.submissionPort}
+                    {resetTarget.client.smtpSecure ? "（SSL/TLS）" : "（STARTTLS）"}
+                  </dd>
+                  <dt>用户名</dt>
+                  <dd>{resetTarget.client.username}</dd>
+                </dl>
+              ) : null}
+            </div>
+          ) : null}
           <Field>
             <FieldLabel>密码模式</FieldLabel>
             <RadioGroup
@@ -921,6 +950,14 @@ export function AdminMailboxesPage() {
   function renderRowActions(mailbox: Mailbox, size: "icon-sm" | "icon-lg") {
     return (
       <RowActions label={`操作 ${mailbox.address}`} size={size}>
+        {mailbox.ownerType === "agent" && mailbox.status === "active" ? (
+          <DropdownMenuItem
+            onClick={() => navigate(`/mail?mailbox=${encodeURIComponent(mailbox.id)}`)}
+          >
+            <MailOpenIcon />
+            打开邮箱
+          </DropdownMenuItem>
+        ) : null}
         <DropdownMenuItem
           disabled={mailbox.status !== "active" || resetMutation.isPending}
           onClick={() => openResetPassword(mailbox)}

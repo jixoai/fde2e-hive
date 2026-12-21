@@ -508,6 +508,34 @@ func (a *api) webmailSession(ctx context.Context, _ *struct{}) (*webmailSessionO
 	if err != nil {
 		return nil, a.webmailError("webmail session", err)
 	}
+	// One audit row per impersonated session, not per request: the frontend
+	// calls session once on entry.
+	if meta := requestMetaFrom(ctx); meta.WebmailMailboxID != "" {
+		snap, _ := requireSession(ctx)
+		ownerRef := ""
+		if mb.OwnerRef != nil {
+			ownerRef = *mb.OwnerRef
+		}
+		if auditErr := audit.Insert(ctx, a.queries, audit.Event{
+			AccountID:  &snap.AccountID,
+			ActorName:  snap.Account.Username,
+			EventType:  "mail.webmail.open",
+			TargetKind: "mailbox",
+			TargetID:   &mb.ID,
+			Summary:    audit.Summary("mail.webmail.open", ""),
+			Severity:   audit.SeverityInfo,
+			IP:         meta.IP,
+			UserAgent:  meta.UserAgent,
+			Meta: map[string]any{
+				"mailboxId": mb.ID,
+				"address":   mb.Address,
+				"ownerType": mb.OwnerType,
+				"ownerRef":  ownerRef,
+			},
+		}); auditErr != nil {
+			a.logger.Warn("audit write failed for admin mailbox read", "error", auditErr, "mailbox_id", mb.ID)
+		}
+	}
 	return &webmailSessionOutput{Body: *info}, nil
 }
 
@@ -603,6 +631,15 @@ func (a *api) webmailEmail(ctx context.Context, in *webmailEmailInput) (*webmail
 	detail, err := a.webmail.Email(ctx, mb, in.ID, in.RemoteImages)
 	if err != nil {
 		return nil, a.webmailError("webmail email", err)
+	}
+	// Server-side image rewrites cannot know the admin scope. Add it here so
+	// <img src> requests keep pointing at the impersonated mailbox.
+	if scope := requestMetaFrom(ctx).WebmailMailboxID; scope != "" {
+		detail.HTML = strings.ReplaceAll(
+			detail.HTML,
+			"/api/mail/webmail/images?url=",
+			"/api/mail/webmail/images?mailboxId="+url.QueryEscape(scope)+"&url=",
+		)
 	}
 	return &webmailEmailOutput{Body: *detail}, nil
 }
@@ -1178,14 +1215,39 @@ func (a *api) webmailMailbox(ctx context.Context) (*mail.Mailbox, *apierr.Error)
 	if a.webmail == nil || !a.webmail.Enabled() {
 		return nil, webmailUnavailable()
 	}
-	snap, apiErr := requireSession(ctx)
-	if apiErr != nil {
+	if _, apiErr := requireSession(ctx); apiErr != nil {
 		return nil, apiErr
+	}
+	// Admin "open mailbox" scope: the id comes from ?mailboxId= (SSE, links and
+	// remote images cannot send custom headers). Authorization happens here so
+	// every Webmail route shares one gate.
+	if id := requestMetaFrom(ctx).WebmailMailboxID; id != "" {
+		if _, apiErr := requireAdminConsole(ctx); apiErr != nil {
+			return nil, apiErr
+		}
+		if apiErr := requireScope(ctx, mailScopeAdmin); apiErr != nil {
+			return nil, apiErr
+		}
+		// The store casts to uuid; reject malformed ids before the query so the
+		// client gets a readable 400 instead of a 500.
+		if apiErr := validateMailID(id, "mailboxId"); apiErr != nil {
+			return nil, apiErr
+		}
+		mb, err := a.webmail.ResolveMailbox(ctx, id)
+		if err != nil {
+			if errors.Is(err, webmail.ErrNoMailbox) {
+				return nil, apierr.New(http.StatusNotFound, apierr.CodeMailNotFound, "目标邮箱不存在或已删除").
+					WithHint("管理员代读只接受未删除的邮箱")
+			}
+			return nil, a.webmailError("webmail resolve mailbox", err)
+		}
+		return mb, nil
 	}
 	// Machine credentials were scope-checked by webmailAccountParamGuard at the
 	// router boundary; reaching here means the operation's scope was granted.
 	// The mailbox still resolves from the credential's own account, so a PAT can
 	// never address another person's mailbox.
+	snap, _ := requireSession(ctx)
 	mb, err := a.webmail.Resolve(ctx, snap.AccountID)
 	if err != nil {
 		return nil, a.webmailError("webmail resolve", err)

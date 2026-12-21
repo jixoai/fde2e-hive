@@ -1315,3 +1315,59 @@ func TestWebmailRecentRecipients(t *testing.T) {
 		t.Errorf("recipient order = %v, %v; want newest first", first["email"], second["email"])
 	}
 }
+
+// TestWebmailAdminMailboxScope pins the admin "open agent mailbox" contract:
+// an admin console session may resolve a mailbox by ?mailboxId=, the read is
+// audited, and non-admins, malformed ids and missing ids never reach the engine.
+func TestWebmailAdminMailboxScope(t *testing.T) {
+	pool := requireDatabase(t)
+	suffix := randomSuffix(t)
+	agentAddress := "agent" + suffix + "@fde2e.com"
+	fake := newFakeJMAP(t, agentAddress)
+	env := newWebmailEnv(t, pool, fake)
+
+	adminName := "wmadmin" + suffix
+	adminID := seedAccount(t, pool, accountSeed{Username: adminName, Password: "admin mailbox 123"})
+	if _, err := pool.Exec(t.Context(), `UPDATE accounts SET role='admin' WHERE id=$1::uuid`, adminID); err != nil {
+		t.Fatalf("promote admin: %v", err)
+	}
+	agentMailboxID := seedAgentMailbox(t, pool, agentAddress, "echo"+suffix, "active")
+	loginOK(t, env, adminName, "admin mailbox 123")
+
+	res := env.do(t, http.MethodGet, "/api/mail/webmail/session?mailboxId="+agentMailboxID, "", nil)
+	session := assertStatus(t, res, http.StatusOK)
+	if session["address"] != agentAddress {
+		t.Fatalf("impersonated address = %v, want %s", session["address"], agentAddress)
+	}
+
+	var audits int
+	if err := pool.QueryRow(t.Context(), `
+		SELECT count(*) FROM audit_events
+		WHERE event_type = 'mail.webmail.open' AND target_id = $1`, agentMailboxID).Scan(&audits); err != nil {
+		t.Fatalf("count impersonation audit: %v", err)
+	}
+	if audits != 1 {
+		t.Errorf("mail.webmail.open rows = %d, want 1", audits)
+	}
+
+	// Malformed id is a readable 400, never a uuid cast 500.
+	res = env.do(t, http.MethodGet, "/api/mail/webmail/session?mailboxId=not-a-uuid", "", nil)
+	if res.status != http.StatusBadRequest {
+		t.Fatalf("malformed id status = %d, want 400 (body %s)", res.status, res.body)
+	}
+
+	// Missing mailbox is a readable 404.
+	res = env.do(t, http.MethodGet, "/api/mail/webmail/session?mailboxId=00000000-0000-0000-0000-000000000000", "", nil)
+	if res.status != http.StatusNotFound {
+		t.Fatalf("missing mailbox status = %d, want 404 (body %s)", res.status, res.body)
+	}
+
+	// Non-admin cannot address another mailbox through mailboxId.
+	normalName := "wmnormal" + suffix
+	seedAccount(t, pool, accountSeed{Username: normalName, Password: "normal mailbox 123"})
+	loginOK(t, env, normalName, "normal mailbox 123")
+	res = env.do(t, http.MethodGet, "/api/mail/webmail/session?mailboxId="+agentMailboxID, "", nil)
+	if res.status != http.StatusForbidden {
+		t.Fatalf("non-admin impersonation status = %d, want 403 (body %s)", res.status, res.body)
+	}
+}

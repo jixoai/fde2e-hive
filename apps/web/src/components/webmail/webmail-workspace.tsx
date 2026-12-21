@@ -4,7 +4,8 @@
 // 单栏切换。写信桌面右下浮动、移动全屏。五态：骨架（页面级）、无邮箱、pending/停用、
 // 列表/读信错误、成功（发送后卡片）；权限门在路由 `mail-page.tsx`。
 import { useEffect, useMemo, useRef, useState } from "react";
-import { MailIcon, PlusIcon } from "lucide-react";
+import { MailIcon, PlusIcon, ShieldAlertIcon } from "lucide-react";
+import { Link } from "react-router";
 import { toast } from "sonner";
 
 import { EmptyState } from "@/components/blocks/empty-state";
@@ -76,7 +77,12 @@ function composeKey(mode: ComposeMode, email: WebmailEmail | null): string {
   return `${mode}:${email?.id ?? "new"}:${Date.now()}`;
 }
 
-export function WebmailWorkspace() {
+type WebmailWorkspaceProps = {
+  /** true＝管理员从邮箱管理打开 agent 邮箱（只读目标作用域由服务端校验）。 */
+  impersonating?: boolean;
+};
+
+export function WebmailWorkspace({ impersonating = false }: WebmailWorkspaceProps = {}) {
   const isMobile = useIsMobile();
   const session = useWebmailSession();
   const active = session.data?.status === "active";
@@ -459,6 +465,25 @@ export function WebmailWorkspace() {
 
   return (
     <div className="relative flex h-full min-h-0 overflow-hidden">
+      {impersonating ? (
+        <div className="pointer-events-none absolute inset-x-0 top-2 z-30 flex justify-center px-4">
+          <div className="pointer-events-auto flex items-center gap-2 rounded-full border bg-background/95 px-3 py-1.5 text-xs shadow-sm backdrop-blur">
+            <ShieldAlertIcon className="size-3.5 text-muted-foreground" aria-hidden="true" />
+            <span>
+              管理员代读
+              <span className="ml-1 font-mono font-medium">{sessionData.address}</span>
+            </span>
+            <Button
+              variant="ghost"
+              size="sm"
+              render={<Link to="/mail" />}
+              nativeButton={false}
+            >
+              退出代读
+            </Button>
+          </div>
+        </div>
+      ) : null}
       <aside className="hidden w-56 shrink-0 border-r p-3 lg:block">
         <MailboxNav
           address={sessionData.address}

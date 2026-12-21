@@ -1116,6 +1116,28 @@ func seedWebmailMailbox(t *testing.T, pool *pgxpool.Pool, accountID, address, st
 	return id
 }
 
+// seedAgentMailbox inserts an owner_type=agent mailbox (no Hive account).
+func seedAgentMailbox(t *testing.T, pool *pgxpool.Pool, address, ownerRef, status string) string {
+	t.Helper()
+	local, domain, ok := strings.Cut(address, "@")
+	if !ok {
+		t.Fatalf("seed mailbox address %q is not local@domain", address)
+	}
+	var id string
+	err := pool.QueryRow(t.Context(), `
+		INSERT INTO mailboxes
+		  (address, local_part, domain, owner_type, owner_ref, display_name, status, quota_bytes, provider_account_id)
+		VALUES ($1,$2,$3,'agent',$4,$5,$6,536870912,'engine-2')
+		RETURNING id::text`, address, local, domain, ownerRef, "Agent "+local, status).Scan(&id)
+	if err != nil {
+		t.Fatalf("insert agent mailbox: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = pool.Exec(t.Context(), `DELETE FROM mailboxes WHERE id = $1::uuid`, id)
+	})
+	return id
+}
+
 // doRaw sends a request with an arbitrary raw body and headers (the shared
 // testEnv.do helper assumes JSON).
 func (e *testEnv) doRaw(t *testing.T, method, path string, body []byte, headers map[string]string) httpResult {
