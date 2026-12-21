@@ -187,9 +187,8 @@ func PageSourceLabel(openB string) string {
 	case "contact":
 		label = "联系页"
 	case "":
-		// No page token: keep whatever the source recorded rather than
-		// inventing a destination.
-		return openB
+		// No page token: do not echo raw tracking parameters such as mode/t.
+		return "—"
 	default:
 		label = page
 	}

@@ -124,8 +124,15 @@ func RenderPNG(d Document) ([]byte, error) {
 		bandPx := minInt(bandPX, imgH-topPx)
 		bandH := float64(bandPx) / pxPerMm
 		y0 := float64(topPx) / pxPerMm
-		// Reuse the pixel buffer; zero it not required because background is
-		// painted first for every band.
+		// The buffer is reused across bands. Fill it with the page colour so
+		// pixels outside the background path (e.g. the final rounding row)
+		// stay daylight instead of blending with stale/transparent black.
+		for i := 0; i < len(pixels.Pix); i += 4 {
+			pixels.Pix[i] = t.Bg.R
+			pixels.Pix[i+1] = t.Bg.G
+			pixels.Pix[i+2] = t.Bg.B
+			pixels.Pix[i+3] = 0xff
+		}
 		ras := rasterizer.FromImage(pixels, resolution, canvas.DefaultColorSpace)
 		ctx := canvas.NewContext(ras)
 		ctx.SetCoordSystem(canvas.CartesianIV)

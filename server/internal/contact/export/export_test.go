@@ -33,6 +33,7 @@ func sampleItems() []Submission {
 			Industry: "大健康", ContactName: "魏科", Contact: "13823058162", Status: "reached", CreatedAt: at.Add(-time.Hour),
 			Payload: payload(map[string]any{
 				"openA":       "[联系页 v3 · 12 问]\n1 公司名称：橙医健康科技（珠海）有限公司\n2 所属行业：大健康",
+				"openB":       "page=contact-v3;qs=12",
 				"scale":       "20–100 人",
 				"topics":      []string{"获客营销：内容制作慢、获客成本高"},
 				"depts":       []map[string]any{{"name": "销售部", "headcount": 12}, {"name": "总经办", "headcount": 0}},
@@ -84,7 +85,8 @@ func TestPageSourceLabel(t *testing.T) {
 		"page=contact-v3;qs=12;t=179":               "联系页 v3 · 12 问",
 		"page=contact":                              "联系页",
 		"":                                          "—",
-		"utm_source=wechat":                         "utm_source=wechat",
+		"utm_source=wechat":                         "—",
+		"mode=personal;t=179":                       "—",
 	}
 	for openB, want := range cases {
 		if got := PageSourceLabel(openB); got != want {
@@ -264,6 +266,27 @@ func TestPNGExportPadDimensionsAndDecodes(t *testing.T) {
 	r, g, b, _ := img.At(2, 2).RGBA()
 	if r>>8 < 200 || g>>8 < 200 || b>>8 < 200 {
 		t.Errorf("background pixel = %d,%d,%d, want daylight bg", r>>8, g>>8, b>>8)
+	}
+	// The right footer (count / filter) must be visible, not clipped off-canvas.
+	dark := 0
+	for y := bounds.Max.Y - 120; y < bounds.Max.Y; y++ {
+		for x := bounds.Dx() * 3 / 4; x < bounds.Dx(); x++ {
+			r, g, b, _ := img.At(x, y).RGBA()
+			if r>>8 < 210 && g>>8 < 210 && b>>8 < 210 {
+				dark++
+			}
+		}
+	}
+	if dark < 20 {
+		t.Errorf("right footer has only %d dark pixels, want visible text", dark)
+	}
+	// The final scanline must be clean page background, not stale band pixels.
+	for x := 0; x < bounds.Dx(); x += 97 {
+		r, g, b, _ := img.At(x, bounds.Max.Y-1).RGBA()
+		if r>>8 != 228 || g>>8 != 230 || b>>8 != 235 {
+			t.Errorf("last row pixel (%d,%d) = %d,%d,%d, want page bg", x, bounds.Max.Y-1, r>>8, g>>8, b>>8)
+			break
+		}
 	}
 	// Verify the PNG's IHDR matches what we claimed and zlib stream is intact.
 	width, height, err := parsePNGHeader(out)

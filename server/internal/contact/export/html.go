@@ -84,10 +84,6 @@ func writeLeadCard(b *strings.Builder, t Theme, lead Lead) {
 	b.WriteString("      <div class=\"badges\">\n")
 	fmt.Fprintf(b, "        <span class=\"badge\" style=\"color:%s;background:%s\">%s</span>\n",
 		t.CSS(kindColor), t.CSS(kindSoft), html.EscapeString(kindLabel))
-	if lead.Source == "email" {
-		fmt.Fprintf(b, "        <span class=\"badge\" style=\"color:%s;background:%s\">邮件来信</span>\n",
-			t.CSS(t.Secondary), t.CSS(t.Muted))
-	}
 	b.WriteString("      </div>\n")
 	fmt.Fprintf(b, "      <span class=\"badge\" style=\"color:%s;background:%s\">%s</span>\n",
 		pal.Fg.Hex(), pal.Bg.Hex(), html.EscapeString(StatusLabel(lead.Status)))
