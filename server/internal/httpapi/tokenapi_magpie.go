@@ -48,6 +48,20 @@ type tokenAPIMagpieUsageOutput struct {
 	Body         tokenAPIMagpieUsageBody
 }
 
+// tokenAPIMagpieMeInput is the REST form of the official /v1/magpie/me
+// gateway endpoint (models + limits + usage for one API key). The body is
+// Magpie's JSON object verbatim.
+type tokenAPIMagpieMeInput struct {
+	Body struct {
+		APIKey string `json:"apiKey" doc:"Magpie 网关 API Key（服务端转发为 Bearer 调用 /v1/magpie/me）"`
+	}
+}
+
+type tokenAPIMagpieMeOutput struct {
+	CacheControl string `header:"Cache-Control"`
+	Body         tokenAPIMagpieUsageBody
+}
+
 func init() { registerAPISlice("tokenapi-magpie", registerTokenAPIMagpie) }
 
 func registerTokenAPIMagpie(humaAPI huma.API, a *api) {
@@ -63,6 +77,53 @@ func registerTokenAPIMagpie(humaAPI huma.API, a *api) {
 	}, func(ctx context.Context, in *tokenAPIMagpieUsageInput) (*tokenAPIMagpieUsageOutput, error) {
 		return a.tokenAPIMagpieUsageHandler(ctx, in)
 	})
+
+	huma.Register(humaAPI, huma.Operation{
+		OperationID: "tokenapi-magpie-me",
+		Method:      http.MethodPost,
+		Path:        "/api/token-api/magpie/me",
+		Summary:     "按 API-KEY 查询 Magpie 网关服务信息（模型/额度/用量）",
+		Description: "服务端以该 API-KEY 作为 Bearer 调官方 /v1/magpie/me，原样返回模型列表、额度与用量结构。",
+		Tags:        []string{"token-api", "magpie"},
+		Middlewares: noStore,
+		Errors:      []int{400, 401, 403, 404, 500, 502, 503},
+	}, func(ctx context.Context, in *tokenAPIMagpieMeInput) (*tokenAPIMagpieMeOutput, error) {
+		return a.tokenAPIMagpieMeHandler(ctx, in)
+	})
+}
+
+func (a *api) tokenAPIMagpieMeHandler(ctx context.Context, in *tokenAPIMagpieMeInput) (*tokenAPIMagpieMeOutput, error) {
+	snap, apiErr := a.tokenAPIRequireScope(ctx, tokenAPIScopeRead)
+	if apiErr != nil {
+		return nil, apiErr
+	}
+	apiKey := strings.TrimSpace(in.Body.APIKey)
+	if apiKey == "" {
+		return nil, tokenAPIValidation("apiKey 不能为空：填写要查询的 Magpie API Key", "body.apiKey")
+	}
+	if a.tokenAPIUsageLimiter != nil {
+		if allowed, wait := a.tokenAPIUsageLimiter.allow("account:" + snap.AccountID); !allowed {
+			return nil, apierr.New(http.StatusTooManyRequests, apierr.CodeRateLimited,
+				"查询过于频繁，请稍后重试").
+				WithHint(fmt.Sprintf("约 %d 秒后可重试", int(wait.Seconds())+1))
+		}
+	}
+	if !tokenAPIAdminConsole(snap) {
+		owned, ownErr := a.tokenAPIAccountHasUsageKey(ctx, snap.AccountID, apiKey)
+		if ownErr != nil {
+			return nil, ownErr
+		}
+		if !owned {
+			return nil, apierr.New(http.StatusNotFound, apierr.CodeNotFound,
+				"未找到该 API Key 对应的授权码").
+				WithHint("只能查询本账号授权码模板中配置的 API Key")
+		}
+	}
+	body, apiErr := a.tokenAPIMagpieMe(ctx, apiKey)
+	if apiErr != nil {
+		return nil, apiErr
+	}
+	return &tokenAPIMagpieMeOutput{CacheControl: "no-store", Body: body}, nil
 }
 
 func (a *api) tokenAPIMagpieUsageHandler(ctx context.Context, in *tokenAPIMagpieUsageInput) (*tokenAPIMagpieUsageOutput, error) {
@@ -169,6 +230,37 @@ SELECT id::text FROM token_api_codes WHERE account_id = $1::text::uuid`, account
 		}
 	}
 	return false, nil
+}
+
+// tokenAPIMagpieMe proxies the official /v1/magpie/me gateway endpoint with
+// the API key as Bearer. The response body is Magpie's JSON verbatim.
+func (a *api) tokenAPIMagpieMe(ctx context.Context, apiKey string) (map[string]json.RawMessage, *apierr.Error) {
+	client := a.cfg.Magpie
+	if client == nil {
+		return nil, apierr.New(http.StatusServiceUnavailable, apierr.CodeAppNotConfigured,
+			"Magpie 服务查询尚未配置").
+			WithHint("服务端缺少 MAGPIE_WEB_URL").
+			WithAction("请联系管理员配置 MAGPIE_WEB_URL 后重试")
+	}
+	body, err := client.Me(ctx, apiKey)
+	switch {
+	case err == nil:
+		return body, nil
+	case errors.Is(err, magpie.ErrInvalidAPIKey):
+		return nil, apierr.New(http.StatusBadRequest, apierr.CodeValidation,
+			"该 API Key 未被 Magpie 网关接受").
+			WithHint("确认授权码模板里的 API Key 仍启用于 Magpie Gateway keys").
+			WithAction("请联系管理员在 Magpie 中核对该 API Key")
+	case errors.Is(err, magpie.ErrKeyNotFound):
+		return nil, apierr.New(http.StatusBadRequest, apierr.CodeValidation,
+			"API Key 不能为空")
+	default:
+		a.logger.Warn("token-api: magpie me query failed", "error", err)
+		return nil, apierr.New(http.StatusBadGateway, apierr.CodeAppUnavailable,
+			"Magpie 服务信息暂时不可用").
+			WithHint("Magpie 上游返回异常或网络不可达").
+			WithAction("稍后重试；持续失败请联系管理员")
+	}
 }
 
 // tokenAPIMagpieUsage maps the Magpie client errors to the Hive error

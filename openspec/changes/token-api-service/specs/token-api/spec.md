@@ -111,6 +111,25 @@ Hive SHALL 提供基于 API-KEY 的 Magpie 用量查询：`POST /api/token-api/m
 - WHEN 调用用量查询
 - THEN 返回 404 可读错误，不泄露任何用量数据。
 
+### Requirement: 服务信息查询（官方 /v1/magpie/me）
+
+Hive SHALL 提供 `POST /api/token-api/magpie/me`（Hive 认证）与 WebSocket `service.query`
+（携带 id），用授权码解析出的 API-KEY 作为 Bearer 调官方 Magpie `/v1/magpie/me`，
+原样返回 `{name,readOnly,version,tiers,models,limits,usage,topModels}` 结构（模型列表、
+额度限额与周期用量），供客户端「服务」页展示。REST 端点 MUST 与用量查询一样校验
+API-KEY 属于调用账号（管理员控制台除外）；WS 返回 `service.result`（成功）或
+`service.error`（失败，错误码与 WS 用量错误一致），不得回显上游原始错误体。
+
+#### Scenario: 服务信息返回模型与额度
+- GIVEN 授权码已配置模板且其 API-KEY 可用
+- WHEN 客户端发送 `service.query`（带 id）
+- THEN 立即返回同 id 的 `service.result`，data 含 Magpie 的 `models/limits/usage/version` 字段。
+
+#### Scenario: 网关拒绝 API-KEY
+- GIVEN `/v1/magpie/me` 返回 401
+- WHEN 调用服务信息查询
+- THEN 返回可读错误（REST 400 `E_VALIDATION` / WS `service.error`），不泄露 key 或上游响应体。
+
 ### Requirement: Token scope 与 CLI 契约
 
 Token API 读写操作 SHALL 受 `tokenapi:read` / `tokenapi:write` scope 约束（浏览器会话

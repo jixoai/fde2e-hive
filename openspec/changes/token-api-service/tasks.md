@@ -13,6 +13,8 @@
       设备列表/解绑、批量应用模板
 - [x] 1.4 `httpapi/tokenapi_ws.go`：WebSocket 握手/hello/席位广播/配置推送/撤销断开/
       usage.query 代理 + usage.subscribe 服务端推送订阅（定期与配置变更触发）
+- [x] 1.9 Magpie 服务信息代理：`magpie.Client.Me` 调 `/v1/magpie/me` +
+      REST `POST /api/token-api/magpie/me` + WS `service.query`/`service.result`/`service.error`
 - [x] 1.8 Magpie 周期规范化（`24h`→`last:24h`）、`route` 过滤、`series[*].by.callerKey` 作用域过滤；WS 参数白名单校验
 - [x] 1.5 config/env：`MAGPIE_WEB_URL` / `MAGPIE_WEB_KEY` 接入 `config.Load` 与 `main.go`
 - [x] 1.6 OpenAPI `spec emit` + CLI `gen` + `spec check` + `spec lint-cli`

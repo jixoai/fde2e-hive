@@ -6783,6 +6783,19 @@
         ],
         "type": "object"
       },
+      "TokenAPIMagpieMeInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "apiKey": {
+            "description": "Magpie 网关 API Key（服务端转发为 Bearer 调用 /v1/magpie/me）",
+            "type": "string"
+          }
+        },
+        "required": [
+          "apiKey"
+        ],
+        "type": "object"
+      },
       "TokenAPIMagpieUsageInputBody": {
         "additionalProperties": false,
         "properties": {
@@ -22884,6 +22897,130 @@
         "x-hive-audience": "user",
         "x-hive-destructive": true,
         "x-hive-name": "hive token-api codes detach-template"
+      }
+    },
+    "/api/token-api/magpie/me": {
+      "post": {
+        "description": "服务端以该 API-KEY 作为 Bearer 调官方 /v1/magpie/me，原样返回模型列表、额度与用量结构。",
+        "operationId": "tokenapi-magpie-me",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TokenAPIMagpieMeInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {},
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Gateway"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "按 API-KEY 查询 Magpie 网关服务信息（模型/额度/用量）",
+        "tags": [
+          "token-api",
+          "magpie"
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": false,
+        "x-hive-name": "hive token-api me"
       }
     },
     "/api/token-api/magpie/usage": {

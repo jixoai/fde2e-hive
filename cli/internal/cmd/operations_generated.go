@@ -150,6 +150,7 @@ var generatedOperations = []generatedOperation{
 	{Key: "POST /api/token-api/codes/{id}/restore", OperationID: "tokenapi-codes-restore", Command: "hive token-api codes restore", Audience: "user", Destructive: false},
 	{Key: "POST /api/token-api/codes/{id}/reveal", OperationID: "tokenapi-codes-reveal", Command: "hive token-api codes reveal", Audience: "user", Destructive: false},
 	{Key: "POST /api/token-api/codes/{id}/revoke", OperationID: "tokenapi-codes-revoke", Command: "hive token-api codes revoke", Audience: "user", Destructive: true},
+	{Key: "POST /api/token-api/magpie/me", OperationID: "tokenapi-magpie-me", Command: "hive token-api me", Audience: "user", Destructive: false},
 	{Key: "POST /api/token-api/magpie/usage", OperationID: "tokenapi-magpie-usage", Command: "hive token-api usage", Audience: "user", Destructive: false},
 	{Key: "POST /api/token-api/templates", OperationID: "tokenapi-templates-create", Command: "hive token-api templates create", Audience: "user", Destructive: false},
 	{Key: "POST /api/token-api/templates/{id}/apply", OperationID: "tokenapi-templates-apply", Command: "hive token-api templates apply", Audience: "user", Destructive: true},

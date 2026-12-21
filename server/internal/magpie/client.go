@@ -38,6 +38,8 @@ var (
 	ErrKeyAmbiguous = errors.New("magpie: api key matches multiple caller keys")
 	// ErrUnauthorized means Magpie rejected the web login cookie.
 	ErrUnauthorized = errors.New("magpie: web login rejected")
+	// ErrInvalidAPIKey means Magpie's gateway rejected the API key on /me.
+	ErrInvalidAPIKey = errors.New("magpie: gateway api key rejected")
 	// ErrUpstream means Magpie returned an unexpected status or malformed body.
 	ErrUpstream = errors.New("magpie: upstream error")
 )
@@ -312,6 +314,46 @@ func (c *Client) Usage(ctx context.Context, apiKey string, params url.Values) (m
 	}
 	if err := scopeUsageResponse(result, callerKeyID); err != nil {
 		return nil, err
+	}
+	return result, nil
+}
+
+// Me calls Magpie's official gateway self endpoint /v1/magpie/me with the
+// caller's API key and returns the JSON object verbatim (models, limits and
+// usage as Magpie reports them). It does not use the web session cookie.
+func (c *Client) Me(ctx context.Context, apiKey string) (map[string]json.RawMessage, error) {
+	if c == nil {
+		return nil, ErrNotConfigured
+	}
+	apiKey = strings.TrimSpace(apiKey)
+	if apiKey == "" {
+		return nil, ErrKeyNotFound
+	}
+	endpoint := c.baseURL + "/v1/magpie/me"
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return nil, fmt.Errorf("%w: build request", ErrUpstream)
+	}
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("Authorization", "Bearer "+apiKey)
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("%w: me request failed", ErrUpstream)
+	}
+	defer resp.Body.Close()
+	body, readErr := io.ReadAll(io.LimitReader(resp.Body, maxUsageBody))
+	if readErr != nil {
+		return nil, fmt.Errorf("%w: read me body", ErrUpstream)
+	}
+	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
+		return nil, ErrInvalidAPIKey
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, fmt.Errorf("%w: me status %d", ErrUpstream, resp.StatusCode)
+	}
+	var result map[string]json.RawMessage
+	if err := json.Unmarshal(body, &result); err != nil {
+		return nil, fmt.Errorf("%w: decode me response", ErrUpstream)
 	}
 	return result, nil
 }

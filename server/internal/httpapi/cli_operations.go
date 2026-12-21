@@ -117,6 +117,7 @@ var cliOperations = map[string]cliOperation{
 	"tokenapi-codes-template-detach": {Name: "hive token-api codes detach-template", Audience: cliAudienceUser, Destructive: true},
 	"tokenapi-devices-delete":        {Name: "hive token-api devices delete", Audience: cliAudienceUser, Destructive: true},
 	"tokenapi-magpie-usage":          {Name: "hive token-api usage", Audience: cliAudienceUser},
+	"tokenapi-magpie-me":             {Name: "hive token-api me", Audience: cliAudienceUser},
 
 	// overview / capabilities catalog
 	"overview-get":           {Name: "hive overview", Audience: cliAudienceUser},

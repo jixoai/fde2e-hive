@@ -79,6 +79,19 @@ func fakeMagpie(t *testing.T) (*httptest.Server, *atomic.Int32, *atomic.Int32) {
 					},
 				}},
 			})
+		case r.URL.Path == "/v1/magpie/me":
+			if r.Header.Get("Authorization") != "Bearer sk-magpie-key-0123456789-aaaaaa" {
+				w.WriteHeader(http.StatusUnauthorized)
+				writeJSON(w, map[string]any{"error": map[string]any{"message": "invalid api key"}})
+				return
+			}
+			writeJSON(w, map[string]any{
+				"name":    "token-api-test",
+				"version": "v0.1.6972",
+				"models":  []map[string]any{{"id": "auto/deepseek-v4.1-flash", "label": "DeepSeek V4.1 Flash · routing group"}},
+				"limits":  []map[string]any{{"period": "total", "costLimit": 300, "costLeft": 300}},
+				"usage":   map[string]any{"today": map[string]any{"calls": 0}},
+			})
 		default:
 			http.NotFound(w, r)
 		}
@@ -197,6 +210,31 @@ func TestMatchesMask(t *testing.T) {
 		if got := matchesMask(tc.masked, tc.key); got != tc.want {
 			t.Errorf("matchesMask(%q, %q) = %v, want %v", tc.masked, tc.key, got, tc.want)
 		}
+	}
+}
+
+func TestMeProxiesGatewaySelfEndpoint(t *testing.T) {
+	srv, _, _ := fakeMagpie(t)
+	client := New(srv.URL, "web-key")
+	out, err := client.Me(context.Background(), "sk-magpie-key-0123456789-aaaaaa")
+	if err != nil {
+		t.Fatalf("Me: %v", err)
+	}
+	if string(out["name"]) != `"token-api-test"` {
+		t.Fatalf("name = %s", out["name"])
+	}
+	if _, ok := out["models"]; !ok {
+		t.Fatal("Me missing models")
+	}
+	if _, ok := out["limits"]; !ok {
+		t.Fatal("Me missing limits")
+	}
+	if _, err := client.Me(context.Background(), "sk-magpie-key-unknown-zzzzzz"); !errors.Is(err, ErrInvalidAPIKey) {
+		t.Fatalf("invalid key err = %v, want ErrInvalidAPIKey", err)
+	}
+	var nilClient *Client
+	if _, err := nilClient.Me(context.Background(), "x"); !errors.Is(err, ErrNotConfigured) {
+		t.Fatalf("nil client err = %v, want ErrNotConfigured", err)
 	}
 }
 

@@ -592,6 +592,9 @@ func (a *api) tokenAPIWebSocket(w http.ResponseWriter, r *http.Request) {
 			a.tokenAPITouchDevice(context.Background(), codeID, deviceID)
 		case "usage.unsubscribe":
 			sess.stopUsageSubscription()
+		case "service.query":
+			a.tokenAPIWSHandleService(context.Background(), sess, codeID, msg)
+			a.tokenAPITouchDevice(context.Background(), codeID, deviceID)
 		default:
 			// Unknown message types are ignored so future client versions can
 			// add fields without breaking older servers.
@@ -803,6 +806,44 @@ func (a *api) tokenAPIWSReplyUsageResult(sess *tokenAPIWSSession, id string, bod
 		payload["push"] = true
 	}
 	if !sess.enqueue(mustJSON(payload)) {
+		sess.closeWith(websocket.StatusPolicyViolation, "slow consumer", nil)
+	}
+}
+
+func (a *api) tokenAPIWSHandleService(ctx context.Context, sess *tokenAPIWSSession, codeID string, msg tokenAPIWSClientMessage) {
+	if strings.TrimSpace(msg.ID) == "" {
+		a.tokenAPIWSReplyUsageError(sess, msg.ID, "invalid_request", "service.query 缺少 id")
+		return
+	}
+	if a.tokenAPIUsageLimiter != nil {
+		if allowed, wait := a.tokenAPIUsageLimiter.allow("code:" + codeID); !allowed {
+			a.tokenAPIWSReplyServiceError(sess, msg.ID, "rate_limited", fmt.Sprintf("服务查询过于频繁，请约 %d 秒后重试", int(wait.Seconds())+1))
+			return
+		}
+	}
+	apiKey, apiErr := a.tokenAPICodeUsageKey(ctx, codeID)
+	if apiErr != nil {
+		code := "api_key_missing"
+		if apiErr.Code != apierr.CodeValidation {
+			code = "service_unavailable"
+		}
+		a.tokenAPIWSReplyServiceError(sess, msg.ID, code, apiErr.Message)
+		return
+	}
+	body, apiErr := a.tokenAPIMagpieMe(ctx, apiKey)
+	if apiErr != nil {
+		a.tokenAPIWSReplyServiceError(sess, msg.ID, string(apiErr.Code), apiErr.Message)
+		return
+	}
+	if !sess.enqueue(mustJSON(map[string]any{"type": "service.result", "id": msg.ID, "data": body})) {
+		sess.closeWith(websocket.StatusPolicyViolation, "slow consumer", nil)
+	}
+}
+
+func (a *api) tokenAPIWSReplyServiceError(sess *tokenAPIWSSession, id, code, message string) {
+	if !sess.enqueue(mustJSON(map[string]any{
+		"type": "service.error", "id": id, "error": tokenAPIWSError{Code: code, Message: message},
+	})) {
 		sess.closeWith(websocket.StatusPolicyViolation, "slow consumer", nil)
 	}
 }

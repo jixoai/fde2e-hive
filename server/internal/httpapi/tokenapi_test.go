@@ -85,6 +85,28 @@ func fakeMagpieServer(t *testing.T, apiKeyMasked string) *httptest.Server {
 				},
 				"series": []map[string]any{{"label": "today", "calls": 2}},
 			})
+		case "/v1/magpie/me":
+			if r.Header.Get("Authorization") != "Bearer sk-magpie-key-aaa-aaaaaa" {
+				w.WriteHeader(http.StatusUnauthorized)
+				writeTestJSON(w, map[string]any{"error": map[string]any{"message": "invalid api key"}})
+				return
+			}
+			writeTestJSON(w, map[string]any{
+				"name":    "token-api-test",
+				"version": "v0.1.6972",
+				"models": []map[string]any{
+					{"id": "auto/deepseek-v4.1-flash", "label": "DeepSeek V4.1 Flash · routing group"},
+					{"id": "group/free", "label": "free · routing group"},
+				},
+				"limits": []map[string]any{
+					{"period": "total", "calls": 0, "tokens": 0, "cost": 0, "costLimit": 300, "tokensLeft": 0, "costLeft": 300},
+				},
+				"usage": map[string]any{
+					"today": map[string]any{"calls": 0, "errors": 0, "input": 0, "output": 0, "cost": 0},
+				},
+				"tiers":     map[string]any{},
+				"topModels": []any{},
+			})
 		default:
 			http.NotFound(w, r)
 		}
@@ -580,6 +602,37 @@ func TestTokenAPIWebSocketLifecycleAndUsage(t *testing.T) {
 		`{"apiKey":"sk-magpie-key-unknown-zzzzzz"}`, nil)
 	if unknownUsage.status != http.StatusNotFound {
 		t.Fatalf("unknown apiKey usage status = %d, want 404 (body %s)", unknownUsage.status, unknownUsage.body)
+	}
+
+	// Service query over WS proxies /v1/magpie/me verbatim for the code's key.
+	wsSend(t, connA, map[string]any{"type": "service.query", "id": "s1"})
+	serviceMsg := wsReadType(t, connA, "service.result")
+	if serviceMsg["id"] != "s1" {
+		t.Fatalf("service result id = %v, want s1", serviceMsg["id"])
+	}
+	serviceData := serviceMsg["data"].(map[string]any)
+	if serviceData["name"] != "token-api-test" {
+		t.Fatalf("service data = %v", serviceData)
+	}
+	if len(serviceData["models"].([]any)) != 2 {
+		t.Fatalf("service models = %v, want 2", serviceData["models"])
+	}
+	if len(serviceData["limits"].([]any)) != 1 {
+		t.Fatalf("service limits = %v, want 1", serviceData["limits"])
+	}
+	// REST service endpoint returns the same structure for an owned key.
+	meRes := env.do(t, http.MethodPost, "/api/token-api/magpie/me",
+		`{"apiKey":"sk-magpie-key-aaa-aaaaaa"}`, nil)
+	if meRes.status != http.StatusOK {
+		t.Fatalf("magpie me status = %d body %s", meRes.status, meRes.body)
+	}
+	if decode(t, meRes.body)["version"] != "v0.1.6972" {
+		t.Fatalf("REST me version = %v", decode(t, meRes.body)["version"])
+	}
+	badKeyMe := env.do(t, http.MethodPost, "/api/token-api/magpie/me",
+		`{"apiKey":"sk-magpie-key-unknown-zzzzzz"}`, nil)
+	if badKeyMe.status != http.StatusNotFound {
+		t.Fatalf("unknown apiKey me status = %d, want 404 (body %s)", badKeyMe.status, badKeyMe.body)
 	}
 
 	// Template update pushes a new config to online devices.
