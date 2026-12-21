@@ -34,6 +34,6 @@
       pending/suspended、目标不存在；`go test ./...`。
 - [x] 4.2 Web：`webmail-api` 作用域 URL 单测、`/mail?mailbox=` 横幅与请求参数、
       邮箱管理「打开邮箱」与说明文案；`vp test`、`tsc`、`vp lint`。
-- [ ] 4.3 生产验证：用真实 agent 邮箱打开 `/mail?mailbox=...`，确认能看到收件箱、
+- [x] 4.3 生产验证：用真实 agent 邮箱打开 `/mail?mailbox=...`，确认能看到收件箱、
       退出后回到自己的邮箱；审计出现 `mail.webmail.open`。
 - [x] 4.4 `openspec validate --strict`、`spec check`、OpenAPI 重新生成。

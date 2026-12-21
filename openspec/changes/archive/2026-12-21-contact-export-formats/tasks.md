@@ -43,7 +43,7 @@
 - [x] 6.2 生产快照实物渲染（HTML/PDF/PNG/XLSX）与视觉复核迭代
 - [x] 6.3 全量门禁：`go test ./...`、`pnpm test`、`typecheck`、`build`、`lint:cli`、`lint`
 - [x] 6.4 独立子代理三轴审查（安全/功能/视觉），P0/P1 清零
-- [ ] 6.5 提交、推送、PR；合并后部署生产并复验；归档 change
+- [x] 6.5 提交、推送、PR；合并后部署生产并复验；归档 change
 
 ## 审查门禁
 
