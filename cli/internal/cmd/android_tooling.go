@@ -119,6 +119,66 @@ type androidCLIProbe struct {
 	Problem   string
 }
 
+// androidAPKSimProbe reports whether the optional apksim runner can be used.
+// apksim is a hidden Android CLI command gated by ANDROID_CLI_APKSIM: the CLI
+// downloads its ~277 MB pack on first use, so Hive only uses an already
+// provisioned pack under the detected CLI version and never triggers a
+// download.
+type androidAPKSimProbe struct {
+	Available bool
+	PackPath  string
+	Version   string
+	Problem   string
+}
+
+// androidAPKSimPack resolves `<home>/.android/cli/packs/<cli version>/apksim`.
+//
+// apksim (droidsim) resolves its sysroot, instance store (`~/.apksim/run`) and
+// config (`~/.config/droidsim`) from HOME, *not* from ANDROID_USER_HOME: measured
+// on this CLI, setting ANDROID_USER_HOME while HOME points at a fresh directory
+// makes droidsim look under $HOME/.android/cli and re-run its unpack. The probe
+// therefore only accepts a pack under the same HOME the smoke child receives.
+// It is read-only: a missing pack is reported, never downloaded.
+func androidAPKSimPack(getenv func(string) string, cliVersion string) (string, error) {
+	if strings.TrimSpace(cliVersion) == "" {
+		return "", fmt.Errorf("Android CLI 版本未知，无法定位 apksim 组件包")
+	}
+	home := strings.TrimSpace(getenv("HOME"))
+	if home == "" {
+		if resolved, err := os.UserHomeDir(); err == nil {
+			home = resolved
+		}
+	}
+	if home == "" {
+		return "", fmt.Errorf("无法确定用户主目录，找不到 apksim 组件包")
+	}
+	pack := filepath.Join(home, ".android", "cli", "packs", cliVersion, "apksim")
+	info, err := os.Stat(filepath.Join(pack, "bin"))
+	if err != nil || !info.IsDir() {
+		return "", fmt.Errorf("apksim 组件包未预热（缺少 %s）；Hive 不会下载它", pack)
+	}
+	return pack, nil
+}
+
+// probeAndroidAPKSim derives apksim availability from the Android CLI probe and
+// the provisioned pack. It never executes the launcher or the smoke runner.
+func probeAndroidAPKSim(probe androidCLIProbe, getenv func(string) string) androidAPKSimProbe {
+	var result androidAPKSimProbe
+	if !probe.Supported {
+		result.Problem = "Android CLI 不可用，apksim 也不可用"
+		return result
+	}
+	pack, err := androidAPKSimPack(getenv, probe.Version)
+	if err != nil {
+		result.Problem = err.Error()
+		return result
+	}
+	result.Available = true
+	result.PackPath = pack
+	result.Version = probe.Version
+	return result
+}
+
 // androidCLIBundle resolves the already-provisioned Android CLI binary.
 //
 // The `android` command on PATH is a self-updating launcher: on a fresh user home
@@ -405,6 +465,7 @@ type androidDoctorReport struct {
 	Keytool      androidToolReport `json:"keytool"`
 	Apksigner    androidToolReport `json:"apksigner"`
 	ApkAnalyzer  androidToolReport `json:"apkanalyzer"`
+	APKSim       androidToolReport `json:"apksim"`
 	Capabilities map[string]bool   `json:"capabilities"`
 	Missing      []string          `json:"missing"`
 }
@@ -420,6 +481,7 @@ func doctorAndroidReport(ctx context.Context, getenv func(string) string) androi
 		Keytool:     doctorTool(ctx, sdkPaths, "keytool", nil, "key generation", []string{"-version"}),
 		Apksigner:   doctorTool(ctx, sdkPaths, "apksigner", apksignerSubdirs, "apk signing", []string{"--version"}),
 		ApkAnalyzer: doctorTool(ctx, sdkPaths, "apkanalyzer", aknAnalyzerSubdirs, "apk metadata", nil),
+		APKSim:      doctorAndroidAPKSim(probe, getenv),
 	}
 	if probe.Supported && probe.Path != "" && probe.Path != probe.Launcher {
 		// The launcher on PATH is not executed: Hive runs the provisioned CLI
@@ -437,6 +499,7 @@ func doctorAndroidReport(ctx context.Context, getenv func(string) string) androi
 		"createKey":      report.Keytool.Available,
 		"signApk":        report.Apksigner.Available && report.Keytool.Available && (report.AndroidCLI.Available || report.ApkAnalyzer.Available),
 		"verifyApk":      report.Apksigner.Available,
+		"smokeApk":       report.APKSim.Available,
 	}
 	missing := make([]string, 0, 4)
 	if !report.Keytool.Available {
@@ -453,6 +516,22 @@ func doctorAndroidReport(ctx context.Context, getenv func(string) string) androi
 	}
 	report.Capabilities = capabilities
 	report.Missing = missing
+	return report
+}
+
+// doctorAndroidAPKSim reports apksim availability for `hive service doctor
+// android`. It never downloads the pack; it only inspects the CLI version
+// directory the CLI writes when it unpacks.
+func doctorAndroidAPKSim(probe androidCLIProbe, getenv func(string) string) androidToolReport {
+	report := androidToolReport{Name: "apksim", Role: "run smoke"}
+	apkSim := probeAndroidAPKSim(probe, getenv)
+	if apkSim.Available {
+		report.Available = true
+		report.Path = apkSim.PackPath
+		return report
+	}
+	report.Problem = apkSim.Problem
+	report.Fix = "手动运行一次 `" + androidAPKSimEnv + "=1 android apksim -- --version` 预热组件包（Hive 不会自动下载）"
 	return report
 }
 

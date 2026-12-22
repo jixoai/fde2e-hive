@@ -41,6 +41,7 @@ type localServiceDefinition struct {
 	AndroidLineageRootID      string                      `json:"androidLineageRootId,omitempty"`
 	AndroidLineageKeyIDs      []string                    `json:"androidLineageKeyIds,omitempty"`
 	AndroidPackageID          string                      `json:"androidPackageId,omitempty"`
+	AndroidSmokeAPK           bool                        `json:"androidSmokeApk,omitempty"`
 	SigningKeyRotationPending bool                        `json:"signingKeyRotationPending,omitempty"`
 	PendingPreviousBinding    *localServiceSigningBinding `json:"pendingPreviousBinding,omitempty"`
 	Command                   []string                    `json:"command,omitempty"`
@@ -332,6 +333,7 @@ func newServiceCommand(a *App) *cobra.Command {
 
 func newServiceAddCommand(a *App) *cobra.Command {
 	var group, deviceID, preset, signingKeyID, androidPackageID string
+	var smokeAPK bool
 	var allowed []string
 	command := &cobra.Command{
 		Use:   "add <name> [local-command]",
@@ -389,6 +391,21 @@ func newServiceAddCommand(a *App) *cobra.Command {
 			}
 			if preset != "android-sign" && androidPackageID != "" {
 				return newUsageError("--package-id 只适用于 android-sign 预设")
+			}
+			if smokeAPK {
+				if preset != "android-sign" {
+					return newUsageError("--smoke-apksim 只适用于 android-sign 预设")
+				}
+				// Refuse to register a smoke run that cannot possibly succeed, so
+				// every signing job is not doomed by a missing pack or platform.
+				if !androidSmokeSupportedPlatform(runtimeGOOS(), runtimeGOARCH()) {
+					return newUsageError("--smoke-apksim 仅支持 macOS arm64 与 Linux amd64")
+				}
+				probe := probeAndroidCLI(cmd.Context(), androidSDKPaths(a.env), a.env)
+				if apkSim := probeAndroidAPKSim(probe, a.env); !apkSim.Available {
+					return newUsageError("--smoke-apksim 需要已预热的 apksim 组件包：" + apkSim.Problem +
+						"；请先手动执行一次 `" + androidAPKSimEnv + "=1 android apksim -- --version`")
+				}
 			}
 			if len(allowed) > 64 {
 				return newUsageError("--allow-device 最多可重复 64 次")
@@ -456,7 +473,8 @@ func newServiceAddCommand(a *App) *cobra.Command {
 			}
 			definition := localServiceDefinition{
 				ID: id, Name: name, Group: group, Preset: preset, DeviceID: device.ID,
-				SigningKeyID: strings.TrimSpace(signingKeyID), AndroidPackageID: androidPackageID, Command: argv,
+				SigningKeyID: strings.TrimSpace(signingKeyID), AndroidPackageID: androidPackageID,
+				AndroidSmokeAPK: smokeAPK, Command: argv,
 				WorkingDirectory: workingDirectory, Origin: auth.Resolved.Origin,
 			}
 			err = writePrivateJSON(servicePath, definition)
@@ -468,11 +486,15 @@ func newServiceAddCommand(a *App) *cobra.Command {
 			}
 			result := map[string]any{"service": service, "localCommandStored": true}
 			return a.renderValue(auth.Resolved, result, "table", func() error {
-				return writeDetailTable(a.Out, [][2]string{
+				rows := [][2]string{
 					{"ID", id}, {"NAME", name}, {"GROUP", group}, {"PRESET", preset},
 					{"PROVIDER DEVICE", device.ID}, {"LOCAL EXECUTION CONFIG", "stored locally (0600)"},
 					{"LOCAL DEFINITION", servicePath},
-				})
+				}
+				if smokeAPK {
+					rows = append(rows, [2]string{"APKSIM SMOKE", "每次签名发布前运行（失败不发布）"})
+				}
+				return writeDetailTable(a.Out, rows)
 			})
 		},
 	}
@@ -481,6 +503,7 @@ func newServiceAddCommand(a *App) *cobra.Command {
 	command.Flags().StringVar(&preset, "preset", "command", "服务预设：command|android-sign|apple-sign|apple-notarize")
 	command.Flags().StringVar(&signingKeyID, "key-id", "", "签名预设引用的本地服务密钥 UUID")
 	command.Flags().StringVar(&androidPackageID, "package-id", "", "Android 应用包名；android-sign 预设必填")
+	command.Flags().BoolVar(&smokeAPK, "smoke-apksim", false, "android-sign 发布前用 apksim 跑一次产物冒烟（需已预热组件包）")
 	command.Flags().StringArrayVar(&allowed, "allow-device", nil, "可调用设备 ID；必填，可重复")
 	return command
 }

@@ -51,6 +51,8 @@ type androidSigningBundle struct {
 	LineageSignerKeystorePath  string
 	LineageSignerPasswordPath  string
 	LineageSignerAlias         string
+	// SmokeAPK asks for an apksim run before the signed artifact is published.
+	SmokeAPK bool
 }
 
 // createAndroidSigningBundle creates a local PKCS#12 keystore on first use.
@@ -271,6 +273,14 @@ func signAndroidArtifact(ctx context.Context, inputPath, outputPath string, bund
 	if bundle.LineagePath != "" {
 		if err := verifyAndroidSigningLineage(ctx, bundle.LineagePath, tempOutput); err != nil {
 			return fmt.Errorf("apksigner output did not preserve the registered signing lineage")
+		}
+	}
+	// The optional apksim smoke run proves the signed artifact installs and
+	// starts. It runs after signature verification and before the atomic
+	// install, so a failed smoke run never publishes the artifact.
+	if bundle.SmokeAPK {
+		if err := runAndroidSmoke(ctx, tempOutput); err != nil {
+			return err
 		}
 	}
 	return installSigningOutput(tempOutput, outputPath)

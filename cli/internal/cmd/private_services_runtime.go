@@ -1998,6 +1998,7 @@ func readLocalServiceDefinitionWithOptions(app *App, auth *authContext, id strin
 			return nil, fmt.Errorf("Android lineage 文件缺少根密钥 ID 或历史 key ID")
 		}
 		bundle.ExpectedPackageID = definition.AndroidPackageID
+		bundle.SmokeAPK = definition.AndroidSmokeAPK
 		activeKey, activeKeyErr := readLocalSigningKey(app, auth.Resolved.Profile, definition.SigningKeyID)
 		if activeKeyErr != nil || activeKey.Kind != "android" || !signingFingerprintPattern.MatchString(activeKey.Fingerprint) {
 			return nil, fmt.Errorf("本地 Android 活动签名密钥指纹无效")
