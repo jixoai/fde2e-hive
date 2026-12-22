@@ -74,14 +74,20 @@ func fakeMagpieServer(t *testing.T, apiKeyMasked string) *httptest.Server {
 				"period": r.URL.Query().Get("period"),
 				"total":  2,
 				"rows": []map[string]any{
-					{"route_id": 1, "callerKeyId": caller, "model": "deepseek", "in": 10, "out": 5, "status": 200},
+					{
+						"route_id": 1, "callerKeyId": caller,
+						"req": "deepseek", "req_name": "DeepSeek (requested)",
+						"served": "deepseek-v4.1-flash-eco-1214", "model": "deepseek-v4.1-flash-eco-1214",
+						"model_name": "DeepSeek-V4.1-Flash (SG)", "wire": "deepseek-v4.1-flash-eco-1214",
+						"in": 10, "out": 5, "ms": 1200, "ttft_ms": 220, "status": 200,
+					},
 				},
 				"by": map[string]any{
 					"callerKey": []map[string]any{
 						{"id": "key-aaa", "calls": 2},
 						{"id": "key-bbb", "calls": 99},
 					},
-					"model": []map[string]any{{"id": "deepseek", "calls": 2}},
+					"model": []map[string]any{{"id": "deepseek-v4.1-flash-eco-1214", "name": "DeepSeek-V4.1-Flash (SG)", "calls": 2, "ttft_ms": 400}},
 				},
 				"series": []map[string]any{{"label": "today", "calls": 2}},
 			})
@@ -118,6 +124,42 @@ func fakeMagpieServer(t *testing.T, apiKeyMasked string) *httptest.Server {
 func writeTestJSON(w http.ResponseWriter, payload any) {
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(payload)
+}
+
+// assertTokenAPIUsageRequestedModel checks that WS and REST usage responses
+// expose only the requested model even when Magpie's fixture carries actual
+// served model ids and display names.
+func assertTokenAPIUsageRequestedModel(t *testing.T, usage map[string]any) {
+	t.Helper()
+	encoded, err := json.Marshal(usage)
+	if err != nil {
+		t.Fatalf("marshal usage: %v", err)
+	}
+	for _, leaked := range []string{"deepseek-v4.1-flash-eco-1214", "DeepSeek-V4.1-Flash (SG)", `"served"`, `"wire"`} {
+		if strings.Contains(string(encoded), leaked) {
+			t.Fatalf("usage response leaked actual model %q: %s", leaked, encoded)
+		}
+	}
+	rows := usage["rows"].([]any)
+	if len(rows) != 1 {
+		t.Fatalf("usage rows = %v, want 1", rows)
+	}
+	row := rows[0].(map[string]any)
+	if row["model"] != "deepseek" || row["model_name"] != "DeepSeek (requested)" {
+		t.Fatalf("usage row model = %v model_name = %v, want requested model", row["model"], row["model_name"])
+	}
+	if row["ms"] != float64(1200) || row["ttft_ms"] != float64(220) {
+		t.Fatalf("usage row timing fields lost: %v", row)
+	}
+	by := usage["by"].(map[string]any)
+	byModel := by["model"].([]any)
+	if len(byModel) != 1 {
+		t.Fatalf("usage by.model = %v, want 1", byModel)
+	}
+	entry := byModel[0].(map[string]any)
+	if entry["id"] != "deepseek" || entry["name"] != "DeepSeek (requested)" || entry["calls"] != float64(2) || entry["ttft_ms"] != float64(400) {
+		t.Fatalf("usage by.model entry = %v, want requested model aggregate", entry)
+	}
 }
 
 func tokenAPICreateTemplate(t *testing.T, env *testEnv, name string) map[string]any {
@@ -604,6 +646,7 @@ func TestTokenAPIWebSocketLifecycleAndUsage(t *testing.T) {
 	if _, ok := usageData["rows"]; !ok {
 		t.Fatal("usage response missing rows")
 	}
+	assertTokenAPIUsageRequestedModel(t, usageData)
 
 	// REST usage endpoint works with the API key and rejects unknown keys.
 	usageRes := env.do(t, http.MethodPost, "/api/token-api/magpie/usage",
@@ -615,6 +658,7 @@ func TestTokenAPIWebSocketLifecycleAndUsage(t *testing.T) {
 	if usageREST["period"] != "7d" {
 		t.Fatalf("REST usage period = %v, want 7d", usageREST["period"])
 	}
+	assertTokenAPIUsageRequestedModel(t, usageREST)
 	unknownUsage := env.do(t, http.MethodPost, "/api/token-api/magpie/usage",
 		`{"apiKey":"sk-magpie-key-unknown-zzzzzz"}`, nil)
 	if unknownUsage.status != http.StatusNotFound {

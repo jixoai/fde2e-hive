@@ -315,6 +315,9 @@ func (c *Client) Usage(ctx context.Context, apiKey string, params url.Values) (m
 	if err := scopeUsageResponse(result, callerKeyID); err != nil {
 		return nil, err
 	}
+	if err := transformUsageModels(result); err != nil {
+		return nil, err
+	}
 	return result, nil
 }
 
