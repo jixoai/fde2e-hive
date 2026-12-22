@@ -908,6 +908,16 @@ describe("Token API /apps/token-api", () => {
     const bodyInput = within(dialog).getByLabelText("模板内容（JSON）");
     expect(bodyInput).toHaveValue(DEFAULT_TEMPLATE_BODY);
     expect(within(dialog).getByText("{{apiKey}}")).toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: "FDE2E 默认线路" })).toHaveAttribute("aria-pressed", "true");
+    expect(within(dialog).getByRole("button", { name: "Magpie 旧线路" })).toBeInTheDocument();
+    expect(DEFAULT_TEMPLATE_BODY).toContain("fde2e.aiweb.xin");
+    expect(DEFAULT_TEMPLATE_BODY).toContain("154.81.12.236:28444");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Magpie 旧线路" }));
+    expect((bodyInput as HTMLTextAreaElement).value).toContain("magpie.aiweb.xin:443");
+    expect((bodyInput as HTMLTextAreaElement).value).toContain('"serverName": "magpie.aiweb.xin"');
+    expect(within(dialog).getByRole("button", { name: "Magpie 旧线路" })).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(within(dialog).getByRole("button", { name: "FDE2E 默认线路" }));
+    expect(bodyInput).toHaveValue(DEFAULT_TEMPLATE_BODY);
     const labelInput = within(dialog).getByLabelText("apiKey 展示名");
     expect(labelInput).toHaveValue("apiKey");
     const secretSwitch = within(dialog).getByRole("switch", { name: "apiKey 敏感字段" });

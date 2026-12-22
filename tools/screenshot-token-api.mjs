@@ -80,9 +80,9 @@ const TEMPLATES = [
   {
     id: "t-1",
     accountId: "u-self",
-    name: "Magpie 线路",
-    description: "Magpie 默认线路配置",
-    body: '{"listen":"127.0.0.1:18899","apiKey":"{{apiKey}}","injectHeaders":{"Authorization":"Bearer {{apiKey}}"},"routes":[{"id":"magpie","kind":"direct","server":"magpie.aiweb.xin:28444","serverName":"magpie.aiweb.xin"}]}',
+    name: "FDE2E 默认线路",
+    description: "FDE2E 默认双线路配置",
+    body: '{"listen":"127.0.0.1:18899","apiKey":"{{apiKey}}","injectHeaders":{"Authorization":"Bearer {{apiKey}}"},"routes":[{"id":"fde2e-ip-direct","kind":"direct","server":"154.81.12.236:28444","serverName":"fde2e.aiweb.xin"},{"id":"fde2e-service-direct","kind":"service","server":"fde2e.aiweb.xin:443","serverName":"fde2e.aiweb.xin"}]}',
     params: [
       { key: "apiKey", label: "API Key", secret: true, placeholder: "输入 Magpie API Key" },
     ],

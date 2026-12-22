@@ -12,8 +12,33 @@ const TEMPLATE_PARAM_PATTERN = /\{\{\s*([A-Za-z_][A-Za-z0-9_.-]*)\s*\}\}/g;
 /** 与后端 tokenAPIDefaultSecretRegex 一致：凭据类参数名默认按敏感字段处理。 */
 const DEFAULT_SECRET_PATTERN = /key|secret|token|password/i;
 
-/** 新建模板时预填的示例内容（含 {{apiKey}} 占位符）。 */
-export const DEFAULT_TEMPLATE_BODY = `{
+/** FDE2E 默认双线路模板（新建模板时默认预填）：IP 直连 154.81.12.236:28444 + fde2e.aiweb.xin 服务直连兜底。 */
+export const FDE2E_DEFAULT_TEMPLATE_BODY = `{
+  "listen": "127.0.0.1:18899",
+  "apiKey": "{{apiKey}}",
+  "injectHeaders": {
+    "X-API-Key": "{{apiKey}}"
+  },
+  "routes": [
+    {
+      "id": "fde2e-ip-direct",
+      "server": "154.81.12.236:28444",
+      "serverName": "fde2e.aiweb.xin",
+      "kind": "direct",
+      "enabled": true
+    },
+    {
+      "id": "fde2e-service-direct",
+      "server": "fde2e.aiweb.xin:443",
+      "serverName": "fde2e.aiweb.xin",
+      "kind": "service",
+      "enabled": true
+    }
+  ]
+}`;
+
+/** Magpie 旧双线路模板（保留为可选预设）：magpie.aiweb.xin 直连与服务直连。 */
+export const MAGPIE_TEMPLATE_BODY = `{
   "listen": "127.0.0.1:18899",
   "apiKey": "{{apiKey}}",
   "injectHeaders": {
@@ -36,6 +61,32 @@ export const DEFAULT_TEMPLATE_BODY = `{
     }
   ]
 }`;
+
+/** 新建模板时预填的默认内容（FDE2E 双线路）。 */
+export const DEFAULT_TEMPLATE_BODY = FDE2E_DEFAULT_TEMPLATE_BODY;
+
+export type TokenApiTemplatePreset = {
+  id: "fde2e" | "magpie";
+  name: string;
+  description: string;
+  body: string;
+};
+
+/** 新建模板可选的预填预设：默认 FDE2E，保留旧 Magpie 线路。 */
+export const TEMPLATE_PRESETS: readonly TokenApiTemplatePreset[] = [
+  {
+    id: "fde2e",
+    name: "FDE2E 默认线路",
+    description: "FDE2E 双线路：IP 直连 154.81.12.236:28444 + fde2e.aiweb.xin:443 兜底",
+    body: FDE2E_DEFAULT_TEMPLATE_BODY,
+  },
+  {
+    id: "magpie",
+    name: "Magpie 旧线路",
+    description: "Magpie 双线路：magpie.aiweb.xin 直连与服务直连（旧模板保留）",
+    body: MAGPIE_TEMPLATE_BODY,
+  },
+];
 
 export type TemplateParamMeta = {
   label: string;

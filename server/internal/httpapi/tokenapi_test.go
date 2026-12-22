@@ -988,11 +988,17 @@ func TestTokenAPITemplateAcceptsServiceDirectRoute(t *testing.T) {
 	seedAccount(t, pool, accountSeed{Username: username, Password: password})
 	loginOK(t, env, username, password)
 
-	body := `{"listen":"127.0.0.1:18899","apiKey":"sk-test","routes":[{"id":"ip-direct","server":"154.81.12.236:28444","serverName":"magpie.aiweb.xin","kind":"direct","enabled":true},{"id":"service-direct","server":"magpie.aiweb.xin:443","serverName":"magpie.aiweb.xin","kind":"service","enabled":true}]}`
+	body := `{"listen":"127.0.0.1:18899","apiKey":"sk-test","routes":[{"id":"fde2e-ip-direct","server":"154.81.12.236:28444","serverName":"fde2e.aiweb.xin","kind":"direct","enabled":true},{"id":"fde2e-service-direct","server":"fde2e.aiweb.xin:443","serverName":"fde2e.aiweb.xin","kind":"service","enabled":true}]}`
 	res := env.do(t, http.MethodPost, "/api/token-api/templates",
-		`{"name":"双线路模板","body":`+mustJSONString(body)+`}`, nil)
+		`{"name":"FDE2E 双线路模板","body":`+mustJSONString(body)+`}`, nil)
 	if res.status != http.StatusCreated {
 		t.Fatalf("service route template status = %d body %s", res.status, res.body)
+	}
+	legacy := `{"listen":"127.0.0.1:18899","apiKey":"sk-test","routes":[{"id":"ip-direct","server":"154.81.12.236:28444","serverName":"magpie.aiweb.xin","kind":"direct","enabled":true},{"id":"service-direct","server":"magpie.aiweb.xin:443","serverName":"magpie.aiweb.xin","kind":"service","enabled":true}]}`
+	legacyRes := env.do(t, http.MethodPost, "/api/token-api/templates",
+		`{"name":"Magpie 旧线路","body":`+mustJSONString(legacy)+`}`, nil)
+	if legacyRes.status != http.StatusCreated {
+		t.Fatalf("legacy magpie route template status = %d body %s", legacyRes.status, legacyRes.body)
 	}
 	bad := `{"routes":[{"id":"x","server":"magpie.aiweb.xin:443","kind":"edge"}]}`
 	if res := env.do(t, http.MethodPost, "/api/token-api/templates",

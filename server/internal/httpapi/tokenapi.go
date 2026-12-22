@@ -704,7 +704,7 @@ func tokenAPIValidateTemplateBody(raw string) (string, []string, *apierr.Error) 
 		}
 		host, port, splitErr := net.SplitHostPort(strings.TrimSpace(server))
 		if splitErr != nil || strings.TrimSpace(host) == "" {
-			return "", nil, tokenAPIValidation("线路 server 必须是 host:port（如 magpie.aiweb.xin:28444）", loc+".server")
+			return "", nil, tokenAPIValidation("线路 server 必须是 host:port（如 fde2e.aiweb.xin:443）", loc+".server")
 		}
 		if portNum, convErr := strconv.Atoi(port); convErr != nil || portNum < 1 || portNum > 65535 {
 			return "", nil, tokenAPIValidation("线路 server 端口必须是 1–65535 的数字", loc+".server")

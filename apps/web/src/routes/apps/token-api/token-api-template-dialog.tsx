@@ -28,6 +28,7 @@ import {
   defaultParamMeta,
   detectTemplateParamKeys,
   initialParamMeta,
+  TEMPLATE_PRESETS,
   type TemplateParamMeta,
 } from "./token-api-model";
 
@@ -49,6 +50,7 @@ export function TokenApiTemplateDialog({
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [body, setBody] = useState(DEFAULT_TEMPLATE_BODY);
+  const [presetId, setPresetId] = useState<string>("fde2e");
   const [meta, setMeta] = useState<Record<string, TemplateParamMeta>>({});
   const [errors, setErrors] = useState<Partial<Record<TemplateFormField, string>>>({});
   const [serverError, setServerError] = useState<string | null>(null);
@@ -61,6 +63,7 @@ export function TokenApiTemplateDialog({
     setName(template?.name ?? "");
     setDescription(template?.description ?? "");
     setBody(initialBody);
+    setPresetId("fde2e");
     setMeta(initialParamMeta(detectTemplateParamKeys(initialBody), template?.params ?? []));
     setErrors({});
     setServerError(null);
@@ -182,7 +185,7 @@ export function TokenApiTemplateDialog({
                 id="token-api-template-name"
                 value={name}
                 maxLength={64}
-                placeholder="例如：Magpie 默认线路"
+                placeholder="例如：FDE2E 默认线路"
                 aria-invalid={errors.name ? true : undefined}
                 onChange={(event) => setName(event.target.value)}
               />
@@ -206,6 +209,37 @@ export function TokenApiTemplateDialog({
               {errors.description ? <FieldError>{errors.description}</FieldError> : null}
             </Field>
           </div>
+
+          {!editing ? (
+            <Field>
+              <FieldLabel>模板预设</FieldLabel>
+              <div className="flex flex-wrap gap-2" role="group" aria-label="模板预设">
+                {TEMPLATE_PRESETS.map((preset) => {
+                  const active = presetId === preset.id;
+                  return (
+                    <Button
+                      key={preset.id}
+                      type="button"
+                      size="sm"
+                      variant={active ? "default" : "outline"}
+                      aria-pressed={active}
+                      title={preset.description}
+                      onClick={() => {
+                        setPresetId(preset.id);
+                        setBody(preset.body);
+                        setMeta(initialParamMeta(detectTemplateParamKeys(preset.body)));
+                      }}
+                    >
+                      {preset.name}
+                    </Button>
+                  );
+                })}
+              </div>
+              <FieldDescription>
+                {TEMPLATE_PRESETS.find((preset) => preset.id === presetId)?.description ?? "选择预填的线路模板，仍可继续编辑 JSON。"}
+              </FieldDescription>
+            </Field>
+          ) : null}
 
           <Field data-invalid={errors.body ? true : undefined}>
             <FieldLabel htmlFor="token-api-template-body">模板内容（JSON）</FieldLabel>

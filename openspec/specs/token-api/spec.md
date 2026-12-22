@@ -13,12 +13,15 @@ MUST 自动识别 body 中全部 `{{name}}` 占位符并形成参数字段列表
 目标；替换后 MUST 不存在未解析占位符。模板 `routes[*].kind` MUST 仅允许空、
 `direct`/`proxy`/`relay`/`service`；`service` 表示经服务方 HTTPS（ALPN HTTP/1.1）直连
 线路，作为 IP 直连等主线路不可用时的兜底（仅当所有非 service 线路均不可用时选用）。
-默认模板 MUST 提供双线路：`ip-direct`（`154.81.12.236:28444`，`kind:"direct"`，
-`serverName:"magpie.aiweb.xin"`）与 `service-direct`（`magpie.aiweb.xin:443`，
-`kind:"service"`，`serverName:"magpie.aiweb.xin"`）。
+默认模板 MUST 提供 FDE2E 双线路：`fde2e-ip-direct`（`154.81.12.236:28444`，
+`kind:"direct"`，`serverName:"fde2e.aiweb.xin"`）与 `fde2e-service-direct`
+（`fde2e.aiweb.xin:443`，`kind:"service"`，`serverName:"fde2e.aiweb.xin"`）；同时 MUST
+保留 Magpie 旧双线路预设（`ip-direct` `154.81.12.236:28444`/`serverName:"magpie.aiweb.xin"`
+与 `service-direct` `magpie.aiweb.xin:443`/`serverName:"magpie.aiweb.xin"`）供选择创建，
+默认新建模板预填 FDE2E 预设。
 
 #### Scenario: 自动识别参数字段
-- GIVEN 管理员提交 body 含 `"apiKey": "{{apiKey}}"` 与 `"server": "magpie.aiweb.xin:28444"`
+- GIVEN 管理员提交 body 含 `"apiKey": "{{apiKey}}"` 与 `"server": "fde2e.aiweb.xin:443"`
 - WHEN 保存模板
 - THEN 响应 params 包含 `apiKey` 字段（默认 secret=true），不包含 `server`。
 
@@ -43,8 +46,10 @@ MUST 自动识别 body 中全部 `{{name}}` 占位符并形成参数字段列表
 - GIVEN 管理员提交含 `kind:"service"` 线路的模板或打开默认模板
 - WHEN 保存模板 / 解析配置
 - THEN `service` kind 通过校验（其它未支持 kind 返回 400），默认模板同时包含
-  `ip-direct`（154.81.12.236:28444）与 `service-direct`（magpie.aiweb.xin:443）；客户端内核
-  优先使用主线路，所有主线路失败时回退到 service 直连线路。
+  `fde2e-ip-direct`（154.81.12.236:28444，serverName fde2e.aiweb.xin）与
+  `fde2e-service-direct`（fde2e.aiweb.xin:443）；另有保留的 Magpie 旧预设（`ip-direct`
+  154.81.12.236:28444 + `service-direct` magpie.aiweb.xin:443）。客户端内核优先使用主线路，
+  所有主线路失败时回退到 service 直连线路。
 
 ### Requirement: 授权码与设备席位
 
