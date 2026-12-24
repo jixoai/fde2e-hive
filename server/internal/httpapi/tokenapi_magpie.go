@@ -125,7 +125,7 @@ func (a *api) tokenAPIMagpieMeHandler(ctx context.Context, in *tokenAPIMagpieMeI
 	if clientErr != nil {
 		return nil, clientErr
 	}
-	if client == nil || !client.Configured() {
+	if client == nil {
 		return nil, apierr.New(http.StatusServiceUnavailable, apierr.CodeAppNotConfigured,
 			"Magpie 服务查询尚未配置").
 			WithHint("模板 server.url 与全局 MAGPIE_WEB_URL 均未配置").
