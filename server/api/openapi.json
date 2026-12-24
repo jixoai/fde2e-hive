@@ -7557,7 +7557,7 @@
         "additionalProperties": false,
         "properties": {
           "body": {
-            "description": "模板 JSON 文本（routes/listen/injectHeaders/apiKey 等，可用 {{param}} 占位）",
+            "description": "模板 JSON 文本（client 段 routes/listen/injectHeaders/apiKey 下发客户端；server 段 url/webKey/apiKey 仅服务端使用；可用 {{param}} 占位）",
             "type": "string"
           },
           "description": {
@@ -7593,7 +7593,7 @@
             "type": "string"
           },
           "body": {
-            "description": "模板 JSON 文本（含 {{param}} 占位符）",
+            "description": "模板 JSON 文本（client/server 两段，含 {{param}} 占位符）",
             "type": "string"
           },
           "createdAt": {

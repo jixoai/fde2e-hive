@@ -12,54 +12,68 @@ const TEMPLATE_PARAM_PATTERN = /\{\{\s*([A-Za-z_][A-Za-z0-9_.-]*)\s*\}\}/g;
 /** 与后端 tokenAPIDefaultSecretRegex 一致：凭据类参数名默认按敏感字段处理。 */
 const DEFAULT_SECRET_PATTERN = /key|secret|token|password/i;
 
-/** FDE2E 默认双线路模板（新建模板时默认预填）：IP 直连 154.81.12.236:28444 + fde2e.aiweb.xin 服务直连兜底。 */
+/** FDE2E 默认双线路模板（新建模板时默认预填）：客户端双线路 + 服务端 Magpie 查询配置。 */
 export const FDE2E_DEFAULT_TEMPLATE_BODY = `{
-  "listen": "127.0.0.1:18899",
-  "apiKey": "{{apiKey}}",
-  "injectHeaders": {
-    "X-API-Key": "{{apiKey}}"
-  },
-  "routes": [
-    {
-      "id": "fde2e-ip-direct",
-      "server": "154.81.12.236:28444",
-      "serverName": "fde2e.aiweb.xin",
-      "kind": "direct",
-      "enabled": true
+  "client": {
+    "listen": "127.0.0.1:18899",
+    "apiKey": "{{apiKey}}",
+    "injectHeaders": {
+      "X-API-Key": "{{apiKey}}"
     },
-    {
-      "id": "fde2e-service-direct",
-      "server": "fde2e.aiweb.xin:443",
-      "serverName": "fde2e.aiweb.xin",
-      "kind": "service",
-      "enabled": true
-    }
-  ]
+    "routes": [
+      {
+        "id": "fde2e-ip-direct",
+        "server": "154.81.12.236:28444",
+        "serverName": "fde2e.aiweb.xin",
+        "kind": "direct",
+        "enabled": true
+      },
+      {
+        "id": "fde2e-service-direct",
+        "server": "fde2e.aiweb.xin:443",
+        "serverName": "fde2e.aiweb.xin",
+        "kind": "service",
+        "enabled": true
+      }
+    ]
+  },
+  "server": {
+    "url": "https://fde2e.aiweb.xin",
+    "webKey": "{{MAGPIE_WEB_KEY}}",
+    "apiKey": "{{apiKey}}"
+  }
 }`;
 
-/** Magpie 旧双线路模板（保留为可选预设）：magpie.aiweb.xin 直连与服务直连。 */
+/** Magpie 旧双线路模板（保留为可选预设）：magpie.aiweb.xin 客户端线路 + 服务端 Magpie 查询配置。 */
 export const MAGPIE_TEMPLATE_BODY = `{
-  "listen": "127.0.0.1:18899",
-  "apiKey": "{{apiKey}}",
-  "injectHeaders": {
-    "X-API-Key": "{{apiKey}}"
-  },
-  "routes": [
-    {
-      "id": "ip-direct",
-      "server": "154.81.12.236:28444",
-      "serverName": "magpie.aiweb.xin",
-      "kind": "direct",
-      "enabled": true
+  "client": {
+    "listen": "127.0.0.1:18899",
+    "apiKey": "{{apiKey}}",
+    "injectHeaders": {
+      "X-API-Key": "{{apiKey}}"
     },
-    {
-      "id": "service-direct",
-      "server": "magpie.aiweb.xin:443",
-      "serverName": "magpie.aiweb.xin",
-      "kind": "service",
-      "enabled": true
-    }
-  ]
+    "routes": [
+      {
+        "id": "ip-direct",
+        "server": "154.81.12.236:28444",
+        "serverName": "magpie.aiweb.xin",
+        "kind": "direct",
+        "enabled": true
+      },
+      {
+        "id": "service-direct",
+        "server": "magpie.aiweb.xin:443",
+        "serverName": "magpie.aiweb.xin",
+        "kind": "service",
+        "enabled": true
+      }
+    ]
+  },
+  "server": {
+    "url": "https://magpie.aiweb.xin",
+    "webKey": "{{MAGPIE_WEB_KEY}}",
+    "apiKey": "{{apiKey}}"
+  }
 }`;
 
 /** 新建模板时预填的默认内容（FDE2E 双线路）。 */
@@ -77,13 +91,13 @@ export const TEMPLATE_PRESETS: readonly TokenApiTemplatePreset[] = [
   {
     id: "fde2e",
     name: "FDE2E 默认线路",
-    description: "FDE2E 双线路：IP 直连 154.81.12.236:28444 + fde2e.aiweb.xin:443 兜底",
+    description: "FDE2E 双线路：IP 直连 154.81.12.236:28444 + fde2e.aiweb.xin:443（按容量动态分担）；服务端查询走 fde2e.aiweb.xin",
     body: FDE2E_DEFAULT_TEMPLATE_BODY,
   },
   {
     id: "magpie",
     name: "Magpie 旧线路",
-    description: "Magpie 双线路：magpie.aiweb.xin 直连与服务直连（旧模板保留）",
+    description: "Magpie 双线路：magpie.aiweb.xin 直连与服务直连（按容量动态分担）；服务端查询走 magpie.aiweb.xin",
     body: MAGPIE_TEMPLATE_BODY,
   },
 ];

@@ -7,18 +7,24 @@ FDE2E Hive 的 Token API 应用服务：参数化配置模板与批量应用、�
 
 ### Requirement: 配置模板参数化
 
-Hive SHALL 提供账号级 Token API 配置模板 CRUD；模板 body MUST 为 JSON object，服务端
-MUST 自动识别 body 中全部 `{{name}}` 占位符并形成参数字段列表（含 label/secret 元数据）。
-应用模板到授权码或成员 access 时 MUST 要求每个参数字段非空，否则整体拒绝且不写入任何
-目标；替换后 MUST 不存在未解析占位符。模板 `routes[*].kind` MUST 仅允许空、
-`direct`/`proxy`/`relay`/`service`；`service` 表示经服务方 HTTPS（ALPN HTTP/1.1）直连
-线路，作为 IP 直连等主线路不可用时的兜底（仅当所有非 service 线路均不可用时选用）。
-默认模板 MUST 提供 FDE2E 双线路：`fde2e-ip-direct`（`154.81.12.236:28444`，
-`kind:"direct"`，`serverName:"fde2e.aiweb.xin"`）与 `fde2e-service-direct`
-（`fde2e.aiweb.xin:443`，`kind:"service"`，`serverName:"fde2e.aiweb.xin"`）；同时 MUST
-保留 Magpie 旧双线路预设（`ip-direct` `154.81.12.236:28444`/`serverName:"magpie.aiweb.xin"`
-与 `service-direct` `magpie.aiweb.xin:443`/`serverName:"magpie.aiweb.xin"`）供选择创建，
-默认新建模板预填 FDE2E 预设。
+Hive SHALL 提供账号级 Token API 配置模板 CRUD；模板 body MUST 为 JSON object，支持
+`client` 与 `server` 两段：`client` MUST 含非空 `routes` 数组并可含
+`listen/apiKey/injectHeaders`（仅此段解析渲染后下发给客户端 WebSocket）；`server` MUST
+含 `url`（Magpie Web 的 http/https origin）与 `webKey`（`{{MAGPIE_WEB_KEY}}`，密文存储），
+可含 `apiKey`（缺省继承 client.apiKey 或注入头）；`server` 段 MUST NOT 出现在任何客户端
+welcome/config 推送中。服务端 MUST 自动识别 body 中全部 `{{name}}` 占位符并形成参数字段
+列表（含 label/secret 元数据）。应用模板到授权码或成员 access 时 MUST 要求每个参数字段
+非空，否则整体拒绝且不写入任何目标；替换后 MUST 不存在未解析占位符。服务端用量/服务
+查询 MUST 按授权码解析出的模板 `server.url` 与 `server.webKey` 选择对应 Magpie Web 实例，
+不再仅依赖全局 `MAGPIE_WEB_URL`；旧扁平模板缺 `server` 段或未配置时 MAY fallback 全局
+`MAGPIE_WEB_URL/MAGPIE_WEB_KEY`。模板 `client.routes[*].kind` MUST 仅允许空、
+`direct`/`proxy`/`relay`/`service`；`service` 表示经服务方 HTTPS（ALPN HTTP/1.1）直连线路。
+默认模板 MUST 提供 FDE2E 双线路（`fde2e-ip-direct` `154.81.12.236:28444`，`kind:"direct"`，
+`serverName:"fde2e.aiweb.xin"`；`fde2e-service-direct` `fde2e.aiweb.xin:443`，`kind:"service"`，
+`serverName:"fde2e.aiweb.xin"`）并带 `server` 段（`url:"https://fde2e.aiweb.xin"`、
+`webKey:"{{MAGPIE_WEB_KEY}}"`、`apiKey:"{{apiKey}}"`）；同时 MUST 保留 Magpie 旧双线路预设
+（`ip-direct`/`service-direct` 指向 `magpie.aiweb.xin`，`server.url:"https://magpie.aiweb.xin"`）
+供选择创建，默认新建模板预填 FDE2E 预设。
 
 #### Scenario: 自动识别参数字段
 - GIVEN 管理员提交 body 含 `"apiKey": "{{apiKey}}"` 与 `"server": "fde2e.aiweb.xin:443"`
@@ -42,14 +48,20 @@ MUST 自动识别 body 中全部 `{{name}}` 占位符并形成参数字段列表
 - THEN 两者均绑定该模板，解析后的配置分别包含各自的 APIKEY；在线设备（含成员设备）收到
   `config` 推送。
 
-#### Scenario: 双线路模板与 service 兜底校验
+#### Scenario: 双线路模板与 service 直连校验
 - GIVEN 管理员提交含 `kind:"service"` 线路的模板或打开默认模板
 - WHEN 保存模板 / 解析配置
 - THEN `service` kind 通过校验（其它未支持 kind 返回 400），默认模板同时包含
   `fde2e-ip-direct`（154.81.12.236:28444，serverName fde2e.aiweb.xin）与
-  `fde2e-service-direct`（fde2e.aiweb.xin:443）；另有保留的 Magpie 旧预设（`ip-direct`
-  154.81.12.236:28444 + `service-direct` magpie.aiweb.xin:443）。客户端内核优先使用主线路，
-  所有主线路失败时回退到 service 直连线路。
+  `fde2e-service-direct`（fde2e.aiweb.xin:443）及 `server` 段（url fde2e.aiweb.xin，
+  webKey 占位符）；另有保留的 Magpie 旧预设（`ip-direct` 154.81.12.236:28444 +
+  `service-direct` magpie.aiweb.xin:443）。客户端内核将两条线路同池按容量动态分担。
+
+#### Scenario: 模板 server 段按码隔离查询 Magpie
+- GIVEN 授权码绑定拆分模板，server.url 指向 Magpie 实例 A，server.webKey 为 A 的 web key
+- WHEN 客户端发送 usage.query/usage.subscribe 或调用 REST 用量接口
+- THEN 服务端使用 A 的 url/webKey 登录并解析该码 apiKey 的 caller key，返回请求列表；
+  welcome/config 与任何客户端推送中都不出现 server 段、webKey 或 url；全局 MAGPIE_WEB_URL 不生效。
 
 ### Requirement: 授权码与设备席位
 
@@ -128,9 +140,9 @@ Hive SHALL 提供 `GET /api/token-api/ws` WebSocket；首帧 `hello` MUST 提交
 
 Hive SHALL 提供基于 API-KEY 的 Magpie 用量查询：`POST /api/token-api/magpie/usage`
 （Hive 认证）、WebSocket `usage.query`（单次查询）以及 WebSocket `usage.subscribe`
-（服务端驱动的推送订阅；`usage.unsubscribe` 取消，新订阅替换旧订阅）。服务端 MUST 用
-`MAGPIE_WEB_KEY` 登录 Magpie Web，解析 API-KEY 对应 caller key，代理
-`/api/usage/requests`；返回 JSON MUST 保持 Magpie 顶层结构一致，且 `callerKeys` /
+（服务端驱动的推送订阅；`usage.unsubscribe` 取消，新订阅替换旧订阅）。服务端 MUST 按授权码模板 `server.url` + `server.webKey` 登录对应 Magpie Web
+（旧模板/未配置时 fallback 全局 `MAGPIE_WEB_URL/MAGPIE_WEB_KEY`），解析 API-KEY 对应
+caller key，代理 `/api/usage/requests`；返回 JSON MUST 保持 Magpie 顶层结构一致，且 `callerKeys` /
 `by.callerKey` / `series[*].by.callerKey` 只包含该 API-KEY 自身，不泄露其它 key 的用量。
 周期值 MUST 规范化为 Magpie 原生 id：`24h` 映射为 `last:24h`（Magpie 对未识别的周期会
 静默回退 30d），并支持 `today/last:24h/7d/30d/all`。`usage.subscribe` 首帧立即返回

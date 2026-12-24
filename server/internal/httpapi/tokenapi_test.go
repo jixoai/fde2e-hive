@@ -1006,3 +1006,118 @@ func TestTokenAPITemplateAcceptsServiceDirectRoute(t *testing.T) {
 		t.Fatalf("unknown kind status = %d body %s, want 400", res.status, res.body)
 	}
 }
+
+// A split template sends only its client section to devices while the server
+// section drives per-code Magpie queries (url + webKey + apiKey).
+func TestTokenAPISplitTemplateClientServerIsolationAndUsage(t *testing.T) {
+	pool := requireDatabase(t)
+	magpieSrv := fakeMagpieServer(t, "sk-magpie-key-…aaaaaa")
+	magpieOther := fakeMagpieServer(t, "sk-magpie-key-…bbbbbb")
+	env := tokenAPIEnv(t, pool, func(c *httpapi.Config) {
+		// Global client deliberately points at the OTHER Magpie instance; the
+		// split template's server.url/webKey must win for bound codes.
+		c.Magpie = magpie.New(magpieOther.URL, "web-key")
+	})
+	suffix := randomSuffix(t)
+	username := "sp" + suffix
+	password := "token api split password 123"
+	seedAccount(t, pool, accountSeed{Username: username, Password: password})
+	loginOK(t, env, username, password)
+
+	body := `{
+		"client": {
+			"listen": "127.0.0.1:18899",
+			"apiKey": "{{apiKey}}",
+			"injectHeaders": {"X-API-Key": "{{apiKey}}"},
+			"routes": [{"id": "ip-direct", "server": "154.81.12.236:28444", "serverName": "fde2e.aiweb.xin", "kind": "direct", "enabled": true}]
+		},
+		"server": {"url": "` + magpieSrv.URL + `", "webKey": "{{MAGPIE_WEB_KEY}}", "apiKey": "{{apiKey}}"}
+	}`
+	res := env.do(t, http.MethodPost, "/api/token-api/templates",
+		`{"name":"拆分模板","body":`+mustJSONString(body)+`}`, nil)
+	if res.status != http.StatusCreated {
+		t.Fatalf("create split template status = %d body %s", res.status, res.body)
+	}
+	tpl := objectField(t, decode(t, res.body), "template")
+	params := arrayField(t, tpl, "params")
+	keys := map[string]bool{}
+	for _, raw := range params {
+		keys[raw.(map[string]any)["key"].(string)] = true
+	}
+	if !keys["apiKey"] || !keys["MAGPIE_WEB_KEY"] {
+		t.Fatalf("split template params = %v, want apiKey and MAGPIE_WEB_KEY", params)
+	}
+	tplID := stringField(t, tpl, "id")
+	code, plaintext := tokenAPICreateCode(t, env, "拆分授权码", 3)
+	codeID := stringField(t, code, "id")
+	if res := tokenAPIApply(t, env, tplID, []map[string]any{{
+		"codeId": codeID,
+		"params": map[string]string{"apiKey": "sk-magpie-key-aaa-aaaaaa", "MAGPIE_WEB_KEY": "web-key"},
+	}}); res.status != http.StatusOK {
+		t.Fatalf("apply split template status = %d body %s", res.status, res.body)
+	}
+
+	conn := wsDial(t, env)
+	wsHello(t, conn, plaintext, "split-device-0001", "split-secret-0001", "Split Mac", "macOS")
+	welcome := wsReadType(t, conn, "welcome")
+	cfg := welcome["data"].(map[string]any)["config"].(map[string]any)
+	if cfg["apiKey"] != "sk-magpie-key-aaa-aaaaaa" {
+		t.Fatalf("welcome client apiKey = %v", cfg["apiKey"])
+	}
+	if _, leaked := cfg["server"]; leaked {
+		t.Fatalf("welcome config leaked server section: %v", cfg)
+	}
+	if _, leaked := cfg["webKey"]; leaked {
+		t.Fatalf("welcome config leaked webKey: %v", cfg)
+	}
+	rawWelcome, _ := json.Marshal(welcome)
+	if strings.Contains(string(rawWelcome), "web-key") || strings.Contains(string(rawWelcome), magpieSrv.URL) {
+		t.Fatalf("welcome payload leaked server secrets: %s", rawWelcome)
+	}
+
+	// WS usage uses the template's server.url/webKey, not the global client.
+	wsSend(t, conn, map[string]any{"type": "usage.query", "id": "su1", "params": map[string]any{"period": "24h"}})
+	usage := wsReadType(t, conn, "usage.result")
+	if usage["id"] != "su1" {
+		t.Fatalf("split usage result = %v", usage)
+	}
+	if _, ok := usage["data"].(map[string]any)["rows"]; !ok {
+		t.Fatal("split usage response missing rows")
+	}
+	// REST usage also resolves the template-bound Magpie for this key.
+	rest := env.do(t, http.MethodPost, "/api/token-api/magpie/usage",
+		`{"apiKey":"sk-magpie-key-aaa-aaaaaa","period":"7d"}`, nil)
+	if rest.status != http.StatusOK {
+		t.Fatalf("split REST usage status = %d body %s", rest.status, rest.body)
+	}
+}
+
+func TestTokenAPITemplateSplitValidation(t *testing.T) {
+	pool := requireDatabase(t)
+	env := tokenAPIEnv(t, pool, nil)
+	suffix := randomSuffix(t)
+	username := "sv" + suffix
+	password := "token api split validation 123"
+	seedAccount(t, pool, accountSeed{Username: username, Password: password})
+	loginOK(t, env, username, password)
+
+	badBodies := []string{
+		`{"client":{"routes":[{"id":"r","server":"fde2e.aiweb.xin:443"}]},"server":{"webKey":"{{MAGPIE_WEB_KEY}}"}}`,
+		`{"client":{"routes":[{"id":"r","server":"fde2e.aiweb.xin:443"}]},"server":{"url":"ftp://fde2e.aiweb.xin","webKey":"{{MAGPIE_WEB_KEY}}"}}`,
+		`{"client":{"routes":[{"id":"r","server":"fde2e.aiweb.xin:443"}]},"server":{"url":"https://fde2e.aiweb.xin/path","webKey":"{{MAGPIE_WEB_KEY}}"}}`,
+		`{"client":{"routes":[]},"server":{"url":"https://fde2e.aiweb.xin","webKey":"{{MAGPIE_WEB_KEY}}"}}`,
+	}
+	for _, body := range badBodies {
+		res := env.do(t, http.MethodPost, "/api/token-api/templates",
+			`{"name":"bad split","body":`+mustJSONString(body)+`}`, nil)
+		if res.status != http.StatusBadRequest {
+			t.Fatalf("bad split body %s status = %d, want 400 (body %s)", body, res.status, res.body)
+		}
+	}
+	good := `{"client":{"listen":"127.0.0.1:18899","apiKey":"{{apiKey}}","routes":[{"id":"r","server":"fde2e.aiweb.xin:443"}]},"server":{"url":"https://fde2e.aiweb.xin","webKey":"{{MAGPIE_WEB_KEY}}"}}`
+	res := env.do(t, http.MethodPost, "/api/token-api/templates",
+		`{"name":"good split","body":`+mustJSONString(good)+`}`, nil)
+	if res.status != http.StatusCreated {
+		t.Fatalf("good split status = %d body %s", res.status, res.body)
+	}
+}

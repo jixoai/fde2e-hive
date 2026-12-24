@@ -159,7 +159,7 @@ export function TokenApiTemplateDialog({
           <DialogDescription>
             {editing
               ? "保存后模板版本号递增，并推送到已应用该模板的授权码。"
-              : "填写模板 JSON 内容，使用 {{参数名}} 占位符声明需要为每个授权码填写的字段。"}
+              : "填写模板 JSON 内容（client 为客户端内核配置，server 为服务端用量查询的 Magpie 地址与 Web Key），使用 {{参数名}} 占位符声明每个授权码需要填写的字段。"}
           </DialogDescription>
         </DialogHeader>
 
@@ -255,7 +255,7 @@ export function TokenApiTemplateDialog({
             {errors.body ? (
               <FieldError>{errors.body}</FieldError>
             ) : (
-              <FieldDescription>必须是 JSON 对象且包含非空 routes 数组。</FieldDescription>
+              <FieldDescription>必须是 JSON 对象，包含 client（含非空 routes 数组）与 server（url/webKey/apiKey）两段。</FieldDescription>
             )}
           </Field>
 

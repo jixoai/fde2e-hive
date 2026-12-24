@@ -27,6 +27,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
@@ -96,7 +97,7 @@ type tokenAPITemplateDTO struct {
 	AccountID   string          `json:"accountId" doc:"所属账号 id"`
 	Name        string          `json:"name" doc:"模板名称"`
 	Description string          `json:"description" doc:"描述"`
-	Body        string          `json:"body" doc:"模板 JSON 文本（含 {{param}} 占位符）"`
+	Body        string          `json:"body" doc:"模板 JSON 文本（client/server 两段，含 {{param}} 占位符）"`
 	Params      []tokenAPIParam `json:"params" doc:"自动识别的参数字段"`
 	Version     int             `json:"version" doc:"版本号（每次更新 +1）"`
 	UsedBy      int             `json:"usedBy" doc:"绑定的授权码数量"`
@@ -181,7 +182,7 @@ type tokenAPITemplateCreateInput struct {
 	Body struct {
 		Name        string               `json:"name" doc:"模板名称（1–64）"`
 		Description string               `json:"description,omitempty" doc:"描述（≤500）"`
-		Body        string               `json:"body" doc:"模板 JSON 文本（routes/listen/injectHeaders/apiKey 等，可用 {{param}} 占位）"`
+		Body        string               `json:"body" doc:"模板 JSON 文本（client 段 routes/listen/injectHeaders/apiKey 下发客户端；server 段 url/webKey/apiKey 仅服务端使用；可用 {{param}} 占位）"`
 		Params      []tokenAPIParamInput `json:"params,omitempty" doc:"参数字段元数据（缺省自动生成）"`
 	}
 }
@@ -660,12 +661,15 @@ func tokenAPIValidation(message, location string) *apierr.Error {
 		WithDetails(apierr.Detail{Message: message, Location: location})
 }
 
-// tokenAPIValidateTemplateBody checks that body is a JSON object with a
-// non-empty routes array and returns the detected parameter names.
+// tokenAPIValidateTemplateBody checks the template JSON object and returns
+// the detected parameter names. A template body is either the split shape
+// `{"client": {...}, "server": {...}}` or a legacy flat client object
+// (optionally with a top-level `server` section) whose client routes live at
+// the top level.
 func tokenAPIValidateTemplateBody(raw string) (string, []string, *apierr.Error) {
 	body := strings.TrimSpace(raw)
 	if body == "" {
-		return "", nil, tokenAPIValidation("模板内容不能为空：填写 JSON，至少包含 routes 数组", "body.body")
+		return "", nil, tokenAPIValidation("模板内容不能为空：填写 JSON，至少包含 client.routes 数组", "body.body")
 	}
 	if len(body) > 64*1024 {
 		return "", nil, tokenAPIValidation("模板内容不能超过 64 KB", "body.body")
@@ -678,65 +682,102 @@ func tokenAPIValidateTemplateBody(raw string) (string, []string, *apierr.Error) 
 		return "", nil, tokenAPIValidation(
 			"模板 body 必须是合法 JSON 对象；占位符写在字符串值里，例如 \"apiKey\": \"{{apiKey}}\"", "body.body")
 	}
+	if rawClient, ok := obj["client"]; ok {
+		var client map[string]json.RawMessage
+		if err := json.Unmarshal(rawClient, &client); err != nil || client == nil {
+			return "", nil, tokenAPIValidation("模板 client 必须是 JSON 对象", "body.body.client")
+		}
+		if err := tokenAPIValidateClientObject(client, "body.body.client"); err != nil {
+			return "", nil, err
+		}
+		for key := range obj {
+			if key != "client" && key != "server" {
+				return "", nil, tokenAPIValidation("拆分模板的顶层只能包含 client 与 server："+key, "body.body")
+			}
+		}
+	} else {
+		client := make(map[string]json.RawMessage, len(obj))
+		for key, value := range obj {
+			if key == "server" {
+				continue
+			}
+			client[key] = value
+		}
+		if err := tokenAPIValidateClientObject(client, "body.body"); err != nil {
+			return "", nil, err
+		}
+	}
+	if rawServer, ok := obj["server"]; ok {
+		if err := tokenAPIValidateServerObject(rawServer, "body.body.server"); err != nil {
+			return "", nil, err
+		}
+	}
+	return body, tokenAPIExtractParams(body), nil
+}
+
+// tokenAPIValidateClientObject validates the client-facing kernel config
+// (routes/listen/injectHeaders/apiKey). The location prefix is `body.body` for
+// legacy flat bodies and `body.body.client` for split bodies.
+func tokenAPIValidateClientObject(obj map[string]json.RawMessage, loc string) *apierr.Error {
 	rawRoutes, ok := obj["routes"]
 	if !ok {
-		return "", nil, tokenAPIValidation("模板 body 必须包含 routes 数组（reply9842 线路配置）", "body.body.routes")
+		return tokenAPIValidation("模板必须包含 routes 数组（reply9842 线路配置）", loc+".routes")
 	}
 	var routes []map[string]json.RawMessage
 	if err := json.Unmarshal(rawRoutes, &routes); err != nil || len(routes) == 0 {
-		return "", nil, tokenAPIValidation("模板 routes 必须是非空数组", "body.body.routes")
+		return tokenAPIValidation("模板 routes 必须是非空数组", loc+".routes")
 	}
 	routeIDs := make(map[string]bool, len(routes))
 	enabledCount := 0
 	for i, route := range routes {
-		loc := fmt.Sprintf("body.body.routes[%d]", i)
+		routeLoc := fmt.Sprintf("%s.routes[%d]", loc, i)
 		id := rawStringField(route, "id")
 		if strings.TrimSpace(id) == "" {
-			return "", nil, tokenAPIValidation("每条线路必须有非空 id", loc+".id")
+			return tokenAPIValidation("每条线路必须有非空 id", routeLoc+".id")
 		}
 		if routeIDs[strings.TrimSpace(id)] {
-			return "", nil, tokenAPIValidation("线路 id 不能重复："+id, loc+".id")
+			return tokenAPIValidation("线路 id 不能重复："+id, routeLoc+".id")
 		}
 		routeIDs[strings.TrimSpace(id)] = true
 		server := rawStringField(route, "server")
 		if strings.TrimSpace(server) == "" {
-			return "", nil, tokenAPIValidation("每条线路必须有非空 server（host:port）", loc+".server")
+			return tokenAPIValidation("每条线路必须有非空 server（host:port）", routeLoc+".server")
 		}
 		host, port, splitErr := net.SplitHostPort(strings.TrimSpace(server))
 		if splitErr != nil || strings.TrimSpace(host) == "" {
-			return "", nil, tokenAPIValidation("线路 server 必须是 host:port（如 fde2e.aiweb.xin:443）", loc+".server")
+			return tokenAPIValidation("线路 server 必须是 host:port（如 fde2e.aiweb.xin:443）", routeLoc+".server")
 		}
 		if portNum, convErr := strconv.Atoi(port); convErr != nil || portNum < 1 || portNum > 65535 {
-			return "", nil, tokenAPIValidation("线路 server 端口必须是 1–65535 的数字", loc+".server")
+			return tokenAPIValidation("线路 server 端口必须是 1–65535 的数字", routeLoc+".server")
 		}
 		if kind, ok := route["kind"]; ok {
 			var value string
 			if err := json.Unmarshal(kind, &value); err != nil {
-				return "", nil, tokenAPIValidation("线路 kind 必须是字符串", loc+".kind")
+				return tokenAPIValidation("线路 kind 必须是字符串", routeLoc+".kind")
 			}
 			switch value {
 			case "", "direct", "proxy", "relay", "service":
 			default:
-				return "", nil, tokenAPIValidation("线路 kind 只支持 direct / proxy / relay / service", loc+".kind")
+				return tokenAPIValidation("线路 kind 只支持 direct / proxy / relay / service", routeLoc+".kind")
 			}
 		}
 		if rawProxy, ok := route["proxy"]; ok {
 			var value string
 			if err := json.Unmarshal(rawProxy, &value); err != nil {
-				return "", nil, tokenAPIValidation("线路 proxy 必须是字符串", loc+".proxy")
+				return tokenAPIValidation("线路 proxy 必须是字符串", routeLoc+".proxy")
 			}
 		}
 		if rawName, ok := route["serverName"]; ok {
 			var value string
 			if err := json.Unmarshal(rawName, &value); err != nil {
-				return "", nil, tokenAPIValidation("线路 serverName 必须是字符串", loc+".serverName")
+				return tokenAPIValidation("线路 serverName 必须是字符串", routeLoc+".serverName")
 			}
 		}
 		enabled := true
 		if rawEnabled, ok := route["enabled"]; ok {
 			var value bool
 			if err := json.Unmarshal(rawEnabled, &value); err != nil {
-				return "", nil, tokenAPIValidation("线路 enabled 必须是布尔值", loc+".enabled")
+				return tokenAPIValidation("线路 enabled 必须是布尔值", routeLoc+".enabled")
 			}
 			enabled = value
 		}
@@ -746,59 +787,125 @@ func tokenAPIValidateTemplateBody(raw string) (string, []string, *apierr.Error) 
 		if rawInsecure, ok := route["insecure"]; ok {
 			var value bool
 			if err := json.Unmarshal(rawInsecure, &value); err != nil {
-				return "", nil, tokenAPIValidation("线路 insecure 必须是布尔值", loc+".insecure")
+				return tokenAPIValidation("线路 insecure 必须是布尔值", routeLoc+".insecure")
 			}
 		}
 		if rawTransport, ok := route["transport"]; ok {
 			var value string
 			if err := json.Unmarshal(rawTransport, &value); err != nil {
-				return "", nil, tokenAPIValidation("线路 transport 必须是字符串", loc+".transport")
+				return tokenAPIValidation("线路 transport 必须是字符串", routeLoc+".transport")
 			}
 			switch value {
 			case "", "auto", "tcp", "quic":
 			default:
-				return "", nil, tokenAPIValidation("线路 transport 只支持 auto / tcp / quic", loc+".transport")
+				return tokenAPIValidation("线路 transport 只支持 auto / tcp / quic", routeLoc+".transport")
 			}
 		}
 	}
 	if enabledCount == 0 {
-		return "", nil, tokenAPIValidation("模板至少需要一条启用的线路（enabled 不能全为 false）", "body.body.routes")
+		return tokenAPIValidation("模板至少需要一条启用的线路（enabled 不能全为 false）", loc+".routes")
 	}
 	if rawListen, ok := obj["listen"]; ok {
 		var value string
 		if err := json.Unmarshal(rawListen, &value); err != nil || strings.TrimSpace(value) == "" {
-			return "", nil, tokenAPIValidation("listen 必须是非空字符串，如 127.0.0.1:18899", "body.body.listen")
+			return tokenAPIValidation("listen 必须是非空字符串，如 127.0.0.1:18899", loc+".listen")
 		}
 		host, port, splitErr := net.SplitHostPort(strings.TrimSpace(value))
 		ip := net.ParseIP(host)
 		if splitErr != nil || ip == nil || !ip.IsLoopback() || port == "" {
-			return "", nil, tokenAPIValidation("listen 必须是本机回环地址（127.0.0.1 或 ::1）", "body.body.listen")
+			return tokenAPIValidation("listen 必须是本机回环地址（127.0.0.1 或 ::1）", loc+".listen")
 		}
 		if portNum, convErr := strconv.Atoi(port); convErr != nil || portNum < 1 || portNum > 65535 {
-			return "", nil, tokenAPIValidation("listen 端口必须是 1–65535 的数字", "body.body.listen")
+			return tokenAPIValidation("listen 端口必须是 1–65535 的数字", loc+".listen")
 		}
 	}
 	if rawHeaders, ok := obj["injectHeaders"]; ok {
 		var value map[string]string
 		if err := json.Unmarshal(rawHeaders, &value); err != nil {
-			return "", nil, tokenAPIValidation("injectHeaders 必须是字符串键值对象", "body.body.injectHeaders")
+			return tokenAPIValidation("injectHeaders 必须是字符串键值对象", loc+".injectHeaders")
 		}
 		for k, v := range value {
 			if !tokenAPIHeaderNameOK(k) {
-				return "", nil, tokenAPIValidation("injectHeaders 的 header 名不合法："+k, "body.body.injectHeaders")
+				return tokenAPIValidation("injectHeaders 的 header 名不合法："+k, loc+".injectHeaders")
 			}
 			if !tokenAPIHeaderValueOK(v) {
-				return "", nil, tokenAPIValidation("injectHeaders 的 header 值不合法："+k, "body.body.injectHeaders")
+				return tokenAPIValidation("injectHeaders 的 header 值不合法："+k, loc+".injectHeaders")
 			}
 		}
 	}
 	if rawKey, ok := obj["apiKey"]; ok {
 		var value string
 		if err := json.Unmarshal(rawKey, &value); err != nil {
-			return "", nil, tokenAPIValidation("apiKey 必须是字符串", "body.body.apiKey")
+			return tokenAPIValidation("apiKey 必须是字符串", loc+".apiKey")
 		}
 	}
-	return body, tokenAPIExtractParams(body), nil
+	return nil
+}
+
+// tokenAPIValidateServerObject validates the server-side usage-query section.
+// It carries the Magpie web origin, its web key (never sent to clients) and an
+// optional API key override.
+func tokenAPIValidateServerObject(raw json.RawMessage, loc string) *apierr.Error {
+	var srv map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &srv); err != nil || srv == nil {
+		return tokenAPIValidation("模板 server 必须是 JSON 对象", loc)
+	}
+	for key := range srv {
+		switch key {
+		case "url", "webKey", "apiKey":
+		default:
+			return tokenAPIValidation("模板 server 只支持 url / webKey / apiKey："+key, loc)
+		}
+	}
+	urlRaw, ok := srv["url"]
+	if !ok {
+		return tokenAPIValidation("模板 server 必须包含 url（Magpie Web 地址，如 https://fde2e.aiweb.xin）", loc+".url")
+	}
+	var serverURL string
+	if err := json.Unmarshal(urlRaw, &serverURL); err != nil || strings.TrimSpace(serverURL) == "" {
+		return tokenAPIValidation("server.url 必须是非空字符串", loc+".url")
+	}
+	if !tokenAPIParamPattern.MatchString(serverURL) {
+		if err := validateTokenAPIMagpieURL(serverURL); err != nil {
+			return tokenAPIValidation(err.Error(), loc+".url")
+		}
+	}
+	webKeyRaw, ok := srv["webKey"]
+	if !ok {
+		return tokenAPIValidation("模板 server 必须包含 webKey（Magpie Web 的 MAGPIE_WEB_KEY，如 \"{{MAGPIE_WEB_KEY}}\"）", loc+".webKey")
+	}
+	var webKey string
+	if err := json.Unmarshal(webKeyRaw, &webKey); err != nil || strings.TrimSpace(webKey) == "" {
+		return tokenAPIValidation("server.webKey 必须是非空字符串（可用 {{MAGPIE_WEB_KEY}} 占位符）", loc+".webKey")
+	}
+	if rawAPIKey, ok := srv["apiKey"]; ok {
+		var apiKey string
+		if err := json.Unmarshal(rawAPIKey, &apiKey); err != nil {
+			return tokenAPIValidation("server.apiKey 必须是字符串", loc+".apiKey")
+		}
+	}
+	return nil
+}
+
+func validateTokenAPIMagpieURL(raw string) error {
+	trimmed := strings.TrimSpace(raw)
+	parsed, err := url.Parse(trimmed)
+	if err != nil || parsed.Scheme == "" || parsed.Host == "" {
+		return fmt.Errorf("server.url 必须是 http(s)://host 形式的 Magpie Web 地址")
+	}
+	if parsed.Scheme != "http" && parsed.Scheme != "https" {
+		return fmt.Errorf("server.url 只支持 http / https")
+	}
+	if parsed.User != nil {
+		return fmt.Errorf("server.url 不能包含用户凭据")
+	}
+	if parsed.RawQuery != "" || parsed.Fragment != "" {
+		return fmt.Errorf("server.url 不能包含查询串或片段")
+	}
+	if p := strings.TrimRight(parsed.Path, "/"); p != "" {
+		return fmt.Errorf("server.url 只能是 origin（不带路径）")
+	}
+	return nil
 }
 
 // tokenAPIHeaderNameOK mirrors the Rust kernel's inject_headers name rules.
@@ -911,8 +1018,26 @@ func tokenAPIResolveParams(detected []string, provided []tokenAPIParamInput, exi
 	return out, nil
 }
 
-// tokenAPIRenderConfig substitutes values into body and parses the JSON.
-func tokenAPIRenderConfig(params []tokenAPIParam, body string, values map[string]string) (map[string]any, *apierr.Error) {
+// tokenAPIServerConfig is the rendered server-side section: which Magpie web
+// origin/key to query for this code, and optionally which API key to use.
+type tokenAPIServerConfig struct {
+	URL    string
+	WebKey string
+	APIKey string
+}
+
+// tokenAPIRenderedTemplate is a template body rendered with a code's values.
+// Client is the only part ever sent over WebSocket/config pushes; Server stays
+// on Hive.
+type tokenAPIRenderedTemplate struct {
+	Client map[string]any
+	Server tokenAPIServerConfig
+}
+
+// tokenAPIRenderTemplate substitutes values into the whole body (both client
+// and server sections), then splits the result. Legacy flat bodies render as
+// client only with a zero Server section (global MAGPIE_* fallback).
+func tokenAPIRenderTemplate(params []tokenAPIParam, body string, values map[string]string) (tokenAPIRenderedTemplate, *apierr.Error) {
 	missing := make([]apierr.Detail, 0)
 	for _, param := range params {
 		if strings.TrimSpace(values[param.Key]) == "" {
@@ -923,26 +1048,89 @@ func tokenAPIRenderConfig(params []tokenAPIParam, body string, values map[string
 		}
 	}
 	if len(missing) > 0 {
-		return nil, apierr.New(http.StatusBadRequest, apierr.CodeValidation,
+		return tokenAPIRenderedTemplate{}, apierr.New(http.StatusBadRequest, apierr.CodeValidation,
 			"模板参数未填写完整：请为每个识别到的参数字段填写值").WithDetails(missing...)
 	}
 	var tree any
 	if err := json.Unmarshal([]byte(body), &tree); err != nil {
-		return nil, tokenAPIValidation("模板替换参数后不是合法 JSON 对象", "body.body")
+		return tokenAPIRenderedTemplate{}, tokenAPIValidation("模板替换参数后不是合法 JSON 对象", "body.body")
 	}
 	renderedTree := tokenAPISubstituteTree(tree, values)
 	rendered, err := json.Marshal(renderedTree)
 	if err != nil {
-		return nil, tokenAPIValidation("模板替换参数后不是合法 JSON 对象", "body.body")
+		return tokenAPIRenderedTemplate{}, tokenAPIValidation("模板替换参数后不是合法 JSON 对象", "body.body")
 	}
 	if leftover := tokenAPIParamPattern.FindString(string(rendered)); leftover != "" {
-		return nil, tokenAPIValidation("模板仍包含未解析的占位符："+leftover, "body.body")
+		return tokenAPIRenderedTemplate{}, tokenAPIValidation("模板仍包含未解析的占位符："+leftover, "body.body")
 	}
-	var cfg map[string]any
-	if err := json.Unmarshal(rendered, &cfg); err != nil || cfg == nil {
-		return nil, tokenAPIValidation("模板替换参数后不是合法 JSON 对象", "body.body")
+	var full map[string]any
+	if err := json.Unmarshal(rendered, &full); err != nil || full == nil {
+		return tokenAPIRenderedTemplate{}, tokenAPIValidation("模板替换参数后不是合法 JSON 对象", "body.body")
 	}
-	return cfg, nil
+	out := tokenAPIRenderedTemplate{}
+	if rawClient, ok := full["client"]; ok {
+		client, ok := rawClient.(map[string]any)
+		if !ok || client == nil {
+			return tokenAPIRenderedTemplate{}, tokenAPIValidation("模板 client 必须是 JSON 对象", "body.body.client")
+		}
+		out.Client = client
+	} else {
+		client := make(map[string]any, len(full))
+		for key, value := range full {
+			if key == "server" {
+				continue
+			}
+			client[key] = value
+		}
+		out.Client = client
+	}
+	if rawServer, ok := full["server"]; ok {
+		srv, ok := rawServer.(map[string]any)
+		if !ok || srv == nil {
+			return tokenAPIRenderedTemplate{}, tokenAPIValidation("模板 server 必须是 JSON 对象", "body.body.server")
+		}
+		asString := func(key string) (string, *apierr.Error) {
+			raw, ok := srv[key]
+			if !ok {
+				return "", nil
+			}
+			value, ok := raw.(string)
+			if !ok {
+				return "", tokenAPIValidation(fmt.Sprintf("server.%s 必须是字符串", key), "body.body.server."+key)
+			}
+			return strings.TrimSpace(value), nil
+		}
+		var apiErr *apierr.Error
+		if out.Server.URL, apiErr = asString("url"); apiErr != nil {
+			return tokenAPIRenderedTemplate{}, apiErr
+		}
+		if out.Server.WebKey, apiErr = asString("webKey"); apiErr != nil {
+			return tokenAPIRenderedTemplate{}, apiErr
+		}
+		if out.Server.APIKey, apiErr = asString("apiKey"); apiErr != nil {
+			return tokenAPIRenderedTemplate{}, apiErr
+		}
+		if out.Server.URL == "" {
+			return tokenAPIRenderedTemplate{}, tokenAPIValidation("server.url 渲染后不能为空", "body.body.server.url")
+		}
+		if err := validateTokenAPIMagpieURL(out.Server.URL); err != nil {
+			return tokenAPIRenderedTemplate{}, tokenAPIValidation(err.Error(), "body.body.server.url")
+		}
+		if out.Server.WebKey == "" {
+			return tokenAPIRenderedTemplate{}, tokenAPIValidation("server.webKey 渲染后不能为空", "body.body.server.webKey")
+		}
+	}
+	return out, nil
+}
+
+// tokenAPIRenderConfig substitutes values into body and returns the rendered
+// client section (the only part that may reach a client).
+func tokenAPIRenderConfig(params []tokenAPIParam, body string, values map[string]string) (map[string]any, *apierr.Error) {
+	rendered, apiErr := tokenAPIRenderTemplate(params, body, values)
+	if apiErr != nil {
+		return nil, apiErr
+	}
+	return rendered.Client, apiErr
 }
 
 // tokenAPISubstituteTree replaces {{param}} placeholders inside JSON string
@@ -1740,7 +1928,7 @@ FROM token_api_codes WHERE template_id = $1::text::uuid FOR UPDATE`, templateID)
 				values[p.Key] = v
 			}
 		}
-		if _, renderErr := tokenAPIRenderConfig(params, body, values); renderErr != nil {
+		if _, renderErr := tokenAPIRenderTemplate(params, body, values); renderErr != nil {
 			missing := make([]string, 0)
 			for _, p := range params {
 				if strings.TrimSpace(values[p.Key]) == "" {
@@ -1940,7 +2128,7 @@ func (a *api) tokenAPIApplyTemplate(ctx context.Context, in *tokenAPITemplateApp
 				"提交了模板未声明的参数："+strings.Join(unknown, ", "),
 				fmt.Sprintf("body.items[%d].params", i))
 		}
-		if _, renderErr := tokenAPIRenderConfig(template.Params, template.Body, values); renderErr != nil {
+		if _, renderErr := tokenAPIRenderTemplate(template.Params, template.Body, values); renderErr != nil {
 			return nil, withLocationPrefix(renderErr, fmt.Sprintf("body.items[%d].", i))
 		}
 		nonSecret, secrets := tokenAPISplitParams(template.Params, values)

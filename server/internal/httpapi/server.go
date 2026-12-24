@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -172,6 +173,10 @@ type api struct {
 	tokenAPIHub *tokenAPIHub
 	// tokenAPIUsageLimiter bounds Magpie usage queries per account/code.
 	tokenAPIUsageLimiter *oidcRateLimiter
+	// tokenAPIMagpieMu guards tokenAPIMagpieClients, the per-template Magpie
+	// web clients keyed by origin + web key (never logged or exposed).
+	tokenAPIMagpieMu      sync.Mutex
+	tokenAPIMagpieClients map[string]*magpie.Client
 	// tokenAPIWSLimiter bounds Token API WebSocket handshakes per client IP.
 	tokenAPIWSLimiter *oidcRateLimiter
 }
@@ -221,6 +226,7 @@ func NewHandler(cfg Config, pool *pgxpool.Pool, logger *slog.Logger) http.Handle
 	}
 	a.tokenAPIHub = newTokenAPIHub()
 	a.tokenAPIUsageLimiter = newOIDCRateLimiter(120, 20)
+	a.tokenAPIMagpieClients = map[string]*magpie.Client{}
 	a.tokenAPIWSLimiter = newOIDCRateLimiter(600, 60)
 	a.contactSubmitLimiter = newContactSubmitLimiter()
 	a.mailAdminWriteLimiter, a.mailAdminResetLimiter = newMailAdminRateLimiters()

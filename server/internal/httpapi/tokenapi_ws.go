@@ -19,6 +19,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/jixoai/fde2e-hive/server/internal/apierr"
+	"github.com/jixoai/fde2e-hive/server/internal/magpie"
 )
 
 // token-api WebSocket (change token-api-service).
@@ -948,7 +949,7 @@ type tokenAPIUsageFetchError struct {
 }
 
 func (a *api) tokenAPIFetchUsage(ctx context.Context, codeID string, params url.Values) (map[string]json.RawMessage, *tokenAPIUsageFetchError) {
-	apiKey, apiErr := a.tokenAPICodeUsageKey(ctx, codeID)
+	target, apiErr := a.tokenAPICodeUsageTarget(ctx, codeID)
 	if apiErr != nil {
 		code := "api_key_missing"
 		if apiErr.Code != apierr.CodeValidation {
@@ -956,7 +957,8 @@ func (a *api) tokenAPIFetchUsage(ctx context.Context, codeID string, params url.
 		}
 		return nil, &tokenAPIUsageFetchError{code: code, message: apiErr.Message}
 	}
-	body, apiErr := a.tokenAPIMagpieUsage(ctx, apiKey, params)
+	client := a.tokenAPIMagpieClientFor(target.Server)
+	body, apiErr := a.tokenAPIMagpieUsageWithClient(ctx, client, target.APIKey, params)
 	if apiErr != nil {
 		return nil, &tokenAPIUsageFetchError{code: string(apiErr.Code), message: apiErr.Message}
 	}
@@ -992,7 +994,7 @@ func (a *api) tokenAPIWSHandleService(ctx context.Context, sess *tokenAPIWSSessi
 			return
 		}
 	}
-	apiKey, apiErr := a.tokenAPICodeUsageKey(ctx, codeID)
+	target, apiErr := a.tokenAPICodeUsageTarget(ctx, codeID)
 	if apiErr != nil {
 		code := "api_key_missing"
 		if apiErr.Code != apierr.CodeValidation {
@@ -1001,7 +1003,8 @@ func (a *api) tokenAPIWSHandleService(ctx context.Context, sess *tokenAPIWSSessi
 		a.tokenAPIWSReplyServiceError(sess, msg.ID, code, apiErr.Message)
 		return
 	}
-	body, apiErr := a.tokenAPIMagpieMe(ctx, apiKey)
+	client := a.tokenAPIMagpieClientFor(target.Server)
+	body, apiErr := a.tokenAPIMagpieMeWithClient(ctx, client, target.APIKey)
 	if apiErr != nil {
 		a.tokenAPIWSReplyServiceError(sess, msg.ID, string(apiErr.Code), apiErr.Message)
 		return
@@ -1134,28 +1137,29 @@ WHERE c.id = $1::text::uuid`, id), false)
 	return row, err
 }
 
-// tokenAPIResolveConfig decrypts the code's params and renders its template
-// body. A code without a template returns nil config.
-func (a *api) tokenAPIResolveConfig(ctx context.Context, row tokenAPICodeRow) (map[string]any, *tokenAPITemplateRef, *apierr.Error) {
+// tokenAPIResolveTemplate decrypts the code's params, renders the template
+// body and splits client/server sections. A code without a template returns
+// nil. Server stays inside Hive and is never placed in a WebSocket payload.
+func (a *api) tokenAPIResolveTemplate(ctx context.Context, row tokenAPICodeRow) (tokenAPIRenderedTemplate, *tokenAPITemplateRef, *apierr.Error) {
 	if row.TemplateID == nil || row.TemplateName == nil || row.TemplateVer == nil {
-		return nil, nil, nil
+		return tokenAPIRenderedTemplate{}, nil, nil
 	}
 	var body string
 	var rawParams []byte
 	if err := a.pool.QueryRow(ctx, `
 SELECT body, params FROM token_api_templates WHERE id = $1::text::uuid`, *row.TemplateID).Scan(&body, &rawParams); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return nil, nil, tokenAPINotFound("模板不存在")
+			return tokenAPIRenderedTemplate{}, nil, tokenAPINotFound("模板不存在")
 		}
-		return nil, nil, internalError(a.logger, "token-api: load template for resolve", err)
+		return tokenAPIRenderedTemplate{}, nil, internalError(a.logger, "token-api: load template for resolve", err)
 	}
 	var params []tokenAPIParam
 	if err := json.Unmarshal(rawParams, &params); err != nil {
-		return nil, nil, internalError(a.logger, "token-api: decode template params", err)
+		return tokenAPIRenderedTemplate{}, nil, internalError(a.logger, "token-api: decode template params", err)
 	}
 	secrets, apiErr := tokenAPIOpenSecrets(a, row.ID, row.Secrets)
 	if apiErr != nil {
-		return nil, nil, apiErr
+		return tokenAPIRenderedTemplate{}, nil, apiErr
 	}
 	values := make(map[string]string, len(row.Params)+len(secrets))
 	for k, v := range row.Params {
@@ -1164,66 +1168,127 @@ SELECT body, params FROM token_api_templates WHERE id = $1::text::uuid`, *row.Te
 	for k, v := range secrets {
 		values[k] = v
 	}
-	cfg, renderErr := tokenAPIRenderConfig(params, body, values)
+	rendered, renderErr := tokenAPIRenderTemplate(params, body, values)
 	if renderErr != nil {
-		return nil, nil, renderErr
+		return tokenAPIRenderedTemplate{}, nil, renderErr
 	}
 	ref := &tokenAPITemplateRef{ID: *row.TemplateID, Name: *row.TemplateName, Version: *row.TemplateVer}
-	return cfg, ref, nil
+	return rendered, ref, nil
 }
 
-func (a *api) tokenAPICodeUsageKey(ctx context.Context, codeID string) (string, *apierr.Error) {
+// tokenAPIResolveConfig returns only the client section of a code's rendered
+// template (welcome/config pushes). A code without a template returns nil.
+func (a *api) tokenAPIResolveConfig(ctx context.Context, row tokenAPICodeRow) (map[string]any, *tokenAPITemplateRef, *apierr.Error) {
+	rendered, ref, apiErr := a.tokenAPIResolveTemplate(ctx, row)
+	if apiErr != nil {
+		return nil, nil, apiErr
+	}
+	if ref == nil {
+		return nil, nil, nil
+	}
+	return rendered.Client, ref, nil
+}
+
+// tokenAPIUsageTarget resolves one code's API key and template server section
+// for usage/service queries. server.APIKey wins, then client apiKey /
+// magpieApiKey / an injected Authorization or x-api-key header.
+type tokenAPIUsageTarget struct {
+	APIKey string
+	Server tokenAPIServerConfig
+}
+
+func (a *api) tokenAPICodeUsageTarget(ctx context.Context, codeID string) (tokenAPIUsageTarget, *apierr.Error) {
 	row, err := a.tokenAPILoadCodeByID(ctx, codeID)
 	if err != nil {
-		return "", internalError(a.logger, "token-api: load code for usage", err)
+		return tokenAPIUsageTarget{}, internalError(a.logger, "token-api: load code for usage", err)
 	}
-	cfg, _, apiErr := a.tokenAPIResolveConfig(ctx, row)
+	rendered, ref, apiErr := a.tokenAPIResolveTemplate(ctx, row)
 	if apiErr != nil {
-		return "", apiErr
+		return tokenAPIUsageTarget{}, apiErr
 	}
-	if cfg == nil {
-		return "", apierr.New(http.StatusBadRequest, apierr.CodeValidation,
+	if ref == nil {
+		return tokenAPIUsageTarget{}, apierr.New(http.StatusBadRequest, apierr.CodeValidation,
 			"该授权码尚未应用配置模板，无法查询用量").
 			WithHint("请管理员在后台为授权码应用含 apiKey 参数的模板")
 	}
-	extract := func(key string) string {
-		if raw, ok := cfg[key]; ok {
+	cfg := rendered.Client
+	extract := func(obj map[string]any, key string) string {
+		if raw, ok := obj[key]; ok {
 			if value, ok := raw.(string); ok {
 				return strings.TrimSpace(value)
 			}
 		}
 		return ""
 	}
-	if key := extract("apiKey"); key != "" {
-		return key, nil
+	apiKey := strings.TrimSpace(rendered.Server.APIKey)
+	if apiKey == "" {
+		apiKey = extract(cfg, "apiKey")
 	}
-	if key := extract("magpieApiKey"); key != "" {
-		return key, nil
+	if apiKey == "" {
+		apiKey = extract(cfg, "magpieApiKey")
 	}
-	// Fall back to an Authorization / x-api-key header the template injects
-	// into upstream requests (e.g. "Authorization": "Bearer {{apiKey}}").
-	if rawHeaders, ok := cfg["injectHeaders"]; ok {
-		if headers, ok := rawHeaders.(map[string]any); ok {
-			for name, rawValue := range headers {
-				value, ok := rawValue.(string)
-				if !ok {
-					continue
-				}
-				lower := strings.ToLower(strings.TrimSpace(name))
-				if lower != "authorization" && lower != "x-api-key" {
-					continue
-				}
-				value = strings.TrimSpace(value)
-				if len(value) > 7 && strings.EqualFold(value[:7], "bearer ") {
-					value = strings.TrimSpace(value[7:])
-				}
-				if value != "" {
-					return value, nil
+	if apiKey == "" {
+		// Fall back to an Authorization / x-api-key header the template injects
+		// into upstream requests (e.g. "Authorization": "Bearer {{apiKey}}").
+		if rawHeaders, ok := cfg["injectHeaders"]; ok {
+			if headers, ok := rawHeaders.(map[string]any); ok {
+				for name, rawValue := range headers {
+					value, ok := rawValue.(string)
+					if !ok {
+						continue
+					}
+					lower := strings.ToLower(strings.TrimSpace(name))
+					if lower != "authorization" && lower != "x-api-key" {
+						continue
+					}
+					value = strings.TrimSpace(value)
+					if len(value) > 7 && strings.EqualFold(value[:7], "bearer ") {
+						value = strings.TrimSpace(value[7:])
+					}
+					if value != "" {
+						apiKey = value
+						break
+					}
 				}
 			}
 		}
 	}
-	return "", apierr.New(http.StatusBadRequest, apierr.CodeValidation,
-		"模板未配置 apiKey：无法查询用量").
-		WithHint("在模板 body 顶层加 \"apiKey\": \"{{apiKey}}\" 并重新应用")
+	if apiKey == "" {
+		return tokenAPIUsageTarget{}, apierr.New(http.StatusBadRequest, apierr.CodeValidation,
+			"模板未配置 apiKey：无法查询用量").
+			WithHint("在模板 client/server 中配置 \"apiKey\": \"{{apiKey}}\" 并重新应用")
+	}
+	return tokenAPIUsageTarget{APIKey: apiKey, Server: rendered.Server}, nil
+}
+
+func (a *api) tokenAPICodeUsageKey(ctx context.Context, codeID string) (string, *apierr.Error) {
+	target, apiErr := a.tokenAPICodeUsageTarget(ctx, codeID)
+	if apiErr != nil {
+		return "", apiErr
+	}
+	return target.APIKey, nil
+}
+
+// tokenAPIMagpieClientFor selects the Magpie web client for a rendered server
+// section. A split template uses a cached client bound to (url, webKey); a
+// legacy flat template (empty server.url) or empty webKey falls back to the
+// global MAGPIE_* client.
+func (a *api) tokenAPIMagpieClientFor(server tokenAPIServerConfig) *magpie.Client {
+	url := strings.TrimSpace(server.URL)
+	webKey := strings.TrimSpace(server.WebKey)
+	if url == "" || webKey == "" {
+		return a.cfg.Magpie
+	}
+	cacheKey := url + "\x00" + webKey
+	a.tokenAPIMagpieMu.Lock()
+	defer a.tokenAPIMagpieMu.Unlock()
+	if a.tokenAPIMagpieClients == nil {
+		a.tokenAPIMagpieClients = map[string]*magpie.Client{}
+	}
+	if client, ok := a.tokenAPIMagpieClients[cacheKey]; ok {
+		return client
+	}
+	client := magpie.New(url, webKey)
+	a.tokenAPIMagpieClients[cacheKey] = client
+	return client
 }

@@ -12,8 +12,10 @@ import (
 
 	"github.com/danielgtaylor/huma/v2"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jixoai/fde2e-hive/server/internal/apierr"
 	"github.com/jixoai/fde2e-hive/server/internal/magpie"
+	"github.com/jixoai/fde2e-hive/server/internal/session"
 )
 
 // tokenAPIMagpieUsageInput is the REST form of the Magpie usage query. The
@@ -119,11 +121,30 @@ func (a *api) tokenAPIMagpieMeHandler(ctx context.Context, in *tokenAPIMagpieMeI
 				WithHint("只能查询本账号授权码模板中配置的 API Key")
 		}
 	}
-	body, apiErr := a.tokenAPIMagpieMe(ctx, apiKey)
+	client, clientErr := a.tokenAPIMagpieClientForAPIKey(ctx, queryAccountID(snap), apiKey)
+	if clientErr != nil {
+		return nil, clientErr
+	}
+	if client == nil || !client.Configured() {
+		return nil, apierr.New(http.StatusServiceUnavailable, apierr.CodeAppNotConfigured,
+			"Magpie 服务查询尚未配置").
+			WithHint("模板 server.url 与全局 MAGPIE_WEB_URL 均未配置").
+			WithAction("请在模板 server 段配置 url，或联系管理员配置 MAGPIE_WEB_URL")
+	}
+	body, apiErr := a.tokenAPIMagpieMeWithClient(ctx, client, apiKey)
 	if apiErr != nil {
 		return nil, apiErr
 	}
 	return &tokenAPIMagpieMeOutput{CacheControl: "no-store", Body: body}, nil
+}
+
+// queryAccountID scopes code lookup to the caller's account for non-admin
+// callers; admins may match a key owned by any account.
+func queryAccountID(snap session.Snapshot) string {
+	if tokenAPIAdminConsole(snap) {
+		return ""
+	}
+	return snap.AccountID
 }
 
 func (a *api) tokenAPIMagpieUsageHandler(ctx context.Context, in *tokenAPIMagpieUsageInput) (*tokenAPIMagpieUsageOutput, error) {
@@ -142,11 +163,15 @@ func (a *api) tokenAPIMagpieUsageHandler(ctx context.Context, in *tokenAPIMagpie
 				WithHint(fmt.Sprintf("约 %d 秒后可重试", int(wait.Seconds())+1))
 		}
 	}
-	if a.cfg.Magpie == nil || !a.cfg.Magpie.Configured() {
+	client, clientErr := a.tokenAPIMagpieClientForAPIKey(ctx, queryAccountID(snap), apiKey)
+	if clientErr != nil {
+		return nil, clientErr
+	}
+	if client == nil || !client.Configured() {
 		return nil, apierr.New(http.StatusServiceUnavailable, apierr.CodeAppNotConfigured,
 			"Magpie 用量查询尚未配置").
-			WithHint("服务端缺少 MAGPIE_WEB_KEY").
-			WithAction("请联系管理员配置 MAGPIE_WEB_KEY 后重试")
+			WithHint("模板 server.webKey 与全局 MAGPIE_WEB_KEY 均未配置").
+			WithAction("请在模板 server 段配置 webKey，或联系管理员配置 MAGPIE_WEB_KEY")
 	}
 	if !tokenAPIAdminConsole(snap) {
 		owned, ownErr := a.tokenAPIAccountHasUsageKey(ctx, snap.AccountID, apiKey)
@@ -190,7 +215,7 @@ func (a *api) tokenAPIMagpieUsageHandler(ctx context.Context, in *tokenAPIMagpie
 	if in.Body.Retried {
 		params.Set("retried", "1")
 	}
-	body, apiErr := a.tokenAPIMagpieUsage(ctx, apiKey, params)
+	body, apiErr := a.tokenAPIMagpieUsageWithClient(ctx, client, apiKey, params)
 	if apiErr != nil {
 		return nil, apiErr
 	}
@@ -232,15 +257,52 @@ SELECT id::text FROM token_api_codes WHERE account_id = $1::text::uuid`, account
 	return false, nil
 }
 
-// tokenAPIMagpieMe proxies the official /v1/magpie/me gateway endpoint with
-// the API key as Bearer. The response body is Magpie's JSON verbatim.
-func (a *api) tokenAPIMagpieMe(ctx context.Context, apiKey string) (map[string]json.RawMessage, *apierr.Error) {
-	client := a.cfg.Magpie
+// tokenAPIMagpieClientForAPIKey resolves the Magpie web client for a REST
+// query that names an API key: if one of the account's codes carries that key
+// in its template, use that template's server section; otherwise fall back to
+// the global MAGPIE_* client.
+func (a *api) tokenAPIMagpieClientForAPIKey(ctx context.Context, accountID, apiKey string) (*magpie.Client, *apierr.Error) {
+	var rows pgx.Rows
+	var err error
+	if accountID == "" {
+		rows, err = a.pool.Query(ctx, `
+SELECT id::text FROM token_api_codes WHERE template_id IS NOT NULL AND status = 'active' ORDER BY created_at ASC`)
+	} else {
+		rows, err = a.pool.Query(ctx, `
+SELECT id::text FROM token_api_codes WHERE account_id = $1::text::uuid AND template_id IS NOT NULL AND status = 'active' ORDER BY created_at ASC`, accountID)
+	}
+	if err != nil {
+		return a.cfg.Magpie, nil
+	}
+	var ids []string
+	for rows.Next() {
+		var id string
+		if scanErr := rows.Scan(&id); scanErr == nil {
+			ids = append(ids, id)
+		}
+	}
+	rows.Close()
+	for _, id := range ids {
+		target, apiErr := a.tokenAPICodeUsageTarget(ctx, id)
+		if apiErr != nil {
+			continue
+		}
+		if constantTimeEqual(target.APIKey, apiKey) {
+			return a.tokenAPIMagpieClientFor(target.Server), nil
+		}
+	}
+	return a.cfg.Magpie, nil
+}
+
+// tokenAPIMagpieMeWithClient proxies the official /v1/magpie/me gateway
+// endpoint with the API key as Bearer. The response body is Magpie's JSON
+// verbatim.
+func (a *api) tokenAPIMagpieMeWithClient(ctx context.Context, client *magpie.Client, apiKey string) (map[string]json.RawMessage, *apierr.Error) {
 	if client == nil {
 		return nil, apierr.New(http.StatusServiceUnavailable, apierr.CodeAppNotConfigured,
 			"Magpie 服务查询尚未配置").
-			WithHint("服务端缺少 MAGPIE_WEB_URL").
-			WithAction("请联系管理员配置 MAGPIE_WEB_URL 后重试")
+			WithHint("服务端缺少模板 server.url 或 MAGPIE_WEB_URL").
+			WithAction("请在模板 server 段配置 url，或联系管理员配置 MAGPIE_WEB_URL 后重试")
 	}
 	body, err := client.Me(ctx, apiKey)
 	switch {
@@ -263,15 +325,20 @@ func (a *api) tokenAPIMagpieMe(ctx context.Context, apiKey string) (map[string]j
 	}
 }
 
-// tokenAPIMagpieUsage maps the Magpie client errors to the Hive error
-// contract. Upstream bodies are never echoed (they may contain account data).
-func (a *api) tokenAPIMagpieUsage(ctx context.Context, apiKey string, params url.Values) (map[string]json.RawMessage, *apierr.Error) {
-	client := a.cfg.Magpie
+// tokenAPIMagpieMe proxies /v1/magpie/me with the global Magpie client.
+func (a *api) tokenAPIMagpieMe(ctx context.Context, apiKey string) (map[string]json.RawMessage, *apierr.Error) {
+	return a.tokenAPIMagpieMeWithClient(ctx, a.cfg.Magpie, apiKey)
+}
+
+// tokenAPIMagpieUsageWithClient maps the Magpie client errors to the Hive
+// error contract. Upstream bodies are never echoed (they may contain account
+// data).
+func (a *api) tokenAPIMagpieUsageWithClient(ctx context.Context, client *magpie.Client, apiKey string, params url.Values) (map[string]json.RawMessage, *apierr.Error) {
 	if client == nil || !client.Configured() {
 		return nil, apierr.New(http.StatusServiceUnavailable, apierr.CodeAppNotConfigured,
 			"Magpie 用量查询尚未配置").
-			WithHint("服务端缺少 MAGPIE_WEB_KEY").
-			WithAction("请联系管理员配置 MAGPIE_WEB_KEY 后重试")
+			WithHint("模板 server.webKey 与全局 MAGPIE_WEB_KEY 均未配置").
+			WithAction("请在模板 server 段配置 webKey，或联系管理员配置 MAGPIE_WEB_KEY 后重试")
 	}
 	body, err := client.Usage(ctx, apiKey, params)
 	switch {
@@ -280,8 +347,8 @@ func (a *api) tokenAPIMagpieUsage(ctx context.Context, apiKey string, params url
 	case errors.Is(err, magpie.ErrKeyNotFound):
 		return nil, apierr.New(http.StatusNotFound, apierr.CodeNotFound,
 			"未在 Magpie 中找到该 API Key 对应的用量记录").
-			WithHint("确认填写的是 Magpie 网关 API Key，且该 key 仍存在").
-			WithAction("检查 API Key 是否填写完整或已被删除")
+			WithHint("确认填写的是该 Magpie 实例的网关 API Key，且该 key 仍存在").
+			WithAction("检查模板 server.url 是否指向正确的 Magpie，以及 API Key 是否填写完整")
 	case errors.Is(err, magpie.ErrKeyAmbiguous):
 		return nil, apierr.New(http.StatusConflict, apierr.CodeConflict,
 			"该 API Key 在 Magpie 中匹配到多个调用方 key").
@@ -290,8 +357,8 @@ func (a *api) tokenAPIMagpieUsage(ctx context.Context, apiKey string, params url
 		a.logger.Warn("token-api: magpie web login rejected")
 		return nil, apierr.New(http.StatusBadGateway, apierr.CodeAppUnavailable,
 			"Magpie 用量查询暂时不可用").
-			WithHint("服务端无法登录 Magpie Web（MAGPIE_WEB_KEY 可能已失效）").
-			WithAction("请联系管理员检查 MAGPIE_WEB_KEY")
+			WithHint("服务端无法登录 Magpie Web（模板 server.webKey 或 MAGPIE_WEB_KEY 可能已失效）").
+			WithAction("请联系管理员检查模板 server.webKey 与 server.url")
 	case errors.Is(err, magpie.ErrNotConfigured):
 		return nil, apierr.New(http.StatusServiceUnavailable, apierr.CodeAppNotConfigured,
 			"Magpie 用量查询尚未配置")
@@ -302,4 +369,9 @@ func (a *api) tokenAPIMagpieUsage(ctx context.Context, apiKey string, params url
 			WithHint("Magpie 上游返回异常或网络不可达").
 			WithAction("稍后重试；持续失败请联系管理员")
 	}
+}
+
+// tokenAPIMagpieUsage queries usage with the global client (legacy/fallback).
+func (a *api) tokenAPIMagpieUsage(ctx context.Context, apiKey string, params url.Values) (map[string]json.RawMessage, *apierr.Error) {
+	return a.tokenAPIMagpieUsageWithClient(ctx, a.cfg.Magpie, apiKey, params)
 }
