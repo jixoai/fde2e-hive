@@ -91,6 +91,32 @@ func fakeMagpieServer(t *testing.T, apiKeyMasked string) *httptest.Server {
 				},
 				"series": []map[string]any{{"label": "today", "calls": 2}},
 			})
+		case "/v1/magpie/usage/requests":
+			if r.Header.Get("Authorization") != "Bearer sk-magpie-key-aaa-aaaaaa" {
+				w.WriteHeader(http.StatusUnauthorized)
+				writeTestJSON(w, map[string]any{"error": map[string]any{"message": "invalid api key"}})
+				return
+			}
+			writeTestJSON(w, map[string]any{
+				"callerKeys": []map[string]any{
+					{"id": "key-aaa", "callerKeyId": "key-aaa", "callerKeyName": "aaa", "calls": 1},
+				},
+				"period": r.URL.Query().Get("period"),
+				"total":  1,
+				"rows": []map[string]any{
+					{
+						"route_id": 1, "callerKeyId": "key-aaa", "callerKeyName": "aaa",
+						"req": "deepseek", "req_name": "DeepSeek (requested)",
+						"served": "deepseek-v4.1-flash-eco-1214", "model": "deepseek-v4.1-flash-eco-1214",
+						"model_name": "DeepSeek-V4.1-Flash (SG)", "wire": "deepseek-v4.1-flash-eco-1214",
+						"in": 10, "out": 5, "ms": 1200, "ttft_ms": 220, "status": 200,
+					},
+				},
+				"by": map[string]any{
+					"callerKey": []map[string]any{{"id": "key-aaa", "calls": 2}},
+					"model":     []map[string]any{{"id": "deepseek-v4.1-flash-eco-1214", "name": "DeepSeek (requested)", "calls": 2, "ttft_ms": 400}},
+				},
+			})
 		case "/v1/magpie/me":
 			if r.Header.Get("Authorization") != "Bearer sk-magpie-key-aaa-aaaaaa" {
 				w.WriteHeader(http.StatusUnauthorized)
@@ -1119,5 +1145,110 @@ func TestTokenAPITemplateSplitValidation(t *testing.T) {
 		`{"name":"good split","body":`+mustJSONString(good)+`}`, nil)
 	if res.status != http.StatusCreated {
 		t.Fatalf("good split status = %d body %s", res.status, res.body)
+	}
+}
+
+// A split template whose server section has url + apiKey but no webKey still
+// serves usage through the Magpie gateway endpoint, not the web login.
+func TestTokenAPISplitTemplateWithoutWebKeyUsesGatewayUsage(t *testing.T) {
+	pool := requireDatabase(t)
+	magpieSrv := fakeMagpieServer(t, "sk-magpie-key-…aaaaaa")
+	env := tokenAPIEnv(t, pool, func(c *httpapi.Config) {
+		c.Magpie = magpie.New("http://127.0.0.1:1", "")
+	})
+	suffix := randomSuffix(t)
+	username := "gw" + suffix
+	password := "token api gateway usage 123"
+	seedAccount(t, pool, accountSeed{Username: username, Password: password})
+	loginOK(t, env, username, password)
+
+	body := `{
+		"client": {
+			"listen": "127.0.0.1:18899",
+			"apiKey": "{{apiKey}}",
+			"injectHeaders": {"X-API-Key": "{{apiKey}}"},
+			"routes": [{"id": "r", "server": "fde2e.aiweb.xin:443", "serverName": "fde2e.aiweb.xin", "kind": "service"}]
+		},
+		"server": {"url": "` + magpieSrv.URL + `", "apiKey": "{{apiKey}}"}
+	}`
+	res := env.do(t, http.MethodPost, "/api/token-api/templates",
+		`{"name":"网关模板","body":`+mustJSONString(body)+`}`, nil)
+	if res.status != http.StatusCreated {
+		t.Fatalf("create gateway template status = %d body %s", res.status, res.body)
+	}
+	tpl := objectField(t, decode(t, res.body), "template")
+	params := arrayField(t, tpl, "params")
+	keys := map[string]bool{}
+	for _, raw := range params {
+		keys[raw.(map[string]any)["key"].(string)] = true
+	}
+	if !keys["apiKey"] || keys["MAGPIE_WEB_KEY"] {
+		t.Fatalf("gateway template params = %v, want only apiKey", params)
+	}
+	tplID := stringField(t, tpl, "id")
+	code, plaintext := tokenAPICreateCode(t, env, "网关授权码", 3)
+	codeID := stringField(t, code, "id")
+	if res := tokenAPIApply(t, env, tplID, []map[string]any{{
+		"codeId": codeID,
+		"params": map[string]string{"apiKey": "sk-magpie-key-aaa-aaaaaa"},
+	}}); res.status != http.StatusOK {
+		t.Fatalf("apply gateway template status = %d body %s", res.status, res.body)
+	}
+	conn := wsDial(t, env)
+	wsHello(t, conn, plaintext, "gw-device-0001", "gw-secret-0001", "GW Mac", "macOS")
+	_ = wsReadType(t, conn, "welcome")
+	wsSend(t, conn, map[string]any{"type": "usage.query", "id": "gw1", "params": map[string]any{"period": "7d"}})
+	usage := wsReadType(t, conn, "usage.result")
+	data := usage["data"].(map[string]any)
+	if data["period"] != "7d" {
+		t.Fatalf("gateway usage period = %v", data["period"])
+	}
+	assertTokenAPIUsageRequestedModel(t, data)
+	rest := env.do(t, http.MethodPost, "/api/token-api/magpie/usage",
+		`{"apiKey":"sk-magpie-key-aaa-aaaaaa","period":"30d"}`, nil)
+	if rest.status != http.StatusOK {
+		t.Fatalf("gateway REST usage status = %d body %s", rest.status, rest.body)
+	}
+}
+
+// A legacy flat template whose routes point at a non-hosted Magpie origin
+// infers that origin for gateway usage without requiring a server section.
+func TestTokenAPILegacyFlatTemplateInfersGatewayOrigin(t *testing.T) {
+	pool := requireDatabase(t)
+	magpieSrv := fakeMagpieServer(t, "sk-magpie-key-…aaaaaa")
+	env := tokenAPIEnv(t, pool, func(c *httpapi.Config) {
+		// Global client points at another Magpie instance; an fde2e-style flat
+		// template must still use its own origin's gateway endpoint.
+		c.Magpie = magpie.New("http://127.0.0.1:1", "web-key")
+	})
+	suffix := randomSuffix(t)
+	username := "lg" + suffix
+	password := "token api legacy gateway 123"
+	seedAccount(t, pool, accountSeed{Username: username, Password: password})
+	loginOK(t, env, username, password)
+
+	authority := strings.TrimPrefix(magpieSrv.URL, "http://")
+	legacy := `{"listen":"127.0.0.1:18899","apiKey":"{{apiKey}}","injectHeaders":{"X-API-Key":"{{apiKey}}"},"routes":[{"id":"direct","server":"` + authority + `","kind":"direct"}]}`
+	res := env.do(t, http.MethodPost, "/api/token-api/templates",
+		`{"name":"旧版网关模板","body":`+mustJSONString(legacy)+`}`, nil)
+	if res.status != http.StatusCreated {
+		t.Fatalf("create legacy template status = %d body %s", res.status, res.body)
+	}
+	tplID := stringField(t, objectField(t, decode(t, res.body), "template"), "id")
+	code, _ := tokenAPICreateCode(t, env, "旧版网关码", 3)
+	codeID := stringField(t, code, "id")
+	if res := tokenAPIApply(t, env, tplID, []map[string]any{{
+		"codeId": codeID,
+		"params": map[string]string{"apiKey": "sk-magpie-key-aaa-aaaaaa"},
+	}}); res.status != http.StatusOK {
+		t.Fatalf("apply legacy template status = %d body %s", res.status, res.body)
+	}
+	rest := env.do(t, http.MethodPost, "/api/token-api/magpie/usage",
+		`{"apiKey":"sk-magpie-key-aaa-aaaaaa","period":"7d"}`, nil)
+	if rest.status != http.StatusOK {
+		t.Fatalf("legacy inferred gateway status = %d (body %s)", rest.status, rest.body)
+	}
+	if decode(t, rest.body)["period"] != "7d" {
+		t.Fatalf("legacy gateway period = %v", decode(t, rest.body)["period"])
 	}
 }

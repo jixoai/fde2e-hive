@@ -870,13 +870,11 @@ func tokenAPIValidateServerObject(raw json.RawMessage, loc string) *apierr.Error
 			return tokenAPIValidation(err.Error(), loc+".url")
 		}
 	}
-	webKeyRaw, ok := srv["webKey"]
-	if !ok {
-		return tokenAPIValidation("模板 server 必须包含 webKey（Magpie Web 的 MAGPIE_WEB_KEY，如 \"{{MAGPIE_WEB_KEY}}\"）", loc+".webKey")
-	}
-	var webKey string
-	if err := json.Unmarshal(webKeyRaw, &webKey); err != nil || strings.TrimSpace(webKey) == "" {
-		return tokenAPIValidation("server.webKey 必须是非空字符串（可用 {{MAGPIE_WEB_KEY}} 占位符）", loc+".webKey")
+	if webKeyRaw, ok := srv["webKey"]; ok {
+		var webKey string
+		if err := json.Unmarshal(webKeyRaw, &webKey); err != nil || strings.TrimSpace(webKey) == "" {
+			return tokenAPIValidation("server.webKey 必须是非空字符串（可用 {{MAGPIE_WEB_KEY}} 占位符）", loc+".webKey")
+		}
 	}
 	if rawAPIKey, ok := srv["apiKey"]; ok {
 		var apiKey string
@@ -1116,8 +1114,11 @@ func tokenAPIRenderTemplate(params []tokenAPIParam, body string, values map[stri
 		if err := validateTokenAPIMagpieURL(out.Server.URL); err != nil {
 			return tokenAPIRenderedTemplate{}, tokenAPIValidation(err.Error(), "body.body.server.url")
 		}
-		if out.Server.WebKey == "" {
-			return tokenAPIRenderedTemplate{}, tokenAPIValidation("server.webKey 渲染后不能为空", "body.body.server.webKey")
+		if rawWebKey, ok := srv["webKey"]; ok {
+			if out.Server.WebKey == "" {
+				return tokenAPIRenderedTemplate{}, tokenAPIValidation("server.webKey 渲染后不能为空", "body.body.server.webKey")
+			}
+			_ = rawWebKey
 		}
 	}
 	return out, nil

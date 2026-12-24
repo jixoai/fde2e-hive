@@ -82,9 +82,10 @@ type keyCacheEntry struct {
 // concurrent use; requests are serialized because the browser session cookie
 // is shared.
 type Client struct {
-	baseURL string
-	webKey  string
-	http    *http.Client
+	baseURL     string
+	webKey      string
+	gatewayOnly bool
+	http        *http.Client
 
 	mu       sync.Mutex
 	loggedIn bool
@@ -110,9 +111,32 @@ func New(baseURL, webKey string) *Client {
 	}
 }
 
+// NewGatewayOnly builds a client without a Magpie web key. It can still query
+// the gateway usage endpoint (/v1/magpie/usage/requests) and /v1/magpie/me
+// directly with the caller's API key as Bearer.
+func NewGatewayOnly(baseURL string) *Client {
+	base := strings.TrimRight(strings.TrimSpace(baseURL), "/")
+	if base == "" {
+		base = DefaultBaseURL
+	}
+	return &Client{
+		baseURL:     base,
+		gatewayOnly: true,
+		http:        &http.Client{Timeout: 25 * time.Second},
+		keys:        map[string]keyCacheEntry{},
+	}
+}
+
 // Configured reports whether a web key is present.
 func (c *Client) Configured() bool {
 	return c != nil && c.webKey != ""
+}
+
+// UsageCapable reports whether this client can serve a usage query: either a
+// Magpie web key is configured or the client explicitly uses the
+// bearer-authenticated gateway usage endpoint.
+func (c *Client) UsageCapable() bool {
+	return c != nil && (c.webKey != "" || c.gatewayOnly)
 }
 
 // loginLocked establishes the Magpie web cookie. Caller holds c.mu.
@@ -258,16 +282,25 @@ func (c *Client) resolveCallerKeyLocked(ctx context.Context, apiKey string) (str
 	}
 }
 
-// Usage queries Magpie's /api/usage/requests for one API key. The returned
-// object preserves Magpie's top-level JSON structure; callerKeys and
-// by.callerKey are filtered to the matched caller key.
+// Usage queries Magpie's usage request list for one API key. When a web key
+// is configured it logs in and proxies /api/usage/requests (resolving caller
+// key ids); otherwise it queries the gateway endpoint
+// /v1/magpie/usage/requests with the API key as Bearer, which is already
+// scoped to that key. Both paths preserve Magpie's JSON structure and narrow
+// caller-key summaries to the requested key.
 func (c *Client) Usage(ctx context.Context, apiKey string, params url.Values) (map[string]json.RawMessage, error) {
-	if c == nil || c.webKey == "" {
+	if c == nil {
 		return nil, ErrNotConfigured
 	}
 	apiKey = strings.TrimSpace(apiKey)
 	if apiKey == "" {
 		return nil, ErrKeyNotFound
+	}
+	if strings.TrimSpace(c.webKey) == "" {
+		if !c.gatewayOnly {
+			return nil, ErrNotConfigured
+		}
+		return c.gatewayUsage(ctx, apiKey, params)
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -314,6 +347,70 @@ func (c *Client) Usage(ctx context.Context, apiKey string, params url.Values) (m
 	}
 	if err := scopeUsageResponse(result, callerKeyID); err != nil {
 		return nil, err
+	}
+	if err := transformUsageModels(result); err != nil {
+		return nil, err
+	}
+	return result, nil
+}
+
+// gatewayUsage queries the bearer-authenticated gateway usage endpoint. The
+// endpoint returns the full Magpie usage structure scoped to the presented
+// API key; Hive still runs the requested-model transform and caller-key
+// filtering as defense in depth. Gateway validation rejects unsupported
+// filters (tz) so they are dropped before the upstream call.
+func (c *Client) gatewayUsage(ctx context.Context, apiKey string, params url.Values) (map[string]json.RawMessage, error) {
+	query := url.Values{}
+	for _, name := range allowedUsageParams {
+		if name == "tz" {
+			continue
+		}
+		if values, ok := params[name]; ok && len(values) > 0 {
+			if v := strings.TrimSpace(values[0]); v != "" {
+				query.Set(name, v)
+			}
+		}
+	}
+	query.Set("period", normalizePeriod(query.Get("period")))
+	if raw := query.Get("limit"); raw != "" {
+		if parsed, err := strconv.Atoi(raw); err == nil {
+			if parsed < 1 {
+				parsed = 1
+			}
+			if parsed > 200 {
+				parsed = 200
+			}
+			query.Set("limit", strconv.Itoa(parsed))
+		}
+	}
+	endpoint := c.baseURL + "/v1/magpie/usage/requests"
+	if len(query) > 0 {
+		endpoint += "?" + query.Encode()
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return nil, fmt.Errorf("%w: build gateway usage request", ErrUpstream)
+	}
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("Authorization", "Bearer "+apiKey)
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("%w: gateway usage request failed", ErrUpstream)
+	}
+	body, readErr := io.ReadAll(io.LimitReader(resp.Body, maxUsageBody))
+	resp.Body.Close()
+	if readErr != nil {
+		return nil, fmt.Errorf("%w: read gateway usage body", ErrUpstream)
+	}
+	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
+		return nil, ErrKeyNotFound
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, fmt.Errorf("%w: gateway usage status %d", ErrUpstream, resp.StatusCode)
+	}
+	result := map[string]json.RawMessage{}
+	if err := json.Unmarshal(body, &result); err != nil {
+		return nil, fmt.Errorf("%w: decode gateway usage response", ErrUpstream)
 	}
 	if err := transformUsageModels(result); err != nil {
 		return nil, err

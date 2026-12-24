@@ -1258,7 +1258,27 @@ func (a *api) tokenAPICodeUsageTarget(ctx context.Context, codeID string) (token
 			"模板未配置 apiKey：无法查询用量").
 			WithHint("在模板 client/server 中配置 \"apiKey\": \"{{apiKey}}\" 并重新应用")
 	}
-	return tokenAPIUsageTarget{APIKey: apiKey, Server: rendered.Server}, nil
+	server := rendered.Server
+	if strings.TrimSpace(server.URL) == "" {
+		if inferred := tokenAPIServerConfigFromClient(cfg); inferred.URL != "" {
+			// Legacy flat template: a hosted magpie.aiweb.xin template stays on
+			// the global MAGPIE_* client; other origins (e.g. fde2e.aiweb.xin)
+			// query their own gateway usage endpoint with the code's apiKey.
+			if host := tokenAPIURLHost(inferred.URL); host != "magpie.aiweb.xin" {
+				server.URL = inferred.URL
+			}
+		}
+	}
+	return tokenAPIUsageTarget{APIKey: apiKey, Server: server}, nil
+}
+
+func tokenAPIURLHost(raw string) string {
+	parsed, err := url.Parse(raw)
+	if err != nil {
+		return ""
+	}
+	host := parsed.Hostname()
+	return strings.ToLower(strings.TrimSpace(host))
 }
 
 func (a *api) tokenAPICodeUsageKey(ctx context.Context, codeID string) (string, *apierr.Error) {
@@ -1269,14 +1289,15 @@ func (a *api) tokenAPICodeUsageKey(ctx context.Context, codeID string) (string, 
 	return target.APIKey, nil
 }
 
-// tokenAPIMagpieClientFor selects the Magpie web client for a rendered server
-// section. A split template uses a cached client bound to (url, webKey); a
-// legacy flat template (empty server.url) or empty webKey falls back to the
-// global MAGPIE_* client.
+// tokenAPIMagpieClientFor selects the Magpie client for a rendered server
+// section. A server.url with a webKey uses the cookie-authenticated web
+// client; a server.url without a webKey uses the bearer-authenticated gateway
+// usage endpoint with the code's apiKey; no server.url falls back to the
+// global MAGPIE_* client (legacy flat templates).
 func (a *api) tokenAPIMagpieClientFor(server tokenAPIServerConfig) *magpie.Client {
 	url := strings.TrimSpace(server.URL)
 	webKey := strings.TrimSpace(server.WebKey)
-	if url == "" || webKey == "" {
+	if url == "" {
 		return a.cfg.Magpie
 	}
 	cacheKey := url + "\x00" + webKey
@@ -1288,7 +1309,68 @@ func (a *api) tokenAPIMagpieClientFor(server tokenAPIServerConfig) *magpie.Clien
 	if client, ok := a.tokenAPIMagpieClients[cacheKey]; ok {
 		return client
 	}
-	client := magpie.New(url, webKey)
+	var client *magpie.Client
+	if webKey == "" {
+		client = magpie.NewGatewayOnly(url)
+	} else {
+		client = magpie.New(url, webKey)
+	}
 	a.tokenAPIMagpieClients[cacheKey] = client
 	return client
+}
+
+// tokenAPIServerConfigFromClient infers a Magpie origin from a client config
+// when a legacy flat template has no server section: it uses the first enabled
+// route's serverName (or its host) with https.
+func tokenAPIServerConfigFromClient(cfg map[string]any) tokenAPIServerConfig {
+	rawRoutes, ok := cfg["routes"]
+	if !ok {
+		return tokenAPIServerConfig{}
+	}
+	routes, ok := rawRoutes.([]any)
+	if !ok {
+		return tokenAPIServerConfig{}
+	}
+	inspect := func(route map[string]any) string {
+		if name, ok := route["serverName"].(string); ok {
+			if host := strings.TrimSpace(name); host != "" {
+				return "https://" + host
+			}
+		}
+		if server, ok := route["server"].(string); ok {
+			server = strings.TrimSpace(server)
+			if host, port, err := net.SplitHostPort(server); err == nil && strings.TrimSpace(host) != "" {
+				scheme := "https"
+				if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() || strings.EqualFold(host, "localhost") {
+					scheme = "http"
+				}
+				if port == "" || port == "443" {
+					return scheme + "://" + strings.TrimSpace(host)
+				}
+				return scheme + "://" + strings.TrimSpace(host) + ":" + port
+			}
+		}
+		return ""
+	}
+	// Prefer an enabled route; fall back to any route.
+	for _, raw := range routes {
+		route, ok := raw.(map[string]any)
+		if !ok {
+			continue
+		}
+		if enabled, ok := route["enabled"].(bool); ok && !enabled {
+			continue
+		}
+		if url := inspect(route); url != "" {
+			return tokenAPIServerConfig{URL: url}
+		}
+	}
+	for _, raw := range routes {
+		if route, ok := raw.(map[string]any); ok {
+			if url := inspect(route); url != "" {
+				return tokenAPIServerConfig{URL: url}
+			}
+		}
+	}
+	return tokenAPIServerConfig{}
 }

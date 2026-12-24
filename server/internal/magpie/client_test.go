@@ -624,3 +624,67 @@ func TestLoginErrorRedactsWebKey(t *testing.T) {
 		t.Fatalf("error leaked web key: %v", err)
 	}
 }
+
+func TestGatewayUsageWithoutWebKey(t *testing.T) {
+	var path, auth, period, limit, query string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/magpie/usage/requests" {
+			http.NotFound(w, r)
+			return
+		}
+		path = r.URL.Path
+		auth = r.Header.Get("Authorization")
+		period = r.URL.Query().Get("period")
+		limit = r.URL.Query().Get("limit")
+		query = r.URL.RawQuery
+		writeJSON(w, map[string]any{
+			"period": period,
+			"total":  1,
+			"rows": []map[string]any{{
+				"route_id": 1, "callerKeyId": "key-gw", "callerKeyName": "gw",
+				"req": "deepseek-v4.1-flash", "req_name": "DeepSeek-V4.1-Flash (SG)",
+				"served": "deepseek-v4.1-flash-eco-1214", "model": "deepseek-v4.1-flash-eco-1214",
+				"model_name": "DeepSeek-V4.1-Flash-eco Actual (SG)", "t": "2026-12-21T01:10:00Z",
+				"in": 10, "out": 5, "ms": 1200, "status": 200,
+			}},
+			"callerKeys": []map[string]any{{"id": "key-gw", "callerKeyId": "key-gw", "calls": 1}},
+		})
+	}))
+	defer srv.Close()
+	client := NewGatewayOnly(srv.URL)
+	if !client.UsageCapable() || client.Configured() {
+		t.Fatalf("gateway client capability mismatch: capable=%v configured=%v", client.UsageCapable(), client.Configured())
+	}
+	out, err := client.Usage(context.Background(), "sk-gateway-key-123456", url.Values{"period": {"24h"}, "limit": {"999"}, "tz": {"Asia/Shanghai"}})
+	if err != nil {
+		t.Fatalf("gateway Usage: %v", err)
+	}
+	if path != "/v1/magpie/usage/requests" || auth != "Bearer sk-gateway-key-123456" {
+		t.Fatalf("request path=%q auth=%q", path, auth)
+	}
+	if period != "last:24h" || limit != "200" {
+		t.Fatalf("period=%q limit=%q, want last:24h/200", period, limit)
+	}
+	if strings.Contains(query, "tz=") {
+		t.Fatalf("gateway query leaked unsupported tz: %s", query)
+	}
+	if got := string(out["period"]); got != "\"last:24h\"" {
+		t.Fatalf("period = %s", got)
+	}
+	encoded, _ := json.Marshal(out)
+	if strings.Contains(string(encoded), "deepseek-v4.1-flash-eco-1214") || strings.Contains(string(encoded), "DeepSeek-V4.1-Flash-eco Actual (SG)") {
+		t.Fatalf("gateway usage leaked served model: %s", encoded)
+	}
+}
+
+func TestGatewayUsageRejectsInvalidKey(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusUnauthorized)
+		writeJSON(w, map[string]any{"error": map[string]any{"message": "invalid"}})
+	}))
+	defer srv.Close()
+	client := NewGatewayOnly(srv.URL)
+	if _, err := client.Usage(context.Background(), "sk-bad", nil); !errors.Is(err, ErrKeyNotFound) {
+		t.Fatalf("err = %v, want ErrKeyNotFound", err)
+	}
+}

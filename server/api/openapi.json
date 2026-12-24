@@ -25022,7 +25022,7 @@
     },
     "/api/token-api/magpie/usage": {
       "post": {
-        "description": "服务端用 MAGPIE_WEB_KEY 登录 Magpie Web，把 API-KEY 解析为 caller key 后代理 /api/usage/requests；返回结构与 Magpie 一致，且 callerKeys / by.callerKey 仅保留该 API-KEY 自身。",
+        "description": "按模板 server.url 选择 Magpie：配置 server.webKey 时用 MAGPIE_WEB_KEY 登录 Magpie Web 解析 caller key 后代理 /api/usage/requests；未配置时以 API-KEY 为 Bearer 直调 /v1/magpie/usage/requests。返回结构与 Magpie 一致，且 callerKeys / by.callerKey 仅保留该 API-KEY 自身。",
         "operationId": "tokenapi-magpie-usage",
         "requestBody": {
           "content": {

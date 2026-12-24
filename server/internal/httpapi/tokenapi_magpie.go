@@ -19,7 +19,8 @@ import (
 )
 
 // tokenAPIMagpieUsageInput is the REST form of the Magpie usage query. The
-// response body is Magpie's /api/usage/requests JSON object verbatim (with
+// response body is Magpie's /api/usage/requests (web login) or
+// /v1/magpie/usage/requests (gateway bearer) JSON object verbatim (with
 // caller-key summaries scoped to the requested API key).
 type tokenAPIMagpieUsageInput struct {
 	Body struct {
@@ -72,7 +73,7 @@ func registerTokenAPIMagpie(humaAPI huma.API, a *api) {
 		Method:      http.MethodPost,
 		Path:        "/api/token-api/magpie/usage",
 		Summary:     "按 API-KEY 查询 Magpie 用量",
-		Description: "服务端用 MAGPIE_WEB_KEY 登录 Magpie Web，把 API-KEY 解析为 caller key 后代理 /api/usage/requests；返回结构与 Magpie 一致，且 callerKeys / by.callerKey 仅保留该 API-KEY 自身。",
+		Description: "按模板 server.url 选择 Magpie：配置 server.webKey 时用 MAGPIE_WEB_KEY 登录 Magpie Web 解析 caller key 后代理 /api/usage/requests；未配置时以 API-KEY 为 Bearer 直调 /v1/magpie/usage/requests。返回结构与 Magpie 一致，且 callerKeys / by.callerKey 仅保留该 API-KEY 自身。",
 		Tags:        []string{"token-api", "magpie"},
 		Middlewares: noStore,
 		Errors:      []int{400, 401, 403, 404, 409, 500, 502, 503},
@@ -167,7 +168,7 @@ func (a *api) tokenAPIMagpieUsageHandler(ctx context.Context, in *tokenAPIMagpie
 	if clientErr != nil {
 		return nil, clientErr
 	}
-	if client == nil || !client.Configured() {
+	if client == nil || !client.UsageCapable() {
 		return nil, apierr.New(http.StatusServiceUnavailable, apierr.CodeAppNotConfigured,
 			"Magpie 用量查询尚未配置").
 			WithHint("模板 server.webKey 与全局 MAGPIE_WEB_KEY 均未配置").
@@ -334,7 +335,7 @@ func (a *api) tokenAPIMagpieMe(ctx context.Context, apiKey string) (map[string]j
 // error contract. Upstream bodies are never echoed (they may contain account
 // data).
 func (a *api) tokenAPIMagpieUsageWithClient(ctx context.Context, client *magpie.Client, apiKey string, params url.Values) (map[string]json.RawMessage, *apierr.Error) {
-	if client == nil || !client.Configured() {
+	if client == nil || !client.UsageCapable() {
 		return nil, apierr.New(http.StatusServiceUnavailable, apierr.CodeAppNotConfigured,
 			"Magpie 用量查询尚未配置").
 			WithHint("模板 server.webKey 与全局 MAGPIE_WEB_KEY 均未配置").

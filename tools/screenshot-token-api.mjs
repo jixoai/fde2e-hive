@@ -82,7 +82,7 @@ const TEMPLATES = [
     accountId: "u-self",
     name: "FDE2E 默认线路",
     description: "FDE2E 默认双线路配置",
-    body: '{"client":{"listen":"127.0.0.1:18899","apiKey":"{{apiKey}}","injectHeaders":{"Authorization":"Bearer {{apiKey}}"},"routes":[{"id":"fde2e-ip-direct","kind":"direct","server":"154.81.12.236:28444","serverName":"fde2e.aiweb.xin"},{"id":"fde2e-service-direct","kind":"service","server":"fde2e.aiweb.xin:443","serverName":"fde2e.aiweb.xin"}]},"server":{"url":"https://fde2e.aiweb.xin","webKey":"{{MAGPIE_WEB_KEY}}","apiKey":"{{apiKey}}"}}',
+    body: '{"client":{"listen":"127.0.0.1:18899","apiKey":"{{apiKey}}","injectHeaders":{"Authorization":"Bearer {{apiKey}}"},"routes":[{"id":"fde2e-ip-direct","kind":"direct","server":"154.81.12.236:28444","serverName":"fde2e.aiweb.xin"},{"id":"fde2e-service-direct","kind":"service","server":"fde2e.aiweb.xin:443","serverName":"fde2e.aiweb.xin"}]},"server":{"url":"https://fde2e.aiweb.xin","apiKey":"{{apiKey}}"}}',
     params: [
       { key: "apiKey", label: "API Key", secret: true, placeholder: "输入 Magpie API Key" },
     ],

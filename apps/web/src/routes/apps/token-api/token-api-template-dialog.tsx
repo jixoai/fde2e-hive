@@ -255,7 +255,7 @@ export function TokenApiTemplateDialog({
             {errors.body ? (
               <FieldError>{errors.body}</FieldError>
             ) : (
-              <FieldDescription>必须是 JSON 对象，包含 client（含非空 routes 数组）与 server（url/webKey/apiKey）两段。</FieldDescription>
+              <FieldDescription>必须是 JSON 对象，包含 client（含非空 routes 数组）与 server（url 与 apiKey，可选 webKey）两段。</FieldDescription>
             )}
           </Field>
 

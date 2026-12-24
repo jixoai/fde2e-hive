@@ -39,7 +39,6 @@ export const FDE2E_DEFAULT_TEMPLATE_BODY = `{
   },
   "server": {
     "url": "https://fde2e.aiweb.xin",
-    "webKey": "{{MAGPIE_WEB_KEY}}",
     "apiKey": "{{apiKey}}"
   }
 }`;
@@ -71,7 +70,6 @@ export const MAGPIE_TEMPLATE_BODY = `{
   },
   "server": {
     "url": "https://magpie.aiweb.xin",
-    "webKey": "{{MAGPIE_WEB_KEY}}",
     "apiKey": "{{apiKey}}"
   }
 }`;

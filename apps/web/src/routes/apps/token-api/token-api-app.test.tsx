@@ -914,8 +914,8 @@ describe("Token API /apps/token-api", () => {
     expect(DEFAULT_TEMPLATE_BODY).toContain("154.81.12.236:28444");
     expect(DEFAULT_TEMPLATE_BODY).toContain('"client"');
     expect(DEFAULT_TEMPLATE_BODY).toContain('"server"');
-    expect(DEFAULT_TEMPLATE_BODY).toContain('"webKey"');
-    expect(DEFAULT_TEMPLATE_BODY).toContain("{{MAGPIE_WEB_KEY}}");
+    expect(DEFAULT_TEMPLATE_BODY).not.toContain("{{MAGPIE_WEB_KEY}}");
+    expect(DEFAULT_TEMPLATE_BODY).toContain('"url": "https://fde2e.aiweb.xin"');
     fireEvent.click(within(dialog).getByRole("button", { name: "Magpie 旧线路" }));
     expect((bodyInput as HTMLTextAreaElement).value).toContain("magpie.aiweb.xin:443");
     expect((bodyInput as HTMLTextAreaElement).value).toContain('"serverName": "magpie.aiweb.xin"');
@@ -950,11 +950,6 @@ describe("Token API /apps/token-api", () => {
             key: "apiKey",
             label: "API Key",
             placeholder: "输入 Magpie API Key",
-            secret: true,
-          },
-          {
-            key: "MAGPIE_WEB_KEY",
-            label: "MAGPIE_WEB_KEY",
             secret: true,
           },
         ],
