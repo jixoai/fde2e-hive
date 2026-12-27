@@ -105,6 +105,9 @@ const ModelsApp = lazy(() =>
 const TokenApiApp = lazy(() =>
   import("@/routes/apps/token-api-app").then((module) => ({ default: module.TokenApiApp })),
 );
+const ChatApp = lazy(() =>
+  import("@/routes/apps/chat-app").then((module) => ({ default: module.ChatApp })),
+);
 
 function SuspensePage({ children }: { children: React.ReactNode }) {
   return <Suspense fallback={<FullPageLoading chrome={false} />}>{children}</Suspense>;
@@ -139,6 +142,7 @@ export const router = createBrowserRouter([
       { path: "apps/dive/*", element: <SuspensePage><DiveApp /></SuspensePage> },
       { path: "apps/models/*", element: <SuspensePage><ModelsApp /></SuspensePage> },
       { path: "apps/token-api/*", element: <SuspensePage><TokenApiApp /></SuspensePage> },
+      { path: "apps/chat/*", element: <AdminOnly><SuspensePage><ChatApp /></SuspensePage></AdminOnly> },
       {
         path: "contact",
         element: (

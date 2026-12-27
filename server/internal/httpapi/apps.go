@@ -114,6 +114,7 @@ func registerApps(humaAPI huma.API, a *api) {
 	}
 	registerBugsinkOperations(humaAPI, svc)
 	registerSkillsOperations(humaAPI, svc)
+	registerChatAppOperations(humaAPI, a)
 }
 
 // ---------------------------------------------------------------------------

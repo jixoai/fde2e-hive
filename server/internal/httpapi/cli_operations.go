@@ -116,6 +116,11 @@ var cliOperations = map[string]cliOperation{
 	"models-devices-sync":           {Name: "hive models devices sync", Audience: cliAudienceUser},
 	"models-devices-offline":        {Name: "hive models devices offline", Audience: cliAudienceUser},
 
+	// Chat app runtime config (chat.fde2e.com gateway key / model / prompt)
+	"apps-chat-config-get":  {Name: "hive chat config get", Audience: cliAudienceAdmin},
+	"apps-chat-config-put":  {Name: "hive chat config set", Audience: cliAudienceAdmin, Destructive: true},
+	"apps-chat-config-test": {Name: "hive chat config test", Audience: cliAudienceAdmin},
+
 	// Token API app service (templates / codes / devices / Magpie usage)
 	"tokenapi-templates-list":         {Name: "hive token-api templates list", Audience: cliAudienceUser},
 	"tokenapi-templates-create":       {Name: "hive token-api templates create", Audience: cliAudienceUser},

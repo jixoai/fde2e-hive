@@ -60,6 +60,10 @@ type Config struct {
 	// Same-Host requests always pass, so production needs no entry.
 	WebOrigins []string
 
+	// ChatClientOrigins is the allowlist for anonymous GET /api/chat/public-config
+	// CORS (chat.fde2e.com and preview origins). Empty uses chatDefaultOrigins.
+	ChatClientOrigins []string
+
 	// OnEndpointRouteChanged is an optional in-process hook fired after an
 	// endpoint write that changes public routing (create/update/revoke/release/
 	// rotate). The site gateway is normally a separate process, where the 1s
@@ -277,6 +281,10 @@ func NewHandler(cfg Config, pool *pgxpool.Pool, logger *slog.Logger) http.Handle
 	// Model manager WebSocket: revision-change notification for devices; same
 	// mount-before-huma rule (not an OpenAPI operation).
 	router.HandleFunc("/api/models/ws", a.modelsWebSocket)
+	// Chat 前端公共运行时配置：匿名只读 + 来源白名单 CORS；不是 huma 操作，
+	// 不进入会话门/OpenAPI（与 ws 路由同一 mount-before-huma 规则）。
+	router.Get("/api/chat/public-config", a.chatPublicConfig)
+	router.Options("/api/chat/public-config", a.chatPublicConfigPreflight)
 
 	// huma derives the OpenAPI document from the real registrations, so the
 	// committed spec cannot describe endpoints that do not exist.

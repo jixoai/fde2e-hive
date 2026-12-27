@@ -46,6 +46,9 @@ type Config struct {
 	HTTP        HTTP
 	Auth        Auth
 	WebOrigins  []string
+	// ChatOrigins is the CHAT_CLIENT_ORIGINS allowlist for the public chat config
+	// endpoint; empty uses the defaults declared in httpapi.
+	ChatOrigins []string
 	Service     Service
 	Turn        Turn
 	Frps        Frps
@@ -272,7 +275,8 @@ func LoadFrom(lookup func(key string) (string, bool)) (*Config, error) {
 			SessionTTL:   r.duration("SESSION_TTL_HOURS", 168*time.Hour),
 			AllowedHosts: r.csv("BETTER_AUTH_ALLOWED_HOSTS"),
 		},
-		WebOrigins: r.csv("WEB_ORIGINS"),
+		WebOrigins:  r.csv("WEB_ORIGINS"),
+		ChatOrigins: r.csv("CHAT_CLIENT_ORIGINS"),
 		Service: Service{
 			Secret:       r.str("SERVICE_SECRET", ""),
 			TunnelSecret: r.str("TUNNEL_SERVICE_SECRET", ""),

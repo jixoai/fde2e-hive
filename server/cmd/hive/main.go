@@ -203,16 +203,17 @@ func newServeCmd() *cobra.Command {
 				AuthSecret:        cfg.Auth.Secret,
 				// The accounts spec allows plain http in local development only;
 				// every other environment keeps the Secure attribute.
-				CookieSecure: cfg.Env != "development",
-				TrustProxy:   cfg.TrustProxy,
-				WebOrigins:   cfg.WebOrigins,
-				Mail:         mailSvc,
-				Webmail:      webmailSvc,
-				Contact:      contactSvc,
-				MailDomain:   cfg.Mail.Domain,
-				SystemMailer: systemMailer,
-				OIDC:         oidcProvider,
-				Magpie:       magpie.New(cfg.Magpie.WebURL, cfg.Magpie.WebKey),
+				CookieSecure:      cfg.Env != "development",
+				TrustProxy:        cfg.TrustProxy,
+				WebOrigins:        cfg.WebOrigins,
+				ChatClientOrigins: cfg.ChatOrigins,
+				Mail:              mailSvc,
+				Webmail:           webmailSvc,
+				Contact:           contactSvc,
+				MailDomain:        cfg.Mail.Domain,
+				SystemMailer:      systemMailer,
+				OIDC:              oidcProvider,
+				Magpie:            magpie.New(cfg.Magpie.WebURL, cfg.Magpie.WebKey),
 			}, pool, logger)
 
 			logger.Info("http server starting", "addr", cfg.Address())

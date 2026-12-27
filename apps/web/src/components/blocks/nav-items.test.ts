@@ -22,7 +22,14 @@ describe("visibleNavGroups：应用能力可见性", () => {
     const groups = visibleNavGroups({ isAdmin: true, isSub: false });
 
     expect(groupLabels(groups)).toEqual(["总览", "接入", "应用", "业务", "账户", "管理"]);
-    expect(itemTitles(groups, "应用")).toEqual(["错误监控", "技能库", "Dive 远程配置", "模型管理", "Token API"]);
+    expect(itemTitles(groups, "应用")).toEqual([
+      "错误监控",
+      "技能库",
+      "Dive 远程配置",
+      "模型管理",
+      "Token API",
+      "Chat 应用",
+    ]);
     expect(itemTitles(groups, "业务")).toEqual(["联系线索"]);
   });
 

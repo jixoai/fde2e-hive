@@ -3089,6 +3089,187 @@
         ],
         "type": "object"
       },
+      "ChatConfigDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "apiKeyConfigured": {
+            "description": "是否已保存 API Key",
+            "type": "boolean"
+          },
+          "apiKeyMask": {
+            "description": "API Key 掩码（未配置为空串）",
+            "type": "string"
+          },
+          "baseUrl": {
+            "description": "网关地址（Anthropic 兼容）",
+            "type": "string"
+          },
+          "enabled": {
+            "description": "是否向 chat 前端下发配置",
+            "type": "boolean"
+          },
+          "model": {
+            "description": "默认模型",
+            "type": "string"
+          },
+          "models": {
+            "description": "可选模型列表（空＝使用网关 /v1/models 全集）",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "systemPrompt": {
+            "description": "附加系统提示词",
+            "type": "string"
+          },
+          "updatedAt": {
+            "description": "最近一次保存时间（未保存为 null）",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "updatedBy": {
+            "description": "最近一次保存人用户名",
+            "type": "string"
+          }
+        },
+        "required": [
+          "enabled",
+          "baseUrl",
+          "apiKeyConfigured",
+          "apiKeyMask",
+          "model",
+          "models",
+          "systemPrompt",
+          "updatedAt",
+          "updatedBy"
+        ],
+        "type": "object"
+      },
+      "ChatConfigPutInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "apiKey": {
+            "description": "新 API Key；留空表示保持现有 Key 不变",
+            "type": "string"
+          },
+          "baseUrl": {
+            "description": "网关地址（https；仅本机回环允许 http）",
+            "type": "string"
+          },
+          "clearApiKey": {
+            "description": "true＝清除已保存的 API Key",
+            "type": "boolean"
+          },
+          "enabled": {
+            "description": "是否启用（启用时必须有 API Key）",
+            "type": "boolean"
+          },
+          "model": {
+            "description": "默认模型",
+            "type": "string"
+          },
+          "models": {
+            "description": "可选模型列表（空＝使用网关 /v1/models 全集）",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "systemPrompt": {
+            "description": "附加系统提示词（上限 8000 字）",
+            "type": "string"
+          }
+        },
+        "required": [
+          "enabled",
+          "baseUrl",
+          "model"
+        ],
+        "type": "object"
+      },
+      "ChatModelOption": {
+        "additionalProperties": false,
+        "properties": {
+          "displayName": {
+            "description": "展示名（缺失时等于 id）",
+            "type": "string"
+          },
+          "id": {
+            "description": "模型 id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "displayName"
+        ],
+        "type": "object"
+      },
+      "ChatTestInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "apiKey": {
+            "description": "待测试的 API Key；留空使用已保存 Key",
+            "type": "string"
+          },
+          "baseUrl": {
+            "description": "待测试的网关地址；留空使用已保存配置",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "ChatTestOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "baseUrl": {
+            "description": "实际测试的网关地址",
+            "type": "string"
+          },
+          "count": {
+            "description": "模型数量",
+            "format": "int64",
+            "type": "integer"
+          },
+          "latencyMs": {
+            "description": "请求耗时（毫秒）",
+            "format": "int64",
+            "type": "integer"
+          },
+          "models": {
+            "description": "网关返回的模型列表",
+            "items": {
+              "$ref": "#/components/schemas/ChatModelOption"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "ok": {
+            "description": "是否连通且鉴权通过",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "baseUrl",
+          "models",
+          "count",
+          "latencyMs"
+        ],
+        "type": "object"
+      },
       "CliTokenBody": {
         "additionalProperties": false,
         "properties": {
@@ -14903,6 +15084,293 @@
         "x-hive-audience": "user",
         "x-hive-destructive": false,
         "x-hive-name": "hive bugsink setup"
+      }
+    },
+    "/api/apps/chat/config": {
+      "get": {
+        "description": "返回 chat 前端运行时配置；API Key 只回显掩码，绝不返回明文。",
+        "operationId": "apps-chat-config-get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatConfigDTO"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "读取 Chat 应用配置（管理员）",
+        "tags": [
+          "apps",
+          "chat"
+        ],
+        "x-hive-audience": "admin",
+        "x-hive-destructive": false,
+        "x-hive-name": "hive chat config get"
+      },
+      "put": {
+        "description": "整体保存配置；apiKey 留空保持现有 Key，clearApiKey=true 清除。启用时必须已配置 Key。写入与审计同事务，审计不含 Key。",
+        "operationId": "apps-chat-config-put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChatConfigPutInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatConfigDTO"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "保存 Chat 应用配置（管理员）",
+        "tags": [
+          "apps",
+          "chat"
+        ],
+        "x-hive-audience": "admin",
+        "x-hive-destructive": true,
+        "x-hive-name": "hive chat config set"
+      }
+    },
+    "/api/apps/chat/test": {
+      "post": {
+        "description": "使用请求里的 BaseURL/API Key（留空回落到已保存配置）请求网关 /v1/models，返回可用模型列表。",
+        "operationId": "apps-chat-config-test",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChatTestInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatTestOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Gateway"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "测试 Chat 网关连通性（管理员）",
+        "tags": [
+          "apps",
+          "chat"
+        ],
+        "x-hive-audience": "admin",
+        "x-hive-destructive": false,
+        "x-hive-name": "hive chat config test"
       }
     },
     "/api/apps/skills/activity": {

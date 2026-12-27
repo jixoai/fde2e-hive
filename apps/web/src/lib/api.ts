@@ -174,6 +174,41 @@ export type AuthSettings = {
   initialPasswordTtlHours: number;
 };
 
+// —— Chat 应用（/apps/chat）：chat.fde2e.com 运行时配置 ——
+export type ChatAppConfig = {
+  enabled: boolean;
+  baseUrl: string;
+  apiKeyConfigured: boolean;
+  apiKeyMask: string;
+  model: string;
+  models: string[];
+  systemPrompt: string;
+  updatedAt: string | null;
+  updatedBy: string;
+};
+
+export type ChatAppConfigInput = {
+  enabled: boolean;
+  baseUrl: string;
+  /** 留空＝保持已保存 Key 不变 */
+  apiKey?: string;
+  /** true＝清除已保存 Key（与 apiKey 互斥） */
+  clearApiKey?: boolean;
+  model: string;
+  models?: string[];
+  systemPrompt?: string;
+};
+
+export type ChatGatewayModel = { id: string; displayName: string };
+
+export type ChatGatewayTestResult = {
+  ok: boolean;
+  baseUrl: string;
+  models: ChatGatewayModel[];
+  count: number;
+  latencyMs: number;
+};
+
 export type CreateAccountResponse = {
   account: Account;
   initialPassword: string;
@@ -1262,6 +1297,21 @@ export const api = {
   adminUpdateSettings: (input: { registrationMode?: RegistrationMode; initialPasswordTtlHours?: number }) =>
     apiFetch<AuthSettings>("/api/admin/settings/auth", {
       method: "PUT",
+      body: JSON.stringify(input),
+    }),
+
+  // —— Chat 应用管理 ——
+  chatAppConfig: () => apiFetch<ChatAppConfig>("/api/apps/chat/config"),
+
+  saveChatAppConfig: (input: ChatAppConfigInput) =>
+    apiFetch<ChatAppConfig>("/api/apps/chat/config", {
+      method: "PUT",
+      body: JSON.stringify(input),
+    }),
+
+  testChatGateway: (input: { baseUrl?: string; apiKey?: string }) =>
+    apiFetch<ChatGatewayTestResult>("/api/apps/chat/test", {
+      method: "POST",
       body: JSON.stringify(input),
     }),
 
