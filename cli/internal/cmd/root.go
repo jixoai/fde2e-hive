@@ -121,6 +121,7 @@ func (a *App) newRootCommand() *cobra.Command {
 		newMailCommand(a),
 		newTokenAPICommand(a),
 		newModelsCommand(a),
+		newChatCommand(a),
 		newGenCommand(a),
 	)
 	return root

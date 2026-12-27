@@ -18,6 +18,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -34,6 +35,7 @@ import (
 	"github.com/jixoai/fde2e-hive/server/internal/db"
 	"github.com/jixoai/fde2e-hive/server/internal/db/sqlcgen"
 	"github.com/jixoai/fde2e-hive/server/internal/endpointcrypto"
+	"github.com/jixoai/fde2e-hive/server/internal/netguard"
 )
 
 const (
@@ -527,6 +529,26 @@ func (a *api) testChatConfig(ctx context.Context, in *chatTestInput) (*chatTestO
 	return out, nil
 }
 
+// chatProbeTransport builds the outbound transport for the admin gateway probe.
+// The configured host is operator-supplied: only an explicit loopback hostname
+// (local development) may reach private addresses; every other destination is
+// dialed through netguard.DialControl so DNS answers resolving to private,
+// loopback or link-local ranges are refused.
+func chatProbeTransport(baseURL string) *http.Transport {
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	parsed, err := url.Parse(baseURL)
+	host := ""
+	if err == nil {
+		host = strings.ToLower(parsed.Hostname())
+	}
+	if host == "localhost" || host == "127.0.0.1" {
+		return transport
+	}
+	dialer := &net.Dialer{Timeout: chatTestTimeout, Control: netguard.DialControl}
+	transport.DialContext = dialer.DialContext
+	return transport
+}
+
 // chatProbeModels calls GET {baseUrl}/v1/models and normalizes the model list.
 // Upstream response bodies are never echoed beyond the model ids themselves.
 func (a *api) chatProbeModels(ctx context.Context, baseURL, apiKey string) ([]chatModelOption, int64, *apierr.Error) {
@@ -541,7 +563,7 @@ func (a *api) chatProbeModels(ctx context.Context, baseURL, apiKey string) ([]ch
 	req.Header.Set("x-api-key", apiKey)
 	req.Header.Set("anthropic-version", "2023-06-01")
 
-	client := &http.Client{Timeout: chatTestTimeout}
+	client := &http.Client{Timeout: chatTestTimeout, Transport: chatProbeTransport(baseURL)}
 	started := time.Now()
 	resp, err := client.Do(req)
 	latency := time.Since(started).Milliseconds()
