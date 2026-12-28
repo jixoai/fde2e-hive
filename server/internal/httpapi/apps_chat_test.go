@@ -568,14 +568,8 @@ func TestChatConfigGroupInheritance(t *testing.T) {
 	userPassword := "chat group password 123"
 	loginToken := func(name string) string {
 		t.Helper()
-		seedAccount(t, pool, accountSeed{Username: name, Password: userPassword})
-		login := env.doAnon(t, http.MethodPost, "/api/chat/auth/login", mustJSON(t, map[string]any{
-			"identifier": name, "password": userPassword,
-		}), nil)
-		if login.status != http.StatusOK {
-			t.Fatalf("login %s status = %d (body %s)", name, login.status, login.body)
-		}
-		return decode(t, login.body)["token"].(string)
+		accountID := seedAccount(t, pool, accountSeed{Username: name, Password: userPassword})
+		return chatLoginForAccount(t, env, accountID)
 	}
 	normalToken := loginToken("chatnorm" + suffix)
 	normalRes := env.doAnon(t, http.MethodGet, "/api/chat/config", "", map[string]string{"Authorization": "Bearer " + normalToken})
