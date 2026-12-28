@@ -26,6 +26,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -487,6 +488,9 @@ func (a *api) webauthnLoginBegin(ctx context.Context, in *webauthnLoginBeginInpu
 	if a.webauthn == nil {
 		return nil, webauthnUnavailable()
 	}
+	if apiErr := a.enforceWebAuthnLoginRateLimitByMeta(requestMetaFrom(ctx)); apiErr != nil {
+		return nil, apiErr
+	}
 	a.webauthnCleanupCeremonies()
 
 	var (
@@ -570,6 +574,9 @@ func (a *api) webauthnLoginFinish(ctx context.Context, in *webauthnLoginFinishIn
 	meta := requestMetaFrom(ctx)
 	if a.webauthn == nil {
 		return nil, webauthnUnavailable()
+	}
+	if apiErr := a.enforceWebAuthnLoginRateLimitByMeta(meta); apiErr != nil {
+		return nil, apiErr
 	}
 	identifier := "unknown"
 	if in.Body.Identifier != nil && strings.TrimSpace(*in.Body.Identifier) != "" {
@@ -750,6 +757,28 @@ func (a *api) webauthnLoginFailure(ctx context.Context, accountID *string, ident
 	}
 	return apierr.New(http.StatusUnauthorized, apierr.CodeInvalidCredentials, "通行密钥验证失败").
 		WithAction("请重试或改用其他登录方式")
+}
+
+// enforceWebAuthnLoginRateLimitByMeta bounds anonymous Passkey login begin and
+// finish per client IP. Ceremony minting writes a DB row per begin, so the
+// budget caps write amplification and challenge flooding; the 429 is keyed on
+// the request IP only and therefore reveals nothing about accounts.
+func (a *api) enforceWebAuthnLoginRateLimitByMeta(meta requestMeta) error {
+	key := "unknown"
+	if meta.IP != nil && *meta.IP != "" {
+		key = *meta.IP
+	}
+	allowed, wait := a.webauthnLoginLimiter.allow(key)
+	if allowed {
+		return nil
+	}
+	seconds := int(wait.Seconds())
+	if seconds < 1 {
+		seconds = 1
+	}
+	limitErr := apierr.New(http.StatusTooManyRequests, apierr.CodeRateLimited, "通行密钥请求过于频繁").
+		WithAction("请稍后再试或改用其他登录方式")
+	return huma.ErrorWithHeaders(limitErr, http.Header{"Retry-After": {strconv.Itoa(seconds)}})
 }
 
 // ---------------------------------------------------------------------------

@@ -186,6 +186,11 @@ type api struct {
 	// (20 requests/hour per IP).
 	contactSubmitLimiter *oidcRateLimiter
 
+	// webauthnLoginLimiter bounds anonymous Passkey login begin/finish per IP
+	// (30/min, burst 10): ceremony rows are written per begin, so the budget
+	// caps DB write amplification and challenge minting.
+	webauthnLoginLimiter *oidcRateLimiter
+
 	// tokenAPIHub tracks live Token API WebSocket sessions (online counts,
 	// seat/config broadcasts, forced disconnects).
 	tokenAPIHub *tokenAPIHub
@@ -247,6 +252,7 @@ func NewHandler(cfg Config, pool *pgxpool.Pool, logger *slog.Logger) http.Handle
 	a.tokenAPIMagpieClients = map[string]*magpie.Client{}
 	a.tokenAPIWSLimiter = newOIDCRateLimiter(600, 60)
 	a.contactSubmitLimiter = newContactSubmitLimiter()
+	a.webauthnLoginLimiter = newOIDCRateLimiter(30, 10)
 	a.mailAdminWriteLimiter, a.mailAdminResetLimiter = newMailAdminRateLimiters()
 	if cfg.OIDC != nil {
 		a.oidcLimiters = newOIDCRateLimiters(cfg.OIDCRateLimits)
