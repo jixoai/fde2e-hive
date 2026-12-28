@@ -3180,6 +3180,13 @@
             "description": "是否启用 chat 站点运行时配置",
             "type": "boolean"
           },
+          "groupOverrides": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/ChatGroupOverrideDTO"
+            },
+            "description": "分组模型覆盖（vip/svip；空对象＝无覆盖）",
+            "type": "object"
+          },
           "magpieServiceId": {
             "description": "绑定的 Magpie 服务 id（生效服务）",
             "type": "string"
@@ -3189,18 +3196,15 @@
             "type": "string"
           },
           "model": {
-            "description": "默认模型",
+            "description": "normal 组默认模型",
             "type": "string"
           },
           "models": {
-            "description": "可选模型列表（空＝使用网关 /v1/models 全集）",
+            "description": "normal 组可选模型列表（空＝使用网关 /v1/models 全集）",
             "items": {
-              "type": "string"
+              "$ref": "#/components/schemas/ChatModelConfig"
             },
-            "type": [
-              "array",
-              "null"
-            ]
+            "type": "array"
           },
           "showModelSelector": {
             "description": "聊天页是否显示模型选择器",
@@ -3231,6 +3235,7 @@
           "model",
           "models",
           "systemPrompt",
+          "groupOverrides",
           "updatedAt",
           "updatedBy"
         ],
@@ -3266,18 +3271,25 @@
             "description": "是否启用",
             "type": "boolean"
           },
+          "groupOverrides": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/ChatGroupOverrideInput"
+            },
+            "description": "分组覆盖（仅允许 vip/svip；mode=inherit/append/overwrite）",
+            "type": "object"
+          },
           "magpieServiceId": {
             "description": "默认网关绑定的 Magpie 服务 id（必须存在且启用）",
             "type": "string"
           },
           "model": {
-            "description": "默认模型",
+            "description": "normal 组默认模型",
             "type": "string"
           },
           "models": {
-            "description": "可选模型列表（空＝使用网关 /v1/models 全集）",
+            "description": "normal 组可选模型列表（空＝使用网关 /v1/models 全集）",
             "items": {
-              "type": "string"
+              "$ref": "#/components/schemas/ChatModelConfigInput"
             },
             "type": [
               "array",
@@ -3297,6 +3309,62 @@
           "enabled",
           "model"
         ],
+        "type": "object"
+      },
+      "ChatGroupOverrideDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "mode": {
+            "description": "inherit/append/overwrite",
+            "type": "string"
+          },
+          "model": {
+            "description": "本组默认模型；null＝继承父组",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "models": {
+            "description": "本组追加/覆盖的模型列表",
+            "items": {
+              "$ref": "#/components/schemas/ChatModelConfig"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "mode",
+          "model",
+          "models"
+        ],
+        "type": "object"
+      },
+      "ChatGroupOverrideInput": {
+        "additionalProperties": false,
+        "properties": {
+          "mode": {
+            "description": "inherit（默认）/append/overwrite",
+            "type": "string"
+          },
+          "model": {
+            "description": "本组默认模型；null/省略＝继承父组",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "models": {
+            "description": "本组追加或覆盖的模型列表",
+            "items": {
+              "$ref": "#/components/schemas/ChatModelConfigInput"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
         "type": "object"
       },
       "ChatKeyEnsureOutputBody": {
@@ -3370,6 +3438,10 @@
             "format": "int64",
             "type": "integer"
           },
+          "groupKey": {
+            "description": "分组标识（未绑定默认 normal）",
+            "type": "string"
+          },
           "groupName": {
             "description": "分组名称",
             "type": "string"
@@ -3381,9 +3453,77 @@
         },
         "required": [
           "bound",
+          "groupKey",
           "balanceCents",
           "concurrency"
         ],
+        "type": "object"
+      },
+      "ChatModelConfig": {
+        "additionalProperties": false,
+        "properties": {
+          "displayName": {
+            "description": "展示名（未设置时等于 id）",
+            "type": "string"
+          },
+          "id": {
+            "description": "模型 id（chatModelPattern；同列表唯一）",
+            "type": "string"
+          },
+          "maxContextTokens": {
+            "description": "最大上下文 token（正整数 1..10000000 或 null）",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "thinkingEffort": {
+            "description": "推理强度：low/medium/high/xhigh/max 或 null",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "displayName",
+          "thinkingEffort",
+          "maxContextTokens"
+        ],
+        "type": "object"
+      },
+      "ChatModelConfigInput": {
+        "additionalProperties": false,
+        "properties": {
+          "displayName": {
+            "description": "展示名（缺省＝id；1..64 字，trim，无控制字符）",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "description": "模型 id（chatModelPattern；同列表唯一）",
+            "type": "string"
+          },
+          "maxContextTokens": {
+            "description": "最大上下文 token（1..10000000；0/null 表示未设置）",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "thinkingEffort": {
+            "description": "推理强度：low/medium/high/xhigh/max 或 null",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
         "type": "object"
       },
       "ChatModelOption": {
@@ -3415,19 +3555,20 @@
             "description": "是否启用 Hive 托管的 chat 运行时",
             "type": "boolean"
           },
+          "groupKey": {
+            "description": "登录用户的 Magpie 分组标识（未绑定默认 normal）",
+            "type": "string"
+          },
           "model": {
-            "description": "默认模型",
+            "description": "默认模型（按登录用户分组解析）",
             "type": "string"
           },
           "models": {
-            "description": "可选模型列表",
+            "description": "可选模型列表（按登录用户分组解析；空＝网关全量）",
             "items": {
-              "type": "string"
+              "$ref": "#/components/schemas/ChatModelConfig"
             },
-            "type": [
-              "array",
-              "null"
-            ]
+            "type": "array"
           },
           "showModelSelector": {
             "description": "聊天页是否显示模型选择器",
@@ -3440,7 +3581,9 @@
         },
         "required": [
           "enabled",
-          "showModelSelector"
+          "showModelSelector",
+          "models",
+          "groupKey"
         ],
         "type": "object"
       },

@@ -209,6 +209,7 @@ type chatKeyStatusDTO struct {
 
 type chatKeyPublicDTO struct {
 	Bound           bool   `json:"bound" doc:"是否已绑定专属 Magpie Key"`
+	GroupKey        string `json:"groupKey" doc:"分组标识（未绑定默认 normal）"`
 	GroupName       string `json:"groupName,omitempty" doc:"分组名称"`
 	BalanceCents    int    `json:"balanceCents" doc:"余额上限（分）"`
 	Concurrency     int    `json:"concurrency" doc:"并发上限"`
@@ -237,12 +238,13 @@ type chatKeyEnsureOutput struct {
 }
 
 type chatRuntimeConfigDTO struct {
-	Enabled           bool     `json:"enabled" doc:"是否启用 Hive 托管的 chat 运行时"`
-	BaseURL           string   `json:"baseUrl,omitempty" doc:"默认网关地址（由绑定的 Magpie 服务派生）"`
-	ShowModelSelector bool     `json:"showModelSelector" doc:"聊天页是否显示模型选择器"`
-	Model             string   `json:"model,omitempty" doc:"默认模型"`
-	Models            []string `json:"models,omitempty" doc:"可选模型列表"`
-	SystemPrompt      string   `json:"systemPrompt,omitempty" doc:"附加系统提示词"`
+	Enabled           bool              `json:"enabled" doc:"是否启用 Hive 托管的 chat 运行时"`
+	BaseURL           string            `json:"baseUrl,omitempty" doc:"默认网关地址（由绑定的 Magpie 服务派生）"`
+	ShowModelSelector bool              `json:"showModelSelector" doc:"聊天页是否显示模型选择器"`
+	Model             string            `json:"model,omitempty" doc:"默认模型（按登录用户分组解析）"`
+	Models            []chatModelConfig `json:"models" nullable:"false" doc:"可选模型列表（按登录用户分组解析；空＝网关全量）"`
+	SystemPrompt      string            `json:"systemPrompt,omitempty" doc:"附加系统提示词"`
+	GroupKey          string            `json:"groupKey" doc:"登录用户的 Magpie 分组标识（未绑定默认 normal）"`
 }
 
 type chatConfigInput struct {
@@ -367,6 +369,7 @@ func (a *api) chatAuthLogout(ctx context.Context, _ *struct{}) (*chatAuthLogoutO
 func magpieBindingPublic(row sqlcgen.GetMagpieUserKeyDetailByAccountRow) chatKeyPublicDTO {
 	dto := chatKeyPublicDTO{
 		Bound:           true,
+		GroupKey:        row.GroupKey,
 		GroupName:       row.GroupName,
 		BalanceCents:    int(row.BalanceCents),
 		Concurrency:     int(row.Concurrency),
@@ -386,12 +389,35 @@ func (a *api) chatRuntimeConfig(ctx context.Context, _ *chatConfigInput) (*chatC
 		return nil, cfgErr
 	}
 	out := &chatConfigOutput{CacheControl: "no-store"}
+	// Resolve the logged-in user's group: bound Magpie key's group_key, else
+	// normal. The runtime config's model/models are resolved along the group
+	// inheritance chain (normal <- vip <- svip).
+	groupKey := magpieDefaultGroupKey
+	if detail, detailErr := a.queries.GetMagpieUserKeyDetailByAccount(ctx, snap.AccountID); detailErr == nil {
+		groupKey = strings.TrimSpace(detail.GroupKey)
+		if groupKey == "" {
+			groupKey = magpieDefaultGroupKey
+		}
+		out.Body.Key = magpieBindingPublic(detail)
+	} else if !errors.Is(detailErr, pgx.ErrNoRows) {
+		return nil, internalError(a.logger, "chat config load key", detailErr)
+	} else {
+		out.Body.Key.GroupKey = groupKey
+	}
+	resolvedModel, resolvedModels, resolveErr := chatResolveGroupModels(cfg, groupKey)
+	if resolveErr != nil {
+		a.logger.Error("chat runtime config group resolution failed; falling back to normal", "error", resolveErr)
+		groupKey = magpieDefaultGroupKey
+		resolvedModel, resolvedModels, _ = chatResolveGroupModels(cfg, groupKey)
+		out.Body.Key.GroupKey = groupKey
+	}
 	showModelSelector := cfg.ShowModelSelector
 	out.Body.Config.Enabled = cfg.Enabled
 	out.Body.Config.ShowModelSelector = showModelSelector
-	out.Body.Config.Model = cfg.Model
-	out.Body.Config.Models = cfg.Models
+	out.Body.Config.Model = resolvedModel
+	out.Body.Config.Models = resolvedModels
 	out.Body.Config.SystemPrompt = cfg.SystemPrompt
+	out.Body.Config.GroupKey = groupKey
 	if cfg.Enabled {
 		// baseUrl is derived from the effective gateway service (configured
 		// magpieServiceId when still enabled, else the default enabled service).
@@ -407,11 +433,6 @@ func (a *api) chatRuntimeConfig(ctx context.Context, _ *chatConfigInput) (*chatC
 		ID:          snap.AccountID,
 		Username:    snap.Account.Username,
 		DisplayName: snap.Account.DisplayName,
-	}
-	if detail, detailErr := a.queries.GetMagpieUserKeyDetailByAccount(ctx, snap.AccountID); detailErr == nil {
-		out.Body.Key = magpieBindingPublic(detail)
-	} else if !errors.Is(detailErr, pgx.ErrNoRows) {
-		return nil, internalError(a.logger, "chat config load key", detailErr)
 	}
 	return out, nil
 }

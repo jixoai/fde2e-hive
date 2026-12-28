@@ -1,16 +1,17 @@
-// FDE2E Hive web —— Chat 应用 /apps/chat（chat.fde2e.com 运行时配置：Magpie 服务 / 模型 / 提示词）
+// FDE2E Hive web —— Chat 应用 /apps/chat（chat.fde2e.com 运行时配置：Magpie 服务 / 模型 / 分组覆盖 / 提示词）
 //
-// 组合层：PageHeader + 官方 Card/Field/Switch/Input/Textarea/Select/Button/Alert。
+// 组合层：PageHeader + 官方 Card/Field/Switch/Input/Textarea/Select/Button/Table/Alert。
 // 契约：
-//   GET  /api/apps/chat/config   读取配置（不含任何 API Key）
-//   PUT  /api/apps/chat/config   保存运行时配置（按启用 Magpie 服务 id 绑定默认网关）
+//   GET  /api/apps/chat/config   读取配置（不含任何 API Key；models 为对象数组，groupOverrides 为 vip/svip 覆盖）
+//   PUT  /api/apps/chat/config   保存运行时配置（按启用 Magpie 服务 id 绑定默认网关；顶层 model/models 即 normal 组）
 //   POST /api/apps/chat/test     用所选 Magpie 服务地址探测网关 /v1/models（管理员临时提供 Key）
 //
 // 登录用户的 API Key 由 Hive 按账号下发专属 Magpie Key（/api/chat/key/ensure），
 // 本页不再保存或公开共享 API Key，也不再接受自定义网关 URL。
+// 分组继承链：normal ← vip ← svip；每组 mode=inherit/append/overwrite。
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router";
-import { PlugZapIcon, RotateCcwIcon } from "lucide-react";
+import { PlusIcon, PlugZapIcon, RotateCcwIcon, Trash2Icon } from "lucide-react";
 import { toast } from "sonner";
 import { useBeforeUnload, useBlocker } from "react-router";
 
@@ -55,8 +56,24 @@ import { Separator } from "@/components/ui/separator";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
 import { Switch } from "@/components/ui/switch";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
 import { Textarea } from "@/components/ui/textarea";
-import type { ChatAppConfig, MagpieService } from "@/lib/api";
+import type {
+  ChatAppConfig,
+  ChatAppConfigInput,
+  ChatGroupOverride,
+  ChatGroupOverrideMode,
+  ChatModelConfig,
+  MagpieService,
+  ThinkingEffort,
+} from "@/lib/api";
 import { errorInfo, errorMessage } from "@/lib/errors";
 import {
   useChatAppConfig,
@@ -67,31 +84,253 @@ import {
 
 const PAGE_TITLE = "Chat 应用";
 const PAGE_DESC =
-  "配置 chat.fde2e.com（纯前端聊天站）绑定的 Magpie 服务、默认模型、模型选择器开关与系统提示词；登录用户由 Hive 下发其本人专属的 Magpie Key，不再公开共享 API Key。";
-const MODELS_PLACEHOLDER = "每行一个模型 id\n例如：\nauto/deepseek-v4.1-flash";
+  "配置 chat.fde2e.com（纯前端聊天站）绑定的 Magpie 服务、默认模型与模型元数据、VIP/SVIP 分组覆盖、模型选择器开关与系统提示词；登录用户由 Hive 下发其本人专属的 Magpie Key，不再公开共享 API Key。";
 
-function parseModelsText(text: string): string[] {
+const THINKING_EFFORTS: ThinkingEffort[] = ["low", "medium", "high", "xhigh", "max"];
+const UN_SET = "unset";
+const EFFORT_OPTIONS: { label: string; value: string }[] = [
+  { label: "未设置", value: UN_SET },
+  ...THINKING_EFFORTS.map((item) => ({ label: item, value: item })),
+];
+
+const OVERRIDE_GROUPS: { key: "vip" | "svip"; label: string; parent: string }[] = [
+  { key: "vip", label: "VIP 组", parent: "normal" },
+  { key: "svip", label: "SVIP 组", parent: "vip" },
+];
+
+const MODE_OPTIONS: { label: string; value: ChatGroupOverrideMode }[] = [
+  { label: "继承父组（inherit）", value: "inherit" },
+  { label: "按 id 覆盖/追加（append）", value: "append" },
+  { label: "完全覆盖（overwrite）", value: "overwrite" },
+];
+
+const MODEL_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/;
+const MAX_CONTEXT_TOKENS_MAX = 10000000;
+
+type ModelRow = {
+  id: string;
+  displayName: string;
+  thinkingEffort: ThinkingEffort | "";
+  maxContextTokens: string;
+};
+
+type OverrideRow = {
+  mode: ChatGroupOverrideMode;
+  model: string;
+  models: ModelRow[];
+};
+
+type OverrideRows = { vip: OverrideRow; svip: OverrideRow };
+
+function rowsFromModels(models: ChatModelConfig[] | undefined): ModelRow[] {
+  return (models ?? []).map((item) => ({
+    id: item.id,
+    displayName: item.displayName ?? item.id,
+    thinkingEffort: item.thinkingEffort ?? "",
+    maxContextTokens:
+      item.maxContextTokens === null || item.maxContextTokens === undefined
+        ? ""
+        : String(item.maxContextTokens),
+  }));
+}
+
+function emptyOverrideRow(): OverrideRow {
+  return { mode: "inherit", model: "", models: [] };
+}
+
+function overrideRowsFromConfig(config: ChatAppConfig): OverrideRows {
+  const read = (key: "vip" | "svip"): OverrideRow => {
+    const raw = config.groupOverrides?.[key];
+    if (!raw) return emptyOverrideRow();
+    const mode = raw.mode ?? "inherit";
+    if (mode === "inherit") return emptyOverrideRow();
+    return {
+      mode,
+      model: raw.model ?? "",
+      models: rowsFromModels(raw.models),
+    };
+  };
+  return { vip: read("vip"), svip: read("svip") };
+}
+
+function validateModelId(raw: string): string | null {
+  const value = raw.trim();
+  if (!value) return "模型 ID 不能为空";
+  if (value.length > 128) return "模型 ID 过长（上限 128）";
+  if (!MODEL_PATTERN.test(value)) return "模型 ID 只能包含字母、数字与 . _ : / -";
+  return null;
+}
+
+function validateDisplayName(raw: string): string | null {
+  const value = raw.trim();
+  if (!value) return null;
+  if (value.length > 64) return "展示名过长（上限 64 字）";
+  // eslint-disable-next-line no-control-regex
+  if (/[\u0000-\u001f\u007f]/.test(value)) return "展示名不能包含控制字符";
+  return null;
+}
+
+function parseMaxContextTokens(raw: string): { value: number | null; error: string | null } {
+  const value = raw.trim();
+  if (!value) return { value: null, error: null };
+  if (!/^\d+$/.test(value)) {
+    return { value: null, error: "最大上下文 token 必须是正整数（空＝未设置）" };
+  }
+  const parsed = Number(value);
+  if (parsed === 0) return { value: null, error: null };
+  if (parsed < 1 || parsed > MAX_CONTEXT_TOKENS_MAX) {
+    return { value: null, error: `最大上下文 token 必须在 1 到 ${MAX_CONTEXT_TOKENS_MAX} 之间` };
+  }
+  return { value: parsed, error: null };
+}
+
+type ModelsResult = { models: ChatModelConfig[]; error: string | null };
+
+function buildModelsPayload(rows: ModelRow[], scope: string): ModelsResult {
   const seen = new Set<string>();
-  const out: string[] = [];
-  for (const line of text.split(/\r?\n/)) {
-    const item = line.trim();
-    if (!item || seen.has(item)) continue;
-    seen.add(item);
-    out.push(item);
+  const models: ChatModelConfig[] = [];
+  for (let index = 0; index < rows.length; index += 1) {
+    const row = rows[index];
+    const id = row.id.trim();
+    const idError = validateModelId(id);
+    if (idError) {
+      return { models: [], error: `${scope}第 ${index + 1} 行：${idError}` };
+    }
+    if (seen.has(id)) {
+      return { models: [], error: `${scope}第 ${index + 1} 行：模型 ID 重复（${id}）` };
+    }
+    seen.add(id);
+    const nameError = validateDisplayName(row.displayName);
+    if (nameError) {
+      return { models: [], error: `${scope}第 ${index + 1} 行：${nameError}` };
+    }
+    const name = row.displayName.trim() || id;
+    const maxTokens = parseMaxContextTokens(row.maxContextTokens);
+    if (maxTokens.error) {
+      return { models: [], error: `${scope}第 ${index + 1} 行：${maxTokens.error}` };
+    }
+    models.push({
+      id,
+      displayName: name,
+      thinkingEffort: row.thinkingEffort === "" ? null : row.thinkingEffort,
+      maxContextTokens: maxTokens.value,
+    });
+  }
+  return { models, error: null };
+}
+
+function upsertModels(base: ChatModelConfig[], extra: ChatModelConfig[]): ChatModelConfig[] {
+  const out = base.map((item) => ({ ...item }));
+  const index = new Map(out.map((item, position) => [item.id, position]));
+  for (const item of extra) {
+    const existing = index.get(item.id);
+    if (existing !== undefined) {
+      out[existing] = { ...item };
+      continue;
+    }
+    index.set(item.id, out.length);
+    out.push({ ...item });
   }
   return out;
 }
 
-function modelsToText(models: string[]): string {
-  return models.join("\n");
+// buildGroupPayload turns UI rows into the PUT groupOverrides payload. A
+// group in inherit mode sends an explicit {mode:"inherit"} and nothing else.
+type OverridePayload = Record<string, ChatGroupOverride>;
+type GroupBuild =
+  | { payload: ChatGroupOverride; nextModel: string; nextModels: ChatModelConfig[]; error: null }
+  | { payload: null; nextModel: string; nextModels: ChatModelConfig[]; error: string };
+
+function buildOneGroupOverride(
+  group: { key: "vip" | "svip"; label: string },
+  row: OverrideRow,
+  parentModel: string,
+  parentModels: ChatModelConfig[],
+): GroupBuild {
+  if (row.mode === "inherit") {
+    return {
+      payload: { mode: "inherit" },
+      nextModel: parentModel,
+      nextModels: parentModels,
+      error: null,
+    };
+  }
+  const built = buildModelsPayload(row.models, `${group.label} `);
+  if (built.error) {
+    return { payload: null, nextModel: parentModel, nextModels: parentModels, error: built.error };
+  }
+  let models = built.models;
+  if (row.mode === "append") {
+    models = upsertModels(parentModels, models);
+  } else if (models.length === 0) {
+    return {
+      payload: null,
+      nextModel: parentModel,
+      nextModels: parentModels,
+      error: `${group.label}：完全覆盖模式至少需要一个模型`,
+    };
+  }
+  const error = checkOverrideModel(group.label, row.model, models, parentModel);
+  if (error) {
+    return { payload: null, nextModel: parentModel, nextModels: parentModels, error };
+  }
+  const explicitModel = row.model.trim() || null;
+  return {
+    payload: {
+      mode: row.mode,
+      model: explicitModel,
+      // append sends only the group's own upsert entries; the server merges
+      // them onto the parent result. overwrite sends the full replacement.
+      models: built.models.map((item) => ({ ...item })),
+    },
+    nextModel: explicitModel ?? parentModel,
+    nextModels: models,
+    error: null,
+  };
 }
 
-function validateModel(raw: string): string | null {
-  const value = raw.trim();
-  if (!value) return "默认模型不能为空";
-  if (value.length > 128) return "默认模型过长（上限 128）";
-  if (!/^[A-Za-z0-9][A-Za-z0-9._:/-]*$/.test(value)) {
-    return "默认模型只能包含字母、数字与 . _ : / -";
+function buildGroupPayload(
+  baseModelRaw: string,
+  baseModels: ChatModelConfig[],
+  overrides: OverrideRows,
+): { overrides: OverridePayload; errors: Partial<Record<"vip" | "svip", string>> } {
+  const payload: OverridePayload = {};
+  const errors: Partial<Record<"vip" | "svip", string>> = {};
+  let resolvedModel = baseModelRaw.trim();
+  let resolvedModels = baseModels.map((item) => ({ ...item }));
+  for (const group of OVERRIDE_GROUPS) {
+    // Once the chain is broken (parent had an error), later groups cannot be
+    // evaluated reliably; stop and report nothing further.
+    if (Object.keys(errors).length > 0) break;
+    const build = buildOneGroupOverride(group, overrides[group.key], resolvedModel, resolvedModels);
+    if (build.error !== null) {
+      errors[group.key] = build.error;
+      break;
+    }
+    payload[group.key] = build.payload;
+    resolvedModel = build.nextModel;
+    resolvedModels = build.nextModels;
+  }
+  return { overrides: payload, errors };
+}
+
+function checkOverrideModel(
+  label: string,
+  rawModel: string,
+  models: ChatModelConfig[],
+  parentModel: string,
+): string | null {
+  const value = rawModel.trim();
+  if (value) {
+    const idError = validateModelId(value);
+    if (idError) return `${label}：${idError}`;
+    if (models.length > 0 && !models.some((item) => item.id === value)) {
+      return `${label}：默认模型必须是本组可选模型之一`;
+    }
+    return null;
+  }
+  if (models.length > 0 && !models.some((item) => item.id === parentModel)) {
+    return `${label}：继承的默认模型（${parentModel}）不在本组可选模型中，请填写本组默认模型`;
   }
   return null;
 }
@@ -99,6 +338,126 @@ function validateModel(raw: string): string | null {
 function serviceLabel(service: MagpieService): string {
   const suffix = service.isDefault ? "（默认）" : "";
   return `${service.name}${suffix} · ${service.baseUrl}`;
+}
+
+type ModelTableProps = {
+  scope: string;
+  rows: ModelRow[];
+  onChange: (rows: ModelRow[]) => void;
+};
+
+function ModelTable({ scope, rows, onChange }: ModelTableProps) {
+  const rowName = (index: number) => (scope ? `${scope} 模型 ${index + 1}` : `模型 ${index + 1}`);
+  const update = (index: number, patch: Partial<ModelRow>) => {
+    onChange(rows.map((row, position) => (position === index ? { ...row, ...patch } : row)));
+  };
+  const remove = (index: number) => {
+    onChange(rows.filter((_, position) => position !== index));
+  };
+  const add = () => {
+    onChange([...rows, { id: "", displayName: "", thinkingEffort: "", maxContextTokens: "" }]);
+  };
+
+  return (
+    <div className="flex flex-col gap-2">
+      {rows.length === 0 ? (
+        <div className="rounded-lg border border-dashed p-3 text-sm text-muted-foreground">
+          尚未配置模型；留空表示使用网关 <code>/v1/models</code> 返回的全部模型。
+        </div>
+      ) : (
+        <div className="rounded-lg border">
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>模型 ID</TableHead>
+                <TableHead>展示名</TableHead>
+                <TableHead>推理强度</TableHead>
+                <TableHead>最大上下文</TableHead>
+                <TableHead className="text-right">操作</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {rows.map((row, index) => (
+                <TableRow key={`${scope}-${index}`}>
+                  <TableCell className="min-w-44">
+                    <Input
+                      value={row.id}
+                      placeholder="auto/deepseek-v4.1-flash"
+                      autoComplete="off"
+                      aria-label={`${rowName(index)} ID`}
+                      onChange={(event) => update(index, { id: event.target.value })}
+                    />
+                  </TableCell>
+                  <TableCell className="min-w-36">
+                    <Input
+                      value={row.displayName}
+                      placeholder={row.id.trim() || "未设置＝模型 ID"}
+                      autoComplete="off"
+                      aria-label={`${rowName(index)} 展示名`}
+                      onChange={(event) => update(index, { displayName: event.target.value })}
+                    />
+                  </TableCell>
+                  <TableCell className="min-w-32">
+                    <Select
+                      value={row.thinkingEffort || UN_SET}
+                      onValueChange={(value) => {
+                        const next = typeof value === "string" && value !== UN_SET ? (value as ThinkingEffort) : "";
+                        update(index, { thinkingEffort: next });
+                      }}
+                      items={EFFORT_OPTIONS}
+                    >
+                      <SelectTrigger
+                        className="w-full"
+                        aria-label={`${rowName(index)} 推理强度`}
+                      >
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectGroup>
+                          {EFFORT_OPTIONS.map((item) => (
+                            <SelectItem key={item.value} value={item.value}>
+                              {item.label}
+                            </SelectItem>
+                          ))}
+                        </SelectGroup>
+                      </SelectContent>
+                    </Select>
+                  </TableCell>
+                  <TableCell className="min-w-32">
+                    <Input
+                      value={row.maxContextTokens}
+                      inputMode="numeric"
+                      placeholder="未设置"
+                      autoComplete="off"
+                      aria-label={`${rowName(index)} 最大上下文`}
+                      onChange={(event) => update(index, { maxContextTokens: event.target.value })}
+                    />
+                  </TableCell>
+                  <TableCell className="text-right">
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon"
+                      aria-label={`删除${rowName(index)}`}
+                      onClick={() => remove(index)}
+                    >
+                      <Trash2Icon />
+                    </Button>
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </div>
+      )}
+      <div>
+        <Button type="button" variant="outline" size="sm" onClick={add}>
+          <PlusIcon data-icon="inline-start" />
+          添加模型
+        </Button>
+      </div>
+    </div>
+  );
 }
 
 export function ChatApp() {
@@ -112,8 +471,13 @@ export function ChatApp() {
   const [showModelSelector, setShowModelSelector] = useState(true);
   const [testApiKey, setTestApiKey] = useState("");
   const [model, setModel] = useState("");
-  const [modelsText, setModelsText] = useState("");
+  const [modelRows, setModelRows] = useState<ModelRow[]>([]);
+  const [overrides, setOverrides] = useState<OverrideRows>(() => ({
+    vip: emptyOverrideRow(),
+    svip: emptyOverrideRow(),
+  }));
   const [systemPrompt, setSystemPrompt] = useState("");
+  const [formError, setFormError] = useState<string | null>(null);
 
   const syncForm = useCallback((data: ChatAppConfig) => {
     setEnabled(data.enabled);
@@ -121,8 +485,10 @@ export function ChatApp() {
     setShowModelSelector(data.showModelSelector ?? true);
     setTestApiKey("");
     setModel(data.model);
-    setModelsText(modelsToText(data.models));
+    setModelRows(rowsFromModels(data.models));
+    setOverrides(overrideRowsFromConfig(data));
     setSystemPrompt(data.systemPrompt);
+    setFormError(null);
   }, []);
 
   useEffect(() => {
@@ -137,7 +503,34 @@ export function ChatApp() {
   );
   const selectedService = enabledServices.find((item) => item.id === magpieServiceId) ?? null;
 
-  const modelError = model.trim() ? validateModel(model) : null;
+  const baseModelsResult = useMemo(() => buildModelsPayload(modelRows, ""), [modelRows]);
+  const modelError = useMemo(() => {
+    const value = model.trim();
+    if (!value) return "默认模型不能为空";
+    const idError = validateModelId(value);
+    if (idError) return idError;
+    if (
+      baseModelsResult.models.length > 0 &&
+      !baseModelsResult.models.some((item) => item.id === value)
+    ) {
+      return "默认模型必须是可选模型之一";
+    }
+    return null;
+  }, [model, baseModelsResult]);
+
+  const groupResult = useMemo(() => {
+    if (baseModelsResult.error) {
+      return { overrides: {}, errors: {} as Partial<Record<"vip" | "svip", string>> };
+    }
+    return buildGroupPayload(model, baseModelsResult.models, overrides);
+  }, [model, baseModelsResult, overrides]);
+
+  const groupErrors = groupResult.errors;
+  const groupErrorMessages = Object.values(groupErrors).filter((item): item is string =>
+    Boolean(item),
+  );
+  const modelsError = baseModelsResult.error ?? groupErrorMessages[0] ?? formError;
+
   const serviceError =
     magpieServiceId && !selectedService
       ? "所选 Magpie 服务已停用或不存在，请重新选择已启用的服务"
@@ -145,21 +538,42 @@ export function ChatApp() {
         ? "请选择已启用的 Magpie 服务"
         : null;
 
-  const serversModels = useMemo(() => parseModelsText(modelsText), [modelsText]);
-
   const derivedBaseUrl = selectedService?.baseUrl ?? saved?.baseUrl ?? "";
 
-  const dirty = saved
-    ? enabled !== saved.enabled ||
-      magpieServiceId !== (saved.magpieServiceId ?? "") ||
-      showModelSelector !== saved.showModelSelector ||
-      model.trim() !== saved.model ||
-      modelsToText(serversModels) !== modelsToText(saved.models) ||
-      systemPrompt !== saved.systemPrompt
-    : false;
+  const savedSignature = useMemo(() => {
+    if (!saved) return "";
+    const savedBase = buildModelsPayload(rowsFromModels(saved.models), "");
+    const savedOverrides = overrideRowsFromConfig(saved);
+    return JSON.stringify({
+      enabled: saved.enabled,
+      magpieServiceId: saved.magpieServiceId ?? "",
+      showModelSelector: saved.showModelSelector ?? true,
+      model: saved.model.trim(),
+      models: savedBase.models,
+      overrides: savedOverrides,
+      prompt: saved.systemPrompt,
+    });
+  }, [saved]);
+
+  const formSignature = useMemo(
+    () =>
+      JSON.stringify({
+        enabled,
+        magpieServiceId,
+        showModelSelector,
+        model: model.trim(),
+        models: baseModelsResult.models,
+        overrides,
+        prompt: systemPrompt,
+      }),
+    [enabled, magpieServiceId, showModelSelector, model, baseModelsResult, overrides, systemPrompt],
+  );
+
+  const dirty = Boolean(saved) && formSignature !== savedSignature;
 
   const invalid = Boolean(
     modelError ||
+      modelsError ||
       (magpieServiceId && !selectedService) ||
       (services.isSuccess && !selectedService),
   );
@@ -231,26 +645,69 @@ export function ChatApp() {
     );
   };
 
+  const setOverride = (key: "vip" | "svip", next: OverrideRow) => {
+    setOverrides((prev) => ({ ...prev, [key]: next }));
+  };
+
+  const changeOverrideMode = (key: "vip" | "svip", mode: ChatGroupOverrideMode) => {
+    setOverrides((prev) => {
+      const current = prev[key];
+      if (mode === "inherit") {
+        return { ...prev, [key]: emptyOverrideRow() };
+      }
+      if (mode === "append") {
+        return { ...prev, [key]: { mode, model: current.model, models: [] } };
+      }
+      // overwrite: seed with the current normal models so the group keeps a
+      // usable non-empty list until the admin edits it.
+      const seeded = current.models.length > 0 ? current.models : modelRows;
+      return { ...prev, [key]: { mode, model: current.model, models: seeded } };
+    });
+  };
+
   const submit = () => {
     if (invalid || !dirty || !selectedService) return;
-    save.mutate(
-      {
-        enabled,
-        magpieServiceId: selectedService.id,
-        showModelSelector,
-        model: model.trim(),
-        models: serversModels,
-        systemPrompt,
+    const rebuilt = buildGroupPayload(model, baseModelsResult.models, overrides);
+    if (Object.keys(rebuilt.errors).length > 0) {
+      setFormError(Object.values(rebuilt.errors)[0] ?? "分组覆盖配置有误");
+      return;
+    }
+    setFormError(null);
+    const payload: ChatAppConfigInput = {
+      enabled,
+      magpieServiceId: selectedService.id,
+      showModelSelector,
+      model: model.trim(),
+      models: baseModelsResult.models,
+      systemPrompt,
+      groupOverrides: rebuilt.overrides,
+    };
+    save.mutate(payload, {
+      onSuccess: () => {
+        setFormError(null);
+        toast.success("Chat 应用配置已保存");
       },
-      {
-        onSuccess: () => toast.success("Chat 应用配置已保存"),
-        onError: (error) => toast.error(errorMessage(error)),
-      },
-    );
+      onError: (error) => toast.error(errorMessage(error)),
+    });
   };
 
   const testResult = test.data;
   const availableModels = testResult?.models ?? [];
+
+  const fillModelsFromGateway = () => {
+    const existing = new Map(modelRows.map((row) => [row.id.trim(), row]));
+    const next: ModelRow[] = availableModels.map((item) => {
+      const found = existing.get(item.id);
+      if (found) return found;
+      return {
+        id: item.id,
+        displayName: item.displayName || item.id,
+        thinkingEffort: "",
+        maxContextTokens: "",
+      };
+    });
+    setModelRows(next);
+  };
 
   return (
     <>
@@ -266,7 +723,7 @@ export function ChatApp() {
             <CardHeader>
               <CardTitle>公开运行时配置</CardTitle>
               <CardDescription>
-                chat.fde2e.com 启动时读取 <code>/api/chat/public-config</code>；启用后只下发由所选 Magpie 服务派生的网关地址、模型选择器开关、模型与提示词，不下发任何共享 API Key。
+                chat.fde2e.com 启动时读取 <code>/api/chat/public-config</code>；启用后只下发由所选 Magpie 服务派生的网关地址、模型选择器开关、normal 组模型与提示词，不下发任何共享 API Key。
               </CardDescription>
             </CardHeader>
             <CardContent className="flex flex-col gap-4">
@@ -287,7 +744,7 @@ export function ChatApp() {
                 <AlertTitle>Key 按登录用户下发</AlertTitle>
                 <AlertDescription>
                   用户登录 chat.fde2e.com 后，Hive 首次使用时会为其创建专属 Magpie Key（绑定到下方所选的服务，未选时回退默认启用服务）；
-                  公开配置接口绝不返回任何共享 Key。
+                  公开配置接口绝不返回任何共享 Key。登录用户的模型列表按其 Magpie 分组（normal/vip/svip）解析。
                 </AlertDescription>
               </Alert>
             </CardContent>
@@ -416,11 +873,7 @@ export function ChatApp() {
                             type="button"
                             variant="outline"
                             size="sm"
-                            onClick={() =>
-                              setModelsText(
-                                modelsToText(availableModels.map((item) => item.id)),
-                              )
-                            }
+                            onClick={fillModelsFromGateway}
                           >
                             填入可选模型
                           </Button>
@@ -435,8 +888,10 @@ export function ChatApp() {
 
           <Card>
             <CardHeader>
-              <CardTitle>模型与提示词</CardTitle>
-              <CardDescription>控制聊天页模型选择器、默认模型、模型下拉列表与附加系统提示词。</CardDescription>
+              <CardTitle>模型与提示词（normal 基础组）</CardTitle>
+              <CardDescription>
+                控制聊天页模型选择器、默认模型、模型元数据（展示名 / 推理强度 / 最大上下文）与附加系统提示词；顶层配置即 normal 组，VIP/SVIP 可在下方覆盖。
+              </CardDescription>
             </CardHeader>
             <CardContent className="flex flex-col gap-4">
               <Field orientation="horizontal">
@@ -464,30 +919,30 @@ export function ChatApp() {
                   onChange={(event) => setModel(event.target.value)}
                 />
                 <datalist id="chat-available-models">
-                  {[...new Set([...serversModels, ...availableModels.map((item) => item.id)])].map(
-                    (id) => (
-                      <option key={id} value={id} />
-                    ),
-                  )}
+                  {[
+                    ...new Set([
+                      ...modelRows.map((row) => row.id.trim()).filter(Boolean),
+                      ...availableModels.map((item) => item.id),
+                    ]),
+                  ].map((id) => (
+                    <option key={id} value={id} />
+                  ))}
                 </datalist>
                 <FieldDescription>
-                  访客仍可在聊天页手动切换模型（模型选择器显示时）；此处是默认值。点击「测试连接」后可从此处直接选择网关模型。
+                  访客仍可在聊天页手动切换模型（模型选择器显示时）；此处是 normal 组的默认值，必须属于下方可选模型列表（列表为空时不限制）。
                 </FieldDescription>
                 <FieldError>{modelError}</FieldError>
               </Field>
 
-              <Field>
+              <Field data-invalid={baseModelsResult.error ? true : undefined}>
                 <FieldLabel htmlFor="chat-models">可选模型列表</FieldLabel>
-                <Textarea
-                  id="chat-models"
-                  value={modelsText}
-                  placeholder={MODELS_PLACEHOLDER}
-                  aria-label="可选模型列表"
-                  onChange={(event) => setModelsText(event.target.value)}
-                />
+                <div id="chat-models">
+                  <ModelTable scope="" rows={modelRows} onChange={setModelRows} />
+                </div>
                 <FieldDescription>
-                  每行一个模型 id（最多 200 个）；留空时聊天页展示网关 <code>/v1/models</code> 返回的全部模型。
+                  可配置模型 ID、展示名、推理强度（low/medium/high/xhigh/max）与最大上下文 token（1..10000000）；留空列表时聊天页展示网关 <code>/v1/models</code> 返回的全部模型。
                 </FieldDescription>
+                <FieldError>{baseModelsResult.error}</FieldError>
               </Field>
 
               <Field>
@@ -501,6 +956,111 @@ export function ChatApp() {
                 />
                 <FieldDescription>上限 8000 字；留空使用聊天页内置默认提示词。</FieldDescription>
               </Field>
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader>
+              <CardTitle>VIP / SVIP 分组模型覆盖</CardTitle>
+              <CardDescription>
+                继承链：normal ← vip ← svip。append 按 id 覆盖/追加（已有 id 整条替换，新 id 追加末尾）；overwrite 用本组列表完全替代父组；inherit 直接沿用父组解析结果。
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="flex flex-col gap-5">
+              {OVERRIDE_GROUPS.map((group) => {
+                const row = overrides[group.key];
+                const groupModelError = groupErrors[group.key];
+                return (
+                  <div key={group.key} className="flex flex-col gap-3 rounded-lg border p-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-col">
+                        <span className="text-sm font-medium">{group.label}</span>
+                        <span className="text-xs text-muted-foreground">
+                          父组：{group.parent === "normal" ? "normal（普通组基础配置）" : "vip（VIP 组解析结果）"}
+                        </span>
+                      </div>
+                      <Select
+                        value={row.mode}
+                        onValueChange={(value) => {
+                          if (typeof value === "string") {
+                            changeOverrideMode(group.key, value as ChatGroupOverrideMode);
+                          }
+                        }}
+                        items={MODE_OPTIONS}
+                      >
+                        <SelectTrigger
+                          className="w-full sm:w-56"
+                          aria-label={`${group.label} 模型覆盖模式`}
+                        >
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectGroup>
+                            {MODE_OPTIONS.map((item) => (
+                              <SelectItem key={item.value} value={item.value}>
+                                {item.label}
+                              </SelectItem>
+                            ))}
+                          </SelectGroup>
+                        </SelectContent>
+                      </Select>
+                    </div>
+
+                    {row.mode === "inherit" ? (
+                      <p className="text-sm text-muted-foreground">
+                        继承父组：模型列表与默认模型原样沿用 {group.parent} 的解析结果，本组不发送覆盖内容。
+                      </p>
+                    ) : (
+                      <>
+                        <Field>
+                          <FieldLabel htmlFor={`chat-${group.key}-default-model`}>
+                            {group.label}默认模型（留空继承父组）
+                          </FieldLabel>
+                          <Input
+                            id={`chat-${group.key}-default-model`}
+                            value={row.model}
+                            placeholder={
+                              group.key === "vip"
+                                ? "留空继承 normal 默认模型"
+                                : "留空继承 vip 解析后的默认模型"
+                            }
+                            autoComplete="off"
+                            aria-label={`${group.label}默认模型`}
+                            onChange={(event) =>
+                              setOverride(group.key, { ...row, model: event.target.value })
+                            }
+                          />
+                          <FieldDescription>
+                            显式填写时必须是本组最终解析模型列表中的 id（列表为空时不限制）。
+                          </FieldDescription>
+                        </Field>
+                        <div className="flex flex-col gap-2">
+                          <span className="text-sm font-medium">
+                            {row.mode === "append"
+                              ? `${group.label}追加/覆盖模型（按 id 覆盖已有、新 id 追加）`
+                              : `${group.label}覆盖模型列表（完全替代父组）`}
+                          </span>
+                          <ModelTable
+                            scope={group.label}
+                            rows={row.models}
+                            onChange={(rows) => setOverride(group.key, { ...row, models: rows })}
+                          />
+                          <FieldDescription>
+                            {row.mode === "append"
+                              ? "按 id 覆盖/追加：id 与父组结果相同时整条替换为这里提供的对象（需填写完整对象），新 id 追加到末尾。"
+                              : "完全覆盖：本组模型列表必须非空，将完全替代父组列表。"}
+                          </FieldDescription>
+                        </div>
+                      </>
+                    )}
+
+                    {groupModelError ? (
+                      <FieldError>{groupModelError}</FieldError>
+                    ) : null}
+                  </div>
+                );
+              })}
+              {formError ? <FieldError>{formError}</FieldError> : null}
             </CardContent>
           </Card>
         </div>
@@ -532,13 +1092,20 @@ export function ChatApp() {
                   : " · 尚未保存过"}
                 {saved.updatedBy ? `（${saved.updatedBy}）` : ""}
               </span>
+              <span className="text-xs text-muted-foreground">
+                normal 模型数：{(saved.models ?? []).length} · 分组覆盖：
+                {OVERRIDE_GROUPS.map((group) => {
+                  const override = saved.groupOverrides?.[group.key];
+                  return `${group.key}:${override?.mode ?? "inherit"}`;
+                }).join(" / ")}
+              </span>
             </div>
             <Separator />
             <div className="flex flex-col gap-1">
               <span className="font-medium">公共配置接口</span>
               <code className="break-all text-xs">GET https://hive.fde2e.com/api/chat/public-config</code>
               <span className="text-xs text-muted-foreground">
-                匿名只读，CORS 仅放行白名单来源（chat.fde2e.com 等）；只含派生网关地址/模型选择器开关/模型/提示词，不含任何 Key；关闭时返回 {"{enabled:false}"}。
+                匿名只读，CORS 仅放行白名单来源（chat.fde2e.com 等）；只含派生网关地址/模型选择器开关/normal 组模型/提示词/groupKey=normal，不含任何 Key；关闭时返回 {"{enabled:false}"}。
               </span>
             </div>
             <Separator />

@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"net/http"
+	"os"
 	"strings"
 	"testing"
 )
@@ -13,7 +14,20 @@ const chatConfigFixture = `{
   "baseUrl": "https://fde2e.aiweb.xin",
   "showModelSelector": true,
   "model": "auto/deepseek-v4.1-flash",
-  "models": ["auto/deepseek-v4.1-flash"],
+  "models": [
+    {"id": "auto/deepseek-v4.1-flash", "displayName": "DeepSeek V4.1 Flash", "thinkingEffort": "high", "maxContextTokens": 128000},
+    {"id": "other/model", "displayName": "other/model", "thinkingEffort": null, "maxContextTokens": null}
+  ],
+  "groupOverrides": {
+    "vip": {
+      "mode": "append",
+      "model": null,
+      "models": [
+        {"id": "vip/extra", "displayName": "VIP Extra", "thinkingEffort": "max", "maxContextTokens": null}
+      ]
+    },
+    "svip": {"mode": "inherit", "model": null, "models": []}
+  },
   "systemPrompt": "你是测试助手",
   "updatedAt": "2026-12-28T00:00:00Z",
   "updatedBy": "admin"
@@ -48,6 +62,101 @@ func TestChatConfigGet(t *testing.T) {
 	mustContain(t, stdout, "BASEURL", "baseUrl header")
 	mustContain(t, stdout, "SHOWMODELSELECTOR", "showModelSelector header")
 	mustContain(t, stdout, "auto/deepseek-v4.1-flash", "model")
+	mustContain(t, stdout, "MODELS", "models header")
+	mustContain(t, stdout, "auto/deepseek-v4.1-flash(DeepSeek V4.1 Flash)", "model summary")
+	mustContain(t, stdout, "other/model", "second model summary")
+	mustContain(t, stdout, "GROUPS", "groups header")
+	mustContain(t, stdout, "svip:inherit, vip:append", "group overrides summary")
+}
+
+func TestChatConfigSetModelsAndGroupOverrides(t *testing.T) {
+	app, log := newCallLogApp(t, func(int, httpCall) (int, string) {
+		return http.StatusOK, chatConfigFixture
+	})
+	// --models updates the id list while preserving metadata of existing ids
+	// and adding default metadata for new ids.
+	code, _, stderr := runCLI(t, app, "", "chat", "config", "set",
+		"--models", "other/model,auto/deepseek-v4.1-flash,new/model", "--yes")
+	if code != 0 {
+		t.Fatalf("set --models exit = %d\nstderr=%s", code, stderr)
+	}
+	body := decodeCallBody(t, log.snapshot()[1].Body)
+	models, _ := body["models"].([]any)
+	if len(models) != 3 {
+		t.Fatalf("models = %#v", body["models"])
+	}
+	if got := objectOf(models[0]); got["id"] != "other/model" || got["thinkingEffort"] != nil {
+		t.Fatalf("first model = %#v", got)
+	}
+	if got := objectOf(models[1]); got["id"] != "auto/deepseek-v4.1-flash" || got["displayName"] != "DeepSeek V4.1 Flash" ||
+		got["thinkingEffort"] != "high" || got["maxContextTokens"] != float64(128000) {
+		t.Fatalf("preserved existing metadata = %#v", got)
+	}
+	if got := objectOf(models[2]); got["id"] != "new/model" || got["displayName"] != "new/model" ||
+		got["thinkingEffort"] != nil || got["maxContextTokens"] != nil {
+		t.Fatalf("new model default metadata = %#v", got)
+	}
+
+	// --models-json accepts an inline JSON array and --group-overrides-json an
+	// inline JSON object.
+	app2, log2 := newCallLogApp(t, func(int, httpCall) (int, string) {
+		return http.StatusOK, chatConfigFixture
+	})
+	code, _, stderr = runCLI(t, app2, "", "chat", "config", "set",
+		"--models-json", `[{"id":"m/a","displayName":"Model A","thinkingEffort":"xhigh","maxContextTokens":4096}]`,
+		"--group-overrides-json", `{"vip":{"mode":"overwrite","model":"m/a","models":[{"id":"m/a","displayName":"Model A","thinkingEffort":null,"maxContextTokens":null}]}}`,
+		"--yes")
+	if code != 0 {
+		t.Fatalf("set json flags exit = %d\nstderr=%s", code, stderr)
+	}
+	body2 := decodeCallBody(t, log2.snapshot()[1].Body)
+	models2, _ := body2["models"].([]any)
+	if len(models2) != 1 || objectOf(models2[0])["thinkingEffort"] != "xhigh" {
+		t.Fatalf("models-json body = %#v", body2["models"])
+	}
+	overrides2, _ := body2["groupOverrides"].(map[string]any)
+	if objectOf(overrides2["vip"])["mode"] != "overwrite" || objectOf(overrides2["vip"])["model"] != "m/a" {
+		t.Fatalf("group-overrides-json body = %#v", body2["groupOverrides"])
+	}
+
+	// --models-json reads a file path when it exists.
+	dir := t.TempDir()
+	modelsFile := dir + "/models.json"
+	if err := os.WriteFile(modelsFile, []byte(`[{"id":"file/model","displayName":"File Model","thinkingEffort":null,"maxContextTokens":null}]`), 0o644); err != nil {
+		t.Fatalf("write models file: %v", err)
+	}
+	app3, log3 := newCallLogApp(t, func(int, httpCall) (int, string) {
+		return http.StatusOK, chatConfigFixture
+	})
+	code, _, stderr = runCLI(t, app3, "", "chat", "config", "set", "--models-json", modelsFile, "--yes")
+	if code != 0 {
+		t.Fatalf("set models file exit = %d\nstderr=%s", code, stderr)
+	}
+	models3, _ := decodeCallBody(t, log3.snapshot()[1].Body)["models"].([]any)
+	if len(models3) != 1 || objectOf(models3[0])["id"] != "file/model" {
+		t.Fatalf("models from file = %#v", models3)
+	}
+
+	// --models and --models-json are mutually exclusive; malformed JSON is a
+	// usage error.
+	app4, log4 := newCallLogApp(t, func(int, httpCall) (int, string) {
+		return http.StatusOK, chatConfigFixture
+	})
+	if code, _, _ := runCLI(t, app4, "", "chat", "config", "set", "--models", "a", "--models-json", "[]", "--yes"); code != 2 {
+		t.Fatalf("conflicting model flags exit = %d, want 2", code)
+	}
+	if log4.count() != 0 {
+		t.Fatalf("requests = %d, want 0", log4.count())
+	}
+	app5, log5 := newCallLogApp(t, func(int, httpCall) (int, string) {
+		return http.StatusOK, chatConfigFixture
+	})
+	if code, _, _ := runCLI(t, app5, "", "chat", "config", "set", "--models-json", "{", "--yes"); code != 2 {
+		t.Fatalf("malformed models-json exit = %d, want 2", code)
+	}
+	if log5.count() != 0 {
+		t.Fatalf("requests = %d, want 0", log5.count())
+	}
 }
 
 func TestChatConfigSetRequiresYes(t *testing.T) {
@@ -91,6 +200,19 @@ func TestChatConfigSetRequiresYes(t *testing.T) {
 	}
 	if _, ok := body["models"]; !ok {
 		t.Fatalf("existing models should be preserved in PUT body: %#v", body)
+	}
+	models, ok := body["models"].([]any)
+	if !ok || len(models) != 2 {
+		t.Fatalf("existing model objects should be preserved in PUT body: %#v", body["models"])
+	}
+	firstModel := objectOf(models[0])
+	if firstModel["id"] != "auto/deepseek-v4.1-flash" || firstModel["displayName"] != "DeepSeek V4.1 Flash" ||
+		firstModel["thinkingEffort"] != "high" || firstModel["maxContextTokens"] != float64(128000) {
+		t.Fatalf("model metadata lost in PUT body: %#v", firstModel)
+	}
+	overrides, ok := body["groupOverrides"].(map[string]any)
+	if !ok || objectOf(overrides["vip"])["mode"] != "append" || objectOf(overrides["svip"])["mode"] != "inherit" {
+		t.Fatalf("existing groupOverrides should be preserved verbatim: %#v", body["groupOverrides"])
 	}
 	if body["systemPrompt"] != "你是测试助手" {
 		t.Fatalf("existing systemPrompt should be preserved: %#v", body)
@@ -164,7 +286,7 @@ func TestChatConfigTest(t *testing.T) {
 	})
 	if code, _, stderr := runCLI(t, app2, "", "chat", "config", "test",
 		"--magpie-service-id", "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
-		"--api-key", "sk-temp-key") ; code != 0 {
+		"--api-key", "sk-temp-key"); code != 0 {
 		t.Fatalf("test with service exit = %d\nstderr=%s", code, stderr)
 	}
 	body := decodeCallBody(t, log2.snapshot()[0].Body)

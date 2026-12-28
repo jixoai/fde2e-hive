@@ -177,6 +177,23 @@ export type AuthSettings = {
 };
 
 // —— Chat 应用（/apps/chat）：chat.fde2e.com 运行时配置 ——
+export type ThinkingEffort = "low" | "medium" | "high" | "xhigh" | "max";
+
+export type ChatModelConfig = {
+  id: string;
+  displayName: string;
+  thinkingEffort: ThinkingEffort | null;
+  maxContextTokens: number | null;
+};
+
+export type ChatGroupOverrideMode = "inherit" | "append" | "overwrite";
+
+export type ChatGroupOverride = {
+  mode: ChatGroupOverrideMode;
+  model?: string | null;
+  models?: ChatModelConfig[];
+};
+
 export type ChatAppConfig = {
   enabled: boolean;
   magpieServiceId: string;
@@ -184,8 +201,9 @@ export type ChatAppConfig = {
   baseUrl: string;
   showModelSelector: boolean;
   model: string;
-  models: string[];
+  models: ChatModelConfig[];
   systemPrompt: string;
+  groupOverrides: Record<string, ChatGroupOverride>;
   updatedAt: string | null;
   updatedBy: string;
 };
@@ -195,8 +213,9 @@ export type ChatAppConfigInput = {
   magpieServiceId: string;
   showModelSelector?: boolean;
   model: string;
-  models?: string[];
+  models?: ChatModelConfig[];
   systemPrompt?: string;
+  groupOverrides?: Record<string, ChatGroupOverride>;
 };
 
 export type ChatGatewayModel = { id: string; displayName: string };

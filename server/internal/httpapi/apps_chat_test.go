@@ -137,21 +137,31 @@ func TestChatConfigAdminAndPublic(t *testing.T) {
 	if res := put(map[string]any{"enabled": false, "magpieServiceId": serviceID, "model": "bad model!"}); res.status != http.StatusBadRequest {
 		t.Errorf("invalid model status = %d, want 400", res.status)
 	}
-	if res := put(map[string]any{"enabled": false, "magpieServiceId": serviceID, "model": "m", "models": []string{"ok", "bad model"}}); res.status != http.StatusBadRequest {
+	if res := put(map[string]any{"enabled": false, "magpieServiceId": serviceID, "model": "m", "models": []map[string]any{{"id": "ok"}, {"id": "bad model"}}}); res.status != http.StatusBadRequest {
 		t.Errorf("invalid models status = %d, want 400", res.status)
+	}
+	if res := put(map[string]any{
+		"enabled": false, "magpieServiceId": serviceID, "model": "m",
+		"models": []map[string]any{{"id": "ok"}, {"id": "ok"}},
+	}); res.status != http.StatusBadRequest {
+		t.Errorf("duplicate model ids status = %d, want 400", res.status)
 	}
 	if res := put(map[string]any{"enabled": false, "magpieServiceId": serviceID, "model": "m", "systemPrompt": strings.Repeat("长", 8001)}); res.status != http.StatusBadRequest {
 		t.Errorf("oversize systemPrompt status = %d, want 400", res.status)
 	}
 
-	// Save enabled config bound to the Magpie service with model selector off.
+	// Save enabled config bound to the Magpie service with model selector off
+	// and rich model metadata.
 	saved := put(map[string]any{
 		"enabled":           true,
 		"magpieServiceId":   serviceID,
 		"showModelSelector": false,
 		"model":             "auto/deepseek-v4.1-flash",
-		"models":            []string{"auto/deepseek-v4.1-flash", "auto/deepseek-v4.1-flash", "other/model"},
-		"systemPrompt":      "你是测试助手",
+		"models": []map[string]any{
+			{"id": "auto/deepseek-v4.1-flash", "displayName": "DeepSeek V4.1 Flash", "thinkingEffort": "high", "maxContextTokens": 128000},
+			{"id": "other/model"},
+		},
+		"systemPrompt": "你是测试助手",
 	})
 	if saved.status != http.StatusOK {
 		t.Fatalf("save chat config status = %d (body %s)", saved.status, saved.body)
@@ -163,7 +173,28 @@ func TestChatConfigAdminAndPublic(t *testing.T) {
 		t.Errorf("saved config response = %v", savedBody)
 	}
 	if models, ok := savedBody["models"].([]any); !ok || len(models) != 2 {
-		t.Errorf("saved models should be deduped to 2, got %v", savedBody["models"])
+		t.Fatalf("saved models should hold 2 objects, got %v", savedBody["models"])
+	}
+	firstModel := savedBody["models"].([]any)[0].(map[string]any)
+	if firstModel["id"] != "auto/deepseek-v4.1-flash" ||
+		firstModel["displayName"] != "DeepSeek V4.1 Flash" ||
+		firstModel["thinkingEffort"] != "high" ||
+		firstModel["maxContextTokens"] != float64(128000) {
+		t.Errorf("saved model[0] = %v", firstModel)
+	}
+	secondModel := savedBody["models"].([]any)[1].(map[string]any)
+	if secondModel["id"] != "other/model" || secondModel["displayName"] != "other/model" ||
+		secondModel["thinkingEffort"] != nil || secondModel["maxContextTokens"] != nil {
+		t.Errorf("saved model[1] should fill displayName=id and null metadata: %v", secondModel)
+	}
+	if got, ok := secondModel["thinkingEffort"]; !ok || got != nil {
+		t.Errorf("thinkingEffort key must always be present as null, got %v", secondModel)
+	}
+	if got, ok := secondModel["maxContextTokens"]; !ok || got != nil {
+		t.Errorf("maxContextTokens key must always be present as null, got %v", secondModel)
+	}
+	if overrides, ok := savedBody["groupOverrides"].(map[string]any); !ok || len(overrides) != 0 {
+		t.Errorf("saved groupOverrides should be empty object, got %v", savedBody["groupOverrides"])
 	}
 
 	// At rest: no plaintext API key fields; stores magpieServiceId and
@@ -201,8 +232,12 @@ func TestChatConfigAdminAndPublic(t *testing.T) {
 	if auditFields["model"] != "auto/deepseek-v4.1-flash" ||
 		auditFields["magpieServiceId"] != serviceID ||
 		auditFields["baseUrl"] != serviceBaseURL ||
-		auditFields["showModelSelector"] != false {
+		auditFields["showModelSelector"] != false ||
+		auditFields["modelsCount"] != float64(2) {
 		t.Errorf("audit meta = %v", auditFields)
+	}
+	if overrides, ok := auditFields["groupOverrides"].([]any); !ok || len(overrides) != 0 {
+		t.Errorf("audit meta groupOverrides = %v, want []", auditFields["groupOverrides"])
 	}
 	if strings.Contains(auditMeta, "apiKey") {
 		t.Errorf("audit meta must not contain key fields: %s", auditMeta)
@@ -225,8 +260,12 @@ func TestChatConfigAdminAndPublic(t *testing.T) {
 	publicBody := decode(t, public.body)
 	if publicBody["enabled"] != true || publicBody["model"] != "auto/deepseek-v4.1-flash" ||
 		publicBody["baseUrl"] != serviceBaseURL || publicBody["showModelSelector"] != false ||
-		publicBody["systemPrompt"] != "你是测试助手" {
+		publicBody["systemPrompt"] != "你是测试助手" || publicBody["groupKey"] != "normal" {
 		t.Errorf("public config body = %v", publicBody)
+	}
+	publicModels, ok := publicBody["models"].([]any)
+	if !ok || len(publicModels) != 2 {
+		t.Errorf("public config models = %v, want 2 objects", publicBody["models"])
 	}
 	if _, has := publicBody["apiKey"]; has {
 		t.Errorf("public config must not include apiKey: %v", publicBody)
@@ -294,6 +333,357 @@ ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`, `{
 	}
 	if decode(t, public.body)["enabled"] != false {
 		t.Errorf("disabled public config body = %v", public.body)
+	}
+}
+
+// TestChatConfigLegacyModelListUpgrade verifies the single compatibility step
+// kept for stored data: a legacy models array of plain id strings is upgraded
+// to model config objects with displayName=id and null metadata on read, and
+// missing showModelSelector/groupOverrides default correctly.
+func TestChatConfigLegacyModelListUpgrade(t *testing.T) {
+	pool := requireDatabase(t)
+	resetMagpieTables(t, pool)
+	resetChatConfig(t, pool)
+	suffix := randomSuffix(t)
+	adminEnv := chatEnv(t, pool)
+	chatAdminLogin(t, pool, adminEnv, suffix)
+	fake := newFakeMagpieAdmin(t)
+	serviceID, _ := chatSeedService(t, adminEnv, fake, "fde2e")
+
+	if _, err := pool.Exec(context.Background(), `
+INSERT INTO settings (key, value, updated_at)
+VALUES ('chat.app_config', $1::jsonb, now())
+ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`, `{
+  "enabled": true,
+  "magpieServiceId": "`+serviceID+`",
+  "model": "auto/deepseek-v4.1-flash",
+  "models": ["auto/deepseek-v4.1-flash", "other/model"]
+}`); err != nil {
+		t.Fatalf("seed legacy chat config: %v", err)
+	}
+	legacy := adminEnv.do(t, http.MethodGet, "/api/apps/chat/config", "", nil)
+	if legacy.status != http.StatusOK {
+		t.Fatalf("legacy GET status = %d (body %s)", legacy.status, legacy.body)
+	}
+	legacyBody := decode(t, legacy.body)
+	if legacyBody["showModelSelector"] != true {
+		t.Errorf("legacy config showModelSelector = %v, want true", legacyBody["showModelSelector"])
+	}
+	if overrides, ok := legacyBody["groupOverrides"].(map[string]any); !ok || len(overrides) != 0 {
+		t.Errorf("legacy config groupOverrides = %v, want {}", legacyBody["groupOverrides"])
+	}
+	models, ok := legacyBody["models"].([]any)
+	if !ok || len(models) != 2 {
+		t.Fatalf("legacy models = %v, want 2 upgraded objects", legacyBody["models"])
+	}
+	upgraded := models[0].(map[string]any)
+	if upgraded["id"] != "auto/deepseek-v4.1-flash" || upgraded["displayName"] != "auto/deepseek-v4.1-flash" ||
+		upgraded["thinkingEffort"] != nil || upgraded["maxContextTokens"] != nil {
+		t.Errorf("upgraded model[0] = %v", upgraded)
+	}
+
+	// Public config also reflects the upgraded list (normal group).
+	public := decode(t, adminEnv.do(t, http.MethodGet, "/api/chat/public-config", "", nil).body)
+	publicModels, _ := public["models"].([]any)
+	if public["groupKey"] != "normal" || len(publicModels) != 2 {
+		t.Errorf("public config after legacy upgrade = %v", public)
+	}
+}
+
+// TestChatConfigGroupInheritance covers the normal <- vip <- svip resolution
+// chain through PUT -> GET -> public config and /api/chat/config per user group.
+func TestChatConfigGroupInheritance(t *testing.T) {
+	pool := requireDatabase(t)
+	resetMagpieTables(t, pool)
+	resetChatConfig(t, pool)
+	suffix := randomSuffix(t)
+	env := magpieEnv(t, pool)
+	adminEnv := chatEnv(t, pool)
+	chatAdminLogin(t, pool, adminEnv, suffix)
+	fake := newFakeMagpieAdmin(t)
+	serviceID, serviceBaseURL := chatSeedService(t, adminEnv, fake, "fde2e")
+
+	put := func(body map[string]any) httpResult {
+		return adminEnv.do(t, http.MethodPut, "/api/apps/chat/config", mustJSON(t, body), nil)
+	}
+
+	modelsOf := func(object map[string]any) []map[string]any {
+		raw, _ := object["models"].([]any)
+		out := make([]map[string]any, 0, len(raw))
+		for _, item := range raw {
+			out = append(out, item.(map[string]any))
+		}
+		return out
+	}
+	idsOf := func(items []map[string]any) []string {
+		out := make([]string, 0, len(items))
+		for _, item := range items {
+			out = append(out, item["id"].(string))
+		}
+		return out
+	}
+	groupOverride := func(object map[string]any, key string) map[string]any {
+		overrides, _ := object["groupOverrides"].(map[string]any)
+		value, _ := overrides[key].(map[string]any)
+		return value
+	}
+
+	// --- validation: models / groupOverrides field-located 400s -------------
+	validBase := map[string]any{
+		"enabled":         true,
+		"magpieServiceId": serviceID,
+		"model":           "m/a",
+		"models": []map[string]any{
+			{"id": "m/a", "displayName": "Model A", "thinkingEffort": "low", "maxContextTokens": 1000},
+			{"id": "m/b", "displayName": "Model B", "thinkingEffort": "medium"},
+		},
+	}
+	withBase := func(patch map[string]any) map[string]any {
+		body := map[string]any{}
+		for k, v := range validBase {
+			body[k] = v
+		}
+		for k, v := range patch {
+			body[k] = v
+		}
+		return body
+	}
+	expectValidation := func(name string, body map[string]any, location string) {
+		t.Helper()
+		res := put(body)
+		if res.status != http.StatusBadRequest {
+			t.Errorf("%s status = %d, want 400 (body %s)", name, res.status, res.body)
+			return
+		}
+		if !strings.Contains(string(res.body), `"code":"E_VALIDATION"`) {
+			t.Errorf("%s code = %s, want E_VALIDATION", name, res.body)
+		}
+		if location != "" && !strings.Contains(string(res.body), `"location":"`+location+`"`) {
+			t.Errorf("%s location = %s, want %s", name, res.body, location)
+		}
+	}
+
+	// top-level model must be one of the non-empty models list
+	expectValidation("top model outside models", withBase(map[string]any{"model": "m/missing"}), "body.model")
+	// invalid model ids / metadata
+	expectValidation("invalid model id", withBase(map[string]any{"models": []map[string]any{{"id": "bad model!"}}}), "body.models[0].id")
+	expectValidation("duplicate model ids", withBase(map[string]any{"model": "m/a", "models": []map[string]any{{"id": "m/a"}, {"id": "m/a"}}}), "body.models[1].id")
+	expectValidation("empty displayName", withBase(map[string]any{"models": []map[string]any{{"id": "m/a", "displayName": "   "}}}), "body.models[0].displayName")
+	expectValidation("displayName too long", withBase(map[string]any{"models": []map[string]any{{"id": "m/a", "displayName": strings.Repeat("名", 65)}}}), "body.models[0].displayName")
+	expectValidation("displayName control char", withBase(map[string]any{"models": []map[string]any{{"id": "m/a", "displayName": "a\u0007b"}}}), "body.models[0].displayName")
+	expectValidation("thinkingEffort out of range", withBase(map[string]any{"models": []map[string]any{{"id": "m/a", "thinkingEffort": "ultra"}}}), "body.models[0].thinkingEffort")
+	expectValidation("maxContextTokens negative", withBase(map[string]any{"models": []map[string]any{{"id": "m/a", "maxContextTokens": -1}}}), "body.models[0].maxContextTokens")
+	expectValidation("maxContextTokens too large", withBase(map[string]any{"models": []map[string]any{{"id": "m/a", "maxContextTokens": 10000001}}}), "body.models[0].maxContextTokens")
+	// groupOverrides
+	expectValidation("unknown group key", withBase(map[string]any{"groupOverrides": map[string]any{"gold": map[string]any{"mode": "inherit"}}}), "body.groupOverrides.gold")
+	expectValidation("invalid mode", withBase(map[string]any{"groupOverrides": map[string]any{"vip": map[string]any{"mode": "merge"}}}), "body.groupOverrides.vip.mode")
+	expectValidation("overwrite empty models", withBase(map[string]any{"groupOverrides": map[string]any{"vip": map[string]any{"mode": "overwrite", "models": []map[string]any{}}}}), "body.groupOverrides.vip.models")
+	expectValidation("invalid override model", withBase(map[string]any{"groupOverrides": map[string]any{"vip": map[string]any{"mode": "append", "model": "m/missing"}}}), "body.groupOverrides.vip.model")
+	expectValidation("invalid override model id", withBase(map[string]any{"groupOverrides": map[string]any{"vip": map[string]any{"mode": "append", "models": []map[string]any{{"id": "bad model!"}}}}}), "body.groupOverrides.vip.models[0].id")
+	expectValidation("override displayName control", withBase(map[string]any{"groupOverrides": map[string]any{"svip": map[string]any{"mode": "overwrite", "models": []map[string]any{{"id": "s/a", "displayName": "a\nb"}}}}}), "body.groupOverrides.svip.models[0].displayName")
+	// overwrite inherits current default model unless it is inside the overwritten list
+	expectValidation("overwrite inherits invalid model", withBase(map[string]any{"groupOverrides": map[string]any{"vip": map[string]any{"mode": "overwrite", "models": []map[string]any{{"id": "v/a"}}}}}), "body.groupOverrides.vip.model")
+	// svip overwrite without an explicit model inherits vip's resolved default
+	// model, which must then exist in svip's own overwrite list.
+	expectValidation("svip overwrite inherits vip model", withBase(map[string]any{"groupOverrides": map[string]any{
+		"vip":  map[string]any{"mode": "overwrite", "model": "v/a", "models": []map[string]any{{"id": "v/a"}}},
+		"svip": map[string]any{"mode": "overwrite", "models": []map[string]any{{"id": "s/x"}}},
+	}}), "body.groupOverrides.svip.model")
+
+	// --- maxContextTokens 0 is stored as null --------------------------------
+	zeroMax := put(withBase(map[string]any{
+		"models": []map[string]any{
+			{"id": "m/a", "displayName": "Model A", "thinkingEffort": "low", "maxContextTokens": 0},
+		},
+	}))
+	if zeroMax.status != http.StatusOK {
+		t.Fatalf("zero maxContextTokens status = %d (body %s)", zeroMax.status, zeroMax.body)
+	}
+	zeroSaved := decode(t, zeroMax.body)
+	if m := modelsOf(zeroSaved)[0]; m["maxContextTokens"] != nil {
+		t.Errorf("maxContextTokens 0 should be stored as null, got %v", m["maxContextTokens"])
+	}
+
+	// --- full chain: normal base, vip append upsert, svip inherit vip --------
+	full := put(withBase(map[string]any{
+		"showModelSelector": true,
+		"systemPrompt":      "分组提示",
+		"groupOverrides": map[string]any{
+			"vip": map[string]any{
+				"mode":  "append",
+				"model": "vip/extra",
+				"models": []map[string]any{
+					// replace m/b wholesale with richer metadata
+					{"id": "m/b", "displayName": "Model B VIP", "thinkingEffort": "max", "maxContextTokens": 9999},
+					// new id appended at the end
+					{"id": "vip/extra", "displayName": "VIP Extra", "thinkingEffort": "high"},
+				},
+			},
+			"svip": map[string]any{"mode": "inherit"},
+		},
+	}))
+	if full.status != http.StatusOK {
+		t.Fatalf("save group overrides status = %d (body %s)", full.status, full.body)
+	}
+	fullBody := decode(t, full.body)
+	vipOverride := groupOverride(fullBody, "vip")
+	if vipOverride["mode"] != "append" || vipOverride["model"] != "vip/extra" {
+		t.Errorf("vip override = %v", vipOverride)
+	}
+	svipOverride := groupOverride(fullBody, "svip")
+	if svipOverride["mode"] != "inherit" || svipOverride["model"] != nil {
+		t.Errorf("svip override = %v", svipOverride)
+	}
+	if svipModels, ok := svipOverride["models"].([]any); !ok || len(svipModels) != 0 {
+		t.Errorf("svip inherit models = %v, want []", svipOverride["models"])
+	}
+
+	var auditMeta string
+	if err := pool.QueryRow(context.Background(),
+		`SELECT meta::text FROM audit_events WHERE event_type = 'app.chat.config.update' ORDER BY id DESC LIMIT 1`).Scan(&auditMeta); err != nil {
+		t.Fatalf("read audit event: %v", err)
+	}
+	var auditFields map[string]any
+	if err := json.Unmarshal([]byte(auditMeta), &auditFields); err != nil {
+		t.Fatalf("decode audit meta: %v", err)
+	}
+	if keys, ok := auditFields["groupOverrides"].([]any); !ok || len(keys) != 2 || keys[0] != "svip" || keys[1] != "vip" {
+		t.Errorf("audit groupOverrides = %v, want [svip vip]", auditFields["groupOverrides"])
+	}
+	if auditFields["modelsCount"] != float64(2) {
+		t.Errorf("audit modelsCount = %v, want 2", auditFields["modelsCount"])
+	}
+
+	// Public config is the normal group: base models + groupKey normal.
+	public := decode(t, adminEnv.do(t, http.MethodGet, "/api/chat/public-config", "", nil).body)
+	if public["groupKey"] != "normal" || public["model"] != "m/a" {
+		t.Errorf("public config = %v", public)
+	}
+	if ids := idsOf(modelsOf(public)); strings.Join(ids, ",") != "m/a,m/b" {
+		t.Errorf("public normal ids = %v", ids)
+	}
+
+	// Logged-in users: no binding -> normal; vip binding -> append result;
+	// svip binding -> inherits vip's resolved result (chain).
+	userPassword := "chat group password 123"
+	loginToken := func(name string) string {
+		t.Helper()
+		seedAccount(t, pool, accountSeed{Username: name, Password: userPassword})
+		login := env.doAnon(t, http.MethodPost, "/api/chat/auth/login", mustJSON(t, map[string]any{
+			"identifier": name, "password": userPassword,
+		}), nil)
+		if login.status != http.StatusOK {
+			t.Fatalf("login %s status = %d (body %s)", name, login.status, login.body)
+		}
+		return decode(t, login.body)["token"].(string)
+	}
+	normalToken := loginToken("chatnorm" + suffix)
+	normalRes := env.doAnon(t, http.MethodGet, "/api/chat/config", "", map[string]string{"Authorization": "Bearer " + normalToken})
+	if normalRes.status != http.StatusOK {
+		t.Fatalf("normal runtime config status = %d (body %s)", normalRes.status, normalRes.body)
+	}
+	normalBody := decode(t, normalRes.body)
+	normalCfg := normalBody["config"].(map[string]any)
+	if normalCfg["groupKey"] != "normal" || normalCfg["model"] != "m/a" ||
+		normalCfg["baseUrl"] != serviceBaseURL || normalCfg["systemPrompt"] != "分组提示" {
+		t.Errorf("normal runtime config = %v", normalCfg)
+	}
+	normalKey := normalBody["key"].(map[string]any)
+	if normalKey["groupKey"] != "normal" {
+		t.Errorf("unbound key groupKey = %v, want normal", normalKey["groupKey"])
+	}
+	if ids := idsOf(modelsOf(normalCfg)); strings.Join(ids, ",") != "m/a,m/b" {
+		t.Errorf("normal runtime model ids = %v", ids)
+	}
+
+	vipToken := loginToken("chatvip" + suffix)
+	if res := env.doAnon(t, http.MethodPost, "/api/chat/key/ensure", `{}`, map[string]string{"Authorization": "Bearer " + vipToken}); res.status != http.StatusOK {
+		t.Fatalf("vip ensure status = %d (body %s)", res.status, res.body)
+	}
+	if _, err := pool.Exec(context.Background(),
+		`UPDATE magpie_user_keys k SET group_key = 'vip' FROM accounts a WHERE a.id = k.account_id AND a.username = $1`,
+		"chatvip"+suffix); err != nil {
+		t.Fatalf("set vip group: %v", err)
+	}
+	vipRes := env.doAnon(t, http.MethodGet, "/api/chat/config", "", map[string]string{"Authorization": "Bearer " + vipToken})
+	if vipRes.status != http.StatusOK {
+		t.Fatalf("vip runtime config status = %d (body %s)", vipRes.status, vipRes.body)
+	}
+	vipBody := decode(t, vipRes.body)
+	vipCfg := vipBody["config"].(map[string]any)
+	if vipCfg["groupKey"] != "vip" || vipCfg["model"] != "vip/extra" {
+		t.Errorf("vip runtime config = %v", vipCfg)
+	}
+	vipModels := modelsOf(vipCfg)
+	if ids := idsOf(vipModels); strings.Join(ids, ",") != "m/a,m/b,vip/extra" {
+		t.Errorf("vip runtime model ids = %v, want m/a,m/b,vip/extra (upsert keeps position, appends new)", ids)
+	}
+	if vipModels[1]["displayName"] != "Model B VIP" || vipModels[1]["thinkingEffort"] != "max" || vipModels[1]["maxContextTokens"] != float64(9999) {
+		t.Errorf("vip replaced m/b entry = %v", vipModels[1])
+	}
+	if vipBody["key"].(map[string]any)["groupKey"] != "vip" {
+		t.Errorf("vip key groupKey = %v", vipBody["key"])
+	}
+
+	svipToken := loginToken("chatsvip" + suffix)
+	if res := env.doAnon(t, http.MethodPost, "/api/chat/key/ensure", `{}`, map[string]string{"Authorization": "Bearer " + svipToken}); res.status != http.StatusOK {
+		t.Fatalf("svip ensure status = %d (body %s)", res.status, res.body)
+	}
+	if _, err := pool.Exec(context.Background(),
+		`UPDATE magpie_user_keys k SET group_key = 'svip' FROM accounts a WHERE a.id = k.account_id AND a.username = $1`,
+		"chatsvip"+suffix); err != nil {
+		t.Fatalf("set svip group: %v", err)
+	}
+	svipRes := env.doAnon(t, http.MethodGet, "/api/chat/config", "", map[string]string{"Authorization": "Bearer " + svipToken})
+	if svipRes.status != http.StatusOK {
+		t.Fatalf("svip runtime config status = %d (body %s)", svipRes.status, svipRes.body)
+	}
+	svipBody := decode(t, svipRes.body)
+	svipCfg := svipBody["config"].(map[string]any)
+	if svipCfg["groupKey"] != "svip" || svipCfg["model"] != "vip/extra" {
+		t.Errorf("svip runtime config (inherit vip) = %v", svipCfg)
+	}
+	if ids := idsOf(modelsOf(svipCfg)); strings.Join(ids, ",") != "m/a,m/b,vip/extra" {
+		t.Errorf("svip runtime model ids = %v, want vip chain result", ids)
+	}
+
+	// --- vip overwrite then svip append: svip is based on vip's result --------
+	overwrite := put(withBase(map[string]any{
+		"groupOverrides": map[string]any{
+			"vip": map[string]any{
+				"mode":   "overwrite",
+				"model":  "v/only",
+				"models": []map[string]any{{"id": "v/only", "displayName": "VIP Only"}},
+			},
+			"svip": map[string]any{
+				"mode": "append",
+				"models": []map[string]any{
+					{"id": "s/plus", "displayName": "SVIP Plus", "thinkingEffort": "xhigh", "maxContextTokens": 4096},
+				},
+			},
+		},
+	}))
+	if overwrite.status != http.StatusOK {
+		t.Fatalf("save overwrite chain status = %d (body %s)", overwrite.status, overwrite.body)
+	}
+	vipAfter := decode(t, env.doAnon(t, http.MethodGet, "/api/chat/config", "", map[string]string{"Authorization": "Bearer " + vipToken}).body)
+	vipAfterCfg := vipAfter["config"].(map[string]any)
+	if vipAfterCfg["model"] != "v/only" || strings.Join(idsOf(modelsOf(vipAfterCfg)), ",") != "v/only" {
+		t.Errorf("vip overwrite result = %v", vipAfterCfg)
+	}
+	svipAfter := decode(t, env.doAnon(t, http.MethodGet, "/api/chat/config", "", map[string]string{"Authorization": "Bearer " + svipToken}).body)
+	svipAfterCfg := svipAfter["config"].(map[string]any)
+	if svipAfterCfg["model"] != "v/only" || strings.Join(idsOf(modelsOf(svipAfterCfg)), ",") != "v/only,s/plus" {
+		t.Errorf("svip append over vip overwrite = %v", svipAfterCfg)
+	}
+	if models := modelsOf(svipAfterCfg); models[1]["thinkingEffort"] != "xhigh" || models[1]["maxContextTokens"] != float64(4096) {
+		t.Errorf("svip appended entry = %v", models[1])
+	}
+
+	// normal public config is unaffected by group overrides (no vip models).
+	publicAgain := decode(t, adminEnv.do(t, http.MethodGet, "/api/chat/public-config", "", nil).body)
+	if ids := idsOf(modelsOf(publicAgain)); strings.Join(ids, ",") != "m/a,m/b" {
+		t.Errorf("public normal models after overrides = %v", ids)
 	}
 }
 
