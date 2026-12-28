@@ -751,6 +751,28 @@ func TestChatLoginAndPerUserKeyBinding(t *testing.T) {
 	if after := len(fake.snapshot()); after != otherKeysBefore {
 		t.Errorf("idempotent ensure minted a new key: %d -> %d", otherKeysBefore, after)
 	}
+	// Without any enabled service, a still-unbound user gets the readable 503
+	// E_APP_NOT_CONFIGURED and no Magpie key is created on either side.
+	thirdName := "chatuser3" + suffix
+	thirdID := seedAccount(t, pool, accountSeed{Username: thirdName, Password: "chat user password 123", Kind: "user"})
+	thirdToken := chatLoginForAccount(t, env, thirdID)
+	if _, err := pool.Exec(context.Background(), `UPDATE magpie_services SET enabled = false`); err != nil {
+		t.Fatalf("disable all magpie services: %v", err)
+	}
+	keysBefore := len(fake.snapshot())
+	noService := env.doAnon(t, http.MethodPost, "/api/chat/key/ensure", `{}`, map[string]string{"Authorization": "Bearer " + thirdToken})
+	if noService.status != http.StatusServiceUnavailable || !strings.Contains(string(noService.body), `"code":"E_APP_NOT_CONFIGURED"`) {
+		t.Fatalf("ensure without usable service status = %d (body %s)", noService.status, noService.body)
+	}
+	if keysAfter := len(fake.snapshot()); keysAfter != keysBefore {
+		t.Errorf("ensure without service created a Magpie key (%d -> %d)", keysBefore, keysAfter)
+	}
+	if bound := countRows(t, pool, `SELECT count(*) FROM magpie_user_keys WHERE account_id = $1::uuid`, thirdID); bound != 0 {
+		t.Errorf("ensure without service persisted a binding (%d rows)", bound)
+	}
+	if _, err := pool.Exec(context.Background(), `UPDATE magpie_services SET enabled = true`); err != nil {
+		t.Fatalf("re-enable magpie services: %v", err)
+	}
 
 	// A failure applying initial limits must remove the just-created Magpie key
 	// so retries do not leave orphan gateway keys behind.
@@ -905,6 +927,143 @@ func TestChatEnsureUsesConfiguredService(t *testing.T) {
 		if key.Off || key.Limit == nil || key.Limit.Cost != 5 {
 			t.Errorf("funded key = %+v, want on with $5.00 cap", key)
 		}
+	}
+}
+
+// TestChatEnsureRebindsKeyAfterServiceChange covers the P1 consistency rule:
+// after the admin rebinds chat config from Magpie service A to service B, a
+// user whose key was created on A must never keep using A while runtime config
+// advertises B. /api/chat/key/ensure migrates the binding onto B (new key with
+// the binding's group concurrency/balance/off state), removes the old gateway
+// key best-effort, audits the rebind, and later calls reuse the new key.
+func TestChatEnsureRebindsKeyAfterServiceChange(t *testing.T) {
+	pool := requireDatabase(t)
+	resetMagpieTables(t, pool)
+	resetChatConfig(t, pool)
+	suffix := randomSuffix(t)
+	env := magpieEnv(t, pool)
+	adminEnv := magpieEnv(t, pool)
+	chatAdminLogin(t, pool, adminEnv, suffix)
+
+	oldFake := newFakeMagpieAdmin(t)
+	oldBaseURL := "http://127.0.0.1:" + strings.Split(oldFake.server.URL, ":")[2]
+	oldID := magpieSeedService(t, adminEnv, adminEnv, "old", "旧实例", oldBaseURL, oldFake.webKey)
+
+	newFake := newFakeMagpieAdmin(t)
+	newBaseURL := "http://127.0.0.1:" + strings.Split(newFake.server.URL, ":")[2]
+	newID := magpieSeedService(t, adminEnv, adminEnv, "new", "新实例", newBaseURL, newFake.webKey)
+
+	putConfig := func(serviceID string) {
+		t.Helper()
+		if res := adminEnv.do(t, http.MethodPut, "/api/apps/chat/config", mustJSON(t, map[string]any{
+			"enabled": true, "magpieServiceId": serviceID, "model": "auto/deepseek-v4.1-flash",
+		}), nil); res.status != http.StatusOK {
+			t.Fatalf("save chat config bound to %s status = %d (body %s)", serviceID, res.status, res.body)
+		}
+	}
+	putConfig(oldID)
+
+	userName := "rebind" + suffix
+	userID := seedAccount(t, pool, accountSeed{Username: userName, Password: "chat user password 123", Kind: "user"})
+	token := chatLoginForAccount(t, env, userID)
+	headers := map[string]string{"Authorization": "Bearer " + token}
+
+	first := env.doAnon(t, http.MethodPost, "/api/chat/key/ensure", `{}`, headers)
+	if first.status != http.StatusOK {
+		t.Fatalf("initial ensure status = %d (body %s)", first.status, first.body)
+	}
+	firstBody := decode(t, first.body)
+	oldKey := firstBody["apiKey"].(string)
+	if firstBody["baseUrl"] != oldBaseURL || firstBody["created"] != true {
+		t.Fatalf("initial ensure body = %v", firstBody)
+	}
+	// Fund the binding so the migrated key must keep a positive cap and stay on.
+	if _, err := pool.Exec(context.Background(),
+		`UPDATE magpie_user_keys SET balance_cents = 500 WHERE account_id = $1::uuid`, userID); err != nil {
+		t.Fatalf("fund binding: %v", err)
+	}
+	if res := adminEnv.do(t, http.MethodPut, "/api/apps/magpie/bindings/"+userID, `{"balanceCents":500}`, nil); res.status != http.StatusOK {
+		t.Fatalf("sync binding balance status = %d (body %s)", res.status, res.body)
+	}
+
+	// Rebind chat config to the new service.
+	putConfig(newID)
+
+	migrated := env.doAnon(t, http.MethodPost, "/api/chat/key/ensure", `{}`, headers)
+	if migrated.status != http.StatusOK {
+		t.Fatalf("rebind ensure status = %d (body %s)", migrated.status, migrated.body)
+	}
+	migratedBody := decode(t, migrated.body)
+	newKey := migratedBody["apiKey"].(string)
+	if migratedBody["baseUrl"] != newBaseURL || migratedBody["created"] != true {
+		t.Errorf("rebind ensure body = %v, want new baseUrl %s and created true", migratedBody, newBaseURL)
+	}
+	// Each fake server numbers keys from 1, so secret strings alone cannot
+	// distinguish the services here; the key id and service binding prove the
+	// migration moved the user onto the new service's key.
+	if keys := oldFake.snapshot(); len(keys) != 0 {
+		t.Errorf("old service still holds keys after rebind: %+v", keys)
+	}
+	newKeys := newFake.snapshot()
+	if len(newKeys) != 1 {
+		t.Fatalf("new service keys after rebind = %+v, want 1", newKeys)
+	}
+	if newKeys[0].Off || newKeys[0].MaxConcurrency != 4 || newKeys[0].Limit == nil ||
+		newKeys[0].Limit.Period != "total" || newKeys[0].Limit.Cost != 5 {
+		t.Errorf("migrated key = %+v, want on with $5 cap and concurrency 4", newKeys[0])
+	}
+
+	// Second call is idempotent and stays on the new service.
+	again := env.doAnon(t, http.MethodPost, "/api/chat/key/ensure", `{}`, headers)
+	if again.status != http.StatusOK {
+		t.Fatalf("second ensure after rebind status = %d (body %s)", again.status, again.body)
+	}
+	againBody := decode(t, again.body)
+	if againBody["apiKey"] != newKey || againBody["created"] != false {
+		t.Errorf("second ensure after rebind = %v, want same key and created false", againBody)
+	}
+
+	// /api/chat/config agrees with key.baseUrl on the new service.
+	cfgRes := env.doAnon(t, http.MethodGet, "/api/chat/config", "", headers)
+	if cfgRes.status != http.StatusOK {
+		t.Fatalf("chat config after rebind status = %d (body %s)", cfgRes.status, cfgRes.body)
+	}
+	cfgBody := decode(t, cfgRes.body)
+	cfgRuntime := cfgBody["config"].(map[string]any)
+	keyObj := cfgBody["key"].(map[string]any)
+	if cfgRuntime["baseUrl"] != newBaseURL || keyObj["baseUrl"] != newBaseURL {
+		t.Errorf("config.baseUrl=%v key.baseUrl=%v, want both %s", cfgRuntime["baseUrl"], keyObj["baseUrl"], newBaseURL)
+	}
+
+	// DB row points at the new service/key and the old plaintext is gone.
+	var storedService, storedKeyID string
+	var sealed string
+	if err := pool.QueryRow(context.Background(),
+		`SELECT service_id::text, magpie_key_id, encode(magpie_key_secret_sealed, 'escape') FROM magpie_user_keys WHERE account_id = $1::uuid`,
+		userID).Scan(&storedService, &storedKeyID, &sealed); err != nil {
+		t.Fatalf("read migrated binding: %v", err)
+	}
+	if storedService != newID || storedKeyID != newKeys[0].ID {
+		t.Errorf("stored binding service=%s key=%s, want %s/%s", storedService, storedKeyID, newID, newKeys[0].ID)
+	}
+	if strings.Contains(sealed, newKey) || strings.Contains(sealed, oldKey) {
+		t.Fatal("migrated key stored in plaintext")
+	}
+	var auditMeta string
+	if err := pool.QueryRow(context.Background(),
+		`SELECT meta::text FROM audit_events WHERE event_type = 'magpie.binding.rebind' ORDER BY id DESC LIMIT 1`).Scan(&auditMeta); err != nil {
+		t.Fatalf("read rebind audit: %v", err)
+	}
+	var auditFields map[string]any
+	if err := json.Unmarshal([]byte(auditMeta), &auditFields); err != nil {
+		t.Fatalf("decode rebind audit: %v", err)
+	}
+	if auditFields["fromServiceId"] != oldID || auditFields["toServiceId"] != newID ||
+		auditFields["balanceCents"] != float64(500) || auditFields["keyOff"] != false {
+		t.Errorf("rebind audit meta = %v", auditFields)
+	}
+	if strings.Contains(auditMeta, newKey) || strings.Contains(auditMeta, oldKey) {
+		t.Fatal("rebind audit contains plaintext key")
 	}
 }
 

@@ -177,6 +177,7 @@ var eventTypeLabels = map[string]string{
 	"magpie.group.update":               "修改 Magpie 分组",
 	"magpie.binding.create":             "绑定用户 Magpie Key",
 	"magpie.binding.update":             "调整用户 Magpie Key",
+	"magpie.binding.rebind":             "迁移用户 Magpie Key 绑定服务",
 	"magpie.balance.grant":              "批量分发 Magpie 余额",
 	"token-api.template.create":         "创建 Token API 配置模板",
 	"token-api.template.update":         "更新 Token API 配置模板",

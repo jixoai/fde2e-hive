@@ -172,7 +172,12 @@ Hive SHALL 提供 `GET /api/chat/config` 与 `POST /api/chat/key/ensure`：前�
 `append` 按 id 用提供的对象整条替换已有 id 并追加新 id，`overwrite` 完全替代父列表；`model`
 显式设置用本组、省略/null 继承父。首次使用 Magpie 时，未绑定账号 SHALL 在 chat 配置绑定的启用服务
 （未配置时回退默认启用服务）上创建专属 gateway key，按普通组默认并发与 `defaultBalanceCents` 设置并
-加密保存；绑定 MUST 幂等；任一前置步骤失败 MUST 删除刚创建的 Magpie Key。
+加密保存；绑定 MUST 幂等；任一前置步骤失败 MUST 删除刚创建的 Magpie Key。管理员把 chat 改绑到另一个
+启用服务后，`POST /api/chat/key/ensure` MUST 把仍留在旧服务的用户 Key 迁移到当前生效服务（新 Key 继承
+该绑定的分组并发、余额上限与 on/off 状态，更新 `magpie_user_keys.service_id` 与密文，旧服务 Key 提交后
+尽力删除，审计 `magpie.binding.rebind` 且不含 Key 明文），使 `/api/chat/config` 的 `config.baseUrl`、
+`key.baseUrl` 与 `POST /api/chat/key/ensure` 的 `baseUrl` 始终同源；迁移后再次调用返回新 Key 且
+`created:false`。
 
 #### Scenario: 首次使用绑定默认实例
 - GIVEN chat 未绑定服务且存在默认启用的 Magpie 服务
@@ -183,6 +188,13 @@ Hive SHALL 提供 `GET /api/chat/config` 与 `POST /api/chat/key/ensure`：前�
 - GIVEN chat 配置绑定了服务 A 且 A 已启用
 - WHEN 未绑定用户调用 `POST /api/chat/key/ensure`
 - THEN 在服务 A 上创建专属 Key，返回本人 `apiKey` 与 A 的 baseUrl。
+
+#### Scenario: 改绑服务后迁移已绑定用户 Key
+- GIVEN 用户已在服务 A 上绑定专属 Key，管理员将 chat 配置改绑到启用服务 B
+- WHEN 该用户调用 `POST /api/chat/key/ensure`
+- THEN 服务 B 上创建继承原分组并发/余额上限/on-off 的新 Key 并写回 `magpie_user_keys`，旧服务 A 的 Key 被删除，
+  审计 `magpie.binding.rebind`（含 from/to serviceId，不含 Key 明文）；`created:true`，响应 `baseUrl` 与
+  `/api/chat/config` 的 `config.baseUrl`/`key.baseUrl` 均为 B；再次调用返回新 Key 且 `created:false`。
 
 #### Scenario: 不同用户互相隔离
 - GIVEN 两个 Hive 用户分别登录

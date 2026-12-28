@@ -526,9 +526,12 @@ func chatNormalizeGroupOverrides(raw map[string]chatGroupOverrideInput, baseMode
 			effectiveModel := currentModel
 			if explicitModel != nil {
 				effectiveModel = *explicitModel
-				if len(merged) > 0 && !chatModelListHas(merged, effectiveModel) {
-					return nil, chatValidationError("默认模型必须是本组可选模型之一", location+".model")
-				}
+			}
+			// The effective default (inherited or explicit) must stay inside the
+			// merged list whenever that list is non-empty, not only when the
+			// group overrides the model explicitly.
+			if len(merged) > 0 && !chatModelListHas(merged, effectiveModel) {
+				return nil, chatValidationError("默认模型必须是本组可选模型之一", location+".model")
 			}
 			currentModels = merged
 			currentModel = effectiveModel

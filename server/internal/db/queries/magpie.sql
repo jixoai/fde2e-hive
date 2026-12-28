@@ -144,6 +144,16 @@ JOIN magpie_services s ON s.id = k.service_id
 WHERE k.account_id::text = ANY(sqlc.arg('account_ids')::text[])
 ORDER BY a.username;
 
+-- name: UpdateMagpieUserKeyService :execrows
+UPDATE magpie_user_keys
+SET service_id = sqlc.arg('service_id')::text::uuid,
+    magpie_key_id = sqlc.arg('magpie_key_id')::text,
+    magpie_key_name = sqlc.arg('magpie_key_name')::text,
+    magpie_key_masked = sqlc.arg('magpie_key_masked')::text,
+    magpie_key_secret_sealed = sqlc.arg('magpie_key_secret_sealed')::bytea,
+    updated_at = now()
+WHERE account_id = sqlc.arg('account_id')::text::uuid;
+
 -- name: UpdateMagpieUserGroup :execrows
 UPDATE magpie_user_keys
 SET group_key = sqlc.arg('group_key')::text, updated_at = now()
