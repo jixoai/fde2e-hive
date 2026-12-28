@@ -1,4 +1,4 @@
-// FDE2E Hive web —— Chat 应用管理页单测（五态 / 无共享 Key / Magpie 服务绑定 / 模型选择器开关 / 保存载荷 / 临时 Key 测试连接）
+// FDE2E Hive web —— Chat 应用管理页单测（五态 / 无共享 Key / Magpie 服务绑定 / 模型对象编辑 / 分组覆盖 / 保存载荷）
 //
 // 页面用 `useBlocker` 做脏态离开确认 → 必须以 data router（createMemoryRouter）挂载。
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -6,7 +6,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { RouterProvider, createMemoryRouter } from "react-router";
 
-import type { ChatAppConfig, MagpieService } from "@/lib/api";
+import type { ChatAppConfig, ChatModelConfig, MagpieService } from "@/lib/api";
 import { ChatApp } from "@/routes/apps/chat-app";
 
 function json(body: unknown, status = 200): Response {
@@ -58,6 +58,21 @@ const SERVICES: MagpieService[] = [
   },
 ];
 
+const BASE_MODELS: ChatModelConfig[] = [
+  {
+    id: "auto/deepseek-v4.1-flash",
+    displayName: "DeepSeek V4.1 Flash",
+    thinkingEffort: "high",
+    maxContextTokens: 128000,
+  },
+  {
+    id: "other/model",
+    displayName: "other/model",
+    thinkingEffort: null,
+    maxContextTokens: null,
+  },
+];
+
 const BASE_CONFIG: ChatAppConfig = {
   enabled: false,
   magpieServiceId: SERVICES[0].id,
@@ -65,8 +80,12 @@ const BASE_CONFIG: ChatAppConfig = {
   baseUrl: SERVICES[0].baseUrl,
   showModelSelector: true,
   model: "auto/deepseek-v4.1-flash",
-  models: ["auto/deepseek-v4.1-flash"],
+  models: BASE_MODELS,
   systemPrompt: "",
+  groupOverrides: {
+    vip: { mode: "inherit", model: null, models: [] },
+    svip: { mode: "inherit", model: null, models: [] },
+  },
   updatedAt: "2026-12-27T10:00:00.000Z",
   updatedBy: "admin",
 };
@@ -138,8 +157,12 @@ function mountConfig(
             ? body.showModelSelector
             : current.showModelSelector,
         model: String(body.model ?? current.model),
-        models: Array.isArray(body.models) ? (body.models as string[]) : current.models,
+        models: Array.isArray(body.models) ? (body.models as ChatModelConfig[]) : current.models,
         systemPrompt: String(body.systemPrompt ?? current.systemPrompt),
+        groupOverrides:
+          body.groupOverrides && typeof body.groupOverrides === "object"
+            ? (body.groupOverrides as ChatAppConfig["groupOverrides"])
+            : current.groupOverrides,
         updatedBy: "admin",
       };
       return Promise.resolve(json(current));
@@ -163,17 +186,30 @@ function mountConfig(
   vi.stubGlobal("fetch", fetchMock);
 }
 
+// Base UI Select opens on pointerDown + click and selects on pointerDown +
+// pointerUp + click of the option.
+async function chooseOption(trigger: HTMLElement, optionName: string) {
+  fireEvent.pointerDown(trigger, { button: 0, ctrlKey: false });
+  fireEvent.click(trigger);
+  const option = await screen.findByRole("option", { name: optionName });
+  fireEvent.pointerDown(option, { button: 0, ctrlKey: false });
+  fireEvent.pointerUp(option, { button: 0, ctrlKey: false });
+  fireEvent.click(option);
+}
+
 afterEach(() => {
   fetchMock.mockReset();
   vi.unstubAllGlobals();
 });
 
 describe("ChatApp", () => {
-  it("渲染已加载配置：网关地址只读、无共享 Key、模型选择器开关默认开、无改动时保存键禁用", async () => {
+  it("渲染已加载配置：网关地址只读、无共享 Key、模型对象列表显示元数据、无改动时保存键禁用", async () => {
     mountConfig();
     renderPage();
 
-    expect(await screen.findByText(/FDE2E 默认（默认） · https:\/\/fde2e\.aiweb\.xin/)).toBeInTheDocument();
+    expect(
+      await screen.findByText(/FDE2E 默认（默认） · https:\/\/fde2e\.aiweb\.xin/),
+    ).toBeInTheDocument();
     const baseInput = (await screen.findByLabelText("派生网关地址（只读）")) as HTMLInputElement;
     expect(baseInput.value).toBe("https://fde2e.aiweb.xin");
     expect(baseInput.readOnly).toBe(true);
@@ -184,7 +220,20 @@ describe("ChatApp", () => {
       "aria-checked",
       "true",
     );
-    expect(screen.getByText(/关闭后聊天页隐藏模型选择器/)).toBeInTheDocument();
+    // Models render as object rows with display name / effort / max context.
+    expect((screen.getByLabelText("模型 1 ID") as HTMLInputElement).value).toBe(
+      "auto/deepseek-v4.1-flash",
+    );
+    expect((screen.getByLabelText("模型 1 展示名") as HTMLInputElement).value).toBe(
+      "DeepSeek V4.1 Flash",
+    );
+    expect((screen.getByLabelText("模型 1 最大上下文") as HTMLInputElement).value).toBe("128000");
+    expect((screen.getByLabelText("模型 2 展示名") as HTMLInputElement).value).toBe(
+      "other/model",
+    );
+    expect((screen.getByLabelText("模型 2 最大上下文") as HTMLInputElement).value).toBe("");
+    expect(screen.getByLabelText("模型 1 推理强度")).toHaveTextContent("high");
+    expect(screen.getByLabelText("模型 2 推理强度")).toHaveTextContent("未设置");
     expect(screen.getByText(/Key 按登录用户下发/)).toBeInTheDocument();
     expect(screen.queryByLabelText("API Key")).toBeNull();
     expect(screen.queryByLabelText("网关地址")).toBeNull();
@@ -194,17 +243,50 @@ describe("ChatApp", () => {
     );
     // Disabled services are not offered in the binding dropdown.
     expect(screen.queryByText(/已停用实例/)).toBeNull();
+    // Group overrides start in inherit mode and hide their editors.
+    expect(screen.getByText(/继承父组：模型列表与默认模型原样沿用 normal/)).toBeInTheDocument();
+    expect(screen.queryByLabelText("VIP 组默认模型")).toBeNull();
   });
 
-  it("启用并修改提示词保存 → PUT 载荷带 magpieServiceId 与 showModelSelector，不含 baseUrl/apiKey", async () => {
+  it("旧空 models 配置可渲染（空列表提示）并仍能保存", async () => {
+    mountConfig({
+      ...BASE_CONFIG,
+      models: [],
+      groupOverrides: {},
+    });
+    renderPage();
+
+    await screen.findByText(/FDE2E 默认（默认）/);
+    expect(
+      screen.getAllByText(/尚未配置模型；留空表示使用网关/).length,
+    ).toBeGreaterThanOrEqual(1);
+    expect(screen.queryByLabelText("模型 1 ID")).toBeNull();
+    fireEvent.click(screen.getByRole("switch", { name: "启用公开聊天配置" }));
+    const save = screen.getByRole("button", { name: "保存修改" }) as HTMLButtonElement;
+    await waitFor(() => expect(save.disabled).toBe(false));
+    fireEvent.click(save);
+    await waitFor(() => {
+      const put = calledRequests().find((item) => item.method === "PUT");
+      expect(put?.body).toMatchObject({ models: [] });
+      expect((put?.body as Record<string, unknown>)?.groupOverrides).toEqual({
+        vip: { mode: "inherit" },
+        svip: { mode: "inherit" },
+      });
+    });
+  });
+
+  it("修改模型元数据并保存 → PUT 载荷带完整 models 对象与 groupOverrides", async () => {
     mountConfig();
     renderPage();
 
     await screen.findByText(/FDE2E 默认（默认）/);
-    fireEvent.click(screen.getByRole("switch", { name: "启用公开聊天配置" }));
-    fireEvent.change(screen.getByLabelText("附加系统提示词"), {
-      target: { value: "你是 fde2e 助手" },
+    fireEvent.change(screen.getByLabelText("模型 1 展示名"), {
+      target: { value: "DeepSeek 旗舰" },
     });
+    fireEvent.change(screen.getByLabelText("模型 1 最大上下文"), {
+      target: { value: "64000" },
+    });
+    await chooseOption(screen.getByLabelText("模型 1 推理强度"), "max");
 
     const save = screen.getByRole("button", { name: "保存修改" }) as HTMLButtonElement;
     await waitFor(() => expect(save.disabled).toBe(false));
@@ -212,22 +294,207 @@ describe("ChatApp", () => {
 
     await waitFor(() => {
       const put = calledRequests().find((item) => item.method === "PUT");
-      expect(put).toBeTruthy();
       expect(put?.url).toBe("/api/apps/chat/config");
       expect(put?.body).toEqual({
-        enabled: true,
+        enabled: false,
         magpieServiceId: SERVICES[0].id,
         showModelSelector: true,
         model: "auto/deepseek-v4.1-flash",
-        models: ["auto/deepseek-v4.1-flash"],
-        systemPrompt: "你是 fde2e 助手",
+        models: [
+          {
+            id: "auto/deepseek-v4.1-flash",
+            displayName: "DeepSeek 旗舰",
+            thinkingEffort: "max",
+            maxContextTokens: 64000,
+          },
+          {
+            id: "other/model",
+            displayName: "other/model",
+            thinkingEffort: null,
+            maxContextTokens: null,
+          },
+        ],
+        systemPrompt: "",
+        groupOverrides: {
+          vip: { mode: "inherit" },
+          svip: { mode: "inherit" },
+        },
       });
       expect(put?.body).not.toHaveProperty("apiKey");
       expect(put?.body).not.toHaveProperty("baseUrl");
-      expect(put?.body).not.toHaveProperty("clearApiKey");
     });
 
     await waitFor(() => expect(screen.getByText("所有修改已保存")).toBeInTheDocument());
+  });
+
+  it("添加/删除模型行并清空最大上下文 → 保存载荷 maxContextTokens=null", async () => {
+    mountConfig();
+    renderPage();
+
+    await screen.findByText(/FDE2E 默认（默认）/);
+    const addButtons = screen.getAllByRole("button", { name: "添加模型" });
+    fireEvent.click(addButtons[0]);
+    fireEvent.change(screen.getByLabelText("模型 3 ID"), { target: { value: "new/model" } });
+    fireEvent.change(screen.getByLabelText("模型 3 最大上下文"), { target: { value: "0" } });
+    // Removing model 2 leaves model 1 + the new row.
+    fireEvent.click(screen.getByRole("button", { name: "删除模型 2" }));
+    fireEvent.change(screen.getByLabelText("模型 1 最大上下文"), { target: { value: "" } });
+
+    const save = screen.getByRole("button", { name: "保存修改" }) as HTMLButtonElement;
+    await waitFor(() => expect(save.disabled).toBe(false));
+    fireEvent.click(save);
+
+    await waitFor(() => {
+      const put = calledRequests().find((item) => item.method === "PUT");
+      expect((put?.body as Record<string, unknown>)?.models).toEqual([
+        {
+          id: "auto/deepseek-v4.1-flash",
+          displayName: "DeepSeek V4.1 Flash",
+          thinkingEffort: "high",
+          maxContextTokens: null,
+        },
+        {
+          id: "new/model",
+          displayName: "new/model",
+          thinkingEffort: null,
+          maxContextTokens: null,
+        },
+      ]);
+    });
+  });
+
+  it("VIP 切换 append 模式并编辑模型 → PUT 载荷含 groupOverrides.vip 追加对象", async () => {
+    mountConfig();
+    renderPage();
+
+    await screen.findByText(/FDE2E 默认（默认）/);
+    const modeTrigger = screen.getByLabelText("VIP 组 模型覆盖模式");
+    await chooseOption(modeTrigger, "按 id 覆盖/追加（append）");
+
+    expect(await screen.findByLabelText("VIP 组默认模型")).toBeInTheDocument();
+    expect(screen.queryByText(/继承父组：模型列表与默认模型原样沿用 normal/)).toBeNull();
+    // Append mode keeps a compact group table (not seeded by the base list),
+    // so add one appended model.
+    fireEvent.click(screen.getAllByRole("button", { name: "添加模型" })[1]);
+    fireEvent.change(screen.getByLabelText("VIP 组 模型 1 ID"), { target: { value: "vip/extra" } });
+    fireEvent.change(screen.getByLabelText("VIP 组 模型 1 展示名"), {
+      target: { value: "VIP Extra" },
+    });
+    await chooseOption(screen.getByLabelText("VIP 组 模型 1 推理强度"), "xhigh");
+
+    const save = screen.getByRole("button", { name: "保存修改" }) as HTMLButtonElement;
+    await waitFor(() => expect(save.disabled).toBe(false));
+    fireEvent.click(save);
+
+    await waitFor(() => {
+      const put = calledRequests().find((item) => item.method === "PUT");
+      expect((put?.body as Record<string, unknown>)?.groupOverrides).toEqual({
+        vip: {
+          mode: "append",
+          model: null,
+          models: [
+            {
+              id: "vip/extra",
+              displayName: "VIP Extra",
+              thinkingEffort: "xhigh",
+              maxContextTokens: null,
+            },
+          ],
+        },
+        svip: { mode: "inherit" },
+      });
+    });
+  });
+
+  it("SVIP overwrite 模式必须提供非空模型列表，缺失时报错并阻止保存", async () => {
+    mountConfig();
+    renderPage();
+
+    await screen.findByText(/FDE2E 默认（默认）/);
+    await chooseOption(screen.getByLabelText("SVIP 组 模型覆盖模式"), "完全覆盖（overwrite）");
+    // Overwrite seeds the current normal models, so remove them all to trigger
+    // the validation error.
+    while (screen.queryAllByRole("button", { name: /^删除SVIP 组 模型/ }).length > 0) {
+      fireEvent.click(screen.getAllByRole("button", { name: /^删除SVIP 组 模型/ })[0]);
+    }
+
+    expect(
+      await screen.findByText(/SVIP 组：完全覆盖模式至少需要一个模型/),
+    ).toBeInTheDocument();
+    expect((screen.getByRole("button", { name: "保存修改" }) as HTMLButtonElement).disabled).toBe(
+      true,
+    );
+  });
+
+  it("分组显式默认模型必须在本组可选模型中，否则报错并阻止保存", async () => {
+    mountConfig();
+    renderPage();
+
+    await screen.findByText(/FDE2E 默认（默认）/);
+    await chooseOption(screen.getByLabelText("VIP 组 模型覆盖模式"), "按 id 覆盖/追加（append）");
+    fireEvent.change(await screen.findByLabelText("VIP 组默认模型"), {
+      target: { value: "missing/model" },
+    });
+
+    expect(
+      await screen.findByText(/VIP 组：默认模型必须是本组可选模型之一/),
+    ).toBeInTheDocument();
+    expect((screen.getByRole("button", { name: "保存修改" }) as HTMLButtonElement).disabled).toBe(
+      true,
+    );
+  });
+
+  it("基础模型行非法 ID / 重复 ID / 最大上下文越界就地报错并阻止保存", async () => {
+    mountConfig();
+    renderPage();
+
+    await screen.findByText(/FDE2E 默认（默认）/);
+    fireEvent.change(screen.getByLabelText("模型 1 ID"), { target: { value: "bad model!" } });
+    expect(await screen.findByText(/第 1 行：模型 ID 只能包含字母、数字/)).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("模型 1 ID"), {
+      target: { value: "auto/deepseek-v4.1-flash" },
+    });
+
+    fireEvent.change(screen.getByLabelText("模型 2 ID"), {
+      target: { value: "auto/deepseek-v4.1-flash" },
+    });
+    expect(await screen.findByText(/第 2 行：模型 ID 重复/)).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("模型 2 ID"), { target: { value: "other/model" } });
+
+    fireEvent.change(screen.getByLabelText("模型 1 最大上下文"), {
+      target: { value: "10000001" },
+    });
+    expect(
+      await screen.findByText(/第 1 行：最大上下文 token 必须在 1 到 10000000 之间/),
+    ).toBeInTheDocument();
+    expect((screen.getByRole("button", { name: "保存修改" }) as HTMLButtonElement).disabled).toBe(
+      true,
+    );
+  });
+
+  it("默认模型不在可选模型列表中时提示并阻止保存", async () => {
+    mountConfig();
+    renderPage();
+
+    await screen.findByText(/FDE2E 默认（默认）/);
+    fireEvent.change(screen.getByLabelText("默认模型"), { target: { value: "absent/model" } });
+    expect(await screen.findByText(/默认模型必须是可选模型之一/)).toBeInTheDocument();
+    expect((screen.getByRole("button", { name: "保存修改" }) as HTMLButtonElement).disabled).toBe(
+      true,
+    );
+  });
+
+  it("非法默认模型格式就地报错并阻止保存", async () => {
+    mountConfig();
+    renderPage();
+
+    const modelInput = (await screen.findByLabelText("默认模型")) as HTMLInputElement;
+    fireEvent.change(modelInput, { target: { value: "bad model!" } });
+
+    expect(await screen.findByText(/模型 ID 只能包含字母、数字/)).toBeInTheDocument();
+    expect((screen.getByRole("button", { name: "保存修改" }) as HTMLButtonElement).disabled).toBe(
+      true,
+    );
   });
 
   it("关闭模型选择器开关后保存 → PUT 载荷 showModelSelector=false", async () => {
@@ -247,7 +514,7 @@ describe("ChatApp", () => {
     });
   });
 
-  it("测试连接必须填写临时 Key 并使用所选 Magpie 服务 id 探测网关", async () => {
+  it("测试连接必须填写临时 Key 并使用所选 Magpie 服务 id 探测网关，填入可选模型保留元数据", async () => {
     mountConfig();
     renderPage();
 
@@ -268,12 +535,18 @@ describe("ChatApp", () => {
       magpieServiceId: SERVICES[0].id,
       apiKey: "sk-temp-probe-key-0001",
     });
-    // The temporary probe key is never persisted into a PUT payload.
     expect(calledRequests().some((item) => item.method === "PUT")).toBe(false);
 
     fireEvent.click(screen.getByRole("button", { name: "填入可选模型" }));
-    const textarea = screen.getByLabelText("可选模型列表") as HTMLTextAreaElement;
-    expect(textarea.value).toBe("auto/deepseek-v4.1-flash\nopenai/gpt-5");
+    expect((screen.getByLabelText("模型 1 ID") as HTMLInputElement).value).toBe(
+      "auto/deepseek-v4.1-flash",
+    );
+    // Existing metadata is preserved for the same id; the gateway model gets
+    // default metadata.
+    expect((screen.getByLabelText("模型 1 展示名") as HTMLInputElement).value).toBe(
+      "DeepSeek V4.1 Flash",
+    );
+    expect((screen.getByLabelText("模型 2 ID") as HTMLInputElement).value).toBe("openai/gpt-5");
 
     const save = screen.getByRole("button", { name: "保存修改" }) as HTMLButtonElement;
     await waitFor(() => expect(save.disabled).toBe(false));
@@ -282,23 +555,23 @@ describe("ChatApp", () => {
     await waitFor(() => {
       const put = calledRequests().find((item) => item.method === "PUT");
       expect(put?.body).toMatchObject({
-        models: ["auto/deepseek-v4.1-flash", "openai/gpt-5"],
+        models: [
+          {
+            id: "auto/deepseek-v4.1-flash",
+            displayName: "DeepSeek V4.1 Flash",
+            thinkingEffort: "high",
+            maxContextTokens: 128000,
+          },
+          {
+            id: "openai/gpt-5",
+            displayName: "GPT-5",
+            thinkingEffort: null,
+            maxContextTokens: null,
+          },
+        ],
       });
       expect(put?.body).not.toHaveProperty("apiKey");
     });
-  });
-
-  it("非法默认模型就地报错并阻止保存", async () => {
-    mountConfig();
-    renderPage();
-
-    const modelInput = (await screen.findByLabelText("默认模型")) as HTMLInputElement;
-    fireEvent.change(modelInput, { target: { value: "bad model!" } });
-
-    expect(await screen.findByText(/默认模型只能包含字母、数字/)).toBeInTheDocument();
-    expect((screen.getByRole("button", { name: "保存修改" }) as HTMLButtonElement).disabled).toBe(
-      true,
-    );
   });
 
   it("无可用 Magpie 服务时提示去 Magpie 页配置且保存禁用", async () => {

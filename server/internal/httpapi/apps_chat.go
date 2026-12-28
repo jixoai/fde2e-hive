@@ -16,14 +16,17 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/url"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -40,14 +43,31 @@ const (
 	chatSettingKey   = "chat.app_config"
 	chatDefaultModel = "auto/deepseek-v4.1-flash"
 
-	chatBaseURLMaxLen      = 512
-	chatAPIKeyMaxLen       = 512
-	chatModelMaxLen        = 128
-	chatModelsMax          = 200
-	chatSystemPromptMaxRun = 8000
-	chatTestTimeout        = 10 * time.Second
-	chatTestMaxBody        = 1 << 20
+	chatBaseURLMaxLen       = 512
+	chatAPIKeyMaxLen        = 512
+	chatModelMaxLen         = 128
+	chatModelsMax           = 200
+	chatModelDisplayNameMax = 64
+	chatMaxContextTokensMax = 10000000
+	chatSystemPromptMaxRun  = 8000
+	chatTestTimeout         = 10 * time.Second
+	chatTestMaxBody         = 1 << 20
 )
+
+// chatThinkingEfforts is the closed vocabulary of reasoning effort levels a
+// model config may declare (null/unset is valid as well).
+var chatThinkingEfforts = map[string]bool{
+	"low":    true,
+	"medium": true,
+	"high":   true,
+	"xhigh":  true,
+	"max":    true,
+}
+
+// chatCaughtGroupParents maps a Magpie group key to its parent in the model
+// inheritance chain. Groups not listed here inherit from "normal" with no
+// override, so their resolved model config equals the normal group.
+var chatGroupOverrideOrder = []string{"vip", "svip"}
 
 // chatDefaultOrigins are the origins allowed to read /api/chat/public-config
 // when CHAT_CLIENT_ORIGINS is not set.
@@ -60,25 +80,152 @@ var chatDefaultOrigins = []string{
 
 var chatModelPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$`)
 
+// chatModelConfig is one selectable model with optional display metadata.
+// The four fields always serialize (thinkingEffort/maxContextTokens render as
+// JSON null when unset).
+type chatModelConfig struct {
+	ID               string  `json:"id" doc:"模型 id（chatModelPattern；同列表唯一）"`
+	DisplayName      string  `json:"displayName" doc:"展示名（未设置时等于 id）"`
+	ThinkingEffort   *string `json:"thinkingEffort" nullable:"true" doc:"推理强度：low/medium/high/xhigh/max 或 null"`
+	MaxContextTokens *int    `json:"maxContextTokens" nullable:"true" doc:"最大上下文 token（正整数 1..10000000 或 null）"`
+}
+
+// chatGroupMode is the inheritance mode of a group override.
+const (
+	chatGroupModeInherit   = "inherit"
+	chatGroupModeAppend    = "append"
+	chatGroupModeOverwrite = "overwrite"
+)
+
+// chatGroupOverride customizes the model list/default of a group relative to
+// its parent group.
+type chatGroupOverride struct {
+	Mode   string            `json:"mode"`
+	Model  *string           `json:"model"`
+	Models []chatModelConfig `json:"models"`
+}
+
 // chatStoredConfig is the JSON document kept in settings.value under
 // chatSettingKey (runtime model/prompt settings; no API key).
+//
+// Models is stored as a JSON array. A legacy array of plain id strings is
+// upgraded on read to [{id, displayName:id, thinkingEffort:null,
+// maxContextTokens:null}] by chatUpgradeLegacyModels; no other compatibility
+// layer is kept (alpha stage).
 type chatStoredConfig struct {
-	Enabled           bool     `json:"enabled"`
-	MagpieServiceID   string   `json:"magpieServiceId,omitempty"`
-	Model             string   `json:"model"`
-	Models            []string `json:"models"`
-	SystemPrompt      string   `json:"systemPrompt"`
-	ShowModelSelector bool     `json:"showModelSelector"`
-	UpdatedBy         string   `json:"updatedBy,omitempty"`
+	Enabled           bool                         `json:"enabled"`
+	MagpieServiceID   string                       `json:"magpieServiceId,omitempty"`
+	Model             string                       `json:"model"`
+	Models            []chatModelConfig            `json:"models"`
+	GroupOverrides    map[string]chatGroupOverride `json:"groupOverrides"`
+	SystemPrompt      string                       `json:"systemPrompt"`
+	ShowModelSelector bool                         `json:"showModelSelector"`
+	UpdatedBy         string                       `json:"updatedBy,omitempty"`
 }
 
 func chatDefaultStored() chatStoredConfig {
 	return chatStoredConfig{
 		Enabled:           false,
 		Model:             chatDefaultModel,
-		Models:            []string{},
+		Models:            []chatModelConfig{},
+		GroupOverrides:    map[string]chatGroupOverride{},
 		ShowModelSelector: true,
 	}
+}
+
+// chatStoredWire is the decoding target for a persisted document. Models and
+// GroupOverrides are captured raw so a legacy id-list or malformed override map
+// can be inspected/rejected explicitly.
+type chatStoredWire struct {
+	Enabled           bool                       `json:"enabled"`
+	MagpieServiceID   string                     `json:"magpieServiceId,omitempty"`
+	Model             string                     `json:"model"`
+	Models            json.RawMessage            `json:"models"`
+	GroupOverrides    map[string]json.RawMessage `json:"groupOverrides"`
+	SystemPrompt      string                     `json:"systemPrompt"`
+	ShowModelSelector *bool                      `json:"showModelSelector"`
+	UpdatedBy         string                     `json:"updatedBy,omitempty"`
+}
+
+// chatUpgradeLegacyModels decodes the stored models field. It accepts:
+//   - absent/empty or JSON null -> empty list
+//   - an array of objects -> chatModelConfig slice
+//   - a legacy array of id strings -> upgraded objects with displayName=id
+//
+// Any other shape is a corrupt document (error).
+func chatUpgradeLegacyModels(raw json.RawMessage) ([]chatModelConfig, error) {
+	trimmed := strings.TrimSpace(string(raw))
+	if trimmed == "" || trimmed == "null" {
+		return []chatModelConfig{}, nil
+	}
+	var items []json.RawMessage
+	if err := json.Unmarshal(raw, &items); err != nil {
+		return nil, err
+	}
+	out := make([]chatModelConfig, 0, len(items))
+	for _, item := range items {
+		itemTrimmed := strings.TrimSpace(string(item))
+		if strings.HasPrefix(itemTrimmed, "\"") {
+			var id string
+			if err := json.Unmarshal(item, &id); err != nil {
+				return nil, err
+			}
+			out = append(out, chatModelConfig{ID: id, DisplayName: id})
+			continue
+		}
+		var cfg chatModelConfig
+		if err := json.Unmarshal(item, &cfg); err != nil {
+			return nil, fmt.Errorf("model config entry: %w", err)
+		}
+		if cfg.DisplayName == "" {
+			cfg.DisplayName = cfg.ID
+		}
+		out = append(out, cfg)
+	}
+	return out, nil
+}
+
+// chatDecodeStoredConfig decodes a persisted chat config document, applying
+// defaults (showModelSelector defaults to true) and the one allowed legacy
+// upgrade (models id list -> object list).
+func chatDecodeStoredConfig(raw []byte, cfg *chatStoredConfig) error {
+	var wire chatStoredWire
+	if err := json.Unmarshal(raw, &wire); err != nil {
+		return err
+	}
+	models, err := chatUpgradeLegacyModels(wire.Models)
+	if err != nil {
+		return err
+	}
+	overrides := make(map[string]chatGroupOverride, len(wire.GroupOverrides))
+	for key, rawOverride := range wire.GroupOverrides {
+		if strings.TrimSpace(string(rawOverride)) == "null" {
+			continue
+		}
+		var override chatGroupOverride
+		if err := json.Unmarshal(rawOverride, &override); err != nil {
+			return fmt.Errorf("group override %q: %w", key, err)
+		}
+		if override.Models == nil {
+			override.Models = []chatModelConfig{}
+		}
+		if override.Mode == "" {
+			override.Mode = chatGroupModeInherit
+		}
+		overrides[key] = override
+	}
+	cfg.Enabled = wire.Enabled
+	cfg.MagpieServiceID = wire.MagpieServiceID
+	cfg.Model = wire.Model
+	cfg.Models = models
+	cfg.GroupOverrides = overrides
+	cfg.SystemPrompt = wire.SystemPrompt
+	cfg.ShowModelSelector = true
+	if wire.ShowModelSelector != nil {
+		cfg.ShowModelSelector = *wire.ShowModelSelector
+	}
+	cfg.UpdatedBy = wire.UpdatedBy
+	return nil
 }
 
 // chatLoadStored reads the persisted config. Missing settings row (or missing
@@ -96,8 +243,8 @@ func (a *api) chatLoadStored(ctx context.Context) (chatStoredConfig, *time.Time,
 		return cfg, nil, internalError(a.logger, "read chat config", err)
 	}
 	if len(row.Value) > 0 {
-		if err := json.Unmarshal(row.Value, &cfg); err != nil {
-			a.logger.Error("chat config value is corrupt")
+		if err := chatDecodeStoredConfig(row.Value, &cfg); err != nil {
+			a.logger.Error("chat config value is corrupt", "error", err)
 			return cfg, nil, apierr.New(http.StatusInternalServerError, apierr.CodeInternal, "Chat 应用配置数据损坏")
 		}
 	}
@@ -106,7 +253,10 @@ func (a *api) chatLoadStored(ctx context.Context) (chatStoredConfig, *time.Time,
 		cfg.Model = chatDefaultModel
 	}
 	if cfg.Models == nil {
-		cfg.Models = []string{}
+		cfg.Models = []chatModelConfig{}
+	}
+	if cfg.GroupOverrides == nil {
+		cfg.GroupOverrides = map[string]chatGroupOverride{}
 	}
 	if !row.UpdatedAt.Valid {
 		return cfg, nil, nil
@@ -155,27 +305,285 @@ func chatNormalizeModel(raw string) string {
 	return strings.TrimSpace(raw)
 }
 
-func chatNormalizeModels(raw []string) ([]string, string) {
+func chatValidModelID(model string) bool {
+	return model != "" && len(model) <= chatModelMaxLen && chatModelPattern.MatchString(model)
+}
+
+func chatContainsControl(value string) bool {
+	for _, r := range value {
+		if unicode.IsControl(r) {
+			return true
+		}
+	}
+	return false
+}
+
+// chatModelConfigInput is one entry of a PUT models array. Every field is
+// optional at the wire layer so semantic problems become field-located 400
+// validation errors rather than framework 422s.
+type chatModelConfigInput struct {
+	ID               string  `json:"id,omitempty" doc:"模型 id（chatModelPattern；同列表唯一）"`
+	DisplayName      *string `json:"displayName,omitempty" nullable:"true" doc:"展示名（缺省＝id；1..64 字，trim，无控制字符）"`
+	ThinkingEffort   *string `json:"thinkingEffort,omitempty" nullable:"true" doc:"推理强度：low/medium/high/xhigh/max 或 null"`
+	MaxContextTokens *int    `json:"maxContextTokens,omitempty" nullable:"true" doc:"最大上下文 token（1..10000000；0/null 表示未设置）"`
+}
+
+// chatNormalizeModelConfigs validates and normalizes a models array. prefix is
+// the field location of the array (body.models or
+// body.groupOverrides.<key>.models) used in validation details.
+func chatNormalizeModelConfigs(raw []chatModelConfigInput, prefix string) ([]chatModelConfig, *apierr.Error) {
 	if len(raw) > chatModelsMax {
-		return nil, "可选模型数量过多（上限 200）"
+		return nil, chatValidationError("可选模型数量过多（上限 200）", prefix)
 	}
-	out := make([]string, 0, len(raw))
+	out := make([]chatModelConfig, 0, len(raw))
 	seen := make(map[string]bool, len(raw))
-	for _, item := range raw {
-		model := chatNormalizeModel(item)
-		if model == "" {
-			continue
+	for i, item := range raw {
+		location := fmt.Sprintf("%s[%d]", prefix, i)
+		id := strings.TrimSpace(item.ID)
+		if !chatValidModelID(id) {
+			return nil, chatValidationError("模型标识非法："+truncateForMessage(id, 40), location+".id")
 		}
-		if len(model) > chatModelMaxLen || !chatModelPattern.MatchString(model) {
-			return nil, "模型标识非法：" + truncateForMessage(model, 40)
+		if seen[id] {
+			return nil, chatValidationError("模型 id 重复："+id, location+".id")
 		}
-		if seen[model] {
-			continue
+		seen[id] = true
+		displayName := id
+		if item.DisplayName != nil {
+			name := strings.TrimSpace(*item.DisplayName)
+			if name == "" {
+				return nil, chatValidationError("展示名不能为空", location+".displayName")
+			}
+			if utf8.RuneCountInString(name) > chatModelDisplayNameMax {
+				return nil, chatValidationError("展示名过长（上限 64 字）", location+".displayName")
+			}
+			if chatContainsControl(name) {
+				return nil, chatValidationError("展示名不能包含控制字符", location+".displayName")
+			}
+			displayName = name
 		}
-		seen[model] = true
-		out = append(out, model)
+		var effort *string
+		if item.ThinkingEffort != nil {
+			value := strings.TrimSpace(*item.ThinkingEffort)
+			if !chatThinkingEfforts[value] {
+				return nil, chatValidationError("推理强度只能是 low/medium/high/xhigh/max 或 null", location+".thinkingEffort")
+			}
+			copied := value
+			effort = &copied
+		}
+		var maxTokens *int
+		if item.MaxContextTokens != nil {
+			value := *item.MaxContextTokens
+			if value != 0 {
+				if value < 0 || value > chatMaxContextTokensMax {
+					return nil, chatValidationError("最大上下文 token 必须在 1 到 10000000 之间", location+".maxContextTokens")
+				}
+				copied := value
+				maxTokens = &copied
+			}
+		}
+		out = append(out, chatModelConfig{
+			ID:               id,
+			DisplayName:      displayName,
+			ThinkingEffort:   effort,
+			MaxContextTokens: maxTokens,
+		})
 	}
-	return out, ""
+	return out, nil
+}
+
+func chatCloneModelConfig(item chatModelConfig) chatModelConfig {
+	out := chatModelConfig{ID: item.ID, DisplayName: item.DisplayName}
+	if item.ThinkingEffort != nil {
+		value := *item.ThinkingEffort
+		out.ThinkingEffort = &value
+	}
+	if item.MaxContextTokens != nil {
+		value := *item.MaxContextTokens
+		out.MaxContextTokens = &value
+	}
+	return out
+}
+
+func chatCloneModelConfigs(items []chatModelConfig) []chatModelConfig {
+	out := make([]chatModelConfig, 0, len(items))
+	for _, item := range items {
+		out = append(out, chatCloneModelConfig(item))
+	}
+	return out
+}
+
+// chatUpsertModelConfigs merges extra into base by id: existing ids are
+// replaced wholesale with the provided object, new ids are appended at the end.
+func chatUpsertModelConfigs(base, extra []chatModelConfig) []chatModelConfig {
+	out := chatCloneModelConfigs(base)
+	index := make(map[string]int, len(out))
+	for i, item := range out {
+		index[item.ID] = i
+	}
+	for _, item := range extra {
+		if idx, ok := index[item.ID]; ok {
+			out[idx] = chatCloneModelConfig(item)
+			continue
+		}
+		index[item.ID] = len(out)
+		out = append(out, chatCloneModelConfig(item))
+	}
+	return out
+}
+
+func chatModelListHas(items []chatModelConfig, id string) bool {
+	for _, item := range items {
+		if item.ID == id {
+			return true
+		}
+	}
+	return false
+}
+
+// chatGroupOverrideInput is the PUT representation of one group override.
+type chatGroupOverrideInput struct {
+	Mode   string                 `json:"mode,omitempty" doc:"inherit（默认）/append/overwrite"`
+	Model  *string                `json:"model,omitempty" nullable:"true" doc:"本组默认模型；null/省略＝继承父组"`
+	Models []chatModelConfigInput `json:"models,omitempty" doc:"本组追加或覆盖的模型列表"`
+}
+
+// chatNormalizeGroupOverrides validates the PUT groupOverrides map against the
+// already-validated normal base, enforcing the vip <- normal, svip <- vip chain
+// in order. Unknown group keys, invalid modes, invalid entries and a resulting
+// default model outside the resolved group list are field-located 400s.
+func chatNormalizeGroupOverrides(raw map[string]chatGroupOverrideInput, baseModel string, baseModels []chatModelConfig) (map[string]chatGroupOverride, *apierr.Error) {
+	out := make(map[string]chatGroupOverride, len(raw))
+	for key := range raw {
+		if key != "vip" && key != "svip" {
+			return nil, chatValidationError("不支持的分组覆盖："+truncateForMessage(key, 40), "body.groupOverrides."+key)
+		}
+	}
+	currentModel := baseModel
+	currentModels := chatCloneModelConfigs(baseModels)
+	for _, key := range chatGroupOverrideOrder {
+		input, ok := raw[key]
+		if !ok {
+			continue
+		}
+		location := "body.groupOverrides." + key
+		mode := strings.TrimSpace(input.Mode)
+		if mode == "" {
+			mode = chatGroupModeInherit
+		}
+		override := chatGroupOverride{Mode: mode, Models: []chatModelConfig{}}
+		switch mode {
+		case chatGroupModeInherit:
+			// Inherit ignores any model/models payload: parent result passes
+			// through untouched.
+			out[key] = override
+			continue
+		case chatGroupModeAppend:
+		case chatGroupModeOverwrite:
+		default:
+			return nil, chatValidationError("分组模式只能是 inherit/append/overwrite", location+".mode")
+		}
+		models, normalizeErr := chatNormalizeModelConfigs(input.Models, location+".models")
+		if normalizeErr != nil {
+			return nil, normalizeErr
+		}
+		var explicitModel *string
+		if input.Model != nil {
+			value := strings.TrimSpace(*input.Model)
+			if value != "" {
+				if !chatValidModelID(value) {
+					return nil, chatValidationError("默认模型非法，只能包含字母、数字与 . _ : / -", location+".model")
+				}
+				copied := value
+				explicitModel = &copied
+			}
+		}
+		switch mode {
+		case chatGroupModeAppend:
+			merged := chatUpsertModelConfigs(currentModels, models)
+			if len(merged) > chatModelsMax {
+				return nil, chatValidationError("追加后模型数量过多（上限 200）", location+".models")
+			}
+			effectiveModel := currentModel
+			if explicitModel != nil {
+				effectiveModel = *explicitModel
+				if len(merged) > 0 && !chatModelListHas(merged, effectiveModel) {
+					return nil, chatValidationError("默认模型必须是本组可选模型之一", location+".model")
+				}
+			}
+			currentModels = merged
+			currentModel = effectiveModel
+		case chatGroupModeOverwrite:
+			if len(input.Models) == 0 {
+				return nil, chatValidationError("overwrite 模式必须提供非空 models", location+".models")
+			}
+			effectiveModel := currentModel
+			if explicitModel != nil {
+				effectiveModel = *explicitModel
+			}
+			if len(models) > 0 && !chatModelListHas(models, effectiveModel) {
+				return nil, chatValidationError("默认模型必须是本组可选模型之一", location+".model")
+			}
+			currentModels = models
+			currentModel = effectiveModel
+		}
+		override.Model = explicitModel
+		override.Models = models
+		out[key] = override
+	}
+	return out, nil
+}
+
+// chatResolveGroupModels computes the effective default model and model list
+// for a group. normal uses the base config; vip applies its override over
+// normal; svip applies its override over vip's resolved result; any other
+// group key resolves to the normal result. It is pure and returns an error only
+// when persisted override data is corrupt (invalid mode).
+func chatResolveGroupModels(cfg chatStoredConfig, groupKey string) (string, []chatModelConfig, error) {
+	model := chatNormalizeModel(cfg.Model)
+	if model == "" {
+		model = chatDefaultModel
+	}
+	models := chatCloneModelConfigs(cfg.Models)
+	switch strings.TrimSpace(groupKey) {
+	case "vip":
+		return chatApplyGroupChain(model, models, cfg.GroupOverrides, []string{"vip"})
+	case "svip":
+		return chatApplyGroupChain(model, models, cfg.GroupOverrides, []string{"vip", "svip"})
+	default:
+		return model, models, nil
+	}
+}
+
+func chatApplyGroupChain(model string, models []chatModelConfig, overrides map[string]chatGroupOverride, chain []string) (string, []chatModelConfig, error) {
+	for _, key := range chain {
+		override, ok := overrides[key]
+		if !ok {
+			continue
+		}
+		mode := strings.TrimSpace(override.Mode)
+		if mode == "" {
+			mode = chatGroupModeInherit
+		}
+		switch mode {
+		case chatGroupModeInherit:
+			continue
+		case chatGroupModeAppend:
+			models = chatUpsertModelConfigs(models, override.Models)
+		case chatGroupModeOverwrite:
+			models = chatCloneModelConfigs(override.Models)
+		default:
+			return "", nil, fmt.Errorf("chat group override %q has invalid mode %q", key, mode)
+		}
+		if override.Model != nil {
+			if value := strings.TrimSpace(*override.Model); value != "" {
+				model = value
+			}
+		}
+	}
+	if models == nil {
+		models = []chatModelConfig{}
+	}
+	return model, models, nil
 }
 
 func chatNormalizeAPIKey(raw string) (string, string) {
@@ -318,16 +726,26 @@ func (a *api) chatRequireMagpieService(ctx context.Context, raw string, requireE
 // ---------------------------------------------------------------------------
 
 type chatConfigDTO struct {
-	Enabled           bool       `json:"enabled" doc:"是否启用 chat 站点运行时配置"`
-	MagpieServiceID   string     `json:"magpieServiceId" doc:"绑定的 Magpie 服务 id（生效服务）"`
-	MagpieServiceName string     `json:"magpieServiceName,omitempty" doc:"绑定服务名称（只读）"`
-	BaseURL           string     `json:"baseUrl" doc:"派生网关地址（来自所选 Magpie 服务，只读）"`
-	ShowModelSelector bool       `json:"showModelSelector" doc:"聊天页是否显示模型选择器"`
-	Model             string     `json:"model" doc:"默认模型"`
-	Models            []string   `json:"models" doc:"可选模型列表（空＝使用网关 /v1/models 全集）"`
-	SystemPrompt      string     `json:"systemPrompt" doc:"附加系统提示词"`
-	UpdatedAt         *time.Time `json:"updatedAt" doc:"最近一次保存时间（未保存为 null）"`
-	UpdatedBy         string     `json:"updatedBy" doc:"最近一次保存人用户名"`
+	Enabled           bool                            `json:"enabled" doc:"是否启用 chat 站点运行时配置"`
+	MagpieServiceID   string                          `json:"magpieServiceId" doc:"绑定的 Magpie 服务 id（生效服务）"`
+	MagpieServiceName string                          `json:"magpieServiceName,omitempty" doc:"绑定服务名称（只读）"`
+	BaseURL           string                          `json:"baseUrl" doc:"派生网关地址（来自所选 Magpie 服务，只读）"`
+	ShowModelSelector bool                            `json:"showModelSelector" doc:"聊天页是否显示模型选择器"`
+	Model             string                          `json:"model" doc:"normal 组默认模型"`
+	Models            []chatModelConfig               `json:"models" nullable:"false" doc:"normal 组可选模型列表（空＝使用网关 /v1/models 全集）"`
+	SystemPrompt      string                          `json:"systemPrompt" doc:"附加系统提示词"`
+	GroupOverrides    map[string]chatGroupOverrideDTO `json:"groupOverrides" nullable:"false" doc:"分组模型覆盖（vip/svip；空对象＝无覆盖）"`
+	UpdatedAt         *time.Time                      `json:"updatedAt" doc:"最近一次保存时间（未保存为 null）"`
+	UpdatedBy         string                          `json:"updatedBy" doc:"最近一次保存人用户名"`
+}
+
+// chatGroupOverrideDTO is the admin GET/PUT representation of one group
+// override. Model is null when the group inherits the parent's default model;
+// Models is always an array (empty when inherit).
+type chatGroupOverrideDTO struct {
+	Mode   string            `json:"mode" doc:"inherit/append/overwrite"`
+	Model  *string           `json:"model" nullable:"true" doc:"本组默认模型；null＝继承父组"`
+	Models []chatModelConfig `json:"models" nullable:"false" doc:"本组追加/覆盖的模型列表"`
 }
 
 type chatConfigGetOutput struct {
@@ -337,12 +755,13 @@ type chatConfigGetOutput struct {
 
 type chatConfigPutInput struct {
 	Body struct {
-		Enabled           bool     `json:"enabled" doc:"是否启用"`
-		MagpieServiceID   string   `json:"magpieServiceId,omitempty" doc:"默认网关绑定的 Magpie 服务 id（必须存在且启用）"`
-		ShowModelSelector *bool    `json:"showModelSelector,omitempty" doc:"聊天页是否显示模型选择器（默认 true）"`
-		Model             string   `json:"model" doc:"默认模型"`
-		Models            []string `json:"models,omitempty" doc:"可选模型列表（空＝使用网关 /v1/models 全集）"`
-		SystemPrompt      string   `json:"systemPrompt,omitempty" doc:"附加系统提示词（上限 8000 字）"`
+		Enabled           bool                              `json:"enabled" doc:"是否启用"`
+		MagpieServiceID   string                            `json:"magpieServiceId,omitempty" doc:"默认网关绑定的 Magpie 服务 id（必须存在且启用）"`
+		ShowModelSelector *bool                             `json:"showModelSelector,omitempty" doc:"聊天页是否显示模型选择器（默认 true）"`
+		Model             string                            `json:"model" doc:"normal 组默认模型"`
+		Models            []chatModelConfigInput            `json:"models,omitempty" doc:"normal 组可选模型列表（空＝使用网关 /v1/models 全集）"`
+		SystemPrompt      string                            `json:"systemPrompt,omitempty" doc:"附加系统提示词（上限 8000 字）"`
+		GroupOverrides    map[string]chatGroupOverrideInput `json:"groupOverrides,omitempty" doc:"分组覆盖（仅允许 vip/svip；mode=inherit/append/overwrite）"`
 	}
 }
 
@@ -410,13 +829,37 @@ func registerChatAppOperations(humaAPI huma.API, a *api) {
 }
 
 func (a *api) chatConfigResponse(cfg chatStoredConfig, svc chatGatewayService, resolved bool, updatedAt *time.Time) chatConfigDTO {
+	overrides := make(map[string]chatGroupOverrideDTO, len(cfg.GroupOverrides))
+	for _, key := range chatGroupOverrideOrder {
+		override, ok := cfg.GroupOverrides[key]
+		if !ok {
+			continue
+		}
+		mode := strings.TrimSpace(override.Mode)
+		if mode == "" {
+			mode = chatGroupModeInherit
+		}
+		var model *string
+		if override.Model != nil {
+			if value := strings.TrimSpace(*override.Model); value != "" {
+				copied := value
+				model = &copied
+			}
+		}
+		overrides[key] = chatGroupOverrideDTO{
+			Mode:   mode,
+			Model:  model,
+			Models: chatCloneModelConfigs(override.Models),
+		}
+	}
 	dto := chatConfigDTO{
 		Enabled:           cfg.Enabled,
 		MagpieServiceID:   cfg.MagpieServiceID,
 		ShowModelSelector: cfg.ShowModelSelector,
 		Model:             cfg.Model,
-		Models:            cfg.Models,
+		Models:            chatCloneModelConfigs(cfg.Models),
 		SystemPrompt:      cfg.SystemPrompt,
+		GroupOverrides:    overrides,
 		UpdatedAt:         updatedAt,
 		UpdatedBy:         cfg.UpdatedBy,
 	}
@@ -462,9 +905,16 @@ func (a *api) putChatConfig(ctx context.Context, in *chatConfigPutInput) (*chatC
 	if model == "" || len(model) > chatModelMaxLen || !chatModelPattern.MatchString(model) {
 		return nil, chatValidationError("默认模型不能为空，且只能包含字母、数字与 . _ : / -（最长 128）", "body.model")
 	}
-	models, problem := chatNormalizeModels(in.Body.Models)
-	if problem != "" {
-		return nil, chatValidationError(problem, "body.models")
+	models, normalizeErr := chatNormalizeModelConfigs(in.Body.Models, "body.models")
+	if normalizeErr != nil {
+		return nil, normalizeErr
+	}
+	if len(models) > 0 && !chatModelListHas(models, model) {
+		return nil, chatValidationError("默认模型必须是可选模型之一", "body.model")
+	}
+	overrides, overrideErr := chatNormalizeGroupOverrides(in.Body.GroupOverrides, model, models)
+	if overrideErr != nil {
+		return nil, overrideErr
 	}
 	if utf8.RuneCountInString(in.Body.SystemPrompt) > chatSystemPromptMaxRun {
 		return nil, chatValidationError("系统提示词过长（上限 8000 字）", "body.systemPrompt")
@@ -475,6 +925,7 @@ func (a *api) putChatConfig(ctx context.Context, in *chatConfigPutInput) (*chatC
 		MagpieServiceID:   svc.ID,
 		Model:             model,
 		Models:            models,
+		GroupOverrides:    overrides,
 		SystemPrompt:      in.Body.SystemPrompt,
 		ShowModelSelector: showModelSelector,
 		UpdatedBy:         snap.Account.Username,
@@ -486,6 +937,11 @@ func (a *api) putChatConfig(ctx context.Context, in *chatConfigPutInput) (*chatC
 
 	meta := requestMetaFrom(ctx)
 	operator := snap.Account
+	overrideKeys := make([]string, 0, len(next.GroupOverrides))
+	for key := range next.GroupOverrides {
+		overrideKeys = append(overrideKeys, key)
+	}
+	sort.Strings(overrideKeys)
 	var updatedAt *time.Time
 	txErr := db.WithTx(ctx, a.pool, func(ctx context.Context, q *sqlcgen.Queries) error {
 		row, upsertErr := q.UpsertSetting(ctx, sqlcgen.UpsertSettingParams{
@@ -515,6 +971,7 @@ func (a *api) putChatConfig(ctx context.Context, in *chatConfigPutInput) (*chatC
 				"showModelSelector": next.ShowModelSelector,
 				"model":             next.Model,
 				"modelsCount":       len(next.Models),
+				"groupOverrides":    overrideKeys,
 				"systemPromptSize":  utf8.RuneCountInString(next.SystemPrompt),
 			},
 		})
@@ -675,12 +1132,13 @@ func (a *api) chatProbeModels(ctx context.Context, baseURL, apiKey string) ([]ch
 // ---------------------------------------------------------------------------
 
 type chatPublicConfigBody struct {
-	Enabled           bool     `json:"enabled"`
-	BaseURL           string   `json:"baseUrl,omitempty"`
-	ShowModelSelector *bool    `json:"showModelSelector,omitempty"`
-	Model             string   `json:"model,omitempty"`
-	Models            []string `json:"models,omitempty"`
-	SystemPrompt      string   `json:"systemPrompt,omitempty"`
+	Enabled           bool               `json:"enabled"`
+	BaseURL           string             `json:"baseUrl,omitempty"`
+	ShowModelSelector *bool              `json:"showModelSelector,omitempty"`
+	Model             string             `json:"model,omitempty"`
+	Models            *[]chatModelConfig `json:"models,omitempty"`
+	SystemPrompt      string             `json:"systemPrompt,omitempty"`
+	GroupKey          string             `json:"groupKey,omitempty"`
 }
 
 func chatOriginsFor(configured []string) []string {
@@ -757,14 +1215,21 @@ func (a *api) chatPublicConfig(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// 绝不向匿名访客下发任何共享 API Key：登录后通过 /api/chat/config 获取
-	// 登录者本人的专属 Magpie Key。
+	// 登录者本人的专属 Magpie Key。匿名访客按 normal 组解析模型配置。
+	resolvedModel, resolvedModels, resolveModelErr := chatResolveGroupModels(cfg, magpieDefaultGroupKey)
+	if resolveModelErr != nil {
+		a.logger.Error("chat config group resolution failed", "error", resolveModelErr)
+		writeBody(http.StatusOK, chatPublicConfigBody{Enabled: false})
+		return
+	}
 	showModelSelector := cfg.ShowModelSelector
 	writeBody(http.StatusOK, chatPublicConfigBody{
 		Enabled:           true,
 		BaseURL:           svc.BaseURL,
 		ShowModelSelector: &showModelSelector,
-		Model:             cfg.Model,
-		Models:            cfg.Models,
+		Model:             resolvedModel,
+		Models:            &resolvedModels,
 		SystemPrompt:      cfg.SystemPrompt,
+		GroupKey:          magpieDefaultGroupKey,
 	})
 }
