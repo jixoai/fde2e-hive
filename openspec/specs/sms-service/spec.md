@@ -1,6 +1,12 @@
-# sms-service delta
+# sms-service Specification
 
-## ADDED Requirements
+## Purpose
+
+Hive 自有标准短信领域：按分组（频道）授权的成员角色、上游通道（首个阿里云适配器）、
+标准 `{{var}}` 模板方言与厂商映射、幂等发送与状态同步、只记客观数据的 append-only 计量；
+密钥/号码/正文/参数加密落库且只回掩码，价格永不入 schema；OpenAPI、CLI 与控制台平价。
+
+## Requirements
 
 ### Requirement: 短信分组（频道）与按组授权
 

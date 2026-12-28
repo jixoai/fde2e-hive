@@ -1,6 +1,11 @@
-# nav-capability delta
+# nav-capability Specification
 
-## ADDED Requirements
+## Purpose
+
+让 Hive 左侧导航、命令面板、页面能力门与服务端 API 使用同一套能力标识：每个模块条目声明
+`capability`，无能力隐藏/拒绝，admin 直通的判定在导航、页面与 API 三处一致。
+
+## Requirements
 
 ### Requirement: 导航条目按能力显示
 
