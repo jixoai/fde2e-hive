@@ -154,6 +154,12 @@ func TestOrdinaryUserHasNoEmailFeatures(t *testing.T) {
 		t.Errorf("kind=user emails = %v, want []", meBody["emails"])
 	}
 
+	// A legacy/erroneous active account_emails row must not let a kind=user
+	// account log in by email as a password identifier (uniform 401).
+	if emailLogin := env.loginAs(t, email, "ordinary user password 123", "user"); emailLogin.status != http.StatusUnauthorized {
+		t.Errorf("kind=user email-identifier password login status = %d, want 401 (body %s)", emailLogin.status, emailLogin.body)
+	}
+
 	// Admin email binding refuses kind=user with a readable 400.
 	adminName := "emadm" + suffix
 	seedAdminAccount(t, pool, adminName, "admin email password 123")

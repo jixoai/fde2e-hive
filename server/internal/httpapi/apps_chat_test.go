@@ -471,6 +471,10 @@ func TestChatConfigGroupInheritance(t *testing.T) {
 	expectValidation("empty displayName", withBase(map[string]any{"models": []map[string]any{{"id": "m/a", "displayName": "   "}}}), "body.models[0].displayName")
 	expectValidation("displayName too long", withBase(map[string]any{"models": []map[string]any{{"id": "m/a", "displayName": strings.Repeat("名", 65)}}}), "body.models[0].displayName")
 	expectValidation("displayName control char", withBase(map[string]any{"models": []map[string]any{{"id": "m/a", "displayName": "a\u0007b"}}}), "body.models[0].displayName")
+	// Default displayName (= id) must obey the same 64-char bound: an 80-char
+	// valid id without displayName cannot bypass it.
+	longID := "m/" + strings.Repeat("a", 70)
+	expectValidation("default displayName (id) too long", withBase(map[string]any{"model": longID, "models": []map[string]any{{"id": longID}}}), "body.models[0].displayName")
 	expectValidation("thinkingEffort out of range", withBase(map[string]any{"models": []map[string]any{{"id": "m/a", "thinkingEffort": "ultra"}}}), "body.models[0].thinkingEffort")
 	expectValidation("maxContextTokens negative", withBase(map[string]any{"models": []map[string]any{{"id": "m/a", "maxContextTokens": -1}}}), "body.models[0].maxContextTokens")
 	expectValidation("maxContextTokens too large", withBase(map[string]any{"models": []map[string]any{{"id": "m/a", "maxContextTokens": 10000001}}}), "body.models[0].maxContextTokens")

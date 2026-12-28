@@ -201,7 +201,11 @@ FROM accounts a
 JOIN credentials c ON c.account_id = a.id AND c.provider = 'password'
 WHERE ($1::text <> '' AND a.username = $1::text)
    OR (
-     $2::text <> ''
+     -- Ordinary users (kind='user') have no mailbox features: an email
+     -- identifier must never resolve to them, even if a legacy active
+     -- account_emails row exists.
+     a.kind <> 'user'
+     AND $2::text <> ''
      AND EXISTS (
        SELECT 1 FROM account_emails e
        WHERE e.account_id = a.id

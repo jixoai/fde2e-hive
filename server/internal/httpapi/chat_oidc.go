@@ -11,9 +11,11 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
+	"github.com/danielgtaylor/huma/v2"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
@@ -46,6 +48,29 @@ func chatOIDCInvalidTokenError() *apierr.Error {
 		WithAction("请重新通过 Hive 登录")
 }
 
+// enforceChatExchangeRateLimit bounds anonymous OIDC exchange calls per client
+// IP. Each failed exchange writes a chat.login.fail audit row, so without a
+// budget a random-Bearer loop is a DB write amplifier; the 429 is keyed on IP
+// only and reveals nothing about accounts.
+func (a *api) enforceChatExchangeRateLimit(ctx context.Context) error {
+	meta := requestMetaFrom(ctx)
+	key := "unknown"
+	if meta.IP != nil && *meta.IP != "" {
+		key = *meta.IP
+	}
+	allowed, wait := a.chatExchangeLimiter.allow(key)
+	if allowed {
+		return nil
+	}
+	seconds := int(wait.Seconds())
+	if seconds < 1 {
+		seconds = 1
+	}
+	limitErr := apierr.New(http.StatusTooManyRequests, apierr.CodeRateLimited, "登录请求过于频繁").
+		WithAction("请稍后再试或重新通过 Hive 登录")
+	return huma.ErrorWithHeaders(limitErr, http.Header{"Retry-After": {strconv.Itoa(seconds)}})
+}
+
 func (a *api) chatOIDCAuditFailure(ctx context.Context, accountID *string, actorName, reason string) *apierr.Error {
 	meta := requestMetaFrom(ctx)
 	if err := audit.Insert(ctx, a.queries, audit.Event{
@@ -68,6 +93,9 @@ func (a *api) chatAuthOIDCExchange(ctx context.Context, in *chatAuthOIDCExchange
 	if a.oidc == nil {
 		return nil, notConfiguredError()
 	}
+	if apiErr := a.enforceChatExchangeRateLimit(ctx); apiErr != nil {
+		return nil, apiErr
+	}
 	raw := strings.TrimSpace(in.Authorization)
 	if raw == "" {
 		return nil, a.chatOIDCAuditFailure(ctx, nil, chatOIDCClientID, "invalid_token")
@@ -87,6 +115,12 @@ func (a *api) chatAuthOIDCExchange(ctx context.Context, in *chatAuthOIDCExchange
 		return nil, a.chatOIDCAuditFailure(ctx, nil, chatOIDCClientID, "invalid_token")
 	}
 	tokenID, subject := idParts[0], idParts[1]
+	// A decrypted payload whose id is not a UUID can never match an access
+	// token row and would otherwise turn the ::uuid cast into a 5xx; reject it
+	// as an invalid token so the contract's uniform 401 holds.
+	if !isValidUUID(tokenID) || !isValidUUID(subject) {
+		return nil, a.chatOIDCAuditFailure(ctx, nil, chatOIDCClientID, "invalid_token")
+	}
 
 	row, err := a.queries.GetOIDCAccessTokenByID(ctx, tokenID)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -109,6 +143,21 @@ func (a *api) chatAuthOIDCExchange(ctx context.Context, in *chatAuthOIDCExchange
 	if row.ClientID != chatOIDCClientID {
 		id := row.AccountID
 		return nil, a.chatOIDCAuditFailure(ctx, &id, chatOIDCClientID, "client_mismatch")
+	}
+	// Disabling the public chat-web client is an admin security switch: it
+	// must also stop exchanging live access tokens for new chat sessions, not
+	// only new authorize/token calls.
+	clientRow, clientErr := a.queries.GetOIDCClientByClientID(ctx, chatOIDCClientID)
+	if errors.Is(clientErr, pgx.ErrNoRows) {
+		id := row.AccountID
+		return nil, a.chatOIDCAuditFailure(ctx, &id, chatOIDCClientID, "client_disabled")
+	}
+	if clientErr != nil {
+		return nil, internalError(a.logger, "chat oidc exchange load client", clientErr)
+	}
+	if clientRow.Disabled {
+		id := row.AccountID
+		return nil, a.chatOIDCAuditFailure(ctx, &id, chatOIDCClientID, "client_disabled")
 	}
 	hasOpenID := false
 	for _, scope := range row.Scopes {

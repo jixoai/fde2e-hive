@@ -191,6 +191,11 @@ type api struct {
 	// caps DB write amplification and challenge minting.
 	webauthnLoginLimiter *oidcRateLimiter
 
+	// chatExchangeLimiter bounds anonymous POST /api/chat/auth/oidc/exchange
+	// per IP (30/min, burst 10). Every failure writes a chat.login.fail audit
+	// row, so an unthrottled endpoint is a DB write amplifier.
+	chatExchangeLimiter *oidcRateLimiter
+
 	// tokenAPIHub tracks live Token API WebSocket sessions (online counts,
 	// seat/config broadcasts, forced disconnects).
 	tokenAPIHub *tokenAPIHub
@@ -253,6 +258,7 @@ func NewHandler(cfg Config, pool *pgxpool.Pool, logger *slog.Logger) http.Handle
 	a.tokenAPIWSLimiter = newOIDCRateLimiter(600, 60)
 	a.contactSubmitLimiter = newContactSubmitLimiter()
 	a.webauthnLoginLimiter = newOIDCRateLimiter(30, 10)
+	a.chatExchangeLimiter = newOIDCRateLimiter(30, 10)
 	a.mailAdminWriteLimiter, a.mailAdminResetLimiter = newMailAdminRateLimiters()
 	if cfg.OIDC != nil {
 		a.oidcLimiters = newOIDCRateLimiters(cfg.OIDCRateLimits)

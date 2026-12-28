@@ -81,6 +81,22 @@ func magpieAdminErrorMessage(err error) string {
 	}
 }
 
+// magpieKeyOffState reads the current off state for keyID from the service's
+// caller-key list. ok is false when the list is unavailable or the key is not
+// listed, in which case callers fall back to the balance-derived state.
+func magpieKeyOffState(ctx context.Context, client *magpie.Client, keyID string) (off bool, ok bool) {
+	keys, err := client.CallerKeys(ctx)
+	if err != nil {
+		return false, false
+	}
+	for _, key := range keys {
+		if key.ID == keyID {
+			return key.Off, true
+		}
+	}
+	return false, false
+}
+
 func magpieAdminError(err error) *apierr.Error {
 	switch {
 	case errors.Is(err, magpie.ErrNotConfigured):
@@ -1315,6 +1331,12 @@ func (a *api) updateMagpieBinding(ctx context.Context, in *magpieBindingUpdateIn
 	oldConcurrency := int(detail.Concurrency)
 	oldCents := int(detail.BalanceCents)
 	oldOff := oldCents <= 0
+	// Prefer the gateway's real pre-change state so a rollback never flips a
+	// key the operator enabled/disabled manually; fall back to the balance
+	// derivation when the list is unavailable.
+	if actualOff, ok := magpieKeyOffState(ctx, client, detail.MagpieKeyID); ok {
+		oldOff = actualOff
+	}
 	newOff := newBalance <= 0
 	if callErr := client.SetConcurrency(ctx, detail.MagpieKeyID, int(newGroup.Concurrency)); callErr != nil {
 		return nil, magpieAdminError(callErr)
@@ -1541,11 +1563,12 @@ func (a *api) grantMagpieBalances(ctx context.Context, in *magpieGrantInput) (*m
 	}
 
 	type applied struct {
-		accountID    string
-		serviceID    string
-		magpieKeyID  string
+		accountID     string
+		serviceID     string
+		magpieKeyID   string
 		previousCents int
-		cents        int
+		previousOff   bool
+		cents         int
 	}
 	succeeded := make([]applied, 0, len(targets))
 	for _, item := range targets {
@@ -1578,12 +1601,16 @@ func (a *api) grantMagpieBalances(ctx context.Context, in *magpieGrantInput) (*m
 			})
 			continue
 		}
+		prevOff := item.currentCents <= 0
+		if actualOff, ok := magpieKeyOffState(ctx, client, item.magpieKeyID); ok {
+			prevOff = actualOff
+		}
 		if callErr := client.SetKeyOff(ctx, item.magpieKeyID, next <= 0); callErr != nil {
 			undo := context.WithoutCancel(ctx)
 			if restoreErr := client.SetTotalCostLimit(undo, item.magpieKeyID, magpieCostDollarsFromCents(int32(item.currentCents))); restoreErr != nil {
 				a.logger.Warn("magpie balance grant rollback cost limit failed", "error", restoreErr)
 			}
-			if restoreErr := client.SetKeyOff(undo, item.magpieKeyID, item.currentCents <= 0); restoreErr != nil {
+			if restoreErr := client.SetKeyOff(undo, item.magpieKeyID, prevOff); restoreErr != nil {
 				a.logger.Warn("magpie balance grant rollback key state failed", "error", restoreErr)
 			}
 			out.Body.Failed = append(out.Body.Failed, magpieGrantFailureDTO{
@@ -1598,6 +1625,7 @@ func (a *api) grantMagpieBalances(ctx context.Context, in *magpieGrantInput) (*m
 			serviceID:     item.serviceID,
 			magpieKeyID:   item.magpieKeyID,
 			previousCents: item.currentCents,
+			previousOff:   prevOff,
 			cents:         next,
 		})
 	}
@@ -1648,7 +1676,7 @@ func (a *api) grantMagpieBalances(ctx context.Context, in *magpieGrantInput) (*m
 			if restoreErr := client.SetTotalCostLimit(undo, item.magpieKeyID, magpieCostDollarsFromCents(int32(item.previousCents))); restoreErr != nil {
 				a.logger.Warn("magpie balance rollback failed", "error", restoreErr)
 			}
-			if restoreErr := client.SetKeyOff(undo, item.magpieKeyID, item.previousCents <= 0); restoreErr != nil {
+			if restoreErr := client.SetKeyOff(undo, item.magpieKeyID, item.previousOff); restoreErr != nil {
 				a.logger.Warn("magpie balance rollback key state failed", "error", restoreErr)
 			}
 		}

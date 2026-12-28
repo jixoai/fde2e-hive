@@ -20626,7 +20626,7 @@
     },
     "/api/chat/auth/oidc/exchange": {
       "post": {
-        "description": "请求头 Authorization: Bearer \u003cOIDC opaque access_token\u003e（公共客户端 chat-web 签发）；校验 token 归属 chat-web、未撤销未过期、scope 含 openid、账号 active 非 banned 且无需强改密后，签发 30 天 chat_sessions Bearer（仅可用于 /api/chat/*）；响应形状与旧 /api/chat/auth/login 一致。失败统一 401，不泄露具体原因。",
+        "description": "请求头 Authorization: Bearer \u003cOIDC opaque access_token\u003e（公共客户端 chat-web 签发）；校验 token 归属 chat-web、未撤销未过期、scope 含 openid、账号 active 非 banned 且无需强改密后，签发 30 天 chat_sessions Bearer（仅可用于 /api/chat/*）；响应 `{token, account:{id,username,displayName}, expiresAt}`。失败统一 401，不泄露具体原因。",
         "operationId": "chat-auth-oidc-exchange",
         "parameters": [
           {

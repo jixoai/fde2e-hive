@@ -23,7 +23,11 @@ FROM accounts a
 JOIN credentials c ON c.account_id = a.id AND c.provider = 'password'
 WHERE (sqlc.arg('username')::text <> '' AND a.username = sqlc.arg('username')::text)
    OR (
-     sqlc.arg('email')::text <> ''
+     -- Ordinary users (kind='user') have no mailbox features: an email
+     -- identifier must never resolve to them, even if a legacy active
+     -- account_emails row exists.
+     a.kind <> 'user'
+     AND sqlc.arg('email')::text <> ''
      AND EXISTS (
        SELECT 1 FROM account_emails e
        WHERE e.account_id = a.id

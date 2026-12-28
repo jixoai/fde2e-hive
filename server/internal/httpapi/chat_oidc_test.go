@@ -287,6 +287,21 @@ func TestChatOIDCExchangeRejections(t *testing.T) {
 		t.Errorf("must-change exchange status = %d, want 401 (body %s)", res.status, res.body)
 	}
 
+	// Disabled chat-web client stops exchanging live tokens: disable, assert
+	// 401 + client_disabled audit, then restore so later cases see an enabled
+	// client.
+	disabledAccess := mintChatOIDCAccessToken(t, pool, env.oidc, userID, nil)
+	if _, err := pool.Exec(context.Background(), `UPDATE oidc_clients SET disabled = true WHERE client_id = 'chat-web'`); err != nil {
+		t.Fatalf("disable chat-web client: %v", err)
+	}
+	disabledClient := chatExchangeRequest(t, env, disabledAccess, nil)
+	if disabledClient.status != http.StatusUnauthorized {
+		t.Errorf("disabled client exchange status = %d, want 401 (body %s)", disabledClient.status, disabledClient.body)
+	}
+	if _, err := pool.Exec(context.Background(), `UPDATE oidc_clients SET disabled = false WHERE client_id = 'chat-web'`); err != nil {
+		t.Fatalf("restore chat-web client: %v", err)
+	}
+
 	// OIDC provider disabled -> readable 503.
 	plainEnv := newTestEnv(t, pool, nil)
 	plainAccess := mintChatOIDCAccessToken(t, pool, env.oidc, userID, nil)

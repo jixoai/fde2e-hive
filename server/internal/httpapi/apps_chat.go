@@ -170,6 +170,10 @@ func chatUpgradeLegacyModels(raw json.RawMessage) ([]chatModelConfig, error) {
 			if err := json.Unmarshal(item, &id); err != nil {
 				return nil, err
 			}
+			if !chatValidModelID(strings.TrimSpace(id)) {
+				return nil, fmt.Errorf("legacy model id is invalid")
+			}
+			id = strings.TrimSpace(id)
 			out = append(out, chatModelConfig{ID: id, DisplayName: id})
 			continue
 		}
@@ -177,8 +181,22 @@ func chatUpgradeLegacyModels(raw json.RawMessage) ([]chatModelConfig, error) {
 		if err := json.Unmarshal(item, &cfg); err != nil {
 			return nil, fmt.Errorf("model config entry: %w", err)
 		}
+		cfg.ID = strings.TrimSpace(cfg.ID)
+		if !chatValidModelID(cfg.ID) {
+			return nil, fmt.Errorf("stored model id is invalid")
+		}
+		cfg.DisplayName = strings.TrimSpace(cfg.DisplayName)
 		if cfg.DisplayName == "" {
 			cfg.DisplayName = cfg.ID
+		}
+		if utf8.RuneCountInString(cfg.DisplayName) > chatModelDisplayNameMax || chatContainsControl(cfg.DisplayName) {
+			return nil, fmt.Errorf("stored model displayName is invalid")
+		}
+		if cfg.ThinkingEffort != nil && !chatThinkingEfforts[strings.TrimSpace(*cfg.ThinkingEffort)] {
+			return nil, fmt.Errorf("stored model thinkingEffort is invalid")
+		}
+		if cfg.MaxContextTokens != nil && (*cfg.MaxContextTokens < 1 || *cfg.MaxContextTokens > chatMaxContextTokensMax) {
+			return nil, fmt.Errorf("stored model maxContextTokens is invalid")
 		}
 		out = append(out, cfg)
 	}
@@ -353,13 +371,15 @@ func chatNormalizeModelConfigs(raw []chatModelConfigInput, prefix string) ([]cha
 			if name == "" {
 				return nil, chatValidationError("展示名不能为空", location+".displayName")
 			}
-			if utf8.RuneCountInString(name) > chatModelDisplayNameMax {
-				return nil, chatValidationError("展示名过长（上限 64 字）", location+".displayName")
-			}
-			if chatContainsControl(name) {
-				return nil, chatValidationError("展示名不能包含控制字符", location+".displayName")
-			}
 			displayName = name
+		}
+		// The default displayName (id) must satisfy the same bounds as an
+		// explicit one, so a 65..128-char id cannot bypass the 64-char limit.
+		if utf8.RuneCountInString(displayName) > chatModelDisplayNameMax {
+			return nil, chatValidationError("展示名过长（上限 64 字）", location+".displayName")
+		}
+		if chatContainsControl(displayName) {
+			return nil, chatValidationError("展示名不能包含控制字符", location+".displayName")
 		}
 		var effort *string
 		if item.ThinkingEffort != nil {
@@ -881,6 +901,11 @@ func (a *api) getChatConfig(ctx context.Context, _ *struct{}) (*chatConfigGetOut
 	}
 	svc, resolveErr := a.chatResolveGatewayServiceFrom(ctx, cfg)
 	resolved := resolveErr == nil
+	if resolveErr != nil && resolveErr.Code != apierr.CodeAppNotConfigured {
+		// A database/IO failure is not "no service configured": surface the
+		// 5xx instead of masking it as an unbound config.
+		return nil, resolveErr
+	}
 	return &chatConfigGetOutput{
 		CacheControl: "no-store",
 		Body:         a.chatConfigResponse(cfg, svc, resolved, updatedAt),

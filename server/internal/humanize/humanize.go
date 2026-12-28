@@ -253,6 +253,13 @@ var reasonLabels = map[string]string{
 	"credential_mismatch":      "通行密钥与账号不匹配",
 	"identifier_mismatch":      "登录标识与通行密钥不匹配",
 	"sign_count_rollback":      "通行密钥计数器回退（疑似克隆）",
+	// OIDC chat exchange + client-state reasons
+	"invalid_token":            "登录凭证无效或已过期",
+	"client_mismatch":          "令牌客户端不匹配",
+	"client_disabled":          "OIDC 客户端已停用",
+	"invalid_scope":            "令牌缺少必要权限范围",
+	"account_inactive":         "账号不可用",
+	"password_change_required": "需要先修改初始密码",
 }
 
 // ReasonLabel returns the Chinese label for a known audit reason. Unknown
