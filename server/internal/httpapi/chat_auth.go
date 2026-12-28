@@ -87,6 +87,12 @@ func (a *api) chatAuthMiddleware(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
+		// The OIDC exchange authenticates with an OIDC access token, never a
+		// chat session token; skip the pointless chat_sessions lookup there.
+		if r.URL.Path == "/api/chat/auth/oidc/exchange" {
+			next.ServeHTTP(w, r)
+			return
+		}
 		token, ok := readChatBearer(r)
 		if !ok {
 			next.ServeHTTP(w, r)
