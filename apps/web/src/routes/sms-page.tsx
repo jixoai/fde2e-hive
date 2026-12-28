@@ -1452,7 +1452,7 @@ export function SmsPage() {
 
           {selectedGroup ? (
             <Tabs defaultValue="templates">
-              <TabsList>
+              <TabsList className="max-w-full justify-start overflow-x-auto">
                 <TabsTrigger value="templates">
                   <FileTextIcon data-icon="inline-start" />
                   模板
