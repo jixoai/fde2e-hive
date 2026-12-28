@@ -36,7 +36,7 @@
   <p style="color:#5b6472;font-size:13px;letter-spacing:.08em;text-transform:uppercase">FDE2E Hive · 验收报告</p>
   <h1>Phase 2 · 双模式登录 / Passkey / Chat 运行时与模型配置</h1>
   <p class="lead">Hive 第二阶段：loginType 双模式登录、chat-web OIDC 兑换、WebAuthn/Passkey、Chat 运行时配置（模型选择器/绑定 Magpie 服务/零余额 off-key）与分组模型继承。</p>
-  <div class="meta"><span>日期 2026-12-28</span><span>生产 tag go-202612290011 + Hive main a6adb7f（含 5f9ca72 全部功能 + 复核残余 P1 修正）</span><span>migration 0033 已应用（schema version 33）</span><span>OpenSpec phase2-chat-runtime-config / phase2-chat-model-config / phase2-hive-auth（已归档）</span></div>
+  <div class="meta"><span>日期 2026-12-28</span><span>生产 tag go-202612290028 + Hive main 6303dcb（含 5f9ca72 全部功能 + 两轮复核 P1 修正）</span><span>migration 0033 已应用（schema version 33）</span><span>OpenSpec phase2-chat-runtime-config / phase2-chat-model-config / phase2-hive-auth（已归档）</span></div>
 
   <div class="facts"><div class="fact"><b>3</b><span>OpenSpec change 归档</span></div><div class="fact"><b>34</b><span>Go 测试包全绿</span></div><div class="fact"><b>716</b><span>Web vitest</span></div><div class="fact"><b>0</b><span>P0/P1 复核未清</span></div></div>
 
@@ -59,7 +59,8 @@
 <tr><td>生产旧端点移除</td><td><code>POST /api/chat/auth/login → 404；POST /api/auth/login 无 loginType → 422；带 loginType → 401/200</code></td><td>生产实测</td><td><span class="pass">PASS</span></td></tr>
 <tr><td>生产 exchange/Passkey</td><td><code>POST /api/chat/auth/oidc/exchange 无效 token → 401；POST /api/auth/webauthn/login/begin → 200（RP=hive.fde2e.com）</code></td><td>生产实测</td><td><span class="pass">PASS</span></td></tr>
 <tr><td>生产基线同步</td><td><code>PUT chat.app_config（magpieServiceId 9b5aadf7-… + Flash/high/128000）；bindings 同步 gaubee(normal,$10,1000分) / hiveowner(normal,$0)</code></td><td>部署后脚本执行；审计 magpie.binding.update/balance.grant 已落库</td><td><span class="pass">PASS</span></td></tr>
-<tr><td>复核残余 P1 清零</td><td><code>a6adb7f：WebAuthn signCount 失败先释放事务再写审计；分组并发下发锁内校验持久化并发与成员分组；binding/rebind/grant 回滚先释锁且有界超时</code></td><td>新增 MaxConns=4 小池回归与过期并发/移组回归测试；本地全量 go test、vitest 716/716、openspec strict 全绿</td><td><span class="pass">PASS</span></td></tr></tbody>
+<tr><td>复核残余 P1 清零</td><td><code>a6adb7f：WebAuthn signCount 失败先释放事务再写审计；分组并发下发锁内校验持久化并发与成员分组；binding/rebind/grant 回滚先释锁且有界超时</code></td><td>新增 MaxConns=4 小池回归与过期并发/移组回归测试；本地全量 go test、vitest 716/716、openspec strict 全绿</td><td><span class="pass">PASS</span></td></tr>
+<tr><td>复核 P1-A/P1-B 清零</td><td><code>6303dcb：改绑后未 ensure 时 /api/chat/config 的 config.baseUrl 与 key.baseUrl 同源；ensure 仅对 E_APP_NOT_CONFIGURED 降级并回传锁内 baseUrl；exchange 429 进契约/测试；损坏 groupOverride fail-closed</code></td><td>TEST_DATABASE_URL=…/hive_go_dev_verify go test ./... 全绿；spec check / cli gen check 绿；openspec strict 绿</td><td><span class="pass">PASS</span></td></tr></tbody>
     </table>
   </div>
 

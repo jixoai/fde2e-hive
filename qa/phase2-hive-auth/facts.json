@@ -3,7 +3,7 @@
   "lead": "Hive 第二阶段：loginType 双模式登录、chat-web OIDC 兑换、WebAuthn/Passkey、Chat 运行时配置（模型选择器/绑定 Magpie 服务/零余额 off-key）与分组模型继承。",
   "meta": [
     "日期 2026-12-28",
-    "生产 tag go-202612290011 + Hive main a6adb7f（含 5f9ca72 全部功能 + 复核残余 P1 修正）",
+    "生产 tag go-202612290028 + Hive main 6303dcb（含 5f9ca72 全部功能 + 两轮复核 P1 修正）",
     "migration 0033 已应用（schema version 33）",
     "OpenSpec phase2-chat-runtime-config / phase2-chat-model-config / phase2-hive-auth（已归档）"
   ],
@@ -120,6 +120,12 @@
       "复核残余 P1 清零",
       "a6adb7f：WebAuthn signCount 失败先释放事务再写审计；分组并发下发锁内校验持久化并发与成员分组；binding/rebind/grant 回滚先释锁且有界超时",
       "新增 MaxConns=4 小池回归与过期并发/移组回归测试；本地全量 go test、vitest 716/716、openspec strict 全绿",
+      "PASS"
+    ],
+    [
+      "复核 P1-A/P1-B 清零",
+      "6303dcb：改绑后未 ensure 时 /api/chat/config 的 config.baseUrl 与 key.baseUrl 同源；ensure 仅对 E_APP_NOT_CONFIGURED 降级并回传锁内 baseUrl；exchange 429 进契约/测试；损坏 groupOverride fail-closed",
+      "TEST_DATABASE_URL=…/hive_go_dev_verify go test ./... 全绿；spec check / cli gen check 绿；openspec strict 绿",
       "PASS"
     ]
   ],
