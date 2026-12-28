@@ -72,7 +72,7 @@ func registerAuthWebAuthn(humaAPI huma.API, a *api) {
 		Summary:     "完成 Passkey 登录",
 		Description: "校验断言、凭据归属、初始密码有效期与 signCount 不回退；成功时同事务写会话与 login.webauthn.ok 审计；凭据/断言/归属失败统一 401 并写 login.fail（字段缺失 400，初始密码过期 403）。",
 		Tags:        []string{"auth", "webauthn"},
-		Errors:      []int{400, 401, 500, 503},
+		Errors:      []int{400, 401, 403, 429, 500, 503},
 	}, a.webauthnLoginFinish)
 
 	huma.Register(humaAPI, huma.Operation{
@@ -102,7 +102,7 @@ func registerAuthWebAuthn(humaAPI huma.API, a *api) {
 		Summary:     "完成注册 Passkey",
 		Description: "校验证明与一次性 ceremony；name 缺省为「通行密钥 N」；凭据唯一冲突 409；凭据入库与 webauthn.credential.add 审计同事务。",
 		Tags:        []string{"auth", "webauthn"},
-		Errors:      []int{400, 401, 409, 500, 503},
+		Errors:      []int{400, 401, 403, 409, 500, 503},
 	}, a.webauthnRegisterFinish)
 
 	huma.Register(humaAPI, huma.Operation{
@@ -112,7 +112,7 @@ func registerAuthWebAuthn(humaAPI huma.API, a *api) {
 		Summary:     "重命名 Passkey 凭据",
 		Description: "名称 trim 后 1..64 字符；非本人凭据统一 404；写 webauthn.credential.rename 审计。",
 		Tags:        []string{"auth", "webauthn"},
-		Errors:      []int{400, 401, 404, 500, 503},
+		Errors:      []int{400, 401, 403, 404, 500, 503},
 	}, a.webauthnCredentialRename)
 
 	huma.Register(humaAPI, huma.Operation{
