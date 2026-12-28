@@ -62,6 +62,7 @@ function makeMeWithSms() {
     { capability: "sms:read", source: "group", expiresAt: null },
     { capability: "sms:send", source: "group", expiresAt: null },
     { capability: "sms:write", source: "group", expiresAt: null },
+    { capability: "sms:admin", source: "admin", expiresAt: null },
   ];
   return me;
 }

@@ -1287,6 +1287,7 @@ function MemberPanel({ group }: { group: SmsGroup }) {
 export function SmsPage() {
   const { can, isLoading: capabilitiesLoading } = useCapabilities();
   const canRead = can("sms:read");
+  const canAdminGroups = can("sms:admin");
   const groupsQuery = useSmsGroups(!capabilitiesLoading && canRead);
   const createGroup = useCreateSmsGroup();
   const deleteGroup = useDeleteSmsGroup();
@@ -1387,10 +1388,12 @@ export function SmsPage() {
           title="还没有短信分组（频道）"
           description="分组是短信授权与发送的边界：一个分组拥有自己的上游通道、签名与模板。"
           action={
-            <Button onClick={() => setCreateGroupOpen(true)}>
-              <PlusIcon data-icon="inline-start" />
-              新建短信分组
-            </Button>
+            canAdminGroups ? (
+              <Button onClick={() => setCreateGroupOpen(true)}>
+                <PlusIcon data-icon="inline-start" />
+                新建短信分组
+              </Button>
+            ) : undefined
           }
         />
       ) : (
@@ -1403,10 +1406,12 @@ export function SmsPage() {
                   选择分组查看其通道、签名、模板、成员、发送记录与用量。
                 </CardDescription>
               </div>
-              <Button size="sm" onClick={() => setCreateGroupOpen(true)}>
-                <PlusIcon data-icon="inline-start" />
-                新建分组
-              </Button>
+              {canAdminGroups ? (
+                <Button size="sm" onClick={() => setCreateGroupOpen(true)}>
+                  <PlusIcon data-icon="inline-start" />
+                  新建分组
+                </Button>
+              ) : null}
             </CardHeader>
             <CardContent className="flex flex-col gap-3">
               <div className="flex flex-wrap gap-2">
@@ -1666,7 +1671,7 @@ export function SmsPage() {
             </Tabs>
           ) : null}
 
-          {selectedGroup?.canManage ? (
+          {selectedGroup && canAdminGroups ? (
             <div className="flex justify-end">
               <Button
                 size="sm"
