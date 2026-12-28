@@ -335,7 +335,7 @@ WHERE id = sqlc.arg('id')::text::uuid
 -- Login 限流：15 分钟内同一标识（username 或归一化邮箱）+ IP 的失败次数。
 SELECT count(*)::int AS count
 FROM audit_events
-WHERE event_type = 'login.fail'
+WHERE event_type IN ('login.fail', 'chat.login.fail')
   AND actor_name = sqlc.arg('identifier')::text
   AND ip IS NOT DISTINCT FROM sqlc.narg('ip')::text::inet
   AND created_at > now() - interval '15 minutes';

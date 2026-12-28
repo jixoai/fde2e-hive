@@ -108,6 +108,11 @@ const TokenApiApp = lazy(() =>
 const ChatApp = lazy(() =>
   import("@/routes/apps/chat-app").then((module) => ({ default: module.ChatApp })),
 );
+const MagpieManagePage = lazy(() =>
+  import("@/routes/apps/magpie-manage-page").then((module) => ({
+    default: module.MagpieManagePage,
+  })),
+);
 
 function SuspensePage({ children }: { children: React.ReactNode }) {
   return <Suspense fallback={<FullPageLoading chrome={false} />}>{children}</Suspense>;
@@ -143,6 +148,16 @@ export const router = createBrowserRouter([
       { path: "apps/models/*", element: <SuspensePage><ModelsApp /></SuspensePage> },
       { path: "apps/token-api/*", element: <SuspensePage><TokenApiApp /></SuspensePage> },
       { path: "apps/chat/*", element: <AdminOnly><SuspensePage><ChatApp /></SuspensePage></AdminOnly> },
+      {
+        path: "apps/magpie/*",
+        element: (
+          <AdminOnly>
+            <SuspensePage>
+              <MagpieManagePage />
+            </SuspensePage>
+          </AdminOnly>
+        ),
+      },
       {
         path: "contact",
         element: (

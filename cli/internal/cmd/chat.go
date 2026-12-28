@@ -2,7 +2,6 @@ package cmd
 
 import (
 	"net/http"
-	"os"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -10,10 +9,9 @@ import (
 	"github.com/jixoai/fde2e-hive/cli/internal/output"
 )
 
-// Chat application runtime config (admin). The chat.fde2e.com frontend reads
-// the anonymous GET /api/chat/public-config endpoint; the CLI manages the
-// stored config through the three admin operations. API keys are never printed
-// back: GET/PUT only return apiKeyConfigured/apiKeyMask.
+// Chat application runtime config (admin). chat.fde2e.com reads the runtime
+// model/prompt settings from Hive; each logged-in visitor receives their own
+// Magpie gateway key from /api/chat/key/ensure, never a shared admin key.
 
 func newChatCommand(a *App) *cobra.Command {
 	command := &cobra.Command{
@@ -22,7 +20,7 @@ func newChatCommand(a *App) *cobra.Command {
 	}
 	config := &cobra.Command{
 		Use:   "config",
-		Short: "Chat 应用运行时配置（网关 / API Key / 模型 / 提示词）",
+		Short: "Chat 应用运行时配置（网关 / 模型 / 提示词）",
 	}
 	config.AddCommand(
 		newChatConfigGetCommand(a),
@@ -37,8 +35,6 @@ func chatConfigRows(cfg map[string]any) [][2]string {
 	return [][2]string{
 		{"ENABLED", tokenAPIField(cfg, "enabled")},
 		{"BASEURL", tokenAPIField(cfg, "baseUrl")},
-		{"APIKEYCONFIGURED", tokenAPIField(cfg, "apiKeyConfigured")},
-		{"APIKEYMASK", tokenAPIField(cfg, "apiKeyMask")},
 		{"MODEL", tokenAPIField(cfg, "model")},
 		{"MODELS", tokenAPIField(cfg, "models")},
 		{"SYSTEMPROMPT", tokenAPIField(cfg, "systemPrompt")},
@@ -72,9 +68,6 @@ func newChatConfigSetCommand(a *App) *cobra.Command {
 	var (
 		enabled      bool
 		baseURL      string
-		apiKey       string
-		apiKeyFile   string
-		clearAPIKey  bool
 		model        string
 		models       []string
 		systemPrompt string
@@ -85,41 +78,15 @@ func newChatConfigSetCommand(a *App) *cobra.Command {
 		Short: "保存 Chat 应用配置（PUT /api/apps/chat/config）",
 		Long: `整体保存 Chat 应用运行时配置：先读取当前配置，再覆盖本次传入的字段。
 
-API Key 留空表示保持现有 Key 不变；--clear-api-key 清除已保存的 Key；
-启用公开配置时必须存在可用 Key。保存后 chat.fde2e.com 刷新即可生效。`,
+用户登录后由 Hive 下发各自专属的 Magpie Key，这里不再保存或公开共享 API Key。`,
 		Args: noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			flags := cmd.Flags()
-			if !flags.Changed("enabled") && !flags.Changed("base-url") && !flags.Changed("api-key") &&
-				!flags.Changed("api-key-file") && !flags.Changed("clear-api-key") && !flags.Changed("model") &&
+			if !flags.Changed("enabled") && !flags.Changed("base-url") && !flags.Changed("model") &&
 				!flags.Changed("models") && !flags.Changed("system-prompt") {
-				return newUsageError("至少提供一个要修改的字段（--enabled/--base-url/--api-key/--clear-api-key/--model/--models/--system-prompt）")
+				return newUsageError("至少提供一个要修改的字段（--enabled/--base-url/--model/--models/--system-prompt）")
 			}
-			if flags.Changed("api-key") && flags.Changed("api-key-file") {
-				return newUsageError("--api-key 与 --api-key-file 只能二选一")
-			}
-			if flags.Changed("api-key") && flags.Changed("clear-api-key") {
-				return newUsageError("--api-key 与 --clear-api-key 不能同时提供")
-			}
-			keyValue := strings.TrimSpace(apiKey)
-			if flags.Changed("api-key-file") {
-				raw, err := os.ReadFile(strings.TrimSpace(apiKeyFile))
-				if err != nil {
-					return newUsageError("读取 --api-key-file 失败：" + err.Error())
-				}
-				keyValue = strings.TrimSpace(string(raw))
-				if keyValue == "" {
-					return newUsageError("--api-key-file 内容为空")
-				}
-			}
-
-			plan := "保存 Chat 应用配置"
-			if keyValue != "" {
-				plan += "（替换 API Key，不回显）"
-			} else if clearAPIKey {
-				plan += "（清除已保存的 API Key）"
-			}
-			if err := a.confirmDestructive(plan, yes); err != nil {
+			if err := a.confirmDestructive("保存 Chat 应用配置", yes); err != nil {
 				return err
 			}
 			auth, err := a.requireAuth()
@@ -136,8 +103,8 @@ API Key 留空表示保持现有 Key 不变；--clear-api-key 清除已保存的
 				"baseUrl": stringValue(current, "baseUrl"),
 				"model":   stringValue(current, "model"),
 			}
-			if models, ok := current["models"].([]any); ok {
-				body["models"] = models
+			if currentModels, ok := current["models"].([]any); ok {
+				body["models"] = currentModels
 			}
 			if prompt, ok := current["systemPrompt"].(string); ok && prompt != "" {
 				body["systemPrompt"] = prompt
@@ -168,13 +135,6 @@ API Key 留空表示保持现有 Key 不变；--clear-api-key 清除已保存的
 			if flags.Changed("system-prompt") {
 				body["systemPrompt"] = systemPrompt
 			}
-			if keyValue != "" {
-				body["apiKey"] = keyValue
-			}
-			if clearAPIKey {
-				body["clearApiKey"] = true
-			}
-
 			value, err := a.callAPI(cmd.Context(), auth.Client, http.MethodPut, "/api/apps/chat/config", body)
 			if err != nil {
 				return err
@@ -185,11 +145,8 @@ API Key 留空表示保持现有 Key 不变；--clear-api-key 清除已保存的
 		},
 	}
 	flags := command.Flags()
-	flags.BoolVar(&enabled, "enabled", false, "是否启用公开配置（true/false，默认保持当前值）")
-	flags.StringVar(&baseURL, "base-url", "", "网关地址（https；仅 localhost/127.0.0.1 允许 http）")
-	flags.StringVar(&apiKey, "api-key", "", "新 API Key（留空保持现有 Key；不落盘不回显）")
-	flags.StringVar(&apiKeyFile, "api-key-file", "", "从文件读取新 API Key（避免进入 shell 历史）")
-	flags.BoolVar(&clearAPIKey, "clear-api-key", false, "清除已保存的 API Key")
+	flags.BoolVar(&enabled, "enabled", false, "是否启用（true/false，默认保持当前值）")
+	flags.StringVar(&baseURL, "base-url", "", "默认网关地址（https；仅 localhost/127.0.0.1 允许 http）")
 	flags.StringVar(&model, "model", "", "默认模型")
 	flags.StringSliceVar(&models, "models", nil, "可选模型列表（逗号分隔或重复指定；传空值清空）")
 	flags.StringVar(&systemPrompt, "system-prompt", "", "附加系统提示词")
@@ -233,7 +190,7 @@ func newChatConfigTestCommand(a *App) *cobra.Command {
 		},
 	}
 	command.Flags().StringVar(&baseURL, "base-url", "", "待测试网关地址（留空使用已保存配置）")
-	command.Flags().StringVar(&apiKey, "api-key", "", "待测试 API Key（留空使用已保存 Key）")
+	command.Flags().StringVar(&apiKey, "api-key", "", "待测试 API Key（必填；可用任意可用 Key 验证连通性）")
 	return command
 }
 

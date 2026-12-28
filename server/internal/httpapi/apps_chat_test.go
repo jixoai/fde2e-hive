@@ -11,6 +11,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/jixoai/fde2e-hive/server/internal/db"
 	"github.com/jixoai/fde2e-hive/server/internal/httpapi"
 )
 
@@ -84,9 +85,15 @@ func TestChatConfigAdminAndPublic(t *testing.T) {
 		t.Fatalf("admin GET defaults status = %d (body %s)", got.status, got.body)
 	}
 	defaults := decode(t, got.body)
-	if defaults["enabled"] != false || defaults["apiKeyConfigured"] != false ||
+	if defaults["enabled"] != false ||
 		defaults["baseUrl"] != "https://fde2e.aiweb.xin" || defaults["model"] != "auto/deepseek-v4.1-flash" {
 		t.Errorf("default chat config = %v", defaults)
+	}
+	if _, has := defaults["apiKey"]; has {
+		t.Errorf("chat config must not expose apiKey: %v", defaults)
+	}
+	if _, has := defaults["apiKeyConfigured"]; has {
+		t.Errorf("chat config must not carry apiKeyConfigured: %v", defaults)
 	}
 
 	put := func(body map[string]any) httpResult {
@@ -96,9 +103,6 @@ func TestChatConfigAdminAndPublic(t *testing.T) {
 	// Validation failures.
 	if res := put(map[string]any{"enabled": false, "baseUrl": "http://gateway.example.com", "model": "m"}); res.status != http.StatusBadRequest {
 		t.Errorf("non-loopback http baseUrl status = %d, want 400", res.status)
-	}
-	if res := put(map[string]any{"enabled": true, "baseUrl": "https://fde2e.aiweb.xin", "model": "m"}); res.status != http.StatusBadRequest {
-		t.Errorf("enable without apiKey status = %d, want 400", res.status)
 	}
 	if res := put(map[string]any{"enabled": false, "baseUrl": "https://fde2e.aiweb.xin", "model": "bad model!"}); res.status != http.StatusBadRequest {
 		t.Errorf("invalid model status = %d, want 400", res.status)
@@ -110,11 +114,10 @@ func TestChatConfigAdminAndPublic(t *testing.T) {
 		t.Errorf("oversize systemPrompt status = %d, want 400", res.status)
 	}
 
-	// Save enabled config with a key.
+	// Save enabled config (runtime only; no shared API key).
 	saved := put(map[string]any{
 		"enabled":      true,
 		"baseUrl":      "https://fde2e.aiweb.xin/",
-		"apiKey":       chatTestSecretKey,
 		"model":        "auto/deepseek-v4.1-flash",
 		"models":       []string{"auto/deepseek-v4.1-flash", "auto/deepseek-v4.1-flash", "other/model"},
 		"systemPrompt": "你是测试助手",
@@ -122,58 +125,39 @@ func TestChatConfigAdminAndPublic(t *testing.T) {
 	if saved.status != http.StatusOK {
 		t.Fatalf("save chat config status = %d (body %s)", saved.status, saved.body)
 	}
-	if strings.Contains(string(saved.body), chatTestSecretKey) {
-		t.Fatal("PUT response leaked the plaintext API key")
-	}
 	savedBody := decode(t, saved.body)
-	if savedBody["apiKeyConfigured"] != true || savedBody["apiKeyMask"] != "••••••••" ||
-		savedBody["baseUrl"] != "https://fde2e.aiweb.xin" || savedBody["updatedBy"] == "" {
+	if savedBody["enabled"] != true || savedBody["baseUrl"] != "https://fde2e.aiweb.xin" || savedBody["updatedBy"] == "" {
 		t.Errorf("saved config response = %v", savedBody)
 	}
 	if models, ok := savedBody["models"].([]any); !ok || len(models) != 2 {
 		t.Errorf("saved models should be deduped to 2, got %v", savedBody["models"])
 	}
 
-	// GET stays masked and never leaks the key.
-	got = adminEnv.do(t, http.MethodGet, "/api/apps/chat/config", "", nil)
-	if strings.Contains(string(got.body), chatTestSecretKey) {
-		t.Fatal("GET config leaked the plaintext API key")
-	}
-	if decode(t, got.body)["apiKeyMask"] != "••••••••" {
-		t.Errorf("GET config mask = %v", decode(t, got.body)["apiKeyMask"])
-	}
-
-	// At rest: sealed, not plaintext.
+	// At rest: no plaintext API key fields.
 	var stored string
 	if err := pool.QueryRow(context.Background(),
 		`SELECT value::text FROM settings WHERE key = 'chat.app_config'`).Scan(&stored); err != nil {
 		t.Fatalf("read stored chat config: %v", err)
 	}
-	if strings.Contains(stored, chatTestSecretKey) {
-		t.Fatal("stored settings value contains the plaintext API key")
-	}
-	if !strings.Contains(stored, "apiKeySealed") {
-		t.Fatalf("stored settings value missing apiKeySealed: %s", stored)
+	if strings.Contains(stored, "apiKey") {
+		t.Fatal("stored settings value must not contain any API key field")
 	}
 
-	// Audit meta is redacted.
+	// Audit meta has no key markers.
 	var auditMeta string
 	if err := pool.QueryRow(context.Background(),
 		`SELECT meta::text FROM audit_events WHERE event_type = 'app.chat.config.update' ORDER BY id DESC LIMIT 1`).Scan(&auditMeta); err != nil {
 		t.Fatalf("read audit event: %v", err)
 	}
-	if strings.Contains(auditMeta, chatTestSecretKey) {
-		t.Fatal("audit meta contains the plaintext API key")
-	}
 	var auditFields map[string]any
 	if err := json.Unmarshal([]byte(auditMeta), &auditFields); err != nil {
 		t.Fatalf("decode audit meta: %v", err)
 	}
-	if auditFields["apiKeyChanged"] != true || auditFields["model"] != "auto/deepseek-v4.1-flash" {
+	if auditFields["model"] != "auto/deepseek-v4.1-flash" {
 		t.Errorf("audit meta = %v", auditFields)
 	}
 
-	// Public config: allowed origin gets CORS + plaintext key for the browser.
+	// Public config: allowed origin gets CORS, but NEVER any API key.
 	public := adminEnv.do(t, http.MethodGet, "/api/chat/public-config", "", map[string]string{
 		"Origin": "https://chat.fde2e.com",
 	})
@@ -187,9 +171,12 @@ func TestChatConfigAdminAndPublic(t *testing.T) {
 		t.Errorf("public config Cache-Control = %q, want no-store", cache)
 	}
 	publicBody := decode(t, public.body)
-	if publicBody["enabled"] != true || publicBody["apiKey"] != chatTestSecretKey ||
-		publicBody["model"] != "auto/deepseek-v4.1-flash" || publicBody["systemPrompt"] != "你是测试助手" {
+	if publicBody["enabled"] != true || publicBody["model"] != "auto/deepseek-v4.1-flash" ||
+		publicBody["systemPrompt"] != "你是测试助手" {
 		t.Errorf("public config body = %v", publicBody)
+	}
+	if _, has := publicBody["apiKey"]; has {
+		t.Errorf("public config must not include apiKey: %v", publicBody)
 	}
 
 	// Disallowed origin: no CORS allow header.
@@ -217,37 +204,21 @@ func TestChatConfigAdminAndPublic(t *testing.T) {
 		t.Errorf("preflight headers = %v", preflight.header)
 	}
 
-	// Clearing the key disables public delivery.
-	cleared := put(map[string]any{
-		"enabled":     false,
-		"baseUrl":     "https://fde2e.aiweb.xin",
-		"clearApiKey": true,
-		"model":       "auto/deepseek-v4.1-flash",
+	// Disabling hides runtime config.
+	disabled := put(map[string]any{
+		"enabled": false,
+		"baseUrl": "https://fde2e.aiweb.xin",
+		"model":   "auto/deepseek-v4.1-flash",
 	})
-	if cleared.status != http.StatusOK {
-		t.Fatalf("clear key status = %d (body %s)", cleared.status, cleared.body)
-	}
-	if decode(t, cleared.body)["apiKeyConfigured"] != false {
-		t.Errorf("cleared config still reports configured key: %s", cleared.body)
+	if disabled.status != http.StatusOK {
+		t.Fatalf("disable status = %d (body %s)", disabled.status, disabled.body)
 	}
 	public = adminEnv.do(t, http.MethodGet, "/api/chat/public-config", "", nil)
 	if public.status != http.StatusOK {
 		t.Fatalf("disabled public config status = %d", public.status)
 	}
-	disabledBody := decode(t, public.body)
-	if disabledBody["enabled"] != false || strings.Contains(string(public.body), chatTestSecretKey) {
-		t.Errorf("disabled public config body = %v", disabledBody)
-	}
-
-	// Enabling with clearApiKey in the same request is rejected.
-	if res := put(map[string]any{
-		"enabled":     true,
-		"baseUrl":     "https://fde2e.aiweb.xin",
-		"apiKey":      "sk-new-key-123456",
-		"clearApiKey": true,
-		"model":       "auto/deepseek-v4.1-flash",
-	}); res.status != http.StatusBadRequest {
-		t.Errorf("apiKey+clearApiKey status = %d, want 400", res.status)
+	if decode(t, public.body)["enabled"] != false {
+		t.Errorf("disabled public config body = %v", public.body)
 	}
 }
 
@@ -275,7 +246,7 @@ func TestChatConfigProbeGateway(t *testing.T) {
 	}))
 	defer upstream.Close()
 
-	// No key anywhere → 400.
+	// No key supplied → 400.
 	if res := env.do(t, http.MethodPost, "/api/apps/chat/test", mustJSON(t, map[string]any{
 		"baseUrl": upstream.URL,
 	}), nil); res.status != http.StatusBadRequest {
@@ -319,21 +290,23 @@ func TestChatConfigProbeGateway(t *testing.T) {
 		t.Errorf("bad key probe = %d %s", bad.status, bad.body)
 	}
 
-	// Save the config, then probe using the stored key/baseUrl (empty body).
+	// Saved baseUrl is used when the request omits baseUrl.
 	saved := env.do(t, http.MethodPut, "/api/apps/chat/config", mustJSON(t, map[string]any{
 		"enabled": true,
 		"baseUrl": upstream.URL,
-		"apiKey":  chatTestSecretKey,
 		"model":   "auto/deepseek-v4.1-flash",
 	}), nil)
 	if saved.status != http.StatusOK {
 		t.Fatalf("save probe config status = %d (body %s)", saved.status, saved.body)
 	}
-	storedProbe := env.do(t, http.MethodPost, "/api/apps/chat/test", `{}`, nil)
+	storedProbe := env.do(t, http.MethodPost, "/api/apps/chat/test", mustJSON(t, map[string]any{
+		"apiKey": chatTestSecretKey,
+	}), nil)
 	if storedProbe.status != http.StatusOK {
 		t.Fatalf("stored probe status = %d (body %s)", storedProbe.status, storedProbe.body)
 	}
 	if decode(t, storedProbe.body)["count"] != float64(2) {
 		t.Errorf("stored probe body = %s", storedProbe.body)
 	}
+	_ = db.Migrate
 }

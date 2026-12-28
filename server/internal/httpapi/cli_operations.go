@@ -59,6 +59,8 @@ const (
 	// Member login verifies the member's Hive password and returns a 30-day
 	// device token; a machine credential must not carry member passwords.
 	reasonTokenAPIMemberLogin = "桌面客户端成员密码登录换取设备令牌，CLI 使用 hive auth login 密码/设备流程不得代持成员密码"
+	reasonChatSiteAuth        = "chat.fde2e.com 浏览器站点的登录令牌与本人专属 Key 下发面，只能由浏览器站点会话使用；CLI 登录走 hive auth login"
+	reasonChatPublicConfig    = "chat.fde2e.com 匿名公共配置面只供浏览器静态站点读取，CLI 管理员使用 hive chat config 管理配置"
 )
 
 func browser(reason string) cliOperation {
@@ -116,10 +118,29 @@ var cliOperations = map[string]cliOperation{
 	"models-devices-sync":           {Name: "hive models devices sync", Audience: cliAudienceUser},
 	"models-devices-offline":        {Name: "hive models devices offline", Audience: cliAudienceUser},
 
-	// Chat app runtime config (chat.fde2e.com gateway key / model / prompt)
+	// Chat app runtime config (chat.fde2e.com gateway model / prompt)
 	"apps-chat-config-get":  {Name: "hive chat config get", Audience: cliAudienceAdmin},
 	"apps-chat-config-put":  {Name: "hive chat config set", Audience: cliAudienceAdmin, Destructive: true},
 	"apps-chat-config-test": {Name: "hive chat config test", Audience: cliAudienceAdmin},
+	// Chat 站点登录与专属 Key：浏览器站点面
+	"chat-auth-login":     browser(reasonChatSiteAuth),
+	"chat-auth-me":        browser(reasonChatSiteAuth),
+	"chat-auth-logout":    browser(reasonChatSiteAuth),
+	"chat-runtime-config": browser(reasonChatPublicConfig),
+	"chat-key-ensure":     browser(reasonChatSiteAuth),
+
+	// Hive Magpie 服务管理（实例 / 分组 / 绑定 / 余额分发）
+	"apps-magpie-services-list":   {Name: "hive magpie services list", Audience: cliAudienceAdmin},
+	"apps-magpie-services-create": {Name: "hive magpie services create", Audience: cliAudienceAdmin, Destructive: true},
+	"apps-magpie-services-update": {Name: "hive magpie services update", Audience: cliAudienceAdmin, Destructive: true},
+	"apps-magpie-services-delete": {Name: "hive magpie services delete", Audience: cliAudienceAdmin, Destructive: true},
+	"apps-magpie-services-test":   {Name: "hive magpie services test", Audience: cliAudienceAdmin},
+	"apps-magpie-groups-list":     {Name: "hive magpie groups list", Audience: cliAudienceAdmin},
+	"apps-magpie-groups-update":   {Name: "hive magpie groups update", Audience: cliAudienceAdmin, Destructive: true},
+	"apps-magpie-bindings-list":   {Name: "hive magpie bindings list", Audience: cliAudienceAdmin},
+	"apps-magpie-accounts-list":   {Name: "hive magpie accounts list", Audience: cliAudienceAdmin},
+	"apps-magpie-bindings-update": {Name: "hive magpie bindings update", Audience: cliAudienceAdmin, Destructive: true},
+	"apps-magpie-balances-grant":  {Name: "hive magpie balances grant", Audience: cliAudienceAdmin, Destructive: true},
 
 	// Token API app service (templates / codes / devices / Magpie usage)
 	"tokenapi-templates-list":         {Name: "hive token-api templates list", Audience: cliAudienceUser},

@@ -1,13 +1,13 @@
-// FDE2E Hive web —— Chat 应用 /apps/chat（chat.fde2e.com 运行时配置：网关 / API Key / 模型 / 提示词）
+// FDE2E Hive web —— Chat 应用 /apps/chat（chat.fde2e.com 运行时配置：网关 / 模型 / 提示词）
 //
 // 组合层：PageHeader + 官方 Card/Field/Switch/Input/Textarea/Button/Alert。
 // 契约：
-//   GET  /api/apps/chat/config   读取配置（API Key 只回显掩码）
-//   PUT  /api/apps/chat/config   保存配置（apiKey 留空保持，clearApiKey 清除）
-//   POST /api/apps/chat/test     用表单或已保存配置探测网关 /v1/models
+//   GET  /api/apps/chat/config   读取配置（不含任何 API Key）
+//   PUT  /api/apps/chat/config   保存运行时配置
+//   POST /api/apps/chat/test     探测网关 /v1/models（管理员临时提供 Key）
 //
-// 仅管理员可见（router 的 AdminOnly 兜底）；API Key 会下发到公开聊天站点，
-// 页面上明确提示风险，避免误用高额度 Key。
+// 登录用户的 API Key 由 Hive 按账号下发专属 Magpie Key（/api/chat/key/ensure），
+// 本页不再保存或公开共享 API Key。
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { PlugZapIcon, RotateCcwIcon } from "lucide-react";
 import { toast } from "sonner";
@@ -57,7 +57,7 @@ import {
 
 const PAGE_TITLE = "Chat 应用";
 const PAGE_DESC =
-  "配置 chat.fde2e.com（纯前端聊天站）使用的网关地址、API Key、默认模型与系统提示词；保存后访客打开聊天页即可直接对话，无需自行填写 Key。";
+  "配置 chat.fde2e.com（纯前端聊天站）使用的网关地址、默认模型与系统提示词；登录用户由 Hive 下发其本人专属的 Magpie Key，不再公开共享 API Key。";
 const MODELS_PLACEHOLDER = "每行一个模型 id\n例如：\nauto/deepseek-v4.1-flash";
 
 function parseModelsText(text: string): string[] {
@@ -118,8 +118,7 @@ export function ChatApp() {
 
   const [enabled, setEnabled] = useState(false);
   const [baseUrl, setBaseUrl] = useState("");
-  const [apiKey, setApiKey] = useState("");
-  const [clearApiKey, setClearApiKey] = useState(false);
+  const [testApiKey, setTestApiKey] = useState("");
   const [model, setModel] = useState("");
   const [modelsText, setModelsText] = useState("");
   const [systemPrompt, setSystemPrompt] = useState("");
@@ -127,8 +126,7 @@ export function ChatApp() {
   const syncForm = useCallback((data: ChatAppConfig) => {
     setEnabled(data.enabled);
     setBaseUrl(data.baseUrl);
-    setApiKey("");
-    setClearApiKey(false);
+    setTestApiKey("");
     setModel(data.model);
     setModelsText(modelsToText(data.models));
     setSystemPrompt(data.systemPrompt);
@@ -143,25 +141,17 @@ export function ChatApp() {
   const baseUrlError = baseUrl.trim() ? validateBaseUrl(baseUrl) : null;
   const modelError = model.trim() ? validateModel(model) : null;
 
-  const hasUsableKey = saved
-    ? (saved.apiKeyConfigured && !clearApiKey) || apiKey.trim().length > 0
-    : false;
-  const keyError =
-    enabled && !hasUsableKey ? "启用前需要填写 API Key（或保留已保存的 Key）" : null;
-
   const serversModels = useMemo(() => parseModelsText(modelsText), [modelsText]);
 
   const dirty = saved
     ? enabled !== saved.enabled ||
       baseUrl.trim() !== saved.baseUrl ||
-      apiKey.trim().length > 0 ||
-      clearApiKey ||
       model.trim() !== saved.model ||
       modelsToText(serversModels) !== modelsToText(saved.models) ||
       systemPrompt !== saved.systemPrompt
     : false;
 
-  const invalid = Boolean(baseUrlError || modelError || keyError);
+  const invalid = Boolean(baseUrlError || modelError);
 
   const blocker = useBlocker(dirty);
   const warnBeforeUnload = useCallback(
@@ -216,8 +206,12 @@ export function ChatApp() {
       toast.error(baseErr);
       return;
     }
+    if (!testApiKey.trim()) {
+      toast.error("测试连接需要填写一个可用网关 API Key（不会保存）");
+      return;
+    }
     test.mutate(
-      { baseUrl: baseUrl.trim(), apiKey: apiKey.trim() || undefined },
+      { baseUrl: baseUrl.trim(), apiKey: testApiKey.trim() },
       {
         onSuccess: (result) => {
           toast.success(`连接成功：可用模型 ${result.count} 个（${result.latencyMs} ms）`);
@@ -229,13 +223,10 @@ export function ChatApp() {
 
   const submit = () => {
     if (invalid || !dirty) return;
-    const trimmedKey = apiKey.trim();
     save.mutate(
       {
         enabled,
         baseUrl: baseUrl.trim(),
-        ...(trimmedKey ? { apiKey: trimmedKey } : {}),
-        ...(clearApiKey && !trimmedKey ? { clearApiKey: true } : {}),
         model: model.trim(),
         models: serversModels,
         systemPrompt,
@@ -249,11 +240,6 @@ export function ChatApp() {
 
   const testResult = test.data;
   const availableModels = testResult?.models ?? [];
-  const keyStateLabel = !saved.apiKeyConfigured
-    ? "未配置"
-    : clearApiKey
-      ? "保存后清除"
-      : "已配置";
 
   return (
     <>
@@ -269,7 +255,7 @@ export function ChatApp() {
             <CardHeader>
               <CardTitle>公开运行时配置</CardTitle>
               <CardDescription>
-                chat.fde2e.com 启动时读取 <code>/api/chat/public-config</code>；启用后未配置的访客会自动使用这里的 Key。
+                chat.fde2e.com 启动时读取 <code>/api/chat/public-config</code>；启用后只下发网关地址、模型与提示词，不下发任何共享 API Key。
               </CardDescription>
             </CardHeader>
             <CardContent className="flex flex-col gap-4">
@@ -282,15 +268,15 @@ export function ChatApp() {
                 />
                 <FieldLabel htmlFor="chat-enabled">启用公开聊天配置</FieldLabel>
                 <FieldDescription>
-                  关闭时 public-config 返回 {"{enabled:false}"}，聊天页回退到访客自己填写的本地 Key。
+                  关闭时 public-config 返回 {"{enabled:false}"}，聊天页提示先登录 Hive 账号或在设置中填写本地 Key。
                 </FieldDescription>
               </Field>
 
               <Alert>
-                <AlertTitle>API Key 会下发给公开聊天站点</AlertTitle>
+                <AlertTitle>Key 按登录用户下发</AlertTitle>
                 <AlertDescription>
-                  纯前端直连网关必须在浏览器里持有 Key：任何访问 chat.fde2e.com 的人都能看到并使用它。
-                  请使用仅用于公开聊天、带额度或限流限制的 Key，不要填高权限主 Key。
+                  用户登录 chat.fde2e.com 后，Hive 首次使用时会为其创建专属 Magpie Key（绑定到 Magpie 管理页的默认实例）；
+                  公开配置接口绝不返回任何共享 Key。
                 </AlertDescription>
               </Alert>
             </CardContent>
@@ -298,8 +284,8 @@ export function ChatApp() {
 
           <Card>
             <CardHeader>
-              <CardTitle>网关与凭据</CardTitle>
-              <CardDescription>Anthropic 兼容网关（/v1/messages 与 /v1/models）。</CardDescription>
+              <CardTitle>默认网关</CardTitle>
+              <CardDescription>Anthropic 兼容网关（/v1/messages 与 /v1/models）；用户专属 Key 的地址由 Hive Magpie 默认实例决定。</CardDescription>
             </CardHeader>
             <CardContent className="flex flex-col gap-4">
               <Field data-invalid={baseUrlError ? true : undefined}>
@@ -318,49 +304,17 @@ export function ChatApp() {
                 <FieldError>{baseUrlError}</FieldError>
               </Field>
 
-              <Field data-invalid={keyError ? true : undefined}>
-                <FieldLabel htmlFor="chat-api-key">API Key</FieldLabel>
+              <Field>
+                <FieldLabel htmlFor="chat-test-api-key">测试用 API Key</FieldLabel>
                 <Input
-                  id="chat-api-key"
+                  id="chat-test-api-key"
                   type="password"
-                  value={apiKey}
+                  value={testApiKey}
                   autoComplete="new-password"
-                  placeholder={
-                    saved.apiKeyConfigured && !clearApiKey
-                      ? "已保存（留空保持不变）"
-                      : "填写网关 API Key"
-                  }
-                  aria-invalid={keyError ? true : undefined}
-                  onChange={(event) => {
-                    setApiKey(event.target.value);
-                    if (event.target.value.trim()) setClearApiKey(false);
-                  }}
+                  placeholder="点击测试连接时临时使用的网关 Key（不会保存或回显）"
+                  onChange={(event) => setTestApiKey(event.target.value)}
                 />
-                <FieldDescription>
-                  当前状态：{keyStateLabel}
-                  {saved.apiKeyConfigured && !clearApiKey ? `（${saved.apiKeyMask}）` : ""}；保存后服务端只回显掩码，明文加密存储。
-                </FieldDescription>
-                <FieldError>{keyError}</FieldError>
-                {saved.apiKeyConfigured && !clearApiKey ? (
-                  <div>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      onClick={() => {
-                        setClearApiKey(true);
-                        setApiKey("");
-                      }}
-                    >
-                      清除已保存的 Key
-                    </Button>
-                  </div>
-                ) : null}
-                {clearApiKey ? (
-                  <FieldDescription>
-                    保存后将清除已保存的 Key（同时会关闭公开配置，除非本次填写新 Key）。
-                  </FieldDescription>
-                ) : null}
+                <FieldDescription>仅用于测试连接与拉取模型列表，不写入配置、不进入审计。</FieldDescription>
               </Field>
 
               <div className="flex flex-wrap items-center gap-2">
@@ -378,7 +332,7 @@ export function ChatApp() {
                   测试连接并获取模型
                 </Button>
                 <span className="text-xs text-muted-foreground">
-                  Key 留空时使用已保存的 Key 测试；不会保存任何修改。
+                  使用上方临时 Key 测试；不会保存任何修改。
                 </span>
               </div>
 
@@ -488,9 +442,7 @@ export function ChatApp() {
                 <Badge variant={saved.enabled ? "default" : "secondary"}>
                   {saved.enabled ? "已启用" : "未启用"}
                 </Badge>
-                <Badge variant="outline">
-                  Key {saved.apiKeyConfigured ? "已配置" : "未配置"}
-                </Badge>
+                <Badge variant="outline">Key 按登录用户专属下发</Badge>
               </div>
               <span className="text-xs text-muted-foreground">
                 默认模型：{saved.model}
@@ -505,14 +457,14 @@ export function ChatApp() {
               <span className="font-medium">公共配置接口</span>
               <code className="break-all text-xs">GET https://hive.fde2e.com/api/chat/public-config</code>
               <span className="text-xs text-muted-foreground">
-                匿名只读，CORS 仅放行白名单来源（chat.fde2e.com 等）；关闭或未配置 Key 时返回 {"{enabled:false}"}。
+                匿名只读，CORS 仅放行白名单来源（chat.fde2e.com 等）；只含网关地址/模型/提示词，不含任何 Key；关闭时返回 {"{enabled:false}"}。
               </span>
             </div>
             <Separator />
             <div className="flex flex-col gap-1">
               <span className="text-muted-foreground">保存影响</span>
               <span className="text-xs text-muted-foreground">
-                每次保存都会写入审计日志（记录是否变更 Key，不记录 Key 明文）。
+                每次保存都会写入审计日志。用户专属 Key 与余额管理请前往「Magpie 服务」页。
               </span>
             </div>
           </CardContent>

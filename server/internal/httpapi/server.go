@@ -258,12 +258,14 @@ func NewHandler(cfg Config, pool *pgxpool.Pool, logger *slog.Logger) http.Handle
 	router.Use(middleware.RequestID)
 	router.Use(middleware.Recoverer)
 	router.Use(requestMetaMiddleware(cfg.TrustProxy))
-	router.Use(originGuard(cfg.WebOrigins, cfg.TrustProxy))
+	router.Use(originGuard(cfg.WebOrigins, chatOriginsFor(cfg.ChatClientOrigins), cfg.TrustProxy))
+	router.Use(a.chatCORSMiddleware)
 	// Skill names are category trees (a/b/c); fold raw multi-segment names into
 	// one encoded segment before the fail-closed session gate sees the path.
 	router.Use(canonicalizeAppSkillPaths)
 	router.Use(a.sessionMiddleware)
 	router.Use(mustChangeGate)
+	router.Use(a.chatAuthMiddleware)
 	// Webmail upload must bypass huma's body buffering (50 MB attachments are
 	// streamed to JMAP); the account-id guard rejects client-selected accounts
 	// on every webmail route.

@@ -46,6 +46,13 @@ var publicAPIPaths = map[string]bool{
 	// Member Token API login is anonymous by contract: members authenticate with
 	// their Hive username/password and device identity (rate limited, audited).
 	"/api/token-api/member/login": true,
+	// Chat 站点面（chat.fde2e.com）：独立 Bearer 会话（chat_sessions），由
+	// chatAuthMiddleware 解析，不使用 Hive cookie 会话。
+	"/api/chat/auth/login":  true,
+	"/api/chat/auth/me":     true,
+	"/api/chat/auth/logout": true,
+	"/api/chat/config":      true,
+	"/api/chat/key/ensure":  true,
 }
 
 // routePatterns matches concrete request paths against huma patterns, where a

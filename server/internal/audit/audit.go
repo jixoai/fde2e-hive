@@ -51,6 +51,13 @@ func Summary(eventType, reason string) string {
 		return "登录失败"
 	case "logout":
 		return "退出登录"
+	case "chat.login.ok":
+		return "Chat 站点登录成功"
+	case "chat.login.fail":
+		if label, ok := humanize.ReasonLabel(reason); ok {
+			return "Chat 站点登录失败：" + label
+		}
+		return "Chat 站点登录失败"
 	case "login.email.ok":
 		return "邮箱验证码登录成功"
 	case "login.email.fail":

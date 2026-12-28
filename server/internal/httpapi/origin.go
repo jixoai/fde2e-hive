@@ -11,11 +11,17 @@ import (
 // originGuard is the second CSRF line behind SameSite=Lax: every state-changing
 // request must come from an allowlisted origin or from the same Host. Requests
 // with no Origin/Referer (CLI, CI, curl) pass, matching the Node contract.
-func originGuard(allowedOrigins []string, trustProxy bool) func(http.Handler) http.Handler {
+func originGuard(allowedOrigins []string, chatOrigins []string, trustProxy bool) func(http.Handler) http.Handler {
 	allowed := make(map[string]bool, len(allowedOrigins))
 	for _, origin := range allowedOrigins {
 		if trimmed := strings.TrimSuffix(strings.TrimSpace(origin), "/"); trimmed != "" {
 			allowed[trimmed] = true
+		}
+	}
+	chatAllowed := make(map[string]bool, len(chatOrigins))
+	for _, origin := range chatOrigins {
+		if trimmed := strings.TrimSuffix(strings.TrimSpace(origin), "/"); trimmed != "" {
+			chatAllowed[trimmed] = true
 		}
 	}
 	return func(next http.Handler) http.Handler {
@@ -26,8 +32,19 @@ func originGuard(allowedOrigins []string, trustProxy bool) func(http.Handler) ht
 				next.ServeHTTP(w, r)
 				return
 			}
-			if !originValueAllowed(r.Header.Get("Origin"), allowed, r.Host, scheme) ||
-				!originValueAllowed(r.Header.Get("Referer"), allowed, r.Host, scheme) {
+			allowedForPath := allowed
+			if strings.HasPrefix(r.URL.Path, "/api/chat/") && len(chatAllowed) > 0 {
+				merged := make(map[string]bool, len(allowed)+len(chatAllowed))
+				for k := range allowed {
+					merged[k] = true
+				}
+				for k := range chatAllowed {
+					merged[k] = true
+				}
+				allowedForPath = merged
+			}
+			if !originValueAllowed(r.Header.Get("Origin"), allowedForPath, r.Host, scheme) ||
+				!originValueAllowed(r.Header.Get("Referer"), allowedForPath, r.Host, scheme) {
 				apierr.Write(w, apierr.New(http.StatusForbidden, apierr.CodeOriginForbidden, "跨源请求被拒绝").
 					WithHint("请求来源不在允许列表").
 					WithAction("请从控制台重新操作"))

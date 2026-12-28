@@ -3089,23 +3089,106 @@
         ],
         "type": "object"
       },
+      "ChatAccountDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "displayName": {
+            "description": "展示名",
+            "type": "string"
+          },
+          "id": {
+            "description": "账号 id",
+            "type": "string"
+          },
+          "username": {
+            "description": "用户名",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "username",
+          "displayName"
+        ],
+        "type": "object"
+      },
+      "ChatAuthLoginInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "identifier": {
+            "description": "Hive 用户名或邮箱",
+            "type": "string"
+          },
+          "password": {
+            "description": "Hive 密码",
+            "type": "string"
+          }
+        },
+        "required": [
+          "identifier",
+          "password"
+        ],
+        "type": "object"
+      },
+      "ChatAuthLoginOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "account": {
+            "$ref": "#/components/schemas/ChatAccountDTO",
+            "description": "当前登录账号"
+          },
+          "expiresAt": {
+            "description": "令牌过期时间",
+            "format": "date-time",
+            "type": "string"
+          },
+          "token": {
+            "description": "chat Bearer 令牌（只在本响应出现，请立即保存）",
+            "type": "string"
+          }
+        },
+        "required": [
+          "token",
+          "account",
+          "expiresAt"
+        ],
+        "type": "object"
+      },
+      "ChatAuthLogoutOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "ok": {
+            "description": "是否已退出",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok"
+        ],
+        "type": "object"
+      },
+      "ChatAuthMeOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "account": {
+            "$ref": "#/components/schemas/ChatAccountDTO",
+            "description": "当前登录账号"
+          }
+        },
+        "required": [
+          "account"
+        ],
+        "type": "object"
+      },
       "ChatConfigDTO": {
         "additionalProperties": false,
         "properties": {
-          "apiKeyConfigured": {
-            "description": "是否已保存 API Key",
-            "type": "boolean"
-          },
-          "apiKeyMask": {
-            "description": "API Key 掩码（未配置为空串）",
-            "type": "string"
-          },
           "baseUrl": {
-            "description": "网关地址（Anthropic 兼容）",
+            "description": "默认网关地址（未绑定时回退）",
             "type": "string"
           },
           "enabled": {
-            "description": "是否向 chat 前端下发配置",
+            "description": "是否启用 chat 站点运行时配置",
             "type": "boolean"
           },
           "model": {
@@ -3142,8 +3225,6 @@
         "required": [
           "enabled",
           "baseUrl",
-          "apiKeyConfigured",
-          "apiKeyMask",
           "model",
           "models",
           "systemPrompt",
@@ -3152,23 +3233,38 @@
         ],
         "type": "object"
       },
+      "ChatConfigOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "account": {
+            "$ref": "#/components/schemas/ChatAccountDTO",
+            "description": "当前登录账号"
+          },
+          "config": {
+            "$ref": "#/components/schemas/ChatRuntimeConfigDTO",
+            "description": "运行时配置（不含任何共享 Key）"
+          },
+          "key": {
+            "$ref": "#/components/schemas/ChatKeyPublicDTO",
+            "description": "登录者的专属 Magpie Key 状态"
+          }
+        },
+        "required": [
+          "config",
+          "key",
+          "account"
+        ],
+        "type": "object"
+      },
       "ChatConfigPutInputBody": {
         "additionalProperties": false,
         "properties": {
-          "apiKey": {
-            "description": "新 API Key；留空表示保持现有 Key 不变",
-            "type": "string"
-          },
           "baseUrl": {
-            "description": "网关地址（https；仅本机回环允许 http）",
+            "description": "默认网关地址（https；仅本机回环允许 http）",
             "type": "string"
-          },
-          "clearApiKey": {
-            "description": "true＝清除已保存的 API Key",
-            "type": "boolean"
           },
           "enabled": {
-            "description": "是否启用（启用时必须有 API Key）",
+            "description": "是否启用",
             "type": "boolean"
           },
           "model": {
@@ -3197,6 +3293,89 @@
         ],
         "type": "object"
       },
+      "ChatKeyEnsureOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "apiKey": {
+            "description": "登录者本人专属 Magpie Key",
+            "type": "string"
+          },
+          "balanceCents": {
+            "description": "余额上限（分）",
+            "format": "int64",
+            "type": "integer"
+          },
+          "baseUrl": {
+            "description": "Magpie 网关地址",
+            "type": "string"
+          },
+          "bound": {
+            "description": "是否已绑定专属 Magpie Key",
+            "type": "boolean"
+          },
+          "concurrency": {
+            "description": "并发上限",
+            "format": "int64",
+            "type": "integer"
+          },
+          "created": {
+            "description": "本次是否新建了绑定",
+            "type": "boolean"
+          },
+          "groupKey": {
+            "description": "分组标识",
+            "type": "string"
+          },
+          "groupName": {
+            "description": "分组名称",
+            "type": "string"
+          },
+          "magpieKeyMasked": {
+            "description": "Key 掩码",
+            "type": "string"
+          }
+        },
+        "required": [
+          "bound",
+          "created"
+        ],
+        "type": "object"
+      },
+      "ChatKeyPublicDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "balanceCents": {
+            "description": "余额上限（分）",
+            "format": "int64",
+            "type": "integer"
+          },
+          "baseUrl": {
+            "description": "Magpie 网关地址",
+            "type": "string"
+          },
+          "bound": {
+            "description": "是否已绑定专属 Magpie Key",
+            "type": "boolean"
+          },
+          "concurrency": {
+            "description": "并发上限",
+            "format": "int64",
+            "type": "integer"
+          },
+          "groupName": {
+            "description": "分组名称",
+            "type": "string"
+          },
+          "magpieKeyMasked": {
+            "description": "Key 掩码",
+            "type": "string"
+          }
+        },
+        "required": [
+          "bound"
+        ],
+        "type": "object"
+      },
       "ChatModelOption": {
         "additionalProperties": false,
         "properties": {
@@ -3215,11 +3394,46 @@
         ],
         "type": "object"
       },
+      "ChatRuntimeConfigDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "baseUrl": {
+            "description": "默认网关地址",
+            "type": "string"
+          },
+          "enabled": {
+            "description": "是否启用 Hive 托管的 chat 运行时",
+            "type": "boolean"
+          },
+          "model": {
+            "description": "默认模型",
+            "type": "string"
+          },
+          "models": {
+            "description": "可选模型列表",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "systemPrompt": {
+            "description": "附加系统提示词",
+            "type": "string"
+          }
+        },
+        "required": [
+          "enabled"
+        ],
+        "type": "object"
+      },
       "ChatTestInputBody": {
         "additionalProperties": false,
         "properties": {
           "apiKey": {
-            "description": "待测试的 API Key；留空使用已保存 Key",
+            "description": "待测试的网关 API Key（管理员提供，必填）",
             "type": "string"
           },
           "baseUrl": {
@@ -5135,6 +5349,674 @@
         "required": [
           "ok"
         ],
+        "type": "object"
+      },
+      "MagpieAccountOptionDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "balanceCents": {
+            "description": "已绑定余额额度（分）",
+            "format": "int64",
+            "type": "integer"
+          },
+          "bound": {
+            "description": "是否已绑定 Magpie Key",
+            "type": "boolean"
+          },
+          "displayName": {
+            "description": "展示名",
+            "type": "string"
+          },
+          "groupKey": {
+            "description": "已绑定分组",
+            "type": "string"
+          },
+          "id": {
+            "description": "账号 id",
+            "type": "string"
+          },
+          "role": {
+            "description": "角色",
+            "type": "string"
+          },
+          "status": {
+            "description": "状态",
+            "type": "string"
+          },
+          "username": {
+            "description": "用户名",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "username",
+          "displayName",
+          "role",
+          "status",
+          "bound"
+        ],
+        "type": "object"
+      },
+      "MagpieAccountsListOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "description": "账号列表（供批量选择目标）",
+            "items": {
+              "$ref": "#/components/schemas/MagpieAccountOptionDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "MagpieBindingDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "accountId": {
+            "description": "账号 id",
+            "type": "string"
+          },
+          "balanceCents": {
+            "description": "当前余额额度（分；即 Magpie cost 上限）",
+            "format": "int64",
+            "type": "integer"
+          },
+          "baseUrl": {
+            "description": "服务地址",
+            "type": "string"
+          },
+          "concurrency": {
+            "description": "该用户 Key 的分组并发",
+            "format": "int64",
+            "type": "integer"
+          },
+          "createdAt": {
+            "description": "绑定时间",
+            "format": "date-time",
+            "type": "string"
+          },
+          "displayName": {
+            "description": "展示名",
+            "type": "string"
+          },
+          "groupKey": {
+            "description": "分组标识",
+            "type": "string"
+          },
+          "groupName": {
+            "description": "分组名称",
+            "type": "string"
+          },
+          "magpieKeyId": {
+            "description": "Magpie 网关 Key id",
+            "type": "string"
+          },
+          "magpieKeyMasked": {
+            "description": "Magpie 网关 Key 掩码",
+            "type": "string"
+          },
+          "magpieKeyName": {
+            "description": "Magpie 网关 Key 名称",
+            "type": "string"
+          },
+          "serviceId": {
+            "description": "Magpie 服务 id",
+            "type": "string"
+          },
+          "serviceName": {
+            "description": "服务名称",
+            "type": "string"
+          },
+          "serviceSlug": {
+            "description": "服务标识",
+            "type": "string"
+          },
+          "updatedAt": {
+            "description": "更新时间",
+            "format": "date-time",
+            "type": "string"
+          },
+          "username": {
+            "description": "用户名",
+            "type": "string"
+          }
+        },
+        "required": [
+          "accountId",
+          "username",
+          "displayName",
+          "serviceId",
+          "serviceSlug",
+          "serviceName",
+          "baseUrl",
+          "magpieKeyId",
+          "magpieKeyName",
+          "magpieKeyMasked",
+          "groupKey",
+          "groupName",
+          "concurrency",
+          "balanceCents",
+          "createdAt",
+          "updatedAt"
+        ],
+        "type": "object"
+      },
+      "MagpieBindingOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "binding": {
+            "$ref": "#/components/schemas/MagpieBindingDTO",
+            "description": "用户 Key 绑定"
+          }
+        },
+        "required": [
+          "binding"
+        ],
+        "type": "object"
+      },
+      "MagpieBindingUpdateInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "balanceCents": {
+            "description": "新余额额度（分）",
+            "format": "int64",
+            "type": "integer"
+          },
+          "groupKey": {
+            "description": "新分组；未提供 balanceCents 时使用新分组默认余额额度",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "MagpieBindingsListOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "description": "已绑定用户 Key 列表",
+            "items": {
+              "$ref": "#/components/schemas/MagpieBindingDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "MagpieGrantFailureDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "accountId": {
+            "description": "账号 id",
+            "type": "string"
+          },
+          "error": {
+            "description": "失败原因",
+            "type": "string"
+          },
+          "username": {
+            "description": "用户名（未知账号为空）",
+            "type": "string"
+          }
+        },
+        "required": [
+          "accountId",
+          "username",
+          "error"
+        ],
+        "type": "object"
+      },
+      "MagpieGrantInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "accountIds": {
+            "description": "目标账号 id 列表（与 groupKey 二选一）",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "amountCents": {
+            "description": "分发额度（分）",
+            "format": "int64",
+            "type": "integer"
+          },
+          "groupKey": {
+            "description": "目标分组（与 accountIds 二选一）",
+            "type": "string"
+          },
+          "mode": {
+            "description": "add＝在现有余额上限上累加（默认）；set＝设为指定额度",
+            "type": "string"
+          }
+        },
+        "required": [
+          "amountCents"
+        ],
+        "type": "object"
+      },
+      "MagpieGrantOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "amountCents": {
+            "description": "分发额度（分）",
+            "format": "int64",
+            "type": "integer"
+          },
+          "failed": {
+            "description": "失败项",
+            "items": {
+              "$ref": "#/components/schemas/MagpieGrantFailureDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "mode": {
+            "description": "add | set",
+            "type": "string"
+          },
+          "succeeded": {
+            "description": "成功数",
+            "format": "int64",
+            "type": "integer"
+          },
+          "total": {
+            "description": "目标总数",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "mode",
+          "amountCents",
+          "total",
+          "succeeded",
+          "failed"
+        ],
+        "type": "object"
+      },
+      "MagpieGroupApplyDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "failed": {
+            "description": "失败项",
+            "items": {
+              "$ref": "#/components/schemas/MagpieGroupApplyFailureDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "succeeded": {
+            "description": "成功数",
+            "format": "int64",
+            "type": "integer"
+          },
+          "total": {
+            "description": "尝试更新的用户 Key 数",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total",
+          "succeeded",
+          "failed"
+        ],
+        "type": "object"
+      },
+      "MagpieGroupApplyFailureDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "accountId": {
+            "description": "账号 id",
+            "type": "string"
+          },
+          "error": {
+            "description": "失败原因",
+            "type": "string"
+          },
+          "username": {
+            "description": "用户名",
+            "type": "string"
+          }
+        },
+        "required": [
+          "accountId",
+          "username",
+          "error"
+        ],
+        "type": "object"
+      },
+      "MagpieGroupDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "concurrency": {
+            "description": "并发上限",
+            "format": "int64",
+            "type": "integer"
+          },
+          "defaultBalanceCents": {
+            "description": "默认余额额度（分；新绑定用户使用）",
+            "format": "int64",
+            "type": "integer"
+          },
+          "key": {
+            "description": "分组标识",
+            "type": "string"
+          },
+          "memberCount": {
+            "description": "组内用户 Key 数",
+            "format": "int64",
+            "type": "integer"
+          },
+          "name": {
+            "description": "分组名称",
+            "type": "string"
+          },
+          "sortOrder": {
+            "description": "排序",
+            "format": "int64",
+            "type": "integer"
+          },
+          "updatedAt": {
+            "description": "更新时间",
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "name",
+          "defaultBalanceCents",
+          "concurrency",
+          "sortOrder",
+          "memberCount",
+          "updatedAt"
+        ],
+        "type": "object"
+      },
+      "MagpieGroupListOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "description": "分组列表",
+            "items": {
+              "$ref": "#/components/schemas/MagpieGroupDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "MagpieGroupUpdateInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "concurrency": {
+            "description": "新并发（传入即向组内所有用户 Key 批量下发 maxConcurrency）",
+            "format": "int64",
+            "type": "integer"
+          },
+          "defaultBalanceCents": {
+            "description": "新默认余额额度（分）",
+            "format": "int64",
+            "type": "integer"
+          },
+          "name": {
+            "description": "新名称",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "MagpieGroupUpdateOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "apply": {
+            "$ref": "#/components/schemas/MagpieGroupApplyDTO",
+            "description": "并发批量下发结果（仅在传入 concurrency 时返回）"
+          },
+          "group": {
+            "$ref": "#/components/schemas/MagpieGroupDTO",
+            "description": "分组"
+          }
+        },
+        "required": [
+          "group",
+          "apply"
+        ],
+        "type": "object"
+      },
+      "MagpieServiceCreateInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "baseUrl": {
+            "description": "Magpie Web/网关地址（https；仅本机回环允许 http）",
+            "type": "string"
+          },
+          "enabled": {
+            "description": "是否启用（默认 true）",
+            "type": "boolean"
+          },
+          "isDefault": {
+            "description": "是否设为默认服务（首个服务自动为默认）",
+            "type": "boolean"
+          },
+          "name": {
+            "description": "服务名称（1–64）",
+            "type": "string"
+          },
+          "slug": {
+            "description": "服务唯一标识（小写字母/数字/_/-，2–32）",
+            "type": "string"
+          },
+          "webKey": {
+            "description": "Magpie Web Key（加密存储，不回显明文）",
+            "type": "string"
+          }
+        },
+        "required": [
+          "slug",
+          "name",
+          "baseUrl",
+          "webKey"
+        ],
+        "type": "object"
+      },
+      "MagpieServiceDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "baseUrl": {
+            "description": "Magpie Web/网关地址",
+            "type": "string"
+          },
+          "createdAt": {
+            "description": "创建时间",
+            "format": "date-time",
+            "type": "string"
+          },
+          "enabled": {
+            "description": "是否启用",
+            "type": "boolean"
+          },
+          "id": {
+            "description": "服务 id",
+            "type": "string"
+          },
+          "isDefault": {
+            "description": "是否默认服务（chat 首次绑定使用）",
+            "type": "boolean"
+          },
+          "name": {
+            "description": "服务名称",
+            "type": "string"
+          },
+          "slug": {
+            "description": "服务唯一标识",
+            "type": "string"
+          },
+          "updatedAt": {
+            "description": "更新时间",
+            "format": "date-time",
+            "type": "string"
+          },
+          "userKeyCount": {
+            "description": "已绑定的用户 Key 数",
+            "format": "int64",
+            "type": "integer"
+          },
+          "webKeyConfigured": {
+            "description": "是否已保存 Web Key",
+            "type": "boolean"
+          },
+          "webKeyMask": {
+            "description": "Web Key 掩码（未配置为空串）",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "slug",
+          "name",
+          "baseUrl",
+          "enabled",
+          "isDefault",
+          "webKeyConfigured",
+          "webKeyMask",
+          "userKeyCount",
+          "createdAt",
+          "updatedAt"
+        ],
+        "type": "object"
+      },
+      "MagpieServiceDeleteOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "ok": {
+            "description": "是否已删除",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok"
+        ],
+        "type": "object"
+      },
+      "MagpieServiceListOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "description": "Magpie 服务列表",
+            "items": {
+              "$ref": "#/components/schemas/MagpieServiceDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "MagpieServiceOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "service": {
+            "$ref": "#/components/schemas/MagpieServiceDTO",
+            "description": "Magpie 服务"
+          }
+        },
+        "required": [
+          "service"
+        ],
+        "type": "object"
+      },
+      "MagpieServiceTestOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "baseUrl": {
+            "description": "测试的服务地址",
+            "type": "string"
+          },
+          "keyCount": {
+            "description": "Magpie 返回的网关 Key 数量",
+            "format": "int64",
+            "type": "integer"
+          },
+          "latencyMs": {
+            "description": "请求耗时（毫秒）",
+            "format": "int64",
+            "type": "integer"
+          },
+          "ok": {
+            "description": "是否连通且 Web Key 有效",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "baseUrl",
+          "keyCount",
+          "latencyMs"
+        ],
+        "type": "object"
+      },
+      "MagpieServiceUpdateInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "baseUrl": {
+            "description": "新地址（已有用户 Key 绑定时不可修改）",
+            "type": "string"
+          },
+          "clearWebKey": {
+            "description": "true＝清除 Web Key（仅未启用时允许）",
+            "type": "boolean"
+          },
+          "enabled": {
+            "description": "是否启用",
+            "type": "boolean"
+          },
+          "isDefault": {
+            "description": "是否设为默认服务",
+            "type": "boolean"
+          },
+          "name": {
+            "description": "新名称",
+            "type": "string"
+          },
+          "webKey": {
+            "description": "新 Web Key（留空保持现有）",
+            "type": "string"
+          }
+        },
         "type": "object"
       },
       "MailAliasDTO": {
@@ -15088,7 +15970,7 @@
     },
     "/api/apps/chat/config": {
       "get": {
-        "description": "返回 chat 前端运行时配置；API Key 只回显掩码，绝不返回明文。",
+        "description": "返回 chat 前端运行时配置（不含任何 API Key）；用户专属 Key 由 /api/chat/* 登录接口下发。",
         "operationId": "apps-chat-config-get",
         "responses": {
           "200": {
@@ -15159,7 +16041,7 @@
         "x-hive-name": "hive chat config get"
       },
       "put": {
-        "description": "整体保存配置；apiKey 留空保持现有 Key，clearApiKey=true 清除。启用时必须已配置 Key。写入与审计同事务，审计不含 Key。",
+        "description": "整体保存 chat 站点运行时配置（网关地址、模型、提示词）；写入与审计同事务。",
         "operationId": "apps-chat-config-put",
         "requestBody": {
           "content": {
@@ -15262,7 +16144,7 @@
     },
     "/api/apps/chat/test": {
       "post": {
-        "description": "使用请求里的 BaseURL/API Key（留空回落到已保存配置）请求网关 /v1/models，返回可用模型列表。",
+        "description": "使用请求里的 BaseURL/API Key 请求网关 /v1/models，返回可用模型列表；BaseURL 留空回落到已保存配置。",
         "operationId": "apps-chat-config-test",
         "requestBody": {
           "content": {
@@ -15371,6 +16253,1197 @@
         "x-hive-audience": "admin",
         "x-hive-destructive": false,
         "x-hive-name": "hive chat config test"
+      }
+    },
+    "/api/apps/magpie/accounts": {
+      "get": {
+        "description": "一次性返回账号列表及是否绑定 Magpie Key、所属分组与余额额度，供批量分发余额选择目标。",
+        "operationId": "apps-magpie-accounts-list",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MagpieAccountsListOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "列出账号（附 Magpie 绑定状态，管理员）",
+        "tags": [
+          "apps",
+          "magpie"
+        ],
+        "x-hive-audience": "admin",
+        "x-hive-destructive": false,
+        "x-hive-name": "hive magpie accounts list"
+      }
+    },
+    "/api/apps/magpie/balances/grant": {
+      "post": {
+        "description": "对指定分组或一批账号调整 Magpie total cost 上限（充值＝修改 cost 上限）；mode=add 累加、mode=set 设为指定额度；逐用户报告成功与失败。",
+        "operationId": "apps-magpie-balances-grant",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MagpieGrantInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MagpieGrantOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Gateway"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "批量分发 Magpie 余额（管理员）",
+        "tags": [
+          "apps",
+          "magpie"
+        ],
+        "x-hive-audience": "admin",
+        "x-hive-destructive": true,
+        "x-hive-name": "hive magpie balances grant"
+      }
+    },
+    "/api/apps/magpie/bindings": {
+      "get": {
+        "description": "返回已绑定用户专属 Key 的分组、掩码、余额上限与更新时间（绝不含 Key 明文）。",
+        "operationId": "apps-magpie-bindings-list",
+        "parameters": [
+          {
+            "description": "搜索用户名、展示名或 Key 名称",
+            "explode": false,
+            "in": "query",
+            "name": "q",
+            "schema": {
+              "description": "搜索用户名、展示名或 Key 名称",
+              "type": "string"
+            }
+          },
+          {
+            "description": "按分组过滤",
+            "explode": false,
+            "in": "query",
+            "name": "groupKey",
+            "schema": {
+              "description": "按分组过滤",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MagpieBindingsListOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "列出用户 Magpie Key 绑定（管理员）",
+        "tags": [
+          "apps",
+          "magpie"
+        ],
+        "x-hive-audience": "admin",
+        "x-hive-destructive": false,
+        "x-hive-name": "hive magpie bindings list"
+      }
+    },
+    "/api/apps/magpie/bindings/{accountId}": {
+      "put": {
+        "description": "修改绑定用户的分组和/或余额额度；分组变更时会调用 Magpie 更新该 Key 的并发，余额变更调用 limit-key 修改 total cost 上限。",
+        "operationId": "apps-magpie-bindings-update",
+        "parameters": [
+          {
+            "description": "账号 id",
+            "in": "path",
+            "name": "accountId",
+            "required": true,
+            "schema": {
+              "description": "账号 id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MagpieBindingUpdateInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MagpieBindingOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Gateway"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "调整用户 Magpie Key（管理员）",
+        "tags": [
+          "apps",
+          "magpie"
+        ],
+        "x-hive-audience": "admin",
+        "x-hive-destructive": true,
+        "x-hive-name": "hive magpie bindings update"
+      }
+    },
+    "/api/apps/magpie/groups": {
+      "get": {
+        "description": "返回分组默认余额额度（分）、并发与成员数。",
+        "operationId": "apps-magpie-groups-list",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MagpieGroupListOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "列出 Magpie 用户分组（管理员）",
+        "tags": [
+          "apps",
+          "magpie"
+        ],
+        "x-hive-audience": "admin",
+        "x-hive-destructive": false,
+        "x-hive-name": "hive magpie groups list"
+      }
+    },
+    "/api/apps/magpie/groups/{key}": {
+      "put": {
+        "description": "更新分组名称、默认余额额度与并发；传入 concurrency 时逐一对组内用户 Key 调用 Magpie concurrency-key 批量下发并返回结果。",
+        "operationId": "apps-magpie-groups-update",
+        "parameters": [
+          {
+            "description": "分组标识",
+            "in": "path",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "description": "分组标识",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MagpieGroupUpdateInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MagpieGroupUpdateOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Gateway"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "修改 Magpie 分组（管理员）",
+        "tags": [
+          "apps",
+          "magpie"
+        ],
+        "x-hive-audience": "admin",
+        "x-hive-destructive": true,
+        "x-hive-name": "hive magpie groups update"
+      }
+    },
+    "/api/apps/magpie/services": {
+      "get": {
+        "description": "返回已配置的 Magpie 实例列表；Web Key 只返回是否配置与掩码，绝不返回明文。",
+        "operationId": "apps-magpie-services-list",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MagpieServiceListOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "列出 Magpie 服务（管理员）",
+        "tags": [
+          "apps",
+          "magpie"
+        ],
+        "x-hive-audience": "admin",
+        "x-hive-destructive": false,
+        "x-hive-name": "hive magpie services list"
+      },
+      "post": {
+        "description": "保存 baseUrl + Magpie Web Key（AES-256-GCM 加密入库，AAD 绑定服务 id）；首个服务自动设为默认。",
+        "operationId": "apps-magpie-services-create",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MagpieServiceCreateInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MagpieServiceOutputBody"
+                }
+              }
+            },
+            "description": "Created",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "新增 Magpie 服务（管理员）",
+        "tags": [
+          "apps",
+          "magpie"
+        ],
+        "x-hive-audience": "admin",
+        "x-hive-destructive": true,
+        "x-hive-name": "hive magpie services create"
+      }
+    },
+    "/api/apps/magpie/services/{id}": {
+      "delete": {
+        "description": "仅当服务没有绑定的用户 Key 时可删除；删除后默认标记随之清除。",
+        "operationId": "apps-magpie-services-delete",
+        "parameters": [
+          {
+            "description": "Magpie 服务 id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "Magpie 服务 id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MagpieServiceDeleteOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "删除 Magpie 服务（管理员）",
+        "tags": [
+          "apps",
+          "magpie"
+        ],
+        "x-hive-audience": "admin",
+        "x-hive-destructive": true,
+        "x-hive-name": "hive magpie services delete"
+      },
+      "put": {
+        "description": "局部更新名称、Web Key、启用状态与默认标记；已有用户 Key 绑定时禁止修改 Base URL。",
+        "operationId": "apps-magpie-services-update",
+        "parameters": [
+          {
+            "description": "Magpie 服务 id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "Magpie 服务 id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MagpieServiceUpdateInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MagpieServiceOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "修改 Magpie 服务（管理员）",
+        "tags": [
+          "apps",
+          "magpie"
+        ],
+        "x-hive-audience": "admin",
+        "x-hive-destructive": true,
+        "x-hive-name": "hive magpie services update"
+      }
+    },
+    "/api/apps/magpie/services/{id}/test": {
+      "post": {
+        "description": "使用保存的 Web Key 登录 Magpie Web API 并列出网关 Key，验证地址与 Web Key 可用。",
+        "operationId": "apps-magpie-services-test",
+        "parameters": [
+          {
+            "description": "Magpie 服务 id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "Magpie 服务 id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MagpieServiceTestOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Gateway"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "测试 Magpie 服务连通性（管理员）",
+        "tags": [
+          "apps",
+          "magpie"
+        ],
+        "x-hive-audience": "admin",
+        "x-hive-destructive": false,
+        "x-hive-name": "hive magpie services test"
       }
     },
     "/api/apps/skills/activity": {
@@ -17440,6 +19513,429 @@
         "x-hive-audience": "user",
         "x-hive-destructive": false,
         "x-hive-name": "hive capabilities catalog"
+      }
+    },
+    "/api/chat/auth/login": {
+      "post": {
+        "description": "验证 Hive 用户名/密码并签发仅可用于 /api/chat/* 的 Bearer 会话令牌；不建立 Hive cookie 会话。",
+        "operationId": "chat-auth-login",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChatAuthLoginInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatAuthLoginOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Chat 站点登录（Hive 账号）",
+        "tags": [
+          "chat",
+          "auth"
+        ],
+        "x-hive-audience": "browser",
+        "x-hive-destructive": false,
+        "x-hive-reason": "chat.fde2e.com 浏览器站点的登录令牌与本人专属 Key 下发面，只能由浏览器站点会话使用；CLI 登录走 hive auth login"
+      }
+    },
+    "/api/chat/auth/logout": {
+      "post": {
+        "description": "吊销当前 chat Bearer 会话令牌；幂等。",
+        "operationId": "chat-auth-logout",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatAuthLogoutOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Chat 退出登录",
+        "tags": [
+          "chat",
+          "auth"
+        ],
+        "x-hive-audience": "browser",
+        "x-hive-destructive": false,
+        "x-hive-reason": "chat.fde2e.com 浏览器站点的登录令牌与本人专属 Key 下发面，只能由浏览器站点会话使用；CLI 登录走 hive auth login"
+      }
+    },
+    "/api/chat/auth/me": {
+      "get": {
+        "description": "用 Bearer chat 令牌返回当前登录账号信息。",
+        "operationId": "chat-auth-me",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatAuthMeOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Chat 当前登录账号",
+        "tags": [
+          "chat",
+          "auth"
+        ],
+        "x-hive-audience": "browser",
+        "x-hive-destructive": false,
+        "x-hive-reason": "chat.fde2e.com 浏览器站点的登录令牌与本人专属 Key 下发面，只能由浏览器站点会话使用；CLI 登录走 hive auth login"
+      }
+    },
+    "/api/chat/config": {
+      "get": {
+        "description": "返回 chat 运行时模型/提示词配置与当前登录者的专属 Key 状态（仅掩码）；Key 明文由 POST /api/chat/key/ensure 在首次使用时绑定并返回。",
+        "operationId": "chat-runtime-config",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatConfigOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Gateway"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Chat 运行时配置（登录者）",
+        "tags": [
+          "chat"
+        ],
+        "x-hive-audience": "browser",
+        "x-hive-destructive": false,
+        "x-hive-reason": "chat.fde2e.com 匿名公共配置面只供浏览器静态站点读取，CLI 管理员使用 hive chat config 管理配置"
+      }
+    },
+    "/api/chat/key/ensure": {
+      "post": {
+        "description": "若当前登录者尚未绑定 Magpie Key，则以 Hive 默认 Magpie 服务（fde2e.aiweb.xin）创建专属 Key 并保存加密凭据；幂等。响应返回该登录者本人的唯一 Key 明文（仅此接口）。",
+        "operationId": "chat-key-ensure",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatKeyEnsureOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Gateway"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "获取/首次创建登录者的专属 Magpie Key",
+        "tags": [
+          "chat"
+        ],
+        "x-hive-audience": "browser",
+        "x-hive-destructive": false,
+        "x-hive-reason": "chat.fde2e.com 浏览器站点的登录令牌与本人专属 Key 下发面，只能由浏览器站点会话使用；CLI 登录走 hive auth login"
       }
     },
     "/api/cli/token": {

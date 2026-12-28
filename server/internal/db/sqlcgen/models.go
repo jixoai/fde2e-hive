@@ -16,6 +16,16 @@ type CapabilityGroup struct {
 	SortOrder int32  `json:"sort_order"`
 }
 
+type MagpieGroup struct {
+	Key                 string             `json:"key"`
+	Name                string             `json:"name"`
+	DefaultBalanceCents int32              `json:"default_balance_cents"`
+	Concurrency         int32              `json:"concurrency"`
+	SortOrder           int32              `json:"sort_order"`
+	CreatedAt           pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt           pgtype.Timestamptz `json:"updated_at"`
+}
+
 type Setting struct {
 	Key       string             `json:"key"`
 	Value     json.RawMessage    `json:"value"`

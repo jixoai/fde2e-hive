@@ -178,8 +178,6 @@ export type AuthSettings = {
 export type ChatAppConfig = {
   enabled: boolean;
   baseUrl: string;
-  apiKeyConfigured: boolean;
-  apiKeyMask: string;
   model: string;
   models: string[];
   systemPrompt: string;
@@ -190,10 +188,6 @@ export type ChatAppConfig = {
 export type ChatAppConfigInput = {
   enabled: boolean;
   baseUrl: string;
-  /** 留空＝保持已保存 Key 不变 */
-  apiKey?: string;
-  /** true＝清除已保存 Key（与 apiKey 互斥） */
-  clearApiKey?: boolean;
   model: string;
   models?: string[];
   systemPrompt?: string;
@@ -207,6 +201,111 @@ export type ChatGatewayTestResult = {
   models: ChatGatewayModel[];
   count: number;
   latencyMs: number;
+};
+
+// —— Hive Magpie 服务管理（/apps/magpie）——
+export type MagpieService = {
+  id: string;
+  slug: string;
+  name: string;
+  baseUrl: string;
+  enabled: boolean;
+  isDefault: boolean;
+  webKeyConfigured: boolean;
+  webKeyMask: string;
+  userKeyCount: number;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type MagpieServiceCreateInput = {
+  slug: string;
+  name: string;
+  baseUrl: string;
+  webKey: string;
+  enabled?: boolean;
+  isDefault?: boolean;
+};
+
+export type MagpieServiceUpdateInput = {
+  name?: string;
+  baseUrl?: string;
+  webKey?: string;
+  clearWebKey?: boolean;
+  enabled?: boolean;
+  isDefault?: boolean;
+};
+
+export type MagpieServiceTestResult = {
+  ok: boolean;
+  baseUrl: string;
+  keyCount: number;
+  latencyMs: number;
+};
+
+export type MagpieGroup = {
+  key: string;
+  name: string;
+  defaultBalanceCents: number;
+  concurrency: number;
+  sortOrder: number;
+  memberCount: number;
+  updatedAt: string;
+};
+
+export type MagpieGroupApplyFailure = {
+  accountId: string;
+  username: string;
+  error: string;
+};
+
+export type MagpieGroupApplyResult = {
+  total: number;
+  succeeded: number;
+  failed: MagpieGroupApplyFailure[];
+};
+
+export type MagpieGroupUpdateResult = {
+  group: MagpieGroup;
+  apply?: MagpieGroupApplyResult | null;
+};
+
+export type MagpieBinding = {
+  accountId: string;
+  username: string;
+  displayName: string;
+  serviceId: string;
+  serviceSlug: string;
+  serviceName: string;
+  baseUrl: string;
+  magpieKeyId: string;
+  magpieKeyName: string;
+  magpieKeyMasked: string;
+  groupKey: string;
+  groupName: string;
+  concurrency: number;
+  balanceCents: number;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type MagpieAccountOption = {
+  id: string;
+  username: string;
+  displayName: string;
+  role: string;
+  status: string;
+  bound: boolean;
+  groupKey?: string;
+  balanceCents?: number;
+};
+
+export type MagpieGrantResult = {
+  mode: string;
+  amountCents: number;
+  total: number;
+  succeeded: number;
+  failed: Array<{ accountId: string; username: string; error: string }>;
 };
 
 export type CreateAccountResponse = {
@@ -1311,6 +1410,78 @@ export const api = {
 
   testChatGateway: (input: { baseUrl?: string; apiKey?: string }) =>
     apiFetch<ChatGatewayTestResult>("/api/apps/chat/test", {
+      method: "POST",
+      body: JSON.stringify(input),
+    }),
+
+  // —— Hive Magpie 服务管理 ——
+  magpieServices: () =>
+    apiFetch<{ items: MagpieService[] }>("/api/apps/magpie/services"),
+
+  createMagpieService: (input: MagpieServiceCreateInput) =>
+    apiFetch<{ service: MagpieService }>("/api/apps/magpie/services", {
+      method: "POST",
+      body: JSON.stringify(input),
+    }),
+
+  updateMagpieService: (id: string, input: MagpieServiceUpdateInput) =>
+    apiFetch<{ service: MagpieService }>(
+      `/api/apps/magpie/services/${encodeURIComponent(id)}`,
+      { method: "PUT", body: JSON.stringify(input) },
+    ),
+
+  deleteMagpieService: (id: string) =>
+    apiFetch<{ ok: boolean }>(`/api/apps/magpie/services/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    }),
+
+  testMagpieService: (id: string) =>
+    apiFetch<MagpieServiceTestResult>(
+      `/api/apps/magpie/services/${encodeURIComponent(id)}/test`,
+      { method: "POST", body: JSON.stringify({}) },
+    ),
+
+  magpieGroups: () =>
+    apiFetch<{ items: MagpieGroup[] }>("/api/apps/magpie/groups"),
+
+  updateMagpieGroup: (
+    key: string,
+    input: { name?: string; defaultBalanceCents?: number; concurrency?: number },
+  ) =>
+    apiFetch<MagpieGroupUpdateResult>(`/api/apps/magpie/groups/${encodeURIComponent(key)}`, {
+      method: "PUT",
+      body: JSON.stringify(input),
+    }),
+
+  magpieBindings: (query?: { q?: string; groupKey?: string }) => {
+    const params = new URLSearchParams();
+    if (query?.q) params.set("q", query.q);
+    if (query?.groupKey) params.set("groupKey", query.groupKey);
+    const suffix = params.toString();
+    return apiFetch<{ items: MagpieBinding[] }>(
+      `/api/apps/magpie/bindings${suffix ? `?${suffix}` : ""}`,
+    );
+  },
+
+  updateMagpieBinding: (
+    accountId: string,
+    input: { groupKey?: string; balanceCents?: number },
+  ) =>
+    apiFetch<{ binding: MagpieBinding }>(
+      `/api/apps/magpie/bindings/${encodeURIComponent(accountId)}`,
+      { method: "PUT", body: JSON.stringify(input) },
+    ),
+
+  magpieAccounts: () =>
+    apiFetch<{ items: MagpieAccountOption[] }>("/api/apps/magpie/accounts"),
+
+  grantMagpieBalances: (input: {
+    groupKey?: string;
+    accountIds?: string[];
+    amountCents: number;
+    mode: "add" | "set";
+  }) =>
+    apiFetch<MagpieGrantResult>("/api/apps/magpie/balances/grant", {
       method: "POST",
       body: JSON.stringify(input),
     }),

@@ -1,4 +1,4 @@
-// FDE2E Hive web —— Chat 应用管理页单测（五态 / 掩码 / 保存载荷 / 清除 Key / 连通性测试）
+// FDE2E Hive web —— Chat 应用管理页单测（五态 / 无共享 Key / 保存载荷 / 临时 Key 测试连接）
 //
 // 页面用 `useBlocker` 做脏态离开确认 → 必须以 data router（createMemoryRouter）挂载。
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -19,8 +19,6 @@ function json(body: unknown, status = 200): Response {
 const BASE_CONFIG: ChatAppConfig = {
   enabled: false,
   baseUrl: "https://fde2e.aiweb.xin",
-  apiKeyConfigured: true,
-  apiKeyMask: "••••••••",
   model: "auto/deepseek-v4.1-flash",
   models: ["auto/deepseek-v4.1-flash"],
   systemPrompt: "",
@@ -58,7 +56,7 @@ function calledRequests() {
   }));
 }
 
-function mountConfig(initial: ChatAppConfig = BASE_CONFIG, putResponse?: Partial<ChatAppConfig>) {
+function mountConfig(initial: ChatAppConfig = BASE_CONFIG) {
   let current = initial;
   fetchMock.mockImplementation((input, init) => {
     const url = String(input);
@@ -73,14 +71,11 @@ function mountConfig(initial: ChatAppConfig = BASE_CONFIG, putResponse?: Partial
       >;
       current = {
         ...current,
-        ...putResponse,
         enabled: Boolean(body.enabled),
         baseUrl: String(body.baseUrl ?? current.baseUrl),
         model: String(body.model ?? current.model),
         models: Array.isArray(body.models) ? (body.models as string[]) : current.models,
         systemPrompt: String(body.systemPrompt ?? current.systemPrompt),
-        apiKeyConfigured:
-          body.clearApiKey === true ? false : body.apiKey ? true : current.apiKeyConfigured,
         updatedBy: "admin",
       };
       return Promise.resolve(json(current));
@@ -110,7 +105,7 @@ afterEach(() => {
 });
 
 describe("ChatApp", () => {
-  it("渲染已加载配置与掩码，无改动时保存键禁用", async () => {
+  it("渲染已加载配置，页面不再有共享 API Key 字段，无改动时保存键禁用", async () => {
     mountConfig();
     renderPage();
 
@@ -118,22 +113,20 @@ describe("ChatApp", () => {
     expect((screen.getByLabelText("默认模型") as HTMLInputElement).value).toBe(
       "auto/deepseek-v4.1-flash",
     );
-    expect(screen.getByText(/当前状态：已配置/)).toBeInTheDocument();
-    expect(screen.getByText(/（••••••••）/)).toBeInTheDocument();
+    expect(screen.getByText(/Key 按登录用户下发/)).toBeInTheDocument();
+    expect(screen.queryByLabelText("API Key")).toBeNull();
+    expect(screen.queryByDisplayValue("sk-")).toBeNull();
     expect((screen.getByRole("button", { name: "保存修改" }) as HTMLButtonElement).disabled).toBe(
       true,
     );
-    expect(screen.queryByDisplayValue("sk-")).toBeNull();
   });
 
-  it("启用并填写新 Key 保存 → PUT 载荷正确且界面不回显明文", async () => {
-    const secret = "sk-chat-super-secret-key-0001";
+  it("启用并修改提示词保存 → PUT 载荷不含 apiKey", async () => {
     mountConfig();
     renderPage();
 
     await screen.findByDisplayValue("https://fde2e.aiweb.xin");
     fireEvent.click(screen.getByRole("switch", { name: "启用公开聊天配置" }));
-    fireEvent.change(screen.getByLabelText("API Key"), { target: { value: secret } });
     fireEvent.change(screen.getByLabelText("附加系统提示词"), {
       target: { value: "你是 fde2e 助手" },
     });
@@ -149,58 +142,40 @@ describe("ChatApp", () => {
       expect(put?.body).toEqual({
         enabled: true,
         baseUrl: "https://fde2e.aiweb.xin",
-        apiKey: secret,
         model: "auto/deepseek-v4.1-flash",
         models: ["auto/deepseek-v4.1-flash"],
         systemPrompt: "你是 fde2e 助手",
       });
+      expect(put?.body).not.toHaveProperty("apiKey");
+      expect(put?.body).not.toHaveProperty("clearApiKey");
     });
 
     await waitFor(() => expect(screen.getByText("所有修改已保存")).toBeInTheDocument());
-    expect(document.body.textContent ?? "").not.toContain(secret);
-    expect((screen.getByLabelText("API Key") as HTMLInputElement).value).toBe("");
   });
 
-  it("清除已保存的 Key → PUT clearApiKey=true 且不带 apiKey", async () => {
-    mountConfig();
-    renderPage();
-
-    await screen.findByDisplayValue("https://fde2e.aiweb.xin");
-    fireEvent.click(screen.getByRole("button", { name: "清除已保存的 Key" }));
-    const save = screen.getByRole("button", { name: "保存修改" }) as HTMLButtonElement;
-    await waitFor(() => expect(save.disabled).toBe(false));
-    fireEvent.click(save);
-
-    await waitFor(() => {
-      const put = calledRequests().find((item) => item.method === "PUT");
-      expect(put?.body).toMatchObject({ enabled: false, clearApiKey: true });
-      expect(put?.body).not.toHaveProperty("apiKey");
-    });
-  });
-
-  it("未配置 Key 时启用被拦截并就地提示", async () => {
-    mountConfig({ ...BASE_CONFIG, apiKeyConfigured: false, apiKeyMask: "" });
-    renderPage();
-
-    await screen.findByDisplayValue("https://fde2e.aiweb.xin");
-    fireEvent.click(screen.getByRole("switch", { name: "启用公开聊天配置" }));
-
-    expect(await screen.findByText("启用前需要填写 API Key（或保留已保存的 Key）")).toBeInTheDocument();
-    expect((screen.getByRole("button", { name: "保存修改" }) as HTMLButtonElement).disabled).toBe(
-      true,
-    );
-  });
-
-  it("测试连接展示模型并可填入可选模型后保存", async () => {
+  it("测试连接必须填写临时 Key 并使用它探测网关", async () => {
     mountConfig();
     renderPage();
 
     await screen.findByDisplayValue("https://fde2e.aiweb.xin");
     fireEvent.click(screen.getByRole("button", { name: "测试连接并获取模型" }));
+    await waitFor(() => {
+      expect(calledRequests().find((item) => item.url === "/api/apps/chat/test")).toBeUndefined();
+    });
+
+    fireEvent.change(screen.getByLabelText("测试用 API Key"), {
+      target: { value: "sk-temp-probe-key-0001" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "测试连接并获取模型" }));
 
     expect(await screen.findByText(/连接成功：2 个可用模型（42 ms）/)).toBeInTheDocument();
     const testReq = calledRequests().find((item) => item.url === "/api/apps/chat/test");
-    expect(testReq?.body).toEqual({ baseUrl: "https://fde2e.aiweb.xin" });
+    expect(testReq?.body).toEqual({
+      baseUrl: "https://fde2e.aiweb.xin",
+      apiKey: "sk-temp-probe-key-0001",
+    });
+    // The temporary probe key is never persisted into a PUT payload.
+    expect(calledRequests().some((item) => item.method === "PUT")).toBe(false);
 
     fireEvent.click(screen.getByRole("button", { name: "填入可选模型" }));
     const textarea = screen.getByLabelText("可选模型列表") as HTMLTextAreaElement;
@@ -215,6 +190,7 @@ describe("ChatApp", () => {
       expect(put?.body).toMatchObject({
         models: ["auto/deepseek-v4.1-flash", "openai/gpt-5"],
       });
+      expect(put?.body).not.toHaveProperty("apiKey");
     });
   });
 

@@ -29,6 +29,7 @@ describe("visibleNavGroups：应用能力可见性", () => {
       "模型管理",
       "Token API",
       "Chat 应用",
+      "Magpie 服务",
     ]);
     expect(itemTitles(groups, "业务")).toEqual(["联系线索"]);
   });

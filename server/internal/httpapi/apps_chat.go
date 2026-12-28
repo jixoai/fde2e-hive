@@ -14,7 +14,6 @@ package httpapi
 
 import (
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"io"
@@ -34,14 +33,11 @@ import (
 	"github.com/jixoai/fde2e-hive/server/internal/audit"
 	"github.com/jixoai/fde2e-hive/server/internal/db"
 	"github.com/jixoai/fde2e-hive/server/internal/db/sqlcgen"
-	"github.com/jixoai/fde2e-hive/server/internal/endpointcrypto"
 	"github.com/jixoai/fde2e-hive/server/internal/netguard"
 )
 
 const (
 	chatSettingKey   = "chat.app_config"
-	chatAppAAD       = "chat-app/config"
-	chatSecretMask   = "••••••••"
 	chatDefaultBase  = "https://fde2e.aiweb.xin"
 	chatDefaultModel = "auto/deepseek-v4.1-flash"
 
@@ -66,11 +62,10 @@ var chatDefaultOrigins = []string{
 var chatModelPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$`)
 
 // chatStoredConfig is the JSON document kept in settings.value under
-// chatSettingKey. APIKeySealed is base64(AES-256-GCM(apiKey)) with chatAppAAD.
+// chatSettingKey (runtime model/prompt settings; no API key).
 type chatStoredConfig struct {
 	Enabled      bool     `json:"enabled"`
 	BaseURL      string   `json:"baseUrl"`
-	APIKeySealed string   `json:"apiKeySealed,omitempty"`
 	Model        string   `json:"model"`
 	Models       []string `json:"models"`
 	SystemPrompt string   `json:"systemPrompt"`
@@ -118,40 +113,6 @@ func (a *api) chatLoadStored(ctx context.Context) (chatStoredConfig, *time.Time,
 	}
 	updatedAt := row.UpdatedAt.Time
 	return cfg, &updatedAt, nil
-}
-
-// chatSealAPIKey encrypts the plaintext key bound to the chat config AAD.
-func (a *api) chatSealAPIKey(plain string) (string, *apierr.Error) {
-	key, err := endpointcrypto.DeriveKey(a.cfg.AuthSecret)
-	if err != nil {
-		a.logger.Error("chat: derive config key failed", "error", err)
-		return "", apierr.New(http.StatusServiceUnavailable, apierr.CodeUnavailable,
-			"服务端未配置配置加密密钥，无法保存 API Key").WithAction("请联系管理员配置 AUTH_SECRET")
-	}
-	sealed, err := endpointcrypto.Encrypt(key, []byte(plain), []byte(chatAppAAD))
-	if err != nil {
-		a.logger.Error("chat: encrypt api key failed", "error", err)
-		return "", apierr.New(http.StatusInternalServerError, apierr.CodeInternal, "API Key 加密失败")
-	}
-	return base64.StdEncoding.EncodeToString(sealed), nil
-}
-
-// chatOpenAPIKey decrypts a stored key. Callers must never log or return the
-// error detail with the key material.
-func (a *api) chatOpenAPIKey(sealed string) (string, error) {
-	raw, err := base64.StdEncoding.DecodeString(sealed)
-	if err != nil {
-		return "", err
-	}
-	key, err := endpointcrypto.DeriveKey(a.cfg.AuthSecret)
-	if err != nil {
-		return "", err
-	}
-	plain, err := endpointcrypto.Decrypt(key, raw, []byte(chatAppAAD))
-	if err != nil {
-		return "", err
-	}
-	return string(plain), nil
 }
 
 // ---------------------------------------------------------------------------
@@ -242,15 +203,13 @@ func truncateForMessage(value string, max int) string {
 // ---------------------------------------------------------------------------
 
 type chatConfigDTO struct {
-	Enabled          bool       `json:"enabled" doc:"是否向 chat 前端下发配置"`
-	BaseURL          string     `json:"baseUrl" doc:"网关地址（Anthropic 兼容）"`
-	APIKeyConfigured bool       `json:"apiKeyConfigured" doc:"是否已保存 API Key"`
-	APIKeyMask       string     `json:"apiKeyMask" doc:"API Key 掩码（未配置为空串）"`
-	Model            string     `json:"model" doc:"默认模型"`
-	Models           []string   `json:"models" doc:"可选模型列表（空＝使用网关 /v1/models 全集）"`
-	SystemPrompt     string     `json:"systemPrompt" doc:"附加系统提示词"`
-	UpdatedAt        *time.Time `json:"updatedAt" doc:"最近一次保存时间（未保存为 null）"`
-	UpdatedBy        string     `json:"updatedBy" doc:"最近一次保存人用户名"`
+	Enabled      bool       `json:"enabled" doc:"是否启用 chat 站点运行时配置"`
+	BaseURL      string     `json:"baseUrl" doc:"默认网关地址（未绑定时回退）"`
+	Model        string     `json:"model" doc:"默认模型"`
+	Models       []string   `json:"models" doc:"可选模型列表（空＝使用网关 /v1/models 全集）"`
+	SystemPrompt string     `json:"systemPrompt" doc:"附加系统提示词"`
+	UpdatedAt    *time.Time `json:"updatedAt" doc:"最近一次保存时间（未保存为 null）"`
+	UpdatedBy    string     `json:"updatedBy" doc:"最近一次保存人用户名"`
 }
 
 type chatConfigGetOutput struct {
@@ -260,10 +219,8 @@ type chatConfigGetOutput struct {
 
 type chatConfigPutInput struct {
 	Body struct {
-		Enabled      bool     `json:"enabled" doc:"是否启用（启用时必须有 API Key）"`
-		BaseURL      string   `json:"baseUrl" doc:"网关地址（https；仅本机回环允许 http）"`
-		APIKey       string   `json:"apiKey,omitempty" doc:"新 API Key；留空表示保持现有 Key 不变"`
-		ClearAPIKey  bool     `json:"clearApiKey,omitempty" doc:"true＝清除已保存的 API Key"`
+		Enabled      bool     `json:"enabled" doc:"是否启用"`
+		BaseURL      string   `json:"baseUrl" doc:"默认网关地址（https；仅本机回环允许 http）"`
 		Model        string   `json:"model" doc:"默认模型"`
 		Models       []string `json:"models,omitempty" doc:"可选模型列表（空＝使用网关 /v1/models 全集）"`
 		SystemPrompt string   `json:"systemPrompt,omitempty" doc:"附加系统提示词（上限 8000 字）"`
@@ -283,7 +240,7 @@ type chatModelOption struct {
 type chatTestInput struct {
 	Body struct {
 		BaseURL string `json:"baseUrl,omitempty" doc:"待测试的网关地址；留空使用已保存配置"`
-		APIKey  string `json:"apiKey,omitempty" doc:"待测试的 API Key；留空使用已保存 Key"`
+		APIKey  string `json:"apiKey,omitempty" doc:"待测试的网关 API Key（管理员提供，必填）"`
 	}
 }
 
@@ -304,7 +261,7 @@ func registerChatAppOperations(humaAPI huma.API, a *api) {
 		Method:      http.MethodGet,
 		Path:        "/api/apps/chat/config",
 		Summary:     "读取 Chat 应用配置（管理员）",
-		Description: "返回 chat 前端运行时配置；API Key 只回显掩码，绝不返回明文。",
+		Description: "返回 chat 前端运行时配置（不含任何 API Key）；用户专属 Key 由 /api/chat/* 登录接口下发。",
 		Tags:        []string{"apps", "chat"},
 		Middlewares: noStore,
 		Errors:      []int{401, 403, 500, 503},
@@ -315,7 +272,7 @@ func registerChatAppOperations(humaAPI huma.API, a *api) {
 		Method:      http.MethodPut,
 		Path:        "/api/apps/chat/config",
 		Summary:     "保存 Chat 应用配置（管理员）",
-		Description: "整体保存配置；apiKey 留空保持现有 Key，clearApiKey=true 清除。启用时必须已配置 Key。写入与审计同事务，审计不含 Key。",
+		Description: "整体保存 chat 站点运行时配置（网关地址、模型、提示词）；写入与审计同事务。",
 		Tags:        []string{"apps", "chat"},
 		Middlewares: noStore,
 		Errors:      []int{400, 401, 403, 500, 503},
@@ -326,7 +283,7 @@ func registerChatAppOperations(humaAPI huma.API, a *api) {
 		Method:      http.MethodPost,
 		Path:        "/api/apps/chat/test",
 		Summary:     "测试 Chat 网关连通性（管理员）",
-		Description: "使用请求里的 BaseURL/API Key（留空回落到已保存配置）请求网关 /v1/models，返回可用模型列表。",
+		Description: "使用请求里的 BaseURL/API Key 请求网关 /v1/models，返回可用模型列表；BaseURL 留空回落到已保存配置。",
 		Tags:        []string{"apps", "chat"},
 		Middlewares: noStore,
 		Errors:      []int{400, 401, 403, 500, 502, 503},
@@ -334,21 +291,14 @@ func registerChatAppOperations(humaAPI huma.API, a *api) {
 }
 
 func (a *api) chatConfigResponse(cfg chatStoredConfig, updatedAt *time.Time) chatConfigDTO {
-	configured := cfg.APIKeySealed != ""
-	mask := ""
-	if configured {
-		mask = chatSecretMask
-	}
 	return chatConfigDTO{
-		Enabled:          cfg.Enabled,
-		BaseURL:          cfg.BaseURL,
-		APIKeyConfigured: configured,
-		APIKeyMask:       mask,
-		Model:            cfg.Model,
-		Models:           cfg.Models,
-		SystemPrompt:     cfg.SystemPrompt,
-		UpdatedAt:        updatedAt,
-		UpdatedBy:        cfg.UpdatedBy,
+		Enabled:      cfg.Enabled,
+		BaseURL:      cfg.BaseURL,
+		Model:        cfg.Model,
+		Models:       cfg.Models,
+		SystemPrompt: cfg.SystemPrompt,
+		UpdatedAt:    updatedAt,
+		UpdatedBy:    cfg.UpdatedBy,
 	}
 }
 
@@ -387,42 +337,10 @@ func (a *api) putChatConfig(ctx context.Context, in *chatConfigPutInput) (*chatC
 	if utf8.RuneCountInString(in.Body.SystemPrompt) > chatSystemPromptMaxRun {
 		return nil, chatValidationError("系统提示词过长（上限 8000 字）", "body.systemPrompt")
 	}
-	apiKey, problem := chatNormalizeAPIKey(in.Body.APIKey)
-	if problem != "" {
-		return nil, chatValidationError(problem, "body.apiKey")
-	}
-	if apiKey != "" && in.Body.ClearAPIKey {
-		return nil, chatValidationError("apiKey 与 clearApiKey 不能同时提供", "body.apiKey")
-	}
-
-	existing, _, apiErr := a.chatLoadStored(ctx)
-	if apiErr != nil {
-		return nil, apiErr
-	}
-	sealed := existing.APIKeySealed
-	keyChanged := false
-	keyCleared := false
-	switch {
-	case in.Body.ClearAPIKey:
-		sealed = ""
-		keyChanged = true
-		keyCleared = true
-	case apiKey != "":
-		nextSealed, sealErr := a.chatSealAPIKey(apiKey)
-		if sealErr != nil {
-			return nil, sealErr
-		}
-		sealed = nextSealed
-		keyChanged = true
-	}
-	if in.Body.Enabled && sealed == "" {
-		return nil, chatValidationError("启用前需要填写 API Key", "body.apiKey")
-	}
 
 	next := chatStoredConfig{
 		Enabled:      in.Body.Enabled,
 		BaseURL:      baseURL,
-		APIKeySealed: sealed,
 		Model:        model,
 		Models:       models,
 		SystemPrompt: in.Body.SystemPrompt,
@@ -462,9 +380,6 @@ func (a *api) putChatConfig(ctx context.Context, in *chatConfigPutInput) (*chatC
 				"model":            next.Model,
 				"modelsCount":      len(next.Models),
 				"systemPromptSize": utf8.RuneCountInString(next.SystemPrompt),
-				"apiKeyChanged":    keyChanged,
-				"apiKeyCleared":    keyCleared,
-				"apiKeyConfigured": next.APIKeySealed != "",
 			},
 		})
 	})
@@ -503,14 +418,9 @@ func (a *api) testChatConfig(ctx context.Context, in *chatTestInput) (*chatTestO
 	if problem != "" {
 		return nil, chatValidationError(problem, "body.baseUrl")
 	}
-	apiKey := strings.TrimSpace(in.Body.APIKey)
-	if apiKey == "" && stored.APIKeySealed != "" {
-		opened, openErr := a.chatOpenAPIKey(stored.APIKeySealed)
-		if openErr != nil {
-			a.logger.Error("chat: decrypt stored api key failed")
-			return nil, apierr.New(http.StatusInternalServerError, apierr.CodeInternal, "已保存的 API Key 无法解密，请重新填写")
-		}
-		apiKey = opened
+	apiKey, problem := chatNormalizeAPIKey(in.Body.APIKey)
+	if problem != "" {
+		return nil, chatValidationError(problem, "body.apiKey")
 	}
 	if apiKey == "" {
 		return nil, chatValidationError("请先填写 API Key", "body.apiKey")
@@ -626,17 +536,20 @@ func (a *api) chatProbeModels(ctx context.Context, baseURL, apiKey string) ([]ch
 type chatPublicConfigBody struct {
 	Enabled      bool     `json:"enabled"`
 	BaseURL      string   `json:"baseUrl,omitempty"`
-	APIKey       string   `json:"apiKey,omitempty"`
 	Model        string   `json:"model,omitempty"`
 	Models       []string `json:"models,omitempty"`
 	SystemPrompt string   `json:"systemPrompt,omitempty"`
 }
 
-func (a *api) chatOrigins() []string {
-	if len(a.cfg.ChatClientOrigins) > 0 {
-		return a.cfg.ChatClientOrigins
+func chatOriginsFor(configured []string) []string {
+	if len(configured) > 0 {
+		return configured
 	}
 	return chatDefaultOrigins
+}
+
+func (a *api) chatOrigins() []string {
+	return chatOriginsFor(a.cfg.ChatClientOrigins)
 }
 
 func (a *api) chatOriginAllowed(origin string) bool {
@@ -690,20 +603,15 @@ func (a *api) chatPublicConfig(w http.ResponseWriter, r *http.Request) {
 		writeBody(http.StatusInternalServerError, chatPublicConfigBody{Enabled: false})
 		return
 	}
-	if !cfg.Enabled || cfg.APIKeySealed == "" {
+	if !cfg.Enabled {
 		writeBody(http.StatusOK, chatPublicConfigBody{Enabled: false})
 		return
 	}
-	apiKey, err := a.chatOpenAPIKey(cfg.APIKeySealed)
-	if err != nil {
-		a.logger.Error("chat: decrypt public config key failed")
-		writeBody(http.StatusInternalServerError, chatPublicConfigBody{Enabled: false})
-		return
-	}
+	// 绝不向匿名访客下发任何共享 API Key：登录后通过 /api/chat/config 获取
+	// 登录者本人的专属 Magpie Key。
 	writeBody(http.StatusOK, chatPublicConfigBody{
 		Enabled:      true,
 		BaseURL:      cfg.BaseURL,
-		APIKey:       apiKey,
 		Model:        cfg.Model,
 		Models:       cfg.Models,
 		SystemPrompt: cfg.SystemPrompt,

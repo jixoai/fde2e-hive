@@ -95,17 +95,28 @@ type Client struct {
 // New builds a client. An empty webKey yields a client whose Usage returns
 // ErrNotConfigured (the server still starts and reports a readable 503).
 func New(baseURL, webKey string) *Client {
+	return NewWithTransport(baseURL, webKey, nil)
+}
+
+// NewWithTransport builds a client whose outbound requests use transport
+// (nil keeps http.DefaultTransport). Hive passes the netguard transport for
+// operator-configured Magpie base URLs, while loopback tests keep the default.
+func NewWithTransport(baseURL, webKey string, transport http.RoundTripper) *Client {
 	base := strings.TrimRight(strings.TrimSpace(baseURL), "/")
 	if base == "" {
 		base = DefaultBaseURL
 	}
 	jar, _ := cookiejar.New(nil)
+	if transport == nil {
+		transport = http.DefaultTransport
+	}
 	return &Client{
 		baseURL: base,
 		webKey:  strings.TrimSpace(webKey),
 		http: &http.Client{
-			Jar:     jar,
-			Timeout: 25 * time.Second,
+			Jar:       jar,
+			Timeout:   25 * time.Second,
+			Transport: transport,
 		},
 		keys: map[string]keyCacheEntry{},
 	}

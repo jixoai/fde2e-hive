@@ -133,7 +133,7 @@ func (q *Queries) CountRecentEmailCodes(ctx context.Context, arg CountRecentEmai
 const countRecentLoginFailures = `-- name: CountRecentLoginFailures :one
 SELECT count(*)::int AS count
 FROM audit_events
-WHERE event_type = 'login.fail'
+WHERE event_type IN ('login.fail', 'chat.login.fail')
   AND actor_name = $1::text
   AND ip IS NOT DISTINCT FROM $2::text::inet
   AND created_at > now() - interval '15 minutes'
