@@ -108,6 +108,10 @@ var eventTypeLabels = map[string]string{
 	"register.invite":                   "邀请注册",
 	"register.internal":                 "管理员开号",
 	"login.ok":                          "登录成功",
+	"login.webauthn.ok":                 "通行密钥登录成功",
+	"webauthn.credential.add":           "添加通行密钥",
+	"webauthn.credential.rename":        "重命名通行密钥",
+	"webauthn.credential.remove":        "删除通行密钥",
 	"login.fail":                        "登录失败",
 	"login.rate_limited":                "登录限流",
 	"logout":                            "退出登录",
@@ -243,6 +247,12 @@ var reasonLabels = map[string]string{
 	"exhausted":                "已用尽",
 	"token_banned":             "令牌所属账号被禁用",
 	"token_not_allowed":        "该操作不支持 API 令牌",
+	"ceremony_invalid":         "通行密钥会话已失效",
+	"assertion_invalid":        "通行密钥验证失败",
+	"unknown_credential":       "未识别的通行密钥",
+	"credential_mismatch":      "通行密钥与账号不匹配",
+	"identifier_mismatch":      "登录标识与通行密钥不匹配",
+	"sign_count_rollback":      "通行密钥计数器回退（疑似克隆）",
 }
 
 // ReasonLabel returns the Chinese label for a known audit reason. Unknown

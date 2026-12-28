@@ -18,6 +18,7 @@ import (
 	"github.com/danielgtaylor/huma/v2/adapters/humachi"
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
+	"github.com/go-webauthn/webauthn/webauthn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/jixoai/fde2e-hive/server/internal/apierr"
@@ -108,6 +109,12 @@ type Config struct {
 	// OIDCRateLimits configures the protocol endpoint budgets (zero = defaults
 	// in oidc_ratelimit.go).
 	OIDCRateLimits OIDCRateLimitConfig
+
+	// WebAuthN configures the Relying Party for Passkeys. WebAuthNRPID empty
+	// disables the passkey endpoints (readable 503 E_UNAVAILABLE).
+	WebAuthNRPID        string
+	WebAuthNRPOrigins   []string
+	WebAuthNDisplayName string
 }
 
 // Server owns the net/http server and its handler graph.
@@ -155,6 +162,9 @@ type api struct {
 	// the protocol endpoint budgets (authorize/token/consent).
 	oidc         *oidc.Provider
 	oidcLimiters *oidcRateLimiters
+	// webauthn is the Relying Party for Passkeys (nil when WebAuthNRPID is
+	// empty; the endpoints then answer a readable 503 E_UNAVAILABLE).
+	webauthn *webauthn.WebAuthn
 
 	// Webmail write budgets are per account so one mailbox cannot exhaust the
 	// shared JMAP/upload worker pool (review P2).
@@ -236,6 +246,22 @@ func NewHandler(cfg Config, pool *pgxpool.Pool, logger *slog.Logger) http.Handle
 	a.mailAdminWriteLimiter, a.mailAdminResetLimiter = newMailAdminRateLimiters()
 	if cfg.OIDC != nil {
 		a.oidcLimiters = newOIDCRateLimiters(cfg.OIDCRateLimits)
+	}
+	if cfg.WebAuthNRPID != "" {
+		displayName := cfg.WebAuthNDisplayName
+		if displayName == "" {
+			displayName = "FDE2E Hive"
+		}
+		rp, rpErr := webauthn.New(&webauthn.Config{
+			RPID:          cfg.WebAuthNRPID,
+			RPDisplayName: displayName,
+			RPOrigins:     cfg.WebAuthNRPOrigins,
+		})
+		if rpErr != nil {
+			logger.Error("webauthn relying party configuration invalid; passkey endpoints disabled", "error", rpErr)
+		} else {
+			a.webauthn = rp
+		}
 	}
 	if webmailSvc != nil {
 		// 30 sends/min (burst 10) and 20 uploads/min (burst 10) per account.

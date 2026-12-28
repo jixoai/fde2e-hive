@@ -89,6 +89,17 @@ var cliOperations = map[string]cliOperation{
 	"auth-email-verify":          browser(reasonAuthBrowser),
 	"auth-password-email-start":  browser(reasonAuthBrowser),
 	"auth-password-email-verify": browser(reasonAuthBrowser),
+	// Passkey (WebAuthn) login and credential management are browser security
+	// surfaces: ceremonies are bound to the browser origin and the user's
+	// authenticator, and credential management is self-service from the
+	// account security page.
+	"auth-webauthn-login-begin":      browser("浏览器安全面：Passkey 登录 ceremony 必须由用户在浏览器中通过认证器完成，CLI 不得代持"),
+	"auth-webauthn-login-finish":     browser("浏览器安全面：Passkey 断言与挑战绑定浏览器源，CLI 不得代持网页登录态"),
+	"auth-webauthn-credentials-list": browser("浏览器安全面：账号安全页的 Passkey 凭据管理，CLI 不得读取网页凭据管理面"),
+	"auth-webauthn-register-begin":   browser("浏览器安全面：Passkey 注册 ceremony 需要浏览器认证器交互，CLI 无等价交互面"),
+	"auth-webauthn-register-finish":  browser("浏览器安全面：Passkey 注册证明绑定浏览器源与认证器，CLI 不得代签"),
+	"auth-webauthn-credential-rename": browser("浏览器安全面：账号安全页的 Passkey 凭据命名管理，CLI 不得改写网页凭据元数据"),
+	"auth-webauthn-credential-remove": browser("浏览器安全面：删除 Passkey 凭据属于账号安全页自服务操作，CLI 不得代为删除"),
 	"security-cli-token":         {Name: "hive auth login", Audience: cliAudiencePublic},
 
 	// dive: remote config sync (profiles / devices / long-poll)

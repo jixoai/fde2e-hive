@@ -16,6 +16,7 @@ import { useForm } from "react-hook-form";
 import { Link, useLocation, useNavigate } from "react-router";
 import { z } from "zod";
 
+import { PasskeyLoginButton } from "@/components/blocks/passkey-login-button";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import {
@@ -286,6 +287,9 @@ export function LoginForm({ className, ...props }: React.ComponentProps<"div">) 
               </Button>
             </div>
           )}
+          <div className="mt-4 border-t pt-4">
+            <PasskeyLoginButton onSuccess={finishLogin} onError={setServerError} />
+          </div>
         </CardContent>
       </Card>
     </div>

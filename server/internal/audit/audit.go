@@ -44,6 +44,14 @@ func Summary(eventType, reason string) string {
 	switch eventType {
 	case "login.ok":
 		return "登录成功"
+	case "login.webauthn.ok":
+		return "通行密钥登录成功"
+	case "webauthn.credential.add":
+		return "添加通行密钥"
+	case "webauthn.credential.rename":
+		return "重命名通行密钥"
+	case "webauthn.credential.remove":
+		return "删除通行密钥"
 	case "login.fail":
 		if label, ok := humanize.ReasonLabel(reason); ok {
 			return "登录失败：" + label

@@ -40,6 +40,10 @@ var publicAPIPaths = map[string]bool{
 	"/api/auth/email/verify":          true,
 	"/api/auth/password/email/start":  true,
 	"/api/auth/password/email/verify": true,
+	// Passkey login: both legs are anonymous by contract (one-time ceremony,
+	// uniform 401 on failure, signCount/ownership checks).
+	"/api/auth/webauthn/login/begin":  true,
+	"/api/auth/webauthn/login/finish": true,
 	// The marketing contact form is anonymous by contract (IP rate limited and
 	// validated; the admin surface behind it stays capability-gated).
 	"/api/contact": true,

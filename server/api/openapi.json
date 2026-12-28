@@ -9897,6 +9897,191 @@
         ],
         "type": "object"
       },
+      "WebAuthnCredentialDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "aaguid": {
+            "description": "认证器 AAGUID（16 字节 hex；无则省略）",
+            "type": "string"
+          },
+          "backupEligible": {
+            "description": "认证器声明凭据可备份/同步",
+            "type": "boolean"
+          },
+          "backupState": {
+            "description": "凭据当前是否已备份/同步",
+            "type": "boolean"
+          },
+          "createdAt": {
+            "description": "注册时间",
+            "format": "date-time",
+            "type": "string"
+          },
+          "credentialIdPrefix": {
+            "description": "credentialId 前缀（base64url，用于辨认）",
+            "type": "string"
+          },
+          "id": {
+            "description": "凭据记录 id（uuid）",
+            "type": "string"
+          },
+          "lastUsedAt": {
+            "description": "最近一次登录使用时间（从未使用则不返回）",
+            "format": "date-time",
+            "type": "string"
+          },
+          "name": {
+            "description": "用户可读名称",
+            "type": "string"
+          },
+          "transports": {
+            "description": "认证器登记的 transports（usb/nfc/ble/hybrid/internal）",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "createdAt",
+          "transports",
+          "backupEligible",
+          "backupState",
+          "credentialIdPrefix"
+        ],
+        "type": "object"
+      },
+      "WebauthnCeremonyResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "ceremonyId": {
+            "description": "一次性 ceremony id（仅本次响应出现）",
+            "type": "string"
+          },
+          "options": {
+            "description": "WebAuthn options（CredentialAssertion 或 CredentialCreation JSON）"
+          }
+        },
+        "required": [
+          "ceremonyId",
+          "options"
+        ],
+        "type": "object"
+      },
+      "WebauthnCredentialRemoveOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "ok": {
+            "description": "删除成功",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok"
+        ],
+        "type": "object"
+      },
+      "WebauthnCredentialRenameInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "description": "新名称（trim 后 1..64 字符）",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "WebauthnCredentialsResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "description": "当前账号的凭据列表（空数组，非 null）",
+            "items": {
+              "$ref": "#/components/schemas/WebAuthnCredentialDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "WebauthnLoginBeginInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "identifier": {
+            "description": "可选：用户名或邮箱；缺省走 discoverable（设备内选择通行密钥）",
+            "maxLength": 254,
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "WebauthnLoginFinishInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "ceremonyId": {
+            "description": "begin 返回的一次性 ceremony id",
+            "type": "string"
+          },
+          "credential": {
+            "description": "navigator.credentials.get() 的 JSON 序列化结果"
+          },
+          "identifier": {
+            "description": "可选：与 begin 相同的标识（仅审计用）",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ceremonyId",
+          "credential"
+        ],
+        "type": "object"
+      },
+      "WebauthnRegisterBeginInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "description": "可选：凭据名称（缺省为「通行密钥 N」）",
+            "maxLength": 64,
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "WebauthnRegisterFinishInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "ceremonyId": {
+            "description": "begin 返回的一次性 ceremony id",
+            "type": "string"
+          },
+          "credential": {
+            "description": "navigator.credentials.create() 的 JSON 序列化结果"
+          },
+          "name": {
+            "description": "可选：凭据名称（缺省沿用 begin 的建议名或「通行密钥 N」）",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ceremonyId",
+          "credential"
+        ],
+        "type": "object"
+      },
       "WebmailIdentitiesOutputBody": {
         "additionalProperties": false,
         "properties": {
@@ -19626,6 +19811,626 @@
         "x-hive-audience": "browser",
         "x-hive-destructive": false,
         "x-hive-reason": "浏览器安全面：登录/注册/改密/邮箱验证码必须由用户在网页交互完成，CLI 不得代持网页登录态"
+      }
+    },
+    "/api/auth/webauthn/credentials": {
+      "get": {
+        "description": "仅返回本人账号的凭据元数据（不含公钥）。",
+        "operationId": "auth-webauthn-credentials-list",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebauthnCredentialsResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "当前账号的 Passkey 凭据列表",
+        "tags": [
+          "auth",
+          "webauthn"
+        ],
+        "x-hive-audience": "browser",
+        "x-hive-destructive": false,
+        "x-hive-reason": "浏览器安全面：账号安全页的 Passkey 凭据管理，CLI 不得读取网页凭据管理面"
+      }
+    },
+    "/api/auth/webauthn/credentials/{id}": {
+      "delete": {
+        "description": "仅能删除本人凭据（非本人或不存在统一 404）；写 webauthn.credential.remove 审计。",
+        "operationId": "auth-webauthn-credential-remove",
+        "parameters": [
+          {
+            "description": "凭据记录 id（uuid）",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "凭据记录 id（uuid）",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebauthnCredentialRemoveOutputBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "删除 Passkey 凭据",
+        "tags": [
+          "auth",
+          "webauthn"
+        ],
+        "x-hive-audience": "browser",
+        "x-hive-destructive": false,
+        "x-hive-reason": "浏览器安全面：删除 Passkey 凭据属于账号安全页自服务操作，CLI 不得代为删除"
+      }
+    },
+    "/api/auth/webauthn/credentials/{id}/rename": {
+      "post": {
+        "description": "名称 trim 后 1..64 字符；非本人凭据统一 404；写 webauthn.credential.rename 审计。",
+        "operationId": "auth-webauthn-credential-rename",
+        "parameters": [
+          {
+            "description": "凭据记录 id（uuid）",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "凭据记录 id（uuid）",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WebauthnCredentialRenameInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebAuthnCredentialDTO"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "重命名 Passkey 凭据",
+        "tags": [
+          "auth",
+          "webauthn"
+        ],
+        "x-hive-audience": "browser",
+        "x-hive-destructive": false,
+        "x-hive-reason": "浏览器安全面：账号安全页的 Passkey 凭据命名管理，CLI 不得改写网页凭据元数据"
+      }
+    },
+    "/api/auth/webauthn/login/begin": {
+      "post": {
+        "description": "公开端点：返回一次性 ceremony 与 CredentialAssertion options。未知账号/无凭据也返回同形 discoverable 挑战，防枚举。",
+        "operationId": "auth-webauthn-login-begin",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WebauthnLoginBeginInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebauthnCeremonyResponse"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "description": "no-store",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "开始 Passkey 登录（challenge）",
+        "tags": [
+          "auth",
+          "webauthn"
+        ],
+        "x-hive-audience": "browser",
+        "x-hive-destructive": false,
+        "x-hive-reason": "浏览器安全面：Passkey 登录 ceremony 必须由用户在浏览器中通过认证器完成，CLI 不得代持"
+      }
+    },
+    "/api/auth/webauthn/login/finish": {
+      "post": {
+        "description": "校验断言、凭据归属与 signCount 不回退；成功时同事务写会话与 login.webauthn.ok 审计；失败统一 401 并写 login.fail。",
+        "operationId": "auth-webauthn-login-finish",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WebauthnLoginFinishInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LoginResponse"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Set-Cookie": {
+                "schema": {
+                  "description": "hive_session 会话 Cookie（HttpOnly; SameSite=Lax; Secure）",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "完成 Passkey 登录",
+        "tags": [
+          "auth",
+          "webauthn"
+        ],
+        "x-hive-audience": "browser",
+        "x-hive-destructive": false,
+        "x-hive-reason": "浏览器安全面：Passkey 断言与挑战绑定浏览器源，CLI 不得代持网页登录态"
+      }
+    },
+    "/api/auth/webauthn/register/begin": {
+      "post": {
+        "description": "需会话；返回一次性 ceremony 与 CredentialCreation options，已有凭据列入 exclusions。",
+        "operationId": "auth-webauthn-register-begin",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WebauthnRegisterBeginInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebauthnCeremonyResponse"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "description": "no-store",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "开始注册 Passkey（challenge）",
+        "tags": [
+          "auth",
+          "webauthn"
+        ],
+        "x-hive-audience": "browser",
+        "x-hive-destructive": false,
+        "x-hive-reason": "浏览器安全面：Passkey 注册 ceremony 需要浏览器认证器交互，CLI 无等价交互面"
+      }
+    },
+    "/api/auth/webauthn/register/finish": {
+      "post": {
+        "description": "校验证明与一次性 ceremony；凭据唯一冲突 409；凭据入库与 webauthn.credential.add 审计同事务。",
+        "operationId": "auth-webauthn-register-finish",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WebauthnRegisterFinishInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebAuthnCredentialDTO"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "完成注册 Passkey",
+        "tags": [
+          "auth",
+          "webauthn"
+        ],
+        "x-hive-audience": "browser",
+        "x-hive-destructive": false,
+        "x-hive-reason": "浏览器安全面：Passkey 注册证明绑定浏览器源与认证器，CLI 不得代签"
       }
     },
     "/api/capabilities/catalog": {

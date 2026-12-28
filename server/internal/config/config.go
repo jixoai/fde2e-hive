@@ -54,6 +54,10 @@ type Config struct {
 	Frps        Frps
 	Mail        Mail
 	OIDC        OIDC
+	// WebAuthN configures the Passkey relying party (WEBAUTHN_RP_ID /
+	// WEBAUTHN_RP_ORIGINS). Empty RPID defaults to the OIDC issuer host and
+	// the issuer origin.
+	WebAuthN WebAuthN
 	// Contact is the contact-hub configuration (form submissions, contact@
 	// notifications/forwarding). It is inert unless CONTACT_ENABLED=true and the
 	// mail control plane is configured.
@@ -74,6 +78,17 @@ type Config struct {
 type Magpie struct {
 	WebURL string
 	WebKey string
+}
+
+// WebAuthN is the Passkey relying-party configuration (WEBAUTHN_RP_ID /
+// WEBAUTHN_RP_ORIGINS / WEBAUTHN_DISPLAY_NAME).
+type WebAuthN struct {
+	// RPID is WEBAUTHN_RP_ID (default = host of OIDC_ISSUER).
+	RPID string
+	// RPOrigins is WEBAUTHN_RP_ORIGINS (csv, default = origin of OIDC_ISSUER).
+	RPOrigins []string
+	// DisplayName is WEBAUTHN_DISPLAY_NAME (default "FDE2E Hive").
+	DisplayName string
 }
 
 // DB holds connection-pool sizing and timeouts.
@@ -255,6 +270,9 @@ func LoadFrom(lookup func(key string) (string, bool)) (*Config, error) {
 		r.failf("CONTACT_MAILBOX", "%s", problem)
 	}
 
+	oidcIssuer := r.str("OIDC_ISSUER", "https://hive.fde2e.com")
+	webAuthNCfg := deriveWebAuthNConfig(r, oidcIssuer)
+
 	cfg := &Config{
 		Env:         r.str("HIVE_ENV", "development"),
 		DatabaseURL: r.required("DATABASE_URL"),
@@ -322,7 +340,7 @@ func LoadFrom(lookup func(key string) (string, bool)) (*Config, error) {
 			SystemSMTPHello:    r.str("MAIL_SYSTEM_SMTP_HELO", "mail."+mailDomain),
 		},
 		OIDC: OIDC{
-			Issuer:             r.str("OIDC_ISSUER", "https://hive.fde2e.com"),
+			Issuer:             oidcIssuer,
 			IssuerInsecure:     r.boolean("OIDC_INSECURE_ISSUER", false),
 			SigningKey:         r.str("OIDC_SIGNING_KEY", ""),
 			SigningKeyNext:     r.str("OIDC_SIGNING_KEY_NEXT", ""),
@@ -336,6 +354,7 @@ func LoadFrom(lookup func(key string) (string, bool)) (*Config, error) {
 			PollInterval:    time.Duration(r.intRange("CONTACT_POLL_SECONDS", 60, 5, 3600)) * time.Second,
 			SeedSubscribers: r.csv("CONTACT_SEED_SUBSCRIBERS"),
 		},
+		WebAuthN: webAuthNCfg,
 		TrustProxy: r.boolean("TRUST_PROXY", false),
 		LogLevel:   r.logLevel("LOG_LEVEL", slog.LevelInfo),
 		Magpie: Magpie{
@@ -394,6 +413,34 @@ func (c *Config) ValidateForServe() error {
 		return fmt.Errorf("invalid configuration: %w", err)
 	}
 	return nil
+}
+
+// deriveWebAuthNConfig resolves WEBAUTHN_RP_ID / WEBAUTHN_RP_ORIGINS /
+// WEBAUTHN_DISPLAY_NAME. Defaults derive from OIDC_ISSUER so a standard
+// deployment needs no extra configuration: RPID = issuer host, RPOrigins =
+// issuer origin.
+func deriveWebAuthNConfig(r *reader, oidcIssuer string) WebAuthN {
+	rpID := r.str("WEBAUTHN_RP_ID", "")
+	rpOrigins := r.csv("WEBAUTHN_RP_ORIGINS")
+	displayName := r.str("WEBAUTHN_DISPLAY_NAME", "FDE2E Hive")
+
+	if parsed, err := url.Parse(oidcIssuer); err == nil && parsed.Host != "" {
+		if rpID == "" {
+			host := parsed.Host
+			if h, _, ok := strings.Cut(host, ":"); ok {
+				host = h
+			}
+			rpID = host
+		}
+		if len(rpOrigins) == 0 {
+			rpOrigins = []string{parsed.Scheme + "://" + parsed.Host}
+		}
+	}
+	return WebAuthN{
+		RPID:        rpID,
+		RPOrigins:   rpOrigins,
+		DisplayName: displayName,
+	}
 }
 
 // Address returns the host:port listen address.

@@ -1,0 +1,358 @@
+// FDE2E Hive web —— 账号安全页「通行密钥」管理卡
+//
+// 五态：加载（骨架）/ 不支持（禁用并说明原因）/ 出错（可重试）/ 空（引导添加）/
+// 成功（列表：名称、创建时间、最近使用「从未使用」、备份徽标、凭据前缀）。
+// 动作：添加（begin → create → finish）、内联重命名、AlertDialog 确认删除。
+// 仅本人凭据；组件不自带鉴权，由 AccountPage 的已登录会话保证。
+import { useMemo, useState } from "react";
+import { KeyRoundIcon, PencilIcon, PlusIcon, Trash2Icon } from "lucide-react";
+
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import {
+  Card,
+  CardAction,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card";
+import {
+  Empty,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyMedia,
+  EmptyTitle,
+} from "@/components/ui/empty";
+import { Input } from "@/components/ui/input";
+import { Item, ItemContent, ItemDescription, ItemGroup, ItemTitle } from "@/components/ui/item";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Spinner } from "@/components/ui/spinner";
+import { errorMessage } from "@/lib/errors";
+import { formatDateTime, formatRelative } from "@/lib/format";
+import {
+  useWebAuthnCredentialRemove,
+  useWebAuthnCredentialRename,
+  useWebAuthnCredentials,
+  useWebAuthnRegisterBegin,
+  useWebAuthnRegisterFinish,
+} from "@/lib/hooks";
+import type { WebAuthnCredential } from "@/lib/api";
+import {
+  PasskeyUserCancelledError,
+  createAttestationCredential,
+  detectPasskeySupport,
+} from "@/lib/webauthn-browser";
+
+const MAX_NAME_LENGTH = 64;
+
+type InlineNotice = { kind: "error" | "success"; message: string } | null;
+
+export function PasskeyManager() {
+  const support = useMemo(() => detectPasskeySupport(), []);
+  const credentials = useWebAuthnCredentials();
+  const registerBegin = useWebAuthnRegisterBegin();
+  const registerFinish = useWebAuthnRegisterFinish();
+  const rename = useWebAuthnCredentialRename();
+  const remove = useWebAuthnCredentialRemove();
+
+  const [notice, setNotice] = useState<InlineNotice>(null);
+  const [addingName, setAddingName] = useState("");
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editingName, setEditingName] = useState("");
+  const [deleteTarget, setDeleteTarget] = useState<WebAuthnCredential | null>(null);
+
+  const addPasskey = async () => {
+    setNotice(null);
+    const trimmed = addingName.trim();
+    if (trimmed.length > MAX_NAME_LENGTH) {
+      setNotice({ kind: "error", message: `名称不能超过 ${MAX_NAME_LENGTH} 个字符` });
+      return;
+    }
+    try {
+      const begin = await registerBegin.mutateAsync(trimmed || undefined);
+      const credential = await createAttestationCredential(
+        begin.options as Parameters<typeof createAttestationCredential>[0],
+      );
+      await registerFinish.mutateAsync({
+        ceremonyId: begin.ceremonyId,
+        credential,
+        ...(trimmed ? { name: trimmed } : {}),
+      });
+      setAddingName("");
+      setNotice({ kind: "success", message: "已添加通行密钥，下次登录可直接使用" });
+    } catch (error) {
+      if (error instanceof PasskeyUserCancelledError) {
+        setNotice({ kind: "error", message: "已取消添加通行密钥" });
+      } else {
+        setNotice({ kind: "error", message: errorMessage(error) });
+      }
+    }
+  };
+
+  const startEditing = (credential: WebAuthnCredential) => {
+    setEditingId(credential.id);
+    setEditingName(credential.name);
+    setNotice(null);
+  };
+
+  const saveRename = async (credential: WebAuthnCredential) => {
+    const trimmed = editingName.trim();
+    if (trimmed.length === 0) {
+      setNotice({ kind: "error", message: "名称不能为空" });
+      return;
+    }
+    if (trimmed.length > MAX_NAME_LENGTH) {
+      setNotice({ kind: "error", message: `名称不能超过 ${MAX_NAME_LENGTH} 个字符` });
+      return;
+    }
+    if (trimmed === credential.name) {
+      setEditingId(null);
+      return;
+    }
+    try {
+      await rename.mutateAsync({ id: credential.id, name: trimmed });
+      setEditingId(null);
+      setNotice({ kind: "success", message: "已重命名通行密钥" });
+    } catch (error) {
+      setNotice({ kind: "error", message: errorMessage(error) });
+    }
+  };
+
+  const confirmRemove = async () => {
+    if (!deleteTarget) return;
+    const target = deleteTarget;
+    try {
+      await remove.mutateAsync(target.id);
+      setDeleteTarget(null);
+      setNotice({ kind: "success", message: `已删除「${target.name || "未命名通行密钥"}」` });
+    } catch (error) {
+      setDeleteTarget(null);
+      setNotice({ kind: "error", message: errorMessage(error) });
+    }
+  };
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle className="text-base">通行密钥</CardTitle>
+        <CardDescription>
+          使用指纹、面容或安全密钥登录，无需输入密码；凭据仅绑定当前账号。
+        </CardDescription>
+        {support.supported && (
+          <CardAction>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => void addPasskey()}
+              disabled={registerBegin.isPending || registerFinish.isPending}
+            >
+              {registerBegin.isPending || registerFinish.isPending ? (
+                <Spinner data-icon="inline-start" />
+              ) : (
+                <PlusIcon data-icon="inline-start" />
+              )}
+              添加通行密钥
+            </Button>
+          </CardAction>
+        )}
+      </CardHeader>
+      <CardContent className="flex flex-col gap-3">
+        {!support.supported && (
+          <Alert>
+            <AlertTitle>当前环境不支持通行密钥</AlertTitle>
+            <AlertDescription>{support.reason}</AlertDescription>
+          </Alert>
+        )}
+
+        {support.supported && (
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+            <Input
+              aria-label="新通行密钥名称（可选）"
+              placeholder="可选：给新通行密钥起个名字，例如「我的 MacBook」"
+              maxLength={MAX_NAME_LENGTH}
+              value={addingName}
+              onChange={(event) => setAddingName(event.target.value)}
+            />
+          </div>
+        )}
+
+        {notice && (
+          <Alert variant={notice.kind === "error" ? "destructive" : undefined} role="status">
+            <AlertTitle>{notice.kind === "error" ? "操作未完成" : "操作成功"}</AlertTitle>
+            <AlertDescription>{notice.message}</AlertDescription>
+          </Alert>
+        )}
+
+        {!support.supported ? null : credentials.isPending ? (
+          <div className="flex flex-col gap-2" aria-busy="true">
+            <Skeleton className="h-16 w-full" />
+            <Skeleton className="h-16 w-full" />
+          </div>
+        ) : credentials.isError ? (
+          <Alert variant="destructive">
+            <AlertTitle>通行密钥列表加载失败</AlertTitle>
+            <AlertDescription className="flex flex-col gap-2">
+              <span>{errorMessage(credentials.error)}</span>
+              <Button variant="outline" size="sm" onClick={() => void credentials.refetch()}>
+                重试
+              </Button>
+            </AlertDescription>
+          </Alert>
+        ) : credentials.data.items.length === 0 ? (
+          <Empty className="border border-dashed">
+            <EmptyHeader>
+              <EmptyMedia variant="icon">
+                <KeyRoundIcon />
+              </EmptyMedia>
+              <EmptyTitle>还没有通行密钥</EmptyTitle>
+              <EmptyDescription>
+                点击右上角「添加通行密钥」，用本设备或安全密钥快速登录。
+              </EmptyDescription>
+            </EmptyHeader>
+          </Empty>
+        ) : (
+          <ItemGroup>
+            {credentials.data.items.map((credential) => {
+              const editing = editingId === credential.id;
+              return (
+                <Item
+                  key={credential.id}
+                  variant="outline"
+                  size="sm"
+                  role="listitem"
+                  title={credential.name || "未命名通行密钥"}
+                >
+                  <ItemContent className="min-w-0">
+                    {editing ? (
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Input
+                          aria-label={`重命名 ${credential.name || "通行密钥"}`}
+                          value={editingName}
+                          maxLength={MAX_NAME_LENGTH}
+                          onChange={(event) => setEditingName(event.target.value)}
+                          onKeyDown={(event) => {
+                            if (event.key === "Enter") {
+                              event.preventDefault();
+                              void saveRename(credential);
+                            }
+                            if (event.key === "Escape") setEditingId(null);
+                          }}
+                        />
+                        <Button
+                          type="button"
+                          size="sm"
+                          onClick={() => void saveRename(credential)}
+                          disabled={rename.isPending}
+                        >
+                          {rename.isPending && <Spinner data-icon="inline-start" />}
+                          保存
+                        </Button>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="ghost"
+                          onClick={() => setEditingId(null)}
+                          disabled={rename.isPending}
+                        >
+                          取消
+                        </Button>
+                      </div>
+                    ) : (
+                      <ItemTitle className="min-w-0 break-words">
+                        <span>{credential.name || "未命名通行密钥"}</span>
+                        {credential.backupEligible ? (
+                          <Badge variant={credential.backupState ? "default" : "outline"}>
+                            {credential.backupState ? "已备份同步" : "可备份"}
+                          </Badge>
+                        ) : (
+                          <Badge variant="outline">仅本设备</Badge>
+                        )}
+                      </ItemTitle>
+                    )}
+                    <ItemDescription className="flex flex-wrap gap-x-3 gap-y-1">
+                      <span>创建于 {formatDateTime(credential.createdAt)}</span>
+                      <span>
+                        {credential.lastUsedAt
+                          ? `最近使用 ${formatRelative(credential.lastUsedAt)}`
+                          : "从未使用"}
+                      </span>
+                      <span className="font-mono">前缀 {credential.credentialIdPrefix}</span>
+                      {credential.transports.length > 0 && (
+                        <span>传输方式 {credential.transports.join(" / ")}</span>
+                      )}
+                    </ItemDescription>
+                  </ItemContent>
+                  {!editing && (
+                    <div className="flex shrink-0 items-center gap-1">
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        aria-label={`重命名 ${credential.name || "通行密钥"}`}
+                        onClick={() => startEditing(credential)}
+                      >
+                        <PencilIcon data-icon="inline-start" />
+                        重命名
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        aria-label={`删除 ${credential.name || "通行密钥"}`}
+                        onClick={() => setDeleteTarget(credential)}
+                      >
+                        <Trash2Icon data-icon="inline-start" />
+                        删除
+                      </Button>
+                    </div>
+                  )}
+                </Item>
+              );
+            })}
+          </ItemGroup>
+        )}
+      </CardContent>
+
+      <AlertDialog
+        open={deleteTarget !== null}
+        onOpenChange={(open) => {
+          if (!open && remove.isPending) return;
+          if (!open) setDeleteTarget(null);
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>删除通行密钥？</AlertDialogTitle>
+            <AlertDialogDescription>
+              删除后该设备或安全密钥将无法用于登录此账号；此操作不可撤销。
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={remove.isPending}>取消</AlertDialogCancel>
+            <AlertDialogAction
+              variant="destructive"
+              disabled={remove.isPending}
+              onClick={() => void confirmRemove()}
+            >
+              {remove.isPending && <Spinner data-icon="inline-start" />}
+              删除
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </Card>
+  );
+}

@@ -214,6 +214,9 @@ func newServeCmd() *cobra.Command {
 				SystemMailer:      systemMailer,
 				OIDC:              oidcProvider,
 				Magpie:            magpie.New(cfg.Magpie.WebURL, cfg.Magpie.WebKey),
+				WebAuthNRPID:      cfg.WebAuthN.RPID,
+				WebAuthNRPOrigins: cfg.WebAuthN.RPOrigins,
+				WebAuthNDisplayName: cfg.WebAuthN.DisplayName,
 			}, pool, logger)
 
 			logger.Info("http server starting", "addr", cfg.Address())

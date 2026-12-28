@@ -17,6 +17,7 @@ import {
 
 import { RecentActivity } from "@/components/blocks/recent-activity";
 import { PageHeader } from "@/components/blocks/page-header";
+import { PasskeyManager } from "@/components/blocks/passkey-manager";
 import { StatusBadge } from "@/components/blocks/status-badge";
 import {
   AlertDialog,
@@ -365,6 +366,8 @@ export function AccountPage() {
           </div>
         </CardContent>
       </Card>
+
+      <PasskeyManager />
 
       <Collapsible open={techOpen} onOpenChange={setTechOpen}>
         <Card>

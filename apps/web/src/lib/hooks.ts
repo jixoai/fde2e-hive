@@ -95,6 +95,7 @@ export const queryKeys = {
   adminMailHealth: ["admin", "mail-health"] as const,
   adminOIDCClients: ["admin", "oidc-clients"] as const,
   oidcConsents: ["oidc-consents"] as const,
+  webauthnCredentials: ["auth", "webauthn-credentials"] as const,
 };
 
 function invalidateAuth(queryClient: QueryClient): void {
@@ -211,6 +212,76 @@ export function useEmailCodeVerify() {
   return useMutation({
     mutationFn: (input: { email: string; code: string }) => api.emailCodeVerify(input),
     onSuccess: () => invalidateAuth(queryClient),
+  });
+}
+
+// —— Passkeys / WebAuthn（本人账号）——
+
+/** Passkey 登录（begin/finish 由组件驱动；这里只提供 finish 的 mutation）。 */
+export function useWebAuthnLoginBegin() {
+  return useMutation({
+    mutationFn: (identifier?: string) => api.webauthnLoginBegin(identifier),
+  });
+}
+
+export function useWebAuthnLoginFinish() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (input: {
+      ceremonyId: string;
+      credential: Record<string, unknown>;
+      identifier?: string;
+    }) => api.webauthnLoginFinish(input),
+    onSuccess: () => invalidateAuth(queryClient),
+  });
+}
+
+export function useWebAuthnCredentials() {
+  return useQuery({
+    queryKey: queryKeys.webauthnCredentials,
+    queryFn: () => api.webauthnCredentials(),
+    retry: false,
+  });
+}
+
+export function useWebAuthnRegisterBegin() {
+  return useMutation({
+    mutationFn: (name?: string) => api.webauthnRegisterBegin(name),
+  });
+}
+
+export function useWebAuthnRegisterFinish() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (input: {
+      ceremonyId: string;
+      credential: Record<string, unknown>;
+      name?: string;
+    }) => api.webauthnRegisterFinish(input),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.webauthnCredentials });
+    },
+  });
+}
+
+export function useWebAuthnCredentialRename() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (input: { id: string; name: string }) =>
+      api.webauthnCredentialRename(input.id, input.name),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.webauthnCredentials });
+    },
+  });
+}
+
+export function useWebAuthnCredentialRemove() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => api.webauthnCredentialRemove(id),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.webauthnCredentials });
+    },
   });
 }
 

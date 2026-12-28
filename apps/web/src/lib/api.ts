@@ -113,6 +113,28 @@ export type LoginType = "user" | "enterprise";
 
 export type AuthResult = { account: Account; mustChangePassword: boolean };
 
+// —— Passkeys / WebAuthn（change phase2-hive-auth）——
+export type WebAuthnCredential = {
+  id: string;
+  name: string;
+  createdAt: string;
+  lastUsedAt?: string;
+  transports: string[];
+  backupEligible: boolean;
+  backupState: boolean;
+  aaguid?: string;
+  credentialIdPrefix: string;
+};
+
+export type WebAuthnCredentialsResponse = { items: WebAuthnCredential[] };
+
+export type WebAuthnCeremony = {
+  ceremonyId: string;
+  options: Record<string, unknown>;
+};
+
+export type WebAuthnLoginResult = AuthResult;
+
 export type AdminAccount = Account & {
   banReason: string | null;
   banExpires: string | null;
@@ -1169,6 +1191,52 @@ export const api = {
     apiFetch<{ ok: true; mustChangePassword: false }>("/api/auth/password", {
       method: "POST",
       body: JSON.stringify(input),
+    }),
+
+  // —— Passkeys / WebAuthn（本人账号；浏览器安全面）——
+  webauthnLoginBegin: (identifier?: string) =>
+    apiFetch<WebAuthnCeremony>("/api/auth/webauthn/login/begin", {
+      method: "POST",
+      body: JSON.stringify(identifier ? { identifier } : {}),
+    }),
+
+  webauthnLoginFinish: (input: {
+    ceremonyId: string;
+    credential: Record<string, unknown>;
+    identifier?: string;
+  }) =>
+    apiFetch<WebAuthnLoginResult>("/api/auth/webauthn/login/finish", {
+      method: "POST",
+      body: JSON.stringify(input),
+    }),
+
+  webauthnCredentials: () => apiFetch<WebAuthnCredentialsResponse>("/api/auth/webauthn/credentials"),
+
+  webauthnRegisterBegin: (name?: string) =>
+    apiFetch<WebAuthnCeremony>("/api/auth/webauthn/register/begin", {
+      method: "POST",
+      body: JSON.stringify(name ? { name } : {}),
+    }),
+
+  webauthnRegisterFinish: (input: {
+    ceremonyId: string;
+    credential: Record<string, unknown>;
+    name?: string;
+  }) =>
+    apiFetch<WebAuthnCredential>("/api/auth/webauthn/register/finish", {
+      method: "POST",
+      body: JSON.stringify(input),
+    }),
+
+  webauthnCredentialRename: (id: string, name: string) =>
+    apiFetch<WebAuthnCredential>(`/api/auth/webauthn/credentials/${encodeURIComponent(id)}/rename`, {
+      method: "POST",
+      body: JSON.stringify({ name }),
+    }),
+
+  webauthnCredentialRemove: (id: string) =>
+    apiFetch<{ ok: true }>(`/api/auth/webauthn/credentials/${encodeURIComponent(id)}`, {
+      method: "DELETE",
     }),
 
   // —— 子账号（主账号或 admin；子账号自身 403）——
