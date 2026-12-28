@@ -350,6 +350,12 @@ func TestAdminResetInitialPasswordClearsEmailCodes(t *testing.T) {
 	targetID := seedAccount(t, pool, accountSeed{Username: targetUsername, Password: "target reset password 123"})
 	email := targetUsername + "@fde2e.com"
 	seedAccountEmail(t, pool, targetID, email, "mailbox", true)
+	chatHash := sha256HexOf("chat-admin-reset-" + suffix)
+	if _, err := pool.Exec(context.Background(), `
+		INSERT INTO chat_sessions (token_hash, account_id, expires_at)
+		VALUES ($1, $2::uuid, now() + interval '1 hour')`, chatHash, targetID); err != nil {
+		t.Fatalf("seed chat session: %v", err)
+	}
 
 	start := env.do(t, http.MethodPost, "/api/auth/email/start", fmt.Sprintf(`{"email":%q}`, email), nil)
 	if start.status != http.StatusAccepted {
@@ -359,6 +365,9 @@ func TestAdminResetInitialPasswordClearsEmailCodes(t *testing.T) {
 	reset := env.do(t, http.MethodPost, "/api/admin/accounts/"+targetID+"/reset-initial-password", "", nil)
 	if reset.status != http.StatusOK {
 		t.Fatalf("admin reset status = %d, want 200 (body %s)", reset.status, reset.body)
+	}
+	if active := countRows(t, pool, `SELECT count(*) FROM chat_sessions WHERE account_id = $1::uuid AND revoked_at IS NULL`, targetID); active != 0 {
+		t.Errorf("chat sessions after admin reset = %d, want 0", active)
 	}
 	after := env.do(t, http.MethodPost, "/api/auth/email/verify",
 		fmt.Sprintf(`{"email":%q,"code":%q}`, email, code), nil)
@@ -554,6 +563,12 @@ func TestPasswordEmailReset(t *testing.T) {
 	if sessions := countRows(t, pool, `SELECT count(*) FROM sessions WHERE account_id = $1::uuid`, accountID); sessions != 1 {
 		t.Fatalf("pre-reset sessions = %d, want 1", sessions)
 	}
+	chatHash := sha256HexOf("chat-reset-" + suffix)
+	if _, err := pool.Exec(context.Background(), `
+		INSERT INTO chat_sessions (token_hash, account_id, expires_at)
+		VALUES ($1, $2::uuid, now() + interval '1 hour')`, chatHash, accountID); err != nil {
+		t.Fatalf("seed chat session: %v", err)
+	}
 
 	start := env.do(t, http.MethodPost, "/api/auth/password/email/start",
 		fmt.Sprintf(`{"email":%q}`, email), nil)
@@ -575,6 +590,9 @@ func TestPasswordEmailReset(t *testing.T) {
 	}
 	if sessions := countRows(t, pool, `SELECT count(*) FROM sessions WHERE account_id = $1::uuid`, accountID); sessions != 0 {
 		t.Errorf("sessions after reset = %d, want 0", sessions)
+	}
+	if active := countRows(t, pool, `SELECT count(*) FROM chat_sessions WHERE account_id = $1::uuid AND revoked_at IS NULL`, accountID); active != 0 {
+		t.Errorf("chat sessions after reset = %d, want 0", active)
 	}
 	if res := env.login(t, username, oldPassword); res.status != http.StatusUnauthorized {
 		t.Errorf("old password login status = %d, want 401", res.status)

@@ -579,6 +579,14 @@ func TestAuthFlowsChangePassword(t *testing.T) {
 	loginOK(t, primary, username, oldPassword)
 	loginOK(t, otherEnv, username, oldPassword)
 
+	// A live chat site Bearer session must die with the password rotation.
+	chatHash := sha256HexOf("chat-pwchange-" + suffix)
+	if _, err := pool.Exec(context.Background(), `
+		INSERT INTO chat_sessions (token_hash, account_id, expires_at)
+		VALUES ($1, $2::uuid, now() + interval '1 hour')`, chatHash, accountID); err != nil {
+		t.Fatalf("seed chat session: %v", err)
+	}
+
 	// Forced-change accounts reach this endpoint through the gate, but only
 	// with the correct current password.
 	wrong := primary.do(t, http.MethodPost, "/api/auth/password",
@@ -612,6 +620,9 @@ func TestAuthFlowsChangePassword(t *testing.T) {
 	}
 	if me := otherEnv.do(t, http.MethodGet, "/api/auth/me", "", nil); me.status != http.StatusUnauthorized {
 		t.Errorf("other session after change status = %d, want 401 (body %s)", me.status, me.body)
+	}
+	if active := countRows(t, pool, `SELECT count(*) FROM chat_sessions WHERE account_id = $1::uuid AND revoked_at IS NULL`, accountID); active != 0 {
+		t.Errorf("chat sessions after change = %d, want 0", active)
 	}
 
 	// Old password no longer works; the new one does.

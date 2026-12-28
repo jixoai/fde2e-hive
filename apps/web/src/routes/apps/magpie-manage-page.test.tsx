@@ -330,6 +330,16 @@ describe("MagpieManagePage", () => {
     expect(screen.getByText(/bob：Magpie 上游请求失败/)).toBeInTheDocument();
   });
 
+  it("无实例时新增弹窗默认勾选设为默认服务", async () => {
+    mountApi({ services: [] });
+    renderPage();
+
+    expect(await screen.findByText("还没有 Magpie 实例")).toBeInTheDocument();
+    const addButtons = screen.getAllByRole("button", { name: "新增实例" });
+    fireEvent.click(addButtons[0]);
+    expect(screen.getByLabelText("设为默认服务")).toHaveAttribute("aria-checked", "true");
+  });
+
   it("加载失败展示错误态", async () => {
     mountApi({ servicesStatus: 500 });
     renderPage();

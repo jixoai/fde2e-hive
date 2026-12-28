@@ -228,8 +228,8 @@ type chatKeyStatusDTO struct {
 type chatKeyPublicDTO struct {
 	Bound           bool   `json:"bound" doc:"是否已绑定专属 Magpie Key"`
 	GroupName       string `json:"groupName,omitempty" doc:"分组名称"`
-	BalanceCents    int    `json:"balanceCents,omitempty" doc:"余额上限（分）"`
-	Concurrency     int    `json:"concurrency,omitempty" doc:"并发上限"`
+	BalanceCents    int    `json:"balanceCents" doc:"余额上限（分）"`
+	Concurrency     int    `json:"concurrency" doc:"并发上限"`
 	MagpieKeyMasked string `json:"magpieKeyMasked,omitempty" doc:"Key 掩码"`
 	BaseURL         string `json:"baseUrl,omitempty" doc:"Magpie 网关地址"`
 }
@@ -247,8 +247,8 @@ type chatKeyEnsureOutput struct {
 		APIKey          string `json:"apiKey,omitempty" doc:"登录者本人专属 Magpie Key"`
 		GroupKey        string `json:"groupKey,omitempty" doc:"分组标识"`
 		GroupName       string `json:"groupName,omitempty" doc:"分组名称"`
-		BalanceCents    int    `json:"balanceCents,omitempty" doc:"余额上限（分）"`
-		Concurrency     int    `json:"concurrency,omitempty" doc:"并发上限"`
+		BalanceCents    int    `json:"balanceCents" doc:"余额上限（分）"`
+		Concurrency     int    `json:"concurrency" doc:"并发上限"`
 		MagpieKeyMasked string `json:"magpieKeyMasked,omitempty" doc:"Key 掩码"`
 		Created         bool   `json:"created" doc:"本次是否新建了绑定"`
 	}
@@ -620,19 +620,26 @@ func (a *api) chatEnsureUserKey(ctx context.Context, snap session.Snapshot) (str
 	if addErr != nil {
 		return "", magpieAdminError(addErr)
 	}
-	// Best-effort apply group concurrency + cost cap. If the limit call fails,
-	// the key still exists in Magpie; we persist it and surface the error so a
-	// retry can fix the cap via the admin UI.
+	// Remove the freshly created Magpie key on any failure before the binding
+	// is committed, so a failed first-use attempt leaves no orphan key behind.
+	removeOrphan := func() {
+		if removeErr := client.RemoveCallerKey(context.WithoutCancel(ctx), created.ID); removeErr != nil {
+			a.logger.Warn("chat key remove orphaned key failed", "error", removeErr)
+		}
+	}
 	if callErr := client.SetConcurrency(ctx, created.ID, int(groupRow.Concurrency)); callErr != nil {
-		a.logger.Warn("chat key apply concurrency failed", "error", callErr)
+		a.logger.Warn("chat key apply concurrency failed; removing orphaned key", "error", callErr)
+		removeOrphan()
+		return "", magpieAdminError(callErr)
 	}
 	if callErr := client.SetTotalCostLimit(ctx, created.ID, magpieCostDollarsFromCents(groupRow.DefaultBalanceCents)); callErr != nil {
 		a.logger.Warn("chat key apply cost limit failed; removing orphaned key", "error", callErr)
-		_ = client.RemoveCallerKey(context.WithoutCancel(ctx), created.ID)
+		removeOrphan()
 		return "", magpieAdminError(callErr)
 	}
 	sealed, sealErr := a.magpieSeal(secret, magpieUserKeyAAD(snap.AccountID, svc.ID))
 	if sealErr != nil {
+		removeOrphan()
 		return "", sealErr
 	}
 	if _, err := qtx.InsertMagpieUserKey(ctx, sqlcgen.InsertMagpieUserKeyParams{
@@ -645,6 +652,7 @@ func (a *api) chatEnsureUserKey(ctx context.Context, snap session.Snapshot) (str
 		GroupKey:              magpieDefaultGroupKey,
 		BalanceCents:          groupRow.DefaultBalanceCents,
 	}); err != nil {
+		removeOrphan()
 		return "", internalError(a.logger, "chat key persist binding", err)
 	}
 	meta := requestMetaFrom(ctx)
@@ -669,9 +677,11 @@ func (a *api) chatEnsureUserKey(ctx context.Context, snap session.Snapshot) (str
 			"balanceCents":    groupRow.DefaultBalanceCents,
 		},
 	}); err != nil {
+		removeOrphan()
 		return "", internalError(a.logger, "chat key audit binding", err)
 	}
 	if err := tx.Commit(ctx); err != nil {
+		removeOrphan()
 		return "", internalError(a.logger, "chat key commit binding", err)
 	}
 	return secret, nil

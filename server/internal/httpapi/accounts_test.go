@@ -399,6 +399,14 @@ func TestAccountsBanUnbanRevokesSessions(t *testing.T) {
 		VALUES ($1::uuid, $2, '2100-01-01T00:00:00Z')`, targetID, turnUsername); err != nil {
 		t.Fatalf("seed turn credential: %v", err)
 	}
+	// A live chat site Bearer session must be revoked by the ban and must not
+	// come back after unban (it is a separate credential surface).
+	chatHash := sha256HexOf("chat-session-" + suffix)
+	if _, err := pool.Exec(context.Background(), `
+		INSERT INTO chat_sessions (token_hash, account_id, expires_at)
+		VALUES ($1, $2::uuid, now() + interval '1 hour')`, chatHash, targetID); err != nil {
+		t.Fatalf("seed chat session: %v", err)
+	}
 
 	banPath := "/api/admin/accounts/" + targetID + "/ban"
 	body := assertStatus(t, adminEnv.do(t, http.MethodPost, banPath, mustJSON(t, map[string]any{"reason": "测试封禁"}), nil), http.StatusOK)
@@ -407,6 +415,9 @@ func TestAccountsBanUnbanRevokesSessions(t *testing.T) {
 	}
 	if sessions := countRows(t, pool, `SELECT count(*) FROM sessions WHERE account_id = $1::uuid`, targetID); sessions != 0 {
 		t.Errorf("sessions after ban = %d, want 0", sessions)
+	}
+	if active := countRows(t, pool, `SELECT count(*) FROM chat_sessions WHERE account_id = $1::uuid AND revoked_at IS NULL`, targetID); active != 0 {
+		t.Errorf("chat sessions after ban = %d, want 0", active)
 	}
 	meRes := targetEnv.do(t, http.MethodGet, "/api/auth/me", "", nil)
 	assertErrorCode(t, assertStatus(t, meRes, http.StatusUnauthorized), "E_UNAUTHENTICATED")

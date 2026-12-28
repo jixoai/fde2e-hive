@@ -549,6 +549,10 @@ func (a *api) authPasswordEmailVerify(ctx context.Context, in *passwordEmailVeri
 	if err != nil {
 		return nil, internalError(a.logger, "revoke sessions after email reset", err)
 	}
+	revokedChat, err := qtx.RevokeChatSessionsByAccount(ctx, current.AccountID)
+	if err != nil {
+		return nil, internalError(a.logger, "revoke chat sessions after email reset", err)
+	}
 	revokedTokens, err := qtx.RevokeAllAPITokensForAccount(ctx, current.AccountID)
 	if err != nil {
 		return nil, internalError(a.logger, "revoke tokens after email reset", err)
@@ -576,6 +580,7 @@ func (a *api) authPasswordEmailVerify(ctx context.Context, in *passwordEmailVeri
 			"identifier":          email,
 			"via":                 "email",
 			"revokedSessions":     revokedSessions,
+			"revokedChatSessions": revokedChat,
 			"revokedApiTokens":    revokedTokens,
 			"revokedOidcTokens":   revokedOIDC,
 			"revokedMemberTokens": revokedMemberTokens,

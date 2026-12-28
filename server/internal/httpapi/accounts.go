@@ -430,6 +430,7 @@ SELECT id::text FROM accounts WHERE parent_id = $1::uuid AND status = 'active' A
 	}
 
 	var revoked int64
+	var revokedChat int64
 	err := db.WithTx(ctx, a.pool, func(ctx context.Context, q *sqlcgen.Queries) error {
 		if _, err := q.BanAccount(ctx, id); err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return err
@@ -442,6 +443,13 @@ SELECT id::text FROM accounts WHERE parent_id = $1::uuid AND status = 'active' A
 			return err
 		}
 		revoked = count
+		// Chat site Bearer sessions are credentials too: a ban/unban cycle must
+		// not resurrect them, so revoke them in the same transaction.
+		chatCount, chatErr := q.RevokeChatSessionsByAccount(ctx, id)
+		if chatErr != nil {
+			return chatErr
+		}
+		revokedChat = chatCount
 		// TURN credentials are long-lived; a ban must revoke them in the same
 		// transaction. The dataplane watcher closes their allocations.
 		revokedTurn, turnErr := q.RevokeAccountTurnCredentials(ctx, id)
@@ -459,6 +467,7 @@ SELECT id::text FROM accounts WHERE parent_id = $1::uuid AND status = 'active' A
 				"operatorId":             snap.AccountID,
 				"reason":                 reason,
 				"revokedSessions":        revoked,
+				"revokedChatSessions":    revokedChat,
 				"revokedTurnCredentials": revokedTurn,
 				"revokedOidcTokens":      revokedOIDC,
 				"alreadyBanned":          account.Status == "banned",
@@ -532,7 +541,7 @@ func (a *api) adminResetInitialPassword(ctx context.Context, in *adminResetIniti
 		return nil, err
 	}
 
-	var revokedTokens, revokedOIDC, revokedMemberTokens int64
+	var revokedTokens, revokedOIDC, revokedMemberTokens, revokedChat int64
 	err = db.WithTx(ctx, a.pool, func(ctx context.Context, q *sqlcgen.Queries) error {
 		expiry, err := initialPasswordExpiry(ctx, q)
 		if err != nil {
@@ -551,6 +560,12 @@ func (a *api) adminResetInitialPassword(ctx context.Context, in *adminResetIniti
 		// Credential rotation invalidates every live browser session and every
 		// personal access token issued to the account.
 		if _, err := q.DeleteSessionsByAccount(ctx, id); err != nil {
+			return err
+		}
+		// The chat site Bearer session is a separate credential surface; a
+		// password reset must revoke it too.
+		revokedChat, err = q.RevokeChatSessionsByAccount(ctx, id)
+		if err != nil {
 			return err
 		}
 		// Pending email OTPs are credentials too; burn them in the same
@@ -579,6 +594,7 @@ func (a *api) adminResetInitialPassword(ctx context.Context, in *adminResetIniti
 				"revokedApiTokens":         revokedTokens,
 				"revokedOidcTokens":        revokedOIDC,
 				"revokedMemberTokens":      revokedMemberTokens,
+				"revokedChatSessions":      revokedChat,
 			}); err != nil {
 			return err
 		}

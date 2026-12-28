@@ -196,6 +196,12 @@ SET revoked_at = now()
 WHERE token_hash = sqlc.arg('token_hash')::text
   AND revoked_at IS NULL;
 
+-- name: RevokeChatSessionsByAccount :execrows
+UPDATE chat_sessions
+SET revoked_at = now()
+WHERE account_id = sqlc.arg('account_id')::text::uuid
+  AND revoked_at IS NULL;
+
 -- name: ListAccountsBrief :many
 SELECT id::text AS id, username, display_name, role, status
 FROM accounts

@@ -141,10 +141,12 @@ const EMPTY_SERVICE_FORM: ServiceForm = {
 function ServiceDialog({
   open,
   service,
+  firstService,
   onOpenChange,
 }: {
   open: boolean;
   service: MagpieService | null;
+  firstService: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
   const editing = service !== null;
@@ -168,7 +170,7 @@ function ServiceDialog({
             enabled: service.enabled,
             isDefault: service.isDefault,
           }
-        : EMPTY_SERVICE_FORM,
+        : { ...EMPTY_SERVICE_FORM, isDefault: firstService },
     );
     setFormError(null);
   }
@@ -511,7 +513,12 @@ function ServicesPanel() {
         </Card>
       )}
 
-      <ServiceDialog open={dialogOpen} service={editing} onOpenChange={setDialogOpen} />
+      <ServiceDialog
+        open={dialogOpen}
+        service={editing}
+        firstService={items.length === 0}
+        onOpenChange={setDialogOpen}
+      />
       <ConfirmDestructive
         open={deleteTarget !== null}
         onOpenChange={(open) => {

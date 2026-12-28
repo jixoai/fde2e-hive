@@ -1011,6 +1011,21 @@ func (q *Queries) RevokeChatSessionByTokenHash(ctx context.Context, tokenHash st
 	return result.RowsAffected(), nil
 }
 
+const revokeChatSessionsByAccount = `-- name: RevokeChatSessionsByAccount :execrows
+UPDATE chat_sessions
+SET revoked_at = now()
+WHERE account_id = $1::text::uuid
+  AND revoked_at IS NULL
+`
+
+func (q *Queries) RevokeChatSessionsByAccount(ctx context.Context, accountID string) (int64, error) {
+	result, err := q.db.Exec(ctx, revokeChatSessionsByAccount, accountID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const setMagpieServiceUpdated = `-- name: SetMagpieServiceUpdated :exec
 UPDATE magpie_services SET updated_at = now() WHERE id = $1::text::uuid
 `

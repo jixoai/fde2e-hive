@@ -128,6 +128,40 @@ func TestAdminClientCallerKeyLifecycle(t *testing.T) {
 	}
 }
 
+func TestAdminClientAddKeyMatchesByMaskNotName(t *testing.T) {
+	var keys = []AdminKey{{ID: "id-old", Name: "alice", Masked: "sk-magpie-key-…oldold"}}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/" {
+			http.SetCookie(w, &http.Cookie{Name: "magpie", Value: "ok", Path: "/"})
+			w.WriteHeader(http.StatusOK)
+			return
+		}
+		if cookie, err := r.Cookie("magpie"); err != nil || cookie.Value != "ok" {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		switch r.URL.Path {
+		case "/api/caller-keys":
+			json.NewEncoder(w).Encode(map[string]any{"keys": keys})
+		case "/api/caller-keys/add-key":
+			secret := "sk-magpie-key-" + strings.Repeat("c", 20) + "newnew"
+			keys = append(keys, AdminKey{ID: "id-new", Name: "alice", Masked: "sk-magpie-key-…newnew"})
+			json.NewEncoder(w).Encode(map[string]any{"keys": keys, "secret": secret})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	client := New(srv.URL, "web-key")
+	key, secret, err := client.AddCallerKey(context.Background(), "alice")
+	if err != nil {
+		t.Fatalf("AddCallerKey: %v", err)
+	}
+	if key.ID != "id-new" || secret == "" {
+		t.Fatalf("AddCallerKey picked %q (want id-new by mask, not id-old by duplicate name)", key.ID)
+	}
+}
+
 func TestAdminClientRequiresWebKey(t *testing.T) {
 	client := New("", "")
 	if _, err := client.CallerKeys(context.Background()); err != ErrNotConfigured {

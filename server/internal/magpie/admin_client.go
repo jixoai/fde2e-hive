@@ -172,15 +172,10 @@ func (c *Client) AddCallerKey(ctx context.Context, name string) (AdminKey, strin
 		return AdminKey{}, "", fmt.Errorf("%w: add-key returned no secret", ErrUpstream)
 	}
 	// Magpie returns the full key list without the created key's id; its masked
-	// spelling is derived from the secret, so matching the mask identifies the
-	// new row even when another key shares the name.
+	// spelling is derived from the secret. Never fall back to matching by name:
+	// duplicate/orphan keys can share a name and would bind the wrong key id.
 	for _, key := range keys {
 		if key.ID != "" && matchesMask(key.Masked, secret) {
-			return key, secret, nil
-		}
-	}
-	for _, key := range keys {
-		if key.ID != "" && key.Name == name {
 			return key, secret, nil
 		}
 	}

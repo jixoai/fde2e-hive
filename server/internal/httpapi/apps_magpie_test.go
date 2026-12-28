@@ -223,6 +223,23 @@ func TestMagpieServiceManagement(t *testing.T) {
 	}
 
 	fake := newFakeMagpieAdmin(t)
+	// First service becomes default even if the create request sends isDefault:false.
+	first := adminEnv.do(t, http.MethodPost, "/api/apps/magpie/services", mustJSON(t, map[string]any{
+		"slug": "first", "name": "首个实例", "baseUrl": "http://127.0.0.1:" + strings.Split(fake.server.URL, ":")[2],
+		"webKey": fake.webKey, "isDefault": false,
+	}), nil)
+	if first.status != http.StatusCreated {
+		t.Fatalf("create first service status = %d (body %s)", first.status, first.body)
+	}
+	firstService := decode(t, first.body)["service"].(map[string]any)
+	if firstService["isDefault"] != true {
+		t.Errorf("first service isDefault = %v, want true", firstService["isDefault"])
+	}
+	firstID := firstService["id"].(string)
+	// Delete the first service so the rest of the test sees only the seeded fde2e service.
+	if res := adminEnv.do(t, http.MethodDelete, "/api/apps/magpie/services/"+firstID, "", nil); res.status != http.StatusOK {
+		t.Fatalf("delete first service status = %d (body %s)", res.status, res.body)
+	}
 	id := magpieSeedService(t, env, adminEnv, "fde2e", "FDE2E 默认", "http://127.0.0.1:"+strings.Split(fake.server.URL, ":")[2], fake.webKey)
 
 	// List hides web key, exposes mask.
@@ -280,6 +297,25 @@ func TestMagpieServiceManagement(t *testing.T) {
 	}), nil)
 	if updated.status != http.StatusOK {
 		t.Fatalf("update service status = %d (body %s)", updated.status, updated.body)
+	}
+	// Disabling and clearing the stored key must satisfy web_key_sealed NOT NULL.
+	cleared := adminEnv.do(t, http.MethodPut, "/api/apps/magpie/services/"+id, `{"enabled":false,"clearWebKey":true}`, nil)
+	if cleared.status != http.StatusOK {
+		t.Fatalf("clear key while disabled status = %d (body %s)", cleared.status, cleared.body)
+	}
+	clearedService := decode(t, cleared.body)["service"].(map[string]any)
+	if clearedService["webKeyConfigured"] != false || clearedService["enabled"] != false {
+		t.Errorf("cleared service = %v", clearedService)
+	}
+	// Enabling again without a key is refused, then restore the key for later checks.
+	if res := adminEnv.do(t, http.MethodPut, "/api/apps/magpie/services/"+id, `{"enabled":true}`, nil); res.status != http.StatusBadRequest {
+		t.Errorf("re-enable without key status = %d, want 400", res.status)
+	}
+	restored := adminEnv.do(t, http.MethodPut, "/api/apps/magpie/services/"+id, mustJSON(t, map[string]any{
+		"enabled": true, "webKey": fake.webKey,
+	}), nil)
+	if restored.status != http.StatusOK {
+		t.Fatalf("restore web key status = %d (body %s)", restored.status, restored.body)
 	}
 	if decode(t, updated.body)["service"].(map[string]any)["name"] != "FDE2E 生产" {
 		t.Errorf("updated service = %s", updated.body)
@@ -416,6 +452,32 @@ SELECT $1::uuid, s.id, $2, $2, 'sk-magpie-key-…' || right($2, 4), '\x01', $3, 
 		if key.ID == "mk-user-a" && (key.MaxConcurrency != 6 || key.Limit == nil || key.Limit.Cost != 10) {
 			t.Errorf("magpie key A after vip = %+v", key)
 		}
+	}
+
+	// Gateway failure while updating a binding must restore the concurrency the
+	// key had before the request (Magpie and Hive stay consistent).
+	fake.mu.Lock()
+	fake.failPost = "limit-key"
+	fake.mu.Unlock()
+	failBind := adminEnv.do(t, http.MethodPut, "/api/apps/magpie/bindings/"+userB, mustJSON(t, map[string]any{
+		"groupKey": "vip",
+	}), nil)
+	if failBind.status != http.StatusBadGateway {
+		t.Fatalf("binding update with failing limit status = %d (body %s)", failBind.status, failBind.body)
+	}
+	for _, key := range fake.snapshot() {
+		if key.ID == "mk-user-b" && key.MaxConcurrency != 8 {
+			t.Errorf("rollback key B concurrency = %d, want 8", key.MaxConcurrency)
+		}
+	}
+	// Recover: a later grant to userB must still see balance 0 and set cap $1.
+	fake.mu.Lock()
+	fake.failPost = ""
+	fake.mu.Unlock()
+	if res := adminEnv.do(t, http.MethodPut, "/api/apps/magpie/bindings/"+userB, mustJSON(t, map[string]any{
+		"groupKey": "vip", "balanceCents": 100,
+	}), nil); res.status != http.StatusOK {
+		t.Fatalf("binding update after recovery status = %d (body %s)", res.status, res.body)
 	}
 
 	// Reject group+accountIds together and unknown group.
@@ -612,6 +674,39 @@ func TestChatLoginAndPerUserKeyBinding(t *testing.T) {
 	if res := env.doAnon(t, http.MethodPost, "/api/chat/key/ensure", `{}`, map[string]string{"Authorization": "Bearer " + otherToken}); res.status != http.StatusOK {
 		t.Fatalf("other ensure after default exists status = %d", res.status)
 	}
+
+	// A failure applying initial limits must remove the just-created Magpie key
+	// so retries do not leave orphan gateway keys behind.
+	brokenName := "chatbroken" + suffix
+	seedAccount(t, pool, accountSeed{Username: brokenName, Password: userPassword})
+	brokenLogin := env.doAnon(t, http.MethodPost, "/api/chat/auth/login", mustJSON(t, map[string]any{
+		"identifier": brokenName, "password": userPassword,
+	}), nil)
+	if brokenLogin.status != http.StatusOK {
+		t.Fatalf("broken login status = %d (body %s)", brokenLogin.status, brokenLogin.body)
+	}
+	brokenToken := decode(t, brokenLogin.body)["token"].(string)
+	beforeKeys := len(fake.snapshot())
+	fake.mu.Lock()
+	fake.failPost = "concurrency-key"
+	fake.mu.Unlock()
+	failed := env.doAnon(t, http.MethodPost, "/api/chat/key/ensure", `{}`, map[string]string{"Authorization": "Bearer " + brokenToken})
+	if failed.status != http.StatusBadGateway {
+		t.Fatalf("ensure with failing concurrency status = %d (body %s)", failed.status, failed.body)
+	}
+	fake.mu.Lock()
+	fake.failPost = ""
+	fake.mu.Unlock()
+	if afterKeys := len(fake.snapshot()); afterKeys != beforeKeys {
+		t.Errorf("orphan magpie keys after failed bind = %d, want %d", afterKeys, beforeKeys)
+	}
+	if bound := countRows(t, pool, `SELECT count(*) FROM magpie_user_keys WHERE account_id = $1::uuid`, func() string {
+		var id string
+		_ = pool.QueryRow(context.Background(), `SELECT id::text FROM accounts WHERE username = $1`, brokenName).Scan(&id)
+		return id
+	}()); bound != 0 {
+		t.Errorf("failed bind persisted a Hive binding (%d rows)", bound)
+	}
 }
 
 func TestChatLoginCORSAndOriginGuard(t *testing.T) {
@@ -662,5 +757,66 @@ func TestChatLoginCORSAndOriginGuard(t *testing.T) {
 	}), map[string]string{"Origin": "https://evil.example"})
 	if blocked.status != http.StatusForbidden {
 		t.Fatalf("evil-origin POST status = %d, want 403 (body %s)", blocked.status, blocked.body)
+	}
+}
+
+
+func TestMagpieBalanceGrantRollsBackGatewayOnTxFailure(t *testing.T) {
+	pool := requireDatabase(t)
+	resetMagpieTables(t, pool)
+	suffix := randomSuffix(t)
+	adminEnv := magpieEnv(t, pool)
+	chatAdminLogin(t, pool, adminEnv, suffix)
+	fake := newFakeMagpieAdmin(t)
+	baseURL := "http://127.0.0.1:" + strings.Split(fake.server.URL, ":")[2]
+	magpieSeedService(t, adminEnv, adminEnv, "fde2e", "FDE2E", baseURL, fake.webKey)
+
+	user := seedAccount(t, pool, accountSeed{Username: "rollback" + suffix, Password: "rollback password 123"})
+	if _, err := pool.Exec(context.Background(), `
+INSERT INTO magpie_user_keys (account_id, service_id, magpie_key_id, magpie_key_name, magpie_key_masked, magpie_key_secret_sealed, group_key, balance_cents)
+SELECT $1::uuid, s.id, 'mk-rollback', 'mk-rollback', 'sk-magpie-key-…abcd', '\x01', 'normal', 500 FROM magpie_services s LIMIT 1`,
+		user); err != nil {
+		t.Fatalf("seed binding: %v", err)
+	}
+	fake.mu.Lock()
+	fake.keys = append(fake.keys, fakeMagpieKey{ID: "mk-rollback", Name: "mk-rollback", Masked: "sk-magpie-key-…abcd"})
+	fake.mu.Unlock()
+
+	fn := "test_fail_magpie_grant_" + suffix
+	trigger := "test_fail_magpie_grant_" + suffix
+	if _, err := pool.Exec(context.Background(), fmt.Sprintf(`
+		CREATE OR REPLACE FUNCTION %s() RETURNS trigger LANGUAGE plpgsql AS $fn$
+		BEGIN
+		  IF NEW.event_type = 'magpie.balance.grant' THEN RAISE EXCEPTION 'injected grant audit failure'; END IF;
+		  RETURN NEW;
+		END $fn$;
+		CREATE TRIGGER %s BEFORE INSERT ON audit_events
+		FOR EACH ROW EXECUTE FUNCTION %s();`, fn, trigger, fn)); err != nil {
+		t.Fatalf("create audit failure trigger: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(),
+			fmt.Sprintf(`DROP TRIGGER IF EXISTS %s ON audit_events; DROP FUNCTION IF EXISTS %s();`, trigger, fn))
+	})
+
+	res := adminEnv.do(t, http.MethodPost, "/api/apps/magpie/balances/grant", mustJSON(t, map[string]any{
+		"accountIds": []string{user}, "amountCents": 100, "mode": "add",
+	}), nil)
+	if res.status != http.StatusInternalServerError {
+		t.Fatalf("grant with failing audit status = %d (body %s)", res.status, res.body)
+	}
+	var balance int
+	if err := pool.QueryRow(context.Background(), `SELECT balance_cents FROM magpie_user_keys WHERE account_id = $1::uuid`, user).Scan(&balance); err != nil {
+		t.Fatalf("read balance: %v", err)
+	}
+	if balance != 500 {
+		t.Errorf("balance after rollback = %d, want 500", balance)
+	}
+	for _, key := range fake.snapshot() {
+		if key.ID == "mk-rollback" {
+			if key.Limit == nil || key.Limit.Cost != 5 {
+				t.Errorf("gateway cap after rollback = %+v, want restored $5.00", key.Limit)
+			}
+		}
 	}
 }

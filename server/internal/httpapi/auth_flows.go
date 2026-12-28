@@ -519,6 +519,7 @@ func (a *api) authFlowChangePassword(ctx context.Context, in *authFlowChangePass
 		revokedTokens       int64
 		revokedOIDC         int64
 		revokedMemberTokens int64
+		revokedChat         int64
 		auditFailed         bool
 	)
 	err = db.WithTx(ctx, a.pool, func(ctx context.Context, q *sqlcgen.Queries) error {
@@ -555,6 +556,13 @@ func (a *api) authFlowChangePassword(ctx context.Context, in *authFlowChangePass
 		if err != nil {
 			return err
 		}
+		// Chat site Bearer tokens are separate from the Hive console session;
+		// a credential rotation must invalidate all of them (the current chat
+		// page re-authenticates with the new password).
+		revokedChat, err = q.RevokeChatSessionsByAccount(ctx, snap.AccountID)
+		if err != nil {
+			return err
+		}
 		// Credential rotation must also invalidate machine credentials;
 		// otherwise a stolen PAT survives the password change.
 		revokedTokens, err = q.RevokeAllAPITokensForAccount(ctx, snap.AccountID)
@@ -584,6 +592,7 @@ func (a *api) authFlowChangePassword(ctx context.Context, in *authFlowChangePass
 			UserAgent: meta.UserAgent,
 			Meta: map[string]any{
 				"revokedSessions":     revokedSessions,
+				"revokedChatSessions": revokedChat,
 				"revokedApiTokens":    revokedTokens,
 				"revokedOidcTokens":   revokedOIDC,
 				"revokedMemberTokens": revokedMemberTokens,
