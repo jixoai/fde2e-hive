@@ -531,8 +531,8 @@ func TestWebAuthnDiscoverableLoginAndUserKind(t *testing.T) {
 	})
 	username := lookupUsername(t, pool, accountID)
 
-	// Password login for a kind=user account (existing /api/auth/login path).
-	if res := env.login(t, username, "password-1234567"); res.status != http.StatusOK {
+	// Password login for a kind=user account (LoginType=user per dual-mode contract).
+	if res := env.loginAs(t, username, "password-1234567", "user"); res.status != http.StatusOK {
 		t.Fatalf("password login (kind=user): status=%d body=%s", res.status, res.body)
 	}
 
