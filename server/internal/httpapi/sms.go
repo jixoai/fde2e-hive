@@ -888,7 +888,7 @@ func registerSMS(humaAPI huma.API, a *api) {
 	huma.Register(humaAPI, huma.Operation{
 		OperationID: "sms-templates-list",
 		Method:      http.MethodGet,
-		Path:        "/api/sms/groups/{id}/templates",
+		Path:        "/api/sms/groups/{groupId}/templates",
 		Summary:     "列出分组短信模板",
 		Description: "需要分组读权限；可按 category/status 过滤。",
 		Tags:        []string{"sms", "templates"},

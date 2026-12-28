@@ -227,6 +227,19 @@ func TestSMSChannelTemplateSendAndIdempotency(t *testing.T) {
 		t.Errorf("channel test body = %v", testBody)
 	}
 
+	// List routes resolve their group path parameter (regression: templates list
+	// once declared {id} while the input read path:"groupId").
+	for _, listPath := range []string{
+		"/api/sms/groups/" + groupID + "/templates",
+		"/api/sms/groups/" + groupID + "/channels",
+		"/api/sms/groups/" + groupID + "/signatures",
+		"/api/sms/groups/" + groupID + "/members",
+	} {
+		if res := adminEnv.do(t, http.MethodGet, listPath, "", nil); res.status != http.StatusOK {
+			t.Errorf("GET %s status = %d, want 200 (body %s)", listPath, res.status, res.body)
+		}
+	}
+
 	// Signature: must be approved to send.
 	sig := objectField(t, assertStatus(t,
 		adminEnv.do(t, http.MethodPost, "/api/sms/groups/"+groupID+"/signatures",
