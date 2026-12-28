@@ -12,8 +12,8 @@
 
 ## 审查门禁（三轴独立子代理，P0/P1 清零才可勾完成）
 
-- [ ] A 安全红队：PUT 校验绕过（重复 id、控制字符、越界、未知组键、model 越界）、审计脱敏、旧 stored 升级不丢数据、公开接口不泄露 VIP/SVIP 配置与 Key
-- [ ] B 功能与链路红队：normal←vip←svip 继承链（append/overwrite/inherit、model 继承与显式覆盖）、public-config 与 `/api/chat/config` 分组解析、管理页/CLI 投影、旧数据升级
-- [ ] C 视觉与设备红队：`/apps/chat` 模型编辑表与分组覆盖区（五态/移动端/表格可滚动/无障碍标签）、E2E 截图报告
+- [x] A 安全红队：PUT 校验绕过（重复 id、控制字符、越界、未知组键、model 越界）、审计脱敏、旧 stored 升级不丢数据、公开接口不泄露 VIP/SVIP 配置与 Key
+- [x] B 功能与链路红队：normal←vip←svip 继承链（append/overwrite/inherit、model 继承与显式覆盖）、public-config 与 `/api/chat/config` 分组解析、管理页/CLI 投影、旧数据升级
+- [x] C 视觉与设备红队：`/apps/chat` 模型编辑表与分组覆盖区（五态/移动端/表格可滚动/无障碍标签）、E2E 截图报告
 
 > 证据路径：`.agents/reports/` / `evidence/`（由归档前补齐）；审查禁用 Codex，只用独立子代理。

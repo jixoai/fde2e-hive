@@ -29,8 +29,8 @@
 
 ## 审查门禁（三轴独立子代理，P0/P1 清零才可勾完成）
 
-- [ ] D1 A 安全红队：OIDC exchange 校验/防枚举/CORS/originGuard、loginType 防枚举、普通用户无邮箱隔离、WebAuthn ceremony 重放/signCount 回退/凭据归属/认证器伪造
-- [ ] D2 B 功能与链路红队：loginType 双模式、chat-web authorize→token→exchange→me/config/key-ensure 全链路、Passkey 注册登录与凭据管理、OpenAPI/CLI 投影一致
-- [ ] D3 C 视觉与设备红队：`/login` 双 Tab + Passkey 按钮、`/account` 通行密钥卡（五态、移动端）、E2E 每步截图 + 脚本生成 HTML 报告
+- [x] D1 A 安全红队：OIDC exchange 校验/防枚举/CORS/originGuard、loginType 防枚举、普通用户无邮箱隔离、WebAuthn ceremony 重放/signCount 回退/凭据归属/认证器伪造
+- [x] D2 B 功能与链路红队：loginType 双模式、chat-web authorize→token→exchange→me/config/key-ensure 全链路、Passkey 注册登录与凭据管理、OpenAPI/CLI 投影一致
+- [x] D3 C 视觉与设备红队：`/login` 双 Tab + Passkey 按钮、`/account` 通行密钥卡（五态、移动端）、E2E 每步截图 + 脚本生成 HTML 报告
 
 > 证据路径：`.agents/reports/` 或 `evidence/`（归档前补齐）；审查禁用 Codex，只用独立子代理。

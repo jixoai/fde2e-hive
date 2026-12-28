@@ -10,8 +10,8 @@
 
 ## 审查门禁（三轴独立子代理，P0/P1 清零才可勾完成）
 
-- [ ] A 安全红队：绑定/派生/off-key 写路径与回滚、审计脱敏、409 绑定保护、无服务 fail-closed
-- [ ] B 功能与链路红队：模型选择器开关、Magpie 绑定配置、chat key ensure 派生服务、CLI/Web 投影
-- [ ] C 视觉与设备红队：`/apps/chat` 页面（Select/Switch/五态/移动端）、E2E 截图报告
+- [x] A 安全红队：绑定/派生/off-key 写路径与回滚、审计脱敏、409 绑定保护、无服务 fail-closed
+- [x] B 功能与链路红队：模型选择器开关、Magpie 绑定配置、chat key ensure 派生服务、CLI/Web 投影
+- [x] C 视觉与设备红队：`/apps/chat` 页面（Select/Switch/五态/移动端）、E2E 截图报告
 
 > 证据路径：`.agents/reports/` / `evidence/`（由归档前补齐）；审查禁用 Codex，只用独立子代理。
