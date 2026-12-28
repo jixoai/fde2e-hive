@@ -724,6 +724,11 @@ func (a *api) webauthnLoginFinish(ctx context.Context, in *webauthnLoginFinishIn
 		return nil, internalError(a.logger, "update webauthn sign count", updateErr)
 	}
 	if updated == 0 {
+		// Release the transaction (and its pooled connection) before writing
+		// the failure audit: auditLoginFailure uses the pool, so holding the
+		// tx while requesting a second connection self-deadlocks when all
+		// DB_POOL_MAX connections are held by losing racers.
+		_ = tx.Rollback(ctx)
 		return nil, a.webauthnLoginFailure(ctx, &accountRow.ID, identifier, "sign_count_rollback", meta)
 	}
 	if _, err := qtx.InsertSession(ctx, session.InsertParams(prepared, accountRow.ID, meta.IP, meta.UserAgent)); err != nil {

@@ -1,7 +1,7 @@
 # accounts Specification
 
 ## Purpose
-TBD - created by archiving change accounts-registration. Update Purpose after archive.
+Hive 账号体系的注册（开放/邀请/内部三种模式）、内部账号首登强改密、用户名规则、账户 schema 完整性、会话与凭证安全基线、管理面最小能力与子账号承载。
 
 ## Requirements
 

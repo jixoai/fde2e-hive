@@ -23,6 +23,7 @@ import (
 	"github.com/fxamacker/cbor/v2"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/jixoai/fde2e-hive/server/internal/db"
 	"github.com/jixoai/fde2e-hive/server/internal/httpapi"
 	"github.com/jixoai/fde2e-hive/server/internal/session"
 )
@@ -896,6 +897,101 @@ func TestWebAuthnConcurrentSignCountSingleWinner(t *testing.T) {
 	}
 	if stored != 3 {
 		t.Fatalf("stored sign_count=%d want 3", stored)
+	}
+}
+
+// TestWebAuthnSignCountLosersDoNotSelfDeadlockSmallPool proves the sign-count
+// rollback path releases its transaction before writing the failure audit: with
+// DB_POOL_MAX=4, four losing racers holding transactions must not each block
+// waiting for a fifth connection to audit login.fail.
+func TestWebAuthnSignCountLosersDoNotSelfDeadlockSmallPool(t *testing.T) {
+	url := testDatabaseURL()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	smallPool, err := db.Open(ctx, db.Options{URL: url, MaxConns: 4, ApplicationName: "hive-httpapi-webAuthn-pool-test"})
+	if err != nil {
+		t.Skipf("small-pool test skipped: cannot reach %s (%v)", url, err)
+	}
+	t.Cleanup(smallPool.Close)
+
+	// Each stage uses a fresh env: every handler owns its own per-IP login
+	// rate limiter, while all share the four-connection pool.
+	env := newWebAuthnEnv(t, smallPool)
+	accountID := seedAccount(t, smallPool, accountSeed{
+		Username: "wapool" + randomSuffix(t),
+		Password: "password-1234567",
+		Kind:     "personal",
+	})
+	username := lookupUsername(t, smallPool, accountID)
+	if res := env.login(t, username, "password-1234567"); res.status != http.StatusOK {
+		t.Fatalf("password login: status=%d body=%s", res.status, res.body)
+	}
+	regCeremony, regOpts, _ := parseBegin(t, env.do(t, http.MethodPost, "/api/auth/webauthn/register/begin", `{}`, nil))
+	auth := newSoftAuthenticator(t, 32)
+	if res := env.do(t, http.MethodPost, "/api/auth/webauthn/register/finish",
+		fmt.Sprintf(`{"ceremonyId":%q,"credential":%s}`, regCeremony, auth.register(t, regOpts)), nil); res.status != http.StatusOK {
+		t.Fatalf("register: status=%d body=%s", res.status, res.body)
+	}
+	// Advance the stored counter to 2 so the racers all present counter 3.
+	advanceEnv := newWebAuthnEnv(t, smallPool)
+	advanceCeremony, advanceOpts, _ := parseBegin(t, advanceEnv.do(t, http.MethodPost, "/api/auth/webauthn/login/begin",
+		fmt.Sprintf(`{"identifier":%q}`, username), nil))
+	if res := advanceEnv.do(t, http.MethodPost, "/api/auth/webauthn/login/finish",
+		fmt.Sprintf(`{"ceremonyId":%q,"credential":%s}`, advanceCeremony, auth.assert(t, advanceOpts, 2)), nil); res.status != http.StatusOK {
+		t.Fatalf("counter 2 login: status=%d body=%s", res.status, res.body)
+	}
+
+	// Five racers with the same counter: one wins, four hit updated==0 while
+	// holding the four pool connections.
+	const workers = 5
+	ceremonies := make([]string, workers)
+	creds := make([][]byte, workers)
+	racers := make([]*testEnv, workers)
+	for i := 0; i < workers; i++ {
+		envI := newWebAuthnEnv(t, smallPool)
+		ceremony, opts, _ := parseBegin(t, envI.do(t, http.MethodPost, "/api/auth/webauthn/login/begin",
+			fmt.Sprintf(`{"identifier":%q}`, username), nil))
+		ceremonies[i] = ceremony
+		creds[i] = auth.assert(t, opts, 3)
+		racers[i] = envI
+	}
+	statuses := make([]int, workers)
+	errs := make([]error, workers)
+	var wg sync.WaitGroup
+	wg.Add(workers)
+	for i := 0; i < workers; i++ {
+		go func(idx int) {
+			defer wg.Done()
+			res, reqErr := racers[idx].doAnonRaw(http.MethodPost, "/api/auth/webauthn/login/finish",
+				fmt.Sprintf(`{"ceremonyId":%q,"credential":%s}`, ceremonies[idx], creds[idx]), nil)
+			if reqErr != nil {
+				errs[idx] = reqErr
+				return
+			}
+			statuses[idx] = res.status
+		}(i)
+	}
+	done := make(chan struct{})
+	go func() { wg.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(20 * time.Second):
+		t.Fatal("sign-count losers deadlocked with MaxConns=4 (tx held while auditing via pool)")
+	}
+	okCount, unauthorizedCount := 0, 0
+	for i := range statuses {
+		if errs[i] != nil {
+			t.Fatalf("racer %d error: %v", i, errs[i])
+		}
+		switch statuses[i] {
+		case http.StatusOK:
+			okCount++
+		case http.StatusUnauthorized:
+			unauthorizedCount++
+		}
+	}
+	if okCount != 1 || unauthorizedCount != workers-1 {
+		t.Fatalf("statuses=%v want 1x200 and %dx401", statuses, workers-1)
 	}
 }
 

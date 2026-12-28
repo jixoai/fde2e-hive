@@ -1,7 +1,7 @@
 # email-identity Specification
 
 ## Purpose
-TBD - created by archiving change feat-hive-email-identity. Update Purpose after archive.
+账号邮箱身份能力：account_emails 绑定与唯一性、邮箱/用户名登录、邮箱验证码登录与找回密码、系统信发送、邮箱密码与 Hive 密码/管理员重置的联动。
 
 ## Requirements
 

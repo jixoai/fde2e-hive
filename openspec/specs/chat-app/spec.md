@@ -110,17 +110,13 @@ Hive SHALL 提供匿名 `GET /api/chat/public-config` 与 `OPTIONS` 预检，响
 - WHEN 匿名请求 `GET /api/chat/public-config`
 - THEN 返回 `groupKey:"normal"` 与 normal 组解析后的 `model` 和 `models` 对象数组，不含 vip/svip 的覆盖条目。
 
-### Requirement: 控制台 Chat 应用页与 CLI 投影
+### Requirement: 控制台 Chat 应用页与 CLI 配置面
 
 Hive 控制台 SHALL 在 `/apps/chat` 维护启用开关、绑定的启用 Magpie 服务（下拉）、只读派生
 网关地址、模型选择器开关、默认模型、normal 模型对象编辑表（ID/展示名/推理强度/最大上下文）
-与系统提示词，并提供 VIP/SVIP 分组覆盖区（mode=inherit/append/overwrite；inherit 隐藏编辑区并
-说明继承父组；append/overwrite 显示该组默认模型与模型表）；脏检测、保存载荷与离开确认 MUST
-包含 models 与 groupOverrides。页面 MUST NOT 提供共享 API Key 或自定义网关 URL。CLI `hive chat
-config get|set|test` MUST 以 `--magpie-service-id`、`--show-model-selector` 取代 `--base-url`，
-`get` 输出 MODELS（`id(displayName)`）与 GROUPS（`vip:mode/svip:mode`）摘要，`set` 原样回写当前
-models/groupOverrides，`--models` 保留同 id 元数据，并支持 `--models-json` 与
-`--group-overrides-json`。
+与系统提示词，并提供 VIP/SVIP 分组覆盖区。脏检测、保存载荷与离开确认 MUST 包含 models 与
+groupOverrides；页面 MUST NOT 提供共享 API Key 或自定义网关 URL。CLI `hive chat config
+get|set|test` MUST 以 `--magpie-service-id`、`--show-model-selector` 取代 `--base-url`。
 
 #### Scenario: 页面与 CLI 不再配置共享 Key
 - GIVEN 管理员打开 `/apps/chat`
@@ -137,15 +133,23 @@ models/groupOverrides，`--models` 保留同 id 元数据，并支持 `--models-
 - WHEN 调用三个管理接口或访问 `/apps/chat`
 - THEN 接口返回 401/403，导航不显示 Chat 应用入口。
 
-#### Scenario: 管理页选择服务并开关选择器
-- GIVEN 管理员打开 `/apps/chat`
-- WHEN 选择启用服务、关闭模型选择器开关并保存
-- THEN PUT 载荷含 `magpieServiceId` 与 `showModelSelector:false`。
-
 #### Scenario: 无可用服务时提示
 - GIVEN 没有已启用的 Magpie 服务
 - WHEN 管理员打开 `/apps/chat`
 - THEN 页面提示前往 Magpie 管理页配置且保存禁用。
+
+### Requirement: 控制台模型与分组覆盖编辑
+
+Hive 控制台 MUST 以表格渲染并编辑每个模型的 displayName/thinkingEffort/maxContextTokens，
+允许增删模型行。分组覆盖区 MUST 支持 inherit/append/overwrite：inherit 隐藏编辑区并说明继承
+父组；append/overwrite 显示该组默认模型与模型表。overwrite 未提供非空模型、显式默认模型不在
+本组可选模型、模型行非法/重复/上下文越界时页面 MUST 就地报错并禁用保存；保存载荷 MUST 含完整
+models 对象数组与明确的 groupOverrides（vip/svip 至少发送 `{mode:"inherit"}`）。
+
+#### Scenario: 管理页选择服务并开关选择器
+- GIVEN 管理员打开 `/apps/chat`
+- WHEN 选择启用服务、关闭模型选择器开关并保存
+- THEN PUT 载荷含 `magpieServiceId` 与 `showModelSelector:false`。
 
 #### Scenario: 管理页编辑模型元数据并保存
 - GIVEN 管理员打开 `/apps/chat` 且配置含模型对象列表
@@ -159,26 +163,27 @@ models/groupOverrides，`--models` 保留同 id 元数据，并支持 `--models-
 - THEN append 发送 `{mode:"append", model, models:[追加条目]}`（SVIP 仍为 inherit）；overwrite 未提供非空模型、
   显式默认模型不在本组可选模型、模型行非法/重复/上下文越界时页面就地报错并禁用保存。
 
+### Requirement: CLI chat 配置投影
+
+CLI `hive chat config get` MUST 输出 MODELS（`id(displayName)`）与 GROUPS
+（`vip:mode/svip:mode`）摘要。`set` 未改模型时 MUST 原样回写当前 models 与 groupOverrides；
+`--models` MUST 保留同 id 元数据并为新 id 补默认元数据，并支持 `--models-json` 与
+`--group-overrides-json`（接受字面量/文件/stdin，非法为用法错误）；未带 `--yes` MUST 拒绝写入。
+
 #### Scenario: CLI 投影
 - GIVEN 管理员登录 CLI
 - WHEN 运行 `hive chat config get` / `set --models ...` / `set --models-json ... --group-overrides-json ...` / `test --magpie-service-id ... --api-key ...`
 - THEN `get` 输出 MODELS/GROUPS 摘要；`set` 未改模型时保留当前 models 对象与 groupOverrides 原样，`--models`
   保留同 id 元数据并为新 id 补默认元数据，JSON 标志接受字面量/文件/stdin 且非法为用法错误；未带 `--yes` 拒绝写入。
 
-### Requirement: Chat 站点登录会话
+### Requirement: Chat 站点 OIDC 登录会话
 
 Hive SHALL 提供 `GET /api/chat/auth/me`、`POST /api/chat/auth/logout` 与
-`POST /api/chat/auth/oidc/exchange`，并 SHALL NOT 提供 chat 站点密码直登接口
-（旧 `POST /api/chat/auth/login` 移除）。`POST /api/chat/auth/oidc/exchange` MUST 以
-`Authorization: Bearer <OIDC access_token>` 接收经 Hive OIDC（客户端 `chat-web`）签发的
-opaque access token，校验 `client_id=chat-web`、未撤销未过期、scopes 含 `openid`、账号
-active 非 banned 非 mustChangePassword；成功 MUST 签发仅作用于 `/api/chat/*` 的 chat Bearer
-令牌（`chat_sessions` 存哈希、30 天过期），响应形状 `{token, account:{id,username,displayName},
-expiresAt}`，审计 `chat.login.ok`（meta 含 `via:"oidc"`、`clientId:"chat-web"`），失败审计
-`chat.login.fail` 并返回统一 401 不泄露原因；MUST NOT 设置 Hive cookie 会话。CORS MUST 放行
-Authorization 并允许预检；chat 令牌 MUST NOT 访问 Hive 控制台 `/api/*`。改密、邮箱重置、管理员
-重置初始密码与封禁 MUST 同事务吊销该账号全部 chat 会话（`revoked_at`），封禁后解封 MUST NOT
-复活旧令牌；审计 MUST 记录 `revokedChatSessions`。
+`POST /api/chat/auth/oidc/exchange`，并 SHALL NOT 提供 chat 站点密码直登接口（旧
+`POST /api/chat/auth/login` 移除）。exchange MUST 以 `Authorization: Bearer <OIDC access_token>`
+接收经 Hive OIDC（客户端 `chat-web`）签发的 opaque access token，校验 `client_id=chat-web`、
+未撤销未过期、scopes 含 `openid`、账号 active 非 banned 非 mustChangePassword；成功 MUST
+签发仅作用于 `/api/chat/*` 的 chat Bearer 令牌（`chat_sessions` 存哈希、30 天过期）。
 
 #### Scenario: 登录与令牌隔离
 - GIVEN 合法 Hive 账号与 chat 站点来源，且用户已通过 Hive OIDC 授权 `chat-web`
@@ -186,71 +191,51 @@ Authorization 并允许预检；chat 令牌 MUST NOT 访问 Hive 控制台 `/api
 - THEN 返回 token 与账号、无 Hive cookie；用该 token 调 `/api/chat/auth/me` 返回账号，
   调 `/api/auth/me` 返回 401；退出后 token 失效。
 
+### Requirement: Chat 登录响应、审计与隔离
+
+exchange 成功响应 MUST 为 `{token, account:{id,username,displayName}, expiresAt}`，且 MUST NOT
+设置 Hive cookie 会话。成功审计 `chat.login.ok`（meta 含 `via:"oidc"`、`clientId:"chat-web"`），
+失败审计 `chat.login.fail` 并返回统一 401 不泄露原因。CORS MUST 放行 Authorization 并允许
+预检；chat 令牌 MUST NOT 访问 Hive 控制台 `/api/*`。
+
 #### Scenario: 错误密码与限流
 - GIVEN `POST /api/chat/auth/login` 已移除
 - WHEN chat 站点调用旧 password 登录路径
 - THEN 返回 404/405；OIDC exchange 收到无效/已撤销/过期/非 chat-web 的 access token 时返回统一 401 并写 `chat.login.fail` 审计。
+
+### Requirement: Chat 会话吊销
+
+改密、邮箱重置、管理员重置初始密码与封禁 MUST 同事务吊销该账号全部 chat 会话
+（`revoked_at`），封禁后解封 MUST NOT 复活旧令牌；审计 MUST 记录 `revokedChatSessions`。
 
 #### Scenario: 凭据变更吊销 chat 会话
 - GIVEN 账号存在有效的 chat 站点 Bearer 令牌
 - WHEN 该账号修改密码、经邮箱重置密码、被管理员重置初始密码或被封禁
 - THEN 事务提交后该账号不再有 `revoked_at IS NULL` 的 `chat_sessions` 记录；解封也不会恢复旧令牌。
 
-### Requirement: 登录者专属 Magpie Key 首次绑定
+### Requirement: Chat 运行时配置与专属 Magpie Key 绑定
 
-Hive SHALL 提供 `GET /api/chat/config` 与 `POST /api/chat/key/ensure`：前者 MUST 返回运行时配置
-（绑定服务派生 `baseUrl`、`showModelSelector`、按登录者分组解析的 `model`/`models`/`groupKey`，
-不含 Key 明文）与当前登录者专属 Key 的掩码状态；`key.groupKey` MUST 始终出现在响应 JSON
-（未绑定默认 `normal`）；`balanceCents`/`concurrency` MUST 始终出现（$0 返回 0）。分组解析 MUST
-取登录用户 `magpie_user_keys.group_key`（无绑定用 `normal`）：`normal` 用基础配置，`vip` 在 normal
-上应用覆盖，`svip` 在 vip 解析结果上应用覆盖，其他分组键等于 normal；`inherit` 原样父结果，
-`append` 按 id 用提供的对象整条替换已有 id 并追加新 id，`overwrite` 完全替代父列表；`model`
-显式设置用本组、省略/null 继承父。首次使用 Magpie 时，未绑定账号 SHALL 在 chat 配置绑定的启用服务
-（未配置时回退默认启用服务）上创建专属 gateway key，按普通组默认并发与 `defaultBalanceCents` 设置并
-加密保存；绑定 MUST 幂等；任一前置步骤失败 MUST 删除刚创建的 Magpie Key。管理员把 chat 改绑到另一个
-启用服务后，`POST /api/chat/key/ensure` MUST 把仍留在旧服务的用户 Key 迁移到当前生效服务（新 Key 继承
-该绑定的分组并发、余额上限与 on/off 状态（优先读取旧 Key 真实 Off 标记），更新 `magpie_user_keys.service_id`
-与密文，旧服务 Key 提交后短超时尽力删除，审计 `magpie.binding.rebind` 且不含 Key 明文）；生效服务 MUST
-在每账号 `magpie-binding` 咨询锁内解析，管理员绑定/批量余额写路径 MUST 持同一锁并锁内重读绑定，使
-`/api/chat/config` 的 `config.baseUrl`、`key.baseUrl` 与 `POST /api/chat/key/ensure` 的 `baseUrl` 始终同源；
-迁移后再次调用返回新 Key 且 `created:false`。
-
-#### Scenario: 首次使用绑定默认实例
-- GIVEN chat 未绑定服务且存在默认启用的 Magpie 服务
-- WHEN 用户首次调用 `POST /api/chat/key/ensure`
-- THEN 在默认启用服务上创建专属 Magpie Key，返回 `bound:true`、`created:true`、本人 `apiKey` 与 baseUrl；再次调用返回同一 Key 且 `created:false`。
-
-#### Scenario: 首次绑定使用配置服务
-- GIVEN chat 配置绑定了服务 A 且 A 已启用
-- WHEN 未绑定用户调用 `POST /api/chat/key/ensure`
-- THEN 在服务 A 上创建专属 Key，返回本人 `apiKey` 与 A 的 baseUrl。
-
-#### Scenario: 改绑服务后迁移已绑定用户 Key
-- GIVEN 用户已在服务 A 上绑定专属 Key，管理员将 chat 配置改绑到启用服务 B
-- WHEN 该用户调用 `POST /api/chat/key/ensure`
-- THEN 服务 B 上创建继承原分组并发/余额上限/on-off 的新 Key 并写回 `magpie_user_keys`，旧服务 A 的 Key 被删除，
-  审计 `magpie.binding.rebind`（含 from/to serviceId，不含 Key 明文）；`created:true`，响应 `baseUrl` 与
-  `/api/chat/config` 的 `config.baseUrl`/`key.baseUrl` 均为 B；再次调用返回新 Key 且 `created:false`。
+Hive SHALL 提供 `GET /api/chat/config` 与 `POST /api/chat/key/ensure`。前者 MUST 返回运行时
+配置（绑定服务派生 `baseUrl`、`showModelSelector`、按登录者分组解析的 `model`/`models`/
+`groupKey`，不含 Key 明文）与当前登录者专属 Key 的掩码状态；`key.groupKey` MUST 始终出现在
+响应 JSON（未绑定默认 `normal`）；`balanceCents`/`concurrency` MUST 始终出现（$0 返回 0）。
 
 #### Scenario: 不同用户互相隔离
 - GIVEN 两个 Hive 用户分别登录
 - WHEN 各自调用 `/api/chat/key/ensure`
 - THEN 两人得到不同的 Magpie Key，数据库只存密文，`/api/chat/config` 只回掩码。
 
-#### Scenario: 未配置默认服务
-- GIVEN 没有绑定服务且没有默认且启用的 Magpie 服务
-- WHEN 登录用户首次确保 Key
-- THEN 返回可读 503 `E_APP_NOT_CONFIGURED`，提示管理员配置 Magpie 服务。
-
-#### Scenario: 绑定失败不遗留孤儿 Key
-- GIVEN 可用 Magpie 服务但任一 Magpie 调用失败
-- WHEN 登录用户首次调用 `/api/chat/key/ensure`
-- THEN 返回 502，Magpie 侧刚新增的 Key 已被删除，Hive 不持久化绑定。
-
 #### Scenario: $0 余额显式返回
 - GIVEN 用户已绑定普通组（余额上限 0 分、并发 4）
 - WHEN 调用 `GET /api/chat/config` 与 `POST /api/chat/key/ensure`
 - THEN 响应 JSON 包含 `"balanceCents":0` 与 `"concurrency":4`，且 Magpie Key 被置为 off。
+
+### Requirement: Chat 按分组解析模型配置
+
+分组解析 MUST 取登录用户 `magpie_user_keys.group_key`（无绑定用 `normal`）：`normal` 用基础
+配置，`vip` 在 normal 上应用覆盖，`svip` 在 vip 解析结果上应用覆盖，其他分组键等于 normal。
+`inherit` 原样父结果，`append` 按 id 用提供的对象整条替换已有 id 并追加新 id，`overwrite`
+完全替代父列表；`model` 显式设置用本组、省略/null 继承父。
 
 #### Scenario: 登录运行时配置按分组解析
 - GIVEN 管理员配置了 normal 基础模型与 vip append/svip inherit 覆盖，账号 A 绑定为 vip、账号 B 绑定为 svip
@@ -267,3 +252,46 @@ Hive SHALL 提供 `GET /api/chat/config` 与 `POST /api/chat/key/ensure`：前�
 - GIVEN 管理员提交 `groupOverrides`
 - WHEN 覆盖键不在 vip/svip、mode 非法、overwrite 的 models 为空、append/overwrite 后的默认模型不在该组解析结果中
 - THEN 返回 400 `E_VALIDATION`，`technical.details[].location` 分别指向 `body.groupOverrides.<key>` 或 `.mode`/`.models`/`.model`。
+
+### Requirement: 首次使用绑定专属 Magpie Key
+
+首次使用 Magpie 时，未绑定账号 SHALL 在 chat 配置绑定的启用服务（未配置时回退默认启用服务）
+上创建专属 gateway key，按普通组默认并发与 `defaultBalanceCents` 设置并加密保存；绑定 MUST
+幂等；任一前置步骤失败 MUST 删除刚创建的 Magpie Key。
+
+#### Scenario: 首次使用绑定默认实例
+- GIVEN chat 未绑定服务且存在默认启用的 Magpie 服务
+- WHEN 用户首次调用 `POST /api/chat/key/ensure`
+- THEN 在默认启用服务上创建专属 Magpie Key，返回 `bound:true`、`created:true`、本人 `apiKey` 与 baseUrl；再次调用返回同一 Key 且 `created:false`。
+
+#### Scenario: 首次绑定使用配置服务
+- GIVEN chat 配置绑定了服务 A 且 A 已启用
+- WHEN 未绑定用户调用 `POST /api/chat/key/ensure`
+- THEN 在服务 A 上创建专属 Key，返回本人 `apiKey` 与 A 的 baseUrl。
+
+#### Scenario: 未配置默认服务
+- GIVEN 没有绑定服务且没有默认且启用的 Magpie 服务
+- WHEN 登录用户首次确保 Key
+- THEN 返回可读 503 `E_APP_NOT_CONFIGURED`，提示管理员配置 Magpie 服务。
+
+#### Scenario: 绑定失败不遗留孤儿 Key
+- GIVEN 可用 Magpie 服务但任一 Magpie 调用失败
+- WHEN 登录用户首次调用 `/api/chat/key/ensure`
+- THEN 返回 502，Magpie 侧刚新增的 Key 已被删除，Hive 不持久化绑定。
+
+### Requirement: Chat 改绑服务后迁移用户 Key
+
+管理员把 chat 改绑到另一个启用服务后，`POST /api/chat/key/ensure` MUST 把仍留在旧服务的用户
+Key 迁移到当前生效服务：新 Key 继承该绑定的分组并发、余额上限与 on/off 状态（优先读取旧 Key
+真实 Off 标记），更新 `magpie_user_keys.service_id` 与密文，旧服务 Key 提交后短超时尽力删除，
+审计 `magpie.binding.rebind` 且不含 Key 明文。生效服务 MUST 在每账号 `magpie-binding` 咨询锁
+内解析，管理员绑定/批量余额写路径 MUST 持同一锁并锁内重读绑定，使 `/api/chat/config` 的
+`config.baseUrl`、`key.baseUrl` 与 `POST /api/chat/key/ensure` 的 `baseUrl` 始终同源；迁移后
+再次调用返回新 Key 且 `created:false`。
+
+#### Scenario: 改绑服务后迁移已绑定用户 Key
+- GIVEN 用户已在服务 A 上绑定专属 Key，管理员将 chat 配置改绑到启用服务 B
+- WHEN 该用户调用 `POST /api/chat/key/ensure`
+- THEN 服务 B 上创建继承原分组并发/余额上限/on-off 的新 Key 并写回 `magpie_user_keys`，旧服务 A 的 Key 被删除，
+  审计 `magpie.binding.rebind`（含 from/to serviceId，不含 Key 明文）；`created:true`，响应 `baseUrl` 与
+  `/api/chat/config` 的 `config.baseUrl`/`key.baseUrl` 均为 B；再次调用返回新 Key 且 `created:false`。

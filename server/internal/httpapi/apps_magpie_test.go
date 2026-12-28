@@ -1611,6 +1611,102 @@ func TestMagpieGroupConcurrencyPushUsesBindingLock(t *testing.T) {
 	}
 }
 
+// TestMagpieGroupConcurrencyPushSkipsStaleAndMovedBinding proves a group PUT
+// that loses the race (its persisted concurrency was overwritten, or the
+// member left the group while it waited for the binding lock) never writes a
+// stale concurrency onto the member's gateway key.
+func TestMagpieGroupConcurrencyPushSkipsStaleAndMovedBinding(t *testing.T) {
+	pool := requireDatabase(t)
+	resetMagpieTables(t, pool)
+	resetChatConfig(t, pool)
+	suffix := randomSuffix(t)
+	env := magpieEnv(t, pool)
+	adminEnv := magpieEnv(t, pool)
+	chatAdminLogin(t, pool, adminEnv, suffix)
+
+	fake := newFakeMagpieAdmin(t)
+	baseURL := "http://127.0.0.1:" + strings.Split(fake.server.URL, ":")[2]
+	serviceID := magpieSeedService(t, adminEnv, adminEnv, "stale", "Stale 实例", baseURL, fake.webKey)
+	if res := adminEnv.do(t, http.MethodPut, "/api/apps/chat/config", mustJSON(t, map[string]any{
+		"enabled": true, "magpieServiceId": serviceID, "model": "auto/deepseek-v4.1-flash",
+	}), nil); res.status != http.StatusOK {
+		t.Fatalf("seed chat config status=%d body=%s", res.status, res.body)
+	}
+	userID := seedAccount(t, pool, accountSeed{Username: "staleuser" + suffix, Password: "chat user password 123", Kind: "user"})
+	token := chatLoginForAccount(t, env, userID)
+	headers := map[string]string{"Authorization": "Bearer " + token}
+	if res := env.doAnon(t, http.MethodPost, "/api/chat/key/ensure", `{}`, headers); res.status != http.StatusOK {
+		t.Fatalf("ensure status=%d body=%s", res.status, res.body)
+	}
+	keys := fake.snapshot()
+	if len(keys) != 1 {
+		t.Fatalf("gateway keys after ensure = %d, want 1", len(keys))
+	}
+	keyID := keys[0].ID
+	keyConcurrency := func() int {
+		for _, k := range fake.snapshot() {
+			if k.ID == keyID {
+				return k.MaxConcurrency
+			}
+		}
+		t.Fatalf("gateway key %s missing", keyID)
+		return 0
+	}
+	initial := keyConcurrency()
+
+	type pushResult struct {
+		res httpResult
+		err error
+	}
+	startPush := func(body string) (chan pushResult, func()) {
+		release := holdMagpieBindingLock(t, pool, userID)
+		ch := make(chan pushResult, 1)
+		go func() {
+			res, err := rawDo(adminEnv, http.MethodPut, "/api/apps/magpie/groups/normal", body, nil)
+			ch <- pushResult{res, err}
+		}()
+		select {
+		case got := <-ch:
+			release()
+			t.Fatalf("group push completed while binding lock held: %+v", got)
+		case <-time.After(250 * time.Millisecond):
+		}
+		return ch, release
+	}
+
+	// 1) Stale concurrency: the blocked PUT commits DB=3 then waits; meanwhile
+	// a newer writer sets DB=5. After release the older PUT must not push 3.
+	pushCh, release := startPush(`{"concurrency":3}`)
+	if _, err := pool.Exec(context.Background(), `UPDATE magpie_groups SET concurrency = 5 WHERE key = 'normal'`); err != nil {
+		release()
+		t.Fatalf("simulate concurrent group update: %v", err)
+	}
+	release()
+	got := <-pushCh
+	if got.err != nil || got.res.status != http.StatusOK {
+		t.Fatalf("stale push: err=%v status=%d body=%s", got.err, got.res.status, got.res.body)
+	}
+	if c := keyConcurrency(); c != initial {
+		t.Fatalf("stale group concurrency pushed to gateway: key=%d want unchanged %d", c, initial)
+	}
+
+	// 2) Membership moved: the blocked PUT commits DB=8 then waits; meanwhile
+	// the binding moves to vip. After release it must not push 8 to that key.
+	pushCh, release = startPush(`{"concurrency":8}`)
+	if _, err := pool.Exec(context.Background(), `UPDATE magpie_user_keys SET group_key = 'vip' WHERE account_id = $1::uuid`, userID); err != nil {
+		release()
+		t.Fatalf("simulate membership move: %v", err)
+	}
+	release()
+	got = <-pushCh
+	if got.err != nil || got.res.status != http.StatusOK {
+		t.Fatalf("moved-binding push: err=%v status=%d body=%s", got.err, got.res.status, got.res.body)
+	}
+	if c := keyConcurrency(); c != initial {
+		t.Fatalf("group concurrency pushed to moved binding: key=%d want unchanged %d", c, initial)
+	}
+}
+
 // TestMagpieBindingUpdateNormalizesUppercaseAccountID proves P2: an uppercase
 // UUID path parameter shares the same lock key and reloads the canonical row.
 func TestMagpieBindingUpdateNormalizesUppercaseAccountID(t *testing.T) {

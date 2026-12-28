@@ -535,7 +535,11 @@ func (a *api) chatEnsureUserKey(ctx context.Context, snap session.Snapshot) (str
 	// Remove the freshly created Magpie key on any failure before the binding
 	// is committed, so a failed first-use attempt leaves no orphan key behind.
 	removeOrphan := func() {
-		if removeErr := client.RemoveCallerKey(context.WithoutCancel(ctx), created.ID); removeErr != nil {
+		// Bound the cleanup call: it runs while the binding lock and tx
+		// connection are held, so an unreachable gateway must not stall them.
+		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		if removeErr := client.RemoveCallerKey(cleanupCtx, created.ID); removeErr != nil {
 			a.logger.Warn("chat key remove orphaned key failed", "error", removeErr)
 		}
 	}
@@ -659,7 +663,9 @@ func (a *api) chatRebindUserKey(ctx context.Context, tx pgx.Tx, qtx *sqlcgen.Que
 		return "", false, magpieAdminError(addErr)
 	}
 	removeOrphan := func() {
-		if removeErr := client.RemoveCallerKey(context.WithoutCancel(ctx), created.ID); removeErr != nil {
+		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		if removeErr := client.RemoveCallerKey(cleanupCtx, created.ID); removeErr != nil {
 			a.logger.Warn("chat key remove orphaned rebind key failed", "error", removeErr)
 		}
 	}
