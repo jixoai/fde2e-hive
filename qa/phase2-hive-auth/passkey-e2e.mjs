@@ -133,6 +133,8 @@ await shot(page, "08-passkey-renamed-1440.png");
 console.log("PASS rename");
 
 // Delete dialog (cancel, do not remove yet).
+// Dismiss the rename toast before opening the dialog so the screenshot is clean.
+await page.waitForTimeout(4500);
 await page.getByRole("button", { name: /删除 E2E 已重命名/ }).first().click();
 await page.getByRole("alertdialog").waitFor({ timeout: 5000 });
 await page.waitForTimeout(300);

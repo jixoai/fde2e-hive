@@ -170,7 +170,7 @@ export function LoginForm({ className, ...props }: React.ComponentProps<"div">) 
                   <FieldDescription id="identifier-hint">
                     {isUserMode
                       ? "使用注册时的用户名登录（普通用户不支持邮箱登录）。"
-                      : "支持用户名或账号已绑定的邮箱；邮箱大小写不敏感。"}
+                      : "支持用户名或已绑定邮箱（大小写不敏感）。"}
                   </FieldDescription>
                   <FieldError
                     errors={form.formState.errors.identifier ? [form.formState.errors.identifier] : undefined}
@@ -287,7 +287,14 @@ export function LoginForm({ className, ...props }: React.ComponentProps<"div">) 
             </div>
           )}
           <div className="mt-4 border-t pt-4">
-            <PasskeyLoginButton onSuccess={finishLogin} onError={setServerError} />
+            <PasskeyLoginButton
+              onSuccess={finishLogin}
+              onError={() => {
+                // Passkey failures render inside the button's own alert; keep
+                // the card-level serverError clear so the message never shows twice.
+                setServerError(null);
+              }}
+            />
           </div>
         </CardContent>
       </Card>
