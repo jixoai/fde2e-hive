@@ -43,13 +43,10 @@ finish MUST 校验签名、凭据归属、signCount 回退拒绝与账号 active
 
 ### Requirement: Passkey 凭据管理
 
-Hive SHALL 提供需会话的 `GET /api/auth/webauthn/credentials`（列表字段 id/name/createdAt/
-lastUsedAt/transports/backupEligible/backupState/凭据前缀，空数组非 null）、
-`POST /api/auth/webauthn/register/begin|finish`、`POST .../credentials/{id}/rename` 与
-`DELETE .../credentials/{id}`。写操作 MUST 校验凭据归属（他人或不存在 404）、名称 ≤64 字符、
-写审计。RP 配置默认启用并由 OIDC issuer 派生（RPID=issuer host，RPOrigins=issuer origin），
-可用 `WEBAUTHN_RP_ID`/`WEBAUTHN_RP_ORIGINS` 覆盖（开发支持 localhost）；`WEBAUTHN_ENABLED=false`
-或 RP 未配置时返回可读 503 而非 500。凭据管理只接受浏览器会话，API 令牌 MUST 403。
+Hive SHALL 提供需会话的 `GET /api/auth/webauthn/credentials`（字段 id/name/createdAt/lastUsedAt/
+transports/backupEligible/backupState/凭据前缀，空数组非 null）与 `POST /api/auth/webauthn/register/begin|finish`、
+`POST .../credentials/{id}/rename`、`DELETE .../credentials/{id}`。写操作 MUST 校验凭据归属（他人或不存在 404）、
+名称 ≤64 字符并写审计；凭据管理 MUST 拒绝 API 令牌（403），仅接受浏览器会话。
 
 #### Scenario: 列出、命名与删除自己的凭据
 - GIVEN 已登录账号有两个 Passkey
@@ -60,6 +57,16 @@ lastUsedAt/transports/backupEligible/backupState/凭据前缀，空数组非 nul
 - GIVEN 匿名请求或另一账号的凭据 id
 - WHEN 调用注册 begin 或重命名/删除
 - THEN 未登录返回 401；跨账号操作返回 404 且凭据不变。
+
+#### Scenario: API 令牌不能管理凭据
+- GIVEN 携带本人账号 API 令牌（非浏览器会话）
+- WHEN 调用凭据列表/注册/重命名/删除任一接口
+- THEN 返回 403 E_FORBIDDEN，凭据不变。
+
+#### Scenario: RP 配置与禁用
+- GIVEN 默认配置（RP 由 OIDC issuer 派生，RPID=issuer host，RPOrigins=issuer origin）
+- WHEN 管理员设 `WEBAUTHN_ENABLED=false`，或显式 `WEBAUTHN_RP_ID` 且提供 `WEBAUTHN_RP_ORIGINS`（开发支持 localhost）
+- THEN 禁用时 Passkey 接口返回可读 503 E_UNAVAILABLE；显式 RPOrigins 非法/越出 RPID 作用域时启动校验报错而非静默禁用。
 
 ### Requirement: 登录页与账户安全页的 Passkey UI
 

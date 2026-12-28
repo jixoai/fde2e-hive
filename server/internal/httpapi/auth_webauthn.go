@@ -62,7 +62,7 @@ func registerAuthWebAuthn(humaAPI huma.API, a *api) {
 		Summary:     "开始 Passkey 登录（challenge）",
 		Description: "公开端点：返回一次性 ceremony 与 CredentialAssertion options。未知账号/无凭据也返回同形 discoverable 挑战，防枚举。",
 		Tags:        []string{"auth", "webauthn"},
-		Errors:      []int{400, 500, 503},
+		Errors:      []int{400, 429, 500, 503},
 	}, a.webauthnLoginBegin)
 
 	huma.Register(humaAPI, huma.Operation{
@@ -82,7 +82,7 @@ func registerAuthWebAuthn(humaAPI huma.API, a *api) {
 		Summary:     "当前账号的 Passkey 凭据列表",
 		Description: "仅返回本人账号的凭据元数据（不含公钥）。",
 		Tags:        []string{"auth", "webauthn"},
-		Errors:      []int{401, 500, 503},
+		Errors:      []int{401, 403, 500, 503},
 	}, a.webauthnCredentialsList)
 
 	huma.Register(humaAPI, huma.Operation{
@@ -92,7 +92,7 @@ func registerAuthWebAuthn(humaAPI huma.API, a *api) {
 		Summary:     "开始注册 Passkey（challenge）",
 		Description: "需会话；返回一次性 ceremony 与 CredentialCreation options，已有凭据列入 exclusions。",
 		Tags:        []string{"auth", "webauthn"},
-		Errors:      []int{400, 401, 500, 503},
+		Errors:      []int{400, 401, 403, 500, 503},
 	}, a.webauthnRegisterBegin)
 
 	huma.Register(humaAPI, huma.Operation{
@@ -122,7 +122,7 @@ func registerAuthWebAuthn(humaAPI huma.API, a *api) {
 		Summary:     "删除 Passkey 凭据",
 		Description: "仅能删除本人凭据（非本人或不存在统一 404）；写 webauthn.credential.remove 审计。",
 		Tags:        []string{"auth", "webauthn"},
-		Errors:      []int{401, 404, 500, 503},
+		Errors:      []int{401, 403, 404, 500, 503},
 	}, a.webauthnCredentialRemove)
 }
 
@@ -593,6 +593,11 @@ func (a *api) webauthnLoginFinish(ctx context.Context, in *webauthnLoginFinishIn
 		return nil, a.webauthnLoginFailure(ctx, nil, identifier, "ceremony_invalid", meta)
 	}
 	storedSession := sealedPayload.Session
+	// Audit attribution: the identifier the ceremony was bound to wins over
+	// whatever finish supplied; failures before/after this point record it.
+	if sealedPayload.Identifier != "" {
+		identifier = sealedPayload.Identifier
+	}
 
 	parsed, err := protocol.ParseCredentialRequestResponseBytes(in.Body.Credential)
 	if err != nil {
@@ -687,12 +692,6 @@ func (a *api) webauthnLoginFinish(ctx context.Context, in *webauthnLoginFinishIn
 		}
 	} else if !errors.Is(credErr, pgx.ErrNoRows) {
 		return nil, internalError(a.logger, "load password credential for webauthn login", credErr)
-	}
-
-	// Audit attribution: prefer the identifier the ceremony was bound to;
-	// otherwise use the one finish supplied (or "unknown").
-	if sealedPayload.Identifier != "" {
-		identifier = sealedPayload.Identifier
 	}
 
 	// Signature counter must strictly advance when a counter is in use.

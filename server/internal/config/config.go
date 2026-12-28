@@ -429,7 +429,8 @@ func (c *Config) ValidateForServe() error {
 // validateWebAuthNOrigins checks the relying-party origin set when Passkeys
 // are configured: an enabled RP needs at least one absolute origin whose host
 // is the RPID or a registrable subdomain of it (WebAuthn scoping rule), and
-// plain http origins are only accepted in development.
+// plain http origins are only accepted in development or for loopback hosts
+// (localhost / 127.0.0.1, which browsers treat as secure contexts).
 func validateWebAuthNOrigins(w WebAuthN, env string) []error {
 	if !w.Enabled || w.RPID == "" {
 		return nil

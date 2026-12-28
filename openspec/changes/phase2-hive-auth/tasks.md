@@ -14,7 +14,7 @@
 
 ## B. WebAuthn / Passkeys（Lane webauthn）
 
-- [x] B1 RP 配置：`WEBAUTHN_RP_ID`/`WEBAUTHN_RP_ORIGINS`（默认取 OIDC issuer；开发支持 localhost；`env.example` 补可选键）；未配置时接口返回可读 503
+- [x] B1 RP 配置：默认启用并由 OIDC issuer 派生（`WEBAUTHN_RP_ID`/`WEBAUTHN_RP_ORIGINS` 可覆盖；开发支持 localhost；`env.example` 补可选键）；`WEBAUTHN_ENABLED=false` 或 RP 未配置时接口返回可读 503
 - [x] B2 匿名 `POST /api/auth/webauthn/login/begin|finish`：identifier/ discoverable、一次性 ceremony（哈希入库+加密 SessionData+5min）、signCount 回退拒绝、账号 active 校验、防枚举、成功建 Hive 会话 + `login.webauthn.ok` 审计（fail-closed）
 - [x] B3 需会话凭据管理：`GET /api/auth/webauthn/credentials`、`POST /api/auth/webauthn/register/begin|finish`、`POST .../credentials/{id}/rename`、`DELETE .../credentials/{id}`；归属校验、命名/最后使用/备份状态/删除、写审计
 - [x] B4 browser-only CLI 投影条目与 OpenAPI 重生成（`spec emit`/`cli gen`/`spec check`/`lint-cli` 通过）

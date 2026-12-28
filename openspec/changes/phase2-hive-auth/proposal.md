@@ -38,8 +38,9 @@ Owner 2026-12-28 第二阶段 Auth 要求：
    `login.webauthn.ok` 审计，失败防枚举统一文案）；新增需会话的凭据管理端点
    `GET /api/auth/webauthn/credentials`、`POST /api/auth/webauthn/register/begin|finish`、
    `POST .../credentials/{id}/rename`、`DELETE .../credentials/{id}`（命名/最后使用/备份状态/
-   删除，凭据归属校验，写审计）。RP 配置 `WEBAUTHN_RP_ID`/`WEBAUTHN_RP_ORIGINS`（默认取自
-   OIDC issuer；开发支持 localhost；env.example 补可选键）。Web `/account` 新增「通行密钥」管理卡
+   删除，凭据归属校验，写审计）。RP 配置默认启用并由 OIDC issuer 派生（`WEBAUTHN_RP_ID`/
+   `WEBAUTHN_RP_ORIGINS` 可覆盖，开发支持 localhost；`WEBAUTHN_ENABLED=false` 才禁用并返回 503；
+   env.example 补可选键）。Web `/account` 新增「通行密钥」管理卡
    （加载/空/错/不支持/成功五态）；`/login` 在支持时显示「使用通行密钥（Passkey）登录」，不支持时
    给出明确原因。
 5. **OpenSpec / OpenAPI / CLI / 测试**：OpenAPI 重生成、browser-only CLI 例外条目、Go/Web 测试。

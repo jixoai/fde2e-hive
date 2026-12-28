@@ -11,7 +11,9 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
+	"net/http/cookiejar"
 	"sort"
 	"strings"
 	"sync"
@@ -854,6 +856,7 @@ func TestWebAuthnConcurrentSignCountSingleWinner(t *testing.T) {
 	envB := newWebAuthnEnv(t, pool)
 	results := make([]int, 2)
 	bodies := make([][]byte, 2)
+	errs := make([]error, 2)
 	var wg sync.WaitGroup
 	wg.Add(2)
 	for i, p := range []struct {
@@ -863,13 +866,24 @@ func TestWebAuthnConcurrentSignCountSingleWinner(t *testing.T) {
 	}{{envA, c3a, credA}, {envB, c3b, credB}} {
 		go func(idx int, e *testEnv, ceremony string, cred []byte) {
 			defer wg.Done()
-			res := e.doAnon(t, http.MethodPost, "/api/auth/webauthn/login/finish",
+			// Do not call t.Fatalf from a goroutine: record the result and
+			// assert on the test goroutine after wg.Wait().
+			res, err := e.doAnonRaw(http.MethodPost, "/api/auth/webauthn/login/finish",
 				fmt.Sprintf(`{"ceremonyId":%q,"credential":%s}`, ceremony, cred), nil)
+			if err != nil {
+				errs[idx] = err
+				return
+			}
 			results[idx] = res.status
 			bodies[idx] = res.body
 		}(i, p.env, p.ceremony, p.cred)
 	}
 	wg.Wait()
+	for i, err := range errs {
+		if err != nil {
+			t.Fatalf("concurrent finish #%d: %v", i, err)
+		}
+	}
 	statuses := append([]int{}, results...)
 	sort.Ints(statuses)
 	if statuses[0] != http.StatusOK || statuses[1] != http.StatusUnauthorized {
@@ -960,6 +974,40 @@ func TestWebAuthnEmptyAuthSecretFailsClosed(t *testing.T) {
 	if res.status != http.StatusServiceUnavailable {
 		t.Fatalf("empty AUTH_SECRET passkey begin: status=%d want 503 body=%s", res.status, res.body)
 	}
+}
+
+// doAnonRaw mirrors testEnv.doAnon without touching *testing.T, so it is safe
+// to call from a goroutine; the caller asserts on the test goroutine.
+func (e *testEnv) doAnonRaw(method, path, body string, headers map[string]string) (httpResult, error) {
+	var reader io.Reader
+	if body != "" {
+		reader = strings.NewReader(body)
+	}
+	req, err := http.NewRequest(method, e.server.URL+path, reader)
+	if err != nil {
+		return httpResult{}, err
+	}
+	if body != "" {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
+	jar, err := cookiejar.New(nil)
+	if err != nil {
+		return httpResult{}, err
+	}
+	client := &http.Client{Jar: jar, Timeout: 15 * time.Second}
+	resp, err := client.Do(req)
+	if err != nil {
+		return httpResult{}, err
+	}
+	defer resp.Body.Close()
+	data, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return httpResult{}, err
+	}
+	return httpResult{status: resp.StatusCode, header: resp.Header, body: data}, nil
 }
 
 // lookupUsername reads the seeded account's username back from the database.
