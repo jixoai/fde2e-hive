@@ -252,8 +252,15 @@ func chatDecodeStoredConfig(raw []byte, cfg *chatStoredConfig) error {
 // struct keeps ShowModelSelector=true for legacy stored JSON that predates the
 // field, while an explicit false still overrides it.
 func (a *api) chatLoadStored(ctx context.Context) (chatStoredConfig, *time.Time, *apierr.Error) {
+	return a.chatLoadStoredWith(ctx, a.queries)
+}
+
+// chatLoadStoredWith reads the persisted chat config through q so callers
+// inside a transaction (holding advisory locks) never borrow a second pool
+// connection while their transaction is open.
+func (a *api) chatLoadStoredWith(ctx context.Context, q *sqlcgen.Queries) (chatStoredConfig, *time.Time, *apierr.Error) {
 	cfg := chatDefaultStored()
-	row, err := a.queries.GetSetting(ctx, chatSettingKey)
+	row, err := q.GetSetting(ctx, chatSettingKey)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return cfg, nil, nil
 	}
@@ -678,8 +685,14 @@ func chatNoGatewayServiceError() *apierr.Error {
 // the configured magpieServiceId when it still exists and is enabled, otherwise
 // the default enabled Magpie service. No usable service is an explicit 503.
 func (a *api) chatResolveGatewayServiceFrom(ctx context.Context, cfg chatStoredConfig) (chatGatewayService, *apierr.Error) {
+	return a.chatResolveGatewayServiceFromWith(ctx, a.queries, cfg)
+}
+
+// chatResolveGatewayServiceFromWith resolves against q (transaction-bound when
+// called while holding the per-account binding lock).
+func (a *api) chatResolveGatewayServiceFromWith(ctx context.Context, q *sqlcgen.Queries, cfg chatStoredConfig) (chatGatewayService, *apierr.Error) {
 	if configuredID := strings.TrimSpace(cfg.MagpieServiceID); configuredID != "" && magpieUUIDPattern.MatchString(configuredID) {
-		row, err := a.queries.GetMagpieServiceByID(ctx, configuredID)
+		row, err := q.GetMagpieServiceByID(ctx, configuredID)
 		if err == nil {
 			if row.Enabled {
 				return chatGatewayServiceFromByID(row), nil
@@ -688,7 +701,7 @@ func (a *api) chatResolveGatewayServiceFrom(ctx context.Context, cfg chatStoredC
 			return chatGatewayService{}, internalError(a.logger, "load chat magpie service", err)
 		}
 	}
-	row, err := a.queries.GetDefaultMagpieService(ctx)
+	row, err := q.GetDefaultMagpieService(ctx)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return chatGatewayService{}, chatNoGatewayServiceError()
 	}
@@ -701,11 +714,17 @@ func (a *api) chatResolveGatewayServiceFrom(ctx context.Context, cfg chatStoredC
 // chatResolveGatewayService loads the stored config and resolves the effective
 // gateway service; used by first-use key binding.
 func (a *api) chatResolveGatewayService(ctx context.Context) (chatGatewayService, chatStoredConfig, *apierr.Error) {
-	cfg, _, apiErr := a.chatLoadStored(ctx)
+	return a.chatResolveGatewayServiceWith(ctx, a.queries)
+}
+
+// chatResolveGatewayServiceWith loads config and resolves the effective service
+// through q (used inside the binding-lock transaction).
+func (a *api) chatResolveGatewayServiceWith(ctx context.Context, q *sqlcgen.Queries) (chatGatewayService, chatStoredConfig, *apierr.Error) {
+	cfg, _, apiErr := a.chatLoadStoredWith(ctx, q)
 	if apiErr != nil {
 		return chatGatewayService{}, chatStoredConfig{}, apiErr
 	}
-	svc, apiErr := a.chatResolveGatewayServiceFrom(ctx, cfg)
+	svc, apiErr := a.chatResolveGatewayServiceFromWith(ctx, q, cfg)
 	if apiErr != nil {
 		return chatGatewayService{}, cfg, apiErr
 	}

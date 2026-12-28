@@ -14,6 +14,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/jixoai/fde2e-hive/server/internal/db"
 	"github.com/jixoai/fde2e-hive/server/internal/httpapi"
 )
 
@@ -988,6 +989,16 @@ func TestChatEnsureRebindsKeyAfterServiceChange(t *testing.T) {
 		t.Fatalf("sync binding balance status = %d (body %s)", res.status, res.body)
 	}
 
+	// Manually turn the old key off on the gateway (operator action) to prove
+	// the rebind inherits the real Off flag, not only the balance derivation.
+	{
+		oldFake.mu.Lock()
+		for i := range oldFake.keys {
+			oldFake.keys[i].Off = true
+		}
+		oldFake.mu.Unlock()
+	}
+
 	// Rebind chat config to the new service.
 	putConfig(newID)
 
@@ -1010,9 +1021,9 @@ func TestChatEnsureRebindsKeyAfterServiceChange(t *testing.T) {
 	if len(newKeys) != 1 {
 		t.Fatalf("new service keys after rebind = %+v, want 1", newKeys)
 	}
-	if newKeys[0].Off || newKeys[0].MaxConcurrency != 4 || newKeys[0].Limit == nil ||
+	if !newKeys[0].Off || newKeys[0].MaxConcurrency != 4 || newKeys[0].Limit == nil ||
 		newKeys[0].Limit.Period != "total" || newKeys[0].Limit.Cost != 5 {
-		t.Errorf("migrated key = %+v, want on with $5 cap and concurrency 4", newKeys[0])
+		t.Errorf("migrated key = %+v, want off (inherited from old key) with $5 cap and concurrency 4", newKeys[0])
 	}
 
 	// Second call is idempotent and stays on the new service.
@@ -1061,8 +1072,8 @@ func TestChatEnsureRebindsKeyAfterServiceChange(t *testing.T) {
 		t.Fatalf("decode rebind audit: %v", err)
 	}
 	if auditFields["fromServiceId"] != oldID || auditFields["toServiceId"] != newID ||
-		auditFields["balanceCents"] != float64(500) || auditFields["keyOff"] != false {
-		t.Errorf("rebind audit meta = %v", auditFields)
+		auditFields["balanceCents"] != float64(500) || auditFields["keyOff"] != true {
+		t.Errorf("rebind audit meta = %v (keyOff should mirror the old key's real Off)", auditFields)
 	}
 	if strings.Contains(auditMeta, newKey) || strings.Contains(auditMeta, oldKey) {
 		t.Fatal("rebind audit contains plaintext key")
@@ -1445,5 +1456,191 @@ func TestMagpieAdminWritesShareBindingLock(t *testing.T) {
 	}
 	if storedBalance != 700 {
 		t.Errorf("stored balance = %d, want 700", storedBalance)
+	}
+}
+
+// TestChatEnsureDoesNotSelfDeadlockPoolWithSmallMaxConns proves P1: ensure's
+// lock-internal service resolution uses the transaction handle (qtx), never a
+// second pool connection. With MaxConns=4 (the production DB_POOL_MAX), more
+// concurrent ensures than connections must still complete.
+func TestChatEnsureDoesNotSelfDeadlockPoolWithSmallMaxConns(t *testing.T) {
+	url := testDatabaseURL()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	smallPool, err := db.Open(ctx, db.Options{URL: url, MaxConns: 4, ApplicationName: "hive-httpapi-pool-test"})
+	if err != nil {
+		t.Skipf("small-pool test skipped: cannot reach %s (%v)", url, err)
+	}
+	t.Cleanup(smallPool.Close)
+
+	resetMagpieTables(t, smallPool)
+	resetChatConfig(t, smallPool)
+	suffix := randomSuffix(t)
+	env := magpieEnv(t, smallPool)
+	adminEnv := magpieEnv(t, smallPool)
+	chatAdminLogin(t, smallPool, adminEnv, suffix)
+	fake := newFakeMagpieAdmin(t)
+	baseURL := "http://127.0.0.1:" + strings.Split(fake.server.URL, ":")[2]
+	serviceID := magpieSeedService(t, adminEnv, adminEnv, "smallpool", "小连接池", baseURL, fake.webKey)
+	if res := adminEnv.do(t, http.MethodPut, "/api/apps/chat/config", mustJSON(t, map[string]any{
+		"enabled": true, "magpieServiceId": serviceID, "model": "auto/deepseek-v4.1-flash",
+	}), nil); res.status != http.StatusOK {
+		t.Fatalf("seed chat config status=%d body=%s", res.status, res.body)
+	}
+
+	// One shared contributor account plus 5 concurrent first-use ensures on the
+	// same user: all hit the same binding lock and the tx-bound queries.
+	userID := seedAccount(t, smallPool, accountSeed{Username: "pooluser" + suffix, Password: "chat user password 123", Kind: "user"})
+	token := chatLoginForAccount(t, env, userID)
+	headers := map[string]string{"Authorization": "Bearer " + token}
+
+	const workers = 5
+	results := make([]int, workers)
+	errs := make([]error, workers)
+	var wg sync.WaitGroup
+	wg.Add(workers)
+	for i := 0; i < workers; i++ {
+		go func(idx int) {
+			defer wg.Done()
+			res, err := rawDo(env, http.MethodPost, "/api/chat/key/ensure", `{}`, headers)
+			if err != nil {
+				errs[idx] = err
+				return
+			}
+			results[idx] = res.status
+		}(i)
+	}
+	done := make(chan struct{})
+	go func() { wg.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(20 * time.Second):
+		t.Fatal("concurrent ensure deadlocked with MaxConns=4 (pool self-starvation)")
+	}
+	for i := range results {
+		if errs[i] != nil {
+			t.Fatalf("worker %d error: %v", i, errs[i])
+		}
+		if results[i] != http.StatusOK {
+			t.Fatalf("worker %d status=%d, want 200", i, results[i])
+		}
+	}
+	if keys := fake.snapshot(); len(keys) != 1 {
+		t.Errorf("gateway keys after concurrent first-use ensure = %d, want 1", len(keys))
+	}
+}
+
+// TestMagpieGroupConcurrencyPushUsesBindingLock proves P1: pushing a group's
+// new concurrency serializes on the per-account binding lock and re-reads the
+// binding under the lock, so a concurrent rebind cannot leave the new key stale.
+func TestMagpieGroupConcurrencyPushUsesBindingLock(t *testing.T) {
+	pool := requireDatabase(t)
+	resetMagpieTables(t, pool)
+	resetChatConfig(t, pool)
+	suffix := randomSuffix(t)
+	env := magpieEnv(t, pool)
+	adminEnv := magpieEnv(t, pool)
+	chatAdminLogin(t, pool, adminEnv, suffix)
+
+	fakeA := newFakeMagpieAdmin(t)
+	baseA := "http://127.0.0.1:" + strings.Split(fakeA.server.URL, ":")[2]
+	serviceA := magpieSeedService(t, adminEnv, adminEnv, "grpa", "A 实例", baseA, fakeA.webKey)
+	fakeB := newFakeMagpieAdmin(t)
+	baseB := "http://127.0.0.1:" + strings.Split(fakeB.server.URL, ":")[2]
+	serviceB := magpieSeedService(t, adminEnv, adminEnv, "grpb", "B 实例", baseB, fakeB.webKey)
+	if res := adminEnv.do(t, http.MethodPut, "/api/apps/chat/config", mustJSON(t, map[string]any{
+		"enabled": true, "magpieServiceId": serviceA, "model": "auto/deepseek-v4.1-flash",
+	}), nil); res.status != http.StatusOK {
+		t.Fatalf("seed chat config status=%d body=%s", res.status, res.body)
+	}
+	userID := seedAccount(t, pool, accountSeed{Username: "grpmember" + suffix, Password: "chat user password 123", Kind: "user"})
+	token := chatLoginForAccount(t, env, userID)
+	headers := map[string]string{"Authorization": "Bearer " + token}
+	if res := env.doAnon(t, http.MethodPost, "/api/chat/key/ensure", `{}`, headers); res.status != http.StatusOK {
+		t.Fatalf("initial ensure status=%d body=%s", res.status, res.body)
+	}
+	// Move the stored binding to service B with a B gateway key, as a rebind would.
+	fakeB.mu.Lock()
+	fakeB.nextID++
+	bKeyID := fmt.Sprintf("mk-%04d", fakeB.nextID)
+	fakeB.keys = append(fakeB.keys, fakeMagpieKey{ID: bKeyID, Name: "hive-grpmember", Masked: "sk-magpie-key-…000001"})
+	fakeB.mu.Unlock()
+	if _, err := pool.Exec(context.Background(),
+		`UPDATE magpie_user_keys SET service_id = $1::uuid, magpie_key_id = $2 WHERE account_id = $3::uuid`,
+		serviceB, bKeyID, userID); err != nil {
+		t.Fatalf("simulate rebind row: %v", err)
+	}
+
+	// Hold the binding lock and request the group concurrency push; it must
+	// block until the lock is released.
+	release := holdMagpieBindingLock(t, pool, userID)
+	type pushResult struct {
+		res httpResult
+		err error
+	}
+	pushCh := make(chan pushResult, 1)
+	go func() {
+		res, err := rawDo(adminEnv, http.MethodPut, "/api/apps/magpie/groups/normal", `{"concurrency":9}`, nil)
+		pushCh <- pushResult{res, err}
+	}()
+	select {
+	case got := <-pushCh:
+		t.Fatalf("group concurrency push completed while binding lock held: status=%d body=%s err=%v", got.res.status, got.res.body, got.err)
+	case <-time.After(250 * time.Millisecond):
+	}
+	release()
+	got := <-pushCh
+	if got.err != nil || got.res.status != http.StatusOK {
+		t.Fatalf("group concurrency push after release: err=%v status=%d body=%s", got.err, got.res.status, got.res.body)
+	}
+	// B's current key must have received concurrency 9; A's old key must be untouched.
+	var newKey *fakeMagpieKey
+	for _, k := range fakeB.snapshot() {
+		if k.ID == bKeyID {
+			kk := k
+			newKey = &kk
+		}
+	}
+	if newKey == nil || newKey.MaxConcurrency != 9 {
+		t.Fatalf("new-service key after push = %+v, want concurrency 9", newKey)
+	}
+	for _, k := range fakeA.snapshot() {
+		if k.MaxConcurrency == 9 {
+			t.Fatalf("group push modified the stale old-service key: %+v", k)
+		}
+	}
+}
+
+// TestMagpieBindingUpdateNormalizesUppercaseAccountID proves P2: an uppercase
+// UUID path parameter shares the same lock key and reloads the canonical row.
+func TestMagpieBindingUpdateNormalizesUppercaseAccountID(t *testing.T) {
+	pool := requireDatabase(t)
+	resetMagpieTables(t, pool)
+	resetChatConfig(t, pool)
+	suffix := randomSuffix(t)
+	env := magpieEnv(t, pool)
+	adminEnv := magpieEnv(t, pool)
+	chatAdminLogin(t, pool, adminEnv, suffix)
+	fake := newFakeMagpieAdmin(t)
+	baseURL := "http://127.0.0.1:" + strings.Split(fake.server.URL, ":")[2]
+	serviceID := magpieSeedService(t, adminEnv, adminEnv, "upper", "大写测试", baseURL, fake.webKey)
+	if res := adminEnv.do(t, http.MethodPut, "/api/apps/chat/config", mustJSON(t, map[string]any{
+		"enabled": true, "magpieServiceId": serviceID, "model": "auto/deepseek-v4.1-flash",
+	}), nil); res.status != http.StatusOK {
+		t.Fatalf("seed chat config status=%d body=%s", res.status, res.body)
+	}
+	userID := seedAccount(t, pool, accountSeed{Username: "upperuser" + suffix, Password: "chat user password 123", Kind: "user"})
+	token := chatLoginForAccount(t, env, userID)
+	if res := env.doAnon(t, http.MethodPost, "/api/chat/key/ensure", `{}`, map[string]string{"Authorization": "Bearer " + token}); res.status != http.StatusOK {
+		t.Fatalf("initial ensure status=%d body=%s", res.status, res.body)
+	}
+	res := adminEnv.do(t, http.MethodPut, "/api/apps/magpie/bindings/"+strings.ToUpper(userID), `{"balanceCents":321}`, nil)
+	if res.status != http.StatusOK {
+		t.Fatalf("uppercase binding update status=%d body=%s", res.status, res.body)
+	}
+	body := decode(t, res.body)
+	binding, _ := body["binding"].(map[string]any)
+	if binding == nil || binding["accountId"] != userID || binding["balanceCents"] != float64(321) {
+		t.Errorf("uppercase binding update body = %v, want canonical accountId and balance 321", body)
 	}
 }

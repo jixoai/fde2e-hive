@@ -474,7 +474,7 @@ func (a *api) chatEnsureUserKey(ctx context.Context, snap session.Snapshot) (str
 	// Re-resolve the effective gateway service under the lock: a previous
 	// lock holder may have migrated the binding to the current service while we
 	// waited, or the admin may have changed the chat binding.
-	svc, _, svcErr := a.chatResolveGatewayService(ctx)
+	svc, _, svcErr := a.chatResolveGatewayServiceWith(ctx, qtx)
 	row, rowErr := qtx.GetMagpieUserKeyByAccount(ctx, snap.AccountID)
 	if rowErr != nil && !errors.Is(rowErr, pgx.ErrNoRows) {
 		return "", false, internalError(a.logger, "chat key lookup", rowErr)
@@ -641,8 +641,14 @@ func (a *api) chatRebindUserKey(ctx context.Context, tx pgx.Tx, qtx *sqlcgen.Que
 	wantOff := row.BalanceCents <= 0
 	if oldSvc, err := qtx.GetMagpieServiceByID(ctx, row.ServiceID); err == nil {
 		if oldWebKey, openErr := a.magpieOpen(oldSvc.WebKeySealed, magpieServiceWebKeyAAD(oldSvc.ID)); openErr == nil {
+			// Bound the legacy off-state probe: this runs while the per-account
+			// binding lock and the transaction connection are held, so a slow or
+			// unreachable old gateway must not stall the rebind for 25s.
+			probeCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 			oldClient := a.magpieClientFor(oldSvc.BaseUrl, oldWebKey)
-			if actualOff, ok := magpieKeyOffState(ctx, oldClient, row.MagpieKeyID); ok {
+			actualOff, ok := magpieKeyOffState(probeCtx, oldClient, row.MagpieKeyID)
+			cancel()
+			if ok {
 				wantOff = actualOff
 			}
 		}
