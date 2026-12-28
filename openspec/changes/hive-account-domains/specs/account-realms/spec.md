@@ -1,0 +1,68 @@
+# account-realms Specification
+
+## Purpose
+
+定义 Hive 统一账号内核的 realm（内部员工 / 外部客户）与主体类型（人类 / AI 员工）模型、双入口 Host 分流，以及跨域会话与能力边界。
+
+## ADDED Requirements
+
+### Requirement: 账号 realm 与主体类型
+
+账户 SHALL 具有 `realm ∈ {internal, external}`、`actor_kind ∈ {human, agent}`、`account_kind ∈ {personal, sub}`。`role=admin` MUST 仅属于 internal human；external 账号 MUST NOT 获得 admin 角色。账号 SHALL 可属于一个可选的企业组织 `org_id`。`actor_kind` 是法律/社会身份标记：human 员工应有明确社会身份与联系方式，agent 默认没有。
+
+#### Scenario: 外部账号不可成为管理员
+
+- **WHEN** 管理员尝试将 external 账号的角色设为 admin，或外部账号访问管理接口
+- **THEN** 请求被拒（403/400），角色不变，记审计
+
+#### Scenario: 内部 AI 员工
+
+- **WHEN** 管理员在 internal realm 创建 actor_kind=agent 的员工账号
+- **THEN** 账号落库 realm=internal、actor_kind=agent，可使用统一账密凭证与能力，且不要求人类社会身份字段
+
+### Requirement: 双入口 Host 分流
+
+`accounts.fde2e.com` SHALL 是统一账户中心与用户端，所有人类账号（internal 与 external）均可在此登录；`hive.fde2e.com` SHALL 是内部管理端，仅 internal 账号可达，管理端点（`/api/admin/*`）仅 internal admin 可用。用户端 MUST NOT 暴露管理导航或管理 API。普通 internal 员工使用 hive 管理端的非管理面（我的资产/隧道/WebRTC 等按能力授权）。
+
+#### Scenario: 内部账号在用户端登录
+
+- **WHEN** 内部员工在 accounts.fde2e.com 登录
+- **THEN** 登录成功并可看到自己的账户与已授权应用，可进入管理端入口
+
+#### Scenario: 外部客户访问管理端
+
+- **WHEN** external 账号尝试在 hive.fde2e.com 登录或调用管理 API
+- **THEN** 登录被拒或 API 返回 403，不建立管理会话，不泄露管理数据
+
+#### Scenario: 普通内部员工访问 hive 管理端非管理面
+
+- **WHEN** 普通 internal 员工访问 hive.fde2e.com 的隧道/域名/WebRTC 页面
+- **THEN** 按既有能力授权可见可操作，管理导航与 `/api/admin/*` 仍拒
+
+### Requirement: 跨域会话与凭据隔离
+
+两入口 SHALL 使用各自 host-only 会话 cookie，MUST NOT 在 `Domain=.fde2e.com` 下共享 cookie；internal 与 external 会话 MUST 按 realm 可区分并可在吊销时传播。外部账号 MUST NOT 获得 internal API 的会话。
+
+#### Scenario: cookie 不跨域
+
+- **WHEN** 用户在 accounts.fde2e.com 登录后请求 hive.fde2e.com 的管理 API
+- **THEN** accounts 会话 cookie 不被发送到 hive host，hive 不认可该会话为管理会话
+
+#### Scenario: 封禁传播
+
+- **WHEN** 管理员封禁一个 external 账号
+- **THEN** 该账号在 accounts 域与所有应用（含 OIDC/chat/token-api）的会话与令牌失效，无法继续访问
+
+### Requirement: 能力可授予范围
+
+能力定义 SHALL 声明可授予 realm 范围（internal / external / both）。向 external 账号授予 internal-only 能力 MUST 被拒绝；所有管理 API 与资源 API SHALL 按 realm 与能力强制，不得只依赖前端隐藏。实现前知晓需为既有 `capability_definitions` 回填范围列，并补齐资源接口→能力/域需求清单及负例测试。
+
+#### Scenario: 越界能力授予被拒
+
+- **WHEN** 管理员向 external 账号授予 `accounts:write` 等 internal-only 能力
+- **THEN** 返回 400 或 403，不写入 capability_grants，记审计失败
+
+#### Scenario: 外部资源接口强制拒绝
+
+- **WHEN** external 账号直接调用仅限内部资源的接口（如管理面、邮件与内部接入接口）
+- **THEN** 后端按 realm/能力返回 403，不因前端未显示入口而放行
