@@ -8,8 +8,8 @@ Hive SHALL 提供匿名 `POST /api/auth/webauthn/login/begin`（可选 `identifi
 discoverable 凭证，非空按用户名/邮箱下发 allowCredentials）与 `POST /api/auth/webauthn/login/finish`
 （body `{ceremonyId, credential, identifier?}`）。begin MUST 返回 no-store 的 `ceremonyId` 与
 `CredentialAssertion` 选项；ceremony MUST 仅存哈希、加密 SessionData、5 分钟过期、一次性消费。
-finish MUST 校验签名、凭据归属、signCount 回退拒绝与账号 active；成功 MUST 建立 Hive 会话并
-同事务写 `login.webauthn.ok` 审计，失败统一 401 并写 `login.fail`。
+finish MUST 校验签名、凭据归属、signCount 回退拒绝与账号 active（含初始密码过期门）；成功 MUST
+建立 Hive 会话并同事务写 `login.webauthn.ok` 审计，失败统一 401 并写 `login.fail`。
 
 #### Scenario: Passkey 注册后登录
 - GIVEN 账号已注册一个 Passkey 凭据
@@ -31,6 +31,11 @@ finish MUST 校验签名、凭据归属、signCount 回退拒绝与账号 active
 - WHEN 各自使用 Passkey 登录
 - THEN 均返回 200 并建立会话。
 
+#### Scenario: 初始密码过期账号 Passkey 登录被拒
+- GIVEN 账号初始密码已过期但已注册 Passkey
+- WHEN 用 Passkey 完成 login/finish
+- THEN 返回 403 E_INITIAL_PASSWORD_EXPIRED，不建立会话并写失败审计。
+
 #### Scenario: 未知账号防枚举
 - GIVEN 不存在的 identifier 或无凭据账号
 - WHEN 调用 login/begin 与 finish
@@ -42,8 +47,9 @@ Hive SHALL 提供需会话的 `GET /api/auth/webauthn/credentials`（列表字�
 lastUsedAt/transports/backupEligible/backupState/凭据前缀，空数组非 null）、
 `POST /api/auth/webauthn/register/begin|finish`、`POST .../credentials/{id}/rename` 与
 `DELETE .../credentials/{id}`。写操作 MUST 校验凭据归属（他人或不存在 404）、名称 ≤64 字符、
-写审计。RP 配置走 `WEBAUTHN_RP_ID`/`WEBAUTHN_RP_ORIGINS`（默认取自 OIDC issuer；开发支持
-localhost），未配置时返回可读 503 而非 500。
+写审计。RP 配置默认启用并由 OIDC issuer 派生（RPID=issuer host，RPOrigins=issuer origin），
+可用 `WEBAUTHN_RP_ID`/`WEBAUTHN_RP_ORIGINS` 覆盖（开发支持 localhost）；`WEBAUTHN_ENABLED=false`
+或 RP 未配置时返回可读 503 而非 500。凭据管理只接受浏览器会话，API 令牌 MUST 403。
 
 #### Scenario: 列出、命名与删除自己的凭据
 - GIVEN 已登录账号有两个 Passkey

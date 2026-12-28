@@ -9939,10 +9939,7 @@
             "items": {
               "type": "string"
             },
-            "type": [
-              "array",
-              "null"
-            ]
+            "type": "array"
           }
         },
         "required": [
@@ -10040,7 +10037,7 @@
             "description": "navigator.credentials.get() 的 JSON 序列化结果"
           },
           "identifier": {
-            "description": "可选：与 begin 相同的标识（仅审计用）",
+            "description": "可选：用户名或邮箱；必须与 begin 相同的标识一致，否则 401",
             "type": "string"
           }
         },
@@ -10052,13 +10049,6 @@
       },
       "WebauthnRegisterBeginInputBody": {
         "additionalProperties": false,
-        "properties": {
-          "name": {
-            "description": "可选：凭据名称（缺省为「通行密钥 N」）",
-            "maxLength": 64,
-            "type": "string"
-          }
-        },
         "type": "object"
       },
       "WebauthnRegisterFinishInputBody": {
@@ -10072,7 +10062,7 @@
             "description": "navigator.credentials.create() 的 JSON 序列化结果"
           },
           "name": {
-            "description": "可选：凭据名称（缺省沿用 begin 的建议名或「通行密钥 N」）",
+            "description": "可选：凭据名称（缺省为「通行密钥 N」）",
             "type": "string"
           }
         },
@@ -20151,7 +20141,7 @@
     },
     "/api/auth/webauthn/login/finish": {
       "post": {
-        "description": "校验断言、凭据归属与 signCount 不回退；成功时同事务写会话与 login.webauthn.ok 审计；失败统一 401 并写 login.fail。",
+        "description": "校验断言、凭据归属、初始密码有效期与 signCount 不回退；成功时同事务写会话与 login.webauthn.ok 审计；凭据/断言/归属失败统一 401 并写 login.fail（字段缺失 400，初始密码过期 403）。",
         "operationId": "auth-webauthn-login-finish",
         "requestBody": {
           "content": {
@@ -20254,8 +20244,7 @@
                 "$ref": "#/components/schemas/WebauthnRegisterBeginInputBody"
               }
             }
-          },
-          "required": true
+          }
         },
         "responses": {
           "200": {
@@ -20339,7 +20328,7 @@
     },
     "/api/auth/webauthn/register/finish": {
       "post": {
-        "description": "校验证明与一次性 ceremony；凭据唯一冲突 409；凭据入库与 webauthn.credential.add 审计同事务。",
+        "description": "校验证明与一次性 ceremony；name 缺省为「通行密钥 N」；凭据唯一冲突 409；凭据入库与 webauthn.credential.add 审计同事务。",
         "operationId": "auth-webauthn-register-finish",
         "requestBody": {
           "content": {

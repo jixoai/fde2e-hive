@@ -158,7 +158,7 @@ describe("PasskeyManager 动作", () => {
     fireEvent.click(screen.getByRole("button", { name: /添加通行密钥/ }));
 
     await waitFor(() => expect(registerFinish).toHaveBeenCalledTimes(1));
-    expect(registerBegin).toHaveBeenCalledWith("办公室 YubiKey");
+    expect(registerBegin).toHaveBeenCalledWith();
     expect(browser.createAttestationCredential).toHaveBeenCalledWith({ challenge: "AQID" });
     expect(registerFinish).toHaveBeenCalledWith({
       ceremonyId: "c-1",

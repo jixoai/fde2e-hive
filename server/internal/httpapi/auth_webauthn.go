@@ -29,6 +29,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -65,14 +66,13 @@ func registerAuthWebAuthn(humaAPI huma.API, a *api) {
 	}, a.webauthnLoginBegin)
 
 	huma.Register(humaAPI, huma.Operation{
-		OperationID:      "auth-webauthn-login-finish",
-		Method:           http.MethodPost,
-		Path:             "/api/auth/webauthn/login/finish",
-		Summary:          "完成 Passkey 登录",
-		Description:      "校验断言、凭据归属与 signCount 不回退；成功时同事务写会话与 login.webauthn.ok 审计；失败统一 401 并写 login.fail。",
-		Tags:             []string{"auth", "webauthn"},
-		Errors:           []int{400, 401, 500, 503},
-		SkipValidateBody: true,
+		OperationID: "auth-webauthn-login-finish",
+		Method:      http.MethodPost,
+		Path:        "/api/auth/webauthn/login/finish",
+		Summary:     "完成 Passkey 登录",
+		Description: "校验断言、凭据归属、初始密码有效期与 signCount 不回退；成功时同事务写会话与 login.webauthn.ok 审计；凭据/断言/归属失败统一 401 并写 login.fail（字段缺失 400，初始密码过期 403）。",
+		Tags:        []string{"auth", "webauthn"},
+		Errors:      []int{400, 401, 500, 503},
 	}, a.webauthnLoginFinish)
 
 	huma.Register(humaAPI, huma.Operation{
@@ -96,25 +96,23 @@ func registerAuthWebAuthn(humaAPI huma.API, a *api) {
 	}, a.webauthnRegisterBegin)
 
 	huma.Register(humaAPI, huma.Operation{
-		OperationID:      "auth-webauthn-register-finish",
-		Method:           http.MethodPost,
-		Path:             "/api/auth/webauthn/register/finish",
-		Summary:          "完成注册 Passkey",
-		Description:      "校验证明与一次性 ceremony；凭据唯一冲突 409；凭据入库与 webauthn.credential.add 审计同事务。",
-		Tags:             []string{"auth", "webauthn"},
-		Errors:           []int{400, 401, 409, 500, 503},
-		SkipValidateBody: true,
+		OperationID: "auth-webauthn-register-finish",
+		Method:      http.MethodPost,
+		Path:        "/api/auth/webauthn/register/finish",
+		Summary:     "完成注册 Passkey",
+		Description: "校验证明与一次性 ceremony；name 缺省为「通行密钥 N」；凭据唯一冲突 409；凭据入库与 webauthn.credential.add 审计同事务。",
+		Tags:        []string{"auth", "webauthn"},
+		Errors:      []int{400, 401, 409, 500, 503},
 	}, a.webauthnRegisterFinish)
 
 	huma.Register(humaAPI, huma.Operation{
-		OperationID:      "auth-webauthn-credential-rename",
-		Method:           http.MethodPost,
-		Path:             "/api/auth/webauthn/credentials/{id}/rename",
-		Summary:          "重命名 Passkey 凭据",
-		Description:      "名称 trim 后 1..64 字符；非本人凭据统一 404；写 webauthn.credential.rename 审计。",
-		Tags:             []string{"auth", "webauthn"},
-		Errors:           []int{400, 401, 404, 500, 503},
-		SkipValidateBody: true,
+		OperationID: "auth-webauthn-credential-rename",
+		Method:      http.MethodPost,
+		Path:        "/api/auth/webauthn/credentials/{id}/rename",
+		Summary:     "重命名 Passkey 凭据",
+		Description: "名称 trim 后 1..64 字符；非本人凭据统一 404；写 webauthn.credential.rename 审计。",
+		Tags:        []string{"auth", "webauthn"},
+		Errors:      []int{400, 401, 404, 500, 503},
 	}, a.webauthnCredentialRename)
 
 	huma.Register(humaAPI, huma.Operation{
@@ -139,7 +137,7 @@ type WebAuthnCredentialDTO struct {
 	Name               string     `json:"name" doc:"用户可读名称"`
 	CreatedAt          time.Time  `json:"createdAt" doc:"注册时间"`
 	LastUsedAt         *time.Time `json:"lastUsedAt,omitempty" doc:"最近一次登录使用时间（从未使用则不返回）"`
-	Transports         []string   `json:"transports" doc:"认证器登记的 transports（usb/nfc/ble/hybrid/internal）"`
+	Transports         []string   `json:"transports" nullable:"false" doc:"认证器登记的 transports（usb/nfc/ble/hybrid/internal）"`
 	BackupEligible     bool       `json:"backupEligible" doc:"认证器声明凭据可备份/同步"`
 	BackupState        bool       `json:"backupState" doc:"凭据当前是否已备份/同步"`
 	AAGUID             *string    `json:"aaguid,omitempty" doc:"认证器 AAGUID（16 字节 hex；无则省略）"`
@@ -171,9 +169,7 @@ type webauthnLoginBeginOutput struct {
 }
 
 type webauthnRegisterBeginInput struct {
-	Body struct {
-		Name *string `json:"name,omitempty" maxLength:"64" doc:"可选：凭据名称（缺省为「通行密钥 N」）"`
-	}
+	Body *struct{} `json:"body,omitempty"`
 }
 
 // Login finish body: credential is an arbitrary PublicKeyCredential JSON kept
@@ -182,7 +178,7 @@ type webauthnLoginFinishInput struct {
 	Body struct {
 		CeremonyID string          `json:"ceremonyId" doc:"begin 返回的一次性 ceremony id"`
 		Credential json.RawMessage `json:"credential" doc:"navigator.credentials.get() 的 JSON 序列化结果"`
-		Identifier *string         `json:"identifier,omitempty" doc:"可选：与 begin 相同的标识（仅审计用）"`
+		Identifier *string         `json:"identifier,omitempty" doc:"可选：用户名或邮箱；必须与 begin 相同的标识一致，否则 401"`
 	}
 }
 
@@ -195,7 +191,7 @@ type webauthnRegisterFinishInput struct {
 	Body struct {
 		CeremonyID string          `json:"ceremonyId" doc:"begin 返回的一次性 ceremony id"`
 		Credential json.RawMessage `json:"credential" doc:"navigator.credentials.create() 的 JSON 序列化结果"`
-		Name       *string         `json:"name,omitempty" doc:"可选：凭据名称（缺省沿用 begin 的建议名或「通行密钥 N」）"`
+		Name       *string         `json:"name,omitempty" doc:"可选：凭据名称（缺省为「通行密钥 N」）"`
 	}
 }
 
@@ -386,31 +382,6 @@ func webauthnCredentialFromRow(row sqlcgen.ListWebAuthnCredentialsByAccountRow) 
 	}
 }
 
-func webauthnCredentialFromGetRow(row sqlcgen.GetWebAuthnCredentialByCredentialIDRow) webauthn.Credential {
-	transports := make([]protocol.AuthenticatorTransport, 0, len(row.Transports))
-	for _, t := range row.Transports {
-		transports = append(transports, protocol.AuthenticatorTransport(t))
-	}
-	var rawFlags protocol.AuthenticatorFlags
-	if row.BackupEligible {
-		rawFlags |= protocol.FlagBackupEligible
-	}
-	if row.BackupState {
-		rawFlags |= protocol.FlagBackupState
-	}
-	return webauthn.Credential{
-		ID:        row.CredentialID,
-		PublicKey: row.PublicKey,
-		Transport: transports,
-		Flags:     webauthn.NewCredentialFlags(rawFlags),
-		Authenticator: webauthn.Authenticator{
-			AAGUID:       row.Aaguid,
-			SignCount:    uint32(row.SignCount),
-			CloneWarning: false,
-		},
-	}
-}
-
 func webauthnCredentialDTO(row sqlcgen.ListWebAuthnCredentialsByAccountRow) WebAuthnCredentialDTO {
 	transports := row.Transports
 	if transports == nil {
@@ -454,8 +425,17 @@ func webauthnValidationError(message, location string) *apierr.Error {
 	return e
 }
 
+// normalizeWebAuthnName trims and validates a user-visible passkey label:
+// control and Unicode format characters (including line breaks and bidi
+// overrides) are rejected, inner whitespace runs collapse to one space, and
+// the result is bounded to webauthnNameMaxRunes runes.
 func normalizeWebAuthnName(raw string) (string, *apierr.Error) {
-	name := strings.TrimSpace(raw)
+	for _, r := range raw {
+		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
+			return "", webauthnValidationError("名称不能包含控制字符或格式字符", "body.name")
+		}
+	}
+	name := strings.Join(strings.Fields(raw), " ")
 	if name == "" {
 		return "", webauthnValidationError("名称不能为空", "body.name")
 	}
@@ -463,6 +443,16 @@ func normalizeWebAuthnName(raw string) (string, *apierr.Error) {
 		return "", webauthnValidationError("名称不能超过 64 个字符", "body.name")
 	}
 	return name, nil
+}
+
+// normalizeWebAuthnUUID canonicalizes a uuid path parameter: isValidUUID
+// accepts upper-case hex and PostgreSQL accepts it too, but stored ids are
+// returned lower-case, so comparisons and responses need the canonical form.
+func normalizeWebAuthnUUID(raw string) (string, bool) {
+	if !isValidUUID(raw) {
+		return "", false
+	}
+	return strings.ToLower(raw), true
 }
 
 func filterWebAuthnTransports(raw []string) []string {
@@ -496,7 +486,6 @@ func (a *api) webauthnLoginBegin(ctx context.Context, in *webauthnLoginBeginInpu
 	var (
 		options    *protocol.CredentialAssertion
 		sess       *webauthn.SessionData
-		acctID     *string
 		user       *webauthnUser
 		boundIdent string
 	)
@@ -518,8 +507,6 @@ func (a *api) webauthnLoginBegin(ctx context.Context, in *webauthnLoginBeginInpu
 			}
 			if len(rows) > 0 {
 				user = webauthnUserFromAccount(row.ID, row.Username, row.DisplayName, rows)
-				id := row.ID
-				acctID = &id
 			}
 		case errors.Is(err, pgx.ErrNoRows):
 			// fall through: same generic discoverable challenge, no enumeration
@@ -555,7 +542,6 @@ func (a *api) webauthnLoginBegin(ctx context.Context, in *webauthnLoginBeginInpu
 	}); err != nil {
 		return nil, internalError(a.logger, "insert webauthn ceremony", err)
 	}
-	_ = acctID
 
 	rawOptions, err := json.Marshal(options)
 	if err != nil {
@@ -689,6 +675,25 @@ func (a *api) webauthnLoginFinish(ctx context.Context, in *webauthnLoginFinishIn
 	if accountRow.Status != "active" {
 		return nil, a.webauthnLoginFailure(ctx, &accountRow.ID, identifier, "banned", meta)
 	}
+	// An expired initial password must not be bypassed by a Passkey: mirror the
+	// password-login check (403 E_INITIAL_PASSWORD_EXPIRED + failure audit).
+	if cred, credErr := a.queries.GetPasswordCredential(ctx, accountRow.ID); credErr == nil {
+		if cred.ExpiresAt.Valid && cred.ExpiresAt.Time.Before(time.Now()) {
+			if auditErr := a.auditLoginFailure(ctx, &accountRow.ID, identifier, "webauthn", "initial_password_expired", meta); auditErr != nil {
+				return nil, auditErr
+			}
+			return nil, apierr.New(http.StatusForbidden, apierr.CodeInitialPasswordExpired,
+				"初始密码已过期，请联系管理员重置").WithAction("请联系管理员重置初始密码")
+		}
+	} else if !errors.Is(credErr, pgx.ErrNoRows) {
+		return nil, internalError(a.logger, "load password credential for webauthn login", credErr)
+	}
+
+	// Audit attribution: prefer the identifier the ceremony was bound to;
+	// otherwise use the one finish supplied (or "unknown").
+	if sealedPayload.Identifier != "" {
+		identifier = sealedPayload.Identifier
+	}
 
 	// Signature counter must strictly advance when a counter is in use.
 	newCounter := int64(parsed.Response.AuthenticatorData.Counter)
@@ -708,11 +713,19 @@ func (a *api) webauthnLoginFinish(ctx context.Context, in *webauthnLoginFinishIn
 	defer func() { _ = tx.Rollback(ctx) }()
 	qtx := a.queries.WithTx(tx)
 
-	if _, err := qtx.UpdateWebAuthnCredentialSignCount(ctx, sqlcgen.UpdateWebAuthnCredentialSignCountParams{
+	// The conditional UPDATE is the single-winner gate: a concurrent assertion
+	// with the same or older counter updates 0 rows and is rejected as a
+	// rollback, so two concurrent logins can never both pass on a stale
+	// counter.
+	updated, updateErr := qtx.UpdateWebAuthnCredentialSignCount(ctx, sqlcgen.UpdateWebAuthnCredentialSignCountParams{
 		SignCount: newCounter,
 		ID:        credRow.ID,
-	}); err != nil {
-		return nil, internalError(a.logger, "update webauthn sign count", err)
+	})
+	if updateErr != nil {
+		return nil, internalError(a.logger, "update webauthn sign count", updateErr)
+	}
+	if updated == 0 {
+		return nil, a.webauthnLoginFailure(ctx, &accountRow.ID, identifier, "sign_count_rollback", meta)
 	}
 	if _, err := qtx.InsertSession(ctx, session.InsertParams(prepared, accountRow.ID, meta.IP, meta.UserAgent)); err != nil {
 		return nil, internalError(a.logger, "insert webauthn login session", err)
@@ -785,11 +798,28 @@ func (a *api) enforceWebAuthnLoginRateLimitByMeta(meta requestMeta) error {
 // Credential management
 // ---------------------------------------------------------------------------
 
+// requireWebAuthnBrowserSession rejects machine credentials (API tokens) for
+// Passkey management: these endpoints are browser-session-only account
+// security operations, so a PAT must never list, register, rename or delete
+// passkeys (a narrow read token could otherwise mint a passwordless login).
+func requireWebAuthnBrowserSession(ctx context.Context) (session.Snapshot, *apierr.Error) {
+	snap, apiErr := requireSession(ctx)
+	if apiErr != nil {
+		return snap, apiErr
+	}
+	if snap.Machine() {
+		return snap, apierr.New(http.StatusForbidden, apierr.CodeForbidden, "API 令牌不能管理通行密钥").
+			WithHint("通行密钥管理只接受浏览器会话").
+			WithAction("请在控制台「账户」页管理通行密钥")
+	}
+	return snap, nil
+}
+
 func (a *api) webauthnCredentialsList(ctx context.Context, _ *struct{}) (*webauthnCredentialsOutput, error) {
 	if a.webauthn == nil {
 		return nil, webauthnUnavailable()
 	}
-	snap, apiErr := requireSession(ctx)
+	snap, apiErr := requireWebAuthnBrowserSession(ctx)
 	if apiErr != nil {
 		return nil, apiErr
 	}
@@ -809,7 +839,7 @@ func (a *api) webauthnRegisterBegin(ctx context.Context, in *webauthnRegisterBeg
 		return nil, webauthnUnavailable()
 	}
 	a.webauthnCleanupCeremonies()
-	snap, apiErr := requireSession(ctx)
+	snap, apiErr := requireWebAuthnBrowserSession(ctx)
 	if apiErr != nil {
 		return nil, apiErr
 	}
@@ -870,7 +900,7 @@ func (a *api) webauthnRegisterFinish(ctx context.Context, in *webauthnRegisterFi
 	if a.webauthn == nil {
 		return nil, webauthnUnavailable()
 	}
-	snap, apiErr := requireSession(ctx)
+	snap, apiErr := requireWebAuthnBrowserSession(ctx)
 	if apiErr != nil {
 		return nil, apiErr
 	}
@@ -1030,11 +1060,12 @@ func (a *api) webauthnCredentialRename(ctx context.Context, in *webauthnCredenti
 	if a.webauthn == nil {
 		return nil, webauthnUnavailable()
 	}
-	snap, apiErr := requireSession(ctx)
+	snap, apiErr := requireWebAuthnBrowserSession(ctx)
 	if apiErr != nil {
 		return nil, apiErr
 	}
-	if !isValidUUID(in.ID) {
+	credentialID, ok := normalizeWebAuthnUUID(in.ID)
+	if !ok {
 		return nil, apierr.New(http.StatusNotFound, apierr.CodeNotFound, "未找到该通行密钥")
 	}
 	name, nameErr := normalizeWebAuthnName(in.Body.Name)
@@ -1053,7 +1084,7 @@ func (a *api) webauthnCredentialRename(ctx context.Context, in *webauthnCredenti
 		qtx := a.queries.WithTx(tx)
 		affected, err := qtx.RenameWebAuthnCredential(ctx, sqlcgen.RenameWebAuthnCredentialParams{
 			Name:      name,
-			ID:        in.ID,
+			ID:        credentialID,
 			AccountID: snap.AccountID,
 		})
 		if err != nil {
@@ -1068,7 +1099,7 @@ func (a *api) webauthnCredentialRename(ctx context.Context, in *webauthnCredenti
 			return err
 		}
 		for _, row := range rows {
-			if row.ID == in.ID {
+			if row.ID == credentialID {
 				dto = webauthnCredentialDTO(row)
 				break
 			}
@@ -1082,7 +1113,7 @@ func (a *api) webauthnCredentialRename(ctx context.Context, in *webauthnCredenti
 			IP:         meta.IP,
 			UserAgent:  meta.UserAgent,
 			TargetKind: "webauthn_credential",
-			TargetID:   &in.ID,
+			TargetID:   &credentialID,
 			Meta:       map[string]any{"name": name},
 		}); err != nil {
 			return err
@@ -1102,11 +1133,12 @@ func (a *api) webauthnCredentialRemove(ctx context.Context, in *webauthnCredenti
 	if a.webauthn == nil {
 		return nil, webauthnUnavailable()
 	}
-	snap, apiErr := requireSession(ctx)
+	snap, apiErr := requireWebAuthnBrowserSession(ctx)
 	if apiErr != nil {
 		return nil, apiErr
 	}
-	if !isValidUUID(in.ID) {
+	credentialID, ok := normalizeWebAuthnUUID(in.ID)
+	if !ok {
 		return nil, apierr.New(http.StatusNotFound, apierr.CodeNotFound, "未找到该通行密钥")
 	}
 	meta := requestMetaFrom(ctx)
@@ -1119,7 +1151,7 @@ func (a *api) webauthnCredentialRemove(ctx context.Context, in *webauthnCredenti
 		defer func() { _ = tx.Rollback(ctx) }()
 		qtx := a.queries.WithTx(tx)
 		affected, err := qtx.DeleteWebAuthnCredential(ctx, sqlcgen.DeleteWebAuthnCredentialParams{
-			ID:        in.ID,
+			ID:        credentialID,
 			AccountID: snap.AccountID,
 		})
 		if err != nil {
@@ -1138,8 +1170,8 @@ func (a *api) webauthnCredentialRemove(ctx context.Context, in *webauthnCredenti
 			IP:         meta.IP,
 			UserAgent:  meta.UserAgent,
 			TargetKind: "webauthn_credential",
-			TargetID:   &in.ID,
-			Meta:       map[string]any{"credential_id": in.ID},
+			TargetID:   &credentialID,
+			Meta:       map[string]any{"credential_id": credentialID},
 		}); err != nil {
 			return err
 		}

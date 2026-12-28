@@ -111,7 +111,8 @@ type Config struct {
 	OIDCRateLimits OIDCRateLimitConfig
 
 	// WebAuthN configures the Relying Party for Passkeys. WebAuthNRPID empty
-	// disables the passkey endpoints (readable 503 E_UNAVAILABLE).
+	// (or an unusable config, or an empty AuthSecret) disables the passkey
+	// endpoints (readable 503 E_UNAVAILABLE).
 	WebAuthNRPID        string
 	WebAuthNRPOrigins   []string
 	WebAuthNDisplayName string
@@ -264,19 +265,25 @@ func NewHandler(cfg Config, pool *pgxpool.Pool, logger *slog.Logger) http.Handle
 		a.oidcLimiters = newOIDCRateLimiters(cfg.OIDCRateLimits)
 	}
 	if cfg.WebAuthNRPID != "" {
-		displayName := cfg.WebAuthNDisplayName
-		if displayName == "" {
-			displayName = "FDE2E Hive"
-		}
-		rp, rpErr := webauthn.New(&webauthn.Config{
-			RPID:          cfg.WebAuthNRPID,
-			RPDisplayName: displayName,
-			RPOrigins:     cfg.WebAuthNRPOrigins,
-		})
-		if rpErr != nil {
-			logger.Error("webauthn relying party configuration invalid; passkey endpoints disabled", "error", rpErr)
+		if cfg.AuthSecret == "" {
+			// Fail closed: the ceremony sealing key derives from AUTH_SECRET;
+			// an empty secret would make the AES key a public constant.
+			logger.Error("webauthn relying party requires AUTH_SECRET; passkey endpoints disabled")
 		} else {
-			a.webauthn = rp
+			displayName := cfg.WebAuthNDisplayName
+			if displayName == "" {
+				displayName = "FDE2E Hive"
+			}
+			rp, rpErr := webauthn.New(&webauthn.Config{
+				RPID:          cfg.WebAuthNRPID,
+				RPDisplayName: displayName,
+				RPOrigins:     cfg.WebAuthNRPOrigins,
+			})
+			if rpErr != nil {
+				logger.Error("webauthn relying party configuration invalid; passkey endpoints disabled", "error", rpErr)
+			} else {
+				a.webauthn = rp
+			}
 		}
 	}
 	if webmailSvc != nil {

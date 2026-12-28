@@ -375,3 +375,89 @@ func TestValidateForServeOIDC(t *testing.T) {
 		t.Fatalf("development ValidateForServe() error = %v", err)
 	}
 }
+
+// TestLoadWebAuthNConfig pins the Passkey RP defaults and the disable switch.
+// Passkeys are enabled by default and derive from OIDC_ISSUER, so an operator
+// can only turn them off explicitly through WEBAUTHN_ENABLED=false.
+func TestLoadWebAuthNConfig(t *testing.T) {
+	cfg := mustLoad(t, minimalEnv())
+	if !cfg.WebAuthN.Enabled || !cfg.WebAuthN.RPConfigured() {
+		t.Fatalf("default WebAuthN = %+v, want enabled with derived RP", cfg.WebAuthN)
+	}
+	if cfg.WebAuthN.RPID != "hive.fde2e.com" {
+		t.Errorf("default RPID = %q, want hive.fde2e.com", cfg.WebAuthN.RPID)
+	}
+	if len(cfg.WebAuthN.RPOrigins) != 1 || cfg.WebAuthN.RPOrigins[0] != "https://hive.fde2e.com" {
+		t.Errorf("default RPOrigins = %v, want [https://hive.fde2e.com]", cfg.WebAuthN.RPOrigins)
+	}
+	if cfg.WebAuthN.DisplayName != "FDE2E Hive" {
+		t.Errorf("default DisplayName = %q", cfg.WebAuthN.DisplayName)
+	}
+
+	// Explicit override with a second origin scoped to the RPID host.
+	env := minimalEnv()
+	env["WEBAUTHN_RP_ID"] = "hive.fde2e.com"
+	env["WEBAUTHN_RP_ORIGINS"] = "https://hive.fde2e.com, https://alpha-hive.fde2e.com"
+	env["WEBAUTHN_DISPLAY_NAME"] = "Hive Alpha"
+	override := mustLoad(t, env)
+	if override.WebAuthN.RPID != "hive.fde2e.com" || len(override.WebAuthN.RPOrigins) != 2 || override.WebAuthN.DisplayName != "Hive Alpha" {
+		t.Errorf("override WebAuthN = %+v", override.WebAuthN)
+	}
+
+	// Explicit disable: endpoints return 503.
+	offEnv := minimalEnv()
+	offEnv["WEBAUTHN_ENABLED"] = "false"
+	off := mustLoad(t, offEnv)
+	if off.WebAuthN.Enabled || off.WebAuthN.RPConfigured() || off.WebAuthN.RPID != "" {
+		t.Errorf("disabled WebAuthN = %+v, want Enabled=false RPID empty", off.WebAuthN)
+	}
+	if err := off.ValidateForServe(); err != nil {
+		t.Errorf("disabled ValidateForServe() error = %v, want nil", err)
+	}
+
+	// Disabled while still pinning an explicit RPID is contradictory.
+	contradict := minimalEnv()
+	contradict["WEBAUTHN_ENABLED"] = "false"
+	contradict["WEBAUTHN_RP_ID"] = "hive.fde2e.com"
+	if _, err := load(t, contradict); err == nil || !strings.Contains(err.Error(), "WEBAUTHN_ENABLED") {
+		t.Fatalf("WEBAUTHN_ENABLED=false + RPID error = %v, want WEBAUTHN_ENABLED error", err)
+	}
+}
+
+// TestValidateForServeWebAuthNOrigins refuses an enabled RP whose origins are
+// missing, malformed, not scoped to the RPID, or plain http outside dev.
+func TestValidateForServeWebAuthNOrigins(t *testing.T) {
+	base := func() *Config {
+		cfg := mustLoad(t, minimalEnv())
+		cfg.Env = "production"
+		cfg.OIDC.SigningKey = "-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----"
+		return cfg
+	}
+	cfg := base()
+	cfg.WebAuthN.RPOrigins = nil
+	if err := cfg.ValidateForServe(); err == nil || !strings.Contains(err.Error(), "WEBAUTHN_RP_ORIGINS") {
+		t.Fatalf("missing origins error = %v, want WEBAUTHN_RP_ORIGINS error", err)
+	}
+	cfg = base()
+	cfg.WebAuthN.RPOrigins = []string{"not-a-url"}
+	if err := cfg.ValidateForServe(); err == nil || !strings.Contains(err.Error(), "WEBAUTHN_RP_ORIGINS") {
+		t.Fatalf("malformed origins error = %v, want WEBAUTHN_RP_ORIGINS error", err)
+	}
+	cfg = base()
+	cfg.WebAuthN.RPOrigins = []string{"https://elsewhere.example"}
+	if err := cfg.ValidateForServe(); err == nil || !strings.Contains(err.Error(), "scoped") {
+		t.Fatalf("unscoped origins error = %v, want scoped error", err)
+	}
+	cfg = base()
+	cfg.WebAuthN.RPOrigins = []string{"http://hive.fde2e.com"}
+	if err := cfg.ValidateForServe(); err == nil || !strings.Contains(err.Error(), "https") {
+		t.Fatalf("plain-http origins error = %v, want https error", err)
+	}
+	// Development accepts localhost plain http.
+	dev := mustLoad(t, minimalEnv())
+	dev.WebAuthN.RPID = "localhost"
+	dev.WebAuthN.RPOrigins = []string{"http://localhost:8090"}
+	if err := dev.ValidateForServe(); err != nil {
+		t.Fatalf("development localhost origins error = %v", err)
+	}
+}

@@ -20,11 +20,6 @@ FROM webauthn_credentials
 WHERE account_id = sqlc.arg('account_id')::text::uuid
 ORDER BY created_at DESC, id DESC;
 
--- name: CountWebAuthnCredentialsByAccount :one
-SELECT count(*)::int AS count
-FROM webauthn_credentials
-WHERE account_id = sqlc.arg('account_id')::text::uuid;
-
 -- name: GetWebAuthnCredentialByCredentialID :one
 SELECT
   id::text AS id,
@@ -63,11 +58,13 @@ VALUES (
 RETURNING id::text AS id, created_at;
 
 -- name: UpdateWebAuthnCredentialSignCount :execrows
--- 登录成功后更新计数器；回退场景由 handler 在调用前判定。
+-- 登录成功后原子推进计数器：仅当存量计数为 0（未启用计数）或新值严格大于存量时才更新。
+-- 返回 0 行表示并发轮次已抢先推进（或回退），调用方必须按 sign_count_rollback 拒绝并回滚。
 UPDATE webauthn_credentials
 SET sign_count   = sqlc.arg('sign_count')::bigint,
     last_used_at = now()
-WHERE id = sqlc.arg('id')::text::uuid;
+WHERE id = sqlc.arg('id')::text::uuid
+  AND (sign_count = 0 OR sqlc.arg('sign_count')::bigint > sign_count);
 
 -- name: RenameWebAuthnCredential :execrows
 UPDATE webauthn_credentials

@@ -246,7 +246,7 @@ export function useWebAuthnCredentials() {
 
 export function useWebAuthnRegisterBegin() {
   return useMutation({
-    mutationFn: (name?: string) => api.webauthnRegisterBegin(name),
+    mutationFn: () => api.webauthnRegisterBegin(),
   });
 }
 

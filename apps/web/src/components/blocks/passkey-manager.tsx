@@ -81,7 +81,7 @@ export function PasskeyManager() {
       return;
     }
     try {
-      const begin = await registerBegin.mutateAsync(trimmed || undefined);
+      const begin = await registerBegin.mutateAsync();
       const credential = await createAttestationCredential(
         begin.options as Parameters<typeof createAttestationCredential>[0],
       );

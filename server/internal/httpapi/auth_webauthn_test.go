@@ -12,7 +12,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"sort"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -20,6 +22,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/jixoai/fde2e-hive/server/internal/httpapi"
+	"github.com/jixoai/fde2e-hive/server/internal/session"
 )
 
 const (
@@ -351,6 +354,32 @@ func TestWebAuthnRegisterListRenameDeleteAndLogin(t *testing.T) {
 	if renamed.Name != "我的 MacBook" {
 		t.Fatalf("rename: name=%q", renamed.Name)
 	}
+	// Upper-case UUID path parameter is valid and must return the canonical DTO
+	// (not a zero-value record).
+	upperRes := env.do(t, http.MethodPost, "/api/auth/webauthn/credentials/"+strings.ToUpper(created.ID)+"/rename",
+		`{"name":"Upper Case"}`, nil)
+	if upperRes.status != http.StatusOK {
+		t.Fatalf("rename upper-case id: status=%d body=%s", upperRes.status, upperRes.body)
+	}
+	var upperDTO httpapi.WebAuthnCredentialDTO
+	if err := json.Unmarshal(upperRes.body, &upperDTO); err != nil {
+		t.Fatalf("decode upper rename: %v", err)
+	}
+	if upperDTO.ID != created.ID || upperDTO.Name != "Upper Case" {
+		t.Fatalf("rename upper-case DTO = %+v, want id=%s name=Upper Case", upperDTO, created.ID)
+	}
+	// Whitespace collapses and control/format characters are rejected.
+	collapseRes := env.do(t, http.MethodPost, "/api/auth/webauthn/credentials/"+created.ID+"/rename",
+		`{"name":"  My   Passkey  "}`, nil)
+	if collapseRes.status != http.StatusOK || !strings.Contains(string(collapseRes.body), `"name":"My Passkey"`) {
+		t.Fatalf("rename collapse: status=%d body=%s", collapseRes.status, collapseRes.body)
+	}
+	for _, badName := range []string{"a\tb", "a\nb", "a\u202eb"} {
+		if res := env.do(t, http.MethodPost, "/api/auth/webauthn/credentials/"+created.ID+"/rename",
+			fmt.Sprintf(`{"name":%q}`, badName), nil); res.status != http.StatusBadRequest {
+			t.Fatalf("rename control/format %q: status=%d want 400", badName, res.status)
+		}
+	}
 	if res := env.do(t, http.MethodPost, "/api/auth/webauthn/credentials/"+created.ID+"/rename", `{"name":"   "}`, nil); res.status != http.StatusBadRequest {
 		t.Fatalf("rename empty: status=%d want 400", res.status)
 	}
@@ -436,29 +465,26 @@ func TestWebAuthnRegisterListRenameDeleteAndLogin(t *testing.T) {
 		t.Fatalf("login.fail audit count=%d want >=1", n)
 	}
 
-	// 7) A credential owned by another account cannot log in as this account.
+	// 7) Identifier binding rejects a credential owned by another account on
+	// both paths: begin-bound identifier (finish omits identifier) and
+	// discoverable begin + explicit finish identifier.
+	bobUsername := lookupUsername(t, pool, otherID)
 	foreignBegin := newWebAuthnEnv(t, pool).do(t, http.MethodPost, "/api/auth/webauthn/login/begin",
-		fmt.Sprintf(`{"identifier":%q}`, lookupUsername(t, pool, otherID)), nil)
+		fmt.Sprintf(`{"identifier":%q}`, bobUsername), nil)
 	foreignCeremony, foreignOpts, _ := parseBegin(t, foreignBegin)
-	// Bob has no credentials; the challenge is generic/discoverable. Sign with
-	// Alice's credential (rawId belongs to Alice, userHandle Alice) → allowed
-	// credential list is empty so validation must still reject via account
-	// binding? In discoverable mode the credential resolves to Alice, so test
-	// instead the identifier-scoped mismatch: begin for Bob then present Alice's
-	// credential.
 	foreignCred := auth.assert(t, foreignOpts, 3)
 	foreignRes := newWebAuthnEnv(t, pool).do(t, http.MethodPost, "/api/auth/webauthn/login/finish",
 		fmt.Sprintf(`{"ceremonyId":%q,"credential":%s}`, foreignCeremony, foreignCred), nil)
-	// Bob's begin returned a discoverable challenge (no allowCredentials), so
-	// Alice's credential legitimately authenticates Alice's account: that is
-	// the passkey semantics, not a cross-account leak. Assert the resolved
-	// account is Alice (or rejection) - never Bob.
-	if foreignRes.status == http.StatusOK {
-		body := decode(t, foreignRes.body)
-		got, _ := body["account"].(map[string]any)
-		if got["id"] == otherID {
-			t.Fatalf("cross-account credential authenticated as wrong account: %s", foreignRes.body)
-		}
+	if foreignRes.status != http.StatusUnauthorized {
+		t.Fatalf("begin-bound cross-account identifier: status=%d want 401 body=%s", foreignRes.status, foreignRes.body)
+	}
+	discoverBegin := newWebAuthnEnv(t, pool).do(t, http.MethodPost, "/api/auth/webauthn/login/begin", `{}`, nil)
+	discoverCeremony, discoverOpts, _ := parseBegin(t, discoverBegin)
+	discoverCred := auth.assert(t, discoverOpts, 4)
+	discoverRes := newWebAuthnEnv(t, pool).do(t, http.MethodPost, "/api/auth/webauthn/login/finish",
+		fmt.Sprintf(`{"ceremonyId":%q,"credential":%s,"identifier":%q}`, discoverCeremony, discoverCred, bobUsername), nil)
+	if discoverRes.status != http.StatusUnauthorized {
+		t.Fatalf("discoverable begin + foreign finish identifier: status=%d want 401 body=%s", discoverRes.status, discoverRes.body)
 	}
 
 	// 8) Unknown identifier / unknown account begin is indistinguishable (200,
@@ -537,7 +563,7 @@ func TestWebAuthnDiscoverableLoginAndUserKind(t *testing.T) {
 	}
 
 	// Register a passkey.
-	ceremonyID, regOpts, _ := parseBegin(t, env.do(t, http.MethodPost, "/api/auth/webauthn/register/begin", `{"name":"YubiKey"}`, nil))
+	ceremonyID, regOpts, _ := parseBegin(t, env.do(t, http.MethodPost, "/api/auth/webauthn/register/begin", `{}`, nil))
 	auth := newSoftAuthenticator(t, 32)
 	credJSON := auth.register(t, regOpts)
 	finishRes := env.do(t, http.MethodPost, "/api/auth/webauthn/register/finish",
@@ -702,6 +728,238 @@ func TestWebAuthnSignCountAdvances(t *testing.T) {
 		t.Fatalf("stored sign_count=%d last_used_at_set=%v want 2/true", signCount, lastUsedValid)
 	}
 	_ = bytes.Equal
+}
+
+// TestWebAuthnMachineCredentialsForbidden proves API tokens (machine
+// credentials) cannot manage passkeys even for their own account.
+func TestWebAuthnMachineCredentialsForbidden(t *testing.T) {
+	pool := requireDatabase(t)
+	env := newWebAuthnEnv(t, pool)
+	suffix := randomSuffix(t)
+	accountID := seedAccount(t, pool, accountSeed{
+		Username: "wapat" + suffix,
+		Password: "password-1234567",
+		Kind:     "personal",
+	})
+	rawToken := "hvt_" + suffix + "0123456789"
+	if _, err := pool.Exec(context.Background(), `
+		INSERT INTO api_tokens (account_id, name, prefix, token_hash, scopes)
+		VALUES ($1::uuid, 'webauthn machine test', $2, $3, ARRAY['tokens:read'])`,
+		accountID, "hvt_"+suffix, session.HashToken(rawToken)); err != nil {
+		t.Fatalf("insert api token: %v", err)
+	}
+	headers := map[string]string{"Authorization": "Bearer " + rawToken}
+	for _, tc := range []struct {
+		method, path, body string
+	}{
+		{http.MethodGet, "/api/auth/webauthn/credentials", ""},
+		{http.MethodPost, "/api/auth/webauthn/register/begin", `{}`},
+		{http.MethodPost, "/api/auth/webauthn/register/finish", `{"ceremonyId":"x","credential":{}}`},
+		{http.MethodPost, "/api/auth/webauthn/credentials/00000000-0000-0000-0000-000000000000/rename", `{"name":"x"}`},
+		{http.MethodDelete, "/api/auth/webauthn/credentials/00000000-0000-0000-0000-000000000000", ""},
+	} {
+		res := env.doAnon(t, tc.method, tc.path, tc.body, headers)
+		if res.status != http.StatusForbidden {
+			t.Fatalf("%s %s machine credential: status=%d want 403 body=%s", tc.method, tc.path, res.status, res.body)
+		}
+		if code := decode(t, res.body)["code"]; code != "E_FORBIDDEN" {
+			t.Fatalf("%s %s machine credential code=%v want E_FORBIDDEN", tc.method, tc.path, code)
+		}
+	}
+}
+
+// TestWebAuthnExpiredInitialPasswordRejected proves a passkey cannot bypass
+// the expired-initial-password gate.
+func TestWebAuthnExpiredInitialPasswordRejected(t *testing.T) {
+	pool := requireDatabase(t)
+	env := newWebAuthnEnv(t, pool)
+	accountID := seedAccount(t, pool, accountSeed{
+		Username: "waexpired" + randomSuffix(t),
+		Password: "password-1234567",
+		Kind:     "personal",
+	})
+	username := lookupUsername(t, pool, accountID)
+	if res := env.login(t, username, "password-1234567"); res.status != http.StatusOK {
+		t.Fatalf("password login: status=%d body=%s", res.status, res.body)
+	}
+	ceremonyID, regOpts, _ := parseBegin(t, env.do(t, http.MethodPost, "/api/auth/webauthn/register/begin", `{}`, nil))
+	auth := newSoftAuthenticator(t, 32)
+	credJSON := auth.register(t, regOpts)
+	if res := env.do(t, http.MethodPost, "/api/auth/webauthn/register/finish",
+		fmt.Sprintf(`{"ceremonyId":%q,"credential":%s}`, ceremonyID, credJSON), nil); res.status != http.StatusOK {
+		t.Fatalf("register: status=%d body=%s", res.status, res.body)
+	}
+	// Expire the initial password after the passkey exists.
+	if _, err := pool.Exec(context.Background(),
+		`UPDATE credentials SET expires_at = now() - interval '1 hour' WHERE account_id = $1::uuid AND provider = 'password'`,
+		accountID); err != nil {
+		t.Fatalf("expire initial password: %v", err)
+	}
+	beforeSessions := countRows(t, pool, `SELECT count(*) FROM sessions WHERE account_id = $1::uuid`, accountID)
+	loginBegin := newWebAuthnEnv(t, pool).do(t, http.MethodPost, "/api/auth/webauthn/login/begin",
+		fmt.Sprintf(`{"identifier":%q}`, username), nil)
+	loginCeremony, loginOpts, _ := parseBegin(t, loginBegin)
+	finish := newWebAuthnEnv(t, pool).do(t, http.MethodPost, "/api/auth/webauthn/login/finish",
+		fmt.Sprintf(`{"ceremonyId":%q,"credential":%s}`, loginCeremony, auth.assert(t, loginOpts, 2)), nil)
+	if finish.status != http.StatusForbidden {
+		t.Fatalf("expired-password passkey login: status=%d want 403 body=%s", finish.status, finish.body)
+	}
+	if code := decode(t, finish.body)["code"]; code != "E_INITIAL_PASSWORD_EXPIRED" {
+		t.Fatalf("expired-password passkey login code=%v want E_INITIAL_PASSWORD_EXPIRED", code)
+	}
+	if afterSessions := countRows(t, pool, `SELECT count(*) FROM sessions WHERE account_id = $1::uuid`, accountID); afterSessions != beforeSessions {
+		t.Fatalf("sessions after rejected login=%d want %d", afterSessions, beforeSessions)
+	}
+	if auditCount(t, pool, accountID, "login.fail") < 1 {
+		t.Fatal("expired-password passkey login did not write login.fail audit")
+	}
+}
+
+// TestWebAuthnConcurrentSignCountSingleWinner proves the conditional counter
+// update lets exactly one of two concurrent assertions with the same counter
+// succeed.
+func TestWebAuthnConcurrentSignCountSingleWinner(t *testing.T) {
+	pool := requireDatabase(t)
+	env := newWebAuthnEnv(t, pool)
+	accountID := seedAccount(t, pool, accountSeed{
+		Username: "warace" + randomSuffix(t),
+		Password: "password-1234567",
+		Kind:     "personal",
+	})
+	username := lookupUsername(t, pool, accountID)
+	if res := env.login(t, username, "password-1234567"); res.status != http.StatusOK {
+		t.Fatalf("password login: status=%d body=%s", res.status, res.body)
+	}
+	ceremonyID, regOpts, _ := parseBegin(t, env.do(t, http.MethodPost, "/api/auth/webauthn/register/begin", `{}`, nil))
+	auth := newSoftAuthenticator(t, 32)
+	if res := env.do(t, http.MethodPost, "/api/auth/webauthn/register/finish",
+		fmt.Sprintf(`{"ceremonyId":%q,"credential":%s}`, ceremonyID, auth.register(t, regOpts)), nil); res.status != http.StatusOK {
+		t.Fatalf("register: status=%d body=%s", res.status, res.body)
+	}
+	// Advance stored counter to 2 first.
+	c2, o2, _ := parseBegin(t, newWebAuthnEnv(t, pool).do(t, http.MethodPost, "/api/auth/webauthn/login/begin",
+		fmt.Sprintf(`{"identifier":%q}`, username), nil))
+	if res := newWebAuthnEnv(t, pool).do(t, http.MethodPost, "/api/auth/webauthn/login/finish",
+		fmt.Sprintf(`{"ceremonyId":%q,"credential":%s}`, c2, auth.assert(t, o2, 2)), nil); res.status != http.StatusOK {
+		t.Fatalf("counter 2 login: status=%d body=%s", res.status, res.body)
+	}
+	// Two independent ceremonies, same next counter 3, submitted concurrently.
+	c3a, o3a, _ := parseBegin(t, newWebAuthnEnv(t, pool).do(t, http.MethodPost, "/api/auth/webauthn/login/begin",
+		fmt.Sprintf(`{"identifier":%q}`, username), nil))
+	c3b, o3b, _ := parseBegin(t, newWebAuthnEnv(t, pool).do(t, http.MethodPost, "/api/auth/webauthn/login/begin",
+		fmt.Sprintf(`{"identifier":%q}`, username), nil))
+	credA := auth.assert(t, o3a, 3)
+	credB := auth.assert(t, o3b, 3)
+	envA := newWebAuthnEnv(t, pool)
+	envB := newWebAuthnEnv(t, pool)
+	results := make([]int, 2)
+	bodies := make([][]byte, 2)
+	var wg sync.WaitGroup
+	wg.Add(2)
+	for i, p := range []struct {
+		env      *testEnv
+		ceremony string
+		cred     []byte
+	}{{envA, c3a, credA}, {envB, c3b, credB}} {
+		go func(idx int, e *testEnv, ceremony string, cred []byte) {
+			defer wg.Done()
+			res := e.doAnon(t, http.MethodPost, "/api/auth/webauthn/login/finish",
+				fmt.Sprintf(`{"ceremonyId":%q,"credential":%s}`, ceremony, cred), nil)
+			results[idx] = res.status
+			bodies[idx] = res.body
+		}(i, p.env, p.ceremony, p.cred)
+	}
+	wg.Wait()
+	statuses := append([]int{}, results...)
+	sort.Ints(statuses)
+	if statuses[0] != http.StatusOK || statuses[1] != http.StatusUnauthorized {
+		t.Fatalf("concurrent signCount results=%v bodies=%s / %s want one 200 and one 401", statuses, bodies[0], bodies[1])
+	}
+	var stored int64
+	if err := pool.QueryRow(context.Background(),
+		`SELECT sign_count FROM webauthn_credentials WHERE account_id = $1::uuid`, accountID).Scan(&stored); err != nil {
+		t.Fatalf("read stored sign_count: %v", err)
+	}
+	if stored != 3 {
+		t.Fatalf("stored sign_count=%d want 3", stored)
+	}
+}
+
+// TestWebAuthnRegisterCeremonyCannotCompleteLogin proves a registration
+// ceremony id is rejected by login/finish and stays unconsumed for its real
+// registration finish.
+func TestWebAuthnRegisterCeremonyCannotCompleteLogin(t *testing.T) {
+	pool := requireDatabase(t)
+	env := newWebAuthnEnv(t, pool)
+	accountID := seedAccount(t, pool, accountSeed{
+		Username: "wapurpose" + randomSuffix(t),
+		Password: "password-1234567",
+		Kind:     "personal",
+	})
+	if res := env.login(t, lookupUsername(t, pool, accountID), "password-1234567"); res.status != http.StatusOK {
+		t.Fatalf("login: status=%d body=%s", res.status, res.body)
+	}
+	regCeremony, regOpts, _ := parseBegin(t, env.do(t, http.MethodPost, "/api/auth/webauthn/register/begin", `{}`, nil))
+	auth := newSoftAuthenticator(t, 32)
+	credJSON := auth.register(t, regOpts)
+	// Trying to consume the register ceremony on login/finish must fail 401.
+	cross := newWebAuthnEnv(t, pool).do(t, http.MethodPost, "/api/auth/webauthn/login/finish",
+		fmt.Sprintf(`{"ceremonyId":%q,"credential":%s}`, regCeremony, credJSON), nil)
+	if cross.status != http.StatusUnauthorized {
+		t.Fatalf("register ceremony on login finish: status=%d want 401 body=%s", cross.status, cross.body)
+	}
+	// The same ceremony still completes its real registration.
+	finish := env.do(t, http.MethodPost, "/api/auth/webauthn/register/finish",
+		fmt.Sprintf(`{"ceremonyId":%q,"credential":%s}`, regCeremony, credJSON), nil)
+	if finish.status != http.StatusOK {
+		t.Fatalf("register finish after cross-purpose attempt: status=%d body=%s", finish.status, finish.body)
+	}
+}
+
+// TestWebAuthnLoginRateLimited proves the anonymous login begin budget returns
+// 429 with Retry-After instead of unbounded ceremony writes.
+func TestWebAuthnLoginRateLimited(t *testing.T) {
+	pool := requireDatabase(t)
+	env := newWebAuthnEnv(t, pool)
+	var limited int
+	var sawRetryAfter bool
+	for i := 0; i < 20; i++ {
+		res := env.doAnon(t, http.MethodPost, "/api/auth/webauthn/login/begin", `{}`, nil)
+		if res.status == http.StatusTooManyRequests {
+			limited++
+			if res.header.Get("Retry-After") != "" {
+				sawRetryAfter = true
+			}
+			if code := decode(t, res.body)["code"]; code != "E_RATE_LIMITED" {
+				t.Fatalf("429 code=%v want E_RATE_LIMITED", code)
+			}
+			break
+		}
+		if res.status != http.StatusOK {
+			t.Fatalf("begin #%d: status=%d want 200 body=%s", i, res.status, res.body)
+		}
+	}
+	if limited == 0 {
+		t.Fatal("login begin was never rate limited within 20 rapid requests")
+	}
+	if !sawRetryAfter {
+		t.Fatal("429 response missing Retry-After header")
+	}
+}
+
+// TestWebAuthnEmptyAuthSecretFailsClosed proves NewHandler never builds a
+// relying party without an AUTH_SECRET (the sealing key would be public).
+func TestWebAuthnEmptyAuthSecretFailsClosed(t *testing.T) {
+	pool := requireDatabase(t)
+	env := newTestEnv(t, pool, func(cfg *httpapi.Config) {
+		cfg.AuthSecret = ""
+		cfg.WebAuthNRPID = waTestRPID
+		cfg.WebAuthNRPOrigins = []string{waTestOrigin}
+	})
+	res := env.do(t, http.MethodPost, "/api/auth/webauthn/login/begin", `{}`, nil)
+	if res.status != http.StatusServiceUnavailable {
+		t.Fatalf("empty AUTH_SECRET passkey begin: status=%d want 503 body=%s", res.status, res.body)
+	}
 }
 
 // lookupUsername reads the seeded account's username back from the database.

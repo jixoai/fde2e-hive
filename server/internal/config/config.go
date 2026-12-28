@@ -55,8 +55,9 @@ type Config struct {
 	Mail        Mail
 	OIDC        OIDC
 	// WebAuthN configures the Passkey relying party (WEBAUTHN_RP_ID /
-	// WEBAUTHN_RP_ORIGINS). Empty RPID defaults to the OIDC issuer host and
-	// the issuer origin.
+	// WEBAUTHN_RP_ORIGINS). By default Passkeys are enabled and derive from
+	// OIDC_ISSUER (RPID = issuer host, RPOrigins = issuer origin);
+	// WEBAUTHN_ENABLED=false disables the Passkey endpoints (readable 503).
 	WebAuthN WebAuthN
 	// Contact is the contact-hub configuration (form submissions, contact@
 	// notifications/forwarding). It is inert unless CONTACT_ENABLED=true and the
@@ -81,15 +82,22 @@ type Magpie struct {
 }
 
 // WebAuthN is the Passkey relying-party configuration (WEBAUTHN_RP_ID /
-// WEBAUTHN_RP_ORIGINS / WEBAUTHN_DISPLAY_NAME).
+// WEBAUTHN_RP_ORIGINS / WEBAUTHN_DISPLAY_NAME / WEBAUTHN_ENABLED). An empty
+// RPID means the Passkey endpoints are disabled (503 E_UNAVAILABLE).
 type WebAuthN struct {
-	// RPID is WEBAUTHN_RP_ID (default = host of OIDC_ISSUER).
+	// Enabled is WEBAUTHN_ENABLED (default true).
+	Enabled bool
+	// RPID is WEBAUTHN_RP_ID (default = host of OIDC_ISSUER when enabled).
 	RPID string
-	// RPOrigins is WEBAUTHN_RP_ORIGINS (csv, default = origin of OIDC_ISSUER).
+	// RPOrigins is WEBAUTHN_RP_ORIGINS (csv, default = origin of OIDC_ISSUER when enabled).
 	RPOrigins []string
 	// DisplayName is WEBAUTHN_DISPLAY_NAME (default "FDE2E Hive").
 	DisplayName string
 }
+
+// RPConfigured reports whether the Passkey endpoints have a usable relying
+// party (enabled and a non-empty RPID).
+func (w WebAuthN) RPConfigured() bool { return w.Enabled && w.RPID != "" }
 
 // DB holds connection-pool sizing and timeouts.
 type DB struct {
@@ -354,7 +362,7 @@ func LoadFrom(lookup func(key string) (string, bool)) (*Config, error) {
 			PollInterval:    time.Duration(r.intRange("CONTACT_POLL_SECONDS", 60, 5, 3600)) * time.Second,
 			SeedSubscribers: r.csv("CONTACT_SEED_SUBSCRIBERS"),
 		},
-		WebAuthN: webAuthNCfg,
+		WebAuthN:   webAuthNCfg,
 		TrustProxy: r.boolean("TRUST_PROXY", false),
 		LogLevel:   r.logLevel("LOG_LEVEL", slog.LevelInfo),
 		Magpie: Magpie{
@@ -409,21 +417,63 @@ func (c *Config) ValidateForServe() error {
 	if c.OIDC.TokenKey != "" && len(c.OIDC.TokenKey) < MinimumSecretLength {
 		errs = append(errs, fmt.Errorf("OIDC_TOKEN_KEY must be at least %d characters", MinimumSecretLength))
 	}
+	for _, originErr := range validateWebAuthNOrigins(c.WebAuthN, c.Env) {
+		errs = append(errs, originErr)
+	}
 	if err := errors.Join(errs...); err != nil {
 		return fmt.Errorf("invalid configuration: %w", err)
 	}
 	return nil
 }
 
-// deriveWebAuthNConfig resolves WEBAUTHN_RP_ID / WEBAUTHN_RP_ORIGINS /
-// WEBAUTHN_DISPLAY_NAME. Defaults derive from OIDC_ISSUER so a standard
-// deployment needs no extra configuration: RPID = issuer host, RPOrigins =
-// issuer origin.
+// validateWebAuthNOrigins checks the relying-party origin set when Passkeys
+// are configured: an enabled RP needs at least one absolute origin whose host
+// is the RPID or a registrable subdomain of it (WebAuthn scoping rule), and
+// plain http origins are only accepted in development.
+func validateWebAuthNOrigins(w WebAuthN, env string) []error {
+	if !w.Enabled || w.RPID == "" {
+		return nil
+	}
+	if len(w.RPOrigins) == 0 {
+		return []error{fmt.Errorf("WEBAUTHN_RP_ORIGINS is required when WEBAUTHN_RP_ID is set")}
+	}
+	var errs []error
+	for _, raw := range w.RPOrigins {
+		parsed, err := url.Parse(raw)
+		if err != nil || parsed.Host == "" || (parsed.Scheme != "https" && parsed.Scheme != "http") {
+			errs = append(errs, fmt.Errorf("WEBAUTHN_RP_ORIGINS entry %q must be an absolute http(s) origin", raw))
+			continue
+		}
+		if parsed.Scheme == "http" && env != "development" && parsed.Hostname() != "localhost" && parsed.Hostname() != "127.0.0.1" {
+			errs = append(errs, fmt.Errorf("WEBAUTHN_RP_ORIGINS entry %q must use https outside development", raw))
+		}
+		host := parsed.Hostname()
+		if host != w.RPID && !strings.HasSuffix(host, "."+w.RPID) {
+			errs = append(errs, fmt.Errorf("WEBAUTHN_RP_ORIGINS entry %q host is not scoped to WEBAUTHN_RP_ID %q", raw, w.RPID))
+		}
+	}
+	return errs
+}
+
+// deriveWebAuthNConfig resolves WEBAUTHN_ENABLED / WEBAUTHN_RP_ID /
+// WEBAUTHN_RP_ORIGINS / WEBAUTHN_DISPLAY_NAME. Passkeys are on by default and
+// derive from OIDC_ISSUER so a standard deployment needs no extra
+// configuration: RPID = issuer host, RPOrigins = issuer origin.
+// WEBAUTHN_ENABLED=false turns the endpoints off (503 E_UNAVAILABLE); the
+// combination WEBAUTHN_ENABLED=false with an explicit WEBAUTHN_RP_ID is
+// rejected so operators do not silently lose an intended RP.
 func deriveWebAuthNConfig(r *reader, oidcIssuer string) WebAuthN {
+	enabled := r.boolean("WEBAUTHN_ENABLED", true)
 	rpID := r.str("WEBAUTHN_RP_ID", "")
 	rpOrigins := r.csv("WEBAUTHN_RP_ORIGINS")
 	displayName := r.str("WEBAUTHN_DISPLAY_NAME", "FDE2E Hive")
 
+	if !enabled {
+		if rpID != "" {
+			r.failf("WEBAUTHN_ENABLED", "cannot be false while WEBAUTHN_RP_ID is set")
+		}
+		return WebAuthN{Enabled: false, DisplayName: displayName}
+	}
 	if parsed, err := url.Parse(oidcIssuer); err == nil && parsed.Host != "" {
 		if rpID == "" {
 			host := parsed.Host
@@ -437,6 +487,7 @@ func deriveWebAuthNConfig(r *reader, oidcIssuer string) WebAuthN {
 		}
 	}
 	return WebAuthN{
+		Enabled:     true,
 		RPID:        rpID,
 		RPOrigins:   rpOrigins,
 		DisplayName: displayName,

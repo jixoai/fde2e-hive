@@ -56,19 +56,6 @@ func (q *Queries) ConsumeWebAuthnCeremony(ctx context.Context, arg ConsumeWebAut
 	return i, err
 }
 
-const countWebAuthnCredentialsByAccount = `-- name: CountWebAuthnCredentialsByAccount :one
-SELECT count(*)::int AS count
-FROM webauthn_credentials
-WHERE account_id = $1::text::uuid
-`
-
-func (q *Queries) CountWebAuthnCredentialsByAccount(ctx context.Context, accountID string) (int32, error) {
-	row := q.db.QueryRow(ctx, countWebAuthnCredentialsByAccount, accountID)
-	var count int32
-	err := row.Scan(&count)
-	return count, err
-}
-
 const deleteExpiredWebAuthnCeremonies = `-- name: DeleteExpiredWebAuthnCeremonies :execrows
 DELETE FROM webauthn_ceremonies
 WHERE expires_at < now() - interval '1 hour'
@@ -342,6 +329,7 @@ UPDATE webauthn_credentials
 SET sign_count   = $1::bigint,
     last_used_at = now()
 WHERE id = $2::text::uuid
+  AND (sign_count = 0 OR $1::bigint > sign_count)
 `
 
 type UpdateWebAuthnCredentialSignCountParams struct {
@@ -349,7 +337,8 @@ type UpdateWebAuthnCredentialSignCountParams struct {
 	ID        string `json:"id"`
 }
 
-// 登录成功后更新计数器；回退场景由 handler 在调用前判定。
+// 登录成功后原子推进计数器：仅当存量计数为 0（未启用计数）或新值严格大于存量时才更新。
+// 返回 0 行表示并发轮次已抢先推进（或回退），调用方必须按 sign_count_rollback 拒绝并回滚。
 func (q *Queries) UpdateWebAuthnCredentialSignCount(ctx context.Context, arg UpdateWebAuthnCredentialSignCountParams) (int64, error) {
 	result, err := q.db.Exec(ctx, updateWebAuthnCredentialSignCount, arg.SignCount, arg.ID)
 	if err != nil {

@@ -1212,10 +1212,10 @@ export const api = {
 
   webauthnCredentials: () => apiFetch<WebAuthnCredentialsResponse>("/api/auth/webauthn/credentials"),
 
-  webauthnRegisterBegin: (name?: string) =>
+  webauthnRegisterBegin: () =>
     apiFetch<WebAuthnCeremony>("/api/auth/webauthn/register/begin", {
       method: "POST",
-      body: JSON.stringify(name ? { name } : {}),
+      body: JSON.stringify({}),
     }),
 
   webauthnRegisterFinish: (input: {

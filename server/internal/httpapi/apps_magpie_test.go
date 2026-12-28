@@ -742,9 +742,14 @@ func TestChatLoginAndPerUserKeyBinding(t *testing.T) {
 		t.Errorf("token after logout status = %d, want 401", res.status)
 	}
 
-	// No default service configured -> 503 with readable code.
+	// With the seeded default service still enabled, a second ensure is
+	// idempotent and returns the same bound key (no new key minted).
+	otherKeysBefore := len(fake.snapshot())
 	if res := env.doAnon(t, http.MethodPost, "/api/chat/key/ensure", `{}`, map[string]string{"Authorization": "Bearer " + otherToken}); res.status != http.StatusOK {
-		t.Fatalf("other ensure after default exists status = %d", res.status)
+		t.Fatalf("other ensure after default exists status = %d (body %s)", res.status, res.body)
+	}
+	if after := len(fake.snapshot()); after != otherKeysBefore {
+		t.Errorf("idempotent ensure minted a new key: %d -> %d", otherKeysBefore, after)
 	}
 
 	// A failure applying initial limits must remove the just-created Magpie key
@@ -794,6 +799,45 @@ func TestChatLoginAndPerUserKeyBinding(t *testing.T) {
 // chat config bound to a specific Magpie service also directs first-use key
 // binding to that service; a positive default group balance leaves the new key
 // on-key, while $0 turns it off.
+// TestChatEnsureWithoutUsableServiceIs503 proves first-use key binding fails
+// closed with a readable 503 E_APP_NOT_CONFIGURED when no Magpie service is
+// enabled, and public-config degrades to enabled:false instead of a 5xx.
+func TestChatEnsureWithoutUsableServiceIs503(t *testing.T) {
+	pool := requireDatabase(t)
+	resetMagpieTables(t, pool)
+	resetChatConfig(t, pool)
+	suffix := randomSuffix(t)
+	env := magpieEnv(t, pool)
+	userID := seedAccount(t, pool, accountSeed{
+		Username: "chatuser" + suffix,
+		Password: "chat user password 123",
+		Kind:     "user",
+	})
+	token := chatLoginForAccount(t, env, userID)
+	headers := map[string]string{"Authorization": "Bearer " + token}
+
+	res := env.doAnon(t, http.MethodPost, "/api/chat/key/ensure", `{}`, headers)
+	if res.status != http.StatusServiceUnavailable {
+		t.Fatalf("ensure with no service status = %d, want 503 (body %s)", res.status, res.body)
+	}
+	if code := decode(t, res.body)["code"]; code != "E_APP_NOT_CONFIGURED" {
+		t.Fatalf("ensure with no service code = %v, want E_APP_NOT_CONFIGURED", code)
+	}
+	if n := countRows(t, pool, `SELECT count(*) FROM magpie_user_keys WHERE account_id = $1::uuid`, userID); n != 0 {
+		t.Fatalf("binding rows after 503 = %d, want 0", n)
+	}
+	// Runtime config stays 200 with enabled=false (readable degraded state).
+	cfg := env.doAnon(t, http.MethodGet, "/api/chat/config", "", headers)
+	if cfg.status != http.StatusOK || decode(t, cfg.body)["config"].(map[string]any)["enabled"] != false {
+		t.Fatalf("runtime config with no service = %d %s, want 200 enabled:false", cfg.status, cfg.body)
+	}
+	// Public config with no usable service returns only {enabled:false}.
+	pub := decode(t, env.doAnon(t, http.MethodGet, "/api/chat/public-config", "", nil).body)
+	if pub["enabled"] != false || pub["baseUrl"] != nil || pub["models"] != nil {
+		t.Fatalf("public config with no service = %v, want only enabled:false", pub)
+	}
+}
+
 func TestChatEnsureUsesConfiguredService(t *testing.T) {
 	pool := requireDatabase(t)
 	resetMagpieTables(t, pool)
