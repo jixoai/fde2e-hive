@@ -1,14 +1,15 @@
-// FDE2E Hive web —— Chat 应用 /apps/chat（chat.fde2e.com 运行时配置：网关 / 模型 / 提示词）
+// FDE2E Hive web —— Chat 应用 /apps/chat（chat.fde2e.com 运行时配置：Magpie 服务 / 模型 / 提示词）
 //
-// 组合层：PageHeader + 官方 Card/Field/Switch/Input/Textarea/Button/Alert。
+// 组合层：PageHeader + 官方 Card/Field/Switch/Input/Textarea/Select/Button/Alert。
 // 契约：
 //   GET  /api/apps/chat/config   读取配置（不含任何 API Key）
-//   PUT  /api/apps/chat/config   保存运行时配置
-//   POST /api/apps/chat/test     探测网关 /v1/models（管理员临时提供 Key）
+//   PUT  /api/apps/chat/config   保存运行时配置（按启用 Magpie 服务 id 绑定默认网关）
+//   POST /api/apps/chat/test     用所选 Magpie 服务地址探测网关 /v1/models（管理员临时提供 Key）
 //
 // 登录用户的 API Key 由 Hive 按账号下发专属 Magpie Key（/api/chat/key/ensure），
-// 本页不再保存或公开共享 API Key。
+// 本页不再保存或公开共享 API Key，也不再接受自定义网关 URL。
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { Link } from "react-router";
 import { PlugZapIcon, RotateCcwIcon } from "lucide-react";
 import { toast } from "sonner";
 import { useBeforeUnload, useBlocker } from "react-router";
@@ -42,22 +43,31 @@ import {
   FieldLabel,
 } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
+import {
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { Separator } from "@/components/ui/separator";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
-import type { ChatAppConfig } from "@/lib/api";
+import type { ChatAppConfig, MagpieService } from "@/lib/api";
 import { errorInfo, errorMessage } from "@/lib/errors";
 import {
   useChatAppConfig,
+  useChatMagpieServices,
   useSaveChatAppConfig,
   useTestChatGateway,
 } from "@/routes/apps/chat/chat-hooks";
 
 const PAGE_TITLE = "Chat 应用";
 const PAGE_DESC =
-  "配置 chat.fde2e.com（纯前端聊天站）使用的网关地址、默认模型与系统提示词；登录用户由 Hive 下发其本人专属的 Magpie Key，不再公开共享 API Key。";
+  "配置 chat.fde2e.com（纯前端聊天站）绑定的 Magpie 服务、默认模型、模型选择器开关与系统提示词；登录用户由 Hive 下发其本人专属的 Magpie Key，不再公开共享 API Key。";
 const MODELS_PLACEHOLDER = "每行一个模型 id\n例如：\nauto/deepseek-v4.1-flash";
 
 function parseModelsText(text: string): string[] {
@@ -76,31 +86,6 @@ function modelsToText(models: string[]): string {
   return models.join("\n");
 }
 
-function isLoopbackHttp(baseUrl: string): boolean {
-  try {
-    const url = new URL(baseUrl);
-    if (url.protocol !== "http:") return false;
-    return url.hostname === "localhost" || url.hostname === "127.0.0.1";
-  } catch {
-    return false;
-  }
-}
-
-function validateBaseUrl(raw: string): string | null {
-  const value = raw.trim();
-  if (!value) return "网关地址不能为空";
-  if (value.length > 512) return "网关地址过长";
-  let url: URL;
-  try {
-    url = new URL(value);
-  } catch {
-    return "网关地址必须是合法的 URL";
-  }
-  if (url.protocol === "https:") return null;
-  if (isLoopbackHttp(value)) return null;
-  return "网关地址必须使用 https（仅本机回环允许 http）";
-}
-
 function validateModel(raw: string): string | null {
   const value = raw.trim();
   if (!value) return "默认模型不能为空";
@@ -111,13 +96,20 @@ function validateModel(raw: string): string | null {
   return null;
 }
 
+function serviceLabel(service: MagpieService): string {
+  const suffix = service.isDefault ? "（默认）" : "";
+  return `${service.name}${suffix} · ${service.baseUrl}`;
+}
+
 export function ChatApp() {
   const config = useChatAppConfig();
+  const services = useChatMagpieServices();
   const save = useSaveChatAppConfig();
   const test = useTestChatGateway();
 
   const [enabled, setEnabled] = useState(false);
-  const [baseUrl, setBaseUrl] = useState("");
+  const [magpieServiceId, setMagpieServiceId] = useState("");
+  const [showModelSelector, setShowModelSelector] = useState(true);
   const [testApiKey, setTestApiKey] = useState("");
   const [model, setModel] = useState("");
   const [modelsText, setModelsText] = useState("");
@@ -125,7 +117,8 @@ export function ChatApp() {
 
   const syncForm = useCallback((data: ChatAppConfig) => {
     setEnabled(data.enabled);
-    setBaseUrl(data.baseUrl);
+    setMagpieServiceId(data.magpieServiceId ?? "");
+    setShowModelSelector(data.showModelSelector ?? true);
     setTestApiKey("");
     setModel(data.model);
     setModelsText(modelsToText(data.models));
@@ -137,21 +130,39 @@ export function ChatApp() {
   }, [config.data, syncForm]);
 
   const saved = config.data;
+  const allServices = useMemo(() => services.data?.items ?? [], [services.data]);
+  const enabledServices = useMemo(
+    () => allServices.filter((item) => item.enabled),
+    [allServices],
+  );
+  const selectedService = enabledServices.find((item) => item.id === magpieServiceId) ?? null;
 
-  const baseUrlError = baseUrl.trim() ? validateBaseUrl(baseUrl) : null;
   const modelError = model.trim() ? validateModel(model) : null;
+  const serviceError =
+    magpieServiceId && !selectedService
+      ? "所选 Magpie 服务已停用或不存在，请重新选择已启用的服务"
+      : !magpieServiceId
+        ? "请选择已启用的 Magpie 服务"
+        : null;
 
   const serversModels = useMemo(() => parseModelsText(modelsText), [modelsText]);
 
+  const derivedBaseUrl = selectedService?.baseUrl ?? saved?.baseUrl ?? "";
+
   const dirty = saved
     ? enabled !== saved.enabled ||
-      baseUrl.trim() !== saved.baseUrl ||
+      magpieServiceId !== (saved.magpieServiceId ?? "") ||
+      showModelSelector !== saved.showModelSelector ||
       model.trim() !== saved.model ||
       modelsToText(serversModels) !== modelsToText(saved.models) ||
       systemPrompt !== saved.systemPrompt
     : false;
 
-  const invalid = Boolean(baseUrlError || modelError);
+  const invalid = Boolean(
+    modelError ||
+      (magpieServiceId && !selectedService) ||
+      (services.isSuccess && !selectedService),
+  );
 
   const blocker = useBlocker(dirty);
   const warnBeforeUnload = useCallback(
@@ -201,9 +212,8 @@ export function ChatApp() {
   };
 
   const runTest = () => {
-    const baseErr = validateBaseUrl(baseUrl);
-    if (baseErr) {
-      toast.error(baseErr);
+    if (!selectedService) {
+      toast.error("请先选择已启用的 Magpie 服务");
       return;
     }
     if (!testApiKey.trim()) {
@@ -211,7 +221,7 @@ export function ChatApp() {
       return;
     }
     test.mutate(
-      { baseUrl: baseUrl.trim(), apiKey: testApiKey.trim() },
+      { magpieServiceId: selectedService.id, apiKey: testApiKey.trim() },
       {
         onSuccess: (result) => {
           toast.success(`连接成功：可用模型 ${result.count} 个（${result.latencyMs} ms）`);
@@ -222,11 +232,12 @@ export function ChatApp() {
   };
 
   const submit = () => {
-    if (invalid || !dirty) return;
+    if (invalid || !dirty || !selectedService) return;
     save.mutate(
       {
         enabled,
-        baseUrl: baseUrl.trim(),
+        magpieServiceId: selectedService.id,
+        showModelSelector,
         model: model.trim(),
         models: serversModels,
         systemPrompt,
@@ -255,7 +266,7 @@ export function ChatApp() {
             <CardHeader>
               <CardTitle>公开运行时配置</CardTitle>
               <CardDescription>
-                chat.fde2e.com 启动时读取 <code>/api/chat/public-config</code>；启用后只下发网关地址、模型与提示词，不下发任何共享 API Key。
+                chat.fde2e.com 启动时读取 <code>/api/chat/public-config</code>；启用后只下发由所选 Magpie 服务派生的网关地址、模型选择器开关、模型与提示词，不下发任何共享 API Key。
               </CardDescription>
             </CardHeader>
             <CardContent className="flex flex-col gap-4">
@@ -275,7 +286,7 @@ export function ChatApp() {
               <Alert>
                 <AlertTitle>Key 按登录用户下发</AlertTitle>
                 <AlertDescription>
-                  用户登录 chat.fde2e.com 后，Hive 首次使用时会为其创建专属 Magpie Key（绑定到 Magpie 管理页的默认实例）；
+                  用户登录 chat.fde2e.com 后，Hive 首次使用时会为其创建专属 Magpie Key（绑定到下方所选的服务，未选时回退默认启用服务）；
                   公开配置接口绝不返回任何共享 Key。
                 </AlertDescription>
               </Alert>
@@ -284,24 +295,75 @@ export function ChatApp() {
 
           <Card>
             <CardHeader>
-              <CardTitle>默认网关</CardTitle>
-              <CardDescription>Anthropic 兼容网关（/v1/messages 与 /v1/models）；用户专属 Key 的地址由 Hive Magpie 默认实例决定。</CardDescription>
+              <CardTitle>默认网关（Magpie 服务）</CardTitle>
+              <CardDescription>
+                chat 运行时网关地址不再手填，而是绑定到已启用的 Magpie 服务；派生 baseUrl 来自该服务。
+              </CardDescription>
             </CardHeader>
             <CardContent className="flex flex-col gap-4">
-              <Field data-invalid={baseUrlError ? true : undefined}>
-                <FieldLabel htmlFor="chat-base-url">网关地址</FieldLabel>
+              {services.isError ? (
+                <Alert variant="destructive">
+                  <AlertTitle>Magpie 服务列表暂时无法加载</AlertTitle>
+                  <AlertDescription>
+                    {errorInfo(services.error).message}
+                  </AlertDescription>
+                </Alert>
+              ) : null}
+
+              {!services.isPending && !services.isError && enabledServices.length === 0 ? (
+                <Alert>
+                  <AlertTitle>还没有可用的 Magpie 服务</AlertTitle>
+                  <AlertDescription>
+                    请先前往 <Link to="/apps/magpie" className="underline">Magpie 服务页</Link> 新增并启用实例，再回来选择默认网关。
+                  </AlertDescription>
+                </Alert>
+              ) : null}
+
+              <Field data-invalid={magpieServiceId && !selectedService ? true : undefined}>
+                <FieldLabel htmlFor="chat-magpie-service">默认网关绑定的 Magpie 服务</FieldLabel>
+                <Select
+                  value={selectedService ? selectedService.id : ""}
+                  onValueChange={(value) => {
+                    if (typeof value === "string") setMagpieServiceId(value);
+                  }}
+                  items={enabledServices.map((item) => ({
+                    label: serviceLabel(item),
+                    value: item.id,
+                  }))}
+                  disabled={enabledServices.length === 0}
+                >
+                  <SelectTrigger id="chat-magpie-service" className="w-full">
+                    <SelectValue placeholder="选择已启用的 Magpie 服务" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectGroup>
+                      {enabledServices.map((item) => (
+                        <SelectItem key={item.id} value={item.id}>
+                          {serviceLabel(item)}
+                        </SelectItem>
+                      ))}
+                    </SelectGroup>
+                  </SelectContent>
+                </Select>
+                <FieldDescription>
+                  保存时校验服务存在且已启用；绑定中的服务被停用或删除会被服务端拒绝，避免留下悬空配置。
+                </FieldDescription>
+                <FieldError>{magpieServiceId && !selectedService ? serviceError : null}</FieldError>
+              </Field>
+
+              <Field>
+                <FieldLabel htmlFor="chat-derived-base-url">派生网关地址（只读）</FieldLabel>
                 <Input
-                  id="chat-base-url"
-                  value={baseUrl}
-                  placeholder="https://fde2e.aiweb.xin"
-                  autoComplete="off"
-                  aria-invalid={baseUrlError ? true : undefined}
-                  onChange={(event) => setBaseUrl(event.target.value)}
+                  id="chat-derived-base-url"
+                  value={derivedBaseUrl}
+                  placeholder="由所选 Magpie 服务决定"
+                  readOnly
+                  aria-readonly="true"
+                  className="font-mono text-xs"
                 />
                 <FieldDescription>
-                  不带尾部斜杠与查询串；必须 https（仅 localhost / 127.0.0.1 允许 http 调试）。
+                  只读派生值：来自所选服务的 baseUrl（未绑定时回退默认启用服务）。不再支持自定义网关地址。
                 </FieldDescription>
-                <FieldError>{baseUrlError}</FieldError>
               </Field>
 
               <Field>
@@ -321,7 +383,7 @@ export function ChatApp() {
                 <Button
                   type="button"
                   variant="outline"
-                  disabled={Boolean(validateBaseUrl(baseUrl)) || test.isPending}
+                  disabled={!selectedService || test.isPending}
                   onClick={runTest}
                 >
                   {test.isPending ? (
@@ -332,7 +394,7 @@ export function ChatApp() {
                   测试连接并获取模型
                 </Button>
                 <span className="text-xs text-muted-foreground">
-                  使用上方临时 Key 测试；不会保存任何修改。
+                  使用所选服务的 baseUrl 与上方临时 Key 测试；不会保存任何修改。
                 </span>
               </div>
 
@@ -374,9 +436,22 @@ export function ChatApp() {
           <Card>
             <CardHeader>
               <CardTitle>模型与提示词</CardTitle>
-              <CardDescription>控制聊天页默认模型、模型下拉列表与附加系统提示词。</CardDescription>
+              <CardDescription>控制聊天页模型选择器、默认模型、模型下拉列表与附加系统提示词。</CardDescription>
             </CardHeader>
             <CardContent className="flex flex-col gap-4">
+              <Field orientation="horizontal">
+                <Switch
+                  id="chat-show-model-selector"
+                  checked={showModelSelector}
+                  onCheckedChange={setShowModelSelector}
+                  aria-label="显示模型选择器"
+                />
+                <FieldLabel htmlFor="chat-show-model-selector">显示模型选择器</FieldLabel>
+                <FieldDescription>
+                  关闭后聊天页隐藏模型选择器（固定使用默认模型）。
+                </FieldDescription>
+              </Field>
+
               <Field data-invalid={modelError ? true : undefined}>
                 <FieldLabel htmlFor="chat-model">默认模型</FieldLabel>
                 <Input
@@ -396,7 +471,7 @@ export function ChatApp() {
                   )}
                 </datalist>
                 <FieldDescription>
-                  访客仍可在聊天页手动切换模型；此处是默认值。点击「测试连接」后可从此处直接选择网关模型。
+                  访客仍可在聊天页手动切换模型（模型选择器显示时）；此处是默认值。点击「测试连接」后可从此处直接选择网关模型。
                 </FieldDescription>
                 <FieldError>{modelError}</FieldError>
               </Field>
@@ -443,7 +518,13 @@ export function ChatApp() {
                   {saved.enabled ? "已启用" : "未启用"}
                 </Badge>
                 <Badge variant="outline">Key 按登录用户专属下发</Badge>
+                <Badge variant="outline">
+                  {saved.showModelSelector ? "模型选择器显示" : "模型选择器隐藏"}
+                </Badge>
               </div>
+              <span className="text-xs text-muted-foreground">
+                默认网关：{saved.magpieServiceName || saved.magpieServiceId || "未绑定"}（{saved.baseUrl || "无派生地址"}）
+              </span>
               <span className="text-xs text-muted-foreground">
                 默认模型：{saved.model}
                 {saved.updatedAt
@@ -457,7 +538,7 @@ export function ChatApp() {
               <span className="font-medium">公共配置接口</span>
               <code className="break-all text-xs">GET https://hive.fde2e.com/api/chat/public-config</code>
               <span className="text-xs text-muted-foreground">
-                匿名只读，CORS 仅放行白名单来源（chat.fde2e.com 等）；只含网关地址/模型/提示词，不含任何 Key；关闭时返回 {"{enabled:false}"}。
+                匿名只读，CORS 仅放行白名单来源（chat.fde2e.com 等）；只含派生网关地址/模型选择器开关/模型/提示词，不含任何 Key；关闭时返回 {"{enabled:false}"}。
               </span>
             </div>
             <Separator />

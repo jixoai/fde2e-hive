@@ -688,6 +688,10 @@ func (a *api) updateMagpieService(ctx context.Context, in *magpieServiceUpdateIn
 	if flags.WebKey != "" && flags.ClearWebKey {
 		return nil, chatValidationError("webKey 与 clearWebKey 不能同时提供", "body.webKey")
 	}
+	chatBoundServiceID, bindErr := a.chatBoundServiceID(ctx)
+	if bindErr != nil {
+		return nil, bindErr
+	}
 	meta := requestMetaFrom(ctx)
 	var updated magpieServiceDTO
 	var existingKeyCount int
@@ -755,6 +759,14 @@ func (a *api) updateMagpieService(ctx context.Context, in *magpieServiceUpdateIn
 		}
 		if enabled && len(sealed) == 0 {
 			return chatValidationError("启用前需要配置 Magpie Web Key", "body.webKey")
+		}
+		// Chat binds its default gateway to a Magpie service; disabling a bound
+		// service would leave the chat config pointing at a non-usable instance.
+		if row.Enabled && !enabled && chatBoundServiceID == row.ID {
+			return apierr.New(http.StatusConflict, apierr.CodeConflict,
+				"Chat 应用配置绑定了该 Magpie 服务，不能停用").
+				WithHint("停用后聊天页会拿不到可用网关地址").
+				WithAction("请先在 /apps/chat 改绑其它已启用的服务")
 		}
 		isDefault := row.IsDefault
 		if flags.IsDefault != nil {
@@ -840,6 +852,10 @@ func (a *api) deleteMagpieService(ctx context.Context, in *magpieServiceIDInput)
 	if !magpieUUIDPattern.MatchString(in.ID) {
 		return nil, apierr.New(http.StatusNotFound, apierr.CodeNotFound, "Magpie 服务不存在")
 	}
+	chatBoundServiceID, bindErr := a.chatBoundServiceID(ctx)
+	if bindErr != nil {
+		return nil, bindErr
+	}
 	meta := requestMetaFrom(ctx)
 	txErr := db.WithTx(ctx, a.pool, func(ctx context.Context, q *sqlcgen.Queries) error {
 		row, err := q.GetMagpieServiceForUpdate(ctx, in.ID)
@@ -848,6 +864,12 @@ func (a *api) deleteMagpieService(ctx context.Context, in *magpieServiceIDInput)
 		}
 		if err != nil {
 			return err
+		}
+		if chatBoundServiceID == row.ID {
+			return apierr.New(http.StatusConflict, apierr.CodeConflict,
+				"Chat 应用配置绑定了该 Magpie 服务，不能删除").
+				WithHint("删除后会留下悬空的 chat 网关绑定").
+				WithAction("请先在 /apps/chat 改绑其它已启用的服务")
 		}
 		bound, countErr := q.CountMagpieUserKeysByService(ctx, in.ID)
 		if countErr != nil {
@@ -1292,12 +1314,27 @@ func (a *api) updateMagpieBinding(ctx context.Context, in *magpieBindingUpdateIn
 	client := a.magpieClientFor(svc.BaseUrl, webKey)
 	oldConcurrency := int(detail.Concurrency)
 	oldCents := int(detail.BalanceCents)
+	oldOff := oldCents <= 0
+	newOff := newBalance <= 0
 	if callErr := client.SetConcurrency(ctx, detail.MagpieKeyID, int(newGroup.Concurrency)); callErr != nil {
 		return nil, magpieAdminError(callErr)
 	}
 	if callErr := client.SetTotalCostLimit(ctx, detail.MagpieKeyID, magpieCostDollarsFromCents(int32(newBalance))); callErr != nil {
 		if restoreErr := client.SetConcurrency(context.WithoutCancel(ctx), detail.MagpieKeyID, oldConcurrency); restoreErr != nil {
 			a.logger.Warn("magpie binding rollback concurrency failed", "error", restoreErr)
+		}
+		return nil, magpieAdminError(callErr)
+	}
+	if callErr := client.SetKeyOff(ctx, detail.MagpieKeyID, newOff); callErr != nil {
+		undo := context.WithoutCancel(ctx)
+		if restoreErr := client.SetConcurrency(undo, detail.MagpieKeyID, oldConcurrency); restoreErr != nil {
+			a.logger.Warn("magpie binding rollback concurrency failed", "error", restoreErr)
+		}
+		if restoreErr := client.SetTotalCostLimit(undo, detail.MagpieKeyID, magpieCostDollarsFromCents(int32(oldCents))); restoreErr != nil {
+			a.logger.Warn("magpie binding rollback cost limit failed", "error", restoreErr)
+		}
+		if restoreErr := client.SetKeyOff(undo, detail.MagpieKeyID, oldOff); restoreErr != nil {
+			a.logger.Warn("magpie binding rollback key state failed", "error", restoreErr)
 		}
 		return nil, magpieAdminError(callErr)
 	}
@@ -1327,18 +1364,22 @@ func (a *api) updateMagpieBinding(ctx context.Context, in *magpieBindingUpdateIn
 				"balanceCents": newBalance,
 				"concurrency":  newGroup.Concurrency,
 				"groupChanged": groupChanged,
+				"keyOff":       newOff,
 			},
 		})
 	})
 	if txErr != nil {
 		// Keep Magpie and Hive consistent when the DB write/audit fails: undo
-		// both gateway settings back to the persisted binding values.
+		// all gateway settings back to the persisted binding values.
 		undo := context.WithoutCancel(ctx)
 		if restoreErr := client.SetConcurrency(undo, detail.MagpieKeyID, oldConcurrency); restoreErr != nil {
 			a.logger.Warn("magpie binding rollback concurrency failed", "error", restoreErr)
 		}
 		if restoreErr := client.SetTotalCostLimit(undo, detail.MagpieKeyID, magpieCostDollarsFromCents(int32(oldCents))); restoreErr != nil {
 			a.logger.Warn("magpie binding rollback cost limit failed", "error", restoreErr)
+		}
+		if restoreErr := client.SetKeyOff(undo, detail.MagpieKeyID, oldOff); restoreErr != nil {
+			a.logger.Warn("magpie binding rollback key state failed", "error", restoreErr)
 		}
 		return nil, internalError(a.logger, "update magpie binding", txErr)
 	}
@@ -1537,6 +1578,21 @@ func (a *api) grantMagpieBalances(ctx context.Context, in *magpieGrantInput) (*m
 			})
 			continue
 		}
+		if callErr := client.SetKeyOff(ctx, item.magpieKeyID, next <= 0); callErr != nil {
+			undo := context.WithoutCancel(ctx)
+			if restoreErr := client.SetTotalCostLimit(undo, item.magpieKeyID, magpieCostDollarsFromCents(int32(item.currentCents))); restoreErr != nil {
+				a.logger.Warn("magpie balance grant rollback cost limit failed", "error", restoreErr)
+			}
+			if restoreErr := client.SetKeyOff(undo, item.magpieKeyID, item.currentCents <= 0); restoreErr != nil {
+				a.logger.Warn("magpie balance grant rollback key state failed", "error", restoreErr)
+			}
+			out.Body.Failed = append(out.Body.Failed, magpieGrantFailureDTO{
+				AccountID: item.accountID,
+				Username:  item.username,
+				Error:     magpieAdminErrorMessage(callErr),
+			})
+			continue
+		}
 		succeeded = append(succeeded, applied{
 			accountID:     item.accountID,
 			serviceID:     item.serviceID,
@@ -1580,7 +1636,8 @@ func (a *api) grantMagpieBalances(ctx context.Context, in *magpieGrantInput) (*m
 	})
 	if txErr != nil {
 		// The DB transaction rolled back all balances; restore each gateway cost
-		// cap so a later add-mode grant does not compute from a stale local value.
+		// cap and key off state so a later add-mode grant does not compute from
+		// a stale local value and zero-balance keys are not left enabled.
 		undo := context.WithoutCancel(ctx)
 		for _, item := range succeeded {
 			client, clientMsg := clientFor(item.serviceID)
@@ -1590,6 +1647,9 @@ func (a *api) grantMagpieBalances(ctx context.Context, in *magpieGrantInput) (*m
 			}
 			if restoreErr := client.SetTotalCostLimit(undo, item.magpieKeyID, magpieCostDollarsFromCents(int32(item.previousCents))); restoreErr != nil {
 				a.logger.Warn("magpie balance rollback failed", "error", restoreErr)
+			}
+			if restoreErr := client.SetKeyOff(undo, item.magpieKeyID, item.previousCents <= 0); restoreErr != nil {
+				a.logger.Warn("magpie balance rollback key state failed", "error", restoreErr)
 			}
 		}
 		return nil, internalError(a.logger, "persist magpie balance grant", txErr)

@@ -4,9 +4,9 @@
 //   - chat 前端（静态站）没有 Hive 会话 cookie（跨站），因此通过独立登录接口
 //     换取 Bearer 令牌；令牌只作用在 /api/chat/* 路由上。
 //   - 首次“使用 magpie 服务”时（GET /api/chat/config 或 /api/chat/key/ensure），
-//     若该账号尚未绑定，则使用 Hive 默认 Magpie 服务（fde2e.aiweb.xin）创建
-//     专属 gateway key，保存加密 secret，并按普通组默认额度写入 total cost 上限。
-//     幂等：重复/并发调用只会创建一个 Magpie key。
+//     若该账号尚未绑定，则使用 chat 配置绑定的已启用 Magpie 服务（未配置时回退默认
+//     启用服务）创建专属 gateway key，保存加密 secret，并按普通组默认额度写入 total cost
+//     上限与 on/off 状态（余额 ≤ 0 为 off-key）。幂等：重复/并发调用只会创建一个 Magpie key。
 //   - 返回给登录者的只有其本人专属 key；不暴露共享管理员 key、Web Key 或其他用户 Key。
 package httpapi
 
@@ -255,11 +255,12 @@ type chatKeyEnsureOutput struct {
 }
 
 type chatRuntimeConfigDTO struct {
-	Enabled      bool     `json:"enabled" doc:"是否启用 Hive 托管的 chat 运行时"`
-	BaseURL      string   `json:"baseUrl,omitempty" doc:"默认网关地址"`
-	Model        string   `json:"model,omitempty" doc:"默认模型"`
-	Models       []string `json:"models,omitempty" doc:"可选模型列表"`
-	SystemPrompt string   `json:"systemPrompt,omitempty" doc:"附加系统提示词"`
+	Enabled           bool     `json:"enabled" doc:"是否启用 Hive 托管的 chat 运行时"`
+	BaseURL           string   `json:"baseUrl,omitempty" doc:"默认网关地址（由绑定的 Magpie 服务派生）"`
+	ShowModelSelector bool     `json:"showModelSelector" doc:"聊天页是否显示模型选择器"`
+	Model             string   `json:"model,omitempty" doc:"默认模型"`
+	Models            []string `json:"models,omitempty" doc:"可选模型列表"`
+	SystemPrompt      string   `json:"systemPrompt,omitempty" doc:"附加系统提示词"`
 }
 
 type chatConfigInput struct {
@@ -320,7 +321,7 @@ func registerChatAuthOperations(humaAPI huma.API, a *api) {
 		Method:      http.MethodGet,
 		Path:        "/api/chat/config",
 		Summary:     "Chat 运行时配置（登录者）",
-		Description: "返回 chat 运行时模型/提示词配置与当前登录者的专属 Key 状态（仅掩码）；Key 明文由 POST /api/chat/key/ensure 在首次使用时绑定并返回。",
+		Description: "返回 chat 运行时配置（绑定 Magpie 服务派生的 baseUrl、模型选择器开关、模型与提示词）与当前登录者的专属 Key 状态（仅掩码）；无可用 Magpie 服务时 enabled=false。Key 明文由 POST /api/chat/key/ensure 在首次使用时绑定并返回。",
 		Tags:        []string{"chat"},
 		Middlewares: noStore,
 		Errors:      []int{401, 403, 500, 502, 503},
@@ -331,7 +332,7 @@ func registerChatAuthOperations(humaAPI huma.API, a *api) {
 		Method:      http.MethodPost,
 		Path:        "/api/chat/key/ensure",
 		Summary:     "获取/首次创建登录者的专属 Magpie Key",
-		Description: "若当前登录者尚未绑定 Magpie Key，则以 Hive 默认 Magpie 服务（fde2e.aiweb.xin）创建专属 Key 并保存加密凭据；幂等。响应返回该登录者本人的唯一 Key 明文（仅此接口）。",
+		Description: "若当前登录者尚未绑定 Magpie Key，则以 chat 配置绑定的已启用 Magpie 服务（未配置时回退默认启用服务）创建专属 Key 并保存加密凭据，同步并发、total cost 上限与 on/off 状态；幂等。响应返回该登录者本人的唯一 Key 明文（仅此接口）。",
 		Tags:        []string{"chat"},
 		Middlewares: noStore,
 		Errors:      []int{401, 403, 409, 500, 502, 503},
@@ -530,11 +531,23 @@ func (a *api) chatRuntimeConfig(ctx context.Context, _ *chatConfigInput) (*chatC
 		return nil, cfgErr
 	}
 	out := &chatConfigOutput{CacheControl: "no-store"}
+	showModelSelector := cfg.ShowModelSelector
 	out.Body.Config.Enabled = cfg.Enabled
-	out.Body.Config.BaseURL = cfg.BaseURL
+	out.Body.Config.ShowModelSelector = showModelSelector
 	out.Body.Config.Model = cfg.Model
 	out.Body.Config.Models = cfg.Models
 	out.Body.Config.SystemPrompt = cfg.SystemPrompt
+	if cfg.Enabled {
+		// baseUrl is derived from the effective gateway service (configured
+		// magpieServiceId when still enabled, else the default enabled service).
+		// Without a usable service the runtime hides itself rather than handing
+		// the chat site a dangling gateway address.
+		if svc, svcErr := a.chatResolveGatewayServiceFrom(ctx, cfg); svcErr == nil {
+			out.Body.Config.BaseURL = svc.BaseURL
+		} else {
+			out.Body.Config.Enabled = false
+		}
+	}
 	out.Body.Account = chatAccountDTO{
 		ID:          snap.AccountID,
 		Username:    snap.Account.Username,
@@ -566,14 +579,9 @@ func (a *api) chatEnsureUserKey(ctx context.Context, snap session.Snapshot) (str
 
 	// Slow path: create the binding under a per-account advisory lock so two
 	// tabs racing on first use cannot create two Magpie keys.
-	svc, svcErr := a.queries.GetDefaultMagpieService(ctx)
-	if errors.Is(svcErr, pgx.ErrNoRows) {
-		return "", apierr.New(http.StatusServiceUnavailable, apierr.CodeAppNotConfigured,
-			"Magpie 服务尚未配置默认实例").
-			WithAction("请管理员在 Hive Magpie 管理页配置并启用默认服务")
-	}
+	svc, _, svcErr := a.chatResolveGatewayService(ctx)
 	if svcErr != nil {
-		return "", internalError(a.logger, "chat key load default service", svcErr)
+		return "", svcErr
 	}
 	webKey, openErr := a.magpieOpen(svc.WebKeySealed, magpieServiceWebKeyAAD(svc.ID))
 	if openErr != nil {
@@ -615,7 +623,7 @@ func (a *api) chatEnsureUserKey(ctx context.Context, snap session.Snapshot) (str
 	} else if !errors.Is(err, pgx.ErrNoRows) {
 		return "", internalError(a.logger, "chat key recheck", err)
 	}
-	client := a.magpieClientFor(svc.BaseUrl, webKey)
+	client := a.magpieClientFor(svc.BaseURL, webKey)
 	created, secret, addErr := client.AddCallerKey(ctx, keyName)
 	if addErr != nil {
 		return "", magpieAdminError(addErr)
@@ -634,6 +642,16 @@ func (a *api) chatEnsureUserKey(ctx context.Context, snap session.Snapshot) (str
 	}
 	if callErr := client.SetTotalCostLimit(ctx, created.ID, magpieCostDollarsFromCents(groupRow.DefaultBalanceCents)); callErr != nil {
 		a.logger.Warn("chat key apply cost limit failed; removing orphaned key", "error", callErr)
+		removeOrphan()
+		return "", magpieAdminError(callErr)
+	}
+	// Sync the key's on/off state with the default balance: Magpie's
+	// total-cost cap can still admit a tiny first request below the cap, so
+	// off-key is the only reliable zero-balance gate. A positive balance must
+	// explicitly land on-key so the key is never left disabled.
+	wantOff := groupRow.DefaultBalanceCents <= 0
+	if callErr := client.SetKeyOff(ctx, created.ID, wantOff); callErr != nil {
+		a.logger.Warn("chat key apply key state failed; removing orphaned key", "error", callErr)
 		removeOrphan()
 		return "", magpieAdminError(callErr)
 	}
@@ -675,6 +693,7 @@ func (a *api) chatEnsureUserKey(ctx context.Context, snap session.Snapshot) (str
 			"magpieKeyMasked": created.Masked,
 			"groupKey":        magpieDefaultGroupKey,
 			"balanceCents":    groupRow.DefaultBalanceCents,
+			"keyOff":          groupRow.DefaultBalanceCents <= 0,
 		},
 	}); err != nil {
 		removeOrphan()

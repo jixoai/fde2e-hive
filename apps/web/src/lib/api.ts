@@ -177,7 +177,10 @@ export type AuthSettings = {
 // —— Chat 应用（/apps/chat）：chat.fde2e.com 运行时配置 ——
 export type ChatAppConfig = {
   enabled: boolean;
+  magpieServiceId: string;
+  magpieServiceName?: string;
   baseUrl: string;
+  showModelSelector: boolean;
   model: string;
   models: string[];
   systemPrompt: string;
@@ -187,7 +190,8 @@ export type ChatAppConfig = {
 
 export type ChatAppConfigInput = {
   enabled: boolean;
-  baseUrl: string;
+  magpieServiceId: string;
+  showModelSelector?: boolean;
   model: string;
   models?: string[];
   systemPrompt?: string;
@@ -1408,7 +1412,7 @@ export const api = {
       body: JSON.stringify(input),
     }),
 
-  testChatGateway: (input: { baseUrl?: string; apiKey?: string }) =>
+  testChatGateway: (input: { magpieServiceId?: string; apiKey?: string }) =>
     apiFetch<ChatGatewayTestResult>("/api/apps/chat/test", {
       method: "POST",
       body: JSON.stringify(input),

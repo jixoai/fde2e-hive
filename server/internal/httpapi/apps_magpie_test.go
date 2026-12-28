@@ -182,6 +182,9 @@ func resetMagpieTables(t *testing.T, pool *pgxpool.Pool) {
 				t.Errorf("reset %s: %v", table, err)
 			}
 		}
+		if _, err := pool.Exec(ctx, `DELETE FROM settings WHERE key = 'chat.app_config'`); err != nil {
+			t.Errorf("reset chat config: %v", err)
+		}
 		if _, err := pool.Exec(ctx, `UPDATE magpie_groups SET default_balance_cents = CASE key WHEN 'vip' THEN 1000 WHEN 'svip' THEN 10000 ELSE 0 END, concurrency = CASE key WHEN 'vip' THEN 6 WHEN 'svip' THEN 10 ELSE 4 END`); err != nil {
 			t.Errorf("reset magpie groups: %v", err)
 		}
@@ -420,9 +423,31 @@ SELECT $1::uuid, s.id, $2, $2, 'sk-magpie-key-…' || right($2, 4), '\x01', $3, 
 		if key.Limit == nil || key.Limit.Period != "total" || key.Limit.Cost != 5.0 {
 			t.Errorf("magpie key %s limit = %+v, want total 5.00", key.ID, key.Limit)
 		}
+		if key.Off {
+			t.Errorf("magpie key %s should be enabled (on-key) after positive grant", key.ID)
+		}
 	}
 
-	// Accumulate $2.50 on one account -> 7.50.
+	// Setting the grant back to $0 turns both keys off (zero-balance gate).
+	zeroSet := adminEnv.do(t, http.MethodPost, "/api/apps/magpie/balances/grant", mustJSON(t, map[string]any{
+		"groupKey": "normal", "amountCents": 0, "mode": "set",
+	}), nil)
+	if zeroSet.status != http.StatusOK {
+		t.Fatalf("zero set grant status = %d (body %s)", zeroSet.status, zeroSet.body)
+	}
+	for _, key := range fake.snapshot() {
+		if !key.Off {
+			t.Errorf("magpie key %s should be off after $0 set grant", key.ID)
+		}
+	}
+	// Re-grant $5 to continue the rest of the test from a funded state.
+	if res := adminEnv.do(t, http.MethodPost, "/api/apps/magpie/balances/grant", mustJSON(t, map[string]any{
+		"groupKey": "normal", "amountCents": 500, "mode": "set",
+	}), nil); res.status != http.StatusOK {
+		t.Fatalf("re-grant status = %d (body %s)", res.status, res.body)
+	}
+
+	// Accumulate $2.50 on one account -> 7.50 (still on-key).
 	add := adminEnv.do(t, http.MethodPost, "/api/apps/magpie/balances/grant", mustJSON(t, map[string]any{
 		"accountIds": []string{userA}, "amountCents": 250, "mode": "add",
 	}), nil)
@@ -449,8 +474,30 @@ SELECT $1::uuid, s.id, $2, $2, 'sk-magpie-key-…' || right($2, 4), '\x01', $3, 
 		t.Errorf("binding = %v", binding)
 	}
 	for _, key := range fake.snapshot() {
-		if key.ID == "mk-user-a" && (key.MaxConcurrency != 6 || key.Limit == nil || key.Limit.Cost != 10) {
+		if key.ID == "mk-user-a" && (key.MaxConcurrency != 6 || key.Limit == nil || key.Limit.Cost != 10 || key.Off) {
 			t.Errorf("magpie key A after vip = %+v", key)
+		}
+	}
+	// Setting a binding back to $0 disables the key; restoring positive balance
+	// enables it again.
+	if res := adminEnv.do(t, http.MethodPut, "/api/apps/magpie/bindings/"+userA, mustJSON(t, map[string]any{
+		"balanceCents": 0,
+	}), nil); res.status != http.StatusOK {
+		t.Fatalf("binding zero balance status = %d (body %s)", res.status, res.body)
+	}
+	for _, key := range fake.snapshot() {
+		if key.ID == "mk-user-a" && !key.Off {
+			t.Errorf("magpie key A should be off after $0 balance binding update = %+v", key)
+		}
+	}
+	if res := adminEnv.do(t, http.MethodPut, "/api/apps/magpie/bindings/"+userA, mustJSON(t, map[string]any{
+		"balanceCents": 1000,
+	}), nil); res.status != http.StatusOK {
+		t.Fatalf("binding positive balance status = %d (body %s)", res.status, res.body)
+	}
+	for _, key := range fake.snapshot() {
+		if key.ID == "mk-user-a" && key.Off {
+			t.Errorf("magpie key A should be on after positive balance binding update = %+v", key)
 		}
 	}
 
@@ -478,6 +525,27 @@ SELECT $1::uuid, s.id, $2, $2, 'sk-magpie-key-…' || right($2, 4), '\x01', $3, 
 		"groupKey": "vip", "balanceCents": 100,
 	}), nil); res.status != http.StatusOK {
 		t.Fatalf("binding update after recovery status = %d (body %s)", res.status, res.body)
+	}
+	// Failure switching a key off (off-key) rolls back concurrency, cost limit
+	// and leaves the key in its previous on state.
+	fake.mu.Lock()
+	fake.failPost = "off-key"
+	fake.mu.Unlock()
+	offFail := adminEnv.do(t, http.MethodPut, "/api/apps/magpie/bindings/"+userB, mustJSON(t, map[string]any{
+		"balanceCents": 0,
+	}), nil)
+	if offFail.status != http.StatusBadGateway {
+		t.Fatalf("binding update with failing off-key status = %d (body %s)", offFail.status, offFail.body)
+	}
+	fake.mu.Lock()
+	fake.failPost = ""
+	fake.mu.Unlock()
+	for _, key := range fake.snapshot() {
+		if key.ID == "mk-user-b" {
+			if key.MaxConcurrency != 6 || key.Limit == nil || key.Limit.Cost != 1 || key.Off {
+				t.Errorf("key B after off-key failure rollback = %+v, want concurrency 6, cost 1, on", key)
+			}
+		}
 	}
 
 	// Reject group+accountIds together and unknown group.
@@ -532,9 +600,9 @@ func TestChatLoginAndPerUserKeyBinding(t *testing.T) {
 	chatAdminLogin(t, pool, adminEnv, suffix)
 	fake := newFakeMagpieAdmin(t)
 	baseURL := "http://127.0.0.1:" + strings.Split(fake.server.URL, ":")[2]
-	magpieSeedService(t, adminEnv, adminEnv, "fde2e", "FDE2E 默认", baseURL, fake.webKey)
+	serviceID := magpieSeedService(t, adminEnv, adminEnv, "fde2e", "FDE2E 默认", baseURL, fake.webKey)
 	if res := adminEnv.do(t, http.MethodPut, "/api/apps/chat/config", mustJSON(t, map[string]any{
-		"enabled": true, "baseUrl": "https://fde2e.aiweb.xin", "model": "auto/deepseek-v4.1-flash",
+		"enabled": true, "magpieServiceId": serviceID, "showModelSelector": true, "model": "auto/deepseek-v4.1-flash",
 	}), nil); res.status != http.StatusOK {
 		t.Fatalf("seed chat config status = %d (body %s)", res.status, res.body)
 	}
@@ -608,7 +676,8 @@ func TestChatLoginAndPerUserKeyBinding(t *testing.T) {
 		t.Errorf("second ensure = %v", againBody)
 	}
 	fakeKeys := fake.snapshot()
-	if len(fakeKeys) != 1 || fakeKeys[0].MaxConcurrency != 4 || fakeKeys[0].Limit == nil || fakeKeys[0].Limit.Period != "total" || fakeKeys[0].Limit.Cost != 0.0001 {
+	if len(fakeKeys) != 1 || fakeKeys[0].MaxConcurrency != 4 || fakeKeys[0].Limit == nil ||
+		fakeKeys[0].Limit.Period != "total" || fakeKeys[0].Limit.Cost != 0.0001 || !fakeKeys[0].Off {
 		t.Fatalf("fake magpie keys = %+v", fakeKeys)
 	}
 
@@ -619,8 +688,11 @@ func TestChatLoginAndPerUserKeyBinding(t *testing.T) {
 		t.Fatalf("chat config status = %d (body %s)", cfgRes.status, cfgRes.body)
 	}
 	cfgBody := decode(t, cfgRes.body)
-	if cfgBody["config"].(map[string]any)["model"] != "auto/deepseek-v4.1-flash" {
-		t.Errorf("chat config = %v", cfgBody)
+	cfgRuntime := cfgBody["config"].(map[string]any)
+	if cfgRuntime["model"] != "auto/deepseek-v4.1-flash" ||
+		cfgRuntime["baseUrl"] != baseURL ||
+		cfgRuntime["showModelSelector"] != true {
+		t.Errorf("chat config runtime = %v", cfgRuntime)
 	}
 	keyObj := cfgBody["key"].(map[string]any)
 	if keyObj["apiKey"] != nil || keyObj["bound"] != true || keyObj["magpieKeyMasked"] == "" {
@@ -706,6 +778,108 @@ func TestChatLoginAndPerUserKeyBinding(t *testing.T) {
 		return id
 	}()); bound != 0 {
 		t.Errorf("failed bind persisted a Hive binding (%d rows)", bound)
+	}
+
+	// A failure turning a zero-balance key off must also remove the orphan key.
+	fake.mu.Lock()
+	fake.failPost = "off-key"
+	fake.mu.Unlock()
+	beforeOffKeys := len(fake.snapshot())
+	offFailed := env.doAnon(t, http.MethodPost, "/api/chat/key/ensure", `{}`, map[string]string{"Authorization": "Bearer " + brokenToken})
+	if offFailed.status != http.StatusBadGateway {
+		t.Fatalf("ensure with failing off-key status = %d (body %s)", offFailed.status, offFailed.body)
+	}
+	fake.mu.Lock()
+	fake.failPost = ""
+	fake.mu.Unlock()
+	if afterOffKeys := len(fake.snapshot()); afterOffKeys != beforeOffKeys {
+		t.Errorf("orphan magpie keys after failed off-key = %d, want %d", afterOffKeys, beforeOffKeys)
+	}
+}
+
+// chat config bound to a specific Magpie service also directs first-use key
+// binding to that service; a positive default group balance leaves the new key
+// on-key, while $0 turns it off.
+func TestChatEnsureUsesConfiguredService(t *testing.T) {
+	pool := requireDatabase(t)
+	resetMagpieTables(t, pool)
+	resetChatConfig(t, pool)
+	suffix := randomSuffix(t)
+	env := magpieEnv(t, pool)
+	adminEnv := magpieEnv(t, pool)
+	chatAdminLogin(t, pool, adminEnv, suffix)
+
+	defaultFake := newFakeMagpieAdmin(t)
+	defaultBaseURL := "http://127.0.0.1:" + strings.Split(defaultFake.server.URL, ":")[2]
+	magpieSeedService(t, adminEnv, adminEnv, "fde2e", "默认实例", defaultBaseURL, defaultFake.webKey)
+
+	otherFake := newFakeMagpieAdmin(t)
+	otherBaseURL := "http://127.0.0.1:" + strings.Split(otherFake.server.URL, ":")[2]
+	otherID := magpieSeedService(t, adminEnv, adminEnv, "backup", "备用实例", otherBaseURL, otherFake.webKey)
+
+	// Bind chat runtime config to the non-default service.
+	if res := adminEnv.do(t, http.MethodPut, "/api/apps/chat/config", mustJSON(t, map[string]any{
+		"enabled": true, "magpieServiceId": otherID, "model": "auto/deepseek-v4.1-flash",
+	}), nil); res.status != http.StatusOK {
+		t.Fatalf("seed chat config status = %d (body %s)", res.status, res.body)
+	}
+
+	userName := "cfguser" + suffix
+	userPassword := "chat user password 123"
+	seedAccount(t, pool, accountSeed{Username: userName, Password: userPassword})
+	login := env.doAnon(t, http.MethodPost, "/api/chat/auth/login", mustJSON(t, map[string]any{
+		"identifier": userName, "password": userPassword,
+	}), nil)
+	if login.status != http.StatusOK {
+		t.Fatalf("login status = %d (body %s)", login.status, login.body)
+	}
+	token := decode(t, login.body)["token"].(string)
+	headers := map[string]string{"Authorization": "Bearer " + token}
+
+	ensure := env.doAnon(t, http.MethodPost, "/api/chat/key/ensure", `{}`, headers)
+	if ensure.status != http.StatusOK {
+		t.Fatalf("ensure status = %d (body %s)", ensure.status, ensure.body)
+	}
+	ensureBody := decode(t, ensure.body)
+	if ensureBody["baseUrl"] != otherBaseURL {
+		t.Errorf("ensure baseUrl = %v, want configured service %s", ensureBody["baseUrl"], otherBaseURL)
+	}
+	if keys := otherFake.snapshot(); len(keys) != 1 || !keys[0].Off {
+		t.Errorf("configured service keys = %+v, want one off key (normal group $0)", keys)
+	}
+	if keys := defaultFake.snapshot(); len(keys) != 0 {
+		t.Errorf("default service should not receive the key: %+v", keys)
+	}
+
+	// With a positive default group balance, a newly bound user's key stays on.
+	if _, err := pool.Exec(context.Background(),
+		`UPDATE magpie_groups SET default_balance_cents = 500 WHERE key = 'normal'`); err != nil {
+		t.Fatalf("raise normal default balance: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(),
+			`UPDATE magpie_groups SET default_balance_cents = 0 WHERE key = 'normal'`)
+	})
+	secondName := "cfgfunder" + suffix
+	seedAccount(t, pool, accountSeed{Username: secondName, Password: userPassword})
+	secondLogin := env.doAnon(t, http.MethodPost, "/api/chat/auth/login", mustJSON(t, map[string]any{
+		"identifier": secondName, "password": userPassword,
+	}), nil)
+	if secondLogin.status != http.StatusOK {
+		t.Fatalf("second login status = %d (body %s)", secondLogin.status, secondLogin.body)
+	}
+	secondToken := decode(t, secondLogin.body)["token"].(string)
+	secondEnsure := env.doAnon(t, http.MethodPost, "/api/chat/key/ensure", `{}`, map[string]string{"Authorization": "Bearer " + secondToken})
+	if secondEnsure.status != http.StatusOK {
+		t.Fatalf("second ensure status = %d (body %s)", secondEnsure.status, secondEnsure.body)
+	}
+	for _, key := range otherFake.snapshot() {
+		if !strings.HasSuffix(key.Name, secondName) {
+			continue
+		}
+		if key.Off || key.Limit == nil || key.Limit.Cost != 5 {
+			t.Errorf("funded key = %+v, want on with $5.00 cap", key)
+		}
 	}
 }
 
@@ -800,7 +974,7 @@ SELECT $1::uuid, s.id, 'mk-rollback', 'mk-rollback', 'sk-magpie-key-…abcd', '\
 	})
 
 	res := adminEnv.do(t, http.MethodPost, "/api/apps/magpie/balances/grant", mustJSON(t, map[string]any{
-		"accountIds": []string{user}, "amountCents": 100, "mode": "add",
+		"accountIds": []string{user}, "amountCents": 0, "mode": "set",
 	}), nil)
 	if res.status != http.StatusInternalServerError {
 		t.Fatalf("grant with failing audit status = %d (body %s)", res.status, res.body)
@@ -814,8 +988,13 @@ SELECT $1::uuid, s.id, 'mk-rollback', 'mk-rollback', 'sk-magpie-key-…abcd', '\
 	}
 	for _, key := range fake.snapshot() {
 		if key.ID == "mk-rollback" {
+			// Setting $0 turns the key off before the DB tx fails; rollback must
+			// restore both the $5.00 cap and the previous on state.
 			if key.Limit == nil || key.Limit.Cost != 5 {
 				t.Errorf("gateway cap after rollback = %+v, want restored $5.00", key.Limit)
+			}
+			if key.Off {
+				t.Errorf("gateway key after rollback = %+v, want on state restored", key)
 			}
 		}
 	}

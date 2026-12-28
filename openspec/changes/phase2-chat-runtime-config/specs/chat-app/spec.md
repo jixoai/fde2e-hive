@@ -1,0 +1,160 @@
+# chat-app delta
+
+## MODIFIED Requirements
+
+### Requirement: Chat 应用运行时配置管理
+
+Hive SHALL 提供仅管理员可调用的 `GET/PUT /api/apps/chat/config` 与 `POST /api/apps/chat/test`。
+读取 MUST 只含运行时配置，MUST NOT 含任何 API Key；保存 MUST 写入 `enabled`、`magpieServiceId`
+（服务须存在且启用；`baseUrl` MUST 由生效服务派生且只读）、`showModelSelector`（缺省 true）、
+`model`、`models`、`systemPrompt`；测试接口 MUST 按所选/已保存/默认服务的 baseUrl 请求
+`/v1/models`，`apiKey` 仅用于本次探测。
+
+#### Scenario: 配置不含共享 Key
+- GIVEN 管理员调用 `GET`/`PUT /api/apps/chat/config`
+- WHEN 读取响应、数据库存储与审计事件
+- THEN 均不含任何共享 API Key，响应无 `apiKey` 字段。
+
+#### Scenario: 读取只回显掩码
+- GIVEN 管理员已保存含 `magpieServiceId` 的 Chat 配置
+- WHEN 调用 `GET /api/apps/chat/config`
+- THEN 返回 `magpieServiceId`、`magpieServiceName`、派生只读 `baseUrl` 与 `showModelSelector`，不含任何共享 Key。
+
+#### Scenario: 启用校验与清除 Key
+- GIVEN 管理员提交 `enabled` 与已启用 `magpieServiceId` 的 Chat 配置
+- WHEN 调用 `PUT /api/apps/chat/config`
+- THEN 校验通过并写入配置（启用不要求共享 API Key）；`magpieServiceId` 为空/非法/不存在/停用返回 400 且不写入。
+
+#### Scenario: 加密入库与审计脱敏
+- GIVEN 管理员保存 Chat 配置
+- WHEN 读取 settings 与最新审计事件
+- THEN settings 只含运行时配置字段（`magpieServiceId`/`showModelSelector`/model/models/systemPrompt），审计 meta 含 enabled/magpieServiceId/magpieServiceName/baseUrl/showModelSelector/model/modelsCount/systemPromptSize，不含 Key。
+
+#### Scenario: 连通性测试
+- GIVEN 管理员提供 `magpieServiceId`（可空）与临时 `apiKey`
+- WHEN 调用 `POST /api/apps/chat/test`
+- THEN 用所选/已保存/默认服务 baseUrl 请求 `/v1/models` 并返回模型列表；未提供 Key 返回 400；PUT 不携带该 Key。
+
+#### Scenario: 保存模型选择器开关
+- GIVEN 管理员提交 `showModelSelector:false` 与已启用服务
+- WHEN 调用 `PUT /api/apps/chat/config`
+- THEN 存储与响应均为 `showModelSelector:false`；提交缺省时保存为 true；旧 stored JSON 缺字段按 true 读取。
+
+#### Scenario: 禁用绑定服务被拒
+- GIVEN Chat 配置绑定了某 Magpie 服务
+- WHEN 管理员停用或删除该服务
+- THEN 返回 409，服务保持原状态。
+
+#### Scenario: 无可用服务时回退默认服务或失败
+- GIVEN 绑定服务不存在或停用，但存在默认启用服务
+- WHEN 解析 chat 网关
+- THEN 回退默认启用服务；两者都不可用时返回 503 `E_APP_NOT_CONFIGURED`。
+
+### Requirement: 公共运行时配置匿名下发
+
+Hive SHALL 提供匿名 `GET /api/chat/public-config` 与 `OPTIONS` 预检，响应 MUST 带
+`Cache-Control: no-store`；CORS 仅对 `CHAT_CLIENT_ORIGINS` 白名单来源返回
+`Access-Control-Allow-Origin`（默认含 `https://chat.fde2e.com` 等）。启用且存在可用 Magpie
+服务时 MUST 返回 `enabled:true`、派生 `baseUrl`、`showModelSelector`、`model`、`models`、
+`systemPrompt`，MUST NOT 返回任何共享 API Key；否则 MUST 返回 `{"enabled":false}`。
+
+#### Scenario: 启用也只下发运行时配置
+- GIVEN 管理员已启用 Chat 配置
+- WHEN 白名单来源请求 `GET /api/chat/public-config`
+- THEN 返回 `enabled:true` 与 `showModelSelector`/模型/提示词，响应不含 `apiKey`。
+
+#### Scenario: 启用后下发完整配置
+- GIVEN 管理员已启用配置并绑定启用服务
+- WHEN 白名单来源请求 `GET /api/chat/public-config`
+- THEN 返回 200 与派生 `baseUrl`/`showModelSelector`/model/models/systemPrompt、ACAO 等于该来源、`Cache-Control: no-store`，不含 `apiKey`。
+
+#### Scenario: 非白名单来源无 CORS 授权
+- GIVEN 来源不在白名单
+- WHEN 请求 `GET /api/chat/public-config`
+- THEN 响应不包含 `Access-Control-Allow-Origin`。
+
+#### Scenario: 未启用或未配置 Key 时关闭
+- GIVEN 配置未启用，或无可用 Magpie 服务
+- WHEN 请求 `GET /api/chat/public-config`
+- THEN 返回 `{"enabled":false}` 且响应不包含 Key 或悬空网关地址。
+
+#### Scenario: 预检
+- GIVEN 白名单来源
+- WHEN 请求 `OPTIONS /api/chat/public-config`
+- THEN 返回 204，带 ACAO 与 `Access-Control-Allow-Methods: GET, OPTIONS`。
+
+### Requirement: 控制台 Chat 应用页与 CLI 投影
+
+Hive 控制台 SHALL 在 `/apps/chat` 维护启用开关、绑定的启用 Magpie 服务（下拉）、只读派生
+网关地址、模型选择器开关、默认模型、可选模型与系统提示词，并支持临时 Key 测试连接；页面
+MUST NOT 提供保存共享 API Key 或自定义网关 URL 的字段。CLI `hive chat config get|set|test`
+MUST 以 `--magpie-service-id`、`--show-model-selector` 取代 `--base-url`，且不得回显或保存
+API Key。
+
+#### Scenario: 页面与 CLI 不再配置共享 Key
+- GIVEN 管理员打开 `/apps/chat`
+- WHEN 查看或保存配置
+- THEN 表单无共享 API Key 输入与自定义网关 URL 输入，PUT 载荷不含 `apiKey`/`clearApiKey`/`baseUrl`。
+
+#### Scenario: 管理员配置并测试
+- GIVEN 管理员登录控制台
+- WHEN 打开 `/apps/chat`、选择启用服务、填写临时 API Key 并点击测试连接
+- THEN 页面展示连接成功与可用模型数量；保存后界面只显示运行时配置且不回显明文。
+
+#### Scenario: 非管理员不可达
+- GIVEN 非管理员账号
+- WHEN 调用三个管理接口或访问 `/apps/chat`
+- THEN 接口返回 401/403，导航不显示 Chat 应用入口。
+
+#### Scenario: 管理页选择服务并开关选择器
+- GIVEN 管理员打开 `/apps/chat`
+- WHEN 选择启用服务、关闭模型选择器开关并保存
+- THEN PUT 载荷含 `magpieServiceId` 与 `showModelSelector:false`。
+
+#### Scenario: 无可用服务时提示
+- GIVEN 没有已启用的 Magpie 服务
+- WHEN 管理员打开 `/apps/chat`
+- THEN 页面提示前往 Magpie 管理页配置且保存禁用。
+
+#### Scenario: CLI 投影
+- GIVEN 管理员登录 CLI
+- WHEN 运行 `hive chat config get` / `set --magpie-service-id ... --show-model-selector=false` / `test --magpie-service-id ... --api-key ...`
+- THEN 请求体与输出按新字段投影，未带 `--yes` 拒绝写入。
+
+### Requirement: 登录者专属 Magpie Key 首次绑定
+
+Hive SHALL 提供 `GET /api/chat/config` 与 `POST /api/chat/key/ensure`：前者 MUST 返回运行时配置
+（绑定服务派生 `baseUrl`、`showModelSelector`、不含 Key 明文）与当前登录者专属 Key 的掩码状态；
+`balanceCents`/`concurrency` MUST 始终出现（$0 返回 0）。首次使用 Magpie 时，未绑定账号 SHALL
+在 chat 配置绑定的启用服务（未配置时回退默认启用服务）上创建专属 gateway key，按普通组默认并发、
+`defaultBalanceCents` 设置并加密保存；绑定 MUST 幂等；任一前置步骤失败 MUST 删除刚创建的 Key。
+
+#### Scenario: 首次使用绑定默认实例
+- GIVEN chat 未绑定服务且存在默认启用的 Magpie 服务
+- WHEN 用户首次调用 `POST /api/chat/key/ensure`
+- THEN 在默认启用服务上创建专属 Magpie Key，返回 `bound:true`、`created:true`、本人 `apiKey` 与 baseUrl；再次调用返回同一 Key 且 `created:false`。
+
+#### Scenario: 首次绑定使用配置服务
+- GIVEN chat 配置绑定了服务 A 且 A 已启用
+- WHEN 未绑定用户调用 `POST /api/chat/key/ensure`
+- THEN 在服务 A 上创建专属 Key，返回本人 `apiKey` 与 A 的 baseUrl。
+
+#### Scenario: 不同用户互相隔离
+- GIVEN 两个 Hive 用户分别登录
+- WHEN 各自调用 `/api/chat/key/ensure`
+- THEN 两人得到不同的 Magpie Key，数据库只存密文，`/api/chat/config` 只回掩码。
+
+#### Scenario: 未配置默认服务
+- GIVEN 没有绑定服务且没有默认且启用的 Magpie 服务
+- WHEN 登录用户首次确保 Key
+- THEN 返回可读 503 `E_APP_NOT_CONFIGURED`，提示管理员配置 Magpie 服务。
+
+#### Scenario: 绑定失败不遗留孤儿 Key
+- GIVEN 可用 Magpie 服务但任一 Magpie 调用失败
+- WHEN 登录用户首次调用 `/api/chat/key/ensure`
+- THEN 返回 502，Magpie 侧刚新增的 Key 已被删除，Hive 不持久化绑定。
+
+#### Scenario: $0 余额显式返回
+- GIVEN 用户已绑定普通组（余额上限 0 分、并发 4）
+- WHEN 调用 `GET /api/chat/config` 与 `POST /api/chat/key/ensure`
+- THEN 响应 JSON 包含 `"balanceCents":0` 与 `"concurrency":4`，且 Magpie Key 被置为 off。

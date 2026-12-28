@@ -3184,12 +3184,20 @@
         "additionalProperties": false,
         "properties": {
           "baseUrl": {
-            "description": "默认网关地址（未绑定时回退）",
+            "description": "派生网关地址（来自所选 Magpie 服务，只读）",
             "type": "string"
           },
           "enabled": {
             "description": "是否启用 chat 站点运行时配置",
             "type": "boolean"
+          },
+          "magpieServiceId": {
+            "description": "绑定的 Magpie 服务 id（生效服务）",
+            "type": "string"
+          },
+          "magpieServiceName": {
+            "description": "绑定服务名称（只读）",
+            "type": "string"
           },
           "model": {
             "description": "默认模型",
@@ -3204,6 +3212,10 @@
               "array",
               "null"
             ]
+          },
+          "showModelSelector": {
+            "description": "聊天页是否显示模型选择器",
+            "type": "boolean"
           },
           "systemPrompt": {
             "description": "附加系统提示词",
@@ -3224,7 +3236,9 @@
         },
         "required": [
           "enabled",
+          "magpieServiceId",
           "baseUrl",
+          "showModelSelector",
           "model",
           "models",
           "systemPrompt",
@@ -3259,13 +3273,13 @@
       "ChatConfigPutInputBody": {
         "additionalProperties": false,
         "properties": {
-          "baseUrl": {
-            "description": "默认网关地址（https；仅本机回环允许 http）",
-            "type": "string"
-          },
           "enabled": {
             "description": "是否启用",
             "type": "boolean"
+          },
+          "magpieServiceId": {
+            "description": "默认网关绑定的 Magpie 服务 id（必须存在且启用）",
+            "type": "string"
           },
           "model": {
             "description": "默认模型",
@@ -3281,6 +3295,10 @@
               "null"
             ]
           },
+          "showModelSelector": {
+            "description": "聊天页是否显示模型选择器（默认 true）",
+            "type": "boolean"
+          },
           "systemPrompt": {
             "description": "附加系统提示词（上限 8000 字）",
             "type": "string"
@@ -3288,7 +3306,6 @@
         },
         "required": [
           "enabled",
-          "baseUrl",
           "model"
         ],
         "type": "object"
@@ -3402,7 +3419,7 @@
         "additionalProperties": false,
         "properties": {
           "baseUrl": {
-            "description": "默认网关地址",
+            "description": "默认网关地址（由绑定的 Magpie 服务派生）",
             "type": "string"
           },
           "enabled": {
@@ -3423,13 +3440,18 @@
               "null"
             ]
           },
+          "showModelSelector": {
+            "description": "聊天页是否显示模型选择器",
+            "type": "boolean"
+          },
           "systemPrompt": {
             "description": "附加系统提示词",
             "type": "string"
           }
         },
         "required": [
-          "enabled"
+          "enabled",
+          "showModelSelector"
         ],
         "type": "object"
       },
@@ -3440,8 +3462,8 @@
             "description": "待测试的网关 API Key（管理员提供，必填）",
             "type": "string"
           },
-          "baseUrl": {
-            "description": "待测试的网关地址；留空使用已保存配置",
+          "magpieServiceId": {
+            "description": "待测试的 Magpie 服务 id；留空使用已保存配置/默认服务",
             "type": "string"
           }
         },
@@ -3451,7 +3473,7 @@
         "additionalProperties": false,
         "properties": {
           "baseUrl": {
-            "description": "实际测试的网关地址",
+            "description": "实际测试的网关地址（来自所选 Magpie 服务）",
             "type": "string"
           },
           "count": {
@@ -15974,7 +15996,7 @@
     },
     "/api/apps/chat/config": {
       "get": {
-        "description": "返回 chat 前端运行时配置（不含任何 API Key）；用户专属 Key 由 /api/chat/* 登录接口下发。",
+        "description": "返回 chat 前端运行时配置（绑定 Magpie 服务、派生网关地址、模型选择器开关、模型与提示词；不含任何 API Key）；用户专属 Key 由 /api/chat/* 登录接口下发。",
         "operationId": "apps-chat-config-get",
         "responses": {
           "200": {
@@ -16045,7 +16067,7 @@
         "x-hive-name": "hive chat config get"
       },
       "put": {
-        "description": "整体保存 chat 站点运行时配置（网关地址、模型、提示词）；写入与审计同事务。",
+        "description": "整体保存 chat 站点运行时配置（绑定启用 Magpie 服务、模型选择器开关、模型、提示词）；网关地址由所选服务派生，不再接受自定义 baseUrl；写入与审计同事务。",
         "operationId": "apps-chat-config-put",
         "requestBody": {
           "content": {
@@ -16148,7 +16170,7 @@
     },
     "/api/apps/chat/test": {
       "post": {
-        "description": "使用请求里的 BaseURL/API Key 请求网关 /v1/models，返回可用模型列表；BaseURL 留空回落到已保存配置。",
+        "description": "使用所选 Magpie 服务（留空使用已保存配置/默认服务）的 baseUrl 与请求里的临时 API Key 请求 /v1/models，返回可用模型列表。",
         "operationId": "apps-chat-config-test",
         "requestBody": {
           "content": {
@@ -19770,7 +19792,7 @@
     },
     "/api/chat/config": {
       "get": {
-        "description": "返回 chat 运行时模型/提示词配置与当前登录者的专属 Key 状态（仅掩码）；Key 明文由 POST /api/chat/key/ensure 在首次使用时绑定并返回。",
+        "description": "返回 chat 运行时配置（绑定 Magpie 服务派生的 baseUrl、模型选择器开关、模型与提示词）与当前登录者的专属 Key 状态（仅掩码）；无可用 Magpie 服务时 enabled=false。Key 明文由 POST /api/chat/key/ensure 在首次使用时绑定并返回。",
         "operationId": "chat-runtime-config",
         "responses": {
           "200": {
@@ -19852,7 +19874,7 @@
     },
     "/api/chat/key/ensure": {
       "post": {
-        "description": "若当前登录者尚未绑定 Magpie Key，则以 Hive 默认 Magpie 服务（fde2e.aiweb.xin）创建专属 Key 并保存加密凭据；幂等。响应返回该登录者本人的唯一 Key 明文（仅此接口）。",
+        "description": "若当前登录者尚未绑定 Magpie Key，则以 chat 配置绑定的已启用 Magpie 服务（未配置时回退默认启用服务）创建专属 Key 并保存加密凭据，同步并发、total cost 上限与 on/off 状态；幂等。响应返回该登录者本人的唯一 Key 明文（仅此接口）。",
         "operationId": "chat-key-ensure",
         "responses": {
           "200": {

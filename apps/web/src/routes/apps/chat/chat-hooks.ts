@@ -10,6 +10,7 @@ import {
 
 export const chatQueryKeys = {
   config: ["chat", "config"] as const,
+  services: ["magpie", "services"] as const,
 };
 
 export function useChatAppConfig() {
@@ -18,6 +19,13 @@ export function useChatAppConfig() {
     queryFn: () => api.chatAppConfig(),
     staleTime: Infinity,
     refetchOnWindowFocus: false,
+  });
+}
+
+export function useChatMagpieServices() {
+  return useQuery({
+    queryKey: chatQueryKeys.services,
+    queryFn: () => api.magpieServices(),
   });
 }
 
@@ -33,7 +41,7 @@ export function useSaveChatAppConfig() {
 
 export function useTestChatGateway() {
   return useMutation({
-    mutationFn: (input: { baseUrl?: string; apiKey?: string }) => api.testChatGateway(input),
+    mutationFn: (input: { magpieServiceId?: string; apiKey?: string }) => api.testChatGateway(input),
   });
 }
 
