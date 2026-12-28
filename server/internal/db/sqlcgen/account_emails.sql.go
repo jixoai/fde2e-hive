@@ -269,6 +269,7 @@ SELECT
   e.verified_at,
   e.status,
   a.username,
+  a.kind AS account_kind,
   a.status AS account_status
 FROM account_emails e
 JOIN accounts a ON a.id = e.account_id
@@ -284,6 +285,7 @@ type GetAccountEmailByIDRow struct {
 	VerifiedAt    pgtype.Timestamptz `json:"verified_at"`
 	Status        string             `json:"status"`
 	Username      string             `json:"username"`
+	AccountKind   string             `json:"account_kind"`
 	AccountStatus string             `json:"account_status"`
 }
 
@@ -299,6 +301,7 @@ func (q *Queries) GetAccountEmailByID(ctx context.Context, id string) (GetAccoun
 		&i.VerifiedAt,
 		&i.Status,
 		&i.Username,
+		&i.AccountKind,
 		&i.AccountStatus,
 	)
 	return i, err
@@ -314,6 +317,7 @@ SELECT
   e.verified_at,
   e.status,
   a.username,
+  a.kind AS account_kind,
   a.status AS account_status
 FROM account_emails e
 JOIN accounts a ON a.id = e.account_id
@@ -330,6 +334,7 @@ type GetActiveAccountEmailByAddressRow struct {
 	VerifiedAt    pgtype.Timestamptz `json:"verified_at"`
 	Status        string             `json:"status"`
 	Username      string             `json:"username"`
+	AccountKind   string             `json:"account_kind"`
 	AccountStatus string             `json:"account_status"`
 }
 
@@ -346,6 +351,7 @@ func (q *Queries) GetActiveAccountEmailByAddress(ctx context.Context, address st
 		&i.VerifiedAt,
 		&i.Status,
 		&i.Username,
+		&i.AccountKind,
 		&i.AccountStatus,
 	)
 	return i, err

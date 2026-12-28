@@ -43,6 +43,7 @@ SELECT
   e.verified_at,
   e.status,
   a.username,
+  a.kind AS account_kind,
   a.status AS account_status
 FROM account_emails e
 JOIN accounts a ON a.id = e.account_id
@@ -59,6 +60,7 @@ SELECT
   e.verified_at,
   e.status,
   a.username,
+  a.kind AS account_kind,
   a.status AS account_status
 FROM account_emails e
 JOIN accounts a ON a.id = e.account_id

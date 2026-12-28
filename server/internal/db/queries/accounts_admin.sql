@@ -24,7 +24,8 @@ SELECT
 FROM accounts a
 LEFT JOIN accounts p ON p.id = a.parent_id
 LEFT JOIN credentials c ON c.account_id = a.id AND c.provider = 'password'
-WHERE (
+WHERE a.kind IN ('personal', 'sub')
+  AND (
     sqlc.narg('search')::text IS NULL
     OR a.username ILIKE '%' || sqlc.narg('search')::text || '%'
     OR a.display_name ILIKE '%' || sqlc.narg('search')::text || '%'
@@ -43,7 +44,8 @@ OFFSET ((GREATEST(sqlc.arg('page')::int, 1) - 1) * sqlc.arg('page_size')::int);
 -- name: CountAccountsAdmin :one
 SELECT count(*)::bigint AS total
 FROM accounts a
-WHERE (
+WHERE a.kind IN ('personal', 'sub')
+  AND (
     sqlc.narg('search')::text IS NULL
     OR a.username ILIKE '%' || sqlc.narg('search')::text || '%'
     OR a.display_name ILIKE '%' || sqlc.narg('search')::text || '%'

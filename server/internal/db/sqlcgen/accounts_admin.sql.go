@@ -55,7 +55,8 @@ func (q *Queries) BanAccount(ctx context.Context, accountID string) (BanAccountR
 const countAccountsAdmin = `-- name: CountAccountsAdmin :one
 SELECT count(*)::bigint AS total
 FROM accounts a
-WHERE (
+WHERE a.kind IN ('personal', 'sub')
+  AND (
     $1::text IS NULL
     OR a.username ILIKE '%' || $1::text || '%'
     OR a.display_name ILIKE '%' || $1::text || '%'
@@ -414,7 +415,8 @@ SELECT
 FROM accounts a
 LEFT JOIN accounts p ON p.id = a.parent_id
 LEFT JOIN credentials c ON c.account_id = a.id AND c.provider = 'password'
-WHERE (
+WHERE a.kind IN ('personal', 'sub')
+  AND (
     $1::text IS NULL
     OR a.username ILIKE '%' || $1::text || '%'
     OR a.display_name ILIKE '%' || $1::text || '%'
