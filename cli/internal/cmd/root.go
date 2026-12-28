@@ -121,6 +121,8 @@ func (a *App) newRootCommand() *cobra.Command {
 		newMailCommand(a),
 		newTokenAPICommand(a),
 		newModelsCommand(a),
+		newDiveCommand(a),
+		newContactCommand(a),
 		newChatCommand(a),
 		newMagpieCommand(a),
 		newSMSCommand(a),
