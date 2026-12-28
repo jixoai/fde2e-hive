@@ -1,7 +1,7 @@
 # webauthn Specification
 
 ## Purpose
-TBD - created by archiving change phase2-hive-auth. Update Purpose after archive.
+账号安全页 Passkey 凭据管理、登录页 Passkey 登录与 passkey 与账号绑定/审计的完整能力面（change phase2-hive-auth）。
 
 ## Requirements
 
