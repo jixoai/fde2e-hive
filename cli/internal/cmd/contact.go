@@ -54,7 +54,7 @@ func newContactSubmitCommand(a *App) *cobra.Command {
 		Short: "提交联系表单（匿名，POST /api/contact）",
 		Long: `官网 contact-us 表单入口（无需登录、不发送任何凭据）。
 个人线索（industry=个人联系 或 openB 含 page=contact-personal）必须填写公司/联系方式/留言。
-可用 --data @file.json 直接提供完整表单对象。`,
+可用 --data <file.json> 直接提供完整表单对象。`,
 		Args: noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			var body map[string]any
@@ -86,7 +86,7 @@ func newContactSubmitCommand(a *App) *cobra.Command {
 				body["topics"] = topics
 			}
 			if len(body) == 0 {
-				return newUsageError("至少提供一个表单字段（或 --data @file.json）")
+				return newUsageError("至少提供一个表单字段（或 --data <file.json>）")
 			}
 			r, err := a.resolve()
 			if err != nil {
@@ -113,7 +113,7 @@ func newContactSubmitCommand(a *App) *cobra.Command {
 	command.Flags().StringVar(&profileCompany, "profile-company", "", "画像公司")
 	command.Flags().StringVar(&profileRole, "profile-role", "", "画像职务")
 	command.Flags().StringVar(&profileIndustry, "profile-industry", "", "画像行业")
-	command.Flags().StringVar(&dataPath, "data", "", "完整表单 JSON 文件（@file 由参数直接给路径）")
+	command.Flags().StringVar(&dataPath, "data", "", "完整表单 JSON 文件路径")
 	return command
 }
 
