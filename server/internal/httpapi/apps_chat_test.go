@@ -323,6 +323,20 @@ ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`, `{
 	if legacyBody["showModelSelector"] != true || legacyBody["baseUrl"] != serviceBaseURL {
 		t.Errorf("legacy config = %v, want showModelSelector true and service-derived baseUrl", legacyBody)
 	}
+	// Enabled public config with an empty normal models list must serialize
+	// "models": [] (an empty array, never null or omitted).
+	legacyPublic := adminEnv.do(t, http.MethodGet, "/api/chat/public-config", "", nil)
+	if legacyPublic.status != http.StatusOK {
+		t.Fatalf("legacy public config status = %d (body %s)", legacyPublic.status, legacyPublic.body)
+	}
+	legacyPublicBody := decode(t, legacyPublic.body)
+	legacyPublicModels, isArray := legacyPublicBody["models"].([]any)
+	if !isArray || len(legacyPublicModels) != 0 {
+		t.Errorf("public config empty normal models = %#v, want []", legacyPublicBody["models"])
+	}
+	if legacyPublicBody["model"] != "auto/deepseek-v4.1-flash" || legacyPublicBody["groupKey"] != "normal" {
+		t.Errorf("public config with empty models = %v", legacyPublicBody)
+	}
 
 	// Disabling hides runtime config and public config returns only enabled:false.
 	disabled := put(map[string]any{
@@ -713,6 +727,27 @@ func TestChatConfigGroupInheritance(t *testing.T) {
 	publicAgain := decode(t, adminEnv.do(t, http.MethodGet, "/api/chat/public-config", "", nil).body)
 	if ids := idsOf(modelsOf(publicAgain)); strings.Join(ids, ",") != "m/a,m/b" {
 		t.Errorf("public normal models after overrides = %v", ids)
+	}
+
+	// inherit ignores any model/models payload, even malformed values.
+	inheritIgnore := put(withBase(map[string]any{
+		"groupOverrides": map[string]any{
+			"vip": map[string]any{
+				"mode":   "inherit",
+				"model":  "bad model!",
+				"models": []map[string]any{{"id": "bad model!"}},
+			},
+		},
+	}))
+	if inheritIgnore.status != http.StatusOK {
+		t.Fatalf("inherit with ignored payload status = %d (body %s)", inheritIgnore.status, inheritIgnore.body)
+	}
+	inheritSaved := groupOverride(decode(t, inheritIgnore.body), "vip")
+	if inheritSaved["mode"] != "inherit" || inheritSaved["model"] != nil {
+		t.Errorf("inherit override = %v, want mode inherit and model nil", inheritSaved)
+	}
+	if models := inheritSaved["models"].([]any); len(models) != 0 {
+		t.Errorf("inherit override models = %v, want empty", models)
 	}
 }
 
