@@ -301,6 +301,32 @@ func webauthnCeremonyHash(id string) string {
 	return hex.EncodeToString(sum[:])
 }
 
+// webauthnCeremonyCleanupInterval throttles opportunistic pruning of expired
+// WebAuthn ceremony rows so a Passkey begin burst does not run a delete per
+// request. Mirrors the OIDC store's cleanup cadence.
+const webauthnCeremonyCleanupInterval = 10 * time.Minute
+
+// webauthnCleanupCeremonies deletes expired ceremony rows in the background,
+// at most once per interval. It runs from the login/register begin paths (the
+// single API process has no scheduler) and never fails or delays the request.
+func (a *api) webauthnCleanupCeremonies() {
+	a.webauthnCeremonyCleanupMu.Lock()
+	now := time.Now()
+	if now.Sub(a.webauthnCeremonyLastCleanup) < webauthnCeremonyCleanupInterval {
+		a.webauthnCeremonyCleanupMu.Unlock()
+		return
+	}
+	a.webauthnCeremonyLastCleanup = now
+	a.webauthnCeremonyCleanupMu.Unlock()
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if _, err := a.queries.DeleteExpiredWebAuthnCeremonies(ctx); err != nil {
+			a.logger.Warn("webauthn: prune expired ceremonies failed", "error", err)
+		}
+	}()
+}
+
 // ---------------------------------------------------------------------------
 // WebAuthn user adapter
 // ---------------------------------------------------------------------------
@@ -461,6 +487,7 @@ func (a *api) webauthnLoginBegin(ctx context.Context, in *webauthnLoginBeginInpu
 	if a.webauthn == nil {
 		return nil, webauthnUnavailable()
 	}
+	a.webauthnCleanupCeremonies()
 
 	var (
 		options    *protocol.CredentialAssertion
@@ -752,6 +779,7 @@ func (a *api) webauthnRegisterBegin(ctx context.Context, in *webauthnRegisterBeg
 	if a.webauthn == nil {
 		return nil, webauthnUnavailable()
 	}
+	a.webauthnCleanupCeremonies()
 	snap, apiErr := requireSession(ctx)
 	if apiErr != nil {
 		return nil, apiErr

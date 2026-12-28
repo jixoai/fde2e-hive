@@ -165,6 +165,10 @@ type api struct {
 	// webauthn is the Relying Party for Passkeys (nil when WebAuthNRPID is
 	// empty; the endpoints then answer a readable 503 E_UNAVAILABLE).
 	webauthn *webauthn.WebAuthn
+	// webauthnCeremonyCleanupMu guards webauthnCeremonyLastCleanup, the
+	// opportunistic throttle for pruning expired WebAuthn ceremonies.
+	webauthnCeremonyCleanupMu   sync.Mutex
+	webauthnCeremonyLastCleanup time.Time
 
 	// Webmail write budgets are per account so one mailbox cannot exhaust the
 	// shared JMAP/upload worker pool (review P2).
