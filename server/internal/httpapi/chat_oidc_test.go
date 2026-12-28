@@ -236,6 +236,29 @@ func TestChatOIDCExchangeRejections(t *testing.T) {
 	if res.status != http.StatusUnauthorized {
 		t.Errorf("missing bearer status = %d, want 401", res.status)
 	}
+	// The per-IP exchange budget is shared by all requests in this env, so the
+	// remaining assertions each use a fresh handler (own limiter, same DB).
+	// A token that decrypts but carries a non-UUID token id must be a uniform
+	// 401 (not a 5xx from the ::uuid cast) and write chat.login.fail.
+	malformedEnv := magpieEnv(t, pool)
+	badPayload, encErr := malformedEnv.oidc.Crypto().Encrypt("not-a-uuid:not-a-uuid")
+	if encErr != nil {
+		t.Fatalf("encrypt malformed payload: %v", encErr)
+	}
+	malformed := chatExchangeRequest(t, malformedEnv, badPayload, nil)
+	if malformed.status != http.StatusUnauthorized || decode(t, malformed.body)["code"] != "E_INVALID_CREDENTIALS" {
+		t.Errorf("malformed decrypted payload status = %d body = %s, want uniform 401", malformed.status, malformed.body)
+	}
+	var malformedReason string
+	if err := pool.QueryRow(context.Background(), `
+		SELECT meta->>'reason' FROM audit_events
+		WHERE event_type = 'chat.login.fail' AND account_id IS NULL
+		ORDER BY created_at DESC LIMIT 1`).Scan(&malformedReason); err != nil {
+		t.Fatalf("load malformed token failure audit: %v", err)
+	}
+	if malformedReason != "invalid_token" {
+		t.Errorf("malformed token failure reason = %q, want invalid_token", malformedReason)
+	}
 
 	// Wrong client, revoked, expired, missing openid scope.
 	cases := []struct {
@@ -289,14 +312,25 @@ func TestChatOIDCExchangeRejections(t *testing.T) {
 
 	// Disabled chat-web client stops exchanging live tokens: disable, assert
 	// 401 + client_disabled audit, then restore so later cases see an enabled
-	// client.
-	disabledAccess := mintChatOIDCAccessToken(t, pool, env.oidc, userID, nil)
+	// client. A fresh env keeps this outside the rejection cases' rate budget.
+	disabledEnv := magpieEnv(t, pool)
+	disabledAccess := mintChatOIDCAccessToken(t, pool, disabledEnv.oidc, userID, nil)
 	if _, err := pool.Exec(context.Background(), `UPDATE oidc_clients SET disabled = true WHERE client_id = 'chat-web'`); err != nil {
 		t.Fatalf("disable chat-web client: %v", err)
 	}
-	disabledClient := chatExchangeRequest(t, env, disabledAccess, nil)
+	disabledClient := chatExchangeRequest(t, disabledEnv, disabledAccess, nil)
 	if disabledClient.status != http.StatusUnauthorized {
 		t.Errorf("disabled client exchange status = %d, want 401 (body %s)", disabledClient.status, disabledClient.body)
+	}
+	var disabledReason string
+	if err := pool.QueryRow(context.Background(), `
+		SELECT meta->>'reason' FROM audit_events
+		WHERE event_type = 'chat.login.fail' AND account_id = $1::uuid
+		ORDER BY created_at DESC LIMIT 1`, userID).Scan(&disabledReason); err != nil {
+		t.Fatalf("load disabled client audit: %v", err)
+	}
+	if disabledReason != "client_disabled" {
+		t.Errorf("disabled client failure reason = %q, want client_disabled", disabledReason)
 	}
 	if _, err := pool.Exec(context.Background(), `UPDATE oidc_clients SET disabled = false WHERE client_id = 'chat-web'`); err != nil {
 		t.Fatalf("restore chat-web client: %v", err)
@@ -540,5 +574,38 @@ func TestChatWebOIDCFullFlow(t *testing.T) {
 	me := env.doAnon(t, http.MethodGet, "/api/chat/auth/me", "", map[string]string{"Authorization": "Bearer " + chatToken})
 	if me.status != http.StatusOK {
 		t.Errorf("chat me status = %d body %s", me.status, me.body)
+	}
+}
+
+// TestChatOIDCExchangeRateLimited proves the anonymous exchange returns 429
+// with Retry-After once the per-IP budget is exhausted instead of writing an
+// unbounded stream of chat.login.fail audit rows.
+func TestChatOIDCExchangeRateLimited(t *testing.T) {
+	pool := requireDatabase(t)
+	resetMagpieTables(t, pool)
+	env := magpieEnv(t, pool)
+	var limited *httpResult
+	for i := 0; i < 40; i++ {
+		res := env.doAnon(t, http.MethodPost, "/api/chat/auth/oidc/exchange", `{}`, map[string]string{"Authorization": "Bearer garbage"})
+		if res.status == http.StatusTooManyRequests {
+			rr := res
+			limited = &rr
+			break
+		}
+		if res.status != http.StatusUnauthorized {
+			t.Fatalf("attempt %d status = %d, want 401 until limited (body %s)", i, res.status, res.body)
+		}
+	}
+	if limited == nil {
+		t.Fatal("exchange never returned 429 after 40 anonymous attempts")
+	}
+	if code := decode(t, limited.body)["code"]; code != "E_RATE_LIMITED" {
+		t.Errorf("rate-limited code = %v, want E_RATE_LIMITED", code)
+	}
+	if limited.header.Get("Retry-After") == "" {
+		t.Error("rate-limited response missing Retry-After header")
+	}
+	if strings.Contains(string(limited.body), "E_INVALID_CREDENTIALS") {
+		t.Errorf("rate-limited body = %s", limited.body)
 	}
 }

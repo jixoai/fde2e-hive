@@ -45,9 +45,9 @@ Chat 前端第二阶段确认的模型配置契约需要把「可选模型列表
 
 - 改绑 Magpie 服务时新 Key 的 total cost 上限按绑定的 `balance_cents` 设置，不扣减旧 Key 已消耗的
   `Used.Cost`（rebind 不继承已消耗额度）；审计含 `fromServiceId`/`fromMagpieKeyId`/`toServiceId`/`balanceCents`/`keyOff`。
-- 已绑定用户在 chat 运行时配置无可用服务或配置损坏时，`POST /api/chat/key/ensure` 返回其既有绑定
-  （保持可用）；公开/运行时配置此时仍按 fail-closed 返回 `enabled:false`。首次绑定（无既有绑定）仍
-  返回 503 `E_APP_NOT_CONFIGURED`。
+- 已绑定用户在 chat 运行时配置无可用服务（`E_APP_NOT_CONFIGURED`）时，`POST /api/chat/key/ensure` 返回其
+  既有绑定（保持可用）；公开/运行时配置此时仍按 fail-closed 返回 `enabled:false`。首次绑定（无既有绑定）
+  仍返回 503 `E_APP_NOT_CONFIGURED`。配置读取/解码等内部错误（5xx）对两者同样暴露，不降级。
 - 同一 OIDC access token 可重复 exchange（每次签发新 chat Bearer）；`chat.app_config` 的
   `enabled` 不影响既有绑定 Key 的取回；父账号封禁不级联子账号；0033 的 `chat-web` 客户端 seed 使用
   `ON CONFLICT DO NOTHING` 且 Down 不删除该客户端。

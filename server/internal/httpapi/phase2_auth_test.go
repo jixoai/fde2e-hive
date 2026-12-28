@@ -88,6 +88,45 @@ func TestLoginTypeMatchesAccountKind(t *testing.T) {
 		if res.status != http.StatusUnprocessableEntity && res.status != http.StatusBadRequest {
 			t.Errorf("missing/invalid loginType status = %d, want 4xx validation (body %s)", res.status, res.body)
 		}
+		decoded := decode(t, res.body)
+		if decoded["code"] != "E_VALIDATION" {
+			t.Errorf("missing/invalid loginType code = %v, want E_VALIDATION (body %s)", decoded["code"], res.body)
+		}
+		var details []any
+		if tech, _ := decoded["technical"].(map[string]any); tech != nil {
+			details, _ = tech["details"].([]any)
+		}
+		var pointsAtLoginType bool
+		for _, raw := range details {
+			d, _ := raw.(map[string]any)
+			if d == nil {
+				continue
+			}
+			if d["location"] == "body.loginType" {
+				pointsAtLoginType = true
+			}
+			// A missing required property is reported by Huma at "body" with
+			// the property name in the message; the handler-side empty/enum
+			// check reports "body.loginType" directly.
+			if d["location"] == "body" {
+				if msg, _ := d["message"].(string); strings.Contains(msg, "loginType") {
+					pointsAtLoginType = true
+				}
+			}
+		}
+		if !pointsAtLoginType {
+			t.Errorf("missing/invalid loginType details do not locate loginType: %s", res.body)
+		}
+	}
+	// An explicitly empty loginType goes through the handler check and points
+	// at body.loginType.
+	empty := env.do(t, http.MethodPost, "/api/auth/login",
+		fmt.Sprintf(`{"identifier":%q,"password":"login type password 123","loginType":""}`, userName), nil)
+	if empty.status != http.StatusBadRequest && empty.status != http.StatusUnprocessableEntity {
+		t.Fatalf("empty loginType status = %d, want 4xx validation (body %s)", empty.status, empty.body)
+	}
+	if body := decode(t, empty.body); body["code"] != "E_VALIDATION" || !strings.Contains(string(empty.body), "body.loginType") {
+		t.Errorf("empty loginType = %s, want E_VALIDATION at body.loginType", empty.body)
 	}
 }
 
@@ -170,6 +209,12 @@ func TestOrdinaryUserHasNoEmailFeatures(t *testing.T) {
 	}
 	if msg, _ := decode(t, add.body)["message"].(string); !strings.Contains(msg, "普通用户") {
 		t.Errorf("admin add email kind=user message = %q, want readable 普通用户 copy", msg)
+	}
+	// Admin PATCH of an email identity also refuses kind=user (the legacy row
+	// seeded above is not editable through the console).
+	patch := adminEnv.do(t, http.MethodPatch, "/api/admin/accounts/"+accountID+"/emails/00000000-0000-0000-0000-000000000001", `{"active":false}`, nil)
+	if patch.status != http.StatusBadRequest {
+		t.Fatalf("admin patch email kind=user status = %d, want 400 (body %s)", patch.status, patch.body)
 	}
 	// The account list still omits kind=user rows (enterprise management surface).
 	list := adminEnv.do(t, http.MethodGet, "/api/admin/accounts?search="+userName, "", nil)

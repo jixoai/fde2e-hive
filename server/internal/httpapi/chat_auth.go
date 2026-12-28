@@ -282,7 +282,7 @@ func registerChatAuthOperations(humaAPI huma.API, a *api) {
 		Description: "请求头 Authorization: Bearer <OIDC opaque access_token>（公共客户端 chat-web 签发）；校验 token 归属 chat-web、未撤销未过期、scope 含 openid、账号 active 非 banned 且无需强改密后，签发 30 天 chat_sessions Bearer（仅可用于 /api/chat/*）；响应 `{token, account:{id,username,displayName}, expiresAt}`。失败统一 401，不泄露具体原因。",
 		Tags:        []string{"chat", "auth"},
 		Middlewares: noStore,
-		Errors:      []int{401, 403, 500, 503},
+		Errors:      []int{401, 403, 429, 500, 503},
 	}, a.chatAuthOIDCExchange)
 
 	huma.Register(humaAPI, huma.Operation{
@@ -413,9 +413,11 @@ func (a *api) chatRuntimeConfig(ctx context.Context, _ *chatConfigInput) (*chatC
 	}
 	resolvedModel, resolvedModels, resolveErr := chatResolveGroupModels(cfg, groupKey)
 	if resolveErr != nil {
-		a.logger.Error("chat runtime config group resolution failed; falling back to normal", "error", resolveErr)
-		groupKey = magpieDefaultGroupKey
-		resolvedModel, resolvedModels, _ = chatResolveGroupModels(cfg, groupKey)
+		// A stored group override that fails resolution did not come from a
+		// validated PUT: fail closed instead of silently serving normal's model
+		// list to a vip/svip user.
+		a.logger.Error("chat runtime config group resolution failed", "error", resolveErr, "group_key", groupKey)
+		return nil, apierr.New(http.StatusInternalServerError, apierr.CodeInternal, "Chat 应用配置数据损坏")
 	}
 	// Keep the key's groupKey consistent with the effective resolution group
 	// (trim/fallback above), so config.groupKey and key.groupKey never
@@ -435,6 +437,15 @@ func (a *api) chatRuntimeConfig(ctx context.Context, _ *chatConfigInput) (*chatC
 		// the chat site a dangling gateway address.
 		if svc, svcErr := a.chatResolveGatewayServiceFrom(ctx, cfg); svcErr == nil {
 			out.Body.Config.BaseURL = svc.BaseURL
+			// A bound key still stored on the previously bound service is
+			// migrated by the next /api/chat/key/ensure; until then both
+			// config.baseUrl and key.baseUrl MUST name the effective service so
+			// a client never sends one service's key to another address. When
+			// chat is disabled or has no usable service the stored binding
+			// keeps its own (old) baseUrl as a degraded read.
+			if out.Body.Key.Bound {
+				out.Body.Key.BaseURL = svc.BaseURL
+			}
 		} else if svcErr.Code == apierr.CodeAppNotConfigured {
 			out.Body.Config.Enabled = false
 		} else {
@@ -456,19 +467,19 @@ func (a *api) chatRuntimeConfig(ctx context.Context, _ *chatConfigInput) (*chatC
 // account with a transaction-level advisory lock; the effective service is
 // re-resolved INSIDE the lock so a concurrent admin rebind (config PUT) can
 // never make this request migrate a binding back onto a stale service.
-func (a *api) chatEnsureUserKey(ctx context.Context, snap session.Snapshot) (string, bool, *apierr.Error) {
+func (a *api) chatEnsureUserKey(ctx context.Context, snap session.Snapshot) (string, bool, string, *apierr.Error) {
 	lockKey := "magpie-binding:" + snap.AccountID
 	// Use a DB transaction only to serialize; the external Magpie call happens
 	// between BEGIN/COMMIT while holding an advisory lock shared with the
 	// admin binding/grant write paths.
 	tx, err := a.pool.Begin(ctx)
 	if err != nil {
-		return "", false, internalError(a.logger, "chat key begin binding lock", err)
+		return "", false, "", internalError(a.logger, "chat key begin binding lock", err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	qtx := a.queries.WithTx(tx)
 	if err := qtx.AcquireMagpieBindingLock(ctx, lockKey); err != nil {
-		return "", false, internalError(a.logger, "chat key acquire binding lock", err)
+		return "", false, "", internalError(a.logger, "chat key acquire binding lock", err)
 	}
 
 	// Re-resolve the effective gateway service under the lock: a previous
@@ -477,51 +488,62 @@ func (a *api) chatEnsureUserKey(ctx context.Context, snap session.Snapshot) (str
 	svc, _, svcErr := a.chatResolveGatewayServiceWith(ctx, qtx)
 	row, rowErr := qtx.GetMagpieUserKeyByAccount(ctx, snap.AccountID)
 	if rowErr != nil && !errors.Is(rowErr, pgx.ErrNoRows) {
-		return "", false, internalError(a.logger, "chat key lookup", rowErr)
+		return "", false, "", internalError(a.logger, "chat key lookup", rowErr)
 	}
 	if svcErr != nil {
-		// Keep an already-bound account usable when chat runtime config cannot
-		// resolve a service (disabled/absent or corrupt): return the stored
-		// binding as-is; first-use binding still fails closed because there is
-		// nothing to bind against.
-		if rowErr == nil {
+		// Keep an already-bound account usable when chat runtime config has no
+		// usable gateway service (disabled/absent): return the stored binding
+		// as-is; first-use binding still fails closed because there is nothing
+		// to bind against. Internal/DB failures (including a corrupt config
+		// document) are not business degradations and must propagate, matching
+		// GET /api/chat/config.
+		if rowErr == nil && svcErr.Code == apierr.CodeAppNotConfigured {
+			storedBaseURL := ""
+			if storedSvc, storedErr := qtx.GetMagpieServiceByID(ctx, row.ServiceID); storedErr == nil {
+				storedBaseURL = storedSvc.BaseUrl
+			}
 			if err := tx.Commit(ctx); err != nil {
-				return "", false, internalError(a.logger, "chat key commit existing", err)
+				return "", false, "", internalError(a.logger, "chat key commit existing", err)
 			}
 			plain, openErr := a.magpieOpen(row.MagpieKeySecretSealed, magpieUserKeyAAD(row.AccountID, row.ServiceID))
 			if openErr != nil {
-				return "", false, apierr.New(http.StatusInternalServerError, apierr.CodeInternal,
+				return "", false, "", apierr.New(http.StatusInternalServerError, apierr.CodeInternal,
 					"已绑定的 Magpie Key 无法解密").WithAction("请联系管理员重新绑定或轮换 Key")
 			}
-			return plain, false, nil
+			return plain, false, storedBaseURL, nil
 		}
-		return "", false, svcErr
+		return "", false, "", svcErr
 	}
 
 	webKey, openErr := a.magpieOpen(svc.WebKeySealed, magpieServiceWebKeyAAD(svc.ID))
 	if openErr != nil {
-		return "", false, apierr.New(http.StatusBadGateway, apierr.CodeAppUnavailable,
+		return "", false, "", apierr.New(http.StatusBadGateway, apierr.CodeAppUnavailable,
 			"无法解密 Magpie 服务 Web Key").WithAction("请管理员在 Hive Magpie 管理页更新 Web Key")
 	}
 
+	baseURL := svc.BaseURL
 	if rowErr == nil {
 		if row.ServiceID == svc.ID {
 			if err := tx.Commit(ctx); err != nil {
-				return "", false, internalError(a.logger, "chat key commit existing", err)
+				return "", false, "", internalError(a.logger, "chat key commit existing", err)
 			}
 			plain, openErr := a.magpieOpen(row.MagpieKeySecretSealed, magpieUserKeyAAD(row.AccountID, row.ServiceID))
 			if openErr != nil {
-				return "", false, apierr.New(http.StatusInternalServerError, apierr.CodeInternal,
+				return "", false, "", apierr.New(http.StatusInternalServerError, apierr.CodeInternal,
 					"已绑定的 Magpie Key 无法解密")
 			}
-			return plain, false, nil
+			return plain, false, baseURL, nil
 		}
-		return a.chatRebindUserKey(ctx, tx, qtx, snap, row, svc, webKey)
+		secret, created, rebindErr := a.chatRebindUserKey(ctx, tx, qtx, snap, row, svc, webKey)
+		if rebindErr != nil {
+			return "", false, "", rebindErr
+		}
+		return secret, created, svc.BaseURL, nil
 	}
 
 	groupRow, groupErr := qtx.GetMagpieGroup(ctx, magpieDefaultGroupKey)
 	if groupErr != nil {
-		return "", false, internalError(a.logger, "chat key load default group", groupErr)
+		return "", false, "", internalError(a.logger, "chat key load default group", groupErr)
 	}
 	keyName := chatUserKeyNamePfx + snap.Account.Username
 	if len(keyName) > 120 {
@@ -530,7 +552,7 @@ func (a *api) chatEnsureUserKey(ctx context.Context, snap session.Snapshot) (str
 	client := a.magpieClientFor(svc.BaseURL, webKey)
 	created, secret, addErr := client.AddCallerKey(ctx, keyName)
 	if addErr != nil {
-		return "", false, magpieAdminError(addErr)
+		return "", false, "", magpieAdminError(addErr)
 	}
 	// Remove the freshly created Magpie key on any failure before the binding
 	// is committed, so a failed first-use attempt leaves no orphan key behind.
@@ -546,12 +568,12 @@ func (a *api) chatEnsureUserKey(ctx context.Context, snap session.Snapshot) (str
 	if callErr := client.SetConcurrency(ctx, created.ID, int(groupRow.Concurrency)); callErr != nil {
 		a.logger.Warn("chat key apply concurrency failed; removing orphaned key", "error", callErr)
 		removeOrphan()
-		return "", false, magpieAdminError(callErr)
+		return "", false, "", magpieAdminError(callErr)
 	}
 	if callErr := client.SetTotalCostLimit(ctx, created.ID, magpieCostDollarsFromCents(groupRow.DefaultBalanceCents)); callErr != nil {
 		a.logger.Warn("chat key apply cost limit failed; removing orphaned key", "error", callErr)
 		removeOrphan()
-		return "", false, magpieAdminError(callErr)
+		return "", false, "", magpieAdminError(callErr)
 	}
 	// Sync the key's on/off state with the default balance: Magpie's
 	// total-cost cap can still admit a tiny first request below the cap, so
@@ -561,12 +583,12 @@ func (a *api) chatEnsureUserKey(ctx context.Context, snap session.Snapshot) (str
 	if callErr := client.SetKeyOff(ctx, created.ID, wantOff); callErr != nil {
 		a.logger.Warn("chat key apply key state failed; removing orphaned key", "error", callErr)
 		removeOrphan()
-		return "", false, magpieAdminError(callErr)
+		return "", false, "", magpieAdminError(callErr)
 	}
 	sealed, sealErr := a.magpieSeal(secret, magpieUserKeyAAD(snap.AccountID, svc.ID))
 	if sealErr != nil {
 		removeOrphan()
-		return "", false, sealErr
+		return "", false, "", sealErr
 	}
 	if _, err := qtx.InsertMagpieUserKey(ctx, sqlcgen.InsertMagpieUserKeyParams{
 		AccountID:             snap.AccountID,
@@ -579,7 +601,7 @@ func (a *api) chatEnsureUserKey(ctx context.Context, snap session.Snapshot) (str
 		BalanceCents:          groupRow.DefaultBalanceCents,
 	}); err != nil {
 		removeOrphan()
-		return "", false, internalError(a.logger, "chat key persist binding", err)
+		return "", false, "", internalError(a.logger, "chat key persist binding", err)
 	}
 	meta := requestMetaFrom(ctx)
 	if err := audit.Insert(ctx, qtx, audit.Event{
@@ -605,13 +627,13 @@ func (a *api) chatEnsureUserKey(ctx context.Context, snap session.Snapshot) (str
 		},
 	}); err != nil {
 		removeOrphan()
-		return "", false, internalError(a.logger, "chat key audit binding", err)
+		return "", false, "", internalError(a.logger, "chat key audit binding", err)
 	}
 	if err := tx.Commit(ctx); err != nil {
 		removeOrphan()
-		return "", false, internalError(a.logger, "chat key commit binding", err)
+		return "", false, "", internalError(a.logger, "chat key commit binding", err)
 	}
-	return secret, true, nil
+	return secret, true, svc.BaseURL, nil
 }
 
 // chatRebindUserKey migrates an existing per-user key binding onto the
@@ -767,7 +789,7 @@ func (a *api) chatKeyEnsure(ctx context.Context, _ *struct{}) (*chatKeyEnsureOut
 	if apiErr != nil {
 		return nil, apiErr
 	}
-	plain, created, ensureErr := a.chatEnsureUserKey(ctx, snap)
+	plain, created, effectiveBaseURL, ensureErr := a.chatEnsureUserKey(ctx, snap)
 	if ensureErr != nil {
 		return nil, ensureErr
 	}
@@ -777,7 +799,12 @@ func (a *api) chatKeyEnsure(ctx context.Context, _ *struct{}) (*chatKeyEnsureOut
 	}
 	out := &chatKeyEnsureOutput{CacheControl: "no-store"}
 	out.Body.Bound = true
-	out.Body.BaseURL = detail.BaseUrl
+	// Report the baseUrl of the gateway service resolved (and bound) under the
+	// per-account lock rather than re-deriving it from the row after commit.
+	out.Body.BaseURL = effectiveBaseURL
+	if out.Body.BaseURL == "" {
+		out.Body.BaseURL = detail.BaseUrl
+	}
 	out.Body.APIKey = plain
 	out.Body.GroupKey = detail.GroupKey
 	out.Body.GroupName = detail.GroupName

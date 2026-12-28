@@ -1217,6 +1217,7 @@ func (a *api) updateMagpieGroup(ctx context.Context, in *magpieGroupUpdateInput)
 				_ = tx.Rollback(ctx)
 				return nil, internalError(a.logger, "apply group concurrency commit", err)
 			}
+			apply.Total = apply.Succeeded + len(apply.Failed)
 		}
 		out.Body.Apply = apply
 	}
@@ -1352,6 +1353,9 @@ func (a *api) updateMagpieBinding(ctx context.Context, in *magpieBindingUpdateIn
 	if flags.GroupKey == nil && flags.BalanceCents == nil {
 		return nil, chatValidationError("至少提供一个要修改的字段", "body")
 	}
+	if flags.GroupKey != nil && strings.TrimSpace(*flags.GroupKey) == "" {
+		return nil, chatValidationError("groupKey 不能为空", "body.groupKey")
+	}
 	if flags.BalanceCents != nil && (*flags.BalanceCents < 0 || *flags.BalanceCents > magpieMaxBalanceCents) {
 		return nil, chatValidationError("余额额度必须在 0 到 100000000 分之间", "body.balanceCents")
 	}
@@ -1381,9 +1385,6 @@ func (a *api) updateMagpieBinding(ctx context.Context, in *magpieBindingUpdateIn
 	groupChanged := false
 	if flags.GroupKey != nil {
 		requested := strings.TrimSpace(*flags.GroupKey)
-		if requested == "" {
-			return nil, chatValidationError("groupKey 不能为空", "body.groupKey")
-		}
 		groupRow, groupErr := qtx.GetMagpieGroup(ctx, requested)
 		if errors.Is(groupErr, pgx.ErrNoRows) {
 			return nil, apierr.New(http.StatusNotFound, apierr.CodeNotFound, "Magpie 分组不存在")
@@ -1856,6 +1857,7 @@ func (a *api) grantMagpieBalances(ctx context.Context, in *magpieGrantInput) (*m
 		return nil, internalError(a.logger, "persist magpie balance grant", err)
 	}
 	out.Body.Succeeded = len(succeeded)
+	out.Body.Total = out.Body.Succeeded + len(out.Body.Failed)
 	return out, nil
 }
 

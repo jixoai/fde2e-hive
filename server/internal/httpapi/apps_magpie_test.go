@@ -863,6 +863,86 @@ func TestChatEnsureWithoutUsableServiceIs503(t *testing.T) {
 	}
 }
 
+// TestChatEnsurePropagatesCorruptConfigError proves the degraded-binding path
+// only applies to a missing/disabled gateway service: an unreadable/corrupt
+// chat config document is an internal error and must not be swallowed as a 200
+// with the stored binding.
+func TestChatEnsurePropagatesCorruptConfigError(t *testing.T) {
+	pool := requireDatabase(t)
+	resetMagpieTables(t, pool)
+	resetChatConfig(t, pool)
+	suffix := randomSuffix(t)
+	env := magpieEnv(t, pool)
+	adminEnv := magpieEnv(t, pool)
+	chatAdminLogin(t, pool, adminEnv, suffix)
+	fake := newFakeMagpieAdmin(t)
+	serviceID, _ := chatSeedService(t, adminEnv, fake, "cfgcorrupt")
+	if res := adminEnv.do(t, http.MethodPut, "/api/apps/chat/config", mustJSON(t, map[string]any{
+		"enabled": true, "magpieServiceId": serviceID, "model": "auto/deepseek-v4.1-flash",
+	}), nil); res.status != http.StatusOK {
+		t.Fatalf("seed chat config status=%d body=%s", res.status, res.body)
+	}
+	userID := seedAccount(t, pool, accountSeed{Username: "cfgcorrupt" + suffix, Password: "chat user password 123", Kind: "user"})
+	token := chatLoginForAccount(t, env, userID)
+	headers := map[string]string{"Authorization": "Bearer " + token}
+	if res := env.doAnon(t, http.MethodPost, "/api/chat/key/ensure", `{}`, headers); res.status != http.StatusOK {
+		t.Fatalf("initial ensure status=%d body=%s", res.status, res.body)
+	}
+	if _, err := pool.Exec(context.Background(), `
+INSERT INTO settings (key, value, updated_at) VALUES ('chat.app_config', '"not-an-object"'::jsonb, now())
+ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`); err != nil {
+		t.Fatalf("corrupt chat config: %v", err)
+	}
+	ensure := env.doAnon(t, http.MethodPost, "/api/chat/key/ensure", `{}`, headers)
+	if ensure.status != http.StatusInternalServerError {
+		t.Fatalf("ensure with corrupt config status = %d, want 500 (body %s)", ensure.status, ensure.body)
+	}
+	cfg := env.doAnon(t, http.MethodGet, "/api/chat/config", "", headers)
+	if cfg.status != http.StatusInternalServerError {
+		t.Fatalf("runtime config with corrupt config status = %d, want 500 (body %s)", cfg.status, cfg.body)
+	}
+}
+
+// TestChatRuntimeConfigCorruptGroupOverrideFailsClosed proves a corrupt stored
+// group override is not silently replaced by the normal group's model list.
+func TestChatRuntimeConfigCorruptGroupOverrideFailsClosed(t *testing.T) {
+	pool := requireDatabase(t)
+	resetMagpieTables(t, pool)
+	resetChatConfig(t, pool)
+	suffix := randomSuffix(t)
+	env := magpieEnv(t, pool)
+	adminEnv := magpieEnv(t, pool)
+	chatAdminLogin(t, pool, adminEnv, suffix)
+	fake := newFakeMagpieAdmin(t)
+	serviceID, _ := chatSeedService(t, adminEnv, fake, "grpcorrupt")
+	seedBad := func(value string) {
+		t.Helper()
+		if _, err := pool.Exec(context.Background(), `
+INSERT INTO settings (key, value, updated_at) VALUES ('chat.app_config', $1::jsonb, now())
+ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`, value); err != nil {
+			t.Fatalf("seed bad chat config: %v", err)
+		}
+	}
+	seedBad(string(mustJSON(t, map[string]any{
+		"enabled": true, "magpieServiceId": serviceID, "model": "m1",
+		"models":         []map[string]any{{"id": "m1", "displayName": "M1"}},
+		"groupOverrides": map[string]any{"vip": map[string]any{"mode": "bogus", "model": "m1", "models": []map[string]any{{"id": "v2", "displayName": "V2"}}}},
+	})))
+	userID := seedAccount(t, pool, accountSeed{Username: "grpcorrupt" + suffix, Password: "chat user password 123", Kind: "user"})
+	token := chatLoginForAccount(t, env, userID)
+	headers := map[string]string{"Authorization": "Bearer " + token}
+	if res := env.doAnon(t, http.MethodPost, "/api/chat/key/ensure", `{}`, headers); res.status != http.StatusOK {
+		t.Fatalf("ensure status=%d body=%s", res.status, res.body)
+	}
+	if _, err := pool.Exec(context.Background(), `UPDATE magpie_user_keys SET group_key = 'vip' WHERE account_id = $1::uuid`, userID); err != nil {
+		t.Fatalf("move binding to vip: %v", err)
+	}
+	cfg := env.doAnon(t, http.MethodGet, "/api/chat/config", "", headers)
+	if cfg.status != http.StatusInternalServerError {
+		t.Fatalf("corrupt vip override config status = %d, want 500 (body %s)", cfg.status, cfg.body)
+	}
+}
+
 func TestChatEnsureUsesConfiguredService(t *testing.T) {
 	pool := requireDatabase(t)
 	resetMagpieTables(t, pool)
@@ -1001,6 +1081,24 @@ func TestChatEnsureRebindsKeyAfterServiceChange(t *testing.T) {
 
 	// Rebind chat config to the new service.
 	putConfig(newID)
+
+	// Before the first ensure after the rebind, /api/chat/config must already
+	// name the effective service for BOTH config.baseUrl and key.baseUrl so a
+	// client never sends the old service's key to the new address (P1-A).
+	preEnsureCfg := env.doAnon(t, http.MethodGet, "/api/chat/config", "", headers)
+	if preEnsureCfg.status != http.StatusOK {
+		t.Fatalf("chat config before rebind ensure status = %d (body %s)", preEnsureCfg.status, preEnsureCfg.body)
+	}
+	preBody := decode(t, preEnsureCfg.body)
+	preRuntime := preBody["config"].(map[string]any)
+	preKey := preBody["key"].(map[string]any)
+	if preRuntime["baseUrl"] != newBaseURL || preKey["baseUrl"] != newBaseURL {
+		t.Errorf("pre-ensure config.baseUrl=%v key.baseUrl=%v, want both effective %s",
+			preRuntime["baseUrl"], preKey["baseUrl"], newBaseURL)
+	}
+	if preKey["bound"] != true {
+		t.Errorf("pre-ensure key.bound = %v, want true (binding itself is not migrated until ensure)", preKey["bound"])
+	}
 
 	migrated := env.doAnon(t, http.MethodPost, "/api/chat/key/ensure", `{}`, headers)
 	if migrated.status != http.StatusOK {

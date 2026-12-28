@@ -170,10 +170,15 @@ func chatUpgradeLegacyModels(raw json.RawMessage) ([]chatModelConfig, error) {
 			if err := json.Unmarshal(item, &id); err != nil {
 				return nil, err
 			}
-			if !chatValidModelID(strings.TrimSpace(id)) {
+			id = strings.TrimSpace(id)
+			if !chatValidModelID(id) {
 				return nil, fmt.Errorf("legacy model id is invalid")
 			}
-			id = strings.TrimSpace(id)
+			// The upgraded displayName defaults to the id and must satisfy the
+			// same 64-rune / no-control-character bounds as an explicit one.
+			if utf8.RuneCountInString(id) > chatModelDisplayNameMax || chatContainsControl(id) {
+				return nil, fmt.Errorf("legacy model id exceeds the displayName bounds")
+			}
 			out = append(out, chatModelConfig{ID: id, DisplayName: id})
 			continue
 		}

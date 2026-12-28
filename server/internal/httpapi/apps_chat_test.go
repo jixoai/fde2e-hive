@@ -408,6 +408,24 @@ ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`, `{
 	if public["groupKey"] != "normal" || len(publicModels) != 2 {
 		t.Errorf("public config after legacy upgrade = %v", public)
 	}
+
+	// A legacy id string longer than the 64-rune displayName bound is a corrupt
+	// stored document, not an upgradeable list.
+	longID := strings.Repeat("a", 70)
+	if _, err := pool.Exec(context.Background(), `
+INSERT INTO settings (key, value, updated_at)
+VALUES ('chat.app_config', $1::jsonb, now())
+ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`, `{
+  "enabled": true,
+  "magpieServiceId": "`+serviceID+`",
+  "model": "auto/deepseek-v4.1-flash",
+  "models": ["`+longID+`"]
+}`); err != nil {
+		t.Fatalf("seed legacy long id config: %v", err)
+	}
+	if res := adminEnv.do(t, http.MethodGet, "/api/apps/chat/config", "", nil); res.status != http.StatusInternalServerError {
+		t.Errorf("legacy id beyond displayName bound status = %d, want 500 (body %s)", res.status, res.body)
+	}
 }
 
 // TestChatConfigGroupInheritance covers the normal <- vip <- svip resolution

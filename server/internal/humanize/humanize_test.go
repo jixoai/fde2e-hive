@@ -54,3 +54,26 @@ func TestRelativeTime(t *testing.T) {
 		t.Errorf("RelativeTime(old) = %q, want the date", got)
 	}
 }
+
+func TestReasonLabels(t *testing.T) {
+	cases := []struct {
+		reason string
+		want   string
+	}{
+		{"invalid_token", "登录凭证无效或已过期"},
+		{"client_mismatch", "令牌客户端不匹配"},
+		{"client_disabled", "OIDC 客户端已停用"},
+		{"invalid_scope", "令牌缺少必要权限范围"},
+		{"account_inactive", "账号不可用"},
+		{"password_change_required", "需要先修改初始密码"},
+	}
+	for _, tc := range cases {
+		got, ok := ReasonLabel(tc.reason)
+		if !ok || got != tc.want {
+			t.Errorf("ReasonLabel(%q) = (%q, %v), want (%q, true)", tc.reason, got, ok, tc.want)
+		}
+	}
+	if _, ok := ReasonLabel("never_seen"); ok {
+		t.Error("ReasonLabel(never_seen) unexpectedly defined")
+	}
+}
