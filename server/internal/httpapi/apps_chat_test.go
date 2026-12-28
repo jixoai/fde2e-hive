@@ -282,7 +282,8 @@ func TestChatConfigAdminAndPublic(t *testing.T) {
 		t.Errorf("foreign origin ACAO = %q, want empty", gotOrigin)
 	}
 
-	// Preflight allowlisted origin.
+	// Preflight allowlisted origin: the public-config contract promises exactly
+	// GET, OPTIONS (the generic /api/chat/ CORS middleware would answer POST).
 	preflight := adminEnv.do(t, http.MethodOptions, "/api/chat/public-config", "", map[string]string{
 		"Origin":                         "https://chat.fde2e.com",
 		"Access-Control-Request-Method":  "GET",
@@ -291,9 +292,14 @@ func TestChatConfigAdminAndPublic(t *testing.T) {
 	if preflight.status != http.StatusNoContent {
 		t.Fatalf("preflight status = %d, want 204", preflight.status)
 	}
-	if preflight.header.Get("Access-Control-Allow-Origin") != "https://chat.fde2e.com" ||
-		!strings.Contains(preflight.header.Get("Access-Control-Allow-Methods"), "GET") {
-		t.Errorf("preflight headers = %v", preflight.header)
+	if preflight.header.Get("Access-Control-Allow-Origin") != "https://chat.fde2e.com" {
+		t.Errorf("preflight ACAO = %q", preflight.header.Get("Access-Control-Allow-Origin"))
+	}
+	if methods := preflight.header.Get("Access-Control-Allow-Methods"); methods != "GET, OPTIONS" {
+		t.Errorf("preflight allow methods = %q, want %q", methods, "GET, OPTIONS")
+	}
+	if headers := preflight.header.Get("Access-Control-Allow-Headers"); headers != "Accept, Content-Type" {
+		t.Errorf("preflight allow headers = %q, want %q", headers, "Accept, Content-Type")
 	}
 
 	// Legacy stored JSON without showModelSelector still defaults to true, and
@@ -487,6 +493,31 @@ func TestChatConfigGroupInheritance(t *testing.T) {
 	expectValidation("override displayName control", withBase(map[string]any{"groupOverrides": map[string]any{"svip": map[string]any{"mode": "overwrite", "models": []map[string]any{{"id": "s/a", "displayName": "a\nb"}}}}}), "body.groupOverrides.svip.models[0].displayName")
 	// overwrite inherits current default model unless it is inside the overwritten list
 	expectValidation("overwrite inherits invalid model", withBase(map[string]any{"groupOverrides": map[string]any{"vip": map[string]any{"mode": "overwrite", "models": []map[string]any{{"id": "v/a"}}}}}), "body.groupOverrides.vip.model")
+	// append inherits current default model too: when no group model is given,
+	// the inherited default must still be inside the merged list once append
+	// makes that list non-empty (base model is outside the appended models).
+	expectValidation("append inherits model outside merged list", withBase(map[string]any{
+		"model":  "auto/deepseek-v4.1-flash",
+		"models": []map[string]any{},
+		"groupOverrides": map[string]any{
+			"vip": map[string]any{"mode": "append", "models": []map[string]any{{"id": "v/x"}}},
+		},
+	}), "body.groupOverrides.vip.model")
+	// append over 200 models is rejected on the merged result.
+	manyModels := make([]map[string]any, 0, 200)
+	for i := 0; i < 200; i++ {
+		manyModels = append(manyModels, map[string]any{"id": fmt.Sprintf("m/%d", i)})
+	}
+	expectValidation("append exceeds 200 models", withBase(map[string]any{
+		"model":  "m/0",
+		"models": manyModels,
+		"groupOverrides": map[string]any{
+			"vip": map[string]any{
+				"mode":   "append",
+				"models": []map[string]any{{"id": "extra/1"}, {"id": "extra/2"}},
+			},
+		},
+	}), "body.groupOverrides.vip.models")
 	// svip overwrite without an explicit model inherits vip's resolved default
 	// model, which must then exist in svip's own overwrite list.
 	expectValidation("svip overwrite inherits vip model", withBase(map[string]any{"groupOverrides": map[string]any{

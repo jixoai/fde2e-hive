@@ -1171,3 +1171,38 @@ func (q *Queries) UpdateMagpieUserGroupAndBalance(ctx context.Context, arg Updat
 	}
 	return result.RowsAffected(), nil
 }
+
+const updateMagpieUserKeyService = `-- name: UpdateMagpieUserKeyService :execrows
+UPDATE magpie_user_keys
+SET service_id = $1::text::uuid,
+    magpie_key_id = $2::text,
+    magpie_key_name = $3::text,
+    magpie_key_masked = $4::text,
+    magpie_key_secret_sealed = $5::bytea,
+    updated_at = now()
+WHERE account_id = $6::text::uuid
+`
+
+type UpdateMagpieUserKeyServiceParams struct {
+	ServiceID             string `json:"service_id"`
+	MagpieKeyID           string `json:"magpie_key_id"`
+	MagpieKeyName         string `json:"magpie_key_name"`
+	MagpieKeyMasked       string `json:"magpie_key_masked"`
+	MagpieKeySecretSealed []byte `json:"magpie_key_secret_sealed"`
+	AccountID             string `json:"account_id"`
+}
+
+func (q *Queries) UpdateMagpieUserKeyService(ctx context.Context, arg UpdateMagpieUserKeyServiceParams) (int64, error) {
+	result, err := q.db.Exec(ctx, updateMagpieUserKeyService,
+		arg.ServiceID,
+		arg.MagpieKeyID,
+		arg.MagpieKeyName,
+		arg.MagpieKeyMasked,
+		arg.MagpieKeySecretSealed,
+		arg.AccountID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
