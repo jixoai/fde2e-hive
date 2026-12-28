@@ -2,6 +2,9 @@
 // 覆盖五态：加载 / 不支持 / 出错 / 空 / 成功；添加、内联重命名、AlertDialog 删除。
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { toast } from "sonner";
+
+vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
 const hooks = vi.hoisted(() => ({
   useWebAuthnCredentials: vi.fn(),
@@ -76,6 +79,7 @@ beforeEach(() => {
   hooks.useWebAuthnCredentialRemove.mockReset();
   browser.detectPasskeySupport.mockReset();
   browser.createAttestationCredential.mockReset();
+  vi.mocked(toast.success).mockReset();
 
   registerBegin = vi.fn().mockResolvedValue({ ceremonyId: "c-1", options: { challenge: "AQID" } });
   registerFinish = vi.fn().mockResolvedValue(credential);
@@ -134,7 +138,7 @@ describe("PasskeyManager 五态", () => {
     expect(screen.getByText("已备份同步")).toBeInTheDocument();
     expect(screen.getByText("从未使用")).toBeInTheDocument();
     expect(screen.getByText(/前缀 AbCdEfGhIjKl/)).toBeInTheDocument();
-    expect(screen.getByText(/传输方式 internal \/ hybrid/)).toBeInTheDocument();
+    expect(screen.getByText(/传输方式 设备内置 \/ 跨设备（手机）/)).toBeInTheDocument();
   });
 
   it("从未使用与最近使用区分渲染", () => {
@@ -165,7 +169,7 @@ describe("PasskeyManager 动作", () => {
       credential: { id: "new-cred" },
       name: "办公室 YubiKey",
     });
-    expect(screen.getByText("已添加通行密钥，下次登录可直接使用")).toBeInTheDocument();
+    expect(toast.success).toHaveBeenCalledWith("已添加通行密钥，下次登录可直接使用");
   });
 
   it("添加取消时给可读提示", async () => {
@@ -197,7 +201,7 @@ describe("PasskeyManager 动作", () => {
     await waitFor(() =>
       expect(rename).toHaveBeenCalledWith({ id: credential.id, name: "家里的 MacBook" }),
     );
-    expect(screen.getByText("已重命名通行密钥")).toBeInTheDocument();
+    expect(toast.success).toHaveBeenCalledWith("已重命名通行密钥");
   });
 
   it("删除需 AlertDialog 确认，取消不调用", async () => {
@@ -216,6 +220,6 @@ describe("PasskeyManager 动作", () => {
     const confirmDialog = await screen.findByRole("alertdialog");
     fireEvent.click(within(confirmDialog).getByRole("button", { name: "删除" }));
     await waitFor(() => expect(remove).toHaveBeenCalledWith(credential.id));
-    expect(screen.getByText("已删除「我的 MacBook」")).toBeInTheDocument();
+    expect(toast.success).toHaveBeenCalledWith("已删除「我的 MacBook」");
   });
 });

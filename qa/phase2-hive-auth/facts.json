@@ -1,0 +1,185 @@
+{
+  "title": "Phase 2 · 双模式登录 / Passkey / Chat 运行时与模型配置",
+  "lead": "Hive 第二阶段：loginType 双模式登录、chat-web OIDC 兑换、WebAuthn/Passkey、Chat 运行时配置（模型选择器/绑定 Magpie 服务/零余额 off-key）与分组模型继承。",
+  "meta": [
+    "日期 2026-12-28",
+    "分支 feat/phase2-auth",
+    "本地隔离库 + 虚拟认证器真实 E2E（生产截图合并部署后补）",
+    "OpenSpec phase2-chat-runtime-config / phase2-chat-model-config / phase2-hive-auth"
+  ],
+  "highlights": [
+    [
+      "3",
+      "OpenSpec change 归档"
+    ],
+    [
+      "17+",
+      "Go 包测试全绿"
+    ],
+    [
+      "714",
+      "Web vitest"
+    ],
+    [
+      "0",
+      "P0/P1 复核未清"
+    ]
+  ],
+  "contract": [
+    [
+      "双模式登录",
+      "POST /api/auth/login {loginType: user|enterprise}",
+      "kind 不匹配统一 401 防枚举；/login 默认用户 Tab",
+      "PASS"
+    ],
+    [
+      "chat-web OIDC",
+      "POST /api/chat/auth/oidc/exchange",
+      "校验 client/未撤销/未过期/openid/账号 active + 限流 429 + 403 分支",
+      "PASS"
+    ],
+    [
+      "删除 chat 密码直登",
+      "POST /api/chat/auth/login",
+      "旧端点已删除（404）",
+      "PASS"
+    ],
+    [
+      "Passkey 注册/登录",
+      "WebAuthn register begin/finish + login begin/finish",
+      "虚拟认证器真实 E2E 注册 → 重命名 → 登录 → lastUsedAt",
+      "PASS"
+    ],
+    [
+      "Passkey 管理安全",
+      "GET/POST/DELETE /api/auth/webauthn/credentials*",
+      "API 令牌 403；跨账号 404；ceremony 一次性；signCount 原子单赢家",
+      "PASS"
+    ],
+    [
+      "初始密码过期门",
+      "Passkey login finish",
+      "过期账号 403 E_INITIAL_PASSWORD_EXPIRED",
+      "PASS"
+    ],
+    [
+      "运行时配置",
+      "GET /api/chat/public-config /api/chat/config",
+      "showModelSelector/groupKey/models/模型配置对象",
+      "PASS"
+    ],
+    [
+      "分组继承",
+      "normal ← vip ← svip inherit/append/overwrite",
+      "append 按 id 整条替换并校验默认模型归属",
+      "PASS"
+    ],
+    [
+      "改绑服务迁移",
+      "POST /api/chat/key/ensure",
+      "旧服务绑定迁移到生效服务，审计 magpie.binding.rebind 无明文",
+      "PASS"
+    ],
+    [
+      "Passkey 登录按钮五态",
+      "/login Passkey 按钮",
+      "不支持禁用+原因 / 进行中禁用 / 服务端错误提示 / 成功登录 / 默认态，截图 12-14 + 09",
+      "PASS"
+    ]
+  ],
+  "commands": [
+    [
+      "server 全量测试",
+      "TEST_DATABASE_URL=…/hive_go_dev_auth go test ./... -count=1",
+      "全部包 ok"
+    ],
+    [
+      "OpenAPI 契约",
+      "go run ./cmd/hive spec check",
+      "spec check: OK"
+    ],
+    [
+      "CLI 投影",
+      "cd cli && go run . gen --check",
+      "gen check: OK"
+    ],
+    [
+      "Web 类型与测试",
+      "pnpm --filter @fde2e-hive/web typecheck && test -- --run",
+      "72 files / 714 tests passed"
+    ],
+    [
+      "OpenSpec 校验",
+      "openspec validate <change> --strict",
+      "3 changes valid"
+    ]
+  ],
+  "images": [
+    [
+      "01-login-user-mode-1440.png",
+      "登录页默认「用户登录」Tab：用户名+密码，无邮箱验证码/忘记密码，含 Passkey 登录按钮"
+    ],
+    [
+      "02-login-enterprise-mode-1440.png",
+      "切换到「企业账号登录」：保留邮箱验证码登录与忘记密码"
+    ],
+    [
+      "03-login-mobile-390.png",
+      "登录页 390 移动端（placeholder 完整、无孤字换行）"
+    ],
+    [
+      "04-account-passkey-empty-1440.png",
+      "账户安全页「通行密钥」空态（添加按钮 + 空状态说明）"
+    ],
+    [
+      "05-account-passkey-mobile-390.png",
+      "账户页 390 移动端"
+    ],
+    [
+      "06-apps-chat-config-1440.png",
+      "Chat 应用管理配置页（开关行不孤字、URL 两行完整、状态徽标）"
+    ],
+    [
+      "06b-apps-chat-config-bottom-1440.png",
+      "Chat 配置页滚动到底：底部安全留白，吸底保存栏不压内容"
+    ],
+    [
+      "07-passkey-registered-1440.png",
+      "虚拟认证器注册成功后凭据列表（含 toast 成功回执）"
+    ],
+    [
+      "08-passkey-renamed-1440.png",
+      "内联重命名成功（toast 回执，凭据卡名称/徽标/操作分行）"
+    ],
+    [
+      "09-passkey-logged-in-1440.png",
+      "Passkey 登录后进入控制台首页"
+    ],
+    [
+      "10-passkey-used-after-login-1440.png",
+      "凭据列表显示「最近使用 不到 1 分钟前」（登录后 lastUsedAt 已更新）"
+    ],
+    [
+      "11-passkey-list-mobile-390.png",
+      "390 下凭据卡：名称+徽标不孤字、元信息完整、操作独立成行"
+    ],
+    [
+      "12-passkey-unsupported-1440.png",
+      "Passkey 按钮不支持态：禁用并显示原因"
+    ],
+    [
+      "13-passkey-busy-1440.png",
+      "Passkey 按钮进行中态：按钮禁用 + spinner"
+    ],
+    [
+      "14-passkey-error-1440.png",
+      "Passkey 按钮失败态：服务端 503 可读错误"
+    ],
+    [
+      "15-passkey-delete-dialog-1440.png",
+      "删除凭据二次确认 AlertDialog（取消/危险色删除）"
+    ]
+  ],
+  "conclusion": "本地隔离库 + 虚拟认证器真实 E2E 全通过；视觉复核 NO-PASS 的 6 项 P1 与主要 P2 已修复并重拍截图（开关行/URL/底部留白/390 placeholder/凭据卡布局/传输方式中文化/证据滚动定位/五态截图/删除危险色+确认/成功 toast/审计「通行密钥」措辞）。生产部署后补生产截图。",
+  "residuals": []
+}

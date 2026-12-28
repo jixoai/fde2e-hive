@@ -717,7 +717,8 @@ export function ChatApp() {
         actions={<Badge variant="outline">仅管理员可见</Badge>}
       />
 
-      <div className="grid items-start gap-4 pb-32 sm:pb-20 xl:grid-cols-[minmax(0,1fr)_22rem]">
+      {/* 吸底保存栏悬浮在内容之上：底部预留 ≥ 栏高 + 16px，避免最后一张卡被压住（与 settings-page 同约定）。 */}
+      <div className="grid items-start gap-4 pb-44 sm:pb-28 xl:grid-cols-[minmax(0,1fr)_22rem]">
         <div className="flex flex-col gap-4">
           <Card>
             <CardHeader>
@@ -727,18 +728,22 @@ export function ChatApp() {
               </CardDescription>
             </CardHeader>
             <CardContent className="flex flex-col gap-4">
-              <Field orientation="horizontal">
-                <Switch
-                  id="chat-enabled"
-                  checked={enabled}
-                  onCheckedChange={setEnabled}
-                  aria-label="启用公开聊天配置"
-                />
-                <FieldLabel htmlFor="chat-enabled">启用公开聊天配置</FieldLabel>
+              <div className="flex flex-col gap-1.5">
+                <Field orientation="horizontal">
+                  <Switch
+                    id="chat-enabled"
+                    checked={enabled}
+                    onCheckedChange={setEnabled}
+                    aria-label="启用公开聊天配置"
+                  />
+                  <FieldLabel htmlFor="chat-enabled" className="whitespace-nowrap">
+                    启用公开聊天配置
+                  </FieldLabel>
+                </Field>
                 <FieldDescription>
                   关闭时 public-config 返回 {"{enabled:false}"}，聊天页提示先登录 Hive 账号或在设置中填写本地 Key。
                 </FieldDescription>
-              </Field>
+              </div>
 
               <Alert>
                 <AlertTitle>Key 按登录用户下发</AlertTitle>
@@ -894,18 +899,22 @@ export function ChatApp() {
               </CardDescription>
             </CardHeader>
             <CardContent className="flex flex-col gap-4">
-              <Field orientation="horizontal">
-                <Switch
-                  id="chat-show-model-selector"
-                  checked={showModelSelector}
-                  onCheckedChange={setShowModelSelector}
-                  aria-label="显示模型选择器"
-                />
-                <FieldLabel htmlFor="chat-show-model-selector">显示模型选择器</FieldLabel>
+              <div className="flex flex-col gap-1.5">
+                <Field orientation="horizontal">
+                  <Switch
+                    id="chat-show-model-selector"
+                    checked={showModelSelector}
+                    onCheckedChange={setShowModelSelector}
+                    aria-label="显示模型选择器"
+                  />
+                  <FieldLabel htmlFor="chat-show-model-selector" className="whitespace-nowrap">
+                    显示模型选择器
+                  </FieldLabel>
+                </Field>
                 <FieldDescription>
                   关闭后聊天页隐藏模型选择器（固定使用默认模型）。
                 </FieldDescription>
-              </Field>
+              </div>
 
               <Field data-invalid={modelError ? true : undefined}>
                 <FieldLabel htmlFor="chat-model">默认模型</FieldLabel>
@@ -1103,7 +1112,9 @@ export function ChatApp() {
             <Separator />
             <div className="flex flex-col gap-1">
               <span className="font-medium">公共配置接口</span>
-              <code className="break-all text-xs">GET https://hive.fde2e.com/api/chat/public-config</code>
+              <code className="block text-xs leading-relaxed whitespace-pre-line">
+                {"GET https://hive.fde2e.com\n/api/chat/public-config"}
+              </code>
               <span className="text-xs text-muted-foreground">
                 匿名只读，CORS 仅放行白名单来源（chat.fde2e.com 等）；只含派生网关地址/模型选择器开关/normal 组模型/提示词/groupKey=normal，不含任何 Key；关闭时返回 {"{enabled:false}"}。
               </span>

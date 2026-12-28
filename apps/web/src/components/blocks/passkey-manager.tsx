@@ -6,6 +6,7 @@
 // 仅本人凭据；组件不自带鉴权，由 AccountPage 的已登录会话保证。
 import { useMemo, useState } from "react";
 import { KeyRoundIcon, PencilIcon, PlusIcon, Trash2Icon } from "lucide-react";
+import { toast } from "sonner";
 
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import {
@@ -57,6 +58,19 @@ import {
 
 const MAX_NAME_LENGTH = 64;
 
+// 认证器传输方式 → 人话（服务端返回 usb/nfc/ble/hybrid/internal；未知值原样展示）。
+const TRANSPORT_LABELS: Record<string, string> = {
+  usb: "USB 安全密钥",
+  nfc: "NFC",
+  ble: "蓝牙",
+  hybrid: "跨设备（手机）",
+  internal: "设备内置",
+};
+
+function transportLabel(value: string): string {
+  return TRANSPORT_LABELS[value] ?? value;
+}
+
 type InlineNotice = { kind: "error" | "success"; message: string } | null;
 
 export function PasskeyManager() {
@@ -91,7 +105,8 @@ export function PasskeyManager() {
         ...(trimmed ? { name: trimmed } : {}),
       });
       setAddingName("");
-      setNotice({ kind: "success", message: "已添加通行密钥，下次登录可直接使用" });
+      setNotice(null);
+      toast.success("已添加通行密钥，下次登录可直接使用");
     } catch (error) {
       if (error instanceof PasskeyUserCancelledError) {
         setNotice({ kind: "error", message: "已取消添加通行密钥" });
@@ -124,7 +139,8 @@ export function PasskeyManager() {
     try {
       await rename.mutateAsync({ id: credential.id, name: trimmed });
       setEditingId(null);
-      setNotice({ kind: "success", message: "已重命名通行密钥" });
+      setNotice(null);
+      toast.success("已重命名通行密钥");
     } catch (error) {
       setNotice({ kind: "error", message: errorMessage(error) });
     }
@@ -136,7 +152,8 @@ export function PasskeyManager() {
     try {
       await remove.mutateAsync(target.id);
       setDeleteTarget(null);
-      setNotice({ kind: "success", message: `已删除「${target.name || "未命名通行密钥"}」` });
+      setNotice(null);
+      toast.success(`已删除「${target.name || "未命名通行密钥"}」`);
     } catch (error) {
       setDeleteTarget(null);
       setNotice({ kind: "error", message: errorMessage(error) });
@@ -181,7 +198,7 @@ export function PasskeyManager() {
           <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
             <Input
               aria-label="新通行密钥名称（可选）"
-              placeholder="可选：给新通行密钥起个名字，例如「我的 MacBook」"
+              placeholder="可选：给新通行密钥起个名字"
               maxLength={MAX_NAME_LENGTH}
               value={addingName}
               onChange={(event) => setAddingName(event.target.value)}
@@ -190,8 +207,8 @@ export function PasskeyManager() {
         )}
 
         {notice && (
-          <Alert variant={notice.kind === "error" ? "destructive" : undefined} role="status">
-            <AlertTitle>{notice.kind === "error" ? "操作未完成" : "操作成功"}</AlertTitle>
+          <Alert variant="destructive" role="alert">
+            <AlertTitle>操作未完成</AlertTitle>
             <AlertDescription>{notice.message}</AlertDescription>
           </Alert>
         )}
@@ -234,6 +251,7 @@ export function PasskeyManager() {
                   size="sm"
                   role="listitem"
                   title={credential.name || "未命名通行密钥"}
+                  className="flex-col items-stretch gap-2 sm:flex-row sm:items-center"
                 >
                   <ItemContent className="min-w-0">
                     {editing ? (
@@ -271,36 +289,40 @@ export function PasskeyManager() {
                         </Button>
                       </div>
                     ) : (
-                      <ItemTitle className="min-w-0 break-words">
-                        <span>{credential.name || "未命名通行密钥"}</span>
+                      <ItemTitle className="flex w-full flex-wrap items-center gap-x-2 gap-y-1">
+                        <span className="min-w-0 break-words">{credential.name || "未命名通行密钥"}</span>
                         {credential.backupEligible ? (
-                          <Badge variant={credential.backupState ? "default" : "outline"}>
+                          <Badge variant={credential.backupState ? "default" : "outline"} className="shrink-0">
                             {credential.backupState ? "已备份同步" : "可备份"}
                           </Badge>
                         ) : (
-                          <Badge variant="outline">仅本设备</Badge>
+                          <Badge variant="outline" className="shrink-0">
+                            仅本设备
+                          </Badge>
                         )}
                       </ItemTitle>
                     )}
                     <ItemDescription className="flex flex-wrap gap-x-3 gap-y-1">
-                      <span>创建于 {formatDateTime(credential.createdAt)}</span>
-                      <span>
+                      <span className="whitespace-nowrap">创建于 {formatDateTime(credential.createdAt)}</span>
+                      <span className="whitespace-nowrap">
                         {credential.lastUsedAt
                           ? `最近使用 ${formatRelative(credential.lastUsedAt)}`
                           : "从未使用"}
                       </span>
-                      <span className="font-mono">前缀 {credential.credentialIdPrefix}</span>
+                      <span className="font-mono break-all">前缀 {credential.credentialIdPrefix}</span>
                       {credential.transports.length > 0 && (
-                        <span>传输方式 {credential.transports.join(" / ")}</span>
+                        <span className="break-words">
+                          传输方式 {credential.transports.map(transportLabel).join(" / ")}
+                        </span>
                       )}
                     </ItemDescription>
                   </ItemContent>
                   {!editing && (
-                    <div className="flex shrink-0 items-center gap-1">
+                    <div className="flex shrink-0 items-center gap-1 self-end sm:self-center">
                       <Button
                         type="button"
                         size="sm"
-                        variant="ghost"
+                        variant="outline"
                         aria-label={`重命名 ${credential.name || "通行密钥"}`}
                         onClick={() => startEditing(credential)}
                       >
@@ -310,7 +332,7 @@ export function PasskeyManager() {
                       <Button
                         type="button"
                         size="sm"
-                        variant="ghost"
+                        variant="destructive"
                         aria-label={`删除 ${credential.name || "通行密钥"}`}
                         onClick={() => setDeleteTarget(credential)}
                       >

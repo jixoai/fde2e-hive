@@ -160,7 +160,7 @@ export function LoginForm({ className, ...props }: React.ComponentProps<"div">) 
                   <Input
                     id="identifier"
                     type="text"
-                    placeholder={isUserMode ? "例如 zhangsan" : "例如 zhangsan 或 zhangsan@fde2e.com"}
+                    placeholder={isUserMode ? "例如 zhangsan" : "用户名或邮箱"}
                     autoComplete="username"
                     required
                     aria-describedby="identifier-hint"
@@ -196,7 +196,6 @@ export function LoginForm({ className, ...props }: React.ComponentProps<"div">) 
                       >
                         使用邮箱验证码找回
                       </Link>
-                      ，或切换到邮箱验证码登录。
                     </FieldDescription>
                   )}
                   <FieldError

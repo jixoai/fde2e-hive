@@ -7,6 +7,7 @@ import type { AuditEvent } from "@/lib/api";
 import {
   auditActorLabel,
   auditIpLabel,
+  auditSummaryFact,
   auditTypeStatusTone,
   formatAuditRelative,
   formatAuditTime,
@@ -54,6 +55,18 @@ describe("auditIpLabel（一级视图只给「本机 / 外部网络」，原始�
     "::ffff:203.0.113.9",
   ])("非回环地址 %s → 「外部网络」（不铺原始 IP）", (ip) => {
     expect(auditIpLabel(ip)).toBe("外部网络");
+  });
+});
+
+describe("auditSummaryFact（目标对象人话：webauthn 凭据说通行密钥，其它 name 说令牌）", () => {
+  it("webauthn.credential.rename → 通行密钥 名称", () => {
+    const ev = event({ type: "webauthn.credential.rename", meta: { name: "办公室 YubiKey" } });
+    expect(auditSummaryFact(ev)).toBe("通行密钥 办公室 YubiKey");
+  });
+
+  it("token.create 的 name 仍说令牌", () => {
+    const ev = event({ type: "token.create", meta: { name: "ci-bot" } });
+    expect(auditSummaryFact(ev)).toBe("令牌 ci-bot");
   });
 });
 

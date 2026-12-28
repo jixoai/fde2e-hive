@@ -80,9 +80,9 @@ export function PasskeyLoginButton({ onSuccess, onError, identifier }: PasskeyLo
         {busy ? <Spinner data-icon="inline-start" /> : <KeyRoundIcon data-icon="inline-start" />}
         使用通行密钥登录
       </Button>
-      <p id="passkey-login-hint" className="text-center text-xs text-muted-foreground">
+      <p id="passkey-login-hint" className="text-center text-xs text-balance text-muted-foreground">
         {support.supported
-          ? "使用本设备或已绑定的通行密钥（指纹 / 面容 / 安全密钥）登录。"
+          ? "指纹、面容或安全密钥，一键登录"
           : support.reason}
       </p>
       {localError && (

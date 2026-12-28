@@ -153,7 +153,9 @@ export function auditSummaryFact(event: AuditEvent): string | null {
     if (info.known) facts.push(`能力 ${info.label}`);
   }
   const tokenName = meta.name;
-  if (typeof tokenName === "string" && tokenName) facts.push(`令牌 ${tokenName}`);
+  if (typeof tokenName === "string" && tokenName) {
+    facts.push(`${event.type.startsWith("webauthn.") ? "通行密钥" : "令牌"} ${tokenName}`);
+  }
   const username = meta.username;
   if (typeof username === "string" && username) facts.push(`账号 ${username}`);
   const deviceName = meta.deviceName;
