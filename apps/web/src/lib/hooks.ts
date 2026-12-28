@@ -18,6 +18,7 @@ import {
   type AuditQuery,
   type AuthSettings,
   type AuthResult,
+  type LoginType,
   type CapabilityAdminResponse,
   type CreateSubAccountResponse,
   type CreateTunnelInput,
@@ -193,7 +194,7 @@ export function useRegisterInviteRegistration() {
 export function useLogin() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (input: { identifier: string; password: string }): Promise<AuthResult> =>
+    mutationFn: (input: { identifier: string; password: string; loginType: LoginType }): Promise<AuthResult> =>
       api.login(input),
     onSuccess: () => invalidateAuth(queryClient),
   });

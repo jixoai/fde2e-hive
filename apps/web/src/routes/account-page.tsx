@@ -202,7 +202,10 @@ export function AccountPage() {
               )
             }
           />
-          <InfoRow label="账号类型" value={account.kind === "sub" ? "子账号" : "个人账号"} />
+          <InfoRow
+            label="账号类型"
+            value={account.kind === "sub" ? "子账号" : account.kind === "user" ? "普通用户" : "个人账号"}
+          />
           <InfoRow
             label="注册方式"
             value={

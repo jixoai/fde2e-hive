@@ -60,6 +60,7 @@ const (
 	// device token; a machine credential must not carry member passwords.
 	reasonTokenAPIMemberLogin = "桌面客户端成员密码登录换取设备令牌，CLI 使用 hive auth login 密码/设备流程不得代持成员密码"
 	reasonChatSiteAuth        = "chat.fde2e.com 浏览器站点的登录令牌与本人专属 Key 下发面，只能由浏览器站点会话使用；CLI 登录走 hive auth login"
+	reasonChatOIDCExchange    = "chat.fde2e.com 浏览器站点的 OIDC access token 兑换 chat Bearer 会话面，只供浏览器静态站点在完成 OAuth 授权后调用；CLI 登录走 hive auth login"
 	reasonChatPublicConfig    = "chat.fde2e.com 匿名公共配置面只供浏览器静态站点读取，CLI 管理员使用 hive chat config 管理配置"
 	reasonChatRuntimeConfig   = "chat.fde2e.com 登录会话的运行时模型/提示词与本人专属 Key 状态面，只能由 chat 浏览器站点会话读取；CLI 管理员使用 hive chat config"
 )
@@ -124,11 +125,11 @@ var cliOperations = map[string]cliOperation{
 	"apps-chat-config-put":  {Name: "hive chat config set", Audience: cliAudienceAdmin, Destructive: true},
 	"apps-chat-config-test": {Name: "hive chat config test", Audience: cliAudienceAdmin},
 	// Chat 站点登录与专属 Key：浏览器站点面
-	"chat-auth-login":     browser(reasonChatSiteAuth),
-	"chat-auth-me":        browser(reasonChatSiteAuth),
-	"chat-auth-logout":    browser(reasonChatSiteAuth),
-	"chat-runtime-config": browser(reasonChatRuntimeConfig),
-	"chat-key-ensure":     browser(reasonChatSiteAuth),
+	"chat-auth-oidc-exchange": browser(reasonChatOIDCExchange),
+	"chat-auth-me":            browser(reasonChatSiteAuth),
+	"chat-auth-logout":        browser(reasonChatSiteAuth),
+	"chat-runtime-config":     browser(reasonChatRuntimeConfig),
+	"chat-key-ensure":         browser(reasonChatSiteAuth),
 
 	// Hive Magpie 服务管理（实例 / 分组 / 绑定 / 余额分发）
 	"apps-magpie-services-list":   {Name: "hive magpie services list", Audience: cliAudienceAdmin},

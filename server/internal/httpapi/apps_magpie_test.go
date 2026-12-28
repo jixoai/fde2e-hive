@@ -167,9 +167,11 @@ func (f *fakeMagpieAdmin) snapshot() []fakeMagpieKey {
 func magpieEnv(t *testing.T, pool *pgxpool.Pool) *testEnv {
 	t.Helper()
 	t.Setenv("AUTH_SECRET", testAuthSecret)
+	provider := testChatOIDCProvider(t, pool)
 	return newTestEnv(t, pool, func(cfg *httpapi.Config) {
 		cfg.AuthSecret = testAuthSecret
 		cfg.ChatClientOrigins = []string{"https://chat.fde2e.com", "http://localhost:8090"}
+		cfg.OIDC = provider
 	})
 }
 
@@ -608,33 +610,37 @@ func TestChatLoginAndPerUserKeyBinding(t *testing.T) {
 	}
 
 	userName := "chatuser" + suffix
-	userPassword := "chat user password 123"
-	seedAccount(t, pool, accountSeed{Username: userName, Password: userPassword})
+	userID := seedAccount(t, pool, accountSeed{Username: userName, Password: "chat user password 123", Kind: "user"})
 
-	// Wrong password fails 401.
-	bad := env.doAnon(t, http.MethodPost, "/api/chat/auth/login", mustJSON(t, map[string]any{
-		"identifier": userName, "password": "wrong password 000",
-	}), nil)
+	// The old password login endpoint is gone: chat authenticates through OIDC
+	// (chat-web public client) and exchanges the access token.
+	removed := env.doAnon(t, http.MethodPost, "/api/chat/auth/login", `{"identifier":"x","password":"y"}`, nil)
+	if removed.status != http.StatusNotFound && removed.status != http.StatusMethodNotAllowed {
+		t.Fatalf("removed /api/chat/auth/login status = %d, want 404 (body %s)", removed.status, removed.body)
+	}
+	// An invalid OIDC access token is a uniform 401.
+	bad := env.doAnon(t, http.MethodPost, "/api/chat/auth/oidc/exchange", `{}`, map[string]string{"Authorization": "Bearer not-a-token"})
 	if bad.status != http.StatusUnauthorized {
-		t.Fatalf("wrong password login status = %d, want 401 (body %s)", bad.status, bad.body)
+		t.Fatalf("bad oidc exchange status = %d, want 401 (body %s)", bad.status, bad.body)
 	}
 
-	// Login issues a chat bearer token and sets no Hive cookie.
-	login := env.doAnon(t, http.MethodPost, "/api/chat/auth/login", mustJSON(t, map[string]any{
-		"identifier": userName, "password": userPassword,
-	}), map[string]string{"Origin": "https://chat.fde2e.com"})
+	// OIDC exchange issues a chat bearer token and sets no Hive cookie.
+	oidcAccess := mintChatOIDCAccessToken(t, pool, env.oidc, userID, nil)
+	login := env.doAnon(t, http.MethodPost, "/api/chat/auth/oidc/exchange", `{}`, map[string]string{
+		"Authorization": "Bearer " + oidcAccess, "Origin": "https://chat.fde2e.com",
+	})
 	if login.status != http.StatusOK {
-		t.Fatalf("chat login status = %d (body %s)", login.status, login.body)
+		t.Fatalf("chat oidc exchange status = %d (body %s)", login.status, login.body)
 	}
 	if login.header.Get("Access-Control-Allow-Origin") != "https://chat.fde2e.com" {
-		t.Errorf("chat login ACAO = %q", login.header.Get("Access-Control-Allow-Origin"))
+		t.Errorf("chat exchange ACAO = %q", login.header.Get("Access-Control-Allow-Origin"))
 	}
 	if strings.Contains(login.header.Get("Set-Cookie"), "hive_session") {
-		t.Error("chat login must not issue a Hive session cookie")
+		t.Error("chat exchange must not issue a Hive session cookie")
 	}
 	token := decode(t, login.body)["token"].(string)
 	if token == "" {
-		t.Fatal("chat login returned empty token")
+		t.Fatal("chat exchange returned empty token")
 	}
 	authHeaders := map[string]string{"Authorization": "Bearer " + token, "Origin": "https://chat.fde2e.com"}
 
@@ -717,14 +723,8 @@ func TestChatLoginAndPerUserKeyBinding(t *testing.T) {
 
 	// A second user logging in gets their own distinct key.
 	otherName := "chatuser2" + suffix
-	seedAccount(t, pool, accountSeed{Username: otherName, Password: userPassword})
-	otherLogin := env.doAnon(t, http.MethodPost, "/api/chat/auth/login", mustJSON(t, map[string]any{
-		"identifier": otherName, "password": userPassword,
-	}), nil)
-	if otherLogin.status != http.StatusOK {
-		t.Fatalf("other login status = %d (body %s)", otherLogin.status, otherLogin.body)
-	}
-	otherToken := decode(t, otherLogin.body)["token"].(string)
+	otherID := seedAccount(t, pool, accountSeed{Username: otherName, Password: "chat user password 123", Kind: "user"})
+	otherToken := chatLoginForAccount(t, env, otherID)
 	otherEnsure := env.doAnon(t, http.MethodPost, "/api/chat/key/ensure", `{}`, map[string]string{"Authorization": "Bearer " + otherToken})
 	if otherEnsure.status != http.StatusOK {
 		t.Fatalf("other ensure status = %d (body %s)", otherEnsure.status, otherEnsure.body)
@@ -750,14 +750,8 @@ func TestChatLoginAndPerUserKeyBinding(t *testing.T) {
 	// A failure applying initial limits must remove the just-created Magpie key
 	// so retries do not leave orphan gateway keys behind.
 	brokenName := "chatbroken" + suffix
-	seedAccount(t, pool, accountSeed{Username: brokenName, Password: userPassword})
-	brokenLogin := env.doAnon(t, http.MethodPost, "/api/chat/auth/login", mustJSON(t, map[string]any{
-		"identifier": brokenName, "password": userPassword,
-	}), nil)
-	if brokenLogin.status != http.StatusOK {
-		t.Fatalf("broken login status = %d (body %s)", brokenLogin.status, brokenLogin.body)
-	}
-	brokenToken := decode(t, brokenLogin.body)["token"].(string)
+	brokenID := seedAccount(t, pool, accountSeed{Username: brokenName, Password: "chat user password 123", Kind: "user"})
+	brokenToken := chatLoginForAccount(t, env, brokenID)
 	beforeKeys := len(fake.snapshot())
 	fake.mu.Lock()
 	fake.failPost = "concurrency-key"
@@ -825,15 +819,8 @@ func TestChatEnsureUsesConfiguredService(t *testing.T) {
 	}
 
 	userName := "cfguser" + suffix
-	userPassword := "chat user password 123"
-	seedAccount(t, pool, accountSeed{Username: userName, Password: userPassword})
-	login := env.doAnon(t, http.MethodPost, "/api/chat/auth/login", mustJSON(t, map[string]any{
-		"identifier": userName, "password": userPassword,
-	}), nil)
-	if login.status != http.StatusOK {
-		t.Fatalf("login status = %d (body %s)", login.status, login.body)
-	}
-	token := decode(t, login.body)["token"].(string)
+	userID := seedAccount(t, pool, accountSeed{Username: userName, Password: "chat user password 123", Kind: "user"})
+	token := chatLoginForAccount(t, env, userID)
 	headers := map[string]string{"Authorization": "Bearer " + token}
 
 	ensure := env.doAnon(t, http.MethodPost, "/api/chat/key/ensure", `{}`, headers)
@@ -861,14 +848,8 @@ func TestChatEnsureUsesConfiguredService(t *testing.T) {
 			`UPDATE magpie_groups SET default_balance_cents = 0 WHERE key = 'normal'`)
 	})
 	secondName := "cfgfunder" + suffix
-	seedAccount(t, pool, accountSeed{Username: secondName, Password: userPassword})
-	secondLogin := env.doAnon(t, http.MethodPost, "/api/chat/auth/login", mustJSON(t, map[string]any{
-		"identifier": secondName, "password": userPassword,
-	}), nil)
-	if secondLogin.status != http.StatusOK {
-		t.Fatalf("second login status = %d (body %s)", secondLogin.status, secondLogin.body)
-	}
-	secondToken := decode(t, secondLogin.body)["token"].(string)
+	secondID := seedAccount(t, pool, accountSeed{Username: secondName, Password: "chat user password 123", Kind: "user"})
+	secondToken := chatLoginForAccount(t, env, secondID)
 	secondEnsure := env.doAnon(t, http.MethodPost, "/api/chat/key/ensure", `{}`, map[string]string{"Authorization": "Bearer " + secondToken})
 	if secondEnsure.status != http.StatusOK {
 		t.Fatalf("second ensure status = %d (body %s)", secondEnsure.status, secondEnsure.body)
@@ -889,11 +870,11 @@ func TestChatLoginCORSAndOriginGuard(t *testing.T) {
 	suffix := randomSuffix(t)
 	env := magpieEnv(t, pool)
 	userName := "corsuser" + suffix
-	userPassword := "cors user password 123"
-	seedAccount(t, pool, accountSeed{Username: userName, Password: userPassword})
+	userID := seedAccount(t, pool, accountSeed{Username: userName, Password: "cors user password 123", Kind: "user"})
+	oidcAccess := mintChatOIDCAccessToken(t, pool, env.oidc, userID, nil)
 
 	// Preflight from allowlisted origin returns 204 with ACAO and headers.
-	preflight := env.doAnon(t, http.MethodOptions, "/api/chat/auth/login", "", map[string]string{
+	preflight := env.doAnon(t, http.MethodOptions, "/api/chat/auth/oidc/exchange", "", map[string]string{
 		"Origin":                         "https://chat.fde2e.com",
 		"Access-Control-Request-Method":  "POST",
 		"Access-Control-Request-Headers": "content-type, authorization",
@@ -908,7 +889,7 @@ func TestChatLoginCORSAndOriginGuard(t *testing.T) {
 		t.Errorf("preflight allow headers = %q", preflight.header.Get("Access-Control-Allow-Headers"))
 	}
 	// Disallowed origin gets no ACAO.
-	foreign := env.doAnon(t, http.MethodOptions, "/api/chat/auth/login", "", map[string]string{
+	foreign := env.doAnon(t, http.MethodOptions, "/api/chat/auth/oidc/exchange", "", map[string]string{
 		"Origin":                        "https://evil.example",
 		"Access-Control-Request-Method": "POST",
 	})
@@ -919,21 +900,20 @@ func TestChatLoginCORSAndOriginGuard(t *testing.T) {
 		t.Errorf("foreign preflight ACAO = %q", foreign.header.Get("Access-Control-Allow-Origin"))
 	}
 	// A POST from the allowlisted chat origin passes the CSRF origin guard.
-	ok := env.doAnon(t, http.MethodPost, "/api/chat/auth/login", mustJSON(t, map[string]any{
-		"identifier": userName, "password": userPassword,
-	}), map[string]string{"Origin": "https://chat.fde2e.com"})
+	ok := env.doAnon(t, http.MethodPost, "/api/chat/auth/oidc/exchange", `{}`, map[string]string{
+		"Authorization": "Bearer " + oidcAccess, "Origin": "https://chat.fde2e.com",
+	})
 	if ok.status != http.StatusOK {
 		t.Fatalf("chat-origin POST status = %d (body %s)", ok.status, ok.body)
 	}
 	// A POST from an unknown origin is rejected by the origin guard.
-	blocked := env.doAnon(t, http.MethodPost, "/api/chat/auth/login", mustJSON(t, map[string]any{
-		"identifier": userName, "password": userPassword,
-	}), map[string]string{"Origin": "https://evil.example"})
+	blocked := env.doAnon(t, http.MethodPost, "/api/chat/auth/oidc/exchange", `{}`, map[string]string{
+		"Authorization": "Bearer " + oidcAccess, "Origin": "https://evil.example",
+	})
 	if blocked.status != http.StatusForbidden {
 		t.Fatalf("evil-origin POST status = %d, want 403 (body %s)", blocked.status, blocked.body)
 	}
 }
-
 
 func TestMagpieBalanceGrantRollsBackGatewayOnTxFailure(t *testing.T) {
 	pool := requireDatabase(t)

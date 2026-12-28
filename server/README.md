@@ -97,7 +97,7 @@ go run ./cmd/hive version
 ```bash
 curl -s -i -X POST http://127.0.0.1:8804/api/auth/login \
   -H 'Content-Type: application/json' \
-  -d '{"identifier":"hiveadmin","password":"..."}' -c /tmp/hive.jar
+  -d '{"identifier":"hiveadmin","password":"...","loginType":"enterprise"}' -c /tmp/hive.jar
 curl -s http://127.0.0.1:8804/api/auth/me        -b /tmp/hive.jar
 curl -s http://127.0.0.1:8804/api/overview       -b /tmp/hive.jar
 curl -s -X POST http://127.0.0.1:8804/api/auth/logout -b /tmp/hive.jar
@@ -228,7 +228,7 @@ go run ./cmd/hive spec check
 
 | 端点 | 说明 |
 |---|---|
-| `POST /api/auth/login` | 校验 argon2id → 同事务建会话 + `login.ok` 审计 → `Set-Cookie`；失败写 `login.fail`，审计失败即 5xx |
+| `POST /api/auth/login` | 校验 loginType（user=kind=user / enterprise=personal\|sub，不匹配统一 401）与 argon2id → 同事务建会话 + `login.ok` 审计 → `Set-Cookie`；失败写 `login.fail`，审计失败即 5xx |
 | `GET /api/auth/me` | 账号快照（人话字段 + `technical`）+ 有效能力集（含过期派生与父账号继承）+ 强改密状态 |
 | `POST /api/auth/logout` | 同事务删会话 + `logout` 审计；幂等清 Cookie |
 | `GET /api/overview` | 一次只读事务聚合：账号摘要 + 域名/通道/令牌计数 + 能力数 + 最近 5 条人话审计 |

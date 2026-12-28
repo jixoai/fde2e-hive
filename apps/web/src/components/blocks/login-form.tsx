@@ -2,11 +2,14 @@
 //
 // 官方出处：https://ui.shadcn.com/r/styles/base-nova/login-03.json（components/login-form.tsx）
 // 机械适配：import 路径改本仓别名（@/components/ui/*）。
-// 业务接线（允许的组合层）：RHF + zod resolver；字段按 Hive 契约改为 identifier/password（用户名或邮箱）；
-//   官方 Alert 呈现统一失败文案（design §5「错误不泄露账号存在性」）与限流提示；
-//   成功后按 mustChangePassword 跳转（design §3.4）。官方 Card 骨架逐字保留。
-//   邮箱验证码登录（change feat-hive-email-identity）：验证码模式复用同一卡片，
-//   发送后始终提示「若邮箱已绑定」以防枚举。
+// 业务接线（change phase2-hive-auth）：双模式登录——
+//   - 默认 Tab「用户登录」：普通用户（kind=user，无邮箱功能），用户名+密码，loginType=user；
+//     不显示邮箱验证码入口与忘记密码链接。
+//   - 可切「企业账号登录」：企业账号（kind=personal|sub，账号管理面），loginType=enterprise，
+//     保留邮箱验证码登录与忘记密码入口。
+//   RHF + zod resolver；官方 Alert 呈现统一失败文案（design §5「错误不泄露账号存在性」）与
+//   限流提示；成功后按 mustChangePassword 跳转（design §3.4）。官方 Card 骨架逐字保留。
+//   邮箱验证码登录：验证码模式复用同一卡片，发送后始终提示「若邮箱已绑定」以防枚举。
 import { useState } from "react";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useForm } from "react-hook-form";
@@ -25,6 +28,8 @@ import {
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import type { LoginType } from "@/lib/api";
 import { errorMessage } from "@/lib/errors";
 import { useEmailCodeStart, useEmailCodeVerify, useLogin } from "@/lib/hooks";
 import { cn } from "@/lib/utils";
@@ -42,6 +47,7 @@ export function LoginForm({ className, ...props }: React.ComponentProps<"div">) 
   const login = useLogin();
   const emailStart = useEmailCodeStart();
   const emailVerify = useEmailCodeVerify();
+  const [loginType, setLoginType] = useState<LoginType>("user");
   const [mode, setMode] = useState<"password" | "email">("password");
   const [serverError, setServerError] = useState<string | null>(null);
   const [email, setEmail] = useState("");
@@ -71,7 +77,7 @@ export function LoginForm({ className, ...props }: React.ComponentProps<"div">) 
   const onSubmit = form.handleSubmit(async (values) => {
     setServerError(null);
     try {
-      const result = await login.mutateAsync(values);
+      const result = await login.mutateAsync({ ...values, loginType });
       finishLogin(result.mustChangePassword);
     } catch (error) {
       setServerError(errorMessage(error));
@@ -105,17 +111,41 @@ export function LoginForm({ className, ...props }: React.ComponentProps<"div">) 
     setCode("");
   };
 
+  const switchLoginType = (next: LoginType) => {
+    setLoginType(next);
+    setMode("password");
+    setServerError(null);
+    setCodeSent(false);
+    setCode("");
+  };
+
+  const isUserMode = loginType === "user";
+  const showEmailPasswordForm = !isUserMode && mode === "email";
+  const description = isUserMode
+    ? "使用用户名和密码登录"
+    : mode === "password"
+      ? "使用用户名或邮箱登录"
+      : "使用邮箱验证码登录";
+
   return (
     <div className={cn("flex flex-col gap-6", className)} {...props}>
       <Card>
         <CardHeader className="text-center">
           <CardTitle className="text-xl">欢迎回来</CardTitle>
-          <CardDescription>
-            {mode === "password" ? "使用用户名或邮箱登录" : "使用邮箱验证码登录"}
-          </CardDescription>
+          <CardDescription>{description}</CardDescription>
         </CardHeader>
         <CardContent>
-          {mode === "password" ? (
+          <Tabs
+            value={loginType}
+            onValueChange={(value) => switchLoginType(value as LoginType)}
+            className="mb-4"
+          >
+            <TabsList aria-label="登录方式" className="w-full">
+              <TabsTrigger value="user">用户登录</TabsTrigger>
+              <TabsTrigger value="enterprise">企业账号登录</TabsTrigger>
+            </TabsList>
+          </Tabs>
+          {!showEmailPasswordForm ? (
             <form onSubmit={onSubmit} noValidate>
               <FieldGroup>
                 {serverError && (
@@ -125,11 +155,11 @@ export function LoginForm({ className, ...props }: React.ComponentProps<"div">) 
                   </Alert>
                 )}
                 <Field data-invalid={form.formState.errors.identifier ? true : undefined}>
-                  <FieldLabel htmlFor="identifier">用户名或邮箱</FieldLabel>
+                  <FieldLabel htmlFor="identifier">{isUserMode ? "用户名" : "用户名或邮箱"}</FieldLabel>
                   <Input
                     id="identifier"
                     type="text"
-                    placeholder="例如 zhangsan 或 zhangsan@fde2e.com"
+                    placeholder={isUserMode ? "例如 zhangsan" : "例如 zhangsan 或 zhangsan@fde2e.com"}
                     autoComplete="username"
                     required
                     aria-describedby="identifier-hint"
@@ -137,7 +167,9 @@ export function LoginForm({ className, ...props }: React.ComponentProps<"div">) 
                     {...form.register("identifier")}
                   />
                   <FieldDescription id="identifier-hint">
-                    支持用户名或账号已绑定的邮箱；邮箱大小写不敏感。
+                    {isUserMode
+                      ? "使用注册时的用户名登录（普通用户不支持邮箱登录）。"
+                      : "支持用户名或账号已绑定的邮箱；邮箱大小写不敏感。"}
                   </FieldDescription>
                   <FieldError
                     errors={form.formState.errors.identifier ? [form.formState.errors.identifier] : undefined}
@@ -150,20 +182,22 @@ export function LoginForm({ className, ...props }: React.ComponentProps<"div">) 
                     type="password"
                     autoComplete="current-password"
                     required
-                    aria-describedby="password-hint"
+                    aria-describedby={isUserMode ? undefined : "password-hint"}
                     aria-invalid={form.formState.errors.password ? true : undefined}
                     {...form.register("password")}
                   />
-                  <FieldDescription id="password-hint">
-                    忘记密码？{" "}
-                    <Link
-                      to="/forgot-password"
-                      className="text-foreground underline underline-offset-4 hover:text-primary"
-                    >
-                      使用邮箱验证码找回
-                    </Link>
-                    ，或切换到邮箱验证码登录。
-                  </FieldDescription>
+                  {!isUserMode && (
+                    <FieldDescription id="password-hint">
+                      忘记密码？{" "}
+                      <Link
+                        to="/forgot-password"
+                        className="text-foreground underline underline-offset-4 hover:text-primary"
+                      >
+                        使用邮箱验证码找回
+                      </Link>
+                      ，或切换到邮箱验证码登录。
+                    </FieldDescription>
+                  )}
                   <FieldError
                     errors={form.formState.errors.password ? [form.formState.errors.password] : undefined}
                   />
@@ -240,16 +274,18 @@ export function LoginForm({ className, ...props }: React.ComponentProps<"div">) 
               )}
             </FieldGroup>
           )}
-          <div className="mt-4 text-center">
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              onClick={() => switchMode(mode === "password" ? "email" : "password")}
-            >
-              {mode === "password" ? "使用邮箱验证码登录" : "使用密码登录"}
-            </Button>
-          </div>
+          {!isUserMode && (
+            <div className="mt-4 text-center">
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => switchMode(mode === "password" ? "email" : "password")}
+              >
+                {mode === "password" ? "使用邮箱验证码登录" : "使用密码登录"}
+              </Button>
+            </div>
+          )}
         </CardContent>
       </Card>
     </div>

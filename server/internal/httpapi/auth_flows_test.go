@@ -285,8 +285,8 @@ func TestAuthFlowsRegisterOpen(t *testing.T) {
 	if account["createdVia"] != "open" {
 		t.Errorf("createdVia = %v, want open", account["createdVia"])
 	}
-	if account["role"] != "user" || account["kind"] != "personal" {
-		t.Errorf("role/kind = %v/%v, want user/personal", account["role"], account["kind"])
+	if account["role"] != "user" || account["kind"] != "user" {
+		t.Errorf("role/kind = %v/%v, want user/user", account["role"], account["kind"])
 	}
 	if account["mustChangePassword"] != false {
 		t.Errorf("mustChangePassword = %v, want false", account["mustChangePassword"])
@@ -413,6 +413,12 @@ func TestAuthFlowsRegisterInvite(t *testing.T) {
 	cleanupAccount(t, pool, accountID)
 	if account["createdVia"] != "invite" {
 		t.Errorf("createdVia = %v, want invite", account["createdVia"])
+	}
+	if account["kind"] != "user" {
+		t.Errorf("invite registration kind = %v, want user", account["kind"])
+	}
+	if n := countRows(t, pool, `SELECT count(*) FROM account_emails WHERE account_id = $1::uuid`, accountID); n != 0 {
+		t.Errorf("invite registration created %d account_emails rows, want 0", n)
 	}
 	if account["mustChangePassword"] != false {
 		t.Errorf("mustChangePassword = %v, want false", account["mustChangePassword"])

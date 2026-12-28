@@ -212,8 +212,8 @@ export function RegisterForm({
                   (usernameError ? null : (
                     <FieldDescription>
                       {policy
-                        ? `${policy.usernameMinLength}-${policy.usernameMaxLength} 位小写字母或数字；将用于你的服务域名与登录邮箱`
-                        : "3-30 位小写字母或数字；将用于你的服务域名与登录邮箱"}
+                        ? `${policy.usernameMinLength}-${policy.usernameMaxLength} 位小写字母或数字；将用于你的服务域名与登录用户名`
+                        : "3-30 位小写字母或数字；将用于你的服务域名与登录用户名"}
                     </FieldDescription>
                   ))
                 )}
@@ -230,7 +230,7 @@ export function RegisterForm({
                   {...form.register("displayName")}
                 />
                 <FieldDescription>
-                  注册后主邮箱为「用户名@fde2e.com」，可同时用用户名或该邮箱登录。
+                  普通用户账号仅支持用户名登录，不含邮箱功能；如需邮箱登录请联系管理员开通企业账号。
                 </FieldDescription>
                 <FieldError
                   errors={

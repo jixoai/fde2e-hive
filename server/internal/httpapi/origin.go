@@ -33,7 +33,7 @@ func originGuard(allowedOrigins []string, chatOrigins []string, trustProxy bool)
 				return
 			}
 			allowedForPath := allowed
-			if strings.HasPrefix(r.URL.Path, "/api/chat/") && len(chatAllowed) > 0 {
+			if len(chatAllowed) > 0 && chatPathAllowsChatOrigins(r.URL.Path) {
 				merged := make(map[string]bool, len(allowed)+len(chatAllowed))
 				for k := range allowed {
 					merged[k] = true
@@ -53,6 +53,21 @@ func originGuard(allowedOrigins []string, chatOrigins []string, trustProxy bool)
 			next.ServeHTTP(w, r)
 		})
 	}
+}
+
+// chatPathAllowsChatOrigins reports whether the request path belongs to the
+// chat-site cross-origin surface: /api/chat/* and the OIDC protocol endpoints
+// the public browser client chat-web calls (token/userinfo/revoke). The OIDC
+// endpoints are authenticated by client/PKCE, never by ambient cookies.
+func chatPathAllowsChatOrigins(path string) bool {
+	if strings.HasPrefix(path, "/api/chat/") {
+		return true
+	}
+	switch path {
+	case "/oauth/token", "/oauth/userinfo", "/oauth/revoke":
+		return true
+	}
+	return false
 }
 
 // originValueAllowed accepts an empty value (non-browser client), an exact

@@ -146,6 +146,7 @@ const createdViaLabel: Record<string, string> = {
 const kindLabel: Record<string, string> = {
   personal: "个人账号",
   sub: "子账号",
+  user: "普通用户",
 };
 
 /** 角色枚举中文化（主视图与详情共用；未知角色归为「自定义角色」，不直出原始值）。 */

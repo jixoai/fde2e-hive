@@ -47,7 +47,8 @@
             "description": "原始账号类型",
             "enum": [
               "personal",
-              "sub"
+              "sub",
+              "user"
             ],
             "type": "string"
           },
@@ -130,7 +131,8 @@
           "kind": {
             "enum": [
               "personal",
-              "sub"
+              "sub",
+              "user"
             ],
             "type": "string"
           },
@@ -376,7 +378,8 @@
             "description": "原始账号类型",
             "enum": [
               "personal",
-              "sub"
+              "sub",
+              "user"
             ],
             "type": "string"
           },
@@ -3112,48 +3115,6 @@
         ],
         "type": "object"
       },
-      "ChatAuthLoginInputBody": {
-        "additionalProperties": false,
-        "properties": {
-          "identifier": {
-            "description": "Hive 用户名或邮箱",
-            "type": "string"
-          },
-          "password": {
-            "description": "Hive 密码",
-            "type": "string"
-          }
-        },
-        "required": [
-          "identifier",
-          "password"
-        ],
-        "type": "object"
-      },
-      "ChatAuthLoginOutputBody": {
-        "additionalProperties": false,
-        "properties": {
-          "account": {
-            "$ref": "#/components/schemas/ChatAccountDTO",
-            "description": "当前登录账号"
-          },
-          "expiresAt": {
-            "description": "令牌过期时间",
-            "format": "date-time",
-            "type": "string"
-          },
-          "token": {
-            "description": "chat Bearer 令牌（只在本响应出现，请立即保存）",
-            "type": "string"
-          }
-        },
-        "required": [
-          "token",
-          "account",
-          "expiresAt"
-        ],
-        "type": "object"
-      },
       "ChatAuthLogoutOutputBody": {
         "additionalProperties": false,
         "properties": {
@@ -3177,6 +3138,34 @@
         },
         "required": [
           "account"
+        ],
+        "type": "object"
+      },
+      "ChatAuthOIDCExchangeInputBody": {
+        "additionalProperties": false,
+        "type": "object"
+      },
+      "ChatAuthOIDCExchangeOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "account": {
+            "$ref": "#/components/schemas/ChatAccountDTO",
+            "description": "当前登录账号"
+          },
+          "expiresAt": {
+            "description": "令牌过期时间",
+            "format": "date-time",
+            "type": "string"
+          },
+          "token": {
+            "description": "chat Bearer 令牌（只在本响应出现，请立即保存）",
+            "type": "string"
+          }
+        },
+        "required": [
+          "token",
+          "account",
+          "expiresAt"
         ],
         "type": "object"
       },
@@ -5333,6 +5322,14 @@
             "minLength": 1,
             "type": "string"
           },
+          "loginType": {
+            "description": "登录模式：user=普通用户（kind=user），enterprise=企业账号（kind=personal|sub）；不匹配统一返回 401 防枚举",
+            "enum": [
+              "user",
+              "enterprise"
+            ],
+            "type": "string"
+          },
           "password": {
             "description": "密码（只在请求体中出现，不写入日志/审计）",
             "maxLength": 256,
@@ -5342,7 +5339,8 @@
         },
         "required": [
           "identifier",
-          "password"
+          "password",
+          "loginType"
         ],
         "type": "object"
       },
@@ -7764,7 +7762,8 @@
             "description": "原始账号类型",
             "enum": [
               "personal",
-              "sub"
+              "sub",
+              "user"
             ],
             "type": "string"
           },
@@ -18673,7 +18672,7 @@
     },
     "/api/auth/login": {
       "post": {
-        "description": "校验 argon2id 密码凭证；成功时在同一事务中写入会话与 login.ok 审计，审计写入失败则整体回滚（fail-closed）。",
+        "description": "校验 argon2id 密码凭证与登录模式（loginType=user 仅允许 kind=user；enterprise 仅允许 kind=personal|sub，不匹配统一 401 invalid_credentials）；成功时在同一事务中写入会话与 login.ok 审计，审计写入失败则整体回滚（fail-closed）。",
         "operationId": "auth-login",
         "requestBody": {
           "content": {
@@ -19541,119 +19540,6 @@
         "x-hive-name": "hive capabilities catalog"
       }
     },
-    "/api/chat/auth/login": {
-      "post": {
-        "description": "验证 Hive 用户名/密码并签发仅可用于 /api/chat/* 的 Bearer 会话令牌；不建立 Hive cookie 会话。",
-        "operationId": "chat-auth-login",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ChatAuthLoginInputBody"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ChatAuthLoginOutputBody"
-                }
-              }
-            },
-            "description": "OK",
-            "headers": {
-              "Cache-Control": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "400": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Bad Request"
-          },
-          "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Unauthorized"
-          },
-          "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Forbidden"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Unprocessable Entity"
-          },
-          "429": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Too Many Requests"
-          },
-          "500": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Internal Server Error"
-          },
-          "503": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Service Unavailable"
-          }
-        },
-        "summary": "Chat 站点登录（Hive 账号）",
-        "tags": [
-          "chat",
-          "auth"
-        ],
-        "x-hive-audience": "browser",
-        "x-hive-destructive": false,
-        "x-hive-reason": "chat.fde2e.com 浏览器站点的登录令牌与本人专属 Key 下发面，只能由浏览器站点会话使用；CLI 登录走 hive auth login"
-      }
-    },
     "/api/chat/auth/logout": {
       "post": {
         "description": "吊销当前 chat Bearer 会话令牌；幂等。",
@@ -19788,6 +19674,109 @@
         "x-hive-audience": "browser",
         "x-hive-destructive": false,
         "x-hive-reason": "chat.fde2e.com 浏览器站点的登录令牌与本人专属 Key 下发面，只能由浏览器站点会话使用；CLI 登录走 hive auth login"
+      }
+    },
+    "/api/chat/auth/oidc/exchange": {
+      "post": {
+        "description": "请求头 Authorization: Bearer \u003cOIDC opaque access_token\u003e（公共客户端 chat-web 签发）；校验 token 归属 chat-web、未撤销未过期、scope 含 openid、账号 active 非 banned 且无需强改密后，签发 30 天 chat_sessions Bearer（仅可用于 /api/chat/*）；响应形状与旧 /api/chat/auth/login 一致。失败统一 401，不泄露具体原因。",
+        "operationId": "chat-auth-oidc-exchange",
+        "parameters": [
+          {
+            "description": "Bearer \u003cOIDC opaque access_token\u003e（chat-web 公共客户端签发）",
+            "in": "header",
+            "name": "Authorization",
+            "schema": {
+              "description": "Bearer \u003cOIDC opaque access_token\u003e（chat-web 公共客户端签发）",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChatAuthOIDCExchangeInputBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatAuthOIDCExchangeOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Chat 站点用 OIDC access token 换取 chat Bearer 会话",
+        "tags": [
+          "chat",
+          "auth"
+        ],
+        "x-hive-audience": "browser",
+        "x-hive-destructive": false,
+        "x-hive-reason": "chat.fde2e.com 浏览器站点的 OIDC access token 兑换 chat Bearer 会话面，只供浏览器静态站点在完成 OAuth 授权后调用；CLI 登录走 hive auth login"
       }
     },
     "/api/chat/config": {

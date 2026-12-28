@@ -14,6 +14,7 @@ func TestEnumLabels(t *testing.T) {
 		{RoleLabel("other"), "未知角色"},
 		{KindLabel("personal"), "主账号"},
 		{KindLabel("sub"), "子账号"},
+		{KindLabel("user"), "普通用户"},
 		{AccountStatusLabel("active"), "正常"},
 		{AccountStatusLabel("banned"), "已封禁"},
 		{CreatedViaLabel("internal"), "管理员代开"},

@@ -27,6 +27,8 @@ func KindLabel(kind string) string {
 		return "主账号"
 	case "sub":
 		return "子账号"
+	case "user":
+		return "普通用户"
 	default:
 		return "未知类型"
 	}

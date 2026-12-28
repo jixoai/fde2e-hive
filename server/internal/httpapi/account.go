@@ -19,7 +19,7 @@ type AccountDTO struct {
 	DisplayName              string     `json:"displayName" doc:"展示名"`
 	Role                     string     `json:"role" enum:"user,admin" doc:"原始角色标识"`
 	RoleLabel                string     `json:"roleLabel" doc:"角色人话"`
-	Kind                     string     `json:"kind" enum:"personal,sub" doc:"原始账号类型"`
+	Kind                     string     `json:"kind" enum:"personal,sub,user" doc:"原始账号类型"`
 	KindLabel                string     `json:"kindLabel" doc:"账号类型人话"`
 	Status                   string     `json:"status" enum:"active,banned" doc:"原始状态标识"`
 	StatusLabel              string     `json:"statusLabel" doc:"状态人话"`
@@ -39,7 +39,7 @@ type AccountDTO struct {
 
 // AccountTechnical holds the raw enums exactly as stored.
 type AccountTechnical struct {
-	Kind               string  `json:"kind" enum:"personal,sub"`
+	Kind               string  `json:"kind" enum:"personal,sub,user"`
 	Role               string  `json:"role" enum:"user,admin"`
 	Status             string  `json:"status" enum:"active,banned"`
 	CreatedVia         string  `json:"createdVia" enum:"open,invite,internal"`

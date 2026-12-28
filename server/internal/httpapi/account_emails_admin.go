@@ -147,6 +147,14 @@ type adminAccountEmailUpdateOutput struct {
 }
 
 // ---------------------------------------------------------------------------
+// accountEmailNotForUserError refuses email identity management for ordinary
+// users (kind=user): they have no mailbox features by product contract.
+func accountEmailNotForUserError() *apierr.Error {
+	return apierr.New(http.StatusBadRequest, apierr.CodeValidation, "普通用户账号不支持邮箱功能").
+		WithHint("只有企业账号（主账号/子账号）可以绑定邮箱身份").
+		WithDetails(apierr.Detail{Message: "kind=user 账号不支持邮箱登录/找回/绑定", Location: "path.id"})
+}
+
 // Handlers
 // ---------------------------------------------------------------------------
 
@@ -173,6 +181,9 @@ func (a *api) adminAddAccountEmail(ctx context.Context, in *adminAccountEmailAdd
 	account, lookupErr := a.accountByID(ctx, a.queries, in.ID)
 	if lookupErr != nil {
 		return nil, lookupErr
+	}
+	if account.Kind == "user" {
+		return nil, accountEmailNotForUserError()
 	}
 	address, apiErr := normalizeEmail(in.Body.Email)
 	if apiErr != nil {
@@ -276,6 +287,9 @@ func (a *api) adminUpdateAccountEmail(ctx context.Context, in *adminAccountEmail
 	account, lookupErr := a.accountByID(ctx, a.queries, in.ID)
 	if lookupErr != nil {
 		return nil, lookupErr
+	}
+	if account.Kind == "user" {
+		return nil, accountEmailNotForUserError()
 	}
 	emailID := strings.TrimSpace(in.EmailID)
 	// Malformed and unknown email ids both map to 404 so ids cannot be probed.

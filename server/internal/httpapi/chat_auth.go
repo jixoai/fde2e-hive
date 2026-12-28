@@ -21,11 +21,9 @@ import (
 
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/jixoai/fde2e-hive/server/internal/apierr"
 	"github.com/jixoai/fde2e-hive/server/internal/audit"
-	"github.com/jixoai/fde2e-hive/server/internal/db"
 	"github.com/jixoai/fde2e-hive/server/internal/db/sqlcgen"
 	"github.com/jixoai/fde2e-hive/server/internal/session"
 )
@@ -175,26 +173,10 @@ func (a *api) setChatCORS(w http.ResponseWriter, r *http.Request, allowCredentia
 // DTOs
 // ---------------------------------------------------------------------------
 
-type chatAuthLoginInput struct {
-	Body struct {
-		Identifier string `json:"identifier" doc:"Hive 用户名或邮箱"`
-		Password   string `json:"password" doc:"Hive 密码"`
-	}
-}
-
 type chatAccountDTO struct {
 	ID          string `json:"id" doc:"账号 id"`
 	Username    string `json:"username" doc:"用户名"`
 	DisplayName string `json:"displayName" doc:"展示名"`
-}
-
-type chatAuthLoginOutput struct {
-	CacheControl string `header:"Cache-Control"`
-	Body         struct {
-		Token     string         `json:"token" doc:"chat Bearer 令牌（只在本响应出现，请立即保存）"`
-		Account   chatAccountDTO `json:"account" doc:"当前登录账号"`
-		ExpiresAt time.Time      `json:"expiresAt" doc:"令牌过期时间"`
-	}
 }
 
 type chatAuthMeOutput struct {
@@ -284,15 +266,15 @@ type chatConfigOutput struct {
 
 func registerChatAuthOperations(humaAPI huma.API, a *api) {
 	huma.Register(humaAPI, huma.Operation{
-		OperationID: "chat-auth-login",
+		OperationID: "chat-auth-oidc-exchange",
 		Method:      http.MethodPost,
-		Path:        "/api/chat/auth/login",
-		Summary:     "Chat 站点登录（Hive 账号）",
-		Description: "验证 Hive 用户名/密码并签发仅可用于 /api/chat/* 的 Bearer 会话令牌；不建立 Hive cookie 会话。",
+		Path:        "/api/chat/auth/oidc/exchange",
+		Summary:     "Chat 站点用 OIDC access token 换取 chat Bearer 会话",
+		Description: "请求头 Authorization: Bearer <OIDC opaque access_token>（公共客户端 chat-web 签发）；校验 token 归属 chat-web、未撤销未过期、scope 含 openid、账号 active 非 banned 且无需强改密后，签发 30 天 chat_sessions Bearer（仅可用于 /api/chat/*）；响应形状与旧 /api/chat/auth/login 一致。失败统一 401，不泄露具体原因。",
 		Tags:        []string{"chat", "auth"},
 		Middlewares: noStore,
-		Errors:      []int{400, 401, 403, 429, 500, 503},
-	}, a.chatAuthLogin)
+		Errors:      []int{401, 403, 500, 503},
+	}, a.chatAuthOIDCExchange)
 
 	huma.Register(humaAPI, huma.Operation{
 		OperationID: "chat-auth-me",
@@ -343,139 +325,12 @@ func registerChatAuthOperations(humaAPI huma.API, a *api) {
 // chat auth handlers
 // ---------------------------------------------------------------------------
 
-func (a *api) chatAuthLogin(ctx context.Context, in *chatAuthLoginInput) (*chatAuthLoginOutput, error) {
-	meta := requestMetaFrom(ctx)
-	ident, apiErr := parseLoginIdentifier(in.Body.Identifier)
-	if apiErr != nil {
-		return nil, apiErr
-	}
-	if apiErr := a.enforceChatLoginRateLimit(ctx, ident.normalized, meta); apiErr != nil {
-		return nil, apiErr
-	}
-	row, err := a.queries.GetAccountByIdentifier(ctx, sqlcgen.GetAccountByIdentifierParams{
-		Username: ident.username,
-		Email:    ident.email,
-	})
-	if errors.Is(err, pgx.ErrNoRows) {
-		if verifyErr := a.verifyDummyPassword(ctx, in.Body.Password); errors.Is(verifyErr, errPasswordVerifyBusy) {
-			return nil, passwordVerifyBusyError("登录请求过于频繁，请稍后再试")
-		}
-		if auditErr := a.auditChatLoginFailure(ctx, nil, ident.normalized, "invalid_credentials", meta); auditErr != nil {
-			return nil, auditErr
-		}
-		return nil, apierr.New(http.StatusUnauthorized, apierr.CodeInvalidCredentials, "用户名或密码错误")
-	}
-	if err != nil {
-		return nil, internalError(a.logger, "chat login load account", err)
-	}
-	valid, verifyErr := a.verifyPassword(ctx, in.Body.Password, row.PasswordHash)
-	if errors.Is(verifyErr, errPasswordVerifyBusy) {
-		return nil, passwordVerifyBusyError("登录请求过于频繁，请稍后再试")
-	}
-	if verifyErr != nil {
-		a.logger.Error("chat login stored password hash is malformed", "account_id", row.ID)
-		valid = false
-	}
-	if !valid {
-		if auditErr := a.auditChatLoginFailure(ctx, &row.ID, ident.normalized, "invalid_credentials", meta); auditErr != nil {
-			return nil, auditErr
-		}
-		return nil, apierr.New(http.StatusUnauthorized, apierr.CodeInvalidCredentials, "用户名或密码错误")
-	}
-	if row.Status == "banned" {
-		if auditErr := a.auditChatLoginFailure(ctx, &row.ID, ident.normalized, "banned", meta); auditErr != nil {
-			return nil, auditErr
-		}
-		return nil, apierr.New(http.StatusUnauthorized, apierr.CodeInvalidCredentials, "用户名或密码错误")
-	}
-	if row.CredentialExpiresAt.Valid && row.CredentialExpiresAt.Time.Before(time.Now()) {
-		if auditErr := a.auditChatLoginFailure(ctx, &row.ID, ident.normalized, "initial_password_expired", meta); auditErr != nil {
-			return nil, auditErr
-		}
-		return nil, apierr.New(http.StatusForbidden, apierr.CodeInitialPasswordExpired,
-			"初始密码已过期，请联系管理员重置")
-	}
-	if row.MustChangePassword {
-		return nil, apierr.New(http.StatusForbidden, apierr.CodePasswordChangeRequired,
-			"首次登录须先修改初始密码，之后才能在 chat 使用").
-			WithAction("请先登录 hive.fde2e.com 修改初始密码")
-	}
-	token, mintErr := chatNewToken()
-	if mintErr != nil {
-		return nil, internalError(a.logger, "chat login mint token", mintErr)
-	}
-	expiresAt := time.Now().Add(chatSessionTTL)
-	metaPin := requestMetaFrom(ctx)
-	txErr := db.WithTx(ctx, a.pool, func(ctx context.Context, q *sqlcgen.Queries) error {
-		if err := q.InsertChatSession(ctx, sqlcgen.InsertChatSessionParams{
-			TokenHash: session.HashToken(token),
-			AccountID: row.ID,
-			Ip:        metaPin.IP,
-			UserAgent: metaPin.UserAgent,
-			ExpiresAt: pgtype.Timestamptz{Time: expiresAt, Valid: true},
-		}); err != nil {
-			return err
-		}
-		return audit.Insert(ctx, q, audit.Event{
-			AccountID: &row.ID,
-			ActorName: ident.normalized,
-			EventType: "chat.login.ok",
-			Summary:   audit.Summary("chat.login.ok", ""),
-			Severity:  audit.SeverityInfo,
-			IP:        metaPin.IP,
-			UserAgent: metaPin.UserAgent,
-			Meta:      map[string]any{"identifier": ident.normalized, "username": row.Username},
-		})
-	})
-	if txErr != nil {
-		return nil, internalError(a.logger, "chat login persist session", txErr)
-	}
-	out := &chatAuthLoginOutput{CacheControl: "no-store"}
-	out.Body.Token = token
-	out.Body.ExpiresAt = expiresAt
-	out.Body.Account = chatAccountDTO{ID: row.ID, Username: row.Username, DisplayName: row.DisplayName}
-	return out, nil
-}
-
 func chatNewToken() (string, error) {
 	buf := make([]byte, chatTokenBytes)
 	if _, err := rand.Read(buf); err != nil {
 		return "", err
 	}
 	return base64.RawURLEncoding.EncodeToString(buf), nil
-}
-
-func (a *api) auditChatLoginFailure(ctx context.Context, accountID *string, identifier, reason string, meta requestMeta) *apierr.Error {
-	err := audit.Insert(ctx, a.queries, audit.Event{
-		AccountID: accountID,
-		ActorName: identifier,
-		EventType: "chat.login.fail",
-		Summary:   audit.Summary("chat.login.fail", reason),
-		Severity:  audit.SeverityWarning,
-		IP:        meta.IP,
-		UserAgent: meta.UserAgent,
-		Meta:      map[string]any{"identifier": identifier, "reason": reason, "client": "chat"},
-	})
-	if err != nil {
-		a.logger.Error("chat: audit login failure failed", "error", err)
-		return apierr.New(http.StatusInternalServerError, apierr.CodeInternal, "登录失败，请稍后重试")
-	}
-	return nil
-}
-
-func (a *api) enforceChatLoginRateLimit(ctx context.Context, identifier string, meta requestMeta) *apierr.Error {
-	count, err := a.queries.CountRecentLoginFailures(ctx, sqlcgen.CountRecentLoginFailuresParams{
-		Identifier: identifier,
-		Ip:         meta.IP,
-	})
-	if err != nil {
-		return internalError(a.logger, "count recent chat login failures", err)
-	}
-	if count < loginFailureLimit {
-		return nil
-	}
-	return apierr.New(http.StatusTooManyRequests, apierr.CodeRateLimited, "登录尝试次数过多，请稍后再试").
-		WithAction("请稍后再试")
 }
 
 func (a *api) chatAuthMe(ctx context.Context, _ *struct{}) (*chatAuthMeOutput, error) {
@@ -740,7 +595,7 @@ func (a *api) chatKeyEnsure(ctx context.Context, _ *struct{}) (*chatKeyEnsureOut
 // credentials are not enabled.
 func (a *api) chatCORSMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !strings.HasPrefix(r.URL.Path, "/api/chat/") {
+		if !strings.HasPrefix(r.URL.Path, "/api/chat/") && !oidcCORSPath(r.URL.Path) {
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -752,4 +607,16 @@ func (a *api) chatCORSMiddleware(next http.Handler) http.Handler {
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+// oidcCORSPath reports whether path is one of the OIDC protocol endpoints the
+// public browser client chat-web calls cross-origin. The response CORS headers
+// (chat origins only) are added the same way as /api/chat/; OPTIONS preflight
+// is answered 204 even when the OIDC provider is not configured.
+func oidcCORSPath(path string) bool {
+	switch path {
+	case "/oauth/token", "/oauth/userinfo", "/oauth/revoke", "/.well-known/openid-configuration":
+		return true
+	}
+	return false
 }

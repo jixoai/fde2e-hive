@@ -22,6 +22,7 @@ import (
 	"github.com/jixoai/fde2e-hive/server/internal/auth"
 	"github.com/jixoai/fde2e-hive/server/internal/db"
 	"github.com/jixoai/fde2e-hive/server/internal/httpapi"
+	serveroidc "github.com/jixoai/fde2e-hive/server/internal/oidc"
 	"github.com/jixoai/fde2e-hive/server/internal/session"
 )
 
@@ -69,6 +70,9 @@ type testEnv struct {
 	server *httptest.Server
 	client *http.Client
 	pool   *pgxpool.Pool
+	// oidc is set by helpers that enable the OIDC provider (chat exchange
+	// tests need provider.Crypto to mint opaque access-token material).
+	oidc *serveroidc.Provider
 }
 
 func newTestEnv(t *testing.T, pool *pgxpool.Pool, mutate func(*httpapi.Config)) *testEnv {
@@ -95,6 +99,7 @@ func newTestEnv(t *testing.T, pool *pgxpool.Pool, mutate func(*httpapi.Config)) 
 		server: server,
 		client: &http.Client{Jar: jar, Timeout: 15 * time.Second},
 		pool:   pool,
+		oidc:   cfg.OIDC,
 	}
 }
 
@@ -134,8 +139,14 @@ func (e *testEnv) do(t *testing.T, method, path, body string, headers map[string
 
 func (e *testEnv) login(t *testing.T, username, password string) httpResult {
 	t.Helper()
+	// Seeded test accounts default to kind=personal (enterprise login mode).
+	return e.loginAs(t, username, password, "enterprise")
+}
+
+func (e *testEnv) loginAs(t *testing.T, username, password, loginType string) httpResult {
+	t.Helper()
 	return e.do(t, http.MethodPost, "/api/auth/login",
-		fmt.Sprintf(`{"identifier":%q,"password":%q}`, username, password),
+		fmt.Sprintf(`{"identifier":%q,"password":%q,"loginType":%q}`, username, password, loginType),
 		map[string]string{"User-Agent": "hive-httpapi-test/1.0"})
 }
 

@@ -109,6 +109,8 @@ export type MeResponse = {
   emails: EmailIdentity[];
 };
 
+export type LoginType = "user" | "enterprise";
+
 export type AuthResult = { account: Account; mustChangePassword: boolean };
 
 export type AdminAccount = Account & {
@@ -1116,7 +1118,7 @@ export const api = {
   registerInviteRegistration: (input: RegisterInviteRegistrationInput) =>
     apiFetch<AuthResult>("/api/auth/register/invite", { method: "POST", body: JSON.stringify(input) }),
 
-  login: (input: { identifier: string; password: string }) =>
+  login: (input: { identifier: string; password: string; loginType: LoginType }) =>
     apiFetch<AuthResult>("/api/auth/login", { method: "POST", body: JSON.stringify(input) }),
 
   emailCodeStart: (email: string) =>

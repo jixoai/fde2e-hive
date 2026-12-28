@@ -257,9 +257,8 @@ func (a *api) authFlowRegisterOpen(ctx context.Context, in *authFlowRegisterOpen
 	meta := requestMetaFrom(ctx)
 
 	var (
-		created      sqlcgen.CreateAccountRow
-		primaryEmail string
-		auditFailed  bool
+		created     sqlcgen.CreateAccountRow
+		auditFailed bool
 	)
 	err = db.WithTx(ctx, a.pool, func(ctx context.Context, q *sqlcgen.Queries) error {
 		exists, err := q.UsernameExists(ctx, username)
@@ -269,11 +268,9 @@ func (a *api) authFlowRegisterOpen(ctx context.Context, in *authFlowRegisterOpen
 		if exists {
 			return errAuthFlowUsernameTaken
 		}
+		// Ordinary users (kind=user) have no mailbox features, so no
+		// account_emails identity is created at registration.
 		created, err = q.CreateAccount(ctx, authFlowCreateAccountParams(username, displayName, passwordHash, "open"))
-		if err != nil {
-			return err
-		}
-		primaryEmail, err = a.insertRegistrationEmail(ctx, q, created.ID, username)
 		if err != nil {
 			return err
 		}
@@ -297,7 +294,7 @@ func (a *api) authFlowRegisterOpen(ctx context.Context, in *authFlowRegisterOpen
 		}
 	}
 
-	return authFlowRegisterResult(created, prepared, a, primaryEmail), nil
+	return authFlowRegisterResult(created, prepared, a), nil
 }
 
 func (a *api) authFlowRegisterInviteRegistration(ctx context.Context, in *authFlowRegisterInviteRegistrationInput) (*authFlowRegisterOutput, error) {
@@ -328,10 +325,9 @@ func (a *api) authFlowRegisterInviteRegistration(ctx context.Context, in *authFl
 	meta := requestMetaFrom(ctx)
 
 	var (
-		created      sqlcgen.CreateAccountRow
-		rejection    string
-		primaryEmail string
-		auditFailed  bool
+		created     sqlcgen.CreateAccountRow
+		rejection   string
+		auditFailed bool
 	)
 	err = db.WithTx(ctx, a.pool, func(ctx context.Context, q *sqlcgen.Queries) error {
 		invite, err := q.GetInviteRegistrationByCodeHashForUpdate(ctx, codeHash)
@@ -385,11 +381,9 @@ func (a *api) authFlowRegisterInviteRegistration(ctx context.Context, in *authFl
 		if exists {
 			return errAuthFlowUsernameTaken
 		}
+		// Ordinary users (kind=user) have no mailbox features, so no
+		// account_emails identity is created at registration.
 		created, err = q.CreateAccount(ctx, authFlowCreateAccountParams(username, displayName, passwordHash, "invite"))
-		if err != nil {
-			return err
-		}
-		primaryEmail, err = a.insertRegistrationEmail(ctx, q, created.ID, username)
 		if err != nil {
 			return err
 		}
@@ -439,7 +433,7 @@ func (a *api) authFlowRegisterInviteRegistration(ctx context.Context, in *authFl
 		return nil, authFlowInviteRegistrationRejectionError()
 	}
 
-	return authFlowRegisterResult(created, prepared, a, primaryEmail), nil
+	return authFlowRegisterResult(created, prepared, a), nil
 }
 
 // ---------------------------------------------------------------------------
@@ -776,7 +770,7 @@ func authFlowCreateAccountParams(username, displayName, passwordHash, createdVia
 	return sqlcgen.CreateAccountParams{
 		Username:                 username,
 		DisplayName:              displayName,
-		Kind:                     "personal",
+		Kind:                     "user",
 		ParentAccountID:          nil,
 		Role:                     "user",
 		MustChangePassword:       false,
@@ -803,9 +797,8 @@ func authFlowAccountFromCreateRow(row sqlcgen.CreateAccountRow) session.Account 
 	}
 }
 
-func authFlowRegisterResult(created sqlcgen.CreateAccountRow, prepared session.PreparedSession, a *api, primaryEmail string) *authFlowRegisterOutput {
+func authFlowRegisterResult(created sqlcgen.CreateAccountRow, prepared session.PreparedSession, a *api) *authFlowRegisterOutput {
 	account := accountDTO(authFlowAccountFromCreateRow(created))
-	account.Email = primaryEmail
 	return &authFlowRegisterOutput{
 		SetCookie: a.sessions.Cookie(prepared.Token, prepared.ExpiresAt),
 		Body: authFlowRegisterResponse{
@@ -813,28 +806,6 @@ func authFlowRegisterResult(created sqlcgen.CreateAccountRow, prepared session.P
 			MustChangePassword: false,
 		},
 	}
-}
-
-// insertRegistrationEmail writes username@<mail-domain> as the new account's
-// primary identity. It is best effort by design: when the address is already
-// reserved (mailbox/alias/another identity) registration still succeeds, and a
-// later mailbox creation can upgrade the identity.
-func (a *api) insertRegistrationEmail(ctx context.Context, q *sqlcgen.Queries, accountID, username string) (string, error) {
-	address := username + "@" + a.mailDomain
-	inserted, err := q.InsertAccountEmailIfFree(ctx, sqlcgen.InsertAccountEmailIfFreeParams{
-		AccountID:  accountID,
-		Address:    address,
-		Source:     "registration",
-		IsPrimary:  true,
-		VerifiedAt: pgtype.Timestamptz{},
-	})
-	if err != nil {
-		return "", err
-	}
-	if inserted == 0 {
-		return "", nil
-	}
-	return address, nil
 }
 
 // authFlowAuditRegister writes a registration-side audit fact through the

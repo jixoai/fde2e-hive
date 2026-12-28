@@ -47,6 +47,13 @@ func newOIDCEnv(t *testing.T, pool *pgxpool.Pool) *oidcEnv {
 
 func newOIDCEnvWith(t *testing.T, pool *pgxpool.Pool, mutate func(*serveroidc.Config)) *oidcEnv {
 	t.Helper()
+	return newOIDCEnvWithHTTP(t, pool, mutate, nil)
+}
+
+// newOIDCEnvWithHTTP additionally lets a test adjust the HTTP config (chat
+// origins, auth secret, ...) before the handler is built.
+func newOIDCEnvWithHTTP(t *testing.T, pool *pgxpool.Pool, mutate func(*serveroidc.Config), mutateHTTP func(*httpapi.Config)) *oidcEnv {
+	t.Helper()
 	keys, err := serveroidc.NewEphemeralKey()
 	if err != nil {
 		t.Fatalf("ephemeral key: %v", err)
@@ -87,6 +94,10 @@ func newOIDCEnvWith(t *testing.T, pool *pgxpool.Pool, mutate func(*serveroidc.Co
 		SessionTTL:        time.Hour,
 		CookieSecure:      false,
 		OIDC:              provider,
+		ChatClientOrigins: []string{"https://chat.fde2e.com", "http://localhost:8090"},
+	}
+	if mutateHTTP != nil {
+		mutateHTTP(&cfg)
 	}
 	unstarted.Config.Handler = httpapi.NewHandler(cfg, pool, logger)
 	unstarted.Start()
@@ -97,7 +108,7 @@ func newOIDCEnvWith(t *testing.T, pool *pgxpool.Pool, mutate func(*serveroidc.Co
 		t.Fatalf("cookie jar: %v", err)
 	}
 	return &oidcEnv{
-		testEnv:  &testEnv{server: unstarted, client: &http.Client{Jar: jar, Timeout: 15 * time.Second}, pool: pool},
+		testEnv:  &testEnv{server: unstarted, client: &http.Client{Jar: jar, Timeout: 15 * time.Second}, pool: pool, oidc: provider},
 		provider: provider,
 		issuer:   issuer,
 		keys:     keys,

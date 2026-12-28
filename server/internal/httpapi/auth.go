@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -20,6 +21,7 @@ type loginInput struct {
 	Body struct {
 		Identifier string `json:"identifier" minLength:"1" maxLength:"254" doc:"用户名或邮箱（大小写不敏感）；邮箱解析到已绑定的账号身份"`
 		Password   string `json:"password" minLength:"1" maxLength:"256" doc:"密码（只在请求体中出现，不写入日志/审计）"`
+		LoginType  string `json:"loginType" enum:"user,enterprise" doc:"登录模式：user=普通用户（kind=user），enterprise=企业账号（kind=personal|sub）；不匹配统一返回 401 防枚举"`
 	}
 }
 
@@ -74,7 +76,7 @@ func registerAuth(humaAPI huma.API, a *api) {
 		Method:      http.MethodPost,
 		Path:        "/api/auth/login",
 		Summary:     "用户名密码登录并建立会话",
-		Description: "校验 argon2id 密码凭证；成功时在同一事务中写入会话与 login.ok 审计，审计写入失败则整体回滚（fail-closed）。",
+		Description: "校验 argon2id 密码凭证与登录模式（loginType=user 仅允许 kind=user；enterprise 仅允许 kind=personal|sub，不匹配统一 401 invalid_credentials）；成功时在同一事务中写入会话与 login.ok 审计，审计写入失败则整体回滚（fail-closed）。",
 		Tags:        []string{"auth"},
 		Errors:      []int{401, 403, 422, 429, 500, 503},
 	}, a.login)
@@ -102,6 +104,11 @@ func registerAuth(humaAPI huma.API, a *api) {
 
 func (a *api) login(ctx context.Context, in *loginInput) (*loginOutput, error) {
 	meta := requestMetaFrom(ctx)
+	loginType := strings.TrimSpace(in.Body.LoginType)
+	if loginType != "user" && loginType != "enterprise" {
+		return nil, authFlowValidationError("请选择登录方式", "body.loginType")
+	}
+	loginMeta := map[string]any{"loginType": loginType}
 	ident, apiErr := parseLoginIdentifier(in.Body.Identifier)
 	if apiErr != nil {
 		return nil, apiErr
@@ -120,7 +127,7 @@ func (a *api) login(ctx context.Context, in *loginInput) (*loginOutput, error) {
 		if verifyErr := a.verifyDummyPassword(ctx, in.Body.Password); errors.Is(verifyErr, errPasswordVerifyBusy) {
 			return nil, passwordVerifyBusyError("登录请求过于频繁，请稍后再试")
 		}
-		if auditErr := a.auditLoginFailure(ctx, nil, ident.normalized, ident.via, "invalid_credentials", meta); auditErr != nil {
+		if auditErr := a.auditLoginFailure(ctx, nil, ident.normalized, ident.via, "invalid_credentials", meta, loginMeta); auditErr != nil {
 			return nil, auditErr
 		}
 		return nil, apierr.New(http.StatusUnauthorized, apierr.CodeInvalidCredentials, "用户名或密码错误")
@@ -138,7 +145,17 @@ func (a *api) login(ctx context.Context, in *loginInput) (*loginOutput, error) {
 		valid = false
 	}
 	if !valid {
-		if auditErr := a.auditLoginFailure(ctx, &row.ID, ident.normalized, ident.via, "invalid_credentials", meta); auditErr != nil {
+		if auditErr := a.auditLoginFailure(ctx, &row.ID, ident.normalized, ident.via, "invalid_credentials", meta, loginMeta); auditErr != nil {
+			return nil, auditErr
+		}
+		return nil, apierr.New(http.StatusUnauthorized, apierr.CodeInvalidCredentials, "用户名或密码错误")
+	}
+
+	// Login mode must match the account class. A mismatch shares the uniform
+	// credential-failure answer (and the password was still verified above, so
+	// kind membership is not observable by timing or status).
+	if !loginTypeAllowsAccountKind(loginType, row.Kind) {
+		if auditErr := a.auditLoginFailure(ctx, &row.ID, ident.normalized, ident.via, "invalid_credentials", meta, loginMeta); auditErr != nil {
 			return nil, auditErr
 		}
 		return nil, apierr.New(http.StatusUnauthorized, apierr.CodeInvalidCredentials, "用户名或密码错误")
@@ -147,14 +164,14 @@ func (a *api) login(ctx context.Context, in *loginInput) (*loginOutput, error) {
 	// Banned accounts share the credential-failure response: with a correct
 	// password the account state must still not be observable to an attacker.
 	if row.Status == "banned" {
-		if auditErr := a.auditLoginFailure(ctx, &row.ID, ident.normalized, ident.via, "banned", meta); auditErr != nil {
+		if auditErr := a.auditLoginFailure(ctx, &row.ID, ident.normalized, ident.via, "banned", meta, loginMeta); auditErr != nil {
 			return nil, auditErr
 		}
 		return nil, apierr.New(http.StatusUnauthorized, apierr.CodeInvalidCredentials, "用户名或密码错误")
 	}
 
 	if row.CredentialExpiresAt.Valid && row.CredentialExpiresAt.Time.Before(time.Now()) {
-		if auditErr := a.auditLoginFailure(ctx, &row.ID, ident.normalized, ident.via, "initial_password_expired", meta); auditErr != nil {
+		if auditErr := a.auditLoginFailure(ctx, &row.ID, ident.normalized, ident.via, "initial_password_expired", meta, loginMeta); auditErr != nil {
 			return nil, auditErr
 		}
 		return nil, apierr.New(http.StatusForbidden, apierr.CodeInitialPasswordExpired,
@@ -185,7 +202,7 @@ func (a *api) login(ctx context.Context, in *loginInput) (*loginOutput, error) {
 		Severity:  audit.SeverityInfo,
 		IP:        meta.IP,
 		UserAgent: meta.UserAgent,
-		Meta:      map[string]any{"identifier": ident.normalized, "via": ident.via, "username": row.Username},
+		Meta:      map[string]any{"identifier": ident.normalized, "via": ident.via, "username": row.Username, "loginType": loginType},
 	}); err != nil {
 		a.logger.Error("audit write failed; refusing to issue a session", "error", err, "account_id", row.ID)
 		return nil, apierr.New(http.StatusInternalServerError, apierr.CodeInternal, "登录失败，请稍后重试").
@@ -207,6 +224,20 @@ func (a *api) login(ctx context.Context, in *loginInput) (*loginOutput, error) {
 			MustChangePassword: account.MustChangePassword,
 		},
 	}, nil
+}
+
+// loginTypeAllowsAccountKind maps the login mode onto the account class:
+// enterprise covers personal/sub accounts (the console's account-management
+// surface); user is the ordinary account kind with no mailbox features.
+func loginTypeAllowsAccountKind(loginType, kind string) bool {
+	switch loginType {
+	case "user":
+		return kind == "user"
+	case "enterprise":
+		return kind == "personal" || kind == "sub"
+	default:
+		return false
+	}
 }
 
 const loginFailureLimit = 10
@@ -323,7 +354,13 @@ func passwordVerifyBusyError(message string) error {
 // auditLoginFailure writes login.fail with the caller's transaction-free
 // handle. A failed audit write turns the login response into a 5xx: the
 // product invariant is "no login happens without an audit fact".
-func (a *api) auditLoginFailure(ctx context.Context, accountID *string, identifier, via, reason string, meta requestMeta) *apierr.Error {
+func (a *api) auditLoginFailure(ctx context.Context, accountID *string, identifier, via, reason string, meta requestMeta, extra ...map[string]any) *apierr.Error {
+	fields := map[string]any{"identifier": identifier, "via": via, "reason": reason}
+	for _, m := range extra {
+		for k, v := range m {
+			fields[k] = v
+		}
+	}
 	err := audit.Insert(ctx, a.queries, audit.Event{
 		AccountID: accountID,
 		ActorName: identifier,
@@ -332,7 +369,7 @@ func (a *api) auditLoginFailure(ctx context.Context, accountID *string, identifi
 		Severity:  audit.SeverityWarning,
 		IP:        meta.IP,
 		UserAgent: meta.UserAgent,
-		Meta:      map[string]any{"identifier": identifier, "via": via, "reason": reason},
+		Meta:      fields,
 	})
 	if err != nil {
 		a.logger.Error("audit write failed for login failure", "error", err, "identifier", identifier)
@@ -376,9 +413,16 @@ func (a *api) me(ctx context.Context, _ *struct{}) (*meOutput, error) {
 		capabilities = capabilityDTOs(rows)
 	}
 
-	emails, primaryEmail, err := a.accountEmailIdentities(ctx, snap.AccountID)
-	if err != nil {
-		return nil, internalError(a.logger, "list account emails", err)
+	// Ordinary users (kind=user) have no mailbox features: never expose an
+	// email identity for them, even if a legacy row exists.
+	emails := make([]EmailIdentityDTO, 0)
+	var primaryEmail *string
+	if snap.Account.Kind != "user" {
+		var err error
+		emails, primaryEmail, err = a.accountEmailIdentities(ctx, snap.AccountID)
+		if err != nil {
+			return nil, internalError(a.logger, "list account emails", err)
+		}
 	}
 	account := accountDTO(snap.Account)
 	if primaryEmail != nil {
