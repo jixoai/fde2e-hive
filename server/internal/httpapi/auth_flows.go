@@ -274,6 +274,9 @@ func (a *api) authFlowRegisterOpen(ctx context.Context, in *authFlowRegisterOpen
 		if err != nil {
 			return err
 		}
+		if err := seedDefaultModuleCapabilities(ctx, q, created.ID); err != nil {
+			return err
+		}
 		if _, err := q.InsertSession(ctx, session.InsertParams(prepared, created.ID, meta.IP, meta.UserAgent)); err != nil {
 			return err
 		}
@@ -385,6 +388,9 @@ func (a *api) authFlowRegisterInviteRegistration(ctx context.Context, in *authFl
 		// account_emails identity is created at registration.
 		created, err = q.CreateAccount(ctx, authFlowCreateAccountParams(username, displayName, passwordHash, "invite"))
 		if err != nil {
+			return err
+		}
+		if err := seedDefaultModuleCapabilities(ctx, q, created.ID); err != nil {
 			return err
 		}
 		if err := q.InsertInviteRegistrationRedemption(ctx, sqlcgen.InsertInviteRegistrationRedemptionParams{

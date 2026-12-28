@@ -254,7 +254,7 @@ func TestTokenAPITemplatesCodesAndScopes(t *testing.T) {
 	suffix := randomSuffix(t)
 	username := "ta" + suffix
 	password := "token api password 123"
-	accountID := seedAccount(t, pool, accountSeed{Username: username, Password: password})
+	accountID := seedAccountWithDefaults(t, pool, accountSeed{Username: username, Password: password})
 
 	// Anonymous access is refused by the fail-closed session gate.
 	if res := env.do(t, http.MethodGet, "/api/token-api/codes", "", nil); res.status != http.StatusUnauthorized {
@@ -448,7 +448,7 @@ func TestTokenAPITemplatesCodesAndScopes(t *testing.T) {
 	other := tokenAPIEnv(t, pool, nil)
 	otherUser := "tb" + suffix
 	otherPass := "token api other 123"
-	seedAccount(t, pool, accountSeed{Username: otherUser, Password: otherPass})
+	seedAccountWithDefaults(t, pool, accountSeed{Username: otherUser, Password: otherPass})
 	loginOK(t, other, otherUser, otherPass)
 	if res := other.do(t, http.MethodGet, "/api/token-api/codes/"+code2ID, "", nil); res.status != http.StatusNotFound {
 		t.Fatalf("cross-account get status = %d, want 404", res.status)
@@ -464,7 +464,7 @@ func TestTokenAPITemplatesCodesAndScopes(t *testing.T) {
 	// Admin all=1 sees both accounts; non-admin all=1 is refused.
 	adminUser := "tadm" + suffix
 	adminPass := "token api admin 123"
-	adminID := seedAccount(t, pool, accountSeed{Username: adminUser, Password: adminPass})
+	adminID := seedAccountWithDefaults(t, pool, accountSeed{Username: adminUser, Password: adminPass})
 	if _, err := pool.Exec(context.Background(), `UPDATE accounts SET role = 'admin' WHERE id = $1::uuid`, adminID); err != nil {
 		t.Fatalf("promote admin: %v", err)
 	}
@@ -552,7 +552,7 @@ func TestTokenAPIWebSocketLifecycleAndUsage(t *testing.T) {
 	suffix := randomSuffix(t)
 	username := "tw" + suffix
 	password := "token api ws password 123"
-	seedAccount(t, pool, accountSeed{Username: username, Password: password})
+	seedAccountWithDefaults(t, pool, accountSeed{Username: username, Password: password})
 	loginOK(t, env, username, password)
 
 	tpl := tokenAPICreateTemplate(t, env, "WS 模板")
@@ -811,7 +811,7 @@ func TestTokenAPIUsageSubscriptionPush(t *testing.T) {
 	suffix := randomSuffix(t)
 	username := "ts" + suffix
 	password := "token api push password 123"
-	seedAccount(t, pool, accountSeed{Username: username, Password: password})
+	seedAccountWithDefaults(t, pool, accountSeed{Username: username, Password: password})
 	loginOK(t, env, username, password)
 
 	tpl := tokenAPICreateTemplate(t, env, "推送模板")
@@ -901,7 +901,7 @@ func TestTokenAPIUsageNotConfigured(t *testing.T) {
 	suffix := randomSuffix(t)
 	username := "tm" + suffix
 	password := "token api magpie 123"
-	seedAccount(t, pool, accountSeed{Username: username, Password: password})
+	seedAccountWithDefaults(t, pool, accountSeed{Username: username, Password: password})
 	loginOK(t, env, username, password)
 	res := env.do(t, http.MethodPost, "/api/token-api/magpie/usage", `{"apiKey":"sk-x"}`, nil)
 	if res.status != http.StatusServiceUnavailable {
@@ -920,7 +920,7 @@ func TestTokenAPIAccountBanClosesWebSockets(t *testing.T) {
 	suffix := randomSuffix(t)
 	username := "tb" + suffix
 	password := "token api ban password 123"
-	accountID := seedAccount(t, pool, accountSeed{Username: username, Password: password})
+	accountID := seedAccountWithDefaults(t, pool, accountSeed{Username: username, Password: password})
 	loginOK(t, env, username, password)
 
 	tpl := tokenAPICreateTemplate(t, env, "封禁模板")
@@ -975,7 +975,7 @@ func TestTokenAPIUpdateTemplateRejectsMissingBoundParams(t *testing.T) {
 	suffix := randomSuffix(t)
 	username := "tu" + suffix
 	password := "token api update password 123"
-	seedAccount(t, pool, accountSeed{Username: username, Password: password})
+	seedAccountWithDefaults(t, pool, accountSeed{Username: username, Password: password})
 	loginOK(t, env, username, password)
 
 	tpl := tokenAPICreateTemplate(t, env, "更新模板")
@@ -1011,7 +1011,7 @@ func TestTokenAPITemplateAcceptsServiceDirectRoute(t *testing.T) {
 	suffix := randomSuffix(t)
 	username := "sd" + suffix
 	password := "token api service direct 123"
-	seedAccount(t, pool, accountSeed{Username: username, Password: password})
+	seedAccountWithDefaults(t, pool, accountSeed{Username: username, Password: password})
 	loginOK(t, env, username, password)
 
 	body := `{"listen":"127.0.0.1:18899","apiKey":"sk-test","routes":[{"id":"fde2e-ip-direct","server":"154.81.12.236:28444","serverName":"fde2e.aiweb.xin","kind":"direct","enabled":true},{"id":"fde2e-service-direct","server":"fde2e.aiweb.xin:443","serverName":"fde2e.aiweb.xin","kind":"service","enabled":true}]}`
@@ -1047,7 +1047,7 @@ func TestTokenAPISplitTemplateClientServerIsolationAndUsage(t *testing.T) {
 	suffix := randomSuffix(t)
 	username := "sp" + suffix
 	password := "token api split password 123"
-	seedAccount(t, pool, accountSeed{Username: username, Password: password})
+	seedAccountWithDefaults(t, pool, accountSeed{Username: username, Password: password})
 	loginOK(t, env, username, password)
 
 	body := `{
@@ -1124,7 +1124,7 @@ func TestTokenAPITemplateSplitValidation(t *testing.T) {
 	suffix := randomSuffix(t)
 	username := "sv" + suffix
 	password := "token api split validation 123"
-	seedAccount(t, pool, accountSeed{Username: username, Password: password})
+	seedAccountWithDefaults(t, pool, accountSeed{Username: username, Password: password})
 	loginOK(t, env, username, password)
 
 	badBodies := []string{
@@ -1159,7 +1159,7 @@ func TestTokenAPISplitTemplateWithoutWebKeyUsesGatewayUsage(t *testing.T) {
 	suffix := randomSuffix(t)
 	username := "gw" + suffix
 	password := "token api gateway usage 123"
-	seedAccount(t, pool, accountSeed{Username: username, Password: password})
+	seedAccountWithDefaults(t, pool, accountSeed{Username: username, Password: password})
 	loginOK(t, env, username, password)
 
 	body := `{
@@ -1224,7 +1224,7 @@ func TestTokenAPILegacyFlatTemplateInfersGatewayOrigin(t *testing.T) {
 	suffix := randomSuffix(t)
 	username := "lg" + suffix
 	password := "token api legacy gateway 123"
-	seedAccount(t, pool, accountSeed{Username: username, Password: password})
+	seedAccountWithDefaults(t, pool, accountSeed{Username: username, Password: password})
 	loginOK(t, env, username, password)
 
 	authority := strings.TrimPrefix(magpieSrv.URL, "http://")

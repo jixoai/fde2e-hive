@@ -86,7 +86,7 @@ func TestDiveAuthAndScopes(t *testing.T) {
 	suffix := randomSuffix(t)
 	username := "dv" + suffix
 	password := "dive auth password 123"
-	seedAccount(t, pool, accountSeed{Username: username, Password: password})
+	seedAccountWithDefaults(t, pool, accountSeed{Username: username, Password: password})
 
 	// Anonymous requests are refused by the fail-closed session gate.
 	for _, tc := range []struct{ method, path, body string }{
@@ -129,7 +129,7 @@ func TestDiveProfileDeviceSyncLifecycle(t *testing.T) {
 	suffix := randomSuffix(t)
 	username := "dl" + suffix
 	password := "dive lifecycle password 123"
-	accountID := seedAccount(t, pool, accountSeed{Username: username, Password: password})
+	accountID := seedAccountWithDefaults(t, pool, accountSeed{Username: username, Password: password})
 	loginOK(t, env, username, password)
 	writeToken := diveToken(t, env, "dive:read", "dive:write")
 
@@ -298,7 +298,7 @@ func TestDiveProfileDeviceSyncLifecycle(t *testing.T) {
 	otherEnv := diveEnv(t, pool)
 	otherUser := "do" + suffix
 	otherPass := "dive other password 123"
-	seedAccount(t, pool, accountSeed{Username: otherUser, Password: otherPass})
+	seedAccountWithDefaults(t, pool, accountSeed{Username: otherUser, Password: otherPass})
 	loginOK(t, otherEnv, otherUser, otherPass)
 	otherToken := diveToken(t, otherEnv, "dive:read", "dive:write")
 	if res := doBearer(t, otherEnv, http.MethodGet, "/api/dive/profiles/"+profileID, "", otherToken); res.status != http.StatusNotFound {
@@ -347,7 +347,7 @@ func TestDiveLongPollDeliversChange(t *testing.T) {
 	suffix := randomSuffix(t)
 	username := "dp" + suffix
 	password := "dive poll password 123"
-	seedAccount(t, pool, accountSeed{Username: username, Password: password})
+	seedAccountWithDefaults(t, pool, accountSeed{Username: username, Password: password})
 	loginOK(t, env, username, password)
 	token := diveToken(t, env, "dive:read", "dive:write")
 	device := "poll-" + suffix
@@ -443,7 +443,7 @@ func TestDiveDeviceSecretIsolation(t *testing.T) {
 	suffix := randomSuffix(t)
 	username := "ds" + suffix
 	password := "dive isolation password 123"
-	accountID := seedAccount(t, pool, accountSeed{Username: username, Password: password})
+	accountID := seedAccountWithDefaults(t, pool, accountSeed{Username: username, Password: password})
 	loginOK(t, env, username, password)
 	rwToken := diveToken(t, env, "dive:read", "dive:write")
 
@@ -639,7 +639,7 @@ func TestDiveWriteOnlySaveProfileMasksSecrets(t *testing.T) {
 	suffix := randomSuffix(t)
 	username := "dw" + suffix
 	password := "dive writeonly password 123"
-	seedAccount(t, pool, accountSeed{Username: username, Password: password})
+	seedAccountWithDefaults(t, pool, accountSeed{Username: username, Password: password})
 	loginOK(t, env, username, password)
 	writeToken := diveToken(t, env, "dive:write")
 	rwToken := diveToken(t, env, "dive:read", "dive:write")
@@ -750,7 +750,7 @@ func TestDiveRegisterDeviceMultibyteTruncation(t *testing.T) {
 	suffix := randomSuffix(t)
 	username := "dm" + suffix
 	password := "dive multibyte password 123"
-	seedAccount(t, pool, accountSeed{Username: username, Password: password})
+	seedAccountWithDefaults(t, pool, accountSeed{Username: username, Password: password})
 	loginOK(t, env, username, password)
 	token := diveToken(t, env, "dive:read", "dive:write")
 
@@ -808,7 +808,7 @@ func TestDiveAPIKeysLifecycle(t *testing.T) {
 	suffix := randomSuffix(t)
 	username := "dk" + suffix
 	password := "dive keys lifecycle pass 123"
-	seedAccount(t, pool, accountSeed{Username: username, Password: password})
+	seedAccountWithDefaults(t, pool, accountSeed{Username: username, Password: password})
 	loginOK(t, env, username, password)
 	rwToken := diveToken(t, env, "dive:read", "dive:write")
 

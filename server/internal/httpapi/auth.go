@@ -14,6 +14,7 @@ import (
 	"github.com/jixoai/fde2e-hive/server/internal/audit"
 	"github.com/jixoai/fde2e-hive/server/internal/auth"
 	"github.com/jixoai/fde2e-hive/server/internal/db/sqlcgen"
+	"github.com/jixoai/fde2e-hive/server/internal/humanize"
 	"github.com/jixoai/fde2e-hive/server/internal/session"
 )
 
@@ -411,6 +412,7 @@ func (a *api) me(ctx context.Context, _ *struct{}) (*meOutput, error) {
 			return nil, internalError(a.logger, "list effective capabilities", rowsErr)
 		}
 		capabilities = capabilityDTOs(rows)
+		capabilities = a.appendSMSGroupCapabilities(ctx, snap.AccountID, capabilities)
 	}
 
 	// Ordinary users (kind=user) have no mailbox features: never expose an
@@ -511,4 +513,72 @@ func (a *api) logout(ctx context.Context, _ *struct{}) (*logoutOutput, error) {
 		a.oidc.NotifyBackchannelLogout(snap.AccountID, snap.SessionID)
 	}
 	return out, nil
+}
+
+// appendSMSGroupCapabilities derives sms:* capability entries from SMS group
+// membership so the navigation and capability gates follow group authorization
+// without writing synthetic capability_grants rows. Existing stored grants win.
+func (a *api) appendSMSGroupCapabilities(ctx context.Context, accountID string, capabilities []CapabilityDTO) []CapabilityDTO {
+	if a.sms == nil {
+		return capabilities
+	}
+	roles, err := a.sms.MemberRoles(ctx, accountID)
+	if err != nil || len(roles) == 0 {
+		if err != nil {
+			a.logger.Warn("sms: derive group capabilities failed", "error", err)
+		}
+		return capabilities
+	}
+	held := make(map[string]bool, len(capabilities))
+	for _, cap := range capabilities {
+		held[cap.Slug] = true
+	}
+	maxRank := 0
+	for _, role := range roles {
+		if rank := smsRoleRank(role); rank > maxRank {
+			maxRank = rank
+		}
+	}
+	type derivedCap struct {
+		slug, name, description string
+		rank                    int
+	}
+	derived := []derivedCap{
+		{smsCapRead, "查看短信", "查看所属短信分组（频道）的通道、签名、模板、发送记录与用量", 1},
+		{smsCapSend, "发送短信", "通过已审核模板向号码发送短信（按分组授权）", 2},
+		{smsCapWrite, "编辑短信模板", "新建/修改/停用短信模板与签名（分组内）", 3},
+	}
+	for _, item := range derived {
+		if maxRank < item.rank || held[item.slug] {
+			continue
+		}
+		capabilities = append(capabilities, CapabilityDTO{
+			Capability:  item.slug,
+			Slug:        item.slug,
+			Name:        item.name,
+			Description: item.description,
+			Group:       "sms",
+			Source:      "group",
+			SourceLabel: humanize.CapabilitySourceLabel("group"),
+			Technical: CapabilityTechnical{
+				Slug:   item.slug,
+				Group:  "sms",
+				Source: "group",
+			},
+		})
+	}
+	return capabilities
+}
+
+func smsRoleRank(role string) int {
+	switch role {
+	case "manager":
+		return 3
+	case "operator":
+		return 2
+	case "viewer":
+		return 1
+	default:
+		return 0
+	}
 }

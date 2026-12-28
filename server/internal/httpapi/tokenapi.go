@@ -1308,6 +1308,9 @@ func (a *api) tokenAPIRequireScope(ctx context.Context, scope string) (session.S
 	if apiErr := requireScope(ctx, scope); apiErr != nil {
 		return session.Snapshot{}, apiErr
 	}
+	if apiErr := a.requireModuleCapability(ctx, snap, tokenAPICapabilityForScope(scope)); apiErr != nil {
+		return session.Snapshot{}, apiErr
+	}
 	return snap, nil
 }
 

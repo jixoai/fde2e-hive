@@ -89,3 +89,17 @@ meta 含 method/path/scope/issuedVia），发信另有 `mail.webmail.send`；读
 > 默认 scope 提醒：`POST /api/tokens` 显式传 `scopes` 才按最小权限签发；省略时仍按既有契约
 > 发全量白名单（现在包含 `mail:send`）。Web UI 与 `hive tokens create` 都应显式选择 scope；
 > 脚本直接调用 API 时不要省略，否则令牌会同时获得发信权。
+
+## 短信服务的 token 授权矩阵
+
+短信服务（`/api/sms/*`）在分组成员角色（viewer/operator/manager）与 `sms:*` 能力之外，对机器
+凭据要求显式 scope；浏览器会话仍以能力/分组为准。
+
+| 操作 | HTTP | token scope | 说明 |
+|---|---|---|---|
+| groups list/get、members list、channels list/get、signatures list、templates list/get、messages list/get、usage | GET | `sms:read` | 只读；仅返回可访问分组 |
+| `POST /api/sms/send`、`POST /api/sms/messages/{id}/sync` | POST | `sms:send` | 发送/同步（分组 operator+ 或 sms:send+） |
+| groups/members/channels/signatures/templates 写操作、`POST /api/sms/channels/{id}/test` | POST/PUT/PATCH/DELETE | `sms:write` | 管理面（分组 manager/sms:admin 或 sms:write+） |
+
+访问默认范围由 `sms_group_members` 决定；`/api/auth/me` 为分组成员派生 `sms:read|send|write`
+（source=group）。审计只记事实行，号码/正文/模板参数/通道密钥永不进审计。

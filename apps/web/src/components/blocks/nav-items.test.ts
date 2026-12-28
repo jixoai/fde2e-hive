@@ -1,9 +1,9 @@
-// FDE2E Hive web —— 导航分组可见性单测（应用组 + 能力门，hive-app-integrations）
+// FDE2E Hive web —— 导航分组可见性单测（能力门，fix-hive-nav-capability-gating）
 //
-// 锁定三件事：
-// ① 分组顺序＝总览 → 接入 → **应用** → 账户 → 管理（应用组落在接入之后、账户之前）；
-// ② `item.capability` 的可见性＝`isAdmin || can(capability)`；未提供 `can` 时保守隐藏
-//    （除 admin）——导航不得承诺页面可达；
+// 锁定：
+// ① 分组顺序＝总览 → 接入 → 应用 → 业务 → 账户 → 管理；
+// ② 未挂能力的条目（总览/账户）恒可见；挂了能力的模块（隧道/WebRTC/Dive/模型管理/
+//    Token API/短信服务/错误监控/技能库/联系线索/邮件）必须 isAdmin || can(capability)；
 // ③ 组标签只随「有可见条目」出现（空组整组消失），以及子路径面包屑回退到父项。
 import { describe, expect, it } from "vitest";
 
@@ -17,95 +17,100 @@ function itemTitles(groups: NavGroup[], label: string): string[] {
   return groups.find((group) => group.label === label)?.items.map((item) => item.title) ?? [];
 }
 
-describe("visibleNavGroups：应用能力可见性", () => {
-  it("admin 直通：无任何能力也是完整分组（应用组在接入之后、业务组在应用之后）", () => {
+describe("visibleNavGroups：能力可见性", () => {
+  it("admin 直通：无任何能力也是完整分组", () => {
     const groups = visibleNavGroups({ isAdmin: true, isSub: false });
 
     expect(groupLabels(groups)).toEqual(["总览", "接入", "应用", "业务", "账户", "管理"]);
+    expect(itemTitles(groups, "接入")).toEqual(["隧道", "WebRTC"]);
     expect(itemTitles(groups, "应用")).toEqual([
       "错误监控",
       "技能库",
       "Dive 远程配置",
       "模型管理",
       "Token API",
+      "短信服务",
       "Chat 应用",
       "Magpie 服务",
     ]);
     expect(itemTitles(groups, "业务")).toEqual(["联系线索"]);
   });
 
-  it("业务组按 contact:read 可见：非 admin 被授予能力后也能看到入口", () => {
+  it("非 admin 无能力：所有能力门条目隐藏，接入/应用/业务组整组消失，仅剩总览与账户", () => {
+    const groups = visibleNavGroups({ isAdmin: false, isSub: false, can: () => false });
+
+    expect(groupLabels(groups)).toEqual(["总览", "账户"]);
+    expect(groups.flatMap((group) => group.items.map((item) => item.url))).toEqual([
+      "/",
+      "/account",
+      "/account/authorized-apps",
+      "/subaccounts",
+    ]);
+  });
+
+  it("未提供 can 时保守隐藏能力门条目（除 admin）", () => {
+    const anonymous = visibleNavGroups({ isAdmin: false, isSub: false });
+
+    expect(groupLabels(anonymous)).toEqual(["总览", "账户"]);
+    expect(groupLabels(visibleNavGroups({ isAdmin: true, isSub: false }))).toContain("应用");
+  });
+
+  it("接入组按 tunnels:read / webrtc:read 分别可见", () => {
+    const tunnels = visibleNavGroups({ isAdmin: false, isSub: false, can: (need) => need === "tunnels:read" });
+    expect(itemTitles(tunnels, "接入")).toEqual(["隧道"]);
+
+    const webrtc = visibleNavGroups({ isAdmin: false, isSub: false, can: (need) => need === "webrtc:read" });
+    expect(itemTitles(webrtc, "接入")).toEqual(["WebRTC"]);
+  });
+
+  it("应用组按各自能力门可见（bugtracker:read / skills:read / dive:read / models:read / tokenapi:read / sms:read）", () => {
+    const onlyBug = visibleNavGroups({ isAdmin: false, isSub: false, can: (need) => need === "bugtracker:read" });
+    expect(itemTitles(onlyBug, "应用")).toEqual(["错误监控"]);
+
+    const all = visibleNavGroups({
+      isAdmin: false,
+      isSub: false,
+      can: (need) =>
+        ["skills:read", "dive:read", "models:read", "tokenapi:read", "sms:read"].includes(need),
+    });
+    expect(itemTitles(all, "应用")).toEqual([
+      "技能库",
+      "Dive 远程配置",
+      "模型管理",
+      "Token API",
+      "短信服务",
+    ]);
+  });
+
+  it("业务组按 contact:read 可见；管理组仍仅 admin", () => {
     const groups = visibleNavGroups({
       isAdmin: false,
       isSub: false,
       can: (need) => need === "contact:read",
     });
-
     expect(itemTitles(groups, "业务")).toEqual(["联系线索"]);
-    expect(
-      groups.flatMap((group) => group.items.map((item) => item.url)),
-    ).toContain("/contact");
-  });
-
-  it("没有 contact:read 时业务组整组消失（管理组仍仅 admin）", () => {
-    const groups = visibleNavGroups({ isAdmin: false, isSub: false, can: () => false });
-
-    expect(groupLabels(groups)).not.toContain("业务");
     expect(groupLabels(groups)).not.toContain("管理");
   });
 
-  it("非 admin 具备 bugtracker:read：只看到错误监控与公开的 Dive 入口", () => {
-    const groups = visibleNavGroups({
-      isAdmin: false,
-      isSub: false,
-      can: (need) => need === "bugtracker:read",
-    });
-
-    expect(itemTitles(groups, "应用")).toEqual(["错误监控", "Dive 远程配置", "模型管理", "Token API"]);
-    expect(groupLabels(groups)).not.toContain("管理");
-  });
-
-  it("非 admin 两项应用能力齐备：错误监控与技能库都可见", () => {
-    const groups = visibleNavGroups({ isAdmin: false, isSub: false, can: () => true });
-
-    expect(itemTitles(groups, "应用")).toEqual(["错误监控", "技能库", "Dive 远程配置", "模型管理", "Token API"]);
-  });
-
-  it("非 admin 无能力：能力门应用隐藏，公开的 Dive 入口仍在", () => {
-    const groups = visibleNavGroups({ isAdmin: false, isSub: false, can: () => false });
-
-    expect(itemTitles(groups, "应用")).toEqual(["Dive 远程配置", "模型管理", "Token API"]);
-    expect(groups.flatMap((group) => group.items.map((item) => item.url))).not.toContain(
-      "/apps/bugsink",
-    );
-  });
-
-  it("未提供 can 时保守隐藏能力门应用（除 admin）", () => {
-    const anonymousCapabilities = visibleNavGroups({ isAdmin: false, isSub: false });
-
-    expect(itemTitles(anonymousCapabilities, "应用")).toEqual(["Dive 远程配置", "模型管理", "Token API"]);
-    expect(groupLabels(visibleNavGroups({ isAdmin: true, isSub: false }))).toContain("应用");
-  });
-
-  it("子账号同样按能力可见（hideForSub 不影响应用条目）", () => {
+  it("子账号同样按能力可见（hideForSub 只影响子账号条目）", () => {
     const groups = visibleNavGroups({
       isAdmin: false,
       isSub: true,
-      can: (need) => need === "skills:read",
+      can: (need) => need === "skills:read" || need === "sms:read",
     });
-
-    expect(itemTitles(groups, "应用")).toEqual(["技能库", "Dive 远程配置", "模型管理", "Token API"]);
+    expect(itemTitles(groups, "应用")).toEqual(["技能库", "短信服务"]);
     expect(itemTitles(groups, "账户")).not.toContain("子账号");
   });
 });
 
 describe("ROUTE_META：应用路由的标题与分组", () => {
-  it("/apps/bugsink、/apps/skills、/apps/dive 与 /apps/token-api 落在「应用」组", () => {
+  it("/apps/bugsink、/apps/skills、/apps/dive、/apps/models、/apps/token-api、/sms 落在「应用」组", () => {
     expect(ROUTE_META["/apps/bugsink"]).toEqual({ title: "错误监控", group: "应用" });
     expect(ROUTE_META["/apps/skills"]).toEqual({ title: "技能库", group: "应用" });
     expect(ROUTE_META["/apps/dive"]).toEqual({ title: "Dive 远程配置", group: "应用" });
     expect(ROUTE_META["/apps/models"]).toEqual({ title: "模型管理", group: "应用" });
     expect(ROUTE_META["/apps/token-api"]).toEqual({ title: "Token API", group: "应用" });
+    expect(ROUTE_META["/sms"]).toEqual({ title: "短信服务", group: "应用" });
   });
 
   it("/contact 落在「业务」组，面包屑与命令面板同源", () => {

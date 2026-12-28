@@ -260,6 +260,38 @@ func seedCapabilityDefinition(t *testing.T, pool *pgxpool.Pool, slug, name, grou
 	})
 }
 
+// defaultModuleCapabilities mirrors migration 0034's backfill of the
+// self-service module capabilities for pre-existing accounts.
+var defaultModuleCapabilities = []string{
+	"tunnels:read", "tunnels:write", "tunnels:release",
+	"webrtc:read", "webrtc:issue",
+	"dive:read", "dive:write",
+	"models:read", "models:write",
+	"tokenapi:read", "tokenapi:write", "tokenapi:reveal",
+}
+
+// grantDefaultModuleCapabilities grants the 0034 backfill set to one account.
+func grantDefaultModuleCapabilities(t *testing.T, pool *pgxpool.Pool, accountID string) {
+	t.Helper()
+	for _, slug := range defaultModuleCapabilities {
+		if _, err := pool.Exec(context.Background(), `
+			INSERT INTO capability_grants (account_id, capability_slug, source)
+			VALUES ($1::uuid, $2, 'plan')
+			ON CONFLICT (account_id, capability_slug) DO NOTHING`, accountID, slug); err != nil {
+			t.Fatalf("grant default capability %s: %v", slug, err)
+		}
+	}
+}
+
+// seedAccountWithDefaults seeds an account with the 0034 module capabilities so
+// module API tests exercise the ordinary pre-upgrade account path.
+func seedAccountWithDefaults(t *testing.T, pool *pgxpool.Pool, seed accountSeed) string {
+	t.Helper()
+	id := seedAccount(t, pool, seed)
+	grantDefaultModuleCapabilities(t, pool, id)
+	return id
+}
+
 func grantCapability(t *testing.T, pool *pgxpool.Pool, accountID, slug string, expires *time.Time) {
 	t.Helper()
 	var expiresAny any

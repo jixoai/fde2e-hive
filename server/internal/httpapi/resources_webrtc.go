@@ -102,10 +102,7 @@ func (r *resourcesAPI) webrtcIce(ctx context.Context, in *webrtcIceInput) (out *
 			err = huma.ErrorWithHeaders(err, http.Header{"Cache-Control": {"no-store"}})
 		}
 	}()
-	if err := requireScope(ctx, "turn:read"); err != nil {
-		return nil, err
-	}
-	snap, sessionErr := requireSession(ctx)
+	snap, sessionErr := r.requireWebrtcCapability(ctx, capWebrtcRead)
 	if sessionErr != nil {
 		return nil, sessionErr
 	}
@@ -261,10 +258,7 @@ func (r *resourcesAPI) webrtcIce(ctx context.Context, in *webrtcIceInput) (out *
 // within its reconciliation interval; the next /ice call mints a fresh
 // username (the revoked row stays for audit).
 func (r *resourcesAPI) webrtcRevokeCredentials(ctx context.Context, _ *struct{}) (*webrtcRevokeOutput, error) {
-	if err := requireScope(ctx, "turn:read"); err != nil {
-		return nil, err
-	}
-	snap, sessionErr := requireSession(ctx)
+	snap, sessionErr := r.requireWebrtcCapability(ctx, capWebrtcRead)
 	if sessionErr != nil {
 		return nil, sessionErr
 	}
@@ -311,10 +305,7 @@ func (r *resourcesAPI) webrtcRevokeCredentials(ctx context.Context, _ *struct{})
 }
 
 func (r *resourcesAPI) webrtcUsage(ctx context.Context, _ *struct{}) (*webrtcUsageOutput, error) {
-	if err := requireScope(ctx, "turn:read"); err != nil {
-		return nil, err
-	}
-	snap, sessionErr := requireSession(ctx)
+	snap, sessionErr := r.requireWebrtcCapability(ctx, capWebrtcRead)
 	if sessionErr != nil {
 		return nil, sessionErr
 	}

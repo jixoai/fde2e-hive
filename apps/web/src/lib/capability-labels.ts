@@ -46,6 +46,12 @@ const CAPABILITY_LABELS: Record<string, string> = {
   "contact:read": "查看联系线索",
   "contact:write": "跟进联系线索",
   "contact:manage": "管理联系订阅",
+  // 短信服务（migration 0033）
+  "sms:read": "查看短信",
+  "sms:send": "发送短信",
+  "sms:write": "编辑短信模板",
+  "sms:admin": "管理短信频道",
+  // 导航能力（migration 0034：Dive / 模型管理 / Token API）
   // 功能能力（当前控制台与演示数据在用的 slug）
   "chat.basic": "基础对话",
   "files.read": "读取文件",

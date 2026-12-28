@@ -113,6 +113,9 @@ const MagpieManagePage = lazy(() =>
     default: module.MagpieManagePage,
   })),
 );
+const SmsPage = lazy(() =>
+  import("@/routes/sms-page").then((module) => ({ default: module.SmsPage })),
+);
 
 function SuspensePage({ children }: { children: React.ReactNode }) {
   return <Suspense fallback={<FullPageLoading chrome={false} />}>{children}</Suspense>;
@@ -138,15 +141,35 @@ export const router = createBrowserRouter([
     ),
     children: [
       { index: true, element: <DashboardPage /> },
-      { path: "tunnels", element: <SuspensePage><TunnelsPage /></SuspensePage> },
-      { path: "webrtc", element: <SuspensePage><WebrtcPage /></SuspensePage> },
+      { path: "tunnels", element: (<SuspensePage><CapabilityGate need="tunnels:read" pendingFallback={<FullPageLoading chrome={false} />} fallback={<CapabilityDenied need="tunnels:read" title="无法查看隧道" description="查看隧道需要「查看隧道」能力；请联系管理员为你的账号开通。" />}><TunnelsPage /></CapabilityGate></SuspensePage>) },
+      { path: "webrtc", element: (<SuspensePage><CapabilityGate need="webrtc:read" pendingFallback={<FullPageLoading chrome={false} />} fallback={<CapabilityDenied need="webrtc:read" title="无法查看 WebRTC" description="查看 WebRTC 需要「查看音视频」能力；请联系管理员为你的账号开通。" />}><WebrtcPage /></CapabilityGate></SuspensePage>) },
       /* 应用组：能力可见性在导航层（admin 直通 / can(capability)），页面内另有 CapabilityGate
          兜底直接 URL 访问；`*` 通配交容器内部分工子路由，router 路径不再细分。 */
       { path: "apps/bugsink/*", element: <SuspensePage><BugsinkApp /></SuspensePage> },
       { path: "apps/skills/*", element: <SuspensePage><SkillsApp /></SuspensePage> },
-      { path: "apps/dive/*", element: <SuspensePage><DiveApp /></SuspensePage> },
-      { path: "apps/models/*", element: <SuspensePage><ModelsApp /></SuspensePage> },
-      { path: "apps/token-api/*", element: <SuspensePage><TokenApiApp /></SuspensePage> },
+      { path: "apps/dive/*", element: (<SuspensePage><CapabilityGate need="dive:read" pendingFallback={<FullPageLoading chrome={false} />} fallback={<CapabilityDenied need="dive:read" title="无法查看 Dive 远程配置" description="查看 Dive 远程配置需要「查看 Dive 配置」能力；请联系管理员为你的账号开通。" />}><DiveApp /></CapabilityGate></SuspensePage>) },
+      { path: "apps/models/*", element: (<SuspensePage><CapabilityGate need="models:read" pendingFallback={<FullPageLoading chrome={false} />} fallback={<CapabilityDenied need="models:read" title="无法查看模型管理" description="查看模型管理需要「查看模型配置」能力；请联系管理员为你的账号开通。" />}><ModelsApp /></CapabilityGate></SuspensePage>) },
+      { path: "apps/token-api/*", element: (<SuspensePage><CapabilityGate need="tokenapi:read" pendingFallback={<FullPageLoading chrome={false} />} fallback={<CapabilityDenied need="tokenapi:read" title="无法查看 Token API" description="查看 Token API 需要「查看 Token API」能力；请联系管理员为你的账号开通。" />}><TokenApiApp /></CapabilityGate></SuspensePage>) },
+      {
+        path: "sms",
+        element: (
+          <SuspensePage>
+            <CapabilityGate
+              need="sms:read"
+              pendingFallback={<FullPageLoading chrome={false} />}
+              fallback={
+                <CapabilityDenied
+                  need="sms:read"
+                  title="无法查看短信服务"
+                  description="查看短信服务需要「查看短信」能力，或被加入某个短信分组；请联系管理员授权。"
+                />
+              }
+            >
+              <SmsPage />
+            </CapabilityGate>
+          </SuspensePage>
+        ),
+      },
       { path: "apps/chat/*", element: <AdminOnly><SuspensePage><ChatApp /></SuspensePage></AdminOnly> },
       {
         path: "apps/magpie/*",

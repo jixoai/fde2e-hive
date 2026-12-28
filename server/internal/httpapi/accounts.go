@@ -363,6 +363,9 @@ func (a *api) adminCreateAccount(ctx context.Context, in *adminCreateAccountInpu
 		if err != nil {
 			return err
 		}
+		if err := seedDefaultModuleCapabilities(ctx, q, created.ID); err != nil {
+			return err
+		}
 		if err := a.auditAccountEvent(ctx, q, snap.Account.Username, "register.internal", created.ID, audit.SeverityInfo,
 			map[string]any{"username": username, "operatorId": snap.AccountID, "kind": kind}); err != nil {
 			return err

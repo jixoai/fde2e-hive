@@ -434,12 +434,15 @@ func registerModels(humaAPI huma.API, a *api) {
 // helpers: auth / validation / secrets
 // ---------------------------------------------------------------------------
 
-func modelsRequireScope(ctx context.Context, scope string) (session.Snapshot, *apierr.Error) {
+func (a *api) modelsRequireScope(ctx context.Context, scope string) (session.Snapshot, *apierr.Error) {
 	s, e := requireSession(ctx)
 	if e != nil {
 		return session.Snapshot{}, e
 	}
 	if e := requireScope(ctx, scope); e != nil {
+		return session.Snapshot{}, e
+	}
+	if e := a.requireModuleCapability(ctx, s, modelsCapabilityForScope(scope)); e != nil {
 		return session.Snapshot{}, e
 	}
 	return s, nil
@@ -929,7 +932,7 @@ ORDER BY created_at DESC, id DESC`, snap.AccountID, deviceID)
 // ---------------------------------------------------------------------------
 
 func (a *api) modelsListProfiles(ctx context.Context, in *modelsProfilesListInput) (*modelsProfilesListOutput, error) {
-	snap, apiErr := modelsRequireScope(ctx, modelsScopeRead)
+	snap, apiErr := a.modelsRequireScope(ctx, modelsScopeRead)
 	if apiErr != nil {
 		return nil, apiErr
 	}
@@ -985,7 +988,7 @@ ORDER BY created_at DESC, id DESC`, snap.AccountID)
 }
 
 func (a *api) modelsCreateProfile(ctx context.Context, in *modelsCreateProfileInput) (*modelsProfileOutput, error) {
-	snap, apiErr := modelsRequireScope(ctx, modelsScopeWrite)
+	snap, apiErr := a.modelsRequireScope(ctx, modelsScopeWrite)
 	if apiErr != nil {
 		return nil, apiErr
 	}
@@ -1046,7 +1049,7 @@ RETURNING created_at, updated_at`, id, snap.AccountID, name, desc, configJSON, s
 }
 
 func (a *api) modelsGetProfile(ctx context.Context, in *modelsProfileIDInput) (*modelsProfileOutput, error) {
-	snap, apiErr := modelsRequireScope(ctx, modelsScopeRead)
+	snap, apiErr := a.modelsRequireScope(ctx, modelsScopeRead)
 	if apiErr != nil {
 		return nil, apiErr
 	}
@@ -1077,7 +1080,7 @@ func (a *api) modelsGetProfile(ctx context.Context, in *modelsProfileIDInput) (*
 }
 
 func (a *api) modelsUpdateProfile(ctx context.Context, in *modelsUpdateProfileInput) (*modelsProfileOutput, error) {
-	snap, apiErr := modelsRequireScope(ctx, modelsScopeWrite)
+	snap, apiErr := a.modelsRequireScope(ctx, modelsScopeWrite)
 	if apiErr != nil {
 		return nil, apiErr
 	}
@@ -1170,7 +1173,7 @@ RETURNING version, updated_at`, row.ID, name, desc, configJSON, sealed).Scan(&ve
 }
 
 func (a *api) modelsDeleteProfile(ctx context.Context, in *modelsProfileIDInput) (*modelsDeleteProfileOutput, error) {
-	snap, apiErr := modelsRequireScope(ctx, modelsScopeWrite)
+	snap, apiErr := a.modelsRequireScope(ctx, modelsScopeWrite)
 	if apiErr != nil {
 		return nil, apiErr
 	}
@@ -1217,7 +1220,7 @@ func (a *api) modelsDeleteProfile(ctx context.Context, in *modelsProfileIDInput)
 }
 
 func (a *api) modelsCopyProfile(ctx context.Context, in *modelsCopyProfileInput) (*modelsProfileOutput, error) {
-	snap, apiErr := modelsRequireScope(ctx, modelsScopeWrite)
+	snap, apiErr := a.modelsRequireScope(ctx, modelsScopeWrite)
 	if apiErr != nil {
 		return nil, apiErr
 	}
@@ -1317,7 +1320,7 @@ WHERE account_id = $1::text::uuid AND device_id = $2::text`, snap.AccountID, dev
 // ---------------------------------------------------------------------------
 
 func (a *api) modelsRegisterDevice(ctx context.Context, in *modelsRegisterDeviceInput) (*modelsDeviceOutput, error) {
-	snap, apiErr := modelsRequireScope(ctx, modelsScopeWrite)
+	snap, apiErr := a.modelsRequireScope(ctx, modelsScopeWrite)
 	if apiErr != nil {
 		return nil, apiErr
 	}
@@ -1386,7 +1389,7 @@ WHERE account_id = $1::text::uuid AND device_id = $2::text`,
 }
 
 func (a *api) modelsListDevices(ctx context.Context, _ *struct{}) (*modelsDevicesListOutput, error) {
-	snap, apiErr := modelsRequireScope(ctx, modelsScopeRead)
+	snap, apiErr := a.modelsRequireScope(ctx, modelsScopeRead)
 	if apiErr != nil {
 		return nil, apiErr
 	}
@@ -1429,7 +1432,7 @@ ORDER BY updated_at DESC, device_id`, snap.AccountID)
 }
 
 func (a *api) modelsSelectProfile(ctx context.Context, in *modelsSelectProfileInput) (*modelsDeviceOutput, error) {
-	snap, apiErr := modelsRequireScope(ctx, modelsScopeWrite)
+	snap, apiErr := a.modelsRequireScope(ctx, modelsScopeWrite)
 	if apiErr != nil {
 		return nil, apiErr
 	}
@@ -1490,7 +1493,7 @@ WHERE account_id = $1::text::uuid AND device_id = $2::text`, snap.AccountID, dev
 }
 
 func (a *api) modelsHeartbeat(ctx context.Context, in *modelsDeviceIDInput) (*modelsHeartbeatOutput, error) {
-	snap, apiErr := modelsRequireScope(ctx, modelsScopeWrite)
+	snap, apiErr := a.modelsRequireScope(ctx, modelsScopeWrite)
 	if apiErr != nil {
 		return nil, apiErr
 	}
@@ -1522,7 +1525,7 @@ WHERE account_id = $1::text::uuid AND device_id = $2::text`, snap.AccountID, dev
 }
 
 func (a *api) modelsSync(ctx context.Context, in *modelsSyncInput) (*modelsSyncOutput, error) {
-	snap, apiErr := modelsRequireScope(ctx, modelsScopeRead)
+	snap, apiErr := a.modelsRequireScope(ctx, modelsScopeRead)
 	if apiErr != nil {
 		return nil, apiErr
 	}
@@ -1583,7 +1586,7 @@ WHERE account_id = $1::text::uuid AND device_id = $2::text`, snap.AccountID, dev
 }
 
 func (a *api) modelsOffline(ctx context.Context, in *modelsDeviceIDInput) (*modelsOfflineOutput, error) {
-	snap, apiErr := modelsRequireScope(ctx, modelsScopeWrite)
+	snap, apiErr := a.modelsRequireScope(ctx, modelsScopeWrite)
 	if apiErr != nil {
 		return nil, apiErr
 	}

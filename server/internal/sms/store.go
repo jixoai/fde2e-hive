@@ -1,0 +1,1724 @@
+package sms
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/jixoai/fde2e-hive/server/internal/audit"
+	"github.com/jixoai/fde2e-hive/server/internal/db/sqlcgen"
+)
+
+// Sentinel domain errors mapped by the HTTP layer.
+var (
+	ErrNotFound            = errors.New("sms: not found")
+	ErrConflict            = errors.New("sms: conflict")
+	ErrInvalid             = errors.New("sms: invalid input")
+	ErrUnsupportedProvider = errors.New("sms: unsupported provider")
+	ErrNotConfigured       = errors.New("sms: provider not configured")
+)
+
+// Actor is the audit identity for one SMS write.
+type Actor struct {
+	AccountID *string
+	Name      string
+	IP        *string
+	UserAgent *string
+}
+
+// NewID returns a random RFC 4122 v4 UUID string (generated in-app so field
+// encryption AAD can bind the row id before the INSERT).
+func NewID() (string, error) {
+	buf := make([]byte, 16)
+	if _, err := rand.Read(buf); err != nil {
+		return "", err
+	}
+	buf[6] = (buf[6] & 0x0f) | 0x40
+	buf[8] = (buf[8] & 0x3f) | 0x80
+	h := hex.EncodeToString(buf)
+	return h[0:8] + "-" + h[8:12] + "-" + h[12:16] + "-" + h[16:20] + "-" + h[20:32], nil
+}
+
+// Store owns every SMS table behind the domain layer.
+type Store struct {
+	pool *pgxpool.Pool
+}
+
+// NewStore builds the SMS store on a shared pool.
+func NewStore(pool *pgxpool.Pool) *Store { return &Store{pool: pool} }
+
+// ---------------------------------------------------------------------------
+// domain types
+// ---------------------------------------------------------------------------
+
+type Group struct {
+	ID             string    `json:"id"`
+	Slug           string    `json:"slug"`
+	Name           string    `json:"name"`
+	Description    string    `json:"description"`
+	Status         string    `json:"status"`
+	MemberCount    int       `json:"memberCount"`
+	ChannelCount   int       `json:"channelCount"`
+	SignatureCount int       `json:"signatureCount"`
+	TemplateCount  int       `json:"templateCount"`
+	CreatedAt      time.Time `json:"createdAt"`
+	UpdatedAt      time.Time `json:"updatedAt"`
+}
+
+type GroupInput struct {
+	Slug        string
+	Name        string
+	Description string
+}
+
+type GroupPatch struct {
+	Name        *string
+	Description *string
+	Status      *string
+}
+
+type Member struct {
+	AccountID   string    `json:"accountId"`
+	Username    string    `json:"username"`
+	DisplayName string    `json:"displayName"`
+	Role        string    `json:"role"`
+	CreatedAt   time.Time `json:"createdAt"`
+	UpdatedAt   time.Time `json:"updatedAt"`
+}
+
+type ChannelConfig struct {
+	Endpoint        string `json:"endpoint,omitempty"`
+	DefaultSignName string `json:"defaultSignName,omitempty"`
+	// AccessKeyIDMask is the non-secret display mask of the saved AccessKeyId
+	// (the full id and secret stay AES-256-GCM sealed in secrets_sealed).
+	AccessKeyIDMask string `json:"accessKeyIdMask,omitempty"`
+}
+
+// ChannelSecrets is the plaintext JSON sealed into sms_channels.secrets_sealed.
+type ChannelSecrets struct {
+	AccessKeyID     string `json:"accessKeyId"`
+	AccessKeySecret string `json:"accessKeySecret"`
+}
+
+type Channel struct {
+	ID                string        `json:"id"`
+	GroupID           string        `json:"groupId"`
+	Name              string        `json:"name"`
+	Provider          string        `json:"provider"`
+	Region            string        `json:"region"`
+	Config            ChannelConfig `json:"config"`
+	SecretsConfigured bool          `json:"secretsConfigured"`
+	SecretsSealed     []byte        `json:"-"`
+	AccessKeyIDMask   string        `json:"accessKeyIdMask"`
+	Status            string        `json:"status"`
+	Priority          int           `json:"priority"`
+	CreatedAt         time.Time     `json:"createdAt"`
+	UpdatedAt         time.Time     `json:"updatedAt"`
+}
+
+type ChannelInput struct {
+	ID        string
+	Name      string
+	Provider  string
+	Region    string
+	Config    ChannelConfig
+	Sealed    []byte
+	Status    string
+	Priority  int
+	AccessKey string // plaintext AK id for the masked display, never persisted
+}
+
+type ChannelPatch struct {
+	Name       *string
+	Region     *string
+	Config     *ChannelConfig
+	Sealed     []byte
+	SecretsSet bool
+	AccessKey  string
+	Status     *string
+	Priority   *int
+}
+
+type Signature struct {
+	ID        string    `json:"id"`
+	GroupID   string    `json:"groupId"`
+	Name      string    `json:"name"`
+	Provider  string    `json:"provider"`
+	Status    string    `json:"status"`
+	Notes     string    `json:"notes"`
+	CreatedAt time.Time `json:"createdAt"`
+	UpdatedAt time.Time `json:"updatedAt"`
+}
+
+type ProviderRef struct {
+	TemplateCode string `json:"templateCode,omitempty"`
+	SignName     string `json:"signName,omitempty"`
+}
+
+type ProviderRefs struct {
+	Aliyun *ProviderRef `json:"aliyun,omitempty"`
+}
+
+type Template struct {
+	ID           string         `json:"id"`
+	GroupID      string         `json:"groupId"`
+	Name         string         `json:"name"`
+	Description  string         `json:"description"`
+	Category     string         `json:"category"`
+	Content      string         `json:"content"`
+	Variables    []VariableSpec `json:"variables"`
+	Status       string         `json:"status"`
+	ProviderRefs ProviderRefs   `json:"providerRefs"`
+	Version      int            `json:"version"`
+	CreatedAt    time.Time      `json:"createdAt"`
+	UpdatedAt    time.Time      `json:"updatedAt"`
+}
+
+type Message struct {
+	ID                string     `json:"id"`
+	GroupID           string     `json:"groupId"`
+	ChannelID         *string    `json:"channelId"`
+	SignatureID       *string    `json:"signatureId"`
+	TemplateID        *string    `json:"templateId"`
+	Provider          string     `json:"provider"`
+	ProviderMessageID *string    `json:"providerMessageId"`
+	ProviderRequestID *string    `json:"providerRequestId"`
+	ToMasked          string     `json:"toMasked"`
+	BodyMasked        string     `json:"bodyMasked"`
+	Status            string     `json:"status"`
+	ErrorCode         *string    `json:"errorCode"`
+	ErrorMessage      *string    `json:"errorMessage"`
+	RequestID         *string    `json:"requestId"`
+	CreatedBy         *string    `json:"createdBy"`
+	SentAt            *time.Time `json:"sentAt"`
+	DeliveredAt       *time.Time `json:"deliveredAt"`
+	CreatedAt         time.Time  `json:"createdAt"`
+	UpdatedAt         time.Time  `json:"updatedAt"`
+	ToHash            string     `json:"-"`
+	ToSealed          []byte     `json:"-"`
+	BodySealed        []byte     `json:"-"`
+	ParamsSealed      []byte     `json:"-"`
+	Attempts          []Attempt  `json:"attempts,omitempty"`
+}
+
+type Attempt struct {
+	ID           string    `json:"id"`
+	MessageID    string    `json:"messageId"`
+	Attempt      int       `json:"attempt"`
+	ChannelID    *string   `json:"channelId"`
+	Provider     string    `json:"provider"`
+	Status       string    `json:"status"`
+	ErrorCode    *string   `json:"errorCode"`
+	ErrorMessage *string   `json:"errorMessage"`
+	CreatedAt    time.Time `json:"createdAt"`
+}
+
+type UsageSummary struct {
+	Total          int `json:"total"`
+	Sent           int `json:"sent"`
+	Delivered      int `json:"delivered"`
+	Failed         int `json:"failed"`
+	DeliveryFailed int `json:"deliveryFailed"`
+	Segments       int `json:"segments"`
+}
+
+type UsageBreakdown struct {
+	Provider string `json:"provider"`
+	GroupID  string `json:"groupId"`
+	Outcome  string `json:"outcome"`
+	Count    int    `json:"count"`
+	Segments int    `json:"segments"`
+}
+
+type MessageFilter struct {
+	GroupID   string
+	Status    string
+	RequestID string
+	Page      int
+	PageSize  int
+	// GroupIDs nil = all groups; non-nil restricts to the listed groups.
+	GroupIDs []string
+}
+
+// ---------------------------------------------------------------------------
+// helpers
+// ---------------------------------------------------------------------------
+
+func tsPtr(ts pgtype.Timestamptz) *time.Time {
+	if !ts.Valid {
+		return nil
+	}
+	v := ts.Time
+	return &v
+}
+
+func strPtrNull(v *string) *string {
+	if v == nil {
+		return nil
+	}
+	s := strings.TrimSpace(*v)
+	if s == "" {
+		return nil
+	}
+	return &s
+}
+
+func (s *Store) inTx(ctx context.Context, fn func(ctx context.Context, tx pgx.Tx) error) error {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("sms: begin transaction: %w", err)
+	}
+	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+	if err := fn(ctx, tx); err != nil {
+		return err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("sms: commit transaction: %w", err)
+	}
+	return nil
+}
+
+func smsAudit(ctx context.Context, tx pgx.Tx, actor Actor, eventType, summary, targetKind, targetID string, meta map[string]any) error {
+	name := strings.TrimSpace(actor.Name)
+	if name == "" {
+		name = "system"
+	}
+	var target *string
+	if targetID != "" {
+		target = &targetID
+	}
+	return audit.Insert(ctx, sqlcgen.New(tx), audit.Event{
+		AccountID:  actor.AccountID,
+		ActorName:  name,
+		EventType:  eventType,
+		TargetKind: targetKind,
+		TargetID:   target,
+		Summary:    summary,
+		Severity:   audit.SeverityInfo,
+		IP:         actor.IP,
+		UserAgent:  actor.UserAgent,
+		Meta:       meta,
+	})
+}
+
+func isUniqueViolation(err error) bool {
+	if err == nil {
+		return false
+	}
+	var pgErr interface{ SQLState() string }
+	if errors.As(err, &pgErr) {
+		return pgErr.SQLState() == "23505"
+	}
+	return strings.Contains(err.Error(), "duplicate key")
+}
+
+// ValidateGroupInput mirrors the DB constraints before SQL.
+func ValidateGroupInput(in GroupInput) (GroupInput, error) {
+	in.Slug = strings.TrimSpace(in.Slug)
+	in.Name = strings.TrimSpace(in.Name)
+	in.Description = strings.TrimSpace(in.Description)
+	if len(in.Slug) < 2 || len(in.Slug) > 32 {
+		return in, fmt.Errorf("%w: slug 长度须为 2–32", ErrInvalid)
+	}
+	for i, r := range in.Slug {
+		ok := (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '_' || r == '-'
+		if i == 0 && (r == '_' || r == '-') {
+			return in, fmt.Errorf("%w: slug 须以字母或数字开头", ErrInvalid)
+		}
+		if !ok {
+			return in, fmt.Errorf("%w: slug 只能使用小写字母、数字、_ 与 -", ErrInvalid)
+		}
+	}
+	if in.Name == "" || len([]rune(in.Name)) > 64 {
+		return in, fmt.Errorf("%w: 名称不能为空且不超过 64 字", ErrInvalid)
+	}
+	if len([]rune(in.Description)) > 500 {
+		return in, fmt.Errorf("%w: 描述不能超过 500 字", ErrInvalid)
+	}
+	return in, nil
+}
+
+// ---------------------------------------------------------------------------
+// groups
+// ---------------------------------------------------------------------------
+
+const groupSelect = `
+SELECT g.id::text, g.slug, g.name, g.description, g.status, g.created_at, g.updated_at,
+  (SELECT count(*)::int FROM sms_group_members m WHERE m.group_id = g.id) AS member_count,
+  (SELECT count(*)::int FROM sms_channels c WHERE c.group_id = g.id) AS channel_count,
+  (SELECT count(*)::int FROM sms_signatures s WHERE s.group_id = g.id) AS signature_count,
+  (SELECT count(*)::int FROM sms_templates t WHERE t.group_id = g.id) AS template_count
+FROM sms_groups g`
+
+func scanGroup(row pgx.Row) (Group, error) {
+	var g Group
+	err := row.Scan(&g.ID, &g.Slug, &g.Name, &g.Description, &g.Status, &g.CreatedAt, &g.UpdatedAt,
+		&g.MemberCount, &g.ChannelCount, &g.SignatureCount, &g.TemplateCount)
+	return g, err
+}
+
+// ListGroups returns every group (accountID nil) or only the groups the
+// account belongs to.
+func (s *Store) ListGroups(ctx context.Context, accountID *string) ([]Group, error) {
+	var rows pgx.Rows
+	var err error
+	if accountID == nil {
+		rows, err = s.pool.Query(ctx, groupSelect+` ORDER BY g.created_at ASC, g.id ASC`)
+	} else {
+		rows, err = s.pool.Query(ctx, groupSelect+`
+JOIN sms_group_members mem ON mem.group_id = g.id AND mem.account_id = $1::uuid
+ORDER BY g.created_at ASC, g.id ASC`, *accountID)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("sms: list groups: %w", err)
+	}
+	defer rows.Close()
+	out := make([]Group, 0)
+	for rows.Next() {
+		g, scanErr := scanGroup(rows)
+		if scanErr != nil {
+			return nil, fmt.Errorf("sms: scan group: %w", scanErr)
+		}
+		out = append(out, g)
+	}
+	return out, rows.Err()
+}
+
+// GetGroup loads one group including counters.
+func (s *Store) GetGroup(ctx context.Context, id string) (Group, error) {
+	g, err := scanGroup(s.pool.QueryRow(ctx, groupSelect+` WHERE g.id = $1::uuid`, id))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Group{}, ErrNotFound
+	}
+	if err != nil {
+		return Group{}, fmt.Errorf("sms: get group: %w", err)
+	}
+	return g, nil
+}
+
+func (s *Store) CreateGroup(ctx context.Context, in GroupInput, actor Actor) (Group, error) {
+	norm, err := ValidateGroupInput(in)
+	if err != nil {
+		return Group{}, err
+	}
+	id, err := NewID()
+	if err != nil {
+		return Group{}, err
+	}
+	err = s.inTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `
+INSERT INTO sms_groups (id, slug, name, description, status, created_by)
+VALUES ($1::uuid, $2, $3, $4, 'active', $5::uuid)`,
+			id, norm.Slug, norm.Name, norm.Description, nullableActorID(actor)); err != nil {
+			return err
+		}
+		return smsAudit(ctx, tx, actor, "sms.group.create", "创建短信分组", "sms_group", id, map[string]any{
+			"slug": norm.Slug, "name": norm.Name,
+		})
+	})
+	if err != nil {
+		if isUniqueViolation(err) {
+			return Group{}, fmt.Errorf("%w: 分组标识已存在", ErrConflict)
+		}
+		return Group{}, fmt.Errorf("sms: create group: %w", err)
+	}
+	return s.GetGroup(ctx, id)
+}
+
+// UpdateGroup patches name/description/status.
+func (s *Store) UpdateGroup(ctx context.Context, id string, patch GroupPatch, actor Actor) (Group, error) {
+	if patch.Name == nil && patch.Description == nil && patch.Status == nil {
+		return Group{}, fmt.Errorf("%w: 至少提供一个要修改的字段", ErrInvalid)
+	}
+	current, err := s.GetGroup(ctx, id)
+	if err != nil {
+		return Group{}, err
+	}
+	name, desc, status := current.Name, current.Description, current.Status
+	if patch.Name != nil {
+		name = strings.TrimSpace(*patch.Name)
+		if name == "" || len([]rune(name)) > 64 {
+			return Group{}, fmt.Errorf("%w: 名称不能为空且不超过 64 字", ErrInvalid)
+		}
+	}
+	if patch.Description != nil {
+		desc = strings.TrimSpace(*patch.Description)
+		if len([]rune(desc)) > 500 {
+			return Group{}, fmt.Errorf("%w: 描述不能超过 500 字", ErrInvalid)
+		}
+	}
+	if patch.Status != nil {
+		status = strings.TrimSpace(*patch.Status)
+		if status != "active" && status != "disabled" {
+			return Group{}, fmt.Errorf("%w: status 只能是 active 或 disabled", ErrInvalid)
+		}
+	}
+	err = s.inTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `
+UPDATE sms_groups SET name = $2, description = $3, status = $4, updated_at = now()
+WHERE id = $1::uuid`, id, name, desc, status); err != nil {
+			return err
+		}
+		return smsAudit(ctx, tx, actor, "sms.group.update", "更新短信分组", "sms_group", id, map[string]any{
+			"name": name, "status": status,
+		})
+	})
+	if err != nil {
+		return Group{}, fmt.Errorf("sms: update group: %w", err)
+	}
+	return s.GetGroup(ctx, id)
+}
+
+func (s *Store) DeleteGroup(ctx context.Context, id string, actor Actor) error {
+	current, err := s.GetGroup(ctx, id)
+	if err != nil {
+		return err
+	}
+	return s.inTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `DELETE FROM sms_groups WHERE id = $1::uuid`, id); err != nil {
+			return err
+		}
+		return smsAudit(ctx, tx, actor, "sms.group.delete", "删除短信分组", "sms_group", id, map[string]any{
+			"slug": current.Slug, "name": current.Name,
+		})
+	})
+}
+
+// ---------------------------------------------------------------------------
+// members
+// ---------------------------------------------------------------------------
+
+func (s *Store) ListMembers(ctx context.Context, groupID string) ([]Member, error) {
+	rows, err := s.pool.Query(ctx, `
+SELECT m.account_id::text, a.username, a.display_name, m.role, m.created_at, m.updated_at
+FROM sms_group_members m
+JOIN accounts a ON a.id = m.account_id
+WHERE m.group_id = $1::uuid
+ORDER BY m.created_at ASC`, groupID)
+	if err != nil {
+		return nil, fmt.Errorf("sms: list members: %w", err)
+	}
+	defer rows.Close()
+	out := make([]Member, 0)
+	for rows.Next() {
+		var m Member
+		if err := rows.Scan(&m.AccountID, &m.Username, &m.DisplayName, &m.Role, &m.CreatedAt, &m.UpdatedAt); err != nil {
+			return nil, fmt.Errorf("sms: scan member: %w", err)
+		}
+		out = append(out, m)
+	}
+	return out, rows.Err()
+}
+
+func validMemberRole(role string) bool {
+	return role == "viewer" || role == "operator" || role == "manager"
+}
+
+// MemberRoleRank orders group roles.
+func MemberRoleRank(role string) int {
+	switch role {
+	case "manager":
+		return 3
+	case "operator":
+		return 2
+	case "viewer":
+		return 1
+	default:
+		return 0
+	}
+}
+
+func (s *Store) SetMember(ctx context.Context, groupID, accountID, role string, actor Actor) (Member, error) {
+	role = strings.TrimSpace(role)
+	if !validMemberRole(role) {
+		return Member{}, fmt.Errorf("%w: role 只能是 viewer、operator 或 manager", ErrInvalid)
+	}
+	if _, err := s.GetGroup(ctx, groupID); err != nil {
+		return Member{}, err
+	}
+	err := s.inTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		var exists bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM accounts WHERE id = $1::uuid)`, accountID).Scan(&exists); err != nil {
+			return err
+		}
+		if !exists {
+			return ErrNotFound
+		}
+		if _, err := tx.Exec(ctx, `
+INSERT INTO sms_group_members (group_id, account_id, role, created_by)
+VALUES ($1::uuid, $2::uuid, $3, $4::uuid)
+ON CONFLICT (group_id, account_id) DO UPDATE SET role = EXCLUDED.role, updated_at = now()`,
+			groupID, accountID, role, nullableActorID(actor)); err != nil {
+			return err
+		}
+		return smsAudit(ctx, tx, actor, "sms.member.set", "设置短信分组成员", "sms_group", groupID, map[string]any{
+			"accountId": accountID, "role": role,
+		})
+	})
+	if err != nil {
+		return Member{}, fmt.Errorf("sms: set member: %w", err)
+	}
+	rows, err := s.ListMembers(ctx, groupID)
+	if err != nil {
+		return Member{}, err
+	}
+	for _, m := range rows {
+		if m.AccountID == accountID {
+			return m, nil
+		}
+	}
+	return Member{}, ErrNotFound
+}
+
+func (s *Store) RemoveMember(ctx context.Context, groupID, accountID string, actor Actor) error {
+	if _, err := s.GetGroup(ctx, groupID); err != nil {
+		return err
+	}
+	return s.inTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx, `DELETE FROM sms_group_members WHERE group_id = $1::uuid AND account_id = $2::uuid`, groupID, accountID)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 0 {
+			return ErrNotFound
+		}
+		return smsAudit(ctx, tx, actor, "sms.member.remove", "移除短信分组成员", "sms_group", groupID, map[string]any{
+			"accountId": accountID,
+		})
+	})
+}
+
+// MemberRoles returns groupID → role for an account (own membership only).
+func (s *Store) MemberRoles(ctx context.Context, accountID string) (map[string]string, error) {
+	rows, err := s.pool.Query(ctx, `
+SELECT group_id::text, role FROM sms_group_members WHERE account_id = $1::uuid`, accountID)
+	if err != nil {
+		return nil, fmt.Errorf("sms: member roles: %w", err)
+	}
+	defer rows.Close()
+	out := map[string]string{}
+	for rows.Next() {
+		var gid, role string
+		if err := rows.Scan(&gid, &role); err != nil {
+			return nil, err
+		}
+		out[gid] = role
+	}
+	return out, rows.Err()
+}
+
+// ---------------------------------------------------------------------------
+// channels
+// ---------------------------------------------------------------------------
+
+const channelSelect = `
+SELECT id::text, group_id::text, name, provider, region, config, secrets_sealed, status, priority,
+       created_at, updated_at
+FROM sms_channels`
+
+func decodeChannel(row pgx.Row) (Channel, error) {
+	var ch Channel
+	var configRaw []byte
+	err := row.Scan(&ch.ID, &ch.GroupID, &ch.Name, &ch.Provider, &ch.Region, &configRaw,
+		&ch.SecretsSealed, &ch.Status, &ch.Priority, &ch.CreatedAt, &ch.UpdatedAt)
+	if err != nil {
+		return ch, err
+	}
+	if len(configRaw) > 0 {
+		_ = json.Unmarshal(configRaw, &ch.Config)
+	}
+	ch.SecretsConfigured = len(ch.SecretsSealed) > 0
+	ch.AccessKeyIDMask = ""
+	if ch.Config.AccessKeyIDMask != "" {
+		ch.AccessKeyIDMask = ch.Config.AccessKeyIDMask
+	} else if ch.SecretsConfigured {
+		ch.AccessKeyIDMask = "••••••••"
+	}
+	return ch, nil
+}
+
+func (s *Store) ListChannels(ctx context.Context, groupID string) ([]Channel, error) {
+	rows, err := s.pool.Query(ctx, channelSelect+` WHERE group_id = $1::uuid ORDER BY priority DESC, created_at ASC`, groupID)
+	if err != nil {
+		return nil, fmt.Errorf("sms: list channels: %w", err)
+	}
+	defer rows.Close()
+	out := make([]Channel, 0)
+	for rows.Next() {
+		ch, scanErr := decodeChannel(rows)
+		if scanErr != nil {
+			return nil, fmt.Errorf("sms: scan channel: %w", scanErr)
+		}
+		out = append(out, ch)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) GetChannel(ctx context.Context, id string) (Channel, error) {
+	ch, err := decodeChannel(s.pool.QueryRow(ctx, channelSelect+` WHERE id = $1::uuid`, id))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Channel{}, ErrNotFound
+	}
+	if err != nil {
+		return Channel{}, fmt.Errorf("sms: get channel: %w", err)
+	}
+	return ch, nil
+}
+
+// ActiveChannel chooses the highest-priority active channel in a group.
+func (s *Store) ActiveChannel(ctx context.Context, groupID string) (Channel, error) {
+	ch, err := decodeChannel(s.pool.QueryRow(ctx, channelSelect+`
+WHERE group_id = $1::uuid AND status = 'active' ORDER BY priority DESC, created_at ASC LIMIT 1`, groupID))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Channel{}, ErrNotFound
+	}
+	if err != nil {
+		return Channel{}, fmt.Errorf("sms: active channel: %w", err)
+	}
+	return ch, nil
+}
+
+func validateChannelInput(in ChannelInput) (string, string, error) {
+	if len([]rune(strings.TrimSpace(in.Name))) == 0 || len([]rune(strings.TrimSpace(in.Name))) > 64 {
+		return "", "", fmt.Errorf("%w: 通道名称不能为空且不超过 64 字", ErrInvalid)
+	}
+	provider := strings.TrimSpace(in.Provider)
+	if provider == "" {
+		provider = ProviderAliyun
+	}
+	if provider != ProviderAliyun {
+		return "", "", fmt.Errorf("%w: 暂不支持 provider %q", ErrUnsupportedProvider, provider)
+	}
+	region := strings.TrimSpace(in.Region)
+	if region == "" {
+		region = "cn-hangzhou"
+	}
+	if len(region) > 64 {
+		return "", "", fmt.Errorf("%w: region 过长", ErrInvalid)
+	}
+	if in.Priority < 0 || in.Priority > 10000 {
+		return "", "", fmt.Errorf("%w: priority 须在 0–10000", ErrInvalid)
+	}
+	status := strings.TrimSpace(in.Status)
+	if status == "" {
+		status = "draft"
+	}
+	if status != "draft" && status != "active" && status != "disabled" {
+		return "", "", fmt.Errorf("%w: status 只能是 draft、active 或 disabled", ErrInvalid)
+	}
+	return provider, region, nil
+}
+
+func (s *Store) CreateChannel(ctx context.Context, groupID string, in ChannelInput, actor Actor) (Channel, error) {
+	if _, err := s.GetGroup(ctx, groupID); err != nil {
+		return Channel{}, err
+	}
+	provider, region, err := validateChannelInput(in)
+	if err != nil {
+		return Channel{}, err
+	}
+	status := strings.TrimSpace(in.Status)
+	if status == "" {
+		status = "draft"
+	}
+	if status == "active" && len(in.Sealed) == 0 {
+		return Channel{}, fmt.Errorf("%w: 启用通道前需要配置 AccessKey", ErrInvalid)
+	}
+	id := strings.TrimSpace(in.ID)
+	if id == "" {
+		var err error
+		id, err = NewID()
+		if err != nil {
+			return Channel{}, err
+		}
+	}
+	configJSON, _ := json.Marshal(in.Config)
+	err = s.inTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `
+INSERT INTO sms_channels (id, group_id, name, provider, region, config, secrets_sealed, status, priority, created_by)
+VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6::jsonb, $7, $8, $9, $10::uuid)`,
+			id, groupID, strings.TrimSpace(in.Name), provider, region, string(configJSON), in.Sealed, status, in.Priority, nullableActorID(actor)); err != nil {
+			return err
+		}
+		return smsAudit(ctx, tx, actor, "sms.channel.create", "创建短信通道", "sms_channel", id, map[string]any{
+			"groupId": groupID, "name": strings.TrimSpace(in.Name), "provider": provider,
+			"status": status, "secretsConfigured": len(in.Sealed) > 0,
+		})
+	})
+	if err != nil {
+		if isUniqueViolation(err) {
+			return Channel{}, fmt.Errorf("%w: 该分组下已存在同名通道", ErrConflict)
+		}
+		return Channel{}, fmt.Errorf("sms: create channel: %w", err)
+	}
+	return s.GetChannel(ctx, id)
+}
+
+func (s *Store) UpdateChannel(ctx context.Context, id string, patch ChannelPatch, actor Actor) (Channel, error) {
+	current, err := s.GetChannel(ctx, id)
+	if err != nil {
+		return Channel{}, err
+	}
+	name := current.Name
+	if patch.Name != nil {
+		name = strings.TrimSpace(*patch.Name)
+		if name == "" || len([]rune(name)) > 64 {
+			return Channel{}, fmt.Errorf("%w: 通道名称不能为空且不超过 64 字", ErrInvalid)
+		}
+	}
+	region := current.Region
+	if patch.Region != nil {
+		region = strings.TrimSpace(*patch.Region)
+		if region == "" || len(region) > 64 {
+			return Channel{}, fmt.Errorf("%w: region 不能为空且不超过 64 字节", ErrInvalid)
+		}
+	}
+	config := current.Config
+	if patch.Config != nil {
+		config = *patch.Config
+	}
+	status := current.Status
+	if patch.Status != nil {
+		status = strings.TrimSpace(*patch.Status)
+		if status != "draft" && status != "active" && status != "disabled" {
+			return Channel{}, fmt.Errorf("%w: status 只能是 draft、active 或 disabled", ErrInvalid)
+		}
+	}
+	priority := current.Priority
+	if patch.Priority != nil {
+		priority = *patch.Priority
+		if priority < 0 || priority > 10000 {
+			return Channel{}, fmt.Errorf("%w: priority 须在 0–10000", ErrInvalid)
+		}
+	}
+	sealed := current.SecretsSealed
+	if patch.SecretsSet {
+		sealed = patch.Sealed
+	}
+	if status == "active" && len(sealed) == 0 {
+		return Channel{}, fmt.Errorf("%w: 启用通道前需要配置 AccessKey", ErrInvalid)
+	}
+	configJSON, _ := json.Marshal(config)
+	err = s.inTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `
+UPDATE sms_channels
+SET name = $2, region = $3, config = $4::jsonb, secrets_sealed = $5, status = $6, priority = $7, updated_at = now()
+WHERE id = $1::uuid`, id, name, region, string(configJSON), sealed, status, priority); err != nil {
+			return err
+		}
+		return smsAudit(ctx, tx, actor, "sms.channel.update", "更新短信通道", "sms_channel", id, map[string]any{
+			"name": name, "status": status, "priority": priority, "secretsChanged": patch.SecretsSet,
+		})
+	})
+	if err != nil {
+		if isUniqueViolation(err) {
+			return Channel{}, fmt.Errorf("%w: 该分组下已存在同名通道", ErrConflict)
+		}
+		return Channel{}, fmt.Errorf("sms: update channel: %w", err)
+	}
+	return s.GetChannel(ctx, id)
+}
+
+func (s *Store) DeleteChannel(ctx context.Context, id string, actor Actor) error {
+	if _, err := s.GetChannel(ctx, id); err != nil {
+		return err
+	}
+	return s.inTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `DELETE FROM sms_channels WHERE id = $1::uuid`, id); err != nil {
+			return err
+		}
+		return smsAudit(ctx, tx, actor, "sms.channel.delete", "删除短信通道", "sms_channel", id, nil)
+	})
+}
+
+// ---------------------------------------------------------------------------
+// signatures
+// ---------------------------------------------------------------------------
+
+const signatureSelect = `
+SELECT id::text, group_id::text, name, provider, status, notes, created_at, updated_at
+FROM sms_signatures`
+
+func scanSignature(row pgx.Row) (Signature, error) {
+	var s Signature
+	err := row.Scan(&s.ID, &s.GroupID, &s.Name, &s.Provider, &s.Status, &s.Notes, &s.CreatedAt, &s.UpdatedAt)
+	return s, err
+}
+
+func (s *Store) ListSignatures(ctx context.Context, groupID string) ([]Signature, error) {
+	rows, err := s.pool.Query(ctx, signatureSelect+` WHERE group_id = $1::uuid ORDER BY created_at ASC`, groupID)
+	if err != nil {
+		return nil, fmt.Errorf("sms: list signatures: %w", err)
+	}
+	defer rows.Close()
+	out := make([]Signature, 0)
+	for rows.Next() {
+		sig, scanErr := scanSignature(rows)
+		if scanErr != nil {
+			return nil, fmt.Errorf("sms: scan signature: %w", scanErr)
+		}
+		out = append(out, sig)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) GetSignature(ctx context.Context, id string) (Signature, error) {
+	sig, err := scanSignature(s.pool.QueryRow(ctx, signatureSelect+` WHERE id = $1::uuid`, id))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Signature{}, ErrNotFound
+	}
+	if err != nil {
+		return Signature{}, fmt.Errorf("sms: get signature: %w", err)
+	}
+	return sig, nil
+}
+
+// FindApprovedSignature resolves an approved signature in a group by name
+// (empty name picks the earliest approved one).
+func (s *Store) FindApprovedSignature(ctx context.Context, groupID, name string) (Signature, error) {
+	var row pgx.Row
+	if name != "" {
+		row = s.pool.QueryRow(ctx, signatureSelect+`
+WHERE group_id = $1::uuid AND status = 'approved' AND name = $2 ORDER BY created_at ASC LIMIT 1`, groupID, name)
+	} else {
+		row = s.pool.QueryRow(ctx, signatureSelect+`
+WHERE group_id = $1::uuid AND status = 'approved' ORDER BY created_at ASC LIMIT 1`, groupID)
+	}
+	sig, err := scanSignature(row)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Signature{}, ErrNotFound
+	}
+	if err != nil {
+		return Signature{}, fmt.Errorf("sms: find approved signature: %w", err)
+	}
+	return sig, nil
+}
+
+func validSignatureStatus(status string) bool {
+	switch status {
+	case "draft", "submitted", "approved", "rejected", "disabled":
+		return true
+	}
+	return false
+}
+
+func (s *Store) CreateSignature(ctx context.Context, groupID, name, provider, notes string, actor Actor) (Signature, error) {
+	if _, err := s.GetGroup(ctx, groupID); err != nil {
+		return Signature{}, err
+	}
+	name = strings.TrimSpace(name)
+	if n := len([]rune(name)); n < 2 || n > 25 {
+		return Signature{}, fmt.Errorf("%w: 签名名称长度须为 2–25 字", ErrInvalid)
+	}
+	provider = strings.TrimSpace(provider)
+	if provider == "" {
+		provider = ProviderAliyun
+	}
+	if provider != ProviderAliyun {
+		return Signature{}, fmt.Errorf("%w: 暂不支持 provider %q", ErrUnsupportedProvider, provider)
+	}
+	notes = strings.TrimSpace(notes)
+	if len([]rune(notes)) > 500 {
+		return Signature{}, fmt.Errorf("%w: 备注不能超过 500 字", ErrInvalid)
+	}
+	id, err := NewID()
+	if err != nil {
+		return Signature{}, err
+	}
+	err = s.inTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `
+INSERT INTO sms_signatures (id, group_id, name, provider, status, notes, created_by)
+VALUES ($1::uuid, $2::uuid, $3, $4, 'draft', $5, $6::uuid)`,
+			id, groupID, name, provider, notes, nullableActorID(actor)); err != nil {
+			return err
+		}
+		return smsAudit(ctx, tx, actor, "sms.signature.create", "创建短信签名", "sms_signature", id, map[string]any{
+			"groupId": groupID, "name": name, "provider": provider,
+		})
+	})
+	if err != nil {
+		if isUniqueViolation(err) {
+			return Signature{}, fmt.Errorf("%w: 该分组下已存在同名签名", ErrConflict)
+		}
+		return Signature{}, fmt.Errorf("sms: create signature: %w", err)
+	}
+	return s.GetSignature(ctx, id)
+}
+
+type SignaturePatch struct {
+	Name   *string
+	Status *string
+	Notes  *string
+}
+
+func (s *Store) UpdateSignature(ctx context.Context, id string, patch SignaturePatch, actor Actor) (Signature, error) {
+	current, err := s.GetSignature(ctx, id)
+	if err != nil {
+		return Signature{}, err
+	}
+	name, status, notes := current.Name, current.Status, current.Notes
+	if patch.Name != nil {
+		name = strings.TrimSpace(*patch.Name)
+		if n := len([]rune(name)); n < 2 || n > 25 {
+			return Signature{}, fmt.Errorf("%w: 签名名称长度须为 2–25 字", ErrInvalid)
+		}
+	}
+	if patch.Status != nil {
+		status = strings.TrimSpace(*patch.Status)
+		if !validSignatureStatus(status) {
+			return Signature{}, fmt.Errorf("%w: 签名状态不合法", ErrInvalid)
+		}
+	}
+	if patch.Notes != nil {
+		notes = strings.TrimSpace(*patch.Notes)
+		if len([]rune(notes)) > 500 {
+			return Signature{}, fmt.Errorf("%w: 备注不能超过 500 字", ErrInvalid)
+		}
+	}
+	err = s.inTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `
+UPDATE sms_signatures SET name = $2, status = $3, notes = $4, updated_at = now() WHERE id = $1::uuid`,
+			id, name, status, notes); err != nil {
+			return err
+		}
+		return smsAudit(ctx, tx, actor, "sms.signature.update", "更新短信签名", "sms_signature", id, map[string]any{
+			"name": name, "status": status,
+		})
+	})
+	if err != nil {
+		if isUniqueViolation(err) {
+			return Signature{}, fmt.Errorf("%w: 该分组下已存在同名签名", ErrConflict)
+		}
+		return Signature{}, fmt.Errorf("sms: update signature: %w", err)
+	}
+	return s.GetSignature(ctx, id)
+}
+
+func (s *Store) DeleteSignature(ctx context.Context, id string, actor Actor) error {
+	if _, err := s.GetSignature(ctx, id); err != nil {
+		return err
+	}
+	return s.inTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `DELETE FROM sms_signatures WHERE id = $1::uuid`, id); err != nil {
+			return err
+		}
+		return smsAudit(ctx, tx, actor, "sms.signature.delete", "删除短信签名", "sms_signature", id, nil)
+	})
+}
+
+// ---------------------------------------------------------------------------
+// templates
+// ---------------------------------------------------------------------------
+
+const templateSelect = `
+SELECT id::text, group_id::text, name, description, category, content, variables, status,
+       provider_refs, version, created_at, updated_at
+FROM sms_templates`
+
+func scanTemplate(row pgx.Row) (Template, error) {
+	var t Template
+	var varsRaw, refsRaw []byte
+	err := row.Scan(&t.ID, &t.GroupID, &t.Name, &t.Description, &t.Category, &t.Content,
+		&varsRaw, &t.Status, &refsRaw, &t.Version, &t.CreatedAt, &t.UpdatedAt)
+	if err != nil {
+		return t, err
+	}
+	if len(varsRaw) > 0 {
+		_ = json.Unmarshal(varsRaw, &t.Variables)
+	}
+	if t.Variables == nil {
+		t.Variables = []VariableSpec{}
+	}
+	if len(refsRaw) > 0 {
+		_ = json.Unmarshal(refsRaw, &t.ProviderRefs)
+	}
+	return t, nil
+}
+
+func (s *Store) ListTemplates(ctx context.Context, groupID, category, status string) ([]Template, error) {
+	where := []string{"group_id = $1::uuid"}
+	args := []any{groupID}
+	if category != "" {
+		args = append(args, category)
+		where = append(where, fmt.Sprintf("category = $%d", len(args)))
+	}
+	if status != "" {
+		args = append(args, status)
+		where = append(where, fmt.Sprintf("status = $%d", len(args)))
+	}
+	rows, err := s.pool.Query(ctx, templateSelect+` WHERE `+strings.Join(where, " AND ")+` ORDER BY created_at DESC, id DESC`, args...)
+	if err != nil {
+		return nil, fmt.Errorf("sms: list templates: %w", err)
+	}
+	defer rows.Close()
+	out := make([]Template, 0)
+	for rows.Next() {
+		tpl, scanErr := scanTemplate(rows)
+		if scanErr != nil {
+			return nil, fmt.Errorf("sms: scan template: %w", scanErr)
+		}
+		out = append(out, tpl)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) GetTemplate(ctx context.Context, id string) (Template, error) {
+	tpl, err := scanTemplate(s.pool.QueryRow(ctx, templateSelect+` WHERE id = $1::uuid`, id))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Template{}, ErrNotFound
+	}
+	if err != nil {
+		return Template{}, fmt.Errorf("sms: get template: %w", err)
+	}
+	return tpl, nil
+}
+
+type TemplateCreate struct {
+	Name         string
+	Description  string
+	Category     string
+	Content      string
+	Variables    []VariableSpec
+	ProviderRefs ProviderRefs
+}
+
+func validateTemplateCreate(in TemplateCreate) (TemplateCreate, []VariableSpec, error) {
+	in.Name = strings.TrimSpace(in.Name)
+	if n := len([]rune(in.Name)); n < 1 || n > 64 {
+		return in, nil, fmt.Errorf("%w: 模板名称不能为空且不超过 64 字", ErrInvalid)
+	}
+	in.Description = strings.TrimSpace(in.Description)
+	if len([]rune(in.Description)) > 500 {
+		return in, nil, fmt.Errorf("%w: 描述不能超过 500 字", ErrInvalid)
+	}
+	in.Category = strings.TrimSpace(in.Category)
+	if in.Category == "" {
+		in.Category = CategoryNotification
+	}
+	specs, verr := ParseTemplate(TemplateInput{Category: in.Category, Content: in.Content, Variables: in.Variables})
+	if verr != nil {
+		return in, nil, fmt.Errorf("%w: %s", ErrInvalid, verr.Message)
+	}
+	if len(specs) > 0 && len(in.Variables) > 0 {
+		in.Variables = specs
+	} else {
+		in.Variables = specs
+	}
+	return in, specs, nil
+}
+
+func (s *Store) CreateTemplate(ctx context.Context, groupID string, in TemplateCreate, actor Actor) (Template, error) {
+	if _, err := s.GetGroup(ctx, groupID); err != nil {
+		return Template{}, err
+	}
+	norm, _, err := validateTemplateCreate(in)
+	if err != nil {
+		return Template{}, err
+	}
+	id, err := NewID()
+	if err != nil {
+		return Template{}, err
+	}
+	varsJSON, _ := json.Marshal(norm.Variables)
+	refsJSON, _ := json.Marshal(norm.ProviderRefs)
+	err = s.inTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `
+INSERT INTO sms_templates (id, group_id, name, description, category, content, variables, status, provider_refs, version, created_by)
+VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6, $7::jsonb, 'draft', $8::jsonb, 1, $9::uuid)`,
+			id, groupID, norm.Name, norm.Description, norm.Category, norm.Content, string(varsJSON), string(refsJSON), nullableActorID(actor)); err != nil {
+			return err
+		}
+		return smsAudit(ctx, tx, actor, "sms.template.create", "创建短信模板", "sms_template", id, map[string]any{
+			"groupId": groupID, "name": norm.Name, "category": norm.Category,
+		})
+	})
+	if err != nil {
+		if isUniqueViolation(err) {
+			return Template{}, fmt.Errorf("%w: 该分组下已存在同名模板", ErrConflict)
+		}
+		return Template{}, fmt.Errorf("sms: create template: %w", err)
+	}
+	return s.GetTemplate(ctx, id)
+}
+
+type TemplatePatch struct {
+	Name         *string
+	Description  *string
+	Category     *string
+	Content      *string
+	Variables    *[]VariableSpec
+	ProviderRefs *ProviderRefs
+}
+
+func (s *Store) UpdateTemplate(ctx context.Context, id string, patch TemplatePatch, actor Actor) (Template, error) {
+	current, err := s.GetTemplate(ctx, id)
+	if err != nil {
+		return Template{}, err
+	}
+	name, desc, category, content := current.Name, current.Description, current.Category, current.Content
+	variables := current.Variables
+	refs := current.ProviderRefs
+	if patch.Name != nil {
+		name = strings.TrimSpace(*patch.Name)
+		if n := len([]rune(name)); n < 1 || n > 64 {
+			return Template{}, fmt.Errorf("%w: 模板名称不能为空且不超过 64 字", ErrInvalid)
+		}
+	}
+	if patch.Description != nil {
+		desc = strings.TrimSpace(*patch.Description)
+		if len([]rune(desc)) > 500 {
+			return Template{}, fmt.Errorf("%w: 描述不能超过 500 字", ErrInvalid)
+		}
+	}
+	contentChanged := false
+	if patch.Category != nil {
+		category = strings.TrimSpace(*patch.Category)
+		contentChanged = true
+	}
+	if patch.Content != nil {
+		content = *patch.Content
+		contentChanged = true
+	}
+	if patch.Variables != nil {
+		variables = *patch.Variables
+		contentChanged = true
+	}
+	if contentChanged {
+		specs, verr := ParseTemplate(TemplateInput{Category: category, Content: content, Variables: variables})
+		if verr != nil {
+			return Template{}, fmt.Errorf("%w: %s", ErrInvalid, verr.Message)
+		}
+		variables = specs
+		category = strings.TrimSpace(category)
+		if category == "" {
+			category = CategoryNotification
+		}
+	}
+	if patch.ProviderRefs != nil {
+		refs = *patch.ProviderRefs
+	}
+	varsJSON, _ := json.Marshal(variables)
+	refsJSON, _ := json.Marshal(refs)
+	status := current.Status
+	version := current.Version
+	if contentChanged {
+		// Content edits always bump version and require re-approval.
+		version++
+		status = TemplateDraft
+	}
+	err = s.inTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `
+UPDATE sms_templates
+SET name = $2, description = $3, category = $4, content = $5, variables = $6::jsonb,
+    provider_refs = $7::jsonb, status = $8, version = $9, updated_at = now()
+WHERE id = $1::uuid`, id, name, desc, category, content, string(varsJSON), string(refsJSON), status, version); err != nil {
+			return err
+		}
+		return smsAudit(ctx, tx, actor, "sms.template.update", "更新短信模板", "sms_template", id, map[string]any{
+			"name": name, "category": category, "status": status, "version": version, "contentChanged": contentChanged,
+		})
+	})
+	if err != nil {
+		if isUniqueViolation(err) {
+			return Template{}, fmt.Errorf("%w: 该分组下已存在同名模板", ErrConflict)
+		}
+		return Template{}, fmt.Errorf("sms: update template: %w", err)
+	}
+	return s.GetTemplate(ctx, id)
+}
+
+// ApproveTemplate marks a template approved and merges provider refs. The
+// provider mapping (templateCode) is required so sends can resolve it.
+func (s *Store) ApproveTemplate(ctx context.Context, id string, refs ProviderRefs, actor Actor) (Template, error) {
+	current, err := s.GetTemplate(ctx, id)
+	if err != nil {
+		return Template{}, err
+	}
+	merged := current.ProviderRefs
+	if refs.Aliyun != nil {
+		if merged.Aliyun == nil {
+			merged.Aliyun = &ProviderRef{}
+		}
+		if strings.TrimSpace(refs.Aliyun.TemplateCode) != "" {
+			merged.Aliyun.TemplateCode = strings.TrimSpace(refs.Aliyun.TemplateCode)
+		}
+		if strings.TrimSpace(refs.Aliyun.SignName) != "" {
+			merged.Aliyun.SignName = strings.TrimSpace(refs.Aliyun.SignName)
+		}
+	}
+	if merged.Aliyun == nil || strings.TrimSpace(merged.Aliyun.TemplateCode) == "" {
+		return Template{}, fmt.Errorf("%w: 审核通过前需要提供上游 templateCode（providerRefs.aliyun.templateCode）", ErrInvalid)
+	}
+	refsJSON, _ := json.Marshal(merged)
+	err = s.inTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `
+UPDATE sms_templates SET status = 'approved', provider_refs = $2::jsonb, updated_at = now()
+WHERE id = $1::uuid`, id, string(refsJSON)); err != nil {
+			return err
+		}
+		return smsAudit(ctx, tx, actor, "sms.template.approve", "审核通过短信模板", "sms_template", id, map[string]any{
+			"name": current.Name, "category": current.Category,
+		})
+	})
+	if err != nil {
+		return Template{}, fmt.Errorf("sms: approve template: %w", err)
+	}
+	return s.GetTemplate(ctx, id)
+}
+
+func (s *Store) DeleteTemplate(ctx context.Context, id string, actor Actor) error {
+	if _, err := s.GetTemplate(ctx, id); err != nil {
+		return err
+	}
+	return s.inTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `DELETE FROM sms_templates WHERE id = $1::uuid`, id); err != nil {
+			return err
+		}
+		return smsAudit(ctx, tx, actor, "sms.template.delete", "删除短信模板", "sms_template", id, nil)
+	})
+}
+
+// ---------------------------------------------------------------------------
+// messages
+// ---------------------------------------------------------------------------
+
+const messageSelect = `
+SELECT id::text, group_id::text, channel_id::text, signature_id::text, template_id::text,
+       provider, provider_message_id, provider_request_id, to_masked, to_hash, body_masked,
+       to_sealed, body_sealed, params_sealed,
+       status, error_code, error_message, request_id, created_by::text,
+       sent_at, delivered_at, created_at, updated_at
+FROM sms_messages`
+
+func scanMessage(row pgx.Row) (Message, error) {
+	var m Message
+	err := row.Scan(&m.ID, &m.GroupID, &m.ChannelID, &m.SignatureID, &m.TemplateID,
+		&m.Provider, &m.ProviderMessageID, &m.ProviderRequestID, &m.ToMasked, &m.ToHash, &m.BodyMasked,
+		&m.ToSealed, &m.BodySealed, &m.ParamsSealed,
+		&m.Status, &m.ErrorCode, &m.ErrorMessage, &m.RequestID, &m.CreatedBy,
+		&m.SentAt, &m.DeliveredAt, &m.CreatedAt, &m.UpdatedAt)
+	return m, err
+}
+
+func (s *Store) FindMessageByRequestID(ctx context.Context, groupID, requestID string) (Message, bool, error) {
+	m, err := scanMessage(s.pool.QueryRow(ctx, messageSelect+`
+WHERE group_id = $1::uuid AND request_id = $2 LIMIT 1`, groupID, requestID))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Message{}, false, nil
+	}
+	if err != nil {
+		return Message{}, false, fmt.Errorf("sms: find message by request id: %w", err)
+	}
+	return m, true, nil
+}
+
+func (s *Store) GetMessage(ctx context.Context, id string) (Message, error) {
+	m, err := scanMessage(s.pool.QueryRow(ctx, messageSelect+` WHERE id = $1::uuid`, id))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Message{}, ErrNotFound
+	}
+	if err != nil {
+		return Message{}, fmt.Errorf("sms: get message: %w", err)
+	}
+	return m, nil
+}
+
+func (s *Store) ListAttempts(ctx context.Context, messageID string) ([]Attempt, error) {
+	rows, err := s.pool.Query(ctx, `
+SELECT id::text, message_id::text, attempt, channel_id::text, provider, status, error_code, error_message, created_at
+FROM sms_message_attempts WHERE message_id = $1::uuid ORDER BY attempt ASC`, messageID)
+	if err != nil {
+		return nil, fmt.Errorf("sms: list attempts: %w", err)
+	}
+	defer rows.Close()
+	out := make([]Attempt, 0)
+	for rows.Next() {
+		var a Attempt
+		if err := rows.Scan(&a.ID, &a.MessageID, &a.Attempt, &a.ChannelID, &a.Provider, &a.Status, &a.ErrorCode, &a.ErrorMessage, &a.CreatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, a)
+	}
+	return out, rows.Err()
+}
+
+// ListMessages pages messages filtered by access scope.
+func (s *Store) ListMessages(ctx context.Context, filter MessageFilter) ([]Message, int, error) {
+	where := []string{}
+	args := []any{}
+	if filter.GroupID != "" {
+		args = append(args, filter.GroupID)
+		where = append(where, fmt.Sprintf("group_id = $%d::uuid", len(args)))
+	} else if filter.GroupIDs != nil {
+		if len(filter.GroupIDs) == 0 {
+			return []Message{}, 0, nil
+		}
+		args = append(args, filter.GroupIDs)
+		where = append(where, fmt.Sprintf("group_id = ANY($%d::uuid[])", len(args)))
+	}
+	if filter.Status != "" {
+		args = append(args, filter.Status)
+		where = append(where, fmt.Sprintf("status = $%d", len(args)))
+	}
+	if filter.RequestID != "" {
+		args = append(args, filter.RequestID)
+		where = append(where, fmt.Sprintf("request_id = $%d", len(args)))
+	}
+	clause := ""
+	if len(where) > 0 {
+		clause = " WHERE " + strings.Join(where, " AND ")
+	}
+	var total int
+	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM sms_messages`+clause, args...).Scan(&total); err != nil {
+		return nil, 0, fmt.Errorf("sms: count messages: %w", err)
+	}
+	page, pageSize := filter.Page, filter.PageSize
+	if page < 1 {
+		page = 1
+	}
+	if pageSize < 1 {
+		pageSize = 20
+	}
+	if pageSize > 100 {
+		pageSize = 100
+	}
+	args = append(args, pageSize, (page-1)*pageSize)
+	rows, err := s.pool.Query(ctx, messageSelect+clause+
+		fmt.Sprintf(` ORDER BY created_at DESC, id DESC LIMIT $%d OFFSET $%d`, len(args)-1, len(args)), args...)
+	if err != nil {
+		return nil, 0, fmt.Errorf("sms: list messages: %w", err)
+	}
+	defer rows.Close()
+	out := make([]Message, 0, pageSize)
+	for rows.Next() {
+		m, scanErr := scanMessage(rows)
+		if scanErr != nil {
+			return nil, 0, fmt.Errorf("sms: scan message: %w", scanErr)
+		}
+		out = append(out, m)
+	}
+	return out, total, rows.Err()
+}
+
+// SendExecution is the pre-validated send instruction executed inside one
+// transaction (with an advisory lock when RequestID is present).
+type SendExecution struct {
+	MessageID    string
+	GroupID      string
+	ChannelID    string
+	SignatureID  string
+	TemplateID   string
+	Provider     string
+	To           string
+	ToMasked     string
+	ToHash       string
+	ToSealed     []byte
+	BodyMasked   string
+	BodySealed   []byte
+	ParamsSealed []byte
+	RequestID    *string
+	Segments     int
+	SegmentsSet  bool
+	CreatedBy    *string
+}
+
+// ProviderOutcome is the adapter's answer for one send.
+type ProviderOutcome struct {
+	Accepted      bool
+	ProviderMsgID string
+	ProviderReqID string
+	ErrorCode     string
+	ErrorMessage  string
+	Retryable     bool
+}
+
+// ExecuteSend performs the provider call under the idempotency lock and writes
+// message + attempt + usage + audit atomically. Returned bool is duplicate.
+func (s *Store) ExecuteSend(ctx context.Context, exec SendExecution, actor Actor, call func(context.Context) (ProviderOutcome, error)) (Message, bool, error) {
+	var (
+		out       Message
+		duplicate bool
+	)
+	err := s.inTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		if exec.RequestID != nil && *exec.RequestID != "" {
+			key := "sms:send:" + exec.GroupID + ":" + *exec.RequestID
+			if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext($1::text))`, key); err != nil {
+				return err
+			}
+			existing, err := scanMessage(tx.QueryRow(ctx, messageSelect+`
+WHERE group_id = $1::uuid AND request_id = $2 LIMIT 1`, exec.GroupID, *exec.RequestID))
+			if err == nil {
+				out = existing
+				duplicate = true
+				return nil
+			}
+			if !errors.Is(err, pgx.ErrNoRows) {
+				return err
+			}
+		}
+		outcome, callErr := call(ctx)
+		if callErr != nil {
+			outcome = ProviderOutcome{Accepted: false, ErrorCode: "transport_error", ErrorMessage: "上游请求失败"}
+		}
+		status := StatusSent
+		var errCode, errMsg *string
+		if !outcome.Accepted {
+			status = StatusFailed
+			code := strings.TrimSpace(outcome.ErrorCode)
+			if code == "" {
+				code = "provider_error"
+			}
+			msg := strings.TrimSpace(outcome.ErrorMessage)
+			if msg == "" {
+				msg = "上游拒绝发送"
+			}
+			errCode, errMsg = &code, &msg
+		}
+		var providerMsgID, providerReqID *string
+		if outcome.ProviderMsgID != "" {
+			v := outcome.ProviderMsgID
+			providerMsgID = &v
+		}
+		if outcome.ProviderReqID != "" {
+			v := outcome.ProviderReqID
+			providerReqID = &v
+		}
+		if _, err := tx.Exec(ctx, `
+INSERT INTO sms_messages (
+  id, group_id, channel_id, signature_id, template_id, provider,
+  provider_message_id, provider_request_id, to_masked, to_hash, to_sealed,
+  body_masked, body_sealed, params_sealed, status, error_code, error_message,
+  request_id, created_by, sent_at
+) VALUES (
+  $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, $6,
+  $7, $8, $9, $10, $11,
+  $12, $13, $14, $15, $16, $17,
+  $18, $19::uuid, $20
+)`, exec.MessageID, exec.GroupID, exec.ChannelID, exec.SignatureID, exec.TemplateID, exec.Provider,
+			providerMsgID, providerReqID, exec.ToMasked, exec.ToHash, exec.ToSealed,
+			exec.BodyMasked, exec.BodySealed, exec.ParamsSealed, status, errCode, errMsg,
+			exec.RequestID, exec.CreatedBy, time.Now().UTC()); err != nil {
+			return err
+		}
+		attemptID, idErr := NewID()
+		if idErr != nil {
+			return idErr
+		}
+		attemptStatus := "sent"
+		if status == StatusFailed {
+			attemptStatus = "failed"
+		}
+		if _, err := tx.Exec(ctx, `
+INSERT INTO sms_message_attempts (id, message_id, attempt, channel_id, provider, status, error_code, error_message)
+VALUES ($1::uuid, $2::uuid, 1, $3::uuid, $4, $5, $6, $7)`,
+			attemptID, exec.MessageID, exec.ChannelID, exec.Provider, attemptStatus, errCode, errMsg); err != nil {
+			return err
+		}
+		segments := exec.Segments
+		if segments < 1 {
+			segments = 1
+		}
+		usageID, idErr := NewID()
+		if idErr != nil {
+			return idErr
+		}
+		if _, err := tx.Exec(ctx, `
+INSERT INTO sms_usage_events (id, group_id, channel_id, message_id, provider, segments, outcome)
+VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5, $6, $7)`,
+			usageID, exec.GroupID, exec.ChannelID, exec.MessageID, exec.Provider, segments, status); err != nil {
+			return err
+		}
+		meta := map[string]any{
+			"groupId": exec.GroupID, "templateId": exec.TemplateID, "signatureId": exec.SignatureID,
+			"channelId": exec.ChannelID, "provider": exec.Provider, "status": status,
+			"toMasked": exec.ToMasked, "segments": segments,
+		}
+		if exec.RequestID != nil {
+			meta["requestId"] = *exec.RequestID
+		}
+		if errCode != nil {
+			meta["errorCode"] = *errCode
+		}
+		if err := smsAudit(ctx, tx, actor, "sms.message.send", "发送短信", "sms_message", exec.MessageID, meta); err != nil {
+			return err
+		}
+		m, err := scanMessage(tx.QueryRow(ctx, messageSelect+` WHERE id = $1::uuid`, exec.MessageID))
+		if err != nil {
+			return err
+		}
+		out = m
+		return nil
+	})
+	if err != nil {
+		if isUniqueViolation(err) {
+			// Lost a race on request_id after the lock (should be rare); return the winner.
+			if exec.RequestID != nil {
+				if existing, found, findErr := s.FindMessageByRequestID(ctx, exec.GroupID, *exec.RequestID); findErr == nil && found {
+					return existing, true, nil
+				}
+			}
+			return Message{}, false, fmt.Errorf("%w: 重复的发送请求", ErrConflict)
+		}
+		return Message{}, false, fmt.Errorf("sms: execute send: %w", err)
+	}
+	return out, duplicate, nil
+}
+
+// UpdateMessageStatus records a provider status transition and appends a
+// delivery metering event. Returns the updated message and whether it changed.
+func (s *Store) UpdateMessageStatus(ctx context.Context, id string, status string, errCode, errMsg string, actor Actor) (Message, bool, error) {
+	var (
+		out     Message
+		changed bool
+	)
+	err := s.inTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		cur, err := scanMessage(tx.QueryRow(ctx, messageSelect+` WHERE id = $1::uuid FOR UPDATE`, id))
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+		if cur.Status == status {
+			out = cur
+			return nil
+		}
+		// Only delivery outcomes may overwrite a sent message.
+		if status == StatusDeliveryFailed && cur.Status == StatusDelivered {
+			out = cur
+			return nil
+		}
+		var deliveredAt *time.Time
+		if status == StatusDelivered {
+			now := time.Now().UTC()
+			deliveredAt = &now
+		}
+		var code, msg *string
+		if errCode != "" {
+			v := errCode
+			code = &v
+		}
+		if errMsg != "" {
+			v := errMsg
+			msg = &v
+		}
+		if _, err := tx.Exec(ctx, `
+UPDATE sms_messages
+SET status = $2, delivered_at = COALESCE($3, delivered_at),
+    error_code = COALESCE($4, error_code), error_message = COALESCE($5, error_message),
+    updated_at = now()
+WHERE id = $1::uuid`, id, status, deliveredAt, code, msg); err != nil {
+			return err
+		}
+		usageID, idErr := NewID()
+		if idErr != nil {
+			return idErr
+		}
+		segments := 1
+		if err := tx.QueryRow(ctx, `
+SELECT COALESCE(MAX(segments), 1) FROM sms_usage_events WHERE message_id = $1::uuid`, id).Scan(&segments); err != nil {
+			return err
+		}
+		channelID := cur.ChannelID
+		if _, err := tx.Exec(ctx, `
+INSERT INTO sms_usage_events (id, group_id, channel_id, message_id, provider, segments, outcome)
+VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5, $6, $7)`,
+			usageID, cur.GroupID, channelID, id, cur.Provider, segments, status); err != nil {
+			return err
+		}
+		meta := map[string]any{"groupId": cur.GroupID, "from": cur.Status, "to": status}
+		if errCode != "" {
+			meta["errorCode"] = errCode
+		}
+		if err := smsAudit(ctx, tx, actor, "sms.message.sync", "同步短信送达状态", "sms_message", id, meta); err != nil {
+			return err
+		}
+		m, err := scanMessage(tx.QueryRow(ctx, messageSelect+` WHERE id = $1::uuid`, id))
+		if err != nil {
+			return err
+		}
+		out = m
+		changed = true
+		return nil
+	})
+	if err != nil {
+		return Message{}, false, fmt.Errorf("sms: update message status: %w", err)
+	}
+	return out, changed, nil
+}
+
+// ---------------------------------------------------------------------------
+// usage
+// ---------------------------------------------------------------------------
+
+// Usage returns the append-only metering summary for the accessible groups.
+func (s *Store) Usage(ctx context.Context, groupIDs []string, from, to *time.Time) (UsageSummary, []UsageBreakdown, error) {
+	where := []string{"1=1"}
+	args := []any{}
+	if groupIDs != nil {
+		if len(groupIDs) == 0 {
+			return UsageSummary{}, []UsageBreakdown{}, nil
+		}
+		args = append(args, groupIDs)
+		where = append(where, fmt.Sprintf("group_id = ANY($%d::uuid[])", len(args)))
+	}
+	if from != nil {
+		args = append(args, *from)
+		where = append(where, fmt.Sprintf("created_at >= $%d", len(args)))
+	}
+	if to != nil {
+		args = append(args, *to)
+		where = append(where, fmt.Sprintf("created_at < $%d", len(args)))
+	}
+	clause := " WHERE " + strings.Join(where, " AND ")
+	rows, err := s.pool.Query(ctx, `
+SELECT provider, group_id::text, outcome, count(*)::int, COALESCE(sum(segments), 0)::int
+FROM sms_usage_events`+clause+`
+GROUP BY provider, group_id, outcome
+ORDER BY provider, group_id, outcome`, args...)
+	if err != nil {
+		return UsageSummary{}, nil, fmt.Errorf("sms: usage summary: %w", err)
+	}
+	defer rows.Close()
+	var summary UsageSummary
+	items := make([]UsageBreakdown, 0)
+	for rows.Next() {
+		var b UsageBreakdown
+		if err := rows.Scan(&b.Provider, &b.GroupID, &b.Outcome, &b.Count, &b.Segments); err != nil {
+			return UsageSummary{}, nil, err
+		}
+		items = append(items, b)
+		summary.Total += b.Count
+		summary.Segments += b.Segments
+		switch b.Outcome {
+		case StatusSent:
+			summary.Sent += b.Count
+		case StatusDelivered:
+			summary.Delivered += b.Count
+		case StatusFailed:
+			summary.Failed += b.Count
+		case StatusDeliveryFailed:
+			summary.DeliveryFailed += b.Count
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return UsageSummary{}, nil, err
+	}
+	return summary, items, nil
+}
+
+func nullableActorID(actor Actor) any {
+	if actor.AccountID == nil || *actor.AccountID == "" {
+		return nil
+	}
+	return *actor.AccountID
+}

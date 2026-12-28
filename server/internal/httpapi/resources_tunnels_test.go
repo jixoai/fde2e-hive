@@ -128,7 +128,7 @@ func TestResourcesAuthAndScope(t *testing.T) {
 	suffix := randomSuffix(t)
 	username := "r" + suffix
 	password := "resources scope password 123"
-	accountID := seedAccount(t, pool, accountSeed{Username: username, Password: password})
+	accountID := seedAccountWithDefaults(t, pool, accountSeed{Username: username, Password: password})
 	loginOK(t, env, username, password)
 
 	for _, path := range []string{
@@ -151,7 +151,7 @@ func TestResourcesAuthAndScope(t *testing.T) {
 
 	adminName := "a" + suffix
 	adminPassword := "resources admin password 123"
-	adminID := seedAccount(t, pool, accountSeed{Username: adminName, Password: adminPassword})
+	adminID := seedAccountWithDefaults(t, pool, accountSeed{Username: adminName, Password: adminPassword})
 	promoteToAdmin(t, pool, adminID)
 	loginOK(t, env, adminName, adminPassword)
 
@@ -170,7 +170,7 @@ func TestEndpointProxyLifecycle(t *testing.T) {
 	suffix := randomSuffix(t)
 	username := "p" + suffix
 	password := "endpoint proxy password 123"
-	accountID := seedAccount(t, pool, accountSeed{Username: username, Password: password})
+	accountID := seedAccountWithDefaults(t, pool, accountSeed{Username: username, Password: password})
 	loginOK(t, env, username, password)
 
 	options := env.do(t, http.MethodGet, "/api/tunnels/options", "", nil)
@@ -368,7 +368,7 @@ func TestEndpointTunnelLifecycle(t *testing.T) {
 	suffix := randomSuffix(t)
 	username := "t" + suffix
 	password := "endpoint tunnel password 123"
-	accountID := seedAccount(t, pool, accountSeed{Username: username, Password: password})
+	accountID := seedAccountWithDefaults(t, pool, accountSeed{Username: username, Password: password})
 	loginOK(t, env, username, password)
 
 	label := "app-" + suffix
@@ -594,7 +594,7 @@ func TestEndpointTCPPortExhaustion(t *testing.T) {
 	suffix := randomSuffix(t)
 	username := "p" + suffix
 	password := "tcp port exhaustion password 123"
-	seedAccount(t, pool, accountSeed{Username: username, Password: password})
+	seedAccountWithDefaults(t, pool, accountSeed{Username: username, Password: password})
 	loginOK(t, env, username, password)
 
 	create := func(label string) httpResult {
@@ -636,7 +636,7 @@ func TestEndpointBandwidth(t *testing.T) {
 	suffix := randomSuffix(t)
 	username := "b" + suffix
 	password := "endpoint bandwidth password 123"
-	accountID := seedAccount(t, pool, accountSeed{Username: username, Password: password})
+	accountID := seedAccountWithDefaults(t, pool, accountSeed{Username: username, Password: password})
 	loginOK(t, env, username, password)
 
 	// Shrink the pool and drop the TURN reservation for a deterministic check.
@@ -699,7 +699,7 @@ func TestEndpointTokenScopes(t *testing.T) {
 	suffix := randomSuffix(t)
 	username := "s" + suffix
 	password := "endpoint scope password 123"
-	seedAccount(t, pool, accountSeed{Username: username, Password: password})
+	seedAccountWithDefaults(t, pool, accountSeed{Username: username, Password: password})
 	loginOK(t, env, username, password)
 
 	readToken := env.do(t, http.MethodPost, "/api/tokens",
@@ -741,7 +741,7 @@ func TestResourcesWebrtcIce(t *testing.T) {
 	suffix := randomSuffix(t)
 	username := "w" + suffix
 	password := "webrtc password 123"
-	accountID := seedAccount(t, pool, accountSeed{Username: username, Password: password})
+	accountID := seedAccountWithDefaults(t, pool, accountSeed{Username: username, Password: password})
 	loginOK(t, env, username, password)
 
 	// Cross-site browser requests are refused before any credential is minted.
@@ -904,7 +904,7 @@ func TestResourcesWebrtcRevoke(t *testing.T) {
 	suffix := randomSuffix(t)
 	username := "v" + suffix
 	password := "webrtc revoke password 123"
-	accountID := seedAccount(t, pool, accountSeed{Username: username, Password: password})
+	accountID := seedAccountWithDefaults(t, pool, accountSeed{Username: username, Password: password})
 	loginOK(t, env, username, password)
 
 	first := env.do(t, http.MethodGet, "/api/webrtc/ice", "", nil)
@@ -976,7 +976,7 @@ func TestResourcesWebrtcNoIssuanceQuota(t *testing.T) {
 	suffix := randomSuffix(t)
 	username := "z" + suffix
 	password := "webrtc quota password 123"
-	accountID := seedAccount(t, pool, accountSeed{Username: username, Password: password})
+	accountID := seedAccountWithDefaults(t, pool, accountSeed{Username: username, Password: password})
 	loginOK(t, env, username, password)
 
 	for i := range 3 {
@@ -1005,7 +1005,7 @@ func TestResourcesWebrtcUnconfigured(t *testing.T) {
 	suffix := randomSuffix(t)
 	username := "u" + suffix
 	password := "webrtc unconfigured password 123"
-	seedAccount(t, pool, accountSeed{Username: username, Password: password})
+	seedAccountWithDefaults(t, pool, accountSeed{Username: username, Password: password})
 	loginOK(t, env, username, password)
 
 	ice := env.do(t, http.MethodGet, "/api/webrtc/ice", "", nil)

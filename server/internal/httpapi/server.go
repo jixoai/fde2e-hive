@@ -29,6 +29,7 @@ import (
 	"github.com/jixoai/fde2e-hive/server/internal/mail"
 	"github.com/jixoai/fde2e-hive/server/internal/oidc"
 	"github.com/jixoai/fde2e-hive/server/internal/session"
+	"github.com/jixoai/fde2e-hive/server/internal/sms"
 	"github.com/jixoai/fde2e-hive/server/internal/systemmail"
 	"github.com/jixoai/fde2e-hive/server/internal/webmail"
 )
@@ -133,6 +134,7 @@ type api struct {
 	mail     *mail.Service
 	webmail  *webmail.Service
 	contact  *contact.Service
+	sms      *sms.Store
 
 	// mailDomain backs username@domain email identities; systemMailer is nil
 	// when system mail delivery is not configured.
@@ -248,6 +250,7 @@ func NewHandler(cfg Config, pool *pgxpool.Pool, logger *slog.Logger) http.Handle
 		mail:           cfg.Mail,
 		webmail:        webmailSvc,
 		contact:        cfg.Contact,
+		sms:            sms.NewStore(pool),
 		passwordVerify: make(chan struct{}, 1),
 		mailDomain:     cfg.MailDomain,
 		systemMailer:   cfg.SystemMailer,

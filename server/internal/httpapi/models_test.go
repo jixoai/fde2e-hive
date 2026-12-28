@@ -83,7 +83,7 @@ func TestModelsAuthAndScopes(t *testing.T) {
 	suffix := randomSuffix(t)
 	username := "md" + suffix
 	password := "models auth password 123"
-	seedAccount(t, pool, accountSeed{Username: username, Password: password})
+	seedAccountWithDefaults(t, pool, accountSeed{Username: username, Password: password})
 
 	for _, tc := range []struct{ method, path, body string }{
 		{http.MethodGet, "/api/models/profiles", ""},
@@ -123,7 +123,7 @@ func TestModelsProfileDeviceSyncLifecycle(t *testing.T) {
 	suffix := randomSuffix(t)
 	username := "ml" + suffix
 	password := "models lifecycle password 123"
-	seedAccount(t, pool, accountSeed{Username: username, Password: password})
+	seedAccountWithDefaults(t, pool, accountSeed{Username: username, Password: password})
 	loginOK(t, env, username, password)
 	writeToken := modelsToken(t, env, "models:read", "models:write")
 
@@ -280,7 +280,7 @@ WHERE target_id = $1 OR meta::text LIKE '%' || $1 || '%'`, profileID).Scan(&audi
 	otherEnv := modelsEnv(t, pool)
 	otherUser := "mo" + suffix
 	otherPass := "models other password 123"
-	seedAccount(t, pool, accountSeed{Username: otherUser, Password: otherPass})
+	seedAccountWithDefaults(t, pool, accountSeed{Username: otherUser, Password: otherPass})
 	loginOK(t, otherEnv, otherUser, otherPass)
 	otherToken := modelsToken(t, otherEnv, "models:read", "models:write")
 	if res := doBearer(t, otherEnv, http.MethodGet, "/api/models/profiles/"+profileID, "", otherToken); res.status != http.StatusNotFound {
@@ -330,7 +330,7 @@ func TestModelsLongPollDeliversChange(t *testing.T) {
 	suffix := randomSuffix(t)
 	username := "mp" + suffix
 	password := "models poll password 123"
-	seedAccount(t, pool, accountSeed{Username: username, Password: password})
+	seedAccountWithDefaults(t, pool, accountSeed{Username: username, Password: password})
 	loginOK(t, env, username, password)
 	token := modelsToken(t, env, "models:read", "models:write")
 	device := "poll-" + suffix
@@ -417,7 +417,7 @@ func TestModelsDeviceSecretIsolation(t *testing.T) {
 	suffix := randomSuffix(t)
 	username := "mi" + suffix
 	password := "models isolation password 123"
-	seedAccount(t, pool, accountSeed{Username: username, Password: password})
+	seedAccountWithDefaults(t, pool, accountSeed{Username: username, Password: password})
 	loginOK(t, env, username, password)
 	rwToken := modelsToken(t, env, "models:read", "models:write")
 
@@ -514,7 +514,7 @@ func TestModelsCredentialLifecycleAndWriteOnlyGuard(t *testing.T) {
 	suffix := randomSuffix(t)
 	username := "mc" + suffix
 	password := "models cred password 123"
-	seedAccount(t, pool, accountSeed{Username: username, Password: password})
+	seedAccountWithDefaults(t, pool, accountSeed{Username: username, Password: password})
 	loginOK(t, env, username, password)
 	token := modelsToken(t, env, "models:read", "models:write")
 
@@ -591,7 +591,7 @@ func TestModelsWebSocketRevisionNotify(t *testing.T) {
 	suffix := randomSuffix(t)
 	username := "mw" + suffix
 	password := "models ws password 123"
-	seedAccount(t, pool, accountSeed{Username: username, Password: password})
+	seedAccountWithDefaults(t, pool, accountSeed{Username: username, Password: password})
 	loginOK(t, env, username, password)
 	token := modelsToken(t, env, "models:read", "models:write")
 	device := "ws-" + suffix

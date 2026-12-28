@@ -59,6 +59,9 @@ export const TOKEN_SCOPE_META: readonly TokenScopeMeta[] = [
     risk: "write",
     description: "管理员：创建/修改/删除邮箱与别名，重置邮箱密码",
   },
+  { slug: "sms:read", group: "sms", risk: "read", description: "查看可访问短信分组、模板与发送记录" },
+  { slug: "sms:send", group: "sms", risk: "write", description: "通过已审核模板发送短信（按分组授权）" },
+  { slug: "sms:write", group: "sms", risk: "write", description: "管理短信分组、通道、签名与模板" },
   { slug: "tunnels:read", group: "tunnels", risk: "read", description: "查看隧道列表与连接配置" },
   {
     slug: "tunnels:write",
@@ -81,6 +84,7 @@ export const TOKEN_SCOPE_GROUP_NAMES: Readonly<Record<string, string>> = {
   mail: "邮件",
   tunnels: "隧道",
   turn: "TURN 凭证",
+  sms: "短信服务",
   tokens: "令牌",
 };
 

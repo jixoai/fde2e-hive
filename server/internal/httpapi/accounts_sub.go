@@ -275,6 +275,9 @@ func (a *api) createSubAccount(ctx context.Context, in *createSubAccountInput) (
 		if err != nil {
 			return err
 		}
+		if err := seedDefaultModuleCapabilities(ctx, q, created.ID); err != nil {
+			return err
+		}
 		return a.auditAccountEvent(ctx, q, snap.Account.Username, "account.sub.create", created.ID, audit.SeverityInfo,
 			map[string]any{
 				"username":                 username,

@@ -1,7 +1,7 @@
 // FDE2E Hive web —— 能力目录单源（change hive-console-ux-v2 W2.7；Owner 需求 2026-11-11「一个选择器，三处共用」）
 //
 // 原始需求：/capabilities 的整套分配、/tokens 的作用域、/invite-registrations 的预置能力共用同一个
-// 能力选择器；目录固定为 25 项 / 10 个资源组，风险分 read|write|danger。
+// 能力选择器；目录固定为 36 项 / 14 个资源组，风险分 read|write|danger。
 //
 // 正交意图（≤5）：
 //   1. 后端 `GET /api/capabilities/catalog` 落地前的 UI 单源——切换时只换数据源；
@@ -73,6 +73,11 @@ export const CAPABILITY_GROUPS: readonly CapabilityGroup[] = [
   { id: "settings", name: "设置" },
   // contact-hub：联系线索模块（与后端 migration 0024 的 contact 组同源）。
   { id: "contact", name: "联系线索" },
+  // 短信服务（migration 0033）、导航能力（migration 0034）。
+  { id: "sms", name: "短信服务" },
+  { id: "dive", name: "Dive 远程配置" },
+  { id: "models", name: "模型管理" },
+  { id: "tokenapi", name: "Token API" },
 ];
 
 /** 组 id → 中文组名（供选择器对远端目录做兜底命名）。 */
@@ -81,7 +86,7 @@ export const CAPABILITY_GROUP_NAME: Readonly<Record<string, string>> = Object.fr
 );
 
 /**
- * 25 项能力目录（设计稿 `permission-picker-design.html` 的 DATA + contact-hub 3 项）。
+ * 36 项能力目录（设计稿 22 项 + contact-hub 3 项 + 短信 4 项 + 导航能力 7 项）。
  * 修改时保持只读族说明的语义：read 安全、write 敏感、danger 不可逆。
  */
 export const CAPABILITY_CATALOG: readonly CapabilityCatalogItem[] = [
@@ -259,6 +264,83 @@ export const CAPABILITY_CATALOG: readonly CapabilityCatalogItem[] = [
     group: "contact",
     risk: "write",
     description: "新增/停用订阅邮箱，管理 contact@ 收件通知",
+  },
+  {
+    slug: "sms:read",
+    name: "查看短信",
+    group: "sms",
+    risk: "read",
+    description: "进入短信服务并查看所属分组的通道、签名、模板、发送记录与用量",
+  },
+  {
+    slug: "sms:send",
+    name: "发送短信",
+    group: "sms",
+    risk: "write",
+    description: "通过已审核模板向号码发送短信（按分组授权）",
+  },
+  {
+    slug: "sms:write",
+    name: "编辑短信模板",
+    group: "sms",
+    risk: "write",
+    description: "新建/修改/停用短信模板与签名（分组内）",
+  },
+  {
+    slug: "sms:admin",
+    name: "管理短信频道",
+    group: "sms",
+    risk: "danger",
+    description: "管理短信分组（频道）、上游通道与分组成员",
+  },
+  {
+    slug: "dive:read",
+    name: "查看 Dive 配置",
+    group: "dive",
+    risk: "read",
+    description: "读取 Dive 配置档、设备与同步快照",
+  },
+  {
+    slug: "dive:write",
+    name: "管理 Dive 配置",
+    group: "dive",
+    risk: "write",
+    description: "创建/修改/删除 Dive 配置档、设备选档与保存",
+  },
+  {
+    slug: "models:read",
+    name: "查看模型配置",
+    group: "models",
+    risk: "read",
+    description: "读取模型配置档、设备与同步快照",
+  },
+  {
+    slug: "models:write",
+    name: "管理模型配置",
+    group: "models",
+    risk: "write",
+    description: "创建/修改/删除模型配置档、设备选档与另存副本",
+  },
+  {
+    slug: "tokenapi:read",
+    name: "查看 Token API",
+    group: "tokenapi",
+    risk: "read",
+    description: "读取 Token API 模板、授权码与设备",
+  },
+  {
+    slug: "tokenapi:write",
+    name: "管理 Token API",
+    group: "tokenapi",
+    risk: "write",
+    description: "管理 Token API 模板、授权码、成员与设备",
+  },
+  {
+    slug: "tokenapi:reveal",
+    name: "查看 Token API 授权码明文",
+    group: "tokenapi",
+    risk: "write",
+    description: "查看 Token API 授权码明文（敏感操作）",
   },
 ];
 

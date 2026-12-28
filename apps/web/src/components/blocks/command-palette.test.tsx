@@ -80,17 +80,30 @@ describe("CommandPalette", () => {
     expect(within(dialog).queryByText("技能库")).not.toBeInTheDocument();
   });
 
-  it("导航同源：无应用能力时能力门应用隐藏，公开的 Dive 入口仍在", async () => {
+  it("导航同源：无能力时接入/应用/业务整组隐藏，只保留总览与账户", async () => {
     stubMe();
     renderPalette();
 
     fireEvent.click(screen.getByRole("button", { name: "打开命令面板" }));
     const dialog = await screen.findByRole("dialog");
 
-    expect(within(dialog).getByText("接入")).toBeInTheDocument();
-    expect(within(dialog).getByText("应用")).toBeInTheDocument();
+    expect(within(dialog).getAllByText("总览").length).toBeGreaterThan(0);
+    expect(within(dialog).getAllByText("账户").length).toBeGreaterThan(0);
+    expect(within(dialog).queryByText("接入")).not.toBeInTheDocument();
+    expect(within(dialog).queryByText("应用")).not.toBeInTheDocument();
     expect(within(dialog).queryByText("错误监控")).not.toBeInTheDocument();
-    expect(within(dialog).queryByText("技能库")).not.toBeInTheDocument();
-    expect(within(dialog).getByText("Dive 远程配置")).toBeInTheDocument();
+    expect(within(dialog).queryByText("Dive 远程配置")).not.toBeInTheDocument();
+  });
+
+  it("导航同源：授予 tunnels:read 后出现接入组与隧道条目", async () => {
+    stubMe([{ capability: "tunnels:read", source: "manual", expiresAt: null }]);
+    renderPalette();
+
+    fireEvent.click(screen.getByRole("button", { name: "打开命令面板" }));
+    const dialog = await screen.findByRole("dialog");
+
+    expect(await within(dialog).findByText("接入")).toBeInTheDocument();
+    expect(within(dialog).getByText("隧道")).toBeInTheDocument();
+    expect(within(dialog).queryByText("应用")).not.toBeInTheDocument();
   });
 });

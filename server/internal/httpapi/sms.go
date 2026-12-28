@@ -1,0 +1,2097 @@
+// Hive 短信服务 HTTP 面：分组（频道）/成员/上游通道/签名/模板/发送/消息/用量。
+//
+// 权限模型（admin 直通）：
+//   - 能力 `sms:read|send|write|admin` 为全局能力（sms:admin 可管全部分组）；
+//   - `sms_group_members.role`（viewer/operator/manager）按分组授权：
+//     viewer 只读 / operator 可发 / manager 可管本组模板、通道与成员；
+//   - 机器令牌需同时带对应 scope（sms:read / sms:send / sms:write）。
+//
+// 边界：通道密钥、号码、正文、模板参数均 AES-256-GCM 加密落库（AAD 绑定行 id），
+// 接口只回掩码；审计/日志不含明文；价格永不入 schema。
+package httpapi
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/danielgtaylor/huma/v2"
+
+	"github.com/jixoai/fde2e-hive/server/internal/apierr"
+	"github.com/jixoai/fde2e-hive/server/internal/endpointcrypto"
+	"github.com/jixoai/fde2e-hive/server/internal/session"
+	"github.com/jixoai/fde2e-hive/server/internal/sms"
+)
+
+func init() { registerAPISlice("sms", registerSMS) }
+
+const (
+	smsScopeRead  = "sms:read"
+	smsScopeSend  = "sms:send"
+	smsScopeWrite = "sms:write"
+	smsScopeAdmin = "sms:admin"
+
+	smsCapRead  = "sms:read"
+	smsCapSend  = "sms:send"
+	smsCapWrite = "sms:write"
+	smsCapAdmin = "sms:admin"
+)
+
+// ---------------------------------------------------------------------------
+// crypto / AAD
+// ---------------------------------------------------------------------------
+
+func smsChannelSecretsAAD(channelID string) []byte {
+	return []byte("sms-channel/" + channelID + "/secrets")
+}
+
+func smsMessageToAAD(messageID string) []byte {
+	return []byte("sms-message/" + messageID + "/to")
+}
+
+func smsMessageBodyAAD(messageID string) []byte {
+	return []byte("sms-message/" + messageID + "/body")
+}
+
+func smsMessageParamsAAD(messageID string) []byte {
+	return []byte("sms-message/" + messageID + "/params")
+}
+
+func (a *api) smsSeal(plain string, aad []byte) ([]byte, *apierr.Error) {
+	key, err := endpointcrypto.DeriveKey(a.cfg.AuthSecret)
+	if err != nil {
+		a.logger.Error("sms: derive config key failed", "error", err)
+		return nil, apierr.New(http.StatusServiceUnavailable, apierr.CodeUnavailable,
+			"服务端未配置配置加密密钥，无法保存短信凭据").
+			WithAction("请联系管理员配置 AUTH_SECRET")
+	}
+	sealed, err := endpointcrypto.Encrypt(key, []byte(plain), aad)
+	if err != nil {
+		a.logger.Error("sms: encrypt credential failed", "error", err)
+		return nil, apierr.New(http.StatusInternalServerError, apierr.CodeInternal, "短信凭据加密失败")
+	}
+	return sealed, nil
+}
+
+func (a *api) smsOpen(sealed []byte, aad []byte) (string, error) {
+	key, err := endpointcrypto.DeriveKey(a.cfg.AuthSecret)
+	if err != nil {
+		return "", err
+	}
+	plain, err := endpointcrypto.Decrypt(key, sealed, aad)
+	if err != nil {
+		return "", err
+	}
+	return string(plain), nil
+}
+
+// ---------------------------------------------------------------------------
+// validation / helpers
+// ---------------------------------------------------------------------------
+
+func smsValidationError(message, location string) *apierr.Error {
+	return apierr.New(http.StatusBadRequest, apierr.CodeValidation, "参数校验失败："+message).
+		WithDetails(apierr.Detail{Message: message, Location: location})
+}
+
+func smsMapError(a *api, op string, err error) *apierr.Error {
+	var apiErr *apierr.Error
+	if errors.As(err, &apiErr) {
+		return apiErr
+	}
+	msg := err.Error()
+	msg = strings.TrimPrefix(msg, "sms: invalid input: ")
+	msg = strings.TrimPrefix(msg, "sms: conflict: ")
+	switch {
+	case errors.Is(err, sms.ErrNotFound):
+		return apierr.New(http.StatusNotFound, apierr.CodeNotFound, "资源不存在")
+	case errors.Is(err, sms.ErrConflict):
+		return apierr.New(http.StatusConflict, apierr.CodeConflict, msg)
+	case errors.Is(err, sms.ErrInvalid):
+		return apierr.New(http.StatusBadRequest, apierr.CodeValidation, "参数校验失败："+msg).
+			WithDetails(apierr.Detail{Message: msg, Location: "body"})
+	case errors.Is(err, sms.ErrUnsupportedProvider):
+		return apierr.New(http.StatusBadRequest, apierr.CodeValidation, "参数校验失败："+msg)
+	case errors.Is(err, sms.ErrNotConfigured):
+		return apierr.New(http.StatusServiceUnavailable, apierr.CodeUnavailable, "短信通道尚未配置可用凭据").
+			WithAction("请在短信服务中配置通道 AccessKey")
+	default:
+		return internalError(a.logger, "sms: "+op, err)
+	}
+}
+
+func smsProviderError(code, message string) *apierr.Error {
+	msg := strings.TrimSpace(message)
+	if msg == "" {
+		msg = "上游拒绝请求"
+	}
+	e := apierr.New(http.StatusBadGateway, apierr.CodeSmsProvider, "短信上游调用失败："+msg).
+		WithHint("上游错误码：" + code).
+		WithAction("请检查通道凭据、签名/模板审核状态与额度后重试")
+	if strings.TrimSpace(code) != "" {
+		e = e.WithDetails(apierr.Detail{Message: code, Location: "provider"})
+	}
+	return e
+}
+
+func smsActorFrom(ctx context.Context, snap session.Snapshot) sms.Actor {
+	meta := requestMetaFrom(ctx)
+	id := snap.AccountID
+	return sms.Actor{AccountID: &id, Name: snap.Account.Username, IP: meta.IP, UserAgent: meta.UserAgent}
+}
+
+// smsNormalizeEndpoint validates an operator-supplied provider endpoint (https,
+// loopback http allowed for local testing only), returning "" for default.
+func smsNormalizeEndpoint(raw string) (string, string) {
+	value := strings.TrimSpace(raw)
+	if value == "" {
+		return "", ""
+	}
+	if len(value) > 512 {
+		return "", "通道地址过长"
+	}
+	parsed, err := url.Parse(value)
+	if err != nil || parsed.Scheme == "" || parsed.Host == "" {
+		return "", "通道地址必须是合法的 https URL"
+	}
+	if parsed.User != nil || parsed.RawQuery != "" || parsed.Fragment != "" {
+		return "", "通道地址不能包含用户信息、查询串或片段"
+	}
+	switch strings.ToLower(parsed.Scheme) {
+	case "https":
+	case "http":
+		host := strings.ToLower(parsed.Hostname())
+		if host != "localhost" && host != "127.0.0.1" {
+			return "", "通道地址必须使用 https（仅本机回环允许 http）"
+		}
+	default:
+		return "", "通道地址必须使用 https"
+	}
+	return strings.TrimRight(parsed.String(), "/"), ""
+}
+
+func smsMaskAccessKeyID(ak string) string {
+	ak = strings.TrimSpace(ak)
+	if ak == "" {
+		return ""
+	}
+	if len(ak) <= 8 {
+		return "••••••••"
+	}
+	return ak[:4] + "••••" + ak[len(ak)-4:]
+}
+
+// channelProviderConfig decrypts the channel's sealed secrets and builds the
+// adapter runtime config (SSRF-guarded transport for custom endpoints).
+func (a *api) smsChannelConfig(ch sms.Channel) (sms.Config, *apierr.Error) {
+	if len(ch.SecretsSealed) == 0 {
+		return sms.Config{}, apierr.New(http.StatusServiceUnavailable, apierr.CodeUnavailable,
+			"该通道尚未配置 AccessKey").
+			WithAction("请更新通道并填写 AccessKeyId / AccessKeySecret")
+	}
+	raw, err := a.smsOpen(ch.SecretsSealed, smsChannelSecretsAAD(ch.ID))
+	if err != nil {
+		a.logger.Error("sms: open channel secrets failed", "error", err, "channel_id", ch.ID)
+		return sms.Config{}, apierr.New(http.StatusInternalServerError, apierr.CodeInternal, "短信通道凭据无法解密")
+	}
+	var secrets sms.ChannelSecrets
+	if err := json.Unmarshal([]byte(raw), &secrets); err != nil {
+		return sms.Config{}, apierr.New(http.StatusInternalServerError, apierr.CodeInternal, "短信通道凭据数据损坏")
+	}
+	if strings.TrimSpace(secrets.AccessKeyID) == "" || strings.TrimSpace(secrets.AccessKeySecret) == "" {
+		return sms.Config{}, apierr.New(http.StatusServiceUnavailable, apierr.CodeUnavailable, "该通道 AccessKey 不完整")
+	}
+	cfg := sms.Config{
+		RegionID:        ch.Region,
+		Endpoint:        ch.Config.Endpoint,
+		AccessKeyID:     secrets.AccessKeyID,
+		AccessKeySecret: secrets.AccessKeySecret,
+		Transport:       chatProbeTransport(ch.Config.Endpoint),
+	}
+	return cfg, nil
+}
+
+// ---------------------------------------------------------------------------
+// access control
+// ---------------------------------------------------------------------------
+
+type smsAccess struct {
+	snap  session.Snapshot
+	admin bool
+	held  map[string]bool
+	roles map[string]string // groupID → viewer|operator|manager
+}
+
+func (acc smsAccess) hasGlobal(slug string) bool {
+	if acc.admin {
+		return true
+	}
+	if acc.held[slug] {
+		return true
+	}
+	switch slug {
+	case smsCapRead:
+		return acc.held[smsCapSend] || acc.held[smsCapWrite] || acc.held[smsCapAdmin]
+	case smsCapSend:
+		return acc.held[smsCapWrite] || acc.held[smsCapAdmin]
+	case smsCapWrite:
+		return acc.held[smsCapAdmin]
+	}
+	return false
+}
+
+func (acc smsAccess) globalRank() int {
+	switch {
+	case acc.admin || acc.held[smsCapAdmin]:
+		return 4
+	case acc.held[smsCapWrite]:
+		return 3
+	case acc.held[smsCapSend]:
+		return 2
+	case acc.held[smsCapRead]:
+		return 1
+	default:
+		return 0
+	}
+}
+
+func (acc smsAccess) roleRank(groupID string) int {
+	if acc.admin || acc.held[smsCapAdmin] {
+		return 4
+	}
+	return sms.MemberRoleRank(acc.roles[groupID])
+}
+
+// canReadGroup: any group role or global sms:read+.
+func (acc smsAccess) canReadGroup(groupID string) bool {
+	return acc.hasGlobal(smsCapRead) || sms.MemberRoleRank(acc.roles[groupID]) >= 1
+}
+
+// canSendGroup: group operator/manager or global sms:send+.
+func (acc smsAccess) canSendGroup(groupID string) bool {
+	if acc.hasGlobal(smsCapSend) {
+		return true
+	}
+	return sms.MemberRoleRank(acc.roles[groupID]) >= 2
+}
+
+// canWriteContent: group manager or global sms:write+ (templates/signatures).
+func (acc smsAccess) canWriteContent(groupID string) bool {
+	if acc.hasGlobal(smsCapWrite) {
+		return true
+	}
+	return sms.MemberRoleRank(acc.roles[groupID]) >= 3
+}
+
+// canManageGroup: group manager or global sms:admin (channels/members/group meta).
+func (acc smsAccess) canManageGroup(groupID string) bool {
+	if acc.admin || acc.held[smsCapAdmin] {
+		return true
+	}
+	return acc.roles[groupID] == "manager"
+}
+
+// canAdminAllGroups: create/delete groups and manage every group.
+func (acc smsAccess) canAdminAllGroups() bool {
+	return acc.admin || acc.held[smsCapAdmin]
+}
+
+func (acc smsAccess) hasAnyAccess() bool {
+	return acc.hasGlobal(smsCapRead) || len(acc.roles) > 0
+}
+
+// accessibleGroupIDs returns nil for full visibility (admin/global capability)
+// or the restricted membership key list.
+func (acc smsAccess) accessibleGroupIDs() []string {
+	if acc.hasGlobal(smsCapRead) {
+		return nil
+	}
+	out := make([]string, 0, len(acc.roles))
+	for gid := range acc.roles {
+		out = append(out, gid)
+	}
+	return out
+}
+
+func (a *api) smsAccessFor(ctx context.Context, scope string) (smsAccess, *apierr.Error) {
+	snap, apiErr := requireSession(ctx)
+	if apiErr != nil {
+		return smsAccess{}, apiErr
+	}
+	if scope != "" {
+		if scopeErr := requireScope(ctx, scope); scopeErr != nil {
+			return smsAccess{}, scopeErr
+		}
+	}
+	acc := smsAccess{snap: snap, admin: isAdmin(snap)}
+	if !acc.admin {
+		held, capErr := a.effectiveCapabilities(ctx, snap)
+		if capErr != nil {
+			return smsAccess{}, capErr
+		}
+		acc.held = held
+		roles, roleErr := a.sms.MemberRoles(ctx, snap.AccountID)
+		if roleErr != nil {
+			return smsAccess{}, internalError(a.logger, "sms: load member roles", roleErr)
+		}
+		acc.roles = roles
+	}
+	return acc, nil
+}
+
+func smsForbidden(message, hint string) *apierr.Error {
+	return apierr.New(http.StatusForbidden, apierr.CodeForbidden, message).
+		WithHint(hint).WithAction("请联系管理员为你的分组授权或开通短信能力")
+}
+
+func (a *api) smsRequireAnyAccess(ctx context.Context, scope string) (smsAccess, *apierr.Error) {
+	acc, apiErr := a.smsAccessFor(ctx, scope)
+	if apiErr != nil {
+		return acc, apiErr
+	}
+	if !acc.hasAnyAccess() {
+		return acc, smsForbidden("没有短信服务的访问权限", "账号未加入任何短信分组，也没有 sms:read 能力")
+	}
+	return acc, nil
+}
+
+// ---------------------------------------------------------------------------
+// DTOs
+// ---------------------------------------------------------------------------
+
+type smsGroupDTO struct {
+	ID             string    `json:"id" doc:"分组 id"`
+	Slug           string    `json:"slug" doc:"分组唯一标识"`
+	Name           string    `json:"name" doc:"分组名称"`
+	Description    string    `json:"description" doc:"分组描述"`
+	Status         string    `json:"status" enum:"active,disabled" doc:"分组状态"`
+	MemberCount    int       `json:"memberCount" doc:"成员数"`
+	ChannelCount   int       `json:"channelCount" doc:"通道数"`
+	SignatureCount int       `json:"signatureCount" doc:"签名数"`
+	TemplateCount  int       `json:"templateCount" doc:"模板数"`
+	MyRole         string    `json:"myRole" doc:"当前账号在该分组的分组成员角色（非成员为空串）"`
+	CanSend        bool      `json:"canSend" doc:"当前账号是否可在此分组发送"`
+	CanWrite       bool      `json:"canWrite" doc:"当前账号是否可编辑此分组模板/签名"`
+	CanManage      bool      `json:"canManage" doc:"当前账号是否可管理此分组（成员/通道）"`
+	CreatedAt      time.Time `json:"createdAt" doc:"创建时间"`
+	UpdatedAt      time.Time `json:"updatedAt" doc:"更新时间"`
+}
+
+func smsGroupDTOSync(g sms.Group, acc smsAccess) smsGroupDTO {
+	return smsGroupDTO{
+		ID: g.ID, Slug: g.Slug, Name: g.Name, Description: g.Description, Status: g.Status,
+		MemberCount: g.MemberCount, ChannelCount: g.ChannelCount, SignatureCount: g.SignatureCount,
+		TemplateCount: g.TemplateCount, MyRole: acc.roles[g.ID],
+		CanSend: acc.canSendGroup(g.ID), CanWrite: acc.canWriteContent(g.ID), CanManage: acc.canManageGroup(g.ID),
+		CreatedAt: g.CreatedAt, UpdatedAt: g.UpdatedAt,
+	}
+}
+
+type smsGroupListOutput struct {
+	CacheControl string `header:"Cache-Control"`
+	Body         struct {
+		Items []smsGroupDTO `json:"items" doc:"短信分组列表"`
+		Total int           `json:"total" doc:"分组总数"`
+	}
+}
+
+type smsGroupOutput struct {
+	CacheControl string `header:"Cache-Control"`
+	Body         struct {
+		Group smsGroupDTO `json:"group" doc:"短信分组"`
+	}
+}
+
+type smsGroupCreateInput struct {
+	Body struct {
+		Slug        string `json:"slug" doc:"分组标识（小写字母/数字/_/-，2–32）"`
+		Name        string `json:"name" doc:"分组名称（1–64）"`
+		Description string `json:"description,omitempty" doc:"描述（≤500）"`
+	}
+}
+
+type smsGroupIDInput struct {
+	ID string `path:"id" doc:"短信分组 id"`
+}
+
+type smsGroupUpdateInput struct {
+	ID   string `path:"id" doc:"短信分组 id"`
+	Body struct {
+		Name        *string `json:"name,omitempty" doc:"新名称"`
+		Description *string `json:"description,omitempty" doc:"新描述"`
+		Status      *string `json:"status,omitempty" doc:"active 或 disabled"`
+	}
+}
+
+type smsOKOutput struct {
+	CacheControl string `header:"Cache-Control"`
+	Body         struct {
+		OK bool `json:"ok" doc:"是否成功"`
+	}
+}
+
+type smsMemberListOutput struct {
+	CacheControl string `header:"Cache-Control"`
+	Body         struct {
+		Items []sms.Member `json:"items" doc:"分组成员列表"`
+	}
+}
+
+type smsMemberSetInput struct {
+	GroupID   string `path:"groupId" doc:"短信分组 id"`
+	AccountID string `path:"accountId" doc:"账号 id"`
+	Body      struct {
+		Role string `json:"role" enum:"viewer,operator,manager" doc:"分组角色"`
+	}
+}
+
+type smsMemberOutput struct {
+	CacheControl string `header:"Cache-Control"`
+	Body         struct {
+		Member sms.Member `json:"member" doc:"分组成员"`
+	}
+}
+
+type smsMemberIDInput struct {
+	GroupID   string `path:"groupId" doc:"短信分组 id"`
+	AccountID string `path:"accountId" doc:"账号 id"`
+}
+
+type smsChannelListOutput struct {
+	CacheControl string `header:"Cache-Control"`
+	Body         struct {
+		Items []sms.Channel `json:"items" doc:"通道列表（密钥只回掩码）"`
+	}
+}
+
+type smsChannelOutput struct {
+	CacheControl string `header:"Cache-Control"`
+	Body         struct {
+		Channel sms.Channel `json:"channel" doc:"短信通道（密钥只回掩码）"`
+	}
+}
+
+type smsChannelCreateInput struct {
+	GroupID string `path:"groupId" doc:"短信分组 id"`
+	Body    struct {
+		Name            string            `json:"name" doc:"通道名称（1–64）"`
+		Provider        string            `json:"provider,omitempty" doc:"上游适配器（缺省 aliyun）"`
+		Region          string            `json:"region,omitempty" doc:"区域（缺省 cn-hangzhou）"`
+		Config          sms.ChannelConfig `json:"config,omitempty" doc:"公开配置（endpoint/defaultSignName）"`
+		AccessKeyID     string            `json:"accessKeyId,omitempty" doc:"AccessKeyId（写只，加密存储）"`
+		AccessKeySecret string            `json:"accessKeySecret,omitempty" doc:"AccessKeySecret（写只，加密存储）"`
+		Status          string            `json:"status,omitempty" enum:"draft,active,disabled" doc:"状态（缺省 draft）"`
+		Priority        *int              `json:"priority,omitempty" doc:"优先级（0–10000，默认 100）"`
+	}
+}
+
+type smsChannelUpdateInput struct {
+	ID   string `path:"id" doc:"通道 id"`
+	Body struct {
+		Name            *string            `json:"name,omitempty" doc:"新名称"`
+		Region          *string            `json:"region,omitempty" doc:"新区域"`
+		Config          *sms.ChannelConfig `json:"config,omitempty" doc:"新公开配置"`
+		AccessKeyID     string             `json:"accessKeyId,omitempty" doc:"新 AccessKeyId（写只）"`
+		AccessKeySecret string             `json:"accessKeySecret,omitempty" doc:"新 AccessKeySecret（写只）"`
+		ClearSecrets    bool               `json:"clearSecrets,omitempty" doc:"清除已保存凭据（仅停用时允许）"`
+		Status          *string            `json:"status,omitempty" enum:"draft,active,disabled" doc:"新状态"`
+		Priority        *int               `json:"priority,omitempty" doc:"新优先级"`
+	}
+}
+
+type smsChannelIDInput struct {
+	ID string `path:"id" doc:"通道 id"`
+}
+
+type smsChannelTestOutput struct {
+	CacheControl string `header:"Cache-Control"`
+	Body         struct {
+		OK        bool   `json:"ok" doc:"凭据与连通性是否有效"`
+		Provider  string `json:"provider" doc:"适配器名称"`
+		LatencyMs int64  `json:"latencyMs" doc:"耗时（毫秒）"`
+	}
+}
+
+type smsSignatureListOutput struct {
+	CacheControl string `header:"Cache-Control"`
+	Body         struct {
+		Items []sms.Signature `json:"items" doc:"签名列表"`
+	}
+}
+
+type smsSignatureOutput struct {
+	CacheControl string `header:"Cache-Control"`
+	Body         struct {
+		Signature sms.Signature `json:"signature" doc:"短信签名"`
+	}
+}
+
+type smsSignatureCreateInput struct {
+	GroupID string `path:"groupId" doc:"短信分组 id"`
+	Body    struct {
+		Name     string `json:"name" doc:"签名名称（2–25）"`
+		Provider string `json:"provider,omitempty" doc:"上游（缺省 aliyun）"`
+		Notes    string `json:"notes,omitempty" doc:"备注（≤500）"`
+	}
+}
+
+type smsSignatureIDInput struct {
+	ID string `path:"id" doc:"签名 id"`
+}
+
+type smsSignatureUpdateInput struct {
+	ID   string `path:"id" doc:"签名 id"`
+	Body struct {
+		Name   *string `json:"name,omitempty" doc:"新名称"`
+		Status *string `json:"status,omitempty" enum:"draft,submitted,approved,rejected,disabled" doc:"新状态"`
+		Notes  *string `json:"notes,omitempty" doc:"新备注"`
+	}
+}
+
+type smsTemplateListOutput struct {
+	CacheControl string `header:"Cache-Control"`
+	Body         struct {
+		Items []sms.Template `json:"items" doc:"模板列表"`
+	}
+}
+
+type smsTemplateListInput struct {
+	GroupID  string `path:"groupId" doc:"短信分组 id"`
+	Category string `query:"category" doc:"分类过滤：otp|notification|marketing"`
+	Status   string `query:"status" doc:"状态过滤：draft|approved|disabled"`
+}
+
+type smsTemplateOutput struct {
+	CacheControl string `header:"Cache-Control"`
+	Body         struct {
+		Template sms.Template `json:"template" doc:"短信模板"`
+	}
+}
+
+type smsTemplateIDInput struct {
+	ID string `path:"id" doc:"模板 id"`
+}
+
+type smsTemplateCreateInput struct {
+	GroupID string `path:"groupId" doc:"短信分组 id"`
+	Body    struct {
+		Name         string             `json:"name" doc:"模板名称（1–64）"`
+		Description  string             `json:"description,omitempty" doc:"描述（≤500）"`
+		Category     string             `json:"category,omitempty" enum:"otp,notification,marketing" doc:"分类（缺省 notification）"`
+		Content      string             `json:"content" doc:"模板内容（{{var}} 方言，≤500）"`
+		Variables    []sms.VariableSpec `json:"variables,omitempty" doc:"变量元数据（缺省由内容推导）"`
+		ProviderRefs sms.ProviderRefs   `json:"providerRefs,omitempty" doc:"厂商映射（如 aliyun.templateCode）"`
+	}
+}
+
+type smsTemplateUpdateInput struct {
+	ID   string `path:"id" doc:"模板 id"`
+	Body struct {
+		Name         *string             `json:"name,omitempty" doc:"新名称"`
+		Description  *string             `json:"description,omitempty" doc:"新描述"`
+		Category     *string             `json:"category,omitempty" enum:"otp,notification,marketing" doc:"新分类"`
+		Content      *string             `json:"content,omitempty" doc:"新内容（改动会递增 version 并重置为 draft）"`
+		Variables    *[]sms.VariableSpec `json:"variables,omitempty" doc:"新变量元数据"`
+		ProviderRefs *sms.ProviderRefs   `json:"providerRefs,omitempty" doc:"新厂商映射"`
+	}
+}
+
+type smsTemplateApproveInput struct {
+	ID   string `path:"id" doc:"模板 id"`
+	Body struct {
+		ProviderRefs sms.ProviderRefs `json:"providerRefs,omitempty" doc:"厂商映射（须含 aliyun.templateCode）"`
+	}
+}
+
+type smsSendInput struct {
+	Body struct {
+		GroupID       string            `json:"groupId" doc:"短信分组 id"`
+		TemplateID    string            `json:"templateId" doc:"已审核模板 id"`
+		SignatureID   string            `json:"signatureId,omitempty" doc:"已审核签名 id（可选）"`
+		SignatureName string            `json:"signatureName,omitempty" doc:"已审核签名名称（可选）"`
+		To            string            `json:"to" doc:"接收号码（+86/11 位或 E.164）"`
+		Params        map[string]string `json:"params,omitempty" doc:"模板变量取值"`
+		RequestID     string            `json:"requestId,omitempty" doc:"幂等请求 id（同分组内唯一）"`
+		ChannelID     string            `json:"channelId,omitempty" doc:"指定通道 id（缺省按优先级选启用通道）"`
+	}
+}
+
+type smsSendOutput struct {
+	CacheControl string `header:"Cache-Control"`
+	Status       int
+	Body         struct {
+		Message   sms.Message `json:"message" doc:"发送记录（失败消息也落库）"`
+		Duplicate bool        `json:"duplicate" doc:"true＝同一 requestId 重放返回既有消息"`
+	}
+}
+
+type smsMessageListInput struct {
+	GroupID   string `query:"groupId" doc:"分组 id 过滤"`
+	Status    string `query:"status" doc:"状态过滤：sent|delivered|failed|delivery_failed"`
+	RequestID string `query:"requestId" doc:"requestId 过滤"`
+	Page      int    `query:"page" default:"1"`
+	PageSize  int    `query:"pageSize" default:"20"`
+}
+
+type smsMessageListOutput struct {
+	CacheControl string `header:"Cache-Control"`
+	Body         struct {
+		Items    []sms.Message `json:"items" doc:"发送记录列表（号码/正文只回掩码）"`
+		Total    int           `json:"total" doc:"匹配总数"`
+		Page     int           `json:"page" doc:"页码"`
+		PageSize int           `json:"pageSize" doc:"每页数量"`
+	}
+}
+
+type smsMessageOutput struct {
+	CacheControl string `header:"Cache-Control"`
+	Body         struct {
+		Message sms.Message `json:"message" doc:"发送记录（含尝试记录）"`
+	}
+}
+
+type smsMessageSyncOutput struct {
+	CacheControl string `header:"Cache-Control"`
+	Body         struct {
+		Message sms.Message `json:"message" doc:"同步后的发送记录"`
+		Synced  bool        `json:"synced" doc:"上游是否返回了状态"`
+		Changed bool        `json:"changed" doc:"本次是否改变了状态"`
+	}
+}
+
+type smsUsageInput struct {
+	GroupID string `query:"groupId" doc:"分组 id 过滤"`
+	From    string `query:"from" doc:"开始时间（RFC3339）"`
+	To      string `query:"to" doc:"结束时间（RFC3339，不含）"`
+}
+
+type smsUsageOutput struct {
+	CacheControl string `header:"Cache-Control"`
+	Body         struct {
+		Summary sms.UsageSummary     `json:"summary" doc:"用量汇总（仅条数与分段，不含价格）"`
+		Items   []sms.UsageBreakdown `json:"items" doc:"按 provider/group/outcome 分组明细"`
+	}
+}
+
+// ---------------------------------------------------------------------------
+// registration
+// ---------------------------------------------------------------------------
+
+func registerSMS(humaAPI huma.API, a *api) {
+	huma.Register(humaAPI, huma.Operation{
+		OperationID: "sms-groups-list",
+		Method:      http.MethodGet,
+		Path:        "/api/sms/groups",
+		Summary:     "列出短信分组（频道）",
+		Description: "admin 或全局 sms:* 能力可见全部分组；其余仅见所属分组成员关系。",
+		Tags:        []string{"sms"},
+		Middlewares: noStore,
+		Errors:      []int{401, 403, 500, 503},
+	}, a.smsGroupsList)
+
+	huma.Register(humaAPI, huma.Operation{
+		OperationID:   "sms-groups-create",
+		Method:        http.MethodPost,
+		Path:          "/api/sms/groups",
+		Summary:       "创建短信分组（频道）",
+		Description:   "需要 admin 或 sms:admin 能力；写入 sms.group.create 审计。",
+		Tags:          []string{"sms"},
+		DefaultStatus: http.StatusCreated,
+		Middlewares:   noStore,
+		Errors:        []int{400, 401, 403, 409, 500, 503},
+	}, a.smsGroupCreate)
+
+	huma.Register(humaAPI, huma.Operation{
+		OperationID: "sms-groups-get",
+		Method:      http.MethodGet,
+		Path:        "/api/sms/groups/{id}",
+		Summary:     "读取短信分组详情",
+		Description: "需要该分组的读权限。",
+		Tags:        []string{"sms"},
+		Middlewares: noStore,
+		Errors:      []int{401, 403, 404, 500, 503},
+	}, a.smsGroupGet)
+
+	huma.Register(humaAPI, huma.Operation{
+		OperationID: "sms-groups-update",
+		Method:      http.MethodPatch,
+		Path:        "/api/sms/groups/{id}",
+		Summary:     "更新短信分组",
+		Description: "需要分组 manager、全局 sms:admin 或 admin；写入 sms.group.update 审计。",
+		Tags:        []string{"sms"},
+		Middlewares: noStore,
+		Errors:      []int{400, 401, 403, 404, 500, 503},
+	}, a.smsGroupUpdate)
+
+	huma.Register(humaAPI, huma.Operation{
+		OperationID: "sms-groups-delete",
+		Method:      http.MethodDelete,
+		Path:        "/api/sms/groups/{id}",
+		Summary:     "删除短信分组",
+		Description: "需要 admin 或 sms:admin；级联删除组内通道/签名/模板/消息与成员，操作不可恢复。",
+		Tags:        []string{"sms"},
+		Middlewares: noStore,
+		Errors:      []int{401, 403, 404, 500, 503},
+	}, a.smsGroupDelete)
+
+	huma.Register(humaAPI, huma.Operation{
+		OperationID: "sms-members-list",
+		Method:      http.MethodGet,
+		Path:        "/api/sms/groups/{id}/members",
+		Summary:     "列出分组成员",
+		Description: "需要分组 manager、sms:admin 或 admin。",
+		Tags:        []string{"sms", "members"},
+		Middlewares: noStore,
+		Errors:      []int{401, 403, 404, 500, 503},
+	}, a.smsMembersList)
+
+	huma.Register(humaAPI, huma.Operation{
+		OperationID: "sms-members-set",
+		Method:      http.MethodPut,
+		Path:        "/api/sms/groups/{groupId}/members/{accountId}",
+		Summary:     "设置分组成员角色",
+		Description: "需要分组 manager、sms:admin 或 admin；role ∈ viewer|operator|manager；写 sms.member.set 审计。",
+		Tags:        []string{"sms", "members"},
+		Middlewares: noStore,
+		Errors:      []int{400, 401, 403, 404, 500, 503},
+	}, a.smsMemberSet)
+
+	huma.Register(humaAPI, huma.Operation{
+		OperationID: "sms-members-remove",
+		Method:      http.MethodDelete,
+		Path:        "/api/sms/groups/{groupId}/members/{accountId}",
+		Summary:     "移除分组成员",
+		Description: "需要分组 manager、sms:admin 或 admin；写 sms.member.remove 审计。",
+		Tags:        []string{"sms", "members"},
+		Middlewares: noStore,
+		Errors:      []int{401, 403, 404, 500, 503},
+	}, a.smsMemberRemove)
+
+	huma.Register(humaAPI, huma.Operation{
+		OperationID: "sms-channels-list",
+		Method:      http.MethodGet,
+		Path:        "/api/sms/groups/{id}/channels",
+		Summary:     "列出分组上游通道",
+		Description: "需要分组读权限；密钥只回是否配置与掩码。",
+		Tags:        []string{"sms", "channels"},
+		Middlewares: noStore,
+		Errors:      []int{401, 403, 404, 500, 503},
+	}, a.smsChannelsList)
+
+	huma.Register(humaAPI, huma.Operation{
+		OperationID:   "sms-channels-create",
+		Method:        http.MethodPost,
+		Path:          "/api/sms/groups/{groupId}/channels",
+		Summary:       "创建上游通道",
+		Description:   "需要分组 manager、sms:admin 或 admin；AccessKeyId/Secret 加密落库只回掩码。",
+		Tags:          []string{"sms", "channels"},
+		DefaultStatus: http.StatusCreated,
+		Middlewares:   noStore,
+		Errors:        []int{400, 401, 403, 404, 409, 500, 503},
+	}, a.smsChannelCreate)
+
+	huma.Register(humaAPI, huma.Operation{
+		OperationID: "sms-channels-get",
+		Method:      http.MethodGet,
+		Path:        "/api/sms/channels/{id}",
+		Summary:     "读取通道详情",
+		Description: "需要该通道所属分组的读权限。",
+		Tags:        []string{"sms", "channels"},
+		Middlewares: noStore,
+		Errors:      []int{401, 403, 404, 500, 503},
+	}, a.smsChannelGet)
+
+	huma.Register(humaAPI, huma.Operation{
+		OperationID: "sms-channels-update",
+		Method:      http.MethodPut,
+		Path:        "/api/sms/channels/{id}",
+		Summary:     "更新上游通道",
+		Description: "需要分组 manager、sms:admin 或 admin；凭据只写不读。",
+		Tags:        []string{"sms", "channels"},
+		Middlewares: noStore,
+		Errors:      []int{400, 401, 403, 404, 409, 500, 503},
+	}, a.smsChannelUpdate)
+
+	huma.Register(humaAPI, huma.Operation{
+		OperationID: "sms-channels-delete",
+		Method:      http.MethodDelete,
+		Path:        "/api/sms/channels/{id}",
+		Summary:     "删除上游通道",
+		Description: "需要分组 manager、sms:admin 或 admin。",
+		Tags:        []string{"sms", "channels"},
+		Middlewares: noStore,
+		Errors:      []int{401, 403, 404, 500, 503},
+	}, a.smsChannelDelete)
+
+	huma.Register(humaAPI, huma.Operation{
+		OperationID: "sms-channels-test",
+		Method:      http.MethodPost,
+		Path:        "/api/sms/channels/{id}/test",
+		Summary:     "测试通道凭据连通性",
+		Description: "使用保存的凭据调用上游只读接口（阿里云 QuerySmsSignList）验证连通与鉴权。",
+		Tags:        []string{"sms", "channels"},
+		Middlewares: noStore,
+		Errors:      []int{401, 403, 404, 502, 503},
+	}, a.smsChannelTest)
+
+	huma.Register(humaAPI, huma.Operation{
+		OperationID: "sms-signatures-list",
+		Method:      http.MethodGet,
+		Path:        "/api/sms/groups/{id}/signatures",
+		Summary:     "列出分组短信签名",
+		Description: "需要分组读权限。",
+		Tags:        []string{"sms", "signatures"},
+		Middlewares: noStore,
+		Errors:      []int{401, 403, 404, 500, 503},
+	}, a.smsSignaturesList)
+
+	huma.Register(humaAPI, huma.Operation{
+		OperationID:   "sms-signatures-create",
+		Method:        http.MethodPost,
+		Path:          "/api/sms/groups/{groupId}/signatures",
+		Summary:       "创建短信签名登记",
+		Description:   "需要分组 manager、sms:write+ 或 admin；签名审核在厂商控制台完成，此处登记状态与映射。",
+		Tags:          []string{"sms", "signatures"},
+		DefaultStatus: http.StatusCreated,
+		Middlewares:   noStore,
+		Errors:        []int{400, 401, 403, 404, 409, 500, 503},
+	}, a.smsSignatureCreate)
+
+	huma.Register(humaAPI, huma.Operation{
+		OperationID: "sms-signatures-update",
+		Method:      http.MethodPut,
+		Path:        "/api/sms/signatures/{id}",
+		Summary:     "更新短信签名",
+		Description: "需要分组 manager、sms:write+ 或 admin；status 反映厂商审核结果。",
+		Tags:        []string{"sms", "signatures"},
+		Middlewares: noStore,
+		Errors:      []int{400, 401, 403, 404, 409, 500, 503},
+	}, a.smsSignatureUpdate)
+
+	huma.Register(humaAPI, huma.Operation{
+		OperationID: "sms-signatures-delete",
+		Method:      http.MethodDelete,
+		Path:        "/api/sms/signatures/{id}",
+		Summary:     "删除短信签名",
+		Description: "需要分组 manager、sms:write+ 或 admin。",
+		Tags:        []string{"sms", "signatures"},
+		Middlewares: noStore,
+		Errors:      []int{401, 403, 404, 500, 503},
+	}, a.smsSignatureDelete)
+
+	huma.Register(humaAPI, huma.Operation{
+		OperationID: "sms-templates-list",
+		Method:      http.MethodGet,
+		Path:        "/api/sms/groups/{id}/templates",
+		Summary:     "列出分组短信模板",
+		Description: "需要分组读权限；可按 category/status 过滤。",
+		Tags:        []string{"sms", "templates"},
+		Middlewares: noStore,
+		Errors:      []int{401, 403, 404, 500, 503},
+	}, a.smsTemplatesList)
+
+	huma.Register(humaAPI, huma.Operation{
+		OperationID: "sms-templates-get",
+		Method:      http.MethodGet,
+		Path:        "/api/sms/templates/{id}",
+		Summary:     "读取短信模板详情",
+		Description: "需要模板所属分组的读权限。",
+		Tags:        []string{"sms", "templates"},
+		Middlewares: noStore,
+		Errors:      []int{401, 403, 404, 500, 503},
+	}, a.smsTemplateGet)
+
+	huma.Register(humaAPI, huma.Operation{
+		OperationID:   "sms-templates-create",
+		Method:        http.MethodPost,
+		Path:          "/api/sms/groups/{groupId}/templates",
+		Summary:       "创建短信模板",
+		Description:   "沿用 {{var}} 标准方言校验；新模板为 draft，内容改动递增 version 并重置 draft。",
+		Tags:          []string{"sms", "templates"},
+		DefaultStatus: http.StatusCreated,
+		Middlewares:   noStore,
+		Errors:        []int{400, 401, 403, 404, 409, 500, 503},
+	}, a.smsTemplateCreate)
+
+	huma.Register(humaAPI, huma.Operation{
+		OperationID: "sms-templates-update",
+		Method:      http.MethodPut,
+		Path:        "/api/sms/templates/{id}",
+		Summary:     "更新短信模板",
+		Description: "内容/分类/变量变化会递增 version 并重置为 draft（需重新审核）。",
+		Tags:        []string{"sms", "templates"},
+		Middlewares: noStore,
+		Errors:      []int{400, 401, 403, 404, 409, 500, 503},
+	}, a.smsTemplateUpdate)
+
+	huma.Register(humaAPI, huma.Operation{
+		OperationID: "sms-templates-approve",
+		Method:      http.MethodPost,
+		Path:        "/api/sms/templates/{id}/approve",
+		Summary:     "审核通过短信模板",
+		Description: "标记模板为 approved 并合并厂商映射（必须提供 providerRefs.aliyun.templateCode）；审核通过后方可发送。",
+		Tags:        []string{"sms", "templates"},
+		Middlewares: noStore,
+		Errors:      []int{400, 401, 403, 404, 500, 503},
+	}, a.smsTemplateApprove)
+
+	huma.Register(humaAPI, huma.Operation{
+		OperationID: "sms-templates-delete",
+		Method:      http.MethodDelete,
+		Path:        "/api/sms/templates/{id}",
+		Summary:     "删除短信模板",
+		Description: "需要分组 manager、sms:write+ 或 admin。",
+		Tags:        []string{"sms", "templates"},
+		Middlewares: noStore,
+		Errors:      []int{401, 403, 404, 500, 503},
+	}, a.smsTemplateDelete)
+
+	huma.Register(humaAPI, huma.Operation{
+		OperationID: "sms-send",
+		Method:      http.MethodPost,
+		Path:        "/api/sms/send",
+		Summary:     "通过已审核模板发送短信",
+		Description: "校验号码/模板/签名/通道后调用上游适配器；同一分组 requestId 幂等；失败也会落库并返回 502 E_SMS_PROVIDER。",
+		Tags:        []string{"sms"},
+		Middlewares: noStore,
+		Errors:      []int{400, 401, 403, 404, 409, 500, 502, 503},
+	}, a.smsSend)
+
+	huma.Register(humaAPI, huma.Operation{
+		OperationID: "sms-messages-list",
+		Method:      http.MethodGet,
+		Path:        "/api/sms/messages",
+		Summary:     "列出短信发送记录",
+		Description: "仅返回可访问分组的记录；号码/正文只回掩码。",
+		Tags:        []string{"sms", "messages"},
+		Middlewares: noStore,
+		Errors:      []int{401, 403, 500, 503},
+	}, a.smsMessagesList)
+
+	huma.Register(humaAPI, huma.Operation{
+		OperationID: "sms-messages-get",
+		Method:      http.MethodGet,
+		Path:        "/api/sms/messages/{id}",
+		Summary:     "读取短信发送记录详情",
+		Description: "含尝试记录；号码/正文只回掩码。",
+		Tags:        []string{"sms", "messages"},
+		Middlewares: noStore,
+		Errors:      []int{401, 403, 404, 500, 503},
+	}, a.smsMessageGet)
+
+	huma.Register(humaAPI, huma.Operation{
+		OperationID: "sms-messages-sync",
+		Method:      http.MethodPost,
+		Path:        "/api/sms/messages/{id}/sync",
+		Summary:     "同步短信送达状态",
+		Description: "调用上游 QuerySendDetails 同步 delivered/delivery_failed 并追加计量事件。",
+		Tags:        []string{"sms", "messages"},
+		Middlewares: noStore,
+		Errors:      []int{401, 403, 404, 409, 500, 502, 503},
+	}, a.smsMessageSync)
+
+	huma.Register(humaAPI, huma.Operation{
+		OperationID: "sms-usage",
+		Method:      http.MethodGet,
+		Path:        "/api/sms/usage",
+		Summary:     "短信用量汇总",
+		Description: "append-only 计量事件汇总（条数/分段/结果），不含价格字段。",
+		Tags:        []string{"sms", "usage"},
+		Middlewares: noStore,
+		Errors:      []int{400, 401, 403, 500, 503},
+	}, a.smsUsage)
+}
+
+// ---------------------------------------------------------------------------
+// group handlers
+// ---------------------------------------------------------------------------
+
+func (a *api) smsGroupsList(ctx context.Context, _ *struct{}) (*smsGroupListOutput, error) {
+	acc, apiErr := a.smsRequireAnyAccess(ctx, smsScopeRead)
+	if apiErr != nil {
+		return nil, apiErr
+	}
+	var accountFilter *string
+	if !acc.hasGlobal(smsCapRead) {
+		id := acc.snap.AccountID
+		accountFilter = &id
+	}
+	groups, err := a.sms.ListGroups(ctx, accountFilter)
+	if err != nil {
+		return nil, smsMapError(a, "list groups", err)
+	}
+	out := &smsGroupListOutput{CacheControl: "no-store"}
+	out.Body.Items = make([]smsGroupDTO, 0, len(groups))
+	for _, g := range groups {
+		out.Body.Items = append(out.Body.Items, smsGroupDTOSync(g, acc))
+	}
+	out.Body.Total = len(out.Body.Items)
+	return out, nil
+}
+
+func (a *api) smsGroupCreate(ctx context.Context, in *smsGroupCreateInput) (*smsGroupOutput, error) {
+	acc, apiErr := a.smsAccessFor(ctx, smsScopeWrite)
+	if apiErr != nil {
+		return nil, apiErr
+	}
+	if !acc.canAdminAllGroups() {
+		return nil, smsForbidden("创建短信分组需要 sms:admin 能力", "当前账号没有 sms:admin 能力")
+	}
+	group, err := a.sms.CreateGroup(ctx, sms.GroupInput{
+		Slug: in.Body.Slug, Name: in.Body.Name, Description: in.Body.Description,
+	}, smsActorFrom(ctx, acc.snap))
+	if err != nil {
+		return nil, smsMapError(a, "create group", err)
+	}
+	return &smsGroupOutput{CacheControl: "no-store", Body: struct {
+		Group smsGroupDTO `json:"group" doc:"短信分组"`
+	}{Group: smsGroupDTOSync(group, acc)}}, nil
+}
+
+func (a *api) smsGroupGet(ctx context.Context, in *smsGroupIDInput) (*smsGroupOutput, error) {
+	acc, apiErr := a.smsAccessFor(ctx, smsScopeRead)
+	if apiErr != nil {
+		return nil, apiErr
+	}
+	if !magpieUUIDPattern.MatchString(in.ID) {
+		return nil, apierr.New(http.StatusNotFound, apierr.CodeNotFound, "短信分组不存在")
+	}
+	group, err := a.sms.GetGroup(ctx, in.ID)
+	if err != nil {
+		return nil, smsMapError(a, "get group", err)
+	}
+	if !acc.canReadGroup(group.ID) {
+		return nil, smsForbidden("没有该短信分组的访问权限", "请让管理员把你加入该分组")
+	}
+	return &smsGroupOutput{CacheControl: "no-store", Body: struct {
+		Group smsGroupDTO `json:"group" doc:"短信分组"`
+	}{Group: smsGroupDTOSync(group, acc)}}, nil
+}
+
+func (a *api) smsGroupUpdate(ctx context.Context, in *smsGroupUpdateInput) (*smsGroupOutput, error) {
+	acc, apiErr := a.smsAccessFor(ctx, smsScopeWrite)
+	if apiErr != nil {
+		return nil, apiErr
+	}
+	if !magpieUUIDPattern.MatchString(in.ID) {
+		return nil, apierr.New(http.StatusNotFound, apierr.CodeNotFound, "短信分组不存在")
+	}
+	group, err := a.sms.GetGroup(ctx, in.ID)
+	if err != nil {
+		return nil, smsMapError(a, "get group", err)
+	}
+	if !acc.canManageGroup(group.ID) {
+		return nil, smsForbidden("管理该短信分组需要分组 manager 或 sms:admin 能力", "当前账号不是该分组 manager")
+	}
+	updated, err := a.sms.UpdateGroup(ctx, group.ID, sms.GroupPatch{
+		Name: in.Body.Name, Description: in.Body.Description, Status: in.Body.Status,
+	}, smsActorFrom(ctx, acc.snap))
+	if err != nil {
+		return nil, smsMapError(a, "update group", err)
+	}
+	return &smsGroupOutput{CacheControl: "no-store", Body: struct {
+		Group smsGroupDTO `json:"group" doc:"短信分组"`
+	}{Group: smsGroupDTOSync(updated, acc)}}, nil
+}
+
+func (a *api) smsGroupDelete(ctx context.Context, in *smsGroupIDInput) (*smsOKOutput, error) {
+	acc, apiErr := a.smsAccessFor(ctx, smsScopeWrite)
+	if apiErr != nil {
+		return nil, apiErr
+	}
+	if !acc.canAdminAllGroups() {
+		return nil, smsForbidden("删除短信分组需要 sms:admin 能力", "当前账号没有 sms:admin 能力")
+	}
+	if !magpieUUIDPattern.MatchString(in.ID) {
+		return nil, apierr.New(http.StatusNotFound, apierr.CodeNotFound, "短信分组不存在")
+	}
+	if err := a.sms.DeleteGroup(ctx, in.ID, smsActorFrom(ctx, acc.snap)); err != nil {
+		return nil, smsMapError(a, "delete group", err)
+	}
+	return &smsOKOutput{CacheControl: "no-store", Body: struct {
+		OK bool `json:"ok" doc:"是否成功"`
+	}{OK: true}}, nil
+}
+
+// ---------------------------------------------------------------------------
+// member handlers
+// ---------------------------------------------------------------------------
+
+func (a *api) smsManagerGroup(ctx context.Context, groupID string, scope string) (smsAccess, sms.Group, *apierr.Error) {
+	acc, apiErr := a.smsAccessFor(ctx, scope)
+	if apiErr != nil {
+		return acc, sms.Group{}, apiErr
+	}
+	if !magpieUUIDPattern.MatchString(groupID) {
+		return acc, sms.Group{}, apierr.New(http.StatusNotFound, apierr.CodeNotFound, "短信分组不存在")
+	}
+	group, err := a.sms.GetGroup(ctx, groupID)
+	if err != nil {
+		return acc, sms.Group{}, smsMapError(a, "get group", err)
+	}
+	if !acc.canManageGroup(group.ID) {
+		return acc, sms.Group{}, smsForbidden("管理该短信分组需要分组 manager 或 sms:admin 能力", "当前账号不是该分组 manager")
+	}
+	return acc, group, nil
+}
+
+func (a *api) smsMembersList(ctx context.Context, in *smsGroupIDInput) (*smsMemberListOutput, error) {
+	_, group, apiErr := a.smsManagerGroup(ctx, in.ID, smsScopeRead)
+	if apiErr != nil {
+		return nil, apiErr
+	}
+	members, err := a.sms.ListMembers(ctx, group.ID)
+	if err != nil {
+		return nil, smsMapError(a, "list members", err)
+	}
+	out := &smsMemberListOutput{CacheControl: "no-store"}
+	out.Body.Items = members
+	if out.Body.Items == nil {
+		out.Body.Items = []sms.Member{}
+	}
+	return out, nil
+}
+
+func (a *api) smsMemberSet(ctx context.Context, in *smsMemberSetInput) (*smsMemberOutput, error) {
+	acc, group, apiErr := a.smsManagerGroup(ctx, in.GroupID, smsScopeWrite)
+	if apiErr != nil {
+		return nil, apiErr
+	}
+	if !magpieUUIDPattern.MatchString(in.AccountID) {
+		return nil, apierr.New(http.StatusNotFound, apierr.CodeNotFound, "账号不存在")
+	}
+	member, err := a.sms.SetMember(ctx, group.ID, in.AccountID, in.Body.Role, smsActorFrom(ctx, acc.snap))
+	if err != nil {
+		return nil, smsMapError(a, "set member", err)
+	}
+	return &smsMemberOutput{CacheControl: "no-store", Body: struct {
+		Member sms.Member `json:"member" doc:"分组成员"`
+	}{Member: member}}, nil
+}
+
+func (a *api) smsMemberRemove(ctx context.Context, in *smsMemberIDInput) (*smsOKOutput, error) {
+	acc, group, apiErr := a.smsManagerGroup(ctx, in.GroupID, smsScopeWrite)
+	if apiErr != nil {
+		return nil, apiErr
+	}
+	if !magpieUUIDPattern.MatchString(in.AccountID) {
+		return nil, apierr.New(http.StatusNotFound, apierr.CodeNotFound, "账号不存在")
+	}
+	if err := a.sms.RemoveMember(ctx, group.ID, in.AccountID, smsActorFrom(ctx, acc.snap)); err != nil {
+		return nil, smsMapError(a, "remove member", err)
+	}
+	return &smsOKOutput{CacheControl: "no-store", Body: struct {
+		OK bool `json:"ok" doc:"是否成功"`
+	}{OK: true}}, nil
+}
+
+// ---------------------------------------------------------------------------
+// channel handlers
+// ---------------------------------------------------------------------------
+
+func (a *api) smsChannelsList(ctx context.Context, in *smsGroupIDInput) (*smsChannelListOutput, error) {
+	acc, apiErr := a.smsAccessFor(ctx, smsScopeRead)
+	if apiErr != nil {
+		return nil, apiErr
+	}
+	if !magpieUUIDPattern.MatchString(in.ID) {
+		return nil, apierr.New(http.StatusNotFound, apierr.CodeNotFound, "短信分组不存在")
+	}
+	group, err := a.sms.GetGroup(ctx, in.ID)
+	if err != nil {
+		return nil, smsMapError(a, "get group", err)
+	}
+	if !acc.canReadGroup(group.ID) {
+		return nil, smsForbidden("没有该短信分组的访问权限", "请让管理员把你加入该分组")
+	}
+	channels, err := a.sms.ListChannels(ctx, group.ID)
+	if err != nil {
+		return nil, smsMapError(a, "list channels", err)
+	}
+	out := &smsChannelListOutput{CacheControl: "no-store"}
+	out.Body.Items = channels
+	if out.Body.Items == nil {
+		out.Body.Items = []sms.Channel{}
+	}
+	return out, nil
+}
+
+func (a *api) smsChannelCreate(ctx context.Context, in *smsChannelCreateInput) (*smsChannelOutput, error) {
+	acc, group, apiErr := a.smsManagerGroup(ctx, in.GroupID, smsScopeWrite)
+	if apiErr != nil {
+		return nil, apiErr
+	}
+	body := in.Body
+	endpoint, problem := smsNormalizeEndpoint(body.Config.Endpoint)
+	if problem != "" {
+		return nil, smsValidationError(problem, "body.config.endpoint")
+	}
+	body.Config.Endpoint = endpoint
+	if body.Config.DefaultSignName != "" && utf8.RuneCountInString(body.Config.DefaultSignName) > 25 {
+		return nil, smsValidationError("默认签名名称不能超过 25 字", "body.config.defaultSignName")
+	}
+	var sealed []byte
+	hasAK := strings.TrimSpace(body.AccessKeyID) != ""
+	hasSK := strings.TrimSpace(body.AccessKeySecret) != ""
+	if hasAK != hasSK {
+		return nil, smsValidationError("AccessKeyId 与 AccessKeySecret 必须同时提供", "body.accessKeyId")
+	}
+	channelID, idErr := sms.NewID()
+	if idErr != nil {
+		return nil, internalError(a.logger, "sms: generate channel id", idErr)
+	}
+	if hasAK {
+		secretRaw, _ := json.Marshal(sms.ChannelSecrets{
+			AccessKeyID: strings.TrimSpace(body.AccessKeyID), AccessKeySecret: strings.TrimSpace(body.AccessKeySecret),
+		})
+		next, sealErr := a.smsSeal(string(secretRaw), smsChannelSecretsAAD(channelID))
+		if sealErr != nil {
+			return nil, sealErr
+		}
+		sealed = next
+		body.Config.AccessKeyIDMask = smsMaskAccessKeyID(body.AccessKeyID)
+	}
+	priority := 100
+	if body.Priority != nil {
+		priority = *body.Priority
+	}
+	channel, err := a.sms.CreateChannel(ctx, group.ID, sms.ChannelInput{
+		ID: channelID, Name: body.Name, Provider: body.Provider, Region: body.Region,
+		Config: body.Config, Sealed: sealed, Status: body.Status, Priority: priority,
+	}, smsActorFrom(ctx, acc.snap))
+	if err != nil {
+		return nil, smsMapError(a, "create channel", err)
+	}
+	return &smsChannelOutput{CacheControl: "no-store", Body: struct {
+		Channel sms.Channel `json:"channel" doc:"短信通道（密钥只回掩码）"`
+	}{Channel: channel}}, nil
+}
+
+func (a *api) smsChannelGet(ctx context.Context, in *smsChannelIDInput) (*smsChannelOutput, error) {
+	acc, apiErr := a.smsAccessFor(ctx, smsScopeRead)
+	if apiErr != nil {
+		return nil, apiErr
+	}
+	if !magpieUUIDPattern.MatchString(in.ID) {
+		return nil, apierr.New(http.StatusNotFound, apierr.CodeNotFound, "短信通道不存在")
+	}
+	channel, err := a.sms.GetChannel(ctx, in.ID)
+	if err != nil {
+		return nil, smsMapError(a, "get channel", err)
+	}
+	if !acc.canReadGroup(channel.GroupID) {
+		return nil, smsForbidden("没有该短信通道的访问权限", "请让管理员把你加入所属分组")
+	}
+	return &smsChannelOutput{CacheControl: "no-store", Body: struct {
+		Channel sms.Channel `json:"channel" doc:"短信通道（密钥只回掩码）"`
+	}{Channel: channel}}, nil
+}
+
+func (a *api) smsChannelUpdate(ctx context.Context, in *smsChannelUpdateInput) (*smsChannelOutput, error) {
+	acc, apiErr := a.smsAccessFor(ctx, smsScopeWrite)
+	if apiErr != nil {
+		return nil, apiErr
+	}
+	if !magpieUUIDPattern.MatchString(in.ID) {
+		return nil, apierr.New(http.StatusNotFound, apierr.CodeNotFound, "短信通道不存在")
+	}
+	channel, err := a.sms.GetChannel(ctx, in.ID)
+	if err != nil {
+		return nil, smsMapError(a, "get channel", err)
+	}
+	if !acc.canManageGroup(channel.GroupID) {
+		return nil, smsForbidden("管理该短信通道需要分组 manager 或 sms:admin 能力", "当前账号不是该分组 manager")
+	}
+	body := in.Body
+	patch := sms.ChannelPatch{
+		Name: body.Name, Region: body.Region, Status: body.Status, Priority: body.Priority,
+	}
+	config := channel.Config
+	if body.Config != nil {
+		config = *body.Config
+		endpoint, problem := smsNormalizeEndpoint(config.Endpoint)
+		if problem != "" {
+			return nil, smsValidationError(problem, "body.config.endpoint")
+		}
+		config.Endpoint = endpoint
+		if config.AccessKeyIDMask == "" {
+			config.AccessKeyIDMask = channel.Config.AccessKeyIDMask
+		}
+		if config.AccessKeyIDMask == "" {
+			config.AccessKeyIDMask = channel.AccessKeyIDMask
+		}
+	}
+	if body.Config == nil && strings.TrimSpace(channel.Config.AccessKeyIDMask) != "" {
+		config.AccessKeyIDMask = channel.Config.AccessKeyIDMask
+	} else if body.Config == nil && config.AccessKeyIDMask == "" {
+		config.AccessKeyIDMask = channel.AccessKeyIDMask
+	}
+	patch.Config = &config
+
+	hasAK := strings.TrimSpace(body.AccessKeyID) != ""
+	hasSK := strings.TrimSpace(body.AccessKeySecret) != ""
+	if hasAK != hasSK {
+		return nil, smsValidationError("AccessKeyId 与 AccessKeySecret 必须同时提供", "body.accessKeyId")
+	}
+	if body.ClearSecrets && (hasAK || hasSK) {
+		return nil, smsValidationError("不能同时清除并设置 AccessKey", "body.clearSecrets")
+	}
+	if body.ClearSecrets {
+		nextStatus := channel.Status
+		if body.Status != nil {
+			nextStatus = *body.Status
+		}
+		if nextStatus == "active" {
+			return nil, smsValidationError("启用中的通道不能清除凭据，请先停用", "body.clearSecrets")
+		}
+		config.AccessKeyIDMask = ""
+		patch.Config = &config
+		patch.SecretsSet = true
+		patch.Sealed = nil
+	}
+	if hasAK {
+		secretRaw, _ := json.Marshal(sms.ChannelSecrets{
+			AccessKeyID: strings.TrimSpace(body.AccessKeyID), AccessKeySecret: strings.TrimSpace(body.AccessKeySecret),
+		})
+		next, sealErr := a.smsSeal(string(secretRaw), smsChannelSecretsAAD(channel.ID))
+		if sealErr != nil {
+			return nil, sealErr
+		}
+		config.AccessKeyIDMask = smsMaskAccessKeyID(body.AccessKeyID)
+		patch.Config = &config
+		patch.SecretsSet = true
+		patch.Sealed = next
+	}
+	updated, err := a.sms.UpdateChannel(ctx, channel.ID, patch, smsActorFrom(ctx, acc.snap))
+	if err != nil {
+		return nil, smsMapError(a, "update channel", err)
+	}
+	return &smsChannelOutput{CacheControl: "no-store", Body: struct {
+		Channel sms.Channel `json:"channel" doc:"短信通道（密钥只回掩码）"`
+	}{Channel: updated}}, nil
+}
+
+func (a *api) smsChannelDelete(ctx context.Context, in *smsChannelIDInput) (*smsOKOutput, error) {
+	acc, apiErr := a.smsAccessFor(ctx, smsScopeWrite)
+	if apiErr != nil {
+		return nil, apiErr
+	}
+	if !magpieUUIDPattern.MatchString(in.ID) {
+		return nil, apierr.New(http.StatusNotFound, apierr.CodeNotFound, "短信通道不存在")
+	}
+	channel, err := a.sms.GetChannel(ctx, in.ID)
+	if err != nil {
+		return nil, smsMapError(a, "get channel", err)
+	}
+	if !acc.canManageGroup(channel.GroupID) {
+		return nil, smsForbidden("删除该短信通道需要分组 manager 或 sms:admin 能力", "当前账号不是该分组 manager")
+	}
+	if err := a.sms.DeleteChannel(ctx, channel.ID, smsActorFrom(ctx, acc.snap)); err != nil {
+		return nil, smsMapError(a, "delete channel", err)
+	}
+	return &smsOKOutput{CacheControl: "no-store", Body: struct {
+		OK bool `json:"ok" doc:"是否成功"`
+	}{OK: true}}, nil
+}
+
+func (a *api) smsChannelTest(ctx context.Context, in *smsChannelIDInput) (*smsChannelTestOutput, error) {
+	acc, apiErr := a.smsAccessFor(ctx, smsScopeWrite)
+	if apiErr != nil {
+		return nil, apiErr
+	}
+	if !magpieUUIDPattern.MatchString(in.ID) {
+		return nil, apierr.New(http.StatusNotFound, apierr.CodeNotFound, "短信通道不存在")
+	}
+	channel, err := a.sms.GetChannel(ctx, in.ID)
+	if err != nil {
+		return nil, smsMapError(a, "get channel", err)
+	}
+	if !acc.canManageGroup(channel.GroupID) {
+		return nil, smsForbidden("测试该短信通道需要分组 manager 或 sms:admin 能力", "当前账号不是该分组 manager")
+	}
+	cfg, cfgErr := a.smsChannelConfig(channel)
+	if cfgErr != nil {
+		return nil, cfgErr
+	}
+	provider, newErr := sms.New(channel.Provider)
+	if newErr != nil {
+		return nil, smsMapError(a, "channel provider", newErr)
+	}
+	testCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	started := time.Now()
+	if err := provider.Check(testCtx, cfg); err != nil {
+		var pe *sms.ErrProviderError
+		if errors.As(err, &pe) {
+			return nil, smsProviderError(pe.Code, pe.Message)
+		}
+		return nil, smsMapError(a, "channel test", err)
+	}
+	latency := time.Since(started).Milliseconds()
+	return &smsChannelTestOutput{CacheControl: "no-store", Body: struct {
+		OK        bool   `json:"ok" doc:"凭据与连通性是否有效"`
+		Provider  string `json:"provider" doc:"适配器名称"`
+		LatencyMs int64  `json:"latencyMs" doc:"耗时（毫秒）"`
+	}{OK: true, Provider: provider.Name(), LatencyMs: latency}}, nil
+}
+
+// ---------------------------------------------------------------------------
+// signature handlers
+// ---------------------------------------------------------------------------
+
+func (a *api) smsSignaturesList(ctx context.Context, in *smsGroupIDInput) (*smsSignatureListOutput, error) {
+	acc, apiErr := a.smsAccessFor(ctx, smsScopeRead)
+	if apiErr != nil {
+		return nil, apiErr
+	}
+	if !magpieUUIDPattern.MatchString(in.ID) {
+		return nil, apierr.New(http.StatusNotFound, apierr.CodeNotFound, "短信分组不存在")
+	}
+	group, err := a.sms.GetGroup(ctx, in.ID)
+	if err != nil {
+		return nil, smsMapError(a, "get group", err)
+	}
+	if !acc.canReadGroup(group.ID) {
+		return nil, smsForbidden("没有该短信分组的访问权限", "请让管理员把你加入该分组")
+	}
+	sigs, err := a.sms.ListSignatures(ctx, group.ID)
+	if err != nil {
+		return nil, smsMapError(a, "list signatures", err)
+	}
+	out := &smsSignatureListOutput{CacheControl: "no-store"}
+	out.Body.Items = sigs
+	if out.Body.Items == nil {
+		out.Body.Items = []sms.Signature{}
+	}
+	return out, nil
+}
+
+func (a *api) smsSignatureCreate(ctx context.Context, in *smsSignatureCreateInput) (*smsSignatureOutput, error) {
+	acc, group, apiErr := a.smsManagerGroup(ctx, in.GroupID, smsScopeWrite)
+	if apiErr != nil {
+		return nil, apiErr
+	}
+	if !acc.canWriteContent(group.ID) {
+		return nil, smsForbidden("创建签名需要分组 manager 或 sms:write 能力", "当前账号没有写入权限")
+	}
+	sig, err := a.sms.CreateSignature(ctx, group.ID, in.Body.Name, in.Body.Provider, in.Body.Notes, smsActorFrom(ctx, acc.snap))
+	if err != nil {
+		return nil, smsMapError(a, "create signature", err)
+	}
+	return &smsSignatureOutput{CacheControl: "no-store", Body: struct {
+		Signature sms.Signature `json:"signature" doc:"短信签名"`
+	}{Signature: sig}}, nil
+}
+
+func (a *api) smsSignatureLoadWritable(ctx context.Context, id string, scope string) (smsAccess, sms.Signature, *apierr.Error) {
+	acc, apiErr := a.smsAccessFor(ctx, scope)
+	if apiErr != nil {
+		return acc, sms.Signature{}, apiErr
+	}
+	if !magpieUUIDPattern.MatchString(id) {
+		return acc, sms.Signature{}, apierr.New(http.StatusNotFound, apierr.CodeNotFound, "短信签名不存在")
+	}
+	sig, err := a.sms.GetSignature(ctx, id)
+	if err != nil {
+		return acc, sms.Signature{}, smsMapError(a, "get signature", err)
+	}
+	if !acc.canWriteContent(sig.GroupID) {
+		return acc, sms.Signature{}, smsForbidden("修改该签名需要分组 manager 或 sms:write 能力", "当前账号没有写入权限")
+	}
+	return acc, sig, nil
+}
+
+func (a *api) smsSignatureUpdate(ctx context.Context, in *smsSignatureUpdateInput) (*smsSignatureOutput, error) {
+	acc, sig, apiErr := a.smsSignatureLoadWritable(ctx, in.ID, smsScopeWrite)
+	if apiErr != nil {
+		return nil, apiErr
+	}
+	updated, err := a.sms.UpdateSignature(ctx, sig.ID, sms.SignaturePatch{
+		Name: in.Body.Name, Status: in.Body.Status, Notes: in.Body.Notes,
+	}, smsActorFrom(ctx, acc.snap))
+	if err != nil {
+		return nil, smsMapError(a, "update signature", err)
+	}
+	return &smsSignatureOutput{CacheControl: "no-store", Body: struct {
+		Signature sms.Signature `json:"signature" doc:"短信签名"`
+	}{Signature: updated}}, nil
+}
+
+func (a *api) smsSignatureDelete(ctx context.Context, in *smsSignatureIDInput) (*smsOKOutput, error) {
+	acc, sig, apiErr := a.smsSignatureLoadWritable(ctx, in.ID, smsScopeWrite)
+	if apiErr != nil {
+		return nil, apiErr
+	}
+	if err := a.sms.DeleteSignature(ctx, sig.ID, smsActorFrom(ctx, acc.snap)); err != nil {
+		return nil, smsMapError(a, "delete signature", err)
+	}
+	return &smsOKOutput{CacheControl: "no-store", Body: struct {
+		OK bool `json:"ok" doc:"是否成功"`
+	}{OK: true}}, nil
+}
+
+// ---------------------------------------------------------------------------
+// template handlers
+// ---------------------------------------------------------------------------
+
+func (a *api) smsTemplatesList(ctx context.Context, in *smsTemplateListInput) (*smsTemplateListOutput, error) {
+	acc, apiErr := a.smsAccessFor(ctx, smsScopeRead)
+	if apiErr != nil {
+		return nil, apiErr
+	}
+	if !magpieUUIDPattern.MatchString(in.GroupID) {
+		return nil, apierr.New(http.StatusNotFound, apierr.CodeNotFound, "短信分组不存在")
+	}
+	group, err := a.sms.GetGroup(ctx, in.GroupID)
+	if err != nil {
+		return nil, smsMapError(a, "get group", err)
+	}
+	if !acc.canReadGroup(group.ID) {
+		return nil, smsForbidden("没有该短信分组的访问权限", "请让管理员把你加入该分组")
+	}
+	items, err := a.sms.ListTemplates(ctx, group.ID, strings.TrimSpace(in.Category), strings.TrimSpace(in.Status))
+	if err != nil {
+		return nil, smsMapError(a, "list templates", err)
+	}
+	out := &smsTemplateListOutput{CacheControl: "no-store"}
+	out.Body.Items = items
+	if out.Body.Items == nil {
+		out.Body.Items = []sms.Template{}
+	}
+	return out, nil
+}
+
+func (a *api) smsTemplateGet(ctx context.Context, in *smsTemplateIDInput) (*smsTemplateOutput, error) {
+	acc, apiErr := a.smsAccessFor(ctx, smsScopeRead)
+	if apiErr != nil {
+		return nil, apiErr
+	}
+	if !magpieUUIDPattern.MatchString(in.ID) {
+		return nil, apierr.New(http.StatusNotFound, apierr.CodeNotFound, "短信模板不存在")
+	}
+	tpl, err := a.sms.GetTemplate(ctx, in.ID)
+	if err != nil {
+		return nil, smsMapError(a, "get template", err)
+	}
+	if !acc.canReadGroup(tpl.GroupID) {
+		return nil, smsForbidden("没有该短信模板的访问权限", "请让管理员把你加入所属分组")
+	}
+	return &smsTemplateOutput{CacheControl: "no-store", Body: struct {
+		Template sms.Template `json:"template" doc:"短信模板"`
+	}{Template: tpl}}, nil
+}
+
+func (a *api) smsTemplateCreate(ctx context.Context, in *smsTemplateCreateInput) (*smsTemplateOutput, error) {
+	acc, group, apiErr := a.smsManagerGroup(ctx, in.GroupID, smsScopeWrite)
+	if apiErr != nil {
+		return nil, apiErr
+	}
+	if !acc.canWriteContent(group.ID) {
+		return nil, smsForbidden("创建模板需要分组 manager 或 sms:write 能力", "当前账号没有写入权限")
+	}
+	tpl, err := a.sms.CreateTemplate(ctx, group.ID, sms.TemplateCreate{
+		Name: in.Body.Name, Description: in.Body.Description, Category: in.Body.Category,
+		Content: in.Body.Content, Variables: in.Body.Variables, ProviderRefs: in.Body.ProviderRefs,
+	}, smsActorFrom(ctx, acc.snap))
+	if err != nil {
+		return nil, smsMapError(a, "create template", err)
+	}
+	return &smsTemplateOutput{CacheControl: "no-store", Body: struct {
+		Template sms.Template `json:"template" doc:"短信模板"`
+	}{Template: tpl}}, nil
+}
+
+func (a *api) smsTemplateLoadWritable(ctx context.Context, id string) (smsAccess, sms.Template, *apierr.Error) {
+	acc, apiErr := a.smsAccessFor(ctx, smsScopeWrite)
+	if apiErr != nil {
+		return acc, sms.Template{}, apiErr
+	}
+	if !magpieUUIDPattern.MatchString(id) {
+		return acc, sms.Template{}, apierr.New(http.StatusNotFound, apierr.CodeNotFound, "短信模板不存在")
+	}
+	tpl, err := a.sms.GetTemplate(ctx, id)
+	if err != nil {
+		return acc, sms.Template{}, smsMapError(a, "get template", err)
+	}
+	if !acc.canWriteContent(tpl.GroupID) {
+		return acc, sms.Template{}, smsForbidden("修改该模板需要分组 manager 或 sms:write 能力", "当前账号没有写入权限")
+	}
+	return acc, tpl, nil
+}
+
+func (a *api) smsTemplateUpdate(ctx context.Context, in *smsTemplateUpdateInput) (*smsTemplateOutput, error) {
+	acc, tpl, apiErr := a.smsTemplateLoadWritable(ctx, in.ID)
+	if apiErr != nil {
+		return nil, apiErr
+	}
+	body := in.Body
+	if body.Name == nil && body.Description == nil && body.Category == nil &&
+		body.Content == nil && body.Variables == nil && body.ProviderRefs == nil {
+		return nil, smsValidationError("至少提供一个要修改的字段", "body")
+	}
+	updated, err := a.sms.UpdateTemplate(ctx, tpl.ID, sms.TemplatePatch{
+		Name: body.Name, Description: body.Description, Category: body.Category,
+		Content: body.Content, Variables: body.Variables, ProviderRefs: body.ProviderRefs,
+	}, smsActorFrom(ctx, acc.snap))
+	if err != nil {
+		return nil, smsMapError(a, "update template", err)
+	}
+	return &smsTemplateOutput{CacheControl: "no-store", Body: struct {
+		Template sms.Template `json:"template" doc:"短信模板"`
+	}{Template: updated}}, nil
+}
+
+func (a *api) smsTemplateApprove(ctx context.Context, in *smsTemplateApproveInput) (*smsTemplateOutput, error) {
+	acc, tpl, apiErr := a.smsTemplateLoadWritable(ctx, in.ID)
+	if apiErr != nil {
+		return nil, apiErr
+	}
+	updated, err := a.sms.ApproveTemplate(ctx, tpl.ID, in.Body.ProviderRefs, smsActorFrom(ctx, acc.snap))
+	if err != nil {
+		return nil, smsMapError(a, "approve template", err)
+	}
+	return &smsTemplateOutput{CacheControl: "no-store", Body: struct {
+		Template sms.Template `json:"template" doc:"短信模板"`
+	}{Template: updated}}, nil
+}
+
+func (a *api) smsTemplateDelete(ctx context.Context, in *smsTemplateIDInput) (*smsOKOutput, error) {
+	acc, tpl, apiErr := a.smsTemplateLoadWritable(ctx, in.ID)
+	if apiErr != nil {
+		return nil, apiErr
+	}
+	if err := a.sms.DeleteTemplate(ctx, tpl.ID, smsActorFrom(ctx, acc.snap)); err != nil {
+		return nil, smsMapError(a, "delete template", err)
+	}
+	return &smsOKOutput{CacheControl: "no-store", Body: struct {
+		OK bool `json:"ok" doc:"是否成功"`
+	}{OK: true}}, nil
+}
+
+// ---------------------------------------------------------------------------
+// send / messages / usage
+// ---------------------------------------------------------------------------
+
+func (a *api) smsSend(ctx context.Context, in *smsSendInput) (*smsSendOutput, error) {
+	body := in.Body
+	acc, apiErr := a.smsAccessFor(ctx, smsScopeSend)
+	if apiErr != nil {
+		return nil, apiErr
+	}
+	if !magpieUUIDPattern.MatchString(body.GroupID) {
+		return nil, apierr.New(http.StatusNotFound, apierr.CodeNotFound, "短信分组不存在")
+	}
+	group, err := a.sms.GetGroup(ctx, body.GroupID)
+	if err != nil {
+		return nil, smsMapError(a, "get group", err)
+	}
+	if !acc.canSendGroup(group.ID) {
+		return nil, smsForbidden("在该分组发送短信需要分组 operator/manager 或 sms:send 能力", "当前账号没有发送权限")
+	}
+	if group.Status != "active" {
+		return nil, apierr.New(http.StatusConflict, apierr.CodeConflict, "短信分组已停用").
+			WithAction("请先启用该分组")
+	}
+	if !magpieUUIDPattern.MatchString(body.TemplateID) {
+		return nil, smsValidationError("templateId 不合法", "body.templateId")
+	}
+	tpl, err := a.sms.GetTemplate(ctx, body.TemplateID)
+	if err != nil {
+		return nil, smsMapError(a, "get template", err)
+	}
+	if tpl.GroupID != group.ID {
+		return nil, apierr.New(http.StatusBadRequest, apierr.CodeValidation, "模板不属于该短信分组").
+			WithDetails(apierr.Detail{Message: "模板与分组不匹配", Location: "body.templateId"})
+	}
+	if tpl.Status != sms.TemplateApproved {
+		return nil, apierr.New(http.StatusConflict, apierr.CodeConflict, "模板未审核通过，不能发送").
+			WithHint("当前模板状态：" + tpl.Status).
+			WithAction("请先审核通过模板并配置上游 templateCode")
+	}
+	templateCode := ""
+	if tpl.ProviderRefs.Aliyun != nil {
+		templateCode = strings.TrimSpace(tpl.ProviderRefs.Aliyun.TemplateCode)
+	}
+	if templateCode == "" {
+		return nil, apierr.New(http.StatusConflict, apierr.CodeConflict, "模板缺少上游 templateCode 映射").
+			WithAction("请审核通过模板并填写 providerRefs.aliyun.templateCode")
+	}
+
+	// Signature: explicit id → name (request / template ref / channel default) → earliest approved.
+	var signature sms.Signature
+	if body.SignatureID != "" {
+		if !magpieUUIDPattern.MatchString(body.SignatureID) {
+			return nil, smsValidationError("signatureId 不合法", "body.signatureId")
+		}
+		sig, err := a.sms.GetSignature(ctx, body.SignatureID)
+		if err != nil {
+			return nil, smsMapError(a, "get signature", err)
+		}
+		if sig.GroupID != group.ID || sig.Status != "approved" {
+			return nil, apierr.New(http.StatusConflict, apierr.CodeConflict, "签名不可用（未审核通过或不属于该分组）").
+				WithAction("请选择已审核通过的签名")
+		}
+		signature = sig
+	} else {
+		sigName := strings.TrimSpace(body.SignatureName)
+		if sigName == "" && tpl.ProviderRefs.Aliyun != nil {
+			sigName = strings.TrimSpace(tpl.ProviderRefs.Aliyun.SignName)
+		}
+		if sigName == "" {
+			sigName = strings.TrimSpace(groupChannelDefaultSignName(ctx, a, group.ID))
+		}
+		sig, err := a.sms.FindApprovedSignature(ctx, group.ID, sigName)
+		if errors.Is(err, sms.ErrNotFound) {
+			if sigName != "" {
+				return nil, apierr.New(http.StatusConflict, apierr.CodeConflict, "未找到已审核通过的签名："+sigName).
+					WithAction("请在签名管理中登记并标记为 approved")
+			}
+			return nil, apierr.New(http.StatusConflict, apierr.CodeConflict, "该分组没有已审核通过的签名").
+				WithAction("请在签名管理中登记签名并标记为 approved")
+		}
+		if err != nil {
+			return nil, smsMapError(a, "resolve signature", err)
+		}
+		signature = sig
+	}
+
+	// Channel selection.
+	var channel sms.Channel
+	if body.ChannelID != "" {
+		if !magpieUUIDPattern.MatchString(body.ChannelID) {
+			return nil, smsValidationError("channelId 不合法", "body.channelId")
+		}
+		ch, err := a.sms.GetChannel(ctx, body.ChannelID)
+		if err != nil {
+			return nil, smsMapError(a, "get channel", err)
+		}
+		if ch.GroupID != group.ID || ch.Status != "active" {
+			return nil, apierr.New(http.StatusConflict, apierr.CodeConflict, "通道不可用（未启用或不属于该分组）").
+				WithAction("请选择该分组下已启用的通道")
+		}
+		channel = ch
+	} else {
+		ch, err := a.sms.ActiveChannel(ctx, group.ID)
+		if errors.Is(err, sms.ErrNotFound) {
+			return nil, apierr.New(http.StatusConflict, apierr.CodeConflict, "该分组没有已启用的短信通道").
+				WithAction("请在通道管理中创建并启用通道")
+		}
+		if err != nil {
+			return nil, smsMapError(a, "active channel", err)
+		}
+		channel = ch
+	}
+	if channel.Provider != sms.ProviderAliyun {
+		return nil, smsMapError(a, "provider", fmtUnsupportedProvider(channel.Provider))
+	}
+	cfg, cfgErr := a.smsChannelConfig(channel)
+	if cfgErr != nil {
+		return nil, cfgErr
+	}
+
+	phone, normErr := sms.NormalizePhone(body.To)
+	if normErr != nil {
+		return nil, smsValidationError("接收号码格式不正确", "body.to")
+	}
+	rendered, renderErr := sms.RenderTemplate(tpl.Content, tpl.Variables, body.Params)
+	if renderErr != nil {
+		return nil, smsValidationError(renderErr.Error(), "body.params")
+	}
+
+	messageID, idErr := sms.NewID()
+	if idErr != nil {
+		return nil, internalError(a.logger, "sms: generate message id", idErr)
+	}
+	toSealed, sealErr := a.smsSeal(phone, smsMessageToAAD(messageID))
+	if sealErr != nil {
+		return nil, sealErr
+	}
+	bodySealed, sealErr := a.smsSeal(rendered, smsMessageBodyAAD(messageID))
+	if sealErr != nil {
+		return nil, sealErr
+	}
+	paramsJSON, _ := json.Marshal(body.Params)
+	paramsSealed, sealErr := a.smsSeal(string(paramsJSON), smsMessageParamsAAD(messageID))
+	if sealErr != nil {
+		return nil, sealErr
+	}
+	requestID := strings.TrimSpace(body.RequestID)
+	if len([]rune(requestID)) > 128 {
+		return nil, smsValidationError("requestId 不能超过 128 字符", "body.requestId")
+	}
+	var requestIDPtr *string
+	if requestID != "" {
+		requestIDPtr = &requestID
+	}
+	segments := sms.SegmentCount(rendered)
+	provider, newErr := sms.New(channel.Provider)
+	if newErr != nil {
+		return nil, smsMapError(a, "provider", newErr)
+	}
+	var createdBy *string
+	accountID := acc.snap.AccountID
+	createdBy = &accountID
+	exec := sms.SendExecution{
+		MessageID: messageID, GroupID: group.ID, ChannelID: channel.ID,
+		SignatureID: signature.ID, TemplateID: tpl.ID, Provider: channel.Provider,
+		To: phone, ToMasked: sms.MaskPhone(phone), ToHash: sms.HashPhone(phone), ToSealed: toSealed,
+		BodyMasked: sms.MaskBody(rendered, body.Params), BodySealed: bodySealed, ParamsSealed: paramsSealed,
+		RequestID: requestIDPtr, Segments: segments, SegmentsSet: true, CreatedBy: createdBy,
+	}
+	actor := smsActorFrom(ctx, acc.snap)
+	message, duplicate, execErr := a.sms.ExecuteSend(ctx, exec, actor, func(callCtx context.Context) (sms.ProviderOutcome, error) {
+		result, sendErr := provider.Send(callCtx, sms.SendRequest{
+			To: phone, SignName: signature.Name, TemplateCode: templateCode,
+			TemplateParam: passTemplateParams(body.Params), OutID: requestID,
+		}, cfg)
+		if sendErr != nil {
+			var pe *sms.ErrProviderError
+			if errors.As(sendErr, &pe) {
+				return sms.ProviderOutcome{Accepted: false, ErrorCode: pe.Code, ErrorMessage: pe.Message, Retryable: pe.Retryable}, nil
+			}
+			return sms.ProviderOutcome{}, sendErr
+		}
+		return sms.ProviderOutcome{
+			Accepted: result.Accepted, ProviderMsgID: result.ProviderMsgID, ProviderReqID: result.ProviderReqID,
+			ErrorCode: result.ErrorCode, ErrorMessage: result.ErrorMessage, Retryable: result.Retryable,
+		}, nil
+	})
+	if execErr != nil {
+		return nil, smsMapError(a, "send", execErr)
+	}
+	if !duplicate && message.Status == sms.StatusFailed {
+		code, msg := "", ""
+		if message.ErrorCode != nil {
+			code = *message.ErrorCode
+		}
+		if message.ErrorMessage != nil {
+			msg = *message.ErrorMessage
+		}
+		return nil, smsProviderError(code, msg).WithHint("上游错误码：" + code + "；失败记录 id：" + message.ID)
+	}
+	out := &smsSendOutput{CacheControl: "no-store", Status: http.StatusOK}
+	out.Body.Message = message
+	out.Body.Duplicate = duplicate
+	return out, nil
+}
+
+func fmtUnsupportedProvider(name string) error {
+	return fmt.Errorf("%w: 暂不支持 provider %q", sms.ErrUnsupportedProvider, name)
+}
+
+// passTemplateParams copies caller params for the vendor payload.
+func passTemplateParams(params map[string]string) map[string]string {
+	out := make(map[string]string, len(params))
+	for k, v := range params {
+		out[k] = v
+	}
+	return out
+}
+
+func groupChannelDefaultSignName(ctx context.Context, a *api, groupID string) string {
+	ch, err := a.sms.ActiveChannel(ctx, groupID)
+	if err != nil {
+		return ""
+	}
+	return ch.Config.DefaultSignName
+}
+
+func (a *api) smsMessagesList(ctx context.Context, in *smsMessageListInput) (*smsMessageListOutput, error) {
+	acc, apiErr := a.smsRequireAnyAccess(ctx, smsScopeRead)
+	if apiErr != nil {
+		return nil, apiErr
+	}
+	filter := sms.MessageFilter{
+		Status: strings.TrimSpace(in.Status), RequestID: strings.TrimSpace(in.RequestID),
+		Page: in.Page, PageSize: in.PageSize,
+	}
+	if in.GroupID != "" {
+		if !magpieUUIDPattern.MatchString(in.GroupID) {
+			return nil, apierr.New(http.StatusNotFound, apierr.CodeNotFound, "短信分组不存在")
+		}
+		group, err := a.sms.GetGroup(ctx, in.GroupID)
+		if err != nil {
+			return nil, smsMapError(a, "get group", err)
+		}
+		if !acc.canReadGroup(group.ID) {
+			return nil, smsForbidden("没有该短信分组的访问权限", "请让管理员把你加入该分组")
+		}
+		filter.GroupID = group.ID
+	} else {
+		filter.GroupIDs = acc.accessibleGroupIDs()
+	}
+	page, pageSize, _ := normalizePage(in.Page, in.PageSize)
+	filter.Page, filter.PageSize = page, pageSize
+	items, total, err := a.sms.ListMessages(ctx, filter)
+	if err != nil {
+		return nil, smsMapError(a, "list messages", err)
+	}
+	out := &smsMessageListOutput{CacheControl: "no-store"}
+	out.Body.Items = items
+	if out.Body.Items == nil {
+		out.Body.Items = []sms.Message{}
+	}
+	out.Body.Total = total
+	out.Body.Page = page
+	out.Body.PageSize = pageSize
+	return out, nil
+}
+
+func (a *api) smsMessageLoadReadable(ctx context.Context, id string) (smsAccess, sms.Message, *apierr.Error) {
+	acc, apiErr := a.smsAccessFor(ctx, smsScopeRead)
+	if apiErr != nil {
+		return acc, sms.Message{}, apiErr
+	}
+	if !magpieUUIDPattern.MatchString(id) {
+		return acc, sms.Message{}, apierr.New(http.StatusNotFound, apierr.CodeNotFound, "短信记录不存在")
+	}
+	message, err := a.sms.GetMessage(ctx, id)
+	if err != nil {
+		return acc, sms.Message{}, smsMapError(a, "get message", err)
+	}
+	if !acc.canReadGroup(message.GroupID) {
+		return acc, sms.Message{}, smsForbidden("没有该短信记录的访问权限", "请让管理员把你加入所属分组")
+	}
+	return acc, message, nil
+}
+
+func (a *api) smsMessageGet(ctx context.Context, in *smsMessageIDInput) (*smsMessageOutput, error) {
+	_, message, apiErr := a.smsMessageLoadReadable(ctx, in.ID)
+	if apiErr != nil {
+		return nil, apiErr
+	}
+	attempts, err := a.sms.ListAttempts(ctx, message.ID)
+	if err != nil {
+		return nil, smsMapError(a, "list attempts", err)
+	}
+	message.Attempts = attempts
+	if message.Attempts == nil {
+		message.Attempts = []sms.Attempt{}
+	}
+	return &smsMessageOutput{CacheControl: "no-store", Body: struct {
+		Message sms.Message `json:"message" doc:"发送记录（含尝试记录）"`
+	}{Message: message}}, nil
+}
+
+type smsMessageIDInput struct {
+	ID string `path:"id" doc:"短信记录 id"`
+}
+
+func (a *api) smsMessageSync(ctx context.Context, in *smsMessageIDInput) (*smsMessageSyncOutput, error) {
+	acc, message, apiErr := a.smsMessageLoadReadable(ctx, in.ID)
+	if apiErr != nil {
+		return nil, apiErr
+	}
+	if message.ChannelID == nil || *message.ChannelID == "" {
+		return nil, apierr.New(http.StatusConflict, apierr.CodeConflict, "该消息没有关联通道，无法向上游同步").
+			WithAction("请检查通道是否已被删除")
+	}
+	if message.ProviderMessageID == nil || *message.ProviderMessageID == "" {
+		return nil, apierr.New(http.StatusConflict, apierr.CodeConflict, "该消息没有上游消息 id，无法同步状态")
+	}
+	channel, err := a.sms.GetChannel(ctx, *message.ChannelID)
+	if err != nil {
+		return nil, smsMapError(a, "get channel", err)
+	}
+	cfg, cfgErr := a.smsChannelConfig(channel)
+	if cfgErr != nil {
+		return nil, cfgErr
+	}
+	provider, newErr := sms.New(channel.Provider)
+	if newErr != nil {
+		return nil, smsMapError(a, "provider", newErr)
+	}
+	toRaw := ""
+	if len(message.ToSealed) > 0 {
+		if plain, openErr := a.smsOpen(message.ToSealed, smsMessageToAAD(message.ID)); openErr == nil {
+			toRaw = plain
+		}
+	}
+	if toRaw == "" {
+		return nil, apierr.New(http.StatusConflict, apierr.CodeConflict, "该消息缺少可解密的号码，无法同步状态")
+	}
+	sendDate := message.CreatedAt
+	if message.SentAt != nil {
+		sendDate = *message.SentAt
+	}
+	syncCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	status, err := provider.QueryStatus(syncCtx, sms.QueryStatusRequest{
+		To: toRaw, ProviderMsgID: *message.ProviderMessageID, SendDate: sendDate,
+	}, cfg)
+	if err != nil {
+		var pe *sms.ErrProviderError
+		if errors.As(err, &pe) {
+			return nil, smsProviderError(pe.Code, pe.Message)
+		}
+		return nil, smsMapError(a, "sync status", err)
+	}
+	out := &smsMessageSyncOutput{CacheControl: "no-store"}
+	if !status.Found {
+		out.Body.Message = message
+		return out, nil
+	}
+	updated, changed, updateErr := a.sms.UpdateMessageStatus(ctx, message.ID, status.Status, status.ErrorCode, status.ErrorMessage, smsActorFrom(ctx, acc.snap))
+	if updateErr != nil {
+		return nil, smsMapError(a, "update status", updateErr)
+	}
+	out.Body.Message = updated
+	out.Body.Synced = true
+	out.Body.Changed = changed
+	return out, nil
+}
+
+func (a *api) smsUsage(ctx context.Context, in *smsUsageInput) (*smsUsageOutput, error) {
+	acc, apiErr := a.smsRequireAnyAccess(ctx, smsScopeRead)
+	if apiErr != nil {
+		return nil, apiErr
+	}
+	var groupIDs []string
+	if in.GroupID != "" {
+		if !magpieUUIDPattern.MatchString(in.GroupID) {
+			return nil, apierr.New(http.StatusNotFound, apierr.CodeNotFound, "短信分组不存在")
+		}
+		group, err := a.sms.GetGroup(ctx, in.GroupID)
+		if err != nil {
+			return nil, smsMapError(a, "get group", err)
+		}
+		if !acc.canReadGroup(group.ID) {
+			return nil, smsForbidden("没有该短信分组的访问权限", "请让管理员把你加入该分组")
+		}
+		groupIDs = []string{group.ID}
+	} else {
+		groupIDs = acc.accessibleGroupIDs()
+	}
+	var from, to *time.Time
+	if strings.TrimSpace(in.From) != "" {
+		t, err := time.Parse(time.RFC3339, strings.TrimSpace(in.From))
+		if err != nil {
+			return nil, smsValidationError("from 必须是 RFC3339 时间", "query.from")
+		}
+		from = &t
+	}
+	if strings.TrimSpace(in.To) != "" {
+		t, err := time.Parse(time.RFC3339, strings.TrimSpace(in.To))
+		if err != nil {
+			return nil, smsValidationError("to 必须是 RFC3339 时间", "query.to")
+		}
+		to = &t
+	}
+	summary, items, err := a.sms.Usage(ctx, groupIDs, from, to)
+	if err != nil {
+		return nil, smsMapError(a, "usage", err)
+	}
+	out := &smsUsageOutput{CacheControl: "no-store"}
+	out.Body.Summary = summary
+	out.Body.Items = items
+	if out.Body.Items == nil {
+		out.Body.Items = []sms.UsageBreakdown{}
+	}
+	return out, nil
+}

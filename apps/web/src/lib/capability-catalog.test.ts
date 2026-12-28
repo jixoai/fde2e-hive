@@ -45,10 +45,10 @@ function statefulItems(): PermissionItem[] {
 }
 
 describe("capability-catalog", () => {
-  it("目录为 25 项 / 10 组，slug 唯一且组 id 全部有中文名", () => {
-    expect(CAPABILITY_CATALOG).toHaveLength(25);
-    expect(CAPABILITY_GROUPS).toHaveLength(10);
-    expect(new Set(CAPABILITY_CATALOG.map((item) => item.slug)).size).toBe(25);
+  it("目录为 36 项 / 14 组，slug 唯一且组 id 全部有中文名", () => {
+    expect(CAPABILITY_CATALOG).toHaveLength(36);
+    expect(CAPABILITY_GROUPS).toHaveLength(14);
+    expect(new Set(CAPABILITY_CATALOG.map((item) => item.slug)).size).toBe(36);
 
     for (const item of CAPABILITY_CATALOG) {
       expect(item.name.length).toBeGreaterThan(0);
@@ -59,10 +59,10 @@ describe("capability-catalog", () => {
     }
   });
 
-  it("组顺序与每组项数固定（域名 3 / 隧道 3 / 令牌 2 / 账户 4 / 审计 1 / 音视频 2 / 邀请注册 3 / 能力 2 / 设置 2 / 联系线索 3）", () => {
+  it("组顺序与每组项数固定（域名 3 / 隧道 3 / 令牌 2 / 账户 4 / 审计 1 / 音视频 2 / 邀请注册 3 / 能力 2 / 设置 2 / 联系线索 3 / 短信 4 / Dive 2 / 模型 2 / Token API 3）", () => {
     const groups = groupCapabilities(CAPABILITY_CATALOG);
     expect(groups.map((group) => group.id)).toEqual(CAPABILITY_GROUPS.map((group) => group.id));
-    expect(groups.map((group) => group.items.length)).toEqual([3, 3, 2, 4, 1, 2, 3, 2, 2, 3]);
+    expect(groups.map((group) => group.items.length)).toEqual([3, 3, 2, 4, 1, 2, 3, 2, 2, 3, 4, 2, 2, 3]);
     expect(groups.map((group) => group.name)).toEqual([
       "域名",
       "隧道",
@@ -74,14 +74,18 @@ describe("capability-catalog", () => {
       "能力管理",
       "设置",
       "联系线索",
+      "短信服务",
+      "Dive 远程配置",
+      "模型管理",
+      "Token API",
     ]);
   });
 
-  it("风险分布 10 read / 9 write / 6 danger，三个谓词互斥", () => {
+  it("风险分布 14 read / 15 write / 7 danger，三个谓词互斥", () => {
     const read = CAPABILITY_CATALOG.filter(isRead);
     const write = CAPABILITY_CATALOG.filter(isWrite);
     const danger = CAPABILITY_CATALOG.filter(isDanger);
-    expect([read.length, write.length, danger.length]).toEqual([10, 9, 6]);
+    expect([read.length, write.length, danger.length]).toEqual([14, 15, 7]);
     expect(read.length + write.length + danger.length).toBe(CAPABILITY_CATALOG.length);
     for (const item of danger) {
       expect(isRead(item)).toBe(false);
@@ -125,7 +129,7 @@ describe("permission-presets", () => {
 
     const read = permissionPreset("read");
     expect(new Set(read?.slugs)).toEqual(new Set(CAPABILITY_CATALOG.filter(isRead).map((item) => item.slug)));
-    expect(permissionPreset("admin")?.slugs).toHaveLength(25);
+    expect(permissionPreset("admin")?.slugs).toHaveLength(36);
     expect(permissionPreset("ci")?.slugs).toHaveLength(6);
     expect(permissionPreset("ops")?.slugs).toHaveLength(10);
   });
@@ -137,8 +141,8 @@ describe("permission-presets", () => {
     expect(read.grantableSlugs).not.toContain("tokens:read");
     expect(read.grantableSlugs).not.toContain("audit:read");
     expect(read.inheritedSlugs).toEqual(["tokens:read", "audit:read"]);
-    expect(read.grantableSlugs).toHaveLength(8);
-    expect(read.effectiveCount).toBe(10);
+    expect(read.grantableSlugs).toHaveLength(12);
+    expect(read.effectiveCount).toBe(14);
 
     const ci = presetSummary(permissionPreset("ci")!, items);
     expect(ci.grantableSlugs).not.toContain("webrtc:issue");
@@ -155,9 +159,9 @@ describe("permission-presets", () => {
     expect(ops.effectiveCount).toBe(11);
 
     const admin = presetSummary(permissionPreset("admin")!, items);
-    expect(admin.grantableSlugs).toHaveLength(21);
+    expect(admin.grantableSlugs).toHaveLength(32);
     expect(admin.inheritedSlugs).toEqual(["tokens:read", "audit:read"]);
-    expect(admin.effectiveCount).toBe(23);
+    expect(admin.effectiveCount).toBe(34);
   });
 
   it("presetDelta 是替换语义：新增按预设顺序、回收包含未知 slug", () => {

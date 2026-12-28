@@ -163,6 +163,23 @@ pnpm dev:tunnel-worker                               # http://127.0.0.1:15470
 - 控制台 `/apps/models`；CLI `hive models ...`；Void 契约文档 `docs/models/hive-model-api.md`；
   测试 `server/internal/httpapi/models_test.go` + `server/internal/modeldoc/modeldoc_test.go`。
 
+### 短信标准服务（change `feat-hive-sms-service`）
+
+- 标准领域层（迁移 `0033_sms_service.sql`）：分组（频道）`sms_groups` + 成员角色
+  `sms_group_members`（viewer/operator/manager，按组授权）→ 上游通道 `sms_channels`
+  （provider 适配器实例，AccessKey AES-256-GCM 加密落库，AAD 绑定通道 id）→ 签名
+  `sms_signatures` → 模板 `sms_templates`（`{{var}}` 标准方言 + `provider_refs`）→
+  消息 `sms_messages` / 尝试 `sms_message_attempts` / 计量 `sms_usage_events`（append-only，不含价格）。
+- 首个适配器：`server/internal/sms` 的 Aliyun（RPC HMAC-SHA1 签名、SendSms、
+  QuerySendDetails 状态同步、QuerySmsSignList 凭据自检），零额外依赖；号码/正文/参数密文落库，
+  读接口只回掩码，审计/日志不含明文。
+- API：`/api/sms/groups|members|channels|signatures|templates|send|messages|usage`；权限＝分组成员角色
+  + 能力 `sms:read|send|write|admin`（admin 直通）+ 令牌 scope `sms:read|send|write`；
+  `/api/auth/me` 为分组成员派生 `sms:read|send|write`（source=group）。
+- 控制台 `/sms`；CLI `hive sms groups|members|channels|signatures|templates|send|messages|usage`；
+  导航与页面能力门同步（`fix-hive-nav-capability-gating`：tunnels/webrtc/dive/models/tokenapi 补能力定义
+  `0034_nav_capabilities.sql` 与 `CapabilityGate`，新建账号默认授予 plan 能力）。
+
 ### 试用 PR 的 Go CLI（不替换正式版）
 
 仓库管理员先为此仓库启用 [pkg.pr.new GitHub App](https://github.com/apps/pkg-pr-new)。

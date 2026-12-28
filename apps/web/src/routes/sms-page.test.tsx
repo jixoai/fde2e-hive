@@ -1,0 +1,160 @@
+// FDE2E Hive web —— 短信服务 `/sms` 页单测（能力门 / 空态 / 分组与发送 / 掩码与权限态）
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { fireEvent, screen, waitFor } from "@testing-library/react";
+
+import type { SmsGroup } from "@/lib/sms-api";
+import { SmsPage } from "@/routes/sms-page";
+import { json, makeMe, mountApi, renderPage } from "@/test/list-harness";
+
+vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
+
+const GROUP: SmsGroup = {
+  id: "g-1",
+  slug: "ops",
+  name: "运营短信",
+  description: "运营组",
+  status: "active",
+  memberCount: 1,
+  channelCount: 1,
+  signatureCount: 1,
+  templateCount: 1,
+  myRole: "manager",
+  canSend: true,
+  canWrite: true,
+  canManage: true,
+  createdAt: "2026-12-28T00:00:00.000Z",
+  updatedAt: "2026-12-28T00:00:00.000Z",
+};
+
+const TEMPLATE = {
+  id: "t-1",
+  groupId: "g-1",
+  name: "登录验证码",
+  description: "",
+  category: "otp" as const,
+  content: "【Hive】您的验证码是{{code}}，5分钟内有效。",
+  variables: [{ key: "code", required: true, maxLength: 6 }],
+  status: "approved" as const,
+  providerRefs: { aliyun: { templateCode: "SMS_1" } },
+  version: 1,
+  createdAt: "2026-12-28T00:00:00.000Z",
+  updatedAt: "2026-12-28T00:00:00.000Z",
+};
+
+const CHANNEL = {
+  id: "c-1",
+  groupId: "g-1",
+  name: "阿里云",
+  provider: "aliyun",
+  region: "cn-hangzhou",
+  config: { endpoint: "https://dysmsapi.aliyuncs.com", accessKeyIdMask: "AKID••••7890" },
+  secretsConfigured: true,
+  accessKeyIdMask: "AKID••••7890",
+  status: "active" as const,
+  priority: 100,
+  createdAt: "2026-12-28T00:00:00.000Z",
+  updatedAt: "2026-12-28T00:00:00.000Z",
+};
+
+function makeMeWithSms() {
+  const me = makeMe();
+  me.capabilities = [
+    { capability: "sms:read", source: "group", expiresAt: null },
+    { capability: "sms:send", source: "group", expiresAt: null },
+    { capability: "sms:write", source: "group", expiresAt: null },
+  ];
+  return me;
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  window.localStorage.clear();
+});
+
+describe("SmsPage", () => {
+  it("无 sms:read：显示权限不足态，不请求短信接口", async () => {
+    const calls = mountApi((url) => {
+      if (url.startsWith("/api/auth/me")) return json(makeMe());
+      throw new Error(`unexpected request: ${url}`);
+    });
+    renderPage(<SmsPage />);
+    expect(await screen.findByText("无法查看短信服务")).toBeInTheDocument();
+    expect(calls.calls.some((url) => url.startsWith("/api/sms/"))).toBe(false);
+  });
+
+  it("有能力但无分组：引导式空态 + 新建入口", async () => {
+    mountApi((url) => {
+      if (url.startsWith("/api/auth/me")) return json(makeMeWithSms());
+      if (url.startsWith("/api/sms/groups")) return json({ items: [], total: 0 });
+      throw new Error(`unexpected request: ${url}`);
+    });
+    renderPage(<SmsPage />);
+    expect(await screen.findByText("还没有短信分组（频道）")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /新建短信分组/ })).toBeInTheDocument();
+  });
+
+  it("分组视图：模板列表与发送入口；发送使用掩码结果", async () => {
+    const api = mountApi((url, init) => {
+      if (url.startsWith("/api/auth/me")) return json(makeMeWithSms());
+      if (url === "/api/sms/groups" && (init.method ?? "GET") === "GET") {
+        return json({ items: [GROUP], total: 1 });
+      }
+      if (url.startsWith("/api/sms/groups/g-1/templates")) {
+        return json({ items: [TEMPLATE] });
+      }
+      if (url.startsWith("/api/sms/groups/g-1/channels")) {
+        return json({ items: [CHANNEL] });
+      }
+      if (url.startsWith("/api/sms/groups/g-1/messages") || url.startsWith("/api/sms/messages")) {
+        return json({ items: [], total: 0, page: 1, pageSize: 20 });
+      }
+      if (url.startsWith("/api/sms/usage")) {
+        return json({
+          summary: { total: 0, sent: 0, delivered: 0, failed: 0, deliveryFailed: 0, segments: 0 },
+          items: [],
+        });
+      }
+      if (url === "/api/sms/send" && init.method === "POST") {
+        return json({
+          message: {
+            id: "m-1",
+            groupId: "g-1",
+            channelId: "c-1",
+            signatureId: null,
+            templateId: "t-1",
+            provider: "aliyun",
+            providerMessageId: "biz-1",
+            providerRequestId: "req-1",
+            toMasked: "138****8000",
+            bodyMasked: "【Hive】您的验证码是••••••，5分钟内有效。",
+            status: "sent",
+            errorCode: null,
+            errorMessage: null,
+            requestId: "req-1",
+            sentAt: null,
+            deliveredAt: null,
+            createdAt: "2026-12-28T00:00:00.000Z",
+            updatedAt: "2026-12-28T00:00:00.000Z",
+          },
+          duplicate: false,
+        });
+      }
+      throw new Error(`unexpected request: ${url} ${init.method ?? "GET"}`);
+    });
+    renderPage(<SmsPage />);
+
+    expect(await screen.findByText("【Hive】您的验证码是{{code}}，5分钟内有效。")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /发送短信/ }));
+
+    await screen.findByRole("dialog");
+    fireEvent.change(screen.getByLabelText("接收号码"), { target: { value: "13800138000" } });
+    fireEvent.change(screen.getByLabelText("code"), { target: { value: "123456" } });
+    fireEvent.click(screen.getByRole("button", { name: /^发送短信$/ }));
+
+    await waitFor(() => {
+      expect(api.calls).toContain("/api/sms/send");
+    });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(screen.queryByText("13800138000")).not.toBeInTheDocument();
+  });
+});

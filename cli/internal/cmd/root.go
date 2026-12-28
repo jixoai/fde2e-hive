@@ -123,6 +123,7 @@ func (a *App) newRootCommand() *cobra.Command {
 		newModelsCommand(a),
 		newChatCommand(a),
 		newMagpieCommand(a),
+		newSMSCommand(a),
 		newGenCommand(a),
 	)
 	return root

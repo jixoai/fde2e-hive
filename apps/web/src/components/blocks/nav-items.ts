@@ -74,8 +74,8 @@ export const NAV_GROUPS: NavGroup[] = [
   {
     label: "接入",
     items: [
-      { title: "隧道", url: "/tunnels", icon: GlobeIcon },
-      { title: "WebRTC", url: "/webrtc", icon: RadioTowerIcon },
+      { title: "隧道", url: "/tunnels", icon: GlobeIcon, capability: "tunnels:read" },
+      { title: "WebRTC", url: "/webrtc", icon: RadioTowerIcon, capability: "webrtc:read" },
     ],
   },
   {
@@ -98,18 +98,28 @@ export const NAV_GROUPS: NavGroup[] = [
         url: "/apps/dive",
         icon: SlidersHorizontalIcon,
         keywords: "Dive remote config profiles devices freefall",
+        capability: "dive:read",
       },
       {
         title: "模型管理",
         url: "/apps/models",
         icon: WaypointsIcon,
         keywords: "模型管理 model manager provider models routes hive sync void keel",
+        capability: "models:read",
       },
       {
         title: "Token API",
         url: "/apps/token-api",
         icon: KeySquareIcon,
         keywords: "Token API 授权码 配置模板 tokenapi",
+        capability: "tokenapi:read",
+      },
+      {
+        title: "短信服务",
+        url: "/sms",
+        icon: MessageSquareIcon,
+        keywords: "SMS 短信 频道 模板 签名 通道 aliyun",
+        capability: "sms:read",
       },
       {
         title: "Chat 应用",
@@ -184,6 +194,7 @@ export const ROUTE_META: Record<string, { title: string; group: string }> = {
   "/apps/dive": { title: "Dive 远程配置", group: "应用" },
   "/apps/models": { title: "模型管理", group: "应用" },
   "/apps/token-api": { title: "Token API", group: "应用" },
+  "/sms": { title: "短信服务", group: "应用" },
   "/apps/chat": { title: "Chat 应用", group: "应用" },
   "/apps/magpie": { title: "Magpie 服务", group: "应用" },
   "/contact": { title: "联系线索", group: "业务" },

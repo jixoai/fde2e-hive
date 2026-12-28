@@ -28,6 +28,9 @@ const BACKEND_WHITELIST = [
   "mail:write",
   "mail:send",
   "mail:admin",
+  "sms:read",
+  "sms:send",
+  "sms:write",
   "tunnels:read",
   "tunnels:write",
   "turn:read",
@@ -41,6 +44,9 @@ describe("令牌 scope 适配层", () => {
     expect(new Set(TOKEN_SCOPE_SLUGS)).toEqual(new Set(BACKEND_WHITELIST));
     expect(TOKEN_SCOPE_SLUGS.every(isTokenScopeSlug)).toBe(true);
     expect(isTokenScopeSlug("webrtc:issue")).toBe(false);
+    expect(isTokenScopeSlug("sms:read")).toBe(true);
+    expect(isTokenScopeSlug("sms:send")).toBe(true);
+    expect(isTokenScopeSlug("sms:write")).toBe(true);
     expect(isTokenScopeSlug("domains:read")).toBe(false);
     expect(isTokenScopeSlug("tunnels:release")).toBe(false);
   });
@@ -65,6 +71,8 @@ describe("令牌 scope 适配层", () => {
         "mail:write",
         "mail:send",
         "mail:admin",
+        "sms:send",
+        "sms:write",
         "tunnels:write",
         "tokens:write",
       ]),
@@ -126,6 +134,8 @@ describe("令牌 scope 适配层", () => {
         "account:read",
         "mail:send",
         "mail:admin",
+        "sms:send",
+        "sms:write",
         "tunnels:write",
         "dive:write",
         "tokens:write",
@@ -135,6 +145,8 @@ describe("令牌 scope 适配层", () => {
     ).toEqual([
       "mail:send",
       "mail:admin",
+      "sms:send",
+      "sms:write",
       "tunnels:write",
       "dive:write",
       "tokens:write",

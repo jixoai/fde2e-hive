@@ -18,7 +18,7 @@ func TestEndpointBandwidthModes(t *testing.T) {
 	suffix := randomSuffix(t)
 	username := "m" + suffix
 	password := "endpoint bandwidth modes password"
-	accountID := seedAccount(t, pool, accountSeed{Username: username, Password: password})
+	accountID := seedAccountWithDefaults(t, pool, accountSeed{Username: username, Password: password})
 	loginOK(t, env, username, password)
 
 	// 20000 total, 2000 TURN -> 18000 for fixed; elastic shares the remainder.

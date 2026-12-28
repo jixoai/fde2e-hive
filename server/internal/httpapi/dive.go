@@ -463,12 +463,15 @@ func registerDive(humaAPI huma.API, a *api) {
 // helpers
 // ---------------------------------------------------------------------------
 
-func diveRequireScope(ctx context.Context, scope string) (session.Snapshot, *apierr.Error) {
+func (a *api) diveRequireScope(ctx context.Context, scope string) (session.Snapshot, *apierr.Error) {
 	s, e := requireSession(ctx)
 	if e != nil {
 		return session.Snapshot{}, e
 	}
 	if e := requireScope(ctx, scope); e != nil {
+		return session.Snapshot{}, e
+	}
+	if e := a.requireModuleCapability(ctx, s, diveCapabilityForScope(scope)); e != nil {
 		return session.Snapshot{}, e
 	}
 	return s, nil
@@ -1007,7 +1010,7 @@ ORDER BY created_at DESC, id DESC`, snap.AccountID, deviceID)
 // ---------------------------------------------------------------------------
 
 func (a *api) diveListProfiles(ctx context.Context, in *diveProfilesListInput) (*diveProfilesListOutput, error) {
-	snap, apiErr := diveRequireScope(ctx, diveScopeRead)
+	snap, apiErr := a.diveRequireScope(ctx, diveScopeRead)
 	if apiErr != nil {
 		return nil, apiErr
 	}
@@ -1065,7 +1068,7 @@ ORDER BY created_at DESC, id DESC`, snap.AccountID)
 }
 
 func (a *api) diveCreateProfile(ctx context.Context, in *diveCreateProfileInput) (*diveProfileOutput, error) {
-	snap, apiErr := diveRequireScope(ctx, diveScopeWrite)
+	snap, apiErr := a.diveRequireScope(ctx, diveScopeWrite)
 	if apiErr != nil {
 		return nil, apiErr
 	}
@@ -1126,7 +1129,7 @@ RETURNING created_at, updated_at`, id, snap.AccountID, name, desc, configJSON, s
 }
 
 func (a *api) diveGetProfile(ctx context.Context, in *diveProfileIDInput) (*diveProfileOutput, error) {
-	snap, apiErr := diveRequireScope(ctx, diveScopeRead)
+	snap, apiErr := a.diveRequireScope(ctx, diveScopeRead)
 	if apiErr != nil {
 		return nil, apiErr
 	}
@@ -1157,7 +1160,7 @@ func (a *api) diveGetProfile(ctx context.Context, in *diveProfileIDInput) (*dive
 }
 
 func (a *api) diveUpdateProfile(ctx context.Context, in *diveUpdateProfileInput) (*diveProfileOutput, error) {
-	snap, apiErr := diveRequireScope(ctx, diveScopeWrite)
+	snap, apiErr := a.diveRequireScope(ctx, diveScopeWrite)
 	if apiErr != nil {
 		return nil, apiErr
 	}
@@ -1251,7 +1254,7 @@ RETURNING version, updated_at`, row.ID, name, desc, configJSON, sealed).Scan(&ve
 }
 
 func (a *api) diveDeleteProfile(ctx context.Context, in *diveProfileIDInput) (*diveDeleteProfileOutput, error) {
-	snap, apiErr := diveRequireScope(ctx, diveScopeWrite)
+	snap, apiErr := a.diveRequireScope(ctx, diveScopeWrite)
 	if apiErr != nil {
 		return nil, apiErr
 	}
@@ -1298,7 +1301,7 @@ func (a *api) diveDeleteProfile(ctx context.Context, in *diveProfileIDInput) (*d
 }
 
 func (a *api) diveCopyProfile(ctx context.Context, in *diveCopyProfileInput) (*diveProfileOutput, error) {
-	snap, apiErr := diveRequireScope(ctx, diveScopeWrite)
+	snap, apiErr := a.diveRequireScope(ctx, diveScopeWrite)
 	if apiErr != nil {
 		return nil, apiErr
 	}
@@ -1396,7 +1399,7 @@ WHERE account_id = $1::text::uuid AND device_id = $2::text`, snap.AccountID, dev
 // ---------------------------------------------------------------------------
 
 func (a *api) diveRegisterDevice(ctx context.Context, in *diveRegisterDeviceInput) (*diveDeviceOutput, error) {
-	snap, apiErr := diveRequireScope(ctx, diveScopeWrite)
+	snap, apiErr := a.diveRequireScope(ctx, diveScopeWrite)
 	if apiErr != nil {
 		return nil, apiErr
 	}
@@ -1468,7 +1471,7 @@ WHERE account_id = $1::text::uuid AND device_id = $2::text`,
 }
 
 func (a *api) diveListDevices(ctx context.Context, _ *struct{}) (*diveDevicesListOutput, error) {
-	snap, apiErr := diveRequireScope(ctx, diveScopeRead)
+	snap, apiErr := a.diveRequireScope(ctx, diveScopeRead)
 	if apiErr != nil {
 		return nil, apiErr
 	}
@@ -1511,7 +1514,7 @@ ORDER BY updated_at DESC, device_id`, snap.AccountID)
 }
 
 func (a *api) diveSelectProfile(ctx context.Context, in *diveSelectProfileInput) (*diveDeviceOutput, error) {
-	snap, apiErr := diveRequireScope(ctx, diveScopeWrite)
+	snap, apiErr := a.diveRequireScope(ctx, diveScopeWrite)
 	if apiErr != nil {
 		return nil, apiErr
 	}
@@ -1572,7 +1575,7 @@ WHERE account_id = $1::text::uuid AND device_id = $2::text`, snap.AccountID, dev
 }
 
 func (a *api) diveHeartbeat(ctx context.Context, in *diveDeviceIDInput) (*diveHeartbeatOutput, error) {
-	snap, apiErr := diveRequireScope(ctx, diveScopeWrite)
+	snap, apiErr := a.diveRequireScope(ctx, diveScopeWrite)
 	if apiErr != nil {
 		return nil, apiErr
 	}
@@ -1604,7 +1607,7 @@ WHERE account_id = $1::text::uuid AND device_id = $2::text`, snap.AccountID, dev
 }
 
 func (a *api) diveSync(ctx context.Context, in *diveSyncInput) (*diveSyncOutput, error) {
-	snap, apiErr := diveRequireScope(ctx, diveScopeRead)
+	snap, apiErr := a.diveRequireScope(ctx, diveScopeRead)
 	if apiErr != nil {
 		return nil, apiErr
 	}
@@ -1670,7 +1673,7 @@ WHERE account_id = $1::text::uuid AND device_id = $2::text`, snap.AccountID, dev
 }
 
 func (a *api) diveSaveProfile(ctx context.Context, in *diveSaveProfileInput) (*diveSaveProfileOutput, error) {
-	snap, apiErr := diveRequireScope(ctx, diveScopeWrite)
+	snap, apiErr := a.diveRequireScope(ctx, diveScopeWrite)
 	if apiErr != nil {
 		return nil, apiErr
 	}
@@ -1825,7 +1828,7 @@ WHERE account_id = $1::text::uuid AND device_id = $2::text`, snap.AccountID, dev
 }
 
 func (a *api) diveOffline(ctx context.Context, in *diveOfflineInput) (*diveOfflineOutput, error) {
-	snap, apiErr := diveRequireScope(ctx, diveScopeWrite)
+	snap, apiErr := a.diveRequireScope(ctx, diveScopeWrite)
 	if apiErr != nil {
 		return nil, apiErr
 	}

@@ -48,7 +48,7 @@ func TestEndpointCredentialsReveal(t *testing.T) {
 	suffix := randomSuffix(t)
 	username := "cr" + suffix
 	password := "credential reveal password 123"
-	seedAccount(t, pool, accountSeed{Username: username, Password: password})
+	seedAccountWithDefaults(t, pool, accountSeed{Username: username, Password: password})
 	loginOK(t, env, username, password)
 
 	label := "app-" + suffix
@@ -194,7 +194,7 @@ func TestEndpointCredentialsAuthorization(t *testing.T) {
 	suffix := randomSuffix(t)
 	username := "co" + suffix
 	password := "credential owner password 123"
-	seedAccount(t, pool, accountSeed{Username: username, Password: password})
+	seedAccountWithDefaults(t, pool, accountSeed{Username: username, Password: password})
 	loginOK(t, env, username, password)
 
 	tunnelID, _, _ := createTunnelEndpoint(t, env, "own-"+suffix)
@@ -214,7 +214,7 @@ func TestEndpointCredentialsAuthorization(t *testing.T) {
 	other := newTestEnv(t, pool, nil)
 	otherName := "cx" + suffix
 	otherPassword := "credential other password 123"
-	seedAccount(t, pool, accountSeed{Username: otherName, Password: otherPassword})
+	seedAccountWithDefaults(t, pool, accountSeed{Username: otherName, Password: otherPassword})
 	loginOK(t, other, otherName, otherPassword)
 	res := revealCredentials(t, other, tunnelID)
 	if res.status != http.StatusNotFound {
@@ -231,7 +231,7 @@ func TestEndpointCredentialsAuthorization(t *testing.T) {
 	admin := newTestEnv(t, pool, nil)
 	adminName := "ca" + suffix
 	adminPassword := "credential admin password 123"
-	adminID := seedAccount(t, pool, accountSeed{Username: adminName, Password: adminPassword})
+	adminID := seedAccountWithDefaults(t, pool, accountSeed{Username: adminName, Password: adminPassword})
 	promoteToAdmin(t, pool, adminID)
 	loginOK(t, admin, adminName, adminPassword)
 	adminRes := revealCredentials(t, admin, tunnelID)
@@ -272,7 +272,7 @@ func TestEndpointCredentialsLegacyAndFailures(t *testing.T) {
 	suffix := randomSuffix(t)
 	username := "cl" + suffix
 	password := "credential legacy password 123"
-	accountID := seedAccount(t, pool, accountSeed{Username: username, Password: password})
+	accountID := seedAccountWithDefaults(t, pool, accountSeed{Username: username, Password: password})
 	loginOK(t, env, username, password)
 
 	// Legacy row: a tunnel endpoint created before encrypted storage existed.
@@ -390,7 +390,7 @@ func TestEndpointFqdnCarriesUsername(t *testing.T) {
 	suffix := randomSuffix(t)
 	username := "fn" + suffix
 	password := "fqdn suffix password 123"
-	seedAccount(t, pool, accountSeed{Username: username, Password: password})
+	seedAccountWithDefaults(t, pool, accountSeed{Username: username, Password: password})
 	loginOK(t, env, username, password)
 
 	options := env.do(t, http.MethodGet, "/api/tunnels/options", "", nil)
@@ -449,7 +449,7 @@ func TestEndpointFqdnCarriesUsername(t *testing.T) {
 	other := newTestEnv(t, pool, nil)
 	otherName := "fo" + suffix
 	otherPassword := "fqdn other password 123"
-	seedAccount(t, pool, accountSeed{Username: otherName, Password: otherPassword})
+	seedAccountWithDefaults(t, pool, accountSeed{Username: otherName, Password: otherPassword})
 	loginOK(t, other, otherName, otherPassword)
 	if res := other.do(t, http.MethodPost, "/api/tunnels", fmt.Sprintf(
 		`{"mode":"tunnel","label":%q,"targetHost":"127.0.0.1","targetPort":8788}`, label), nil); res.status != http.StatusCreated {
@@ -471,7 +471,7 @@ func TestEndpointFqdnLengthBoundary(t *testing.T) {
 		t.Fatalf("username length = %d, want 30", len(username))
 	}
 	password := "fqdn length password 123"
-	seedAccount(t, pool, accountSeed{Username: username, Password: password})
+	seedAccountWithDefaults(t, pool, accountSeed{Username: username, Password: password})
 	loginOK(t, env, username, password)
 	label := "a" + strings.Repeat("b", 30) // 31 chars, the product maximum
 	tunnelID, _, toml := createTunnelEndpoint(t, env, label)

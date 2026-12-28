@@ -72,6 +72,10 @@ const (
 	// Contact-hub code. The public form returns this (422) when a personal lead
 	// is missing company/contact/message; generic field errors stay E_VALIDATION.
 	CodeContactIncompletePersonal Code = "E_CONTACT_INCOMPLETE_PERSONAL"
+	// SMS provider code: the upstream vendor rejected the request (signature,
+	// template, quota, flow control). The message is mapped from the vendor
+	// code; the raw provider code travels in technical details only.
+	CodeSmsProvider Code = "E_SMS_PROVIDER"
 )
 
 // AllCodes is the published catalog (order is the order shown in OpenAPI).
@@ -112,6 +116,7 @@ var AllCodes = []Code{
 	CodeWebmailUpstream,
 	CodeWebmailSendFailed,
 	CodeContactIncompletePersonal,
+	CodeSmsProvider,
 }
 
 // Detail is one machine-readable validation/structure detail.

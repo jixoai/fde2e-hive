@@ -630,10 +630,7 @@ func (r *resourcesAPI) headerNames(ctx context.Context, tunnelID string) ([]stri
 // ---------------------------------------------------------------------------
 
 func (r *resourcesAPI) tunnelOptions(ctx context.Context, _ *struct{}) (*tunnelOptionsOutput, error) {
-	if err := requireScope(ctx, "tunnels:read"); err != nil {
-		return nil, err
-	}
-	snap, sessionErr := requireSession(ctx)
+	snap, sessionErr := r.requireTunnelScope(ctx, "tunnels:read")
 	if sessionErr != nil {
 		return nil, sessionErr
 	}
@@ -762,10 +759,7 @@ func (r *resourcesAPI) tunnelTokenParams(tunnelID, token string) (sqlcgen.Update
 // ---------------------------------------------------------------------------
 
 func (r *resourcesAPI) listTunnels(ctx context.Context, in *listTunnelsInput) (*tunnelsPageOutput, error) {
-	if err := requireScope(ctx, "tunnels:read"); err != nil {
-		return nil, err
-	}
-	snap, sessionErr := requireSession(ctx)
+	snap, sessionErr := r.requireTunnelScope(ctx, "tunnels:read")
 	if sessionErr != nil {
 		return nil, sessionErr
 	}
@@ -1125,10 +1119,7 @@ func resolveUpdateBandwidth(existing tunnelRecord, modeRaw *string, kbps *int, w
 }
 
 func (r *resourcesAPI) createTunnel(ctx context.Context, in *createTunnelInput) (*tunnelCreateOutput, error) {
-	if err := requireScope(ctx, "tunnels:write"); err != nil {
-		return nil, err
-	}
-	snap, sessionErr := requireSession(ctx)
+	snap, sessionErr := r.requireTunnelScope(ctx, "tunnels:write")
 	if sessionErr != nil {
 		return nil, sessionErr
 	}
@@ -1555,10 +1546,7 @@ func (r *resourcesAPI) allocateTunnelTCPPort(ctx context.Context, q *sqlcgen.Que
 // ---------------------------------------------------------------------------
 
 func (r *resourcesAPI) getTunnel(ctx context.Context, in *tunnelIDInput) (*endpointOutput, error) {
-	if err := requireScope(ctx, "tunnels:read"); err != nil {
-		return nil, err
-	}
-	snap, sessionErr := requireSession(ctx)
+	snap, sessionErr := r.requireTunnelScope(ctx, "tunnels:read")
 	if sessionErr != nil {
 		return nil, sessionErr
 	}
@@ -1582,10 +1570,7 @@ func (r *resourcesAPI) getTunnel(ctx context.Context, in *tunnelIDInput) (*endpo
 }
 
 func (r *resourcesAPI) updateTunnel(ctx context.Context, in *updateTunnelInput) (*endpointOutput, error) {
-	if err := requireScope(ctx, "tunnels:write"); err != nil {
-		return nil, err
-	}
-	snap, sessionErr := requireSession(ctx)
+	snap, sessionErr := r.requireTunnelScope(ctx, "tunnels:write")
 	if sessionErr != nil {
 		return nil, sessionErr
 	}
@@ -1927,10 +1912,7 @@ func (r *resourcesAPI) releaseTunnel(ctx context.Context, in *tunnelIDInput) (*t
 }
 
 func (r *resourcesAPI) tunnelAction(ctx context.Context, in *tunnelIDInput, eventType string) (*tunnelActionOutput, error) {
-	if err := requireScope(ctx, "tunnels:write"); err != nil {
-		return nil, err
-	}
-	snap, sessionErr := requireSession(ctx)
+	snap, sessionErr := r.requireTunnelScope(ctx, "tunnels:write")
 	if sessionErr != nil {
 		return nil, sessionErr
 	}
@@ -2030,10 +2012,7 @@ func (r *resourcesAPI) tunnelAction(ctx context.Context, in *tunnelIDInput, even
 }
 
 func (r *resourcesAPI) rotateTunnelToken(ctx context.Context, in *tunnelIDInput) (*tunnelRotateOutput, error) {
-	if err := requireScope(ctx, "tunnels:write"); err != nil {
-		return nil, err
-	}
-	snap, sessionErr := requireSession(ctx)
+	snap, sessionErr := r.requireTunnelScope(ctx, "tunnels:write")
 	if sessionErr != nil {
 		return nil, sessionErr
 	}
@@ -2140,10 +2119,7 @@ func (r *resourcesAPI) rotateTunnelToken(ctx context.Context, in *tunnelIDInput)
 // audited inside the same transaction as the ciphertext read, so a reveal that
 // cannot be audited fails closed with 500 and rolls back.
 func (r *resourcesAPI) tunnelCredentials(ctx context.Context, in *tunnelIDInput) (*tunnelCredentialsOutput, error) {
-	if err := requireScope(ctx, "tunnels:read"); err != nil {
-		return nil, err
-	}
-	snap, sessionErr := requireSession(ctx)
+	snap, sessionErr := r.requireTunnelScope(ctx, "tunnels:read")
 	if sessionErr != nil {
 		return nil, sessionErr
 	}
@@ -2266,10 +2242,7 @@ func (r *resourcesAPI) bandwidthSnapshot(ctx context.Context, q *sqlcgen.Queries
 }
 
 func (r *resourcesAPI) getTunnelBandwidth(ctx context.Context, _ *struct{}) (*tunnelBandwidthOutput, error) {
-	if err := requireScope(ctx, "tunnels:read"); err != nil {
-		return nil, err
-	}
-	snap, sessionErr := requireSession(ctx)
+	snap, sessionErr := r.requireTunnelScope(ctx, "tunnels:read")
 	if sessionErr != nil {
 		return nil, sessionErr
 	}
@@ -2281,10 +2254,7 @@ func (r *resourcesAPI) getTunnelBandwidth(ctx context.Context, _ *struct{}) (*tu
 }
 
 func (r *resourcesAPI) updateTunnelBandwidth(ctx context.Context, in *updateBandwidthInput) (*tunnelBandwidthOutput, error) {
-	if err := requireScope(ctx, "tunnels:write"); err != nil {
-		return nil, err
-	}
-	snap, sessionErr := requireSession(ctx)
+	snap, sessionErr := r.requireTunnelScope(ctx, "tunnels:write")
 	if sessionErr != nil {
 		return nil, sessionErr
 	}

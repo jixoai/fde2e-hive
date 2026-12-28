@@ -1,0 +1,446 @@
+package httpapi_test
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/jixoai/fde2e-hive/server/internal/httpapi"
+)
+
+// fakeAliyunSMS is a tiny Dysmsapi RPC stub. It verifies the request carries an
+// AccessKeyId + Signature and lets tests force a rejection code.
+type fakeAliyunSMS struct {
+	mu         sync.Mutex
+	sendCalls  []map[string]string
+	rejectCode string
+	delivered  bool
+	server     *httptest.Server
+}
+
+func newFakeAliyunSMS(t *testing.T) *fakeAliyunSMS {
+	t.Helper()
+	f := &fakeAliyunSMS{delivered: true}
+	f.server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		if q.Get("AccessKeyId") == "" || q.Get("Signature") == "" {
+			_, _ = w.Write([]byte(`{"Code":"isp.RAM_PERMISSION_DENY","Message":"missing sig","RequestId":"r0"}`))
+			return
+		}
+		switch q.Get("Action") {
+		case "SendSms":
+			params := map[string]string{}
+			for k := range q {
+				params[k] = q.Get(k)
+			}
+			f.sendCalls = append(f.sendCalls, params)
+			if f.rejectCode != "" {
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"Code": f.rejectCode, "Message": "rejected", "RequestId": "r-rej",
+				})
+				return
+			}
+			_, _ = w.Write([]byte(`{"Code":"OK","Message":"OK","BizId":"biz-77","RequestId":"req-77"}`))
+		case "QuerySendDetails":
+			status := 1
+			if f.delivered {
+				status = 3
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"Code": "OK", "RequestId": "r-q",
+				"SmsSendDetailDTOs": map[string]any{"SmsSendDetailDTO": []map[string]any{
+					{"PhoneNum": q.Get("PhoneNumber"), "SendStatus": status, "ErrCode": "DELIVERED", "OutId": q.Get("OutId")},
+				}},
+			})
+		case "QuerySmsSignList":
+			_, _ = w.Write([]byte(`{"Code":"OK","SmsSignList":{"SmsSign":[]}}`))
+		default:
+			t.Errorf("unexpected action %q", q.Get("Action"))
+			http.Error(w, "bad", 400)
+		}
+	}))
+	t.Cleanup(f.server.Close)
+	return f
+}
+
+func smsEnv(t *testing.T, pool *pgxpool.Pool) *testEnv {
+	t.Helper()
+	t.Setenv("AUTH_SECRET", testAuthSecret)
+	return newTestEnv(t, pool, func(cfg *httpapi.Config) { cfg.AuthSecret = testAuthSecret })
+}
+
+func smsSeed(t *testing.T, pool *pgxpool.Pool, name string, admin bool) (string, string) {
+	t.Helper()
+	suffix := randomSuffix(t)
+	username := name + suffix
+	password := "sms test password 123"
+	id := seedAccount(t, pool, accountSeed{Username: username, Password: password})
+	if admin {
+		promoteToAdmin(t, pool, id)
+	}
+	return id, username
+}
+
+func TestSMSGroupAuthorizationAndMeDerivation(t *testing.T) {
+	pool := requireDatabase(t)
+	smsEnv(t, pool)
+	suffix := randomSuffix(t)
+
+	adminID, adminName := smsSeed(t, pool, "sa", true)
+	_ = adminID
+	_ = adminName
+	adminEnv := smsEnv(t, pool)
+	loginOK(t, adminEnv, adminName, "sms test password 123")
+
+	// Admin creates a group.
+	create := adminEnv.do(t, http.MethodPost, "/api/sms/groups",
+		mustJSON(t, map[string]any{"slug": "grp" + suffix, "name": "运营组"}), nil)
+	group := objectField(t, assertStatus(t, create, http.StatusCreated), "group")
+	groupID := stringField(t, group, "id")
+
+	// A regular account without membership has no access.
+	memberID, memberName := smsSeed(t, pool, "sm", false)
+	memberEnv := newTestEnv(t, pool, nil)
+	loginOK(t, memberEnv, memberName, "sms test password 123")
+	if res := memberEnv.do(t, http.MethodGet, "/api/sms/groups", "", nil); res.status != http.StatusForbidden {
+		t.Fatalf("non-member list status = %d, want 403 (body %s)", res.status, res.body)
+	}
+	// Direct get also denied.
+	if res := memberEnv.do(t, http.MethodGet, "/api/sms/groups/"+groupID, "", nil); res.status != http.StatusForbidden {
+		t.Fatalf("non-member get status = %d, want 403", res.status)
+	}
+
+	// Admin adds member as viewer → /me derives sms:read.
+	setMember := adminEnv.do(t, http.MethodPut, "/api/sms/groups/"+groupID+"/members/"+memberID,
+		mustJSON(t, map[string]any{"role": "viewer"}), nil)
+	assertStatus(t, setMember, http.StatusOK)
+	me := memberEnv.do(t, http.MethodGet, "/api/auth/me", "", nil)
+	meBody := decode(t, me.body)
+	foundRead := false
+	for _, raw := range meBody["capabilities"].([]any) {
+		entry := raw.(map[string]any)
+		if entry["slug"] == "sms:read" {
+			foundRead = true
+			if entry["source"] != "group" {
+				t.Errorf("sms:read source = %v, want group", entry["source"])
+			}
+		}
+		if entry["slug"] == "sms:send" {
+			t.Errorf("viewer derived sms:send unexpectedly")
+		}
+	}
+	if !foundRead {
+		t.Fatalf("viewer /me missing sms:read: %s", me.body)
+	}
+	// Member now sees only their group.
+	list := assertStatus(t, memberEnv.do(t, http.MethodGet, "/api/sms/groups", "", nil), http.StatusOK)
+	items := arrayField(t, list, "items")
+	if len(items) != 1 || items[0].(map[string]any)["id"] != groupID {
+		t.Fatalf("member groups = %v, want only %s", items, groupID)
+	}
+	if items[0].(map[string]any)["canSend"] != false || items[0].(map[string]any)["canManage"] != false {
+		t.Errorf("viewer flags = %v", items[0])
+	}
+	// Viewer cannot create groups.
+	if res := memberEnv.do(t, http.MethodPost, "/api/sms/groups",
+		mustJSON(t, map[string]any{"slug": "x" + suffix, "name": "x"}), nil); res.status != http.StatusForbidden {
+		t.Fatalf("viewer create group status = %d, want 403", res.status)
+	}
+	// Promote to manager and re-check flags.
+	assertStatus(t, adminEnv.do(t, http.MethodPut, "/api/sms/groups/"+groupID+"/members/"+memberID,
+		mustJSON(t, map[string]any{"role": "manager"}), nil), http.StatusOK)
+	list = assertStatus(t, memberEnv.do(t, http.MethodGet, "/api/sms/groups", "", nil), http.StatusOK)
+	item := arrayField(t, list, "items")[0].(map[string]any)
+	if item["canSend"] != true || item["canWrite"] != true || item["canManage"] != true || item["myRole"] != "manager" {
+		t.Errorf("manager flags = %v", item)
+	}
+	// Manager may rename their group.
+	upd := memberEnv.do(t, http.MethodPatch, "/api/sms/groups/"+groupID,
+		mustJSON(t, map[string]any{"name": "运营组-改"}), nil)
+	assertStatus(t, upd, http.StatusOK)
+	// Non-admin manager cannot delete the group (needs sms:admin / admin).
+	assertErrorCode(t, assertStatus(t,
+		memberEnv.do(t, http.MethodDelete, "/api/sms/groups/"+groupID, "", nil), http.StatusForbidden), "E_FORBIDDEN")
+}
+
+func TestSMSChannelTemplateSendAndIdempotency(t *testing.T) {
+	pool := requireDatabase(t)
+	fake := newFakeAliyunSMS(t)
+	smsEnv(t, pool)
+
+	adminID, adminName := smsSeed(t, pool, "sc", true)
+	_ = adminID
+	adminEnv := smsEnv(t, pool)
+	loginOK(t, adminEnv, adminName, "sms test password 123")
+	suffix := randomSuffix(t)
+
+	group := objectField(t, assertStatus(t,
+		adminEnv.do(t, http.MethodPost, "/api/sms/groups",
+			mustJSON(t, map[string]any{"slug": "snd" + suffix, "name": "发送组"}), nil),
+		http.StatusCreated), "group")
+	groupID := stringField(t, group, "id")
+
+	// Channel: secrets are sealed at rest, never returned in plaintext.
+	chRes := adminEnv.do(t, http.MethodPost, "/api/sms/groups/"+groupID+"/channels", mustJSON(t, map[string]any{
+		"name": "阿里云", "provider": "aliyun", "status": "active", "priority": 100,
+		"config":          map[string]any{"endpoint": fake.server.URL},
+		"accessKeyId":     "AKID-TEST-1234567890",
+		"accessKeySecret": "SECRET-VALUE-XYZ",
+	}), nil)
+	chBody := assertStatus(t, chRes, http.StatusCreated)
+	channel := objectField(t, chBody, "channel")
+	channelID := stringField(t, channel, "id")
+	if channel["secretsConfigured"] != true {
+		t.Errorf("channel secretsConfigured = %v", channel["secretsConfigured"])
+	}
+	if strings.Contains(string(chRes.body), "SECRET-VALUE-XYZ") || strings.Contains(string(chRes.body), "AKID-TEST-1234567890") {
+		t.Errorf("channel response leaked plaintext AccessKey: %s", chRes.body)
+	}
+	var storedAK, auditMeta string
+	if err := pool.QueryRow(context.Background(),
+		`SELECT encode(secrets_sealed, 'escape') FROM sms_channels WHERE id = $1::uuid`, channelID).Scan(&storedAK); err != nil {
+		t.Fatalf("load sealed channel: %v", err)
+	}
+	if strings.Contains(storedAK, "SECRET-VALUE-XYZ") || strings.Contains(storedAK, "AKID-TEST") {
+		t.Errorf("sealed channel column contains plaintext: %q", storedAK)
+	}
+	if err := pool.QueryRow(context.Background(),
+		`SELECT meta::text FROM audit_events WHERE event_type = 'sms.channel.create' ORDER BY id DESC LIMIT 1`).Scan(&auditMeta); err != nil {
+		t.Fatalf("load audit meta: %v", err)
+	}
+	if strings.Contains(auditMeta, "SECRET-VALUE-XYZ") || strings.Contains(auditMeta, "AKID-TEST") {
+		t.Errorf("audit leaked channel secrets: %s", auditMeta)
+	}
+
+	// Channel connectivity test hits the fake provider read-only probe.
+	testRes := adminEnv.do(t, http.MethodPost, "/api/sms/channels/"+channelID+"/test", "", nil)
+	testBody := assertStatus(t, testRes, http.StatusOK)
+	if testBody["ok"] != true || testBody["provider"] != "aliyun" {
+		t.Errorf("channel test body = %v", testBody)
+	}
+
+	// Signature: must be approved to send.
+	sig := objectField(t, assertStatus(t,
+		adminEnv.do(t, http.MethodPost, "/api/sms/groups/"+groupID+"/signatures",
+			mustJSON(t, map[string]any{"name": "Hive"}), nil),
+		http.StatusCreated), "signature")
+	sigID := stringField(t, sig, "id")
+	assertStatus(t, adminEnv.do(t, http.MethodPut, "/api/sms/signatures/"+sigID,
+		mustJSON(t, map[string]any{"status": "approved"}), nil), http.StatusOK)
+
+	// Template: invalid dialect rejected, valid created as draft and cannot send yet.
+	bad := adminEnv.do(t, http.MethodPost, "/api/sms/groups/"+groupID+"/templates",
+		mustJSON(t, map[string]any{"name": "bad", "category": "otp", "content": "您的{{a}}{{b}}有误"}), nil)
+	assertErrorCode(t, assertStatus(t, bad, http.StatusBadRequest), "E_VALIDATION")
+
+	tplBody := assertStatus(t,
+		adminEnv.do(t, http.MethodPost, "/api/sms/groups/"+groupID+"/templates",
+			mustJSON(t, map[string]any{
+				"name": "验证码", "category": "otp", "content": "【Hive】您的验证码是{{code}}，5分钟内有效。",
+			}), nil),
+		http.StatusCreated)
+	tpl := objectField(t, tplBody, "template")
+	tplID := stringField(t, tpl, "id")
+	if tpl["status"] != "draft" || numberField(t, tpl, "version") != 1 {
+		t.Errorf("new template = %v", tpl)
+	}
+	draftSend := adminEnv.do(t, http.MethodPost, "/api/sms/send", mustJSON(t, map[string]any{
+		"groupId": groupID, "templateId": tplID, "to": "13800138000", "params": map[string]string{"code": "123456"},
+	}), nil)
+	assertErrorCode(t, assertStatus(t, draftSend, http.StatusConflict), "E_CONFLICT")
+
+	// Approve with provider refs; send succeeds once and is idempotent per requestId.
+	assertStatus(t, adminEnv.do(t, http.MethodPost, "/api/sms/templates/"+tplID+"/approve",
+		mustJSON(t, map[string]any{"providerRefs": map[string]any{
+			"aliyun": map[string]any{"templateCode": "SMS_123456", "signName": "Hive"},
+		}}), nil), http.StatusOK)
+
+	sendBody := map[string]any{
+		"groupId": groupID, "templateId": tplID, "to": "+86 138-0013-8000",
+		"params": map[string]string{"code": "654321"}, "requestId": "req-" + suffix,
+	}
+	send1 := adminEnv.do(t, http.MethodPost, "/api/sms/send", mustJSON(t, sendBody), nil)
+	send1Body := assertStatus(t, send1, http.StatusOK)
+	msg1 := objectField(t, send1Body, "message")
+	if send1Body["duplicate"] != false {
+		t.Errorf("first send duplicate = %v", send1Body["duplicate"])
+	}
+	if msg1["status"] != "sent" || msg1["toMasked"] != "138****8000" {
+		t.Errorf("message = %v", msg1)
+	}
+	if strings.Contains(string(send1.body), "13800138000") {
+		t.Errorf("send response leaked raw phone: %s", send1.body)
+	}
+	fake.mu.Lock()
+	callsAfterFirst := len(fake.sendCalls)
+	fake.mu.Unlock()
+	if callsAfterFirst != 1 {
+		t.Fatalf("provider send calls = %d, want 1", callsAfterFirst)
+	}
+	if fake.sendCalls[0]["TemplateParam"] != `{"code":"654321"}` || fake.sendCalls[0]["SignName"] != "Hive" {
+		t.Errorf("provider params = %v", fake.sendCalls[0])
+	}
+
+	replay := adminEnv.do(t, http.MethodPost, "/api/sms/send", mustJSON(t, sendBody), nil)
+	replayBody := assertStatus(t, replay, http.StatusOK)
+	if replayBody["duplicate"] != true {
+		t.Errorf("replay duplicate = %v, want true", replayBody["duplicate"])
+	}
+	if stringField(t, objectField(t, replayBody, "message"), "id") != stringField(t, msg1, "id") {
+		t.Errorf("replay returned a different message")
+	}
+	fake.mu.Lock()
+	callsAfterReplay := len(fake.sendCalls)
+	fake.mu.Unlock()
+	if callsAfterReplay != 1 {
+		t.Errorf("idempotent replay called provider again: %d", callsAfterReplay)
+	}
+
+	// Message detail masks phone/body and includes attempts.
+	msgID := stringField(t, msg1, "id")
+	detail := assertStatus(t, adminEnv.do(t, http.MethodGet, "/api/sms/messages/"+msgID, "", nil), http.StatusOK)
+	detailMsg := objectField(t, detail, "message")
+	if detailMsg["toMasked"] != "138****8000" {
+		t.Errorf("detail toMasked = %v", detailMsg["toMasked"])
+	}
+	if strings.Contains(stringField(t, detailMsg, "bodyMasked"), "654321") {
+		t.Errorf("bodyMasked leaked template parameter: %v", detailMsg["bodyMasked"])
+	}
+	if len(arrayField(t, detailMsg, "attempts")) != 1 {
+		t.Errorf("attempts = %v", detailMsg["attempts"])
+	}
+	if n := countRows(t, pool,
+		`SELECT count(*) FROM sms_messages WHERE id = $1::uuid AND encode(to_sealed,'escape') LIKE '%13800138000%'`, msgID); n != 0 {
+		t.Errorf("to_sealed contains plaintext phone")
+	}
+
+	// Status sync records delivered + appends usage.
+	sync := assertStatus(t, adminEnv.do(t, http.MethodPost, "/api/sms/messages/"+msgID+"/sync", "", nil), http.StatusOK)
+	syncMsg := objectField(t, sync, "message")
+	if syncMsg["status"] != "delivered" || sync["changed"] != true {
+		t.Errorf("sync = %v", sync)
+	}
+	fresh := objectField(t, assertStatus(t, adminEnv.do(t, http.MethodGet, "/api/sms/messages/"+msgID, "", nil), http.StatusOK), "message")
+	if fresh["status"] != "delivered" {
+		t.Errorf("synced status = %v, want delivered", fresh["status"])
+	}
+
+	// Usage summary has no price fields.
+	usage := assertStatus(t, adminEnv.do(t, http.MethodGet, "/api/sms/usage?groupId="+groupID, "", nil), http.StatusOK)
+	usageText := mustJSON(t, usage)
+	for _, forbidden := range []string{"price", "amount", "cost", "cents"} {
+		if strings.Contains(strings.ToLower(usageText), forbidden) {
+			t.Errorf("usage response contains %q: %s", forbidden, usageText)
+		}
+	}
+	summary := objectField(t, usage, "summary")
+	if numberField(t, summary, "sent") != 1 {
+		t.Errorf("usage summary = %v", summary)
+	}
+
+	// Provider rejection surfaces as 502 E_SMS_PROVIDER and records a failed row.
+	fake.mu.Lock()
+	fake.rejectCode = "isv.SMS_TEMPLATE_ILLEGAL"
+	fake.mu.Unlock()
+	failRes := adminEnv.do(t, http.MethodPost, "/api/sms/send", mustJSON(t, map[string]any{
+		"groupId": groupID, "templateId": tplID, "to": "13900139000",
+		"params": map[string]string{"code": "111111"},
+	}), nil)
+	assertErrorCode(t, assertStatus(t, failRes, http.StatusBadGateway), "E_SMS_PROVIDER")
+	if n := countRows(t, pool,
+		`SELECT count(*) FROM sms_messages WHERE group_id = $1::uuid AND status = 'failed' AND error_code = 'isv.SMS_TEMPLATE_ILLEGAL'`, groupID); n != 1 {
+		t.Errorf("failed message rows = %d, want 1", n)
+	}
+
+	// Viewer role cannot send.
+	memberID, memberName := smsSeed(t, pool, "sv", false)
+	memberEnv := newTestEnv(t, pool, nil)
+	loginOK(t, memberEnv, memberName, "sms test password 123")
+	assertStatus(t, adminEnv.do(t, http.MethodPut, "/api/sms/groups/"+groupID+"/members/"+memberID,
+		mustJSON(t, map[string]any{"role": "viewer"}), nil), http.StatusOK)
+	forbiddenSend := memberEnv.do(t, http.MethodPost, "/api/sms/send", mustJSON(t, map[string]any{
+		"groupId": groupID, "templateId": tplID, "to": "13700137000", "params": map[string]string{"code": "222222"},
+	}), nil)
+	assertErrorCode(t, assertStatus(t, forbiddenSend, http.StatusForbidden), "E_FORBIDDEN")
+}
+
+func TestSMSTemplateEditResetsDraftAndDeletesCascade(t *testing.T) {
+	pool := requireDatabase(t)
+	smsEnv(t, pool)
+	_, adminName := smsSeed(t, pool, "se", true)
+	adminEnv := smsEnv(t, pool)
+	loginOK(t, adminEnv, adminName, "sms test password 123")
+	suffix := randomSuffix(t)
+
+	group := objectField(t, assertStatus(t,
+		adminEnv.do(t, http.MethodPost, "/api/sms/groups",
+			mustJSON(t, map[string]any{"slug": "edt" + suffix, "name": "编辑组"}), nil),
+		http.StatusCreated), "group")
+	groupID := stringField(t, group, "id")
+	tpl := objectField(t, assertStatus(t,
+		adminEnv.do(t, http.MethodPost, "/api/sms/groups/"+groupID+"/templates",
+			mustJSON(t, map[string]any{
+				"name": "通知", "category": "notification", "content": "您好{{name}}，订单已发货。",
+			}), nil),
+		http.StatusCreated), "template")
+	tplID := stringField(t, tpl, "id")
+	assertStatus(t, adminEnv.do(t, http.MethodPost, "/api/sms/templates/"+tplID+"/approve",
+		mustJSON(t, map[string]any{"providerRefs": map[string]any{
+			"aliyun": map[string]any{"templateCode": "SMS_9"},
+		}}), nil), http.StatusOK)
+	updated := objectField(t, assertStatus(t,
+		adminEnv.do(t, http.MethodPut, "/api/sms/templates/"+tplID,
+			mustJSON(t, map[string]any{"content": "您好{{name}}，订单已签收。"}), nil),
+		http.StatusOK), "template")
+	if updated["status"] != "draft" || numberField(t, updated, "version") != 2 {
+		t.Errorf("edited template = status %v version %v, want draft/2", updated["status"], updated["version"])
+	}
+	// Template remains under the group; deleting group cascades and audits.
+	assertStatus(t, adminEnv.do(t, http.MethodDelete, "/api/sms/groups/"+groupID, "", nil), http.StatusOK)
+	if n := countRows(t, pool, `SELECT count(*) FROM sms_templates WHERE group_id = $1::uuid`, groupID); n != 0 {
+		t.Errorf("templates after group delete = %d, want 0", n)
+	}
+	if n := countRows(t, pool, `SELECT count(*) FROM audit_events WHERE event_type = 'sms.group.delete' AND target_id = $1`, groupID); n != 1 {
+		t.Errorf("group delete audits = %d, want 1", n)
+	}
+}
+
+func TestSMSUnauthenticatedAndTokenScope(t *testing.T) {
+	pool := requireDatabase(t)
+	smsEnv(t, pool)
+	anon := newTestEnv(t, pool, nil)
+	if res := anon.do(t, http.MethodGet, "/api/sms/groups", "", nil); res.status != http.StatusUnauthorized {
+		t.Fatalf("anonymous groups status = %d, want 401", res.status)
+	}
+
+	_, adminName := smsSeed(t, pool, "st", true)
+	adminEnv := smsEnv(t, pool)
+	loginOK(t, adminEnv, adminName, "sms test password 123")
+	suffix := randomSuffix(t)
+	group := objectField(t, assertStatus(t,
+		adminEnv.do(t, http.MethodPost, "/api/sms/groups",
+			mustJSON(t, map[string]any{"slug": "tok" + suffix, "name": "令牌组"}), nil),
+		http.StatusCreated), "group")
+	groupID := stringField(t, group, "id")
+
+	// Create a personal token with only sms:read and use it on the admin account.
+	tok := assertStatus(t, adminEnv.do(t, http.MethodPost, "/api/tokens",
+		mustJSON(t, map[string]any{"name": "sms-read", "scopes": []string{"sms:read"}}), nil), http.StatusCreated)
+	secret := stringField(t, tok, "token")
+	if res := doBearer(t, adminEnv, http.MethodGet, "/api/sms/groups", "", secret); res.status != http.StatusOK {
+		t.Fatalf("sms:read token list status = %d, want 200 (body %s)", res.status, res.body)
+	}
+	if res := doBearer(t, adminEnv, http.MethodPost, "/api/sms/groups",
+		mustJSON(t, map[string]any{"slug": "no" + suffix, "name": "nope"}), secret); res.status != http.StatusForbidden {
+		t.Fatalf("sms:read token create group status = %d, want 403 (body %s)", res.status, res.body)
+	}
+	_ = groupID
+}

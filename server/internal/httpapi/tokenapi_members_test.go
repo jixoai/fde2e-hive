@@ -73,7 +73,7 @@ func wsReadCloseStatus(t *testing.T, conn *websocket.Conn) websocket.StatusCode 
 // seedMemberAccount creates a sub account under parentID.
 func seedMemberAccount(t *testing.T, pool *pgxpool.Pool, username, password, parentID string) string {
 	t.Helper()
-	return seedAccount(t, pool, accountSeed{
+	return seedAccountWithDefaults(t, pool, accountSeed{
 		Username: username, Password: password, Kind: "sub", ParentID: parentID,
 	})
 }
@@ -88,7 +88,7 @@ func TestTokenAPIMembersGovernance(t *testing.T) {
 	suffix := randomSuffix(t)
 	ownerUser := "mo" + suffix
 	ownerPass := "token api member owner 123"
-	ownerID := seedAccount(t, pool, accountSeed{Username: ownerUser, Password: ownerPass})
+	ownerID := seedAccountWithDefaults(t, pool, accountSeed{Username: ownerUser, Password: ownerPass})
 
 	loginOK(t, env, ownerUser, ownerPass)
 
@@ -125,7 +125,7 @@ func TestTokenAPIMembersGovernance(t *testing.T) {
 	// Cannot enable other people's sub, a personal account, or an unknown/other parent's child.
 	otherUser := "mt" + suffix
 	otherPass := "token api member other 123"
-	otherID := seedAccount(t, pool, accountSeed{Username: otherUser, Password: otherPass})
+	otherID := seedAccountWithDefaults(t, pool, accountSeed{Username: otherUser, Password: otherPass})
 	otherSub := "mu" + suffix
 	seedMemberAccount(t, pool, otherSub, otherPass, otherID)
 	for _, body := range []string{
@@ -231,11 +231,11 @@ func TestTokenAPIMembersAdminListAndIsolation(t *testing.T) {
 	suffix := randomSuffix(t)
 	ownerUser := "ma" + suffix
 	ownerPass := "token api member admin 123"
-	ownerID := seedAccount(t, pool, accountSeed{Username: ownerUser, Password: ownerPass})
+	ownerID := seedAccountWithDefaults(t, pool, accountSeed{Username: ownerUser, Password: ownerPass})
 	loginOK(t, env, ownerUser, ownerPass)
 	subUser := "mb" + suffix
 	subPass := "token api member sub pass 123"
-	subID := seedAccount(t, pool, accountSeed{Username: subUser, Password: subPass, Kind: "sub", ParentID: ownerID})
+	subID := seedAccountWithDefaults(t, pool, accountSeed{Username: subUser, Password: subPass, Kind: "sub", ParentID: ownerID})
 	created := tokenAPIMemberCreate(t, env, `{"username":"`+subUser+`","name":"Member B","maxDevices":2}`)
 	if created.status != http.StatusCreated {
 		t.Fatalf("create member status = %d body %s", created.status, created.body)
@@ -246,7 +246,7 @@ func TestTokenAPIMembersAdminListAndIsolation(t *testing.T) {
 	otherEnv := tokenAPIEnv(t, pool, nil)
 	otherUser := "mc" + suffix
 	otherPass := "token api other member 123"
-	seedAccount(t, pool, accountSeed{Username: otherUser, Password: otherPass})
+	seedAccountWithDefaults(t, pool, accountSeed{Username: otherUser, Password: otherPass})
 	loginOK(t, otherEnv, otherUser, otherPass)
 	if res := otherEnv.do(t, http.MethodGet, "/api/token-api/members/"+memberID, "", nil); res.status != http.StatusNotFound {
 		t.Fatalf("cross-account member get status = %d, want 404", res.status)
@@ -273,7 +273,7 @@ func TestTokenAPIMembersAdminListAndIsolation(t *testing.T) {
 	loginOK(t, adminEnv, adminUser, adminPass)
 	personalUser := "me" + suffix
 	personalPass := "token api personal member 123"
-	personalID := seedAccount(t, pool, accountSeed{Username: personalUser, Password: personalPass})
+	personalID := seedAccountWithDefaults(t, pool, accountSeed{Username: personalUser, Password: personalPass})
 	adminCreated := tokenAPIMemberCreate(t, adminEnv, `{"username":"`+personalUser+`"}`)
 	if adminCreated.status != http.StatusCreated {
 		t.Fatalf("admin create member status = %d body %s", adminCreated.status, adminCreated.body)
@@ -288,7 +288,7 @@ func TestTokenAPIMembersAdminListAndIsolation(t *testing.T) {
 	}
 	// Banned account cannot be enabled.
 	bannedUser := "mf" + suffix
-	bannedID := seedAccount(t, pool, accountSeed{Username: bannedUser, Password: "token api banned member 123", Status: "banned"})
+	bannedID := seedAccountWithDefaults(t, pool, accountSeed{Username: bannedUser, Password: "token api banned member 123", Status: "banned"})
 	_ = bannedID
 	if res := tokenAPIMemberCreate(t, adminEnv, `{"username":"`+bannedUser+`"}`); res.status != http.StatusBadRequest {
 		t.Fatalf("banned target create status = %d body %s, want 400", res.status, res.body)
@@ -306,7 +306,7 @@ func TestTokenAPIMemberLoginSecurity(t *testing.T) {
 	suffix := randomSuffix(t)
 	ownerUser := "ml" + suffix
 	ownerPass := "token api member login owner 123"
-	ownerID := seedAccount(t, pool, accountSeed{Username: ownerUser, Password: ownerPass})
+	ownerID := seedAccountWithDefaults(t, pool, accountSeed{Username: ownerUser, Password: ownerPass})
 	loginOK(t, env, ownerUser, ownerPass)
 
 	subUser := "mn" + suffix
@@ -435,7 +435,7 @@ SELECT token_hash FROM token_api_member_tokens WHERE access_id = $1::uuid AND de
 	// mustChangePassword rejects with E_PASSWORD_CHANGE_REQUIRED.
 	firstUser := "mp" + suffix
 	firstPass := "token api first login 123"
-	seedAccount(t, pool, accountSeed{Username: firstUser, Password: firstPass, Kind: "sub", ParentID: ownerID, MustChangePassword: true})
+	seedAccountWithDefaults(t, pool, accountSeed{Username: firstUser, Password: firstPass, Kind: "sub", ParentID: ownerID, MustChangePassword: true})
 	if res := tokenAPIMemberCreate(t, env, `{"username":"`+firstUser+`"}`); res.status != http.StatusCreated {
 		t.Fatalf("create must-change member status = %d body %s", res.status, res.body)
 	}
@@ -451,7 +451,7 @@ SELECT token_hash FROM token_api_member_tokens WHERE access_id = $1::uuid AND de
 	expiredUser := "mq" + suffix
 	expiredPass := "token api expired login 123"
 	past := time.Now().Add(-time.Hour)
-	seedAccount(t, pool, accountSeed{Username: expiredUser, Password: expiredPass, Kind: "sub", ParentID: ownerID, CredentialExpiresAt: &past})
+	seedAccountWithDefaults(t, pool, accountSeed{Username: expiredUser, Password: expiredPass, Kind: "sub", ParentID: ownerID, CredentialExpiresAt: &past})
 	if res := tokenAPIMemberCreate(t, env, `{"username":"`+expiredUser+`"}`); res.status != http.StatusCreated {
 		t.Fatalf("create expired member status = %d body %s", res.status, res.body)
 	}
@@ -477,7 +477,7 @@ func TestTokenAPIMembersScopes(t *testing.T) {
 	suffix := randomSuffix(t)
 	ownerUser := "mv" + suffix
 	ownerPass := "token api member scope 123"
-	ownerID := seedAccount(t, pool, accountSeed{Username: ownerUser, Password: ownerPass})
+	ownerID := seedAccountWithDefaults(t, pool, accountSeed{Username: ownerUser, Password: ownerPass})
 	loginOK(t, env, ownerUser, ownerPass)
 	subUser := "mw" + suffix
 	subPass := "token api member scope sub 123"
@@ -516,7 +516,7 @@ func TestTokenAPIMembersScopes(t *testing.T) {
 	// Write PAT cannot update/create members outside its own account (self-service PAT
 	// is never admin console) -> cross-account create target is 403.
 	otherUser := "mx" + suffix
-	otherID := seedAccount(t, pool, accountSeed{Username: otherUser, Password: "token api member scope other 123"})
+	otherID := seedAccountWithDefaults(t, pool, accountSeed{Username: otherUser, Password: "token api member scope other 123"})
 	_ = otherID
 	if res := doBearer(t, env, http.MethodPost, "/api/token-api/members", `{"username":"`+ownerUser+`"}`, writeToken); res.status != http.StatusForbidden {
 		t.Fatalf("PAT create self (personal, non-sub) status = %d body %s, want 403", res.status, res.body)
@@ -545,7 +545,7 @@ func TestTokenAPIMemberTemplateApplyAndWS(t *testing.T) {
 	suffix := randomSuffix(t)
 	ownerUser := "my" + suffix
 	ownerPass := "token api member ws owner 123"
-	ownerID := seedAccount(t, pool, accountSeed{Username: ownerUser, Password: ownerPass})
+	ownerID := seedAccountWithDefaults(t, pool, accountSeed{Username: ownerUser, Password: ownerPass})
 	loginOK(t, env, ownerUser, ownerPass)
 
 	subUser := "mz" + suffix
@@ -790,7 +790,7 @@ func TestTokenAPIGuestRegression(t *testing.T) {
 	suffix := randomSuffix(t)
 	username := "mg" + suffix
 	password := "token api guest regression 123"
-	seedAccount(t, pool, accountSeed{Username: username, Password: password})
+	seedAccountWithDefaults(t, pool, accountSeed{Username: username, Password: password})
 	loginOK(t, env, username, password)
 	code, plaintext := tokenAPICreateCode(t, env, "guest regression", 3)
 	if stringField(t, code, "kind") != "guest" || code["member"] != nil {
@@ -816,7 +816,7 @@ func TestTokenAPIMemberCredentialRotationInvalidatesTokens(t *testing.T) {
 	suffix := randomSuffix(t)
 	ownerUser := "mro" + suffix
 	ownerPass := "token api rotation owner 123"
-	ownerID := seedAccount(t, pool, accountSeed{Username: ownerUser, Password: ownerPass})
+	ownerID := seedAccountWithDefaults(t, pool, accountSeed{Username: ownerUser, Password: ownerPass})
 	env := tokenAPIEnv(t, pool, nil)
 	loginOK(t, env, ownerUser, ownerPass)
 
@@ -981,7 +981,7 @@ func TestTokenAPIMemberWSBindRechecksCredentialGates(t *testing.T) {
 	suffix := randomSuffix(t)
 	ownerUser := "mgo" + suffix
 	ownerPass := "token api gate owner 123"
-	ownerID := seedAccount(t, pool, accountSeed{Username: ownerUser, Password: ownerPass})
+	ownerID := seedAccountWithDefaults(t, pool, accountSeed{Username: ownerUser, Password: ownerPass})
 	loginOK(t, env, ownerUser, ownerPass)
 
 	subUser := "mgs" + suffix

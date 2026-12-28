@@ -73,6 +73,8 @@ func CapabilitySourceLabel(source string) string {
 		return "套餐预置"
 	case "admin":
 		return "管理员直通"
+	case "group":
+		return "分组成员授权"
 	default:
 		return "其他来源"
 	}
@@ -225,6 +227,23 @@ var eventTypeLabels = map[string]string{
 	"account.email.primary":             "切换主邮箱",
 	"account.email.disable":             "停用账号登录邮箱",
 	"account.email.enable":              "启用账号登录邮箱",
+	"sms.group.create":                  "创建短信分组",
+	"sms.group.update":                  "更新短信分组",
+	"sms.group.delete":                  "删除短信分组",
+	"sms.member.set":                    "设置短信分组成员",
+	"sms.member.remove":                 "移除短信分组成员",
+	"sms.channel.create":                "创建短信通道",
+	"sms.channel.update":                "更新短信通道",
+	"sms.channel.delete":                "删除短信通道",
+	"sms.signature.create":              "创建短信签名",
+	"sms.signature.update":              "更新短信签名",
+	"sms.signature.delete":              "删除短信签名",
+	"sms.template.create":               "创建短信模板",
+	"sms.template.update":               "更新短信模板",
+	"sms.template.approve":              "审核通过短信模板",
+	"sms.template.delete":               "删除短信模板",
+	"sms.message.send":                  "发送短信",
+	"sms.message.sync":                  "同步短信送达状态",
 }
 
 // reasonLabels maps login/other audit reasons to Chinese.
