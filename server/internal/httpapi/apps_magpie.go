@@ -15,6 +15,7 @@ import (
 	"errors"
 	"net/http"
 	"regexp"
+	"sort"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -1280,7 +1281,21 @@ func (a *api) updateMagpieBinding(ctx context.Context, in *magpieBindingUpdateIn
 	if flags.BalanceCents != nil && (*flags.BalanceCents < 0 || *flags.BalanceCents > magpieMaxBalanceCents) {
 		return nil, chatValidationError("余额额度必须在 0 到 100000000 分之间", "body.balanceCents")
 	}
-	detail, err := a.queries.GetMagpieUserKeyDetailByAccount(ctx, in.AccountID)
+
+	// Hold the per-account magpie-binding advisory lock (the same key used by
+	// /api/chat/key/ensure and rebind) for the whole read→gateway→DB cycle so a
+	// concurrent admin rebind cannot split gateway state from the stored row.
+	tx, err := a.pool.Begin(ctx)
+	if err != nil {
+		return nil, internalError(a.logger, "update magpie binding begin tx", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	qtx := a.queries.WithTx(tx)
+	if err := qtx.AcquireMagpieBindingLock(ctx, "magpie-binding:"+in.AccountID); err != nil {
+		return nil, internalError(a.logger, "update magpie binding acquire lock", err)
+	}
+
+	detail, err := qtx.GetMagpieUserKeyDetailByAccount(ctx, in.AccountID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, apierr.New(http.StatusNotFound, apierr.CodeNotFound, "该账号尚未绑定 Magpie Key")
 	}
@@ -1295,7 +1310,7 @@ func (a *api) updateMagpieBinding(ctx context.Context, in *magpieBindingUpdateIn
 		if requested == "" {
 			return nil, chatValidationError("groupKey 不能为空", "body.groupKey")
 		}
-		groupRow, groupErr := a.queries.GetMagpieGroup(ctx, requested)
+		groupRow, groupErr := qtx.GetMagpieGroup(ctx, requested)
 		if errors.Is(groupErr, pgx.ErrNoRows) {
 			return nil, apierr.New(http.StatusNotFound, apierr.CodeNotFound, "Magpie 分组不存在")
 		}
@@ -1306,7 +1321,7 @@ func (a *api) updateMagpieBinding(ctx context.Context, in *magpieBindingUpdateIn
 		groupChanged = requested != detail.GroupKey
 		newGroupKey = requested
 	} else {
-		groupRow, groupErr := a.queries.GetMagpieGroup(ctx, detail.GroupKey)
+		groupRow, groupErr := qtx.GetMagpieGroup(ctx, detail.GroupKey)
 		if groupErr != nil {
 			return nil, internalError(a.logger, "load current magpie group", groupErr)
 		}
@@ -1318,7 +1333,7 @@ func (a *api) updateMagpieBinding(ctx context.Context, in *magpieBindingUpdateIn
 	} else if groupChanged {
 		newBalance = int(newGroup.DefaultBalanceCents)
 	}
-	svc, svcErr := a.queries.GetMagpieServiceByID(ctx, detail.ServiceID)
+	svc, svcErr := qtx.GetMagpieServiceByID(ctx, detail.ServiceID)
 	if svcErr != nil {
 		return nil, internalError(a.logger, "load magpie service for binding", svcErr)
 	}
@@ -1361,38 +1376,11 @@ func (a *api) updateMagpieBinding(ctx context.Context, in *magpieBindingUpdateIn
 		return nil, magpieAdminError(callErr)
 	}
 	meta := requestMetaFrom(ctx)
-	txErr := db.WithTx(ctx, a.pool, func(ctx context.Context, q *sqlcgen.Queries) error {
-		if _, err := q.UpdateMagpieUserGroupAndBalance(ctx, sqlcgen.UpdateMagpieUserGroupAndBalanceParams{
-			GroupKey:     newGroupKey,
-			BalanceCents: int32(newBalance),
-			AccountID:    in.AccountID,
-		}); err != nil {
-			return err
-		}
-		return audit.Insert(ctx, q, audit.Event{
-			AccountID:  &snap.AccountID,
-			ActorName:  snap.Account.Username,
-			EventType:  "magpie.binding.update",
-			TargetKind: "account",
-			TargetID:   &in.AccountID,
-			Summary:    audit.Summary("magpie.binding.update", ""),
-			Severity:   audit.SeverityInfo,
-			IP:         meta.IP,
-			UserAgent:  meta.UserAgent,
-			Meta: map[string]any{
-				"accountId":    in.AccountID,
-				"username":     detail.Username,
-				"groupKey":     newGroupKey,
-				"balanceCents": newBalance,
-				"concurrency":  newGroup.Concurrency,
-				"groupChanged": groupChanged,
-				"keyOff":       newOff,
-			},
-		})
-	})
-	if txErr != nil {
-		// Keep Magpie and Hive consistent when the DB write/audit fails: undo
-		// all gateway settings back to the persisted binding values.
+	if _, err := qtx.UpdateMagpieUserGroupAndBalance(ctx, sqlcgen.UpdateMagpieUserGroupAndBalanceParams{
+		GroupKey:     newGroupKey,
+		BalanceCents: int32(newBalance),
+		AccountID:    in.AccountID,
+	}); err != nil {
 		undo := context.WithoutCancel(ctx)
 		if restoreErr := client.SetConcurrency(undo, detail.MagpieKeyID, oldConcurrency); restoreErr != nil {
 			a.logger.Warn("magpie binding rollback concurrency failed", "error", restoreErr)
@@ -1403,7 +1391,54 @@ func (a *api) updateMagpieBinding(ctx context.Context, in *magpieBindingUpdateIn
 		if restoreErr := client.SetKeyOff(undo, detail.MagpieKeyID, oldOff); restoreErr != nil {
 			a.logger.Warn("magpie binding rollback key state failed", "error", restoreErr)
 		}
-		return nil, internalError(a.logger, "update magpie binding", txErr)
+		return nil, internalError(a.logger, "update magpie binding", err)
+	}
+	if err := audit.Insert(ctx, qtx, audit.Event{
+		AccountID:  &snap.AccountID,
+		ActorName:  snap.Account.Username,
+		EventType:  "magpie.binding.update",
+		TargetKind: "account",
+		TargetID:   &in.AccountID,
+		Summary:    audit.Summary("magpie.binding.update", ""),
+		Severity:   audit.SeverityInfo,
+		IP:         meta.IP,
+		UserAgent:  meta.UserAgent,
+		Meta: map[string]any{
+			"accountId":    in.AccountID,
+			"username":     detail.Username,
+			"groupKey":     newGroupKey,
+			"balanceCents": newBalance,
+			"concurrency":  newGroup.Concurrency,
+			"groupChanged": groupChanged,
+			"keyOff":       newOff,
+		},
+	}); err != nil {
+		// Keep Magpie and Hive consistent when the audit fails: undo all
+		// gateway settings back to the persisted binding values.
+		undo := context.WithoutCancel(ctx)
+		if restoreErr := client.SetConcurrency(undo, detail.MagpieKeyID, oldConcurrency); restoreErr != nil {
+			a.logger.Warn("magpie binding rollback concurrency failed", "error", restoreErr)
+		}
+		if restoreErr := client.SetTotalCostLimit(undo, detail.MagpieKeyID, magpieCostDollarsFromCents(int32(oldCents))); restoreErr != nil {
+			a.logger.Warn("magpie binding rollback cost limit failed", "error", restoreErr)
+		}
+		if restoreErr := client.SetKeyOff(undo, detail.MagpieKeyID, oldOff); restoreErr != nil {
+			a.logger.Warn("magpie binding rollback key state failed", "error", restoreErr)
+		}
+		return nil, internalError(a.logger, "update magpie binding", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		undo := context.WithoutCancel(ctx)
+		if restoreErr := client.SetConcurrency(undo, detail.MagpieKeyID, oldConcurrency); restoreErr != nil {
+			a.logger.Warn("magpie binding rollback concurrency failed", "error", restoreErr)
+		}
+		if restoreErr := client.SetTotalCostLimit(undo, detail.MagpieKeyID, magpieCostDollarsFromCents(int32(oldCents))); restoreErr != nil {
+			a.logger.Warn("magpie binding rollback cost limit failed", "error", restoreErr)
+		}
+		if restoreErr := client.SetKeyOff(undo, detail.MagpieKeyID, oldOff); restoreErr != nil {
+			a.logger.Warn("magpie binding rollback key state failed", "error", restoreErr)
+		}
+		return nil, internalError(a.logger, "update magpie binding commit", err)
 	}
 	rows, rowsErr := a.queries.ListMagpieBindingsByAccounts(ctx, []string{in.AccountID})
 	if rowsErr != nil {
@@ -1472,7 +1507,10 @@ func (a *api) grantMagpieBalances(ctx context.Context, in *magpieGrantInput) (*m
 		magpieKeyID  string
 		currentCents int
 	}
-	targets := make([]target, 0)
+	// Resolve the target set first (outside the lock) so validation failures
+	// stay cheap; the authoritative binding snapshot is taken again under the
+	// per-account advisory lock below.
+	preTargets := make([]target, 0)
 	if groupKey != "" {
 		if _, groupErr := a.queries.GetMagpieGroup(ctx, groupKey); errors.Is(groupErr, pgx.ErrNoRows) {
 			return nil, apierr.New(http.StatusNotFound, apierr.CodeNotFound, "Magpie 分组不存在")
@@ -1484,7 +1522,7 @@ func (a *api) grantMagpieBalances(ctx context.Context, in *magpieGrantInput) (*m
 			return nil, internalError(a.logger, "list magpie group members for grant", listErr)
 		}
 		for _, member := range members {
-			targets = append(targets, target{
+			preTargets = append(preTargets, target{
 				accountID:    member.AccountID,
 				username:     member.Username,
 				serviceID:    member.ServiceID,
@@ -1527,7 +1565,7 @@ func (a *api) grantMagpieBalances(ctx context.Context, in *magpieGrantInput) (*m
 				})
 				continue
 			}
-			targets = append(targets, target{
+			preTargets = append(preTargets, target{
 				accountID:    binding.AccountID,
 				username:     binding.Username,
 				serviceID:    binding.ServiceID,
@@ -1536,7 +1574,63 @@ func (a *api) grantMagpieBalances(ctx context.Context, in *magpieGrantInput) (*m
 			})
 		}
 	}
-	out.Body.Total = len(targets) + len(out.Body.Failed)
+	out.Body.Total = len(preTargets) + len(out.Body.Failed)
+	if len(preTargets) == 0 {
+		return out, nil
+	}
+
+	// Lock every target account (sorted to avoid deadlocks) for the whole
+	// gateway→DB cycle, using the same advisory lock key as /api/chat/key/ensure
+	// and rebind. This guarantees a concurrent service rebind cannot move a
+	// binding while this grant still writes to the old gateway key.
+	targetAccounts := make([]string, 0, len(preTargets))
+	for _, item := range preTargets {
+		targetAccounts = append(targetAccounts, item.accountID)
+	}
+	sortedAccounts := append([]string{}, targetAccounts...)
+	sort.Strings(sortedAccounts)
+
+	tx, err := a.pool.Begin(ctx)
+	if err != nil {
+		return nil, internalError(a.logger, "grant magpie balances begin tx", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	qtx := a.queries.WithTx(tx)
+	for _, accountID := range sortedAccounts {
+		if err := qtx.AcquireMagpieBindingLock(ctx, "magpie-binding:"+accountID); err != nil {
+			return nil, internalError(a.logger, "grant magpie balances acquire lock", err)
+		}
+	}
+
+	// Re-read authoritative bindings under the lock; a concurrent rebind may
+	// have changed service/key while we waited.
+	lockedBindings, listErr := qtx.ListMagpieBindingsByAccounts(ctx, targetAccounts)
+	if listErr != nil {
+		return nil, internalError(a.logger, "grant reload bindings under lock", listErr)
+	}
+	lockedByAccount := map[string]sqlcgen.ListMagpieBindingsByAccountsRow{}
+	for _, row := range lockedBindings {
+		lockedByAccount[row.AccountID] = row
+	}
+	targets := make([]target, 0, len(preTargets))
+	for _, item := range preTargets {
+		locked, ok := lockedByAccount[item.accountID]
+		if !ok {
+			out.Body.Failed = append(out.Body.Failed, magpieGrantFailureDTO{
+				AccountID: item.accountID,
+				Username:  item.username,
+				Error:     "该账号尚未绑定 Magpie Key",
+			})
+			continue
+		}
+		targets = append(targets, target{
+			accountID:    locked.AccountID,
+			username:     locked.Username,
+			serviceID:    locked.ServiceID,
+			magpieKeyID:  locked.MagpieKeyID,
+			currentCents: int(locked.BalanceCents),
+		})
+	}
 
 	clients := map[string]*magpie.Client{}
 	clientErrByService := map[string]string{}
@@ -1547,7 +1641,7 @@ func (a *api) grantMagpieBalances(ctx context.Context, in *magpieGrantInput) (*m
 		if msg, failed := clientErrByService[serviceID]; failed {
 			return nil, msg
 		}
-		svc, err := a.queries.GetMagpieServiceByID(ctx, serviceID)
+		svc, err := qtx.GetMagpieServiceByID(ctx, serviceID)
 		if err != nil {
 			clientErrByService[serviceID] = "读取 Magpie 服务配置失败"
 			return nil, clientErrByService[serviceID]
@@ -1561,16 +1655,28 @@ func (a *api) grantMagpieBalances(ctx context.Context, in *magpieGrantInput) (*m
 		clients[serviceID] = client
 		return client, ""
 	}
-
-	type applied struct {
-		accountID     string
-		serviceID     string
-		magpieKeyID   string
-		previousCents int
-		previousOff   bool
-		cents         int
+	// Rollback runs after the transaction failed, so it must not use the
+	// transaction-bound qtx (a failed tx rejects further queries). This client
+	// cache reads services through the pool instead.
+	rollbackClients := map[string]*magpie.Client{}
+	rollbackClientFor := func(serviceID string) (*magpie.Client, string) {
+		if client, ok := rollbackClients[serviceID]; ok {
+			return client, ""
+		}
+		svc, err := a.queries.GetMagpieServiceByID(ctx, serviceID)
+		if err != nil {
+			return nil, "读取 Magpie 服务配置失败"
+		}
+		webKey, err := a.magpieOpen(svc.WebKeySealed, magpieServiceWebKeyAAD(svc.ID))
+		if err != nil {
+			return nil, "无法解密 Magpie 服务 Web Key"
+		}
+		client := a.magpieClientFor(svc.BaseUrl, webKey)
+		rollbackClients[serviceID] = client
+		return client, ""
 	}
-	succeeded := make([]applied, 0, len(targets))
+
+	succeeded := make([]magpieGrantApplied, 0, len(targets))
 	for _, item := range targets {
 		next := in.Body.AmountCents
 		if mode == magpieBalanceGrantAdd {
@@ -1620,7 +1726,7 @@ func (a *api) grantMagpieBalances(ctx context.Context, in *magpieGrantInput) (*m
 			})
 			continue
 		}
-		succeeded = append(succeeded, applied{
+		succeeded = append(succeeded, magpieGrantApplied{
 			accountID:     item.accountID,
 			serviceID:     item.serviceID,
 			magpieKeyID:   item.magpieKeyID,
@@ -1630,60 +1736,78 @@ func (a *api) grantMagpieBalances(ctx context.Context, in *magpieGrantInput) (*m
 		})
 	}
 
+	if len(succeeded) == 0 {
+		return out, nil
+	}
 	meta := requestMetaFrom(ctx)
-	txErr := db.WithTx(ctx, a.pool, func(ctx context.Context, q *sqlcgen.Queries) error {
-		for _, item := range succeeded {
-			if _, err := q.UpdateMagpieUserBalance(ctx, sqlcgen.UpdateMagpieUserBalanceParams{
-				BalanceCents: int32(item.cents),
-				AccountID:    item.accountID,
-			}); err != nil {
-				return err
-			}
+	for _, item := range succeeded {
+		if _, err := qtx.UpdateMagpieUserBalance(ctx, sqlcgen.UpdateMagpieUserBalanceParams{
+			BalanceCents: int32(item.cents),
+			AccountID:    item.accountID,
+		}); err != nil {
+			a.rollbackMagpieGrant(ctx, succeeded, rollbackClientFor)
+			return nil, internalError(a.logger, "persist magpie balance grant", err)
 		}
-		targetMeta := map[string]any{
-			"groupKey":    groupKey,
-			"accountIds":  accountIDs,
-			"mode":        mode,
-			"amountCents": in.Body.AmountCents,
-			"total":       out.Body.Total,
-			"succeeded":   len(succeeded),
-			"failed":      len(out.Body.Failed),
-		}
-		return audit.Insert(ctx, q, audit.Event{
-			AccountID:  &snap.AccountID,
-			ActorName:  snap.Account.Username,
-			EventType:  "magpie.balance.grant",
-			TargetKind: "magpie_group",
-			TargetID:   stringPtrIf(groupKey),
-			Summary:    audit.Summary("magpie.balance.grant", ""),
-			Severity:   audit.SeverityInfo,
-			IP:         meta.IP,
-			UserAgent:  meta.UserAgent,
-			Meta:       targetMeta,
-		})
-	})
-	if txErr != nil {
-		// The DB transaction rolled back all balances; restore each gateway cost
-		// cap and key off state so a later add-mode grant does not compute from
-		// a stale local value and zero-balance keys are not left enabled.
-		undo := context.WithoutCancel(ctx)
-		for _, item := range succeeded {
-			client, clientMsg := clientFor(item.serviceID)
-			if client == nil {
-				a.logger.Warn("magpie balance rollback client unavailable", "error", clientMsg)
-				continue
-			}
-			if restoreErr := client.SetTotalCostLimit(undo, item.magpieKeyID, magpieCostDollarsFromCents(int32(item.previousCents))); restoreErr != nil {
-				a.logger.Warn("magpie balance rollback failed", "error", restoreErr)
-			}
-			if restoreErr := client.SetKeyOff(undo, item.magpieKeyID, item.previousOff); restoreErr != nil {
-				a.logger.Warn("magpie balance rollback key state failed", "error", restoreErr)
-			}
-		}
-		return nil, internalError(a.logger, "persist magpie balance grant", txErr)
+	}
+	targetMeta := map[string]any{
+		"groupKey":    groupKey,
+		"accountIds":  accountIDs,
+		"mode":        mode,
+		"amountCents": in.Body.AmountCents,
+		"total":       out.Body.Total,
+		"succeeded":   len(succeeded),
+		"failed":      len(out.Body.Failed),
+	}
+	if err := audit.Insert(ctx, qtx, audit.Event{
+		AccountID:  &snap.AccountID,
+		ActorName:  snap.Account.Username,
+		EventType:  "magpie.balance.grant",
+		TargetKind: "magpie_group",
+		TargetID:   stringPtrIf(groupKey),
+		Summary:    audit.Summary("magpie.balance.grant", ""),
+		Severity:   audit.SeverityInfo,
+		IP:         meta.IP,
+		UserAgent:  meta.UserAgent,
+		Meta:       targetMeta,
+	}); err != nil {
+		a.rollbackMagpieGrant(ctx, succeeded, rollbackClientFor)
+		return nil, internalError(a.logger, "persist magpie balance grant", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		a.rollbackMagpieGrant(ctx, succeeded, rollbackClientFor)
+		return nil, internalError(a.logger, "persist magpie balance grant", err)
 	}
 	out.Body.Succeeded = len(succeeded)
 	return out, nil
+}
+
+// rollbackMagpieGrant restores each already-applied gateway cost cap and key
+// off state after the DB transaction fails, so a later add-mode grant does not
+// compute from a stale local value and zero-balance keys are not left enabled.
+type magpieGrantApplied struct {
+	accountID     string
+	serviceID     string
+	magpieKeyID   string
+	previousCents int
+	previousOff   bool
+	cents         int
+}
+
+func (a *api) rollbackMagpieGrant(ctx context.Context, succeeded []magpieGrantApplied, clientFor func(string) (*magpie.Client, string)) {
+	undo := context.WithoutCancel(ctx)
+	for _, item := range succeeded {
+		client, clientMsg := clientFor(item.serviceID)
+		if client == nil {
+			a.logger.Warn("magpie balance rollback client unavailable", "error", clientMsg)
+			continue
+		}
+		if restoreErr := client.SetTotalCostLimit(undo, item.magpieKeyID, magpieCostDollarsFromCents(int32(item.previousCents))); restoreErr != nil {
+			a.logger.Warn("magpie balance rollback failed", "error", restoreErr)
+		}
+		if restoreErr := client.SetKeyOff(undo, item.magpieKeyID, item.previousOff); restoreErr != nil {
+			a.logger.Warn("magpie balance rollback key state failed", "error", restoreErr)
+		}
+	}
 }
 
 func stringPtrIf(value string) *string {

@@ -4,11 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -1180,5 +1182,268 @@ SELECT $1::uuid, s.id, 'mk-rollback', 'mk-rollback', 'sk-magpie-key-…abcd', '\
 				t.Errorf("gateway key after rollback = %+v, want on state restored", key)
 			}
 		}
+	}
+}
+
+// rawDo is a goroutine-safe request helper: it never calls testing methods.
+func rawDo(e *testEnv, method, path, body string, headers map[string]string) (httpResult, error) {
+	var reader io.Reader
+	if body != "" {
+		reader = strings.NewReader(body)
+	}
+	req, err := http.NewRequest(method, e.server.URL+path, reader)
+	if err != nil {
+		return httpResult{}, err
+	}
+	if body != "" {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
+	resp, err := e.client.Do(req)
+	if err != nil {
+		return httpResult{}, err
+	}
+	defer resp.Body.Close()
+	data, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return httpResult{}, err
+	}
+	return httpResult{status: resp.StatusCode, header: resp.Header, body: data}, nil
+}
+
+// holdMagpieBindingLock acquires the per-account binding advisory lock in its
+// own transaction, returning a release func. It proves the bind/grant/ensure
+// write paths truly serialize on the same key.
+func holdMagpieBindingLock(t *testing.T, pool *pgxpool.Pool, accountID string) func() {
+	t.Helper()
+	ctx := context.Background()
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatalf("begin lock transaction: %v", err)
+	}
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, "magpie-binding:"+accountID); err != nil {
+		t.Fatalf("acquire binding lock: %v", err)
+	}
+	released := false
+	release := func() {
+		if released {
+			return
+		}
+		released = true
+		_ = tx.Rollback(ctx)
+	}
+	t.Cleanup(release)
+	return release
+}
+
+// TestChatEnsureResolvesServiceUnderLock proves P1-1: the effective Magpie
+// service is re-resolved INSIDE the per-account binding lock, so a rebind that
+// lands while an ensure request is waiting for the lock can never make that
+// request migrate back onto the stale service.
+func TestChatEnsureResolvesServiceUnderLock(t *testing.T) {
+	pool := requireDatabase(t)
+	resetMagpieTables(t, pool)
+	resetChatConfig(t, pool)
+	suffix := randomSuffix(t)
+	env := magpieEnv(t, pool)
+	adminEnv := magpieEnv(t, pool)
+	chatAdminLogin(t, pool, adminEnv, suffix)
+
+	oldFake := newFakeMagpieAdmin(t)
+	oldBaseURL := "http://127.0.0.1:" + strings.Split(oldFake.server.URL, ":")[2]
+	oldID := magpieSeedService(t, adminEnv, adminEnv, "raceold", "旧实例", oldBaseURL, oldFake.webKey)
+	newFake := newFakeMagpieAdmin(t)
+	newBaseURL := "http://127.0.0.1:" + strings.Split(newFake.server.URL, ":")[2]
+	newID := magpieSeedService(t, adminEnv, adminEnv, "racenew", "新实例", newBaseURL, newFake.webKey)
+
+	putConfig := func(serviceID string) {
+		t.Helper()
+		if res := adminEnv.do(t, http.MethodPut, "/api/apps/chat/config", mustJSON(t, map[string]any{
+			"enabled": true, "magpieServiceId": serviceID, "model": "auto/deepseek-v4.1-flash",
+		}), nil); res.status != http.StatusOK {
+			t.Fatalf("save chat config bound to %s status = %d (body %s)", serviceID, res.status, res.body)
+		}
+	}
+	putConfig(oldID)
+
+	userID := seedAccount(t, pool, accountSeed{Username: "racerebind" + suffix, Password: "chat user password 123", Kind: "user"})
+	token := chatLoginForAccount(t, env, userID)
+	headers := map[string]string{"Authorization": "Bearer " + token}
+	if res := env.doAnon(t, http.MethodPost, "/api/chat/key/ensure", `{}`, headers); res.status != http.StatusOK {
+		t.Fatalf("initial ensure status = %d (body %s)", res.status, res.body)
+	}
+
+	// Hold the per-account lock; the ensure request below blocks acquiring it.
+	release := holdMagpieBindingLock(t, pool, userID)
+	type done struct {
+		res httpResult
+		err error
+	}
+	ch := make(chan done, 1)
+	go func() {
+		res, err := rawDo(env, http.MethodPost, "/api/chat/key/ensure", `{}`, headers)
+		ch <- done{res, err}
+	}()
+	// Give the request time to reach the lock wait (it must NOT finish early).
+	select {
+	case got := <-ch:
+		t.Fatalf("ensure completed while the binding lock was held: status=%d body=%s err=%v", got.res.status, got.res.body, got.err)
+	case <-time.After(250 * time.Millisecond):
+	}
+
+	// Rebind chat config to the new service while the ensure request is waiting.
+	putConfig(newID)
+	release()
+
+	got := <-ch
+	if got.err != nil {
+		t.Fatalf("ensure after lock release: %v", got.err)
+	}
+	if got.res.status != http.StatusOK {
+		t.Fatalf("ensure after lock release status=%d body=%s", got.res.status, got.res.body)
+	}
+	body := decode(t, got.res.body)
+	if body["baseUrl"] != newBaseURL || body["created"] != true {
+		t.Fatalf("ensure after concurrent rebind = %v, want new service %s and created true", body, newBaseURL)
+	}
+	if keys := oldFake.snapshot(); len(keys) != 0 {
+		t.Errorf("old service still holds keys after rebind: %+v", keys)
+	}
+	newKeys := newFake.snapshot()
+	if len(newKeys) != 1 {
+		t.Fatalf("new service keys=%+v, want 1", newKeys)
+	}
+	var storedService string
+	if err := pool.QueryRow(context.Background(),
+		`SELECT service_id::text FROM magpie_user_keys WHERE account_id = $1::uuid`, userID).Scan(&storedService); err != nil {
+		t.Fatalf("read stored service: %v", err)
+	}
+	if storedService != newID {
+		t.Errorf("stored service=%s want %s (migrated back to stale service?)", storedService, newID)
+	}
+}
+
+// TestMagpieAdminWritesShareBindingLock proves P1-2: updateMagpieBinding and
+// grantMagpieBalances serialize with /api/chat/key/ensure and rebind on the
+// per-account binding lock, and re-read the binding under the lock.
+func TestMagpieAdminWritesShareBindingLock(t *testing.T) {
+	pool := requireDatabase(t)
+	resetMagpieTables(t, pool)
+	resetChatConfig(t, pool)
+	suffix := randomSuffix(t)
+	env := magpieEnv(t, pool)
+	adminEnv := magpieEnv(t, pool)
+	chatAdminLogin(t, pool, adminEnv, suffix)
+
+	fakeA := newFakeMagpieAdmin(t)
+	baseA := "http://127.0.0.1:" + strings.Split(fakeA.server.URL, ":")[2]
+	serviceA := magpieSeedService(t, adminEnv, adminEnv, "locka", "A 实例", baseA, fakeA.webKey)
+	fakeB := newFakeMagpieAdmin(t)
+	baseB := "http://127.0.0.1:" + strings.Split(fakeB.server.URL, ":")[2]
+	serviceB := magpieSeedService(t, adminEnv, adminEnv, "lockb", "B 实例", baseB, fakeB.webKey)
+	_ = serviceA
+	_ = serviceB
+
+	if res := adminEnv.do(t, http.MethodPut, "/api/apps/chat/config", mustJSON(t, map[string]any{
+		"enabled": true, "magpieServiceId": serviceA, "model": "auto/deepseek-v4.1-flash",
+	}), nil); res.status != http.StatusOK {
+		t.Fatalf("seed chat config status=%d body=%s", res.status, res.body)
+	}
+	userID := seedAccount(t, pool, accountSeed{Username: "lockadmin" + suffix, Password: "chat user password 123", Kind: "user"})
+	token := chatLoginForAccount(t, env, userID)
+	headers := map[string]string{"Authorization": "Bearer " + token}
+	if res := env.doAnon(t, http.MethodPost, "/api/chat/key/ensure", `{}`, headers); res.status != http.StatusOK {
+		t.Fatalf("initial ensure status=%d body=%s", res.status, res.body)
+	}
+
+	// --- PUT /api/apps/magpie/bindings/{accountId} waits for the lock ---
+	release := holdMagpieBindingLock(t, pool, userID)
+	putCh := make(chan struct {
+		res httpResult
+		err error
+	}, 1)
+	go func() {
+		res, err := rawDo(adminEnv, http.MethodPut, "/api/apps/magpie/bindings/"+userID, `{"balanceCents":250}`, nil)
+		putCh <- struct {
+			res httpResult
+			err error
+		}{res, err}
+	}()
+	select {
+	case got := <-putCh:
+		t.Fatalf("binding update completed while lock held: status=%d body=%s err=%v", got.res.status, got.res.body, got.err)
+	case <-time.After(250 * time.Millisecond):
+	}
+	release()
+	gotPut := <-putCh
+	if gotPut.err != nil || gotPut.res.status != http.StatusOK {
+		t.Fatalf("binding update after lock release: err=%v status=%d body=%s", gotPut.err, gotPut.res.status, gotPut.res.body)
+	}
+
+	// --- grant waits for the lock and applies to the post-rebind key ---
+	// Simulate a rebind that lands while the grant request is blocked: point
+	// the stored binding at service B with a gateway key on B's fake, while
+	// service A still has the old key.
+	release = holdMagpieBindingLock(t, pool, userID)
+	grantCh := make(chan struct {
+		res httpResult
+		err error
+	}, 1)
+	go func() {
+		res, err := rawDo(adminEnv, http.MethodPost, "/api/apps/magpie/balances/grant", mustJSON(t, map[string]any{
+			"accountIds": []string{userID}, "amountCents": 700, "mode": "set",
+		}), nil)
+		grantCh <- struct {
+			res httpResult
+			err error
+		}{res, err}
+	}()
+	select {
+	case got := <-grantCh:
+		t.Fatalf("grant completed while lock held: status=%d body=%s err=%v", got.res.status, got.res.body, got.err)
+	case <-time.After(250 * time.Millisecond):
+	}
+	// Rebind the stored row to service B and create the B gateway key while the
+	// grant holds no lock yet (it is waiting).
+	fakeB.mu.Lock()
+	fakeB.nextID++
+	bKeyID := fmt.Sprintf("mk-%04d", fakeB.nextID)
+	fakeB.keys = append(fakeB.keys, fakeMagpieKey{ID: bKeyID, Name: "hive-lockadmin", Masked: "sk-magpie-key-…000001"})
+	fakeB.mu.Unlock()
+	if _, err := pool.Exec(context.Background(),
+		`UPDATE magpie_user_keys SET service_id = $1::uuid, magpie_key_id = $2 WHERE account_id = $3::uuid`,
+		serviceB, bKeyID, userID); err != nil {
+		t.Fatalf("simulate rebind row: %v", err)
+	}
+	release()
+	gotGrant := <-grantCh
+	if gotGrant.err != nil || gotGrant.res.status != http.StatusOK {
+		t.Fatalf("grant after lock release: err=%v status=%d body=%s", gotGrant.err, gotGrant.res.status, gotGrant.res.body)
+	}
+	// The cap must have landed on B's key (re-read under lock), not the old A key.
+	var newKey *fakeMagpieKey
+	for _, k := range fakeB.snapshot() {
+		if k.ID == bKeyID {
+			kk := k
+			newKey = &kk
+		}
+	}
+	if newKey == nil || newKey.Limit == nil || newKey.Limit.Cost != 7 || newKey.Off {
+		t.Fatalf("new-service key after grant = %+v, want $7.00 cap and on", newKey)
+	}
+	for _, k := range fakeA.snapshot() {
+		if k.Limit != nil && k.Limit.Cost == 7 {
+			t.Fatalf("grant modified the stale old-service key: %+v", k)
+		}
+	}
+	var storedBalance int
+	if err := pool.QueryRow(context.Background(),
+		`SELECT balance_cents FROM magpie_user_keys WHERE account_id = $1::uuid`, userID).Scan(&storedBalance); err != nil {
+		t.Fatalf("read stored balance: %v", err)
+	}
+	if storedBalance != 700 {
+		t.Errorf("stored balance = %d, want 700", storedBalance)
 	}
 }
