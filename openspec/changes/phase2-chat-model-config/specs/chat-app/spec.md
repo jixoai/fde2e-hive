@@ -57,6 +57,16 @@ normal 的 `model`/`models`、`groupOverrides`（仅 vip/svip）与 `systemPromp
 - THEN `models` 自动升级为 `[{id, displayName:id, thinkingEffort:null, maxContextTokens:null}]`，
   `groupOverrides` 为 `{}`，旧 `baseUrl` 字段忽略。
 
+#### Scenario: 禁用绑定服务被拒
+- GIVEN Chat 配置绑定了某 Magpie 服务
+- WHEN 管理员停用或删除该服务
+- THEN 返回 409，服务保持原状态。
+
+#### Scenario: 无可用服务时回退默认服务或失败
+- GIVEN 绑定服务不存在或停用，但存在默认启用服务
+- WHEN 解析 chat 网关
+- THEN 回退默认启用服务；两者都不可用时返回 503 `E_APP_NOT_CONFIGURED`。
+
 ### Requirement: 公共运行时配置匿名下发
 
 Hive SHALL 提供匿名 `GET /api/chat/public-config` 与 `OPTIONS` 预检，响应 MUST 带
