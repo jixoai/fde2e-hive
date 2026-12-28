@@ -36,9 +36,9 @@
   <p style="color:#5b6472;font-size:13px;letter-spacing:.08em;text-transform:uppercase">FDE2E Hive · 验收报告</p>
   <h1>Phase 2 · 双模式登录 / Passkey / Chat 运行时与模型配置</h1>
   <p class="lead">Hive 第二阶段：loginType 双模式登录、chat-web OIDC 兑换、WebAuthn/Passkey、Chat 运行时配置（模型选择器/绑定 Magpie 服务/零余额 off-key）与分组模型继承。</p>
-  <div class="meta"><span>日期 2026-12-28</span><span>分支 feat/phase2-auth</span><span>本地隔离库 + 虚拟认证器真实 E2E（生产截图合并部署后补）</span><span>OpenSpec phase2-chat-runtime-config / phase2-chat-model-config / phase2-hive-auth</span></div>
+  <div class="meta"><span>日期 2026-12-28</span><span>生产 tag go-202612282353 + Hive main 5f9ca72</span><span>migration 0033 已应用（schema version 33）</span><span>OpenSpec phase2-chat-runtime-config / phase2-chat-model-config / phase2-hive-auth（已归档）</span></div>
 
-  <div class="facts"><div class="fact"><b>3</b><span>OpenSpec change 归档</span></div><div class="fact"><b>17+</b><span>Go 包测试全绿</span></div><div class="fact"><b>714</b><span>Web vitest</span></div><div class="fact"><b>0</b><span>P0/P1 复核未清</span></div></div>
+  <div class="facts"><div class="fact"><b>3</b><span>OpenSpec change 归档</span></div><div class="fact"><b>34</b><span>Go 测试包全绿</span></div><div class="fact"><b>716</b><span>Web vitest</span></div><div class="fact"><b>0</b><span>P0/P1 复核未清</span></div></div>
 
   <h2>契约核对</h2>
   <div class="card">
@@ -53,7 +53,12 @@
 <tr><td>运行时配置</td><td><code>GET /api/chat/public-config /api/chat/config</code></td><td>showModelSelector/groupKey/models/模型配置对象</td><td><span class="pass">PASS</span></td></tr>
 <tr><td>分组继承</td><td><code>normal ← vip ← svip inherit/append/overwrite</code></td><td>append 按 id 整条替换并校验默认模型归属</td><td><span class="pass">PASS</span></td></tr>
 <tr><td>改绑服务迁移</td><td><code>POST /api/chat/key/ensure</code></td><td>旧服务绑定迁移到生效服务，审计 magpie.binding.rebind 无明文</td><td><span class="pass">PASS</span></td></tr>
-<tr><td>Passkey 登录按钮五态</td><td><code>/login Passkey 按钮</code></td><td>不支持禁用+原因 / 进行中禁用 / 服务端错误提示 / 成功登录 / 默认态，截图 12-14 + 09</td><td><span class="pass">PASS</span></td></tr></tbody>
+<tr><td>Passkey 登录按钮五态</td><td><code>/login Passkey 按钮</code></td><td>不支持禁用+原因 / 进行中禁用 / 服务端错误提示 / 成功登录 / 默认态，截图 12-14 + 09</td><td><span class="pass">PASS</span></td></tr>
+<tr><td>生产 migration 0033</td><td><code>hive_schema_migrations = 33；oidc_clients chat-web public/PKCE/disabled=f；webauthn 两张表</code></td><td>生产库实测</td><td><span class="pass">PASS</span></td></tr>
+<tr><td>生产 public-config</td><td><code>GET https://hive.fde2e.com/api/chat/public-config</code></td><td>enabled=true + baseUrl fde2e.aiweb.xin + showModelSelector + models 对象(Flash/high/128000) + groupKey normal；无共享 Key</td><td><span class="pass">PASS</span></td></tr>
+<tr><td>生产旧端点移除</td><td><code>POST /api/chat/auth/login → 404；POST /api/auth/login 无 loginType → 422；带 loginType → 401/200</code></td><td>生产实测</td><td><span class="pass">PASS</span></td></tr>
+<tr><td>生产 exchange/Passkey</td><td><code>POST /api/chat/auth/oidc/exchange 无效 token → 401；POST /api/auth/webauthn/login/begin → 200（RP=hive.fde2e.com）</code></td><td>生产实测</td><td><span class="pass">PASS</span></td></tr>
+<tr><td>生产基线同步</td><td><code>PUT chat.app_config（magpieServiceId 9b5aadf7-… + Flash/high/128000）；bindings 同步 gaubee(normal,$10,1000分) / hiveowner(normal,$0)</code></td><td>部署后脚本执行；审计 magpie.binding.update/balance.grant 已落库</td><td><span class="pass">PASS</span></td></tr></tbody>
     </table>
   </div>
 
@@ -86,9 +91,15 @@
   <figure><img src="shots/13-passkey-busy-1440.png" alt="Passkey 按钮进行中态：按钮禁用 + spinner" loading="lazy"/><figcaption>Passkey 按钮进行中态：按钮禁用 + spinner</figcaption></figure>
   <figure><img src="shots/14-passkey-error-1440.png" alt="Passkey 按钮失败态：服务端 503 可读错误" loading="lazy"/><figcaption>Passkey 按钮失败态：服务端 503 可读错误</figcaption></figure>
   <figure><img src="shots/15-passkey-delete-dialog-1440.png" alt="删除凭据二次确认 AlertDialog（取消/危险色删除）" loading="lazy"/><figcaption>删除凭据二次确认 AlertDialog（取消/危险色删除）</figcaption></figure>
+  <figure><img src="shots/prod-01-login-user-mode-1440.png" alt="生产 /login 默认用户登录 Tab（正式环境）" loading="lazy"/><figcaption>生产 /login 默认用户登录 Tab（正式环境）</figcaption></figure>
+  <figure><img src="shots/prod-02-login-enterprise-mode-1440.png" alt="生产 /login 企业账号登录 Tab" loading="lazy"/><figcaption>生产 /login 企业账号登录 Tab</figcaption></figure>
+  <figure><img src="shots/prod-03-login-mobile-390.png" alt="生产 /login 390 移动端" loading="lazy"/><figcaption>生产 /login 390 移动端</figcaption></figure>
+  <figure><img src="shots/prod-04-account-1440.png" alt="生产 /account：身份信息 + 能力；安全设置与通行密钥卡" loading="lazy"/><figcaption>生产 /account：身份信息 + 能力；安全设置与通行密钥卡</figcaption></figure>
+  <figure><img src="shots/prod-05-apps-chat-1440.png" alt="生产 /apps/chat：已启用、默认网关 FDE2E 默认、派生 baseUrl、models Flash/high/128000、groupOverrides 空对象" loading="lazy"/><figcaption>生产 /apps/chat：已启用、默认网关 FDE2E 默认、派生 baseUrl、models Flash/high/128000、groupOverrides 空对象</figcaption></figure>
+  <figure><img src="shots/prod-06-apps-magpie-1440.png" alt="生产 /apps/magpie 管理页" loading="lazy"/><figcaption>生产 /apps/magpie 管理页</figcaption></figure>
 
   <h2>结论与残留</h2>
-  <p class="note">本地隔离库 + 虚拟认证器真实 E2E 全通过；视觉复核复检 PASS（6 项 P1 全部修复；P2 亦修：错误只显示一处、helper 无孤字、toast 散尽后的干净删除弹窗截图），截图已重拍。生产部署后补生产截图。</p>
+  <p class="note">生产部署成功（go-202612282353，schema 33）：public-config 切到 models 对象 + showModelSelector + groupKey；旧 chat 密码登录 404；OIDC exchange 与 Passkey begin 在线；chat.app_config 基线已写入；gaubee/hiveowner 绑定状态已同步（off-key 按余额），余额不变。本地隔离库 + 虚拟认证器真实 E2E 全通过；视觉复核复检 PASS。</p>
   
 </main>
 </body>

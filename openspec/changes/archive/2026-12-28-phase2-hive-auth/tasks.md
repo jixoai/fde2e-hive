@@ -24,8 +24,8 @@
 ## C. 验证与交付
 
 - [x] C1 `go test ./...`（`TEST_DATABASE_URL=.../hive_go_dev_auth`）全绿；`pnpm --filter @fde2e-hive/web typecheck` + `test -- --run` 全绿
-- [ ] C2 分支合并（Lane auth-core + Lane webauthn → `feat/phase2-auth`）、push Hive origin/main（rebase/squash，禁 merge commit）、告知 Chat 主会话新 SHA
-- [ ] C3 部署准备：migration 0033、env（OIDC 已配置；新增可选 WEBAUTHN_*）、生产 chat 配置迁移到 `magpieServiceId` 并同步所有用户 Key off-key
+- [x] C2 分支合并（Lane auth-core + Lane webauthn → `feat/phase2-auth`）、push Hive origin/main（rebase/squash，禁 merge commit）、告知 Chat 主会话新 SHA（5f9ca72）
+- [x] C3 部署准备：migration 0033（生产已应用 schema 33）、env（OIDC 已配置；新增可选 WEBAUTHN_*，默认由 OIDC_ISSUER 派生）、生产 chat 配置迁移到 `magpieServiceId` 并同步所有用户 Key off-key（go-202612282353）
 
 ## 审查门禁（三轴独立子代理，P0/P1 清零才可勾完成）
 

@@ -3,9 +3,9 @@
   "lead": "Hive 第二阶段：loginType 双模式登录、chat-web OIDC 兑换、WebAuthn/Passkey、Chat 运行时配置（模型选择器/绑定 Magpie 服务/零余额 off-key）与分组模型继承。",
   "meta": [
     "日期 2026-12-28",
-    "分支 feat/phase2-auth",
-    "本地隔离库 + 虚拟认证器真实 E2E（生产截图合并部署后补）",
-    "OpenSpec phase2-chat-runtime-config / phase2-chat-model-config / phase2-hive-auth"
+    "生产 tag go-202612282353 + Hive main 5f9ca72",
+    "migration 0033 已应用（schema version 33）",
+    "OpenSpec phase2-chat-runtime-config / phase2-chat-model-config / phase2-hive-auth（已归档）"
   ],
   "highlights": [
     [
@@ -13,11 +13,11 @@
       "OpenSpec change 归档"
     ],
     [
-      "17+",
-      "Go 包测试全绿"
+      "34",
+      "Go 测试包全绿"
     ],
     [
-      "714",
+      "716",
       "Web vitest"
     ],
     [
@@ -84,6 +84,36 @@
       "Passkey 登录按钮五态",
       "/login Passkey 按钮",
       "不支持禁用+原因 / 进行中禁用 / 服务端错误提示 / 成功登录 / 默认态，截图 12-14 + 09",
+      "PASS"
+    ],
+    [
+      "生产 migration 0033",
+      "hive_schema_migrations = 33；oidc_clients chat-web public/PKCE/disabled=f；webauthn 两张表",
+      "生产库实测",
+      "PASS"
+    ],
+    [
+      "生产 public-config",
+      "GET https://hive.fde2e.com/api/chat/public-config",
+      "enabled=true + baseUrl fde2e.aiweb.xin + showModelSelector + models 对象(Flash/high/128000) + groupKey normal；无共享 Key",
+      "PASS"
+    ],
+    [
+      "生产旧端点移除",
+      "POST /api/chat/auth/login → 404；POST /api/auth/login 无 loginType → 422；带 loginType → 401/200",
+      "生产实测",
+      "PASS"
+    ],
+    [
+      "生产 exchange/Passkey",
+      "POST /api/chat/auth/oidc/exchange 无效 token → 401；POST /api/auth/webauthn/login/begin → 200（RP=hive.fde2e.com）",
+      "生产实测",
+      "PASS"
+    ],
+    [
+      "生产基线同步",
+      "PUT chat.app_config（magpieServiceId 9b5aadf7-… + Flash/high/128000）；bindings 同步 gaubee(normal,$10,1000分) / hiveowner(normal,$0)",
+      "部署后脚本执行；审计 magpie.binding.update/balance.grant 已落库",
       "PASS"
     ]
   ],
@@ -178,8 +208,32 @@
     [
       "15-passkey-delete-dialog-1440.png",
       "删除凭据二次确认 AlertDialog（取消/危险色删除）"
+    ],
+    [
+      "prod-01-login-user-mode-1440.png",
+      "生产 /login 默认用户登录 Tab（正式环境）"
+    ],
+    [
+      "prod-02-login-enterprise-mode-1440.png",
+      "生产 /login 企业账号登录 Tab"
+    ],
+    [
+      "prod-03-login-mobile-390.png",
+      "生产 /login 390 移动端"
+    ],
+    [
+      "prod-04-account-1440.png",
+      "生产 /account：身份信息 + 能力；安全设置与通行密钥卡"
+    ],
+    [
+      "prod-05-apps-chat-1440.png",
+      "生产 /apps/chat：已启用、默认网关 FDE2E 默认、派生 baseUrl、models Flash/high/128000、groupOverrides 空对象"
+    ],
+    [
+      "prod-06-apps-magpie-1440.png",
+      "生产 /apps/magpie 管理页"
     ]
   ],
-  "conclusion": "本地隔离库 + 虚拟认证器真实 E2E 全通过；视觉复核复检 PASS（6 项 P1 全部修复；P2 亦修：错误只显示一处、helper 无孤字、toast 散尽后的干净删除弹窗截图），截图已重拍。生产部署后补生产截图。",
+  "conclusion": "生产部署成功（go-202612282353，schema 33）：public-config 切到 models 对象 + showModelSelector + groupKey；旧 chat 密码登录 404；OIDC exchange 与 Passkey begin 在线；chat.app_config 基线已写入；gaubee/hiveowner 绑定状态已同步（off-key 按余额），余额不变。本地隔离库 + 虚拟认证器真实 E2E 全通过；视觉复核复检 PASS。",
   "residuals": []
 }
