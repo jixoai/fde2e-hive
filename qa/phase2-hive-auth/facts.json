@@ -3,7 +3,7 @@
   "lead": "Hive 第二阶段：loginType 双模式登录、chat-web OIDC 兑换、WebAuthn/Passkey、Chat 运行时配置（模型选择器/绑定 Magpie 服务/零余额 off-key）与分组模型继承。",
   "meta": [
     "日期 2026-12-28",
-    "生产 tag go-202612282353 + Hive main 5f9ca72",
+    "生产 tag go-202612290011 + Hive main a6adb7f（含 5f9ca72 全部功能 + 复核残余 P1 修正）",
     "migration 0033 已应用（schema version 33）",
     "OpenSpec phase2-chat-runtime-config / phase2-chat-model-config / phase2-hive-auth（已归档）"
   ],
@@ -115,6 +115,12 @@
       "PUT chat.app_config（magpieServiceId 9b5aadf7-… + Flash/high/128000）；bindings 同步 gaubee(normal,$10,1000分) / hiveowner(normal,$0)",
       "部署后脚本执行；审计 magpie.binding.update/balance.grant 已落库",
       "PASS"
+    ],
+    [
+      "复核残余 P1 清零",
+      "a6adb7f：WebAuthn signCount 失败先释放事务再写审计；分组并发下发锁内校验持久化并发与成员分组；binding/rebind/grant 回滚先释锁且有界超时",
+      "新增 MaxConns=4 小池回归与过期并发/移组回归测试；本地全量 go test、vitest 716/716、openspec strict 全绿",
+      "PASS"
     ]
   ],
   "commands": [
@@ -136,12 +142,12 @@
     [
       "Web 类型与测试",
       "pnpm --filter @fde2e-hive/web typecheck && test -- --run",
-      "72 files / 714 tests passed"
+      "72 files / 716 tests passed"
     ],
     [
       "OpenSpec 校验",
       "openspec validate <change> --strict",
-      "3 changes valid"
+      "3 changes valid；归档后 chat-app/accounts/email-identity/magpie-service/oidc-provider/webauthn strict 全绿"
     ]
   ],
   "images": [

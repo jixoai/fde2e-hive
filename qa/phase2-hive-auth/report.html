@@ -36,7 +36,7 @@
   <p style="color:#5b6472;font-size:13px;letter-spacing:.08em;text-transform:uppercase">FDE2E Hive · 验收报告</p>
   <h1>Phase 2 · 双模式登录 / Passkey / Chat 运行时与模型配置</h1>
   <p class="lead">Hive 第二阶段：loginType 双模式登录、chat-web OIDC 兑换、WebAuthn/Passkey、Chat 运行时配置（模型选择器/绑定 Magpie 服务/零余额 off-key）与分组模型继承。</p>
-  <div class="meta"><span>日期 2026-12-28</span><span>生产 tag go-202612282353 + Hive main 5f9ca72</span><span>migration 0033 已应用（schema version 33）</span><span>OpenSpec phase2-chat-runtime-config / phase2-chat-model-config / phase2-hive-auth（已归档）</span></div>
+  <div class="meta"><span>日期 2026-12-28</span><span>生产 tag go-202612290011 + Hive main a6adb7f（含 5f9ca72 全部功能 + 复核残余 P1 修正）</span><span>migration 0033 已应用（schema version 33）</span><span>OpenSpec phase2-chat-runtime-config / phase2-chat-model-config / phase2-hive-auth（已归档）</span></div>
 
   <div class="facts"><div class="fact"><b>3</b><span>OpenSpec change 归档</span></div><div class="fact"><b>34</b><span>Go 测试包全绿</span></div><div class="fact"><b>716</b><span>Web vitest</span></div><div class="fact"><b>0</b><span>P0/P1 复核未清</span></div></div>
 
@@ -58,7 +58,8 @@
 <tr><td>生产 public-config</td><td><code>GET https://hive.fde2e.com/api/chat/public-config</code></td><td>enabled=true + baseUrl fde2e.aiweb.xin + showModelSelector + models 对象(Flash/high/128000) + groupKey normal；无共享 Key</td><td><span class="pass">PASS</span></td></tr>
 <tr><td>生产旧端点移除</td><td><code>POST /api/chat/auth/login → 404；POST /api/auth/login 无 loginType → 422；带 loginType → 401/200</code></td><td>生产实测</td><td><span class="pass">PASS</span></td></tr>
 <tr><td>生产 exchange/Passkey</td><td><code>POST /api/chat/auth/oidc/exchange 无效 token → 401；POST /api/auth/webauthn/login/begin → 200（RP=hive.fde2e.com）</code></td><td>生产实测</td><td><span class="pass">PASS</span></td></tr>
-<tr><td>生产基线同步</td><td><code>PUT chat.app_config（magpieServiceId 9b5aadf7-… + Flash/high/128000）；bindings 同步 gaubee(normal,$10,1000分) / hiveowner(normal,$0)</code></td><td>部署后脚本执行；审计 magpie.binding.update/balance.grant 已落库</td><td><span class="pass">PASS</span></td></tr></tbody>
+<tr><td>生产基线同步</td><td><code>PUT chat.app_config（magpieServiceId 9b5aadf7-… + Flash/high/128000）；bindings 同步 gaubee(normal,$10,1000分) / hiveowner(normal,$0)</code></td><td>部署后脚本执行；审计 magpie.binding.update/balance.grant 已落库</td><td><span class="pass">PASS</span></td></tr>
+<tr><td>复核残余 P1 清零</td><td><code>a6adb7f：WebAuthn signCount 失败先释放事务再写审计；分组并发下发锁内校验持久化并发与成员分组；binding/rebind/grant 回滚先释锁且有界超时</code></td><td>新增 MaxConns=4 小池回归与过期并发/移组回归测试；本地全量 go test、vitest 716/716、openspec strict 全绿</td><td><span class="pass">PASS</span></td></tr></tbody>
     </table>
   </div>
 
@@ -69,8 +70,8 @@
       <tbody><tr><td>server 全量测试</td><td><code>TEST_DATABASE_URL=…/hive_go_dev_auth go test ./... -count=1</code></td><td>全部包 ok</td></tr>
 <tr><td>OpenAPI 契约</td><td><code>go run ./cmd/hive spec check</code></td><td>spec check: OK</td></tr>
 <tr><td>CLI 投影</td><td><code>cd cli &amp;&amp; go run . gen --check</code></td><td>gen check: OK</td></tr>
-<tr><td>Web 类型与测试</td><td><code>pnpm --filter @fde2e-hive/web typecheck &amp;&amp; test -- --run</code></td><td>72 files / 714 tests passed</td></tr>
-<tr><td>OpenSpec 校验</td><td><code>openspec validate &lt;change&gt; --strict</code></td><td>3 changes valid</td></tr></tbody>
+<tr><td>Web 类型与测试</td><td><code>pnpm --filter @fde2e-hive/web typecheck &amp;&amp; test -- --run</code></td><td>72 files / 716 tests passed</td></tr>
+<tr><td>OpenSpec 校验</td><td><code>openspec validate &lt;change&gt; --strict</code></td><td>3 changes valid；归档后 chat-app/accounts/email-identity/magpie-service/oidc-provider/webauthn strict 全绿</td></tr></tbody>
     </table>
   </div>
 
