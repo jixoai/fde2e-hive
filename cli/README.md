@@ -246,6 +246,10 @@ hive sms       templates list|get|create|update|approve|delete
 hive sms       send
 hive sms       messages list|get|sync
 hive sms       usage
+hive dive      profiles list|get|create|update|delete|copy
+hive dive      devices register|list|select-profile|heartbeat|sync|save-profile|offline
+hive contact   submit|list|set-status|export
+hive contact   subscriptions list|add|remove
 
 hive api <METHOD> <PATH>            （任意 API；-d/--data，支持 @file）
 hive completion bash|zsh|fish|powershell
