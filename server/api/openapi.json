@@ -7292,7 +7292,7 @@
             "type": "string"
           },
           "ttl": {
-            "description": "TTL 秒（600–86400，缺省 600）",
+            "description": "TTL 秒（显式提供须 600–86400；省略保持原记录值）",
             "format": "int64",
             "type": "integer"
           },

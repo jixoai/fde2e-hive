@@ -366,7 +366,7 @@ func TestDomainRecordsCreateUpdateDelete(t *testing.T) {
 		}
 	})
 
-	t.Run("ttl flag must be 600-86400", func(t *testing.T) {
+	t.Run("ttl flag must be 600–86400", func(t *testing.T) {
 		app, log := newCallLogApp(t, func(int, httpCall) (int, string) {
 			return http.StatusCreated, dnsRecordFixture
 		})
@@ -376,13 +376,13 @@ func TestDomainRecordsCreateUpdateDelete(t *testing.T) {
 			if code != 2 || log.count() != 0 {
 				t.Fatalf("create --ttl %s exit = %d requests = %d, want 2/0\nstderr=%s", ttl, code, log.count(), stderr)
 			}
-			mustContain(t, stderr, "600-86400", "ttl range message")
+			mustContain(t, stderr, "600–86400", "ttl range message")
 			code, _, stderr = runCLI(t, app, "", "domains", "records", "update", "rec-1",
 				"--rr", "www", "--type", "A", "--value", "1.2.3.4", "--ttl", ttl, "--yes")
 			if code != 2 || log.count() != 0 {
 				t.Fatalf("update --ttl %s exit = %d requests = %d, want 2/0\nstderr=%s", ttl, code, log.count(), stderr)
 			}
-			mustContain(t, stderr, "600-86400", "ttl range message")
+			mustContain(t, stderr, "600–86400", "ttl range message")
 		}
 		// Boundaries accepted.
 		for _, ttl := range []string{"600", "86400"} {
@@ -410,9 +410,9 @@ func TestDomainRecordsCreateUpdateDelete(t *testing.T) {
 			return http.StatusOK, dnsRecordFixture
 		})
 		_, stdout, stderr := runCLI(t, app, "", "domains", "records", "create", "--help")
-		mustContain(t, stdout+stderr, "600–86400", "create help ttl range")
+		mustContain(t, stdout+stderr, "TTL 秒（600–86400，默认 600）", "create help ttl range")
 		_, stdout, stderr = runCLI(t, app, "", "domains", "records", "update", "--help")
-		mustContain(t, stdout+stderr, "600–86400", "update help ttl range")
+		mustContain(t, stdout+stderr, "TTL 秒（显式提供须 600–86400；省略保持原记录值）", "update help ttl range")
 	})
 
 	t.Run("path segments are escaped", func(t *testing.T) {

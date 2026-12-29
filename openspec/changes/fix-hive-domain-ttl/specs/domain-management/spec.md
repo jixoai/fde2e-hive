@@ -19,7 +19,8 @@ UpdateDomainRecord、DeleteDomainRecord（更新/删除前经 DescribeDomainReco
 #### Scenario: 解析记录增改删
 - GIVEN 具有 `domains:write` 能力的账号
 - WHEN 新增（`rr/type/value` 必填，显式 ttl 须 600–86400）、更新或删除解析记录
-- THEN 上游调用成功后返回 `{record}` 或 `{ok:true}`；缺必填字段或 ttl 越界返回 400 `E_VALIDATION`；
+- THEN 上游调用成功后返回 `{record}` 或 `{ok:true}`；缺必填字段或 ttl 越界返回 400 `E_VALIDATION`
+  （显式 ttl 越界在本地校验阶段即拒绝，先于通道解析与任何上游调用）；
   更新省略 `ttl`/`priority`/`line` 时沿用原记录值而不重置为默认。
 
 #### Scenario: 上游错误固定文案

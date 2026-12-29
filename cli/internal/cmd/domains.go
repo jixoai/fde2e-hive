@@ -523,7 +523,7 @@ func newDomainsRecordsCreateCommand(a *App) *cobra.Command {
 				body["channelId"] = strings.TrimSpace(channelID)
 			}
 			if ttl < 600 || ttl > 86400 {
-				return newUsageError("--ttl 须在 600-86400 之间")
+				return newUsageError("--ttl 须在 600–86400 之间")
 			}
 			if priority < 0 {
 				return newUsageError("--priority 不能为负数")
@@ -588,7 +588,7 @@ func newDomainsRecordsUpdateCommand(a *App) *cobra.Command {
 			}
 			if flags.Changed("ttl") {
 				if ttl < 600 || ttl > 86400 {
-					return newUsageError("--ttl 须在 600-86400 之间")
+					return newUsageError("--ttl 须在 600–86400 之间")
 				}
 				body["ttl"] = ttl
 			}
@@ -628,7 +628,7 @@ func newDomainsRecordsUpdateCommand(a *App) *cobra.Command {
 	command.Flags().StringVar(&rr, "rr", "", "主机记录（必填）")
 	command.Flags().StringVar(&recordType, "type", "", "记录类型（必填）")
 	command.Flags().StringVar(&value, "value", "", "记录值（必填）")
-	command.Flags().IntVar(&ttl, "ttl", 600, "TTL 秒（600–86400，默认 600）")
+	command.Flags().IntVar(&ttl, "ttl", 600, "TTL 秒（显式提供须 600–86400；省略保持原记录值）")
 	command.Flags().IntVar(&priority, "priority", 0, "MX 优先级")
 	command.Flags().StringVar(&line, "line", "default", "解析线路")
 	addYesFlag(command, &yes)

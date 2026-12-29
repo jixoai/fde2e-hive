@@ -805,6 +805,43 @@ VALUES ($1, 'aliyun', $2::uuid, 'https://attacker.example.com/', 'active', 9999)
 	if !strings.Contains(string(noChannel.body), "没有可用的域名通道") {
 		t.Errorf("no channel body = %s", noChannel.body)
 	}
+	// Invalid explicit ttl is rejected locally before channel resolution / any
+	// upstream call: 400 even with no active channel (not 409) and no RPC.
+	fake.mu.Lock()
+	callsBeforeBadTTL := len(fake.calls)
+	fake.mu.Unlock()
+	for _, body := range []map[string]any{
+		{"rr": "api", "type": "A", "value": "5.6.7.8", "ttl": 599},
+		{"rr": "api", "type": "A", "value": "5.6.7.8", "ttl": 86401},
+	} {
+		badCreate := adminEnv.do(t, http.MethodPost, "/api/domains/alpha.example.com/records", mustJSON(t, body), nil)
+		badCreateBody := assertStatus(t, badCreate, http.StatusBadRequest)
+		assertErrorCode(t, badCreateBody, "E_VALIDATION")
+		if !strings.Contains(string(badCreate.body), "ttl 须在 600–86400 秒") {
+			t.Errorf("no-channel bad create ttl body = %s", badCreate.body)
+		}
+		badUpdate := adminEnv.do(t, http.MethodPut, "/api/domains/records/rec-1", mustJSON(t, body), nil)
+		badUpdateBody := assertStatus(t, badUpdate, http.StatusBadRequest)
+		assertErrorCode(t, badUpdateBody, "E_VALIDATION")
+		if !strings.Contains(string(badUpdate.body), "ttl 须在 600–86400 秒") {
+			t.Errorf("no-channel bad update ttl body = %s", badUpdate.body)
+		}
+	}
+	// Disabled explicit channel: invalid ttl is still 400 (not 409) and no RPC.
+	for _, body := range []map[string]any{
+		{"rr": "api", "type": "A", "value": "5.6.7.8", "ttl": 599, "channelId": defaultChannelID},
+	} {
+		badCreate := adminEnv.do(t, http.MethodPost, "/api/domains/alpha.example.com/records", mustJSON(t, body), nil)
+		assertErrorCode(t, assertStatus(t, badCreate, http.StatusBadRequest), "E_VALIDATION")
+		badUpdate := adminEnv.do(t, http.MethodPut, "/api/domains/records/rec-1", mustJSON(t, body), nil)
+		assertErrorCode(t, assertStatus(t, badUpdate, http.StatusBadRequest), "E_VALIDATION")
+	}
+	fake.mu.Lock()
+	callsAfterBadTTL := len(fake.calls)
+	fake.mu.Unlock()
+	if callsAfterBadTTL != callsBeforeBadTTL {
+		t.Errorf("invalid ttl reached upstream: calls %d -> %d", callsBeforeBadTTL, callsAfterBadTTL)
+	}
 	// Only a disabled channel remains → same no-active-channel 409 for default.
 	_ = defaultChannelID
 

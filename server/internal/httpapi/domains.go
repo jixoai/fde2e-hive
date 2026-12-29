@@ -359,7 +359,7 @@ type domainRecordUpdateInput struct {
 		RR        string `json:"rr" doc:"主机记录（必填）"`
 		Type      string `json:"type" doc:"记录类型（必填）"`
 		Value     string `json:"value" doc:"记录值（必填）"`
-		TTL       *int   `json:"ttl,omitempty" doc:"TTL 秒（600–86400，缺省 600）"`
+		TTL       *int   `json:"ttl,omitempty" doc:"TTL 秒（显式提供须 600–86400；省略保持原记录值）"`
 		Priority  *int   `json:"priority,omitempty" doc:"MX 优先级（缺省 0）"`
 		Line      string `json:"line,omitempty" doc:"解析线路（缺省 default）"`
 	}
@@ -1021,6 +1021,15 @@ func (a *api) domainRecordCreate(ctx context.Context, in *domainRecordCreateInpu
 	if validErr := domainRecordFieldsValid(body.RR, body.Type, body.Value); validErr != nil {
 		return nil, validErr
 	}
+	// Validate explicit ttl locally before channel/provider resolution or any
+	// upstream call: an invalid ttl must always be 400 regardless of channel state.
+	ttl := domainRecordDefaultTTL
+	if body.TTL != nil {
+		ttl = *body.TTL
+		if validErr := domainRecordTTLValid(ttl); validErr != nil {
+			return nil, validErr
+		}
+	}
 	channel, apiErr := a.resolveDomainChannel(ctx, body.ChannelID)
 	if apiErr != nil {
 		return nil, apiErr
@@ -1032,13 +1041,6 @@ func (a *api) domainRecordCreate(ctx context.Context, in *domainRecordCreateInpu
 	provider, newErr := dns.New(channel.Provider)
 	if newErr != nil {
 		return nil, domainsMapStoreError(a, "provider", newErr)
-	}
-	ttl := domainRecordDefaultTTL
-	if body.TTL != nil {
-		ttl = *body.TTL
-		if validErr := domainRecordTTLValid(ttl); validErr != nil {
-			return nil, validErr
-		}
 	}
 	priority := domainRecordDefaultPriority
 	if body.Priority != nil {
@@ -1087,6 +1089,13 @@ func (a *api) domainRecordUpdate(ctx context.Context, in *domainRecordUpdateInpu
 	if validErr := domainRecordFieldsValid(body.RR, body.Type, body.Value); validErr != nil {
 		return nil, validErr
 	}
+	// Validate explicit ttl locally before channel/provider resolution or the
+	// upstream GetRecord call: invalid ttl is 400 regardless of channel state.
+	if body.TTL != nil {
+		if validErr := domainRecordTTLValid(*body.TTL); validErr != nil {
+			return nil, validErr
+		}
+	}
 	channel, apiErr := a.resolveDomainChannel(ctx, body.ChannelID)
 	if apiErr != nil {
 		return nil, apiErr
@@ -1114,9 +1123,6 @@ func (a *api) domainRecordUpdate(ctx context.Context, in *domainRecordUpdateInpu
 	ttl := domainRecordDefaultTTL
 	if body.TTL != nil {
 		ttl = *body.TTL
-		if validErr := domainRecordTTLValid(ttl); validErr != nil {
-			return nil, validErr
-		}
 	} else if existing.TTL >= 1 {
 		// Omitted ttl keeps the existing record value (including legacy rows
 		// below 600: the provider decides and maps any rejection to fixed text).
