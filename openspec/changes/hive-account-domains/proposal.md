@@ -46,7 +46,8 @@ Hive 目前只有一套账号模型，直接把「企业内部员工」与「外
 - `tenant-accounts`: 子账号模型收敛为组织成员/席位，能力继承改为组织继承。
 - `console-ux`: 管理端与用户端双入口 IA、导航分组、企业管理与停止服务状态页、旧路径收敛。
 - `hive-cli`: 账号类命令收敛到 `hive accounts …` 模块化子命令、生成表与迁移。
-- `oidc-provider`: issuer 改为 accounts 域、client realm_scope 与会话边界。
+- `oidc-provider`: issuer 改为 accounts 域、client realm_scope 与会话边界；`chat-web` 客户端随 accounts issuer 迁移。
+- `oidc-admin-ui`: 管理端 OIDC 应用页展示/编辑 `realm_scope`，账户中心「已授权应用」归属 accounts 用户端。
 - `email-identity`: 取消邮箱密码跟随 Hive 密码，改为独立 app password；外部账号不绑定邮箱身份，找回走管理员重置；统一登录删除 loginType/kind 分支。
 - `mail-service`: 工作邮箱仅内部员工与 AI 员工账号；reconciler 不再为外部客户建邮箱；AI 员工邮箱改为账号型。
 - `chat-app`: Chat 接入外部客户，移除硬编码的 hive 改密路径提示，改为 accounts 域统一登录/改密。
