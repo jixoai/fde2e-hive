@@ -22697,14 +22697,13 @@
         "operationId": "chat-events-stream",
         "parameters": [
           {
-            "description": "从该 seq 之后补发（也可用 Last-Event-Id 请求头）",
+            "description": "从该 seq 之后补发（也可用 Last-Event-Id 请求头）；两者都缺省时只推实时事件",
             "explode": false,
             "in": "query",
             "name": "since",
             "schema": {
-              "description": "从该 seq 之后补发（也可用 Last-Event-Id 请求头）",
-              "format": "int64",
-              "type": "integer"
+              "description": "从该 seq 之后补发（也可用 Last-Event-Id 请求头）；两者都缺省时只推实时事件",
+              "type": "string"
             }
           },
           {
