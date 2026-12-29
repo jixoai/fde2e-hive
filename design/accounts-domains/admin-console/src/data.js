@@ -177,6 +177,18 @@
   HC.ORG_BY_ID = {};
   HC.ORGS.forEach(function (o) { HC.ORG_BY_ID[o.id] = o; });
 
+  /* ---------- 组织创建申请（external 用户提交 → Hive 管理员审核） ---------- */
+  HC.ORG_REQUESTS = [
+    { id: 'oreq_1', requesterId: 'acc_2006', name: '沈墨工作室', note: '个人设计业务，需要团队协作使用 Chat 与 TokenAPI', status: 'pending', createdAt: '2026-12-28 21:40' },
+    { id: 'oreq_2', requesterId: 'acc_2015', name: '野行摄影', note: '3 人摄影工作室', status: 'pending', createdAt: '2026-12-29 08:15' },
+    { id: 'oreq_3', requesterId: 'acc_2007', name: '何放工作室', note: '承接外部咨询项目', status: 'rejected', rejectReason: '名称与已有客户业务冲突，请补充用途后重新申请', reviewedBy: '陈屿', reviewedAt: '2026-12-26 10:20', createdAt: '2026-12-25 16:02' },
+    { id: 'oreq_4', requesterId: 'acc_2001', name: '远山设计', note: '设计团队协作', status: 'approved', orgId: 'org-ys', reviewedBy: '陈屿', reviewedAt: '2026-10-12 10:05', createdAt: '2026-10-12 09:30' },
+    { id: 'oreq_5', requesterId: 'acc_2004', name: '北岸酒店', note: '酒店内部协作', status: 'approved', orgId: 'org-ba', reviewedBy: '陈屿', reviewedAt: '2026-09-01 11:20', createdAt: '2026-09-01 09:10' },
+    { id: 'oreq_6', requesterId: 'acc_2002', name: '苏禾工作室', note: '暂不需要', status: 'withdrawn', createdAt: '2026-12-18 14:05' }
+  ];
+  HC.ORG_REQUEST_BY_ID = {};
+  HC.ORG_REQUESTS.forEach(function (r) { HC.ORG_REQUEST_BY_ID[r.id] = r; });
+
   /* ---------- 应用目录（分类、状态、默认模板、白名单、beta 名单） ---------- */
   HC.APPS = [
     { key: 'chat', name: 'Chat', category: '产品应用', icon: 'message-square', state: 'public_on', realmScope: 'both', route: '/apps/chat', defaultTemplate: '客户默认', whitelist: ['chat.basic'], desc: '团队对话与编程助手，支持 Accounts 统一登录。', subjects: [], stopRule: 'chat', stopImpact: ['立即吊销全部外部客户的 Chat 会话，正在进行的对话中断。', '拒绝新的外部登录换取会话；内部员工仍可管理与迭代使用。', '恢复公开后，外部客户需要重新登录并重新确认授权。'] },

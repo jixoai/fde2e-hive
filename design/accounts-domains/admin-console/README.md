@@ -18,7 +18,7 @@ hive.fde2e.com（内部管理端；登录经 nginx 302 → accounts.fde2e.com �
 ├─ 侧栏 6 分组（可折叠）
 │   ├─ 员工管理      员工列表 / 能力分配 / 邮箱管理 / 邀请注册
 │   ├─ 客户管理      客户列表（客户 / 联系线索两页签）、客户详情
-│   ├─ 企业管理      组织列表 / 组织详情（成员与席位 / 组织授权 / 组织邀请）
+│   ├─ 企业管理      组织列表 / 创建申请审核 / 组织详情（成员与席位 / 组织授权 / 组织邀请）
 │   ├─ 应用          应用目录（产品应用 / 集成服务 / 业务模块 / 接入应用 四分类；无顶级「集成服务」分组）
 │   ├─ 权限模板      全部模板 / 创建编辑 / 套用（差异预览）/ 批量 dry-run
 │   └─ 系统          系统设置 / 审计日志
@@ -27,7 +27,7 @@ hive.fde2e.com（内部管理端；登录经 nginx 302 → accounts.fde2e.com �
 
 - **只有 internal admin 可进入**：管理端页面均为全站视图；普通 internal 员工与 external 客户访问时呈现权限不足态并归位到 FDE2E 账号（accounts 用户端），而不是裸 403/白屏。
 - **无顶级「集成服务」分组**：Bugsink / Skills / Magpie / 模型管理属于应用目录里的「集成服务」分类；联系线索属于应用目录里的「业务模块」分类（其收件箱在 `/contact`）。
-- **canonical 路径**：`/users`、`/capabilities`、`/mailboxes`、`/invite-registrations`、`/customers`、`/orgs`（`/orgs/:id` 内 members / grants / invites 三页签）、`/apps`、`/permission-templates`（`new` / `:id/edit` / `:id/apply` / `:id/apply?dryRun=batch`）、`/settings`、`/audit`；旧 `/admin/*`、`/subaccounts` 按 console-ux spec 308 收敛。原型用演示栏与深链模拟页面切换。
+- **canonical 路径**：`/users`、`/capabilities`、`/mailboxes`、`/invite-registrations`、`/customers`、`/orgs`、`/orgs/creation-requests`（原型 `org-requests`：external 用户「申请创建组织」→ 管理员批准/拒绝；同一账号至多一条待审核，批准同事务建 org + owner 成员行 + 默认席位 5）、`/orgs/:id`（内 members / grants / invites 三页签）、`/apps`、`/permission-templates`（`new` / `:id/edit` / `:id/apply` / `:id/apply?dryRun=batch`）、`/settings`、`/audit`；旧 `/admin/*`、`/subaccounts` 按 console-ux spec 308 收敛。原型用演示栏与深链模拟页面切换。
 - **措辞**：界面统一「组织成员」「席位」，不出现「子账号」；枚举值经中文映射（internal/external → 内部/外部，human/agent → 人类/AI 员工，internal_only/beta/public_on/public_off → 内部可用/尝鲜名单/公开/停止服务）。
 
 ## 2. 页面清单与演示入口
@@ -44,7 +44,8 @@ hive.fde2e.com（内部管理端；登录经 nginx 302 → accounts.fde2e.com �
 | 5 | `customers` | 客户管理 | 客户列表（个人/企业、组织、应用、状态）；页签切到 `tab=leads` 为线索转客户列表 |
 | 6 | `customers&tab=leads` | 客户管理 | 线索转客户入口；已转线索显示「已转客户」与原客户，不重复开户 |
 | 7 | `customer-detail&id=acc_2001` | 客户管理 | 账号信息、所属组织与席位（只读）、应用授权、有效能力、客户操作（禁/解禁、套模板、分配能力） |
-| 8 | `orgs` | 企业管理 | 组织卡片：席位 progress、所有者、成员/邀请计数、状态；空/加载/错误覆盖 |
+| 8 | `orgs` | 企业管理 | 组织卡片：席位 progress、所有者、成员/邀请计数、状态；页头「创建申请审核（N）」+「创建组织（管理员直接创建，视为已审核，默认席位 5）」；空/加载/错误覆盖 |
+| 8b | `org-requests` | 企业管理 | 创建申请审核：页签 待审核/已通过/已拒绝/全部、指标、搜索、行内批准/拒绝、已通过可查看组织；聚合空态与筛选无结果态；`org-request-approve` / `org-request-reject` 弹层 |
 | 9 | `org-detail&id=org-ys` | 企业管理 | 成员与席位页签：指标（席位/成员/组织授权）、成员表（owner 锁定不可操作）、组织信息（调整席位上限/停用/恢复） |
 | 10 | `org-detail&id=org-ys&tab=grants` | 企业管理 | 组织能力（套用模板到组织/授予组织能力/移除）+ 组织应用授权（开通/回收） |
 | 11 | `org-detail&id=org-ys&tab=invites` | 企业管理 | 组织邀请（不预占席位）、待接受 badge、吊销 |
@@ -57,7 +58,7 @@ hive.fde2e.com（内部管理端；登录经 nginx 302 → accounts.fde2e.com �
 | 18 | `audit` | 系统 | 审计日志（操作者、动作、对象、细节） |
 | 19 | `states` | 设计证据 | 应用发布状态 × realm 矩阵、五态入口（点击即切换）、关键口径 |
 
-弹层（`dialog=` 或页面内点击）：`employee-create:human|agent`、`employee-role`、`employee-reset`→一次性初始密码、`employee-toggle`、`lead-convert`、`customer-toggle`、`org-create`、`org-role`、`org-owner-transfer`、`org-member-remove`、`org-invite-create`→一次性邀请码、`org-invite-revoke`、`org-seat-limit`、`org-suspend`、`org-apply-template`（组织套用差异预览）、`org-grant-cap`、`org-grant-remove`、`org-grant-app`、`org-app-revoke`、`app-state`（四态 radio + beta 名单维护 + 停止服务影响预览 + 确认勾选）、`quick-apply`、`template-delete`（被引用/种子 409 拦截）、`invite-create`、`invite-revoke`、`mailbox-reset`、`one-time-secret`。全部是单个原生 `<dialog>`（无嵌套模态）。
+弹层（`dialog=` 或页面内点击）：`employee-create:human|agent`、`employee-role`、`employee-reset`→一次性初始密码、`employee-toggle`、`lead-convert`、`customer-toggle`、`org-create`、`org-request-approve:oreq_1`（批准创建组织，默认席位 5，可调 1–100）、`org-request-reject:oreq_1`（拒绝原因必填）、`org-role`、`org-owner-transfer`、`org-member-remove`、`org-invite-create`→一次性邀请码、`org-invite-revoke`、`org-seat-limit`、`org-suspend`、`org-apply-template`（组织套用差异预览）、`org-grant-cap`、`org-grant-remove`、`org-grant-app`、`org-app-revoke`、`app-state`（四态 radio + beta 名单维护 + 停止服务影响预览 + 确认勾选）、`quick-apply`、`template-delete`（被引用/种子 409 拦截）、`invite-create`、`invite-revoke`、`mailbox-reset`、`one-time-secret`。全部是单个原生 `<dialog>`（无嵌套模态）。
 
 五态参数 `state=` 在每个数据页可用：`loading`（同形骨架）/`empty`（带主操作）/`error`（人话 + 重试 + 技术详情折叠）/`forbidden`（权限不足归位）/`success`（行内回执 + Toast）；`ui=success` 可直接展示回执条。
 
@@ -134,7 +135,9 @@ hive.fde2e.com（内部管理端；登录经 nginx 302 → accounts.fde2e.com �
   - 结果：**must-fix total = 0**（每页 1440 与 390 均为 0；含 light 主题、五态、主要对话框）；无 `consoleError`、`externalResource`、`horizontalOverflow`、`lowContrast`、`smallText`、`truncated`、`textCollision`、`reducedMotion`、`headingSkip`。
   - 仍存在的 **advisory**（非缺陷，按 check.md 为「看情况」）：`leftEdge`（多列/紧凑布局的起点对齐差异）、`loneItem`（3 列网格最后一行 1 张卡，属网格自然结果）、`noSectionNav`（长页面提示，管理端列表页不做页内 TOC 属有意）。这些不影响通过线。
 - **交互冒烟**（Playwright 真实点击/输入，0 console error）：员工搜索筛选；创建人类员工（dialog → 提交 → 成功回执 + 一次性初始密码对话框 → 列表新增）；行菜单 → 更改角色（AI 员工不可选 admin）；主题切换（dark→light）；⌘K 命令面板搜索「权限」→ Enter 跳转权限模板；套用模板预览 → 确认写入（成功回执）；能力分配勾选 → 保存（回执+Toast）；390 抽屉导航打开。
-- **截图证据**：`screens/` 共 38 张（1440/390、暗/亮、五态、对话框、差异预览），已目检主要代表性页面（员工列表 1440/390/亮、能力分配 390、创建员工人类/390 AI、角色、一次性初始密码、客户详情、组织列表/详情 1440+390/授权/邀请、组织模板差异对话框、应用目录 1440/390、应用停止服务对话框 1440、模板列表/编辑/套用 diff/套用 diff 预览 1440、dry-run、五态页、loading/empty/error/forbidden/success、设置、审计、命令面板、390 抽屉）。
+- **截图证据**：`screens/` 共 45 张（1440/390、暗/亮、五态、对话框、差异预览），已目检主要代表性页面（员工列表 1440/390/亮、能力分配 390、创建员工人类/390 AI、角色、一次性初始密码、客户详情、组织列表/详情 1440+390/授权/邀请、**创建申请审核 1440/390/未通过/批准弹层/拒绝弹层/亮色**、组织模板差异对话框、应用目录 1440/390、应用停止服务对话框 1440、模板列表/编辑/套用 diff/套用 diff 预览 1440、dry-run、五态页、loading/empty/error/forbidden/success、设置、审计、命令面板、390 抽屉）。
+- **创建申请交互冒烟**（Playwright 真实点击/输入，0 console error）：待审核 2 条 → 批准（默认席位 5）→ 组织创建、申请置已通过、待审核计数 1、OC.ORGS 4→5；拒绝（原因必填）→ 申请置已拒绝并记录原因；390 无横向溢出且转卡片列表；`?dialog=org-request-approve:oreq_1` 与 `:reject` 深链可用。
+- **设计审计（本版新页）**：`org-requests`、`org-requests&tab=all`、`orgs` 在 1440×900 与 390×844 下 `must-fix total = 0`；两弹层深链的 `textCollision` 为原型 `<dialog>` 覆盖底层页的审计已知假阳性（与既有 `employee-create` / `app-state` 等弹层同类，截图中无视觉重叠）。
 - **键盘/ARIA**：跳转链接（跳到 `#main`）、单一 `:focus-visible` 全局焦点环、原生 `<dialog>` showModal（Esc 关闭 + backdrop + Tab 陷阱）、菜单 `role=menu` 打开后聚焦首项、`aria-current="page"` 导航/页签 `aria-selected`、`aria-expanded`/`aria-haspopup`、表单 `aria-label`/`aria-describedby`/`aria-invalid`、Toast `role=status aria-live=polite`、进度条 `role=progressbar` 带上下限与标签、`html[lang="zh-CN"]`、无 emoji（全为内联单色 SVG）、无 `Sparkles` 图标、等宽只用于 slug/ID/key。
 - **自包含**：单文件 `console.html`（内联 CSS/JS/SVG），无外部请求、无 `type=module`、无 fetch/XHR、`file://` 直接打开；`<html data-zcode-design>`。
 - **UI 圣杯自查**：无 `.eyebrow`、无补零编号、可见文案无「 · 」分隔连词（页面内 0 处，仅演示栏数据标签用括号）、无 `page-desc`/`card-desc` 解释性副标题（保留的仅状态/一次性提醒/错误原因）、输入框单标签、每视图 1 个实心主按钮（列表页行内动作用 outline/菜单）、徽章只用于异常状态（已禁用/待处理/已过期/已吊销/已停用/跳过/不可套用）与发布状态强调（尝鲜/停止服务/内部可用），默认态用普通文本。
@@ -144,7 +147,7 @@ hive.fde2e.com（内部管理端；登录经 nginx 302 → accounts.fde2e.com �
 
 - **未在真实生产路由/真实 API 下验证**：原型数据与状态切换均为前端演示，不验证服务端 401/403/409/429/5xx 分型映射与真实 `lib/errors.ts::errorInfo()` 文案对齐。
 - **未做屏幕阅读器实机走查**（只做了 DOM/ARIA 属性与键盘脚本测试）；原生 `<dialog>` 焦点陷阱为原生能力 + 手写 Tab 补层。
-- **未逐张目检全部 38 张截图**：目检了代表性页面与弹层（约 20 张），其余为同一套壳层/令牌/五态逻辑的变体。
+- **未逐张目检全部 45 张截图**：目检了代表性页面与弹层（约 25 张），其余为同一套壳层/令牌/五态逻辑的变体。
 - **亮色只截了员工列表/组织列表/成功回执**，其余页面亮色由同一套 `.dark` 翻转令牌保证，未逐页截图。
 - **未测 768–1023 设备截图**（只按 CSS 断点与 1440/390 审计）；768 逻辑由 CSS 媒体查询保证。
 - **未覆盖 1024 宽度审计**（只跑了 1440 与 390，与同门 `accounts-portal` 口径一致）。
@@ -160,7 +163,7 @@ hive.fde2e.com（内部管理端；登录经 nginx 302 → accounts.fde2e.com �
 design/accounts-domains/admin-console/
 ├─ README.md                      本文件（IA / 页面清单 / 映射 / 五态与响应式 / 自证）
 ├─ console.html                   自包含可交互原型（file:// 打开；深链参数见 §2）
-├─ screens/                       38 张截图（1440/390、暗/亮、五态、弹层、差异预览）
+├─ screens/                       45 张截图（1440/390、暗/亮、五态、弹层、差异预览）
 └─ src/                           设计物源码（构建进 console.html）
    ├─ build.mjs                   组装脚本（node src/build.mjs → console.html）
    ├─ tokens.css                  solid-glass 令牌镜像（来自 apps/web）

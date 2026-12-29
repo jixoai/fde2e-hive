@@ -39,6 +39,7 @@ const demoBar = `<!-- 设计原型演示栏（演示数据；生产环境没有�
         </optgroup>
         <optgroup label="企业管理">
           <option value="orgs">组织列表</option>
+          <option value="org-requests">创建申请审核</option>
           <option value="org-detail">组织详情（成员与席位）</option>
         </optgroup>
         <optgroup label="应用">
@@ -90,6 +91,8 @@ const demoBar = `<!-- 设计原型演示栏（演示数据；生产环境没有�
           <option value="customer-toggle">禁用 / 解禁客户</option>
         </optgroup>
         <optgroup label="企业管理">
+          <option value="org-request-approve:oreq_1">批准创建组织申请</option>
+          <option value="org-request-reject:oreq_1">拒绝创建组织申请</option>
           <option value="org-role">更改组织角色</option>
           <option value="org-owner-transfer">转移所有者</option>
           <option value="org-member-remove">移出组织成员</option>

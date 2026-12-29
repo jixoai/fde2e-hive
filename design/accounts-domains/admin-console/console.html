@@ -1828,6 +1828,12 @@ dialog.sheet[open] { animation: sheet-in 0.18s ease-out; }
 .grant-main > svg, .grant-row .grant-main .ico { width: 16px; height: 16px; flex: none; color: var(--muted-foreground); }
 .app-icon svg { width: 18px; height: 18px; }
 
+/* 创建申请审核：行内双动作 */
+.org-request-actions { display: flex; align-items: center; gap: 6px; justify-content: flex-end; flex-wrap: nowrap; }
+.org-request-reason { font-size: 13px; line-height: 1.45; color: var(--muted-foreground); }
+td.org-request-cell { width: 168px; white-space: nowrap; }
+@media (max-width: 767px) { td.org-request-cell { width: auto; } }
+
 </style>
 </head>
 <body>
@@ -1854,6 +1860,7 @@ dialog.sheet[open] { animation: sheet-in 0.18s ease-out; }
         </optgroup>
         <optgroup label="企业管理">
           <option value="orgs">组织列表</option>
+          <option value="org-requests">创建申请审核</option>
           <option value="org-detail">组织详情（成员与席位）</option>
         </optgroup>
         <optgroup label="应用">
@@ -1905,6 +1912,8 @@ dialog.sheet[open] { animation: sheet-in 0.18s ease-out; }
           <option value="customer-toggle">禁用 / 解禁客户</option>
         </optgroup>
         <optgroup label="企业管理">
+          <option value="org-request-approve:oreq_1">批准创建组织申请</option>
+          <option value="org-request-reject:oreq_1">拒绝创建组织申请</option>
           <option value="org-role">更改组织角色</option>
           <option value="org-owner-transfer">转移所有者</option>
           <option value="org-member-remove">移出组织成员</option>
@@ -2232,6 +2241,18 @@ const ICON_PATHS = {
   HC.ORG_BY_ID = {};
   HC.ORGS.forEach(function (o) { HC.ORG_BY_ID[o.id] = o; });
 
+  /* ---------- 组织创建申请（external 用户提交 → Hive 管理员审核） ---------- */
+  HC.ORG_REQUESTS = [
+    { id: 'oreq_1', requesterId: 'acc_2006', name: '沈墨工作室', note: '个人设计业务，需要团队协作使用 Chat 与 TokenAPI', status: 'pending', createdAt: '2026-12-28 21:40' },
+    { id: 'oreq_2', requesterId: 'acc_2015', name: '野行摄影', note: '3 人摄影工作室', status: 'pending', createdAt: '2026-12-29 08:15' },
+    { id: 'oreq_3', requesterId: 'acc_2007', name: '何放工作室', note: '承接外部咨询项目', status: 'rejected', rejectReason: '名称与已有客户业务冲突，请补充用途后重新申请', reviewedBy: '陈屿', reviewedAt: '2026-12-26 10:20', createdAt: '2026-12-25 16:02' },
+    { id: 'oreq_4', requesterId: 'acc_2001', name: '远山设计', note: '设计团队协作', status: 'approved', orgId: 'org-ys', reviewedBy: '陈屿', reviewedAt: '2026-10-12 10:05', createdAt: '2026-10-12 09:30' },
+    { id: 'oreq_5', requesterId: 'acc_2004', name: '北岸酒店', note: '酒店内部协作', status: 'approved', orgId: 'org-ba', reviewedBy: '陈屿', reviewedAt: '2026-09-01 11:20', createdAt: '2026-09-01 09:10' },
+    { id: 'oreq_6', requesterId: 'acc_2002', name: '苏禾工作室', note: '暂不需要', status: 'withdrawn', createdAt: '2026-12-18 14:05' }
+  ];
+  HC.ORG_REQUEST_BY_ID = {};
+  HC.ORG_REQUESTS.forEach(function (r) { HC.ORG_REQUEST_BY_ID[r.id] = r; });
+
   /* ---------- 应用目录（分类、状态、默认模板、白名单、beta 名单） ---------- */
   HC.APPS = [
     { key: 'chat', name: 'Chat', category: '产品应用', icon: 'message-square', state: 'public_on', realmScope: 'both', route: '/apps/chat', defaultTemplate: '客户默认', whitelist: ['chat.basic'], desc: '团队对话与编程助手，支持 Accounts 统一登录。', subjects: [], stopRule: 'chat', stopImpact: ['立即吊销全部外部客户的 Chat 会话，正在进行的对话中断。', '拒绝新的外部登录换取会话；内部员工仍可管理与迭代使用。', '恢复公开后，外部客户需要重新登录并重新确认授权。'] },
@@ -2361,6 +2382,7 @@ const ICON_PATHS = {
       emp: { q: '', kind: '', role: '', status: '', page: 1 },
       cust: { q: '', status: '', page: 1 },
       custTab: 'personal',
+      orgReq: { q: '', status: 'pending' },
       tpl: { q: '', scope: '' },
       app: 'all'
     },
@@ -2391,6 +2413,7 @@ const ICON_PATHS = {
     customers: { group: '客户管理', title: '客户列表', active: 'customers' },
     'customer-detail': { group: '客户管理', title: '客户详情', active: 'customers' },
     orgs: { group: '企业管理', title: '组织列表', active: 'orgs' },
+    'org-requests': { group: '企业管理', title: '创建申请审核', active: 'org-requests' },
     'org-detail': { group: '企业管理', title: '组织详情', active: 'orgs' },
     apps: { group: '应用', title: '应用目录', active: 'apps' },
     'permission-templates': { group: '权限模板', title: '权限模板', active: 'permission-templates' },
@@ -2403,7 +2426,7 @@ const ICON_PATHS = {
   };
   HC.PAGE_LABELS = {
     users: '员工列表', capabilities: '能力分配', mailboxes: '邮箱管理', 'invite-registrations': '邀请注册',
-    customers: '客户列表', 'customer-detail': '客户详情', orgs: '组织列表', 'org-detail': '组织详情',
+    customers: '客户列表', 'customer-detail': '客户详情', orgs: '组织列表', 'org-requests': '创建申请审核', 'org-detail': '组织详情',
     apps: '应用目录', 'permission-templates': '权限模板', 'template-edit': '编辑模板',
     'template-apply': '套用模板', 'template-dry-run': '批量 dry-run', settings: '系统设置', audit: '审计日志', states: '五态与状态矩阵'
   };
@@ -2420,7 +2443,8 @@ const ICON_PATHS = {
       { page: 'customers', label: '客户列表', icon: 'user' }
     ] },
     { id: 'orgs', label: '企业管理', icon: 'building-2', items: [
-      { page: 'orgs', label: '组织列表', icon: 'building' }
+      { page: 'orgs', label: '组织列表', icon: 'building' },
+      { page: 'org-requests', label: '创建申请审核', icon: 'inbox' }
     ] },
     { id: 'apps', label: '应用', icon: 'layers', items: [
       { page: 'apps', label: '应用目录', icon: 'layout-grid' }
@@ -2439,6 +2463,7 @@ const ICON_PATHS = {
   HC.empById = function (id) { return HC.EMPLOYEES.filter(function (e) { return e.id === id; })[0]; };
   HC.custById = function (id) { return HC.CUSTOMERS.filter(function (c) { return c.id === id; })[0]; };
   HC.orgById = function (id) { return HC.ORGS.filter(function (o) { return o.id === id; })[0]; };
+  HC.orgRequestById = function (id) { return (HC.ORG_REQUESTS || []).filter(function (r) { return r.id === id; })[0]; };
   HC.orgMember = function (org, accountId) { return org.members.filter(function (m) { return m.accountId === accountId; })[0]; };
   HC.orgActiveSeats = function (org) {
     return org.members.filter(function (m) { return m.status === 'active'; }).length;
@@ -2671,6 +2696,7 @@ const ICON_PATHS = {
     }
     if (m.type === 'notif') {
       return '<div class="menu-label">通知</div>' +
+        mi('2 条组织创建申请待审核', { 'data-action': 'notif-open', 'data-page': 'org-requests' }, { icon: 'inbox' }) +
         mi('青禾餐饮加入 Dive 尝鲜名单', { 'data-action': 'notif-open', 'data-page': 'apps' }, { icon: 'layers' }) +
         mi('3 条线索待转客户', { 'data-action': 'notif-open', 'data-page': 'customers', 'data-tab': 'leads' }, { icon: 'inbox' }) +
         mi('1 条内部邀请待接受', { 'data-action': 'notif-open', 'data-page': 'invite-registrations' }, { icon: 'ticket' });
@@ -3345,8 +3371,10 @@ const ICON_PATHS = {
      ========================================================= */
   HC.pages.orgs = function () {
     const s = HC.state;
+    const pendingReqs = HC.ORG_REQUESTS.filter(function (r) { return r.status === 'pending'; }).length;
     const head = HC.pageHead('组织列表', null,
-      HC.primaryBtn('创建组织', { 'data-action': 'open-dialog', 'data-dialog': 'org-create' }, 'building-2'));
+      HC.outlineBtn('创建申请审核（' + pendingReqs + '）', { 'data-action': 'go', 'data-page': 'org-requests' }, 'inbox') +
+      ' ' + HC.primaryBtn('创建组织', { 'data-action': 'open-dialog', 'data-dialog': 'org-create' }, 'building-2'));
     const crumbs = HC.crumbs([{ label: '企业管理' }, { label: '组织列表' }]);
     if (s.uiState === 'loading') return crumbs + head + HC.skMetrics(3) + HC.skCards(3, 'org-grid');
     if (s.uiState === 'error') return crumbs + head + HC.errorBlock({ title: '组织列表加载失败', desc: '数据没有被修改，可以重试。', details: 'E_UPSTREAM_TIMEOUT · req_e02d77 · GET /api/admin/orgs' });
@@ -3382,6 +3410,100 @@ const ICON_PATHS = {
       '</article>';
     }).join('');
     return crumbs + head + metrics + '<div class="org-grid" data-glass="flat">' + cards + '</div>';
+  };
+
+  /* =========================================================
+     创建申请审核 /org-requests
+     ========================================================= */
+  HC.filteredOrgRequests = function () {
+    const f = HC.state.filters.orgReq;
+    let list = HC.ORG_REQUESTS.slice();
+    if (f.status && f.status !== 'all') list = list.filter(function (r) { return r.status === f.status; });
+    if (f.q) {
+      const q = f.q.toLowerCase();
+      list = list.filter(function (r) {
+        const who = HC.custById(r.requesterId);
+        return (r.name + ' ' + (r.note || '') + ' ' + (who ? who.name + ' ' + who.username : '')).toLowerCase().indexOf(q) >= 0;
+      });
+    }
+    return list;
+  };
+
+  HC.orgRequestStatus = function (st) {
+    if (st === 'pending') return HC.badge('待审核', 'warning');
+    if (st === 'rejected') return HC.badge('已拒绝', 'danger');
+    if (st === 'approved') return '<span class="cell-muted">已通过</span>';
+    return '<span class="cell-muted">已撤销</span>';
+  };
+
+  HC.pages['org-requests'] = function () {
+    const s = HC.state;
+    const f = s.filters.orgReq;
+    const crumbs = HC.crumbs([{ label: '企业管理', page: 'orgs' }, { label: '创建申请审核' }]);
+    const head = HC.pageHead('创建申请审核', null, null);
+    const all = HC.ORG_REQUESTS;
+    const counts = { pending: 0, approved: 0, rejected: 0, withdrawn: 0 };
+    all.forEach(function (r) { counts[r.status] = (counts[r.status] || 0) + 1; });
+    const tabsHTML = HC.tabs([
+      { key: 'pending', label: '待审核', count: counts.pending },
+      { key: 'approved', label: '已通过', count: counts.approved },
+      { key: 'rejected', label: '已拒绝', count: counts.rejected },
+      { key: 'all', label: '全部', count: all.length }
+    ], f.status || 'pending', 'orgreq-tab', '申请状态');
+    if (s.uiState === 'loading') return crumbs + head + tabsHTML + HC.skMetrics(3) + HC.skTable(5, 5);
+    if (s.uiState === 'error') return crumbs + head + tabsHTML + HC.errorBlock({ title: '创建申请加载失败', desc: '申请与组织数据没有被修改，可以重试。', details: 'E_UPSTREAM_TIMEOUT · req_c31f09 · GET /api/admin/org-creation-requests' });
+
+    const metrics = '<div class="metrics metrics-3">' +
+      '<div class="card metric"><span class="metric-label">待审核</span><span class="metric-num tnum">' + counts.pending + '</span><span class="metric-sub">同一账号至多一条待审核</span></div>' +
+      '<div class="card metric"><span class="metric-label">已通过</span><span class="metric-num tnum">' + counts.approved + '</span><span class="metric-sub">批准同事务创建组织</span></div>' +
+      '<div class="card metric"><span class="metric-label">已拒绝</span><span class="metric-num tnum">' + counts.rejected + '</span><span class="metric-sub">记录原因，可重新申请</span></div>' +
+      '</div>';
+
+    const filtered = HC.filteredOrgRequests();
+    const toolbar = '<div class="toolbar">' +
+      '<div class="search-box">' + HC.icon('search') + '<input id="orgReqSearch" type="search" placeholder="搜索组织名称、申请人或说明" aria-label="搜索创建申请" value="' + HC.esc(f.q) + '"></div>' +
+      '<span class="toolbar-spacer"></span>' + HC.iconBtn('refresh', '刷新列表', { 'data-action': 'reload' }) + '</div>';
+
+    if (s.uiState === 'empty' || all.length === 0) {
+      return crumbs + head + tabsHTML + '<div class="card">' + HC.stateBlock({
+        icon: 'inbox', tone: 'brand', title: '还没有组织创建申请',
+        actions: HC.outlineBtn('前往组织列表', { 'data-action': 'go', 'data-page': 'orgs' }, 'building-2')
+      }) + '</div>';
+    }
+    if (filtered.length === 0) {
+      return crumbs + head + tabsHTML + metrics + toolbar + '<div class="card">' + HC.stateBlock({
+        icon: 'search', tone: 'brand', title: '没有匹配的创建申请',
+        actions: HC.outlineBtn('清空筛选', { 'data-action': 'clear-orgreq-filters' }, 'list-filter')
+      }) + '</div>';
+    }
+
+    const rows = filtered.map(function (r) {
+      const who = HC.custById(r.requesterId);
+      const actions = r.status === 'pending'
+        ? '<div class="org-request-actions"><button type="button" class="btn btn-outline btn-sm" data-action="open-dialog" data-dialog="org-request-approve" data-id="' + r.id + '">' + HC.icon('check') + '批准</button><button type="button" class="btn btn-outline btn-sm" data-action="open-dialog" data-dialog="org-request-reject" data-id="' + r.id + '">' + HC.icon('x') + '拒绝</button></div>'
+        : (r.status === 'approved' && r.orgId ? '<button type="button" class="btn btn-outline btn-sm" data-action="go-org" data-id="' + r.orgId + '">' + HC.icon('arrow-right') + '查看组织</button>' : '<span class="cell-muted">' + HC.esc(r.reviewedBy || '—') + (r.reviewedAt ? ' ' + HC.esc(r.reviewedAt) : '') + '</span>');
+      return '<tr>' +
+        '<td>' + HC.who(who ? who.name : r.requesterId, who ? who.username : '', { icon: 'user-round' }) + '</td>' +
+        '<td><span class="cell-strong">' + HC.esc(r.name) + '</span>' + (r.note ? '<div class="cell-muted">' + HC.esc(r.note) + '</div>' : '') + (r.rejectReason ? '<div class="cell-muted">拒绝原因：' + HC.esc(r.rejectReason) + '</div>' : '') + '</td>' +
+        '<td>' + HC.orgRequestStatus(r.status) + '</td>' +
+        '<td class="hide-secondary"><span class="cell-muted">' + HC.esc(r.createdAt) + '</span></td>' +
+        '<td class="col-actions org-request-cell">' + actions + '</td></tr>';
+    }).join('');
+
+    const mobiles = filtered.map(function (r) {
+      const who = HC.custById(r.requesterId);
+      const actions = r.status === 'pending'
+        ? '<div class="m-actions">' + HC.outlineBtn('批准', { 'data-action': 'open-dialog', 'data-dialog': 'org-request-approve', 'data-id': r.id }, 'check') + HC.outlineBtn('拒绝', { 'data-action': 'open-dialog', 'data-dialog': 'org-request-reject', 'data-id': r.id }, 'x') + '</div>'
+        : (r.status === 'approved' && r.orgId ? '<div class="m-actions">' + HC.outlineBtn('查看组织', { 'data-action': 'go-org', 'data-id': r.orgId }, 'arrow-right') + '</div>' : '');
+      return '<div class="m-card"><div class="m-head"><span class="m-title">' + HC.esc(r.name) + '</span>' + HC.orgRequestStatus(r.status) + '</div>' +
+        '<div class="m-meta"><span class="m-meta-item">' + HC.esc(who ? who.name : r.requesterId) + (who ? '（' + HC.esc(who.username) + '）' : '') + '</span><span class="m-meta-item">' + HC.esc(r.createdAt) + '</span></div>' +
+        (r.note ? '<div class="m-meta"><span class="m-meta-item">' + HC.esc(r.note) + '</span></div>' : '') +
+        (r.rejectReason ? '<div class="m-meta"><span class="m-meta-item">拒绝原因：' + HC.esc(r.rejectReason) + '</span></div>' : '') +
+        actions + '</div>';
+    }).join('');
+
+    const table = '<div class="table-wrap desktop-table" data-glass="flat"><table><thead><tr><th scope="col">申请人</th><th scope="col">申请组织</th><th scope="col">状态</th><th scope="col" class="hide-secondary">提交时间</th><th scope="col" class="col-actions"><span class="sr-only">操作</span></th></tr></thead><tbody>' + rows + '</tbody></table></div>';
+    return crumbs + head + tabsHTML + metrics + toolbar + table + '<div class="mobile-list" aria-label="创建申请列表">' + mobiles + '</div>';
   };
 
   /* =========================================================
@@ -4135,9 +4257,42 @@ const ICON_PATHS = {
         '<div class="field"><label class="field-label" for="orgOwnerNew">所有者（外部账号）</label><span class="select-wrap"><select class="select" id="orgOwnerNew" name="owner" required>' + HC.CUSTOMERS.filter(function (c) { return c.status === 'active'; }).slice(0, 12).map(function (c) { return '<option value="' + c.id + '">' + esc(c.name) + '（' + esc(c.username) + '）</option>'; }).join('') + '</select>' + icon('chevron-down') + '</span></div>' +
         '<div class="field"><label class="field-label" for="orgSeatNew">席位上限</label><input class="input" id="orgSeatNew" name="seatLimit" type="number" min="1" max="100" value="5" required></div>' +
       '</div>' +
-      '<div class="alert">' + icon('info') + '<div class="alert-body"><div>创建组织会写入 org 与 owner 角色成员行，并为 owner 占用 1 个席位。</div></div></div>' +
+      '<div class="alert">' + icon('info') + '<div class="alert-body"><div>管理员直接创建视为已审核：写入 org 与 owner 角色成员行，为 owner 占用 1 个席位，默认席位上限 5。</div></div></div>' +
       foot('取消', '创建组织', 'building-2') + '</form>';
     return { title: '创建组织', desc: '', body: body };
+  };
+
+  /* ---------- 批准组织创建申请 ---------- */
+  D['org-request-approve'] = function (d) {
+    const r = HC.orgRequestById(d.id) || HC.ORG_REQUESTS[0];
+    const requester = HC.custById(r.requesterId);
+    const body = formOpen('org-request-approve') +
+      '<div class="dialog-subject-row"><div class="dialog-subject-main">' + icon('building-2') + '<span class="cell-strong">' + esc(r.name) + '</span><span class="cell-muted mono">' + esc(r.id) + '</span></div>' + (r.status === 'pending' ? HC.badge('待审核', 'warning') : '<span class="cell-muted">' + esc(({ approved: '已通过', rejected: '已拒绝', withdrawn: '已撤销' })[r.status] || r.status) + '</span>') + '</div>' +
+      '<dl class="def-list">' +
+        '<dt>申请人</dt><dd>' + esc(requester ? requester.name : r.requesterId) + ' <span class="mono">' + esc(requester ? requester.username : '') + '</span></dd>' +
+        '<dt>提交时间</dt><dd>' + esc(r.createdAt) + '</dd>' +
+        (r.note ? '<dt>用途说明</dt><dd>' + esc(r.note) + '</dd>' : '') +
+      '</dl>' +
+      '<div class="field"><label class="field-label" for="orgReqSeatLimit">成员席位上限</label><input class="input" id="orgReqSeatLimit" name="seatLimit" type="number" min="1" max="100" value="5" required></div>' +
+      '<div class="alert">' + icon('info') + '<div class="alert-body"><div>批准后同事务创建 active 组织：申请人为所有者并占 1 个席位，写入审计；申请置为已通过并关联该组织。</div></div></div>' +
+      foot('取消', '批准并创建组织', 'circle-check') + '</form>';
+    return { title: '批准创建组织申请', desc: '', body: body };
+  };
+
+  /* ---------- 拒绝组织创建申请 ---------- */
+  D['org-request-reject'] = function (d) {
+    const r = HC.orgRequestById(d.id) || HC.ORG_REQUESTS[0];
+    const requester = HC.custById(r.requesterId);
+    const body = formOpen('org-request-reject') +
+      '<div class="dialog-subject-row"><div class="dialog-subject-main">' + icon('building-2') + '<span class="cell-strong">' + esc(r.name) + '</span><span class="cell-muted mono">' + esc(r.id) + '</span></div>' + (r.status === 'pending' ? HC.badge('待审核', 'warning') : '') + '</div>' +
+      '<dl class="def-list">' +
+        '<dt>申请人</dt><dd>' + esc(requester ? requester.name : r.requesterId) + ' <span class="mono">' + esc(requester ? requester.username : '') + '</span></dd>' +
+        (r.note ? '<dt>用途说明</dt><dd>' + esc(r.note) + '</dd>' : '') +
+      '</dl>' +
+      '<div class="field"><label class="field-label" for="orgReqRejectReason">拒绝原因（申请人可见，写入审计）</label><textarea class="textarea" id="orgReqRejectReason" name="reason" rows="3" placeholder="例如：组织名称与已有组织冲突，请更换名称后重新申请" required></textarea></div>' +
+      '<div class="alert alert-danger" role="note">' + icon('triangle-alert') + '<div class="alert-body"><div>拒绝不会创建组织，申请人的账号保持个人客户；申请人会看到该原因并可重新提交申请。</div></div></div>' +
+      foot('取消', '拒绝申请', 'x', true) + '</form>';
+    return { title: '拒绝创建组织申请', desc: '', body: body };
   };
 
   /* ---------- 更改组织角色 ---------- */
@@ -4564,6 +4719,8 @@ const ICON_PATHS = {
       case 'emp-page': st.filters.emp.page = parseInt(el.getAttribute('data-page'), 10) || 1; HC.render(); return;
       case 'clear-emp-filters': st.filters.emp = { q: '', kind: '', role: '', status: '', page: 1 }; HC.render(); return;
       case 'cust-tab': st.filters.custTab = el.getAttribute('data-key'); st.filters.cust.page = 1; HC.render(); return;
+      case 'orgreq-tab': st.filters.orgReq.status = el.getAttribute('data-key') || 'pending'; HC.render(); return;
+      case 'clear-orgreq-filters': st.filters.orgReq = { q: '', status: 'all' }; HC.render(); return;
       case 'cust-page': st.filters.cust.page = parseInt(el.getAttribute('data-page'), 10) || 1; HC.render(); return;
       case 'clear-cust-filters': st.filters.cust = { q: '', status: '', page: 1 }; HC.render(); return;
       case 'org-tab': st.tab = el.getAttribute('data-key'); HC.render(); return;
@@ -4678,6 +4835,7 @@ const ICON_PATHS = {
     if (!t || !t.id) return;
     if (t.id === 'empSearch') { HC.state.filters.emp.q = t.value; HC.state.filters.emp.page = 1; softRenderKeepFocus(t); return; }
     if (t.id === 'custSearch') { HC.state.filters.cust.q = t.value; HC.state.filters.cust.page = 1; softRenderKeepFocus(t); return; }
+    if (t.id === 'orgReqSearch') { HC.state.filters.orgReq.q = t.value; softRenderKeepFocus(t); return; }
     if (t.id === 'tplSearch') { HC.state.filters.tpl.q = t.value; softRenderKeepFocus(t); return; }
     if (t.id === 'applySearch') { HC.state.apply.query = t.value; HC.state.apply.showAll = false; softRenderKeepFocus(t); return; }
     if (t.id === 'cmdInput') { HC.state.cmd.q = t.value; HC.state.cmd.index = 0; HC.renderCmd(); return; }
@@ -4712,6 +4870,7 @@ const ICON_PATHS = {
       if (type.indexOf('org-') === 0) d.org = 'org-ys';
       if (type === 'org-role' || type === 'org-owner-transfer' || type === 'org-member-remove') d.id = 'acc_2002';
       if (type === 'org-invite-revoke') d.id = 'inv_ys_1';
+      if (type === 'org-request-approve' || type === 'org-request-reject') d.id = parts[1] || 'oreq_1';
       if (type === 'app-state') {
         d.app = 'dive'; d.target = 'beta';
         if (parts[1] === 'apps-off') { d.app = 'chat'; d.target = 'public_off'; }
@@ -4855,6 +5014,44 @@ const ICON_PATHS = {
       HC.state.successMsg = '已创建组织「' + name + '」，owner 已占 1 个席位。';
       HC.state.uiState = 'success'; HC.state.orgId = id;
       HC.render(); HC.toast('success', '组织已创建');
+      return;
+    }
+    if (kind === 'org-request-approve') {
+      const r = HC.orgRequestById(d.id); if (!r) { HC.closeDialog(); return; }
+      if (r.status !== 'pending') { HC.closeDialog(); HC.toast('error', '该申请已处理，不能重复批准'); return; }
+      const seatLimit = Math.max(1, Math.min(100, parseInt(get('seatLimit'), 10) || 5));
+      const owner = HC.custById(r.requesterId);
+      const id = 'org_' + (HC.ORGS.length + 1);
+      const slugBase = r.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'org';
+      const org = {
+        id: id, name: r.name, slug: slugBase, status: 'active', ownerId: r.requesterId, seatLimit: seatLimit,
+        createdBy: HC.CURRENT_ADMIN.name, createdAt: '2026-12-29',
+        members: [{ accountId: r.requesterId, role: 'owner', status: 'active', joinedAt: '2026-12-29', expiresAt: null }],
+        invitations: [], orgCaps: [], apps: []
+      };
+      HC.ORGS.unshift(org); HC.ORG_BY_ID[id] = org;
+      if (owner && (owner.orgs || []).indexOf(id) < 0) (owner.orgs = owner.orgs || []).push(id);
+      r.status = 'approved'; r.orgId = id; r.reviewedBy = HC.CURRENT_ADMIN.name; r.reviewedAt = '2026-12-29 09:42';
+      HC.addAudit('org.creation_request.approve', '组织创建申请 ' + r.id + '（' + r.name + '）', '同事务创建组织 ' + id + '：owner=' + (owner ? owner.name : r.requesterId) + '，seatLimit=' + seatLimit + '，request → approved');
+      HC.closeDialog();
+      HC.state.successMsg = '已批准「' + r.name + '」：组织已创建，申请人为所有者并占用 1 个席位；审计已记录。';
+      HC.state.uiState = 'success';
+      HC.state.orgId = id;
+      HC.render(); HC.toast('success', '已批准并创建组织');
+      return;
+    }
+    if (kind === 'org-request-reject') {
+      const r = HC.orgRequestById(d.id); if (!r) { HC.closeDialog(); return; }
+      const reason = get('reason');
+      if (!reason) { HC.toast('error', '请填写拒绝原因'); return; }
+      if (r.status !== 'pending') { HC.closeDialog(); HC.toast('error', '该申请已处理'); return; }
+      r.status = 'rejected'; r.rejectReason = reason; r.reviewedBy = HC.CURRENT_ADMIN.name; r.reviewedAt = '2026-12-29 09:42';
+      const who = HC.custById(r.requesterId);
+      HC.addAudit('org.creation_request.reject', '组织创建申请 ' + r.id + '（' + r.name + '）', '拒绝原因：' + reason + '；请求人 ' + (who ? who.name : r.requesterId) + ' 可重新申请');
+      HC.closeDialog();
+      HC.state.successMsg = '已拒绝「' + r.name + '」的创建申请并记录原因；申请人可重新申请。';
+      HC.state.uiState = 'success';
+      HC.render(); HC.toast('success', '申请已拒绝');
       return;
     }
     if (kind === 'org-role') {
@@ -5230,6 +5427,7 @@ const ICON_PATHS = {
       if (type.indexOf('org-') === 0) d.org = parts[1] || 'org-ys';
       if (type === 'org-role' || type === 'org-owner-transfer' || type === 'org-member-remove') d.id = parts[2] || 'acc_2002';
       if (type === 'org-invite-revoke') d.id = parts[2] || 'inv_ys_1';
+      if (type === 'org-request-approve' || type === 'org-request-reject') d.id = parts[1] || 'oreq_1';
       if (type === 'org-apply-template') { d.tpl = 'tpl_enterprise_seat'; d.mode = 'replace'; }
       if (type === 'app-state') { d.app = parts[1] || 'dive'; d.target = parts[2] || 'beta'; }
       if (type === 'template-delete') d.id = parts[1] || 'tpl_customer_default';

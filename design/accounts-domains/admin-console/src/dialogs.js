@@ -107,9 +107,42 @@
         '<div class="field"><label class="field-label" for="orgOwnerNew">所有者（外部账号）</label><span class="select-wrap"><select class="select" id="orgOwnerNew" name="owner" required>' + HC.CUSTOMERS.filter(function (c) { return c.status === 'active'; }).slice(0, 12).map(function (c) { return '<option value="' + c.id + '">' + esc(c.name) + '（' + esc(c.username) + '）</option>'; }).join('') + '</select>' + icon('chevron-down') + '</span></div>' +
         '<div class="field"><label class="field-label" for="orgSeatNew">席位上限</label><input class="input" id="orgSeatNew" name="seatLimit" type="number" min="1" max="100" value="5" required></div>' +
       '</div>' +
-      '<div class="alert">' + icon('info') + '<div class="alert-body"><div>创建组织会写入 org 与 owner 角色成员行，并为 owner 占用 1 个席位。</div></div></div>' +
+      '<div class="alert">' + icon('info') + '<div class="alert-body"><div>管理员直接创建视为已审核：写入 org 与 owner 角色成员行，为 owner 占用 1 个席位，默认席位上限 5。</div></div></div>' +
       foot('取消', '创建组织', 'building-2') + '</form>';
     return { title: '创建组织', desc: '', body: body };
+  };
+
+  /* ---------- 批准组织创建申请 ---------- */
+  D['org-request-approve'] = function (d) {
+    const r = HC.orgRequestById(d.id) || HC.ORG_REQUESTS[0];
+    const requester = HC.custById(r.requesterId);
+    const body = formOpen('org-request-approve') +
+      '<div class="dialog-subject-row"><div class="dialog-subject-main">' + icon('building-2') + '<span class="cell-strong">' + esc(r.name) + '</span><span class="cell-muted mono">' + esc(r.id) + '</span></div>' + (r.status === 'pending' ? HC.badge('待审核', 'warning') : '<span class="cell-muted">' + esc(({ approved: '已通过', rejected: '已拒绝', withdrawn: '已撤销' })[r.status] || r.status) + '</span>') + '</div>' +
+      '<dl class="def-list">' +
+        '<dt>申请人</dt><dd>' + esc(requester ? requester.name : r.requesterId) + ' <span class="mono">' + esc(requester ? requester.username : '') + '</span></dd>' +
+        '<dt>提交时间</dt><dd>' + esc(r.createdAt) + '</dd>' +
+        (r.note ? '<dt>用途说明</dt><dd>' + esc(r.note) + '</dd>' : '') +
+      '</dl>' +
+      '<div class="field"><label class="field-label" for="orgReqSeatLimit">成员席位上限</label><input class="input" id="orgReqSeatLimit" name="seatLimit" type="number" min="1" max="100" value="5" required></div>' +
+      '<div class="alert">' + icon('info') + '<div class="alert-body"><div>批准后同事务创建 active 组织：申请人为所有者并占 1 个席位，写入审计；申请置为已通过并关联该组织。</div></div></div>' +
+      foot('取消', '批准并创建组织', 'circle-check') + '</form>';
+    return { title: '批准创建组织申请', desc: '', body: body };
+  };
+
+  /* ---------- 拒绝组织创建申请 ---------- */
+  D['org-request-reject'] = function (d) {
+    const r = HC.orgRequestById(d.id) || HC.ORG_REQUESTS[0];
+    const requester = HC.custById(r.requesterId);
+    const body = formOpen('org-request-reject') +
+      '<div class="dialog-subject-row"><div class="dialog-subject-main">' + icon('building-2') + '<span class="cell-strong">' + esc(r.name) + '</span><span class="cell-muted mono">' + esc(r.id) + '</span></div>' + (r.status === 'pending' ? HC.badge('待审核', 'warning') : '') + '</div>' +
+      '<dl class="def-list">' +
+        '<dt>申请人</dt><dd>' + esc(requester ? requester.name : r.requesterId) + ' <span class="mono">' + esc(requester ? requester.username : '') + '</span></dd>' +
+        (r.note ? '<dt>用途说明</dt><dd>' + esc(r.note) + '</dd>' : '') +
+      '</dl>' +
+      '<div class="field"><label class="field-label" for="orgReqRejectReason">拒绝原因（申请人可见，写入审计）</label><textarea class="textarea" id="orgReqRejectReason" name="reason" rows="3" placeholder="例如：组织名称与已有组织冲突，请更换名称后重新申请" required></textarea></div>' +
+      '<div class="alert alert-danger" role="note">' + icon('triangle-alert') + '<div class="alert-body"><div>拒绝不会创建组织，申请人的账号保持个人客户；申请人会看到该原因并可重新提交申请。</div></div></div>' +
+      foot('取消', '拒绝申请', 'x', true) + '</form>';
+    return { title: '拒绝创建组织申请', desc: '', body: body };
   };
 
   /* ---------- 更改组织角色 ---------- */

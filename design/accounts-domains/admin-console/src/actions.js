@@ -127,6 +127,8 @@
       case 'emp-page': st.filters.emp.page = parseInt(el.getAttribute('data-page'), 10) || 1; HC.render(); return;
       case 'clear-emp-filters': st.filters.emp = { q: '', kind: '', role: '', status: '', page: 1 }; HC.render(); return;
       case 'cust-tab': st.filters.custTab = el.getAttribute('data-key'); st.filters.cust.page = 1; HC.render(); return;
+      case 'orgreq-tab': st.filters.orgReq.status = el.getAttribute('data-key') || 'pending'; HC.render(); return;
+      case 'clear-orgreq-filters': st.filters.orgReq = { q: '', status: 'all' }; HC.render(); return;
       case 'cust-page': st.filters.cust.page = parseInt(el.getAttribute('data-page'), 10) || 1; HC.render(); return;
       case 'clear-cust-filters': st.filters.cust = { q: '', status: '', page: 1 }; HC.render(); return;
       case 'org-tab': st.tab = el.getAttribute('data-key'); HC.render(); return;
@@ -241,6 +243,7 @@
     if (!t || !t.id) return;
     if (t.id === 'empSearch') { HC.state.filters.emp.q = t.value; HC.state.filters.emp.page = 1; softRenderKeepFocus(t); return; }
     if (t.id === 'custSearch') { HC.state.filters.cust.q = t.value; HC.state.filters.cust.page = 1; softRenderKeepFocus(t); return; }
+    if (t.id === 'orgReqSearch') { HC.state.filters.orgReq.q = t.value; softRenderKeepFocus(t); return; }
     if (t.id === 'tplSearch') { HC.state.filters.tpl.q = t.value; softRenderKeepFocus(t); return; }
     if (t.id === 'applySearch') { HC.state.apply.query = t.value; HC.state.apply.showAll = false; softRenderKeepFocus(t); return; }
     if (t.id === 'cmdInput') { HC.state.cmd.q = t.value; HC.state.cmd.index = 0; HC.renderCmd(); return; }
@@ -275,6 +278,7 @@
       if (type.indexOf('org-') === 0) d.org = 'org-ys';
       if (type === 'org-role' || type === 'org-owner-transfer' || type === 'org-member-remove') d.id = 'acc_2002';
       if (type === 'org-invite-revoke') d.id = 'inv_ys_1';
+      if (type === 'org-request-approve' || type === 'org-request-reject') d.id = parts[1] || 'oreq_1';
       if (type === 'app-state') {
         d.app = 'dive'; d.target = 'beta';
         if (parts[1] === 'apps-off') { d.app = 'chat'; d.target = 'public_off'; }
@@ -418,6 +422,44 @@
       HC.state.successMsg = '已创建组织「' + name + '」，owner 已占 1 个席位。';
       HC.state.uiState = 'success'; HC.state.orgId = id;
       HC.render(); HC.toast('success', '组织已创建');
+      return;
+    }
+    if (kind === 'org-request-approve') {
+      const r = HC.orgRequestById(d.id); if (!r) { HC.closeDialog(); return; }
+      if (r.status !== 'pending') { HC.closeDialog(); HC.toast('error', '该申请已处理，不能重复批准'); return; }
+      const seatLimit = Math.max(1, Math.min(100, parseInt(get('seatLimit'), 10) || 5));
+      const owner = HC.custById(r.requesterId);
+      const id = 'org_' + (HC.ORGS.length + 1);
+      const slugBase = r.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'org';
+      const org = {
+        id: id, name: r.name, slug: slugBase, status: 'active', ownerId: r.requesterId, seatLimit: seatLimit,
+        createdBy: HC.CURRENT_ADMIN.name, createdAt: '2026-12-29',
+        members: [{ accountId: r.requesterId, role: 'owner', status: 'active', joinedAt: '2026-12-29', expiresAt: null }],
+        invitations: [], orgCaps: [], apps: []
+      };
+      HC.ORGS.unshift(org); HC.ORG_BY_ID[id] = org;
+      if (owner && (owner.orgs || []).indexOf(id) < 0) (owner.orgs = owner.orgs || []).push(id);
+      r.status = 'approved'; r.orgId = id; r.reviewedBy = HC.CURRENT_ADMIN.name; r.reviewedAt = '2026-12-29 09:42';
+      HC.addAudit('org.creation_request.approve', '组织创建申请 ' + r.id + '（' + r.name + '）', '同事务创建组织 ' + id + '：owner=' + (owner ? owner.name : r.requesterId) + '，seatLimit=' + seatLimit + '，request → approved');
+      HC.closeDialog();
+      HC.state.successMsg = '已批准「' + r.name + '」：组织已创建，申请人为所有者并占用 1 个席位；审计已记录。';
+      HC.state.uiState = 'success';
+      HC.state.orgId = id;
+      HC.render(); HC.toast('success', '已批准并创建组织');
+      return;
+    }
+    if (kind === 'org-request-reject') {
+      const r = HC.orgRequestById(d.id); if (!r) { HC.closeDialog(); return; }
+      const reason = get('reason');
+      if (!reason) { HC.toast('error', '请填写拒绝原因'); return; }
+      if (r.status !== 'pending') { HC.closeDialog(); HC.toast('error', '该申请已处理'); return; }
+      r.status = 'rejected'; r.rejectReason = reason; r.reviewedBy = HC.CURRENT_ADMIN.name; r.reviewedAt = '2026-12-29 09:42';
+      const who = HC.custById(r.requesterId);
+      HC.addAudit('org.creation_request.reject', '组织创建申请 ' + r.id + '（' + r.name + '）', '拒绝原因：' + reason + '；请求人 ' + (who ? who.name : r.requesterId) + ' 可重新申请');
+      HC.closeDialog();
+      HC.state.successMsg = '已拒绝「' + r.name + '」的创建申请并记录原因；申请人可重新申请。';
+      HC.state.uiState = 'success';
+      HC.render(); HC.toast('success', '申请已拒绝');
       return;
     }
     if (kind === 'org-role') {

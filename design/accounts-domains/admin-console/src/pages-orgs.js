@@ -8,8 +8,10 @@
      ========================================================= */
   HC.pages.orgs = function () {
     const s = HC.state;
+    const pendingReqs = HC.ORG_REQUESTS.filter(function (r) { return r.status === 'pending'; }).length;
     const head = HC.pageHead('组织列表', null,
-      HC.primaryBtn('创建组织', { 'data-action': 'open-dialog', 'data-dialog': 'org-create' }, 'building-2'));
+      HC.outlineBtn('创建申请审核（' + pendingReqs + '）', { 'data-action': 'go', 'data-page': 'org-requests' }, 'inbox') +
+      ' ' + HC.primaryBtn('创建组织', { 'data-action': 'open-dialog', 'data-dialog': 'org-create' }, 'building-2'));
     const crumbs = HC.crumbs([{ label: '企业管理' }, { label: '组织列表' }]);
     if (s.uiState === 'loading') return crumbs + head + HC.skMetrics(3) + HC.skCards(3, 'org-grid');
     if (s.uiState === 'error') return crumbs + head + HC.errorBlock({ title: '组织列表加载失败', desc: '数据没有被修改，可以重试。', details: 'E_UPSTREAM_TIMEOUT · req_e02d77 · GET /api/admin/orgs' });
@@ -45,6 +47,100 @@
       '</article>';
     }).join('');
     return crumbs + head + metrics + '<div class="org-grid" data-glass="flat">' + cards + '</div>';
+  };
+
+  /* =========================================================
+     创建申请审核 /org-requests
+     ========================================================= */
+  HC.filteredOrgRequests = function () {
+    const f = HC.state.filters.orgReq;
+    let list = HC.ORG_REQUESTS.slice();
+    if (f.status && f.status !== 'all') list = list.filter(function (r) { return r.status === f.status; });
+    if (f.q) {
+      const q = f.q.toLowerCase();
+      list = list.filter(function (r) {
+        const who = HC.custById(r.requesterId);
+        return (r.name + ' ' + (r.note || '') + ' ' + (who ? who.name + ' ' + who.username : '')).toLowerCase().indexOf(q) >= 0;
+      });
+    }
+    return list;
+  };
+
+  HC.orgRequestStatus = function (st) {
+    if (st === 'pending') return HC.badge('待审核', 'warning');
+    if (st === 'rejected') return HC.badge('已拒绝', 'danger');
+    if (st === 'approved') return '<span class="cell-muted">已通过</span>';
+    return '<span class="cell-muted">已撤销</span>';
+  };
+
+  HC.pages['org-requests'] = function () {
+    const s = HC.state;
+    const f = s.filters.orgReq;
+    const crumbs = HC.crumbs([{ label: '企业管理', page: 'orgs' }, { label: '创建申请审核' }]);
+    const head = HC.pageHead('创建申请审核', null, null);
+    const all = HC.ORG_REQUESTS;
+    const counts = { pending: 0, approved: 0, rejected: 0, withdrawn: 0 };
+    all.forEach(function (r) { counts[r.status] = (counts[r.status] || 0) + 1; });
+    const tabsHTML = HC.tabs([
+      { key: 'pending', label: '待审核', count: counts.pending },
+      { key: 'approved', label: '已通过', count: counts.approved },
+      { key: 'rejected', label: '已拒绝', count: counts.rejected },
+      { key: 'all', label: '全部', count: all.length }
+    ], f.status || 'pending', 'orgreq-tab', '申请状态');
+    if (s.uiState === 'loading') return crumbs + head + tabsHTML + HC.skMetrics(3) + HC.skTable(5, 5);
+    if (s.uiState === 'error') return crumbs + head + tabsHTML + HC.errorBlock({ title: '创建申请加载失败', desc: '申请与组织数据没有被修改，可以重试。', details: 'E_UPSTREAM_TIMEOUT · req_c31f09 · GET /api/admin/org-creation-requests' });
+
+    const metrics = '<div class="metrics metrics-3">' +
+      '<div class="card metric"><span class="metric-label">待审核</span><span class="metric-num tnum">' + counts.pending + '</span><span class="metric-sub">同一账号至多一条待审核</span></div>' +
+      '<div class="card metric"><span class="metric-label">已通过</span><span class="metric-num tnum">' + counts.approved + '</span><span class="metric-sub">批准同事务创建组织</span></div>' +
+      '<div class="card metric"><span class="metric-label">已拒绝</span><span class="metric-num tnum">' + counts.rejected + '</span><span class="metric-sub">记录原因，可重新申请</span></div>' +
+      '</div>';
+
+    const filtered = HC.filteredOrgRequests();
+    const toolbar = '<div class="toolbar">' +
+      '<div class="search-box">' + HC.icon('search') + '<input id="orgReqSearch" type="search" placeholder="搜索组织名称、申请人或说明" aria-label="搜索创建申请" value="' + HC.esc(f.q) + '"></div>' +
+      '<span class="toolbar-spacer"></span>' + HC.iconBtn('refresh', '刷新列表', { 'data-action': 'reload' }) + '</div>';
+
+    if (s.uiState === 'empty' || all.length === 0) {
+      return crumbs + head + tabsHTML + '<div class="card">' + HC.stateBlock({
+        icon: 'inbox', tone: 'brand', title: '还没有组织创建申请',
+        actions: HC.outlineBtn('前往组织列表', { 'data-action': 'go', 'data-page': 'orgs' }, 'building-2')
+      }) + '</div>';
+    }
+    if (filtered.length === 0) {
+      return crumbs + head + tabsHTML + metrics + toolbar + '<div class="card">' + HC.stateBlock({
+        icon: 'search', tone: 'brand', title: '没有匹配的创建申请',
+        actions: HC.outlineBtn('清空筛选', { 'data-action': 'clear-orgreq-filters' }, 'list-filter')
+      }) + '</div>';
+    }
+
+    const rows = filtered.map(function (r) {
+      const who = HC.custById(r.requesterId);
+      const actions = r.status === 'pending'
+        ? '<div class="org-request-actions"><button type="button" class="btn btn-outline btn-sm" data-action="open-dialog" data-dialog="org-request-approve" data-id="' + r.id + '">' + HC.icon('check') + '批准</button><button type="button" class="btn btn-outline btn-sm" data-action="open-dialog" data-dialog="org-request-reject" data-id="' + r.id + '">' + HC.icon('x') + '拒绝</button></div>'
+        : (r.status === 'approved' && r.orgId ? '<button type="button" class="btn btn-outline btn-sm" data-action="go-org" data-id="' + r.orgId + '">' + HC.icon('arrow-right') + '查看组织</button>' : '<span class="cell-muted">' + HC.esc(r.reviewedBy || '—') + (r.reviewedAt ? ' ' + HC.esc(r.reviewedAt) : '') + '</span>');
+      return '<tr>' +
+        '<td>' + HC.who(who ? who.name : r.requesterId, who ? who.username : '', { icon: 'user-round' }) + '</td>' +
+        '<td><span class="cell-strong">' + HC.esc(r.name) + '</span>' + (r.note ? '<div class="cell-muted">' + HC.esc(r.note) + '</div>' : '') + (r.rejectReason ? '<div class="cell-muted">拒绝原因：' + HC.esc(r.rejectReason) + '</div>' : '') + '</td>' +
+        '<td>' + HC.orgRequestStatus(r.status) + '</td>' +
+        '<td class="hide-secondary"><span class="cell-muted">' + HC.esc(r.createdAt) + '</span></td>' +
+        '<td class="col-actions org-request-cell">' + actions + '</td></tr>';
+    }).join('');
+
+    const mobiles = filtered.map(function (r) {
+      const who = HC.custById(r.requesterId);
+      const actions = r.status === 'pending'
+        ? '<div class="m-actions">' + HC.outlineBtn('批准', { 'data-action': 'open-dialog', 'data-dialog': 'org-request-approve', 'data-id': r.id }, 'check') + HC.outlineBtn('拒绝', { 'data-action': 'open-dialog', 'data-dialog': 'org-request-reject', 'data-id': r.id }, 'x') + '</div>'
+        : (r.status === 'approved' && r.orgId ? '<div class="m-actions">' + HC.outlineBtn('查看组织', { 'data-action': 'go-org', 'data-id': r.orgId }, 'arrow-right') + '</div>' : '');
+      return '<div class="m-card"><div class="m-head"><span class="m-title">' + HC.esc(r.name) + '</span>' + HC.orgRequestStatus(r.status) + '</div>' +
+        '<div class="m-meta"><span class="m-meta-item">' + HC.esc(who ? who.name : r.requesterId) + (who ? '（' + HC.esc(who.username) + '）' : '') + '</span><span class="m-meta-item">' + HC.esc(r.createdAt) + '</span></div>' +
+        (r.note ? '<div class="m-meta"><span class="m-meta-item">' + HC.esc(r.note) + '</span></div>' : '') +
+        (r.rejectReason ? '<div class="m-meta"><span class="m-meta-item">拒绝原因：' + HC.esc(r.rejectReason) + '</span></div>' : '') +
+        actions + '</div>';
+    }).join('');
+
+    const table = '<div class="table-wrap desktop-table" data-glass="flat"><table><thead><tr><th scope="col">申请人</th><th scope="col">申请组织</th><th scope="col">状态</th><th scope="col" class="hide-secondary">提交时间</th><th scope="col" class="col-actions"><span class="sr-only">操作</span></th></tr></thead><tbody>' + rows + '</tbody></table></div>';
+    return crumbs + head + tabsHTML + metrics + toolbar + table + '<div class="mobile-list" aria-label="创建申请列表">' + mobiles + '</div>';
   };
 
   /* =========================================================

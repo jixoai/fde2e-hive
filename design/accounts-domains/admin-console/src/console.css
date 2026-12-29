@@ -442,3 +442,9 @@
 .check-title, .choice-title, .dialog-title { line-height: 1.5; }
 .grant-main > svg, .grant-row .grant-main .ico { width: 16px; height: 16px; flex: none; color: var(--muted-foreground); }
 .app-icon svg { width: 18px; height: 18px; }
+
+/* 创建申请审核：行内双动作 */
+.org-request-actions { display: flex; align-items: center; gap: 6px; justify-content: flex-end; flex-wrap: nowrap; }
+.org-request-reason { font-size: 13px; line-height: 1.45; color: var(--muted-foreground); }
+td.org-request-cell { width: 168px; white-space: nowrap; }
+@media (max-width: 767px) { td.org-request-cell { width: auto; } }

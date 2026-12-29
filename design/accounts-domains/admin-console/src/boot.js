@@ -59,6 +59,7 @@
       if (type.indexOf('org-') === 0) d.org = parts[1] || 'org-ys';
       if (type === 'org-role' || type === 'org-owner-transfer' || type === 'org-member-remove') d.id = parts[2] || 'acc_2002';
       if (type === 'org-invite-revoke') d.id = parts[2] || 'inv_ys_1';
+      if (type === 'org-request-approve' || type === 'org-request-reject') d.id = parts[1] || 'oreq_1';
       if (type === 'org-apply-template') { d.tpl = 'tpl_enterprise_seat'; d.mode = 'replace'; }
       if (type === 'app-state') { d.app = parts[1] || 'dive'; d.target = parts[2] || 'beta'; }
       if (type === 'template-delete') d.id = parts[1] || 'tpl_customer_default';

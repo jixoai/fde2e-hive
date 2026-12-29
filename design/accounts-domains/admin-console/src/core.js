@@ -32,6 +32,7 @@
       emp: { q: '', kind: '', role: '', status: '', page: 1 },
       cust: { q: '', status: '', page: 1 },
       custTab: 'personal',
+      orgReq: { q: '', status: 'pending' },
       tpl: { q: '', scope: '' },
       app: 'all'
     },
@@ -62,6 +63,7 @@
     customers: { group: '客户管理', title: '客户列表', active: 'customers' },
     'customer-detail': { group: '客户管理', title: '客户详情', active: 'customers' },
     orgs: { group: '企业管理', title: '组织列表', active: 'orgs' },
+    'org-requests': { group: '企业管理', title: '创建申请审核', active: 'org-requests' },
     'org-detail': { group: '企业管理', title: '组织详情', active: 'orgs' },
     apps: { group: '应用', title: '应用目录', active: 'apps' },
     'permission-templates': { group: '权限模板', title: '权限模板', active: 'permission-templates' },
@@ -74,7 +76,7 @@
   };
   HC.PAGE_LABELS = {
     users: '员工列表', capabilities: '能力分配', mailboxes: '邮箱管理', 'invite-registrations': '邀请注册',
-    customers: '客户列表', 'customer-detail': '客户详情', orgs: '组织列表', 'org-detail': '组织详情',
+    customers: '客户列表', 'customer-detail': '客户详情', orgs: '组织列表', 'org-requests': '创建申请审核', 'org-detail': '组织详情',
     apps: '应用目录', 'permission-templates': '权限模板', 'template-edit': '编辑模板',
     'template-apply': '套用模板', 'template-dry-run': '批量 dry-run', settings: '系统设置', audit: '审计日志', states: '五态与状态矩阵'
   };
@@ -91,7 +93,8 @@
       { page: 'customers', label: '客户列表', icon: 'user' }
     ] },
     { id: 'orgs', label: '企业管理', icon: 'building-2', items: [
-      { page: 'orgs', label: '组织列表', icon: 'building' }
+      { page: 'orgs', label: '组织列表', icon: 'building' },
+      { page: 'org-requests', label: '创建申请审核', icon: 'inbox' }
     ] },
     { id: 'apps', label: '应用', icon: 'layers', items: [
       { page: 'apps', label: '应用目录', icon: 'layout-grid' }
@@ -110,6 +113,7 @@
   HC.empById = function (id) { return HC.EMPLOYEES.filter(function (e) { return e.id === id; })[0]; };
   HC.custById = function (id) { return HC.CUSTOMERS.filter(function (c) { return c.id === id; })[0]; };
   HC.orgById = function (id) { return HC.ORGS.filter(function (o) { return o.id === id; })[0]; };
+  HC.orgRequestById = function (id) { return (HC.ORG_REQUESTS || []).filter(function (r) { return r.id === id; })[0]; };
   HC.orgMember = function (org, accountId) { return org.members.filter(function (m) { return m.accountId === accountId; })[0]; };
   HC.orgActiveSeats = function (org) {
     return org.members.filter(function (m) { return m.status === 'active'; }).length;
@@ -342,6 +346,7 @@
     }
     if (m.type === 'notif') {
       return '<div class="menu-label">通知</div>' +
+        mi('2 条组织创建申请待审核', { 'data-action': 'notif-open', 'data-page': 'org-requests' }, { icon: 'inbox' }) +
         mi('青禾餐饮加入 Dive 尝鲜名单', { 'data-action': 'notif-open', 'data-page': 'apps' }, { icon: 'layers' }) +
         mi('3 条线索待转客户', { 'data-action': 'notif-open', 'data-page': 'customers', 'data-tab': 'leads' }, { icon: 'inbox' }) +
         mi('1 条内部邀请待接受', { 'data-action': 'notif-open', 'data-page': 'invite-registrations' }, { icon: 'ticket' });
