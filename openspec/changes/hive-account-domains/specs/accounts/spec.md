@@ -29,6 +29,36 @@
 - **WHEN** external 策略为 `invite` 时调用外部开放注册接口，或 external 策略为 `closed` 时调用任何外部注册接口
 - **THEN** 返回 403，不建号；internal 公网注册入口恒不可用
 
+### Requirement: 内部注册与首登强改密
+
+内部账号（`realm='internal'`）SHALL 仅由管理员创建或经 internal 邀请注册核销创建，MUST NOT
+通过公网自助注册入口创建。管理员代开或 internal 邀请核销 MUST 以一次性初始密码建号并令
+`mustChangePassword=true`、初始密码带有效期（默认 72h）；账号首次登录 MUST 被强制修改密码后
+才可使用其他功能。internal 邀请 MUST 显式声明 `realm='internal'`（迁移后旧邀请不默认
+internal，未使用旧邀请按外部邀请处理或吊销，见 `tasks.md` 1.2）。
+
+#### Scenario: 管理员代开账号
+
+- **WHEN** 管理员提交 username 创建内部账号（`realm='internal'`）
+- **THEN** 返回一次性初始密码；账号 `mustChangePassword=true`、初始密码带有效期（默认 72h）
+
+#### Scenario: 首登强改密门
+
+- **WHEN** 持有初始密码的用户登录成功
+- **THEN** 除 `GET /api/auth/me`、`POST /api/auth/logout`、`POST /api/auth/password`
+  之外的**需登录业务接口**一律返回 403 `E_PASSWORD_CHANGE_REQUIRED`，直至改密成功
+
+#### Scenario: 初始密码过期
+
+- **WHEN** 用户在初始密码有效期过后尝试登录
+- **THEN** 登录被拒并记审计；管理员可重置初始密码使其重走强改密流程
+
+#### Scenario: 内部邀请核销建号
+
+- **WHEN** 访客提交 `realm='internal'` 的有效邀请凭证与合法 username/密码
+- **THEN** 建号 `realm='internal'`、`actor_kind='human'`（受邀请模板/能力约束），一次性初始密码并
+  `mustChangePassword=true`，核销后不可重复；邀请 `realm` 非 internal 无法建出 internal 账号
+
 ### Requirement: 管理面最小能力
 
 系统 SHALL 提供管理员：代开内部员工账号、创建/吊销/列出邀请注册、列出/禁用/解禁员工与客户账号、

@@ -44,6 +44,12 @@ hive 会话，hive 自身不提供 Passkey 端点；`realm` 与角色约束仍�
 - WHEN 调用 login/begin 与 finish
 - THEN 响应与凭据校验失败不可区分（统一 401）。
 
+#### Scenario: 存量 hive RP 凭据迁移为不可用
+
+- GIVEN 存量 `webauthn_credentials.rp_id='hive.fde2e.com'` 的凭据在 RP 改为 accounts 后
+- WHEN 账号在 accounts 域查看凭据列表或尝试用其登录
+- THEN 列表不展示不可用凭据（或标注需重新注册）且登录被拒统一 401；写迁移审计，引导在 accounts 域重新注册 Passkey
+
 #### Scenario: Hive 登录跳转经 accounts Passkey
 
 - GIVEN 未登录 internal admin 访问 hive.fde2e.com 且浏览器支持 WebAuthn
@@ -56,7 +62,7 @@ accounts.fde2e.com SHALL 提供需会话的 `GET /api/auth/webauthn/credentials`
 id/name/createdAt/lastUsedAt/transports/backupEligible/backupState/凭据前缀，空数组非 null）与
 `POST /api/auth/webauthn/register/begin|finish`、`POST .../credentials/{id}/rename`、
 `DELETE .../credentials/{id}`。写操作 MUST 校验凭据归属（他人或不存在 404）、名称 ≤64 字符并写
-审计；凭据管理 MUST 拒绝 API 令牌（403），仅接受 accounts 域浏览器会话。WebAuthn Relying Party
+审计；凭据管理 MUST 拒绝 API 令牌（403），仅接受 accounts 域浏览器会话（`sessions.audience='accounts'` 且请求 Host 为 accounts 域，hive 域会话调用返回 403）。WebAuthn Relying Party
 默认由 `OIDC_ISSUER`（`https://accounts.fde2e.com`）派生（RPID=accounts host、RPOrigins=accounts
 origin），显式 `WEBAUTHN_RP_ID`/`WEBAUTHN_RP_ORIGINS` 仅作开发/覆盖，MUST 指向 accounts 域而非
 hive 域；`WEBAUTHN_ENABLED=false` 时接口返回可读 503。
