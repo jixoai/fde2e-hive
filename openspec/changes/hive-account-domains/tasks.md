@@ -20,7 +20,7 @@
 ## 2. 统一登录中心、双入口与前端 IA
 
 - [ ] 2.1 按 Host 分流三个角色：`accounts.fde2e.com`（统一登录中心+用户端+自助资源面+OIDC issuer+`/cli/authorize`+`POST /api/cli/token`）、`hive.fde2e.com`（内部管理端，仅 internal admin；登录/注册/找回/Passkey 登录端点 404/405，移除旧 `/.well-known/*` 与 `/oauth/*`）；hive 未登录页面由 nginx 302 到 accounts `?redirectTo=…`（SPA 路由守卫兜底 `location.replace`）；accounts 登录后白名单校验 redirectTo（仅 hive origin 路径，禁外部/协议相对）签发一次性 `sso_code`（≥32B 随机、存 sha256、TTL 60s、绑定 accountId+redirectTo+target=hive）回跳，hive `POST /api/auth/sso/exchange`（匿名白名单、限流、no-store）校验 internal+active+admin+非 mustChangePassword 后建 host-only `audience='hive'` 会话并消费 code，前端 `history.replaceState` 清 URL；重放/过期/非 admin/external 统一 401 并写审计；host-only cookie 隔离；nginx 增加 accounts 站点、`/.well-known/*`、`/oauth/*`、证书配置。
-- [ ] 2.2 管理端导航分组（canonical：员工 `/users`、客户 `/customers`、企业管理 `/orgs`、应用目录 `/apps`、权限模板 `/permission-templates`、邮箱 `/mailboxes`、邀请注册 `/invite-registrations`、OIDC 应用 `/oauth-clients`、系统 `/tokens`/`/audit`/`/settings`）：员工管理（员工列表/能力分配/邮箱管理/邀请注册）、客户管理、企业管理（组织/成员/角色/席位/组织授权/组织邀请）、应用（产品应用/集成服务/业务模块分类）、权限模板、系统；用户端导航（我的账号/已授权应用/组织自助/原自助资源面）。
+- [ ] 2.2 管理端导航分组（canonical：员工 `/users`、客户 `/customers`、企业管理 `/orgs`、应用目录 `/apps`、权限模板 `/permission-templates`、邮箱 `/mailboxes`、邀请注册 `/invite-registrations`、OIDC 应用 `/oauth-clients`、系统 `/tokens`/`/audit`/`/settings`）：员工管理（员工列表/能力分配/邮箱管理/邀请注册）、客户管理、企业管理（组织/成员/角色/席位/组织授权/组织邀请）、应用（产品应用/集成服务/业务模块分类）、权限模板、系统；用户端为扁平一级导航（首页/我的应用/账号信息/登录与安全/关联的应用/我的组织）+ 登录/注册/找回，不出现作用域切换器与管理术语。
 - [ ] 2.3 旧路径收敛：nginx `return 308`（核对既有规则与 console-ux 新旧 canonical 对齐）与页面五态；停止服务/未开放状态页；390/768/1440 与亮暗主题。
 
 ## 3. 员工管理、客户管理与企业管理

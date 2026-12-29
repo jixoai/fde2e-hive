@@ -32,14 +32,16 @@ secret MUST 只在创建成功响应中出现一次，关闭后不可再次查�
 
 ### Requirement: 当前账号的已授权应用
 
-accounts.fde2e.com 账户中心 SHALL 展示当前账号的 active OIDC 授权列表，数据来自
-`GET /api/oauth/consents`；每项包含客户端名称、`client_id`、scopes 与授权时间。用户 SHALL 能
-撤销单个应用的授权，撤销 MUST 复用 `DELETE /api/oauth/consents/{clientId}` 并立即吊销该
+accounts.fde2e.com 的「关联的应用」SHALL 展示当前账号的 active OIDC 授权列表（普通用户说法：
+使用 FDE2E 账号登录过的应用），数据来自 `GET /api/oauth/consents`；每项包含应用名称、
+`client_id`、scopes 与授权时间，按消费级账号门户呈现（可搜索；筛选项用白话）。用户 SHALL 能
+移除单个应用的关联，移除 MUST 复用 `DELETE /api/oauth/consents/{clientId}` 并立即吊销该
 client 下当前账号的 access/refresh token。页面 MUST 覆盖加载、空、错误、正常四态；
-external 客户与 internal 员工均在此查看，不按 realm 隔离展示自己的授权；该页面属于 accounts
-用户端，不出现在 hive 管理端导航。
+external 客户与 internal 员工均在此查看，不按 realm 隔离展示自己的授权；文案 MUST NOT 出现
+「OIDC 授权 / 授权范围 / scope」等术语，标题为「关联的应用」、动作为「移除关联」；
+该页面属于 accounts 用户端，不出现在 hive 管理端导航。
 
 #### Scenario: 撤销 Echo 授权
 
-- **WHEN** 用户在 accounts 账户中心「已授权应用」中确认撤销 `echo-web`
+- **WHEN** 用户在 accounts「关联的应用」中确认移除 `echo-web`
 - **THEN** 该应用从列表消失，旧 access token 调 userinfo 返回 401

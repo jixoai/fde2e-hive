@@ -23,7 +23,7 @@
 ### Requirement: 统一登录中心与双入口 Host 分流
 
 `accounts.fde2e.com` SHALL 是统一登录中心与用户端，所有人类账号（internal 与 external）均可
-在此登录并按 realm/能力使用自助面（我的账号、已授权应用、原控制台非管理面资源）；
+在此登录并按 realm/能力使用自助面（首页、我的应用、账号信息、登录与安全、关联的应用、我的组织、原控制台非管理面资源）；
 `hive.fde2e.com` SHALL 是内部管理端，仅 internal admin 可建立管理会话，管理端点
 （`/api/admin/*`）仅 internal admin 可用。hive MUST 通过 accounts 登录建立会话，MUST NOT
 接受密码直输或 external/非 admin 账号；用户端 MUST NOT 暴露管理导航或管理 API。

@@ -62,6 +62,11 @@
 - **WHEN** 外部用户打开已停止服务的应用入口
 - **THEN** 显示应用已停止服务/不开放的说明，不继续请求业务接口
 
+#### Scenario: 未授权与内部应用不出现在我的应用
+
+- **WHEN** external 客户打开 accounts「我的应用」
+- **THEN** 只列出该账号可用的应用；未授权（无 active app_authorizations 且未通过 public_on 授权规则）与 internal_only 应用 MUST NOT 渲染卡片，也不出现「联系管理员开通」引导
+
 ### Requirement: 接入能力作为应用
 
 隧道、域名自助、WebRTC 等自助接入能力 SHALL 登记为接入应用并沿用同一发布状态与授权模型；接入能力 MUST 默认对 external 关闭，需显式置为 public_on/beta 并授权后方可使用，并配置配额/审批策略。
