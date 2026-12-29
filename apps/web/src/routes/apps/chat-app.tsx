@@ -1123,7 +1123,7 @@ export function ChatApp() {
             <div className="flex flex-col gap-1">
               <span className="text-muted-foreground">保存影响</span>
               <span className="text-xs text-muted-foreground">
-                每次保存都会写入审计日志。用户专属 Key 与余额管理请前往「Magpie 服务」页。
+                每次保存都会写入审计日志。用户专属 Key 与积分管理请前往「Magpie 服务」页。
               </span>
             </div>
           </CardContent>

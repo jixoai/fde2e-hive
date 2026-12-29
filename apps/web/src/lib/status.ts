@@ -20,7 +20,8 @@ export type StatusKind =
   | "capability"
   | "skill"
   | "mailbox"
-  | "email-identity";
+  | "email-identity"
+  | "points-transaction";
 
 export type StatusMeta = {
   tone: StatusTone;
@@ -90,6 +91,13 @@ const STATUS: Record<StatusKind, Record<string, StatusMeta>> = {
       label: "已停用",
       description: "已停止用于登录与找回；地址保留在身份历史中，可再次启用。",
     },
+  },
+  // 积分交易意图状态（trade_intents；/apps/points 交易记录表）。
+  "points-transaction": {
+    pending: { tone: "warning", label: "待确认", description: "意图已创建，等待发起人签名确认。" },
+    completed: { tone: "success", label: "已完成", description: "交易已确认并完成结算。" },
+    cancelled: { tone: "neutral", label: "已取消", description: "发起人已取消，未发生扣款。" },
+    expired: { tone: "warning", label: "已过期", description: "超过确认有效期，未发生扣款。" },
   },
 };
 

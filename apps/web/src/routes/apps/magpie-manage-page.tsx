@@ -1,7 +1,7 @@
 // FDE2E Hive web —— Hive Magpie 服务管理 /apps/magpie（管理员）
 //
 // 四个分区：Magpie 实例（baseUrl + Web Key）、用户分组（默认额度与并发批量下发）、
-// 用户专属 Key 绑定（分组/余额调整）、批量分发余额（充值＝修改 cost 上限）。
+// 用户专属 Key 绑定（分组/积分调整）、批量分发积分（充值＝修改 cost 上限）。
 // Web Key 只写不读：始终只展示掩码；审计由服务端记录。
 import { useMemo, useState } from "react";
 import {
@@ -79,7 +79,7 @@ import {
 
 const PAGE_TITLE = "Hive Magpie";
 const PAGE_DESC =
-  "管理 Magpie 实例与 Magpie Web Key、用户分组（并发与默认额度）、用户专属 gateway key 绑定与余额分发（充值即改 total cost 上限）。";
+  "管理 Magpie 实例与 Magpie Web Key、用户分组（并发与默认积分额度）、用户专属 gateway key 绑定与积分分发（充值即改 total cost 上限）。";
 
 function centsToDollars(cents: number): string {
   return (cents / 100).toFixed(2);
@@ -640,7 +640,7 @@ function GroupsPanel() {
       <CardHeader>
         <CardTitle>用户分组</CardTitle>
         <CardDescription>
-          默认余额额度（分）是新绑定用户的初始 cost 上限；修改并发会经 Magpie API 批量更新该分组所有用户 key 的 maxConcurrency。
+          默认积分额度（USD）是新绑定用户的初始 cost 上限；修改并发会经 Magpie API 批量更新该分组所有用户 key 的 maxConcurrency。
         </CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-3">
@@ -666,7 +666,7 @@ function GroupsPanel() {
           <TableHeader>
             <TableRow>
               <TableHead>分组</TableHead>
-              <TableHead className="text-right">默认额度（USD）</TableHead>
+              <TableHead className="text-right">默认积分额度（USD）</TableHead>
               <TableHead className="text-right">并发</TableHead>
               <TableHead className="text-right">成员</TableHead>
               <TableHead className="w-28 text-right">操作</TableHead>
@@ -724,7 +724,7 @@ function GroupsPanel() {
               <FieldError>{nameError}</FieldError>
             </Field>
             <Field data-invalid={balanceError ? true : undefined}>
-              <FieldLabel htmlFor="magpie-group-balance">默认余额额度（USD）</FieldLabel>
+              <FieldLabel htmlFor="magpie-group-balance">默认积分额度（USD）</FieldLabel>
               <Input
                 id="magpie-group-balance"
                 value={balance}
@@ -821,7 +821,7 @@ function BindingEditDialog({
         <DialogHeader>
           <DialogTitle>调整 {binding?.username} 的 Magpie Key</DialogTitle>
           <DialogDescription>
-            修改分组会同步下发并发；余额修改调用 Magpie limit-key 更新该 key 的 total cost 上限。
+            修改分组会同步下发并发；积分修改调用 Magpie limit-key 更新该 key 的 total cost 上限。
           </DialogDescription>
         </DialogHeader>
         <div className="flex flex-col gap-3">
@@ -847,7 +847,7 @@ function BindingEditDialog({
             </Select>
           </Field>
           <Field data-invalid={balanceError ? true : undefined}>
-            <FieldLabel htmlFor="magpie-binding-balance">余额上限（USD）</FieldLabel>
+            <FieldLabel htmlFor="magpie-binding-balance">积分上限（USD）</FieldLabel>
             <Input
               id="magpie-binding-balance"
               value={balance}
@@ -948,7 +948,7 @@ function BindingsPanel() {
                 <TableHead>用户</TableHead>
                 <TableHead>分组</TableHead>
                 <TableHead>Key 掩码</TableHead>
-                <TableHead className="text-right">余额上限</TableHead>
+                <TableHead className="text-right">积分上限</TableHead>
                 <TableHead className="text-right">并发</TableHead>
                 <TableHead>更新时间</TableHead>
                 <TableHead className="w-24 text-right">操作</TableHead>
@@ -1066,7 +1066,7 @@ function GrantPanel() {
           setConfirmOpen(false);
           setResult({ succeeded: data.succeeded, total: data.total, failed: data.failed });
           if (data.failed.length === 0) {
-            toast.success(`余额已分发：${data.succeeded}/${data.total}`);
+            toast.success(`积分已分发：${data.succeeded}/${data.total}`);
           } else {
             toast.warning(`部分分发失败：成功 ${data.succeeded}/${data.total}`);
           }
@@ -1094,7 +1094,7 @@ function GrantPanel() {
   return (
     <Card>
       <CardHeader>
-        <CardTitle>批量分发余额</CardTitle>
+        <CardTitle>批量分发积分</CardTitle>
         <CardDescription>
           选择分组或一批账号后为每个用户调整 Magpie total cost 上限（充值＝改 cost 上限）；逐用户成功/失败明确回报。
         </CardDescription>
@@ -1123,7 +1123,7 @@ function GrantPanel() {
             value={mode}
             onValueChange={(value) => setMode(value === "set" ? "set" : "add")}
             items={[
-              { label: "累加余额上限（add）", value: "add" },
+              { label: "累加积分上限（add）", value: "add" },
               { label: "设为指定额度（set）", value: "set" },
             ]}
           >
@@ -1132,7 +1132,7 @@ function GrantPanel() {
             </SelectTrigger>
             <SelectContent>
               <SelectGroup>
-                <SelectItem value="add">累加余额上限（add）</SelectItem>
+                <SelectItem value="add">累加积分上限（add）</SelectItem>
                 <SelectItem value="set">设为指定额度（set）</SelectItem>
               </SelectGroup>
             </SelectContent>
@@ -1180,7 +1180,7 @@ function GrantPanel() {
                     <TableHead className="w-10" />
                     <TableHead>账号</TableHead>
                     <TableHead>状态</TableHead>
-                    <TableHead className="text-right">当前余额上限</TableHead>
+                    <TableHead className="text-right">当前积分上限</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
@@ -1246,7 +1246,7 @@ function GrantPanel() {
 
         <Field data-invalid={amountError ? true : undefined}>
           <FieldLabel htmlFor="magpie-grant-amount">
-            {mode === "add" ? "累加金额（USD）" : "目标余额上限（USD）"}
+            {mode === "add" ? "累加积分（USD）" : "目标积分（USD）"}
           </FieldLabel>
           <Input
             id="magpie-grant-amount"
@@ -1262,8 +1262,8 @@ function GrantPanel() {
           ) : (
             <FieldDescription>
               {mode === "add"
-                ? "在现有余额上限基础上累加；每位用户逐条调用 Magpie limit-key。"
-                : "把余额上限设为该额度；$0 会映射为最小正数上限保持禁用消费。"}
+                ? "在现有积分上限基础上累加；每位用户逐条调用 Magpie limit-key。"
+                : "把积分上限设为该额度；$0 会映射为最小正数上限保持禁用消费。"}
             </FieldDescription>
           )}
         </Field>
@@ -1272,7 +1272,7 @@ function GrantPanel() {
           <Button disabled={!canSubmit || grant.isPending} onClick={() => setConfirmOpen(true)}>
             {grant.isPending && <Spinner data-icon="inline-start" />}
             <CoinsIcon data-icon="inline-start" />
-            分发到{targetLabel}
+            分发积分到{targetLabel}
           </Button>
         </div>
 
@@ -1300,11 +1300,11 @@ function GrantPanel() {
         <ConfirmDestructive
           open={confirmOpen}
           onOpenChange={setConfirmOpen}
-          title="确认批量分发余额？"
+          title="确认批量分发积分？"
           description={
             amountCents === null
               ? ""
-              : `将向${targetLabel}${mode === "add" ? "累加" : "设置"} $${centsToDollars(amountCents)} 的 balance 上限（Magpie total cost）。`
+              : `将向${targetLabel}${mode === "add" ? "累加" : "设置"} $${centsToDollars(amountCents)} 的积分上限（Magpie total cost）。`
           }
           confirmLabel="确认分发"
           pending={grant.isPending}
@@ -1347,7 +1347,7 @@ export function MagpieManagePage() {
           <TabsTrigger value="services">实例与 Web Key</TabsTrigger>
           <TabsTrigger value="groups">分组与并发</TabsTrigger>
           <TabsTrigger value="bindings">用户 Key</TabsTrigger>
-          <TabsTrigger value="grant">分发余额</TabsTrigger>
+          <TabsTrigger value="grant">分发积分</TabsTrigger>
         </TabsList>
         <TabsContent value="services" className="mt-1">
           <ServicesPanel />

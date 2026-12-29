@@ -1,4 +1,4 @@
-// FDE2E Hive web —— Hive Magpie 管理页单测（五态 / Web Key 掩码 / 分组并发 / 余额分发）
+// FDE2E Hive web —— Hive Magpie 管理页单测（五态 / Web Key 掩码 / 分组并发 / 积分分发）
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
@@ -287,7 +287,7 @@ describe("MagpieManagePage", () => {
     expect(await screen.findByText(/并发批量下发（normal）：成功 2\/2/)).toBeInTheDocument();
   });
 
-  it("用户 Key 页展示掩码与调整分组余额", async () => {
+  it("用户 Key 页展示掩码与调整积分", async () => {
     mountApi();
     renderPage();
 
@@ -299,7 +299,7 @@ describe("MagpieManagePage", () => {
     expect(screen.queryByText(/sk-magpie-key-0123/)).toBeNull();
 
     fireEvent.click(screen.getByRole("button", { name: "调整" }));
-    const balanceInput = screen.getByLabelText("余额上限（USD）") as HTMLInputElement;
+    const balanceInput = screen.getByLabelText("积分上限（USD）") as HTMLInputElement;
     fireEvent.change(balanceInput, { target: { value: "10.00" } });
     fireEvent.click(screen.getByRole("button", { name: "保存并下发" }));
 
@@ -311,15 +311,15 @@ describe("MagpieManagePage", () => {
     });
   });
 
-  it("分发余额页部分失败时逐条展示失败原因", async () => {
+  it("分发积分页部分失败时逐条展示失败原因", async () => {
     mountApi();
     renderPage();
 
     await screen.findByText("FDE2E 默认");
-    fireEvent.click(screen.getByRole("tab", { name: "分发余额" }));
-    const amountInput = await screen.findByLabelText("累加金额（USD）");
+    fireEvent.click(screen.getByRole("tab", { name: "分发积分" }));
+    const amountInput = await screen.findByLabelText("累加积分（USD）");
     fireEvent.change(amountInput, { target: { value: "5.00" } });
-    fireEvent.click(screen.getByRole("button", { name: /分发到分组 普通组/ }));
+    fireEvent.click(screen.getByRole("button", { name: /分发积分到分组 普通组/ }));
     fireEvent.click(screen.getByRole("button", { name: "确认分发" }));
 
     await waitFor(() => {

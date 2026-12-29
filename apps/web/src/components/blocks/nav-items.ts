@@ -6,6 +6,7 @@
 // 图标＝lucide 单色族（家族锁定）。
 import {
   BugIcon,
+  CoinsIcon,
   DatabaseIcon,
   CircleUserRoundIcon,
   FingerprintIcon,
@@ -123,7 +124,14 @@ export const NAV_GROUPS: NavGroup[] = [
         url: "/apps/magpie",
         icon: DatabaseIcon,
         admin: true,
-        keywords: "Magpie 网关 magpie.aiweb.xin fde2e.aiweb.xin 余额 并发 VIP SVIP key",
+        keywords: "Magpie 网关 magpie.aiweb.xin fde2e.aiweb.xin 积分 并发 VIP SVIP key",
+      },
+      {
+        title: "积分管理",
+        url: "/apps/points",
+        icon: CoinsIcon,
+        admin: true,
+        keywords: "积分管理 积分 points 转账 支付 交易 upstream trade ledger 分组 并发 VIP SVIP",
       },
     ],
   },
@@ -186,6 +194,7 @@ export const ROUTE_META: Record<string, { title: string; group: string }> = {
   "/apps/token-api": { title: "Token API", group: "应用" },
   "/apps/chat": { title: "Chat 应用", group: "应用" },
   "/apps/magpie": { title: "Magpie 服务", group: "应用" },
+  "/apps/points": { title: "积分管理", group: "应用" },
   "/contact": { title: "联系线索", group: "业务" },
   "/subaccounts": { title: "子账号", group: "账户" },
   "/tokens": { title: "API 令牌", group: "管理" },
