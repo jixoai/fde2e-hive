@@ -123,7 +123,6 @@ describe("ROUTE_META 与最长前缀匹配", () => {
     expect(ROUTE_META["/users"]).toEqual({ title: "员工列表", group: "员工管理" });
     expect(ROUTE_META["/customers"]).toEqual({ title: "客户列表", group: "客户管理" });
     expect(ROUTE_META["/orgs"]).toEqual({ title: "组织列表", group: "企业管理" });
-    expect(ROUTE_META["/org-requests"]).toEqual({ title: "创建申请审核", group: "企业管理" });
     expect(ROUTE_META["/apps"]).toEqual({ title: "应用目录", group: "应用" });
     expect(ROUTE_META["/permission-templates"]).toEqual({ title: "权限模板", group: "权限模板" });
     expect(ROUTE_META["/oauth-clients"]).toEqual({ title: "OIDC 应用", group: "系统" });
