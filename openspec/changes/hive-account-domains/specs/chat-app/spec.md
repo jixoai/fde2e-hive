@@ -43,8 +43,7 @@ external 账号的 exchange MUST 返回可读错误并写失败审计，不得�
 ### Requirement: Chat 会话吊销
 
 改密、邮箱重置、管理员重置初始密码、封禁、OIDC 授权撤销 MUST 同事务吊销该账号全部 chat 会话
-（`revoked_at`），封禁后解封 MUST NOT 复活旧令牌；Chat 应用置为 `public_off` 时既有 external
-账号 chat 会话按文档化策略吊销（默认立即吊销）并拒绝新 exchange；审计 MUST 记录对应
+（`revoked_at`），封禁后解封 MUST NOT 复活旧令牌；Chat 应用置为 `public_off`（对外部停止服务）时 MUST 立即吊销全部 external 账号 chat 会话并拒绝新 exchange（立即生效，恢复 public_on 后需重新登录）；审计 MUST 记录对应
 `revokedChatSessions` 与停止服务吊销计数。
 
 #### Scenario: 凭据变更吊销 chat 会话
