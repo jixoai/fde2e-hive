@@ -1,0 +1,2798 @@
+<!doctype html>
+<html lang="zh-CN" data-zcode-design class="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hive Accounts · 统一账号门户（设计原型）</title>
+<meta name="color-scheme" content="dark light">
+<style id="hive-accounts-tokens">
+/* ==========================================================================
+   Hive Accounts Portal — 设计原型样式（设计物，非生产代码）
+   - 令牌值镜像 apps/web/vendor/solid-glass.css + apps/web/src/glass.css
+   - 生产实现必须使用 shadcn 官方件 + 语义令牌，禁止复制本文件到 apps/web
+   - 暗色是原态（html.dark）；亮色是「日光」变体（去除 .dark）
+   - 本文件所有颜色均引用 :root / .dark 中的语义令牌；组件规则内无字面色值
+   ========================================================================== */
+*, *::before, *::after { box-sizing: border-box; }
+
+:root {
+  --font-sans: "Geist Variable", ui-sans-serif, system-ui, -apple-system, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif;
+  --font-mono: "Geist Mono Variable", ui-monospace, "Cascadia Code", "Cascadia Mono", Consolas, "SFMono-Regular", Menlo, "Microsoft YaHei UI", monospace;
+
+  --radius: 0.875rem;
+  --radius-control: 0.7rem;
+  --radius-xl: calc(var(--radius) * 1.4);
+  --radius-2xl: calc(var(--radius) * 1.8);
+  --radius-sm: calc(var(--radius) * 0.6);
+  --radius-md: calc(var(--radius) * 0.8);
+
+  --sidebar-width: 288px;
+  --header-height: 56px;
+  --container-page-wide: 71.5rem;
+  --container-page-narrow: 48rem;
+
+  /* ---- solid-glass 亮色（日光） ---- */
+  --background: oklch(0.925 0.007 265);
+  --foreground: oklch(0.16 0 0);
+  --panel: oklch(0.975 0.004 265 / 44%);
+  --card: oklch(0.98 0.004 265 / 60%);
+  --card-foreground: oklch(0.16 0 0);
+  --popover: oklch(0.985 0.003 265 / 96%);
+  --popover-foreground: oklch(0.16 0 0);
+  --primary: oklch(0.2 0 0);
+  --primary-foreground: oklch(0.985 0 0);
+  --primary-hover: oklch(0.32 0 0);
+  --secondary: oklch(0.3 0.02 265 / 9%);
+  --secondary-foreground: oklch(0.2 0 0);
+  --muted: oklch(0.3 0.02 265 / 7%);
+  --muted-foreground: oklch(0.47 0 0);
+  --accent: oklch(0.3 0.02 265 / 9%);
+  --accent-foreground: oklch(0.2 0 0);
+  --destructive: oklch(50.5% 0.213 27.518);
+  --border: oklch(0.3 0.02 265 / 13%);
+  --input: oklch(0.3 0.02 265 / 15%);
+  --ring: oklch(0.7 0 0);
+  --glass-rim: oklch(1 0 0 / 90%);
+  --glass-inner: oklch(1 0 0 / 35%);
+  --glass-edge: oklch(0.38 0.03 265 / 10%);
+  --popover-edge: oklch(0.38 0.03 265 / 22%);
+  --popover-under: oklch(0.38 0.03 265 / 16%);
+  --glass-shade: oklch(0.3 0.06 265 / 28%);
+  --glass-contact: oklch(0.25 0.03 265 / 6%);
+  --glass-lift: oklch(0.25 0.03 265 / 14%);
+  --glass-control: oklch(1 0 0 / 55%);
+  --glass-control-rim: oklch(1 0 0 / 80%);
+  --glass-state: oklch(0.3 0.02 265 / 9%);
+  --glass-state-rim: oklch(1 0 0 / 85%);
+  --glass-state-edge: oklch(0.3 0.02 265 / 13%);
+  --primary-solid: 88%;
+  --primary-rim: oklch(1 0 0 / 30%);
+  --primary-under: oklch(0 0 0 / 45%);
+  --primary-inner: oklch(1 0 0 / 7%);
+  --primary-edge: oklch(0.2 0 0 / 30%);
+  --field: oklch(1 0 0 / 60%);
+  --field-rim: oklch(1 0 0);
+  --field-edge: oklch(0.3 0.02 265 / 14%);
+  --focus-line: oklch(0.2 0 0 / 50%);
+  --overlay: oklch(0.16 0 0 / 50%);
+  --control-hover: oklch(0.3 0.02 265 / 14%);
+
+  --brand: oklch(0.68 0.13 165);
+  --brand-foreground: oklch(0.99 0 0);
+  --brand-muted: oklch(0.68 0.13 165 / 12%);
+  --brand-soft-foreground: oklch(0.38 0.07 166);
+
+  --color-danger: oklch(0.52 0.19 25);
+  --color-danger-soft: oklch(0.945 0.04 22);
+  --color-danger-soft-foreground: oklch(0.47 0.17 22);
+  --color-danger-line: oklch(0.62 0.17 22);
+  --color-success: oklch(0.48 0.12 150);
+  --color-success-soft: oklch(0.94 0.045 150);
+  --color-success-soft-foreground: oklch(0.44 0.11 150);
+  --color-success-line: oklch(0.6 0.11 150);
+  --color-warning: oklch(0.47 0.12 70);
+  --color-warning-soft: oklch(0.945 0.055 82);
+  --color-warning-soft-foreground: oklch(0.46 0.12 70);
+  --color-warning-line: oklch(0.58 0.12 70);
+  --color-info: oklch(0.47 0.17 255);
+  --color-info-soft: oklch(0.94 0.04 255);
+  --color-info-soft-foreground: oklch(0.45 0.16 255);
+  --color-info-line: oklch(0.61 0.14 255);
+  --color-neutral-soft: oklch(0.3 0.02 265 / 7%);
+  --color-neutral-soft-foreground: oklch(0.47 0 0);
+  --color-neutral-line: oklch(0.56 0 0);
+
+  --sidebar: oklch(0.975 0.004 265 / 44%);
+  --sidebar-foreground: oklch(0.25 0 0);
+  --sidebar-accent: oklch(0.3 0.02 265 / 9%);
+  --sidebar-accent-foreground: oklch(0.16 0 0);
+  --sidebar-border: oklch(0.3 0.02 265 / 12%);
+  --row-hover: oklch(0.3 0.02 265 / 8%);
+  --color-row-hover: oklch(0.955 0.004 265);
+
+  --layer-backdrop: 20;
+  --layer-float: 30;
+  --layer-veil: 40;
+  --layer-dialog: 50;
+  --layer-toast: 60;
+}
+
+.dark {
+  --background: oklch(0.16 0 0);
+  --foreground: oklch(0.985 0 0);
+  --panel: oklch(1 0 0 / 4.5%);
+  --card: oklch(0.31 0 0 / 46%);
+  --card-foreground: oklch(0.985 0 0);
+  --popover: oklch(0.22 0 0 / 96%);
+  --popover-foreground: oklch(0.985 0 0);
+  --primary: oklch(0.94 0 0);
+  --primary-foreground: oklch(0.18 0 0);
+  --primary-hover: oklch(0.84 0 0);
+  --secondary: oklch(1 0 0 / 10%);
+  --secondary-foreground: oklch(0.985 0 0);
+  --muted: oklch(1 0 0 / 7%);
+  --muted-foreground: oklch(0.72 0 0);
+  --accent: oklch(1 0 0 / 8%);
+  --accent-foreground: oklch(0.98 0 0);
+  --destructive: oklch(0.704 0.191 22.216);
+  --border: oklch(1 0 0 / 11%);
+  --input: oklch(1 0 0 / 13%);
+  --ring: oklch(0.52 0 0);
+  --glass-rim: oklch(1 0 0 / 16%);
+  --glass-inner: oklch(1 0 0 / 4%);
+  --glass-edge: oklch(1 0 0 / 6%);
+  --popover-edge: oklch(1 0 0 / 6%);
+  --popover-under: oklch(0 0 0 / 0%);
+  --glass-shade: oklch(0 0 0 / 60%);
+  --glass-contact: oklch(0 0 0 / 10%);
+  --glass-lift: oklch(0 0 0 / 22%);
+  --glass-control: oklch(1 0 0 / 7%);
+  --glass-control-rim: oklch(1 0 0 / 11%);
+  --glass-state: oklch(1 0 0 / 7%);
+  --glass-state-rim: oklch(1 0 0 / 11%);
+  --glass-state-edge: oklch(1 0 0 / 6%);
+  --primary-solid: 86%;
+  --primary-rim: oklch(1 0 0);
+  --primary-under: oklch(0 0 0 / 22%);
+  --primary-inner: oklch(0 0 0 / 7%);
+  --primary-edge: oklch(1 0 0 / 26%);
+  --field: oklch(1 0 0 / 6%);
+  --field-rim: oklch(1 0 0 / 15%);
+  --field-edge: oklch(1 0 0 / 8%);
+  --focus-line: oklch(1 0 0 / 40%);
+  --overlay: oklch(0 0 0 / 60%);
+  --control-hover: oklch(1 0 0 / 12%);
+
+  --brand: oklch(0.78 0.13 166);
+  --brand-foreground: oklch(0.2 0.03 166);
+  --brand-muted: oklch(0.78 0.13 166 / 15%);
+  --brand-soft-foreground: oklch(0.78 0.13 166);
+
+  --color-danger: oklch(0.78 0.14 22);
+  --color-danger-soft: oklch(0.3 0.06 22);
+  --color-danger-soft-foreground: oklch(0.78 0.14 22);
+  --color-danger-line: oklch(0.59 0.14 22);
+  --color-success: oklch(0.84 0.14 150);
+  --color-success-soft: oklch(0.29 0.05 150);
+  --color-success-soft-foreground: oklch(0.84 0.14 150);
+  --color-success-line: oklch(0.57 0.11 150);
+  --color-warning: oklch(0.86 0.13 78);
+  --color-warning-soft: oklch(0.3 0.055 75);
+  --color-warning-soft-foreground: oklch(0.86 0.13 78);
+  --color-warning-line: oklch(0.58 0.1 75);
+  --color-info: oklch(0.82 0.1 250);
+  --color-info-soft: oklch(0.3 0.055 255);
+  --color-info-soft-foreground: oklch(0.82 0.1 250);
+  --color-info-line: oklch(0.58 0.1 255);
+  --color-neutral-soft: oklch(1 0 0 / 7%);
+  --color-neutral-soft-foreground: oklch(0.72 0 0);
+  --color-neutral-line: oklch(0.58 0 0);
+
+  --sidebar: oklch(0.11 0 0 / 50%);
+  --sidebar-foreground: oklch(0.9 0 0);
+  --sidebar-accent: oklch(1 0 0 / 8%);
+  --sidebar-accent-foreground: oklch(0.98 0 0);
+  --sidebar-border: oklch(1 0 0 / 10%);
+  --row-hover: oklch(1 0 0 / 8%);
+  --color-row-hover: oklch(0.23 0 0);
+}
+
+html, body { margin: 0; padding: 0; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  min-height: 100vh;
+  background-color: var(--background);
+  color: var(--foreground);
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+h1, h2, h3, h4, p { margin: 0; }
+h1 { font-size: 24px; line-height: 1.35; font-weight: 600; letter-spacing: -0.01em; }
+h2 { font-size: 18px; line-height: 1.4; font-weight: 600; }
+h3 { font-size: 16px; line-height: 1.5; font-weight: 600; }
+h4 { font-size: 14px; line-height: 1.5; font-weight: 600; }
+a { color: inherit; text-decoration: none; }
+button, input, select, textarea, summary { font: inherit; color: inherit; }
+button { cursor: pointer; background: none; border: 0; padding: 0; }
+svg { display: block; }
+[hidden] { display: none !important; }
+.mono { font-family: var(--font-mono); font-size: 13px; }
+.tnum { font-variant-numeric: tabular-nums; }
+.muted { color: var(--muted-foreground); }
+
+/* 单一全局焦点环（--focus-line） */
+:focus-visible { outline: 2px solid var(--focus-line); outline-offset: 2px; }
+
+.ico { width: 16px; height: 16px; flex: 0 0 auto; }
+.ico-sm { width: 14px; height: 14px; }
+.ico-lg { width: 20px; height: 20px; }
+
+/* ---- 材质：solid-glass 三档（面板 < 卡片 < 浮层） ---- */
+.glass-panel {
+  background-color: var(--panel);
+  box-shadow:
+    inset 0 1px 0 var(--glass-rim),
+    inset 0 0 0 1px var(--glass-inner),
+    0 0 0 1px var(--glass-edge),
+    0 1px 2px var(--glass-contact),
+    0 12px 32px -14px var(--glass-shade);
+}
+.card {
+  background-color: var(--card);
+  border-radius: var(--radius-xl);
+  box-shadow:
+    inset 0 1px 0 var(--glass-rim),
+    inset 0 0 0 1px var(--glass-inner),
+    0 0 0 1px var(--glass-edge),
+    0 1px 2px var(--glass-contact),
+    0 12px 32px -14px var(--glass-shade);
+}
+.card-pad { padding: 20px; }
+.popover {
+  background-color: var(--popover);
+  border-radius: var(--radius-md);
+  box-shadow:
+    inset 0 1px 0 var(--glass-rim),
+    inset 0 -1px 0 var(--popover-under),
+    0 0 0 1px var(--popover-edge),
+    0 24px 60px -18px var(--glass-shade),
+    0 6px 16px -6px var(--glass-lift);
+}
+.glass-control {
+  background-color: var(--glass-control);
+  box-shadow:
+    inset 0 1px 0 var(--glass-control-rim),
+    0 0 0 1px var(--glass-edge),
+    0 1px 2px var(--glass-contact);
+}
+
+/* ---- 按钮 ---- */
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+  height: 36px; padding: 0 14px;
+  border-radius: var(--radius-control);
+  border: 1px solid transparent;
+  font-size: 14px; font-weight: 500; line-height: 1; white-space: nowrap;
+  transition: background-color 120ms ease-out, color 120ms ease-out;
+}
+.btn:disabled, .btn[aria-disabled="true"] { opacity: 0.5; cursor: not-allowed; }
+.btn-sm { height: 32px; padding: 0 10px; font-size: 13px; }
+.btn-block { width: 100%; }
+.btn-primary {
+  background-color: var(--primary);
+  color: var(--primary-foreground);
+  border-color: transparent;
+  box-shadow:
+    inset 0 1px 0 var(--primary-rim),
+    inset 0 -1px 0 var(--primary-under),
+    inset 0 0 0 1px var(--primary-inner),
+    0 1px 2px var(--glass-contact),
+    0 8px 18px -9px var(--glass-shade);
+}
+.btn-primary:hover:not(:disabled) { background-color: var(--primary-hover); }
+.btn-outline {
+  background-color: var(--glass-control);
+  color: var(--foreground);
+  border-color: var(--border);
+  box-shadow: inset 0 1px 0 var(--glass-control-rim), 0 1px 2px var(--glass-contact);
+}
+.btn-outline:hover:not(:disabled), .btn-outline[aria-expanded="true"] { background-color: var(--control-hover); }
+.btn-ghost { color: var(--foreground); }
+.btn-ghost:hover:not(:disabled) { background-color: var(--glass-state); }
+.btn-danger {
+  background-color: var(--color-danger-soft);
+  color: var(--color-danger-soft-foreground);
+  border-color: var(--color-danger-line);
+  box-shadow: inset 0 1px 0 var(--glass-control-rim);
+}
+.btn-danger:hover:not(:disabled) { background-color: var(--color-danger-soft); }
+.btn-icon { width: 36px; height: 36px; padding: 0; flex: 0 0 auto; }
+.icon-btn {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 36px; height: 36px; flex: 0 0 auto;
+  border-radius: var(--radius-control);
+  color: var(--foreground);
+  transition: background-color 120ms ease-out;
+}
+.icon-btn:hover, .icon-btn[aria-expanded="true"] { background-color: var(--glass-state); }
+
+/* ---- 徽标 ---- */
+.badge {
+  display: inline-flex; align-items: center; gap: 4px;
+  height: 22px; padding: 0 8px;
+  border-radius: 999px;
+  font-size: 12px; font-weight: 500; line-height: 1; white-space: nowrap;
+  background-color: var(--color-neutral-soft);
+  color: var(--color-neutral-soft-foreground);
+  box-shadow: inset 0 0 0 1px var(--color-neutral-line);
+}
+.badge-brand { background-color: var(--brand-muted); color: var(--brand-soft-foreground); box-shadow: inset 0 0 0 1px var(--brand-muted); }
+.badge-success { background-color: var(--color-success-soft); color: var(--color-success-soft-foreground); box-shadow: inset 0 0 0 1px var(--color-success-line); }
+.badge-warning { background-color: var(--color-warning-soft); color: var(--color-warning-soft-foreground); box-shadow: inset 0 0 0 1px var(--color-warning-line); }
+.badge-danger { background-color: var(--color-danger-soft); color: var(--color-danger-soft-foreground); box-shadow: inset 0 0 0 1px var(--color-danger-line); }
+.badge-info { background-color: var(--color-info-soft); color: var(--color-info-soft-foreground); box-shadow: inset 0 0 0 1px var(--color-info-line); }
+.badge-dot { width: 6px; height: 6px; border-radius: 999px; background-color: currentColor; }
+
+/* ---- 页面基础 ---- */
+.demo {
+  background-color: var(--panel);
+  box-shadow: inset 0 -1px 0 var(--glass-edge);
+  font-size: 14px;
+  position: relative;
+  z-index: var(--layer-float);
+}
+.demo-summary {
+  display: flex; align-items: center; gap: 10px;
+  min-height: 44px; padding: 8px 24px;
+  list-style: none; cursor: pointer; line-height: 1.4;
+}
+.demo-summary::-webkit-details-marker { display: none; }
+.demo-summary .demo-tag { font-weight: 600; white-space: nowrap; }
+.demo-summary .demo-current { color: var(--muted-foreground); min-width: 0; }
+.demo-caret { margin-left: auto; transition: transform 120ms ease-out; }
+.demo[open] .demo-caret { transform: rotate(180deg); }
+.demo-panel {
+  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px 16px;
+  padding: 4px 24px 20px;
+}
+.demo-field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.demo-field > span { font-size: 12px; line-height: 1.4; color: var(--muted-foreground); }
+.demo-note { grid-column: 1 / -1; font-size: 14px; line-height: 1.5; color: var(--muted-foreground); }
+
+.auth-shell { min-height: calc(100vh - 44px); display: flex; flex-direction: column; }
+.auth-top {
+  width: 100%; max-width: 1120px; margin: 0 auto;
+  display: flex; align-items: center; gap: 12px;
+  padding: 24px 24px 0
+}
+.brand-mark {
+  width: 32px; height: 32px; border-radius: 10px;
+  display: inline-flex; align-items: center; justify-content: center;
+  background-color: var(--primary); color: var(--primary-foreground);
+  box-shadow: inset 0 1px 0 var(--primary-rim), inset 0 -1px 0 var(--primary-under), 0 1px 2px var(--glass-contact);
+  flex: 0 0 auto;
+}
+.brand-name { font-size: 16px; font-weight: 600; }
+.auth-top .spacer { flex: 1; }
+.auth-main { flex: 1; display: flex; justify-content: center; align-items: flex-start; padding: 40px 24px 64px; }
+.auth-wrap { width: 100%; max-width: 440px; display: flex; flex-direction: column; gap: 16px; }
+.auth-card { padding: 28px 24px; display: flex; flex-direction: column; gap: 20px; }
+.auth-head { display: flex; flex-direction: column; gap: 6px; }
+.auth-head h1 { font-size: 24px; }
+.auth-head p { color: var(--muted-foreground); line-height: 1.5; }
+.auth-foot { color: var(--muted-foreground); font-size: 14px; text-align: center; line-height: 1.5; }
+.auth-footer { padding: 0 24px 28px; text-align: center; color: var(--muted-foreground); font-size: 13px; }
+
+/* ---- 表单 ---- */
+.form { display: flex; flex-direction: column; gap: 16px; }
+.field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.field-label { font-size: 14px; font-weight: 500; line-height: 1.4; color: var(--foreground); }
+.field-desc { font-size: 13px; line-height: 1.5; color: var(--muted-foreground); }
+.field-error { font-size: 13px; line-height: 1.5; color: var(--color-danger); display: flex; align-items: flex-start; gap: 6px; }
+.input, .select {
+  width: 100%; height: 40px; padding: 0 12px;
+  border-radius: var(--radius-control);
+  border: 1px solid var(--field-edge);
+  background-color: var(--field);
+  color: var(--foreground);
+  box-shadow: inset 0 1px 0 var(--field-rim);
+  font-size: 14px;
+}
+.input::placeholder { color: var(--muted-foreground); opacity: 1; }
+.input[aria-invalid="true"] { border-color: var(--color-danger-line); }
+.select { padding-right: 28px; }
+.field-row { display: flex; align-items: center; gap: 8px; }
+.field-row .input { flex: 1; min-width: 0; }
+.inline-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.stack { display: flex; flex-direction: column; gap: 16px; }
+.stack-sm { display: flex; flex-direction: column; gap: 8px; }
+.row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.grow { flex: 1; min-width: 0; }
+
+/* ---- 提示条 / 状态 ---- */
+.alert {
+  display: flex; align-items: flex-start; gap: 10px;
+  padding: 12px 16px;
+  border-radius: var(--radius-md);
+  font-size: 14px; line-height: 1.5;
+  background-color: var(--color-neutral-soft);
+  color: var(--color-neutral-soft-foreground);
+  box-shadow: inset 0 0 0 1px var(--color-neutral-line);
+}
+.alert .alert-title { font-weight: 600; color: var(--foreground); }
+.alert-success { background-color: var(--color-success-soft); color: var(--color-success-soft-foreground); box-shadow: inset 0 0 0 1px var(--color-success-line); }
+.alert-warning { background-color: var(--color-warning-soft); color: var(--color-warning-soft-foreground); box-shadow: inset 0 0 0 1px var(--color-warning-line); }
+.alert-danger { background-color: var(--color-danger-soft); color: var(--color-danger-soft-foreground); box-shadow: inset 0 0 0 1px var(--color-danger-line); }
+.alert-info { background-color: var(--color-info-soft); color: var(--color-info-soft-foreground); box-shadow: inset 0 0 0 1px var(--color-info-line); }
+.alert .alert-title + .alert-body { color: inherit; }
+.alert-body { min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.alert-icon { margin-top: 2px; }
+
+.state-block {
+  display: flex; flex-direction: column; align-items: center; text-align: center;
+  gap: 12px; padding: 40px 24px;
+  min-height: 240px; justify-content: center;
+}
+.state-icon {
+  width: 44px; height: 44px; border-radius: 12px;
+  display: inline-flex; align-items: center; justify-content: center;
+  background-color: var(--glass-control);
+  box-shadow: inset 0 1px 0 var(--glass-control-rim), inset 0 0 0 1px var(--glass-edge);
+  color: var(--foreground);
+  flex: 0 0 auto;
+}
+.state-icon .ico { width: 20px; height: 20px; }
+.state-icon.is-danger { background-color: var(--color-danger-soft); color: var(--color-danger-soft-foreground); box-shadow: inset 0 0 0 1px var(--color-danger-line); }
+.state-icon.is-warning { background-color: var(--color-warning-soft); color: var(--color-warning-soft-foreground); box-shadow: inset 0 0 0 1px var(--color-warning-line); }
+.state-icon.is-brand { background-color: var(--brand-muted); color: var(--brand-soft-foreground); box-shadow: inset 0 0 0 1px var(--brand-muted); }
+.state-block h2 { font-size: 16px; line-height: 1.5; }
+.state-block p { color: var(--muted-foreground); max-width: 44ch; line-height: 1.5; }
+.state-actions { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; margin-top: 6px; }
+.state-details { font-size: 13px; color: var(--muted-foreground); margin-top: 4px; }
+.state-details summary { cursor: pointer; min-height: 28px; display: inline-flex; align-items: center; }
+.state-details .mono { display: block; margin-top: 4px; color: var(--muted-foreground); }
+
+/* 骨架（静态，无 shimmer：reduced-motion 下也稳定） */
+.sk { background-color: var(--muted); border-radius: 8px; height: 14px; }
+.sk-circle { width: 36px; height: 36px; border-radius: 999px; flex: 0 0 auto; }
+.sk-title { height: 16px; width: 42%; }
+.sk-line { height: 12px; width: 100%; }
+.sk-line.w-60 { width: 60%; }
+.sk-line.w-30 { width: 30%; }
+.sk-box { height: 96px; border-radius: var(--radius-md); background-color: var(--muted); }
+.sk-row { display: flex; gap: 12px; align-items: center; padding: 14px 0; }
+.sk-row + .sk-row { border-top: 1px solid var(--border); }
+.sk-body { flex: 1; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+
+/* ---- 应用壳层 ---- */
+.app-shell { display: flex; min-height: calc(100vh - 44px); }
+.sidebar {
+  width: var(--sidebar-width); flex: 0 0 var(--sidebar-width);
+  height: 100vh; position: sticky; top: 0;
+  display: flex; flex-direction: column; gap: 16px;
+  padding: 16px 16px;
+  background-color: var(--sidebar);
+  color: var(--sidebar-foreground);
+  box-shadow:
+    inset -1px 0 0 var(--glass-edge),
+    inset 0 1px 0 var(--glass-inner);
+  z-index: var(--layer-float);
+}
+.sidebar-head { display: flex; align-items: center; gap: 10px; padding: 4px 8px 8px; min-height: 44px; }
+.sidebar-head .brand-name { font-size: 15px; }
+.sidebar-head .sub { display: block; font-size: 12px; line-height: 1.4; color: var(--muted-foreground); }
+.nav-group { display: flex; flex-direction: column; gap: 2px; }
+.nav-label { font-size: 12px; font-weight: 500; line-height: 1.4; color: var(--muted-foreground); padding: 8px 10px 4px; }
+.nav-item {
+  display: flex; align-items: center; gap: 10px;
+  min-height: 36px; padding: 0 10px;
+  border-radius: var(--radius-control);
+  color: var(--sidebar-foreground);
+  font-size: 14px; font-weight: 500; line-height: 1.4;
+  text-align: left; width: 100%;
+  transition: background-color 120ms ease-out;
+}
+.nav-item:hover { background-color: var(--sidebar-accent); }
+.nav-item[aria-current="page"] {
+  background-color: var(--glass-state);
+  color: var(--sidebar-accent-foreground);
+  box-shadow: inset 0 1px 0 var(--glass-state-rim), inset 0 0 0 1px var(--glass-state-edge);
+  font-weight: 600;
+}
+.nav-item .nav-count { margin-left: auto; font-size: 12px; color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
+.sidebar-foot { margin-top: auto; display: flex; flex-direction: column; gap: 8px; }
+.sidebar-context {
+  padding: 12px; border-radius: var(--radius-md);
+  background-color: var(--glass-control);
+  box-shadow: inset 0 1px 0 var(--glass-control-rim), inset 0 0 0 1px var(--glass-edge);
+  display: flex; flex-direction: column; gap: 6px;
+}
+.sidebar-context .title { font-size: 13px; font-weight: 600; line-height: 1.4; }
+.sidebar-context .desc { font-size: 12px; line-height: 1.5; color: var(--muted-foreground); }
+.admin-link { display: flex; align-items: center; gap: 8px; min-height: 36px; padding: 0 10px; border-radius: var(--radius-control); font-size: 13px; font-weight: 500; color: var(--foreground); }
+.admin-link:hover { background-color: var(--glass-state); }
+
+.app-body { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.topbar {
+  height: var(--header-height); flex: 0 0 var(--header-height);
+  position: sticky; top: 0;
+  display: flex; align-items: center; gap: 8px;
+  padding: 0 24px;
+  background-color: var(--panel);
+  box-shadow: inset 0 -1px 0 var(--glass-edge), inset 0 1px 0 var(--glass-inner);
+  z-index: var(--layer-float);
+}
+.topbar .crumb { font-size: 14px; font-weight: 500; line-height: 1.4; white-space: nowrap; }
+.topbar .crumb-sep { color: var(--muted-foreground); }
+.topbar .crumb-sub { color: var(--muted-foreground); font-weight: 400; }
+.topbar-spacer { flex: 1; }
+.menu-wrap { position: relative; }
+.menu-pop {
+  position: absolute; right: 0; top: calc(100% + 8px); min-width: 220px; padding: 6px;
+  display: flex; flex-direction: column; gap: 2px;
+  z-index: var(--layer-dialog);
+}
+.menu-item {
+  display: flex; align-items: center; gap: 10px;
+  min-height: 36px; padding: 0 10px;
+  border-radius: var(--radius-sm);
+  font-size: 14px; line-height: 1.4; text-align: left; width: 100%;
+  color: var(--popover-foreground);
+}
+.menu-item:hover { background-color: var(--glass-state); }
+.menu-item.danger { color: var(--color-danger-soft-foreground); }
+.menu-item:disabled { opacity: 0.5; cursor: not-allowed; }
+.menu-label { font-size: 12px; line-height: 1.4; color: var(--muted-foreground); padding: 6px 10px 2px; }
+.menu-sep { height: 1px; background-color: var(--border); margin: 4px 0; }
+.user-btn {
+  display: inline-flex; align-items: center; gap: 8px;
+  height: 40px; padding: 0 8px 0 4px;
+  border-radius: var(--radius-control);
+  color: var(--foreground); font-size: 14px; max-width: 220px;
+}
+.user-btn:hover, .user-btn[aria-expanded="true"] { background-color: var(--glass-state); }
+.user-name { white-space: nowrap; font-weight: 500; }
+.avatar {
+  width: 28px; height: 28px; border-radius: 999px; flex: 0 0 auto;
+  display: inline-flex; align-items: center; justify-content: center;
+  background-color: var(--glass-control);
+  box-shadow: inset 0 1px 0 var(--glass-control-rim), inset 0 0 0 1px var(--glass-edge);
+  font-size: 12px; font-weight: 600; color: var(--foreground);
+}
+.avatar-lg { width: 44px; height: 44px; font-size: 16px; }
+.scope-btn {
+  display: inline-flex; align-items: center; gap: 6px;
+  height: 36px; padding: 0 10px;
+  border-radius: var(--radius-control);
+  font-size: 14px; font-weight: 500; line-height: 1.4; white-space: nowrap;
+  color: var(--foreground);
+}
+.scope-btn:hover, .scope-btn[aria-expanded="true"] { background-color: var(--glass-state); }
+.mobile-menu-btn { display: none; }
+
+.content {
+  width: 100%; max-width: var(--container-page-wide);
+  margin: 0 auto; padding: 24px 24px 64px;
+  display: flex; flex-direction: column; gap: 20px;
+}
+.page-head { display: flex; align-items: flex-start; gap: 16px; flex-wrap: wrap; }
+.page-head .head-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.eyebrow { font-size: 12px; font-weight: 500; line-height: 1.4; letter-spacing: 0.02em; color: var(--muted-foreground); }
+.page-head p { color: var(--muted-foreground); line-height: 1.5; max-width: 72ch; }
+.page-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+
+.tabs { display: flex; gap: 4px; padding: 4px; background-color: var(--muted); border-radius: var(--radius-control); width: fit-content; max-width: 100%; flex-wrap: wrap; }
+.tab {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  min-height: 32px; padding: 0 12px;
+  border-radius: calc(var(--radius-control) - 4px);
+  font-size: 14px; font-weight: 500; line-height: 1.4; white-space: nowrap;
+  color: var(--muted-foreground);
+  transition: background-color 120ms ease-out;
+}
+.tab:hover { color: var(--foreground); }
+.tab[aria-selected="true"] {
+  background-color: var(--glass-state);
+  color: var(--foreground);
+  font-weight: 600;
+  box-shadow: inset 0 1px 0 var(--glass-state-rim), inset 0 0 0 1px var(--glass-state-edge);
+}
+
+/* ---- 卡片内部结构 ---- */
+.card-head { display: flex; align-items: flex-start; gap: 12px; padding: 20px 20px 0; }
+.card-head .card-titles { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.card-head .card-action { flex: 0 0 auto; }
+.card-head .badge { flex: 0 0 auto; }
+.card-head p { color: var(--muted-foreground); line-height: 1.5; }
+.card-body { padding: 16px 20px 20px; display: flex; flex-direction: column; gap: 16px; }
+.card-body.flush { padding: 8px 20px 12px; }
+.card-foot { padding: 0 20px 20px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.sep { height: 1px; background-color: var(--border); border: 0; margin: 0; }
+.divider-text { display: flex; align-items: center; gap: 12px; color: var(--muted-foreground); font-size: 13px; }
+.divider-text::before, .divider-text::after { content: ""; height: 1px; background-color: var(--border); flex: 1; }
+
+/* 网格 */
+.grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+.list-stack { display: flex; flex-direction: column; }
+.list-row {
+  display: flex; align-items: center; gap: 12px;
+  padding: 16px 0; min-height: 56px;
+}
+.list-row + .list-row { border-top: 1px solid var(--border); }
+.list-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.list-title { font-size: 14px; font-weight: 600; line-height: 1.5; }
+.list-meta { font-size: 12px; line-height: 1.5; color: var(--muted-foreground); overflow-wrap: anywhere; }
+.list-actions { display: flex; align-items: center; gap: 6px; flex: 0 0 auto; }
+.icon-tile {
+  width: 40px; height: 40px; border-radius: 10px; flex: 0 0 auto;
+  display: inline-flex; align-items: center; justify-content: center;
+  background-color: var(--glass-control);
+  box-shadow: inset 0 1px 0 var(--glass-control-rim), inset 0 0 0 1px var(--glass-edge);
+  color: var(--foreground);
+}
+.scope-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip {
+  display: inline-flex; align-items: center; height: 24px; padding: 0 8px;
+  border-radius: 6px;
+  background-color: var(--glass-control);
+  box-shadow: inset 0 1px 0 var(--glass-control-rim), inset 0 0 0 1px var(--glass-edge);
+  font-family: var(--font-mono); font-size: 12px; line-height: 1; color: var(--foreground);
+  white-space: nowrap;
+}
+
+/* 指标卡 */
+.metric { padding: 16px 20px; display: flex; flex-direction: column; gap: 6px; }
+.metric-label { font-size: 12px; font-weight: 500; line-height: 1.4; color: var(--muted-foreground); }
+.metric-num { font-size: 24px; font-weight: 600; line-height: 1.25; font-variant-numeric: tabular-nums; }
+.metric-note { font-size: 12px; line-height: 1.5; color: var(--muted-foreground); }
+.progress { height: 8px; border-radius: 999px; background-color: var(--muted); overflow: hidden; margin-top: 4px; }
+.progress > span { display: block; height: 100%; border-radius: 999px; background-color: var(--primary); }
+
+/* 资料定义列表 */
+.def-list { display: grid; grid-template-columns: 140px minmax(0, 1fr); gap: 0; }
+.def-list dt, .def-list dd { margin: 0; padding: 12px 0; border-bottom: 1px solid var(--border); }
+.def-list dt { color: var(--muted-foreground); font-size: 14px; }
+.def-list dd { font-size: 14px; overflow-wrap: anywhere; }
+.def-list dt:last-of-type, .def-list dd:last-of-type { border-bottom: 0; }
+
+/* 表格 */
+.table-wrap { width: 100%; overflow-x: auto; }
+.data-table { width: 100%; border-collapse: collapse; font-size: 14px; }
+.data-table th {
+  height: 40px; padding: 8px 12px; text-align: left;
+  font-size: 12px; font-weight: 500; color: var(--muted-foreground);
+  background-color: var(--muted); line-height: 1.4; white-space: nowrap;
+}
+.data-table th:first-child { border-top-left-radius: var(--radius-md); border-bottom-left-radius: var(--radius-md); }
+.data-table th:last-child { border-top-right-radius: var(--radius-md); border-bottom-right-radius: var(--radius-md); }
+.data-table td { height: 53px; padding: 8px 12px; vertical-align: middle; border-bottom: 1px solid var(--border); }
+.data-table tbody tr:last-child td { border-bottom: 0; }
+.data-table tbody tr:hover { background-color: var(--row-hover); }
+.cell-main { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.cell-name { font-weight: 600; line-height: 1.45; white-space: nowrap; }
+.cell-sub { font-size: 12px; color: var(--muted-foreground); line-height: 1.45; white-space: nowrap; }
+.cell-actions { width: 48px; text-align: right; white-space: nowrap; }
+.card-list { display: none; flex-direction: column; }
+.mobile-card { padding: 14px 0; display: flex; flex-direction: column; gap: 10px; }
+.mobile-card + .mobile-card { border-top: 1px solid var(--border); }
+.mobile-card-top { display: flex; align-items: flex-start; gap: 10px; }
+.mobile-card-actions { display: flex; gap: 8px; }
+
+/* 个人资料头部 */
+.profile-head { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; }
+.profile-head .who { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.profile-head .who .name { font-size: 16px; font-weight: 600; line-height: 1.4; }
+.profile-head .who .meta { color: var(--muted-foreground); font-size: 13px; line-height: 1.5; }
+
+/* 组织卡片 */
+.org-card { padding: 20px; display: flex; flex-direction: column; gap: 14px; }
+.org-card-head { display: flex; align-items: flex-start; gap: 12px; }
+.org-card-head .org-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.org-card-head h3 { font-size: 16px; }
+.org-slug { font-family: var(--font-mono); font-size: 12px; color: var(--muted-foreground); line-height: 1.5; }
+.org-card-meta { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; font-size: 13px; color: var(--muted-foreground); }
+
+/* 应用卡片 */
+.app-card { padding: 20px; display: flex; flex-direction: column; gap: 14px; }
+.app-head { display: flex; align-items: flex-start; gap: 12px; }
+.app-head .app-titles { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.app-head h3 { font-size: 16px; }
+.app-cat { font-size: 12px; color: var(--muted-foreground); line-height: 1.6; }
+.app-desc { color: var(--muted-foreground); line-height: 1.5; }
+.app-note { font-size: 14px; line-height: 1.5; color: var(--muted-foreground); display: flex; align-items: flex-start; gap: 6px; }
+.app-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: auto; }
+
+/* 通行密钥行 */
+.pk-row { display: flex; align-items: center; gap: 12px; padding: 14px 0; }
+.pk-row + .pk-row { border-top: 1px solid var(--border); }
+.pk-icon { width: 36px; height: 36px; border-radius: 10px; flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; background-color: var(--glass-control); box-shadow: inset 0 1px 0 var(--glass-control-rim), inset 0 0 0 1px var(--glass-edge); }
+.pk-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.pk-top { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.pk-name { font-size: 14px; font-weight: 600; line-height: 1.5; overflow-wrap: anywhere; }
+.pk-meta { font-size: 12px; line-height: 1.5; color: var(--muted-foreground); overflow-wrap: anywhere; }
+.pk-actions { display: flex; gap: 4px; align-items: center; flex: 0 0 auto; }
+.pk-rename { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; width: 100%; }
+.pk-rename .input { flex: 1; min-width: 160px; height: 36px; }
+.pk-add-form { display: flex; gap: 8px; align-items: flex-end; flex-wrap: wrap; padding: 12px 0 2px; }
+.pk-add-form .field { flex: 1; min-width: 200px; }
+
+/* 弹层：对话框 */
+.overlay {
+  position: fixed; inset: 0; z-index: var(--layer-veil);
+  background-color: var(--overlay);
+  display: flex; align-items: center; justify-content: center;
+  padding: 24px;
+}
+.dialog {
+  width: 100%; max-width: 460px; max-height: calc(100vh - 48px); overflow-y: auto;
+  padding: 24px; display: flex; flex-direction: column; gap: 16px;
+  z-index: var(--layer-dialog);
+  position: relative;
+  background-color: var(--popover);
+  border-radius: var(--radius-xl);
+  box-shadow:
+    inset 0 1px 0 var(--glass-rim),
+    inset 0 -1px 0 var(--popover-under),
+    0 0 0 1px var(--popover-edge),
+    0 24px 60px -18px var(--glass-shade),
+    0 6px 16px -6px var(--glass-lift);
+}
+.dialog h2 { font-size: 18px; line-height: 1.4; }
+.dialog p { color: var(--muted-foreground); line-height: 1.5; }
+.dialog-actions { display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap; margin-top: 4px; }
+
+/* Toast */
+.toast-region {
+  position: fixed; right: 24px; bottom: 24px; z-index: var(--layer-toast);
+  display: flex; flex-direction: column; gap: 8px; max-width: min(360px, calc(100vw - 32px));
+  pointer-events: none;
+}
+.toast {
+  display: flex; align-items: flex-start; gap: 10px;
+  padding: 12px 16px; font-size: 14px; line-height: 1.5;
+  pointer-events: auto;
+}
+.toast .ico { margin-top: 2px; }
+.toast-success .ico { color: var(--color-success); }
+.toast-info .ico { color: var(--color-info); }
+
+/* 空态内嵌卡片 */
+.empty-inline { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 8px; padding: 28px 16px; }
+.empty-inline p { color: var(--muted-foreground); max-width: 44ch; line-height: 1.5; }
+.empty-inline .state-icon { margin-bottom: 2px; }
+.inline-gate {
+  display: flex; gap: 10px; align-items: flex-start;
+  padding: 12px 16px; border-radius: var(--radius-md);
+  background-color: var(--color-warning-soft); color: var(--color-warning-soft-foreground);
+  box-shadow: inset 0 0 0 1px var(--color-warning-line);
+  font-size: 14px; line-height: 1.5;
+}
+.inline-gate .gate-title { font-weight: 600; color: var(--foreground); }
+
+/* 演示用：小 spinner */
+.spinner { width: 14px; height: 14px; border-radius: 999px; border: 2px solid currentColor; border-right-color: transparent; animation: spin 0.8s linear infinite; flex: 0 0 auto; }
+@keyframes spin { to { transform: rotate(360deg); } }
+
+/* 响应式 */
+@media (max-width: 1180px) {
+  .demo-panel { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (max-width: 1023px) {
+  .hide-secondary { display: none !important; }
+  .grid-3 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .grid-2 { grid-template-columns: 1fr; }
+  .topbar .crumb { display: none; }
+}
+@media (max-width: 767px) {
+  .grid-3 { grid-template-columns: 1fr; }
+  .demo-summary { padding: 10px 16px; min-height: 48px; }
+  .demo-panel { grid-template-columns: repeat(2, minmax(0, 1fr)); padding: 4px 16px 16px; }
+  .auth-top { padding: 16px 16px 0; }
+  .auth-main { padding: 24px 16px 48px; }
+  .auth-card { padding: 20px 16px; }
+  .auth-footer { padding: 0 16px 24px; }
+  .sidebarguard { display: none; }
+  .sidebar { display: none; }
+  .app-shell.nav-open .sidebar {
+    display: flex; position: fixed; left: 0; top: 0; height: 100vh; width: min(288px, 86vw);
+    z-index: var(--layer-dialog);
+  }
+  .app-shell.nav-open .nav-scrim {
+    display: block; position: fixed; inset: 0; z-index: var(--layer-veil);
+    background-color: var(--overlay); border: 0;
+  }
+  .nav-scrim { display: none; }
+  .mobile-menu-btn { display: inline-flex; }
+  .topbar { padding: 0 16px; gap: 4px; height: 56px; }
+  .topbar .crumb { display: none; }
+  .topbar .user-name { display: none; }
+  .content { padding: 16px 16px 48px; gap: 16px; }
+  .card-pad, .card-head, .card-body, .card-foot, .org-card, .app-card, .metric { padding-left: 16px; padding-right: 16px; }
+  .card-head { padding-top: 16px; }
+  .card-body { padding-bottom: 16px; }
+  .page-head .page-actions { width: 100%; }
+  .page-head .page-actions .btn { flex: 1; }
+  .btn { min-height: 44px; }
+  .btn-sm { min-height: 40px; }
+  .icon-btn, .btn-icon { width: 44px; height: 44px; }
+  .nav-item, .menu-item, .scope-btn, .admin-link { min-height: 44px; }
+  .input, .select { height: 44px; }
+  .tab { min-height: 44px; padding: 0 10px; }
+  .pk-rename .input { height: 44px; }
+  .data-table-wrap { display: none; }
+  .card-list { display: flex; }
+  .def-list { grid-template-columns: 1fr; gap: 0; }
+  .def-list dt { padding: 10px 0 0; border-bottom: 0; font-size: 12px; }
+  .def-list dd { padding: 2px 0 10px; }
+  .toast-region { right: 16px; bottom: 16px; left: 16px; max-width: none; }
+  .overlay { padding: 0; align-items: flex-end; }
+  .dialog { max-width: none; border-radius: var(--radius-xl) var(--radius-xl) 0 0; max-height: 88vh; padding: 20px 16px; }
+  .dialog-actions .btn { flex: 1; }
+  .list-row { align-items: flex-start; flex-wrap: wrap; }
+  .list-actions { width: 100%; }
+  .list-actions .btn { flex: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* ---- 补充：链接、复选、跳转链接、浮动菜单、演示条 ---- */
+.link { color: var(--brand-soft-foreground); text-decoration: underline; text-underline-offset: 2px; }
+.link-btn {
+  display: inline-flex; align-items: center; gap: 6px;
+  min-height: 32px; color: var(--brand-soft-foreground);
+  font-size: 14px; font-weight: 500; line-height: 1.5; text-align: left;
+  text-decoration: underline; text-underline-offset: 2px;
+}
+.link-btn:hover { color: var(--foreground); }
+.checkbox { width: 20px; height: 20px; flex: 0 0 auto; accent-color: var(--primary); }
+.check-label { display: inline-flex; align-items: center; gap: 8px; min-height: 32px; font-size: 14px; cursor: pointer; }
+.skip-link {
+  position: absolute; left: 16px; top: -100px; z-index: var(--layer-toast);
+  padding: 12px 16px; border-radius: var(--radius-control);
+  background-color: var(--popover); color: var(--popover-foreground);
+  box-shadow: inset 0 1px 0 var(--glass-rim), 0 0 0 1px var(--popover-edge), 0 12px 32px -14px var(--glass-shade);
+  font-size: 14px; line-height: 1.4;
+}
+.skip-link:focus { top: 12px; }
+.floating-menu {
+  position: fixed; min-width: 208px; padding: 6px;
+  display: flex; flex-direction: column; gap: 2px;
+  background-color: var(--popover); color: var(--popover-foreground);
+  border-radius: var(--radius-md);
+  box-shadow:
+    inset 0 1px 0 var(--glass-rim),
+    inset 0 -1px 0 var(--popover-under),
+    0 0 0 1px var(--popover-edge),
+    0 24px 60px -18px var(--glass-shade),
+    0 6px 16px -6px var(--glass-lift);
+  z-index: var(--layer-dialog);
+}
+.form-error-summary { display: flex; flex-direction: column; gap: 4px; }
+.field-label .optional { color: var(--muted-foreground); font-weight: 400; font-size: 12px; margin-left: 4px; }
+.steps { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 6px; font-size: 14px; line-height: 1.5; color: var(--muted-foreground); }
+.steps strong { color: var(--foreground); font-weight: 600; }
+.kv-inline { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.nowrap { white-space: nowrap; }
+@media (max-width: 1023px) {
+  .topbar .crumb { display: none !important; }
+}
+@media (max-width: 767px) {
+  .link-btn { min-height: 44px; }
+  .check-label { min-height: 44px; }
+  .checkbox { width: 24px; height: 24px; }
+  .floating-menu { min-width: 220px; }
+}
+
+.grid-4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; }
+@media (max-width: 1279px) { .grid-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 767px) { .grid-4 { grid-template-columns: 1fr; } }
+.grid-metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+@media (max-width: 1023px) { .grid-metrics { grid-template-columns: 1fr; } }
+
+/* 演示栏展开时的顶栏/侧栏 sticky 让位，避免与固定 demo 面板重叠 */
+
+@media (max-width: 767px) {
+  .topbar .crumb-sep { display: none; }
+}
+
+</style>
+</head>
+<body>
+<a class="skip-link" href="#main">跳到主要内容</a>
+
+<details class="demo" id="demoBar" open>
+  <summary class="demo-summary">
+    <i data-icon="sparkles" class="ico"></i>
+    <span class="demo-tag">设计原型 · 演示数据</span>
+    <span class="demo-current" id="demoCurrent"></span>
+    <i data-icon="chevron-down" class="ico demo-caret"></i>
+  </summary>
+  <div class="demo-panel" role="group" aria-label="演示控件">
+    <label class="demo-field"><span>页面</span>
+      <select class="select" id="ctlPage" aria-label="演示页面">
+        <optgroup label="认证页（未登录）">
+          <option value="login">登录 · 通用</option>
+          <option value="login-hive">登录 · 来自 hive 跳转</option>
+          <option value="login-pk-unsupported">登录 · Passkey 不支持</option>
+          <option value="forgot">忘记密码 · 外部客户引导</option>
+        </optgroup>
+        <optgroup label="注册页">
+          <option value="register-open">注册 · 开放 open</option>
+          <option value="register-invite">注册 · 邀请 invite</option>
+          <option value="register-closed">注册 · 关闭 closed</option>
+        </optgroup>
+        <optgroup label="我的账号（已登录）">
+          <option value="account-profile">我的账号 · 资料</option>
+          <option value="account-security">我的账号 · 安全</option>
+          <option value="account-apps">我的账号 · 已授权应用</option>
+        </optgroup>
+        <optgroup label="组织自助">
+          <option value="orgs">组织 · 概览</option>
+          <option value="org-detail">组织 · 详情（成员）</option>
+          <option value="org-invite">组织 · 邀请</option>
+          <option value="org-apps">组织 · 应用授权</option>
+        </optgroup>
+        <optgroup label="应用中心">
+          <option value="apps">应用中心</option>
+          <option value="app-stopped">应用 · 停止服务页</option>
+        </optgroup>
+        <optgroup label="状态样例（五态）">
+          <option value="states">五态总览</option>
+        </optgroup>
+      </select>
+    </label>
+    <label class="demo-field"><span>身份（realm）</span>
+      <select class="select" id="ctlRealm" aria-label="演示身份 realm">
+        <option value="external">外部客户 · external</option>
+        <option value="internal">内部员工（admin）· internal</option>
+        <option value="internal-user">内部员工（非 admin）· internal</option>
+      </select>
+    </label>
+    <label class="demo-field"><span>五态（页面内状态）</span>
+      <select class="select" id="ctlState" aria-label="演示五态">
+        <option value="default">默认（有数据）</option>
+        <option value="loading">加载中</option>
+        <option value="empty">空</option>
+        <option value="error">错误</option>
+        <option value="forbidden">权限不足</option>
+        <option value="success">成功回执</option>
+      </select>
+    </label>
+    <label class="demo-field"><span>主题</span>
+      <select class="select" id="ctlTheme" aria-label="演示主题">
+        <option value="dark">暗色（原态）</option>
+        <option value="light">亮色（日光）</option>
+      </select>
+    </label>
+    <label class="demo-field"><span>Passkey 环境</span>
+      <select class="select" id="ctlPasskey" aria-label="演示 Passkey 环境">
+        <option value="supported">浏览器支持</option>
+        <option value="unsupported">不支持</option>
+      </select>
+    </label>
+    <label class="demo-field"><span>应用发布状态（应用中心）</span>
+      <select class="select" id="ctlPublish" aria-label="演示应用发布状态">
+        <option value="public_on">public_on 公开</option>
+        <option value="beta-out">beta · 名单外</option>
+        <option value="beta-in">beta · 名单内</option>
+        <option value="public_off">public_off 停止服务</option>
+      </select>
+    </label>
+    <p class="demo-note">本页为设计原型，所有姓名、组织、应用与会话均为演示数据；页面只用于评审信息架构、五态、390/1440 与明暗主题。生产实现使用 shadcn 官方件 + solid-glass 语义令牌。</p>
+  </div>
+</details>
+
+<div id="appRoot"></div>
+<div class="toast-region" id="toastRegion" role="status" aria-live="polite" aria-atomic="false"></div>
+<div id="menuLayer"></div>
+<div id="dialogLayer"></div>
+
+<script>
+/* 图标：lucide 单色线性图标（内联 SVG，aria-hidden；设计物占位，生产用 lucide-react） */
+const ICON_PATHS = {
+  shapes: '<path d="M8.3 10a.7.7 0 0 1-.626-1.079L11.4 3a.7.7 0 0 1 1.198-.043L16.3 8.9a.7.7 0 0 1-.572 1.1Z"/><rect width="7" height="7" x="3" y="14" rx="1"/><circle cx="17.5" cy="17.5" r="3.5"/>',
+  mail: '<rect width="20" height="16" x="2" y="4" rx="2"/><path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"/>',
+  'key-round': '<path d="m21 2-9.6 9.6"/><path d="m15.5 7.5 3 3L22 7l-3-3"/><circle cx="7.5" cy="15.5" r="5.5"/>',
+  lock: '<rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>',
+  user: '<path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/>',
+  users: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>',
+  'user-plus': '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><line x1="19" x2="19" y1="8" y2="14"/><line x1="22" x2="16" y1="11" y2="11"/>',
+  'building-2': '<path d="M6 22V4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v18Z"/><path d="M6 12H4a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/><path d="M18 9h2a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-2"/><path d="M10 6h4"/><path d="M10 10h4"/><path d="M10 14h4"/><path d="M10 18h4"/>',
+  'layout-grid': '<rect width="7" height="7" x="3" y="3" rx="1"/><rect width="7" height="7" x="14" y="3" rx="1"/><rect width="7" height="7" x="14" y="14" rx="1"/><rect width="7" height="7" x="3" y="14" rx="1"/>',
+  'shield-check': '<path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/>',
+  shield: '<path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/>',
+  smartphone: '<rect width="14" height="20" x="5" y="2" rx="2" ry="2"/><path d="M12 18h.01"/>',
+  plus: '<path d="M5 12h14"/><path d="M12 5v14"/>',
+  pencil: '<path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/><path d="m15 5 4 4"/>',
+  trash: '<path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/><line x1="10" x2="10" y1="11" y2="17"/><line x1="14" x2="14" y1="11" y2="17"/>',
+  check: '<polyline points="20 6 9 17 4 12"/>',
+  x: '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
+  'triangle-alert': '<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/>',
+  'alert-circle': '<circle cx="12" cy="12" r="10"/><line x1="12" x2="12" y1="8" y2="12"/><line x1="12" x2="12.01" y1="16" y2="16"/>',
+  info: '<circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/>',
+  refresh: '<path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/>',
+  'chevron-down': '<path d="m6 9 6 6 6-6"/>',
+  'chevron-right': '<path d="m9 18 6-6-6-6"/>',
+  'chevron-left': '<path d="m15 18-6-6 6-6"/>',
+  'arrow-right': '<path d="M5 12h14"/><path d="m12 5 7 7-7 7"/>',
+  'arrow-left': '<path d="m12 19-7-7 7-7"/><path d="M19 12H5"/>',
+  'log-out': '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" x2="9" y1="12" y2="12"/>',
+  settings: '<path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/>',
+  search: '<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>',
+  more: '<circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/>',
+  'external-link': '<path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>',
+  globe: '<circle cx="12" cy="12" r="10"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/><path d="M2 12h20"/>',
+  clock: '<circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/>',
+  copy: '<rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/>',
+  eye: '<path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"/><circle cx="12" cy="12" r="3"/>',
+  'eye-off': '<path d="M10.733 5.076a10.744 10.744 0 0 1 11.205 6.575 1 1 0 0 1 0 .696 10.747 10.747 0 0 1-1.444 2.49"/><path d="M14.084 14.158a3 3 0 0 1-4.242-4.242"/><path d="M17.479 17.499a10.75 10.75 0 0 1-15.417-5.151 1 1 0 0 1 0-.696 10.75 10.75 0 0 1 4.446-5.143"/><path d="m2 2 20 20"/>',
+  menu: '<line x1="4" x2="20" y1="12" y2="12"/><line x1="4" x2="20" y1="6" y2="6"/><line x1="4" x2="20" y1="18" y2="18"/>',
+  ban: '<circle cx="12" cy="12" r="10"/><path d="m4.9 4.9 14.2 14.2"/>',
+  sparkles: '<path d="m12 3-1.9 5.8a2 2 0 0 1-1.3 1.3L3 12l5.8 1.9a2 2 0 0 1 1.3 1.3L12 21l1.9-5.8a2 2 0 0 1 1.3-1.3L21 12l-5.8-1.9a2 2 0 0 1-1.3-1.3Z"/><path d="M5 3v4"/><path d="M3 5h4"/><path d="M19 17v4"/><path d="M17 19h4"/>',
+  power: '<path d="M12 2v10"/><path d="M18.4 6.6a9 9 0 1 1-12.77.04"/>',
+  'circle-check': '<circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/>',
+  inbox: '<polyline points="22 12 16 12 14 15 10 15 8 12 2 12"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/>',
+  'message-square': '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>',
+  terminal: '<polyline points="4 17 10 11 4 5"/><line x1="12" x2="20" y1="19" y2="19"/>',
+  radio: '<path d="M4.9 19.1C1 15.2 1 8.8 4.9 4.9"/><path d="M7.8 16.2c-2.3-2.3-2.3-6.1 0-8.5"/><circle cx="12" cy="12" r="2"/><path d="M16.2 7.8c2.3 2.3 2.3 6.1 0 8.5"/><path d="M19.1 4.9C23 8.8 23 15.1 19.1 19"/>',
+  wrench: '<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/>',
+  layers: '<path d="M12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83Z"/><path d="m22 12.65-9.17 4.16a2 2 0 0 1-1.66 0L2 12.65"/><path d="m22 17.65-9.17 4.16a2 2 0 0 1-1.66 0L2 17.65"/>',
+  bell: '<path d="M10.268 21a2 2 0 0 0 3.464 0"/><path d="M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326"/>',
+  calendar: '<path d="M8 2v4"/><path d="M16 2v4"/><rect width="18" height="18" x="3" y="4" rx="2"/><path d="M3 10h18"/>',
+  'circle-slash': '<circle cx="12" cy="12" r="10"/><path d="m4.9 4.9 14.2 14.2"/>',
+  sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/>',
+  moon: '<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>',
+  fingerprint: '<path d="M12 10a2 2 0 0 0-2 2c0 1.02-.1 2.51-.26 4"/><path d="M14 13.12c0 2.38 0 6.38-1 8.88"/><path d="M17.29 21.02c.12-.6.43-2.3.5-3.02"/><path d="M2 12a10 10 0 0 1 18-6"/><path d="M2 16h.01"/><path d="M21.8 16c.2-2 .131-5.354 0-6"/><path d="M5 19.5C5.5 18 6 15 6 12a6 6 0 0 1 .34-2"/><path d="M8.65 22c.21-.66.45-1.32.57-2"/><path d="M9 6.8a6 6 0 0 1 9 5.2v2"/>'
+};
+(function hydrateIcons() {
+  function svg(name, cls) {
+    const p = ICON_PATHS[name] || ICON_PATHS['circle-slash'];
+    return '<svg class="' + (cls || 'ico') + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + p + '</svg>';
+  }
+  window.__icon = function (name, cls) { return svg(name, cls); };
+  function run(root) {
+    (root || document).querySelectorAll('i[data-icon]').forEach(function (el) {
+      if (el.dataset.done) return;
+      el.dataset.done = '1';
+      el.outerHTML = svg(el.getAttribute('data-icon'), el.getAttribute('data-icon-class') || 'ico');
+    });
+  }
+  window.__hydrateIcons = run;
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', function () { run(); });
+  else run();
+})();
+
+</script>
+<script>
+/* ==========================================================================
+   Hive Accounts Portal — 设计原型脚本（设计物，非生产代码）
+   所有数据均为演示数据；生产实现由服务端 API + shadcn 官方件承载。
+   ========================================================================== */
+(function () {
+  'use strict';
+
+  // ---------------------------------------------------------------- 演示数据
+  const USERS = {
+    external: {
+      name: '林晓', username: 'linxiao', realm: 'external', actorKind: 'human', role: 'user', status: 'active',
+      contactName: '林晓', contactEmail: '', contactPhone: '138 **** 6621',
+      orgs: [
+        { id: 'org-ys', name: '远山设计', slug: 'yuanshan-design', role: 'owner', status: 'active', seatLimit: 5, seatsUsed: 3, appCount: 2 },
+        { id: 'org-ba', name: '北岸酒店', slug: 'beian-hotel', role: 'member', status: 'active', seatLimit: 3, seatsUsed: 2, appCount: 1 }
+      ],
+      caps: [
+        { slug: 'chat.basic', source: '组织继承' },
+        { slug: 'api.member', source: '自身授权' }
+      ],
+      passkeys: [
+        { id: 'pk_1', name: 'MacBook Pro 触控 ID', createdAt: '2026-11-02', lastUsedAt: '2026-12-28 09:12', transports: '设备内置', backupState: '已备份', prefix: 'k9f2…a71c' },
+        { id: 'pk_2', name: 'YubiKey 5C', createdAt: '2026-11-18', lastUsedAt: '从未使用', transports: 'USB 安全密钥', backupState: '未备份', prefix: 'm4d0…3e8b' }
+      ],
+      grants: ['chat', 'tokenapi']
+    },
+    internal: {
+      name: '陈屿', username: 'chenyu', realm: 'internal', actorKind: 'human', role: 'admin', status: 'active',
+      contactName: '陈屿', contactEmail: 'chenyu@fde2e.com', contactPhone: '139 **** 0102',
+      workEmail: 'chenyu@fde2e.com',
+      orgs: [],
+      caps: [
+        { slug: 'accounts:read', source: '管理员模板' },
+        { slug: 'accounts:write', source: '管理员模板' },
+        { slug: 'audit:read', source: '管理员模板' },
+        { slug: 'mail.basic', source: '自身授权' }
+      ],
+      passkeys: [
+        { id: 'pk_i1', name: '办公 MacBook Air', createdAt: '2026-10-06', lastUsedAt: '2026-12-28 08:40', transports: '设备内置', backupState: '已备份', prefix: 'p8aa…90f3' }
+      ],
+      grants: ['chat', 'tokenapi']
+    },
+    'internal-user': {
+      name: '周启', username: 'zhouqi', realm: 'internal', actorKind: 'human', role: 'user', status: 'active',
+      contactName: '周启', contactEmail: 'zhouqi@fde2e.com', contactPhone: '',
+      workEmail: 'zhouqi@fde2e.com',
+      orgs: [],
+      caps: [
+        { slug: 'mail.basic', source: '内部员工默认' },
+        { slug: 'chat.basic', source: '内部员工默认' }
+      ],
+      passkeys: [],
+      grants: ['chat']
+    }
+  };
+
+  // 应用目录（演示数据；状态取自 hive-account-domains app-catalog spec 的四种发布状态）
+  const APPS = [
+    { key: 'chat', name: 'Chat', category: '产品应用', icon: 'message-square', state: 'public_on', granted: ['chat.basic'], desc: '团队对话与编程助手，支持 Accounts 统一登录。', openLabel: '打开 Chat' },
+    { key: 'tokenapi', name: 'TokenAPI', category: '产品应用', icon: 'terminal', state: 'public_on', granted: ['api.member'], desc: '模型调用接入服务，为成员签发设备令牌。', openLabel: '打开 TokenAPI' },
+    { key: 'dive', name: 'Dive 远程配置', category: '产品应用', icon: 'radio', state: 'not_granted', granted: [], desc: '远程配置设备注册与同步；需要 TokenAPI 设备凭据。', openLabel: '打开 Dive 远程配置' },
+    { key: 'bugsink', name: 'Bugsink', category: '集成服务', icon: 'layers', state: 'beta_in', granted: [], desc: '错误追踪与事件归集，尝鲜名单内的组织可用。', openLabel: '打开 Bugsink' },
+    { key: 'skills', name: 'Skills', category: '集成服务', icon: 'wrench', state: 'not_open', granted: [], desc: '技能库管理；当前仅对内部员工开放。', openLabel: '打开 Skills' },
+    { key: 'magpie', name: 'Magpie 服务', category: '集成服务', icon: 'sparkles', state: 'not_open', granted: [], desc: 'AI 服务绑定与转发；当前未对外部客户开放。', openLabel: '打开 Magpie 服务' },
+    { key: 'contact', name: '联系线索', category: '业务模块', icon: 'inbox', state: 'not_open', granted: [], desc: '官网联系表单与线索收件箱；按邀请开通。', openLabel: '打开联系线索' },
+    { key: 'tunnels', name: '隧道与域名自助', category: '接入应用', icon: 'globe', state: 'public_off', granted: [], desc: '隧道、域名自助与 WebRTC 接入；默认对客户关闭。', openLabel: '打开隧道与域名自助' }
+  ];
+
+  // 组织演示数据（org-ys 远山设计）
+  const ORG_DATA = {
+    'org-ys': {
+      name: '远山设计', slug: 'yuanshan-design', status: 'active', seatLimit: 5,
+      members: [
+        { id: 'm1', name: '林晓', username: 'linxiao', role: 'owner', status: 'active', joinedAt: '2026-10-12' },
+        { id: 'm2', name: '苏禾', username: 'suhe', role: 'admin', status: 'active', joinedAt: '2026-10-18' },
+        { id: 'm3', name: '顾言', username: 'guyan', role: 'member', status: 'active', joinedAt: '2026-11-04' },
+        { id: 'm4', name: '何放', username: 'hefang', role: 'member', status: 'invited', joinedAt: '2026-12-26' }
+      ],
+      invitations: [
+        { id: 'inv_1', target: 'hefang@example.com', role: 'member', expiresAt: '2027-01-02', status: 'pending' },
+        { id: 'inv_2', target: 'lin.room@example.com', role: 'admin', expiresAt: '2026-12-10', status: 'expired' }
+      ],
+      orgCaps: [
+        { slug: 'chat.basic', source: '组织授权' },
+        { slug: 'api.member', source: '企业席位模板' }
+      ],
+      orgApps: [
+        { key: 'chat', name: 'Chat', grantedAt: '2026-10-12', template: '应用默认模板', caps: ['chat.basic'] },
+        { key: 'tokenapi', name: 'TokenAPI', grantedAt: '2026-11-20', template: '企业席位模板', caps: ['api.member'] }
+      ]
+    },
+    'org-ba': {
+      name: '北岸酒店', slug: 'beian-hotel', status: 'active', seatLimit: 3,
+      members: [
+        { id: 'm9', name: '周明', username: 'zhouming', role: 'owner', status: 'active', joinedAt: '2026-09-01' },
+        { id: 'm1', name: '林晓', username: 'linxiao', role: 'member', status: 'active', joinedAt: '2026-09-06' }
+      ],
+      invitations: [],
+      orgCaps: [{ slug: 'chat.basic', source: '组织授权' }],
+      orgApps: [{ key: 'chat', name: 'Chat', grantedAt: '2026-09-01', template: '应用默认模板', caps: ['chat.basic'] }]
+    }
+  };
+
+  // 已授权应用（外部用户视角的个人授权）
+  const GRANTS = [
+    { key: 'chat', name: 'Chat', state: 'public_on', scope: ['chat.basic'], since: '2026-10-12', note: '组织继承 + 自身授权' },
+    { key: 'tokenapi', name: 'TokenAPI', state: 'public_on', scope: ['api.member'], since: '2026-11-20', note: '自身授权' }
+  ];
+
+  // ---------------------------------------------------------------- 状态
+  const state = {
+    page: 'login',
+    realm: 'external',
+    uiState: 'default',      // default | loading | empty | error | forbidden | success
+    theme: 'dark',
+    passkey: 'supported',    // supported | unsupported
+    passkeyMode: 'list',     // list | empty | loading | error | unsupported | add | rename
+    publish: 'public_on',    // public_on | beta-out | beta-in | public_off（作用于 Chat 卡片）
+    registerPolicy: 'open',  // open | invite | closed
+    navOpen: false,
+    menu: null,              // { type, x, y, ... }
+    dialog: null,            // { type, ... }
+    pageData: {},            // 页面内临时数据（组织页角色切换、邀请表单、重命名等）
+    forgotStep: 1,
+    authBanner: null,        // 'invalid' | 'disabled' | 'hive-ok' | 'hive-denied' ...
+    registerMsg: null,
+    loginUser: 'external'
+  };
+
+  function currentUser() { return USERS[state.realm] || USERS.external; }
+  function canSeeAdmin() { return state.realm === 'internal' && currentUser().role === 'admin'; }
+  function hasMail() { return state.realm !== 'external' && !!currentUser().workEmail; }
+  function orgData(id) { return ORG_DATA[id] || ORG_DATA['org-ys']; }
+  function esc(v) {
+    return String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+  }
+  function icon(name, cls) { return window.__icon ? window.__icon(name, cls) : ''; }
+  function hydrate() { if (window.__hydrateIcons) window.__hydrateIcons(document.getElementById('appRoot')); }
+
+  const PAGE_LABELS = {
+    login: '登录 · 通用', 'login-hive': '登录 · 来自 hive 跳转', 'login-pk-unsupported': '登录 · Passkey 不支持',
+    forgot: '忘记密码', 'register-open': '注册 · 开放 open', 'register-invite': '注册 · 邀请 invite', 'register-closed': '注册 · 关闭 closed',
+    'account-profile': '我的账号 · 资料', 'account-security': '我的账号 · 安全', 'account-apps': '我的账号 · 已授权应用',
+    orgs: '组织 · 概览', 'org-detail': '组织 · 详情（成员）', 'org-invite': '组织 · 邀请', 'org-apps': '组织 · 应用授权',
+    apps: '应用中心', 'app-stopped': '应用 · 停止服务页', states: '五态总览'
+  };
+  const AUTH_PAGES = { login: 1, 'login-hive': 1, 'login-pk-unsupported': 1, forgot: 1, 'register-open': 1, 'register-invite': 1, 'register-closed': 1 };
+  const ORG_PAGES = { orgs: 1, 'org-detail': 1, 'org-invite': 1, 'org-apps': 1 };
+
+  // ---------------------------------------------------------------- 轻量 toast / dialog / menu
+  let toastTimer = null;
+  function toast(kind, msg) {
+    const region = document.getElementById('toastRegion');
+    if (!region) return;
+    region.innerHTML = '<div class="toast popover toast-' + (kind === 'success' ? 'success' : 'info') + '" role="status">' +
+      '<span class="ico-wrap">' + icon(kind === 'success' ? 'circle-check' : 'info') + '</span><span>' + esc(msg) + '</span></div>';
+    if (toastTimer) clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { region.innerHTML = ''; }, 5000);
+  }
+  function openDialog(d) { state.dialog = d; renderDialog(); }
+  function closeDialog() { state.dialog = null; renderDialog(); }
+  function openMenu(m) { state.menu = m; renderMenu(); }
+  function closeMenu() { if (state.menu) { state.menu = null; renderMenu(); } }
+
+  function renderDialog() {
+    const layer = document.getElementById('dialogLayer');
+    if (!layer) return;
+    if (!state.dialog) { layer.innerHTML = ''; document.body.style.overflow = ''; return; }
+    const d = state.dialog;
+    let title = '', body = '', actions = '', danger = false;
+    if (d.type === 'delete-passkey') {
+      const pk = currentUser().passkeys.find(function (p) { return p.id === d.id; });
+      title = '删除通行密钥「' + (pk ? pk.name : '') + '」？';
+      body = '<p>删除后，这台设备或安全密钥将不能再用于登录 accounts.fde2e.com。你的密码仍可正常使用；若这是最后一个通行密钥，建议先添加新的再删除。</p>';
+      actions = '<button class="btn btn-outline" data-action="dialog-cancel">取消</button><button class="btn btn-danger" data-action="confirm-delete-passkey" data-id="' + esc(d.id) + '">' + icon('trash') + ' 删除通行密钥</button>';
+      danger = true;
+    } else if (d.type === 'revoke-grant') {
+      title = '撤销「' + esc(d.name) + '」的授权？';
+      body = '<p>将收回该应用的授权范围（<span class="mono">' + esc((d.scope || []).join('、')) + '</span>），其它应用与组织继承的能力不受影响。' + esc(d.name) + ' 上使用此账号的会话将按应用策略失效。</p>';
+      actions = '<button class="btn btn-outline" data-action="dialog-cancel">取消</button><button class="btn btn-danger" data-action="confirm-revoke-grant" data-key="' + esc(d.key) + '">撤销授权</button>';
+      danger = true;
+    } else if (d.type === 'remove-member') {
+      title = '移除成员「' + esc(d.name) + '」？';
+      body = '<p>移除后立即释放 1 个席位，<span class="mono">' + esc(d.username) + '</span> 将失去组织继承的能力与应用访问权。其个人账号仍可登录，但不再属于该组织。</p>';
+      actions = '<button class="btn btn-outline" data-action="dialog-cancel">取消</button><button class="btn btn-danger" data-action="confirm-remove-member" data-id="' + esc(d.id) + '">移除成员</button>';
+      danger = true;
+    } else if (d.type === 'change-role') {
+      title = '更改「' + esc(d.name) + '」的组织角色';
+      body = '<div class="form"><label class="field"><span class="field-label">新角色</span><select class="select" id="roleChangeSelect" aria-label="新角色">' +
+        ['member', 'admin'].map(function (r) { return '<option value="' + r + '"' + (r === d.role ? ' selected' : '') + '>' + (r === 'admin' ? '管理员（admin）' : '成员（member）') + '</option>'; }).join('') +
+        '</select><span class="field-desc">组织角色只影响组织内的成员、邀请与席位管理，不会授予 Hive 管理端权限。</span></label></div>';
+      actions = '<button class="btn btn-outline" data-action="dialog-cancel">取消</button><button class="btn btn-primary" data-action="confirm-change-role" data-id="' + esc(d.id) + '">保存角色</button>';
+    } else if (d.type === 'invite-member') {
+      title = '邀请成员加入' + esc(d.orgName);
+      body = '<form class="form" id="inviteForm" data-form="invite">' +
+        '<label class="field"><span class="field-label">目标邮箱或用户名</span><input class="input" name="target" type="text" placeholder="name@example.com 或 username" autocomplete="off" required><span class="field-desc">对方将收到组织邀请；若还没有账号，可先注册后再兑换。</span></label>' +
+        '<label class="field"><span class="field-label">组织角色</span><select class="select" name="role" aria-label="组织角色"><option value="member">成员（member）</option><option value="admin">管理员（admin）</option></select></label>' +
+        '<label class="field"><span class="field-label">有效期</span><select class="select" name="expiry" aria-label="有效期"><option value="7">7 天</option><option value="30">30 天</option></select></label>' +
+        '<div class="dialog-actions"><button type="button" class="btn btn-outline" data-action="dialog-cancel">取消</button><button type="submit" class="btn btn-primary">发送邀请</button></div></form>';
+    }
+    layer.innerHTML = '<div class="overlay" data-action="overlay-close"><div class="dialog" role="dialog" aria-modal="true" aria-labelledby="dialogTitle" tabindex="-1">' +
+      '<h2 id="dialogTitle">' + title + '</h2>' + body +
+      (actions && d.type !== 'invite-member' ? '<div class="dialog-actions">' + actions + '</div>' : '') + '</div></div>';
+    document.body.style.overflow = 'hidden';
+    hydrate();
+    const dlg = layer.querySelector('.dialog');
+    if (dlg) {
+      const focusable = dlg.querySelector('input, select, button.btn-primary, button');
+      if (focusable) focusable.focus();
+    }
+  }
+
+  function renderMenu() {
+    const layer = document.getElementById('menuLayer');
+    if (!layer) return;
+    if (!state.menu) { layer.innerHTML = ''; return; }
+    const m = state.menu;
+    let items = '';
+    function item(label, action, extra) {
+      return '<button class="menu-item' + (extra && extra.danger ? ' danger' : '') + '" role="menuitem" data-action="' + action + '"' + (extra && extra.disabled ? ' disabled' : '') + '>' + (extra && extra.icon ? icon(extra.icon) : '') + '<span>' + esc(label) + '</span></button>';
+    }
+    if (m.type === 'account') {
+      items += item('账号资料', 'go', { icon: 'user' });
+      items += item('安全与通行密钥', 'go', { icon: 'shield-check' });
+      items += item('已授权应用', 'go', { icon: 'layout-grid' });
+      if (canSeeAdmin()) items += '<div class="menu-sep"></div>' + item('Hive 管理端', 'admin-link', { icon: 'external-link' });
+      items += '<div class="menu-sep"></div>' + item('退出登录', 'logout', { icon: 'log-out', danger: true });
+      items = items.replace(/data-action="go"/g, 'data-action="go" data-page="account-profile"');
+      // 精确重设各自目标
+      items = '<button class="menu-item" role="menuitem" data-action="go" data-page="account-profile">' + icon('user') + '<span>账号资料</span></button>' +
+        '<button class="menu-item" role="menuitem" data-action="go" data-page="account-security">' + icon('shield-check') + '<span>安全与通行密钥</span></button>' +
+        '<button class="menu-item" role="menuitem" data-action="go" data-page="account-apps">' + icon('layout-grid') + '<span>已授权应用</span></button>' +
+        (canSeeAdmin() ? '<div class="menu-sep"></div><button class="menu-item" role="menuitem" data-action="admin-link">' + icon('external-link') + '<span>Hive 管理端</span></button>' : '') +
+        '<div class="menu-sep"></div><button class="menu-item danger" role="menuitem" data-action="logout">' + icon('log-out') + '<span>退出登录</span></button>';
+    } else if (m.type === 'scope') {
+      items = '<div class="menu-label">视图作用域</div>' +
+        '<button class="menu-item" role="menuitem" aria-current="true">' + icon('check') + '<span>我的账号</span></button>' +
+        (canSeeAdmin()
+          ? '<button class="menu-item" role="menuitem" data-action="admin-link">' + icon('layout-grid') + '<span>全站 · Hive 管理端</span></button>'
+          : '<div class="menu-label">全站视图仅内部管理员可用</div>');
+    } else if (m.type === 'row-member') {
+      items = '<button class="menu-item" role="menuitem" data-action="change-role-open" data-id="' + esc(m.id) + '">' + icon('user') + '<span>更改角色</span></button>' +
+        '<button class="menu-item danger" role="menuitem" data-action="remove-member-open" data-id="' + esc(m.id) + '">' + icon('trash') + '<span>移除成员</span></button>';
+    } else if (m.type === 'row-invite') {
+      items = '<button class="menu-item danger" role="menuitem" data-action="revoke-invite" data-id="' + esc(m.id) + '">' + icon('ban') + '<span>吊销邀请</span></button>';
+    } else if (m.type === 'row-grant') {
+      items = '<button class="menu-item danger" role="menuitem" data-action="revoke-grant-open" data-key="' + esc(m.key) + '">' + icon('ban') + '<span>撤销授权</span></button>';
+    }
+    layer.innerHTML = '<div class="floating-menu" role="menu" aria-label="菜单" style="top:' + Math.round(m.y) + 'px;left:' + Math.round(m.x) + 'px">' + items + '</div>';
+    hydrate();
+    const first = layer.querySelector('.menu-item:not(:disabled)');
+    if (first) first.focus();
+  }
+
+  // ---------------------------------------------------------------- 小工具
+  function badge(text, kind) {
+    return '<span class="badge' + (kind ? ' badge-' + kind : '') + '">' + esc(text) + '</span>';
+  }
+  function initials(name) { return esc(String(name || '?').trim().slice(0, 1)); }
+  function stateBlock(opts) {
+    // opts: tone ('' | is-danger | is-warning | is-brand), icon, title, desc, actions, details
+    return '<div class="state-block" role="' + (opts.role || 'status') + '">' +
+      '<span class="state-icon ' + (opts.tone || '') + '">' + icon(opts.icon || 'info') + '</span>' +
+      '<h2>' + esc(opts.title) + '</h2>' +
+      (opts.desc ? '<p>' + opts.desc + '</p>' : '') +
+      (opts.actions ? '<div class="state-actions">' + opts.actions + '</div>' : '') +
+      (opts.details ? '<details class="state-details"><summary>技术详情</summary><span class="mono">' + esc(opts.details) + '</span></details>' : '') +
+      '</div>';
+  }
+  function listSkeleton(rows) {
+    let out = '';
+    for (let i = 0; i < rows; i++) {
+      out += '<div class="sk-row"><span class="sk sk-circle"></span><div class="sk-body"><span class="sk sk-line w-60"></span><span class="sk sk-line w-30"></span></div></div>';
+    }
+    return out;
+  }
+  function stateIcon(kind) {
+    if (kind === 'danger') return 'is-danger';
+    if (kind === 'warning') return 'is-warning';
+    if (kind === 'brand') return 'is-brand';
+    return '';
+  }
+
+  function alertBox(kind, iconName, title, body) {
+    const cls = kind ? ' alert-' + kind : '';
+    return '<div class="alert' + cls + '" role="' + (kind === 'danger' ? 'alert' : 'status') + '">' +
+      '<span class="alert-icon">' + icon(iconName || 'info') + '</span>' +
+      '<div class="alert-body">' + (title ? '<div class="alert-title">' + esc(title) + '</div>' : '') + (body ? '<div>' + body + '</div>' : '') + '</div></div>';
+  }
+
+  // ---------------------------------------------------------------- 壳层
+  function renderAuthShell(inner, pageDesc) {
+    const themeIcon = state.theme === 'dark' ? 'sun' : 'moon';
+    return '<div class="auth-shell">' +
+      '<header class="auth-top">' +
+        '<span class="brand-mark" aria-hidden="true">' + icon('shapes') + '</span>' +
+        '<span class="brand-name">Hive 账号</span>' +
+        '<span class="spacer"></span>' +
+        '<button class="icon-btn" type="button" data-action="toggle-theme" aria-label="' + (state.theme === 'dark' ? '切换到亮色主题' : '切换到暗色主题') + '" title="切换主题">' + icon(themeIcon) + '</button>' +
+      '</header>' +
+      '<main class="auth-main" id="main" tabindex="-1">' +
+        '<div class="auth-wrap">' + inner + '</div>' +
+      '</main>' +
+      '<footer class="auth-footer">统一登录中心 accounts.fde2e.com · 内部员工与外部客户在此登录</footer>' +
+    '</div>';
+  }
+
+  function sidebarHTML() {
+    const user = currentUser();
+    const page = state.page;
+    function nav(pageId, label, iconName, extra) {
+      const cur = (page === pageId || (pageId === 'orgs' && ORG_PAGES[page])) ? ' aria-current="page"' : '';
+      return '<button type="button" class="nav-item" data-action="go" data-page="' + pageId + '"' + cur + '>' + icon(iconName) + '<span>' + esc(label) + '</span>' + (extra || '') + '</button>';
+    }
+    let ctxTitle = '', ctxDesc = '';
+    if (state.realm === 'external') {
+      ctxTitle = '外部客户账号';
+      ctxDesc = '企业能力随组织继承；不提供 @fde2e.com 工作邮箱。';
+    } else if (canSeeAdmin()) {
+      ctxTitle = '内部员工 · 管理员';
+      ctxDesc = '可在 Hive 管理端管理员工、客户、组织与应用。';
+    } else {
+      ctxTitle = '内部员工账号';
+      ctxDesc = '自助面包含工作邮箱与已授权应用；管理端仅管理员可进。';
+    }
+    const orgCount = user.orgs ? user.orgs.length : 0;
+    return '<aside class="sidebar" aria-label="主导航">' +
+      '<div class="sidebar-head">' +
+        '<span class="brand-mark" aria-hidden="true">' + icon('shapes') + '</span>' +
+        '<div><span class="brand-name">Hive 账号</span><span class="sub">accounts.fde2e.com</span></div>' +
+      '</div>' +
+      '<nav class="nav-group" aria-label="我的账号">' +
+        '<div class="nav-label">我的账号</div>' +
+        nav('account-profile', '资料', 'user') +
+        nav('account-security', '安全与通行密钥', 'shield-check') +
+        nav('account-apps', '已授权应用', 'layout-grid') +
+      '</nav>' +
+      (state.realm === 'external'
+        ? '<nav class="nav-group" aria-label="组织">' +
+            '<div class="nav-label">组织</div>' +
+            nav('orgs', '我的组织', 'building-2', '<span class="nav-count">' + orgCount + '</span>') +
+          '</nav>'
+        : '') +
+      '<nav class="nav-group" aria-label="应用">' +
+        '<div class="nav-label">应用</div>' +
+        nav('apps', '应用中心', 'layers') +
+      '</nav>' +
+      '<div class="sidebar-foot">' +
+        '<div class="sidebar-context"><span class="title">' + esc(ctxTitle) + '</span><span class="desc">' + esc(ctxDesc) + '</span></div>' +
+        (canSeeAdmin() ? '<a class="admin-link" href="#" data-action="admin-link">' + icon('external-link') + '<span>Hive 管理端</span></a>' : '') +
+      '</div>' +
+    '</aside>';
+  }
+
+  function topbarHTML() {
+    const page = state.page;
+    const user = currentUser();
+    let group = '我的账号', sub = '';
+    if (page === 'account-profile') sub = '资料';
+    else if (page === 'account-security') sub = '安全与通行密钥';
+    else if (page === 'account-apps') sub = '已授权应用';
+    else if (page === 'apps') { group = '应用中心'; sub = '全部应用'; }
+    else if (page === 'app-stopped') { group = '应用中心'; sub = '停止服务'; }
+    else if (page === 'states') { group = '设计原型'; sub = '五态总览'; }
+    else if (page === 'orgs') { group = '组织'; sub = '我的组织'; }
+    else if (page === 'org-detail') { group = '组织'; sub = orgData(selectedOrgId()).name; }
+    else if (page === 'org-invite') { group = '组织'; sub = '组织邀请'; }
+    else if (page === 'org-apps') { group = '组织'; sub = '应用授权'; }
+    const themeIcon = state.theme === 'dark' ? 'sun' : 'moon';
+    return '<header class="topbar">' +
+      '<button class="icon-btn mobile-menu-btn" type="button" data-action="open-nav" aria-label="打开导航菜单">' + icon('menu') + '</button>' +
+      '<span class="crumb">' + esc(group) + '</span><span class="crumb-sep" aria-hidden="true">/</span><span class="crumb crumb-sub">' + esc(sub) + '</span>' +
+      '<span class="topbar-spacer"></span>' +
+      '<button class="scope-btn" type="button" data-action="scope-menu" aria-haspopup="menu" aria-expanded="' + (state.menu && state.menu.type === 'scope' ? 'true' : 'false') + '">' +
+        icon('user') + '<span class="nowrap">我的账号</span>' + icon('chevron-down', 'ico ico-sm') +
+      '</button>' +
+      '<button class="icon-btn" type="button" data-action="toggle-theme" aria-label="' + (state.theme === 'dark' ? '切换到亮色主题' : '切换到暗色主题') + '" title="切换主题">' + icon(themeIcon) + '</button>' +
+      '<button class="user-btn" type="button" data-action="account-menu" aria-haspopup="menu" aria-expanded="' + (state.menu && state.menu.type === 'account' ? 'true' : 'false') + '" aria-label="账户菜单：' + esc(user.name) + '">' +
+        '<span class="avatar" aria-hidden="true">' + initials(user.name) + '</span><span class="user-name">' + esc(user.name) + '</span>' + icon('chevron-down', 'ico ico-sm') +
+      '</button>' +
+    '</header>';
+  }
+
+  function renderAppShell(inner) {
+    const page = state.page;
+    return '<div class="app-shell' + (state.navOpen ? ' nav-open' : '') + '">' +
+      '<button class="nav-scrim" type="button" data-action="close-nav" aria-label="关闭导航菜单" tabindex="' + (state.navOpen ? '0' : '-1') + '"></button>' +
+      sidebarHTML() +
+      '<div class="app-body">' + topbarHTML() + '<main class="content" id="main" tabindex="-1">' + inner + '</main></div>' +
+    '</div>';
+  }
+
+  // ---------------------------------------------------------------- 认证页
+  function loginCard(page) {
+    const hive = page === 'login-hive';
+    const pkUnsupported = page === 'login-pk-unsupported' || state.passkey === 'unsupported';
+    const loading = state.uiState === 'loading';
+    const error = state.uiState === 'error';
+    const disabled = state.uiState === 'forbidden';
+    let inner = '';
+    inner += '<div class="auth-head">' +
+      '<div class="eyebrow">统一登录中心</div>' +
+      '<h1>' + (hive ? '登录并继续前往 Hive 管理端' : '登录到 Hive 账号') + '</h1>' +
+      '<p>' + (hive ? '请使用 internal 管理员账号登录；登录完成后将按白名单校验并返回 hive.fde2e.com。' : '使用你的 Hive 账号登录，再继续前往已授权的应用。') + '</p>' +
+      '</div>';
+
+    if (hive) {
+      inner += alertBox('info', 'shield-check', '来自 hive.fde2e.com 的登录请求', '仅 internal admin 账号可换取 Hive 管理会话；其他账号登录后不会获得管理端权限，登录仍在 accounts 域内完成。');
+    }
+    if (state.authBanner === 'hive-denied') {
+      inner += alertBox('warning', 'triangle-alert', '当前账号不是内部管理员', '登录成功，但无法进入 Hive 管理端。你可以在用户端继续使用账号与已授权应用。');
+    }
+    if (state.authBanner === 'reset-ok') {
+      inner += alertBox('success', 'circle-check', '密码已重置', '请使用新密码重新登录。旧会话与 API 令牌已失效。');
+    }
+    if (state.authBanner === 'banned') {
+      inner += alertBox('danger', 'ban', '账号已被封禁，无法登录', '该账号在 accounts 域与已授权应用中的会话已失效。如有疑问请联系管理员。');
+    }
+    if (state.authBanner === 'onetime') {
+      inner += alertBox('info', 'key-round', '初始密码需先修改', '使用管理员发放的一次性初始密码登录后，系统会要求你立即设置新密码。');
+    }
+    if (error) {
+      inner += alertBox('danger', 'alert-circle', '用户名或密码不正确', '请检查后重试；连续失败多次会暂时锁定登录，可稍后再试。');
+    }
+    if (disabled) {
+      inner += alertBox('warning', 'lock', '账号暂时无法登录', '账号处于封禁或受限状态。请联系管理员确认账号状态后再试。');
+    }
+
+    inner += '<form class="form" id="loginForm" data-form="login" novalidate>' +
+      '<label class="field"><span class="field-label">用户名</span>' +
+        '<input class="input" name="username" type="text" autocomplete="username" placeholder="输入用户名" aria-label="用户名" required' + (loading || disabled ? ' disabled' : '') + '></label>' +
+      '<div class="field"><div class="row" style="justify-content:space-between;flex-wrap:nowrap">' +
+        '<label class="field-label" for="loginPassword">密码</label>' +
+        '<button type="button" class="link-btn" data-action="go" data-page="forgot">忘记密码？</button></div>' +
+        '<input class="input" id="loginPassword" name="password" type="password" autocomplete="current-password" placeholder="输入密码" aria-label="密码" required' + (loading || disabled ? ' disabled' : '') + '></div>' +
+      '<button class="btn btn-primary btn-block" type="submit"' + (loading || disabled ? ' disabled' : '') + '>' +
+        (loading ? '<span class="spinner" aria-hidden="true"></span>正在登录…' : '登录') + '</button>' +
+      '</form>';
+
+    inner += '<div class="divider-text" role="separator">或</div>';
+
+    inner += '<div class="stack-sm">' +
+      '<button type="button" class="btn btn-outline btn-block" data-action="passkey-login"' + (pkUnsupported || loading || disabled ? ' disabled aria-disabled="true" aria-describedby="pkLoginReason"' : '') + '>' +
+        icon('key-round') + '使用通行密钥（Passkey）登录</button>' +
+      (pkUnsupported
+        ? '<p class="field-desc" id="pkLoginReason" role="note">当前浏览器不支持通行密钥（WebAuthn），无法使用 Passkey 登录；请使用用户名和密码登录，或更换浏览器/设备。</p>'
+        : '<p class="field-desc">Passkey 在 accounts 域验证；若来自 Hive 登录跳转，验证通过后同样会按白名单回跳。</p>') +
+      '</div>';
+
+    // 注册入口按注册策略呈现（策略由演示栏中的注册页选择同步）
+    if (state.realm === 'external') {
+      if (state.registerPolicy === 'open') {
+        inner += '<p class="auth-foot">还没有账号？<button type="button" class="link-btn" data-action="go" data-page="register-open">创建外部客户账号</button></p>';
+      } else if (state.registerPolicy === 'invite') {
+        inner += '<p class="auth-foot">当前仅支持邀请注册。<button type="button" class="link-btn" data-action="go" data-page="register-invite">使用邀请码注册</button></p>';
+      } else {
+        inner += '<p class="auth-foot">当前未开放外部客户注册，请联系管理员开通账号。</p>';
+      }
+    } else {
+      inner += '<p class="auth-foot">内部员工账号仅由管理员代开或内部邀请，公网不提供自助注册。</p>';
+    }
+
+    return '<section class="card auth-card" aria-labelledby="loginTitle">' +
+      inner.replace('<h1>', '<h1 id="loginTitle">') + '</section>';
+  }
+
+  function renderForgot() {
+    const external = state.realm === 'external';
+    const step = state.forgotStep || 1;
+    const loading = state.uiState === 'loading';
+    let inner = '<div class="auth-head">' +
+      '<div class="eyebrow">统一登录中心</div>' +
+      '<h1 id="forgotTitle">找回密码</h1>' +
+      '<p>内部员工可用已绑定的工作邮箱接收验证码；外部客户请联系所属组织的管理员重置密码。</p>' +
+      '</div>';
+
+    if (state.authBanner === 'forgot-sent') {
+      inner += alertBox('success', 'circle-check', '如果该邮箱已绑定账号，验证码已发送', '为保护账号，我们不会透露邮箱是否已注册。验证码 10 分钟内有效。');
+    }
+    if (external) {
+      inner += alertBox('warning', 'building-2', '外部客户账号没有工作邮箱', 'Hive 不会为外部客户创建 @fde2e.com 工作邮箱，因此不能通过邮箱验证码自助找回。请按下面的步骤联系管理员重置。');
+      inner += '<ol class="steps">' +
+        '<li><strong>联系管理员</strong>：你的组织所有者（owner）或管理员（admin），或为你开通账号的 Hive 管理员。</li>' +
+        '<li><strong>管理员重置</strong>：管理员在 Hive 管理端重置你的初始密码，并线下或通过约定渠道告知你。</li>' +
+        '<li><strong>重新登录</strong>：使用新密码登录后，系统会要求你立即修改密码。</li>' +
+        '</ol>';
+      inner += '<div class="inline-actions">' +
+        '<button type="button" class="btn btn-primary" data-action="go" data-page="login">返回登录</button>' +
+        '</div>';
+      inner += '<p class="auth-foot">真实邮箱或短信找回将由独立的账号能力承接；当前版本外部客户仅支持管理员重置。</p>';
+    } else if (step === 1) {
+      inner += '<form class="form" id="forgotForm" data-form="forgot-step1" novalidate>' +
+        '<label class="field"><span class="field-label">工作邮箱</span>' +
+          '<input class="input" name="email" type="email" autocomplete="email" placeholder="name@fde2e.com" aria-label="工作邮箱" required' + (loading ? ' disabled' : '') + '>' +
+          '<span class="field-desc">内部员工绑定的 @fde2e.com 工作邮箱。外部客户不使用此通道。</span></label>' +
+        '<button class="btn btn-primary btn-block" type="submit"' + (loading ? ' disabled' : '') + '>' + (loading ? '<span class="spinner" aria-hidden="true"></span>正在发送…' : '发送验证码') + '</button>' +
+        '</form>' +
+        '<p class="auth-foot"><button type="button" class="link-btn" data-action="go" data-page="login">返回登录</button></p>';
+    } else {
+      inner += '<form class="form" id="forgotResetForm" data-form="forgot-step2" novalidate>' +
+        '<label class="field"><span class="field-label">验证码</span>' +
+          '<input class="input" name="code" type="text" inputmode="numeric" maxlength="6" autocomplete="one-time-code" placeholder="6 位数字验证码" aria-label="验证码" required' + (loading ? ' disabled' : '') + '></label>' +
+        '<label class="field"><span class="field-label">新密码</span>' +
+          '<input class="input" name="password" type="password" autocomplete="new-password" placeholder="10–128 位新密码" aria-label="新密码" required' + (loading ? ' disabled' : '') + '>' +
+          '<span class="field-desc">10–128 位，需两次输入一致。</span></label>' +
+        '<label class="field"><span class="field-label">确认新密码</span>' +
+          '<input class="input" name="confirm" type="password" autocomplete="new-password" placeholder="再次输入新密码" aria-label="确认新密码" required' + (loading ? ' disabled' : '') + '></label>' +
+        '<div class="field-error" role="alert" id="forgotResetError" hidden></div>' +
+        '<button class="btn btn-primary btn-block" type="submit"' + (loading ? ' disabled' : '') + '>' + (loading ? '<span class="spinner" aria-hidden="true"></span>正在重置…' : '重置密码') + '</button>' +
+        '</form>' +
+        '<p class="auth-foot"><button type="button" class="link-btn" data-action="go" data-page="login">返回登录</button></p>';
+    }
+
+    return '<section class="card auth-card" role="region" aria-labelledby="forgotTitle">' + inner + '</section>';
+  }
+
+  function renderRegister(page) {
+    const policy = page.replace('register-', ''); // open | invite | closed
+    const loading = state.uiState === 'loading';
+    const error = state.uiState === 'error';
+    const success = state.uiState === 'success';
+    const external = state.realm === 'external';
+
+    if (!external) {
+      return '<section class="card auth-card" role="region" aria-labelledby="regTitle">' +
+        '<div class="auth-head"><div class="eyebrow">统一登录中心</div><h1 id="regTitle">内部员工邀请注册</h1><p>内部员工账号仅由管理员代开或内部邀请核销，公网不提供自助注册。</p></div>' +
+        stateBlock({
+          icon: 'lock', tone: 'is-brand', title: '公网注册不适用于内部员工',
+          desc: '请使用管理员发放的账号或内部邀请链接。已有账号可直接登录。',
+          actions: '<button type="button" class="btn btn-primary" data-action="go" data-page="login">返回登录</button>'
+        }) +
+        '</section>';
+    }
+
+    if (policy === 'closed') {
+      return '<section class="card auth-card" role="region" aria-labelledby="regTitle">' +
+        '<div class="auth-head"><div class="eyebrow">统一登录中心</div><h1 id="regTitle">当前未开放注册</h1><p>外部客户注册策略为 closed：新账号需由管理员开通或通过有效邀请注册。</p></div>' +
+        stateBlock({
+          icon: 'lock', tone: 'is-brand', title: '外部客户注册已关闭',
+          desc: '已有账号可直接登录。新账号请联系管理员开通；若你收到组织或内部邀请，请在策略恢复为 invite 后使用邀请码注册。',
+          actions: '<button type="button" class="btn btn-primary" data-action="go" data-page="login">返回登录</button>'
+        }) +
+        '</section>';
+    }
+
+    if (success) {
+      const u = currentUser();
+      return '<section class="card auth-card" role="region" aria-labelledby="regTitle">' +
+        '<div class="auth-head"><div class="eyebrow">统一登录中心</div><h1 id="regTitle">账号已创建</h1><p>你已登录为 ' + esc(u.username) + '，并自动套用「客户默认」权限模板。</p></div>' +
+        stateBlock({
+          icon: 'circle-check', tone: 'is-brand', title: '欢迎使用 Hive 账号',
+          desc: '默认能力将随授权出现在「已授权应用」；你可以随时查看、申请或撤销授权。',
+          actions: '<button type="button" class="btn btn-primary" data-action="go" data-page="account-profile">进入我的账号</button><button type="button" class="btn btn-outline" data-action="go" data-page="account-apps">查看已授权应用</button>'
+        }) +
+        '</section>';
+    }
+
+    let inner = '<div class="auth-head">' +
+      '<div class="eyebrow">统一登录中心</div>' +
+      '<h1 id="regTitle">' + (policy === 'open' ? '创建外部客户账号' : '使用邀请码注册') + '</h1>' +
+      '<p>' + (policy === 'open' ? '注册后立即登录外部客户账号，不自动开通工作邮箱。' : '邀请决定账号的 realm、所属组织与权限模板。') + '</p>' +
+      '</div>';
+
+    if (policy === 'open') {
+      inner += alertBox('info', 'sparkles', '将套用「客户默认」权限模板', '默认能力：Chat 等客户可用应用；不包含 @fde2e.com 工作邮箱，也不包含任何 Hive 管理端权限。');
+    } else {
+      inner += alertBox('info', 'clipboard', '邀请说明', '内部邀请会创建 internal 员工账号；组织邀请会创建 external 客户账号并加入对应组织。邀请码不可复用与过期后不可用。');
+    }
+
+    if (error) {
+      inner += alertBox('danger', 'alert-circle', policy === 'invite' ? '邀请码不可用' : '暂时无法完成注册', policy === 'invite' ? '请确认邀请码是否正确，或联系邀请人重新发送。' : '注册服务暂时不可用，请稍后重试。');
+    }
+
+    inner += '<form class="form" id="registerForm" data-form="register" data-policy="' + policy + '" novalidate>';
+    if (policy === 'invite') {
+      inner += '<label class="field"><span class="field-label">邀请码</span>' +
+        '<input class="input" name="inviteCode" type="text" autocomplete="off" placeholder="输入邀请码或邀请链接中的 code" aria-label="邀请码" required' + (loading ? ' disabled' : '') + '>' +
+        '<span class="field-desc">邀请码单次使用；并发提交也只有一次成功。</span></label>';
+    }
+    inner += '<label class="field"><span class="field-label">用户名</span>' +
+      '<input class="input" name="username" type="text" autocomplete="username" placeholder="字母、数字或下划线，创建后不可修改" aria-label="用户名" required' + (loading ? ' disabled' : '') + '></label>' +
+      '<label class="field"><span class="field-label">密码</span>' +
+      '<input class="input" name="password" type="password" autocomplete="new-password" placeholder="10–128 位密码" aria-label="密码" required' + (loading ? ' disabled' : '') + '>' +
+      '<span class="field-desc">10–128 位；建议使用密码管理器生成并保存。</span></label>' +
+      '<label class="field"><span class="field-label">确认密码</span>' +
+      '<input class="input" name="confirm" type="password" autocomplete="new-password" placeholder="再次输入密码" aria-label="确认密码" required' + (loading ? ' disabled' : '') + '></label>' +
+      '<div class="field-error" role="alert" id="registerError" hidden></div>';
+    if (policy === 'open') {
+      inner += '<label class="check-label"><input type="checkbox" class="checkbox" name="terms" required><span>我已阅读并同意服务条款与隐私说明</span></label>';
+    }
+    inner += '<button class="btn btn-primary btn-block" type="submit"' + (loading ? ' disabled' : '') + '>' +
+      (loading ? '<span class="spinner" aria-hidden="true"></span>正在创建账号…' : (policy === 'invite' ? '兑换邀请并注册' : '创建账号')) + '</button>' +
+      '</form>';
+
+    inner += '<p class="auth-foot">已有账号？<button type="button" class="link-btn" data-action="go" data-page="login">登录</button></p>';
+    return '<section class="card auth-card" role="region" aria-labelledby="regTitle">' + inner + '</section>';
+  }
+
+  // ---------------------------------------------------------------- 我的账号
+  function pageHead(eyebrow, title, desc, actions) {
+    return '<div class="page-head"><div class="head-text">' +
+      '<div class="eyebrow">' + esc(eyebrow) + '</div>' +
+      '<h1>' + esc(title) + '</h1>' +
+      (desc ? '<p>' + desc + '</p>' : '') +
+      '</div>' + (actions ? '<div class="page-actions">' + actions + '</div>' : '') + '</div>';
+  }
+
+  function accountProfileHTML() {
+    const user = currentUser();
+    const loading = state.uiState === 'loading';
+    const error = state.uiState === 'error';
+    const focusOrg = state.realm === 'internal' && canSeeAdmin() ? '<span class="badge badge-brand">管理员</span>' : '';
+    const realmLabel = user.realm === 'internal' ? '内部员工' : '外部客户';
+    const actorLabel = '人类账号（human）';
+
+    let head = pageHead('我的账号', '账号资料', '查看与维护你的账号信息；外部客户不提供工作邮箱模块。',
+      '<button type="button" class="btn btn-outline" data-action="go" data-page="account-security">' + icon('shield-check') + '安全与通行密钥</button>');
+
+    let body = '';
+    if (error) {
+      body = '<div class="card">' + stateBlock({
+        icon: 'alert-circle', tone: 'is-danger', title: '账号资料加载失败',
+        desc: '服务暂时不可用，你的账号与数据没有丢失。可以就地重试。',
+        actions: '<button type="button" class="btn btn-primary" data-action="retry">' + icon('refresh') + '重试</button>',
+        details: 'E_UPSTREAM_TIMEOUT · req_a1c9f2 · /api/me/profile'
+      }) + '</div>';
+    } else if (loading) {
+      body = '<div class="card card-pad" role="status" aria-label="正在加载账号资料"><div class="profile-head" style="margin-bottom:16px"><span class="sk sk-circle" style="width:44px;height:44px"></span><div class="sk-body"><span class="sk sk-title"></span><span class="sk sk-line w-30"></span></div></div>' +
+        '<div class="sk-body"><span class="sk sk-line"></span><span class="sk sk-line w-60"></span><span class="sk sk-line"></span></div></div>';
+    } else {
+      let profileHead = '<div class="profile-head">' +
+        '<span class="avatar avatar-lg" aria-hidden="true">' + initials(user.name) + '</span>' +
+        '<div class="who"><span class="name">' + esc(user.name) + ' ' + focusOrg + '</span>' +
+        '<span class="meta"><span class="mono">' + esc(user.username) + '</span> · ' + esc(realmLabel) + ' · ' + actorLabel + ' · 状态正常</span></div>' +
+        '</div>';
+
+      let identities = '<dl class="def-list">' +
+        '<dt>账号 realm</dt><dd>' + (user.realm === 'internal' ? '内部员工（internal）' : '外部客户（external）') + '</dd>' +
+        '<dt>主体类型</dt><dd>' + actorLabel + (user.role === 'admin' ? ' · 角色：管理员（admin）' : ' · 角色：普通用户') + '</dd>' +
+        '<dt>用户名</dt><dd class="mono">' + esc(user.username) + '</dd>' +
+        '<dt>社会身份姓名<span class="muted">（可选）</span></dt><dd>' + esc(user.contactName || '未填写') + '</dd>' +
+        '<dt>联系邮箱<span class="muted">（可选）</span></dt><dd>' + (user.contactEmail ? esc(user.contactEmail) : '未填写') + '</dd>' +
+        '<dt>联系电话<span class="muted">（可选）</span></dt><dd>' + esc(user.contactPhone || '未填写') + '</dd>' +
+        '</dl>';
+      // 编辑联系信息（内联表单）
+      let editForm = '<form class="form" id="profileForm" data-form="profile" novalidate>' +
+        '<div class="grid-2">' +
+        '<label class="field"><span class="field-label">社会身份姓名<span class="optional">可选</span></span><input class="input" name="contactName" type="text" value="' + esc(user.contactName || '') + '" placeholder="用于内部记录，不强制校验" autocomplete="name"></label>' +
+        '<label class="field"><span class="field-label">联系邮箱<span class="optional">可选</span></span><input class="input" name="contactEmail" type="email" value="' + esc(user.contactEmail || '') + '" placeholder="仅作记录，不用于登录或找回" autocomplete="email"></label>' +
+        '</div>' +
+        '<label class="field"><span class="field-label">联系电话<span class="optional">可选</span></span><input class="input" name="contactPhone" type="tel" value="' + esc(user.contactPhone || '') + '" placeholder="仅作记录，不用于登录或找回" autocomplete="tel"></label>' +
+        '<div class="inline-actions"><button type="submit" class="btn btn-primary">保存资料</button><span class="field-desc">联系方式仅用于管理者联系，不作为登录或找回凭据。</span></div>' +
+        '</form>';
+
+      const workMail = hasMail()
+        ? '<div class="card"><div class="card-head"><div class="card-titles"><h2>工作邮箱</h2><p>internal 员工专属；地址由账号自动开通，密码为独立随机应用密码。</p></div>' + badge('已开通', 'success') + '</div>' +
+          '<div class="card-body"><div class="row" style="justify-content:space-between;flex-wrap:nowrap"><div><div class="list-title">' + esc(user.workEmail) + '</div><div class="list-meta">IMAP / SMTP 与 Webmail 使用同一地址；初始密码只展示一次。</div></div>' +
+          '<button type="button" class="btn btn-outline" data-action="toast-mail">' + icon('mail') + '打开 Webmail</button></div></div></div>'
+        : (state.realm === 'external'
+          ? '<div class="card"><div class="card-head"><div class="card-titles"><h2>工作邮箱</h2><p>外部客户账号不自动创建 @fde2e.com 工作邮箱，也不提供工作邮箱模块。</p></div></div>' +
+            '<div class="card-body"><p class="list-meta">如果你需要接收通知，请使用上方可选的联系邮箱；它只用于联系记录，不用于登录。</p></div></div>'
+          : '<div class="card"><div class="card-head"><div class="card-titles"><h2>工作邮箱</h2><p>缺少 <span class="mono">mail.basic</span> 能力，工作邮箱尚未开通。</p></div></div>' +
+            '<div class="card-body"><div class="inline-gate">' + icon('lock') + '<div><span class="gate-title">工作邮箱未开通</span><br>管理员分配 <span class="mono">mail.basic</span> 后会自动出现，无需手动申请入口。</div></div>' +
+            '<div><button type="button" class="btn btn-outline" data-action="retry">' + icon('refresh') + '重新检查</button></div></div></div>');
+
+      body = '<div class="card card-pad">' + profileHead + '</div>' +
+        '<div class="grid-2">' +
+        '<div class="card"><div class="card-head"><div class="card-titles"><h2>身份与归属</h2><p>realm 是能力与入口的硬边界；外部客户不获得管理端权限。</p></div></div><div class="card-body">' + identities + '</div></div>' +
+        '<div class="stack">' + workMail +
+          (state.realm === 'external' && user.orgs.length
+            ? '<div class="card"><div class="card-head"><div class="card-titles"><h2>所属组织</h2><p>组织能力会随成员身份继承；个人账号本身不计席位。</p></div>' + badge('外部企业', 'info') + '</div><div class="card-body">' +
+              user.orgs.map(function (o) {
+                return '<div class="row" style="justify-content:space-between;flex-wrap:nowrap"><div><div class="list-title">' + esc(o.name) + '</div><div class="list-meta">角色：' + esc(o.role) + ' · 席位 ' + o.seatsUsed + ' / ' + o.seatLimit + '</div></div>' +
+                  (o.id === 'org-ys' ? '<button type="button" class="btn btn-outline btn-sm" data-action="go" data-page="org-detail">管理组织</button>' : '') + '</div>';
+              }).join('') +
+              '</div></div>'
+            : '') +
+        '</div></div>' +
+        '<div class="card"><div class="card-head"><div class="card-titles"><h2>联系信息</h2><p>可选字段，仅用于管理与联系记录，不强制校验，不用于登录与找回。</p></div></div><div class="card-body">' + editForm + '</div></div>';
+    }
+
+    if (state.uiState === 'forbidden') {
+      body = '<div class="card">' + stateBlock({
+        icon: 'lock', tone: 'is-warning', title: '你现在的位置不需要管理权限',
+        desc: '账号资料对所有已登录账号开放；若你是 internal admin，管理员工与客户请从 Hive 管理端进入。',
+        actions: (canSeeAdmin() ? '<a class="btn btn-primary" href="#" data-action="admin-link">' + icon('external-link') + '前往 Hive 管理端</a>' : '') + '<button type="button" class="btn btn-outline" data-action="go" data-page="account-apps">查看已授权应用</button>'
+      }) + '</div>';
+    }
+
+    return head + body;
+  }
+
+  // 通行密钥管理卡
+  function passkeyCardHTML() {
+    const support = state.passkey !== 'unsupported';
+    const mode = state.passkeyMode;
+    const user = currentUser();
+    let head = '<div class="card-head"><div class="card-titles"><h2>通行密钥（Passkey）</h2><p>Passkey 在 accounts.fde2e.com 注册与管理；支持设备内置、USB 安全密钥等。凭据管理只接受本域浏览器会话。</p></div>' +
+      '<div class="card-action">' + (support && mode !== 'loading' ? '<button type="button" class="btn btn-primary btn-sm" data-action="pk-add-open"' + (user.passkeys.length >= 5 ? ' disabled' : '') + '>' + icon('plus') + '添加通行密钥</button>' : '') + '</div></div>';
+
+    let body = '';
+    if (!support || mode === 'unsupported') {
+      body = stateBlock({
+        icon: 'key-round', tone: '', title: '当前浏览器不支持通行密钥',
+        desc: '未检测到 WebAuthn（window.PublicKeyCredential）。你仍可使用密码登录与改密；请更换支持 Passkey 的浏览器或设备后再添加。',
+        actions: '<button type="button" class="btn btn-outline" data-action="pk-recheck">' + icon('refresh') + '重新检测</button>'
+      });
+      body = '<div class="card-body">' + body + '</div>';
+      return '<section class="card" aria-labelledby="pkTitle">' + head.replace('<h2>', '<h2 id="pkTitle">') + body + '</section>';
+    }
+    if (mode === 'loading') {
+      body = '<div class="card-body flush" role="status" aria-busy="true" aria-label="正在加载通行密钥">' + listSkeleton(2) + '</div>';
+    } else if (mode === 'error') {
+      body = '<div class="card-body">' + stateBlock({
+        icon: 'alert-circle', tone: 'is-danger', title: '通行密钥列表加载失败',
+        desc: '服务暂时不可用，你的凭据没有被删除。可以重试或稍后再来。',
+        actions: '<button type="button" class="btn btn-primary" data-action="pk-retry">' + icon('refresh') + '重试</button>',
+        details: 'E_UPSTREAM_TIMEOUT · req_7c40be · GET /api/auth/webauthn/credentials'
+      }) + '</div>';
+    } else if (mode === 'empty' || user.passkeys.length === 0) {
+      body = '<div class="card-body">' + stateBlock({
+        icon: 'fingerprint', tone: 'is-brand', title: '还没有登记通行密钥',
+        desc: 'Passkey 可以让你用指纹、面部或安全密钥登录 accounts.fde2e.com，减少对密码的依赖。',
+        actions: '<button type="button" class="btn btn-primary" data-action="pk-add-open">' + icon('plus') + '添加通行密钥</button>' +
+          '<button type="button" class="btn btn-ghost" data-action="pk-add-open">了解如何添加</button>'
+      }) + '</div>';
+    } else {
+      let addForm = '';
+      if (mode === 'add') {
+        addForm = '<div class="card-body" style="padding-bottom:4px"><form class="pk-add-form" id="pkAddForm" data-form="pk-add" novalidate>' +
+          '<label class="field"><span class="field-label">通行密钥名称</span><input class="input" name="pkName" type="text" maxlength="64" placeholder="例如：MacBook Pro 触控 ID" aria-label="通行密钥名称"><span class="field-desc">最多 64 字符，之后可重命名。</span></label>' +
+          '<div class="inline-actions"><button type="submit" class="btn btn-primary">开始添加</button><button type="button" class="btn btn-ghost" data-action="pk-add-cancel">取消</button></div>' +
+          '</form></div>';
+      }
+      const rows = user.passkeys.map(function (pk) {
+        const renaming = mode === 'rename' && state.renameId === pk.id;
+        if (renaming) {
+          return '<div class="pk-row"><span class="pk-icon" aria-hidden="true">' + icon('key-round') + '</span>' +
+            '<div class="pk-main"><form class="pk-rename" data-form="pk-rename" data-id="' + esc(pk.id) + '" novalidate>' +
+              '<input class="input" name="name" type="text" maxlength="64" value="' + esc(pk.name) + '" aria-label="新的通行密钥名称" required>' +
+              '<button type="submit" class="btn btn-primary btn-sm">保存名称</button><button type="button" class="btn btn-ghost btn-sm" data-action="pk-rename-cancel">取消</button>' +
+            '</form><span class="field-desc">最多 64 字符；名称不影响凭据本身。</span></div></div>';
+        }
+        const backupBadge = pk.backupState === '已备份' ? badge('已备份', 'success') : badge('未备份', 'warning');
+        return '<div class="pk-row">' +
+          '<span class="pk-icon" aria-hidden="true">' + icon('key-round') + '</span>' +
+          '<div class="pk-main"><div class="pk-top"><span class="pk-name">' + esc(pk.name) + '</span>' + backupBadge + '</div>' +
+            '<div class="pk-meta">创建于 ' + esc(pk.createdAt) + ' · 最近使用：' + esc(pk.lastUsedAt) + ' · ' + esc(pk.transports) + ' · 凭据前缀 <span class="mono">' + esc(pk.prefix) + '</span></div></div>' +
+          '<div class="pk-actions">' +
+            '<button type="button" class="icon-btn" data-action="pk-rename-open" data-id="' + esc(pk.id) + '" aria-label="重命名 ' + esc(pk.name) + '" title="重命名">' + icon('pencil') + '</button>' +
+            '<button type="button" class="icon-btn" data-action="pk-delete-open" data-id="' + esc(pk.id) + '" aria-label="删除 ' + esc(pk.name) + '" title="删除">' + icon('trash') + '</button>' +
+          '</div></div>';
+      }).join('');
+      body = addForm + '<div class="card-body flush" role="list" aria-label="已登记的通行密钥">' + rows + '</div>';
+    }
+    return '<section class="card" aria-labelledby="pkTitle">' + head.replace('<h2>', '<h2 id="pkTitle">') + body + '</section>';
+  }
+
+  function accountSecurityHTML() {
+    const loading = state.uiState === 'loading';
+    let head = pageHead('我的账号 · 安全', '安全与通行密钥', '修改密码、管理通行密钥；登录历史仅记录元数据，不记录密码或令牌。');
+    let body = '';
+    if (state.uiState === 'forbidden') {
+      body = '<div class="card">' + stateBlock({
+        icon: 'lock', tone: 'is-warning', title: '密码修改需要当前会话',
+        desc: '若你的会话已过期，请重新登录后再修改密码；Passkey 凭据管理仅接受 accounts 域浏览器会话，API 令牌不可管理凭据。',
+        actions: '<button type="button" class="btn btn-primary" data-action="go" data-page="login">重新登录</button>'
+      }) + '</div>';
+      return head + body;
+    }
+    // 改密卡
+    let pwCard = '<section class="card" aria-labelledby="pwTitle"><div class="card-head"><div class="card-titles"><h2 id="pwTitle">修改密码</h2><p>修改成功后，旧密码立即失效；其它设备上的会话与已签发令牌按服务端策略失效。</p></div></div><div class="card-body">';
+    if (loading) {
+      pwCard += '<div role="status" aria-label="正在保存密码"><div class="sk-body"><span class="sk sk-title"></span><span class="sk sk-line"></span><span class="sk sk-line w-60"></span><span class="sk sk-line w-30"></span></div></div>';
+    } else {
+      pwCard += '<form class="form" id="passwordForm" data-form="password" novalidate>' +
+        '<label class="field"><span class="field-label">当前密码</span><input class="input" name="current" type="password" autocomplete="current-password" placeholder="输入当前密码" aria-label="当前密码" required></label>' +
+        '<div class="grid-2">' +
+        '<label class="field"><span class="field-label">新密码</span><input class="input" name="next" type="password" autocomplete="new-password" placeholder="10–128 位" aria-label="新密码" required></label>' +
+        '<label class="field"><span class="field-label">确认新密码</span><input class="input" name="confirm" type="password" autocomplete="new-password" placeholder="再次输入新密码" aria-label="确认新密码" required></label>' +
+        '</div><div class="field-error" role="alert" id="passwordError" hidden></div>' +
+        '<div class="inline-actions"><button type="submit" class="btn btn-primary">更新密码</button><span class="field-desc">新密码需 10–128 位，不能与当前密码相同。</span></div>' +
+        '</form>';
+    }
+    pwCard += '</div></section>';
+    return head + pwCard + passkeyCardHTML();
+  }
+
+  function accountAppsHTML() {
+    const loading = state.uiState === 'loading';
+    const error = state.uiState === 'error';
+    const empty = state.uiState === 'empty';
+    const grants = state.grants || GRANTS;
+    let head = pageHead('我的账号 · 应用', '已授权应用', '查看哪些应用可以使用你的账号，以及它们获得的授权范围；撤销后立即生效。',
+      '<button type="button" class="btn btn-outline" data-action="go" data-page="apps">' + icon('layers') + '应用中心</button>');
+
+    let body = '';
+    if (error) {
+      body = '<div class="card">' + stateBlock({
+        icon: 'alert-circle', tone: 'is-danger', title: '已授权应用加载失败',
+        desc: '授权列表取自 accounts 应用目录；服务暂时不可用，你的授权没有被修改。',
+        actions: '<button type="button" class="btn btn-primary" data-action="retry">' + icon('refresh') + '重试</button>',
+        details: 'E_UPSTREAM_TIMEOUT · req_5b2e11 · GET /api/me/apps'
+      }) + '</div>';
+    } else if (loading) {
+      body = '<div class="card"><div class="card-body flush" role="status" aria-busy="true" aria-label="正在加载已授权应用">' + listSkeleton(2) + '</div></div>';
+    } else if (empty || grants.length === 0) {
+      body = '<div class="card">' + stateBlock({
+        icon: 'layout-grid', tone: 'is-brand', title: '还没有已授权应用',
+        desc: '授权应用后，它会出现在这里。你可以到应用中心查看当前可用的应用与开放状态。',
+        actions: '<button type="button" class="btn btn-primary" data-action="go" data-page="apps">前往应用中心</button>'
+      }) + '</div>';
+    } else {
+      const rows = grants.map(function (g) {
+        const app = APPS.filter(function (a) { return a.key === g.key; })[0] || { icon: 'layout-grid' };
+        const stopped = state.publish === 'public_off' && g.key === 'chat';
+        return '<div class="list-row">' +
+          '<span class="icon-tile" aria-hidden="true">' + icon(app.icon || 'layout-grid') + '</span>' +
+          '<div class="list-main"><div class="row" style="gap:8px">' +
+            '<span class="list-title">' + esc(g.name) + '</span>' +
+            (stopped ? badge('停止服务', 'warning') : badge('可用', 'success')) +
+            '</div>' +
+            '<div class="list-meta">授权范围：<span class="mono">' + esc(g.scope.join('、')) + '</span> · 授权于 ' + esc(g.since) + ' · 来源：' + esc(g.note) + '</div>' +
+            (stopped ? '<div class="list-meta">该应用已停止服务：入口被隐藏，新的授权被拒绝，本授权仅保留用于查看状态。</div>' : '') +
+          '</div>' +
+          '<div class="list-actions">' +
+            (stopped
+              ? '<button type="button" class="btn btn-outline btn-sm" data-action="go" data-page="app-stopped">查看状态</button>'
+              : '<button type="button" class="btn btn-outline btn-sm" data-action="open-app" data-key="' + esc(g.key) + '">' + icon('external-link') + '打开</button>') +
+            '<button type="button" class="btn btn-outline btn-sm" data-action="revoke-grant-open" data-key="' + esc(g.key) + '">撤销授权</button>' +
+          '</div></div>';
+      }).join('');
+      body = '<div class="card card-body flush" role="list" aria-label="已授权应用">' + rows + '</div>' +
+        '<p class="app-note">撤销授权只收回该应用白名单内的能力，不影响其它应用、模板基线或组织继承的能力。应用授权由应用管理员或组织 owner 授予。</p>';
+    }
+    return head + body;
+  }
+
+  // ---------------------------------------------------------------- 组织自助
+  function selectedOrgId() {
+    const user = currentUser();
+    const ids = (user.orgs || []).map(function (o) { return o.id; });
+    if (state.pageData.selectedOrg && ids.indexOf(state.pageData.selectedOrg) >= 0) return state.pageData.selectedOrg;
+    return ids[0] || 'org-ys';
+  }
+  function orgRoleFor(orgId) {
+    if (state.uiState === 'forbidden') return 'member';
+    const user = currentUser();
+    const o = (user.orgs || []).filter(function (x) { return x.id === orgId; })[0];
+    return o ? o.role : 'member';
+  }
+  function orgSelector(orgId) {
+    const user = currentUser();
+    if (!user.orgs || user.orgs.length <= 1) return '';
+    return '<label class="field" style="max-width:280px;width:100%"><span class="field-label">当前组织</span>' +
+      '<select class="select" data-change="org-select" aria-label="切换组织">' +
+      user.orgs.map(function (o) { return '<option value="' + esc(o.id) + '"' + (o.id === orgId ? ' selected' : '') + '>' + esc(o.name) + '（' + esc(o.role) + '）</option>'; }).join('') +
+      '</select></label>';
+  }
+  function roleBadge(role) {
+    if (role === 'owner') return badge('所有者 owner', 'brand');
+    if (role === 'admin') return badge('管理员 admin', 'info');
+    return badge('成员 member');
+  }
+  function orgTabs(active, orgId) {
+    function tab(pageId, label) {
+      return '<button type="button" class="tab" role="tab" aria-selected="' + (active === pageId ? 'true' : 'false') + '" data-action="go" data-page="' + pageId + '">' + esc(label) + '</button>';
+    }
+    return '<div class="tabs" role="tablist" aria-label="组织自助分区">' + tab('org-detail', '成员与席位') + tab('org-invite', '组织邀请') + tab('org-apps', '应用授权') + '</div>';
+  }
+  function orgNotFoundOrInternal() {
+    return '<div class="card">' + stateBlock({
+      icon: 'building-2', tone: 'is-brand', title: '组织自助面向外部企业客户',
+      desc: '当前账号是 internal 员工，不属于外部客户组织；员工自助与已授权应用请在我的账号中查看。',
+      actions: '<button type="button" class="btn btn-primary" data-action="go" data-page="account-profile">返回我的账号</button><button type="button" class="btn btn-outline" data-action="go" data-page="apps">查看应用中心</button>'
+    }) + '</div>';
+  }
+  function renderOrgs() {
+    let head = pageHead('组织', '我的组织', '外部企业客户以组织为单位管理成员、席位与应用授权；组织能力随成员身份继承。',
+      '<button type="button" class="btn btn-primary" data-action="create-org">' + icon('plus') + '创建组织</button>');
+    if (state.realm !== 'external') return head + orgNotFoundOrInternal();
+    const user = currentUser();
+    const orgs = user.orgs || [];
+    if (state.uiState === 'error') {
+      return head + '<div class="card">' + stateBlock({
+        icon: 'alert-circle', tone: 'is-danger', title: '组织列表加载失败',
+        desc: '组织与成员信息没有被修改。可以重试或稍后再来。',
+        actions: '<button type="button" class="btn btn-primary" data-action="retry">' + icon('refresh') + '重试</button>',
+        details: 'E_UPSTREAM_TIMEOUT · req_2f88d0 · GET /api/me/orgs'
+      }) + '</div>';
+    }
+    if (state.uiState === 'loading') {
+      return head + '<div class="grid-2" role="status" aria-busy="true" aria-label="正在加载组织">' +
+        '<div class="card card-pad"><div class="sk-body"><span class="sk sk-title"></span><span class="sk sk-line w-60"></span><span class="sk sk-line w-30"></span><span class="sk sk-box"></span></div></div>' +
+        '<div class="card card-pad"><div class="sk-body"><span class="sk sk-title"></span><span class="sk sk-line w-60"></span><span class="sk sk-line w-30"></span><span class="sk sk-box"></span></div></div>' +
+        '</div>';
+    }
+    if (state.uiState === 'empty' || orgs.length === 0) {
+      return head + '<div class="card">' + stateBlock({
+        icon: 'building-2', tone: 'is-brand', title: '你还没有加入组织',
+        desc: '创建组织后你会成为 owner：可以邀请成员、分配席位与组织能力；也可以凭组织邀请加入已有企业。',
+        actions: '<button type="button" class="btn btn-primary" data-action="create-org">' + icon('plus') + '创建组织</button><button type="button" class="btn btn-outline" data-action="go" data-page="org-invite">我有组织邀请码</button>'
+      }) + '</div>';
+    }
+    const cards = orgs.map(function (o) {
+      const data = orgData(o.id);
+      const pct = Math.min(100, Math.round(o.seatsUsed / o.seatLimit * 100));
+      const pending = data.invitations.filter(function (i) { return i.status === 'pending'; }).length;
+      return '<article class="card org-card">' +
+        '<div class="org-card-head"><span class="icon-tile" aria-hidden="true">' + icon('building-2') + '</span>' +
+          '<div class="org-main"><h3>' + esc(o.name) + '</h3><span class="org-slug">' + esc(o.slug) + '</span></div>' +
+          '<div class="row" style="gap:8px">' + roleBadge(o.role) + badge('生效中', 'success') + '</div></div>' +
+        '<div class="org-card-meta"><span>席位用量 <strong class="tnum">' + o.seatsUsed + ' / ' + o.seatLimit + '</strong></span><span class="tnum">' + pct + '%</span></div>' +
+        '<div class="progress" role="progressbar" aria-valuenow="' + o.seatsUsed + '" aria-valuemin="0" aria-valuemax="' + o.seatLimit + '" aria-label="' + esc(o.name) + ' 席位用量"><span style="width:' + pct + '%"></span></div>' +
+        '<div class="org-card-meta"><span>成员 ' + data.members.length + ' 人（含 ' + pending + ' 待接受）· 应用 ' + o.appCount + ' 个</span></div>' +
+        '<div class="row">' +
+          '<button type="button" class="btn btn-primary btn-sm" data-action="open-org" data-id="' + esc(o.id) + '">管理组织</button>' +
+          '<button type="button" class="btn btn-outline btn-sm" data-action="open-org-apps" data-id="' + esc(o.id) + '">应用授权</button>' +
+        '</div></article>';
+    }).join('');
+    return head + '<div class="grid-2">' + cards + '</div>' +
+      '<p class="app-note">席位口径：个人外部账号不计席位；组织活跃成员占 1 席，待接受的邀请不预占席位，席位满时兑换邀请返回 409。</p>';
+  }
+
+  function renderOrgDetail() {
+    if (state.realm !== 'external') {
+      return pageHead('组织', '组织详情', '') + orgNotFoundOrInternal();
+    }
+    const orgId = selectedOrgId();
+    const org = orgData(orgId);
+    const myRole = orgRoleFor(orgId);
+    const canManage = myRole === 'owner' || myRole === 'admin';
+    const activeCount = org.members.filter(function (m) { return m.status === 'active'; }).length;
+    let head = pageHead('组织 · ' + org.name, org.name + ' · 成员与席位', '组织角色只影响组织内管理动作（成员、邀请、席位、组织授权），不会授予 Hive 管理端权限。',
+      canManage ? '<button type="button" class="btn btn-primary" data-action="invite-member-open" data-org="' + esc(orgId) + '">' + icon('user-plus') + '邀请成员</button>' : '');
+    let body = '<div class="row" style="justify-content:space-between"><button type="button" class="btn btn-ghost btn-sm" data-action="go" data-page="orgs">' + icon('arrow-left') + '返回组织列表</button>' + orgSelector(orgId) + '</div>';
+    body += '<div class="row" style="justify-content:space-between">' + orgTabs('org-detail', orgId) + '<div class="row" style="gap:8px">' + roleBadge(myRole) + badge(org.status === 'active' ? '生效中' : '已停用', org.status === 'active' ? 'success' : 'warning') + '</div></div>';
+
+    if (state.uiState === 'error') {
+      return head + body + '<div class="card">' + stateBlock({
+        icon: 'alert-circle', tone: 'is-danger', title: '组织成员加载失败',
+        desc: '成员与席位没有被修改。可以重试或稍后再来。',
+        actions: '<button type="button" class="btn btn-primary" data-action="retry">' + icon('refresh') + '重试</button>',
+        details: 'E_UPSTREAM_TIMEOUT · req_91ac33 · GET /api/orgs/' + orgId + '/members'
+      }) + '</div>';
+    }
+    if (state.uiState === 'loading') {
+      return head + body + '<div class="card"><div class="card-body flush" role="status" aria-busy="true" aria-label="正在加载组织">' + listSkeleton(3) + '</div></div>';
+    }
+    if (state.uiState === 'empty') {
+      return head + body + '<div class="card">' + stateBlock({
+        icon: 'users', tone: 'is-brand', title: '这个组织还没有成员',
+        desc: '邀请第一位成员加入，或把组织邀请链接发给同事；每加入一位活跃成员占用 1 个席位。',
+        actions: (canManage ? '<button type="button" class="btn btn-primary" data-action="invite-member-open" data-org="' + esc(orgId) + '">' + icon('user-plus') + '邀请成员</button>' : '') + '<button type="button" class="btn btn-outline" data-action="go" data-page="org-invite">查看组织邀请</button>'
+      }) + '</div>';
+    }
+
+    const pct = Math.min(100, Math.round(activeCount / org.seatLimit * 100));
+    const metrics = '<div class="grid-metrics">' +
+      '<div class="card metric"><span class="metric-label">席位用量</span><span class="metric-num">' + activeCount + ' / ' + org.seatLimit + '</span><span class="metric-note">活跃成员占席；上限 ' + org.seatLimit + ' 席</span><div class="progress" role="progressbar" aria-valuenow="' + activeCount + '" aria-valuemin="0" aria-valuemax="' + org.seatLimit + '" aria-label="席位用量"><span style="width:' + pct + '%"></span></div></div>' +
+      '<div class="card metric"><span class="metric-label">成员</span><span class="metric-num">' + org.members.length + '</span><span class="metric-note">活跃 ' + activeCount + ' 人 · 待接受 ' + (org.members.length - activeCount) + ' 人</span></div>' +
+      '<div class="card metric"><span class="metric-label">组织能力</span><span class="metric-num">' + org.orgCaps.length + '</span><span class="metric-note">随活跃成员继承；自身未过期授权优先</span></div>' +
+      '</div>';
+
+    const gate = !canManage
+      ? '<div class="inline-gate" role="note">' + icon('lock') + '<div><span class="gate-title">你的组织角色是成员（member）</span><br>只有 owner 或 admin 可以更改角色、移除成员与发送邀请。你可以查看成员与席位，或请组织所有者调整你的角色。</div></div>'
+      : (activeCount >= org.seatLimit
+        ? '<div class="inline-gate" role="note">' + icon('triangle-alert') + '<div><span class="gate-title">席位已满（' + activeCount + ' / ' + org.seatLimit + '）</span><br>新邀请仍可发送，但对方兑换时会被拒绝（409）；请先移除成员或联系 Hive 管理员提升上限。</div></div>'
+        : '');
+
+    const rows = org.members.map(function (m) {
+      const isOwnerRow = m.role === 'owner';
+      const self = m.username === currentUser().username;
+      const actionCell = canManage && !isOwnerRow && !self
+        ? '<button type="button" class="icon-btn" data-action="row-member-menu" data-id="' + esc(m.id) + '" aria-haspopup="menu" aria-label="' + esc(m.name) + ' 的成员操作" title="更多操作">' + icon('more') + '</button>'
+        : '';
+      const status = m.status === 'active' ? badge('活跃', 'success') : (m.status === 'invited' ? badge('待接受', 'warning') : badge('已停用', 'warning'));
+      return '<tr>' +
+        '<td><div class="row" style="gap:12px;flex-wrap:nowrap"><span class="avatar" aria-hidden="true">' + initials(m.name) + '</span><div class="cell-main"><span class="cell-name">' + esc(m.name) + (self ? '（你）' : '') + '</span><span class="cell-sub mono">' + esc(m.username) + '</span></div></div></td>' +
+        '<td>' + roleBadge(m.role) + '</td>' +
+        '<td>' + status + '</td>' +
+        '<td class="hide-secondary"><span class="cell-sub">' + esc(m.joinedAt) + '</span></td>' +
+        '<td class="cell-actions">' + actionCell + '</td></tr>';
+    }).join('');
+    const mobiles = org.members.map(function (m) {
+      const isOwnerRow = m.role === 'owner';
+      const self = m.username === currentUser().username;
+      const actionCell = canManage && !isOwnerRow && !self
+        ? '<button type="button" class="btn btn-outline btn-sm" data-action="row-member-menu" data-id="' + esc(m.id) + '" aria-haspopup="menu">' + icon('more') + '成员操作</button>'
+        : '';
+      const status = m.status === 'active' ? badge('活跃', 'success') : badge('待接受', 'warning');
+      return '<div class="mobile-card"><div class="mobile-card-top"><span class="avatar" aria-hidden="true">' + initials(m.name) + '</span><div class="list-main"><span class="list-title">' + esc(m.name) + (self ? '（你）' : '') + '</span><span class="list-meta mono">' + esc(m.username) + ' · 加入 ' + esc(m.joinedAt) + '</span><div class="scope-chips" style="margin-top:4px">' + roleBadge(m.role) + status + '</div></div></div>' +
+        (actionCell ? '<div class="mobile-card-actions">' + actionCell + '</div>' : '') + '</div>';
+    }).join('');
+
+    const memberCard = '<section class="card" aria-labelledby="membersTitle">' +
+      '<div class="card-head"><div class="card-titles"><h2 id="membersTitle">成员与角色</h2><p>owner 至少保留一位；移除成员或成员离开后立即释放席位。角色变更写入审计。</p></div>' +
+      '<div class="card-action">' + (canManage ? '<button type="button" class="btn btn-outline btn-sm" data-action="invite-member-open" data-org="' + esc(orgId) + '">' + icon('user-plus') + '邀请成员</button>' : '') + '</div></div>' +
+      (gate ? '<div class="card-body" style="padding-bottom:0">' + gate + '</div>' : '') +
+      '<div class="card-body">' +
+        '<div class="table-wrap data-table-wrap"><table class="data-table"><thead><tr><th scope="col">成员</th><th scope="col">组织角色</th><th scope="col">状态</th><th scope="col" class="hide-secondary">加入日期</th><th scope="col" class="cell-actions"><span class="sr-only" style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)">操作</span></th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
+        '<div class="card-list" aria-label="成员列表">' + mobiles + '</div>' +
+      '</div></section>';
+
+    const capsRows = org.orgCaps.map(function (c) {
+      return '<div class="list-row"><div class="list-main"><span class="list-title mono">' + esc(c.slug) + '</span><span class="list-meta">来源：' + esc(c.source) + ' · 未设置过期时间</span></div>' + badge('已授予', 'success') + '</div>';
+    }).join('');
+    const capsCard = '<section class="card" aria-labelledby="orgCapsTitle"><div class="card-head"><div class="card-titles"><h2 id="orgCapsTitle">组织能力（只读）</h2><p>成员有效能力 = 自身直接授权 ∪ 所属活跃组织能力；同 slug 以自身未过期授权优先。</p></div>' +
+      '<div class="card-action"><button type="button" class="btn btn-outline btn-sm" data-action="go" data-page="org-apps">管理应用授权</button></div></div>' +
+      '<div class="card-body flush">' + capsRows + '</div></section>';
+
+    return head + body + metrics + memberCard + capsCard;
+  }
+
+  function renderOrgInvite() {
+    if (state.realm !== 'external') return pageHead('组织', '组织邀请', '') + orgNotFoundOrInternal();
+    const orgId = selectedOrgId();
+    const org = orgData(orgId);
+    const myRole = orgRoleFor(orgId);
+    const canManage = myRole === 'owner' || myRole === 'admin';
+    const activeCount = org.members.filter(function (m) { return m.status === 'active'; }).length;
+    let head = pageHead('组织 · ' + org.name, '组织邀请', '通过邀请让外部客户加入组织并成为成员；邀请过期、吊销或已使用后不可兑换。',
+      canManage ? '<button type="button" class="btn btn-primary" data-action="invite-member-open" data-org="' + esc(orgId) + '">' + icon('user-plus') + '新建邀请</button>' : '');
+    let body = '<div class="row" style="justify-content:space-between"><button type="button" class="btn btn-ghost btn-sm" data-action="go" data-page="org-detail">' + icon('arrow-left') + '返回 ' + esc(org.name) + '</button>' + orgSelector(orgId) + '</div>' + orgTabs('org-invite', orgId);
+
+    if (!canManage) {
+      body += '<div class="card">' + stateBlock({
+        icon: 'lock', tone: 'is-warning', title: '邀请管理需要组织 owner 或 admin',
+        desc: '你的组织角色是 member：可以查看成员，但不能发送、吊销或重发邀请。',
+        actions: '<button type="button" class="btn btn-primary" data-action="go" data-page="org-detail">返回组织详情</button>'
+      }) + '</div>';
+      return head + body;
+    }
+    if (state.uiState === 'error') {
+      body += '<div class="card">' + stateBlock({
+        icon: 'alert-circle', tone: 'is-danger', title: '组织邀请加载失败',
+        desc: '邀请状态没有被修改。可以重试；已发出的邀请仍然有效。',
+        actions: '<button type="button" class="btn btn-primary" data-action="retry">' + icon('refresh') + '重试</button>',
+        details: 'E_UPSTREAM_TIMEOUT · req_6d19aa · GET /api/orgs/' + orgId + '/invitations'
+      }) + '</div>';
+      return head + body;
+    }
+    if (state.uiState === 'loading') {
+      body += '<div class="card"><div class="card-body flush" role="status" aria-busy="true" aria-label="正在加载组织邀请">' + listSkeleton(2) + '</div></div>';
+      return head + body;
+    }
+    if (state.uiState === 'empty' || org.invitations.length === 0) {
+      body += '<div class="card">' + stateBlock({
+        icon: 'inbox', tone: 'is-brand', title: '还没有组织邀请',
+        desc: '邀请成员加入后，对方会出现在这里直到接受、过期或被你吊销。',
+        actions: '<button type="button" class="btn btn-primary" data-action="invite-member-open" data-org="' + esc(orgId) + '">' + icon('user-plus') + '新建邀请</button>'
+      }) + '</div>';
+      return head + body;
+    }
+    const metrics = '<div class="grid-metrics">' +
+      '<div class="card metric"><span class="metric-label">活跃成员 / 席位</span><span class="metric-num">' + activeCount + ' / ' + org.seatLimit + '</span><span class="metric-note">席位满时兑换邀请返回 409</span></div>' +
+      '<div class="card metric"><span class="metric-label">待接受邀请</span><span class="metric-num">' + org.invitations.filter(function (i) { return i.status === 'pending'; }).length + '</span><span class="metric-note">pending 邀请不预占席位</span></div>' +
+      '<div class="card metric"><span class="metric-label">邀请上限</span><span class="metric-num">' + org.invitations.length + '</span><span class="metric-note">6 条同时生效；过期自动失效</span></div>' +
+      '</div>';
+    const statusOf = function (s) {
+      if (s === 'pending') return badge('待接受', 'warning');
+      if (s === 'expired') return badge('已过期');
+      if (s === 'revoked') return badge('已吊销');
+      return badge('已使用', 'success');
+    };
+    const rows = org.invitations.map(function (inv) {
+      const menuBtn = inv.status === 'pending' ? '<button type="button" class="icon-btn" data-action="row-invite-menu" data-id="' + esc(inv.id) + '" aria-haspopup="menu" aria-label="' + esc(inv.target) + ' 的邀请操作" title="更多操作">' + icon('more') + '</button>' : '';
+      return '<tr><td><div class="cell-main"><span class="cell-name">' + esc(inv.target) + '</span><span class="cell-sub">角色：' + esc(inv.role) + '</span></div></td>' +
+        '<td>' + statusOf(inv.status) + '</td><td class="hide-secondary"><span class="cell-sub">有效期至 ' + esc(inv.expiresAt) + '</span></td><td class="cell-actions">' + menuBtn + '</td></tr>';
+    }).join('');
+    const mobiles = org.invitations.map(function (inv) {
+      const menuBtn = inv.status === 'pending' ? '<div class="mobile-card-actions"><button type="button" class="btn btn-outline btn-sm" data-action="row-invite-menu" data-id="' + esc(inv.id) + '" aria-haspopup="menu">' + icon('more') + '吊销邀请</button></div>' : '';
+      return '<div class="mobile-card"><div class="list-main"><span class="list-title">' + esc(inv.target) + '</span><span class="list-meta">角色 ' + esc(inv.role) + ' · 有效期至 ' + esc(inv.expiresAt) + '</span><div style="margin-top:4px">' + statusOf(inv.status) + '</div></div>' + menuBtn + '</div>';
+    }).join('');
+    body += metrics + '<section class="card" aria-labelledby="invTitle"><div class="card-head"><div class="card-titles"><h2 id="invTitle">邀请列表</h2><p>邀请只对目标生效一次；已被使用的邀请不可重复兑换。吊销立即生效并写审计。</p></div></div>' +
+      '<div class="card-body"><div class="table-wrap data-table-wrap"><table class="data-table"><thead><tr><th scope="col">目标</th><th scope="col">状态</th><th scope="col" class="hide-secondary">有效期</th><th scope="col" class="cell-actions">操作</th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
+      '<div class="card-list" aria-label="邀请列表">' + mobiles + '</div></div></section>';
+    return head + body;
+  }
+
+  function renderOrgApps() {
+    if (state.realm !== 'external') return pageHead('组织', '应用授权', '') + orgNotFoundOrInternal();
+    const orgId = selectedOrgId();
+    const org = orgData(orgId);
+    const myRole = orgRoleFor(orgId);
+    const canManage = myRole === 'owner' || myRole === 'admin';
+    let head = pageHead('组织 · ' + org.name, '组织应用授权', '组织开通应用只追加/回收该应用白名单内的能力，不冲掉成员自身授权、其它应用或模板基线。',
+      canManage ? '<button type="button" class="btn btn-primary" data-action="grant-org-app-open">' + icon('plus') + '为组织开通应用</button>' : '');
+    let body = '<div class="row" style="justify-content:space-between"><button type="button" class="btn btn-ghost btn-sm" data-action="go" data-page="org-detail">' + icon('arrow-left') + '返回 ' + esc(org.name) + '</button>' + orgSelector(orgId) + '</div>' + orgTabs('org-apps', orgId);
+
+    if (state.uiState === 'error') {
+      body += '<div class="card">' + stateBlock({
+        icon: 'alert-circle', tone: 'is-danger', title: '组织应用授权加载失败',
+        desc: '已有授权不受影响。可以重试或稍后再来。',
+        actions: '<button type="button" class="btn btn-primary" data-action="retry">' + icon('refresh') + '重试</button>',
+        details: 'E_UPSTREAM_TIMEOUT · req_f0c2e8 · GET /api/orgs/' + orgId + '/apps'
+      }) + '</div>';
+      return head + body;
+    }
+    if (state.uiState === 'loading') {
+      body += '<div class="card"><div class="card-body flush" role="status" aria-busy="true" aria-label="正在加载组织应用"><div class="sk-row"><span class="sk sk-circle"></span><div class="sk-body"><span class="sk sk-line w-60"></span><span class="sk sk-line w-30"></span></div></div><div class="sk-row"><span class="sk sk-circle"></span><div class="sk-body"><span class="sk sk-line w-60"></span><span class="sk sk-line w-30"></span></div></div></div></div>';
+      return head + body;
+    }
+    if (state.uiState === 'empty' || org.orgApps.length === 0) {
+      body += '<div class="card">' + stateBlock({
+        icon: 'layout-grid', tone: 'is-brand', title: '组织还没有开通应用',
+        desc: '为组织开通应用后，所有成员按发布状态与授权自动可用；停止服务的应用不会出现在这里。',
+        actions: (canManage ? '<button type="button" class="btn btn-primary" data-action="grant-org-app-open">' + icon('plus') + '为组织开通应用</button>' : '<button type="button" class="btn btn-primary" data-action="go" data-page="org-detail">返回组织详情</button>')
+      }) + '</div>';
+      return head + body;
+    }
+    const gate = !canManage ? '<div class="inline-gate" role="note">' + icon('lock') + '<div><span class="gate-title">应用授权需要组织 owner 或 admin</span><br>你可以查看组织已开通的应用与能力范围，但不能开通或回收。</div></div>' : '';
+    const cards = org.orgApps.map(function (a) {
+      const app = APPS.filter(function (x) { return x.key === a.key; })[0] || { icon: 'layout-grid', grantIcon: '' };
+      return '<article class="card app-card"><div class="app-head"><span class="icon-tile" aria-hidden="true">' + icon(app.icon || 'layout-grid') + '</span><div class="app-titles"><h3>' + esc(a.name) + '</h3><span class="app-cat">开通于 ' + esc(a.grantedAt) + ' · 模板：' + esc(a.template) + '</span></div>' + badge('已开通', 'success') + '</div>' +
+        '<div class="scope-chips">' + a.caps.map(function (c) { return '<span class="chip">' + esc(c) + '</span>'; }).join('') + '</div>' +
+        '<div class="app-actions">' + (canManage ? '<button type="button" class="btn btn-outline btn-sm" data-action="revoke-org-app-open" data-key="' + esc(a.key) + '" data-name="' + esc(a.name) + '">回收应用授权</button>' : '') + '<span class="list-meta">只回收本应用白名单内能力</span></div></article>';
+    }).join('');
+    body += gate + '<div class="grid-2">' + cards + '</div>' +
+      '<p class="app-note">组织级应用授权与管理端应用发布状态、realm 规则共同生效：`public_off` 应用拒绝新授权；`beta` 需组织在尝鲜名单内。</p>';
+    return head + body;
+  }
+
+  // ---------------------------------------------------------------- 应用中心
+  function appStateFor(app) {
+    // 仅 Chat 受演示栏发布状态切换影响；其余按演示目录状态
+    if (app.key === 'chat') {
+      if (state.publish === 'public_off') return 'public_off';
+      if (state.publish === 'beta-out') return 'beta_out';
+      if (state.publish === 'beta-in') return 'beta_in';
+      return 'public_on';
+    }
+    return app.state === 'not_granted' ? 'not_granted' : (app.state === 'beta_in' ? 'beta_in' : (app.state === 'not_open' ? 'internal_only' : app.state));
+  }
+
+  function appCardHTML(app) {
+    const s = appStateFor(app);
+    const external = state.realm === 'external';
+    const granted = (state.grants || GRANTS).some(function (g) { return g.key === app.key; });
+    let badgeHTML = '', desc = app.desc, note = '', actions = '';
+    if (s === 'public_on') {
+      badgeHTML = badge('可用', 'success');
+      if (granted) {
+        actions = '<button type="button" class="btn btn-primary btn-sm" data-action="open-app" data-key="' + esc(app.key) + '">' + icon('external-link') + esc(app.openLabel) + '</button>' +
+          '<button type="button" class="btn btn-outline btn-sm" data-action="revoke-grant-open" data-key="' + esc(app.key) + '">撤销授权</button>';
+      } else {
+        badgeHTML = badge('未授权', 'warning');
+        desc = app.desc + (app.key === 'dive' ? '' : '');
+        note = '<div class="app-note">' + icon('info') + '<span>尚未为此账号或所属组织开通。请联系 Hive 管理员或组织 owner 开通；开通只追加本应用白名单能力。</span></div>';
+        actions = '<button type="button" class="btn btn-outline btn-sm" data-action="toast-request-app" data-key="' + esc(app.key) + '">联系管理员开通</button>';
+      }
+    } else if (s === 'beta_in') {
+      badgeHTML = badge('尝鲜可用', 'info');
+      desc = '你的组织在尝鲜名单内，可以按授权使用该应用。';
+      actions = '<button type="button" class="btn btn-primary btn-sm" data-action="toast-demo" data-msg="Bugsink 为尝鲜演示，未接入真实入口">' + icon('external-link') + esc(app.openLabel) + '</button>';
+    } else if (s === 'beta_out') {
+      badgeHTML = badge('尝鲜名单外', ''); 
+      desc = '应用处于 beta 尝鲜阶段；你的账号或组织不在尝鲜名单内，暂时不可见、不可授权。';
+      note = '<div class="app-note">' + icon('lock') + '<span>如需体验，请联系管理员将你的组织加入尝鲜名单。</span></div>';
+      actions = '<button type="button" class="btn btn-outline btn-sm" disabled aria-disabled="true">暂不可用</button>';
+    } else if (s === 'public_off') {
+      badgeHTML = badge('停止服务', 'warning');
+      desc = '该应用已停止服务：入口对外部客户隐藏，新的授权被拒绝，既有会话按应用策略失效或拒绝续期。';
+      note = '<div class="app-note">' + icon('power') + '<span>停止服务状态可读；不会出现死链或 500。</span></div>';
+      actions = '<button type="button" class="btn btn-outline btn-sm" data-action="go" data-page="app-stopped" data-key="' + esc(app.key) + '">查看状态</button>';
+    } else if (s === 'internal_only') {
+      badgeHTML = badge('未开放', '');
+      desc = app.desc;
+      note = '<div class="app-note">' + icon('lock') + '<span>当前仅对内部员工开放；外部客户不可见、不可授权。</span></div>';
+      actions = '<button type="button" class="btn btn-outline btn-sm" disabled aria-disabled="true">仅内部可用</button>';
+    } else if (s === 'not_granted') {
+      badgeHTML = badge('未授权', 'warning');
+      note = '<div class="app-note">' + icon('info') + '<span>该应用需要 TokenAPI 设备凭据；尚未为你的组织开通。</span></div>';
+      actions = '<button type="button" class="btn btn-outline btn-sm" data-action="toast-request-app" data-key="' + esc(app.key) + '">联系管理员开通</button>';
+    }
+    // 外部视角：internal_only / 接入应用默认不可见；但设计原型保留展示以说明状态矩阵
+    if (!external && s === 'public_on' && !granted) {
+      actions = '<button type="button" class="btn btn-primary btn-sm" data-action="open-app" data-key="' + esc(app.key) + '">' + icon('external-link') + esc(app.openLabel) + '</button>';
+    }
+    return '<article class="card app-card">' +
+      '<div class="app-head"><span class="icon-tile" aria-hidden="true">' + icon(app.icon || 'layout-grid') + '</span>' +
+        '<div class="app-titles"><h3>' + esc(app.name) + '</h3><span class="app-cat">' + esc(app.category) + '</span></div>' + badgeHTML + '</div>' +
+      '<p class="app-desc">' + esc(desc) + '</p>' +
+      (app.granted && app.granted.length && s === 'public_on' ? '<div class="scope-chips">' + app.granted.map(function (c) { return '<span class="chip">' + esc(c) + '</span>'; }).join('') + '</div>' : '') +
+      note +
+      (actions ? '<div class="app-actions">' + actions + '</div>' : '') +
+      '</article>';
+  }
+
+  function renderApps() {
+    const loading = state.uiState === 'loading';
+    const error = state.uiState === 'error';
+    const empty = state.uiState === 'empty';
+    const external = state.realm === 'external';
+    let head = pageHead('应用中心', external ? '可用应用' : '应用目录（内部视角）',
+      external ? '应用可用性由发布状态、你的账号或组织授权共同决定；停止服务与未开放的应用会给出可读状态与归位动作。' : '内部账号可见全部应用；外部客户仅见按状态与授权开放的应用。',
+      '<button type="button" class="btn btn-outline" data-action="go" data-page="account-apps">' + icon('layout-grid') + '已授权应用</button>');
+
+    if (error) {
+      return head + '<div class="card">' + stateBlock({
+        icon: 'alert-circle', tone: 'is-danger', title: '应用目录加载失败',
+        desc: '应用目录是入口的唯一事实源；服务暂不可用时不会显示任何死链。可以重试。',
+        actions: '<button type="button" class="btn btn-primary" data-action="retry">' + icon('refresh') + '重试</button>',
+        details: 'E_UPSTREAM_TIMEOUT · req_3e7a55 · GET /api/apps/catalog'
+      }) + '</div>';
+    }
+    if (loading) {
+      return head + '<div class="grid-2" role="status" aria-busy="true" aria-label="正在加载应用目录">' +
+        '<div class="card card-pad"><div class="sk-body"><span class="sk sk-title"></span><span class="sk sk-line"></span><span class="sk sk-line w-60"></span><span class="sk sk-box"></span></div></div>' +
+        '<div class="card card-pad"><div class="sk-body"><span class="sk sk-title"></span><span class="sk sk-line"></span><span class="sk sk-line w-60"></span><span class="sk sk-box"></span></div></div>' +
+        '<div class="card card-pad"><div class="sk-body"><span class="sk sk-title"></span><span class="sk sk-line"></span><span class="sk sk-line w-30"></span><span class="sk sk-box"></span></div></div>' +
+        '</div>';
+    }
+    if (empty) {
+      return head + '<div class="card">' + stateBlock({
+        icon: 'layers', tone: 'is-brand', title: external ? '当前没有可用的应用' : '应用目录为空',
+        desc: external ? '你所在的组织尚未开通应用，或公开应用都已停止服务。你可以联系管理员开通，或查看已授权应用。' : '管理员尚未登记任何应用；请前往 Hive 管理端应用目录维护。',
+        actions: '<button type="button" class="btn btn-primary" data-action="go" data-page="account-apps">查看已授权应用</button><button type="button" class="btn btn-outline" data-action="go" data-page="account-profile">返回我的账号</button>'
+      }) + '</div>';
+    }
+    const visible = external
+      ? APPS.filter(function (a) { const s = appStateFor(a); return s !== 'internal_only'; })
+      : APPS;
+    const grouped = ['产品应用', '集成服务', '业务模块', '接入应用'];
+    let body = '';
+    grouped.forEach(function (cat) {
+      const list = visible.filter(function (a) { return a.category === cat; });
+      if (!list.length) return;
+      body += '<section class="stack" aria-labelledby="cat-' + cat + '"><h2 id="cat-' + cat + '" class="sr-only" style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)">' + esc(cat) + '</h2>' +
+        '<div class="row"><span class="eyebrow">' + esc(cat) + '</span><span class="list-meta">' + list.length + ' 个</span></div>' +
+        '<div class="grid-2">' + list.map(appCardHTML).join('') + '</div></section>';
+    });
+    if (external) {
+      body += '<p class="app-note">默认可见范围：公开应用（已授权）与尝鲜名单内应用；停止服务或未开放的应用仅展示可读状态，不提供入口。内部专属应用不对外部客户显示。</p>';
+    }
+    return head + body;
+  }
+
+  function renderAppStopped() {
+    const key = state.pageData.stoppedKey || 'chat';
+    const app = APPS.filter(function (a) { return a.key === key; })[0] || APPS[0];
+    const stopped = state.publish === 'public_off' || key === 'tunnels' || state.uiState === 'forbidden';
+    let head = pageHead('应用', app.name + ' · 停止服务', '应用停止服务后，外部入口隐藏、新授权被拒绝；此页是可读的状态说明，不会继续请求业务接口。');
+    let cards = '';
+    if (stopped) {
+      cards = '<div class="card">' + stateBlock({
+        icon: 'power', tone: 'is-warning', title: app.name + ' 已停止服务',
+        desc: '管理员已将应用发布状态设为 public_off（停止服务）。对外部客户的入口已隐藏，新的授权会被拒绝；既有会话与凭证按该应用的凭证策略吊销或拒绝续期。',
+        actions: '<button type="button" class="btn btn-primary" data-action="go" data-page="apps">返回应用中心</button><button type="button" class="btn btn-outline" data-action="go" data-page="account-apps">查看其它已授权应用</button>',
+        details: 'app=' + app.key + ' · publish_state=public_off · 审计事件 app.publish_state.changed'
+      }) + '</div>' +
+      '<div class="card"><div class="card-head"><div class="card-titles"><h2>停止服务时会发生什么</h2><p>状态变更立即生效，不依赖重新部署；管理端保留状态与数据。</p></div></div><div class="card-body"><ol class="steps">' +
+        '<li><strong>外部入口隐藏</strong>：应用中心与已授权应用不再显示可用入口，直接打开只看到本状态页。</li>' +
+        '<li><strong>拒绝新授权</strong>：管理员或组织 owner 尝试新增授权会收到 409/403 可读错误。</li>' +
+        '<li><strong>凭证处置</strong>：按该应用约定策略吊销或拒绝续期既有会话、令牌与设备注册；操作写入审计。</li>' +
+        '<li><strong>恢复服务</strong>：管理员将状态改回 beta 或 public_on 后，授权与入口按新状态重新计算。</li>' +
+        '</ol></div></div>';
+    } else {
+      cards = '<div class="card">' + stateBlock({
+        icon: 'circle-check', tone: 'is-brand', title: app.name + ' 正在正常运行',
+        desc: '该应用当前不是停止服务状态；若你看到本页，可能是演示状态未切换。可返回应用中心查看可用入口。',
+        actions: '<button type="button" class="btn btn-primary" data-action="go" data-page="apps">返回应用中心</button>'
+      }) + '</div>';
+    }
+    return head + '<div class="row"><button type="button" class="btn btn-ghost btn-sm" data-action="go" data-page="apps">' + icon('arrow-left') + '返回应用中心</button></div>' + cards;
+  }
+
+  // ---------------------------------------------------------------- 五态总览（设计证据页）
+  function renderStates() {
+    let head = pageHead('设计原型 · 状态矩阵', '五态总览', '每页都显式实现加载 / 空 / 错误 / 权限不足 / 成功五态；状态不是裸文案，必须说明发生了什么、能否恢复、下一步做什么。');
+    const blocks = [
+      { label: '加载中', badge: 'Skeleton', inner: '<div class="stack-sm" role="status" aria-label="正在加载示例"><div class="sk-row"><span class="sk sk-circle"></span><div class="sk-body"><span class="sk sk-line w-60"></span><span class="sk sk-line w-30"></span></div></div><div class="sk-row"><span class="sk sk-circle"></span><div class="sk-body"><span class="sk sk-line w-60"></span><span class="sk sk-line w-30"></span></div></div></div>' },
+      { label: '空', badge: 'Empty', inner: stateBlock({ icon: 'layout-grid', tone: 'is-brand', title: '还没有已授权应用', desc: '授权应用后，它会出现在这里。到应用中心查看当前可用的应用与开放状态。', actions: '<button type="button" class="btn btn-primary btn-sm" data-action="go" data-page="apps">前往应用中心</button>' }) },
+      { label: '错误', badge: 'Alert', inner: stateBlock({ icon: 'alert-circle', tone: 'is-danger', title: '应用目录加载失败', desc: '服务暂时不可用，你的授权没有被修改。可以重试或稍后再来。', actions: '<button type="button" class="btn btn-primary btn-sm" data-action="retry">' + icon('refresh') + '重试</button>', details: 'E_UPSTREAM_TIMEOUT · req_5b2e11' }) },
+      { label: '权限不足', badge: 'CapabilityGate / 组织角色', inner: stateBlock({ icon: 'lock', tone: 'is-warning', title: '邀请管理需要组织 owner 或 admin', desc: '你的组织角色是 member：可以查看成员，但不能发送、吊销或重发邀请。', actions: '<button type="button" class="btn btn-outline btn-sm" data-action="go" data-page="org-detail">返回组织详情</button>' }) },
+      { label: '成功', badge: 'Toast / 行内', inner: stateBlock({ icon: 'circle-check', tone: 'is-brand', title: '密码已更新', desc: '新密码已生效，其它会话与已签发令牌已按策略失效；本次登录保持不变。', actions: '<button type="button" class="btn btn-outline btn-sm" data-action="toast-demo" data-msg="已复制审计 ID aud_9f2a">查看审计事件</button>' }) },
+      { label: '停止服务', badge: 'App public_off', inner: stateBlock({ icon: 'power', tone: 'is-warning', title: 'Chat 已停止服务', desc: '对外部客户的入口已隐藏，新的授权被拒绝；既有会话按应用策略失效。', actions: '<button type="button" class="btn btn-outline btn-sm" data-action="go" data-page="app-stopped">查看状态页</button>' }) }
+    ];
+    const cards = blocks.map(function (b) {
+      return '<section class="card"><div class="card-head"><div class="card-titles"><h2>' + esc(b.label) + '</h2></div>' + badge(b.badge) + '</div><div class="card-body">' + b.inner + '</div></section>';
+    }).join('');
+    return head + '<div class="grid-2">' + cards + '</div>' +
+      '<p class="app-note">五态覆盖：认证页（错误请用演示栏切换错误态查看）、我的账号（资料/安全/已授权应用）、组织自助（列表/成员/邀请/应用授权）、应用中心（加载/空/错误/状态页）。</p>';
+  }
+
+  // ---------------------------------------------------------------- 渲染调度
+  state.grants = GRANTS.map(function (g) { return Object.assign({}, g); });
+
+  function render() {
+    // 主题
+    document.documentElement.classList.toggle('dark', state.theme === 'dark');
+    document.documentElement.classList.toggle('light', state.theme !== 'dark');
+    // 演示栏同步
+    const pageSel = document.getElementById('ctlPage');
+    if (pageSel && pageSel.value !== state.page) pageSel.value = state.page;
+    const realmSel = document.getElementById('ctlRealm');
+    if (realmSel && realmSel.value !== state.realm) realmSel.value = state.realm;
+    const stSel = document.getElementById('ctlState');
+    if (stSel && stSel.value !== state.uiState) stSel.value = state.uiState;
+    const thSel = document.getElementById('ctlTheme');
+    if (thSel && thSel.value !== state.theme) thSel.value = state.theme;
+    const pkSel = document.getElementById('ctlPasskey');
+    if (pkSel && pkSel.value !== state.passkey) pkSel.value = state.passkey;
+    const pubSel = document.getElementById('ctlPublish');
+    if (pubSel && pubSel.value !== state.publish) pubSel.value = state.publish;
+    const cur = document.getElementById('demoCurrent');
+    if (cur) cur.textContent = '· ' + (PAGE_LABELS[state.page] || state.page);
+
+    let html = '';
+    if (AUTH_PAGES[state.page]) {
+      let inner = '';
+      if (state.page === 'login' || state.page === 'login-hive' || state.page === 'login-pk-unsupported') inner = loginCard(state.page);
+      else if (state.page === 'forgot') inner = renderForgot();
+      else if (state.page.indexOf('register-') === 0) inner = renderRegister(state.page);
+      html = renderAuthShell(inner);
+    } else {
+      let inner = '';
+      if (state.page === 'account-profile') inner = accountProfileHTML();
+      else if (state.page === 'account-security') inner = accountSecurityHTML();
+      else if (state.page === 'account-apps') inner = accountAppsHTML();
+      else if (state.page === 'orgs') inner = renderOrgs();
+      else if (state.page === 'org-detail') inner = renderOrgDetail();
+      else if (state.page === 'org-invite') inner = renderOrgInvite();
+      else if (state.page === 'org-apps') inner = renderOrgApps();
+      else if (state.page === 'apps') inner = renderApps();
+      else if (state.page === 'app-stopped') inner = renderAppStopped();
+      else if (state.page === 'states') inner = renderStates();
+      html = renderAppShell(inner);
+    }
+    const root = document.getElementById('appRoot');
+    if (root) root.innerHTML = html;
+    hydrate();
+    if (state.menu) renderMenu();
+    if (state.dialog) renderDialog();
+    // 演示栏展开时更新其高度，让 sticky 侧栏/顶栏正确让位
+    const bar = document.getElementById('demoBar');
+    if (bar) {
+      const open = bar.hasAttribute('open');
+      document.body.classList.toggle('demo-open', open);
+      if (open) document.body.style.setProperty('--demo-height', bar.offsetHeight + 'px');
+      else document.body.style.removeProperty('--demo-height');
+    }
+  }
+
+  // ---------------------------------------------------------------- 页面切换
+  function goPage(page) {
+    state.page = page;
+    state.navOpen = false;
+    state.menu = null;
+    state.dialog = null;
+    state.renameId = null;
+    if (page !== 'states') state.uiState = 'default';
+    if (page === 'register-open' || page === 'register-invite' || page === 'register-closed') state.registerPolicy = page.replace('register-', '');
+    if (page === 'login-pk-unsupported') state.passkey = 'unsupported';
+    if (page === 'login' || page === 'login-hive') state.passkey = state.passkey === 'unsupported' ? state.passkey : 'supported';
+    if (page === 'login' || page === 'login-hive' || page.indexOf('register-') === 0) state.authBanner = null;
+    if (page === 'forgot') { state.forgotStep = 1; state.authBanner = null; }
+    if (page === 'org-detail' || page === 'org-invite' || page === 'org-apps') {
+      state.pageData.selectedOrg = state.pageData.selectedOrg || selectedOrgId();
+    }
+    if (page === 'app-stopped') state.pageData.stoppedKey = state.pageData.stoppedKey || 'chat';
+    render();
+    const main = document.getElementById('main');
+    if (main) main.focus({ preventScroll: true });
+    window.scrollTo(0, 0);
+  }
+
+  // ---------------------------------------------------------------- 事件：点击
+  document.addEventListener('click', function (ev) {
+    const t = ev.target;
+    // 模态背景点击关闭
+    const overlay = t.closest && t.closest('.overlay');
+    if (overlay && t === overlay) { closeDialog(); return; }
+    const el = t.closest ? t.closest('[data-action]') : null;
+    if (!el) {
+      // 点击外部关闭浮动菜单
+      if (state.menu && !t.closest('.floating-menu') && !t.closest('[data-action="account-menu"]') && !t.closest('[data-action="scope-menu"]') && !t.closest('[data-action="row-member-menu"]') && !t.closest('[data-action="row-invite-menu"]')) {
+        closeMenu();
+      }
+      return;
+    }
+    const action = el.getAttribute('data-action');
+    if (state.menu && !t.closest('.floating-menu') && !/menu$/.test(action)) closeMenu();
+
+    switch (action) {
+      case 'go': goPage(el.getAttribute('data-page')); break;
+      case 'open-org': state.pageData.selectedOrg = el.getAttribute('data-id'); goPage('org-detail'); break;
+      case 'open-org-apps': state.pageData.selectedOrg = el.getAttribute('data-id'); goPage('org-apps'); break;
+      case 'toggle-theme': state.theme = state.theme === 'dark' ? 'light' : 'dark'; render(); break;
+      case 'account-menu': {
+        if (state.menu && state.menu.type === 'account') { closeMenu(); render(); break; }
+        const r = el.getBoundingClientRect();
+        openMenu({ type: 'account', x: Math.max(16, r.right - 208), y: r.bottom + 8 });
+        render();
+        break;
+      }
+      case 'scope-menu': {
+        if (state.menu && state.menu.type === 'scope') { closeMenu(); render(); break; }
+        const r = el.getBoundingClientRect();
+        openMenu({ type: 'scope', x: Math.max(16, r.right - 224), y: r.bottom + 8 });
+        render();
+        break;
+      }
+      case 'admin-link': closeMenu(); toast('info', '将打开 hive.fde2e.com 管理端（演示）'); break;
+      case 'logout': closeMenu(); state.page = 'login'; state.authBanner = null; state.uiState = 'default'; render(); break;
+      case 'retry': state.uiState = 'default'; render(); break;
+      case 'passkey-login': {
+        if (state.passkey === 'unsupported' || el.disabled) break;
+        if (state.page === 'login-hive') {
+          if (canSeeAdmin()) toast('success', 'Passkey 验证成功，已按白名单回跳 hive.fde2e.com（演示）');
+          else { state.authBanner = 'hive-denied'; state.page = 'login-hive'; render(); }
+        } else {
+          toast('success', 'Passkey 验证成功，已登录 accounts.fde2e.com（演示）');
+          goPage('account-profile');
+        }
+        break;
+      }
+      case 'pk-add-open': state.passkeyMode = 'add'; render(); break;
+      case 'pk-add-cancel': state.passkeyMode = 'list'; render(); break;
+      case 'pk-recheck': state.passkeyMode = 'list'; toast('info', '仍未检测到 WebAuthn，请更换浏览器或设备（演示）'); render(); break;
+      case 'pk-retry': state.passkeyMode = 'list'; render(); break;
+      case 'pk-rename-open': state.passkeyMode = 'rename'; state.renameId = el.getAttribute('data-id'); render(); break;
+      case 'pk-rename-cancel': state.passkeyMode = 'list'; state.renameId = null; render(); break;
+      case 'pk-delete-open': openDialog({ type: 'delete-passkey', id: el.getAttribute('data-id') }); break;
+      case 'confirm-delete-passkey': {
+        const u = currentUser();
+        u.passkeys = u.passkeys.filter(function (p) { return p.id !== el.getAttribute('data-id'); });
+        closeDialog(); toast('success', '已删除通行密钥'); render(); break;
+      }
+      case 'open-app': toast('info', '正在打开 ' + el.getAttribute('data-key') + '（演示，无真实入口）'); break;
+      case 'revoke-grant-open': {
+        const key = el.getAttribute('data-key');
+        const g = (state.grants || []).filter(function (x) { return x.key === key; })[0];
+        if (g) openDialog({ type: 'revoke-grant', key: g.key, name: g.name, scope: g.scope });
+        break;
+      }
+      case 'confirm-revoke-grant': {
+        const key = el.getAttribute('data-key');
+        state.grants = state.grants.filter(function (x) { return x.key !== key; });
+        closeDialog(); toast('success', '已撤销授权'); render(); break;
+      }
+      case 'revoke-org-app-open': openDialog({ type: 'revoke-org-app', orgId: selectedOrgId(), key: el.getAttribute('data-key'), name: el.getAttribute('data-name') }); break;
+      case 'confirm-revoke-org-app': {
+        const o = orgData(el.getAttribute('data-org'));
+        o.orgApps = o.orgApps.filter(function (a) { return a.key !== el.getAttribute('data-key'); });
+        closeDialog(); toast('success', '已回收组织应用授权'); render(); break;
+      }
+      case 'grant-org-app-open': openDialog({ type: 'grant-org-app', orgId: selectedOrgId(), orgName: orgData(selectedOrgId()).name }); break;
+      case 'toast-request-app': toast('info', '已向管理员发送开通申请（演示）'); break;
+      case 'toast-mail': toast('info', '将打开 mail.fde2e.com Webmail（演示）'); break;
+      case 'toast-demo': toast('info', el.getAttribute('data-msg') || '操作成功（演示）'); break;
+      case 'create-org': toast('info', '创建组织（演示）：新组织会成为你的 owner 身份'); break;
+      case 'invite-member-open': openDialog({ type: 'invite-member', orgId: el.getAttribute('data-org'), orgName: orgData(el.getAttribute('data-org')).name }); break;
+      case 'dialog-cancel': closeDialog(); break;
+      case 'row-member-menu': {
+        openMenu({ type: 'row-member', id: el.getAttribute('data-id'), x: Math.max(16, el.getBoundingClientRect().right - 208), y: el.getBoundingClientRect().bottom + 8 });
+        break;
+      }
+      case 'change-role-open': {
+        const id = el.getAttribute('data-id');
+        const m = orgData(selectedOrgId()).members.filter(function (x) { return x.id === id; })[0];
+        closeMenu();
+        if (m) openDialog({ type: 'change-role', id: m.id, name: m.name, role: m.role });
+        break;
+      }
+      case 'confirm-change-role': {
+        const id = el.getAttribute('data-id');
+        const sel = document.getElementById('roleChangeSelect');
+        const m = orgData(selectedOrgId()).members.filter(function (x) { return x.id === id; })[0];
+        if (m && sel) m.role = sel.value;
+        closeDialog(); toast('success', '已更新组织角色'); render(); break;
+      }
+      case 'remove-member-open': {
+        const id = el.getAttribute('data-id');
+        const m = orgData(selectedOrgId()).members.filter(function (x) { return x.id === id; })[0];
+        closeMenu();
+        if (m) openDialog({ type: 'remove-member', id: m.id, name: m.name, username: m.username });
+        break;
+      }
+      case 'confirm-remove-member': {
+        const id = el.getAttribute('data-id');
+        const o = orgData(selectedOrgId());
+        const m = o.members.filter(function (x) { return x.id === id; })[0];
+        o.members = o.members.filter(function (x) { return x.id !== id; });
+        closeDialog(); toast('success', '已移除成员并释放席位'); render(); break;
+      }
+      case 'row-invite-menu': {
+        openMenu({ type: 'row-invite', id: el.getAttribute('data-id'), x: Math.max(16, el.getBoundingClientRect().right - 208), y: el.getBoundingClientRect().bottom + 8 });
+        break;
+      }
+      case 'revoke-invite': {
+        const id = el.getAttribute('data-id');
+        const inv = orgData(selectedOrgId()).invitations.filter(function (x) { return x.id === id; })[0];
+        if (inv) inv.status = 'revoked';
+        closeMenu(); toast('success', '已吊销组织邀请'); render(); break;
+      }
+      case 'open-nav': state.navOpen = true; render(); break;
+      case 'close-nav': state.navOpen = false; render(); break;
+      default: break;
+    }
+  });
+
+  // ---------------------------------------------------------------- 事件：表单提交
+  document.addEventListener('submit', function (ev) {
+    const form = ev.target;
+    if (!form || !form.getAttribute) return;
+    const kind = form.getAttribute('data-form');
+    if (!kind) return;
+    ev.preventDefault();
+    if (kind === 'login') {
+      const u = form.username ? form.username.value.trim() : '';
+      const p = form.password ? form.password.value : '';
+      if (!u || !p) {
+        const err = form.querySelector('.field-error');
+        toast('info', '请输入用户名和密码（演示校验）');
+        if (!u && form.username) form.username.setAttribute('aria-invalid', 'true');
+        return;
+      }
+      if (state.page === 'login-hive') {
+        if (canSeeAdmin()) {
+          toast('success', '登录成功，已按白名单回跳 hive.fde2e.com（演示）');
+          goPage('account-profile');
+        } else {
+          state.authBanner = 'hive-denied';
+          render();
+        }
+      } else {
+        toast('success', '登录成功（演示）');
+        goPage('account-profile');
+      }
+      return;
+    }
+    if (kind === 'forgot-step1') {
+      state.forgotStep = 2;
+      state.authBanner = 'forgot-sent';
+      render();
+      return;
+    }
+    if (kind === 'forgot-step2') {
+      const p = form.password.value, c = form.confirm.value;
+      const err = document.getElementById('forgotResetError');
+      if (p.length < 10 || p !== c) {
+        if (err) { err.hidden = false; err.textContent = p.length < 10 ? '新密码至少 10 位。' : '两次输入的新密码不一致。'; }
+        return;
+      }
+      state.page = 'login'; state.authBanner = 'reset-ok'; state.uiState = 'default'; render();
+      return;
+    }
+    if (kind === 'register') {
+      const policy = form.getAttribute('data-policy');
+      const uname = form.username.value.trim();
+      const p = form.password.value, c = form.confirm.value;
+      const err = document.getElementById('registerError');
+      if (!uname || p.length < 10 || p !== c) {
+        if (err) { err.hidden = false; err.textContent = !uname ? '请填写用户名。' : (p.length < 10 ? '密码至少 10 位。' : '两次输入的密码不一致。'); }
+        return;
+      }
+      if (policy === 'invite' && form.inviteCode && !form.inviteCode.value.trim()) {
+        if (err) { err.hidden = false; err.textContent = '请填写邀请码。'; }
+        return;
+      }
+      state.uiState = 'success';
+      render();
+      return;
+    }
+    if (kind === 'profile') {
+      const u = currentUser();
+      u.contactName = form.contactName.value.trim();
+      u.contactEmail = form.contactEmail.value.trim();
+      u.contactPhone = form.contactPhone.value.trim();
+      toast('success', '资料已保存');
+      render();
+      return;
+    }
+    if (kind === 'password') {
+      const cur = form.current.value, next = form.next.value, conf = form.confirm.value;
+      const err = document.getElementById('passwordError');
+      if (!cur || next.length < 10 || next !== conf) {
+        if (err) { err.hidden = false; err.textContent = !cur ? '请输入当前密码。' : (next.length < 10 ? '新密码至少 10 位。' : '两次输入的新密码不一致。'); }
+        return;
+      }
+      if (err) { err.hidden = true; err.textContent = ''; }
+      form.reset();
+      toast('success', '密码已更新，其它会话与令牌已失效');
+      return;
+    }
+    if (kind === 'pk-add') {
+      const u = currentUser();
+      const name = (form.pkName.value || '').trim() || '新通行密钥';
+      u.passkeys.push({ id: 'pk_' + Date.now(), name: name, createdAt: '2026-12-29', lastUsedAt: '从未使用', transports: '设备内置（演示）', backupState: '已备份', prefix: 'q7c1…8b42' });
+      state.passkeyMode = 'list';
+      toast('success', '已添加通行密钥');
+      render();
+      return;
+    }
+    if (kind === 'pk-rename') {
+      const id = form.getAttribute('data-id');
+      const u = currentUser();
+      const pk = u.passkeys.filter(function (p) { return p.id === id; })[0];
+      const name = form.name.value.trim();
+      if (!name) { toast('info', '名称不能为空'); return; }
+      if (pk) pk.name = name.slice(0, 64);
+      state.passkeyMode = 'list';
+      state.renameId = null;
+      toast('success', '已重命名通行密钥');
+      render();
+      return;
+    }
+    if (kind === 'invite') {
+      const target = form.target.value.trim();
+      const role = form.role.value;
+      const days = form.expiry.value === '30' ? 30 : 7;
+      const o = orgData(selectedOrgId());
+      if (!target) return;
+      o.invitations.unshift({ id: 'inv_' + Date.now(), target: target, role: role, expiresAt: days === 30 ? '2027-01-28' : '2027-01-05', status: 'pending' });
+      closeDialog();
+      toast('success', '已发送组织邀请');
+      if (state.page !== 'org-invite') goPage('org-invite'); else render();
+      return;
+    }
+    if (kind === 'org-grant-app') {
+      const key = form.appKey.value;
+      const o = orgData(selectedOrgId());
+      const app = APPS.filter(function (a) { return a.key === key; })[0];
+      if (app && !o.orgApps.some(function (a) { return a.key === key; })) {
+        o.orgApps.push({ key: key, name: app.name, grantedAt: '2026-12-29', template: '应用默认模板', caps: (app.granted && app.granted.length ? app.granted : ['chat.basic']) });
+      }
+      closeDialog(); toast('success', '已为组织开通应用'); render();
+      return;
+    }
+  });
+
+  // ---------------------------------------------------------------- 事件：下拉变更
+  document.addEventListener('change', function (ev) {
+    const t = ev.target;
+    if (!t || !t.id && !t.getAttribute) return;
+    if (t.id === 'ctlPage') {
+      goPage(t.value);
+      return;
+    }
+    if (t.id === 'ctlRealm') {
+      state.realm = t.value;
+      if (state.realm !== 'internal' && canSeeAdmin()) { /* nothing */ }
+      render();
+      return;
+    }
+    if (t.id === 'ctlState') {
+      state.uiState = t.value;
+      render();
+      return;
+    }
+    if (t.id === 'ctlTheme') { state.theme = t.value; render(); return; }
+    if (t.id === 'ctlPasskey') {
+      state.passkey = t.value;
+      if (state.passkey === 'unsupported' && state.page === 'login') state.page = 'login-pk-unsupported';
+      else if (state.passkey === 'supported' && state.page === 'login-pk-unsupported') state.page = 'login';
+      render();
+      return;
+    }
+    if (t.id === 'ctlPublish') { state.publish = t.value; render(); return; }
+    if (t.getAttribute && t.getAttribute('data-change') === 'org-select') {
+      state.pageData.selectedOrg = t.value;
+      render();
+      return;
+    }
+  });
+
+  // ---------------------------------------------------------------- 键盘
+  document.addEventListener('keydown', function (ev) {
+    if (ev.key === 'Escape') {
+      if (state.dialog) { closeDialog(); return; }
+      if (state.menu) { closeMenu(); render(); return; }
+      if (state.navOpen) { state.navOpen = false; render(); return; }
+    }
+    if (ev.key === 'Tab' && state.dialog) {
+      const dlg = document.querySelector('#dialogLayer .dialog');
+      if (!dlg) return;
+      const f = Array.from(dlg.querySelectorAll('button, input, select, textarea, a[href]')).filter(function (x) { return !x.disabled && x.offsetParent !== null; });
+      if (!f.length) return;
+      const first = f[0], last = f[f.length - 1];
+      if (ev.shiftKey && document.activeElement === first) { ev.preventDefault(); last.focus(); }
+      else if (!ev.shiftKey && document.activeElement === last) { ev.preventDefault(); first.focus(); }
+    }
+  });
+
+  // ---------------------------------------------------------------- 初始化（支持 ?page=&realm=&state=&theme=&publish=&passkey= 深链，便于评审与逐页审计）
+  (function initFromURL() {
+    let q = {};
+    try {
+      const sp = new URLSearchParams(window.location.search);
+      sp.forEach(function (v, k) { q[k] = v; });
+      if (window.location.hash && window.location.hash.length > 1) {
+        new URLSearchParams(window.location.hash.slice(1)).forEach(function (v, k) { q[k] = v; });
+      }
+    } catch (e) { q = {}; }
+    if (q.page && PAGE_LABELS[q.page]) state.page = q.page;
+    if (q.realm && USERS[q.realm]) state.realm = q.realm;
+    if (q.state && ['default', 'loading', 'empty', 'error', 'forbidden', 'success'].indexOf(q.state) >= 0) state.uiState = q.state;
+    if (q.theme === 'dark' || q.theme === 'light') state.theme = q.theme;
+    if (q.publish && ['public_on', 'beta-out', 'beta-in', 'public_off'].indexOf(q.publish) >= 0) state.publish = q.publish;
+    if (q.passkey === 'supported' || q.passkey === 'unsupported') state.passkey = q.passkey;
+    if ('authbanner' in q && q.authbanner) state.authBanner = q.authbanner;
+    if (q.org && ORG_DATA[q.org]) state.pageData.selectedOrg = q.org;
+    if (state.page === 'register-open' || state.page === 'register-invite' || state.page === 'register-closed') state.registerPolicy = state.page.replace('register-', '');
+    if (state.page === 'app-stopped') state.pageData.stoppedKey = q.app && APPS.some(function (a) { return a.key === q.app; }) ? q.app : 'chat';
+  })();
+  if (state.theme !== 'dark' && state.theme !== 'light') {
+    state.theme = (window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches) ? 'light' : 'dark';
+  }
+  const demoBarEl = document.getElementById('demoBar');
+  if (demoBarEl && window.innerWidth < 768) demoBarEl.removeAttribute('open');
+  if (demoBarEl) demoBarEl.addEventListener('toggle', function () {
+    document.body.classList.toggle('demo-open', demoBarEl.hasAttribute('open'));
+    if (demoBarEl.hasAttribute('open')) document.body.style.setProperty('--demo-height', demoBarEl.offsetHeight + 'px');
+    else document.body.style.removeProperty('--demo-height');
+  });
+  render();
+})();
+
+</script>
+</body>
+</html>
