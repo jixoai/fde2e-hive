@@ -8,7 +8,7 @@ Dive 远程配置、模型管理、Token API 等条目始终显示；同时这�
 
 ## What Changes
 
-- 迁移 `0034_nav_capabilities.sql`：为 Dive/模型管理/Token API 补齐能力组与定义
+- 迁移 `0035_nav_capabilities.sql`：为 Dive/模型管理/Token API 补齐能力组与定义
   （`dive:read|write`、`models:read|write`、`tokenapi:read|write|reveal`）。
 - 导航表全部模块条目挂 `capability`（隧道 `tunnels:read`、WebRTC `webrtc:read`、Dive
   `dive:read`、模型管理 `models:read`、Token API `tokenapi:read`）；保留 总览/账户/子账号 等

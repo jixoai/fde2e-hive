@@ -1,6 +1,6 @@
 # Tasks
 
-- [x] 1.1 迁移 `0033_sms_service.sql`：sms 能力组与定义、分组/成员/通道/签名/模板/消息/尝试/计量表
+- [x] 1.1 迁移 `0034_sms_service.sql`：sms 能力组与定义、分组/成员/通道/签名/模板/消息/尝试/计量表
 - [x] 1.2 `server/internal/sms`：Provider 接口、号码归一/掩码/哈希、模板方言校验与渲染
 - [x] 1.3 `server/internal/sms`：阿里云 RPC 适配器（签名、SendSms、QuerySendDetails、凭据自检）与单测
 - [x] 1.4 `server/internal/httpapi/sms.go`：分组/成员/通道/签名/模板/发送/消息/用量 API 与权限（按组角色 + sms:* 能力 + 令牌 scope）

@@ -165,7 +165,7 @@ pnpm dev:tunnel-worker                               # http://127.0.0.1:15470
 
 ### 短信标准服务（change `feat-hive-sms-service`）
 
-- 标准领域层（迁移 `0033_sms_service.sql`）：分组（频道）`sms_groups` + 成员角色
+- 标准领域层（迁移 `0034_sms_service.sql`）：分组（频道）`sms_groups` + 成员角色
   `sms_group_members`（viewer/operator/manager，按组授权）→ 上游通道 `sms_channels`
   （provider 适配器实例，AccessKey AES-256-GCM 加密落库，AAD 绑定通道 id）→ 签名
   `sms_signatures` → 模板 `sms_templates`（`{{var}}` 标准方言 + `provider_refs`）→
@@ -178,7 +178,7 @@ pnpm dev:tunnel-worker                               # http://127.0.0.1:15470
   `/api/auth/me` 为分组成员派生 `sms:read|send|write`（source=group）。
 - 控制台 `/sms`；CLI `hive sms groups|members|channels|signatures|templates|send|messages|usage`；
   导航与页面能力门同步（`fix-hive-nav-capability-gating`：tunnels/webrtc/dive/models/tokenapi 补能力定义
-  `0034_nav_capabilities.sql` 与 `CapabilityGate`，新建账号默认授予 plan 能力）。
+  `0035_nav_capabilities.sql` 与 `CapabilityGate`，新建账号默认授予 plan 能力）。
 
 ### 试用 PR 的 Go CLI（不替换正式版）
 

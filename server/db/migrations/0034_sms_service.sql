@@ -1,4 +1,4 @@
--- 0033_sms_service.sql — Hive 短信服务（change feat-hive-sms-service）
+-- 0034_sms_service.sql — Hive 短信服务（change feat-hive-sms-service）
 --
 -- 归属：Hive 自有短信标准层（分组/频道 → 上游通道 → 签名 → 模板 → 消息 → 计量），
 -- 上游厂商（首个为阿里云）只作为适配器接入。分组即「频道」：授权按分组授予账号

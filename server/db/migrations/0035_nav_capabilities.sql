@@ -1,4 +1,4 @@
--- 0034_nav_capabilities.sql — 导航与能力系统一致（change fix-hive-nav-capability-gating）
+-- 0035_nav_capabilities.sql — 导航与能力系统一致（change fix-hive-nav-capability-gating）
 --
 -- 为原本缺少能力定义的模块补齐能力目录（Dive 远程配置、模型管理、Token API），
 -- 使左侧导航、页面能力门与服务端校验使用同一套能力标识；并给现有非 admin 账号
