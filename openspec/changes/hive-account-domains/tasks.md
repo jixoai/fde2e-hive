@@ -27,7 +27,7 @@
 
 - [ ] 3.1 员工列表（`GET /api/admin/accounts` 支持 realm/actor_kind/role/status/搜索/分页）、员工详情 `GET /api/admin/accounts/{id}`、创建人类员工（联系方式可空字段）、创建 AI 员工（realm=internal、actor_kind=agent 标准账号）、**角色变更 `PATCH/PUT /api/admin/accounts/{id}/role`（仅 internal human 可设 admin，external 拒绝 403/400+审计）**、禁用/解禁、重置凭证、审计；AI 员工仅 internal 可创建；普通用户/外部不可创建。
 - [ ] 3.2 客户列表（个人/企业/组织归属/席位数/应用授权）、客户详情、线索转客户关联与开户路径（可选邀请/初始密码、created_via、来源线索 id；不改 contact-hub 收件箱）；外部注册策略配置。
-- [ ] 3.3 组织模型与迁移：`orgs`（owner_account_id 唯一真源）、`org_members`（PK org_id+account_id、status active|suspended、expires_at 可空）、`org_capability_grants`（UNIQUE org_id+slug）、`org_invitations`（code_hash 唯一、TTL、状态、max_uses，明文仅创建一次）；管理员创建组织、成员添加/邀请/角色/移除/owner 转移、席位 advisory lock 与上限（active 未过期占席；pending 邀请不预占，满 409；seat_limit 回退 SUB_ACCOUNT_LIMIT）、组织授权与模板套用到组织（跳过 internal-only 并记 skipped）、组织封禁；accounts 用户端企业自助管理入口；旧 `/api/accounts/sub` 与 `hive subaccounts` 收敛。
+- [ ] 3.3 组织模型与迁移：`orgs`（owner_account_id 唯一真源）、`org_members`（PK org_id+account_id、status active|suspended、expires_at 可空）、`org_capability_grants`（UNIQUE org_id+slug）、`org_invitations`（code_hash 唯一、TTL、状态、max_uses，明文仅创建一次）；管理员创建组织、成员添加/邀请/角色/移除/owner 转移、席位 advisory lock 与上限（active 未过期占席；pending 邀请不预占，满 409；seat_limit 回退 SUB_ACCOUNT_LIMIT）、组织授权与模板套用到组织（跳过 internal-only 并记 skipped）、组织停用/恢复；**组织生命周期闭环**：external human 创建组织即 owner（不改账号类型）、成员退出（owner 须先转移或解散）、owner 转移、owner 键入组织名解散（status=dissolved、清成员/邀请、停 grants 继承、回收应用授权/席位、审计、slug 可复用、不可恢复）、解散后客户列表个人/企业判据自动回落；accounts 用户端企业自助管理入口（含组织设置页）；旧 `/api/accounts/sub` 与 `hive subaccounts` 收敛。
 - [ ] 3.4 组织能力继承解析：有效能力 = 自身 ∪ 所属 active org grants（同 slug 自身未过期优先、多组织并集；internal-only 不可进 org grants），`/api/auth/me` 标注组织继承来源。
 
 ## 4. 应用目录与权限模板

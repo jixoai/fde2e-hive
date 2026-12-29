@@ -86,7 +86,9 @@
 - 席位：外部客户个人账号不计席位；`org_members.status='active'`（未过期）占用席位，任期满/停用/离开释放；受 `seat_limit`/`SUB_ACCOUNT_LIMIT` 限制，并发用 advisory lock 防超并锁内重读；**pending 组织邀请不预占席位**（接受时若满 409，可改邀请上限）。
 - 组织角色（owner/admin/member）只影响组织内管理动作（成员邀请/角色/移除、组织授权），不授予 Hive 管理端任何权限，也不能绕过 realm 边界。
 - 原 `subaccounts` 语义收敛：原 `kind='sub'` 父账号变为「企业客户个人主账号 → 创建组织并为 owner」，原 sub 账号变为该组织成员；`/api/accounts/sub` 与 `hive subaccounts` 按 Alpha 零兼容收敛为 org members/席位 API/CLI（见 §11 迁移表）。
-- 企业管理页：组织列表/详情（成员、角色、席位、组织授权、组织邀请）、封禁/停用组织；外部客户自己的组织管理入口在 accounts 用户端。
+- 组织生命周期（闭环）：**个人→企业＝创建组织**（不改变账号类型；external human 创建立即成为 owner，`orgs.owner_account_id`+owner 成员行）；**成员退出**（非 owner 可退，释放席位；owner 必须先转移或解散）；**owner 转移**（同事务改 owner_account_id 与 owner 行，原 owner 降 admin/member）；**解散**（owner 键入组织名确认 → status=`dissolved`、记 dissolved_at/by、清成员/邀请、停 grants 继承、回收组织级应用授权与席位、写审计，slug 可复用、不可恢复；成员个人 grants 不受影响）；**管理员停用/恢复**（status=`suspended`：成员保留但组织 grants/应用授权暂停、邀请不可核销、席位冻结；dissolved 不可恢复）。
+- 企业管理页：组织列表/详情（成员、角色、席位、组织授权、组织邀请）、停用/恢复组织；外部客户自己的组织管理入口在 accounts 用户端。
+- 企业管理页与客户列表的「个人/企业」判据：拥有或属于至少一个非 dissolved 组织→企业客户，否则个人客户；组织解散后自动回落；判据仅用于列表筛选与展示，不改变账号模型。
 
 ## 7. 应用目录与发布状态
 

@@ -16,7 +16,7 @@
 #### Scenario: 组织表与成员表结构
 
 - **WHEN** 检查迁移后的 schema
-- **THEN** `orgs` 含 id/name/slug/status(active|suspended)/owner_account_id/seat_limit/created_by/时间戳；`org_members` 含 org_id/account_id/role(owner|admin|member)/status(active|suspended)/invited_by/joined_at/expires_at 可空/时间戳，主键 (org_id, account_id)
+- **THEN** `orgs` 含 id/name/slug/status(active|suspended|dissolved)/owner_account_id/seat_limit/created_by/dissolved_at 可空/dissolved_by 可空/时间戳；`org_members` 含 org_id/account_id/role(owner|admin|member)/status(active|suspended)/invited_by/joined_at/expires_at 可空/时间戳，主键 (org_id, account_id)；`status` 只允许 active/suspended（解散后成员行被移除或置 suspended）
 
 #### Scenario: 创建组织并成为 owner
 
@@ -33,52 +33,43 @@
 - **WHEN** 组织 owner 转移给另一 external 成员
 - **THEN** `orgs.owner_account_id` 与该成员 `role='owner'` 行同事务更新，原 owner 降为 admin 或 member，写审计
 
-### Requirement: 组织成员与席位上限
+### Requirement: 组织创建与个人升级为企业
 
-组织成员 SHALL 占用席位并受 `org.seat_limit`（为空时回退 `SUB_ACCOUNT_LIMIT` 默认 5，范围 1–100）约束；`status='active'` 且未过期的成员占用席位，停用/离开/到期释放；组织创建者与邀请/加入 MUST 事务内获取 advisory lock 防并发超限并锁内重读计数。成员加入 SHALL 支持管理员直接添加 external 账号或通过组织邀请（`org_invitations`：id、org_id、code_hash 唯一、code_hint、目标 username/email 可空、role、template_id、expires_at、status active|revoked、used_count/max_uses、created_by）完成；pending 邀请 MUST NOT 预占席位，核销时席位已满返回 409；邀请过期/吊销/已用 MUST 拒绝兑换；邀请凭证明文只创建时一次、库内只存 sha256、过期与限流防枚举。
+external 人类账号 SHALL 可创建组织并立即成为 owner（无需改变账号类型：账号仍为 `realm='external'`、
+`actor_kind='human'`，只新增 owner 成员关系；一个账号可同时拥有/属于多个组织）。个人→企业＝创建组织，
+不是账号类型切换。非 owner 成员 SHALL 可退出组织并释放席位；owner 不可直接退出，MUST 先转移 owner 或解散。
 
-#### Scenario: 席位满拒绝加入
+#### Scenario: 个人账号创建组织即成为 owner
 
-- **WHEN** 组织活跃未过期成员数已达 seat_limit 时管理员添加新成员或兑换邀请
-- **THEN** 返回 409 可读错误（含上限），不新增成员，不突破上限
+- **WHEN** external 人类账号 A 在 accounts 创建组织「远山设计」
+- **THEN** 落库 org（owner_account_id=A，status=active）与 A 的 owner 成员行；A 的账号类型不变，仍为 external human；
+  管理端客户列表中该账号因拥有/属于 active 组织显示为企业客户
 
-#### Scenario: 组织邀请加入
+#### Scenario: 成员退出组织
 
-- **WHEN** 被邀请的外部账号兑换未过期且有效的组织邀请且席位未满
-- **THEN** 建立 org_members（role 来自邀请，status=active），写审计；邀请标记已使用不可重复；重放/吊销/过期邀请被拒
+- **WHEN** 非 owner 成员在 accounts 组织设置中选择退出
+- **THEN** 该成员 org_members 行被移除（释放席位），其自身 grants 不变、不再继承组织 grants 与应用授权；
+  owner 尝试退出返回 400 并提示先转移 owner 或解散
 
-#### Scenario: 并发加成员不超限
+### Requirement: 组织解散与管理员停用
 
-- **WHEN** 两个请求并发把成员加入同一 seat_limit=N 的已满组织
-- **THEN** 仅一个成功，另一个 409，不出现超额成员
+组织 owner SHALL 能解散组织（键入组织名确认）：解散 MUST 同事务把 org 置 `status='dissolved'` 并记
+`dissolved_at/dissolved_by`、移除全部成员、吊销全部组织邀请、停止组织 grants 继承、回收组织级
+`app_authorizations`（释放席位），写审计；slug 可重新使用，dissolved 不可恢复，成员个人 grants 不受影响。
+管理员 SHALL 能停用/恢复 active 组织（`status='suspended'`）：suspended 期间成员保留但组织 grants/应用授权
+暂停生效、邀请不可核销、席位冻结；dissolved 不可恢复。
 
-### Requirement: 组织能力授予与继承
+#### Scenario: owner 解散组织
 
-系统 SHALL 提供 `org_capability_grants`（org_id、capability_slug、source、expires_at、granted_by，UNIQUE (org_id, capability_slug)）承载组织级能力；成员有效能力 MUST 为自身未过期直接 grants ∪ 所属 active 组织未过期 grants 的并集，同 slug 以自身行优先（沿用自身未过期优先语义），多组织取并集。向组织授予能力 MUST 校验该能力对 external realm 可授予并写审计；internal-only 能力 MUST NOT 进入 `org_capability_grants`。
+- **WHEN** owner 键入组织名确认解散组织
+- **THEN** org 置 status='dissolved'、记录 dissolved_at/dissolved_by；成员关系与邀请失效、组织 grants 与组织级
+  应用授权停止生效并回收、席位释放，写审计；成员个人 grants 不变；owner 若无其它 active 组织则回到个人客户
 
-#### Scenario: 成员继承组织能力
+#### Scenario: 管理员停用与恢复组织
 
-- **WHEN** 组织被授予 external 可授予能力 chat.basic，成员自身无该授权
-- **THEN** 成员 `/api/auth/me` 的 capabilities 含 chat.basic 且标注来自组织继承；非成员看不到
-
-#### Scenario: 组织继承越界能力被拒
-
-- **WHEN** 向组织授予 internal-only 能力或组织含 external 成员却尝试授予 internal-only slug
-- **THEN** 返回 400/403，不写入 org_capability_grants，写失败审计
-
-### Requirement: 组织应用授权与模板
-
-组织能力 SHALL 支持通过权限模板套用到 `org_capability_grants`（不覆盖成员自身 grants），并支持组织级应用授权（组织开通应用建立 `app_authorizations` 并只追加/回收该应用白名单内能力）。组织成员继承组织能力时也继承其应用访问权（按应用发布状态与 realm 规则）。
-
-#### Scenario: 企业席位模板套到组织
-
-- **WHEN** 管理员将「企业席位」模板套用到组织
-- **THEN** 组织获得模板内 external 能力（跳过 internal-only 并记 skipped），成员继承生效，写审计含模板 id 与 diff
-
-#### Scenario: 组织应用授权不冲掉组织基线
-
-- **WHEN** 管理员为组织开通 Chat 应用
-- **THEN** 只追加/回收 Chat 白名单内 source='app' 的能力与 active `app_authorizations`，组织模板/其它应用能力不变
+- **WHEN** 管理员停用/恢复 active 组织
+- **THEN** status 在 suspended 与 active 间切换；suspended 期间组织 grants/应用授权暂停生效、邀请不可核销、
+  不可新增成员；dissolved 组织不可恢复
 
 ### Requirement: 组织迁移自旧子账号
 
