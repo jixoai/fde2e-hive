@@ -5,7 +5,7 @@
 **一个仓库、同一 Go 后端、同一数据库、同一身份内核；统一登录中心 + 两个入口**：
 
 - `accounts.fde2e.com`：**统一登录中心与用户端**。所有人类账号（internal 与 external）都在这里登录、注册、改密、找回、查看「我的账号 / 已授权应用」；OIDC issuer 固定为 `https://accounts.fde2e.com`。
-- `hive.fde2e.com`：**内部管理端**（员工管理 / 客户管理 / 企业管理 / 应用 / 集成服务 / 系统）。仅 internal 且具管理权限（admin）的账号可建立管理端会话；管理会话通过 accounts 登录获得（见 §3），不单独维护第二套密码入口。普通 internal 员工（非 admin）不自建 hive 管理会话，其自助面在 accounts 用户端。
+- `hive.fde2e.com`：**内部管理端**（员工管理 / 客户管理 / 企业管理 / 应用 / 权限模板 / 系统）。仅 internal 且具管理权限（admin）的账号可建立管理端会话；管理会话通过 accounts 登录获得（见 §3），不单独维护第二套密码入口。普通 internal 员工（非 admin）不自建 hive 管理会话，其自助面在 accounts 用户端。
 - 同一 nginx 边缘按 Host 路由到同一 API 进程；SPA 按 `window.location.host`（或构建期配置）选择入口壳层与路由表，共用同一 UI 代码库。
 - 会话 cookie 使用 host-only（`Path=/`、`Secure`、`HttpOnly`、`SameSite=Lax`），MUST NOT 设 `Domain=.fde2e.com`；accounts 与 hive 各自持有会话，后端按 realm 与能力校验。
 - **hive 登录跳转（Owner 2026-12-29 裁决）**：访问 `hive.fde2e.com` 需要登录时 302 到 `https://accounts.fde2e.com/?redirectTo=<当前 hive URL 编码>`；accounts 完成登录后按白名单校验 `redirectTo`（仅 hive 管理端允许的 origin/path）并 302 回带一次性 code，hive 用 `POST /api/auth/sso/exchange` 换取 hive host-only 会话；凭据只提交到 accounts host，hive 不接受密码直输。
