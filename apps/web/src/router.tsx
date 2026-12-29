@@ -152,21 +152,11 @@ export const router = createBrowserRouter([
       { path: "apps/token-api/*", element: (<SuspensePage><CapabilityGate need="tokenapi:read" pendingFallback={<FullPageLoading chrome={false} />} fallback={<CapabilityDenied need="tokenapi:read" title="无法查看 Token API" description="查看 Token API 需要「查看 Token API」能力；请联系管理员为你的账号开通。" />}><TokenApiApp /></CapabilityGate></SuspensePage>) },
       {
         path: "sms",
+        // SmsPage owns its capability gate (page header + denied state), keeping
+        // the forbidden screenshot consistent with loading/empty/error/success.
         element: (
           <SuspensePage>
-            <CapabilityGate
-              need="sms:read"
-              pendingFallback={<FullPageLoading chrome={false} />}
-              fallback={
-                <CapabilityDenied
-                  need="sms:read"
-                  title="无法查看短信服务"
-                  description="查看短信服务需要「查看短信」能力，或被加入某个短信分组；请联系管理员授权。"
-                />
-              }
-            >
-              <SmsPage />
-            </CapabilityGate>
+            <SmsPage />
           </SuspensePage>
         ),
       },

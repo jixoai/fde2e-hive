@@ -4,6 +4,7 @@
 // （canSend/canWrite/canManage）与全局 sms:* 能力显示；服务端仍二次校验。
 // 五态：加载骨架 / 引导式空态 / 错误可重试 / 权限不足 / 成功 toast。
 import { useMemo, useState, type FormEvent } from "react";
+import { useIsMobile } from "@/hooks/use-mobile";
 import {
   ActivityIcon,
   FileTextIcon,
@@ -23,6 +24,7 @@ import { ConfirmDestructive } from "@/components/blocks/confirm-destructive";
 import { EmptyState } from "@/components/blocks/empty-state";
 import { ErrorState } from "@/components/blocks/error-state";
 import { PageHeader } from "@/components/blocks/page-header";
+import { MobileCardList, MobileCardSkeleton } from "@/components/blocks/mobile-card-list";
 import { StatusBadge } from "@/components/blocks/status-badge";
 import { TableSkeletonRows } from "@/components/blocks/table-states";
 import { Badge } from "@/components/ui/badge";
@@ -38,6 +40,7 @@ import {
 } from "@/components/ui/dialog";
 import { Field, FieldError, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
+import { Item, ItemActions, ItemContent, ItemDescription, ItemTitle } from "@/components/ui/item";
 import {
   Select,
   SelectContent,
@@ -137,6 +140,13 @@ const CATEGORY_LABEL: Record<string, string> = {
   otp: "验证码",
   notification: "通知",
   marketing: "营销",
+};
+
+const OUTCOME_LABEL: Record<string, string> = {
+  sent: "已发送",
+  delivered: "已送达",
+  failed: "发送失败",
+  delivery_failed: "送达失败",
 };
 
 const MESSAGE_STATUS: Record<
@@ -557,6 +567,7 @@ function SendDialog({
 // ---------------------------------------------------------------------------
 
 function ChannelPanel({ group }: { group: SmsGroup }) {
+  const isMobile = useIsMobile(1024);
   const channels = useSmsChannels(group.id);
   const create = useCreateSmsChannel();
   const test = useTestSmsChannel();
@@ -609,6 +620,52 @@ function ChannelPanel({ group }: { group: SmsGroup }) {
             ) : undefined
           }
         />
+      ) : isMobile ? (
+        <MobileCardList>
+          {items.map((channel) => {
+            const meta = CHANNEL_STATUS[channel.status] ?? { tone: "neutral" as const, label: channel.status };
+            return (
+              <Item key={channel.id} variant="outline" role="listitem">
+                <ItemContent className="min-w-0">
+                  <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                    <ItemTitle className="min-w-0 truncate">{channel.name}</ItemTitle>
+                    <StatusBadge tone={meta.tone} label={meta.label} />
+                  </div>
+                  <ItemDescription>
+                    {channel.provider} · {channel.region} · 优先级 {channel.priority}
+                  </ItemDescription>
+                  <p className="font-mono text-xs text-muted-foreground">
+                    {channel.secretsConfigured ? channel.accessKeyIdMask || "••••••••" : "未配置 AccessKey"}
+                  </p>
+                </ItemContent>
+                {group.canManage ? (
+                  <ItemActions>
+                  <div className="flex flex-wrap justify-end gap-1.5">
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={test.isPending}
+                      onClick={() =>
+                        test.mutate(channel.id, {
+                          onSuccess: (result) =>
+                            toast.success(`通道连通（${result.provider}，${result.latencyMs}ms）`),
+                          onError: (err) => toast.error(errorMessage(err)),
+                        })
+                      }
+                    >
+                      测试
+                    </Button>
+                    <Button size="sm" variant="outline" onClick={() => setDeleteTarget(channel)}>
+                      <Trash2Icon data-icon="inline-start" />
+                      删除
+                    </Button>
+                  </div>
+                  </ItemActions>
+                ) : null}
+              </Item>
+            );
+          })}
+        </MobileCardList>
       ) : (
         <Table>
           <TableHeader>
@@ -737,6 +794,7 @@ function ChannelPanel({ group }: { group: SmsGroup }) {
 }
 
 function SignaturePanel({ group }: { group: SmsGroup }) {
+  const isMobile = useIsMobile(1024);
   const signatures = useSmsSignatures(group.id);
   const create = useCreateSmsSignature();
   const update = useUpdateSmsSignature();
@@ -806,6 +864,54 @@ function SignaturePanel({ group }: { group: SmsGroup }) {
           title="还没有登记签名"
           description="签名在厂商控制台申请并通过审核后，在此登记并把状态标记为「已通过」。"
         />
+      ) : isMobile ? (
+        <MobileCardList>
+          {items.map((signature) => {
+            const meta =
+              SIGNATURE_STATUS[signature.status] ?? { tone: "neutral" as const, label: signature.status };
+            return (
+              <Item key={signature.id} variant="outline" role="listitem">
+                <ItemContent className="min-w-0">
+                  <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                    <ItemTitle className="min-w-0 truncate">{signature.name}</ItemTitle>
+                    <StatusBadge tone={meta.tone} label={meta.label} />
+                  </div>
+                  <ItemDescription>
+                    {signature.provider} · {signature.notes || "无备注"}
+                  </ItemDescription>
+                </ItemContent>
+                {group.canWrite ? (
+                  <ItemActions>
+                  <div className="flex flex-wrap justify-end gap-1.5">
+                    {signature.status !== "approved" ? (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={update.isPending}
+                        onClick={() =>
+                          update.mutate(
+                            { id: signature.id, input: { status: "approved" } },
+                            {
+                              onSuccess: () => toast.success("签名已标记为通过"),
+                              onError: (err) => toast.error(errorMessage(err)),
+                            },
+                          )
+                        }
+                      >
+                        标记通过
+                      </Button>
+                    ) : null}
+                    <Button size="sm" variant="outline" onClick={() => setDeleteTarget(signature)}>
+                      <Trash2Icon data-icon="inline-start" />
+                      删除
+                    </Button>
+                  </div>
+                  </ItemActions>
+                ) : null}
+              </Item>
+            );
+          })}
+        </MobileCardList>
       ) : (
         <Table>
           <TableHeader>
@@ -909,6 +1015,7 @@ function TemplatePanel({
   loadError: unknown;
   onRetry: () => void;
 }) {
+  const isMobile = useIsMobile(1024);
   const create = useCreateSmsTemplate();
   const approve = useApproveSmsTemplate();
   const remove = useDeleteSmsTemplate();
@@ -1036,11 +1143,15 @@ function TemplatePanel({
       ) : null}
 
       {loading ? (
-        <Table>
-          <TableBody>
-            <TableSkeletonRows rows={3} columns={5} />
-          </TableBody>
-        </Table>
+        isMobile ? (
+          <MobileCardSkeleton rows={3} />
+        ) : (
+          <Table>
+            <TableBody>
+              <TableSkeletonRows rows={3} columns={5} />
+            </TableBody>
+          </Table>
+        )
       ) : loadError ? (
         <ErrorState
           title="模板暂时无法加载"
@@ -1053,6 +1164,62 @@ function TemplatePanel({
           title="还没有短信模板"
           description="模板在 Hive 中按标准方言编写，审核通过并配置上游模板 code 后即可发送。"
         />
+      ) : isMobile ? (
+        <MobileCardList>
+          {templates.map((template) => {
+            const meta =
+              TEMPLATE_STATUS[template.status] ?? { tone: "neutral" as const, label: template.status };
+            return (
+              <Item key={template.id} variant="outline" role="listitem">
+                <ItemContent className="min-w-0">
+                  <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                    <ItemTitle className="min-w-0 truncate">{template.name}</ItemTitle>
+                    <StatusBadge tone={meta.tone} label={meta.label} />
+                    <span className="text-xs text-muted-foreground">
+                      {CATEGORY_LABEL[template.category] ?? template.category} · v{template.version}
+                    </span>
+                  </div>
+                  <p className="font-mono text-xs text-muted-foreground break-words">
+                    {template.content}
+                  </p>
+                </ItemContent>
+                {group.canWrite ? (
+                  <ItemActions>
+                  <div className="flex flex-wrap justify-end gap-1.5">
+                    {template.status !== "approved" ? (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={approve.isPending}
+                        onClick={() => {
+                          const code =
+                            template.providerRefs.aliyun?.templateCode ??
+                            window.prompt("请输入上游模板 code（如 SMS_123456）") ??
+                            "";
+                          if (!code.trim()) return;
+                          approve.mutate(
+                            { id: template.id, templateCode: code.trim() },
+                            {
+                              onSuccess: () => toast.success("模板已审核通过"),
+                              onError: (err) => toast.error(errorMessage(err)),
+                            },
+                          );
+                        }}
+                      >
+                        审核通过
+                      </Button>
+                    ) : null}
+                    <Button size="sm" variant="outline" onClick={() => setDeleteTarget(template)}>
+                      <Trash2Icon data-icon="inline-start" />
+                      删除
+                    </Button>
+                  </div>
+                  </ItemActions>
+                ) : null}
+              </Item>
+            );
+          })}
+        </MobileCardList>
       ) : (
         <Table>
           <TableHeader>
@@ -1150,6 +1317,7 @@ function TemplatePanel({
 }
 
 function MemberPanel({ group }: { group: SmsGroup }) {
+  const isMobile = useIsMobile(1024);
   const members = useSmsMembers(group.id);
   const setMember = useSetSmsMember();
   const remove = useRemoveSmsMember();
@@ -1231,6 +1399,42 @@ function MemberPanel({ group }: { group: SmsGroup }) {
           title="还没有分组成员"
           description="按分组授予不同账号只读 / 可发送 / 管理员角色；admin 与 sms:admin 能力持有者直通全部组。"
         />
+      ) : isMobile ? (
+        <MobileCardList>
+          {items.map((member) => (
+            <Item key={member.accountId} variant="outline" role="listitem">
+              <ItemContent className="min-w-0">
+                <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                  <ItemTitle className="min-w-0 truncate">{member.username}</ItemTitle>
+                  <Badge variant="outline">{ROLE_LABEL[member.role] ?? member.role}</Badge>
+                </div>
+                <p className="font-mono text-xs text-muted-foreground break-words">{member.accountId}</p>
+              </ItemContent>
+              <ItemActions>
+                {group.canManage ? (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={remove.isPending}
+                    onClick={() =>
+                      remove.mutate(
+                        { groupId: group.id, accountId: member.accountId },
+                        {
+                          onSuccess: () => toast.success("已移除成员"),
+                          onError: (err) => toast.error(errorMessage(err)),
+                        },
+                      )
+                    }
+                  >
+                    移除
+                  </Button>
+                ) : (
+                  <span className="text-xs text-muted-foreground">—</span>
+                )}
+              </ItemActions>
+            </Item>
+          ))}
+        </MobileCardList>
       ) : (
         <Table>
           <TableHeader>
@@ -1285,6 +1489,7 @@ function MemberPanel({ group }: { group: SmsGroup }) {
 // ---------------------------------------------------------------------------
 
 export function SmsPage() {
+  const isMobile = useIsMobile(1024);
   const { can, isLoading: capabilitiesLoading } = useCapabilities();
   const canRead = can("sms:read");
   const canAdminGroups = can("sms:admin");
@@ -1324,22 +1529,29 @@ export function SmsPage() {
     return (
       <div className="flex flex-col gap-4">
         <PageHeader title={PAGE_TITLE} description={PAGE_DESC} />
-        <Table>
-          <TableBody>
-            <TableSkeletonRows rows={4} columns={5} />
-          </TableBody>
-        </Table>
+        {isMobile ? (
+          <MobileCardSkeleton rows={4} />
+        ) : (
+          <Table>
+            <TableBody>
+              <TableSkeletonRows rows={4} columns={5} />
+            </TableBody>
+          </Table>
+        )}
       </div>
     );
   }
 
   if (!canRead) {
     return (
-      <CapabilityDenied
-        need="sms:read"
-        title="无法查看短信服务"
-        description="查看短信服务需要「查看短信」能力，或被加入某个短信分组；请联系管理员授权。"
-      />
+      <div className="flex flex-col gap-4">
+        <PageHeader title={PAGE_TITLE} description={PAGE_DESC} />
+        <CapabilityDenied
+          need="sms:read"
+          title="无法查看短信服务"
+          description="查看短信服务需要「查看短信」能力，或被加入某个短信分组；请联系管理员授权。"
+        />
+      </div>
     );
   }
 
@@ -1365,11 +1577,15 @@ export function SmsPage() {
       />
 
       {groupsQuery.isPending ? (
-        <Table>
-          <TableBody>
-            <TableSkeletonRows rows={3} columns={5} />
-          </TableBody>
-        </Table>
+        isMobile ? (
+          <MobileCardSkeleton rows={3} />
+        ) : (
+          <Table>
+            <TableBody>
+              <TableSkeletonRows rows={3} columns={5} />
+            </TableBody>
+          </Table>
+        )
       ) : forbidden ? (
         <EmptyState
           icon={<MessageSquareIcon />}
@@ -1457,7 +1673,7 @@ export function SmsPage() {
 
           {selectedGroup ? (
             <Tabs defaultValue="templates">
-              <TabsList className="max-w-full justify-start overflow-x-auto">
+              <TabsList className="h-auto max-w-full flex-wrap justify-start gap-1 data-[variant=default]:h-auto">
                 <TabsTrigger value="templates">
                   <FileTextIcon data-icon="inline-start" />
                   模板
@@ -1540,39 +1756,96 @@ export function SmsPage() {
                     />
                   ) : (
                     <>
-                      <Table>
-                        <TableHeader>
-                          <TableRow>
-                            <TableHead>接收号码</TableHead>
-                            <TableHead>状态</TableHead>
-                            <TableHead>上游</TableHead>
-                            <TableHead>错误</TableHead>
-                            <TableHead>时间</TableHead>
-                            <TableHead className="text-right">操作</TableHead>
-                          </TableRow>
-                        </TableHeader>
-                        <TableBody>
-                          {(messagesQuery.data?.items ?? []).map((message) => (
-                            <MessageRow
-                              key={message.id}
-                              message={message}
-                              onSelect={() => setSelectedMessageId(message.id)}
-                              onSync={() =>
-                                syncMessage.mutate(message.id, {
-                                  onSuccess: (result) =>
-                                    toast.success(
-                                      result.changed
-                                        ? `状态已同步：${result.message.status}`
-                                        : "状态无变化",
-                                    ),
-                                  onError: (err) => toast.error(errorMessage(err)),
-                                })
-                              }
-                              syncing={syncMessage.isPending}
-                            />
-                          ))}
-                        </TableBody>
-                      </Table>
+                      {isMobile ? (
+                        <MobileCardList>
+                          {(messagesQuery.data?.items ?? []).map((message) => {
+                            const meta =
+                              MESSAGE_STATUS[message.status] ?? { tone: "neutral" as const, label: message.status };
+                            return (
+                              <Item key={message.id} variant="outline" role="listitem">
+                                <ItemContent className="min-w-0">
+                                  <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                                    <ItemTitle className="min-w-0 truncate font-mono">
+                                      {message.toMasked}
+                                    </ItemTitle>
+                                    <StatusBadge tone={meta.tone} label={meta.label} />
+                                  </div>
+                                  <p className="font-mono text-xs text-muted-foreground break-words">
+                                    {message.bodyMasked || "—"}
+                                  </p>
+                                  <p className="text-xs text-muted-foreground">
+                                    {message.provider} · {formatDateTime(message.createdAt)}
+                                    {message.errorCode ? ` · ${message.errorCode}` : ""}
+                                  </p>
+                                </ItemContent>
+                                <ItemActions>
+                  <div className="flex flex-wrap justify-end gap-1.5">
+                                  <Button
+                                    size="sm"
+                                    variant="outline"
+                                    onClick={() => setSelectedMessageId(message.id)}
+                                  >
+                                    详情
+                                  </Button>
+                                  <Button
+                                    size="sm"
+                                    variant="outline"
+                                    disabled={syncMessage.isPending}
+                                    onClick={() =>
+                                      syncMessage.mutate(message.id, {
+                                        onSuccess: (result) =>
+                                          toast.success(
+                                            result.changed
+                                              ? `状态已同步：${result.message.status}`
+                                              : "状态无变化",
+                                          ),
+                                        onError: (err) => toast.error(errorMessage(err)),
+                                      })
+                                    }
+                                  >
+                                    同步状态
+                                  </Button>
+                                </div>
+                  </ItemActions>
+                              </Item>
+                            );
+                          })}
+                        </MobileCardList>
+                      ) : (
+                        <Table>
+                          <TableHeader>
+                            <TableRow>
+                              <TableHead>接收号码</TableHead>
+                              <TableHead>状态</TableHead>
+                              <TableHead>上游</TableHead>
+                              <TableHead>错误</TableHead>
+                              <TableHead>时间</TableHead>
+                              <TableHead className="text-right">操作</TableHead>
+                            </TableRow>
+                          </TableHeader>
+                          <TableBody>
+                            {(messagesQuery.data?.items ?? []).map((message) => (
+                              <MessageRow
+                                key={message.id}
+                                message={message}
+                                onSelect={() => setSelectedMessageId(message.id)}
+                                onSync={() =>
+                                  syncMessage.mutate(message.id, {
+                                    onSuccess: (result) =>
+                                      toast.success(
+                                        result.changed
+                                          ? `状态已同步：${result.message.status}`
+                                          : "状态无变化",
+                                      ),
+                                    onError: (err) => toast.error(errorMessage(err)),
+                                  })
+                                }
+                                syncing={syncMessage.isPending}
+                              />
+                            ))}
+                          </TableBody>
+                        </Table>
+                      )}
                       {selectedMessage ? (
                         <Card>
                           <CardHeader>
@@ -1656,7 +1929,7 @@ export function SmsPage() {
                             {(usageQuery.data?.items ?? []).map((item, index) => (
                               <TableRow key={`${item.provider}-${item.outcome}-${index}`}>
                                 <TableCell>{item.provider}</TableCell>
-                                <TableCell>{item.outcome}</TableCell>
+                                <TableCell>{OUTCOME_LABEL[item.outcome] ?? item.outcome}</TableCell>
                                 <TableCell className="tabular-nums">{item.count}</TableCell>
                                 <TableCell className="tabular-nums">{item.segments}</TableCell>
                               </TableRow>

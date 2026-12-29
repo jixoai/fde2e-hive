@@ -442,6 +442,9 @@ try {
     await page.getByText("登录验证码").first().waitFor({ timeout: 10_000 });
     await page.getByRole("button", { name: "发送短信" }).first().click();
     await page.getByRole("dialog").waitFor({ timeout: 5000 });
+    // Dialog + overlay animate in over 100ms (fade/zoom); wait for the animation
+    // to settle so the screenshot is a steady-state frame, not a mid-fade one.
+    await page.waitForTimeout(400);
     const fileName = "sms-send-dialog__1440.png";
     await page.screenshot({ path: path.join(outDir, fileName), fullPage: true });
     manifest.push({ state: "send-dialog", path: "/sms?send=1", viewport: "1440", theme: "dark", file: fileName });
