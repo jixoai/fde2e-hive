@@ -1,0 +1,1523 @@
+<!doctype html>
+<html lang="zh-CN" data-zcode-design>
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>域名管理 · Hive 控制台设计稿</title>
+<meta name="description" content="Hive 控制台 · 域名管理（DNS 控制台）设计：通道绑定 RAM、域名列表、解析记录增删改、五态与移动卡片。" />
+<style>
+/* Hive 三页设计稿 — 共享材质与组件样式（设计物，非生产代码）
+   Tokens mirror apps/web/vendor/solid-glass.css + apps/web/src/glass.css (dark = design native).
+   Every color here is listed in design-system.md. */
+
+:root {
+  --font-sans: "Geist Variable", ui-sans-serif, system-ui, -apple-system, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif;
+  --font-mono: "Geist Mono Variable", ui-monospace, "Cascadia Code", "Cascadia Mono", Consolas, "SFMono-Regular", Menlo, "Microsoft YaHei UI", monospace;
+
+  --bg: #0d0d0d;
+  --fg: #fafafa;
+  --fg-2: rgba(250, 250, 250, 0.82);
+  --muted: #a4a4a4;
+  --muted-2: rgba(250, 250, 250, 0.68);
+
+  --card: rgba(48, 48, 48, 0.46);
+  --surface-card: #1d1d1d;
+  --surface-header: #272727;
+  --popover: #1b1b1b;
+  --row-hover: #202020;
+
+  --primary: #ebebeb;
+  --primary-fg: #121212;
+  --brand: #54d2a4;
+  --brand-fg: #071a13;
+  --brand-soft: rgba(84, 210, 164, 0.14);
+
+  --success: #82e499;
+  --success-soft: #17321e;
+  --success-line: #418954;
+  --danger: #ff918e;
+  --danger-soft: #472020;
+  --danger-line: #c25656;
+  --destructive: #ff6467;
+  --warning: #ffc667;
+  --warning-soft: #3e2909;
+  --warning-line: #9d712d;
+  --info: #92c9ff;
+  --info-soft: #1a2f49;
+  --info-line: #507cb5;
+  --neutral-soft: rgba(255, 255, 255, 0.07);
+  --neutral-line: #7a7a7a;
+  --sidebar: rgba(4, 4, 4, 0.55);
+  --white: #ffffff;
+  --black: #000000;
+  --border: rgba(255, 255, 255, 0.11);
+  --input: rgba(255, 255, 255, 0.13);
+  --glass-rim: rgba(255, 255, 255, 0.16);
+  --glass-edge: rgba(255, 255, 255, 0.06);
+
+  --r-sm: 0.525rem;
+  --r-md: 0.7rem;
+  --r-lg: 0.875rem;
+  --r-xl: 1.225rem;
+  --r-pill: 999px;
+
+  --shadow-card: inset 0 1px 0 var(--glass-rim), inset 0 0 0 1px rgba(255, 255, 255, 0.04), 0 0 0 1px var(--glass-edge), 0 1px 2px rgba(0, 0, 0, 0.1), 0 12px 32px -14px rgba(0, 0, 0, 0.6);
+  --shadow-pop: inset 0 1px 0 var(--glass-rim), 0 0 0 1px var(--glass-edge), 0 24px 60px -18px rgba(0, 0, 0, 0.6), 0 6px 16px -6px rgba(0, 0, 0, 0.22);
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+html { color-scheme: dark; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--fg);
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+button, input, select, textarea { font: inherit; color: inherit; }
+button { cursor: pointer; }
+a { color: inherit; text-decoration: none; }
+svg { display: block; flex: 0 0 auto; }
+h1, h2, h3, p { margin: 0; }
+[hidden] { display: none !important; }
+::selection { background: var(--brand-soft); }
+:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+
+.mono { font-family: var(--font-mono); font-size: 12px; letter-spacing: -0.01em; }
+.muted { color: var(--muted); }
+.muted-2 { color: var(--muted-2); }
+.small { font-size: 12px; }
+.nowrap { white-space: nowrap; }
+.grow { flex: 1; min-width: 0; }
+.flex { display: flex; align-items: center; gap: 8px; }
+.col { display: flex; flex-direction: column; }
+.wrap { flex-wrap: wrap; }
+.sr-only {
+  position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+  overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0;
+}
+
+/* ---------- app shell ---------- */
+.app {
+  position: relative;
+  width: 100%;
+  max-width: 1440px;
+  height: 900px;
+  margin: 0 auto;
+  display: grid;
+  grid-template-columns: 288px minmax(0, 1fr);
+  background: var(--bg);
+}
+.sidebar {
+  height: 900px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 12px 10px 16px;
+  background: var(--sidebar);
+  border-right: 1px solid var(--border);
+  overflow-y: auto;
+  scrollbar-width: none;
+}
+.sidebar::-webkit-scrollbar { display: none; }
+.brand-row { display: flex; align-items: center; gap: 10px; height: 40px; padding: 0 4px 0 0; flex: 0 0 auto; }
+.brand-mark {
+  width: 28px; height: 28px; flex: 0 0 auto;
+  display: inline-flex; align-items: center; justify-content: center;
+  border-radius: var(--r-sm);
+  background: var(--primary); color: var(--primary-fg);
+}
+.brand-mark svg { width: 16px; height: 16px; }
+.brand-name { font-size: 13px; font-weight: 600; letter-spacing: -0.01em; line-height: 1.3; }
+.brand-sub { font-size: 12px; color: var(--muted); line-height: 1.3; }
+.nav { display: flex; flex-direction: column; gap: 4px; }
+.nav-group { display: flex; flex-direction: column; gap: 1px; }
+.nav-items { display: flex; flex-direction: column; gap: 1px; }
+.nav-label { display: flex; align-items: center; height: 21px; padding: 0 8px; font-size: 12px; color: var(--muted); font-weight: 500; }
+.nav-item {
+  display: flex; align-items: center; gap: 8px;
+  height: 23px; padding: 0 8px;
+  border-radius: var(--r-sm);
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: nowrap;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+.nav-item svg { width: 15px; height: 15px; }
+.nav-item:hover { background: rgba(255, 255, 255, 0.06); color: var(--fg-2); }
+.nav-item[aria-current="page"] {
+  background: var(--brand-soft);
+  color: var(--fg);
+  box-shadow: inset 0 0 0 1px rgba(84, 210, 164, 0.2);
+}
+.nav-item[aria-current="page"] svg { color: var(--brand); }
+.sidebar-foot { margin-top: auto; padding-top: 6px; flex: 0 0 auto; }
+.user-row { display: flex; align-items: center; gap: 8px; height: 36px; padding: 0 6px; border-radius: var(--r-sm); }
+.user-row:hover { background: rgba(255, 255, 255, 0.05); }
+.avatar {
+  width: 28px; height: 28px; flex: 0 0 auto;
+  display: inline-flex; align-items: center; justify-content: center;
+  border-radius: 999px;
+  background: var(--neutral-soft);
+  box-shadow: inset 0 0 0 1px var(--border);
+  font-size: 12px; font-weight: 600; color: var(--fg);
+}
+.user-name { font-size: 12.5px; font-weight: 500; line-height: 1.3; }
+.user-mail { font-size: 12px; color: var(--muted); line-height: 1.3; }
+
+.inset { min-width: 0; height: 900px; display: flex; flex-direction: column; }
+.topbar {
+  height: 56px; flex: 0 0 auto;
+  display: flex; align-items: center; gap: 8px;
+  padding: 0 24px;
+  border-bottom: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.03);
+}
+.topbar .sep { width: 1px; height: 16px; background: var(--border); margin: 0 4px; }
+.cmd-btn {
+  display: inline-flex; align-items: center; gap: 8px;
+  height: 32px; padding: 0 8px 0 10px;
+  border: 1px solid var(--input); border-radius: var(--r-md);
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--muted); font-size: 12.5px;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+.cmd-btn:hover { background: rgba(255, 255, 255, 0.09); color: var(--fg); }
+.cmd-btn svg { width: 14px; height: 14px; }
+.cmd-btn .kbd {
+  margin-left: 10px; padding: 1px 5px; border-radius: 5px;
+  border: 1px solid var(--border); background: rgba(255, 255, 255, 0.06);
+  font-family: var(--font-mono); font-size: 12px; color: var(--muted); line-height: 1.4;
+}
+.account-pill {
+  display: inline-flex; align-items: center; gap: 6px;
+  height: 34px; padding: 2px 8px 2px 2px;
+  border: 1px solid var(--input); border-radius: var(--r-pill);
+  background: rgba(255, 255, 255, 0.05);
+}
+.account-pill:hover { background: rgba(255, 255, 255, 0.09); }
+.account-pill svg { width: 14px; height: 14px; color: var(--muted); }
+
+.content {
+  flex: 1; min-height: 0;
+  overflow-y: auto;
+  padding: 20px 24px 24px;
+  display: flex; flex-direction: column; gap: 16px;
+  scrollbar-width: thin;
+}
+.breadcrumb { display: flex; align-items: center; gap: 6px; height: 16px; font-size: 12px; color: var(--muted); }
+.breadcrumb svg { width: 12px; height: 12px; }
+.breadcrumb .crumb-current { color: var(--fg-2); }
+
+.page-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
+.page-head-main { min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.page-title-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.page-title-row h1 { font-size: 24px; line-height: 1.3; font-weight: 600; letter-spacing: -0.02em; }
+.page-meta { font-size: 13px; color: var(--muted); }
+.page-actions { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+
+/* ---------- buttons ---------- */
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  height: 32px; padding: 0 10px;
+  border-radius: var(--r-md);
+  border: 1px solid transparent;
+  font-size: 13px; font-weight: 500; line-height: 1.5;
+  white-space: nowrap; user-select: none;
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease, transform 80ms ease;
+}
+.btn svg { width: 15px; height: 15px; }
+.btn:active:not(:disabled) { transform: translateY(1px); }
+.btn:disabled { opacity: 0.5; cursor: not-allowed; }
+.btn-primary {
+  background: rgba(235, 235, 235, 0.86);
+  color: var(--primary-fg);
+  border-color: rgba(255, 255, 255, 0.26);
+  font-weight: 600;
+  box-shadow: inset 0 1px 0 var(--white), inset 0 -1px 0 rgba(0, 0, 0, 0.22), inset 0 0 0 1px rgba(0, 0, 0, 0.07), 0 1px 2px rgba(0, 0, 0, 0.1), 0 8px 18px -9px rgba(0, 0, 0, 0.6);
+}
+.btn-primary:hover:not(:disabled) { background: rgba(235, 235, 235, 0.76); }
+.btn-outline {
+  background: rgba(255, 255, 255, 0.06);
+  border-color: var(--input);
+  color: var(--fg);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.07);
+}
+.btn-outline:hover:not(:disabled) { background: rgba(255, 255, 255, 0.1); }
+.btn-ghost { background: transparent; color: var(--muted); }
+.btn-ghost:hover:not(:disabled) { background: rgba(255, 255, 255, 0.08); color: var(--fg); }
+.btn-danger {
+  background: rgba(255, 100, 103, 0.1);
+  border-color: rgba(255, 100, 103, 0.32);
+  color: var(--destructive);
+}
+.btn-danger:hover:not(:disabled) { background: rgba(255, 100, 103, 0.16); }
+.btn-sm { height: 28px; padding: 0 8px; font-size: 12px; border-radius: var(--r-md); gap: 5px; }
+.btn-sm.btn-icon { padding: 0; }
+.btn-sm svg { width: 13px; height: 13px; }
+.btn-icon { width: 32px; height: 32px; padding: 0; flex: 0 0 auto; }
+.btn-icon.btn-sm { width: 28px; height: 28px; }
+.btn-icon.danger-ghost { color: var(--danger); }
+.btn-icon.danger-ghost:hover { background: rgba(255, 100, 103, 0.12); color: var(--danger); }
+.btn .spin { animation: spin 1s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+@keyframes shimmer { 0% { background-position: 200% 0; } 100% { background-position: -200% 0; } }
+
+/* ---------- badges & chips ---------- */
+.badge {
+  display: inline-flex; align-items: center; gap: 4px;
+  height: 20px; padding: 0 8px;
+  border-radius: var(--r-pill);
+  border: 1px solid var(--border);
+  background: var(--neutral-soft);
+  color: var(--muted);
+  font-size: 12px; font-weight: 500; line-height: 1; white-space: nowrap;
+}
+.badge svg { width: 12px; height: 12px; }
+.badge-success { border-color: var(--success-line); background: var(--success-soft); color: var(--success); }
+.badge-warning { border-color: var(--warning-line); background: var(--warning-soft); color: var(--warning); }
+.badge-danger { border-color: var(--danger-line); background: var(--danger-soft); color: var(--danger); }
+.badge-info { border-color: var(--info-line); background: var(--info-soft); color: var(--info); }
+.badge-neutral { border-color: var(--neutral-line); background: var(--neutral-soft); color: var(--muted); }
+.badge-brand { border-color: rgba(84, 210, 164, 0.36); background: var(--brand-soft); color: var(--brand); }
+.badge-outline { border-color: var(--border); background: transparent; color: var(--fg-2); }
+.badge-mono { font-family: var(--font-mono); font-size: 12px; letter-spacing: 0; }
+
+.chip-toggle {
+  display: inline-flex; align-items: center; gap: 4px;
+  height: 28px; padding: 0 9px;
+  border: 1px solid var(--border); border-radius: var(--r-sm);
+  background: transparent; color: var(--muted);
+  font-size: 12px; font-weight: 500; white-space: nowrap;
+  transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease;
+}
+.chip-toggle:hover { background: rgba(255, 255, 255, 0.06); color: var(--fg-2); }
+.chip-toggle[aria-pressed="true"] {
+  background: rgba(255, 255, 255, 0.09);
+  border-color: var(--input);
+  color: var(--fg);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1);
+}
+.chip-toggle .n { color: var(--muted); font-variant-numeric: tabular-nums; }
+.chip-toggle[aria-pressed="true"] .n { color: var(--fg-2); }
+
+.usage-chip {
+  display: inline-flex; align-items: center; gap: 4px; white-space: nowrap;
+  height: 26px; padding: 0 8px;
+  border: 1px solid var(--border); border-radius: var(--r-sm);
+  background: rgba(255, 255, 255, 0.045);
+  color: var(--fg-2); font-size: 12px; font-weight: 500;
+  transition: background-color 140ms ease, border-color 140ms ease;
+}
+.usage-chip:hover { background: rgba(255, 255, 255, 0.09); border-color: var(--input); color: var(--fg); }
+.usage-chip svg { width: 12px; height: 12px; color: var(--muted); }
+.usage-chip .n { font-variant-numeric: tabular-nums; color: var(--muted); }
+.usage-chip:hover .n { color: var(--fg-2); }
+.usage-empty { color: var(--muted); font-size: 12px; }
+
+.link {
+  display: inline-flex; align-items: center; gap: 3px; min-height: 24px;
+  color: var(--fg-2); font-size: 12px; font-weight: 500;
+  text-decoration: underline; text-decoration-color: rgba(255, 255, 255, 0.24); text-underline-offset: 3px;
+}
+.link:hover { color: var(--fg); text-decoration-color: var(--fg); }
+.link svg { width: 12px; height: 12px; }
+
+/* ---------- panes / cards ---------- */
+.panel {
+  background: var(--card);
+  border-radius: var(--r-xl);
+  box-shadow: var(--shadow-card);
+  display: flex; flex-direction: column;
+  min-width: 0;
+}
+.panel-head {
+  display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+  min-height: 56px; padding: 12px 16px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+}
+.panel-title { font-size: 16px; line-height: 1.5; font-weight: 600; letter-spacing: -0.01em; }
+.panel-title.mono-title { font-family: var(--font-mono); font-size: 17px; line-height: 1.5; letter-spacing: -0.02em; }
+.panel-head .badge { flex: 0 0 auto; }
+.panel-body { padding: 16px; }
+.panel-foot { padding: 10px 16px; border-top: 1px solid rgba(255, 255, 255, 0.07); display: flex; align-items: center; gap: 8px; }
+
+/* ---------- table ---------- */
+.table-wrap { width: 100%; overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; font-size: 13px; line-height: 1.5; }
+th {
+  height: 40px; padding: 8px 10px;
+  text-align: left; font-size: 12px; font-weight: 500; color: var(--muted);
+  white-space: nowrap; border-bottom: 1px solid rgba(255, 255, 255, 0.09);
+}
+td { padding: 10px 10px; border-bottom: 1px solid rgba(255, 255, 255, 0.06); vertical-align: middle; }
+tr:last-child td { border-bottom: 0; }
+th:first-child, td:first-child { padding-left: 16px; }
+th:last-child, td:last-child { padding-right: 16px; }
+th.num, td.num { text-align: right; font-variant-numeric: tabular-nums; }
+.row-actions { display: flex; align-items: center; justify-content: flex-end; gap: 4px; }
+.t-primary { font-weight: 500; color: var(--fg); }
+.t-sub { display: block; font-size: 12px; color: var(--muted); margin-top: 1px; }
+.t-name-badge { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.cell-wrap { overflow-wrap: anywhere; }
+.check-cell { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; }
+.check-time { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+/* ---------- form controls ---------- */
+.field { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+.field-label { font-size: 13px; font-weight: 500; color: var(--fg-2); }
+.field-label .opt { color: var(--muted); font-weight: 400; }
+.field-hint { font-size: 12px; color: var(--muted); line-height: 1.5; }
+.field-error { font-size: 12px; color: var(--danger); line-height: 1.5; }
+.input, .select, .textarea {
+  width: 100%; height: 34px; padding: 0 10px;
+  border: 1px solid var(--input); border-radius: var(--r-md);
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--fg); font-size: 13px; line-height: 1.5;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
+}
+.textarea { height: auto; min-height: 76px; padding: 8px 10px; resize: vertical; }
+.select { appearance: none; -webkit-appearance: none; padding-right: 30px; }
+.input::placeholder, .textarea::placeholder { color: var(--muted); }
+.input:hover, .select:hover, .textarea:hover { border-color: rgba(255, 255, 255, 0.2); }
+.input:focus-visible, .select:focus-visible, .textarea:focus-visible {
+  outline: none;
+  border-color: rgba(255, 255, 255, 0.4);
+  box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.08);
+}
+.input[aria-invalid="true"], .textarea[aria-invalid="true"] { border-color: var(--danger-line); }
+.select-wrap { position: relative; }
+.select-wrap > svg { position: absolute; right: 10px; top: 50%; margin-top: -7px; width: 14px; height: 14px; color: var(--muted); pointer-events: none; }
+.search-box { position: relative; min-width: 0; }
+.search-box > svg { position: absolute; left: 10px; top: 50%; margin-top: -7px; width: 14px; height: 14px; color: var(--muted); pointer-events: none; }
+.search-box .input { padding-left: 32px; }
+.form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+.form-grid.three { grid-template-columns: 1fr 1fr 1fr; }
+.form-stack { display: flex; flex-direction: column; gap: 14px; }
+details.adv { border-top: 1px solid rgba(255, 255, 255, 0.07); padding-top: 12px; }
+details.adv > summary {
+  display: flex; align-items: center; gap: 6px; list-style: none; cursor: pointer;
+  font-size: 13px; font-weight: 500; color: var(--fg-2);
+}
+details.adv > summary::-webkit-details-marker { display: none; }
+details.adv > summary svg { width: 14px; height: 14px; color: var(--muted); transition: transform 140ms ease; }
+details.adv[open] > summary svg { transform: rotate(90deg); }
+details.adv .adv-sum { margin-left: auto; font-family: var(--font-mono); font-size: 12px; color: var(--muted); }
+details.adv > .adv-body { padding-top: 12px; display: flex; flex-direction: column; gap: 14px; }
+
+/* ---------- tabs / channel switch ---------- */
+.tabs {
+  display: flex; gap: 2px; padding: 4px;
+  border-radius: var(--r-lg);
+  background: rgba(255, 255, 255, 0.04);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.38), 0 0 0 1px rgba(255, 255, 255, 0.06);
+  width: fit-content; max-width: 100%; overflow-x: auto; scrollbar-width: none;
+}
+.tabs::-webkit-scrollbar { display: none; }
+.tab {
+  display: inline-flex; align-items: center; gap: 6px;
+  height: 30px; padding: 0 10px;
+  border: 0; border-radius: 10px;
+  background: transparent; color: var(--muted);
+  font-size: 13px; font-weight: 500; line-height: 1.5; white-space: nowrap;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+.tab:hover { background: rgba(255, 255, 255, 0.04); color: var(--fg-2); }
+.tab[aria-selected="true"] {
+  background: rgba(255, 255, 255, 0.09);
+  color: var(--fg);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 0 0 1px rgba(255, 255, 255, 0.06);
+}
+.tab svg { width: 14px; height: 14px; }
+.tab .n { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.tab[aria-selected="true"] .n { color: var(--fg-2); }
+
+.channel-card { padding: 12px 16px; }
+.channel-bar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.channel-switch {
+  display: flex; gap: 2px; padding: 4px;
+  border-radius: var(--r-lg);
+  background: rgba(255, 255, 255, 0.04);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.38), 0 0 0 1px rgba(255, 255, 255, 0.06);
+}
+.channel-tab {
+  display: inline-flex; align-items: center; gap: 8px;
+  height: 36px; padding: 0 12px;
+  border: 0; border-radius: 10px;
+  background: transparent; color: var(--muted);
+  font-size: 13px; font-weight: 500; line-height: 1.5; white-space: nowrap;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+.channel-tab:hover { background: rgba(255, 255, 255, 0.04); color: var(--fg-2); }
+.channel-tab[aria-selected="true"] {
+  background: rgba(255, 255, 255, 0.09);
+  color: var(--fg);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 0 0 1px rgba(255, 255, 255, 0.06);
+}
+.channel-tab .role { font-size: 12px; color: var(--muted); font-weight: 400; }
+.channel-tab[aria-selected="true"] .role { color: var(--fg-2); }
+
+/* ---------- toolbar ---------- */
+.toolbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.toolbar .search-box { width: 230px; }
+.panel-block { display: flex; flex-direction: column; gap: 12px; }
+.tab-panel { display: none; }
+.tab-panel.is-active { display: block; }
+
+/* ---------- stats / usage ---------- */
+.stat-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+.stat {
+  background: var(--card);
+  border-radius: var(--r-lg);
+  box-shadow: var(--shadow-card);
+  padding: 14px 16px;
+  display: flex; flex-direction: column; gap: 4px;
+}
+.stat-label { font-size: 12px; color: var(--muted); }
+.stat-value { font-size: 26px; line-height: 1.2; font-weight: 600; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+.stat-value.ok { color: var(--success); }
+.stat-value.warn { color: var(--warning); }
+.stat-den { font-size: 14px; font-weight: 500; color: var(--muted); letter-spacing: 0; }
+.stat-sub { font-size: 12px; color: var(--muted); line-height: 1.4; }
+.stat { gap: 2px; }
+.stat-value.bad { color: var(--danger); }
+.meter { display: flex; flex-direction: column; gap: 8px; }
+.meter-bar { display: flex; height: 8px; border-radius: var(--r-pill); overflow: hidden; background: rgba(255, 255, 255, 0.07); }
+.meter-bar .seg-ok { background: var(--success); }
+.meter-bar .seg-bad { background: var(--danger); }
+.meter-legend { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; font-size: 12px; color: var(--muted); }
+.meter-legend .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; margin-right: 5px; }
+.meter-legend .dot.ok { background: var(--success); }
+.meter-legend .dot.bad { background: var(--danger); }
+
+/* ---------- empty / error / denied / skeleton ---------- */
+.empty-state { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 10px; padding: 40px 24px; }
+.empty-icon {
+  width: 40px; height: 40px; display: inline-flex; align-items: center; justify-content: center;
+  border-radius: var(--r-md); background: var(--neutral-soft);
+  box-shadow: inset 0 0 0 1px var(--border); color: var(--muted);
+}
+.empty-icon svg { width: 18px; height: 18px; }
+.empty-title { font-size: 16px; line-height: 1.5; font-weight: 600; }
+.empty-desc { font-size: 13px; line-height: 1.5; color: var(--muted); max-width: 360px; }
+.empty-actions { display: flex; align-items: center; justify-content: center; gap: 8px; flex-wrap: wrap; margin-top: 4px; }
+.alert {
+  display: flex; gap: 10px; padding: 12px 14px;
+  border: 1px solid var(--danger-line); border-radius: var(--r-lg);
+  background: rgba(255, 100, 103, 0.06);
+}
+.alert > svg { width: 16px; height: 16px; color: var(--danger); margin-top: 2px; }
+.alert-main { min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.alert-title { font-size: 14px; font-weight: 600; }
+.alert-msg { font-size: 13px; line-height: 1.5; color: var(--fg-2); }
+.alert-hint { font-size: 12px; line-height: 1.5; color: var(--muted); }
+.alert-details { margin-top: 2px; }
+.alert-details > summary { display: inline-flex; align-items: center; gap: 4px; list-style: none; cursor: pointer; font-size: 12px; color: var(--fg-2); }
+.alert-details > summary::-webkit-details-marker { display: none; }
+.alert-details > summary svg { width: 12px; height: 12px; transition: transform 140ms ease; }
+.alert-details[open] > summary svg { transform: rotate(180deg); }
+.alert-details .detail-lines { display: flex; flex-direction: column; gap: 2px; padding-top: 6px; font-family: var(--font-mono); font-size: 12px; color: var(--muted); }
+.state-alert { display: flex; flex-direction: column; gap: 10px; }
+.state-alert > .alert { width: 100%; }
+.state-alert-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+
+.skeleton {
+  display: block; border-radius: 6px;
+  background: linear-gradient(90deg, rgba(255, 255, 255, 0.055), rgba(255, 255, 255, 0.11), rgba(255, 255, 255, 0.055));
+  background-size: 200% 100%;
+  animation: shimmer 1.8s ease-in-out infinite;
+}
+.skel-row { display: flex; align-items: center; gap: 10px; padding: 12px 16px; border-bottom: 1px solid rgba(255, 255, 255, 0.06); }
+.skel-row:last-child { border-bottom: 0; }
+.skel-lines { flex: 1; display: flex; flex-direction: column; gap: 6px; }
+.skel-h12 { height: 12px; }
+.skel-h10 { height: 10px; }
+.loading-note { font-size: 12px; color: var(--muted); }
+
+/* ---------- cards for mobile lists & channel cards ---------- */
+.m-card {
+  background: rgba(255, 255, 255, 0.045);
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  padding: 12px 14px;
+  display: flex; flex-direction: column; gap: 8px;
+}
+.m-list { display: flex; flex-direction: column; gap: 8px; }
+.m-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.m-title { font-size: 13px; font-weight: 600; color: var(--fg); }
+.m-sub { font-size: 12px; color: var(--muted); line-height: 1.5; }
+.m-value { font-family: var(--font-mono); font-size: 12px; color: var(--fg-2); overflow-wrap: anywhere; }
+.m-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+
+.channel-card-body {
+  background: var(--card); border-radius: var(--r-xl); box-shadow: var(--shadow-card);
+  padding: 16px; display: flex; flex-direction: column; gap: 12px;
+}
+.channel-card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.channel-kv-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+.kv { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.kv-k { font-size: 12px; color: var(--muted); }
+.kv-v { font-size: 13px; color: var(--fg-2); overflow-wrap: anywhere; }
+.kv-v.mono { font-size: 12px; }
+.cred-block {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  padding: 10px 12px; border-radius: var(--r-md);
+  background: rgba(255, 255, 255, 0.04); box-shadow: inset 0 0 0 1px var(--border);
+}
+.cred-icon {
+  width: 28px; height: 28px; flex: 0 0 auto; border-radius: var(--r-sm);
+  display: inline-flex; align-items: center; justify-content: center;
+  background: var(--neutral-soft); color: var(--fg-2);
+}
+.cred-icon svg { width: 14px; height: 14px; }
+.cred-name { font-size: 13px; font-weight: 500; }
+.cred-mask { font-family: var(--font-mono); font-size: 12px; color: var(--muted); }
+
+/* ---------- RAM pool aside ---------- */
+.pool-grid { display: grid; grid-template-columns: minmax(0, 1fr) 296px; gap: 16px; align-items: start; }
+.svc-list { display: flex; flex-direction: column; }
+.svc-item { display: flex; align-items: center; gap: 10px; padding: 12px 16px; border-bottom: 1px solid rgba(255, 255, 255, 0.06); }
+.svc-item:last-child { border-bottom: 0; }
+.icon-tile {
+  width: 32px; height: 32px; flex: 0 0 auto; border-radius: var(--r-sm);
+  display: inline-flex; align-items: center; justify-content: center;
+  background: var(--neutral-soft); box-shadow: inset 0 0 0 1px var(--border); color: var(--fg-2);
+}
+.icon-tile svg { width: 16px; height: 16px; }
+.svc-main { min-width: 0; flex: 1; }
+.svc-name { font-size: 13px; font-weight: 500; }
+.svc-meta { font-size: 12px; color: var(--muted); }
+.pool-note { padding: 12px 16px; border-top: 1px solid rgba(255, 255, 255, 0.07); font-size: 12px; color: var(--muted); display: flex; align-items: center; gap: 6px; }
+.pool-note svg { width: 13px; height: 13px; }
+
+/* ---------- domains console ---------- */
+.context-bar {
+  display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+  padding: 12px 16px;
+  background: var(--card); border-radius: var(--r-xl); box-shadow: var(--shadow-card);
+}
+.context-bar .select-wrap { width: 260px; }
+.context-ram { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
+.context-right { margin-left: auto; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.workspace { display: grid; grid-template-columns: 336px minmax(0, 1fr); gap: 16px; align-items: start; }
+.domain-list { display: flex; flex-direction: column; padding: 4px 6px 6px; gap: 1px; }
+.domain-row {
+  display: flex; align-items: center; gap: 8px;
+  width: 100%; height: 44px; padding: 0 10px;
+  border: 1px solid transparent; border-radius: var(--r-md);
+  background: transparent; color: var(--fg-2);
+  font-size: 13px; text-align: left;
+  transition: background-color 140ms ease, border-color 140ms ease;
+}
+.domain-row:hover { background: rgba(255, 255, 255, 0.05); color: var(--fg); }
+.domain-row[aria-current="true"] {
+  background: rgba(255, 255, 255, 0.08);
+  border-color: var(--border);
+  color: var(--fg);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+.domain-row .d-name { font-family: var(--font-mono); font-size: 13px; flex: 1; min-width: 0; overflow-wrap: anywhere; text-align: left; }
+.domain-row .d-chev { width: 14px; height: 14px; color: var(--muted); }
+.domain-row[aria-current="true"] .d-chev { color: var(--fg-2); }
+.pager { display: flex; align-items: center; gap: 8px; margin-left: auto; }
+.pager-text { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.filters { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 12px 16px; border-bottom: 1px solid rgba(255, 255, 255, 0.07); }
+.filters .search-box { width: 220px; }
+.filters .chips { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+.records-empty { padding: 8px 0 16px; }
+.records-table th, .records-table td { padding-left: 8px; padding-right: 8px; }
+.records-table th:first-child, .records-table td:first-child { padding-left: 16px; }
+.records-table th:last-child, .records-table td:last-child { padding-right: 16px; }
+.records-table td.nowrap-cell { white-space: nowrap; }
+.records-table td.value-cell { min-width: 180px; }
+
+/* ---------- dialog / sheet / dropdown ---------- */
+dialog.modal { border: 0; padding: 0; background: transparent; color: inherit; max-width: none; max-height: none; overflow: visible; }
+dialog.modal::backdrop { background: rgba(0, 0, 0, 0.62); }
+.dialog-card {
+  width: min(560px, calc(100vw - 32px));
+  max-height: calc(100vh - 48px); overflow-y: auto;
+  background: var(--popover); color: var(--fg);
+  border-radius: var(--r-xl); padding: 20px;
+  box-shadow: var(--shadow-pop);
+  display: flex; flex-direction: column; gap: 16px;
+}
+.dialog-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.dialog-title { font-size: 16px; line-height: 1.5; font-weight: 600; letter-spacing: -0.01em; }
+.dialog-sub { font-size: 13px; line-height: 1.5; color: var(--muted); margin-top: 2px; }
+.dialog-foot { display: flex; justify-content: flex-end; gap: 8px; padding-top: 4px; }
+.dialog-card.wide { width: min(620px, calc(100vw - 32px)); }
+
+dialog.sheet { border: 0; padding: 0; background: transparent; margin: 0 0 0 auto; height: 100vh; max-height: 100vh; width: min(480px, 100vw); overflow: visible; }
+dialog.sheet::backdrop { background: rgba(0, 0, 0, 0.62); }
+.sheet-card {
+  height: 100%; background: var(--popover); color: var(--fg);
+  border-radius: var(--r-xl) 0 0 var(--r-xl);
+  box-shadow: var(--shadow-pop);
+  display: flex; flex-direction: column; min-height: 0;
+}
+.sheet-head { display: flex; align-items: center; gap: 8px; padding: 16px 18px; border-bottom: 1px solid rgba(255, 255, 255, 0.08); }
+.sheet-title { font-size: 16px; font-weight: 600; letter-spacing: -0.01em; }
+.sheet-body { flex: 1; min-height: 0; overflow-y: auto; padding: 16px 18px; display: flex; flex-direction: column; gap: 14px; }
+.sheet-foot { padding: 12px 18px; border-top: 1px solid rgba(255, 255, 255, 0.08); display: flex; gap: 8px; justify-content: flex-end; }
+.detail-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px 16px; }
+.detail-item { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.detail-k { font-size: 12px; color: var(--muted); }
+.detail-v { font-size: 13px; color: var(--fg-2); overflow-wrap: anywhere; }
+.detail-v.mono { font-size: 12px; }
+.detail-card {
+  background: rgba(255, 255, 255, 0.045); border-radius: var(--r-lg);
+  box-shadow: inset 0 0 0 1px var(--border); padding: 12px 14px;
+  display: flex; flex-direction: column; gap: 8px;
+}
+.detail-card .detail-head { display: flex; align-items: center; gap: 8px; }
+.detail-card .mono { color: var(--muted); }
+
+.channel-pick {
+  display: flex; flex-direction: column; gap: 8px;
+  padding: 10px 12px; border-radius: var(--r-md);
+  background: rgba(255, 255, 255, 0.04); box-shadow: inset 0 0 0 1px var(--border);
+}
+.channel-pick-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.channel-pick-name { font-size: 13px; font-weight: 500; }
+.channel-pick-meta { font-size: 12px; color: var(--muted); }
+
+/* ---------- toast ---------- */
+.toast {
+  position: fixed; right: 24px; bottom: 24px; z-index: 60;
+  display: flex; align-items: flex-start; gap: 10px;
+  width: min(380px, calc(100vw - 32px));
+  padding: 12px 14px;
+  background: var(--popover); border-radius: var(--r-lg);
+  box-shadow: var(--shadow-pop);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+.toast > svg { width: 16px; height: 16px; margin-top: 2px; }
+.toast.ok > svg { color: var(--success); }
+.toast.err > svg { color: var(--danger); }
+.toast-title { font-size: 13px; font-weight: 600; }
+.toast-desc { font-size: 12px; color: var(--muted); margin-top: 1px; line-height: 1.5; }
+
+/* ---------- design artifact state gallery + spec bar ---------- */
+.spec-bar {
+  max-width: 1440px; margin: 0 auto; padding: 14px 24px 24px;
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  font-size: 12px; color: var(--muted);
+}
+.spec-label { font-size: 12px; font-weight: 600; color: var(--fg-2); letter-spacing: 0.02em; }
+.spec-bar .btn { height: 28px; font-size: 12px; }
+.spec-bar a { display: inline-flex; align-items: center; min-height: 28px; color: var(--fg-2); text-decoration: underline; text-underline-offset: 3px; }
+.spec-bar a:hover { color: var(--fg); }
+.spec-sep { width: 1px; height: 16px; background: var(--border); margin: 0 4px; }
+
+.state-section { max-width: 1440px; margin: 0 auto; padding: 4px 24px 40px; display: flex; flex-direction: column; gap: 16px; }
+.state-section-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.state-section-head h2 { font-size: 18px; line-height: 1.3; font-weight: 600; letter-spacing: -0.01em; }
+.state-section-head .state-note { font-size: 12px; color: var(--muted); }
+.state-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px; align-items: start; }
+.state-card {
+  background: var(--card); border-radius: var(--r-xl); box-shadow: var(--shadow-card);
+  padding: 14px; display: flex; flex-direction: column; gap: 12px; min-width: 0;
+}
+.state-card-head { display: flex; align-items: center; gap: 8px; }
+.state-card-head .state-name { font-size: 13px; font-weight: 600; }
+.state-card-head code { margin-left: auto; font-family: var(--font-mono); font-size: 12px; color: var(--muted); }
+.state-ui { background: var(--bg); border-radius: var(--r-lg); box-shadow: inset 0 0 0 1px var(--border); padding: 12px; display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.mini-title-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.mini-title { font-size: 14px; line-height: 1.5; font-weight: 600; letter-spacing: -0.01em; }
+.mini-meta { font-size: 12px; color: var(--muted); }
+.mini-panel { background: rgba(255, 255, 255, 0.04); border-radius: var(--r-md); box-shadow: inset 0 0 0 1px var(--border); overflow: hidden; }
+.mini-panel-head { display: flex; align-items: center; gap: 8px; padding: 9px 12px; border-bottom: 1px solid rgba(255, 255, 255, 0.07); }
+.mini-panel-title { font-size: 13px; font-weight: 600; }
+.mini-empty, .mini-denied { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 8px; padding: 18px 12px; }
+.mini-empty .empty-icon, .mini-denied .empty-icon { width: 34px; height: 34px; }
+.mini-empty .empty-title, .mini-denied .empty-title { font-size: 14px; }
+.mini-empty .empty-desc, .mini-denied .empty-desc { font-size: 12px; max-width: 300px; }
+.mini-center { display: flex; flex-direction: column; gap: 10px; align-items: stretch; }
+.mini-success { display: flex; align-items: flex-start; gap: 10px; padding: 12px; border-radius: var(--r-md); background: var(--success-soft); border: 1px solid var(--success-line); }
+.mini-success .ok-icon {
+  width: 28px; height: 28px; flex: 0 0 auto; border-radius: var(--r-sm);
+  display: inline-flex; align-items: center; justify-content: center;
+  background: rgba(0, 0, 0, 0.22); color: var(--success);
+}
+.mini-success .ok-icon svg { width: 15px; height: 15px; }
+.mini-success .ok-title { font-size: 13px; font-weight: 600; color: var(--success); }
+.mini-success .ok-meta { font-size: 12px; color: var(--fg-2); margin-top: 2px; line-height: 1.5; }
+.mini-toast { display: flex; align-items: flex-start; gap: 8px; padding: 10px 12px; border-radius: var(--r-md); background: var(--popover); box-shadow: var(--shadow-card); }
+.mini-toast > svg { width: 15px; height: 15px; color: var(--success); margin-top: 2px; }
+.mini-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+.mini-row { display: flex; align-items: center; gap: 8px; padding: 9px 12px; border-bottom: 1px solid rgba(255, 255, 255, 0.06); font-size: 12px; }
+.mini-row:last-child { border-bottom: 0; }
+.mini-row .grow { min-width: 0; font-weight: 500; overflow-wrap: anywhere; }
+.mini-skel { padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; }
+
+/* token lint safety: inline token example blocks used only in states.html notes */
+.code-token { font-family: var(--font-mono); font-size: 12px; color: var(--fg-2); background: rgba(255, 255, 255, 0.06); padding: 1px 5px; border-radius: 5px; }
+
+/* ---------- states.html page ---------- */
+.states-page { max-width: 1440px; margin: 0 auto; padding: 28px 24px 48px; display: flex; flex-direction: column; gap: 20px; }
+.states-top { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+.states-top h1 { font-size: 24px; line-height: 1.3; font-weight: 600; letter-spacing: -0.02em; }
+.states-top .states-sub { font-size: 13px; color: var(--muted); margin-top: 4px; }
+.states-nav { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.states-nav a {
+  display: inline-flex; align-items: center; height: 30px; padding: 0 10px;
+  border-radius: var(--r-md); border: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.04); color: var(--fg-2); font-size: 12px; font-weight: 500;
+}
+.states-nav a:hover { background: rgba(255, 255, 255, 0.08); color: var(--fg); }
+.states-cols { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; align-items: start; }
+.states-col { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.states-col > h2 { font-size: 18px; line-height: 1.3; font-weight: 600; letter-spacing: -0.01em; padding: 4px 2px; }
+.states-col .state-card { gap: 10px; }
+
+/* ---------- mobile ---------- */
+.mobile-only { display: none; }
+@media (max-width: 1023px) {
+  .app { display: block; height: auto; min-height: 844px; max-width: none; }
+  .sidebar { display: none; }
+  .inset { height: auto; }
+  .content { overflow: visible; }
+  .topbar { padding: 0 16px; gap: 6px; }
+  .topbar .sep { display: none; }
+  .topbar .cmd-btn { width: 36px; height: 36px; padding: 0; justify-content: center; }
+  .topbar .cmd-btn .cmd-text, .topbar .cmd-btn .kbd { display: none; }
+  .topbar .scope-btn .scope-text { max-width: 88px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .content { padding: 14px 16px 20px; gap: 12px; }
+  .breadcrumb { display: none; }
+  .page-head { flex-direction: column; gap: 10px; }
+  .page-title-row h1 { font-size: 22px; }
+  .page-actions { width: 100%; }
+  .page-actions .btn { flex: 1; }
+  .page-actions .btn-icon { flex: 0 0 36px; width: 36px; height: 36px; }
+  .btn { height: 36px; }
+  .btn-sm { height: 30px; }
+  .btn-icon { width: 36px; height: 36px; }
+  .btn-icon.btn-sm { width: 30px; height: 30px; }
+  .desktop-only { display: none !important; }
+  .mobile-only { display: block; }
+  .pool-grid, .workspace { grid-template-columns: 1fr; }
+  .stat-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .channel-kv-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .form-grid, .form-grid.three { grid-template-columns: 1fr; }
+  .context-bar { padding: 10px 12px; gap: 8px; }
+  .context-bar .select-wrap { width: 100%; }
+  .context-right { margin-left: 0; width: 100%; }
+  .panel-head { padding: 10px 12px; gap: 8px; }
+  .panel-body { padding: 12px; }
+  .toolbar .search-box { width: 100%; flex: 1 1 100%; }
+  .tabs { flex-wrap: wrap; overflow: visible; width: 100%; }
+  .panel-head .tabs { width: auto; }
+  .filters { padding: 10px 12px; }
+  .filters .search-box { width: 100%; }
+  .domain-row { height: 48px; }
+  .tab { height: 34px; }
+  .channel-tab { height: 38px; }
+  .tabs, .channel-switch { max-width: 100%; }
+  .dialog-card { width: calc(100vw - 24px); padding: 16px; max-height: calc(100vh - 24px); }
+  .sheet-card { border-radius: 0; }
+  dialog.sheet { width: 100vw; }
+  .toast { right: 16px; bottom: 16px; }
+  .spec-bar { padding: 14px 16px 20px; }
+  .state-section { padding: 4px 16px 32px; }
+  .states-page { padding: 20px 16px 36px; }
+  .states-cols { grid-template-columns: 1fr; }
+  .detail-grid { grid-template-columns: 1fr; }
+  .context-ram { width: 100%; }
+  .channel-card { padding: 0; }
+  .input, .select, .textarea { height: 36px; }
+  .chip-toggle, .usage-chip { height: 30px; }
+  .spec-bar .btn { min-height: 32px; height: 32px; }
+  .spec-bar a { min-height: 32px; }
+  .link { min-height: 28px; }
+}
+
+@media (min-width: 768px) and (max-width: 1023px) {
+  .content { padding: 16px 24px 20px; }
+  .topbar { padding: 0 24px; }
+  .spec-bar { padding: 14px 24px 20px; }
+  .state-section { padding: 4px 24px 32px; }
+  .states-page { padding: 22px 24px 36px; }
+  .toast { right: 24px; bottom: 24px; }
+}
+@media (min-width: 1024px) and (max-width: 1280px) {
+  .pool-grid { grid-template-columns: 1fr; }
+  .pool-grid > .desktop-only { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+}
+@media (min-width: 1024px) and (max-width: 1179px) {
+  .workspace { grid-template-columns: 1fr; }
+  .app { height: auto; }
+  .inset { height: auto; }
+  .content { overflow: visible; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition-duration: 1ms !important; animation-duration: 1ms !important; animation-iteration-count: 1 !important; }
+  .skeleton, .btn .spin { animation: none !important; }
+}
+
+</style>
+</head>
+<body>
+<div class="app" data-page="domains" data-app="domains">
+  <aside class="sidebar" aria-label="侧栏">
+    <div class="brand-row">
+      <span class="brand-mark"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8.3 10a.7.7 0 0 1-.626-1.079L11.4 3a.7.7 0 0 1 1.198-.043L16.3 8.9a.7.7 0 0 1-.572 1.1Z"/><rect x="3" y="14" width="7" height="7" rx="1"/><circle cx="17.5" cy="17.5" r="3.5"/></svg></span>
+      <span><span class="brand-name">FDE2E Hive</span><br><span class="brand-sub">控制台</span></span>
+    </div>
+    <nav class="nav" aria-label="主导航"><div class="nav-group"><div class="nav-items"><a class="nav-item" href="#"><span class="nav-ic"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="5" rx="1"/><rect x="14" y="12" width="7" height="9" rx="1"/><rect x="3" y="16" width="7" height="5" rx="1"/></svg></span>总览</a></div></div><div class="nav-group"><div class="nav-label">接入</div><div class="nav-items"><a class="nav-item" href="#"><span class="nav-ic"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/></svg></span>隧道</a><a class="nav-item" href="#"><span class="nav-ic"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.9 16.1C1 12.2 1 5.8 4.9 1.9"/><path d="M7.8 4.7a6.14 6.14 0 0 0-.8 7.5"/><circle cx="12" cy="9" r="2"/><path d="M16.2 4.8c2 2 2.26 5.11.8 7.47"/><path d="M19.1 1.9a9.96 9.96 0 0 1 0 14.1"/><path d="M9.5 18h5"/><path d="m8 22 4-11 4 11"/></svg></span>WebRTC</a></div></div><div class="nav-group"><div class="nav-label">应用</div><div class="nav-items"><a class="nav-item" href="#"><span class="nav-ic"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20v-9"/><path d="M14 7a4 4 0 0 1 4 4v3a6 6 0 0 1-12 0v-3a4 4 0 0 1 4-4z"/><path d="M14.12 3.88 16 2"/><path d="M21 21a4 4 0 0 0-3.81-4"/><path d="M21 5a4 4 0 0 1-3.55 3.97"/><path d="M22 13h-4"/><path d="M3 21a4 4 0 0 1 3.81-4"/><path d="M3 5a4 4 0 0 0 3.55 3.97"/><path d="M6 13H2"/><path d="m8 2 1.88 1.88"/><path d="M9 7.13V6a3 3 0 1 1 6 0v1.13"/></svg></span>错误监控</a><a class="nav-item" href="#"><span class="nav-ic"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 21.73a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73z"/><path d="M12 22V12"/><polyline points="3.29 7 12 12 20.71 7"/><path d="m7.5 4.27 9 5.15"/></svg></span>技能库</a><a class="nav-item" href="#"><span class="nav-ic"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 5H3"/><path d="M12 19H3"/><path d="M14 3v4"/><path d="M16 17v4"/><path d="M21 12h-9"/><path d="M21 19h-5"/><path d="M21 5h-7"/><path d="M8 10v4"/><path d="M8 12H3"/></svg></span>Dive 远程配置</a><a class="nav-item" href="#"><span class="nav-ic"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m10.586 5.414-5.172 5.172"/><path d="m18.586 13.414-5.172 5.172"/><path d="M6 12h12"/><circle cx="12" cy="20" r="2"/><circle cx="12" cy="4" r="2"/><circle cx="20" cy="12" r="2"/><circle cx="4" cy="12" r="2"/></svg></span>模型管理</a><a class="nav-item" href="#"><span class="nav-ic"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.4 2.7a2.5 2.5 0 0 1 3.4 0l5.5 5.5a2.5 2.5 0 0 1 0 3.4l-3.7 3.7a2.5 2.5 0 0 1-3.4 0L8.7 9.8a2.5 2.5 0 0 1 0-3.4z"/><path d="m14 7 3 3"/><path d="m9.4 10.6-6.814 6.814A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814"/></svg></span>Token API</a><a class="nav-item" href="#"><span class="nav-ic"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 17a2 2 0 0 1-2 2H6.828a2 2 0 0 0-1.414.586l-2.202 2.202A.71.71 0 0 1 2 21.286V5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2z"/></svg></span>短信服务</a><a class="nav-item" href="#"><span class="nav-ic"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z"/><circle cx="16.5" cy="7.5" r=".5" fill="currentColor"/></svg></span>阿里云 RAM</a><a class="nav-item" href="#" aria-current="page"><span class="nav-ic"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="16" y="16" width="6" height="6" rx="1"/><rect x="2" y="16" width="6" height="6" rx="1"/><rect x="9" y="2" width="6" height="6" rx="1"/><path d="M5 16v-3a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v3"/><path d="M12 12V8"/></svg></span>域名管理</a><a class="nav-item" href="#"><span class="nav-ic"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 17a2 2 0 0 1-2 2H6.828a2 2 0 0 0-1.414.586l-2.202 2.202A.71.71 0 0 1 2 21.286V5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2z"/></svg></span>Chat 应用</a><a class="nav-item" href="#"><span class="nav-ic"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><ellipse rx="9" ry="3" cx="12" cy="5"/><path d="M3 5V19A9 3 0 0 0 21 19V5"/><path d="M3 12A9 3 0 0 0 21 12"/></svg></span>Magpie 服务</a></div></div><div class="nav-group"><div class="nav-label">业务</div><div class="nav-items"><a class="nav-item" href="#"><span class="nav-ic"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="22 12 16 12 14 15 10 15 8 12 2 12"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/></svg></span>联系线索</a></div></div><div class="nav-group"><div class="nav-label">账户</div><div class="nav-items"><a class="nav-item" href="#"><span class="nav-ic"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.925 20.056a6 6 0 0 0-11.851.001"/><circle cx="12" cy="11" r="4"/><circle cx="12" cy="12" r="10"/></svg></span>我的账户</a><a class="nav-item" href="#"><span class="nav-ic"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg></span>已授权应用</a><a class="nav-item" href="#"><span class="nav-ic"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m22 7-8.991 5.727a2 2 0 0 1-2.009 0L2 7"/><rect x="2" y="4" width="20" height="16" rx="2"/></svg></span>邮件</a><a class="nav-item" href="#"><span class="nav-ic"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><path d="M16 3.128a4 4 0 0 1 0 7.744"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><circle cx="9" cy="7" r="4"/></svg></span>子账号</a></div></div><div class="nav-group"><div class="nav-label">管理</div><div class="nav-items"><a class="nav-item" href="#"><span class="nav-ic"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><path d="M16 3.128a4 4 0 0 1 0 7.744"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><circle cx="9" cy="7" r="4"/></svg></span>账户管理</a><a class="nav-item" href="#"><span class="nav-ic"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m22 7-8.991 5.727a2 2 0 0 1-2.009 0L2 7"/><rect x="2" y="4" width="20" height="16" rx="2"/></svg></span>邮箱管理</a><a class="nav-item" href="#"><span class="nav-ic"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11.017 2.814a1 1 0 0 1 1.966 0l1.051 5.558a2 2 0 0 0 1.594 1.594l5.558 1.051a1 1 0 0 1 0 1.966l-5.558 1.051a2 2 0 0 0-1.594 1.594l-1.051 5.558a1 1 0 0 1-1.966 0l-1.051-5.558a2 2 0 0 0-1.594-1.594l-5.558-1.051a1 1 0 0 1 0-1.966l5.558-1.051a2 2 0 0 0 1.594-1.594z"/><path d="M20 2v4"/><path d="M22 4h-4"/><circle cx="4" cy="20" r="2"/></svg></span>能力分配</a><a class="nav-item" href="#"><span class="nav-ic"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/></svg></span>OIDC 应用</a><a class="nav-item" href="#"><span class="nav-ic"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 9a3 3 0 0 1 0 6v2a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-2a3 3 0 0 1 0-6V7a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2Z"/><path d="M13 5v2"/><path d="M13 17v2"/><path d="M13 11v2"/></svg></span>邀请注册</a><a class="nav-item" href="#"><span class="nav-ic"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z"/><circle cx="16.5" cy="7.5" r=".5" fill="currentColor"/></svg></span>API 令牌</a><a class="nav-item" href="#"><span class="nav-ic"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 12h-5"/><path d="M15 8h-5"/><path d="M19 17V5a2 2 0 0 0-2-2H4"/><path d="M8 21h12a2 2 0 0 0 2-2v-1a1 1 0 0 0-1-1H11a1 1 0 0 0-1 1v1a2 2 0 1 1-4 0V5a2 2 0 1 0-4 0v2a1 1 0 0 0 1 1h3"/></svg></span>审计日志</a><a class="nav-item" href="#"><span class="nav-ic"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915"/><circle cx="12" cy="12" r="3"/></svg></span>注册策略</a></div></div></nav>
+    <div class="sidebar-foot">
+      <div class="user-row">
+        <span class="avatar">陈</span>
+        <span><span class="user-name">陈屿</span><br><span class="user-mail">chenyu@fde2e.com</span></span>
+      </div>
+    </div>
+  </aside>
+  <div class="inset">
+    <header class="topbar">
+      <button type="button" class="btn btn-icon btn-ghost" aria-label="展开或收起侧栏"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 3v18"/></svg></button>
+      <span class="sep"></span>
+      <button type="button" class="btn btn-outline btn-sm scope-btn" title="切换作用域"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83z"/><path d="M2 12a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 12"/><path d="M2 17a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 17"/></svg><span>全站</span><svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m7 15 5 5 5-5"/><path d="m7 9 5-5 5 5"/></svg></button>
+      <span class="grow"></span>
+      <button type="button" class="cmd-btn" aria-label="打开命令面板"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21 21-4.34-4.34"/><circle cx="11" cy="11" r="8"/></svg><span class="cmd-text">搜索</span><span class="kbd">⌘K</span></button>
+      <button type="button" class="btn btn-icon btn-ghost" aria-label="通知"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.268 21a2 2 0 0 0 3.464 0"/><path d="M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326"/></svg></button>
+      <button type="button" class="account-pill" aria-label="账户菜单：陈屿">
+        <span class="avatar">陈</span>
+        <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+      </button>
+    </header>
+    <main class="content" id="main">
+      <nav class="breadcrumb" aria-label="面包屑">
+        <span>应用</span><svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg><span class="crumb-current">域名管理</span>
+      </nav>
+      
+  <div data-variant="success">
+  <div class="page-head">
+    <div class="page-head-main">
+      <div class="page-title-row"><h1>域名管理</h1><span class="badge badge-outline">AliDNS</span></div>
+      <p class="page-meta">2 个通道 · 5 个域名</p>
+    </div>
+  </div>
+  <section class="context-bar" aria-label="域名通道">
+  <div class="flex" style="gap:8px">
+    <span class="small muted nowrap">域名通道</span>
+    <div class="select-wrap" style="width:220px">
+      <select class="select" id="domain-channel-select" aria-label="选择域名通道">
+        <option value="dc-1">域名主力 · 优先级 100</option>
+        <option value="dc-2">域名备用 · 优先级 200</option>
+      </select>
+      <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+    </div>
+  </div>
+  <div class="context-ram">
+    <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z"/><circle cx="16.5" cy="7.5" r=".5" fill="currentColor"/></svg>
+    <span>主账号 · <span class="mono">LTAI••••••••7X2Q</span></span>
+    <a class="link" href="aliyun-ram.html#ram-1">管理 RAM 账户 <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></svg></a>
+  </div>
+  <div class="context-right">
+    <span class="badge badge-success">通道正常</span>
+    <button type="button" class="btn btn-outline btn-sm" data-test-channel="dc-1"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></svg>测试</button>
+    <button type="button" class="btn btn-icon btn-sm btn-ghost" data-open-dialog="channel-edit" aria-label="编辑通道" title="编辑通道"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/><path d="m15 5 4 4"/></svg></button>
+    <button type="button" class="btn btn-sm btn-outline" data-open-dialog="channel-create"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M12 5v14"/></svg>新建通道</button>
+  </div>
+</section>
+  <div class="workspace">
+    <section class="panel" aria-label="域名">
+  <div class="panel-head" style="min-height:52px;padding:10px 12px 10px 16px">
+    <span class="panel-title">域名</span>
+    <span class="badge badge-neutral">5</span>
+  </div>
+  <div style="padding:10px 12px 4px">
+    <div class="search-box"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21 21-4.34-4.34"/><circle cx="11" cy="11" r="8"/></svg><input class="input" id="domain-search" placeholder="搜索域名" aria-label="搜索域名" /></div>
+  </div>
+  <div class="domain-list" id="domain-list" role="list"><button type="button" class="domain-row" data-domain="hive.example.cn" aria-current="true">
+  <span class="d-name">hive.example.cn</span>
+  <span class="small muted">6</span>
+  <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" class="d-chev"><path d="m9 18 6-6-6-6"/></svg>
+</button><button type="button" class="domain-row" data-domain="fde2e.com" aria-current="false">
+  <span class="d-name">fde2e.com</span>
+  
+  <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" class="d-chev"><path d="m9 18 6-6-6-6"/></svg>
+</button><button type="button" class="domain-row" data-domain="aiweb.xin" aria-current="false">
+  <span class="d-name">aiweb.xin</span>
+  
+  <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" class="d-chev"><path d="m9 18 6-6-6-6"/></svg>
+</button><button type="button" class="domain-row" data-domain="magpie.aiweb.xin" aria-current="false">
+  <span class="d-name">magpie.aiweb.xin</span>
+  
+  <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" class="d-chev"><path d="m9 18 6-6-6-6"/></svg>
+</button><button type="button" class="domain-row" data-domain="huiyi.fde2e.com" aria-current="false">
+  <span class="d-name">huiyi.fde2e.com</span>
+  
+  <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" class="d-chev"><path d="m9 18 6-6-6-6"/></svg>
+</button></div>
+  <div class="panel-foot"><span class="small muted" id="domain-count">1–20 / 5</span></div>
+</section>
+    <div>
+      <div data-records-wrap="hive.example.cn"><section class="panel" aria-label="解析记录" data-records-panel data-domain-name="hive.example.cn">
+  <div class="panel-head">
+    <span class="panel-title mono-title">hive.example.cn</span>
+    <span class="badge badge-success">6 条记录</span>
+    <span class="grow"></span>
+    <button type="button" class="btn btn-primary btn-sm" data-open-dialog="record-create"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M12 5v14"/></svg>新建记录</button>
+  </div>
+  
+  <div class="filters">
+    <div class="search-box"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21 21-4.34-4.34"/><circle cx="11" cy="11" r="8"/></svg><input class="input" id="record-search" placeholder="搜索主机记录或值" aria-label="搜索解析记录" /></div>
+    <div class="chips" role="group" aria-label="记录类型">
+      <button type="button" class="chip-toggle" aria-pressed="true" data-type-filter="all">全部</button>
+      <button type="button" class="chip-toggle" aria-pressed="false" data-type-filter="A">A</button>
+      <button type="button" class="chip-toggle" aria-pressed="false" data-type-filter="CNAME">CNAME</button>
+      <button type="button" class="chip-toggle" aria-pressed="false" data-type-filter="MX">MX</button>
+      <button type="button" class="chip-toggle" aria-pressed="false" data-type-filter="TXT">TXT</button>
+    </div>
+  </div>
+  <div class="desktop-only"><div class="table-wrap"><table class="records-table">
+    <thead><tr><th>主机记录</th><th>类型</th><th>值</th><th>线路</th><th class="num">TTL</th><th class="num">优先级</th><th>状态</th><th class="num">操作</th></tr></thead>
+    <tbody id="record-tbody"><tr data-type="A" data-rr="@" data-value="47.98.120.66">
+    <td><span class="t-primary mono">@</span></td>
+    <td><span class="badge badge-neutral">A</span></td>
+    <td class="cell-wrap value-cell"><span class="mono">47.98.120.66</span></td>
+    <td class="muted nowrap-cell">默认</td>
+    <td class="num nowrap-cell">600</td>
+    <td class="num nowrap-cell">—</td>
+    <td class="nowrap-cell"><span class="badge badge-success">启用</span></td>
+    <td><div class="row-actions">
+      <button type="button" class="btn btn-icon btn-sm btn-ghost" data-edit-record="r1" aria-label="编辑 @ A" title="编辑"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/><path d="m15 5 4 4"/></svg></button>
+      <button type="button" class="btn btn-icon btn-sm danger-ghost" data-del-record="r1" aria-label="删除 @ A" title="删除"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 11v6"/><path d="M14 11v6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M3 6h18"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg></button>
+    </div></td>
+  </tr><tr data-type="CNAME" data-rr="www" data-value="hive.example.cn">
+    <td><span class="t-primary mono">www</span></td>
+    <td><span class="badge badge-neutral">CNAME</span></td>
+    <td class="cell-wrap value-cell"><span class="mono">hive.example.cn</span></td>
+    <td class="muted nowrap-cell">默认</td>
+    <td class="num nowrap-cell">600</td>
+    <td class="num nowrap-cell">—</td>
+    <td class="nowrap-cell"><span class="badge badge-success">启用</span></td>
+    <td><div class="row-actions">
+      <button type="button" class="btn btn-icon btn-sm btn-ghost" data-edit-record="r2" aria-label="编辑 www CNAME" title="编辑"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/><path d="m15 5 4 4"/></svg></button>
+      <button type="button" class="btn btn-icon btn-sm danger-ghost" data-del-record="r2" aria-label="删除 www CNAME" title="删除"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 11v6"/><path d="M14 11v6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M3 6h18"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg></button>
+    </div></td>
+  </tr><tr data-type="CNAME" data-rr="api" data-value="api.hive.example.cn">
+    <td><span class="t-primary mono">api</span></td>
+    <td><span class="badge badge-neutral">CNAME</span></td>
+    <td class="cell-wrap value-cell"><span class="mono">api.hive.example.cn</span></td>
+    <td class="muted nowrap-cell">默认</td>
+    <td class="num nowrap-cell">600</td>
+    <td class="num nowrap-cell">—</td>
+    <td class="nowrap-cell"><span class="badge badge-success">启用</span></td>
+    <td><div class="row-actions">
+      <button type="button" class="btn btn-icon btn-sm btn-ghost" data-edit-record="r3" aria-label="编辑 api CNAME" title="编辑"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/><path d="m15 5 4 4"/></svg></button>
+      <button type="button" class="btn btn-icon btn-sm danger-ghost" data-del-record="r3" aria-label="删除 api CNAME" title="删除"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 11v6"/><path d="M14 11v6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M3 6h18"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg></button>
+    </div></td>
+  </tr><tr data-type="MX" data-rr="@" data-value="mx1.qiye.aliyun.com">
+    <td><span class="t-primary mono">@</span></td>
+    <td><span class="badge badge-neutral">MX</span></td>
+    <td class="cell-wrap value-cell"><span class="mono">mx1.qiye.aliyun.com</span></td>
+    <td class="muted nowrap-cell">默认</td>
+    <td class="num nowrap-cell">600</td>
+    <td class="num nowrap-cell">10</td>
+    <td class="nowrap-cell"><span class="badge badge-success">启用</span></td>
+    <td><div class="row-actions">
+      <button type="button" class="btn btn-icon btn-sm btn-ghost" data-edit-record="r4" aria-label="编辑 @ MX" title="编辑"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/><path d="m15 5 4 4"/></svg></button>
+      <button type="button" class="btn btn-icon btn-sm danger-ghost" data-del-record="r4" aria-label="删除 @ MX" title="删除"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 11v6"/><path d="M14 11v6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M3 6h18"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg></button>
+    </div></td>
+  </tr><tr data-type="TXT" data-rr="_dmarc" data-value="v=DMARC1; p=none; rua=mailto:dmarc@fde2e.com">
+    <td><span class="t-primary mono">_dmarc</span></td>
+    <td><span class="badge badge-neutral">TXT</span></td>
+    <td class="cell-wrap value-cell"><span class="mono">v=DMARC1; p=none; rua=mailto:dmarc@fde2e.com</span></td>
+    <td class="muted nowrap-cell">默认</td>
+    <td class="num nowrap-cell">600</td>
+    <td class="num nowrap-cell">—</td>
+    <td class="nowrap-cell"><span class="badge badge-success">启用</span></td>
+    <td><div class="row-actions">
+      <button type="button" class="btn btn-icon btn-sm btn-ghost" data-edit-record="r5" aria-label="编辑 _dmarc TXT" title="编辑"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/><path d="m15 5 4 4"/></svg></button>
+      <button type="button" class="btn btn-icon btn-sm danger-ghost" data-del-record="r5" aria-label="删除 _dmarc TXT" title="删除"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 11v6"/><path d="M14 11v6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M3 6h18"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg></button>
+    </div></td>
+  </tr><tr data-type="CNAME" data-rr="cdn" data-value="cdn-old.example.cn">
+    <td><span class="t-primary mono">cdn</span></td>
+    <td><span class="badge badge-neutral">CNAME</span></td>
+    <td class="cell-wrap value-cell"><span class="mono">cdn-old.example.cn</span></td>
+    <td class="muted nowrap-cell">默认</td>
+    <td class="num nowrap-cell">600</td>
+    <td class="num nowrap-cell">—</td>
+    <td class="nowrap-cell"><span class="badge badge-neutral">停用</span></td>
+    <td><div class="row-actions">
+      <button type="button" class="btn btn-icon btn-sm btn-ghost" data-edit-record="r6" aria-label="编辑 cdn CNAME" title="编辑"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/><path d="m15 5 4 4"/></svg></button>
+      <button type="button" class="btn btn-icon btn-sm danger-ghost" data-del-record="r6" aria-label="删除 cdn CNAME" title="删除"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 11v6"/><path d="M14 11v6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M3 6h18"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg></button>
+    </div></td>
+  </tr></tbody>
+  </table></div></div>
+  <div class="mobile-only panel-body"><div class="m-list" id="record-cards"><div class="m-card" data-type="A" data-rr="@" data-value="47.98.120.66">
+    <div class="m-head"><span class="m-title mono grow">@</span><span class="badge badge-neutral">A</span><span class="badge badge-success">启用</span></div>
+    <div class="m-value">47.98.120.66</div>
+    <div class="m-sub">线路 默认 · TTL 600</div>
+    <div class="m-foot"><span></span><div class="row-actions">
+      <button type="button" class="btn btn-outline btn-sm" data-edit-record="r1"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/><path d="m15 5 4 4"/></svg>编辑</button>
+      <button type="button" class="btn btn-icon btn-sm danger-ghost" data-del-record="r1" aria-label="删除 @ A"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 11v6"/><path d="M14 11v6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M3 6h18"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg></button>
+    </div></div>
+  </div><div class="m-card" data-type="CNAME" data-rr="www" data-value="hive.example.cn">
+    <div class="m-head"><span class="m-title mono grow">www</span><span class="badge badge-neutral">CNAME</span><span class="badge badge-success">启用</span></div>
+    <div class="m-value">hive.example.cn</div>
+    <div class="m-sub">线路 默认 · TTL 600</div>
+    <div class="m-foot"><span></span><div class="row-actions">
+      <button type="button" class="btn btn-outline btn-sm" data-edit-record="r2"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/><path d="m15 5 4 4"/></svg>编辑</button>
+      <button type="button" class="btn btn-icon btn-sm danger-ghost" data-del-record="r2" aria-label="删除 www CNAME"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 11v6"/><path d="M14 11v6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M3 6h18"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg></button>
+    </div></div>
+  </div><div class="m-card" data-type="CNAME" data-rr="api" data-value="api.hive.example.cn">
+    <div class="m-head"><span class="m-title mono grow">api</span><span class="badge badge-neutral">CNAME</span><span class="badge badge-success">启用</span></div>
+    <div class="m-value">api.hive.example.cn</div>
+    <div class="m-sub">线路 默认 · TTL 600</div>
+    <div class="m-foot"><span></span><div class="row-actions">
+      <button type="button" class="btn btn-outline btn-sm" data-edit-record="r3"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/><path d="m15 5 4 4"/></svg>编辑</button>
+      <button type="button" class="btn btn-icon btn-sm danger-ghost" data-del-record="r3" aria-label="删除 api CNAME"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 11v6"/><path d="M14 11v6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M3 6h18"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg></button>
+    </div></div>
+  </div><div class="m-card" data-type="MX" data-rr="@" data-value="mx1.qiye.aliyun.com">
+    <div class="m-head"><span class="m-title mono grow">@</span><span class="badge badge-neutral">MX</span><span class="badge badge-success">启用</span></div>
+    <div class="m-value">mx1.qiye.aliyun.com</div>
+    <div class="m-sub">线路 默认 · TTL 600 · 优先级 10</div>
+    <div class="m-foot"><span></span><div class="row-actions">
+      <button type="button" class="btn btn-outline btn-sm" data-edit-record="r4"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/><path d="m15 5 4 4"/></svg>编辑</button>
+      <button type="button" class="btn btn-icon btn-sm danger-ghost" data-del-record="r4" aria-label="删除 @ MX"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 11v6"/><path d="M14 11v6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M3 6h18"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg></button>
+    </div></div>
+  </div><div class="m-card" data-type="TXT" data-rr="_dmarc" data-value="v=DMARC1; p=none; rua=mailto:dmarc@fde2e.com">
+    <div class="m-head"><span class="m-title mono grow">_dmarc</span><span class="badge badge-neutral">TXT</span><span class="badge badge-success">启用</span></div>
+    <div class="m-value">v=DMARC1; p=none; rua=mailto:dmarc@fde2e.com</div>
+    <div class="m-sub">线路 默认 · TTL 600</div>
+    <div class="m-foot"><span></span><div class="row-actions">
+      <button type="button" class="btn btn-outline btn-sm" data-edit-record="r5"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/><path d="m15 5 4 4"/></svg>编辑</button>
+      <button type="button" class="btn btn-icon btn-sm danger-ghost" data-del-record="r5" aria-label="删除 _dmarc TXT"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 11v6"/><path d="M14 11v6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M3 6h18"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg></button>
+    </div></div>
+  </div><div class="m-card" data-type="CNAME" data-rr="cdn" data-value="cdn-old.example.cn">
+    <div class="m-head"><span class="m-title mono grow">cdn</span><span class="badge badge-neutral">CNAME</span><span class="badge badge-neutral">停用</span></div>
+    <div class="m-value">cdn-old.example.cn</div>
+    <div class="m-sub">线路 默认 · TTL 600</div>
+    <div class="m-foot"><span></span><div class="row-actions">
+      <button type="button" class="btn btn-outline btn-sm" data-edit-record="r6"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/><path d="m15 5 4 4"/></svg>编辑</button>
+      <button type="button" class="btn btn-icon btn-sm danger-ghost" data-del-record="r6" aria-label="删除 cdn CNAME"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 11v6"/><path d="M14 11v6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M3 6h18"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg></button>
+    </div></div>
+  </div></div></div>
+  <div class="records-empty" id="record-no-result" hidden>
+    <div class="empty-state">
+      <span class="empty-icon"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m13.5 8.5-5 5"/><path d="m8.5 8.5 5 5"/><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg></span>
+      <h2 class="empty-title">没有匹配的记录</h2>
+      <p class="empty-desc">换一个关键词，或清除类型筛选。</p>
+      <div class="empty-actions"><button type="button" class="btn btn-outline" data-clear-filters>清除筛选</button></div>
+    </div>
+  </div>
+  <div class="panel-foot"><span class="small muted" id="record-count">共 6 条 · 线路 默认</span><div class="pager"><button type="button" class="btn btn-icon btn-sm btn-ghost" aria-label="上一页" disabled><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg></button><span class="pager-text">1 / 1</span><button type="button" class="btn btn-icon btn-sm btn-ghost" aria-label="下一页" disabled><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></button></div></div>
+  
+</section></div>
+      <div data-records-wrap="fde2e.com" hidden><section class="panel" aria-label="解析记录" data-records-panel data-domain-name="fde2e.com">
+  <div class="panel-head">
+    <span class="panel-title mono-title">fde2e.com</span>
+    <span class="badge badge-success">0 条记录</span>
+    <span class="grow"></span>
+    <button type="button" class="btn btn-primary btn-sm" data-open-dialog="record-create"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M12 5v14"/></svg>新建记录</button>
+  </div>
+  
+  <div class="empty-state">
+    <span class="empty-icon"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="16" y="16" width="6" height="6" rx="1"/><rect x="2" y="16" width="6" height="6" rx="1"/><rect x="9" y="2" width="6" height="6" rx="1"/><path d="M5 16v-3a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v3"/><path d="M12 12V8"/></svg></span>
+    <h2 class="empty-title">这个域名还没有解析记录</h2>
+    <p class="empty-desc">添加第一条 A 或 CNAME 记录后，解析即可生效。</p>
+    <div class="empty-actions"><button type="button" class="btn btn-primary" data-open-dialog="record-create"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M12 5v14"/></svg>新建记录</button></div>
+  </div>
+  
+</section></div><div data-records-wrap="aiweb.xin" hidden><section class="panel" aria-label="解析记录" data-records-panel data-domain-name="aiweb.xin">
+  <div class="panel-head">
+    <span class="panel-title mono-title">aiweb.xin</span>
+    <span class="badge badge-success">0 条记录</span>
+    <span class="grow"></span>
+    <button type="button" class="btn btn-primary btn-sm" data-open-dialog="record-create"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M12 5v14"/></svg>新建记录</button>
+  </div>
+  
+  <div class="empty-state">
+    <span class="empty-icon"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="16" y="16" width="6" height="6" rx="1"/><rect x="2" y="16" width="6" height="6" rx="1"/><rect x="9" y="2" width="6" height="6" rx="1"/><path d="M5 16v-3a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v3"/><path d="M12 12V8"/></svg></span>
+    <h2 class="empty-title">这个域名还没有解析记录</h2>
+    <p class="empty-desc">添加第一条 A 或 CNAME 记录后，解析即可生效。</p>
+    <div class="empty-actions"><button type="button" class="btn btn-primary" data-open-dialog="record-create"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M12 5v14"/></svg>新建记录</button></div>
+  </div>
+  
+</section></div><div data-records-wrap="magpie.aiweb.xin" hidden><section class="panel" aria-label="解析记录" data-records-panel data-domain-name="magpie.aiweb.xin">
+  <div class="panel-head">
+    <span class="panel-title mono-title">magpie.aiweb.xin</span>
+    <span class="badge badge-success">0 条记录</span>
+    <span class="grow"></span>
+    <button type="button" class="btn btn-primary btn-sm" data-open-dialog="record-create"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M12 5v14"/></svg>新建记录</button>
+  </div>
+  
+  <div class="empty-state">
+    <span class="empty-icon"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="16" y="16" width="6" height="6" rx="1"/><rect x="2" y="16" width="6" height="6" rx="1"/><rect x="9" y="2" width="6" height="6" rx="1"/><path d="M5 16v-3a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v3"/><path d="M12 12V8"/></svg></span>
+    <h2 class="empty-title">这个域名还没有解析记录</h2>
+    <p class="empty-desc">添加第一条 A 或 CNAME 记录后，解析即可生效。</p>
+    <div class="empty-actions"><button type="button" class="btn btn-primary" data-open-dialog="record-create"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M12 5v14"/></svg>新建记录</button></div>
+  </div>
+  
+</section></div><div data-records-wrap="huiyi.fde2e.com" hidden><section class="panel" aria-label="解析记录" data-records-panel data-domain-name="huiyi.fde2e.com">
+  <div class="panel-head">
+    <span class="panel-title mono-title">huiyi.fde2e.com</span>
+    <span class="badge badge-success">0 条记录</span>
+    <span class="grow"></span>
+    <button type="button" class="btn btn-primary btn-sm" data-open-dialog="record-create"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M12 5v14"/></svg>新建记录</button>
+  </div>
+  
+  <div class="empty-state">
+    <span class="empty-icon"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="16" y="16" width="6" height="6" rx="1"/><rect x="2" y="16" width="6" height="6" rx="1"/><rect x="9" y="2" width="6" height="6" rx="1"/><path d="M5 16v-3a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v3"/><path d="M12 12V8"/></svg></span>
+    <h2 class="empty-title">这个域名还没有解析记录</h2>
+    <p class="empty-desc">添加第一条 A 或 CNAME 记录后，解析即可生效。</p>
+    <div class="empty-actions"><button type="button" class="btn btn-primary" data-open-dialog="record-create"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M12 5v14"/></svg>新建记录</button></div>
+  </div>
+  
+</section></div>
+    </div>
+  </div>
+</div>
+  <div data-variant="loading" hidden>
+    <div class="page-head"><div class="page-head-main"><div class="page-title-row"><h1>域名管理</h1></div><p class="page-meta">加载中…</p></div></div>
+    <section class="context-bar" role="status" aria-busy="true"><span class="skeleton skel-h12" style="width:120px"></span><span class="skeleton skel-h12" style="width:220px"></span><span class="grow"></span><span class="loading-note">加载通道…</span></section>
+    <div class="workspace">
+      <section class="panel"><div class="panel-head"><span class="panel-title">域名</span></div><div class="skel-row"><span class="skeleton skel-h12" style="width:160px"></span><span class="skeleton skel-h10" style="width:64px"></span><span class="skeleton skel-h10" style="width:200px"></span><span class="skeleton skel-h10" style="width:90px"></span></div><div class="skel-row"><span class="skeleton skel-h12" style="width:160px"></span><span class="skeleton skel-h10" style="width:64px"></span><span class="skeleton skel-h10" style="width:200px"></span><span class="skeleton skel-h10" style="width:90px"></span></div><div class="skel-row"><span class="skeleton skel-h12" style="width:160px"></span><span class="skeleton skel-h10" style="width:64px"></span><span class="skeleton skel-h10" style="width:200px"></span><span class="skeleton skel-h10" style="width:90px"></span></div><div class="skel-row"><span class="skeleton skel-h12" style="width:160px"></span><span class="skeleton skel-h10" style="width:64px"></span><span class="skeleton skel-h10" style="width:200px"></span><span class="skeleton skel-h10" style="width:90px"></span></div></section>
+      <section class="panel"><div class="panel-head"><span class="panel-title">解析记录</span></div><div class="skel-row"><span class="skeleton skel-h12" style="width:160px"></span><span class="skeleton skel-h10" style="width:64px"></span><span class="skeleton skel-h10" style="width:200px"></span><span class="skeleton skel-h10" style="width:90px"></span></div><div class="skel-row"><span class="skeleton skel-h12" style="width:160px"></span><span class="skeleton skel-h10" style="width:64px"></span><span class="skeleton skel-h10" style="width:200px"></span><span class="skeleton skel-h10" style="width:90px"></span></div><div class="skel-row"><span class="skeleton skel-h12" style="width:160px"></span><span class="skeleton skel-h10" style="width:64px"></span><span class="skeleton skel-h10" style="width:200px"></span><span class="skeleton skel-h10" style="width:90px"></span></div></section>
+    </div>
+  </div>
+  <div data-variant="empty" hidden>
+    <div class="page-head"><div class="page-head-main"><div class="page-title-row"><h1>域名管理</h1></div><p class="page-meta">0 个通道 · 0 个域名</p></div></div>
+    <section class="panel" aria-label="空态">
+      <div class="empty-state">
+        <span class="empty-icon"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="16" y="16" width="6" height="6" rx="1"/><rect x="2" y="16" width="6" height="6" rx="1"/><rect x="9" y="2" width="6" height="6" rx="1"/><path d="M5 16v-3a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v3"/><path d="M12 12V8"/></svg></span>
+        <h2 class="empty-title">还没有域名通道</h2>
+        <p class="empty-desc">绑定一个阿里云 RAM 账户来读取并管理域名解析。</p>
+        <div class="empty-actions"><button type="button" class="btn btn-primary" data-open-dialog="channel-create"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M12 5v14"/></svg>新建通道</button><a class="btn btn-outline" href="aliyun-ram.html">管理 RAM 账户</a></div>
+      </div>
+    </section>
+  </div>
+  <div data-variant="error" hidden>
+    <div class="page-head"><div class="page-head-main"><div class="page-title-row"><h1>域名管理</h1></div><p class="page-meta">加载失败</p></div></div>
+    <div class="state-alert">
+      <div class="alert" role="alert">
+        <span><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" x2="12" y1="8" y2="12"/><line x1="12" x2="12.01" y1="16" y2="16"/></svg></span>
+        <div class="alert-main">
+          <div class="alert-title">域名通道暂时无法加载</div>
+          <div class="alert-msg">服务暂时不可用，请稍后重试。</div>
+          <details class="alert-details"><summary>技术详情 <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary><div class="detail-lines"><span>错误码：E_ALIYUN_PROVIDER</span><span>请求 ID：req_5b21d9</span></div></details>
+        </div>
+      </div>
+      <div class="state-alert-actions"><button type="button" class="btn btn-outline"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></svg>重试</button></div>
+    </div>
+  </div>
+  <div data-variant="forbidden" hidden>
+    <div class="page-head"><div class="page-head-main"><div class="page-title-row"><h1>域名管理</h1></div></div></div>
+    <section class="panel" aria-label="权限不足">
+      <div class="empty-state">
+        <span class="empty-icon"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg></span>
+        <h2 class="empty-title">无法查看域名管理</h2>
+        <p class="empty-desc">查看域名需要「读取域名」能力；请联系管理员授权后重试。</p>
+        <div class="empty-actions"><a class="btn btn-outline" href="aliyun-ram.html">管理 RAM 账户</a></div>
+      </div>
+    </section>
+  </div>
+
+    </main>
+  </div>
+</div>
+<div class="spec-bar" aria-label="设计稿导航">
+    <span class="spec-label">设计稿 · 五态</span>
+    <button type="button" class="btn btn-outline btn-sm" data-state-btn="success" aria-pressed="true">成功</button>
+    <button type="button" class="btn btn-outline btn-sm" data-state-btn="loading" aria-pressed="false">加载</button>
+    <button type="button" class="btn btn-outline btn-sm" data-state-btn="empty" aria-pressed="false">空</button>
+    <button type="button" class="btn btn-outline btn-sm" data-state-btn="error" aria-pressed="false">错误</button>
+    <button type="button" class="btn btn-outline btn-sm" data-state-btn="forbidden" aria-pressed="false">权限不足</button>
+    <span class="spec-sep"></span>
+    <a href="aliyun-ram.html">阿里云 RAM</a>
+    <a href="sms.html">短信服务</a>
+    <a href="domains.html">域名管理</a>
+    <a href="states.html">五态汇总</a>
+    
+  </div>
+
+<dialog class="modal" id="channel-create" aria-label="新建域名通道">
+  <div class="dialog-card">
+    <div class="dialog-head"><div><div class="dialog-title">新建域名通道</div></div><button type="button" class="btn btn-icon btn-sm btn-ghost" aria-label="关闭" onclick="closeDialog('channel-create')"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button></div>
+    <div class="form-stack">
+      <div class="field"><label class="field-label" for="dc-name">通道名称</label><input class="input" id="dc-name" autocomplete="off" /></div>
+      <div class="field"><label class="field-label" for="dc-ram">RAM 账户</label><div class="select-wrap"><select class="select" id="dc-ram"><option>主账号 · LTAI••••••••7X2Q · 启用</option><option disabled>备用账号 · LTAI••••••••3K9P · 已停用</option></select><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></div><a class="link" href="aliyun-ram.html">管理 RAM 账户 <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></svg></a></div>
+      <div class="form-grid">
+        <div class="field"><label class="field-label" for="dc-status">状态</label><div class="select-wrap"><select class="select" id="dc-status"><option selected>启用</option><option>停用</option></select><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></div></div>
+        <div class="field"><label class="field-label" for="dc-priority">优先级</label><input class="input" id="dc-priority" type="number" value="100" /></div>
+      </div>
+      <details class="adv"><summary><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>Endpoint<span class="adv-sum">默认 https://alidns.aliyuncs.com/</span></summary><div class="adv-body"><div class="field"><label class="field-label" for="dc-endpoint">Endpoint <span class="opt">（可选）</span></label><input class="input" id="dc-endpoint" placeholder="https://alidns.aliyuncs.com/" autocomplete="off" /></div></div></details>
+    </div>
+    <div class="dialog-foot">
+      <button type="button" class="btn btn-outline" onclick="closeDialog('channel-create')">取消</button>
+      <button type="button" class="btn btn-primary" data-save-channel>创建通道</button>
+    </div>
+  </div>
+</dialog>
+
+<dialog class="modal" id="channel-edit" aria-label="编辑域名通道">
+  <div class="dialog-card">
+    <div class="dialog-head"><div><div class="dialog-title">编辑域名通道</div><div class="dialog-sub">域名主力 · 主账号 · LTAI••••••••7X2Q</div></div><button type="button" class="btn btn-icon btn-sm btn-ghost" aria-label="关闭" onclick="closeDialog('channel-edit')"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button></div>
+    <div class="form-stack">
+      <div class="field"><label class="field-label" for="dce-name">通道名称</label><input class="input" id="dce-name" value="域名主力" autocomplete="off" /></div>
+      <div class="field"><label class="field-label" for="dce-ram">RAM 账户</label><div class="select-wrap"><select class="select" id="dce-ram"><option>主账号 · LTAI••••••••7X2Q · 启用</option><option disabled>备用账号 · LTAI••••••••3K9P · 已停用</option></select><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></div><a class="link" href="aliyun-ram.html">管理 RAM 账户 <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></svg></a></div>
+      <div class="form-grid">
+        <div class="field"><label class="field-label" for="dce-status">状态</label><div class="select-wrap"><select class="select" id="dce-status"><option selected>启用</option><option>停用</option></select><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></div></div>
+        <div class="field"><label class="field-label" for="dce-priority">优先级</label><input class="input" id="dce-priority" type="number" value="100" /></div>
+      </div>
+      <details class="adv"><summary><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>Endpoint<span class="adv-sum">https://alidns.aliyuncs.com/</span></summary><div class="adv-body"><div class="field"><label class="field-label" for="dce-endpoint">Endpoint <span class="opt">（留空保持原值）</span></label><input class="input" id="dce-endpoint" placeholder="https://alidns.aliyuncs.com/" autocomplete="off" /></div></div></details>
+    </div>
+    <div class="dialog-foot">
+      <button type="button" class="btn btn-danger" id="channel-delete-link"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 11v6"/><path d="M14 11v6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M3 6h18"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>删除</button>
+      <span class="grow"></span>
+      <button type="button" class="btn btn-outline" onclick="closeDialog('channel-edit')">取消</button>
+      <button type="button" class="btn btn-primary" data-save-channel>保存修改</button>
+    </div>
+  </div>
+</dialog>
+
+<dialog class="modal" id="record-create" aria-label="新建解析记录">
+  <div class="dialog-card wide">
+    <div class="dialog-head"><div><div class="dialog-title">新建解析记录</div><div class="dialog-sub mono" id="record-dialog-domain">hive.example.cn</div></div><button type="button" class="btn btn-icon btn-sm btn-ghost" aria-label="关闭" onclick="closeDialog('record-create')"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button></div>
+    <div class="form-stack">
+      <div class="form-grid">
+        <div class="field"><label class="field-label" for="rec-rr">主机记录</label><input class="input" id="rec-rr" placeholder="www 或 @" autocomplete="off" /><span class="field-error" id="rec-rr-err" hidden>填写主机记录</span></div>
+        <div class="field"><label class="field-label" for="rec-type">记录类型</label><div class="select-wrap"><select class="select" id="rec-type"><option>A</option><option>CNAME</option><option>AAAA</option><option>TXT</option><option>MX</option><option>NS</option></select><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></div></div>
+      </div>
+      <div class="field"><label class="field-label" for="rec-value">值</label><input class="input" id="rec-value" placeholder="如 47.98.120.66" autocomplete="off" /><span class="field-error" id="rec-value-err" hidden>填写记录值</span></div>
+      <div class="form-grid three">
+        <div class="field"><label class="field-label" for="rec-line">线路</label><div class="select-wrap"><select class="select" id="rec-line"><option>默认</option><option>电信</option><option>联通</option><option>移动</option></select><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></div></div>
+        <div class="field"><label class="field-label" for="rec-ttl">TTL</label><input class="input" id="rec-ttl" type="number" value="600" /></div>
+        <div class="field" id="rec-priority-field" hidden><label class="field-label" for="rec-priority">优先级 <span class="opt">（MX）</span></label><input class="input" id="rec-priority" type="number" value="10" /></div>
+      </div>
+    </div>
+    <div class="dialog-foot">
+      <button type="button" class="btn btn-outline" onclick="closeDialog('record-create')">取消</button>
+      <button type="button" class="btn btn-primary" id="record-create-submit">创建记录</button>
+    </div>
+  </div>
+</dialog>
+
+<dialog class="modal" id="record-edit" aria-label="编辑解析记录">
+  <div class="dialog-card wide">
+    <div class="dialog-head"><div><div class="dialog-title">编辑解析记录</div><div class="dialog-sub mono" id="record-edit-domain">hive.example.cn</div></div><button type="button" class="btn btn-icon btn-sm btn-ghost" aria-label="关闭" onclick="closeDialog('record-edit')"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button></div>
+    <div class="form-stack">
+      <div class="form-grid">
+        <div class="field"><label class="field-label" for="re-rr">主机记录</label><input class="input" id="re-rr" value="www" autocomplete="off" /></div>
+        <div class="field"><label class="field-label" for="re-type">记录类型</label><div class="select-wrap"><select class="select" id="re-type"><option>A</option><option selected>CNAME</option><option>AAAA</option><option>TXT</option><option>MX</option><option>NS</option></select><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></div></div>
+      </div>
+      <div class="field"><label class="field-label" for="re-value">值</label><input class="input" id="re-value" value="hive.example.cn" autocomplete="off" /></div>
+      <div class="form-grid three">
+        <div class="field"><label class="field-label" for="re-line">线路</label><div class="select-wrap"><select class="select" id="re-line"><option selected>默认</option><option>电信</option><option>联通</option><option>移动</option></select><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></div></div>
+        <div class="field"><label class="field-label" for="re-ttl">TTL</label><input class="input" id="re-ttl" type="number" value="600" /></div>
+      </div>
+    </div>
+    <div class="dialog-foot">
+      <button type="button" class="btn btn-danger" id="record-delete-link"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 11v6"/><path d="M14 11v6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M3 6h18"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>删除</button>
+      <span class="grow"></span>
+      <button type="button" class="btn btn-outline" onclick="closeDialog('record-edit')">取消</button>
+      <button type="button" class="btn btn-primary" data-save-record>保存修改</button>
+    </div>
+  </div>
+</dialog>
+
+<dialog class="modal" id="confirm-delete" aria-label="删除解析记录">
+  <div class="dialog-card">
+    <div class="dialog-head"><div><div class="dialog-title" id="confirm-title">删除解析记录？</div></div><button type="button" class="btn btn-icon btn-sm btn-ghost" aria-label="关闭" onclick="closeDialog('confirm-delete')"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button></div>
+    <div class="alert" role="alert" style="border-color:var(--danger-line)"><span><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg></span><div class="alert-main"><div class="alert-msg" id="confirm-desc"></div></div></div>
+    <div class="dialog-foot">
+      <button type="button" class="btn btn-outline" onclick="closeDialog('confirm-delete')">取消</button>
+      <button type="button" class="btn btn-danger" id="confirm-ok">删除记录</button>
+    </div>
+  </div>
+</dialog>
+
+<div class="toast" id="toast" role="status" aria-live="polite" hidden>
+    <span class="toast-ic"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m16 9-5.5 5.5L8 12"/></svg></span>
+    <div><div class="toast-title"></div><div class="toast-desc"></div></div>
+  </div>
+<script>
+/* Hive Cloud design artifact — inline lucide (ISC) icon injector. Production uses lucide-react. */
+(function () {
+  var P = {"layout-dashboard":"<rect x=\"3\" y=\"3\" width=\"7\" height=\"9\" rx=\"1\"/><rect x=\"14\" y=\"3\" width=\"7\" height=\"5\" rx=\"1\"/><rect x=\"14\" y=\"12\" width=\"7\" height=\"9\" rx=\"1\"/><rect x=\"3\" y=\"16\" width=\"7\" height=\"5\" rx=\"1\"/>","globe":"<circle cx=\"12\" cy=\"12\" r=\"10\"/><path d=\"M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20\"/><path d=\"M2 12h20\"/>","radio-tower":"<path d=\"M4.9 16.1C1 12.2 1 5.8 4.9 1.9\"/><path d=\"M7.8 4.7a6.14 6.14 0 0 0-.8 7.5\"/><circle cx=\"12\" cy=\"9\" r=\"2\"/><path d=\"M16.2 4.8c2 2 2.26 5.11.8 7.47\"/><path d=\"M19.1 1.9a9.96 9.96 0 0 1 0 14.1\"/><path d=\"M9.5 18h5\"/><path d=\"m8 22 4-11 4 11\"/>","bug":"<path d=\"M12 20v-9\"/><path d=\"M14 7a4 4 0 0 1 4 4v3a6 6 0 0 1-12 0v-3a4 4 0 0 1 4-4z\"/><path d=\"M14.12 3.88 16 2\"/><path d=\"M21 21a4 4 0 0 0-3.81-4\"/><path d=\"M21 5a4 4 0 0 1-3.55 3.97\"/><path d=\"M22 13h-4\"/><path d=\"M3 21a4 4 0 0 1 3.81-4\"/><path d=\"M3 5a4 4 0 0 0 3.55 3.97\"/><path d=\"M6 13H2\"/><path d=\"m8 2 1.88 1.88\"/><path d=\"M9 7.13V6a3 3 0 1 1 6 0v1.13\"/>","package":"<path d=\"M11 21.73a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73z\"/><path d=\"M12 22V12\"/><polyline points=\"3.29 7 12 12 20.71 7\"/><path d=\"m7.5 4.27 9 5.15\"/>","key-square":"<path d=\"M12.4 2.7a2.5 2.5 0 0 1 3.4 0l5.5 5.5a2.5 2.5 0 0 1 0 3.4l-3.7 3.7a2.5 2.5 0 0 1-3.4 0L8.7 9.8a2.5 2.5 0 0 1 0-3.4z\"/><path d=\"m14 7 3 3\"/><path d=\"m9.4 10.6-6.814 6.814A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814\"/>","message-square":"<path d=\"M22 17a2 2 0 0 1-2 2H6.828a2 2 0 0 0-1.414.586l-2.202 2.202A.71.71 0 0 1 2 21.286V5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2z\"/>","network":"<rect x=\"16\" y=\"16\" width=\"6\" height=\"6\" rx=\"1\"/><rect x=\"2\" y=\"16\" width=\"6\" height=\"6\" rx=\"1\"/><rect x=\"9\" y=\"2\" width=\"6\" height=\"6\" rx=\"1\"/><path d=\"M5 16v-3a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v3\"/><path d=\"M12 12V8\"/>","key-round":"<path d=\"M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z\"/><circle cx=\"16.5\" cy=\"7.5\" r=\".5\" fill=\"currentColor\"/>","scroll-text":"<path d=\"M15 12h-5\"/><path d=\"M15 8h-5\"/><path d=\"M19 17V5a2 2 0 0 0-2-2H4\"/><path d=\"M8 21h12a2 2 0 0 0 2-2v-1a1 1 0 0 0-1-1H11a1 1 0 0 0-1 1v1a2 2 0 1 1-4 0V5a2 2 0 1 0-4 0v2a1 1 0 0 0 1 1h3\"/>","panel-left":"<rect x=\"3\" y=\"3\" width=\"18\" height=\"18\" rx=\"2\"/><path d=\"M9 3v18\"/>","search":"<path d=\"m21 21-4.34-4.34\"/><circle cx=\"11\" cy=\"11\" r=\"8\"/>","bell":"<path d=\"M10.268 21a2 2 0 0 0 3.464 0\"/><path d=\"M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326\"/>","plus":"<path d=\"M5 12h14\"/><path d=\"M12 5v14\"/>","refresh-cw":"<path d=\"M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8\"/><path d=\"M21 3v5h-5\"/><path d=\"M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16\"/><path d=\"M8 16H3v5\"/>","pencil":"<path d=\"M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z\"/><path d=\"m15 5 4 4\"/>","trash-2":"<path d=\"M10 11v6\"/><path d=\"M14 11v6\"/><path d=\"M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6\"/><path d=\"M3 6h18\"/><path d=\"M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2\"/>","ellipsis":"<circle cx=\"12\" cy=\"12\" r=\"1\"/><circle cx=\"19\" cy=\"12\" r=\"1\"/><circle cx=\"5\" cy=\"12\" r=\"1\"/>","chevron-down":"<path d=\"m6 9 6 6 6-6\"/>","chevron-right":"<path d=\"m9 18 6-6-6-6\"/>","chevron-left":"<path d=\"m15 18-6-6 6-6\"/>","x":"<path d=\"M18 6 6 18\"/><path d=\"m6 6 12 12\"/>","check":"<path d=\"M20 6 9 17l-5-5\"/>","circle-check":"<circle cx=\"12\" cy=\"12\" r=\"10\"/><path d=\"m16 9-5.5 5.5L8 12\"/>","circle-alert":"<circle cx=\"12\" cy=\"12\" r=\"10\"/><line x1=\"12\" x2=\"12\" y1=\"8\" y2=\"12\"/><line x1=\"12\" x2=\"12.01\" y1=\"16\" y2=\"16\"/>","triangle-alert":"<path d=\"m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3\"/><path d=\"M12 9v4\"/><path d=\"M12 17h.01\"/>","lock":"<rect x=\"3\" y=\"11\" width=\"18\" height=\"11\" rx=\"2\" ry=\"2\"/><path d=\"M7 11V7a5 5 0 0 1 10 0v4\"/>","shield-alert":"<path d=\"M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z\"/><path d=\"M12 8v4\"/><path d=\"M12 16h.01\"/>","copy":"<rect x=\"8\" y=\"8\" width=\"14\" height=\"14\" rx=\"2\" ry=\"2\"/><path d=\"M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2\"/>","clock":"<circle cx=\"12\" cy=\"12\" r=\"10\"/><path d=\"M12 6v6l4 2\"/>","external-link":"<path d=\"M15 3h6v6\"/><path d=\"M10 14 21 3\"/><path d=\"M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6\"/>","arrow-right":"<path d=\"M5 12h14\"/><path d=\"m12 5 7 7-7 7\"/>","arrow-left":"<path d=\"m12 19-7-7 7-7\"/><path d=\"M19 12H5\"/>","server":"<rect x=\"2\" y=\"2\" width=\"20\" height=\"8\" rx=\"2\" ry=\"2\"/><rect x=\"2\" y=\"14\" width=\"20\" height=\"8\" rx=\"2\" ry=\"2\"/><line x1=\"6\" x2=\"6.01\" y1=\"6\" y2=\"6\"/><line x1=\"6\" x2=\"6.01\" y1=\"18\" y2=\"18\"/>","shield":"<path d=\"M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z\"/>","file-text":"<path d=\"M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z\"/><path d=\"M14 2v5a1 1 0 0 0 1 1h5\"/><path d=\"M10 9H8\"/><path d=\"M16 13H8\"/><path d=\"M16 17H8\"/>","users":"<path d=\"M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2\"/><path d=\"M16 3.128a4 4 0 0 1 0 7.744\"/><path d=\"M22 21v-2a4 4 0 0 0-3-3.87\"/><circle cx=\"9\" cy=\"7\" r=\"4\"/>","activity":"<path d=\"M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2\"/>","send":"<path d=\"M14.536 21.686a.5.5 0 0 0 .937-.024l6.5-19a.496.496 0 0 0-.635-.635l-19 6.5a.5.5 0 0 0-.024.937l7.93 3.18a2 2 0 0 1 1.112 1.11z\"/><path d=\"m21.854 2.147-10.94 10.939\"/>","key":"<path d=\"m2 21 9.6-9.6\"/><path d=\"m7.5 15.5 2.3 2.3a1 1 0 0 1 0 1.4l-2.1 2.1a1 1 0 0 1-1.4 0L4 19\"/><circle cx=\"15.5\" cy=\"7.5\" r=\"5.5\"/>","filter":"<path d=\"M10 20a1 1 0 0 0 .553.895l2 1A1 1 0 0 0 14 21v-7a2 2 0 0 1 .517-1.341L21.74 4.67A1 1 0 0 0 21 3H3a1 1 0 0 0-.742 1.67l7.225 7.989A2 2 0 0 1 10 14z\"/>","list-filter":"<path d=\"M2 5h20\"/><path d=\"M6 12h12\"/><path d=\"M9 19h6\"/>","search-x":"<path d=\"m13.5 8.5-5 5\"/><path d=\"m8.5 8.5 5 5\"/><circle cx=\"11\" cy=\"11\" r=\"8\"/><path d=\"m21 21-4.3-4.3\"/>","loader":"<path d=\"M12 2v4\"/><path d=\"m16.2 7.8 2.9-2.9\"/><path d=\"M18 12h4\"/><path d=\"m16.2 16.2 2.9 2.9\"/><path d=\"M12 18v4\"/><path d=\"m4.9 19.1 2.9-2.9\"/><path d=\"M2 12h4\"/><path d=\"m4.9 4.9 2.9 2.9\"/>","flask-conical":"<path d=\"M14 2v6a2 2 0 0 0 .245.96l5.51 10.08A2 2 0 0 1 18 22H6a2 2 0 0 1-1.755-2.96l5.51-10.08A2 2 0 0 0 10 8V2\"/><path d=\"M6.453 15h11.094\"/><path d=\"M8.5 2h7\"/>","circle-slash":"<circle cx=\"12\" cy=\"12\" r=\"10\"/><line x1=\"9\" x2=\"15\" y1=\"15\" y2=\"9\"/>","rotate-ccw":"<path d=\"M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8\"/><path d=\"M3 3v5h5\"/>","table":"<path d=\"M12 3v18\"/><rect x=\"3\" y=\"3\" width=\"18\" height=\"18\" rx=\"2\"/><path d=\"M3 9h18\"/><path d=\"M3 15h18\"/>","mouse-pointer-click":"<path d=\"M14 4.1 12 6\"/><path d=\"m5.1 8-2.9-.8\"/><path d=\"m6 12-1.9 2\"/><path d=\"M7.2 2.2 8 5.1\"/><path d=\"M9.037 9.69a.498.498 0 0 1 .653-.653l11 4.5a.5.5 0 0 1-.074.949l-4.349 1.041a1 1 0 0 0-.74.739l-1.04 4.35a.5.5 0 0 1-.95.074z\"/>","sliders-horizontal":"<path d=\"M10 5H3\"/><path d=\"M12 19H3\"/><path d=\"M14 3v4\"/><path d=\"M16 17v4\"/><path d=\"M21 12h-9\"/><path d=\"M21 19h-5\"/><path d=\"M21 5h-7\"/><path d=\"M8 10v4\"/><path d=\"M8 12H3\"/>","waypoints":"<path d=\"m10.586 5.414-5.172 5.172\"/><path d=\"m18.586 13.414-5.172 5.172\"/><path d=\"M6 12h12\"/><circle cx=\"12\" cy=\"20\" r=\"2\"/><circle cx=\"12\" cy=\"4\" r=\"2\"/><circle cx=\"20\" cy=\"12\" r=\"2\"/><circle cx=\"4\" cy=\"12\" r=\"2\"/>","inbox":"<polyline points=\"22 12 16 12 14 15 10 15 8 12 2 12\"/><path d=\"M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z\"/>","mail":"<path d=\"m22 7-8.991 5.727a2 2 0 0 1-2.009 0L2 7\"/><rect x=\"2\" y=\"4\" width=\"20\" height=\"16\" rx=\"2\"/>","circle-user-round":"<path d=\"M17.925 20.056a6 6 0 0 0-11.851.001\"/><circle cx=\"12\" cy=\"11\" r=\"4\"/><circle cx=\"12\" cy=\"12\" r=\"10\"/>","link":"<path d=\"M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71\"/><path d=\"M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71\"/>","menu":"<path d=\"M4 5h16\"/><path d=\"M4 12h16\"/><path d=\"M4 19h16\"/>","shapes":"<path d=\"M8.3 10a.7.7 0 0 1-.626-1.079L11.4 3a.7.7 0 0 1 1.198-.043L16.3 8.9a.7.7 0 0 1-.572 1.1Z\"/><rect x=\"3\" y=\"14\" width=\"7\" height=\"7\" rx=\"1\"/><circle cx=\"17.5\" cy=\"17.5\" r=\"3.5\"/>","settings":"<path d=\"M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915\"/><circle cx=\"12\" cy=\"12\" r=\"3\"/>","shield-check":"<path d=\"M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z\"/><path d=\"m9 12 2 2 4-4\"/>","database":"<ellipse rx=\"9\" ry=\"3\" cx=\"12\" cy=\"5\"/><path d=\"M3 5V19A9 3 0 0 0 21 19V5\"/><path d=\"M3 12A9 3 0 0 0 21 12\"/>","layers":"<path d=\"M12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83z\"/><path d=\"M2 12a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 12\"/><path d=\"M2 17a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 17\"/>","chevrons-up-down":"<path d=\"m7 15 5 5 5-5\"/><path d=\"m7 9 5-5 5 5\"/>","circle-plus":"<circle cx=\"12\" cy=\"12\" r=\"10\"/><path d=\"M8 12h8\"/><path d=\"M12 8v8\"/>","more-horizontal":"<circle cx=\"12\" cy=\"12\" r=\"1\"/><circle cx=\"19\" cy=\"12\" r=\"1\"/><circle cx=\"5\" cy=\"12\" r=\"1\"/>","refresh-ccw":"<path d=\"M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8\"/><path d=\"M3 3v5h5\"/><path d=\"M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16\"/><path d=\"M16 16h5v5\"/>","sparkles":"<path d=\"M11.017 2.814a1 1 0 0 1 1.966 0l1.051 5.558a2 2 0 0 0 1.594 1.594l5.558 1.051a1 1 0 0 1 0 1.966l-5.558 1.051a2 2 0 0 0-1.594 1.594l-1.051 5.558a1 1 0 0 1-1.966 0l-1.051-5.558a2 2 0 0 0-1.594-1.594l-5.558-1.051a1 1 0 0 1 0-1.966l5.558-1.051a2 2 0 0 0 1.594-1.594z\"/><path d=\"M20 2v4\"/><path d=\"M22 4h-4\"/><circle cx=\"4\" cy=\"20\" r=\"2\"/>","ticket":"<path d=\"M2 9a3 3 0 0 1 0 6v2a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-2a3 3 0 0 1 0-6V7a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2Z\"/><path d=\"M13 5v2\"/><path d=\"M13 17v2\"/><path d=\"M13 11v2\"/>","sun":"<circle cx=\"12\" cy=\"12\" r=\"4\"/><path d=\"M12 2v2\"/><path d=\"M12 20v2\"/><path d=\"m4.93 4.93 1.41 1.41\"/><path d=\"m17.66 17.66 1.41 1.41\"/><path d=\"M2 12h2\"/><path d=\"M20 12h2\"/><path d=\"m6.34 17.66-1.41 1.41\"/><path d=\"m19.07 4.93-1.41 1.41\"/>","cloud":"<path d=\"M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z\"/>","check-check":"<path d=\"M18 6 7 17l-5-5\"/><path d=\"m22 10-7.5 7.5L13 16\"/>","circle-dot":"<circle cx=\"12\" cy=\"12\" r=\"1\"/><circle cx=\"12\" cy=\"12\" r=\"10\"/>","circle":"<circle cx=\"12\" cy=\"12\" r=\"10\"/>","pause":"<rect x=\"14\" y=\"3\" width=\"5\" height=\"18\" rx=\"1\"/><rect x=\"5\" y=\"3\" width=\"5\" height=\"18\" rx=\"1\"/>","square-pen":"<path d=\"M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7\"/><path d=\"M18.375 2.625a1 1 0 0 1 3 3l-9.013 9.014a2 2 0 0 1-.853.505l-2.873.84a.5.5 0 0 1-.62-.62l.84-2.873a2 2 0 0 1 .506-.852z\"/>","notebook-pen":"<path d=\"M13.4 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7.4\"/><path d=\"M2 6h4\"/><path d=\"M2 10h4\"/><path d=\"M2 14h4\"/><path d=\"M2 18h4\"/><path d=\"M21.378 5.626a1 1 0 1 0-3.004-3.004l-5.01 5.012a2 2 0 0 0-.506.854l-.837 2.87a.5.5 0 0 0 .62.62l2.87-.837a2 2 0 0 0 .854-.506z\"/>","globe-lock":"<path d=\"M15.686 15A14.5 14.5 0 0 1 12 22a14.5 14.5 0 0 1 0-20 10 10 0 1 0 9.542 13\"/><path d=\"M2 12h8.5\"/><path d=\"M20 6V4a2 2 0 1 0-4 0v2\"/><rect x=\"14\" y=\"6\" width=\"8\" height=\"5\" rx=\"1\"/>","circle-arrow-out-up-right":"<path d=\"M22 12A10 10 0 1 1 12 2\"/><path d=\"M22 2 12 12\"/><path d=\"M16 2h6v6\"/>"};
+  function svg(name, size) {
+    var b = P[name] || P["circle-dashed"] || '<circle cx="12" cy="12" r="10"/>';
+    return '<svg viewBox="0 0 24 24" width="' + (size || 16) + '" height="' + (size || 16) + '" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + b + '</svg>';
+  }
+  window.HiveIcons = { map: P, svg: svg };
+  window.injectIcons = function (root) {
+    (root || document).querySelectorAll("[data-icon]").forEach(function (el) {
+      var name = el.getAttribute("data-icon");
+      var size = Number(el.getAttribute("data-icon-size") || 0) || undefined;
+      el.innerHTML = svg(name, size);
+    });
+  };
+})();
+(function () {
+  var app = document.querySelector(".app");
+  var buttons = Array.prototype.slice.call(document.querySelectorAll("[data-state-btn]"));
+  function show(name) {
+    buttons.forEach(function (b) { b.setAttribute("aria-pressed", String(b.getAttribute("data-state-btn") === name)); });
+    document.querySelectorAll("[data-variant]").forEach(function (el) {
+      el.hidden = el.getAttribute("data-variant") !== name;
+    });
+    var main = document.getElementById("main");
+    if (main && main.scrollTo) main.scrollTo(0, 0);
+    window.scrollTo(0, 0);
+    if (typeof window.resetDialogs === "function") window.resetDialogs();
+  }
+  buttons.forEach(function (b) { b.addEventListener("click", function () { show(b.getAttribute("data-state-btn")); }); });
+  show("success");
+  
+})();
+window.openDialog = function (id) { var d = document.getElementById(id); if (d && d.showModal) d.showModal(); };
+  window.closeDialog = function (id) { var d = document.getElementById(id); if (d && d.close) d.close(); };
+  window.resetDialogs = function () { document.querySelectorAll("dialog[open]").forEach(function (d) { d.close(); }); };
+  document.querySelectorAll("dialog").forEach(function (d) {
+    d.addEventListener("click", function (e) { if (e.target === d) d.close(); });
+  });
+window.showToast = function (id, title, desc, kind) {
+    var t = document.getElementById(id); if (!t) return;
+    t.className = "toast " + (kind === "err" ? "err" : "ok");
+    t.querySelector(".toast-title").textContent = title;
+    t.querySelector(".toast-desc").textContent = desc || "";
+    t.querySelector(".toast-desc").hidden = !desc;
+    t.querySelector(".toast-ic").innerHTML = HiveIcons.svg(kind === "err" ? "circle-alert" : "circle-check", 16);
+    t.hidden = false;
+    clearTimeout(t.__timer);
+    t.__timer = setTimeout(function () { t.hidden = true; }, 6000);
+  };
+(function () {
+  injectIcons();
+  // domain selection
+  var rows = Array.prototype.slice.call(document.querySelectorAll(".domain-row"));
+  function selectDomain(name) {
+    rows.forEach(function (r) { r.setAttribute("aria-current", String(r.getAttribute("data-domain") === name)); });
+    document.querySelectorAll("[data-records-wrap]").forEach(function (w) { w.hidden = w.getAttribute("data-records-wrap") !== name; });
+    document.querySelectorAll("#record-dialog-domain, #record-edit-domain").forEach(function (el) { el.textContent = name; });
+    var main = document.getElementById("main");
+    if (main && main.scrollTo) main.scrollTo(0, 0);
+  }
+  rows.forEach(function (r) { r.addEventListener("click", function () { selectDomain(r.getAttribute("data-domain")); }); });
+
+  // domain search
+  var domainSearch = document.getElementById("domain-search");
+  domainSearch.addEventListener("input", function () {
+    var q = domainSearch.value.trim().toLowerCase();
+    var shown = 0;
+    rows.forEach(function (r) { var ok = r.getAttribute("data-domain").toLowerCase().indexOf(q) >= 0; r.hidden = !ok; if (ok) shown++; });
+    document.getElementById("domain-count").textContent = (shown ? "1–" + shown : "0") + " / " + rows.length;
+  });
+
+  // record filters
+  var activeType = "all";
+  function filterRecords() {
+    var q = (document.getElementById("record-search") && document.getElementById("record-search").value || "").trim().toLowerCase();
+    var nodes = Array.prototype.slice.call(document.querySelectorAll("#record-tbody tr, #record-cards .m-card"));
+    var shown = 0;
+    nodes.forEach(function (n) {
+      var okType = activeType === "all" || n.getAttribute("data-type") === activeType;
+      var hay = (n.getAttribute("data-rr") + " " + n.getAttribute("data-value")).toLowerCase();
+      var ok = okType && hay.indexOf(q) >= 0;
+      n.hidden = !ok;
+      if (ok) shown++;
+    });
+    var empty = document.getElementById("record-no-result");
+    // count unique records shown (rows + cards are duplicated across viewports)
+    var visibleRows = Array.prototype.slice.call(document.querySelectorAll("#record-tbody tr")).filter(function (n) { return !n.hidden; }).length;
+    if (empty) empty.hidden = visibleRows > 0;
+    var countEl = document.getElementById("record-count");
+    if (countEl) countEl.textContent = "共 " + visibleRows + " 条 · 线路 默认";
+  }
+  document.querySelectorAll("[data-type-filter]").forEach(function (c) {
+    c.addEventListener("click", function () {
+      activeType = c.getAttribute("data-type-filter");
+      document.querySelectorAll("[data-type-filter]").forEach(function (x) { x.setAttribute("aria-pressed", String(x === c)); });
+      filterRecords();
+    });
+  });
+  var recordSearch = document.getElementById("record-search");
+  if (recordSearch) recordSearch.addEventListener("input", filterRecords);
+  document.querySelectorAll("[data-clear-filters]").forEach(function (b) {
+    b.addEventListener("click", function () {
+      if (recordSearch) recordSearch.value = "";
+      activeType = "all";
+      document.querySelectorAll("[data-type-filter]").forEach(function (x) { x.setAttribute("aria-pressed", String(x.getAttribute("data-type-filter") === "all")); });
+      filterRecords();
+    });
+  });
+
+  // dialogs
+  document.querySelectorAll("[data-open-dialog]").forEach(function (b) {
+    b.addEventListener("click", function () {
+      var id = b.getAttribute("data-open-dialog");
+      if (id === "record-create") {
+        document.getElementById("rec-rr").value = ""; document.getElementById("rec-value").value = "";
+        document.getElementById("rec-rr-err").hidden = true; document.getElementById("rec-value-err").hidden = true;
+        document.getElementById("rec-type").value = "A"; document.getElementById("rec-priority-field").hidden = true;
+      }
+      openDialog(id);
+    });
+  });
+  document.getElementById("rec-type").addEventListener("change", function () {
+    document.getElementById("rec-priority-field").hidden = this.value !== "MX";
+  });
+  document.getElementById("record-create-submit").addEventListener("click", function () {
+    var rr = document.getElementById("rec-rr").value.trim();
+    var val = document.getElementById("rec-value").value.trim();
+    document.getElementById("rec-rr-err").hidden = !!rr;
+    document.getElementById("rec-value-err").hidden = !!val;
+    if (!rr || !val) { (rr ? document.getElementById("rec-value") : document.getElementById("rec-rr")).focus(); return; }
+    closeDialog("record-create");
+    showToast("toast", "已创建解析记录", rr + " · " + document.getElementById("rec-type").value + " · " + val, "ok");
+  });
+  document.querySelectorAll("[data-edit-record]").forEach(function (b) {
+    b.addEventListener("click", function () { openDialog("record-edit"); });
+  });
+  var deleteTarget = null;
+  function askDelete(kind, title, desc) {
+    deleteTarget = kind;
+    document.getElementById("confirm-title").textContent = title;
+    document.getElementById("confirm-desc").textContent = desc;
+    document.getElementById("confirm-ok").textContent = kind === "channel" ? "删除通道" : "删除记录";
+    openDialog("confirm-delete");
+  }
+  document.querySelectorAll("[data-del-record]").forEach(function (b) {
+    b.addEventListener("click", function () {
+      var card = b.closest("tr") || b.closest(".m-card");
+      var rr = card ? card.getAttribute("data-rr") : "";
+      var type = card ? card.getAttribute("data-type") : "";
+      var value = card ? card.getAttribute("data-value") : "";
+      askDelete("record", "删除解析记录？", "将删除 " + rr + " 的 " + (type || "") + " 记录（" + value + "），解析将立即停止。");
+    });
+  });
+  document.getElementById("record-delete-link").addEventListener("click", function () {
+    closeDialog("record-edit");
+    askDelete("record", "删除解析记录？", "将删除 www 的 CNAME 记录（hive.example.cn），解析将立即停止。");
+  });
+  document.getElementById("channel-delete-link").addEventListener("click", function () {
+    closeDialog("channel-edit");
+    askDelete("channel", "删除域名通道？", "将删除通道「域名主力」。仍有服务绑定该阿里云 RAM 账户不影响此通道删除。");
+  });
+  document.getElementById("confirm-ok").addEventListener("click", function () {
+    closeDialog("confirm-delete");
+    showToast("toast", deleteTarget === "channel" ? "已删除通道" : "已删除解析记录", "变更已写入审计日志", "ok");
+  });
+  document.querySelectorAll("[data-save-channel]").forEach(function (b) {
+    b.addEventListener("click", function () { document.querySelectorAll("dialog[open]").forEach(function (d) { d.close(); }); showToast("toast", "已保存域名通道", "变更已写入审计日志", "ok"); });
+  });
+  document.querySelectorAll("[data-save-record]").forEach(function (b) {
+    b.addEventListener("click", function () { document.querySelectorAll("dialog[open]").forEach(function (d) { d.close(); }); showToast("toast", "已保存解析记录", "生效时间取决于 TTL", "ok"); });
+  });
+  document.querySelectorAll("[data-test-channel]").forEach(function (b) {
+    b.addEventListener("click", function () {
+      b.disabled = true; var old = b.innerHTML; b.innerHTML = HiveIcons.svg("loader", 13) + "测试中…";
+      setTimeout(function () { b.disabled = false; b.innerHTML = old; showToast("toast", "通道正常", "aliyun-dns · 168 ms", "ok"); }, 600);
+    });
+  });
+})();
+</script>
+</body>
+</html>
