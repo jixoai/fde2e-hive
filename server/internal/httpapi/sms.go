@@ -1983,8 +1983,26 @@ type smsMessageIDInput struct {
 	ID string `path:"id" doc:"短信记录 id"`
 }
 
+func (a *api) smsMessageLoadSyncable(ctx context.Context, id string) (smsAccess, sms.Message, *apierr.Error) {
+	acc, apiErr := a.smsAccessFor(ctx, smsScopeSend)
+	if apiErr != nil {
+		return acc, sms.Message{}, apiErr
+	}
+	if !magpieUUIDPattern.MatchString(id) {
+		return acc, sms.Message{}, apierr.New(http.StatusNotFound, apierr.CodeNotFound, "短信记录不存在")
+	}
+	message, err := a.sms.GetMessage(ctx, id)
+	if err != nil {
+		return acc, sms.Message{}, smsMapError(a, "get message", err)
+	}
+	if !acc.canSendGroup(message.GroupID) {
+		return acc, sms.Message{}, smsForbidden("同步该短信记录需要分组 operator/manager 或 sms:send 能力", "当前账号没有发送权限")
+	}
+	return acc, message, nil
+}
+
 func (a *api) smsMessageSync(ctx context.Context, in *smsMessageIDInput) (*smsMessageSyncOutput, error) {
-	acc, message, apiErr := a.smsMessageLoadReadable(ctx, in.ID)
+	acc, message, apiErr := a.smsMessageLoadSyncable(ctx, in.ID)
 	if apiErr != nil {
 		return nil, apiErr
 	}

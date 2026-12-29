@@ -428,6 +428,7 @@ func TestSMSTemplateEditResetsDraftAndDeletesCascade(t *testing.T) {
 
 func TestSMSUnauthenticatedAndTokenScope(t *testing.T) {
 	pool := requireDatabase(t)
+	fake := newFakeAliyunSMS(t)
 	smsEnv(t, pool)
 	anon := newTestEnv(t, pool, nil)
 	if res := anon.do(t, http.MethodGet, "/api/sms/groups", "", nil); res.status != http.StatusUnauthorized {
@@ -455,5 +456,38 @@ func TestSMSUnauthenticatedAndTokenScope(t *testing.T) {
 		mustJSON(t, map[string]any{"slug": "no" + suffix, "name": "nope"}), secret); res.status != http.StatusForbidden {
 		t.Fatalf("sms:read token create group status = %d, want 403 (body %s)", res.status, res.body)
 	}
-	_ = groupID
+
+	// Status sync calls the upstream provider and mutates message/usage state, so
+	// a sms:read token must be refused (needs sms:send + operator/manager role).
+	channel := objectField(t, assertStatus(t, adminEnv.do(t, http.MethodPost,
+		"/api/sms/groups/"+groupID+"/channels", mustJSON(t, map[string]any{
+			"name": "读取令牌通道", "provider": "aliyun", "status": "active",
+			"config":          map[string]any{"endpoint": fake.server.URL},
+			"accessKeyId":     "AKID-TOKEN-1234567890",
+			"accessKeySecret": "SECRET-TOKEN-XYZ",
+		}), nil), http.StatusCreated), "channel")
+	channelID := stringField(t, channel, "id")
+	assertStatus(t, adminEnv.do(t, http.MethodPost, "/api/sms/groups/"+groupID+"/signatures",
+		mustJSON(t, map[string]any{"name": "Hive"}), nil), http.StatusCreated)
+	sigList := arrayField(t, assertStatus(t, adminEnv.do(t, http.MethodGet, "/api/sms/groups/"+groupID+"/signatures", "", nil), http.StatusOK), "items")
+	sigID := stringField(t, sigList[0].(map[string]any), "id")
+	assertStatus(t, adminEnv.do(t, http.MethodPut, "/api/sms/signatures/"+sigID,
+		mustJSON(t, map[string]any{"status": "approved"}), nil), http.StatusOK)
+	tpl := objectField(t, assertStatus(t, adminEnv.do(t, http.MethodPost, "/api/sms/groups/"+groupID+"/templates",
+		mustJSON(t, map[string]any{"name": "令牌模板", "category": "otp", "content": "【Hive】您的验证码是{{code}}，5分钟内有效。"}), nil), http.StatusCreated), "template")
+	tplID := stringField(t, tpl, "id")
+	assertStatus(t, adminEnv.do(t, http.MethodPost, "/api/sms/templates/"+tplID+"/approve",
+		mustJSON(t, map[string]any{"providerRefs": map[string]any{
+			"aliyun": map[string]any{"templateCode": "SMS_TOK"},
+		}}), nil), http.StatusOK)
+	msg := objectField(t, assertStatus(t, adminEnv.do(t, http.MethodPost, "/api/sms/send",
+		mustJSON(t, map[string]any{
+			"groupId": groupID, "templateId": tplID, "to": "13500135000",
+			"params": map[string]string{"code": "333333"},
+		}), nil), http.StatusOK), "message")
+	msgID := stringField(t, msg, "id")
+	_ = channelID
+	if res := doBearer(t, adminEnv, http.MethodPost, "/api/sms/messages/"+msgID+"/sync", "", secret); res.status != http.StatusForbidden {
+		t.Fatalf("sms:read token sync status = %d, want 403 (body %s)", res.status, res.body)
+	}
 }
