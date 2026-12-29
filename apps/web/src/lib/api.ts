@@ -355,6 +355,73 @@ export type MagpieGrantResult = {
   failed: Array<{ accountId: string; username: string; error: string }>;
 };
 
+// —— 积分管理（/apps/points，管理员；契约 trade-points-p2p §4）——
+// 金额一律整数分（balanceCents / amountCents / *Cents）；显示名「积分」，不展示私钥/交易密码/密文。
+export type PointsAccount = {
+  accountId: string;
+  username: string;
+  displayName: string;
+  role: string;
+  status: string;
+  groupKey: string;
+  groupName: string;
+  balanceCents: number;
+  keyRegistered: boolean;
+  keyFingerprint: string | null;
+  transferredInCents: number;
+  transferredOutCents: number;
+  transactionCount: number;
+  updatedAt: string;
+};
+
+export type PointsAccountsPage = {
+  items: PointsAccount[];
+  total: number;
+  page: number;
+  pageSize: number;
+};
+
+export type PointsTransactionKind = "transfer" | "payment";
+
+export type PointsTransactionStatus = "pending" | "completed" | "cancelled" | "expired";
+
+export type PointsTransaction = {
+  id: string;
+  kind: PointsTransactionKind;
+  status: PointsTransactionStatus;
+  fromAccountId: string;
+  fromUsername: string;
+  fromDisplayName: string;
+  toAccountId: string;
+  toUsername: string;
+  toDisplayName: string;
+  amountCents: number;
+  memo: string;
+  refOrderId?: string;
+  createdAt: string;
+  completedAt?: string;
+  cancelledAt?: string;
+};
+
+export type PointsTransactionsPage = {
+  items: PointsTransaction[];
+  total: number;
+  page: number;
+  pageSize: number;
+};
+
+export type PointsStats = {
+  accountsTotal: number;
+  accountsBound: number;
+  totalPointsCents: number;
+  transferredInCents: number;
+  transferredOutCents: number;
+  transactionsTotal: number;
+  pendingIntents: number;
+  ordersPaid: number;
+  ordersDelivered: number;
+};
+
 export type CreateAccountResponse = {
   account: Account;
   initialPassword: string;
@@ -1578,6 +1645,35 @@ export const api = {
       method: "POST",
       body: JSON.stringify(input),
     }),
+
+  // —— 积分管理（/apps/points，管理员）——
+  pointsAccounts: (params: { q?: string; page?: number; pageSize?: number }) => {
+    const query = new URLSearchParams();
+    if (params.q) query.set("q", params.q);
+    query.set("page", String(params.page ?? 1));
+    query.set("pageSize", String(params.pageSize ?? 20));
+    return apiFetch<PointsAccountsPage>(`/api/apps/points/accounts?${query.toString()}`);
+  },
+
+  pointsTransactions: (params: {
+    type?: PointsTransactionKind;
+    status?: PointsTransactionStatus;
+    q?: string;
+    page?: number;
+    pageSize?: number;
+  }) => {
+    const query = new URLSearchParams();
+    if (params.type) query.set("type", params.type);
+    if (params.status) query.set("status", params.status);
+    if (params.q) query.set("q", params.q);
+    query.set("page", String(params.page ?? 1));
+    query.set("pageSize", String(params.pageSize ?? 20));
+    return apiFetch<PointsTransactionsPage>(
+      `/api/apps/points/transactions?${query.toString()}`,
+    );
+  },
+
+  pointsStats: () => apiFetch<PointsStats>("/api/apps/points/stats"),
 
   // —— 工作邮箱 ——
 

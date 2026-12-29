@@ -55,6 +55,8 @@ describe("应用路由路径契约", () => {
 
     expect(paths).toContain("apps/bugsink/*");
     expect(paths).toContain("apps/skills/*");
+    expect(paths).toContain("apps/magpie/*");
+    expect(paths).toContain("apps/points/*");
   });
 });
 

@@ -33,6 +33,7 @@ describe("visibleNavGroups：能力可见性", () => {
       "阿里云 RAM",
       "Chat 应用",
       "Magpie 服务",
+      "积分管理",
     ]);
     expect(itemTitles(groups, "业务")).toEqual(["联系线索"]);
   });
@@ -113,6 +114,26 @@ describe("ROUTE_META：应用路由的标题与分组", () => {
     expect(ROUTE_META["/apps/token-api"]).toEqual({ title: "Token API", group: "应用" });
     expect(ROUTE_META["/sms"]).toEqual({ title: "短信服务", group: "应用" });
     expect(ROUTE_META["/aliyun-ram"]).toEqual({ title: "阿里云 RAM", group: "应用" });
+  });
+
+  it("积分管理落在「应用」组且仅管理员可见，Magpie 关键词同步为积分", () => {
+    const adminGroups = visibleNavGroups({ isAdmin: true, isSub: false });
+    const points = adminGroups
+      .find((group) => group.label === "应用")
+      ?.items.find((item) => item.url === "/apps/points");
+    expect(points?.title).toBe("积分管理");
+    expect(points?.admin).toBe(true);
+    expect(points?.keywords).toContain("积分");
+    const magpie = adminGroups
+      .find((group) => group.label === "应用")
+      ?.items.find((item) => item.url === "/apps/magpie");
+    expect(magpie?.keywords).toContain("积分");
+    expect(magpie?.keywords).not.toContain("余额");
+    expect(ROUTE_META["/apps/points"]).toEqual({ title: "积分管理", group: "应用" });
+    expect(matchNavItem("/apps/points")?.title).toBe("积分管理");
+
+    const userGroups = visibleNavGroups({ isAdmin: false, isSub: false, can: () => true });
+    expect(itemTitles(userGroups, "应用")).not.toContain("积分管理");
   });
 
   it("/contact 落在「业务」组，面包屑与命令面板同源", () => {

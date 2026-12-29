@@ -119,6 +119,11 @@ const SmsPage = lazy(() =>
 const AliyunRamPage = lazy(() =>
   import("@/routes/aliyun-ram-page").then((module) => ({ default: module.AliyunRamPage })),
 );
+const PointsManagePage = lazy(() =>
+  import("@/routes/apps/points-manage-page").then((module) => ({
+    default: module.PointsManagePage,
+  })),
+);
 
 function SuspensePage({ children }: { children: React.ReactNode }) {
   return <Suspense fallback={<FullPageLoading chrome={false} />}>{children}</Suspense>;
@@ -180,6 +185,16 @@ export const router = createBrowserRouter([
           <AdminOnly>
             <SuspensePage>
               <MagpieManagePage />
+            </SuspensePage>
+          </AdminOnly>
+        ),
+      },
+      {
+        path: "apps/points/*",
+        element: (
+          <AdminOnly>
+            <SuspensePage>
+              <PointsManagePage />
             </SuspensePage>
           </AdminOnly>
         ),
