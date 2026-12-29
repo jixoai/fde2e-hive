@@ -182,23 +182,28 @@ describe("PointsManagePage", () => {
     await waitFor(() => expect(fetchMock).toHaveBeenCalled());
   });
 
-  it("统计与账户表渲染：积分金额按分转美元，未注册公钥显示未设置", async () => {
+  it("统计与账户表渲染：金额以整数积分展示，未注册公钥显示未设置", async () => {
     mountApi();
     renderPage();
 
     expect(await screen.findByText("积分管理")).toBeInTheDocument();
     expect(await screen.findByText("账户数")).toBeInTheDocument();
     expect(screen.getByText("已绑定")).toBeInTheDocument();
-    expect(screen.getByText("$123.45")).toBeInTheDocument();
-    expect(screen.getByText("$200.00")).toBeInTheDocument();
-    expect(screen.getByText("$76.55")).toBeInTheDocument();
+    expect(screen.getByText("12,345 积分")).toBeInTheDocument();
+    expect(screen.getAllByText("20,000 积分").length).toBeGreaterThan(0);
+    expect(screen.getByText("7,655 积分")).toBeInTheDocument();
     expect(screen.getAllByText("交易数").length).toBeGreaterThan(0);
 
     expect(await screen.findByText("alice")).toBeInTheDocument();
     expect(screen.getByText("普通组")).toBeInTheDocument();
     expect(screen.getByText("fp-alice-1234567890")).toBeInTheDocument();
     expect(screen.getByText("未设置")).toBeInTheDocument();
-    expect(screen.getByText("$100.50")).toBeInTheDocument();
+    expect(screen.getByText("10,050 积分")).toBeInTheDocument();
+    expect(screen.getByText("9,950 积分")).toBeInTheDocument();
+
+    const bodyText = document.body.textContent ?? "";
+    expect(bodyText).not.toContain("$");
+    expect(bodyText).not.toContain("USD");
   });
 
   it("账户搜索：输入经防抖后带 q 请求 accounts", async () => {
@@ -226,6 +231,10 @@ describe("PointsManagePage", () => {
     fireEvent.click(screen.getByRole("tab", { name: "交易记录" }));
     expect(await screen.findByText("alice → bob")).toBeInTheDocument();
     expect(screen.getByText("order-9")).toBeInTheDocument();
+    expect(screen.getByText("500 积分")).toBeInTheDocument();
+    expect(screen.getByText("1,200 积分")).toBeInTheDocument();
+    expect(document.body.textContent ?? "").not.toContain("$");
+    expect(document.body.textContent ?? "").not.toContain("USD");
 
     const typeTrigger = screen.getByLabelText("按交易类型筛选");
     fireEvent.pointerDown(typeTrigger, { button: 0, ctrlKey: false });

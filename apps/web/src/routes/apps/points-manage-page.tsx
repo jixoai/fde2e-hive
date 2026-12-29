@@ -1,7 +1,7 @@
 // FDE2E Hive web —— 积分管理 /apps/points（管理员；契约 trade-points-p2p §4）
 //
 // 三块：统计卡（账户数/已绑定/积分总量/累计转入/累计转出/交易数）、账户积分表（搜索/分页）、
-// 交易记录表（类型/状态筛选/搜索/分页）。金额字段均为整数分，按 USD 展示（文案称「积分」）。
+// 交易记录表（类型/状态筛选/搜索/分页）。金额字段均为整数分，按整数积分展示（千分位 +「积分」）。
 // 五态：加载骨架 / 空态 / 错误（可重试）/ 无权限（403）/ 成功；只展示契约列出的公开摘要字段，
 // 不显示私钥、交易密码或密文内容。
 import type * as React from "react";
@@ -70,7 +70,7 @@ import {
 
 const PAGE_TITLE = "积分管理";
 const PAGE_DESC =
-  "查看全站账户积分、公钥绑定状态与交易记录（转账 / 支付），核对累计转入转出与统计；金额按 USD 展示。";
+  "查看全站账户积分、公钥绑定状态与交易记录（转账 / 支付），核对累计转入转出与统计；金额以整数积分展示。";
 
 type TypeFilter = "all" | PointsTransactionKind;
 type StatusFilter = "all" | PointsTransactionStatus;
@@ -89,12 +89,8 @@ const STATUS_OPTIONS: Array<{ value: StatusFilter; label: string }> = [
   { value: "expired", label: "已过期" },
 ];
 
-function centsToDollars(cents: number): string {
-  return (cents / 100).toFixed(2);
-}
-
-function formatCents(cents: number): string {
-  return `$${centsToDollars(cents)}`;
+function formatPoints(cents: number): string {
+  return `${Math.trunc(cents).toLocaleString("zh-CN")} 积分`;
 }
 
 function transactionKindLabel(kind: PointsTransactionKind): string {
@@ -165,9 +161,9 @@ function StatsCards({ stats }: { stats: PointsStats }) {
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
         <StatCard label="账户数" value={stats.accountsTotal} />
         <StatCard label="已绑定" value={stats.accountsBound} detail={`未绑定 ${unbound}`} />
-        <StatCard label="积分总量" value={formatCents(stats.totalPointsCents)} detail="USD" />
-        <StatCard label="累计转入" value={formatCents(stats.transferredInCents)} />
-        <StatCard label="累计转出" value={formatCents(stats.transferredOutCents)} />
+        <StatCard label="积分总量" value={formatPoints(stats.totalPointsCents)} />
+        <StatCard label="累计转入" value={formatPoints(stats.transferredInCents)} />
+        <StatCard label="累计转出" value={formatPoints(stats.transferredOutCents)} />
         <StatCard
           label="交易数"
           value={stats.transactionsTotal}
@@ -340,16 +336,16 @@ function AccountsPanel() {
                         </Badge>
                       </TableCell>
                       <TableCell className="text-right tabular-nums">
-                        {formatCents(account.balanceCents)}
+                        {formatPoints(account.balanceCents)}
                       </TableCell>
                       <TableCell>
                         <AccountFingerprint account={account} />
                       </TableCell>
                       <TableCell className="text-right tabular-nums">
-                        {formatCents(account.transferredInCents)}
+                        {formatPoints(account.transferredInCents)}
                       </TableCell>
                       <TableCell className="text-right tabular-nums">
-                        {formatCents(account.transferredOutCents)}
+                        {formatPoints(account.transferredOutCents)}
                       </TableCell>
                       <TableCell className="text-right tabular-nums">
                         {account.transactionCount}
@@ -580,7 +576,7 @@ function TransactionsPanel() {
                         </div>
                       </TableCell>
                       <TableCell className="text-right tabular-nums">
-                        {formatCents(transaction.amountCents)}
+                        {formatPoints(transaction.amountCents)}
                       </TableCell>
                       <TableCell>
                         <StatusBadge
