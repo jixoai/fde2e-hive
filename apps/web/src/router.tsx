@@ -127,7 +127,6 @@ const PointsManagePage = lazy(() =>
 const DomainsPage = lazy(() =>
   import("@/routes/domains-page").then((module) => ({ default: module.DomainsPage })),
 );
-);
 
 function SuspensePage({ children }: { children: React.ReactNode }) {
   return <Suspense fallback={<FullPageLoading chrome={false} />}>{children}</Suspense>;
