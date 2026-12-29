@@ -22,7 +22,7 @@
 
 ### Requirement: 员工创建与邀请
 
-管理员 SHALL 可在 internal realm 创建人类员工与 AI 员工账号；创建 MUST 记录创建者、主体类型、初始凭证（一次性展示、首登强改密）并写审计。邀请注册 SHALL 仅用于 internal 员工邀请。`actor_kind` 作为法律/社会身份标记：human 员工 MUST 具备明确社会身份与联系方式字段，agent 员工默认无此类字段。
+管理员 SHALL 可在 internal realm 创建人类员工与 AI 员工账号；创建 MUST 记录创建者、主体类型、初始凭证（一次性展示、首登强改密）并写审计。邀请注册 SHALL 仅用于 internal 员工邀请，MUST NOT 提供公网自助注册。`actor_kind` 作为法律/社会身份标记：human 员工可填写社会身份与联系方式（可选、不做强制校验），agent 员工默认无此类字段。
 
 #### Scenario: 创建 AI 员工
 
@@ -32,7 +32,7 @@
 #### Scenario: 创建人类员工
 
 - **WHEN** 管理员创建人类员工
-- **THEN** 返回一次性初始密码、mustChangePassword=true，并保存社会身份/联系方式字段（可选脱敏展示）
+- **THEN** 返回一次性初始密码、mustChangePassword=true，可保存可空的社会身份/联系方式字段并脱敏展示
 
 ### Requirement: 统一凭证与身份约束
 

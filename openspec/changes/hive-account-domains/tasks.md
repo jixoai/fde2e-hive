@@ -5,6 +5,7 @@
 - [ ] 0.1 完成 proposal / design / tasks 与 specs 增量，并通过 `openspec validate hive-account-domains --strict`。
 - [ ] 0.2 独立子代理对抗审查（架构/安全/边界），P0/P1 清零后进入实现。
 - [ ] 0.3 产出「Host → 路由 → realm/能力」矩阵与「资源接口 → 必需 capability + 允许 realm」清单（见 design §3/§9）。
+- [ ] 0.4 Phase 2 交接对齐（以 origin/main 56f9641 为基线）：汇出 Phase 2 迁移/撤改清单——`loginType` 删除、`kind='user'` 转 realm=external、hive 登录/账号/WebAuthn 页面与 API 折叠到 accounts 域、OIDC/issuer 归 accounts、chat-web 客户端迁移、chat OIDC exchange 保留；`webauthn` spec 宿主改 accounts；`accounts`/`email-identity`/`oidc-provider`/`chat-app` 等基线规格按 phase2 新内容对齐。
 
 ## 1. 账号主体与 realm（迁移优先）
 
@@ -43,7 +44,8 @@
 
 ## 6. OIDC 与 CLI
 
-- [ ] 6.1 OIDC issuer 迁移到 `https://accounts.fde2e.com`：`oidc_clients` 增加 `realm_scope`（internal/external/both）并回填存量 client；按 realm_scope 授权约束与测试（外部 client 拒 internal、内部 client 拒 external）；`OIDC_ISSUER` 默认值切换；旧 issuer 失效/切换步骤与验收；对接文档更新。
+- [ ] 6.1 OIDC issuer 迁移到 `https://accounts.fde2e.com`：`oidc_clients` 增加 `realm_scope`（internal/external/both）并回填存量 client（含 `chat-web`）；按 realm_scope 授权约束与测试（外部 client 拒 internal、内部 client 拒 external）；`OIDC_ISSUER` 默认值切换；旧 issuer 失效/切换步骤与验收；对接文档更新。
+- [ ] 6.3 Phase 2 撤回/迁移落地：删除 `loginType` 与 `kind='user'` 依赖（接口/前端/CLI/admin login helper/tests）；hive 未登录访问 302 `accounts.fde2e.com/?redirectTo=…` 并实现一次性 code 回调换取 hive host-only 会话；WebAuthn RP 配置默认由 accounts issuer 派生（RPID/RPOrigins 指向 accounts）；`webauthn` spec 改为 accounts 宿主；保留 `/api/chat/auth/oidc/exchange` 并校验 accounts issuer 签发的 chat-web token。
 - [ ] 6.2 CLI 账号命令收敛到 `hive accounts …`（grants/templates/apps/customers/orgs 子模块）并记录逐条旧→新迁移表：
   - `hive accounts capabilities <id>` → `hive accounts grants get <id>`；`hive accounts grant` / `revoke-capability` / `set-capabilities` → `hive accounts grants grant|revoke|set`
   - `hive subaccounts list|create` → `hive accounts orgs members list|create`（`/api/accounts/sub` 收敛）
