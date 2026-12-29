@@ -292,6 +292,32 @@ check_email HIVE_ADMIN_EMAIL
 check_from_address MAIL_SYSTEM_FROM
 check_https_url BETTER_AUTH_URL
 check_https_url MAIL_WEBMAIL_URL
+# 双域与统一登录中心（change hive-account-domains）：ACCOUNTS_ORIGIN 默认
+# https://accounts.fde2e.com；HIVE_ORIGIN 默认 https://hive.fde2e.com；两者出现时
+# 必须是同源 scheme+host（无路径/查询）。OIDC_ISSUER 默认已切 accounts，但必须是
+# 绝对 https URL；缺省键由 compose/config 默认值兜底。
+check_https_url ACCOUNTS_ORIGIN
+check_https_url HIVE_ORIGIN
+check_https_url OIDC_ISSUER
+ACCOUNTS_ORIGIN_VALUE=$(read_env_value ACCOUNTS_ORIGIN || true)
+HIVE_ORIGIN_VALUE=$(read_env_value HIVE_ORIGIN || true)
+[ -n "${ACCOUNTS_ORIGIN_VALUE:-}" ] || ACCOUNTS_ORIGIN_VALUE=https://accounts.fde2e.com
+[ -n "${HIVE_ORIGIN_VALUE:-}" ] || HIVE_ORIGIN_VALUE=https://hive.fde2e.com
+ACCOUNTS_ORIGIN_VALUE=${ACCOUNTS_ORIGIN_VALUE%/}
+HIVE_ORIGIN_VALUE=${HIVE_ORIGIN_VALUE%/}
+OIDC_ISSUER_VALUE=$(read_env_value OIDC_ISSUER || true)
+[ -n "${OIDC_ISSUER_VALUE:-}" ] || OIDC_ISSUER_VALUE=https://accounts.fde2e.com
+OIDC_ISSUER_VALUE=${OIDC_ISSUER_VALUE%/}
+if [ "$OIDC_ISSUER_VALUE" != "$ACCOUNTS_ORIGIN_VALUE" ]; then
+  fail "OIDC_ISSUER" "must equal ACCOUNTS_ORIGIN (${ACCOUNTS_ORIGIN_VALUE}) after accounts migration"
+fi
+if printf '%s' "$ACCOUNTS_ORIGIN_VALUE" | grep -qE '://[^/]+/.+|://[^/]+@'; then
+  fail "ACCOUNTS_ORIGIN" "must be an origin without path/userinfo"
+fi
+if printf '%s' "$HIVE_ORIGIN_VALUE" | grep -qE '://[^/]+/.+|://[^/]+@'; then
+  fail "HIVE_ORIGIN" "must be an origin without path/userinfo"
+fi
+unset ACCOUNTS_ORIGIN_VALUE HIVE_ORIGIN_VALUE OIDC_ISSUER_VALUE
 check_optional_url BUGSINK_URL
 check_optional_url SKILLS_PUBLIC_URL
 check_optional_url SKILLS_ADMIN_URL
@@ -339,9 +365,15 @@ while IFS= read -r key; do
   ok_line "$key" "$(display_value "$key" "$value")"
 done < <(awk -F= '/^[[:space:]]*[A-Za-z_][A-Za-z0-9_]*=/{gsub(/^[[:space:]]+/,"",$1); print $1}' "$ENV_FILE" | sort -u)
 
-LOGIN_ORIGIN=${HIVE_LOGIN_URL:-$(read_env_value BETTER_AUTH_URL || true)}
-[ -n "${LOGIN_ORIGIN:-}" ] || LOGIN_ORIGIN=https://hive.fde2e.com
+# 登录 URL 指向 accounts 统一登录中心（不再输出 hive 域 /login 密码直登页；
+# hive 页面未登录会 302 到 accounts?redirectTo=<hive URL>）。
+LOGIN_ORIGIN=${HIVE_LOGIN_URL:-$(read_env_value ACCOUNTS_ORIGIN || true)}
+[ -n "${LOGIN_ORIGIN:-}" ] || LOGIN_ORIGIN=$(read_env_value BETTER_AUTH_URL || true)
+[ -n "${LOGIN_ORIGIN:-}" ] || LOGIN_ORIGIN=https://accounts.fde2e.com
 LOGIN_ORIGIN=${LOGIN_ORIGIN%/}
+HIVE_ORIGIN_LOGIN=$(read_env_value HIVE_ORIGIN || true)
+[ -n "${HIVE_ORIGIN_LOGIN:-}" ] || HIVE_ORIGIN_LOGIN=https://hive.fde2e.com
+HIVE_ORIGIN_LOGIN=${HIVE_ORIGIN_LOGIN%/}
 LOGIN_USER=$(read_env_value HIVE_ADMIN_USERNAME || read_env_value ADMIN_USERNAME || true)
 if key_present HIVE_ADMIN_PASSWORD; then
   LOGIN_PW_KEY=HIVE_ADMIN_PASSWORD
@@ -351,9 +383,10 @@ else
   LOGIN_PW_KEY=HIVE_ADMIN_PASSWORD
 fi
 
+LOGIN_REDIRECT_TO=$(printf '%s/' "$HIVE_ORIGIN_LOGIN" | sed -e 's#%#%25#g' -e 's#/#%2F#g' -e 's#:#%3A#g')
 echo "-- summary --"
 echo "  keys=${TOTAL_KEYS} required=15 errors=${ERRORS}"
-echo "  login=${LOGIN_ORIGIN}/login username=${LOGIN_USER:-<unset>} password_key=${LOGIN_PW_KEY}"
+echo "  login=${LOGIN_ORIGIN}/login?redirectTo=${LOGIN_REDIRECT_TO} username=${LOGIN_USER:-<unset>} password_key=${LOGIN_PW_KEY}"
 if [ "$ERRORS" -ne 0 ]; then
   echo "hive-env-check: FAILED (${ERRORS} error(s)); fix the keys above" >&2
   exit 1

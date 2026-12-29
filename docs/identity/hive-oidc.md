@@ -1,13 +1,23 @@
 # Hive OIDC Provider 对接文档
 
 Hive 是标准 **OpenID Connect Provider**（OIDC Core 1.0 + OAuth 2.1 + PKCE），供 Echo 及第三方
-标准客户端一次性对接。issuer 固定：
+标准客户端一次性对接。issuer 固定在**统一登录中心 accounts.fde2e.com**（change
+`hive-account-domains`，Alpha 零兼容一次性切换）：
 
 ```
-https://hive.fde2e.com
+https://accounts.fde2e.com
 ```
 
 > 发布后 issuer 不可变。客户端应把 issuer 写进配置，不要在运行时推断。
+> 旧 issuer `https://hive.fde2e.com` 已一次性切换并移除（`/.well-known/*` 与 `/oauth/*`
+> 在 hive 域返回 410，不长期保留双 issuer）；旧 issuer 签发的 access/refresh/authorization
+> code 在迁移时一次性吊销。
+>> **Host 分流**：`accounts.fde2e.com` 承载 OIDC 协议端点、统一登录/注册/改密/找回/Passkey、
+> `/cli/authorize` 与 `POST /api/cli/token`（`/api/admin/*` 在该域 404）；
+> `hive.fde2e.com` 是内部管理端（未登录页面 302 到 accounts `?redirectTo=`，`/api/auth/me`、
+> `/api/auth/logout`、`/api/auth/password`、`/api/auth/sso/exchange`、`GET /api/oauth/consents`
+> 保留，登录/注册/找回/Passkey 登录端点 404）。两域会话 Cookie 均为 host-only，不设
+> `Domain=.fde2e.com`，管理会话经 accounts 登录后一次性 `sso_code` 换取。
 
 协议由 `github.com/zitadel/oidc/v3/pkg/op` 实现（库负责签名、授权码状态机、PKCE、refresh
 轮换、撤销/内省）；Hive 负责账号、会话、consent、审计与持久化。库选型理由见
@@ -17,15 +27,26 @@ https://hive.fde2e.com
 
 | 端点 | URL |
 |---|---|
-| Discovery | `https://hive.fde2e.com/.well-known/openid-configuration` |
-| JWKS | `https://hive.fde2e.com/.well-known/jwks.json` |
-| Authorization | `https://hive.fde2e.com/oauth/authorize` |
-| Token | `https://hive.fde2e.com/oauth/token` |
-| Userinfo | `https://hive.fde2e.com/oauth/userinfo` |
-| Revocation | `https://hive.fde2e.com/oauth/revoke` |
-| Introspection | `https://hive.fde2e.com/oauth/introspect` |
-| RP-Initiated Logout | `https://hive.fde2e.com/oauth/logout` |
-| Consent 页面 | `https://hive.fde2e.com/oauth/authorize/consent`（浏览器 SPA 路由） |
+| Discovery | `https://accounts.fde2e.com/.well-known/openid-configuration` |
+| JWKS | `https://accounts.fde2e.com/.well-known/jwks.json` |
+| Authorization | `https://accounts.fde2e.com/oauth/authorize` |
+| Token | `https://accounts.fde2e.com/oauth/token` |
+| Userinfo | `https://accounts.fde2e.com/oauth/userinfo` |
+| Revocation | `https://accounts.fde2e.com/oauth/revoke` |
+| Introspection | `https://accounts.fde2e.com/oauth/introspect` |
+| RP-Initiated Logout | `https://accounts.fde2e.com/oauth/logout` |
+| Consent 页面 | `https://accounts.fde2e.com/oauth/authorize/consent`（浏览器 SPA 路由） |
+
+**CORS**：`chat-web` 等 `CHAT_CLIENT_ORIGINS` 白名单来源调用 `/oauth/token`、
+`/oauth/userinfo`、`/oauth/revoke` 与 discovery 时，由 API 的 `chatCORSMiddleware`/
+`originGuard` 返回精确 `Access-Control-Allow-Origin` 并处理 `OPTIONS` 预检；非白名单来源
+不返回 `Access-Control-Allow-Origin`。nginx 原样透传 `Origin` 与响应头，不追加/覆盖 CORS。
+
+**客户端 realm_scope**：`oidc_clients.realm_scope ∈ {internal, external, both}`（Echo 等内部
+业务 `internal`；`chat-web` 为 `both`）。授权/刷新/换票/introspect 校验账号 realm 与
+client `realm_scope` 匹配；不匹配拒绝并写审计。见 change `hive-account-domains`
+`specs/oidc-provider/spec.md`。
+
 
 Discovery 只声明真实实现的能力：
 
@@ -239,7 +260,7 @@ import (
 
 func main() {
 	ctx := context.Background()
-	provider, err := oidc.NewProvider(ctx, "https://hive.fde2e.com")
+	provider, err := oidc.NewProvider(ctx, "https://accounts.fde2e.com")
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -294,7 +315,7 @@ func main() {
 
 ```ts
 // 只依赖标准 fetch；若用 openid-client，等价 API 为 discovery()/authorizationUrl()/callback()。
-const ISSUER = "https://hive.fde2e.com";
+const ISSUER = "https://accounts.fde2e.com";
 const CLIENT_ID = "echo-web";
 const REDIRECT_URI = "https://echo.fde2e.com/auth/callback";
 
@@ -346,10 +367,10 @@ export async function finishLogin(params: URLSearchParams, saved: { state: strin
 
 ```bash
 # 1) 浏览器打开（把 PKCE 换成你生成的）
-open "https://hive.fde2e.com/oauth/authorize?response_type=code&client_id=echo-web&redirect_uri=https%3A%2F%2Fecho.fde2e.com%2Fauth%2Fcallback&scope=openid%20profile%20email&state=xyz&nonce=n1&code_challenge=$CHALLENGE&code_challenge_method=S256"
+open "https://accounts.fde2e.com/oauth/authorize?response_type=code&client_id=echo-web&redirect_uri=https%3A%2F%2Fecho.fde2e.com%2Fauth%2Fcallback&scope=openid%20profile%20email&state=xyz&nonce=n1&code_challenge=$CHALLENGE&code_challenge_method=S256"
 
 # 2) 换票
-curl -s https://hive.fde2e.com/oauth/token \
+curl -s https://accounts.fde2e.com/oauth/token \
   -H 'Content-Type: application/x-www-form-urlencoded' \
   -d grant_type=authorization_code \
   -d client_id=echo-web \
@@ -358,15 +379,15 @@ curl -s https://hive.fde2e.com/oauth/token \
   -d code_verifier="$VERIFIER"
 
 # 3) userinfo
-curl -s https://hive.fde2e.com/oauth/userinfo -H "Authorization: Bearer $ACCESS_TOKEN"
+curl -s https://accounts.fde2e.com/oauth/userinfo -H "Authorization: Bearer $ACCESS_TOKEN"
 
 # 4) refresh
-curl -s https://hive.fde2e.com/oauth/token \
+curl -s https://accounts.fde2e.com/oauth/token \
   -H 'Content-Type: application/x-www-form-urlencoded' \
   -d grant_type=refresh_token -d client_id=echo-web -d refresh_token="$REFRESH_TOKEN"
 
 # 5) revoke
-curl -s https://hive.fde2e.com/oauth/revoke \
+curl -s https://accounts.fde2e.com/oauth/revoke \
   -d client_id=echo-web -d token="$ACCESS_TOKEN"
 ```
 
@@ -383,7 +404,9 @@ OIDC 只解决「这个浏览器/服务是谁」；**不传输、不恢复、不
 
 | 变量 | 说明 |
 |---|---|
-| `OIDC_ISSUER` | 默认 `https://hive.fde2e.com`；发布后不可变 |
+| `OIDC_ISSUER` | 默认 `https://accounts.fde2e.com`（change hive-account-domains 已切 accounts）；发布后不可变；MUST 等于 `ACCOUNTS_ORIGIN` |
+| `ACCOUNTS_ORIGIN` / `HIVE_ORIGIN` | 统一登录中心与内部管理端 origin（默认 `https://accounts.fde2e.com` / `https://hive.fde2e.com`） |
+| `WEBAUTHN_RP_ID` / `WEBAUTHN_RP_ORIGINS` | 默认由 `OIDC_ISSUER` 派生（`accounts.fde2e.com` / `https://accounts.fde2e.com`）；显式覆盖 MUST 指向 accounts 域而非 hive 域 |
 | `OIDC_SIGNING_KEY` | 内联 PEM（RS256 或 ES256）；生产必须配置 |
 | `OIDC_SIGNING_KEY_FILE` | 0600 PEM 文件（与内联二选一） |
 | `OIDC_SIGNING_KEY_NEXT` / `..._NEXT_FILE` | 轮换用的下一把 key：只发布到 JWKS，不签发 |
@@ -422,6 +445,8 @@ opaque access token 失效（refresh token 不受影响，可换新 access token
 | 现象 | 排查 |
 |---|---|
 | 401 `invalid_client` | client 停用？secret 轮换后未更新？public client 却发了 secret？ |
+| 404/410 on hive.fde2e.com `/.well-known/*` 或 `/oauth/*` | 预期行为：OIDC 已迁 accounts 域（旧端点按 Alpha 零兼容移除） |
+| CORS 被拒 / 无 ACAO | 请求来源不在 `CHAT_CLIENT_ORIGINS`；或请求发到了错误主机（协议端点须走 accounts 域） |
 | 400 `invalid_grant` | code 已用过/超 5 分钟；refresh 已被轮换；PKCE verifier 不匹配；账号被禁/邮箱停用 |
 | 400 `invalid_scope` | 请求了未注册的 scope，或漏了 `openid` |
 | 同意页 409 | 授权请求已被处理/过期（15 分钟）；回原应用重发 |

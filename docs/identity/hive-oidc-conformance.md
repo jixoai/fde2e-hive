@@ -11,7 +11,7 @@
 | 测试库 | `hive-dev-db` → `postgres://hive:hive@127.0.0.1:15432/hive_go_dev` |
 | 迁移 | 已应用到 `0018_oidc_provider` |
 | issuer（测试） | `http://127.0.0.1:<ephemeral>`（`op.WithAllowInsecure`，测试专用） |
-| issuer（生产） | `https://hive.fde2e.com`（`OIDC_ISSUER`） |
+| issuer（生产） | `https://accounts.fde2e.com`（`OIDC_ISSUER`；change hive-account-domains 已切 accounts） |
 | 签名 | 测试用 ephemeral RSA-2048；生产 PEM（RS256/ES256） |
 
 测试库不可达时集成测试 `skip`；显式设置 `TEST_DATABASE_URL` 时不可达为 `fail`（fail-closed）。
