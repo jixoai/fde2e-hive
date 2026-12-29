@@ -11,7 +11,7 @@ logout（Alpha 零兼容下从 `https://hive.fde2e.com` 一次性切换，不长
 confidential client MUST 校验 secret hash。协议 MUST 由成熟库实现，不得手写签名/状态机。
 同一套 Provider MUST 按 client 的 `realm_scope`（internal/external/both）与账号 realm 隔离：
 internal 业务 client（如 Echo）与 external 应用 client（Chat、Dive、TokenAPI 等）分别注册，
-授权 MUST 校验账号 realm 与 client `realm_scope` 匹配，不匹配 MUST 拒绝且不发放 code/token；
+`realm_scope=internal` 仅 internal、`external` 仅 external、`both` 两者均可用（按 client 清单回填：Echo=internal、chat-web=both、Dive/TokenAPI 内部与外部都用则 both）。授权 MUST 校验账号 realm 与 client `realm_scope` 匹配，不匹配 MUST 拒绝且不发放 code/token；刷新（refresh_token）、introspect 与换票 MUST 重复同一校验；
 外部账号 MUST NOT 通过任何 client 获得 internal API 的会话或权限。
 
 #### Scenario: Authorization Code + PKCE
@@ -58,7 +58,12 @@ authorize/consent 是 browser-only 例外并写 `hive-cli:ignore` 理由。clien
 #### Scenario: realm_scope 声明与回填校验
 
 - **WHEN** 迁移执行或管理员创建/更新 client 时提交 `realm_scope`
-- **THEN** 只接受 `internal|external|both`，非法值返回 400；存量 client 均完成回填且可被授权校验读取
+- **THEN** 只接受 `internal|external|both`，非法值返回 400；迁移前导出全部存量 client 清单，非 chat-web 存量默认回填 internal 并写审计（管理员可逐个改 external|both），回填值可被授权/刷新/introspect 校验读取
+
+#### Scenario: 旧 issuer 令牌一次性作废
+
+- **WHEN** issuer 从 `https://hive.fde2e.com` 切换为 `https://accounts.fde2e.com` 的迁移执行
+- **THEN** 一次性吊销全部旧 `oidc_access_tokens`/`oidc_refresh_tokens`/`oidc_authorization_codes` 并写审计；三表新增 `issuer` 列，新 token 写入当前 issuer，验证/刷新/introspect/exchange 只接受等于配置 accounts issuer 的 token，旧 issuer 签发的 token 返回 401/invalid_grant
 
 ### Requirement: chat-web 公共客户端接入
 
@@ -71,7 +76,7 @@ internal 员工与 external 客户均可在 accounts 域授权 `chat-web`，exte
 （及 userinfo/revoke）MUST 对 `CHAT_CLIENT_ORIGINS` 白名单来源返回 CORS 头并响应 `OPTIONS`
 预检；CSRF `originGuard` MUST 对 `/oauth/*` 的 POST 放行 chat origins。`/oauth/token` MUST 接受
 `chat-web` 的 PKCE S256 授权码兑换（无 client secret），并校验 client `realm_scope` 与账号
-realm 匹配及账号 active 非 banned。
+realm 匹配、token `issuer` 等于 accounts issuer 及账号 active 非 banned。
 
 #### Scenario: chat-web 授权码 + PKCE 兑换
 - GIVEN `chat-web` 公共客户端已 seed 且 issuer 为 accounts，浏览器以 PKCE S256 发起 authorize 并同意
