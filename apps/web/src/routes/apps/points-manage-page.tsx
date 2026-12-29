@@ -570,9 +570,13 @@ function TransactionsPanel() {
                           <span className="font-medium">
                             {transaction.fromUsername} → {transaction.toUsername}
                           </span>
-                          <span className="text-xs text-muted-foreground">
-                            {transaction.fromDisplayName} → {transaction.toDisplayName}
-                          </span>
+                          {(transaction.fromDisplayName || transaction.toDisplayName) &&
+                          (transaction.fromDisplayName !== transaction.fromUsername ||
+                            transaction.toDisplayName !== transaction.toUsername) ? (
+                            <span className="text-xs text-muted-foreground">
+                              {transaction.fromDisplayName} → {transaction.toDisplayName}
+                            </span>
+                          ) : null}
                         </div>
                       </TableCell>
                       <TableCell className="text-right tabular-nums">
@@ -586,7 +590,9 @@ function TransactionsPanel() {
                         />
                       </TableCell>
                       <TableCell className="max-w-56 truncate" title={transaction.memo || undefined}>
-                        {transaction.memo || "—"}
+                        {/^order:[0-9a-f-]{36}$/i.test(transaction.memo || "")
+                          ? "—"
+                          : transaction.memo || "—"}
                       </TableCell>
                       <TableCell>
                         {transaction.refOrderId ? (
