@@ -57,6 +57,20 @@ var publicAPIPaths = map[string]bool{
 	"/api/chat/auth/logout":        true,
 	"/api/chat/config":             true,
 	"/api/chat/key/ensure":         true,
+	// Trade / events chat 站点面：同样是 chat Bearer 会话（chatAuthMiddleware +
+	// chatRequireSession），sessionMiddleware 不能要求 Hive cookie。具体路径与
+	// 参数化路径一并在此登记；sessionMiddleware 另对 /api/chat/ 前缀整体放行。
+	"/api/chat/trade/me":             true,
+	"/api/chat/trade/key":            true,
+	"/api/chat/trade/lookup":         true,
+	"/api/chat/trade/transfers":      true,
+	"/api/chat/trade/intents":        true,
+	"/api/chat/trade/ledger":         true,
+	"/api/chat/trade/products":       true,
+	"/api/chat/trade/orders":         true,
+	"/api/chat/events/subscriptions": true,
+	"/api/chat/events/publish":       true,
+	"/api/chat/events/stream":        true,
 }
 
 // routePatterns matches concrete request paths against huma patterns, where a
@@ -152,7 +166,12 @@ func requestMetaMiddleware(trustProxy bool) func(http.Handler) http.Handler {
 func (a *api) sessionMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		path := r.URL.Path
-		if publicAPIPaths[path] {
+		if publicAPIPaths[path] || strings.HasPrefix(path, "/api/chat/") {
+			// Every /api/chat/* endpoint authenticates with its own chat Bearer
+			// token (chatAuthMiddleware + chatRequireSession), never the Hive
+			// cookie session. Parameterized chat paths (trade intents/products/
+			// orders, events subscriptions/stream) therefore bypass the cookie
+			// gate by prefix instead of needing a hand-kept entry per pattern.
 			next.ServeHTTP(w, r)
 			return
 		}

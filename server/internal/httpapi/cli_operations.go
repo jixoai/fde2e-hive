@@ -63,6 +63,8 @@ const (
 	reasonChatOIDCExchange    = "chat.fde2e.com 浏览器站点的 OIDC access token 兑换 chat Bearer 会话面，只供浏览器静态站点在完成 OAuth 授权后调用；CLI 登录走 hive auth login"
 	reasonChatPublicConfig    = "chat.fde2e.com 匿名公共配置面只供浏览器静态站点读取，CLI 管理员使用 hive chat config 管理配置"
 	reasonChatRuntimeConfig   = "chat.fde2e.com 登录会话的运行时模型/提示词与本人专属 Key 状态面，只能由 chat 浏览器站点会话读取；CLI 管理员使用 hive chat config"
+	reasonChatTradeBrowser    = "chat.fde2e.com 浏览器站点的积分交易/加密交付面：交易密码派生私钥与签名只在浏览器本地持有，CLI 不得代持交易密码或代签确认"
+	reasonChatEventsBrowser   = "chat.fde2e.com 浏览器站点的事件订阅与 SSE 实时通道，需要浏览器会话维持长连接并按订阅注入会话；CLI 无等价长连接消费面"
 )
 
 func browser(reason string) cliOperation {
@@ -141,6 +143,31 @@ var cliOperations = map[string]cliOperation{
 	"chat-auth-logout":        browser(reasonChatSiteAuth),
 	"chat-runtime-config":     browser(reasonChatRuntimeConfig),
 	"chat-key-ensure":         browser(reasonChatSiteAuth),
+	// chat 交易协议 / 商品订单 / 事件订阅（浏览器站点面；CLI 不代持交易密码）
+	"chat-trade-me":                       browser(reasonChatTradeBrowser),
+	"chat-trade-key-register":             browser(reasonChatTradeBrowser),
+	"chat-trade-key-rotate":               browser(reasonChatTradeBrowser),
+	"chat-trade-lookup":                   browser(reasonChatTradeBrowser),
+	"chat-trade-transfer-create":          browser(reasonChatTradeBrowser),
+	"chat-trade-intent-confirm":           browser(reasonChatTradeBrowser),
+	"chat-trade-intent-cancel":            browser(reasonChatTradeBrowser),
+	"chat-trade-intents-list":             browser(reasonChatTradeBrowser),
+	"chat-trade-intent-get":               browser(reasonChatTradeBrowser),
+	"chat-trade-ledger-list":              browser(reasonChatTradeBrowser),
+	"chat-trade-products-list":            browser(reasonChatTradeBrowser),
+	"chat-trade-products-create":          browser(reasonChatTradeBrowser),
+	"chat-trade-product-update":           browser(reasonChatTradeBrowser),
+	"chat-trade-product-get":              browser(reasonChatTradeBrowser),
+	"chat-trade-order-create":             browser(reasonChatTradeBrowser),
+	"chat-trade-orders-list":              browser(reasonChatTradeBrowser),
+	"chat-trade-order-get":                browser(reasonChatTradeBrowser),
+	"chat-trade-order-delivery-get":       browser(reasonChatTradeBrowser),
+	"chat-trade-order-deliver":            browser(reasonChatTradeBrowser),
+	"chat-events-subscription-create":     browser(reasonChatEventsBrowser),
+	"chat-events-subscriptions-list":      browser(reasonChatEventsBrowser),
+	"chat-events-subscription-delete":     browser(reasonChatEventsBrowser),
+	"chat-events-publish":                 browser(reasonChatEventsBrowser),
+	"chat-events-stream":                  browser(reasonChatEventsBrowser),
 
 	// Hive Magpie 服务管理（实例 / 分组 / 绑定 / 余额分发）
 	"apps-magpie-services-list":   {Name: "hive magpie services list", Audience: cliAudienceAdmin},
@@ -154,6 +181,11 @@ var cliOperations = map[string]cliOperation{
 	"apps-magpie-accounts-list":   {Name: "hive magpie accounts list", Audience: cliAudienceAdmin},
 	"apps-magpie-bindings-update": {Name: "hive magpie bindings update", Audience: cliAudienceAdmin, Destructive: true},
 	"apps-magpie-balances-grant":  {Name: "hive magpie balances grant", Audience: cliAudienceAdmin, Destructive: true},
+
+	// Hive 积分管理（管理员：账户积分 / 交易记录 / 统计）
+	"apps-points-accounts-list":     {Name: "hive points accounts list", Audience: cliAudienceAdmin},
+	"apps-points-transactions-list": {Name: "hive points transactions list", Audience: cliAudienceAdmin},
+	"apps-points-stats":             {Name: "hive points stats", Audience: cliAudienceAdmin},
 
 	// Token API app service (templates / codes / devices / Magpie usage)
 	"tokenapi-templates-list":         {Name: "hive token-api templates list", Audience: cliAudienceUser},

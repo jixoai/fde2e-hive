@@ -3311,6 +3311,100 @@
         ],
         "type": "object"
       },
+      "ChatEventPublishInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "description": "任意 JSON（≤32KB）"
+          },
+          "topic": {
+            "description": "必须 session: 前缀",
+            "type": "string"
+          }
+        },
+        "required": [
+          "topic",
+          "data"
+        ],
+        "type": "object"
+      },
+      "ChatEventPublishOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "event": {
+            "$ref": "#/components/schemas/EventStruct"
+          }
+        },
+        "required": [
+          "event"
+        ],
+        "type": "object"
+      },
+      "ChatEventSubscriptionCreateInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "from": {
+            "description": "订阅来源（1..128）",
+            "type": "string"
+          },
+          "subid": {
+            "description": "订阅标识（1..64，^[A-Za-z0-9._:-]+$）",
+            "type": "string"
+          },
+          "topic": {
+            "description": "主题（1..200，^[A-Za-z0-9._:-]+$）",
+            "type": "string"
+          }
+        },
+        "required": [
+          "subid",
+          "from",
+          "topic"
+        ],
+        "type": "object"
+      },
+      "ChatEventSubscriptionCreateOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "subscription": {
+            "$ref": "#/components/schemas/TradeSubscriptionDTO"
+          }
+        },
+        "required": [
+          "subscription"
+        ],
+        "type": "object"
+      },
+      "ChatEventSubscriptionDeleteOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok"
+        ],
+        "type": "object"
+      },
+      "ChatEventSubscriptionsListOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/TradeSubscriptionDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
       "ChatGroupOverrideDTO": {
         "additionalProperties": false,
         "properties": {
@@ -3639,6 +3733,497 @@
           "models",
           "count",
           "latencyMs"
+        ],
+        "type": "object"
+      },
+      "ChatTradeCancelOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "intent": {
+            "$ref": "#/components/schemas/TradeIntentDTO"
+          }
+        },
+        "required": [
+          "intent"
+        ],
+        "type": "object"
+      },
+      "ChatTradeConfirmOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "intent": {
+            "$ref": "#/components/schemas/TradeIntentDTO"
+          },
+          "ledger": {
+            "items": {
+              "$ref": "#/components/schemas/TradeLedgerEntryDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "order": {
+            "$ref": "#/components/schemas/TradeOrderDTO"
+          },
+          "points": {
+            "$ref": "#/components/schemas/PointsStruct"
+          }
+        },
+        "required": [
+          "intent",
+          "points",
+          "ledger",
+          "order"
+        ],
+        "type": "object"
+      },
+      "ChatTradeIntentConfirmInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "signature": {
+            "description": "对 canonicalString 的 ECDSA P-256 DER 签名（base64url）",
+            "type": "string"
+          }
+        },
+        "required": [
+          "signature"
+        ],
+        "type": "object"
+      },
+      "ChatTradeIntentGetOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "intent": {
+            "$ref": "#/components/schemas/TradeIntentDTO"
+          }
+        },
+        "required": [
+          "intent"
+        ],
+        "type": "object"
+      },
+      "ChatTradeIntentsListOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/TradeIntentDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "nextCursor": {
+            "type": "string"
+          },
+          "total": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total"
+        ],
+        "type": "object"
+      },
+      "ChatTradeKeyInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "publicKeyEnc": {
+            "description": "P-256 未压缩点（65 字节 base64url）",
+            "type": "string"
+          },
+          "publicKeySign": {
+            "description": "P-256 未压缩点（65 字节 base64url）",
+            "type": "string"
+          }
+        },
+        "required": [
+          "publicKeyEnc",
+          "publicKeySign"
+        ],
+        "type": "object"
+      },
+      "ChatTradeKeyOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "created": {
+            "type": "boolean"
+          },
+          "keyFingerprint": {
+            "type": "string"
+          },
+          "keyRegistered": {
+            "type": "boolean"
+          },
+          "publicKeyEnc": {
+            "type": "string"
+          },
+          "publicKeySign": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "keyRegistered",
+          "keyFingerprint",
+          "publicKeyEnc",
+          "publicKeySign",
+          "created"
+        ],
+        "type": "object"
+      },
+      "ChatTradeKeyRotateInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "previousSignature": {
+            "description": "旧 sign 私钥对轮换规范串的 ECDSA P-256 DER 签名（base64url）",
+            "type": "string"
+          },
+          "publicKeyEnc": {
+            "description": "新加密公钥（65 字节未压缩点 base64url）",
+            "type": "string"
+          },
+          "publicKeySign": {
+            "description": "新签名公钥（65 字节未压缩点 base64url）",
+            "type": "string"
+          }
+        },
+        "required": [
+          "publicKeyEnc",
+          "publicKeySign",
+          "previousSignature"
+        ],
+        "type": "object"
+      },
+      "ChatTradeLedgerListOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/TradeLedgerEntryDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "nextCursor": {
+            "type": "string"
+          },
+          "total": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total"
+        ],
+        "type": "object"
+      },
+      "ChatTradeLookupOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/TradeLookupItemDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "total": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total"
+        ],
+        "type": "object"
+      },
+      "ChatTradeMeOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "account": {
+            "$ref": "#/components/schemas/TradeAccountRefDTO"
+          },
+          "points": {
+            "$ref": "#/components/schemas/TradePointsDTO"
+          },
+          "trade": {
+            "$ref": "#/components/schemas/TradeKeyInfoDTO"
+          }
+        },
+        "required": [
+          "account",
+          "points",
+          "trade"
+        ],
+        "type": "object"
+      },
+      "ChatTradeOrderCreateInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "buyerInputCipher": {
+            "description": "买家输入密文信封 {v,alg,epk,iv,ct}（≤32KB）"
+          },
+          "idempotencyKey": {
+            "description": "幂等键（1..128）",
+            "type": "string"
+          },
+          "productId": {
+            "description": "商品 id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "productId",
+          "buyerInputCipher",
+          "idempotencyKey"
+        ],
+        "type": "object"
+      },
+      "ChatTradeOrderCreateOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "counterparty": {
+            "$ref": "#/components/schemas/TradeCounterpartyDTO"
+          },
+          "intent": {
+            "$ref": "#/components/schemas/TradeIntentFullDTO"
+          },
+          "order": {
+            "$ref": "#/components/schemas/TradeOrderDTO"
+          },
+          "payment": {
+            "$ref": "#/components/schemas/PaymentStruct"
+          }
+        },
+        "required": [
+          "order",
+          "intent",
+          "counterparty",
+          "payment"
+        ],
+        "type": "object"
+      },
+      "ChatTradeOrderDeliverInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "deliveryCipher": {
+            "description": "发货密文信封 {v,alg,epk,iv,ct}（≤32KB）"
+          },
+          "idempotencyKey": {
+            "description": "幂等键（可选）",
+            "type": "string"
+          }
+        },
+        "required": [
+          "deliveryCipher"
+        ],
+        "type": "object"
+      },
+      "ChatTradeOrderDeliverOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "order": {
+            "$ref": "#/components/schemas/TradeOrderDTO"
+          }
+        },
+        "required": [
+          "order"
+        ],
+        "type": "object"
+      },
+      "ChatTradeOrderDeliveryOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "deliveryCipher": {},
+          "orderId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "orderId",
+          "deliveryCipher"
+        ],
+        "type": "object"
+      },
+      "ChatTradeOrderGetOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "order": {
+            "$ref": "#/components/schemas/TradeOrderDTO"
+          }
+        },
+        "required": [
+          "order"
+        ],
+        "type": "object"
+      },
+      "ChatTradeOrdersListOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/TradeOrderDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "ChatTradeProductCreateInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "description": {
+            "description": "描述（≤500）",
+            "type": "string"
+          },
+          "inputSchema": {
+            "description": "买家输入 schema（JSON 对象，≤4KB，可选，原样保存）"
+          },
+          "name": {
+            "description": "商品名称（1..80）",
+            "type": "string"
+          },
+          "priceCents": {
+            "description": "价格（分，1..100000000）",
+            "format": "int64",
+            "type": "integer"
+          },
+          "publicKeyEnc": {
+            "description": "卖家加密公钥快照；缺省取自己已注册的 publicKeyEnc",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "priceCents"
+        ],
+        "type": "object"
+      },
+      "ChatTradeProductCreateOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "product": {
+            "$ref": "#/components/schemas/TradeProductDTO"
+          }
+        },
+        "required": [
+          "product"
+        ],
+        "type": "object"
+      },
+      "ChatTradeProductOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "product": {
+            "$ref": "#/components/schemas/TradeProductDTO"
+          }
+        },
+        "required": [
+          "product"
+        ],
+        "type": "object"
+      },
+      "ChatTradeProductUpdateInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "description": {
+            "description": "描述（≤500）",
+            "type": "string"
+          },
+          "inputSchema": {
+            "description": "买家输入 schema（JSON 对象，≤4KB）"
+          },
+          "name": {
+            "description": "名称（1..80）",
+            "type": "string"
+          },
+          "priceCents": {
+            "description": "价格（分，1..100000000）",
+            "format": "int64",
+            "type": "integer"
+          },
+          "status": {
+            "description": "active | unlisted",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "ChatTradeProductsListOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/TradeProductDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "ChatTradeTransferInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "amountCents": {
+            "description": "金额（分），1..100000000",
+            "format": "int64",
+            "type": "integer"
+          },
+          "idempotencyKey": {
+            "description": "幂等键（1..128）",
+            "type": "string"
+          },
+          "memo": {
+            "description": "备注（≤200 字）",
+            "type": "string"
+          },
+          "toAccountId": {
+            "description": "收款方账号 id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "toAccountId",
+          "amountCents",
+          "idempotencyKey"
+        ],
+        "type": "object"
+      },
+      "ChatTradeTransferOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "counterparty": {
+            "$ref": "#/components/schemas/TradeCounterpartyDTO"
+          },
+          "intent": {
+            "$ref": "#/components/schemas/TradeIntentFullDTO"
+          }
+        },
+        "required": [
+          "intent",
+          "counterparty"
         ],
         "type": "object"
       },
@@ -5098,9 +5683,24 @@
               "E_WEBMAIL_AUTH",
               "E_WEBMAIL_UPSTREAM",
               "E_WEBMAIL_SEND_FAILED",
-              "E_CONTACT_INCOMPLETE_PERSONAL"
+              "E_CONTACT_INCOMPLETE_PERSONAL",
+              "E_TRADE_KEY_EXISTS",
+              "E_TRADE_KEY_NOT_SET",
+              "E_TRADE_SIGNATURE_INVALID",
+              "E_TRADE_ACTIVE_PENDING",
+              "E_TRADE_INTENT_EXPIRED",
+              "E_TRADE_INVALID_STATE",
+              "E_POINTS_CAP_EXCEEDED",
+              "E_INSUFFICIENT_POINTS",
+              "E_SELLER_OFFLINE",
+              "E_ORDER_INVALID_STATE",
+              "E_SUBSCRIPTION_EXISTS",
+              "E_TOPIC_FORBIDDEN"
             ],
             "type": "string"
+          },
+          "details": {
+            "description": "结构化附加信息（如冲突的既有意图 id；绝不含凭据）"
           },
           "hint": {
             "description": "可选提示：为什么会发生",
@@ -5118,6 +5718,30 @@
         "required": [
           "code",
           "message"
+        ],
+        "type": "object"
+      },
+      "EventStruct": {
+        "additionalProperties": false,
+        "properties": {
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "data": {},
+          "seq": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "topic": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "seq",
+          "topic",
+          "data",
+          "createdAt"
         ],
         "type": "object"
       },
@@ -7569,6 +8193,297 @@
         ],
         "type": "object"
       },
+      "PaymentStruct": {
+        "additionalProperties": false,
+        "properties": {
+          "amountCents": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "toAccountId": {
+            "type": "string"
+          },
+          "toUsername": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "amountCents",
+          "toAccountId",
+          "toUsername"
+        ],
+        "type": "object"
+      },
+      "PointsAccountDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "accountId": {
+            "type": "string"
+          },
+          "balanceCents": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "displayName": {
+            "type": "string"
+          },
+          "groupKey": {
+            "type": "string"
+          },
+          "groupName": {
+            "type": "string"
+          },
+          "keyFingerprint": {
+            "type": "string"
+          },
+          "keyRegistered": {
+            "type": "boolean"
+          },
+          "role": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "transactionCount": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "transferredInCents": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "transferredOutCents": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "updatedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "username": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "accountId",
+          "username",
+          "displayName",
+          "role",
+          "status",
+          "groupKey",
+          "groupName",
+          "balanceCents",
+          "keyRegistered",
+          "keyFingerprint",
+          "transferredInCents",
+          "transferredOutCents",
+          "transactionCount",
+          "updatedAt"
+        ],
+        "type": "object"
+      },
+      "PointsAccountsListOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PointsAccountDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "page": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "pageSize": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "total": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "page",
+          "pageSize"
+        ],
+        "type": "object"
+      },
+      "PointsStatsOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "accountsBound": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "accountsTotal": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "ordersDelivered": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "ordersPaid": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "pendingIntents": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "totalPointsCents": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "transactionsTotal": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "transferredInCents": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "transferredOutCents": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "accountsTotal",
+          "accountsBound",
+          "totalPointsCents",
+          "transferredInCents",
+          "transferredOutCents",
+          "transactionsTotal",
+          "pendingIntents",
+          "ordersPaid",
+          "ordersDelivered"
+        ],
+        "type": "object"
+      },
+      "PointsStruct": {
+        "additionalProperties": false,
+        "properties": {
+          "balanceCents": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "balanceCents"
+        ],
+        "type": "object"
+      },
+      "PointsTransactionDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "amountCents": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "cancelledAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "completedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "fromAccountId": {
+            "type": "string"
+          },
+          "fromDisplayName": {
+            "type": "string"
+          },
+          "fromUsername": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "memo": {
+            "type": "string"
+          },
+          "refOrderId": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "toAccountId": {
+            "type": "string"
+          },
+          "toDisplayName": {
+            "type": "string"
+          },
+          "toUsername": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "status",
+          "fromAccountId",
+          "fromUsername",
+          "fromDisplayName",
+          "toAccountId",
+          "toUsername",
+          "toDisplayName",
+          "amountCents",
+          "memo",
+          "createdAt"
+        ],
+        "type": "object"
+      },
+      "PointsTransactionsListOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PointsTransactionDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "page": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "pageSize": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "total": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "page",
+          "pageSize"
+        ],
+        "type": "object"
+      },
       "Quota": {
         "additionalProperties": false,
         "properties": {
@@ -9047,6 +9962,444 @@
           "ok",
           "revoked",
           "apiKey"
+        ],
+        "type": "object"
+      },
+      "TradeAccountRefDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "displayName": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "username": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "username",
+          "displayName"
+        ],
+        "type": "object"
+      },
+      "TradeCounterpartyDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "accountId": {
+            "type": "string"
+          },
+          "displayName": {
+            "type": "string"
+          },
+          "keyFingerprint": {
+            "type": "string"
+          },
+          "publicKeyEnc": {
+            "type": "string"
+          },
+          "publicKeySign": {
+            "type": "string"
+          },
+          "username": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "accountId",
+          "username",
+          "displayName",
+          "publicKeyEnc",
+          "keyFingerprint"
+        ],
+        "type": "object"
+      },
+      "TradeIntentDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "amountCents": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "cancelledAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "completedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "expiresAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "fromAccountId": {
+            "type": "string"
+          },
+          "fromDisplayName": {
+            "type": "string"
+          },
+          "fromUsername": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "memo": {
+            "type": "string"
+          },
+          "refOrderId": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "toAccountId": {
+            "type": "string"
+          },
+          "toDisplayName": {
+            "type": "string"
+          },
+          "toUsername": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "status",
+          "fromAccountId",
+          "fromUsername",
+          "fromDisplayName",
+          "toAccountId",
+          "toUsername",
+          "toDisplayName",
+          "amountCents",
+          "memo",
+          "createdAt"
+        ],
+        "type": "object"
+      },
+      "TradeIntentFullDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "canonicalString": {
+            "type": "string"
+          },
+          "confirmNonce": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "confirmNonce",
+          "canonicalString"
+        ],
+        "type": "object"
+      },
+      "TradeKeyInfoDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "keyFingerprint": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "keyRegistered": {
+            "type": "boolean"
+          },
+          "publicKeyEnc": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "publicKeySign": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "keyRegistered",
+          "keyFingerprint",
+          "publicKeyEnc",
+          "publicKeySign"
+        ],
+        "type": "object"
+      },
+      "TradeLedgerEntryDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "balanceAfterCents": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "counterpartyAccountId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "counterpartyUsername": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "deltaCents": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "id": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "refId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "deltaCents",
+          "balanceAfterCents",
+          "counterpartyAccountId",
+          "counterpartyUsername",
+          "reason",
+          "refId",
+          "createdAt"
+        ],
+        "type": "object"
+      },
+      "TradeLookupItemDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "accountId": {
+            "type": "string"
+          },
+          "displayName": {
+            "type": "string"
+          },
+          "keyFingerprint": {
+            "type": "string"
+          },
+          "publicKeyEnc": {
+            "type": "string"
+          },
+          "tradeReady": {
+            "type": "boolean"
+          },
+          "username": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "accountId",
+          "username",
+          "displayName",
+          "tradeReady"
+        ],
+        "type": "object"
+      },
+      "TradeOrderDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "buyerAccountId": {
+            "type": "string"
+          },
+          "buyerDisplayName": {
+            "type": "string"
+          },
+          "buyerInputCipher": {},
+          "buyerPublicKeyEnc": {
+            "type": "string"
+          },
+          "buyerUsername": {
+            "type": "string"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "deliveredAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "deliveryCipher": {},
+          "id": {
+            "type": "string"
+          },
+          "paidAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "priceCents": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "productId": {
+            "type": "string"
+          },
+          "productName": {
+            "type": "string"
+          },
+          "refIntentId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sellerAccountId": {
+            "type": "string"
+          },
+          "sellerDisplayName": {
+            "type": "string"
+          },
+          "sellerUsername": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "productId",
+          "productName",
+          "sellerAccountId",
+          "sellerUsername",
+          "sellerDisplayName",
+          "buyerAccountId",
+          "buyerUsername",
+          "buyerDisplayName",
+          "priceCents",
+          "status",
+          "refIntentId",
+          "buyerPublicKeyEnc",
+          "createdAt"
+        ],
+        "type": "object"
+      },
+      "TradePointsDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "balanceCents": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "concurrency": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "groupKey": {
+            "type": "string"
+          },
+          "groupName": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "balanceCents",
+          "groupKey",
+          "groupName",
+          "concurrency"
+        ],
+        "type": "object"
+      },
+      "TradeProductDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "inputSchema": {},
+          "name": {
+            "type": "string"
+          },
+          "priceCents": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "publicKeyEnc": {
+            "type": "string"
+          },
+          "sellerAccountId": {
+            "type": "string"
+          },
+          "sellerDisplayName": {
+            "type": "string"
+          },
+          "sellerOnline": {
+            "type": "boolean"
+          },
+          "sellerUsername": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "sellerAccountId",
+          "sellerUsername",
+          "sellerDisplayName",
+          "name",
+          "description",
+          "priceCents",
+          "inputSchema",
+          "publicKeyEnc",
+          "sellerOnline",
+          "status",
+          "createdAt"
+        ],
+        "type": "object"
+      },
+      "TradeSubscriptionDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "from": {
+            "type": "string"
+          },
+          "subid": {
+            "type": "string"
+          },
+          "topic": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "subid",
+          "from",
+          "topic",
+          "createdAt"
         ],
         "type": "object"
       },
@@ -17789,6 +19142,353 @@
         "x-hive-name": "hive magpie services test"
       }
     },
+    "/api/apps/points/accounts": {
+      "get": {
+        "description": "分页/搜索账号的积分（magpie_user_keys.balance_cents）、分组、交易公钥指纹、累计转入/转出与交易数。",
+        "operationId": "apps-points-accounts-list",
+        "parameters": [
+          {
+            "description": "搜索用户名/展示名/账号 id",
+            "explode": false,
+            "in": "query",
+            "name": "q",
+            "schema": {
+              "description": "搜索用户名/展示名/账号 id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "页码（默认 1）",
+            "explode": false,
+            "in": "query",
+            "name": "page",
+            "schema": {
+              "description": "页码（默认 1）",
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "每页数量（默认 20，上限 100）",
+            "explode": false,
+            "in": "query",
+            "name": "pageSize",
+            "schema": {
+              "description": "每页数量（默认 20，上限 100）",
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PointsAccountsListOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "列出积分账户（管理员）",
+        "tags": [
+          "apps",
+          "points"
+        ],
+        "x-hive-audience": "admin",
+        "x-hive-destructive": false,
+        "x-hive-name": "hive points accounts list"
+      }
+    },
+    "/api/apps/points/stats": {
+      "get": {
+        "description": "账户数、已绑定数、积分总量、累计转入/转出、交易总数、pending 意图、已支付/已交付订单数。",
+        "operationId": "apps-points-stats",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PointsStatsOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "积分总览统计（管理员）",
+        "tags": [
+          "apps",
+          "points"
+        ],
+        "x-hive-audience": "admin",
+        "x-hive-destructive": false,
+        "x-hive-name": "hive points stats"
+      }
+    },
+    "/api/apps/points/transactions": {
+      "get": {
+        "description": "trade_intents 投影：按类型 transfer|payment、状态与关键词筛选，createdAt 倒序分页。",
+        "operationId": "apps-points-transactions-list",
+        "parameters": [
+          {
+            "description": "transfer | payment",
+            "explode": false,
+            "in": "query",
+            "name": "type",
+            "schema": {
+              "description": "transfer | payment",
+              "type": "string"
+            }
+          },
+          {
+            "description": "pending | completed | cancelled | expired",
+            "explode": false,
+            "in": "query",
+            "name": "status",
+            "schema": {
+              "description": "pending | completed | cancelled | expired",
+              "type": "string"
+            }
+          },
+          {
+            "description": "搜索用户名或备注",
+            "explode": false,
+            "in": "query",
+            "name": "q",
+            "schema": {
+              "description": "搜索用户名或备注",
+              "type": "string"
+            }
+          },
+          {
+            "description": "页码（默认 1）",
+            "explode": false,
+            "in": "query",
+            "name": "page",
+            "schema": {
+              "description": "页码（默认 1）",
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "每页数量（默认 20，上限 100）",
+            "explode": false,
+            "in": "query",
+            "name": "pageSize",
+            "schema": {
+              "description": "每页数量（默认 20，上限 100）",
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PointsTransactionsListOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "列出积分交易记录（管理员）",
+        "tags": [
+          "apps",
+          "points"
+        ],
+        "x-hive-audience": "admin",
+        "x-hive-destructive": false,
+        "x-hive-name": "hive points transactions list"
+      }
+    },
     "/api/apps/skills/activity": {
       "get": {
         "description": "上游账本无 actor，actor 恒为 system；skill 过滤在 BFF 侧执行并标记 filtered。需要管理员且具备 skills:manage。",
@@ -20888,6 +22588,548 @@
         "x-hive-reason": "chat.fde2e.com 登录会话的运行时模型/提示词与本人专属 Key 状态面，只能由 chat 浏览器站点会话读取；CLI 管理员使用 hive chat config"
       }
     },
+    "/api/chat/events/publish": {
+      "post": {
+        "description": "请求 {topic, data}；topic 必须 session: 前缀（否则 403 E_TOPIC_FORBIDDEN）；data 任意 JSON ≤32KB；事件仅本人命名空间可订阅/收到；返回 {event:{seq,topic,data,createdAt}}。",
+        "operationId": "chat-events-publish",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChatEventPublishInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatEventPublishOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "发布 session 主题事件",
+        "tags": [
+          "chat",
+          "events"
+        ],
+        "x-hive-audience": "browser",
+        "x-hive-destructive": false,
+        "x-hive-reason": "chat.fde2e.com 浏览器站点的事件订阅与 SSE 实时通道，需要浏览器会话维持长连接并按订阅注入会话；CLI 无等价长连接消费面"
+      }
+    },
+    "/api/chat/events/stream": {
+      "get": {
+        "description": "chat Bearer SSE：连接建立时自动订阅 account:\u003cselfId\u003e 与当前账号全部订阅主题；支持 Last-Event-Id 请求头或 ?since=\u003cseq\u003e 补发（seq 升序），随后实时推送；每 15s `: keep-alive`；鉴权失败 401。",
+        "operationId": "chat-events-stream",
+        "parameters": [
+          {
+            "description": "从该 seq 之后补发（也可用 Last-Event-Id 请求头）",
+            "explode": false,
+            "in": "query",
+            "name": "since",
+            "schema": {
+              "description": "从该 seq 之后补发（也可用 Last-Event-Id 请求头）",
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "上次收到的 seq（优先于 query.since）",
+            "in": "header",
+            "name": "Last-Event-Id",
+            "schema": {
+              "description": "上次收到的 seq（优先于 query.since）",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "SSE 事件流（trade-event，id 为 seq）"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "SSE 交易事件流",
+        "tags": [
+          "chat",
+          "events"
+        ],
+        "x-hive-audience": "browser",
+        "x-hive-destructive": false,
+        "x-hive-reason": "chat.fde2e.com 浏览器站点的事件订阅与 SSE 实时通道，需要浏览器会话维持长连接并按订阅注入会话；CLI 无等价长连接消费面"
+      }
+    },
+    "/api/chat/events/subscriptions": {
+      "get": {
+        "description": "返回当前账号的订阅列表；from 为空返回全部，否则按 from 过滤。",
+        "operationId": "chat-events-subscriptions-list",
+        "parameters": [
+          {
+            "description": "按 from 过滤",
+            "explode": false,
+            "in": "query",
+            "name": "from",
+            "schema": {
+              "description": "按 from 过滤",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatEventSubscriptionsListOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "列出事件订阅",
+        "tags": [
+          "chat",
+          "events"
+        ],
+        "x-hive-audience": "browser",
+        "x-hive-destructive": false,
+        "x-hive-reason": "chat.fde2e.com 浏览器站点的事件订阅与 SSE 实时通道，需要浏览器会话维持长连接并按订阅注入会话；CLI 无等价长连接消费面"
+      },
+      "post": {
+        "description": "请求 {subid, from, topic}：subid 1..64 / from 1..128 / topic 1..200（^[A-Za-z0-9._:-]+$）。主题 ACL：product:\u003cproductId\u003e:orders 任意登录可订；order:\u003corderId\u003e 仅该订单买卖双方；account:\u003caccountId\u003e 仅本人；session:* 仅本人。同 account+from+subid 幂等返回既有；同 account+subid 不同 from 409 E_SUBSCRIPTION_EXISTS。",
+        "operationId": "chat-events-subscription-create",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChatEventSubscriptionCreateInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatEventSubscriptionCreateOutputBody"
+                }
+              }
+            },
+            "description": "Created",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "创建事件订阅",
+        "tags": [
+          "chat",
+          "events"
+        ],
+        "x-hive-audience": "browser",
+        "x-hive-destructive": false,
+        "x-hive-reason": "chat.fde2e.com 浏览器站点的事件订阅与 SSE 实时通道，需要浏览器会话维持长连接并按订阅注入会话；CLI 无等价长连接消费面"
+      }
+    },
+    "/api/chat/events/subscriptions/{subid}": {
+      "delete": {
+        "description": "按 subid（可选 from 限定）删除当前账号的订阅；不存在也返回 200 幂等。",
+        "operationId": "chat-events-subscription-delete",
+        "parameters": [
+          {
+            "description": "订阅标识",
+            "in": "path",
+            "name": "subid",
+            "required": true,
+            "schema": {
+              "description": "订阅标识",
+              "type": "string"
+            }
+          },
+          {
+            "description": "from 限定（可选）",
+            "explode": false,
+            "in": "query",
+            "name": "from",
+            "schema": {
+              "description": "from 限定（可选）",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatEventSubscriptionDeleteOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "删除事件订阅",
+        "tags": [
+          "chat",
+          "events"
+        ],
+        "x-hive-audience": "browser",
+        "x-hive-destructive": false,
+        "x-hive-reason": "chat.fde2e.com 浏览器站点的事件订阅与 SSE 实时通道，需要浏览器会话维持长连接并按订阅注入会话；CLI 无等价长连接消费面"
+      }
+    },
     "/api/chat/key/ensure": {
       "post": {
         "description": "若当前登录者尚未绑定 Magpie Key，则以 chat 配置绑定的已启用 Magpie 服务（未配置时回退默认启用服务）创建专属 Key 并保存加密凭据，同步并发、total cost 上限与 on/off 状态；幂等。响应返回该登录者本人的唯一 Key 明文（仅此接口）。",
@@ -20978,6 +23220,2223 @@
         "x-hive-audience": "browser",
         "x-hive-destructive": false,
         "x-hive-reason": "chat.fde2e.com 浏览器站点的登录令牌与本人专属 Key 下发面，只能由浏览器站点会话使用；CLI 登录走 hive auth login"
+      }
+    },
+    "/api/chat/trade/intents": {
+      "get": {
+        "description": "返回 from 或 to 为当前账号的意图（按 createdAt desc，游标分页），不含 confirmNonce 与签名；可按 status 过滤。",
+        "operationId": "chat-trade-intents-list",
+        "parameters": [
+          {
+            "description": "状态过滤：pending|completed|cancelled|expired",
+            "explode": false,
+            "in": "query",
+            "name": "status",
+            "schema": {
+              "description": "状态过滤：pending|completed|cancelled|expired",
+              "type": "string"
+            }
+          },
+          {
+            "description": "每页数量（默认 20，上限 100）",
+            "explode": false,
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "description": "每页数量（默认 20，上限 100）",
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "游标（上一页 nextCursor）",
+            "explode": false,
+            "in": "query",
+            "name": "cursor",
+            "schema": {
+              "description": "游标（上一页 nextCursor）",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatTradeIntentsListOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "列出本人相关交易意图",
+        "tags": [
+          "chat",
+          "trade"
+        ],
+        "x-hive-audience": "browser",
+        "x-hive-destructive": false,
+        "x-hive-reason": "chat.fde2e.com 浏览器站点的积分交易/加密交付面：交易密码派生私钥与签名只在浏览器本地持有，CLI 不得代持交易密码或代签确认"
+      }
+    },
+    "/api/chat/trade/intents/{id}": {
+      "get": {
+        "description": "仅参与方（from 或 to）可见，否则 404；不含 confirmNonce。",
+        "operationId": "chat-trade-intent-get",
+        "parameters": [
+          {
+            "description": "意图 id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "意图 id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatTradeIntentGetOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "读取单个交易意图",
+        "tags": [
+          "chat",
+          "trade"
+        ],
+        "x-hive-audience": "browser",
+        "x-hive-destructive": false,
+        "x-hive-reason": "chat.fde2e.com 浏览器站点的积分交易/加密交付面：交易密码派生私钥与签名只在浏览器本地持有，CLI 不得代持交易密码或代签确认"
+      }
+    },
+    "/api/chat/trade/intents/{id}/cancel": {
+      "post": {
+        "description": "仅发起方可取消 pending 意图；非 pending 返回 409 E_TRADE_INVALID_STATE；非参与方/非本人 404。",
+        "operationId": "chat-trade-intent-cancel",
+        "parameters": [
+          {
+            "description": "意图 id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "意图 id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatTradeCancelOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "取消 pending 意图",
+        "tags": [
+          "chat",
+          "trade"
+        ],
+        "x-hive-audience": "browser",
+        "x-hive-destructive": false,
+        "x-hive-reason": "chat.fde2e.com 浏览器站点的积分交易/加密交付面：交易密码派生私钥与签名只在浏览器本地持有，CLI 不得代持交易密码或代签确认"
+      }
+    },
+    "/api/chat/trade/intents/{id}/confirm": {
+      "post": {
+        "description": "仅发起方可确认 pending 未过期意图；用发起方 publicKeySign 验证 ECDSA P-256 DER 签名（base64url）。成功后原子更新双方积分、写两条 points_ledger、同步 Magpie limit/off-key、写审计并在提交后发布事件；payment 同事务置订单 paid。重复确认 409 不重复扣款。",
+        "operationId": "chat-trade-intent-confirm",
+        "parameters": [
+          {
+            "description": "意图 id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "意图 id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChatTradeIntentConfirmInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatTradeConfirmOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Gateway"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "确认交易意图（验签并结算）",
+        "tags": [
+          "chat",
+          "trade"
+        ],
+        "x-hive-audience": "browser",
+        "x-hive-destructive": false,
+        "x-hive-reason": "chat.fde2e.com 浏览器站点的积分交易/加密交付面：交易密码派生私钥与签名只在浏览器本地持有，CLI 不得代持交易密码或代签确认"
+      }
+    },
+    "/api/chat/trade/key": {
+      "post": {
+        "description": "提交 P-256 未压缩点 publicKeyEnc/publicKeySign（base64url）。首次 201 created=true；已存在且两公钥相同 200 created=false（幂等）；不同 409 E_TRADE_KEY_EXISTS；非法点 400 E_VALIDATION。",
+        "operationId": "chat-trade-key-register",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChatTradeKeyInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatTradeKeyOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "注册交易公钥",
+        "tags": [
+          "chat",
+          "trade"
+        ],
+        "x-hive-audience": "browser",
+        "x-hive-destructive": false,
+        "x-hive-reason": "chat.fde2e.com 浏览器站点的积分交易/加密交付面：交易密码派生私钥与签名只在浏览器本地持有，CLI 不得代持交易密码或代签确认"
+      },
+      "put": {
+        "description": "提交新公钥对及 previousSignature（对 fde2e-trade-rotate-v1 规范串用旧 sign 私钥签名）。无既有公钥 409 E_TRADE_KEY_NOT_SET；验签失败 401 E_TRADE_SIGNATURE_INVALID。",
+        "operationId": "chat-trade-key-rotate",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChatTradeKeyRotateInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatTradeKeyOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "轮换交易公钥",
+        "tags": [
+          "chat",
+          "trade"
+        ],
+        "x-hive-audience": "browser",
+        "x-hive-destructive": false,
+        "x-hive-reason": "chat.fde2e.com 浏览器站点的积分交易/加密交付面：交易密码派生私钥与签名只在浏览器本地持有，CLI 不得代持交易密码或代签确认"
+      }
+    },
+    "/api/chat/trade/ledger": {
+      "get": {
+        "description": "返回当前账号 points_ledger（按 createdAt desc，游标分页）。",
+        "operationId": "chat-trade-ledger-list",
+        "parameters": [
+          {
+            "description": "每页数量（默认 20，上限 100）",
+            "explode": false,
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "description": "每页数量（默认 20，上限 100）",
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "游标（上一页 nextCursor）",
+            "explode": false,
+            "in": "query",
+            "name": "cursor",
+            "schema": {
+              "description": "游标（上一页 nextCursor）",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatTradeLedgerListOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "当前账号积分流水",
+        "tags": [
+          "chat",
+          "trade"
+        ],
+        "x-hive-audience": "browser",
+        "x-hive-destructive": false,
+        "x-hive-reason": "chat.fde2e.com 浏览器站点的积分交易/加密交付面：交易密码派生私钥与签名只在浏览器本地持有，CLI 不得代持交易密码或代签确认"
+      }
+    },
+    "/api/chat/trade/lookup": {
+      "get": {
+        "description": "按用户名精确优先/前缀或账号 id 前缀查找（limit 20，q 长度 1..64）；返回 tradeReady 与已注册公钥，不返回对方积分或其他隐私。",
+        "operationId": "chat-trade-lookup",
+        "parameters": [
+          {
+            "description": "用户名或账号 id（长度 1..64）",
+            "explode": false,
+            "in": "query",
+            "name": "q",
+            "schema": {
+              "description": "用户名或账号 id（长度 1..64）",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatTradeLookupOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "查询交易对象",
+        "tags": [
+          "chat",
+          "trade"
+        ],
+        "x-hive-audience": "browser",
+        "x-hive-destructive": false,
+        "x-hive-reason": "chat.fde2e.com 浏览器站点的积分交易/加密交付面：交易密码派生私钥与签名只在浏览器本地持有，CLI 不得代持交易密码或代签确认"
+      }
+    },
+    "/api/chat/trade/me": {
+      "get": {
+        "description": "返回当前 chat 登录账号的基础信息、积分（magpie_user_keys.balance_cents，未绑定默认 0 与 normal 组）以及交易公钥注册状态与指纹。",
+        "operationId": "chat-trade-me",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatTradeMeOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "交易账户信息（积分/公钥状态）",
+        "tags": [
+          "chat",
+          "trade"
+        ],
+        "x-hive-audience": "browser",
+        "x-hive-destructive": false,
+        "x-hive-reason": "chat.fde2e.com 浏览器站点的积分交易/加密交付面：交易密码派生私钥与签名只在浏览器本地持有，CLI 不得代持交易密码或代签确认"
+      }
+    },
+    "/api/chat/trade/orders": {
+      "get": {
+        "description": "role=all|buyer|seller（默认 all），仅返回本人参与的订单；密文字段只对参与方可见。",
+        "operationId": "chat-trade-orders-list",
+        "parameters": [
+          {
+            "description": "all | buyer | seller（默认 all）",
+            "explode": false,
+            "in": "query",
+            "name": "role",
+            "schema": {
+              "description": "all | buyer | seller（默认 all）",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatTradeOrdersListOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "订单列表",
+        "tags": [
+          "chat",
+          "trade"
+        ],
+        "x-hive-audience": "browser",
+        "x-hive-destructive": false,
+        "x-hive-reason": "chat.fde2e.com 浏览器站点的积分交易/加密交付面：交易密码派生私钥与签名只在浏览器本地持有，CLI 不得代持交易密码或代签确认"
+      },
+      "post": {
+        "description": "校验商品 active 且卖家有商品订单主题订阅+在线，否则 409 E_SELLER_OFFLINE；不能买自己商品 400；买家已有 pending 意图 409 E_TRADE_ACTIVE_PENDING；同事务创建 pending_payment 订单与 payment 意图（memo=order:\u003corderId\u003e）。只存 buyerInputCipher 密文。",
+        "operationId": "chat-trade-order-create",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChatTradeOrderCreateInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatTradeOrderCreateOutputBody"
+                }
+              }
+            },
+            "description": "Created",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "下单（创建订单 + payment 意图）",
+        "tags": [
+          "chat",
+          "trade"
+        ],
+        "x-hive-audience": "browser",
+        "x-hive-destructive": false,
+        "x-hive-reason": "chat.fde2e.com 浏览器站点的积分交易/加密交付面：交易密码派生私钥与签名只在浏览器本地持有，CLI 不得代持交易密码或代签确认"
+      }
+    },
+    "/api/chat/trade/orders/{id}": {
+      "get": {
+        "description": "仅参与方可见，否则 404。",
+        "operationId": "chat-trade-order-get",
+        "parameters": [
+          {
+            "description": "订单 id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "订单 id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatTradeOrderGetOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "订单详情",
+        "tags": [
+          "chat",
+          "trade"
+        ],
+        "x-hive-audience": "browser",
+        "x-hive-destructive": false,
+        "x-hive-reason": "chat.fde2e.com 浏览器站点的积分交易/加密交付面：交易密码派生私钥与签名只在浏览器本地持有，CLI 不得代持交易密码或代签确认"
+      }
+    },
+    "/api/chat/trade/orders/{id}/deliver": {
+      "post": {
+        "description": "仅卖家且订单为 paid（否则 409 E_ORDER_INVALID_STATE）；保存 deliveryCipher 密文→delivered；重复同幂等键返回同订单；发布 order.delivered 到 order:\u003cid\u003e/buyer 账户/product 主题。",
+        "operationId": "chat-trade-order-deliver",
+        "parameters": [
+          {
+            "description": "订单 id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "订单 id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChatTradeOrderDeliverInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatTradeOrderDeliverOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "发货（仅卖家）",
+        "tags": [
+          "chat",
+          "trade"
+        ],
+        "x-hive-audience": "browser",
+        "x-hive-destructive": false,
+        "x-hive-reason": "chat.fde2e.com 浏览器站点的积分交易/加密交付面：交易密码派生私钥与签名只在浏览器本地持有，CLI 不得代持交易密码或代签确认"
+      }
+    },
+    "/api/chat/trade/orders/{id}/delivery": {
+      "get": {
+        "description": "仅订单买家可读 deliveryCipher；未交付 409 E_ORDER_INVALID_STATE；非买家 404。",
+        "operationId": "chat-trade-order-delivery-get",
+        "parameters": [
+          {
+            "description": "订单 id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "订单 id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatTradeOrderDeliveryOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "读取发货密文（仅买家）",
+        "tags": [
+          "chat",
+          "trade"
+        ],
+        "x-hive-audience": "browser",
+        "x-hive-destructive": false,
+        "x-hive-reason": "chat.fde2e.com 浏览器站点的积分交易/加密交付面：交易密码派生私钥与签名只在浏览器本地持有，CLI 不得代持交易密码或代签确认"
+      }
+    },
+    "/api/chat/trade/products": {
+      "get": {
+        "description": "默认只列 active 商品；includeMine=1 时附带自己（卖家）的非 active 商品；q 过滤名称/描述。每项含 sellerOnline（商品订单主题有订阅且卖家有活跃 SSE 连接）。",
+        "operationId": "chat-trade-products-list",
+        "parameters": [
+          {
+            "description": "按名称/描述过滤（≤64）",
+            "explode": false,
+            "in": "query",
+            "name": "q",
+            "schema": {
+              "description": "按名称/描述过滤（≤64）",
+              "type": "string"
+            }
+          },
+          {
+            "description": "includeMine=1 时附带自己（卖家）的非 active 商品",
+            "explode": false,
+            "in": "query",
+            "name": "includeMine",
+            "schema": {
+              "description": "includeMine=1 时附带自己（卖家）的非 active 商品",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatTradeProductsListOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "商品列表",
+        "tags": [
+          "chat",
+          "trade"
+        ],
+        "x-hive-audience": "browser",
+        "x-hive-destructive": false,
+        "x-hive-reason": "chat.fde2e.com 浏览器站点的积分交易/加密交付面：交易密码派生私钥与签名只在浏览器本地持有，CLI 不得代持交易密码或代签确认"
+      },
+      "post": {
+        "description": "name 1..80、description ≤500、priceCents 1..100000000、inputSchema 为 JSON 对象（≤4KB，可选，原样保存）；卖家必须已注册交易公钥，publicKeyEnc 缺省取自己的快照。",
+        "operationId": "chat-trade-products-create",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChatTradeProductCreateInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatTradeProductCreateOutputBody"
+                }
+              }
+            },
+            "description": "Created",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "上架商品",
+        "tags": [
+          "chat",
+          "trade"
+        ],
+        "x-hive-audience": "browser",
+        "x-hive-destructive": false,
+        "x-hive-reason": "chat.fde2e.com 浏览器站点的积分交易/加密交付面：交易密码派生私钥与签名只在浏览器本地持有，CLI 不得代持交易密码或代签确认"
+      }
+    },
+    "/api/chat/trade/products/{id}": {
+      "get": {
+        "description": "按 id 读取商品；不存在 404。",
+        "operationId": "chat-trade-product-get",
+        "parameters": [
+          {
+            "description": "商品 id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "商品 id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatTradeProductOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "商品详情",
+        "tags": [
+          "chat",
+          "trade"
+        ],
+        "x-hive-audience": "browser",
+        "x-hive-destructive": false,
+        "x-hive-reason": "chat.fde2e.com 浏览器站点的积分交易/加密交付面：交易密码派生私钥与签名只在浏览器本地持有，CLI 不得代持交易密码或代签确认"
+      },
+      "patch": {
+        "description": "局部更新 name/description/priceCents/inputSchema/status（active|unlisted）；仅卖家可改，否则 404。",
+        "operationId": "chat-trade-product-update",
+        "parameters": [
+          {
+            "description": "商品 id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "商品 id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChatTradeProductUpdateInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatTradeProductOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "修改商品（仅卖家）",
+        "tags": [
+          "chat",
+          "trade"
+        ],
+        "x-hive-audience": "browser",
+        "x-hive-destructive": false,
+        "x-hive-reason": "chat.fde2e.com 浏览器站点的积分交易/加密交付面：交易密码派生私钥与签名只在浏览器本地持有，CLI 不得代持交易密码或代签确认"
+      }
+    },
+    "/api/chat/trade/transfers": {
+      "post": {
+        "description": "创建 kind=transfer 的 pending 意图：校验对方存在/非本人/active/已注册公钥、发起方余额充足且已注册公钥、金额 1..100000000；已有 pending 意图返回 409 E_TRADE_ACTIVE_PENDING（details.existingIntentId + existingIntent）；同 idempotencyKey 重复请求返回同一意图。响应含 confirmNonce 与 canonicalString。",
+        "operationId": "chat-trade-transfer-create",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChatTradeTransferInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatTradeTransferOutputBody"
+                }
+              }
+            },
+            "description": "Created",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "创建转账意图",
+        "tags": [
+          "chat",
+          "trade"
+        ],
+        "x-hive-audience": "browser",
+        "x-hive-destructive": false,
+        "x-hive-reason": "chat.fde2e.com 浏览器站点的积分交易/加密交付面：交易密码派生私钥与签名只在浏览器本地持有，CLI 不得代持交易密码或代签确认"
       }
     },
     "/api/cli/token": {

@@ -1,0 +1,730 @@
+// Trade points P2P (change trade-points-p2p): shared crypto/shape helpers,
+// DTOs, event hub and event dispatch.
+//
+// 边界：服务端只验证 P-256 公钥点、ECDSA DER 签名与密文信封形状/大小；不存交易
+// 密码/私钥，不解密信封，不把密文/签名原文写入审计或日志。
+package httpapi
+
+import (
+	"bytes"
+	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"regexp"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgtype"
+
+	"github.com/jixoai/fde2e-hive/server/internal/apierr"
+	"github.com/jixoai/fde2e-hive/server/internal/audit"
+	"github.com/jixoai/fde2e-hive/server/internal/db/sqlcgen"
+	"github.com/jixoai/fde2e-hive/server/internal/session"
+)
+
+const (
+	tradeMaxAmountCents    = 100000000
+	tradeMaxMemoRunes      = 200
+	tradeMaxEnvelopeBytes  = 32 * 1024
+	tradeMaxInputSchema    = 4 * 1024
+	tradeMaxPublishBytes   = 32 * 1024
+	tradeIntentTTL         = 10 * time.Minute
+	tradeConfirmPrefix     = "fde2e-trade-confirm-v1"
+	tradeRotatePrefix      = "fde2e-trade-rotate-v1"
+	tradeEnvelopeAlg       = "P256-ECDH-AES-256-GCM"
+	tradeEnvelopeVersion   = 1
+	tradeDefaultGroupKey   = "normal"
+	tradeDefaultGroupName  = "普通组"
+	tradeDefaultConcurrency = 4
+	tradeListLimitDefault  = 20
+	tradeListLimitMax      = 100
+)
+
+var tradeIDPattern = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
+var tradeSubidPattern = regexp.MustCompile(`^[A-Za-z0-9._:-]{1,64}$`)
+var tradeTopicPattern = regexp.MustCompile(`^[A-Za-z0-9._:-]{1,200}$`)
+
+// ---------------------------------------------------------------------------
+// error helpers
+// ---------------------------------------------------------------------------
+
+func tradeValidationError(message, location string) *apierr.Error {
+	return apierr.New(http.StatusBadRequest, apierr.CodeValidation, "参数校验失败："+message).
+		WithDetails(apierr.Detail{Message: message, Location: location})
+}
+
+func tradeConflict(message string, code apierr.Code) *apierr.Error {
+	return apierr.New(http.StatusConflict, code, message)
+}
+
+func tradeNotFound(message string) *apierr.Error {
+	return apierr.New(http.StatusNotFound, apierr.CodeNotFound, message)
+}
+
+// ---------------------------------------------------------------------------
+// base64url / P-256 / envelope helpers
+// ---------------------------------------------------------------------------
+
+func tradeBase64URLDecode(value string) ([]byte, bool) {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return nil, false
+	}
+	if data, err := base64.RawURLEncoding.DecodeString(value); err == nil {
+		return data, true
+	}
+	if data, err := base64.URLEncoding.DecodeString(value); err == nil {
+		return data, true
+	}
+	return nil, false
+}
+
+// tradeParsePublicKey validates a P-256 uncompressed point (65 bytes) encoded
+// as base64url and returns it as an *ecdsa.PublicKey.
+func tradeParsePublicKey(value string) (*ecdsa.PublicKey, bool) {
+	raw, ok := tradeBase64URLDecode(value)
+	if !ok || len(raw) != 65 || raw[0] != 0x04 {
+		return nil, false
+	}
+	x, y := elliptic.Unmarshal(elliptic.P256(), raw)
+	if x == nil || y == nil {
+		return nil, false
+	}
+	return &ecdsa.PublicKey{Curve: elliptic.P256(), X: x, Y: y}, true
+}
+
+// tradeKeyFingerprint is base64url(sha256(publicKeyEnc || publicKeySign))[:16].
+func tradeKeyFingerprint(publicKeyEnc, publicKeySign string) string {
+	encRaw, _ := base64.RawURLEncoding.DecodeString(publicKeyEnc)
+	signRaw, _ := base64.RawURLEncoding.DecodeString(publicKeySign)
+	h := sha256.New()
+	h.Write(encRaw)
+	h.Write(signRaw)
+	sum := h.Sum(nil)
+	return base64.RawURLEncoding.EncodeToString(sum[:16])
+}
+
+func tradeVerifySignature(publicKeySignB64, canonical, signatureB64 string) bool {
+	pub, ok := tradeParsePublicKey(publicKeySignB64)
+	if !ok {
+		return false
+	}
+	sig, ok := tradeBase64URLDecode(signatureB64)
+	if !ok || len(sig) == 0 || len(sig) > 128 {
+		return false
+	}
+	digest := sha256.Sum256([]byte(canonical))
+	return ecdsa.VerifyASN1(pub, digest[:], sig)
+}
+
+func tradeConfirmCanonical(intentID, kind, fromAccountID, toAccountID string, amountCents int64, nonce string) string {
+	return tradeConfirmPrefix + "\n" + intentID + "\n" + kind + "\n" + fromAccountID + "\n" +
+		toAccountID + "\n" + itoa64(amountCents) + "\n" + nonce
+}
+
+func tradeRotateCanonical(accountID, newPublicKeyEnc, newPublicKeySign string) string {
+	return tradeRotatePrefix + "\n" + accountID + "\n" + newPublicKeyEnc + "\n" + newPublicKeySign
+}
+
+func itoa64(v int64) string {
+	if v == 0 {
+		return "0"
+	}
+	neg := v < 0
+	if neg {
+		v = -v
+	}
+	var buf [20]byte
+	i := len(buf)
+	for v > 0 {
+		i--
+		buf[i] = byte('0' + v%10)
+		v /= 10
+	}
+	if neg {
+		i--
+		buf[i] = '-'
+	}
+	return string(buf[i:])
+}
+
+// randomUUIDv4 returns a RFC 4122 v4 UUID string for rows whose id we mint in
+// Go rather than relying on gen_random_uuid() in SQL.
+func randomUUIDv4() string {
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		// crypto/rand failure is fatal for security-sensitive ids; fall back
+		// to time-based uniqueness is unacceptable, so panic (never expected).
+		panic("httpapi: crypto/rand unavailable: " + err.Error())
+	}
+	b[6] = (b[6] & 0x0f) | 0x40
+	b[8] = (b[8] & 0x3f) | 0x80
+	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])
+}
+
+func tradeRandomNonce() (string, error) {
+	buf := make([]byte, 24)
+	if _, err := rand.Read(buf); err != nil {
+		return "", err
+	}
+	return base64.RawURLEncoding.EncodeToString(buf), nil
+}
+
+// tradeEnvelope is the client E2EE envelope shape (server never decrypts it).
+type tradeEnvelope struct {
+	V   int    `json:"v"`
+	Alg string `json:"alg"`
+	Epk string `json:"epk"`
+	Iv  string `json:"iv"`
+	Ct  string `json:"ct"`
+}
+
+// tradeValidateEnvelope validates the envelope's shape and size only (≤32KB,
+// v=1, alg=P256-ECDH-AES-256-GCM, epk 65-byte uncompressed P-256 point, iv
+// 12 bytes, non-empty ct). raw is preserved verbatim in the database.
+func tradeValidateEnvelope(raw json.RawMessage, location string) (json.RawMessage, *apierr.Error) {
+	if len(raw) == 0 {
+		return nil, tradeValidationError("密文信封必填", location)
+	}
+	var buf bytes.Buffer
+	if err := json.Compact(&buf, raw); err != nil {
+		return nil, tradeValidationError("密文信封必须是合法 JSON 对象", location)
+	}
+	compact := json.RawMessage(buf.Bytes())
+	if len(compact) > tradeMaxEnvelopeBytes {
+		return nil, tradeValidationError("密文信封超过 32KB 上限", location)
+	}
+	var env tradeEnvelope
+	if err := json.Unmarshal(compact, &env); err != nil {
+		return nil, tradeValidationError("密文信封必须是 JSON 对象 {v,alg,epk,iv,ct}", location)
+	}
+	if env.V != tradeEnvelopeVersion {
+		return nil, tradeValidationError("密文信封 v 必须为 1", location+".v")
+	}
+	if env.Alg != tradeEnvelopeAlg {
+		return nil, tradeValidationError("密文信封 alg 必须为 P256-ECDH-AES-256-GCM", location+".alg")
+	}
+	epk, ok := tradeBase64URLDecode(env.Epk)
+	if !ok || len(epk) != 65 || epk[0] != 0x04 {
+		return nil, tradeValidationError("密文信封 epk 必须是 65 字节未压缩 P-256 点（base64url）", location+".epk")
+	}
+	if _, valid := tradeParsePublicKey(env.Epk); !valid {
+		return nil, tradeValidationError("密文信封 epk 不是合法 P-256 点", location+".epk")
+	}
+	iv, ok := tradeBase64URLDecode(env.Iv)
+	if !ok || len(iv) != 12 {
+		return nil, tradeValidationError("密文信封 iv 必须是 12 字节（base64url）", location+".iv")
+	}
+	ct, ok := tradeBase64URLDecode(env.Ct)
+	if !ok || len(ct) < 17 {
+		return nil, tradeValidationError("密文信封 ct 必须包含 GCM tag（base64url）", location+".ct")
+	}
+	return compact, nil
+}
+
+// tradeValidateInputSchema validates an optional product inputSchema: must be
+// a JSON object and ≤4KB; empty/nil returns `{}`.
+func tradeValidateInputSchema(raw json.RawMessage, location string) (json.RawMessage, *apierr.Error) {
+	trimmed := strings.TrimSpace(string(raw))
+	if trimmed == "" || trimmed == "null" {
+		return json.RawMessage(`{}`), nil
+	}
+	var buf bytes.Buffer
+	if err := json.Compact(&buf, raw); err != nil {
+		return nil, tradeValidationError("inputSchema 必须是 JSON 对象", location)
+	}
+	compact := buf.String()
+	if len(compact) > tradeMaxInputSchema {
+		return nil, tradeValidationError("inputSchema 超过 4KB 上限", location)
+	}
+	var obj map[string]json.RawMessage
+	if err := json.Unmarshal(json.RawMessage(compact), &obj); err != nil || obj == nil {
+		return nil, tradeValidationError("inputSchema 必须是 JSON 对象", location)
+	}
+	return json.RawMessage(compact), nil
+}
+
+// ---------------------------------------------------------------------------
+// DTOs
+// ---------------------------------------------------------------------------
+
+type tradeAccountRefDTO struct {
+	ID          string `json:"id"`
+	Username    string `json:"username"`
+	DisplayName string `json:"displayName"`
+}
+
+type tradePointsDTO struct {
+	BalanceCents int    `json:"balanceCents"`
+	GroupKey     string `json:"groupKey"`
+	GroupName    string `json:"groupName"`
+	Concurrency  int    `json:"concurrency"`
+}
+
+type tradeKeyInfoDTO struct {
+	KeyRegistered  bool    `json:"keyRegistered"`
+	KeyFingerprint *string `json:"keyFingerprint"`
+	PublicKeyEnc   *string `json:"publicKeyEnc"`
+	PublicKeySign  *string `json:"publicKeySign"`
+}
+
+type tradeKeyResponseDTO struct {
+	KeyRegistered  bool   `json:"keyRegistered"`
+	KeyFingerprint string `json:"keyFingerprint"`
+	PublicKeyEnc   string `json:"publicKeyEnc"`
+	PublicKeySign  string `json:"publicKeySign"`
+	Created        bool   `json:"created"`
+}
+
+type tradeLookupItemDTO struct {
+	AccountID      string `json:"accountId"`
+	Username       string `json:"username"`
+	DisplayName    string `json:"displayName"`
+	TradeReady     bool   `json:"tradeReady"`
+	KeyFingerprint string `json:"keyFingerprint,omitempty"`
+	PublicKeyEnc   string `json:"publicKeyEnc,omitempty"`
+}
+
+type tradeCounterpartyDTO struct {
+	AccountID      string `json:"accountId"`
+	Username       string `json:"username"`
+	DisplayName    string `json:"displayName"`
+	PublicKeyEnc   string `json:"publicKeyEnc"`
+	PublicKeySign  string `json:"publicKeySign,omitempty"`
+	KeyFingerprint string `json:"keyFingerprint"`
+}
+
+type tradeIntentDTO struct {
+	ID              string     `json:"id"`
+	Kind            string     `json:"kind"`
+	Status          string     `json:"status"`
+	FromAccountID   string     `json:"fromAccountId"`
+	FromUsername    string     `json:"fromUsername"`
+	FromDisplayName string     `json:"fromDisplayName"`
+	ToAccountID     string     `json:"toAccountId"`
+	ToUsername      string     `json:"toUsername"`
+	ToDisplayName   string     `json:"toDisplayName"`
+	AmountCents     int        `json:"amountCents"`
+	Memo            string     `json:"memo"`
+	RefOrderID      string     `json:"refOrderId,omitempty"`
+	CreatedAt       time.Time  `json:"createdAt"`
+	CompletedAt     *time.Time `json:"completedAt,omitempty"`
+	CancelledAt     *time.Time `json:"cancelledAt,omitempty"`
+	ExpiresAt       *time.Time `json:"expiresAt,omitempty"`
+}
+
+// tradeIntentFullDTO adds confirmNonce and canonicalString; it is returned only
+// to the creator in create-responses (never in list/get projections).
+type tradeIntentFullDTO struct {
+	tradeIntentDTO
+	ConfirmNonce    string `json:"confirmNonce"`
+	CanonicalString string `json:"canonicalString"`
+}
+
+type tradeLedgerEntryDTO struct {
+	ID                    string    `json:"id"`
+	DeltaCents            int       `json:"deltaCents"`
+	BalanceAfterCents     int       `json:"balanceAfterCents"`
+	CounterpartyAccountID *string   `json:"counterpartyAccountId"`
+	CounterpartyUsername  *string   `json:"counterpartyUsername"`
+	Reason                string    `json:"reason"`
+	RefID                 string    `json:"refId"`
+	CreatedAt             time.Time `json:"createdAt"`
+}
+
+type tradeProductDTO struct {
+	ID                string          `json:"id"`
+	SellerAccountID   string          `json:"sellerAccountId"`
+	SellerUsername    string          `json:"sellerUsername"`
+	SellerDisplayName string          `json:"sellerDisplayName"`
+	Name              string          `json:"name"`
+	Description       string          `json:"description"`
+	PriceCents        int             `json:"priceCents"`
+	InputSchema       json.RawMessage `json:"inputSchema"`
+	PublicKeyEnc      string          `json:"publicKeyEnc"`
+	SellerOnline      bool            `json:"sellerOnline"`
+	Status            string          `json:"status"`
+	CreatedAt         time.Time       `json:"createdAt"`
+}
+
+type tradeOrderDTO struct {
+	ID                string          `json:"id"`
+	ProductID         string          `json:"productId"`
+	ProductName       string          `json:"productName"`
+	SellerAccountID   string          `json:"sellerAccountId"`
+	SellerUsername    string          `json:"sellerUsername"`
+	SellerDisplayName string          `json:"sellerDisplayName"`
+	BuyerAccountID    string          `json:"buyerAccountId"`
+	BuyerUsername     string          `json:"buyerUsername"`
+	BuyerDisplayName  string          `json:"buyerDisplayName"`
+	PriceCents        int             `json:"priceCents"`
+	Status            string          `json:"status"`
+	RefIntentID       *string         `json:"refIntentId"`
+	BuyerInputCipher  json.RawMessage `json:"buyerInputCipher,omitempty"`
+	DeliveryCipher    json.RawMessage `json:"deliveryCipher,omitempty"`
+	BuyerPublicKeyEnc string          `json:"buyerPublicKeyEnc"`
+	CreatedAt         time.Time       `json:"createdAt"`
+	PaidAt            *time.Time      `json:"paidAt,omitempty"`
+	DeliveredAt       *time.Time      `json:"deliveredAt,omitempty"`
+}
+
+type tradeSubscriptionDTO struct {
+	Subid     string    `json:"subid"`
+	From      string    `json:"from"`
+	Topic     string    `json:"topic"`
+	CreatedAt time.Time `json:"createdAt"`
+}
+
+// ---------------------------------------------------------------------------
+// intent / order DTO mapping
+// ---------------------------------------------------------------------------
+
+func (a *api) tradeIntentDTOFromRow(row sqlcgen.GetTradeIntentByIDRow) tradeIntentDTO {
+	return tradeIntentDTO{
+		ID:              row.ID,
+		Kind:            row.Kind,
+		Status:          row.Status,
+		FromAccountID:   row.FromAccountID,
+		FromUsername:    row.FromUsername,
+		FromDisplayName: row.FromDisplayName,
+		ToAccountID:     row.ToAccountID,
+		ToUsername:      row.ToUsername,
+		ToDisplayName:   row.ToDisplayName,
+		AmountCents:     int(row.AmountCents),
+		Memo:            row.Memo,
+		RefOrderID:      row.RefOrderID,
+		CreatedAt:       row.CreatedAt.Time,
+		CompletedAt:     timePtr(row.CompletedAt),
+		CancelledAt:     timePtr(row.CancelledAt),
+		ExpiresAt:       timePtr(row.ExpiresAt),
+	}
+}
+
+func (a *api) tradeIntentFullFromRow(row sqlcgen.GetTradeIntentByIDRow) tradeIntentFullDTO {
+	dto := a.tradeIntentDTOFromRow(row)
+	return tradeIntentFullDTO{
+		tradeIntentDTO:  dto,
+		ConfirmNonce:    row.ConfirmNonce,
+		CanonicalString: tradeConfirmCanonical(row.ID, row.Kind, row.FromAccountID, row.ToAccountID, int64(row.AmountCents), row.ConfirmNonce),
+	}
+}
+
+func tradeIntentDTOFromFull(full tradeIntentFullDTO) tradeIntentDTO { return full.tradeIntentDTO }
+
+func (a *api) tradeOrderDTOFromRow(row sqlcgen.GetTradeOrderByIDRow, viewer string) tradeOrderDTO {
+	dto := tradeOrderDTO{
+		ID:                row.ID,
+		ProductID:         row.ProductID,
+		ProductName:       row.ProductName,
+		SellerAccountID:   row.SellerAccountID,
+		SellerUsername:    row.SellerUsername,
+		SellerDisplayName: row.SellerDisplayName,
+		BuyerAccountID:    row.BuyerAccountID,
+		BuyerUsername:     row.BuyerUsername,
+		BuyerDisplayName:  row.BuyerDisplayName,
+		PriceCents:        int(row.PriceCents),
+		Status:            row.Status,
+		BuyerPublicKeyEnc: row.BuyerPublicKeyEnc,
+		CreatedAt:         row.CreatedAt.Time,
+		PaidAt:            timePtr(row.PaidAt),
+		DeliveredAt:       timePtr(row.DeliveredAt),
+	}
+	if row.RefIntentID != "" {
+		ref := row.RefIntentID
+		dto.RefIntentID = &ref
+	}
+	if viewer == row.BuyerAccountID || viewer == row.SellerAccountID {
+		if len(row.BuyerInputCipher) > 0 && string(row.BuyerInputCipher) != "null" {
+			dto.BuyerInputCipher = row.BuyerInputCipher
+		}
+		if len(row.DeliveryCipher) > 0 && string(row.DeliveryCipher) != "null" {
+			dto.DeliveryCipher = row.DeliveryCipher
+		}
+	}
+	return dto
+}
+
+func tradeLedgerEntryFromRow(row sqlcgen.ListPointsLedgerForAccountRow) tradeLedgerEntryDTO {
+	entry := tradeLedgerEntryDTO{
+		ID:                row.ID,
+		DeltaCents:        int(row.DeltaCents),
+		BalanceAfterCents: int(row.BalanceAfterCents),
+		Reason:            row.Reason,
+		RefID:             row.RefID,
+		CreatedAt:         row.CreatedAt.Time,
+	}
+	if row.CounterpartyAccountID != "" {
+		cp := row.CounterpartyAccountID
+		entry.CounterpartyAccountID = &cp
+	}
+	if row.CounterpartyUsername != "" {
+		cp := row.CounterpartyUsername
+		entry.CounterpartyUsername = &cp
+	}
+	return entry
+}
+
+func tradeLedgerEntryFromInsert(row sqlcgen.InsertPointsLedgerRow) tradeLedgerEntryDTO {
+	entry := tradeLedgerEntryDTO{
+		ID:                row.ID,
+		DeltaCents:        int(row.DeltaCents),
+		BalanceAfterCents: int(row.BalanceAfterCents),
+		Reason:            row.Reason,
+		RefID:             row.RefID,
+		CreatedAt:         row.CreatedAt.Time,
+	}
+	if row.CounterpartyAccountID != "" {
+		cp := row.CounterpartyAccountID
+		entry.CounterpartyAccountID = &cp
+	}
+	if row.CounterpartyUsername != "" {
+		cp := row.CounterpartyUsername
+		entry.CounterpartyUsername = &cp
+	}
+	return entry
+}
+
+// ---------------------------------------------------------------------------
+// event hub (live SSE connections per account)
+// ---------------------------------------------------------------------------
+
+type tradeEventFrame struct {
+	Seq       int64           `json:"seq"`
+	Topic     string          `json:"topic"`
+	Subid     string          `json:"subid"`
+	From      string          `json:"from"`
+	Data      json.RawMessage `json:"data"`
+	CreatedAt time.Time       `json:"createdAt"`
+}
+
+type tradeEventConn struct {
+	accountID string
+	frames    chan tradeEventFrame
+	closed    chan struct{}
+}
+
+type tradeEventHub struct {
+	mu    sync.Mutex
+	conns map[string]map[*tradeEventConn]struct{}
+}
+
+func newTradeEventHub() *tradeEventHub {
+	return &tradeEventHub{conns: map[string]map[*tradeEventConn]struct{}{}}
+}
+
+func (h *tradeEventHub) register(accountID string) *tradeEventConn {
+	conn := &tradeEventConn{
+		accountID: accountID,
+		frames:    make(chan tradeEventFrame, 128),
+		closed:    make(chan struct{}),
+	}
+	h.mu.Lock()
+	if h.conns[accountID] == nil {
+		h.conns[accountID] = map[*tradeEventConn]struct{}{}
+	}
+	h.conns[accountID][conn] = struct{}{}
+	h.mu.Unlock()
+	return conn
+}
+
+func (h *tradeEventHub) unregister(conn *tradeEventConn) {
+	if conn == nil {
+		return
+	}
+	h.mu.Lock()
+	if set := h.conns[conn.accountID]; set != nil {
+		delete(set, conn)
+		if len(set) == 0 {
+			delete(h.conns, conn.accountID)
+		}
+	}
+	h.mu.Unlock()
+	select {
+	case <-conn.closed:
+	default:
+		close(conn.closed)
+	}
+}
+
+func (h *tradeEventHub) online(accountID string) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return len(h.conns[accountID]) > 0
+}
+
+func (h *tradeEventHub) deliver(accountID string, frame tradeEventFrame) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for conn := range h.conns[accountID] {
+		select {
+		case conn.frames <- frame:
+		default:
+			// Slow consumer: drop rather than blocking settlement/dispatch.
+		}
+	}
+}
+
+// tradeEventEnvelope is the queued event to be broadcast after commit.
+type tradeEventEnvelope struct {
+	Seq          int64
+	Topic        string
+	AccountScope string
+	Data         json.RawMessage
+	CreatedAt    time.Time
+}
+
+// tradeInsertEvent inserts one event_log row through q (transaction-bound
+// during settlement) and returns the envelope to broadcast after commit.
+func tradeInsertEvent(ctx context.Context, q *sqlcgen.Queries, topic, accountScope string, data json.RawMessage) (tradeEventEnvelope, error) {
+	var scope *string
+	if accountScope != "" {
+		s := accountScope
+		scope = &s
+	}
+	row, err := q.InsertEventLog(ctx, sqlcgen.InsertEventLogParams{
+		Topic:        topic,
+		AccountScope: scope,
+		Data:         data,
+	})
+	if err != nil {
+		return tradeEventEnvelope{}, err
+	}
+	return tradeEventEnvelope{
+		Seq:          row.Seq,
+		Topic:        row.Topic,
+		AccountScope: row.AccountScope,
+		Data:         row.Data,
+		CreatedAt:    row.CreatedAt.Time,
+	}, nil
+}
+
+func (a *api) tradeBroadcastEvent(ctx context.Context, env tradeEventEnvelope) {
+	if a.tradeEvents == nil {
+		return
+	}
+	// account:<id> topics are delivered to every live connection of that
+	// account (implicit subscription; frame subid/from are empty).
+	if strings.HasPrefix(env.Topic, "account:") {
+		accountID := strings.TrimPrefix(env.Topic, "account:")
+		a.tradeEvents.deliver(accountID, tradeEventFrame{
+			Seq:       env.Seq,
+			Topic:     env.Topic,
+			Data:      env.Data,
+			CreatedAt: env.CreatedAt,
+		})
+		return
+	}
+	subs, err := a.queries.ListEventSubscriptionsByTopic(ctx, env.Topic)
+	if err != nil {
+		a.logger.Error("trade: list subscriptions for dispatch failed", "error", err, "topic", env.Topic)
+		return
+	}
+	for _, sub := range subs {
+		if env.AccountScope != "" && sub.AccountID != env.AccountScope {
+			continue
+		}
+		a.tradeEvents.deliver(sub.AccountID, tradeEventFrame{
+			Seq:       env.Seq,
+			Topic:     env.Topic,
+			Subid:     sub.Subid,
+			From:      sub.FromRef,
+			Data:      env.Data,
+			CreatedAt: env.CreatedAt,
+		})
+	}
+}
+
+func (a *api) tradeBroadcastEvents(ctx context.Context, envs []tradeEventEnvelope) {
+	for _, env := range envs {
+		a.tradeBroadcastEvent(ctx, env)
+	}
+}
+
+// tradeSellerOnline reports whether the seller has a subscription for
+// product:<productId>:orders AND at least one active SSE connection.
+func (a *api) tradeSellerOnline(ctx context.Context, productID, sellerAccountID string) bool {
+	if a.tradeEvents == nil || !a.tradeEvents.online(sellerAccountID) {
+		return false
+	}
+	rows, err := a.queries.ListEventSubscriptionsByTopic(ctx, "product:"+productID+":orders")
+	if err != nil {
+		a.logger.Error("trade: sellerOnline subscription lookup failed", "error", err)
+		return false
+	}
+	for _, row := range rows {
+		if row.AccountID == sellerAccountID {
+			return true
+		}
+	}
+	return false
+}
+
+// ---------------------------------------------------------------------------
+// audit helper (never stores ciphertext/signature bytes, only lengths)
+// ---------------------------------------------------------------------------
+
+func buildTradeAudit(ctx context.Context, snap session.Snapshot, eventType, targetID, summary string, meta map[string]any) audit.Event {
+	rm := requestMetaFrom(ctx)
+	accountID := snap.AccountID
+	return audit.Event{
+		AccountID:  &accountID,
+		ActorName:  snap.Account.Username,
+		EventType:  eventType,
+		TargetKind: "account",
+		TargetID:   stringPtrIf(targetID),
+		Summary:    summary,
+		Severity:   audit.SeverityInfo,
+		IP:         rm.IP,
+		UserAgent:  rm.UserAgent,
+		Meta:       meta,
+	}
+}
+
+func (a *api) tradeAudit(ctx context.Context, q *sqlcgen.Queries, ev audit.Event) error {
+	return audit.Insert(ctx, q, ev)
+}
+
+// ---------------------------------------------------------------------------
+// pagination cursor helpers (opaque base64url of "RFC3339Nano|uuid")
+// ---------------------------------------------------------------------------
+
+func tradeEncodeCursor(createdAt time.Time, id string) string {
+	return base64.RawURLEncoding.EncodeToString([]byte(createdAt.UTC().Format(time.RFC3339Nano) + "|" + id))
+}
+
+func tradeDecodeCursor(raw string) (pgtype.Timestamptz, *string, *apierr.Error) {
+	if strings.TrimSpace(raw) == "" {
+		return pgtype.Timestamptz{}, nil, nil
+	}
+	data, ok := tradeBase64URLDecode(raw)
+	if !ok {
+		return pgtype.Timestamptz{}, nil, tradeValidationError("cursor 非法", "query.cursor")
+	}
+	parts := strings.SplitN(string(data), "|", 2)
+	if len(parts) != 2 || !tradeIDPattern.MatchString(parts[1]) {
+		return pgtype.Timestamptz{}, nil, tradeValidationError("cursor 非法", "query.cursor")
+	}
+	t, err := time.Parse(time.RFC3339Nano, parts[0])
+	if err != nil {
+		return pgtype.Timestamptz{}, nil, tradeValidationError("cursor 非法", "query.cursor")
+	}
+	id := parts[1]
+	return pgtype.Timestamptz{Time: t, Valid: true}, &id, nil
+}
+
+func tradeClampLimit(limit int) int {
+	if limit <= 0 {
+		return tradeListLimitDefault
+	}
+	if limit > tradeListLimitMax {
+		return tradeListLimitMax
+	}
+	return limit
+}
