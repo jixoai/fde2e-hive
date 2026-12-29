@@ -131,7 +131,10 @@ func TestAliyunSignKnownVector(t *testing.T) {
 func TestAliyunSendAndQueryStatus(t *testing.T) {
 	var seen url.Values
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		seen = r.URL.Query()
+		if err := r.ParseForm(); err != nil {
+			t.Errorf("parse form: %v", err)
+		}
+		seen = r.PostForm
 		switch seen.Get("Action") {
 		case "SendSms":
 			_, _ = w.Write([]byte(`{"Code":"OK","Message":"OK","BizId":"biz-1","RequestId":"req-1"}`))

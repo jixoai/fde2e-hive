@@ -32,7 +32,7 @@ func aliyunRAMAccountsPath(parts ...string) string {
 }
 
 func aliyunRAMAccountHeader() []string {
-	return []string{"ID", "NAME", "REGION", "STATUS", "ACCESSKEY", "CHANNELS", "CONFIGURED", "LASTCHECK"}
+	return []string{"ID", "NAME", "STATUS", "ACCESSKEY", "USAGE", "CONFIGURED", "LASTCHECK"}
 }
 
 func aliyunRAMLastCheck(item map[string]any) string {
@@ -50,14 +50,29 @@ func aliyunRAMLastCheck(item map[string]any) string {
 	}
 }
 
+// aliyunRAMUsage formats the usedBy list as "sms:N" (comma-separated when
+// multiple services bind the same account).
+func aliyunRAMUsage(item map[string]any) string {
+	entries, _ := item["usedBy"].([]any)
+	parts := make([]string, 0, len(entries))
+	for _, raw := range entries {
+		entry := objectOf(raw)
+		service := tokenAPIField(entry, "service")
+		if service == "" {
+			continue
+		}
+		parts = append(parts, service+":"+tokenAPIField(entry, "count"))
+	}
+	return strings.Join(parts, ",")
+}
+
 func aliyunRAMAccountRows(item map[string]any) []string {
 	return []string{
 		tokenAPIField(item, "id"),
 		tokenAPIField(item, "name"),
-		tokenAPIField(item, "region"),
 		tokenAPIField(item, "status"),
 		tokenAPIField(item, "accessKeyIdMask"),
-		tokenAPIField(item, "channelCount"),
+		aliyunRAMUsage(item),
 		tokenAPIField(item, "secretsConfigured"),
 		aliyunRAMLastCheck(item),
 	}
@@ -123,7 +138,7 @@ func newAliyunRAMAccountsGetCommand(a *App) *cobra.Command {
 				}
 				return writeDetailTable(a.Out, tokenAPIRows(account,
 					"id", "name", "description", "accessKeyIdMask", "secretsConfigured",
-					"region", "endpoint", "status", "channelCount",
+					"status", "usedBy", "usageCount",
 					"lastCheckedAt", "lastCheckOk", "createdAt", "updatedAt"))
 			})
 		},
@@ -131,7 +146,7 @@ func newAliyunRAMAccountsGetCommand(a *App) *cobra.Command {
 }
 
 func newAliyunRAMAccountsCreateCommand(a *App) *cobra.Command {
-	var name, description, akID, akIDFile, akSecret, akSecretFile, region, endpoint, status string
+	var name, description, akID, akIDFile, akSecret, akSecretFile, status string
 	var yes bool
 	command := &cobra.Command{
 		Use:   "create",
@@ -165,12 +180,6 @@ func newAliyunRAMAccountsCreateCommand(a *App) *cobra.Command {
 			if strings.TrimSpace(description) != "" {
 				body["description"] = strings.TrimSpace(description)
 			}
-			if strings.TrimSpace(region) != "" {
-				body["region"] = strings.TrimSpace(region)
-			}
-			if strings.TrimSpace(endpoint) != "" {
-				body["endpoint"] = strings.TrimSpace(endpoint)
-			}
 			plan := fmt.Sprintf("创建阿里云 RAM 账户 %s（密钥不回显）", strings.TrimSpace(name))
 			if err := a.confirmDestructive(plan, yes); err != nil {
 				return err
@@ -198,15 +207,13 @@ func newAliyunRAMAccountsCreateCommand(a *App) *cobra.Command {
 	command.Flags().StringVar(&akIDFile, "access-key-id-file", "", "从文件读取 AccessKeyId")
 	command.Flags().StringVar(&akSecret, "access-key-secret", "", "AccessKeySecret（只写，加密存储）")
 	command.Flags().StringVar(&akSecretFile, "access-key-secret-file", "", "从文件读取 AccessKeySecret")
-	command.Flags().StringVar(&region, "region", "", "区域（默认 cn-hangzhou）")
-	command.Flags().StringVar(&endpoint, "endpoint", "", "自定义上游地址（默认 https://dysmsapi.aliyuncs.com/）")
 	command.Flags().StringVar(&status, "status", "active", "状态：active|disabled（默认 active）")
 	addYesFlag(command, &yes)
 	return command
 }
 
 func newAliyunRAMAccountsUpdateCommand(a *App) *cobra.Command {
-	var name, description, region, endpoint, status string
+	var name, description, status string
 	var akID, akIDFile, akSecret, akSecretFile string
 	var yes bool
 	command := &cobra.Command{
@@ -239,12 +246,6 @@ func newAliyunRAMAccountsUpdateCommand(a *App) *cobra.Command {
 			if flags.Changed("description") {
 				body["description"] = strings.TrimSpace(description)
 			}
-			if flags.Changed("region") {
-				body["region"] = strings.TrimSpace(region)
-			}
-			if flags.Changed("endpoint") {
-				body["endpoint"] = strings.TrimSpace(endpoint)
-			}
 			if flags.Changed("status") {
 				body["status"] = strings.TrimSpace(status)
 			}
@@ -253,7 +254,7 @@ func newAliyunRAMAccountsUpdateCommand(a *App) *cobra.Command {
 				body["accessKeySecret"] = secretVal
 			}
 			if len(body) == 0 {
-				return newUsageError("至少提供一个要修改的字段（--name/--description/--region/--endpoint/--status/--access-key-id/--access-key-secret）")
+				return newUsageError("至少提供一个要修改的字段（--name/--description/--status/--access-key-id/--access-key-secret）")
 			}
 			plan := "更新阿里云 RAM 账户 " + args[0]
 			if idVal != "" {
@@ -281,8 +282,6 @@ func newAliyunRAMAccountsUpdateCommand(a *App) *cobra.Command {
 	}
 	command.Flags().StringVar(&name, "name", "", "新名称")
 	command.Flags().StringVar(&description, "description", "", "新描述")
-	command.Flags().StringVar(&region, "region", "", "新区域")
-	command.Flags().StringVar(&endpoint, "endpoint", "", "新上游地址（空串保持原值）")
 	command.Flags().StringVar(&status, "status", "", "新状态：active|disabled")
 	command.Flags().StringVar(&akID, "access-key-id", "", "新 AccessKeyId（只写，与 --access-key-secret 成对）")
 	command.Flags().StringVar(&akIDFile, "access-key-id-file", "", "从文件读取新 AccessKeyId")
@@ -299,7 +298,7 @@ func newAliyunRAMAccountsDeleteCommand(a *App) *cobra.Command {
 		Short: "删除阿里云 RAM 账户（DELETE /api/aliyun-ram/accounts/{id}；有通道绑定时拒绝）",
 		Args:  exactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			plan := "删除阿里云 RAM 账户 " + args[0] + "（不可恢复；仍被短信通道绑定时会被拒绝）"
+			plan := "删除阿里云 RAM 账户 " + args[0] + "（不可恢复；仍有服务绑定时会被拒绝）"
 			if err := a.confirmDestructive(plan, yes); err != nil {
 				return err
 			}
@@ -323,7 +322,7 @@ func newAliyunRAMAccountsDeleteCommand(a *App) *cobra.Command {
 func newAliyunRAMAccountsTestCommand(a *App) *cobra.Command {
 	return &cobra.Command{
 		Use:   "test <id>",
-		Short: "测试阿里云 RAM 账户凭据连通性（POST /api/aliyun-ram/accounts/{id}/test）",
+		Short: "测试阿里云 RAM 账户凭据连通性（STS GetCallerIdentity；POST /api/aliyun-ram/accounts/{id}/test）",
 		Args:  exactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			auth, err := a.requireAuth()

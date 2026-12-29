@@ -15,10 +15,12 @@ const ACCOUNT: AliyunRamAccount = {
   description: "运营与通知短信共用",
   accessKeyIdMask: "LTAI••••••••7X2Q",
   secretsConfigured: true,
-  region: "cn-hangzhou",
-  endpoint: "https://dysmsapi.aliyuncs.com/",
   status: "active",
-  channelCount: 2,
+  usedBy: [
+    { service: "sms", resource: "channel", count: 2 },
+    { service: "domain", resource: "channel", count: 1 },
+  ],
+  usageCount: 3,
   lastCheckedAt: "2026-12-28T08:00:00.000Z",
   lastCheckOk: true,
   createdAt: "2026-12-20T08:00:00.000Z",
@@ -56,14 +58,14 @@ describe("AliyunRamPage", () => {
     expect(screen.getAllByRole("button", { name: /新增账户/ }).length).toBeGreaterThan(0);
   });
 
-  it("列表成功：显示名称/区域/Endpoint/掩码/状态/绑定通道数/最近检测，不含明文密钥", async () => {
+  it("列表成功：显示名称/描述/掩码/状态/使用情况/最近检测，不含明文密钥", async () => {
     let tested = false;
     mountApi((url, init) => {
       if (url.startsWith("/api/auth/me")) return json(makeMe({ role: "admin" }));
       if (url === "/api/aliyun-ram/accounts") return json({ items: [ACCOUNT] });
       if (url === "/api/aliyun-ram/accounts/ram-1/test" && init.method === "POST") {
         tested = true;
-        return json({ ok: true, provider: "aliyun", latencyMs: 37, checkedAt: "2026-12-28T09:00:00.000Z" });
+        return json({ ok: true, provider: "aliyun-sts", latencyMs: 37, checkedAt: "2026-12-28T09:00:00.000Z" });
       }
       throw new Error(`unexpected request: ${url} ${init.method ?? "GET"}`);
     });
@@ -71,9 +73,8 @@ describe("AliyunRamPage", () => {
 
     expect(await screen.findByText("短信主账号")).toBeInTheDocument();
     expect(screen.getByText("运营与通知短信共用")).toBeInTheDocument();
-    expect(screen.getByText("cn-hangzhou")).toBeInTheDocument();
-    expect(screen.getByText("https://dysmsapi.aliyuncs.com/")).toBeInTheDocument();
     expect(screen.getByText("LTAI••••••••7X2Q")).toBeInTheDocument();
+    expect(screen.getByText("短信通道 2 · 域名通道 1")).toBeInTheDocument();
     expect(screen.getByText("启用")).toBeInTheDocument();
     expect(screen.getByText("成功")).toBeInTheDocument();
     expect(document.body.textContent ?? "").not.toContain("accessKeySecret");
@@ -82,7 +83,7 @@ describe("AliyunRamPage", () => {
     await waitFor(() => expect(tested).toBe(true));
     const { toast } = await import("sonner");
     await waitFor(() =>
-      expect(toast.success).toHaveBeenCalledWith(expect.stringContaining("37 ms")),
+      expect(toast.success).toHaveBeenCalledWith("凭据有效（aliyun-sts，37 ms）"),
     );
   });
 
@@ -123,7 +124,6 @@ describe("AliyunRamPage", () => {
       description: "主账号",
       accessKeyId: "LTAI5tPlainAccessKeyId",
       accessKeySecret: "super-secret-value-0001",
-      region: "cn-hangzhou",
       status: "active",
     });
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
@@ -220,8 +220,6 @@ describe("AliyunRamPage", () => {
     expect(putBody).toEqual({
       name: "改名后",
       description: "运营与通知短信共用",
-      region: "cn-hangzhou",
-      endpoint: "https://dysmsapi.aliyuncs.com/",
       status: "active",
     });
     expect(putBody).not.toHaveProperty("accessKeyId");

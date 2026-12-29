@@ -124,6 +124,10 @@ const PointsManagePage = lazy(() =>
     default: module.PointsManagePage,
   })),
 );
+const DomainsPage = lazy(() =>
+  import("@/routes/domains-page").then((module) => ({ default: module.DomainsPage })),
+);
+);
 
 function SuspensePage({ children }: { children: React.ReactNode }) {
   return <Suspense fallback={<FullPageLoading chrome={false} />}>{children}</Suspense>;
@@ -165,6 +169,15 @@ export const router = createBrowserRouter([
         element: (
           <SuspensePage>
             <SmsPage />
+          </SuspensePage>
+        ),
+      },
+      {
+        path: "domains",
+        // DomainsPage owns its capability gate (page header + denied state), matching /sms.
+        element: (
+          <SuspensePage>
+            <DomainsPage />
           </SuspensePage>
         ),
       },
@@ -257,9 +270,8 @@ export const router = createBrowserRouter([
      这里是 SPA 内直访的兜底重定向，保持旧链接可达）。 */
   { path: "/admin", element: <Navigate to="/users" replace /> },
   { path: "/admin/accounts", element: <Navigate to="/users" replace /> },
-  /* 域名/通道合并为「隧道」（feat-hive-cli-tunnel）；旧链接按模式落到同一页。 */
-  { path: "/domains", element: <Navigate to="/tunnels?mode=proxy" replace /> },
-  { path: "/admin/domains", element: <Navigate to="/tunnels?mode=proxy" replace /> },
+  /* 域名管理独立成页（feat-hive-domain-dns）；旧管理台路径收敛到 /domains。 */
+  { path: "/admin/domains", element: <Navigate to="/domains" replace /> },
   { path: "/admin/tunnels", element: <Navigate to="/tunnels?mode=tunnel" replace /> },
   { path: "/admin/subaccounts", element: <Navigate to="/subaccounts" replace /> },
   { path: "/admin/mailboxes", element: <Navigate to="/mailboxes" replace /> },

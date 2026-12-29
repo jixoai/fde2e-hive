@@ -246,10 +246,30 @@ func smsMaskAccessKeyID(ak string) string {
 	return ak[:4] + "••••" + ak[len(ak)-4:]
 }
 
-// smsChannelConfig builds the adapter runtime config from the channel's bound
-// Aliyun RAM account: secrets are decrypted at call time from aliyun_ram_accounts
-// (AAD bound to the account row); a disabled account is a 409, missing sealed
-// credentials stay a 503. The transport is SSRF-guarded for custom endpoints.
+const (
+	smsChannelDefaultEndpoint = "https://dysmsapi.aliyuncs.com/"
+	smsChannelDefaultRegion   = "cn-hangzhou"
+)
+
+func smsChannelEndpointOrDefault(endpoint string) string {
+	if strings.TrimSpace(endpoint) == "" {
+		return smsChannelDefaultEndpoint
+	}
+	return endpoint
+}
+
+func smsChannelRegionOrDefault(region string) string {
+	if strings.TrimSpace(region) == "" {
+		return smsChannelDefaultRegion
+	}
+	return region
+}
+
+// smsChannelConfig builds the adapter runtime config from the channel's own
+// region/endpoint plus the bound Aliyun RAM account: secrets are decrypted at
+// call time from aliyun_ram_accounts (AAD bound to the account row); a disabled
+// account is a 409, missing sealed credentials stay a 503. The transport is
+// SSRF-guarded for custom endpoints.
 func (a *api) smsChannelConfig(ctx context.Context, ch sms.Channel) (sms.Config, *apierr.Error) {
 	acct, err := a.ramAccounts().Get(ctx, ch.RamAccountID)
 	if err != nil {
@@ -285,9 +305,9 @@ func (a *api) smsChannelConfig(ctx context.Context, ch sms.Channel) (sms.Config,
 			"该通道绑定的阿里云 RAM 账户 AccessKey 不完整").
 			WithAction("请先在阿里云 RAM 管理中更新账户并填写 AccessKeyId / AccessKeySecret")
 	}
-	endpoint := aliyunRAMEndpointOrDefault(acct.Endpoint)
+	endpoint := smsChannelEndpointOrDefault(ch.Endpoint)
 	return sms.Config{
-		RegionID:        acct.Region,
+		RegionID:        smsChannelRegionOrDefault(ch.Region),
 		Endpoint:        endpoint,
 		AccessKeyID:     accessKeyID,
 		AccessKeySecret: accessKeySecret,
@@ -563,6 +583,8 @@ type smsChannelCreateInput struct {
 	Body    struct {
 		Name         string            `json:"name" doc:"通道名称（1–64）"`
 		Provider     string            `json:"provider,omitempty" doc:"上游适配器（缺省 aliyun）"`
+		Region       string            `json:"region,omitempty" doc:"阿里云区域 id（缺省 cn-hangzhou，≤64 字）"`
+		Endpoint     string            `json:"endpoint,omitempty" doc:"短信上游 endpoint（空＝默认 https://dysmsapi.aliyuncs.com/）"`
 		RamAccountID string            `json:"ramAccountId" doc:"绑定的阿里云 RAM 账户 id（必填；账户必须存在且 status=active）"`
 		Config       sms.ChannelConfig `json:"config,omitempty" doc:"公开配置（defaultSignName）"`
 		Status       string            `json:"status,omitempty" enum:"draft,active,disabled" doc:"状态（缺省 draft）；启用要求绑定账户 active"`
@@ -574,6 +596,8 @@ type smsChannelUpdateInput struct {
 	ID   string `path:"id" doc:"通道 id"`
 	Body struct {
 		Name         *string            `json:"name,omitempty" doc:"新名称"`
+		Region       *string            `json:"region,omitempty" doc:"新区域（空串保持原值）"`
+		Endpoint     *string            `json:"endpoint,omitempty" doc:"新 endpoint（空串保持原值）"`
 		RamAccountID *string            `json:"ramAccountId,omitempty" doc:"改绑的阿里云 RAM 账户 id（须存在且 status=active）"`
 		Config       *sms.ChannelConfig `json:"config,omitempty" doc:"公开配置（只更新提供的字段，其余保留）"`
 		Status       *string            `json:"status,omitempty" enum:"draft,active,disabled" doc:"新状态；启用要求绑定账户 active"`
@@ -865,7 +889,7 @@ func registerSMS(humaAPI huma.API, a *api) {
 		Method:        http.MethodPost,
 		Path:          "/api/sms/groups/{groupId}/channels",
 		Summary:       "创建上游通道",
-		Description:   "需要分组 manager、sms:admin 或 admin；AccessKeyId/Secret 加密落库只回掩码。",
+		Description:   "需要分组 manager、sms:admin 或 admin；绑定一个已启用的阿里云 RAM 账户（AccessKey 由账户托管），通道自带 region/endpoint（缺省 cn-hangzhou / https://dysmsapi.aliyuncs.com/，endpoint 走 SSRF 守卫）。",
 		Tags:          []string{"sms", "channels"},
 		DefaultStatus: http.StatusCreated,
 		Middlewares:   noStore,
@@ -877,7 +901,7 @@ func registerSMS(humaAPI huma.API, a *api) {
 		Method:      http.MethodGet,
 		Path:        "/api/sms/ram-accounts",
 		Summary:     "列出可绑定的阿里云 RAM 账户选项",
-		Description: "创建/编辑短信通道时选择绑定账户的下拉选项：需要 sms:read 作用域且为 admin、持有 sms:admin 或任一短信分组 manager。只返回 id/名称/描述/区域/掩码/状态，不含 endpoint 与密钥明文。",
+		Description: "创建/编辑短信通道时选择绑定账户的下拉选项：需要 sms:read 作用域且为 admin、持有 sms:admin 或任一短信分组 manager。只返回 id/名称/描述/掩码/状态，不含 endpoint 与密钥明文。",
 		Tags:        []string{"sms", "channels"},
 		Middlewares: noStore,
 		Errors:      []int{401, 403, 500, 503},
@@ -899,7 +923,7 @@ func registerSMS(humaAPI huma.API, a *api) {
 		Method:      http.MethodPut,
 		Path:        "/api/sms/channels/{id}",
 		Summary:     "更新上游通道",
-		Description: "需要分组 manager、sms:admin 或 admin；可改绑 ramAccountId（须存在且 active）；启用通道要求绑定账户 active。",
+		Description: "需要分组 manager、sms:admin 或 admin；可改绑 ramAccountId（须存在且 active）、修改 region/endpoint（空串保持原值，endpoint 走 SSRF 守卫）；启用通道要求绑定账户 active。",
 		Tags:        []string{"sms", "channels"},
 		Middlewares: noStore,
 		Errors:      []int{400, 401, 403, 404, 409, 500, 503},
@@ -921,7 +945,7 @@ func registerSMS(humaAPI huma.API, a *api) {
 		Method:      http.MethodPost,
 		Path:        "/api/sms/channels/{id}/test",
 		Summary:     "测试通道凭据连通性",
-		Description: "使用绑定阿里云 RAM 账户的凭据调用上游只读接口（阿里云 QuerySmsSignList）验证连通与鉴权；绑定账户已停用返回 409 E_CONFLICT。",
+		Description: "使用绑定阿里云 RAM 账户的凭据与通道自身 region/endpoint 调用阿里云 QuerySmsSignList 验证连通与鉴权（POST 签名）；绑定账户已停用返回 409 E_CONFLICT。",
 		Tags:        []string{"sms", "channels"},
 		Middlewares: noStore,
 		Errors:      []int{401, 403, 404, 409, 502, 503},
@@ -1307,7 +1331,6 @@ type smsRamAccountOptionDTO struct {
 	ID              string `json:"id" doc:"阿里云 RAM 账户 id"`
 	Name            string `json:"name" doc:"账户名称"`
 	Description     string `json:"description" doc:"账户描述"`
-	Region          string `json:"region" doc:"阿里云区域 id"`
 	AccessKeyIDMask string `json:"accessKeyIdMask" doc:"AccessKeyId 掩码（明文只写不读）"`
 	Status          string `json:"status" enum:"active,disabled" doc:"账户状态"`
 }
@@ -1347,7 +1370,7 @@ func (a *api) smsRamAccountsList(ctx context.Context, _ *struct{}) (*smsRamAccou
 	out.Body.Items = make([]smsRamAccountOptionDTO, 0, len(accounts))
 	for _, acct := range accounts {
 		out.Body.Items = append(out.Body.Items, smsRamAccountOptionDTO{
-			ID: acct.ID, Name: acct.Name, Description: acct.Description, Region: acct.Region,
+			ID: acct.ID, Name: acct.Name, Description: acct.Description,
 			AccessKeyIDMask: acct.AccessKeyIDMask, Status: acct.Status,
 		})
 	}
@@ -1395,6 +1418,20 @@ func (a *api) smsChannelCreate(ctx context.Context, in *smsChannelCreateInput) (
 		return nil, smsValidationError("默认签名名称不能超过 25 字", "body.config.defaultSignName")
 	}
 	body.Config.DefaultSignName = strings.TrimSpace(body.Config.DefaultSignName)
+	region := strings.TrimSpace(body.Region)
+	if region == "" {
+		region = smsChannelDefaultRegion
+	}
+	if utf8.RuneCountInString(region) > 64 {
+		return nil, smsValidationError("region 不能超过 64 字", "body.region")
+	}
+	endpoint, problem := smsNormalizeEndpoint(body.Endpoint, a.cfg.SMSAllowLoopback)
+	if problem != "" {
+		return nil, smsValidationError(problem, "body.endpoint")
+	}
+	if endpoint == "" {
+		endpoint = smsChannelDefaultEndpoint
+	}
 	ramAccountID := strings.TrimSpace(body.RamAccountID)
 	if ramAccountID == "" {
 		return nil, smsValidationError("阿里云 RAM 账户不存在或已停用", "body.ramAccountId")
@@ -1422,6 +1459,7 @@ func (a *api) smsChannelCreate(ctx context.Context, in *smsChannelCreateInput) (
 	}
 	channel, err := a.sms.CreateChannel(ctx, group.ID, sms.ChannelInput{
 		ID: channelID, Name: body.Name, Provider: body.Provider,
+		Region: region, Endpoint: endpoint,
 		RamAccountID: ramAccountID, Config: body.Config, Status: body.Status, Priority: priority,
 	}, smsActorFrom(ctx, acc.snap))
 	if err != nil {
@@ -1469,7 +1507,31 @@ func (a *api) smsChannelUpdate(ctx context.Context, in *smsChannelUpdateInput) (
 	}
 	body := in.Body
 	patch := sms.ChannelPatch{
-		Name: body.Name, RamAccountID: body.RamAccountID, Status: body.Status, Priority: body.Priority,
+		Name: body.Name, Region: body.Region, RamAccountID: body.RamAccountID, Status: body.Status, Priority: body.Priority,
+	}
+	if body.Region != nil {
+		region := strings.TrimSpace(*body.Region)
+		if region == "" {
+			// Patch semantics: an empty region keeps the stored value.
+			patch.Region = nil
+		} else {
+			if utf8.RuneCountInString(region) > 64 {
+				return nil, smsValidationError("region 不能超过 64 字", "body.region")
+			}
+			patch.Region = &region
+		}
+	}
+	if body.Endpoint != nil {
+		if strings.TrimSpace(*body.Endpoint) == "" {
+			// Patch semantics: an empty endpoint keeps the stored value.
+			patch.Endpoint = nil
+		} else {
+			endpoint, problem := smsNormalizeEndpoint(*body.Endpoint, a.cfg.SMSAllowLoopback)
+			if problem != "" {
+				return nil, smsValidationError(problem, "body.endpoint")
+			}
+			patch.Endpoint = &endpoint
+		}
 	}
 	if body.RamAccountID != nil {
 		ramAccountID := strings.TrimSpace(*body.RamAccountID)

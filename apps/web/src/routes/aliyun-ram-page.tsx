@@ -24,16 +24,15 @@ import { TableSkeletonRows } from "@/components/blocks/table-states";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import {
   Dialog,
   DialogContent,
-  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field";
+import { Field, FieldError, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Item, ItemActions, ItemContent, ItemDescription, ItemTitle } from "@/components/ui/item";
 import {
@@ -70,8 +69,6 @@ import { errorInfo, errorMessage } from "@/lib/errors";
 import { formatDateTime } from "@/lib/format";
 
 const PAGE_TITLE = "阿里云 RAM 管理";
-const PAGE_DESC =
-  "集中登记阿里云 RAM 账户凭据，供短信通道绑定；AccessKey 加密保存且只回掩码，编辑时留空即保持不变。";
 
 const RAM_STATUS: Record<string, { tone: "success" | "warning" | "danger" | "neutral" | "info"; label: string }> = {
   active: { tone: "success", label: "启用" },
@@ -80,6 +77,25 @@ const RAM_STATUS: Record<string, { tone: "success" | "warning" | "danger" | "neu
 
 function statusMeta(status: string) {
   return RAM_STATUS[status] ?? { tone: "neutral" as const, label: status };
+}
+
+const USAGE_SERVICE_LABEL: Record<string, string> = {
+  sms: "短信通道",
+  domain: "域名通道",
+  domains: "域名通道",
+};
+
+function usageText(item: AliyunRamAccount): string {
+  if (item.usedBy.length === 0) return "未绑定";
+  return item.usedBy
+    .map((entry) => `${USAGE_SERVICE_LABEL[entry.service] ?? entry.service} ${entry.count}`)
+    .join(" · ");
+}
+
+function usageBreakdown(item: AliyunRamAccount): string {
+  return item.usedBy
+    .map((entry) => `${entry.service}/${entry.resource}：${entry.count}`)
+    .join(" · ");
 }
 
 function checkSummary(item: AliyunRamAccount): string {
@@ -115,8 +131,6 @@ type RamForm = {
   description: string;
   accessKeyId: string;
   accessKeySecret: string;
-  region: string;
-  endpoint: string;
   status: "active" | "disabled";
 };
 
@@ -125,8 +139,6 @@ const EMPTY_RAM_FORM: RamForm = {
   description: "",
   accessKeyId: "",
   accessKeySecret: "",
-  region: "cn-hangzhou",
-  endpoint: "",
   status: "active",
 };
 
@@ -157,8 +169,6 @@ function AliyunRamDialog({
             description: account.description,
             accessKeyId: "",
             accessKeySecret: "",
-            region: account.region,
-            endpoint: account.endpoint,
             status: account.status,
           }
         : EMPTY_RAM_FORM,
@@ -170,7 +180,6 @@ function AliyunRamDialog({
   const hasAccessKeySecret = form.accessKeySecret.trim() !== "";
   const pairMismatch = hasAccessKeyId !== hasAccessKeySecret;
   const nameError = form.name.trim() ? null : "账户名称不能为空";
-  const regionError = form.region.trim() ? null : "区域不能为空";
   const keyError = editing
     ? pairMismatch
       ? "AccessKeyId 与 AccessKeySecret 必须同时提供"
@@ -178,7 +187,7 @@ function AliyunRamDialog({
     : !hasAccessKeyId || !hasAccessKeySecret
       ? "新账户需要填写 AccessKeyId 与 AccessKeySecret"
       : null;
-  const invalid = Boolean(nameError || regionError || keyError);
+  const invalid = Boolean(nameError || keyError);
   const pending = create.isPending || update.isPending;
 
   const submit = () => {
@@ -186,16 +195,12 @@ function AliyunRamDialog({
     setFormError(null);
     const name = form.name.trim();
     const description = form.description.trim();
-    const region = form.region.trim();
-    const endpoint = form.endpoint.trim();
     if (editing && account) {
       const patch: AliyunRamAccountUpdateInput = {
         name,
         description,
-        region,
         status: form.status,
       };
-      if (endpoint) patch.endpoint = endpoint;
       if (hasAccessKeyId && hasAccessKeySecret) {
         patch.accessKeyId = form.accessKeyId.trim();
         patch.accessKeySecret = form.accessKeySecret.trim();
@@ -217,10 +222,8 @@ function AliyunRamDialog({
       description,
       accessKeyId: form.accessKeyId.trim(),
       accessKeySecret: form.accessKeySecret.trim(),
-      region,
       status: form.status,
     };
-    if (endpoint) input.endpoint = endpoint;
     create.mutate(input, {
       onSuccess: () => {
         toast.success(`已新增 ${name}`);
@@ -235,9 +238,6 @@ function AliyunRamDialog({
       <DialogContent className="grid-cols-1 w-[calc(100vw-2rem)] sm:max-w-xl overflow-y-auto">
         <DialogHeader>
           <DialogTitle>{editing ? "编辑 RAM 账户" : "新增 RAM 账户"}</DialogTitle>
-          <DialogDescription>
-            AccessKeyId 与 AccessKeySecret 只写入不回显；服务端加密保存并只返回掩码。短信通道按账户绑定后，区域与 Endpoint 随账户走。
-          </DialogDescription>
         </DialogHeader>
         {formError ? (
           <Alert variant="destructive">
@@ -326,40 +326,7 @@ function AliyunRamDialog({
                 aria-invalid={keyError ? true : undefined}
                 onChange={(event) => setForm((f) => ({ ...f, accessKeySecret: event.target.value }))}
               />
-              {keyError ? (
-                <FieldError>{keyError}</FieldError>
-              ) : (
-                <FieldDescription>服务端加密保存，接口只回掩码，页面与审计不含明文。</FieldDescription>
-              )}
-            </Field>
-          </div>
-          <div className="grid gap-3 sm:grid-cols-2">
-            <Field data-invalid={regionError ? true : undefined}>
-              <FieldLabel htmlFor="aliyun-ram-region">区域</FieldLabel>
-              <Input
-                id="aliyun-ram-region"
-                value={form.region}
-                placeholder="cn-hangzhou"
-                autoComplete="off"
-                aria-invalid={regionError ? true : undefined}
-                onChange={(event) => setForm((f) => ({ ...f, region: event.target.value }))}
-              />
-              {regionError ? <FieldError>{regionError}</FieldError> : null}
-            </Field>
-            <Field>
-              <FieldLabel htmlFor="aliyun-ram-endpoint">Endpoint（可选）</FieldLabel>
-              <Input
-                id="aliyun-ram-endpoint"
-                value={form.endpoint}
-                placeholder="缺省 https://dysmsapi.aliyuncs.com/（仅回环允许 http）"
-                autoComplete="off"
-                onChange={(event) => setForm((f) => ({ ...f, endpoint: event.target.value }))}
-              />
-              {editing ? (
-                <FieldDescription>留空保持原有 Endpoint 不变。</FieldDescription>
-              ) : (
-                <FieldDescription>短信上游地址；留空使用阿里云默认地址。</FieldDescription>
-              )}
+              {keyError ? <FieldError>{keyError}</FieldError> : null}
             </Field>
           </div>
           <DialogFooter>
@@ -446,7 +413,7 @@ export function AliyunRamPage() {
     setTestingId(item.id);
     test.mutate(item.id, {
       onSuccess: (result) => {
-        toast.success(`连接成功（${result.provider}，${result.latencyMs} ms）`);
+        toast.success(`凭据有效（${result.provider}，${result.latencyMs} ms）`);
       },
       onError: (error) => toast.error(errorMessage(error)),
       onSettled: () => setTestingId(null),
@@ -467,7 +434,6 @@ export function AliyunRamPage() {
     <div className="flex flex-col gap-4" data-app="aliyun-ram">
       <PageHeader
         title={PAGE_TITLE}
-        description={PAGE_DESC}
         actions={<Badge variant="outline">仅管理员可见</Badge>}
       />
 
@@ -482,12 +448,7 @@ export function AliyunRamPage() {
       ) : (
         <Card>
           <CardHeader className="flex flex-row items-start justify-between gap-3">
-            <div>
-              <CardTitle>RAM 账户</CardTitle>
-              <CardDescription>
-                短信通道绑定已登记的 RAM 账户后即可发送；AccessKey 只写不读，列表只显示掩码。
-              </CardDescription>
-            </div>
+            <CardTitle>RAM 账户</CardTitle>
             <Button size="sm" onClick={openCreate}>
               <PlusIcon data-icon="inline-start" />
               新增账户
@@ -500,7 +461,7 @@ export function AliyunRamPage() {
               ) : (
                 <Table>
                   <TableBody>
-                    <TableSkeletonRows rows={3} columns={8} />
+                    <TableSkeletonRows rows={3} columns={6} />
                   </TableBody>
                 </Table>
               )
@@ -508,7 +469,6 @@ export function AliyunRamPage() {
               <EmptyState
                 icon={<KeyRoundIcon />}
                 title="还没有登记阿里云 RAM 账户"
-                description="登记一个 RAM 账户（AccessKeyId / AccessKeySecret）后，短信通道即可绑定它发送短信。"
                 action={
                   <Button onClick={openCreate}>
                     <PlusIcon data-icon="inline-start" />
@@ -530,16 +490,13 @@ export function AliyunRamPage() {
                         {item.description ? (
                           <ItemDescription>{item.description}</ItemDescription>
                         ) : null}
-                        <p className="font-mono text-xs text-muted-foreground break-all">
-                          {item.region} · {item.endpoint || "默认 Endpoint"}
-                        </p>
                         <p className="font-mono text-xs text-muted-foreground">
                           {item.secretsConfigured
                             ? item.accessKeyIdMask || "••••••••"
                             : "未配置 AccessKey"}
                         </p>
                         <p className="text-xs text-muted-foreground">
-                          绑定通道 {item.channelCount} · 最近检测 {checkSummary(item)}
+                          {usageText(item)} · 最近检测 {checkSummary(item)}
                         </p>
                       </ItemContent>
                       <ItemActions>{actionsFor(item)}</ItemActions>
@@ -552,11 +509,9 @@ export function AliyunRamPage() {
                 <TableHeader>
                   <TableRow>
                     <TableHead>名称 / 描述</TableHead>
-                    <TableHead>区域</TableHead>
-                    <TableHead>Endpoint</TableHead>
                     <TableHead>AccessKeyId</TableHead>
                     <TableHead>状态</TableHead>
-                    <TableHead className="text-right">绑定通道</TableHead>
+                    <TableHead>使用情况</TableHead>
                     <TableHead>最近检测</TableHead>
                     <TableHead className="text-right">操作</TableHead>
                   </TableRow>
@@ -574,10 +529,6 @@ export function AliyunRamPage() {
                             </span>
                           </div>
                         </TableCell>
-                        <TableCell className="font-mono text-xs">{item.region}</TableCell>
-                        <TableCell className="break-all font-mono text-xs">
-                          {item.endpoint || "默认"}
-                        </TableCell>
                         <TableCell>
                           {item.secretsConfigured ? (
                             <span className="font-mono text-xs">
@@ -590,8 +541,10 @@ export function AliyunRamPage() {
                         <TableCell>
                           <StatusBadge tone={meta.tone} label={meta.label} />
                         </TableCell>
-                        <TableCell className="text-right tabular-nums">
-                          {item.channelCount}
+                        <TableCell>
+                          <span className="text-xs" title={usageBreakdown(item) || undefined}>
+                            {usageText(item)}
+                          </span>
                         </TableCell>
                         <TableCell>
                           <CheckResult item={item} />
@@ -618,7 +571,7 @@ export function AliyunRamPage() {
         title="删除 RAM 账户？"
         description={
           deleteTarget
-            ? `将删除「${deleteTarget.name}」（${deleteTarget.accessKeyIdMask || "无凭据"}）。仍有短信通道绑定时服务端会拒绝删除。`
+            ? `将删除「${deleteTarget.name}」（${deleteTarget.accessKeyIdMask || "无凭据"}）。仍有服务绑定时服务端会拒绝删除。`
             : ""
         }
         confirmLabel="删除账户"

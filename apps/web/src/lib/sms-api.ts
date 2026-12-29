@@ -43,6 +43,8 @@ export type SmsChannel = {
   groupId: string;
   name: string;
   provider: string;
+  region: string;
+  endpoint: string;
   ramAccountId: string;
   ramAccountName: string;
   ramAccountStatus: SmsRamAccountStatus;
@@ -156,6 +158,8 @@ export type SmsGroupInput = {
 export type SmsChannelInput = {
   name: string;
   provider?: string;
+  region?: string;
+  endpoint?: string;
   ramAccountId: string;
   config?: SmsChannelConfig;
   status?: string;

@@ -6,16 +6,21 @@ import { apiFetch } from "@/lib/api";
 
 export type AliyunRamStatus = "active" | "disabled";
 
+export type AliyunRamUsage = {
+  service: string;
+  resource: string;
+  count: number;
+};
+
 export type AliyunRamAccount = {
   id: string;
   name: string;
   description: string;
   accessKeyIdMask: string;
   secretsConfigured: boolean;
-  region: string;
-  endpoint: string;
   status: AliyunRamStatus;
-  channelCount: number;
+  usedBy: AliyunRamUsage[];
+  usageCount: number;
   lastCheckedAt: string | null;
   lastCheckOk: boolean | null;
   createdAt: string;
@@ -27,8 +32,6 @@ export type AliyunRamAccountCreateInput = {
   description?: string;
   accessKeyId: string;
   accessKeySecret: string;
-  region?: string;
-  endpoint?: string;
   status?: AliyunRamStatus;
 };
 
@@ -37,8 +40,6 @@ export type AliyunRamAccountUpdateInput = {
   description?: string;
   accessKeyId?: string;
   accessKeySecret?: string;
-  region?: string;
-  endpoint?: string;
   status?: AliyunRamStatus;
 };
 

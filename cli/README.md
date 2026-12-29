@@ -248,6 +248,10 @@ hive sms       send
 hive sms       messages list|get|sync
 hive sms       usage
 hive aliyun-ram accounts list|get|create|update|delete|test
+hive domains   channels list|get|create|update|delete|test
+hive domains   ram-accounts list
+hive domains   list
+hive domains   records list|create|update|delete
 hive dive      profiles list|get|create|update|delete|copy
 hive dive      devices register|list|select-profile|heartbeat|sync|save-profile|offline
 hive contact   submit|list|set-status|export
@@ -536,37 +540,77 @@ hive token-api me --api-key <magpie-key>   # 官方 /v1/magpie/me 服务信息�
 
 ### 阿里云 RAM 管理（aliyun-ram，管理员）
 
-集中保存阿里云 RAM 账户凭据（AccessKeyId / AccessKeySecret 加密落库、只写不读），
-短信通道不再自存 AccessKey，改为用 `--ram-account-id` 绑定 RAM 账户（region/endpoint 随账户走）。
+集中保存阿里云 RAM **通用凭据**（AccessKeyId / AccessKeySecret 加密落库、只写不读），
+不绑定任何云服务：账户本身不含 region/endpoint。各服务（短信通道、域名通道）自己保存
+区域/端点等业务参数并用 `--ram-account-id` 引用 RAM 账户。
 
 | 命令 | API | 说明 |
 |---|---|---|
-| `aliyun-ram accounts list` | `GET /api/aliyun-ram/accounts` | 表格列：ID/NAME/REGION/STATUS/ACCESSKEY/CHANNELS/CONFIGURED/LASTCHECK；密钥只显示掩码 |
-| `aliyun-ram accounts get <id>` | `GET /api/aliyun-ram/accounts/{id}` | 详情（含 endpoint / lastCheckOk） |
-| `aliyun-ram accounts create` | `POST /api/aliyun-ram/accounts` | `--name --access-key-id --access-key-secret`（或 `--access-key-id-file`/`--access-key-secret-file`）必填；`--region --endpoint --description --status active\|disabled`；**需要 `--yes`** |
-| `aliyun-ram accounts update <id>` | `PUT /api/aliyun-ram/accounts/{id}` | 部分字段 `--name/--description/--region/--endpoint/--status/--access-key-id/--access-key-secret(+file)`，至少一项；**需要 `--yes`** |
-| `aliyun-ram accounts delete <id>` | `DELETE /api/aliyun-ram/accounts/{id}` | 有通道绑定时服务端 409；**需要 `--yes`** |
-| `aliyun-ram accounts test <id>` | `POST /api/aliyun-ram/accounts/{id}/test` | 只读探针；输出 OK/PROVIDER/LATENCYMS，无需 `--yes` |
-| `sms ram-accounts list` | `GET /api/sms/ram-accounts` | 建通道时可选 RAM 账户（ID/NAME/REGION/ACCESSKEY/STATUS，不含 endpoint） |
+| `aliyun-ram accounts list` | `GET /api/aliyun-ram/accounts` | 表格列：ID/NAME/STATUS/ACCESSKEY/USAGE/CONFIGURED/LASTCHECK；USAGE 按 `usedBy` 拼 `sms:N`（多服务逗号分隔）；密钥只显示掩码 |
+| `aliyun-ram accounts get <id>` | `GET /api/aliyun-ram/accounts/{id}` | 详情（含 `usedBy`/`usageCount` / lastCheckOk） |
+| `aliyun-ram accounts create` | `POST /api/aliyun-ram/accounts` | `--name --access-key-id --access-key-secret`（或 `--access-key-id-file`/`--access-key-secret-file`）必填；`--description --status active\|disabled`；**需要 `--yes`** |
+| `aliyun-ram accounts update <id>` | `PUT /api/aliyun-ram/accounts/{id}` | 部分字段 `--name/--description/--status/--access-key-id/--access-key-secret(+file)`，至少一项；**需要 `--yes`** |
+| `aliyun-ram accounts delete <id>` | `DELETE /api/aliyun-ram/accounts/{id}` | 仍有服务绑定时服务端 409；**需要 `--yes`** |
+| `aliyun-ram accounts test <id>` | `POST /api/aliyun-ram/accounts/{id}/test` | 通用连通性探针（STS GetCallerIdentity）；输出 OK/PROVIDER/LATENCYMS（PROVIDER 取响应值，如 `aliyun-sts`），无需 `--yes` |
+| `sms ram-accounts list` | `GET /api/sms/ram-accounts` | 建 SMS 通道时可选 RAM 账户（ID/NAME/ACCESSKEY/STATUS） |
 
 ```bash
-hive aliyun-ram accounts create --name 短信主账户 --region cn-hangzhou \
+hive aliyun-ram accounts create --name 通用主账户 \
   --access-key-id-file ~/.hive/ali-ak --access-key-secret-file ~/.hive/ali-sk --yes
 hive aliyun-ram accounts test <id>
 hive sms ram-accounts list
-hive sms channels create <groupId> --name 阿里云 --ram-account-id <id> --default-sign Hive --yes
-hive sms channels update <channelId> --ram-account-id <newId> --yes
+hive sms channels create <groupId> --name 阿里云 --ram-account-id <id> \
+  --region cn-hangzhou --endpoint https://dysmsapi.aliyuncs.com/ --default-sign Hive --yes
+hive sms channels update <channelId> --region cn-shanghai --ram-account-id <newId> --yes
 ```
 
-- 短信通道表格列：ID/NAME/PROVIDER/RAM-ACCOUNT/RAM-ACCOUNT-STATUS/STATUS/PRIORITY/MASK；
-  `channels get` 详情含 `ramAccountId`/`ramAccountName`/`ramAccountStatus`，不再有 region/endpoint。
-- `channels create/update` 已移除 `--region/--endpoint/--access-key-id*/--access-key-secret*/--clear-secrets`（Alpha 零兼容）。
+- 短信通道表格列：ID/NAME/PROVIDER/REGION/ENDPOINT/RAM-ACCOUNT/RAM-ACCOUNT-STATUS/STATUS/PRIORITY/MASK；
+  `channels get` 详情含 `region`/`endpoint` 与 `ramAccountId`/`ramAccountName`/`ramAccountStatus`。
+- `channels create` 的 `--region` 默认 `cn-hangzhou`，`--endpoint` 可选（缺省由服务端取 `https://dysmsapi.aliyuncs.com/`）；
+  `channels update` 为半更新，`--region`/`--endpoint` 只在显式传入时提交（endpoint 空串保持原值）。
+- 通道不再自存 AccessKey：`--access-key-id*/--access-key-secret*/--clear-secrets` 已移除（Alpha 零兼容）。
+
+### 域名管理（domains）
+
+阿里云 RAM 账户是通用凭据；域名服务建立自己的 `domain_channels`（绑定 RAM 账户），
+域名与解析记录**实时**从 AliDNS 读写（不落库）。权限按 `domains:read` / `domains:write`
+能力与令牌 scope 判定（admin 直通）。
+
+| 命令 | API | 说明 |
+|---|---|---|
+| `domains channels list` | `GET /api/domains/channels` | 表格列：ID/NAME/PROVIDER/RAM-ACCOUNT/RAM-ACCOUNT-STATUS/ENDPOINT/STATUS/PRIORITY/MASK |
+| `domains channels get <id>` | `GET /api/domains/channels/{id}` | 详解（含 `ramAccountId`/`endpoint`/`lastCheckOk` 等） |
+| `domains channels create` | `POST /api/domains/channels` | `--name --ram-account-id` 必填；`--endpoint --status active\|disabled --priority`；**需要 `--yes`** |
+| `domains channels update <id>` | `PUT /api/domains/channels/{id}` | 部分字段 `--name/--ram-account-id/--endpoint/--status/--priority`，至少一项；**需要 `--yes`** |
+| `domains channels delete <id>` | `DELETE /api/domains/channels/{id}` | **需要 `--yes`** |
+| `domains channels test <id>` | `POST /api/domains/channels/{id}/test` | 只读探针（DescribeDomains）；输出 OK/PROVIDER/LATENCYMS（provider=`aliyun-dns`），无需 `--yes` |
+| `domains ram-accounts list` | `GET /api/domains/ram-accounts` | 可绑定的 RAM 账户选项（ID/NAME/ACCESSKEY/STATUS） |
+| `domains list` | `GET /api/domains` | `--channel-id --keyword --page --page-size`；列 DOMAIN/DOMAIN-ID/CHANNEL/CHANNEL-ID；channelId 缺省选最高优先级 active 通道 |
+| `domains records list <domainName>` | `GET /api/domains/{domainName}/records` | `--channel-id --rr-keyword --type-keyword --value-keyword --page --page-size`；列 RECORD-ID/RR/TYPE/VALUE/TTL/PRIORITY/LINE/STATUS |
+| `domains records create <domainName>` | `POST /api/domains/{domainName}/records` | `--rr --type --value` 必填；`--ttl(默认 600) --priority(默认 0) --line(默认 default) --channel-id`；**需要 `--yes`** |
+| `domains records update <recordId>` | `PUT /api/domains/records/{recordId}` | `--rr --type --value` 必填；`--ttl --priority --line --channel-id`；**需要 `--yes`** |
+| `domains records delete <recordId>` | `DELETE /api/domains/records/{recordId}[?channelId=]` | **需要 `--yes`** |
+
+```bash
+hive domains ram-accounts list
+hive domains channels create --name 主域名通道 --ram-account-id <id> --yes
+hive domains channels test <channelId>          # OK/PROVIDER=aliyun-dns/LATENCYMS
+hive domains list --keyword example.com
+hive domains records list example.com --type-keyword A
+hive domains records create example.com --rr www --type A --value 1.2.3.4 --ttl 600 --yes
+hive domains records update <recordId> --rr www --type A --value 5.6.7.8 --yes
+hive domains records delete <recordId> --channel-id <channelId> --yes
+```
+
+- 绑定账户 disabled 或凭据缺失由服务端返回 409/503；路径参数按 `smsPath` 风格逐段转义。
+- 新建/编辑/删除通道与解析记录均过确认门（`--yes`）；`test` 与所有 `list`/`get` 不需要 `--yes`。
 
 ### 确认门（--yes）
 
 破坏性/生效型操作（tunnels create/update/revoke/release/rotate-token、set-turn、
 accounts set-status/revoke-capability/set-capabilities、invite-registrations revoke、tokens revoke、
-aliyun-ram accounts create/update/delete、sms channels create/update/delete）：
+aliyun-ram accounts create/update/delete、sms channels create/update/delete、
+domains channels create/update/delete、domains records create/update/delete）：
 
 - 未加 `--yes` 时只把**计划**打印到 stderr，然后：
   - 非交互 stdin（管道/CI）：直接拒绝，退出码 2，不发起任何请求；

@@ -32,6 +32,8 @@ const (
 	capTokenAPIRead   = "tokenapi:read"
 	capTokenAPIWrite  = "tokenapi:write"
 	capTokenAPIReveal = "tokenapi:reveal"
+	capDomainsRead    = "domains:read"
+	capDomainsWrite   = "domains:write"
 )
 
 // moduleCapabilitySatisfied applies the write-implies-read ordering for module
@@ -54,6 +56,10 @@ func moduleCapabilitySatisfied(held map[string]bool, required string) bool {
 		return held[capModelsWrite]
 	case capTokenAPIRead:
 		return held[capTokenAPIWrite] || held[capTokenAPIReveal]
+	case capDomainsRead:
+		return held[capDomainsWrite] || held["domains:release"]
+	case capDomainsWrite:
+		return held["domains:release"]
 	default:
 		return false
 	}

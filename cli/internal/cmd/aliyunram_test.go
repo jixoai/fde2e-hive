@@ -11,13 +11,12 @@ const aliyunRAMAccountFixture = `{
   "account": {
     "id": "r-1",
     "name": "主账户",
-    "description": "短信上游",
+    "description": "通用凭据",
     "accessKeyIdMask": "LTAI••••7890",
     "secretsConfigured": true,
-    "region": "cn-hangzhou",
-    "endpoint": "https://dysmsapi.aliyuncs.com/",
     "status": "active",
-    "channelCount": 1,
+    "usedBy": [{"service":"sms","resource":"channel","count":2}],
+    "usageCount": 2,
     "lastCheckedAt": "2026-01-01T00:00:00Z",
     "lastCheckOk": true,
     "createdAt": "2026-01-01T00:00:00Z",
@@ -41,11 +40,14 @@ func TestAliyunRAMCommands(t *testing.T) {
 		if len(calls) != 1 || calls[0].Method != http.MethodGet || calls[0].Path != "/api/aliyun-ram/accounts" {
 			t.Fatalf("calls = %#v", calls)
 		}
-		for _, header := range []string{"ID", "NAME", "REGION", "STATUS", "ACCESSKEY", "CHANNELS", "LASTCHECK"} {
+		for _, header := range []string{"ID", "NAME", "STATUS", "ACCESSKEY", "USAGE", "CONFIGURED", "LASTCHECK"} {
 			mustContain(t, stdout, header, "list header")
 		}
+		mustNotContain(t, stdout, "REGION", "list must not show region column")
+		mustNotContain(t, stdout, "CHANNELS", "list must not show channels column")
 		mustContain(t, stdout, "主账户", "list name")
 		mustContain(t, stdout, "LTAI••••7890", "list mask")
+		mustContain(t, stdout, "sms:2", "list usage")
 		mustNotContain(t, stdout, rawSK, "list secret")
 		mustNotContain(t, stderr, rawSK, "list stderr secret")
 	})
@@ -63,7 +65,11 @@ func TestAliyunRAMCommands(t *testing.T) {
 			t.Fatalf("calls = %#v", calls)
 		}
 		mustContain(t, stdout, "LTAI••••7890", "get mask")
-		mustContain(t, stdout, "https://dysmsapi.aliyuncs.com/", "get endpoint")
+		mustContain(t, stdout, "USEDBY", "get usedBy row")
+		mustContain(t, stdout, "USAGECOUNT", "get usageCount row")
+		mustContain(t, stdout, "sms", "get usedBy service")
+		mustNotContain(t, stdout, "REGION", "get must not show region")
+		mustNotContain(t, stdout, "ENDPOINT", "get must not show endpoint")
 	})
 
 	t.Run("create requires --yes and hides secrets", func(t *testing.T) {
@@ -83,8 +89,7 @@ func TestAliyunRAMCommands(t *testing.T) {
 		mustNotContain(t, stderr, rawSK, "plan raw secret")
 
 		code, stdout, stderr := runCLI(t, app, "", "aliyun-ram", "accounts", "create",
-			"--name", "主账户", "--description", "短信上游", "--region", "cn-hangzhou",
-			"--endpoint", "https://dysmsapi.aliyuncs.com/",
+			"--name", "主账户", "--description", "通用凭据",
 			"--access-key-id", rawAK, "--access-key-secret", rawSK, "--yes")
 		if code != 0 {
 			t.Fatalf("create exit = %d\nstderr=%s", code, stderr)
@@ -97,8 +102,19 @@ func TestAliyunRAMCommands(t *testing.T) {
 		if body["name"] != "主账户" || body["accessKeyId"] != rawAK || body["accessKeySecret"] != rawSK {
 			t.Fatalf("body = %#v", body)
 		}
-		if body["status"] != "active" || body["region"] != "cn-hangzhou" || body["description"] != "短信上游" {
+		if body["status"] != "active" || body["description"] != "通用凭据" {
 			t.Fatalf("body = %#v", body)
+		}
+		for _, absent := range []string{"region", "endpoint"} {
+			if _, ok := body[absent]; ok {
+				t.Fatalf("RAM account body must not carry %s: %#v", absent, body)
+			}
+		}
+		// Removed flags are gone (Alpha 零兼容).
+		code, _, _ = runCLI(t, app, "", "aliyun-ram", "accounts", "create",
+			"--name", "主账户", "--region", "cn-hangzhou", "--access-key-id", rawAK, "--access-key-secret", rawSK, "--yes")
+		if code != 2 {
+			t.Fatalf("removed --region flag exit = %d, want 2", code)
 		}
 		mustContain(t, stdout, "LTAI••••7890", "create mask output")
 		mustNotContain(t, stdout, rawAK, "stdout raw access key")
@@ -156,7 +172,7 @@ func TestAliyunRAMCommands(t *testing.T) {
 		if body["description"] != "新描述" {
 			t.Fatalf("body = %#v", body)
 		}
-		for _, absent := range []string{"name", "region", "endpoint", "status", "accessKeyId", "accessKeySecret"} {
+		for _, absent := range []string{"name", "status", "accessKeyId", "accessKeySecret"} {
 			if _, ok := body[absent]; ok {
 				t.Fatalf("partial update must not send %s: %#v", absent, body)
 			}
@@ -220,7 +236,7 @@ func TestAliyunRAMCommands(t *testing.T) {
 
 	t.Run("test needs no --yes", func(t *testing.T) {
 		app, log := newCallLogApp(t, func(int, httpCall) (int, string) {
-			return http.StatusOK, `{"ok":true,"provider":"aliyun","latencyMs":123,"checkedAt":"2026-01-01T00:00:00Z"}`
+			return http.StatusOK, `{"ok":true,"provider":"aliyun-sts","latencyMs":123,"checkedAt":"2026-01-01T00:00:00Z"}`
 		})
 		code, stdout, stderr := runCLI(t, app, "", "aliyun-ram", "accounts", "test", "r-1")
 		if code != 0 {
@@ -233,7 +249,17 @@ func TestAliyunRAMCommands(t *testing.T) {
 		mustContain(t, stdout, "OK", "test ok header")
 		mustContain(t, stdout, "PROVIDER", "test provider header")
 		mustContain(t, stdout, "LATENCYMS", "test latency header")
-		mustContain(t, stdout, "aliyun", "test provider")
+		mustContain(t, stdout, "aliyun-sts", "test provider")
 		mustContain(t, stdout, "123", "test latency")
+
+		// PROVIDER is echoed from the response, not hardcoded.
+		app2, _ := newCallLogApp(t, func(int, httpCall) (int, string) {
+			return http.StatusOK, `{"ok":true,"provider":"custom-provider","latencyMs":45,"checkedAt":"2026-01-01T00:00:00Z"}`
+		})
+		code, stdout, stderr = runCLI(t, app2, "", "aliyun-ram", "accounts", "test", "r-1")
+		if code != 0 {
+			t.Fatalf("test(custom provider) exit = %d\nstderr=%s", code, stderr)
+		}
+		mustContain(t, stdout, "custom-provider", "test provider echoed from response")
 	})
 }

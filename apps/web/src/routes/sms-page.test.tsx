@@ -65,6 +65,8 @@ const CHANNEL = {
   groupId: "g-1",
   name: "阿里云",
   provider: "aliyun",
+  region: "cn-hangzhou",
+  endpoint: "https://dysmsapi.aliyuncs.com/",
   ramAccountId: "ram-1",
   ramAccountName: "短信主账号",
   ramAccountStatus: "active" as const,
@@ -312,11 +314,12 @@ describe("SmsPage", () => {
     expect(postedChannelBody).toMatchObject({
       name: "备用通道",
       provider: "aliyun",
+      region: "cn-hangzhou",
+      endpoint: "",
       ramAccountId: "ram-1",
       status: "draft",
       priority: 100,
     });
-    expect(postedChannelBody).not.toHaveProperty("region");
     expect(postedChannelBody).not.toHaveProperty("accessKeyId");
     expect(postedChannelBody).not.toHaveProperty("accessKeySecret");
   });
@@ -362,6 +365,10 @@ describe("SmsPage", () => {
     await waitFor(() => expect(updates.length).toBe(1));
     expect(updates[0]).toMatchObject({ name: "改名通道", status: "active", priority: 100 });
     expect(updates[0]).not.toHaveProperty("ramAccountId");
+    expect(updates[0]).toMatchObject({
+      region: "cn-hangzhou",
+      endpoint: "https://dysmsapi.aliyuncs.com/",
+    });
   });
 
   it("无可用 RAM 账户时新建通道提示前往阿里云 RAM 管理（仅 admin 显示链接）", async () => {

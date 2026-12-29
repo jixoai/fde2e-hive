@@ -6,6 +6,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/jixoai/fde2e-hive/server/internal/httpapi"
 )
 
 // TestAliyunRAMAccountsAndChannelBinding covers the admin-only RAM account
@@ -61,7 +63,6 @@ func TestAliyunRAMAccountsAndChannelBinding(t *testing.T) {
 	createRes := adminEnv.do(t, http.MethodPost, "/api/aliyun-ram/accounts", mustJSON(t, map[string]any{
 		"name": "RAM账户-" + suffix, "description": "主短信账户",
 		"accessKeyId": ak1, "accessKeySecret": sk1,
-		"endpoint": fake.server.URL,
 	}), nil)
 	if res := createRes; res.status == http.StatusCreated && res.header.Get("Cache-Control") != "no-store" {
 		t.Errorf("create Cache-Control = %q, want no-store", res.header.Get("Cache-Control"))
@@ -69,9 +70,16 @@ func TestAliyunRAMAccountsAndChannelBinding(t *testing.T) {
 	created := assertStatus(t, createRes, http.StatusCreated)["account"].(map[string]any)
 	accountID := stringField(t, created, "id")
 	if created["name"] != "RAM账户-"+suffix || created["description"] != "主短信账户" ||
-		created["status"] != "active" || created["region"] != "cn-hangzhou" ||
-		created["endpoint"] != fake.server.URL || created["channelCount"] != float64(0) {
+		created["status"] != "active" || created["usageCount"] != float64(0) {
 		t.Errorf("created account = %v", created)
+	}
+	for _, forbidden := range []string{"region", "endpoint", "channelCount"} {
+		if _, present := created[forbidden]; present {
+			t.Errorf("created account still exposes %q: %v", forbidden, created)
+		}
+	}
+	if usedBy, ok := created["usedBy"].([]any); !ok || len(usedBy) != 0 {
+		t.Errorf("fresh account usedBy = %v, want empty array", created["usedBy"])
 	}
 	if created["secretsConfigured"] != true || created["accessKeyIdMask"] != "AKID••••7890" {
 		t.Errorf("created account secret fields = %v", created)
@@ -133,7 +141,7 @@ func TestAliyunRAMAccountsAndChannelBinding(t *testing.T) {
 		t.Errorf("test Cache-Control = %q, want no-store", testRes.header.Get("Cache-Control"))
 	}
 	testBody := assertStatus(t, testRes, http.StatusOK)
-	if testBody["ok"] != true || testBody["provider"] != "aliyun" {
+	if testBody["ok"] != true || testBody["provider"] != "aliyun-sts" {
 		t.Errorf("account test body = %v", testBody)
 	}
 	checked := assertStatus(t, adminEnv.do(t, http.MethodGet, "/api/aliyun-ram/accounts/"+accountID, "", nil), http.StatusOK)["account"].(map[string]any)
@@ -145,19 +153,27 @@ func TestAliyunRAMAccountsAndChannelBinding(t *testing.T) {
 		t.Errorf("test audits = %d, want 1", n)
 	}
 
-	// Failure: upstream rejects with a raw message that must not be echoed;
-	// lastCheckOk flips to false and the failure still persists.
+	// Failure: STS rejects with a raw message that must not be echoed;
+	// lastCheckOk flips to false and the failure still persists. The STS
+	// endpoint is configurable so tests can point it at a rejecting stub.
 	rejectingUpstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
 		_, _ = w.Write([]byte(`{"Code":"isp.RAM_PERMISSION_DENY","Message":"RAW-UPSTREAM-SECRET-DETAIL","RequestId":"r-x"}`))
 	}))
 	defer rejectingUpstream.Close()
+	rejectEnv := newTestEnv(t, pool, func(cfg *httpapi.Config) {
+		cfg.AuthSecret = testAuthSecret
+		cfg.SMSAllowLoopback = true
+		cfg.AliyunSTSEndpoint = rejectingUpstream.URL
+	})
+	loginOK(t, rejectEnv, adminName, "sms test password 123")
 	badAccountRes := adminEnv.do(t, http.MethodPost, "/api/aliyun-ram/accounts", mustJSON(t, map[string]any{
 		"name": "坏账户-" + suffix, "accessKeyId": "AKID-BAD-1234567890",
-		"accessKeySecret": "SECRET-BAD-XYZ", "endpoint": rejectingUpstream.URL,
+		"accessKeySecret": "SECRET-BAD-XYZ",
 	}), nil)
 	badAccountID := stringField(t, assertStatus(t, badAccountRes, http.StatusCreated)["account"].(map[string]any), "id")
-	badTest := adminEnv.do(t, http.MethodPost, "/api/aliyun-ram/accounts/"+badAccountID+"/test", "", nil)
-	assertErrorCode(t, assertStatus(t, badTest, http.StatusBadGateway), "E_SMS_PROVIDER")
+	badTest := rejectEnv.do(t, http.MethodPost, "/api/aliyun-ram/accounts/"+badAccountID+"/test", "", nil)
+	assertErrorCode(t, assertStatus(t, badTest, http.StatusBadGateway), "E_ALIYUN_PROVIDER")
 	if strings.Contains(string(badTest.body), "RAW-UPSTREAM-SECRET-DETAIL") ||
 		strings.Contains(string(badTest.body), "SECRET-BAD-XYZ") || strings.Contains(string(badTest.body), "AKID-BAD") {
 		t.Errorf("failed test leaked upstream raw message or credential: %s", badTest.body)
@@ -177,16 +193,16 @@ func TestAliyunRAMAccountsAndChannelBinding(t *testing.T) {
 	// Create a disabled account first to exercise channel validation below.
 	disabledRes := adminEnv.do(t, http.MethodPost, "/api/aliyun-ram/accounts", mustJSON(t, map[string]any{
 		"name": "停用账户-" + suffix, "accessKeyId": "AKID-OFF-1234567890",
-		"accessKeySecret": "SECRET-OFF-XYZ", "endpoint": fake.server.URL, "status": "disabled",
+		"accessKeySecret": "SECRET-OFF-XYZ", "status": "disabled",
 	}), nil)
 	disabledID := stringField(t, assertStatus(t, disabledRes, http.StatusCreated)["account"].(map[string]any), "id")
 
 	patchRes := adminEnv.do(t, http.MethodPut, "/api/aliyun-ram/accounts/"+accountID, mustJSON(t, map[string]any{
-		"description": "改描述", "endpoint": "",
+		"description": "改描述",
 		"accessKeyId": "AKID-ROTATED-1234567890", "accessKeySecret": "SECRET-ROTATED-VALUE",
 	}), nil)
 	patched := assertStatus(t, patchRes, http.StatusOK)["account"].(map[string]any)
-	if patched["description"] != "改描述" || patched["endpoint"] != fake.server.URL ||
+	if patched["description"] != "改描述" ||
 		patched["accessKeyIdMask"] != "AKID••••7890" || patched["status"] != "active" {
 		t.Errorf("patched account = %v", patched)
 	}
@@ -238,11 +254,11 @@ func TestAliyunRAMAccountsAndChannelBinding(t *testing.T) {
 		option := raw.(map[string]any)
 		if option["id"] == accountID {
 			foundOption = true
-			if option["name"] != "RAM账户-"+suffix || option["region"] != "cn-hangzhou" ||
+			if option["name"] != "RAM账户-"+suffix ||
 				option["accessKeyIdMask"] != "AKID••••7890" || option["status"] != "active" {
 				t.Errorf("option = %v", option)
 			}
-			for _, forbidden := range []string{"endpoint", "accessKeyId", "accessKeySecret", "secretsConfigured"} {
+			for _, forbidden := range []string{"region", "endpoint", "accessKeyId", "accessKeySecret", "secretsConfigured"} {
 				if _, present := option[forbidden]; present {
 					t.Errorf("option leaked field %q: %v", forbidden, option)
 				}
@@ -291,7 +307,8 @@ func TestAliyunRAMAccountsAndChannelBinding(t *testing.T) {
 
 	chRes := adminEnv.do(t, http.MethodPost, "/api/sms/groups/"+groupID+"/channels", mustJSON(t, map[string]any{
 		"name": "绑定通道-" + suffix, "provider": "aliyun", "status": "active",
-		"ramAccountId": accountID, "config": map[string]any{"defaultSignName": "Hive"},
+		"ramAccountId": accountID, "endpoint": fake.server.URL,
+		"config": map[string]any{"defaultSignName": "Hive"},
 	}), nil)
 	channel := objectField(t, assertStatus(t, chRes, http.StatusCreated), "channel")
 	channelID := stringField(t, channel, "id")
@@ -300,8 +317,8 @@ func TestAliyunRAMAccountsAndChannelBinding(t *testing.T) {
 		channel["secretsConfigured"] != true {
 		t.Errorf("channel binding fields = %v", channel)
 	}
-	if _, present := channel["region"]; present {
-		t.Errorf("channel still exposes region: %v", channel)
+	if channel["region"] != "cn-hangzhou" || channel["endpoint"] != strings.TrimRight(fake.server.URL, "/") {
+		t.Errorf("channel region/endpoint = %v / %v", channel["region"], channel["endpoint"])
 	}
 	if cfg := channel["config"].(map[string]any); cfg["defaultSignName"] != "Hive" {
 		t.Errorf("channel config = %v", channel["config"])
@@ -394,8 +411,17 @@ func TestAliyunRAMAccountsAndChannelBinding(t *testing.T) {
 	if n := countRows(t, pool, `SELECT count(*) FROM aliyun_ram_accounts WHERE id = $1::uuid`, accountID); n != 1 {
 		t.Errorf("account deleted despite binding")
 	}
-	if acct := assertStatus(t, adminEnv.do(t, http.MethodGet, "/api/aliyun-ram/accounts/"+accountID, "", nil), http.StatusOK)["account"].(map[string]any); acct["channelCount"] != float64(2) {
-		t.Errorf("channelCount after binding = %v, want 2", acct["channelCount"])
+	boundAcct := assertStatus(t, adminEnv.do(t, http.MethodGet, "/api/aliyun-ram/accounts/"+accountID, "", nil), http.StatusOK)["account"].(map[string]any)
+	if boundAcct["usageCount"] != float64(2) {
+		t.Errorf("usageCount after binding = %v, want 2", boundAcct["usageCount"])
+	}
+	usedBy := arrayField(t, boundAcct, "usedBy")
+	if len(usedBy) != 1 {
+		t.Fatalf("usedBy = %v, want one sms entry", usedBy)
+	}
+	usage := usedBy[0].(map[string]any)
+	if usage["service"] != "sms" || usage["resource"] != "channel" || usage["count"] != float64(2) {
+		t.Errorf("usedBy entry = %v", usage)
 	}
 
 	// Removing channels bound to the account unbinds it; while a draft channel

@@ -413,6 +413,7 @@ func (a *api) me(ctx context.Context, _ *struct{}) (*meOutput, error) {
 		}
 		capabilities = capabilityDTOs(rows)
 		capabilities = appendImpliedSMSCapabilities(capabilities)
+		capabilities = appendImpliedDomainCapabilities(capabilities)
 		capabilities = a.appendSMSGroupCapabilities(ctx, snap.AccountID, capabilities)
 	}
 
@@ -570,6 +571,49 @@ func appendImpliedSMSCapabilities(capabilities []CapabilityDTO) []CapabilityDTO 
 			held[slug] = dto
 		}
 	}
+	return capabilities
+}
+
+// appendImpliedDomainCapabilities publishes domains:read when the account holds
+// domains:write or domains:release (the backend's write/release implies read).
+// The console's can(x) is exact-match, so without this entry a stored write
+// grant would be usable by the API yet hide the page gate.
+func appendImpliedDomainCapabilities(capabilities []CapabilityDTO) []CapabilityDTO {
+	held := make(map[string]CapabilityDTO, len(capabilities))
+	for _, cap := range capabilities {
+		held[cap.Slug] = cap
+	}
+	_, hasRead := held[capDomainsRead]
+	if hasRead {
+		return capabilities
+	}
+	source := ""
+	if _, ok := held[capDomainsWrite]; ok {
+		source = capDomainsWrite
+	} else if _, ok := held["domains:release"]; ok {
+		source = "domains:release"
+	}
+	if source == "" {
+		return capabilities
+	}
+	grant := held[source]
+	capabilities = append(capabilities, CapabilityDTO{
+		Capability:  capDomainsRead,
+		Slug:        capDomainsRead,
+		Name:        "查看域名",
+		Description: "读取域名列表、DNS 解析记录",
+		Group:       "domains",
+		Source:      grant.Source,
+		SourceLabel: grant.SourceLabel,
+		ExpiresAt:   grant.ExpiresAt,
+		Inherited:   grant.Inherited,
+		Technical: CapabilityTechnical{
+			Slug:      capDomainsRead,
+			Group:     "domains",
+			Source:    grant.Source,
+			Inherited: grant.Inherited,
+		},
+	})
 	return capabilities
 }
 

@@ -29,7 +29,10 @@ func newFakeAliyunSMS(t *testing.T) *fakeAliyunSMS {
 	t.Helper()
 	f := &fakeAliyunSMS{delivered: true}
 	f.server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		q := r.URL.Query()
+		if err := r.ParseForm(); err != nil {
+			t.Errorf("parse form: %v", err)
+		}
+		q := r.PostForm
 		f.mu.Lock()
 		defer f.mu.Unlock()
 		if q.Get("AccessKeyId") == "" || q.Get("Signature") == "" {
@@ -66,6 +69,8 @@ func newFakeAliyunSMS(t *testing.T) *fakeAliyunSMS {
 			})
 		case "QuerySmsSignList":
 			_, _ = w.Write([]byte(`{"Code":"OK","SmsSignList":{"SmsSign":[]}}`))
+		case "GetCallerIdentity":
+			_, _ = w.Write([]byte(`{"AccountId":"1234567890","UserId":"u-1","Arn":"acs:ram::1234567890:user/hive","IdentityType":"RAMUser","PrincipalId":"p-1","RequestId":"req-sts"}`))
 		default:
 			t.Errorf("unexpected action %q", q.Get("Action"))
 			http.Error(w, "bad", 400)
@@ -75,26 +80,61 @@ func newFakeAliyunSMS(t *testing.T) *fakeAliyunSMS {
 	return f
 }
 
+// fakeAliyunSTS is a minimal STS GetCallerIdentity stub for RAM account tests.
+type fakeAliyunSTS struct {
+	mu     sync.Mutex
+	reject bool
+	server *httptest.Server
+}
+
+func newFakeAliyunSTS(t *testing.T) *fakeAliyunSTS {
+	t.Helper()
+	f := &fakeAliyunSTS{}
+	f.server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := r.ParseForm(); err != nil {
+			t.Errorf("parse form: %v", err)
+		}
+		if r.Method != http.MethodPost || r.PostForm.Get("Action") != "GetCallerIdentity" ||
+			r.PostForm.Get("Version") != "2015-04-01" || r.PostForm.Get("Signature") == "" {
+			_, _ = w.Write([]byte(`{"Code":"InvalidParameter","Message":"bad sts request"}`))
+			return
+		}
+		if r.PostForm.Get("RegionId") != "" {
+			t.Errorf("STS request must not carry RegionId: %s", r.PostForm.Get("RegionId"))
+		}
+		f.mu.Lock()
+		reject := f.reject
+		f.mu.Unlock()
+		if reject {
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = w.Write([]byte(`{"Code":"isp.RAM_PERMISSION_DENY","Message":"RAW-UPSTREAM-SECRET-DETAIL","RequestId":"r-x"}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"AccountId":"1234567890","UserId":"u-1","Arn":"acs:ram::1234567890:user/hive","IdentityType":"RAMUser","PrincipalId":"p-1","RequestId":"req-sts"}`))
+	}))
+	t.Cleanup(f.server.Close)
+	return f
+}
+
 func smsEnv(t *testing.T, pool *pgxpool.Pool) *testEnv {
 	t.Helper()
 	t.Setenv("AUTH_SECRET", testAuthSecret)
+	sts := newFakeAliyunSTS(t)
 	return newTestEnv(t, pool, func(cfg *httpapi.Config) {
 		cfg.AuthSecret = testAuthSecret
 		cfg.SMSAllowLoopback = true // tests hit an httptest provider on 127.0.0.1
+		cfg.AliyunSTSEndpoint = sts.server.URL
 	})
 }
 
 // smsCreateRamAccount creates an Aliyun RAM account via the admin API and
 // returns its id. Tests bind SMS channels to it instead of passing AK/SK.
-func smsCreateRamAccount(t *testing.T, env *testEnv, name, endpoint, accessKeyID, accessKeySecret string) string {
+func smsCreateRamAccount(t *testing.T, env *testEnv, name, accessKeyID, accessKeySecret string) string {
 	t.Helper()
 	body := map[string]any{
 		"name":            name,
 		"accessKeyId":     accessKeyID,
 		"accessKeySecret": accessKeySecret,
-	}
-	if endpoint != "" {
-		body["endpoint"] = endpoint
 	}
 	res := assertStatus(t, env.do(t, http.MethodPost, "/api/aliyun-ram/accounts", mustJSON(t, body), nil), http.StatusCreated)
 	return stringField(t, objectField(t, res, "account"), "id")
@@ -217,7 +257,6 @@ func TestSMSChannelTemplateSendAndIdempotency(t *testing.T) {
 		"name":            "阿里云账户-" + suffix,
 		"accessKeyId":     "AKID-TEST-1234567890",
 		"accessKeySecret": "SECRET-VALUE-XYZ",
-		"endpoint":        fake.server.URL,
 	}), nil)
 	ramBody := assertStatus(t, ramRes, http.StatusCreated)
 	ramAccount := objectField(t, ramBody, "account")
@@ -251,7 +290,7 @@ func TestSMSChannelTemplateSendAndIdempotency(t *testing.T) {
 	// Channel binds the RAM account; no per-channel secrets.
 	chRes := adminEnv.do(t, http.MethodPost, "/api/sms/groups/"+groupID+"/channels", mustJSON(t, map[string]any{
 		"name": "阿里云", "provider": "aliyun", "status": "active", "priority": 100,
-		"ramAccountId": ramAccountID,
+		"ramAccountId": ramAccountID, "endpoint": fake.server.URL,
 	}), nil)
 	chBody := assertStatus(t, chRes, http.StatusCreated)
 	channel := objectField(t, chBody, "channel")
@@ -570,17 +609,23 @@ func TestSMSGlobalWriteAndCrossGroupIsolation(t *testing.T) {
 		cfg.SMSAllowLoopback = false
 	})
 	loginOK(t, prodEnv, adminName, "sms test password 123")
+	// Endpoint SSRF validation lives on the channel (channels own region/endpoint
+	// and bind a generic RAM account).
+	ssrfAccountID := smsCreateRamAccount(t, adminEnv, "ssrf账户-"+suffix, "AKID-SSRF-123456", "SECRET-SSRF-XYZ")
 	for _, endpoint := range []string{"http://127.0.0.1:15499", "https://127.0.0.1/x", "http://localhost:8080", "https://10.0.0.5/x", "https://169.254.169.254/latest"} {
-		// Endpoint SSRF validation lives on the RAM account (channels bind accounts).
-		res := prodEnv.do(t, http.MethodPost, "/api/aliyun-ram/accounts", mustJSON(t, map[string]any{
-			"name":        "ssrf-" + strings.ReplaceAll(strings.ReplaceAll(endpoint, "/", "-"), ":", "-"),
-			"accessKeyId": "AKID-SSRF-123456", "accessKeySecret": "SECRET-SSRF-XYZ",
-			"endpoint": endpoint,
+		res := prodEnv.do(t, http.MethodPost, "/api/sms/groups/"+g1ID+"/channels", mustJSON(t, map[string]any{
+			"name":         "ssrf-" + strings.ReplaceAll(strings.ReplaceAll(endpoint, "/", "-"), ":", "-"),
+			"ramAccountId": ssrfAccountID, "endpoint": endpoint,
 		}), nil)
 		if res.status != http.StatusBadRequest {
 			t.Errorf("endpoint %q status = %d, want 400 (body %s)", endpoint, res.status, res.body)
 		}
 	}
+	// Channel create/update region validation.
+	badRegion := adminEnv.do(t, http.MethodPost, "/api/sms/groups/"+g1ID+"/channels", mustJSON(t, map[string]any{
+		"name": "过长区域-"+suffix, "ramAccountId": ssrfAccountID, "region": strings.Repeat("r", 65),
+	}), nil)
+	assertErrorCode(t, assertStatus(t, badRegion, http.StatusBadRequest), "E_VALIDATION")
 	// Redirects from a provider are not followed: a 302 pointing at another
 	// host must surface as a provider error, and the redirect target is never hit.
 	redirectHits := 0
@@ -594,12 +639,12 @@ func TestSMSGlobalWriteAndCrossGroupIsolation(t *testing.T) {
 		w.WriteHeader(http.StatusFound)
 	}))
 	defer redirector.Close()
-	redirectRamID := smsCreateRamAccount(t, adminEnv, "重定向账户-"+suffix, redirector.URL,
+	redirectRamID := smsCreateRamAccount(t, adminEnv, "重定向账户-"+suffix,
 		"AKID-REDIRECT-123456", "SECRET-REDIRECT-XYZ")
 	redirectChannel := objectField(t, assertStatus(t, adminEnv.do(t, http.MethodPost,
 		"/api/sms/groups/"+g1ID+"/channels", mustJSON(t, map[string]any{
 			"name": "重定向通道", "provider": "aliyun", "status": "active",
-			"ramAccountId": redirectRamID,
+			"ramAccountId": redirectRamID, "endpoint": redirector.URL,
 		}), nil), http.StatusCreated), "channel")
 	redirectTest := adminEnv.do(t, http.MethodPost, "/api/sms/channels/"+stringField(t, redirectChannel, "id")+"/test", "", nil)
 	assertErrorCode(t, assertStatus(t, redirectTest, http.StatusBadGateway), "E_SMS_PROVIDER")
@@ -683,12 +728,12 @@ func TestSMSUnauthenticatedAndTokenScope(t *testing.T) {
 
 	// Status sync calls the upstream provider and mutates message/usage state, so
 	// a sms:read token must be refused (needs sms:send + operator/manager role).
-	tokenRamID := smsCreateRamAccount(t, adminEnv, "令牌账户-"+suffix, fake.server.URL,
+	tokenRamID := smsCreateRamAccount(t, adminEnv, "令牌账户-"+suffix,
 		"AKID-TOKEN-1234567890", "SECRET-TOKEN-XYZ")
 	channel := objectField(t, assertStatus(t, adminEnv.do(t, http.MethodPost,
 		"/api/sms/groups/"+groupID+"/channels", mustJSON(t, map[string]any{
 			"name": "读取令牌通道", "provider": "aliyun", "status": "active",
-			"ramAccountId": tokenRamID,
+			"ramAccountId": tokenRamID, "endpoint": fake.server.URL,
 		}), nil), http.StatusCreated), "channel")
 	channelID := stringField(t, channel, "id")
 	assertStatus(t, adminEnv.do(t, http.MethodPost, "/api/sms/groups/"+groupID+"/signatures",

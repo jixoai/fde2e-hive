@@ -89,6 +89,10 @@ const (
 	CodeOrderInvalidState     Code = "E_ORDER_INVALID_STATE"
 	CodeSubscriptionExists    Code = "E_SUBSCRIPTION_EXISTS"
 	CodeTopicForbidden        Code = "E_TOPIC_FORBIDDEN"
+	// Generic Aliyun provider code: credential validation (STS) and DNS
+	// (AliDNS) failures with fixed user-facing text (never the upstream
+	// Message).
+	CodeAliyunProvider Code = "E_ALIYUN_PROVIDER"
 )
 
 // AllCodes is the published catalog (order is the order shown in OpenAPI).
@@ -142,6 +146,7 @@ var AllCodes = []Code{
 	CodeOrderInvalidState,
 	CodeSubscriptionExists,
 	CodeTopicForbidden,
+	CodeAliyunProvider,
 }
 
 // Detail is one machine-readable validation/structure detail.

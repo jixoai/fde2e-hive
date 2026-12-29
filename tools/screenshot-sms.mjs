@@ -179,6 +179,8 @@ const CHANNELS = [
     groupId: "g-ops",
     name: "阿里云主力",
     provider: "aliyun",
+    region: "cn-hangzhou",
+    endpoint: "https://dysmsapi.aliyuncs.com/",
     ramAccountId: "ram-1",
     ramAccountName: "短信主账号",
     ramAccountStatus: "active",

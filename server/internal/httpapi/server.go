@@ -25,6 +25,7 @@ import (
 	"github.com/jixoai/fde2e-hive/server/internal/contact"
 	"github.com/jixoai/fde2e-hive/server/internal/db"
 	"github.com/jixoai/fde2e-hive/server/internal/db/sqlcgen"
+	"github.com/jixoai/fde2e-hive/server/internal/dns"
 	"github.com/jixoai/fde2e-hive/server/internal/magpie"
 	"github.com/jixoai/fde2e-hive/server/internal/mail"
 	"github.com/jixoai/fde2e-hive/server/internal/oidc"
@@ -56,6 +57,10 @@ type Config struct {
 	// SMSAllowLoopback permits plain-http / loopback SMS provider endpoints.
 	// Set only when HIVE_ENV=development (local stubs); production rejects them.
 	SMSAllowLoopback bool
+	// AliyunSTSEndpoint overrides the STS endpoint used for RAM account
+	// credential validation (tests point it at an httptest stub). Empty uses
+	// the public https://sts.aliyuncs.com/ endpoint.
+	AliyunSTSEndpoint string
 	// TrustProxy enables the last X-Forwarded-For segment as the client IP.
 	// Only enable when the process is exclusively reachable through the
 	// trusted OpenResty edge.
@@ -138,6 +143,7 @@ type api struct {
 	webmail  *webmail.Service
 	contact  *contact.Service
 	sms      *sms.Store
+	dns      *dns.Store
 
 	// mailDomain backs username@domain email identities; systemMailer is nil
 	// when system mail delivery is not configured.
@@ -258,6 +264,7 @@ func NewHandler(cfg Config, pool *pgxpool.Pool, logger *slog.Logger) http.Handle
 		webmail:        webmailSvc,
 		contact:        cfg.Contact,
 		sms:            sms.NewStore(pool),
+		dns:            dns.NewStore(pool),
 		passwordVerify: make(chan struct{}, 1),
 		mailDomain:     cfg.MailDomain,
 		systemMailer:   cfg.SystemMailer,

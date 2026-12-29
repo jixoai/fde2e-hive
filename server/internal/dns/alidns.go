@@ -1,0 +1,305 @@
+package dns
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"strconv"
+	"strings"
+
+	"github.com/jixoai/fde2e-hive/server/internal/aliyunrpc"
+)
+
+// AliDNSProvider adapts Alibaba Cloud AliDNS (2015-01-09) over shared
+// aliyunrpc POST signing. All actions share the same fixed error mapping; the
+// raw upstream Message is never returned.
+type AliDNSProvider struct{}
+
+const (
+	aliyunDNSAPIVersion      = "2015-01-09"
+	aliyunDNSDefaultEndpoint = "https://alidns.aliyuncs.com/"
+)
+
+func (p *AliDNSProvider) Name() string { return ProviderAliyun }
+
+func (p *AliDNSProvider) endpoint(cfg Config) string {
+	ep := strings.TrimSpace(cfg.Endpoint)
+	if ep == "" {
+		ep = aliyunDNSDefaultEndpoint
+	}
+	return ep
+}
+
+func (p *AliDNSProvider) rpcConfig(cfg Config) aliyunrpc.Config {
+	return aliyunrpc.Config{
+		Endpoint:        p.endpoint(cfg),
+		AccessKeyID:     cfg.AccessKeyID,
+		AccessKeySecret: cfg.AccessKeySecret,
+		Transport:       cfg.Transport,
+		HTTPClient:      cfg.HTTPClient,
+		Now:             cfg.Now,
+	}
+}
+
+// alidnsErrorMessage maps provider response codes to stable user-facing text.
+// Raw upstream Message is never returned.
+func alidnsErrorMessage(code string) string {
+	switch code {
+	case "invalid_response":
+		return "阿里云 DNS 服务响应异常"
+	case "transport_error":
+		return "无法连接阿里云 DNS 服务"
+	case "invalid_request":
+		return "请求构造失败"
+	case "missing_credentials":
+		return "AccessKey 未配置"
+	case "isp.RAM_PERMISSION_DENY", "Forbidden.RAM", "Forbidden":
+		return "AccessKey 权限不足"
+	case "UnsupportedHTTPMethod":
+		return "阿里云接口不支持该请求方法"
+	case "InvalidDomainName.NoExist", "DomainNotExist":
+		return "域名不存在或未托管在阿里云 DNS"
+	case "DomainRecordDuplicate":
+		return "解析记录已存在"
+	case "DomainRecordNotBelongToUser", "InvalidRecordId.NotFound":
+		return "解析记录不存在"
+	case "InvalidRR":
+		return "主机记录格式不正确"
+	case "InvalidType":
+		return "解析记录类型不支持"
+	case "InvalidValue":
+		return "解析记录值格式不正确"
+	case "InvalidTTL":
+		return "TTL 取值不合法"
+	case "DomainRecordConflict":
+		return "解析记录冲突"
+	}
+	return "阿里云 DNS 服务拒绝请求"
+}
+
+func mapRPCError(env *aliyunrpc.Envelope, err error) (*aliyunrpc.Envelope, error) {
+	var rpcErr *aliyunrpc.Error
+	if errors.As(err, &rpcErr) {
+		code := rpcErr.Code
+		if code == "" {
+			code = "invalid_response"
+		}
+		return env, &ErrProviderError{
+			Provider:  ProviderAliyun,
+			Code:      code,
+			Message:   alidnsErrorMessage(code),
+			Retryable: rpcErr.Retryable,
+		}
+	}
+	return env, err
+}
+
+func (p *AliDNSProvider) call(ctx context.Context, action string, extra map[string]string, cfg Config) (*aliyunrpc.Envelope, error) {
+	env, err := aliyunrpc.Call(ctx, action, aliyunDNSAPIVersion, extra, p.rpcConfig(cfg))
+	if err != nil {
+		return mapRPCError(env, err)
+	}
+	return env, nil
+}
+
+// Check calls DescribeDomains with a tiny page as a read-only probe.
+func (p *AliDNSProvider) Check(ctx context.Context, cfg Config) error {
+	_, err := p.call(ctx, "DescribeDomains", map[string]string{
+		"PageNumber": "1",
+		"PageSize":   "1",
+	}, cfg)
+	return err
+}
+
+type describeDomainsResponse struct {
+	TotalCount int `json:"TotalCount"`
+	Domains    struct {
+		Domain []struct {
+			DomainName string `json:"DomainName"`
+			DomainID   string `json:"DomainId"`
+		} `json:"Domain"`
+	} `json:"Domains"`
+}
+
+// ListDomains calls DescribeDomains with page/keyword filters.
+func (p *AliDNSProvider) ListDomains(ctx context.Context, q ListDomainsQuery, cfg Config) ([]Domain, int, error) {
+	extra := map[string]string{
+		"PageNumber": strconv.Itoa(pageOrDefault(q.Page, 1)),
+		"PageSize":   strconv.Itoa(pageSizeOrDefault(q.PageSize, 20)),
+	}
+	if kw := strings.TrimSpace(q.Keyword); kw != "" {
+		extra["KeyWord"] = kw
+	}
+	env, err := p.call(ctx, "DescribeDomains", extra, cfg)
+	if err != nil {
+		return nil, 0, err
+	}
+	var parsed describeDomainsResponse
+	if decodeErr := json.Unmarshal(env.Raw, &parsed); decodeErr != nil {
+		return nil, 0, &ErrProviderError{Provider: ProviderAliyun, Code: "invalid_response", Message: alidnsErrorMessage("invalid_response")}
+	}
+	out := make([]Domain, 0, len(parsed.Domains.Domain))
+	for _, item := range parsed.Domains.Domain {
+		out = append(out, Domain{DomainName: item.DomainName, DomainID: item.DomainID})
+	}
+	return out, parsed.TotalCount, nil
+}
+
+type describeDomainRecordsResponse struct {
+	TotalCount   int `json:"TotalCount"`
+	DomainRecords struct {
+		Record []struct {
+			RecordID   string `json:"RecordId"`
+			DomainName string `json:"DomainName"`
+			RR         string `json:"RR"`
+			Type       string `json:"Type"`
+			Value      string `json:"Value"`
+			TTL        int    `json:"TTL"`
+			Priority   int    `json:"Priority"`
+			Line       string `json:"Line"`
+			Status     string `json:"Status"`
+		} `json:"Record"`
+	} `json:"DomainRecords"`
+}
+
+// ListRecords calls DescribeDomainRecords for one domain.
+func (p *AliDNSProvider) ListRecords(ctx context.Context, q ListRecordsQuery, cfg Config) ([]Record, int, error) {
+	extra := map[string]string{
+		"DomainName": strings.TrimSpace(q.DomainName),
+		"PageNumber": strconv.Itoa(pageOrDefault(q.Page, 1)),
+		"PageSize":   strconv.Itoa(pageSizeOrDefault(q.PageSize, 20)),
+	}
+	if v := strings.TrimSpace(q.RRKeyword); v != "" {
+		extra["RRKeyWord"] = v
+	}
+	if v := strings.TrimSpace(q.TypeKeyword); v != "" {
+		extra["TypeKeyWord"] = v
+	}
+	if v := strings.TrimSpace(q.ValueKeyword); v != "" {
+		extra["ValueKeyWord"] = v
+	}
+	env, err := p.call(ctx, "DescribeDomainRecords", extra, cfg)
+	if err != nil {
+		return nil, 0, err
+	}
+	var parsed describeDomainRecordsResponse
+	if decodeErr := json.Unmarshal(env.Raw, &parsed); decodeErr != nil {
+		return nil, 0, &ErrProviderError{Provider: ProviderAliyun, Code: "invalid_response", Message: alidnsErrorMessage("invalid_response")}
+	}
+	out := make([]Record, 0, len(parsed.DomainRecords.Record))
+	for _, item := range parsed.DomainRecords.Record {
+		domainName := item.DomainName
+		if domainName == "" {
+			domainName = strings.TrimSpace(q.DomainName)
+		}
+		out = append(out, Record{
+			RecordID: item.RecordID, DomainName: domainName, RR: item.RR, Type: item.Type,
+			Value: item.Value, TTL: item.TTL, Priority: item.Priority, Line: item.Line, Status: item.Status,
+		})
+	}
+	return out, parsed.TotalCount, nil
+}
+
+// CreateRecord calls AddDomainRecord and returns the created record identity.
+func (p *AliDNSProvider) CreateRecord(ctx context.Context, in CreateRecordInput, cfg Config) (Record, error) {
+	extra := map[string]string{
+		"DomainName": strings.TrimSpace(in.DomainName),
+		"RR":         strings.TrimSpace(in.RR),
+		"Type":       strings.TrimSpace(in.Type),
+		"Value":      strings.TrimSpace(in.Value),
+		"TTL":        strconv.Itoa(ttlOrDefault(in.TTL)),
+		"Priority":   strconv.Itoa(in.Priority),
+	}
+	if line := strings.TrimSpace(in.Line); line != "" {
+		extra["Line"] = line
+	}
+	env, err := p.call(ctx, "AddDomainRecord", extra, cfg)
+	if err != nil {
+		return Record{}, err
+	}
+	var parsed struct {
+		RecordID string `json:"RecordId"`
+	}
+	if decodeErr := json.Unmarshal(env.Raw, &parsed); decodeErr != nil {
+		return Record{}, &ErrProviderError{Provider: ProviderAliyun, Code: "invalid_response", Message: alidnsErrorMessage("invalid_response")}
+	}
+	if strings.TrimSpace(parsed.RecordID) == "" {
+		return Record{}, &ErrProviderError{Provider: ProviderAliyun, Code: "invalid_response", Message: alidnsErrorMessage("invalid_response")}
+	}
+	line := strings.TrimSpace(in.Line)
+	if line == "" {
+		line = "default"
+	}
+	return Record{
+		RecordID: parsed.RecordID, DomainName: strings.TrimSpace(in.DomainName),
+		RR: strings.TrimSpace(in.RR), Type: strings.TrimSpace(in.Type), Value: strings.TrimSpace(in.Value),
+		TTL: ttlOrDefault(in.TTL), Priority: in.Priority, Line: line,
+	}, nil
+}
+
+// UpdateRecord calls UpdateDomainRecord (full replacement of rr/type/value).
+func (p *AliDNSProvider) UpdateRecord(ctx context.Context, in UpdateRecordInput, cfg Config) (Record, error) {
+	extra := map[string]string{
+		"RecordId": strings.TrimSpace(in.RecordID),
+		"RR":       strings.TrimSpace(in.RR),
+		"Type":     strings.TrimSpace(in.Type),
+		"Value":    strings.TrimSpace(in.Value),
+		"TTL":      strconv.Itoa(ttlOrDefault(in.TTL)),
+		"Priority": strconv.Itoa(in.Priority),
+	}
+	if line := strings.TrimSpace(in.Line); line != "" {
+		extra["Line"] = line
+	}
+	env, err := p.call(ctx, "UpdateDomainRecord", extra, cfg)
+	if err != nil {
+		return Record{}, err
+	}
+	var parsed struct {
+		RecordID string `json:"RecordId"`
+	}
+	_ = json.Unmarshal(env.Raw, &parsed)
+	recordID := strings.TrimSpace(parsed.RecordID)
+	if recordID == "" {
+		recordID = strings.TrimSpace(in.RecordID)
+	}
+	line := strings.TrimSpace(in.Line)
+	if line == "" {
+		line = "default"
+	}
+	return Record{
+		RecordID: recordID, RR: strings.TrimSpace(in.RR), Type: strings.TrimSpace(in.Type),
+		Value: strings.TrimSpace(in.Value), TTL: ttlOrDefault(in.TTL), Priority: in.Priority, Line: line,
+	}, nil
+}
+
+// DeleteRecord calls DeleteDomainRecord.
+func (p *AliDNSProvider) DeleteRecord(ctx context.Context, recordID string, cfg Config) error {
+	_, err := p.call(ctx, "DeleteDomainRecord", map[string]string{
+		"RecordId": strings.TrimSpace(recordID),
+	}, cfg)
+	return err
+}
+
+func pageOrDefault(page, fallback int) int {
+	if page < 1 {
+		return fallback
+	}
+	return page
+}
+
+func pageSizeOrDefault(size, fallback int) int {
+	if size < 1 {
+		return fallback
+	}
+	if size > 100 {
+		return 100
+	}
+	return size
+}
+
+func ttlOrDefault(ttl int) int {
+	if ttl < 1 {
+		return 600
+	}
+	return ttl
+}

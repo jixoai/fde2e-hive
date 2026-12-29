@@ -80,6 +80,8 @@ var tokenScopeOrder = []string{
 	"sms:read",
 	"sms:send",
 	"sms:write",
+	"domains:read",
+	"domains:write",
 	"tunnels:read",
 	"tunnels:write",
 	"turn:read",

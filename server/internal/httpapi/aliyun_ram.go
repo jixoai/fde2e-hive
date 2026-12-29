@@ -1,6 +1,8 @@
 // Hive 阿里云 RAM 账户管理：集中保存阿里云 RAM AccessKey 凭据（AES-256-GCM
-// 密文落库，读接口只回掩码），供短信通道绑定。管理面仅 admin 控制台可用；
-// 密钥只写不读，审计只记变更事实，不含明文。
+// 密文落库，读接口只回掩码），作为通用凭据实体供短信/域名等服务通道绑定。
+// 账号本身不持有任何服务参数（无 region/endpoint）；连通性校验走 STS
+// GetCallerIdentity。管理面仅 admin 控制台可用；密钥只写不读，审计只记变更
+// 事实，不含明文。
 package httpapi
 
 import (
@@ -18,6 +20,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/jixoai/fde2e-hive/server/internal/aliyunrpc"
 	"github.com/jixoai/fde2e-hive/server/internal/apierr"
 	"github.com/jixoai/fde2e-hive/server/internal/audit"
 	"github.com/jixoai/fde2e-hive/server/internal/db/sqlcgen"
@@ -28,8 +31,7 @@ import (
 func init() { registerAPISlice("aliyun-ram", registerAliyunRAM) }
 
 const (
-	aliyunRAMDefaultEndpoint = "https://dysmsapi.aliyuncs.com/"
-	aliyunRAMTestTimeout     = 10 * time.Second
+	aliyunRAMTestTimeout = 10 * time.Second
 
 	aliyunRAMStatusActive   = "active"
 	aliyunRAMStatusDisabled = "disabled"
@@ -78,22 +80,6 @@ func (a *api) aliyunRAMOpen(id, field string, sealed []byte) (string, error) {
 	return string(plain), nil
 }
 
-// aliyunRAMEndpoint normalizes an operator-supplied endpoint; an empty value
-// resolves to the default public Aliyun Dysmsapi endpoint.
-func (a *api) aliyunRAMEndpoint(raw string) (string, string) {
-	if strings.TrimSpace(raw) == "" {
-		return aliyunRAMDefaultEndpoint, ""
-	}
-	return smsNormalizeEndpoint(raw, a.cfg.SMSAllowLoopback)
-}
-
-func aliyunRAMEndpointOrDefault(endpoint string) string {
-	if strings.TrimSpace(endpoint) == "" {
-		return aliyunRAMDefaultEndpoint
-	}
-	return endpoint
-}
-
 // ---------------------------------------------------------------------------
 // domain / store (direct pgx; credentials never leave this package plaintext)
 // ---------------------------------------------------------------------------
@@ -106,10 +92,12 @@ type aliyunRAMAccount struct {
 	AccessKeyIDSealed  []byte
 	AccessKeySecretSld []byte
 	SecretsConfigured  bool
-	Region             string
-	Endpoint           string
 	Status             string
-	ChannelCount       int
+	// Binding counts per consuming service (used for usedBy/usageCount and
+	// delete protection). Add a new service by extending the column list and
+	// aliyunRAMUsageFor.
+	SmsChannelCount    int
+	DomainChannelCount int
 	LastCheckedAt      *time.Time
 	LastCheckOk        *bool
 	CreatedAt          time.Time
@@ -123,8 +111,6 @@ type aliyunRAMAccountCreateRow struct {
 	AccessKeyIDMask    string
 	AccessKeyIDSealed  []byte
 	AccessKeySecretSld []byte
-	Region             string
-	Endpoint           string
 	Status             string
 	CreatedBy          *string
 }
@@ -135,10 +121,29 @@ type aliyunRAMAccountUpdateRow struct {
 	AccessKeyIDMask    string
 	AccessKeyIDSealed  []byte
 	AccessKeySecretSld []byte
-	Region             string
-	Endpoint           string
 	Status             string
 	SecretsChanged     bool
+}
+
+// aliyunRAMUsageEntry describes how one service consumes a RAM account.
+type aliyunRAMUsageEntry struct {
+	Service  string
+	Resource string
+	Count    int
+}
+
+func aliyunRAMUsageFor(acct aliyunRAMAccount) []aliyunRAMUsageEntry {
+	candidates := []aliyunRAMUsageEntry{
+		{Service: "sms", Resource: "channel", Count: acct.SmsChannelCount},
+		{Service: "domain", Resource: "channel", Count: acct.DomainChannelCount},
+	}
+	out := make([]aliyunRAMUsageEntry, 0, len(candidates))
+	for _, entry := range candidates {
+		if entry.Count > 0 {
+			out = append(out, entry)
+		}
+	}
+	return out
 }
 
 type aliyunRAMStore struct {
@@ -152,8 +157,9 @@ func (a *api) ramAccounts() *aliyunRAMStore {
 const aliyunRAMAccountColumns = `
 a.id::text, a.name, a.description, a.access_key_id_masked,
 (a.access_key_id_sealed IS NOT NULL AND a.access_key_secret_sealed IS NOT NULL),
-a.region, a.endpoint, a.status,
+a.status,
 (SELECT count(*)::int FROM sms_channels c WHERE c.ram_account_id = a.id),
+(SELECT count(*)::int FROM domain_channels d WHERE d.ram_account_id = a.id),
 a.last_checked_at, a.last_check_ok, a.created_at, a.updated_at`
 
 func scanAliyunRAMAccount(row pgx.Row, withSecrets bool) (aliyunRAMAccount, error) {
@@ -163,8 +169,9 @@ func scanAliyunRAMAccount(row pgx.Row, withSecrets bool) (aliyunRAMAccount, erro
 	var sealedAK, sealedSK []byte
 	dest := []any{
 		&acct.ID, &acct.Name, &acct.Description, &acct.AccessKeyIDMask,
-		&acct.SecretsConfigured, &acct.Region, &acct.Endpoint, &acct.Status,
-		&acct.ChannelCount, &lastAt, &lastOK, &acct.CreatedAt, &acct.UpdatedAt,
+		&acct.SecretsConfigured, &acct.Status,
+		&acct.SmsChannelCount, &acct.DomainChannelCount,
+		&lastAt, &lastOK, &acct.CreatedAt, &acct.UpdatedAt,
 	}
 	if withSecrets {
 		dest = append(dest, &sealedAK, &sealedSK)
@@ -214,15 +221,6 @@ FROM aliyun_ram_accounts a WHERE a.id = $1::uuid`, id), true)
 	return acct, nil
 }
 
-func (s *aliyunRAMStore) CountChannels(ctx context.Context, id string) (int, error) {
-	var count int
-	if err := s.pool.QueryRow(ctx,
-		`SELECT count(*)::int FROM sms_channels WHERE ram_account_id = $1::uuid`, id).Scan(&count); err != nil {
-		return 0, fmt.Errorf("aliyun-ram: count channels: %w", err)
-	}
-	return count, nil
-}
-
 func (s *aliyunRAMStore) inTx(ctx context.Context, fn func(ctx context.Context, tx pgx.Tx) error) error {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
@@ -263,15 +261,14 @@ func (s *aliyunRAMStore) Create(ctx context.Context, in aliyunRAMAccountCreateRo
 		if _, err := tx.Exec(ctx, `
 INSERT INTO aliyun_ram_accounts
   (id, name, description, access_key_id_masked, access_key_id_sealed, access_key_secret_sealed,
-   region, endpoint, status, created_by)
-VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, $8, $9, $10::uuid)`,
+   status, created_by)
+VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, $8::uuid)`,
 			in.ID, in.Name, in.Description, in.AccessKeyIDMask, in.AccessKeyIDSealed, in.AccessKeySecretSld,
-			in.Region, in.Endpoint, in.Status, in.CreatedBy); err != nil {
+			in.Status, in.CreatedBy); err != nil {
 			return err
 		}
 		return aliyunRAMAudit(ctx, tx, actor, "aliyun.ram.account.create", "新增阿里云 RAM 账户", in.ID, map[string]any{
-			"name": in.Name, "region": in.Region, "endpoint": in.Endpoint, "status": in.Status,
-			"secretsConfigured": true,
+			"name": in.Name, "status": in.Status, "secretsConfigured": true,
 		})
 	})
 	if err != nil {
@@ -289,11 +286,10 @@ func (s *aliyunRAMStore) Update(ctx context.Context, id string, in aliyunRAMAcco
 UPDATE aliyun_ram_accounts
 SET name = $2, description = $3, access_key_id_masked = $4,
     access_key_id_sealed = $5, access_key_secret_sealed = $6,
-    region = $7, endpoint = $8, status = $9, updated_at = now()
+    status = $7, updated_at = now()
 WHERE id = $1::uuid`,
 			id, in.Name, in.Description, in.AccessKeyIDMask,
-			in.AccessKeyIDSealed, in.AccessKeySecretSld,
-			in.Region, in.Endpoint, in.Status)
+			in.AccessKeyIDSealed, in.AccessKeySecretSld, in.Status)
 		if err != nil {
 			return err
 		}
@@ -301,7 +297,7 @@ WHERE id = $1::uuid`,
 			return errAliyunRAMNotFound
 		}
 		return aliyunRAMAudit(ctx, tx, actor, "aliyun.ram.account.update", "修改阿里云 RAM 账户", id, map[string]any{
-			"name": in.Name, "region": in.Region, "endpoint": in.Endpoint, "status": in.Status,
+			"name": in.Name, "status": in.Status,
 			"secretsChanged": in.SecretsChanged, "secretsConfigured": len(in.AccessKeyIDSealed) > 0 && len(in.AccessKeySecretSld) > 0,
 		})
 	})
@@ -321,34 +317,38 @@ func isForeignKeyViolation(err error) bool {
 
 func (s *aliyunRAMStore) Delete(ctx context.Context, id string, actor sms.Actor) error {
 	err := s.inTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		var name, region, endpoint, status string
+		var name, status string
 		err := tx.QueryRow(ctx, `
-SELECT name, region, endpoint, status FROM aliyun_ram_accounts WHERE id = $1::uuid FOR UPDATE`, id).
-			Scan(&name, &region, &endpoint, &status)
+SELECT name, status FROM aliyun_ram_accounts WHERE id = $1::uuid FOR UPDATE`, id).
+			Scan(&name, &status)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return errAliyunRAMNotFound
 		}
 		if err != nil {
 			return err
 		}
-		var bound int
+		var smsBound, domainBound int
 		if err := tx.QueryRow(ctx,
-			`SELECT count(*)::int FROM sms_channels WHERE ram_account_id = $1::uuid`, id).Scan(&bound); err != nil {
+			`SELECT count(*)::int FROM sms_channels WHERE ram_account_id = $1::uuid`, id).Scan(&smsBound); err != nil {
 			return err
 		}
-		if bound > 0 {
-			return fmt.Errorf("%w: 仍有短信通道绑定该阿里云 RAM 账户，不能删除", errAliyunRAMConflict)
+		if err := tx.QueryRow(ctx,
+			`SELECT count(*)::int FROM domain_channels WHERE ram_account_id = $1::uuid`, id).Scan(&domainBound); err != nil {
+			return err
+		}
+		if smsBound+domainBound > 0 {
+			return fmt.Errorf("%w: 仍有服务绑定该阿里云 RAM 账户，不能删除", errAliyunRAMConflict)
 		}
 		if _, err := tx.Exec(ctx, `DELETE FROM aliyun_ram_accounts WHERE id = $1::uuid`, id); err != nil {
 			return err
 		}
 		return aliyunRAMAudit(ctx, tx, actor, "aliyun.ram.account.delete", "删除阿里云 RAM 账户", id, map[string]any{
-			"name": name, "region": region, "endpoint": endpoint, "status": status,
+			"name": name, "status": status,
 		})
 	})
 	if err != nil {
 		if isForeignKeyViolation(err) {
-			return fmt.Errorf("%w: 仍有短信通道绑定该阿里云 RAM 账户，不能删除", errAliyunRAMConflict)
+			return fmt.Errorf("%w: 仍有服务绑定该阿里云 RAM 账户，不能删除", errAliyunRAMConflict)
 		}
 		return err
 	}
@@ -393,33 +393,44 @@ func aliyunRAMMapError(a *api, op string, err error) *apierr.Error {
 // DTOs
 // ---------------------------------------------------------------------------
 
+type aliyunRAMUsageDTO struct {
+	Service  string `json:"service" doc:"使用该账户的服务（如 sms/domain）"`
+	Resource string `json:"resource" doc:"服务内资源类型（如 channel）"`
+	Count    int    `json:"count" doc:"绑定到该账户的资源数量"`
+}
+
 type aliyunRAMAccountDTO struct {
-	ID                string     `json:"id" doc:"阿里云 RAM 账户 id"`
-	Name              string     `json:"name" doc:"账户名称"`
-	Description       string     `json:"description" doc:"账户描述"`
-	AccessKeyIDMask   string     `json:"accessKeyIdMask" doc:"AccessKeyId 掩码（明文只写不读）"`
-	SecretsConfigured bool       `json:"secretsConfigured" doc:"是否已保存 AccessKeyId/AccessKeySecret"`
-	Region            string     `json:"region" doc:"阿里云区域 id（如 cn-hangzhou）"`
-	Endpoint          string     `json:"endpoint" doc:"短信上游 endpoint（缺省 https://dysmsapi.aliyuncs.com/）"`
-	Status            string     `json:"status" enum:"active,disabled" doc:"账户状态"`
-	ChannelCount      int        `json:"channelCount" doc:"绑定该账户的短信通道数"`
-	LastCheckedAt     *time.Time `json:"lastCheckedAt" nullable:"true" doc:"最近一次连通性测试时间；未测试为 null"`
-	LastCheckOk       *bool      `json:"lastCheckOk" nullable:"true" doc:"最近一次连通性测试是否成功；未测试为 null"`
-	CreatedAt         time.Time  `json:"createdAt" doc:"创建时间"`
-	UpdatedAt         time.Time  `json:"updatedAt" doc:"更新时间"`
+	ID                string              `json:"id" doc:"阿里云 RAM 账户 id"`
+	Name              string              `json:"name" doc:"账户名称"`
+	Description       string              `json:"description" doc:"账户描述"`
+	AccessKeyIDMask   string              `json:"accessKeyIdMask" doc:"AccessKeyId 掩码（明文只写不读）"`
+	SecretsConfigured bool                `json:"secretsConfigured" doc:"是否已保存 AccessKeyId/AccessKeySecret"`
+	Status            string              `json:"status" enum:"active,disabled" doc:"账户状态"`
+	UsedBy            []aliyunRAMUsageDTO `json:"usedBy" doc:"使用该账户的服务与资源数量（未绑定为空数组）"`
+	UsageCount        int                 `json:"usageCount" doc:"绑定总数（usedBy 计数之和）"`
+	LastCheckedAt     *time.Time          `json:"lastCheckedAt" nullable:"true" doc:"最近一次连通性测试时间；未测试为 null"`
+	LastCheckOk       *bool               `json:"lastCheckOk" nullable:"true" doc:"最近一次连通性测试是否成功；未测试为 null"`
+	CreatedAt         time.Time           `json:"createdAt" doc:"创建时间"`
+	UpdatedAt         time.Time           `json:"updatedAt" doc:"更新时间"`
 }
 
 func aliyunRAMAccountToDTO(acct aliyunRAMAccount) aliyunRAMAccountDTO {
+	usage := aliyunRAMUsageFor(acct)
+	usedBy := make([]aliyunRAMUsageDTO, 0, len(usage))
+	total := 0
+	for _, entry := range usage {
+		usedBy = append(usedBy, aliyunRAMUsageDTO{Service: entry.Service, Resource: entry.Resource, Count: entry.Count})
+		total += entry.Count
+	}
 	return aliyunRAMAccountDTO{
 		ID:                acct.ID,
 		Name:              acct.Name,
 		Description:       acct.Description,
 		AccessKeyIDMask:   acct.AccessKeyIDMask,
 		SecretsConfigured: acct.SecretsConfigured,
-		Region:            acct.Region,
-		Endpoint:          acct.Endpoint,
 		Status:            acct.Status,
-		ChannelCount:      acct.ChannelCount,
+		UsedBy:            usedBy,
+		UsageCount:        total,
 		LastCheckedAt:     acct.LastCheckedAt,
 		LastCheckOk:       acct.LastCheckOk,
 		CreatedAt:         acct.CreatedAt,
@@ -451,8 +462,6 @@ type aliyunRAMAccountCreateInput struct {
 		Description     string `json:"description,omitempty" doc:"描述（≤500）"`
 		AccessKeyID     string `json:"accessKeyId" doc:"AccessKeyId（写只，加密存储，不回显）"`
 		AccessKeySecret string `json:"accessKeySecret" doc:"AccessKeySecret（写只，加密存储，不回显）"`
-		Region          string `json:"region,omitempty" doc:"区域（缺省 cn-hangzhou）"`
-		Endpoint        string `json:"endpoint,omitempty" doc:"短信上游 endpoint（空＝默认 https://dysmsapi.aliyuncs.com/）"`
 		Status          string `json:"status,omitempty" enum:"active,disabled" doc:"状态（缺省 active）"`
 	}
 }
@@ -464,8 +473,6 @@ type aliyunRAMAccountUpdateInput struct {
 		Description     *string `json:"description,omitempty" doc:"新描述"`
 		AccessKeyID     *string `json:"accessKeyId,omitempty" doc:"新 AccessKeyId（写只；须与 accessKeySecret 成对提供）"`
 		AccessKeySecret *string `json:"accessKeySecret,omitempty" doc:"新 AccessKeySecret（写只；须与 accessKeyId 成对提供）"`
-		Region          *string `json:"region,omitempty" doc:"新区域"`
-		Endpoint        *string `json:"endpoint,omitempty" doc:"新 endpoint（空串保持原值）"`
 		Status          *string `json:"status,omitempty" enum:"active,disabled" doc:"新状态"`
 	}
 }
@@ -497,7 +504,7 @@ func registerAliyunRAM(humaAPI huma.API, a *api) {
 		Method:      http.MethodGet,
 		Path:        "/api/aliyun-ram/accounts",
 		Summary:     "列出阿里云 RAM 账户",
-		Description: "仅管理员控制台可用。返回账户元数据、掩码与绑定通道数；AccessKeyId/AccessKeySecret 只写不读，任何响应都不回显明文。",
+		Description: "仅管理员控制台可用。返回账户元数据、掩码与服务使用情况（usedBy/usageCount）；AccessKeyId/AccessKeySecret 只写不读，任何响应都不回显明文。",
 		Tags:        []string{"aliyun-ram"},
 		Middlewares: noStore,
 		Errors:      []int{401, 403, 500, 503},
@@ -508,7 +515,7 @@ func registerAliyunRAM(humaAPI huma.API, a *api) {
 		Method:        http.MethodPost,
 		Path:          "/api/aliyun-ram/accounts",
 		Summary:       "创建阿里云 RAM 账户",
-		Description:   "仅管理员控制台可用。AccessKeyId 与 AccessKeySecret 必填且成对提供，以 AES-256-GCM 密文落库（AAD 绑定账户 id），响应只回掩码；endpoint 空值使用默认 https://dysmsapi.aliyuncs.com/；status 缺省 active。写 aliyun.ram.account.create 审计，meta 不含密钥。",
+		Description:   "仅管理员控制台可用。AccessKeyId 与 AccessKeySecret 必填且成对提供，以 AES-256-GCM 密文落库（AAD 绑定账户 id），响应只回掩码；账户不保存任何服务参数（region/endpoint 属于各服务通道）；status 缺省 active。写 aliyun.ram.account.create 审计，meta 不含密钥。",
 		Tags:          []string{"aliyun-ram"},
 		DefaultStatus: http.StatusCreated,
 		Middlewares:   noStore,
@@ -531,7 +538,7 @@ func registerAliyunRAM(humaAPI huma.API, a *api) {
 		Method:      http.MethodPut,
 		Path:        "/api/aliyun-ram/accounts/{id}",
 		Summary:     "更新阿里云 RAM 账户",
-		Description: "仅管理员控制台可用。部分更新；AccessKeyId/AccessKeySecret 必须成对提供（只写不读，替换后只回掩码）；endpoint 空串保持原值；status=disabled 后绑定该账户的短信通道发送/测试/同步返回 409。写 aliyun.ram.account.update 审计，meta 不含密钥。",
+		Description: "仅管理员控制台可用。部分更新；AccessKeyId/AccessKeySecret 必须成对提供（只写不读，替换后只回掩码）；status=disabled 后绑定该账户的短信通道发送/测试/同步与域名通道调用返回 409。写 aliyun.ram.account.update 审计，meta 不含密钥。",
 		Tags:        []string{"aliyun-ram"},
 		Middlewares: noStore,
 		Errors:      []int{400, 401, 403, 404, 409, 500, 503},
@@ -542,7 +549,7 @@ func registerAliyunRAM(humaAPI huma.API, a *api) {
 		Method:      http.MethodDelete,
 		Path:        "/api/aliyun-ram/accounts/{id}",
 		Summary:     "删除阿里云 RAM 账户",
-		Description: "仅管理员控制台可用。仍有短信通道绑定该账户时返回 409 E_CONFLICT（ON DELETE RESTRICT）；解绑后可删除。写 aliyun.ram.account.delete 审计。",
+		Description: "仅管理员控制台可用。仍有服务通道绑定该账户时返回 409 E_CONFLICT（ON DELETE RESTRICT）；解绑后可删除。写 aliyun.ram.account.delete 审计。",
 		Tags:        []string{"aliyun-ram"},
 		Middlewares: noStore,
 		Errors:      []int{401, 403, 404, 409, 500, 503},
@@ -553,7 +560,7 @@ func registerAliyunRAM(humaAPI huma.API, a *api) {
 		Method:      http.MethodPost,
 		Path:        "/api/aliyun-ram/accounts/{id}/test",
 		Summary:     "测试阿里云 RAM 账户凭据连通性",
-		Description: "仅管理员控制台可用。使用账户保存的凭据调用阿里云只读探针（QuerySmsSignList），成功/失败都持久化 last_checked_at 与 last_check_ok；失败返回 502 E_SMS_PROVIDER 固定文案，不回显上游原文或密钥。写 aliyun.ram.account.test 审计。",
+		Description: "仅管理员控制台可用。使用账户保存的凭据调用阿里云通用 STS 探针（GetCallerIdentity，POST 签名）验证凭据本身，成功/失败都持久化 last_checked_at 与 last_check_ok；失败返回 502 E_ALIYUN_PROVIDER 固定文案，不回显上游原文或密钥。写 aliyun.ram.account.test 审计。",
 		Tags:        []string{"aliyun-ram"},
 		Middlewares: noStore,
 		Errors:      []int{401, 403, 404, 409, 500, 502, 503},
@@ -615,17 +622,6 @@ func (a *api) aliyunRAMAccountCreate(ctx context.Context, in *aliyunRAMAccountCr
 	if accessKeyID == "" || accessKeySecret == "" {
 		return nil, smsValidationError("AccessKeyId 与 AccessKeySecret 必须同时提供", "body.accessKeyId")
 	}
-	region := strings.TrimSpace(body.Region)
-	if region == "" {
-		region = "cn-hangzhou"
-	}
-	if utf8.RuneCountInString(region) > 64 {
-		return nil, smsValidationError("region 不能超过 64 字", "body.region")
-	}
-	endpoint, problem := a.aliyunRAMEndpoint(body.Endpoint)
-	if problem != "" {
-		return nil, smsValidationError(problem, "body.endpoint")
-	}
 	status := strings.TrimSpace(body.Status)
 	if status == "" {
 		status = aliyunRAMStatusActive
@@ -650,7 +646,7 @@ func (a *api) aliyunRAMAccountCreate(ctx context.Context, in *aliyunRAMAccountCr
 		ID: id, Name: name, Description: description,
 		AccessKeyIDMask:   smsMaskAccessKeyID(accessKeyID),
 		AccessKeyIDSealed: sealedAK, AccessKeySecretSld: sealedSK,
-		Region: region, Endpoint: endpoint, Status: status, CreatedBy: &createdBy,
+		Status: status, CreatedBy: &createdBy,
 	}, smsActorFrom(ctx, snap))
 	if err != nil {
 		return nil, aliyunRAMMapError(a, "create account", err)
@@ -670,7 +666,7 @@ func (a *api) aliyunRAMAccountUpdate(ctx context.Context, in *aliyunRAMAccountUp
 	}
 	body := in.Body
 	if body.Name == nil && body.Description == nil && body.AccessKeyID == nil && body.AccessKeySecret == nil &&
-		body.Region == nil && body.Endpoint == nil && body.Status == nil {
+		body.Status == nil {
 		return nil, smsValidationError("至少提供一个要修改的字段", "body")
 	}
 	current, err := a.ramAccounts().Get(ctx, in.ID)
@@ -690,21 +686,6 @@ func (a *api) aliyunRAMAccountUpdate(ctx context.Context, in *aliyunRAMAccountUp
 		if utf8.RuneCountInString(description) > 500 {
 			return nil, smsValidationError("描述不能超过 500 字", "body.description")
 		}
-	}
-	region := current.Region
-	if body.Region != nil {
-		region = strings.TrimSpace(*body.Region)
-		if region == "" || utf8.RuneCountInString(region) > 64 {
-			return nil, smsValidationError("region 不能为空且不超过 64 字", "body.region")
-		}
-	}
-	endpoint := current.Endpoint
-	if body.Endpoint != nil && strings.TrimSpace(*body.Endpoint) != "" {
-		normalized, problem := smsNormalizeEndpoint(*body.Endpoint, a.cfg.SMSAllowLoopback)
-		if problem != "" {
-			return nil, smsValidationError(problem, "body.endpoint")
-		}
-		endpoint = normalized
 	}
 	status := current.Status
 	if body.Status != nil {
@@ -740,7 +721,7 @@ func (a *api) aliyunRAMAccountUpdate(ctx context.Context, in *aliyunRAMAccountUp
 	updated, err := a.ramAccounts().Update(ctx, current.ID, aliyunRAMAccountUpdateRow{
 		Name: name, Description: description, AccessKeyIDMask: mask,
 		AccessKeyIDSealed: sealedAK, AccessKeySecretSld: sealedSK,
-		Region: region, Endpoint: endpoint, Status: status, SecretsChanged: secretsChanged,
+		Status: status, SecretsChanged: secretsChanged,
 	}, smsActorFrom(ctx, snap))
 	if err != nil {
 		return nil, aliyunRAMMapError(a, "update account", err)
@@ -798,22 +779,20 @@ func (a *api) aliyunRAMAccountTest(ctx context.Context, in *aliyunRAMAccountIDIn
 			"该阿里云 RAM 账户 AccessKey 不完整").
 			WithAction("请更新账户并填写 AccessKeyId / AccessKeySecret")
 	}
-	provider, newErr := sms.New(sms.ProviderAliyun)
-	if newErr != nil {
-		return nil, internalError(a.logger, "aliyun-ram: build provider", newErr)
+	stsEndpoint := strings.TrimSpace(a.cfg.AliyunSTSEndpoint)
+	if stsEndpoint == "" {
+		stsEndpoint = aliyunrpc.STSDefaultEndpoint
 	}
-	endpoint := aliyunRAMEndpointOrDefault(acct.Endpoint)
-	cfg := sms.Config{
-		RegionID:        acct.Region,
-		Endpoint:        endpoint,
+	cfg := aliyunrpc.Config{
+		Endpoint:        stsEndpoint,
 		AccessKeyID:     accessKeyID,
 		AccessKeySecret: accessKeySecret,
-		Transport:       a.smsProviderTransport(endpoint),
+		Transport:       a.smsProviderTransport(stsEndpoint),
 	}
 	testCtx, cancel := context.WithTimeout(ctx, aliyunRAMTestTimeout)
 	defer cancel()
 	started := time.Now()
-	checkErr := provider.Check(testCtx, cfg)
+	_, checkErr := aliyunrpc.GetCallerIdentity(testCtx, cfg)
 	checkedAt := time.Now().UTC()
 	latency := checkedAt.Sub(started).Milliseconds()
 	ok := checkErr == nil
@@ -821,21 +800,21 @@ func (a *api) aliyunRAMAccountTest(ctx context.Context, in *aliyunRAMAccountIDIn
 		return nil, aliyunRAMMapError(a, "record check", recordErr)
 	}
 	if checkErr != nil {
-		var pe *sms.ErrProviderError
+		var pe *aliyunrpc.Error
 		if errors.As(checkErr, &pe) {
 			a.logger.Warn("aliyun-ram: account check failed", "account_id", acct.ID, "code", pe.Code)
 		} else {
 			a.logger.Warn("aliyun-ram: account check failed", "account_id", acct.ID, "error", checkErr)
 		}
-		return nil, apierr.New(http.StatusBadGateway, apierr.CodeSmsProvider,
-			"阿里云 RAM 账户连通性校验失败").
-			WithHint("使用账户保存的 AccessKey 调用阿里云只读探针未通过").
-			WithAction("请核对 AccessKeyId/AccessKeySecret、RAM 权限与 endpoint 后重试")
+		return nil, apierr.New(http.StatusBadGateway, apierr.CodeAliyunProvider,
+			"阿里云 RAM 账户凭据校验失败").
+			WithHint("使用账户保存的 AccessKey 调用阿里云 STS GetCallerIdentity 未通过").
+			WithAction("请核对 AccessKeyId/AccessKeySecret 与 RAM 权限后重试")
 	}
 	return &aliyunRAMTestOutput{CacheControl: "no-store", Body: struct {
 		OK        bool      `json:"ok" doc:"凭据与连通性是否有效"`
 		Provider  string    `json:"provider" doc:"适配器名称"`
 		LatencyMs int64     `json:"latencyMs" doc:"耗时（毫秒）"`
 		CheckedAt time.Time `json:"checkedAt" doc:"校验时间"`
-	}{OK: true, Provider: provider.Name(), LatencyMs: latency, CheckedAt: checkedAt}}, nil
+	}{OK: true, Provider: "aliyun-sts", LatencyMs: latency, CheckedAt: checkedAt}}, nil
 }

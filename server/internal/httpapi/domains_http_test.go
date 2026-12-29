@@ -1,0 +1,582 @@
+package httpapi_test
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/jixoai/fde2e-hive/server/internal/httpapi"
+)
+
+// fakeAliyunDNS is a tiny AliDNS RPC stub (POST form-signed).
+type fakeAliyunDNS struct {
+	mu         sync.Mutex
+	actions    []string
+	calls      []map[string]string
+	rejectCode string
+	domains    []map[string]any
+	records    []map[string]any
+	server     *httptest.Server
+}
+
+func newFakeAliyunDNS(t *testing.T) *fakeAliyunDNS {
+	t.Helper()
+	f := &fakeAliyunDNS{
+		domains: []map[string]any{
+			{"DomainName": "alpha.example.com", "DomainId": "dom-1"},
+			{"DomainName": "beta.example.com", "DomainId": "dom-2"},
+		},
+		records: []map[string]any{
+			{"RecordId": "rec-1", "DomainName": "alpha.example.com", "RR": "www", "Type": "A", "Value": "1.2.3.4", "TTL": 600, "Priority": 0, "Line": "default", "Status": "ENABLE"},
+		},
+	}
+	f.server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			t.Errorf("AliDNS stub got method %q, want POST", r.Method)
+		}
+		if err := r.ParseForm(); err != nil {
+			t.Errorf("parse form: %v", err)
+		}
+		q := r.PostForm
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		if q.Get("AccessKeyId") == "" || q.Get("Signature") == "" {
+			_, _ = w.Write([]byte(`{"Code":"isp.RAM_PERMISSION_DENY","Message":"missing sig"}`))
+			return
+		}
+		action := q.Get("Action")
+		f.actions = append(f.actions, action)
+		params := map[string]string{}
+		for k := range q {
+			params[k] = q.Get(k)
+		}
+		f.calls = append(f.calls, params)
+		if f.rejectCode != "" {
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"Code": f.rejectCode, "Message": "RAW-UPSTREAM-DNS-MESSAGE", "RequestId": "r-rej",
+			})
+			return
+		}
+		switch action {
+		case "DescribeDomains":
+			kw := strings.ToLower(q.Get("KeyWord"))
+			list := make([]map[string]any, 0, len(f.domains))
+			for _, d := range f.domains {
+				if kw != "" && !strings.Contains(strings.ToLower(d["DomainName"].(string)), kw) {
+					continue
+				}
+				list = append(list, d)
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"TotalCount": len(list), "Domains": map[string]any{"Domain": list},
+			})
+		case "DescribeDomainRecords":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"TotalCount": len(f.records), "DomainRecords": map[string]any{"Record": f.records},
+			})
+		case "AddDomainRecord":
+			_ = json.NewEncoder(w).Encode(map[string]any{"RecordId": "rec-new"})
+		case "UpdateDomainRecord":
+			_ = json.NewEncoder(w).Encode(map[string]any{"RecordId": q.Get("RecordId")})
+		case "DeleteDomainRecord":
+			_ = json.NewEncoder(w).Encode(map[string]any{"RequestId": "req-del"})
+		default:
+			t.Errorf("unexpected AliDNS action %q", action)
+			http.Error(w, "bad", 400)
+		}
+	}))
+	t.Cleanup(f.server.Close)
+	return f
+}
+
+func domainsEnv(t *testing.T, pool *pgxpool.Pool) *testEnv {
+	t.Helper()
+	t.Setenv("AUTH_SECRET", testAuthSecret)
+	return newTestEnv(t, pool, func(cfg *httpapi.Config) {
+		cfg.AuthSecret = testAuthSecret
+		cfg.SMSAllowLoopback = true
+	})
+}
+
+func domainsCreateRamAccount(t *testing.T, env *testEnv, name string) string {
+	t.Helper()
+	res := assertStatus(t, env.do(t, http.MethodPost, "/api/aliyun-ram/accounts", mustJSON(t, map[string]any{
+		"name": name, "accessKeyId": "AKID-DNS-1234567890", "accessKeySecret": "SECRET-DNS-XYZ",
+	}), nil), http.StatusCreated)
+	return stringField(t, objectField(t, res, "account"), "id")
+}
+
+// TestDomainChannelsAndLiveRecords covers the domain module: permission gates
+// (scope + capability + admin bypass), channel CRUD validations and SSRF
+// guard, the AliDNS DescribeDomains probe, live domain/record operations
+// (default channel selection, defaults, fixed error text), and RAM account
+// delete protection from domain bindings.
+func TestDomainChannelsAndLiveRecords(t *testing.T) {
+	pool := requireDatabase(t)
+	fake := newFakeAliyunDNS(t)
+	domainsEnv(t, pool)
+
+	_, adminName := smsSeed(t, pool, "dm", true)
+	adminEnv := domainsEnv(t, pool)
+	loginOK(t, adminEnv, adminName, "sms test password 123")
+	suffix := randomSuffix(t)
+
+	// ---------------------------------------------------------------------
+	// permission gates
+	// ---------------------------------------------------------------------
+	memberID, memberName := smsSeed(t, pool, "dm2", false)
+	memberEnv := newTestEnv(t, pool, nil)
+	loginOK(t, memberEnv, memberName, "sms test password 123")
+	anon := newTestEnv(t, pool, nil)
+	if res := anon.do(t, http.MethodGet, "/api/domains/channels", "", nil); res.status != http.StatusUnauthorized {
+		t.Errorf("anonymous list status = %d, want 401", res.status)
+	}
+	for _, tc := range []struct{ method, path, body string }{
+		{http.MethodGet, "/api/domains/ram-accounts", ""},
+		{http.MethodGet, "/api/domains/channels", ""},
+		{http.MethodPost, "/api/domains/channels", mustJSON(t, map[string]any{"name": "x", "ramAccountId": "00000000-0000-4000-8000-000000000000"})},
+		{http.MethodGet, "/api/domains", ""},
+		{http.MethodPost, "/api/domains/alpha.example.com/records", mustJSON(t, map[string]any{"rr": "www", "type": "A", "value": "1.2.3.4"})},
+	} {
+		res := memberEnv.do(t, tc.method, tc.path, tc.body, nil)
+		if res.status != http.StatusForbidden {
+			t.Errorf("member without capability %s %s status = %d, want 403 (body %s)", tc.method, tc.path, res.status, res.body)
+		}
+	}
+	// grant domains:read only: read passes, write still 403.
+	grantCapability(t, pool, memberID, "domains:read", nil)
+	if res := memberEnv.do(t, http.MethodGet, "/api/domains/channels", "", nil); res.status != http.StatusOK {
+		t.Errorf("domains:read list status = %d, want 200 (body %s)", res.status, res.body)
+	}
+	if res := memberEnv.do(t, http.MethodPost, "/api/domains/channels", mustJSON(t, map[string]any{
+		"name": "越权-" + suffix, "ramAccountId": "00000000-0000-4000-8000-000000000000",
+	}), nil); res.status != http.StatusForbidden {
+		t.Errorf("domains:read create status = %d, want 403 (body %s)", res.status, res.body)
+	}
+	// Machine token must carry the matching scope.
+	tok := assertStatus(t, adminEnv.do(t, http.MethodPost, "/api/tokens",
+		mustJSON(t, map[string]any{"name": "no-domains-" + suffix, "scopes": []string{"account:read"}}), nil), http.StatusCreated)
+	secret := stringField(t, tok, "token")
+	if res := doBearer(t, adminEnv, http.MethodGet, "/api/domains/channels", "", secret); res.status != http.StatusForbidden {
+		t.Errorf("token without domains:read status = %d, want 403 (body %s)", res.status, res.body)
+	}
+	readTok := assertStatus(t, adminEnv.do(t, http.MethodPost, "/api/tokens",
+		mustJSON(t, map[string]any{"name": "domains-read-" + suffix, "scopes": []string{"domains:read"}}), nil), http.StatusCreated)
+	readSecret := stringField(t, readTok, "token")
+	if res := doBearer(t, adminEnv, http.MethodGet, "/api/domains/channels", "", readSecret); res.status != http.StatusOK {
+		t.Errorf("domains:read token list status = %d, want 200 (body %s)", res.status, res.body)
+	}
+	if res := doBearer(t, adminEnv, http.MethodPost, "/api/domains/channels",
+		mustJSON(t, map[string]any{"name": "tok-" + suffix, "ramAccountId": "00000000-0000-4000-8000-000000000000"}), readSecret); res.status != http.StatusForbidden {
+		t.Errorf("domains:read token create status = %d, want 403 (body %s)", res.status, res.body)
+	}
+	// domains:write implies domains:read through /me and the module gate.
+	writerID, writerName := smsSeed(t, pool, "dmw", false)
+	grantCapability(t, pool, writerID, "domains:write", nil)
+	writerEnv := newTestEnv(t, pool, nil)
+	loginOK(t, writerEnv, writerName, "sms test password 123")
+	if res := writerEnv.do(t, http.MethodGet, "/api/domains/channels", "", nil); res.status != http.StatusOK {
+		t.Errorf("domains:write list status = %d, want 200 (body %s)", res.status, res.body)
+	}
+	me := assertStatus(t, writerEnv.do(t, http.MethodGet, "/api/auth/me", "", nil), http.StatusOK)
+	meSlugs := map[string]bool{}
+	for _, raw := range me["capabilities"].([]any) {
+		meSlugs[raw.(map[string]any)["slug"].(string)] = true
+	}
+	if !meSlugs["domains:write"] || !meSlugs["domains:read"] {
+		t.Errorf("/me for domains:write missing implied domains:read: %v", meSlugs)
+	}
+
+	// ---------------------------------------------------------------------
+	// ram account options: bindable accounts, no secrets, no region/endpoint
+	// ---------------------------------------------------------------------
+	ramAccountID := domainsCreateRamAccount(t, adminEnv, "域名账户-"+suffix)
+	optRes := adminEnv.do(t, http.MethodGet, "/api/domains/ram-accounts", "", nil)
+	if optRes.header.Get("Cache-Control") != "no-store" {
+		t.Errorf("ram-accounts list Cache-Control = %q, want no-store", optRes.header.Get("Cache-Control"))
+	}
+	options := arrayField(t, assertStatus(t, optRes, http.StatusOK), "items")
+	found := false
+	for _, raw := range options {
+		opt := raw.(map[string]any)
+		if opt["id"] == ramAccountID {
+			found = true
+			if opt["name"] != "域名账户-"+suffix || opt["status"] != "active" ||
+				opt["accessKeyIdMask"] != "AKID••••7890" || opt["description"] != "" {
+				t.Errorf("domain ram option = %v", opt)
+			}
+			for _, forbidden := range []string{"region", "endpoint", "accessKeyId", "accessKeySecret", "secretsConfigured"} {
+				if _, present := opt[forbidden]; present {
+					t.Errorf("domain ram option leaked %q: %v", forbidden, opt)
+				}
+			}
+		}
+	}
+	if !found {
+		t.Errorf("created RAM account missing from domain options")
+	}
+	if strings.Contains(string(optRes.body), "AKID-DNS-1234567890") || strings.Contains(string(optRes.body), "SECRET-DNS-XYZ") {
+		t.Errorf("options leaked credentials: %s", optRes.body)
+	}
+
+	// ---------------------------------------------------------------------
+	// channel create: validation, defaults, SSRF guard, audit
+	// ---------------------------------------------------------------------
+	badBodies := []map[string]any{
+		{"name": "", "ramAccountId": ramAccountID},
+		{"name": "x", "ramAccountId": ""},
+		{"name": "x", "ramAccountId": "00000000-0000-4000-8000-000000000000"},
+		{"name": "x", "ramAccountId": ramAccountID, "provider": "cloudflare"},
+		{"name": "x", "ramAccountId": ramAccountID, "priority": 10001},
+	}
+	for i, body := range badBodies {
+		res := adminEnv.do(t, http.MethodPost, "/api/domains/channels", mustJSON(t, body), nil)
+		if res.status != http.StatusBadRequest {
+			t.Errorf("bad channel body #%d status = %d, want 400 (body %s)", i, res.status, res.body)
+		}
+	}
+	prodEnv := newTestEnv(t, pool, func(cfg *httpapi.Config) {
+		cfg.AuthSecret = testAuthSecret
+		cfg.SMSAllowLoopback = false
+	})
+	loginOK(t, prodEnv, adminName, "sms test password 123")
+	for _, endpoint := range []string{"http://127.0.0.1:15499", "https://127.0.0.1/x", "http://localhost:8080", "https://10.0.0.5/x", "https://169.254.169.254/latest"} {
+		res := prodEnv.do(t, http.MethodPost, "/api/domains/channels", mustJSON(t, map[string]any{
+			"name": "ssrf-" + suffix, "ramAccountId": ramAccountID, "endpoint": endpoint,
+		}), nil)
+		if res.status != http.StatusBadRequest {
+			t.Errorf("domain endpoint %q status = %d, want 400 (body %s)", endpoint, res.status, res.body)
+		}
+	}
+	// Disabled RAM account cannot bind a new channel.
+	disabledRam := assertStatus(t, adminEnv.do(t, http.MethodPost, "/api/aliyun-ram/accounts", mustJSON(t, map[string]any{
+		"name": "停用域名账户-" + suffix, "accessKeyId": "AKID-OFF-1234567890",
+		"accessKeySecret": "SECRET-OFF-XYZ", "status": "disabled",
+	}), nil), http.StatusCreated)
+	disabledRamID := stringField(t, objectField(t, disabledRam, "account"), "id")
+	assertErrorCode(t, assertStatus(t, adminEnv.do(t, http.MethodPost, "/api/domains/channels", mustJSON(t, map[string]any{
+		"name": "停用绑定-" + suffix, "ramAccountId": disabledRamID,
+	}), nil), http.StatusBadRequest), "E_VALIDATION")
+
+	createdRes := adminEnv.do(t, http.MethodPost, "/api/domains/channels", mustJSON(t, map[string]any{
+		"name": "主域名通道-" + suffix, "ramAccountId": ramAccountID, "endpoint": fake.server.URL, "priority": 9000,
+	}), nil)
+	if createdRes.header.Get("Cache-Control") != "no-store" {
+		t.Errorf("create Cache-Control = %q, want no-store", createdRes.header.Get("Cache-Control"))
+	}
+	channel := objectField(t, assertStatus(t, createdRes, http.StatusCreated), "channel")
+	channelID := stringField(t, channel, "id")
+	if channel["provider"] != "aliyun" || channel["status"] != "active" ||
+		channel["priority"] != float64(9000) ||
+		channel["ramAccountId"] != ramAccountID || channel["ramAccountName"] != "域名账户-"+suffix ||
+		channel["ramAccountStatus"] != "active" || channel["accessKeyIdMask"] != "AKID••••7890" ||
+		channel["secretsConfigured"] != true || channel["endpoint"] != strings.TrimRight(fake.server.URL, "/") {
+		t.Errorf("created channel = %v", channel)
+	}
+	if strings.Contains(string(createdRes.body), "AKID-DNS-1234567890") || strings.Contains(string(createdRes.body), "SECRET-DNS-XYZ") {
+		t.Errorf("channel leaked credentials: %s", createdRes.body)
+	}
+	if n := countRows(t, pool,
+		`SELECT count(*) FROM audit_events WHERE event_type = 'domain.channel.create' AND target_id = $1`, channelID); n != 1 {
+		t.Errorf("channel create audits = %d, want 1", n)
+	}
+
+	// default endpoint when empty
+	defaultCh := objectField(t, assertStatus(t, adminEnv.do(t, http.MethodPost, "/api/domains/channels", mustJSON(t, map[string]any{
+		"name": "默认端点通道-" + suffix, "ramAccountId": ramAccountID, "status": "disabled",
+	}), nil), http.StatusCreated), "channel")
+	if defaultCh["endpoint"] != "https://alidns.aliyuncs.com/" || defaultCh["status"] != "disabled" || defaultCh["priority"] != float64(100) {
+		t.Errorf("default channel = %v", defaultCh)
+	}
+	defaultChannelID := stringField(t, defaultCh, "id")
+
+	// duplicate name conflicts
+	assertErrorCode(t, assertStatus(t, adminEnv.do(t, http.MethodPost, "/api/domains/channels", mustJSON(t, map[string]any{
+		"name": "主域名通道-" + suffix, "ramAccountId": ramAccountID,
+	}), nil), http.StatusConflict), "E_CONFLICT")
+
+	// list / get
+	channelItems := arrayField(t, assertStatus(t, adminEnv.do(t, http.MethodGet, "/api/domains/channels", "", nil), http.StatusOK), "items")
+	if len(channelItems) < 2 {
+		t.Errorf("channel list = %v", channelItems)
+	}
+	got := objectField(t, assertStatus(t, adminEnv.do(t, http.MethodGet, "/api/domains/channels/"+channelID, "", nil), http.StatusOK), "channel")
+	if got["id"] != channelID {
+		t.Errorf("channel get = %v", got)
+	}
+	if res := adminEnv.do(t, http.MethodGet, "/api/domains/channels/00000000-0000-4000-8000-000000000000", "", nil); res.status != http.StatusNotFound {
+		t.Errorf("missing channel status = %d, want 404", res.status)
+	}
+
+	// update: partial, empty endpoint keeps, SSRF guard, rebind validation
+	upd := objectField(t, assertStatus(t, adminEnv.do(t, http.MethodPut, "/api/domains/channels/"+channelID, mustJSON(t, map[string]any{
+		"name": "主域名通道改-" + suffix, "endpoint": "",
+	}), nil), http.StatusOK), "channel")
+	if upd["name"] != "主域名通道改-"+suffix || upd["endpoint"] != strings.TrimRight(fake.server.URL, "/") {
+		t.Errorf("updated channel = %v", upd)
+	}
+	badUpd := prodEnv.do(t, http.MethodPut, "/api/domains/channels/"+channelID, mustJSON(t, map[string]any{
+		"endpoint": "http://127.0.0.1:15499",
+	}), nil)
+	assertErrorCode(t, assertStatus(t, badUpd, http.StatusBadRequest), "E_VALIDATION")
+	badRebind := adminEnv.do(t, http.MethodPut, "/api/domains/channels/"+defaultChannelID, mustJSON(t, map[string]any{
+		"ramAccountId": disabledRamID,
+	}), nil)
+	assertErrorCode(t, assertStatus(t, badRebind, http.StatusBadRequest), "E_VALIDATION")
+	if res := adminEnv.do(t, http.MethodPut, "/api/domains/channels/"+channelID, `{}`, nil); res.status != http.StatusBadRequest {
+		t.Errorf("empty channel update status = %d, want 400", res.status)
+	}
+	draftStatus := adminEnv.do(t, http.MethodPost, "/api/domains/channels", mustJSON(t, map[string]any{
+		"name": "draft状态-" + suffix, "ramAccountId": ramAccountID, "status": "draft",
+	}), nil)
+	if draftStatus.status != http.StatusBadRequest && draftStatus.status != http.StatusUnprocessableEntity {
+		t.Errorf("invalid domain status = %d, want 400/422 (body %s)", draftStatus.status, draftStatus.body)
+	}
+
+	// channel test: DescribeDomains probe persists lastCheckedAt/ok and audits
+	testRes := adminEnv.do(t, http.MethodPost, "/api/domains/channels/"+channelID+"/test", "", nil)
+	if testRes.header.Get("Cache-Control") != "no-store" {
+		t.Errorf("channel test Cache-Control = %q, want no-store", testRes.header.Get("Cache-Control"))
+	}
+	testBody := assertStatus(t, testRes, http.StatusOK)
+	if testBody["ok"] != true || testBody["provider"] != "aliyun-dns" {
+		t.Errorf("channel test body = %v", testBody)
+	}
+	checked := objectField(t, assertStatus(t, adminEnv.do(t, http.MethodGet, "/api/domains/channels/"+channelID, "", nil), http.StatusOK), "channel")
+	if checked["lastCheckOk"] != true || checked["lastCheckedAt"] == nil {
+		t.Errorf("channel after test = %v", checked)
+	}
+	if n := countRows(t, pool,
+		`SELECT count(*) FROM audit_events WHERE event_type = 'domain.channel.test' AND target_id = $1`, channelID); n != 1 {
+		t.Errorf("channel test audits = %d, want 1", n)
+	}
+
+	// ---------------------------------------------------------------------
+	// domains list: live DescribeDomains with channel default selection
+	// ---------------------------------------------------------------------
+	domainsRes := adminEnv.do(t, http.MethodGet, "/api/domains", "", nil)
+	if domainsRes.header.Get("Cache-Control") != "no-store" {
+		t.Errorf("domains list Cache-Control = %q, want no-store", domainsRes.header.Get("Cache-Control"))
+	}
+	domainsBody := assertStatus(t, domainsRes, http.StatusOK)
+	if domainsBody["total"] != float64(2) || domainsBody["page"] != float64(1) || domainsBody["pageSize"] != float64(20) {
+		t.Errorf("domains list meta = %v", domainsBody)
+	}
+	items := arrayField(t, domainsBody, "items")
+	if len(items) != 2 {
+		t.Fatalf("domains items = %v", items)
+	}
+	first := items[0].(map[string]any)
+	if first["domainName"] != "alpha.example.com" || first["domainId"] != "dom-1" ||
+		first["channelId"] != channelID || first["channelName"] != "主域名通道改-"+suffix {
+		t.Errorf("domain item = %v", first)
+	}
+	// keyword filter forwarded
+	kw := assertStatus(t, adminEnv.do(t, http.MethodGet, "/api/domains?keyword=beta&page=1&pageSize=1", "", nil), http.StatusOK)
+	if kw["total"] != float64(1) || len(arrayField(t, kw, "items")) != 1 || kw["pageSize"] != float64(1) {
+		t.Errorf("keyword list = %v", kw)
+	}
+	fake.mu.Lock()
+	lastListCall := fake.calls[len(fake.calls)-1]
+	fake.mu.Unlock()
+	if lastListCall["KeyWord"] != "beta" || lastListCall["PageSize"] != "1" || lastListCall["Version"] != "2015-01-09" {
+		t.Errorf("DescribeDomains params = %v", lastListCall)
+	}
+	// disabled explicit channel → 409
+	offList := adminEnv.do(t, http.MethodGet, "/api/domains?channelId="+defaultChannelID, "", nil)
+	assertErrorCode(t, assertStatus(t, offList, http.StatusConflict), "E_CONFLICT")
+	// bogus channelId → 400
+	badChannel := adminEnv.do(t, http.MethodGet, "/api/domains?channelId=bogus", "", nil)
+	assertErrorCode(t, assertStatus(t, badChannel, http.StatusBadRequest), "E_VALIDATION")
+
+	// ---------------------------------------------------------------------
+	// records: list/create/update/delete live against AliDNS
+	// ---------------------------------------------------------------------
+	recList := assertStatus(t, adminEnv.do(t, http.MethodGet,
+		"/api/domains/alpha.example.com/records?rrKeyword=w&typeKeyword=A&valueKeyword=1.2&page=1&pageSize=10", "", nil), http.StatusOK)
+	if recList["total"] != float64(1) || len(arrayField(t, recList, "items")) != 1 {
+		t.Errorf("records list = %v", recList)
+	}
+	recItem := arrayField(t, recList, "items")[0].(map[string]any)
+	if recItem["recordId"] != "rec-1" || recItem["rr"] != "www" || recItem["type"] != "A" ||
+		recItem["value"] != "1.2.3.4" || recItem["ttl"] != float64(600) || recItem["line"] != "default" {
+		t.Errorf("record item = %v", recItem)
+	}
+	fake.mu.Lock()
+	recCall := fake.calls[len(fake.calls)-1]
+	fake.mu.Unlock()
+	if recCall["DomainName"] != "alpha.example.com" || recCall["RRKeyWord"] != "w" ||
+		recCall["TypeKeyWord"] != "A" || recCall["ValueKeyWord"] != "1.2" {
+		t.Errorf("DescribeDomainRecords params = %v", recCall)
+	}
+
+	// create: required fields validated
+	for i, body := range []map[string]any{
+		{"rr": "", "type": "A", "value": "1.2.3.4"},
+		{"rr": "www", "type": "", "value": "1.2.3.4"},
+		{"rr": "www", "type": "A", "value": ""},
+		{"rr": "www", "type": "A", "value": "1.2.3.4", "ttl": 0},
+		{"rr": "www", "type": "A", "value": "1.2.3.4", "ttl": 100000},
+	} {
+		res := adminEnv.do(t, http.MethodPost, "/api/domains/alpha.example.com/records", mustJSON(t, body), nil)
+		if res.status != http.StatusBadRequest {
+			t.Errorf("bad record create #%d status = %d, want 400 (body %s)", i, res.status, res.body)
+		}
+	}
+	createRecRes := adminEnv.do(t, http.MethodPost, "/api/domains/alpha.example.com/records", mustJSON(t, map[string]any{
+		"rr": "api", "type": "A", "value": "5.6.7.8",
+	}), nil)
+	if createRecRes.header.Get("Cache-Control") != "no-store" {
+		t.Errorf("record create Cache-Control = %q, want no-store", createRecRes.header.Get("Cache-Control"))
+	}
+	createdRec := objectField(t, assertStatus(t, createRecRes, http.StatusCreated), "record")
+	if createdRec["recordId"] != "rec-new" || createdRec["rr"] != "api" || createdRec["type"] != "A" ||
+		createdRec["value"] != "5.6.7.8" || createdRec["ttl"] != float64(600) ||
+		createdRec["line"] != "default" || createdRec["priority"] != float64(0) ||
+		createdRec["domainName"] != "alpha.example.com" {
+		t.Errorf("created record = %v", createdRec)
+	}
+	fake.mu.Lock()
+	addCall := fake.calls[len(fake.calls)-1]
+	fake.mu.Unlock()
+	if addCall["DomainName"] != "alpha.example.com" || addCall["RR"] != "api" ||
+		addCall["TTL"] != "600" || addCall["Line"] != "default" {
+		t.Errorf("AddDomainRecord params = %v", addCall)
+	}
+	if n := countRows(t, pool,
+		`SELECT count(*) FROM audit_events WHERE event_type = 'domain.record.create' AND target_id = 'rec-new'`); n != 1 {
+		t.Errorf("record create audits = %d, want 1", n)
+	}
+	var createAudit string
+	if err := pool.QueryRow(context.Background(),
+		`SELECT meta::text FROM audit_events WHERE event_type = 'domain.record.create' AND target_id = 'rec-new'`).Scan(&createAudit); err != nil {
+		t.Fatalf("load record audit meta: %v", err)
+	}
+	if !strings.Contains(createAudit, "alpha.example.com") || strings.Contains(createAudit, "SECRET-DNS") {
+		t.Errorf("record audit meta = %s", createAudit)
+	}
+
+	// update
+	updRecRes := adminEnv.do(t, http.MethodPut, "/api/domains/records/rec-1", mustJSON(t, map[string]any{
+		"rr": "www", "type": "A", "value": "9.9.9.9", "ttl": 300, "line": "telecom",
+	}), nil)
+	updRec := objectField(t, assertStatus(t, updRecRes, http.StatusOK), "record")
+	if updRec["recordId"] != "rec-1" || updRec["value"] != "9.9.9.9" || updRec["ttl"] != float64(300) || updRec["line"] != "telecom" {
+		t.Errorf("updated record = %v", updRec)
+	}
+	if n := countRows(t, pool,
+		`SELECT count(*) FROM audit_events WHERE event_type = 'domain.record.update' AND target_id = 'rec-1'`); n != 1 {
+		t.Errorf("record update audits = %d, want 1", n)
+	}
+	badRecUpd := adminEnv.do(t, http.MethodPut, "/api/domains/records/rec-1", mustJSON(t, map[string]any{
+		"rr": "", "type": "A", "value": "9.9.9.9",
+	}), nil)
+	assertErrorCode(t, assertStatus(t, badRecUpd, http.StatusBadRequest), "E_VALIDATION")
+
+	// delete
+	delRes := adminEnv.do(t, http.MethodDelete, "/api/domains/records/rec-1", "", nil)
+	if assertStatus(t, delRes, http.StatusOK)["ok"] != true {
+		t.Errorf("record delete body = %v", delRes)
+	}
+	if n := countRows(t, pool,
+		`SELECT count(*) FROM audit_events WHERE event_type = 'domain.record.delete' AND target_id = 'rec-1'`); n != 1 {
+		t.Errorf("record delete audits = %d, want 1", n)
+	}
+
+	// ---------------------------------------------------------------------
+	// upstream errors: fixed text 502 E_ALIYUN_PROVIDER, no upstream Message
+	// ---------------------------------------------------------------------
+	fake.mu.Lock()
+	fake.rejectCode = "InvalidDomainName.NoExist"
+	fake.mu.Unlock()
+	failList := adminEnv.do(t, http.MethodGet, "/api/domains", "", nil)
+	assertErrorCode(t, assertStatus(t, failList, http.StatusBadGateway), "E_ALIYUN_PROVIDER")
+	if strings.Contains(string(failList.body), "RAW-UPSTREAM-DNS-MESSAGE") || strings.Contains(string(failList.body), "SECRET-DNS") {
+		t.Errorf("failed domain call leaked upstream text or secret: %s", failList.body)
+	}
+	// channel test failure also maps to E_ALIYUN_PROVIDER and persists lastCheckOk=false
+	failTest := adminEnv.do(t, http.MethodPost, "/api/domains/channels/"+channelID+"/test", "", nil)
+	assertErrorCode(t, assertStatus(t, failTest, http.StatusBadGateway), "E_ALIYUN_PROVIDER")
+	if strings.Contains(string(failTest.body), "RAW-UPSTREAM-DNS-MESSAGE") {
+		t.Errorf("failed channel test leaked upstream message: %s", failTest.body)
+	}
+	failedCh := objectField(t, assertStatus(t, adminEnv.do(t, http.MethodGet, "/api/domains/channels/"+channelID, "", nil), http.StatusOK), "channel")
+	if failedCh["lastCheckOk"] != false || failedCh["lastCheckedAt"] == nil {
+		t.Errorf("channel after failed test = %v", failedCh)
+	}
+	fake.mu.Lock()
+	fake.rejectCode = ""
+	fake.mu.Unlock()
+
+	// ---------------------------------------------------------------------
+	// disabled RAM account / no active channel contracts
+	// ---------------------------------------------------------------------
+	// Disable the RAM account bound to the active channel: domain ops → 409.
+	assertStatus(t, adminEnv.do(t, http.MethodPut, "/api/aliyun-ram/accounts/"+ramAccountID,
+		mustJSON(t, map[string]any{"status": "disabled"}), nil), http.StatusOK)
+	disabledList := adminEnv.do(t, http.MethodGet, "/api/domains", "", nil)
+	disabledBody := assertStatus(t, disabledList, http.StatusConflict)
+	assertErrorCode(t, disabledBody, "E_CONFLICT")
+	if !strings.Contains(string(disabledList.body), "绑定的阿里云 RAM 账户已停用") {
+		t.Errorf("disabled account body = %s", disabledList.body)
+	}
+	if res := adminEnv.do(t, http.MethodDelete, "/api/aliyun-ram/accounts/"+ramAccountID, "", nil); res.status != http.StatusConflict {
+		t.Errorf("RAM delete with domain binding status = %d, want 409 (body %s)", res.status, res.body)
+	}
+	// RAM usedBy aggregates sms + domain bindings.
+	acct := assertStatus(t, adminEnv.do(t, http.MethodGet, "/api/aliyun-ram/accounts/"+ramAccountID, "", nil), http.StatusOK)["account"].(map[string]any)
+	if acct["usageCount"] != float64(2) {
+		t.Errorf("usageCount = %v, want 2", acct["usageCount"])
+	}
+	usedBy := arrayField(t, acct, "usedBy")
+	foundDomainUsage := false
+	for _, raw := range usedBy {
+		entry := raw.(map[string]any)
+		if entry["service"] == "domain" && entry["resource"] == "channel" && entry["count"] == float64(2) {
+			foundDomainUsage = true
+		}
+	}
+	if !foundDomainUsage {
+		t.Errorf("usedBy missing domain entry: %v", usedBy)
+	}
+	// Delete all active domain channels → "没有可用的域名通道" 409.
+	assertStatus(t, adminEnv.do(t, http.MethodPut, "/api/aliyun-ram/accounts/"+ramAccountID,
+		mustJSON(t, map[string]any{"status": "active"}), nil), http.StatusOK)
+	assertStatus(t, adminEnv.do(t, http.MethodDelete, "/api/domains/channels/"+channelID, "", nil), http.StatusOK)
+	if n := countRows(t, pool,
+		`SELECT count(*) FROM audit_events WHERE event_type = 'domain.channel.delete' AND target_id = $1`, channelID); n != 1 {
+		t.Errorf("channel delete audits = %d, want 1", n)
+	}
+	noChannel := adminEnv.do(t, http.MethodGet, "/api/domains", "", nil)
+	noChannelBody := assertStatus(t, noChannel, http.StatusConflict)
+	assertErrorCode(t, noChannelBody, "E_CONFLICT")
+	if !strings.Contains(string(noChannel.body), "没有可用的域名通道") {
+		t.Errorf("no channel body = %s", noChannel.body)
+	}
+	// Only a disabled channel remains → same no-active-channel 409 for default.
+	_ = defaultChannelID
+
+	// Cleanup: remove channels bound to this test's RAM accounts so they can be deleted.
+	remaining := arrayField(t, assertStatus(t, adminEnv.do(t, http.MethodGet, "/api/domains/channels", "", nil), http.StatusOK), "items")
+	for _, raw := range remaining {
+		item := raw.(map[string]any)
+		ramID := stringField(t, item, "ramAccountId")
+		if ramID != ramAccountID && ramID != disabledRamID {
+			continue
+		}
+		id := stringField(t, item, "id")
+		assertStatus(t, adminEnv.do(t, http.MethodDelete, "/api/domains/channels/"+id, "", nil), http.StatusOK)
+	}
+	assertStatus(t, adminEnv.do(t, http.MethodDelete, "/api/aliyun-ram/accounts/"+ramAccountID, "", nil), http.StatusOK)
+	assertStatus(t, adminEnv.do(t, http.MethodDelete, "/api/aliyun-ram/accounts/"+disabledRamID, "", nil), http.StatusOK)
+	// User directly bound domain channel to disabled account (via DB) is not
+	// possible through API; SMTP-style 503 missing credential path is covered
+	// by channel config unit behavior mirrored from SMS.
+	_ = fake
+}

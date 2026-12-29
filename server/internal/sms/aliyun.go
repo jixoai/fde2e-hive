@@ -2,25 +2,18 @@ package sms
 
 import (
 	"context"
-	"crypto/hmac"
-	"crypto/rand"
-	"crypto/sha1"
-	"encoding/base64"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
-	"io"
 	"net/http"
-	"net/url"
-	"sort"
-	"strconv"
 	"strings"
 	"time"
+
+	"github.com/jixoai/fde2e-hive/server/internal/aliyunrpc"
 )
 
-// AliyunProvider adapts Alibaba Cloud Dysmsapi (2017-05-25). The RPC signing
-// and response mapping live here; no aliyun CLI or vendor SDK is involved.
+// AliyunProvider adapts Alibaba Cloud Dysmsapi (2017-05-25). Signing and the
+// shared RPC transport live in internal/aliyunrpc; this adapter owns the SMS
+// actions and SMS-specific error mapping.
 type AliyunProvider struct {
 	// HTTPClient defaults to a bounded client. Tests inject a client whose
 	// transport targets an httptest server via cfg.Endpoint.
@@ -44,24 +37,6 @@ func (p *AliyunProvider) now() time.Time {
 	return time.Now().UTC()
 }
 
-func (p *AliyunProvider) client(cfg Config) *http.Client {
-	if p.HTTPClient != nil {
-		return p.HTTPClient
-	}
-	c := &http.Client{
-		Timeout: 10 * time.Second,
-		// Provider RPC endpoints never redirect; refusing redirects also stops a
-		// custom endpoint from bouncing a request onto loopback/metadata hosts.
-		CheckRedirect: func(*http.Request, []*http.Request) error {
-			return http.ErrUseLastResponse
-		},
-	}
-	if cfg.Transport != nil {
-		c.Transport = cfg.Transport
-	}
-	return c
-}
-
 func (p *AliyunProvider) endpoint(cfg Config) string {
 	ep := strings.TrimSpace(cfg.Endpoint)
 	if ep == "" {
@@ -77,73 +52,14 @@ func (p *AliyunProvider) region(cfg Config) string {
 	return aliyunRegionDefault
 }
 
-// aliyunPercentEncode applies Aliyun RPC percent-encoding: encodeURIComponent
-// plus ! ' ( ) * mapped to their %XX forms.
-func aliyunPercentEncode(value string) string {
-	encoded := url.QueryEscape(value)
-	replacer := strings.NewReplacer(
-		"+", "%20", "*", "%2A", "%7E", "~", "!", "%21", "'", "%27", "(", "%28", ")", "%29",
-	)
-	return replacer.Replace(encoded)
-}
+// aliyunPercentEncode keeps the historical test-facing helper; encoding lives
+// in aliyunrpc so SMS and other services share one implementation.
+func aliyunPercentEncode(value string) string { return aliyunrpc.PercentEncode(value) }
 
 // AliyunSign computes the RPC HMAC-SHA1 signature for params (action/version
-// parameter set) using the GET method signature scheme.
+// parameter set) using the shared aliyunrpc POST signature scheme.
 func AliyunSign(params map[string]string, accessKeySecret string) string {
-	keys := make([]string, 0, len(params))
-	for k := range params {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	parts := make([]string, 0, len(keys))
-	for _, k := range keys {
-		parts = append(parts, aliyunPercentEncode(k)+"="+aliyunPercentEncode(params[k]))
-	}
-	canonical := strings.Join(parts, "&")
-	stringToSign := "GET&" + aliyunPercentEncode("/") + "&" + aliyunPercentEncode(canonical)
-	mac := hmac.New(sha1.New, []byte(accessKeySecret+"&"))
-	mac.Write([]byte(stringToSign))
-	return base64.StdEncoding.EncodeToString(mac.Sum(nil))
-}
-
-// aliyunSignedQuery builds the signed query string for one RPC call. params
-// must not contain Signature.
-func (p *AliyunProvider) aliyunSignedQuery(action string, extra map[string]string, cfg Config) string {
-	params := map[string]string{
-		"Action":           action,
-		"Version":          aliyunAPIVersion,
-		"Format":           "JSON",
-		"AccessKeyId":      cfg.AccessKeyID,
-		"SignatureMethod":  "HMAC-SHA1",
-		"SignatureVersion": "1.0",
-		"SignatureNonce":   randomNonce(),
-		"Timestamp":        p.now().UTC().Format("2006-01-02T15:04:05Z"),
-		"RegionId":         p.region(cfg),
-	}
-	for k, v := range extra {
-		if v != "" {
-			params[k] = v
-		}
-	}
-	params["Signature"] = AliyunSign(params, cfg.AccessKeySecret)
-	keys := make([]string, 0, len(params))
-	for k := range params {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	parts := make([]string, 0, len(keys))
-	for _, k := range keys {
-		parts = append(parts, aliyunPercentEncode(k)+"="+aliyunPercentEncode(params[k]))
-	}
-	return strings.Join(parts, "&")
-}
-
-func randomNonce() string {
-	buf := make([]byte, 16)
-	if _, err := rand.Read(buf); err != nil {
-		return strconv.FormatInt(time.Now().UnixNano(), 10)
-	}
-	return strings.ToUpper(hex.EncodeToString(buf))
+	return aliyunrpc.Sign(params, accessKeySecret)
 }
 
 type aliyunEnvelope struct {
@@ -172,46 +88,59 @@ type aliyunSendDetail struct {
 }
 
 func (p *AliyunProvider) call(ctx context.Context, action string, extra map[string]string, cfg Config) (*aliyunEnvelope, error) {
-	if strings.TrimSpace(cfg.AccessKeyID) == "" || strings.TrimSpace(cfg.AccessKeySecret) == "" {
-		return nil, &ErrProviderError{Provider: ProviderAliyun, Code: "missing_credentials", Message: "AccessKey 未配置"}
+	rpcCfg := aliyunrpc.Config{
+		Endpoint:        p.endpoint(cfg),
+		AccessKeyID:     cfg.AccessKeyID,
+		AccessKeySecret: cfg.AccessKeySecret,
+		RegionID:        p.region(cfg),
+		Transport:       cfg.Transport,
+		HTTPClient:      p.HTTPClient,
+		Now:             p.Now,
+		RequireOK:       true,
 	}
-	query := p.aliyunSignedQuery(action, extra, cfg)
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, p.endpoint(cfg)+"?"+query, nil)
+	env, err := aliyunrpc.Call(ctx, action, aliyunAPIVersion, extra, rpcCfg)
 	if err != nil {
-		return nil, &ErrProviderError{Provider: ProviderAliyun, Code: "invalid_request", Message: "请求构造失败"}
-	}
-	req.Header.Set("Accept", "application/json")
-	resp, err := p.client(cfg).Do(req)
-	if err != nil {
-		return nil, &ErrProviderError{Provider: ProviderAliyun, Code: "transport_error", Message: "无法连接阿里云短信服务", Retryable: true}
-	}
-	defer func() { _ = resp.Body.Close() }()
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if err != nil {
-		return nil, &ErrProviderError{Provider: ProviderAliyun, Code: "transport_error", Message: "读取阿里云响应失败", Retryable: true}
-	}
-	var env aliyunEnvelope
-	if err := json.Unmarshal(body, &env); err != nil {
-		return nil, &ErrProviderError{Provider: ProviderAliyun, Code: "invalid_response", Message: fmt.Sprintf("阿里云响应无法解析（HTTP %d）", resp.StatusCode)}
-	}
-	if resp.StatusCode != http.StatusOK || env.Code != "OK" {
-		code := strings.TrimSpace(env.Code)
-		if code == "" {
-			if resp.StatusCode != http.StatusOK {
-				code = fmt.Sprintf("http_%d", resp.StatusCode)
-			} else {
-				// HTTP 200 without Code=="OK" is not a successful RPC response.
+		var rpcErr *aliyunrpc.Error
+		if errors.As(err, &rpcErr) {
+			code := rpcErr.Code
+			if code == "" {
 				code = "invalid_response"
 			}
+			retryable := rpcErr.Retryable || isRetryableAliyun(code, rpcErr.HTTPStatus)
+			return envelopeFromRPC(env), &ErrProviderError{
+				Provider:  ProviderAliyun,
+				Code:      code,
+				Message:   aliyunErrorMessage(code),
+				Retryable: retryable,
+			}
 		}
-		return &env, &ErrProviderError{
-			Provider:  ProviderAliyun,
-			Code:      code,
-			Message:   aliyunErrorMessage(code),
-			Retryable: isRetryableAliyun(code, resp.StatusCode),
+		return envelopeFromRPC(env), err
+	}
+	parsed := envelopeFromRPC(env)
+	if parsed == nil {
+		return &aliyunEnvelope{}, nil
+	}
+	if len(env.Raw) > 0 {
+		if decodeErr := json.Unmarshal(env.Raw, parsed); decodeErr != nil {
+			return parsed, &ErrProviderError{
+				Provider: ProviderAliyun,
+				Code:     "invalid_response",
+				Message:  aliyunErrorMessage("invalid_response"),
+			}
 		}
 	}
-	return &env, nil
+	return parsed, nil
+}
+
+func envelopeFromRPC(env *aliyunrpc.Envelope) *aliyunEnvelope {
+	if env == nil {
+		return nil
+	}
+	out := &aliyunEnvelope{Code: env.Code, Message: env.Message, RequestID: env.RequestID}
+	if len(env.Raw) > 0 {
+		_ = json.Unmarshal(env.Raw, out)
+	}
+	return out
 }
 
 func isRetryableAliyun(code string, status int) bool {
@@ -245,6 +174,8 @@ func aliyunErrorMessage(code string) string {
 		return "号码在黑名单中"
 	case "isp.RAM_PERMISSION_DENY":
 		return "AccessKey 权限不足"
+	case "UnsupportedHTTPMethod":
+		return "阿里云接口不支持该请求方法"
 	case "invalid_response":
 		return "阿里云短信服务响应异常"
 	case "transport_error":

@@ -140,7 +140,8 @@ describe("TokensPage", () => {
     };
     expect(post.name).toBe("新令牌");
     expect(post.expiresInDays).toBe(30);
-    expect(post.scopes).toHaveLength(10);
+    expect(post.scopes).toHaveLength(11);
+    expect(post.scopes).toContain("domains:read");
     expect(post.scopes).toContain("models:read");
     expect(post.scopes).toContain("sms:read");
     expect(post.scopes).toContain("mail:read");

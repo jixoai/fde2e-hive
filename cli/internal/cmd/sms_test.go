@@ -72,7 +72,7 @@ func mustStripOuterGroup(fixture string) string {
 }
 
 func TestSMSChannelCreateHidesSecrets(t *testing.T) {
-	fixture := `{"channel":{"id":"c-1","groupId":"g-1","name":"阿里云","provider":"aliyun","ramAccountId":"r-1","ramAccountName":"主账户","ramAccountStatus":"active","config":{"defaultSignName":"Hive"},"secretsConfigured":true,"accessKeyIdMask":"AKID••••7890","status":"active","priority":100}}`
+	fixture := `{"channel":{"id":"c-1","groupId":"g-1","name":"阿里云","provider":"aliyun","region":"cn-hangzhou","endpoint":"https://dysmsapi.aliyuncs.com/","ramAccountId":"r-1","ramAccountName":"主账户","ramAccountStatus":"active","config":{"defaultSignName":"Hive"},"secretsConfigured":true,"accessKeyIdMask":"AKID••••7890","status":"active","priority":100}}`
 	app, log := newCallLogApp(t, func(int, httpCall) (int, string) {
 		return http.StatusCreated, fixture
 	})
@@ -86,7 +86,13 @@ func TestSMSChannelCreateHidesSecrets(t *testing.T) {
 	if body["ramAccountId"] != "r-1" || body["name"] != "阿里云" {
 		t.Fatalf("body = %#v", body)
 	}
-	for _, forbidden := range []string{"accessKeyId", "accessKeySecret", "region", "endpoint"} {
+	if body["region"] != "cn-hangzhou" {
+		t.Fatalf("channel create must default region to cn-hangzhou: %#v", body)
+	}
+	if _, ok := body["endpoint"]; ok {
+		t.Fatalf("channel create without --endpoint must not send endpoint: %#v", body)
+	}
+	for _, forbidden := range []string{"accessKeyId", "accessKeySecret"} {
 		if _, ok := body[forbidden]; ok {
 			t.Fatalf("channel create body must not carry %s: %#v", forbidden, body)
 		}
@@ -102,6 +108,11 @@ func TestSMSChannelCreateHidesSecrets(t *testing.T) {
 	if call.Method != http.MethodPost || call.Path != "/api/sms/groups/g-1/channels" {
 		t.Fatalf("call = %s %s", call.Method, call.Path)
 	}
+	for _, header := range []string{"ID", "NAME", "PROVIDER", "REGION", "ENDPOINT", "RAM-ACCOUNT", "RAM-ACCOUNT-STATUS", "STATUS", "PRIORITY", "MASK"} {
+		mustContain(t, stdout, header, "channel table header")
+	}
+	mustContain(t, stdout, "cn-hangzhou", "channel region output")
+	mustContain(t, stdout, "https://dysmsapi.aliyuncs.com/", "channel endpoint output")
 	mustNotContain(t, stdout, "AKID-TEST-7890", "stdout raw access key")
 	mustNotContain(t, stdout, "aliyun-secret-value", "stdout secret")
 	mustContain(t, stdout, "AKID••••7890", "masked access key")
@@ -119,17 +130,29 @@ func TestSMSChannelCreateHidesSecrets(t *testing.T) {
 	if log2.count() != 0 {
 		t.Fatalf("requests = %d, want 0", log2.count())
 	}
-	// Removed flags are gone (Alpha 零兼容).
-	code, _, _ = runCLI(t, app2, "", "sms", "channels", "create", "g-1", "--name", "阿里云",
-		"--region", "cn-hangzhou", "--ram-account-id", "r-1", "--yes")
-	if code != 2 {
-		t.Fatalf("removed --region flag exit = %d, want 2", code)
+	// Explicit --region / --endpoint are sent through to the API.
+	app3, log3 := newCallLogApp(t, func(int, httpCall) (int, string) {
+		return http.StatusCreated, fixture
+	})
+	code, stdout, stderr = runCLI(t, app3, "", "sms", "channels", "create", "g-1", "--name", "阿里云",
+		"--region", "cn-shanghai", "--endpoint", "https://sms.example.test/",
+		"--ram-account-id", "r-1", "--yes")
+	if code != 0 {
+		t.Fatalf("channel create with region/endpoint exit = %d\nstderr=%s", code, stderr)
 	}
+	body3 := decodeCallBody(t, log3.snapshot()[0].Body)
+	if body3["region"] != "cn-shanghai" || body3["endpoint"] != "https://sms.example.test/" {
+		t.Fatalf("body = %#v", body3)
+	}
+	if log3.snapshot()[0].Method != http.MethodPost || log3.snapshot()[0].Path != "/api/sms/groups/g-1/channels" {
+		t.Fatalf("call = %s %s", log3.snapshot()[0].Method, log3.snapshot()[0].Path)
+	}
+	_ = stdout
 }
 
 func TestSMSRAMAccountsList(t *testing.T) {
 	app, log := newCallLogApp(t, func(int, httpCall) (int, string) {
-		return http.StatusOK, `{"items":[{"id":"r-1","name":"主账户","description":"短信上游","region":"cn-hangzhou","accessKeyIdMask":"LTAI••••7890","status":"active"}]}`
+		return http.StatusOK, `{"items":[{"id":"r-1","name":"主账户","description":"通用凭据","accessKeyIdMask":"LTAI••••7890","status":"active"}]}`
 	})
 	code, stdout, stderr := runCLI(t, app, "", "sms", "ram-accounts", "list")
 	if code != 0 {
@@ -140,11 +163,12 @@ func TestSMSRAMAccountsList(t *testing.T) {
 		t.Fatalf("call = %s %s", call.Method, call.Path)
 	}
 	mustContain(t, stdout, "ID", "header ID")
-	mustContain(t, stdout, "REGION", "header REGION")
+	mustContain(t, stdout, "NAME", "header NAME")
 	mustContain(t, stdout, "ACCESSKEY", "header ACCESSKEY")
 	mustContain(t, stdout, "STATUS", "header STATUS")
 	mustContain(t, stdout, "主账户", "name")
 	mustContain(t, stdout, "LTAI••••7890", "mask")
+	mustNotContain(t, stdout, "REGION", "must not show region column (RAM accounts are generic credentials)")
 	mustNotContain(t, stdout, "ENDPOINT", "must not show endpoint column")
 }
 
@@ -180,7 +204,7 @@ func TestSMSSendRequiresYesAndMasksPhone(t *testing.T) {
 }
 
 func TestSMSPartialUpdatesSendOnlyChangedFields(t *testing.T) {
-	fixture := `{"channel":{"id":"c-1","groupId":"g-1","name":"阿里云","provider":"aliyun","ramAccountId":"r-1","ramAccountName":"主账户","ramAccountStatus":"active","config":{"defaultSignName":"Hive"},"status":"active","priority":100}}`
+	fixture := `{"channel":{"id":"c-1","groupId":"g-1","name":"阿里云","provider":"aliyun","region":"cn-hangzhou","endpoint":"https://dysmsapi.aliyuncs.com/","ramAccountId":"r-1","ramAccountName":"主账户","ramAccountStatus":"active","config":{"defaultSignName":"Hive"},"status":"active","priority":100}}`
 	app, log := newCallLogApp(t, func(int, httpCall) (int, string) {
 		return http.StatusOK, fixture
 	})
@@ -202,6 +226,40 @@ func TestSMSPartialUpdatesSendOnlyChangedFields(t *testing.T) {
 	call := log.snapshot()[0]
 	if call.Method != http.MethodPut || call.Path != "/api/sms/channels/c-1" {
 		t.Fatalf("call = %s %s", call.Method, call.Path)
+	}
+
+	// --region / --endpoint are partial: only changed fields are sent.
+	app5, log5 := newCallLogApp(t, func(int, httpCall) (int, string) {
+		return http.StatusOK, fixture
+	})
+	code, _, stderr = runCLI(t, app5, "", "sms", "channels", "update", "c-1",
+		"--region", "cn-shanghai", "--yes")
+	if code != 0 {
+		t.Fatalf("channel region update exit = %d\nstderr=%s", code, stderr)
+	}
+	body5 := decodeCallBody(t, log5.snapshot()[0].Body)
+	if body5["region"] != "cn-shanghai" {
+		t.Fatalf("body = %#v", body5)
+	}
+	for _, absent := range []string{"endpoint", "name", "ramAccountId", "status", "priority", "config"} {
+		if _, ok := body5[absent]; ok {
+			t.Fatalf("partial --region update must not send %s: %#v", absent, body5)
+		}
+	}
+	app6, log6 := newCallLogApp(t, func(int, httpCall) (int, string) {
+		return http.StatusOK, fixture
+	})
+	code, _, stderr = runCLI(t, app6, "", "sms", "channels", "update", "c-1",
+		"--endpoint", "https://sms.example.test/", "--yes")
+	if code != 0 {
+		t.Fatalf("channel endpoint update exit = %d\nstderr=%s", code, stderr)
+	}
+	body6 := decodeCallBody(t, log6.snapshot()[0].Body)
+	if body6["endpoint"] != "https://sms.example.test/" {
+		t.Fatalf("body = %#v", body6)
+	}
+	if _, ok := body6["region"]; ok {
+		t.Fatalf("partial --endpoint update must not send region: %#v", body6)
 	}
 
 	// --default-sign only carries config.defaultSignName.

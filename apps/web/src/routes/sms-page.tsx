@@ -317,9 +317,7 @@ function RamAccountSelectField({
             </>
           ) : null}
         </FieldDescription>
-      ) : (
-        <FieldDescription>区域与 Endpoint 随绑定的 RAM 账户走；停用账户不可选。</FieldDescription>
-      )}
+      ) : null}
     </Field>
   );
 }
@@ -338,6 +336,8 @@ function ChannelCreateDialog({
   onSubmit: (input: {
     name: string;
     provider: string;
+    region: string;
+    endpoint: string;
     ramAccountId: string;
     defaultSignName: string;
     status: string;
@@ -349,6 +349,8 @@ function ChannelCreateDialog({
   const ramAccounts = useSmsRamAccounts(open);
   const isAdmin = isAdminAccount(useMe().data?.account.role);
   const [name, setName] = useState("");
+  const [region, setRegion] = useState("cn-hangzhou");
+  const [endpoint, setEndpoint] = useState("");
   const [ramAccountId, setRamAccountId] = useState("");
   const [defaultSign, setDefaultSign] = useState("");
   const [status, setStatus] = useState("draft");
@@ -356,6 +358,8 @@ function ChannelCreateDialog({
   useLayoutEffect(() => {
     if (!open) return;
     setName("");
+    setRegion("cn-hangzhou");
+    setEndpoint("");
     setRamAccountId("");
     setDefaultSign("");
     setStatus("draft");
@@ -368,6 +372,8 @@ function ChannelCreateDialog({
     onSubmit({
       name: name.trim(),
       provider: "aliyun",
+      region: region.trim(),
+      endpoint: endpoint.trim(),
       ramAccountId,
       defaultSignName: defaultSign.trim(),
       status,
@@ -388,6 +394,28 @@ function ChannelCreateDialog({
             <FieldLabel htmlFor="sms-channel-name">通道名称</FieldLabel>
             <Input id="sms-channel-name" value={name} onChange={(e) => setName(e.target.value)} />
           </Field>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Field>
+              <FieldLabel htmlFor="sms-channel-region">区域</FieldLabel>
+              <Input
+                id="sms-channel-region"
+                value={region}
+                placeholder="cn-hangzhou"
+                autoComplete="off"
+                onChange={(e) => setRegion(e.target.value)}
+              />
+            </Field>
+            <Field>
+              <FieldLabel htmlFor="sms-channel-endpoint">Endpoint（可选）</FieldLabel>
+              <Input
+                id="sms-channel-endpoint"
+                value={endpoint}
+                placeholder="https://dysmsapi.aliyuncs.com/"
+                autoComplete="off"
+                onChange={(e) => setEndpoint(e.target.value)}
+              />
+            </Field>
+          </div>
           <RamAccountSelectField
             id="sms-channel-ram-account"
             value={ramAccountId}
@@ -467,6 +495,8 @@ function ChannelEditDialog({
   onOpenChange: (open: boolean) => void;
   onSubmit: (input: {
     name: string;
+    region: string;
+    endpoint: string;
     ramAccountId: string;
     defaultSignName: string;
     status: string;
@@ -478,6 +508,8 @@ function ChannelEditDialog({
   const ramAccounts = useSmsRamAccounts(open);
   const isAdmin = isAdminAccount(useMe().data?.account.role);
   const [name, setName] = useState("");
+  const [region, setRegion] = useState("cn-hangzhou");
+  const [endpoint, setEndpoint] = useState("");
   const [ramAccountId, setRamAccountId] = useState("");
   const [defaultSign, setDefaultSign] = useState("");
   const [status, setStatus] = useState("draft");
@@ -488,6 +520,8 @@ function ChannelEditDialog({
     setSeedKey(nextSeed);
     if (channel) {
       setName(channel.name);
+      setRegion(channel.region ?? "");
+      setEndpoint(channel.endpoint ?? "");
       setRamAccountId(channel.ramAccountId ?? "");
       setDefaultSign(channel.config?.defaultSignName ?? "");
       setStatus(channel.status);
@@ -500,6 +534,8 @@ function ChannelEditDialog({
     if (!channel || !ramAccountId) return;
     onSubmit({
       name: name.trim(),
+      region: region.trim(),
+      endpoint: endpoint.trim(),
       ramAccountId,
       defaultSignName: defaultSign.trim(),
       status,
@@ -524,6 +560,28 @@ function ChannelEditDialog({
               onChange={(e) => setName(e.target.value)}
             />
           </Field>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Field>
+              <FieldLabel htmlFor="sms-channel-edit-region">区域</FieldLabel>
+              <Input
+                id="sms-channel-edit-region"
+                value={region}
+                placeholder="cn-hangzhou"
+                autoComplete="off"
+                onChange={(e) => setRegion(e.target.value)}
+              />
+            </Field>
+            <Field>
+              <FieldLabel htmlFor="sms-channel-edit-endpoint">Endpoint（可选）</FieldLabel>
+              <Input
+                id="sms-channel-edit-endpoint"
+                value={endpoint}
+                placeholder="留空保持原值"
+                autoComplete="off"
+                onChange={(e) => setEndpoint(e.target.value)}
+              />
+            </Field>
+          </div>
           <RamAccountSelectField
             id="sms-channel-edit-ram-account"
             value={ramAccountId}
@@ -867,8 +925,11 @@ function ChannelPanel({ group }: { group: SmsGroup }) {
                     <StatusBadge tone={meta.tone} label={meta.label} />
                   </div>
                   <ItemDescription>
-                    {channel.provider} · 优先级 {channel.priority}
+                    {channel.provider} · {channel.region} · 优先级 {channel.priority}
                   </ItemDescription>
+                  <p className="font-mono text-xs text-muted-foreground break-all">
+                    {channel.endpoint || "默认 Endpoint"}
+                  </p>
                   <div className="flex flex-col gap-0.5">
                     <div className="flex flex-wrap items-center gap-1.5">
                       <span className="text-xs font-medium">{channel.ramAccountName || "未绑定"}</span>
@@ -897,6 +958,7 @@ function ChannelPanel({ group }: { group: SmsGroup }) {
             <TableRow>
               <TableHead>名称</TableHead>
               <TableHead>上游</TableHead>
+              <TableHead>区域 / Endpoint</TableHead>
               <TableHead>账单账户</TableHead>
               <TableHead>状态</TableHead>
               <TableHead>优先级</TableHead>
@@ -910,6 +972,14 @@ function ChannelPanel({ group }: { group: SmsGroup }) {
                 <TableRow key={channel.id}>
                   <TableCell className="font-medium">{channel.name}</TableCell>
                   <TableCell>{channel.provider}</TableCell>
+                  <TableCell className="max-w-xs">
+                    <div className="flex flex-col gap-0.5">
+                      <span className="font-mono text-xs">{channel.region}</span>
+                      <span className="break-all font-mono text-xs text-muted-foreground">
+                        {channel.endpoint || "默认 Endpoint"}
+                      </span>
+                    </div>
+                  </TableCell>
                   <TableCell>
                     <RamAccountCell channel={channel} />
                   </TableCell>
@@ -944,6 +1014,8 @@ function ChannelPanel({ group }: { group: SmsGroup }) {
               input: {
                 name: input.name,
                 provider: input.provider,
+                region: input.region,
+                endpoint: input.endpoint,
                 ramAccountId: input.ramAccountId,
                 config: input.defaultSignName
                   ? { defaultSignName: input.defaultSignName }
@@ -978,6 +1050,9 @@ function ChannelPanel({ group }: { group: SmsGroup }) {
               id: editTarget.id,
               input: {
                 name: input.name,
+                // 留空保持原值：仅在填写时提交 region/endpoint。
+                region: input.region ? input.region : undefined,
+                endpoint: input.endpoint ? input.endpoint : undefined,
                 // Only send ramAccountId when the binding actually changed: the
                 // API requires an active account for rebinding, but editing
                 // other fields of a channel bound to a disabled account must work.

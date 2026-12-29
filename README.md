@@ -167,24 +167,29 @@ pnpm dev:tunnel-worker                               # http://127.0.0.1:15470
 
 - 标准领域层（迁移 `0034_sms_service.sql`）：分组（频道）`sms_groups` + 成员角色
   `sms_group_members`（viewer/operator/manager，按组授权）→ 上游通道 `sms_channels`
-  （provider 适配器实例，绑定 `ram_account_id` 指向已登记的阿里云 RAM 账户）→ 签名
+  （provider 适配器实例，自带 region/endpoint 并绑定 `ram_account_id` 指向通用阿里云 RAM 账户）→ 签名
   `sms_signatures` → 模板 `sms_templates`（`{{var}}` 标准方言 + `provider_refs`）→
   消息 `sms_messages` / 尝试 `sms_message_attempts` / 计量 `sms_usage_events`（append-only，不含价格）。
-- 阿里云 RAM 管理（迁移 `0036_aliyun_ram.sql`，change `feat-hive-aliyun-ram`）：`aliyun_ram_accounts`
-  集中保存 RAM 账户凭据（AccessKeyId/AccessKeySecret 以 AES-256-GCM 密文落库、AAD 绑定
-  `aliyun-ram/<id>/access-key-id|secret`，只写不读、只回掩码），region/endpoint/status 与
-  `last_checked_at`/`last_check_ok` 随账户走；像 Magpie 统一托管上游一样，短信通道只绑定
-  `ramAccountId`（必填、须 active），不再自存 AccessKey/region/endpoint（旧字段 Alpha 零兼容移除）。
-  账户停用后绑定它的通道发送/测试/同步 409，被绑定的账户不可删除（409）；endpoint 走 SSRF 守卫
-  （生产仅 https 公网，仅 development 允许回环）。管理面 `/api/aliyun-ram/accounts`（admin-only，
-  list/get/create/update/delete/test，test 用只读 QuerySmsSignList 探针并持久化检查结果）；
-  短信侧选项 `GET /api/sms/ram-accounts` 供分组 manager / `sms:admin` 建通道时选择。
-- 首个适配器：`server/internal/sms` 的 Aliyun（RPC HMAC-SHA1 签名、SendSms、
-  QuerySendDetails 状态同步、QuerySmsSignList 凭据自检），零额外依赖；号码/正文/参数密文落库，
-  读接口只回掩码，审计/日志不含明文。状态同步单调（delivered/failed 终态，sent 不回退、不重复计量，
-  用量按消息最新事件去重）；同分组 requestId 幂等重放在所有前置校验之前解析；号码去重键为
-  部署密钥派生 HMAC-SHA256；上游错误文本只映射固定文案不原样回显/落库。
-- 通道 endpoint（随绑定 RAM 账户走）仅允许 https 公网地址（回环/内网/保留 IP 写入与拨号双拒，
+- 阿里云 RAM 管理（迁移 `0036_aliyun_ram.sql`，change `feat-hive-aliyun-ram`；去耦合返工
+  `refactor-hive-aliyun-ram-generic`，迁移 `0038_aliyun_ram_generic.sql`）：`aliyun_ram_accounts`
+  是**通用云凭据实体**——只保存 name/description/AccessKeyId/AccessKeySecret（AES-256-GCM 密文落库、
+  AAD 绑定 `aliyun-ram/<id>/access-key-id|secret`，只写不读、只回掩码）、status 与
+  `last_checked_at`/`last_check_ok`，不携带任何服务参数（region/endpoint 移除，Alpha 零兼容）。
+  连通性测试用阿里云通用 STS `GetCallerIdentity`（`https://sts.aliyuncs.com/`，Version `2015-04-01`，
+  无 RegionId），返回 `provider:"aliyun-sts"`，失败 502 `E_ALIYUN_PROVIDER` 固定文案。管理面
+  `/api/aliyun-ram/accounts`（admin-only，list/get/create/update/delete/test）响应含
+  `usedBy:[{service,resource,count}]` 与 `usageCount`，聚合短信/域名等服务绑定；仍被任一服务绑定即
+  409 删除保护；放行停用但绑定通道调用 409。短信侧选项 `GET /api/sms/ram-accounts` 供分组 manager /
+  `sms:admin` 建通道时选择。
+- 通用 RPC：`server/internal/aliyunrpc`（PercentEncode/Sign/Call/GetCallerIdentity；固定错误文案、
+  10s 超时、不跟随重定向），供短信、RAM 测试与域名共用；首个适配器 `server/internal/sms` 的 Aliyun
+  （SendSms、QuerySendDetails 状态同步、QuerySmsSignList 通道自检，保留 `AliyunSign` 薄包装），
+  零额外依赖；号码/正文/参数密文落库，读接口只回掩码，审计/日志不含明文。状态同步单调
+  （delivered/failed 终态，sent 不回退、不重复计量，用量按消息最新事件去重）；同分组 requestId
+  幂等重放在所有前置校验之前解析；号码去重键为部署密钥派生 HMAC-SHA256；上游错误文本只映射固定
+  文案不原样回显/落库。
+- 短信通道自有 `region`/`endpoint`（默认 `cn-hangzhou` / `https://dysmsapi.aliyuncs.com/`，update 空串
+  保持原值）；endpoint 走 SSRF 守卫（生产仅 https 公网，回环/内网/保留 IP 写入与拨号双拒，
   `HIVE_ENV=development` 才允许回环联调），出站禁用环境代理、netguard 拨号校验、不跟随重定向。
 - API：`/api/sms/groups|members|ram-accounts|channels|signatures|templates|send|messages|usage` 与
   `/api/aliyun-ram/accounts`；权限＝分组成员角色 + 能力 `sms:read|send|write|admin`（admin 直通）
@@ -192,10 +197,34 @@ pnpm dev:tunnel-worker                               # http://127.0.0.1:15470
   `sms:read|send|write`（source=group）。
 - 控制台 `/sms` 与 `/aliyun-ram`（导航「应用」组，AdminOnly）；CLI
   `hive sms groups|members|ram-accounts|channels|signatures|templates|send|messages|usage`、
-  `hive aliyun-ram accounts list|get|create|update|delete|test`（通道 create/update 用
-  `--ram-account-id`，旧 region/endpoint/AK/SK flags 已移除）。
+  `hive aliyun-ram accounts list|get|create|update|delete|test`（RAM 账户无 `--region/--endpoint`，
+  list 列 ID/NAME/STATUS/ACCESSKEY/USAGE/CONFIGURED/LASTCHECK；短信通道 create/update 用
+  `--region/--endpoint/--ram-account-id`，list/get 输出 REGION/ENDPOINT）。
 - 导航与页面能力门同步（`fix-hive-nav-capability-gating`：tunnels/webrtc/dive/models/tokenapi 补能力定义
   `0035_nav_capabilities.sql` 与 `CapabilityGate`，新建账号默认授予 plan 能力）。
+
+### 域名管理（change `feat-hive-domain-dns`）
+
+- 迁移 `0039_domain_dns.sql` 新增 `domain_channels`（name、`provider='aliyun'`、必填
+  `ram_account_id` REFERENCES `aliyun_ram_accounts` ON DELETE RESTRICT、endpoint、status active|disabled、
+  priority、`last_checked_at`/`last_check_ok`）；通道绑定存在且 `active` 的通用 RAM 账户，endpoint
+  缺省 `https://alidns.aliyuncs.com/` 并走 SSRF 守卫。
+- 域名与解析记录**实时**经阿里云 AliDNS 读写（`server/internal/dns`：DescribeDomains /
+  DescribeDomainRecords / AddDomainRecord / UpdateDomainRecord / DeleteDomainRecord，Version
+  `2015-01-09`），不落 Hive 数据库；记录默认 TTL 600、line `default`、priority 0；上游错误映射固定
+  文案，不回显上游原文；非 JSON/302 不跟随。
+- 权限：能力 `domains:read`/`domains:write`（write 蕴含 read，`domains:release` 蕴含两者；admin 直通）
+  与令牌 scope `domains:read|domains:write`（白名单 21→23）；全部 `/api/domains*` 操作 `Cache-Control:
+  no-store` 并校验会话 + scope + 模块能力。审计记 `domain.channel.create|update|delete|test` 与
+  `domain.record.create|update|delete`（meta 不含密钥/上游原文）。
+- API：`/api/domains/ram-accounts`、`/api/domains/channels`（list/get/create/update/delete/test，test
+  用 DescribeDomains 探针返回 `provider:"aliyun-dns"`，失败 502 `E_ALIYUN_PROVIDER`）、`/api/domains`
+  （域名列表，`channelId` 缺省取最高优先级 active 通道）、`/api/domains/{domainName}/records`、
+  `/api/domains/records/{recordId}`；无可用通道 409、通道/账户停用 409、凭据缺失 503。
+- 控制台 `/domains`（导航「接入」组，`domains:read` 能力门，`domains:write` 可建改删/测试与解析记录
+  增改删，五态 + 移动端卡片化）；CLI `hive domains channels list|get|create|update|delete|test`、
+  `hive domains ram-accounts list`、`hive domains list`、
+  `hive domains records list|create|update|delete`（create/update/delete 需 `--yes`）。
 
 ### 试用 PR 的 Go CLI（不替换正式版）
 

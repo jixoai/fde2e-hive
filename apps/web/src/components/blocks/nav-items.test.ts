@@ -22,7 +22,7 @@ describe("visibleNavGroups：能力可见性", () => {
     const groups = visibleNavGroups({ isAdmin: true, isSub: false });
 
     expect(groupLabels(groups)).toEqual(["总览", "接入", "应用", "业务", "账户", "管理"]);
-    expect(itemTitles(groups, "接入")).toEqual(["隧道", "WebRTC"]);
+    expect(itemTitles(groups, "接入")).toEqual(["隧道", "WebRTC", "域名管理"]);
     expect(itemTitles(groups, "应用")).toEqual([
       "错误监控",
       "技能库",
@@ -57,12 +57,15 @@ describe("visibleNavGroups：能力可见性", () => {
     expect(groupLabels(visibleNavGroups({ isAdmin: true, isSub: false }))).toContain("应用");
   });
 
-  it("接入组按 tunnels:read / webrtc:read 分别可见", () => {
+  it("接入组按 tunnels:read / webrtc:read / domains:read 分别可见", () => {
     const tunnels = visibleNavGroups({ isAdmin: false, isSub: false, can: (need) => need === "tunnels:read" });
     expect(itemTitles(tunnels, "接入")).toEqual(["隧道"]);
 
     const webrtc = visibleNavGroups({ isAdmin: false, isSub: false, can: (need) => need === "webrtc:read" });
     expect(itemTitles(webrtc, "接入")).toEqual(["WebRTC"]);
+
+    const domains = visibleNavGroups({ isAdmin: false, isSub: false, can: (need) => need === "domains:read" });
+    expect(itemTitles(domains, "接入")).toEqual(["域名管理"]);
   });
 
   it("应用组按各自能力门可见（bugtracker:read / skills:read / dive:read / models:read / tokenapi:read / sms:read）", () => {
@@ -113,6 +116,8 @@ describe("ROUTE_META：应用路由的标题与分组", () => {
     expect(ROUTE_META["/apps/models"]).toEqual({ title: "模型管理", group: "应用" });
     expect(ROUTE_META["/apps/token-api"]).toEqual({ title: "Token API", group: "应用" });
     expect(ROUTE_META["/sms"]).toEqual({ title: "短信服务", group: "应用" });
+    expect(ROUTE_META["/domains"]).toEqual({ title: "域名管理", group: "接入" });
+    expect(matchNavItem("/domains")?.title).toBe("域名管理");
     expect(ROUTE_META["/aliyun-ram"]).toEqual({ title: "阿里云 RAM", group: "应用" });
   });
 

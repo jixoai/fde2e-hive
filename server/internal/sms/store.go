@@ -98,8 +98,8 @@ type Member struct {
 	UpdatedAt   time.Time `json:"updatedAt"`
 }
 
-// ChannelConfig holds the channel's non-secret public config. Credentials and
-// region/endpoint live on the bound aliyun_ram_accounts row.
+// ChannelConfig holds the channel's non-secret public config. Credentials live
+// on the bound aliyun_ram_accounts row; region/endpoint belong to the channel.
 type ChannelConfig struct {
 	DefaultSignName string `json:"defaultSignName,omitempty"`
 }
@@ -109,6 +109,8 @@ type Channel struct {
 	GroupID           string        `json:"groupId"`
 	Name              string        `json:"name"`
 	Provider          string        `json:"provider"`
+	Region            string        `json:"region"`
+	Endpoint          string        `json:"endpoint"`
 	RamAccountID      string        `json:"ramAccountId"`
 	RamAccountName    string        `json:"ramAccountName"`
 	RamAccountStatus  string        `json:"ramAccountStatus"`
@@ -125,6 +127,8 @@ type ChannelInput struct {
 	ID           string
 	Name         string
 	Provider     string
+	Region       string
+	Endpoint     string
 	RamAccountID string
 	Config       ChannelConfig
 	Status       string
@@ -133,6 +137,8 @@ type ChannelInput struct {
 
 type ChannelPatch struct {
 	Name         *string
+	Region       *string
+	Endpoint     *string
 	RamAccountID *string
 	Config       *ChannelConfig
 	Status       *string
@@ -612,7 +618,7 @@ SELECT group_id::text, role FROM sms_group_members WHERE account_id = $1::uuid`,
 // ---------------------------------------------------------------------------
 
 const channelSelect = `
-SELECT c.id::text, c.group_id::text, c.name, c.provider, c.ram_account_id::text,
+SELECT c.id::text, c.group_id::text, c.name, c.provider, c.region, c.endpoint, c.ram_account_id::text,
        r.name, r.status, r.access_key_id_masked,
        (r.access_key_id_sealed IS NOT NULL AND r.access_key_secret_sealed IS NOT NULL),
        c.config, c.status, c.priority, c.created_at, c.updated_at
@@ -622,7 +628,7 @@ JOIN aliyun_ram_accounts r ON r.id = c.ram_account_id`
 func decodeChannel(row pgx.Row) (Channel, error) {
 	var ch Channel
 	var configRaw []byte
-	err := row.Scan(&ch.ID, &ch.GroupID, &ch.Name, &ch.Provider, &ch.RamAccountID,
+	err := row.Scan(&ch.ID, &ch.GroupID, &ch.Name, &ch.Provider, &ch.Region, &ch.Endpoint, &ch.RamAccountID,
 		&ch.RamAccountName, &ch.RamAccountStatus, &ch.AccessKeyIDMask, &ch.SecretsConfigured,
 		&configRaw, &ch.Status, &ch.Priority, &ch.CreatedAt, &ch.UpdatedAt)
 	if err != nil {
@@ -686,6 +692,16 @@ func validateChannelInput(in ChannelInput) (string, error) {
 	if provider != ProviderAliyun {
 		return "", fmt.Errorf("%w: 暂不支持 provider %q", ErrUnsupportedProvider, provider)
 	}
+	region := strings.TrimSpace(in.Region)
+	if region == "" {
+		region = "cn-hangzhou"
+	}
+	if len([]rune(region)) > 64 {
+		return "", fmt.Errorf("%w: region 不能超过 64 字", ErrInvalid)
+	}
+	if len(in.Endpoint) > 512 {
+		return "", fmt.Errorf("%w: endpoint 不能超过 512 字", ErrInvalid)
+	}
 	if !uuidPattern.MatchString(strings.TrimSpace(in.RamAccountID)) {
 		return "", fmt.Errorf("%w: 阿里云 RAM 账户不存在或已停用", ErrInvalid)
 	}
@@ -728,6 +744,14 @@ func (s *Store) CreateChannel(ctx context.Context, groupID string, in ChannelInp
 	if err != nil {
 		return Channel{}, err
 	}
+	region := strings.TrimSpace(in.Region)
+	if region == "" {
+		region = "cn-hangzhou"
+	}
+	endpoint := strings.TrimSpace(in.Endpoint)
+	if endpoint == "" {
+		endpoint = "https://dysmsapi.aliyuncs.com/"
+	}
 	status := strings.TrimSpace(in.Status)
 	if status == "" {
 		status = "draft"
@@ -746,13 +770,14 @@ func (s *Store) CreateChannel(ctx context.Context, groupID string, in ChannelInp
 			return err
 		}
 		if _, err := tx.Exec(ctx, `
-INSERT INTO sms_channels (id, group_id, name, provider, ram_account_id, config, status, priority, created_by)
-VALUES ($1::uuid, $2::uuid, $3, $4, $5::uuid, $6::jsonb, $7, $8, $9::uuid)`,
-			id, groupID, strings.TrimSpace(in.Name), provider, strings.TrimSpace(in.RamAccountID), string(configJSON), status, in.Priority, nullableActorID(actor)); err != nil {
+INSERT INTO sms_channels (id, group_id, name, provider, region, endpoint, ram_account_id, config, status, priority, created_by)
+VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6, $7::uuid, $8::jsonb, $9, $10, $11::uuid)`,
+			id, groupID, strings.TrimSpace(in.Name), provider, region, endpoint, strings.TrimSpace(in.RamAccountID), string(configJSON), status, in.Priority, nullableActorID(actor)); err != nil {
 			return err
 		}
 		return smsAudit(ctx, tx, actor, "sms.channel.create", "创建短信通道", "sms_channel", id, map[string]any{
 			"groupId": groupID, "name": strings.TrimSpace(in.Name), "provider": provider,
+			"region": region, "endpoint": endpoint,
 			"ramAccountId": strings.TrimSpace(in.RamAccountID), "status": status,
 		})
 	})
@@ -775,6 +800,20 @@ func (s *Store) UpdateChannel(ctx context.Context, id string, patch ChannelPatch
 		name = strings.TrimSpace(*patch.Name)
 		if name == "" || len([]rune(name)) > 64 {
 			return Channel{}, fmt.Errorf("%w: 通道名称不能为空且不超过 64 字", ErrInvalid)
+		}
+	}
+	region := current.Region
+	if patch.Region != nil {
+		region = strings.TrimSpace(*patch.Region)
+		if region == "" || len([]rune(region)) > 64 {
+			return Channel{}, fmt.Errorf("%w: region 不能为空且不超过 64 字", ErrInvalid)
+		}
+	}
+	endpoint := current.Endpoint
+	if patch.Endpoint != nil {
+		endpoint = strings.TrimSpace(*patch.Endpoint)
+		if len(endpoint) > 512 {
+			return Channel{}, fmt.Errorf("%w: endpoint 不能超过 512 字", ErrInvalid)
 		}
 	}
 	ramAccountID := current.RamAccountID
@@ -818,12 +857,13 @@ func (s *Store) UpdateChannel(ctx context.Context, id string, patch ChannelPatch
 		}
 		if _, err := tx.Exec(ctx, `
 UPDATE sms_channels
-SET name = $2, ram_account_id = $3::uuid, config = $4::jsonb, status = $5, priority = $6, updated_at = now()
-WHERE id = $1::uuid`, id, name, ramAccountID, string(configJSON), status, priority); err != nil {
+SET name = $2, region = $3, endpoint = $4, ram_account_id = $5::uuid, config = $6::jsonb, status = $7, priority = $8, updated_at = now()
+WHERE id = $1::uuid`, id, name, region, endpoint, ramAccountID, string(configJSON), status, priority); err != nil {
 			return err
 		}
 		return smsAudit(ctx, tx, actor, "sms.channel.update", "更新短信通道", "sms_channel", id, map[string]any{
-			"name": name, "ramAccountId": ramAccountID, "status": status, "priority": priority,
+			"name": name, "region": region, "endpoint": endpoint,
+			"ramAccountId": ramAccountID, "status": status, "priority": priority,
 			"ramAccountChanged": patch.RamAccountID != nil && ramAccountID != current.RamAccountID,
 		})
 	})

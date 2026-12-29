@@ -36,7 +36,7 @@ func newSMSCommand(a *App) *cobra.Command {
 }
 
 // smsRAMAccountsCommand：供分组 manager / sms:admin 选择绑定账户的 RAM 账户选项列表
-// （不含 endpoint 与密钥）。
+// （RAM 账户是通用凭据，不含区域/端点与密钥）。
 func newSMSRAMAccountsCommand(a *App) *cobra.Command {
 	command := &cobra.Command{Use: "ram-accounts", Short: "可绑定的阿里云 RAM 账户选项"}
 	command.AddCommand(&cobra.Command{
@@ -60,12 +60,11 @@ func newSMSRAMAccountsCommand(a *App) *cobra.Command {
 					rows = append(rows, []string{
 						tokenAPIField(item, "id"),
 						tokenAPIField(item, "name"),
-						tokenAPIField(item, "region"),
 						tokenAPIField(item, "accessKeyIdMask"),
 						tokenAPIField(item, "status"),
 					})
 				}
-				return output.Table(a.Out, []string{"ID", "NAME", "REGION", "ACCESSKEY", "STATUS"}, rows)
+				return output.Table(a.Out, []string{"ID", "NAME", "ACCESSKEY", "STATUS"}, rows)
 			})
 		},
 	})
@@ -418,7 +417,7 @@ func newSMSChannelsCommand(a *App) *cobra.Command {
 }
 
 func smsChannelHeader() []string {
-	return []string{"ID", "NAME", "PROVIDER", "RAM-ACCOUNT", "RAM-ACCOUNT-STATUS", "STATUS", "PRIORITY", "MASK"}
+	return []string{"ID", "NAME", "PROVIDER", "REGION", "ENDPOINT", "RAM-ACCOUNT", "RAM-ACCOUNT-STATUS", "STATUS", "PRIORITY", "MASK"}
 }
 
 func smsChannelRows(item map[string]any) []string {
@@ -426,6 +425,8 @@ func smsChannelRows(item map[string]any) []string {
 		tokenAPIField(item, "id"),
 		tokenAPIField(item, "name"),
 		tokenAPIField(item, "provider"),
+		tokenAPIField(item, "region"),
+		tokenAPIField(item, "endpoint"),
 		tokenAPIField(item, "ramAccountName"),
 		tokenAPIField(item, "ramAccountStatus"),
 		tokenAPIField(item, "status"),
@@ -462,7 +463,7 @@ func newSMSChannelsListCommand(a *App) *cobra.Command {
 }
 
 func newSMSChannelsCreateCommand(a *App) *cobra.Command {
-	var name, provider, ramAccountID, defaultSign, status string
+	var name, provider, region, endpoint, ramAccountID, defaultSign, status string
 	var priority int
 	var yes bool
 	command := &cobra.Command{
@@ -480,8 +481,12 @@ func newSMSChannelsCreateCommand(a *App) *cobra.Command {
 			body := map[string]any{
 				"name":         strings.TrimSpace(name),
 				"provider":     orDefault(strings.TrimSpace(provider), "aliyun"),
+				"region":       orDefault(strings.TrimSpace(region), "cn-hangzhou"),
 				"ramAccountId": strings.TrimSpace(ramAccountID),
 				"config":       config,
+			}
+			if strings.TrimSpace(endpoint) != "" {
+				body["endpoint"] = strings.TrimSpace(endpoint)
 			}
 			if strings.TrimSpace(status) != "" {
 				body["status"] = strings.TrimSpace(status)
@@ -514,6 +519,8 @@ func newSMSChannelsCreateCommand(a *App) *cobra.Command {
 	}
 	command.Flags().StringVar(&name, "name", "", "通道名称（1–64，必填）")
 	command.Flags().StringVar(&provider, "provider", "aliyun", "上游适配器（默认 aliyun）")
+	command.Flags().StringVar(&region, "region", "cn-hangzhou", "阿里云区域（默认 cn-hangzhou）")
+	command.Flags().StringVar(&endpoint, "endpoint", "", "自定义上游地址（可选，默认 https://dysmsapi.aliyuncs.com/）")
 	command.Flags().StringVar(&ramAccountID, "ram-account-id", "", "绑定的阿里云 RAM 账户 id（必填，须为 active）")
 	command.Flags().StringVar(&defaultSign, "default-sign", "", "默认签名名称")
 	command.Flags().StringVar(&status, "status", "", "状态：draft|active|disabled")
@@ -549,7 +556,8 @@ func newSMSChannelsGetCommand(a *App) *cobra.Command {
 					return err
 				}
 				return writeDetailTable(a.Out, tokenAPIRows(channel,
-					"id", "groupId", "name", "provider", "ramAccountId", "ramAccountName",
+					"id", "groupId", "name", "provider", "region", "endpoint",
+					"ramAccountId", "ramAccountName",
 					"ramAccountStatus", "status", "priority",
 					"secretsConfigured", "accessKeyIdMask", "config"))
 			})
@@ -558,7 +566,7 @@ func newSMSChannelsGetCommand(a *App) *cobra.Command {
 }
 
 func newSMSChannelsUpdateCommand(a *App) *cobra.Command {
-	var name, ramAccountID, defaultSign, status string
+	var name, region, endpoint, ramAccountID, defaultSign, status string
 	var priority int
 	var yes bool
 	command := &cobra.Command{
@@ -570,6 +578,12 @@ func newSMSChannelsUpdateCommand(a *App) *cobra.Command {
 			body := map[string]any{}
 			if flags.Changed("name") {
 				body["name"] = strings.TrimSpace(name)
+			}
+			if flags.Changed("region") {
+				body["region"] = strings.TrimSpace(region)
+			}
+			if flags.Changed("endpoint") {
+				body["endpoint"] = strings.TrimSpace(endpoint)
 			}
 			if flags.Changed("ram-account-id") {
 				body["ramAccountId"] = strings.TrimSpace(ramAccountID)
@@ -584,7 +598,7 @@ func newSMSChannelsUpdateCommand(a *App) *cobra.Command {
 				body["config"] = map[string]any{"defaultSignName": strings.TrimSpace(defaultSign)}
 			}
 			if len(body) == 0 {
-				return newUsageError("至少提供一个要修改的字段（--name/--ram-account-id/--default-sign/--status/--priority）")
+				return newUsageError("至少提供一个要修改的字段（--name/--region/--endpoint/--ram-account-id/--default-sign/--status/--priority）")
 			}
 			plan := "更新短信通道 " + args[0]
 			if err := a.confirmDestructive(plan, yes); err != nil {
@@ -608,6 +622,8 @@ func newSMSChannelsUpdateCommand(a *App) *cobra.Command {
 		},
 	}
 	command.Flags().StringVar(&name, "name", "", "新名称")
+	command.Flags().StringVar(&region, "region", "", "新阿里云区域")
+	command.Flags().StringVar(&endpoint, "endpoint", "", "新上游地址（空串保持原值）")
 	command.Flags().StringVar(&ramAccountID, "ram-account-id", "", "新绑定的阿里云 RAM 账户 id（须为 active）")
 	command.Flags().StringVar(&status, "status", "", "新状态：draft|active|disabled")
 	command.Flags().IntVar(&priority, "priority", 100, "新优先级")

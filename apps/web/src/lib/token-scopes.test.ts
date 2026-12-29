@@ -31,6 +31,8 @@ const BACKEND_WHITELIST = [
   "sms:read",
   "sms:send",
   "sms:write",
+  "domains:read",
+  "domains:write",
   "tunnels:read",
   "tunnels:write",
   "turn:read",
@@ -47,7 +49,8 @@ describe("令牌 scope 适配层", () => {
     expect(isTokenScopeSlug("sms:read")).toBe(true);
     expect(isTokenScopeSlug("sms:send")).toBe(true);
     expect(isTokenScopeSlug("sms:write")).toBe(true);
-    expect(isTokenScopeSlug("domains:read")).toBe(false);
+    expect(isTokenScopeSlug("domains:read")).toBe(true);
+    expect(isTokenScopeSlug("domains:write")).toBe(true);
     expect(isTokenScopeSlug("tunnels:release")).toBe(false);
   });
 
@@ -73,6 +76,7 @@ describe("令牌 scope 适配层", () => {
         "mail:admin",
         "sms:send",
         "sms:write",
+        "domains:write",
         "tunnels:write",
         "tokens:write",
       ]),

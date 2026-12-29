@@ -18,6 +18,7 @@ import {
   Link2Icon,
   MailIcon,
   MessageSquareIcon,
+  NetworkIcon,
   PackageIcon,
   RadioTowerIcon,
   ScrollTextIcon,
@@ -77,6 +78,13 @@ export const NAV_GROUPS: NavGroup[] = [
     items: [
       { title: "隧道", url: "/tunnels", icon: GlobeIcon, capability: "tunnels:read" },
       { title: "WebRTC", url: "/webrtc", icon: RadioTowerIcon, capability: "webrtc:read" },
+      {
+        title: "域名管理",
+        url: "/domains",
+        icon: NetworkIcon,
+        keywords: "域名 DNS 解析 domain alidns",
+        capability: "domains:read",
+      },
     ],
   },
   {
@@ -204,6 +212,7 @@ export const ROUTE_META: Record<string, { title: string; group: string }> = {
   "/": { title: "总览", group: "总览" },
   "/tunnels": { title: "隧道", group: "接入" },
   "/webrtc": { title: "WebRTC", group: "接入" },
+  "/domains": { title: "域名管理", group: "接入" },
   "/apps/bugsink": { title: "错误监控", group: "应用" },
   "/apps/skills": { title: "技能库", group: "应用" },
   "/apps/dive": { title: "Dive 远程配置", group: "应用" },

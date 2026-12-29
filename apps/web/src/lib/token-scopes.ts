@@ -28,7 +28,7 @@ type TokenScopeMeta = {
 /**
  * scope 白名单（与后端 `server/internal/httpapi/security.go::tokenScopeOrder` 一一对应）。
  * 顺序＝目录展示顺序：账户 / 审计 / 隧道 / TURN / 令牌。
- * 旧 domains/tunnels 两对 scope 已合并为 tunnels:*（feat-hive-cli-tunnel）。
+ * domains:* 随域名管理（feat-hive-domain-dns）恢复；旧 tunnels 两对已合并为 tunnels:*。
  */
 export const TOKEN_SCOPE_META: readonly TokenScopeMeta[] = [
   { slug: "account:read", group: "account", risk: "read", description: "读取账户资料与身份" },
@@ -62,6 +62,8 @@ export const TOKEN_SCOPE_META: readonly TokenScopeMeta[] = [
   { slug: "sms:read", group: "sms", risk: "read", description: "查看可访问短信分组、模板与发送记录" },
   { slug: "sms:send", group: "sms", risk: "write", description: "通过已审核模板发送短信（按分组授权）" },
   { slug: "sms:write", group: "sms", risk: "write", description: "新建/修改/停用短信模板与签名（分组内）" },
+  { slug: "domains:read", group: "domains", risk: "read", description: "读取域名列表与解析记录" },
+  { slug: "domains:write", group: "domains", risk: "write", description: "管理域名通道与解析记录" },
   { slug: "tunnels:read", group: "tunnels", risk: "read", description: "查看隧道列表与连接配置" },
   {
     slug: "tunnels:write",
@@ -85,6 +87,7 @@ export const TOKEN_SCOPE_GROUP_NAMES: Readonly<Record<string, string>> = {
   tunnels: "隧道",
   turn: "TURN 凭证",
   sms: "短信服务",
+  domains: "域名",
   tokens: "令牌",
 };
 

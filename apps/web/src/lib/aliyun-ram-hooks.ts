@@ -1,7 +1,7 @@
 // FDE2E Hive web —— 阿里云 RAM 账户 TanStack Query hooks
 //
-// 写操作成功后同时失效 ["aliyun-ram"] 与 ["sms"]：短信通道列表内嵌了绑定账户的
-// 名称/掩码/状态，账户改名或停用后通道视图需要跟着刷新。
+// 写操作成功后同时失效 ["aliyun-ram"]、["sms"] 与 ["domains"]：短信/域名通道列表内嵌了
+// 绑定账户的名称/掩码/状态，账户改名或停用后通道视图需要跟着刷新。
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import {
@@ -21,6 +21,7 @@ function useInvalidateAliyunRam() {
   return () => {
     void queryClient.invalidateQueries({ queryKey: aliyunRamQueryKeys.all });
     void queryClient.invalidateQueries({ queryKey: ["sms"] });
+    void queryClient.invalidateQueries({ queryKey: ["domains"] });
   };
 }
 

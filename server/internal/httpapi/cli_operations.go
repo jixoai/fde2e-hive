@@ -340,6 +340,20 @@ var cliOperations = map[string]cliOperation{
 	"aliyun-ram-accounts-delete": {Name: "hive aliyun-ram accounts delete", Audience: cliAudienceAdmin, Destructive: true},
 	"aliyun-ram-accounts-test":   {Name: "hive aliyun-ram accounts test", Audience: cliAudienceAdmin},
 
+	// domains: DNS channel management (AliDNS) + live domain/record operations.
+	"domains-ram-accounts-list":  {Name: "hive domains ram-accounts list", Audience: cliAudienceUser},
+	"domains-channels-list":      {Name: "hive domains channels list", Audience: cliAudienceUser},
+	"domains-channels-get":       {Name: "hive domains channels get", Audience: cliAudienceUser},
+	"domains-channels-create":    {Name: "hive domains channels create", Audience: cliAudienceUser, Destructive: true},
+	"domains-channels-update":    {Name: "hive domains channels update", Audience: cliAudienceUser, Destructive: true},
+	"domains-channels-delete":    {Name: "hive domains channels delete", Audience: cliAudienceUser, Destructive: true},
+	"domains-channels-test":      {Name: "hive domains channels test", Audience: cliAudienceUser},
+	"domains-list":               {Name: "hive domains list", Audience: cliAudienceUser},
+	"domains-records-list":       {Name: "hive domains records list", Audience: cliAudienceUser},
+	"domains-records-create":     {Name: "hive domains records create", Audience: cliAudienceUser, Destructive: true},
+	"domains-records-update":     {Name: "hive domains records update", Audience: cliAudienceUser, Destructive: true},
+	"domains-records-delete":     {Name: "hive domains records delete", Audience: cliAudienceUser, Destructive: true},
+
 	// SMS standard service (groups/channels/signatures/templates/send/messages)
 	"sms-ram-accounts-list": {Name: "hive sms ram-accounts list", Audience: cliAudienceUser},
 	"sms-groups-list":       {Name: "hive sms groups list", Audience: cliAudienceUser},
