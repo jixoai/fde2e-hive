@@ -22,7 +22,11 @@
 
 ### Requirement: 统一登录中心与双入口 Host 分流
 
-`accounts.fde2e.com` SHALL 是统一登录中心与用户端，所有人类账号（internal 与 external）均可在此登录并按 realm/能力使用自助面（我的账号、已授权应用、原控制台非管理面资源）；`hive.fde2e.com` SHALL 是内部管理端，仅 internal admin 可建立管理会话，管理端点（`/api/admin/*`）仅 internal admin 可用。hive MUST 通过 accounts 登录建立会话，MUST NOT 接受密码直输或 external/非 admin 账号；用户端 MUST NOT 暴露管理导航或管理 API。
+`accounts.fde2e.com` SHALL 是统一登录中心与用户端，所有人类账号（internal 与 external）均可
+在此登录并按 realm/能力使用自助面（我的账号、已授权应用、原控制台非管理面资源）；
+`hive.fde2e.com` SHALL 是内部管理端，仅 internal admin 可建立管理会话，管理端点
+（`/api/admin/*`）仅 internal admin 可用。hive MUST 通过 accounts 登录建立会话，MUST NOT
+接受密码直输或 external/非 admin 账号；用户端 MUST NOT 暴露管理导航或管理 API。
 
 #### Scenario: 内部账号在用户端登录
 
@@ -38,6 +42,26 @@
 
 - **WHEN** 普通 internal 员工在 accounts.fde2e.com 访问隧道/域名/WebRTC 等自助页面
 - **THEN** 按既有能力授权可见可操作；访问 hive.fde2e.com 管理端或 `/api/admin/*` 被拒
+
+### Requirement: Hive 登录跳转与 SSO 换取会话
+
+hive.fde2e.com 未登录访问 MUST 302 到 `https://accounts.fde2e.com/?redirectTo=<当前 hive URL
+编码>`；accounts 完成登录后 MUST 按白名单校验 `redirectTo`（仅 hive origin/管理端路径，外部
+地址拒绝回跳），校验通过后 302 回 hive 并携带一次性 code。hive MUST 以
+`POST /api/auth/sso/exchange` 换取 host-only 管理会话；code MUST 单次、短时有效、绑定账号与
+redirect，重放或过期 MUST 拒绝；非 internal 或非 admin 账号不得换得管理会话。
+
+#### Scenario: Hive 登录跳转与一次性 code 换取会话
+
+- **WHEN** 未登录 internal admin 访问 hive.fde2e.com
+- **THEN** 302 到 `accounts.fde2e.com/?redirectTo=...`；accounts 登录成功后按白名单 302 回 hive 并带一次性 code；
+  hive `POST /api/auth/sso/exchange` 换取 host-only 管理会话；重放同一 code 被拒（401/400）；
+  非 internal 或非 admin 账号完成登录也不得换得管理会话
+
+#### Scenario: redirectTo 白名单校验
+
+- **WHEN** 登录链接的 `redirectTo` 指向非 hive 管理端 origin 或外部地址
+- **THEN** accounts 拒绝回跳（不重定向到外部站点），登录仍在 accounts 域内完成
 
 ### Requirement: 跨域会话与凭据隔离
 
