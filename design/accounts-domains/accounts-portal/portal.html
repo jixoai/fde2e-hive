@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Hive Accounts · 统一账号门户（设计原型）</title>
+<title>FDE2E 账号（设计原型）</title>
 <meta name="color-scheme" content="dark light">
 <style id="hive-accounts-tokens">
 /* ==========================================================================
@@ -500,7 +500,6 @@ svg { display: block; }
   background-color: var(--glass-state);
   color: var(--sidebar-accent-foreground);
   box-shadow: inset 0 1px 0 var(--glass-state-rim), inset 0 0 0 1px var(--glass-state-edge);
-  font-weight: 600;
 }
 .nav-item .nav-count { margin-left: auto; font-size: 12px; color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
 .sidebar-foot { margin-top: auto; display: flex; flex-direction: column; gap: 8px; }
@@ -580,7 +579,6 @@ svg { display: block; }
 }
 .page-head { display: flex; align-items: flex-start; gap: 16px; flex-wrap: wrap; }
 .page-head .head-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
-.eyebrow { font-size: 12px; font-weight: 500; line-height: 1.4; letter-spacing: 0.02em; color: var(--muted-foreground); }
 .page-head p { color: var(--muted-foreground); line-height: 1.5; max-width: 72ch; }
 .page-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 
@@ -597,7 +595,6 @@ svg { display: block; }
 .tab[aria-selected="true"] {
   background-color: var(--glass-state);
   color: var(--foreground);
-  font-weight: 600;
   box-shadow: inset 0 1px 0 var(--glass-state-rim), inset 0 0 0 1px var(--glass-state-edge);
 }
 
@@ -913,7 +910,7 @@ svg { display: block; }
 <details class="demo" id="demoBar" open>
   <summary class="demo-summary">
     <i data-icon="sparkles" class="ico"></i>
-    <span class="demo-tag">设计原型 · 演示数据</span>
+    <span class="demo-tag">设计原型（演示数据）</span>
     <span class="demo-current" id="demoCurrent"></span>
     <i data-icon="chevron-down" class="ico demo-caret"></i>
   </summary>
@@ -921,41 +918,42 @@ svg { display: block; }
     <label class="demo-field"><span>页面</span>
       <select class="select" id="ctlPage" aria-label="演示页面">
         <optgroup label="认证页（未登录）">
-          <option value="login">登录 · 通用</option>
-          <option value="login-hive">登录 · 来自 hive 跳转</option>
-          <option value="login-pk-unsupported">登录 · Passkey 不支持</option>
-          <option value="forgot">忘记密码 · 外部客户引导</option>
+          <option value="login">登录</option>
+          <option value="login-hive">登录（Hive 跳转）</option>
+          <option value="login-pk-unsupported">登录（Passkey 不支持）</option>
+          <option value="forgot">找回密码</option>
+          <option value="forgot-admin">找回密码（无工作邮箱）</option>
         </optgroup>
         <optgroup label="注册页">
-          <option value="register-open">注册 · 开放 open</option>
-          <option value="register-invite">注册 · 邀请 invite</option>
-          <option value="register-closed">注册 · 关闭 closed</option>
+          <option value="register-open">注册（开放）</option>
+          <option value="register-invite">注册（邀请）</option>
+          <option value="register-closed">注册（未开放）</option>
         </optgroup>
         <optgroup label="我的账号（已登录）">
-          <option value="account-profile">我的账号 · 资料</option>
-          <option value="account-security">我的账号 · 安全</option>
-          <option value="account-apps">我的账号 · 已授权应用</option>
+          <option value="account-profile">资料</option>
+          <option value="account-security">安全与通行密钥</option>
+          <option value="account-apps">已授权应用</option>
         </optgroup>
         <optgroup label="组织自助">
-          <option value="orgs">组织 · 概览</option>
-          <option value="org-detail">组织 · 详情（成员）</option>
-          <option value="org-invite">组织 · 邀请</option>
-          <option value="org-apps">组织 · 应用授权</option>
+          <option value="orgs">我的组织</option>
+          <option value="org-detail">组织详情（成员）</option>
+          <option value="org-invite">组织邀请</option>
+          <option value="org-apps">组织应用授权</option>
         </optgroup>
         <optgroup label="应用中心">
           <option value="apps">应用中心</option>
-          <option value="app-stopped">应用 · 停止服务页</option>
+          <option value="app-stopped">应用停止服务</option>
         </optgroup>
         <optgroup label="状态样例（五态）">
           <option value="states">五态总览</option>
         </optgroup>
       </select>
     </label>
-    <label class="demo-field"><span>身份（realm）</span>
+    <label class="demo-field"><span>已登录身份（realm）</span>
       <select class="select" id="ctlRealm" aria-label="演示身份 realm">
-        <option value="external">外部客户 · external</option>
-        <option value="internal">内部员工（admin）· internal</option>
-        <option value="internal-user">内部员工（非 admin）· internal</option>
+        <option value="external">外部客户（external）</option>
+        <option value="internal">内部员工（admin，internal）</option>
+        <option value="internal-user">内部员工（非 admin，internal）</option>
       </select>
     </label>
     <label class="demo-field"><span>五态（页面内状态）</span>
@@ -974,6 +972,13 @@ svg { display: block; }
         <option value="light">亮色（日光）</option>
       </select>
     </label>
+    <label class="demo-field"><span>公开注册策略（认证页）</span>
+      <select class="select" id="ctlPolicy" aria-label="演示注册策略">
+        <option value="open">开放（open）</option>
+        <option value="invite">仅邀请（invite）</option>
+        <option value="closed">未开放（closed）</option>
+      </select>
+    </label>
     <label class="demo-field"><span>Passkey 环境</span>
       <select class="select" id="ctlPasskey" aria-label="演示 Passkey 环境">
         <option value="supported">浏览器支持</option>
@@ -982,13 +987,13 @@ svg { display: block; }
     </label>
     <label class="demo-field"><span>应用发布状态（应用中心）</span>
       <select class="select" id="ctlPublish" aria-label="演示应用发布状态">
-        <option value="public_on">public_on 公开</option>
-        <option value="beta-out">beta · 名单外</option>
-        <option value="beta-in">beta · 名单内</option>
-        <option value="public_off">public_off 停止服务</option>
+        <option value="public_on">公开（public_on）</option>
+        <option value="beta-out">尝鲜名单外（beta）</option>
+        <option value="beta-in">尝鲜名单内（beta）</option>
+        <option value="public_off">停止服务（public_off）</option>
       </select>
     </label>
-    <p class="demo-note">本页为设计原型，所有姓名、组织、应用与会话均为演示数据；页面只用于评审信息架构、五态、390/1440 与明暗主题。生产实现使用 shadcn 官方件 + solid-glass 语义令牌。</p>
+    <p class="demo-note">演示数据。生产实现使用 shadcn 官方件与 solid-glass 语义令牌。</p>
   </div>
 </details>
 
@@ -1214,13 +1219,13 @@ const ICON_PATHS = {
   function hydrate() { if (window.__hydrateIcons) window.__hydrateIcons(document.getElementById('appRoot')); }
 
   const PAGE_LABELS = {
-    login: '登录 · 通用', 'login-hive': '登录 · 来自 hive 跳转', 'login-pk-unsupported': '登录 · Passkey 不支持',
-    forgot: '忘记密码', 'register-open': '注册 · 开放 open', 'register-invite': '注册 · 邀请 invite', 'register-closed': '注册 · 关闭 closed',
-    'account-profile': '我的账号 · 资料', 'account-security': '我的账号 · 安全', 'account-apps': '我的账号 · 已授权应用',
-    orgs: '组织 · 概览', 'org-detail': '组织 · 详情（成员）', 'org-invite': '组织 · 邀请', 'org-apps': '组织 · 应用授权',
-    apps: '应用中心', 'app-stopped': '应用 · 停止服务页', states: '五态总览'
+    login: '登录', 'login-hive': '登录（Hive 跳转）', 'login-pk-unsupported': '登录（Passkey 不支持）',
+    forgot: '找回密码', 'forgot-admin': '找回密码（无工作邮箱）', 'register-open': '注册（开放）', 'register-invite': '注册（邀请）', 'register-closed': '注册（未开放）',
+    'account-profile': '资料', 'account-security': '安全', 'account-apps': '已授权应用',
+    orgs: '我的组织', 'org-detail': '组织详情', 'org-invite': '组织邀请', 'org-apps': '组织应用授权',
+    apps: '应用中心', 'app-stopped': '应用停止服务', states: '五态总览'
   };
-  const AUTH_PAGES = { login: 1, 'login-hive': 1, 'login-pk-unsupported': 1, forgot: 1, 'register-open': 1, 'register-invite': 1, 'register-closed': 1 };
+  const AUTH_PAGES = { login: 1, 'login-hive': 1, 'login-pk-unsupported': 1, forgot: 1, 'forgot-admin': 1, 'register-open': 1, 'register-invite': 1, 'register-closed': 1 };
   const ORG_PAGES = { orgs: 1, 'org-detail': 1, 'org-invite': 1, 'org-apps': 1 };
 
   // ---------------------------------------------------------------- 轻量 toast / dialog / menu
@@ -1247,29 +1252,29 @@ const ICON_PATHS = {
     if (d.type === 'delete-passkey') {
       const pk = currentUser().passkeys.find(function (p) { return p.id === d.id; });
       title = '删除通行密钥「' + (pk ? pk.name : '') + '」？';
-      body = '<p>删除后，这台设备或安全密钥将不能再用于登录 accounts.fde2e.com。你的密码仍可正常使用；若这是最后一个通行密钥，建议先添加新的再删除。</p>';
+      body = '<p>删除后此通行密钥不能再用于登录 FDE2E。</p>';
       actions = '<button class="btn btn-outline" data-action="dialog-cancel">取消</button><button class="btn btn-danger" data-action="confirm-delete-passkey" data-id="' + esc(d.id) + '">' + icon('trash') + ' 删除通行密钥</button>';
       danger = true;
     } else if (d.type === 'revoke-grant') {
       title = '撤销「' + esc(d.name) + '」的授权？';
-      body = '<p>将收回该应用的授权范围（<span class="mono">' + esc((d.scope || []).join('、')) + '</span>），其它应用与组织继承的能力不受影响。' + esc(d.name) + ' 上使用此账号的会话将按应用策略失效。</p>';
+      body = '<p>将收回授权范围 <span class="mono">' + esc((d.scope || []).join('、')) + '</span>，' + esc(d.name) + ' 的会话将失效。</p>';
       actions = '<button class="btn btn-outline" data-action="dialog-cancel">取消</button><button class="btn btn-danger" data-action="confirm-revoke-grant" data-key="' + esc(d.key) + '">撤销授权</button>';
       danger = true;
     } else if (d.type === 'remove-member') {
       title = '移除成员「' + esc(d.name) + '」？';
-      body = '<p>移除后立即释放 1 个席位，<span class="mono">' + esc(d.username) + '</span> 将失去组织继承的能力与应用访问权。其个人账号仍可登录，但不再属于该组织。</p>';
+      body = '<p>移除后释放 1 个席位，<span class="mono">' + esc(d.username) + '</span> 不再属于该组织。</p>';
       actions = '<button class="btn btn-outline" data-action="dialog-cancel">取消</button><button class="btn btn-danger" data-action="confirm-remove-member" data-id="' + esc(d.id) + '">移除成员</button>';
       danger = true;
     } else if (d.type === 'change-role') {
       title = '更改「' + esc(d.name) + '」的组织角色';
       body = '<div class="form"><label class="field"><span class="field-label">新角色</span><select class="select" id="roleChangeSelect" aria-label="新角色">' +
         ['member', 'admin'].map(function (r) { return '<option value="' + r + '"' + (r === d.role ? ' selected' : '') + '>' + (r === 'admin' ? '管理员（admin）' : '成员（member）') + '</option>'; }).join('') +
-        '</select><span class="field-desc">组织角色只影响组织内的成员、邀请与席位管理，不会授予 Hive 管理端权限。</span></label></div>';
+        '</select></label></div>';
       actions = '<button class="btn btn-outline" data-action="dialog-cancel">取消</button><button class="btn btn-primary" data-action="confirm-change-role" data-id="' + esc(d.id) + '">保存角色</button>';
     } else if (d.type === 'invite-member') {
       title = '邀请成员加入' + esc(d.orgName);
       body = '<form class="form" id="inviteForm" data-form="invite">' +
-        '<label class="field"><span class="field-label">目标邮箱或用户名</span><input class="input" name="target" type="text" placeholder="name@example.com 或 username" autocomplete="off" required><span class="field-desc">对方将收到组织邀请；若还没有账号，可先注册后再兑换。</span></label>' +
+        '<label class="field"><span class="field-label">邮箱或用户名</span><input class="input" name="target" type="text" placeholder="name@example.com 或 username" autocomplete="off" required></label>' +
         '<label class="field"><span class="field-label">组织角色</span><select class="select" name="role" aria-label="组织角色"><option value="member">成员（member）</option><option value="admin">管理员（admin）</option></select></label>' +
         '<label class="field"><span class="field-label">有效期</span><select class="select" name="expiry" aria-label="有效期"><option value="7">7 天</option><option value="30">30 天</option></select></label>' +
         '<div class="dialog-actions"><button type="button" class="btn btn-outline" data-action="dialog-cancel">取消</button><button type="submit" class="btn btn-primary">发送邀请</button></div></form>';
@@ -1309,11 +1314,11 @@ const ICON_PATHS = {
         (canSeeAdmin() ? '<div class="menu-sep"></div><button class="menu-item" role="menuitem" data-action="admin-link">' + icon('external-link') + '<span>Hive 管理端</span></button>' : '') +
         '<div class="menu-sep"></div><button class="menu-item danger" role="menuitem" data-action="logout">' + icon('log-out') + '<span>退出登录</span></button>';
     } else if (m.type === 'scope') {
-      items = '<div class="menu-label">视图作用域</div>' +
+      items = '<div class="menu-label">视图</div>' +
         '<button class="menu-item" role="menuitem" aria-current="true">' + icon('check') + '<span>我的账号</span></button>' +
         (canSeeAdmin()
-          ? '<button class="menu-item" role="menuitem" data-action="admin-link">' + icon('layout-grid') + '<span>全站 · Hive 管理端</span></button>'
-          : '<div class="menu-label">全站视图仅内部管理员可用</div>');
+          ? '<button class="menu-item" role="menuitem" data-action="admin-link">' + icon('layout-grid') + '<span>Hive 管理端</span></button>'
+          : '');
     } else if (m.type === 'row-member') {
       items = '<button class="menu-item" role="menuitem" data-action="change-role-open" data-id="' + esc(m.id) + '">' + icon('user') + '<span>更改角色</span></button>' +
         '<button class="menu-item danger" role="menuitem" data-action="remove-member-open" data-id="' + esc(m.id) + '">' + icon('trash') + '<span>移除成员</span></button>';
@@ -1334,7 +1339,6 @@ const ICON_PATHS = {
   }
   function initials(name) { return esc(String(name || '?').trim().slice(0, 1)); }
   function stateBlock(opts) {
-    // opts: tone ('' | is-danger | is-warning | is-brand), icon, title, desc, actions, details
     return '<div class="state-block" role="' + (opts.role || 'status') + '">' +
       '<span class="state-icon ' + (opts.tone || '') + '">' + icon(opts.icon || 'info') + '</span>' +
       '<h2>' + esc(opts.title) + '</h2>' +
@@ -1350,12 +1354,6 @@ const ICON_PATHS = {
     }
     return out;
   }
-  function stateIcon(kind) {
-    if (kind === 'danger') return 'is-danger';
-    if (kind === 'warning') return 'is-warning';
-    if (kind === 'brand') return 'is-brand';
-    return '';
-  }
 
   function alertBox(kind, iconName, title, body) {
     const cls = kind ? ' alert-' + kind : '';
@@ -1365,19 +1363,18 @@ const ICON_PATHS = {
   }
 
   // ---------------------------------------------------------------- 壳层
-  function renderAuthShell(inner, pageDesc) {
+  function renderAuthShell(inner) {
     const themeIcon = state.theme === 'dark' ? 'sun' : 'moon';
     return '<div class="auth-shell">' +
       '<header class="auth-top">' +
         '<span class="brand-mark" aria-hidden="true">' + icon('shapes') + '</span>' +
-        '<span class="brand-name">Hive 账号</span>' +
+        '<span class="brand-name">FDE2E</span>' +
         '<span class="spacer"></span>' +
         '<button class="icon-btn" type="button" data-action="toggle-theme" aria-label="' + (state.theme === 'dark' ? '切换到亮色主题' : '切换到暗色主题') + '" title="切换主题">' + icon(themeIcon) + '</button>' +
       '</header>' +
       '<main class="auth-main" id="main" tabindex="-1">' +
         '<div class="auth-wrap">' + inner + '</div>' +
       '</main>' +
-      '<footer class="auth-footer">统一登录中心 accounts.fde2e.com · 内部员工与外部客户在此登录</footer>' +
     '</div>';
   }
 
@@ -1388,22 +1385,11 @@ const ICON_PATHS = {
       const cur = (page === pageId || (pageId === 'orgs' && ORG_PAGES[page])) ? ' aria-current="page"' : '';
       return '<button type="button" class="nav-item" data-action="go" data-page="' + pageId + '"' + cur + '>' + icon(iconName) + '<span>' + esc(label) + '</span>' + (extra || '') + '</button>';
     }
-    let ctxTitle = '', ctxDesc = '';
-    if (state.realm === 'external') {
-      ctxTitle = '外部客户账号';
-      ctxDesc = '企业能力随组织继承；不提供 @fde2e.com 工作邮箱。';
-    } else if (canSeeAdmin()) {
-      ctxTitle = '内部员工 · 管理员';
-      ctxDesc = '可在 Hive 管理端管理员工、客户、组织与应用。';
-    } else {
-      ctxTitle = '内部员工账号';
-      ctxDesc = '自助面包含工作邮箱与已授权应用；管理端仅管理员可进。';
-    }
     const orgCount = user.orgs ? user.orgs.length : 0;
     return '<aside class="sidebar" aria-label="主导航">' +
       '<div class="sidebar-head">' +
         '<span class="brand-mark" aria-hidden="true">' + icon('shapes') + '</span>' +
-        '<div><span class="brand-name">Hive 账号</span><span class="sub">accounts.fde2e.com</span></div>' +
+        '<div><span class="brand-name">FDE2E</span><span class="sub">accounts.fde2e.com</span></div>' +
       '</div>' +
       '<nav class="nav-group" aria-label="我的账号">' +
         '<div class="nav-label">我的账号</div>' +
@@ -1422,7 +1408,6 @@ const ICON_PATHS = {
         nav('apps', '应用中心', 'layers') +
       '</nav>' +
       '<div class="sidebar-foot">' +
-        '<div class="sidebar-context"><span class="title">' + esc(ctxTitle) + '</span><span class="desc">' + esc(ctxDesc) + '</span></div>' +
         (canSeeAdmin() ? '<a class="admin-link" href="#" data-action="admin-link">' + icon('external-link') + '<span>Hive 管理端</span></a>' : '') +
       '</div>' +
     '</aside>';
@@ -1458,7 +1443,6 @@ const ICON_PATHS = {
   }
 
   function renderAppShell(inner) {
-    const page = state.page;
     return '<div class="app-shell' + (state.navOpen ? ' nav-open' : '') + '">' +
       '<button class="nav-scrim" type="button" data-action="close-nav" aria-label="关闭导航菜单" tabindex="' + (state.navOpen ? '0' : '-1') + '"></button>' +
       sidebarHTML() +
@@ -1466,7 +1450,17 @@ const ICON_PATHS = {
     '</div>';
   }
 
-  // ---------------------------------------------------------------- 认证页
+  // ---------------------------------------------------------------- 认证页（不区分 realm）
+  function registerEntryHTML() {
+    if (state.registerPolicy === 'open') {
+      return '<p class="auth-foot">还没有账号？<button type="button" class="link-btn" data-action="go" data-page="register-open">创建账号</button></p>';
+    }
+    if (state.registerPolicy === 'invite') {
+      return '<p class="auth-foot">当前仅支持邀请注册。<button type="button" class="link-btn" data-action="go" data-page="register-invite">使用邀请码注册</button></p>';
+    }
+    return '<p class="auth-foot">当前未开放注册，请联系管理员开通账号。</p>';
+  }
+
   function loginCard(page) {
     const hive = page === 'login-hive';
     const pkUnsupported = page === 'login-pk-unsupported' || state.passkey === 'unsupported';
@@ -1475,31 +1469,27 @@ const ICON_PATHS = {
     const disabled = state.uiState === 'forbidden';
     let inner = '';
     inner += '<div class="auth-head">' +
-      '<div class="eyebrow">统一登录中心</div>' +
-      '<h1>' + (hive ? '登录并继续前往 Hive 管理端' : '登录到 Hive 账号') + '</h1>' +
-      '<p>' + (hive ? '请使用 internal 管理员账号登录；登录完成后将按白名单校验并返回 hive.fde2e.com。' : '使用你的 Hive 账号登录，再继续前往已授权的应用。') + '</p>' +
+      '<h1 id="loginTitle">登录 FDE2E</h1>' +
+      (hive ? '<p class="auth-context">登录后返回 hive.fde2e.com</p>' : '') +
       '</div>';
 
-    if (hive) {
-      inner += alertBox('info', 'shield-check', '来自 hive.fde2e.com 的登录请求', '仅 internal admin 账号可换取 Hive 管理会话；其他账号登录后不会获得管理端权限，登录仍在 accounts 域内完成。');
-    }
     if (state.authBanner === 'hive-denied') {
-      inner += alertBox('warning', 'triangle-alert', '当前账号不是内部管理员', '登录成功，但无法进入 Hive 管理端。你可以在用户端继续使用账号与已授权应用。');
+      inner += alertBox('warning', 'triangle-alert', '当前账号不能进入 Hive 管理端', '你仍可使用 FDE2E 账号及其应用。');
     }
     if (state.authBanner === 'reset-ok') {
-      inner += alertBox('success', 'circle-check', '密码已重置', '请使用新密码重新登录。旧会话与 API 令牌已失效。');
+      inner += alertBox('success', 'circle-check', '密码已重置', '请使用新密码登录。');
     }
     if (state.authBanner === 'banned') {
-      inner += alertBox('danger', 'ban', '账号已被封禁，无法登录', '该账号在 accounts 域与已授权应用中的会话已失效。如有疑问请联系管理员。');
+      inner += alertBox('danger', 'ban', '账号已被封禁', '该账号的会话已失效。如有疑问请联系管理员。');
     }
     if (state.authBanner === 'onetime') {
-      inner += alertBox('info', 'key-round', '初始密码需先修改', '使用管理员发放的一次性初始密码登录后，系统会要求你立即设置新密码。');
+      inner += alertBox('info', 'key-round', '请先修改初始密码', '使用管理员发放的初始密码登录后，系统会要求你设置新密码。');
     }
     if (error) {
-      inner += alertBox('danger', 'alert-circle', '用户名或密码不正确', '请检查后重试；连续失败多次会暂时锁定登录，可稍后再试。');
+      inner += alertBox('danger', 'alert-circle', '用户名或密码不正确', '请检查后重试；连续失败多次会暂时锁定登录。');
     }
     if (disabled) {
-      inner += alertBox('warning', 'lock', '账号暂时无法登录', '账号处于封禁或受限状态。请联系管理员确认账号状态后再试。');
+      inner += alertBox('warning', 'lock', '账号暂时无法登录', '请联系管理员确认账号状态。');
     }
 
     inner += '<form class="form" id="loginForm" data-form="login" novalidate>' +
@@ -1508,7 +1498,7 @@ const ICON_PATHS = {
       '<div class="field"><div class="row" style="justify-content:space-between;flex-wrap:nowrap">' +
         '<label class="field-label" for="loginPassword">密码</label>' +
         '<button type="button" class="link-btn" data-action="go" data-page="forgot">忘记密码？</button></div>' +
-        '<input class="input" id="loginPassword" name="password" type="password" autocomplete="current-password" placeholder="输入密码" aria-label="密码" required' + (loading || disabled ? ' disabled' : '') + '></div>' +
+        '<input class="input" id="loginPassword" name="password" type="password" autocomplete="current-password" placeholder="输入密码" required' + (loading || disabled ? ' disabled' : '') + '></div>' +
       '<button class="btn btn-primary btn-block" type="submit"' + (loading || disabled ? ' disabled' : '') + '>' +
         (loading ? '<span class="spinner" aria-hidden="true"></span>正在登录…' : '登录') + '</button>' +
       '</form>';
@@ -1519,66 +1509,54 @@ const ICON_PATHS = {
       '<button type="button" class="btn btn-outline btn-block" data-action="passkey-login"' + (pkUnsupported || loading || disabled ? ' disabled aria-disabled="true" aria-describedby="pkLoginReason"' : '') + '>' +
         icon('key-round') + '使用通行密钥（Passkey）登录</button>' +
       (pkUnsupported
-        ? '<p class="field-desc" id="pkLoginReason" role="note">当前浏览器不支持通行密钥（WebAuthn），无法使用 Passkey 登录；请使用用户名和密码登录，或更换浏览器/设备。</p>'
-        : '<p class="field-desc">Passkey 在 accounts 域验证；若来自 Hive 登录跳转，验证通过后同样会按白名单回跳。</p>') +
+        ? '<p class="field-desc" id="pkLoginReason" role="note">当前浏览器不支持通行密钥（WebAuthn），请使用用户名和密码登录。</p>'
+        : '') +
       '</div>';
 
-    // 注册入口按注册策略呈现（策略由演示栏中的注册页选择同步）
-    if (state.realm === 'external') {
-      if (state.registerPolicy === 'open') {
-        inner += '<p class="auth-foot">还没有账号？<button type="button" class="link-btn" data-action="go" data-page="register-open">创建外部客户账号</button></p>';
-      } else if (state.registerPolicy === 'invite') {
-        inner += '<p class="auth-foot">当前仅支持邀请注册。<button type="button" class="link-btn" data-action="go" data-page="register-invite">使用邀请码注册</button></p>';
-      } else {
-        inner += '<p class="auth-foot">当前未开放外部客户注册，请联系管理员开通账号。</p>';
-      }
-    } else {
-      inner += '<p class="auth-foot">内部员工账号仅由管理员代开或内部邀请，公网不提供自助注册。</p>';
-    }
+    inner += registerEntryHTML();
 
-    return '<section class="card auth-card" aria-labelledby="loginTitle">' +
-      inner.replace('<h1>', '<h1 id="loginTitle">') + '</section>';
+    return '<section class="card auth-card" aria-labelledby="loginTitle">' + inner + '</section>';
   }
 
   function renderForgot() {
-    const external = state.realm === 'external';
     const step = state.forgotStep || 1;
     const loading = state.uiState === 'loading';
-    let inner = '<div class="auth-head">' +
-      '<div class="eyebrow">统一登录中心</div>' +
-      '<h1 id="forgotTitle">找回密码</h1>' +
-      '<p>内部员工可用已绑定的工作邮箱接收验证码；外部客户请联系所属组织的管理员重置密码。</p>' +
-      '</div>';
+    const sent = state.authBanner === 'forgot-sent';
 
-    if (state.authBanner === 'forgot-sent') {
-      inner += alertBox('success', 'circle-check', '如果该邮箱已绑定账号，验证码已发送', '为保护账号，我们不会透露邮箱是否已注册。验证码 10 分钟内有效。');
+    if (step === 3) {
+      // 无工作邮箱（外部客户/组织成员）走管理员重置
+      let inner = '<div class="auth-head"><h1 id="forgotTitle">找回密码</h1></div>' +
+        alertBox('warning', 'building-2', '没有工作邮箱时联系管理员重置', '管理员重置后会告知你新的初始密码。') +
+        '<ol class="steps">' +
+        '<li>联系组织所有者或管理员，说明需要重置密码。</li>' +
+        '<li>管理员设置新的初始密码。</li>' +
+        '<li>用新密码登录后按提示设置自己的密码。</li>' +
+        '</ol>' +
+        '<div class="inline-actions"><button type="button" class="btn btn-primary" data-action="go" data-page="login">返回登录</button></div>' +
+        '<p class="auth-foot"><button type="button" class="link-btn" data-action="forgot-back">使用工作邮箱找回</button></p>';
+      return '<section class="card auth-card" role="region" aria-labelledby="forgotTitle">' + inner + '</section>';
     }
-    if (external) {
-      inner += alertBox('warning', 'building-2', '外部客户账号没有工作邮箱', 'Hive 不会为外部客户创建 @fde2e.com 工作邮箱，因此不能通过邮箱验证码自助找回。请按下面的步骤联系管理员重置。');
-      inner += '<ol class="steps">' +
-        '<li><strong>联系管理员</strong>：你的组织所有者（owner）或管理员（admin），或为你开通账号的 Hive 管理员。</li>' +
-        '<li><strong>管理员重置</strong>：管理员在 Hive 管理端重置你的初始密码，并线下或通过约定渠道告知你。</li>' +
-        '<li><strong>重新登录</strong>：使用新密码登录后，系统会要求你立即修改密码。</li>' +
-        '</ol>';
-      inner += '<div class="inline-actions">' +
-        '<button type="button" class="btn btn-primary" data-action="go" data-page="login">返回登录</button>' +
-        '</div>';
-      inner += '<p class="auth-foot">真实邮箱或短信找回将由独立的账号能力承接；当前版本外部客户仅支持管理员重置。</p>';
-    } else if (step === 1) {
+
+    let inner = '<div class="auth-head"><h1 id="forgotTitle">找回密码</h1></div>';
+
+    if (sent) {
+      inner += alertBox('success', 'circle-check', '如果该邮箱已绑定账号，验证码已发送', '验证码 10 分钟内有效。');
+    }
+
+    if (step === 1) {
       inner += '<form class="form" id="forgotForm" data-form="forgot-step1" novalidate>' +
         '<label class="field"><span class="field-label">工作邮箱</span>' +
-          '<input class="input" name="email" type="email" autocomplete="email" placeholder="name@fde2e.com" aria-label="工作邮箱" required' + (loading ? ' disabled' : '') + '>' +
-          '<span class="field-desc">内部员工绑定的 @fde2e.com 工作邮箱。外部客户不使用此通道。</span></label>' +
+          '<input class="input" name="email" type="email" autocomplete="email" placeholder="name@fde2e.com" aria-label="工作邮箱" required' + (loading ? ' disabled' : '') + '></label>' +
         '<button class="btn btn-primary btn-block" type="submit"' + (loading ? ' disabled' : '') + '>' + (loading ? '<span class="spinner" aria-hidden="true"></span>正在发送…' : '发送验证码') + '</button>' +
         '</form>' +
+        '<p class="auth-foot"><button type="button" class="link-btn" data-action="forgot-admin">没有工作邮箱？联系管理员重置</button></p>' +
         '<p class="auth-foot"><button type="button" class="link-btn" data-action="go" data-page="login">返回登录</button></p>';
     } else {
       inner += '<form class="form" id="forgotResetForm" data-form="forgot-step2" novalidate>' +
         '<label class="field"><span class="field-label">验证码</span>' +
           '<input class="input" name="code" type="text" inputmode="numeric" maxlength="6" autocomplete="one-time-code" placeholder="6 位数字验证码" aria-label="验证码" required' + (loading ? ' disabled' : '') + '></label>' +
         '<label class="field"><span class="field-label">新密码</span>' +
-          '<input class="input" name="password" type="password" autocomplete="new-password" placeholder="10–128 位新密码" aria-label="新密码" required' + (loading ? ' disabled' : '') + '>' +
-          '<span class="field-desc">10–128 位，需两次输入一致。</span></label>' +
+          '<input class="input" name="password" type="password" autocomplete="new-password" placeholder="10–128 位新密码" aria-label="新密码" required' + (loading ? ' disabled' : '') + '></label>' +
         '<label class="field"><span class="field-label">确认新密码</span>' +
           '<input class="input" name="confirm" type="password" autocomplete="new-password" placeholder="再次输入新密码" aria-label="确认新密码" required' + (loading ? ' disabled' : '') + '></label>' +
         '<div class="field-error" role="alert" id="forgotResetError" hidden></div>' +
@@ -1595,74 +1573,51 @@ const ICON_PATHS = {
     const loading = state.uiState === 'loading';
     const error = state.uiState === 'error';
     const success = state.uiState === 'success';
-    const external = state.realm === 'external';
-
-    if (!external) {
-      return '<section class="card auth-card" role="region" aria-labelledby="regTitle">' +
-        '<div class="auth-head"><div class="eyebrow">统一登录中心</div><h1 id="regTitle">内部员工邀请注册</h1><p>内部员工账号仅由管理员代开或内部邀请核销，公网不提供自助注册。</p></div>' +
-        stateBlock({
-          icon: 'lock', tone: 'is-brand', title: '公网注册不适用于内部员工',
-          desc: '请使用管理员发放的账号或内部邀请链接。已有账号可直接登录。',
-          actions: '<button type="button" class="btn btn-primary" data-action="go" data-page="login">返回登录</button>'
-        }) +
-        '</section>';
-    }
 
     if (policy === 'closed') {
       return '<section class="card auth-card" role="region" aria-labelledby="regTitle">' +
-        '<div class="auth-head"><div class="eyebrow">统一登录中心</div><h1 id="regTitle">当前未开放注册</h1><p>外部客户注册策略为 closed：新账号需由管理员开通或通过有效邀请注册。</p></div>' +
+        '<div class="auth-head"><h1 id="regTitle">注册未开放</h1></div>' +
         stateBlock({
-          icon: 'lock', tone: 'is-brand', title: '外部客户注册已关闭',
-          desc: '已有账号可直接登录。新账号请联系管理员开通；若你收到组织或内部邀请，请在策略恢复为 invite 后使用邀请码注册。',
+          icon: 'lock', tone: 'is-brand', title: '当前未开放自助注册',
+          desc: '请联系管理员开通账号，或使用有效的邀请码。',
           actions: '<button type="button" class="btn btn-primary" data-action="go" data-page="login">返回登录</button>'
         }) +
         '</section>';
     }
 
     if (success) {
-      const u = currentUser();
       return '<section class="card auth-card" role="region" aria-labelledby="regTitle">' +
-        '<div class="auth-head"><div class="eyebrow">统一登录中心</div><h1 id="regTitle">账号已创建</h1><p>你已登录为 ' + esc(u.username) + '，并自动套用「客户默认」权限模板。</p></div>' +
+        '<div class="auth-head"><h1 id="regTitle">账号已创建</h1></div>' +
         stateBlock({
-          icon: 'circle-check', tone: 'is-brand', title: '欢迎使用 Hive 账号',
-          desc: '默认能力将随授权出现在「已授权应用」；你可以随时查看、申请或撤销授权。',
-          actions: '<button type="button" class="btn btn-primary" data-action="go" data-page="account-profile">进入我的账号</button><button type="button" class="btn btn-outline" data-action="go" data-page="account-apps">查看已授权应用</button>'
+          icon: 'circle-check', tone: 'is-brand', title: '已登录为 linxiao',
+          desc: '已套用客户默认权限模板。',
+          actions: '<button type="button" class="btn btn-primary" data-action="go" data-page="account-profile">进入我的账号</button>'
         }) +
         '</section>';
     }
 
     let inner = '<div class="auth-head">' +
-      '<div class="eyebrow">统一登录中心</div>' +
-      '<h1 id="regTitle">' + (policy === 'open' ? '创建外部客户账号' : '使用邀请码注册') + '</h1>' +
-      '<p>' + (policy === 'open' ? '注册后立即登录外部客户账号，不自动开通工作邮箱。' : '邀请决定账号的 realm、所属组织与权限模板。') + '</p>' +
+      '<h1 id="regTitle">' + (policy === 'open' ? '创建账号' : '使用邀请码注册') + '</h1>' +
       '</div>';
 
-    if (policy === 'open') {
-      inner += alertBox('info', 'sparkles', '将套用「客户默认」权限模板', '默认能力：Chat 等客户可用应用；不包含 @fde2e.com 工作邮箱，也不包含任何 Hive 管理端权限。');
-    } else {
-      inner += alertBox('info', 'clipboard', '邀请说明', '内部邀请会创建 internal 员工账号；组织邀请会创建 external 客户账号并加入对应组织。邀请码不可复用与过期后不可用。');
-    }
-
     if (error) {
-      inner += alertBox('danger', 'alert-circle', policy === 'invite' ? '邀请码不可用' : '暂时无法完成注册', policy === 'invite' ? '请确认邀请码是否正确，或联系邀请人重新发送。' : '注册服务暂时不可用，请稍后重试。');
+      inner += alertBox('danger', 'alert-circle', policy === 'invite' ? '邀请码不可用' : '注册暂时不可用', policy === 'invite' ? '请确认邀请码或联系邀请人重新发送。' : '请稍后重试。');
     }
 
     inner += '<form class="form" id="registerForm" data-form="register" data-policy="' + policy + '" novalidate>';
     if (policy === 'invite') {
       inner += '<label class="field"><span class="field-label">邀请码</span>' +
-        '<input class="input" name="inviteCode" type="text" autocomplete="off" placeholder="输入邀请码或邀请链接中的 code" aria-label="邀请码" required' + (loading ? ' disabled' : '') + '>' +
-        '<span class="field-desc">邀请码单次使用；并发提交也只有一次成功。</span></label>';
+        '<input class="input" name="inviteCode" type="text" autocomplete="off" placeholder="输入邀请码" aria-label="邀请码" required' + (loading ? ' disabled' : '') + '></label>';
     }
     inner += '<label class="field"><span class="field-label">用户名</span>' +
-      '<input class="input" name="username" type="text" autocomplete="username" placeholder="字母、数字或下划线，创建后不可修改" aria-label="用户名" required' + (loading ? ' disabled' : '') + '></label>' +
+      '<input class="input" name="username" type="text" autocomplete="username" placeholder="字母、数字或下划线" aria-label="用户名" required' + (loading ? ' disabled' : '') + '></label>' +
       '<label class="field"><span class="field-label">密码</span>' +
-      '<input class="input" name="password" type="password" autocomplete="new-password" placeholder="10–128 位密码" aria-label="密码" required' + (loading ? ' disabled' : '') + '>' +
-      '<span class="field-desc">10–128 位；建议使用密码管理器生成并保存。</span></label>' +
+      '<input class="input" name="password" type="password" autocomplete="new-password" placeholder="10–128 位密码" aria-label="密码" required' + (loading ? ' disabled' : '') + '></label>' +
       '<label class="field"><span class="field-label">确认密码</span>' +
       '<input class="input" name="confirm" type="password" autocomplete="new-password" placeholder="再次输入密码" aria-label="确认密码" required' + (loading ? ' disabled' : '') + '></label>' +
       '<div class="field-error" role="alert" id="registerError" hidden></div>';
     if (policy === 'open') {
-      inner += '<label class="check-label"><input type="checkbox" class="checkbox" name="terms" required><span>我已阅读并同意服务条款与隐私说明</span></label>';
+      inner += '<label class="check-label"><input type="checkbox" class="checkbox" name="terms" required><span>同意服务条款与隐私说明</span></label>';
     }
     inner += '<button class="btn btn-primary btn-block" type="submit"' + (loading ? ' disabled' : '') + '>' +
       (loading ? '<span class="spinner" aria-hidden="true"></span>正在创建账号…' : (policy === 'invite' ? '兑换邀请并注册' : '创建账号')) + '</button>' +
@@ -1673,93 +1628,84 @@ const ICON_PATHS = {
   }
 
   // ---------------------------------------------------------------- 我的账号
-  function pageHead(eyebrow, title, desc, actions) {
-    return '<div class="page-head"><div class="head-text">' +
-      '<div class="eyebrow">' + esc(eyebrow) + '</div>' +
-      '<h1>' + esc(title) + '</h1>' +
-      (desc ? '<p>' + desc + '</p>' : '') +
-      '</div>' + (actions ? '<div class="page-actions">' + actions + '</div>' : '') + '</div>';
+  function pageHead(title, actions) {
+    return '<div class="page-head"><div class="head-text"><h1>' + esc(title) + '</h1></div>' +
+      (actions ? '<div class="page-actions">' + actions + '</div>' : '') + '</div>';
   }
 
   function accountProfileHTML() {
     const user = currentUser();
     const loading = state.uiState === 'loading';
     const error = state.uiState === 'error';
-    const focusOrg = state.realm === 'internal' && canSeeAdmin() ? '<span class="badge badge-brand">管理员</span>' : '';
-    const realmLabel = user.realm === 'internal' ? '内部员工' : '外部客户';
-    const actorLabel = '人类账号（human）';
 
-    let head = pageHead('我的账号', '账号资料', '查看与维护你的账号信息；外部客户不提供工作邮箱模块。',
+    let head = pageHead('资料',
       '<button type="button" class="btn btn-outline" data-action="go" data-page="account-security">' + icon('shield-check') + '安全与通行密钥</button>');
 
     let body = '';
     if (error) {
       body = '<div class="card">' + stateBlock({
-        icon: 'alert-circle', tone: 'is-danger', title: '账号资料加载失败',
-        desc: '服务暂时不可用，你的账号与数据没有丢失。可以就地重试。',
+        icon: 'alert-circle', tone: 'is-danger', title: '资料加载失败',
+        desc: '服务暂时不可用，账号与数据没有丢失。',
         actions: '<button type="button" class="btn btn-primary" data-action="retry">' + icon('refresh') + '重试</button>',
-        details: 'E_UPSTREAM_TIMEOUT · req_a1c9f2 · /api/me/profile'
+        details: 'E_UPSTREAM_TIMEOUT / req_a1c9f2 / /api/me/profile'
       }) + '</div>';
     } else if (loading) {
-      body = '<div class="card card-pad" role="status" aria-label="正在加载账号资料"><div class="profile-head" style="margin-bottom:16px"><span class="sk sk-circle" style="width:44px;height:44px"></span><div class="sk-body"><span class="sk sk-title"></span><span class="sk sk-line w-30"></span></div></div>' +
+      body = '<div class="card card-pad" role="status" aria-label="正在加载资料"><div class="profile-head" style="margin-bottom:16px"><span class="sk sk-circle" style="width:44px;height:44px"></span><div class="sk-body"><span class="sk sk-title"></span><span class="sk sk-line w-30"></span></div></div>' +
         '<div class="sk-body"><span class="sk sk-line"></span><span class="sk sk-line w-60"></span><span class="sk sk-line"></span></div></div>';
     } else {
       let profileHead = '<div class="profile-head">' +
         '<span class="avatar avatar-lg" aria-hidden="true">' + initials(user.name) + '</span>' +
-        '<div class="who"><span class="name">' + esc(user.name) + ' ' + focusOrg + '</span>' +
-        '<span class="meta"><span class="mono">' + esc(user.username) + '</span> · ' + esc(realmLabel) + ' · ' + actorLabel + ' · 状态正常</span></div>' +
+        '<div class="who"><span class="name">' + esc(user.name) + '</span>' +
+        '<span class="meta"><span class="mono">' + esc(user.username) + '</span></span></div>' +
         '</div>';
 
       let identities = '<dl class="def-list">' +
-        '<dt>账号 realm</dt><dd>' + (user.realm === 'internal' ? '内部员工（internal）' : '外部客户（external）') + '</dd>' +
-        '<dt>主体类型</dt><dd>' + actorLabel + (user.role === 'admin' ? ' · 角色：管理员（admin）' : ' · 角色：普通用户') + '</dd>' +
+        '<dt>账号类型</dt><dd>' + (user.realm === 'internal' ? '内部员工（internal）' : '外部客户（external）') + '</dd>' +
+        '<dt>主体类型</dt><dd>人类账号（human）' + (user.role === 'admin' ? '；角色：管理员（admin）' : '；角色：普通用户') + '</dd>' +
         '<dt>用户名</dt><dd class="mono">' + esc(user.username) + '</dd>' +
-        '<dt>社会身份姓名<span class="muted">（可选）</span></dt><dd>' + esc(user.contactName || '未填写') + '</dd>' +
-        '<dt>联系邮箱<span class="muted">（可选）</span></dt><dd>' + (user.contactEmail ? esc(user.contactEmail) : '未填写') + '</dd>' +
-        '<dt>联系电话<span class="muted">（可选）</span></dt><dd>' + esc(user.contactPhone || '未填写') + '</dd>' +
         '</dl>';
-      // 编辑联系信息（内联表单）
+
       let editForm = '<form class="form" id="profileForm" data-form="profile" novalidate>' +
         '<div class="grid-2">' +
-        '<label class="field"><span class="field-label">社会身份姓名<span class="optional">可选</span></span><input class="input" name="contactName" type="text" value="' + esc(user.contactName || '') + '" placeholder="用于内部记录，不强制校验" autocomplete="name"></label>' +
-        '<label class="field"><span class="field-label">联系邮箱<span class="optional">可选</span></span><input class="input" name="contactEmail" type="email" value="' + esc(user.contactEmail || '') + '" placeholder="仅作记录，不用于登录或找回" autocomplete="email"></label>' +
+        '<label class="field"><span class="field-label">社会身份姓名（可选）</span><input class="input" name="contactName" type="text" value="' + esc(user.contactName || '') + '" placeholder="社会身份姓名" autocomplete="name"></label>' +
+        '<label class="field"><span class="field-label">联系邮箱（可选）</span><input class="input" name="contactEmail" type="email" value="' + esc(user.contactEmail || '') + '" placeholder="联系邮箱" autocomplete="email"></label>' +
         '</div>' +
-        '<label class="field"><span class="field-label">联系电话<span class="optional">可选</span></span><input class="input" name="contactPhone" type="tel" value="' + esc(user.contactPhone || '') + '" placeholder="仅作记录，不用于登录或找回" autocomplete="tel"></label>' +
-        '<div class="inline-actions"><button type="submit" class="btn btn-primary">保存资料</button><span class="field-desc">联系方式仅用于管理者联系，不作为登录或找回凭据。</span></div>' +
+        '<label class="field"><span class="field-label">联系电话（可选）</span><input class="input" name="contactPhone" type="tel" value="' + esc(user.contactPhone || '') + '" placeholder="联系电话" autocomplete="tel"></label>' +
+        '<div class="inline-actions"><button type="submit" class="btn btn-primary">保存资料</button></div>' +
         '</form>';
 
       const workMail = hasMail()
-        ? '<div class="card"><div class="card-head"><div class="card-titles"><h2>工作邮箱</h2><p>internal 员工专属；地址由账号自动开通，密码为独立随机应用密码。</p></div>' + badge('已开通', 'success') + '</div>' +
-          '<div class="card-body"><div class="row" style="justify-content:space-between;flex-wrap:nowrap"><div><div class="list-title">' + esc(user.workEmail) + '</div><div class="list-meta">IMAP / SMTP 与 Webmail 使用同一地址；初始密码只展示一次。</div></div>' +
-          '<button type="button" class="btn btn-outline" data-action="toast-mail">' + icon('mail') + '打开 Webmail</button></div></div></div>'
+        ? '<section class="card" aria-labelledby="mailTitle"><div class="card-head"><div class="card-titles"><h2 id="mailTitle">工作邮箱</h2></div>' +
+          '<div class="card-action"><button type="button" class="btn btn-outline btn-sm" data-action="toast-mail">' + icon('mail') + '打开 Webmail</button></div></div>' +
+          '<div class="card-body"><div class="list-title">' + esc(user.workEmail) + '</div></div></section>'
         : (state.realm === 'external'
-          ? '<div class="card"><div class="card-head"><div class="card-titles"><h2>工作邮箱</h2><p>外部客户账号不自动创建 @fde2e.com 工作邮箱，也不提供工作邮箱模块。</p></div></div>' +
-            '<div class="card-body"><p class="list-meta">如果你需要接收通知，请使用上方可选的联系邮箱；它只用于联系记录，不用于登录。</p></div></div>'
-          : '<div class="card"><div class="card-head"><div class="card-titles"><h2>工作邮箱</h2><p>缺少 <span class="mono">mail.basic</span> 能力，工作邮箱尚未开通。</p></div></div>' +
-            '<div class="card-body"><div class="inline-gate">' + icon('lock') + '<div><span class="gate-title">工作邮箱未开通</span><br>管理员分配 <span class="mono">mail.basic</span> 后会自动出现，无需手动申请入口。</div></div>' +
-            '<div><button type="button" class="btn btn-outline" data-action="retry">' + icon('refresh') + '重新检查</button></div></div></div>');
+          ? '<section class="card" aria-labelledby="mailTitle"><div class="card-head"><div class="card-titles"><h2 id="mailTitle">工作邮箱</h2></div></div>' +
+            '<div class="card-body"><p class="list-meta">外部客户账号没有 @fde2e.com 工作邮箱。</p></div></section>'
+          : '<section class="card" aria-labelledby="mailTitle"><div class="card-head"><div class="card-titles"><h2 id="mailTitle">工作邮箱</h2></div></div>' +
+            '<div class="card-body"><div class="inline-gate">' + icon('lock') + '<div><span class="gate-title">工作邮箱未开通</span><br>需要管理员分配 <span class="mono">mail.basic</span> 能力。</div></div>' +
+            '<div><button type="button" class="btn btn-outline" data-action="retry">' + icon('refresh') + '重新检查</button></div></div></section>');
 
       body = '<div class="card card-pad">' + profileHead + '</div>' +
         '<div class="grid-2">' +
-        '<div class="card"><div class="card-head"><div class="card-titles"><h2>身份与归属</h2><p>realm 是能力与入口的硬边界；外部客户不获得管理端权限。</p></div></div><div class="card-body">' + identities + '</div></div>' +
+        '<div class="card"><div class="card-head"><div class="card-titles"><h2>身份与归属</h2></div></div><div class="card-body">' + identities + '</div></div>' +
         '<div class="stack">' + workMail +
           (state.realm === 'external' && user.orgs.length
-            ? '<div class="card"><div class="card-head"><div class="card-titles"><h2>所属组织</h2><p>组织能力会随成员身份继承；个人账号本身不计席位。</p></div>' + badge('外部企业', 'info') + '</div><div class="card-body">' +
+            ? '<section class="card" aria-labelledby="orgsTitle"><div class="card-head"><div class="card-titles"><h2 id="orgsTitle">所属组织</h2></div></div><div class="card-body">' +
               user.orgs.map(function (o) {
-                return '<div class="row" style="justify-content:space-between;flex-wrap:nowrap"><div><div class="list-title">' + esc(o.name) + '</div><div class="list-meta">角色：' + esc(o.role) + ' · 席位 ' + o.seatsUsed + ' / ' + o.seatLimit + '</div></div>' +
+                return '<div class="row" style="justify-content:space-between;flex-wrap:nowrap"><div><div class="list-title">' + esc(o.name) + '</div><div class="list-meta">角色：' + esc(o.role) + '，席位 ' + o.seatsUsed + ' / ' + o.seatLimit + '</div></div>' +
                   (o.id === 'org-ys' ? '<button type="button" class="btn btn-outline btn-sm" data-action="go" data-page="org-detail">管理组织</button>' : '') + '</div>';
               }).join('') +
-              '</div></div>'
+              '</div></section>'
             : '') +
         '</div></div>' +
-        '<div class="card"><div class="card-head"><div class="card-titles"><h2>联系信息</h2><p>可选字段，仅用于管理与联系记录，不强制校验，不用于登录与找回。</p></div></div><div class="card-body">' + editForm + '</div></div>';
+        '<div class="card"><div class="card-head"><div class="card-titles"><h2>联系信息</h2></div></div><div class="card-body">' + editForm + '</div></div>';
     }
 
     if (state.uiState === 'forbidden') {
       body = '<div class="card">' + stateBlock({
-        icon: 'lock', tone: 'is-warning', title: '你现在的位置不需要管理权限',
-        desc: '账号资料对所有已登录账号开放；若你是 internal admin，管理员工与客户请从 Hive 管理端进入。',
-        actions: (canSeeAdmin() ? '<a class="btn btn-primary" href="#" data-action="admin-link">' + icon('external-link') + '前往 Hive 管理端</a>' : '') + '<button type="button" class="btn btn-outline" data-action="go" data-page="account-apps">查看已授权应用</button>'
+        icon: 'lock', tone: 'is-warning', title: '此页需要已登录会话',
+        desc: '你的会话可能已过期。',
+        actions: '<button type="button" class="btn btn-primary" data-action="go" data-page="login">重新登录</button>'
       }) + '</div>';
     }
 
@@ -1771,41 +1717,40 @@ const ICON_PATHS = {
     const support = state.passkey !== 'unsupported';
     const mode = state.passkeyMode;
     const user = currentUser();
-    let head = '<div class="card-head"><div class="card-titles"><h2>通行密钥（Passkey）</h2><p>Passkey 在 accounts.fde2e.com 注册与管理；支持设备内置、USB 安全密钥等。凭据管理只接受本域浏览器会话。</p></div>' +
-      '<div class="card-action">' + (support && mode !== 'loading' ? '<button type="button" class="btn btn-primary btn-sm" data-action="pk-add-open"' + (user.passkeys.length >= 5 ? ' disabled' : '') + '>' + icon('plus') + '添加通行密钥</button>' : '') + '</div></div>';
+    let head = '<div class="card-head"><div class="card-titles"><h2 id="pkTitle">通行密钥（Passkey）</h2></div>' +
+      '<div class="card-action">' + (support && mode !== 'loading' ? '<button type="button" class="btn btn-outline btn-sm" data-action="pk-add-open"' + (user.passkeys.length >= 5 ? ' disabled' : '') + '>' + icon('plus') + '添加通行密钥</button>' : '') + '</div></div>';
 
     let body = '';
     if (!support || mode === 'unsupported') {
       body = stateBlock({
         icon: 'key-round', tone: '', title: '当前浏览器不支持通行密钥',
-        desc: '未检测到 WebAuthn（window.PublicKeyCredential）。你仍可使用密码登录与改密；请更换支持 Passkey 的浏览器或设备后再添加。',
+        desc: '未检测到 WebAuthn。仍可使用密码登录。',
         actions: '<button type="button" class="btn btn-outline" data-action="pk-recheck">' + icon('refresh') + '重新检测</button>'
       });
       body = '<div class="card-body">' + body + '</div>';
-      return '<section class="card" aria-labelledby="pkTitle">' + head.replace('<h2>', '<h2 id="pkTitle">') + body + '</section>';
+      return '<section class="card" aria-labelledby="pkTitle">' + head + body + '</section>';
     }
     if (mode === 'loading') {
       body = '<div class="card-body flush" role="status" aria-busy="true" aria-label="正在加载通行密钥">' + listSkeleton(2) + '</div>';
     } else if (mode === 'error') {
       body = '<div class="card-body">' + stateBlock({
-        icon: 'alert-circle', tone: 'is-danger', title: '通行密钥列表加载失败',
-        desc: '服务暂时不可用，你的凭据没有被删除。可以重试或稍后再来。',
-        actions: '<button type="button" class="btn btn-primary" data-action="pk-retry">' + icon('refresh') + '重试</button>',
-        details: 'E_UPSTREAM_TIMEOUT · req_7c40be · GET /api/auth/webauthn/credentials'
+        icon: 'alert-circle', tone: 'is-danger', title: '通行密钥加载失败',
+        desc: '服务暂时不可用，凭据没有被删除。',
+        actions: '<button type="button" class="btn btn-outline" data-action="pk-retry">' + icon('refresh') + '重试</button>',
+        details: 'E_UPSTREAM_TIMEOUT / req_7c40be / GET /api/auth/webauthn/credentials'
       }) + '</div>';
     } else if (mode === 'empty' || user.passkeys.length === 0) {
       body = '<div class="card-body">' + stateBlock({
-        icon: 'fingerprint', tone: 'is-brand', title: '还没有登记通行密钥',
-        desc: 'Passkey 可以让你用指纹、面部或安全密钥登录 accounts.fde2e.com，减少对密码的依赖。',
-        actions: '<button type="button" class="btn btn-primary" data-action="pk-add-open">' + icon('plus') + '添加通行密钥</button>' +
-          '<button type="button" class="btn btn-ghost" data-action="pk-add-open">了解如何添加</button>'
+        icon: 'fingerprint', tone: 'is-brand', title: '还没有通行密钥',
+        desc: '用指纹、面部或安全密钥登录 FDE2E。',
+        actions: '<button type="button" class="btn btn-outline" data-action="pk-add-open">' + icon('plus') + '添加通行密钥</button>'
       }) + '</div>';
     } else {
       let addForm = '';
       if (mode === 'add') {
         addForm = '<div class="card-body" style="padding-bottom:4px"><form class="pk-add-form" id="pkAddForm" data-form="pk-add" novalidate>' +
-          '<label class="field"><span class="field-label">通行密钥名称</span><input class="input" name="pkName" type="text" maxlength="64" placeholder="例如：MacBook Pro 触控 ID" aria-label="通行密钥名称"><span class="field-desc">最多 64 字符，之后可重命名。</span></label>' +
-          '<div class="inline-actions"><button type="submit" class="btn btn-primary">开始添加</button><button type="button" class="btn btn-ghost" data-action="pk-add-cancel">取消</button></div>' +
+          '<label class="field"><span class="field-label">通行密钥名称</span><input class="input" name="pkName" type="text" maxlength="64" placeholder="例如：MacBook Pro 触控 ID" aria-label="通行密钥名称"></label>' +
+          '<div class="inline-actions"><button type="submit" class="btn btn-outline">开始添加</button><button type="button" class="btn btn-ghost" data-action="pk-add-cancel">取消</button></div>' +
           '</form></div>';
       }
       const rows = user.passkeys.map(function (pk) {
@@ -1814,14 +1759,14 @@ const ICON_PATHS = {
           return '<div class="pk-row"><span class="pk-icon" aria-hidden="true">' + icon('key-round') + '</span>' +
             '<div class="pk-main"><form class="pk-rename" data-form="pk-rename" data-id="' + esc(pk.id) + '" novalidate>' +
               '<input class="input" name="name" type="text" maxlength="64" value="' + esc(pk.name) + '" aria-label="新的通行密钥名称" required>' +
-              '<button type="submit" class="btn btn-primary btn-sm">保存名称</button><button type="button" class="btn btn-ghost btn-sm" data-action="pk-rename-cancel">取消</button>' +
-            '</form><span class="field-desc">最多 64 字符；名称不影响凭据本身。</span></div></div>';
+              '<button type="submit" class="btn btn-outline btn-sm">保存名称</button><button type="button" class="btn btn-ghost btn-sm" data-action="pk-rename-cancel">取消</button>' +
+            '</form></div></div>';
         }
-        const backupBadge = pk.backupState === '已备份' ? badge('已备份', 'success') : badge('未备份', 'warning');
+        const backupBadge = pk.backupState === '已备份' ? '<span class="list-meta">已备份</span>' : badge('未备份', 'warning');
         return '<div class="pk-row">' +
           '<span class="pk-icon" aria-hidden="true">' + icon('key-round') + '</span>' +
           '<div class="pk-main"><div class="pk-top"><span class="pk-name">' + esc(pk.name) + '</span>' + backupBadge + '</div>' +
-            '<div class="pk-meta">创建于 ' + esc(pk.createdAt) + ' · 最近使用：' + esc(pk.lastUsedAt) + ' · ' + esc(pk.transports) + ' · 凭据前缀 <span class="mono">' + esc(pk.prefix) + '</span></div></div>' +
+            '<div class="pk-meta">创建于 ' + esc(pk.createdAt) + '，最近使用：' + esc(pk.lastUsedAt) + '，' + esc(pk.transports) + '，凭据前缀 <span class="mono">' + esc(pk.prefix) + '</span></div></div>' +
           '<div class="pk-actions">' +
             '<button type="button" class="icon-btn" data-action="pk-rename-open" data-id="' + esc(pk.id) + '" aria-label="重命名 ' + esc(pk.name) + '" title="重命名">' + icon('pencil') + '</button>' +
             '<button type="button" class="icon-btn" data-action="pk-delete-open" data-id="' + esc(pk.id) + '" aria-label="删除 ' + esc(pk.name) + '" title="删除">' + icon('trash') + '</button>' +
@@ -1829,23 +1774,22 @@ const ICON_PATHS = {
       }).join('');
       body = addForm + '<div class="card-body flush" role="list" aria-label="已登记的通行密钥">' + rows + '</div>';
     }
-    return '<section class="card" aria-labelledby="pkTitle">' + head.replace('<h2>', '<h2 id="pkTitle">') + body + '</section>';
+    return '<section class="card" aria-labelledby="pkTitle">' + head + body + '</section>';
   }
 
   function accountSecurityHTML() {
     const loading = state.uiState === 'loading';
-    let head = pageHead('我的账号 · 安全', '安全与通行密钥', '修改密码、管理通行密钥；登录历史仅记录元数据，不记录密码或令牌。');
+    let head = pageHead('安全与通行密钥');
     let body = '';
     if (state.uiState === 'forbidden') {
       body = '<div class="card">' + stateBlock({
-        icon: 'lock', tone: 'is-warning', title: '密码修改需要当前会话',
-        desc: '若你的会话已过期，请重新登录后再修改密码；Passkey 凭据管理仅接受 accounts 域浏览器会话，API 令牌不可管理凭据。',
+        icon: 'lock', tone: 'is-warning', title: '此页需要已登录会话',
+        desc: '你的会话可能已过期。',
         actions: '<button type="button" class="btn btn-primary" data-action="go" data-page="login">重新登录</button>'
       }) + '</div>';
       return head + body;
     }
-    // 改密卡
-    let pwCard = '<section class="card" aria-labelledby="pwTitle"><div class="card-head"><div class="card-titles"><h2 id="pwTitle">修改密码</h2><p>修改成功后，旧密码立即失效；其它设备上的会话与已签发令牌按服务端策略失效。</p></div></div><div class="card-body">';
+    let pwCard = '<section class="card" aria-labelledby="pwTitle"><div class="card-head"><div class="card-titles"><h2 id="pwTitle">修改密码</h2></div></div><div class="card-body">';
     if (loading) {
       pwCard += '<div role="status" aria-label="正在保存密码"><div class="sk-body"><span class="sk sk-title"></span><span class="sk sk-line"></span><span class="sk sk-line w-60"></span><span class="sk sk-line w-30"></span></div></div>';
     } else {
@@ -1855,7 +1799,7 @@ const ICON_PATHS = {
         '<label class="field"><span class="field-label">新密码</span><input class="input" name="next" type="password" autocomplete="new-password" placeholder="10–128 位" aria-label="新密码" required></label>' +
         '<label class="field"><span class="field-label">确认新密码</span><input class="input" name="confirm" type="password" autocomplete="new-password" placeholder="再次输入新密码" aria-label="确认新密码" required></label>' +
         '</div><div class="field-error" role="alert" id="passwordError" hidden></div>' +
-        '<div class="inline-actions"><button type="submit" class="btn btn-primary">更新密码</button><span class="field-desc">新密码需 10–128 位，不能与当前密码相同。</span></div>' +
+        '<div class="inline-actions"><button type="submit" class="btn btn-primary">更新密码</button></div>' +
         '</form>';
     }
     pwCard += '</div></section>';
@@ -1867,23 +1811,23 @@ const ICON_PATHS = {
     const error = state.uiState === 'error';
     const empty = state.uiState === 'empty';
     const grants = state.grants || GRANTS;
-    let head = pageHead('我的账号 · 应用', '已授权应用', '查看哪些应用可以使用你的账号，以及它们获得的授权范围；撤销后立即生效。',
+    let head = pageHead('已授权应用',
       '<button type="button" class="btn btn-outline" data-action="go" data-page="apps">' + icon('layers') + '应用中心</button>');
 
     let body = '';
     if (error) {
       body = '<div class="card">' + stateBlock({
         icon: 'alert-circle', tone: 'is-danger', title: '已授权应用加载失败',
-        desc: '授权列表取自 accounts 应用目录；服务暂时不可用，你的授权没有被修改。',
+        desc: '服务暂时不可用，你的授权没有被修改。',
         actions: '<button type="button" class="btn btn-primary" data-action="retry">' + icon('refresh') + '重试</button>',
-        details: 'E_UPSTREAM_TIMEOUT · req_5b2e11 · GET /api/me/apps'
+        details: 'E_UPSTREAM_TIMEOUT / req_5b2e11 / GET /api/me/apps'
       }) + '</div>';
     } else if (loading) {
       body = '<div class="card"><div class="card-body flush" role="status" aria-busy="true" aria-label="正在加载已授权应用">' + listSkeleton(2) + '</div></div>';
     } else if (empty || grants.length === 0) {
       body = '<div class="card">' + stateBlock({
         icon: 'layout-grid', tone: 'is-brand', title: '还没有已授权应用',
-        desc: '授权应用后，它会出现在这里。你可以到应用中心查看当前可用的应用与开放状态。',
+        desc: '到应用中心查看可用应用。',
         actions: '<button type="button" class="btn btn-primary" data-action="go" data-page="apps">前往应用中心</button>'
       }) + '</div>';
     } else {
@@ -1894,10 +1838,10 @@ const ICON_PATHS = {
           '<span class="icon-tile" aria-hidden="true">' + icon(app.icon || 'layout-grid') + '</span>' +
           '<div class="list-main"><div class="row" style="gap:8px">' +
             '<span class="list-title">' + esc(g.name) + '</span>' +
-            (stopped ? badge('停止服务', 'warning') : badge('可用', 'success')) +
+            (stopped ? badge('停止服务', 'warning') : '') +
             '</div>' +
-            '<div class="list-meta">授权范围：<span class="mono">' + esc(g.scope.join('、')) + '</span> · 授权于 ' + esc(g.since) + ' · 来源：' + esc(g.note) + '</div>' +
-            (stopped ? '<div class="list-meta">该应用已停止服务：入口被隐藏，新的授权被拒绝，本授权仅保留用于查看状态。</div>' : '') +
+            '<div class="list-meta">授权范围：<span class="mono">' + esc(g.scope.join('、')) + '</span>，授权于 ' + esc(g.since) + '</div>' +
+            (stopped ? '<div class="list-meta">该应用已停止服务，入口已隐藏，新授权被拒绝。</div>' : '') +
           '</div>' +
           '<div class="list-actions">' +
             (stopped
@@ -1906,8 +1850,7 @@ const ICON_PATHS = {
             '<button type="button" class="btn btn-outline btn-sm" data-action="revoke-grant-open" data-key="' + esc(g.key) + '">撤销授权</button>' +
           '</div></div>';
       }).join('');
-      body = '<div class="card card-body flush" role="list" aria-label="已授权应用">' + rows + '</div>' +
-        '<p class="app-note">撤销授权只收回该应用白名单内的能力，不影响其它应用、模板基线或组织继承的能力。应用授权由应用管理员或组织 owner 授予。</p>';
+      body = '<div class="card card-body flush" role="list" aria-label="已授权应用">' + rows + '</div>';
     }
     return head + body;
   }
@@ -1930,15 +1873,20 @@ const ICON_PATHS = {
     if (!user.orgs || user.orgs.length <= 1) return '';
     return '<label class="field" style="max-width:280px;width:100%"><span class="field-label">当前组织</span>' +
       '<select class="select" data-change="org-select" aria-label="切换组织">' +
-      user.orgs.map(function (o) { return '<option value="' + esc(o.id) + '"' + (o.id === orgId ? ' selected' : '') + '>' + esc(o.name) + '（' + esc(o.role) + '）</option>'; }).join('') +
+      user.orgs.map(function (o) { return '<option value="' + esc(o.id) + '"' + (o.id === orgId ? ' selected' : '') + '>' + esc(o.name) + '（' + esc(roleLabel(o.role)) + '）</option>'; }).join('') +
       '</select></label>';
   }
-  function roleBadge(role) {
-    if (role === 'owner') return badge('所有者 owner', 'brand');
-    if (role === 'admin') return badge('管理员 admin', 'info');
-    return badge('成员 member');
+  function roleLabel(role) {
+    if (role === 'owner') return '所有者';
+    if (role === 'admin') return '管理员';
+    return '成员';
   }
-  function orgTabs(active, orgId) {
+  function roleBadge(role) {
+    if (role === 'owner') return '<span class="list-meta">所有者</span>';
+    if (role === 'admin') return '<span class="list-meta">管理员</span>';
+    return '<span class="list-meta">成员</span>';
+  }
+  function orgTabs(active) {
     function tab(pageId, label) {
       return '<button type="button" class="tab" role="tab" aria-selected="' + (active === pageId ? 'true' : 'false') + '" data-action="go" data-page="' + pageId + '">' + esc(label) + '</button>';
     }
@@ -1946,35 +1894,36 @@ const ICON_PATHS = {
   }
   function orgNotFoundOrInternal() {
     return '<div class="card">' + stateBlock({
-      icon: 'building-2', tone: 'is-brand', title: '组织自助面向外部企业客户',
-      desc: '当前账号是 internal 员工，不属于外部客户组织；员工自助与已授权应用请在我的账号中查看。',
-      actions: '<button type="button" class="btn btn-primary" data-action="go" data-page="account-profile">返回我的账号</button><button type="button" class="btn btn-outline" data-action="go" data-page="apps">查看应用中心</button>'
+      icon: 'building-2', tone: 'is-brand', title: '当前账号不属于组织',
+      desc: '组织自助只对加入组织的账号开放。',
+      actions: '<button type="button" class="btn btn-primary" data-action="go" data-page="account-profile">返回我的账号</button>'
     }) + '</div>';
   }
   function renderOrgs() {
-    let head = pageHead('组织', '我的组织', '外部企业客户以组织为单位管理成员、席位与应用授权；组织能力随成员身份继承。',
+    let headPlain = pageHead('我的组织');
+    let head = pageHead('我的组织',
       '<button type="button" class="btn btn-primary" data-action="create-org">' + icon('plus') + '创建组织</button>');
-    if (state.realm !== 'external') return head + orgNotFoundOrInternal();
+    if (state.realm !== 'external') return headPlain + orgNotFoundOrInternal();
     const user = currentUser();
     const orgs = user.orgs || [];
     if (state.uiState === 'error') {
-      return head + '<div class="card">' + stateBlock({
+      return headPlain + '<div class="card">' + stateBlock({
         icon: 'alert-circle', tone: 'is-danger', title: '组织列表加载失败',
-        desc: '组织与成员信息没有被修改。可以重试或稍后再来。',
+        desc: '组织与成员信息没有被修改。',
         actions: '<button type="button" class="btn btn-primary" data-action="retry">' + icon('refresh') + '重试</button>',
-        details: 'E_UPSTREAM_TIMEOUT · req_2f88d0 · GET /api/me/orgs'
+        details: 'E_UPSTREAM_TIMEOUT / req_2f88d0 / GET /api/me/orgs'
       }) + '</div>';
     }
     if (state.uiState === 'loading') {
-      return head + '<div class="grid-2" role="status" aria-busy="true" aria-label="正在加载组织">' +
+      return headPlain + '<div class="grid-2" role="status" aria-busy="true" aria-label="正在加载组织">' +
         '<div class="card card-pad"><div class="sk-body"><span class="sk sk-title"></span><span class="sk sk-line w-60"></span><span class="sk sk-line w-30"></span><span class="sk sk-box"></span></div></div>' +
         '<div class="card card-pad"><div class="sk-body"><span class="sk sk-title"></span><span class="sk sk-line w-60"></span><span class="sk sk-line w-30"></span><span class="sk sk-box"></span></div></div>' +
         '</div>';
     }
     if (state.uiState === 'empty' || orgs.length === 0) {
-      return head + '<div class="card">' + stateBlock({
-        icon: 'building-2', tone: 'is-brand', title: '你还没有加入组织',
-        desc: '创建组织后你会成为 owner：可以邀请成员、分配席位与组织能力；也可以凭组织邀请加入已有企业。',
+      return headPlain + '<div class="card">' + stateBlock({
+        icon: 'building-2', tone: 'is-brand', title: '还没有加入组织',
+        desc: '创建组织后你会成为所有者。',
         actions: '<button type="button" class="btn btn-primary" data-action="create-org">' + icon('plus') + '创建组织</button><button type="button" class="btn btn-outline" data-action="go" data-page="org-invite">我有组织邀请码</button>'
       }) + '</div>';
     }
@@ -1985,76 +1934,77 @@ const ICON_PATHS = {
       return '<article class="card org-card">' +
         '<div class="org-card-head"><span class="icon-tile" aria-hidden="true">' + icon('building-2') + '</span>' +
           '<div class="org-main"><h3>' + esc(o.name) + '</h3><span class="org-slug">' + esc(o.slug) + '</span></div>' +
-          '<div class="row" style="gap:8px">' + roleBadge(o.role) + badge('生效中', 'success') + '</div></div>' +
-        '<div class="org-card-meta"><span>席位用量 <strong class="tnum">' + o.seatsUsed + ' / ' + o.seatLimit + '</strong></span><span class="tnum">' + pct + '%</span></div>' +
+          '<div class="row" style="gap:8px">' + roleBadge(o.role) + '</div></div>' +
+        '<div class="org-card-meta"><span>席位 <strong class="tnum">' + o.seatsUsed + ' / ' + o.seatLimit + '</strong></span><span class="tnum">' + pct + '%</span></div>' +
         '<div class="progress" role="progressbar" aria-valuenow="' + o.seatsUsed + '" aria-valuemin="0" aria-valuemax="' + o.seatLimit + '" aria-label="' + esc(o.name) + ' 席位用量"><span style="width:' + pct + '%"></span></div>' +
-        '<div class="org-card-meta"><span>成员 ' + data.members.length + ' 人（含 ' + pending + ' 待接受）· 应用 ' + o.appCount + ' 个</span></div>' +
+        '<div class="org-card-meta"><span>成员 ' + data.members.length + ' 人（' + pending + ' 个待接受）</span><span>应用 ' + o.appCount + ' 个</span></div>' +
         '<div class="row">' +
-          '<button type="button" class="btn btn-primary btn-sm" data-action="open-org" data-id="' + esc(o.id) + '">管理组织</button>' +
-          '<button type="button" class="btn btn-outline btn-sm" data-action="open-org-apps" data-id="' + esc(o.id) + '">应用授权</button>' +
+          '<button type="button" class="btn btn-outline btn-sm" data-action="open-org" data-id="' + esc(o.id) + '">管理组织</button>' +
+          '<button type="button" class="btn btn-ghost btn-sm" data-action="open-org-apps" data-id="' + esc(o.id) + '">应用授权</button>' +
         '</div></article>';
     }).join('');
-    return head + '<div class="grid-2">' + cards + '</div>' +
-      '<p class="app-note">席位口径：个人外部账号不计席位；组织活跃成员占 1 席，待接受的邀请不预占席位，席位满时兑换邀请返回 409。</p>';
+    return head + '<div class="grid-2">' + cards + '</div>';
   }
 
   function renderOrgDetail() {
     if (state.realm !== 'external') {
-      return pageHead('组织', '组织详情', '') + orgNotFoundOrInternal();
+      return pageHead('组织详情') + orgNotFoundOrInternal();
     }
     const orgId = selectedOrgId();
     const org = orgData(orgId);
     const myRole = orgRoleFor(orgId);
     const canManage = myRole === 'owner' || myRole === 'admin';
     const activeCount = org.members.filter(function (m) { return m.status === 'active'; }).length;
-    let head = pageHead('组织 · ' + org.name, org.name + ' · 成员与席位', '组织角色只影响组织内管理动作（成员、邀请、席位、组织授权），不会授予 Hive 管理端权限。',
+    let headPlain = pageHead(org.name);
+    let head = pageHead(org.name,
       canManage ? '<button type="button" class="btn btn-primary" data-action="invite-member-open" data-org="' + esc(orgId) + '">' + icon('user-plus') + '邀请成员</button>' : '');
     let body = '<div class="row" style="justify-content:space-between"><button type="button" class="btn btn-ghost btn-sm" data-action="go" data-page="orgs">' + icon('arrow-left') + '返回组织列表</button>' + orgSelector(orgId) + '</div>';
-    body += '<div class="row" style="justify-content:space-between">' + orgTabs('org-detail', orgId) + '<div class="row" style="gap:8px">' + roleBadge(myRole) + badge(org.status === 'active' ? '生效中' : '已停用', org.status === 'active' ? 'success' : 'warning') + '</div></div>';
+    body += '<div class="row" style="justify-content:space-between">' + orgTabs('org-detail') + '<div class="row" style="gap:8px">' + roleBadge(myRole) + '</div></div>';
 
     if (state.uiState === 'error') {
-      return head + body + '<div class="card">' + stateBlock({
-        icon: 'alert-circle', tone: 'is-danger', title: '组织成员加载失败',
-        desc: '成员与席位没有被修改。可以重试或稍后再来。',
+      return headPlain + body + '<div class="card">' + stateBlock({
+        icon: 'alert-circle', tone: 'is-danger', title: '成员加载失败',
+        desc: '成员与席位没有被修改。',
         actions: '<button type="button" class="btn btn-primary" data-action="retry">' + icon('refresh') + '重试</button>',
-        details: 'E_UPSTREAM_TIMEOUT · req_91ac33 · GET /api/orgs/' + orgId + '/members'
+        details: 'E_UPSTREAM_TIMEOUT / req_91ac33 / GET /api/orgs/' + orgId + '/members'
       }) + '</div>';
     }
     if (state.uiState === 'loading') {
-      return head + body + '<div class="card"><div class="card-body flush" role="status" aria-busy="true" aria-label="正在加载组织">' + listSkeleton(3) + '</div></div>';
+      return headPlain + body + '<div class="card"><div class="card-body flush" role="status" aria-busy="true" aria-label="正在加载组织">' + listSkeleton(3) + '</div></div>';
     }
     if (state.uiState === 'empty') {
-      return head + body + '<div class="card">' + stateBlock({
-        icon: 'users', tone: 'is-brand', title: '这个组织还没有成员',
-        desc: '邀请第一位成员加入，或把组织邀请链接发给同事；每加入一位活跃成员占用 1 个席位。',
-        actions: (canManage ? '<button type="button" class="btn btn-primary" data-action="invite-member-open" data-org="' + esc(orgId) + '">' + icon('user-plus') + '邀请成员</button>' : '') + '<button type="button" class="btn btn-outline" data-action="go" data-page="org-invite">查看组织邀请</button>'
+      return headPlain + body + '<div class="card">' + stateBlock({
+        icon: 'users', tone: 'is-brand', title: '还没有成员',
+        desc: '邀请成员加入组织。',
+        actions: (canManage ? '<button type="button" class="btn btn-primary" data-action="invite-member-open" data-org="' + esc(orgId) + '">' + icon('user-plus') + '邀请成员</button>' : '') + '<button type="button" class="btn btn-outline" data-action="go" data-page="org-invite">组织邀请</button>'
       }) + '</div>';
     }
 
     const pct = Math.min(100, Math.round(activeCount / org.seatLimit * 100));
     const metrics = '<div class="grid-metrics">' +
-      '<div class="card metric"><span class="metric-label">席位用量</span><span class="metric-num">' + activeCount + ' / ' + org.seatLimit + '</span><span class="metric-note">活跃成员占席；上限 ' + org.seatLimit + ' 席</span><div class="progress" role="progressbar" aria-valuenow="' + activeCount + '" aria-valuemin="0" aria-valuemax="' + org.seatLimit + '" aria-label="席位用量"><span style="width:' + pct + '%"></span></div></div>' +
-      '<div class="card metric"><span class="metric-label">成员</span><span class="metric-num">' + org.members.length + '</span><span class="metric-note">活跃 ' + activeCount + ' 人 · 待接受 ' + (org.members.length - activeCount) + ' 人</span></div>' +
-      '<div class="card metric"><span class="metric-label">组织能力</span><span class="metric-num">' + org.orgCaps.length + '</span><span class="metric-note">随活跃成员继承；自身未过期授权优先</span></div>' +
+      '<div class="card metric"><span class="metric-label">席位</span><span class="metric-num">' + activeCount + ' / ' + org.seatLimit + '</span><div class="progress" role="progressbar" aria-valuenow="' + activeCount + '" aria-valuemin="0" aria-valuemax="' + org.seatLimit + '" aria-label="席位用量"><span style="width:' + pct + '%"></span></div></div>' +
+      '<div class="card metric"><span class="metric-label">成员</span><span class="metric-num">' + org.members.length + '</span><span class="metric-note">待接受 ' + (org.members.length - activeCount) + ' 人</span></div>' +
+      '<div class="card metric"><span class="metric-label">组织能力</span><span class="metric-num">' + org.orgCaps.length + '</span></div>' +
       '</div>';
 
     const gate = !canManage
-      ? '<div class="inline-gate" role="note">' + icon('lock') + '<div><span class="gate-title">你的组织角色是成员（member）</span><br>只有 owner 或 admin 可以更改角色、移除成员与发送邀请。你可以查看成员与席位，或请组织所有者调整你的角色。</div></div>'
+      ? '<div class="inline-gate" role="note">' + icon('lock') + '<div><span class="gate-title">只有所有者或管理员可以管理成员</span><br>你可以查看成员与席位。</div></div>'
       : (activeCount >= org.seatLimit
-        ? '<div class="inline-gate" role="note">' + icon('triangle-alert') + '<div><span class="gate-title">席位已满（' + activeCount + ' / ' + org.seatLimit + '）</span><br>新邀请仍可发送，但对方兑换时会被拒绝（409）；请先移除成员或联系 Hive 管理员提升上限。</div></div>'
+        ? '<div class="inline-gate" role="note">' + icon('triangle-alert') + '<div><span class="gate-title">席位已满（' + activeCount + ' / ' + org.seatLimit + '）</span><br>对方兑换邀请时会被拒绝。</div></div>'
         : '');
 
+    const statusText = function (s) { return s === 'active' ? '' : (s === 'invited' ? '待接受' : '已停用'); };
     const rows = org.members.map(function (m) {
       const isOwnerRow = m.role === 'owner';
       const self = m.username === currentUser().username;
       const actionCell = canManage && !isOwnerRow && !self
         ? '<button type="button" class="icon-btn" data-action="row-member-menu" data-id="' + esc(m.id) + '" aria-haspopup="menu" aria-label="' + esc(m.name) + ' 的成员操作" title="更多操作">' + icon('more') + '</button>'
         : '';
-      const status = m.status === 'active' ? badge('活跃', 'success') : (m.status === 'invited' ? badge('待接受', 'warning') : badge('已停用', 'warning'));
+      const st = statusText(m.status);
       return '<tr>' +
-        '<td><div class="row" style="gap:12px;flex-wrap:nowrap"><span class="avatar" aria-hidden="true">' + initials(m.name) + '</span><div class="cell-main"><span class="cell-name">' + esc(m.name) + (self ? '（你）' : '') + '</span><span class="cell-sub mono">' + esc(m.username) + '</span></div></div></td>' +
-        '<td>' + roleBadge(m.role) + '</td>' +
-        '<td>' + status + '</td>' +
+        '<td><div class="row" style="gap:8px;flex-wrap:nowrap"><span class="avatar" aria-hidden="true">' + initials(m.name) + '</span><div class="cell-main"><span class="cell-name">' + esc(m.name) + (self ? '（你）' : '') + '</span><span class="cell-sub mono">' + esc(m.username) + '</span></div></div></td>' +
+        '<td>' + (roleBadge(m.role) || '成员') + '</td>' +
+        '<td>' + (st ? badge(st, 'warning') : '') + '</td>' +
         '<td class="hide-secondary"><span class="cell-sub">' + esc(m.joinedAt) + '</span></td>' +
         '<td class="cell-actions">' + actionCell + '</td></tr>';
     }).join('');
@@ -2064,14 +2014,13 @@ const ICON_PATHS = {
       const actionCell = canManage && !isOwnerRow && !self
         ? '<button type="button" class="btn btn-outline btn-sm" data-action="row-member-menu" data-id="' + esc(m.id) + '" aria-haspopup="menu">' + icon('more') + '成员操作</button>'
         : '';
-      const status = m.status === 'active' ? badge('活跃', 'success') : badge('待接受', 'warning');
-      return '<div class="mobile-card"><div class="mobile-card-top"><span class="avatar" aria-hidden="true">' + initials(m.name) + '</span><div class="list-main"><span class="list-title">' + esc(m.name) + (self ? '（你）' : '') + '</span><span class="list-meta mono">' + esc(m.username) + ' · 加入 ' + esc(m.joinedAt) + '</span><div class="scope-chips" style="margin-top:4px">' + roleBadge(m.role) + status + '</div></div></div>' +
+      const st = statusText(m.status);
+      return '<div class="mobile-card"><div class="mobile-card-top"><span class="avatar" aria-hidden="true">' + initials(m.name) + '</span><div class="list-main"><span class="list-title">' + esc(m.name) + (self ? '（你）' : '') + '</span><span class="list-meta mono">' + esc(m.username) + '，加入 ' + esc(m.joinedAt) + '</span><div class="scope-chips" style="margin-top:4px">' + (roleBadge(m.role) || '<span class="list-meta">成员</span>') + (st ? badge(st, 'warning') : '') + '</div></div></div>' +
         (actionCell ? '<div class="mobile-card-actions">' + actionCell + '</div>' : '') + '</div>';
     }).join('');
 
     const memberCard = '<section class="card" aria-labelledby="membersTitle">' +
-      '<div class="card-head"><div class="card-titles"><h2 id="membersTitle">成员与角色</h2><p>owner 至少保留一位；移除成员或成员离开后立即释放席位。角色变更写入审计。</p></div>' +
-      '<div class="card-action">' + (canManage ? '<button type="button" class="btn btn-outline btn-sm" data-action="invite-member-open" data-org="' + esc(orgId) + '">' + icon('user-plus') + '邀请成员</button>' : '') + '</div></div>' +
+      '<div class="card-head"><div class="card-titles"><h2 id="membersTitle">成员与角色</h2></div></div>' +
       (gate ? '<div class="card-body" style="padding-bottom:0">' + gate + '</div>' : '') +
       '<div class="card-body">' +
         '<div class="table-wrap data-table-wrap"><table class="data-table"><thead><tr><th scope="col">成员</th><th scope="col">组织角色</th><th scope="col">状态</th><th scope="col" class="hide-secondary">加入日期</th><th scope="col" class="cell-actions"><span class="sr-only" style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)">操作</span></th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
@@ -2079,127 +2028,120 @@ const ICON_PATHS = {
       '</div></section>';
 
     const capsRows = org.orgCaps.map(function (c) {
-      return '<div class="list-row"><div class="list-main"><span class="list-title mono">' + esc(c.slug) + '</span><span class="list-meta">来源：' + esc(c.source) + ' · 未设置过期时间</span></div>' + badge('已授予', 'success') + '</div>';
+      return '<div class="list-row"><div class="list-main"><span class="list-title mono">' + esc(c.slug) + '</span><span class="list-meta">来源：' + esc(c.source) + '</span></div></div>';
     }).join('');
-    const capsCard = '<section class="card" aria-labelledby="orgCapsTitle"><div class="card-head"><div class="card-titles"><h2 id="orgCapsTitle">组织能力（只读）</h2><p>成员有效能力 = 自身直接授权 ∪ 所属活跃组织能力；同 slug 以自身未过期授权优先。</p></div>' +
-      '<div class="card-action"><button type="button" class="btn btn-outline btn-sm" data-action="go" data-page="org-apps">管理应用授权</button></div></div>' +
+    const capsCard = '<section class="card" aria-labelledby="orgCapsTitle"><div class="card-head"><div class="card-titles"><h2 id="orgCapsTitle">组织能力</h2></div>' +
+      '<div class="card-action"><button type="button" class="btn btn-outline btn-sm" data-action="go" data-page="org-apps">应用授权</button></div></div>' +
       '<div class="card-body flush">' + capsRows + '</div></section>';
 
     return head + body + metrics + memberCard + capsCard;
   }
 
   function renderOrgInvite() {
-    if (state.realm !== 'external') return pageHead('组织', '组织邀请', '') + orgNotFoundOrInternal();
+    if (state.realm !== 'external') return pageHead('组织邀请') + orgNotFoundOrInternal();
     const orgId = selectedOrgId();
     const org = orgData(orgId);
     const myRole = orgRoleFor(orgId);
     const canManage = myRole === 'owner' || myRole === 'admin';
     const activeCount = org.members.filter(function (m) { return m.status === 'active'; }).length;
-    let head = pageHead('组织 · ' + org.name, '组织邀请', '通过邀请让外部客户加入组织并成为成员；邀请过期、吊销或已使用后不可兑换。',
+    let headPlain = pageHead('组织邀请');
+    let head = pageHead('组织邀请',
       canManage ? '<button type="button" class="btn btn-primary" data-action="invite-member-open" data-org="' + esc(orgId) + '">' + icon('user-plus') + '新建邀请</button>' : '');
-    let body = '<div class="row" style="justify-content:space-between"><button type="button" class="btn btn-ghost btn-sm" data-action="go" data-page="org-detail">' + icon('arrow-left') + '返回 ' + esc(org.name) + '</button>' + orgSelector(orgId) + '</div>' + orgTabs('org-invite', orgId);
+    let body = '<div class="row" style="justify-content:space-between"><button type="button" class="btn btn-ghost btn-sm" data-action="go" data-page="org-detail">' + icon('arrow-left') + '返回 ' + esc(org.name) + '</button>' + orgSelector(orgId) + '</div>' + orgTabs('org-invite');
 
     if (!canManage) {
-      body += '<div class="card">' + stateBlock({
-        icon: 'lock', tone: 'is-warning', title: '邀请管理需要组织 owner 或 admin',
-        desc: '你的组织角色是 member：可以查看成员，但不能发送、吊销或重发邀请。',
+      return headPlain + body + '<div class="card">' + stateBlock({
+        icon: 'lock', tone: 'is-warning', title: '只有所有者或管理员可以管理邀请',
+        desc: '你可以查看成员。',
         actions: '<button type="button" class="btn btn-primary" data-action="go" data-page="org-detail">返回组织详情</button>'
       }) + '</div>';
-      return head + body;
     }
     if (state.uiState === 'error') {
-      body += '<div class="card">' + stateBlock({
-        icon: 'alert-circle', tone: 'is-danger', title: '组织邀请加载失败',
-        desc: '邀请状态没有被修改。可以重试；已发出的邀请仍然有效。',
+      return headPlain + body + '<div class="card">' + stateBlock({
+        icon: 'alert-circle', tone: 'is-danger', title: '邀请加载失败',
+        desc: '邀请状态没有被修改。',
         actions: '<button type="button" class="btn btn-primary" data-action="retry">' + icon('refresh') + '重试</button>',
-        details: 'E_UPSTREAM_TIMEOUT · req_6d19aa · GET /api/orgs/' + orgId + '/invitations'
+        details: 'E_UPSTREAM_TIMEOUT / req_6d19aa / GET /api/orgs/' + orgId + '/invitations'
       }) + '</div>';
-      return head + body;
     }
     if (state.uiState === 'loading') {
-      body += '<div class="card"><div class="card-body flush" role="status" aria-busy="true" aria-label="正在加载组织邀请">' + listSkeleton(2) + '</div></div>';
-      return head + body;
+      return headPlain + body + '<div class="card"><div class="card-body flush" role="status" aria-busy="true" aria-label="正在加载邀请">' + listSkeleton(2) + '</div></div>';
     }
     if (state.uiState === 'empty' || org.invitations.length === 0) {
-      body += '<div class="card">' + stateBlock({
+      return headPlain + body + '<div class="card">' + stateBlock({
         icon: 'inbox', tone: 'is-brand', title: '还没有组织邀请',
-        desc: '邀请成员加入后，对方会出现在这里直到接受、过期或被你吊销。',
+        desc: '邀请成员加入后会出现在这里。',
         actions: '<button type="button" class="btn btn-primary" data-action="invite-member-open" data-org="' + esc(orgId) + '">' + icon('user-plus') + '新建邀请</button>'
       }) + '</div>';
-      return head + body;
     }
     const metrics = '<div class="grid-metrics">' +
-      '<div class="card metric"><span class="metric-label">活跃成员 / 席位</span><span class="metric-num">' + activeCount + ' / ' + org.seatLimit + '</span><span class="metric-note">席位满时兑换邀请返回 409</span></div>' +
-      '<div class="card metric"><span class="metric-label">待接受邀请</span><span class="metric-num">' + org.invitations.filter(function (i) { return i.status === 'pending'; }).length + '</span><span class="metric-note">pending 邀请不预占席位</span></div>' +
-      '<div class="card metric"><span class="metric-label">邀请上限</span><span class="metric-num">' + org.invitations.length + '</span><span class="metric-note">6 条同时生效；过期自动失效</span></div>' +
+      '<div class="card metric"><span class="metric-label">活跃成员 / 席位</span><span class="metric-num">' + activeCount + ' / ' + org.seatLimit + '</span></div>' +
+      '<div class="card metric"><span class="metric-label">待接受邀请</span><span class="metric-num">' + org.invitations.filter(function (i) { return i.status === 'pending'; }).length + '</span></div>' +
+      '<div class="card metric"><span class="metric-label">全部邀请</span><span class="metric-num">' + org.invitations.length + '</span></div>' +
       '</div>';
     const statusOf = function (s) {
       if (s === 'pending') return badge('待接受', 'warning');
       if (s === 'expired') return badge('已过期');
       if (s === 'revoked') return badge('已吊销');
-      return badge('已使用', 'success');
+      return '';
     };
     const rows = org.invitations.map(function (inv) {
       const menuBtn = inv.status === 'pending' ? '<button type="button" class="icon-btn" data-action="row-invite-menu" data-id="' + esc(inv.id) + '" aria-haspopup="menu" aria-label="' + esc(inv.target) + ' 的邀请操作" title="更多操作">' + icon('more') + '</button>' : '';
-      return '<tr><td><div class="cell-main"><span class="cell-name">' + esc(inv.target) + '</span><span class="cell-sub">角色：' + esc(inv.role) + '</span></div></td>' +
-        '<td>' + statusOf(inv.status) + '</td><td class="hide-secondary"><span class="cell-sub">有效期至 ' + esc(inv.expiresAt) + '</span></td><td class="cell-actions">' + menuBtn + '</td></tr>';
+      return '<tr><td><div class="cell-main"><span class="cell-name">' + esc(inv.target) + '</span><span class="cell-sub">角色：' + esc(roleLabel(inv.role)) + '</span></div></td>' +
+        '<td>' + (statusOf(inv.status) || '已使用') + '</td><td class="hide-secondary"><span class="cell-sub">有效期至 ' + esc(inv.expiresAt) + '</span></td><td class="cell-actions">' + menuBtn + '</td></tr>';
     }).join('');
     const mobiles = org.invitations.map(function (inv) {
       const menuBtn = inv.status === 'pending' ? '<div class="mobile-card-actions"><button type="button" class="btn btn-outline btn-sm" data-action="row-invite-menu" data-id="' + esc(inv.id) + '" aria-haspopup="menu">' + icon('more') + '吊销邀请</button></div>' : '';
-      return '<div class="mobile-card"><div class="list-main"><span class="list-title">' + esc(inv.target) + '</span><span class="list-meta">角色 ' + esc(inv.role) + ' · 有效期至 ' + esc(inv.expiresAt) + '</span><div style="margin-top:4px">' + statusOf(inv.status) + '</div></div>' + menuBtn + '</div>';
+      return '<div class="mobile-card"><div class="list-main"><span class="list-title">' + esc(inv.target) + '</span><span class="list-meta">角色 ' + esc(roleLabel(inv.role)) + '，有效期至 ' + esc(inv.expiresAt) + '</span><div style="margin-top:4px">' + (statusOf(inv.status) || '已使用') + '</div></div>' + menuBtn + '</div>';
     }).join('');
-    body += metrics + '<section class="card" aria-labelledby="invTitle"><div class="card-head"><div class="card-titles"><h2 id="invTitle">邀请列表</h2><p>邀请只对目标生效一次；已被使用的邀请不可重复兑换。吊销立即生效并写审计。</p></div></div>' +
+    body += metrics + '<section class="card" aria-labelledby="invTitle"><div class="card-head"><div class="card-titles"><h2 id="invTitle">邀请列表</h2></div></div>' +
       '<div class="card-body"><div class="table-wrap data-table-wrap"><table class="data-table"><thead><tr><th scope="col">目标</th><th scope="col">状态</th><th scope="col" class="hide-secondary">有效期</th><th scope="col" class="cell-actions">操作</th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
       '<div class="card-list" aria-label="邀请列表">' + mobiles + '</div></div></section>';
     return head + body;
   }
 
   function renderOrgApps() {
-    if (state.realm !== 'external') return pageHead('组织', '应用授权', '') + orgNotFoundOrInternal();
+    if (state.realm !== 'external') return pageHead('应用授权') + orgNotFoundOrInternal();
     const orgId = selectedOrgId();
     const org = orgData(orgId);
     const myRole = orgRoleFor(orgId);
     const canManage = myRole === 'owner' || myRole === 'admin';
-    let head = pageHead('组织 · ' + org.name, '组织应用授权', '组织开通应用只追加/回收该应用白名单内的能力，不冲掉成员自身授权、其它应用或模板基线。',
+    let headPlain = pageHead('应用授权');
+    let head = pageHead('应用授权',
       canManage ? '<button type="button" class="btn btn-primary" data-action="grant-org-app-open">' + icon('plus') + '为组织开通应用</button>' : '');
-    let body = '<div class="row" style="justify-content:space-between"><button type="button" class="btn btn-ghost btn-sm" data-action="go" data-page="org-detail">' + icon('arrow-left') + '返回 ' + esc(org.name) + '</button>' + orgSelector(orgId) + '</div>' + orgTabs('org-apps', orgId);
+    let body = '<div class="row" style="justify-content:space-between"><button type="button" class="btn btn-ghost btn-sm" data-action="go" data-page="org-detail">' + icon('arrow-left') + '返回 ' + esc(org.name) + '</button>' + orgSelector(orgId) + '</div>' + orgTabs('org-apps');
 
     if (state.uiState === 'error') {
-      body += '<div class="card">' + stateBlock({
-        icon: 'alert-circle', tone: 'is-danger', title: '组织应用授权加载失败',
-        desc: '已有授权不受影响。可以重试或稍后再来。',
+      return headPlain + body + '<div class="card">' + stateBlock({
+        icon: 'alert-circle', tone: 'is-danger', title: '应用授权加载失败',
+        desc: '已有授权不受影响。',
         actions: '<button type="button" class="btn btn-primary" data-action="retry">' + icon('refresh') + '重试</button>',
-        details: 'E_UPSTREAM_TIMEOUT · req_f0c2e8 · GET /api/orgs/' + orgId + '/apps'
+        details: 'E_UPSTREAM_TIMEOUT / req_f0c2e8 / GET /api/orgs/' + orgId + '/apps'
       }) + '</div>';
-      return head + body;
     }
     if (state.uiState === 'loading') {
-      body += '<div class="card"><div class="card-body flush" role="status" aria-busy="true" aria-label="正在加载组织应用"><div class="sk-row"><span class="sk sk-circle"></span><div class="sk-body"><span class="sk sk-line w-60"></span><span class="sk sk-line w-30"></span></div></div><div class="sk-row"><span class="sk sk-circle"></span><div class="sk-body"><span class="sk sk-line w-60"></span><span class="sk sk-line w-30"></span></div></div></div></div>';
-      return head + body;
+      return headPlain + body + '<div class="card"><div class="card-body flush" role="status" aria-busy="true" aria-label="正在加载应用授权"><div class="sk-row"><span class="sk sk-circle"></span><div class="sk-body"><span class="sk sk-line w-60"></span><span class="sk sk-line w-30"></span></div></div><div class="sk-row"><span class="sk sk-circle"></span><div class="sk-body"><span class="sk sk-line w-60"></span><span class="sk sk-line w-30"></span></div></div></div></div>';
     }
     if (state.uiState === 'empty' || org.orgApps.length === 0) {
-      body += '<div class="card">' + stateBlock({
-        icon: 'layout-grid', tone: 'is-brand', title: '组织还没有开通应用',
-        desc: '为组织开通应用后，所有成员按发布状态与授权自动可用；停止服务的应用不会出现在这里。',
+      return headPlain + body + '<div class="card">' + stateBlock({
+        icon: 'layout-grid', tone: 'is-brand', title: '还没有为组织开通应用',
+        desc: '开通后成员按发布状态与授权使用。',
         actions: (canManage ? '<button type="button" class="btn btn-primary" data-action="grant-org-app-open">' + icon('plus') + '为组织开通应用</button>' : '<button type="button" class="btn btn-primary" data-action="go" data-page="org-detail">返回组织详情</button>')
       }) + '</div>';
-      return head + body;
     }
-    const gate = !canManage ? '<div class="inline-gate" role="note">' + icon('lock') + '<div><span class="gate-title">应用授权需要组织 owner 或 admin</span><br>你可以查看组织已开通的应用与能力范围，但不能开通或回收。</div></div>' : '';
+    const gate = !canManage ? '<div class="inline-gate" role="note">' + icon('lock') + '<div><span class="gate-title">只有所有者或管理员可以管理应用授权</span></div></div>' : '';
     const cards = org.orgApps.map(function (a) {
-      const app = APPS.filter(function (x) { return x.key === a.key; })[0] || { icon: 'layout-grid', grantIcon: '' };
-      return '<article class="card app-card"><div class="app-head"><span class="icon-tile" aria-hidden="true">' + icon(app.icon || 'layout-grid') + '</span><div class="app-titles"><h3>' + esc(a.name) + '</h3><span class="app-cat">开通于 ' + esc(a.grantedAt) + ' · 模板：' + esc(a.template) + '</span></div>' + badge('已开通', 'success') + '</div>' +
+      const app = APPS.filter(function (x) { return x.key === a.key; })[0] || { icon: 'layout-grid' };
+      return '<article class="card app-card"><div class="app-head"><span class="icon-tile" aria-hidden="true">' + icon(app.icon || 'layout-grid') + '</span><div class="app-titles"><h3>' + esc(a.name) + '</h3><span class="app-cat">开通于 ' + esc(a.grantedAt) + '，模板：' + esc(a.template) + '</span></div></div>' +
         '<div class="scope-chips">' + a.caps.map(function (c) { return '<span class="chip">' + esc(c) + '</span>'; }).join('') + '</div>' +
-        '<div class="app-actions">' + (canManage ? '<button type="button" class="btn btn-outline btn-sm" data-action="revoke-org-app-open" data-key="' + esc(a.key) + '" data-name="' + esc(a.name) + '">回收应用授权</button>' : '') + '<span class="list-meta">只回收本应用白名单内能力</span></div></article>';
+        '<div class="app-actions">' + (canManage ? '<button type="button" class="btn btn-outline btn-sm" data-action="revoke-org-app-open" data-key="' + esc(a.key) + '" data-name="' + esc(a.name) + '">回收应用授权</button>' : '') + '</div></article>';
     }).join('');
-    body += gate + '<div class="grid-2">' + cards + '</div>' +
-      '<p class="app-note">组织级应用授权与管理端应用发布状态、realm 规则共同生效：`public_off` 应用拒绝新授权；`beta` 需组织在尝鲜名单内。</p>';
+    body += gate + '<div class="grid-2">' + cards + '</div>';
     return head + body;
   }
 
   // ---------------------------------------------------------------- 应用中心
   function appStateFor(app) {
-    // 仅 Chat 受演示栏发布状态切换影响；其余按演示目录状态
     if (app.key === 'chat') {
       if (state.publish === 'public_off') return 'public_off';
       if (state.publish === 'beta-out') return 'beta_out';
@@ -2215,48 +2157,38 @@ const ICON_PATHS = {
     const granted = (state.grants || GRANTS).some(function (g) { return g.key === app.key; });
     let badgeHTML = '', desc = app.desc, note = '', actions = '';
     if (s === 'public_on') {
-      badgeHTML = badge('可用', 'success');
       if (granted) {
-        actions = '<button type="button" class="btn btn-primary btn-sm" data-action="open-app" data-key="' + esc(app.key) + '">' + icon('external-link') + esc(app.openLabel) + '</button>' +
+        actions = '<button type="button" class="btn btn-outline btn-sm" data-action="open-app" data-key="' + esc(app.key) + '">' + icon('external-link') + esc(app.openLabel) + '</button>' +
           '<button type="button" class="btn btn-outline btn-sm" data-action="revoke-grant-open" data-key="' + esc(app.key) + '">撤销授权</button>';
       } else {
         badgeHTML = badge('未授权', 'warning');
-        desc = app.desc + (app.key === 'dive' ? '' : '');
-        note = '<div class="app-note">' + icon('info') + '<span>尚未为此账号或所属组织开通。请联系 Hive 管理员或组织 owner 开通；开通只追加本应用白名单能力。</span></div>';
+        note = '<div class="app-note">' + icon('info') + '<span>需要管理员或组织所有者开通。</span></div>';
         actions = '<button type="button" class="btn btn-outline btn-sm" data-action="toast-request-app" data-key="' + esc(app.key) + '">联系管理员开通</button>';
       }
     } else if (s === 'beta_in') {
-      badgeHTML = badge('尝鲜可用', 'info');
-      desc = '你的组织在尝鲜名单内，可以按授权使用该应用。';
-      actions = '<button type="button" class="btn btn-primary btn-sm" data-action="toast-demo" data-msg="Bugsink 为尝鲜演示，未接入真实入口">' + icon('external-link') + esc(app.openLabel) + '</button>';
+      badgeHTML = '';
+      actions = '<button type="button" class="btn btn-outline btn-sm" data-action="toast-demo" data-msg="Bugsink 为尝鲜演示，未接入真实入口">' + icon('external-link') + esc(app.openLabel) + '</button>';
     } else if (s === 'beta_out') {
-      badgeHTML = badge('尝鲜名单外', ''); 
-      desc = '应用处于 beta 尝鲜阶段；你的账号或组织不在尝鲜名单内，暂时不可见、不可授权。';
-      note = '<div class="app-note">' + icon('lock') + '<span>如需体验，请联系管理员将你的组织加入尝鲜名单。</span></div>';
+      badgeHTML = badge('尝鲜名单外', '');
+      note = '<div class="app-note">' + icon('lock') + '<span>请联系管理员将你的组织加入尝鲜名单。</span></div>';
       actions = '<button type="button" class="btn btn-outline btn-sm" disabled aria-disabled="true">暂不可用</button>';
     } else if (s === 'public_off') {
       badgeHTML = badge('停止服务', 'warning');
-      desc = '该应用已停止服务：入口对外部客户隐藏，新的授权被拒绝，既有会话按应用策略失效或拒绝续期。';
-      note = '<div class="app-note">' + icon('power') + '<span>停止服务状态可读；不会出现死链或 500。</span></div>';
       actions = '<button type="button" class="btn btn-outline btn-sm" data-action="go" data-page="app-stopped" data-key="' + esc(app.key) + '">查看状态</button>';
     } else if (s === 'internal_only') {
       badgeHTML = badge('未开放', '');
-      desc = app.desc;
-      note = '<div class="app-note">' + icon('lock') + '<span>当前仅对内部员工开放；外部客户不可见、不可授权。</span></div>';
       actions = '<button type="button" class="btn btn-outline btn-sm" disabled aria-disabled="true">仅内部可用</button>';
     } else if (s === 'not_granted') {
       badgeHTML = badge('未授权', 'warning');
-      note = '<div class="app-note">' + icon('info') + '<span>该应用需要 TokenAPI 设备凭据；尚未为你的组织开通。</span></div>';
+      note = '<div class="app-note">' + icon('info') + '<span>需要 TokenAPI 设备凭据，并开通应用。</span></div>';
       actions = '<button type="button" class="btn btn-outline btn-sm" data-action="toast-request-app" data-key="' + esc(app.key) + '">联系管理员开通</button>';
     }
-    // 外部视角：internal_only / 接入应用默认不可见；但设计原型保留展示以说明状态矩阵
     if (!external && s === 'public_on' && !granted) {
-      actions = '<button type="button" class="btn btn-primary btn-sm" data-action="open-app" data-key="' + esc(app.key) + '">' + icon('external-link') + esc(app.openLabel) + '</button>';
+      actions = '<button type="button" class="btn btn-outline btn-sm" data-action="open-app" data-key="' + esc(app.key) + '">' + icon('external-link') + esc(app.openLabel) + '</button>';
     }
     return '<article class="card app-card">' +
       '<div class="app-head"><span class="icon-tile" aria-hidden="true">' + icon(app.icon || 'layout-grid') + '</span>' +
-        '<div class="app-titles"><h3>' + esc(app.name) + '</h3><span class="app-cat">' + esc(app.category) + '</span></div>' + badgeHTML + '</div>' +
-      '<p class="app-desc">' + esc(desc) + '</p>' +
+        '<div class="app-titles"><h3>' + esc(app.name) + '</h3></div>' + badgeHTML + '</div>' +
       (app.granted && app.granted.length && s === 'public_on' ? '<div class="scope-chips">' + app.granted.map(function (c) { return '<span class="chip">' + esc(c) + '</span>'; }).join('') + '</div>' : '') +
       note +
       (actions ? '<div class="app-actions">' + actions + '</div>' : '') +
@@ -2268,16 +2200,15 @@ const ICON_PATHS = {
     const error = state.uiState === 'error';
     const empty = state.uiState === 'empty';
     const external = state.realm === 'external';
-    let head = pageHead('应用中心', external ? '可用应用' : '应用目录（内部视角）',
-      external ? '应用可用性由发布状态、你的账号或组织授权共同决定；停止服务与未开放的应用会给出可读状态与归位动作。' : '内部账号可见全部应用；外部客户仅见按状态与授权开放的应用。',
+    let head = pageHead(external ? '可用应用' : '应用目录',
       '<button type="button" class="btn btn-outline" data-action="go" data-page="account-apps">' + icon('layout-grid') + '已授权应用</button>');
 
     if (error) {
       return head + '<div class="card">' + stateBlock({
         icon: 'alert-circle', tone: 'is-danger', title: '应用目录加载失败',
-        desc: '应用目录是入口的唯一事实源；服务暂不可用时不会显示任何死链。可以重试。',
+        desc: '服务暂时不可用，没有显示任何入口。',
         actions: '<button type="button" class="btn btn-primary" data-action="retry">' + icon('refresh') + '重试</button>',
-        details: 'E_UPSTREAM_TIMEOUT · req_3e7a55 · GET /api/apps/catalog'
+        details: 'E_UPSTREAM_TIMEOUT / req_3e7a55 / GET /api/apps/catalog'
       }) + '</div>';
     }
     if (loading) {
@@ -2289,9 +2220,9 @@ const ICON_PATHS = {
     }
     if (empty) {
       return head + '<div class="card">' + stateBlock({
-        icon: 'layers', tone: 'is-brand', title: external ? '当前没有可用的应用' : '应用目录为空',
-        desc: external ? '你所在的组织尚未开通应用，或公开应用都已停止服务。你可以联系管理员开通，或查看已授权应用。' : '管理员尚未登记任何应用；请前往 Hive 管理端应用目录维护。',
-        actions: '<button type="button" class="btn btn-primary" data-action="go" data-page="account-apps">查看已授权应用</button><button type="button" class="btn btn-outline" data-action="go" data-page="account-profile">返回我的账号</button>'
+        icon: 'layers', tone: 'is-brand', title: external ? '当前没有可用应用' : '应用目录为空',
+        desc: external ? '联系管理员开通应用。' : '在 Hive 管理端应用目录登记应用。',
+        actions: '<button type="button" class="btn btn-primary" data-action="go" data-page="account-apps">查看已授权应用</button>'
       }) + '</div>';
     }
     const visible = external
@@ -2303,12 +2234,9 @@ const ICON_PATHS = {
       const list = visible.filter(function (a) { return a.category === cat; });
       if (!list.length) return;
       body += '<section class="stack" aria-labelledby="cat-' + cat + '"><h2 id="cat-' + cat + '" class="sr-only" style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)">' + esc(cat) + '</h2>' +
-        '<div class="row"><span class="eyebrow">' + esc(cat) + '</span><span class="list-meta">' + list.length + ' 个</span></div>' +
+        '<div class="row"><span class="list-title">' + esc(cat) + '</span></div>' +
         '<div class="grid-2">' + list.map(appCardHTML).join('') + '</div></section>';
     });
-    if (external) {
-      body += '<p class="app-note">默认可见范围：公开应用（已授权）与尝鲜名单内应用；停止服务或未开放的应用仅展示可读状态，不提供入口。内部专属应用不对外部客户显示。</p>';
-    }
     return head + body;
   }
 
@@ -2316,25 +2244,19 @@ const ICON_PATHS = {
     const key = state.pageData.stoppedKey || 'chat';
     const app = APPS.filter(function (a) { return a.key === key; })[0] || APPS[0];
     const stopped = state.publish === 'public_off' || key === 'tunnels' || state.uiState === 'forbidden';
-    let head = pageHead('应用', app.name + ' · 停止服务', '应用停止服务后，外部入口隐藏、新授权被拒绝；此页是可读的状态说明，不会继续请求业务接口。');
+    let head = pageHead(app.name + ' 停止服务');
     let cards = '';
     if (stopped) {
       cards = '<div class="card">' + stateBlock({
         icon: 'power', tone: 'is-warning', title: app.name + ' 已停止服务',
-        desc: '管理员已将应用发布状态设为 public_off（停止服务）。对外部客户的入口已隐藏，新的授权会被拒绝；既有会话与凭证按该应用的凭证策略吊销或拒绝续期。',
-        actions: '<button type="button" class="btn btn-primary" data-action="go" data-page="apps">返回应用中心</button><button type="button" class="btn btn-outline" data-action="go" data-page="account-apps">查看其它已授权应用</button>',
-        details: 'app=' + app.key + ' · publish_state=public_off · 审计事件 app.publish_state.changed'
-      }) + '</div>' +
-      '<div class="card"><div class="card-head"><div class="card-titles"><h2>停止服务时会发生什么</h2><p>状态变更立即生效，不依赖重新部署；管理端保留状态与数据。</p></div></div><div class="card-body"><ol class="steps">' +
-        '<li><strong>外部入口隐藏</strong>：应用中心与已授权应用不再显示可用入口，直接打开只看到本状态页。</li>' +
-        '<li><strong>拒绝新授权</strong>：管理员或组织 owner 尝试新增授权会收到 409/403 可读错误。</li>' +
-        '<li><strong>凭证处置</strong>：按该应用约定策略吊销或拒绝续期既有会话、令牌与设备注册；操作写入审计。</li>' +
-        '<li><strong>恢复服务</strong>：管理员将状态改回 beta 或 public_on 后，授权与入口按新状态重新计算。</li>' +
-        '</ol></div></div>';
+        desc: '对外部客户的入口已隐藏，新的授权会被拒绝，既有会话与凭证按该应用策略处理。',
+        actions: '<button type="button" class="btn btn-primary" data-action="go" data-page="apps">返回应用中心</button><button type="button" class="btn btn-outline" data-action="go" data-page="account-apps">查看已授权应用</button>',
+        details: 'app=' + app.key + ' publish_state=public_off'
+      }) + '</div>';
     } else {
       cards = '<div class="card">' + stateBlock({
-        icon: 'circle-check', tone: 'is-brand', title: app.name + ' 正在正常运行',
-        desc: '该应用当前不是停止服务状态；若你看到本页，可能是演示状态未切换。可返回应用中心查看可用入口。',
+        icon: 'circle-check', tone: 'is-brand', title: app.name + ' 正在运行',
+        desc: '',
         actions: '<button type="button" class="btn btn-primary" data-action="go" data-page="apps">返回应用中心</button>'
       }) + '</div>';
     }
@@ -2343,20 +2265,19 @@ const ICON_PATHS = {
 
   // ---------------------------------------------------------------- 五态总览（设计证据页）
   function renderStates() {
-    let head = pageHead('设计原型 · 状态矩阵', '五态总览', '每页都显式实现加载 / 空 / 错误 / 权限不足 / 成功五态；状态不是裸文案，必须说明发生了什么、能否恢复、下一步做什么。');
+    let head = pageHead('五态总览');
     const blocks = [
-      { label: '加载中', badge: 'Skeleton', inner: '<div class="stack-sm" role="status" aria-label="正在加载示例"><div class="sk-row"><span class="sk sk-circle"></span><div class="sk-body"><span class="sk sk-line w-60"></span><span class="sk sk-line w-30"></span></div></div><div class="sk-row"><span class="sk sk-circle"></span><div class="sk-body"><span class="sk sk-line w-60"></span><span class="sk sk-line w-30"></span></div></div></div>' },
-      { label: '空', badge: 'Empty', inner: stateBlock({ icon: 'layout-grid', tone: 'is-brand', title: '还没有已授权应用', desc: '授权应用后，它会出现在这里。到应用中心查看当前可用的应用与开放状态。', actions: '<button type="button" class="btn btn-primary btn-sm" data-action="go" data-page="apps">前往应用中心</button>' }) },
-      { label: '错误', badge: 'Alert', inner: stateBlock({ icon: 'alert-circle', tone: 'is-danger', title: '应用目录加载失败', desc: '服务暂时不可用，你的授权没有被修改。可以重试或稍后再来。', actions: '<button type="button" class="btn btn-primary btn-sm" data-action="retry">' + icon('refresh') + '重试</button>', details: 'E_UPSTREAM_TIMEOUT · req_5b2e11' }) },
-      { label: '权限不足', badge: 'CapabilityGate / 组织角色', inner: stateBlock({ icon: 'lock', tone: 'is-warning', title: '邀请管理需要组织 owner 或 admin', desc: '你的组织角色是 member：可以查看成员，但不能发送、吊销或重发邀请。', actions: '<button type="button" class="btn btn-outline btn-sm" data-action="go" data-page="org-detail">返回组织详情</button>' }) },
-      { label: '成功', badge: 'Toast / 行内', inner: stateBlock({ icon: 'circle-check', tone: 'is-brand', title: '密码已更新', desc: '新密码已生效，其它会话与已签发令牌已按策略失效；本次登录保持不变。', actions: '<button type="button" class="btn btn-outline btn-sm" data-action="toast-demo" data-msg="已复制审计 ID aud_9f2a">查看审计事件</button>' }) },
-      { label: '停止服务', badge: 'App public_off', inner: stateBlock({ icon: 'power', tone: 'is-warning', title: 'Chat 已停止服务', desc: '对外部客户的入口已隐藏，新的授权被拒绝；既有会话按应用策略失效。', actions: '<button type="button" class="btn btn-outline btn-sm" data-action="go" data-page="app-stopped">查看状态页</button>' }) }
+      { label: '加载中', inner: '<div class="stack-sm" role="status" aria-label="正在加载示例"><div class="sk-row"><span class="sk sk-circle"></span><div class="sk-body"><span class="sk sk-line w-60"></span><span class="sk sk-line w-30"></span></div></div><div class="sk-row"><span class="sk sk-circle"></span><div class="sk-body"><span class="sk sk-line w-60"></span><span class="sk sk-line w-30"></span></div></div></div>' },
+      { label: '空', inner: stateBlock({ icon: 'layout-grid', tone: 'is-brand', title: '还没有已授权应用', desc: '到应用中心查看可用应用。', actions: '<button type="button" class="btn btn-outline btn-sm" data-action="go" data-page="apps">前往应用中心</button>' }) },
+      { label: '错误', inner: stateBlock({ icon: 'alert-circle', tone: 'is-danger', title: '应用目录加载失败', desc: '服务暂时不可用，你的授权没有被修改。', actions: '<button type="button" class="btn btn-outline btn-sm" data-action="retry">' + icon('refresh') + '重试</button>', details: 'E_UPSTREAM_TIMEOUT / req_5b2e11' }) },
+      { label: '权限不足', inner: stateBlock({ icon: 'lock', tone: 'is-warning', title: '只有所有者或管理员可以管理邀请', desc: '你可以查看成员。', actions: '<button type="button" class="btn btn-outline btn-sm" data-action="go" data-page="org-detail">返回组织详情</button>' }) },
+      { label: '成功', inner: stateBlock({ icon: 'circle-check', tone: 'is-brand', title: '已更新密码', desc: '其它设备上的会话已失效。', actions: '<button type="button" class="btn btn-outline btn-sm" data-action="toast-demo" data-msg="已复制审计 ID aud_9f2a">查看审计事件</button>' }) },
+      { label: '停止服务', inner: stateBlock({ icon: 'power', tone: 'is-warning', title: 'Chat 已停止服务', desc: '对外部客户的入口已隐藏。', actions: '<button type="button" class="btn btn-outline btn-sm" data-action="go" data-page="app-stopped">查看状态页</button>' }) }
     ];
     const cards = blocks.map(function (b) {
-      return '<section class="card"><div class="card-head"><div class="card-titles"><h2>' + esc(b.label) + '</h2></div>' + badge(b.badge) + '</div><div class="card-body">' + b.inner + '</div></section>';
+      return '<section class="card"><div class="card-head"><div class="card-titles"><h2>' + esc(b.label) + '</h2></div></div><div class="card-body">' + b.inner + '</div></section>';
     }).join('');
-    return head + '<div class="grid-2">' + cards + '</div>' +
-      '<p class="app-note">五态覆盖：认证页（错误请用演示栏切换错误态查看）、我的账号（资料/安全/已授权应用）、组织自助（列表/成员/邀请/应用授权）、应用中心（加载/空/错误/状态页）。</p>';
+    return head + '<div class="grid-2">' + cards + '</div>';
   }
 
   // ---------------------------------------------------------------- 渲染调度
@@ -2379,14 +2300,16 @@ const ICON_PATHS = {
     if (pkSel && pkSel.value !== state.passkey) pkSel.value = state.passkey;
     const pubSel = document.getElementById('ctlPublish');
     if (pubSel && pubSel.value !== state.publish) pubSel.value = state.publish;
+    const polSel = document.getElementById('ctlPolicy');
+    if (polSel && polSel.value !== state.registerPolicy) polSel.value = state.registerPolicy;
     const cur = document.getElementById('demoCurrent');
-    if (cur) cur.textContent = '· ' + (PAGE_LABELS[state.page] || state.page);
+    if (cur) cur.textContent = PAGE_LABELS[state.page] || state.page;
 
     let html = '';
     if (AUTH_PAGES[state.page]) {
       let inner = '';
       if (state.page === 'login' || state.page === 'login-hive' || state.page === 'login-pk-unsupported') inner = loginCard(state.page);
-      else if (state.page === 'forgot') inner = renderForgot();
+      else if (state.page === 'forgot' || state.page === 'forgot-admin') inner = renderForgot();
       else if (state.page.indexOf('register-') === 0) inner = renderRegister(state.page);
       html = renderAuthShell(inner);
     } else {
@@ -2430,7 +2353,7 @@ const ICON_PATHS = {
     if (page === 'login-pk-unsupported') state.passkey = 'unsupported';
     if (page === 'login' || page === 'login-hive') state.passkey = state.passkey === 'unsupported' ? state.passkey : 'supported';
     if (page === 'login' || page === 'login-hive' || page.indexOf('register-') === 0) state.authBanner = null;
-    if (page === 'forgot') { state.forgotStep = 1; state.authBanner = null; }
+    if (page === 'forgot' || page === 'forgot-admin') { state.forgotStep = (page === 'forgot-admin' || state.pageData.forgotStart === 3) ? 3 : 1; state.authBanner = null; }
     if (page === 'org-detail' || page === 'org-invite' || page === 'org-apps') {
       state.pageData.selectedOrg = state.pageData.selectedOrg || selectedOrgId();
     }
@@ -2522,6 +2445,8 @@ const ICON_PATHS = {
         closeDialog(); toast('success', '已回收组织应用授权'); render(); break;
       }
       case 'grant-org-app-open': openDialog({ type: 'grant-org-app', orgId: selectedOrgId(), orgName: orgData(selectedOrgId()).name }); break;
+      case 'forgot-admin': state.forgotStep = 3; state.authBanner = null; render(); break;
+      case 'forgot-back': state.forgotStep = 1; state.authBanner = null; render(); break;
       case 'toast-request-app': toast('info', '已向管理员发送开通申请（演示）'); break;
       case 'toast-mail': toast('info', '将打开 mail.fde2e.com Webmail（演示）'); break;
       case 'toast-demo': toast('info', el.getAttribute('data-msg') || '操作成功（演示）'); break;
@@ -2716,7 +2641,6 @@ const ICON_PATHS = {
     }
     if (t.id === 'ctlRealm') {
       state.realm = t.value;
-      if (state.realm !== 'internal' && canSeeAdmin()) { /* nothing */ }
       render();
       return;
     }
@@ -2734,6 +2658,12 @@ const ICON_PATHS = {
       return;
     }
     if (t.id === 'ctlPublish') { state.publish = t.value; render(); return; }
+    if (t.id === 'ctlPolicy') {
+      state.registerPolicy = t.value;
+      if (state.page === 'register-open' || state.page === 'register-invite' || state.page === 'register-closed') state.page = 'register-' + t.value;
+      render();
+      return;
+    }
     if (t.getAttribute && t.getAttribute('data-change') === 'org-select') {
       state.pageData.selectedOrg = t.value;
       render();
@@ -2777,6 +2707,9 @@ const ICON_PATHS = {
     if (q.passkey === 'supported' || q.passkey === 'unsupported') state.passkey = q.passkey;
     if ('authbanner' in q && q.authbanner) state.authBanner = q.authbanner;
     if (q.org && ORG_DATA[q.org]) state.pageData.selectedOrg = q.org;
+    if (q.forgot === '3' || state.page === 'forgot-admin') { state.pageData.forgotStart = 3; state.forgotStep = 3; }
+    if (q.policy && ['open', 'invite', 'closed'].indexOf(q.policy) >= 0) state.registerPolicy = q.policy;
+    if (q.register === '1') state.pageData.registerStart = true;
     if (state.page === 'register-open' || state.page === 'register-invite' || state.page === 'register-closed') state.registerPolicy = state.page.replace('register-', '');
     if (state.page === 'app-stopped') state.pageData.stoppedKey = q.app && APPS.some(function (a) { return a.key === q.app; }) ? q.app : 'chat';
   })();
