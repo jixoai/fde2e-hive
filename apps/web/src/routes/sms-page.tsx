@@ -1787,24 +1787,26 @@ export function SmsPage() {
                                   >
                                     详情
                                   </Button>
-                                  <Button
-                                    size="sm"
-                                    variant="outline"
-                                    disabled={syncMessage.isPending}
-                                    onClick={() =>
-                                      syncMessage.mutate(message.id, {
-                                        onSuccess: (result) =>
-                                          toast.success(
-                                            result.changed
-                                              ? `状态已同步：${result.message.status}`
-                                              : "状态无变化",
-                                          ),
-                                        onError: (err) => toast.error(errorMessage(err)),
-                                      })
-                                    }
-                                  >
-                                    同步状态
-                                  </Button>
+                                  {selectedGroup?.canSend ? (
+                                    <Button
+                                      size="sm"
+                                      variant="outline"
+                                      disabled={syncMessage.isPending}
+                                      onClick={() =>
+                                        syncMessage.mutate(message.id, {
+                                          onSuccess: (result) =>
+                                            toast.success(
+                                              result.changed
+                                                ? `状态已同步：${result.message.status}`
+                                                : "状态无变化",
+                                            ),
+                                          onError: (err) => toast.error(errorMessage(err)),
+                                        })
+                                      }
+                                    >
+                                      同步状态
+                                    </Button>
+                                  ) : null}
                                 </div>
                   </ItemActions>
                               </Item>
@@ -1828,6 +1830,7 @@ export function SmsPage() {
                               <MessageRow
                                 key={message.id}
                                 message={message}
+                                canSync={selectedGroup?.canSend ?? false}
                                 onSelect={() => setSelectedMessageId(message.id)}
                                 onSync={() =>
                                   syncMessage.mutate(message.id, {
@@ -2044,11 +2047,13 @@ export function SmsPage() {
 
 function MessageRow({
   message,
+  canSync,
   onSelect,
   onSync,
   syncing,
 }: {
   message: SmsMessage;
+  canSync: boolean;
   onSelect: () => void;
   onSync: () => void;
   syncing: boolean;
@@ -2071,9 +2076,11 @@ function MessageRow({
           <Button size="sm" variant="outline" onClick={onSelect}>
             详情
           </Button>
-          <Button size="sm" variant="outline" disabled={syncing} onClick={onSync}>
-            同步状态
-          </Button>
+          {canSync ? (
+            <Button size="sm" variant="outline" disabled={syncing} onClick={onSync}>
+              同步状态
+            </Button>
+          ) : null}
         </div>
       </TableCell>
     </TableRow>
