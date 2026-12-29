@@ -7,7 +7,9 @@
 - `accounts.fde2e.com`：**统一登录中心与用户端**。所有人类账号（internal 与 external）都在这里登录、注册、改密、找回、查看「我的账号 / 已授权应用」；OIDC issuer 固定为 `https://accounts.fde2e.com`。
 - `hive.fde2e.com`：**内部管理端**（员工管理 / 客户管理 / 企业管理 / 应用 / 集成服务 / 系统）。仅 internal 且具管理权限（admin）的账号可建立管理端会话；管理会话通过 accounts 登录获得（见 §3），不单独维护第二套密码入口。普通 internal 员工（非 admin）不自建 hive 管理会话，其自助面在 accounts 用户端。
 - 同一 nginx 边缘按 Host 路由到同一 API 进程；SPA 按 `window.location.host`（或构建期配置）选择入口壳层与路由表，共用同一 UI 代码库。
-- 会话 cookie 使用 host-only（`Path=/`、`Secure`、`HttpOnly`、`SameSite=Lax`），MUST NOT 设 `Domain=.fde2e.com`；accounts 与 hive 各自持有会话，后端按 realm 与能力校验。hive 的管理端登录流程跳转/嵌入 accounts 登录页，凭据只提交到 accounts host（不把账密交给 hive 页面）。
+- 会话 cookie 使用 host-only（`Path=/`、`Secure`、`HttpOnly`、`SameSite=Lax`），MUST NOT 设 `Domain=.fde2e.com`；accounts 与 hive 各自持有会话，后端按 realm 与能力校验。
+- **hive 登录跳转（Owner 2026-12-29 裁决）**：访问 `hive.fde2e.com` 需要登录时 302 到 `https://accounts.fde2e.com/?redirectTo=<当前 hive URL 编码>`；accounts 完成登录后按白名单校验 `redirectTo`（仅 hive 管理端允许的 origin/path）并 302 回带一次性 code，hive 用 `POST /api/auth/sso/exchange` 换取 hive host-only 会话；凭据只提交到 accounts host，hive 不接受密码直输。
+- **Phase 2 迁移/撤改（交接 2026-12-29）**：Phase 2 已上线的 `loginType=user|enterprise`、`kind='user'` 登录/注册分支、`hive.fde2e.com` 登录/注册/账号/改密/找回/OAuth consent/CLI authorize 页面与相关 API 折叠到 accounts 域；WebAuthn Relying Party 默认改由 accounts issuer 派生（`WEBAUTHN_RP_ID/RP_ORIGINS` 指向 accounts）；`webauthn` spec 中的登录页/账号安全页宿主改为 accounts。**保留** Chat OIDC exchange（`/api/chat/auth/oidc/exchange`，`chat-web` 客户端改挂 accounts issuer、`realm_scope=external`）、chat 运行时配置、Magpie 能力与后台管理页。**替换** `kind='user'` 语义为 `realm=external、actor_kind=human`，删除 `loginType`。
 
 ## 2. 账号主体模型（realm × actor_kind × role）
 
@@ -21,7 +23,7 @@
 - 列模型定稿：现有 `accounts.kind`（personal/sub）**删除**；新增 `actor_kind ∈ ('human','agent')` 与 `realm ∈ ('internal','external')`。`parent_id` 父子子账号模型删除，企业成员关系改由 `org_members`（见 §6）。
 - 约束：`role=admin` 必须满足 `realm='internal' AND actor_kind='human'`（数据库 CHECK/触发器 + 应用层双保险）；hive 管理端只接受满足该条件的会话。
 - 人类员工社会身份/联系方式：`accounts` 增加可空 `contact_name`、`contact_email`、`contact_phone`（仅为记录/展示，不做强校验，agent 默认为空），管理面脱敏展示，不向外部泄露。
-- 存量回填（迁移）：现有账号全部 `realm='internal'`；`role=admin` 保持 internal human；现有 `kind='sub'` 账号转 `realm='external'`、`actor_kind='human'`，并按其 `parent_id` 生成/加入对应组织成员（见 §6 迁移）；存量 `capability_grants` 按新可授予范围审计，越界记录运行时按 realm 裁剪并标记待清理。
+- 存量回填（迁移，含 Phase 2 数据）：`kind='user'` 账号（普通用户）转 `realm='external'`、`actor_kind='human'`；`kind='sub'` 账号转 `realm='external'`、`actor_kind='human'` 并按 `parent_id` 生成/加入对应组织成员（见 §6）；`kind='personal'` 账号默认转 `realm='internal'`、`actor_kind='human'`（`role=admin` 保持 internal human），阶段如需把某些企业主账号划为 external 由 Owner 清单确认。存量 `capability_grants` 按新可授予范围审计，越界记录运行时按 realm 裁剪并标记待清理；旧 `kind` 列与 CHECK 约束删除，`parent_id` 删除（迁移完成后）。
 
 ## 3. 统一登录中心、Host 分流与注册策略
 
