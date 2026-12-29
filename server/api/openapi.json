@@ -2572,6 +2572,61 @@
         ],
         "type": "object"
       },
+      "Attempt": {
+        "additionalProperties": false,
+        "properties": {
+          "attempt": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "channelId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "errorCode": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "errorMessage": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "string"
+          },
+          "messageId": {
+            "type": "string"
+          },
+          "provider": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "messageId",
+          "attempt",
+          "channelId",
+          "provider",
+          "status",
+          "errorCode",
+          "errorMessage",
+          "createdAt"
+        ],
+        "type": "object"
+      },
       "AuditActorDTO": {
         "additionalProperties": false,
         "properties": {
@@ -3030,12 +3085,13 @@
             "type": "string"
           },
           "source": {
-            "description": "授予来源原始值；admin＝管理员直通",
+            "description": "授予来源原始值；admin＝管理员直通；group＝分组成员派生",
             "enum": [
               "manual",
               "invite",
               "plan",
-              "admin"
+              "admin",
+              "group"
             ],
             "type": "string"
           },
@@ -3079,7 +3135,8 @@
               "manual",
               "invite",
               "plan",
-              "admin"
+              "admin",
+              "group"
             ],
             "type": "string"
           }
@@ -3090,6 +3147,80 @@
           "source",
           "inherited"
         ],
+        "type": "object"
+      },
+      "Channel": {
+        "additionalProperties": false,
+        "properties": {
+          "accessKeyIdMask": {
+            "type": "string"
+          },
+          "config": {
+            "$ref": "#/components/schemas/ChannelConfig"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "groupId": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "priority": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "provider": {
+            "type": "string"
+          },
+          "region": {
+            "type": "string"
+          },
+          "secretsConfigured": {
+            "type": "boolean"
+          },
+          "status": {
+            "type": "string"
+          },
+          "updatedAt": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "groupId",
+          "name",
+          "provider",
+          "region",
+          "config",
+          "secretsConfigured",
+          "accessKeyIdMask",
+          "status",
+          "priority",
+          "createdAt",
+          "updatedAt"
+        ],
+        "type": "object"
+      },
+      "ChannelConfig": {
+        "additionalProperties": false,
+        "properties": {
+          "accessKeyIdMask": {
+            "type": "string"
+          },
+          "defaultSignName": {
+            "type": "string"
+          },
+          "endpoint": {
+            "type": "string"
+          }
+        },
         "type": "object"
       },
       "ChatAccountDTO": {
@@ -3782,13 +3913,10 @@
         "additionalProperties": false,
         "properties": {
           "signature": {
-            "description": "对 canonicalString 的 ECDSA P-256 DER 签名（base64url）",
+            "description": "对 canonicalString 的 ECDSA P-256 DER 签名（base64url）；缺失或不可验返回 401 E_TRADE_SIGNATURE_INVALID",
             "type": "string"
           }
         },
-        "required": [
-          "signature"
-        ],
         "type": "object"
       },
       "ChatTradeIntentGetOutputBody": {
@@ -5684,6 +5812,7 @@
               "E_WEBMAIL_UPSTREAM",
               "E_WEBMAIL_SEND_FAILED",
               "E_CONTACT_INCOMPLETE_PERSONAL",
+              "E_SMS_PROVIDER",
               "E_TRADE_KEY_EXISTS",
               "E_TRADE_KEY_NOT_SET",
               "E_TRADE_SIGNATURE_INVALID",
@@ -7212,6 +7341,170 @@
         ],
         "type": "object"
       },
+      "Member": {
+        "additionalProperties": false,
+        "properties": {
+          "accountId": {
+            "type": "string"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "displayName": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string"
+          },
+          "updatedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "username": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "accountId",
+          "username",
+          "displayName",
+          "role",
+          "createdAt",
+          "updatedAt"
+        ],
+        "type": "object"
+      },
+      "Message": {
+        "additionalProperties": false,
+        "properties": {
+          "attempts": {
+            "items": {
+              "$ref": "#/components/schemas/Attempt"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "bodyMasked": {
+            "type": "string"
+          },
+          "channelId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "createdBy": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "deliveredAt": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "errorCode": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "errorMessage": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "groupId": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "provider": {
+            "type": "string"
+          },
+          "providerMessageId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "providerRequestId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "requestId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sentAt": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "signatureId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "status": {
+            "type": "string"
+          },
+          "templateId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "toMasked": {
+            "type": "string"
+          },
+          "updatedAt": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "groupId",
+          "channelId",
+          "signatureId",
+          "templateId",
+          "provider",
+          "providerMessageId",
+          "providerRequestId",
+          "toMasked",
+          "bodyMasked",
+          "status",
+          "errorCode",
+          "errorMessage",
+          "requestId",
+          "createdBy",
+          "sentAt",
+          "deliveredAt",
+          "createdAt",
+          "updatedAt"
+        ],
+        "type": "object"
+      },
       "ModelsAccountDTO": {
         "additionalProperties": false,
         "properties": {
@@ -8484,6 +8777,27 @@
         ],
         "type": "object"
       },
+      "ProviderRef": {
+        "additionalProperties": false,
+        "properties": {
+          "signName": {
+            "type": "string"
+          },
+          "templateCode": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "ProviderRefs": {
+        "additionalProperties": false,
+        "properties": {
+          "aliyun": {
+            "$ref": "#/components/schemas/ProviderRef"
+          }
+        },
+        "type": "object"
+      },
       "Quota": {
         "additionalProperties": false,
         "properties": {
@@ -8774,6 +9088,793 @@
         ],
         "type": "object"
       },
+      "Signature": {
+        "additionalProperties": false,
+        "properties": {
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "groupId": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "notes": {
+            "type": "string"
+          },
+          "provider": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "updatedAt": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "groupId",
+          "name",
+          "provider",
+          "status",
+          "notes",
+          "createdAt",
+          "updatedAt"
+        ],
+        "type": "object"
+      },
+      "SmsChannelCreateInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "accessKeyId": {
+            "description": "AccessKeyId（写只，加密存储）",
+            "type": "string"
+          },
+          "accessKeySecret": {
+            "description": "AccessKeySecret（写只，加密存储）",
+            "type": "string"
+          },
+          "config": {
+            "$ref": "#/components/schemas/ChannelConfig",
+            "description": "公开配置（endpoint/defaultSignName）"
+          },
+          "name": {
+            "description": "通道名称（1–64）",
+            "type": "string"
+          },
+          "priority": {
+            "description": "优先级（0–10000，默认 100）",
+            "format": "int64",
+            "type": "integer"
+          },
+          "provider": {
+            "description": "上游适配器（缺省 aliyun）",
+            "type": "string"
+          },
+          "region": {
+            "description": "区域（缺省 cn-hangzhou）",
+            "type": "string"
+          },
+          "status": {
+            "description": "状态（缺省 draft）",
+            "enum": [
+              "draft",
+              "active",
+              "disabled"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "SmsChannelListOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "description": "通道列表（密钥只回掩码）",
+            "items": {
+              "$ref": "#/components/schemas/Channel"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "SmsChannelOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "channel": {
+            "$ref": "#/components/schemas/Channel",
+            "description": "短信通道（密钥只回掩码）"
+          }
+        },
+        "required": [
+          "channel"
+        ],
+        "type": "object"
+      },
+      "SmsChannelTestOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "latencyMs": {
+            "description": "耗时（毫秒）",
+            "format": "int64",
+            "type": "integer"
+          },
+          "ok": {
+            "description": "凭据与连通性是否有效",
+            "type": "boolean"
+          },
+          "provider": {
+            "description": "适配器名称",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ok",
+          "provider",
+          "latencyMs"
+        ],
+        "type": "object"
+      },
+      "SmsChannelUpdateInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "accessKeyId": {
+            "description": "新 AccessKeyId（写只）",
+            "type": "string"
+          },
+          "accessKeySecret": {
+            "description": "新 AccessKeySecret（写只）",
+            "type": "string"
+          },
+          "clearSecrets": {
+            "description": "清除已保存凭据（仅停用时允许）",
+            "type": "boolean"
+          },
+          "config": {
+            "$ref": "#/components/schemas/ChannelConfig",
+            "description": "公开配置（只更新提供的字段，其余保留）"
+          },
+          "name": {
+            "description": "新名称",
+            "type": "string"
+          },
+          "priority": {
+            "description": "新优先级",
+            "format": "int64",
+            "type": "integer"
+          },
+          "region": {
+            "description": "新区域",
+            "type": "string"
+          },
+          "status": {
+            "description": "新状态",
+            "enum": [
+              "draft",
+              "active",
+              "disabled"
+            ],
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "SmsGroupCreateInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "description": {
+            "description": "描述（≤500）",
+            "type": "string"
+          },
+          "name": {
+            "description": "分组名称（1–64）",
+            "type": "string"
+          },
+          "slug": {
+            "description": "分组标识（小写字母/数字/_/-，2–32）",
+            "type": "string"
+          }
+        },
+        "required": [
+          "slug",
+          "name"
+        ],
+        "type": "object"
+      },
+      "SmsGroupDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "canManage": {
+            "description": "当前账号是否可管理此分组（成员/通道）",
+            "type": "boolean"
+          },
+          "canSend": {
+            "description": "当前账号是否可在此分组发送",
+            "type": "boolean"
+          },
+          "canWrite": {
+            "description": "当前账号是否可编辑此分组模板/签名",
+            "type": "boolean"
+          },
+          "channelCount": {
+            "description": "通道数",
+            "format": "int64",
+            "type": "integer"
+          },
+          "createdAt": {
+            "description": "创建时间",
+            "format": "date-time",
+            "type": "string"
+          },
+          "description": {
+            "description": "分组描述",
+            "type": "string"
+          },
+          "id": {
+            "description": "分组 id",
+            "type": "string"
+          },
+          "memberCount": {
+            "description": "成员数",
+            "format": "int64",
+            "type": "integer"
+          },
+          "myRole": {
+            "description": "当前账号在该分组的分组成员角色（非成员为空串）",
+            "type": "string"
+          },
+          "name": {
+            "description": "分组名称",
+            "type": "string"
+          },
+          "signatureCount": {
+            "description": "签名数",
+            "format": "int64",
+            "type": "integer"
+          },
+          "slug": {
+            "description": "分组唯一标识",
+            "type": "string"
+          },
+          "status": {
+            "description": "分组状态",
+            "enum": [
+              "active",
+              "disabled"
+            ],
+            "type": "string"
+          },
+          "templateCount": {
+            "description": "模板数",
+            "format": "int64",
+            "type": "integer"
+          },
+          "updatedAt": {
+            "description": "更新时间",
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "slug",
+          "name",
+          "description",
+          "status",
+          "memberCount",
+          "channelCount",
+          "signatureCount",
+          "templateCount",
+          "myRole",
+          "canSend",
+          "canWrite",
+          "canManage",
+          "createdAt",
+          "updatedAt"
+        ],
+        "type": "object"
+      },
+      "SmsGroupListOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "description": "短信分组列表",
+            "items": {
+              "$ref": "#/components/schemas/SmsGroupDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "total": {
+            "description": "分组总数",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total"
+        ],
+        "type": "object"
+      },
+      "SmsGroupOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "group": {
+            "$ref": "#/components/schemas/SmsGroupDTO",
+            "description": "短信分组"
+          }
+        },
+        "required": [
+          "group"
+        ],
+        "type": "object"
+      },
+      "SmsGroupUpdateInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "description": {
+            "description": "新描述",
+            "type": "string"
+          },
+          "name": {
+            "description": "新名称",
+            "type": "string"
+          },
+          "status": {
+            "description": "active 或 disabled",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "SmsMemberListOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "description": "分组成员列表",
+            "items": {
+              "$ref": "#/components/schemas/Member"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "SmsMemberOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "member": {
+            "$ref": "#/components/schemas/Member",
+            "description": "分组成员"
+          }
+        },
+        "required": [
+          "member"
+        ],
+        "type": "object"
+      },
+      "SmsMemberSetInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "role": {
+            "description": "分组角色",
+            "enum": [
+              "viewer",
+              "operator",
+              "manager"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "role"
+        ],
+        "type": "object"
+      },
+      "SmsMessageListOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "description": "发送记录列表（号码/正文只回掩码）",
+            "items": {
+              "$ref": "#/components/schemas/Message"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "page": {
+            "description": "页码",
+            "format": "int64",
+            "type": "integer"
+          },
+          "pageSize": {
+            "description": "每页数量",
+            "format": "int64",
+            "type": "integer"
+          },
+          "total": {
+            "description": "匹配总数",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "page",
+          "pageSize"
+        ],
+        "type": "object"
+      },
+      "SmsMessageOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "message": {
+            "$ref": "#/components/schemas/Message",
+            "description": "发送记录（含尝试记录）"
+          }
+        },
+        "required": [
+          "message"
+        ],
+        "type": "object"
+      },
+      "SmsMessageSyncOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "changed": {
+            "description": "本次是否改变了状态",
+            "type": "boolean"
+          },
+          "message": {
+            "$ref": "#/components/schemas/Message",
+            "description": "同步后的发送记录"
+          },
+          "synced": {
+            "description": "上游是否返回了状态",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "message",
+          "synced",
+          "changed"
+        ],
+        "type": "object"
+      },
+      "SmsOKOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "ok": {
+            "description": "是否成功",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok"
+        ],
+        "type": "object"
+      },
+      "SmsSendInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "channelId": {
+            "description": "指定通道 id（缺省按优先级选启用通道）",
+            "type": "string"
+          },
+          "groupId": {
+            "description": "短信分组 id",
+            "type": "string"
+          },
+          "params": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "模板变量取值",
+            "type": "object"
+          },
+          "requestId": {
+            "description": "幂等请求 id（同分组内唯一）",
+            "type": "string"
+          },
+          "signatureId": {
+            "description": "已审核签名 id（可选）",
+            "type": "string"
+          },
+          "signatureName": {
+            "description": "已审核签名名称（可选）",
+            "type": "string"
+          },
+          "templateId": {
+            "description": "已审核模板 id",
+            "type": "string"
+          },
+          "to": {
+            "description": "接收号码（+86/11 位或 E.164）",
+            "type": "string"
+          }
+        },
+        "required": [
+          "groupId",
+          "templateId",
+          "to"
+        ],
+        "type": "object"
+      },
+      "SmsSendOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "duplicate": {
+            "description": "true＝同一 requestId 重放返回既有消息",
+            "type": "boolean"
+          },
+          "message": {
+            "$ref": "#/components/schemas/Message",
+            "description": "发送记录（失败消息也落库）"
+          }
+        },
+        "required": [
+          "message",
+          "duplicate"
+        ],
+        "type": "object"
+      },
+      "SmsSignatureCreateInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "description": "签名名称（2–25）",
+            "type": "string"
+          },
+          "notes": {
+            "description": "备注（≤500）",
+            "type": "string"
+          },
+          "provider": {
+            "description": "上游（缺省 aliyun）",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "SmsSignatureListOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "description": "签名列表",
+            "items": {
+              "$ref": "#/components/schemas/Signature"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "SmsSignatureOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "signature": {
+            "$ref": "#/components/schemas/Signature",
+            "description": "短信签名"
+          }
+        },
+        "required": [
+          "signature"
+        ],
+        "type": "object"
+      },
+      "SmsSignatureUpdateInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "description": "新名称",
+            "type": "string"
+          },
+          "notes": {
+            "description": "新备注",
+            "type": "string"
+          },
+          "status": {
+            "description": "新状态",
+            "enum": [
+              "draft",
+              "submitted",
+              "approved",
+              "rejected",
+              "disabled"
+            ],
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "SmsTemplateApproveInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "providerRefs": {
+            "$ref": "#/components/schemas/ProviderRefs",
+            "description": "厂商映射（须含 aliyun.templateCode）"
+          }
+        },
+        "type": "object"
+      },
+      "SmsTemplateCreateInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "category": {
+            "description": "分类（缺省 notification）",
+            "enum": [
+              "otp",
+              "notification",
+              "marketing"
+            ],
+            "type": "string"
+          },
+          "content": {
+            "description": "模板内容（{{var}} 方言，≤500）",
+            "type": "string"
+          },
+          "description": {
+            "description": "描述（≤500）",
+            "type": "string"
+          },
+          "name": {
+            "description": "模板名称（1–64）",
+            "type": "string"
+          },
+          "providerRefs": {
+            "$ref": "#/components/schemas/ProviderRefs",
+            "description": "厂商映射（如 aliyun.templateCode）"
+          },
+          "variables": {
+            "description": "变量元数据（缺省由内容推导）",
+            "items": {
+              "$ref": "#/components/schemas/VariableSpec"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "name",
+          "content"
+        ],
+        "type": "object"
+      },
+      "SmsTemplateListOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "description": "模板列表",
+            "items": {
+              "$ref": "#/components/schemas/Template"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "SmsTemplateOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "template": {
+            "$ref": "#/components/schemas/Template",
+            "description": "短信模板"
+          }
+        },
+        "required": [
+          "template"
+        ],
+        "type": "object"
+      },
+      "SmsTemplateUpdateInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "category": {
+            "description": "新分类",
+            "enum": [
+              "otp",
+              "notification",
+              "marketing"
+            ],
+            "type": "string"
+          },
+          "content": {
+            "description": "新内容（改动会递增 version 并重置为 draft）",
+            "type": "string"
+          },
+          "description": {
+            "description": "新描述",
+            "type": "string"
+          },
+          "name": {
+            "description": "新名称",
+            "type": "string"
+          },
+          "providerRefs": {
+            "$ref": "#/components/schemas/ProviderRefs",
+            "description": "新厂商映射"
+          },
+          "variables": {
+            "description": "新变量元数据",
+            "items": {
+              "$ref": "#/components/schemas/VariableSpec"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "SmsUsageOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "description": "按 provider/group/outcome 分组明细",
+            "items": {
+              "$ref": "#/components/schemas/UsageBreakdown"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "summary": {
+            "$ref": "#/components/schemas/UsageSummary",
+            "description": "用量汇总（仅条数与分段，不含价格）"
+          }
+        },
+        "required": [
+          "summary",
+          "items"
+        ],
+        "type": "object"
+      },
       "SubAccountDTO": {
         "additionalProperties": false,
         "properties": {
@@ -9031,6 +10132,71 @@
             ]
           }
         },
+        "type": "object"
+      },
+      "Template": {
+        "additionalProperties": false,
+        "properties": {
+          "category": {
+            "type": "string"
+          },
+          "content": {
+            "type": "string"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "groupId": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "providerRefs": {
+            "$ref": "#/components/schemas/ProviderRefs"
+          },
+          "status": {
+            "type": "string"
+          },
+          "updatedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "variables": {
+            "items": {
+              "$ref": "#/components/schemas/VariableSpec"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "version": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "groupId",
+          "name",
+          "description",
+          "category",
+          "content",
+          "variables",
+          "status",
+          "providerRefs",
+          "version",
+          "createdAt",
+          "updatedAt"
+        ],
         "type": "object"
       },
       "TokenAPIApplyItem": {
@@ -11247,6 +12413,94 @@
           "name",
           "type",
           "size"
+        ],
+        "type": "object"
+      },
+      "UsageBreakdown": {
+        "additionalProperties": false,
+        "properties": {
+          "count": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "groupId": {
+            "type": "string"
+          },
+          "outcome": {
+            "type": "string"
+          },
+          "provider": {
+            "type": "string"
+          },
+          "segments": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "provider",
+          "groupId",
+          "outcome",
+          "count",
+          "segments"
+        ],
+        "type": "object"
+      },
+      "UsageSummary": {
+        "additionalProperties": false,
+        "properties": {
+          "delivered": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "deliveryFailed": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "failed": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "segments": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "sent": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "total": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total",
+          "sent",
+          "delivered",
+          "failed",
+          "deliveryFailed",
+          "segments"
+        ],
+        "type": "object"
+      },
+      "VariableSpec": {
+        "additionalProperties": false,
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "maxLength": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "required": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "key",
+          "required"
         ],
         "type": "object"
       },
@@ -32286,6 +33540,3389 @@
         "x-hive-audience": "user",
         "x-hive-destructive": false,
         "x-hive-name": "hive overview"
+      }
+    },
+    "/api/sms/channels/{id}": {
+      "delete": {
+        "description": "需要分组 manager、sms:admin 或 admin。",
+        "operationId": "sms-channels-delete",
+        "parameters": [
+          {
+            "description": "通道 id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "通道 id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SmsOKOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "删除上游通道",
+        "tags": [
+          "sms",
+          "channels"
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": true,
+        "x-hive-name": "hive sms channels delete"
+      },
+      "get": {
+        "description": "需要该通道所属分组的读权限。",
+        "operationId": "sms-channels-get",
+        "parameters": [
+          {
+            "description": "通道 id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "通道 id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SmsChannelOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "读取通道详情",
+        "tags": [
+          "sms",
+          "channels"
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": false,
+        "x-hive-name": "hive sms channels get"
+      },
+      "put": {
+        "description": "需要分组 manager、sms:admin 或 admin；凭据只写不读。",
+        "operationId": "sms-channels-update",
+        "parameters": [
+          {
+            "description": "通道 id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "通道 id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SmsChannelUpdateInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SmsChannelOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "更新上游通道",
+        "tags": [
+          "sms",
+          "channels"
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": true,
+        "x-hive-name": "hive sms channels update"
+      }
+    },
+    "/api/sms/channels/{id}/test": {
+      "post": {
+        "description": "使用保存的凭据调用上游只读接口（阿里云 QuerySmsSignList）验证连通与鉴权。",
+        "operationId": "sms-channels-test",
+        "parameters": [
+          {
+            "description": "通道 id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "通道 id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SmsChannelTestOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Gateway"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "测试通道凭据连通性",
+        "tags": [
+          "sms",
+          "channels"
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": false,
+        "x-hive-name": "hive sms channels test"
+      }
+    },
+    "/api/sms/groups": {
+      "get": {
+        "description": "admin 或全局 sms:* 能力可见全部分组；其余仅见所属分组成员关系。",
+        "operationId": "sms-groups-list",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SmsGroupListOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "列出短信分组（频道）",
+        "tags": [
+          "sms"
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": false,
+        "x-hive-name": "hive sms groups list"
+      },
+      "post": {
+        "description": "需要 admin 或 sms:admin 能力；写入 sms.group.create 审计。",
+        "operationId": "sms-groups-create",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SmsGroupCreateInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SmsGroupOutputBody"
+                }
+              }
+            },
+            "description": "Created",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "创建短信分组（频道）",
+        "tags": [
+          "sms"
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": true,
+        "x-hive-name": "hive sms groups create"
+      }
+    },
+    "/api/sms/groups/{groupId}/channels": {
+      "post": {
+        "description": "需要分组 manager、sms:admin 或 admin；AccessKeyId/Secret 加密落库只回掩码。",
+        "operationId": "sms-channels-create",
+        "parameters": [
+          {
+            "description": "短信分组 id",
+            "in": "path",
+            "name": "groupId",
+            "required": true,
+            "schema": {
+              "description": "短信分组 id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SmsChannelCreateInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SmsChannelOutputBody"
+                }
+              }
+            },
+            "description": "Created",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "创建上游通道",
+        "tags": [
+          "sms",
+          "channels"
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": true,
+        "x-hive-name": "hive sms channels create"
+      }
+    },
+    "/api/sms/groups/{groupId}/members/{accountId}": {
+      "delete": {
+        "description": "需要分组 manager、sms:admin 或 admin；写 sms.member.remove 审计。",
+        "operationId": "sms-members-remove",
+        "parameters": [
+          {
+            "description": "短信分组 id",
+            "in": "path",
+            "name": "groupId",
+            "required": true,
+            "schema": {
+              "description": "短信分组 id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "账号 id",
+            "in": "path",
+            "name": "accountId",
+            "required": true,
+            "schema": {
+              "description": "账号 id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SmsOKOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "移除分组成员",
+        "tags": [
+          "sms",
+          "members"
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": true,
+        "x-hive-name": "hive sms members remove"
+      },
+      "put": {
+        "description": "需要分组 manager、sms:admin 或 admin；role ∈ viewer|operator|manager；写 sms.member.set 审计。",
+        "operationId": "sms-members-set",
+        "parameters": [
+          {
+            "description": "短信分组 id",
+            "in": "path",
+            "name": "groupId",
+            "required": true,
+            "schema": {
+              "description": "短信分组 id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "账号 id",
+            "in": "path",
+            "name": "accountId",
+            "required": true,
+            "schema": {
+              "description": "账号 id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SmsMemberSetInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SmsMemberOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "设置分组成员角色",
+        "tags": [
+          "sms",
+          "members"
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": true,
+        "x-hive-name": "hive sms members set"
+      }
+    },
+    "/api/sms/groups/{groupId}/signatures": {
+      "post": {
+        "description": "需要分组 manager、sms:write+ 或 admin；签名审核在厂商控制台完成，此处登记状态与映射。",
+        "operationId": "sms-signatures-create",
+        "parameters": [
+          {
+            "description": "短信分组 id",
+            "in": "path",
+            "name": "groupId",
+            "required": true,
+            "schema": {
+              "description": "短信分组 id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SmsSignatureCreateInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SmsSignatureOutputBody"
+                }
+              }
+            },
+            "description": "Created",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "创建短信签名登记",
+        "tags": [
+          "sms",
+          "signatures"
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": true,
+        "x-hive-name": "hive sms signatures create"
+      }
+    },
+    "/api/sms/groups/{groupId}/templates": {
+      "get": {
+        "description": "需要分组读权限；可按 category/status 过滤。",
+        "operationId": "sms-templates-list",
+        "parameters": [
+          {
+            "description": "短信分组 id",
+            "in": "path",
+            "name": "groupId",
+            "required": true,
+            "schema": {
+              "description": "短信分组 id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "分类过滤：otp|notification|marketing",
+            "explode": false,
+            "in": "query",
+            "name": "category",
+            "schema": {
+              "description": "分类过滤：otp|notification|marketing",
+              "type": "string"
+            }
+          },
+          {
+            "description": "状态过滤：draft|approved|disabled",
+            "explode": false,
+            "in": "query",
+            "name": "status",
+            "schema": {
+              "description": "状态过滤：draft|approved|disabled",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SmsTemplateListOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "列出分组短信模板",
+        "tags": [
+          "sms",
+          "templates"
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": false,
+        "x-hive-name": "hive sms templates list"
+      },
+      "post": {
+        "description": "沿用 {{var}} 标准方言校验；新模板为 draft，内容改动递增 version 并重置 draft。",
+        "operationId": "sms-templates-create",
+        "parameters": [
+          {
+            "description": "短信分组 id",
+            "in": "path",
+            "name": "groupId",
+            "required": true,
+            "schema": {
+              "description": "短信分组 id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SmsTemplateCreateInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SmsTemplateOutputBody"
+                }
+              }
+            },
+            "description": "Created",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "创建短信模板",
+        "tags": [
+          "sms",
+          "templates"
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": true,
+        "x-hive-name": "hive sms templates create"
+      }
+    },
+    "/api/sms/groups/{id}": {
+      "delete": {
+        "description": "需要 admin 或 sms:admin；级联删除组内通道/签名/模板/消息与成员，操作不可恢复。",
+        "operationId": "sms-groups-delete",
+        "parameters": [
+          {
+            "description": "短信分组 id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "短信分组 id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SmsOKOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "删除短信分组",
+        "tags": [
+          "sms"
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": true,
+        "x-hive-name": "hive sms groups delete"
+      },
+      "get": {
+        "description": "需要该分组的读权限。",
+        "operationId": "sms-groups-get",
+        "parameters": [
+          {
+            "description": "短信分组 id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "短信分组 id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SmsGroupOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "读取短信分组详情",
+        "tags": [
+          "sms"
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": false,
+        "x-hive-name": "hive sms groups get"
+      },
+      "patch": {
+        "description": "需要分组 manager、全局 sms:admin 或 admin；写入 sms.group.update 审计。",
+        "operationId": "sms-groups-update",
+        "parameters": [
+          {
+            "description": "短信分组 id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "短信分组 id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SmsGroupUpdateInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SmsGroupOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "更新短信分组",
+        "tags": [
+          "sms"
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": true,
+        "x-hive-name": "hive sms groups update"
+      }
+    },
+    "/api/sms/groups/{id}/channels": {
+      "get": {
+        "description": "需要分组读权限；密钥只回是否配置与掩码。",
+        "operationId": "sms-channels-list",
+        "parameters": [
+          {
+            "description": "短信分组 id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "短信分组 id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SmsChannelListOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "列出分组上游通道",
+        "tags": [
+          "sms",
+          "channels"
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": false,
+        "x-hive-name": "hive sms channels list"
+      }
+    },
+    "/api/sms/groups/{id}/members": {
+      "get": {
+        "description": "需要分组 manager、sms:admin 或 admin。",
+        "operationId": "sms-members-list",
+        "parameters": [
+          {
+            "description": "短信分组 id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "短信分组 id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SmsMemberListOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "列出分组成员",
+        "tags": [
+          "sms",
+          "members"
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": false,
+        "x-hive-name": "hive sms members list"
+      }
+    },
+    "/api/sms/groups/{id}/signatures": {
+      "get": {
+        "description": "需要分组读权限。",
+        "operationId": "sms-signatures-list",
+        "parameters": [
+          {
+            "description": "短信分组 id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "短信分组 id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SmsSignatureListOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "列出分组短信签名",
+        "tags": [
+          "sms",
+          "signatures"
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": false,
+        "x-hive-name": "hive sms signatures list"
+      }
+    },
+    "/api/sms/messages": {
+      "get": {
+        "description": "仅返回可访问分组的记录；号码/正文只回掩码。",
+        "operationId": "sms-messages-list",
+        "parameters": [
+          {
+            "description": "分组 id 过滤",
+            "explode": false,
+            "in": "query",
+            "name": "groupId",
+            "schema": {
+              "description": "分组 id 过滤",
+              "type": "string"
+            }
+          },
+          {
+            "description": "状态过滤：sent|delivered|failed|delivery_failed",
+            "explode": false,
+            "in": "query",
+            "name": "status",
+            "schema": {
+              "description": "状态过滤：sent|delivered|failed|delivery_failed",
+              "type": "string"
+            }
+          },
+          {
+            "description": "requestId 过滤",
+            "explode": false,
+            "in": "query",
+            "name": "requestId",
+            "schema": {
+              "description": "requestId 过滤",
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "page",
+            "schema": {
+              "default": 1,
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "pageSize",
+            "schema": {
+              "default": 20,
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SmsMessageListOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "列出短信发送记录",
+        "tags": [
+          "sms",
+          "messages"
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": false,
+        "x-hive-name": "hive sms messages list"
+      }
+    },
+    "/api/sms/messages/{id}": {
+      "get": {
+        "description": "含尝试记录；号码/正文只回掩码。",
+        "operationId": "sms-messages-get",
+        "parameters": [
+          {
+            "description": "短信记录 id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "短信记录 id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SmsMessageOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "读取短信发送记录详情",
+        "tags": [
+          "sms",
+          "messages"
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": false,
+        "x-hive-name": "hive sms messages get"
+      }
+    },
+    "/api/sms/messages/{id}/sync": {
+      "post": {
+        "description": "调用上游 QuerySendDetails 同步 delivered/delivery_failed 并追加计量事件。",
+        "operationId": "sms-messages-sync",
+        "parameters": [
+          {
+            "description": "短信记录 id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "短信记录 id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SmsMessageSyncOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Gateway"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "同步短信送达状态",
+        "tags": [
+          "sms",
+          "messages"
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": false,
+        "x-hive-name": "hive sms messages sync"
+      }
+    },
+    "/api/sms/send": {
+      "post": {
+        "description": "校验号码/模板/签名/通道后调用上游适配器；同一分组 requestId 幂等；失败也会落库并返回 502 E_SMS_PROVIDER。",
+        "operationId": "sms-send",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SmsSendInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SmsSendOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Gateway"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "通过已审核模板发送短信",
+        "tags": [
+          "sms"
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": true,
+        "x-hive-name": "hive sms send"
+      }
+    },
+    "/api/sms/signatures/{id}": {
+      "delete": {
+        "description": "需要分组 manager、sms:write+ 或 admin。",
+        "operationId": "sms-signatures-delete",
+        "parameters": [
+          {
+            "description": "签名 id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "签名 id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SmsOKOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "删除短信签名",
+        "tags": [
+          "sms",
+          "signatures"
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": true,
+        "x-hive-name": "hive sms signatures delete"
+      },
+      "put": {
+        "description": "需要分组 manager、sms:write+ 或 admin；status 反映厂商审核结果。",
+        "operationId": "sms-signatures-update",
+        "parameters": [
+          {
+            "description": "签名 id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "签名 id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SmsSignatureUpdateInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SmsSignatureOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "更新短信签名",
+        "tags": [
+          "sms",
+          "signatures"
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": true,
+        "x-hive-name": "hive sms signatures update"
+      }
+    },
+    "/api/sms/templates/{id}": {
+      "delete": {
+        "description": "需要分组 manager、sms:write+ 或 admin。",
+        "operationId": "sms-templates-delete",
+        "parameters": [
+          {
+            "description": "模板 id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "模板 id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SmsOKOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "删除短信模板",
+        "tags": [
+          "sms",
+          "templates"
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": true,
+        "x-hive-name": "hive sms templates delete"
+      },
+      "get": {
+        "description": "需要模板所属分组的读权限。",
+        "operationId": "sms-templates-get",
+        "parameters": [
+          {
+            "description": "模板 id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "模板 id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SmsTemplateOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "读取短信模板详情",
+        "tags": [
+          "sms",
+          "templates"
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": false,
+        "x-hive-name": "hive sms templates get"
+      },
+      "put": {
+        "description": "内容/分类/变量变化会递增 version 并重置为 draft（需重新审核）。",
+        "operationId": "sms-templates-update",
+        "parameters": [
+          {
+            "description": "模板 id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "模板 id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SmsTemplateUpdateInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SmsTemplateOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "更新短信模板",
+        "tags": [
+          "sms",
+          "templates"
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": true,
+        "x-hive-name": "hive sms templates update"
+      }
+    },
+    "/api/sms/templates/{id}/approve": {
+      "post": {
+        "description": "标记模板为 approved 并合并厂商映射（必须提供 providerRefs.aliyun.templateCode）；审核通过后方可发送。",
+        "operationId": "sms-templates-approve",
+        "parameters": [
+          {
+            "description": "模板 id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "模板 id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SmsTemplateApproveInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SmsTemplateOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "审核通过短信模板",
+        "tags": [
+          "sms",
+          "templates"
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": true,
+        "x-hive-name": "hive sms templates approve"
+      }
+    },
+    "/api/sms/usage": {
+      "get": {
+        "description": "append-only 计量事件汇总（条数/分段/结果），不含价格字段。",
+        "operationId": "sms-usage",
+        "parameters": [
+          {
+            "description": "分组 id 过滤",
+            "explode": false,
+            "in": "query",
+            "name": "groupId",
+            "schema": {
+              "description": "分组 id 过滤",
+              "type": "string"
+            }
+          },
+          {
+            "description": "开始时间（RFC3339）",
+            "explode": false,
+            "in": "query",
+            "name": "from",
+            "schema": {
+              "description": "开始时间（RFC3339）",
+              "type": "string"
+            }
+          },
+          {
+            "description": "结束时间（RFC3339，不含）",
+            "explode": false,
+            "in": "query",
+            "name": "to",
+            "schema": {
+              "description": "结束时间（RFC3339，不含）",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SmsUsageOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "短信用量汇总",
+        "tags": [
+          "sms",
+          "usage"
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": false,
+        "x-hive-name": "hive sms usage"
       }
     },
     "/api/token-api/codes": {

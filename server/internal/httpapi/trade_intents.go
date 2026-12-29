@@ -31,15 +31,15 @@ func init() { registerAPISlice("trade-intents", registerTradeIntentOperations) }
 
 func registerTradeIntentOperations(humaAPI huma.API, a *api) {
 	huma.Register(humaAPI, huma.Operation{
-		OperationID: "chat-trade-transfer-create",
-		Method:      http.MethodPost,
-		Path:        "/api/chat/trade/transfers",
-		Summary:     "创建转账意图",
-		Description: "创建 kind=transfer 的 pending 意图：校验对方存在/非本人/active/已注册公钥、发起方余额充足且已注册公钥、金额 1..100000000；已有 pending 意图返回 409 E_TRADE_ACTIVE_PENDING（details.existingIntentId + existingIntent）；同 idempotencyKey 重复请求返回同一意图。响应含 confirmNonce 与 canonicalString。",
-		Tags:        []string{"chat", "trade"},
-		Middlewares: noStore,
+		OperationID:   "chat-trade-transfer-create",
+		Method:        http.MethodPost,
+		Path:          "/api/chat/trade/transfers",
+		Summary:       "创建转账意图",
+		Description:   "创建 kind=transfer 的 pending 意图：校验对方存在/非本人/active/已注册公钥、发起方余额充足且已注册公钥、金额 1..100000000；已有 pending 意图返回 409 E_TRADE_ACTIVE_PENDING（details.existingIntentId + existingIntent）；同 idempotencyKey 重复请求返回同一意图。响应含 confirmNonce 与 canonicalString。",
+		Tags:          []string{"chat", "trade"},
+		Middlewares:   noStore,
 		DefaultStatus: http.StatusCreated,
-		Errors:      []int{400, 401, 403, 404, 409, 500, 503},
+		Errors:        []int{400, 401, 403, 404, 409, 500, 503},
 	}, a.chatTradeTransferCreate)
 
 	huma.Register(humaAPI, huma.Operation{
@@ -125,16 +125,19 @@ type chatTradeIntentIDInput struct {
 }
 
 type chatTradeIntentConfirmInput struct {
-	ID   string `path:"id" doc:"意图 id"`
+	ID string `path:"id" doc:"意图 id"`
+	// Signature is optional at the schema level so a missing signature reaches
+	// the handler and returns the contract's 401 E_TRADE_SIGNATURE_INVALID
+	// (instead of huma's 422 validation error).
 	Body struct {
-		Signature string `json:"signature" doc:"对 canonicalString 的 ECDSA P-256 DER 签名（base64url）"`
+		Signature string `json:"signature,omitempty" doc:"对 canonicalString 的 ECDSA P-256 DER 签名（base64url）；缺失或不可验返回 401 E_TRADE_SIGNATURE_INVALID"`
 	}
 }
 
 type chatTradeConfirmOutput struct {
 	CacheControl string `header:"Cache-Control"`
 	Body         struct {
-		Intent tradeIntentDTO      `json:"intent"`
+		Intent tradeIntentDTO `json:"intent"`
 		Points struct {
 			BalanceCents int `json:"balanceCents"`
 		} `json:"points"`
@@ -267,7 +270,7 @@ func (a *api) chatTradeTransferCreate(ctx context.Context, in *chatTradeTransfer
 	}); err == nil {
 		out := &chatTradeTransferOutput{Status: http.StatusOK, CacheControl: "no-store"}
 		out.Body.Intent = a.tradeIntentFullFromRow(existingRowFromIdempotency(existing))
-		cp, cpErr := a.chatTradeCounterpartyFor(ctx, toID)
+		cp, cpErr := a.chatTradeCounterpartyFor(ctx, existing.ToAccountID)
 		if cpErr != nil {
 			return nil, cpErr
 		}
@@ -364,7 +367,7 @@ func (a *api) chatTradeTransferCreate(ctx context.Context, in *chatTradeTransfer
 			}); lookupErr == nil {
 				out := &chatTradeTransferOutput{Status: http.StatusOK, CacheControl: "no-store"}
 				out.Body.Intent = a.tradeIntentFullFromRow(existingRowFromIdempotency(existing))
-				cp, cpErr := a.chatTradeCounterpartyFor(ctx, toID)
+				cp, cpErr := a.chatTradeCounterpartyFor(ctx, existing.ToAccountID)
 				if cpErr != nil {
 					return nil, cpErr
 				}
@@ -478,11 +481,11 @@ type tradeSettlementGateway struct {
 }
 
 type tradeGatewayApplied struct {
-	serviceID  string
+	serviceID   string
 	magpieKeyID string
-	prevCents  int
-	prevOff    bool
-	newCents   int
+	prevCents   int
+	prevOff     bool
+	newCents    int
 }
 
 // tradeGatewaySync applies SetTotalCostLimit + SetKeyOff for an account's
@@ -522,11 +525,11 @@ func (a *api) tradeGatewaySync(ctx context.Context, q *sqlcgen.Queries, detail s
 		return err
 	}
 	gateway.applied = append(gateway.applied, tradeGatewayApplied{
-		serviceID:  detail.ServiceID,
+		serviceID:   detail.ServiceID,
 		magpieKeyID: detail.MagpieKeyID,
-		prevCents:  prevCents,
-		prevOff:    prevOff,
-		newCents:   newCents,
+		prevCents:   prevCents,
+		prevOff:     prevOff,
+		newCents:    newCents,
 	})
 	return nil
 }
@@ -842,7 +845,7 @@ func (a *api) tradeOrderDTOFromRows(row sqlcgen.GetTradeOrderByIDForUpdateRow, v
 		PriceCents: row.PriceCents, Status: row.Status, RefIntentID: row.RefIntentID,
 		BuyerInputCipher: row.BuyerInputCipher, DeliveryCipher: row.DeliveryCipher,
 		BuyerPublicKeyEnc: row.BuyerPublicKeyEnc,
-		CreatedAt: row.CreatedAt, PaidAt: row.PaidAt, DeliveredAt: row.DeliveredAt,
+		CreatedAt:         row.CreatedAt, PaidAt: row.PaidAt, DeliveredAt: row.DeliveredAt,
 	}
 	return a.tradeOrderDTOFromRow(base, viewer)
 }
@@ -997,11 +1000,11 @@ func (a *api) chatTradeIntentsList(ctx context.Context, in *chatTradeIntentsList
 		return nil, cursorErr
 	}
 	params := sqlcgen.ListTradeIntentsForAccountParams{
-		AccountID: snap.AccountID,
-		Status:    stringPtrIf(status),
+		AccountID:       snap.AccountID,
+		Status:          stringPtrIf(status),
 		CursorCreatedAt: cursorAt,
-		CursorID:  cursorID,
-		Limit:     int32(limit),
+		CursorID:        cursorID,
+		Limit:           int32(limit),
 	}
 	rows, err := a.queries.ListTradeIntentsForAccount(ctx, params)
 	if err != nil {

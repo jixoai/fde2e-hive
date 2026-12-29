@@ -30,21 +30,21 @@ import (
 )
 
 const (
-	tradeMaxAmountCents    = 100000000
-	tradeMaxMemoRunes      = 200
-	tradeMaxEnvelopeBytes  = 32 * 1024
-	tradeMaxInputSchema    = 4 * 1024
-	tradeMaxPublishBytes   = 32 * 1024
-	tradeIntentTTL         = 10 * time.Minute
-	tradeConfirmPrefix     = "fde2e-trade-confirm-v1"
-	tradeRotatePrefix      = "fde2e-trade-rotate-v1"
-	tradeEnvelopeAlg       = "P256-ECDH-AES-256-GCM"
-	tradeEnvelopeVersion   = 1
-	tradeDefaultGroupKey   = "normal"
-	tradeDefaultGroupName  = "普通组"
+	tradeMaxAmountCents     = 100000000
+	tradeMaxMemoRunes       = 200
+	tradeMaxEnvelopeBytes   = 32 * 1024
+	tradeMaxInputSchema     = 4 * 1024
+	tradeMaxPublishBytes    = 32 * 1024
+	tradeIntentTTL          = 10 * time.Minute
+	tradeConfirmPrefix      = "fde2e-trade-confirm-v1"
+	tradeRotatePrefix       = "fde2e-trade-rotate-v1"
+	tradeEnvelopeAlg        = "P256-ECDH-AES-256-GCM"
+	tradeEnvelopeVersion    = 1
+	tradeDefaultGroupKey    = "normal"
+	tradeDefaultGroupName   = "普通组"
 	tradeDefaultConcurrency = 4
-	tradeListLimitDefault  = 20
-	tradeListLimitMax      = 100
+	tradeListLimitDefault   = 20
+	tradeListLimitMax       = 100
 )
 
 var tradeIDPattern = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
@@ -72,18 +72,19 @@ func tradeNotFound(message string) *apierr.Error {
 // base64url / P-256 / envelope helpers
 // ---------------------------------------------------------------------------
 
+// tradeBase64URLDecode decodes unpadded base64url only (the contract's noble
+// b64u encoding). Padded values are rejected: mixing decoders would make a
+// padded key decode inconsistently between validation and fingerprinting.
 func tradeBase64URLDecode(value string) ([]byte, bool) {
 	value = strings.TrimSpace(value)
-	if value == "" {
+	if value == "" || strings.ContainsRune(value, '=') {
 		return nil, false
 	}
-	if data, err := base64.RawURLEncoding.DecodeString(value); err == nil {
-		return data, true
+	data, err := base64.RawURLEncoding.DecodeString(value)
+	if err != nil {
+		return nil, false
 	}
-	if data, err := base64.URLEncoding.DecodeString(value); err == nil {
-		return data, true
-	}
-	return nil, false
+	return data, true
 }
 
 // tradeParsePublicKey validates a P-256 uncompressed point (65 bytes) encoded
@@ -102,8 +103,8 @@ func tradeParsePublicKey(value string) (*ecdsa.PublicKey, bool) {
 
 // tradeKeyFingerprint is base64url(sha256(publicKeyEnc || publicKeySign))[:16].
 func tradeKeyFingerprint(publicKeyEnc, publicKeySign string) string {
-	encRaw, _ := base64.RawURLEncoding.DecodeString(publicKeyEnc)
-	signRaw, _ := base64.RawURLEncoding.DecodeString(publicKeySign)
+	encRaw, _ := tradeBase64URLDecode(publicKeyEnc)
+	signRaw, _ := tradeBase64URLDecode(publicKeySign)
 	h := sha256.New()
 	h.Write(encRaw)
 	h.Write(signRaw)

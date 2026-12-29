@@ -248,18 +248,17 @@ func TestTradeGoldenVectors(t *testing.T) {
 	if !ecdsa.VerifyASN1(&key.signPriv.PublicKey, digest[:], sig) {
 		t.Fatal("golden signature does not verify against derived golden pubSign")
 	}
-	// Flip one character of the signature: must fail (non-vacuous assertion).
+	// Flip one base64url character of the signature: decoding may fail or the
+	// DER signature must not verify. Never silently skip.
 	bad := []byte(goldenSignature)
 	if bad[10] == 'A' {
 		bad[10] = 'B'
 	} else {
 		bad[10] = 'A'
 	}
-	badSig, err := base64.RawURLEncoding.DecodeString(string(bad))
-	if err == nil {
-		if ecdsa.VerifyASN1(&key.signPriv.PublicKey, digest[:], badSig) {
-			t.Fatal("tampered golden signature still verified")
-		}
+	badSig, decodeErr := base64.RawURLEncoding.DecodeString(string(bad))
+	if decodeErr == nil && ecdsa.VerifyASN1(&key.signPriv.PublicKey, digest[:], badSig) {
+		t.Fatal("tampered golden signature still verified")
 	}
 
 	// Golden envelope shape: epk must be a valid P-256 point (65 bytes), iv 12
@@ -385,6 +384,19 @@ func TestTradeKeyRegistrationLookup(t *testing.T) {
 		t.Errorf("idempotent key body = %v", body)
 	}
 
+	// Padded base64url (with "=") is rejected: contract uses unpadded b64u only.
+	paddedEnc := golden.pubEnc + "="
+	paddedRes := env.doAnon(t, http.MethodPost, "/api/chat/trade/key", mustJSON(t, map[string]any{
+		"publicKeyEnc": paddedEnc, "publicKeySign": golden.pubSign,
+	}), tradeAuthHeaders(token))
+	if paddedRes.status != http.StatusBadRequest {
+		t.Fatalf("padded key status = %d, want 400 (body %s)", paddedRes.status, paddedRes.body)
+	}
+	assertErrorCode(t, decode(t, paddedRes.body), "E_VALIDATION")
+	if n := countRows(t, pool, `SELECT count(*) FROM trade_account_keys WHERE account_id = $1::uuid`, userID); n != 1 {
+		t.Errorf("padded key attempt changed stored keys (%d rows), want 1", n)
+	}
+
 	// Different keys on existing registration: 409 E_TRADE_KEY_EXISTS.
 	other := newTradeTestKey(t)
 	conflict := env.doAnon(t, http.MethodPost, "/api/chat/trade/key", mustJSON(t, map[string]any{
@@ -427,6 +439,15 @@ func TestTradeKeyRegistrationLookup(t *testing.T) {
 		t.Fatalf("rotate without key status = %d (body %s)", rotRes.status, rotRes.body)
 	}
 	assertErrorCode(t, decode(t, rotRes.body), "E_TRADE_KEY_NOT_SET")
+	// State check wins over payload validation: no key + malformed new key ->
+	// 409 E_TRADE_KEY_NOT_SET (not 400 E_VALIDATION).
+	rotInvalid := env.doAnon(t, http.MethodPut, "/api/chat/trade/key", mustJSON(t, map[string]any{
+		"publicKeyEnc": "not-a-point", "publicKeySign": "not-a-point", "previousSignature": "x",
+	}), tradeAuthHeaders(noKeyToken))
+	if rotInvalid.status != http.StatusConflict {
+		t.Fatalf("rotate without key + invalid key status = %d, want 409 (body %s)", rotInvalid.status, rotInvalid.body)
+	}
+	assertErrorCode(t, decode(t, rotInvalid.body), "E_TRADE_KEY_NOT_SET")
 
 	// Rotation with wrong previousSignature -> 401 E_TRADE_SIGNATURE_INVALID.
 	badRotate := env.doAnon(t, http.MethodPut, "/api/chat/trade/key", mustJSON(t, map[string]any{
@@ -613,9 +634,21 @@ func TestTradeTransferConfirmSettlement(t *testing.T) {
 	if n := countRows(t, pool, `SELECT count(*) FROM trade_intents WHERE id = $1::uuid AND status = 'pending'`, intentID); n != 1 {
 		t.Fatalf("failed confirm changed intent state (pending rows=%d)", n)
 	}
+	// Missing signature -> 401 E_TRADE_SIGNATURE_INVALID (before any state change).
+	noSig := env.doAnon(t, http.MethodPost, "/api/chat/trade/intents/"+intentID+"/confirm", `{}`, tradeAuthHeaders(tokenA))
+	if noSig.status != http.StatusUnauthorized {
+		t.Fatalf("confirm without signature status = %d, want 401 (body %s)", noSig.status, noSig.body)
+	}
+	assertErrorCode(t, decode(t, noSig.body), "E_TRADE_SIGNATURE_INVALID")
+	if got := tradeBalance(t, pool, idA); got != 500 {
+		t.Fatalf("balance A after missing-signature confirm = %d, want 500", got)
+	}
 	// Outsider cannot confirm (404), recipient cannot confirm (404).
 	if res := env.doAnon(t, http.MethodPost, "/api/chat/trade/intents/"+intentID+"/confirm", mustJSON(t, map[string]any{"signature": goodSig}), tradeAuthHeaders(tokenC)); res.status != http.StatusNotFound {
 		t.Errorf("outsider confirm status = %d, want 404", res.status)
+	}
+	if res := env.doAnon(t, http.MethodPost, "/api/chat/trade/intents/"+intentID+"/confirm", mustJSON(t, map[string]any{"signature": goodSig}), tradeAuthHeaders(tokenB)); res.status != http.StatusNotFound {
+		t.Errorf("recipient confirm status = %d, want 404 (body %s)", res.status, res.body)
 	}
 
 	// Valid confirm: 200 completed, balances/ledger/Magpie synced, audit written.
@@ -1003,6 +1036,34 @@ func TestTradePointsAdminAPI(t *testing.T) {
 		accA["transactionCount"] != float64(1) || accA["groupKey"] != "normal" || accA["groupName"] != "普通组" {
 		t.Errorf("account A = %v", accA)
 	}
+	// An account bound to Magpie but WITHOUT a registered trade key must show
+	// keyRegistered=false and empty keyFingerprint (distinct from Magpie bound).
+	boundOnlyName := "ptnk" + suffix
+	boundOnlyID, _ := tradeSeedBoundUser(t, env, pool, fake, boundOnlyName, 0)
+	boundOnlyRes := adminEnv.do(t, http.MethodGet, "/api/apps/points/accounts?q="+url.QueryEscape(boundOnlyName), "", nil)
+	if boundOnlyRes.status != http.StatusOK {
+		t.Fatalf("bound-only account query status = %d (body %s)", boundOnlyRes.status, boundOnlyRes.body)
+	}
+	boundOnlyItems := decode(t, boundOnlyRes.body)["items"].([]any)
+	if len(boundOnlyItems) != 1 {
+		t.Fatalf("bound-only account items = %v", boundOnlyItems)
+	}
+	boundOnly := boundOnlyItems[0].(map[string]any)
+	if boundOnly["accountId"] != boundOnlyID || boundOnly["keyRegistered"] != false || boundOnly["keyFingerprint"] != "" {
+		t.Errorf("bound-only account = %v, want keyRegistered=false keyFingerprint=\"\"", boundOnly)
+	}
+	if boundOnly["balanceCents"] != float64(0) {
+		t.Errorf("bound-only balance = %v, want 0", boundOnly["balanceCents"])
+	}
+	// Registering a key flips keyRegistered to true with a non-empty fingerprint.
+	tradeRegisterKey(t, env, chatLoginForAccount(t, env, boundOnlyID), newTradeTestKey(t))
+	boundKeyRes := adminEnv.do(t, http.MethodGet, "/api/apps/points/accounts?q="+url.QueryEscape(boundOnlyName), "", nil)
+	if items := decode(t, boundKeyRes.body)["items"].([]any); len(items) != 1 {
+		t.Fatalf("bound-key account items = %v", items)
+	} else if acc := items[0].(map[string]any); acc["keyRegistered"] != true || acc["keyFingerprint"] == "" {
+		t.Errorf("bound-key account = %v, want keyRegistered=true non-empty fingerprint", acc)
+	}
+
 	// PageSize=1 with page=1 and page=2 paginate over the full list without overlap.
 	page1 := adminEnv.do(t, http.MethodGet, "/api/apps/points/accounts?pageSize=1&page=1", "", nil)
 	page2 := adminEnv.do(t, http.MethodGet, "/api/apps/points/accounts?pageSize=1&page=2", "", nil)

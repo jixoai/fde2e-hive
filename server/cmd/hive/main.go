@@ -25,6 +25,7 @@ import (
 	"github.com/jixoai/fde2e-hive/server/internal/config"
 	"github.com/jixoai/fde2e-hive/server/internal/contact"
 	"github.com/jixoai/fde2e-hive/server/internal/db"
+	"github.com/jixoai/fde2e-hive/server/internal/db/sqlcgen"
 	"github.com/jixoai/fde2e-hive/server/internal/httpapi"
 	"github.com/jixoai/fde2e-hive/server/internal/logging"
 	"github.com/jixoai/fde2e-hive/server/internal/magpie"
@@ -219,6 +220,35 @@ func newServeCmd() *cobra.Command {
 				WebAuthNRPOrigins:   cfg.WebAuthN.RPOrigins,
 				WebAuthNDisplayName: cfg.WebAuthN.DisplayName,
 			}, pool, logger)
+
+			// Event log retention: event_log keeps at least 7 days (contract §3).
+			// Prune expired rows hourly in the background on the serve path; stop
+			// with the process context. A failed prune never affects the API.
+			go func() {
+				prune := func() {
+					pruneCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+					defer cancel()
+					rows, pruneErr := sqlcgen.New(pool).DeleteOldEventLog(pruneCtx)
+					if pruneErr != nil {
+						logger.Warn("event_log prune failed", "error", pruneErr)
+						return
+					}
+					if rows > 0 {
+						logger.Info("event_log pruned", "removed", rows)
+					}
+				}
+				prune()
+				ticker := time.NewTicker(time.Hour)
+				defer ticker.Stop()
+				for {
+					select {
+					case <-ctx.Done():
+						return
+					case <-ticker.C:
+						prune()
+					}
+				}
+			}()
 
 			logger.Info("http server starting", "addr", cfg.Address())
 			errCh := make(chan error, 1)

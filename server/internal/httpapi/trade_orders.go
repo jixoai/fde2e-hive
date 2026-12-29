@@ -44,15 +44,15 @@ func registerTradeProductOperations(humaAPI huma.API, a *api) {
 	}, a.chatTradeProductsList)
 
 	huma.Register(humaAPI, huma.Operation{
-		OperationID: "chat-trade-products-create",
-		Method:      http.MethodPost,
-		Path:        "/api/chat/trade/products",
-		Summary:     "上架商品",
-		Description: "name 1..80、description ≤500、priceCents 1..100000000、inputSchema 为 JSON 对象（≤4KB，可选，原样保存）；卖家必须已注册交易公钥，publicKeyEnc 缺省取自己的快照。",
-		Tags:        []string{"chat", "trade"},
-		Middlewares: noStore,
+		OperationID:   "chat-trade-products-create",
+		Method:        http.MethodPost,
+		Path:          "/api/chat/trade/products",
+		Summary:       "上架商品",
+		Description:   "name 1..80、description ≤500、priceCents 1..100000000、inputSchema 为 JSON 对象（≤4KB，可选，原样保存）；卖家必须已注册交易公钥，publicKeyEnc 缺省取自己的快照。",
+		Tags:          []string{"chat", "trade"},
+		Middlewares:   noStore,
 		DefaultStatus: http.StatusCreated,
-		Errors:      []int{400, 401, 403, 409, 500, 503},
+		Errors:        []int{400, 401, 403, 409, 500, 503},
 	}, a.chatTradeProductCreate)
 
 	huma.Register(humaAPI, huma.Operation{
@@ -78,15 +78,15 @@ func registerTradeProductOperations(humaAPI huma.API, a *api) {
 	}, a.chatTradeProductGet)
 
 	huma.Register(humaAPI, huma.Operation{
-		OperationID: "chat-trade-order-create",
-		Method:      http.MethodPost,
-		Path:        "/api/chat/trade/orders",
-		Summary:     "下单（创建订单 + payment 意图）",
-		Description: "校验商品 active 且卖家有商品订单主题订阅+在线，否则 409 E_SELLER_OFFLINE；不能买自己商品 400；买家已有 pending 意图 409 E_TRADE_ACTIVE_PENDING；同事务创建 pending_payment 订单与 payment 意图（memo=order:<orderId>）。只存 buyerInputCipher 密文。",
-		Tags:        []string{"chat", "trade"},
-		Middlewares: noStore,
+		OperationID:   "chat-trade-order-create",
+		Method:        http.MethodPost,
+		Path:          "/api/chat/trade/orders",
+		Summary:       "下单（创建订单 + payment 意图）",
+		Description:   "校验商品 active 且卖家有商品订单主题订阅+在线，否则 409 E_SELLER_OFFLINE；不能买自己商品 400；买家已有 pending 意图 409 E_TRADE_ACTIVE_PENDING；同事务创建 pending_payment 订单与 payment 意图（memo=order:<orderId>）。只存 buyerInputCipher 密文。",
+		Tags:          []string{"chat", "trade"},
+		Middlewares:   noStore,
 		DefaultStatus: http.StatusCreated,
-		Errors:      []int{400, 401, 403, 404, 409, 500, 503},
+		Errors:        []int{400, 401, 403, 404, 409, 500, 503},
 	}, a.chatTradeOrderCreate)
 
 	huma.Register(humaAPI, huma.Operation{
@@ -202,13 +202,13 @@ type chatTradeOrderCreateOutput struct {
 	Status       int
 	CacheControl string `header:"Cache-Control"`
 	Body         struct {
-		Order        tradeOrderDTO          `json:"order"`
-		Intent       tradeIntentFullDTO     `json:"intent"`
-		Counterparty tradeCounterpartyDTO   `json:"counterparty"`
+		Order        tradeOrderDTO        `json:"order"`
+		Intent       tradeIntentFullDTO   `json:"intent"`
+		Counterparty tradeCounterpartyDTO `json:"counterparty"`
 		Payment      struct {
-			AmountCents  int    `json:"amountCents"`
-			ToAccountID  string `json:"toAccountId"`
-			ToUsername   string `json:"toUsername"`
+			AmountCents int    `json:"amountCents"`
+			ToAccountID string `json:"toAccountId"`
+			ToUsername  string `json:"toUsername"`
 		} `json:"payment"`
 	}
 }
@@ -391,15 +391,18 @@ func (a *api) chatTradeProductCreate(ctx context.Context, in *chatTradeProductCr
 	if schemaErr != nil {
 		return nil, schemaErr
 	}
-	// Seller must have a registered trade key; publicKeyEnc defaults to it.
+	// Seller must have a registered trade key; the product snapshots the
+	// seller's own publicKeyEnc. A caller-supplied publicKeyEnc must equal the
+	// seller's registered key (never accept another user's key).
 	key, keyErr := a.chatTradeRequireKey(ctx, snap.AccountID)
 	if keyErr != nil {
 		return nil, keyErr
 	}
 	publicKeyEnc := key.PublicKeyEnc
 	if requested := strings.TrimSpace(in.Body.PublicKeyEnc); requested != "" {
-		if _, ok := tradeParsePublicKey(requested); !ok {
-			return nil, tradeValidationError("publicKeyEnc 必须是 P-256 未压缩点（65 字节 base64url）", "body.publicKeyEnc")
+		if requested != key.PublicKeyEnc {
+			return nil, tradeValidationError("publicKeyEnc 必须等于卖家本人已注册的交易公钥", "body.publicKeyEnc").
+				WithDetails(apierr.Detail{Message: "publicKeyEnc 与卖家已注册公钥不一致", Location: "body.publicKeyEnc"})
 		}
 		publicKeyEnc = requested
 	}
@@ -587,7 +590,7 @@ func (a *api) chatTradeOrderCreate(ctx context.Context, in *chatTradeOrderCreate
 	// Seller online gate: subscription on product:<id>:orders + active SSE.
 	if !a.tradeSellerOnline(ctx, product.ID, product.SellerAccountID) {
 		return nil, apierr.New(http.StatusConflict, apierr.CodeSellerOffline, "卖家当前不在线或未订阅订单主题，无法下单").
-			WithHint("商品订单主题 product:"+product.ID+":orders 需要卖家订阅并保持事件流连接").
+			WithHint("商品订单主题 product:" + product.ID + ":orders 需要卖家订阅并保持事件流连接").
 			WithAction("请稍后再试或联系卖家")
 	}
 	// Buyer must have a registered key and sufficient points.
@@ -686,10 +689,10 @@ func (a *api) chatTradeOrderCreate(ctx context.Context, in *chatTradeOrderCreate
 		return nil, internalError(a.logger, "trade order link intent", err)
 	}
 	if err := a.tradeAudit(ctx, qtx, buildTradeAudit(ctx, snap, "trade.order.create", orderID, "创建订单与支付意图", map[string]any{
-		"orderId":     orderID,
-		"productId":   product.ID,
-		"intentId":    intentID,
-		"priceCents":  int(product.PriceCents),
+		"orderId":    orderID,
+		"productId":  product.ID,
+		"intentId":   intentID,
+		"priceCents": int(product.PriceCents),
 	})); err != nil {
 		return nil, internalError(a.logger, "trade order audit", err)
 	}

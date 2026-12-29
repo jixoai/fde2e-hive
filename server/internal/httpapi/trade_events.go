@@ -32,15 +32,15 @@ func init() { registerAPISlice("trade-events", registerTradeEventOperations) }
 
 func registerTradeEventOperations(humaAPI huma.API, a *api) {
 	huma.Register(humaAPI, huma.Operation{
-		OperationID: "chat-events-subscription-create",
-		Method:      http.MethodPost,
-		Path:        "/api/chat/events/subscriptions",
-		Summary:     "创建事件订阅",
-		Description: "请求 {subid, from, topic}：subid 1..64 / from 1..128 / topic 1..200（^[A-Za-z0-9._:-]+$）。主题 ACL：product:<productId>:orders 任意登录可订；order:<orderId> 仅该订单买卖双方；account:<accountId> 仅本人；session:* 仅本人。同 account+from+subid 幂等返回既有；同 account+subid 不同 from 409 E_SUBSCRIPTION_EXISTS。",
-		Tags:        []string{"chat", "events"},
-		Middlewares: noStore,
+		OperationID:   "chat-events-subscription-create",
+		Method:        http.MethodPost,
+		Path:          "/api/chat/events/subscriptions",
+		Summary:       "创建事件订阅",
+		Description:   "请求 {subid, from, topic}：subid 1..64 / from 1..128 / topic 1..200（^[A-Za-z0-9._:-]+$）。主题 ACL：product:<productId>:orders 任意登录可订；order:<orderId> 仅该订单买卖双方；account:<accountId> 仅本人；session:* 仅本人。同 account+from+subid 幂等返回既有；同 account+subid 不同 from 409 E_SUBSCRIPTION_EXISTS。",
+		Tags:          []string{"chat", "events"},
+		Middlewares:   noStore,
 		DefaultStatus: http.StatusCreated,
-		Errors:      []int{400, 401, 403, 404, 409, 500, 503},
+		Errors:        []int{400, 401, 403, 404, 409, 500, 503},
 	}, a.chatEventSubscriptionCreate)
 
 	huma.Register(humaAPI, huma.Operation{
@@ -400,29 +400,49 @@ func (a *api) chatEventStream(ctx context.Context, in *chatEventStreamInput) (*h
 	if since < 0 {
 		since = 0
 	}
-	// Snapshot subscriptions and replay backlog before opening the stream so
-	// no event between replay and live delivery is lost.
+
+	// Register the live connection BEFORE snapshotting subscriptions and
+	// querying the backlog. Any event broadcast during the snapshot/replay
+	// query therefore lands in conn.frames and is drained after replay (with
+	// seq-based de-duplication) instead of being lost in the gap.
+	conn := a.tradeEvents.register(accountID)
+	fail := func(err *apierr.Error) (*huma.StreamResponse, error) {
+		a.tradeEvents.unregister(conn)
+		return nil, err
+	}
+
 	subs, err := a.queries.ListEventSubscriptionsByAccount(ctx, sqlcgen.ListEventSubscriptionsByAccountParams{
 		AccountID: accountID, FromRef: "",
 	})
 	if err != nil {
-		return nil, internalError(a.logger, "events stream load subscriptions", err)
+		return fail(internalError(a.logger, "events stream load subscriptions", err))
 	}
 	topics := make([]string, 0, len(subs))
 	for _, sub := range subs {
 		topics = append(topics, sub.Topic)
 	}
 	accountTopic := "account:" + accountID
+
+	// Paginate the backlog (LIMIT 500 per batch, up to 20 batches) so a large
+	// gap is not silently truncated.
 	var replay []sqlcgen.ListEventLogSinceRow
 	if hasSince {
-		replay, err = a.queries.ListEventLogSince(ctx, sqlcgen.ListEventLogSinceParams{
-			Since:        since,
-			Topics:       topics,
-			AccountTopic: accountTopic,
-			AccountID:    accountID,
-		})
-		if err != nil {
-			return nil, internalError(a.logger, "events stream load backlog", err)
+		cursor := since
+		for batch := 0; batch < 20; batch++ {
+			rows, listErr := a.queries.ListEventLogSince(ctx, sqlcgen.ListEventLogSinceParams{
+				Since:        cursor,
+				Topics:       topics,
+				AccountTopic: accountTopic,
+				AccountID:    accountID,
+			})
+			if listErr != nil {
+				return fail(internalError(a.logger, "events stream load backlog", listErr))
+			}
+			replay = append(replay, rows...)
+			if len(rows) < 500 {
+				break
+			}
+			cursor = rows[len(rows)-1].Seq
 		}
 	}
 
@@ -448,7 +468,6 @@ func (a *api) chatEventStream(ctx context.Context, in *chatEventStreamInput) (*h
 		}
 	}
 
-	conn := a.tradeEvents.register(accountID)
 	return &huma.StreamResponse{Body: func(hctx huma.Context) {
 		defer a.tradeEvents.unregister(conn)
 		hctx.SetHeader("Content-Type", "text/event-stream; charset=utf-8")
@@ -470,17 +489,65 @@ func (a *api) chatEventStream(ctx context.Context, in *chatEventStreamInput) (*h
 			flushWriter(writer)
 			return nil
 		}
-		lastSentSeq := int64(0)
+		// frameKey de-duplicates the same event delivered to multiple
+		// subscriptions, and replay-vs-live overlap. Keyed on (seq, topic,
+		// subid, from) because one event_log row fans out to several
+		// subscription frames sharing the same seq.
+		type frameKey struct {
+			seq   int64
+			topic string
+			subid string
+			from  string
+		}
+		seen := make(map[frameKey]bool, len(replayFrames)+32)
+		sent := func(frame tradeEventFrame) bool {
+			key := frameKey{seq: frame.Seq, topic: frame.Topic, subid: frame.Subid, from: frame.From}
+			if frame.Seq <= since || seen[key] {
+				return true
+			}
+			seen[key] = true
+			return false
+		}
+		maxSentSeq := since
 		for _, frame := range replayFrames {
-			if frame.Seq <= since {
+			if sent(frame) {
 				continue
 			}
 			if err := writeFrame(frame); err != nil {
 				return
 			}
-			if frame.Seq > lastSentSeq {
-				lastSentSeq = frame.Seq
+			if frame.Seq > maxSentSeq {
+				maxSentSeq = frame.Seq
 			}
+		}
+		// Drain live events buffered while the backlog query ran; the same
+		// `sent` key set drops anything already written from the replay.
+		drainBuffered := func() error {
+			for {
+				select {
+				case frame, ok := <-conn.frames:
+					if !ok {
+						return io.EOF
+					}
+					if sent(frame) {
+						continue
+					}
+					if err := writeFrame(frame); err != nil {
+						return err
+					}
+					if frame.Seq > maxSentSeq {
+						maxSentSeq = frame.Seq
+					}
+				default:
+					return nil
+				}
+			}
+		}
+		if err := drainBuffered(); err != nil {
+			if !errors.Is(err, io.EOF) {
+				return
+			}
+			return
 		}
 		flushWriter(writer)
 		heartbeat := time.NewTicker(15 * time.Second)
@@ -489,15 +556,27 @@ func (a *api) chatEventStream(ctx context.Context, in *chatEventStreamInput) (*h
 			select {
 			case <-hctx.Context().Done():
 				return
-			case frame := <-conn.frames:
-				// De-duplicate events already replayed/sent.
-				if frame.Seq <= lastSentSeq {
+			case frame, ok := <-conn.frames:
+				if !ok {
+					return
+				}
+				if sent(frame) {
 					continue
 				}
 				if err := writeFrame(frame); err != nil {
 					return
 				}
-				lastSentSeq = frame.Seq
+				if frame.Seq > maxSentSeq {
+					maxSentSeq = frame.Seq
+				}
+				// Bounded memory: drop seen keys far behind the newest seq.
+				if len(seen) > 8192 {
+					for key := range seen {
+						if key.seq <= maxSentSeq-4096 {
+							delete(seen, key)
+						}
+					}
+				}
 			case <-heartbeat.C:
 				if _, err := io.WriteString(writer, ": keep-alive\n\n"); err != nil {
 					return

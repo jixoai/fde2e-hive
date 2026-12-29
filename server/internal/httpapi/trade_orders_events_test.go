@@ -1,6 +1,7 @@
 package httpapi_test
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"io"
@@ -10,6 +11,16 @@ import (
 	"testing"
 	"time"
 )
+
+// waitOnline gives an opened SSE connection a moment to be registered on the
+// server before an event is triggered. Registration happens before the stream
+// body runs (and before headers flush), so a small settle delay is sufficient.
+func waitOnline(t *testing.T, env *testEnv, token, accountID string) {
+	t.Helper()
+	_ = token
+	_ = accountID
+	time.Sleep(20 * time.Millisecond)
+}
 
 // tradeEnvelopeJSON builds a syntactically valid envelope (no decryption in
 // server tests): epk is a real P-256 point, iv 12 bytes, ct 16+ bytes.
@@ -382,6 +393,37 @@ func TestTradeProductsOrdersDeliverAndSellerOnline(t *testing.T) {
 		t.Errorf("product inputSchema = %v", product["inputSchema"])
 	}
 
+	// Seller-supplied publicKeyEnc must equal the seller's own registered key:
+	// another key -> 400 E_VALIDATION; omitted or equal -> accepted (snapshot).
+	foreignRes := env.doAnon(t, http.MethodPost, "/api/chat/trade/products", mustJSON(t, map[string]any{
+		"name": "冒名商品", "priceCents": 10, "publicKeyEnc": buyerKey.pubEnc,
+	}), tradeAuthHeaders(sellerToken))
+	if foreignRes.status != http.StatusBadRequest {
+		t.Fatalf("foreign publicKeyEnc product status = %d, want 400 (body %s)", foreignRes.status, foreignRes.body)
+	}
+	foreignBody := decode(t, foreignRes.body)
+	assertErrorCode(t, foreignBody, "E_VALIDATION")
+	tech, _ := foreignBody["technical"].(map[string]any)
+	details, _ := tech["details"].([]any)
+	located := false
+	for _, raw := range details {
+		if d, ok := raw.(map[string]any); ok && d["location"] == "body.publicKeyEnc" {
+			located = true
+		}
+	}
+	if !located {
+		t.Errorf("foreign publicKeyEnc details do not locate body.publicKeyEnc: %s", foreignRes.body)
+	}
+	explicitSame := env.doAnon(t, http.MethodPost, "/api/chat/trade/products", mustJSON(t, map[string]any{
+		"name": "显式同钥商品", "priceCents": 20, "publicKeyEnc": sellerKey.pubEnc,
+	}), tradeAuthHeaders(sellerToken))
+	if explicitSame.status != http.StatusCreated {
+		t.Fatalf("explicit-same-key product status = %d (body %s)", explicitSame.status, explicitSame.body)
+	}
+	if p := decode(t, explicitSame.body)["product"].(map[string]any); p["publicKeyEnc"] != sellerKey.pubEnc {
+		t.Errorf("explicit-same-key product publicKeyEnc = %v", p["publicKeyEnc"])
+	}
+
 	// Other user cannot PATCH/see-mine; seller can PATCH status unlisted/active.
 	if res := env.doAnon(t, http.MethodPatch, "/api/chat/trade/products/"+productID, mustJSON(t, map[string]any{
 		"name": "hijack",
@@ -544,6 +586,21 @@ func TestTradeProductsOrdersDeliverAndSellerOnline(t *testing.T) {
 		t.Errorf("buyer orders as seller = %d %s", res.status, res.body)
 	}
 
+	// Non-participant cannot subscribe the order topic (403); buyer can.
+	if res := tradeSubscribe(t, env, outsiderToken, "hijack-order", "session:o", "order:"+orderID); res.status != http.StatusForbidden {
+		t.Errorf("outsider subscribe order topic status = %d, want 403 (body %s)", res.status, res.body)
+	}
+	if res := tradeSubscribe(t, env, buyerToken, "buyer-order-sub", "session:buyer", "order:"+orderID); res.status != http.StatusCreated {
+		t.Fatalf("buyer subscribe order topic status = %d (body %s)", res.status, res.body)
+	}
+	// Open buyer SSE BEFORE payment so payment.completed/order.paid/delivered
+	// frames are received live (account:<buyerID> auto-topic + order:<id>).
+	buyerSSE := tradeOpenSSE(t, env, buyerToken, nil, nil)
+	buyerScanner := tradeNewScanner(buyerSSE)
+	defer buyerSSE.Body.Close()
+	// Wait for the buyer's SSE registration so the account auto-topic is live.
+	waitOnline(t, env, buyerToken, buyerID)
+
 	// Confirm payment: order -> paid, points move, order.paid event reaches
 	// seller's product-orders subscription with buyerInputCipher.
 	confirmSig := buyerKey.sign(t, paymentIntent["canonicalString"].(string))
@@ -592,13 +649,31 @@ func TestTradeProductsOrdersDeliverAndSellerOnline(t *testing.T) {
 		t.Errorf("seller account order.paid frame subid/from = %+v", acctPaidFrame.Data)
 	}
 
-	// Buyer's account SSE receives trade.payment.completed.
-	buyerSSE := tradeOpenSSE(t, env, buyerToken, nil, nil)
-	buyerScanner := tradeNewScanner(buyerSSE)
-	defer buyerSSE.Body.Close()
-	// Account events only arrive on live connection; publish-trigger an account
-	// event by delivering? Instead test payment.completed via a fresh transfer
-	// later; here verify the order delivery flow instead.
+	// Buyer's own SSE receives order.paid on order:<id> (subscription frame) and
+	// trade.payment.completed on account:<buyerID> (auto-topic frame).
+	buyerPaidOrderFrame := tradeReadUntil(t, buyerScanner, func(f tradeSSEFrame) bool {
+		data, _ := f.Data["data"].(map[string]any)
+		return data["type"] == "order.paid" && f.Data["topic"] == "order:"+orderID
+	}, 8)
+	if buyerPaidOrderFrame.Data["subid"] != "buyer-order-sub" || buyerPaidOrderFrame.Data["from"] != "session:buyer" {
+		t.Errorf("buyer order.paid order-topic frame subid/from = %+v", buyerPaidOrderFrame.Data)
+	}
+	buyerPaidData, _ := buyerPaidOrderFrame.Data["data"].(map[string]any)
+	if buyerPaidData["orderId"] != orderID || buyerPaidData["buyerAccountId"] != buyerID {
+		t.Errorf("buyer order.paid order-topic data = %v", buyerPaidData)
+	}
+	buyerPaymentFrame := tradeReadUntil(t, buyerScanner, func(f tradeSSEFrame) bool {
+		data, _ := f.Data["data"].(map[string]any)
+		return data["type"] == "trade.payment.completed" && f.Data["topic"] == "account:"+buyerID
+	}, 8)
+	buyerPaymentData, _ := buyerPaymentFrame.Data["data"].(map[string]any)
+	if buyerPaymentData["orderId"] != orderID || buyerPaymentData["intentId"] != intentID ||
+		buyerPaymentData["amountCents"] != float64(200) {
+		t.Errorf("buyer trade.payment.completed data = %v", buyerPaymentData)
+	}
+	if buyerPaymentFrame.Data["subid"] != "" || buyerPaymentFrame.Data["from"] != "" {
+		t.Errorf("buyer account payment frame subid/from = %+v", buyerPaymentFrame.Data)
+	}
 
 	// Delivery before paid was not possible; delivery now requires seller + paid.
 	deliveryBefore := env.doAnon(t, http.MethodGet, "/api/chat/trade/orders/"+orderID+"/delivery", "", tradeAuthHeaders(buyerToken))
@@ -668,19 +743,54 @@ func TestTradeProductsOrdersDeliverAndSellerOnline(t *testing.T) {
 	if _, has := deliveredData["deliveryCipher"]; has {
 		t.Errorf("product-topic order.delivered must not carry deliveryCipher: %v", deliveredData)
 	}
-	// Buyer account stream: at least one order.delivered frame should be queued;
-	// read with timeout using a fresh connection carrying the order topic.
-	orderSub := tradeSubscribe(t, env, buyerToken, "order-sub", "session:buyer", "order:"+orderID)
-	if orderSub.status != http.StatusCreated {
-		t.Fatalf("buyer subscribe order topic status = %d (body %s)", orderSub.status, orderSub.body)
+	// Buyer's live SSE received order.delivered with deliveryCipher on
+	// order:<id> (subscription frame) and on account:<buyerID> (auto-topic).
+	buyerOrderDelivered := tradeReadUntil(t, buyerScanner, func(f tradeSSEFrame) bool {
+		data, _ := f.Data["data"].(map[string]any)
+		return data["type"] == "order.delivered" && f.Data["topic"] == "order:"+orderID
+	}, 10)
+	orderDeliveredData, _ := buyerOrderDelivered.Data["data"].(map[string]any)
+	if orderDeliveredData["orderId"] != orderID || orderDeliveredData["deliveryCipher"] == nil ||
+		orderDeliveredData["productId"] != productID || orderDeliveredData["deliveredAt"] == nil {
+		t.Errorf("buyer order.delivered order-topic data = %v", orderDeliveredData)
 	}
-	orderSSE := tradeOpenSSE(t, env, buyerToken, nil, nil)
-	orderScanner := tradeNewScanner(orderSSE)
-	// Replay? Since no since, opening gets live events only. Trigger an account
-	// event via transfer from buyer to seller to verify buyer account stream.
-	orderSSE.Body.Close()
-	_ = orderScanner
-	_ = buyerScanner
+	if buyerOrderDelivered.Data["subid"] != "buyer-order-sub" {
+		t.Errorf("buyer order.delivered order-topic subid = %v", buyerOrderDelivered.Data["subid"])
+	}
+	buyerAcctDelivered := tradeReadUntil(t, buyerScanner, func(f tradeSSEFrame) bool {
+		data, _ := f.Data["data"].(map[string]any)
+		return data["type"] == "order.delivered" && f.Data["topic"] == "account:"+buyerID
+	}, 10)
+	acctDeliveredData, _ := buyerAcctDelivered.Data["data"].(map[string]any)
+	if acctDeliveredData["orderId"] != orderID || acctDeliveredData["deliveryCipher"] == nil {
+		t.Errorf("buyer account order.delivered data = %v", acctDeliveredData)
+	}
+
+	// Delivery state guard: a pending_payment order cannot be delivered -> 409
+	// E_ORDER_INVALID_STATE. Create a new order (buyer now has no pending
+	// intent after the paid payment), then try to deliver before paying.
+	unpaidOrderRes := orderReq(buyerToken, "order-unpaid-"+suffix)
+	if unpaidOrderRes.status != http.StatusCreated {
+		t.Fatalf("unpaid order create status = %d (body %s)", unpaidOrderRes.status, unpaidOrderRes.body)
+	}
+	unpaidOrder := decode(t, unpaidOrderRes.body)["order"].(map[string]any)
+	unpaidID := unpaidOrder["id"].(string)
+	if unpaidOrder["status"] != "pending_payment" {
+		t.Fatalf("unpaid order status = %v, want pending_payment", unpaidOrder["status"])
+	}
+	deliverUnpaid := env.doAnon(t, http.MethodPost, "/api/chat/trade/orders/"+unpaidID+"/deliver", mustJSON(t, map[string]any{
+		"deliveryCipher": deliverEnvelope,
+	}), tradeAuthHeaders(sellerToken))
+	if deliverUnpaid.status != http.StatusConflict {
+		t.Fatalf("deliver unpaid order status = %d, want 409 (body %s)", deliverUnpaid.status, deliverUnpaid.body)
+	}
+	assertErrorCode(t, decode(t, deliverUnpaid.body), "E_ORDER_INVALID_STATE")
+	// Cancel the unpaid payment intent to free the buyer's pending slot.
+	unpaidIntent := decode(t, unpaidOrderRes.body)["intent"].(map[string]any)
+	cancelUnpaid := env.doAnon(t, http.MethodPost, "/api/chat/trade/intents/"+unpaidIntent["id"].(string)+"/cancel", `{}`, tradeAuthHeaders(buyerToken))
+	if cancelUnpaid.status != http.StatusOK {
+		t.Fatalf("cancel unpaid intent status = %d (body %s)", cancelUnpaid.status, cancelUnpaid.body)
+	}
 
 	// Buyer balance transfer to seller -> buyer's SSE receives transfer.completed
 	// on account:<buyerID>, and seller (SSE connected) receives account:<sellerID>.
@@ -768,4 +878,64 @@ func itoa64(v int64) string {
 		buf[i] = '-'
 	}
 	return string(buf[i:])
+}
+
+// TestTradeSSEReplayPagination proves the backlog replay paginates past the
+// single-query LIMIT 500 instead of truncating: 520 historical events for a
+// subscribed session topic all replay in ascending seq order on reconnect.
+func TestTradeSSEReplayPagination(t *testing.T) {
+	pool := requireDatabase(t)
+	suffix := randomSuffix(t)
+	env, _, fake := tradeTestEnv(t, pool, suffix)
+	userName := "sspg" + suffix
+	_, token := tradeSeedBoundUser(t, env, pool, fake, userName, 0)
+	if res := tradeSubscribe(t, env, token, "pg-sub", "session:pg", "session:page-topic"); res.status != http.StatusCreated {
+		t.Fatalf("subscribe status = %d (body %s)", res.status, res.body)
+	}
+	// Insert 520 events for the subscribed topic directly in event_log.
+	const total = 520
+	if _, err := pool.Exec(context.Background(), `
+INSERT INTO event_log (topic, account_scope, data)
+SELECT 'session:page-topic', NULL, jsonb_build_object('n', g)
+FROM generate_series(1, $1) AS g`, total); err != nil {
+		t.Fatalf("seed event_log rows: %v", err)
+	}
+	var maxSeq int64
+	if err := pool.QueryRow(context.Background(), `SELECT max(seq) FROM event_log WHERE topic = 'session:page-topic'`).Scan(&maxSeq); err != nil {
+		t.Fatalf("read max seq: %v", err)
+	}
+	var minSeq int64
+	if err := pool.QueryRow(context.Background(), `SELECT min(seq) FROM event_log WHERE topic = 'session:page-topic'`).Scan(&minSeq); err != nil {
+		t.Fatalf("read min seq: %v", err)
+	}
+	resp := tradeOpenSSE(t, env, token, map[string]string{"Last-Event-Id": itoa64(minSeq - 1)}, nil)
+	defer resp.Body.Close()
+	scanner := tradeNewScanner(resp)
+	received := 0
+	var firstSeq, lastSeq int64
+	var lastN float64
+	for received < total {
+		frame := tradeReadSSEEvent(t, scanner, "trade-event")
+		seq := int64(frame.Data["seq"].(float64))
+		if received == 0 {
+			firstSeq = seq
+		}
+		if received > 0 && seq <= lastSeq {
+			t.Fatalf("replay seq not ascending: %d after %d", seq, lastSeq)
+		}
+		lastSeq = seq
+		if data, _ := frame.Data["data"].(map[string]any); data != nil {
+			lastN, _ = data["n"].(float64)
+		}
+		received++
+	}
+	if firstSeq != minSeq || lastSeq != maxSeq {
+		t.Errorf("replay range = [%d, %d], want [%d, %d]", firstSeq, lastSeq, minSeq, maxSeq)
+	}
+	if received != total {
+		t.Errorf("replayed %d frames, want %d", received, total)
+	}
+	if lastN != float64(total) {
+		t.Errorf("last event data.n = %v, want %d (events must be in seq/data order)", lastN, total)
+	}
 }

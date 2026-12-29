@@ -268,9 +268,8 @@ func (a *api) chatTradeKeyRotate(ctx context.Context, in *chatTradeKeyRotateInpu
 	}
 	enc := strings.TrimSpace(in.Body.PublicKeyEnc)
 	sign := strings.TrimSpace(in.Body.PublicKeySign)
-	if validationErr := tradeValidateKeyPair(enc, sign); validationErr != nil {
-		return nil, validationErr
-	}
+	// State check before new-key validation: an account with no registered key
+	// cannot rotate at all (409 E_TRADE_KEY_NOT_SET), regardless of the payload.
 	existing, err := a.queries.GetTradeKeyByAccount(ctx, snap.AccountID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, tradeConflict("尚未注册交易公钥，无法轮换", apierr.CodeTradeKeyNotSet).
@@ -278,6 +277,9 @@ func (a *api) chatTradeKeyRotate(ctx context.Context, in *chatTradeKeyRotateInpu
 	}
 	if err != nil {
 		return nil, internalError(a.logger, "trade key rotate lookup", err)
+	}
+	if validationErr := tradeValidateKeyPair(enc, sign); validationErr != nil {
+		return nil, validationErr
 	}
 	canonical := tradeRotateCanonical(snap.AccountID, enc, sign)
 	if !tradeVerifySignature(existing.PublicKeySign, canonical, in.Body.PreviousSignature) {
