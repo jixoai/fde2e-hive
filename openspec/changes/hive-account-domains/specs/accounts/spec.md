@@ -13,11 +13,10 @@
 
 #### Scenario: 邀请注册核销
 
-- **WHEN** 访客提交有效 internal 邀请码与合法 username/密码到 `POST /api/auth/register/invite`
-- **THEN** 建号成功（`realm=internal`、`createdVia='invite'`）；邀请 `used_count+1`、核销记录落库、
-  预置 `grants`/模板写入该账户能力集；上述任何收尾写入失败时，建号 MUST 被撤销、
-  注册整体失败（all-or-nothing）——补偿含回滚邀请预占与孤儿清理；连续补偿失败时
-  账号 MUST 被自动封禁
+- **WHEN** 访客或受邀成员提交有效邀请注册凭证与合法 username/密码到 `POST /api/auth/register/invite`
+- **THEN** 按邀请行 `realm`/`org_id`/`template_id` 建号（internal 邀请建 `realm=internal`，组织邀请建/加入 `realm=external` 组织成员），
+  邀请 `used_count+1`、核销记录落库、预置 `grants`/模板写入该账户能力集；上述任何收尾写入失败时建号 MUST 被撤销、
+  注册整体失败（all-or-nothing）——补偿含回滚邀请预占与孤儿清理；连续补偿失败时账号 MUST 被自动封禁
 
 #### Scenario: 邀请码不可用时拒绝
 
@@ -33,8 +32,8 @@
 ### Requirement: 管理面最小能力
 
 系统 SHALL 提供管理员：代开内部员工账号、创建/吊销/列出邀请注册、列出/禁用/解禁员工与客户账号、
-重置初始密码、读写内部与外部注册策略、分配/回收能力、管理权限模板与应用发布状态、
-管理客户与企业席位；全部管理动作 SHALL 落审计，且 MUST 仅对 `realm=internal` 的 admin 开放。
+重置初始密码、读写内部与外部注册策略、管理能力分配、管理权限模板与应用发布状态、
+管理客户与组织（成员/角色/席位/组织邀请/组织授权）；全部管理动作 SHALL 落审计，且 MUST 仅对 `realm=internal` 的 admin 开放。
 
 #### Scenario: 非管理员拒绝
 
@@ -44,11 +43,27 @@
 ### Requirement: 功能分配与子账号承载（schema 就绪）
 
 账户能力分配 SHALL 由 `capability_grants` 承载（来源 manual/invite/plan/template，无价格字段）；
-子账号 SHALL 由 `account_kind='sub'` ＋ `parentAccountId` 承载并归属 external 企业主账号；
-账户 MUST 具备 `realm`（internal/external）、`actor_kind`（human/agent）、`account_kind`（personal/sub）字段，`role=admin` 仅允许 internal human；
-本期 SHALL 提供最小管理 API 与 `/api/auth/me` 能力回声，完整产品面由员工管理/客户管理承接。
+账户 MUST 具备 `realm`（internal/external）与 `actor_kind`（human/agent）字段，`role=admin` 仅允许 internal human；
+旧 `kind`（personal/sub）与 `parentId` 字段 MUST 删除，企业成员关系由 `org_members` 与 `org_capability_grants` 承载（见 `org-management`）；
+本期 SHALL 提供最小管理 API 与 `/api/auth/me` 能力回声，完整产品面由员工管理/客户管理/企业管理承接。
 
 #### Scenario: /me 回显能力
 
 - **WHEN** 已登录用户请求 `GET /api/auth/me`
-- **THEN** 返回账户信息（含 realm、actor_kind 的人话标签）、能力清单与 `mustChangePassword` 状态
+- **THEN** 返回账户信息（含 realm、actor_kind 的人话标签）、能力清单（含自身与组织继承标注）与 `mustChangePassword` 状态
+
+### Requirement: 账户 schema 完整性与可演进
+
+账户数据模型 SHALL 覆盖：账户主体（realm、actor_kind、role、status、可选联系方式字段）、凭证与会话、邀请与核销、
+能力分配（个体与组织）、认证审计、系统设置。核心认证表 SHALL 以编号 SQL 固化进迁移链；
+新增认证方式（邮箱/手机/第三方/二次验证/公钥等）MUST 以插件或新增表（additive）方式演进，不得要求破坏性迁移。
+
+#### Scenario: 新认证方式接入不迁移旧数据
+
+- **WHEN** 后续启用邮箱/短信/第三方认证或公钥凭据
+- **THEN** 通过新增表/列 additive 接入，既有账户数据零改动
+
+#### Scenario: 核心表来源可审
+
+- **WHEN** 检查 `db/migrations` 迁移链
+- **THEN** 核心账号/会话/凭证表与新增列均在编号迁移文件中可读可审，且与应用运行时一致
