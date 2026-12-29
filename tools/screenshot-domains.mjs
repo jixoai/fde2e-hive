@@ -73,6 +73,15 @@ const ME_DOMAINS = {
   emails: [],
 };
 
+// 无 domains:read 能力（权限不足态）：客户端的 can("domains:read") 关闭。
+const ME_NO_DOMAINS = {
+  account: meAccount,
+  mustChangePassword: false,
+  capabilities: [],
+  primaryEmail: meAccount.email,
+  emails: [],
+};
+
 const RAM_ACCOUNTS = [
   {
     id: "ram-1",
@@ -180,7 +189,7 @@ function createMockHandler(state) {
     const method = request.method();
 
     if (pathname === "/api/auth/me") {
-      return json(route, ME_DOMAINS);
+      return json(route, state.mode === "forbidden" ? ME_NO_DOMAINS : ME_DOMAINS);
     }
     if (pathname === "/api/domains/channels" && method === "GET") {
       if (state.mode === "loading") {
@@ -188,6 +197,9 @@ function createMockHandler(state) {
       }
       if (state.mode === "error") {
         return json(route, { code: "E_INTERNAL", message: "服务暂时不可用，请稍后重试" }, 500);
+      }
+      if (state.mode === "forbidden") {
+        return json(route, { code: "E_FORBIDDEN", message: "当前账号没有执行此操作的权限" }, 403);
       }
       return json(route, { items: state.mode === "empty" ? [] : CHANNELS });
     }
@@ -220,6 +232,7 @@ const modes = [
   { name: "loading", readyText: "域名管理" },
   { name: "empty", readyText: "还没有域名通道" },
   { name: "error", readyText: "域名通道暂时无法加载" },
+  { name: "forbidden", readyText: "无法查看域名管理" },
   { name: "success", readyText: "example.com" },
 ];
 

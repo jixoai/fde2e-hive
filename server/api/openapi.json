@@ -30831,7 +30831,7 @@
     },
     "/api/domains/records/{recordId}": {
       "delete": {
-        "description": "需要 domains:write 能力与作用域；实时调用 AliDNS DeleteDomainRecord。写 domain.record.delete 审计（meta 含 rr/type）。",
+        "description": "需要 domains:write 能力与作用域；先经 DescribeDomainRecordInfo 读取记录身份，再实时调用 AliDNS DeleteDomainRecord。写 domain.record.delete 审计（meta 含 domainName/rr/type，无密钥）。",
         "operationId": "domains-records-delete",
         "parameters": [
           {
@@ -30872,6 +30872,16 @@
                 }
               }
             }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
           },
           "401": {
             "content": {
@@ -30954,7 +30964,7 @@
         "x-hive-name": "hive domains records delete"
       },
       "put": {
-        "description": "需要 domains:write 能力与作用域；实时调用 AliDNS UpdateDomainRecord（rr/type/value 必填）。写 domain.record.update 审计（meta 含 rr/type，无密钥）。",
+        "description": "需要 domains:write 能力与作用域；实时调用 AliDNS UpdateDomainRecord（rr/type/value 必填；省略 ttl/priority/line 时保持原记录值）。写 domain.record.update 审计（meta 含 domainName/rr/type，无密钥）。",
         "operationId": "domains-records-update",
         "parameters": [
           {

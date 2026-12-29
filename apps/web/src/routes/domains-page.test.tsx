@@ -121,6 +121,57 @@ describe("DomainsPage", () => {
     expect(screen.getByText("A")).toBeInTheDocument();
   });
 
+  it("默认选择最高优先级 active 通道：忽略更高优先级的 disabled 通道", async () => {
+    const disabledHigh: DomainChannel = {
+      ...CHANNEL,
+      id: "ch-2",
+      name: "停用高优通道",
+      status: "disabled",
+      ramAccountStatus: "disabled",
+      accessKeyIdMask: "LTAI••••••••3K9P",
+      priority: 200,
+      createdAt: "2026-12-19T08:00:00.000Z",
+    };
+    let listUrl = "";
+    mountApi((url) => {
+      if (url.startsWith("/api/auth/me")) return json(makeMeWithDomains(["domains:write"]));
+      if (url === "/api/domains/channels") return json({ items: [disabledHigh, CHANNEL] });
+      if (url.startsWith("/api/domains?") || url === "/api/domains") {
+        listUrl = url;
+        return json({ items: [DOMAIN], total: 1, page: 1, pageSize: 20 });
+      }
+      if (url.startsWith("/api/domains/example.com/records")) {
+        return json({ items: [RECORD], total: 1, page: 1, pageSize: 20 });
+      }
+      throw new Error(`unexpected request: ${url}`);
+    });
+    renderPage(<DomainsPage />);
+    expect(await screen.findByText("example.com")).toBeInTheDocument();
+    expect(listUrl).toContain("channelId=ch-1");
+    expect(listUrl).not.toContain("channelId=ch-2");
+  });
+
+  it("仅有一个停用通道时：不请求域名列表，给出停用提示并保留启用入口", async () => {
+    const disabledOnly: DomainChannel = {
+      ...CHANNEL,
+      id: "ch-2",
+      name: "停用通道",
+      status: "disabled",
+      ramAccountStatus: "disabled",
+      priority: 200,
+    };
+    const calls = mountApi((url) => {
+      if (url.startsWith("/api/auth/me")) return json(makeMeWithDomains(["domains:write"]));
+      if (url === "/api/domains/channels") return json({ items: [disabledOnly] });
+      throw new Error(`unexpected request: ${url}`);
+    });
+    renderPage(<DomainsPage />);
+    expect(await screen.findByText("当前域名通道已停用")).toBeInTheDocument();
+    expect(screen.getByText("通道已停用")).toBeInTheDocument();
+    expect(calls.calls.some((url) => url.startsWith("/api/domains?"))).toBe(false);
+    expect(screen.getByRole("button", { name: "编辑" })).toBeInTheDocument();
+  });
+
   it("新建记录：提交体带 rr/type/value/ttl/priority/line 与 channelId", async () => {
     let posted: Record<string, unknown> | null = null;
     mountApi((url, init) => {

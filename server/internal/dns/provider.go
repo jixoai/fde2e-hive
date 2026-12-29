@@ -96,6 +96,9 @@ type Provider interface {
 	Check(ctx context.Context, cfg Config) error
 	ListDomains(ctx context.Context, q ListDomainsQuery, cfg Config) ([]Domain, int, error)
 	ListRecords(ctx context.Context, q ListRecordsQuery, cfg Config) ([]Record, int, error)
+	// GetRecord reads one record's metadata (DescribeDomainRecordInfo) so delete
+	// audits can name the record before it disappears.
+	GetRecord(ctx context.Context, recordID string, cfg Config) (Record, error)
 	CreateRecord(ctx context.Context, in CreateRecordInput, cfg Config) (Record, error)
 	UpdateRecord(ctx context.Context, in UpdateRecordInput, cfg Config) (Record, error)
 	DeleteRecord(ctx context.Context, recordID string, cfg Config) error

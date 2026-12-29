@@ -28,6 +28,11 @@ func TestDomainAliDNSSigningAndActions(t *testing.T) {
 			_, _ = w.Write([]byte(`{"TotalCount":2,"Domains":{"Domain":[{"DomainName":"a.com","DomainId":"d-1"}]}}`))
 		case "DescribeDomainRecords":
 			_, _ = w.Write([]byte(`{"TotalCount":1,"DomainRecords":{"Record":[{"RecordId":"r-1","DomainName":"a.com","RR":"www","Type":"A","Value":"1.2.3.4","TTL":600,"Priority":0,"Line":"default","Status":"ENABLE"}]}}`))
+		case "DescribeDomainRecordInfo":
+			if r.PostForm.Get("RecordId") != "r-1" {
+				t.Errorf("DescribeDomainRecordInfo record id = %q, want r-1", r.PostForm.Get("RecordId"))
+			}
+			_, _ = w.Write([]byte(`{"RecordId":"r-1","DomainName":"a.com","RR":"www","Type":"A","Value":"1.2.3.4","TTL":600,"Priority":0,"Line":"default","Status":"ENABLE"}`))
 		case "AddDomainRecord":
 			_, _ = w.Write([]byte(`{"RecordId":"r-new"}`))
 		case "UpdateDomainRecord":
@@ -70,6 +75,14 @@ func TestDomainAliDNSSigningAndActions(t *testing.T) {
 	}
 	if created.RecordID != "r-new" || created.TTL != 600 || created.Line != "default" {
 		t.Errorf("created = %+v", created)
+	}
+	gotRec, err := p.GetRecord(context.Background(), "r-1", cfg)
+	if err != nil {
+		t.Fatalf("GetRecord error: %v", err)
+	}
+	if gotRec.RecordID != "r-1" || gotRec.DomainName != "a.com" || gotRec.RR != "www" || gotRec.Type != "A" ||
+		gotRec.Value != "1.2.3.4" || gotRec.TTL != 600 || gotRec.Line != "default" {
+		t.Errorf("gotRec = %+v", gotRec)
 	}
 	updated, err := p.UpdateRecord(context.Background(), UpdateRecordInput{
 		RecordID: "r-1", RR: "www", Type: "A", Value: "5.6.7.8", TTL: 300, Line: "telecom",

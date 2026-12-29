@@ -24,6 +24,7 @@ import { MobileCardList, MobileCardSkeleton } from "@/components/blocks/mobile-c
 import { PageHeader } from "@/components/blocks/page-header";
 import { StatusBadge } from "@/components/blocks/status-badge";
 import { TableSkeletonRows } from "@/components/blocks/table-states";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -114,6 +115,16 @@ function ramAccountLabel(account: DomainRamAccount): string {
   const statusLabel = account.status === "active" ? "启用" : "已停用";
   const mask = account.accessKeyIdMask || "••••••••";
   return `${account.name} · ${mask} · ${statusLabel}`;
+}
+
+/** 默认域名通道＝最高优先级的 active 通道（与后端 ActiveChannel 同序：priority
+ *  DESC, createdAt ASC）；没有 active 通道时退回最高优先级通道，便于在页面上编辑启用。 */
+function defaultDomainChannel(channels: DomainChannel[]): DomainChannel | null {
+  const byPriority = [...channels].sort(
+    (a, b) =>
+      b.priority - a.priority || a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id),
+  );
+  return byPriority.find((channel) => channel.status === "active") ?? byPriority[0] ?? null;
 }
 
 // ---------------------------------------------------------------------------
@@ -874,9 +885,11 @@ export function DomainsPage() {
   const channelsQuery = useDomainsChannels(readEnabled);
   const channels = channelsQuery.data?.items ?? [];
   const [selectedChannelId, setSelectedChannelId] = useState<string | null>(null);
+  const defaultChannel = defaultDomainChannel(channels);
   const activeChannel =
-    channels.find((channel) => channel.id === selectedChannelId) ?? channels[0] ?? null;
+    channels.find((channel) => channel.id === selectedChannelId) ?? defaultChannel;
   const activeChannelId = activeChannel?.id ?? null;
+  const activeChannelUsable = activeChannel?.status === "active";
 
   const [domainSearchInput, setDomainSearchInput] = useState("");
   const [domainPage, setDomainPage] = useState(1);
@@ -900,7 +913,7 @@ export function DomainsPage() {
       page: domainPage,
       pageSize: domainPageSize,
     },
-    readEnabled && Boolean(activeChannelId),
+    readEnabled && Boolean(activeChannelId) && activeChannelUsable,
   );
   const domains = domainsQuery.data?.items ?? [];
   const domainsTotal = domainsQuery.data?.total ?? 0;
@@ -1075,6 +1088,14 @@ export function DomainsPage() {
                       </span>
                     ) : null}
                   </div>
+                  {activeChannel.status === "disabled" ? (
+                    <Alert variant="destructive">
+                      <AlertTitle>通道已停用</AlertTitle>
+                      <AlertDescription>
+                        停用的通道不会用于域名查询；选择一个已启用的通道，或编辑该通道并将其启用。
+                      </AlertDescription>
+                    </Alert>
+                  ) : null}
                   {canWrite ? (
                     <div className="flex flex-wrap justify-end gap-1.5">
                       <Button
@@ -1135,7 +1156,13 @@ export function DomainsPage() {
                 </InputGroup>
               </div>
 
-              {domainsQuery.isPending ? (
+              {!activeChannelUsable ? (
+                <EmptyState
+                  icon={<NetworkIcon />}
+                  title="当前域名通道已停用"
+                  description="选择一个已启用的通道，或编辑该通道并将其启用后再查看域名。"
+                />
+              ) : domainsQuery.isPending ? (
                 isMobile ? (
                   <MobileCardSkeleton rows={3} />
                 ) : (

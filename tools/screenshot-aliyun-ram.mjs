@@ -75,6 +75,15 @@ const ME_ADMIN = {
   emails: [],
 };
 
+// 非管理员（无 admin 角色）：/aliyun-ram 路由 RequireAdmin 渲染「需要管理员权限」。
+const ME_NON_ADMIN = {
+  account: { ...meAccount, role: "user" },
+  mustChangePassword: false,
+  capabilities: [{ capability: "sms:read", source: "manual", expiresAt: null }],
+  primaryEmail: meAccount.email,
+  emails: [],
+};
+
 const ACCOUNTS = [
   {
     id: "ram-1",
@@ -133,7 +142,7 @@ function createMockHandler(state) {
     const url = new URL(request.url());
     const pathname = url.pathname;
     if (pathname === "/api/auth/me") {
-      return json(route, ME_ADMIN);
+      return json(route, state.mode === "forbidden" ? ME_NON_ADMIN : ME_ADMIN);
     }
     if (pathname === "/api/aliyun-ram/accounts" && request.method() === "GET") {
       if (state.mode === "loading") {
@@ -141,6 +150,9 @@ function createMockHandler(state) {
       }
       if (state.mode === "error") {
         return json(route, { code: "E_INTERNAL", message: "服务暂时不可用，请稍后重试" }, 500);
+      }
+      if (state.mode === "forbidden") {
+        return json(route, { code: "E_FORBIDDEN", message: "当前账号没有执行此操作的权限" }, 403);
       }
       return json(route, { items: state.mode === "empty" ? [] : ACCOUNTS });
     }
@@ -159,6 +171,7 @@ const modes = [
   { name: "loading", readyText: "阿里云 RAM 管理" },
   { name: "empty", readyText: "还没有登记阿里云 RAM 账户" },
   { name: "error", readyText: "阿里云 RAM 账户列表暂时无法加载" },
+  { name: "forbidden", readyText: "需要管理员权限" },
   { name: "success", readyText: "短信主账号" },
 ];
 

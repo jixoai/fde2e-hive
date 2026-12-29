@@ -319,6 +319,34 @@ func TestSMSChannelTemplateSendAndIdempotency(t *testing.T) {
 		t.Errorf("channel test body = %v", testBody)
 	}
 
+	// Channel update: own region/endpoint partial semantics — empty strings keep
+	// stored values, oversized region and non-public endpoints are 400.
+	defaultCh := objectField(t, assertStatus(t, adminEnv.do(t, http.MethodPost,
+		"/api/sms/groups/"+groupID+"/channels", mustJSON(t, map[string]any{
+			"name": "默认区-更新", "provider": "aliyun", "status": "draft", "ramAccountId": ramAccountID,
+		}), nil), http.StatusCreated), "channel")
+	if defaultCh["region"] != "cn-hangzhou" || defaultCh["endpoint"] != "https://dysmsapi.aliyuncs.com/" {
+		t.Errorf("default channel region/endpoint = %v / %v", defaultCh["region"], defaultCh["endpoint"])
+	}
+	defaultChID := stringField(t, defaultCh, "id")
+	keptUpd := objectField(t, assertStatus(t, adminEnv.do(t, http.MethodPut, "/api/sms/channels/"+defaultChID,
+		mustJSON(t, map[string]any{"region": "", "endpoint": ""}), nil), http.StatusOK), "channel")
+	if keptUpd["region"] != "cn-hangzhou" || keptUpd["endpoint"] != "https://dysmsapi.aliyuncs.com/" {
+		t.Errorf("empty region/endpoint update did not keep values: %v", keptUpd)
+	}
+	changedUpd := objectField(t, assertStatus(t, adminEnv.do(t, http.MethodPut, "/api/sms/channels/"+defaultChID,
+		mustJSON(t, map[string]any{"region": "cn-shanghai", "endpoint": fake.server.URL}), nil), http.StatusOK), "channel")
+	if changedUpd["region"] != "cn-shanghai" || changedUpd["endpoint"] != strings.TrimRight(fake.server.URL, "/") {
+		t.Errorf("region/endpoint update = %v", changedUpd)
+	}
+	badRegionUpd := adminEnv.do(t, http.MethodPut, "/api/sms/channels/"+defaultChID,
+		mustJSON(t, map[string]any{"region": strings.Repeat("r", 65)}), nil)
+	assertErrorCode(t, assertStatus(t, badRegionUpd, http.StatusBadRequest), "E_VALIDATION")
+	badEndpointUpd := adminEnv.do(t, http.MethodPut, "/api/sms/channels/"+defaultChID,
+		mustJSON(t, map[string]any{"endpoint": "http://10.0.0.5/x"}), nil)
+	assertErrorCode(t, assertStatus(t, badEndpointUpd, http.StatusBadRequest), "E_VALIDATION")
+	assertStatus(t, adminEnv.do(t, http.MethodDelete, "/api/sms/channels/"+defaultChID, "", nil), http.StatusOK)
+
 	// List routes resolve their group path parameter (regression: templates list
 	// once declared {id} while the input read path:"groupId").
 	for _, listPath := range []string{
@@ -623,7 +651,7 @@ func TestSMSGlobalWriteAndCrossGroupIsolation(t *testing.T) {
 	}
 	// Channel create/update region validation.
 	badRegion := adminEnv.do(t, http.MethodPost, "/api/sms/groups/"+g1ID+"/channels", mustJSON(t, map[string]any{
-		"name": "过长区域-"+suffix, "ramAccountId": ssrfAccountID, "region": strings.Repeat("r", 65),
+		"name": "过长区域-" + suffix, "ramAccountId": ssrfAccountID, "region": strings.Repeat("r", 65),
 	}), nil)
 	assertErrorCode(t, assertStatus(t, badRegion, http.StatusBadRequest), "E_VALIDATION")
 	// Redirects from a provider are not followed: a 302 pointing at another

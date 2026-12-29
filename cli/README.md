@@ -588,7 +588,7 @@ hive sms channels update <channelId> --region cn-shanghai --ram-account-id <newI
 | `domains list` | `GET /api/domains` | `--channel-id --keyword --page --page-size`；列 DOMAIN/DOMAIN-ID/CHANNEL/CHANNEL-ID；channelId 缺省选最高优先级 active 通道 |
 | `domains records list <domainName>` | `GET /api/domains/{domainName}/records` | `--channel-id --rr-keyword --type-keyword --value-keyword --page --page-size`；列 RECORD-ID/RR/TYPE/VALUE/TTL/PRIORITY/LINE/STATUS |
 | `domains records create <domainName>` | `POST /api/domains/{domainName}/records` | `--rr --type --value` 必填；`--ttl(默认 600) --priority(默认 0) --line(默认 default) --channel-id`；**需要 `--yes`** |
-| `domains records update <recordId>` | `PUT /api/domains/records/{recordId}` | `--rr --type --value` 必填；`--ttl --priority --line --channel-id`；**需要 `--yes`** |
+| `domains records update <recordId>` | `PUT /api/domains/records/{recordId}` | `--rr --type --value` 必填；`--ttl --priority --line --channel-id`（省略时保持原记录值）；**需要 `--yes`** |
 | `domains records delete <recordId>` | `DELETE /api/domains/records/{recordId}[?channelId=]` | **需要 `--yes`** |
 
 ```bash

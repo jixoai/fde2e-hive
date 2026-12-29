@@ -28,12 +28,11 @@ export type SmsChannelConfig = {
 
 export type SmsRamAccountStatus = "active" | "disabled";
 
-/** 短信通道可选的 RAM 账户摘要（GET /api/sms/ram-accounts；不含 endpoint/密钥）。 */
+/** 短信通道可选的 RAM 账户摘要（GET /api/sms/ram-accounts；不含 region/endpoint/密钥）。 */
 export type SmsRamAccount = {
   id: string;
   name: string;
   description: string;
-  region: string;
   accessKeyIdMask: string;
   status: SmsRamAccountStatus;
 };

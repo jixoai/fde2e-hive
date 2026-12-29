@@ -479,7 +479,7 @@ func registerDomains(humaAPI huma.API, a *api) {
 		Method:      http.MethodPut,
 		Path:        "/api/domains/records/{recordId}",
 		Summary:     "更新域名解析记录",
-		Description: "需要 domains:write 能力与作用域；实时调用 AliDNS UpdateDomainRecord（rr/type/value 必填）。写 domain.record.update 审计（meta 含 rr/type，无密钥）。",
+		Description: "需要 domains:write 能力与作用域；实时调用 AliDNS UpdateDomainRecord（rr/type/value 必填；省略 ttl/priority/line 时保持原记录值）。写 domain.record.update 审计（meta 含 domainName/rr/type，无密钥）。",
 		Tags:        []string{"domains", "records"},
 		Middlewares: noStore,
 		Errors:      []int{400, 401, 403, 404, 409, 500, 502, 503},
@@ -490,10 +490,10 @@ func registerDomains(humaAPI huma.API, a *api) {
 		Method:      http.MethodDelete,
 		Path:        "/api/domains/records/{recordId}",
 		Summary:     "删除域名解析记录",
-		Description: "需要 domains:write 能力与作用域；实时调用 AliDNS DeleteDomainRecord。写 domain.record.delete 审计（meta 含 rr/type）。",
+		Description: "需要 domains:write 能力与作用域；先经 DescribeDomainRecordInfo 读取记录身份，再实时调用 AliDNS DeleteDomainRecord。写 domain.record.delete 审计（meta 含 domainName/rr/type，无密钥）。",
 		Tags:        []string{"domains", "records"},
 		Middlewares: noStore,
-		Errors:      []int{401, 403, 409, 500, 502, 503},
+		Errors:      []int{400, 401, 403, 409, 500, 502, 503},
 	}, a.domainRecordDelete)
 }
 
@@ -914,14 +914,22 @@ func (a *api) domainRecordUpdate(ctx context.Context, in *domainRecordUpdateInpu
 	if newErr != nil {
 		return nil, domainsMapStoreError(a, "provider", newErr)
 	}
+	// Read the current record first: its domainName feeds the audit meta and
+	// omitted ttl/priority/line keep the existing values instead of resetting.
+	existing, getErr := provider.GetRecord(ctx, recordID, cfg)
+	if getErr != nil {
+		return nil, domainProviderError(getErr)
+	}
 	ttl := domainRecordDefaultTTL
 	if body.TTL != nil {
 		ttl = *body.TTL
+	} else if existing.TTL >= 1 {
+		ttl = existing.TTL
 	}
 	if ttl < 1 || ttl > 86400 {
 		return nil, smsValidationError("ttl 须在 1–86400 秒", "body.ttl")
 	}
-	priority := domainRecordDefaultPriority
+	priority := existing.Priority
 	if body.Priority != nil {
 		priority = *body.Priority
 	}
@@ -930,7 +938,10 @@ func (a *api) domainRecordUpdate(ctx context.Context, in *domainRecordUpdateInpu
 	}
 	line := strings.TrimSpace(body.Line)
 	if line == "" {
-		line = domainRecordDefaultLine
+		line = strings.TrimSpace(existing.Line)
+		if line == "" {
+			line = domainRecordDefaultLine
+		}
 	}
 	record, err := provider.UpdateRecord(ctx, dns.UpdateRecordInput{
 		RecordID: recordID, RR: strings.TrimSpace(body.RR), Type: strings.TrimSpace(body.Type),
@@ -939,8 +950,11 @@ func (a *api) domainRecordUpdate(ctx context.Context, in *domainRecordUpdateInpu
 	if err != nil {
 		return nil, domainProviderError(err)
 	}
+	if record.DomainName == "" {
+		record.DomainName = existing.DomainName
+	}
 	if auditErr := a.dns.Audit(ctx, domainActorFrom(ctx, snap), "domain.record.update", "更新域名解析记录", recordID, map[string]any{
-		"rr": record.RR, "type": record.Type, "channelId": channel.ID,
+		"domainName": existing.DomainName, "rr": record.RR, "type": record.Type, "channelId": channel.ID,
 	}); auditErr != nil {
 		return nil, internalError(a.logger, "domains: audit record update", auditErr)
 	}
@@ -970,11 +984,17 @@ func (a *api) domainRecordDelete(ctx context.Context, in *domainRecordDeleteInpu
 	if newErr != nil {
 		return nil, domainsMapStoreError(a, "provider", newErr)
 	}
+	// Resolve the record's domainName/rr/type before it is deleted so the audit
+	// trail names what was removed.
+	existing, getErr := provider.GetRecord(ctx, recordID, cfg)
+	if getErr != nil {
+		return nil, domainProviderError(getErr)
+	}
 	if err := provider.DeleteRecord(ctx, recordID, cfg); err != nil {
 		return nil, domainProviderError(err)
 	}
 	if auditErr := a.dns.Audit(ctx, domainActorFrom(ctx, snap), "domain.record.delete", "删除域名解析记录", recordID, map[string]any{
-		"channelId": channel.ID,
+		"domainName": existing.DomainName, "rr": existing.RR, "type": existing.Type, "channelId": channel.ID,
 	}); auditErr != nil {
 		return nil, internalError(a.logger, "domains: audit record delete", auditErr)
 	}

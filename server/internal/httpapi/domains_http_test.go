@@ -82,6 +82,19 @@ func newFakeAliyunDNS(t *testing.T) *fakeAliyunDNS {
 			})
 		case "AddDomainRecord":
 			_ = json.NewEncoder(w).Encode(map[string]any{"RecordId": "rec-new"})
+		case "DescribeDomainRecordInfo":
+			found := map[string]any(nil)
+			for _, rec := range f.records {
+				if rec["RecordId"] == q.Get("RecordId") {
+					found = rec
+					break
+				}
+			}
+			if found == nil {
+				_ = json.NewEncoder(w).Encode(map[string]any{"Code": "DomainRecordNotBelongToUser", "Message": "RAW-UPSTREAM-DNS-MESSAGE"})
+				return
+			}
+			_ = json.NewEncoder(w).Encode(found)
 		case "UpdateDomainRecord":
 			_ = json.NewEncoder(w).Encode(map[string]any{"RecordId": q.Get("RecordId")})
 		case "DeleteDomainRecord":
@@ -191,6 +204,23 @@ func TestDomainChannelsAndLiveRecords(t *testing.T) {
 	}
 	if !meSlugs["domains:write"] || !meSlugs["domains:read"] {
 		t.Errorf("/me for domains:write missing implied domains:read: %v", meSlugs)
+	}
+	// domains:release implies write and read for /me (backend allows both; the
+	// console's exact-match can() needs the derived write entry too).
+	releaseID, releaseName := smsSeed(t, pool, "dmr", false)
+	grantCapability(t, pool, releaseID, "domains:release", nil)
+	releaseEnv := newTestEnv(t, pool, nil)
+	loginOK(t, releaseEnv, releaseName, "sms test password 123")
+	if res := releaseEnv.do(t, http.MethodGet, "/api/domains/channels", "", nil); res.status != http.StatusOK {
+		t.Errorf("domains:release list status = %d, want 200 (body %s)", res.status, res.body)
+	}
+	releaseMe := assertStatus(t, releaseEnv.do(t, http.MethodGet, "/api/auth/me", "", nil), http.StatusOK)
+	releaseSlugs := map[string]bool{}
+	for _, raw := range releaseMe["capabilities"].([]any) {
+		releaseSlugs[raw.(map[string]any)["slug"].(string)] = true
+	}
+	if !releaseSlugs["domains:release"] || !releaseSlugs["domains:write"] || !releaseSlugs["domains:read"] {
+		t.Errorf("/me for domains:release missing implied write/read: %v", releaseSlugs)
 	}
 
 	// ---------------------------------------------------------------------
@@ -325,6 +355,14 @@ func TestDomainChannelsAndLiveRecords(t *testing.T) {
 		"endpoint": "http://127.0.0.1:15499",
 	}), nil)
 	assertErrorCode(t, assertStatus(t, badUpd, http.StatusBadRequest), "E_VALIDATION")
+	badPriorityUpd := adminEnv.do(t, http.MethodPut, "/api/domains/channels/"+channelID, mustJSON(t, map[string]any{
+		"priority": 10001,
+	}), nil)
+	assertErrorCode(t, assertStatus(t, badPriorityUpd, http.StatusBadRequest), "E_VALIDATION")
+	badNameUpd := adminEnv.do(t, http.MethodPut, "/api/domains/channels/"+channelID, mustJSON(t, map[string]any{
+		"name": strings.Repeat("n", 65),
+	}), nil)
+	assertErrorCode(t, assertStatus(t, badNameUpd, http.StatusBadRequest), "E_VALIDATION")
 	badRebind := adminEnv.do(t, http.MethodPut, "/api/domains/channels/"+defaultChannelID, mustJSON(t, map[string]any{
 		"ramAccountId": disabledRamID,
 	}), nil)
@@ -474,6 +512,19 @@ func TestDomainChannelsAndLiveRecords(t *testing.T) {
 		`SELECT count(*) FROM audit_events WHERE event_type = 'domain.record.update' AND target_id = 'rec-1'`); n != 1 {
 		t.Errorf("record update audits = %d, want 1", n)
 	}
+	var updateAudit string
+	if err := pool.QueryRow(context.Background(),
+		`SELECT meta::text FROM audit_events WHERE event_type = 'domain.record.update' AND target_id = 'rec-1'`).Scan(&updateAudit); err != nil {
+		t.Fatalf("load record update audit meta: %v", err)
+	}
+	for _, want := range []string{`"domainName": "alpha.example.com"`, `"rr": "www"`, `"type": "A"`} {
+		if !strings.Contains(updateAudit, want) {
+			t.Errorf("record update audit meta = %s, missing %s", updateAudit, want)
+		}
+	}
+	if strings.Contains(updateAudit, "SECRET-DNS") {
+		t.Errorf("record update audit leaked secret: %s", updateAudit)
+	}
 	badRecUpd := adminEnv.do(t, http.MethodPut, "/api/domains/records/rec-1", mustJSON(t, map[string]any{
 		"rr": "", "type": "A", "value": "9.9.9.9",
 	}), nil)
@@ -487,6 +538,19 @@ func TestDomainChannelsAndLiveRecords(t *testing.T) {
 	if n := countRows(t, pool,
 		`SELECT count(*) FROM audit_events WHERE event_type = 'domain.record.delete' AND target_id = 'rec-1'`); n != 1 {
 		t.Errorf("record delete audits = %d, want 1", n)
+	}
+	var deleteAudit string
+	if err := pool.QueryRow(context.Background(),
+		`SELECT meta::text FROM audit_events WHERE event_type = 'domain.record.delete' AND target_id = 'rec-1'`).Scan(&deleteAudit); err != nil {
+		t.Fatalf("load record delete audit meta: %v", err)
+	}
+	for _, want := range []string{`"domainName": "alpha.example.com"`, `"rr": "www"`, `"type": "A"`} {
+		if !strings.Contains(deleteAudit, want) {
+			t.Errorf("record delete audit meta = %s, missing %s", deleteAudit, want)
+		}
+	}
+	if strings.Contains(deleteAudit, "SECRET-DNS") {
+		t.Errorf("record delete audit leaked secret: %s", deleteAudit)
 	}
 
 	// ---------------------------------------------------------------------

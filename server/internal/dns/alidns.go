@@ -146,7 +146,7 @@ func (p *AliDNSProvider) ListDomains(ctx context.Context, q ListDomainsQuery, cf
 }
 
 type describeDomainRecordsResponse struct {
-	TotalCount   int `json:"TotalCount"`
+	TotalCount    int `json:"TotalCount"`
 	DomainRecords struct {
 		Record []struct {
 			RecordID   string `json:"RecordId"`
@@ -198,6 +198,45 @@ func (p *AliDNSProvider) ListRecords(ctx context.Context, q ListRecordsQuery, cf
 		})
 	}
 	return out, parsed.TotalCount, nil
+}
+
+// GetRecord calls DescribeDomainRecordInfo to read one record's metadata
+// (used to capture domainName/rr/type for delete audits before deletion).
+func (p *AliDNSProvider) GetRecord(ctx context.Context, recordID string, cfg Config) (Record, error) {
+	env, err := p.call(ctx, "DescribeDomainRecordInfo", map[string]string{
+		"RecordId": strings.TrimSpace(recordID),
+	}, cfg)
+	if err != nil {
+		return Record{}, err
+	}
+	var parsed struct {
+		RecordID   string `json:"RecordId"`
+		DomainName string `json:"DomainName"`
+		RR         string `json:"RR"`
+		Type       string `json:"Type"`
+		Value      string `json:"Value"`
+		TTL        int    `json:"TTL"`
+		Priority   int    `json:"Priority"`
+		Line       string `json:"Line"`
+		Status     string `json:"Status"`
+	}
+	if decodeErr := json.Unmarshal(env.Raw, &parsed); decodeErr != nil {
+		return Record{}, &ErrProviderError{Provider: ProviderAliyun, Code: "invalid_response", Message: alidnsErrorMessage("invalid_response")}
+	}
+	rid := strings.TrimSpace(parsed.RecordID)
+	if rid == "" {
+		rid = strings.TrimSpace(recordID)
+	}
+	line := strings.TrimSpace(parsed.Line)
+	if line == "" {
+		line = "default"
+	}
+	return Record{
+		RecordID: rid, DomainName: strings.TrimSpace(parsed.DomainName),
+		RR: strings.TrimSpace(parsed.RR), Type: strings.TrimSpace(parsed.Type),
+		Value: strings.TrimSpace(parsed.Value), TTL: ttlOrDefault(parsed.TTL),
+		Priority: parsed.Priority, Line: line, Status: strings.TrimSpace(parsed.Status),
+	}, nil
 }
 
 // CreateRecord calls AddDomainRecord and returns the created record identity.

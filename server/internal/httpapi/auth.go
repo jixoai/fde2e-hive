@@ -575,13 +575,38 @@ func appendImpliedSMSCapabilities(capabilities []CapabilityDTO) []CapabilityDTO 
 }
 
 // appendImpliedDomainCapabilities publishes domains:read when the account holds
-// domains:write or domains:release (the backend's write/release implies read).
-// The console's can(x) is exact-match, so without this entry a stored write
-// grant would be usable by the API yet hide the page gate.
+// domains:write or domains:release, and domains:write when it holds
+// domains:release (the backend's release implies write, which implies read).
+// The console's can(x) is exact-match, so without these entries a stored
+// release grant would be usable by the API yet hide the page/write gates.
 func appendImpliedDomainCapabilities(capabilities []CapabilityDTO) []CapabilityDTO {
 	held := make(map[string]CapabilityDTO, len(capabilities))
 	for _, cap := range capabilities {
 		held[cap.Slug] = cap
+	}
+	derive := func(slug, name, description string, grant CapabilityDTO) CapabilityDTO {
+		return CapabilityDTO{
+			Capability:  slug,
+			Slug:        slug,
+			Name:        name,
+			Description: description,
+			Group:       "domains",
+			Source:      grant.Source,
+			SourceLabel: grant.SourceLabel,
+			ExpiresAt:   grant.ExpiresAt,
+			Inherited:   grant.Inherited,
+			Technical: CapabilityTechnical{
+				Slug:      slug,
+				Group:     "domains",
+				Source:    grant.Source,
+				Inherited: grant.Inherited,
+			},
+		}
+	}
+	releaseGrant, hasRelease := held["domains:release"]
+	if _, hasWrite := held[capDomainsWrite]; !hasWrite && hasRelease {
+		capabilities = append(capabilities, derive(capDomainsWrite, "申请与修改",
+			"新增域名、修改解析与回源配置", releaseGrant))
 	}
 	_, hasRead := held[capDomainsRead]
 	if hasRead {
@@ -590,30 +615,15 @@ func appendImpliedDomainCapabilities(capabilities []CapabilityDTO) []CapabilityD
 	source := ""
 	if _, ok := held[capDomainsWrite]; ok {
 		source = capDomainsWrite
-	} else if _, ok := held["domains:release"]; ok {
+	} else if hasRelease {
 		source = "domains:release"
 	}
 	if source == "" {
 		return capabilities
 	}
 	grant := held[source]
-	capabilities = append(capabilities, CapabilityDTO{
-		Capability:  capDomainsRead,
-		Slug:        capDomainsRead,
-		Name:        "查看域名",
-		Description: "读取域名列表、DNS 解析记录",
-		Group:       "domains",
-		Source:      grant.Source,
-		SourceLabel: grant.SourceLabel,
-		ExpiresAt:   grant.ExpiresAt,
-		Inherited:   grant.Inherited,
-		Technical: CapabilityTechnical{
-			Slug:      capDomainsRead,
-			Group:     "domains",
-			Source:    grant.Source,
-			Inherited: grant.Inherited,
-		},
-	})
+	capabilities = append(capabilities, derive(capDomainsRead, "查看域名",
+		"读取域名列表、DNS 解析记录", grant))
 	return capabilities
 }
 

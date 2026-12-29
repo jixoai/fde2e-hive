@@ -49,7 +49,8 @@ endpoint 缺省 `https://alidns.aliyuncs.com/` 并走 SSRF 守卫，响应只回
 
 域名与解析记录 MUST 实时经 AliDNS（2015-01-09 RPC，HMAC-SHA1 签名）读写，MUST NOT 落 Hive 数据库：
 域名列表用 DescribeDomains，记录列表用 DescribeDomainRecords，新增/更新/删除用 AddDomainRecord、
-UpdateDomainRecord、DeleteDomainRecord；记录默认 TTL 600、line `default`、priority 0；
+UpdateDomainRecord、DeleteDomainRecord（更新/删除前经 DescribeDomainRecordInfo 读取记录身份）；
+记录默认 TTL 600、line `default`、priority 0，更新省略 ttl/priority/line 时保持原记录值；
 上游错误 MUST 映射固定文案，MUST NOT 回显上游原文。
 
 #### Scenario: 列出域名与解析记录
@@ -61,7 +62,8 @@ UpdateDomainRecord、DeleteDomainRecord；记录默认 TTL 600、line `default`�
 #### Scenario: 解析记录增改删
 - GIVEN 具有 `domains:write` 能力的账号
 - WHEN 新增（`rr/type/value` 必填）、更新或删除解析记录
-- THEN 上游调用成功后返回 `{record}` 或 `{ok:true}`；缺必填字段返回 400 `E_VALIDATION`。
+- THEN 上游调用成功后返回 `{record}` 或 `{ok:true}`；缺必填字段返回 400 `E_VALIDATION`；
+  更新省略 `ttl`/`priority`/`line` 时沿用原记录值而不重置为默认。
 
 #### Scenario: 上游错误固定文案
 - GIVEN AliDNS 返回鉴权失败或域名不存在
@@ -78,7 +80,8 @@ MUST 同时校验会话、令牌 scope 与模块能力（GET 用 read、写操�
 #### Scenario: 能力蕴含与 /me
 - GIVEN 非 admin 账号持有 `domains:write`
 - WHEN 调用 `GET /api/auth/me`
-- THEN capabilities 含 `domains:read`（派生条目继承原授予的 `expiresAt`），可读取域名与记录列表。
+- THEN capabilities 含 `domains:read`（派生条目继承原授予的 `expiresAt`），可读取域名与记录列表；
+  仅持 `domains:release` 时派生 `domains:write` 与 `domains:read`。
 
 #### Scenario: 无能力被拒
 - GIVEN 非 admin 账号缺少 `domains:read`
@@ -133,9 +136,9 @@ Hive SHALL 为域名/记录操作解析域名通道：显式 `channelId` 须存�
 MUST NOT 含 AccessKey/Secret 明文或上游原文。
 
 #### Scenario: 记录写操作审计
-- GIVEN 账号新增或删除解析记录
+- GIVEN 账号新增、更新或删除解析记录
 - WHEN 操作成功
-- THEN 审计写入 `domain.record.create|delete`，meta 含 domainName/rr/type/channelId 且无密钥。
+- THEN 审计写入 `domain.record.create|update|delete`，meta 含 domainName/rr/type/channelId 且无密钥。
 
 #### Scenario: 通道操作审计
 - GIVEN 管理员创建、更新、删除或测试域名通道
