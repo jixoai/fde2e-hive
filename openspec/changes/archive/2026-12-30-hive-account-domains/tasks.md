@@ -81,12 +81,12 @@
 - [x] **B 功能与链路红队**（独立子代理）：员工/客户/组织（成员/角色/席位/邀请/继承/owner 真源）、注册与线索转客户、模板套用/批量/差异预览、应用开放/停止服务、邮箱独立密码与 AI 员工邮箱迁移、CLI 命令迁移与登录 origin。
   - 证据：`.agents/reports/hive/hive-account-domains/axis-b-functional.md`、`axis-b-functional-delta.md`、`axis-b-functional-delta2.md`（B 轴结论 P0=0/P1=0，P2 残留见归档记录）。
 - [x] **C 视觉与设备红队**（独立子代理）：accounts/hive 两入口壳层、五态、停止服务状态页、390/768/1440、亮暗。
-  - 证据：`.agents/reports/hive/hive-account-domains/axis-c-visual.md`、`axis-c-visual-delta.md`、`axis-c-visual-delta2.md`，截图 `shots/`（`shots/delta/` 等；C 轴最终复核以 delta2 为准）。
+  - 证据：`.agents/reports/hive/hive-account-domains/axis-c-visual.md`、`axis-c-visual-delta.md`、`axis-c-visual-delta2.md`、`axis-c-visual-delta3.md`，截图 `shots/`（`shots/delta/`、`shots/delta2/`；C 轴最终结论以 delta3 为准 = MERGE，P1-12/P1-13 由切片 J `3d131cf` 修复并 PASS）。
 - [x] **P0/P1 清零**；P2 已注明去向，缺陷分级表已回填。
 
 ## 归档记录（2026-12-30）
 
-- **最终集成 HEAD**：`ac3932b`（`fix(domains): 域名 API 接入应用目录状态门（enforceAppGate domains）`；归档基于该树，已 rebase 到后续 `c2b503a`——仅把 `domains` 补进 design.md / account-realms / middleware.go 双受众枚举，行为无变化）。
+- **最终集成 HEAD**：`3d131cf`（`fix(web): 修复 /domains 390 触控热区与命令面板搜索输入高度（P1-12/P1-13）`；归档记录初稿写于 `ac3932b`，其后仅追加 `c2b503a` 双受众枚举补 domains、`2ca5553` 本归档 commit、`3d131cf` 修复切片 J；三轴最终结论 A delta3 / B delta2 / C delta3 均 **MERGE**）。
 - **校验状态**：`openspec validate --specs --json` 48 items / 0 failed；任务 40 条全部 `[x]`（0 条 `[ ]`）。
 - **CI**：PR #27 最新 run `52598416429` 8/8 绿（`test`、`spec-drift`、`build-matrix` linux/darwin/windows × amd64/arm64）。
 - **门禁摘要**：
