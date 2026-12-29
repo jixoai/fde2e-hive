@@ -1,0 +1,509 @@
+// Event subscriptions, publish, and SSE stream (contract §3):
+//
+//	POST   /api/chat/events/subscriptions
+//	GET    /api/chat/events/subscriptions?from=
+//	DELETE /api/chat/events/subscriptions/{subid}?from=
+//	POST   /api/chat/events/publish
+//	GET    /api/chat/events/stream   (SSE, chat Bearer; Last-Event-Id/since replay)
+package httpapi
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/danielgtaylor/huma/v2"
+	"github.com/jackc/pgx/v5"
+
+	"github.com/jixoai/fde2e-hive/server/internal/apierr"
+	"github.com/jixoai/fde2e-hive/server/internal/db/sqlcgen"
+	"github.com/jixoai/fde2e-hive/server/internal/session"
+)
+
+func init() { registerAPISlice("trade-events", registerTradeEventOperations) }
+
+func registerTradeEventOperations(humaAPI huma.API, a *api) {
+	huma.Register(humaAPI, huma.Operation{
+		OperationID: "chat-events-subscription-create",
+		Method:      http.MethodPost,
+		Path:        "/api/chat/events/subscriptions",
+		Summary:     "创建事件订阅",
+		Description: "请求 {subid, from, topic}：subid 1..64 / from 1..128 / topic 1..200（^[A-Za-z0-9._:-]+$）。主题 ACL：product:<productId>:orders 任意登录可订；order:<orderId> 仅该订单买卖双方；account:<accountId> 仅本人；session:* 仅本人。同 account+from+subid 幂等返回既有；同 account+subid 不同 from 409 E_SUBSCRIPTION_EXISTS。",
+		Tags:        []string{"chat", "events"},
+		Middlewares: noStore,
+		DefaultStatus: http.StatusCreated,
+		Errors:      []int{400, 401, 403, 404, 409, 500, 503},
+	}, a.chatEventSubscriptionCreate)
+
+	huma.Register(humaAPI, huma.Operation{
+		OperationID: "chat-events-subscriptions-list",
+		Method:      http.MethodGet,
+		Path:        "/api/chat/events/subscriptions",
+		Summary:     "列出事件订阅",
+		Description: "返回当前账号的订阅列表；from 为空返回全部，否则按 from 过滤。",
+		Tags:        []string{"chat", "events"},
+		Middlewares: noStore,
+		Errors:      []int{400, 401, 403, 500, 503},
+	}, a.chatEventSubscriptionsList)
+
+	huma.Register(humaAPI, huma.Operation{
+		OperationID: "chat-events-subscription-delete",
+		Method:      http.MethodDelete,
+		Path:        "/api/chat/events/subscriptions/{subid}",
+		Summary:     "删除事件订阅",
+		Description: "按 subid（可选 from 限定）删除当前账号的订阅；不存在也返回 200 幂等。",
+		Tags:        []string{"chat", "events"},
+		Middlewares: noStore,
+		Errors:      []int{400, 401, 403, 500, 503},
+	}, a.chatEventSubscriptionDelete)
+
+	huma.Register(humaAPI, huma.Operation{
+		OperationID: "chat-events-publish",
+		Method:      http.MethodPost,
+		Path:        "/api/chat/events/publish",
+		Summary:     "发布 session 主题事件",
+		Description: "请求 {topic, data}；topic 必须 session: 前缀（否则 403 E_TOPIC_FORBIDDEN）；data 任意 JSON ≤32KB；事件仅本人命名空间可订阅/收到；返回 {event:{seq,topic,data,createdAt}}。",
+		Tags:        []string{"chat", "events"},
+		Middlewares: noStore,
+		Errors:      []int{400, 401, 403, 500, 503},
+	}, a.chatEventPublish)
+
+	huma.Register(humaAPI, huma.Operation{
+		OperationID: "chat-events-stream",
+		Method:      http.MethodGet,
+		Path:        "/api/chat/events/stream",
+		Summary:     "SSE 交易事件流",
+		Description: "chat Bearer SSE：连接建立时自动订阅 account:<selfId> 与当前账号全部订阅主题；支持 Last-Event-Id 请求头或 ?since=<seq> 补发（seq 升序），随后实时推送；每 15s `: keep-alive`；鉴权失败 401。",
+		Tags:        []string{"chat", "events"},
+		Middlewares: noStore,
+		Errors:      []int{401, 403, 500, 503},
+		Responses: map[string]*huma.Response{
+			"200": {
+				Description: "SSE 事件流（trade-event，id 为 seq）",
+				Content: map[string]*huma.MediaType{
+					"text/event-stream": {Schema: &huma.Schema{Type: huma.TypeString}},
+				},
+			},
+		},
+	}, a.chatEventStream)
+}
+
+// ---------------------------------------------------------------------------
+// inputs / outputs
+// ---------------------------------------------------------------------------
+
+type chatEventSubscriptionCreateInput struct {
+	Body struct {
+		Subid string `json:"subid" doc:"订阅标识（1..64，^[A-Za-z0-9._:-]+$）"`
+		From  string `json:"from" doc:"订阅来源（1..128）"`
+		Topic string `json:"topic" doc:"主题（1..200，^[A-Za-z0-9._:-]+$）"`
+	}
+}
+
+type chatEventSubscriptionCreateOutput struct {
+	Status       int
+	CacheControl string `header:"Cache-Control"`
+	Body         struct {
+		Subscription tradeSubscriptionDTO `json:"subscription"`
+	}
+}
+
+type chatEventSubscriptionsListInput struct {
+	From string `query:"from,omitempty" doc:"按 from 过滤"`
+}
+
+type chatEventSubscriptionsListOutput struct {
+	CacheControl string `header:"Cache-Control"`
+	Body         struct {
+		Items []tradeSubscriptionDTO `json:"items"`
+	}
+}
+
+type chatEventSubscriptionDeleteInput struct {
+	Subid string `path:"subid" doc:"订阅标识"`
+	From  string `query:"from,omitempty" doc:"from 限定（可选）"`
+}
+
+type chatEventSubscriptionDeleteOutput struct {
+	CacheControl string `header:"Cache-Control"`
+	Body         struct {
+		OK bool `json:"ok"`
+	}
+}
+
+type chatEventPublishInput struct {
+	Body struct {
+		Topic string          `json:"topic" doc:"必须 session: 前缀"`
+		Data  json.RawMessage `json:"data" doc:"任意 JSON（≤32KB）"`
+	}
+}
+
+type chatEventPublishOutput struct {
+	CacheControl string `header:"Cache-Control"`
+	Body         struct {
+		Event struct {
+			Seq       int64           `json:"seq"`
+			Topic     string          `json:"topic"`
+			Data      json.RawMessage `json:"data"`
+			CreatedAt time.Time       `json:"createdAt"`
+		} `json:"event"`
+	}
+}
+
+type chatEventStreamInput struct {
+	Since  string `query:"since,omitempty" doc:"从该 seq 之后补发（也可用 Last-Event-Id 请求头）；两者都缺省时只推实时事件"`
+	LastID string `header:"Last-Event-Id" doc:"上次收到的 seq（优先于 query.since）"`
+}
+
+// ---------------------------------------------------------------------------
+// topic ACL
+// ---------------------------------------------------------------------------
+
+func (a *api) tradeAuthorizeTopic(ctx context.Context, snap session.Snapshot, topic string) *apierr.Error {
+	switch {
+	case strings.HasPrefix(topic, "product:") && strings.HasSuffix(topic, ":orders"):
+		// product:<productId>:orders — any authenticated account.
+		productID := strings.TrimSuffix(strings.TrimPrefix(topic, "product:"), ":orders")
+		if strings.Contains(productID, ":") || productID == "" {
+			return tradeValidationError("topic 非法", "body.topic")
+		}
+		return nil
+	case strings.HasPrefix(topic, "order:"):
+		orderID := strings.TrimPrefix(topic, "order:")
+		if !tradeIDPattern.MatchString(orderID) {
+			return tradeValidationError("topic 非法", "body.topic")
+		}
+		order, err := a.queries.GetTradeOrderByID(ctx, orderID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return apierr.New(http.StatusNotFound, apierr.CodeNotFound, "订单不存在")
+		}
+		if err != nil {
+			return internalError(a.logger, "events authorize order topic", err)
+		}
+		if order.BuyerAccountID != snap.AccountID && order.SellerAccountID != snap.AccountID {
+			return apierr.New(http.StatusForbidden, apierr.CodeForbidden, "无权订阅该订单主题").
+				WithHint("order:<id> 仅该订单买方/卖方可订阅")
+		}
+		return nil
+	case strings.HasPrefix(topic, "account:"):
+		accountID := strings.ToLower(strings.TrimPrefix(topic, "account:"))
+		if !tradeIDPattern.MatchString(accountID) {
+			return tradeValidationError("topic 非法", "body.topic")
+		}
+		if accountID != strings.ToLower(snap.AccountID) {
+			return apierr.New(http.StatusForbidden, apierr.CodeForbidden, "只能订阅本人的账户主题").
+				WithHint("account:<id> 仅本人 accountId 可订阅")
+		}
+		return nil
+	case strings.HasPrefix(topic, "session:"):
+		// Session topics live in the caller's own namespace; only the owner
+		// can subscribe/receive/publish. Nothing more to check here.
+		return nil
+	default:
+		return apierr.New(http.StatusForbidden, apierr.CodeTopicForbidden, "不允许订阅该主题").
+			WithHint("支持的主题：product:<id>:orders、order:<id>、account:<id>、session:*")
+	}
+}
+
+// ---------------------------------------------------------------------------
+// subscription handlers
+// ---------------------------------------------------------------------------
+
+func (a *api) chatEventSubscriptionCreate(ctx context.Context, in *chatEventSubscriptionCreateInput) (*chatEventSubscriptionCreateOutput, error) {
+	snap, apiErr := a.chatRequireSession(ctx)
+	if apiErr != nil {
+		return nil, apiErr
+	}
+	subid := strings.TrimSpace(in.Body.Subid)
+	from := strings.TrimSpace(in.Body.From)
+	topic := strings.TrimSpace(in.Body.Topic)
+	if !tradeSubidPattern.MatchString(subid) {
+		return nil, tradeValidationError("subid 必须是 1..64 位 [A-Za-z0-9._:-]", "body.subid")
+	}
+	if n := utf8.RuneCountInString(from); n < 1 || n > 128 {
+		return nil, tradeValidationError("from 长度必须在 1 到 128 之间", "body.from")
+	}
+	if !tradeTopicPattern.MatchString(topic) {
+		return nil, tradeValidationError("topic 必须是 1..200 位 [A-Za-z0-9._:-]", "body.topic")
+	}
+	if aclErr := a.tradeAuthorizeTopic(ctx, snap, topic); aclErr != nil {
+		return nil, aclErr
+	}
+	// Idempotent lookup by subid for this account.
+	existing, err := a.queries.GetEventSubscriptionBySubid(ctx, sqlcgen.GetEventSubscriptionBySubidParams{
+		AccountID: snap.AccountID, Subid: subid,
+	})
+	switch {
+	case err == nil:
+		if existing.FromRef != from {
+			return nil, apierr.New(http.StatusConflict, apierr.CodeSubscriptionExists,
+				"该 subid 已被其它 from 占用").
+				WithHint("同 account+subid 只能对应一个 from；请更换 subid 或先删除旧订阅").
+				WithDetails(apierr.Detail{Message: "existing from=" + existing.FromRef, Location: "body.from"})
+		}
+		out := &chatEventSubscriptionCreateOutput{Status: http.StatusOK, CacheControl: "no-store"}
+		out.Body.Subscription = tradeSubscriptionDTO{
+			Subid: existing.Subid, From: existing.FromRef, Topic: existing.Topic, CreatedAt: existing.CreatedAt.Time,
+		}
+		return out, nil
+	case errors.Is(err, pgx.ErrNoRows):
+	default:
+		return nil, internalError(a.logger, "events lookup subscription", err)
+	}
+	row, err := a.queries.InsertEventSubscription(ctx, sqlcgen.InsertEventSubscriptionParams{
+		ID: randomUUIDv4(), AccountID: snap.AccountID, Subid: subid, FromRef: from, Topic: topic,
+	})
+	if err != nil {
+		if isUniqueViolation(err) {
+			if existing, lookupErr := a.queries.GetEventSubscriptionBySubid(ctx, sqlcgen.GetEventSubscriptionBySubidParams{
+				AccountID: snap.AccountID, Subid: subid,
+			}); lookupErr == nil {
+				if existing.FromRef != from {
+					return nil, apierr.New(http.StatusConflict, apierr.CodeSubscriptionExists, "该 subid 已被其它 from 占用")
+				}
+				out := &chatEventSubscriptionCreateOutput{Status: http.StatusOK, CacheControl: "no-store"}
+				out.Body.Subscription = tradeSubscriptionDTO{
+					Subid: existing.Subid, From: existing.FromRef, Topic: existing.Topic, CreatedAt: existing.CreatedAt.Time,
+				}
+				return out, nil
+			}
+		}
+		return nil, internalError(a.logger, "events insert subscription", err)
+	}
+	out := &chatEventSubscriptionCreateOutput{Status: http.StatusCreated, CacheControl: "no-store"}
+	out.Body.Subscription = tradeSubscriptionDTO{
+		Subid: row.Subid, From: row.FromRef, Topic: row.Topic, CreatedAt: row.CreatedAt.Time,
+	}
+	return out, nil
+}
+
+func (a *api) chatEventSubscriptionsList(ctx context.Context, in *chatEventSubscriptionsListInput) (*chatEventSubscriptionsListOutput, error) {
+	snap, apiErr := a.chatRequireSession(ctx)
+	if apiErr != nil {
+		return nil, apiErr
+	}
+	rows, err := a.queries.ListEventSubscriptionsByAccount(ctx, sqlcgen.ListEventSubscriptionsByAccountParams{
+		AccountID: snap.AccountID, FromRef: strings.TrimSpace(in.From),
+	})
+	if err != nil {
+		return nil, internalError(a.logger, "events list subscriptions", err)
+	}
+	out := &chatEventSubscriptionsListOutput{CacheControl: "no-store"}
+	out.Body.Items = make([]tradeSubscriptionDTO, 0, len(rows))
+	for _, row := range rows {
+		out.Body.Items = append(out.Body.Items, tradeSubscriptionDTO{
+			Subid: row.Subid, From: row.FromRef, Topic: row.Topic, CreatedAt: row.CreatedAt.Time,
+		})
+	}
+	return out, nil
+}
+
+func (a *api) chatEventSubscriptionDelete(ctx context.Context, in *chatEventSubscriptionDeleteInput) (*chatEventSubscriptionDeleteOutput, error) {
+	snap, apiErr := a.chatRequireSession(ctx)
+	if apiErr != nil {
+		return nil, apiErr
+	}
+	subid := strings.TrimSpace(in.Subid)
+	if !tradeSubidPattern.MatchString(subid) {
+		return nil, tradeValidationError("subid 必须是 1..64 位 [A-Za-z0-9._:-]", "path.subid")
+	}
+	if _, err := a.queries.DeleteEventSubscription(ctx, sqlcgen.DeleteEventSubscriptionParams{
+		AccountID: snap.AccountID, Subid: subid, FromRef: strings.TrimSpace(in.From),
+	}); err != nil {
+		return nil, internalError(a.logger, "events delete subscription", err)
+	}
+	out := &chatEventSubscriptionDeleteOutput{CacheControl: "no-store"}
+	out.Body.OK = true
+	return out, nil
+}
+
+// ---------------------------------------------------------------------------
+// publish
+// ---------------------------------------------------------------------------
+
+func (a *api) chatEventPublish(ctx context.Context, in *chatEventPublishInput) (*chatEventPublishOutput, error) {
+	snap, apiErr := a.chatRequireSession(ctx)
+	if apiErr != nil {
+		return nil, apiErr
+	}
+	topic := strings.TrimSpace(in.Body.Topic)
+	if !strings.HasPrefix(topic, "session:") || !tradeTopicPattern.MatchString(topic) || len(topic) > 200 {
+		return nil, apierr.New(http.StatusForbidden, apierr.CodeTopicForbidden, "只能发布本人 session: 命名空间的主题").
+			WithHint("publish 仅允许 session: 前缀（账户间传递请走 product/order/account 事件）")
+	}
+	rawData := strings.TrimSpace(string(in.Body.Data))
+	if rawData == "" {
+		return nil, tradeValidationError("data 必填", "body.data")
+	}
+	if len(rawData) > tradeMaxPublishBytes {
+		return nil, tradeValidationError("data 超过 32KB 上限", "body.data")
+	}
+	var compact bytes.Buffer
+	if err := json.Compact(&compact, in.Body.Data); err != nil {
+		return nil, tradeValidationError("data 必须是合法 JSON", "body.data")
+	}
+	if compact.Len() > tradeMaxPublishBytes {
+		return nil, tradeValidationError("data 超过 32KB 上限", "body.data")
+	}
+	payload := json.RawMessage(compact.Bytes())
+	ev, err := tradeInsertEvent(ctx, a.queries, topic, snap.AccountID, payload)
+	if err != nil {
+		return nil, internalError(a.logger, "events publish insert", err)
+	}
+	a.tradeBroadcastEvent(ctx, ev)
+	out := &chatEventPublishOutput{CacheControl: "no-store"}
+	out.Body.Event.Seq = ev.Seq
+	out.Body.Event.Topic = ev.Topic
+	out.Body.Event.Data = ev.Data
+	out.Body.Event.CreatedAt = ev.CreatedAt
+	return out, nil
+}
+
+// ---------------------------------------------------------------------------
+// SSE stream
+// ---------------------------------------------------------------------------
+
+func (a *api) chatEventStream(ctx context.Context, in *chatEventStreamInput) (*huma.StreamResponse, error) {
+	snap, apiErr := a.chatRequireSession(ctx)
+	if apiErr != nil {
+		return nil, apiErr
+	}
+	accountID := snap.AccountID
+	// Determine replay cursor: Last-Event-Id header wins over ?since=. A stream
+	// with neither carries real-time events only (no historical replay).
+	since := int64(0)
+	hasSince := false
+	if raw := strings.TrimSpace(in.Since); raw != "" {
+		parsed, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil || parsed < 0 {
+			return nil, tradeValidationError("since 必须是非负整数 seq", "query.since")
+		}
+		since = parsed
+		hasSince = true
+	}
+	if raw := strings.TrimSpace(in.LastID); raw != "" {
+		parsed, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil || parsed < 0 {
+			return nil, tradeValidationError("Last-Event-Id 必须是非负整数 seq", "header.Last-Event-Id")
+		}
+		since = parsed
+		hasSince = true
+	}
+	if since < 0 {
+		since = 0
+	}
+	// Snapshot subscriptions and replay backlog before opening the stream so
+	// no event between replay and live delivery is lost.
+	subs, err := a.queries.ListEventSubscriptionsByAccount(ctx, sqlcgen.ListEventSubscriptionsByAccountParams{
+		AccountID: accountID, FromRef: "",
+	})
+	if err != nil {
+		return nil, internalError(a.logger, "events stream load subscriptions", err)
+	}
+	topics := make([]string, 0, len(subs))
+	for _, sub := range subs {
+		topics = append(topics, sub.Topic)
+	}
+	accountTopic := "account:" + accountID
+	var replay []sqlcgen.ListEventLogSinceRow
+	if hasSince {
+		replay, err = a.queries.ListEventLogSince(ctx, sqlcgen.ListEventLogSinceParams{
+			Since:        since,
+			Topics:       topics,
+			AccountTopic: accountTopic,
+			AccountID:    accountID,
+		})
+		if err != nil {
+			return nil, internalError(a.logger, "events stream load backlog", err)
+		}
+	}
+
+	// Build the replay frames (matching each event to every subscription that
+	// covers its topic; account:<self> events are always delivered).
+	type topicSub struct{ subid, from string }
+	subsByTopic := map[string][]topicSub{}
+	for _, sub := range subs {
+		subsByTopic[sub.Topic] = append(subsByTopic[sub.Topic], topicSub{subid: sub.Subid, from: sub.FromRef})
+	}
+	replayFrames := make([]tradeEventFrame, 0, len(replay))
+	for _, ev := range replay {
+		if ev.Topic == accountTopic {
+			replayFrames = append(replayFrames, tradeEventFrame{
+				Seq: ev.Seq, Topic: ev.Topic, Data: ev.Data, CreatedAt: ev.CreatedAt.Time,
+			})
+			continue
+		}
+		for _, sub := range subsByTopic[ev.Topic] {
+			replayFrames = append(replayFrames, tradeEventFrame{
+				Seq: ev.Seq, Topic: ev.Topic, Subid: sub.subid, From: sub.from, Data: ev.Data, CreatedAt: ev.CreatedAt.Time,
+			})
+		}
+	}
+
+	conn := a.tradeEvents.register(accountID)
+	return &huma.StreamResponse{Body: func(hctx huma.Context) {
+		defer a.tradeEvents.unregister(conn)
+		hctx.SetHeader("Content-Type", "text/event-stream; charset=utf-8")
+		hctx.SetHeader("Cache-Control", "no-cache")
+		hctx.SetHeader("X-Accel-Buffering", "no")
+		hctx.SetHeader("Referrer-Policy", "no-referrer")
+		writer := hctx.BodyWriter()
+		if _, err := io.WriteString(writer, "retry: 3000\n\n"); err != nil {
+			return
+		}
+		writeFrame := func(frame tradeEventFrame) error {
+			payload, err := json.Marshal(frame)
+			if err != nil {
+				return err
+			}
+			if _, err := fmt.Fprintf(writer, "event: trade-event\nid: %d\ndata: %s\n\n", frame.Seq, payload); err != nil {
+				return err
+			}
+			flushWriter(writer)
+			return nil
+		}
+		lastSentSeq := int64(0)
+		for _, frame := range replayFrames {
+			if frame.Seq <= since {
+				continue
+			}
+			if err := writeFrame(frame); err != nil {
+				return
+			}
+			if frame.Seq > lastSentSeq {
+				lastSentSeq = frame.Seq
+			}
+		}
+		flushWriter(writer)
+		heartbeat := time.NewTicker(15 * time.Second)
+		defer heartbeat.Stop()
+		for {
+			select {
+			case <-hctx.Context().Done():
+				return
+			case frame := <-conn.frames:
+				// De-duplicate events already replayed/sent.
+				if frame.Seq <= lastSentSeq {
+					continue
+				}
+				if err := writeFrame(frame); err != nil {
+					return
+				}
+				lastSentSeq = frame.Seq
+			case <-heartbeat.C:
+				if _, err := io.WriteString(writer, ": keep-alive\n\n"); err != nil {
+					return
+				}
+				flushWriter(writer)
+			}
+		}
+	}}, nil
+}

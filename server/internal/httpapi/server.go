@@ -213,6 +213,10 @@ type api struct {
 	tokenAPIMagpieClients map[string]*magpie.Client
 	// tokenAPIWSLimiter bounds Token API WebSocket handshakes per client IP.
 	tokenAPIWSLimiter *oidcRateLimiter
+
+	// tradeEvents tracks live /api/chat/events/stream connections per account
+	// (sellerOnline and event dispatch to connected subscribers).
+	tradeEvents *tradeEventHub
 }
 
 // New builds the HTTP server. A nil pool is only acceptable for OpenAPI
@@ -260,6 +264,7 @@ func NewHandler(cfg Config, pool *pgxpool.Pool, logger *slog.Logger) http.Handle
 		oidc:           cfg.OIDC,
 	}
 	a.tokenAPIHub = newTokenAPIHub()
+	a.tradeEvents = newTradeEventHub()
 	a.tokenAPIUsageLimiter = newOIDCRateLimiter(120, 20)
 	a.tokenAPIMagpieClients = map[string]*magpie.Client{}
 	a.tokenAPIWSLimiter = newOIDCRateLimiter(600, 60)

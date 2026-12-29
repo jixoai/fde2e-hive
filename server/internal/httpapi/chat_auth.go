@@ -168,8 +168,8 @@ func (a *api) setChatCORS(w http.ResponseWriter, r *http.Request, allowCredentia
 	}
 	h := w.Header()
 	h.Set("Access-Control-Allow-Origin", allowed)
-	h.Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-	h.Set("Access-Control-Allow-Headers", "Accept, Content-Type, Authorization")
+	h.Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
+	h.Set("Access-Control-Allow-Headers", "Accept, Content-Type, Authorization, Last-Event-Id")
 	if allowCredentials {
 		h.Set("Access-Control-Allow-Credentials", "true")
 	}

@@ -76,6 +76,19 @@ const (
 	// template, quota, flow control). The message is mapped from the vendor
 	// code; the raw provider code travels in technical details only.
 	CodeSmsProvider Code = "E_SMS_PROVIDER"
+	// Trade points P2P codes (change trade-points-p2p).
+	CodeTradeKeyExists        Code = "E_TRADE_KEY_EXISTS"
+	CodeTradeKeyNotSet        Code = "E_TRADE_KEY_NOT_SET"
+	CodeTradeSignatureInvalid Code = "E_TRADE_SIGNATURE_INVALID"
+	CodeTradeActivePending    Code = "E_TRADE_ACTIVE_PENDING"
+	CodeTradeIntentExpired    Code = "E_TRADE_INTENT_EXPIRED"
+	CodeTradeInvalidState     Code = "E_TRADE_INVALID_STATE"
+	CodePointsCapExceeded     Code = "E_POINTS_CAP_EXCEEDED"
+	CodeInsufficientPoints    Code = "E_INSUFFICIENT_POINTS"
+	CodeSellerOffline         Code = "E_SELLER_OFFLINE"
+	CodeOrderInvalidState     Code = "E_ORDER_INVALID_STATE"
+	CodeSubscriptionExists    Code = "E_SUBSCRIPTION_EXISTS"
+	CodeTopicForbidden        Code = "E_TOPIC_FORBIDDEN"
 )
 
 // AllCodes is the published catalog (order is the order shown in OpenAPI).
@@ -117,6 +130,18 @@ var AllCodes = []Code{
 	CodeWebmailSendFailed,
 	CodeContactIncompletePersonal,
 	CodeSmsProvider,
+	CodeTradeKeyExists,
+	CodeTradeKeyNotSet,
+	CodeTradeSignatureInvalid,
+	CodeTradeActivePending,
+	CodeTradeIntentExpired,
+	CodeTradeInvalidState,
+	CodePointsCapExceeded,
+	CodeInsufficientPoints,
+	CodeSellerOffline,
+	CodeOrderInvalidState,
+	CodeSubscriptionExists,
+	CodeTopicForbidden,
 }
 
 // Detail is one machine-readable validation/structure detail.
@@ -139,6 +164,10 @@ type Error struct {
 	Hint      string     `json:"hint,omitempty" doc:"可选提示：为什么会发生"`
 	Action    string     `json:"action,omitempty" doc:"可选建议动作：下一步做什么"`
 	Technical *Technical `json:"technical,omitempty" doc:"技术详情（可折叠展示；绝不含凭据）"`
+	// Details carries optional structured machine-readable context that is
+	// safe to expose at the top level (e.g. existingIntentId on a trade
+	// conflict). It must never contain credentials or secrets.
+	Details any `json:"details,omitempty" doc:"结构化附加信息（如冲突的既有意图 id；绝不含凭据）"`
 
 	status int
 }
@@ -169,6 +198,12 @@ func (e *Error) WithDetails(details ...Detail) *Error {
 // WithTechnical attaches a technical payload.
 func (e *Error) WithTechnical(t *Technical) *Error {
 	e.Technical = t
+	return e
+}
+
+// WithDetailsObject attaches a top-level structured details payload.
+func (e *Error) WithDetailsObject(details any) *Error {
+	e.Details = details
 	return e
 }
 
