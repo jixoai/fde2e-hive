@@ -83,7 +83,7 @@ func TestFileStoreAuthFlow(t *testing.T) {
 		if got := r.Header.Get("Authorization"); got != "Bearer "+token {
 			t.Errorf("Authorization = %q", got)
 		}
-		writeJSON(w, http.StatusOK, meJSON("alice", "admin", "personal"))
+		writeJSON(w, http.StatusOK, meJSON("alice", "admin", "internal"))
 	}))
 	defer server.Close()
 

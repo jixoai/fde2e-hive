@@ -90,7 +90,8 @@ func (a *App) newRootCommand() *cobra.Command {
 
 	flags := root.PersistentFlags()
 	flags.StringVar(&g.Profile, "profile", "", "配置 profile（覆盖 HIVE_PROFILE）")
-	flags.StringVar(&g.Origin, "origin", "", "Hive origin（覆盖 HIVE_ORIGIN 与 profile.origin）")
+	flags.StringVar(&g.Origin, "origin", "", "Hive API origin（覆盖 HIVE_ORIGIN 与 profile.origin）")
+	flags.StringVar(&g.AccountsOrigin, "accounts-origin", "", "统一登录中心 origin（覆盖 HIVE_ACCOUNTS_ORIGIN/ACCOUNTS_ORIGIN 与 profile.accounts_origin）")
 	flags.StringVar(&g.Config, "config", "", "配置文件路径（默认 ~/.hive/config.toml）")
 	flags.StringVarP(&g.Output, "output", "o", "", "输出格式：table|json|yaml")
 	flags.BoolVar(&g.Insecure, "insecure-skip-verify", false, "跳过 TLS 证书校验（仅测试环境）")
@@ -112,7 +113,6 @@ func (a *App) newRootCommand() *cobra.Command {
 		newTunnelsCommand(a),
 		newCapabilitiesCommand(a),
 		newOverviewCommand(a),
-		newSubAccountsCommand(a),
 		newOAuthCommand(a),
 		newWebrtcCommand(a),
 		newHealthCommand(a),

@@ -80,6 +80,9 @@ func TestConfigListIncludesEffectiveDefaults(t *testing.T) {
 	if !strings.Contains(stdout, "profiles.default.origin = https://hive.fde2e.com") {
 		t.Fatalf("missing built-in origin:\n%s", stdout)
 	}
+	if !strings.Contains(stdout, "profiles.default.accounts_origin = https://accounts.fde2e.com") {
+		t.Fatalf("missing built-in accounts_origin:\n%s", stdout)
+	}
 }
 
 func TestConfigCommandUsageErrors(t *testing.T) {

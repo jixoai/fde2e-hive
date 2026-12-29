@@ -24,8 +24,11 @@ import (
 const (
 	// DefaultProfile is used when nothing else selects a profile.
 	DefaultProfile = "default"
-	// DefaultOrigin is the hosted FDE2E Hive deployment.
+	// DefaultOrigin is the hosted FDE2E Hive API deployment.
 	DefaultOrigin = "https://hive.fde2e.com"
+	// DefaultAccountsOrigin is the unified FDE2E login center (accounts
+	// domain): browser authorization pages, CLI token exchange and OIDC.
+	DefaultAccountsOrigin = "https://accounts.fde2e.com"
 	// DirName is the per-user CLI state directory.
 	DirName = ".hive"
 	// FileName is the configuration file inside DirName.
@@ -98,9 +101,10 @@ func parseOrigin(raw string) (string, error) {
 
 // Profile is the typed view of one [profiles.<name>] table.
 type Profile struct {
-	Origin  string
-	Output  string
-	Timeout string
+	Origin         string
+	AccountsOrigin string
+	Output         string
+	Timeout        string
 }
 
 // Entry is one flattened `key = value` row for `config list`.
@@ -164,9 +168,10 @@ func (c *Config) DefaultProfileName() string {
 func (c *Config) Profile(name string) Profile {
 	table := c.profileTable(name)
 	return Profile{
-		Origin:  stringField(table, "origin"),
-		Output:  stringField(table, "output"),
-		Timeout: stringField(table, "timeout"),
+		Origin:         stringField(table, "origin"),
+		AccountsOrigin: stringField(table, "accounts_origin"),
+		Output:         stringField(table, "output"),
+		Timeout:        stringField(table, "timeout"),
 	}
 }
 
@@ -195,6 +200,25 @@ func (c *Config) ResolveOrigin(profile, flagValue, envValue string) (string, err
 		return NormalizeOrigin(candidate)
 	}
 	return DefaultOrigin, nil
+}
+
+// ResolveAccountsOrigin applies: --accounts-origin > HIVE_ACCOUNTS_ORIGIN >
+// ACCOUNTS_ORIGIN > profile.accounts_origin > built-in default. The result is
+// normalized (no trailing slash).
+func (c *Config) ResolveAccountsOrigin(profile, flagValue, hiveEnvValue, envValue string) (string, error) {
+	for _, candidate := range []string{
+		flagValue,
+		hiveEnvValue,
+		envValue,
+		c.Profile(profile).AccountsOrigin,
+		DefaultAccountsOrigin,
+	} {
+		if strings.TrimSpace(candidate) == "" {
+			continue
+		}
+		return NormalizeOrigin(candidate)
+	}
+	return DefaultAccountsOrigin, nil
 }
 
 // ResolveOutput applies: --output > HIVE_OUTPUT > profile.output >
@@ -322,7 +346,7 @@ func (c *Config) setProfileKey(parts []string, value string) error {
 	field := parts[2]
 	normalized := strings.TrimSpace(value)
 	switch field {
-	case "origin":
+	case "origin", "accounts_origin":
 		origin, err := NormalizeOrigin(value)
 		if err != nil {
 			return err
@@ -437,7 +461,10 @@ func (c *Config) Effective() map[string]any {
 	profiles, ok := out["profiles"].(map[string]any)
 	if !ok || len(profiles) == 0 {
 		out["profiles"] = map[string]any{
-			DefaultProfile: map[string]any{"origin": DefaultOrigin},
+			DefaultProfile: map[string]any{
+				"origin":          DefaultOrigin,
+				"accounts_origin": DefaultAccountsOrigin,
+			},
 		}
 		return out
 	}
@@ -448,6 +475,9 @@ func (c *Config) Effective() map[string]any {
 		}
 		if _, ok := table["origin"]; !ok {
 			table["origin"] = DefaultOrigin
+		}
+		if _, ok := table["accounts_origin"]; !ok {
+			table["accounts_origin"] = DefaultAccountsOrigin
 		}
 	}
 	return out
@@ -499,7 +529,7 @@ func validateShape(doc map[string]any) error {
 		if !ok {
 			return fmt.Errorf("profiles.%s 必须是表", name)
 		}
-		for _, field := range []string{"origin", "output", "timeout"} {
+		for _, field := range []string{"origin", "accounts_origin", "output", "timeout"} {
 			if fieldValue, ok := table[field]; ok {
 				if _, ok := fieldValue.(string); !ok {
 					return fmt.Errorf("profiles.%s.%s 必须是字符串", name, field)

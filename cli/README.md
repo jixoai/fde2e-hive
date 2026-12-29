@@ -107,13 +107,15 @@ timeout = "30s"         # 可选：API 请求超时
 
 [profiles.default]
 origin = "https://hive.fde2e.com"
+accounts_origin = "https://accounts.fde2e.com"
 
 [profiles.acme]
 origin = "https://hive.acme.example"
 ```
 
 - 配置文件位置：`~/.hive/config.toml`（`--config <path>` 可覆盖，主要供测试）。
-- `profiles.<name>` 支持 `origin`、`output`、`timeout`；未知键会原样保留。
+- `profiles.<name>` 支持 `origin`（Hive API）、`accounts_origin`（FDE2E 统一登录中心）、
+  `output`、`timeout`；未知键会原样保留。
 - 注释**不会**保留（TOML 库不暴露注释；写回按键名排序，保证可读与稳定）。
 - 文件写入为原子替换，权限 `0600`，目录 `0700`。
 
@@ -123,6 +125,7 @@ origin = "https://hive.acme.example"
 |---|---|
 | profile | `--profile` > `HIVE_PROFILE` > `default_profile` > `"default"` |
 | origin | `--origin` > `HIVE_ORIGIN` > `profiles.<profile>.origin` > `https://hive.fde2e.com` |
+| accounts origin | `--accounts-origin` > `HIVE_ACCOUNTS_ORIGIN` > `ACCOUNTS_ORIGIN` > `profiles.<profile>.accounts_origin` > `https://accounts.fde2e.com` |
 | 输出格式 | `-o/--output` > `HIVE_OUTPUT` > `profiles.<profile>.output` > `output` > 命令默认值 |
 | 超时 | `profiles.<profile>.timeout` > `timeout` > `30s` |
 | 凭据后端 | `HIVE_CREDENTIAL_STORE`（`auto`/`file`/`keychain`，未设置＝`auto`）> 平台探测 |
@@ -146,21 +149,27 @@ hive auth logout
 登录时序（文字）：
 
 ```text
-CLI                                                 浏览器 / Hive 控制台
+CLI                                             浏览器 / FDE2E 统一登录中心（accounts origin）
  |  生成 state + PKCE verifier/challenge                  |
  |  监听 127.0.0.1:<随机端口>/callback                     |
- |  open <origin>/cli/authorize?state=…&code_challenge=…  |
- |      &method=S256&redirect_uri=…&device_name=…  ---->  |  用户核对设备并批准
- |                                                        |  POST /api/cli/token（批准腿，浏览器会话）
- |                                                        |  ← 一次性 code
+ |  open <accounts-origin>/cli/authorize?state=…  ---->   |  用户核对设备并批准（FDE2E 登录）
+ |      &code_challenge=…&method=S256&redirect_uri=…      |
+ |                                                        |  批准后由 accounts 域签发一次性 code
  |  ← GET /callback?code=…&state=…（校验 state）           |
- |  POST /api/cli/token {code, codeVerifier}（换票腿）     |
+ |  POST <accounts-origin>/api/cli/token {code, codeVerifier}（换票）
  |  ← {token, tokenId, name, scopes, expiresAt}            |
- |  GET /api/auth/me（Bearer 校验）                        |
+ |  GET <origin>/api/auth/me（Bearer 校验，hive origin）    |
  |  写入系统凭据存储 / ~/.hive/credentials.json             |
  |  打印账号摘要                                           |
 ```
 
+- 授权页与换票走 **accounts origin**（默认 `https://accounts.fde2e.com`）；换取 PAT 后所有业务
+  API 请求仍发往 **hive origin**（默认 `https://hive.fde2e.com`）并携带
+  `Authorization: Bearer`，不依赖跨域 cookie。`hive oauth consents list` 走 hive host 的
+  `GET /api/oauth/consents`。
+- 登录是登录 FDE2E（统一登录中心），不是登录 Hive；internal 与 external 使用同一登录页。
+- 可用 `--accounts-origin` / `HIVE_ACCOUNTS_ORIGIN` / `ACCOUNTS_ORIGIN` 或
+  `profiles.<name>.accounts_origin` 覆盖 accounts origin（测试与自建部署用）。
 - 仅监听 `127.0.0.1`，`state` 使用常量时间比较。
 - 默认等待 120s（`--timeout 2m`）；`--no-browser` 只打印授权 URL。
 - 浏览器无法打开时打印 URL 并**继续等待**，不中止。
@@ -213,7 +222,15 @@ hive auth login|logout|whoami
 hive config get|set|list|path
 
 hive tunnels list|get|create|update|revoke|release|rotate-token|credentials|connect|bandwidth|set-turn|options
-hive accounts  list|set-status|capabilities|grant|revoke-capability|set-capabilities
+hive accounts  list|show|create|reset-password|set-status|set-role
+hive accounts  grants get|grant|revoke|set
+hive accounts  templates list|show|create|update|delete|apply|batch-apply
+hive accounts  apps list|show|set-status|beta-add|beta-remove
+hive accounts  customers list|show|convert-lead
+hive accounts  orgs list|show|create|set-status
+hive accounts  orgs members list|create|remove|role
+hive accounts  orgs invitations list|create|revoke
+hive accounts  orgs grants grant|revoke|apply-template
 hive invite-registrations list|create|revoke
 hive tokens    list|create|revoke
 hive audit     list
@@ -389,15 +406,95 @@ update 时 `--header` 整体替换，`--clear-headers` 清空。
   - 读命令不需要 `--yes`。
 - `release`/`revoke` 幂等：重复执行返回 `revoked=false`，CLI 明确输出「此前已停用」。
 
-### 管理面写命令（管理员）
+### 账号域命令（管理员）：`hive accounts …`
+
+### 账号命令命名（Alpha 零兼容）
+
+- 顶层不提供 `hive employee` / `hive customer` / `hive subaccounts`；
+  账号治理全部在 `hive accounts …`（`grants` / `templates` / `apps` / `customers` / `orgs`）。
+- `hive accounts capabilities|grant|revoke-capability|set-capabilities` 与 `hive subaccounts list|create`
+  直接删除，不保留别名；执行时按 unknown command 拒绝（退出码 2），stderr 给出新命令提示。
+- `hive dive …` / `hive chat …` / `hive token-api …` 保留现有命令名（产品应用命令）。
+
+账号类命令统一收进 `hive accounts` 模块化子命令（change `hive-account-domains`，任务 6.3）。
+`hive accounts` 下所有治理命令需要 internal admin；组织成员自助命令由后端按组织角色校验。
+写命令带 `--yes` 确认门；一次性初始密码/邀请码/令牌走 stderr 或 0600 文件（`--password-out` /
+`--code-out`）。
+
+#### 员工 / 客户账号（`hive accounts`）
 
 | 命令 | API | 说明 |
 |---|---|---|
+| `accounts list` | `GET /api/admin/accounts` | `--realm internal\|external`、`--org <id>`、`--actor-kind human\|agent`、`--role admin\|user`、`--status active\|banned`、`--search`、`--page --page-size` |
+| `accounts show <id>` | `GET /api/admin/accounts/{id}` | 详情（realm/actorKind/联系方式/所属组织） |
+| `accounts create` | `POST /api/admin/accounts` | `--username` 必填；`--realm internal\|external`（默认 internal）、`--actor-kind human\|agent`（默认 human）、`--display-name`、`--password`、`--contact-name/email/phone`、`--password-out`；**需要 `--yes`**。删除旧 `--kind`/`--parent` |
+| `accounts reset-password <id>` | `POST /api/admin/accounts/{id}/reset-initial-password` | 一次性初始密码；**需要 `--yes`** |
 | `accounts set-status <id> --status active\|suspended` | `unban` / `ban` | suspended 会吊销全部会话；`--reason` 可选；**需要 `--yes`** |
-| `accounts capabilities <id>` | `GET .../capabilities` | 直接授予 + 有效集 + 父账号继承 |
-| `accounts grant <id> --capability <slug>` | `POST .../capabilities` | `--expires-at RFC3339` 可选 |
-| `accounts revoke-capability <id> --capability <slug>` | `DELETE .../capabilities/{slug}` | **需要 `--yes`** |
-| `accounts set-capabilities <id> --capability …` | `PUT .../capabilities` | 整套替换；`--clear` 清空；**需要 `--yes`** |
+| `accounts set-role <id> --role admin\|user` | `PATCH /api/admin/accounts/{id}/role` | 仅 internal human 可设 admin；external/AI 员工被服务端拒绝；**需要 `--yes`** |
+
+#### 直接能力授予（`hive accounts grants …`）
+
+| 命令 | API | 说明 |
+|---|---|---|
+| `accounts grants get <id>` | `GET /api/admin/accounts/{id}/capabilities` | 直接授予 + 有效集 + 组织继承 |
+| `accounts grants grant <id> --capability <slug>` | `POST /api/admin/accounts/{id}/capabilities` | `--expires-at RFC3339` 可选 |
+| `accounts grants revoke <id> --capability <slug>` | `DELETE /api/admin/accounts/{id}/capabilities/{slug}` | **需要 `--yes`** |
+| `accounts grants set <id> --capability …` | `PUT /api/admin/accounts/{id}/capabilities` | 整套替换；`--clear` 清空；**需要 `--yes`** |
+
+#### 权限模板（`hive accounts templates …`）
+
+| 命令 | API | 说明 |
+|---|---|---|
+| `accounts templates list` | `GET /api/admin/permission-templates` | `--scope internal\|external\|both`、`--search`、`--page --page-size` |
+| `accounts templates show <id>` | `GET /api/admin/permission-templates/{id}` | 模板详情 |
+| `accounts templates create` | `POST /api/admin/permission-templates` | `--name`、`--scope`、`--slug`（可重复）、`--description`；**`--yes`** |
+| `accounts templates update <id>` | `PATCH /api/admin/permission-templates/{id}` | 只发显式给出的字段；**`--yes`** |
+| `accounts templates delete <id>` | `DELETE /api/admin/permission-templates/{id}` | 种子/被引用返回 409；**`--yes`** |
+| `accounts templates apply <id>` | `POST /api/admin/permission-templates/{id}/apply` | `--account <id>` 或 `--org <orgId>`；`--mode replace\|append`；`--preview` 只预览；写入先 `dryRun` 预览再 `confirmed:true` + `previewHash`；**`--yes`** |
+| `accounts templates batch-apply <id>` | `POST /api/admin/permission-templates/{id}/apply` | `--account` 可重复（`accountIds[]`，逐主体独立事务）；`--mode`、`--preview`、`--preview-hash`；**`--yes`** |
+
+#### 应用目录与发布状态（`hive accounts apps …`）
+
+| 命令 | API | 说明 |
+|---|---|---|
+| `accounts apps list` | `GET /api/admin/apps` | `--category`、`--state internal_only\|beta\|public_on\|public_off`、`--realm`、`--search` |
+| `accounts apps show <key>` | `GET /api/admin/apps/{key}` | 详情（默认模板/白名单/尝鲜名单/停止规则） |
+| `accounts apps set-status <key> --state …` | `PATCH /api/admin/apps/{key}/status` | 状态切换；`public_off` 对 external 立即停止服务；**`--yes`** |
+| `accounts apps beta-add <key> --account <id>\|--org <id>` | `POST /api/admin/apps/{key}/beta-subjects` | 加入尝鲜名单；**`--yes`** |
+| `accounts apps beta-remove <key> --account <id>\|--org <id>` | `DELETE /api/admin/apps/{key}/beta-subjects/{subjectType}/{subjectId}` | 移出尝鲜名单；**`--yes`** |
+
+#### 客户管理（`hive accounts customers …`）
+
+| 命令 | API | 说明 |
+|---|---|---|
+| `accounts customers list` | `GET /api/admin/accounts?realm=external` | `--org <id>`、`--status`、`--search`、`--page --page-size` |
+| `accounts customers show <id>` | `GET /api/admin/accounts/{id}` | 客户详情（组织归属/角色） |
+| `accounts customers convert-lead` | `POST /api/admin/customers/convert-lead` | `--lead <id>`、`--username`、`--path invite\|password`（默认 invite）、`--display-name`、`--email`、`--password`、`--template`、`--password-out`；**`--yes`** |
+
+#### 企业管理（`hive accounts orgs …`）
+
+| 命令 | API | 说明 |
+|---|---|---|
+| `accounts orgs list` | `GET /api/admin/orgs` | `--status active\|suspended`、`--search`、`--page --page-size` |
+| `accounts orgs show <orgId>` | `GET /api/admin/orgs/{orgId}` | 组织详情 |
+| `accounts orgs create` | `POST /api/admin/orgs` | `--name`、`--owner <accountId>`（external human）、`--slug`、`--seat-limit 1-100`；**`--yes`** |
+| `accounts orgs set-status <orgId> --status active\|suspended` | `PATCH /api/admin/orgs/{orgId}/status` | `--reason` 可选；**`--yes`** |
+| `accounts orgs members list [orgId] [--org <id>]` | `GET /api/admin/orgs/{orgId}/members` | 管理员可省略 org；`--page --page-size` |
+| `accounts orgs members create <orgId>` | `POST /api/admin/orgs/{orgId}/members` | `--username`（新建 external human）或 `--account <id>`（已有账号）；`--role owner\|admin\|member`（默认 member）、`--display-name`、`--password`、`--password-out`；**`--yes`** |
+| `accounts orgs members remove <orgId> <accountId>` | `DELETE /api/admin/orgs/{orgId}/members/{accountId}` | 释放席位；**`--yes`** |
+| `accounts orgs members role <orgId> <accountId> --role …` | `PATCH /api/admin/orgs/{orgId}/members/{accountId}/role` | `owner\|admin\|member`；**`--yes`** |
+| `accounts orgs invitations list <orgId>` | `GET /api/admin/orgs/{orgId}/invitations` | `--status active\|revoked\|used\|expired`、`--page --page-size` |
+| `accounts orgs invitations create <orgId>` | `POST /api/admin/orgs/{orgId}/invitations` | `--role`、`--template`、`--ttl`、`--target`、`--max-uses`、`--code-out`；一次性邀请码；**`--yes`** |
+| `accounts orgs invitations revoke <orgId> <id>` | `POST /api/admin/orgs/{orgId}/invitations/{id}/revoke` | **`--yes`** |
+| `accounts orgs grants list <orgId>` | `GET /api/admin/orgs/{orgId}/grants` | 组织能力授权 |
+| `accounts orgs grants grant <orgId> --capability <slug>` | `POST /api/admin/orgs/{orgId}/grants` | 仅 external 可授予；`--expires-at`；**`--yes`** |
+| `accounts orgs grants revoke <orgId> --capability <slug>` | `DELETE /api/admin/orgs/{orgId}/grants/{slug}` | **`--yes`** |
+| `accounts orgs grants apply-template <orgId>` | `POST /api/admin/orgs/{orgId}/grants/apply-template` | `--template`、`--mode`、`--preview`、`--preview-hash`；写入先预览再 confirmed；**`--yes`** |
+
+#### 其他管理面写命令
+
+| 命令 | API | 说明 |
+|---|---|---|
 | `invite-registrations list` | `GET /api/admin/invite-registrations` | `--page --page-size` |
 | `invite-registrations create` | `POST /api/admin/invite-registrations` | `--count --ttl --grant --note --max-uses` |
 | `invite-registrations revoke <id>` | `POST /api/admin/invite-registrations/{id}/revoke` | **需要 `--yes`** |
@@ -406,11 +503,35 @@ update 时 `--header` 整体替换，`--clear-headers` 清空。
 | `tokens revoke <id>` | `DELETE /api/tokens/{id}` | 幂等；**需要 `--yes`** |
 
 ```bash
-hive accounts set-status <id> --status suspended --reason "abuse" --yes
-hive accounts capabilities <id>
-hive accounts grant <id> --capability tokens:read --expires-at 2027-01-01T00:00:00Z
-hive accounts set-capabilities <id> --capability tokens:read --capability audit:read --yes
-hive accounts set-capabilities <id> --clear --yes
+hive accounts list --realm external --org org-1
+hive accounts show acct-1
+hive accounts create --username newbie --realm internal --actor-kind human --yes
+hive accounts set-role acct-1 --role admin --yes
+hive accounts set-status acct-1 --status suspended --reason "abuse" --yes
+
+hive accounts grants get acct-1
+hive accounts grants grant acct-1 --capability tokens:read --expires-at 2027-01-01T00:00:00Z
+hive accounts grants set acct-1 --capability tokens:read --capability audit:read --yes
+hive accounts grants set acct-1 --clear --yes
+
+hive accounts templates list --scope external
+hive accounts templates apply tpl-1 --org org-1 --mode replace --preview
+hive accounts templates apply tpl-1 --org org-1 --mode replace --yes
+hive accounts templates batch-apply tpl-2 --account acct-1 --account acct-2 --yes
+
+hive accounts apps list --state beta
+hive accounts apps set-status dive --state public_on --yes
+hive accounts apps beta-add dive --org org-1 --yes
+
+hive accounts customers list --org org-1
+hive accounts customers convert-lead --lead lead-1 --username cust --path password --yes
+
+hive accounts orgs create --name Acme --owner acct-9 --seat-limit 5 --yes
+hive accounts orgs members list --org org-1
+hive accounts orgs members create org-1 --username member --role member --yes
+hive accounts orgs invitations create org-1 --role admin --ttl 7d --yes
+hive accounts orgs grants grant org-1 --capability chat.basic --yes
+hive accounts orgs grants apply-template org-1 --template tpl-2 --mode replace --yes
 
 hive invite-registrations create --count 3 --ttl 7d --grant tokens:read --note "team onboarding"
 hive invite-registrations revoke <id> --yes
@@ -531,7 +652,7 @@ hive token-api me --api-key <magpie-key>   # 官方 /v1/magpie/me 服务信息�
 - 授权码不是一次性凭据：创建响应与 `codes reveal` 都会返回完整明文，每次 reveal 写入审计。
 - `codes reveal` 的 API 令牌必须带 `tokenapi:reveal`；仅有 `tokenapi:read` 或 `tokenapi:write` 会被服务端 403 拒绝。
 - `hive token-api me` / `usage` 需要 `--api-key`（Magpie 网关 API Key）；`--period` 支持 `24h/7d/30d/all` 等。
-- 成员账号直接用 Hive 账号密码登录：桌面客户端调用公开的 `POST /api/token-api/member/login` 换取 30 天 `hm_` 设备令牌，再以 `memberToken` 连接 WebSocket；CLI 不提供该登录命令（不得代持成员密码），成员管理走 `members` 子命令。
+- 成员账号在 FDE2E 统一登录中心（accounts 域）登录：桌面客户端调用公开的 `POST /api/token-api/member/login` 换取 30 天 `hm_` 设备令牌，再以 `memberToken` 连接 WebSocket；CLI 不提供该登录命令（不得代持成员密码），成员管理走 `members` 子命令。
 - 成员 access 与授权码共用模板/席位/WS/用量底座：`templates apply --items` 的 `codeId` 同时接受授权码 id 与成员 access id；成员行不支持 `codes reveal`（返回 400）。
 
 ### 阿里云 RAM 管理（aliyun-ram，管理员）
@@ -565,7 +686,7 @@ hive sms channels update <channelId> --ram-account-id <newId> --yes
 ### 确认门（--yes）
 
 破坏性/生效型操作（tunnels create/update/revoke/release/rotate-token、set-turn、
-accounts set-status/revoke-capability/set-capabilities、invite-registrations revoke、tokens revoke、
+accounts set-status、accounts grants revoke/set、invite-registrations revoke、tokens revoke、
 aliyun-ram accounts create/update/delete、sms channels create/update/delete）：
 
 - 未加 `--yes` 时只把**计划**打印到 stderr，然后：
@@ -655,6 +776,20 @@ hive api DELETE /api/tokens/<id>
 网关/代理返回的非 Hive 响应体（HTML、纯文本）也会映射为可读信息，
 并保留 HTTP 状态码与「响应不是 Hive 错误格式」标记。
 
+## 账号命令旧→新迁移表（hive-account-domains 6.3）
+
+| 旧命令（已删除） | 新命令 |
+|---|---|
+| `hive accounts capabilities <id>` | `hive accounts grants get <id>` |
+| `hive accounts grant <id> --capability <slug>` | `hive accounts grants grant <id> --capability <slug>` |
+| `hive accounts revoke-capability <id> --capability <slug>` | `hive accounts grants revoke <id> --capability <slug>` |
+| `hive accounts set-capabilities <id> …` | `hive accounts grants set <id> …` |
+| `hive subaccounts list` | `hive accounts orgs members list [--org <id>]` |
+| `hive subaccounts create` | `hive accounts orgs members create <orgId>` |
+| `hive accounts list` / `create` / `set-status` / `reset-password` | 同名保留；`list` 增 `--realm`/`--org`；`create` 删 `--kind`/`--parent`，增 `--realm`/`--actor-kind` |
+| （新增） | `hive accounts show <id>`、`hive accounts set-role <id> --role admin\|user` |
+| `hive dive …` / `hive chat …` / `hive token-api …` | 保留（产品应用命令） |
+
 ## 与 TS CLI（`apps/cli`）的迁移表
 
 TS CLI 保留在原处作为只读参考，本目录是目标实现。迁移差异：
@@ -666,8 +801,8 @@ TS CLI 保留在原处作为只读参考，本目录是目标实现。迁移差�
 | `hive auth logout` / `whoami` | 同名 | 行为一致；whoami JSON 结构见下 |
 | `hive settings get|set|unset|path` | `hive config get|set|list|path` | 配置从 `~/.config/hive/config.json` 迁到 `~/.hive/config.toml`；`unset` 后续补 |
 | `hive accounts me` | `hive auth whoami` 或 `hive api GET /api/auth/me` | |
-| `hive accounts sub list` | `hive subaccounts list` / `hive subaccounts create` | Phase 2 已补齐 |
-| `hive accounts …`（管理员） | `hive accounts list\|create\|reset-password\|set-status\|capabilities\|grant\|revoke-capability\|set-capabilities` | 写命令带 `--yes` 确认门；一次性初始密码走 stderr 或 `--password-out` 0600 文件 |
+| `hive accounts sub list` / `create` | `hive accounts orgs members list` / `create <orgId>` | 旧 `hive subaccounts` 已按 Alpha 零兼容删除（见下「旧→新迁移表」） |
+| `hive accounts …`（管理员） | `hive accounts list\|show\|create\|reset-password\|set-status\|set-role`、`grants …`、`templates …`、`apps …`、`customers …`、`orgs …` | 写命令带 `--yes` 确认门；一次性初始密码走 stderr 或 `--password-out` 0600 文件 |
 | `hive tokens list` | `hive tokens list` | `-o json` 现在直接输出数组 |
 | `hive tokens create/revoke` | `hive tokens create` / `hive tokens revoke` | 明文令牌只显示一次；`--token-out` 可落盘 0600 |
 | `hive audit list` | `hive audit list` | 参数一致 |
@@ -693,8 +828,10 @@ TS CLI 保留在原处作为只读参考，本目录是目标实现。迁移差�
     "displayName": "Alice",
     "role": "admin",
     "roleLabel": "管理员",
-    "kind": "personal",
-    "kindLabel": "个人账号",
+    "realm": "internal",
+    "realmLabel": "内部员工",
+    "actorKind": "human",
+    "actorKindLabel": "人类",
     "status": "active",
     "statusLabel": "正常"
   },
@@ -754,7 +891,7 @@ go test ./... -race -count=1
 
 ## 后续切片（Phase 2，2026-11-14 起）
 
-1. **已完成** 管理面补齐：`accounts create|reset-password`、`subaccounts list|create`、
+1. **已完成** 管理面补齐：`accounts create|reset-password`、`accounts orgs members list|create`、
    `capabilities catalog`、`overview`、`webrtc ice|usage|revoke`、`health`；
    所有列表命令在 stderr 打印 `total/page/pageSize`。
 2. 覆盖矩阵守卫 + CI（命令表 ↔ OpenAPI 操作集；`hive spec check`/vet/test/gofmt/交叉编译）。
@@ -778,7 +915,20 @@ go test ./... -race -count=1
 
 - 邀请注册没有批量创建端点；`invite-registrations create --count` 顺序调用单条创建。
 - 账号没有通用状态端点；`accounts set-status` 映射 active→`unban`、suspended→`ban`。
-- 账号没有按 id 的详情路由；用 `accounts list --search` 或 `accounts capabilities <id>`。
+- `hive accounts 旧→新迁移表`（Alpha 零兼容，旧命令直接删除、无别名；执行旧命令退出码 2 并在 stderr 指引新命令）：
+  - `hive accounts capabilities <id>` → `hive accounts grants get <id>`
+  - `hive accounts grant <id> --capability <slug>` → `hive accounts grants grant <id> --capability <slug>`
+  - `hive accounts revoke-capability <id> --capability <slug>` → `hive accounts grants revoke <id> --capability <slug>`
+  - `hive accounts set-capabilities <id> …` → `hive accounts grants set <id> …`
+  - `hive subaccounts list` → `hive accounts orgs members list [--org <id>]`
+  - `hive subaccounts create` → `hive accounts orgs members create <orgId>`
+  - `hive accounts create --kind … --parent …` → `hive accounts create --realm internal|external --actor-kind human|agent`（组织成员走 `orgs members create`）
+  - `hive dive …` / `hive chat …` / `hive token-api …` 保留为产品应用命令。
+- 依赖 server 侧新 operation（与 server 切片并行）：`GET /api/admin/accounts/{id}`、
+  `PATCH /api/admin/accounts/{id}/role`、`/api/admin/customers/convert-lead`、
+  `/api/admin/orgs*`（org/成员/邀请/授权/apply-template）、`/api/admin/permission-templates*`、
+  `/api/admin/apps*`（目录/状态/beta 名单）；server 侧上线并登记 `cli_operations.go` 后
+  `hive spec emit` + `hive gen` 重生成命令表。
 - 能力目录已封装为 `hive capabilities catalog [--group <id>]`。
 - Bugsink 列表（issues/events/history）上游没有 total，只有 `hasMore`/`nextCursor`；
   CLI 不伪造总数，翻页靠 stderr 给出的 `--cursor`。

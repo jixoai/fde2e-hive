@@ -300,3 +300,78 @@ func mustRead(t *testing.T, path string) []byte {
 	}
 	return data
 }
+
+func TestAccountsOriginDefaultsAndPrecedence(t *testing.T) {
+	cfg := &Config{raw: map[string]any{}}
+	got, err := cfg.ResolveAccountsOrigin("default", "", "", "")
+	if err != nil || got != DefaultAccountsOrigin {
+		t.Fatalf("default accounts origin = (%q, %v), want %q", got, err, DefaultAccountsOrigin)
+	}
+
+	path := filepath.Join(t.TempDir(), "config.toml")
+	writeFile(t, path, `default_profile = "default"
+
+[profiles.default]
+origin = "https://hive.example.com/"
+accounts_origin = "https://profile-accounts.example.com/"
+`)
+	loaded, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	cases := []struct {
+		name     string
+		flag     string
+		hiveEnv  string
+		env      string
+		expected string
+	}{
+		{"profile accounts_origin", "", "", "", "https://profile-accounts.example.com"},
+		{"ACCOUNTS_ORIGIN over profile", "", "", "https://env-accounts.example.com/", "https://env-accounts.example.com"},
+		{"HIVE_ACCOUNTS_ORIGIN over ACCOUNTS_ORIGIN", "", "https://hive-env.example.com", "https://env.example.com", "https://hive-env.example.com"},
+		{"flag over env", "https://flag-accounts.example.com/", "https://hive-env.example.com", "https://env.example.com", "https://flag-accounts.example.com"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := loaded.ResolveAccountsOrigin("default", tc.flag, tc.hiveEnv, tc.env)
+			if err != nil {
+				t.Fatalf("ResolveAccountsOrigin: %v", err)
+			}
+			if got != tc.expected {
+				t.Fatalf("ResolveAccountsOrigin = %q, want %q", got, tc.expected)
+			}
+		})
+	}
+	if _, err := loaded.ResolveAccountsOrigin("default", "ftp://bad", "", ""); err == nil {
+		t.Fatal("invalid accounts origin accepted")
+	}
+
+	if err := loaded.Set("profiles.acme.accounts_origin", "https://accounts.acme.example/"); err != nil {
+		t.Fatalf("Set accounts_origin: %v", err)
+	}
+	if got := loaded.Profile("acme").AccountsOrigin; got != "https://accounts.acme.example" {
+		t.Fatalf("acme accounts_origin = %q", got)
+	}
+	if err := loaded.Set("profiles.acme.accounts_origin", "not-a-url"); err == nil {
+		t.Fatal("Set accepted invalid accounts_origin")
+	}
+}
+
+func TestEffectiveIncludesAccountsOriginDefault(t *testing.T) {
+	cfg := &Config{raw: map[string]any{}}
+	profiles, ok := cfg.Effective()["profiles"].(map[string]any)
+	if !ok {
+		t.Fatal("Effective missing profiles")
+	}
+	def, ok := profiles[DefaultProfile].(map[string]any)
+	if !ok {
+		t.Fatal("Effective missing default profile")
+	}
+	if def["origin"] != DefaultOrigin || def["accounts_origin"] != DefaultAccountsOrigin {
+		t.Fatalf("default profile effective = %#v", def)
+	}
+	value, found, err := cfg.Get("profiles.default.accounts_origin")
+	if err != nil || !found || value != DefaultAccountsOrigin {
+		t.Fatalf("Get profiles.default.accounts_origin = (%q, %v, %v)", value, found, err)
+	}
+}

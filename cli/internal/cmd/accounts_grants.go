@@ -12,100 +12,35 @@ import (
 	"github.com/jixoai/fde2e-hive/cli/internal/output"
 )
 
-// Admin account writes. The wire calls are exactly the OpenAPI operations
-// (ban/unban, capabilities grant/PUT/revoke); "set-status" is the CLI's
-// ergonomic name for the ban/unban pair, not a new endpoint.
+// `hive accounts grants get|grant|revoke|set`: direct capability grants for one
+// account. Replaces the deleted `hive accounts capabilities|grant|
+// revoke-capability|set-capabilities` (Alpha zero compatibility, no aliases).
 
-func accountsAdminCommands(a *App) []*cobra.Command {
-	return []*cobra.Command{
-		newAccountsSetStatusCommand(a),
-		newAccountsCapabilitiesCommand(a),
-		newAccountsGrantCommand(a),
-		newAccountsRevokeCapabilityCommand(a),
-		newAccountsSetCapabilitiesCommand(a),
-	}
-}
-
-func accountPath(id, suffix string) string {
-	return "/api/admin/accounts/" + url.PathEscape(id) + suffix
-}
-
-func newAccountsSetStatusCommand(a *App) *cobra.Command {
-	var (
-		status string
-		reason string
-		yes    bool
-	)
+func newAccountsGrantsCommand(a *App) *cobra.Command {
 	command := &cobra.Command{
-		Use:   "set-status <id>",
-		Short: "启用/停用账号（管理员；unban/ban）",
-		Long: `把账号切换为 active（启用）或 suspended（停用）。
+		Use:   "grants",
+		Short: "账号能力授予（直接 grants）",
+		Long: `账号直接能力授予。
 
-底层调用 OpenAPI 的 /api/admin/accounts/{id}/unban 与 /ban：
-停用会吊销该账号的全部会话（API 状态值为 banned），启用幂等。
-未加 --yes 时只打印计划；非交互环境必须显式 --yes。`,
-		Args: exactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			id := strings.TrimSpace(args[0])
-			if id == "" {
-				return newUsageError("账号 id 不能为空")
-			}
-			target := strings.ToLower(strings.TrimSpace(status))
-			switch target {
-			case "active", "suspended":
-			default:
-				return newUsageError("--status 只能是 active 或 suspended")
-			}
-			reason = strings.TrimSpace(reason)
-			if reason != "" && target != "suspended" {
-				return newUsageError("--reason 只用于 suspended（封禁原因）")
-			}
-			auth, err := a.requireAuth()
-			if err != nil {
-				return err
-			}
-			var (
-				path   string
-				body   any
-				plan   string
-				action string
-			)
-			if target == "suspended" {
-				path = accountPath(id, "/ban")
-				payload := map[string]any{}
-				if reason != "" {
-					payload["reason"] = reason
-				}
-				body = payload
-				plan = "停用账号 " + id + "（封禁）\n该账号的全部会话将被吊销，状态变为 banned。"
-				action = "停用"
-			} else {
-				path = accountPath(id, "/unban")
-				plan = "启用账号 " + id + "\n解除封禁，状态恢复为 active（幂等）。"
-				action = "启用"
-			}
-			if err := a.confirmDestructive(plan, yes); err != nil {
-				return err
-			}
-			value, err := a.callAPI(cmd.Context(), auth.Client, http.MethodPost, path, body)
-			if err != nil {
-				return err
-			}
-			return a.renderValue(auth.Resolved, value, "table", func() error {
-				fmt.Fprintf(a.Out, "账号 %s 已%s。\n", id, action)
-				return nil
-			})
-		},
+  get  <id>                         GET    /api/admin/accounts/{id}/capabilities
+  grant <id> --capability <slug>    POST   /api/admin/accounts/{id}/capabilities
+  revoke <id> --capability <slug>   DELETE /api/admin/accounts/{id}/capabilities/{slug}
+  set <id> --capability <slug>...   PUT    /api/admin/accounts/{id}/capabilities`,
+		Args: cobra.ArbitraryArgs,
 	}
-	command.Flags().StringVar(&status, "status", "", "目标状态：active|suspended（必填）")
-	command.Flags().StringVar(&reason, "reason", "", "停用原因（≤200 字，只写入审计）")
-	addYesFlag(command, &yes)
+	command.AddCommand(
+		newAccountsGrantsGetCommand(a),
+		newAccountsGrantsGrantCommand(a),
+		newAccountsGrantsRevokeCommand(a),
+		newAccountsGrantsSetCommand(a),
+	)
+	command.RunE = groupRunE(command, nil)
 	return command
 }
 
-func newAccountsCapabilitiesCommand(a *App) *cobra.Command {
+func newAccountsGrantsGetCommand(a *App) *cobra.Command {
 	return &cobra.Command{
-		Use:   "capabilities <id>",
+		Use:   "get <id>",
 		Short: "查看账号能力（GET /api/admin/accounts/{id}/capabilities）",
 		Args:  exactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -126,7 +61,7 @@ func newAccountsCapabilitiesCommand(a *App) *cobra.Command {
 	}
 }
 
-func newAccountsGrantCommand(a *App) *cobra.Command {
+func newAccountsGrantsGrantCommand(a *App) *cobra.Command {
 	var (
 		capability string
 		expiresAt  string
@@ -177,13 +112,13 @@ func newAccountsGrantCommand(a *App) *cobra.Command {
 	return command
 }
 
-func newAccountsRevokeCapabilityCommand(a *App) *cobra.Command {
+func newAccountsGrantsRevokeCommand(a *App) *cobra.Command {
 	var (
 		capability string
 		yes        bool
 	)
 	command := &cobra.Command{
-		Use:   "revoke-capability <id>",
+		Use:   "revoke <id>",
 		Short: "回收单项能力（DELETE /api/admin/accounts/{id}/capabilities/{capability}）",
 		Args:  exactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -199,7 +134,7 @@ func newAccountsRevokeCapabilityCommand(a *App) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			plan := fmt.Sprintf("回收账号 %s 的能力 %s\n若该能力来自父账号继承，回收直接授予后仍可能继续生效。", id, slug)
+			plan := fmt.Sprintf("回收账号 %s 的能力 %s\n若该能力来自组织继承，回收直接授予后组织继承仍可能继续生效。", id, slug)
 			if err := a.confirmDestructive(plan, yes); err != nil {
 				return err
 			}
@@ -219,18 +154,18 @@ func newAccountsRevokeCapabilityCommand(a *App) *cobra.Command {
 	return command
 }
 
-func newAccountsSetCapabilitiesCommand(a *App) *cobra.Command {
+func newAccountsGrantsSetCommand(a *App) *cobra.Command {
 	var (
 		capabilities []string
 		clear        bool
 		yes          bool
 	)
 	command := &cobra.Command{
-		Use:   "set-capabilities <id>",
+		Use:   "set <id>",
 		Short: "整套替换直接授予能力（PUT /api/admin/accounts/{id}/capabilities）",
 		Long: `整套替换账号的直接授予能力（幂等）。
 
-不在列表中的直接授予会被回收；父账号继承不受影响。
+不在列表中的直接授予会被回收；组织继承与模板基线不受影响。
 --clear 发送空数组，清空全部直接授予。未加 --yes 时只打印计划。`,
 		Args: exactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -243,7 +178,7 @@ func newAccountsSetCapabilitiesCommand(a *App) *cobra.Command {
 			}
 			if !clear && len(capabilities) == 0 {
 				return newUsageError("需要至少一个 --capability，或用 --clear 清空").
-					withHint("示例：hive accounts set-capabilities <id> --capability tokens:read --capability audit:read --yes")
+					withHint("示例：hive accounts grants set <id> --capability tokens:read --capability audit:read --yes")
 			}
 			unique := make([]string, 0, len(capabilities))
 			seen := map[string]bool{}
@@ -268,7 +203,7 @@ func newAccountsSetCapabilitiesCommand(a *App) *cobra.Command {
 			}
 			plan := fmt.Sprintf("替换账号 %s 的直接授予能力（共 %d 项）", id, len(unique))
 			if clear {
-				plan = "清空账号 " + id + " 的直接授予能力（父账号继承不受影响）"
+				plan = "清空账号 " + id + " 的直接授予能力（组织继承不受影响）"
 			} else {
 				plan += "\n目标：" + strings.Join(unique, ", ") + "\n不在列表中的直接授予会被回收。"
 			}
@@ -309,10 +244,7 @@ func (a *App) renderCapabilityAdmin(r *resolved, value map[string]any) error {
 			fmt.Fprintln(a.Out, "（该账号没有直接授予的能力）")
 		}
 		effective := objectSlice(value["effective"])
-		parent := output.Field(value, "parentAccountId")
-		inherited := capabilityBool(value, "inheritedFromParent")
-		a.info("直接授予 %d 项；有效 %d 项；父账号继承：%s（父账号 %s）",
-			len(items), len(effective), yesNo(inherited), parent)
+		a.info("直接授予 %d 项；有效 %d 项", len(items), len(effective))
 		return nil
 	})
 }
@@ -330,6 +262,12 @@ func capabilityRows(capability map[string]any) [][2]string {
 }
 
 func capabilityInherited(capability map[string]any) string {
+	if capabilityBool(capability, "inheritedFromOrg") {
+		if org := output.Field(capability, "inheritedFromOrgId"); org != "-" {
+			return "组织 " + org
+		}
+		return "组织"
+	}
 	if capabilityBool(capability, "inheritedFromParent") {
 		if parent := output.Field(capability, "inheritedFromUserId"); parent != "-" {
 			return "父账号 " + parent

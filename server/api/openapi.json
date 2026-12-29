@@ -13456,7 +13456,7 @@
         ],
         "x-hive-audience": "user",
         "x-hive-destructive": false,
-        "x-hive-name": "hive subaccounts list"
+        "x-hive-name": "hive accounts orgs members list"
       },
       "post": {
         "description": "父账号必须是 personal 主账号；配额在事务内用咨询锁串行化；未给密码时生成一次性强密码；强制首登改密；建号与审计同事务。",
@@ -13560,7 +13560,7 @@
         ],
         "x-hive-audience": "user",
         "x-hive-destructive": true,
-        "x-hive-name": "hive subaccounts create"
+        "x-hive-name": "hive accounts orgs members create"
       }
     },
     "/api/admin/accounts": {
@@ -14007,7 +14007,7 @@
         ],
         "x-hive-audience": "admin",
         "x-hive-destructive": false,
-        "x-hive-name": "hive accounts capabilities"
+        "x-hive-name": "hive accounts grants get"
       },
       "post": {
         "description": "授予单个能力（可带到期时间）。能力标识必须在目录中存在；授予与审计同事务。",
@@ -14124,7 +14124,7 @@
         ],
         "x-hive-audience": "admin",
         "x-hive-destructive": false,
-        "x-hive-name": "hive accounts grant"
+        "x-hive-name": "hive accounts grants grant"
       },
       "put": {
         "description": "grants 即目标全集：未列出的直接授予被回收，列出的被授予/更新。请求内重复 slug 以前一次出现的到期时间覆盖（去重后入库，避免 PostgreSQL 21000）；逐项 diff 写审计。",
@@ -14241,7 +14241,7 @@
         ],
         "x-hive-audience": "admin",
         "x-hive-destructive": true,
-        "x-hive-name": "hive accounts set-capabilities"
+        "x-hive-name": "hive accounts grants set"
       }
     },
     "/api/admin/accounts/{id}/capabilities/{capability}": {
@@ -14360,7 +14360,7 @@
         ],
         "x-hive-audience": "admin",
         "x-hive-destructive": true,
-        "x-hive-name": "hive accounts revoke-capability"
+        "x-hive-name": "hive accounts grants revoke"
       }
     },
     "/api/admin/accounts/{id}/emails": {

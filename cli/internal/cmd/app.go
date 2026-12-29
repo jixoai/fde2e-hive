@@ -63,6 +63,7 @@ type App struct {
 
 	flags          *globalFlags
 	warnedInsecure bool
+	lastArgs       []string
 }
 
 // NewApp returns an App wired to the real process environment.
@@ -85,18 +86,20 @@ func NewApp() *App {
 
 // globalFlags is the bound state of the root persistent flags.
 type globalFlags struct {
-	Profile  string
-	Origin   string
-	Config   string
-	Output   string
-	Insecure bool
-	Quiet    bool
-	Debug    bool
-	DryRun   bool
+	Profile        string
+	Origin         string
+	AccountsOrigin string
+	Config         string
+	Output         string
+	Insecure       bool
+	Quiet          bool
+	Debug          bool
+	DryRun         bool
 }
 
 // Run executes args and returns the process exit code.
 func (a *App) Run(args []string) int {
+	a.lastArgs = append([]string(nil), args...)
 	root := a.newRootCommand()
 	root.SetArgs(args)
 	root.SetOut(a.Out)
@@ -181,6 +184,10 @@ func (a *App) credentialStore() (credentials.Store, error) {
 type resolved struct {
 	Profile string
 	Origin  string
+	// AccountsOrigin is the unified FDE2E login center (accounts domain).
+	// `hive auth login` authorizes and exchanges tokens there; business API
+	// calls always use Origin.
+	AccountsOrigin string
 	// Output is empty when no flag/env/config value selected a format.
 	Output  string
 	Timeout time.Duration
@@ -200,6 +207,10 @@ func (a *App) resolve() (*resolved, error) {
 	if err != nil {
 		return nil, newCLIError(err.Error()).withHint("检查 `--origin`、`HIVE_ORIGIN` 或 config.toml 的 profiles.<name>.origin。")
 	}
+	accountsOrigin, err := cfg.ResolveAccountsOrigin(profile, flags.AccountsOrigin, a.env("HIVE_ACCOUNTS_ORIGIN"), a.env("ACCOUNTS_ORIGIN"))
+	if err != nil {
+		return nil, newCLIError(err.Error()).withHint("检查 `--accounts-origin`、`HIVE_ACCOUNTS_ORIGIN`、`ACCOUNTS_ORIGIN` 或 config.toml 的 profiles.<name>.accounts_origin。")
+	}
 	output, err := cfg.ResolveOutput(profile, flags.Output, a.env("HIVE_OUTPUT"), "")
 	if err != nil {
 		return nil, newUsageError(err.Error())
@@ -209,10 +220,11 @@ func (a *App) resolve() (*resolved, error) {
 		return nil, newCLIError(err.Error()).withHint("timeout 使用 Go 时长格式，例如 30s 或 2m。")
 	}
 	return &resolved{
-		Profile: profile,
-		Origin:  origin,
-		Output:  output,
-		Timeout: timeout,
+		Profile:        profile,
+		Origin:         origin,
+		AccountsOrigin: accountsOrigin,
+		Output:         output,
+		Timeout:        timeout,
 	}, nil
 }
 
@@ -270,7 +282,14 @@ func (a *App) userAgent() string {
 // apiClient builds the per-command API caller, applying the global --dry-run
 // and --debug switches. Both write to stderr so stdout stays pure data.
 func (a *App) apiClient(r *resolved, token string) *apiclient.Client {
-	client := apiclient.New(r.Origin, token, a.httpClient(r.Timeout), a.userAgent())
+	return a.apiClientAt(r, r.Origin, token)
+}
+
+// apiClientAt is apiClient bound to an explicit origin. It exists for the
+// login flow: authorization and the CLI token exchange go to AccountsOrigin
+// (the unified FDE2E login center), while every business API call uses Origin.
+func (a *App) apiClientAt(r *resolved, origin, token string) *apiclient.Client {
+	client := apiclient.New(origin, token, a.httpClient(r.Timeout), a.userAgent())
 	flags := a.globalFlags()
 	if flags.DryRun {
 		client.DryRun = true
@@ -387,8 +406,17 @@ func (a *App) reportError(err error) int {
 	var usage *usageError
 	if errors.As(err, &usage) {
 		fmt.Fprintf(a.Err, "错误：%s\n", usage.message)
-		if usage.hint != "" {
-			fmt.Fprintf(a.Err, "提示：%s\n", usage.hint)
+		hint := usage.hint
+		if hint == "" && (strings.HasPrefix(usage.message, "unknown command") ||
+			strings.HasPrefix(usage.message, "unknown flag")) {
+			if legacy := legacyCommandHint(usage.message); legacy != "" {
+				hint = legacy
+			} else {
+				hint = legacyHintForArgs(a.lastArgs)
+			}
+		}
+		if hint != "" {
+			fmt.Fprintf(a.Err, "提示：%s\n", hint)
 		}
 		fmt.Fprintln(a.Err, "运行 `hive --help` 查看用法。")
 		return exitUsage
@@ -433,6 +461,13 @@ func (a *App) reportError(err error) int {
 	// our own errors are typed, so these are genuine usage problems.
 	if strings.HasPrefix(message, "unknown command") || strings.HasPrefix(message, "unknown flag") {
 		fmt.Fprintf(a.Err, "错误：%s\n", message)
+		hint := legacyCommandHint(message)
+		if hint == "" {
+			hint = legacyHintForArgs(a.lastArgs)
+		}
+		if hint != "" {
+			fmt.Fprintf(a.Err, "提示：%s\n", hint)
+		}
 		fmt.Fprintln(a.Err, "运行 `hive --help` 查看用法。")
 		return exitUsage
 	}

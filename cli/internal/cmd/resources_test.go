@@ -113,7 +113,8 @@ func TestListPagingMetadataMatchesContract(t *testing.T) {
 	app, _ = apiTestApp(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, `{"total":1,"page":2,"pageSize":5,"items":[{
 			"id":"acct-1","username":"alice","displayName":"Alice",
-			"role":"admin","roleLabel":"管理员","kind":"personal","kindLabel":"个人",
+			"role":"admin","roleLabel":"管理员","realm":"internal","realmLabel":"内部员工",
+			"actorKind":"human","actorKindLabel":"人类",
 			"status":"active","statusLabel":"正常","createdAt":"2026-01-01T00:00:00Z"}]}`)
 	}))
 	code, _, stderr = runCLI(t, app, "", "accounts", "list", "--page", "2", "--page-size", "5")
@@ -143,8 +144,10 @@ func TestAccountsListQuery(t *testing.T) {
       "displayName": "Alice",
       "role": "admin",
       "roleLabel": "管理员",
-      "kind": "personal",
-      "kindLabel": "个人",
+      "realm": "internal",
+      "realmLabel": "内部员工",
+      "actorKind": "human",
+      "actorKindLabel": "人类",
       "status": "active",
       "statusLabel": "正常",
       "createdAt": "2026-01-01T00:00:00Z",
@@ -172,14 +175,15 @@ func TestAccountsListTableLabels(t *testing.T) {
 	app, _ := apiTestApp(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, `{"total":1,"page":1,"pageSize":20,"items":[{
 			"id":"acct-1","username":"alice","displayName":"Alice",
-			"role":"admin","roleLabel":"管理员","kind":"personal","kindLabel":"个人",
+			"role":"admin","roleLabel":"管理员","realm":"internal","realmLabel":"内部员工",
+			"actorKind":"human","actorKindLabel":"人类",
 			"status":"active","statusLabel":"正常","createdAt":"2026-01-01T00:00:00Z"}]}`)
 	}))
 	code, stdout, _ := runCLI(t, app, "", "accounts", "list")
 	if code != 0 {
 		t.Fatalf("exit code = %d", code)
 	}
-	for _, want := range []string{"USERNAME", "alice", "管理员", "个人", "正常"} {
+	for _, want := range []string{"USERNAME", "alice", "管理员", "内部员工", "人类", "正常"} {
 		if !strings.Contains(stdout, want) {
 			t.Errorf("table missing %q:\n%s", want, stdout)
 		}
@@ -303,7 +307,7 @@ func TestMultiProfileCredentialsAreIsolated(t *testing.T) {
 		if got := r.Header.Get("Authorization"); got != "Bearer acme-value" {
 			t.Errorf("Authorization = %q", got)
 		}
-		writeJSON(w, http.StatusOK, meJSON("acme-user", "user", "personal"))
+		writeJSON(w, http.StatusOK, meJSON("acme-user", "user", "external"))
 	}))
 	defer serverB.Close()
 

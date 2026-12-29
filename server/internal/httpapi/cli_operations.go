@@ -228,10 +228,10 @@ var cliOperations = map[string]cliOperation{
 	"admin-account-ban":                    {Name: "hive accounts set-status", Audience: cliAudienceAdmin, Destructive: true},
 	"admin-account-unban":                  {Name: "hive accounts set-status", Audience: cliAudienceAdmin, Destructive: true},
 	"admin-account-reset-initial-password": {Name: "hive accounts reset-password", Audience: cliAudienceAdmin, Destructive: true},
-	"admin-account-capabilities-get":       {Name: "hive accounts capabilities", Audience: cliAudienceAdmin},
-	"admin-account-capability-grant":       {Name: "hive accounts grant", Audience: cliAudienceAdmin},
-	"admin-account-capabilities-put":       {Name: "hive accounts set-capabilities", Audience: cliAudienceAdmin, Destructive: true},
-	"admin-account-capability-revoke":      {Name: "hive accounts revoke-capability", Audience: cliAudienceAdmin, Destructive: true},
+	"admin-account-capabilities-get":       {Name: "hive accounts grants get", Audience: cliAudienceAdmin},
+	"admin-account-capability-grant":       {Name: "hive accounts grants grant", Audience: cliAudienceAdmin},
+	"admin-account-capabilities-put":       {Name: "hive accounts grants set", Audience: cliAudienceAdmin, Destructive: true},
+	"admin-account-capability-revoke":      {Name: "hive accounts grants revoke", Audience: cliAudienceAdmin, Destructive: true},
 
 	// account email identities (admin console; CLI parity deferred with mail)
 	"admin-account-emails-list":  browser(reasonAccountEmailBrowser),
@@ -239,8 +239,8 @@ var cliOperations = map[string]cliOperation{
 	"admin-account-email-update": browser(reasonAccountEmailBrowser),
 
 	// sub accounts
-	"sub-accounts-list":  {Name: "hive subaccounts list", Audience: cliAudienceUser},
-	"sub-account-create": {Name: "hive subaccounts create", Audience: cliAudienceUser, Destructive: true},
+	"sub-accounts-list":  {Name: "hive accounts orgs members list", Audience: cliAudienceUser},
+	"sub-account-create": {Name: "hive accounts orgs members create", Audience: cliAudienceUser, Destructive: true},
 
 	// invite registrations / settings (admin console)
 	"security-admin-invite-registrations-list":   {Name: "hive invite-registrations list", Audience: cliAudienceAdmin},
