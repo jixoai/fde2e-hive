@@ -43,11 +43,11 @@
 
 **Host→路由→realm/能力矩阵**：
 
-- `accounts.fde2e.com`（统一登录中心/用户端）：`/api/auth/*`（登录/注册/改密/找回/Passkey）、`/api/me/*`、`/api/oauth/consents`、自助资源 API（按能力：tunnels/webrtc/tokens/mail me 等）、`/api/apps/*` 对外安全面（public-config/magpie user key 等）、OIDC 协议端点（`/.well-known/*`、`/oauth/*`）与 `POST /api/cli/token`；`/cli/authorize` SPA 页面。`/api/admin/*` 在 accounts host 不代理（404）。所有人类账号可登录，按 realm/能力看到可用入口。
-- `hive.fde2e.com`（内部管理端）：`/api/admin/*`、资源治理/管理面（tunnels/webrtc/tokens/audit/mail 管理/contact/admin models 等）、`GET /api/oauth/consents`（CLI 平价）及 `GET /api/auth/me`/`POST /api/auth/logout`/`POST /api/auth/password`/`POST /api/auth/sso/exchange`；登录/注册/找回/Passkey 登录端点不提供（404/405）。仅 internal admin 会话可达，非 admin 与 external 一律拒绝；旧 `/.well-known/*` 与 `/oauth/*` 在 hive host 移除（410/404，按 Alpha 零兼容）。
+- `accounts.fde2e.com`（统一登录中心/用户端）：`/api/auth/*`（登录/注册/改密/找回/Passkey）、`/api/me/*`、`/api/oauth/consents`、自助资源 API（按能力：tunnels/webrtc/domains/tokens/mail me 等）、`/api/apps/*` 对外安全面（public-config/magpie user key 等）、OIDC 协议端点（`/.well-known/*`、`/oauth/*`）与 `POST /api/cli/token`；`/cli/authorize` SPA 页面。`/api/admin/*` 在 accounts host 不代理（404）。所有人类账号可登录，按 realm/能力看到可用入口。
+- `hive.fde2e.com`（内部管理端）：`/api/admin/*`、资源治理/管理面（tunnels/webrtc/domains/tokens/audit/mail 管理/contact/admin models 等）、`GET /api/oauth/consents`（CLI 平价）及 `GET /api/auth/me`/`POST /api/auth/logout`/`POST /api/auth/password`/`POST /api/auth/sso/exchange`；登录/注册/找回/Passkey 登录端点不提供（404/405）。仅 internal admin 会话可达，非 admin 与 external 一律拒绝；旧 `/.well-known/*` 与 `/oauth/*` 在 hive host 移除（410/404，按 Alpha 零兼容）。
 - 跨入口登录：hive 管理端只通过 accounts 登录（nginx 302 accounts → 一次性 `sso_code` 回跳 → `POST /api/auth/sso/exchange` 换 hive host-only 会话）；hive 不接受密码直输；hive 不接受 external 账号或普通 internal 员工（非 admin）。
 - **会话受众**：`sessions` 记录 `audience ∈ {accounts, hive}` 与 host；hive 管理 API（`/api/admin/*`）只接受 `audience='hive'` 会话，accounts 专属 API（`/api/me/*`、`/api/mail/me*`、`/api/chat/*`、`/api/oauth/consent/*`、`/api/cli/*`、`/api/auth/*` 自助面）只接受 `audience='accounts'` 会话（同库复制 cookie 也被拒），登出/封禁/改密按账号全受众吊销。
-  - **双受众资源治理 API**：内部管理端（hive host）与 accounts 用户端都会调用资源治理/管理面 API（`tunnels`、`webrtc`、`tokens`、`audit`、`models`、`apps`、`token-api`、`dive`、`mail` 管理、`contact` 管理、`GET /api/oauth/consents`）——这些端点接受 `sessions.audience ∈ {accounts, hive}` 两种会话（不按 host 受众拒绝），但每个端点 MUST 逐条强制 realm、capability、应用状态/授权与（console-only 操作）`requireAdminConsole`（internal admin + `issued_via=cli`）；`/api/models/ws`、`/api/token-api/ws` 等独立 WS 在握手内执行同一规则。
+  - **双受众资源治理 API**：内部管理端（hive host）与 accounts 用户端都会调用资源治理/管理面 API（`tunnels`、`webrtc`、`domains`、`tokens`、`audit`、`models`、`apps`、`token-api`、`dive`、`mail` 管理、`contact` 管理、`GET /api/oauth/consents`）——这些端点接受 `sessions.audience ∈ {accounts, hive}` 两种会话（不按 host 受众拒绝），但每个端点 MUST 逐条强制 realm、capability、应用状态/授权与（console-only 操作）`requireAdminConsole`（internal admin + `issued_via=cli`）；`/api/models/ws`、`/api/token-api/ws` 等独立 WS 在握手内执行同一规则。
 
 **注册策略拆两套**：
 

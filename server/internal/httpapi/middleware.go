@@ -353,8 +353,8 @@ func enforceSessionAudience(path string, snap session.Snapshot) *apierr.Error {
 //
 // Dual-audience resource-governance API (authoritative policy — see the
 // hive-account-domains design §3 note): the internal admin console (hive host)
-// also calls the resource governance APIs (tunnels, webrtc, tokens, audit,
-// models, apps, token-api, dive, mail admin) and reads OAuth consents. Those
+// also calls the resource governance APIs (tunnels, webrtc, domains, tokens,
+// audit, models, apps, token-api, dive, mail admin) and reads OAuth consents. Those
 // endpoints are NOT listed here and therefore accept both host audiences
 // (accounts user sessions and hive admin sessions); each handler still
 // enforces realm, capability, app status/authorization and, for console-only

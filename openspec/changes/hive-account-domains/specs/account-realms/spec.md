@@ -79,7 +79,7 @@ redirect，重放或过期 MUST 拒绝；非 internal 或非 admin 账号不得�
 
 ### Requirement: 双受众资源 API 端点强制
 
-资源治理/管理面 API（tunnels/webrtc/tokens/audit/models/apps/token-api/dive/mail 管理/contact 管理/`GET /api/oauth/consents`）SHALL 为双受众（`accounts` 与 `hive` 会话均可），但 MUST 逐端点强制 realm、capability、应用状态/授权与 console-only 的 internal admin + `issued_via=cli`；`/api/models/ws`、`/api/token-api/ws` 等独立 WS 在握手内执行同一规则。
+资源治理/管理面 API（tunnels/webrtc/domains/tokens/audit/models/apps/token-api/dive/mail 管理/contact 管理/`GET /api/oauth/consents`）SHALL 为双受众（`accounts` 与 `hive` 会话均可），但 MUST 逐端点强制 realm、capability、应用状态/授权与 console-only 的 internal admin + `issued_via=cli`；`/api/models/ws`、`/api/token-api/ws` 等独立 WS 在握手内执行同一规则。
 
 #### Scenario: 双受众端点强制
 
