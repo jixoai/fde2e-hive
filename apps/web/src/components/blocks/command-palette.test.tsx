@@ -97,4 +97,18 @@ describe("CommandPalette", () => {
     expect(within(dialog).queryByText("员工管理")).toBeNull();
     expect(within(dialog).queryByText("权限模板")).toBeNull();
   });
+
+  it("命令面板搜索输入在移动端/触屏具备 44px 触控高度", async () => {
+    stubMe();
+    renderPalette();
+
+    fireEvent.click(screen.getByRole("button", { name: "打开命令面板" }));
+    const dialog = await screen.findByRole("dialog");
+    const input = dialog.querySelector('[data-slot="command-input"]');
+    expect(input).toBeTruthy();
+    expect(input?.className).toContain("max-md:min-h-11");
+    expect(input?.className).toContain("pointer-coarse:min-h-11");
+    expect(input?.className).toContain("max-md:h-full");
+    expect(input?.className).toContain("pointer-coarse:h-full");
+  });
 });

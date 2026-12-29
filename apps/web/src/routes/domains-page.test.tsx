@@ -337,4 +337,42 @@ describe("DomainsPage", () => {
       vi.unstubAllGlobals();
     }
   });
+
+  it("390 触控目标：页头刷新/通道芯片/记录操作/弹层按钮带 44px 触控类", async () => {
+    mountApi((url) => {
+      if (url.startsWith("/api/auth/me")) return json(makeMeWithDomains(["domains:write"]));
+      if (url === "/api/domains/channels") return json({ items: [CHANNEL] });
+      if (url.startsWith("/api/domains?") || url === "/api/domains") {
+        return json({ items: [DOMAIN], total: 1, page: 1, pageSize: 20 });
+      }
+      if (url.startsWith("/api/domains/example.com/records")) {
+        return json({ items: [RECORD], total: 1, page: 1, pageSize: 20 });
+      }
+      throw new Error(`unexpected request: ${url}`);
+    });
+    renderPage(<DomainsPage />);
+    await screen.findByText("example.com");
+    expect(screen.getByRole("button", { name: /刷新/ }).className).toContain("max-md:h-11");
+    expect(screen.getByRole("button", { name: /刷新/ }).className).toContain("pointer-coarse:h-11");
+    expect(screen.getByRole("button", { name: /新建通道/ }).className).toContain("max-md:h-11");
+    expect(screen.getByRole("button", { name: /主域名通道/ }).className).toContain("max-md:h-11");
+    for (const name of ["测试", "编辑", "删除通道", "查看记录"]) {
+      expect(screen.getByRole("button", { name }).className).toContain("max-md:h-11");
+    }
+
+    fireEvent.click(screen.getByRole("button", { name: "编辑" }));
+    const channelDialog = await screen.findByRole("dialog");
+    expect(within(channelDialog).getByRole("button", { name: "取消" }).className).toContain("max-md:h-11");
+    expect(within(channelDialog).getByRole("button", { name: "保存修改" }).className).toContain(
+      "pointer-coarse:h-11",
+    );
+    fireEvent.click(within(channelDialog).getByRole("button", { name: "取消" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    fireEvent.click(screen.getByRole("button", { name: "查看记录" }));
+    await screen.findByText("203.0.113.10");
+    for (const name of ["新建记录", "编辑", "删除记录"]) {
+      expect(screen.getAllByRole("button", { name })[0].className).toContain("max-md:h-11");
+    }
+  });
 });
