@@ -18,7 +18,7 @@ Hive 目前只有一套账号模型，直接把「企业内部员工」与「外
 - **账号主体模型**：`accounts` 增加 `realm`（internal / external）与 `actor_kind`（human / agent，法律/社会身份标记）；删除旧 `kind`（personal/sub）与 `parent_id` 父子模型，企业成员关系改由「组织成员」承载。`role=admin` 仅限 internal human；human 的社会身份/联系方式字段为可选，不做强制校验；AI 员工（actor_kind=agent）默认无。
 - **员工统一主体**：人类员工与 AI 员工共用同一账号、凭证、会话、登录方式与能力体系；AI 员工就是标准 AI 员工账号（actor_kind=agent、realm=internal），可用能力、可被禁用/重置，普通用户与外部客户暂不可创建/使用 AI 员工。
 - **企业管理（全新）**：新增 `orgs`、`org_members`（角色 owner/admin/member，状态 active/…）、`org_capability_grants`、组织邀请与席位上限；组织是一等实体，一个外部客户可属于多个组织，企业客户＝组织；原 `subaccounts` 收敛为组织成员/席位，能力继承改为从所属组织继承。
-- **邮箱**：工作邮箱只服务内部员工（human 与 AI 员工账号）；外部客户不自动开通且不获得工作邮箱；取消邮箱密码跟随 Hive 密码（`password_follows_hive`），改为独立邮箱 app password；AI 员工邮箱迁移为标准 AI 员工账号的账号型邮箱（保留邮箱能力，不丢弃）。
+- **邮箱**：工作邮箱只服务内部员工（human 与 AI 员工账号）；外部客户不自动开通且不获得工作邮箱；取消邮箱密码跟随 FDE2E 密码（`password_follows_hive`），改为独立邮箱 app password；AI 员工邮箱迁移为标准 AI 员工账号的账号型邮箱（保留邮箱能力，不丢弃）。
 - **认证**：人类员工与 AI 员工统一使用账号凭证登录（用户名/密码，首登强改密等既有流程），不单设机器令牌登录分支；公钥/私钥或机器令牌作为后续 additive 选项。
 - **员工管理**（原账户管理）：内部人类员工 + AI 员工，统一列表筛选，支持角色/状态/重置/禁用；二级导航纳入「能力分配」（原能力管理）、「邮箱管理」、「邀请注册」。
 - **客户管理**：外部客户列表/详情；企业管理（组织列表/详情/成员/角色/席位/组织授权/组织邀请）；散户与企业客户统一视图；支持「线索转客户」（只新增关系，不改 contact-hub 收件箱）；外部注册策略。
@@ -49,7 +49,7 @@ Hive 目前只有一套账号模型，直接把「企业内部员工」与「外
 - `oidc-provider`: issuer 改为 accounts 域、client realm_scope 与会话边界；`chat-web` 客户端随 accounts issuer 迁移。
 - `oidc-admin-ui`: 管理端 OIDC 应用页展示/编辑 `realm_scope`，账户中心「已授权应用」归属 accounts 用户端。
 - `hive-env`: 管理员凭据同步满足 realm/actor_kind/role 约束，`pnpm hive:login` 登录 URL 指向 accounts 域。
-- `email-identity`: 取消邮箱密码跟随 Hive 密码，改为独立 app password；统一登录删除 loginType/kind 分支；外部账号无邮箱身份，外部找回走管理员重置。
+- `email-identity`: 取消邮箱密码跟随 FDE2E 密码，改为独立 app password；统一登录删除 loginType/kind 分支；外部账号无邮箱身份，外部找回走管理员重置。
 - `mail-service`: 工作邮箱仅内部员工与 AI 员工账号；reconciler 不再为外部客户建邮箱；AI 员工邮箱改为账号型。
 - `chat-app`: Chat 接入外部客户，移除硬编码的 hive 改密路径提示，改为 accounts 域统一登录/改密。
 - `token-api`: 企业成员映射到组织成员，guest 授权码与应用授权的关系。
