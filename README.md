@@ -176,7 +176,8 @@ pnpm dev:tunnel-worker                               # http://127.0.0.1:15470
   AAD 绑定 `aliyun-ram/<id>/access-key-id|secret`，只写不读、只回掩码）、status 与
   `last_checked_at`/`last_check_ok`，不携带任何服务参数（region/endpoint 移除，Alpha 零兼容）。
   连通性测试用阿里云通用 STS `GetCallerIdentity`（`https://sts.aliyuncs.com/`，Version `2015-04-01`，
-  无 RegionId），返回 `provider:"aliyun-sts"`，失败 502 `E_ALIYUN_PROVIDER` 固定文案。管理面
+  无 RegionId），返回 `provider:"aliyun-sts"`，失败 502 `E_ALIYUN_PROVIDER` 固定文案（本地联调可用
+  `ALIYUN_STS_ENDPOINT` 指向伪 STS，仅 `HIVE_ENV=development` 允许，生产启动拒绝）。管理面
   `/api/aliyun-ram/accounts`（admin-only，list/get/create/update/delete/test）响应含
   `usedBy:[{service,resource,count}]` 与 `usageCount`，聚合短信/域名等服务绑定；仍被任一服务绑定即
   409 删除保护；放行停用但绑定通道调用 409。短信侧选项 `GET /api/sms/ram-accounts` 供分组 manager /

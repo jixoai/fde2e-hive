@@ -73,6 +73,11 @@ type Config struct {
 
 	// Magpie holds the Token API usage-query upstream (MAGPIE_* env).
 	Magpie Magpie
+
+	// AliyunSTSEndpoint overrides the STS endpoint used for RAM account
+	// credential validation. Only HIVE_ENV=development may set it (local
+	// stubs); production always uses the public STS endpoint.
+	AliyunSTSEndpoint string
 }
 
 // Magpie is the Magpie web API configuration for Token API usage queries.
@@ -369,6 +374,7 @@ func LoadFrom(lookup func(key string) (string, bool)) (*Config, error) {
 			WebURL: r.str("MAGPIE_WEB_URL", "https://magpie.aiweb.xin"),
 			WebKey: r.str("MAGPIE_WEB_KEY", ""),
 		},
+		AliyunSTSEndpoint: r.str("ALIYUN_STS_ENDPOINT", ""),
 	}
 
 	if cfg.DatabaseURL != "" && !isPostgresURL(cfg.DatabaseURL) {
@@ -416,6 +422,9 @@ func (c *Config) ValidateForServe() error {
 	}
 	if c.OIDC.TokenKey != "" && len(c.OIDC.TokenKey) < MinimumSecretLength {
 		errs = append(errs, fmt.Errorf("OIDC_TOKEN_KEY must be at least %d characters", MinimumSecretLength))
+	}
+	if c.AliyunSTSEndpoint != "" && c.Env != "development" {
+		errs = append(errs, errors.New("ALIYUN_STS_ENDPOINT is only allowed when HIVE_ENV=development"))
 	}
 	for _, originErr := range validateWebAuthNOrigins(c.WebAuthN, c.Env) {
 		errs = append(errs, originErr)

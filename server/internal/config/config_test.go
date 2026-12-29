@@ -376,6 +376,34 @@ func TestValidateForServeOIDC(t *testing.T) {
 	}
 }
 
+// TestValidateForServeAliyunSTSEndpoint pins the ALIYUN_STS_ENDPOINT gate:
+// the local stub override is accepted in development only; production must
+// always use the public STS endpoint.
+func TestValidateForServeAliyunSTSEndpoint(t *testing.T) {
+	env := minimalEnv()
+	env["HIVE_ENV"] = "production"
+	env["OIDC_SIGNING_KEY"] = "-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----"
+	env["ALIYUN_STS_ENDPOINT"] = "http://127.0.0.1:15499"
+	cfg := mustLoad(t, env)
+	if cfg.AliyunSTSEndpoint != "http://127.0.0.1:15499" {
+		t.Fatalf("AliyunSTSEndpoint = %q, want stub override", cfg.AliyunSTSEndpoint)
+	}
+	if err := cfg.ValidateForServe(); err == nil || !strings.Contains(err.Error(), "ALIYUN_STS_ENDPOINT") {
+		t.Fatalf("ValidateForServe() error = %v, want ALIYUN_STS_ENDPOINT error", err)
+	}
+
+	devEnv := minimalEnv()
+	devEnv["HIVE_ENV"] = "development"
+	devEnv["ALIYUN_STS_ENDPOINT"] = "http://127.0.0.1:15499"
+	dev := mustLoad(t, devEnv)
+	if dev.Env != "development" || dev.AliyunSTSEndpoint != "http://127.0.0.1:15499" {
+		t.Fatalf("development AliyunSTSEndpoint = %q", dev.AliyunSTSEndpoint)
+	}
+	if err := dev.ValidateForServe(); err != nil {
+		t.Fatalf("development ValidateForServe() error = %v", err)
+	}
+}
+
 // TestLoadWebAuthNConfig pins the Passkey RP defaults and the disable switch.
 // Passkeys are enabled by default and derive from OIDC_ISSUER, so an operator
 // can only turn them off explicitly through WEBAUTHN_ENABLED=false.
