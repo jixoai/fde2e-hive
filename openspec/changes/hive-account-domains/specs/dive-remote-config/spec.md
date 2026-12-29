@@ -6,9 +6,10 @@
 
 Hive SHALL 为已登录账号提供配置档 CRUD 与「另存为设备私有副本」；配置档分
 `shared`（账号共享）与 `device`（绑定单设备）两种 scope。Dive 作为产品应用 SHALL 受应用目录
-发布状态与账号 realm 约束：仅 realm 允许（应用可见矩阵范围内）且应用处于可用状态
-（`public_on` 或 `beta` 名单内主体/组织）的账号会话与设备凭据可创建/读取/更新/同步配置档；
-应用停止服务（`public_off`）或账号 realm 不匹配时 MUST 拒绝并提供可读错误，同时写审计。
+发布状态与账号 realm 约束：按 app-catalog 状态×realm 矩阵，应用处于可用状态（`internal_only`
+对 internal、`beta` 对名单内主体/组织、`public_on` 对具授权账号）且账号 realm 允许时，会话与
+设备凭据方可创建/读取/更新/同步配置档；不可用或 `public_off` 对 external 时 MUST 拒绝并提供
+可读错误，同时写审计。internal 员工在 `public_off` 下仍可按能力使用/管理。
 
 #### Scenario: 共享保存同步多设备
 - GIVEN 设备 A 与 B 使用同一 shared 配置档
@@ -38,9 +39,9 @@ Hive SHALL 为已登录账号提供配置档 CRUD 与「另存为设备私有副
 Dive 远程配置 SHALL 归为产品应用并纳入应用目录发布状态模型：需要 Token 或设备凭据访问，
 Token scope 仍为 `dive:read` / `dive:write`（不新增 scope），设备 secret 隔离规则
 （`X-Dive-Device-Secret` 恒定时间比对、404 不泄露存在性、浏览器 owner 会话全权）保持不变。
-应用置为 `public_off`（停止服务）时 MUST 拒绝新设备注册与新同步请求并返回可读停止服务错误，
-既有设备 SHALL 按文档化策略（立即失效或拒绝续连并保留数据）处理并写审计，恢复 `public_on`
-后既有设备可重新同步。
+应用置为 `public_off`（停止对用户开放）时 MUST 拒绝 external 新设备注册、同步与配置档读写并
+返回可读停止服务错误（403），不删除既有数据，写审计（含受影响 external 账号/设备计数）；
+恢复 `public_on` 后既有 external 设备可重新同步。internal 员工仍可按能力管理与使用。
 
 #### Scenario: 停止服务拒绝新设备注册与同步
 

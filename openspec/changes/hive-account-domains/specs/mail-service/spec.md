@@ -101,8 +101,7 @@ app password，MUST NOT 跟随或同步 Hive 密码；明文 MUST NOT 出现在�
 #### Scenario: 列表筛选
 
 - **WHEN** 管理员按 `status=suspended&ownerType=account` 查询
-- **THEN** 只返回匹配的邮箱，分页信息正确；空结果返回空数组而非 404；遗留 `agent` 筛选值
-  按迁移映射或拒绝处理，不返回游离 agent 邮箱
+- **THEN** 只返回匹配的邮箱，分页信息正确；空结果返回空数组而非 404；`ownerType=agent` 创建/筛选返回 400（字段已收敛，不再接受 agent 类型）
 
 #### Scenario: 健康检查
 
@@ -150,6 +149,11 @@ external 客户账号 MUST NOT 被自动开通工作邮箱，外部客户 MUST N
 
 - **WHEN** external 客户账号注册或变为活跃
 - **THEN** reconciler 不为该账号创建 mailbox；外部客户不获得工作邮箱
+
+#### Scenario: 迁移清理转 external 账号的邮箱与邮箱身份
+
+- **WHEN** 迁移把原 personal(sub/user) 账号重映射为 `realm='external'`
+- **THEN** 停用/删除其 mailbox、撤销 active `account_emails`、写迁移审计；迁移后断言不存在 realm='external' 且持 active mailbox/account_emails 的账号
 
 ### Requirement: AI 员工邮箱身份
 

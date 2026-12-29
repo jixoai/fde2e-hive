@@ -77,10 +77,18 @@ Token API 成员 SHALL 映射到外部 realm 的组织成员：非 admin 创建�
 
 ### Requirement: TokenAPI 停止服务时的凭证处置
 
-TokenAPI 应用置为 `public_off` 时 MUST 拒绝新的成员登录与设备 WS 握手；既有成员设备令牌 SHALL
-按文档化策略（立即吊销或短窗拒绝续连）处理并写审计，恢复上线后既有设备可重新登录。
+TokenAPI 应用置为 `public_off`（对外部停止服务）时 MUST：立即吊销全部 external 成员设备令牌、
+断开在线 external 成员 WS（4001）、拒绝 external 成员登录与设备 WS 握手、拒绝 external 访问
+guest 授权码/模板/REST/usage 接口（403 可读停止服务错误），并写审计（含受影响设备/令牌计数）；
+internal 员工在 `public_off` 下仍可按能力管理/迭代（app-catalog 矩阵）。恢复 `public_on` 后既有
+设备可重新登录；既有令牌不自动复活。
 
 #### Scenario: 停止服务后设备重连被拒
 
-- **WHEN** TokenAPI 停止服务后既有成员设备尝试握手或续连
-- **THEN** 被可读错误拒绝，不继续下发配置；管理员可查询受影响设备与审计
+- **WHEN** TokenAPI 停止服务后既有 external 成员设备尝试握手或续连，或客户端访问 guest 授权码/模板/usage 接口
+- **THEN** 被可读停止服务错误拒绝，不继续下发配置；在线 external member WS 以 4001 断开；管理员可查询受影响设备与审计
+
+#### Scenario: 停止服务不影响内部管理与迭代
+
+- **WHEN** TokenAPI 为 public_off 且 internal admin 访问管理接口
+- **THEN** 管理面仍可查看与配置；external 全部被拒
