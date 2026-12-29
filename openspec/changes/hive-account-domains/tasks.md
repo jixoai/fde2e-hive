@@ -9,7 +9,7 @@
 
 ## 1. 账号主体与 realm（迁移优先）
 
-- [ ] 1.1 迁移 `accounts`：新增 `realm`（存量默认 internal 回填）、`actor_kind`（human/agent）；删除旧 `kind` 与 `parent_id`（先迁移父子关系见 1.5）；新增可空 `contact_name`/`contact_email`/`contact_phone`；增加 `role=admin` 仅 internal human 的约束/触发器；提供可回滚 Down。
+- [ ] 1.1 迁移 `accounts`（迁移编号与在飞的 Hive SMS `0034/0035` 协调，排在已合并最大编号之后）：新增 `realm`（存量默认 internal 回填）、`actor_kind`（human/agent）；删除旧 `kind` 与 `parent_id`（先迁移父子关系见 1.5）；新增可空 `contact_name`/`contact_email`/`contact_phone`；增加 `role=admin` 仅 internal human 的约束/触发器；提供可回滚 Down。
 - [ ] 1.2 注册/登录/会话与 `/api/auth/me` 返回 realm、actor_kind 人话标签与组织继承能力；内部/外部分别注册策略；external 注册落 realm=external 并按客户模板授能；`invite_registrations` 增加 `realm`、`template_id`、`org_id` 并回填存量（默认 internal）。
 - [ ] 1.3 服务端 realm/能力强制：hive 管理端会话仅 internal admin；external/非 admin 越界返回 403 并写 failed 审计；按 design §9 清单为 tunnels/webrtc/tokens/audit/mail/内部集成服务/管理面补齐 `requireCapability`/realm gate，并加负例测试。
 - [ ] 1.4 `capability_definitions` 增加可授予范围列（internal/external/both）并回填既有全部 slug；补齐 Chat/TokenAPI/Dive/Contact 等应用能力 slug 与种子模板 slug 清单；存量 `capability_grants` 按范围审计并裁剪运行时视图。
@@ -19,7 +19,7 @@
 ## 2. 统一登录中心、双入口与前端 IA
 
 - [ ] 2.1 按 Host 分流三个角色：`accounts.fde2e.com`（统一登录中心+用户端+自助资源面+OIDC issuer）、`hive.fde2e.com`（内部管理端，仅 internal admin）；hive 通过 accounts 登录换取 host-only 会话；不接受密码直输/external/非 admin；host-only cookie 隔离；nginx 增加 accounts 站点、`/.well-known/*` 与 `/oauth/*` 直达 API、证书配置。
-- [ ] 2.2 管理端导航分组：员工管理（员工列表/能力分配/邮箱管理/邀请注册）、客户管理、企业管理（组织/成员/角色/席位/组织授权/组织邀请）、应用（含产品应用与集成服务分类）、权限模板、系统；用户端导航（我的账号/已授权应用/原自助资源面）。
+- [ ] 2.2 管理端导航分组（canonical：员工 `/users`、客户 `/customers`、企业管理 `/orgs`、应用目录 `/apps`、权限模板 `/permission-templates`、邮箱 `/mailboxes`、邀请注册 `/invite-registrations`、OIDC 应用 `/oauth-clients`、系统 `/tokens`/`/audit`/`/settings`）：员工管理（员工列表/能力分配/邮箱管理/邀请注册）、客户管理、企业管理（组织/成员/角色/席位/组织授权/组织邀请）、应用（含产品应用与集成服务分类）、权限模板、系统；用户端导航（我的账号/已授权应用/原自助资源面）。
 - [ ] 2.3 旧路径收敛/308 与页面五态；停止服务/未开放状态页；移动端与亮暗主题。
 
 ## 3. 员工管理、客户管理与企业管理
