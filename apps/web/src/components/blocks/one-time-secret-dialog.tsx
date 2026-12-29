@@ -118,6 +118,7 @@ export function OneTimeSecretDialog({
                         size="xs"
                         variant="ghost"
                         showLabel
+                        className="max-md:min-h-11 pointer-coarse:min-h-11"
                       />
                     </div>
                     <Textarea
@@ -158,6 +159,7 @@ export function OneTimeSecretDialog({
                         size="xs"
                         variant="ghost"
                         showLabel
+                        className="max-md:min-h-11 pointer-coarse:min-h-11"
                       />
                     </InputGroupAddon>
                   </InputGroup>
@@ -170,7 +172,9 @@ export function OneTimeSecretDialog({
         {children ? <div className="flex flex-col gap-3">{children}</div> : null}
 
         <DialogFooter>
-          <Button onClick={() => onOpenChange(false)}>{confirmLabel}</Button>
+          <Button className="max-md:min-h-11 pointer-coarse:min-h-11" onClick={() => onOpenChange(false)}>
+            {confirmLabel}
+          </Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

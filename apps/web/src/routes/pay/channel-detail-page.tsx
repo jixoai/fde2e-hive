@@ -127,8 +127,8 @@ function ChannelDetailView({ id }: { id: string }) {
   if (isPayForbidden(query.error)) {
     return (
       <div className="flex flex-col gap-4" data-app="pay" data-screen="channel-detail">
-        <PageHeader eyebrow="业务 · 收款 · 渠道" title="渠道详情" description="渠道只对归属账号与管理员可见。" />
-        <PayForbidden description="当前账号不是该渠道的归属账号，也没有全局收款权限。" />
+        <PageHeader eyebrow="业务 · 收款 · 渠道" title="渠道详情" description="渠道对归属账号、被分配应用的成员与管理员可见；修改仅归属账号可操作。" />
+        <PayForbidden description="渠道对归属账号、被分配应用的成员与管理员可见。" />
       </div>
     );
   }

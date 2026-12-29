@@ -260,6 +260,18 @@ describe("对账中心 /pay/reconciliation", () => {
   });
 });
 
+describe("订单详情角色边界（C 轴 P1-D6）", () => {
+  it("全局 pay:operate 但应用角色为 read：关闭订单禁用", async () => {
+    mountPayApi({
+      capabilities: ["pay:read", "pay:operate"],
+      fixtures: { apps: [{ ...PAY_APP, myRole: "read" }] },
+    });
+    renderPay(`/pay/orders/${PAY_ORDER.id}`);
+    expect((await screen.findAllByText("XM-2026-0001")).length).toBeGreaterThan(0);
+    expect(screen.getByRole("button", { name: /关闭订单/ })).toBeDisabled();
+  });
+});
+
 describe("订单详情分配角色门（P0 回归）", () => {
   it("被分配 operate 角色且无全局 pay:operate：可关闭订单", async () => {
     const api = mountPayApi({

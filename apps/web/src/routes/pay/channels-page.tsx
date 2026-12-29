@@ -55,9 +55,11 @@ import type { PayChannel, PayChannelCreateInput, PayChannelKind } from "@/lib/pa
 import { useCreatePayChannel, usePayChannels } from "@/routes/pay/pay-hooks";
 import {
   PAY_TABLE_SECONDARY,
+  PAY_TABLE_TERTIARY,
   PAY_TABLE_TH,
   PAY_TABLE_WRAP,
   PAY_TOUCH_BUTTON,
+  PAY_TOUCH_LINK,
   PayForbidden,
   PayPanelError,
   PayStatusBadge,
@@ -400,7 +402,7 @@ export function ChannelsPage() {
     <PageHeader
       eyebrow="业务 · 收款"
       title="收款渠道"
-      description="支付宝个人收款码渠道；渠道只对归属账号与管理员可见。"
+      description="支付宝个人收款码渠道；渠道对归属账号、被分配应用的成员与管理员可见。"
       actions={
         <>
           <Button variant="outline" className={PAY_TOUCH_BUTTON} onClick={() => void channelsQuery.refetch()}>
@@ -417,7 +419,7 @@ export function ChannelsPage() {
     return (
       <div className="flex flex-col gap-4" data-app="pay" data-screen="channels">
         <PageHeader eyebrow="业务 · 收款" title="收款渠道" description="支付宝个人收款码渠道：配置查账凭据、收款码内容与查账节奏。" />
-        <PayForbidden description="查看收款渠道需要「查看收款」能力，且渠道仅对归属账号与管理员可见。" />
+        <PayForbidden description="查看收款渠道需要「查看收款」能力；渠道对归属账号、被分配应用的成员与管理员可见。" />
       </div>
     );
   }
@@ -455,7 +457,7 @@ export function ChannelsPage() {
                     <TableHead scope="col" className={PAY_TABLE_SECONDARY}>归属账号</TableHead>
                     <TableHead scope="col">状态</TableHead>
                     <TableHead scope="col">最近扫描</TableHead>
-                    <TableHead scope="col" className={PAY_TABLE_SECONDARY}>创建时间</TableHead>
+                    <TableHead scope="col" className={PAY_TABLE_TERTIARY}>创建时间</TableHead>
                     <TableHead scope="col" className="text-right">操作</TableHead>
                   </TableRow>
                 </TableHeader>
@@ -463,7 +465,7 @@ export function ChannelsPage() {
                   <TableSkeletonRows
                     rows={3}
                     columns={7}
-                    columnClassName={(index) => (index === 2 || index === 5 ? PAY_TABLE_SECONDARY : undefined)}
+                    columnClassName={(index) => (index === 2 ? PAY_TABLE_SECONDARY : index === 5 ? PAY_TABLE_TERTIARY : undefined)}
                   />
                 </TableBody>
               </Table>
@@ -485,8 +487,8 @@ export function ChannelsPage() {
                 <Item key={channel.id} variant="outline" role="listitem">
                   <ItemContent className="min-w-0">
                     <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-                      <ItemTitle className="min-w-0 truncate">
-                        <Link to={`/pay/channels/${channel.id}`} className="hover:underline">
+                      <ItemTitle className="min-w-0 max-w-full truncate">
+                        <Link to={`/pay/channels/${channel.id}`} className={`block min-w-0 truncate hover:underline ${PAY_TOUCH_LINK}`}>
                           {channel.label}
                         </Link>
                       </ItemTitle>
@@ -505,7 +507,7 @@ export function ChannelsPage() {
                     ) : null}
                   </ItemContent>
                   <ItemActions>
-                    <Button variant="outline" size="sm" render={<Link to={`/pay/channels/${channel.id}`} />} nativeButton={false}>
+                    <Button variant="outline" size="sm" className={PAY_TOUCH_BUTTON} render={<Link to={`/pay/channels/${channel.id}`} />} nativeButton={false}>
                       详情
                     </Button>
                   </ItemActions>
@@ -515,7 +517,7 @@ export function ChannelsPage() {
           </MobileCardList>
         ) : (
           <div className={PAY_TABLE_WRAP}>
-            <Table className="xl:min-w-4xl">
+            <Table className="min-w-0">
               <TableCaption className="sr-only">收款渠道列表</TableCaption>
               <TableHeader className={PAY_TABLE_TH}>
                 <TableRow>
@@ -524,7 +526,7 @@ export function ChannelsPage() {
                   <TableHead scope="col" className={PAY_TABLE_SECONDARY}>归属账号</TableHead>
                   <TableHead scope="col">状态</TableHead>
                   <TableHead scope="col">最近扫描</TableHead>
-                  <TableHead scope="col" className={PAY_TABLE_SECONDARY}>创建时间</TableHead>
+                  <TableHead scope="col" className={PAY_TABLE_TERTIARY}>创建时间</TableHead>
                   <TableHead scope="col" className="text-right">操作</TableHead>
                 </TableRow>
               </TableHeader>
@@ -534,13 +536,13 @@ export function ChannelsPage() {
                   return (
                     <TableRow key={channel.id} className="group">
                       <TableCell className="font-medium max-w-56">
-                        <Link to={`/pay/channels/${channel.id}`} className="block truncate hover:underline" title={channel.label}>
+                        <Link to={`/pay/channels/${channel.id}`} className="block max-w-48 truncate hover:underline" title={channel.label}>
                           {channel.label}
                         </Link>
                       </TableCell>
                       <TableCell>{PAY_CHANNEL_KIND[channel.kind as PayChannelKind]?.label ?? channel.kind}</TableCell>
                       <TableCell className={PAY_TABLE_SECONDARY}>
-                        <span className="font-mono text-xs text-muted-foreground">{channel.ownerAccountId}</span>
+                        <span className="block max-w-20 truncate font-mono text-xs text-muted-foreground" title={channel.ownerAccountId}>{channel.ownerAccountId}</span>
                       </TableCell>
                       <TableCell>
                         <PayStatusBadge meta={PAY_CHANNEL_STATUS[channel.status as keyof typeof PAY_CHANNEL_STATUS] ?? { tone: "neutral", label: channel.status }} raw={channel.status} />
@@ -549,15 +551,15 @@ export function ChannelsPage() {
                         <div className="flex flex-col gap-0.5">
                           <StatusBadge tone={health.tone} label={health.label} />
                           {channel.lastScanError ? (
-                            <span className="max-w-56 truncate text-xs text-muted-foreground" title={channel.lastScanError}>
+                            <span className="block max-w-32 truncate text-xs text-muted-foreground" title={channel.lastScanError}>
                               {channel.lastScanError}
                             </span>
                           ) : (
-                            <span className="text-xs text-muted-foreground">{formatDateTime(channel.lastScanAt)}</span>
+                            <span className="block max-w-32 truncate text-xs text-muted-foreground">{formatDateTime(channel.lastScanAt)}</span>
                           )}
                         </div>
                       </TableCell>
-                      <TableCell className={`${PAY_TABLE_SECONDARY} tabular-nums text-muted-foreground`}>
+                      <TableCell className={`${PAY_TABLE_TERTIARY} tabular-nums text-muted-foreground`}>
                         {formatDateTime(channel.createdAt)}
                       </TableCell>
                       <TableCell className="text-right">

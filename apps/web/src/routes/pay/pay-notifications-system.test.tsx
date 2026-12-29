@@ -90,6 +90,19 @@ describe("通知投递 /pay/notifications", () => {
     expect(screen.getAllByRole("button", { name: /补发/ })[0]).toBeDisabled();
   });
 
+  it("全局 pay:operate 但应用角色为 read：重试/补发禁用（服务端仍要求应用角色）", async () => {
+    mountPayApi({
+      capabilities: ["pay:read", "pay:operate"],
+      fixtures: {
+        apps: [{ ...PAY_APP, myRole: "read" }],
+      },
+    });
+    renderPay("/pay/notifications");
+    await screen.findAllByText("投递 #1");
+    expect(screen.getAllByRole("button", { name: /重试/ })[0]).toBeDisabled();
+    expect(screen.getAllByRole("button", { name: /补发/ })[0]).toBeDisabled();
+  });
+
   it("被分配 operate 角色且无全局 pay:operate：重试/补发可用", async () => {
     const api = mountPayApi({
       capabilities: ["pay.app:app_AbCdEfGhIjKlMnOpQrStUv:operate"],

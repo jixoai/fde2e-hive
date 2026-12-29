@@ -768,6 +768,17 @@ func TestPayAdminNonOwnerMyRoleAndDuplicateValidation(t *testing.T) {
 	if res := assignedEnv.do(t, http.MethodPost, "/api/pay/channels/"+chID+"/check", "", nil); res.status != http.StatusForbidden {
 		t.Fatalf("assigned manage check channel status = %d, want 403 (channel write needs global pay:operate)", res.status)
 	}
+	// Assigned manage must also be able to open the owner channel detail (list -> 详情).
+	if res := assignedEnv.do(t, http.MethodGet, "/api/pay/channels/"+chID, "", nil); res.status != http.StatusOK {
+		t.Fatalf("assigned manage channel detail status = %d, want 200 (body %s)", res.status, res.body)
+	}
+	// Summary counts the channel visible through the assignment.
+	assignedStatus := assertStatus(t, assignedEnv.do(t, http.MethodGet, "/api/pay/system/status", "", nil), http.StatusOK)
+	if summary, ok := assignedStatus["summary"].(map[string]any); ok {
+		if n, _ := summary["channels"].(float64); n < 1 {
+			t.Fatalf("assigned manage summary channels = %v, want >= 1 (body %s)", summary["channels"], assignedStatus)
+		}
+	}
 
 	// Non-admin with pay:admin sees myRole=manage on the owner's app.
 	adminCapID, adminCapName := paySeedAccount(t, pool, "pmya", false)

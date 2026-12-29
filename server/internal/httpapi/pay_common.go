@@ -357,9 +357,36 @@ func (a *api) requirePayChannelRole(ctx context.Context, acc payAccess, channelI
 	if ch.OwnerAccountID == acc.snap.AccountID {
 		return ch, nil
 	}
-	// A channel can be accessible to an assigned app's operate/manage? Design
-	// keeps channels owner-scoped; only the owner (or admin) manages a channel.
+	// Read-only access is also granted to accounts with an operate/manage role
+	// on an app owned by the channel's owner: the channel list already exposes
+	// those owner channels for binding, so the detail page must resolve too.
+	// Mutations remain owner-only (global pay:operate + owner).
+	if payAppRoleRank[requiredRole] <= payAppRoleRank[pay.RoleRead] && a.payAssignedToOwner(ctx, acc, ch.OwnerAccountID) {
+		return ch, nil
+	}
 	return pay.Channel{}, payNotFound("渠道")
+}
+
+// payAssignedToOwner reports whether the caller holds an operate+ assignment
+// on any app owned by ownerAccountID.
+func (a *api) payAssignedToOwner(ctx context.Context, acc payAccess, ownerAccountID string) bool {
+	if a.pay == nil || acc.admin || acc.hasGlobal(capPayAdmin) {
+		return false
+	}
+	assignments, aerr := a.payAssignmentsFor(ctx, acc.snap.AccountID)
+	if aerr != nil {
+		return false
+	}
+	for _, item := range assignments {
+		if payAppRoleRank[item.Role] < payAppRoleRank[pay.RoleOperate] {
+			continue
+		}
+		app, err := a.pay.GetApp(ctx, item.AppID)
+		if err == nil && app.OwnerAccountID == ownerAccountID {
+			return true
+		}
+	}
+	return false
 }
 
 // payConfigured reports whether the PAY control-plane surface is configured.

@@ -46,9 +46,11 @@ import type { PayApp, PayAppCreated, PayAppCreateInput } from "@/lib/pay-api";
 import { useCreatePayApp, usePayApps } from "@/routes/pay/pay-hooks";
 import {
   PAY_TABLE_SECONDARY,
+  PAY_TABLE_TERTIARY,
   PAY_TABLE_TH,
   PAY_TABLE_WRAP,
   PAY_TOUCH_BUTTON,
+  PAY_TOUCH_LINK,
   PAY_TOUCH_ICON,
   PayForbidden,
   PayPanelError,
@@ -213,8 +215,8 @@ function CreatedSecretsDialog({
         created
           ? [
               { label: "appid", value: created.app.appid },
-              { label: "API 密钥（appsecret）", value: created.apiSecret },
-              { label: "通知签名密钥 key_id", value: created.webhookKeyId },
+              { label: "API 密钥", value: created.apiSecret },
+              { label: "通知签名密钥标识", value: created.webhookKeyId },
               { label: "通知签名密钥", value: created.webhookSecret },
             ]
           : []
@@ -296,7 +298,7 @@ export function AppsPage() {
                     <TableHead scope="col" className={PAY_TABLE_SECONDARY}>归属账号</TableHead>
                     <TableHead scope="col">我的角色</TableHead>
                     <TableHead scope="col">状态</TableHead>
-                    <TableHead scope="col" className={PAY_TABLE_SECONDARY}>创建时间</TableHead>
+                    <TableHead scope="col" className={PAY_TABLE_TERTIARY}>创建时间</TableHead>
                     <TableHead scope="col" className="text-right">操作</TableHead>
                   </TableRow>
                 </TableHeader>
@@ -304,7 +306,7 @@ export function AppsPage() {
                   <TableSkeletonRows
                     rows={3}
                     columns={7}
-                    columnClassName={(index) => (index === 2 || index === 5 ? PAY_TABLE_SECONDARY : undefined)}
+                    columnClassName={(index) => (index === 2 ? PAY_TABLE_SECONDARY : index === 5 ? PAY_TABLE_TERTIARY : undefined)}
                   />
                 </TableBody>
               </Table>
@@ -325,7 +327,7 @@ export function AppsPage() {
                 <ItemContent className="min-w-0">
                   <div className="flex min-w-0 flex-wrap items-center gap-1.5">
                     <ItemTitle className="min-w-0 max-w-full truncate">
-                      <Link to={`/pay/apps/${app.id}`} className="block min-w-0 truncate hover:underline">
+                      <Link to={`/pay/apps/${app.id}`} className={`block min-w-0 truncate hover:underline ${PAY_TOUCH_LINK}`}>
                         {app.name}
                       </Link>
                     </ItemTitle>
@@ -353,7 +355,7 @@ export function AppsPage() {
           </MobileCardList>
         ) : (
           <div className={PAY_TABLE_WRAP}>
-            <Table className="xl:min-w-4xl">
+            <Table className="min-w-0">
               <TableCaption className="sr-only">收款应用列表</TableCaption>
               <TableHeader className={PAY_TABLE_TH}>
                 <TableRow>
@@ -362,7 +364,7 @@ export function AppsPage() {
                   <TableHead scope="col" className={PAY_TABLE_SECONDARY}>归属账号</TableHead>
                   <TableHead scope="col">我的角色</TableHead>
                   <TableHead scope="col">状态</TableHead>
-                  <TableHead scope="col" className={PAY_TABLE_SECONDARY}>创建时间</TableHead>
+                  <TableHead scope="col" className={PAY_TABLE_TERTIARY}>创建时间</TableHead>
                   <TableHead scope="col" className="text-right">操作</TableHead>
                 </TableRow>
               </TableHeader>
@@ -375,19 +377,19 @@ export function AppsPage() {
                       </Link>
                     </TableCell>
                     <TableCell>
-                      <span className="inline-flex items-center gap-1">
-                        <span className="font-mono text-xs">{app.appid}</span>
+                      <span className="inline-flex max-w-40 items-center gap-1">
+                        <span className="min-w-0 truncate font-mono text-xs" title={app.appid}>{app.appid}</span>
                         <CopyButton value={app.appid} label="复制 appid" size="icon-sm" className={PAY_TOUCH_ICON} />
                       </span>
                     </TableCell>
                     <TableCell className={PAY_TABLE_SECONDARY}>
-                      <span className="font-mono text-xs text-muted-foreground">{app.ownerAccountId}</span>
+                      <span className="block max-w-20 truncate font-mono text-xs text-muted-foreground" title={app.ownerAccountId}>{app.ownerAccountId}</span>
                     </TableCell>
                     <TableCell>{roleLabel(app.myRole)}</TableCell>
                     <TableCell>
                       <PayStatusBadge meta={PAY_APP_STATUS[app.status as keyof typeof PAY_APP_STATUS] ?? { tone: "neutral", label: app.status }} raw={app.status} />
                     </TableCell>
-                    <TableCell className={`${PAY_TABLE_SECONDARY} tabular-nums text-muted-foreground`}>
+                    <TableCell className={`${PAY_TABLE_TERTIARY} tabular-nums text-muted-foreground`}>
                       {formatDateTime(app.createdAt)}
                     </TableCell>
                     <TableCell className="text-right">

@@ -134,7 +134,8 @@ type Config struct {
 
 // Server owns the net/http server and its handler graph.
 type Server struct {
-	srv *http.Server
+	srv       *http.Server
+	payEvents *payEventHub
 }
 
 // api bundles the dependencies shared by the huma handlers.
@@ -244,16 +245,27 @@ type api struct {
 // New builds the HTTP server. A nil pool is only acceptable for OpenAPI
 // generation (handlers are never invoked); tests and serve always pass one.
 func New(cfg Config, pool *pgxpool.Pool, logger *slog.Logger) *Server {
-	return &Server{srv: &http.Server{
-		Addr:              cfg.Addr,
-		Handler:           NewHandler(cfg, pool, logger),
-		ReadHeaderTimeout: cfg.ReadHeaderTimeout,
-	}}
+	handler, payEvents := newHandler(cfg, pool, logger)
+	return &Server{
+		srv: &http.Server{
+			Addr:              cfg.Addr,
+			Handler:           handler,
+			ReadHeaderTimeout: cfg.ReadHeaderTimeout,
+		},
+		payEvents: payEvents,
+	}
 }
 
 // NewHandler builds the router graph. It is exported for httptest-based
 // integration tests.
 func NewHandler(cfg Config, pool *pgxpool.Pool, logger *slog.Logger) http.Handler {
+	handler, _ := newHandler(cfg, pool, logger)
+	return handler
+}
+
+// newHandler also returns the PAY event hub so Server.Shutdown can stop its
+// LISTEN connection and terminate open SSE streams.
+func newHandler(cfg Config, pool *pgxpool.Pool, logger *slog.Logger) (http.Handler, *payEventHub) {
 	if logger == nil {
 		logger = slog.Default()
 	}
@@ -421,7 +433,7 @@ func NewHandler(cfg Config, pool *pgxpool.Pool, logger *slog.Logger) http.Handle
 	// Error schema after every operation has contributed its error responses.
 	apierr.ApplyOpenAPIEnum(humaAPI.OpenAPI())
 
-	return router
+	return router, a.payEvents
 }
 
 func registerHealth(humaAPI huma.API, pool *pgxpool.Pool, logger *slog.Logger) {
@@ -518,5 +530,8 @@ func (s *Server) Start() error {
 
 // Shutdown gracefully stops the server.
 func (s *Server) Shutdown(ctx context.Context) error {
+	if s.payEvents != nil {
+		s.payEvents.shutdown()
+	}
 	return s.srv.Shutdown(ctx)
 }

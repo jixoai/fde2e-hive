@@ -68,6 +68,7 @@ import {
   useViewPaySecret,
 } from "@/routes/pay/pay-hooks";
 import {
+  PAY_TOUCH_LINK,
   PayCardsSkeleton,
   PayForbidden,
   PayPanelError,
@@ -112,7 +113,7 @@ function SecretRevealDialog({
   const fields = revealed
     ? [
         { label: "密钥类型", value: revealed.kind },
-        ...(revealed.keyId ? [{ label: "key_id", value: revealed.keyId }] : []),
+        ...(revealed.keyId ? [{ label: "密钥标识", value: revealed.keyId }] : []),
         { label: "明文", value: revealed.secret, multiline: revealed.secret.length > 80 },
         ...(revealed.fingerprint ? [{ label: "指纹", value: revealed.fingerprint }] : []),
       ]
@@ -127,7 +128,7 @@ function SecretRevealDialog({
       description={description}
       fields={fields}
       alertTitle={`${countdown} 秒后自动隐藏`}
-      note="明文仅在本次展示期间可见：关闭对话框、切换标签页或倒计时结束都会立即清除；服务器响应不允许缓存。"
+      note="明文仅在本次展示期间可见：关闭对话框、切换标签页或倒计时结束都会立即清除。"
     />
   );
 }
@@ -208,7 +209,7 @@ function SecretsCard({ app, canManage, canSecrets }: {
   const secretRows: Array<{ kind: PaySecretKind; label: string; mask: string; fingerprint: string; note: string }> = [
     {
       kind: "api",
-      label: "API 密钥（appsecret）",
+      label: "API 密钥",
       mask: app.apiSecretPrefix ? `${app.apiSecretPrefix}…` : "••••••••",
       fingerprint: app.apiSecretFingerprint,
       note: "应用对接网关签名用；轮换后旧值立即失效。",
@@ -216,7 +217,7 @@ function SecretsCard({ app, canManage, canSecrets }: {
     {
       kind: "webhook",
       label: "通知签名密钥",
-      mask: "pp_wh_…（按 key_id 轮换）",
+      mask: "pp_wh_…（按密钥标识轮换）",
       fingerprint: app.webhookKeyFingerprint,
       note: "回调签名用；轮换后旧 key 宽限 24 小时。",
     },
@@ -261,6 +262,7 @@ function SecretsCard({ app, canManage, canSecrets }: {
                 <Button
                   variant="outline"
                   size="sm"
+                  className={PAY_TOUCH_BUTTON}
                   disabled={view.isPending || !canSecrets}
                   onClick={() => reveal(row.kind, `${row.label} 明文`, "明文仅短时显示，关闭或 60 秒后清除。")}
                 >
@@ -271,6 +273,7 @@ function SecretsCard({ app, canManage, canSecrets }: {
                   <Button
                     variant="outline"
                     size="sm"
+                    className={PAY_TOUCH_BUTTON}
                     disabled={!canSecrets || !canManage}
                     onClick={() => setRotateTarget(row.kind)}
                   >
@@ -495,7 +498,7 @@ function BasicInfoCard({ app, canManage }: { app: PayApp; canManage: boolean }) 
   );
 }
 
-function ChannelsBindingCard({ app, canManage }: { app: PayApp; canManage: boolean }) {
+function ChannelsBindingCard({ app, canManage, canAdmin }: { app: PayApp; canManage: boolean; canAdmin: boolean }) {
   const bindingsQuery = usePayAppChannels(app.id);
   const channelsQuery = usePayChannels();
   const put = usePutPayAppChannels();
@@ -519,14 +522,21 @@ function ChannelsBindingCard({ app, canManage }: { app: PayApp; canManage: boole
   }, [bindingsQuery.data, dirty]);
 
   const channels = channelsQuery.data?.items ?? [];
+  // Backend rejects binding another account's channel: only the app owner's
+  // channels are selectable (admins may bind any).
+  const bindable = canAdmin ? channels : channels.filter((ch) => ch.ownerAccountId === app.ownerAccountId);
   const channelLabel = (id: string) => channels.find((ch) => ch.id === id)?.label ?? id;
   const editable = canManage;
 
   const addRow = () => {
     const used = new Set(rows.map((row) => row.channelId));
-    const candidate = channels.find((ch) => !used.has(ch.id));
+    const candidate = bindable.find((ch) => !used.has(ch.id));
     if (!candidate) {
-      toast.error("没有可绑定的渠道；请先在「收款渠道」创建渠道");
+      toast.error(
+        canAdmin
+          ? "没有可绑定的渠道；请先在「收款渠道」创建渠道"
+          : "没有可绑定的渠道；只有应用归属账号名下的渠道可绑定，请先在「收款渠道」创建渠道",
+      );
       return;
     }
     setRows((current) => [
@@ -598,14 +608,14 @@ function ChannelsBindingCard({ app, canManage }: { app: PayApp; canManage: boole
                     <Select
                       value={row.channelId ?? ""}
                       onValueChange={(next) => updateRow(index, { channelId: next ?? "" })}
-                      items={channels.map((ch) => ({ value: ch.id, label: ch.label }))}
+                      items={bindable.map((ch) => ({ value: ch.id, label: ch.label }))}
                     >
                       <SelectTrigger aria-label="绑定渠道" className={`w-64 max-w-full ${PAY_TOUCH_BUTTON}`}>
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
                         <SelectGroup>
-                          {channels.map((ch) => (
+                          {bindable.map((ch) => (
                             <SelectItem key={ch.id} value={ch.id}>{ch.label}</SelectItem>
                           ))}
                         </SelectGroup>
@@ -658,15 +668,16 @@ function ChannelsBindingCard({ app, canManage }: { app: PayApp; canManage: boole
                       onChange={(event) => updateRow(index, { weight: Number(event.target.value) || 0 })}
                     />
                   </Field>
-                  <div className="flex items-center gap-2 pb-1">
+                  <label className="flex min-h-8 cursor-pointer items-center gap-2 pb-1 max-md:min-h-11 pointer-coarse:min-h-11">
                     <Switch
+                      className="max-md:min-h-11 max-md:min-w-11 pointer-coarse:min-h-11 pointer-coarse:min-w-11"
                       checked={row.enabled !== false}
                       disabled={!editable}
                       onCheckedChange={(checked) => updateRow(index, { enabled: checked })}
                       aria-label="绑定启用"
                     />
                     <span className="text-sm">{row.enabled !== false ? "启用" : "停用"}</span>
-                  </div>
+                  </label>
                 </div>
               </li>
             ))}
@@ -803,7 +814,7 @@ function AssignmentsCard({ app, canManage }: { app: PayApp; canManage: boolean }
             {editable ? (
               <div className="flex flex-wrap items-end gap-2">
                 <Field className="min-w-48 flex-1">
-                  <FieldLabel htmlFor="pay-assign-account">账号 id（uuid）</FieldLabel>
+                  <FieldLabel htmlFor="pay-assign-account">账号标识（UUID）</FieldLabel>
                   <Input
                     id="pay-assign-account"
                     className={`font-mono ${PAY_TOUCH_BUTTON}`}
@@ -994,7 +1005,7 @@ function AppDetailView({ id }: { id: string }) {
   }
 
   const app = appQuery.data.app;
-  const canManage = roleAtLeast(app.myRole, "manage");
+  const canManage = can("pay:admin") || roleAtLeast(app.myRole, "manage");
 
   return (
     <div className="flex flex-col gap-4" data-app="pay" data-screen="app-detail">
@@ -1018,7 +1029,7 @@ function AppDetailView({ id }: { id: string }) {
 
       <BasicInfoCard app={app} canManage={canManage} />
       <SecretsCard app={app} canManage={canManage} canSecrets={canSecrets} />
-      <ChannelsBindingCard app={app} canManage={canManage} />
+      <ChannelsBindingCard app={app} canManage={canManage} canAdmin={can("pay:admin")} />
       <EpayCard app={app} canManage={canManage} />
       <AssignmentsCard app={app} canManage={canManage} />
 
@@ -1067,7 +1078,7 @@ function AppDetailView({ id }: { id: string }) {
 function SkeletonHeader() {
   return (
     <div className="flex flex-col gap-2">
-      <Link to="/pay/apps" className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:underline">
+      <Link to="/pay/apps" className={`inline-flex items-center gap-1 text-sm text-muted-foreground hover:underline ${PAY_TOUCH_LINK}`}>
         <ArrowLeftIcon className="size-3.5" />
         返回列表
       </Link>

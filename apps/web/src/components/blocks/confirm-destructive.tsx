@@ -97,7 +97,7 @@ export function ConfirmDestructive({
                 {confirmWord}
               </span>
               <span>以确认</span>
-              <CopyButton value={confirmWord} label={`复制 ${confirmWord}`} size="icon-sm" />
+              <CopyButton value={confirmWord} label={`复制 ${confirmWord}`} size="icon-sm" className="max-md:size-11 pointer-coarse:size-11" />
             </FieldLabel>
             <Input
               id={inputId}

@@ -9,7 +9,7 @@ import { Route, Routes } from "react-router";
 import { PayApp } from "@/routes/pay/pay-app";
 import { formatDateTime } from "@/lib/format";
 import { json, renderPage } from "@/test/list-harness";
-import { PAY_APP, mountPayApi } from "@/routes/pay/pay-test-fixtures";
+import { PAY_APP, PAY_CHANNEL, mountPayApi } from "@/routes/pay/pay-test-fixtures";
 
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
@@ -121,7 +121,7 @@ describe("应用详情密钥区 /pay/apps/:id", () => {
     const viewButtons = screen.getAllByRole("button", { name: /^查看/ });
     fireEvent.click(viewButtons[0]);
 
-    const dialog = await screen.findByRole("dialog", { name: "API 密钥（appsecret） 明文" });
+    const dialog = await screen.findByRole("dialog", { name: "API 密钥 明文" });
     expect(within(dialog).getByDisplayValue("pp_api_secret_view_value")).toBeInTheDocument();
     expect(
       api.requests.some(
@@ -213,6 +213,27 @@ describe("应用分配角色门（P0 回归）", () => {
     await waitFor(() =>
       expect(api.requests.some((r) => r.path === `/api/pay/apps/${PAY_APP.id}` && r.method === "PUT")).toBe(true),
     );
+  });
+
+  it("绑定渠道下拉只列应用归属账号名下渠道（他人渠道后端会 422）", async () => {
+    mountPayApi({
+      capabilities: ["pay.app:app_AbCdEfGhIjKlMnOpQrStUv:manage"],
+      fixtures: {
+        apps: [{ ...PAY_APP, myRole: "manage", ownerAccountId: "u-owner" }],
+        channels: [
+          { ...PAY_CHANNEL, id: "99999999-9999-9999-9999-999999999999", ownerAccountId: "u-self", label: "自己的收款码" },
+          { ...PAY_CHANNEL, id: PAY_CHANNEL.id, ownerAccountId: "u-owner", label: "归属者收款码" },
+        ],
+        bindings: [{ appId: PAY_APP.id, channelId: PAY_CHANNEL.id, mode: "fixed", weight: 1, enabled: true, createdAt: "2026-12-21T10:00:00.000Z" }],
+      },
+    });
+    renderPay(`/pay/apps/${PAY_APP.id}`);
+    expect(await screen.findByText("小满的空间")).toBeInTheDocument();
+    const picker = await screen.findByLabelText("绑定渠道");
+    fireEvent.pointerDown(picker, { button: 0, ctrlKey: false });
+    fireEvent.click(picker);
+    expect(await screen.findByRole("option", { name: "归属者收款码" })).toBeInTheDocument();
+    expect(screen.queryByRole("option", { name: "自己的收款码" })).not.toBeInTheDocument();
   });
 
   it("被分配 read 角色：不显示编辑与分配管理入口", async () => {

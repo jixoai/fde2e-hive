@@ -50,9 +50,11 @@ import {
 } from "@/routes/pay/pay-hooks";
 import {
   PAY_TABLE_SECONDARY,
+  PAY_TABLE_TERTIARY,
   PAY_TABLE_TH,
   PAY_TABLE_WRAP,
   PAY_TOUCH_BUTTON,
+  PAY_TOUCH_LINK,
   PayForbidden,
   PayPanelError,
   PayStatusBadge,
@@ -130,7 +132,7 @@ export function NotificationsPage() {
     <PageHeader
       eyebrow="业务 · 收款"
       title="通知投递"
-      description="失败按退避自动重试；4xx 终止，可人工重试或补发。"
+      description="失败按退避自动重试；接收端拒绝的投递会终止，可人工重试或补发。"
       actions={
         <Button variant="outline" className={PAY_TOUCH_BUTTON} onClick={() => void query.refetch()}>
           <RefreshCcwIcon data-icon="inline-start" />
@@ -162,7 +164,7 @@ export function NotificationsPage() {
           })),
         ]}
       >
-        <SelectTrigger aria-label="按投递状态筛选" className="w-40">
+        <SelectTrigger aria-label="按投递状态筛选" className={`w-40 ${PAY_TOUCH_BUTTON}`}>
           <SelectValue />
         </SelectTrigger>
         <SelectContent>
@@ -183,7 +185,7 @@ export function NotificationsPage() {
           ...apps.map((app) => ({ value: app.id, label: app.name })),
         ]}
       >
-        <SelectTrigger aria-label="按应用筛选" className="w-44">
+        <SelectTrigger aria-label="按应用筛选" className={`w-44 ${PAY_TOUCH_BUTTON}`}>
           <SelectValue />
         </SelectTrigger>
         <SelectContent>
@@ -197,7 +199,7 @@ export function NotificationsPage() {
       </Select>
 
       {hasFilter ? (
-        <Button variant="ghost" size="sm" onClick={clearFilters}>清除筛选</Button>
+        <Button variant="ghost" size="sm" className={PAY_TOUCH_BUTTON} onClick={clearFilters}>清除筛选</Button>
       ) : null}
     </Toolbar>
   );
@@ -254,7 +256,7 @@ export function NotificationsPage() {
                     <TableHead scope="col" className={PAY_TABLE_SECONDARY}>目标主机</TableHead>
                     <TableHead scope="col">状态</TableHead>
                     <TableHead scope="col">尝试</TableHead>
-                    <TableHead scope="col" className={PAY_TABLE_SECONDARY}>下次尝试</TableHead>
+                    <TableHead scope="col" className={PAY_TABLE_TERTIARY}>下次尝试</TableHead>
                     <TableHead scope="col" className="text-right">操作</TableHead>
                   </TableRow>
                 </TableHeader>
@@ -262,7 +264,7 @@ export function NotificationsPage() {
                   <TableSkeletonRows
                     rows={4}
                     columns={7}
-                    columnClassName={(index) => (index === 1 || index === 2 || index === 5 ? PAY_TABLE_SECONDARY : undefined)}
+                    columnClassName={(index) => (index === 1 || index === 2 ? PAY_TABLE_SECONDARY : index === 5 ? PAY_TABLE_TERTIARY : undefined)}
                   />
                 </TableBody>
               </Table>
@@ -298,7 +300,7 @@ export function NotificationsPage() {
                 <ItemContent className="min-w-0">
                   <div className="flex min-w-0 flex-wrap items-center gap-1.5">
                     <ItemTitle className="min-w-0 max-w-full truncate">
-                      <Link to={`/pay/orders/${delivery.orderId}`} className="block min-w-0 truncate hover:underline">
+                      <Link to={`/pay/orders/${delivery.orderId}`} className={`block min-w-0 truncate hover:underline ${PAY_TOUCH_LINK}`}>
                         投递 #{delivery.deliveryNo}
                       </Link>
                     </ItemTitle>
@@ -322,7 +324,7 @@ export function NotificationsPage() {
           </MobileCardList>
         ) : (
           <div className={PAY_TABLE_WRAP}>
-            <Table className="xl:min-w-4xl">
+            <Table className="min-w-0">
               <TableCaption className="sr-only">通知投递列表</TableCaption>
               <TableHeader className={PAY_TABLE_TH}>
                 <TableRow>
@@ -331,7 +333,7 @@ export function NotificationsPage() {
                   <TableHead scope="col" className={PAY_TABLE_SECONDARY}>目标主机</TableHead>
                   <TableHead scope="col">状态</TableHead>
                   <TableHead scope="col">尝试</TableHead>
-                  <TableHead scope="col" className={PAY_TABLE_SECONDARY}>下次尝试</TableHead>
+                  <TableHead scope="col" className={PAY_TABLE_TERTIARY}>下次尝试</TableHead>
                   <TableHead scope="col" className="text-right">操作</TableHead>
                 </TableRow>
               </TableHeader>
@@ -339,11 +341,11 @@ export function NotificationsPage() {
                 {items.map((delivery) => (
                   <TableRow key={delivery.id} className="group">
                     <TableCell>
-                      <div className="flex max-w-64 flex-col gap-0.5">
+                      <div className="flex max-w-36 flex-col gap-0.5">
                         <Link to={`/pay/orders/${delivery.orderId}`} className="font-medium hover:underline">
                           投递 #{delivery.deliveryNo}
                         </Link>
-                        <span className="font-mono text-xs text-muted-foreground break-all">{delivery.id}</span>
+                        <span className="truncate font-mono text-xs text-muted-foreground" title={delivery.id}>{delivery.id}</span>
                         {delivery.lastError ? (
                           <span className="max-w-60 truncate text-xs text-danger" title={delivery.lastError}>
                             {delivery.lastError}
@@ -357,7 +359,7 @@ export function NotificationsPage() {
                         <span className="font-mono text-xs text-muted-foreground">{delivery.orderId.slice(0, 8)}…</span>
                       </div>
                     </TableCell>
-                    <TableCell className={`${PAY_TABLE_SECONDARY} font-mono text-xs`}>{urlHost(delivery.targetUrl)}</TableCell>
+                    <TableCell className={`${PAY_TABLE_SECONDARY} max-w-40 truncate font-mono text-xs`} title={delivery.targetUrl}>{urlHost(delivery.targetUrl)}</TableCell>
                     <TableCell>
                       <div className="flex flex-col gap-0.5">
                         <PayStatusBadge meta={deliveryStatusMeta(delivery.status)} raw={delivery.status} />
@@ -365,7 +367,7 @@ export function NotificationsPage() {
                       </div>
                     </TableCell>
                     <TableCell className="tabular-nums">{delivery.attempt}</TableCell>
-                    <TableCell className={`${PAY_TABLE_SECONDARY} tabular-nums text-muted-foreground`}>
+                    <TableCell className={`${PAY_TABLE_TERTIARY} tabular-nums text-muted-foreground`}>
                       {formatDateTime(delivery.nextAttemptAt)}
                     </TableCell>
                     <TableCell className="text-right">{actionsFor(delivery)}</TableCell>

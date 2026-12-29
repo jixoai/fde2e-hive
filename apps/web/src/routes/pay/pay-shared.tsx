@@ -125,9 +125,35 @@ export function AmountTriple({
   const basisMeta =
     basis && basis in PAY_BASIS ? PAY_BASIS[basis as keyof typeof PAY_BASIS] : null;
   const showBasis = basisMeta !== null && !(basis === "NONE" && receivedCents == null);
+  const basisBadge =
+    showBasis && basisMeta ? (
+      <StatusBadge tone={basisMeta.tone} label={basisMeta.label} description={basisMeta.description} />
+    ) : basis && !basisMeta ? (
+      <StatusBadge tone="neutral" label={basis} description={`来源：${basis}`} />
+    ) : null;
+  if (compact) {
+    return (
+      <div className="flex flex-col whitespace-nowrap">
+        <div className="flex min-h-6 items-center gap-x-1.5">
+          <span className="text-sm tabular-nums">
+            {receivedCents == null ? "实收 —" : `实收 ${formatCents(receivedCents)}`}
+          </span>
+          <span className="text-xs text-muted-foreground tabular-nums">
+            应付 {formatCents(payableCents)}
+          </span>
+        </div>
+        <div className="flex min-h-6 items-center gap-x-1.5">
+          <span className="text-xs text-muted-foreground tabular-nums">
+            原价 {formatCents(requestedCents)}
+          </span>
+          {basisBadge}
+        </div>
+      </div>
+    );
+  }
   return (
     <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 whitespace-nowrap">
-      <span className={compact ? "text-sm tabular-nums" : "text-base font-medium tabular-nums"}>
+      <span className="text-base font-medium tabular-nums">
         {receivedCents == null ? "实收 —" : `实收 ${formatCents(receivedCents)}`}
       </span>
       <span className="text-xs text-muted-foreground tabular-nums">
@@ -136,11 +162,7 @@ export function AmountTriple({
       <span className="text-xs text-muted-foreground tabular-nums">
         原价 {formatCents(requestedCents)}
       </span>
-      {showBasis && basisMeta ? (
-        <StatusBadge tone={basisMeta.tone} label={basisMeta.label} description={basisMeta.description} />
-      ) : basis && !basisMeta ? (
-        <StatusBadge tone="neutral" label={basis} description={`来源：${basis}`} />
-      ) : null}
+      {basisBadge}
     </div>
   );
 }
@@ -153,20 +175,11 @@ export function roleAtLeast(role: string | null | undefined, required: PayRole):
 }
 
 /**
- * 页面动作是否可用：全局能力（pay:operate/pay:reconcile/pay:secrets）或应用分配角色
- * （myRole 达到要求）二者满足其一。服务端按同一规则二次校验。
+ * 应用内写动作（关单、重试/补发通知）以应用角色为准：服务端在全局能力门之后还要求
+ * 该应用角色达到 operate，所以仅凭全局 pay:operate 而应用角色为 read 时不得启用。
  */
 export function canOperateWithRole(can: (need: string) => boolean, myRole?: string | null): boolean {
-  return can("pay:operate") || roleAtLeast(myRole, "operate");
-}
-
-export function canManageWithRole(can: (need: string) => boolean, myRole?: string | null): boolean {
-  return can("pay:operate") || roleAtLeast(myRole, "manage");
-}
-
-/** 触控面 class 组合（移动端 ≥44px；按钮/链接/选择器共用）。 */
-export function payTouch(base?: string): string {
-  return base ? `${PAY_TOUCH_BUTTON} ${base}` : PAY_TOUCH_BUTTON;
+  return can("pay:admin") || roleAtLeast(myRole, "operate");
 }
 
 /** 生成幂等操作号（reconcile / reverse 用）；无 crypto.randomUUID 时退化为时间随机串。 */
@@ -179,10 +192,14 @@ export function newOperationId(prefix = "ui"): string {
 
 /** 提交按钮/链接触控面（移动端 ≥44px）。 */
 export const PAY_TOUCH_BUTTON = "max-md:min-h-11 pointer-coarse:min-h-11";
-export const PAY_TOUCH_LINK = "max-md:min-h-11 pointer-coarse:min-h-11 max-md:inline-flex max-md:items-center";
+export const PAY_TOUCH_LINK =
+  "max-md:min-h-11 max-md:content-center pointer-coarse:min-h-11";
 export const PAY_TOUCH_ICON = "max-md:size-11 pointer-coarse:size-11";
 
 /** 表格统一外壳：圆角描边 + 表头弱底 + 横向滚动收敛在表内（tokens 页同款）。 */
 export const PAY_TABLE_WRAP = "overflow-hidden rounded-lg border";
 export const PAY_TABLE_TH = "bg-muted";
-export const PAY_TABLE_SECONDARY = "max-lg:hidden";
+/** 次列：<1280 隐藏；1024 首屏只保留主标识 → 状态 → 操作。 */
+export const PAY_TABLE_SECONDARY = "max-xl:hidden";
+/** 最弱次列（如创建时间）：<1536 隐藏，保证 1280 全列不溢出。 */
+export const PAY_TABLE_TERTIARY = "max-2xl:hidden";

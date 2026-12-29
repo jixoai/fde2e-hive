@@ -42,9 +42,11 @@ import { usePayApps, usePayChannels, usePayOrders } from "@/routes/pay/pay-hooks
 import {
   AmountTriple,
   PAY_TABLE_SECONDARY,
+  PAY_TABLE_TERTIARY,
   PAY_TABLE_TH,
   PAY_TABLE_WRAP,
   PAY_TOUCH_BUTTON,
+  PAY_TOUCH_LINK,
   PayForbidden,
   PayPanelError,
   PayStatusBadge,
@@ -346,7 +348,7 @@ export function OrdersPage() {
                     <TableHead scope="col">金额（实收 / 应付 / 原价）</TableHead>
                     <TableHead scope="col">支付状态</TableHead>
                     <TableHead scope="col" className={PAY_TABLE_SECONDARY}>结算状态</TableHead>
-                    <TableHead scope="col" className={PAY_TABLE_SECONDARY}>创建时间</TableHead>
+                    <TableHead scope="col" className={PAY_TABLE_TERTIARY}>创建时间</TableHead>
                     <TableHead scope="col" className="text-right">操作</TableHead>
                   </TableRow>
                 </TableHeader>
@@ -375,7 +377,7 @@ export function OrdersPage() {
                 <ItemContent className="min-w-0">
                   <div className="flex min-w-0 flex-wrap items-center gap-1.5">
                     <ItemTitle className="min-w-0 max-w-full truncate font-mono">
-                      <Link to={`/pay/orders/${order.id}`} className="block min-w-0 truncate hover:underline">
+                      <Link to={`/pay/orders/${order.id}`} className={`block min-w-0 truncate hover:underline ${PAY_TOUCH_LINK}`}>
                         {order.merchantOrderNo}
                       </Link>
                     </ItemTitle>
@@ -404,7 +406,7 @@ export function OrdersPage() {
           </MobileCardList>
         ) : (
           <div className={PAY_TABLE_WRAP}>
-            <Table className="xl:min-w-4xl">
+            <Table className="min-w-0">
               <TableCaption className="sr-only">收款订单列表</TableCaption>
               <TableHeader className={PAY_TABLE_TH}>
                 <TableRow>
@@ -413,7 +415,7 @@ export function OrdersPage() {
                   <TableHead scope="col">金额（实收 / 应付 / 原价）</TableHead>
                   <TableHead scope="col">支付状态</TableHead>
                   <TableHead scope="col" className={PAY_TABLE_SECONDARY}>结算状态</TableHead>
-                  <TableHead scope="col" className={PAY_TABLE_SECONDARY}>创建时间</TableHead>
+                  <TableHead scope="col" className={PAY_TABLE_TERTIARY}>创建时间</TableHead>
                   <TableHead scope="col" className="text-right">操作</TableHead>
                 </TableRow>
               </TableHeader>
@@ -421,14 +423,14 @@ export function OrdersPage() {
                 {items.map((order) => (
                   <TableRow key={order.id} className="group">
                     <TableCell className="font-mono text-xs">
-                      <Link to={`/pay/orders/${order.id}`} className="block max-w-56 truncate font-medium hover:underline" title={order.merchantOrderNo}>
+                      <Link to={`/pay/orders/${order.id}`} className="block max-w-36 truncate font-medium hover:underline" title={order.merchantOrderNo}>
                         {order.merchantOrderNo}
                       </Link>
                     </TableCell>
                     <TableCell className={PAY_TABLE_SECONDARY}>
-                      <div className="flex flex-col gap-0.5">
-                        <span className="font-medium">{appName(order.appId)}</span>
-                        <span className="text-xs text-muted-foreground">{order.productName || "未命名商品"}</span>
+                      <div className="flex max-w-40 flex-col gap-0.5">
+                        <span className="truncate font-medium">{appName(order.appId)}</span>
+                        <span className="truncate text-xs text-muted-foreground">{order.productName || "未命名商品"}</span>
                       </div>
                     </TableCell>
                     <TableCell>
@@ -446,7 +448,7 @@ export function OrdersPage() {
                     <TableCell className={PAY_TABLE_SECONDARY}>
                       <StatusBadgeSmall value={order.checkoutStatus} />
                     </TableCell>
-                    <TableCell className={`${PAY_TABLE_SECONDARY} tabular-nums text-muted-foreground`}>
+                    <TableCell className={`${PAY_TABLE_TERTIARY} tabular-nums text-muted-foreground`}>
                       {formatDateTime(order.createdAt)}
                     </TableCell>
                     <TableCell className="text-right">

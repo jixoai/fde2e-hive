@@ -206,7 +206,7 @@ export function OverviewPage() {
               title="终止的通知投递"
               icon={<BellRingIcon className="text-muted-foreground" />}
               value={deadQuery.isPending ? null : deadQuery.isError ? null : dead.length}
-              hint="重试耗尽或接收端返回 4xx；需人工补发"
+              hint="重试耗尽或接收端拒绝；需人工补发"
               loading={deadQuery.isPending}
             />
           </section>

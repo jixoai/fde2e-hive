@@ -28,6 +28,7 @@ type payEventHub struct {
 	mu       sync.Mutex
 	subs     map[chan struct{}]struct{}
 	listener *pgxpool.Conn
+	started  bool
 	closed   bool
 	stop     chan struct{}
 	stopOnce sync.Once
@@ -48,10 +49,11 @@ func (h *payEventHub) ensureListener(pool *pgxpool.Pool, onDead func()) {
 		return
 	}
 	h.mu.Lock()
-	if h.listener != nil || h.closed {
+	if h.started || h.closed {
 		h.mu.Unlock()
 		return
 	}
+	h.started = true
 	h.mu.Unlock()
 	go h.listenLoop(pool)
 }
@@ -64,10 +66,18 @@ func (h *payEventHub) listenLoop(pool *pgxpool.Pool) {
 	cfg.MaxConnLifetime = 0
 	listenPool, err := pgxpool.NewWithConfig(context.Background(), cfg)
 	if err != nil {
+		h.mu.Lock()
+		h.started = false
+		h.mu.Unlock()
 		h.notifyAll()
 		return
 	}
 	defer listenPool.Close()
+	defer func() {
+		h.mu.Lock()
+		h.started = false
+		h.mu.Unlock()
+	}()
 	backoff := time.Second
 	for {
 		select {

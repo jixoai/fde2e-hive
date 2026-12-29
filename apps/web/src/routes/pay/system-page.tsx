@@ -49,7 +49,7 @@ import {
   usePaySystemStatus,
 } from "@/routes/pay/pay-hooks";
 import {
-  PAY_TABLE_SECONDARY,
+  PAY_TABLE_TERTIARY,
   PAY_TABLE_TH,
   PAY_TABLE_WRAP,
   PAY_TOUCH_BUTTON,
@@ -128,10 +128,11 @@ export function SystemPage() {
       <PageHeader
         eyebrow="业务 · 收款"
         title="收款系统"
-        description="控制面运行状态、手动查账任务与收款审计事件（pay.*）；系统任务与审计入口仅 pay:admin 可用。"
+        description="收款系统的运行状态、手动查账任务与收款审计记录；手动查账与审计仅管理员可用。"
         actions={
           <Button
             variant="outline"
+            className={`${PAY_TOUCH_BUTTON} max-md:w-full`}
             onClick={() => {
               void statusQuery.refetch();
               void channelsQuery.refetch();
@@ -272,7 +273,7 @@ export function SystemPage() {
                     <p className="text-sm text-danger break-words">错误：{activeJob.error}</p>
                   ) : null}
                   {activeJob.status === "queued" || activeJob.status === "running" ? (
-                    <p className="text-xs text-muted-foreground">任务尚未完成，每 2 秒自动刷新状态…</p>
+                    <p className="text-xs text-muted-foreground">任务尚未完成，状态会自动更新…</p>
                   ) : null}
                 </div>
               ) : null}
@@ -352,16 +353,16 @@ export function SystemPage() {
                         <TableHead scope="col">时间</TableHead>
                         <TableHead scope="col">事件类型</TableHead>
                         <TableHead scope="col">操作者</TableHead>
-                        <TableHead scope="col" className={PAY_TABLE_SECONDARY}>摘要</TableHead>
+                        <TableHead scope="col" className={PAY_TABLE_TERTIARY}>摘要</TableHead>
                       </TableRow>
                     </TableHeader>
                     <TableBody>
                       {(audit?.items ?? []).map((event) => (
                         <TableRow key={event.id}>
                           <TableCell className="tabular-nums whitespace-nowrap">{formatDateTime(event.createdAt, { seconds: true })}</TableCell>
-                          <TableCell className="font-mono text-xs max-w-56 truncate" title={event.type}>{event.type}</TableCell>
+                          <TableCell className="max-w-40 truncate font-mono text-xs" title={event.type}>{event.type}</TableCell>
                           <TableCell>{event.actor?.username || event.actor?.id || "系统"}</TableCell>
-                          <TableCell className={PAY_TABLE_SECONDARY}>
+                          <TableCell className={PAY_TABLE_TERTIARY}>
                             <span className="line-clamp-1 font-mono text-xs text-muted-foreground">
                               {safeMetaText(event.meta?.summary, Object.keys(event.meta ?? {}).join(", ") || "—")}
                             </span>

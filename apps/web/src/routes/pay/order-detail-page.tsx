@@ -215,7 +215,7 @@ function ReconcileDialog({
               aria-label="流水 ID"
               className={`font-mono ${PAY_TOUCH_BUTTON}`}
               value={entryId}
-              placeholder="流水 id（uuid）"
+              placeholder="选择或粘贴渠道流水标识"
               onChange={(event) => setEntryId(event.target.value)}
             />
             <FieldDescription>选择一条未分配的渠道流水；没有候选时可直接粘贴流水 ID。</FieldDescription>
@@ -349,7 +349,7 @@ function OrderDetailView({ id }: { id: string }) {
   if (isPayForbidden(orderQuery.error)) {
     return (
       <div className="flex flex-col gap-4" data-app="pay" data-screen="order-detail">
-        <PageHeader eyebrow="业务 · 收款 · 订单" title="订单详情" description="订单只对所属应用的归属/分配账号与管理员可见。" />
+        <PageHeader eyebrow="业务 · 收款 · 订单" title="订单详情" description="订单对所属应用的归属账号、被分配成员与管理员可见。" />
         <PayForbidden description="当前账号未被分配到该订单所属应用，也没有全局收款权限。" />
       </div>
     );
@@ -366,7 +366,9 @@ function OrderDetailView({ id }: { id: string }) {
   const order = orderQuery.data.order;
   const orderApp = (appsQuery.data?.items ?? []).find((app) => app.id === order.appId);
   const appName = orderApp?.name ?? order.appId;
-  const canOperate = can("pay:operate") || roleAtLeast(orderApp?.myRole, "operate");
+  // App-scoped writes (close order, retry/resend notification) require the app
+  // role to be operate+: the server enforces the role after the global gate.
+  const canOperate = roleAtLeast(orderApp?.myRole, "operate") || can("pay:admin");
   const channelName = (channelsQuery.data?.items ?? []).find((ch) => ch.id === order.channelId)?.label ?? order.channelId;
   const events: PayEvent[] = eventsQuery.data?.items ?? [];
   const payableStatusAllowed = order.paymentStatus === "UNPAID" || order.paymentStatus === "DISPUTED";
@@ -427,22 +429,24 @@ function OrderDetailView({ id }: { id: string }) {
               <span className="font-mono text-xs break-all">{order.merchantOrderNo}</span>
             </FieldRow>
             <FieldRow label="应用">
-              <Link to={`/pay/apps/${order.appId}`} className="hover:underline">{appName}</Link>
+              <Link to={`/pay/apps/${order.appId}`} className="inline-flex max-md:min-h-11 max-md:items-center pointer-coarse:min-h-11 hover:underline">{appName}</Link>
             </FieldRow>
             <FieldRow label="渠道">
-              <Link to={`/pay/channels/${order.channelId}`} className="hover:underline">{channelName}</Link>
+              <Link to={`/pay/channels/${order.channelId}`} className="inline-flex max-md:min-h-11 max-md:items-center pointer-coarse:min-h-11 hover:underline">{channelName}</Link>
               <span className="ml-1 text-xs text-muted-foreground">（{PAY_CHANNEL_KIND[order.channelKind as keyof typeof PAY_CHANNEL_KIND]?.label ?? order.channelKind}）</span>
             </FieldRow>
             <FieldRow label="订单版本">v{order.version}</FieldRow>
-            <FieldRow label="来源">
-              {order.basis in PAY_BASIS ? PAY_BASIS[order.basis as PayBasis].label : order.basis}
-            </FieldRow>
+            {order.basis !== "NONE" || order.receivedCents != null ? (
+              <FieldRow label="来源">
+                {order.basis in PAY_BASIS ? PAY_BASIS[order.basis as PayBasis].label : order.basis}
+              </FieldRow>
+            ) : null}
             <FieldRow label="创建时间">{formatDateTime(order.createdAt)}</FieldRow>
             <FieldRow label="过期时间">{formatDateTime(order.expiresAt)}</FieldRow>
             <FieldRow label="支付时间">{formatDateTime(order.paidAt)}</FieldRow>
             <FieldRow label="确认时间">{formatDateTime(order.confirmedAt)}</FieldRow>
             <FieldRow label="关闭时间">{formatDateTime(order.closedAt)}</FieldRow>
-            <FieldRow label="幂等键">
+            <FieldRow label="请求标识">
               {order.idempotencyKey ? (
                 <span className="font-mono text-xs break-all">{order.idempotencyKey}</span>
               ) : "—"}

@@ -248,7 +248,8 @@ AES-256-GCM 加密，AAD 绑定 `pay-channel/<id>/config`、`pay-app/<id>/api-se
 ## 4. 控制面（`hive.fde2e.com`，huma `/api/pay/*`）
 
 - **实时事件流**：`GET /api/pay/events/stream`（SSE，`pay-entry` 能力门）；每 API 进程一个共享 LISTEN
-  连接（独立 1-conn pgxpool，不占 API 请求池；断线重连）监听 `pay_events`，内存 fan-out 给所有浏览器流；
+  连接（`ensureListener` 单飞，独立 1-conn pgxpool，不占 API 请求池；断线重连）监听 `pay_events`，内存 fan-out 给所有浏览器流；
+  `Server.Shutdown` 调用 `payEvents.shutdown()` 关闭监听并终止已打开的 SSE 流；
   推送 `ready` 与 `change`（250ms 合并），每 20s 心跳、每 30s 复核会话与入口能力；前端 SSE 不可用/断线
   时 15s 轮询兜底。
 

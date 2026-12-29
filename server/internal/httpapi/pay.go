@@ -914,48 +914,9 @@ func (a *api) payChannelsList(ctx context.Context, _ *struct{}) (*payChannelList
 	}
 	actx, cancel := payContextTimeout(ctx)
 	defer cancel()
-	globalView := acc.admin || acc.hasGlobal(capPayAdmin)
-	var channels []pay.Channel
-	var err error
-	if globalView {
-		channels, err = a.pay.ListChannels(actx, nil)
-	} else {
-		channels, err = a.pay.ListChannels(actx, &acc.snap.AccountID)
-	}
+	channels, err := a.payListVisibleChannels(actx, acc)
 	if err != nil {
 		return nil, payMapError(a, "list channels", err)
-	}
-	// A non-admin manage/operate assignment on an app may bind the app owner's
-	// same-host channels; expose those channel summaries too so the binding UI
-	// can pick them (channel mutation still requires global pay:operate + owner).
-	if !globalView {
-		ownedIDs := make(map[string]bool, len(channels))
-		for _, ch := range channels {
-			ownedIDs[ch.ID] = true
-		}
-		seenOwners := map[string]bool{}
-		assignments, _ := a.payAssignmentsFor(ctx, acc.snap.AccountID)
-		for _, item := range assignments {
-			if payAppRoleRank[item.Role] < payAppRoleRank[pay.RoleOperate] {
-				continue
-			}
-			app, gerr := a.pay.GetApp(actx, item.AppID)
-			if gerr != nil || app.OwnerAccountID == acc.snap.AccountID || seenOwners[app.OwnerAccountID] {
-				continue
-			}
-			seenOwners[app.OwnerAccountID] = true
-			ownerChannels, lerr := a.pay.ListChannels(actx, &app.OwnerAccountID)
-			if lerr != nil {
-				continue
-			}
-			for _, ch := range ownerChannels {
-				if ownedIDs[ch.ID] {
-					continue
-				}
-				ownedIDs[ch.ID] = true
-				channels = append(channels, ch)
-			}
-		}
 	}
 	out := &payChannelListOutput{CacheControl: "no-store"}
 	out.Body.Items = make([]payChannelDTO, 0, len(channels))
@@ -964,6 +925,48 @@ func (a *api) payChannelsList(ctx context.Context, _ *struct{}) (*payChannelList
 	}
 	out.Body.Total = len(out.Body.Items)
 	return out, nil
+}
+
+// payListVisibleChannels returns the channels the caller may read: global
+// view (admin/pay:admin) sees all; others see their own channels plus the
+// channels owned by owners of apps where they hold operate/manage assignments
+// (so the binding picker and detail page resolve). Mutations stay owner-only.
+func (a *api) payListVisibleChannels(ctx context.Context, acc payAccess) ([]pay.Channel, error) {
+	if acc.admin || acc.hasGlobal(capPayAdmin) {
+		return a.pay.ListChannels(ctx, nil)
+	}
+	channels, err := a.pay.ListChannels(ctx, &acc.snap.AccountID)
+	if err != nil {
+		return nil, err
+	}
+	ownedIDs := make(map[string]bool, len(channels))
+	for _, ch := range channels {
+		ownedIDs[ch.ID] = true
+	}
+	seenOwners := map[string]bool{}
+	assignments, _ := a.payAssignmentsFor(ctx, acc.snap.AccountID)
+	for _, item := range assignments {
+		if payAppRoleRank[item.Role] < payAppRoleRank[pay.RoleOperate] {
+			continue
+		}
+		app, gerr := a.pay.GetApp(ctx, item.AppID)
+		if gerr != nil || app.OwnerAccountID == acc.snap.AccountID || seenOwners[app.OwnerAccountID] {
+			continue
+		}
+		seenOwners[app.OwnerAccountID] = true
+		ownerChannels, lerr := a.pay.ListChannels(ctx, &app.OwnerAccountID)
+		if lerr != nil {
+			continue
+		}
+		for _, ch := range ownerChannels {
+			if ownedIDs[ch.ID] {
+				continue
+			}
+			ownedIDs[ch.ID] = true
+			channels = append(channels, ch)
+		}
+	}
+	return channels, nil
 }
 
 func (a *api) payChannelCreate(ctx context.Context, in *payChannelCreateInput) (*payChannelOutput, error) {
@@ -1995,7 +1998,7 @@ func (a *api) paySystemStatus(ctx context.Context, _ *struct{}) (*paySystemStatu
 			}
 			summary["apps"] = len(visibleAppIDs)
 		}
-		if channels, err := a.pay.ListChannels(actx, &acc.snap.AccountID); err == nil {
+		if channels, err := a.payListVisibleChannels(actx, acc); err == nil {
 			summary["channels"] = len(channels)
 		}
 		assignments, _ := a.payAssignmentsFor(ctx, acc.snap.AccountID)
