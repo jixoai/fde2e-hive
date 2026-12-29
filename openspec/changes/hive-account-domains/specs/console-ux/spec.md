@@ -33,7 +33,7 @@
 
 ### Requirement: 作用域切换器与真源唯一
 
-控制台 SHALL 提供顶栏**作用域切换器**（`我的资产` / `全站`）；`全站` MUST 仅对 internal admin 可见（仅出现在有全站视图的页面上）。每个对象概念（域名/通道/组织成员/API 令牌/审计日志/员工/客户/组织/应用/权限模板）MUST 只有一个 canonical 页面，其数据随作用域切换；MUST NOT 为同一概念维护「用户页 + 管理页」两套页面。旧「子账号」概念已删除，统一由「组织成员」承载。旧管理台路径与旧账户管理路径 SHALL 以 308 收敛到 canonical 路径：`/admin`、`/admin/accounts` → `/users`（员工）；`/admin/capabilities` → `/capabilities`（员工管理下能力分配）；`/admin/subaccounts`、`/subaccounts` → `/orgs`（企业管理/组织成员）；`/admin/settings` → `/settings`；`/admin/mailboxes` → `/mailboxes`；`/admin/domains` → `/domains`；`/admin/oauth-clients` → `/oauth-clients`。canonical 路径包括员工 `/users`、客户 `/customers`、企业管理 `/orgs`（含组织/成员/角色/席位/组织授权/组织邀请）；应用目录与权限模板各设唯一 canonical 页面（路径以 tasks 路径登记为准，不与既有 `/apps/<应用>` 入口冲突）。
+控制台 SHALL 提供顶栏**作用域切换器**（`我的资产` / `全站`）；`全站` MUST 仅对 internal admin 可见（仅出现在有全站视图的页面上）。每个对象概念（域名/通道/组织成员/API 令牌/审计日志/员工/客户/组织/应用/权限模板）MUST 只有一个 canonical 页面，其数据随作用域切换；MUST NOT 为同一概念维护「用户页 + 管理页」两套页面。旧「子账号」概念已删除，统一由「组织成员」承载。旧管理台路径与旧账户管理路径 SHALL 以 308 收敛到 canonical 路径：`/admin`、`/admin/accounts` → `/users`（员工）；`/admin/capabilities` → `/capabilities`（员工管理下能力分配）；`/admin/subaccounts`、`/subaccounts` → `/orgs`（企业管理/组织成员）；`/admin/settings` → `/settings`；`/admin/mailboxes` → `/mailboxes`；`/admin/domains` → `/domains`；`/admin/oauth-clients` → `/oauth-clients`。canonical 路径包括员工 `/users`、客户 `/customers`、企业管理 `/orgs`（含组织/成员/角色/席位/组织授权/组织邀请）；应用目录 canonical 为 `/apps`（应用目录页，不冲突于既有 `/apps/<应用>` 入口页）、权限模板 canonical 为 `/permission-templates`。
 
 #### Scenario: 非 admin 不可见全站作用域
 
