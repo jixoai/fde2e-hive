@@ -1,0 +1,242 @@
+/* Hive 管理端（hive.fde2e.com）设计原型 —— 令牌层
+ *
+ * 设计物，不是生产代码。数值镜像自：
+ *   apps/web/vendor/solid-glass.css（上游字节级快照）
+ *   apps/web/src/glass.css（语义族 / 品牌阶 / 层叠阶 / 不透明等价色）
+ * 实现必须引用语义令牌；禁止把本文件复制进 apps/web。
+ *
+ * 暗色是材质原态（vendor）；亮色是「日光」变体。色值只在本文件出现，
+ * 组件样式一律 var(--token)。
+ */
+
+:root {
+  --font-sans: "Geist Variable", ui-sans-serif, system-ui, -apple-system,
+    "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif;
+  --font-mono: "Geist Mono Variable", ui-monospace, "Cascadia Code", "Cascadia Mono",
+    Consolas, "SFMono-Regular", Menlo, "Microsoft YaHei UI", monospace;
+
+  /* 几何：圆角阶梯与壳层尺寸（可调参数集中在 :root） */
+  --radius: 0.875rem;
+  --radius-control: 0.7rem;
+  --radius-sm: calc(var(--radius) * 0.6);
+  --radius-md: calc(var(--radius) * 0.8);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) * 1.4);
+  --radius-2xl: calc(var(--radius) * 1.8);
+  --radius-full: 999px;
+
+  --sidebar-width: 288px;
+  --header-height: 56px;
+  --container-page-wide: 71.5rem;
+  --container-page-narrow: 48rem;
+
+  /* ============ vendor 亮色令牌（日光） ============ */
+  color-scheme: light;
+
+  --background: oklch(0.925 0.007 265);
+  --foreground: oklch(0.16 0 0);
+
+  --panel: oklch(0.975 0.004 265 / 44%);
+  --card: oklch(0.98 0.004 265 / 60%);
+  --card-foreground: oklch(0.16 0 0);
+  --popover: oklch(0.985 0.003 265 / 96%);
+  --popover-foreground: oklch(0.16 0 0);
+
+  --primary: oklch(0.2 0 0);
+  --primary-foreground: oklch(0.985 0 0);
+  --secondary: oklch(0.3 0.02 265 / 9%);
+  --secondary-foreground: oklch(0.2 0 0);
+  --muted: oklch(0.3 0.02 265 / 7%);
+  --muted-foreground: oklch(0.47 0 0);
+  --accent: oklch(0.3 0.02 265 / 9%);
+  --accent-foreground: oklch(0.2 0 0);
+  --destructive: oklch(0.505 0.213 27.518);
+  --border: oklch(0.3 0.02 265 / 13%);
+  --input: oklch(0.3 0.02 265 / 15%);
+  --ring: oklch(0.7 0 0);
+
+  --glass-rim: oklch(1 0 0 / 90%);
+  --glass-inner: oklch(1 0 0 / 35%);
+  --glass-edge: oklch(0.38 0.03 265 / 10%);
+  --popover-edge: oklch(0.38 0.03 265 / 22%);
+  --popover-under: oklch(0.38 0.03 265 / 16%);
+  --glass-shade: oklch(0.3 0.06 265 / 28%);
+  --glass-contact: oklch(0.25 0.03 265 / 6%);
+  --glass-lift: oklch(0.25 0.03 265 / 14%);
+  --glass-control: oklch(1 0 0 / 55%);
+  --glass-control-rim: oklch(1 0 0 / 80%);
+  --glass-state: oklch(0.3 0.02 265 / 9%);
+  --glass-state-rim: oklch(1 0 0 / 85%);
+  --glass-state-edge: oklch(0.3 0.02 265 / 13%);
+  --glass-state-armed: oklch(0.3 0.02 265 / 26%);
+  --hover: oklch(0.3 0.02 265 / 10%);
+  --hover-faint: oklch(0.3 0.02 265 / 5.5%);
+  --primary-solid: 88%;
+  --primary-rim: oklch(1 0 0 / 30%);
+  --primary-under: oklch(0 0 0 / 45%);
+  --primary-inner: oklch(1 0 0 / 7%);
+  --primary-edge: oklch(0.2 0 0 / 30%);
+  --field: oklch(1 0 0 / 60%);
+  --field-rim: oklch(1 0 0);
+  --field-edge: oklch(0.3 0.02 265 / 14%);
+  --well-shade: oklch(0.3 0.06 265 / 14%);
+  --well-rim: oklch(1 0 0 / 85%);
+  --focus-line: oklch(0.2 0 0 / 50%);
+  --knob: oklch(1 0 0);
+  --knob-shade: oklch(0.3 0.06 265 / 30%);
+  --glass-blur: blur(26px) saturate(180%);
+  --glass-blur-control: blur(14px);
+  --light-1: oklch(0.68 0.13 165 / 7%);
+  --light-2: oklch(0.75 0.08 240 / 11%);
+  --light-3: oklch(0.68 0.13 165 / 4%);
+
+  --brand: oklch(0.68 0.13 165);
+  --brand-foreground: oklch(0.99 0 0);
+  --brand-muted: oklch(0.68 0.13 165 / 12%);
+
+  --link: oklch(0.5 0.17 255);
+
+  /* 页面与浮层补充（glass.css 层叠 / 行悬停 / 不透明等价色） */
+  --overlay: oklch(0.25 0.03 265 / 38%);
+  --row-hover: oklch(0.3 0.02 265 / 8%);
+  --color-surface-card: oklch(0.955 0.004 265);
+  --color-surface-header: oklch(0.909 0.006 255.5);
+
+  --layer-backdrop: 20;
+  --layer-float: 30;
+  --layer-veil: 40;
+  --layer-dialog: 50;
+  --layer-toast: 60;
+
+  /* ============ 品牌 teal 阶（glass.css，暗底/亮底分工） ============ */
+  --color-brand-400: oklch(0.78 0.13 166);
+  --color-brand-600: oklch(0.62 0.12 166);
+  --color-brand-700: oklch(0.53 0.1 166);
+
+  /* ============ 语义族 danger / success / warning / info / neutral ============ */
+  --color-danger: oklch(0.52 0.19 25);
+  --color-danger-soft: oklch(0.945 0.04 22);
+  --color-danger-soft-foreground: oklch(0.47 0.17 22);
+  --color-danger-line: oklch(0.62 0.17 22);
+  --color-success: oklch(0.48 0.12 150);
+  --color-success-soft: oklch(0.94 0.045 150);
+  --color-success-soft-foreground: oklch(0.44 0.11 150);
+  --color-success-line: oklch(0.6 0.11 150);
+  --color-warning: oklch(0.47 0.12 70);
+  --color-warning-soft: oklch(0.945 0.055 82);
+  --color-warning-soft-foreground: oklch(0.46 0.12 70);
+  --color-warning-line: oklch(0.58 0.12 70);
+  --color-info: oklch(0.47 0.17 255);
+  --color-info-soft: oklch(0.94 0.04 255);
+  --color-info-soft-foreground: oklch(0.45 0.16 255);
+  --color-info-line: oklch(0.61 0.14 255);
+  --color-neutral-soft: oklch(0.3 0.02 265 / 7%);
+  --color-neutral-soft-foreground: oklch(0.47 0 0);
+  --color-neutral-line: oklch(0.56 0 0);
+
+  /* 品牌强调的软底组合（teal 只做图标/弱底/选中强调） */
+  --tone-brand-soft: var(--brand-muted);
+  --tone-brand-fg: var(--color-brand-700);
+  --tone-brand-line: var(--color-brand-600);
+}
+
+/* ============ 暗色（材质原态） ============ */
+.dark {
+  color-scheme: dark;
+
+  --background: oklch(0.16 0 0);
+  --foreground: oklch(0.985 0 0);
+
+  --panel: oklch(1 0 0 / 4.5%);
+  --card: oklch(0.31 0 0 / 46%);
+  --card-foreground: oklch(0.985 0 0);
+  --popover: oklch(0.22 0 0 / 96%);
+  --popover-foreground: oklch(0.985 0 0);
+
+  --primary: oklch(0.94 0 0);
+  --primary-foreground: oklch(0.18 0 0);
+  --secondary: oklch(1 0 0 / 10%);
+  --secondary-foreground: oklch(0.985 0 0);
+  --muted: oklch(1 0 0 / 7%);
+  --muted-foreground: oklch(0.72 0 0);
+  --accent: oklch(1 0 0 / 8%);
+  --accent-foreground: oklch(0.98 0 0);
+  --destructive: oklch(0.704 0.191 22.216);
+  --border: oklch(1 0 0 / 11%);
+  --input: oklch(1 0 0 / 13%);
+  --ring: oklch(0.52 0 0);
+
+  --glass-rim: oklch(1 0 0 / 16%);
+  --glass-inner: oklch(1 0 0 / 4%);
+  --glass-edge: oklch(1 0 0 / 6%);
+  --popover-edge: var(--glass-edge);
+  --popover-under: oklch(0 0 0 / 0%);
+  --glass-shade: oklch(0 0 0 / 60%);
+  --glass-contact: oklch(0 0 0 / 10%);
+  --glass-lift: oklch(0 0 0 / 22%);
+  --glass-control: oklch(1 0 0 / 7%);
+  --glass-control-rim: oklch(1 0 0 / 11%);
+  --glass-state: var(--glass-control);
+  --glass-state-rim: var(--glass-control-rim);
+  --glass-state-edge: var(--glass-edge);
+  --glass-state-armed: var(--glass-control-rim);
+  --hover: oklch(1 0 0 / 8%);
+  --hover-faint: oklch(1 0 0 / 4%);
+  --primary-solid: 86%;
+  --primary-rim: oklch(1 0 0);
+  --primary-under: oklch(0 0 0 / 22%);
+  --primary-inner: oklch(0 0 0 / 7%);
+  --primary-edge: oklch(1 0 0 / 26%);
+  --field: oklch(1 0 0 / 6%);
+  --field-rim: oklch(1 0 0 / 15%);
+  --field-edge: oklch(1 0 0 / 8%);
+  --well-shade: oklch(0 0 0 / 38%);
+  --well-rim: oklch(1 0 0 / 9%);
+  --focus-line: oklch(1 0 0 / 40%);
+  --knob: oklch(0.97 0 0);
+  --knob-shade: oklch(0 0 0 / 55%);
+  --glass-blur: blur(26px);
+  --glass-blur-control: blur(14px);
+  --light-1: transparent;
+  --light-2: transparent;
+  --light-3: transparent;
+
+  --brand: oklch(0.78 0.13 166);
+  --brand-foreground: oklch(0.2 0.03 166);
+  --brand-muted: oklch(0.78 0.13 166 / 15%);
+
+  --link: oklch(0.76 0.12 250);
+
+  --overlay: oklch(0 0 0 / 60%);
+  --row-hover: oklch(1 0 0 / 8%);
+  --color-surface-card: oklch(0.23 0 0);
+  --color-surface-header: oklch(0.273 0 0);
+
+  --color-brand-400: oklch(0.78 0.13 166);
+  --color-brand-600: oklch(0.62 0.12 166);
+  --color-brand-700: oklch(0.53 0.1 166);
+
+  --color-danger: oklch(0.78 0.14 22);
+  --color-danger-soft: oklch(0.3 0.06 22);
+  --color-danger-soft-foreground: oklch(0.78 0.14 22);
+  --color-danger-line: oklch(0.59 0.14 22);
+  --color-success: oklch(0.84 0.14 150);
+  --color-success-soft: oklch(0.29 0.05 150);
+  --color-success-soft-foreground: oklch(0.84 0.14 150);
+  --color-success-line: oklch(0.57 0.11 150);
+  --color-warning: oklch(0.86 0.13 78);
+  --color-warning-soft: oklch(0.3 0.055 75);
+  --color-warning-soft-foreground: oklch(0.86 0.13 78);
+  --color-warning-line: oklch(0.58 0.1 75);
+  --color-info: oklch(0.82 0.1 250);
+  --color-info-soft: oklch(0.3 0.055 255);
+  --color-info-soft-foreground: oklch(0.82 0.1 250);
+  --color-info-line: oklch(0.58 0.1 255);
+  --color-neutral-soft: oklch(1 0 0 / 7%);
+  --color-neutral-soft-foreground: oklch(0.72 0 0);
+  --color-neutral-line: oklch(0.58 0 0);
+
+  --tone-brand-soft: var(--brand-muted);
+  --tone-brand-fg: var(--color-brand-400);
+  --tone-brand-line: var(--color-brand-600);
+}
