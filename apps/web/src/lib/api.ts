@@ -74,12 +74,18 @@ export type Account = {
   email: string;
   role: string | null;
   banned: boolean;
-  kind: string;
-  parentAccountId: string | null;
+  /** 旧 schema 字段（realm/actor_kind 迁移后由服务端移除）；前端不再据此分支。 */
+  kind?: string;
+  parentAccountId?: string | null;
   createdVia: string | null;
   mustChangePassword: boolean;
   initialPasswordExpiresAt: string | null;
   createdAt: string;
+  /** 新 schema：账号域与主体类型（服务端就绪后下发；未知时缺省）。 */
+  realm?: "internal" | "external";
+  actorKind?: "human" | "agent";
+  /** 所属组织数量（accounts 用户端「我的组织」可见性；服务端就绪后下发）。 */
+  orgCount?: number;
 };
 
 export type Capability = {
@@ -108,8 +114,6 @@ export type MeResponse = {
   primaryEmail: string | null;
   emails: EmailIdentity[];
 };
-
-export type LoginType = "user" | "enterprise";
 
 export type AuthResult = { account: Account; mustChangePassword: boolean };
 
@@ -1201,6 +1205,84 @@ export type TokenAPITemplateApplyResult = {
   items: TokenAPICode[];
 };
 
+// —— 应用目录 / 用户端（hive-account-domains；后端切片提供，契约先行）——
+export type AppState = "internal_only" | "beta" | "public_on" | "public_off";
+
+export type MyApp = {
+  key: string;
+  name: string;
+  category?: string;
+  state: AppState;
+  entryUrl?: string | null;
+  description?: string | null;
+};
+
+export type OrgRole = "owner" | "admin" | "member";
+export type OrgStatus = "active" | "suspended" | "dissolved";
+
+export type OrgSummary = {
+  id: string;
+  name: string;
+  slug?: string | null;
+  role: OrgRole;
+  status: OrgStatus;
+  seatLimit: number | null;
+  seatsUsed: number;
+  memberCount?: number;
+  appCount?: number;
+};
+
+export type OrgMember = {
+  accountId: string;
+  username: string | null;
+  displayName: string;
+  role: OrgRole;
+  status: "active" | "suspended";
+  joinedAt: string | null;
+};
+
+export type OrgInvitation = {
+  id: string;
+  target?: string | null;
+  role: OrgRole;
+  status: "active" | "expired" | "revoked" | "used";
+  expiresAt?: string | null;
+  createdAt?: string | null;
+};
+
+export type OrgAppGrant = {
+  key: string;
+  name: string;
+  state: AppState;
+  grantedAt?: string | null;
+};
+
+export type CustomerSummary = {
+  id: string;
+  username: string | null;
+  displayName: string;
+  banned: boolean;
+  kind?: "personal" | "enterprise";
+  orgCount?: number;
+  createdAt?: string;
+};
+
+export type CustomersPage = {
+  total: number;
+  page: number;
+  pageSize: number;
+  items: CustomerSummary[];
+};
+
+export type PermissionTemplate = {
+  id: string;
+  name: string;
+  description?: string | null;
+  scope: "internal" | "external" | "both";
+  slugs: string[];
+  builtin: boolean;
+};
+
 // —— 端点 ——
 
 export type RegisterOpenInput = { username: string; password: string; displayName?: string };
@@ -1226,8 +1308,22 @@ export const api = {
   registerInviteRegistration: (input: RegisterInviteRegistrationInput) =>
     apiFetch<AuthResult>("/api/auth/register/invite", { method: "POST", body: JSON.stringify(input) }),
 
-  login: (input: { identifier: string; password: string; loginType: LoginType }) =>
+  login: (input: { identifier: string; password: string }) =>
     apiFetch<AuthResult>("/api/auth/login", { method: "POST", body: JSON.stringify(input) }),
+
+  /** 签发一次性 sso_code（accounts 域登录成功后回跳 hive 管理端；绑定账号+redirectTo+target=hive）。 */
+  ssoIssue: (redirectTo: string) =>
+    apiFetch<{ ssoCode: string }>("/api/auth/sso/issue", {
+      method: "POST",
+      body: JSON.stringify({ redirectTo }),
+    }),
+
+  /** 用一次性 sso_code 换取 hive host-only 管理会话（匿名白名单、no-store）。 */
+  ssoExchange: (code: string) =>
+    apiFetch<AuthResult>("/api/auth/sso/exchange", {
+      method: "POST",
+      body: JSON.stringify({ code }),
+    }),
 
   emailCodeStart: (email: string) =>
     apiFetch<{ ok: true; expiresInSeconds: number }>("/api/auth/email/start", {
@@ -1249,6 +1345,97 @@ export const api = {
       method: "POST",
       body: JSON.stringify(input),
     }),
+
+  /** 用户端：我的应用（只返回当前账号可用的应用）。 */
+  myApps: () => apiFetch<{ items: MyApp[] }>("/api/me/apps"),
+
+  /** 用户端：我所属的组织。 */
+  myOrgs: () => apiFetch<{ items: OrgSummary[] }>("/api/me/orgs"),
+
+  createOrg: (input: { name: string }) =>
+    apiFetch<OrgSummary>("/api/me/orgs", { method: "POST", body: JSON.stringify(input) }),
+
+  orgMembers: (orgId: string) =>
+    apiFetch<{ items: OrgMember[] }>(`/api/me/orgs/${encodeURIComponent(orgId)}/members`),
+
+  setOrgMemberRole: (orgId: string, accountId: string, role: OrgRole) =>
+    apiFetch<{ ok: true }>(
+      `/api/me/orgs/${encodeURIComponent(orgId)}/members/${encodeURIComponent(accountId)}/role`,
+      { method: "POST", body: JSON.stringify({ role }) },
+    ),
+
+  removeOrgMember: (orgId: string, accountId: string) =>
+    apiFetch<{ ok: true }>(
+      `/api/me/orgs/${encodeURIComponent(orgId)}/members/${encodeURIComponent(accountId)}`,
+      { method: "DELETE" },
+    ),
+
+  orgInvitations: (orgId: string) =>
+    apiFetch<{ items: OrgInvitation[] }>(`/api/me/orgs/${encodeURIComponent(orgId)}/invitations`),
+
+  createOrgInvitation: (
+    orgId: string,
+    input: { target?: string; role?: OrgRole; expiresAt?: string },
+  ) =>
+    apiFetch<{ invitation: OrgInvitation; code?: string }>(
+      `/api/me/orgs/${encodeURIComponent(orgId)}/invitations`,
+      { method: "POST", body: JSON.stringify(input) },
+    ),
+
+  revokeOrgInvitation: (orgId: string, invitationId: string) =>
+    apiFetch<{ ok: true }>(
+      `/api/me/orgs/${encodeURIComponent(orgId)}/invitations/${encodeURIComponent(invitationId)}/revoke`,
+      { method: "POST", body: JSON.stringify({}) },
+    ),
+
+  orgApps: (orgId: string) =>
+    apiFetch<{ items: OrgAppGrant[] }>(`/api/me/orgs/${encodeURIComponent(orgId)}/apps`),
+
+  grantOrgApp: (orgId: string, key: string) =>
+    apiFetch<{ ok: true }>(
+      `/api/me/orgs/${encodeURIComponent(orgId)}/apps/${encodeURIComponent(key)}`,
+      { method: "POST", body: JSON.stringify({}) },
+    ),
+
+  revokeOrgApp: (orgId: string, key: string) =>
+    apiFetch<{ ok: true }>(
+      `/api/me/orgs/${encodeURIComponent(orgId)}/apps/${encodeURIComponent(key)}`,
+      { method: "DELETE" },
+    ),
+
+  renameOrg: (orgId: string, name: string) =>
+    apiFetch<{ ok: true }>(`/api/me/orgs/${encodeURIComponent(orgId)}`, {
+      method: "PATCH",
+      body: JSON.stringify({ name }),
+    }),
+
+  transferOrgOwner: (orgId: string, accountId: string) =>
+    apiFetch<{ ok: true }>(`/api/me/orgs/${encodeURIComponent(orgId)}/owner`, {
+      method: "POST",
+      body: JSON.stringify({ accountId }),
+    }),
+
+  leaveOrg: (orgId: string) =>
+    apiFetch<{ ok: true }>(`/api/me/orgs/${encodeURIComponent(orgId)}/leave`, {
+      method: "POST",
+      body: JSON.stringify({}),
+    }),
+
+  dissolveOrg: (orgId: string) =>
+    apiFetch<{ ok: true }>(`/api/me/orgs/${encodeURIComponent(orgId)}`, { method: "DELETE" }),
+
+  adminCustomers: (params: { page: number; pageSize: number; search?: string }) =>
+    apiFetch<CustomersPage>(`/api/admin/customers?${pageQuery(params)}`),
+
+  adminPermissionTemplates: () =>
+    apiFetch<{ items: PermissionTemplate[] }>("/api/admin/permission-templates"),
+
+  adminApps: () => apiFetch<{ items: MyApp[] }>("/api/admin/apps"),
+
+  adminOrgs: (params: { page: number; pageSize: number; search?: string }) =>
+    apiFetch<{ total: number; page: number; pageSize: number; items: OrgSummary[] }>(
+      `/api/admin/orgs?${pageQuery(params)}`,
+    ),
 
   logout: () => apiFetch<{ ok: true }>("/api/auth/logout", { method: "POST" }),
 

@@ -18,7 +18,6 @@ import {
   type AuditQuery,
   type AuthSettings,
   type AuthResult,
-  type LoginType,
   type CapabilityAdminResponse,
   type CreateSubAccountResponse,
   type CreateTunnelInput,
@@ -195,7 +194,7 @@ export function useRegisterInviteRegistration() {
 export function useLogin() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (input: { identifier: string; password: string; loginType: LoginType }): Promise<AuthResult> =>
+    mutationFn: (input: { identifier: string; password: string }): Promise<AuthResult> =>
       api.login(input),
     onSuccess: () => invalidateAuth(queryClient),
   });
@@ -282,6 +281,22 @@ export function useWebAuthnCredentialRemove() {
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: queryKeys.webauthnCredentials });
     },
+  });
+}
+
+/** accounts 域登录后签发一次性 sso_code（回跳 hive 管理端）。 */
+export function useSsoIssue() {
+  return useMutation({
+    mutationFn: (redirectTo: string) => api.ssoIssue(redirectTo),
+  });
+}
+
+/** hive 域用 sso_code 换取 host-only 管理会话。 */
+export function useSsoExchange() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (code: string) => api.ssoExchange(code),
+    onSuccess: () => invalidateAuth(queryClient),
   });
 }
 

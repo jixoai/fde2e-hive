@@ -2,7 +2,7 @@
 //
 // 五态：加载骨架 / 空（管理员未开通）/ 错误（可重试）/ 权限不足（缺 mail.basic）/
 // 成功（地址、状态、配额、客户端参数、别名、webmail、一次性密码重置）。
-// 邮箱密码与 Hive 登录密码分离：重置需当前 Hive 密码，明文只显示一次。
+// 邮箱密码与 Hive 登录密码分离：重置需当前 FDE2E 密码，明文只显示一次。
 import { useEffect, useId, useState } from "react";
 import {
   ExternalLinkIcon,
@@ -103,9 +103,7 @@ export function MailSettingsPage() {
   return (
     <div className="flex flex-col gap-4">
       <PageHeader
-        eyebrow="账户"
         title="工作邮箱"
-        description="你的公司邮箱地址、配额与客户端设置。邮箱密码默认与 Hive 登录密码同步，也可设为独立密码。"
         actions={
           <div className="flex flex-wrap gap-2">
             <Button
@@ -189,14 +187,14 @@ export function MailSettingsPage() {
             <DialogTitle>设置邮箱密码</DialogTitle>
             <DialogDescription>
               {mode === "follow_hive"
-                ? "验证当前 Hive 密码后，邮箱密码将与 Hive 登录密码保持同步。"
+                ? "验证当前 FDE2E 登录密码后，邮箱密码将与登录密码保持同步。"
                 : mode === "random"
                   ? "生成一次性随机邮箱密码；关闭后无法再次查看。"
                   : "手动设置独立邮箱密码；Hive 改密不会覆盖它。"}
             </DialogDescription>
           </DialogHeader>
           <Field>
-            <FieldLabel htmlFor={passwordId}>当前 Hive 密码</FieldLabel>
+            <FieldLabel htmlFor={passwordId}>当前 FDE2E 密码</FieldLabel>
             <Input
               id={passwordId}
               type="password"
@@ -215,7 +213,7 @@ export function MailSettingsPage() {
               <label className="flex items-start gap-2 rounded-lg border p-3 text-sm">
                 <RadioGroupItem value="follow_hive" className="mt-0.5" />
                 <span>
-                  <span className="font-medium">与 Hive 密码同步（推荐）</span>
+                  <span className="font-medium">与登录密码同步（推荐）</span>
                   <span className="block text-muted-foreground">同一个密码登录 Hive 与 Webmail/IMAP。</span>
                 </span>
               </label>
@@ -310,7 +308,7 @@ export function MailSettingsPage() {
                       setConfirmPassword("");
                       toast.success(
                         result.passwordFollowsHive
-                          ? "邮箱密码已同步为 Hive 密码"
+                          ? "邮箱密码已同步为登录密码"
                           : "邮箱密码已更新",
                       );
                     },
@@ -330,7 +328,7 @@ export function MailSettingsPage() {
           if (!open) setSecret(null);
         }}
         title="邮箱密码已重置"
-        description="用下面的密码登录网页邮箱或配置 IMAP/SMTP；它现在是一份独立邮箱密码，不再跟随 Hive 改密。"
+        description="用下面的密码登录网页邮箱或配置 IMAP/SMTP。"
         fields={[{ label: "邮箱密码", value: secret ?? "" }]}
       />
     </div>

@@ -25,13 +25,11 @@ import {
   Card,
   CardAction,
   CardContent,
-  CardDescription,
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
 import {
   Empty,
-  EmptyDescription,
   EmptyHeader,
   EmptyMedia,
   EmptyTitle,
@@ -106,7 +104,7 @@ export function PasskeyManager() {
       });
       setAddingName("");
       setNotice(null);
-      toast.success("已添加通行密钥，下次登录可直接使用");
+      toast.success("已添加通行密钥");
     } catch (error) {
       if (error instanceof PasskeyUserCancelledError) {
         setNotice({ kind: "error", message: "已取消添加通行密钥" });
@@ -164,9 +162,6 @@ export function PasskeyManager() {
     <Card>
       <CardHeader>
         <CardTitle className="text-base">通行密钥</CardTitle>
-        <CardDescription>
-          使用指纹、面容或安全密钥登录，无需输入密码；凭据仅绑定当前账号。
-        </CardDescription>
         {support.supported && (
           <CardAction>
             <Button
@@ -235,9 +230,6 @@ export function PasskeyManager() {
                 <KeyRoundIcon />
               </EmptyMedia>
               <EmptyTitle>还没有通行密钥</EmptyTitle>
-              <EmptyDescription>
-                点击右上角「添加通行密钥」，用本设备或安全密钥快速登录。
-              </EmptyDescription>
             </EmptyHeader>
           </Empty>
         ) : (
@@ -292,13 +284,15 @@ export function PasskeyManager() {
                       <ItemTitle className="flex w-full flex-wrap items-center gap-x-2 gap-y-1">
                         <span className="min-w-0 break-words">{credential.name || "未命名通行密钥"}</span>
                         {credential.backupEligible ? (
-                          <Badge variant={credential.backupState ? "default" : "outline"} className="shrink-0">
-                            {credential.backupState ? "已备份同步" : "可备份"}
-                          </Badge>
+                          credential.backupState ? (
+                            <span className="text-xs text-muted-foreground">已备份</span>
+                          ) : (
+                            <Badge variant="destructive" className="shrink-0">
+                              未备份
+                            </Badge>
+                          )
                         ) : (
-                          <Badge variant="outline" className="shrink-0">
-                            仅本设备
-                          </Badge>
+                          <span className="text-xs text-muted-foreground">仅本设备</span>
                         )}
                       </ItemTitle>
                     )}

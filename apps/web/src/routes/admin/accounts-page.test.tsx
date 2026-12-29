@@ -118,13 +118,13 @@ describe("AdminAccountsPage", () => {
     renderPage();
 
     await openRowMenu(0);
-    fireEvent.click(await screen.findByRole("menuitem", { name: "禁用账户" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "禁用员工" }));
 
     const dialog = await screen.findByRole("alertdialog");
-    expect(within(dialog).getByText("禁用账户？")).toBeInTheDocument();
+    expect(within(dialog).getByText("禁用员工？")).toBeInTheDocument();
     expect(within(dialog).getByText(/吊销/)).toBeInTheDocument();
 
-    const confirm = within(dialog).getByRole("button", { name: "禁用账户" }) as HTMLButtonElement;
+    const confirm = within(dialog).getByRole("button", { name: "禁用员工" }) as HTMLButtonElement;
     // 原因为空 → 不可提交
     expect(confirm.disabled).toBe(true);
 
@@ -158,10 +158,10 @@ describe("AdminAccountsPage", () => {
     renderPage();
 
     await openRowMenu(1);
-    fireEvent.click(await screen.findByRole("menuitem", { name: "解禁账户" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "解禁员工" }));
 
     const dialog = await screen.findByRole("alertdialog");
-    expect(within(dialog).getByText("解禁账户？")).toBeInTheDocument();
+    expect(within(dialog).getByText("解禁员工？")).toBeInTheDocument();
     expect(within(dialog).getByText(/恢复/)).toBeInTheDocument();
     /* 确认前不得发出请求（与同组禁用/重置一致）。 */
     expect(calledUrls().some((url) => url.includes("/unban"))).toBe(false);
@@ -173,9 +173,9 @@ describe("AdminAccountsPage", () => {
 
     /* 再次打开并确认 → 才发请求。 */
     await openRowMenu(1);
-    fireEvent.click(await screen.findByRole("menuitem", { name: "解禁账户" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "解禁员工" }));
     const confirmDialog = await screen.findByRole("alertdialog");
-    fireEvent.click(within(confirmDialog).getByRole("button", { name: "解禁账户" }));
+    fireEvent.click(within(confirmDialog).getByRole("button", { name: "解禁员工" }));
 
     await waitFor(() => {
       const unbanCall = fetchMock.mock.calls.find((call) =>
@@ -238,12 +238,12 @@ describe("AdminAccountsPage", () => {
     vi.stubGlobal("fetch", fetchMock);
     renderPage();
 
-    fireEvent.click(await screen.findByRole("button", { name: "创建账户" }));
+    fireEvent.click(await screen.findByRole("button", { name: "创建员工" }));
     const dialog = await screen.findByRole("dialog");
     fireEvent.change(within(dialog).getByLabelText("用户名"), { target: { value: "erin" } });
-    fireEvent.click(within(dialog).getByRole("button", { name: "创建账户" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "创建员工" }));
 
-    expect(await screen.findByText("账户已创建")).toBeInTheDocument();
+    expect(await screen.findByText("员工已创建")).toBeInTheDocument();
     expect(screen.getByText("仅显示一次")).toBeInTheDocument();
     expect(screen.getByDisplayValue("erin")).toBeInTheDocument();
     expect(screen.getByDisplayValue(oneTime)).toBeInTheDocument();
@@ -273,7 +273,7 @@ describe("AdminAccountsPage", () => {
     vi.stubGlobal("fetch", fetchMock);
     renderPage();
 
-    expect(await screen.findByText("账户列表暂时无法加载")).toBeInTheDocument();
+    expect(await screen.findByText("员工列表暂时无法加载")).toBeInTheDocument();
     const before = fetchMock.mock.calls.length;
     fireEvent.click(screen.getByRole("button", { name: "重试" }));
     await waitFor(() => expect(fetchMock.mock.calls.length).toBeGreaterThan(before));
@@ -310,7 +310,7 @@ describe("AdminAccountsPage", () => {
     fireEvent.click(await screen.findByRole("menuitem", { name: "查看详情" }));
 
     /* 详情面是右侧 Sheet；账户事实与邮箱身份在同一处。 */
-    expect(await screen.findByText("账户详情")).toBeInTheDocument();
+    expect(await screen.findByText("员工详情")).toBeInTheDocument();
     expect(await screen.findByText("邮箱身份")).toBeInTheDocument();
     expect(await screen.findByText("alice@fde2e.com")).toBeInTheDocument();
     expect(screen.getByText("主邮箱")).toBeInTheDocument();

@@ -53,9 +53,7 @@ export function TokenApiApp() {
   return (
     <div className="flex flex-col gap-4" data-app="token-api">
       <PageHeader
-        eyebrow="应用 · Token API"
         title="Token API"
-        description="两种启用方式共用设备席位与配置模板：企业成员使用 Hive 账号密码直接登录，访客使用 TK 授权码登录并绑定设备。"
         actions={action}
       />
 

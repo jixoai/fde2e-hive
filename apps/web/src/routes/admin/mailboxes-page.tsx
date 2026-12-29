@@ -119,14 +119,14 @@ const OWNER_OPTIONS = [
 ];
 
 const OWNER_TYPE_OPTIONS = [
-  { value: "account", label: "Hive 账号" },
+  { value: "account", label: "FDE2E 账号" },
   { value: "agent", label: "AI 员工" },
 ];
 
 /** 列表行的密码语义：agent 邮箱没有 Hive 身份，只能用于邮件客户端。 */
 function passwordHint(mailbox: Mailbox): string {
   if (mailbox.ownerType === "agent") return "客户端登录（IMAP/SMTP）";
-  return mailbox.passwordFollowsHive ? "与 Hive 密码同步" : "独立邮箱密码";
+  return mailbox.passwordFollowsHive ? "跟随登录密码" : "独立邮箱密码";
 }
 
 export function AdminMailboxesPage() {
@@ -306,9 +306,7 @@ export function AdminMailboxesPage() {
 
   const header = (
     <PageHeader
-      eyebrow="管理"
       title="邮箱管理"
-      description="为账号或 AI 员工开通 @fde2e.com 工作邮箱；停用、配额、别名与一次性密码重置都在这里。"
       actions={
         <>
           <Button
@@ -575,7 +573,7 @@ export function AdminMailboxesPage() {
           <DialogHeader>
             <DialogTitle>新建工作邮箱</DialogTitle>
             <DialogDescription>
-              选择归属并提交；邮箱由后台 reconciler 开通，创建后可用「设置密码」选择同步 Hive 密码或生成一次性密码。
+              选择归属并提交；邮箱由后台 reconciler 开通，创建后可在「设置密码」里设置独立邮箱密码。
             </DialogDescription>
           </DialogHeader>
           <div className="flex flex-col gap-3">
@@ -831,12 +829,12 @@ export function AdminMailboxesPage() {
             <DialogTitle>设置邮箱密码</DialogTitle>
             <DialogDescription>
               {resetTarget?.address ?? ""}：管理员可生成一次性随机密码或手动设置独立密码；
-              不能把邮箱密码设为用户的 Hive 密码。
+              不能把邮箱密码设为用户的 FDE2E 登录密码。
             </DialogDescription>
           </DialogHeader>
           {resetTarget?.ownerType === "agent" ? (
             <div className="rounded-lg border bg-muted/40 p-3 text-xs leading-relaxed text-muted-foreground">
-              <p className="font-medium text-foreground">AI 员工邮箱没有 Hive 账号，此密码用于邮件客户端，不能登录 Hive 控制台。</p>
+              <p className="font-medium text-foreground">AI 员工邮箱的密码用于邮件客户端，不能登录 FDE2E。</p>
               {resetTarget.client ? (
                 <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 font-mono">
                   <dt>IMAP</dt>

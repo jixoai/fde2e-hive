@@ -54,7 +54,7 @@ describe("buildCapabilityPickerModel · 三态映射", () => {
     expect(bySlug.get("tokens:read")?.state).toBe("expired");
     expect(bySlug.get("tokens:read")?.reason).toContain("2026-01-01");
     expect(bySlug.get("audit:read")?.state).toBe("inherited");
-    expect(bySlug.get("audit:read")?.reason).toContain("继承自父账号");
+    expect(bySlug.get("audit:read")?.reason).toContain("继承自所属组织");
   });
 
   it("直接授予过期但父账号仍在继承 → 按「仍生效」记 inherited", () => {

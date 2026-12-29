@@ -119,7 +119,7 @@ export function TokenApiDevicesDialog({
               title="还没有绑定设备"
               description={
                 member
-                  ? "成员在 Token API 客户端使用 Hive 账号登录后会在这里出现，并占用一个设备席位。"
+                  ? "成员在 Token API 客户端使用 FDE2E 账号登录后会在这里出现，并占用一个设备席位。"
                   : "Token API 客户端使用授权码登录后会在这里出现，并占用一个设备席位。"
               }
             />
@@ -186,7 +186,7 @@ export function TokenApiDevicesDialog({
             将解绑设备「{unbindTarget?.name || unbindTarget?.deviceId || ""}」与{noun}「
             {subject ? tokenApiSubjectTitle(subject) : ""}」的绑定，该设备将立即断开并释放席位；
             {member
-              ? "成员在客户端重新使用 Hive 账号登录即可再次绑定。"
+              ? "成员在客户端重新使用 FDE2E 账号登录即可再次绑定。"
               : "重新使用授权码登录并绑定即可再次使用。"}
             此操作不可撤销。
           </>

@@ -1,17 +1,11 @@
-// FDE2E Hive web —— 全站侧栏（收编 shadcn 官方 block sidebar-07 的 app-sidebar 形态）
-//
-// 官方出处：https://ui.shadcn.com/r/styles/base-nova/sidebar-07.json
-// 机械适配：import 路径改本仓别名；IconPlaceholder → 本仓 lucide 单色（导航表见 nav-items.ts）。
-// 业务接线（允许的组合层）：分组导航＝总览 / 接入 / 应用 / 业务 / 账户 / 管理（治理面仅 admin），页面由 useScope 决定
-//   数据作用域；用户菜单＝NavUser（官方页脚形态）。官方 class/结构/状态语义逐字保留。
-//
-// 可见性：`visibleNavGroups` 收 admin / 子账号 / **应用能力**（`useCapabilities().can`）三个维度；
-// 窄屏 Sheet 由官方 Sidebar 内建呈现，与桌面侧栏同一份数据源（不另写移动导航）。
+// FDE2E Hive web —— 全站侧栏（hive：可折叠分组导航；accounts：扁平一级导航）
 import { Link, NavLink, useLocation } from "react-router";
+import { ChevronRightIcon } from "lucide-react";
 
 import { NavUser } from "@/components/blocks/account-menu";
 import { BrandMark } from "@/components/blocks/brand-mark";
 import { matchNavItem, visibleNavGroups } from "@/components/blocks/nav-items";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import {
   Sidebar,
   SidebarContent,
@@ -26,36 +20,42 @@ import {
 } from "@/components/ui/sidebar";
 import type { Account } from "@/lib/api";
 import { useCapabilities } from "@/lib/capability-gate";
+import { useEntry } from "@/lib/entry-context";
 
 export function AppSidebar({ account, isAdmin }: { account: Account; isAdmin: boolean }) {
   const { pathname } = useLocation();
-  const activeItem = matchNavItem(pathname);
+  const entry = useEntry();
+  const activeItem = matchNavItem(pathname, entry);
   const { can } = useCapabilities();
-  const groups = visibleNavGroups({ isAdmin, isSub: account.kind === "sub", can });
+  const hasOrgMembership = (account.orgCount ?? 0) > 0;
+  const groups = visibleNavGroups({
+    isAdmin: entry === "hive" && isAdmin,
+    entry,
+    hasOrgMembership,
+    can,
+  });
+  const brand = entry === "accounts" ? "FDE2E" : "Hive 管理端";
 
-  // variant 显式取官方默认 `sidebar`：侧栏齐平贴边、容器右侧 `border-r` 分隔线（官方语义）。
-  // 不用 `inset`——inset 会给容器 p-2、给 SidebarInset 加 m-2/圆角/阴影（内容四周留边、
-  // `w-full` + 右内边距在窄视口必然横向溢出，滚动落到 body）。目标形态对齐 Cloudflare：
-  // 侧栏齐平 + 内容全幅，横向滚动只允许在表格容器（[data-slot=table-container]）内部。
   return (
     <Sidebar collapsible="icon" variant="sidebar" role="complementary" aria-label="侧栏">
       <SidebarHeader>
         <SidebarMenu>
           <SidebarMenuItem>
-            <SidebarMenuButton size="lg" render={<Link to="/" />}>
+            <SidebarMenuButton size="lg" render={<Link to={entry === "accounts" ? "/" : "/users"} />}>
               <BrandMark />
               <span className="grid flex-1 text-left text-sm leading-tight">
-                <span className="truncate font-medium">FDE2E Hive</span>
-                <span className="truncate text-xs text-muted-foreground">控制台</span>
+                <span className="truncate font-medium">{brand}</span>
+                <span className="truncate text-xs text-muted-foreground">
+                  {entry === "accounts" ? "accounts.fde2e.com" : "hive.fde2e.com"}
+                </span>
               </span>
             </SidebarMenuButton>
           </SidebarMenuItem>
         </SidebarMenu>
       </SidebarHeader>
       <SidebarContent role="navigation" aria-label="主导航">
-        {groups.map((group) => (
-          <SidebarGroup key={group.label}>
-            {!group.hideLabel && <SidebarGroupLabel>{group.label}</SidebarGroupLabel>}
+        {groups.map((group) => {
+          const items = (
             <SidebarMenu>
               {group.items.map((item) => (
                 <SidebarMenuItem key={item.url}>
@@ -70,8 +70,29 @@ export function AppSidebar({ account, isAdmin }: { account: Account; isAdmin: bo
                 </SidebarMenuItem>
               ))}
             </SidebarMenu>
-          </SidebarGroup>
-        ))}
+          );
+          if (entry === "accounts" || group.hideLabel) {
+            return (
+              <SidebarGroup key={group.label}>
+                {!group.hideLabel && entry === "hive" ? (
+                  <SidebarGroupLabel>{group.label}</SidebarGroupLabel>
+                ) : null}
+                {items}
+              </SidebarGroup>
+            );
+          }
+          return (
+            <Collapsible key={group.label} defaultOpen>
+              <SidebarGroup>
+                <SidebarGroupLabel render={<CollapsibleTrigger />}>
+                  {group.label}
+                  <ChevronRightIcon className="ml-auto transition-transform data-[panel-open]:rotate-90" />
+                </SidebarGroupLabel>
+                <CollapsibleContent>{items}</CollapsibleContent>
+              </SidebarGroup>
+            </Collapsible>
+          );
+        })}
       </SidebarContent>
       <SidebarFooter>
         <NavUser account={account} isAdmin={isAdmin} />

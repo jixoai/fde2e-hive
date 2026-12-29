@@ -202,7 +202,7 @@ export function TokenApiMembersPanel({
       <EmptyState
         icon={<UserRoundIcon />}
         title="还没有成员账号"
-        description="启用企业成员账号后，成员可在 Token API 客户端使用 Hive 账号密码直接登录，无需访客授权码。"
+        description="启用企业成员账号后，成员可在 Token API 客户端使用 FDE2E 账号密码直接登录，无需访客授权码。"
         action={
           <Button variant="outline" onClick={() => onCreateOpenChange(true)}>
             <PlusIcon data-icon="inline-start" />
@@ -336,7 +336,7 @@ export function TokenApiMembersPanel({
         title="删除成员账号？"
         description={
           <>
-            成员账号「{deleteTarget?.name ?? ""}」的 Token API 访问将被永久删除，已绑定设备会失去访问权限；成员 Hive 账号本身不受影响。此操作不可撤销。
+            成员账号「{deleteTarget?.name ?? ""}」的 Token API 访问将被永久删除，已绑定设备会失去访问权限；成员 FDE2E 账号本身不受影响。此操作不可撤销。
           </>
         }
         confirmLabel="删除成员账号"

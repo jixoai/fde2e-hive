@@ -127,10 +127,10 @@ describe("AdminCapabilitiesPage", () => {
     mockApi();
     renderPage("/capabilities?accountId=u1");
 
-    /* 主体面板：显示名 / 用户名 / 子账号 / 父账号 */
+    /* 主体面板：显示名 / 用户名 / 组织成员 / 所属组织 */
     expect(await screen.findByRole("heading", { name: "Alice" })).toBeInTheDocument();
     expect(screen.getAllByText("alice").length).toBeGreaterThan(0);
-    expect(screen.getByText("子账号")).toBeInTheDocument();
+    expect(screen.getByText("组织成员")).toBeInTheDocument();
     expect(screen.getByText("u0")).toBeInTheDocument();
 
     /* 能力目录：标准目录全量在，可勾选 */
@@ -139,7 +139,7 @@ describe("AdminCapabilitiesPage", () => {
     expect(screen.getAllByText("申请与修改").length).toBeGreaterThan(0);
 
     /* 继承项：显示继承徽章与原因 */
-    expect(screen.getByText("继承自父账号，不可在此移除")).toBeInTheDocument();
+    expect(screen.getAllByText(/继承.*不可在此移除/).length).toBeGreaterThan(0);
 
     /* 直接能力明细：人话名 + 来源 + 有效期（已过期项仍列出） */
     const detailCard = screen.getByText("直接能力明细").closest('[data-slot="card"]');

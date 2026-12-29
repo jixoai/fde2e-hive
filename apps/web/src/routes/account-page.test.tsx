@@ -1,82 +1,57 @@
-// FDE2E Hive web —— 我的账户页单测（登出确认门：先确认、取消不发请求、确认后调用 logout）
+// FDE2E Hive web —— accounts 用户端「账号信息」页单测
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { screen } from "@testing-library/react";
 
 const mocks = vi.hoisted(() => ({
   useMe: vi.fn(),
-  useLogout: vi.fn(),
 }));
 
 vi.mock("@/lib/hooks", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/hooks")>();
-  return { ...actual, useMe: mocks.useMe, useLogout: mocks.useLogout };
+  return { ...actual, useMe: mocks.useMe };
 });
 
-/* 最近活动自带审计查询，与本页登出用例无关——以空件替代，保持用例聚焦。 */
-vi.mock("@/components/blocks/recent-activity", () => ({
-  RecentActivity: () => null,
-}));
-
 import { AccountPage } from "@/routes/account-page";
-import { formatDateTime } from "@/lib/format";
 import { makeMe, renderPage } from "@/test/list-harness";
 
-const logout = { isPending: false, mutateAsync: vi.fn<() => Promise<void>>() };
-
 beforeEach(() => {
-  logout.mutateAsync.mockReset();
-  logout.mutateAsync.mockResolvedValue(undefined);
   mocks.useMe.mockReturnValue({
     isPending: false,
     isError: false,
-    data: makeMe(),
+    data: makeMe({ realm: "external", actorKind: "human" }),
     refetch: vi.fn(),
   });
-  mocks.useLogout.mockReturnValue(logout);
 });
 
-describe("AccountPage 登出确认", () => {
-  it("点击登出先弹确认，取消后不调用 logout", async () => {
+describe("AccountPage", () => {
+  it("展示名字、用户名与加入时间，以及登录与安全入口", async () => {
     renderPage(<AccountPage />, { route: "/account" });
-
-    fireEvent.click(await screen.findByRole("button", { name: "退出登录" }));
-    const dialog = await screen.findByRole("alertdialog");
-    expect(within(dialog).getByText("退出登录？")).toBeInTheDocument();
-
-    fireEvent.click(within(dialog).getByRole("button", { name: "取消" }));
-
-    await waitFor(() => {
-      expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
-    });
-    expect(logout.mutateAsync).not.toHaveBeenCalled();
+    expect(await screen.findByText("账号信息")).toBeInTheDocument();
+    expect(screen.getByText("Alice")).toBeInTheDocument();
+    expect(screen.getByText("alice")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /登录与安全/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /修改密码/ })).toBeInTheDocument();
   });
 
-  it("确认后才调用 logout", async () => {
-    renderPage(<AccountPage />, { route: "/account" });
-
-    fireEvent.click(await screen.findByRole("button", { name: "退出登录" }));
-    const dialog = await screen.findByRole("alertdialog");
-    /* 触发钮与确认钮同名：「退出登录」——只在确认框内取动作钮。 */
-    fireEvent.click(within(dialog).getByRole("button", { name: "退出登录" }));
-
-    await waitFor(() => {
-      expect(logout.mutateAsync).toHaveBeenCalledTimes(1);
-    });
-  });
-
-  it("初始密码待修改：到期时间走共享时间格式（分钟精度）", async () => {
-    const expiresAt = "2026-12-01T03:04:00.000Z";
+  it("不展示 realm / actor_kind / role 等内部枚举", async () => {
     mocks.useMe.mockReturnValue({
       isPending: false,
       isError: false,
-      data: makeMe({ mustChangePassword: true, initialPasswordExpiresAt: expiresAt }),
+      data: makeMe({ role: "admin", realm: "internal", actorKind: "agent", email: "admin@fde2e.com" }),
       refetch: vi.fn(),
     });
     renderPage(<AccountPage />, { route: "/account" });
+    expect(await screen.findByText("账号信息")).toBeInTheDocument();
+    expect(screen.queryByText(/管理员|普通用户/)).toBeNull();
+    expect(screen.queryByText(/管理员|普通用户|人类员工|AI 员工|外部|内部/)).toBeNull();
+    expect(screen.queryByText(/internal|external|human|agent/)).toBeNull();
+  });
 
-    expect(await screen.findByText("初始密码待修改")).toBeInTheDocument();
-    expect(
-      screen.getByText(`初始密码将于 ${formatDateTime(expiresAt)} 过期，请尽快修改。`),
-    ).toBeInTheDocument();
+  it("加载失败可重试", async () => {
+    const refetch = vi.fn();
+    mocks.useMe.mockReturnValue({ isPending: false, isError: true, data: undefined, refetch });
+    renderPage(<AccountPage />, { route: "/account" });
+    expect(await screen.findByText("加载失败")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "重试" })).toBeInTheDocument();
   });
 });

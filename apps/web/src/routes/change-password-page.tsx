@@ -1,5 +1,5 @@
-// FDE2E Hive web —— /change-password 页（强制改密门的前端对偶）
-// 未登录 → /login；mustChangePassword=true → 强制模式；已登录未强制 → 普通改密亦可。
+// FDE2E Hive web —— /change-password 页（强制改密门的前端对偶；accounts 域承载）
+// 未登录 → /login（hive 域跳 accounts）；mustChangePassword=true → 强制模式；已登录未强制 → 普通改密。
 import { Link } from "react-router";
 
 import { BrandMark } from "@/components/blocks/brand-mark";
@@ -15,13 +15,16 @@ export function ChangePasswordPage() {
       <div className="flex w-full max-w-sm flex-col gap-6">
         <Link to="/" className="flex items-center gap-2 self-center font-medium">
           <BrandMark />
-          FDE2E Hive
+          FDE2E
         </Link>
         <ChangePasswordForm forced={forced} />
         {!forced && (
-          <p className="px-6 text-center text-sm text-muted-foreground">
-            想返回？<Link to="/">回到账户中心</Link>
-          </p>
+          <Link
+            to="/account"
+            className="self-center text-sm text-muted-foreground underline underline-offset-4 hover:text-foreground"
+          >
+            返回我的账号
+          </Link>
         )}
       </div>
     </div>

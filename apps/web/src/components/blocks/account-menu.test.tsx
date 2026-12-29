@@ -1,0 +1,86 @@
+// FDE2E Hive web —— 账户菜单单测（退出登录确认门 + 按入口菜单项）
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+
+const hooks = vi.hoisted(() => ({
+  logout: vi.fn(),
+}));
+const externalNav = vi.hoisted(() => ({ replace: vi.fn() }));
+vi.mock("@/lib/hooks", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/hooks")>();
+  return {
+    ...actual,
+    useLogout: () => ({ isPending: false, mutateAsync: hooks.logout }),
+  };
+});
+vi.mock("@/lib/external-nav", () => ({
+  replaceExternal: externalNav.replace,
+  assignExternal: vi.fn(),
+}));
+
+import { AccountMenu } from "@/components/blocks/account-menu";
+import { EntryProvider } from "@/lib/entry-context";
+import { makeMe, renderPage } from "@/test/list-harness";
+
+const account = makeMe().account;
+
+afterEach(() => {
+  hooks.logout.mockReset();
+  externalNav.replace.mockReset();
+});
+
+function renderMenu(entry: "hive" | "accounts", isAdmin = false) {
+  return renderPage(
+    <EntryProvider entry={entry}>
+      <AccountMenu account={account} isAdmin={isAdmin} />
+    </EntryProvider>,
+    { route: entry === "accounts" ? "/account" : "/users" },
+  );
+}
+
+function openMenu() {
+  fireEvent.pointerDown(screen.getByRole("button", { name: "账户菜单" }), {
+    button: 0,
+    ctrlKey: false,
+  });
+  fireEvent.click(screen.getByRole("button", { name: "账户菜单" }));
+}
+
+describe("AccountMenu", () => {
+  it("accounts 入口：菜单含账号信息与关联的应用，不含管理入口", async () => {
+    renderMenu("accounts");
+    openMenu();
+    const menu = await screen.findByRole("menu");
+    expect(within(menu).getByText("账号信息")).toBeInTheDocument();
+    expect(within(menu).getByText("关联的应用")).toBeInTheDocument();
+    expect(within(menu).queryByText(/员工|账户管理|审计日志/)).toBeNull();
+  });
+
+  it("hive 入口 admin：菜单含员工列表与审计日志", async () => {
+    renderMenu("hive", true);
+    openMenu();
+    const menu = await screen.findByRole("menu");
+    expect(within(menu).getByText("员工列表")).toBeInTheDocument();
+    expect(within(menu).getByText("审计日志")).toBeInTheDocument();
+  });
+
+  it("退出登录先确认：取消不调用 logout；确认后调用并跳 accounts 登录", async () => {
+    hooks.logout.mockResolvedValue(undefined);
+    renderMenu("hive", true);
+    openMenu();
+    const menu = await screen.findByRole("menu");
+    fireEvent.click(within(menu).getByText("退出登录"));
+    const dialog = await screen.findByRole("alertdialog");
+    expect(within(dialog).getByText("退出登录？")).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole("button", { name: "取消" }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    expect(hooks.logout).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "账户菜单" }));
+    fireEvent.click(within(await screen.findByRole("menu")).getByText("退出登录"));
+    const confirm = await screen.findByRole("alertdialog");
+    fireEvent.click(within(confirm).getByRole("button", { name: "退出登录" }));
+    await waitFor(() => expect(hooks.logout).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(externalNav.replace).toHaveBeenCalled());
+  });
+});

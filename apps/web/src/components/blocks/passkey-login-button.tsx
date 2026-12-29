@@ -75,16 +75,16 @@ export function PasskeyLoginButton({ onSuccess, onError, identifier }: PasskeyLo
         variant="outline"
         onClick={() => void handleClick()}
         disabled={!support.supported || busy}
-        aria-describedby="passkey-login-hint"
+        {...(support.supported ? {} : { "aria-describedby": "passkey-login-hint" })}
       >
         {busy ? <Spinner data-icon="inline-start" /> : <KeyRoundIcon data-icon="inline-start" />}
-        使用通行密钥登录
+        使用通行密钥（Passkey）登录
       </Button>
-      <p id="passkey-login-hint" className="text-center text-xs text-balance text-muted-foreground">
-        {support.supported
-          ? "指纹、面容或安全密钥，一键登录"
-          : support.reason}
-      </p>
+      {!support.supported ? (
+        <p id="passkey-login-hint" className="text-center text-xs text-balance text-muted-foreground">
+          {support.reason}
+        </p>
+      ) : null}
       {localError && (
         <Alert variant="destructive">
           <AlertTitle>通行密钥登录失败</AlertTitle>

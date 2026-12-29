@@ -236,7 +236,7 @@ describe("AdminMailboxesPage · AI 员工邮箱", () => {
     fireEvent.click(await screen.findByRole("menuitem", { name: "设置密码" }));
     const dialog = await screen.findByRole("dialog", { name: "设置邮箱密码" });
     expect(
-      within(dialog).getByText(/AI 员工邮箱没有 Hive 账号/),
+      within(dialog).getByText(/AI 员工邮箱的密码用于邮件客户端/),
     ).toBeInTheDocument();
     expect(within(dialog).getByText(/993/)).toBeInTheDocument();
     expect(within(dialog).getByText(/587/)).toBeInTheDocument();
