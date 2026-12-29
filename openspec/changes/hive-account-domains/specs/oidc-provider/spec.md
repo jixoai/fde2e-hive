@@ -59,3 +59,26 @@ authorize/consent 是 browser-only 例外并写 `hive-cli:ignore` 理由。clien
 
 - **WHEN** 迁移执行或管理员创建/更新 client 时提交 `realm_scope`
 - **THEN** 只接受 `internal|external|both`，非法值返回 400；存量 client 均完成回填且可被授权校验读取
+
+### Requirement: chat-web 公共客户端接入
+
+Hive SHALL 通过迁移种子/迁移提供公共 OIDC 客户端 `chat-web`（`name=FDE2E Chat`、`kind=public`、
+`require_pkce=true`、`realm_scope=both`、scopes `openid profile`、redirect 精确匹配
+`https://chat.fde2e.com/`、`https://alpha-chat.fde2e.com/`、`http://localhost:8090/`、
+`http://127.0.0.1:8090/`），其 issuer 随统一登录中心切换为 `https://accounts.fde2e.com`；
+internal 员工与 external 客户均可在 accounts 域授权 `chat-web`，external 客户还须满足 Chat
+应用发布状态（`public_on` 或 `beta` 名单内）才可完成 Chat 登录。`/oauth/token` 与 discovery
+（及 userinfo/revoke）MUST 对 `CHAT_CLIENT_ORIGINS` 白名单来源返回 CORS 头并响应 `OPTIONS`
+预检；CSRF `originGuard` MUST 对 `/oauth/*` 的 POST 放行 chat origins。`/oauth/token` MUST 接受
+`chat-web` 的 PKCE S256 授权码兑换（无 client secret），并校验 client `realm_scope` 与账号
+realm 匹配及账号 active 非 banned。
+
+#### Scenario: chat-web 授权码 + PKCE 兑换
+- GIVEN `chat-web` 公共客户端已 seed 且 issuer 为 accounts，浏览器以 PKCE S256 发起 authorize 并同意
+- WHEN 从 `https://chat.fde2e.com` 跨域 `POST /oauth/token`（authorization_code + code + code_verifier）
+- THEN 返回 access_token；响应带该来源 ACAO；OPTIONS 预检 204 带允许头；external 客户在 Chat 为 public_off 时 authorize/exchange 被拒
+
+#### Scenario: 非白名单来源无 CORS 授权
+- GIVEN 来源不在 `CHAT_CLIENT_ORIGINS`
+- WHEN 跨域请求 `/oauth/token` 或 `/.well-known/openid-configuration`
+- THEN 响应不包含 `Access-Control-Allow-Origin`

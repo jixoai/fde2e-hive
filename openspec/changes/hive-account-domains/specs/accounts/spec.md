@@ -40,6 +40,11 @@
 - **WHEN** 非 admin 会话或 external 账号调用 `/api/admin/*`
 - **THEN** 403，且记审计
 
+#### Scenario: 管理端只列企业账号
+
+- **WHEN** 系统存在 internal 员工账号与 external 客户账号
+- **THEN** 管理员 `GET /api/admin/accounts` 默认（`realm=internal`）只返回员工账号、`realm=external` 只返回客户账号，不互相混入；`POST /api/admin/accounts` 创建的账号为 `realm=internal`；`/api/apps/magpie/accounts` 的绑定目标列表仍包含两类账号
+
 ### Requirement: 功能分配与子账号承载（schema 就绪）
 
 账户能力分配 SHALL 由 `capability_grants` 承载（来源 manual/invite/plan/template，无价格字段）；
