@@ -5,7 +5,7 @@
 ### Requirement: 生成命令族与命令映射
 
 CLI SHALL 依据操作目录生成资源命令族，账号类命令 MUST 统一收敛到 `hive accounts …` 模块化子命令：
-`hive accounts list|show|create|reset-password|set-status`（保留语义，支持 `--realm internal|external` 与 `--org <id>` 筛选）、
+`hive accounts list|show|create|reset-password|set-status|set-role`（保留语义，支持 `--realm internal|external` 与 `--org <id>` 筛选；`create` 删除 `--kind personal|sub` 与 `--parent`，新增 `--realm internal|external` 与 `--actor-kind human|agent`；`show` 对应 `GET /api/admin/accounts/{id}`；`set-role` 仅 internal human 可设 admin）、
 `hive accounts grants get|grant|revoke|set`（原能力分配/授予）、
 `hive accounts templates list|show|create|update|delete|apply|batch-apply`（权限模板）、
 `hive accounts apps list|show|set-status|beta-add|beta-remove`（应用目录与发布状态）、
@@ -44,6 +44,7 @@ MUST NOT 新增 `hive employee`/`hive customer` 顶层命令；`hive subaccounts
 - **WHEN** 执行 `hive accounts list --realm external --org <orgId>`
 - **THEN** 请求携带对应查询参数，返回仅属于该 realm 与组织的账号；响应含 `items,page,pageSize,total` 时状态行照常上屏
 
+
 ### Requirement: 访问控制与一次性凭证回显
 
 audience=admin 的命令 MUST 由后端既有强制（非 admin 403、external 账号一律 403），CLI MUST 原样透出错误码与 hint，MUST NOT 本地越权放行。账号模块的 admin 命令（`hive accounts` 下对全站账号/客户/组织/模板/应用的治理操作）MUST 要求 internal admin 会话；组织成员自助命令（`hive accounts orgs members list|create` 由组织 owner/admin 调用时）MUST 由后端按组织角色校验，CLI 不预判。创建类命令产生的一次性明文（初始密码/API 令牌/邀请凭证）SHALL 仅出现在该次响应中，后续 list/show MUST NOT 含明文。
@@ -62,3 +63,24 @@ audience=admin 的命令 MUST 由后端既有强制（非 admin 403、external �
 
 - **WHEN** `hive tunnels create` 或 `hive tokens create` 成功
 - **THEN** 明文令牌仅出现在该次响应中；随后 `list`/`show` 的输出 MUST NOT 含明文
+
+## ADDED Requirements
+
+### Requirement: CLI 登录 origin 与账密流
+
+`hive auth login` 的浏览器授权页与换票端点 MUST 走统一登录中心 `ACCOUNTS_ORIGIN`（默认
+`https://accounts.fde2e.com`，可 env/flag 覆盖）：打开 `<ACCOUNTS_ORIGIN>/cli/authorize`，
+交换 `POST <ACCOUNTS_ORIGIN>/api/cli/token`；换取 PAT 后所有 API 请求仍以 `origin`（默认
+`https://hive.fde2e.com`）携带 `Authorization: Bearer`，不依赖跨域 cookie；`hive oauth
+consents list` 走 hive host 的 `GET /api/oauth/consents`。交付二进制为 Go `cli/`。
+
+#### Scenario: 授权页指向 accounts 域
+
+- **WHEN** 未登录用户运行 `hive auth login` 且未覆盖 origin
+- **THEN** 浏览器打开 `https://accounts.fde2e.com/cli/authorize?...`，回调换票请求发往 accounts 域
+  `/api/cli/token`，后续管理命令请求发往 hive 域并携带 Bearer PAT
+
+#### Scenario: hive 域不再提供密码登录
+
+- **WHEN** 对 `https://hive.fde2e.com` 发起 `POST /api/auth/login` 或打开 `/login`
+- **THEN** 返回 404/405（或 302 到 accounts 登录），不接受密码直输

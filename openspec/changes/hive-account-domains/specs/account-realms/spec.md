@@ -65,12 +65,12 @@ redirect，重放或过期 MUST 拒绝；非 internal 或非 admin 账号不得�
 
 ### Requirement: 跨域会话与凭据隔离
 
-两入口 SHALL 使用各自 host-only 会话 cookie，MUST NOT 在 `Domain=.fde2e.com` 下共享 cookie；internal 与 external 会话 MUST 按 realm 可区分并可在吊销时传播。外部账号 MUST NOT 获得 internal API 的会话。
+两入口 SHALL 使用各自 host-only 会话 cookie，MUST NOT 在 `Domain=.fde2e.com` 下共享 cookie；会话记录 SHALL 带受众（`sessions.audience ∈ {accounts, hive}`），accounts 只接受 `accounts` 受众会话、hive 管理 API 只接受 `hive` 受众会话（同库会话 cookie 复制也不被接受）；internal 与 external 会话 MUST 按 realm 可区分并可在吊销时传播。外部账号 MUST NOT 获得 internal API 的会话。
 
 #### Scenario: cookie 不跨域
 
 - **WHEN** 用户在 accounts.fde2e.com 登录后请求 hive.fde2e.com 的管理 API
-- **THEN** accounts 会话 cookie 不被发送到 hive host，hive 不认可该会话为管理会话
+- **THEN** accounts 会话 cookie 不被发送到 hive host；即使复制 accounts 会话 cookie 调 hive 管理 API 也因 `audience='accounts'` 被拒（401/403）
 
 #### Scenario: 封禁传播
 
