@@ -25,6 +25,7 @@ import (
 
 	"github.com/danielgtaylor/huma/v2"
 
+	"github.com/jixoai/fde2e-hive/server/internal/aliyunrpc"
 	"github.com/jixoai/fde2e-hive/server/internal/apierr"
 	"github.com/jixoai/fde2e-hive/server/internal/endpointcrypto"
 	"github.com/jixoai/fde2e-hive/server/internal/netguard"
@@ -143,11 +144,12 @@ func smsProviderError(code, message string) *apierr.Error {
 }
 
 // smsProviderPublicCode reports whether an upstream provider code may be echoed
-// in API error hints. aliyunrpc.NormalizeCode already maps anything that is not
-// a compact identifier to "provider_error"; that generic placeholder carries no
-// diagnostic value, so it is omitted from hints as well.
+// in API error hints. The code is re-normalized here as defense in depth (the
+// RPC transport already normalizes, but a future caller passing a raw value
+// must not be able to reflect upstream text); the generic "provider_error"
+// placeholder carries no diagnostic value and is omitted from hints.
 func smsProviderPublicCode(code string) (string, bool) {
-	v := strings.TrimSpace(code)
+	v := aliyunrpc.NormalizeCode(code)
 	if v == "" || v == "provider_error" {
 		return "", false
 	}
@@ -343,6 +345,14 @@ func (a *api) smsChannelConfig(ctx context.Context, ch sms.Channel) (sms.Config,
 			WithAction("请先在阿里云 RAM 管理中更新账户并填写 AccessKeyId / AccessKeySecret")
 	}
 	endpoint := smsChannelEndpointOrDefault(ch.Endpoint)
+	// Defense in depth: re-check the stored endpoint at call time too, so a
+	// legacy row (written before the host allowlist existed) cannot send the
+	// bound RAM credentials and signed payload to an arbitrary host.
+	if normalized, problem := smsNormalizeEndpoint(endpoint, a.cfg.SMSAllowLoopback, isAliyunSMSEndpointHost); problem != "" || normalized == "" {
+		return sms.Config{}, apierr.New(http.StatusConflict, apierr.CodeConflict,
+			"短信通道 endpoint 不在允许范围").
+			WithAction("请将通道 endpoint 更新为阿里云官方域名（dysmsapi.*.aliyuncs.com）")
+	}
 	return sms.Config{
 		RegionID:        smsChannelRegionOrDefault(ch.Region),
 		Endpoint:        endpoint,

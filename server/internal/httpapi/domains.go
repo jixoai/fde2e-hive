@@ -115,6 +115,14 @@ func (a *api) domainChannelConfig(ctx context.Context, ch dns.DomainChannel) (dn
 			WithAction("请先在阿里云 RAM 管理中更新账户并填写 AccessKeyId / AccessKeySecret")
 	}
 	endpoint := domainEndpointOrDefault(ch.Endpoint)
+	// Defense in depth: re-check the stored endpoint at call time too, so a
+	// legacy row (written before the host allowlist existed) cannot send the
+	// bound RAM credentials and signed payload to an arbitrary host.
+	if normalized, problem := smsNormalizeEndpoint(endpoint, a.cfg.SMSAllowLoopback, isAliyunDNSEndpointHost); problem != "" || normalized == "" {
+		return dns.Config{}, apierr.New(http.StatusConflict, apierr.CodeConflict,
+			"域名通道 endpoint 不在允许范围").
+			WithAction("请将域名通道 endpoint 更新为阿里云官方域名（alidns.*.aliyuncs.com）")
+	}
 	return dns.Config{
 		Endpoint:        endpoint,
 		AccessKeyID:     accessKeyID,

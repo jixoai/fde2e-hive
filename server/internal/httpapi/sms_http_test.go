@@ -706,6 +706,24 @@ func TestSMSGlobalWriteAndCrossGroupIsolation(t *testing.T) {
 	if redirectHits != 0 {
 		t.Errorf("provider redirect was followed: target hits = %d", redirectHits)
 	}
+	// Defense in depth: a legacy row written before the host allowlist (direct
+	// DB insert with an arbitrary public endpoint) must not be dialed with the
+	// bound RAM credentials — call-time check returns 409.
+	var legacySMSID string
+	if err := pool.QueryRow(context.Background(), `
+INSERT INTO sms_channels (group_id, name, provider, region, endpoint, ram_account_id, config, status, priority)
+VALUES ($1::uuid, $2, 'aliyun', 'cn-hangzhou', 'https://attacker.example.com/', $3::uuid, '{}'::jsonb, 'active', 9999)
+RETURNING id::text`, g1ID, "legacy-sms-"+suffix, ssrfAccountID).Scan(&legacySMSID); err != nil {
+		t.Fatalf("insert legacy sms channel: %v", err)
+	}
+	legacySmsTest := adminEnv.do(t, http.MethodPost, "/api/sms/channels/"+legacySMSID+"/test", "", nil)
+	assertErrorCode(t, assertStatus(t, legacySmsTest, http.StatusConflict), "E_CONFLICT")
+	if !strings.Contains(string(legacySmsTest.body), "endpoint 不在允许范围") {
+		t.Errorf("legacy sms endpoint body = %s", legacySmsTest.body)
+	}
+	if _, err := pool.Exec(context.Background(), `DELETE FROM sms_channels WHERE id = $1::uuid`, legacySMSID); err != nil {
+		t.Fatalf("cleanup legacy sms channel: %v", err)
+	}
 	_ = fake
 }
 

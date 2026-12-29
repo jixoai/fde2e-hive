@@ -50,7 +50,7 @@ func GetCallerIdentity(ctx context.Context, cfg Config) (CallerIdentity, error) 
 	if decodeErr := json.Unmarshal(env.Raw, &parsed); decodeErr != nil {
 		return CallerIdentity{}, &Error{Code: "invalid_response", Message: ErrorText("invalid_response"), HTTPStatus: http.StatusOK}
 	}
-	if code := strings.TrimSpace(parsed.Code); code != "" && code != "OK" {
+	if code := NormalizeCode(parsed.Code); code != "" && code != "OK" {
 		return CallerIdentity{}, &Error{Code: code, Message: ErrorText(code), HTTPStatus: http.StatusOK}
 	}
 	if strings.TrimSpace(parsed.AccountID) == "" {

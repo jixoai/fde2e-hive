@@ -29,7 +29,7 @@ endpoint 缺省 `https://alidns.aliyuncs.com/` 并走 SSRF 守卫，响应只回
 - WHEN 创建或更新域名通道
 - THEN 返回 400 `E_VALIDATION`，不落库；生产只接受 https 域名服务阿里云官方域名（`alidns.*.aliyuncs.com`，如
   `alidns.aliyuncs.com` / `alidns.ap-southeast-1.aliyuncs.com`），拒绝其他公网域名与阿里云其它服务域名，
-  端点空串视为未提供保持原值；仅 `HIVE_ENV=development` 允许回环联调。
+  端点空串视为未提供保持原值；调用时也会复验已存 endpoint（遗留非法行返回 409）；仅 `HIVE_ENV=development` 允许回环联调。
 
 #### Scenario: 只能绑定 active 账户
 - GIVEN 某 RAM 账户不存在或为 disabled

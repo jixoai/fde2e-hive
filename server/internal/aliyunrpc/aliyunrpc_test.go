@@ -128,6 +128,7 @@ func TestAliyunRPCCallerIdentityErrorsDoNotEchoUpstreamMessage(t *testing.T) {
 		{"method", http.StatusForbidden, `{"Code":"UnsupportedHTTPMethod","Message":"` + rawMsg + `"}`, "UnsupportedHTTPMethod", "阿里云接口不支持该请求方法"},
 		{"nonjson", http.StatusOK, `<html>` + rawMsg + `</html>`, "invalid_response", "阿里云服务响应异常"},
 		{"empty account", http.StatusOK, `{"UserId":"u"}`, "invalid_response", "阿里云服务响应异常"},
+		{"200 arbitrary code", http.StatusOK, `{"Code":"<script>RAW-UPSTREAM-CODE</script>","AccountId":"1"}`, "provider_error", "阿里云拒绝请求"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

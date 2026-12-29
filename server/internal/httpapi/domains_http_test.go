@@ -399,6 +399,22 @@ func TestDomainChannelsAndLiveRecords(t *testing.T) {
 	if draftStatus.status != http.StatusBadRequest && draftStatus.status != http.StatusUnprocessableEntity {
 		t.Errorf("invalid domain status = %d, want 400/422 (body %s)", draftStatus.status, draftStatus.body)
 	}
+	// Defense in depth: a legacy row written before the host allowlist (direct
+	// DB insert with an arbitrary public endpoint) must not be dialed with the
+	// bound RAM credentials — call-time check returns 409.
+	if _, err := pool.Exec(context.Background(), `
+INSERT INTO domain_channels (name, provider, ram_account_id, endpoint, status, priority)
+VALUES ($1, 'aliyun', $2::uuid, 'https://attacker.example.com/', 'active', 9999)`, "legacy-domain-"+suffix, ramAccountID); err != nil {
+		t.Fatalf("insert legacy domain channel: %v", err)
+	}
+	legacyList := adminEnv.do(t, http.MethodGet, "/api/domains", "", nil)
+	assertErrorCode(t, assertStatus(t, legacyList, http.StatusConflict), "E_CONFLICT")
+	if !strings.Contains(string(legacyList.body), "endpoint 不在允许范围") {
+		t.Errorf("legacy endpoint body = %s", legacyList.body)
+	}
+	if _, err := pool.Exec(context.Background(), `DELETE FROM domain_channels WHERE name = $1`, "legacy-domain-"+suffix); err != nil {
+		t.Fatalf("cleanup legacy domain channel: %v", err)
+	}
 
 	// channel test: DescribeDomains probe persists lastCheckedAt/ok and audits
 	testRes := adminEnv.do(t, http.MethodPost, "/api/domains/channels/"+channelID+"/test", "", nil)

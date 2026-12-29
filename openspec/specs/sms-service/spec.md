@@ -71,7 +71,8 @@ region（默认 `cn-hangzhou`）、endpoint（默认 `https://dysmsapi.aliyuncs.
 - WHEN 创建或更新通道
 - THEN 返回 400 `E_VALIDATION`，不落库；生产只接受 https 短信服务阿里云官方域名（`dysmsapi.*.aliyuncs.com`，如
   `dysmsapi.aliyuncs.com` / `dysmsapi.ap-southeast-1.aliyuncs.com`），拒绝其他公网域名与阿里云其它服务域名，
-  避免把绑定 RAM 凭据与签名请求发往任意主机；仅 `HIVE_ENV=development` 允许回环联调。
+  避免把绑定 RAM 凭据与签名请求发往任意主机；调用时也会复验已存 endpoint（遗留非法行返回 409）；
+  仅 `HIVE_ENV=development` 允许回环联调。
 
 #### Scenario: 通道不接收自有密钥
 - GIVEN 创建或更新通道的请求携带 AccessKey 字段
