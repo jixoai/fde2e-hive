@@ -178,3 +178,58 @@ func TestAliyunRPCCallDoesNotFollowRedirects(t *testing.T) {
 		t.Errorf("redirect followed: target hits = %d", hits)
 	}
 }
+
+func TestAliyunRPCNormalizesUnknownUpstreamCodes(t *testing.T) {
+	if got := NormalizeCode("isv.SMS_TEMPLATE_ILLEGAL"); got != "isv.SMS_TEMPLATE_ILLEGAL" {
+		t.Errorf("known code changed: %q", got)
+	}
+	if got := NormalizeCode(""); got != "" {
+		t.Errorf("empty code = %q, want empty", got)
+	}
+	for _, bad := range []string{"<script>alert(1)</script>", strings.Repeat("x", 65), "has space", "上游拒绝"} {
+		if got := NormalizeCode(bad); got != "provider_error" {
+			t.Errorf("NormalizeCode(%q) = %q, want provider_error", bad, got)
+		}
+	}
+	raw := "<script>RAW-UPSTREAM-CODE</script>"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte(`{"Code":"` + raw + `","Message":"RAW-UPSTREAM-MSG"}`))
+	}))
+	defer srv.Close()
+	_, err := Call(context.Background(), "SendSms", "2017-05-25", nil, Config{
+		Endpoint: srv.URL, AccessKeyID: "ak", AccessKeySecret: "sk", HTTPClient: srv.Client(), RequireOK: true,
+	})
+	if err == nil {
+		t.Fatal("expected error")
+	}
+	var ae *Error
+	if !errors.As(err, &ae) {
+		t.Fatalf("error type = %T", err)
+	}
+	if ae.Code != "provider_error" || ae.Message != ErrorText("provider_error") {
+		t.Errorf("error = %+v", ae)
+	}
+	if strings.Contains(err.Error(), "RAW-UPSTREAM") {
+		t.Errorf("error echoed upstream code text: %v", err)
+	}
+}
+
+func TestAliyunRPCCallKeepsRawDespiteRawKeyInResponse(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"Code":"OK","RequestId":"r-raw","Raw":{"hijack":true}}`))
+	}))
+	defer srv.Close()
+	env, err := Call(context.Background(), "DescribeDomains", "2015-01-09", nil, Config{
+		Endpoint: srv.URL, AccessKeyID: "ak", AccessKeySecret: "sk", HTTPClient: srv.Client(),
+	})
+	if err != nil {
+		t.Fatalf("Call error: %v", err)
+	}
+	if !strings.Contains(string(env.Raw), `"Code":"OK"`) {
+		t.Errorf("Envelope.Raw was overwritten by response field: %s", env.Raw)
+	}
+	if env.Code != "OK" || env.RequestID != "r-raw" {
+		t.Errorf("envelope = %+v", env)
+	}
+}

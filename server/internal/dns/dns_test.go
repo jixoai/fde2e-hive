@@ -34,9 +34,9 @@ func TestDomainAliDNSSigningAndActions(t *testing.T) {
 			}
 			_, _ = w.Write([]byte(`{"RecordId":"r-1","DomainName":"a.com","RR":"www","Type":"A","Value":"1.2.3.4","TTL":600,"Priority":0,"Line":"default","Status":"ENABLE"}`))
 		case "AddDomainRecord":
-			_, _ = w.Write([]byte(`{"RecordId":"r-new"}`))
+			_, _ = w.Write([]byte(`{"RecordId":"r-new","RequestId":"req-add"}`))
 		case "UpdateDomainRecord":
-			_, _ = w.Write([]byte(`{"RecordId":"r-1"}`))
+			_, _ = w.Write([]byte(`{"RecordId":"r-1","RequestId":"req-upd"}`))
 		case "DeleteDomainRecord":
 			_, _ = w.Write([]byte(`{"RequestId":"req-del"}`))
 		default:
@@ -131,6 +131,34 @@ func TestDomainAliDNSErrorsAreFixedText(t *testing.T) {
 	if strings.Contains(err.Error(), raw) {
 		t.Errorf("error echoed upstream Message: %v", err)
 	}
+}
+
+func TestDomainAliDNSEmptyObjectResponseIsNotSuccess(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{}`))
+	}))
+	defer srv.Close()
+	p := &AliDNSProvider{}
+	cfg := Config{Endpoint: srv.URL, AccessKeyID: "ak", AccessKeySecret: "sk", HTTPClient: srv.Client()}
+	assertInvalid := func(name string, err error) {
+		t.Helper()
+		var pe *ErrProviderError
+		if !errors.As(err, &pe) || pe.Code != "invalid_response" || pe.Message != alidnsErrorMessage("invalid_response") {
+			t.Errorf("%s error = %v, want invalid_response", name, err)
+		}
+	}
+	assertInvalid("Check", p.Check(context.Background(), cfg))
+	_, _, err := p.ListDomains(context.Background(), ListDomainsQuery{}, cfg)
+	assertInvalid("ListDomains", err)
+	_, _, err = p.ListRecords(context.Background(), ListRecordsQuery{DomainName: "a.com"}, cfg)
+	assertInvalid("ListRecords", err)
+	_, err = p.GetRecord(context.Background(), "rec-1", cfg)
+	assertInvalid("GetRecord", err)
+	_, err = p.CreateRecord(context.Background(), CreateRecordInput{DomainName: "a.com", RR: "www", Type: "A", Value: "1.2.3.4"}, cfg)
+	assertInvalid("CreateRecord", err)
+	_, err = p.UpdateRecord(context.Background(), UpdateRecordInput{RecordID: "rec-1", RR: "www", Type: "A", Value: "1.2.3.4"}, cfg)
+	assertInvalid("UpdateRecord", err)
+	assertInvalid("DeleteRecord", p.DeleteRecord(context.Background(), "rec-1", cfg))
 }
 
 func TestDomainAliDNSDoesNotFollowRedirect(t *testing.T) {

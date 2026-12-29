@@ -34,13 +34,15 @@ region（默认 `cn-hangzhou`）、endpoint（默认 `https://dysmsapi.aliyuncs.
 #### Scenario: 通道 region/endpoint 与默认值
 - GIVEN 创建通道未提供 region/endpoint，或 update 提交空串
 - WHEN 请求到达
-- THEN create 取默认 `cn-hangzhou` / `https://dysmsapi.aliyuncs.com/`；update 空串保持原值；
-  region 超 64 字返回 400 `E_VALIDATION`。
+- THEN create 取默认 `cn-hangzhou` / `https://dysmsapi.aliyuncs.com/`；update 空串视为未提供并保持原值
+  （仅提交空串且无其他字段时返回 400 `E_VALIDATION`）；region 超 64 字返回 400 `E_VALIDATION`。
 
 #### Scenario: endpoint SSRF 守卫
-- GIVEN 提交回环/内网/保留 IP 的 endpoint（生产环境）
+- GIVEN 提交回环/内网/保留 IP 的 endpoint，或非阿里云官方域名的公网 endpoint（生产环境）
 - WHEN 创建或更新通道
-- THEN 返回 400 `E_VALIDATION`，不落库；仅 `HIVE_ENV=development` 允许回环联调。
+- THEN 返回 400 `E_VALIDATION`，不落库；生产只接受 https 短信服务阿里云官方域名（`dysmsapi.*.aliyuncs.com`，如
+  `dysmsapi.aliyuncs.com` / `dysmsapi.ap-southeast-1.aliyuncs.com`），拒绝其他公网域名与阿里云其它服务域名，
+  避免把绑定 RAM 凭据与签名请求发往任意主机；仅 `HIVE_ENV=development` 允许回环联调。
 
 #### Scenario: 通道不接收自有密钥
 - GIVEN 创建或更新通道的请求携带 AccessKey 字段

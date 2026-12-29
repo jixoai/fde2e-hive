@@ -127,21 +127,15 @@ func (a *api) domainChannelConfig(ctx context.Context, ch dns.DomainChannel) (dn
 // upstream Message is never echoed.
 func domainProviderError(err error) *apierr.Error {
 	msg := ""
-	code := ""
 	var pe *dns.ErrProviderError
 	if errors.As(err, &pe) {
 		msg = pe.Message
-		code = pe.Code
 	}
 	if strings.TrimSpace(msg) == "" {
 		msg = "阿里云 DNS 服务拒绝请求"
 	}
-	e := apierr.New(http.StatusBadGateway, apierr.CodeAliyunProvider, "阿里云 DNS 上游调用失败："+msg).
+	return apierr.New(http.StatusBadGateway, apierr.CodeAliyunProvider, "阿里云 DNS 上游调用失败："+msg).
 		WithAction("请检查域名通道绑定的 AccessKey 权限、域名归属与解析记录参数后重试")
-	if strings.TrimSpace(code) != "" {
-		e = e.WithDetails(apierr.Detail{Message: code, Location: "provider"})
-	}
-	return e
 }
 
 func domainsMapStoreError(a *api, op string, err error) *apierr.Error {
@@ -241,7 +235,7 @@ type domainChannelCreateInput struct {
 		Name         string `json:"name" doc:"通道名称（1–64）"`
 		Provider     string `json:"provider,omitempty" doc:"上游适配器（缺省 aliyun）"`
 		RamAccountID string `json:"ramAccountId" doc:"绑定的阿里云 RAM 账户 id（必填；账户必须存在且 status=active）"`
-		Endpoint     string `json:"endpoint,omitempty" doc:"AliDNS endpoint（空＝默认 https://alidns.aliyuncs.com/）"`
+		Endpoint     string `json:"endpoint,omitempty" doc:"AliDNS endpoint（空＝默认 https://alidns.aliyuncs.com/；生产仅允许 https 阿里云官方域名 alidns.*.aliyuncs.com）"`
 		Status       string `json:"status,omitempty" enum:"active,disabled" doc:"状态（缺省 active，启用要求绑定账户 active）"`
 		Priority     *int   `json:"priority,omitempty" doc:"优先级（0–10000，默认 100）"`
 	}
@@ -252,7 +246,7 @@ type domainChannelUpdateInput struct {
 	Body struct {
 		Name         *string `json:"name,omitempty" doc:"新名称"`
 		RamAccountID *string `json:"ramAccountId,omitempty" doc:"改绑的阿里云 RAM 账户 id（须存在且 status=active）"`
-		Endpoint     *string `json:"endpoint,omitempty" doc:"新 endpoint（空串保持原值）"`
+		Endpoint     *string `json:"endpoint,omitempty" doc:"新 endpoint（空串视为未提供、保持原值；生产仅允许 https 阿里云官方域名 alidns.*.aliyuncs.com）"`
 		Status       *string `json:"status,omitempty" enum:"active,disabled" doc:"新状态；启用要求绑定账户 active"`
 		Priority     *int    `json:"priority,omitempty" doc:"新优先级"`
 	}
@@ -284,7 +278,7 @@ type domainListItemDTO struct {
 
 type domainsListInput struct {
 	ChannelID string `query:"channelId" doc:"域名通道 id（缺省取最高优先级 active 通道）"`
-	Keyword   string `query:"keyword" doc:"域名关键字过滤"`
+	Keyword   string `query:"keyword" doc:"域名关键字过滤（≤128 字）"`
 	Page      int    `query:"page" default:"1" doc:"页码"`
 	PageSize  int    `query:"pageSize" default:"20" doc:"每页数量（max 100）"`
 }
@@ -302,9 +296,9 @@ type domainsListOutput struct {
 type domainRecordsListInput struct {
 	DomainName   string `path:"domainName" doc:"域名"`
 	ChannelID    string `query:"channelId" doc:"域名通道 id（缺省取最高优先级 active 通道）"`
-	RRKeyword    string `query:"rrKeyword" doc:"主机记录关键字"`
-	TypeKeyword  string `query:"typeKeyword" doc:"记录类型关键字"`
-	ValueKeyword string `query:"valueKeyword" doc:"记录值关键字"`
+	RRKeyword    string `query:"rrKeyword" doc:"主机记录关键字（≤128 字）"`
+	TypeKeyword  string `query:"typeKeyword" doc:"记录类型关键字（≤128 字）"`
+	ValueKeyword string `query:"valueKeyword" doc:"记录值关键字（≤128 字）"`
 	Page         int    `query:"page" default:"1" doc:"页码"`
 	PageSize     int    `query:"pageSize" default:"20" doc:"每页数量（max 100）"`
 }
@@ -400,7 +394,7 @@ func registerDomains(humaAPI huma.API, a *api) {
 		Method:        http.MethodPost,
 		Path:          "/api/domains/channels",
 		Summary:       "创建域名通道",
-		Description:   "需要 domains:write 能力与作用域；绑定一个已启用的阿里云 RAM 账户，endpoint 空值使用默认 https://alidns.aliyuncs.com/（SSRF 守卫），默认 status=active、priority=100。写 domain.channel.create 审计。",
+		Description:   "需要 domains:write 能力与作用域；绑定一个已启用的阿里云 RAM 账户，endpoint 空值使用默认 https://alidns.aliyuncs.com/（生产仅允许 https 阿里云官方域名 alidns.*.aliyuncs.com，回环/内网/其他公网域名写入即拒），默认 status=active、priority=100。写 domain.channel.create 审计。",
 		Tags:          []string{"domains", "channels"},
 		DefaultStatus: http.StatusCreated,
 		Middlewares:   noStore,
@@ -412,7 +406,7 @@ func registerDomains(humaAPI huma.API, a *api) {
 		Method:      http.MethodPut,
 		Path:        "/api/domains/channels/{id}",
 		Summary:     "更新域名通道",
-		Description: "需要 domains:write 能力与作用域；部分更新（endpoint 空串保持原值，SSRF 守卫）；改绑或启用要求绑定账户 active。写 domain.channel.update 审计。",
+		Description: "需要 domains:write 能力与作用域；部分更新（endpoint 空串视为未提供、保持原值，生产仅允许 https 阿里云官方域名 alidns.*.aliyuncs.com；至少提供一个非空修改字段）；改绑或启用要求绑定账户 active。写 domain.channel.update 审计。",
 		Tags:        []string{"domains", "channels"},
 		Middlewares: noStore,
 		Errors:      []int{400, 401, 403, 404, 409, 500, 503},
@@ -583,7 +577,7 @@ func (a *api) domainChannelCreate(ctx context.Context, in *domainChannelCreateIn
 	if acct.Status != aliyunRAMStatusActive {
 		return nil, smsValidationError("阿里云 RAM 账户不存在或已停用", "body.ramAccountId")
 	}
-	endpoint, problem := smsNormalizeEndpoint(body.Endpoint, a.cfg.SMSAllowLoopback)
+	endpoint, problem := smsNormalizeEndpoint(body.Endpoint, a.cfg.SMSAllowLoopback, isAliyunDNSEndpointHost)
 	if problem != "" {
 		return nil, smsValidationError(problem, "body.endpoint")
 	}
@@ -630,14 +624,21 @@ func (a *api) domainChannelUpdate(ctx context.Context, in *domainChannelUpdateIn
 		return nil, domainsMapStoreError(a, "load channel for update", err)
 	}
 	body := in.Body
-	if body.Name == nil && body.RamAccountID == nil && body.Endpoint == nil && body.Status == nil && body.Priority == nil {
+	// Empty endpoint means "keep stored value" (patch semantics), so it does not
+	// count as a provided field for the at-least-one-field check below.
+	nameProvided := body.Name != nil
+	ramProvided := body.RamAccountID != nil
+	endpointProvided := body.Endpoint != nil && strings.TrimSpace(*body.Endpoint) != ""
+	statusProvided := body.Status != nil
+	priorityProvided := body.Priority != nil
+	if !nameProvided && !ramProvided && !endpointProvided && !statusProvided && !priorityProvided {
 		return nil, smsValidationError("至少提供一个要修改的字段", "body")
 	}
 	patch := dns.ChannelPatch{
 		Name: body.Name, Status: body.Status, Priority: body.Priority,
 	}
-	if body.Endpoint != nil && strings.TrimSpace(*body.Endpoint) != "" {
-		endpoint, problem := smsNormalizeEndpoint(*body.Endpoint, a.cfg.SMSAllowLoopback)
+	if endpointProvided {
+		endpoint, problem := smsNormalizeEndpoint(*body.Endpoint, a.cfg.SMSAllowLoopback, isAliyunDNSEndpointHost)
 		if problem != "" {
 			return nil, smsValidationError(problem, "body.endpoint")
 		}
@@ -752,9 +753,13 @@ func (a *api) domainsList(ctx context.Context, in *domainsListInput) (*domainsLi
 	if newErr != nil {
 		return nil, domainsMapStoreError(a, "provider", newErr)
 	}
+	keyword := strings.TrimSpace(in.Keyword)
+	if validErr := domainKeywordValid(keyword, "query.keyword"); validErr != nil {
+		return nil, validErr
+	}
 	page, pageSize, _ := normalizePage(in.Page, in.PageSize)
 	domains, total, err := provider.ListDomains(ctx, dns.ListDomainsQuery{
-		Keyword: strings.TrimSpace(in.Keyword), Page: page, PageSize: pageSize,
+		Keyword: keyword, Page: page, PageSize: pageSize,
 	}, cfg)
 	if err != nil {
 		return nil, domainProviderError(err)
@@ -793,10 +798,20 @@ func (a *api) domainRecordsList(ctx context.Context, in *domainRecordsListInput)
 	if newErr != nil {
 		return nil, domainsMapStoreError(a, "provider", newErr)
 	}
+	rrKeyword := strings.TrimSpace(in.RRKeyword)
+	typeKeyword := strings.TrimSpace(in.TypeKeyword)
+	valueKeyword := strings.TrimSpace(in.ValueKeyword)
+	for _, kw := range []struct{ value, field string }{
+		{rrKeyword, "query.rrKeyword"}, {typeKeyword, "query.typeKeyword"}, {valueKeyword, "query.valueKeyword"},
+	} {
+		if validErr := domainKeywordValid(kw.value, kw.field); validErr != nil {
+			return nil, validErr
+		}
+	}
 	page, pageSize, _ := normalizePage(in.Page, in.PageSize)
 	records, total, err := provider.ListRecords(ctx, dns.ListRecordsQuery{
-		DomainName: domainName, RRKeyword: strings.TrimSpace(in.RRKeyword),
-		TypeKeyword: strings.TrimSpace(in.TypeKeyword), ValueKeyword: strings.TrimSpace(in.ValueKeyword),
+		DomainName: domainName, RRKeyword: rrKeyword,
+		TypeKeyword: typeKeyword, ValueKeyword: valueKeyword,
 		Page: page, PageSize: pageSize,
 	}, cfg)
 	if err != nil {
@@ -813,6 +828,27 @@ func (a *api) domainRecordsList(ctx context.Context, in *domainRecordsListInput)
 	return out, nil
 }
 
+// domainRecordAudit writes the durable audit fact for an already-applied
+// upstream DNS mutation. It retries once and ignores caller cancellation
+// (context.WithoutCancel) so a dropped client connection cannot lose the only
+// record of a remote DNS change.
+func (a *api) domainRecordAudit(ctx context.Context, snap session.Snapshot, eventType, summary, recordID string, meta map[string]any) *apierr.Error {
+	auditCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	var lastErr error
+	for attempt := 0; attempt < 2; attempt++ {
+		if attempt > 0 {
+			time.Sleep(100 * time.Millisecond)
+		}
+		if err := a.dns.Audit(auditCtx, domainActorFrom(auditCtx, snap), eventType, summary, recordID, meta); err != nil {
+			lastErr = err
+			continue
+		}
+		return nil
+	}
+	return internalError(a.logger, "domains: audit "+eventType, lastErr)
+}
+
 func domainRecordFieldsValid(rr, recordType, value string) *apierr.Error {
 	if strings.TrimSpace(rr) == "" || utf8.RuneCountInString(strings.TrimSpace(rr)) > 255 {
 		return smsValidationError("rr 不能为空且不超过 255 字", "body.rr")
@@ -822,6 +858,23 @@ func domainRecordFieldsValid(rr, recordType, value string) *apierr.Error {
 	}
 	if strings.TrimSpace(value) == "" || utf8.RuneCountInString(strings.TrimSpace(value)) > 2048 {
 		return smsValidationError("value 不能为空且不超过 2048 字", "body.value")
+	}
+	return nil
+}
+
+// domainRecordLineValid caps the line value forwarded upstream (the provider
+// accepts line names like default/telecom/unicom; never send an unbounded blob).
+func domainRecordLineValid(line string) *apierr.Error {
+	if line != "" && utf8.RuneCountInString(line) > 64 {
+		return smsValidationError("line 不能超过 64 字", "body.line")
+	}
+	return nil
+}
+
+// domainKeywordValid caps search keywords forwarded upstream as RPC params.
+func domainKeywordValid(value, field string) *apierr.Error {
+	if utf8.RuneCountInString(value) > 128 {
+		return smsValidationError("关键字不能超过 128 字", field)
 	}
 	return nil
 }
@@ -866,6 +919,9 @@ func (a *api) domainRecordCreate(ctx context.Context, in *domainRecordCreateInpu
 		return nil, smsValidationError("priority 须在 0–65535", "body.priority")
 	}
 	line := strings.TrimSpace(body.Line)
+	if validErr := domainRecordLineValid(line); validErr != nil {
+		return nil, validErr
+	}
 	if line == "" {
 		line = domainRecordDefaultLine
 	}
@@ -879,10 +935,10 @@ func (a *api) domainRecordCreate(ctx context.Context, in *domainRecordCreateInpu
 	if record.DomainName == "" {
 		record.DomainName = domainName
 	}
-	if auditErr := a.dns.Audit(ctx, domainActorFrom(ctx, snap), "domain.record.create", "新增域名解析记录", record.RecordID, map[string]any{
+	if auditErr := a.domainRecordAudit(ctx, snap, "domain.record.create", "新增域名解析记录", record.RecordID, map[string]any{
 		"domainName": domainName, "rr": record.RR, "type": record.Type, "channelId": channel.ID,
 	}); auditErr != nil {
-		return nil, internalError(a.logger, "domains: audit record create", auditErr)
+		return nil, auditErr
 	}
 	return &domainRecordOutput{CacheControl: "no-store", Body: struct {
 		Record dns.Record `json:"record" doc:"解析记录"`
@@ -937,6 +993,9 @@ func (a *api) domainRecordUpdate(ctx context.Context, in *domainRecordUpdateInpu
 		return nil, smsValidationError("priority 须在 0–65535", "body.priority")
 	}
 	line := strings.TrimSpace(body.Line)
+	if validErr := domainRecordLineValid(line); validErr != nil {
+		return nil, validErr
+	}
 	if line == "" {
 		line = strings.TrimSpace(existing.Line)
 		if line == "" {
@@ -953,10 +1012,10 @@ func (a *api) domainRecordUpdate(ctx context.Context, in *domainRecordUpdateInpu
 	if record.DomainName == "" {
 		record.DomainName = existing.DomainName
 	}
-	if auditErr := a.dns.Audit(ctx, domainActorFrom(ctx, snap), "domain.record.update", "更新域名解析记录", recordID, map[string]any{
+	if auditErr := a.domainRecordAudit(ctx, snap, "domain.record.update", "更新域名解析记录", recordID, map[string]any{
 		"domainName": existing.DomainName, "rr": record.RR, "type": record.Type, "channelId": channel.ID,
 	}); auditErr != nil {
-		return nil, internalError(a.logger, "domains: audit record update", auditErr)
+		return nil, auditErr
 	}
 	return &domainRecordOutput{CacheControl: "no-store", Body: struct {
 		Record dns.Record `json:"record" doc:"解析记录"`
@@ -993,10 +1052,10 @@ func (a *api) domainRecordDelete(ctx context.Context, in *domainRecordDeleteInpu
 	if err := provider.DeleteRecord(ctx, recordID, cfg); err != nil {
 		return nil, domainProviderError(err)
 	}
-	if auditErr := a.dns.Audit(ctx, domainActorFrom(ctx, snap), "domain.record.delete", "删除域名解析记录", recordID, map[string]any{
+	if auditErr := a.domainRecordAudit(ctx, snap, "domain.record.delete", "删除域名解析记录", recordID, map[string]any{
 		"domainName": existing.DomainName, "rr": existing.RR, "type": existing.Type, "channelId": channel.ID,
 	}); auditErr != nil {
-		return nil, internalError(a.logger, "domains: audit record delete", auditErr)
+		return nil, auditErr
 	}
 	return &domainsOKOutput{CacheControl: "no-store", Body: struct {
 		OK bool `json:"ok" doc:"是否成功"`

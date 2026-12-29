@@ -100,7 +100,7 @@ meta 含 method/path/scope/issuedVia），发信另有 `mail.webmail.send`；读
 | groups list/get、members list、ram-accounts list、channels list/get、signatures list、templates list/get、messages list/get、usage | GET | `sms:read` | 只读；仅返回可访问分组；`ram-accounts` 仅回 id/name/description/掩码/status（通用凭据，不含区域/端点/密钥），权限为 `sms:read` 且（admin 或 `sms:admin` 或任一分组 manager） |
 | `POST /api/sms/send`、`POST /api/sms/messages/{id}/sync` | POST | `sms:send` | 发送/同步（分组 operator+、全局 `sms:send` 或 `sms:admin`；`sms:write` 仅为编辑模板，不含发送） |
 | groups 创建/删除 | POST/DELETE | `sms:write` | 需 admin 或 `sms:admin` 能力 |
-| groups 更新、members/channels 写操作、`POST /api/sms/channels/{id}/test` | PUT/PATCH/DELETE/POST | `sms:write` | 需分组 manager、`sms:admin` 或 admin；通道密钥走绑定 RAM 账户（`ramAccountId` 必填、须 active）；通道自带 `region`/`endpoint`（默认 `cn-hangzhou` / `https://dysmsapi.aliyuncs.com/`，endpoint 走 SSRF 守卫） |
+| groups 更新、members/channels 写操作、`POST /api/sms/channels/{id}/test` | PUT/PATCH/DELETE/POST | `sms:write` | 需分组 manager、`sms:admin` 或 admin；通道密钥走绑定 RAM 账户（`ramAccountId` 必填、须 active）；通道自带 `region`/`endpoint`（默认 `cn-hangzhou` / `https://dysmsapi.aliyuncs.com/`；生产仅允许 https `dysmsapi.*.aliyuncs.com`） |
 | signatures/templates 创建/更新/删除/审核 | POST/PUT/DELETE | `sms:write` | 需分组 manager 或全局 `sms:write`+（`sms:admin` 蕴含） |
 
 访问默认范围由 `sms_group_members` 决定；`/api/auth/me` 为分组成员派生 `sms:read|send|write`
@@ -141,7 +141,7 @@ RAM 账户名/状态/掩码。审计记 `aliyun.ram.account.create|update|delete
 | 操作 | HTTP | token scope | 说明 |
 |---|---|---|---|
 | `domains ram-accounts list`、`domains channels list/get`、`domains list`、`domains records list` | GET | `domains:read` | 只读；通道只回掩码/账户名/状态；`domains list` 缺省选最高优先级 active 通道；无可用通道 409 |
-| `domains channels create/update/delete` | POST/PUT/DELETE | `domains:write` | 创建/更新/删除域名通道；绑定账户须 active；endpoint 空＝默认 `https://alidns.aliyuncs.com/`（SSRF 守卫）；写 `domain.channel.*` 审计 |
+| `domains channels create/update/delete` | POST/PUT/DELETE | `domains:write` | 创建/更新/删除域名通道；绑定账户须 active；endpoint 空＝默认 `https://alidns.aliyuncs.com/`（生产仅允许 https `alidns.*.aliyuncs.com`）；写 `domain.channel.*` 审计 |
 | `domains channels test` | POST | `domains:write` | DescribeDomains 探针，返回 `provider:"aliyun-dns"`；失败 502 `E_ALIYUN_PROVIDER`；写 `domain.channel.test` 审计 |
 | `domains records create/update/delete` | POST/PUT/DELETE | `domains:write` | 解析记录写操作（rr/type/value 必填；创建默认 TTL 600、priority 0、line `default`，更新省略 ttl/priority/line 时保持原记录值）；写 `domain.record.*` 审计（meta 含 domainName/rr/type，不含密钥/上游原文） |
 

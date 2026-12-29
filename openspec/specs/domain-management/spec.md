@@ -24,9 +24,12 @@ endpoint 缺省 `https://alidns.aliyuncs.com/` 并走 SSRF 守卫，响应只回
   `accessKeyIdMask` 与 `secretsConfigured`，不含 SK 明文与密文；审计记 `domain.channel.create`。
 
 #### Scenario: endpoint SSRF 守卫
-- GIVEN 提交 `http://127.0.0.1:8080/` 或 `http://10.0.0.5/` 等回环/内网 endpoint（生产环境）
+- GIVEN 提交 `http://127.0.0.1:8080/`、`http://10.0.0.5/` 等回环/内网 endpoint，或非阿里云官方域名的公网
+  endpoint（如 `https://attacker.example.com/`）（生产环境）
 - WHEN 创建或更新域名通道
-- THEN 返回 400 `E_VALIDATION`，不落库；update 空串保持原值。
+- THEN 返回 400 `E_VALIDATION`，不落库；生产只接受 https 域名服务阿里云官方域名（`alidns.*.aliyuncs.com`，如
+  `alidns.aliyuncs.com` / `alidns.ap-southeast-1.aliyuncs.com`），拒绝其他公网域名与阿里云其它服务域名，
+  端点空串视为未提供保持原值；仅 `HIVE_ENV=development` 允许回环联调。
 
 #### Scenario: 只能绑定 active 账户
 - GIVEN 某 RAM 账户不存在或为 disabled

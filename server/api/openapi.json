@@ -5612,7 +5612,7 @@
         "additionalProperties": false,
         "properties": {
           "endpoint": {
-            "description": "AliDNS endpoint（空＝默认 https://alidns.aliyuncs.com/）",
+            "description": "AliDNS endpoint（空＝默认 https://alidns.aliyuncs.com/；生产仅允许 https 阿里云官方域名 alidns.*.aliyuncs.com）",
             "type": "string"
           },
           "name": {
@@ -5713,7 +5713,7 @@
         "additionalProperties": false,
         "properties": {
           "endpoint": {
-            "description": "新 endpoint（空串保持原值）",
+            "description": "新 endpoint（空串视为未提供、保持原值；生产仅允许 https 阿里云官方域名 alidns.*.aliyuncs.com）",
             "type": "string"
           },
           "name": {
@@ -9921,7 +9921,7 @@
             "description": "公开配置（defaultSignName）"
           },
           "endpoint": {
-            "description": "短信上游 endpoint（空＝默认 https://dysmsapi.aliyuncs.com/）",
+            "description": "短信上游 endpoint（空＝默认 https://dysmsapi.aliyuncs.com/；生产仅允许 https 阿里云官方域名 dysmsapi.*.aliyuncs.com）",
             "type": "string"
           },
           "name": {
@@ -10025,7 +10025,7 @@
             "description": "公开配置（只更新提供的字段，其余保留）"
           },
           "endpoint": {
-            "description": "新 endpoint（空串保持原值）",
+            "description": "新 endpoint（空串视为未提供、保持原值；生产仅允许 https 阿里云官方域名 dysmsapi.*.aliyuncs.com）",
             "type": "string"
           },
           "name": {
@@ -10042,7 +10042,7 @@
             "type": "string"
           },
           "region": {
-            "description": "新区域（空串保持原值）",
+            "description": "新区域（空串视为未提供、保持原值）",
             "type": "string"
           },
           "status": {
@@ -29964,12 +29964,12 @@
             }
           },
           {
-            "description": "域名关键字过滤",
+            "description": "域名关键字过滤（≤128 字）",
             "explode": false,
             "in": "query",
             "name": "keyword",
             "schema": {
-              "description": "域名关键字过滤",
+              "description": "域名关键字过滤（≤128 字）",
               "type": "string"
             }
           },
@@ -30179,7 +30179,7 @@
         "x-hive-name": "hive domains channels list"
       },
       "post": {
-        "description": "需要 domains:write 能力与作用域；绑定一个已启用的阿里云 RAM 账户，endpoint 空值使用默认 https://alidns.aliyuncs.com/（SSRF 守卫），默认 status=active、priority=100。写 domain.channel.create 审计。",
+        "description": "需要 domains:write 能力与作用域；绑定一个已启用的阿里云 RAM 账户，endpoint 空值使用默认 https://alidns.aliyuncs.com/（生产仅允许 https 阿里云官方域名 alidns.*.aliyuncs.com，回环/内网/其他公网域名写入即拒），默认 status=active、priority=100。写 domain.channel.create 审计。",
         "operationId": "domains-channels-create",
         "requestBody": {
           "content": {
@@ -30498,7 +30498,7 @@
         "x-hive-name": "hive domains channels get"
       },
       "put": {
-        "description": "需要 domains:write 能力与作用域；部分更新（endpoint 空串保持原值，SSRF 守卫）；改绑或启用要求绑定账户 active。写 domain.channel.update 审计。",
+        "description": "需要 domains:write 能力与作用域；部分更新（endpoint 空串视为未提供、保持原值，生产仅允许 https 阿里云官方域名 alidns.*.aliyuncs.com；至少提供一个非空修改字段）；改绑或启用要求绑定账户 active。写 domain.channel.update 审计。",
         "operationId": "domains-channels-update",
         "parameters": [
           {
@@ -31133,32 +31133,32 @@
             }
           },
           {
-            "description": "主机记录关键字",
+            "description": "主机记录关键字（≤128 字）",
             "explode": false,
             "in": "query",
             "name": "rrKeyword",
             "schema": {
-              "description": "主机记录关键字",
+              "description": "主机记录关键字（≤128 字）",
               "type": "string"
             }
           },
           {
-            "description": "记录类型关键字",
+            "description": "记录类型关键字（≤128 字）",
             "explode": false,
             "in": "query",
             "name": "typeKeyword",
             "schema": {
-              "description": "记录类型关键字",
+              "description": "记录类型关键字（≤128 字）",
               "type": "string"
             }
           },
           {
-            "description": "记录值关键字",
+            "description": "记录值关键字（≤128 字）",
             "explode": false,
             "in": "query",
             "name": "valueKeyword",
             "schema": {
-              "description": "记录值关键字",
+              "description": "记录值关键字（≤128 字）",
               "type": "string"
             }
           },
@@ -36721,7 +36721,7 @@
         "x-hive-name": "hive sms channels get"
       },
       "put": {
-        "description": "需要分组 manager、sms:admin 或 admin；可改绑 ramAccountId（须存在且 active）、修改 region/endpoint（空串保持原值，endpoint 走 SSRF 守卫）；启用通道要求绑定账户 active。",
+        "description": "需要分组 manager、sms:admin 或 admin；可改绑 ramAccountId（须存在且 active）、修改 region/endpoint（空串视为未提供、保持原值；生产 endpoint 仅允许 https 阿里云官方域名 dysmsapi.*.aliyuncs.com）；启用通道要求绑定账户 active。",
         "operationId": "sms-channels-update",
         "parameters": [
           {
@@ -37163,7 +37163,7 @@
     },
     "/api/sms/groups/{groupId}/channels": {
       "post": {
-        "description": "需要分组 manager、sms:admin 或 admin；绑定一个已启用的阿里云 RAM 账户（AccessKey 由账户托管），通道自带 region/endpoint（缺省 cn-hangzhou / https://dysmsapi.aliyuncs.com/，endpoint 走 SSRF 守卫）。",
+        "description": "需要分组 manager、sms:admin 或 admin；绑定一个已启用的阿里云 RAM 账户（AccessKey 由账户托管），通道自带 region/endpoint（缺省 cn-hangzhou / https://dysmsapi.aliyuncs.com/；生产仅允许 https 阿里云官方域名 dysmsapi.*.aliyuncs.com，回环/内网/其他公网域名写入即拒）。",
         "operationId": "sms-channels-create",
         "parameters": [
           {

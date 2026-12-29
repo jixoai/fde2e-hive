@@ -877,12 +877,13 @@ WHERE id = $1::uuid`, id, name, region, endpoint, ramAccountID, string(configJSO
 }
 
 func (s *Store) DeleteChannel(ctx context.Context, id string, actor Actor) error {
-	if _, err := s.GetChannel(ctx, id); err != nil {
-		return err
-	}
 	return s.inTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `DELETE FROM sms_channels WHERE id = $1::uuid`, id); err != nil {
+		tag, err := tx.Exec(ctx, `DELETE FROM sms_channels WHERE id = $1::uuid`, id)
+		if err != nil {
 			return err
+		}
+		if tag.RowsAffected() == 0 {
+			return ErrNotFound
 		}
 		return smsAudit(ctx, tx, actor, "sms.channel.delete", "删除短信通道", "sms_channel", id, nil)
 	})

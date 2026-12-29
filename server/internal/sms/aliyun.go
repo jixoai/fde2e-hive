@@ -253,7 +253,7 @@ func (p *AliyunProvider) QueryStatus(ctx context.Context, req QueryStatusRequest
 	if !matched {
 		return QueryStatusResult{Found: false}, nil
 	}
-	res := QueryStatusResult{Found: true, ErrorCode: detail.ErrCode}
+	res := QueryStatusResult{Found: true, ErrorCode: aliyunrpc.NormalizeCode(detail.ErrCode)}
 	switch detail.SendStatus {
 	case 3:
 		// Delivered is a success, not an error: leave error_code/error_message empty.
@@ -261,7 +261,7 @@ func (p *AliyunProvider) QueryStatus(ctx context.Context, req QueryStatusRequest
 		res.ErrorCode = ""
 	case 2:
 		res.Status = StatusDeliveryFailed
-		res.ErrorCode = strings.TrimSpace(detail.ErrCode)
+		res.ErrorCode = aliyunrpc.NormalizeCode(detail.ErrCode)
 		res.ErrorMessage = aliyunErrorMessage(res.ErrorCode)
 	default:
 		res.Status = StatusSent

@@ -96,7 +96,7 @@ func newFakeAliyunDNS(t *testing.T) *fakeAliyunDNS {
 			}
 			_ = json.NewEncoder(w).Encode(found)
 		case "UpdateDomainRecord":
-			_ = json.NewEncoder(w).Encode(map[string]any{"RecordId": q.Get("RecordId")})
+			_ = json.NewEncoder(w).Encode(map[string]any{"RecordId": q.Get("RecordId"), "RequestId": "req-upd"})
 		case "DeleteDomainRecord":
 			_ = json.NewEncoder(w).Encode(map[string]any{"RequestId": "req-del"})
 		default:
@@ -276,13 +276,31 @@ func TestDomainChannelsAndLiveRecords(t *testing.T) {
 		cfg.SMSAllowLoopback = false
 	})
 	loginOK(t, prodEnv, adminName, "sms test password 123")
-	for _, endpoint := range []string{"http://127.0.0.1:15499", "https://127.0.0.1/x", "http://localhost:8080", "https://10.0.0.5/x", "https://169.254.169.254/latest"} {
+	for _, endpoint := range []string{
+		"http://127.0.0.1:15499", "https://127.0.0.1/x", "http://localhost:8080",
+		"https://10.0.0.5/x", "https://169.254.169.254/latest",
+		"https://attacker.example.com/", "https://alidns.aliyuncs.com.evil.example/",
+		"https://dysmsapi.aliyuncs.com/", "https://aliyuncs.com/",
+	} {
 		res := prodEnv.do(t, http.MethodPost, "/api/domains/channels", mustJSON(t, map[string]any{
 			"name": "ssrf-" + suffix, "ramAccountId": ramAccountID, "endpoint": endpoint,
 		}), nil)
 		if res.status != http.StatusBadRequest {
 			t.Errorf("domain endpoint %q status = %d, want 400 (body %s)", endpoint, res.status, res.body)
 		}
+	}
+	// Aliyun official AliDNS hosts pass validation.
+	for _, endpoint := range []string{"https://alidns.aliyuncs.com/", "https://alidns.ap-southeast-1.aliyuncs.com/"} {
+		res := prodEnv.do(t, http.MethodPost, "/api/domains/channels", mustJSON(t, map[string]any{
+			"name":         "aliyun-ep-" + strings.ReplaceAll(strings.ReplaceAll(endpoint, "/", "-"), ".", "-") + suffix,
+			"ramAccountId": ramAccountID, "endpoint": endpoint, "status": "disabled",
+		}), nil)
+		if res.status != http.StatusCreated {
+			t.Errorf("domain aliyun endpoint %q status = %d, want 201 (body %s)", endpoint, res.status, res.body)
+			continue
+		}
+		ch := objectField(t, assertStatus(t, res, http.StatusCreated), "channel")
+		assertStatus(t, prodEnv.do(t, http.MethodDelete, "/api/domains/channels/"+stringField(t, ch, "id"), "", nil), http.StatusOK)
 	}
 	// Disabled RAM account cannot bind a new channel.
 	disabledRam := assertStatus(t, adminEnv.do(t, http.MethodPost, "/api/aliyun-ram/accounts", mustJSON(t, map[string]any{
@@ -369,6 +387,11 @@ func TestDomainChannelsAndLiveRecords(t *testing.T) {
 	assertErrorCode(t, assertStatus(t, badRebind, http.StatusBadRequest), "E_VALIDATION")
 	if res := adminEnv.do(t, http.MethodPut, "/api/domains/channels/"+channelID, `{}`, nil); res.status != http.StatusBadRequest {
 		t.Errorf("empty channel update status = %d, want 400", res.status)
+	}
+	if res := adminEnv.do(t, http.MethodPut, "/api/domains/channels/"+channelID, mustJSON(t, map[string]any{
+		"endpoint": "",
+	}), nil); res.status != http.StatusBadRequest {
+		t.Errorf("empty-only channel update status = %d, want 400 (body %s)", res.status, res.body)
 	}
 	draftStatus := adminEnv.do(t, http.MethodPost, "/api/domains/channels", mustJSON(t, map[string]any{
 		"name": "draft状态-" + suffix, "ramAccountId": ramAccountID, "status": "draft",
@@ -529,6 +552,14 @@ func TestDomainChannelsAndLiveRecords(t *testing.T) {
 		"rr": "", "type": "A", "value": "9.9.9.9",
 	}), nil)
 	assertErrorCode(t, assertStatus(t, badRecUpd, http.StatusBadRequest), "E_VALIDATION")
+	badLine := adminEnv.do(t, http.MethodPost, "/api/domains/alpha.example.com/records", mustJSON(t, map[string]any{
+		"rr": "api", "type": "A", "value": "5.6.7.8", "line": strings.Repeat("l", 65),
+	}), nil)
+	assertErrorCode(t, assertStatus(t, badLine, http.StatusBadRequest), "E_VALIDATION")
+	badDomainKeyword := adminEnv.do(t, http.MethodGet, "/api/domains?keyword="+strings.Repeat("k", 129), "", nil)
+	assertErrorCode(t, assertStatus(t, badDomainKeyword, http.StatusBadRequest), "E_VALIDATION")
+	badRecKeyword := adminEnv.do(t, http.MethodGet, "/api/domains/alpha.example.com/records?rrKeyword="+strings.Repeat("k", 129), "", nil)
+	assertErrorCode(t, assertStatus(t, badRecKeyword, http.StatusBadRequest), "E_VALIDATION")
 
 	// delete
 	delRes := adminEnv.do(t, http.MethodDelete, "/api/domains/records/rec-1", "", nil)
@@ -561,8 +592,8 @@ func TestDomainChannelsAndLiveRecords(t *testing.T) {
 	fake.mu.Unlock()
 	failList := adminEnv.do(t, http.MethodGet, "/api/domains", "", nil)
 	assertErrorCode(t, assertStatus(t, failList, http.StatusBadGateway), "E_ALIYUN_PROVIDER")
-	if strings.Contains(string(failList.body), "RAW-UPSTREAM-DNS-MESSAGE") || strings.Contains(string(failList.body), "SECRET-DNS") {
-		t.Errorf("failed domain call leaked upstream text or secret: %s", failList.body)
+	if strings.Contains(string(failList.body), "RAW-UPSTREAM-DNS-MESSAGE") || strings.Contains(string(failList.body), "SECRET-DNS") || strings.Contains(string(failList.body), "InvalidDomainName.NoExist") {
+		t.Errorf("failed domain call leaked upstream text/code or secret: %s", failList.body)
 	}
 	// channel test failure also maps to E_ALIYUN_PROVIDER and persists lastCheckOk=false
 	failTest := adminEnv.do(t, http.MethodPost, "/api/domains/channels/"+channelID+"/test", "", nil)

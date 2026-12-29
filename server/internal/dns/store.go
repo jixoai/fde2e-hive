@@ -392,12 +392,13 @@ WHERE id = $1::uuid`, id, name, ramAccountID, endpoint, status, priority); err !
 // DeleteChannel removes a domain channel. Domain channels are not protected by
 // SMS-style history, so delete is always allowed; the audit row is kept.
 func (s *Store) DeleteChannel(ctx context.Context, id string, actor Actor) error {
-	if _, err := s.GetChannel(ctx, id); err != nil {
-		return err
-	}
 	return s.inTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `DELETE FROM domain_channels WHERE id = $1::uuid`, id); err != nil {
+		tag, err := tx.Exec(ctx, `DELETE FROM domain_channels WHERE id = $1::uuid`, id)
+		if err != nil {
 			return err
+		}
+		if tag.RowsAffected() == 0 {
+			return ErrNotFound
 		}
 		return dnsAudit(ctx, tx, actor, "domain.channel.delete", "删除域名通道", "domain_channel", id, nil)
 	})

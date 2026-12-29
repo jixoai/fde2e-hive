@@ -102,23 +102,49 @@ func (p *AliDNSProvider) call(ctx context.Context, action string, extra map[stri
 	return env, nil
 }
 
-// Check calls DescribeDomains with a tiny page as a read-only probe.
+func invalidResponseError() *ErrProviderError {
+	return &ErrProviderError{Provider: ProviderAliyun, Code: "invalid_response", Message: alidnsErrorMessage("invalid_response")}
+}
+
+// Check calls DescribeDomains with a tiny page as a read-only probe. The
+// response shape is validated so an empty JSON object (or an unrelated HTTP
+// 200 body) cannot pass as a healthy credential check.
 func (p *AliDNSProvider) Check(ctx context.Context, cfg Config) error {
-	_, err := p.call(ctx, "DescribeDomains", map[string]string{
+	env, err := p.call(ctx, "DescribeDomains", map[string]string{
 		"PageNumber": "1",
 		"PageSize":   "1",
 	}, cfg)
-	return err
+	if err != nil {
+		return err
+	}
+	if _, shapeErr := parseDescribeDomains(env); shapeErr != nil {
+		return shapeErr
+	}
+	return nil
 }
 
 type describeDomainsResponse struct {
-	TotalCount int `json:"TotalCount"`
-	Domains    struct {
+	TotalCount *int `json:"TotalCount"`
+	Domains    *struct {
 		Domain []struct {
 			DomainName string `json:"DomainName"`
 			DomainID   string `json:"DomainId"`
 		} `json:"Domain"`
 	} `json:"Domains"`
+}
+
+// parseDescribeDomains decodes DescribeDomains and requires the response
+// markers Aliyun always sends (TotalCount + Domains object); a bare `{}` or a
+// truncated body must not be treated as an empty domain list.
+func parseDescribeDomains(env *aliyunrpc.Envelope) (describeDomainsResponse, error) {
+	var parsed describeDomainsResponse
+	if len(env.Raw) == 0 || json.Unmarshal(env.Raw, &parsed) != nil {
+		return parsed, invalidResponseError()
+	}
+	if parsed.TotalCount == nil || parsed.Domains == nil {
+		return parsed, invalidResponseError()
+	}
+	return parsed, nil
 }
 
 // ListDomains calls DescribeDomains with page/keyword filters.
@@ -134,20 +160,20 @@ func (p *AliDNSProvider) ListDomains(ctx context.Context, q ListDomainsQuery, cf
 	if err != nil {
 		return nil, 0, err
 	}
-	var parsed describeDomainsResponse
-	if decodeErr := json.Unmarshal(env.Raw, &parsed); decodeErr != nil {
-		return nil, 0, &ErrProviderError{Provider: ProviderAliyun, Code: "invalid_response", Message: alidnsErrorMessage("invalid_response")}
+	parsed, shapeErr := parseDescribeDomains(env)
+	if shapeErr != nil {
+		return nil, 0, shapeErr
 	}
 	out := make([]Domain, 0, len(parsed.Domains.Domain))
 	for _, item := range parsed.Domains.Domain {
 		out = append(out, Domain{DomainName: item.DomainName, DomainID: item.DomainID})
 	}
-	return out, parsed.TotalCount, nil
+	return out, *parsed.TotalCount, nil
 }
 
 type describeDomainRecordsResponse struct {
-	TotalCount    int `json:"TotalCount"`
-	DomainRecords struct {
+	TotalCount    *int `json:"TotalCount"`
+	DomainRecords *struct {
 		Record []struct {
 			RecordID   string `json:"RecordId"`
 			DomainName string `json:"DomainName"`
@@ -160,6 +186,19 @@ type describeDomainRecordsResponse struct {
 			Status     string `json:"Status"`
 		} `json:"Record"`
 	} `json:"DomainRecords"`
+}
+
+// parseDescribeDomainRecords decodes DescribeDomainRecords and requires the
+// response markers Aliyun always sends (TotalCount + DomainRecords object).
+func parseDescribeDomainRecords(env *aliyunrpc.Envelope) (describeDomainRecordsResponse, error) {
+	var parsed describeDomainRecordsResponse
+	if len(env.Raw) == 0 || json.Unmarshal(env.Raw, &parsed) != nil {
+		return parsed, invalidResponseError()
+	}
+	if parsed.TotalCount == nil || parsed.DomainRecords == nil {
+		return parsed, invalidResponseError()
+	}
+	return parsed, nil
 }
 
 // ListRecords calls DescribeDomainRecords for one domain.
@@ -182,9 +221,9 @@ func (p *AliDNSProvider) ListRecords(ctx context.Context, q ListRecordsQuery, cf
 	if err != nil {
 		return nil, 0, err
 	}
-	var parsed describeDomainRecordsResponse
-	if decodeErr := json.Unmarshal(env.Raw, &parsed); decodeErr != nil {
-		return nil, 0, &ErrProviderError{Provider: ProviderAliyun, Code: "invalid_response", Message: alidnsErrorMessage("invalid_response")}
+	parsed, shapeErr := parseDescribeDomainRecords(env)
+	if shapeErr != nil {
+		return nil, 0, shapeErr
 	}
 	out := make([]Record, 0, len(parsed.DomainRecords.Record))
 	for _, item := range parsed.DomainRecords.Record {
@@ -197,11 +236,13 @@ func (p *AliDNSProvider) ListRecords(ctx context.Context, q ListRecordsQuery, cf
 			Value: item.Value, TTL: item.TTL, Priority: item.Priority, Line: item.Line, Status: item.Status,
 		})
 	}
-	return out, parsed.TotalCount, nil
+	return out, *parsed.TotalCount, nil
 }
 
 // GetRecord calls DescribeDomainRecordInfo to read one record's metadata
 // (used to capture domainName/rr/type for delete audits before deletion).
+// RecordId and DomainName are required: a shape-less 200 body must fail rather
+// than fabricate a record.
 func (p *AliDNSProvider) GetRecord(ctx context.Context, recordID string, cfg Config) (Record, error) {
 	env, err := p.call(ctx, "DescribeDomainRecordInfo", map[string]string{
 		"RecordId": strings.TrimSpace(recordID),
@@ -220,12 +261,12 @@ func (p *AliDNSProvider) GetRecord(ctx context.Context, recordID string, cfg Con
 		Line       string `json:"Line"`
 		Status     string `json:"Status"`
 	}
-	if decodeErr := json.Unmarshal(env.Raw, &parsed); decodeErr != nil {
-		return Record{}, &ErrProviderError{Provider: ProviderAliyun, Code: "invalid_response", Message: alidnsErrorMessage("invalid_response")}
+	if len(env.Raw) == 0 || json.Unmarshal(env.Raw, &parsed) != nil {
+		return Record{}, invalidResponseError()
 	}
 	rid := strings.TrimSpace(parsed.RecordID)
-	if rid == "" {
-		rid = strings.TrimSpace(recordID)
+	if rid == "" || strings.TrimSpace(parsed.DomainName) == "" {
+		return Record{}, invalidResponseError()
 	}
 	line := strings.TrimSpace(parsed.Line)
 	if line == "" {
@@ -260,10 +301,10 @@ func (p *AliDNSProvider) CreateRecord(ctx context.Context, in CreateRecordInput,
 		RecordID string `json:"RecordId"`
 	}
 	if decodeErr := json.Unmarshal(env.Raw, &parsed); decodeErr != nil {
-		return Record{}, &ErrProviderError{Provider: ProviderAliyun, Code: "invalid_response", Message: alidnsErrorMessage("invalid_response")}
+		return Record{}, invalidResponseError()
 	}
 	if strings.TrimSpace(parsed.RecordID) == "" {
-		return Record{}, &ErrProviderError{Provider: ProviderAliyun, Code: "invalid_response", Message: alidnsErrorMessage("invalid_response")}
+		return Record{}, invalidResponseError()
 	}
 	line := strings.TrimSpace(in.Line)
 	if line == "" {
@@ -277,6 +318,8 @@ func (p *AliDNSProvider) CreateRecord(ctx context.Context, in CreateRecordInput,
 }
 
 // UpdateRecord calls UpdateDomainRecord (full replacement of rr/type/value).
+// The response must confirm the mutation with a RequestId (or Code OK); an
+// empty 200 body is surfaced as invalid_response, never as success.
 func (p *AliDNSProvider) UpdateRecord(ctx context.Context, in UpdateRecordInput, cfg Config) (Record, error) {
 	extra := map[string]string{
 		"RecordId": strings.TrimSpace(in.RecordID),
@@ -294,9 +337,16 @@ func (p *AliDNSProvider) UpdateRecord(ctx context.Context, in UpdateRecordInput,
 		return Record{}, err
 	}
 	var parsed struct {
-		RecordID string `json:"RecordId"`
+		RecordID  string `json:"RecordId"`
+		RequestID string `json:"RequestId"`
+		Code      string `json:"Code"`
 	}
-	_ = json.Unmarshal(env.Raw, &parsed)
+	if len(env.Raw) == 0 || json.Unmarshal(env.Raw, &parsed) != nil {
+		return Record{}, invalidResponseError()
+	}
+	if strings.TrimSpace(parsed.RequestID) == "" && parsed.Code != "OK" {
+		return Record{}, invalidResponseError()
+	}
 	recordID := strings.TrimSpace(parsed.RecordID)
 	if recordID == "" {
 		recordID = strings.TrimSpace(in.RecordID)
@@ -311,12 +361,26 @@ func (p *AliDNSProvider) UpdateRecord(ctx context.Context, in UpdateRecordInput,
 	}, nil
 }
 
-// DeleteRecord calls DeleteDomainRecord.
+// DeleteRecord calls DeleteDomainRecord. The response must carry a RequestId
+// (or Code OK) so an empty 200 body cannot be reported as a successful delete.
 func (p *AliDNSProvider) DeleteRecord(ctx context.Context, recordID string, cfg Config) error {
-	_, err := p.call(ctx, "DeleteDomainRecord", map[string]string{
+	env, err := p.call(ctx, "DeleteDomainRecord", map[string]string{
 		"RecordId": strings.TrimSpace(recordID),
 	}, cfg)
-	return err
+	if err != nil {
+		return err
+	}
+	var parsed struct {
+		RequestID string `json:"RequestId"`
+		Code      string `json:"Code"`
+	}
+	if len(env.Raw) == 0 || json.Unmarshal(env.Raw, &parsed) != nil {
+		return invalidResponseError()
+	}
+	if strings.TrimSpace(parsed.RequestID) == "" && parsed.Code != "OK" {
+		return invalidResponseError()
+	}
+	return nil
 }
 
 func pageOrDefault(page, fallback int) int {

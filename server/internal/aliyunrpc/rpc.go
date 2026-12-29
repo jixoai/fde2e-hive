@@ -157,6 +157,30 @@ func endpoint(cfg Config) string {
 	return strings.TrimSpace(cfg.Endpoint)
 }
 
+// NormalizeCode validates an upstream provider code before it is stored,
+// logged or surfaced in an error. Only compact identifier-shaped codes pass
+// (Aliyun codes look like isv.SMS_TEMPLATE_ILLEGAL); anything else becomes the
+// fixed "provider_error" code so upstream text can never be reflected.
+func NormalizeCode(raw string) string {
+	v := strings.TrimSpace(raw)
+	if v == "" {
+		return ""
+	}
+	if len(v) > 64 {
+		return "provider_error"
+	}
+	for i := 0; i < len(v); i++ {
+		c := v[i]
+		switch {
+		case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9':
+		case c == '.', c == '_', c == '-':
+		default:
+			return "provider_error"
+		}
+	}
+	return v
+}
+
 // ErrorText maps provider response codes to stable user-facing text. The raw
 // upstream Message is never returned: it can echo PhoneNumbers, TemplateParam
 // or credential details.
@@ -239,10 +263,17 @@ func Call(ctx context.Context, action, version string, extra map[string]string, 
 	if err != nil {
 		return nil, &Error{Code: "transport_error", Message: ErrorText("transport_error"), Retryable: true}
 	}
-	env := &Envelope{Raw: raw}
-	parseErr := json.Unmarshal(raw, env)
+	// Decode into a wire struct so a response containing a top-level "Raw" key
+	// cannot overwrite Envelope.Raw (which keeps the raw body for callers).
+	var wire struct {
+		Code      string `json:"Code"`
+		Message   string `json:"Message"`
+		RequestID string `json:"RequestId"`
+	}
+	parseErr := json.Unmarshal(raw, &wire)
+	code := NormalizeCode(wire.Code)
+	env := &Envelope{Code: code, Message: wire.Message, RequestID: wire.RequestID, Raw: raw}
 	if resp.StatusCode != http.StatusOK {
-		code := strings.TrimSpace(env.Code)
 		if code == "" {
 			code = fmt.Sprintf("http_%d", resp.StatusCode)
 		}
@@ -256,9 +287,8 @@ func Call(ctx context.Context, action, version string, extra map[string]string, 
 	if parseErr != nil {
 		return env, &Error{Code: "invalid_response", Message: ErrorText("invalid_response"), HTTPStatus: resp.StatusCode}
 	}
-	okCode := env.Code == "OK" || (!cfg.RequireOK && env.Code == "")
+	okCode := code == "OK" || (!cfg.RequireOK && code == "")
 	if !okCode {
-		code := strings.TrimSpace(env.Code)
 		if code == "" {
 			// HTTP 200 without Code=="OK" is not a successful RPC response.
 			code = "invalid_response"

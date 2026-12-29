@@ -329,9 +329,15 @@ func TestSMSChannelTemplateSendAndIdempotency(t *testing.T) {
 		t.Errorf("default channel region/endpoint = %v / %v", defaultCh["region"], defaultCh["endpoint"])
 	}
 	defaultChID := stringField(t, defaultCh, "id")
+	// Explicit empty-only patch: nothing actually changes, so it is rejected
+	// instead of writing a no-op row + misleading audit.
+	emptyOnlyUpd := adminEnv.do(t, http.MethodPut, "/api/sms/channels/"+defaultChID,
+		mustJSON(t, map[string]any{"region": "", "endpoint": ""}), nil)
+	assertErrorCode(t, assertStatus(t, emptyOnlyUpd, http.StatusBadRequest), "E_VALIDATION")
+	// Empty region/endpoint alongside another provided field keeps stored values.
 	keptUpd := objectField(t, assertStatus(t, adminEnv.do(t, http.MethodPut, "/api/sms/channels/"+defaultChID,
-		mustJSON(t, map[string]any{"region": "", "endpoint": ""}), nil), http.StatusOK), "channel")
-	if keptUpd["region"] != "cn-hangzhou" || keptUpd["endpoint"] != "https://dysmsapi.aliyuncs.com/" {
+		mustJSON(t, map[string]any{"name": "默认区-更新改", "region": "", "endpoint": ""}), nil), http.StatusOK), "channel")
+	if keptUpd["region"] != "cn-hangzhou" || keptUpd["endpoint"] != "https://dysmsapi.aliyuncs.com/" || keptUpd["name"] != "默认区-更新改" {
 		t.Errorf("empty region/endpoint update did not keep values: %v", keptUpd)
 	}
 	changedUpd := objectField(t, assertStatus(t, adminEnv.do(t, http.MethodPut, "/api/sms/channels/"+defaultChID,
@@ -630,17 +636,25 @@ func TestSMSGlobalWriteAndCrossGroupIsolation(t *testing.T) {
 		}
 	}
 
-	// Channel endpoint SSRF guard: loopback/private endpoints are rejected at
-	// write time when loopback is not allowed; a public https endpoint is fine.
+	// Channel endpoint guard: loopback/private IPs and non-Aliyun public hosts
+	// are rejected at write time when loopback is not allowed; an Aliyun host
+	// (or loopback only in development) is fine.
 	prodEnv := newTestEnv(t, pool, func(cfg *httpapi.Config) {
 		cfg.AuthSecret = testAuthSecret
 		cfg.SMSAllowLoopback = false
 	})
 	loginOK(t, prodEnv, adminName, "sms test password 123")
-	// Endpoint SSRF validation lives on the channel (channels own region/endpoint
-	// and bind a generic RAM account).
+	// Endpoint validation lives on the channel (channels own region/endpoint
+	// and bind a generic RAM account). A non-Aliyun public host is rejected
+	// because the bound RAM account's AccessKeyId and signed payload travel to
+	// this host (a group manager must not redirect them to an arbitrary host).
 	ssrfAccountID := smsCreateRamAccount(t, adminEnv, "ssrf账户-"+suffix, "AKID-SSRF-123456", "SECRET-SSRF-XYZ")
-	for _, endpoint := range []string{"http://127.0.0.1:15499", "https://127.0.0.1/x", "http://localhost:8080", "https://10.0.0.5/x", "https://169.254.169.254/latest"} {
+	for _, endpoint := range []string{
+		"http://127.0.0.1:15499", "https://127.0.0.1/x", "http://localhost:8080",
+		"https://10.0.0.5/x", "https://169.254.169.254/latest",
+		"https://attacker.example.com/", "https://dysmsapi.aliyuncs.com.evil.example/",
+		"https://alidns.aliyuncs.com/", "https://aliyuncs.com/",
+	} {
 		res := prodEnv.do(t, http.MethodPost, "/api/sms/groups/"+g1ID+"/channels", mustJSON(t, map[string]any{
 			"name":         "ssrf-" + strings.ReplaceAll(strings.ReplaceAll(endpoint, "/", "-"), ":", "-"),
 			"ramAccountId": ssrfAccountID, "endpoint": endpoint,
@@ -648,6 +662,19 @@ func TestSMSGlobalWriteAndCrossGroupIsolation(t *testing.T) {
 		if res.status != http.StatusBadRequest {
 			t.Errorf("endpoint %q status = %d, want 400 (body %s)", endpoint, res.status, res.body)
 		}
+	}
+	// Aliyun official https endpoints pass validation (international endpoint included).
+	for _, endpoint := range []string{"https://dysmsapi.aliyuncs.com/", "https://dysmsapi.ap-southeast-1.aliyuncs.com/"} {
+		res := prodEnv.do(t, http.MethodPost, "/api/sms/groups/"+g1ID+"/channels", mustJSON(t, map[string]any{
+			"name":         "aliyun-ep-" + strings.ReplaceAll(strings.ReplaceAll(endpoint, "/", "-"), ".", "-") + suffix,
+			"ramAccountId": ssrfAccountID, "endpoint": endpoint, "status": "draft",
+		}), nil)
+		if res.status != http.StatusCreated {
+			t.Errorf("aliyun endpoint %q status = %d, want 201 (body %s)", endpoint, res.status, res.body)
+			continue
+		}
+		ch := objectField(t, assertStatus(t, res, http.StatusCreated), "channel")
+		assertStatus(t, prodEnv.do(t, http.MethodDelete, "/api/sms/channels/"+stringField(t, ch, "id"), "", nil), http.StatusOK)
 	}
 	// Channel create/update region validation.
 	badRegion := adminEnv.do(t, http.MethodPost, "/api/sms/groups/"+g1ID+"/channels", mustJSON(t, map[string]any{

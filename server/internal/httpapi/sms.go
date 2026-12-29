@@ -130,13 +130,28 @@ func smsProviderError(code, message string) *apierr.Error {
 	if msg == "" {
 		msg = "上游拒绝请求"
 	}
-	e := apierr.New(http.StatusBadGateway, apierr.CodeSmsProvider, "短信上游调用失败："+msg).
-		WithHint("上游错误码：" + code).
-		WithAction("请检查通道凭据、签名/模板审核状态与额度后重试")
-	if strings.TrimSpace(code) != "" {
-		e = e.WithDetails(apierr.Detail{Message: code, Location: "provider"})
+	// The upstream Code is mapped through a fixed whitelist (sms.aliyun.go)
+	// before reaching this handler; never echo arbitrary upstream text.
+	if known, ok := smsProviderPublicCode(code); ok {
+		return apierr.New(http.StatusBadGateway, apierr.CodeSmsProvider, "短信上游调用失败："+msg).
+			WithHint("上游错误码：" + known).
+			WithAction("请检查通道凭据、签名/模板审核状态与额度后重试").
+			WithDetails(apierr.Detail{Message: known, Location: "provider"})
 	}
-	return e
+	return apierr.New(http.StatusBadGateway, apierr.CodeSmsProvider, "短信上游调用失败："+msg).
+		WithAction("请检查通道凭据、签名/模板审核状态与额度后重试")
+}
+
+// smsProviderPublicCode reports whether an upstream provider code may be echoed
+// in API error hints. aliyunrpc.NormalizeCode already maps anything that is not
+// a compact identifier to "provider_error"; that generic placeholder carries no
+// diagnostic value, so it is omitted from hints as well.
+func smsProviderPublicCode(code string) (string, bool) {
+	v := strings.TrimSpace(code)
+	if v == "" || v == "provider_error" {
+		return "", false
+	}
+	return v, true
 }
 
 func smsActorFrom(ctx context.Context, snap session.Snapshot) sms.Actor {
@@ -155,12 +170,31 @@ func smsEndpointIsLoopback(host string) bool {
 	return ip != nil && ip.IsLoopback()
 }
 
+// isAliyunServiceEndpointHost reports whether host belongs to the Aliyun
+// official endpoint namespace of one service (e.g. dysmsapi.aliyuncs.com or
+// dysmsapi.ap-southeast-1.aliyuncs.com for SMS, alidns.* for AliDNS).
+func isAliyunServiceEndpointHost(host, prefix string) bool {
+	h := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(host)), ".")
+	return strings.HasPrefix(h, prefix+".") && strings.HasSuffix(h, ".aliyuncs.com")
+}
+
+func isAliyunSMSEndpointHost(host string) bool {
+	return isAliyunServiceEndpointHost(host, "dysmsapi")
+}
+
+func isAliyunDNSEndpointHost(host string) bool {
+	return isAliyunServiceEndpointHost(host, "alidns")
+}
+
 // smsNormalizeEndpoint validates an operator-supplied provider endpoint. The
-// default production policy requires https to a public host; a literal private
-// or loopback IP is rejected at write time and again at dial time. Only when
-// allowLoopback is on (HIVE_ENV=development) may loopback hosts use http, for
-// local stubs/tests.
-func smsNormalizeEndpoint(raw string, allowLoopback bool) (string, string) {
+// default production policy requires https to the service's own Aliyun official
+// host (e.g. dysmsapi.* for SMS, alidns.* for AliDNS) — never an arbitrary
+// public host — because the bound RAM account's AccessKeyId and signed request
+// payload (phone numbers / template params) travel to this host. A literal
+// private or loopback IP is rejected at write time and again at dial time. Only
+// when allowLoopback is on (HIVE_ENV=development) may loopback hosts use http,
+// for local stubs/tests.
+func smsNormalizeEndpoint(raw string, allowLoopback bool, allowHost func(host string) bool) (string, string) {
 	value := strings.TrimSpace(raw)
 	if value == "" {
 		return "", ""
@@ -180,6 +214,9 @@ func smsNormalizeEndpoint(raw string, allowLoopback bool) (string, string) {
 	if !loopback {
 		if ip := net.ParseIP(host); ip != nil && !netguard.IsPublicIP(ip) {
 			return "", "通道地址不能指向内网、回环或保留地址"
+		}
+		if allowHost == nil || !allowHost(host) {
+			return "", "通道地址必须使用该服务的阿里云官方域名（*.aliyuncs.com）"
 		}
 	}
 	switch strings.ToLower(parsed.Scheme) {
@@ -584,7 +621,7 @@ type smsChannelCreateInput struct {
 		Name         string            `json:"name" doc:"通道名称（1–64）"`
 		Provider     string            `json:"provider,omitempty" doc:"上游适配器（缺省 aliyun）"`
 		Region       string            `json:"region,omitempty" doc:"阿里云区域 id（缺省 cn-hangzhou，≤64 字）"`
-		Endpoint     string            `json:"endpoint,omitempty" doc:"短信上游 endpoint（空＝默认 https://dysmsapi.aliyuncs.com/）"`
+		Endpoint     string            `json:"endpoint,omitempty" doc:"短信上游 endpoint（空＝默认 https://dysmsapi.aliyuncs.com/；生产仅允许 https 阿里云官方域名 dysmsapi.*.aliyuncs.com）"`
 		RamAccountID string            `json:"ramAccountId" doc:"绑定的阿里云 RAM 账户 id（必填；账户必须存在且 status=active）"`
 		Config       sms.ChannelConfig `json:"config,omitempty" doc:"公开配置（defaultSignName）"`
 		Status       string            `json:"status,omitempty" enum:"draft,active,disabled" doc:"状态（缺省 draft）；启用要求绑定账户 active"`
@@ -596,8 +633,8 @@ type smsChannelUpdateInput struct {
 	ID   string `path:"id" doc:"通道 id"`
 	Body struct {
 		Name         *string            `json:"name,omitempty" doc:"新名称"`
-		Region       *string            `json:"region,omitempty" doc:"新区域（空串保持原值）"`
-		Endpoint     *string            `json:"endpoint,omitempty" doc:"新 endpoint（空串保持原值）"`
+		Region       *string            `json:"region,omitempty" doc:"新区域（空串视为未提供、保持原值）"`
+		Endpoint     *string            `json:"endpoint,omitempty" doc:"新 endpoint（空串视为未提供、保持原值；生产仅允许 https 阿里云官方域名 dysmsapi.*.aliyuncs.com）"`
 		RamAccountID *string            `json:"ramAccountId,omitempty" doc:"改绑的阿里云 RAM 账户 id（须存在且 status=active）"`
 		Config       *sms.ChannelConfig `json:"config,omitempty" doc:"公开配置（只更新提供的字段，其余保留）"`
 		Status       *string            `json:"status,omitempty" enum:"draft,active,disabled" doc:"新状态；启用要求绑定账户 active"`
@@ -889,7 +926,7 @@ func registerSMS(humaAPI huma.API, a *api) {
 		Method:        http.MethodPost,
 		Path:          "/api/sms/groups/{groupId}/channels",
 		Summary:       "创建上游通道",
-		Description:   "需要分组 manager、sms:admin 或 admin；绑定一个已启用的阿里云 RAM 账户（AccessKey 由账户托管），通道自带 region/endpoint（缺省 cn-hangzhou / https://dysmsapi.aliyuncs.com/，endpoint 走 SSRF 守卫）。",
+		Description:   "需要分组 manager、sms:admin 或 admin；绑定一个已启用的阿里云 RAM 账户（AccessKey 由账户托管），通道自带 region/endpoint（缺省 cn-hangzhou / https://dysmsapi.aliyuncs.com/；生产仅允许 https 阿里云官方域名 dysmsapi.*.aliyuncs.com，回环/内网/其他公网域名写入即拒）。",
 		Tags:          []string{"sms", "channels"},
 		DefaultStatus: http.StatusCreated,
 		Middlewares:   noStore,
@@ -923,7 +960,7 @@ func registerSMS(humaAPI huma.API, a *api) {
 		Method:      http.MethodPut,
 		Path:        "/api/sms/channels/{id}",
 		Summary:     "更新上游通道",
-		Description: "需要分组 manager、sms:admin 或 admin；可改绑 ramAccountId（须存在且 active）、修改 region/endpoint（空串保持原值，endpoint 走 SSRF 守卫）；启用通道要求绑定账户 active。",
+		Description: "需要分组 manager、sms:admin 或 admin；可改绑 ramAccountId（须存在且 active）、修改 region/endpoint（空串视为未提供、保持原值；生产 endpoint 仅允许 https 阿里云官方域名 dysmsapi.*.aliyuncs.com）；启用通道要求绑定账户 active。",
 		Tags:        []string{"sms", "channels"},
 		Middlewares: noStore,
 		Errors:      []int{400, 401, 403, 404, 409, 500, 503},
@@ -1425,7 +1462,7 @@ func (a *api) smsChannelCreate(ctx context.Context, in *smsChannelCreateInput) (
 	if utf8.RuneCountInString(region) > 64 {
 		return nil, smsValidationError("region 不能超过 64 字", "body.region")
 	}
-	endpoint, problem := smsNormalizeEndpoint(body.Endpoint, a.cfg.SMSAllowLoopback)
+	endpoint, problem := smsNormalizeEndpoint(body.Endpoint, a.cfg.SMSAllowLoopback, isAliyunSMSEndpointHost)
 	if problem != "" {
 		return nil, smsValidationError(problem, "body.endpoint")
 	}
@@ -1507,31 +1544,45 @@ func (a *api) smsChannelUpdate(ctx context.Context, in *smsChannelUpdateInput) (
 	}
 	body := in.Body
 	patch := sms.ChannelPatch{
-		Name: body.Name, Region: body.Region, RamAccountID: body.RamAccountID, Status: body.Status, Priority: body.Priority,
+		Name: body.Name, RamAccountID: body.RamAccountID, Status: body.Status, Priority: body.Priority,
 	}
+	regionProvided := false
 	if body.Region != nil {
 		region := strings.TrimSpace(*body.Region)
-		if region == "" {
+		if region != "" {
 			// Patch semantics: an empty region keeps the stored value.
-			patch.Region = nil
-		} else {
 			if utf8.RuneCountInString(region) > 64 {
 				return nil, smsValidationError("region 不能超过 64 字", "body.region")
 			}
 			patch.Region = &region
+			regionProvided = true
 		}
 	}
+	endpointProvided := false
 	if body.Endpoint != nil {
-		if strings.TrimSpace(*body.Endpoint) == "" {
+		if strings.TrimSpace(*body.Endpoint) != "" {
 			// Patch semantics: an empty endpoint keeps the stored value.
-			patch.Endpoint = nil
-		} else {
-			endpoint, problem := smsNormalizeEndpoint(*body.Endpoint, a.cfg.SMSAllowLoopback)
+			endpoint, problem := smsNormalizeEndpoint(*body.Endpoint, a.cfg.SMSAllowLoopback, isAliyunSMSEndpointHost)
 			if problem != "" {
 				return nil, smsValidationError(problem, "body.endpoint")
 			}
 			patch.Endpoint = &endpoint
+			endpointProvided = true
 		}
+	}
+	configProvided := false
+	config := channel.Config
+	if body.Config != nil && strings.TrimSpace(body.Config.DefaultSignName) != "" {
+		// Patch semantics: an omitted/empty defaultSignName keeps the stored value.
+		if utf8.RuneCountInString(strings.TrimSpace(body.Config.DefaultSignName)) > 25 {
+			return nil, smsValidationError("默认签名名称不能超过 25 字", "body.config.defaultSignName")
+		}
+		config.DefaultSignName = strings.TrimSpace(body.Config.DefaultSignName)
+		configProvided = true
+	}
+	if body.Name == nil && patch.RamAccountID == nil && body.Status == nil && body.Priority == nil &&
+		!regionProvided && !endpointProvided && !configProvided {
+		return nil, smsValidationError("至少提供一个要修改的字段", "body")
 	}
 	if body.RamAccountID != nil {
 		ramAccountID := strings.TrimSpace(*body.RamAccountID)
@@ -1551,17 +1602,9 @@ func (a *api) smsChannelUpdate(ctx context.Context, in *smsChannelUpdateInput) (
 		next := acct.ID
 		patch.RamAccountID = &next
 	}
-	config := channel.Config
-	if body.Config != nil {
-		// Patch semantics: an omitted/empty defaultSignName keeps the stored value.
-		if strings.TrimSpace(body.Config.DefaultSignName) != "" {
-			if utf8.RuneCountInString(strings.TrimSpace(body.Config.DefaultSignName)) > 25 {
-				return nil, smsValidationError("默认签名名称不能超过 25 字", "body.config.defaultSignName")
-			}
-			config.DefaultSignName = strings.TrimSpace(body.Config.DefaultSignName)
-		}
+	if configProvided {
+		patch.Config = &config
 	}
-	patch.Config = &config
 	updated, err := a.sms.UpdateChannel(ctx, channel.ID, patch, smsActorFrom(ctx, acc.snap))
 	if err != nil {
 		return nil, smsMapError(a, "update channel", err)
@@ -2078,7 +2121,11 @@ func (a *api) smsSend(ctx context.Context, in *smsSendInput) (*smsSendOutput, er
 		if message.ErrorMessage != nil {
 			msg = *message.ErrorMessage
 		}
-		return nil, smsProviderError(code, msg).WithHint("上游错误码：" + code + "；失败记录 id：" + message.ID)
+		hint := "失败记录 id：" + message.ID
+		if known, ok := smsProviderPublicCode(code); ok {
+			hint = "上游错误码：" + known + "；" + hint
+		}
+		return nil, smsProviderError(code, msg).WithHint(hint)
 	}
 	out := &smsSendOutput{CacheControl: "no-store", Status: http.StatusOK}
 	out.Body.Message = message

@@ -190,8 +190,9 @@ pnpm dev:tunnel-worker                               # http://127.0.0.1:15470
   幂等重放在所有前置校验之前解析；号码去重键为部署密钥派生 HMAC-SHA256；上游错误文本只映射固定
   文案不原样回显/落库。
 - 短信通道自有 `region`/`endpoint`（默认 `cn-hangzhou` / `https://dysmsapi.aliyuncs.com/`，update 空串
-  保持原值）；endpoint 走 SSRF 守卫（生产仅 https 公网，回环/内网/保留 IP 写入与拨号双拒，
-  `HIVE_ENV=development` 才允许回环联调），出站禁用环境代理、netguard 拨号校验、不跟随重定向。
+  保持原值）；endpoint 走 SSRF 守卫（生产仅 https 短信服务阿里云官方域名 `dysmsapi.*.aliyuncs.com`，回环/内网/保留 IP
+  与其他公网域名（含阿里云其它服务域名）写入即拒，避免绑定 RAM 凭据与签名请求发往任意主机；拨号层 netguard 二次校验，
+  `HIVE_ENV=development` 才允许回环联调），出站禁用环境代理、不跟随重定向。
 - API：`/api/sms/groups|members|ram-accounts|channels|signatures|templates|send|messages|usage` 与
   `/api/aliyun-ram/accounts`；权限＝分组成员角色 + 能力 `sms:read|send|write|admin`（admin 直通）
   + 令牌 scope `sms:read|send|write`（RAM 管理面仅管理员会话）；`/api/auth/me` 为分组成员派生
@@ -209,11 +210,15 @@ pnpm dev:tunnel-worker                               # http://127.0.0.1:15470
 - 迁移 `0039_domain_dns.sql` 新增 `domain_channels`（name、`provider='aliyun'`、必填
   `ram_account_id` REFERENCES `aliyun_ram_accounts` ON DELETE RESTRICT、endpoint、status active|disabled、
   priority、`last_checked_at`/`last_check_ok`）；通道绑定存在且 `active` 的通用 RAM 账户，endpoint
-  缺省 `https://alidns.aliyuncs.com/` 并走 SSRF 守卫。
+  缺省 `https://alidns.aliyuncs.com/` 并走 SSRF 守卫（生产仅 https 域名服务阿里云官方域名 `alidns.*.aliyuncs.com`，
+  回环/内网/其他公网域名（含阿里云其它服务域名）写入即拒）。
 - 域名与解析记录**实时**经阿里云 AliDNS 读写（`server/internal/dns`：DescribeDomains /
-  DescribeDomainRecords / AddDomainRecord / UpdateDomainRecord / DeleteDomainRecord，Version
-  `2015-01-09`），不落 Hive 数据库；记录默认 TTL 600、line `default`、priority 0；上游错误映射固定
-  文案，不回显上游原文；非 JSON/302 不跟随。
+  DescribeDomainRecords / DescribeDomainRecordInfo / AddDomainRecord / UpdateDomainRecord /
+  DeleteDomainRecord，Version `2015-01-09`），不落 Hive 数据库；记录默认 TTL 600、line `default`、
+  priority 0，更新省略 ttl/priority/line 保持原值；上游错误映射固定文案，不回显上游原文；
+  成功响应须含服务形状（DescribeDomains/DescribeDomainRecords 的 TotalCount+集合、
+  DescribeDomainRecordInfo 的 RecordId+DomainName、更新/删除的 RequestId），`{}` 视为 invalid_response；
+  非 JSON/302 不跟随。
 - 权限：能力 `domains:read`/`domains:write`（write 蕴含 read，`domains:release` 蕴含两者；admin 直通）
   与令牌 scope `domains:read|domains:write`（白名单 21→23）；全部 `/api/domains*` 操作 `Cache-Control:
   no-store` 并校验会话 + scope + 模块能力。审计记 `domain.channel.create|update|delete|test` 与
