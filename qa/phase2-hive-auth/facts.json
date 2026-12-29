@@ -246,6 +246,6 @@
       "生产 /apps/magpie 管理页"
     ]
   ],
-  "conclusion": "生产部署成功（go-202612282353，schema 33）：public-config 切到 models 对象 + showModelSelector + groupKey；旧 chat 密码登录 404；OIDC exchange 与 Passkey begin 在线；chat.app_config 基线已写入；gaubee/hiveowner 绑定状态已同步（off-key 按余额），余额不变。本地隔离库 + 虚拟认证器真实 E2E 全通过；视觉复核复检 PASS。",
+  "conclusion": "生产部署成功（最终 tag go-202612290028，对应代码 6303dcb / origin/main 8fffbd9，schema 33）：public-config 切到 models 对象 + showModelSelector + groupKey；旧 chat 密码登录 404；OIDC exchange 与 Passkey begin 在线；chat.app_config 基线已写入；gaubee/hiveowner 绑定状态已同步（off-key 按余额），余额不变。本地隔离库 + 虚拟认证器真实 E2E 全通过；视觉复核复检 PASS；独立复核最终 VERDICT MERGE；Chat 侧生产 E2E 32/32 PASS（chat 静态站 main.ef726a09.js）。",
   "residuals": []
 }
