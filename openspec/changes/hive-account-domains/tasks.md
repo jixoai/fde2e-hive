@@ -9,7 +9,7 @@
 
 ## 1. 账号主体与 realm（迁移优先）
 
-- [ ] 1.1 迁移 `accounts`（迁移编号排在已合并最大编号之后，避让在飞的 Hive SMS `0034/0035`）：新增 `realm`（internal/external）与 `actor_kind`（human/agent），二者 NOT NULL 且无默认（强制新写入显式声明）；按 design §2 回填矩阵回填（admin→internal human；kind=user→external；kind=sub→external+org member；有 sub 的 personal→external；personal+created_via open/invite→external；personal+created_via internal→internal；其余 preflight 清单由 Owner 确认，未知保守 external）；迁移前备份 `accounts_kind_backup(id,kind,parent_id,created_via,role)` 供 Down；删除旧 `kind` 与 `parent_id`（先迁移父子关系见 1.5）；新增可空 `contact_name`/`contact_email`/`contact_phone`；增加 `role=admin` 仅 internal human 的约束/触发器；`bootstrap`/`SyncAdmin` 新建管理员显式写 realm/actor_kind/role。
+- [ ] 1.1 迁移 `accounts`（SMS `0034/0035` 已合并入 main，本 change 迁移从 `0036` 起编号）：新增 `realm`（internal/external）与 `actor_kind`（human/agent），二者 NOT NULL 且无默认（强制新写入显式声明）；按 design §2 回填矩阵回填（admin→internal human；kind=user→external；kind=sub→external+org member；有 sub 的 personal→external；personal+created_via open/invite→external；personal+created_via internal→internal；其余 preflight 清单由 Owner 确认，未知保守 external）；迁移前备份 `accounts_kind_backup(id,kind,parent_id,created_via,role)` 供 Down；删除旧 `kind` 与 `parent_id`（先迁移父子关系见 1.5）；新增可空 `contact_name`/`contact_email`/`contact_phone`；增加 `role=admin` 仅 internal human 的约束/触发器；`bootstrap`/`SyncAdmin` 新建管理员显式写 realm/actor_kind/role。
 - [ ] 1.2 注册/登录/会话与 `/api/auth/me` 返回 realm、actor_kind 人话标签与组织继承能力；内部/外部分别注册策略；external 注册落 realm=external 并按客户模板授能；`invite_registrations` 增 `realm`、`template_id`、`org_id`：**旧未使用邀请不默认 internal**（按历史来源视为外部邀请或吊销并写审计；internal 邀请必须显式 `realm='internal'`），迁移前统计并审计旧码状态；internal 邀请核销建号走首登强改密流程（一次性初始密码 + 72h TTL）。
 - [ ] 1.3 服务端 realm/能力强制：hive 管理端会话仅 internal admin 且 `sessions.audience='hive'`（accounts 会话调 `/api/admin/*` 403）；accounts 用户 API 只接受 `audience='accounts'` 会话；external/非 admin 越界返回 403 并写 failed 审计；按 tasks 0.3 全量清单为全部 `/api/*` 与 WS 补齐 `requireCapability`/realm gate/app 状态门，并加 external 直调负例测试（含 `/admin/contact`、`/token-api/*`、`/dive/*`、`/models/*`、`/chat/*`）。
 - [ ] 1.4 `capability_definitions` 增加 `realm_scope`（internal/external/both）并回填既有全部 slug（design §9 清单）；补齐 `dive:read|write`、`models:read|write`、`tokenapi:read|write|reveal`、`chat.basic` 定义；种子模板 slugs 见 design §8；写「内部员工默认」模板能力回填到存量 internal human（source='template'，审计）防止访问回归；存量 `capability_grants` 按范围审计并裁剪运行时视图。
@@ -66,7 +66,7 @@
 ## 9. 配置、部署与迁移收口
 
 - [ ] 9.1 env/配置：`ACCOUNTS_ORIGIN`（默认 `https://accounts.fde2e.com`）、`HIVE_ORIGIN`、`OIDC_ISSUER` 默认 accounts、注册策略、邮箱开关写入 env.example/compose/config.go；`scripts/hive-login.sh` 登录 URL 指向 accounts；`deploy/hive/sync-admin.sh` 管理员同步满足 realm/actor_kind/role 约束；文档更新。
-- [ ] 9.2 nginx：新增 accounts vhost+cert（API、`/.well-known/*`、`/oauth/*`、`/oauth/authorize/consent`、`/cli/authorize`）；hive vhost 移除旧 OIDC 端点（410/404）、未登录页面 302 accounts `?redirectTo=`、旧 canonical 308 规则与新路径对齐；Hive SMS 合并后迁移编号避让。
+- [ ] 9.2 nginx：新增 accounts vhost+cert（API、`/.well-known/*`、`/oauth/*`、`/oauth/authorize/consent`、`/cli/authorize`）；hive vhost 移除旧 OIDC 端点（410/404）、未登录页面 302 accounts `?redirectTo=`、旧 canonical 308 规则与新路径对齐；本 change 迁移从 0036 起。
 
 ## 验证
 
