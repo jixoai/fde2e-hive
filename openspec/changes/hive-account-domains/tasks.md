@@ -2,8 +2,8 @@
 
 ## 0. 规格与基线
 
-- [ ] 0.1 完成 proposal / design / tasks 与 specs 增量，并通过 `openspec validate hive-account-domains --strict`。
-- [ ] 0.2 独立子代理对抗审查（架构/安全/边界），P0/P1 清零后进入实现（2026-12-29 第一轮已审并修 P0×7/P1×13；见 §1-§6 修补项）。
+- [x] 0.1 完成 proposal / design / tasks 与 specs 增量，并通过 `openspec validate hive-account-domains --strict`。
+- [x] 0.2 独立子代理对抗审查（架构/安全/边界），P0/P1 清零后进入实现（2026-12-29 第一轮已审并修 P0×7/P1×13；见 §1-§6 修补项）。
 - [ ] 0.3 产出全量「Host → 路由 → realm/能力」矩阵与「资源接口 → 必需 capability + 允许 realm + 应用状态门」清单（覆盖所有 `/api/*` 与 WS：admin、auth、me、tunnels、webrtc、domains、tokens、audit、mail、contact、dive、models（含 `/api/models/ws`）、token-api（guest/模板/成员/WS）、chat（runtime/exchange）、apps（chat public-config、magpie services/accounts/grants、chat 配置））；未分类路由门禁 fail，`requireScope` 浏览器放行不等于授权。
 - [ ] 0.4 Phase 2 交接对齐（以 origin/main 56f9641 为基线）：汇出 Phase 2 迁移/撤改清单——`loginType` 删除、`kind='user'` 转 realm=external、hive 登录/账号/WebAuthn 页面与 API 折叠到 accounts 域、OIDC/issuer 归 accounts、chat-web 客户端迁移、chat OIDC exchange 保留；`webauthn` spec 宿主改 accounts；`accounts`/`email-identity`/`oidc-provider`/`chat-app`/`password-reset`/`oidc-admin-ui`/`hive-env` 等基线规格按 phase2 新内容对齐。
 
