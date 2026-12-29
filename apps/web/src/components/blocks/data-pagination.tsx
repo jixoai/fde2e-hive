@@ -78,7 +78,12 @@ export function DataPagination({
             onValueChange={(value) => onPageSizeChange(Number(value))}
             items={PAGE_SIZE_OPTIONS.map((size) => ({ label: String(size), value: String(size) }))}
           >
-            <SelectTrigger id={pageSizeId} size="sm" className="w-16" aria-label="每页条数">
+            <SelectTrigger
+              id={pageSizeId}
+              size="sm"
+              className="w-16 max-md:min-h-11 pointer-coarse:min-h-11"
+              aria-label="每页条数"
+            >
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -99,6 +104,7 @@ export function DataPagination({
               <Button
                 variant="ghost"
                 size="icon-sm"
+                className="max-md:size-11 pointer-coarse:size-11"
                 aria-label="上一页"
                 disabled={current <= 1}
                 onClick={() => go(current - 1)}
@@ -116,6 +122,7 @@ export function DataPagination({
                   <PaginationLink
                     href={hrefFor(entry, pageSize)}
                     isActive={entry === current}
+                    className="max-md:size-11 pointer-coarse:size-11"
                     aria-label={`第 ${entry} 页`}
                     onClick={(event) => {
                       event.preventDefault();
@@ -131,6 +138,7 @@ export function DataPagination({
               <Button
                 variant="ghost"
                 size="icon-sm"
+                className="max-md:size-11 pointer-coarse:size-11"
                 aria-label="下一页"
                 disabled={current >= pageCount}
                 onClick={() => go(current + 1)}

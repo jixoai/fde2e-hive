@@ -67,7 +67,7 @@ export function AppShell() {
         <SidebarInset id="main" tabIndex={-1} className="min-w-0">
           <header className="glass-panel sticky top-0 z-10 flex h-(--header-height) shrink-0 items-center gap-2">
             <div className="flex w-full items-center gap-1 px-4 lg:gap-2 lg:px-6">
-              <SidebarTrigger className="-ml-1" aria-label="展开或收起侧栏" />
+              <SidebarTrigger className="-ml-1 max-md:size-11 pointer-coarse:size-11" aria-label="展开或收起侧栏" />
               <Separator orientation="vertical" className="mx-2 h-4 data-vertical:self-auto" />
               {entry === "hive" ? <ScopeSwitcher /> : null}
               <div className="ml-auto flex items-center gap-1.5">

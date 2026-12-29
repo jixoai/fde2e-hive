@@ -48,7 +48,7 @@ function CommandTrigger({ onOpen }: { onOpen: () => void }) {
       size="sm"
       aria-label="打开命令面板"
       aria-keyshortcuts="Meta+K Control+K"
-      className="text-muted-foreground"
+      className="text-muted-foreground max-md:h-11 max-md:min-w-11 pointer-coarse:h-11 pointer-coarse:min-w-11"
       onClick={onOpen}
     >
       <SearchIcon className="sm:hidden" />

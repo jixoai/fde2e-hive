@@ -281,6 +281,54 @@ describe("管理端 390 触控热区与卡片化（C P1-7）", () => {
     expect(createButton.className).toContain("pointer-coarse:h-11");
   });
 
+  it("组织详情：RowActions 与弹层 Input 带 44px 触控类", async () => {
+    mobile.value = true;
+    mountApi((url) => {
+      if (url.startsWith("/api/auth/me")) return json(makeMe({ role: "admin" }));
+      if (url === "/api/admin/orgs/org-ys") {
+        return json({
+          org: {
+            id: "org-ys",
+            name: "远山设计",
+            slug: "yuanshan",
+            status: "active",
+            ownerAccountId: "u-owner",
+            ownerUsername: "linxiao",
+            ownerDisplayName: "林晓",
+            seatLimit: 5,
+            seatsUsed: 1,
+          },
+          members: [
+            { accountId: "u-owner", username: "linxiao", displayName: "林晓", role: "owner", status: "active", joinedAt: "2026-12-01T00:00:00.000Z" },
+            { accountId: "u-m1", username: "suhe", displayName: "苏禾", role: "member", status: "active", joinedAt: "2026-12-02T00:00:00.000Z" },
+          ],
+          invitations: [],
+          grants: [],
+          authorizations: [],
+        });
+      }
+      if (url.startsWith("/api/admin/permission-templates")) return json({ items: [] });
+      throw new Error(`unexpected request: ${url}`);
+    });
+    renderPage(
+      <Routes>
+        <Route path="/orgs/:id" element={<AdminOrgDetailPage />} />
+      </Routes>,
+      { route: "/orgs/org-ys", isAdmin: true },
+    );
+
+    expect(await screen.findByRole("heading", { name: "远山设计" })).toBeInTheDocument();
+    const rowAction = screen.getByRole("button", { name: "操作成员 suhe" });
+    expect(rowAction.className).toContain("max-md:size-11");
+    expect(rowAction.className).toContain("pointer-coarse:size-11");
+
+    fireEvent.click(screen.getAllByRole("button", { name: /添加成员/ })[0]);
+    const dialog = await screen.findByRole("dialog", { name: "添加成员" });
+    const input = within(dialog).getByLabelText("用户名");
+    expect(input.className).toContain("max-md:min-h-11");
+    expect(input.className).toContain("pointer-coarse:min-h-11");
+  });
+
   it("组织详情：<768 成员改为卡片列表（无表格），页签带触控热区类", async () => {
     mobile.value = true;
     mountApi((url) => {

@@ -132,10 +132,12 @@ export function ConfirmDestructive({
           </Field>
         ) : null}
         <AlertDialogFooter>
-          <AlertDialogCancel className={cancelClassName}>取消</AlertDialogCancel>
+          <AlertDialogCancel className={cancelClassName ?? "max-md:h-11 pointer-coarse:h-11"}>
+            取消
+          </AlertDialogCancel>
           <AlertDialogAction
             variant="destructive"
-            className={confirmClassName}
+            className={confirmClassName ?? "max-md:h-11 pointer-coarse:h-11"}
             disabled={!confirmed || pending}
             onClick={() => onConfirm(requireReason ? trimmedReason : undefined)}
           >

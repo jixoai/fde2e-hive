@@ -32,7 +32,7 @@ export function ScopeSwitcher() {
     <DropdownMenu>
       <DropdownMenuTrigger
         render={
-          <Button variant="outline" size="sm" aria-label="切换作用域">
+          <Button variant="outline" size="sm" aria-label="切换作用域" className="max-md:h-11 pointer-coarse:h-11">
             {scope === "all" ? <LayersIcon /> : <UserIcon />}
             {scope === "all" ? "全站" : "我的资产"}
             <ChevronDownIcon />

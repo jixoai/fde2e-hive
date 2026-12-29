@@ -7,6 +7,7 @@ import type * as React from "react";
 import { EllipsisIcon } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -30,7 +31,14 @@ export function RowActions({
   return (
     <DropdownMenu>
       <DropdownMenuTrigger
-        render={<Button variant="ghost" size={size} aria-label={label} className={className} />}
+        render={
+          <Button
+            variant="ghost"
+            size={size}
+            aria-label={label}
+            className={cn("max-md:size-11 pointer-coarse:size-11", className)}
+          />
+        }
       >
         <EllipsisIcon />
       </DropdownMenuTrigger>

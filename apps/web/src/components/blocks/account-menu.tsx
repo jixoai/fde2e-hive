@@ -160,7 +160,7 @@ export function AccountMenu({ account, isAdmin }: { account: Account; isAdmin: b
     <DropdownMenu>
       <DropdownMenuTrigger
         render={
-          <Button variant="ghost" aria-label="账户菜单">
+          <Button variant="ghost" aria-label="账户菜单" className="max-md:h-11 max-md:min-w-11 pointer-coarse:h-11 pointer-coarse:min-w-11">
             <Avatar className="size-6">
               <AvatarFallback>{initial}</AvatarFallback>
             </Avatar>

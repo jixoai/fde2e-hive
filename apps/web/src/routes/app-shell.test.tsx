@@ -138,6 +138,26 @@ describe("AppShell 键盘与可访问性", () => {
     }
   });
 
+  it("390 触控：顶栏壳层控件与命令面板触发按钮带移动端 44px 类", async () => {
+    mountApi((url) => {
+      if (url.startsWith("/api/auth/me")) return json(makeMe({ role: "admin" }));
+      throw new Error(`unexpected request: ${url}`);
+    });
+    renderShell();
+    await screen.findByRole("main");
+
+    for (const name of ["展开或收起侧栏", "通知", "切换主题"]) {
+      const button = screen.getByRole("button", { name });
+      expect(button.className).toContain("max-md:size-11");
+      expect(button.className).toContain("pointer-coarse:size-11");
+    }
+    for (const name of ["打开命令面板", "账户菜单", "切换作用域"]) {
+      const button = screen.getByRole("button", { name });
+      expect(button.className).toContain("max-md:h-11");
+      expect(button.className).toContain("pointer-coarse:h-11");
+    }
+  });
+
   it("accounts 入口文档标题为「FDE2E 账号」；hive 默认为「Hive 管理端」", async () => {
     mountApi((url) => {
       if (url.startsWith("/api/auth/me")) return json(makeMe({ role: "admin" }));

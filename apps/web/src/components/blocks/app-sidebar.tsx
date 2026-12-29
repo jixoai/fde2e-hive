@@ -63,6 +63,7 @@ export function AppSidebar({ account, isAdmin }: { account: Account; isAdmin: bo
                   <SidebarMenuButton
                     tooltip={item.title}
                     isActive={activeItem?.url === item.url}
+                    className="max-md:min-h-11 pointer-coarse:min-h-11"
                     render={<NavLink to={item.url} end={item.end} />}
                   >
                     <item.icon />
@@ -85,7 +86,10 @@ export function AppSidebar({ account, isAdmin }: { account: Account; isAdmin: bo
           return (
             <Collapsible key={group.label} defaultOpen>
               <SidebarGroup>
-                <SidebarGroupLabel render={<CollapsibleTrigger />}>
+                <SidebarGroupLabel
+                  render={<CollapsibleTrigger />}
+                  className="max-md:min-h-11 pointer-coarse:min-h-11"
+                >
                   {group.label}
                   <ChevronRightIcon className="ml-auto transition-transform data-[panel-open]:rotate-90" />
                 </SidebarGroupLabel>

@@ -22,7 +22,7 @@ export function NotificationMenu() {
   return (
     <Popover>
       <PopoverTrigger
-        render={<Button variant="ghost" size="icon" aria-label="通知" />}
+        render={<Button variant="ghost" size="icon" aria-label="通知" className="max-md:size-11 pointer-coarse:size-11" />}
       >
         <BellIcon />
       </PopoverTrigger>
