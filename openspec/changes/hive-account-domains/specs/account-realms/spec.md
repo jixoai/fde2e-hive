@@ -2,13 +2,13 @@
 
 ## Purpose
 
-定义 Hive 统一账号内核的 realm（内部员工 / 外部客户）与主体类型（人类 / AI 员工）模型、双入口 Host 分流，以及跨域会话与能力边界。
+定义 Hive 统一账号内核的 realm（内部员工 / 外部客户）与主体类型（人类 / AI 员工）、统一登录中心与双入口 Host 分流、跨域会话与能力边界。
 
 ## ADDED Requirements
 
 ### Requirement: 账号 realm 与主体类型
 
-账户 SHALL 具有 `realm ∈ {internal, external}`、`actor_kind ∈ {human, agent}`、`account_kind ∈ {personal, sub}`。`role=admin` MUST 仅属于 internal human；external 账号 MUST NOT 获得 admin 角色。账号 SHALL 可属于一个可选的企业组织 `org_id`。`actor_kind` 是法律/社会身份标记：human 员工应有明确社会身份与联系方式，agent 默认没有。
+账户 SHALL 具有 `realm ∈ {internal, external}` 与 `actor_kind ∈ {human, agent}`。`role=admin` MUST 仅属于 internal human；external 账号 MUST NOT 获得 admin 角色。`actor_kind` 是法律/社会身份标记：human 员工可记录社会身份与联系方式（可选、不强校验），agent（AI 员工）默认没有。旧 `kind`（personal/sub）与 `parent_id` 子账号模型 MUST 删除。
 
 #### Scenario: 外部账号不可成为管理员
 
@@ -20,9 +20,9 @@
 - **WHEN** 管理员在 internal realm 创建 actor_kind=agent 的员工账号
 - **THEN** 账号落库 realm=internal、actor_kind=agent，可使用统一账密凭证与能力，且不要求人类社会身份字段
 
-### Requirement: 双入口 Host 分流
+### Requirement: 统一登录中心与双入口 Host 分流
 
-`accounts.fde2e.com` SHALL 是统一账户中心与用户端，所有人类账号（internal 与 external）均可在此登录；`hive.fde2e.com` SHALL 是内部管理端，仅 internal 账号可达，管理端点（`/api/admin/*`）仅 internal admin 可用。用户端 MUST NOT 暴露管理导航或管理 API。普通 internal 员工使用 hive 管理端的非管理面（我的资产/隧道/WebRTC 等按能力授权）。
+`accounts.fde2e.com` SHALL 是统一登录中心与用户端，所有人类账号（internal 与 external）均可在此登录并按 realm/能力使用自助面（我的账号、已授权应用、原控制台非管理面资源）；`hive.fde2e.com` SHALL 是内部管理端，仅 internal admin 可建立管理会话，管理端点（`/api/admin/*`）仅 internal admin 可用。hive MUST 通过 accounts 登录建立会话，MUST NOT 接受密码直输或 external/非 admin 账号；用户端 MUST NOT 暴露管理导航或管理 API。
 
 #### Scenario: 内部账号在用户端登录
 
@@ -34,10 +34,10 @@
 - **WHEN** external 账号尝试在 hive.fde2e.com 登录或调用管理 API
 - **THEN** 登录被拒或 API 返回 403，不建立管理会话，不泄露管理数据
 
-#### Scenario: 普通内部员工访问 hive 管理端非管理面
+#### Scenario: 普通内部员工使用用户端自助
 
-- **WHEN** 普通 internal 员工访问 hive.fde2e.com 的隧道/域名/WebRTC 页面
-- **THEN** 按既有能力授权可见可操作，管理导航与 `/api/admin/*` 仍拒
+- **WHEN** 普通 internal 员工在 accounts.fde2e.com 访问隧道/域名/WebRTC 等自助页面
+- **THEN** 按既有能力授权可见可操作；访问 hive.fde2e.com 管理端或 `/api/admin/*` 被拒
 
 ### Requirement: 跨域会话与凭据隔离
 
@@ -55,7 +55,7 @@
 
 ### Requirement: 能力可授予范围
 
-能力定义 SHALL 声明可授予 realm 范围（internal / external / both）。向 external 账号授予 internal-only 能力 MUST 被拒绝；所有管理 API 与资源 API SHALL 按 realm 与能力强制，不得只依赖前端隐藏。实现前知晓需为既有 `capability_definitions` 回填范围列，并补齐资源接口→能力/域需求清单及负例测试。
+能力定义 SHALL 声明可授予 realm 范围（internal / external / both）。向 external 账号授予 internal-only 能力 MUST 被拒绝；所有管理 API 与资源 API SHALL 按 realm 与能力强制，不得只依赖前端隐藏。
 
 #### Scenario: 越界能力授予被拒
 
