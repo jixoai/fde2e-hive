@@ -138,13 +138,6 @@ export const HIVE_NAV_GROUPS: NavGroup[] = [
         keywords: "应用 目录 apps catalog 发布状态",
       },
       {
-        title: "域名管理",
-        url: "/domains",
-        icon: NetworkIcon,
-        keywords: "域名 DNS 解析 domain alidns",
-        capability: "domains:read",
-      },
-      {
         title: "联系线索",
         url: "/contact",
         icon: InboxIcon,
@@ -194,6 +187,13 @@ export const HIVE_NAV_GROUPS: NavGroup[] = [
         icon: KeyRoundIcon,
         admin: true,
         keywords: "阿里云 RAM AccessKey 账户 aliyun",
+      },
+      {
+        title: "域名管理",
+        url: "/domains",
+        icon: NetworkIcon,
+        keywords: "域名 DNS 解析 domain alidns",
+        capability: "domains:read",
       },
       {
         title: "Chat 应用",

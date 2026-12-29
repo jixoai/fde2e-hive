@@ -348,10 +348,10 @@ const viewports = [
 
 const modes = [
   { name: "loading", readyText: "短信服务" },
-  { name: "empty", readyText: "还没有短信分组（频道）" },
+  { name: "empty", readyText: "还没有短信分组" },
   { name: "error", readyText: "短信分组暂时无法加载" },
   { name: "forbidden", readyText: "无法查看短信服务" },
-  { name: "success", readyText: "登录验证码" },
+  { name: "success", readyText: "启用通道" },
 ];
 
 async function launchBrowser() {
@@ -433,7 +433,7 @@ try {
     await context.route("**/api/**", createMockHandler({ mode: "success" }));
     const page = await context.newPage();
     await page.goto(`${baseUrl}/sms`, { waitUntil: "domcontentloaded" });
-    await page.getByText("登录验证码").first().waitFor({ timeout: 10_000 });
+    await page.getByText("启用通道").first().waitFor({ timeout: 10_000 });
     await page.getByRole("tab", { name: item.tab }).click();
     await page.getByText(item.readyText).first().waitFor({ timeout: 10_000 });
     await page.waitForTimeout(350);
@@ -458,7 +458,7 @@ try {
     await context.route("**/api/**", createMockHandler({ mode: "success" }));
     const page = await context.newPage();
     await page.goto(`${baseUrl}/sms`, { waitUntil: "domcontentloaded" });
-    await page.getByText("登录验证码").first().waitFor({ timeout: 10_000 });
+    await page.getByText("启用通道").first().waitFor({ timeout: 10_000 });
     await page.getByRole("button", { name: "发送短信" }).first().click();
     await page.getByRole("dialog").waitFor({ timeout: 5000 });
     // Dialog + overlay animate in over 100ms (fade/zoom); wait for the animation

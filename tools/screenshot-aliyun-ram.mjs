@@ -168,8 +168,8 @@ const viewports = [
 ];
 
 const modes = [
-  { name: "loading", readyText: "阿里云 RAM 管理" },
-  { name: "empty", readyText: "还没有登记阿里云 RAM 账户" },
+  { name: "loading", readyText: "阿里云 RAM" },
+  { name: "empty", readyText: "还没有 RAM 账户" },
   { name: "error", readyText: "阿里云 RAM 账户列表暂时无法加载" },
   { name: "forbidden", readyText: "需要管理员权限" },
   { name: "success", readyText: "短信主账号" },

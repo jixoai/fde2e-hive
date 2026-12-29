@@ -1,15 +1,20 @@
-// FDE2E Hive web —— 阿里云 RAM 账户管理 /aliyun-ram（仅管理员，由路由 AdminOnly 兜底）
+// FDE2E Hive web —— 阿里云 RAM 凭据池 /aliyun-ram（仅管理员，由路由 AdminOnly 兜底）
 //
-// 集中保存阿里云 RAM 凭据（AccessKeyId/AccessKeySecret 服务端 AES-256-GCM 密文落库），
-// 供短信通道绑定。密钥只写不读：列表只显示掩码，编辑时留空即保持不变。
+// 分层作业台：左「凭据池」表（使用情况聚合可跳转 /sms、/domains），右「服务绑定」「最近凭据测试」
+// 聚合卡。密钥只写不读：列表只显示掩码，编辑时「更换 AccessKey」折叠、留空保持不变。
 // 五态：加载骨架 / 引导式空态 / 错误重试 / 成功 / 无权限（AdminOnly 兜底）。
-import { useState } from "react";
+import { Fragment, useState, type ReactNode } from "react";
+import { Link } from "react-router";
 import { useIsMobile } from "@/hooks/use-mobile";
 import {
+  ChevronRightIcon,
   KeyRoundIcon,
+  MessageSquareIcon,
+  NetworkIcon,
   PencilIcon,
   PlusIcon,
   RefreshCwIcon,
+  SearchIcon,
   Trash2Icon,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -17,24 +22,43 @@ import { toast } from "sonner";
 import { ConfirmDestructive } from "@/components/blocks/confirm-destructive";
 import { EmptyState } from "@/components/blocks/empty-state";
 import { ErrorState } from "@/components/blocks/error-state";
-import { MobileCardList, MobileCardSkeleton } from "@/components/blocks/mobile-card-list";
+import { MobileCardList } from "@/components/blocks/mobile-card-list";
 import { PageHeader } from "@/components/blocks/page-header";
 import { StatusBadge } from "@/components/blocks/status-badge";
-import { TableSkeletonRows } from "@/components/blocks/table-states";
+import { TableSkeletonRows, TableStateRow } from "@/components/blocks/table-states";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import {
+  Card,
+  CardContent,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card";
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from "@/components/ui/collapsible";
 import {
   Dialog,
   DialogContent,
+  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { Field, FieldError, FieldLabel } from "@/components/ui/field";
+import { Field, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
-import { Item, ItemActions, ItemContent, ItemDescription, ItemTitle } from "@/components/ui/item";
+import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
+import {
+  Item,
+  ItemActions,
+  ItemContent,
+  ItemDescription,
+  ItemMedia,
+  ItemTitle,
+} from "@/components/ui/item";
 import {
   Select,
   SelectContent,
@@ -43,6 +67,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
 import {
   Table,
@@ -68,7 +93,7 @@ import {
 import { errorInfo, errorMessage } from "@/lib/errors";
 import { formatDateTime } from "@/lib/format";
 
-const PAGE_TITLE = "阿里云 RAM 管理";
+const PAGE_TITLE = "阿里云 RAM";
 
 const RAM_STATUS: Record<string, { tone: "success" | "warning" | "danger" | "neutral" | "info"; label: string }> = {
   active: { tone: "success", label: "启用" },
@@ -79,17 +104,35 @@ function statusMeta(status: string) {
   return RAM_STATUS[status] ?? { tone: "neutral" as const, label: status };
 }
 
-const USAGE_SERVICE_LABEL: Record<string, string> = {
-  sms: "短信通道",
-  domain: "域名通道",
-  domains: "域名通道",
+function checkMeta(item: AliyunRamAccount): { tone: "success" | "danger" | "neutral"; label: string } | null {
+  if (!item.lastCheckedAt) return null;
+  if (item.lastCheckOk === true) return { tone: "success", label: "凭据有效" };
+  if (item.lastCheckOk === false) return { tone: "danger", label: "校验失败" };
+  return { tone: "neutral", label: "结果未知" };
+}
+
+type UsageEntry = {
+  key: string;
+  label: string;
+  count: number;
+  to?: string;
+  icon?: ReactNode;
 };
 
-function usageText(item: AliyunRamAccount): string {
-  if (item.usedBy.length === 0) return "未绑定";
-  return item.usedBy
-    .map((entry) => `${USAGE_SERVICE_LABEL[entry.service] ?? entry.service} ${entry.count}`)
-    .join(" · ");
+function usageEntries(item: AliyunRamAccount): UsageEntry[] {
+  const counts = new Map<string, { label: string; count: number; to?: string; icon?: ReactNode }>();
+  for (const entry of item.usedBy) {
+    const key = entry.service === "sms" ? "sms" : entry.service === "domain" || entry.service === "domains" ? "domain" : entry.service;
+    const meta =
+      key === "sms"
+        ? { label: "短信通道", to: "/sms", icon: <MessageSquareIcon /> }
+        : key === "domain"
+          ? { label: "域名通道", to: "/domains", icon: <NetworkIcon /> }
+          : { label: entry.service, to: undefined, icon: undefined };
+    const current = counts.get(key);
+    counts.set(key, { ...meta, count: (current?.count ?? 0) + entry.count });
+  }
+  return [...counts.entries()].map(([key, value]) => ({ key, ...value }));
 }
 
 function usageBreakdown(item: AliyunRamAccount): string {
@@ -98,28 +141,62 @@ function usageBreakdown(item: AliyunRamAccount): string {
     .join(" · ");
 }
 
-function checkSummary(item: AliyunRamAccount): string {
-  if (!item.lastCheckedAt) return "未检测";
-  const result = item.lastCheckOk === true ? "成功" : item.lastCheckOk === false ? "失败" : "结果未知";
-  return `${formatDateTime(item.lastCheckedAt)} · ${result}`;
+function UsageLinks({ item }: { item: AliyunRamAccount }) {
+  const entries = usageEntries(item);
+  if (entries.length === 0) {
+    return <span className="text-xs text-muted-foreground">未绑定</span>;
+  }
+  return (
+    <div className="flex flex-wrap items-center gap-x-2 gap-y-1" title={usageBreakdown(item) || undefined}>
+      {entries.map((entry, index) => (
+        <Fragment key={entry.key}>
+          {index > 0 ? (
+            <span className="text-xs text-muted-foreground" aria-hidden="true">
+              ·
+            </span>
+          ) : null}
+          {entry.to ? (
+            <Link
+              to={entry.to}
+              className="inline-flex items-center gap-1 text-xs font-medium underline underline-offset-4"
+            >
+              <span className="[&_svg]:size-3">{entry.icon}</span>
+              {entry.label} {entry.count}
+            </Link>
+          ) : (
+            <span className="text-xs">
+              {entry.label} {entry.count}
+            </span>
+          )}
+        </Fragment>
+      ))}
+    </div>
+  );
 }
 
 function CheckResult({ item }: { item: AliyunRamAccount }) {
-  if (!item.lastCheckedAt) {
-    return <span className="text-xs text-muted-foreground">未检测</span>;
+  const meta = checkMeta(item);
+  if (!item.lastCheckedAt || !meta) {
+    return <StatusBadge tone="neutral" label="未检测" />;
   }
   return (
     <div className="flex flex-wrap items-center gap-1.5">
       <span className="text-xs text-muted-foreground">{formatDateTime(item.lastCheckedAt)}</span>
-      {item.lastCheckOk === true ? (
-        <StatusBadge tone="success" label="成功" />
-      ) : item.lastCheckOk === false ? (
-        <StatusBadge tone="danger" label="失败" />
-      ) : (
-        <StatusBadge tone="neutral" label="结果未知" />
-      )}
+      <StatusBadge tone={meta.tone} label={meta.label} />
     </div>
   );
+}
+
+function bindingCounts(items: AliyunRamAccount[]) {
+  let sms = 0;
+  let domain = 0;
+  for (const item of items) {
+    for (const entry of item.usedBy) {
+      if (entry.service === "sms") sms += entry.count;
+      else if (entry.service === "domain" || entry.service === "domains") domain += entry.count;
+    }
+  }
+  return { sms, domain };
 }
 
 // ---------------------------------------------------------------------------
@@ -156,12 +233,14 @@ function AliyunRamDialog({
   const update = useUpdateAliyunRamAccount();
   const [form, setForm] = useState<RamForm>(EMPTY_RAM_FORM);
   const [formError, setFormError] = useState<string | null>(null);
+  const [keyOpen, setKeyOpen] = useState(false);
 
   // Re-seed the form when the dialog opens or the target changes.
   const [seedKey, setSeedKey] = useState("");
   const nextSeed = `${open ? "open" : "closed"}:${account?.id ?? "new"}`;
   if (seedKey !== nextSeed) {
     setSeedKey(nextSeed);
+    setKeyOpen(false);
     setForm(
       account
         ? {
@@ -233,11 +312,45 @@ function AliyunRamDialog({
     });
   };
 
+  const keyFields = (
+    <div className="grid gap-3 sm:grid-cols-2">
+      <Field data-invalid={keyError ? true : undefined}>
+        <FieldLabel htmlFor="aliyun-ram-access-key-id">AccessKeyId</FieldLabel>
+        <Input
+          id="aliyun-ram-access-key-id"
+          value={form.accessKeyId}
+          autoComplete="off"
+          placeholder={editing ? "留空保持不变" : "LTAI…"}
+          aria-invalid={keyError ? true : undefined}
+          onChange={(event) => setForm((f) => ({ ...f, accessKeyId: event.target.value }))}
+        />
+      </Field>
+      <Field data-invalid={keyError ? true : undefined}>
+        <FieldLabel htmlFor="aliyun-ram-access-key-secret">AccessKeySecret</FieldLabel>
+        <Input
+          id="aliyun-ram-access-key-secret"
+          type="password"
+          value={form.accessKeySecret}
+          autoComplete="new-password"
+          placeholder={editing ? "留空保持不变" : "填写 AccessKeySecret"}
+          aria-invalid={keyError ? true : undefined}
+          onChange={(event) => setForm((f) => ({ ...f, accessKeySecret: event.target.value }))}
+        />
+        {keyError ? <FieldError>{keyError}</FieldError> : null}
+      </Field>
+    </div>
+  );
+
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="grid-cols-1 w-[calc(100vw-2rem)] sm:max-w-xl overflow-y-auto">
         <DialogHeader>
           <DialogTitle>{editing ? "编辑 RAM 账户" : "新增 RAM 账户"}</DialogTitle>
+          {editing && account ? (
+            <DialogDescription>
+              {account.name} · {account.secretsConfigured ? account.accessKeyIdMask || "••••••••" : "未配置"}
+            </DialogDescription>
+          ) : null}
         </DialogHeader>
         {formError ? (
           <Alert variant="destructive">
@@ -253,82 +366,84 @@ function AliyunRamDialog({
             submit();
           }}
         >
-          <div className="grid gap-3 sm:grid-cols-2">
-            <Field data-invalid={nameError ? true : undefined}>
-              <FieldLabel htmlFor="aliyun-ram-name">名称</FieldLabel>
-              <Input
-                id="aliyun-ram-name"
-                value={form.name}
-                placeholder="如 短信主账号"
-                autoComplete="off"
-                aria-invalid={nameError ? true : undefined}
-                onChange={(event) => setForm((f) => ({ ...f, name: event.target.value }))}
-              />
-              {nameError ? <FieldError>{nameError}</FieldError> : null}
-            </Field>
+          <FieldGroup className="gap-3">
+            <div className="grid gap-3 sm:grid-cols-2">
+              <Field data-invalid={nameError ? true : undefined}>
+                <FieldLabel htmlFor="aliyun-ram-name">名称</FieldLabel>
+                <Input
+                  id="aliyun-ram-name"
+                  value={form.name}
+                  placeholder="如 短信主账号"
+                  autoComplete="off"
+                  aria-invalid={nameError ? true : undefined}
+                  onChange={(event) => setForm((f) => ({ ...f, name: event.target.value }))}
+                />
+                {nameError ? <FieldError>{nameError}</FieldError> : null}
+              </Field>
+              <Field>
+                <FieldLabel htmlFor="aliyun-ram-status">状态</FieldLabel>
+                <Select
+                  value={form.status}
+                  onValueChange={(value) =>
+                    setForm((f) => ({
+                      ...f,
+                      status: value === "disabled" ? "disabled" : "active",
+                    }))
+                  }
+                  items={[
+                    { label: "启用", value: "active" },
+                    { label: "已停用", value: "disabled" },
+                  ]}
+                >
+                  <SelectTrigger id="aliyun-ram-status" className="w-full">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectGroup>
+                      <SelectItem value="active">启用</SelectItem>
+                      <SelectItem value="disabled">已停用</SelectItem>
+                    </SelectGroup>
+                  </SelectContent>
+                </Select>
+              </Field>
+            </div>
             <Field>
-              <FieldLabel htmlFor="aliyun-ram-status">状态</FieldLabel>
-              <Select
-                value={form.status}
-                onValueChange={(value) =>
-                  setForm((f) => ({
-                    ...f,
-                    status: value === "disabled" ? "disabled" : "active",
-                  }))
-                }
-                items={[
-                  { label: "启用", value: "active" },
-                  { label: "已停用", value: "disabled" },
-                ]}
-              >
-                <SelectTrigger id="aliyun-ram-status" className="w-full">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectGroup>
-                    <SelectItem value="active">启用</SelectItem>
-                    <SelectItem value="disabled">已停用</SelectItem>
-                  </SelectGroup>
-                </SelectContent>
-              </Select>
-            </Field>
-          </div>
-          <Field>
-            <FieldLabel htmlFor="aliyun-ram-description">描述（可选）</FieldLabel>
-            <Textarea
-              id="aliyun-ram-description"
-              value={form.description}
-              placeholder="用途、负责人等备注"
-              maxLength={500}
-              onChange={(event) => setForm((f) => ({ ...f, description: event.target.value }))}
-            />
-          </Field>
-          <div className="grid gap-3 sm:grid-cols-2">
-            <Field data-invalid={keyError ? true : undefined}>
-              <FieldLabel htmlFor="aliyun-ram-access-key-id">AccessKeyId</FieldLabel>
-              <Input
-                id="aliyun-ram-access-key-id"
-                value={form.accessKeyId}
-                autoComplete="off"
-                placeholder={editing ? "留空保持不变（替换须成对填写）" : "LTAI…"}
-                aria-invalid={keyError ? true : undefined}
-                onChange={(event) => setForm((f) => ({ ...f, accessKeyId: event.target.value }))}
+              <FieldLabel htmlFor="aliyun-ram-description">描述（可选）</FieldLabel>
+              <Textarea
+                id="aliyun-ram-description"
+                value={form.description}
+                placeholder="用途、负责人等备注"
+                maxLength={500}
+                onChange={(event) => setForm((f) => ({ ...f, description: event.target.value }))}
               />
             </Field>
-            <Field data-invalid={keyError ? true : undefined}>
-              <FieldLabel htmlFor="aliyun-ram-access-key-secret">AccessKeySecret</FieldLabel>
-              <Input
-                id="aliyun-ram-access-key-secret"
-                type="password"
-                value={form.accessKeySecret}
-                autoComplete="new-password"
-                placeholder={editing ? "留空保持不变" : "填写 AccessKeySecret"}
-                aria-invalid={keyError ? true : undefined}
-                onChange={(event) => setForm((f) => ({ ...f, accessKeySecret: event.target.value }))}
-              />
-              {keyError ? <FieldError>{keyError}</FieldError> : null}
-            </Field>
-          </div>
+            {editing ? (
+              <Collapsible open={keyOpen} onOpenChange={setKeyOpen}>
+                <CollapsibleTrigger
+                  render={
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      className="group w-full justify-between"
+                    />
+                  }
+                >
+                  <span className="flex items-center gap-1">
+                    <ChevronRightIcon
+                      data-icon="inline-start"
+                      className="transition-transform group-data-[panel-open]:rotate-90"
+                    />
+                    更换 AccessKey
+                  </span>
+                  <span className="text-xs font-normal text-muted-foreground">留空保持不变</span>
+                </CollapsibleTrigger>
+                <CollapsibleContent className="pt-3">{keyFields}</CollapsibleContent>
+              </Collapsible>
+            ) : (
+              keyFields
+            )}
+          </FieldGroup>
           <DialogFooter>
             <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
               取消
@@ -345,7 +460,7 @@ function AliyunRamDialog({
 }
 
 // ---------------------------------------------------------------------------
-// page
+// page sub-blocks
 // ---------------------------------------------------------------------------
 
 function accountActions({
@@ -390,6 +505,135 @@ function accountActions({
   );
 }
 
+function ServiceBindingsCard({ items }: { items: AliyunRamAccount[] }) {
+  const counts = bindingCounts(items);
+  const rows: Array<{ key: string; title: string; count: number; to: string; icon: ReactNode }> = [
+    { key: "sms", title: "短信服务", count: counts.sms, to: "/sms", icon: <MessageSquareIcon /> },
+    { key: "domain", title: "域名管理", count: counts.domain, to: "/domains", icon: <NetworkIcon /> },
+  ];
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>服务绑定</CardTitle>
+      </CardHeader>
+      <CardContent className="flex flex-col gap-1">
+        {rows.map((row) => (
+          <Item key={row.key} variant="default">
+            <ItemMedia variant="icon">{row.icon}</ItemMedia>
+            <ItemContent>
+              <ItemTitle>{row.title}</ItemTitle>
+              <ItemDescription>{row.count} 个通道</ItemDescription>
+            </ItemContent>
+            <ItemActions>
+              <Button
+                variant="ghost"
+                size="sm"
+                render={<Link to={row.to} />}
+                nativeButton={false}
+                aria-label={`查看${row.title}`}
+              >
+                查看
+                <ChevronRightIcon data-icon="inline-end" />
+              </Button>
+            </ItemActions>
+          </Item>
+        ))}
+      </CardContent>
+    </Card>
+  );
+}
+
+function LatestCheckCard({ items }: { items: AliyunRamAccount[] }) {
+  const latest =
+    items
+      .filter((item) => item.lastCheckedAt)
+      .sort(
+        (a, b) =>
+          new Date(b.lastCheckedAt ?? 0).getTime() - new Date(a.lastCheckedAt ?? 0).getTime(),
+      )[0] ?? null;
+  const meta = latest ? checkMeta(latest) : null;
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle className="flex flex-wrap items-center gap-2">
+          最近凭据测试
+          {meta ? <StatusBadge tone={meta.tone} label={meta.label} /> : null}
+        </CardTitle>
+      </CardHeader>
+      <CardContent>
+        {latest ? (
+          <dl className="flex flex-col gap-2.5 text-sm">
+            <div className="flex flex-col gap-0.5">
+              <dt className="text-xs text-muted-foreground">账户</dt>
+              <dd>{latest.name}</dd>
+            </div>
+            <div className="flex flex-col gap-0.5">
+              <dt className="text-xs text-muted-foreground">探测接口</dt>
+              <dd className="font-mono text-xs">STS GetCallerIdentity</dd>
+            </div>
+            <div className="flex flex-col gap-0.5">
+              <dt className="text-xs text-muted-foreground">检测时间</dt>
+              <dd>{formatDateTime(latest.lastCheckedAt)}</dd>
+            </div>
+          </dl>
+        ) : (
+          <p className="text-sm text-muted-foreground">未检测</p>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
+
+function LoadingPool() {
+  return (
+    <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_18.5rem]">
+      <Card>
+        <CardHeader>
+          <CardTitle>凭据池</CardTitle>
+        </CardHeader>
+        <CardContent>
+          <Table>
+            <TableBody>
+              <TableSkeletonRows rows={3} columns={6} />
+            </TableBody>
+          </Table>
+        </CardContent>
+      </Card>
+      <div className="flex flex-col gap-4">
+        <Card>
+          <CardHeader>
+            <CardTitle>服务绑定</CardTitle>
+          </CardHeader>
+          <CardContent className="flex flex-col gap-3">
+            <Skeleton className="h-10 w-full" />
+            <Skeleton className="h-10 w-full" />
+          </CardContent>
+        </Card>
+        <Card>
+          <CardHeader>
+            <CardTitle>最近凭据测试</CardTitle>
+          </CardHeader>
+          <CardContent className="flex flex-col gap-2">
+            <Skeleton className="h-4 w-24" />
+            <Skeleton className="h-4 w-40" />
+            <Skeleton className="h-4 w-32" />
+          </CardContent>
+        </Card>
+      </div>
+    </div>
+  );
+}
+
+const STATUS_FILTERS: Array<{ value: "all" | "active" | "disabled"; label: string }> = [
+  { value: "all", label: "全部" },
+  { value: "active", label: "启用" },
+  { value: "disabled", label: "已停用" },
+];
+
+// ---------------------------------------------------------------------------
+// page
+// ---------------------------------------------------------------------------
+
 export function AliyunRamPage() {
   const isMobile = useIsMobile(1024);
   const accounts = useAliyunRamAccounts();
@@ -399,7 +643,31 @@ export function AliyunRamPage() {
   const [editing, setEditing] = useState<AliyunRamAccount | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<AliyunRamAccount | null>(null);
   const [testingId, setTestingId] = useState<string | null>(null);
+  const [statusFilter, setStatusFilter] = useState<"all" | "active" | "disabled">("all");
+  const [query, setQuery] = useState("");
   const items = accounts.data?.items ?? [];
+  const loading = accounts.isPending;
+
+  const activeCount = items.filter((item) => item.status === "active").length;
+  const disabledCount = items.filter((item) => item.status === "disabled").length;
+  const boundCount = items.filter((item) => item.usedBy.length > 0).length;
+  const meta = loading
+    ? "加载中…"
+    : accounts.isError
+      ? "加载失败"
+      : items.length === 0
+        ? "0 个账户"
+        : `${items.length} 个账户 · 启用 ${activeCount} · 已停用 ${disabledCount} · 已绑定 ${boundCount}`;
+
+  const needle = query.trim().toLowerCase();
+  const filteredItems = items.filter((item) => {
+    if (statusFilter !== "all" && item.status !== statusFilter) return false;
+    if (!needle) return true;
+    return [item.name, item.description, item.accessKeyIdMask].some((value) =>
+      value.toLowerCase().includes(needle),
+    );
+  });
+  const visibleItems = isMobile ? items : filteredItems;
 
   const openCreate = () => {
     setEditing(null);
@@ -430,11 +698,32 @@ export function AliyunRamPage() {
       onDelete: setDeleteTarget,
     });
 
+  const showHeaderCreate = !accounts.isError && (loading || items.length > 0);
+  const boundReason = deleteTarget
+    ? usageEntries(deleteTarget)
+        .map((entry) => `${entry.label} ${entry.count}`)
+        .join(" · ")
+    : "";
+  const deleteBlocked = Boolean(deleteTarget && deleteTarget.usedBy.length > 0);
+
   return (
     <div className="flex flex-col gap-4" data-app="aliyun-ram">
       <PageHeader
-        title={PAGE_TITLE}
-        actions={<Badge variant="outline">仅管理员可见</Badge>}
+        title={
+          <span className="flex flex-wrap items-center gap-2">
+            {PAGE_TITLE}
+            <Badge variant="outline">仅管理员</Badge>
+          </span>
+        }
+        description={meta}
+        actions={
+          showHeaderCreate ? (
+            <Button onClick={openCreate} disabled={loading}>
+              {loading ? <Spinner data-icon="inline-start" /> : <PlusIcon data-icon="inline-start" />}
+              新增账户
+            </Button>
+          ) : undefined
+        }
       />
 
       {accounts.isError ? (
@@ -445,121 +734,170 @@ export function AliyunRamPage() {
           code={errorInfo(accounts.error).code}
           onRetry={() => void accounts.refetch()}
         />
-      ) : (
-        <Card>
-          <CardHeader className="flex flex-row items-start justify-between gap-3">
-            <CardTitle>RAM 账户</CardTitle>
-            <Button size="sm" onClick={openCreate}>
+      ) : loading ? (
+        <LoadingPool />
+      ) : items.length === 0 ? (
+        <EmptyState
+          icon={<KeyRoundIcon />}
+          title="还没有 RAM 账户"
+          description="短信通道与域名通道都从这里取凭据。"
+          action={
+            <Button onClick={openCreate}>
               <PlusIcon data-icon="inline-start" />
               新增账户
             </Button>
-          </CardHeader>
-          <CardContent>
-            {accounts.isPending ? (
-              isMobile ? (
-                <MobileCardSkeleton rows={3} />
-              ) : (
-                <Table>
-                  <TableBody>
-                    <TableSkeletonRows rows={3} columns={6} />
-                  </TableBody>
-                </Table>
-              )
-            ) : items.length === 0 ? (
-              <EmptyState
-                icon={<KeyRoundIcon />}
-                title="还没有登记阿里云 RAM 账户"
-                action={
-                  <Button onClick={openCreate}>
-                    <PlusIcon data-icon="inline-start" />
-                    新增账户
-                  </Button>
-                }
-              />
-            ) : isMobile ? (
-              <MobileCardList>
-                {items.map((item) => {
-                  const meta = statusMeta(item.status);
-                  return (
-                    <Item key={item.id} variant="outline" role="listitem">
-                      <ItemContent className="min-w-0">
-                        <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-                          <ItemTitle className="min-w-0 truncate">{item.name}</ItemTitle>
-                          <StatusBadge tone={meta.tone} label={meta.label} />
-                        </div>
-                        {item.description ? (
-                          <ItemDescription>{item.description}</ItemDescription>
-                        ) : null}
-                        <p className="font-mono text-xs text-muted-foreground">
-                          {item.secretsConfigured
-                            ? item.accessKeyIdMask || "••••••••"
-                            : "未配置 AccessKey"}
-                        </p>
-                        <p className="text-xs text-muted-foreground">
-                          {usageText(item)} · 最近检测 {checkSummary(item)}
-                        </p>
-                      </ItemContent>
-                      <ItemActions>{actionsFor(item)}</ItemActions>
-                    </Item>
-                  );
-                })}
-              </MobileCardList>
-            ) : (
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>名称 / 描述</TableHead>
-                    <TableHead>AccessKeyId</TableHead>
-                    <TableHead>状态</TableHead>
-                    <TableHead>使用情况</TableHead>
-                    <TableHead>最近检测</TableHead>
-                    <TableHead className="text-right">操作</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {items.map((item) => {
+          }
+          secondaryAction={
+            <Button variant="outline" render={<Link to="/sms" />} nativeButton={false}>
+              前往短信服务
+            </Button>
+          }
+        />
+      ) : (
+        <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_18.5rem]">
+          <Card>
+            <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <CardTitle>凭据池</CardTitle>
+                <Badge variant="secondary">共 {items.length} 个</Badge>
+              </div>
+              <div className="hidden flex-wrap items-center gap-2 lg:flex">
+                <InputGroup>
+                  <InputGroupAddon>
+                    <SearchIcon />
+                  </InputGroupAddon>
+                  <InputGroupInput
+                    aria-label="搜索账户"
+                    placeholder="搜索账户"
+                    value={query}
+                    onChange={(event) => setQuery(event.target.value)}
+                  />
+                </InputGroup>
+                <div className="flex items-center gap-1">
+                  {STATUS_FILTERS.map((filter) => (
+                    <Button
+                      key={filter.value}
+                      variant={statusFilter === filter.value ? "secondary" : "outline"}
+                      size="sm"
+                      aria-pressed={statusFilter === filter.value}
+                      onClick={() => setStatusFilter(filter.value)}
+                    >
+                      {filter.label}
+                    </Button>
+                  ))}
+                </div>
+              </div>
+            </CardHeader>
+            <CardContent>
+              {isMobile ? (
+                <MobileCardList>
+                  {visibleItems.map((item) => {
                     const meta = statusMeta(item.status);
+                    const check = checkMeta(item);
                     return (
-                      <TableRow key={item.id}>
-                        <TableCell>
-                          <div className="flex flex-col gap-0.5">
-                            <span className="font-medium">{item.name}</span>
-                            <span className="text-xs text-muted-foreground">
-                              {item.description || "—"}
-                            </span>
+                      <Item key={item.id} variant="outline" role="listitem">
+                        <ItemContent className="min-w-0">
+                          <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                            <ItemTitle className="min-w-0 truncate">{item.name}</ItemTitle>
+                            <StatusBadge tone={meta.tone} label={meta.label} />
                           </div>
-                        </TableCell>
-                        <TableCell>
-                          {item.secretsConfigured ? (
-                            <span className="font-mono text-xs">
-                              {item.accessKeyIdMask || "••••••••"}
-                            </span>
-                          ) : (
-                            <Badge variant="secondary">未配置</Badge>
-                          )}
-                        </TableCell>
-                        <TableCell>
-                          <StatusBadge tone={meta.tone} label={meta.label} />
-                        </TableCell>
-                        <TableCell>
-                          <span className="text-xs" title={usageBreakdown(item) || undefined}>
-                            {usageText(item)}
-                          </span>
-                        </TableCell>
-                        <TableCell>
-                          <CheckResult item={item} />
-                        </TableCell>
-                        <TableCell>
-                          <div className="flex justify-end">{actionsFor(item)}</div>
-                        </TableCell>
-                      </TableRow>
+                          {item.description ? (
+                            <ItemDescription>{item.description}</ItemDescription>
+                          ) : null}
+                          <p className="font-mono text-xs text-muted-foreground">
+                            {item.secretsConfigured
+                              ? item.accessKeyIdMask || "••••••••"
+                              : "未配置 AccessKey"}
+                          </p>
+                          <UsageLinks item={item} />
+                          <p className="text-xs text-muted-foreground">
+                            最近检测：
+                            {check
+                              ? `${formatDateTime(item.lastCheckedAt)} · ${check.label}`
+                              : "未检测"}
+                          </p>
+                        </ItemContent>
+                        <ItemActions>{actionsFor(item)}</ItemActions>
+                      </Item>
                     );
                   })}
-                </TableBody>
-              </Table>
-            )}
-          </CardContent>
-        </Card>
+                </MobileCardList>
+              ) : (
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>名称 / 描述</TableHead>
+                      <TableHead>AccessKeyId</TableHead>
+                      <TableHead>状态</TableHead>
+                      <TableHead>使用情况</TableHead>
+                      <TableHead>最近检测</TableHead>
+                      <TableHead className="text-right">操作</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {visibleItems.length === 0 ? (
+                      <TableStateRow columns={6}>
+                        <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
+                          没有匹配的账户
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            onClick={() => {
+                              setQuery("");
+                              setStatusFilter("all");
+                            }}
+                          >
+                            清除筛选
+                          </Button>
+                        </div>
+                      </TableStateRow>
+                    ) : null}
+                    {visibleItems.map((item) => {
+                      const meta = statusMeta(item.status);
+                      return (
+                        <TableRow key={item.id}>
+                          <TableCell>
+                            <div className="flex flex-col gap-0.5">
+                              <span className="font-medium">{item.name}</span>
+                              <span className="text-xs text-muted-foreground">
+                                {item.description || "—"}
+                              </span>
+                            </div>
+                          </TableCell>
+                          <TableCell>
+                            {item.secretsConfigured ? (
+                              <span className="font-mono text-xs">
+                                {item.accessKeyIdMask || "••••••••"}
+                              </span>
+                            ) : (
+                              <Badge variant="secondary">未配置</Badge>
+                            )}
+                          </TableCell>
+                          <TableCell>
+                            <StatusBadge tone={meta.tone} label={meta.label} />
+                          </TableCell>
+                          <TableCell>
+                            <UsageLinks item={item} />
+                          </TableCell>
+                          <TableCell>
+                            <CheckResult item={item} />
+                          </TableCell>
+                          <TableCell>
+                            <div className="flex justify-end">{actionsFor(item)}</div>
+                          </TableCell>
+                        </TableRow>
+                      );
+                    })}
+                  </TableBody>
+                </Table>
+              )}
+            </CardContent>
+          </Card>
+          <div className="flex flex-col gap-4">
+            <ServiceBindingsCard items={items} />
+            <LatestCheckCard items={items} />
+          </div>
+        </div>
       )}
 
       <AliyunRamDialog open={dialogOpen} account={editing} onOpenChange={setDialogOpen} />
@@ -571,13 +909,16 @@ export function AliyunRamPage() {
         title="删除 RAM 账户？"
         description={
           deleteTarget
-            ? `将删除「${deleteTarget.name}」（${deleteTarget.accessKeyIdMask || "无凭据"}）。仍有服务绑定时服务端会拒绝删除。`
+            ? deleteBlocked
+              ? `将删除「${deleteTarget.name}」（${deleteTarget.accessKeyIdMask || "无凭据"}）。仍有服务绑定该阿里云 RAM 账户（${boundReason}），不能删除。`
+              : `将删除「${deleteTarget.name}」（${deleteTarget.accessKeyIdMask || "无凭据"}）。`
             : ""
         }
         confirmLabel="删除账户"
+        confirmDisabled={deleteBlocked}
         pending={remove.isPending}
         onConfirm={() => {
-          if (!deleteTarget) return;
+          if (!deleteTarget || deleteBlocked) return;
           remove.mutate(deleteTarget.id, {
             onSuccess: () => {
               toast.success(`已删除 ${deleteTarget.name}`);
