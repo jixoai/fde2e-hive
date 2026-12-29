@@ -50,10 +50,6 @@ const (
 // crypto / AAD
 // ---------------------------------------------------------------------------
 
-func smsChannelSecretsAAD(channelID string) []byte {
-	return []byte("sms-channel/" + channelID + "/secrets")
-}
-
 func smsMessageToAAD(messageID string) []byte {
 	return []byte("sms-message/" + messageID + "/to")
 }
@@ -250,34 +246,53 @@ func smsMaskAccessKeyID(ak string) string {
 	return ak[:4] + "••••" + ak[len(ak)-4:]
 }
 
-// channelProviderConfig decrypts the channel's sealed secrets and builds the
-// adapter runtime config (SSRF-guarded transport for custom endpoints).
-func (a *api) smsChannelConfig(ch sms.Channel) (sms.Config, *apierr.Error) {
-	if len(ch.SecretsSealed) == 0 {
-		return sms.Config{}, apierr.New(http.StatusServiceUnavailable, apierr.CodeUnavailable,
-			"该通道尚未配置 AccessKey").
-			WithAction("请更新通道并填写 AccessKeyId / AccessKeySecret")
-	}
-	raw, err := a.smsOpen(ch.SecretsSealed, smsChannelSecretsAAD(ch.ID))
+// smsChannelConfig builds the adapter runtime config from the channel's bound
+// Aliyun RAM account: secrets are decrypted at call time from aliyun_ram_accounts
+// (AAD bound to the account row); a disabled account is a 409, missing sealed
+// credentials stay a 503. The transport is SSRF-guarded for custom endpoints.
+func (a *api) smsChannelConfig(ctx context.Context, ch sms.Channel) (sms.Config, *apierr.Error) {
+	acct, err := a.ramAccounts().Get(ctx, ch.RamAccountID)
 	if err != nil {
-		a.logger.Error("sms: open channel secrets failed", "error", err, "channel_id", ch.ID)
-		return sms.Config{}, apierr.New(http.StatusInternalServerError, apierr.CodeInternal, "短信通道凭据无法解密")
+		if errors.Is(err, errAliyunRAMNotFound) {
+			return sms.Config{}, apierr.New(http.StatusConflict, apierr.CodeConflict,
+				"绑定的阿里云 RAM 账户不存在").
+				WithAction("请更新通道并绑定已启用的阿里云 RAM 账户")
+		}
+		return sms.Config{}, internalError(a.logger, "sms: load bound ram account", err)
 	}
-	var secrets sms.ChannelSecrets
-	if err := json.Unmarshal([]byte(raw), &secrets); err != nil {
-		return sms.Config{}, apierr.New(http.StatusInternalServerError, apierr.CodeInternal, "短信通道凭据数据损坏")
+	if acct.Status != aliyunRAMStatusActive {
+		return sms.Config{}, apierr.New(http.StatusConflict, apierr.CodeConflict,
+			"绑定的阿里云 RAM 账户已停用").
+			WithAction("请启用该阿里云 RAM 账户或为通道改绑其它已启用的账户")
 	}
-	if strings.TrimSpace(secrets.AccessKeyID) == "" || strings.TrimSpace(secrets.AccessKeySecret) == "" {
-		return sms.Config{}, apierr.New(http.StatusServiceUnavailable, apierr.CodeUnavailable, "该通道 AccessKey 不完整")
+	if len(acct.AccessKeyIDSealed) == 0 || len(acct.AccessKeySecretSld) == 0 {
+		return sms.Config{}, apierr.New(http.StatusServiceUnavailable, apierr.CodeUnavailable,
+			"该通道绑定的阿里云 RAM 账户尚未配置 AccessKey").
+			WithAction("请先在阿里云 RAM 管理中更新账户并填写 AccessKeyId / AccessKeySecret")
 	}
-	cfg := sms.Config{
-		RegionID:        ch.Region,
-		Endpoint:        ch.Config.Endpoint,
-		AccessKeyID:     secrets.AccessKeyID,
-		AccessKeySecret: secrets.AccessKeySecret,
-		Transport:       a.smsProviderTransport(ch.Config.Endpoint),
+	accessKeyID, openErr := a.aliyunRAMOpen(acct.ID, "access-key-id", acct.AccessKeyIDSealed)
+	if openErr != nil {
+		a.logger.Error("sms: open ram account access key id failed", "error", openErr, "account_id", acct.ID)
+		return sms.Config{}, apierr.New(http.StatusInternalServerError, apierr.CodeInternal, "阿里云 RAM 账户凭据无法解密")
 	}
-	return cfg, nil
+	accessKeySecret, openErr := a.aliyunRAMOpen(acct.ID, "access-key-secret", acct.AccessKeySecretSld)
+	if openErr != nil {
+		a.logger.Error("sms: open ram account access key secret failed", "error", openErr, "account_id", acct.ID)
+		return sms.Config{}, apierr.New(http.StatusInternalServerError, apierr.CodeInternal, "阿里云 RAM 账户凭据无法解密")
+	}
+	if strings.TrimSpace(accessKeyID) == "" || strings.TrimSpace(accessKeySecret) == "" {
+		return sms.Config{}, apierr.New(http.StatusServiceUnavailable, apierr.CodeUnavailable,
+			"该通道绑定的阿里云 RAM 账户 AccessKey 不完整").
+			WithAction("请先在阿里云 RAM 管理中更新账户并填写 AccessKeyId / AccessKeySecret")
+	}
+	endpoint := aliyunRAMEndpointOrDefault(acct.Endpoint)
+	return sms.Config{
+		RegionID:        acct.Region,
+		Endpoint:        endpoint,
+		AccessKeyID:     accessKeyID,
+		AccessKeySecret: accessKeySecret,
+		Transport:       a.smsProviderTransport(endpoint),
+	}, nil
 }
 
 // ---------------------------------------------------------------------------
@@ -546,28 +561,23 @@ type smsChannelOutput struct {
 type smsChannelCreateInput struct {
 	GroupID string `path:"groupId" doc:"短信分组 id"`
 	Body    struct {
-		Name            string            `json:"name" doc:"通道名称（1–64）"`
-		Provider        string            `json:"provider,omitempty" doc:"上游适配器（缺省 aliyun）"`
-		Region          string            `json:"region,omitempty" doc:"区域（缺省 cn-hangzhou）"`
-		Config          sms.ChannelConfig `json:"config,omitempty" doc:"公开配置（endpoint/defaultSignName）"`
-		AccessKeyID     string            `json:"accessKeyId,omitempty" doc:"AccessKeyId（写只，加密存储）"`
-		AccessKeySecret string            `json:"accessKeySecret,omitempty" doc:"AccessKeySecret（写只，加密存储）"`
-		Status          string            `json:"status,omitempty" enum:"draft,active,disabled" doc:"状态（缺省 draft）"`
-		Priority        *int              `json:"priority,omitempty" doc:"优先级（0–10000，默认 100）"`
+		Name         string            `json:"name" doc:"通道名称（1–64）"`
+		Provider     string            `json:"provider,omitempty" doc:"上游适配器（缺省 aliyun）"`
+		RamAccountID string            `json:"ramAccountId" doc:"绑定的阿里云 RAM 账户 id（必填；账户必须存在且 status=active）"`
+		Config       sms.ChannelConfig `json:"config,omitempty" doc:"公开配置（defaultSignName）"`
+		Status       string            `json:"status,omitempty" enum:"draft,active,disabled" doc:"状态（缺省 draft）；启用要求绑定账户 active"`
+		Priority     *int              `json:"priority,omitempty" doc:"优先级（0–10000，默认 100）"`
 	}
 }
 
 type smsChannelUpdateInput struct {
 	ID   string `path:"id" doc:"通道 id"`
 	Body struct {
-		Name            *string            `json:"name,omitempty" doc:"新名称"`
-		Region          *string            `json:"region,omitempty" doc:"新区域"`
-		Config          *sms.ChannelConfig `json:"config,omitempty" doc:"公开配置（只更新提供的字段，其余保留）"`
-		AccessKeyID     string             `json:"accessKeyId,omitempty" doc:"新 AccessKeyId（写只）"`
-		AccessKeySecret string             `json:"accessKeySecret,omitempty" doc:"新 AccessKeySecret（写只）"`
-		ClearSecrets    bool               `json:"clearSecrets,omitempty" doc:"清除已保存凭据（仅停用时允许）"`
-		Status          *string            `json:"status,omitempty" enum:"draft,active,disabled" doc:"新状态"`
-		Priority        *int               `json:"priority,omitempty" doc:"新优先级"`
+		Name         *string            `json:"name,omitempty" doc:"新名称"`
+		RamAccountID *string            `json:"ramAccountId,omitempty" doc:"改绑的阿里云 RAM 账户 id（须存在且 status=active）"`
+		Config       *sms.ChannelConfig `json:"config,omitempty" doc:"公开配置（只更新提供的字段，其余保留）"`
+		Status       *string            `json:"status,omitempty" enum:"draft,active,disabled" doc:"新状态；启用要求绑定账户 active"`
+		Priority     *int               `json:"priority,omitempty" doc:"新优先级"`
 	}
 }
 
@@ -863,6 +873,17 @@ func registerSMS(humaAPI huma.API, a *api) {
 	}, a.smsChannelCreate)
 
 	huma.Register(humaAPI, huma.Operation{
+		OperationID: "sms-ram-accounts-list",
+		Method:      http.MethodGet,
+		Path:        "/api/sms/ram-accounts",
+		Summary:     "列出可绑定的阿里云 RAM 账户选项",
+		Description: "创建/编辑短信通道时选择绑定账户的下拉选项：需要 sms:read 作用域且为 admin、持有 sms:admin 或任一短信分组 manager。只返回 id/名称/描述/区域/掩码/状态，不含 endpoint 与密钥明文。",
+		Tags:        []string{"sms", "channels"},
+		Middlewares: noStore,
+		Errors:      []int{401, 403, 500, 503},
+	}, a.smsRamAccountsList)
+
+	huma.Register(humaAPI, huma.Operation{
 		OperationID: "sms-channels-get",
 		Method:      http.MethodGet,
 		Path:        "/api/sms/channels/{id}",
@@ -878,7 +899,7 @@ func registerSMS(humaAPI huma.API, a *api) {
 		Method:      http.MethodPut,
 		Path:        "/api/sms/channels/{id}",
 		Summary:     "更新上游通道",
-		Description: "需要分组 manager、sms:admin 或 admin；凭据只写不读。",
+		Description: "需要分组 manager、sms:admin 或 admin；可改绑 ramAccountId（须存在且 active）；启用通道要求绑定账户 active。",
 		Tags:        []string{"sms", "channels"},
 		Middlewares: noStore,
 		Errors:      []int{400, 401, 403, 404, 409, 500, 503},
@@ -900,7 +921,7 @@ func registerSMS(humaAPI huma.API, a *api) {
 		Method:      http.MethodPost,
 		Path:        "/api/sms/channels/{id}/test",
 		Summary:     "测试通道凭据连通性",
-		Description: "使用保存的凭据调用上游只读接口（阿里云 QuerySmsSignList）验证连通与鉴权。",
+		Description: "使用绑定阿里云 RAM 账户的凭据调用上游只读接口（阿里云 QuerySmsSignList）验证连通与鉴权；绑定账户已停用返回 409 E_CONFLICT。",
 		Tags:        []string{"sms", "channels"},
 		Middlewares: noStore,
 		Errors:      []int{401, 403, 404, 502, 503},
@@ -1279,6 +1300,61 @@ func (a *api) smsMemberRemove(ctx context.Context, in *smsMemberIDInput) (*smsOK
 }
 
 // ---------------------------------------------------------------------------
+// ram account options (for channel binding)
+// ---------------------------------------------------------------------------
+
+type smsRamAccountOptionDTO struct {
+	ID              string `json:"id" doc:"阿里云 RAM 账户 id"`
+	Name            string `json:"name" doc:"账户名称"`
+	Description     string `json:"description" doc:"账户描述"`
+	Region          string `json:"region" doc:"阿里云区域 id"`
+	AccessKeyIDMask string `json:"accessKeyIdMask" doc:"AccessKeyId 掩码（明文只写不读）"`
+	Status          string `json:"status" enum:"active,disabled" doc:"账户状态"`
+}
+
+type smsRamAccountListOutput struct {
+	CacheControl string `header:"Cache-Control"`
+	Body         struct {
+		Items []smsRamAccountOptionDTO `json:"items" doc:"可绑定的阿里云 RAM 账户选项（不含 endpoint 与密钥）"`
+	}
+}
+
+func (acc smsAccess) canManageAnyGroup() bool {
+	if acc.admin || acc.held[smsCapAdmin] {
+		return true
+	}
+	for _, role := range acc.roles {
+		if role == "manager" {
+			return true
+		}
+	}
+	return false
+}
+
+func (a *api) smsRamAccountsList(ctx context.Context, _ *struct{}) (*smsRamAccountListOutput, error) {
+	acc, apiErr := a.smsAccessFor(ctx, smsScopeRead)
+	if apiErr != nil {
+		return nil, apiErr
+	}
+	if !acc.canManageAnyGroup() {
+		return nil, smsForbidden("查看可绑定的阿里云 RAM 账户需要分组 manager 或 sms:admin 能力", "当前账号不是任何分组 manager")
+	}
+	accounts, err := a.ramAccounts().List(ctx)
+	if err != nil {
+		return nil, internalError(a.logger, "sms: list ram account options", err)
+	}
+	out := &smsRamAccountListOutput{CacheControl: "no-store"}
+	out.Body.Items = make([]smsRamAccountOptionDTO, 0, len(accounts))
+	for _, acct := range accounts {
+		out.Body.Items = append(out.Body.Items, smsRamAccountOptionDTO{
+			ID: acct.ID, Name: acct.Name, Description: acct.Description, Region: acct.Region,
+			AccessKeyIDMask: acct.AccessKeyIDMask, Status: acct.Status,
+		})
+	}
+	return out, nil
+}
+
+// ---------------------------------------------------------------------------
 // channel handlers
 // ---------------------------------------------------------------------------
 
@@ -1315,42 +1391,38 @@ func (a *api) smsChannelCreate(ctx context.Context, in *smsChannelCreateInput) (
 		return nil, apiErr
 	}
 	body := in.Body
-	endpoint, problem := smsNormalizeEndpoint(body.Config.Endpoint, a.cfg.SMSAllowLoopback)
-	if problem != "" {
-		return nil, smsValidationError(problem, "body.config.endpoint")
-	}
-	body.Config.Endpoint = endpoint
 	if body.Config.DefaultSignName != "" && utf8.RuneCountInString(body.Config.DefaultSignName) > 25 {
 		return nil, smsValidationError("默认签名名称不能超过 25 字", "body.config.defaultSignName")
 	}
-	var sealed []byte
-	hasAK := strings.TrimSpace(body.AccessKeyID) != ""
-	hasSK := strings.TrimSpace(body.AccessKeySecret) != ""
-	if hasAK != hasSK {
-		return nil, smsValidationError("AccessKeyId 与 AccessKeySecret 必须同时提供", "body.accessKeyId")
+	body.Config.DefaultSignName = strings.TrimSpace(body.Config.DefaultSignName)
+	ramAccountID := strings.TrimSpace(body.RamAccountID)
+	if ramAccountID == "" {
+		return nil, smsValidationError("阿里云 RAM 账户不存在或已停用", "body.ramAccountId")
+	}
+	if !magpieUUIDPattern.MatchString(ramAccountID) {
+		return nil, smsValidationError("阿里云 RAM 账户不存在或已停用", "body.ramAccountId")
+	}
+	acct, acctErr := a.ramAccounts().Get(ctx, ramAccountID)
+	if acctErr != nil {
+		if errors.Is(acctErr, errAliyunRAMNotFound) {
+			return nil, smsValidationError("阿里云 RAM 账户不存在或已停用", "body.ramAccountId")
+		}
+		return nil, internalError(a.logger, "sms: load ram account for channel", acctErr)
+	}
+	if acct.Status != aliyunRAMStatusActive {
+		return nil, smsValidationError("阿里云 RAM 账户不存在或已停用", "body.ramAccountId")
 	}
 	channelID, idErr := sms.NewID()
 	if idErr != nil {
 		return nil, internalError(a.logger, "sms: generate channel id", idErr)
-	}
-	if hasAK {
-		secretRaw, _ := json.Marshal(sms.ChannelSecrets{
-			AccessKeyID: strings.TrimSpace(body.AccessKeyID), AccessKeySecret: strings.TrimSpace(body.AccessKeySecret),
-		})
-		next, sealErr := a.smsSeal(string(secretRaw), smsChannelSecretsAAD(channelID))
-		if sealErr != nil {
-			return nil, sealErr
-		}
-		sealed = next
-		body.Config.AccessKeyIDMask = smsMaskAccessKeyID(body.AccessKeyID)
 	}
 	priority := 100
 	if body.Priority != nil {
 		priority = *body.Priority
 	}
 	channel, err := a.sms.CreateChannel(ctx, group.ID, sms.ChannelInput{
-		ID: channelID, Name: body.Name, Provider: body.Provider, Region: body.Region,
-		Config: body.Config, Sealed: sealed, Status: body.Status, Priority: priority,
+		ID: channelID, Name: body.Name, Provider: body.Provider,
+		RamAccountID: ramAccountID, Config: body.Config, Status: body.Status, Priority: priority,
 	}, smsActorFrom(ctx, acc.snap))
 	if err != nil {
 		return nil, smsMapError(a, "create channel", err)
@@ -1397,74 +1469,37 @@ func (a *api) smsChannelUpdate(ctx context.Context, in *smsChannelUpdateInput) (
 	}
 	body := in.Body
 	patch := sms.ChannelPatch{
-		Name: body.Name, Region: body.Region, Status: body.Status, Priority: body.Priority,
+		Name: body.Name, RamAccountID: body.RamAccountID, Status: body.Status, Priority: body.Priority,
+	}
+	if body.RamAccountID != nil {
+		ramAccountID := strings.TrimSpace(*body.RamAccountID)
+		if ramAccountID == "" {
+			return nil, smsValidationError("阿里云 RAM 账户不存在或已停用", "body.ramAccountId")
+		}
+		acct, acctErr := a.ramAccounts().Get(ctx, ramAccountID)
+		if acctErr != nil {
+			if errors.Is(acctErr, errAliyunRAMNotFound) {
+				return nil, smsValidationError("阿里云 RAM 账户不存在或已停用", "body.ramAccountId")
+			}
+			return nil, internalError(a.logger, "sms: load ram account for channel update", acctErr)
+		}
+		if acct.Status != aliyunRAMStatusActive {
+			return nil, smsValidationError("阿里云 RAM 账户不存在或已停用", "body.ramAccountId")
+		}
+		next := acct.ID
+		patch.RamAccountID = &next
 	}
 	config := channel.Config
 	if body.Config != nil {
-		// Patch semantics: omitted/empty config fields keep the stored value so
-		// a partial update cannot wipe the endpoint or default sign name.
-		config = channel.Config
-		if strings.TrimSpace(body.Config.Endpoint) != "" {
-			endpoint, problem := smsNormalizeEndpoint(body.Config.Endpoint, a.cfg.SMSAllowLoopback)
-			if problem != "" {
-				return nil, smsValidationError(problem, "body.config.endpoint")
-			}
-			config.Endpoint = endpoint
-		}
+		// Patch semantics: an omitted/empty defaultSignName keeps the stored value.
 		if strings.TrimSpace(body.Config.DefaultSignName) != "" {
 			if utf8.RuneCountInString(strings.TrimSpace(body.Config.DefaultSignName)) > 25 {
 				return nil, smsValidationError("默认签名名称不能超过 25 字", "body.config.defaultSignName")
 			}
 			config.DefaultSignName = strings.TrimSpace(body.Config.DefaultSignName)
 		}
-		if config.AccessKeyIDMask == "" {
-			config.AccessKeyIDMask = channel.Config.AccessKeyIDMask
-		}
-		if config.AccessKeyIDMask == "" {
-			config.AccessKeyIDMask = channel.AccessKeyIDMask
-		}
-	}
-	if body.Config == nil && strings.TrimSpace(channel.Config.AccessKeyIDMask) != "" {
-		config.AccessKeyIDMask = channel.Config.AccessKeyIDMask
-	} else if body.Config == nil && config.AccessKeyIDMask == "" {
-		config.AccessKeyIDMask = channel.AccessKeyIDMask
 	}
 	patch.Config = &config
-
-	hasAK := strings.TrimSpace(body.AccessKeyID) != ""
-	hasSK := strings.TrimSpace(body.AccessKeySecret) != ""
-	if hasAK != hasSK {
-		return nil, smsValidationError("AccessKeyId 与 AccessKeySecret 必须同时提供", "body.accessKeyId")
-	}
-	if body.ClearSecrets && (hasAK || hasSK) {
-		return nil, smsValidationError("不能同时清除并设置 AccessKey", "body.clearSecrets")
-	}
-	if body.ClearSecrets {
-		nextStatus := channel.Status
-		if body.Status != nil {
-			nextStatus = *body.Status
-		}
-		if nextStatus == "active" {
-			return nil, smsValidationError("启用中的通道不能清除凭据，请先停用", "body.clearSecrets")
-		}
-		config.AccessKeyIDMask = ""
-		patch.Config = &config
-		patch.SecretsSet = true
-		patch.Sealed = nil
-	}
-	if hasAK {
-		secretRaw, _ := json.Marshal(sms.ChannelSecrets{
-			AccessKeyID: strings.TrimSpace(body.AccessKeyID), AccessKeySecret: strings.TrimSpace(body.AccessKeySecret),
-		})
-		next, sealErr := a.smsSeal(string(secretRaw), smsChannelSecretsAAD(channel.ID))
-		if sealErr != nil {
-			return nil, sealErr
-		}
-		config.AccessKeyIDMask = smsMaskAccessKeyID(body.AccessKeyID)
-		patch.Config = &config
-		patch.SecretsSet = true
-		patch.Sealed = next
-	}
 	updated, err := a.sms.UpdateChannel(ctx, channel.ID, patch, smsActorFrom(ctx, acc.snap))
 	if err != nil {
 		return nil, smsMapError(a, "update channel", err)
@@ -1512,7 +1547,7 @@ func (a *api) smsChannelTest(ctx context.Context, in *smsChannelIDInput) (*smsCh
 	if !acc.canManageGroup(channel.GroupID) {
 		return nil, smsForbidden("测试该短信通道需要分组 manager 或 sms:admin 能力", "当前账号不是该分组 manager")
 	}
-	cfg, cfgErr := a.smsChannelConfig(channel)
+	cfg, cfgErr := a.smsChannelConfig(ctx, channel)
 	if cfgErr != nil {
 		return nil, cfgErr
 	}
@@ -1898,7 +1933,7 @@ func (a *api) smsSend(ctx context.Context, in *smsSendInput) (*smsSendOutput, er
 	if channel.Provider != sms.ProviderAliyun {
 		return nil, smsMapError(a, "provider", fmtUnsupportedProvider(channel.Provider))
 	}
-	cfg, cfgErr := a.smsChannelConfig(channel)
+	cfg, cfgErr := a.smsChannelConfig(ctx, channel)
 	if cfgErr != nil {
 		return nil, cfgErr
 	}
@@ -2125,7 +2160,7 @@ func (a *api) smsMessageSync(ctx context.Context, in *smsMessageIDInput) (*smsMe
 	if err != nil {
 		return nil, smsMapError(a, "get channel", err)
 	}
-	cfg, cfgErr := a.smsChannelConfig(channel)
+	cfg, cfgErr := a.smsChannelConfig(ctx, channel)
 	if cfgErr != nil {
 		return nil, cfgErr
 	}

@@ -30,6 +30,7 @@ describe("visibleNavGroups：能力可见性", () => {
       "模型管理",
       "Token API",
       "短信服务",
+      "阿里云 RAM",
       "Chat 应用",
       "Magpie 服务",
     ]);
@@ -111,6 +112,7 @@ describe("ROUTE_META：应用路由的标题与分组", () => {
     expect(ROUTE_META["/apps/models"]).toEqual({ title: "模型管理", group: "应用" });
     expect(ROUTE_META["/apps/token-api"]).toEqual({ title: "Token API", group: "应用" });
     expect(ROUTE_META["/sms"]).toEqual({ title: "短信服务", group: "应用" });
+    expect(ROUTE_META["/aliyun-ram"]).toEqual({ title: "阿里云 RAM", group: "应用" });
   });
 
   it("/contact 落在「业务」组，面包屑与命令面板同源", () => {

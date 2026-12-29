@@ -2,9 +2,10 @@
 
 ## Purpose
 
-Hive 自有标准短信领域：按分组（频道）授权的成员角色、上游通道（首个阿里云适配器）、
-标准 `{{var}}` 模板方言与厂商映射、幂等发送与状态同步、只记客观数据的 append-only 计量；
-密钥/号码/正文/参数加密落库且只回掩码，价格永不入 schema；OpenAPI、CLI 与控制台平价。
+Hive 自有标准短信领域：按分组（频道）授权的成员角色、上游通道（首个阿里云适配器，绑定已登记的
+阿里云 RAM 账户，密钥归 RAM 账户集中管理）、标准 `{{var}}` 模板方言与厂商映射、幂等发送与状态同步、
+只记客观数据的 append-only 计量；密钥/号码/正文/参数加密落库且只回掩码，价格永不入 schema；
+OpenAPI、CLI 与控制台平价。
 
 ## Requirements
 
@@ -32,22 +33,44 @@ Hive SHALL 提供短信分组（频道）模型与成员角色（viewer < operat
 
 ### Requirement: 上游通道（适配器实例）与密钥保护
 
-Hive SHALL 以 `sms_channels` 管理上游适配器实例（首个 provider=aliyun）：公开配置（endpoint、
-默认签名等）存 `config`，AccessKeyId/AccessKeySecret 等敏感字段 MUST 以 AES-256-GCM 加密存
-`sms_secrets_sealed`（AAD 绑定通道 id），响应 MUST 只回掩码/是否已配置，审计/日志 MUST NOT
-含明文。通道 MUST 支持连通性自检（调用 provider 只读接口）。通道 endpoint 属运营者输入：
-生产环境 MUST 仅允许 https 公网地址（回环/内网/保留 IP 在写入与拨号时双拒；仅 `HIVE_ENV=development`
-允许回环联调），出站调用 MUST 禁用环境代理、使用 netguard 拨号校验、不跟随重定向。
+Hive SHALL 以 `sms_channels` 管理上游适配器实例（首个 provider=aliyun）：公开配置（默认签名等）
+存 `config`，MUST 以必填 `ram_account_id` 绑定已登记且 `active` 的阿里云 RAM 账户（region/endpoint
+随账户走；密钥归 RAM 账户集中管理并 AES-256-GCM 加密落库，通道 MUST NOT 自存 AccessKey/region/
+endpoint）。响应 MUST 只回账户名/状态、掩码与 `secretsConfigured`，审计/日志 MUST NOT 含明文。
+账户停用或凭据缺失时发送/测试/同步 MUST 返回 409 `E_CONFLICT`/503；被绑定账户 MUST 不可删除。
+endpoint 按账户 endpoint 走 SSRF 守卫（生产仅 https 公网，仅 development 允许回环）。
 
 #### Scenario: 密钥不回显
-- GIVEN 管理员创建阿里云通道并提交 AK/SK
+- GIVEN 管理员创建绑定某 RAM 账户的阿里云通道
 - WHEN 读取通道列表或详情
-- THEN 响应只含 `secretsConfigured:true` 与 AccessKeyId 掩码，不含 SK 明文与密文。
+- THEN 响应只含 `secretsConfigured:true`、`accessKeyIdMask`（来自绑定账户）与
+  `ramAccountId`/`ramAccountName`/`ramAccountStatus`，不含 region/endpoint、SK 明文与密文。
 
 #### Scenario: 通道测试
-- GIVEN 通道已保存有效凭据
+- GIVEN 通道绑定的 RAM 账户已保存有效凭据
 - WHEN 调用通道测试接口
-- THEN 服务端用解密凭据调用 provider 只读检查接口并返回连通结果与耗时。
+- THEN 服务端读取绑定账户并解密凭据调用 provider 只读检查接口，返回连通结果与耗时。
+
+#### Scenario: 绑定账户停用后通道不可用
+- GIVEN 通道绑定的 RAM 账户状态被置为 disabled
+- WHEN 对该通道发送、测试或同步状态
+- THEN 返回 409 `E_CONFLICT`（「绑定的阿里云 RAM 账户已停用」），不调用上游。
+
+#### Scenario: 通道只能绑定 active 账户
+- GIVEN 某 RAM 账户不存在或为 disabled
+- WHEN 创建通道或把通道切换绑定到该账户
+- THEN 返回 400 `E_VALIDATION`（「阿里云 RAM 账户不存在或已停用」）。
+
+#### Scenario: 通道不接收自有密钥
+- GIVEN 创建或更新通道的请求携带 region/endpoint/AccessKey 字段
+- WHEN 请求到达
+- THEN 这些字段不再存在（Alpha 零兼容）；`--ram-account-id` 之外的密钥参数不生效，
+  通道 endpoint 只来自绑定账户并经 SSRF 守卫校验。
+
+#### Scenario: 被绑定账户不可删除
+- GIVEN 某 RAM 账户仍被至少一个短信通道绑定
+- WHEN 管理员删除该 RAM 账户
+- THEN 返回 409 `E_CONFLICT`，账户与通道均不变。
 
 ### Requirement: 模板标准方言与厂商映射
 
@@ -115,15 +138,22 @@ MUST 加密落库，接口只回掩码。
 
 ### Requirement: CLI 与控制台平价
 
-Hive SHALL 暴露全部 `/api/sms/*` 操作到 CLI `hive sms ...`（groups/members/channels/
+Hive SHALL 暴露全部 `/api/sms/*` 操作到 CLI `hive sms ...`（groups/members/ram-accounts/channels/
 signatures/templates/send/messages/usage）并保持 OpenAPI 投影与生成表一致；控制台 SHALL 提供
-`/sms` 页面并覆盖加载/空/错误/权限不足/成功五态。
+`/sms` 页面并覆盖加载/空/错误/权限不足/成功五态，通道面板 MUST 以 `/api/sms/ram-accounts` 下拉
+选择绑定账户并显示账户名与掩码。
 
 #### Scenario: CLI 覆盖
 - WHEN 运行 `hive spec lint-cli` 与 CLI 覆盖测试
-- THEN 所有 sms 操作均映射到 `hive sms ...` 命令，无缺失/漂移。
+- THEN 所有 sms 操作均映射到 `hive sms ...` 命令（含 `hive sms ram-accounts list`），无缺失/漂移。
 
 #### Scenario: 控制台无权限态
 - GIVEN 非 admin 且无任何 sms 能力
 - WHEN 直接访问 `/sms`
 - THEN 显示能力不足态（缺 `sms:read`）且不请求短信接口。
+
+#### Scenario: 通道表单选择 RAM 账户
+- GIVEN 分组 manager 或 `sms:admin` 打开 `/sms` 新建通道
+- WHEN 选择绑定账户并提交
+- THEN 只能从 active 的 RAM 账户中选择；无账户时提示并链接 `/aliyun-ram`；
+  通道列表显示账户名、状态与掩码，不显示 region/endpoint。

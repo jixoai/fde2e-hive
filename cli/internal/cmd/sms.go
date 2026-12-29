@@ -24,6 +24,7 @@ func newSMSCommand(a *App) *cobra.Command {
 	command.AddCommand(
 		newSMSGroupsCommand(a),
 		newSMSMembersCommand(a),
+		newSMSRAMAccountsCommand(a),
 		newSMSChannelsCommand(a),
 		newSMSSignaturesCommand(a),
 		newSMSTemplatesCommand(a),
@@ -31,6 +32,43 @@ func newSMSCommand(a *App) *cobra.Command {
 		newSMSMessagesCommand(a),
 		newSMSUsageCommand(a),
 	)
+	return command
+}
+
+// smsRAMAccountsCommand：供分组 manager / sms:admin 选择绑定账户的 RAM 账户选项列表
+// （不含 endpoint 与密钥）。
+func newSMSRAMAccountsCommand(a *App) *cobra.Command {
+	command := &cobra.Command{Use: "ram-accounts", Short: "可绑定的阿里云 RAM 账户选项"}
+	command.AddCommand(&cobra.Command{
+		Use:   "list",
+		Short: "列出可绑定的 RAM 账户选项（GET /api/sms/ram-accounts）",
+		Args:  noArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			auth, err := a.requireAuth()
+			if err != nil {
+				return err
+			}
+			value, err := a.callAPI(cmd.Context(), auth.Client, http.MethodGet, "/api/sms/ram-accounts", nil)
+			if err != nil {
+				return err
+			}
+			return a.renderValue(auth.Resolved, value, "table", func() error {
+				items := tokenAPIListItems(value)
+				rows := make([][]string, 0, len(items))
+				for _, raw := range items {
+					item := objectOf(raw)
+					rows = append(rows, []string{
+						tokenAPIField(item, "id"),
+						tokenAPIField(item, "name"),
+						tokenAPIField(item, "region"),
+						tokenAPIField(item, "accessKeyIdMask"),
+						tokenAPIField(item, "status"),
+					})
+				}
+				return output.Table(a.Out, []string{"ID", "NAME", "REGION", "ACCESSKEY", "STATUS"}, rows)
+			})
+		},
+	})
 	return command
 }
 
@@ -379,17 +417,20 @@ func newSMSChannelsCommand(a *App) *cobra.Command {
 	return command
 }
 
+func smsChannelHeader() []string {
+	return []string{"ID", "NAME", "PROVIDER", "RAM-ACCOUNT", "RAM-ACCOUNT-STATUS", "STATUS", "PRIORITY", "MASK"}
+}
+
 func smsChannelRows(item map[string]any) []string {
-	config := objectOf(item["config"])
 	return []string{
 		tokenAPIField(item, "id"),
 		tokenAPIField(item, "name"),
 		tokenAPIField(item, "provider"),
-		tokenAPIField(item, "region"),
+		tokenAPIField(item, "ramAccountName"),
+		tokenAPIField(item, "ramAccountStatus"),
 		tokenAPIField(item, "status"),
 		tokenAPIField(item, "priority"),
 		tokenAPIField(item, "accessKeyIdMask"),
-		tokenAPIField(config, "endpoint"),
 	}
 }
 
@@ -414,51 +455,33 @@ func newSMSChannelsListCommand(a *App) *cobra.Command {
 				for _, raw := range items {
 					rows = append(rows, smsChannelRows(objectOf(raw)))
 				}
-				return output.Table(a.Out,
-					[]string{"ID", "NAME", "PROVIDER", "REGION", "STATUS", "PRIORITY", "ACCESSKEY", "ENDPOINT"}, rows)
+				return output.Table(a.Out, smsChannelHeader(), rows)
 			})
 		},
 	}
 }
 
 func newSMSChannelsCreateCommand(a *App) *cobra.Command {
-	var name, provider, region, endpoint, defaultSign string
-	var akID, akSecret, akIDFile, akSecretFile, status string
+	var name, provider, ramAccountID, defaultSign, status string
 	var priority int
 	var yes bool
 	command := &cobra.Command{
 		Use:   "create <groupId>",
-		Short: "创建上游通道（POST /api/sms/groups/{groupId}/channels；密钥只写不回显）",
+		Short: "创建上游通道（POST /api/sms/groups/{groupId}/channels；密钥随绑定的 RAM 账户）",
 		Args:  exactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if strings.TrimSpace(name) == "" {
-				return newUsageError("--name 必填")
-			}
-			idVal, err := readSecretFlag(akID, akIDFile, "--access-key-id", "--access-key-id-file")
-			if err != nil {
-				return err
-			}
-			secretVal, err := readSecretFlag(akSecret, akSecretFile, "--access-key-secret", "--access-key-secret-file")
-			if err != nil {
-				return err
-			}
-			if (idVal != "") != (secretVal != "") {
-				return newUsageError("--access-key-id 与 --access-key-secret 必须同时提供")
+			if strings.TrimSpace(name) == "" || strings.TrimSpace(ramAccountID) == "" {
+				return newUsageError("--name 与 --ram-account-id 必填")
 			}
 			config := map[string]any{}
-			if strings.TrimSpace(endpoint) != "" {
-				config["endpoint"] = strings.TrimSpace(endpoint)
-			}
 			if strings.TrimSpace(defaultSign) != "" {
 				config["defaultSignName"] = strings.TrimSpace(defaultSign)
 			}
 			body := map[string]any{
-				"name":     strings.TrimSpace(name),
-				"provider": orDefault(strings.TrimSpace(provider), "aliyun"),
-				"config":   config,
-			}
-			if strings.TrimSpace(region) != "" {
-				body["region"] = strings.TrimSpace(region)
+				"name":         strings.TrimSpace(name),
+				"provider":     orDefault(strings.TrimSpace(provider), "aliyun"),
+				"ramAccountId": strings.TrimSpace(ramAccountID),
+				"config":       config,
 			}
 			if strings.TrimSpace(status) != "" {
 				body["status"] = strings.TrimSpace(status)
@@ -466,14 +489,8 @@ func newSMSChannelsCreateCommand(a *App) *cobra.Command {
 			if cmd.Flags().Changed("priority") {
 				body["priority"] = priority
 			}
-			if idVal != "" {
-				body["accessKeyId"] = idVal
-				body["accessKeySecret"] = secretVal
-			}
-			plan := fmt.Sprintf("在分组 %s 创建通道 %s（%s）", args[0], strings.TrimSpace(name), orDefault(strings.TrimSpace(provider), "aliyun"))
-			if idVal != "" {
-				plan += "\nAccessKey：只写入不回显"
-			}
+			plan := fmt.Sprintf("在分组 %s 创建通道 %s（%s，绑定 RAM 账户 %s）",
+				args[0], strings.TrimSpace(name), orDefault(strings.TrimSpace(provider), "aliyun"), strings.TrimSpace(ramAccountID))
 			if err := a.confirmDestructive(plan, yes); err != nil {
 				return err
 			}
@@ -491,22 +508,15 @@ func newSMSChannelsCreateCommand(a *App) *cobra.Command {
 				if err != nil {
 					return err
 				}
-				return output.Table(a.Out,
-					[]string{"ID", "NAME", "PROVIDER", "REGION", "STATUS", "PRIORITY", "ACCESSKEY", "ENDPOINT"},
-					[][]string{smsChannelRows(channel)})
+				return output.Table(a.Out, smsChannelHeader(), [][]string{smsChannelRows(channel)})
 			})
 		},
 	}
 	command.Flags().StringVar(&name, "name", "", "通道名称（1–64，必填）")
 	command.Flags().StringVar(&provider, "provider", "aliyun", "上游适配器（默认 aliyun）")
-	command.Flags().StringVar(&region, "region", "", "区域（默认 cn-hangzhou）")
-	command.Flags().StringVar(&endpoint, "endpoint", "", "自定义上游地址（https）")
+	command.Flags().StringVar(&ramAccountID, "ram-account-id", "", "绑定的阿里云 RAM 账户 id（必填，须为 active）")
 	command.Flags().StringVar(&defaultSign, "default-sign", "", "默认签名名称")
-	command.Flags().StringVar(&akID, "access-key-id", "", "AccessKeyId（写只，加密存储）")
-	command.Flags().StringVar(&akIDFile, "access-key-id-file", "", "从文件读取 AccessKeyId")
-	command.Flags().StringVar(&akSecret, "access-key-secret", "", "AccessKeySecret（写只，加密存储）")
-	command.Flags().StringVar(&akSecretFile, "access-key-secret-file", "", "从文件读取 AccessKeySecret")
-	command.Flags().StringVar(&status, "status", "", "状态：draft|active|disabled（默认 draft）")
+	command.Flags().StringVar(&status, "status", "", "状态：draft|active|disabled")
 	command.Flags().IntVar(&priority, "priority", 100, "优先级（0–10000，默认 100）")
 	addYesFlag(command, &yes)
 	return command
@@ -539,7 +549,8 @@ func newSMSChannelsGetCommand(a *App) *cobra.Command {
 					return err
 				}
 				return writeDetailTable(a.Out, tokenAPIRows(channel,
-					"id", "groupId", "name", "provider", "region", "status", "priority",
+					"id", "groupId", "name", "provider", "ramAccountId", "ramAccountName",
+					"ramAccountStatus", "status", "priority",
 					"secretsConfigured", "accessKeyIdMask", "config"))
 			})
 		},
@@ -547,36 +558,21 @@ func newSMSChannelsGetCommand(a *App) *cobra.Command {
 }
 
 func newSMSChannelsUpdateCommand(a *App) *cobra.Command {
-	var name, region, endpoint, defaultSign, akID, akSecret, akIDFile, akSecretFile, status string
-	var clearSecrets bool
+	var name, ramAccountID, defaultSign, status string
 	var priority int
 	var yes bool
 	command := &cobra.Command{
 		Use:   "update <id>",
-		Short: "更新上游通道（PUT /api/sms/channels/{id}；凭据只写不读）",
+		Short: "更新上游通道（PUT /api/sms/channels/{id}；部分更新，只传改动字段）",
 		Args:  exactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			flags := cmd.Flags()
-			idVal, err := readSecretFlag(akID, akIDFile, "--access-key-id", "--access-key-id-file")
-			if err != nil {
-				return err
-			}
-			secretVal, err := readSecretFlag(akSecret, akSecretFile, "--access-key-secret", "--access-key-secret-file")
-			if err != nil {
-				return err
-			}
-			if (idVal != "") != (secretVal != "") {
-				return newUsageError("--access-key-id 与 --access-key-secret 必须同时提供")
-			}
-			if clearSecrets && idVal != "" {
-				return newUsageError("--clear-secrets 与 AccessKey 不能同时提供")
-			}
 			body := map[string]any{}
 			if flags.Changed("name") {
 				body["name"] = strings.TrimSpace(name)
 			}
-			if flags.Changed("region") {
-				body["region"] = strings.TrimSpace(region)
+			if flags.Changed("ram-account-id") {
+				body["ramAccountId"] = strings.TrimSpace(ramAccountID)
 			}
 			if flags.Changed("status") {
 				body["status"] = strings.TrimSpace(status)
@@ -584,30 +580,13 @@ func newSMSChannelsUpdateCommand(a *App) *cobra.Command {
 			if flags.Changed("priority") {
 				body["priority"] = priority
 			}
-			if flags.Changed("endpoint") || flags.Changed("default-sign") {
-				config := map[string]any{}
-				if flags.Changed("endpoint") {
-					config["endpoint"] = strings.TrimSpace(endpoint)
-				}
-				if flags.Changed("default-sign") {
-					config["defaultSignName"] = strings.TrimSpace(defaultSign)
-				}
-				body["config"] = config
-			}
-			if idVal != "" {
-				body["accessKeyId"] = idVal
-				body["accessKeySecret"] = secretVal
-			}
-			if clearSecrets {
-				body["clearSecrets"] = true
+			if flags.Changed("default-sign") {
+				body["config"] = map[string]any{"defaultSignName": strings.TrimSpace(defaultSign)}
 			}
 			if len(body) == 0 {
-				return newUsageError("至少提供一个要修改的字段")
+				return newUsageError("至少提供一个要修改的字段（--name/--ram-account-id/--default-sign/--status/--priority）")
 			}
 			plan := "更新短信通道 " + args[0]
-			if idVal != "" {
-				plan += "（替换 AccessKey，不回显）"
-			}
 			if err := a.confirmDestructive(plan, yes); err != nil {
 				return err
 			}
@@ -624,23 +603,15 @@ func newSMSChannelsUpdateCommand(a *App) *cobra.Command {
 				if err != nil {
 					return err
 				}
-				return output.Table(a.Out,
-					[]string{"ID", "NAME", "PROVIDER", "REGION", "STATUS", "PRIORITY", "ACCESSKEY", "ENDPOINT"},
-					[][]string{smsChannelRows(channel)})
+				return output.Table(a.Out, smsChannelHeader(), [][]string{smsChannelRows(channel)})
 			})
 		},
 	}
 	command.Flags().StringVar(&name, "name", "", "新名称")
-	command.Flags().StringVar(&region, "region", "", "新区域")
+	command.Flags().StringVar(&ramAccountID, "ram-account-id", "", "新绑定的阿里云 RAM 账户 id（须为 active）")
 	command.Flags().StringVar(&status, "status", "", "新状态：draft|active|disabled")
 	command.Flags().IntVar(&priority, "priority", 100, "新优先级")
-	command.Flags().StringVar(&endpoint, "endpoint", "", "新上游地址")
 	command.Flags().StringVar(&defaultSign, "default-sign", "", "新默认签名")
-	command.Flags().StringVar(&akID, "access-key-id", "", "新 AccessKeyId（写只）")
-	command.Flags().StringVar(&akIDFile, "access-key-id-file", "", "从文件读取新 AccessKeyId")
-	command.Flags().StringVar(&akSecret, "access-key-secret", "", "新 AccessKeySecret（写只）")
-	command.Flags().StringVar(&akSecretFile, "access-key-secret-file", "", "从文件读取新 AccessKeySecret")
-	command.Flags().BoolVar(&clearSecrets, "clear-secrets", false, "清除已保存凭据（仅停用时允许）")
 	addYesFlag(command, &yes)
 	return command
 }

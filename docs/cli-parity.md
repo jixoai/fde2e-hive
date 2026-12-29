@@ -97,14 +97,36 @@ meta 含 method/path/scope/issuedVia），发信另有 `mail.webmail.send`；读
 
 | 操作 | HTTP | token scope | 说明 |
 |---|---|---|---|
-| groups list/get、members list、channels list/get、signatures list、templates list/get、messages list/get、usage | GET | `sms:read` | 只读；仅返回可访问分组 |
+| groups list/get、members list、ram-accounts list、channels list/get、signatures list、templates list/get、messages list/get、usage | GET | `sms:read` | 只读；仅返回可访问分组；`ram-accounts` 仅回 id/name/description/region/掩码/status（不含 endpoint/密钥），权限为 `sms:read` 且（admin 或 `sms:admin` 或任一分组 manager） |
 | `POST /api/sms/send`、`POST /api/sms/messages/{id}/sync` | POST | `sms:send` | 发送/同步（分组 operator+、全局 `sms:send` 或 `sms:admin`；`sms:write` 仅为编辑模板，不含发送） |
 | groups 创建/删除 | POST/DELETE | `sms:write` | 需 admin 或 `sms:admin` 能力 |
-| groups 更新、members/channels 写操作、`POST /api/sms/channels/{id}/test` | PUT/PATCH/DELETE/POST | `sms:write` | 需分组 manager、`sms:admin` 或 admin |
+| groups 更新、members/channels 写操作、`POST /api/sms/channels/{id}/test` | PUT/PATCH/DELETE/POST | `sms:write` | 需分组 manager、`sms:admin` 或 admin；通道密钥走绑定 RAM 账户（`ramAccountId` 必填、须 active） |
 | signatures/templates 创建/更新/删除/审核 | POST/PUT/DELETE | `sms:write` | 需分组 manager 或全局 `sms:write`+（`sms:admin` 蕴含） |
 
 访问默认范围由 `sms_group_members` 决定；`/api/auth/me` 为分组成员派生 `sms:read|send|write`
 （source=group），并为已存储的全局 `sms:send|write|admin` 补齐蕴含条目的 `/me` 发布
 （`sms:admin` ⇒ `sms:write` + `sms:send` + `sms:read`；`sms:write`/`sms:send` ⇒ `sms:read`；
-`sms:write` 不蕴含发送），使控制台 `can(x)` 与服务端排序一致。
+`sms:write` 不蕴含发送），使控制台 `can()` 与服务端排序一致。
 审计只记事实行，号码/正文/模板参数/通道密钥永不进审计。
+
+## 阿里云 RAM 管理（aliyun-ram，管理员）
+
+RAM 账户是短信通道的上游凭据单一托管处（AccessKeyId/AccessKeySecret 加密落库、只写不读、
+只回掩码）；管理面全部为 admin 会话（`requireAdminConsole`，不接受非 CLI 授权的 API 令牌），
+不走短信 `sms:*` 能力或分组成员角色。
+
+| 操作 | HTTP | token scope | 说明 |
+|---|---|---|---|
+| `aliyun-ram accounts list` | GET `/api/aliyun-ram/accounts` | admin 会话 | 只回 `accessKeyIdMask`/`secretsConfigured`/`channelCount`/`lastCheckOk` 等 |
+| `aliyun-ram accounts get <id>` | GET `/api/aliyun-ram/accounts/{id}` | admin 会话 | 详情（含 region/endpoint） |
+| `aliyun-ram accounts create` | POST `/api/aliyun-ram/accounts` | admin 会话 | `--name --access-key-id* --access-key-secret*` 必填（成对）；`--region --endpoint --description --status`；破坏性确认（`--yes`） |
+| `aliyun-ram accounts update <id>` | PUT `/api/aliyun-ram/accounts/{id}` | admin 会话 | 部分更新；AK/SK 成对；endpoint 空串保持原值；破坏性确认（`--yes`） |
+| `aliyun-ram accounts delete <id>` | DELETE `/api/aliyun-ram/accounts/{id}` | admin 会话 | 有通道绑定（`channelCount>0`）→ 409 `E_CONFLICT`；破坏性确认（`--yes`） |
+| `aliyun-ram accounts test <id>` | POST `/api/aliyun-ram/accounts/{id}/test` | admin 会话 | 只读探针（QuerySmsSignList），返回 `ok/provider/latencyMs/checkedAt` 并持久化 `lastCheckOk`/`lastCheckedAt`；失败 502 `E_SMS_PROVIDER` |
+| `sms ram-accounts list` | GET `/api/sms/ram-accounts` | `sms:read` | 建通道时可选 RAM 账户（id/name/description/region/accessKeyIdMask/status），需 admin/`sms:admin`/分组 manager |
+
+短信通道的 `ramAccountId` 必须指向存在且 `active` 的 RAM 账户（否则 400 `E_VALIDATION`）；
+账户停用后绑定它的通道发送/测试/同步返回 409；删除被绑定账户 409。通道 CLI 以
+`--ram-account-id` 替代旧的 `--region/--endpoint/--access-key-id*/--access-key-secret*/--clear-secrets`
+（Alpha 零兼容）；`channels list/get` 输出 RAM 账户名/状态/掩码。审计记
+`aliyun.ram.account.create|update|delete|test`，不含明文。

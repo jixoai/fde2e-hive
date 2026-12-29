@@ -155,18 +155,34 @@ const TEMPLATES = [
     updatedAt: "2026-12-21T08:00:00.000Z",
   },
 ];
+const RAM_ACCOUNTS = [
+  {
+    id: "ram-1",
+    name: "短信主账号",
+    description: "运营与通知短信共用",
+    region: "cn-hangzhou",
+    accessKeyIdMask: "LTAI••••••••7X2Q",
+    status: "active",
+  },
+  {
+    id: "ram-2",
+    name: "备用账号",
+    description: "灰度与灾备",
+    region: "cn-shanghai",
+    accessKeyIdMask: "LTAI••••••••3K9P",
+    status: "disabled",
+  },
+];
 const CHANNELS = [
   {
     id: "c-1",
     groupId: "g-ops",
     name: "阿里云主力",
     provider: "aliyun",
-    region: "cn-hangzhou",
-    config: {
-      endpoint: "https://dysmsapi.aliyuncs.com",
-      defaultSignName: "Hive",
-      accessKeyIdMask: "LTAI••••••••7X2Q",
-    },
+    ramAccountId: "ram-1",
+    ramAccountName: "短信主账号",
+    ramAccountStatus: "active",
+    config: { defaultSignName: "Hive" },
     secretsConfigured: true,
     accessKeyIdMask: "LTAI••••••••7X2Q",
     status: "active",
@@ -298,6 +314,9 @@ function createMockHandler(state) {
     }
     if (pathname === "/api/sms/groups/g-ops/channels" && method === "GET") {
       return json(route, { items: CHANNELS });
+    }
+    if (pathname === "/api/sms/ram-accounts" && method === "GET") {
+      return json(route, { items: RAM_ACCOUNTS });
     }
     if (pathname === "/api/sms/groups/g-ops/signatures" && method === "GET") {
       return json(route, { items: SIGNATURES });

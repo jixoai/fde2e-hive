@@ -23,9 +23,19 @@ export type SmsGroup = {
 };
 
 export type SmsChannelConfig = {
-  endpoint?: string;
   defaultSignName?: string;
-  accessKeyIdMask?: string;
+};
+
+export type SmsRamAccountStatus = "active" | "disabled";
+
+/** 短信通道可选的 RAM 账户摘要（GET /api/sms/ram-accounts；不含 endpoint/密钥）。 */
+export type SmsRamAccount = {
+  id: string;
+  name: string;
+  description: string;
+  region: string;
+  accessKeyIdMask: string;
+  status: SmsRamAccountStatus;
 };
 
 export type SmsChannel = {
@@ -33,7 +43,9 @@ export type SmsChannel = {
   groupId: string;
   name: string;
   provider: string;
-  region: string;
+  ramAccountId: string;
+  ramAccountName: string;
+  ramAccountStatus: SmsRamAccountStatus;
   config: SmsChannelConfig;
   secretsConfigured: boolean;
   accessKeyIdMask: string;
@@ -144,17 +156,13 @@ export type SmsGroupInput = {
 export type SmsChannelInput = {
   name: string;
   provider?: string;
-  region?: string;
+  ramAccountId: string;
   config?: SmsChannelConfig;
-  accessKeyId?: string;
-  accessKeySecret?: string;
   status?: string;
   priority?: number;
 };
 
-export type SmsChannelPatch = Partial<SmsChannelInput> & {
-  clearSecrets?: boolean;
-};
+export type SmsChannelPatch = Partial<SmsChannelInput>;
 
 export type SmsSignatureInput = { name: string; provider?: string; notes?: string };
 
@@ -205,6 +213,8 @@ export const smsApi = {
     apiFetch<{ ok: boolean }>(`/api/sms/groups/${enc(groupId)}/members/${enc(accountId)}`, {
       method: "DELETE",
     }),
+
+  ramAccounts: () => apiFetch<{ items: SmsRamAccount[] }>("/api/sms/ram-accounts"),
 
   channels: (groupId: string) =>
     apiFetch<{ items: SmsChannel[] }>(`/api/sms/groups/${enc(groupId)}/channels`),

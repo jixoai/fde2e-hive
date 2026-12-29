@@ -240,12 +240,14 @@ hive token-api usage --api-key <key>
 hive token-api me --api-key <key>
 hive sms       groups list|get|create|update|delete
 hive sms       members list|set|remove
+hive sms       ram-accounts list
 hive sms       channels list|get|create|update|delete|test
 hive sms       signatures list|create|update|delete
 hive sms       templates list|get|create|update|approve|delete
 hive sms       send
 hive sms       messages list|get|sync
 hive sms       usage
+hive aliyun-ram accounts list|get|create|update|delete|test
 hive dive      profiles list|get|create|update|delete|copy
 hive dive      devices register|list|select-profile|heartbeat|sync|save-profile|offline
 hive contact   submit|list|set-status|export
@@ -532,10 +534,39 @@ hive token-api me --api-key <magpie-key>   # 官方 /v1/magpie/me 服务信息�
 - 成员账号直接用 Hive 账号密码登录：桌面客户端调用公开的 `POST /api/token-api/member/login` 换取 30 天 `hm_` 设备令牌，再以 `memberToken` 连接 WebSocket；CLI 不提供该登录命令（不得代持成员密码），成员管理走 `members` 子命令。
 - 成员 access 与授权码共用模板/席位/WS/用量底座：`templates apply --items` 的 `codeId` 同时接受授权码 id 与成员 access id；成员行不支持 `codes reveal`（返回 400）。
 
+### 阿里云 RAM 管理（aliyun-ram，管理员）
+
+集中保存阿里云 RAM 账户凭据（AccessKeyId / AccessKeySecret 加密落库、只写不读），
+短信通道不再自存 AccessKey，改为用 `--ram-account-id` 绑定 RAM 账户（region/endpoint 随账户走）。
+
+| 命令 | API | 说明 |
+|---|---|---|
+| `aliyun-ram accounts list` | `GET /api/aliyun-ram/accounts` | 表格列：ID/NAME/REGION/STATUS/ACCESSKEY/CHANNELS/LASTCHECK；密钥只显示掩码 |
+| `aliyun-ram accounts get <id>` | `GET /api/aliyun-ram/accounts/{id}` | 详情（含 endpoint / lastCheckOk） |
+| `aliyun-ram accounts create` | `POST /api/aliyun-ram/accounts` | `--name --access-key-id --access-key-secret`（或 `--access-key-id-file`/`--access-key-secret-file`）必填；`--region --endpoint --description --status active\|disabled`；**需要 `--yes`** |
+| `aliyun-ram accounts update <id>` | `PUT /api/aliyun-ram/accounts/{id}` | 部分字段 `--name/--description/--region/--endpoint/--status/--access-key-id/--access-key-secret(+file)`，至少一项；**需要 `--yes`** |
+| `aliyun-ram accounts delete <id>` | `DELETE /api/aliyun-ram/accounts/{id}` | 有通道绑定时服务端 409；**需要 `--yes`** |
+| `aliyun-ram accounts test <id>` | `POST /api/aliyun-ram/accounts/{id}/test` | 只读探针；输出 OK/PROVIDER/LATENCYMS，无需 `--yes` |
+| `sms ram-accounts list` | `GET /api/sms/ram-accounts` | 建通道时可选 RAM 账户（ID/NAME/REGION/ACCESSKEY/STATUS，不含 endpoint） |
+
+```bash
+hive aliyun-ram accounts create --name 短信主账户 --region cn-hangzhou \
+  --access-key-id-file ~/.hive/ali-ak --access-key-secret-file ~/.hive/ali-sk --yes
+hive aliyun-ram accounts test <id>
+hive sms ram-accounts list
+hive sms channels create <groupId> --name 阿里云 --ram-account-id <id> --default-sign Hive --yes
+hive sms channels update <channelId> --ram-account-id <newId> --yes
+```
+
+- 短信通道表格列：ID/NAME/PROVIDER/RAM-ACCOUNT/RAM-ACCOUNT-STATUS/STATUS/PRIORITY/MASK；
+  `channels get` 详情含 `ramAccountId`/`ramAccountName`/`ramAccountStatus`，不再有 region/endpoint。
+- `channels create/update` 已移除 `--region/--endpoint/--access-key-id*/--access-key-secret*/--clear-secrets`（Alpha 零兼容）。
+
 ### 确认门（--yes）
 
 破坏性/生效型操作（tunnels create/update/revoke/release/rotate-token、set-turn、
-accounts set-status/revoke-capability/set-capabilities、invite-registrations revoke、tokens revoke）：
+accounts set-status/revoke-capability/set-capabilities、invite-registrations revoke、tokens revoke、
+aliyun-ram accounts create/update/delete、sms channels create/update/delete）：
 
 - 未加 `--yes` 时只把**计划**打印到 stderr，然后：
   - 非交互 stdin（管道/CI）：直接拒绝，退出码 2，不发起任何请求；

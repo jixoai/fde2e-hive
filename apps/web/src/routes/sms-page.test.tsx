@@ -1,6 +1,6 @@
 // FDE2E Hive web —— 短信服务 `/sms` 页单测（能力门 / 空态 / 分组与发送 / 掩码与权限态）
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 
 import type { SmsGroup } from "@/lib/sms-api";
 import { SmsPage } from "@/routes/sms-page";
@@ -41,13 +41,34 @@ const TEMPLATE = {
   updatedAt: "2026-12-28T00:00:00.000Z",
 };
 
+const RAM_ACCOUNTS = [
+  {
+    id: "ram-1",
+    name: "短信主账号",
+    description: "运营共用",
+    region: "cn-hangzhou",
+    accessKeyIdMask: "AKID••••7890",
+    status: "active" as const,
+  },
+  {
+    id: "ram-2",
+    name: "备用账号",
+    description: "灰度",
+    region: "cn-shanghai",
+    accessKeyIdMask: "AKID••••4455",
+    status: "disabled" as const,
+  },
+];
+
 const CHANNEL = {
   id: "c-1",
   groupId: "g-1",
   name: "阿里云",
   provider: "aliyun",
-  region: "cn-hangzhou",
-  config: { endpoint: "https://dysmsapi.aliyuncs.com", accessKeyIdMask: "AKID••••7890" },
+  ramAccountId: "ram-1",
+  ramAccountName: "短信主账号",
+  ramAccountStatus: "active" as const,
+  config: { defaultSignName: "Hive" },
   secretsConfigured: true,
   accessKeyIdMask: "AKID••••7890",
   status: "active" as const,
@@ -231,5 +252,109 @@ describe("SmsPage", () => {
     expect(body).toContain("t-2");
     expect(body).not.toContain("t-1");
     expect(body).not.toContain("123456");
+  });
+
+  it("通道页展示绑定 RAM 账户（名称 + 掩码），新建通道必须选择 RAM 账户", async () => {
+    let postedChannelBody: Record<string, unknown> | null = null;
+    mountApi((url, init) => {
+      if (url.startsWith("/api/auth/me")) return json(makeMeWithSms());
+      if (url === "/api/sms/groups") return json({ items: [GROUP], total: 1 });
+      if (url === "/api/sms/groups/g-1/templates") return json({ items: [TEMPLATE] });
+      if (url === "/api/sms/groups/g-1/channels") {
+        if (init.method === "POST") {
+          postedChannelBody = JSON.parse(String(init.body ?? "{}"));
+          return json({ channel: CHANNEL }, 201);
+        }
+        return json({ items: [CHANNEL] });
+      }
+      if (url === "/api/sms/ram-accounts") return json({ items: RAM_ACCOUNTS });
+      if (url.startsWith("/api/sms/groups/g-1/messages") || url.startsWith("/api/sms/messages")) {
+        return json({ items: [], total: 0, page: 1, pageSize: 20 });
+      }
+      if (url.startsWith("/api/sms/usage")) {
+        return json({
+          summary: { total: 0, sent: 0, delivered: 0, failed: 0, deliveryFailed: 0, segments: 0 },
+          items: [],
+        });
+      }
+      throw new Error(`unexpected request: ${url} ${init.method ?? "GET"}`);
+    });
+    renderPage(<SmsPage />);
+    await screen.findByText("【Hive】您的验证码是{{code}}，5分钟内有效。");
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "通道" }));
+    fireEvent.click(screen.getByRole("tab", { name: "通道" }));
+
+    // 表格显示账单账户名与掩码
+    expect(await screen.findByText("短信主账号")).toBeInTheDocument();
+    expect(screen.getByText("AKID••••7890")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /新建通道/ }));
+    const dialog = await screen.findByRole("dialog");
+
+    fireEvent.change(within(dialog).getByLabelText("通道名称"), { target: { value: "备用通道" } });
+    // 未选择 RAM 账户时提交按钮禁用
+    expect(within(dialog).getByRole("button", { name: "创建通道" })).toBeDisabled();
+
+    const trigger = within(dialog).getByLabelText("RAM 账户");
+    fireEvent.pointerDown(trigger, { button: 0, ctrlKey: false });
+    fireEvent.click(trigger);
+    const option = await screen.findByRole("option", { name: /短信主账号/ });
+    fireEvent.pointerDown(option, { button: 0, ctrlKey: false });
+    fireEvent.pointerUp(option, { button: 0, ctrlKey: false });
+    fireEvent.click(option);
+
+    await waitFor(() =>
+      expect(within(dialog).getByRole("button", { name: "创建通道" })).toBeEnabled(),
+    );
+    fireEvent.click(within(dialog).getByRole("button", { name: "创建通道" }));
+
+    await waitFor(() => expect(postedChannelBody).not.toBeNull());
+    expect(postedChannelBody).toMatchObject({
+      name: "备用通道",
+      provider: "aliyun",
+      ramAccountId: "ram-1",
+      status: "draft",
+      priority: 100,
+    });
+    expect(postedChannelBody).not.toHaveProperty("region");
+    expect(postedChannelBody).not.toHaveProperty("accessKeyId");
+    expect(postedChannelBody).not.toHaveProperty("accessKeySecret");
+  });
+
+  it("无可用 RAM 账户时新建通道提示前往阿里云 RAM 管理（仅 admin 显示链接）", async () => {
+    function handler(admin: boolean) {
+      return (url: string, init: RequestInit) => {
+        if (url.startsWith("/api/auth/me")) {
+          const me = makeMeWithSms();
+          return json(admin ? { ...me, account: { ...me.account, role: "admin" } } : me);
+        }
+        if (url === "/api/sms/groups") return json({ items: [GROUP], total: 1 });
+        if (url === "/api/sms/groups/g-1/templates") return json({ items: [TEMPLATE] });
+        if (url === "/api/sms/groups/g-1/channels") return json({ items: [] });
+        if (url === "/api/sms/ram-accounts") return json({ items: [] });
+        if (url.startsWith("/api/sms/groups/g-1/messages") || url.startsWith("/api/sms/messages")) {
+          return json({ items: [], total: 0, page: 1, pageSize: 20 });
+        }
+        if (url.startsWith("/api/sms/usage")) {
+          return json({
+            summary: { total: 0, sent: 0, delivered: 0, failed: 0, deliveryFailed: 0, segments: 0 },
+            items: [],
+          });
+        }
+        throw new Error(`unexpected request: ${url} ${init.method ?? "GET"}`);
+      };
+    }
+
+    mountApi(handler(false));
+    renderPage(<SmsPage />);
+    await screen.findByText("【Hive】您的验证码是{{code}}，5分钟内有效。");
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "通道" }));
+    fireEvent.click(screen.getByRole("tab", { name: "通道" }));
+    fireEvent.click(await screen.findByRole("button", { name: /新建通道/ }));
+    const dialog = await screen.findByRole("dialog");
+    expect(await within(dialog).findByText(/请先在 阿里云 RAM 管理 登记账户/)).toBeInTheDocument();
+    expect(within(dialog).queryByRole("link", { name: /阿里云 RAM 管理/ })).toBeNull();
+    fireEvent.click(within(dialog).getByRole("button", { name: "取消" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
 });

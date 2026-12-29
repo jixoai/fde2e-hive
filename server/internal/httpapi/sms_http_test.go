@@ -84,6 +84,22 @@ func smsEnv(t *testing.T, pool *pgxpool.Pool) *testEnv {
 	})
 }
 
+// smsCreateRamAccount creates an Aliyun RAM account via the admin API and
+// returns its id. Tests bind SMS channels to it instead of passing AK/SK.
+func smsCreateRamAccount(t *testing.T, env *testEnv, name, endpoint, accessKeyID, accessKeySecret string) string {
+	t.Helper()
+	body := map[string]any{
+		"name":            name,
+		"accessKeyId":     accessKeyID,
+		"accessKeySecret": accessKeySecret,
+	}
+	if endpoint != "" {
+		body["endpoint"] = endpoint
+	}
+	res := assertStatus(t, env.do(t, http.MethodPost, "/api/aliyun-ram/accounts", mustJSON(t, body), nil), http.StatusCreated)
+	return stringField(t, objectField(t, res, "account"), "id")
+}
+
 func smsSeed(t *testing.T, pool *pgxpool.Pool, name string, admin bool) (string, string) {
 	t.Helper()
 	suffix := randomSuffix(t)
@@ -195,12 +211,47 @@ func TestSMSChannelTemplateSendAndIdempotency(t *testing.T) {
 		http.StatusCreated), "group")
 	groupID := stringField(t, group, "id")
 
-	// Channel: secrets are sealed at rest, never returned in plaintext.
-	chRes := adminEnv.do(t, http.MethodPost, "/api/sms/groups/"+groupID+"/channels", mustJSON(t, map[string]any{
-		"name": "阿里云", "provider": "aliyun", "status": "active", "priority": 100,
-		"config":          map[string]any{"endpoint": fake.server.URL},
+	// RAM account: credentials are sealed at rest on aliyun_ram_accounts and
+	// never returned in plaintext; the channel binds that account.
+	ramRes := adminEnv.do(t, http.MethodPost, "/api/aliyun-ram/accounts", mustJSON(t, map[string]any{
+		"name":            "阿里云账户-" + suffix,
 		"accessKeyId":     "AKID-TEST-1234567890",
 		"accessKeySecret": "SECRET-VALUE-XYZ",
+		"endpoint":        fake.server.URL,
+	}), nil)
+	ramBody := assertStatus(t, ramRes, http.StatusCreated)
+	ramAccount := objectField(t, ramBody, "account")
+	ramAccountID := stringField(t, ramAccount, "id")
+	if ramAccount["secretsConfigured"] != true || ramAccount["accessKeyIdMask"] != "AKID••••7890" {
+		t.Errorf("ram account = %v", ramAccount)
+	}
+	if strings.Contains(string(ramRes.body), "SECRET-VALUE-XYZ") || strings.Contains(string(ramRes.body), "AKID-TEST-1234567890") {
+		t.Errorf("ram account response leaked plaintext AccessKey: %s", ramRes.body)
+	}
+	var storedAK, storedSK, auditMeta string
+	if err := pool.QueryRow(context.Background(),
+		`SELECT encode(access_key_id_sealed, 'escape'), encode(access_key_secret_sealed, 'escape')
+		   FROM aliyun_ram_accounts WHERE id = $1::uuid`, ramAccountID).Scan(&storedAK, &storedSK); err != nil {
+		t.Fatalf("load sealed ram account: %v", err)
+	}
+	if storedAK == "" || storedSK == "" {
+		t.Fatal("ram account sealed columns are empty")
+	}
+	if strings.Contains(storedAK+storedSK, "SECRET-VALUE-XYZ") || strings.Contains(storedAK+storedSK, "AKID-TEST") {
+		t.Errorf("sealed ram account columns contain plaintext: %q %q", storedAK, storedSK)
+	}
+	if err := pool.QueryRow(context.Background(),
+		`SELECT meta::text FROM audit_events WHERE event_type = 'aliyun.ram.account.create' AND target_id = $1`, ramAccountID).Scan(&auditMeta); err != nil {
+		t.Fatalf("load ram audit meta: %v", err)
+	}
+	if strings.Contains(auditMeta, "SECRET-VALUE-XYZ") || strings.Contains(auditMeta, "AKID-TEST") {
+		t.Errorf("audit leaked ram account secrets: %s", auditMeta)
+	}
+
+	// Channel binds the RAM account; no per-channel secrets.
+	chRes := adminEnv.do(t, http.MethodPost, "/api/sms/groups/"+groupID+"/channels", mustJSON(t, map[string]any{
+		"name": "阿里云", "provider": "aliyun", "status": "active", "priority": 100,
+		"ramAccountId": ramAccountID,
 	}), nil)
 	chBody := assertStatus(t, chRes, http.StatusCreated)
 	channel := objectField(t, chBody, "channel")
@@ -208,20 +259,15 @@ func TestSMSChannelTemplateSendAndIdempotency(t *testing.T) {
 	if channel["secretsConfigured"] != true {
 		t.Errorf("channel secretsConfigured = %v", channel["secretsConfigured"])
 	}
+	if channel["ramAccountId"] != ramAccountID || channel["ramAccountStatus"] != "active" || channel["accessKeyIdMask"] != "AKID••••7890" {
+		t.Errorf("channel binding fields = %v", channel)
+	}
 	if strings.Contains(string(chRes.body), "SECRET-VALUE-XYZ") || strings.Contains(string(chRes.body), "AKID-TEST-1234567890") {
 		t.Errorf("channel response leaked plaintext AccessKey: %s", chRes.body)
 	}
-	var storedAK, auditMeta string
 	if err := pool.QueryRow(context.Background(),
-		`SELECT encode(secrets_sealed, 'escape') FROM sms_channels WHERE id = $1::uuid`, channelID).Scan(&storedAK); err != nil {
-		t.Fatalf("load sealed channel: %v", err)
-	}
-	if strings.Contains(storedAK, "SECRET-VALUE-XYZ") || strings.Contains(storedAK, "AKID-TEST") {
-		t.Errorf("sealed channel column contains plaintext: %q", storedAK)
-	}
-	if err := pool.QueryRow(context.Background(),
-		`SELECT meta::text FROM audit_events WHERE event_type = 'sms.channel.create' ORDER BY id DESC LIMIT 1`).Scan(&auditMeta); err != nil {
-		t.Fatalf("load audit meta: %v", err)
+		`SELECT meta::text FROM audit_events WHERE event_type = 'sms.channel.create' AND target_id = $1`, channelID).Scan(&auditMeta); err != nil {
+		t.Fatalf("load channel audit meta: %v", err)
 	}
 	if strings.Contains(auditMeta, "SECRET-VALUE-XYZ") || strings.Contains(auditMeta, "AKID-TEST") {
 		t.Errorf("audit leaked channel secrets: %s", auditMeta)
@@ -525,8 +571,11 @@ func TestSMSGlobalWriteAndCrossGroupIsolation(t *testing.T) {
 	})
 	loginOK(t, prodEnv, adminName, "sms test password 123")
 	for _, endpoint := range []string{"http://127.0.0.1:15499", "https://127.0.0.1/x", "http://localhost:8080", "https://10.0.0.5/x", "https://169.254.169.254/latest"} {
-		res := prodEnv.do(t, http.MethodPost, "/api/sms/groups/"+g1ID+"/channels", mustJSON(t, map[string]any{
-			"name": "ssrf-" + endpoint, "provider": "aliyun", "config": map[string]any{"endpoint": endpoint},
+		// Endpoint SSRF validation lives on the RAM account (channels bind accounts).
+		res := prodEnv.do(t, http.MethodPost, "/api/aliyun-ram/accounts", mustJSON(t, map[string]any{
+			"name":        "ssrf-" + strings.ReplaceAll(strings.ReplaceAll(endpoint, "/", "-"), ":", "-"),
+			"accessKeyId": "AKID-SSRF-123456", "accessKeySecret": "SECRET-SSRF-XYZ",
+			"endpoint": endpoint,
 		}), nil)
 		if res.status != http.StatusBadRequest {
 			t.Errorf("endpoint %q status = %d, want 400 (body %s)", endpoint, res.status, res.body)
@@ -545,12 +594,12 @@ func TestSMSGlobalWriteAndCrossGroupIsolation(t *testing.T) {
 		w.WriteHeader(http.StatusFound)
 	}))
 	defer redirector.Close()
+	redirectRamID := smsCreateRamAccount(t, adminEnv, "重定向账户-"+suffix, redirector.URL,
+		"AKID-REDIRECT-123456", "SECRET-REDIRECT-XYZ")
 	redirectChannel := objectField(t, assertStatus(t, adminEnv.do(t, http.MethodPost,
 		"/api/sms/groups/"+g1ID+"/channels", mustJSON(t, map[string]any{
 			"name": "重定向通道", "provider": "aliyun", "status": "active",
-			"config":          map[string]any{"endpoint": redirector.URL},
-			"accessKeyId":     "AKID-REDIRECT-123456",
-			"accessKeySecret": "SECRET-REDIRECT-XYZ",
+			"ramAccountId": redirectRamID,
 		}), nil), http.StatusCreated), "channel")
 	redirectTest := adminEnv.do(t, http.MethodPost, "/api/sms/channels/"+stringField(t, redirectChannel, "id")+"/test", "", nil)
 	assertErrorCode(t, assertStatus(t, redirectTest, http.StatusBadGateway), "E_SMS_PROVIDER")
@@ -634,12 +683,12 @@ func TestSMSUnauthenticatedAndTokenScope(t *testing.T) {
 
 	// Status sync calls the upstream provider and mutates message/usage state, so
 	// a sms:read token must be refused (needs sms:send + operator/manager role).
+	tokenRamID := smsCreateRamAccount(t, adminEnv, "令牌账户-"+suffix, fake.server.URL,
+		"AKID-TOKEN-1234567890", "SECRET-TOKEN-XYZ")
 	channel := objectField(t, assertStatus(t, adminEnv.do(t, http.MethodPost,
 		"/api/sms/groups/"+groupID+"/channels", mustJSON(t, map[string]any{
 			"name": "读取令牌通道", "provider": "aliyun", "status": "active",
-			"config":          map[string]any{"endpoint": fake.server.URL},
-			"accessKeyId":     "AKID-TOKEN-1234567890",
-			"accessKeySecret": "SECRET-TOKEN-XYZ",
+			"ramAccountId": tokenRamID,
 		}), nil), http.StatusCreated), "channel")
 	channelID := stringField(t, channel, "id")
 	assertStatus(t, adminEnv.do(t, http.MethodPost, "/api/sms/groups/"+groupID+"/signatures",

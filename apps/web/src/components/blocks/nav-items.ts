@@ -122,6 +122,13 @@ export const NAV_GROUPS: NavGroup[] = [
         capability: "sms:read",
       },
       {
+        title: "阿里云 RAM",
+        url: "/aliyun-ram",
+        icon: KeyRoundIcon,
+        admin: true,
+        keywords: "阿里云 RAM AccessKey 账户 aliyun",
+      },
+      {
         title: "Chat 应用",
         url: "/apps/chat",
         icon: MessageSquareIcon,
@@ -195,6 +202,7 @@ export const ROUTE_META: Record<string, { title: string; group: string }> = {
   "/apps/models": { title: "模型管理", group: "应用" },
   "/apps/token-api": { title: "Token API", group: "应用" },
   "/sms": { title: "短信服务", group: "应用" },
+  "/aliyun-ram": { title: "阿里云 RAM", group: "应用" },
   "/apps/chat": { title: "Chat 应用", group: "应用" },
   "/apps/magpie": { title: "Magpie 服务", group: "应用" },
   "/contact": { title: "联系线索", group: "业务" },

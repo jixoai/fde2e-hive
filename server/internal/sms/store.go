@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 	"time"
 
@@ -17,6 +18,8 @@ import (
 	"github.com/jixoai/fde2e-hive/server/internal/audit"
 	"github.com/jixoai/fde2e-hive/server/internal/db/sqlcgen"
 )
+
+var uuidPattern = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
 
 // Sentinel domain errors mapped by the HTTP layer.
 var (
@@ -95,18 +98,10 @@ type Member struct {
 	UpdatedAt   time.Time `json:"updatedAt"`
 }
 
+// ChannelConfig holds the channel's non-secret public config. Credentials and
+// region/endpoint live on the bound aliyun_ram_accounts row.
 type ChannelConfig struct {
-	Endpoint        string `json:"endpoint,omitempty"`
 	DefaultSignName string `json:"defaultSignName,omitempty"`
-	// AccessKeyIDMask is the non-secret display mask of the saved AccessKeyId
-	// (the full id and secret stay AES-256-GCM sealed in secrets_sealed).
-	AccessKeyIDMask string `json:"accessKeyIdMask,omitempty"`
-}
-
-// ChannelSecrets is the plaintext JSON sealed into sms_channels.secrets_sealed.
-type ChannelSecrets struct {
-	AccessKeyID     string `json:"accessKeyId"`
-	AccessKeySecret string `json:"accessKeySecret"`
 }
 
 type Channel struct {
@@ -114,11 +109,12 @@ type Channel struct {
 	GroupID           string        `json:"groupId"`
 	Name              string        `json:"name"`
 	Provider          string        `json:"provider"`
-	Region            string        `json:"region"`
+	RamAccountID      string        `json:"ramAccountId"`
+	RamAccountName    string        `json:"ramAccountName"`
+	RamAccountStatus  string        `json:"ramAccountStatus"`
 	Config            ChannelConfig `json:"config"`
-	SecretsConfigured bool          `json:"secretsConfigured"`
-	SecretsSealed     []byte        `json:"-"`
 	AccessKeyIDMask   string        `json:"accessKeyIdMask"`
+	SecretsConfigured bool          `json:"secretsConfigured"`
 	Status            string        `json:"status"`
 	Priority          int           `json:"priority"`
 	CreatedAt         time.Time     `json:"createdAt"`
@@ -126,26 +122,21 @@ type Channel struct {
 }
 
 type ChannelInput struct {
-	ID        string
-	Name      string
-	Provider  string
-	Region    string
-	Config    ChannelConfig
-	Sealed    []byte
-	Status    string
-	Priority  int
-	AccessKey string // plaintext AK id for the masked display, never persisted
+	ID           string
+	Name         string
+	Provider     string
+	RamAccountID string
+	Config       ChannelConfig
+	Status       string
+	Priority     int
 }
 
 type ChannelPatch struct {
-	Name       *string
-	Region     *string
-	Config     *ChannelConfig
-	Sealed     []byte
-	SecretsSet bool
-	AccessKey  string
-	Status     *string
-	Priority   *int
+	Name         *string
+	RamAccountID *string
+	Config       *ChannelConfig
+	Status       *string
+	Priority     *int
 }
 
 type Signature struct {
@@ -621,33 +612,30 @@ SELECT group_id::text, role FROM sms_group_members WHERE account_id = $1::uuid`,
 // ---------------------------------------------------------------------------
 
 const channelSelect = `
-SELECT id::text, group_id::text, name, provider, region, config, secrets_sealed, status, priority,
-       created_at, updated_at
-FROM sms_channels`
+SELECT c.id::text, c.group_id::text, c.name, c.provider, c.ram_account_id::text,
+       r.name, r.status, r.access_key_id_masked,
+       (r.access_key_id_sealed IS NOT NULL AND r.access_key_secret_sealed IS NOT NULL),
+       c.config, c.status, c.priority, c.created_at, c.updated_at
+FROM sms_channels c
+JOIN aliyun_ram_accounts r ON r.id = c.ram_account_id`
 
 func decodeChannel(row pgx.Row) (Channel, error) {
 	var ch Channel
 	var configRaw []byte
-	err := row.Scan(&ch.ID, &ch.GroupID, &ch.Name, &ch.Provider, &ch.Region, &configRaw,
-		&ch.SecretsSealed, &ch.Status, &ch.Priority, &ch.CreatedAt, &ch.UpdatedAt)
+	err := row.Scan(&ch.ID, &ch.GroupID, &ch.Name, &ch.Provider, &ch.RamAccountID,
+		&ch.RamAccountName, &ch.RamAccountStatus, &ch.AccessKeyIDMask, &ch.SecretsConfigured,
+		&configRaw, &ch.Status, &ch.Priority, &ch.CreatedAt, &ch.UpdatedAt)
 	if err != nil {
 		return ch, err
 	}
 	if len(configRaw) > 0 {
 		_ = json.Unmarshal(configRaw, &ch.Config)
 	}
-	ch.SecretsConfigured = len(ch.SecretsSealed) > 0
-	ch.AccessKeyIDMask = ""
-	if ch.Config.AccessKeyIDMask != "" {
-		ch.AccessKeyIDMask = ch.Config.AccessKeyIDMask
-	} else if ch.SecretsConfigured {
-		ch.AccessKeyIDMask = "••••••••"
-	}
 	return ch, nil
 }
 
 func (s *Store) ListChannels(ctx context.Context, groupID string) ([]Channel, error) {
-	rows, err := s.pool.Query(ctx, channelSelect+` WHERE group_id = $1::uuid ORDER BY priority DESC, created_at ASC`, groupID)
+	rows, err := s.pool.Query(ctx, channelSelect+` WHERE c.group_id = $1::uuid ORDER BY c.priority DESC, c.created_at ASC`, groupID)
 	if err != nil {
 		return nil, fmt.Errorf("sms: list channels: %w", err)
 	}
@@ -664,7 +652,7 @@ func (s *Store) ListChannels(ctx context.Context, groupID string) ([]Channel, er
 }
 
 func (s *Store) GetChannel(ctx context.Context, id string) (Channel, error) {
-	ch, err := decodeChannel(s.pool.QueryRow(ctx, channelSelect+` WHERE id = $1::uuid`, id))
+	ch, err := decodeChannel(s.pool.QueryRow(ctx, channelSelect+` WHERE c.id = $1::uuid`, id))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Channel{}, ErrNotFound
 	}
@@ -677,7 +665,7 @@ func (s *Store) GetChannel(ctx context.Context, id string) (Channel, error) {
 // ActiveChannel chooses the highest-priority active channel in a group.
 func (s *Store) ActiveChannel(ctx context.Context, groupID string) (Channel, error) {
 	ch, err := decodeChannel(s.pool.QueryRow(ctx, channelSelect+`
-WHERE group_id = $1::uuid AND status = 'active' ORDER BY priority DESC, created_at ASC LIMIT 1`, groupID))
+WHERE c.group_id = $1::uuid AND c.status = 'active' ORDER BY c.priority DESC, c.created_at ASC LIMIT 1`, groupID))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Channel{}, ErrNotFound
 	}
@@ -687,51 +675,62 @@ WHERE group_id = $1::uuid AND status = 'active' ORDER BY priority DESC, created_
 	return ch, nil
 }
 
-func validateChannelInput(in ChannelInput) (string, string, error) {
+func validateChannelInput(in ChannelInput) (string, error) {
 	if len([]rune(strings.TrimSpace(in.Name))) == 0 || len([]rune(strings.TrimSpace(in.Name))) > 64 {
-		return "", "", fmt.Errorf("%w: 通道名称不能为空且不超过 64 字", ErrInvalid)
+		return "", fmt.Errorf("%w: 通道名称不能为空且不超过 64 字", ErrInvalid)
 	}
 	provider := strings.TrimSpace(in.Provider)
 	if provider == "" {
 		provider = ProviderAliyun
 	}
 	if provider != ProviderAliyun {
-		return "", "", fmt.Errorf("%w: 暂不支持 provider %q", ErrUnsupportedProvider, provider)
+		return "", fmt.Errorf("%w: 暂不支持 provider %q", ErrUnsupportedProvider, provider)
 	}
-	region := strings.TrimSpace(in.Region)
-	if region == "" {
-		region = "cn-hangzhou"
-	}
-	if len(region) > 64 {
-		return "", "", fmt.Errorf("%w: region 过长", ErrInvalid)
+	if !uuidPattern.MatchString(strings.TrimSpace(in.RamAccountID)) {
+		return "", fmt.Errorf("%w: 阿里云 RAM 账户不存在或已停用", ErrInvalid)
 	}
 	if in.Priority < 0 || in.Priority > 10000 {
-		return "", "", fmt.Errorf("%w: priority 须在 0–10000", ErrInvalid)
+		return "", fmt.Errorf("%w: priority 须在 0–10000", ErrInvalid)
 	}
 	status := strings.TrimSpace(in.Status)
 	if status == "" {
 		status = "draft"
 	}
 	if status != "draft" && status != "active" && status != "disabled" {
-		return "", "", fmt.Errorf("%w: status 只能是 draft、active 或 disabled", ErrInvalid)
+		return "", fmt.Errorf("%w: status 只能是 draft、active 或 disabled", ErrInvalid)
 	}
-	return provider, region, nil
+	return provider, nil
+}
+
+// ramAccountUsable verifies a RAM account exists and is active; used by both
+// channel create (always) and channel update (when binding/switching or when
+// the channel becomes active).
+func ramAccountUsable(ctx context.Context, tx pgx.Tx, ramAccountID string) (string, error) {
+	var status string
+	err := tx.QueryRow(ctx, `SELECT status FROM aliyun_ram_accounts WHERE id = $1::uuid`, ramAccountID).Scan(&status)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", fmt.Errorf("%w: 阿里云 RAM 账户不存在或已停用", ErrInvalid)
+	}
+	if err != nil {
+		return "", err
+	}
+	if status != "active" {
+		return "", fmt.Errorf("%w: 阿里云 RAM 账户不存在或已停用", ErrInvalid)
+	}
+	return status, nil
 }
 
 func (s *Store) CreateChannel(ctx context.Context, groupID string, in ChannelInput, actor Actor) (Channel, error) {
 	if _, err := s.GetGroup(ctx, groupID); err != nil {
 		return Channel{}, err
 	}
-	provider, region, err := validateChannelInput(in)
+	provider, err := validateChannelInput(in)
 	if err != nil {
 		return Channel{}, err
 	}
 	status := strings.TrimSpace(in.Status)
 	if status == "" {
 		status = "draft"
-	}
-	if status == "active" && len(in.Sealed) == 0 {
-		return Channel{}, fmt.Errorf("%w: 启用通道前需要配置 AccessKey", ErrInvalid)
 	}
 	id := strings.TrimSpace(in.ID)
 	if id == "" {
@@ -743,15 +742,18 @@ func (s *Store) CreateChannel(ctx context.Context, groupID string, in ChannelInp
 	}
 	configJSON, _ := json.Marshal(in.Config)
 	err = s.inTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		if _, err := ramAccountUsable(ctx, tx, strings.TrimSpace(in.RamAccountID)); err != nil {
+			return err
+		}
 		if _, err := tx.Exec(ctx, `
-INSERT INTO sms_channels (id, group_id, name, provider, region, config, secrets_sealed, status, priority, created_by)
-VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6::jsonb, $7, $8, $9, $10::uuid)`,
-			id, groupID, strings.TrimSpace(in.Name), provider, region, string(configJSON), in.Sealed, status, in.Priority, nullableActorID(actor)); err != nil {
+INSERT INTO sms_channels (id, group_id, name, provider, ram_account_id, config, status, priority, created_by)
+VALUES ($1::uuid, $2::uuid, $3, $4, $5::uuid, $6::jsonb, $7, $8, $9::uuid)`,
+			id, groupID, strings.TrimSpace(in.Name), provider, strings.TrimSpace(in.RamAccountID), string(configJSON), status, in.Priority, nullableActorID(actor)); err != nil {
 			return err
 		}
 		return smsAudit(ctx, tx, actor, "sms.channel.create", "创建短信通道", "sms_channel", id, map[string]any{
 			"groupId": groupID, "name": strings.TrimSpace(in.Name), "provider": provider,
-			"status": status, "secretsConfigured": len(in.Sealed) > 0,
+			"ramAccountId": strings.TrimSpace(in.RamAccountID), "status": status,
 		})
 	})
 	if err != nil {
@@ -775,12 +777,13 @@ func (s *Store) UpdateChannel(ctx context.Context, id string, patch ChannelPatch
 			return Channel{}, fmt.Errorf("%w: 通道名称不能为空且不超过 64 字", ErrInvalid)
 		}
 	}
-	region := current.Region
-	if patch.Region != nil {
-		region = strings.TrimSpace(*patch.Region)
-		if region == "" || len(region) > 64 {
-			return Channel{}, fmt.Errorf("%w: region 不能为空且不超过 64 字节", ErrInvalid)
+	ramAccountID := current.RamAccountID
+	if patch.RamAccountID != nil {
+		next := strings.TrimSpace(*patch.RamAccountID)
+		if !uuidPattern.MatchString(next) {
+			return Channel{}, fmt.Errorf("%w: 阿里云 RAM 账户不存在或已停用", ErrInvalid)
 		}
+		ramAccountID = next
 	}
 	config := current.Config
 	if patch.Config != nil {
@@ -800,23 +803,25 @@ func (s *Store) UpdateChannel(ctx context.Context, id string, patch ChannelPatch
 			return Channel{}, fmt.Errorf("%w: priority 须在 0–10000", ErrInvalid)
 		}
 	}
-	sealed := current.SecretsSealed
-	if patch.SecretsSet {
-		sealed = patch.Sealed
-	}
-	if status == "active" && len(sealed) == 0 {
-		return Channel{}, fmt.Errorf("%w: 启用通道前需要配置 AccessKey", ErrInvalid)
-	}
 	configJSON, _ := json.Marshal(config)
 	err = s.inTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		// Binding/switching requires an active RAM account; activating a
+		// channel also requires its bound account to be active (no secret
+		// check on the channel itself anymore).
+		if patch.RamAccountID != nil || status == "active" {
+			if _, err := ramAccountUsable(ctx, tx, ramAccountID); err != nil {
+				return err
+			}
+		}
 		if _, err := tx.Exec(ctx, `
 UPDATE sms_channels
-SET name = $2, region = $3, config = $4::jsonb, secrets_sealed = $5, status = $6, priority = $7, updated_at = now()
-WHERE id = $1::uuid`, id, name, region, string(configJSON), sealed, status, priority); err != nil {
+SET name = $2, ram_account_id = $3::uuid, config = $4::jsonb, status = $5, priority = $6, updated_at = now()
+WHERE id = $1::uuid`, id, name, ramAccountID, string(configJSON), status, priority); err != nil {
 			return err
 		}
 		return smsAudit(ctx, tx, actor, "sms.channel.update", "更新短信通道", "sms_channel", id, map[string]any{
-			"name": name, "status": status, "priority": priority, "secretsChanged": patch.SecretsSet,
+			"name": name, "ramAccountId": ramAccountID, "status": status, "priority": priority,
+			"ramAccountChanged": patch.RamAccountID != nil && ramAccountID != current.RamAccountID,
 		})
 	})
 	if err != nil {

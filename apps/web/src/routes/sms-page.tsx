@@ -4,11 +4,13 @@
 // （canSend/canWrite/canManage）与全局 sms:* 能力显示；服务端仍二次校验。
 // 五态：加载骨架 / 引导式空态 / 错误可重试 / 权限不足 / 成功 toast。
 import { useLayoutEffect, useMemo, useState, type FormEvent } from "react";
+import { Link } from "react-router";
 import { useIsMobile } from "@/hooks/use-mobile";
 import {
   ActivityIcon,
   FileTextIcon,
   MessageSquareIcon,
+  PencilIcon,
   PlusIcon,
   RadioTowerIcon,
   RefreshCcwIcon,
@@ -38,7 +40,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { Field, FieldError, FieldLabel } from "@/components/ui/field";
+import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Item, ItemActions, ItemContent, ItemDescription, ItemTitle } from "@/components/ui/item";
 import {
@@ -65,6 +67,8 @@ import { ApiError } from "@/lib/api";
 import { CapabilityDenied, useCapabilities } from "@/lib/capability-gate";
 import { errorMessage } from "@/lib/errors";
 import { formatDateTime } from "@/lib/format";
+import { useMe } from "@/lib/hooks";
+import { isAdminAccount } from "@/lib/scope";
 import {
   useApproveSmsTemplate,
   useCreateSmsChannel,
@@ -87,13 +91,16 @@ import {
   useSmsTemplates,
   useSmsUsage,
   useSyncSmsMessage,
+  useSmsRamAccounts,
   useTestSmsChannel,
+  useUpdateSmsChannel,
   useUpdateSmsSignature,
 } from "@/lib/sms-hooks";
 import type {
   SmsChannel,
   SmsGroup,
   SmsMessage,
+  SmsRamAccount,
   SmsSignature,
   SmsTemplate,
 } from "@/lib/sms-api";
@@ -250,6 +257,73 @@ function GroupCreateDialog({
 // channel dialog
 // ---------------------------------------------------------------------------
 
+function ramAccountLabel(account: SmsRamAccount): string {
+  const statusLabel = account.status === "active" ? "启用" : "已停用";
+  const mask = account.accessKeyIdMask || "••••••••";
+  return `${account.name} · ${mask} · ${statusLabel}`;
+}
+
+function RamAccountSelectField({
+  id,
+  value,
+  onValueChange,
+  accounts,
+  loading,
+  isAdmin,
+}: {
+  id: string;
+  value: string;
+  onValueChange: (value: string) => void;
+  accounts: SmsRamAccount[];
+  loading: boolean;
+  isAdmin: boolean;
+}) {
+  const items = accounts.map((account) => ({
+    label: ramAccountLabel(account),
+    value: account.id,
+  }));
+  const activeCount = accounts.filter((account) => account.status === "active").length;
+  return (
+    <Field>
+      <FieldLabel htmlFor={id}>RAM 账户</FieldLabel>
+      <Select value={value} onValueChange={(next) => next && onValueChange(next)} items={items}>
+        <SelectTrigger id={id} className="w-full">
+          <SelectValue placeholder={loading ? "加载 RAM 账户…" : "选择 RAM 账户"} />
+        </SelectTrigger>
+        <SelectContent>
+          <SelectGroup>
+            {accounts.map((account) => (
+              <SelectItem
+                key={account.id}
+                value={account.id}
+                label={ramAccountLabel(account)}
+                disabled={account.status !== "active"}
+              >
+                {ramAccountLabel(account)}
+              </SelectItem>
+            ))}
+          </SelectGroup>
+        </SelectContent>
+      </Select>
+      {!loading && activeCount === 0 ? (
+        <FieldDescription>
+          请先在 阿里云 RAM 管理 登记账户
+          {isAdmin ? (
+            <>
+              {" "}
+              <Link to="/aliyun-ram" className="underline underline-offset-4">
+                前往阿里云 RAM 管理
+              </Link>
+            </>
+          ) : null}
+        </FieldDescription>
+      ) : (
+        <FieldDescription>区域与 Endpoint 随绑定的 RAM 账户走；停用账户不可选。</FieldDescription>
+      )}
+    </Field>
+  );
+}
+
 function ChannelCreateDialog({
   open,
   onOpenChange,
@@ -264,48 +338,38 @@ function ChannelCreateDialog({
   onSubmit: (input: {
     name: string;
     provider: string;
-    region: string;
-    endpoint: string;
+    ramAccountId: string;
     defaultSignName: string;
-    accessKeyId: string;
-    accessKeySecret: string;
     status: string;
     priority: number;
   }) => void;
   pending: boolean;
   error: string | null;
 }) {
+  const ramAccounts = useSmsRamAccounts(open);
+  const isAdmin = isAdminAccount(useMe().data?.account.role);
   const [name, setName] = useState("");
-  const [provider, setProvider] = useState("aliyun");
-  const [region, setRegion] = useState("cn-hangzhou");
-  const [endpoint, setEndpoint] = useState("");
+  const [ramAccountId, setRamAccountId] = useState("");
   const [defaultSign, setDefaultSign] = useState("");
-  const [accessKeyId, setAccessKeyId] = useState("");
-  const [accessKeySecret, setAccessKeySecret] = useState("");
   const [status, setStatus] = useState("draft");
   const [priority, setPriority] = useState("100");
   useLayoutEffect(() => {
     if (!open) return;
     setName("");
-    setProvider("aliyun");
-    setRegion("cn-hangzhou");
-    setEndpoint("");
+    setRamAccountId("");
     setDefaultSign("");
-    setAccessKeyId("");
-    setAccessKeySecret("");
     setStatus("draft");
     setPriority("100");
   }, [open]);
+  const accounts = ramAccounts.data?.items ?? [];
   const submit = (event: FormEvent) => {
     event.preventDefault();
+    if (!ramAccountId) return;
     onSubmit({
       name: name.trim(),
-      provider,
-      region: region.trim(),
-      endpoint: endpoint.trim(),
+      provider: "aliyun",
+      ramAccountId,
       defaultSignName: defaultSign.trim(),
-      accessKeyId: accessKeyId.trim(),
-      accessKeySecret: accessKeySecret.trim(),
       status,
       priority: Number(priority) || 0,
     });
@@ -316,7 +380,7 @@ function ChannelCreateDialog({
         <DialogHeader>
           <DialogTitle>新建上游通道</DialogTitle>
           <DialogDescription>
-            分组 {groupId} 的上游适配器实例（首个为阿里云）。AccessKey 加密存储且不回显，启用前必须配置凭据。
+            分组 {groupId} 的上游适配器实例（首个为阿里云）。通道绑定已登记的阿里云 RAM 账户；密钥只写不读。
           </DialogDescription>
         </DialogHeader>
         <form onSubmit={submit} className="flex flex-col gap-4">
@@ -324,44 +388,14 @@ function ChannelCreateDialog({
             <FieldLabel htmlFor="sms-channel-name">通道名称</FieldLabel>
             <Input id="sms-channel-name" value={name} onChange={(e) => setName(e.target.value)} />
           </Field>
-          <div className="grid gap-4 sm:grid-cols-2">
-            <Field>
-              <FieldLabel htmlFor="sms-channel-provider">上游</FieldLabel>
-              <Select
-                value={provider}
-                onValueChange={(value) => value && setProvider(value)}
-                items={[{ label: "阿里云短信", value: "aliyun" }]}
-              >
-                <SelectTrigger id="sms-channel-provider" className="w-full">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectGroup>
-                    <SelectItem value="aliyun" label="阿里云短信">
-                      阿里云短信
-                    </SelectItem>
-                  </SelectGroup>
-                </SelectContent>
-              </Select>
-            </Field>
-            <Field>
-              <FieldLabel htmlFor="sms-channel-region">区域</FieldLabel>
-              <Input
-                id="sms-channel-region"
-                value={region}
-                onChange={(e) => setRegion(e.target.value)}
-              />
-            </Field>
-          </div>
-          <Field>
-            <FieldLabel htmlFor="sms-channel-endpoint">上游地址（可选）</FieldLabel>
-            <Input
-              id="sms-channel-endpoint"
-              value={endpoint}
-              placeholder="缺省 https://dysmsapi.aliyuncs.com/（仅回环允许 http）"
-              onChange={(e) => setEndpoint(e.target.value)}
-            />
-          </Field>
+          <RamAccountSelectField
+            id="sms-channel-ram-account"
+            value={ramAccountId}
+            onValueChange={setRamAccountId}
+            accounts={accounts}
+            loading={ramAccounts.isPending}
+            isAdmin={isAdmin}
+          />
           <Field>
             <FieldLabel htmlFor="sms-channel-sign">默认签名（可选）</FieldLabel>
             <Input
@@ -370,27 +404,6 @@ function ChannelCreateDialog({
               onChange={(e) => setDefaultSign(e.target.value)}
             />
           </Field>
-          <div className="grid gap-4 sm:grid-cols-2">
-            <Field>
-              <FieldLabel htmlFor="sms-channel-ak">AccessKeyId</FieldLabel>
-              <Input
-                id="sms-channel-ak"
-                value={accessKeyId}
-                autoComplete="off"
-                onChange={(e) => setAccessKeyId(e.target.value)}
-              />
-            </Field>
-            <Field>
-              <FieldLabel htmlFor="sms-channel-sk">AccessKeySecret</FieldLabel>
-              <Input
-                id="sms-channel-sk"
-                type="password"
-                value={accessKeySecret}
-                autoComplete="off"
-                onChange={(e) => setAccessKeySecret(e.target.value)}
-              />
-            </Field>
-          </div>
           <div className="grid gap-4 sm:grid-cols-2">
             <Field>
               <FieldLabel htmlFor="sms-channel-status">状态</FieldLabel>
@@ -430,9 +443,145 @@ function ChannelCreateDialog({
             <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
               取消
             </Button>
-            <Button type="submit" disabled={pending || !name.trim()}>
+            <Button type="submit" disabled={pending || !name.trim() || !ramAccountId}>
               {pending ? <Spinner /> : null}
               创建通道
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function ChannelEditDialog({
+  open,
+  channel,
+  onOpenChange,
+  onSubmit,
+  pending,
+  error,
+}: {
+  open: boolean;
+  channel: SmsChannel | null;
+  onOpenChange: (open: boolean) => void;
+  onSubmit: (input: {
+    name: string;
+    ramAccountId: string;
+    defaultSignName: string;
+    status: string;
+    priority: number;
+  }) => void;
+  pending: boolean;
+  error: string | null;
+}) {
+  const ramAccounts = useSmsRamAccounts(open);
+  const isAdmin = isAdminAccount(useMe().data?.account.role);
+  const [name, setName] = useState("");
+  const [ramAccountId, setRamAccountId] = useState("");
+  const [defaultSign, setDefaultSign] = useState("");
+  const [status, setStatus] = useState("draft");
+  const [priority, setPriority] = useState("100");
+  const [seedKey, setSeedKey] = useState("");
+  const nextSeed = `${open ? "open" : "closed"}:${channel?.id ?? ""}`;
+  if (seedKey !== nextSeed) {
+    setSeedKey(nextSeed);
+    if (channel) {
+      setName(channel.name);
+      setRamAccountId(channel.ramAccountId ?? "");
+      setDefaultSign(channel.config?.defaultSignName ?? "");
+      setStatus(channel.status);
+      setPriority(String(channel.priority));
+    }
+  }
+  const accounts = ramAccounts.data?.items ?? [];
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    if (!channel || !ramAccountId) return;
+    onSubmit({
+      name: name.trim(),
+      ramAccountId,
+      defaultSignName: defaultSign.trim(),
+      status,
+      priority: Number(priority) || 0,
+    });
+  };
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="grid-cols-1 overflow-y-auto">
+        <DialogHeader>
+          <DialogTitle>编辑上游通道</DialogTitle>
+          <DialogDescription>
+            修改通道名称、绑定的 RAM 账户、默认签名、状态或优先级。切换绑定账户时新账户必须处于启用状态。
+          </DialogDescription>
+        </DialogHeader>
+        <form onSubmit={submit} className="flex flex-col gap-4">
+          <Field>
+            <FieldLabel htmlFor="sms-channel-edit-name">通道名称</FieldLabel>
+            <Input
+              id="sms-channel-edit-name"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+            />
+          </Field>
+          <RamAccountSelectField
+            id="sms-channel-edit-ram-account"
+            value={ramAccountId}
+            onValueChange={setRamAccountId}
+            accounts={accounts}
+            loading={ramAccounts.isPending}
+            isAdmin={isAdmin}
+          />
+          <Field>
+            <FieldLabel htmlFor="sms-channel-edit-sign">默认签名（可选）</FieldLabel>
+            <Input
+              id="sms-channel-edit-sign"
+              value={defaultSign}
+              onChange={(e) => setDefaultSign(e.target.value)}
+            />
+          </Field>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Field>
+              <FieldLabel htmlFor="sms-channel-edit-status">状态</FieldLabel>
+              <Select
+                value={status}
+                onValueChange={(value) => value && setStatus(value)}
+                items={[
+                  { label: "草稿", value: "draft" },
+                  { label: "启用", value: "active" },
+                  { label: "停用", value: "disabled" },
+                ]}
+              >
+                <SelectTrigger id="sms-channel-edit-status" className="w-full">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectGroup>
+                    <SelectItem value="draft" label="草稿" />
+                    <SelectItem value="active" label="启用" />
+                    <SelectItem value="disabled" label="停用" />
+                  </SelectGroup>
+                </SelectContent>
+              </Select>
+            </Field>
+            <Field>
+              <FieldLabel htmlFor="sms-channel-edit-priority">优先级（0–10000）</FieldLabel>
+              <Input
+                id="sms-channel-edit-priority"
+                type="number"
+                value={priority}
+                onChange={(e) => setPriority(e.target.value)}
+              />
+            </Field>
+          </div>
+          {error ? <FieldError>{error}</FieldError> : null}
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
+              取消
+            </Button>
+            <Button type="submit" disabled={pending || !name.trim() || !ramAccountId}>
+              {pending ? <Spinner /> : null}
+              保存修改
             </Button>
           </DialogFooter>
         </form>
@@ -591,22 +740,75 @@ function SendDialog({
 // group detail panels
 // ---------------------------------------------------------------------------
 
+function RamAccountCell({ channel }: { channel: SmsChannel }) {
+  const disabled = channel.ramAccountStatus === "disabled";
+  return (
+    <div className="flex flex-col gap-0.5">
+      <div className="flex flex-wrap items-center gap-1.5">
+        <span className="font-medium">{channel.ramAccountName || "—"}</span>
+        {disabled ? <StatusBadge tone="danger" label="账户已停用" /> : null}
+        {!channel.secretsConfigured ? <StatusBadge tone="warning" label="未配置密钥" /> : null}
+      </div>
+      <span className="font-mono text-xs text-muted-foreground">
+        {channel.accessKeyIdMask || "••••••••"}
+      </span>
+    </div>
+  );
+}
+
 function ChannelPanel({ group }: { group: SmsGroup }) {
   const isMobile = useIsMobile(1024);
   const channels = useSmsChannels(group.id);
   const create = useCreateSmsChannel();
+  const update = useUpdateSmsChannel();
   const test = useTestSmsChannel();
   const remove = useDeleteSmsChannel();
   const [open, setOpen] = useState(false);
+  const [editTarget, setEditTarget] = useState<SmsChannel | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [editError, setEditError] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<SmsChannel | null>(null);
   const items = channels.data?.items ?? [];
+
+  const actionsFor = (channel: SmsChannel) => (
+    <div className="flex flex-wrap justify-end gap-1.5">
+      <Button
+        size="sm"
+        variant="outline"
+        disabled={test.isPending}
+        onClick={() =>
+          test.mutate(channel.id, {
+            onSuccess: (result) =>
+              toast.success(`通道连通（${result.provider}，${result.latencyMs}ms）`),
+            onError: (err) => toast.error(errorMessage(err)),
+          })
+        }
+      >
+        测试
+      </Button>
+      <Button
+        size="sm"
+        variant="outline"
+        onClick={() => {
+          setEditError(null);
+          setEditTarget(channel);
+        }}
+      >
+        <PencilIcon data-icon="inline-start" />
+        编辑
+      </Button>
+      <Button size="sm" variant="outline" onClick={() => setDeleteTarget(channel)}>
+        <Trash2Icon data-icon="inline-start" />
+        删除
+      </Button>
+    </div>
+  );
 
   return (
     <div className="flex flex-col gap-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="text-sm text-muted-foreground">
-          上游适配器实例（首个为阿里云 Dysmsapi）。密钥只写不读，响应只回掩码。
+          上游适配器实例（首个为阿里云 Dysmsapi）。通道绑定已登记的阿里云 RAM 账户；密钥只写不读，响应只回掩码。
         </p>
         {group.canManage ? (
           <Button
@@ -635,10 +837,16 @@ function ChannelPanel({ group }: { group: SmsGroup }) {
         <EmptyState
           icon={<ServerIcon />}
           title="还没有上游通道"
-          description="创建阿里云通道并填写 AccessKey 后，才可以发送短信。"
+          description="先在「阿里云 RAM 管理」登记账户，再创建通道并绑定该账户，才可以发送短信。"
           action={
             group.canManage ? (
-              <Button size="sm" onClick={() => setOpen(true)}>
+              <Button
+                size="sm"
+                onClick={() => {
+                  setError(null);
+                  setOpen(true);
+                }}
+              >
                 <PlusIcon data-icon="inline-start" />
                 新建通道
               </Button>
@@ -657,35 +865,25 @@ function ChannelPanel({ group }: { group: SmsGroup }) {
                     <StatusBadge tone={meta.tone} label={meta.label} />
                   </div>
                   <ItemDescription>
-                    {channel.provider} · {channel.region} · 优先级 {channel.priority}
+                    {channel.provider} · 优先级 {channel.priority}
                   </ItemDescription>
-                  <p className="font-mono text-xs text-muted-foreground">
-                    {channel.secretsConfigured ? channel.accessKeyIdMask || "••••••••" : "未配置 AccessKey"}
-                  </p>
+                  <div className="flex flex-col gap-0.5">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-xs font-medium">{channel.ramAccountName || "未绑定"}</span>
+                      {channel.ramAccountStatus === "disabled" ? (
+                        <StatusBadge tone="danger" label="账户已停用" />
+                      ) : null}
+                      {!channel.secretsConfigured ? (
+                        <StatusBadge tone="warning" label="未配置密钥" />
+                      ) : null}
+                    </div>
+                    <p className="font-mono text-xs text-muted-foreground">
+                      {channel.accessKeyIdMask || "••••••••"}
+                    </p>
+                  </div>
                 </ItemContent>
                 {group.canManage ? (
-                  <ItemActions>
-                  <div className="flex flex-wrap justify-end gap-1.5">
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      disabled={test.isPending}
-                      onClick={() =>
-                        test.mutate(channel.id, {
-                          onSuccess: (result) =>
-                            toast.success(`通道连通（${result.provider}，${result.latencyMs}ms）`),
-                          onError: (err) => toast.error(errorMessage(err)),
-                        })
-                      }
-                    >
-                      测试
-                    </Button>
-                    <Button size="sm" variant="outline" onClick={() => setDeleteTarget(channel)}>
-                      <Trash2Icon data-icon="inline-start" />
-                      删除
-                    </Button>
-                  </div>
-                  </ItemActions>
+                  <ItemActions>{actionsFor(channel)}</ItemActions>
                 ) : null}
               </Item>
             );
@@ -697,10 +895,9 @@ function ChannelPanel({ group }: { group: SmsGroup }) {
             <TableRow>
               <TableHead>名称</TableHead>
               <TableHead>上游</TableHead>
-              <TableHead>区域</TableHead>
+              <TableHead>账单账户</TableHead>
               <TableHead>状态</TableHead>
               <TableHead>优先级</TableHead>
-              <TableHead>AccessKey</TableHead>
               <TableHead className="text-right">操作</TableHead>
             </TableRow>
           </TableHeader>
@@ -711,40 +908,16 @@ function ChannelPanel({ group }: { group: SmsGroup }) {
                 <TableRow key={channel.id}>
                   <TableCell className="font-medium">{channel.name}</TableCell>
                   <TableCell>{channel.provider}</TableCell>
-                  <TableCell className="font-mono text-xs">{channel.region}</TableCell>
+                  <TableCell>
+                    <RamAccountCell channel={channel} />
+                  </TableCell>
                   <TableCell>
                     <StatusBadge tone={meta.tone} label={meta.label} />
                   </TableCell>
                   <TableCell className="tabular-nums">{channel.priority}</TableCell>
-                  <TableCell className="font-mono text-xs">
-                    {channel.secretsConfigured ? channel.accessKeyIdMask || "••••••••" : "未配置"}
-                  </TableCell>
                   <TableCell className="text-right">
                     {group.canManage ? (
-                      <div className="flex flex-wrap justify-end gap-1.5">
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          disabled={test.isPending}
-                          onClick={() =>
-                            test.mutate(channel.id, {
-                              onSuccess: (result) =>
-                                toast.success(`通道连通（${result.provider}，${result.latencyMs}ms）`),
-                              onError: (err) => toast.error(errorMessage(err)),
-                            })
-                          }
-                        >
-                          测试
-                        </Button>
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          onClick={() => setDeleteTarget(channel)}
-                        >
-                          <Trash2Icon data-icon="inline-start" />
-                          删除
-                        </Button>
-                      </div>
+                      actionsFor(channel)
                     ) : (
                       <span className="text-xs text-muted-foreground">—</span>
                     )}
@@ -769,13 +942,10 @@ function ChannelPanel({ group }: { group: SmsGroup }) {
               input: {
                 name: input.name,
                 provider: input.provider,
-                region: input.region,
-                config: {
-                  endpoint: input.endpoint || undefined,
-                  defaultSignName: input.defaultSignName || undefined,
-                },
-                accessKeyId: input.accessKeyId || undefined,
-                accessKeySecret: input.accessKeySecret || undefined,
+                ramAccountId: input.ramAccountId,
+                config: input.defaultSignName
+                  ? { defaultSignName: input.defaultSignName }
+                  : undefined,
                 status: input.status,
                 priority: input.priority,
               },
@@ -786,6 +956,40 @@ function ChannelPanel({ group }: { group: SmsGroup }) {
                 toast.success(`已创建通道 ${input.name}`);
               },
               onError: (err) => setError(errorMessage(err)),
+            },
+          );
+        }}
+      />
+      <ChannelEditDialog
+        open={editTarget !== null}
+        channel={editTarget}
+        onOpenChange={(next) => {
+          if (!next) setEditTarget(null);
+        }}
+        pending={update.isPending}
+        error={editError}
+        onSubmit={(input) => {
+          if (!editTarget) return;
+          setEditError(null);
+          update.mutate(
+            {
+              id: editTarget.id,
+              input: {
+                name: input.name,
+                ramAccountId: input.ramAccountId,
+                config: input.defaultSignName
+                  ? { defaultSignName: input.defaultSignName }
+                  : undefined,
+                status: input.status,
+                priority: input.priority,
+              },
+            },
+            {
+              onSuccess: () => {
+                setEditTarget(null);
+                toast.success(`已更新通道 ${input.name}`);
+              },
+              onError: (err) => setEditError(errorMessage(err)),
             },
           );
         }}

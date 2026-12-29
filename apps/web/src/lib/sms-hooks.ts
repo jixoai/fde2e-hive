@@ -14,6 +14,7 @@ import {
 export const smsQueryKeys = {
   all: ["sms"] as const,
   groups: ["sms", "groups"] as const,
+  ramAccounts: ["sms", "ram-accounts"] as const,
   members: (groupId: string) => ["sms", "members", groupId] as const,
   channels: (groupId: string) => ["sms", "channels", groupId] as const,
   signatures: (groupId: string) => ["sms", "signatures", groupId] as const,
@@ -81,6 +82,14 @@ export function useRemoveSmsMember() {
     mutationFn: ({ groupId, accountId }: { groupId: string; accountId: string }) =>
       smsApi.removeMember(groupId, accountId),
     onSuccess: () => void queryClient.invalidateQueries({ queryKey: smsQueryKeys.all }),
+  });
+}
+
+export function useSmsRamAccounts(enabled = true) {
+  return useQuery({
+    queryKey: smsQueryKeys.ramAccounts,
+    queryFn: () => smsApi.ramAccounts(),
+    enabled,
   });
 }
 

@@ -299,7 +299,17 @@ var cliOperations = map[string]cliOperation{
 	"admin-mail-health":              {Name: "hive mail admin health", Audience: cliAudienceAdmin},
 	"admin-mail-jobs-retry":          {Name: "hive mail admin retry-jobs", Audience: cliAudienceAdmin},
 
+	// aliyun-ram: admin-console credential vault for Aliyun RAM accounts
+	// (secrets are write-only and never echoed; only masks are returned).
+	"aliyun-ram-accounts-list":   {Name: "hive aliyun-ram accounts list", Audience: cliAudienceAdmin},
+	"aliyun-ram-accounts-get":    {Name: "hive aliyun-ram accounts get", Audience: cliAudienceAdmin},
+	"aliyun-ram-accounts-create": {Name: "hive aliyun-ram accounts create", Audience: cliAudienceAdmin, Destructive: true},
+	"aliyun-ram-accounts-update": {Name: "hive aliyun-ram accounts update", Audience: cliAudienceAdmin, Destructive: true},
+	"aliyun-ram-accounts-delete": {Name: "hive aliyun-ram accounts delete", Audience: cliAudienceAdmin, Destructive: true},
+	"aliyun-ram-accounts-test":   {Name: "hive aliyun-ram accounts test", Audience: cliAudienceAdmin},
+
 	// SMS standard service (groups/channels/signatures/templates/send/messages)
+	"sms-ram-accounts-list": {Name: "hive sms ram-accounts list", Audience: cliAudienceUser},
 	"sms-groups-list":       {Name: "hive sms groups list", Audience: cliAudienceUser},
 	"sms-groups-create":     {Name: "hive sms groups create", Audience: cliAudienceUser, Destructive: true},
 	"sms-groups-get":        {Name: "hive sms groups get", Audience: cliAudienceUser},

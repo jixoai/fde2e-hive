@@ -1231,6 +1231,249 @@
         ],
         "type": "object"
       },
+      "AliyunRAMAccountCreateInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "accessKeyId": {
+            "description": "AccessKeyId（写只，加密存储，不回显）",
+            "type": "string"
+          },
+          "accessKeySecret": {
+            "description": "AccessKeySecret（写只，加密存储，不回显）",
+            "type": "string"
+          },
+          "description": {
+            "description": "描述（≤500）",
+            "type": "string"
+          },
+          "endpoint": {
+            "description": "短信上游 endpoint（空＝默认 https://dysmsapi.aliyuncs.com/）",
+            "type": "string"
+          },
+          "name": {
+            "description": "账户名称（1–64）",
+            "type": "string"
+          },
+          "region": {
+            "description": "区域（缺省 cn-hangzhou）",
+            "type": "string"
+          },
+          "status": {
+            "description": "状态（缺省 active）",
+            "enum": [
+              "active",
+              "disabled"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "accessKeyId",
+          "accessKeySecret"
+        ],
+        "type": "object"
+      },
+      "AliyunRAMAccountDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "accessKeyIdMask": {
+            "description": "AccessKeyId 掩码（明文只写不读）",
+            "type": "string"
+          },
+          "channelCount": {
+            "description": "绑定该账户的短信通道数",
+            "format": "int64",
+            "type": "integer"
+          },
+          "createdAt": {
+            "description": "创建时间",
+            "format": "date-time",
+            "type": "string"
+          },
+          "description": {
+            "description": "账户描述",
+            "type": "string"
+          },
+          "endpoint": {
+            "description": "短信上游 endpoint（缺省 https://dysmsapi.aliyuncs.com/）",
+            "type": "string"
+          },
+          "id": {
+            "description": "阿里云 RAM 账户 id",
+            "type": "string"
+          },
+          "lastCheckOk": {
+            "description": "最近一次连通性测试是否成功；未测试为 null",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "lastCheckedAt": {
+            "description": "最近一次连通性测试时间；未测试为 null",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "description": "账户名称",
+            "type": "string"
+          },
+          "region": {
+            "description": "阿里云区域 id（如 cn-hangzhou）",
+            "type": "string"
+          },
+          "secretsConfigured": {
+            "description": "是否已保存 AccessKeyId/AccessKeySecret",
+            "type": "boolean"
+          },
+          "status": {
+            "description": "账户状态",
+            "enum": [
+              "active",
+              "disabled"
+            ],
+            "type": "string"
+          },
+          "updatedAt": {
+            "description": "更新时间",
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "description",
+          "accessKeyIdMask",
+          "secretsConfigured",
+          "region",
+          "endpoint",
+          "status",
+          "channelCount",
+          "lastCheckedAt",
+          "lastCheckOk",
+          "createdAt",
+          "updatedAt"
+        ],
+        "type": "object"
+      },
+      "AliyunRAMAccountListOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "description": "阿里云 RAM 账户列表（不含明文密钥）",
+            "items": {
+              "$ref": "#/components/schemas/AliyunRAMAccountDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "AliyunRAMAccountOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "account": {
+            "$ref": "#/components/schemas/AliyunRAMAccountDTO",
+            "description": "阿里云 RAM 账户（不含明文密钥）"
+          }
+        },
+        "required": [
+          "account"
+        ],
+        "type": "object"
+      },
+      "AliyunRAMAccountUpdateInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "accessKeyId": {
+            "description": "新 AccessKeyId（写只；须与 accessKeySecret 成对提供）",
+            "type": "string"
+          },
+          "accessKeySecret": {
+            "description": "新 AccessKeySecret（写只；须与 accessKeyId 成对提供）",
+            "type": "string"
+          },
+          "description": {
+            "description": "新描述",
+            "type": "string"
+          },
+          "endpoint": {
+            "description": "新 endpoint（空串保持原值）",
+            "type": "string"
+          },
+          "name": {
+            "description": "新名称",
+            "type": "string"
+          },
+          "region": {
+            "description": "新区域",
+            "type": "string"
+          },
+          "status": {
+            "description": "新状态",
+            "enum": [
+              "active",
+              "disabled"
+            ],
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "AliyunRAMOKOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "ok": {
+            "description": "是否成功",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok"
+        ],
+        "type": "object"
+      },
+      "AliyunRAMTestOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "checkedAt": {
+            "description": "校验时间",
+            "format": "date-time",
+            "type": "string"
+          },
+          "latencyMs": {
+            "description": "耗时（毫秒）",
+            "format": "int64",
+            "type": "integer"
+          },
+          "ok": {
+            "description": "凭据与连通性是否有效",
+            "type": "boolean"
+          },
+          "provider": {
+            "description": "适配器名称",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ok",
+          "provider",
+          "latencyMs",
+          "checkedAt"
+        ],
+        "type": "object"
+      },
       "ApiTokenDTO": {
         "additionalProperties": false,
         "properties": {
@@ -3178,7 +3421,13 @@
           "provider": {
             "type": "string"
           },
-          "region": {
+          "ramAccountId": {
+            "type": "string"
+          },
+          "ramAccountName": {
+            "type": "string"
+          },
+          "ramAccountStatus": {
             "type": "string"
           },
           "secretsConfigured": {
@@ -3197,10 +3446,12 @@
           "groupId",
           "name",
           "provider",
-          "region",
+          "ramAccountId",
+          "ramAccountName",
+          "ramAccountStatus",
           "config",
-          "secretsConfigured",
           "accessKeyIdMask",
+          "secretsConfigured",
           "status",
           "priority",
           "createdAt",
@@ -3211,13 +3462,7 @@
       "ChannelConfig": {
         "additionalProperties": false,
         "properties": {
-          "accessKeyIdMask": {
-            "type": "string"
-          },
           "defaultSignName": {
-            "type": "string"
-          },
-          "endpoint": {
             "type": "string"
           }
         },
@@ -8221,17 +8466,9 @@
       "SmsChannelCreateInputBody": {
         "additionalProperties": false,
         "properties": {
-          "accessKeyId": {
-            "description": "AccessKeyId（写只，加密存储）",
-            "type": "string"
-          },
-          "accessKeySecret": {
-            "description": "AccessKeySecret（写只，加密存储）",
-            "type": "string"
-          },
           "config": {
             "$ref": "#/components/schemas/ChannelConfig",
-            "description": "公开配置（endpoint/defaultSignName）"
+            "description": "公开配置（defaultSignName）"
           },
           "name": {
             "description": "通道名称（1–64）",
@@ -8246,12 +8483,12 @@
             "description": "上游适配器（缺省 aliyun）",
             "type": "string"
           },
-          "region": {
-            "description": "区域（缺省 cn-hangzhou）",
+          "ramAccountId": {
+            "description": "绑定的阿里云 RAM 账户 id（必填；账户必须存在且 status=active）",
             "type": "string"
           },
           "status": {
-            "description": "状态（缺省 draft）",
+            "description": "状态（缺省 draft）；启用要求绑定账户 active",
             "enum": [
               "draft",
               "active",
@@ -8261,7 +8498,8 @@
           }
         },
         "required": [
-          "name"
+          "name",
+          "ramAccountId"
         ],
         "type": "object"
       },
@@ -8324,18 +8562,6 @@
       "SmsChannelUpdateInputBody": {
         "additionalProperties": false,
         "properties": {
-          "accessKeyId": {
-            "description": "新 AccessKeyId（写只）",
-            "type": "string"
-          },
-          "accessKeySecret": {
-            "description": "新 AccessKeySecret（写只）",
-            "type": "string"
-          },
-          "clearSecrets": {
-            "description": "清除已保存凭据（仅停用时允许）",
-            "type": "boolean"
-          },
           "config": {
             "$ref": "#/components/schemas/ChannelConfig",
             "description": "公开配置（只更新提供的字段，其余保留）"
@@ -8349,12 +8575,12 @@
             "format": "int64",
             "type": "integer"
           },
-          "region": {
-            "description": "新区域",
+          "ramAccountId": {
+            "description": "改绑的阿里云 RAM 账户 id（须存在且 status=active）",
             "type": "string"
           },
           "status": {
-            "description": "新状态",
+            "description": "新状态；启用要求绑定账户 active",
             "enum": [
               "draft",
               "active",
@@ -8669,6 +8895,67 @@
         },
         "required": [
           "ok"
+        ],
+        "type": "object"
+      },
+      "SmsRamAccountListOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "description": "可绑定的阿里云 RAM 账户选项（不含 endpoint 与密钥）",
+            "items": {
+              "$ref": "#/components/schemas/SmsRamAccountOptionDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "SmsRamAccountOptionDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "accessKeyIdMask": {
+            "description": "AccessKeyId 掩码（明文只写不读）",
+            "type": "string"
+          },
+          "description": {
+            "description": "账户描述",
+            "type": "string"
+          },
+          "id": {
+            "description": "阿里云 RAM 账户 id",
+            "type": "string"
+          },
+          "name": {
+            "description": "账户名称",
+            "type": "string"
+          },
+          "region": {
+            "description": "阿里云区域 id",
+            "type": "string"
+          },
+          "status": {
+            "description": "账户状态",
+            "enum": [
+              "active",
+              "disabled"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "description",
+          "region",
+          "accessKeyIdMask",
+          "status"
         ],
         "type": "object"
       },
@@ -16390,6 +16677,660 @@
         "x-hive-audience": "admin",
         "x-hive-destructive": false,
         "x-hive-name": "hive settings set"
+      }
+    },
+    "/api/aliyun-ram/accounts": {
+      "get": {
+        "description": "仅管理员控制台可用。返回账户元数据、掩码与绑定通道数；AccessKeyId/AccessKeySecret 只写不读，任何响应都不回显明文。",
+        "operationId": "aliyun-ram-accounts-list",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AliyunRAMAccountListOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "列出阿里云 RAM 账户",
+        "tags": [
+          "aliyun-ram"
+        ],
+        "x-hive-audience": "admin",
+        "x-hive-destructive": false,
+        "x-hive-name": "hive aliyun-ram accounts list"
+      },
+      "post": {
+        "description": "仅管理员控制台可用。AccessKeyId 与 AccessKeySecret 必填且成对提供，以 AES-256-GCM 密文落库（AAD 绑定账户 id），响应只回掩码；endpoint 空值使用默认 https://dysmsapi.aliyuncs.com/；status 缺省 active。写 aliyun.ram.account.create 审计，meta 不含密钥。",
+        "operationId": "aliyun-ram-accounts-create",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AliyunRAMAccountCreateInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AliyunRAMAccountOutputBody"
+                }
+              }
+            },
+            "description": "Created",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "创建阿里云 RAM 账户",
+        "tags": [
+          "aliyun-ram"
+        ],
+        "x-hive-audience": "admin",
+        "x-hive-destructive": true,
+        "x-hive-name": "hive aliyun-ram accounts create"
+      }
+    },
+    "/api/aliyun-ram/accounts/{id}": {
+      "delete": {
+        "description": "仅管理员控制台可用。仍有短信通道绑定该账户时返回 409 E_CONFLICT（ON DELETE RESTRICT）；解绑后可删除。写 aliyun.ram.account.delete 审计。",
+        "operationId": "aliyun-ram-accounts-delete",
+        "parameters": [
+          {
+            "description": "阿里云 RAM 账户 id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "阿里云 RAM 账户 id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AliyunRAMOKOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "删除阿里云 RAM 账户",
+        "tags": [
+          "aliyun-ram"
+        ],
+        "x-hive-audience": "admin",
+        "x-hive-destructive": true,
+        "x-hive-name": "hive aliyun-ram accounts delete"
+      },
+      "get": {
+        "description": "仅管理员控制台可用。只返回掩码与是否已配置凭据，不回显明文密钥。",
+        "operationId": "aliyun-ram-accounts-get",
+        "parameters": [
+          {
+            "description": "阿里云 RAM 账户 id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "阿里云 RAM 账户 id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AliyunRAMAccountOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "读取阿里云 RAM 账户详情",
+        "tags": [
+          "aliyun-ram"
+        ],
+        "x-hive-audience": "admin",
+        "x-hive-destructive": false,
+        "x-hive-name": "hive aliyun-ram accounts get"
+      },
+      "put": {
+        "description": "仅管理员控制台可用。部分更新；AccessKeyId/AccessKeySecret 必须成对提供（只写不读，替换后只回掩码）；endpoint 空串保持原值；status=disabled 后绑定该账户的短信通道发送/测试/同步返回 409。写 aliyun.ram.account.update 审计，meta 不含密钥。",
+        "operationId": "aliyun-ram-accounts-update",
+        "parameters": [
+          {
+            "description": "阿里云 RAM 账户 id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "阿里云 RAM 账户 id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AliyunRAMAccountUpdateInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AliyunRAMAccountOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "更新阿里云 RAM 账户",
+        "tags": [
+          "aliyun-ram"
+        ],
+        "x-hive-audience": "admin",
+        "x-hive-destructive": true,
+        "x-hive-name": "hive aliyun-ram accounts update"
+      }
+    },
+    "/api/aliyun-ram/accounts/{id}/test": {
+      "post": {
+        "description": "仅管理员控制台可用。使用账户保存的凭据调用阿里云只读探针（QuerySmsSignList），成功/失败都持久化 last_checked_at 与 last_check_ok；失败返回 502 E_SMS_PROVIDER 固定文案，不回显上游原文或密钥。写 aliyun.ram.account.test 审计。",
+        "operationId": "aliyun-ram-accounts-test",
+        "parameters": [
+          {
+            "description": "阿里云 RAM 账户 id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "阿里云 RAM 账户 id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AliyunRAMTestOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Gateway"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "测试阿里云 RAM 账户凭据连通性",
+        "tags": [
+          "aliyun-ram"
+        ],
+        "x-hive-audience": "admin",
+        "x-hive-destructive": false,
+        "x-hive-name": "hive aliyun-ram accounts test"
       }
     },
     "/api/apps/bugsink/events/{eventID}": {
@@ -29295,7 +30236,7 @@
         "x-hive-name": "hive sms channels get"
       },
       "put": {
-        "description": "需要分组 manager、sms:admin 或 admin；凭据只写不读。",
+        "description": "需要分组 manager、sms:admin 或 admin；可改绑 ramAccountId（须存在且 active）；启用通道要求绑定账户 active。",
         "operationId": "sms-channels-update",
         "parameters": [
           {
@@ -29430,7 +30371,7 @@
     },
     "/api/sms/channels/{id}/test": {
       "post": {
-        "description": "使用保存的凭据调用上游只读接口（阿里云 QuerySmsSignList）验证连通与鉴权。",
+        "description": "使用绑定阿里云 RAM 账户的凭据调用上游只读接口（阿里云 QuerySmsSignList）验证连通与鉴权；绑定账户已停用返回 409 E_CONFLICT。",
         "operationId": "sms-channels-test",
         "parameters": [
           {
@@ -31507,6 +32448,79 @@
         "x-hive-audience": "user",
         "x-hive-destructive": false,
         "x-hive-name": "hive sms messages sync"
+      }
+    },
+    "/api/sms/ram-accounts": {
+      "get": {
+        "description": "创建/编辑短信通道时选择绑定账户的下拉选项：需要 sms:read 作用域且为 admin、持有 sms:admin 或任一短信分组 manager。只返回 id/名称/描述/区域/掩码/状态，不含 endpoint 与密钥明文。",
+        "operationId": "sms-ram-accounts-list",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SmsRamAccountListOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "列出可绑定的阿里云 RAM 账户选项",
+        "tags": [
+          "sms",
+          "channels"
+        ],
+        "x-hive-audience": "user",
+        "x-hive-destructive": false,
+        "x-hive-name": "hive sms ram-accounts list"
       }
     },
     "/api/sms/send": {

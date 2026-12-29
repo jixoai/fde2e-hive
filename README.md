@@ -167,21 +167,34 @@ pnpm dev:tunnel-worker                               # http://127.0.0.1:15470
 
 - 标准领域层（迁移 `0034_sms_service.sql`）：分组（频道）`sms_groups` + 成员角色
   `sms_group_members`（viewer/operator/manager，按组授权）→ 上游通道 `sms_channels`
-  （provider 适配器实例，AccessKey AES-256-GCM 加密落库，AAD 绑定通道 id）→ 签名
+  （provider 适配器实例，绑定 `ram_account_id` 指向已登记的阿里云 RAM 账户）→ 签名
   `sms_signatures` → 模板 `sms_templates`（`{{var}}` 标准方言 + `provider_refs`）→
   消息 `sms_messages` / 尝试 `sms_message_attempts` / 计量 `sms_usage_events`（append-only，不含价格）。
+- 阿里云 RAM 管理（迁移 `0036_aliyun_ram.sql`，change `feat-hive-aliyun-ram`）：`aliyun_ram_accounts`
+  集中保存 RAM 账户凭据（AccessKeyId/AccessKeySecret 以 AES-256-GCM 密文落库、AAD 绑定
+  `aliyun-ram/<id>/access-key-id|secret`，只写不读、只回掩码），region/endpoint/status 与
+  `last_checked_at`/`last_check_ok` 随账户走；像 Magpie 统一托管上游一样，短信通道只绑定
+  `ramAccountId`（必填、须 active），不再自存 AccessKey/region/endpoint（旧字段 Alpha 零兼容移除）。
+  账户停用后绑定它的通道发送/测试/同步 409，被绑定的账户不可删除（409）；endpoint 走 SSRF 守卫
+  （生产仅 https 公网，仅 development 允许回环）。管理面 `/api/aliyun-ram/accounts`（admin-only，
+  list/get/create/update/delete/test，test 用只读 QuerySmsSignList 探针并持久化检查结果）；
+  短信侧选项 `GET /api/sms/ram-accounts` 供分组 manager / `sms:admin` 建通道时选择。
 - 首个适配器：`server/internal/sms` 的 Aliyun（RPC HMAC-SHA1 签名、SendSms、
   QuerySendDetails 状态同步、QuerySmsSignList 凭据自检），零额外依赖；号码/正文/参数密文落库，
   读接口只回掩码，审计/日志不含明文。状态同步单调（delivered/failed 终态，sent 不回退、不重复计量，
   用量按消息最新事件去重）；同分组 requestId 幂等重放在所有前置校验之前解析；号码去重键为
   部署密钥派生 HMAC-SHA256；上游错误文本只映射固定文案不原样回显/落库。
-- 通道 endpoint 仅允许 https 公网地址（回环/内网/保留 IP 写入与拨号双拒，`HIVE_ENV=development`
-  才允许回环联调），出站禁用环境代理、netguard 拨号校验、不跟随重定向。
-- API：`/api/sms/groups|members|channels|signatures|templates|send|messages|usage`；权限＝分组成员角色
-  + 能力 `sms:read|send|write|admin`（admin 直通）+ 令牌 scope `sms:read|send|write`；
-  `/api/auth/me` 为分组成员派生 `sms:read|send|write`（source=group）。
-- 控制台 `/sms`；CLI `hive sms groups|members|channels|signatures|templates|send|messages|usage`；
-  导航与页面能力门同步（`fix-hive-nav-capability-gating`：tunnels/webrtc/dive/models/tokenapi 补能力定义
+- 通道 endpoint（随绑定 RAM 账户走）仅允许 https 公网地址（回环/内网/保留 IP 写入与拨号双拒，
+  `HIVE_ENV=development` 才允许回环联调），出站禁用环境代理、netguard 拨号校验、不跟随重定向。
+- API：`/api/sms/groups|members|ram-accounts|channels|signatures|templates|send|messages|usage` 与
+  `/api/aliyun-ram/accounts`；权限＝分组成员角色 + 能力 `sms:read|send|write|admin`（admin 直通）
+  + 令牌 scope `sms:read|send|write`（RAM 管理面仅管理员会话）；`/api/auth/me` 为分组成员派生
+  `sms:read|send|write`（source=group）。
+- 控制台 `/sms` 与 `/aliyun-ram`（导航「应用」组，AdminOnly）；CLI
+  `hive sms groups|members|ram-accounts|channels|signatures|templates|send|messages|usage`、
+  `hive aliyun-ram accounts list|get|create|update|delete|test`（通道 create/update 用
+  `--ram-account-id`，旧 region/endpoint/AK/SK flags 已移除）。
+- 导航与页面能力门同步（`fix-hive-nav-capability-gating`：tunnels/webrtc/dive/models/tokenapi 补能力定义
   `0035_nav_capabilities.sql` 与 `CapabilityGate`，新建账号默认授予 plan 能力）。
 
 ### 试用 PR 的 Go CLI（不替换正式版）

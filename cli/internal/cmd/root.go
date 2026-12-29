@@ -126,6 +126,7 @@ func (a *App) newRootCommand() *cobra.Command {
 		newChatCommand(a),
 		newMagpieCommand(a),
 		newSMSCommand(a),
+		newAliyunRAMCommand(a),
 		newGenCommand(a),
 	)
 	return root
