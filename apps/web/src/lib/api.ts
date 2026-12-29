@@ -86,6 +86,10 @@ export type Account = {
   actorKind?: "human" | "agent";
   /** 所属组织数量（accounts 用户端「我的组织」可见性；服务端就绪后下发）。 */
   orgCount?: number;
+  /** 组织创建申请数量（有待审核/被拒申请时也显示「我的组织」）。 */
+  orgRequestCount?: number;
+  /** 工作邮箱地址（仅确有工作邮箱的账号下发；无则不出现）。 */
+  workMailbox?: string | null;
 };
 
 export type Capability = {
@@ -1232,6 +1236,21 @@ export type OrgSummary = {
   appCount?: number;
 };
 
+/** 组织创建申请（用户提交 → Hive 管理员审核）。 */
+export type OrgCreationRequest = {
+  id: string;
+  name: string;
+  note?: string | null;
+  status: "pending" | "approved" | "rejected" | "withdrawn";
+  rejectReason?: string | null;
+  orgId?: string | null;
+  createdAt: string;
+  reviewedAt?: string | null;
+  requesterName?: string;
+  requesterUsername?: string;
+  requesterEmail?: string | null;
+};
+
 export type OrgMember = {
   accountId: string;
   username: string | null;
@@ -1352,8 +1371,23 @@ export const api = {
   /** 用户端：我所属的组织。 */
   myOrgs: () => apiFetch<{ items: OrgSummary[] }>("/api/me/orgs"),
 
-  createOrg: (input: { name: string }) =>
-    apiFetch<OrgSummary>("/api/me/orgs", { method: "POST", body: JSON.stringify(input) }),
+  /** 用户端：我的组织创建申请（待审核/已拒绝等）。 */
+  myOrgCreationRequests: () =>
+    apiFetch<{ items: OrgCreationRequest[] }>("/api/me/org-creation-requests"),
+
+  /** 用户端：提交创建组织申请（不直接建组织，等待 Hive 管理员审核）。 */
+  createOrgCreationRequest: (input: { name: string; note?: string }) =>
+    apiFetch<OrgCreationRequest | { request: OrgCreationRequest }>("/api/me/org-creation-requests", {
+      method: "POST",
+      body: JSON.stringify(input),
+    }),
+
+  /** 用户端：撤销自己的待审核创建申请。 */
+  withdrawOrgCreationRequest: (id: string) =>
+    apiFetch<{ ok: true }>(`/api/me/org-creation-requests/${encodeURIComponent(id)}/withdraw`, {
+      method: "POST",
+      body: JSON.stringify({}),
+    }),
 
   orgMembers: (orgId: string) =>
     apiFetch<{ items: OrgMember[] }>(`/api/me/orgs/${encodeURIComponent(orgId)}/members`),
@@ -1436,6 +1470,42 @@ export const api = {
     apiFetch<{ total: number; page: number; pageSize: number; items: OrgSummary[] }>(
       `/api/admin/orgs?${pageQuery(params)}`,
     ),
+
+  /** 管理端：组织创建申请列表（待审核/已通过/已拒绝/全部）。 */
+  adminOrgCreationRequests: (params: {
+    status?: "pending" | "approved" | "rejected" | "withdrawn" | "all";
+    page?: number;
+    pageSize?: number;
+    search?: string;
+  }) => {
+    const query = new URLSearchParams();
+    if (params.status && params.status !== "all") query.set("status", params.status);
+    query.set("page", String(params.page ?? 1));
+    query.set("pageSize", String(params.pageSize ?? 100));
+    if (params.search) query.set("search", params.search);
+    return apiFetch<
+      | { total?: number; page?: number; pageSize?: number; items: OrgCreationRequest[] }
+      | OrgCreationRequest[]
+    >(`/api/admin/org-creation-requests?${query.toString()}`);
+  },
+
+  /** 管理端：批准创建申请（同事务建组织，默认席位上限 5）。 */
+  approveOrgCreationRequest: (id: string, input: { seatLimit?: number } = {}) =>
+    apiFetch<OrgCreationRequest | { request: OrgCreationRequest; org?: OrgSummary }>(
+      `/api/admin/org-creation-requests/${encodeURIComponent(id)}/approve`,
+      { method: "POST", body: JSON.stringify(input) },
+    ),
+
+  /** 管理端：拒绝创建申请（原因必填，申请人可见）。 */
+  rejectOrgCreationRequest: (id: string, input: { reason: string }) =>
+    apiFetch<OrgCreationRequest | { request: OrgCreationRequest }>(
+      `/api/admin/org-creation-requests/${encodeURIComponent(id)}/reject`,
+      { method: "POST", body: JSON.stringify(input) },
+    ),
+
+  /** 管理端：直接创建组织（视为已审核，默认席位上限 5）。 */
+  adminCreateOrg: (input: { name: string; ownerAccountId: string; seatLimit?: number }) =>
+    apiFetch<OrgSummary>("/api/admin/orgs", { method: "POST", body: JSON.stringify(input) }),
 
   logout: () => apiFetch<{ ok: true }>("/api/auth/logout", { method: "POST" }),
 
@@ -2178,7 +2248,7 @@ export const api = {
       { method: "DELETE" },
     ),
 
-  // —— Token API 成员账号（企业成员用 Hive 账号密码直接登录；无授权码明文）——
+  // —— Token API 成员账号（企业成员用 FDE2E 账号密码直接登录；无授权码明文）——
 
   tokenApiMembers: (options: { all?: boolean } = {}) =>
     apiFetch<{ items: TokenAPICode[] }>(

@@ -56,28 +56,41 @@ describe("管理端新页面（后端未就绪边界）", () => {
   });
 
   it("组织列表：展示 status 中文映射与席位", async () => {
-    fetchMock.mockResolvedValueOnce(
-      json({
-        total: 1,
-        page: 1,
-        pageSize: 20,
-        items: [
-          {
-            id: "o1",
-            name: "远山设计",
-            role: "owner",
-            status: "suspended",
-            seatLimit: 5,
-            seatsUsed: 3,
-          },
-        ],
-      }),
-    );
+    fetchMock.mockImplementation((input) => {
+      const url = String(input);
+      if (url.startsWith("/api/admin/orgs?")) {
+        return Promise.resolve(
+          json({
+            total: 1,
+            page: 1,
+            pageSize: 20,
+            items: [
+              {
+                id: "o1",
+                name: "远山设计",
+                role: "owner",
+                status: "suspended",
+                seatLimit: 5,
+                seatsUsed: 3,
+              },
+            ],
+          }),
+        );
+      }
+      if (url.startsWith("/api/admin/org-creation-requests?")) {
+        return Promise.resolve(json({ total: 0, page: 1, pageSize: 100, items: [] }));
+      }
+      if (url.startsWith("/api/admin/customers?")) {
+        return Promise.resolve(json({ total: 0, page: 1, pageSize: 100, items: [] }));
+      }
+      return Promise.resolve(json({ code: "E_NOT_FOUND", message: "not found" }, 404));
+    });
     vi.stubGlobal("fetch", fetchMock);
     renderWith(<AdminOrgsPage />);
     expect(await screen.findByText("远山设计")).toBeInTheDocument();
     expect(screen.getByText("已停用")).toBeInTheDocument();
     expect(screen.getByText("席位 3/5")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /创建申请审核/ })).toBeInTheDocument();
   });
 
   it("应用目录：发布状态枚举中文映射", async () => {

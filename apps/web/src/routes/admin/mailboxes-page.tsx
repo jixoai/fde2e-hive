@@ -871,7 +871,7 @@ export function AdminMailboxesPage() {
                 <RadioGroupItem value="manual" className="mt-0.5" />
                 <span>
                   <span className="font-medium">手动设置独立密码</span>
-                  <span className="block text-muted-foreground">不返回明文，也不再跟随 Hive 改密。</span>
+                  <span className="block text-muted-foreground">不返回明文，也不再跟随 FDE2E 改密。</span>
                 </span>
               </label>
             </RadioGroup>
@@ -939,7 +939,7 @@ export function AdminMailboxesPage() {
           if (!open) setSecret(null);
         }}
         title="邮箱密码已重置"
-        description="把密码交给邮箱使用者；Hive 不会再次展示它。"
+        description="把密码交给邮箱使用者；FDE2E 不会再次展示它。"
         fields={[{ label: "邮箱密码", value: secret ?? "" }]}
       />
     </>

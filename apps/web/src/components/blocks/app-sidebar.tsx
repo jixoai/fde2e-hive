@@ -27,7 +27,8 @@ export function AppSidebar({ account, isAdmin }: { account: Account; isAdmin: bo
   const entry = useEntry();
   const activeItem = matchNavItem(pathname, entry);
   const { can } = useCapabilities();
-  const hasOrgMembership = (account.orgCount ?? 0) > 0;
+  /* 组织成员或有待审核/被拒创建申请时都显示「我的组织」。 */
+  const hasOrgMembership = (account.orgCount ?? 0) > 0 || (account.orgRequestCount ?? 0) > 0;
   const groups = visibleNavGroups({
     isAdmin: entry === "hive" && isAdmin,
     entry,

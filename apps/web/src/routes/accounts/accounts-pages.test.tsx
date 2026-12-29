@@ -1,6 +1,6 @@
 // FDE2E Hive web —— accounts 用户端页面（首页/我的应用/我的组织/关联的应用）空态与错误态单测
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router";
 
@@ -65,12 +65,126 @@ describe("accounts 用户端页面", () => {
     expect(screen.getByRole("button", { name: "重试" })).toBeInTheDocument();
   });
 
-  it("我的组织：空列表给创建组织主操作", async () => {
-    fetchMock.mockResolvedValueOnce(json({ items: [] }));
+  it("我的组织：无组织且无申请时给「申请创建组织」空态", async () => {
+    fetchMock.mockImplementation(async (input) => {
+      const url = String(input);
+      if (url === "/api/me/orgs") return json({ items: [] });
+      if (url === "/api/me/org-creation-requests") return json({ items: [] });
+      return json({ code: "E_NOT_FOUND", message: "not found" }, 404);
+    });
     vi.stubGlobal("fetch", fetchMock);
     renderWith(<MyOrgsPage />);
-    expect(await screen.findByText("还没有组织")).toBeInTheDocument();
-    expect(screen.getAllByRole("button", { name: "创建组织" }).length).toBeGreaterThan(0);
+    expect(await screen.findByText("还没有加入组织")).toBeInTheDocument();
+    expect(screen.getAllByRole("button", { name: "申请创建组织" }).length).toBeGreaterThan(0);
+    expect(screen.queryByRole("button", { name: "创建组织" })).toBeNull();
+  });
+
+  it("我的组织：提交申请后显示待审核与撤销按钮，且页头不再有主按钮", async () => {
+    const requests: Array<Record<string, unknown>> = [];
+    let posted = false;
+    fetchMock.mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url === "/api/me/orgs") return json({ items: [] });
+      if (url === "/api/me/org-creation-requests" && (init as RequestInit | undefined)?.method === "POST") {
+        posted = true;
+        const body = JSON.parse(String((init as RequestInit | undefined)?.body));
+        expect(body).toEqual({ name: "远山设计", note: "团队协作使用 Chat" });
+        requests.push({
+          id: "oreq-1",
+          name: "远山设计",
+          note: "团队协作使用 Chat",
+          status: "pending",
+          createdAt: "2026-12-29T10:00:00.000Z",
+        });
+        return json({ ok: true });
+      }
+      if (url === "/api/me/org-creation-requests") return json({ items: requests });
+      return json({ code: "E_NOT_FOUND", message: "not found" }, 404);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    renderWith(<MyOrgsPage />);
+    expect(await screen.findByText("还没有加入组织")).toBeInTheDocument();
+
+    fireEvent.click(screen.getAllByRole("button", { name: "申请创建组织" })[0]);
+    const dialog = await screen.findByRole("dialog", { name: "申请创建组织" });
+    fireEvent.change(within(dialog).getByLabelText("组织名称"), { target: { value: "远山设计" } });
+    fireEvent.change(within(dialog).getByLabelText(/用途说明/), { target: { value: "团队协作使用 Chat" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "提交申请" }));
+
+    expect(await screen.findByText("待审核")).toBeInTheDocument();
+    expect(posted).toBe(true);
+    expect(screen.getByRole("button", { name: "撤销申请" })).toBeInTheDocument();
+    /* 有 pending 时页头不显示主按钮（只剩空态之外无「申请创建组织」） */
+    expect(screen.queryByRole("button", { name: "申请创建组织" })).toBeNull();
+  });
+
+  it("我的组织：被拒申请显示原因并可重新申请；撤销按钮不在", async () => {
+    fetchMock.mockImplementation(async (input) => {
+      const url = String(input);
+      if (url === "/api/me/orgs") return json({ items: [] });
+      if (url === "/api/me/org-creation-requests") {
+        return json({
+          items: [
+            {
+              id: "oreq-2",
+              name: "远山设计室",
+              status: "rejected",
+              rejectReason: "名称与已有组织过于接近，请更换名称后重新申请。",
+              createdAt: "2026-12-25T10:00:00.000Z",
+            },
+            {
+              id: "oreq-3",
+              name: "已撤销申请",
+              status: "withdrawn",
+              createdAt: "2026-12-24T10:00:00.000Z",
+            },
+          ],
+        });
+      }
+      return json({ code: "E_NOT_FOUND", message: "not found" }, 404);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    renderWith(<MyOrgsPage />);
+
+    expect(await screen.findByText("远山设计室")).toBeInTheDocument();
+    expect(screen.getByText("未通过")).toBeInTheDocument();
+    expect(screen.getByText(/未通过原因：名称与已有组织过于接近/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "重新申请" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "申请创建组织" })).toBeInTheDocument();
+    expect(screen.queryByText("已撤销申请")).toBeNull();
+  });
+
+  it("我的组织：组织卡不显示「正常」，显示成员进度与「进入组织」", async () => {
+    fetchMock.mockImplementation(async (input) => {
+      const url = String(input);
+      if (url === "/api/me/orgs") {
+        return json({
+          items: [
+            {
+              id: "org-1",
+              name: "远山设计",
+              role: "owner",
+              status: "active",
+              seatLimit: 5,
+              seatsUsed: 2,
+              memberCount: 2,
+            },
+          ],
+        });
+      }
+      if (url === "/api/me/org-creation-requests") return json({ items: [] });
+      return json({ code: "E_NOT_FOUND", message: "not found" }, 404);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    renderWith(<MyOrgsPage />);
+
+    expect(await screen.findByText("远山设计")).toBeInTheDocument();
+    expect(screen.queryByText("正常")).toBeNull();
+    expect(screen.queryByText("生效中")).toBeNull();
+    expect(screen.getByText("所有者")).toBeInTheDocument();
+    expect(screen.getByText("成员 2 / 5")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "进入组织" })).toBeInTheDocument();
+    expect(screen.getByRole("progressbar")).toBeInTheDocument();
   });
 
   it("首页：展示账号与应用空态（不造假数据）", async () => {

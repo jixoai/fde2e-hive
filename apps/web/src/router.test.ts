@@ -25,6 +25,7 @@ describe("hive 管理端路由", () => {
       "invite-registrations",
       "customers",
       "orgs",
+      "org-requests",
       "apps",
       "permission-templates",
       "oauth-clients",

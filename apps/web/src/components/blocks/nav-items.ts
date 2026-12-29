@@ -110,7 +110,15 @@ export const HIVE_NAV_GROUPS: NavGroup[] = [
   {
     label: "企业管理",
     admin: true,
-    items: [{ title: "组织列表", url: "/orgs", icon: Building2Icon, keywords: "组织 orgs 企业 席位" }],
+    items: [
+      { title: "组织列表", url: "/orgs", icon: Building2Icon, keywords: "组织 orgs 企业 席位" },
+      {
+        title: "创建申请审核",
+        url: "/org-requests",
+        icon: InboxIcon,
+        keywords: "组织 申请 审核 org-requests",
+      },
+    ],
   },
   {
     label: "应用",
@@ -212,7 +220,7 @@ export const HIVE_NAV_GROUPS: NavGroup[] = [
 ];
 
 // —— 用户端（accounts.fde2e.com）：消费级扁平一级导航（不做分组） ——
-// 首页 / 我的应用 / 账号信息 / 登录与安全 / 关联的应用 / 我的组织（仅组织成员可见）。
+// 首页 / 我的应用 / 账号信息 / 登录与安全 / 关联的应用 / 我的组织（仅组织成员或有申请时可见）。
 export const ACCOUNTS_NAV_GROUPS: NavGroup[] = [
   {
     label: "导航",
@@ -260,6 +268,7 @@ export const ROUTE_META: Record<string, { title: string; group: string }> = {
   "/invite-registrations": { title: "邀请注册", group: "员工管理" },
   "/customers": { title: "客户列表", group: "客户管理" },
   "/orgs": { title: "组织列表", group: "企业管理" },
+  "/org-requests": { title: "创建申请审核", group: "企业管理" },
   "/apps": { title: "应用目录", group: "应用" },
   "/apps/bugsink": { title: "错误监控", group: "应用" },
   "/apps/skills": { title: "技能库", group: "应用" },
@@ -327,7 +336,7 @@ export function visibleNavGroups(options: {
   isAdmin: boolean;
   /** 入口（缺省 hive，保持旧调用兼容）。 */
   entry?: Entry;
-  /** 是否属于任一组织（用户端「我的组织」可见性；缺省隐藏）。 */
+  /** 是否属于任一组织或有待审核/被拒创建申请（用户端「我的组织」可见性；缺省隐藏）。 */
   hasOrgMembership?: boolean;
   can?: (need: string) => boolean;
 }): NavGroup[] {

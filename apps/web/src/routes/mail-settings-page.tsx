@@ -2,7 +2,7 @@
 //
 // 五态：加载骨架 / 空（管理员未开通）/ 错误（可重试）/ 权限不足（缺 mail.basic）/
 // 成功（地址、状态、配额、客户端参数、别名、webmail、一次性密码重置）。
-// 邮箱密码与 Hive 登录密码分离：重置需当前 FDE2E 密码，明文只显示一次。
+// 邮箱密码与 FDE2E 登录密码分离：重置需当前 FDE2E 密码，明文只显示一次。
 import { useEffect, useId, useState } from "react";
 import {
   ExternalLinkIcon,
@@ -190,7 +190,7 @@ export function MailSettingsPage() {
                 ? "验证当前 FDE2E 登录密码后，邮箱密码将与登录密码保持同步。"
                 : mode === "random"
                   ? "生成一次性随机邮箱密码；关闭后无法再次查看。"
-                  : "手动设置独立邮箱密码；Hive 改密不会覆盖它。"}
+                  : "手动设置独立邮箱密码；FDE2E 改密不会覆盖它。"}
             </DialogDescription>
           </DialogHeader>
           <Field>
@@ -214,21 +214,21 @@ export function MailSettingsPage() {
                 <RadioGroupItem value="follow_hive" className="mt-0.5" />
                 <span>
                   <span className="font-medium">与登录密码同步（推荐）</span>
-                  <span className="block text-muted-foreground">同一个密码登录 Hive 与 Webmail/IMAP。</span>
+                  <span className="block text-muted-foreground">使用独立的邮箱密码登录 Webmail/IMAP。</span>
                 </span>
               </label>
               <label className="flex items-start gap-2 rounded-lg border p-3 text-sm">
                 <RadioGroupItem value="manual" className="mt-0.5" />
                 <span>
                   <span className="font-medium">手动设置独立密码</span>
-                  <span className="block text-muted-foreground">设置后不再跟随 Hive 改密。</span>
+                  <span className="block text-muted-foreground">设置后不再跟随 FDE2E 改密。</span>
                 </span>
               </label>
               <label className="flex items-start gap-2 rounded-lg border p-3 text-sm">
                 <RadioGroupItem value="random" className="mt-0.5" />
                 <span>
                   <span className="font-medium">生成随机密码</span>
-                  <span className="block text-muted-foreground">只显示一次，之后不再跟随 Hive。</span>
+                  <span className="block text-muted-foreground">只显示一次，之后不再跟随 FDE2E。</span>
                 </span>
               </label>
             </RadioGroup>
@@ -539,12 +539,12 @@ function MailContent({
           ) : null}
           <p className="text-xs text-muted-foreground">
             {mailbox.passwordFollowsHive
-              ? "邮箱密码与 Hive 登录密码同步"
-              : "独立邮箱密码（不再跟随 Hive 改密）"}
+              ? "邮箱密码与 FDE2E 登录密码同步"
+              : "独立邮箱密码（不再跟随 FDE2E 改密）"}
             {mailbox.passwordSetAt
               ? ` · 最近更新：${new Date(mailbox.passwordSetAt).toLocaleString()}`
               : mailbox.passwordFollowsHive
-                ? " · 下次 Hive 登录后自动同步"
+                ? " · 下次 FDE2E 登录后自动同步"
                 : ""}
           </p>
         </CardContent>
