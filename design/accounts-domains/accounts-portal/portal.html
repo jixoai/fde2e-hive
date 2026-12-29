@@ -402,6 +402,7 @@ svg { display: block; }
   font-size: 14px;
 }
 .input::placeholder { color: var(--muted-foreground); opacity: 1; }
+.textarea { height: auto; min-height: 96px; padding: 10px 12px; line-height: 1.5; resize: vertical; }
 .input[aria-invalid="true"] { border-color: var(--color-danger-line); }
 .select { padding-right: 28px; }
 .field-row { display: flex; align-items: center; gap: 8px; }
@@ -686,12 +687,22 @@ svg { display: block; }
 .profile-head .who .meta { color: var(--muted-foreground); font-size: 13px; line-height: 1.5; }
 
 /* 组织卡片 */
-.org-card { padding: 20px; display: flex; flex-direction: column; gap: 14px; }
+.org-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 16px; max-width: 920px; }
+.org-card { padding: 20px; display: flex; flex-direction: column; gap: 16px; }
 .org-card-head { display: flex; align-items: flex-start; gap: 12px; }
 .org-card-head .org-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
-.org-card-head h3 { font-size: 16px; }
-.org-slug { font-family: var(--font-mono); font-size: 12px; color: var(--muted-foreground); line-height: 1.5; }
-.org-card-meta { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; font-size: 13px; color: var(--muted-foreground); }
+.org-card-head h2 { font-size: 16px; line-height: 1.4; }
+.org-seat-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 13px; line-height: 1.5; color: var(--muted-foreground); }
+.org-seat-row .tnum { font-variant-numeric: tabular-nums; font-weight: 500; color: var(--foreground); }
+.org-card-foot { display: flex; align-items: center; gap: 8px; }
+.request-card { padding: 20px; display: flex; flex-direction: column; gap: 12px; max-width: 600px; }
+.request-head { display: flex; align-items: flex-start; gap: 12px; }
+.request-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.request-main h2 { font-size: 16px; line-height: 1.4; }
+.request-meta { font-size: 13px; line-height: 1.5; color: var(--muted-foreground); }
+.request-note { font-size: 14px; line-height: 1.5; color: var(--muted-foreground); overflow-wrap: anywhere; }
+.request-reason { font-size: 14px; line-height: 1.5; overflow-wrap: anywhere; }
+.request-foot { display: flex; align-items: center; gap: 8px; }
 
 /* 应用卡片 */
 .app-card { padding: 20px; display: flex; flex-direction: column; gap: 14px; }
@@ -818,6 +829,7 @@ svg { display: block; }
   .icon-btn, .btn-icon { width: 44px; height: 44px; }
   .nav-item, .menu-item, .scope-btn, .admin-link { min-height: 44px; }
   .input, .select { height: 44px; }
+  .textarea { height: auto; }
   .tab { min-height: 44px; padding: 0 10px; }
   .pk-rename .input { height: 44px; }
   .data-table-wrap { display: none; }
@@ -1013,9 +1025,9 @@ svg { display: block; }
           <option value="account-security">登录与安全</option>
           <option value="linked">关联的应用</option>
         </optgroup>
-        <optgroup label="我的组织（仅组织成员可见）">
+        <optgroup label="我的组织（有组织或申请时可见）">
           <option value="orgs">我的组织（列表）</option>
-          <option value="org-detail">组织（成员与席位）</option>
+          <option value="org-detail">组织（成员）</option>
           <option value="org-invite">组织（邀请）</option>
           <option value="org-apps">组织（应用）</option>
           <option value="org-settings">组织（设置）</option>
@@ -1299,7 +1311,6 @@ const ICON_PATHS = {
     forgotStep: 1,
     authBanner: null,
     linkedQuery: '',
-    linkedFilter: 'used',
     linkedApps: LINKED_APPS.map(function (a) { return Object.assign({}, a); }),
     loaded: false
   };
@@ -1308,6 +1319,11 @@ const ICON_PATHS = {
   function canSeeAdmin() { return currentUser().realm === 'internal' && currentUser().role === 'admin'; }
   function hasWorkMail() { return currentUser().realm === 'internal' && !!currentUser().workEmail; }
   function userOrgIds() { return currentUser().orgs || []; }
+  function userOrgRequests() {
+    return (currentUser().orgRequests || []).filter(function (r) { return r.status !== 'withdrawn'; });
+  }
+  function pendingOrgRequest() { return userOrgRequests().filter(function (r) { return r.status === 'pending'; })[0] || null; }
+  function showOrgsNav() { return userOrgIds().length > 0 || userOrgRequests().length > 0; }
   function orgOf(orgId) { return ORG_DATA[orgId] || null; }
   function orgRoleFor(orgId) {
     const id = orgId || selectedOrgId();
@@ -1338,7 +1354,7 @@ const ICON_PATHS = {
     'register-open': '注册（开放）', 'register-invite': '注册（邀请）', 'register-closed': '注册（未开放）',
     home: '首页', apps: '我的应用', 'app-stopped': '应用停止服务',
     'account-profile': '账号信息', 'account-security': '登录与安全', linked: '关联的应用',
-    orgs: '我的组织', 'org-detail': '成员与席位', 'org-invite': '邀请', 'org-apps': '应用', 'org-settings': '设置',
+    orgs: '我的组织', 'org-detail': '成员', 'org-invite': '邀请', 'org-apps': '应用', 'org-settings': '设置',
     states: '五态总览'
   };
   const AUTH_PAGES = { login: 1, 'login-hive': 1, 'login-pk-unsupported': 1, forgot: 1, 'forgot-admin': 1, 'register-open': 1, 'register-invite': 1, 'register-closed': 1 };
@@ -1346,7 +1362,7 @@ const ICON_PATHS = {
   const PAGE_TITLES = {
     home: '首页', apps: '我的应用', 'app-stopped': '应用停止服务',
     'account-profile': '账号信息', 'account-security': '登录与安全', linked: '关联的应用',
-    orgs: '我的组织', 'org-detail': '成员与席位', 'org-invite': '邀请', 'org-apps': '应用', 'org-settings': '设置',
+    orgs: '我的组织', 'org-detail': '成员', 'org-invite': '邀请', 'org-apps': '应用', 'org-settings': '设置',
     states: '五态总览'
   };
 
@@ -1388,26 +1404,28 @@ const ICON_PATHS = {
       actions = cancelBtn + '<button class="btn btn-danger" data-action="confirm-remove-linked" data-id="' + esc(d.id) + '">' + icon('link') + '移除关联</button>';
     } else if (d.type === 'remove-member') {
       title = '移除成员「' + esc(d.name) + '」？';
-      body = '<p>' + esc(d.name) + ' 将不再属于「' + esc(d.orgName) + '」，并释放 1 个席位。</p>';
+      body = '<p>' + esc(d.name) + ' 将不再属于「' + esc(d.orgName) + '」，并释放 1 个成员名额。</p>';
       actions = cancelBtn + '<button class="btn btn-danger" data-action="confirm-remove-member" data-id="' + esc(d.id) + '">移除成员</button>';
     } else if (d.type === 'change-role') {
-      title = '更改「' + esc(d.name) + '」的角色';
-      body = '<div class="form"><label class="field"><span class="field-label">新角色</span><select class="select" id="roleChangeSelect" aria-label="新角色">' +
+      title = '更改「' + esc(d.name) + '」的权限';
+      body = '<div class="form"><label class="field"><span class="field-label">新权限</span><select class="select" id="roleChangeSelect" aria-label="新权限">' +
         ['member', 'admin', 'owner'].map(function (r) { return '<option value="' + r + '"' + (r === d.role ? ' selected' : '') + '>' + esc(roleLabel(r)) + '</option>'; }).join('') +
         '</select></label></div>';
-      actions = cancelBtn + '<button class="btn btn-primary" data-action="confirm-change-role" data-id="' + esc(d.id) + '">保存角色</button>';
+      actions = cancelBtn + '<button class="btn btn-primary" data-action="confirm-change-role" data-id="' + esc(d.id) + '">保存</button>';
     } else if (d.type === 'invite-member') {
       title = '邀请成员';
       body = '<form class="form" id="inviteForm" data-form="invite">' +
         '<label class="field"><span class="field-label">邮箱或用户名</span><input class="input" name="target" type="text" placeholder="name@example.com 或 username" autocomplete="off" required></label>' +
-        '<label class="field"><span class="field-label">角色</span><select class="select" name="role" aria-label="角色"><option value="member">成员</option><option value="admin">管理员</option></select></label>' +
+        '<label class="field"><span class="field-label">权限</span><select class="select" name="role" aria-label="权限"><option value="member">成员</option><option value="admin">管理员</option></select></label>' +
         '<label class="field"><span class="field-label">有效期</span><select class="select" name="expiry" aria-label="有效期"><option value="7">7 天</option><option value="30">30 天</option></select></label>' +
         '<div class="dialog-actions"><button type="button" class="btn btn-outline" data-action="dialog-cancel">取消</button><button type="submit" class="btn btn-primary">发送邀请</button></div></form>';
-    } else if (d.type === 'create-org') {
-      title = '创建组织';
-      body = '<form class="form" id="createOrgForm" data-form="create-org">' +
-        '<label class="field"><span class="field-label">组织名称</span><input class="input" name="orgName" type="text" placeholder="例如：远山设计" autocomplete="organization" required></label>' +
-        '<div class="dialog-actions"><button type="button" class="btn btn-outline" data-action="dialog-cancel">取消</button><button type="submit" class="btn btn-primary">创建组织</button></div></form>';
+    } else if (d.type === 'org-request') {
+      title = '申请创建组织';
+      body = '<form class="form" id="orgRequestForm" data-form="org-request">' +
+        '<label class="field"><span class="field-label">组织名称</span><input class="input" name="orgName" type="text" placeholder="例如：远山设计" autocomplete="organization" maxlength="80" required></label>' +
+        '<label class="field"><span class="field-label">用途说明<span class="optional">可选</span></span><textarea class="input textarea" name="note" rows="3" maxlength="500" placeholder="例如：团队协作使用 Chat"></textarea></label>' +
+        '<div class="field-error" role="alert" id="orgRequestError" hidden></div>' +
+        '<div class="dialog-actions"><button type="button" class="btn btn-outline" data-action="dialog-cancel">取消</button><button type="submit" class="btn btn-primary">提交申请</button></div></form>';
     } else if (d.type === 'rename-org') {
       title = '更改组织名称';
       body = '<form class="form" id="renameOrgForm" data-form="rename-org">' +
@@ -1423,7 +1441,7 @@ const ICON_PATHS = {
         '<div class="dialog-actions"><button type="button" class="btn btn-outline" data-action="dialog-cancel">取消</button><button type="submit" class="btn btn-primary">转让所有者</button></div></form>';
     } else if (d.type === 'leave-org') {
       title = '退出「' + esc(d.name) + '」？';
-      body = '<p>退出后将不再属于该组织，并释放你的席位。</p>';
+      body = '<p>退出后将不再属于该组织，并释放你的成员名额。</p>';
       actions = cancelBtn + '<button class="btn btn-danger" data-action="confirm-leave-org">退出组织</button>';
     } else if (d.type === 'search') {
       const all = d.items || [];
@@ -1464,7 +1482,7 @@ const ICON_PATHS = {
         (canSeeAdmin() ? '<div class="menu-sep"></div><button class="menu-item" role="menuitem" data-action="admin-link">' + icon('external-link') + '<span>Hive 管理端</span></button>' : '') +
         '<div class="menu-sep"></div><button class="menu-item danger" role="menuitem" data-action="logout">' + icon('log-out') + '<span>退出登录</span></button>';
     } else if (m.type === 'row-member') {
-      items = '<button class="menu-item" role="menuitem" data-action="change-role-open" data-id="' + esc(m.id) + '">' + icon('user') + '<span>更改角色</span></button>' +
+      items = '<button class="menu-item" role="menuitem" data-action="change-role-open" data-id="' + esc(m.id) + '">' + icon('user') + '<span>更改权限</span></button>' +
         '<button class="menu-item danger" role="menuitem" data-action="remove-member-open" data-id="' + esc(m.id) + '">' + icon('trash') + '<span>移除成员</span></button>';
     } else if (m.type === 'row-invite') {
       items = '<button class="menu-item danger" role="menuitem" data-action="revoke-invite" data-id="' + esc(m.id) + '">' + icon('ban') + '<span>吊销邀请</span></button>';
@@ -1542,7 +1560,7 @@ const ICON_PATHS = {
     function tab(pageId, label) {
       return '<button type="button" class="tab" role="tab" aria-selected="' + (active === pageId ? 'true' : 'false') + '" data-action="go" data-page="' + pageId + '">' + esc(label) + '</button>';
     }
-    return '<div class="tabs" role="tablist" aria-label="组织分区">' + tab('org-detail', '成员与席位') + tab('org-invite', '邀请') + tab('org-apps', '应用') + tab('org-settings', '设置') + '</div>';
+    return '<div class="tabs" role="tablist" aria-label="组织分区">' + tab('org-detail', '成员') + tab('org-invite', '邀请') + tab('org-apps', '应用') + tab('org-settings', '设置') + '</div>';
   }
   function orgSelector() {
     const ids = userOrgIds();
@@ -1568,15 +1586,13 @@ const ICON_PATHS = {
   }
   function orgGate() {
     if (currentUser().realm === 'internal') return orgUnsupportedGate();
-    return orgSwitchGate();
-  }
-  function orgSwitchGate() {
     return pageHead('我的组织') + '<div class="card">' + stateBlock({
       icon: 'building-2', tone: 'is-brand', title: '你还没有加入组织',
-      desc: '创建组织后你会成为所有者，也可以凭邀请码加入别人的组织。',
-      actions: '<button type="button" class="btn btn-primary" data-action="create-org">' + icon('plus') + '创建组织</button>'
+      desc: '申请创建组织，审核通过后你会成为所有者；也可以接受邀请加入别人的组织。',
+      actions: '<button type="button" class="btn btn-primary" data-action="request-org">' + icon('plus') + '申请创建组织</button>'
     }) + '</div>';
   }
+  function orgSwitchGate() { return orgGate(); }
 
   // ---------------------------------------------------------------- 壳层
   function renderAuthShell(inner) {
@@ -1601,7 +1617,7 @@ const ICON_PATHS = {
       const cur = (page === pageId || (pageId === 'orgs' && ORG_PAGES[page])) ? ' aria-current="page"' : '';
       return '<button type="button" class="nav-item" data-action="go" data-page="' + pageId + '"' + cur + '>' + icon(iconName) + '<span>' + esc(label) + '</span></button>';
     }
-    const showOrgs = userOrgIds().length > 0;
+    const showOrgs = showOrgsNav();
     return '<aside class="sidebar" aria-label="主导航">' +
       '<div class="sidebar-head">' +
         '<span class="brand-mark" aria-hidden="true">' + icon('shapes') + '</span>' +
@@ -1948,14 +1964,11 @@ const ICON_PATHS = {
         '<div class="inline-actions"><button type="submit" class="btn btn-primary">保存资料</button></div>' +
       '</form>' +
       '</div>';
-    let mail;
+    let mail = '';
     if (hasWorkMail()) {
       mail = '<section class="card" aria-labelledby="mailTitle"><div class="card-head"><div class="card-titles"><h2 id="mailTitle">工作邮箱</h2></div></div>' +
         '<div class="card-body"><div class="list-title">' + esc(user.workEmail) + '</div></div>' +
         '<div class="card-foot"><button type="button" class="btn btn-outline btn-sm" data-action="toast-mail">' + icon('mail') + '打开 Webmail</button></div></section>';
-    } else {
-      mail = '<section class="card" aria-labelledby="mailTitle"><div class="card-head"><div class="card-titles"><h2 id="mailTitle">工作邮箱</h2></div></div>' +
-        '<div class="card-body"><div class="inline-empty">没有 @fde2e.com 工作邮箱</div></div></section>';
     }
     let body = form;
     if (successState()) {
@@ -2059,11 +2072,11 @@ const ICON_PATHS = {
     }
     const leftCards = [];
     leftCards.push(passwordCardHTML());
-    leftCards.push('<section class="card" aria-labelledby="mailTitle"><div class="card-head"><div class="card-titles"><h2 id="mailTitle">工作邮箱</h2></div></div>' +
-      (hasWorkMail()
-        ? '<div class="card-body"><div class="list-title">' + esc(user.workEmail) + '</div><div class="status-actions"><button type="button" class="btn btn-outline btn-sm" data-action="toast-mail">' + icon('mail') + '打开 Webmail</button></div></div>'
-        : '<div class="card-body"><div class="inline-empty">没有 @fde2e.com 工作邮箱</div></div>') +
-      '</section>');
+    if (hasWorkMail()) {
+      leftCards.push('<section class="card" aria-labelledby="mailTitle"><div class="card-head"><div class="card-titles"><h2 id="mailTitle">工作邮箱</h2></div></div>' +
+        '<div class="card-body"><div class="list-title">' + esc(user.workEmail) + '</div><div class="status-actions"><button type="button" class="btn btn-outline btn-sm" data-action="toast-mail">' + icon('mail') + '打开 Webmail</button></div></div>' +
+        '</section>');
+    }
     const devicesCard = '<section class="card" aria-labelledby="devTitle"><div class="card-head"><div class="card-titles"><h2 id="devTitle">登录设备</h2></div>' +
       '<div class="card-action"><button type="button" class="btn btn-outline btn-sm" data-action="sign-out-others">退出其它设备</button></div></div>' +
       '<div class="card-body flush" role="list" aria-label="登录设备">' +
@@ -2105,10 +2118,6 @@ const ICON_PATHS = {
     });
     const toolbar = '<div class="toolbar-row">' +
       '<div class="search-wrap">' + icon('search') + '<input class="input" id="linkedSearch" type="search" placeholder="按应用名称搜索" aria-label="按应用名称搜索" value="' + esc(state.linkedQuery || '') + '"></div>' +
-      '<div class="tabs" role="tablist" aria-label="筛选">' +
-        '<button type="button" class="tab" role="tab" aria-selected="' + (state.linkedFilter === 'all' ? 'true' : 'false') + '" data-action="linked-filter" data-filter="all">全部</button>' +
-        '<button type="button" class="tab" role="tab" aria-selected="' + (state.linkedFilter === 'used' ? 'true' : 'false') + '" data-action="linked-filter" data-filter="used">已使用 FDE2E 账号登录</button>' +
-      '</div>' +
       '</div>';
     if (emptyState() || apps.length === 0) {
       return head + toolbar + '<div class="card">' + stateBlock({
@@ -2135,23 +2144,56 @@ const ICON_PATHS = {
   }
 
   // ---------------------------------------------------------------- 我的组织
+  function orgRequestCard(req) {
+    const pending = req.status === 'pending';
+    return '<article class="card request-card">' +
+      '<div class="request-head">' +
+        '<span class="icon-tile" aria-hidden="true">' + icon(pending ? 'clock' : 'circle-slash') + '</span>' +
+        '<div class="request-main"><h2>' + esc(req.name) + '</h2><span class="request-meta">提交于 ' + esc(req.createdAt) + '</span></div>' +
+        (pending ? badge('待审核', 'warning') : badge('未通过', 'danger')) +
+      '</div>' +
+      (req.note ? '<div class="request-note">' + esc(req.note) + '</div>' : '') +
+      (pending ? '' : '<div class="request-reason">未通过原因：' + esc(req.rejectReason || '') + '</div>') +
+      (pending ? '<div class="request-foot"><button type="button" class="btn btn-outline btn-sm" data-action="withdraw-org-request" data-id="' + esc(req.id) + '">撤销申请</button></div>' : '') +
+      '</article>';
+  }
+
+  function orgCardHTML(id) {
+    const o = orgOf(id);
+    const role = orgRoleFor(id);
+    const active = o.members.filter(function (m) { return m.status === 'active'; }).length;
+    const pct = Math.min(100, Math.round(active / o.seatLimit * 100));
+    return '<article class="card org-card">' +
+      '<div class="org-card-head"><span class="icon-tile" aria-hidden="true">' + icon('building-2') + '</span>' +
+      '<div class="org-main"><h2>' + esc(o.name) + '</h2><span class="org-role">' + esc(roleLabel(role)) + '</span></div>' +
+      (o.status === 'suspended' ? badge('已停用', 'warning') : '') + '</div>' +
+      '<div class="org-seat">' +
+        '<div class="org-seat-row"><span>成员</span><span class="tnum">' + active + ' / ' + o.seatLimit + '</span></div>' +
+        '<div class="progress" role="progressbar" aria-valuenow="' + active + '" aria-valuemin="0" aria-valuemax="' + o.seatLimit + '" aria-label="' + esc(o.name) + ' 成员用量"><span style="width:' + pct + '%"></span></div>' +
+      '</div>' +
+      '<div class="org-card-foot"><button type="button" class="btn btn-outline btn-sm" data-action="open-org" data-id="' + esc(id) + '">进入组织</button></div>' +
+      '</article>';
+  }
+
   function renderOrgs() {
     if (forbiddenState()) return pageHead('我的组织') + forLoggedInGate();
     const ids = userOrgIds();
-    if (ids.length === 0) return orgGate();
+    const reqs = userOrgRequests();
+    if (ids.length === 0 && reqs.length === 0) return orgGate();
     const loading = loadingState();
+    const canApply = !pendingOrgRequest();
     let headPlain = pageHead('我的组织');
-    let head = pageHead('我的组织', '<button type="button" class="btn btn-primary" data-action="create-org">' + icon('plus') + '创建组织</button>');
+    let head = pageHead('我的组织', canApply ? '<button type="button" class="btn btn-primary" data-action="request-org">' + icon('plus') + '申请创建组织</button>' : '');
     if (errorState()) {
       return headPlain + '<div class="card">' + stateBlock({
         icon: 'alert-circle', tone: 'is-danger', title: '组织列表加载失败',
-        desc: '组织与成员信息没有被修改。',
+        desc: '组织与申请信息没有被修改。',
         actions: '<button type="button" class="btn btn-primary" data-action="retry">' + icon('refresh') + '重试</button>',
         details: 'E_UPSTREAM_TIMEOUT / req_2f88d0 / GET /api/me/orgs'
       }) + '</div>';
     }
     if (loading) {
-      return headPlain + '<div class="status-grid" role="status" aria-busy="true" aria-label="正在加载组织">' +
+      return headPlain + '<div class="org-grid" role="status" aria-busy="true" aria-label="正在加载组织">' +
         '<div class="card card-pad"><div class="sk-body"><span class="sk sk-title"></span><span class="sk sk-line w-60"></span><span class="sk sk-line w-30"></span><span class="sk sk-box"></span></div></div>' +
         '<div class="card card-pad"><div class="sk-body"><span class="sk sk-title"></span><span class="sk sk-line w-60"></span><span class="sk sk-line w-30"></span><span class="sk sk-box"></span></div></div>' +
         '</div>';
@@ -2159,25 +2201,20 @@ const ICON_PATHS = {
     if (emptyState()) {
       return headPlain + '<div class="card">' + stateBlock({
         icon: 'building-2', tone: 'is-brand', title: '还没有加入组织',
-        desc: '创建组织后你会成为所有者。',
-        actions: '<button type="button" class="btn btn-primary" data-action="create-org">' + icon('plus') + '创建组织</button>'
+        desc: '申请创建组织，审核通过后你会成为所有者。',
+        actions: canApply
+          ? '<button type="button" class="btn btn-primary" data-action="request-org">' + icon('plus') + '申请创建组织</button>'
+          : '<button type="button" class="btn btn-outline" data-action="go" data-page="orgs">查看申请</button>'
       }) + '</div>';
     }
-    const cards = ids.map(function (id) {
-      const o = orgOf(id);
-      const role = orgRoleFor(id);
-      const active = o.members.filter(function (m) { return m.status === 'active'; }).length;
-      const pending = o.invitations.filter(function (i) { return i.status === 'pending'; }).length;
-      return '<article class="card org-card">' +
-        '<div class="org-card-head"><span class="icon-tile" aria-hidden="true">' + icon('building-2') + '</span>' +
-        '<div class="org-main"><h2>' + esc(o.name) + '</h2><span class="org-role">' + esc(roleLabel(role)) + '</span></div>' +
-        (o.status === 'suspended' ? badge('已停用', 'warning') : '') + '</div>' +
-        '<div class="org-card-meta"><span>状态 ' + (o.status === 'suspended' ? '已停用' : '正常') + '</span><span>成员 ' + active + ' 人</span><span>席位 ' + active + ' / ' + o.seatLimit + '</span></div>' +
-        (pending ? '<div class="org-card-meta"><span>待接受邀请 ' + pending + ' 个</span></div>' : '') +
-        '<div class="row"><button type="button" class="btn btn-outline btn-sm" data-action="open-org" data-id="' + esc(id) + '">查看组织</button></div>' +
-        '</article>';
-    }).join('');
-    return head + '<div class="status-grid">' + cards + '</div>';
+    let body = '';
+    if (ids.length) {
+      body += '<div class="org-grid" aria-label="我的组织">' + ids.map(orgCardHTML).join('') + '</div>';
+    }
+    if (reqs.length) {
+      body += '<div class="stack">' + reqs.map(orgRequestCard).join('') + '</div>';
+    }
+    return head + body;
   }
 
   function renderOrgDetail() {
@@ -2197,7 +2234,7 @@ const ICON_PATHS = {
     if (errorState()) {
       inner = '<div class="card">' + stateBlock({
         icon: 'alert-circle', tone: 'is-danger', title: '成员加载失败',
-        desc: '成员与席位没有被修改。',
+        desc: '成员没有被修改。',
         actions: '<button type="button" class="btn btn-primary" data-action="retry">' + icon('refresh') + '重试</button>',
         details: 'E_UPSTREAM_TIMEOUT / req_91ac33 / GET /api/orgs/' + org.id + '/members'
       }) + '</div>';
@@ -2216,9 +2253,9 @@ const ICON_PATHS = {
       return headPlain + shell + inner;
     }
     const gate = !canManage
-      ? '<div class="inline-gate" role="note">' + icon('lock') + '<div><span class="gate-title">只有所有者或管理员可以管理成员</span><br>你可以查看成员与席位。</div></div>'
+      ? '<div class="inline-gate" role="note">' + icon('lock') + '<div><span class="gate-title">只有所有者或管理员可以管理成员</span><br>你可以查看成员。</div></div>'
       : (activeCount >= org.seatLimit
-        ? '<div class="inline-gate" role="note">' + icon('triangle-alert') + '<div><span class="gate-title">席位已满（' + activeCount + ' / ' + org.seatLimit + '）</span><br>新成员无法加入，请联系组织管理员调整。</div></div>'
+        ? '<div class="inline-gate" role="note">' + icon('triangle-alert') + '<div><span class="gate-title">成员已满（' + activeCount + ' / ' + org.seatLimit + '）</span><br>新成员无法加入，请联系组织管理员调整。</div></div>'
         : '');
     const statusText = function (s) { return s === 'active' ? '' : (s === 'invited' ? '待接受' : '已停用'); };
     const rows = org.members.map(function (m) {
@@ -2245,11 +2282,11 @@ const ICON_PATHS = {
       return '<div class="mobile-card"><div class="mobile-card-top"><span class="avatar" aria-hidden="true">' + initials(m.name) + '</span><div class="list-main"><span class="list-title">' + esc(m.name) + (self ? '（你）' : '') + '</span><span class="list-meta">' + esc(m.username) + '，加入 ' + esc(m.joinedAt) + '</span><div class="scope-chips" style="margin-top:4px">' + (st ? badge(st, 'warning') : '') + '</div></div></div>' + actionCell + '</div>';
     }).join('');
     const memberCard = '<section class="card" aria-labelledby="membersTitle">' +
-      '<div class="card-head"><div class="card-titles"><h2 id="membersTitle">成员与席位</h2></div>' +
-      '<div class="card-action"><span class="list-meta">' + activeCount + ' / ' + org.seatLimit + ' 席位</span></div></div>' +
+      '<div class="card-head"><div class="card-titles"><h2 id="membersTitle">成员</h2></div>' +
+      '<div class="card-action"><span class="list-meta">' + activeCount + ' / ' + org.seatLimit + ' 人</span></div></div>' +
       (gate ? '<div class="card-body" style="padding-bottom:0">' + gate + '</div>' : '') +
       '<div class="card-body">' +
-        '<div class="table-wrap data-table-wrap"><table class="data-table"><thead><tr><th scope="col">成员</th><th scope="col">角色</th><th scope="col">状态</th><th scope="col" class="hide-secondary">加入日期</th><th scope="col" class="cell-actions"><span class="sr-only">操作</span></th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
+        '<div class="table-wrap data-table-wrap"><table class="data-table"><thead><tr><th scope="col">成员</th><th scope="col">权限</th><th scope="col">状态</th><th scope="col" class="hide-secondary">加入日期</th><th scope="col" class="cell-actions"><span class="sr-only">操作</span></th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
         '<div class="card-list" aria-label="成员列表">' + mobiles + '</div>' +
       '</div></section>';
     inner = memberCard;
@@ -2271,7 +2308,7 @@ const ICON_PATHS = {
       return headPlain + shell + '<div class="card">' + stateBlock({
         icon: 'lock', tone: 'is-warning', title: '只有所有者或管理员可以管理邀请',
         desc: '你可以查看成员。',
-        actions: '<button type="button" class="btn btn-primary" data-action="go" data-page="org-detail">返回成员与席位</button>'
+        actions: '<button type="button" class="btn btn-primary" data-action="go" data-page="org-detail">返回成员</button>'
       }) + '</div>';
     }
     if (errorState()) {
@@ -2339,7 +2376,7 @@ const ICON_PATHS = {
       return headPlain + shell + '<div class="card">' + stateBlock({
         icon: 'layout-grid', tone: 'is-brand', title: '还没有组织应用',
         desc: '管理员为组织开通的应用会出现在这里。',
-        actions: '<button type="button" class="btn btn-primary" data-action="go" data-page="org-detail">返回成员与席位</button>'
+        actions: '<button type="button" class="btn btn-primary" data-action="go" data-page="org-detail">返回成员</button>'
       }) + '</div>';
     }
     const gate = !canManage ? '<div class="inline-gate" role="note">' + icon('lock') + '<div><span class="gate-title">只有所有者或管理员可以把应用从组织移除</span></div></div>' : '';
@@ -2408,7 +2445,7 @@ const ICON_PATHS = {
       { label: '加载中', inner: '<div class="stack-sm" role="status" aria-label="正在加载示例"><div class="sk-row"><span class="sk sk-circle"></span><div class="sk-body"><span class="sk sk-line w-60"></span><span class="sk sk-line w-30"></span></div></div><div class="sk-row"><span class="sk sk-circle"></span><div class="sk-body"><span class="sk sk-line w-60"></span><span class="sk sk-line w-30"></span></div></div></div>' },
       { label: '空', inner: stateBlock({ icon: 'layout-grid', tone: 'is-brand', title: '还没有可用应用', desc: '开通的应用会出现在这里。', actions: '<button type="button" class="btn btn-outline btn-sm" data-action="go" data-page="home">返回首页</button>' }) },
       { label: '错误', inner: stateBlock({ icon: 'alert-circle', tone: 'is-danger', title: '加载失败', desc: '服务暂时不可用，你的数据没有被修改。', actions: '<button type="button" class="btn btn-outline btn-sm" data-action="retry">' + icon('refresh') + '重试</button>', details: 'E_UPSTREAM_TIMEOUT / req_5b2e11' }) },
-      { label: '权限不足', inner: stateBlock({ icon: 'lock', tone: 'is-warning', title: '只有所有者或管理员可以管理邀请', desc: '你可以查看成员。', actions: '<button type="button" class="btn btn-outline btn-sm" data-action="go" data-page="org-detail">返回成员与席位</button>' }) },
+      { label: '权限不足', inner: stateBlock({ icon: 'lock', tone: 'is-warning', title: '只有所有者或管理员可以管理邀请', desc: '你可以查看成员。', actions: '<button type="button" class="btn btn-outline btn-sm" data-action="go" data-page="org-detail">返回成员</button>' }) },
       { label: '成功', inner: stateBlock({ icon: 'circle-check', tone: 'is-brand', title: '已更新密码', desc: '其它设备上的会话已失效。', actions: '<button type="button" class="btn btn-outline btn-sm" data-action="go" data-page="account-security">查看登录与安全</button>' }) },
       { label: '停止服务', inner: stateBlock({ icon: 'power', tone: 'is-warning', title: 'Chat 已停止服务', desc: '该应用目前不对外开放。', actions: '<button type="button" class="btn btn-outline btn-sm" data-action="go" data-page="app-stopped">查看状态页</button>' }) }
     ];
@@ -2531,7 +2568,6 @@ const ICON_PATHS = {
     if (state.menu && !t.closest('.floating-menu') && !/menu$/.test(action)) closeMenu();
     switch (action) {
       case 'noop': break;
-      case 'linked-filter': state.linkedFilter = el.getAttribute('data-filter') || 'all'; render(); break;
       case 'go': goPage(el.getAttribute('data-page'), { focus: el.getAttribute('data-focus') }); break;
       case 'open-org': state.pageData.selectedOrg = el.getAttribute('data-id'); goPage('org-detail'); break;
       case 'toggle-theme': state.theme = state.theme === 'dark' ? 'light' : 'dark'; render(); break;
@@ -2545,7 +2581,7 @@ const ICON_PATHS = {
       case 'open-search': {
         const items = [];
         [['首页', 'home', 'home'], ['我的应用', 'apps', 'layout-grid'], ['账号信息', 'account-profile', 'user'], ['登录与安全', 'account-security', 'shield-check'], ['关联的应用', 'linked', 'link']].forEach(function (x) { items.push({ label: x[0], page: x[1], icon: x[2] }); });
-        if (userOrgIds().length) items.push({ label: '我的组织', page: 'orgs', icon: 'building-2' });
+        if (showOrgsNav()) items.push({ label: '我的组织', page: 'orgs', icon: 'building-2' });
         openDialog({ type: 'search', items: items });
         break;
       }
@@ -2638,7 +2674,15 @@ const ICON_PATHS = {
       case 'forgot-back': state.forgotStep = 1; state.authBanner = null; render(); break;
       case 'toast-mail': toast('info', '将打开 mail.fde2e.com Webmail（演示）'); break;
       case 'toast-demo': toast('info', el.getAttribute('data-msg') || '操作成功（演示）'); break;
-      case 'create-org': openDialog({ type: 'create-org' }); break;
+      case 'request-org': openDialog({ type: 'org-request' }); break;
+      case 'withdraw-org-request': {
+        const u = currentUser();
+        const rid = el.getAttribute('data-id');
+        const r = (u.orgRequests || []).filter(function (x) { return x.id === rid; })[0];
+        if (r && r.status === 'pending') r.status = 'withdrawn';
+        toast('success', '已撤销申请');
+        render(); break;
+      }
       case 'invite-member-open': openDialog({ type: 'invite-member', orgId: el.getAttribute('data-org') }); break;
       case 'dialog-cancel': closeDialog(); break;
       case 'row-member-menu': {
@@ -2657,7 +2701,7 @@ const ICON_PATHS = {
         const sel = document.getElementById('roleChangeSelect');
         const m = orgOf(selectedOrgId()).members.filter(function (x) { return x.id === id; })[0];
         if (m && sel) m.role = sel.value;
-        closeDialog(); toast('success', '已更新角色'); render(); break;
+        closeDialog(); toast('success', '已更新权限'); render(); break;
       }
       case 'remove-member-open': {
         const id = el.getAttribute('data-id');
@@ -2671,7 +2715,7 @@ const ICON_PATHS = {
         const id = el.getAttribute('data-id');
         const o = orgOf(selectedOrgId());
         o.members = o.members.filter(function (x) { return x.id !== id; });
-        closeDialog(); toast('success', '已移除成员并释放席位'); render(); break;
+        closeDialog(); toast('success', '已移除成员并释放名额'); render(); break;
       }
       case 'row-invite-menu': {
         openMenu({ type: 'row-invite', id: el.getAttribute('data-id'), x: Math.max(16, el.getBoundingClientRect().right - 208), y: el.getBoundingClientRect().bottom + 8 });
@@ -2847,16 +2891,20 @@ const ICON_PATHS = {
       if (state.page !== 'org-invite') goPage('org-invite'); else render();
       return;
     }
-    if (kind === 'create-org') {
+    if (kind === 'org-request') {
       const name = form.orgName.value.trim();
       if (!name) return;
-      const id = 'org-new-' + Date.now();
-      ORG_DATA[id] = { id: id, name: name, status: 'active', seatLimit: 5, members: [{ id: 'mnew', name: currentUser().name, username: currentUser().username, role: 'owner', status: 'active', joinedAt: '2026-12-29' }], invitations: [], apps: [] };
-      (currentUser().orgs = currentUser().orgs || []).push(id);
-      state.pageData.selectedOrg = id;
+      const u = currentUser();
+      u.orgRequests = u.orgRequests || [];
+      if (u.orgRequests.some(function (r) { return r.status === 'pending'; })) {
+        const err = document.getElementById('orgRequestError');
+        if (err) { err.hidden = false; err.textContent = '已有一条待审核的申请，请先撤销后再提交。'; }
+        return;
+      }
+      u.orgRequests.unshift({ id: 'oreq_' + Date.now(), name: name.slice(0, 80), note: (form.note.value || '').trim().slice(0, 500), status: 'pending', createdAt: '2026-12-29' });
       closeDialog();
       state.page = 'orgs';
-      toast('success', '组织已创建，你是所有者');
+      toast('success', '已提交申请，等待审核');
       render();
       return;
     }
@@ -2974,6 +3022,14 @@ const ICON_PATHS = {
     if (q.passkey === 'supported' || q.passkey === 'unsupported') state.passkey = q.passkey;
     if ('authbanner' in q && q.authbanner) state.authBanner = q.authbanner;
     if (q.org && ORG_DATA[q.org]) state.pageData.selectedOrg = q.org;
+    if (q.req === 'pending' || q.req === 'rejected') {
+      const target = USERS[state.realm] || USERS.external;
+      const defs = {
+        pending: { id: 'oreq_pending', name: '远山工作室', note: '团队 4 人协作使用 Chat', status: 'pending', createdAt: '2026-12-28' },
+        rejected: { id: 'oreq_rejected', name: '远山设计室', note: '团队 4 人协作使用 Chat', status: 'rejected', rejectReason: '名称与已有组织过于接近，请更换名称后重新申请。', createdAt: '2026-12-25', reviewedAt: '2026-12-26' }
+      };
+      target.orgRequests = [Object.assign({}, defs[q.req])];
+    }
     if (q.forgot === '3' || state.page === 'forgot-admin') { state.pageData.forgotStart = 3; state.forgotStep = 3; }
     if (q.policy && ['open', 'invite', 'closed'].indexOf(q.policy) >= 0) state.registerPolicy = q.policy;
     if (q.pk && ['default', 'empty', 'error', 'loading', 'unsupported'].indexOf(q.pk) >= 0) state.pkMode = q.pk;
@@ -2989,7 +3045,7 @@ const ICON_PATHS = {
       else if (q.dialog === 'rename-org') state.dialog = { type: 'rename-org', orgId: state.pageData.selectedOrg || 'org-ys', name: orgOf(state.pageData.selectedOrg || 'org-ys') ? orgOf(state.pageData.selectedOrg || 'org-ys').name : '远山设计' };
       else if (q.dialog === 'leave-org') state.dialog = { type: 'leave-org', orgId: state.pageData.selectedOrg || 'org-ys', name: orgOf(state.pageData.selectedOrg || 'org-ys') ? orgOf(state.pageData.selectedOrg || 'org-ys').name : '远山设计' };
       else if (q.dialog === 'remove-member') { const o = orgOf(state.pageData.selectedOrg || 'org-ys'); const m = o && o.members.filter(function (x) { return x.role !== 'owner'; })[0]; if (m) state.dialog = { type: 'remove-member', id: m.id, name: m.name, orgName: o.name }; }
-      else if (q.dialog === 'create-org') state.dialog = { type: 'create-org' };
+      else if (q.dialog === 'org-request') state.dialog = { type: 'org-request' };
       else if (q.dialog === 'search') state.dialog = { type: 'search', items: [] };
     }
   })();
