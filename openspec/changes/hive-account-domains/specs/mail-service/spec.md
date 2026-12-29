@@ -5,7 +5,7 @@
 ### Requirement: 邮箱实体与生命周期
 
 系统 SHALL 以 `mailboxes` 为工作邮箱唯一实体，地址为 `<local-part>@<domain>`，归属类型
-SHALL 收敛为 `account`（Hive 账号，含 internal human 与 AI 员工账号）：AI 员工邮箱 MUST 关联
+SHALL 收敛为 `account`（FDE2E 账号，含 internal human 与 AI 员工账号）：AI 员工邮箱 MUST 关联
 标准 AI 员工账号 id；遗留无账号的 `owner_type='agent'` 邮箱经迁移建立对应 AI 员工账号并转为
 `account`，之后 MUST NOT 再保留游离于账号之外的 agent 邮箱形态。状态 SHALL 为
 `pending | active | suspended | deleted`。同一地址在非 deleted 集合内 MUST 唯一；同一
@@ -53,9 +53,9 @@ external 客户 MUST NOT 获得工作邮箱。邮箱 MUST 有配额（`quota_byt
 系统 SHALL 提供 `GET /api/mail/me` 与 `POST /api/mail/me/password`。自助面 MUST 要求登录且
 具备 `mail.basic` 能力，并只返回/操作当前账号自己的内部工作邮箱；external 账号 MUST NOT
 获得工作邮箱。`GET` 返回地址、状态、配额/用量、别名、webmail URL 与 IMAP/SMTP 参数；
-无邮箱 SHALL 返回 404 `E_MAIL_NOT_FOUND`。密码重置 MUST 校验当前 Hive 密码、生成新随机邮箱
+无邮箱 SHALL 返回 404 `E_MAIL_NOT_FOUND`。密码重置 MUST 校验当前 FDE2E 密码、生成新随机邮箱
 app password、调用邮件引擎生效，并只在响应中一次性返回明文；邮箱密码 MUST 为每邮箱独立
-app password，MUST NOT 跟随或同步 Hive 密码；明文 MUST NOT 出现在日志、审计或后续查询中。
+app password，MUST NOT 跟随或同步 FDE2E 密码；明文 MUST NOT 出现在日志、审计或后续查询中。
 重置 SHALL 按用户限流。
 
 #### Scenario: 查看自己的邮箱
@@ -70,8 +70,8 @@ app password，MUST NOT 跟随或同步 Hive 密码；明文 MUST NOT 出现在�
 
 #### Scenario: 密码重置
 
-- **WHEN** 用户提交正确的当前 Hive 密码
-- **THEN** 返回一次性新随机邮箱 app password；旧邮箱密码立即失效；Hive 密码不变且不发生同步；
+- **WHEN** 用户提交正确的当前 FDE2E 密码
+- **THEN** 返回一次性新随机邮箱 app password；旧邮箱密码立即失效；FDE2E 密码不变且不发生同步；
   写 `mail.mailbox.password.reset` 审计（不含明文）；同一账号 5 次错误/小时（含并发在途）
   返回 429，校验串行执行避免 argon2 OOM
 
@@ -187,8 +187,8 @@ MUST 由迁移任务建立对应 AI 员工账号后转为账号型，保持地�
 ### Requirement: 邮箱凭据用途说明
 
 邮箱管理界面 SHALL 在设置/重置密码时说明凭据用途：AI 员工与账号邮箱密码均用于标准 IMAP/SMTP
-邮件客户端，MUST NOT 被描述为可登录 Hive 控制台或账号中心；账号邮箱不再有「与 Hive 密码同步/
-跟随」语义，凭据为独立 app password，重置不影响 Hive 密码。界面 SHOULD 同时展示 IMAP/SMTP
+邮件客户端，MUST NOT 被描述为可登录 FDE2E 账号中心或 Hive 管理端；账号邮箱不再有「与 FDE2E 密码同步/
+跟随」语义，凭据为独立 app password，重置不影响 FDE2E 密码。界面 SHOULD 同时展示 IMAP/SMTP
 host/port/secure 与登录名（完整邮箱地址）。
 
 管理员邮箱列表 SHALL 返回客户端连接配置（不含任何密钥），用于重置对话框直接展示。
@@ -197,16 +197,16 @@ host/port/secure 与登录名（完整邮箱地址）。
 
 - **WHEN** 管理员为 AI 员工账号的邮箱（`owner_type='account'` 关联 `actor_kind=agent` 账号）
   生成随机密码或手动设置密码
-- **THEN** 对话框展示 IMAP/SMTP 参数和「用于邮件客户端、不能登录 Hive 控制台」说明；
+- **THEN** 对话框展示 IMAP/SMTP 参数和「用于邮件客户端、不能登录 FDE2E 账号中心或 Hive 管理端」说明；
   一次性密码仍只展示一次
 
 #### Scenario: 账号邮箱不受影响
 
 - **WHEN** 管理员为 internal 人类员工账号邮箱重置密码
-- **THEN** 展示独立 app password（只一次），IMAP/SMTP 使用新密码；Hive 密码不变，
+- **THEN** 展示独立 app password（只一次），IMAP/SMTP 使用新密码；FDE2E 密码不变，
   不再有同步/跟随语义
 
 #### Scenario: 邮箱凭据不能登录控制台
 
-- **WHEN** 用户尝试用邮箱 app password 登录 Hive 管理端或账号中心
+- **WHEN** 用户尝试用邮箱 app password 登录 FDE2E 账号中心或 Hive 管理端
 - **THEN** 认证失败，不影响账号自身用户名/密码登录；界面说明与实际一致

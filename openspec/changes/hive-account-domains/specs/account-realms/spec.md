@@ -28,10 +28,10 @@
 （`/api/admin/*`）仅 internal admin 可用。hive MUST 通过 accounts 登录建立会话，MUST NOT
 接受密码直输或 external/非 admin 账号；用户端 MUST NOT 暴露管理导航或管理 API。
 
-#### Scenario: 内部账号在用户端登录
+#### Scenario: 统一登录不区分主体
 
-- **WHEN** 内部员工在 accounts.fde2e.com 登录
-- **THEN** 登录成功并可看到自己的账户与已授权应用，可进入管理端入口
+- **WHEN** internal 员工与 external 客户分别打开 accounts.fde2e.com 登录页
+- **THEN** 两者看到同一登录表单（用户名/密码 + Passkey + 同一标题「登录 FDE2E」）与同一找回入口，不出现主体类型/身份选择器或按 realm 切换的文案；登录后按 realm 与能力决定可见入口（external 不出现管理端入口）
 
 #### Scenario: 外部客户访问管理端
 
