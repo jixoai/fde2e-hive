@@ -4885,6 +4885,65 @@
         ],
         "type": "object"
       },
+      "ChatDMOnlineOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "accountId": {
+            "type": "string"
+          },
+          "online": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "accountId",
+          "online"
+        ],
+        "type": "object"
+      },
+      "ChatDMRelayInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "frame": {
+            "description": "客户端 DM 帧对象（JSON 对象，紧凑后 ≤6MB；服务端不解密不解释内层）；缺失或非对象返回 400 E_VALIDATION"
+          },
+          "toAccountId": {
+            "description": "目标账号 id（UUID，存在且 active，不得为本人）",
+            "type": "string"
+          }
+        },
+        "required": [
+          "toAccountId"
+        ],
+        "type": "object"
+      },
+      "ChatDMRelayOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "delivered": {
+            "description": "是否至少投递到一个对端活跃 SSE 连接",
+            "type": "boolean"
+          },
+          "online": {
+            "description": "对端当前是否有活跃 SSE 连接",
+            "type": "boolean"
+          },
+          "reason": {
+            "description": "delivered=false 时的原因（OFFLINE）",
+            "type": "string"
+          },
+          "relaySeq": {
+            "description": "本次投递的进程内临时 seq（不持久，不保证跨重连）",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "delivered",
+          "online"
+        ],
+        "type": "object"
+      },
       "ChatEventPublishInputBody": {
         "additionalProperties": false,
         "properties": {
@@ -5127,6 +5186,107 @@
         ],
         "type": "object"
       },
+      "ChatMessageKeyGetOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "accountId": {
+            "type": "string"
+          },
+          "algorithm": {
+            "type": "string"
+          },
+          "displayName": {
+            "type": "string"
+          },
+          "kemPublicKey": {
+            "type": "string"
+          },
+          "keyFingerprint": {
+            "type": "string"
+          },
+          "signPublicKey": {
+            "type": "string"
+          },
+          "updatedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "username": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "accountId",
+          "username",
+          "displayName",
+          "kemPublicKey",
+          "signPublicKey",
+          "keyFingerprint",
+          "algorithm",
+          "updatedAt"
+        ],
+        "type": "object"
+      },
+      "ChatMessageKeyInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "kemPublicKey": {
+            "description": "ML-KEM-768 封装公钥（1184 字节 base64url 无 padding）",
+            "type": "string"
+          },
+          "keyFingerprint": {
+            "description": "base64url(sha3-256(kemRaw||signRaw))[:16]（22 字符）",
+            "type": "string"
+          },
+          "signPublicKey": {
+            "description": "ML-DSA-65 签名公钥（1952 字节 base64url 无 padding）",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kemPublicKey",
+          "signPublicKey",
+          "keyFingerprint"
+        ],
+        "type": "object"
+      },
+      "ChatMessageKeyMutationOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "accountId": {
+            "type": "string"
+          },
+          "algorithm": {
+            "type": "string"
+          },
+          "created": {
+            "type": "boolean"
+          },
+          "kemPublicKey": {
+            "type": "string"
+          },
+          "keyFingerprint": {
+            "type": "string"
+          },
+          "signPublicKey": {
+            "type": "string"
+          },
+          "updatedAt": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "accountId",
+          "kemPublicKey",
+          "signPublicKey",
+          "keyFingerprint",
+          "algorithm",
+          "created",
+          "updatedAt"
+        ],
+        "type": "object"
+      },
       "ChatModelConfig": {
         "additionalProperties": false,
         "properties": {
@@ -5356,7 +5516,7 @@
         "additionalProperties": false,
         "properties": {
           "signature": {
-            "description": "对 canonicalString 的 ECDSA P-256 DER 签名（base64url）；缺失或不可验返回 401 E_TRADE_SIGNATURE_INVALID",
+            "description": "对 canonicalString 的 ML-DSA-65 签名（3309 字节 base64url 无 padding）；缺失或不可验返回 401 E_TRADE_SIGNATURE_INVALID",
             "type": "string"
           }
         },
@@ -5404,11 +5564,11 @@
         "additionalProperties": false,
         "properties": {
           "publicKeyEnc": {
-            "description": "P-256 未压缩点（65 字节 base64url）",
+            "description": "ML-KEM-768 封装公钥（1184 字节 base64url 无 padding）",
             "type": "string"
           },
           "publicKeySign": {
-            "description": "P-256 未压缩点（65 字节 base64url）",
+            "description": "ML-DSA-65 签名公钥（1952 字节 base64url 无 padding）",
             "type": "string"
           }
         },
@@ -5450,15 +5610,15 @@
         "additionalProperties": false,
         "properties": {
           "previousSignature": {
-            "description": "旧 sign 私钥对轮换规范串的 ECDSA P-256 DER 签名（base64url）",
+            "description": "旧 ML-DSA-65 sign 私钥对轮换规范串的签名（3309 字节 base64url 无 padding）",
             "type": "string"
           },
           "publicKeyEnc": {
-            "description": "新加密公钥（65 字节未压缩点 base64url）",
+            "description": "新 ML-KEM-768 封装公钥（1184 字节 base64url 无 padding）",
             "type": "string"
           },
           "publicKeySign": {
-            "description": "新签名公钥（65 字节未压缩点 base64url）",
+            "description": "新 ML-DSA-65 签名公钥（1952 字节 base64url 无 padding）",
             "type": "string"
           }
         },
@@ -5542,7 +5702,7 @@
         "additionalProperties": false,
         "properties": {
           "buyerInputCipher": {
-            "description": "买家输入密文信封 {v,alg,epk,iv,ct}（≤32KB）"
+            "description": "买家输入密文信封 {v:2,alg:MLKEM768-HKDF-SHA3-AES256GCM,kemCt,iv,ct}（≤64KB）"
           },
           "idempotencyKey": {
             "description": "幂等键（1..128）",
@@ -5588,7 +5748,7 @@
         "additionalProperties": false,
         "properties": {
           "deliveryCipher": {
-            "description": "发货密文信封 {v,alg,epk,iv,ct}（≤32KB）"
+            "description": "发货密文信封 {v:2,alg:MLKEM768-HKDF-SHA3-AES256GCM,kemCt,iv,ct}（≤64KB）"
           },
           "idempotencyKey": {
             "description": "幂等键（可选）",
@@ -8031,7 +8191,9 @@
               "pay_delivery_already_succeeded",
               "pay_rate_limited",
               "pay_internal",
-              "E_ORG_CREATION_REQUIRES_REVIEW"
+              "E_ORG_CREATION_REQUIRES_REVIEW",
+              "E_MESSAGE_KEY_EXISTS",
+              "E_KEY_NOT_REGISTERED"
             ],
             "type": "string"
           },
@@ -33781,6 +33943,234 @@
         "x-hive-reason": "chat.fde2e.com 登录会话的运行时模型/提示词与本人专属 Key 状态面，只能由 chat 浏览器站点会话读取；CLI 管理员使用 hive chat config"
       }
     },
+    "/api/chat/dm/online": {
+      "get": {
+        "description": "chat Bearer。按 accountId（UUID）查询目标账号当前是否有活跃 SSE 连接（/api/chat/events/stream），返回 {accountId, online}；账号不存在 404 E_NOT_FOUND；非法 400 E_VALIDATION。仅用于联系人列表在线点/发送前判断，非持久 presence。",
+        "operationId": "chat-dm-online",
+        "parameters": [
+          {
+            "description": "账号 id（UUID）",
+            "explode": false,
+            "in": "query",
+            "name": "accountId",
+            "schema": {
+              "description": "账号 id（UUID）",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatDMOnlineOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "查询账号 SSE 在线状态",
+        "tags": [
+          "chat",
+          "dm"
+        ],
+        "x-hive-audience": "browser",
+        "x-hive-destructive": false,
+        "x-hive-reason": "chat.fde2e.com 浏览器站点的临时 DM 中继（仅在线 SSE 直投、不落库）：消息加解密只在浏览器本地持有，CLI 不得代持消息私钥或长连接消费面"
+      }
+    },
+    "/api/chat/dm/relay": {
+      "post": {
+        "description": "chat Bearer。请求 {toAccountId, frame}：toAccountId 为目标账号 UUID（存在、active、不得为本人），frame 为客户端 JSON 对象（紧凑后 ≤6MB；请求体上限 8MB；服务端不解密不解释内层，仅校验 JSON 对象与大小）。服务端不写 event_log/任何表，只向目标账号当前活跃 SSE 连接（/api/chat/events/stream）投递 `event: dm-relay` 帧：id=\u003c进程内 relaySeq\u003e，data={seq,topic:\"dm\",subid:\"\",from:\"dm:\u003csenderAccountId\u003e\",data:{type:\"dm.relay\",fromAccountId:\u003csender\u003e,toAccountId:\u003ctarget\u003e,frame:\u003c客户端帧\u003e},createdAt}；客户端必须按 SSE event 名 `dm-relay` 分发且不得把该 id/seq 写入 lastEventId/lastSeq（进程内临时值，不持久、不跨重连）。返回 {delivered:true,online:true,relaySeq}；对方无活跃 SSE 连接时返回 200 {delivered:false,online:false,reason:\"OFFLINE\"}，连接缓冲已满/瞬间断开时 {delivered:false,online:true,reason:\"DROPPED\"}（均不排队、不存储）。toAccountId 不存在/非 active/非法或 frame 非 JSON 对象/超限 400 E_VALIDATION；每账号限流 600 帧/分（burst 60）超限 429 E_RATE_LIMITED + Retry-After。",
+        "operationId": "chat-dm-relay",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChatDMRelayInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatDMRelayOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "临时 DM 中继（不落库、仅在线直投）",
+        "tags": [
+          "chat",
+          "dm"
+        ],
+        "x-hive-audience": "browser",
+        "x-hive-destructive": false,
+        "x-hive-reason": "chat.fde2e.com 浏览器站点的临时 DM 中继（仅在线 SSE 直投、不落库）：消息加解密只在浏览器本地持有，CLI 不得代持消息私钥或长连接消费面"
+      }
+    },
     "/api/chat/events/publish": {
       "post": {
         "description": "请求 {topic, data}；topic 必须 session: 前缀（否则 403 E_TOPIC_FORBIDDEN）；data 任意 JSON ≤32KB；事件仅本人命名空间可订阅/收到；返回 {event:{seq,topic,data,createdAt}}。",
@@ -34414,6 +34804,335 @@
         "x-hive-reason": "chat.fde2e.com 浏览器站点的登录令牌与本人专属 Key 下发面，只能由浏览器站点会话使用；CLI 登录走 hive auth login"
       }
     },
+    "/api/chat/message-keys": {
+      "post": {
+        "description": "上传本人抗量子消息公钥：kemPublicKey = ML-KEM-768 封装公钥（1184B base64url 无 padding），signPublicKey = ML-DSA-65 公钥（1952B base64url 无 padding），keyFingerprint = base64url(sha3-256(kemRaw||signRaw))[:16]（必须等于服务端计算）。algorithm 固定 MLKEM768-MLDSA65-SHA3-AES256GCM。首次 201 created=true；已存在且两公钥相同 200 created=false（幂等）；不同 409 E_MESSAGE_KEY_EXISTS（轮换请用 PUT）。非法公钥/指纹不匹配 400 E_VALIDATION。",
+        "operationId": "chat-message-keys-register",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChatMessageKeyInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatMessageKeyMutationOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "注册消息公钥",
+        "tags": [
+          "chat",
+          "message-keys"
+        ],
+        "x-hive-audience": "browser",
+        "x-hive-destructive": false,
+        "x-hive-reason": "chat.fde2e.com 浏览器站点的抗量子消息公钥目录：公私钥只在浏览器本地派生并持有，CLI 不得代持或代为轮换消息公钥"
+      },
+      "put": {
+        "description": "用已登录 chat 会话直接覆盖本人消息公钥（无旧钥签名要求：消息公钥仅用于加密与验签的公钥目录，身份由 chat Bearer 会话保证；登录者即本人）。body 同 POST；首次调用也创建（created=true, 201），已存在则更新（created=false, 200）。非法公钥/指纹不匹配 400 E_VALIDATION。",
+        "operationId": "chat-message-keys-rotate",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChatMessageKeyInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatMessageKeyMutationOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "覆盖/轮换消息公钥",
+        "tags": [
+          "chat",
+          "message-keys"
+        ],
+        "x-hive-audience": "browser",
+        "x-hive-destructive": false,
+        "x-hive-reason": "chat.fde2e.com 浏览器站点的抗量子消息公钥目录：公私钥只在浏览器本地派生并持有，CLI 不得代持或代为轮换消息公钥"
+      }
+    },
+    "/api/chat/message-keys/{accountId}": {
+      "get": {
+        "description": "按 accountId 读取对端消息公钥目录项：{accountId, username, displayName, kemPublicKey, signPublicKey, keyFingerprint, algorithm, updatedAt}。账号未注册消息公钥或账号不存在 404 E_KEY_NOT_REGISTERED；accountId 非 UUID 400 E_VALIDATION。",
+        "operationId": "chat-message-keys-get",
+        "parameters": [
+          {
+            "description": "账号 id（UUID）",
+            "in": "path",
+            "name": "accountId",
+            "required": true,
+            "schema": {
+              "description": "账号 id（UUID）",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatMessageKeyGetOutputBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "查询账号消息公钥",
+        "tags": [
+          "chat",
+          "message-keys"
+        ],
+        "x-hive-audience": "browser",
+        "x-hive-destructive": false,
+        "x-hive-reason": "chat.fde2e.com 浏览器站点的抗量子消息公钥目录：公私钥只在浏览器本地派生并持有，CLI 不得代持或代为轮换消息公钥"
+      }
+    },
     "/api/chat/trade/intents": {
       "get": {
         "description": "返回 from 或 to 为当前账号的意图（按 createdAt desc，游标分页），不含 confirmNonce 与签名；可按 status 过滤。",
@@ -34782,7 +35501,7 @@
     },
     "/api/chat/trade/intents/{id}/confirm": {
       "post": {
-        "description": "仅发起方可确认 pending 未过期意图；用发起方 publicKeySign 验证 ECDSA P-256 DER 签名（base64url）。成功后原子更新双方积分、写两条 points_ledger、同步 Magpie limit/off-key、写审计并在提交后发布事件；payment 同事务置订单 paid。重复确认 409 不重复扣款。",
+        "description": "仅发起方可确认 pending 未过期意图；用发起方 publicKeySign（ML-DSA-65）验证对 canonicalString（fde2e-trade-confirm-v2 规范串）的签名（3309 字节 base64url 无 padding）。成功后原子更新双方积分、写两条 points_ledger、同步 Magpie limit/off-key、写审计并在提交后发布事件；payment 同事务置订单 paid。重复确认 409 不重复扣款。",
         "operationId": "chat-trade-intent-confirm",
         "parameters": [
           {
@@ -34927,7 +35646,7 @@
     },
     "/api/chat/trade/key": {
       "post": {
-        "description": "提交 P-256 未压缩点 publicKeyEnc/publicKeySign（base64url）。首次 201 created=true；已存在且两公钥相同 200 created=false（幂等）；不同 409 E_TRADE_KEY_EXISTS；非法点 400 E_VALIDATION。",
+        "description": "提交抗量子公钥对：publicKeyEnc = ML-KEM-768 封装公钥（1184B base64url 无 padding），publicKeySign = ML-DSA-65 公钥（1952B base64url 无 padding）。首次 201 created=true；已存在且两公钥相同 200 created=false（幂等）；不同 409 E_TRADE_KEY_EXISTS；非法公钥 400 E_VALIDATION。keyFingerprint = base64url(sha3-256(kemRaw||signRaw))[:16]。",
         "operationId": "chat-trade-key-register",
         "requestBody": {
           "content": {
@@ -35038,7 +35757,7 @@
         "x-hive-reason": "chat.fde2e.com 浏览器站点的积分交易/加密交付面：交易密码派生私钥与签名只在浏览器本地持有，CLI 不得代持交易密码或代签确认"
       },
       "put": {
-        "description": "提交新公钥对及 previousSignature（对 fde2e-trade-rotate-v1 规范串用旧 sign 私钥签名）。无既有公钥 409 E_TRADE_KEY_NOT_SET；验签失败 401 E_TRADE_SIGNATURE_INVALID。",
+        "description": "提交新抗量子公钥对及 previousSignature（对 fde2e-trade-rotate-v2 规范串用旧 ML-DSA-65 sign 私钥签名，签名 3309 字节 base64url 无 padding）。无既有公钥 409 E_TRADE_KEY_NOT_SET；验签失败 401 E_TRADE_SIGNATURE_INVALID。",
         "operationId": "chat-trade-key-rotate",
         "requestBody": {
           "content": {

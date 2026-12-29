@@ -250,6 +250,10 @@ type api struct {
 	// payEvents is the shared LISTEN hub for /api/pay/events/stream (one DB
 	// connection per API process, fanned out to all browser streams).
 	payEvents *payEventHub
+
+	// dmRelayLimiter bounds transient DM relay publishes per sender account
+	// (per-minute, burst). nil in directly constructed test api values.
+	dmRelayLimiter *oidcRateLimiter
 }
 
 // New builds the HTTP server. A nil pool is only acceptable for OpenAPI
@@ -333,6 +337,7 @@ func newHandler(cfg Config, pool *pgxpool.Pool, logger *slog.Logger) (http.Handl
 	a.tokenAPIHub = newTokenAPIHub()
 	a.tradeEvents = newTradeEventHub()
 	a.payEvents = newPayEventHub()
+	a.dmRelayLimiter = newOIDCRateLimiter(600, 60)
 	a.tokenAPIUsageLimiter = newOIDCRateLimiter(120, 20)
 	a.tokenAPIMagpieClients = map[string]*magpie.Client{}
 	a.tokenAPIWSLimiter = newOIDCRateLimiter(600, 60)

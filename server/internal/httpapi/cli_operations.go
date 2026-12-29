@@ -76,6 +76,13 @@ const (
 	reasonAppCatalogConsole = "应用目录的 beta 名单与应用授权是控制台应用目录页维护面，CLI 仅提供应用列表/show/set-status 与 beta 单主体维护，不暴露名单与授权全量面"
 	reasonMyAppsBrowser     = "用户端我的应用页数据面按应用状态×realm 动态裁剪，CLI 走各自产品应用命令（dive/chat/token-api）"
 	reasonOrgGrantSet       = "PUT 整套替换组织能力是控制台企业管理页的批量治理动作，CLI 提供 grants grant/revoke/apply-template 等价命令"
+	// Message public keys are derived client-side from the account's E2EE
+	// password and registered from the chat browser session; a machine
+	// credential must not stand in for the browser-held key material.
+	reasonChatMessageKeysBrowser = "chat.fde2e.com 浏览器站点的抗量子消息公钥目录：公私钥只在浏览器本地派生并持有，CLI 不得代持或代为轮换消息公钥"
+	// DM relay is a transient browser-to-browser SSE channel (in-memory only,
+	// no persistence); the CLI has no long-lived consumer to receive frames.
+	reasonChatDMBrowser = "chat.fde2e.com 浏览器站点的临时 DM 中继（仅在线 SSE 直投、不落库）：消息加解密只在浏览器本地持有，CLI 不得代持消息私钥或长连接消费面"
 )
 
 func browser(reason string) cliOperation {
@@ -179,6 +186,12 @@ var cliOperations = map[string]cliOperation{
 	"chat-events-subscription-delete": browser(reasonChatEventsBrowser),
 	"chat-events-publish":             browser(reasonChatEventsBrowser),
 	"chat-events-stream":              browser(reasonChatEventsBrowser),
+	// 消息公钥目录与临时 DM 中继（浏览器站点面；CLI 不代持消息私钥/长连接）
+	"chat-message-keys-register": browser(reasonChatMessageKeysBrowser),
+	"chat-message-keys-rotate":   browser(reasonChatMessageKeysBrowser),
+	"chat-message-keys-get":      browser(reasonChatMessageKeysBrowser),
+	"chat-dm-relay":              browser(reasonChatDMBrowser),
+	"chat-dm-online":             browser(reasonChatDMBrowser),
 
 	// Hive Magpie 服务管理（实例 / 分组 / 绑定 / 余额分发）
 	"apps-magpie-services-list":   {Name: "hive magpie services list", Audience: cliAudienceAdmin},
