@@ -49,7 +49,7 @@ Hive 目前只有一套账号模型，直接把「企业内部员工」与「外
 - `oidc-provider`: issuer 改为 accounts 域、client realm_scope 与会话边界；`chat-web` 客户端随 accounts issuer 迁移。
 - `oidc-admin-ui`: 管理端 OIDC 应用页展示/编辑 `realm_scope`，账户中心「已授权应用」归属 accounts 用户端。
 - `hive-env`: 管理员凭据同步满足 realm/actor_kind/role 约束，`pnpm hive:login` 登录 URL 指向 accounts 域。
-- `email-identity`: 取消邮箱密码跟随 Hive 密码，改为独立 app password；外部账号不绑定邮箱身份，找回走管理员重置；统一登录删除 loginType/kind 分支。
+- `email-identity`: 取消邮箱密码跟随 Hive 密码，改为独立 app password；统一登录删除 loginType/kind 分支；外部账号无邮箱身份，外部找回走管理员重置。
 - `mail-service`: 工作邮箱仅内部员工与 AI 员工账号；reconciler 不再为外部客户建邮箱；AI 员工邮箱改为账号型。
 - `chat-app`: Chat 接入外部客户，移除硬编码的 hive 改密路径提示，改为 accounts 域统一登录/改密。
 - `token-api`: 企业成员映射到组织成员，guest 授权码与应用授权的关系。
@@ -57,7 +57,6 @@ Hive 目前只有一套账号模型，直接把「企业内部员工」与「外
 - `auth-worker`: 账号快照字段适配 realm/actor_kind 与组织继承能力。
 - `contact-hub`: 子账号继承措辞改为组织继承，权限评估适配新模型。
 - `webauthn`: Passkey 登录/凭据管理/登录页宿主改 accounts 域，RP 由 accounts issuer 派生，会话经 SSO 回跳 hive。
-- `email-identity`: 登录端点删除 loginType/kind 分支，external 无邮箱身份，外部找回走管理员重置。
 - `password-reset`: 邮箱验证码找回限定 accounts 域；external 引导管理员重置。
 - `audit-log`: realm/主体/模板/应用发布状态与客户/组织管理变更的审计事件。
 
