@@ -5,8 +5,12 @@
 // 避免「表格与卡片双 DOM」的重复语义与重复焦点。
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { Route, Routes } from "react-router";
 
 import { AdminAccountsPage } from "@/routes/admin/accounts-page";
+import { AdminOrgsPage } from "@/routes/admin/orgs-page";
+import { AdminOrgDetailPage } from "@/routes/admin/org-detail-page";
+import { AdminOrgCreationRequestsPage } from "@/routes/admin/org-creation-requests-page";
 import { AdminInviteRegistrationsPage } from "@/routes/admin/invite-registrations-page";
 import { AccountPage } from "@/routes/account-page";
 import { TokensPage } from "@/routes/tokens-page";
@@ -117,7 +121,7 @@ describe("390 断点卡片化", () => {
     expect(screen.getByText("已禁用")).toBeInTheDocument();
     expect(screen.getByText("开放注册")).toBeInTheDocument();
 
-    const trigger = screen.getByRole("button", { name: "账户 alice 的更多操作" });
+    const trigger = screen.getByRole("button", { name: "员工 alice 的更多操作" });
     fireEvent.pointerDown(trigger, { button: 0, ctrlKey: false });
     fireEvent.click(trigger);
     expect(await screen.findByRole("menuitem", { name: "查看详情" })).toBeInTheDocument();
@@ -132,7 +136,7 @@ describe("390 断点卡片化", () => {
     renderPage(<AdminAccountsPage />, { route: "/users", isAdmin: true });
 
     const table = await screen.findByRole("table");
-    expect(within(table).getByText("全站账户列表")).toBeInTheDocument();
+    expect(within(table).getByText("全站员工列表")).toBeInTheDocument();
     for (const header of within(table).getAllByRole("columnheader")) {
       expect(header).toHaveAttribute("scope", "col");
     }
@@ -171,35 +175,152 @@ describe("390 断点卡片化", () => {
     expect(screen.getByRole("button", { name: "令牌 CI 部署 的更多操作" })).toBeInTheDocument();
   });
 
-  it("我的账户：能力清单人话化、有效期/未知能力可读，列表项带 listitem 语义", async () => {
+  it("账号信息：显示名字与用户名，不展示 realm/角色/能力等内部术语", async () => {
     mobile.value = true;
     mountApi((url) => {
       if (url.startsWith("/api/auth/me")) {
         return json({
-          ...makeMe({ role: "admin" }),
-          capabilities: [
-            { capability: "chat.basic", source: "manual", expiresAt: null },
-            { capability: "files.read", source: "invite", expiresAt: "2099-01-01T00:00:00.000Z" },
-            { capability: "ops.custom", source: "manual", expiresAt: null },
-            { capability: "ops.legacy", source: "manual", expiresAt: "2020-01-01T00:00:00.000Z" },
-          ],
+          ...makeMe({ role: "admin", realm: "internal", actorKind: "human" }),
+          capabilities: [{ capability: "chat.basic", source: "manual", expiresAt: null }],
         });
       }
-      if (url.startsWith("/api/audit")) return json({ total: 0, items: [] });
       throw new Error(`unexpected request: ${url}`);
     });
     renderPage(<AccountPage />, { route: "/account" });
 
-    expect(await screen.findByText("基础对话")).toBeInTheDocument();
-    expect(screen.getByText("读取文件")).toBeInTheDocument();
-    expect(screen.getByText(/有效期至 2099-01-01/)).toBeInTheDocument();
-    expect(screen.getByText(/已过期（2020-01-01/)).toBeInTheDocument();
-    /* 未知能力不伪装：原文 +「未知能力」标注。 */
-    expect(screen.getByText("ops.custom")).toBeInTheDocument();
-    expect(screen.getByText("ops.legacy")).toBeInTheDocument();
-    expect(screen.getAllByText("未知能力")).toHaveLength(2);
+    expect(await screen.findByText("账号信息")).toBeInTheDocument();
+    expect(screen.getByText("Alice")).toBeInTheDocument();
+    expect(screen.getByText("alice")).toBeInTheDocument();
+    expect(screen.queryByText(/管理员|普通用户|人类员工|AI 员工|外部|内部/)).toBeNull();
+    expect(screen.queryByText("基础对话")).toBeNull();
+  });
+});
 
-    const list = screen.getByRole("list");
-    expect(within(list).getAllByRole("listitem")).toHaveLength(4);
+describe("管理端 390 触控热区与卡片化（C P1-7）", () => {
+  it("组织审核：<768 卡片化且页签/行内按钮带触控热区类", async () => {
+    mobile.value = true;
+    mountApi((url) => {
+      if (url.startsWith("/api/auth/me")) return json(makeMe({ role: "admin" }));
+      if (url.startsWith("/api/admin/org-creation-requests?")) {
+        return json({
+          total: 1,
+          page: 1,
+          pageSize: 20,
+          items: [
+            {
+              id: "oreq-1",
+              name: "远山设计",
+              note: "团队协作",
+              status: "pending",
+              rejectReason: null,
+              orgId: null,
+              createdAt: "2026-12-29T09:00:00.000Z",
+              reviewedAt: null,
+              requesterName: "林晓",
+              requesterUsername: "linxiao",
+              requesterEmail: null,
+            },
+          ],
+        });
+      }
+      throw new Error(`unexpected request: ${url}`);
+    });
+    renderPage(<AdminOrgCreationRequestsPage />, { route: "/org-requests", isAdmin: true });
+
+    expect(await screen.findByText("远山设计")).toBeInTheDocument();
+    expect(screen.queryByRole("table")).toBeNull();
+    for (const tab of screen.getAllByRole("tab")) {
+      expect(tab.className).toContain("max-md:h-11");
+      expect(tab.className).toContain("pointer-coarse:h-11");
+    }
+    const approve = screen.getByRole("button", { name: /批准/ });
+    expect(approve.className).toContain("max-md:h-11");
+    expect(approve.className).toContain("pointer-coarse:h-11");
+  });
+
+  it("组织列表：行「管理组织」链接与页头按钮带触控热区类", async () => {
+    mobile.value = true;
+    mountApi((url) => {
+      if (url.startsWith("/api/auth/me")) return json(makeMe({ role: "admin" }));
+      if (url.startsWith("/api/admin/orgs?")) {
+        return json({
+          total: 1,
+          page: 1,
+          pageSize: 50,
+          items: [
+            {
+              id: "o1",
+              name: "远山设计",
+              slug: "yuanshan",
+              status: "active",
+              ownerAccountId: "o-owner",
+              ownerUsername: "linxiao",
+              ownerDisplayName: "林晓",
+              seatLimit: 5,
+              seatsUsed: 3,
+            },
+          ],
+        });
+      }
+      if (url.startsWith("/api/admin/org-creation-requests?")) {
+        return json({ total: 0, page: 1, pageSize: 100, items: [] });
+      }
+      if (url.startsWith("/api/admin/customers?")) {
+        return json({ total: 0, page: 1, pageSize: 100, items: [] });
+      }
+      throw new Error(`unexpected request: ${url}`);
+    });
+    renderPage(<AdminOrgsPage />, { route: "/orgs", isAdmin: true });
+
+    expect(await screen.findByText("远山设计")).toBeInTheDocument();
+    const manage = screen.getByText("管理组织").closest("a");
+    expect(manage?.className).toContain("max-md:h-11");
+    expect(manage?.className).toContain("pointer-coarse:h-11");
+    const createButton = screen.getByRole("button", { name: /创建组织/ });
+    expect(createButton.className).toContain("max-md:h-11");
+    expect(createButton.className).toContain("pointer-coarse:h-11");
+  });
+
+  it("组织详情：<768 成员改为卡片列表（无表格），页签带触控热区类", async () => {
+    mobile.value = true;
+    mountApi((url) => {
+      if (url.startsWith("/api/auth/me")) return json(makeMe({ role: "admin" }));
+      if (url === "/api/admin/orgs/org-ys") {
+        return json({
+          org: {
+            id: "org-ys",
+            name: "远山设计",
+            slug: "yuanshan",
+            status: "active",
+            ownerAccountId: "u-owner",
+            ownerUsername: "linxiao",
+            ownerDisplayName: "林晓",
+            seatLimit: 5,
+            seatsUsed: 1,
+          },
+          members: [
+            { accountId: "u-owner", username: "linxiao", displayName: "林晓", role: "owner", status: "active", joinedAt: "2026-12-01T00:00:00.000Z" },
+          ],
+          invitations: [],
+          grants: [],
+          authorizations: [],
+        });
+      }
+      if (url.startsWith("/api/admin/permission-templates")) return json({ items: [] });
+      throw new Error(`unexpected request: ${url}`);
+    });
+    renderPage(
+      <Routes>
+        <Route path="/orgs/:id" element={<AdminOrgDetailPage />} />
+      </Routes>,
+      { route: "/orgs/org-ys", isAdmin: true },
+    );
+
+    expect(await screen.findByRole("heading", { name: "远山设计" })).toBeInTheDocument();
+    expect(screen.queryByRole("table")).toBeNull();
+    for (const tab of screen.getAllByRole("tab")) {
+      expect(tab.className).toContain("max-md:h-11");
+      expect(tab.className).toContain("pointer-coarse:h-11");
+    }
   });
 });

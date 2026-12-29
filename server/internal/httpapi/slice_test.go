@@ -444,9 +444,32 @@ func TestMeCapabilitiesEffectiveSet(t *testing.T) {
 	suffix := randomSuffix(t)
 	password := "capability password 123"
 
-	parentID := seedAccount(t, pool, accountSeed{Username: "p" + suffix, Password: password})
+	parentID := seedAccount(t, pool, accountSeed{Username: "p" + suffix, Password: password, Realm: "external"})
 	subID := seedAccount(t, pool, accountSeed{
-		Username: "s" + suffix, Password: password, Kind: "sub", ParentID: parentID,
+		Username: "s" + suffix, Password: password, Realm: "external",
+	})
+	var orgID string
+	orgTx, txErr := pool.Begin(context.Background())
+	if txErr != nil {
+		t.Fatalf("begin org tx: %v", txErr)
+	}
+	if err := orgTx.QueryRow(context.Background(),
+		`INSERT INTO orgs (name, owner_account_id) VALUES ($1, $2::uuid) RETURNING id::text`,
+		"Org "+suffix, parentID).Scan(&orgID); err != nil {
+		_ = orgTx.Rollback(context.Background())
+		t.Fatalf("insert org: %v", err)
+	}
+	if _, err := orgTx.Exec(context.Background(),
+		`INSERT INTO org_members (org_id, account_id, role) VALUES ($1::uuid, $2::uuid, 'owner'), ($1::uuid, $3::uuid, 'member')`,
+		orgID, parentID, subID); err != nil {
+		_ = orgTx.Rollback(context.Background())
+		t.Fatalf("insert org members: %v", err)
+	}
+	if err := orgTx.Commit(context.Background()); err != nil {
+		t.Fatalf("commit org: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `DELETE FROM orgs WHERE id = $1::text::uuid`, orgID)
 	})
 
 	base := "test.a" + suffix
@@ -458,29 +481,37 @@ func TestMeCapabilitiesEffectiveSet(t *testing.T) {
 		seedCapabilityDefinition(t, pool, slug, "能力 "+slug, "test")
 	}
 
-	// Parent holds chat/files/keep permanently.
+	// Organization holds chat/files/keep permanently.
 	for _, slug := range []string{chat, files, keep} {
-		grantCapability(t, pool, parentID, slug, nil)
+		if _, err := pool.Exec(context.Background(),
+			`INSERT INTO org_capability_grants (org_id, capability_slug, source) VALUES ($1::uuid, $2, 'manual')`,
+			orgID, slug); err != nil {
+			t.Fatalf("grant org capability %s: %v", slug, err)
+		}
 	}
-	// Child: files expired (parent must keep working), keep valid (shadows the
-	// parent row), own extra grant.
+	// Member: files expired (org must keep working), keep valid (shadows the
+	// org row), own extra grant.
 	past := time.Now().Add(-time.Hour)
 	future := time.Now().Add(24 * time.Hour)
 	grantCapability(t, pool, subID, files, &past)
 	grantCapability(t, pool, subID, keep, &future)
 	grantCapability(t, pool, subID, own, nil)
 
-	// Parent's own set is exactly its three grants.
-	loginOK(t, env, "p"+suffix, password)
+	// Owner's own set is empty (org grants are inherited, not owned).
+	if res := env.loginAs(t, "p"+suffix, password, "user"); res.status != http.StatusOK {
+		t.Fatalf("owner login status = %d, body %s", res.status, res.body)
+	}
 	parentMe := env.do(t, http.MethodGet, "/api/auth/me", "", nil)
 	if parentMe.status != http.StatusOK {
 		t.Fatalf("parent me status = %d, body %s", parentMe.status, parentMe.body)
 	}
 	if got := capabilitySlugs(t, parentMe.body); len(got) != 3 {
-		t.Errorf("parent capabilities = %v, want 3", got)
+		t.Errorf("owner effective capabilities = %v, want 3 inherited org grants", got)
 	}
 
-	loginOK(t, env, "s"+suffix, password)
+	if res := env.loginAs(t, "s"+suffix, password, "user"); res.status != http.StatusOK {
+		t.Fatalf("member login status = %d, body %s", res.status, res.body)
+	}
 	me := env.do(t, http.MethodGet, "/api/auth/me", "", nil)
 	if me.status != http.StatusOK {
 		t.Fatalf("sub me status = %d, body %s", me.status, me.body)

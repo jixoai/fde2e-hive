@@ -1,21 +1,25 @@
-// FDE2E Hive web —— 导航与路由元信息单源（spec console-ux「统一全局壳层」/ design §2.2）
+// FDE2E Hive web —— 导航与路由元信息单源（spec console-ux / design §3）
 //
-// 侧栏分组、路由 canonical 表与面包屑标题都从这里取——**禁**在壳层与页面里各写一份
-// 导航（那正是「双壳双入口」的 IA 病灶）。
+// 两套入口各自的导航：
+//   - hive（内部管理端）：员工管理 / 客户管理 / 企业管理 / 应用 / 权限模板 / 系统；
+//   - accounts（统一登录中心与用户端）：我的账号 / 我的组织 / 应用中心。
+// 分组与 canonical 路径只在此声明，壳层/命令面板/面包屑同源。
 //
 // 图标＝lucide 单色族（家族锁定）。
 import {
+  BadgeCheckIcon,
   BugIcon,
+  Building2Icon,
+  CircleUserRoundIcon,
   CoinsIcon,
   DatabaseIcon,
-  CircleUserRoundIcon,
   FingerprintIcon,
   GlobeIcon,
   InboxIcon,
   KeyRoundIcon,
   KeySquareIcon,
-  LayoutDashboardIcon,
-  Link2Icon,
+  LayersIcon,
+  LayoutGridIcon,
   MailIcon,
   MessageSquareIcon,
   NetworkIcon,
@@ -23,26 +27,27 @@ import {
   RadioTowerIcon,
   ScrollTextIcon,
   Settings2Icon,
+  ShieldCheckIcon,
   SlidersHorizontalIcon,
-  SparklesIcon,
   TicketIcon,
+  UserRoundIcon,
   UsersIcon,
   WaypointsIcon,
   type LucideIcon,
 } from "lucide-react";
 
+import type { Entry } from "@/lib/entry";
+
 export type NavItem = {
   /** 侧栏与命令面板显示名 */
   title: string;
-  /** canonical 路径（旧 `/admin/*` 一律 308 收敛到这里） */
+  /** canonical 路径（旧路径一律 308/重定向收敛到这里） */
   url: string;
   /** 命令面板附加搜索词（中文别名 / 英文产品名）；与 title 同源参与检索。 */
   keywords?: string;
   icon: LucideIcon;
   /** 仅 admin 可见 */
   admin?: boolean;
-  /** 仅非子账号可见（子账号不可再嵌套） */
-  hideForSub?: boolean;
   /** 路径完全匹配才算激活（`/` 必须） */
   end?: boolean;
   /**
@@ -50,6 +55,8 @@ export type NavItem = {
    * 判定函数未提供时**保守隐藏**——导航不承诺页面可达（页面侧另有 `CapabilityGate` 兜底）。
    */
   capability?: string;
+  /** 用户端：仅组织成员可见（无组织归属时隐藏）。 */
+  requiresOrgMembership?: boolean;
 };
 
 export type NavGroup = {
@@ -62,22 +69,68 @@ export type NavGroup = {
   items: NavItem[];
 };
 
-// 分组＝「我用什么 / 我管什么」：总览 → 接入（对外暴露）→ 应用（内部工具）→ 业务（可委派
-// 的业务模块）→ 账户（我是谁）→ 管理（对整个 Hive 的治理）。API 令牌能控制全部能力、
-// 审计是全局事实，二者属管理面，不随“我的账户”落在账户组。`应用`/`业务` 组条目按能力
-// 可见（admin 直通；其余须 can(capability)）——业务组不放 `admin: true`，否则非 admin
-// 即使被授予 contact:read 也看不到入口。
-export const NAV_GROUPS: NavGroup[] = [
+// —— 管理端（hive.fde2e.com）分组：员工管理 / 客户管理 / 企业管理 / 应用 / 权限模板 / 系统 ——
+// 全部管理导航 admin-only（非 admin 在 hive 域由守卫拦回 accounts；accounts 域不渲染管理导航）。
+export const HIVE_NAV_GROUPS: NavGroup[] = [
   {
-    label: "总览",
-    hideLabel: true,
-    items: [{ title: "总览", url: "/", icon: LayoutDashboardIcon, end: true }],
+    label: "员工管理",
+    admin: true,
+    items: [
+      {
+        title: "员工列表",
+        url: "/users",
+        icon: UsersIcon,
+        keywords: "员工 账户 accounts employees",
+      },
+      {
+        title: "能力分配",
+        url: "/capabilities",
+        icon: ShieldCheckIcon,
+        keywords: "能力 Capabilities",
+      },
+      {
+        title: "邮箱管理",
+        url: "/mailboxes",
+        icon: MailIcon,
+        keywords: "邮箱 Mailboxes",
+      },
+      {
+        title: "邀请注册",
+        url: "/invite-registrations",
+        icon: TicketIcon,
+        keywords: "Invite registration",
+      },
+    ],
   },
   {
-    label: "接入",
+    label: "客户管理",
+    admin: true,
+    items: [{ title: "客户列表", url: "/customers", icon: UserRoundIcon, keywords: "客户 customers 外部" }],
+  },
+  {
+    label: "企业管理",
+    admin: true,
     items: [
-      { title: "隧道", url: "/tunnels", icon: GlobeIcon, capability: "tunnels:read" },
-      { title: "WebRTC", url: "/webrtc", icon: RadioTowerIcon, capability: "webrtc:read" },
+      { title: "组织列表", url: "/orgs", icon: Building2Icon, keywords: "组织 orgs 企业 席位" },
+      {
+        title: "创建申请审核",
+        url: "/org-requests",
+        icon: InboxIcon,
+        keywords: "组织 申请 审核 org-requests",
+      },
+    ],
+  },
+  {
+    label: "应用",
+    admin: true,
+    items: [
+      {
+        title: "应用目录",
+        url: "/apps",
+        icon: LayoutGridIcon,
+        end: true,
+        keywords: "应用 目录 apps catalog 发布状态",
+      },
       {
         title: "域名管理",
         url: "/domains",
@@ -85,23 +138,15 @@ export const NAV_GROUPS: NavGroup[] = [
         keywords: "域名 DNS 解析 domain alidns",
         capability: "domains:read",
       },
-    ],
-  },
-  {
-    label: "应用",
-    items: [
       {
-        title: "错误监控",
-        url: "/apps/bugsink",
-        icon: BugIcon,
-        capability: "bugtracker:read",
+        title: "联系线索",
+        url: "/contact",
+        icon: InboxIcon,
+        keywords: "contact leads 联系 线索 表单 订阅",
+        capability: "contact:read",
       },
-      {
-        title: "技能库",
-        url: "/apps/skills",
-        icon: PackageIcon,
-        capability: "skills:read",
-      },
+      { title: "错误监控", url: "/apps/bugsink", icon: BugIcon, capability: "bugtracker:read" },
+      { title: "技能库", url: "/apps/skills", icon: PackageIcon, capability: "skills:read" },
       {
         title: "Dive 远程配置",
         url: "/apps/dive",
@@ -141,7 +186,6 @@ export const NAV_GROUPS: NavGroup[] = [
         title: "Chat 应用",
         url: "/apps/chat",
         icon: MessageSquareIcon,
-        admin: true,
         keywords: "Chat chat.fde2e.com DeepSeek API Key 聊天 对话 小程序",
       },
       {
@@ -161,58 +205,80 @@ export const NAV_GROUPS: NavGroup[] = [
     ],
   },
   {
-    label: "业务",
-    items: [
-      {
-        title: "联系线索",
-        url: "/contact",
-        icon: InboxIcon,
-        keywords: "contact leads 联系 线索 表单 订阅",
-        capability: "contact:read",
-      },
-    ],
+    label: "权限模板",
+    admin: true,
+    items: [{ title: "权限模板", url: "/permission-templates", icon: BadgeCheckIcon, keywords: "模板 能力包 templates" }],
   },
   {
-    label: "账户",
-    items: [
-      { title: "我的账户", url: "/account", icon: CircleUserRoundIcon, end: true },
-      { title: "已授权应用", url: "/account/authorized-apps", icon: Link2Icon },
-      { title: "邮件", url: "/mail", icon: MailIcon, capability: "mail.basic" },
-      { title: "子账号", url: "/subaccounts", icon: UsersIcon, hideForSub: true },
-    ],
-  },
-  {
-    label: "管理",
+    label: "系统",
     admin: true,
     items: [
-      { title: "账户管理", url: "/users", icon: UsersIcon },
-      { title: "邮箱管理", url: "/mailboxes", icon: MailIcon },
-      { title: "能力分配", url: "/capabilities", icon: SparklesIcon },
       {
         title: "OIDC 应用",
         url: "/oauth-clients",
         icon: FingerprintIcon,
         keywords: "OIDC SSO 第三方登录 应用",
       },
-      {
-        title: "邀请注册",
-        url: "/invite-registrations",
-        icon: TicketIcon,
-        keywords: "Invite registration",
-      },
-      { title: "API 令牌", url: "/tokens", icon: KeyRoundIcon },
-      { title: "审计日志", url: "/audit", icon: ScrollTextIcon },
-      { title: "注册策略", url: "/settings", icon: Settings2Icon },
+      { title: "API 令牌", url: "/tokens", icon: KeyRoundIcon, keywords: "tokens 令牌" },
+      { title: "审计日志", url: "/audit", icon: ScrollTextIcon, keywords: "audit 审计" },
+      { title: "注册策略", url: "/settings", icon: Settings2Icon, keywords: "settings 注册 策略" },
     ],
   },
 ];
 
+// —— 用户端（accounts.fde2e.com）：消费级扁平一级导航（不做分组） ——
+// 首页 / 我的应用 / 账号信息 / 登录与安全 / 关联的应用 / 我的组织（仅组织成员或有申请时可见）。
+export const ACCOUNTS_NAV_GROUPS: NavGroup[] = [
+  {
+    label: "导航",
+    hideLabel: true,
+    items: [
+      { title: "首页", url: "/", icon: CircleUserRoundIcon, end: true },
+      { title: "我的应用", url: "/apps", icon: LayersIcon, end: true, keywords: "apps 应用" },
+      { title: "账号信息", url: "/account", icon: UserRoundIcon, end: true },
+      { title: "登录与安全", url: "/account/security", icon: ShieldCheckIcon, end: true },
+      {
+        title: "关联的应用",
+        url: "/account/authorized-apps",
+        icon: FingerprintIcon,
+        keywords: "授权 应用 登录",
+      },
+      {
+        title: "我的组织",
+        url: "/orgs",
+        icon: Building2Icon,
+        keywords: "组织 企业",
+        requiresOrgMembership: true,
+      },
+      { title: "隧道", url: "/tunnels", icon: GlobeIcon, capability: "tunnels:read" },
+      { title: "WebRTC", url: "/webrtc", icon: RadioTowerIcon, capability: "webrtc:read" },
+      { title: "域名管理", url: "/domains", icon: NetworkIcon, capability: "domains:read" },
+      { title: "工作邮箱", url: "/mail", icon: MailIcon, capability: "mail.basic" },
+      { title: "访问令牌", url: "/tokens", icon: KeyRoundIcon, capability: "tokens:read" },
+    ],
+  },
+];
+
+/** 兼容导出（管理端导航；既有测试/命令面板按 Hive 入口断言）。 */
+export const NAV_GROUPS = HIVE_NAV_GROUPS;
+
+/** 入口对应的导航分组。 */
+export function navGroupsFor(entry: Entry): NavGroup[] {
+  return entry === "accounts" ? ACCOUNTS_NAV_GROUPS : HIVE_NAV_GROUPS;
+}
+
 /** 路由元信息（面包屑标题 + 分组标签）；键＝canonical 路径。 */
 export const ROUTE_META: Record<string, { title: string; group: string }> = {
-  "/": { title: "总览", group: "总览" },
-  "/tunnels": { title: "隧道", group: "接入" },
-  "/webrtc": { title: "WebRTC", group: "接入" },
-  "/domains": { title: "域名管理", group: "接入" },
+  "/": { title: "总览", group: "员工管理" },
+  "/users": { title: "员工列表", group: "员工管理" },
+  "/capabilities": { title: "能力分配", group: "员工管理" },
+  "/mailboxes": { title: "邮箱管理", group: "员工管理" },
+  "/invite-registrations": { title: "邀请注册", group: "员工管理" },
+  "/customers": { title: "客户列表", group: "客户管理" },
+  "/orgs": { title: "组织列表", group: "企业管理" },
+  "/org-requests": { title: "创建申请审核", group: "企业管理" },
+  "/apps": { title: "应用目录", group: "应用" },
+  "/domains": { title: "域名管理", group: "应用" },
   "/apps/bugsink": { title: "错误监控", group: "应用" },
   "/apps/skills": { title: "技能库", group: "应用" },
   "/apps/dive": { title: "Dive 远程配置", group: "应用" },
@@ -223,40 +289,75 @@ export const ROUTE_META: Record<string, { title: string; group: string }> = {
   "/apps/chat": { title: "Chat 应用", group: "应用" },
   "/apps/magpie": { title: "Magpie 服务", group: "应用" },
   "/apps/points": { title: "积分管理", group: "应用" },
-  "/contact": { title: "联系线索", group: "业务" },
-  "/subaccounts": { title: "子账号", group: "账户" },
-  "/tokens": { title: "API 令牌", group: "管理" },
-  "/audit": { title: "审计日志", group: "管理" },
-  "/account": { title: "我的账户", group: "账户" },
-  "/account/authorized-apps": { title: "已授权应用", group: "账户" },
-  "/mail": { title: "邮件", group: "账户" },
-  "/mail/settings": { title: "邮箱设置", group: "账户" },
-  "/users": { title: "账户管理", group: "管理" },
-  "/mailboxes": { title: "邮箱管理", group: "管理" },
-  "/invite-registrations": { title: "邀请注册", group: "管理" },
-  "/capabilities": { title: "能力分配", group: "管理" },
-  "/oauth-clients": { title: "OIDC 应用", group: "管理" },
-  "/settings": { title: "注册策略", group: "管理" },
+  "/contact": { title: "联系线索", group: "应用" },
+  "/permission-templates": { title: "权限模板", group: "权限模板" },
+  "/oauth-clients": { title: "OIDC 应用", group: "系统" },
+  "/tokens": { title: "API 令牌", group: "系统" },
+  "/audit": { title: "审计日志", group: "系统" },
+  "/settings": { title: "注册策略", group: "系统" },
+  "/tunnels": { title: "隧道", group: "我的账号" },
+  "/webrtc": { title: "WebRTC", group: "我的账号" },
+  "/mail": { title: "邮件", group: "我的账号" },
+  "/mail/settings": { title: "邮箱设置", group: "我的账号" },
+  "/account": { title: "我的账号", group: "我的账号" },
+  "/account/authorized-apps": { title: "已授权应用", group: "我的账号" },
 };
 
+/** 用户端（accounts）与共享路径的面包屑覆盖：同一路径在两入口的标题/分组不同。 */
+export const ROUTE_META_BY_ENTRY: Partial<Record<Entry, Record<string, { title: string; group: string }>>> = {
+  accounts: {
+    "/": { title: "首页", group: "首页" },
+    "/account": { title: "账号信息", group: "账号信息" },
+    "/account/security": { title: "登录与安全", group: "登录与安全" },
+    "/account/authorized-apps": { title: "关联的应用", group: "关联的应用" },
+    "/apps": { title: "我的应用", group: "我的应用" },
+    "/apps/token-api": { title: "Token API", group: "我的应用" },
+    "/apps/:key/stopped": { title: "停止服务", group: "我的应用" },
+    "/orgs": { title: "我的组织", group: "我的组织" },
+    "/tunnels": { title: "隧道", group: "我的应用" },
+    "/webrtc": { title: "WebRTC", group: "我的应用" },
+    "/domains": { title: "域名管理", group: "我的应用" },
+    "/mail": { title: "工作邮箱", group: "我的应用" },
+    "/mail/settings": { title: "工作邮箱", group: "我的应用" },
+    "/tokens": { title: "访问令牌", group: "我的应用" },
+  },
+};
+
+export function routeMetaFor(
+  pathname: string,
+  entry: Entry = "hive",
+): { title: string; group: string } | null {
+  const override = ROUTE_META_BY_ENTRY[entry]?.[pathname];
+  if (override) return override;
+  if (ROUTE_META[pathname]) return ROUTE_META[pathname];
+  const item = matchNavItem(pathname, entry);
+  if (!item) return null;
+  return routeMetaFor(item.url, entry) ?? ROUTE_META[item.url] ?? null;
+}
+
 /**
- * 按可见性过滤导航分组（admin / 子账号 / 应用能力维度）。
+ * 按入口与可见性过滤导航分组（admin / 应用能力维度）。
  *
- * `can`＝`useCapabilities().can` 原样传入（侧栏与命令面板同源）。带 `capability` 的条目
- * **admin 直通**，其余账号须 `can(capability)`；未提供 `can` 时保守隐藏（导航不承诺
- * 页面可达——页面侧另有 `CapabilityGate` 兜底，直接 URL 访问同样有权限态）。
+ * - hive 入口：管理分组全部 admin-only；非 admin 不得到任何管理导航（守卫另拦回 accounts）。
+ * - accounts 入口：不出现管理导航；能力门条目 admin 直通、其余须 `can(capability)`。
  */
 export function visibleNavGroups(options: {
   isAdmin: boolean;
-  isSub: boolean;
+  /** 入口（缺省 hive，保持旧调用兼容）。 */
+  entry?: Entry;
+  /** 是否属于任一组织或有待审核/被拒创建申请（用户端「我的组织」可见性；缺省隐藏）。 */
+  hasOrgMembership?: boolean;
   can?: (need: string) => boolean;
 }): NavGroup[] {
-  return NAV_GROUPS.filter((group) => !group.admin || options.isAdmin)
+  const entry = options.entry ?? "hive";
+  const groups = navGroupsFor(entry);
+  return groups
+    .filter((group) => !group.admin || (entry === "hive" && options.isAdmin))
     .map((group) => ({
       ...group,
       items: group.items.filter((item) => {
-        if (item.admin && !options.isAdmin) return false;
-        if (item.hideForSub && options.isSub) return false;
+        if (item.admin && !(entry === "hive" && options.isAdmin)) return false;
+        if (item.requiresOrgMembership && !options.hasOrgMembership) return false;
         if (item.capability && !options.isAdmin && !options.can?.(item.capability)) return false;
         return true;
       }),
@@ -265,9 +366,9 @@ export function visibleNavGroups(options: {
 }
 
 /** 当前路径的导航项（最长前缀匹配；`/` 用精确匹配）。 */
-export function matchNavItem(pathname: string): NavItem | null {
+export function matchNavItem(pathname: string, entry: Entry = "hive"): NavItem | null {
   let best: NavItem | null = null;
-  for (const group of NAV_GROUPS) {
+  for (const group of navGroupsFor(entry)) {
     for (const item of group.items) {
       const matched = item.end
         ? pathname === item.url

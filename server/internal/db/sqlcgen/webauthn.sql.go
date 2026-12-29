@@ -105,6 +105,7 @@ SELECT
   last_used_at
 FROM webauthn_credentials
 WHERE credential_id = $1::bytea
+  AND unusable_at IS NULL
 `
 
 type GetWebAuthnCredentialByCredentialIDRow struct {
@@ -248,6 +249,7 @@ SELECT
   last_used_at
 FROM webauthn_credentials
 WHERE account_id = $1::text::uuid
+  AND unusable_at IS NULL
 ORDER BY created_at DESC, id DESC
 `
 

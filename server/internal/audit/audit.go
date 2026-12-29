@@ -36,7 +36,16 @@ type Event struct {
 	IP         *string
 	UserAgent  *string
 	Meta       map[string]any
+	// Result is "ok" (default) or "failed". Failed management actions (403/400)
+	// record result=failed with a readable reason.
+	Result string
 }
+
+// Result values accepted by the audit_events.result CHECK constraint.
+const (
+	ResultOK     = "ok"
+	ResultFailed = "failed"
+)
 
 // Summary returns the human sentence stored in audit_events.summary.
 // `reason` is only meaningful for failures (e.g. login.fail).
@@ -84,6 +93,17 @@ func Summary(eventType, reason string) string {
 		return "发送邮箱验证码"
 	case "email.code.rate_limited":
 		return "邮箱验证码发送限流"
+	case "sso.exchange.fail":
+		if label, ok := humanize.ReasonLabel(reason); ok {
+			return "换取 hive 管理会话失败：" + label
+		}
+		return "换取 hive 管理会话失败"
+	case "sso.exchange":
+		return "换取 hive 管理会话"
+	case "sso.issue":
+		return "签发 SSO 授权码"
+	case "sso.issue.fail":
+		return "签发 SSO 授权码失败"
 	default:
 		return humanize.EventTypeLabel(eventType)
 	}
@@ -115,6 +135,10 @@ func Insert(ctx context.Context, q *sqlcgen.Queries, ev Event) error {
 		return fmt.Errorf("audit: encode meta: %w", err)
 	}
 
+	result := ev.Result
+	if result != ResultFailed {
+		result = ResultOK
+	}
 	if err := q.InsertAuditEvent(ctx, sqlcgen.InsertAuditEventParams{
 		AccountID:  ev.AccountID,
 		ActorName:  actor,
@@ -125,6 +149,7 @@ func Insert(ctx context.Context, q *sqlcgen.Queries, ev Event) error {
 		Ip:         cleanIP(ev.IP),
 		Severity:   severity,
 		Meta:       raw,
+		Result:     result,
 	}); err != nil {
 		return fmt.Errorf("audit: insert %s event: %w", eventType, err)
 	}

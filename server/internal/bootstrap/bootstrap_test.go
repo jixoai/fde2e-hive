@@ -87,19 +87,19 @@ func TestEnsureAdminCreateIdempotentAndVerifyPassword(t *testing.T) {
 
 	// Account flags match the Node bootstrap semantics.
 	var (
-		kind, role, status, createdVia, displayName string
-		mustChange                                  bool
-		initialExpires                              *time.Time
+		kind, actorKind, role, status, createdVia, displayName string
+		mustChange                                             bool
+		initialExpires                                         *time.Time
 	)
 	if err := pool.QueryRow(ctx, `
-		SELECT kind, role, status, created_via, display_name,
+		SELECT realm, actor_kind, role, status, created_via, display_name,
 		       must_change_password, initial_password_expires_at
 		FROM accounts WHERE id = $1::uuid`, first.AccountID).
-		Scan(&kind, &role, &status, &createdVia, &displayName, &mustChange, &initialExpires); err != nil {
+		Scan(&kind, &actorKind, &role, &status, &createdVia, &displayName, &mustChange, &initialExpires); err != nil {
 		t.Fatalf("load account: %v", err)
 	}
-	if kind != "personal" || role != "admin" || status != "active" || createdVia != "internal" {
-		t.Errorf("account flags = kind=%s role=%s status=%s created_via=%s", kind, role, status, createdVia)
+	if kind != "internal" || actorKind != "human" || role != "admin" || status != "active" || createdVia != "internal" {
+		t.Errorf("account flags = realm=%s role=%s status=%s created_via=%s", kind, role, status, createdVia)
 	}
 	if mustChange {
 		t.Error("must_change_password = true, want false")
@@ -181,8 +181,8 @@ func TestEnsureAdminCreateIdempotentAndVerifyPassword(t *testing.T) {
 	promoteUsername := "promo" + randomHex(t, 8)
 	var promoteID string
 	if err := pool.QueryRow(ctx, `
-		INSERT INTO accounts (username, display_name, kind, role, status, created_via)
-		VALUES ($1, $1, 'personal', 'user', 'active', 'open')
+		INSERT INTO accounts (username, display_name, realm, actor_kind, role, status, created_via)
+		VALUES ($1, $1, 'internal', 'human', 'user', 'active', 'open')
 		RETURNING id::text`, promoteUsername).Scan(&promoteID); err != nil {
 		t.Fatalf("insert pre-existing account: %v", err)
 	}

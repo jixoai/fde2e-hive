@@ -680,6 +680,7 @@ func TestOIDCBanRevokesTokens(t *testing.T) {
 	if res := env.login(t, usernameOf(t, pool, admin), "admin password 123"); res.status != http.StatusOK {
 		t.Fatalf("admin login: %d %s", res.status, res.body)
 	}
+	promoteAdminSessionAudience(t, pool, usernameOf(t, pool, admin))
 	ban := env.do(t, http.MethodPost, "/api/admin/accounts/"+accountID+"/ban", `{"reason":"oidc test"}`, nil)
 	if ban.status != http.StatusOK {
 		t.Fatalf("ban status = %d, body %s", ban.status, ban.body)
@@ -1101,10 +1102,22 @@ func TestOIDCRateLimitedEndpoints(t *testing.T) {
 
 func seedPAT(t *testing.T, pool *pgxpool.Pool, accountID, token string, scopes string) {
 	t.Helper()
+	seedPATWithIssuedVia(t, pool, accountID, token, scopes, "self_service")
+}
+
+// seedCLIPAT seeds a machine token with issued_via=cli, the issuance source
+// admin console operations accept (mirrors a browser-approved CLI token).
+func seedCLIPAT(t *testing.T, pool *pgxpool.Pool, accountID, token string, scopes string) {
+	t.Helper()
+	seedPATWithIssuedVia(t, pool, accountID, token, scopes, "cli")
+}
+
+func seedPATWithIssuedVia(t *testing.T, pool *pgxpool.Pool, accountID, token, scopes, issuedVia string) {
+	t.Helper()
 	if _, err := pool.Exec(context.Background(), `
-		INSERT INTO api_tokens (account_id, name, prefix, token_hash, scopes)
-		VALUES ($1::text::uuid, 'oidc-test', 'hive_test', $2, $3::text[])`,
-		accountID, sha256HexOf(token), scopes); err != nil {
+		INSERT INTO api_tokens (account_id, name, prefix, token_hash, scopes, issued_via)
+		VALUES ($1::text::uuid, 'oidc-test', 'hive_test', $2, $3::text[], $4::text)`,
+		accountID, sha256HexOf(token), scopes, issuedVia); err != nil {
 		t.Fatalf("seed PAT: %v", err)
 	}
 }

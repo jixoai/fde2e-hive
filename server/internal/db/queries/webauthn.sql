@@ -18,6 +18,7 @@ SELECT
   last_used_at
 FROM webauthn_credentials
 WHERE account_id = sqlc.arg('account_id')::text::uuid
+  AND unusable_at IS NULL
 ORDER BY created_at DESC, id DESC;
 
 -- name: GetWebAuthnCredentialByCredentialID :one
@@ -36,7 +37,8 @@ SELECT
   created_at,
   last_used_at
 FROM webauthn_credentials
-WHERE credential_id = sqlc.arg('credential_id')::bytea;
+WHERE credential_id = sqlc.arg('credential_id')::bytea
+  AND unusable_at IS NULL;
 
 -- name: InsertWebAuthnCredential :one
 INSERT INTO webauthn_credentials (

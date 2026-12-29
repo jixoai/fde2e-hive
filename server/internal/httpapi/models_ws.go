@@ -154,9 +154,10 @@ func (a *api) modelsWebSocket(w http.ResponseWriter, r *http.Request) {
 func (a *api) modelsWSAuthenticate(r *http.Request) (session.Snapshot, *apierr.Error) {
 	var snap session.Snapshot
 	var have bool
+	viaCookie := false
 	if cookie, err := r.Cookie(session.CookieName); err == nil && cookie.Value != "" {
 		if resolved, lookupErr := a.sessions.Lookup(r.Context(), cookie.Value); lookupErr == nil {
-			snap, have = resolved, true
+			snap, have, viaCookie = resolved, true, true
 		} else if !errors.Is(lookupErr, session.ErrInvalidSession) {
 			return snap, internalError(a.logger, "resolve models ws session", lookupErr)
 		}
@@ -182,10 +183,25 @@ func (a *api) modelsWSAuthenticate(r *http.Request) (session.Snapshot, *apierr.E
 	if snap.Account.Banned() {
 		return snap, apierr.New(http.StatusUnauthorized, apierr.CodeAccountBanned, "账号已被禁用，请联系管理员")
 	}
+	// WS is mounted outside the session middleware: enforce the same host
+	// audience boundary here (browser cookie sessions must be accounts-audience;
+	// machine credentials are not host-bound, matching enforceSessionAudience).
+	if viaCookie && snap.Audience != session.AudienceAccounts {
+		a.auditFailedGate(r.Context(), snap, "admin.access.denied", "wrong_session_audience", map[string]any{"path": r.URL.Path, "method": r.Method})
+		return snap, apierr.New(http.StatusForbidden, apierr.CodeForbidden, "该接口只接受 accounts 用户端会话").
+			WithHint("当前会话属于 hive 管理端").
+			WithAction("请使用 accounts.fde2e.com 登录")
+	}
 	if snap.Machine() && !snap.HasScope(modelsScopeRead) {
 		return snap, apierr.New(http.StatusForbidden, apierr.CodeForbidden, "此令牌没有该操作的权限").
 			WithHint("令牌作用域为 " + strings.Join(snap.TokenScopes, ", ")).
 			WithAction("请新建包含 " + modelsScopeRead + " 的令牌")
+	}
+	if apiErr := a.requireModuleCapability(r.Context(), snap, capModelsRead); apiErr != nil {
+		return snap, apiErr
+	}
+	if apiErr := a.enforceAppGate(r.Context(), snap, "models"); apiErr != nil {
+		return snap, apiErr
 	}
 	if snap.Account.MustChangePassword {
 		return snap, apierr.New(http.StatusForbidden, apierr.CodePasswordChangeRequired, "首次登录须先修改初始密码，之后才能使用其它功能").

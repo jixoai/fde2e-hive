@@ -367,6 +367,9 @@ func (s *appsAPI) bugsinkReady() error {
 }
 
 func (s *appsAPI) bugsinkProjects(ctx context.Context, _ *appProjectsInput) (*appProjectsOutput, error) {
+	if _, apiErr := s.requireCapability(ctx, capBugtrackerRead); apiErr != nil {
+		return nil, withNoStore(apiErr)
+	}
 	if apiErr := s.bugsinkReady(); apiErr != nil {
 		return nil, apiErr
 	}
@@ -532,12 +535,12 @@ func (s *appsAPI) bugsinkIssueHistory(ctx context.Context, in *appIssueHistoryIn
 }
 
 func (s *appsAPI) bugsinkSetup(ctx context.Context, in *appSetupInput) (*appSetupOutput, error) {
-	if apiErr := s.bugsinkReady(); apiErr != nil {
-		return nil, apiErr
-	}
 	snap, apiErr := s.requireCapability(ctx, capBugtrackerManage)
 	if apiErr != nil {
 		return nil, withNoStore(apiErr)
+	}
+	if apiErr := s.bugsinkReady(); apiErr != nil {
+		return nil, apiErr
 	}
 	if !isAdmin(snap) {
 		return nil, withNoStore(apierr.New(http.StatusForbidden, apierr.CodeForbidden, "此操作需要管理员权限").

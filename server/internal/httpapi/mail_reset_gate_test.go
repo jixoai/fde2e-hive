@@ -241,10 +241,12 @@ func gateTestContext(accountID, username string) context.Context {
 	snap := session.Snapshot{
 		AccountID: accountID,
 		Account: session.Account{
-			ID:       accountID,
-			Username: username,
-			Role:     "user",
-			Status:   "active",
+			ID:        accountID,
+			Username:  username,
+			Realm:     "internal",
+			ActorKind: "human",
+			Role:      "user",
+			Status:    "active",
 		},
 	}
 	ctx := withSession(context.Background(), snap)
@@ -260,9 +262,9 @@ func seedGateTestAccount(t *testing.T, pool *pgxpool.Pool, username, password st
 		t.Fatalf("hash password: %v", err)
 	}
 	if err := pool.QueryRow(ctx, `
-		INSERT INTO accounts (username, display_name, kind, role, status,
+		INSERT INTO accounts (username, display_name, realm, actor_kind, role, status,
 		                      must_change_password, created_via)
-		VALUES ($1, $1, 'personal', 'user', 'active', false, 'internal')
+		VALUES ($1, $1, 'internal', 'human', 'user', 'active', false, 'internal')
 		RETURNING id::text`, username).Scan(&accountID); err != nil {
 		t.Fatalf("insert gate account: %v", err)
 	}

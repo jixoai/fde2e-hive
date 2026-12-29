@@ -40,7 +40,7 @@ export function MailPage() {
           <CapabilityDenied
             need="mail.basic"
             title="邮箱尚未开通"
-            description="当前账号还没有「工作邮箱」能力；管理员开通后会自动出现，通常只需几秒。开通前 Hive 其它功能不受影响。"
+            description="当前账号还没有「工作邮箱」能力；管理员开通后会自动出现，通常只需几秒。开通前 FDE2E 其它功能不受影响。"
             action={
               <Button variant="outline" render={<Link to="/account" />} nativeButton={false}>
                 查看我的账户

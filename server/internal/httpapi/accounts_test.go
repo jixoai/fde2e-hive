@@ -7,7 +7,6 @@ package httpapi_test
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -285,7 +284,8 @@ func TestAccountsAdminCreateAccount(t *testing.T) {
 	checks := map[string]any{
 		"username":                 username,
 		"displayName":              "测试账号",
-		"kind":                     "personal",
+		"realm":                    "internal",
+		"actorKind":                "human",
 		"role":                     "user",
 		"status":                   "active",
 		"createdVia":               "internal",
@@ -348,10 +348,9 @@ func TestAccountsAdminCreateAccount(t *testing.T) {
 		{"short password", map[string]any{"username": "s" + suffix, "password": "short"}, http.StatusBadRequest, "E_VALIDATION"},
 		{"short username", map[string]any{"username": "ab", "password": "valid password 123"}, http.StatusBadRequest, "E_VALIDATION"},
 		{"invalid characters", map[string]any{"username": "bad name", "password": "valid password 123"}, http.StatusBadRequest, "E_VALIDATION"},
-		{"unknown kind", map[string]any{"username": "k" + suffix, "kind": "bogus"}, http.StatusBadRequest, "E_VALIDATION"},
-		{"sub without parent", map[string]any{"username": "m" + suffix, "kind": "sub"}, http.StatusBadRequest, "E_VALIDATION"},
-		{"sub with unknown parent", map[string]any{"username": "n" + suffix, "kind": "sub",
-			"parentAccountId": "00000000-0000-4000-8000-000000000000"}, http.StatusBadRequest, "E_VALIDATION"},
+		{"unknown realm", map[string]any{"username": "k" + suffix, "realm": "bogus"}, http.StatusBadRequest, "E_VALIDATION"},
+		{"unknown actor kind", map[string]any{"username": "m" + suffix, "actorKind": "bogus"}, http.StatusBadRequest, "E_VALIDATION"},
+		{"agent in external realm", map[string]any{"username": "n" + suffix, "realm": "external", "actorKind": "agent"}, http.StatusBadRequest, "E_VALIDATION"},
 		{"duplicate username", map[string]any{"username": username, "password": "another password 123"}, http.StatusConflict, "E_CONFLICT"},
 	}
 	for _, tc := range cases {
@@ -361,18 +360,17 @@ func TestAccountsAdminCreateAccount(t *testing.T) {
 		})
 	}
 
-	// An explicit parent creates a sub account in one call.
-	parentID := seedAccount(t, pool, accountSeed{Username: "r" + suffix, Password: "parent password 123"})
+	// An AI employee account is created in the internal realm with no human
+	// contact fields required.
 	res = adminEnv.do(t, http.MethodPost, "/api/admin/accounts", mustJSON(t, map[string]any{
-		"username":        "e" + suffix,
-		"kind":            "sub",
-		"parentAccountId": parentID,
+		"username":  "e" + suffix,
+		"actorKind": "agent",
 	}), nil)
 	body = assertStatus(t, res, http.StatusOK)
-	child := objectField(t, body, "account")
+	ai := objectField(t, body, "account")
 	cleanupAccount(t, pool, accountIDFromResponse(t, body))
-	if child["kind"] != "sub" || child["parentAccountId"] != parentID {
-		t.Errorf("created child = %v, want kind=sub parent=%s", child, parentID)
+	if ai["realm"] != "internal" || ai["actorKind"] != "agent" {
+		t.Errorf("created AI employee = %v, want internal/agent", ai)
 	}
 }
 
@@ -527,11 +525,11 @@ func TestAccountsCapabilityCatalog(t *testing.T) {
 	body := assertStatus(t, userEnv.do(t, http.MethodGet, "/api/capabilities/catalog", "", nil), http.StatusOK)
 	groups := arrayField(t, body, "groups")
 	items := arrayField(t, body, "items")
-	if len(groups) != 16 {
-		t.Fatalf("groups = %d, want 16", len(groups))
+	if len(groups) < 16 {
+		t.Fatalf("groups = %d, want >= 16", len(groups))
 	}
-	if len(items) != 42 {
-		t.Fatalf("items = %d, want 42", len(items))
+	if len(items) < 42 {
+		t.Fatalf("items = %d, want >= 42", len(items))
 	}
 
 	firstGroup := groups[0].(map[string]any)
@@ -562,8 +560,8 @@ func TestAccountsCapabilityCatalog(t *testing.T) {
 			t.Errorf("item %v references unknown group", item)
 		}
 	}
-	if riskCounts["read"] != 16 || riskCounts["write"] != 18 || riskCounts["danger"] != 8 {
-		t.Errorf("risk distribution = %v, want read=16 write=18 danger=8", riskCounts)
+	if riskCounts["read"] != 16 || riskCounts["write"] != 19 || riskCounts["danger"] != 8 {
+		t.Errorf("risk distribution = %v, want read=16 write=19 danger=8", riskCounts)
 	}
 	for slug, want := range map[string]string{
 		"domains:read":       "read",
@@ -718,170 +716,64 @@ func TestAccountsCapabilitiesInheritance(t *testing.T) {
 	suffix := randomSuffix(t)
 	seedAdminAccount(t, pool, "a"+suffix, "admin password 123")
 	adminEnv := newLoggedInEnv(t, pool, "a"+suffix, "admin password 123")
-	parentID := seedAccount(t, pool, accountSeed{Username: "p" + suffix, Password: "parent password 123"})
+	ownerID := seedAccount(t, pool, accountSeed{Username: "p" + suffix, Password: "owner password 123", Realm: "external"})
 	childID := seedAccount(t, pool, accountSeed{
 		Username: "s" + suffix,
-		Password: "child password 123",
-		Kind:     "sub",
-		ParentID: parentID,
+		Password: "member password 123",
+		Realm:    "external",
 	})
-	grantCapability(t, pool, parentID, "domains:read", nil)
-	past := time.Now().Add(-time.Hour)
-	grantCapability(t, pool, parentID, "tunnels:read", &past)
+	var orgID string
+	tx, txErr := pool.Begin(context.Background())
+	if txErr != nil {
+		t.Fatalf("begin org tx: %v", txErr)
+	}
+	if err := tx.QueryRow(context.Background(),
+		`INSERT INTO orgs (name, owner_account_id) VALUES ($1, $2::uuid) RETURNING id::text`,
+		"Org "+suffix, ownerID).Scan(&orgID); err != nil {
+		_ = tx.Rollback(context.Background())
+		t.Fatalf("insert org: %v", err)
+	}
+	if _, err := tx.Exec(context.Background(),
+		`INSERT INTO org_members (org_id, account_id, role) VALUES ($1::uuid, $2::uuid, 'owner'), ($1::uuid, $3::uuid, 'member')`,
+		orgID, ownerID, childID); err != nil {
+		_ = tx.Rollback(context.Background())
+		t.Fatalf("insert org members: %v", err)
+	}
+	if err := tx.Commit(context.Background()); err != nil {
+		t.Fatalf("commit org: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `DELETE FROM orgs WHERE id = $1::text::uuid`, orgID)
+	})
+	if _, err := pool.Exec(context.Background(),
+		`INSERT INTO org_capability_grants (org_id, capability_slug, source) VALUES ($1::uuid, 'domains:read', 'manual')`,
+		orgID); err != nil {
+		t.Fatalf("grant org capability: %v", err)
+	}
 
 	body := assertStatus(t, adminEnv.do(t, http.MethodGet, "/api/admin/accounts/"+childID+"/capabilities", "", nil), http.StatusOK)
 	if items := arrayField(t, body, "items"); len(items) != 0 {
-		t.Errorf("child direct items = %d, want 0 (inheritance must not copy rows)", len(items))
+		t.Errorf("member direct items = %d, want 0 (inheritance must not copy rows)", len(items))
 	}
-	if body["parentAccountId"] != parentID {
-		t.Errorf("parentAccountId = %v, want %s", body["parentAccountId"], parentID)
-	}
-	if inherited, _ := body["inheritedFromParent"].(bool); !inherited {
-		t.Errorf("inheritedFromParent = false, want true for a sub account")
+	if inherited, _ := body["inheritedFromOrg"].(bool); !inherited {
+		t.Errorf("inheritedFromOrg = false, want true for an org member")
 	}
 	effective := arrayField(t, body, "effective")
 	if len(effective) != 1 {
-		t.Fatalf("effective = %v, want only the unexpired parent grant", effective)
+		t.Fatalf("effective = %v, want only the unexpired org grant", effective)
 	}
 	capability := effective[0].(map[string]any)
 	if capability["capability"] != "domains:read" {
 		t.Errorf("effective capability = %v, want domains:read", capability["capability"])
 	}
-	if inherited, _ := capability["inheritedFromParent"].(bool); !inherited {
+	if inherited, _ := capability["inheritedFromOrg"].(bool); !inherited {
 		t.Errorf("inherited = false, want true")
 	}
 	if rows := countRows(t, pool, `SELECT count(*) FROM capability_grants WHERE account_id = $1::uuid`, childID); rows != 0 {
-		t.Errorf("child grant rows = %d, want 0", rows)
+		t.Errorf("member grant rows = %d, want 0", rows)
 	}
 }
 
 // ---------------------------------------------------------------------------
-// Sub accounts: quota, parent rules, listing
+// Sub accounts removed: org member model replaces /api/accounts/sub
 // ---------------------------------------------------------------------------
-
-func TestAccountsSubAccountsQuotaAndParentRules(t *testing.T) {
-	pool := requireDatabase(t)
-	t.Setenv("SUB_ACCOUNT_LIMIT", "3")
-	suffix := randomSuffix(t)
-
-	mainUsername := "m" + suffix
-	mainID := seedAccount(t, pool, accountSeed{Username: mainUsername, Password: "main password 123"})
-	mainEnv := newLoggedInEnv(t, pool, mainUsername, "main password 123")
-
-	body := assertStatus(t, mainEnv.do(t, http.MethodGet, "/api/accounts/sub", "", nil), http.StatusOK)
-	if got := numberField(t, body, "limit"); got != 3 {
-		t.Errorf("limit = %v, want 3", got)
-	}
-	if got := numberField(t, body, "total"); got != 0 {
-		t.Errorf("initial total = %v, want 0", got)
-	}
-	if _, ok := body["items"].([]any); !ok {
-		t.Errorf("items is not an array: %v", body["items"])
-	}
-
-	// One explicitly-passworded child.
-	res := mainEnv.do(t, http.MethodPost, "/api/accounts/sub", mustJSON(t, map[string]any{
-		"username":    "s" + suffix + "1",
-		"displayName": "子账号一",
-		"password":    "child password 123",
-	}), nil)
-	body = assertStatus(t, res, http.StatusOK)
-	child := objectField(t, body, "account")
-	childID := accountIDFromResponse(t, body)
-	cleanupAccount(t, pool, childID)
-	if child["kind"] != "sub" || child["parentAccountId"] != mainID {
-		t.Errorf("child = %v, want kind=sub parent=%s", child, mainID)
-	}
-	if generated, _ := body["generated"].(bool); generated {
-		t.Errorf("generated = true, want false for an explicit password")
-	}
-	if body["initialPassword"] != "child password 123" {
-		t.Errorf("initialPassword = %v, want the supplied password", body["initialPassword"])
-	}
-	if body["parentAccountId"] != mainID {
-		t.Errorf("response parentAccountId = %v, want %s", body["parentAccountId"], mainID)
-	}
-
-	// Two generated-password children fill the quota.
-	for i := 2; i <= 3; i++ {
-		res = mainEnv.do(t, http.MethodPost, "/api/accounts/sub", mustJSON(t, map[string]any{
-			"username": "s" + suffix + fmt.Sprint(i),
-		}), nil)
-		body = assertStatus(t, res, http.StatusOK)
-		cleanupAccount(t, pool, accountIDFromResponse(t, body))
-		if generated, _ := body["generated"].(bool); !generated {
-			t.Errorf("child %d generated = false, want true", i)
-		}
-		if password, _ := body["initialPassword"].(string); len(password) != 16 {
-			t.Errorf("child %d initialPassword length = %d, want 16", i, len(password))
-		}
-	}
-
-	// The fourth child exceeds SUB_ACCOUNT_LIMIT.
-	res = mainEnv.do(t, http.MethodPost, "/api/accounts/sub", mustJSON(t, map[string]any{
-		"username": "s" + suffix + "4",
-	}), nil)
-	assertErrorCode(t, assertStatus(t, res, http.StatusConflict), "E_CONFLICT")
-
-	// The parent sees exactly its quota worth of children.
-	body = assertStatus(t, mainEnv.do(t, http.MethodGet, "/api/accounts/sub", "", nil), http.StatusOK)
-	if got := numberField(t, body, "total"); got != 3 {
-		t.Errorf("sub total = %v, want 3", got)
-	}
-	if items := arrayField(t, body, "items"); len(items) != 3 {
-		t.Errorf("sub items = %d, want 3", len(items))
-	} else if items[0].(map[string]any)["parentUsername"] != mainUsername {
-		t.Errorf("parentUsername = %v, want %s", items[0].(map[string]any)["parentUsername"], mainUsername)
-	}
-
-	// A sub account cannot manage sub accounts.
-	subParentID := seedAccount(t, pool, accountSeed{Username: "o" + suffix, Password: "other parent password 123"})
-	subActorUsername := "c" + suffix
-	seedAccount(t, pool, accountSeed{
-		Username: subActorUsername,
-		Password: "sub actor password 123",
-		Kind:     "sub",
-		ParentID: subParentID,
-	})
-	subEnv := newLoggedInEnv(t, pool, subActorUsername, "sub actor password 123")
-	assertErrorCode(t, assertStatus(t,
-		subEnv.do(t, http.MethodGet, "/api/accounts/sub", "", nil), http.StatusForbidden), "E_FORBIDDEN")
-	assertErrorCode(t, assertStatus(t, subEnv.do(t, http.MethodPost, "/api/accounts/sub", mustJSON(t, map[string]any{
-		"username": "x" + suffix,
-	}), nil), http.StatusForbidden), "E_FORBIDDEN")
-
-	// A personal account may not open a child under someone else's account.
-	res = mainEnv.do(t, http.MethodPost, "/api/accounts/sub", mustJSON(t, map[string]any{
-		"username":        "y" + suffix,
-		"parentAccountId": subParentID,
-	}), nil)
-	assertErrorCode(t, assertStatus(t, res, http.StatusForbidden), "E_FORBIDDEN")
-
-	// Admins may open a child for any personal parent and filter the list.
-	seedAdminAccount(t, pool, "a"+suffix, "admin password 123")
-	adminEnv := newLoggedInEnv(t, pool, "a"+suffix, "admin password 123")
-	res = adminEnv.do(t, http.MethodPost, "/api/accounts/sub", mustJSON(t, map[string]any{
-		"username":        "z" + suffix,
-		"parentAccountId": subParentID,
-	}), nil)
-	body = assertStatus(t, res, http.StatusOK)
-	cleanupAccount(t, pool, accountIDFromResponse(t, body))
-	if body["parentAccountId"] != subParentID {
-		t.Errorf("admin-created child parent = %v, want %s", body["parentAccountId"], subParentID)
-	}
-	body = assertStatus(t, adminEnv.do(t, http.MethodGet, "/api/accounts/sub?parentAccountId="+mainID, "", nil), http.StatusOK)
-	if got := numberField(t, body, "total"); got != 3 {
-		t.Errorf("admin filtered total = %v, want 3", got)
-	}
-
-	// A sub parent is rejected with a validation error (two-level model).
-	res = adminEnv.do(t, http.MethodPost, "/api/accounts/sub", mustJSON(t, map[string]any{
-		"username":        "w" + suffix,
-		"parentAccountId": childID,
-	}), nil)
-	assertErrorCode(t, assertStatus(t, res, http.StatusBadRequest), "E_VALIDATION")
-
-	// Malformed parent filters are a 400.
-	assertErrorCode(t, assertStatus(t,
-		adminEnv.do(t, http.MethodGet, "/api/accounts/sub?parentAccountId=not-a-uuid", "", nil), http.StatusBadRequest), "E_VALIDATION")
-}

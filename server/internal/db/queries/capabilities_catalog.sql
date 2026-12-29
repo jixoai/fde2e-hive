@@ -18,6 +18,7 @@ SELECT
   g.sort_order AS group_sort_order,
   d.risk,
   d.sort_order,
+  d.realm_scope,
   d.created_at,
   d.updated_at
 FROM capability_definitions d
@@ -34,6 +35,7 @@ SELECT
   g.sort_order AS group_sort_order,
   d.risk,
   d.sort_order,
+  d.realm_scope,
   d.created_at,
   d.updated_at
 FROM capability_definitions d
@@ -50,6 +52,7 @@ SELECT
   g.name AS group_name,
   d.risk,
   d.sort_order,
+  d.realm_scope,
   d.created_at,
   d.updated_at
 FROM capability_definitions d

@@ -12,25 +12,43 @@
 
 ## 管理员登录（Owner 快速入口）
 
-- 登录地址：<https://hive.fde2e.com/login>
+> 2026-12-29 起：统一登录中心迁到 `accounts.fde2e.com`（change `hive-account-domains`）。
+> `hive.fde2e.com` 是内部管理端，未登录页面请求会 302 到
+> `https://accounts.fde2e.com/?redirectTo=<hive URL>`，登录后经一次性 `sso_code` 回跳换取
+> hive host-only 管理会话；hive 域不再提供 `/login` 密码直登页与旧 OIDC 端点。
+
+- 登录地址：<https://accounts.fde2e.com/login?redirectTo=https%3A%2F%2Fhive.fde2e.com%2F>
+  （登录页标题「登录 FDE2E」；internal 员工与 external 客户共用同一表单）
 - 默认用户名：`hiveowner`（由 env 的 `HIVE_ADMIN_USERNAME` 决定）
 - 密码：本地 `fde2e-hive-v0/.env` 的 `HIVE_ADMIN_PASSWORD`（脚本/日志不回显值）
-- 快速查看：在仓库根执行 `pnpm hive:login`（输出 URL、用户名、密码键名，不打印密码）
+- 快速查看：在仓库根执行 `pnpm hive:login`（输出 accounts 登录 URL、用户名、密码键名，
+  不打印密码）
 - 校验配置：`pnpm hive:env-check`（输出脱敏摘要；必需键缺失/格式错误时退出非零）
 - 同步/重置：`bash deploy/hive/deploy-go.sh` 部署时幂等执行 `hive admin set-password`，
-  按 env 创建/提升/重置管理员并写审计；改密码 = 修改本地 env 的 `HIVE_ADMIN_PASSWORD`
+  按 env 创建/提升/重置管理员（账号 MUST 满足 `realm='internal'`、`actor_kind='human'`、
+  `role='admin'`）并写审计；改密码 = 修改本地 env 的 `HIVE_ADMIN_PASSWORD`
   后重新部署。admin-sync **无条件执行**（先落 PG 侧管理员建号/提升/重置）；若 Stalwart
   尚未就绪，只会让附带的邮箱密码同步 Warn 跳过，不影响 Hive 管理员账号/新密码。
 - 管理员 env 是唯一来源：服务器 `/opt/fde2e/hive/.env` 由部署脚本生成（旧文件备份为
   `.env.pre-deploy.<stamp>`，0600），不要直接编辑服务器文件。
+- `deploy/hive/sync-admin.sh` 管理员凭据对齐脚本同样强制 `realm='internal'`、
+  `actor_kind='human'`、`role='admin'`；已存在账号 `realm != internal`（或
+  `actor_kind != human`）时拒绝提升/同步并报错，日志/命令均不打印密码。
 
 ## 0. 拓扑
 
 ```
 Internet
- ├─ https://hive.fde2e.com          → OpenResty 443
- │    ├─ /        SPA dist（/www/hive/web）
- │    └─ /api/    → 127.0.0.1:8804  fde2e-hive-api
+ ├─ https://accounts.fde2e.com      → OpenResty 443（统一登录中心与用户端）
+ │    ├─ /        SPA dist（/www/hive/web，按 host 渲染 accounts 壳层）
+ │    ├─ /api/    → 127.0.0.1:8804  fde2e-hive-api（/api/admin/* 不代理，404）
+ │    ├─ /.well-known/*、/oauth/* → 127.0.0.1:8804（OIDC issuer 协议端点）
+ │    ├─ /oauth/authorize/consent、/cli/authorize → SPA 页面
+ │    └─ POST /api/cli/token → 127.0.0.1:8804（CLI 换票）
+ ├─ https://hive.fde2e.com          → OpenResty 443（内部管理端）
+ │    ├─ /        未登录 302 到 accounts.fde2e.com/?redirectTo=<原 URL>；已登录 SPA dist
+ │    ├─ /api/    → 127.0.0.1:8804  fde2e-hive-api（未登录 401，不做 302）
+ │    └─ /.well-known/*、/oauth/*、/cli/authorize → 410；/api/auth/login 等 → 404
  ├─ https://site.worker.fde2e.com   → 127.0.0.1:8805  fde2e-hive-site-worker
  ├─ https://<label>.site.fde2e.com  → 127.0.0.1:8805（Host 透传，site_routes 反向代理）
  │    └─ target_kind=channel → http://frps:18080（compose 网络，不发布宿主）
@@ -225,6 +243,18 @@ sudo docker compose ... run --rm -T --no-deps \
   浏览器只访问 `GET /api/webrtc/ice`（登录态），`TURN_SECRET` 永不进入 api 容器。
   **上线待办**：重建 api 镜像（新 tag）→ `docker compose ... up -d api` → 登录态冒烟
   `/api/webrtc/ice`；缺 `SERVICE_SECRET` 时接口按 503 明确失败并启动告警。
+- 双域与统一登录中心（change `hive-account-domains`）：`ACCOUNTS_ORIGIN=https://accounts.fde2e.com`、
+  `HIVE_ORIGIN=https://hive.fde2e.com`、`OIDC_ISSUER=https://accounts.fde2e.com`（默认值已切
+  accounts；Alpha 零兼容一次性切换，不长期保留旧 issuer）。`OIDC_ISSUER` MUST 等于
+  `ACCOUNTS_ORIGIN`（`pnpm hive:env-check` 校验）；Passkey RP 默认由 `OIDC_ISSUER` 派生
+  （`accounts.fde2e.com`），显式 `WEBAUTHN_RP_ID/RP_ORIGINS` 也 MUST 指向 accounts 域。
+  `BETTER_AUTH_URL` 指向 accounts 域、`BETTER_AUTH_ALLOWED_HOSTS`/`WEB_ORIGINS` 同时含
+  accounts 与 hive 两域。
+- 注册策略与邮箱开关：internal 员工仅管理员代开 + internal 邀请核销（不可公网自助注册）；
+  external 客户注册策略（`open|invite|closed`）由管理端 `settings`（`auth.registration_mode`）
+  经 `PUT /api/admin/settings/auth` 配置，env 只留占位说明。`MAIL_AUTO_PROVISION` 仅控制
+  reconciler 为 `realm='internal'` 活跃账号补建邮箱（external 永不自动开通/不获工作邮箱）；
+  邮箱密码为每邮箱独立 app password，不跟随 FDE2E 密码。
 - 应用 BFF（Bugsink / Skills 上游）：在生产 `/opt/fde2e/hive/.env` 配 `BUGSINK_URL`/`BUGSINK_TOKEN`/
   `BUGSINK_WEBHOOK_SECRET`、`SKILLS_PUBLIC_URL`/`SKILLS_ADMIN_URL`/`SKILLS_BFF_USER`/`SKILLS_BFF_PASS`/
   `SKILLS_ADMIN_USER`/`SKILLS_ADMIN_PASS`（compose 全部 `${KEY:-}` 可选，缺失只让对应路由 503，
@@ -245,6 +275,7 @@ vhost 模板在本目录 `nginx/`（目标：服务器 `${OPENRESTY_CONF_DIR}`�
 | 模板 | 目标文件 | 证书 |
 |---|---|---|
 | `hive.fde2e.com.conf` | `conf.d/hive.fde2e.com.conf` | `*.fde2e.com` → `/www/alpha/_ssl/` |
+| `accounts.fde2e.com.conf` | `conf.d/accounts.fde2e.com.conf` | `*.fde2e.com` → `/www/alpha/_ssl/`（复用泛证书，无新增 cert 文件） |
 | `site.fde2e.com.conf` | `conf.d/site.fde2e.com.conf` | `*.site.fde2e.com` → `/www/site/_ssl/`（新签） |
 | `site.worker.fde2e.com.conf` | `conf.d/site.worker.fde2e.com.conf` | `*.worker.fde2e.com` → `/www/worker/_ssl/`（已存在） |
 | `webrtc.worker.fde2e.com.conf` | `conf.d/webrtc.worker.fde2e.com.conf` | `*.worker.fde2e.com` → `/www/worker/_ssl/`（已存在） |
@@ -278,6 +309,58 @@ sudo docker exec 1Panel-openresty-uerE nginx -t && sudo docker exec 1Panel-openr
 静态根：`/opt/1panel/apps/openresty/openresty/www/hive/web`（容器 `/www/hive/web`）。deploy.sh
 在替换 `/opt/fde2e/hive/web` 后会自动同步到该静态根（cp + 原子目录交换）。
 
+### 4.1 accounts.fde2e.com vhost（change `hive-account-domains`，2026-12-29）
+
+`nginx/accounts.fde2e.com.conf` 是统一登录中心与用户端入口，与 hive vhost 共用同一 API
+进程（`127.0.0.1:8804`）与同一静态根 `/www/hive/web`，但会话 Cookie 各自 host-only
+（`Path=/`、`Secure`、`HttpOnly`、`SameSite=Lax`，不设 `Domain=.fde2e.com`；nginx 不改写
+Set-Cookie）。
+
+路由规则：
+
+| 路径 | 行为 |
+|---|---|
+| `/.well-known/openid-configuration`、`/.well-known/jwks.json` | 直达 API（OIDC issuer `https://accounts.fde2e.com`；JWKS 缓存 300s） |
+| 其它 `/.well-known/*` | 404（不落 SPA） |
+| `/oauth/authorize/consent` | SPA 页面（no-cache，try_files 回退 index.html） |
+| 其它 `/oauth/*` | 直达 API 协议端点（authorize/token/userinfo/revoke/introspect/logout） |
+| `/cli/authorize` | SPA 页面（CLI 浏览器授权） |
+| `POST /api/cli/token` | 直达 API（no-store；Cookie/Set-Cookie 原样透传） |
+| `/api/admin`、`/api/admin/*` | 404（accounts 域不代理管理 API，按 design §3） |
+| `/api/token-api/ws` | 直达 API，WebSocket Upgrade/Connection 透传（本 conf 自有的 `$accounts_connection_upgrade` map） |
+| `/api/mail/webmail/events` | 直达 API，SSE 长连接（`proxy_buffering off`，read timeout 3600s） |
+| `/api/*` | 直达 API（`Host`/`X-Forwarded-*` 透传；保留 Origin/CORS 头由 API 处理） |
+| `/` | SPA 回退（try_files index.html，no-cache） |
+
+证书与上线说明：
+
+- 证书复用 `*.fde2e.com` 泛证书（`/www/alpha/_ssl/fullchain.pem`、`privkey.pem`；acme.sh
+  DNS-01 续期 reloadcmd 已挂）。无需新签证书；若改用专用证书，只替换本 conf 的两行
+  `ssl_certificate*` 并 `nginx -t && nginx -s reload`。
+- `deploy-go.sh` 已把 `nginx/accounts.fde2e.com.conf` 随发布资产投递，并在远端备份旧
+  `conf.d/accounts.fde2e.com.conf` 为 `.pre-deploy` 后安装、随 hive vhost 一起 `nginx -t`
+  与 reload。
+- 手工上线：
+  ```bash
+  sudo install -m 644 deploy/hive/nginx/accounts.fde2e.com.conf \
+    /opt/1panel/apps/openresty/openresty/conf/conf.d/accounts.fde2e.com.conf
+  sudo docker exec <1Panel-openresty-容器> nginx -t && sudo docker exec <1Panel-openresty-容器> nginx -s reload
+  ```
+- 上线断言：
+  ```bash
+  curl -fsS https://accounts.fde2e.com/healthz                      # {"ok":true}
+  curl -fsS https://accounts.fde2e.com/.well-known/openid-configuration | grep accounts.fde2e.com
+  curl -s -o /dev/null -w '%{http_code}\n' https://accounts.fde2e.com/api/admin/accounts   # 404
+  curl -s -o /dev/null -w '%{http_code}\n' https://hive.fde2e.com/.well-known/openid-configuration # 410
+  curl -sI https://hive.fde2e.com/ | grep -i '^location: https://accounts.fde2e.com/\?redirectTo='  # 302
+  ```
+  （`hive.fde2e.com/` 未登录 302 依赖 OpenResty 的 `auth_request` 子请求探针
+  `GET /api/auth/me`；若 502/404 先查 OpenResty 构建是否含 `--with-http_auth_request_module`
+  与 `lua-nginx-module`。accounts 回跳带来的 `?sso_code=` 一次性 code 必须由 hive SPA 调用
+  `POST /api/auth/sso/exchange` 换取 host-only 管理会话并 `history.replaceState` 清 URL；
+  因此 hive vhost 对携带 `?sso_code=` 的页面请求放行到 SPA（`rewrite ^ /index.html break`），
+  不会再次 302 回 accounts 导致 code 无法消费。）
+
 ## 5. 防火墙（SWAS）
 
 公共 TURN 需要放行（先登记后使用，PORT.md 段外媒体面例外）：
@@ -309,6 +392,10 @@ aliyun swas-open CreateFirewallRule --RegionId cn-shanghai \
 
 ```bash
 curl -fsS https://hive.fde2e.com/healthz                     # {"ok":true}
+curl -fsS https://accounts.fde2e.com/healthz                 # {"ok":true}
+curl -fsS https://accounts.fde2e.com/.well-known/openid-configuration   # issuer = https://accounts.fde2e.com
+curl -s -o /dev/null -w '%{http_code}\n' https://accounts.fde2e.com/api/admin/accounts  # 404（accounts 域不代理管理 API）
+curl -s -o /dev/null -w '%{http_code}\n' https://hive.fde2e.com/.well-known/openid-configuration # 410（旧端点移除）
 curl -fsS https://hive.fde2e.com/api/auth/registration-policy
 curl -fsS https://site.worker.fde2e.com/healthz              # {"ok":true}
 curl -fsS https://webrtc.worker.fde2e.com/healthz            # db/coturn 探针

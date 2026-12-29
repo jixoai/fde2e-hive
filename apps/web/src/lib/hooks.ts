@@ -18,7 +18,6 @@ import {
   type AuditQuery,
   type AuthSettings,
   type AuthResult,
-  type LoginType,
   type CapabilityAdminResponse,
   type CreateSubAccountResponse,
   type CreateTunnelInput,
@@ -59,8 +58,14 @@ export const queryKeys = {
   policy: ["auth", "registration-policy"] as const,
   me: ["auth", "me"] as const,
   usernameAvailable: (username: string) => ["auth", "username-available", username] as const,
-  adminAccounts: (page: number, pageSize: number, search: string) =>
-    ["admin", "accounts", { page, pageSize, search }] as const,
+  adminAccounts: (params: {
+    page: number;
+    pageSize: number;
+    search: string;
+    actorKind?: string;
+    status?: string;
+  }) => ["admin", "accounts", params] as const,
+  adminAccountDetail: (accountId: string) => ["admin", "account-detail", accountId] as const,
   adminInviteRegistrations: (page: number, pageSize: number) =>
     ["admin", "invite-registrations", { page, pageSize }] as const,
   adminCapabilities: (accountId: string) => ["admin", "capabilities", accountId] as const,
@@ -88,7 +93,6 @@ export const queryKeys = {
     page: number;
     pageSize: number;
     status: string;
-    ownerType: string;
     q: string;
   }) => ["admin", "mailboxes", params] as const,
   adminMailAliases: (mailboxId: string) => ["admin", "mail-aliases", mailboxId] as const,
@@ -195,7 +199,7 @@ export function useRegisterInviteRegistration() {
 export function useLogin() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (input: { identifier: string; password: string; loginType: LoginType }): Promise<AuthResult> =>
+    mutationFn: (input: { identifier: string; password: string }): Promise<AuthResult> =>
       api.login(input),
     onSuccess: () => invalidateAuth(queryClient),
   });
@@ -285,6 +289,22 @@ export function useWebAuthnCredentialRemove() {
   });
 }
 
+/** accounts 域登录后签发一次性 sso_code（回跳 hive 管理端）。 */
+export function useSsoIssue() {
+  return useMutation({
+    mutationFn: (redirectTo: string) => api.ssoIssue(redirectTo),
+  });
+}
+
+/** hive 域用 sso_code 换取 host-only 管理会话。 */
+export function useSsoExchange() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (code: string) => api.ssoExchange(code),
+    onSuccess: () => invalidateAuth(queryClient),
+  });
+}
+
 export function useLogout() {
   const queryClient = useQueryClient();
   return useMutation({
@@ -306,14 +326,28 @@ export function useChangePassword() {
 // —— 管理面 hooks ——
 
 export function useAdminAccounts(
-  params: { page: number; pageSize: number; search: string },
+  params: {
+    page: number;
+    pageSize: number;
+    search: string;
+    actorKind?: "human" | "agent";
+    status?: "active" | "banned";
+  },
   enabled = true,
 ) {
   return useQuery<AccountsPage>({
-    queryKey: queryKeys.adminAccounts(params.page, params.pageSize, params.search),
+    queryKey: queryKeys.adminAccounts(params),
     queryFn: () => api.adminAccounts(params),
     enabled,
     placeholderData: (previous) => previous,
+  });
+}
+
+export function useAdminAccountDetail(accountId: string | null) {
+  return useQuery({
+    queryKey: queryKeys.adminAccountDetail(accountId ?? ""),
+    queryFn: () => api.adminAccountGet(accountId as string),
+    enabled: accountId !== null,
   });
 }
 
@@ -509,6 +543,13 @@ export function useAdminCreateAccount() {
   return useAdminMutation(api.adminCreateAccount);
 }
 
+export function useAdminSetAccountRole() {
+  return useAdminMutation(
+    (input: { id: string; role: "admin" | "user" }) =>
+      api.adminSetAccountRole(input.id, input.role),
+  );
+}
+
 export function useAdminBanAccount() {
   return useAdminMutation((input: { id: string; reason?: string }) =>
     api.adminBanAccount(input.id, input.reason),
@@ -644,7 +685,7 @@ export function useResetMailPassword() {
   return useMutation({
     mutationFn: (input: {
       currentPassword: string;
-      mode?: "follow_hive" | "random" | "manual";
+      mode?: "random" | "manual";
       newPassword?: string;
       confirmPassword?: string;
     }) => api.resetMailPassword(input),
@@ -658,7 +699,6 @@ export function useAdminMailboxes(params: {
   page: number;
   pageSize: number;
   status: string;
-  ownerType: string;
   q: string;
 }) {
   return useQuery<MailboxesPage>({

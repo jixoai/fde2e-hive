@@ -29,7 +29,7 @@ func TestAccountsCreateGeneratesPasswordToStderr(t *testing.T) {
 		gotPath, gotMethod = r.URL.Path, r.Method
 		gotBody = readJSONBody(t, r)
 		writeJSON(w, http.StatusCreated, `{
-			"account": {"id":"acct-9","username":"newbie","displayName":"新同事","role":"user","kind":"personal","status":"active","mustChangePassword":true,"createdAt":"2026-11-14T00:00:00Z","technical":{}},
+			"account": {"id":"acct-9","username":"newbie","displayName":"新同事","role":"user","realm":"internal","actorKind":"human","status":"active","mustChangePassword":true,"createdAt":"2026-11-14T00:00:00Z","technical":{}},
 			"initialPassword": "Temp-Pass-123",
 			"generated": true
 		}`)
@@ -42,8 +42,11 @@ func TestAccountsCreateGeneratesPasswordToStderr(t *testing.T) {
 	if gotMethod != http.MethodPost || gotPath != "/api/admin/accounts" {
 		t.Fatalf("wire = %s %s", gotMethod, gotPath)
 	}
-	if gotBody["username"] != "newbie" || gotBody["kind"] != "personal" {
+	if gotBody["username"] != "newbie" || gotBody["realm"] != "internal" || gotBody["actorKind"] != "human" {
 		t.Fatalf("body = %#v", gotBody)
+	}
+	if _, legacy := gotBody["kind"]; legacy {
+		t.Fatalf("body must not carry legacy kind: %#v", gotBody)
 	}
 	if strings.Contains(stdout, "Temp-Pass-123") {
 		t.Fatalf("stdout leaked the one-time password:\n%s", stdout)
@@ -56,7 +59,7 @@ func TestAccountsCreateGeneratesPasswordToStderr(t *testing.T) {
 func TestAccountsCreatePasswordOutFile(t *testing.T) {
 	app, _ := apiTestApp(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusCreated, `{
-			"account": {"id":"acct-9","username":"newbie","kind":"personal","status":"active","createdAt":"2026-11-14T00:00:00Z","technical":{}},
+			"account": {"id":"acct-9","username":"newbie","realm":"internal","actorKind":"human","status":"active","createdAt":"2026-11-14T00:00:00Z","technical":{}},
 			"initialPassword": "Temp-Pass-456",
 			"generated": true
 		}`)
@@ -97,14 +100,45 @@ func TestAccountsCreateRequiresYesWithoutTTY(t *testing.T) {
 	}
 }
 
-func TestAccountsCreateRejectsSubWithoutParent(t *testing.T) {
+func TestAccountsCreateRejectsLegacyKindAndParent(t *testing.T) {
 	app, _ := apiTestApp(t, http.NotFoundHandler())
-	code, _, stderr := runCLI(t, app, "", "accounts", "create", "--username", "kid", "--kind", "sub", "--yes")
-	if code == 0 {
-		t.Fatalf("expected usage failure")
+	for _, args := range [][]string{
+		{"accounts", "create", "--username", "kid", "--kind", "sub", "--yes"},
+		{"accounts", "create", "--username", "kid", "--parent", "acct-1", "--yes"},
+		{"accounts", "create", "--username", "kid", "--realm", "people", "--yes"},
+		{"accounts", "create", "--username", "kid", "--actor-kind", "robot", "--yes"},
+	} {
+		code, _, stderr := runCLI(t, app, "", args...)
+		if code != 2 {
+			t.Errorf("%v exit = %d, want 2\nstderr=%s", args, code, stderr)
+		}
 	}
-	if !strings.Contains(stderr, "--parent") {
-		t.Fatalf("stderr = %s", stderr)
+	code, _, stderr := runCLI(t, app, "", "accounts", "create", "--username", "kid", "--parent", "acct-1", "--yes")
+	if code != 2 || !strings.Contains(stderr, "unknown flag: --parent") {
+		t.Fatalf("--parent must be rejected as unknown flag: code=%d stderr=%s", code, stderr)
+	}
+}
+
+func TestAccountsCreateExternalAgent(t *testing.T) {
+	var gotBody map[string]any
+	app, _ := apiTestApp(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotBody = readJSONBody(t, r)
+		writeJSON(w, http.StatusCreated, `{
+			"account": {"id":"acct-10","username":"bot","realm":"internal","actorKind":"agent","status":"active","mustChangePassword":true,"createdAt":"2026-11-14T00:00:00Z","technical":{}},
+			"initialPassword": "Bot-Pass-1",
+			"generated": true
+		}`)
+	}))
+	code, stdout, stderr := runCLI(t, app, "", "accounts", "create", "--username", "bot",
+		"--realm", "internal", "--actor-kind", "agent", "--contact-name", "Bot", "--yes")
+	if code != 0 {
+		t.Fatalf("exit = %d stderr=%s", code, stderr)
+	}
+	if gotBody["realm"] != "internal" || gotBody["actorKind"] != "agent" || gotBody["contactName"] != "Bot" {
+		t.Fatalf("body = %#v", gotBody)
+	}
+	if strings.Contains(stdout, "Bot-Pass-1") || !strings.Contains(stderr, "Bot-Pass-1") {
+		t.Fatalf("one-time password handling: stdout=%s stderr=%s", stdout, stderr)
 	}
 }
 
@@ -130,51 +164,89 @@ func TestAccountsResetPassword(t *testing.T) {
 	}
 }
 
-func TestSubAccountsListReportsTotal(t *testing.T) {
+func TestOrgsMembersListReportsTotal(t *testing.T) {
 	app, _ := apiTestApp(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/api/accounts/sub" {
+		// Server contract: org detail carries the members array; there is no
+		// separate admin members-list endpoint.
+		if r.URL.Path != "/api/admin/orgs/org-1" {
 			t.Errorf("path = %s", r.URL.Path)
 		}
-		if r.URL.Query().Get("pageSize") != "20" {
-			t.Errorf("pageSize = %s", r.URL.Query().Get("pageSize"))
-		}
 		writeJSON(w, http.StatusOK, `{
-			"total":1,"page":1,"pageSize":20,"limit":5,
-			"items":[{"id":"sub-1","username":"kid","displayName":"Kid","parentUsername":"alice","status":"active","statusLabel":"正常","createdAt":"2026-11-01T00:00:00Z","technical":{}}]
+			"org":{"id":"org-1","name":"Acme","status":"active"},
+			"members":[
+				{"orgId":"org-1","accountId":"acct-1","username":"kid","displayName":"Kid","role":"member","status":"active","statusLabel":"正常"},
+				{"orgId":"org-1","accountId":"acct-0","username":"owner","displayName":"Owner","role":"owner","status":"active","statusLabel":"正常"}
+			],
+			"invitations":[],"grants":[],"authorizations":[]
 		}`)
 	}))
 
-	code, stdout, stderr := runCLI(t, app, "", "subaccounts", "list")
+	code, stdout, stderr := runCLI(t, app, "", "accounts", "orgs", "members", "list", "--org", "org-1")
 	if code != 0 {
 		t.Fatalf("exit = %d stderr=%s", code, stderr)
 	}
-	if !strings.Contains(stdout, "kid") || !strings.Contains(stdout, "alice") {
+	if !strings.Contains(stdout, "kid") || !strings.Contains(stdout, "member") {
 		t.Fatalf("table missing rows:\n%s", stdout)
 	}
-	if !strings.Contains(stderr, "total=1") {
+	if !strings.Contains(stderr, "total=2") {
 		t.Fatalf("total not reported to stderr:\n%s", stderr)
+	}
+
+	// positional orgId works too
+	var positionalPath string
+	app2, _ := apiTestApp(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		positionalPath = r.URL.Path
+		writeJSON(w, http.StatusOK, `{"org":{"id":"org-2"},"members":[]}`)
+	}))
+	code, _, stderr = runCLI(t, app2, "", "accounts", "orgs", "members", "list", "org-2")
+	if code != 0 {
+		t.Fatalf("positional exit = %d stderr=%s", code, stderr)
+	}
+	if positionalPath != "/api/admin/orgs/org-2" {
+		t.Fatalf("positional path = %s", positionalPath)
 	}
 }
 
-func TestSubAccountsCreate(t *testing.T) {
+func TestOrgsMembersCreate(t *testing.T) {
+	var gotBody map[string]any
+	var gotPath string
 	app, _ := apiTestApp(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPost || r.URL.Path != "/api/accounts/sub" {
-			t.Errorf("wire = %s %s", r.Method, r.URL.Path)
+		if r.Method != http.MethodPost {
+			t.Errorf("method = %s", r.Method)
 		}
+		gotPath = r.URL.Path
+		gotBody = readJSONBody(t, r)
 		writeJSON(w, http.StatusCreated, `{
-			"account":{"id":"sub-2","username":"kid2","kind":"sub","status":"active","createdAt":"2026-11-14T00:00:00Z","technical":{}},
+			"account":{"id":"sub-2","username":"kid2","realm":"external","actorKind":"human","status":"active","createdAt":"2026-11-14T00:00:00Z","technical":{}},
+			"member":{"accountId":"sub-2","role":"member","status":"active"},
 			"initialPassword":"Sub-Pass-1",
-			"generated":true,
-			"parentAccountId":"acct-1"
+			"generated":true
 		}`)
 	}))
 
-	code, _, stderr := runCLI(t, app, "", "subaccounts", "create", "--username", "kid2", "--yes")
+	code, _, stderr := runCLI(t, app, "", "accounts", "orgs", "members", "create", "org-1",
+		"--username", "kid2", "--role", "member", "--yes")
 	if code != 0 {
 		t.Fatalf("exit = %d stderr=%s", code, stderr)
 	}
+	if gotPath != "/api/admin/orgs/org-1/members" {
+		t.Fatalf("path = %s", gotPath)
+	}
+	if gotBody["username"] != "kid2" || gotBody["role"] != "member" {
+		t.Fatalf("body = %#v", gotBody)
+	}
 	if !strings.Contains(stderr, "Sub-Pass-1") {
 		t.Fatalf("stderr = %s", stderr)
+	}
+
+	// Existing account join path.
+	code, _, stderr = runCLI(t, app, "", "accounts", "orgs", "members", "create", "org-1",
+		"--account", "acct-9", "--role", "admin", "--yes")
+	if code != 0 {
+		t.Fatalf("existing account exit = %d stderr=%s", code, stderr)
+	}
+	if gotBody["accountId"] != "acct-9" || gotBody["role"] != "admin" {
+		t.Fatalf("body = %#v", gotBody)
 	}
 }
 
@@ -215,7 +287,7 @@ func TestOverviewRendersMetrics(t *testing.T) {
 			t.Errorf("path = %s", r.URL.Path)
 		}
 		writeJSON(w, http.StatusOK, `{
-			"account":{"id":"acct-1","username":"alice","role":"admin","roleLabel":"管理员","kind":"personal","status":"active","createdAt":"2026-01-01T00:00:00Z","technical":{}},
+			"account":{"id":"acct-1","username":"alice","role":"admin","roleLabel":"管理员","realm":"internal","actorKind":"human","status":"active","createdAt":"2026-01-01T00:00:00Z","technical":{}},
 			"summary":{"capabilitiesCount":12,"domainsActive":2,"tokensActive":3,"tunnelsActive":1},
 			"metrics":[{"key":"client-tunnels","label":"客户端隧道","value":2,"unit":"个","description":"生效中","href":"/tunnels?mode=tunnel"}],
 			"recentActivity":[{"id":"1","type":"auth.login","typeLabel":"登录","severity":"info","severityLabel":"信息","summary":"alice 登录","actorName":"alice","occurredAt":"2026-11-14T00:00:00Z","relativeTime":"刚刚","technical":{}}],

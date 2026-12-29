@@ -14,18 +14,17 @@ const capabilityAdminFixture = `{
   "items": [
     {"capability":"tokens:read","name":"查看令牌","description":"读取令牌列表","group":"security",
      "source":"manual","sourceLabel":"手动授予","expiresAt":null,
-     "inheritedFromParent":false,"inheritedFromUserId":null}
+     "inheritedFromOrg":false,"inheritedFromOrgId":null}
   ],
   "effective": [
     {"capability":"tokens:read","name":"查看令牌","description":"读取令牌列表","group":"security",
      "source":"manual","sourceLabel":"手动授予","expiresAt":null,
-     "inheritedFromParent":false,"inheritedFromUserId":null},
+     "inheritedFromOrg":false,"inheritedFromOrgId":null},
     {"capability":"audit:read","name":"查看审计","description":"读取审计事件","group":"security",
      "source":"manual","sourceLabel":"手动授予","expiresAt":null,
-     "inheritedFromParent":true,"inheritedFromUserId":"parent-1"}
+     "inheritedFromOrg":true,"inheritedFromOrgId":"org-1"}
   ],
-  "parentAccountId": null,
-  "inheritedFromParent": false
+  "inheritedFromOrg": false
 }`
 
 const inviteFixture = `{
@@ -122,11 +121,11 @@ func TestAccountsSetStatusValidation(t *testing.T) {
 	}
 }
 
-func TestAccountsCapabilitiesGet(t *testing.T) {
+func TestAccountsGrantsGet(t *testing.T) {
 	app, log := newCallLogApp(t, func(int, httpCall) (int, string) {
 		return http.StatusOK, capabilityAdminFixture
 	})
-	code, stdout, stderr := runCLI(t, app, "", "accounts", "capabilities", "acct-1")
+	code, stdout, stderr := runCLI(t, app, "", "accounts", "grants", "get", "acct-1")
 	if code != 0 {
 		t.Fatalf("exit = %d\nstderr=%s", code, stderr)
 	}
@@ -138,7 +137,7 @@ func TestAccountsCapabilitiesGet(t *testing.T) {
 		t.Fatalf("path = %s", calls[0].Path)
 	}
 
-	code, stdout, stderr = runCLI(t, app, "", "accounts", "capabilities", "acct-1", "-o", "json")
+	code, stdout, stderr = runCLI(t, app, "", "accounts", "grants", "get", "acct-1", "-o", "json")
 	if code != 0 {
 		t.Fatalf("json exit = %d\nstderr=%s", code, stderr)
 	}
@@ -152,13 +151,13 @@ func TestAccountsCapabilitiesGet(t *testing.T) {
 	}
 }
 
-func TestAccountsGrantCapability(t *testing.T) {
+func TestAccountsGrantsGrant(t *testing.T) {
 	app, log := newCallLogApp(t, func(int, httpCall) (int, string) {
 		return http.StatusOK, `{"capability":{"capability":"tokens:read","name":"查看令牌",
 "description":"读取令牌列表","group":"security","source":"manual","sourceLabel":"手动授予",
-"expiresAt":"2027-01-01T00:00:00Z","inheritedFromParent":false,"inheritedFromUserId":null}}`
+"expiresAt":"2027-01-01T00:00:00Z","inheritedFromOrg":false,"inheritedFromOrgId":null}}`
 	})
-	code, stdout, stderr := runCLI(t, app, "", "accounts", "grant", "acct-1",
+	code, stdout, stderr := runCLI(t, app, "", "accounts", "grants", "grant", "acct-1",
 		"--capability", "tokens:read", "--expires-at", "2027-01-01T00:00:00Z")
 	if code != 0 {
 		t.Fatalf("exit = %d\nstderr=%s", code, stderr)
@@ -176,9 +175,9 @@ func TestAccountsGrantCapability(t *testing.T) {
 	}
 
 	for _, args := range [][]string{
-		{"accounts", "grant", "acct-1"},
-		{"accounts", "grant", "acct-1", "--capability", "tokens:read", "--expires-at", "tomorrow"},
-		{"accounts", "grant", "acct-1", "--capability", "tokens:read", "--expires-at", "2020-01-01T00:00:00Z"},
+		{"accounts", "grants", "grant", "acct-1"},
+		{"accounts", "grants", "grant", "acct-1", "--capability", "tokens:read", "--expires-at", "tomorrow"},
+		{"accounts", "grants", "grant", "acct-1", "--capability", "tokens:read", "--expires-at", "2020-01-01T00:00:00Z"},
 	} {
 		code, _, _ := runCLI(t, app, "", args...)
 		if code != 2 {
@@ -187,11 +186,11 @@ func TestAccountsGrantCapability(t *testing.T) {
 	}
 }
 
-func TestAccountsRevokeCapability(t *testing.T) {
+func TestAccountsGrantsRevoke(t *testing.T) {
 	app, log := newCallLogApp(t, func(int, httpCall) (int, string) {
 		return http.StatusOK, `{"ok":true}`
 	})
-	code, _, stderr := runCLI(t, app, "", "accounts", "revoke-capability", "acct-1", "--capability", "tokens:read")
+	code, _, stderr := runCLI(t, app, "", "accounts", "grants", "revoke", "acct-1", "--capability", "tokens:read")
 	if code != 2 {
 		t.Fatalf("exit = %d, want 2\nstderr=%s", code, stderr)
 	}
@@ -200,7 +199,7 @@ func TestAccountsRevokeCapability(t *testing.T) {
 	}
 	mustContain(t, stderr, "--yes", "refusal")
 
-	code, stdout, stderr := runCLI(t, app, "", "accounts", "revoke-capability", "acct-1",
+	code, stdout, stderr := runCLI(t, app, "", "accounts", "grants", "revoke", "acct-1",
 		"--capability", "tokens:read", "--yes")
 	if code != 0 {
 		t.Fatalf("exit = %d\nstderr=%s", code, stderr)
@@ -213,11 +212,11 @@ func TestAccountsRevokeCapability(t *testing.T) {
 	mustContain(t, stdout, "已回收", "revoke output")
 }
 
-func TestAccountsSetCapabilities(t *testing.T) {
+func TestAccountsGrantsSet(t *testing.T) {
 	app, log := newCallLogApp(t, func(int, httpCall) (int, string) {
 		return http.StatusOK, capabilityAdminFixture
 	})
-	code, _, stderr := runCLI(t, app, "", "accounts", "set-capabilities", "acct-1",
+	code, _, stderr := runCLI(t, app, "", "accounts", "grants", "set", "acct-1",
 		"--capability", "tokens:read")
 	if code != 2 {
 		t.Fatalf("exit = %d, want 2\nstderr=%s", code, stderr)
@@ -226,7 +225,7 @@ func TestAccountsSetCapabilities(t *testing.T) {
 		t.Fatalf("requests = %d", log.count())
 	}
 
-	code, stdout, stderr := runCLI(t, app, "", "accounts", "set-capabilities", "acct-1",
+	code, stdout, stderr := runCLI(t, app, "", "accounts", "grants", "set", "acct-1",
 		"--capability", "tokens:read", "--capability", "audit:read", "--capability", "tokens:read", "--yes")
 	if code != 0 {
 		t.Fatalf("exit = %d\nstderr=%s", code, stderr)
@@ -246,7 +245,7 @@ func TestAccountsSetCapabilities(t *testing.T) {
 	}
 	mustContain(t, stdout, "CAPABILITY", "set output")
 
-	code, stdout, stderr = runCLI(t, app, "", "accounts", "set-capabilities", "acct-1", "--clear", "--yes")
+	code, stdout, stderr = runCLI(t, app, "", "accounts", "grants", "set", "acct-1", "--clear", "--yes")
 	if code != 0 {
 		t.Fatalf("clear exit = %d\nstderr=%s", code, stderr)
 	}
@@ -257,8 +256,8 @@ func TestAccountsSetCapabilities(t *testing.T) {
 	}
 
 	for _, args := range [][]string{
-		{"accounts", "set-capabilities", "acct-1", "--yes"},
-		{"accounts", "set-capabilities", "acct-1", "--clear", "--capability", "tokens:read", "--yes"},
+		{"accounts", "grants", "set", "acct-1", "--yes"},
+		{"accounts", "grants", "set", "acct-1", "--clear", "--capability", "tokens:read", "--yes"},
 	} {
 		code, _, _ := runCLI(t, app, "", args...)
 		if code != 2 {

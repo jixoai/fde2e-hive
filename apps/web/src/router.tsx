@@ -1,21 +1,23 @@
-// FDE2E Hive web —— 路由表（react-router 8 createBrowserRouter）
+// FDE2E Hive web —— 路由表（react-router 8 createBrowserRouter；按 Host 分流两套入口）
 //
-// **扁平 canonical 表**（spec console-ux「作用域切换器与真源唯一」/ design §2.2）：
-// 每个对象概念只有一个 canonical 路径，数据随顶栏作用域切换器变化；**不再**为同一
-// 概念维护「用户页 + 管理页」两套注册（旧 `/admin/*` 一律收敛）。
+// hive.fde2e.com（内部管理端）：员工管理 / 客户管理 / 企业管理 / 应用 / 权限模板 / 系统，
+// 全部管理路由 RequireAdmin；未登录跳 accounts 登录（redirectTo=当前 hive URL）。
+// accounts.fde2e.com（统一登录中心与用户端）：登录/注册/找回/改密 + 扁平用户端导航
+// （首页/我的应用/账号信息/登录与安全/关联的应用/我的组织）。
 //
-// 公共页（/login、/register）与强改密页（/change-password）走各自独立品牌壳；
-// 其余全部登录页共用 `AppShell` 一套壳。管理组页面用 `RequireAdmin` 逐路由包裹。
-//
-// 懒加载：非首屏页 `React.lazy` 分包（首屏不含管理台/列表页代码）。
+// 懒加载：非首屏页 React.lazy 分包。
 import { Suspense, lazy } from "react";
-import { Navigate, createBrowserRouter } from "react-router";
+import { Navigate, Outlet, createBrowserRouter } from "react-router";
 
+import { AccountSecurityPage } from "@/routes/account-security-page";
 import { AccountPage } from "@/routes/account-page";
+import { AccountsHomePage } from "@/routes/accounts/accounts-home-page";
+import { AppStoppedPage, MyAppsPage } from "@/routes/accounts/my-apps-page";
 import { AppShell } from "@/routes/app-shell";
 import { ChangePasswordPage } from "@/routes/change-password-page";
 import { CliAuthorizePage } from "@/routes/cli-authorize-page";
 import { DashboardPage } from "@/routes/dashboard-page";
+import { ExternalRedirect, HiveLegacyRedirect } from "@/routes/external-redirect";
 import {
   FullPageLoading,
   NotFoundPage,
@@ -25,9 +27,13 @@ import {
 } from "@/routes/guards";
 import { ForgotPasswordPage } from "@/routes/forgot-password-page";
 import { LoginPage } from "@/routes/login-page";
+import { MyOrgsPage, OrgAppsPage, OrgInvitationsPage, OrgMembersPage, OrgSettingsPage } from "@/routes/orgs/orgs-pages";
 import { OAuthConsentPage } from "@/routes/oauth-consent-page";
 import { RegisterPage } from "@/routes/register-page";
+import { SsoExchangeGate } from "@/routes/sso-exchange-gate";
 import { CapabilityDenied, CapabilityGate } from "@/lib/capability-gate";
+import { accountsOrigin, currentEntry, resolveEntry, type Entry } from "@/lib/entry";
+import { EntryProvider } from "@/lib/entry-context";
 
 const AdminAccountsPage = lazy(() =>
   import("@/routes/admin/accounts-page").then((module) => ({ default: module.AdminAccountsPage })),
@@ -55,6 +61,30 @@ const AdminOIDCClientsPage = lazy(() =>
     default: module.OIDCClientsPage,
   })),
 );
+const AdminCustomersPage = lazy(() =>
+  import("@/routes/admin/customers-page").then((module) => ({ default: module.AdminCustomersPage })),
+);
+const AdminOrgsPage = lazy(() =>
+  import("@/routes/admin/orgs-page").then((module) => ({ default: module.AdminOrgsPage })),
+);
+const AdminOrgCreationRequestsPage = lazy(() =>
+  import("@/routes/admin/org-creation-requests-page").then((module) => ({
+    default: module.AdminOrgCreationRequestsPage,
+  })),
+);
+const AdminOrgDetailPage = lazy(() =>
+  import("@/routes/admin/org-detail-page").then((module) => ({
+    default: module.AdminOrgDetailPage,
+  })),
+);
+const AdminAppsPage = lazy(() =>
+  import("@/routes/admin/apps-catalog-page").then((module) => ({ default: module.AdminAppsPage })),
+);
+const AdminPermissionTemplatesPage = lazy(() =>
+  import("@/routes/admin/permission-templates-page").then((module) => ({
+    default: module.AdminPermissionTemplatesPage,
+  })),
+);
 const AuthorizedAppsPage = lazy(() =>
   import("@/routes/authorized-apps-page").then((module) => ({
     default: module.AuthorizedAppsPage,
@@ -62,11 +92,6 @@ const AuthorizedAppsPage = lazy(() =>
 );
 const TunnelsPage = lazy(() =>
   import("@/routes/tunnels-page").then((module) => ({ default: module.TunnelsPage })),
-);
-const SubAccountsPage = lazy(() =>
-  import("@/routes/admin/subaccounts-page").then((module) => ({
-    default: module.SubAccountsPage,
-  })),
 );
 const WebrtcPage = lazy(() =>
   import("@/routes/webrtc-page").then((module) => ({ default: module.WebrtcPage })),
@@ -85,11 +110,9 @@ const MailSettingsPage = lazy(() =>
     default: module.MailSettingsPage,
   })),
 );
-/* 联系线索（contact-hub）：非 admin 也可经能力分配进入，故用 CapabilityGate 而非 RequireAdmin。 */
 const ContactPage = lazy(() =>
   import("@/routes/contact-page").then((module) => ({ default: module.ContactPage })),
 );
-/* 应用组（hive-app-integrations）：容器只做壳与能力门，子路由由容器内部承接（`apps/*` 通配）。 */
 const BugsinkApp = lazy(() =>
   import("@/routes/apps/bugsink-app").then((module) => ({ default: module.BugsinkApp })),
 );
@@ -116,6 +139,9 @@ const MagpieManagePage = lazy(() =>
 const SmsPage = lazy(() =>
   import("@/routes/sms-page").then((module) => ({ default: module.SmsPage })),
 );
+const DomainsPage = lazy(() =>
+  import("@/routes/domains-page").then((module) => ({ default: module.DomainsPage })),
+);
 const AliyunRamPage = lazy(() =>
   import("@/routes/aliyun-ram-page").then((module) => ({ default: module.AliyunRamPage })),
 );
@@ -124,16 +150,12 @@ const PointsManagePage = lazy(() =>
     default: module.PointsManagePage,
   })),
 );
-const DomainsPage = lazy(() =>
-  import("@/routes/domains-page").then((module) => ({ default: module.DomainsPage })),
-);
 
 function SuspensePage({ children }: { children: React.ReactNode }) {
   return <Suspense fallback={<FullPageLoading chrome={false} />}>{children}</Suspense>;
 }
 
-/** 管理组页面（仅 admin；非 admin 落「权限不足」就地态）。
- *  就地嵌在 AppShell 内容区 → RequireAdmin 传 inline（不重复品牌头）。 */
+/** 管理组页面（仅 admin；非 admin 落「权限不足」就地态，归位到 FDE2E 账号）。 */
 function AdminOnly({ children }: { children: React.ReactNode }) {
   return (
     <RequireAdmin variant="inline">
@@ -142,192 +164,433 @@ function AdminOnly({ children }: { children: React.ReactNode }) {
   );
 }
 
-export const router = createBrowserRouter([
-  {
-    path: "/",
-    element: (
-      <RequireAuth>
-        <AppShell />
-      </RequireAuth>
-    ),
-    children: [
-      { index: true, element: <DashboardPage /> },
-      { path: "tunnels", element: (<SuspensePage><CapabilityGate need="tunnels:read" pendingFallback={<FullPageLoading chrome={false} />} fallback={<CapabilityDenied need="tunnels:read" title="无法查看隧道" description="查看隧道需要「查看隧道」能力；请联系管理员为你的账号开通。" />}><TunnelsPage /></CapabilityGate></SuspensePage>) },
-      { path: "webrtc", element: (<SuspensePage><CapabilityGate need="webrtc:read" pendingFallback={<FullPageLoading chrome={false} />} fallback={<CapabilityDenied need="webrtc:read" title="无法查看 WebRTC" description="查看 WebRTC 需要「查看音视频」能力；请联系管理员为你的账号开通。" />}><WebrtcPage /></CapabilityGate></SuspensePage>) },
-      /* 应用组：能力可见性在导航层（admin 直通 / can(capability)），页面内另有 CapabilityGate
-         兜底直接 URL 访问；`*` 通配交容器内部分工子路由，router 路径不再细分。 */
-      { path: "apps/bugsink/*", element: <SuspensePage><BugsinkApp /></SuspensePage> },
-      { path: "apps/skills/*", element: <SuspensePage><SkillsApp /></SuspensePage> },
-      { path: "apps/dive/*", element: (<SuspensePage><CapabilityGate need="dive:read" pendingFallback={<FullPageLoading chrome={false} />} fallback={<CapabilityDenied need="dive:read" title="无法查看 Dive 远程配置" description="查看 Dive 远程配置需要「查看 Dive 配置」能力；请联系管理员为你的账号开通。" />}><DiveApp /></CapabilityGate></SuspensePage>) },
-      { path: "apps/models/*", element: (<SuspensePage><CapabilityGate need="models:read" pendingFallback={<FullPageLoading chrome={false} />} fallback={<CapabilityDenied need="models:read" title="无法查看模型管理" description="查看模型管理需要「查看模型配置」能力；请联系管理员为你的账号开通。" />}><ModelsApp /></CapabilityGate></SuspensePage>) },
-      { path: "apps/token-api/*", element: (<SuspensePage><CapabilityGate need="tokenapi:read" pendingFallback={<FullPageLoading chrome={false} />} fallback={<CapabilityDenied need="tokenapi:read" title="无法查看 Token API" description="查看 Token API 需要「查看 Token API」能力；请联系管理员为你的账号开通。" />}><TokenApiApp /></CapabilityGate></SuspensePage>) },
-      {
-        path: "sms",
-        // SmsPage owns its capability gate (page header + denied state), keeping
-        // the forbidden screenshot consistent with loading/empty/error/success.
-        element: (
-          <SuspensePage>
-            <SmsPage />
-          </SuspensePage>
-        ),
-      },
-      {
-        path: "domains",
-        // DomainsPage owns its capability gate (page header + denied state), matching /sms.
-        element: (
-          <SuspensePage>
-            <DomainsPage />
-          </SuspensePage>
-        ),
-      },
-      {
-        path: "aliyun-ram",
-        element: (
-          <AdminOnly>
+function LegacyRedirect({ to }: { to: string }) {
+  return <Navigate to={to} replace />;
+}
+
+const HIVE_ADMIN_LEGACY: Array<{ path: string; to?: string }> = [
+  { path: "/admin", to: "/users" },
+  { path: "/admin/accounts", to: "/users" },
+  { path: "/admin/subaccounts", to: "/orgs" },
+  { path: "/subaccounts", to: "/orgs" },
+  { path: "/admin/mailboxes", to: "/mailboxes" },
+  { path: "/admin/capabilities", to: "/capabilities" },
+  { path: "/admin/oauth-clients", to: "/oauth-clients" },
+  { path: "/admin/settings", to: "/settings" },
+  { path: "/admin/domains", to: "/domains" },
+  { path: "/admin/tunnels", to: "/tunnels?mode=tunnel" },
+];
+
+/** hive 入口：独立登录/注册/找回/授权页全部折叠到 accounts 域（整页替换）。 */
+function hiveAuthRoutes() {
+  return [
+    { path: "/login", element: <HiveLegacyRedirect /> },
+    { path: "/register", element: <HiveLegacyRedirect /> },
+    { path: "/forgot-password", element: <HiveLegacyRedirect /> },
+    { path: "/oauth/authorize/consent", element: <HiveLegacyRedirect /> },
+    { path: "/cli/authorize", element: <HiveLegacyRedirect /> },
+  ];
+}
+
+function hiveRoutes() {
+  return [
+    {
+      path: "/",
+      element: (
+        <SsoExchangeGate>
+          <RequireAuth>
+            <AppShell />
+          </RequireAuth>
+        </SsoExchangeGate>
+      ),
+      children: [
+        { index: true, element: <Navigate to="/users" replace /> },
+        { path: "users", element: <AdminOnly><AdminAccountsPage /></AdminOnly> },
+        { path: "capabilities", element: <AdminOnly><AdminCapabilitiesPage /></AdminOnly> },
+        { path: "mailboxes", element: <AdminOnly><AdminMailboxesPage /></AdminOnly> },
+        {
+          path: "invite-registrations",
+          element: <AdminOnly><AdminInviteRegistrationsPage /></AdminOnly>,
+        },
+        { path: "customers", element: <AdminOnly><AdminCustomersPage /></AdminOnly> },
+        { path: "orgs", element: <AdminOnly><AdminOrgsPage /></AdminOnly> },
+        { path: "orgs/:id", element: <AdminOnly><AdminOrgDetailPage /></AdminOnly> },
+        {
+          path: "org-requests",
+          element: <AdminOnly><AdminOrgCreationRequestsPage /></AdminOnly>,
+        },
+        { path: "apps", element: <AdminOnly><AdminAppsPage /></AdminOnly> },
+        {
+          path: "permission-templates",
+          element: <AdminOnly><AdminPermissionTemplatesPage /></AdminOnly>,
+        },
+        /* 应用组：能力可见性在导航层，页面内另有 CapabilityGate 兜底直接 URL 访问。 */
+        { path: "apps/bugsink/*", element: <SuspensePage><BugsinkApp /></SuspensePage> },
+        { path: "apps/skills/*", element: <SuspensePage><SkillsApp /></SuspensePage> },
+        {
+          path: "apps/dive/*",
+          element: (
             <SuspensePage>
-              <AliyunRamPage />
+              <CapabilityGate
+                need="dive:read"
+                pendingFallback={<FullPageLoading chrome={false} />}
+                fallback={
+                  <CapabilityDenied
+                    need="dive:read"
+                    title="无法查看 Dive 远程配置"
+                    description="查看 Dive 远程配置需要「查看 Dive 配置」能力；请联系管理员为你的账号开通。"
+                  />
+                }
+              >
+                <DiveApp />
+              </CapabilityGate>
             </SuspensePage>
-          </AdminOnly>
-        ),
-      },
-      { path: "apps/chat/*", element: <AdminOnly><SuspensePage><ChatApp /></SuspensePage></AdminOnly> },
-      {
-        path: "apps/magpie/*",
-        element: (
-          <AdminOnly>
+          ),
+        },
+        {
+          path: "apps/models/*",
+          element: (
             <SuspensePage>
-              <MagpieManagePage />
+              <CapabilityGate
+                need="models:read"
+                pendingFallback={<FullPageLoading chrome={false} />}
+                fallback={
+                  <CapabilityDenied
+                    need="models:read"
+                    title="无法查看模型管理"
+                    description="查看模型管理需要「查看模型配置」能力；请联系管理员为你的账号开通。"
+                  />
+                }
+              >
+                <ModelsApp />
+              </CapabilityGate>
             </SuspensePage>
-          </AdminOnly>
-        ),
-      },
-      {
-        path: "apps/points/*",
-        element: (
-          <AdminOnly>
+          ),
+        },
+        {
+          path: "apps/token-api/*",
+          element: (
             <SuspensePage>
-              <PointsManagePage />
+              <CapabilityGate
+                need="tokenapi:read"
+                pendingFallback={<FullPageLoading chrome={false} />}
+                fallback={
+                  <CapabilityDenied
+                    need="tokenapi:read"
+                    title="无法查看 Token API"
+                    description="查看 Token API 需要「查看 Token API」能力；请联系管理员为你的账号开通。"
+                  />
+                }
+              >
+                <TokenApiApp />
+              </CapabilityGate>
             </SuspensePage>
-          </AdminOnly>
-        ),
-      },
-      {
-        path: "contact",
-        element: (
-          <SuspensePage>
-            <CapabilityGate
-              need="contact:read"
-              pendingFallback={<FullPageLoading chrome={false} />}
-              fallback={
-                <CapabilityDenied
-                  need="contact:read"
-                  title="无法查看联系线索"
-                  description="查看联系线索需要「查看联系线索」能力；请联系管理员为你的账号开通。"
-                />
-              }
-            >
-              <ContactPage />
-            </CapabilityGate>
-          </SuspensePage>
-        ),
-      },
-      { path: "subaccounts", element: <SuspensePage><SubAccountsPage /></SuspensePage> },
-      { path: "mail", element: <SuspensePage><MailPage /></SuspensePage> },
-      {
-        path: "mail/settings",
-        element: (
-          <SuspensePage>
-            <MailSettingsPage />
-          </SuspensePage>
-        ),
-      },
-      // API 令牌可签发覆盖全部能力的机器凭据，属管理面（spec app-integrations）。
-      { path: "tokens", element: <AdminOnly><SuspensePage><TokensPage /></SuspensePage></AdminOnly> },
-      // 审计是跨应用治理事实，属管理面（spec app-integrations）。
-      { path: "audit", element: <AdminOnly><SuspensePage><AuditPage /></SuspensePage></AdminOnly> },
-      { path: "account", element: <AccountPage /> },
-      {
-        path: "account/authorized-apps",
-        element: (
-          <SuspensePage>
-            <AuthorizedAppsPage />
-          </SuspensePage>
-        ),
-      },
-      { path: "users", element: <AdminOnly><AdminAccountsPage /></AdminOnly> },
-      { path: "mailboxes", element: <AdminOnly><AdminMailboxesPage /></AdminOnly> },
-      {
-        path: "invite-registrations",
-        element: <AdminOnly><AdminInviteRegistrationsPage /></AdminOnly>,
-      },
-      { path: "capabilities", element: <AdminOnly><AdminCapabilitiesPage /></AdminOnly> },
-      { path: "oauth-clients", element: <AdminOnly><AdminOIDCClientsPage /></AdminOnly> },
-      { path: "settings", element: <AdminOnly><AdminSettingsPage /></AdminOnly> },
-    ],
-  },
-  /* 旧管理台路径收敛（服务端 308 见 deploy/hive/nginx/hive.fde2e.com.conf；
-     这里是 SPA 内直访的兜底重定向，保持旧链接可达）。 */
-  { path: "/admin", element: <Navigate to="/users" replace /> },
-  { path: "/admin/accounts", element: <Navigate to="/users" replace /> },
-  /* 域名管理独立成页（feat-hive-domain-dns）；旧管理台路径收敛到 /domains。 */
-  { path: "/admin/domains", element: <Navigate to="/domains" replace /> },
-  { path: "/admin/tunnels", element: <Navigate to="/tunnels?mode=tunnel" replace /> },
-  { path: "/admin/subaccounts", element: <Navigate to="/subaccounts" replace /> },
-  { path: "/admin/mailboxes", element: <Navigate to="/mailboxes" replace /> },
-  { path: "/admin/capabilities", element: <Navigate to="/capabilities" replace /> },
-  { path: "/admin/oauth-clients", element: <Navigate to="/oauth-clients" replace /> },
-  { path: "/admin/settings", element: <Navigate to="/settings" replace /> },
-  {
-    /* 改密页自带独立品牌壳（与登录/注册同构）——不挂 AppShell，避免双品牌头。 */
-    path: "/change-password",
-    element: (
-      <RequireAuth>
-        <ChangePasswordPage />
-      </RequireAuth>
-    ),
-  },
-  {
-    /* OIDC 第三方授权同意页（change feat-hive-oidc-provider）：需登录会话；
-       未登录由 RequireAuth 带 from 跳 /login?next=，登录后回到本页。 */
-    path: "/oauth/authorize/consent",
-    element: (
-      <RequireAuth>
-        <OAuthConsentPage />
-      </RequireAuth>
-    ),
-  },
-  {
-    /* 命令行授权页（change hive-cli §5.3）：CLI 打开的独立页，需登录会话；不挂 AppShell。 */
-    path: "/cli/authorize",
-    element: (
-      <RequireAuth>
-        <CliAuthorizePage />
-      </RequireAuth>
-    ),
-  },
-  {
-    path: "/register",
-    element: (
-      <RedirectIfAuthenticated>
-        <RegisterPage />
-      </RedirectIfAuthenticated>
-    ),
-  },
-  {
-    path: "/login",
-    element: (
-      <RedirectIfAuthenticated>
-        <LoginPage />
-      </RedirectIfAuthenticated>
-    ),
-  },
-  {
-    path: "/forgot-password",
-    element: (
-      <RedirectIfAuthenticated>
-        <ForgotPasswordPage />
-      </RedirectIfAuthenticated>
-    ),
-  },
-  { path: "*", element: <NotFoundPage /> },
-]);
+          ),
+        },
+        {
+          path: "sms",
+          // SmsPage owns its capability gate (page header + denied state), keeping
+          // the forbidden screenshot consistent with loading/empty/error/success.
+          element: (
+            <SuspensePage>
+              <SmsPage />
+            </SuspensePage>
+          ),
+        },
+        {
+          path: "domains",
+          // DomainsPage owns its capability gate (page header + denied state), matching /sms.
+          element: (
+            <SuspensePage>
+              <DomainsPage />
+            </SuspensePage>
+          ),
+        },
+        {
+          path: "aliyun-ram",
+          element: (
+            <AdminOnly>
+              <SuspensePage>
+                <AliyunRamPage />
+              </SuspensePage>
+            </AdminOnly>
+          ),
+        },
+        { path: "apps/chat/*", element: <AdminOnly><ChatApp /></AdminOnly> },
+        { path: "apps/magpie/*", element: <AdminOnly><MagpieManagePage /></AdminOnly> },
+        {
+          path: "apps/points/*",
+          element: (
+            <AdminOnly>
+              <SuspensePage>
+                <PointsManagePage />
+              </SuspensePage>
+            </AdminOnly>
+          ),
+        },
+        {
+          path: "contact",
+          element: (
+            <SuspensePage>
+              <CapabilityGate
+                need="contact:read"
+                pendingFallback={<FullPageLoading chrome={false} />}
+                fallback={
+                  <CapabilityDenied
+                    need="contact:read"
+                    title="无法查看联系线索"
+                    description="查看联系线索需要「查看联系线索」能力；请联系管理员为你的账号开通。"
+                  />
+                }
+              >
+                <ContactPage />
+              </CapabilityGate>
+            </SuspensePage>
+          ),
+        },
+        { path: "mail", element: <SuspensePage><MailPage /></SuspensePage> },
+        { path: "mail/settings", element: <SuspensePage><MailSettingsPage /></SuspensePage> },
+        { path: "tunnels", element: <SuspensePage><CapabilityGate need="tunnels:read" pendingFallback={<FullPageLoading chrome={false} />} fallback={<CapabilityDenied need="tunnels:read" title="无法查看隧道" description="查看隧道需要「查看隧道」能力；请联系管理员为你的账号开通。" />}><TunnelsPage /></CapabilityGate></SuspensePage> },
+        { path: "webrtc", element: <SuspensePage><CapabilityGate need="webrtc:read" pendingFallback={<FullPageLoading chrome={false} />} fallback={<CapabilityDenied need="webrtc:read" title="无法查看 WebRTC" description="查看 WebRTC 需要「查看音视频」能力；请联系管理员为你的账号开通。" />}><WebrtcPage /></CapabilityGate></SuspensePage> },
+        { path: "tokens", element: <AdminOnly><TokensPage /></AdminOnly> },
+        { path: "audit", element: <AdminOnly><AuditPage /></AdminOnly> },
+        { path: "oauth-clients", element: <AdminOnly><AdminOIDCClientsPage /></AdminOnly> },
+        { path: "settings", element: <AdminOnly><AdminSettingsPage /></AdminOnly> },
+        {
+          /* 用户端账户页不在 hive 域：整页替换到 accounts 域。 */
+          path: "account/*",
+          element: <ExternalRedirect target={`${accountsOrigin()}/account`} />,
+        },
+      ],
+    },
+    ...HIVE_ADMIN_LEGACY.map((rule) => ({
+      path: rule.path,
+      element: <LegacyRedirect to={rule.to ?? "/users"} />,
+    })),
+    ...hiveAuthRoutes(),
+    {
+      path: "/change-password",
+      element: <ExternalRedirect target={`${accountsOrigin()}/change-password`} />,
+    },
+    { path: "*", element: <NotFoundPage /> },
+  ];
+}
+
+function accountsRoutes() {
+  const shell = (
+    <RequireAuth>
+      <AppShell />
+    </RequireAuth>
+  );
+  return [
+    {
+      path: "/",
+      element: shell,
+      children: [
+        { index: true, element: <AccountsHomePage /> },
+        { path: "account", element: <AccountPage /> },
+        { path: "account/security", element: <AccountSecurityPage /> },
+        {
+          path: "account/authorized-apps",
+          element: <SuspensePage><AuthorizedAppsPage /></SuspensePage>,
+        },
+        { path: "apps", element: <MyAppsPage /> },
+        {
+          path: "apps/token-api/*",
+          element: (
+            <SuspensePage>
+              <CapabilityGate
+                need="tokenapi:read"
+                pendingFallback={<FullPageLoading chrome={false} />}
+                fallback={
+                  <CapabilityDenied
+                    need="tokenapi:read"
+                    title="无法查看 Token API"
+                    description="查看 Token API 需要「查看 Token API」能力；请联系管理员为你的账号开通。"
+                  />
+                }
+              >
+                <TokenApiApp />
+              </CapabilityGate>
+            </SuspensePage>
+          ),
+        },
+        { path: "apps/:key/stopped", element: <AppStoppedPage /> },
+        { path: "orgs", element: <MyOrgsPage /> },
+        { path: "orgs/:id", element: <OrgMembersPage /> },
+        { path: "orgs/:id/invitations", element: <OrgInvitationsPage /> },
+        { path: "orgs/:id/apps", element: <OrgAppsPage /> },
+        { path: "orgs/:id/settings", element: <OrgSettingsPage /> },
+        {
+          path: "tunnels",
+          element: (
+            <SuspensePage>
+              <CapabilityGate
+                need="tunnels:read"
+                pendingFallback={<FullPageLoading chrome={false} />}
+                fallback={
+                  <CapabilityDenied
+                    need="tunnels:read"
+                    title="无法查看隧道"
+                    description="查看隧道需要「查看隧道」能力；请联系管理员为你的账号开通。"
+                  />
+                }
+              >
+                <TunnelsPage />
+              </CapabilityGate>
+            </SuspensePage>
+          ),
+        },
+        {
+          path: "webrtc",
+          element: (
+            <SuspensePage>
+              <CapabilityGate
+                need="webrtc:read"
+                pendingFallback={<FullPageLoading chrome={false} />}
+                fallback={
+                  <CapabilityDenied
+                    need="webrtc:read"
+                    title="无法查看 WebRTC"
+                    description="查看 WebRTC 需要「查看音视频」能力；请联系管理员为你的账号开通。"
+                  />
+                }
+              >
+                <WebrtcPage />
+              </CapabilityGate>
+            </SuspensePage>
+          ),
+        },
+        {
+          path: "domains",
+          element: (
+            <SuspensePage>
+              <CapabilityGate
+                need="domains:read"
+                pendingFallback={<FullPageLoading chrome={false} />}
+                fallback={
+                  <CapabilityDenied
+                    need="domains:read"
+                    title="无法查看域名管理"
+                    description="查看域名管理需要「查看域名」能力；请联系管理员为你的账号开通。"
+                  />
+                }
+              >
+                <DomainsPage />
+              </CapabilityGate>
+            </SuspensePage>
+          ),
+        },
+        { path: "mail", element: <SuspensePage><MailPage /></SuspensePage> },
+        { path: "mail/settings", element: <SuspensePage><MailSettingsPage /></SuspensePage> },
+        {
+          path: "tokens",
+          element: (
+            <SuspensePage>
+              <CapabilityGate
+                need="tokens:read"
+                pendingFallback={<FullPageLoading chrome={false} />}
+                fallback={
+                  <CapabilityDenied
+                    need="tokens:read"
+                    title="无法查看访问令牌"
+                    description="查看访问令牌需要「读取 API 令牌」能力；请联系管理员为你的账号开通。"
+                  />
+                }
+              >
+                <TokensPage />
+              </CapabilityGate>
+            </SuspensePage>
+          ),
+        },
+      ],
+    },
+    {
+      /* 改密页自带独立品牌壳（不挂 AppShell）。 */
+      path: "/change-password",
+      element: (
+        <RequireAuth>
+          <ChangePasswordPage />
+        </RequireAuth>
+      ),
+    },
+    {
+      path: "/oauth/authorize/consent",
+      element: (
+        <RequireAuth>
+          <OAuthConsentPage />
+        </RequireAuth>
+      ),
+    },
+    {
+      path: "/cli/authorize",
+      element: (
+        <RequireAuth>
+          <CliAuthorizePage />
+        </RequireAuth>
+      ),
+    },
+    {
+      path: "/register",
+      element: (
+        <RedirectIfAuthenticated>
+          <RegisterPage />
+        </RedirectIfAuthenticated>
+      ),
+    },
+    {
+      path: "/login",
+      element: (
+        <RedirectIfAuthenticated>
+          <LoginPage />
+        </RedirectIfAuthenticated>
+      ),
+    },
+    {
+      path: "/forgot-password",
+      element: (
+        <RedirectIfAuthenticated>
+          <ForgotPasswordPage />
+        </RedirectIfAuthenticated>
+      ),
+    },
+    { path: "/admin", element: <LegacyRedirect to="/account" /> },
+    { path: "/admin/*", element: <LegacyRedirect to="/account" /> },
+    { path: "/subaccounts", element: <LegacyRedirect to="/orgs" /> },
+    { path: "/users", element: <LegacyRedirect to="/account" /> },
+    { path: "*", element: <NotFoundPage /> },
+  ];
+}
+
+/** 按入口构建路由表（`EntryProvider` 包裹，守卫/壳层读取同一入口）。 */
+export function buildRoutes(entry: Entry) {
+  const routes = entry === "accounts" ? accountsRoutes() : hiveRoutes();
+  return [
+    {
+      path: "/",
+      element: (
+        <EntryProvider entry={entry}>
+          <EntryOutlet />
+        </EntryProvider>
+      ),
+      children: routes,
+    },
+  ];
+}
+
+/** EntryProvider 下的路由出口。 */
+function EntryOutlet() {
+  return <Outlet />;
+}
+
+/** 不入壳、供测试与覆盖检查引用的页面导出。 */
+export const ROUTE_PAGES = { DashboardPage };
+
+/** 创建一个入口的 router（测试可用 buildAppRouter）。 */
+export function createAppRouter(entry: Entry = currentEntry()) {
+  return createBrowserRouter(buildRoutes(entry));
+}
+
+export const router = createAppRouter();
+
+export { resolveEntry, currentEntry, DashboardPage };

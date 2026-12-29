@@ -1,8 +1,8 @@
 // FDE2E Hive web —— PageHeader（页面头通用件，design §2.3 通用页面骨架）
 //
-// 层级：eyebrow（可选，定位/分组）→ h1（24px，页面唯一主标题）→ 一句话目的陈述
-// → 右上主操作/次操作。窄屏（<sm）主操作下移满宽（thumb-reach）。
-// 纯布局组合件（无自造材质）：标题/说明走语义令牌，动作区放官方 Button 等。
+// 层级：h1（24px，页面唯一主标题）→ 右上主操作/次操作；新页面不使用 eyebrow/description。
+// 窄屏（<sm）主操作下移满宽（thumb-reach）。
+// 纯布局组合件（无自造材质）：标题走语义令牌，动作区放官方 Button 等。
 import type * as React from "react";
 
 import { cn } from "@/lib/utils";
@@ -14,9 +14,10 @@ export function PageHeader({
   actions,
   className,
 }: {
-  /** 可选前缀（分组/定位，如「平台 · 总览」），12px 弱化文字。 */
+  /** @deprecated 设计圣杯：眉标不再使用（保留兼容未迁移页面）。 */
   eyebrow?: React.ReactNode;
   title: React.ReactNode;
+  /** @deprecated 设计圣杯：页面说明句不再使用（保留兼容未迁移页面）。 */
   description?: React.ReactNode;
   actions?: React.ReactNode;
   className?: string;

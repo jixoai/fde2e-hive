@@ -816,6 +816,11 @@ func requireWebAuthnBrowserSession(ctx context.Context) (session.Snapshot, *apie
 			WithHint("通行密钥管理只接受浏览器会话").
 			WithAction("请在控制台「账户」页管理通行密钥")
 	}
+	if snap.Audience != session.AudienceAccounts {
+		return snap, apierr.New(http.StatusForbidden, apierr.CodeForbidden, "通行密钥管理只接受 accounts 域会话").
+			WithHint("hive 域会话不能管理通行密钥").
+			WithAction("请在 accounts.fde2e.com 登录后管理")
+	}
 	return snap, nil
 }
 

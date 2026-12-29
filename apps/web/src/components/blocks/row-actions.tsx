@@ -18,15 +18,20 @@ export function RowActions({
   children,
   label = "更多操作",
   size = "icon-sm",
+  className,
 }: {
   children: React.ReactNode;
   label?: string;
   /** 触控面（390 卡片）取官方 `icon-lg`；表格保持密集档 `icon-sm`。 */
   size?: "icon-sm" | "icon-lg";
+  /** 额外类（如 390 触控 `max-md:size-11 pointer-coarse:size-11`）；不覆盖官方几何默认值。 */
+  className?: string;
 }) {
   return (
     <DropdownMenu>
-      <DropdownMenuTrigger render={<Button variant="ghost" size={size} aria-label={label} />}>
+      <DropdownMenuTrigger
+        render={<Button variant="ghost" size={size} aria-label={label} className={className} />}
+      >
         <EllipsisIcon />
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-44">

@@ -472,6 +472,10 @@ func (a *api) smsAccessFor(ctx context.Context, scope string) (smsAccess, *apier
 	if apiErr != nil {
 		return smsAccess{}, apiErr
 	}
+	if snap.Account.Realm != "internal" {
+		a.auditFailedGate(ctx, snap, "capability.denied", "realm_external", map[string]any{"capability": "sms"})
+		return smsAccess{}, smsForbidden("该功能仅对内部账号开放", "外部账号不可访问内部资源")
+	}
 	if scope != "" {
 		if scopeErr := requireScope(ctx, scope); scopeErr != nil {
 			return smsAccess{}, scopeErr

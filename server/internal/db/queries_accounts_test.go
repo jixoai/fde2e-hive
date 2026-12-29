@@ -34,8 +34,8 @@ func TestAccountsAdminQueries(t *testing.T) {
 	sub, err := q.CreateAccount(ctx, sqlcgen.CreateAccountParams{
 		Username:                 subName,
 		DisplayName:              "Sub " + suffix,
-		Kind:                     "sub",
-		ParentAccountID:          &parentID,
+		Realm:                    "external",
+		ActorKind:                "human",
 		Role:                     "user",
 		MustChangePassword:       true,
 		InitialPasswordExpiresAt: pgTimestamptz(initialExpiry),
@@ -47,8 +47,8 @@ func TestAccountsAdminQueries(t *testing.T) {
 		t.Fatalf("CreateAccount(sub): %v", err)
 	}
 	trackQueryAccount(t, pool, sub.ID)
-	if sub.ParentAccountID != parentID || sub.Kind != "sub" || !sub.MustChangePassword {
-		t.Errorf("created sub = %+v, want kind=sub parent=%s mustChange=true", sub, parentID)
+	if sub.Realm != "external" || sub.ActorKind != "human" || !sub.MustChangePassword {
+		t.Errorf("created sub = %+v, want realm=external human mustChange=true", sub)
 	}
 	if !sub.InitialPasswordExpiresAt.Valid || !sub.InitialPasswordExpiresAt.Time.Equal(initialExpiry) {
 		t.Errorf("initial password expiry = %v, want %v", sub.InitialPasswordExpiresAt, initialExpiry)
@@ -72,7 +72,8 @@ func TestAccountsAdminQueries(t *testing.T) {
 	admin, err := q.CreateAccount(ctx, sqlcgen.CreateAccountParams{
 		Username:           adminName,
 		DisplayName:        "Admin " + suffix,
-		Kind:               "personal",
+		Realm:              "internal",
+		ActorKind:          "human",
 		Role:               "admin",
 		MustChangePassword: false,
 		CreatedVia:         "internal",
@@ -104,10 +105,14 @@ func TestAccountsAdminQueries(t *testing.T) {
 	if err != nil || len(adminRows) != 1 || adminRows[0].ID != admin.ID {
 		t.Fatalf("admin role filter = %+v, %v", adminRows, err)
 	}
-	kind := "sub"
-	subRows, err := q.ListAccountsAdmin(ctx, sqlcgen.ListAccountsAdminParams{Search: &search, Kind: &kind, Page: 1, PageSize: 10})
+	realm := "external"
+	subRows, err := q.ListAccountsAdmin(ctx, sqlcgen.ListAccountsAdminParams{Search: &search, Realm: &realm, Page: 1, PageSize: 10})
 	if err != nil || len(subRows) != 1 {
-		t.Fatalf("sub kind filter = %d rows, %v; want 1", len(subRows), err)
+		t.Fatalf("realm filter = %d rows, %v; want 1", len(subRows), err)
+	}
+	actorKind := "human"
+	if rowsAll, err := q.ListAccountsAdmin(ctx, sqlcgen.ListAccountsAdminParams{Search: &search, ActorKind: &actorKind, Page: 1, PageSize: 10}); err != nil || len(rowsAll) != 3 {
+		t.Fatalf("actorKind filter = %d rows, %v; want 3", len(rowsAll), err)
 	}
 
 	// Pagination is stable and total ignores the page window.
@@ -130,8 +135,8 @@ func TestAccountsAdminQueries(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetAccountAdminByID: %v", err)
 	}
-	if detail.ParentUsername == nil || *detail.ParentUsername != parentName {
-		t.Errorf("detail parent username = %v, want %s", detail.ParentUsername, parentName)
+	if detail.Realm != "external" || detail.ActorKind != "human" {
+		t.Errorf("detail realm/actorKind = %s/%s, want external/human", detail.Realm, detail.ActorKind)
 	}
 	if !detail.CredentialExpiresAt.Valid {
 		t.Error("detail credential expiry missing")
@@ -256,41 +261,11 @@ func TestAccountsAdminQueries(t *testing.T) {
 		t.Errorf("remaining session = %q, want %q", remainingHash, keepHash)
 	}
 
-	updated, err := q.UpdateAccountRole(ctx, sqlcgen.UpdateAccountRoleParams{Role: "admin", AccountID: sub.ID})
-	if err != nil || updated.Role != "admin" {
-		t.Fatalf("UpdateAccountRole = %+v, %v", updated, err)
-	}
-
-	parentFilter := parentID
-	subs, err := q.ListSubAccounts(ctx, sqlcgen.ListSubAccountsParams{ParentAccountID: &parentFilter, Page: 1, PageSize: 10})
-	if err != nil || len(subs) != 1 || subs[0].ID != sub.ID {
-		t.Fatalf("ListSubAccounts = %+v, %v", subs, err)
-	}
-	subTotal, err := q.CountSubAccounts(ctx, sqlcgen.CountSubAccountsParams{ParentAccountID: &parentFilter})
-	if err != nil || subTotal != 1 {
-		t.Fatalf("CountSubAccounts = %d, %v; want 1", subTotal, err)
-	}
-	partial := suffix[:6]
-	searched, err := q.ListSubAccounts(ctx, sqlcgen.ListSubAccountsParams{ParentAccountID: &parentFilter, Search: &partial, Page: 1, PageSize: 10})
-	if err != nil || len(searched) != 1 {
-		t.Fatalf("searched sub accounts = %d, %v", len(searched), err)
-	}
-
-	// Advisory lock + count is the concurrency-safe quota primitive.
-	if err := db.WithTx(ctx, pool, func(ctx context.Context, txq *sqlcgen.Queries) error {
-		if err := txq.AcquireSubAccountQuotaLock(ctx, parentID); err != nil {
-			return err
-		}
-		n, err := txq.CountSubAccounts(ctx, sqlcgen.CountSubAccountsParams{ParentAccountID: &parentFilter})
-		if err != nil {
-			return err
-		}
-		if n != 1 {
-			t.Errorf("count under quota lock = %d, want 1", n)
-		}
-		return nil
-	}); err != nil {
-		t.Fatalf("WithTx quota lock: %v", err)
+	// An external account cannot be promoted to admin (DB constraint).
+	if _, err := q.UpdateAccountRole(ctx, sqlcgen.UpdateAccountRoleParams{Role: "admin", AccountID: sub.ID}); err == nil {
+		t.Fatalf("UpdateAccountRole(external->admin) succeeded, want constraint violation")
+	} else if !isCheckViolation(err) {
+		t.Fatalf("UpdateAccountRole(external->admin) error = %v, want 23514", err)
 	}
 
 	// Batch capability replacement: upsert twice is idempotent, then a smaller
@@ -398,7 +373,8 @@ func TestWithTxRollsBackOnError(t *testing.T) {
 		if _, err := q.CreateAccount(ctx, sqlcgen.CreateAccountParams{
 			Username:           username,
 			DisplayName:        "Rollback",
-			Kind:               "personal",
+			Realm:              "internal",
+			ActorKind:          "human",
 			Role:               "user",
 			MustChangePassword: false,
 			CreatedVia:         "internal",
@@ -466,34 +442,52 @@ func TestCapabilityCatalogAndEffectiveSet(t *testing.T) {
 		t.Errorf("missing definition error = %v, want ErrNoRows", err)
 	}
 
-	parentID := seedQueryAccount(t, pool, queryTestUsername(suffix, "qp"), "user", "active", "personal", nil)
-	childID := seedQueryAccount(t, pool, queryTestUsername(suffix, "qc"), "user", "active", "sub", &parentID)
+	// Organization inheritance: member inherits active org grants; an expired own
+	// row does not shadow the org grant; an active own row wins.
+	orgOwner := seedQueryAccountRealm(t, pool, queryTestUsername(suffix, "qp"), "user", "active", "external", "human")
+	childID := seedQueryAccountRealm(t, pool, queryTestUsername(suffix, "qc"), "user", "active", "external", "human")
+	var orgID string
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.QueryRow(ctx,
+		`INSERT INTO orgs (name, owner_account_id) VALUES ($1, $2::uuid) RETURNING id::text`,
+		"Org "+suffix, orgOwner).Scan(&orgID); err != nil {
+		_ = tx.Rollback(ctx)
+		t.Fatalf("insert org: %v", err)
+	}
+	if _, err := tx.Exec(ctx,
+		`INSERT INTO org_members (org_id, account_id, role) VALUES ($1::uuid, $2::uuid, 'owner'), ($1::uuid, $3::uuid, 'member')`,
+		orgID, orgOwner, childID); err != nil {
+		_ = tx.Rollback(ctx)
+		t.Fatalf("insert org members: %v", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatalf("commit org: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `DELETE FROM orgs WHERE id = $1::text::uuid`, orgID)
+	})
 
 	past := time.Now().Add(-time.Hour).UTC().Truncate(time.Second)
 	future := time.Now().Add(time.Hour).UTC().Truncate(time.Second)
-	if _, err := q.UpsertCapabilityGrants(ctx, sqlcgen.UpsertCapabilityGrantsParams{
-		AccountID: parentID,
-		Grants: mustJSON(t, []capabilityGrantJSON{
-			{Slug: groups[0].slug},
-			{Slug: groups[1].slug},
-		}),
-	}); err != nil {
+	if _, err := pool.Exec(ctx,
+		`INSERT INTO org_capability_grants (org_id, capability_slug, source) VALUES ($1::uuid, $2, 'manual'), ($1::uuid, $3, 'manual')`,
+		orgID, groups[0].slug, groups[1].slug); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := q.UpsertCapabilityGrants(ctx, sqlcgen.UpsertCapabilityGrantsParams{
 		AccountID: childID,
 		Grants: mustJSON(t, []capabilityGrantJSON{
-			{Slug: groups[1].slug, ExpiresAt: &past},   // expired own row must not shadow parent
-			{Slug: groups[2].slug, ExpiresAt: &future}, // active own row shadows nothing else
+			{Slug: groups[1].slug, ExpiresAt: &past},   // expired own row must not shadow org
+			{Slug: groups[2].slug, ExpiresAt: &future}, // active own row wins
 		}),
 	}); err != nil {
 		t.Fatal(err)
 	}
 
-	effective, err := q.ListEffectiveCapabilities(ctx, sqlcgen.ListEffectiveCapabilitiesParams{
-		AccountID:       childID,
-		ParentAccountID: &parentID,
-	})
+	effective, err := q.ListEffectiveCapabilities(ctx, childID)
 	if err != nil {
 		t.Fatalf("ListEffectiveCapabilities: %v", err)
 	}
@@ -511,10 +505,10 @@ func TestCapabilityCatalogAndEffectiveSet(t *testing.T) {
 		t.Errorf("effective slugs = %v", slugs)
 	}
 	if !got[groups[0].slug].Inherited {
-		t.Error("parent-only grant should be inherited")
+		t.Error("org-only grant should be inherited")
 	}
 	if !got[groups[1].slug].Inherited {
-		t.Error("expired own grant must not shadow the parent grant")
+		t.Error("expired own grant must not shadow the organization grant")
 	}
 	if got[groups[2].slug].Inherited {
 		t.Error("active own grant must not be marked inherited")

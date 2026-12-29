@@ -392,7 +392,7 @@ func TestLoginConcurrentFailureDoesNotLeakIdentifierExistence(t *testing.T) {
 			go func() {
 				defer wg.Done()
 				req, err := http.NewRequest(http.MethodPost, env.server.URL+"/api/auth/login",
-					strings.NewReader(fmt.Sprintf(`{"identifier":%q,"password":"wrong password","loginType":"enterprise"}`, identifier)))
+					strings.NewReader(fmt.Sprintf(`{"identifier":%q,"password":"wrong password"}`, identifier)))
 				if err != nil {
 					statuses <- 0
 					return
@@ -507,7 +507,7 @@ func TestEmailPasswordLogin(t *testing.T) {
 	seedAccountEmail(t, pool, accountID, email, "mailbox", true)
 
 	res := env.do(t, http.MethodPost, "/api/auth/login",
-		fmt.Sprintf(`{"identifier":%q,"password":%q,"loginType":"enterprise"}`, strings.ToUpper(email), password), nil)
+		fmt.Sprintf(`{"identifier":%q,"password":%q}`, strings.ToUpper(email), password), nil)
 	if res.status != http.StatusOK {
 		t.Fatalf("email password login status = %d, want 200 (body %s)", res.status, res.body)
 	}
@@ -537,7 +537,7 @@ func TestEmailPasswordLogin(t *testing.T) {
 
 	// A missing email identity keeps the uniform 401.
 	unknown := env.do(t, http.MethodPost, "/api/auth/login",
-		fmt.Sprintf(`{"identifier":%q,"password":%q,"loginType":"enterprise"}`, "missing"+suffix+"@fde2e.com", password), nil)
+		fmt.Sprintf(`{"identifier":%q,"password":%q}`, "missing"+suffix+"@fde2e.com", password), nil)
 	if unknown.status != http.StatusUnauthorized {
 		t.Fatalf("unknown email status = %d, want 401 (body %s)", unknown.status, unknown.body)
 	}
@@ -634,8 +634,8 @@ func TestRegistrationAndMeExposeEmailIdentity(t *testing.T) {
 	// Ordinary users (kind=user) have no email identity: registration must not
 	// write account_emails and the account snapshot carries no email.
 	account := bodyAccount(t, res.body)
-	if account["kind"] != "user" {
-		t.Errorf("registration account.kind = %v, want user", account["kind"])
+	if account["realm"] != "external" || account["actorKind"] != "human" {
+		t.Errorf("registration account.realm = %v, want external", account["realm"])
 	}
 	if got := account["email"]; got != "" {
 		t.Errorf("registration account.email = %v, want empty", got)
@@ -672,7 +672,7 @@ func TestLoginIdentifierValidation(t *testing.T) {
 		t.Fatalf("empty identifier status = %d, want 422 (body %s)", empty.status, empty.body)
 	}
 	malformed := env.do(t, http.MethodPost, "/api/auth/login",
-		`{"identifier":"not-an-email@","password":"whatever password","loginType":"enterprise"}`, nil)
+		`{"identifier":"not-an-email@","password":"whatever password"}`, nil)
 	if malformed.status != http.StatusBadRequest {
 		t.Fatalf("malformed email status = %d, want 400 (body %s)", malformed.status, malformed.body)
 	}

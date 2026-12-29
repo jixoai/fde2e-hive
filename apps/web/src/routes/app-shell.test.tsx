@@ -9,6 +9,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 
 import { AppShell } from "@/routes/app-shell";
+import { EntryProvider } from "@/lib/entry-context";
 import { Toaster } from "@/components/ui/sonner";
 import { json, makeMe, mountApi } from "@/test/list-harness";
 
@@ -135,6 +136,27 @@ describe("AppShell 键盘与可访问性", () => {
       const accessibleName = button.getAttribute("aria-label") ?? button.textContent?.trim() ?? "";
       expect(accessibleName.length).toBeGreaterThan(0);
     }
+  });
+
+  it("accounts 入口文档标题为「FDE2E 账号」；hive 默认为「Hive 管理端」", async () => {
+    mountApi((url) => {
+      if (url.startsWith("/api/auth/me")) return json(makeMe({ role: "admin" }));
+      throw new Error(`unexpected request: ${url}`);
+    });
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={["/"]}>
+          <EntryProvider entry="accounts">
+            <AppShell />
+          </EntryProvider>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    await screen.findByRole("main");
+    expect(document.title).toBe("FDE2E 账号");
   });
 
   it("Toast 区域以 aria-live=polite 播报（role=status 语义）且中文标注", () => {

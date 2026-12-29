@@ -151,7 +151,7 @@ function itemFromCatalogSlug(slug: string, subject: SubjectState, now: number): 
     return {
       ...catalog,
       state: "inherited",
-      reason: `本账号的直接授予已于 ${formatDateTime(direct.expiresAt)} 过期；当前由父账号继承生效`,
+      reason: `本账号的直接授予已于 ${formatDateTime(direct.expiresAt)} 过期；当前由组织继承生效`,
     };
   }
   if (direct && directExpired) {
@@ -162,7 +162,7 @@ function itemFromCatalogSlug(slug: string, subject: SubjectState, now: number): 
     };
   }
   if (inherited) {
-    return { ...catalog, state: "inherited", reason: "继承自父账号，不可在此移除" };
+    return { ...catalog, state: "inherited", reason: "继承自所属组织，不可在此移除" };
   }
   return { ...catalog, state: "available" };
 }
@@ -188,7 +188,7 @@ function itemFromExtraSlug(slug: string, subject: SubjectState, now: number): Pe
     return {
       ...base,
       state: "inherited",
-      reason: `本账号的直接授予已于 ${formatDateTime(direct.expiresAt)} 过期；当前由父账号继承生效`,
+      reason: `本账号的直接授予已于 ${formatDateTime(direct.expiresAt)} 过期；当前由组织继承生效`,
     };
   }
   if (direct && directExpired) {
@@ -198,7 +198,7 @@ function itemFromExtraSlug(slug: string, subject: SubjectState, now: number): Pe
       reason: `已于 ${formatDateTime(direct.expiresAt)} 过期，如需继续使用请重新授予`,
     };
   }
-  if (inherited) return { ...base, state: "inherited", reason: "继承自父账号，不可在此移除" };
+  if (inherited) return { ...base, state: "inherited", reason: "继承自所属组织，不可在此移除" };
   return { ...base, state: "available" };
 }
 

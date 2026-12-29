@@ -9,9 +9,11 @@ SELECT
   a.id::text AS id,
   a.username,
   a.display_name,
-  a.kind,
-  (COALESCE(a.parent_id::text, ''))::text AS parent_account_id,
-  p.username AS parent_username,
+  a.realm,
+  a.actor_kind,
+  a.contact_name,
+  a.contact_email,
+  a.contact_phone,
   a.role,
   a.status,
   a.must_change_password,
@@ -22,21 +24,16 @@ SELECT
   a.updated_at,
   c.expires_at AS credential_expires_at
 FROM accounts a
-LEFT JOIN accounts p ON p.id = a.parent_id
 LEFT JOIN credentials c ON c.account_id = a.id AND c.provider = 'password'
-WHERE a.kind IN ('personal', 'sub')
-  AND (
+WHERE (
     sqlc.narg('search')::text IS NULL
     OR a.username ILIKE '%' || sqlc.narg('search')::text || '%'
     OR a.display_name ILIKE '%' || sqlc.narg('search')::text || '%'
   )
+  AND (sqlc.narg('realm')::text IS NULL OR a.realm = sqlc.narg('realm')::text)
+  AND (sqlc.narg('actor_kind')::text IS NULL OR a.actor_kind = sqlc.narg('actor_kind')::text)
   AND (sqlc.narg('role')::text IS NULL OR a.role = sqlc.narg('role')::text)
   AND (sqlc.narg('status')::text IS NULL OR a.status = sqlc.narg('status')::text)
-  AND (sqlc.narg('kind')::text IS NULL OR a.kind = sqlc.narg('kind')::text)
-  AND (
-    sqlc.narg('parent_account_id')::text IS NULL
-    OR a.parent_id = sqlc.narg('parent_account_id')::text::uuid
-  )
 ORDER BY a.created_at DESC, a.id DESC
 LIMIT sqlc.arg('page_size')::int
 OFFSET ((GREATEST(sqlc.arg('page')::int, 1) - 1) * sqlc.arg('page_size')::int);
@@ -44,28 +41,26 @@ OFFSET ((GREATEST(sqlc.arg('page')::int, 1) - 1) * sqlc.arg('page_size')::int);
 -- name: CountAccountsAdmin :one
 SELECT count(*)::bigint AS total
 FROM accounts a
-WHERE a.kind IN ('personal', 'sub')
-  AND (
+WHERE (
     sqlc.narg('search')::text IS NULL
     OR a.username ILIKE '%' || sqlc.narg('search')::text || '%'
     OR a.display_name ILIKE '%' || sqlc.narg('search')::text || '%'
   )
+  AND (sqlc.narg('realm')::text IS NULL OR a.realm = sqlc.narg('realm')::text)
+  AND (sqlc.narg('actor_kind')::text IS NULL OR a.actor_kind = sqlc.narg('actor_kind')::text)
   AND (sqlc.narg('role')::text IS NULL OR a.role = sqlc.narg('role')::text)
-  AND (sqlc.narg('status')::text IS NULL OR a.status = sqlc.narg('status')::text)
-  AND (sqlc.narg('kind')::text IS NULL OR a.kind = sqlc.narg('kind')::text)
-  AND (
-    sqlc.narg('parent_account_id')::text IS NULL
-    OR a.parent_id = sqlc.narg('parent_account_id')::text::uuid
-  );
+  AND (sqlc.narg('status')::text IS NULL OR a.status = sqlc.narg('status')::text);
 
 -- name: GetAccountAdminByID :one
 SELECT
   a.id::text AS id,
   a.username,
   a.display_name,
-  a.kind,
-  (COALESCE(a.parent_id::text, ''))::text AS parent_account_id,
-  p.username AS parent_username,
+  a.realm,
+  a.actor_kind,
+  a.contact_name,
+  a.contact_email,
+  a.contact_phone,
   a.role,
   a.status,
   a.must_change_password,
@@ -76,26 +71,24 @@ SELECT
   a.updated_at,
   c.expires_at AS credential_expires_at
 FROM accounts a
-LEFT JOIN accounts p ON p.id = a.parent_id
 LEFT JOIN credentials c ON c.account_id = a.id AND c.provider = 'password'
 WHERE a.id = sqlc.arg('account_id')::text::uuid;
 
 -- name: CreateAccount :one
--- One round trip: account row + password credential. `created_via` is an input
--- so open/invite/internal registration can share the statement. The optional
--- initial password expiry is mirrored onto the credential row (expired initial
--- passwords must be rejected at login).
+-- One round trip: account row + password credential. `realm` and `actor_kind`
+-- are explicit inputs (columns have no default). `created_via` is an input so
+-- open/invite/internal registration can share the statement.
 WITH created AS (
   INSERT INTO accounts (
-    username, display_name, kind, parent_id, role, status,
+    username, display_name, realm, actor_kind, role, status,
     must_change_password, initial_password_expires_at, created_via, created_by,
     created_at, updated_at
   )
   VALUES (
     sqlc.arg('username')::text,
     sqlc.arg('display_name')::text,
-    sqlc.arg('kind')::text,
-    sqlc.narg('parent_account_id')::text::uuid,
+    sqlc.arg('realm')::text,
+    sqlc.arg('actor_kind')::text,
     sqlc.arg('role')::text,
     'active',
     sqlc.arg('must_change_password')::boolean,
@@ -104,7 +97,7 @@ WITH created AS (
     sqlc.narg('created_by')::text::uuid,
     now(), now()
   )
-  RETURNING id, username, display_name, kind, parent_id, role, status,
+  RETURNING id, username, display_name, realm, actor_kind, role, status,
             must_change_password, initial_password_expires_at, created_via,
             created_by, created_at, updated_at
 ),
@@ -118,8 +111,8 @@ SELECT
   c.id::text AS id,
   c.username,
   c.display_name,
-  c.kind,
-  (COALESCE(c.parent_id::text, ''))::text AS parent_account_id,
+  c.realm,
+  c.actor_kind,
   c.role,
   c.status,
   c.must_change_password,
@@ -211,56 +204,6 @@ UPDATE accounts
 SET role = sqlc.arg('role')::text, updated_at = now()
 WHERE id = sqlc.arg('account_id')::text::uuid
 RETURNING id::text AS id, username, role, status, updated_at;
-
--- name: ListSubAccounts :many
-SELECT
-  a.id::text AS id,
-  a.username,
-  a.display_name,
-  (COALESCE(a.parent_id::text, ''))::text AS parent_account_id,
-  p.username AS parent_username,
-  a.role,
-  a.status,
-  a.must_change_password,
-  a.initial_password_expires_at,
-  a.created_via,
-  (COALESCE(a.created_by::text, ''))::text AS created_by,
-  a.created_at,
-  a.updated_at
-FROM accounts a
-LEFT JOIN accounts p ON p.id = a.parent_id
-WHERE a.kind = 'sub'
-  AND (
-    sqlc.narg('parent_account_id')::text IS NULL
-    OR a.parent_id = sqlc.narg('parent_account_id')::text::uuid
-  )
-  AND (
-    sqlc.narg('search')::text IS NULL
-    OR a.username ILIKE '%' || sqlc.narg('search')::text || '%'
-    OR a.display_name ILIKE '%' || sqlc.narg('search')::text || '%'
-  )
-ORDER BY a.created_at DESC, a.id DESC
-LIMIT sqlc.arg('page_size')::int
-OFFSET ((GREATEST(sqlc.arg('page')::int, 1) - 1) * sqlc.arg('page_size')::int);
-
--- name: CountSubAccounts :one
-SELECT count(*)::bigint AS total
-FROM accounts a
-WHERE a.kind = 'sub'
-  AND (
-    sqlc.narg('parent_account_id')::text IS NULL
-    OR a.parent_id = sqlc.narg('parent_account_id')::text::uuid
-  )
-  AND (
-    sqlc.narg('search')::text IS NULL
-    OR a.username ILIKE '%' || sqlc.narg('search')::text || '%'
-    OR a.display_name ILIKE '%' || sqlc.narg('search')::text || '%'
-  );
-
--- name: AcquireSubAccountQuotaLock :exec
--- Serializes "count children then create" for one parent account. Transaction
--- scoped; callers must already be inside db.WithTx.
-SELECT pg_advisory_xact_lock(hashtext(sqlc.arg('parent_account_id')::text));
 
 -- name: ListDirectCapabilityGrants :many
 -- Direct (non-inherited) grants, including expired rows: the admin capability

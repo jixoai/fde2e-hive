@@ -135,7 +135,7 @@ describe("PasskeyManager 五态", () => {
     mockCredentialsState({ data: { items: [credential] } });
     renderPage(<PasskeyManager />, { route: "/account" });
     expect(screen.getByText("我的 MacBook")).toBeInTheDocument();
-    expect(screen.getByText("已备份同步")).toBeInTheDocument();
+    expect(screen.getByText("已备份")).toBeInTheDocument();
     expect(screen.getByText("从未使用")).toBeInTheDocument();
     expect(screen.getByText(/前缀 AbCdEfGhIjKl/)).toBeInTheDocument();
     expect(screen.getByText(/传输方式 设备内置 \/ 跨设备（手机）/)).toBeInTheDocument();
@@ -169,7 +169,7 @@ describe("PasskeyManager 动作", () => {
       credential: { id: "new-cred" },
       name: "办公室 YubiKey",
     });
-    expect(toast.success).toHaveBeenCalledWith("已添加通行密钥，下次登录可直接使用");
+    expect(toast.success).toHaveBeenCalledWith("已添加通行密钥");
   });
 
   it("添加取消时给可读提示", async () => {

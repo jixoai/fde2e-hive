@@ -71,6 +71,10 @@ type Config struct {
 
 	LogLevel slog.Level
 
+	// HiveOrigin is HIVE_ORIGIN (default https://hive.fde2e.com): the only
+	// origin the accounts SSO redirectTo allowlist accepts.
+	HiveOrigin string
+
 	// Magpie holds the Token API usage-query upstream (MAGPIE_* env).
 	Magpie Magpie
 
@@ -200,7 +204,7 @@ type Mail struct {
 // when a signing key is configured (inline PEM or a 0600 file); otherwise every
 // /oauth and /.well-known endpoint stays unregistered.
 type OIDC struct {
-	// Issuer is OIDC_ISSUER (default https://hive.fde2e.com). It is published
+	// Issuer is OIDC_ISSUER (default https://accounts.fde2e.com). It is published
 	// in every token and must stay stable once clients have integrated.
 	Issuer string
 	// IssuerInsecure permits a plain-http issuer (development only).
@@ -283,11 +287,12 @@ func LoadFrom(lookup func(key string) (string, bool)) (*Config, error) {
 		r.failf("CONTACT_MAILBOX", "%s", problem)
 	}
 
-	oidcIssuer := r.str("OIDC_ISSUER", "https://hive.fde2e.com")
+	oidcIssuer := r.str("OIDC_ISSUER", "https://accounts.fde2e.com")
 	webAuthNCfg := deriveWebAuthNConfig(r, oidcIssuer)
 
 	cfg := &Config{
 		Env:         r.str("HIVE_ENV", "development"),
+		HiveOrigin:  strings.TrimRight(r.str("HIVE_ORIGIN", "https://hive.fde2e.com"), "/"),
 		DatabaseURL: r.required("DATABASE_URL"),
 		DB: DB{
 			PoolMax:                 r.intRange("DB_POOL_MAX", 10, 1, 1000),
@@ -410,6 +415,14 @@ func (c *Config) ValidateForServe() error {
 		// start rather than silently generate a throwaway key.
 		errs = append(errs, errors.New("OIDC_SIGNING_KEY or OIDC_SIGNING_KEY_FILE is required for serve outside development"))
 	}
+	if c.HiveOrigin != "" {
+		parsed, err := url.Parse(c.HiveOrigin)
+		if err != nil || parsed.Scheme == "" || parsed.Host == "" || parsed.Path != "" || parsed.RawQuery != "" || parsed.Fragment != "" || parsed.User != nil {
+			errs = append(errs, fmt.Errorf("HIVE_ORIGIN must be a bare absolute origin, got %q", c.HiveOrigin))
+		} else if parsed.Scheme != "https" && !(c.Env == "development" && (parsed.Hostname() == "localhost" || parsed.Hostname() == "127.0.0.1")) {
+			errs = append(errs, fmt.Errorf("HIVE_ORIGIN must use https outside development (got %q)", c.HiveOrigin))
+		}
+	}
 	if c.OIDC.Issuer != "" {
 		parsed, err := url.Parse(c.OIDC.Issuer)
 		if err != nil || parsed.Scheme == "" || parsed.Host == "" {
@@ -461,6 +474,9 @@ func validateWebAuthNOrigins(w WebAuthN, env string) []error {
 		if host != w.RPID && !strings.HasSuffix(host, "."+w.RPID) {
 			errs = append(errs, fmt.Errorf("WEBAUTHN_RP_ORIGINS entry %q host is not scoped to WEBAUTHN_RP_ID %q", raw, w.RPID))
 		}
+		if host == "hive.fde2e.com" || strings.HasSuffix(host, ".hive.fde2e.com") {
+			errs = append(errs, fmt.Errorf("WEBAUTHN_RP_ORIGINS entry %q must target the accounts domain, not hive", raw))
+		}
 	}
 	return errs
 }
@@ -476,7 +492,7 @@ func deriveWebAuthNConfig(r *reader, oidcIssuer string) WebAuthN {
 	enabled := r.boolean("WEBAUTHN_ENABLED", true)
 	rpID := r.str("WEBAUTHN_RP_ID", "")
 	rpOrigins := r.csv("WEBAUTHN_RP_ORIGINS")
-	displayName := r.str("WEBAUTHN_DISPLAY_NAME", "FDE2E Hive")
+	displayName := r.str("WEBAUTHN_DISPLAY_NAME", "FDE2E")
 
 	if !enabled {
 		if rpID != "" {

@@ -1,0 +1,89 @@
+# oidc-provider Specification (delta: hive-account-domains)
+
+## MODIFIED Requirements
+
+### Requirement: 标准 OIDC Provider
+
+Hive SHALL 在统一登录中心 issuer `https://accounts.fde2e.com` 提供 OIDC Core 1.0 +
+OAuth 2.1 + PKCE Provider：Discovery、JWKS、authorize、token、userinfo、revoke、introspect、
+logout（Alpha 零兼容下从 `https://hive.fde2e.com` 一次性切换，不长期保留双 issuer）。
+授权码 MUST 单次、5 分钟过期；redirect URI MUST 精确匹配；public client MUST 使用 PKCE S256；
+confidential client MUST 校验 secret hash。协议 MUST 由成熟库实现，不得手写签名/状态机。
+同一套 Provider MUST 按 client 的 `realm_scope`（internal/external/both）与账号 realm 隔离：
+internal 业务 client（如 Echo）与 external 应用 client（Chat、Dive、TokenAPI 等）分别注册，
+`realm_scope=internal` 仅 internal、`external` 仅 external、`both` 两者均可用（按 client 清单回填：Echo=internal、chat-web=both、Dive/TokenAPI 内部与外部都用则 both）。授权 MUST 校验账号 realm 与 client `realm_scope` 匹配，不匹配 MUST 拒绝且不发放 code/token；刷新（refresh_token）、introspect 与换票 MUST 重复同一校验；
+外部账号 MUST NOT 通过任何 client 获得 internal API 的会话或权限。
+
+#### Scenario: Authorization Code + PKCE
+
+- **WHEN** 标准 client 以 `response_type=code`、合法 redirect、state/nonce、PKCE S256 发起授权并同意
+- **THEN** 返回 code；client 以 code+verifier 换得 access/refresh/ID token；userinfo 返回 `sub/email/email_verified`
+- **AND** code 再次兑换失败；错误 verifier 失败
+
+#### Scenario: 非法 redirect/state/nonce
+
+- **WHEN** redirect URI 不在注册列表、state/nonce 不匹配或缺失
+- **THEN** 请求被拒；不发放 code/token；写审计
+
+#### Scenario: 外部账号与内部 client 隔离
+
+- **WHEN** external 账号试图通过 `realm_scope=internal` 的业务 client 授权
+- **THEN** 拒绝并发错误，不发放 code/token；写审计
+
+#### Scenario: 内部账号与外部 client 隔离
+
+- **WHEN** internal 账号试图通过 `realm_scope=external` 的应用 client 授权（该 client 非 both）
+- **THEN** 拒绝并发错误，不发放 code/token；写审计
+
+### Requirement: 客户端管理与 CLI 平价
+
+admin SHALL 能注册/查看/更新/停用/轮换 OIDC client；client secret 只显示一次。
+client 管理操作 MUST 默认暴露 CLI（`hive oauth clients ...`）并保留 CLI/API 平价；
+authorize/consent 是 browser-only 例外并写 `hive-cli:ignore` 理由。client 注册 SHALL 声明
+`realm_scope`（`internal | external | both`）；`oidc_clients` 迁移 MUST 新增 `realm_scope`
+并回填存量 client（内部业务默认 internal、外部应用默认 external，按清单回填）；
+管理 API/CLI MUST 校验 `realm_scope` 合法取值并写入审计，授权/换票时 MUST 校验账号 realm
+与 client `realm_scope` 匹配（不匹配拒绝）。
+
+#### Scenario: 注册 Echo client
+
+- **WHEN** 管理员创建 public client `echo-web`（`realm_scope=internal`），redirect 精确为 Echo callback，scopes `openid profile email`
+- **THEN** 返回 client_id（public 无 secret）；CLI/API 均可管理；authorize 只接受该 redirect
+
+#### Scenario: 外部 client 拒绝 internal 账号
+
+- **WHEN** admin 为 external 应用注册 client 并选择 `realm_scope=external` 后，internal 账号尝试授权
+- **THEN** 授权被拒或不发放 token，写审计
+
+#### Scenario: realm_scope 声明与回填校验
+
+- **WHEN** 迁移执行或管理员创建/更新 client 时提交 `realm_scope`
+- **THEN** 只接受 `internal|external|both`，非法值返回 400；迁移前导出全部存量 client 清单，非 chat-web 存量默认回填 internal 并写审计（管理员可逐个改 external|both），回填值可被授权/刷新/introspect 校验读取
+
+#### Scenario: 旧 issuer 令牌一次性作废
+
+- **WHEN** issuer 从 `https://hive.fde2e.com` 切换为 `https://accounts.fde2e.com` 的迁移执行
+- **THEN** 一次性吊销全部旧 `oidc_access_tokens`/`oidc_refresh_tokens`/`oidc_authorization_codes` 并写审计；三表新增 `issuer` 列，新 token 写入当前 issuer，验证/刷新/introspect/exchange 只接受等于配置 accounts issuer 的 token，旧 issuer 签发的 token 返回 401/invalid_grant
+
+### Requirement: chat-web 公共客户端接入
+
+Hive SHALL 通过迁移种子/迁移提供公共 OIDC 客户端 `chat-web`（`name=FDE2E Chat`、`kind=public`、
+`require_pkce=true`、`realm_scope=both`、scopes `openid profile`、redirect 精确匹配
+`https://chat.fde2e.com/`、`https://alpha-chat.fde2e.com/`、`http://localhost:8090/`、
+`http://127.0.0.1:8090/`），其 issuer 随统一登录中心切换为 `https://accounts.fde2e.com`；
+internal 员工与 external 客户均可在 accounts 域授权 `chat-web`，external 客户还须满足 Chat
+应用发布状态（`public_on` 或 `beta` 名单内）才可完成 Chat 登录。`/oauth/token` 与 discovery
+（及 userinfo/revoke）MUST 对 `CHAT_CLIENT_ORIGINS` 白名单来源返回 CORS 头并响应 `OPTIONS`
+预检；CSRF `originGuard` MUST 对 `/oauth/*` 的 POST 放行 chat origins。`/oauth/token` MUST 接受
+`chat-web` 的 PKCE S256 授权码兑换（无 client secret），并校验 client `realm_scope` 与账号
+realm 匹配、token `issuer` 等于 accounts issuer 及账号 active 非 banned。
+
+#### Scenario: chat-web 授权码 + PKCE 兑换
+- GIVEN `chat-web` 公共客户端已 seed 且 issuer 为 accounts，浏览器以 PKCE S256 发起 authorize 并同意
+- WHEN 从 `https://chat.fde2e.com` 跨域 `POST /oauth/token`（authorization_code + code + code_verifier）
+- THEN 返回 access_token；响应带该来源 ACAO；OPTIONS 预检 204 带允许头；external 客户在 Chat 为 public_off 时 authorize/exchange 被拒
+
+#### Scenario: 非白名单来源无 CORS 授权
+- GIVEN 来源不在 `CHAT_CLIENT_ORIGINS`
+- WHEN 跨域请求 `/oauth/token` 或 `/.well-known/openid-configuration`
+- THEN 响应不包含 `Access-Control-Allow-Origin`

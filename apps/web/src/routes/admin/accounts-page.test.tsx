@@ -15,8 +15,9 @@ function account(over: Partial<AdminAccount>): AdminAccount {
     email: over.email ?? "alice@users.hive.internal",
     role: over.role ?? null,
     banned: over.banned ?? false,
-    kind: over.kind ?? "personal",
     parentAccountId: null,
+    realm: over.realm ?? "internal",
+    actorKind: over.actorKind ?? "human",
     createdVia: over.createdVia ?? "internal",
     mustChangePassword: false,
     initialPasswordExpiresAt: null,
@@ -29,7 +30,7 @@ function account(over: Partial<AdminAccount>): AdminAccount {
 }
 
 const PAGE: AccountsPage = {
-  total: 4,
+  total: 6,
   page: 1,
   pageSize: 20,
   items: [
@@ -42,6 +43,8 @@ const PAGE: AccountsPage = {
     account({ id: "u2", username: "bob", displayName: "Bob", banned: true }),
     account({ id: "u3", username: "carol", displayName: "Carol", role: "admin" }),
     account({ id: "u4", username: "dave", displayName: "Dave", mustChangePassword: true }),
+    account({ id: "u5", username: "agent1", displayName: "Agent One", actorKind: "agent" }),
+    account({ id: "u6", username: "ext1", displayName: "Ext One", realm: "external" }),
   ],
 };
 
@@ -118,13 +121,13 @@ describe("AdminAccountsPage", () => {
     renderPage();
 
     await openRowMenu(0);
-    fireEvent.click(await screen.findByRole("menuitem", { name: "禁用账户" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "禁用员工" }));
 
     const dialog = await screen.findByRole("alertdialog");
-    expect(within(dialog).getByText("禁用账户？")).toBeInTheDocument();
+    expect(within(dialog).getByText("禁用员工？")).toBeInTheDocument();
     expect(within(dialog).getByText(/吊销/)).toBeInTheDocument();
 
-    const confirm = within(dialog).getByRole("button", { name: "禁用账户" }) as HTMLButtonElement;
+    const confirm = within(dialog).getByRole("button", { name: "禁用员工" }) as HTMLButtonElement;
     // 原因为空 → 不可提交
     expect(confirm.disabled).toBe(true);
 
@@ -158,10 +161,10 @@ describe("AdminAccountsPage", () => {
     renderPage();
 
     await openRowMenu(1);
-    fireEvent.click(await screen.findByRole("menuitem", { name: "解禁账户" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "解禁员工" }));
 
     const dialog = await screen.findByRole("alertdialog");
-    expect(within(dialog).getByText("解禁账户？")).toBeInTheDocument();
+    expect(within(dialog).getByText("解禁员工？")).toBeInTheDocument();
     expect(within(dialog).getByText(/恢复/)).toBeInTheDocument();
     /* 确认前不得发出请求（与同组禁用/重置一致）。 */
     expect(calledUrls().some((url) => url.includes("/unban"))).toBe(false);
@@ -173,9 +176,9 @@ describe("AdminAccountsPage", () => {
 
     /* 再次打开并确认 → 才发请求。 */
     await openRowMenu(1);
-    fireEvent.click(await screen.findByRole("menuitem", { name: "解禁账户" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "解禁员工" }));
     const confirmDialog = await screen.findByRole("alertdialog");
-    fireEvent.click(within(confirmDialog).getByRole("button", { name: "解禁账户" }));
+    fireEvent.click(within(confirmDialog).getByRole("button", { name: "解禁员工" }));
 
     await waitFor(() => {
       const unbanCall = fetchMock.mock.calls.find((call) =>
@@ -238,20 +241,29 @@ describe("AdminAccountsPage", () => {
     vi.stubGlobal("fetch", fetchMock);
     renderPage();
 
-    fireEvent.click(await screen.findByRole("button", { name: "创建账户" }));
+    fireEvent.click(await screen.findByRole("button", { name: "创建员工" }));
     const dialog = await screen.findByRole("dialog");
     fireEvent.change(within(dialog).getByLabelText("用户名"), { target: { value: "erin" } });
-    fireEvent.click(within(dialog).getByRole("button", { name: "创建账户" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "创建员工" }));
 
-    expect(await screen.findByText("账户已创建")).toBeInTheDocument();
+    expect(await screen.findByText("员工已创建")).toBeInTheDocument();
     expect(screen.getByText("仅显示一次")).toBeInTheDocument();
     expect(screen.getByDisplayValue("erin")).toBeInTheDocument();
     expect(screen.getByDisplayValue(oneTime)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "复制初始密码" })).toBeInTheDocument();
   });
 
-  it("本页内状态筛选：选「已禁用」只保留被禁用账户", async () => {
-    fetchMock.mockResolvedValue(json(PAGE));
+  it("服务端状态筛选：选「已禁用」请求 status=banned 并展示结果", async () => {
+    fetchMock.mockImplementation((input) => {
+      const url = String(input);
+      if (url.startsWith("/api/admin/accounts?")) {
+        if (url.includes("status=banned")) {
+          return Promise.resolve(json({ ...PAGE, total: 1, items: [PAGE.items[1]] }));
+        }
+        return Promise.resolve(json(PAGE));
+      }
+      return Promise.resolve(json(PAGE));
+    });
     vi.stubGlobal("fetch", fetchMock);
     renderPage();
 
@@ -264,8 +276,177 @@ describe("AdminAccountsPage", () => {
     fireEvent.pointerUp(option, { button: 0, ctrlKey: false });
     fireEvent.click(option);
 
+    await waitFor(() => expect(calledUrls().some((url) => url.includes("status=banned"))).toBe(true));
     await waitFor(() => expect(screen.queryByText("alice")).not.toBeInTheDocument());
     expect(screen.getByText("bob")).toBeInTheDocument();
+  });
+
+  it("服务端主体类型筛选：选「AI 员工」请求 actorKind=agent", async () => {
+    fetchMock.mockImplementation((input) => {
+      const url = String(input);
+      if (url.startsWith("/api/admin/accounts?")) {
+        if (url.includes("actorKind=agent")) {
+          return Promise.resolve(
+            json({ ...PAGE, total: 1, items: [account({ id: "u5", username: "agent1", displayName: "Agent One", actorKind: "agent" })] }),
+          );
+        }
+        return Promise.resolve(json(PAGE));
+      }
+      return Promise.resolve(json(PAGE));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    renderPage();
+
+    await screen.findByText("alice");
+    const trigger = screen.getByLabelText("按主体类型筛选");
+    fireEvent.pointerDown(trigger, { button: 0, ctrlKey: false });
+    fireEvent.click(trigger);
+    const option = await screen.findByRole("option", { name: "AI 员工" });
+    fireEvent.pointerDown(option, { button: 0, ctrlKey: false });
+    fireEvent.pointerUp(option, { button: 0, ctrlKey: false });
+    fireEvent.click(option);
+
+    await waitFor(() => expect(calledUrls().some((url) => url.includes("actorKind=agent"))).toBe(true));
+    await waitFor(() => expect(screen.queryByText("alice")).not.toBeInTheDocument());
+    expect(screen.getByText("agent1")).toBeInTheDocument();
+  });
+
+  it("创建 AI 员工：提交 actorKind=agent、realm=internal，且不发送联系方式字段", async () => {
+    const oneTime = "init-agent1";
+    fetchMock.mockImplementation((input, init) => {
+      const url = String(input);
+      if (url === "/api/admin/accounts" && (init as RequestInit | undefined)?.method === "POST") {
+        return Promise.resolve(
+          json({
+            account: account({ id: "u-agent", username: "echo", displayName: "Echo", actorKind: "agent", realm: "internal" }),
+            initialPassword: oneTime,
+            generated: true,
+          }),
+        );
+      }
+      return Promise.resolve(json(PAGE));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    renderPage();
+
+    fireEvent.click(await screen.findByRole("button", { name: "创建员工" }));
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.change(within(dialog).getByLabelText("用户名"), { target: { value: "echo" } });
+    // 主体类型 → AI 员工
+    const kindTrigger = within(dialog).getByLabelText("选择主体类型");
+    fireEvent.pointerDown(kindTrigger, { button: 0, ctrlKey: false });
+    fireEvent.click(kindTrigger);
+    const agentOption = await screen.findByRole("option", { name: "AI 员工" });
+    fireEvent.pointerDown(agentOption, { button: 0, ctrlKey: false });
+    fireEvent.pointerUp(agentOption, { button: 0, ctrlKey: false });
+    fireEvent.click(agentOption);
+    // 联系方式输入隐藏
+    expect(within(dialog).queryByLabelText(/联系邮箱/)).not.toBeInTheDocument();
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "创建员工" }));
+    await waitFor(() => {
+      const call = fetchMock.mock.calls.find(
+        ([u, init]) => String(u) === "/api/admin/accounts" && (init as RequestInit | undefined)?.method === "POST",
+      );
+      expect(call).toBeTruthy();
+      const body = JSON.parse(String(((call?.[1] ?? {}) as RequestInit).body));
+      expect(body).toEqual({ username: "echo", displayName: undefined, realm: "internal", actorKind: "agent" });
+      expect(body).not.toHaveProperty("kind");
+      expect(body).not.toHaveProperty("parentAccountId");
+      expect(body).not.toHaveProperty("contactEmail");
+    });
+  });
+
+  it("创建人类员工：支持 realm=external 与联系方式字段", async () => {
+    fetchMock.mockImplementation((input, init) => {
+      const url = String(input);
+      if (url === "/api/admin/accounts" && (init as RequestInit | undefined)?.method === "POST") {
+        return Promise.resolve(
+          json({
+            account: account({ id: "u-new", username: "linxiao", displayName: "林晓", realm: "external", actorKind: "human" }),
+            initialPassword: "init-x",
+            generated: true,
+          }),
+        );
+      }
+      return Promise.resolve(json(PAGE));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    renderPage();
+
+    fireEvent.click(await screen.findByRole("button", { name: "创建员工" }));
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.change(within(dialog).getByLabelText("用户名"), { target: { value: "linxiao" } });
+    fireEvent.change(within(dialog).getByLabelText("显示名"), { target: { value: "林晓" } });
+    const realmTrigger = within(dialog).getByLabelText("选择账号归属");
+    fireEvent.pointerDown(realmTrigger, { button: 0, ctrlKey: false });
+    fireEvent.click(realmTrigger);
+    const extOption = await screen.findByRole("option", { name: "外部" });
+    fireEvent.pointerDown(extOption, { button: 0, ctrlKey: false });
+    fireEvent.pointerUp(extOption, { button: 0, ctrlKey: false });
+    fireEvent.click(extOption);
+    fireEvent.change(within(dialog).getByLabelText(/联系人姓名/), { target: { value: "林晓" } });
+    fireEvent.change(within(dialog).getByLabelText(/联系邮箱/), { target: { value: "lin@example.com" } });
+    fireEvent.change(within(dialog).getByLabelText(/联系电话/), { target: { value: "13800000000" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "创建员工" }));
+
+    await waitFor(() => {
+      const call = fetchMock.mock.calls.find(
+        ([u, init]) => String(u) === "/api/admin/accounts" && (init as RequestInit | undefined)?.method === "POST",
+      );
+      expect(call).toBeTruthy();
+      expect(JSON.parse(String(((call?.[1] ?? {}) as RequestInit).body))).toEqual({
+        username: "linxiao",
+        displayName: "林晓",
+        realm: "external",
+        actorKind: "human",
+        contactName: "林晓",
+        contactEmail: "lin@example.com",
+        contactPhone: "13800000000",
+      });
+    });
+  });
+
+  it("更改角色：internal human 行菜单显示入口 → PATCH /role；外部/AI 员工不显示入口", async () => {
+    fetchMock.mockImplementation((input, init) => {
+      const url = String(input);
+      if (url === "/api/admin/accounts/u1/role" && (init as RequestInit | undefined)?.method === "PATCH") {
+        return Promise.resolve(json({ account: PAGE.items[0], effectiveCapabilities: [], effectiveCount: 0 }));
+      }
+      if (url === "/api/admin/accounts/u1") {
+        return Promise.resolve(json({ account: PAGE.items[0], effectiveCapabilities: [], effectiveCount: 0 }));
+      }
+      return Promise.resolve(json(PAGE));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    renderPage();
+
+    // internal human：有入口
+    await openRowMenu(0);
+    expect(await screen.findByRole("menuitem", { name: "更改角色" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("menuitem", { name: "更改角色" }));
+    const dialog = await screen.findByRole("dialog", { name: /更改「alice」的角色/ });
+    const roleTrigger = within(dialog).getByLabelText("选择角色");
+    fireEvent.pointerDown(roleTrigger, { button: 0, ctrlKey: false });
+    fireEvent.click(roleTrigger);
+    const adminOption = await screen.findByRole("option", { name: "管理员" });
+    fireEvent.pointerDown(adminOption, { button: 0, ctrlKey: false });
+    fireEvent.pointerUp(adminOption, { button: 0, ctrlKey: false });
+    fireEvent.click(adminOption);
+    fireEvent.click(within(dialog).getByRole("button", { name: "保存角色" }));
+
+    await waitFor(() => {
+      const call = fetchMock.mock.calls.find(
+        ([u, init]) => String(u) === "/api/admin/accounts/u1/role" && (init as RequestInit | undefined)?.method === "PATCH",
+      );
+      expect(call).toBeTruthy();
+      expect(JSON.parse(String(((call?.[1] ?? {}) as RequestInit).body))).toEqual({ role: "admin" });
+    });
+
+    // external 行（u6）没有更改角色入口
+    await openRowMenu(5);
+    expect(await screen.findByRole("menuitem", { name: "查看详情" })).toBeInTheDocument();
+    expect(screen.queryByRole("menuitem", { name: "更改角色" })).not.toBeInTheDocument();
   });
 
   it("错误态：可重试（重试触发重新请求）", async () => {
@@ -273,7 +454,7 @@ describe("AdminAccountsPage", () => {
     vi.stubGlobal("fetch", fetchMock);
     renderPage();
 
-    expect(await screen.findByText("账户列表暂时无法加载")).toBeInTheDocument();
+    expect(await screen.findByText("员工列表暂时无法加载")).toBeInTheDocument();
     const before = fetchMock.mock.calls.length;
     fireEvent.click(screen.getByRole("button", { name: "重试" }));
     await waitFor(() => expect(fetchMock.mock.calls.length).toBeGreaterThan(before));
@@ -282,6 +463,26 @@ describe("AdminAccountsPage", () => {
   it("详情抽屉承载邮箱身份区块：查看详情后按账号 id 拉取身份列表", async () => {
     fetchMock.mockImplementation((input) => {
       const url = String(input);
+      if (url === "/api/admin/accounts/u1") {
+        return Promise.resolve(
+          json({
+            account: account({
+              id: "u1",
+              username: "alice",
+              displayName: "Alice",
+              realm: "internal",
+              actorKind: "human",
+              contactName: "Alice Wu",
+              contactEmail: "a***@example.com",
+              capabilities: [{ capability: "chat.basic", source: "manual", expiresAt: null }],
+            }),
+            effectiveCapabilities: [
+              { capability: "chat.basic", name: "基础对话", source: "manual", expiresAt: null },
+            ],
+            effectiveCount: 1,
+          }),
+        );
+      }
       if (url.startsWith("/api/admin/accounts/") && url.endsWith("/emails")) {
         return Promise.resolve(
           json({
@@ -310,12 +511,19 @@ describe("AdminAccountsPage", () => {
     fireEvent.click(await screen.findByRole("menuitem", { name: "查看详情" }));
 
     /* 详情面是右侧 Sheet；账户事实与邮箱身份在同一处。 */
-    expect(await screen.findByText("账户详情")).toBeInTheDocument();
+    expect(await screen.findByText("员工详情")).toBeInTheDocument();
     expect(await screen.findByText("邮箱身份")).toBeInTheDocument();
     expect(await screen.findByText("alice@fde2e.com")).toBeInTheDocument();
     expect(screen.getByText("主邮箱")).toBeInTheDocument();
     expect(
       calledUrls().some((url) => url === "/api/admin/accounts/u1/emails"),
     ).toBe(true);
+    // 详情按需 GET 完整快照（realm/actorKind/联系方式/有效能力），不再用旧 kind 标签。
+    expect(calledUrls()).toContain("/api/admin/accounts/u1");
+    expect(await screen.findByText("内部")).toBeInTheDocument();
+    expect(screen.getByText("人类")).toBeInTheDocument();
+    expect(screen.getAllByText("基础对话").length).toBeGreaterThan(0);
+    expect(screen.queryByText("个人账号")).not.toBeInTheDocument();
+    expect(screen.queryByText("普通员工")).not.toBeInTheDocument();
   });
 });

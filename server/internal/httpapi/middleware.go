@@ -32,6 +32,7 @@ var optionalSessionPaths = map[string]bool{
 // discovery, invite registration/open registration).
 var publicAPIPaths = map[string]bool{
 	"/api/auth/login":                 true,
+	"/api/auth/sso/exchange":          true,
 	"/api/auth/registration-policy":   true,
 	"/api/auth/username-available":    true,
 	"/api/auth/register/open":         true,
@@ -234,6 +235,40 @@ func (a *api) sessionMiddleware(next http.Handler) http.Handler {
 			return
 		}
 
+		// Session audience enforcement: hive management APIs only accept
+		// audience='hive' sessions (internal admin); accounts user APIs only
+		// accept audience='accounts' sessions. A copied cookie from the other
+		// host is rejected (design §3 / tasks 1.3).
+		//
+		// Machine credentials on /api/admin/* must also be an internal admin
+		// AND a CLI-issued token (issued_via=cli, browser-approved admin
+		// consent). Every refusal writes an admin.access.denied failed audit
+		// fact with a readable reason before the handler gate runs, so a
+		// self-service PAT probing the console is always observable.
+		if required && snap.Machine() && strings.HasPrefix(r.URL.Path, "/api/admin/") {
+			reason := ""
+			switch {
+			case !isInternalAdminSnapshot(snap):
+				reason = "not_internal_admin"
+			case snap.TokenIssuedVia != session.IssuedViaCLI:
+				reason = "wrong_token_issuance"
+			}
+			if reason != "" {
+				a.auditFailedGate(r.Context(), snap, "admin.access.denied", reason, map[string]any{"path": r.URL.Path, "method": r.Method})
+			}
+		}
+		if required && !snap.Machine() {
+			if err := enforceSessionAudience(r.URL.Path, snap); err != nil {
+				reason := "audience_or_role_denied"
+				if strings.HasPrefix(r.URL.Path, "/api/admin/") && snap.Audience != session.AudienceHive {
+					reason = "wrong_session_audience"
+				}
+				a.auditFailedGate(r.Context(), snap, "admin.access.denied", reason, map[string]any{"path": r.URL.Path, "method": r.Method})
+				apierr.Write(w, err)
+				return
+			}
+		}
+
 		next.ServeHTTP(w, r.WithContext(withSession(r.Context(), snap)))
 	})
 }
@@ -267,6 +302,96 @@ func mustChangeGate(next http.Handler) http.Handler {
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+// enforceSessionAudience applies the host-audience + realm boundary:
+//   - /api/admin/* requires a hive audience session AND internal admin.
+//   - accounts user APIs (/api/auth/me excepted: both hosts keep it, /api/me/*,
+//     /api/tunnels*, /api/webrtc*, /api/tokens*, /api/audit, /api/mail/me*,
+//     /api/apps/* non-admin, /api/dive/*, /api/models/*, /api/token-api/*,
+//     /api/chat/*, /api/oauth/consents*) require an accounts audience session.
+//
+// Machine credentials (PAT/CLI) are not host-bound: they carry scopes and the
+// internal admin check applies to console-only operations.
+func enforceSessionAudience(path string, snap session.Snapshot) *apierr.Error {
+	if snap.Machine() {
+		if strings.HasPrefix(path, "/api/admin/") && !isInternalAdminSnapshot(snap) {
+			return apierr.New(http.StatusForbidden, apierr.CodeForbidden, "此操作需要管理员权限").
+				WithHint("当前账号不是内部管理员")
+		}
+		return nil
+	}
+	if strings.HasPrefix(path, "/api/admin/") {
+		if snap.Audience != session.AudienceHive {
+			return apierr.New(http.StatusForbidden, apierr.CodeForbidden, "管理接口只接受 hive 管理端会话").
+				WithHint("请在 hive 管理端经统一登录换取会话").
+				WithAction("请重新登录 hive.fde2e.com")
+		}
+		if !isInternalAdminSnapshot(snap) {
+			return apierr.New(http.StatusForbidden, apierr.CodeForbidden, "此操作需要管理员权限").
+				WithHint("当前账号不是内部管理员")
+		}
+		return nil
+	}
+	if isAccountsAudiencePath(path) {
+		if snap.Audience != session.AudienceAccounts {
+			return apierr.New(http.StatusForbidden, apierr.CodeForbidden, "该接口只接受 accounts 用户端会话").
+				WithHint("当前会话属于 hive 管理端").
+				WithAction("请使用 accounts.fde2e.com 登录")
+		}
+		// External accounts must never reach internal-only resource surfaces;
+		// individual handlers also gate per capability/app state.
+		return nil
+	}
+	return nil
+}
+
+// isAccountsAudiencePath reports whether path belongs to the accounts host
+// exclusive surface: the unified login/self-service account APIs, webmail,
+// OAuth consent decisions and CLI authorization. These accept only
+// audience='accounts' sessions (a hive-audience cookie is rejected).
+//
+// Dual-audience resource-governance API (authoritative policy — see the
+// hive-account-domains design §3 note): the internal admin console (hive host)
+// also calls the resource governance APIs (tunnels, webrtc, tokens, audit,
+// models, apps, token-api, dive, mail admin) and reads OAuth consents. Those
+// endpoints are NOT listed here and therefore accept both host audiences
+// (accounts user sessions and hive admin sessions); each handler still
+// enforces realm, capability, app status/authorization and, for console-only
+// operations, internal admin via requireAdminConsole. The standalone
+// WebSockets (/api/models/ws, /api/token-api/ws) bypass this middleware and
+// enforce the same dual-audience rule inline (browser cookie must be
+// accounts-audience for models WS; token-api WS is first-frame authenticated).
+func isAccountsAudiencePath(path string) bool {
+	if path == "/api/auth/me" || path == "/api/auth/logout" || path == "/api/auth/password" ||
+		strings.HasPrefix(path, "/api/auth/sso/") || strings.HasPrefix(path, "/api/auth/webrtc") ||
+		path == "/api/auth/login" || path == "/api/auth/register" || strings.HasPrefix(path, "/api/auth/register/") ||
+		strings.HasPrefix(path, "/api/auth/password") || strings.HasPrefix(path, "/api/auth/email/") ||
+		strings.HasPrefix(path, "/api/auth/webauthn/") || strings.HasPrefix(path, "/api/auth/username") ||
+		path == "/api/auth/registration-policy" || strings.HasPrefix(path, "/api/auth/invite") {
+		return false
+	}
+	for _, prefix := range []string{
+		"/api/me/",
+		"/api/mail/me",
+		"/api/chat/",
+		"/api/oauth/consent/",
+		"/api/cli/",
+	} {
+		if strings.HasPrefix(path, prefix) {
+			return true
+		}
+	}
+	// /api/auth/* that is not explicitly public/login-host-only is account
+	// self-service: accounts audience only.
+	if strings.HasPrefix(path, "/api/auth/") {
+		return true
+	}
+	return false
+}
+
+func isInternalAdminSnapshot(snap session.Snapshot) bool {
+	return snap.Account.Realm == "internal" && snap.Account.Role == "admin" && snap.Account.ActorKind == "human"
 }
 
 // clientIP resolves the caller address with the same trust boundary as the

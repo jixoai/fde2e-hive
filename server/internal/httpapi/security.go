@@ -374,6 +374,11 @@ func (a *api) listTokens(ctx context.Context, _ *struct{}) (*tokensListOutput, e
 	if scopeErr := requireScope(ctx, "tokens:read"); scopeErr != nil {
 		return nil, scopeErr
 	}
+	if snap.Account.Realm != "internal" {
+		a.auditFailedGate(ctx, snap, "capability.denied", "realm_external", map[string]any{"capability": "tokens:read"})
+		return nil, apierr.New(http.StatusForbidden, apierr.CodeForbidden, "该功能仅对内部账号开放").
+			WithHint("外部账号不可访问内部资源")
+	}
 
 	rows, queryErr := a.pool.Query(ctx, tokenListSQL, snap.AccountID)
 	if queryErr != nil {
@@ -422,6 +427,11 @@ func (a *api) createToken(ctx context.Context, in *tokensCreateInput) (*tokensCr
 	}
 	if scopeErr := requireScope(ctx, "tokens:write"); scopeErr != nil {
 		return nil, scopeErr
+	}
+	if snap.Account.Realm != "internal" {
+		a.auditFailedGate(ctx, snap, "capability.denied", "realm_external", map[string]any{"capability": "tokens:write"})
+		return nil, apierr.New(http.StatusForbidden, apierr.CodeForbidden, "该功能仅对内部账号开放").
+			WithHint("外部账号不可访问内部资源")
 	}
 
 	name, nameErr := validateTokenName(in.Body.Name)
@@ -510,6 +520,11 @@ func (a *api) revokeToken(ctx context.Context, in *tokensRevokeInput) (*tokensRe
 	}
 	if scopeErr := requireScope(ctx, "tokens:write"); scopeErr != nil {
 		return nil, scopeErr
+	}
+	if snap.Account.Realm != "internal" {
+		a.auditFailedGate(ctx, snap, "capability.denied", "realm_external", map[string]any{"capability": "tokens:write"})
+		return nil, apierr.New(http.StatusForbidden, apierr.CodeForbidden, "该功能仅对内部账号开放").
+			WithHint("外部账号不可访问内部资源")
 	}
 	if !uuidPattern.MatchString(in.ID) {
 		return nil, tokenNotFound()

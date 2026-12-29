@@ -57,10 +57,18 @@ func newNotFoundServer(t *testing.T) *httptest.Server {
 
 func writeTestConfig(t *testing.T, path, origin string) {
 	t.Helper()
+	// Test servers play both the Hive API and the unified login center by
+	// default; tests that split the two origins set accounts_origin explicitly
+	// (writeTestConfigOrigins).
+	writeTestConfigOrigins(t, path, origin, origin)
+}
+
+func writeTestConfigOrigins(t *testing.T, path, origin, accountsOrigin string) {
+	t.Helper()
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		t.Fatalf("mkdir config: %v", err)
 	}
-	content := fmt.Sprintf("default_profile = \"default\"\n\n[profiles.default]\norigin = %q\n", origin)
+	content := fmt.Sprintf("default_profile = \"default\"\n\n[profiles.default]\norigin = %q\naccounts_origin = %q\n", origin, accountsOrigin)
 	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
 		t.Fatalf("write config: %v", err)
 	}
@@ -116,7 +124,7 @@ origin = %q
 	}
 }
 
-func meJSON(username, role, kind string) string {
+func meJSON(username, role, realm string) string {
 	return fmt.Sprintf(`{
   "account": {
     "id": "acct-1",
@@ -125,8 +133,10 @@ func meJSON(username, role, kind string) string {
     "email": "alice@example.com",
     "role": %q,
     "roleLabel": "管理员",
-    "kind": %q,
-    "kindLabel": "个人账号",
+    "realm": %q,
+    "realmLabel": "内部员工",
+    "actorKind": "human",
+    "actorKindLabel": "人类",
     "status": "active",
     "statusLabel": "正常",
     "mustChangePassword": false,
@@ -138,7 +148,7 @@ func meJSON(username, role, kind string) string {
     {"capability": "tokens:read", "slug": "tokens:read", "name": "查看令牌", "description": "", "source": "manual", "inherited": false, "inheritedFromParent": false}
   ],
   "mustChangePassword": false
-}`, username, role, kind)
+}`, username, role, realm)
 }
 
 func writeJSON(w http.ResponseWriter, status int, body string) {

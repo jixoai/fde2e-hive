@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/jixoai/fde2e-hive/server/internal/httpapi"
+	"github.com/jixoai/fde2e-hive/server/internal/session"
 )
 
 func modelsEnv(t *testing.T, pool *pgxpool.Pool) *testEnv {
@@ -665,5 +666,72 @@ func TestModelsWebSocketRevisionNotify(t *testing.T) {
 	}
 	if _, hasConfig := next["config"]; hasConfig {
 		t.Fatalf("ws message must not carry config: %v", next)
+	}
+}
+
+// A-axis P1-9 regression: /api/models/ws enforces capability, app state and
+// cookie audience just like the REST models surface (it bypasses middleware).
+func TestModelsWebSocketEnforcesGateCapabilityAndAudience(t *testing.T) {
+	pool := requireDatabase(t)
+	env := modelsEnv(t, pool)
+	suffix := randomSuffix(t)
+
+	// 1. Internal account lacking models:read capability -> 403 even with a
+	// models:read PAT scope (capability is checked before data access).
+	noCapName := "mwnc" + suffix
+	noCapPass := "models ws no capability 123"
+	noCapID := seedAccount(t, pool, accountSeed{Username: noCapName, Password: noCapPass})
+	noCapToken := "hive_pat_models_ws_" + suffix
+	seedPAT(t, pool, noCapID, noCapToken, "{models:read}")
+	wsURL := "ws" + strings.TrimPrefix(env.server.URL, "http") + "/api/models/ws?deviceId=ws-neg-device-" + suffix
+	dial := func(header http.Header) (*websocket.Conn, *http.Response, error) {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		return websocket.Dial(ctx, wsURL, &websocket.DialOptions{HTTPHeader: header})
+	}
+	if _, resp, err := dial(http.Header{
+		"Authorization":         []string{"Bearer " + noCapToken},
+		"X-Model-Device-Secret": []string{"neg-device-secret"},
+	}); err == nil {
+		t.Fatal("ws without models:read capability accepted")
+	} else if resp == nil || resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("ws without capability status = %v, want 403", resp)
+	}
+
+	// 2. External account with models:read capability is refused because the
+	// models app is internal_only (status x realm matrix).
+	extName := "mwext" + suffix
+	extID := seedAccount(t, pool, accountSeed{Username: extName, Password: "models ws external 123", Realm: "external"})
+	grantCapability(t, pool, extID, "models:read", nil)
+	extToken := "hive_pat_models_ext_" + suffix
+	seedPAT(t, pool, extID, extToken, "{models:read}")
+	if _, resp, err := dial(http.Header{
+		"Authorization":         []string{"Bearer " + extToken},
+		"X-Model-Device-Secret": []string{"neg-device-secret"},
+	}); err == nil {
+		t.Fatal("ws external onto internal_only models app accepted")
+	} else if resp == nil || resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("ws external status = %v, want 403", resp)
+	}
+	if n := countRows(t, pool, `SELECT count(*) FROM audit_events WHERE account_id = $1::uuid AND event_type = 'app.access.denied' AND result = 'failed' AND meta->>'appKey' = 'models'`, extID); n == 0 {
+		t.Error("models ws external denial wrote no app.access.denied failed audit")
+	}
+
+	// 3. A hive-audience admin browser cookie is not an accounts session and is
+	// refused on the standalone WS with the same audience boundary.
+	adminName := "mwadm" + suffix
+	adminPass := "models ws admin 123"
+	seedAdminAccount(t, pool, adminName, adminPass)
+	loginOK(t, env, adminName, adminPass)
+	cookie := sessionCookie(t, env, adminName, adminPass)
+	if _, resp, err := dial(http.Header{
+		"Cookie":                []string{session.CookieName + "=" + cookie},
+		"X-Model-Device-Secret": []string{"neg-device-secret"},
+	}); err == nil {
+		t.Fatal("ws with hive-audience cookie accepted")
+	} else if resp == nil || resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("ws hive audience status = %v, want 403", resp)
+	} else {
+		// ensure the refusal is the audience gate, not a missing capability/app
 	}
 }

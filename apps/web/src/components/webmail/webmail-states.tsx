@@ -117,7 +117,7 @@ export function WebmailNoMailbox({ onRetry }: { onRetry?: () => void }) {
       <EmptyState
         icon={<MailIcon />}
         title="还没有工作邮箱"
-        description="管理员开通后会自动出现在这里，通常只需几秒。你的 Hive 账号与其它功能不受影响。"
+        description="管理员开通后会自动出现在这里，通常只需几秒。你的 FDE2E 账号与其它功能不受影响。"
         className="w-full max-w-xl"
         action={
           onRetry ? (
@@ -156,7 +156,7 @@ const STATUS_COPY: Record<
     icon: BanIcon,
     title: "邮箱已停用",
     description:
-      "当前无法收发邮件，已收到的邮件仍然保留。如需恢复使用，请联系管理员处理；Hive 其它功能不受影响。",
+      "当前无法收发邮件，已收到的邮件仍然保留。如需恢复使用，请联系管理员处理；FDE2E 其它功能不受影响。",
   },
   deleted: {
     icon: Trash2Icon,

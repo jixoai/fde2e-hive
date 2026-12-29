@@ -3,7 +3,7 @@
 
 -- name: InsertAuditEvent :exec
 INSERT INTO audit_events (
-  account_id, actor_name, event_type, target_kind, target_id, summary, ip, severity, meta
+  account_id, actor_name, event_type, target_kind, target_id, summary, ip, severity, meta, result
 )
 VALUES (
   sqlc.narg('account_id')::text::uuid,
@@ -14,7 +14,8 @@ VALUES (
   sqlc.arg('summary')::text,
   sqlc.narg('ip')::text::inet,
   sqlc.arg('severity')::text,
-  sqlc.arg('meta')::jsonb
+  sqlc.arg('meta')::jsonb,
+  sqlc.arg('result')::text
 );
 
 -- name: ListAuditEvents :many

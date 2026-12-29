@@ -474,6 +474,9 @@ func (a *api) diveRequireScope(ctx context.Context, scope string) (session.Snaps
 	if e := a.requireModuleCapability(ctx, s, diveCapabilityForScope(scope)); e != nil {
 		return session.Snapshot{}, e
 	}
+	if e := a.enforceAppGate(ctx, s, "dive"); e != nil {
+		return session.Snapshot{}, e
+	}
 	return s, nil
 }
 

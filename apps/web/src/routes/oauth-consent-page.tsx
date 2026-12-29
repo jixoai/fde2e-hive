@@ -44,7 +44,7 @@ function BrandHeader() {
   return (
     <Link to="/" className="flex items-center gap-2 self-center font-medium">
       <BrandMark />
-      FDE2E Hive
+      FDE2E
     </Link>
   );
 }
@@ -57,7 +57,7 @@ function InvalidRequest({ message }: { message: string }) {
         <Card>
           <CardHeader>
             <CardTitle>授权请求无效</CardTitle>
-            <CardDescription>无法完成第三方应用授权。</CardDescription>
+  
           </CardHeader>
           <CardContent className="flex flex-col gap-4">
             <Alert variant="destructive">
@@ -66,7 +66,7 @@ function InvalidRequest({ message }: { message: string }) {
               <AlertDescription>{message}</AlertDescription>
             </Alert>
             <Button variant="outline" render={<Link to="/" />} nativeButton={false}>
-              返回账户中心
+              返回我的账号
             </Button>
           </CardContent>
         </Card>
@@ -148,7 +148,7 @@ export function OAuthConsentPage() {
           <CardHeader>
             <CardTitle>授权第三方应用</CardTitle>
             <CardDescription>
-              {view === null ? "正在读取授权请求…" : `「${view.clientName}」请求以你的 Hive 账号登录。`}
+              {view === null ? "正在读取授权请求…" : `「${view.clientName}」请求使用你的 FDE2E 账号登录。`}
             </CardDescription>
           </CardHeader>
           <CardContent className="flex flex-col gap-4">
@@ -202,13 +202,6 @@ export function OAuthConsentPage() {
                   </ItemGroup>
                 </div>
 
-                <Alert>
-                  <ShieldCheckIcon />
-                  <AlertTitle>只提供身份，不提供密码</AlertTitle>
-                  <AlertDescription>
-                    应用无法读取你的密码，也无法访问其它数据；授权可随时在账户中心撤销。
-                  </AlertDescription>
-                </Alert>
               </>
             )}
 

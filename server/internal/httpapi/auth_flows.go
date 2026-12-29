@@ -1,7 +1,7 @@
 // Auth flows slice: registration discovery (policy / username availability),
 // the two public registration legs (open, invite registration) and the self-service
 // password change. The contract source is apps/web/src/lib/api.ts; behaviour
-// follows the Node implementation in apps/api/src/http/routes/auth.ts.
+// follows the accounts spec (change hive-account-domains).
 //
 // Every mutating handler commits its business writes (account, credential,
 // session, invite registration bookkeeping) and its audit fact inside one db.WithTx call:
@@ -15,6 +15,7 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -41,6 +42,13 @@ const (
 	// an over-long current password rather than rejecting it as malformed on
 	// the way to a 401.
 	authFlowOldPasswordMaxLength = 256
+
+	// Seed template ids (migration 0040): customer default / enterprise seat /
+	// internal staff default / admin.
+	seedTemplateCustomerDefault = "c0000000-0000-4000-8000-000000000001"
+	seedTemplateEnterpriseSeat  = "c0000000-0000-4000-8000-000000000002"
+	seedTemplateInternalDefault = "c0000000-0000-4000-8000-000000000003"
+	seedTemplateAdmin           = "c0000000-0000-4000-8000-000000000004"
 )
 
 // ---------------------------------------------------------------------------
@@ -48,10 +56,12 @@ const (
 // ---------------------------------------------------------------------------
 
 type authFlowPolicyResponse struct {
-	Mode              string `json:"mode" enum:"open,invite,closed" doc:"当前注册模式"`
+	Mode              string `json:"mode" enum:"open,invite,closed" doc:"当前外部注册模式"`
+	Realm             string `json:"realm" enum:"external" doc:"此策略作用于 external 外部客户 realm"`
 	UsernamePattern   string `json:"usernamePattern" doc:"用户名正则（与校验器同源）"`
 	UsernameMinLength int    `json:"usernameMinLength" doc:"用户名最短长度"`
 	UsernameMaxLength int    `json:"usernameMaxLength" doc:"用户名最长长度"`
+	InternalMode      string `json:"internalMode" enum:"invite" doc:"内部员工注册策略（仅管理员代开与内部邀请）"`
 }
 
 type authFlowPolicyOutput struct {
@@ -91,7 +101,7 @@ type authFlowRegisterInviteRegistrationInput struct {
 
 type authFlowRegisterResponse struct {
 	Account            AccountDTO `json:"account" doc:"新账号快照"`
-	MustChangePassword bool       `json:"mustChangePassword" doc:"注册账号永不需要强制改密"`
+	MustChangePassword bool       `json:"mustChangePassword" doc:"是否需要首登改密"`
 }
 
 type authFlowRegisterOutput struct {
@@ -124,8 +134,8 @@ func registerAuthFlows(humaAPI huma.API, a *api) {
 		OperationID: "auth-registration-policy",
 		Method:      http.MethodGet,
 		Path:        "/api/auth/registration-policy",
-		Summary:     "注册策略（当前模式与用户名规则）",
-		Description: "公开接口：返回管理员配置的注册模式（open/invite/closed）与用户名规则。模式缺失或非法时按 open 降级（与 Node 契约一致）。",
+		Summary:     "外部注册策略（当前模式与用户名规则）",
+		Description: "公开接口：返回外部客户注册的当前模式（open/invite/closed）与用户名规则；内部员工仅管理员代开与内部邀请，恒不可公网自助注册。",
 		Tags:        []string{"auth"},
 		Errors:      []int{500, 503},
 	}, a.authFlowPolicy)
@@ -148,7 +158,7 @@ func registerAuthFlows(humaAPI huma.API, a *api) {
 		Method:      http.MethodPost,
 		Path:        "/api/auth/register/open",
 		Summary:     "开放注册（建号即会话）",
-		Description: "公开接口：策略门 → 用户名/密码校验 → 建号 + 会话 + register.open 审计（同一事务，审计失败即回滚）。",
+		Description: "公开接口（外部 realm 专用）：策略门 → 用户名/密码校验 → 建 external human 账号 + 客户默认模板能力 + 会话 + register.open 审计（同一事务，审计失败即回滚）。",
 		Tags:        []string{"auth"},
 		Errors:      []int{400, 403, 409, 500, 503},
 		// Field-level validation is done in the handler so every policy
@@ -162,7 +172,7 @@ func registerAuthFlows(humaAPI huma.API, a *api) {
 		Method:           http.MethodPost,
 		Path:             "/api/auth/register/invite",
 		Summary:          "邀请注册（消耗邀请码）",
-		Description:      "公开接口：策略门 → 行锁核销邀请码 → 建号 + 会话 + 核销记录 + 预置能力 + 审计（同一事务）。四态拒绝对外统一文案防枚举。",
+		Description:      "公开接口：策略门 → 行锁核销邀请码 → 按邀请 realm 建号（internal 邀请建 internal 账号并强制首登改密；external/组织邀请建 external 账号并加入组织）+ 会话 + 核销记录 + 预置能力 + 审计（同一事务）。",
 		Tags:             []string{"auth"},
 		Errors:           []int{400, 403, 409, 500, 503},
 		SkipValidateBody: true,
@@ -187,9 +197,11 @@ func (a *api) authFlowPolicy(ctx context.Context, _ *struct{}) (*authFlowPolicyO
 	}
 	return &authFlowPolicyOutput{Body: authFlowPolicyResponse{
 		Mode:              mode,
+		Realm:             "external",
 		UsernamePattern:   auth.UsernamePattern.String(),
 		UsernameMinLength: auth.UsernameMinLength,
 		UsernameMaxLength: auth.UsernameMaxLength,
+		InternalMode:      "invite",
 	}}, nil
 }
 
@@ -234,7 +246,7 @@ func (a *api) authFlowRegisterOpen(ctx context.Context, in *authFlowRegisterOpen
 	}
 	if mode != authFlowModeOpen {
 		return nil, apierr.New(http.StatusForbidden, apierr.CodeForbidden, "当前未开放注册").
-			WithHint("管理员已将注册策略设为「" + authFlowModeLabel(mode) + "」").
+			WithHint("管理员已将外部注册策略设为「" + authFlowModeLabel(mode) + "」").
 			WithAction("请联系管理员获取邀请码")
 	}
 
@@ -268,19 +280,22 @@ func (a *api) authFlowRegisterOpen(ctx context.Context, in *authFlowRegisterOpen
 		if exists {
 			return errAuthFlowUsernameTaken
 		}
-		// Ordinary users (kind=user) have no mailbox features, so no
-		// account_emails identity is created at registration.
-		created, err = q.CreateAccount(ctx, authFlowCreateAccountParams(username, displayName, passwordHash, "open"))
+		// External registration: realm=external, actor_kind=human, no work
+		// mailbox and no account_emails identity; customer default template
+		// grants applied.
+		created, err = q.CreateAccount(ctx, authFlowCreateAccountParams(username, displayName, passwordHash, "open", "external", "human", false))
 		if err != nil {
 			return err
 		}
-		if err := seedDefaultModuleCapabilities(ctx, q, created.ID); err != nil {
+		if err := a.applySeedTemplateToAccountTx(ctx, q, created.ID, seedTemplateCustomerDefault, "replace"); err != nil {
 			return err
 		}
 		if _, err := q.InsertSession(ctx, session.InsertParams(prepared, created.ID, meta.IP, meta.UserAgent)); err != nil {
 			return err
 		}
-		if err := authFlowAuditRegister(ctx, q, "register.open", created.ID, username, meta, nil); err != nil {
+		if err := authFlowAuditRegister(ctx, q, "register.open", created.ID, username, meta, map[string]any{
+			"realm": "external", "actorKind": "human", "templateId": seedTemplateCustomerDefault,
+		}); err != nil {
 			auditFailed = true
 			return err
 		}
@@ -297,7 +312,7 @@ func (a *api) authFlowRegisterOpen(ctx context.Context, in *authFlowRegisterOpen
 		}
 	}
 
-	return authFlowRegisterResult(created, prepared, a), nil
+	return authFlowRegisterResult(created, prepared, a, false), nil
 }
 
 func (a *api) authFlowRegisterInviteRegistration(ctx context.Context, in *authFlowRegisterInviteRegistrationInput) (*authFlowRegisterOutput, error) {
@@ -331,6 +346,10 @@ func (a *api) authFlowRegisterInviteRegistration(ctx context.Context, in *authFl
 		created     sqlcgen.CreateAccountRow
 		rejection   string
 		auditFailed bool
+		inviteRealm string
+		orgID       string
+		templateID  string
+		mustChange  bool
 	)
 	err = db.WithTx(ctx, a.pool, func(ctx context.Context, q *sqlcgen.Queries) error {
 		invite, err := q.GetInviteRegistrationByCodeHashForUpdate(ctx, codeHash)
@@ -354,6 +373,49 @@ func (a *api) authFlowRegisterInviteRegistration(ctx context.Context, in *authFl
 			}
 			return nil
 		}
+		inviteRealm = invite.Realm
+		if inviteRealm != "internal" && inviteRealm != "external" {
+			rejection = "invalid_realm"
+			if err := authFlowAuditInviteRegistrationReject(ctx, q, rejection, meta); err != nil {
+				auditFailed = true
+				return err
+			}
+			return nil
+		}
+		orgID = invite.OrgID
+		templateID = invite.TemplateID
+		mustChange = inviteRealm == "internal"
+
+		// Lock the organization seat count before creating/joining a member.
+		if orgID != "" {
+			if err := q.LockOrgSeats(ctx, orgID); err != nil {
+				return err
+			}
+			org, orgErr := q.GetOrgByID(ctx, orgID)
+			if errors.Is(orgErr, pgx.ErrNoRows) {
+				rejection = "org_missing"
+				return nil
+			}
+			if orgErr != nil {
+				return orgErr
+			}
+			if org.Status != "active" {
+				rejection = "org_inactive"
+				return nil
+			}
+			limit := defaultSeatLimit
+			if org.SeatLimit != nil && *org.SeatLimit > 0 {
+				limit = int(*org.SeatLimit)
+			}
+			seats, err := q.CountOrgActiveSeats(ctx, orgID)
+			if err != nil {
+				return err
+			}
+			if int(seats) >= limit {
+				rejection = "seats_full"
+				return nil
+			}
+		}
 
 		if _, err := q.IncrementInviteRegistrationUsedCount(ctx, invite.ID); err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
@@ -370,9 +432,7 @@ func (a *api) authFlowRegisterInviteRegistration(ctx context.Context, in *authFl
 		}
 
 		// Password hashing happens after the invite proves usable, so an
-		// invalid code cannot burn argon2 CPU; the row lock is held for the
-		// same span the Node hook does (lock -> create). The hash itself runs
-		// behind the shared argon2 gate.
+		// invalid code cannot burn argon2 CPU.
 		passwordHash, err := a.hashPassword(ctx, in.Body.Password)
 		if err != nil {
 			return err
@@ -384,14 +444,40 @@ func (a *api) authFlowRegisterInviteRegistration(ctx context.Context, in *authFl
 		if exists {
 			return errAuthFlowUsernameTaken
 		}
-		// Ordinary users (kind=user) have no mailbox features, so no
-		// account_emails identity is created at registration.
-		created, err = q.CreateAccount(ctx, authFlowCreateAccountParams(username, displayName, passwordHash, "invite"))
+
+		// Internal invites require a one-time initial password (mustChangePassword
+		// + 72h TTL); the registration password is that initial password.
+		var expiry *time.Time
+		if mustChange {
+			exp, expErr := initialPasswordExpiry(ctx, q)
+			if expErr != nil {
+				return expErr
+			}
+			expiry = &exp
+		}
+		created, err = q.CreateAccount(ctx, authFlowCreateAccountParamsWithExpiry(
+			username, displayName, passwordHash, "invite", inviteRealm, "human", mustChange, expiry))
 		if err != nil {
 			return err
 		}
-		if err := seedDefaultModuleCapabilities(ctx, q, created.ID); err != nil {
-			return err
+		if inviteRealm == "internal" {
+			if err := a.applySeedTemplateToAccountTx(ctx, q, created.ID, seedTemplateInternalDefault, "replace"); err != nil {
+				return err
+			}
+		} else {
+			if err := a.applySeedTemplateToAccountTx(ctx, q, created.ID, seedTemplateCustomerDefault, "replace"); err != nil {
+				return err
+			}
+		}
+		if templateID != "" {
+			if _, err := a.applyTemplateToAccountTx(ctx, q, created.ID, templateID, "replace", &meta, nil); err != nil {
+				return err
+			}
+		} else if inviteRealm == "external" && orgID != "" {
+			// Organization invite: enterprise seat template on the org grants.
+			if err := a.applyTemplateToOrgTx(ctx, q, orgID, seedTemplateEnterpriseSeat, "append"); err != nil {
+				return err
+			}
 		}
 		if err := q.InsertInviteRegistrationRedemption(ctx, sqlcgen.InsertInviteRegistrationRedemptionParams{
 			InviteRegistrationID: invite.ID,
@@ -406,26 +492,36 @@ func (a *api) authFlowRegisterInviteRegistration(ctx context.Context, in *authFl
 		}); err != nil {
 			return err
 		}
+		if orgID != "" {
+			role := "member"
+			if inviteRealm == "external" {
+				if _, err := q.AddOrgMember(ctx, sqlcgen.AddOrgMemberParams{
+					OrgID: orgID, AccountID: created.ID, Role: role, InvitedBy: nil,
+				}); err != nil {
+					return err
+				}
+			}
+		}
 		if _, err := q.InsertSession(ctx, session.InsertParams(prepared, created.ID, meta.IP, meta.UserAgent)); err != nil {
 			return err
 		}
-		if err := authFlowAuditRegister(ctx, q, "invite.redeem", created.ID, username, meta, map[string]any{
-			"inviteId": invite.ID,
-		}); err != nil {
-			auditFailed = true
-			return err
+		auditExtra := map[string]any{"inviteId": invite.ID, "realm": inviteRealm}
+		if orgID != "" {
+			auditExtra["orgId"] = orgID
 		}
-		if err := authFlowAuditRegister(ctx, q, "register.invite", created.ID, username, meta, nil); err != nil {
+		if auditErr := authFlowAuditRegister(ctx, q, "invite.redeem", created.ID, username, meta, auditExtra); auditErr != nil {
 			auditFailed = true
-			return err
+			return auditErr
+		}
+		if auditErr := authFlowAuditRegister(ctx, q, "register.invite", created.ID, username, meta, auditExtra); auditErr != nil {
+			auditFailed = true
+			return auditErr
 		}
 		return nil
 	})
 	if err != nil {
 		switch {
 		case errors.Is(err, errPasswordVerifyBusy):
-			// The argon2 slot was occupied: the transaction rolled back before
-			// any account write, so answer the shared 429 retry contract.
 			return nil, passwordVerifyBusyError("注册请求过于频繁，请稍后再试")
 		case errors.Is(err, errAuthFlowUsernameTaken), authFlowIsUniqueViolation(err):
 			return nil, authFlowUsernameTakenError()
@@ -436,10 +532,15 @@ func (a *api) authFlowRegisterInviteRegistration(ctx context.Context, in *authFl
 		}
 	}
 	if rejection != "" {
+		if rejection == "seats_full" {
+			return nil, apierr.New(http.StatusConflict, apierr.CodeConflict, "该组织的成员席位已满").
+				WithHint("请联系组织管理员调整席位上限或移除成员").
+				WithAction("稍后重试或联系管理员")
+		}
 		return nil, authFlowInviteRegistrationRejectionError()
 	}
 
-	return authFlowRegisterResult(created, prepared, a), nil
+	return authFlowRegisterResult(created, prepared, a, mustChange), nil
 }
 
 // ---------------------------------------------------------------------------
@@ -478,10 +579,6 @@ func (a *api) authFlowChangePassword(ctx context.Context, in *authFlowChangePass
 	if err != nil {
 		return nil, internalError(a.logger, "load password credential", err)
 	}
-	// Both verifications and the new hash run behind the shared argon2 gate,
-	// one acquire/release each: an interactive request must never hold the
-	// single slot across the transaction. A busy slot is a 429, never a
-	// credential failure ("当前密码不正确") or a silent same-password pass.
 	valid, verifyErr := a.verifyPassword(ctx, oldPassword, credential.PasswordHash)
 	if busyErr := passwordVerifyBusyErrorFrom(verifyErr, "密码校验繁忙，请稍后再试"); busyErr != nil {
 		return nil, busyErr
@@ -493,10 +590,6 @@ func (a *api) authFlowChangePassword(ctx context.Context, in *authFlowChangePass
 	if !valid {
 		return nil, authFlowInvalidOldPasswordError()
 	}
-	// Same-password guard beyond string equality: a differently encoded but
-	// equal value must not satisfy the forced-change gate. A busy slot here is
-	// also a 429: silently treating it as "not the same password" would let a
-	// caller past the guard on an unverified comparison.
 	same, sameErr := a.verifyPassword(ctx, newPassword, credential.PasswordHash)
 	if busyErr := passwordVerifyBusyErrorFrom(sameErr, "密码校验繁忙，请稍后再试"); busyErr != nil {
 		return nil, busyErr
@@ -556,28 +649,18 @@ func (a *api) authFlowChangePassword(ctx context.Context, in *authFlowChangePass
 		if err != nil {
 			return err
 		}
-		// Chat site Bearer tokens are separate from the Hive console session;
-		// a credential rotation must invalidate all of them (the current chat
-		// page re-authenticates with the new password).
 		revokedChat, err = q.RevokeChatSessionsByAccount(ctx, snap.AccountID)
 		if err != nil {
 			return err
 		}
-		// Credential rotation must also invalidate machine credentials;
-		// otherwise a stolen PAT survives the password change.
 		revokedTokens, err = q.RevokeAllAPITokensForAccount(ctx, snap.AccountID)
 		if err != nil {
 			return err
 		}
-		// A credential rotation must also invalidate OIDC access/refresh tokens
-		// (change feat-hive-oidc-provider: revocation target <= 5 minutes; this
-		// makes it immediate).
 		revokedOIDC, err = oidc.RevokeAccountTokens(ctx, q, snap.AccountID, "password_change")
 		if err != nil {
 			return err
 		}
-		// Token API member device tokens are credentials and must die with the
-		// password rotation too (the member WS bind also rejects stale tokens).
 		revokedMemberTokens, err = q.DeleteTokenAPIMemberTokensByAccount(ctx, snap.AccountID)
 		if err != nil {
 			return err
@@ -602,8 +685,6 @@ func (a *api) authFlowChangePassword(ctx context.Context, in *authFlowChangePass
 			return err
 		}
 		if revokedTokens > 0 {
-			// Revocation fact row (accounts spec): ids are not exposed by the
-			// bulk query, so the count is recorded instead.
 			if err := audit.Insert(ctx, q, audit.Event{
 				AccountID: &snap.AccountID,
 				ActorName: snap.Account.Username,
@@ -636,8 +717,6 @@ func (a *api) authFlowChangePassword(ctx context.Context, in *authFlowChangePass
 	if a.tokenAPIHub != nil {
 		a.tokenAPIHub.closeMemberAccount(snap.AccountID, "密码已变更，请重新登录")
 	}
-	// Best effort, after the password rotation is durable.
-	a.syncMailboxPassword(ctx, snap.AccountID, snap.Account.Username, newPassword)
 	if a.oidc != nil {
 		a.oidc.NotifyBackchannelLogout(snap.AccountID, "")
 	}
@@ -671,9 +750,9 @@ func authFlowModeLabel(mode string) string {
 	}
 }
 
-// authFlowRegistrationMode reads the stored policy and degrades an unknown
-// value to open, matching the Node accessor (the settings writer validates the
-// enum; the reader must never brick registration).
+// authFlowRegistrationMode reads the stored external registration policy and
+// degrades an unknown value to open (the settings writer validates the enum;
+// the reader must never brick registration).
 func (a *api) authFlowRegistrationMode(ctx context.Context) (string, *apierr.Error) {
 	row, err := a.queries.GetAuthSettings(ctx)
 	if err != nil {
@@ -772,19 +851,27 @@ func authFlowContainsControlCharacters(s string) bool {
 	return false
 }
 
-func authFlowCreateAccountParams(username, displayName, passwordHash, createdVia string) sqlcgen.CreateAccountParams {
-	return sqlcgen.CreateAccountParams{
+func authFlowCreateAccountParams(username, displayName, passwordHash, createdVia, realm, actorKind string, mustChange bool) sqlcgen.CreateAccountParams {
+	return authFlowCreateAccountParamsWithExpiry(username, displayName, passwordHash, createdVia, realm, actorKind, mustChange, nil)
+}
+
+func authFlowCreateAccountParamsWithExpiry(username, displayName, passwordHash, createdVia, realm, actorKind string, mustChange bool, expiry *time.Time) sqlcgen.CreateAccountParams {
+	params := sqlcgen.CreateAccountParams{
 		Username:                 username,
 		DisplayName:              displayName,
-		Kind:                     "user",
-		ParentAccountID:          nil,
+		Realm:                    realm,
+		ActorKind:                actorKind,
 		Role:                     "user",
-		MustChangePassword:       false,
-		InitialPasswordExpiresAt: pgtype.Timestamptz{}, // NULL: self-registered accounts have no initial-password TTL
+		MustChangePassword:       mustChange,
+		InitialPasswordExpiresAt: pgtype.Timestamptz{},
 		CreatedVia:               createdVia,
 		CreatedBy:                nil,
 		PasswordHash:             passwordHash,
 	}
+	if expiry != nil {
+		params.InitialPasswordExpiresAt = accountTimestamp(*expiry)
+	}
+	return params
 }
 
 func authFlowAccountFromCreateRow(row sqlcgen.CreateAccountRow) session.Account {
@@ -792,8 +879,8 @@ func authFlowAccountFromCreateRow(row sqlcgen.CreateAccountRow) session.Account 
 		ID:                       row.ID,
 		Username:                 row.Username,
 		DisplayName:              row.DisplayName,
-		Kind:                     row.Kind,
-		ParentAccountID:          row.ParentAccountID,
+		Realm:                    row.Realm,
+		ActorKind:                row.ActorKind,
 		Role:                     row.Role,
 		Status:                   row.Status,
 		MustChangePassword:       row.MustChangePassword,
@@ -803,13 +890,13 @@ func authFlowAccountFromCreateRow(row sqlcgen.CreateAccountRow) session.Account 
 	}
 }
 
-func authFlowRegisterResult(created sqlcgen.CreateAccountRow, prepared session.PreparedSession, a *api) *authFlowRegisterOutput {
+func authFlowRegisterResult(created sqlcgen.CreateAccountRow, prepared session.PreparedSession, a *api, mustChange bool) *authFlowRegisterOutput {
 	account := accountDTO(authFlowAccountFromCreateRow(created))
 	return &authFlowRegisterOutput{
 		SetCookie: a.sessions.Cookie(prepared.Token, prepared.ExpiresAt),
 		Body: authFlowRegisterResponse{
 			Account:            account,
-			MustChangePassword: false,
+			MustChangePassword: mustChange,
 		},
 	}
 }
@@ -843,6 +930,7 @@ func authFlowAuditInviteRegistrationReject(ctx context.Context, q *sqlcgen.Queri
 		Severity:  audit.SeverityWarning,
 		IP:        meta.IP,
 		UserAgent: meta.UserAgent,
+		Result:    audit.ResultFailed,
 		Meta:      map[string]any{"reason": reason},
 	})
 }

@@ -137,41 +137,31 @@ func (s *Service) CreateMailbox(ctx context.Context, p CreateMailboxParams) (*Ma
 		return nil, ErrDisabled
 	}
 	ownerType := strings.ToLower(strings.TrimSpace(p.OwnerType))
-	if ownerType != "account" && ownerType != "agent" {
+	if ownerType != "account" {
 		return nil, ErrInvalidAddress
 	}
 	localRaw := p.LocalPart
 	display := strings.TrimSpace(p.DisplayName)
-	ownerRef := ""
-	if ownerType == "account" {
-		if p.OwnerAccountID == nil || strings.TrimSpace(*p.OwnerAccountID) == "" {
-			return nil, ErrNotFound
-		}
-		var username, name string
-		err := s.pool.QueryRow(ctx, `SELECT username, display_name FROM accounts WHERE id=$1::uuid AND status='active'`, *p.OwnerAccountID).Scan(&username, &name)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return nil, ErrNotFound
-		}
-		if err != nil {
-			return nil, fmt.Errorf("mail: load account: %w", err)
-		}
-		if localRaw == "" {
-			localRaw = username
-		}
-		if display == "" {
-			display = name
-		}
-	} else {
-		if p.OwnerRef == nil {
-			return nil, ErrInvalidAddress
-		}
-		ownerRef = strings.ToLower(strings.TrimSpace(*p.OwnerRef))
-		if localRaw == "" {
-			localRaw = ownerRef
-		}
-		if display == "" {
-			display = ownerRef
-		}
+	if p.OwnerAccountID == nil || strings.TrimSpace(*p.OwnerAccountID) == "" {
+		return nil, ErrNotFound
+	}
+	var username, name, realm string
+	err := s.pool.QueryRow(ctx, `SELECT username, display_name, realm FROM accounts WHERE id=$1::uuid AND status='active'`, *p.OwnerAccountID).Scan(&username, &name, &realm)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("mail: load account: %w", err)
+	}
+	// Only internal staff (human or AI employee) may own a work mailbox.
+	if realm != "internal" {
+		return nil, ErrInvalidAddress
+	}
+	if localRaw == "" {
+		localRaw = username
+	}
+	if display == "" {
+		display = name
 	}
 
 	local, err := NormalizeLocalPart(localRaw, false)
@@ -207,11 +197,11 @@ func (s *Service) CreateMailbox(ctx context.Context, p CreateMailboxParams) (*Ma
 	var id string
 	err = tx.QueryRow(ctx, `
 		INSERT INTO mailboxes
-		  (address, local_part, domain, owner_type, owner_account_id, owner_ref,
+		  (address, local_part, domain, owner_type, owner_account_id,
 		   display_name, status, quota_bytes, created_by)
-		VALUES ($1,$2,$3,$4,$5::uuid,$6,$7,'pending',$8,$9::uuid)
+		VALUES ($1,$2,$3,$4,$5::uuid,$6,'pending',$7,$8::uuid)
 		RETURNING id::text`,
-		address, local, s.cfg.Domain, ownerType, p.OwnerAccountID, nullableText(ownerRef),
+		address, local, s.cfg.Domain, ownerType, p.OwnerAccountID,
 		display, quota, p.CreatedBy).Scan(&id)
 	if err != nil {
 		return nil, ErrFromUnique(err)
@@ -232,42 +222,38 @@ func (s *Service) CreateMailbox(ctx context.Context, p CreateMailboxParams) (*Ma
 		WHERE address = $1 AND status = 'active'`, address).Scan(&existingIdentity)
 	switch {
 	case err == nil:
-		if ownerType != "account" || existingIdentity != *p.OwnerAccountID {
+		if existingIdentity != *p.OwnerAccountID {
 			return nil, ErrAddressConflict
 		}
 	case errors.Is(err, pgx.ErrNoRows):
 	default:
 		return nil, fmt.Errorf("mail: check existing email identity: %w", err)
 	}
-	if ownerType == "account" {
-		if _, err := tx.Exec(ctx, `
-			UPDATE account_emails
-			SET is_primary = false, updated_at = now()
-			WHERE account_id = $1::uuid AND status = 'active'
-			  AND address <> $2 AND is_primary`, *p.OwnerAccountID, address); err != nil {
-			return nil, fmt.Errorf("mail: demote previous primary email: %w", err)
-		}
-		if _, err := tx.Exec(ctx, `
-			INSERT INTO account_emails (account_id, address, source, is_primary, verified_at)
-			VALUES ($1::uuid, $2, 'mailbox', true, now())
-			ON CONFLICT (address) WHERE status = 'active'
-			DO UPDATE SET source = 'mailbox', is_primary = true,
-			              verified_at = COALESCE(account_emails.verified_at, now()),
-			              updated_at = now()
-			WHERE account_emails.account_id = EXCLUDED.account_id`,
-			*p.OwnerAccountID, address); err != nil {
-			return nil, fmt.Errorf("mail: link account email identity: %w", err)
-		}
+	if _, err := tx.Exec(ctx, `
+		UPDATE account_emails
+		SET is_primary = false, updated_at = now()
+		WHERE account_id = $1::uuid AND status = 'active'
+		  AND address <> $2 AND is_primary`, *p.OwnerAccountID, address); err != nil {
+		return nil, fmt.Errorf("mail: demote previous primary email: %w", err)
+	}
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO account_emails (account_id, address, source, is_primary, verified_at)
+		VALUES ($1::uuid, $2, 'mailbox', true, now())
+		ON CONFLICT (address) WHERE status = 'active'
+		DO UPDATE SET source = 'mailbox', is_primary = true,
+		              verified_at = COALESCE(account_emails.verified_at, now()),
+		              updated_at = now()
+		WHERE account_emails.account_id = EXCLUDED.account_id`,
+		*p.OwnerAccountID, address); err != nil {
+		return nil, fmt.Errorf("mail: link account email identity: %w", err)
 	}
 	if _, err := tx.Exec(ctx, `
 		INSERT INTO mail_jobs (action, mailbox_id) VALUES ('provision',$1::uuid)
 		ON CONFLICT DO NOTHING`, id); err != nil {
 		return nil, fmt.Errorf("mail: enqueue provision: %w", err)
 	}
-	if ownerType == "account" {
-		if err := grantMailCapability(ctx, tx, *p.OwnerAccountID); err != nil {
-			return nil, err
-		}
+	if err := grantMailCapability(ctx, tx, *p.OwnerAccountID); err != nil {
+		return nil, err
 	}
 	if err := s.writeAudit(ctx, tx, p.Actor, "mail.mailbox.create", "开通工作邮箱："+address, id, map[string]any{
 		"address": address, "ownerType": ownerType, "quotaBytes": quota,
@@ -418,17 +404,16 @@ func (s *Service) ResetPassword(ctx context.Context, id string, actor Actor) (st
 	if err != nil {
 		return "", err
 	}
-	if err := s.SetMailboxPassword(ctx, id, password, false, actor); err != nil {
+	if err := s.SetMailboxPassword(ctx, id, password, actor); err != nil {
 		return "", err
 	}
 	return password, nil
 }
 
-// SetMailboxPassword applies a mailbox password chosen by the caller. It never
-// stores the plaintext; only password_set_at and the follow flag are persisted.
-// followsHive=true is the self-service "same as Hive" mode; false means the
-// mailbox password is independent (random/manual).
-func (s *Service) SetMailboxPassword(ctx context.Context, id, password string, followsHive bool, actor Actor) error {
+// SetMailboxPassword applies an independent mailbox app password chosen by the
+// caller (random/manual). It never stores the plaintext; only password_set_at is
+// persisted. The password never follows or syncs with the FDE2E login password.
+func (s *Service) SetMailboxPassword(ctx context.Context, id, password string, actor Actor) error {
 	if !s.Enabled() {
 		return ErrDisabled
 	}
@@ -451,77 +436,16 @@ func (s *Service) SetMailboxPassword(ctx context.Context, id, password string, f
 	}
 	if _, err := s.pool.Exec(ctx, `
 		UPDATE mailboxes
-		SET password_set_at = now(), password_follows_hive = $2, updated_at = now()
-		WHERE id = $1::uuid`, id, followsHive); err != nil {
+		SET password_set_at = now(), updated_at = now()
+		WHERE id = $1::uuid`, id); err != nil {
 		return fmt.Errorf("mail: record password update: %w", err)
 	}
-	event, summary := "mail.mailbox.password.reset", "重置邮箱密码："+current.Address
-	if followsHive {
-		event, summary = "mail.mailbox.password.follow_hive", "邮箱密码跟随 Hive 密码："+current.Address
-	}
-	if err := s.writeAudit(ctx, s.pool, actor, event, summary, id, map[string]any{
-		"address": current.Address, "followsHive": followsHive,
+	if err := s.writeAudit(ctx, s.pool, actor, "mail.mailbox.password.reset", "重置邮箱密码："+current.Address, id, map[string]any{
+		"address": current.Address,
 	}); err != nil {
 		s.log.Warn("mail: password update audit failed", "mailbox", id, "error", err)
 	}
 	return nil
-}
-
-// SyncPasswordFromHive propagates a just-verified Hive password to the
-// account's active mailbox when it follows Hive. It is best effort: callers
-// never block login/password-change success on this result, and the next
-// successful Hive login retries. No plaintext is persisted or audited.
-func (s *Service) SyncPasswordFromHive(ctx context.Context, accountID, password string, actor Actor) bool {
-	if !s.Enabled() {
-		return false
-	}
-	mailbox, err := GetMailboxByAccount(ctx, s.pool, accountID)
-	if err != nil {
-		if !errors.Is(err, ErrNotFound) {
-			s.log.Warn("mail: load mailbox for password sync failed", "account", accountID, "error", err)
-		}
-		return false
-	}
-	if mailbox.Status != "active" || !mailbox.PasswordFollowsHive {
-		return false
-	}
-	if mailbox.ProviderAccountID == nil || *mailbox.ProviderAccountID == "" {
-		return false
-	}
-	if err := s.engine.SetAccountPassword(ctx, *mailbox.ProviderAccountID, password); err != nil {
-		s.log.Warn("mail: Hive password sync failed", "mailbox", mailbox.ID, "error", err)
-		s.writePasswordSyncAudit(ctx, actor, "mail.password.sync.fail", audit.SeverityWarning,
-			"同步 Hive 密码到工作邮箱失败："+mailbox.Address, mailbox.ID, mailbox.Address, false)
-		return false
-	}
-	if _, err := s.pool.Exec(ctx,
-		`UPDATE mailboxes SET password_set_at = now(), updated_at = now() WHERE id = $1::uuid`, mailbox.ID); err != nil {
-		s.log.Warn("mail: record Hive password sync failed", "mailbox", mailbox.ID, "error", err)
-	}
-	s.writePasswordSyncAudit(ctx, actor, "mail.password.sync", audit.SeverityInfo,
-		"同步 Hive 密码到工作邮箱："+mailbox.Address, mailbox.ID, mailbox.Address, true)
-	return true
-}
-
-func (s *Service) writePasswordSyncAudit(ctx context.Context, actor Actor, eventType, severity, summary, mailboxID, address string, ok bool) {
-	name := strings.TrimSpace(actor.Name)
-	if name == "" {
-		name = "system"
-	}
-	if err := audit.Insert(ctx, sqlcgen.New(s.pool), audit.Event{
-		AccountID:  actor.AccountID,
-		ActorName:  name,
-		EventType:  eventType,
-		TargetKind: "mailbox",
-		TargetID:   &mailboxID,
-		Summary:    summary,
-		Severity:   severity,
-		IP:         actor.IP,
-		UserAgent:  actor.UserAgent,
-		Meta:       map[string]any{"address": address, "ok": ok},
-	}); err != nil {
-		s.log.Warn("mail: password sync audit failed", "mailbox", mailboxID, "error", err)
-	}
 }
 
 // CreateAlias adds one receive-only alias and enqueues a sync.

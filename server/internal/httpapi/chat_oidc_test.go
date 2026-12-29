@@ -72,6 +72,7 @@ func mintChatOIDCAccessToken(t *testing.T, pool *pgxpool.Pool, provider *servero
 		ClientID:  "chat-web",
 		AccountID: accountID,
 		Scopes:    []string{"openid", "profile"},
+		Issuer:    provider.Issuer(),
 	}
 	if opts != nil {
 		if opts.ClientID != "" {
@@ -457,7 +458,7 @@ func TestChatWebOIDCFullFlow(t *testing.T) {
 	suffix := randomSuffix(t)
 	password := "chat web full flow 123"
 	username := "chatweb" + suffix
-	accountID := seedAccount(t, pool, accountSeed{Username: username, Password: password, Kind: "user"})
+	accountID := seedExternalChatAccount(t, pool, accountSeed{Username: username, Password: password})
 
 	// The seeded public client exists with the exact chat redirect URIs.
 	var kind string

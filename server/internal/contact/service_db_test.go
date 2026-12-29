@@ -57,9 +57,11 @@ func (f *fakeMailControl) Config() mail.Config {
 
 func (f *fakeMailControl) CreateMailbox(_ context.Context, p mail.CreateMailboxParams) (*mail.Mailbox, error) {
 	f.created = append(f.created, p)
+	username := contactAgentUsername()
 	return &mail.Mailbox{
 		ID: "fake-mb", Address: p.LocalPart + "@fde2e.com", LocalPart: p.LocalPart,
-		OwnerType: p.OwnerType, DisplayName: p.DisplayName, Status: "pending",
+		OwnerType: p.OwnerType, OwnerActorKind: "agent", OwnerUsername: &username,
+		DisplayName: p.DisplayName, Status: "pending",
 	}, nil
 }
 
@@ -268,8 +270,8 @@ func TestDisableSubscriptionsCreatedBy(t *testing.T) {
 	email := "creator-" + suffix + "@example.com"
 	var accountID string
 	if err := pool.QueryRow(ctx, `
-INSERT INTO accounts (username, display_name, created_via)
-VALUES ($1, 'Contact Test', 'internal') RETURNING id::text`, username).Scan(&accountID); err != nil {
+INSERT INTO accounts (username, display_name, realm, actor_kind, created_via)
+VALUES ($1, 'Contact Test', 'internal', 'human', 'internal') RETURNING id::text`, username).Scan(&accountID); err != nil {
 		t.Fatalf("create test account: %v", err)
 	}
 	var subID string
@@ -352,8 +354,15 @@ func TestEnsureMailboxProvisionsAgentMailboxOnce(t *testing.T) {
 		t.Fatalf("create calls = %d, want 1", len(mailSvc.created))
 	}
 	params := mailSvc.created[0]
-	if params.OwnerType != "agent" || params.OwnerRef == nil || *params.OwnerRef != "contact-hub" {
-		t.Errorf("create params owner = %s/%v", params.OwnerType, params.OwnerRef)
+	if params.OwnerType != "account" || params.OwnerAccountID == nil || *params.OwnerAccountID == "" {
+		t.Errorf("create params owner = %s/%v, want account/<agent account id>", params.OwnerType, params.OwnerAccountID)
+	}
+	var actorKind, realm string
+	if err := pool.QueryRow(ctx, `SELECT actor_kind, realm FROM accounts WHERE id = $1::uuid`, *params.OwnerAccountID).Scan(&actorKind, &realm); err != nil {
+		t.Fatalf("load created agent account: %v", err)
+	}
+	if actorKind != "agent" || realm != "internal" {
+		t.Errorf("agent account = %s/%s, want agent/internal", actorKind, realm)
 	}
 	if params.DisplayName != "FDE2E Contact" || params.LocalPart == "" {
 		t.Errorf("create params = %+v", params)

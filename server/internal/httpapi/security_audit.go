@@ -47,6 +47,7 @@ type auditEventDTO struct {
 	Type      string         `json:"type" doc:"原始事件类型"`
 	Actor     *auditActorDTO `json:"actor" doc:"操作者（系统事件为 null）"`
 	IP        *string        `json:"ip" doc:"来源 IP（无记录为 null）"`
+	Result    string         `json:"result" enum:"ok,failed" doc:"结果：成功/失败"`
 	Meta      map[string]any `json:"meta" doc:"脱敏后的结构化事实"`
 	CreatedAt time.Time      `json:"createdAt" doc:"发生时间"`
 }
@@ -82,7 +83,8 @@ SELECT
   e.meta,
   COALESCE(e.ip::text, '')::text AS ip,
   e.created_at,
-  COALESCE(a.username, '')::text AS username
+  COALESCE(a.username, '')::text AS username,
+  e.result
 FROM audit_events e
 LEFT JOIN accounts a ON a.id = e.account_id` + auditWhereSQL + `
 ORDER BY e.created_at DESC, e.id DESC
@@ -112,6 +114,11 @@ func (a *api) listAuditEvents(ctx context.Context, in *auditListInput) (*auditLi
 	}
 	if scopeErr := requireScope(ctx, "audit:read"); scopeErr != nil {
 		return nil, scopeErr
+	}
+	if snap, ok := SessionFromContext(ctx); ok && snap.Account.Realm != "internal" {
+		a.auditFailedGate(ctx, snap, "capability.denied", "realm_external", map[string]any{"capability": "audit:read"})
+		return nil, apierr.New(http.StatusForbidden, apierr.CodeForbidden, "该功能仅对内部账号开放").
+			WithHint("外部账号不可访问内部资源")
 	}
 
 	page, pageErr := parseAuditInteger(in.Page, 1, 1, auditMaxPage, "page")
@@ -182,14 +189,19 @@ func (a *api) listAuditEvents(ctx context.Context, in *auditListInput) (*auditLi
 			ip        string
 			createdAt pgtype.Timestamptz
 			username  string
+			result    string
 		)
-		if scanErr := rows.Scan(&id, &accountID, &eventType, &meta, &ip, &createdAt, &username); scanErr != nil {
+		if scanErr := rows.Scan(&id, &accountID, &eventType, &meta, &ip, &createdAt, &username, &result); scanErr != nil {
 			return nil, internalError(a.logger, "scan audit event", scanErr)
+		}
+		if result == "" {
+			result = "ok"
 		}
 		item := auditEventDTO{
 			ID:        formatInt64(id),
 			Type:      eventType,
 			IP:        stringPtrOrNil(ip),
+			Result:    result,
 			Meta:      sanitizeAuditMeta(meta),
 			CreatedAt: createdAt.Time,
 		}
@@ -297,6 +309,34 @@ var auditMetaReadAllowlist = map[string]bool{
 	"credential": true, "issuedVia": true,
 	// Model manager profile/device facts (no config, no credentials).
 	"profileId": true, "sourceProfileId": true, "deviceId": true, "version": true, "profileVersion": true, "platform": true,
+	// Account domains (hive-account-domains): realm/actor_kind, templates, app
+	// state, org/member/seat/invite, customer/lead conversion, SSO.
+	"realm": true, "actorKind": true, "actor_kind": true,
+	"templateId": true, "templateName": true, "mode": true,
+	"addedSlugs": true, "removedSlugs": true, "skippedSlugs": true, "totalSlugs": true,
+	"slugs": true, "appKey": true, "fromState": true, "toState": true, "stopReport": true,
+	"orgId": true, "memberCount": true, "ownerAccountId": true, "fromAccountId": true, "toAccountId": true,
+	"fromRole": true, "role": true, "seatLimit": true, "invitationId": true, "requestId": true,
+	"requestCount": true, "created": true, "createdVia": true,
+	"redirectTo": true, "audience": true, "realmScope": true, "stage": true,
+	"requesterAccountId": true, "createdByAdmin": true, "grantedCapabilities": true,
+	"revokedAppAuthorizations": true, "deletedMembers": true, "deletedInvitations": true,
+	"revokedOidcAccessTokens": true, "revokedOidcRefreshTokens": true, "subjectType": true, "subjectId": true,
+	"revokedChatSessions": true, "deletedMemberTokens": true, "affectedAccounts": true,
+	// Org invitation redemption + member token access revocation facts.
+	"idempotent": true, "revokedTokenAccess": true,
+	// Account domain target identifiers and non-secret facts actually written
+	// by the hive-account-domains slices: account/member/access targets, the
+	// affected member username, requester email count-free identifiers,
+	// app-auth ids and token-api member/app gate facts. Credential material
+	// (password/initialPassword/plaintext/secretToken) stays out deliberately.
+	"accountId": true, "accountIds": true, "targetAccountId": true,
+	"memberAccountId": true, "memberUsername": true, "accessId": true,
+	"requesterEmail": true, "authorizationId": true, "oldRole": true,
+	"maxDevices": true, "appVersion": true, "revokedMemberTokens": true,
+	"revokedCount": true, "added": true, "removed": true, "skipped": true,
+	"unchanged": true, "targetId": true, "targetType": true, "codeIds": true,
+	"templateVersion": true, "scene": true,
 }
 
 func sanitizeAuditMeta(raw json.RawMessage) map[string]any {

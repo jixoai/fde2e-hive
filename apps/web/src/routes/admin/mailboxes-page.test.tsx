@@ -14,7 +14,6 @@ function makeMailbox(overrides: Partial<Mailbox> = {}): Mailbox {
     domain: "fde2e.com",
     ownerType: "account",
     ownerAccountId: "u-1",
-    ownerRef: null,
     ownerUsername: "alice",
     ownerDisplayName: "Alice",
     displayName: "Alice",
@@ -22,7 +21,6 @@ function makeMailbox(overrides: Partial<Mailbox> = {}): Mailbox {
     quotaBytes: 512 * 1024 * 1024,
     usedBytes: 0,
     passwordSetAt: null,
-    passwordFollowsHive: true,
     createdAt: "2026-12-01T07:00:00.000Z",
     ...overrides,
   };
@@ -166,7 +164,7 @@ describe("AdminMailboxesPage", () => {
         if ("id" in body) {
           return json({ code: "E_VALIDATION", message: "请求参数校验失败" }, 422);
         }
-        return json({ ok: true, mode: "random", password: "one-time-secret", passwordFollowsHive: false });
+        return json({ ok: true, mode: "random", password: "one-time-secret" });
       }
       return json({ code: "E_NOT_FOUND", message: "not found" }, 404);
     });
@@ -191,17 +189,14 @@ function LocationProbe() {
   return <div data-testid="location">{location.pathname + location.search}</div>;
 }
 
-describe("AdminMailboxesPage · AI 员工邮箱", () => {
+describe("AdminMailboxesPage · AI 员工邮箱归属", () => {
   const agentMailbox = makeMailbox({
     id: "0190f0aa-1111-7abc-8def-0123456789ab",
     address: "aloe1996@fde2e.com",
     localPart: "aloe1996",
-    ownerType: "agent",
-    ownerAccountId: null,
-    ownerRef: "aloe1996",
-    ownerUsername: null,
-    ownerDisplayName: null,
-    passwordFollowsHive: false,
+    ownerAccountId: "u-agent",
+    ownerUsername: "aloe1996",
+    ownerDisplayName: "Aloe AI",
     client: {
       imapHost: "mail.fde2e.com",
       imapPort: 993,
@@ -221,26 +216,117 @@ describe("AdminMailboxesPage · AI 员工邮箱", () => {
         return json({ total: 1, page: 1, pageSize: 20, items: [agentMailbox] });
       }
       if (url === "/api/admin/mail/health") return json(health);
+      if (url.startsWith("/api/admin/accounts?")) {
+        return json({
+          total: 2,
+          page: 1,
+          pageSize: 100,
+          items: [
+            {
+              id: "u-agent",
+              username: "aloe1996",
+              displayName: "Aloe AI",
+              actorKind: "agent",
+              realm: "internal",
+              banned: false,
+              capabilities: [],
+            },
+            {
+              id: "u-h1",
+              username: "alice",
+              displayName: "Alice",
+              actorKind: "human",
+              realm: "internal",
+              banned: false,
+              capabilities: [],
+            },
+          ],
+        });
+      }
       return json({ code: "E_NOT_FOUND", message: "not found" }, 404);
     });
   }
 
-  it("标注客户端登录，重置对话框给出 IMAP/SMTP 与不能登录 Hive 的说明", async () => {
+  it("列表标注独立邮箱密码，归属账号包含 AI 员工", async () => {
     mountAgentPage();
     renderPage(<AdminMailboxesPage />, { route: "/mailboxes", isAdmin: true });
 
     expect(await screen.findByText("aloe1996@fde2e.com")).toBeInTheDocument();
-    expect(screen.getAllByText(/客户端登录（IMAP\/SMTP）/).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/独立邮箱密码/).length).toBeGreaterThan(0);
+    expect(screen.getByText(/aloe1996 · Aloe AI/)).toBeInTheDocument();
+  });
 
-    fireEvent.click(await screen.findByRole("button", { name: "操作 aloe1996@fde2e.com" }));
-    fireEvent.click(await screen.findByRole("menuitem", { name: "设置密码" }));
-    const dialog = await screen.findByRole("dialog", { name: "设置邮箱密码" });
-    expect(
-      within(dialog).getByText(/AI 员工邮箱没有 Hive 账号/),
-    ).toBeInTheDocument();
-    expect(within(dialog).getByText(/993/)).toBeInTheDocument();
-    expect(within(dialog).getByText(/587/)).toBeInTheDocument();
-    expect(within(dialog).getAllByText(/aloe1996@fde2e\.com/).length).toBeGreaterThan(0);
+  it("新建邮箱：只能选账号归属（含 AI 员工），请求体只带 ownerType=account 与 ownerAccountId", async () => {
+    const api = mountApi((url, init) => {
+      if (url === "/api/admin/mailboxes" && init.method === "POST") {
+        return json({ mailbox: agentMailbox }, 201);
+      }
+      if (url === "/api/auth/me") return json(adminMe());
+      if (url.startsWith("/api/admin/mailboxes?")) {
+        return json({ total: 1, page: 1, pageSize: 20, items: [agentMailbox] });
+      }
+      if (url === "/api/admin/mail/health") return json(health);
+      if (url.startsWith("/api/admin/accounts?")) {
+        return json({
+          total: 2,
+          page: 1,
+          pageSize: 100,
+          items: [
+            {
+              id: "u-agent",
+              username: "aloe1996",
+              displayName: "Aloe AI",
+              actorKind: "agent",
+              realm: "internal",
+              banned: false,
+              capabilities: [],
+            },
+            {
+              id: "u-h1",
+              username: "alice",
+              displayName: "Alice",
+              actorKind: "human",
+              realm: "internal",
+              banned: true,
+              capabilities: [],
+            },
+          ],
+        });
+      }
+      return json({ code: "E_NOT_FOUND", message: "not found" }, 404);
+    });
+    renderPage(<AdminMailboxesPage />, { route: "/mailboxes", isAdmin: true });
+    fireEvent.click(await screen.findByRole("button", { name: "新建邮箱" }));
+    const dialog = await screen.findByRole("dialog", { name: "新建工作邮箱" });
+    expect(within(dialog).queryByText("归属类型")).not.toBeInTheDocument();
+    expect(within(dialog).queryByText("AI 员工标识")).not.toBeInTheDocument();
+    const option0 = await screen.findByText(/aloe1996 · Aloe AI（AI 员工）/);
+    expect(option0).toBeInTheDocument();
+    // 账号下拉选择 AI 员工
+    const trigger = within(dialog).getByLabelText("选择账号");
+    fireEvent.pointerDown(trigger, { button: 0, ctrlKey: false });
+    fireEvent.click(trigger);
+    const option = await screen.findByRole("option", { name: /aloe1996 · Aloe AI（AI 员工）/ });
+    fireEvent.pointerDown(option, { button: 0, ctrlKey: false });
+    fireEvent.pointerUp(option, { button: 0, ctrlKey: false });
+    fireEvent.click(option);
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "提交开通" }));
+    await waitFor(() => {
+      expect(api.calls.includes("/api/admin/mailboxes")).toBe(true);
+      expect(api.initOf("/api/admin/mailboxes").method).toBe("POST");
+    });
+    const body = JSON.parse(String(api.initOf("/api/admin/mailboxes").body));
+    expect(body).toEqual({ ownerType: "account", ownerAccountId: "u-agent" });
+    expect(body).not.toHaveProperty("ownerRef");
+  });
+
+  it("筛选不再提供 AI 员工归属选项，请求不带 ownerType", async () => {
+    const api = mountAgentPage();
+    renderPage(<AdminMailboxesPage />, { route: "/mailboxes", isAdmin: true });
+    expect(await screen.findByText("aloe1996@fde2e.com")).toBeInTheDocument();
+    expect(screen.queryByLabelText("按归属筛选")).not.toBeInTheDocument();
+    expect(api.calls.some((url) => url.includes("ownerType="))).toBe(false);
   });
 
   it("打开邮箱跳到 /mail?mailbox=<id>", async () => {

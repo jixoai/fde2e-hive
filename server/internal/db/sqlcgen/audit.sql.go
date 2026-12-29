@@ -15,7 +15,7 @@ import (
 const insertAuditEvent = `-- name: InsertAuditEvent :exec
 
 INSERT INTO audit_events (
-  account_id, actor_name, event_type, target_kind, target_id, summary, ip, severity, meta
+  account_id, actor_name, event_type, target_kind, target_id, summary, ip, severity, meta, result
 )
 VALUES (
   $1::text::uuid,
@@ -26,7 +26,8 @@ VALUES (
   $6::text,
   $7::text::inet,
   $8::text,
-  $9::jsonb
+  $9::jsonb,
+  $10::text
 )
 `
 
@@ -40,6 +41,7 @@ type InsertAuditEventParams struct {
 	Ip         *string         `json:"ip"`
 	Severity   string          `json:"severity"`
 	Meta       json.RawMessage `json:"meta"`
+	Result     string          `json:"result"`
 }
 
 // Append-only audit events. Writers pass an already-sanitized meta document
@@ -55,6 +57,7 @@ func (q *Queries) InsertAuditEvent(ctx context.Context, arg InsertAuditEventPara
 		arg.Ip,
 		arg.Severity,
 		arg.Meta,
+		arg.Result,
 	)
 	return err
 }

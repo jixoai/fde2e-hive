@@ -68,7 +68,7 @@ func moduleCapabilitySatisfied(held map[string]bool, required string) bool {
 // requireModuleCapability enforces one module capability for the caller.
 // Admins bypass (matching /me publishing the full catalog with source=admin).
 func (a *api) requireModuleCapability(ctx context.Context, snap session.Snapshot, required string) *apierr.Error {
-	if isAdmin(snap) {
+	if isInternalAdminSnapshot(snap) {
 		return nil
 	}
 	held, apiErr := a.effectiveCapabilities(ctx, snap)
@@ -76,11 +76,24 @@ func (a *api) requireModuleCapability(ctx context.Context, snap session.Snapshot
 		return apiErr
 	}
 	if !moduleCapabilitySatisfied(held, required) {
+		a.auditFailedGate(ctx, snap, "capability.denied", "missing_capability", map[string]any{"capability": required})
 		return apierr.New(http.StatusForbidden, apierr.CodeForbidden, "没有该模块的访问权限").
 			WithHint("账号缺少 " + required + " 能力").
 			WithAction("请联系管理员为你的账号开通后重试")
 	}
 	return nil
+}
+
+// requireInternalOnlyCapability gates internal-only module surfaces (audit,
+// mail admin, SMS, bugtracker, skills, models, contact, tokens, settings):
+// external accounts are refused regardless of grants.
+func (a *api) requireInternalOnlyCapability(ctx context.Context, snap session.Snapshot, required string) *apierr.Error {
+	if snap.Account.Realm != "internal" {
+		a.auditFailedGate(ctx, snap, "capability.denied", "realm_external", map[string]any{"capability": required})
+		return apierr.New(http.StatusForbidden, apierr.CodeForbidden, "该功能仅对内部账号开放").
+			WithHint("外部账号不可访问内部资源")
+	}
+	return a.requireModuleCapability(ctx, snap, required)
 }
 
 func tunnelCapabilityForScope(scope string) string {
@@ -101,6 +114,9 @@ func (r *resourcesAPI) requireTunnelScope(ctx context.Context, scope string) (se
 	if apiErr := r.api.requireModuleCapability(ctx, snap, tunnelCapabilityForScope(scope)); apiErr != nil {
 		return snap, apiErr
 	}
+	if apiErr := r.api.enforceAppGate(ctx, snap, "tunnels"); apiErr != nil {
+		return snap, apiErr
+	}
 	return snap, nil
 }
 
@@ -113,6 +129,9 @@ func (r *resourcesAPI) requireWebrtcCapability(ctx context.Context, capability s
 		return snap, apiErr
 	}
 	if apiErr := r.api.requireModuleCapability(ctx, snap, capability); apiErr != nil {
+		return snap, apiErr
+	}
+	if apiErr := r.api.enforceAppGate(ctx, snap, "webrtc"); apiErr != nil {
 		return snap, apiErr
 	}
 	return snap, nil

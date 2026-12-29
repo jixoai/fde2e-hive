@@ -38,6 +38,8 @@ export function ConfirmDestructive({
   reasonHint = "必填；将记入审计日志，供后续追溯。",
   reasonPlaceholder = "请说明禁用该账户的原因",
   pending = false,
+  cancelClassName,
+  confirmClassName,
   onConfirm,
 }: {
   open: boolean;
@@ -54,6 +56,10 @@ export function ConfirmDestructive({
   pending?: boolean;
   /** 原因仅在 requireReason 为真时回传（已 trim 非空） */
   onConfirm: (reason?: string) => void;
+  /** 取消键额外类（如 390 触控 `max-md:h-11 pointer-coarse:h-11`）。 */
+  cancelClassName?: string;
+  /** 确认键额外类（如 390 触控 `max-md:h-11 pointer-coarse:h-11`）。 */
+  confirmClassName?: string;
 }) {
   const inputId = useId();
   const reasonId = useId();
@@ -126,9 +132,10 @@ export function ConfirmDestructive({
           </Field>
         ) : null}
         <AlertDialogFooter>
-          <AlertDialogCancel>取消</AlertDialogCancel>
+          <AlertDialogCancel className={cancelClassName}>取消</AlertDialogCancel>
           <AlertDialogAction
             variant="destructive"
+            className={confirmClassName}
             disabled={!confirmed || pending}
             onClick={() => onConfirm(requireReason ? trimmedReason : undefined)}
           >

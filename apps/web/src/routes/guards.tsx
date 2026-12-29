@@ -1,14 +1,11 @@
 // FDE2E Hive web —— 路由守卫（会话态唯一信源＝GET /api/auth/me）
 //
-// RequireAuth：未登录 → /login（带 from）；mustChangePassword=true → 强制 /change-password
-// （design §1.4 强改密门的客户端对偶；服务端 403 E_PASSWORD_CHANGE_REQUIRED 兜底）。
-// RequireAdmin：非 admin → 403 空态（spec「非管理员拒绝」）。
-// 守卫页统一品牌框架（P2 修复）：加载/失败/403/404 均带品牌头部（BrandMark 单源）；
-// 但 RequireAdmin 就地嵌在 AppShell 内容区（variant="inline"）时不再输出品牌头——否则与
-// AppShell 顶栏形成「双头」（G2 收尾修复）；独立页（登录前守卫等）保持带头的 "page" 形态。
-// 加载骨架含页面框架（标题＋副标题＋主按钮＋卡片块），亮暗与两种视口结构一致。
+// 双入口：
+// - hive（内部管理端）：未登录 → 整页跳 accounts 登录（`?redirectTo=<当前 hive URL>`）；
+//   mustChangePassword → /change-password；非 admin → 就地权限不足态（归位到 FDE2E 账号）。
+// - accounts（统一登录中心与用户端）：未登录 → /login（带 from）；已登录访问 /login 等 → 归位。
 import type * as React from "react";
-import { Link, Navigate, useLocation } from "react-router";
+import { Link, Navigate, useLocation, useNavigate } from "react-router";
 import { ShieldAlertIcon } from "lucide-react";
 
 import { BrandMark } from "@/components/blocks/brand-mark";
@@ -22,12 +19,18 @@ import {
   EmptyTitle,
 } from "@/components/ui/empty";
 import { Skeleton } from "@/components/ui/skeleton";
+import {
+  accountsOrigin,
+  currentAbsoluteUrl,
+  hiveLoginUrlFor,
+} from "@/lib/entry";
+import { useEntry } from "@/lib/entry-context";
+import { replaceExternal } from "@/lib/external-nav";
 import { useMe } from "@/lib/hooks";
 import { isAdminAccount } from "@/lib/scope";
 
-/** 守卫页统一框架：品牌头部（与登录/注册/管理台侧栏同标识同尺寸）＋内容区。
- *  variant="inline" 用于**已带壳**（AppShell 内容区）的就地渲染——不再输出品牌头，
- *  避免「双头」；仅输出页内区块。独立页（登录前守卫等）保持默认 "page" 形态。 */
+/** 守卫页统一框架：品牌头部（hive＝Hive 管理端；accounts＝FDE2E）＋内容区。
+ *  variant="inline" 用于**已带壳**（AppShell 内容区）的就地渲染——不再输出品牌头。 */
 function GuardFrame({
   children,
   variant = "page",
@@ -35,8 +38,8 @@ function GuardFrame({
   children: React.ReactNode;
   variant?: "page" | "inline";
 }) {
+  const entry = useEntry();
   if (variant === "inline") {
-    /* 就地态：占满内容区高度（AppShell #main 为 flex-col），使页内区块如独立页般居中。 */
     return <div className="flex flex-1 flex-col">{children}</div>;
   }
   return (
@@ -44,7 +47,7 @@ function GuardFrame({
       <header className="flex h-16 shrink-0 items-center border-b px-4 lg:px-6">
         <Link to="/" className="flex items-center gap-2 font-medium">
           <BrandMark />
-          <span>FDE2E Hive</span>
+          <span>{entry === "accounts" ? "FDE2E" : "Hive 管理端"}</span>
         </Link>
       </header>
       {children}
@@ -116,6 +119,22 @@ function ErrorScreen({ message }: { message: string }) {
   );
 }
 
+/** hive 域未登录兜底：整页替换到 accounts 登录（redirectTo=当前 hive URL）。 */
+function HiveLoginRedirect() {
+  const location = useLocation();
+  const target = hiveLoginUrlFor(currentAbsoluteUrl(location));
+  if (typeof window !== "undefined") {
+    replaceExternal(target);
+  }
+  return (
+    <GuardFrame>
+      <div className="flex flex-1 flex-col items-center justify-center gap-2 p-6 text-sm text-muted-foreground">
+        <span role="status">正在前往 FDE2E 登录</span>
+      </div>
+    </GuardFrame>
+  );
+}
+
 /** 已登录访问 /login、/register → 按 mustChangePassword 归位 */
 export function RedirectIfAuthenticated({ children }: { children: React.ReactNode }) {
   const me = useMe();
@@ -130,9 +149,11 @@ export function RedirectIfAuthenticated({ children }: { children: React.ReactNod
 export function RequireAuth({ children }: { children: React.ReactNode }) {
   const me = useMe();
   const location = useLocation();
+  const entry = useEntry();
   if (me.isPending || (me.isFetching && !me.data)) return <FullPageLoading />;
   if (me.isError) return <ErrorScreen message={me.error instanceof Error ? me.error.message : "网络异常"} />;
   if (!me.data) {
+    if (entry === "hive") return <HiveLoginRedirect />;
     // 保留 query（/cli/authorize?port&state&challenge… 等授权回跳参数登录后仍需在场）
     return <Navigate to="/login" replace state={{ from: `${location.pathname}${location.search}` }} />;
   }
@@ -151,7 +172,9 @@ export function RequireAdmin({
   variant?: "page" | "inline";
 }) {
   const me = useMe();
+  const entry = useEntry();
   if (!isAdminAccount(me.data?.account.role)) {
+    const home = entry === "accounts" ? "/account" : `${accountsOrigin()}/account`;
     return (
       <GuardFrame variant={variant}>
         <div className="flex flex-1 items-center justify-center p-6">
@@ -165,8 +188,14 @@ export function RequireAdmin({
                 <EmptyDescription>当前账号没有访问该页面的权限。</EmptyDescription>
               </EmptyHeader>
               <EmptyContent>
-                <Button variant="outline" render={<Link to="/" />} nativeButton={false}>
-                  返回总览
+                <Button
+                  variant="outline"
+                  render={
+                    entry === "accounts" ? <Link to={home} /> : <a href={home} />
+                  }
+                  nativeButton={false}
+                >
+                  回到我的 FDE2E 账号
                 </Button>
               </EmptyContent>
             </Empty>
@@ -179,23 +208,28 @@ export function RequireAdmin({
 }
 
 export function NotFoundPage() {
+  const navigate = useNavigate();
+  const entry = useEntry();
   return (
-      <GuardFrame>
-        <div className="flex flex-1 items-center justify-center p-6">
-          <div className="w-full max-w-3xl">
-            <Empty className="border">
-              <EmptyHeader>
-                <EmptyTitle>页面不存在</EmptyTitle>
-                <EmptyDescription>你访问的路径不存在或已迁移。</EmptyDescription>
-              </EmptyHeader>
-              <EmptyContent>
-                <Button variant="outline" render={<Link to="/" />} nativeButton={false}>
-                  回到首页
-                </Button>
-              </EmptyContent>
-            </Empty>
-          </div>
+    <GuardFrame>
+      <div className="flex flex-1 items-center justify-center p-6">
+        <div className="w-full max-w-3xl">
+          <Empty className="border">
+            <EmptyHeader>
+              <EmptyTitle>页面不存在</EmptyTitle>
+              <EmptyDescription>你访问的路径不存在或已迁移。</EmptyDescription>
+            </EmptyHeader>
+            <EmptyContent>
+              <Button
+                variant="outline"
+                onClick={() => navigate(entry === "accounts" ? "/account" : "/users", { replace: true })}
+              >
+                回到首页
+              </Button>
+            </EmptyContent>
+          </Empty>
         </div>
-      </GuardFrame>
+      </div>
+    </GuardFrame>
   );
 }

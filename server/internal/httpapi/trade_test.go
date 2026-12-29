@@ -150,7 +150,9 @@ func tradeTestEnv(t *testing.T, pool *pgxpool.Pool, suffix string) (*testEnv, *t
 // the given balance on the fake gateway, and returns (accountID, chatToken).
 func tradeSeedBoundUser(t *testing.T, env *testEnv, pool *pgxpool.Pool, fake *fakeMagpieAdmin, username string, balance int) (string, string) {
 	t.Helper()
-	id := seedAccount(t, pool, accountSeed{Username: username, Password: "trade user password 123", Kind: "user"})
+	// External chat users need an active chat authorization / chat.basic capability
+	// after the account-domains gate (migration 0044 backfills real users; tests seed directly).
+	id := seedExternalChatAccount(t, pool, accountSeed{Username: username, Password: "trade user password 123"})
 	keyID := "mk-" + username
 	cost := float64(balance) / 100
 	if cost <= 0 {

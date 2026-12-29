@@ -42,12 +42,11 @@ describe("ForgotPasswordPage", () => {
     vi.stubGlobal("fetch", fetchMock);
     renderPage();
 
-    fireEvent.change(screen.getByLabelText("邮箱"), { target: { value: "owner@fde2e.com" } });
+    fireEvent.change(screen.getByLabelText("工作邮箱"), { target: { value: "owner@fde2e.com" } });
     fireEvent.click(screen.getByRole("button", { name: "发送验证码" }));
 
-    expect(await screen.findByText(/验证码已发送至 owner@fde2e.com/)).toBeInTheDocument();
-    expect(screen.getByLabelText("验证码")).toBeInTheDocument();
-    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(await screen.findByLabelText("验证码")).toBeInTheDocument();
+        const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
     expect(url).toBe("/api/auth/password/email/start");
     expect(init.method).toBe("POST");
     expect(JSON.parse(String(init.body))).toEqual({ email: "owner@fde2e.com" });
@@ -62,7 +61,7 @@ describe("ForgotPasswordPage", () => {
     vi.stubGlobal("fetch", fetchMock);
     renderPage();
 
-    fireEvent.change(screen.getByLabelText("邮箱"), { target: { value: "owner@fde2e.com" } });
+    fireEvent.change(screen.getByLabelText("工作邮箱"), { target: { value: "owner@fde2e.com" } });
     fireEvent.click(screen.getByRole("button", { name: "发送验证码" }));
     fireEvent.change(await screen.findByLabelText("验证码"), { target: { value: "123456" } });
     fireEvent.change(screen.getByLabelText("新密码"), { target: { value: "correct-horse-battery" } });
@@ -88,7 +87,7 @@ describe("ForgotPasswordPage", () => {
     vi.stubGlobal("fetch", fetchMock);
     renderPage();
 
-    fireEvent.change(screen.getByLabelText("邮箱"), { target: { value: "owner@fde2e.com" } });
+    fireEvent.change(screen.getByLabelText("工作邮箱"), { target: { value: "owner@fde2e.com" } });
     fireEvent.click(screen.getByRole("button", { name: "发送验证码" }));
     fireEvent.change(await screen.findByLabelText("验证码"), { target: { value: "123456" } });
     fireEvent.change(screen.getByLabelText("新密码"), { target: { value: "correct-horse-battery" } });

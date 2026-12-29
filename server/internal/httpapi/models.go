@@ -445,6 +445,9 @@ func (a *api) modelsRequireScope(ctx context.Context, scope string) (session.Sna
 	if e := a.requireModuleCapability(ctx, s, modelsCapabilityForScope(scope)); e != nil {
 		return session.Snapshot{}, e
 	}
+	if e := a.enforceAppGate(ctx, s, "models"); e != nil {
+		return session.Snapshot{}, e
+	}
 	return s, nil
 }
 

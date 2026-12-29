@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 # scripts/hive-login.sh — show how to log in to the Hive admin console.
 #
+# 统一登录中心迁移到 accounts.fde2e.com（change hive-account-domains §1/§3）：
+# 登录 URL 指向 <ACCOUNTS_ORIGIN>/login?redirectTo=<HIVE_ORIGIN>/，登录成功后经
+# 一次性 sso_code 回跳换取 hive host-only 管理会话；hive 域不再输出 /login 密码直登页。
+#
 # Never prints the password: it only reports the username, the env file that
 # holds the credential, and the key name to look up locally.
 #
@@ -24,7 +28,7 @@ while [ $# -gt 0 ]; do
       shift
       ;;
     -h|--help)
-      sed -n '2,11p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+      sed -n '2,12p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
       exit 0
       ;;
     *)
@@ -87,14 +91,30 @@ else
   exit 1
 fi
 
-ORIGIN=${HIVE_LOGIN_URL:-$(read_env_value BETTER_AUTH_URL || true)}
-[ -n "${ORIGIN:-}" ] || ORIGIN=https://hive.fde2e.com
-ORIGIN=${ORIGIN%/}
+# 登录中心 = accounts 域（ACCOUNTS_ORIGIN，默认 https://accounts.fde2e.com）；
+# 回跳目标 = hive 管理端（HIVE_ORIGIN，默认 https://hive.fde2e.com）。
+ACCOUNTS_ORIGIN=${ACCOUNTS_ORIGIN:-${HIVE_LOGIN_URL:-$(read_env_value ACCOUNTS_ORIGIN || true)}}
+if [ -z "${ACCOUNTS_ORIGIN:-}" ]; then
+  ACCOUNTS_ORIGIN=$(read_env_value BETTER_AUTH_URL || true)
+fi
+[ -n "${ACCOUNTS_ORIGIN:-}" ] || ACCOUNTS_ORIGIN=https://accounts.fde2e.com
+ACCOUNTS_ORIGIN=${ACCOUNTS_ORIGIN%/}
+
+HIVE_ORIGIN=${HIVE_ORIGIN:-$(read_env_value HIVE_ORIGIN || true)}
+[ -n "${HIVE_ORIGIN:-}" ] || HIVE_ORIGIN=https://hive.fde2e.com
+HIVE_ORIGIN=${HIVE_ORIGIN%/}
+
+# redirectTo 只允许 hive 管理端 origin 下的路径（白名单由 accounts 登录后端校验）；
+# 这里固定指向 hive 首页 `/`，并做百分号编码避免特殊字符破坏 query。
+REDIRECT_TO=$(printf '%s/' "$HIVE_ORIGIN" | sed -e 's#%#%25#g' -e 's#/#%2F#g' -e 's#:#%3A#g')
+LOGIN_URL="${ACCOUNTS_ORIGIN}/login?redirectTo=${REDIRECT_TO}"
 
 DISPLAY_NAME=$(read_env_value HIVE_ADMIN_DISPLAY_NAME || read_env_value ADMIN_DISPLAY_NAME || true)
 
-echo "Hive 管理员登录"
-echo "  登录地址: ${ORIGIN}/login"
+echo "FDE2E Hive 管理员登录"
+echo "  登录地址: ${LOGIN_URL}"
+echo "  登录中心: ${ACCOUNTS_ORIGIN}（账号与密码只提交到 accounts 域）"
+echo "  回跳入口: ${HIVE_ORIGIN}/（登录后经一次性 sso_code 换取 hive 管理会话）"
 echo "  用户名:   ${USERNAME}"
 if [ -n "${DISPLAY_NAME:-}" ]; then
   echo "  显示名:   ${DISPLAY_NAME}"

@@ -8,126 +8,97 @@ import (
 	"testing"
 )
 
-// TestLoginTypeMatchesAccountKind pins the dual-mode login contract:
-// loginType=user only accepts kind=user; enterprise only accepts personal/sub.
-// A mismatch is indistinguishable from wrong credentials (uniform 401).
-func TestLoginTypeMatchesAccountKind(t *testing.T) {
+// TestUnifiedLoginIgnoresRealm pins the unified login contract: FDE2E login
+// no longer distinguishes realm/actor kind and has no loginType field. Any
+// realm/actor kind with valid credentials logs in successfully; a stray
+// legacy loginType field is ignored (unknown property is harmless to the
+// credentials check) and bogus credentials stay a uniform 401.
+func TestUnifiedLoginIgnoresRealm(t *testing.T) {
 	pool := requireDatabase(t)
 	env := newTestEnv(t, pool, nil)
 	suffix := randomSuffix(t)
 
-	userName := "ltu" + suffix
-	userID := seedAccount(t, pool, accountSeed{Username: userName, Password: "login type password 123", Kind: "user"})
-	entName := "lte" + suffix
-	entID := seedAccount(t, pool, accountSeed{Username: entName, Password: "login type password 123", Kind: "personal"})
-	subName := "lts" + suffix
-	subID := seedAccount(t, pool, accountSeed{Username: subName, Password: "login type password 123", Kind: "sub", ParentID: entID})
+	extName := "ltu" + suffix
+	extID := seedAccount(t, pool, accountSeed{Username: extName, Password: "login type password 123", Kind: "user"})
+	intName := "lte" + suffix
+	intID := seedAccount(t, pool, accountSeed{Username: intName, Password: "login type password 123", Realm: "internal"})
+	agentName := "lta" + suffix
+	agentID := seedAccount(t, pool, accountSeed{Username: agentName, Password: "login type password 123", Realm: "internal", ActorKind: "agent"})
 
-	// Matching mode succeeds.
-	if res := env.loginAs(t, userName, "login type password 123", "user"); res.status != http.StatusOK {
-		t.Fatalf("user mode login status = %d (body %s)", res.status, res.body)
-	} else if got := bodyAccount(t, res.body)["kind"]; got != "user" {
-		t.Errorf("user mode account.kind = %v, want user", got)
-	}
-	for _, name := range []string{entName, subName} {
-		if res := env.loginAs(t, name, "login type password 123", "enterprise"); res.status != http.StatusOK {
-			t.Fatalf("enterprise mode login %s status = %d (body %s)", name, res.status, res.body)
-		}
-	}
-
-	// Mismatched modes are uniform 401 invalid_credentials (same message as a
-	// wrong password) and never mint a session.
-	wrongMsg := decode(t, env.loginAs(t, userName, "wrong password 000", "user").body)["message"]
 	cases := []struct {
-		name      string
-		ident     string
-		loginType string
+		name  string
+		ident string
+		realm string
+		kind  string
 	}{
-		{"user kind in enterprise mode", userName, "enterprise"},
-		{"enterprise kind in user mode", entName, "user"},
-		{"sub kind in user mode", subName, "user"},
+		{"external human", extName, "external", "human"},
+		{"internal human", intName, "internal", "human"},
+		{"internal agent", agentName, "internal", "agent"},
 	}
 	for _, tc := range cases {
-		res := env.loginAs(t, tc.ident, "login type password 123", tc.loginType)
-		if res.status != http.StatusUnauthorized {
-			t.Fatalf("%s status = %d, want 401 (body %s)", tc.name, res.status, res.body)
+		res := env.login(t, tc.ident, "login type password 123")
+		if res.status != http.StatusOK {
+			t.Fatalf("%s login status = %d (body %s)", tc.name, res.status, res.body)
 		}
 		body := decode(t, res.body)
-		if body["code"] != "E_INVALID_CREDENTIALS" {
-			t.Errorf("%s code = %v, want E_INVALID_CREDENTIALS", tc.name, body["code"])
+		acct := bodyAccount(t, res.body)
+		if acct["realm"] != tc.realm {
+			t.Errorf("%s account.realm = %v, want %s", tc.name, acct["realm"], tc.realm)
 		}
-		if body["message"] != wrongMsg {
-			t.Errorf("%s message = %v, want %v", tc.name, body["message"], wrongMsg)
+		if acct["actorKind"] != tc.kind {
+			t.Errorf("%s account.actorKind = %v, want %s", tc.name, acct["actorKind"], tc.kind)
 		}
-		if res.header.Get("Set-Cookie") != "" {
-			t.Errorf("%s set a cookie on a rejected login", tc.name)
+		if body["mustChangePassword"] != false {
+			t.Errorf("%s mustChangePassword = %v", tc.name, body["mustChangePassword"])
+		}
+		if _, hasLoginType := acct["loginType"]; hasLoginType {
+			t.Errorf("%s account still exposes loginType", tc.name)
 		}
 	}
-	// Audit meta can carry loginType without leaking it to the client.
+
+	// A legacy loginType field is no longer part of the schema: strict request
+	// validation rejects it as an unexpected property (Alpha zero compatibility).
+	res := env.do(t, http.MethodPost, "/api/auth/login",
+		fmt.Sprintf(`{"identifier":%q,"password":"login type password 123","loginType":"bogus"}`, extName), nil)
+	if res.status != http.StatusUnprocessableEntity {
+		t.Fatalf("legacy loginType body status = %d, want 422 (body %s)", res.status, res.body)
+	}
+	if code := decode(t, res.body)["code"]; code != "E_VALIDATION" {
+		t.Errorf("legacy loginType code = %v, want E_VALIDATION", code)
+	}
+
+	// Wrong password stays the uniform 401 for every realm.
+	wrongMsg := decode(t, env.login(t, extName, "wrong password 000").body)["message"]
+	for _, ident := range []string{extName, intName, agentName} {
+		res := env.login(t, ident, "wrong password 000")
+		if res.status != http.StatusUnauthorized {
+			t.Fatalf("%s wrong-password status = %d, want 401", ident, res.status)
+		}
+		body := decode(t, res.body)
+		if body["code"] != "E_INVALID_CREDENTIALS" || body["message"] != wrongMsg {
+			t.Errorf("%s wrong-password body = %s", ident, res.body)
+		}
+		if res.header.Get("Set-Cookie") != "" {
+			t.Errorf("%s set a cookie on a rejected login", ident)
+		}
+	}
+
+	// Login audit records realm/actorKind and never writes a loginType fact.
 	var meta string
 	if err := pool.QueryRow(context.Background(), `
 		SELECT meta::text FROM audit_events
-		WHERE event_type = 'login.fail' AND account_id = $1::uuid
-		  AND meta->>'loginType' = 'enterprise'
-		ORDER BY created_at DESC LIMIT 1`, userID).Scan(&meta); err != nil {
-		t.Fatalf("load mismatch login.fail audit: %v", err)
+		WHERE event_type = 'login.ok' AND account_id = $1::uuid
+		ORDER BY created_at DESC LIMIT 1`, extID).Scan(&meta); err != nil {
+		t.Fatalf("load login.ok audit: %v", err)
 	}
-	if !strings.Contains(meta, `"reason": "invalid_credentials"`) && !strings.Contains(meta, `"reason":"invalid_credentials"`) {
-		t.Errorf("mismatch audit meta = %s, want invalid_credentials", meta)
+	if !strings.Contains(meta, `"realm": "external"`) && !strings.Contains(meta, `"realm":"external"`) {
+		t.Errorf("login.ok audit meta = %s, want realm external", meta)
 	}
-	if subID == "" {
-		t.Fatal("sub account seed failed")
+	if strings.Contains(meta, "loginType") {
+		t.Errorf("login.ok audit meta still mentions loginType: %s", meta)
 	}
-
-	// loginType is required.
-	for _, body := range []string{
-		fmt.Sprintf(`{"identifier":%q,"password":"login type password 123"}`, userName),
-		fmt.Sprintf(`{"identifier":%q,"password":"login type password 123","loginType":"bogus"}`, userName),
-	} {
-		res := env.do(t, http.MethodPost, "/api/auth/login", body, nil)
-		if res.status != http.StatusUnprocessableEntity && res.status != http.StatusBadRequest {
-			t.Errorf("missing/invalid loginType status = %d, want 4xx validation (body %s)", res.status, res.body)
-		}
-		decoded := decode(t, res.body)
-		if decoded["code"] != "E_VALIDATION" {
-			t.Errorf("missing/invalid loginType code = %v, want E_VALIDATION (body %s)", decoded["code"], res.body)
-		}
-		var details []any
-		if tech, _ := decoded["technical"].(map[string]any); tech != nil {
-			details, _ = tech["details"].([]any)
-		}
-		var pointsAtLoginType bool
-		for _, raw := range details {
-			d, _ := raw.(map[string]any)
-			if d == nil {
-				continue
-			}
-			if d["location"] == "body.loginType" {
-				pointsAtLoginType = true
-			}
-			// A missing required property is reported by Huma at "body" with
-			// the property name in the message; the handler-side empty/enum
-			// check reports "body.loginType" directly.
-			if d["location"] == "body" {
-				if msg, _ := d["message"].(string); strings.Contains(msg, "loginType") {
-					pointsAtLoginType = true
-				}
-			}
-		}
-		if !pointsAtLoginType {
-			t.Errorf("missing/invalid loginType details do not locate loginType: %s", res.body)
-		}
-	}
-	// An explicitly empty loginType goes through the handler check and points
-	// at body.loginType.
-	empty := env.do(t, http.MethodPost, "/api/auth/login",
-		fmt.Sprintf(`{"identifier":%q,"password":"login type password 123","loginType":""}`, userName), nil)
-	if empty.status != http.StatusBadRequest && empty.status != http.StatusUnprocessableEntity {
-		t.Fatalf("empty loginType status = %d, want 4xx validation (body %s)", empty.status, empty.body)
-	}
-	if body := decode(t, empty.body); body["code"] != "E_VALIDATION" || !strings.Contains(string(empty.body), "body.loginType") {
-		t.Errorf("empty loginType = %s, want E_VALIDATION at body.loginType", empty.body)
-	}
+	_ = intID
+	_ = agentID
 }
 
 // TestOrdinaryUserHasNoEmailFeatures covers the product rule: kind=user has no
@@ -141,9 +112,8 @@ func TestOrdinaryUserHasNoEmailFeatures(t *testing.T) {
 
 	userName := "noemail" + suffix
 	accountID := seedAccount(t, pool, accountSeed{Username: userName, Password: "ordinary user password 123", Kind: "user"})
-	// Even a legacy/erroneous account_emails row must not enable email login.
+	// External accounts cannot hold an active account_emails row at all.
 	email := userName + "@fde2e.com"
-	seedAccountEmail(t, pool, accountID, email, "mailbox", true)
 
 	// Email-code start stays 202 but sends no mail for an ordinary user.
 	start := env.do(t, http.MethodPost, "/api/auth/email/start",
@@ -207,8 +177,8 @@ func TestOrdinaryUserHasNoEmailFeatures(t *testing.T) {
 	if add.status != http.StatusBadRequest {
 		t.Fatalf("admin add email to kind=user status = %d, want 400 (body %s)", add.status, add.body)
 	}
-	if msg, _ := decode(t, add.body)["message"].(string); !strings.Contains(msg, "普通用户") {
-		t.Errorf("admin add email kind=user message = %q, want readable 普通用户 copy", msg)
+	if msg, _ := decode(t, add.body)["message"].(string); !strings.Contains(msg, "外部客户") {
+		t.Errorf("admin add email kind=user message = %q, want readable 外部客户 copy", msg)
 	}
 	// Admin PATCH of an email identity also refuses kind=user (the legacy row
 	// seeded above is not editable through the console).
@@ -216,13 +186,21 @@ func TestOrdinaryUserHasNoEmailFeatures(t *testing.T) {
 	if patch.status != http.StatusBadRequest {
 		t.Fatalf("admin patch email kind=user status = %d, want 400 (body %s)", patch.status, patch.body)
 	}
-	// The account list still omits kind=user rows (enterprise management surface).
+	// Employee list defaults to realm=internal (external customers live in the
+	// customer list); the external account becomes visible with realm=external.
 	list := adminEnv.do(t, http.MethodGet, "/api/admin/accounts?search="+userName, "", nil)
 	if list.status != http.StatusOK {
 		t.Fatalf("admin accounts list status = %d", list.status)
 	}
 	if items, _ := decode(t, list.body)["items"].([]any); len(items) != 0 {
-		t.Errorf("admin accounts list exposed kind=user: %v", items)
+		t.Errorf("admin accounts default(internal) list = %v, want no external account", items)
+	}
+	extList := adminEnv.do(t, http.MethodGet, "/api/admin/accounts?realm=external&search="+userName, "", nil)
+	if extList.status != http.StatusOK {
+		t.Fatalf("admin accounts realm=external list status = %d (body %s)", extList.status, extList.body)
+	}
+	if items, _ := decode(t, extList.body)["items"].([]any); len(items) != 1 {
+		t.Errorf("admin accounts realm=external list = %v, want the external account visible", items)
 	}
 	// /api/apps/magpie/accounts still includes ordinary users (key binding targets).
 	magpieURL := fmt.Sprintf("/api/apps/magpie/accounts?search=%s", userName)

@@ -231,9 +231,7 @@ export function OIDCClientsPage() {
     <ListPageLayout
       header={
         <PageHeader
-          eyebrow="平台 · 身份"
           title="OIDC 应用"
-          description="让第三方应用用 Hive 账号登录。管理回调地址、scopes 与客户端凭据。"
           actions={
             <Button onClick={openCreate}>
               <PlusIcon data-icon="inline-start" />
@@ -335,7 +333,7 @@ export function OIDCClientsPage() {
         <Empty>
           <EmptyHeader>
             <EmptyTitle>还没有 OIDC 应用</EmptyTitle>
-            <EmptyDescription>注册第一个应用，让第三方用 Hive 账号登录。</EmptyDescription>
+            <EmptyDescription>注册第一个应用，让第三方用 FDE2E 账号登录。</EmptyDescription>
           </EmptyHeader>
           <EmptyContent>
             <Button variant="outline" onClick={openCreate}>

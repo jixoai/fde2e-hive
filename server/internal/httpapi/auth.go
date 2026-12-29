@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"strings"
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -22,7 +21,6 @@ type loginInput struct {
 	Body struct {
 		Identifier string `json:"identifier" minLength:"1" maxLength:"254" doc:"用户名或邮箱（大小写不敏感）；邮箱解析到已绑定的账号身份"`
 		Password   string `json:"password" minLength:"1" maxLength:"256" doc:"密码（只在请求体中出现，不写入日志/审计）"`
-		LoginType  string `json:"loginType" enum:"user,enterprise" doc:"登录模式：user=普通用户（kind=user），enterprise=企业账号（kind=personal|sub）；不匹配统一返回 401 防枚举"`
 	}
 }
 
@@ -77,7 +75,7 @@ func registerAuth(humaAPI huma.API, a *api) {
 		Method:      http.MethodPost,
 		Path:        "/api/auth/login",
 		Summary:     "用户名密码登录并建立会话",
-		Description: "校验 argon2id 密码凭证与登录模式（loginType=user 仅允许 kind=user；enterprise 仅允许 kind=personal|sub，不匹配统一 401 invalid_credentials）；成功时在同一事务中写入会话与 login.ok 审计，审计写入失败则整体回滚（fail-closed）。",
+		Description: "统一登录 FDE2E（不区分 realm/主体类型，无 loginType）；校验 argon2id 密码凭证，成功时在同一事务中写入 accounts 域会话与 login.ok 审计，审计写入失败则整体回滚（fail-closed）。",
 		Tags:        []string{"auth"},
 		Errors:      []int{401, 403, 422, 429, 500, 503},
 	}, a.login)
@@ -105,11 +103,7 @@ func registerAuth(humaAPI huma.API, a *api) {
 
 func (a *api) login(ctx context.Context, in *loginInput) (*loginOutput, error) {
 	meta := requestMetaFrom(ctx)
-	loginType := strings.TrimSpace(in.Body.LoginType)
-	if loginType != "user" && loginType != "enterprise" {
-		return nil, authFlowValidationError("请选择登录方式", "body.loginType")
-	}
-	loginMeta := map[string]any{"loginType": loginType}
+	loginMeta := map[string]any{"realm": "login"}
 	ident, apiErr := parseLoginIdentifier(in.Body.Identifier)
 	if apiErr != nil {
 		return nil, apiErr
@@ -146,16 +140,6 @@ func (a *api) login(ctx context.Context, in *loginInput) (*loginOutput, error) {
 		valid = false
 	}
 	if !valid {
-		if auditErr := a.auditLoginFailure(ctx, &row.ID, ident.normalized, ident.via, "invalid_credentials", meta, loginMeta); auditErr != nil {
-			return nil, auditErr
-		}
-		return nil, apierr.New(http.StatusUnauthorized, apierr.CodeInvalidCredentials, "用户名或密码错误")
-	}
-
-	// Login mode must match the account class. A mismatch shares the uniform
-	// credential-failure answer (and the password was still verified above, so
-	// kind membership is not observable by timing or status).
-	if !loginTypeAllowsAccountKind(loginType, row.Kind) {
 		if auditErr := a.auditLoginFailure(ctx, &row.ID, ident.normalized, ident.via, "invalid_credentials", meta, loginMeta); auditErr != nil {
 			return nil, auditErr
 		}
@@ -203,7 +187,7 @@ func (a *api) login(ctx context.Context, in *loginInput) (*loginOutput, error) {
 		Severity:  audit.SeverityInfo,
 		IP:        meta.IP,
 		UserAgent: meta.UserAgent,
-		Meta:      map[string]any{"identifier": ident.normalized, "via": ident.via, "username": row.Username, "loginType": loginType},
+		Meta:      map[string]any{"identifier": ident.normalized, "via": ident.via, "username": row.Username, "realm": row.Realm, "actorKind": row.ActorKind},
 	}); err != nil {
 		a.logger.Error("audit write failed; refusing to issue a session", "error", err, "account_id", row.ID)
 		return nil, apierr.New(http.StatusInternalServerError, apierr.CodeInternal, "登录失败，请稍后重试").
@@ -213,9 +197,8 @@ func (a *api) login(ctx context.Context, in *loginInput) (*loginOutput, error) {
 		return nil, internalError(a.logger, "commit login transaction", err)
 	}
 
-	// Best effort, after the session is durable: a mailbox password that
-	// follows Hive catches up with the password just verified.
-	a.syncMailboxPassword(ctx, row.ID, ident.normalized, in.Body.Password)
+	// Mailbox passwords are independent app passwords: Hive login never syncs
+	// or follows the FDE2E password (change hive-account-domains).
 
 	account := accountFromIdentifierRow(row)
 	return &loginOutput{
@@ -225,20 +208,6 @@ func (a *api) login(ctx context.Context, in *loginInput) (*loginOutput, error) {
 			MustChangePassword: account.MustChangePassword,
 		},
 	}, nil
-}
-
-// loginTypeAllowsAccountKind maps the login mode onto the account class:
-// enterprise covers personal/sub accounts (the console's account-management
-// surface); user is the ordinary account kind with no mailbox features.
-func loginTypeAllowsAccountKind(loginType, kind string) bool {
-	switch loginType {
-	case "user":
-		return kind == "user"
-	case "enterprise":
-		return kind == "personal" || kind == "sub"
-	default:
-		return false
-	}
 }
 
 const loginFailureLimit = 10
@@ -404,10 +373,7 @@ func (a *api) me(ctx context.Context, _ *struct{}) (*meOutput, error) {
 		}
 		capabilities = adminCapabilityDTOs(definitions)
 	} else {
-		rows, rowsErr := a.queries.ListEffectiveCapabilities(ctx, sqlcgen.ListEffectiveCapabilitiesParams{
-			AccountID:       snap.AccountID,
-			ParentAccountID: nullableString(snap.Account.ParentAccountID),
-		})
+		rows, rowsErr := a.queries.ListEffectiveCapabilities(ctx, snap.AccountID)
 		if rowsErr != nil {
 			return nil, internalError(a.logger, "list effective capabilities", rowsErr)
 		}
@@ -417,11 +383,11 @@ func (a *api) me(ctx context.Context, _ *struct{}) (*meOutput, error) {
 		capabilities = a.appendSMSGroupCapabilities(ctx, snap.AccountID, capabilities)
 	}
 
-	// Ordinary users (kind=user) have no mailbox features: never expose an
-	// email identity for them, even if a legacy row exists.
+	// External customers have no email identity: never expose one for them,
+	// even if a legacy row exists.
 	emails := make([]EmailIdentityDTO, 0)
 	var primaryEmail *string
-	if snap.Account.Kind != "user" {
+	if snap.Account.Realm == "internal" {
 		var err error
 		emails, primaryEmail, err = a.accountEmailIdentities(ctx, snap.AccountID)
 		if err != nil {
@@ -431,6 +397,34 @@ func (a *api) me(ctx context.Context, _ *struct{}) (*meOutput, error) {
 	account := accountDTO(snap.Account)
 	if primaryEmail != nil {
 		account.Email = *primaryEmail
+	}
+	reqCount, reqErr := a.queries.CountOrgCreationRequestsByRequesterNonWithdrawn(ctx, snap.AccountID)
+	if reqErr != nil {
+		return nil, internalError(a.logger, "count org creation requests", reqErr)
+	}
+	account.OrgRequestCount = int(reqCount)
+	orgCount, orgCountErr := a.queries.CountOrgsByAccount(ctx, snap.AccountID)
+	if orgCountErr != nil {
+		return nil, internalError(a.logger, "count account orgs", orgCountErr)
+	}
+	account.OrgCount = int(orgCount)
+	account.WorkMailbox = nil
+	if snap.Account.Realm == "internal" && snap.Account.Status == "active" {
+		address, mailErr := a.queries.GetActiveWorkMailboxAddressForAccount(ctx, snap.AccountID)
+		if mailErr != nil && !errors.Is(mailErr, pgx.ErrNoRows) {
+			return nil, internalError(a.logger, "load work mailbox", mailErr)
+		}
+		if mailErr == nil {
+			v := address
+			account.WorkMailbox = &v
+		}
+	}
+	// Contact fields are admin-facing only; never exposed to /me for external
+	// accounts (design §2: 不向外部泄露).
+	if snap.Account.Realm != "internal" {
+		account.ContactName, account.ContactEmail, account.ContactPhone = nil, nil, nil
+	} else {
+		account.ContactEmail = maskContactEmail(account.ContactEmail)
 	}
 
 	return &meOutput{Body: meResponse{

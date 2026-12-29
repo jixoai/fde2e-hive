@@ -200,8 +200,8 @@ func TestSchemaGuards(t *testing.T) {
 	username := fmt.Sprintf("guard%s", randomHex(t, 8))
 	var accountID string
 	err := pool.QueryRow(ctx, `
-		INSERT INTO accounts (username, display_name, kind, role, status, created_via)
-		VALUES ($1, $1, 'personal', 'user', 'active', 'open')
+		INSERT INTO accounts (username, display_name, realm, actor_kind, role, status, created_via)
+		VALUES ($1, $1, 'external', 'human', 'user', 'active', 'open')
 		RETURNING id::text`, username).Scan(&accountID)
 	if err != nil {
 		t.Fatalf("insert fixture account: %v", err)
@@ -218,17 +218,27 @@ func TestSchemaGuards(t *testing.T) {
 	}{
 		{
 			name:    "username must be lowercase",
-			sql:     `INSERT INTO accounts (username, display_name, created_via) VALUES ('GuardCase', 'x', 'open')`,
+			sql:     `INSERT INTO accounts (username, display_name, realm, actor_kind, created_via) VALUES ('GuardCase', 'x', 'external', 'human', 'open')`,
 			wantSQL: "23514",
 		},
 		{
-			name:    "sub account needs parent",
-			sql:     `INSERT INTO accounts (username, display_name, kind, created_via) VALUES ('subguard1', 'x', 'sub', 'internal')`,
+			name:    "external account cannot be admin",
+			sql:     `INSERT INTO accounts (username, display_name, realm, actor_kind, role, created_via) VALUES ('guardext1', 'x', 'external', 'human', 'admin', 'internal')`,
 			wantSQL: "23514",
+		},
+		{
+			name:    "agent account cannot be admin",
+			sql:     `INSERT INTO accounts (username, display_name, realm, actor_kind, role, created_via) VALUES ('guardagt1', 'x', 'internal', 'agent', 'admin', 'internal')`,
+			wantSQL: "23514",
+		},
+		{
+			name:    "realm and actor_kind have no default",
+			sql:     `INSERT INTO accounts (username, display_name, created_via) VALUES ('guardnod1', 'x', 'open')`,
+			wantSQL: "23502",
 		},
 		{
 			name:    "username uniqueness",
-			sql:     `INSERT INTO accounts (username, display_name, created_via) VALUES ($1, 'x', 'open')`,
+			sql:     `INSERT INTO accounts (username, display_name, realm, actor_kind, created_via) VALUES ($1, 'x', 'external', 'human', 'open')`,
 			args:    []any{username},
 			wantSQL: "23505",
 		},

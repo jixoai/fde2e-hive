@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 
 import type { Mailbox } from "@/lib/api";
 import { MailSettingsPage } from "@/routes/mail-settings-page";
@@ -13,7 +13,6 @@ function makeMailbox(overrides: Partial<Mailbox> = {}): Mailbox {
     domain: "fde2e.com",
     ownerType: "account",
     ownerAccountId: "u-self",
-    ownerRef: null,
     ownerUsername: "alice",
     ownerDisplayName: "Alice",
     displayName: "Alice",
@@ -21,7 +20,6 @@ function makeMailbox(overrides: Partial<Mailbox> = {}): Mailbox {
     quotaBytes: 512 * 1024 * 1024,
     usedBytes: 12 * 1024 * 1024,
     passwordSetAt: "2026-12-01T08:00:00.000Z",
-    passwordFollowsHive: true,
     createdAt: "2026-12-01T07:00:00.000Z",
     webmailUrl: "https://mail.fde2e.com",
     client: {
@@ -126,6 +124,41 @@ describe("MailPage", () => {
 
     expect(await screen.findByText("还没有工作邮箱")).toBeInTheDocument();
     expect(screen.queryByText("alice@fde2e.com")).not.toBeInTheDocument();
+  });
+
+  it("设置邮箱密码：默认随机模式，不再提供与登录密码同步", async () => {
+    const api = mountApi((url, init) => {
+      if (url === "/api/auth/me") return json(meWithMailCapability());
+      if (url === "/api/mail/me") return json(makeMailbox());
+      if (url === "/api/mail/me/password" && init.method === "POST") {
+        const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+        if (body.mode === "follow_hive") {
+          return json({ code: "E_VALIDATION", message: "mode=follow_hive 已移除" }, 400);
+        }
+        return json({ ok: true, mode: "random", password: "otp-1" });
+      }
+      return json({ code: "E_NOT_FOUND", message: "not found" }, 404);
+    });
+    renderPage(<MailSettingsPage />, { route: "/mail/settings" });
+
+    expect(await screen.findByText(/独立邮箱密码，最近更新：/)).toBeInTheDocument();
+    expect(screen.queryByText(/与登录密码同步/)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /设置邮箱密码/ }));
+    const dialog = await screen.findByRole("dialog", { name: "设置邮箱密码" });
+    expect(within(dialog).queryByText(/与登录密码同步/)).not.toBeInTheDocument();
+    fireEvent.change(within(dialog).getByLabelText("当前 FDE2E 密码"), {
+      target: { value: "current-password-1" },
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "保存" }));
+    await waitFor(() => {
+      expect(api.calls.includes("/api/mail/me/password")).toBe(true);
+    });
+    expect(JSON.parse(String(api.initOf("/api/mail/me/password").body))).toEqual({
+      currentPassword: "current-password-1",
+      mode: "random",
+      newPassword: undefined,
+      confirmPassword: undefined,
+    });
   });
 
   it("权限不足：缺 mail.basic 时显示能力门", async () => {

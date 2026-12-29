@@ -1,4 +1,4 @@
-// FDE2E Hive web —— 管理组 · 账户管理（design §2.3 /users、§3.1/§3.2/§5；spec console-ux）
+// FDE2E Hive web —— 员工管理 · 员工列表（/users；hive-account-domains employee-management）
 //
 // 组合层：PageHeader + Toolbar + 官方 Table/Dialog/DropdownMenu/Field 族。
 // 契约（既有端点）：GET /api/admin/accounts（page/pageSize/search）、POST .../ban、.../unban、
@@ -9,10 +9,10 @@
 //   `GET /api/admin/accounts` 不接受作用域参数、DTO 也不含创建者字段——账户没有「我的」子集。
 //   故页面固定全站并在页头显式声明，个人身份入口指向 /account，避免顶栏作用域切换在本页
 //   成为无可见后果的空操作。
-// 危险操作分级（§3.1）：禁用账户＝可逆确认（含影响面，无需键入）；重置密码＝type-to-confirm 用户名
+// 危险操作分级（§3.1）：禁用员工＝可逆确认（含影响面，无需键入）；重置密码＝type-to-confirm 用户名
 //   （半可逆·吊销全部会话），结果一次性明文（仅显示一次）。
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
-import { Link, useNavigate, useSearchParams } from "react-router";
+import { useNavigate, useSearchParams } from "react-router";
 import {
   BanIcon,
   ChevronDownIcon,
@@ -26,6 +26,7 @@ import {
   InfoIcon,
   RefreshCcwIcon,
   SearchIcon,
+  ShieldCheckIcon,
   SparklesIcon,
   UnlockIcon,
   UserPlusIcon,
@@ -73,7 +74,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
-import { Field, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field";
+import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import {
   InputGroup,
@@ -89,6 +90,7 @@ import {
 } from "@/components/ui/item";
 import { Label } from "@/components/ui/label";
 import { Separator } from "@/components/ui/separator";
+import { Skeleton } from "@/components/ui/skeleton";
 import {
   Select,
   SelectContent,
@@ -120,10 +122,12 @@ import { ApiError, type AdminAccount } from "@/lib/api";
 import { errorMessage } from "@/lib/errors";
 import { formatDateTime } from "@/lib/format";
 import {
+  useAdminAccountDetail,
   useAdminAccounts,
   useAdminBanAccount,
   useAdminCreateAccount,
   useAdminResetInitialPassword,
+  useAdminSetAccountRole,
   useAdminUnbanAccount,
   useDebouncedValue,
 } from "@/lib/hooks";
@@ -143,10 +147,14 @@ const createdViaLabel: Record<string, string> = {
   internal: "管理员代开",
 };
 
-const kindLabel: Record<string, string> = {
-  personal: "个人账号",
-  sub: "子账号",
-  user: "普通用户",
+/** 主体类型（actor_kind）与 realm 人话映射；不直出英文枚举。 */
+const actorKindLabel: Record<string, string> = {
+  human: "人类",
+  agent: "AI 员工",
+};
+const realmLabel: Record<string, string> = {
+  internal: "内部",
+  external: "外部",
 };
 
 /** 角色枚举中文化（主视图与详情共用；未知角色归为「自定义角色」，不直出原始值）。 */
@@ -209,7 +217,7 @@ function roleBadge(role: string | null | undefined) {
 }
 
 type StatusFilter = "all" | "active" | "banned";
-type ViaFilter = "all" | "open" | "invite" | "internal";
+type ActorKindFilter = "all" | "human" | "agent";
 
 const STATUS_OPTIONS: Array<{ label: string; value: StatusFilter }> = [
   { label: "全部状态", value: "all" },
@@ -217,16 +225,15 @@ const STATUS_OPTIONS: Array<{ label: string; value: StatusFilter }> = [
   { label: "已禁用", value: "banned" },
 ];
 
-const VIA_OPTIONS: Array<{ label: string; value: ViaFilter }> = [
-  { label: "全部注册方式", value: "all" },
-  { label: "开放注册", value: "open" },
-  { label: "邀请注册", value: "invite" },
-  { label: "管理员代开", value: "internal" },
+const ACTOR_KIND_OPTIONS: Array<{ label: string; value: ActorKindFilter }> = [
+  { label: "全部主体", value: "all" },
+  { label: "人类", value: "human" },
+  { label: "AI 员工", value: "agent" },
 ];
 
 /** 列显隐菜单的中文标签（不暴露 TanStack 内部列 id）。 */
 const COLUMN_LABELS: Record<string, string> = {
-  username: "账户",
+  username: "员工",
   banned: "状态",
   role: "角色",
   capabilities: "能力",
@@ -257,11 +264,14 @@ export function AdminAccountsPage() {
   const [search, setSearch] = useState(searchParams.get("search") ?? "");
   const debouncedSearch = useDebouncedValue(search, 400);
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
-  const [viaFilter, setViaFilter] = useState<ViaFilter>("all");
+  const [actorKindFilter, setActorKindFilter] = useState<ActorKindFilter>("all");
   const [columnVisibility, setColumnVisibility] = useState<ColumnVisibilityState>({});
 
   const [createOpen, setCreateOpen] = useState(false);
   const [detailTarget, setDetailTarget] = useState<AdminAccount | null>(null);
+  const [roleTarget, setRoleTarget] = useState<AdminAccount | null>(null);
+  const [roleValue, setRoleValue] = useState<"admin" | "user">("user");
+  const [roleError, setRoleError] = useState<string | null>(null);
   const [resetTarget, setResetTarget] = useState<AdminAccount | null>(null);
   const [resetPassword, setResetPassword] = useState<string | null>(null);
   const [banTarget, setBanTarget] = useState<AdminAccount | null>(null);
@@ -269,29 +279,25 @@ export function AdminAccountsPage() {
 
   useEffect(() => {
     setPage(1);
-  }, [debouncedSearch, pageSize]);
+  }, [debouncedSearch, pageSize, statusFilter, actorKindFilter]);
 
-  const query = useAdminAccounts({ page, pageSize, search: debouncedSearch });
+  const query = useAdminAccounts({
+    page,
+    pageSize,
+    search: debouncedSearch,
+    status: statusFilter === "all" ? undefined : statusFilter,
+    actorKind: actorKindFilter === "all" ? undefined : actorKindFilter,
+  });
   const items = useMemo(() => query.data?.items ?? [], [query.data]);
   const total = query.data?.total ?? 0;
   const pageCount = Math.max(1, Math.ceil(total / pageSize));
-
-  /* 本页内客户端筛选（服务端未提供状态/注册方式过滤参数）。 */
-  const filtersActive = statusFilter !== "all" || viaFilter !== "all";
-  const filteredItems = useMemo(
-    () =>
-      items.filter((account) => {
-        if (statusFilter === "active" && account.banned) return false;
-        if (statusFilter === "banned" && !account.banned) return false;
-        if (viaFilter !== "all" && (account.createdVia ?? "") !== viaFilter) return false;
-        return true;
-      }),
-    [items, statusFilter, viaFilter],
-  );
+  const filteredItems = items;
+  const filtersActive = statusFilter !== "all" || actorKindFilter !== "all";
 
   const unban = useAdminUnbanAccount();
   const ban = useAdminBanAccount();
   const resetPasswordMutation = useAdminResetInitialPassword();
+  const setRoleMutation = useAdminSetAccountRole();
 
   /* 行操作＝**一个** `⋯` 菜单（design §3.2）；表格与 390 卡片共用同一份动作。
      卡片上触发器取官方 `icon-lg`（触控目标更大），表格保持 `icon-sm`（密集档）。 */
@@ -303,15 +309,15 @@ export function AdminAccountsPage() {
             <Button
               variant="ghost"
               size={size}
-              aria-label={`账户 ${account.username ?? ""} 的更多操作`}
-            />
+              aria-label={`员工 ${account.username ?? ""} 的更多操作`}
+            className="max-md:size-11 pointer-coarse:size-11" />
           }
         >
           <EllipsisIcon />
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="w-52">
           <DropdownMenuGroup>
-            <DropdownMenuLabel>账户</DropdownMenuLabel>
+            <DropdownMenuLabel>员工</DropdownMenuLabel>
             <DropdownMenuItem onClick={() => setDetailTarget(account)}>
               <EyeIcon />
               查看详情
@@ -320,19 +326,32 @@ export function AdminAccountsPage() {
               <SparklesIcon />
               管理能力
             </DropdownMenuItem>
+            {/* 角色变更仅 internal human 可用；外部账号与 AI 员工不显示入口。 */}
+            {account.actorKind === "human" && account.realm !== "external" ? (
+              <DropdownMenuItem
+                onClick={() => {
+                  setRoleTarget(account);
+                  setRoleValue(isAdminRole(account.role) ? "admin" : "user");
+                  setRoleError(null);
+                }}
+              >
+                <ShieldCheckIcon />
+                更改角色
+              </DropdownMenuItem>
+            ) : null}
           </DropdownMenuGroup>
           <DropdownMenuSeparator />
           <DropdownMenuGroup>
-            <DropdownMenuLabel>危险操作 · 需二次确认</DropdownMenuLabel>
+            <DropdownMenuLabel>需二次确认</DropdownMenuLabel>
             {account.banned ? (
               <DropdownMenuItem onClick={() => setUnbanTarget(account)}>
                 <UnlockIcon />
-                解禁账户
+                解禁员工
               </DropdownMenuItem>
             ) : (
               <DropdownMenuItem variant="destructive" onClick={() => setBanTarget(account)}>
                 <BanIcon />
-                禁用账户
+                禁用员工
               </DropdownMenuItem>
             )}
             <DropdownMenuItem variant="destructive" onClick={() => setResetTarget(account)}>
@@ -350,7 +369,7 @@ export function AdminAccountsPage() {
     const columnHelper = createColumnHelper<typeof features, AdminAccount>();
     return columnHelper.columns([
       columnHelper.accessor("username", {
-        header: "账户",
+        header: "员工",
         enableHiding: false,
         cell: ({ row }) => (
           <div className="flex min-w-0 flex-col">
@@ -416,19 +435,17 @@ export function AdminAccountsPage() {
     <Empty className="border-0 max-md:items-start max-md:text-left">
       <EmptyHeader className="max-md:max-w-2xs max-md:items-start max-md:text-left">
         <EmptyTitle>
-          {debouncedSearch || filtersActive ? "没有匹配的账户" : "还没有账户"}
+          {debouncedSearch || filtersActive ? "没有匹配的员工" : "还没有员工"}
         </EmptyTitle>
         <EmptyDescription>
-          {debouncedSearch || filtersActive
-            ? "换个关键词，或清除筛选。"
-            : "创建第一个账户，或邀请成员注册。"}
+          {debouncedSearch || filtersActive ? "换个关键词，或清除筛选。" : "创建第一位员工。"}
         </EmptyDescription>
       </EmptyHeader>
       {!debouncedSearch && !filtersActive ? (
         <EmptyContent className="max-md:items-start">
-          <Button size="sm" onClick={() => setCreateOpen(true)}>
+          <Button size="sm" onClick={() => setCreateOpen(true)} className="max-md:h-11 pointer-coarse:h-11" >
             <UserPlusIcon data-icon="inline-start" />
-            创建账户
+            创建员工
           </Button>
         </EmptyContent>
       ) : null}
@@ -439,32 +456,27 @@ export function AdminAccountsPage() {
   const header = (
     <div className="flex flex-col gap-4">
       <PageHeader
-        title="账户管理"
-        description="全站账号视图：管理所有账户的详情、状态、角色、能力与登录凭证。"
+        title="员工列表"
+
         actions={
-          <Button onClick={() => setCreateOpen(true)}>
+          <Button onClick={() => setCreateOpen(true)} className="max-md:h-11 pointer-coarse:h-11" >
             <UserPlusIcon data-icon="inline-start" />
-            创建账户
+            创建员工
           </Button>
         }
       />
 
-      {/* 作用域语义说明（design §5.8：本页 Job＝全站账号治理）。
+      {/* 作用域语义说明（员工列表固定全站视图）。
           账号管理没有「我的」子集，故页面固定全站；此处显式声明，避免顶栏开关成为无后果的空操作。 */}
       <Alert>
         <InfoIcon />
         <AlertTitle>{scope === "all" ? "当前作用域：全站" : "本页固定为全站视图"}</AlertTitle>
         <AlertDescription>
           {scope === "all" ? (
-            "顶栏作用域为「全站」，与账户管理的全站数据一致。"
+            "顶栏作用域为「全站」，与员工列表的全站数据一致。"
           ) : (
             <>
-              顶栏当前为「我的资产」；账户管理是管理员的全站治理视图，展示范围不随作用域变化。
-              查看本人身份与能力请前往{" "}
-              <Link to="/account" className="underline underline-offset-4">
-                我的账户
-              </Link>
-              。
+              顶栏当前为「我的资产」；员工列表是管理员的全站治理视图，展示范围不随作用域变化。
             </>
           )}
         </AlertDescription>
@@ -480,7 +492,7 @@ export function AdminAccountsPage() {
         </InputGroupAddon>
         <InputGroupInput
           placeholder="搜索用户名 / 显示名"
-          aria-label="搜索账户"
+          aria-label="搜索员工"
           value={search}
           onChange={(event) => {
             setSearch(event.target.value);
@@ -495,7 +507,11 @@ export function AdminAccountsPage() {
         onValueChange={(value) => setStatusFilter(value as StatusFilter)}
         items={STATUS_OPTIONS}
       >
-        <SelectTrigger size="sm" className="w-32" aria-label="按状态筛选">
+        <SelectTrigger
+          size="sm"
+          className="w-32 max-md:min-h-11 pointer-coarse:min-h-11"
+          aria-label="按状态筛选"
+        >
           <SelectValue />
         </SelectTrigger>
         <SelectContent>
@@ -509,16 +525,20 @@ export function AdminAccountsPage() {
         </SelectContent>
       </Select>
       <Select
-        value={viaFilter}
-        onValueChange={(value) => setViaFilter(value as ViaFilter)}
-        items={VIA_OPTIONS}
+        value={actorKindFilter}
+        onValueChange={(value) => setActorKindFilter(value as ActorKindFilter)}
+        items={ACTOR_KIND_OPTIONS}
       >
-        <SelectTrigger size="sm" className="w-36" aria-label="按注册方式筛选">
+        <SelectTrigger
+          size="sm"
+          className="w-36 max-md:min-h-11 pointer-coarse:min-h-11"
+          aria-label="按主体类型筛选"
+        >
           <SelectValue />
         </SelectTrigger>
         <SelectContent>
           <SelectGroup>
-            {VIA_OPTIONS.map((option) => (
+            {ACTOR_KIND_OPTIONS.map((option) => (
               <SelectItem key={option.value} value={option.value}>
                 {option.label}
               </SelectItem>
@@ -529,7 +549,7 @@ export function AdminAccountsPage() {
       {/* 列显隐只作用于表格；390 卡片固定展示主字段，故窄屏隐藏该控件。 */}
       <div className="hidden md:block">
         <DropdownMenu>
-          <DropdownMenuTrigger render={<Button variant="outline" size="sm" />}>
+          <DropdownMenuTrigger render={<Button variant="outline" size="sm" className="max-md:h-11 pointer-coarse:h-11" />}>
             <Columns3Icon data-icon="inline-start" />
             列
             <ChevronDownIcon data-icon="inline-end" />
@@ -564,7 +584,7 @@ export function AdminAccountsPage() {
             <Spinner className="size-3" /> 刷新中
           </span>
         ) : filtersActive ? (
-          `筛选后本页 ${filteredItems.length} 条 · 共 ${total} 条`
+          `筛选结果共 ${total} 条`
         ) : (
           `第 ${total === 0 ? 0 : (page - 1) * pageSize + 1}-${Math.min(page * pageSize, total)} 条，共 ${total} 条`
         )}
@@ -579,7 +599,7 @@ export function AdminAccountsPage() {
             onValueChange={(value) => setPageSize(Number(value))}
             items={[10, 20, 50].map((size) => ({ label: `${size}`, value: `${size}` }))}
           >
-            <SelectTrigger size="sm" className="w-20" id="rows-per-page">
+            <SelectTrigger size="sm" className="max-md:min-h-11 pointer-coarse:min-h-11 w-20" id="rows-per-page">
               <SelectValue placeholder={pageSize} />
             </SelectTrigger>
             <SelectContent side="top">
@@ -603,7 +623,7 @@ export function AdminAccountsPage() {
           <Button
             variant="outline"
             size="icon"
-            className="hidden lg:flex"
+            className="max-md:size-11 pointer-coarse:size-11 hidden lg:flex"
             onClick={() => setPage(1)}
             disabled={page <= 1}
           >
@@ -614,8 +634,7 @@ export function AdminAccountsPage() {
             variant="outline"
             size="icon"
             onClick={() => setPage((current) => Math.max(1, current - 1))}
-            disabled={page <= 1}
-          >
+            disabled={page <= 1} className="max-md:size-11 pointer-coarse:size-11" >
             <span className="sr-only">上一页</span>
             <ChevronLeftIcon />
           </Button>
@@ -623,15 +642,14 @@ export function AdminAccountsPage() {
             variant="outline"
             size="icon"
             onClick={() => setPage((current) => Math.min(pageCount, current + 1))}
-            disabled={page >= pageCount}
-          >
+            disabled={page >= pageCount} className="max-md:size-11 pointer-coarse:size-11" >
             <span className="sr-only">下一页</span>
             <ChevronRightIcon />
           </Button>
           <Button
             variant="outline"
             size="icon"
-            className="hidden lg:flex"
+            className="max-md:size-11 pointer-coarse:size-11 hidden lg:flex"
             onClick={() => setPage(pageCount)}
             disabled={page >= pageCount}
           >
@@ -653,7 +671,7 @@ export function AdminAccountsPage() {
       >
         {query.isError ? (
           <ErrorState
-            title="账户列表暂时无法加载"
+            title="员工列表暂时无法加载"
             message={errorMessage(query.error)}
             onRetry={() => void query.refetch()}
           />
@@ -697,7 +715,7 @@ export function AdminAccountsPage() {
         ) : (
           <div className="overflow-hidden rounded-lg border">
             <Table className="min-w-2xl">
-              <TableCaption className="sr-only">全站账户列表</TableCaption>
+              <TableCaption className="sr-only">全站员工列表</TableCaption>
               <TableHeader className="bg-muted">
                 {table.getHeaderGroups().map((headerGroup) => (
                   <TableRow key={headerGroup.id}>
@@ -763,19 +781,84 @@ export function AdminAccountsPage() {
           if (!open) setDetailTarget(null);
         }}
       />
-      {/* 禁用账户：可逆（解禁）→ 含影响面说明＋**原因必填**的确认对话框，无需键入（design §3.1）。 */}
+      <Dialog
+        open={roleTarget !== null}
+        onOpenChange={(open) => {
+          if (!open) {
+            setRoleTarget(null);
+            setRoleError(null);
+          }
+        }}
+      >
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>更改「{roleTarget?.username}」的角色</DialogTitle>
+            <DialogDescription>
+              管理员可进入管理端；普通用户仅可使用 FDE2E 账号与应用。
+            </DialogDescription>
+          </DialogHeader>
+          <Field>
+            <FieldLabel>角色</FieldLabel>
+            <Select
+              value={roleValue}
+              onValueChange={(value) => setRoleValue(value === "admin" ? "admin" : "user")}
+              items={[
+                { value: "user", label: ROLE_LABELS.user },
+                { value: "admin", label: ROLE_LABELS.admin },
+              ]}
+            >
+              <SelectTrigger aria-label="选择角色" className="max-md:min-h-11 pointer-coarse:min-h-11 w-full">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectGroup>
+                  <SelectItem value="user">{ROLE_LABELS.user}</SelectItem>
+                  <SelectItem value="admin">{ROLE_LABELS.admin}</SelectItem>
+                </SelectGroup>
+              </SelectContent>
+            </Select>
+          </Field>
+          {roleError ? <FieldError>{roleError}</FieldError> : null}
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setRoleTarget(null)} className="max-md:h-11 pointer-coarse:h-11" >
+              取消
+            </Button>
+            <Button
+              disabled={setRoleMutation.isPending}
+              onClick={() => {
+
+                if (!roleTarget) return;
+                setRoleMutation.mutate(
+                  { id: roleTarget.id, role: roleValue },
+                  {
+                    onSuccess: () => {
+                      toast.success("角色已更新");
+                      setRoleTarget(null);
+                      setRoleError(null);
+                      void query.refetch();
+                    },
+                    onError: (error) => setRoleError(errorMessage(error)),
+                  },
+                );
+              }} className="max-md:h-11 pointer-coarse:h-11" >
+              {setRoleMutation.isPending ? "保存中…" : "保存角色"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+      {/* 禁用员工：可逆（解禁）→ 含影响面说明＋**原因必填**的确认对话框，无需键入（design §3.1）。 */}
       <ConfirmDestructive
         open={banTarget !== null}
         onOpenChange={(open) => {
           if (!open) setBanTarget(null);
         }}
-        title="禁用账户？"
+        title="禁用员工？"
         description={
           <>
-            将立即吊销「{banTarget?.username}」的全部会话，被禁用账号无法登录，直至解禁。
+            将立即吊销「{banTarget?.username}」的全部会话，被禁用员工无法登录，直至解禁。
           </>
         }
-        confirmLabel="禁用账户"
+        confirmLabel="禁用员工"
         requireReason
         reasonLabel="禁用原因"
         reasonHint="必填；随审计事件记录，供后续追溯。"
@@ -795,19 +878,19 @@ export function AdminAccountsPage() {
           );
         }}
       />
-      {/* 解禁账户：可逆（可再次禁用）→ 含影响面说明的确认对话框，无需键入（design §3.1）。 */}
+      {/* 解禁员工：可逆（可再次禁用）→ 含影响面说明的确认对话框，无需键入（design §3.1）。 */}
       <ConfirmDestructive
         open={unbanTarget !== null}
         onOpenChange={(open) => {
           if (!open) setUnbanTarget(null);
         }}
-        title="解禁账户？"
+        title="解禁员工？"
         description={
           <>
             将恢复「{unbanTarget?.username}」的登录与 API 访问；此前因禁用被吊销的会话不会恢复，对方需重新登录。
           </>
         }
-        confirmLabel="解禁账户"
+        confirmLabel="解禁员工"
         pending={unban.isPending}
         onConfirm={() => {
           if (!unbanTarget) return;
@@ -829,7 +912,7 @@ export function AdminAccountsPage() {
         title="重置密码？"
         description={
           <>
-            将为账户「{resetTarget?.username}」生成新的初始密码，并吊销其全部会话；对方下次登录须修改密码。
+            将为员工「{resetTarget?.username}」生成新的初始密码，并吊销其全部会话；对方下次登录须修改密码。
           </>
         }
         confirmLabel="重置密码"
@@ -876,63 +959,108 @@ function AccountDetailDialog({
   target: AdminAccount | null;
   onOpenChange: (open: boolean) => void;
 }) {
+  const detail = useAdminAccountDetail(target?.id ?? null);
+  const account = detail.data?.account ?? target;
+  const effective = detail.data?.effectiveCapabilities ?? [];
   return (
     <Sheet open={target !== null} onOpenChange={onOpenChange}>
       <SheetContent side="right" className="w-full sm:max-w-lg">
         <SheetHeader>
-          <SheetTitle>账户详情</SheetTitle>
+          <SheetTitle>员工详情</SheetTitle>
           <SheetDescription>
-            {target?.username} · {target?.displayName}
+            {account?.username} · {account?.displayName}
           </SheetDescription>
         </SheetHeader>
         {target ? (
           <div className="flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto px-4 pb-4">
-            <dl className="flex flex-col gap-3">
-              <DetailRow label="用户名">
-                <span className="font-mono">{target.username ?? "—"}</span>
-              </DetailRow>
-              <DetailRow label="显示名">{target.displayName || "—"}</DetailRow>
-              <DetailRow label="邮箱（系统生成）">
-                <span className="font-mono">{target.email || "—"}</span>
-              </DetailRow>
-              <DetailRow label="类型">{kindLabel[target.kind] ?? "账号"}</DetailRow>
-              <DetailRow label="角色">{roleBadge(target.role)}</DetailRow>
-              <DetailRow label="注册方式">
-                {createdViaLabel[target.createdVia ?? ""] ?? "未知"}
-              </DetailRow>
-              <DetailRow label="状态">
-                <span className="flex flex-wrap items-center justify-end gap-1.5">
-                  {statusBadge(target)}
-                  {target.banned && target.banReason ? (
-                    <span className="text-xs font-normal text-muted-foreground">
-                      {target.banReason}
-                    </span>
+            {detail.isPending ? (
+              <Skeleton className="h-40 w-full" />
+            ) : detail.isError ? (
+              <ErrorState
+                title="员工详情暂时无法加载"
+                message={errorMessage(detail.error)}
+                onRetry={() => void detail.refetch()}
+              />
+            ) : account ? (
+              <>
+                <dl className="flex flex-col gap-3">
+                  <DetailRow label="用户名">
+                    <span className="font-mono">{account.username ?? "—"}</span>
+                  </DetailRow>
+                  <DetailRow label="显示名">{account.displayName || "—"}</DetailRow>
+                  <DetailRow label="账号归属">
+                    {account.realm ? (realmLabel[account.realm] ?? "未知") : "—"}
+                  </DetailRow>
+                  <DetailRow label="主体类型">
+                    {account.actorKind ? (actorKindLabel[account.actorKind] ?? "未知") : "—"}
+                  </DetailRow>
+                  {account.contactName ? (
+                    <DetailRow label="联系人">{account.contactName}</DetailRow>
                   ) : null}
-                </span>
-              </DetailRow>
-              <DetailRow label="创建时间">{formatDateTime(target.createdAt)}</DetailRow>
-              <DetailRow label="能力">
-                {target.capabilities.length === 0 ? (
-                  "无"
-                ) : (
-                  <span className="flex flex-wrap justify-end gap-1">
-                    {target.capabilities.map((capability) => (
-                      <Badge key={capability.capability} variant="outline" className="font-mono">
-                        {capability.capability}
-                      </Badge>
-                    ))}
-                  </span>
-                )}
-              </DetailRow>
-            </dl>
-            <Separator />
-            {/* 邮箱身份管理（change feat-hive-email-identity 任务 3.3）：
-                与账户事实同处一个详情面，避免为「加/停邮箱」另开页面。 */}
-            <AccountEmailIdentitySection accountId={target.id} />
+                  {account.contactEmail ? (
+                    <DetailRow label="联系邮箱">
+                      <span className="font-mono">{account.contactEmail}</span>
+                    </DetailRow>
+                  ) : null}
+                  {account.contactPhone ? (
+                    <DetailRow label="联系电话">{account.contactPhone}</DetailRow>
+                  ) : null}
+                  <DetailRow label="角色">{roleBadge(account.role)}</DetailRow>
+                  <DetailRow label="注册方式">
+                    {createdViaLabel[account.createdVia ?? ""] ?? "未知"}
+                  </DetailRow>
+                  <DetailRow label="状态">
+                    <span className="flex flex-wrap items-center justify-end gap-1.5">
+                      {statusBadge(account)}
+                      {account.banned && account.banReason ? (
+                        <span className="text-xs font-normal text-muted-foreground">
+                          {account.banReason}
+                        </span>
+                      ) : null}
+                    </span>
+                  </DetailRow>
+                  <DetailRow label="创建时间">{formatDateTime(account.createdAt)}</DetailRow>
+                  <DetailRow label="直接能力">
+                    {account.capabilities.length === 0 ? (
+                      "无"
+                    ) : (
+                      <span className="flex flex-wrap justify-end gap-1">
+                        {account.capabilities.map((capability) => (
+                          <Badge key={capability.capability} variant="outline" className="font-mono">
+                            {capability.capability}
+                          </Badge>
+                        ))}
+                      </span>
+                    )}
+                  </DetailRow>
+                  <DetailRow label="有效能力">
+                    {effective.length === 0 ? (
+                      "无"
+                    ) : (
+                      <span className="flex flex-wrap justify-end gap-1">
+                        {effective.map((capability) => (
+                          <Badge key={capability.capability} variant="outline">
+                            {capability.name ?? capability.capability}
+                          </Badge>
+                        ))}
+                      </span>
+                    )}
+                  </DetailRow>
+                </dl>
+                <Separator />
+                {/* 邮箱身份管理（change feat-hive-email-identity 任务 3.3）：
+                    与员工事实同处一个详情面，避免为「加/停邮箱」另开页面。 */}
+                <AccountEmailIdentitySection accountId={account.id} />
+              </>
+            ) : null}
           </div>
         ) : null}
         <SheetFooter className="flex-row justify-end border-t">
-          <Button variant="outline" onClick={() => onOpenChange(false)}>
+          <Button
+            variant="outline"
+            className="max-md:h-11 pointer-coarse:h-11"
+            onClick={() => onOpenChange(false)}
+          >
             关闭
           </Button>
         </SheetFooter>
@@ -961,7 +1089,7 @@ function ResetPasswordResultDialog({
   );
 }
 
-/** 内部开号（design §3.3）：初始密码一次性展示 + 复制。 */
+/** 内部开号（design §3.3）：支持 realm/actorKind/联系方式，初始密码一次性展示 + 复制。 */
 function CreateAccountDialog({
   open,
   onOpenChange,
@@ -974,6 +1102,11 @@ function CreateAccountDialog({
   const createAccount = useAdminCreateAccount();
   const [username, setUsername] = useState("");
   const [displayName, setDisplayName] = useState("");
+  const [realm, setRealm] = useState<"internal" | "external">("internal");
+  const [actorKind, setActorKind] = useState<"human" | "agent">("human");
+  const [contactName, setContactName] = useState("");
+  const [contactEmail, setContactEmail] = useState("");
+  const [contactPhone, setContactPhone] = useState("");
   const [fieldError, setFieldError] = useState<string | null>(null);
   const [serverError, setServerError] = useState<string | null>(null);
   const [created, setCreated] = useState<{ username: string; password: string } | null>(null);
@@ -981,10 +1114,18 @@ function CreateAccountDialog({
   const reset = () => {
     setUsername("");
     setDisplayName("");
+    setRealm("internal");
+    setActorKind("human");
+    setContactName("");
+    setContactEmail("");
+    setContactPhone("");
     setFieldError(null);
     setServerError(null);
     setCreated(null);
   };
+
+  const isAgent = actorKind === "agent";
+  const effectiveRealm = isAgent ? "internal" : realm;
 
   const submit = () => {
     const parsed = usernameSchema.safeParse(username.trim().toLowerCase());
@@ -998,6 +1139,15 @@ function CreateAccountDialog({
       {
         username: parsed.data,
         displayName: displayName.trim() || undefined,
+        realm: effectiveRealm,
+        actorKind,
+        ...(isAgent
+          ? {}
+          : {
+              contactName: contactName.trim() || undefined,
+              contactEmail: contactEmail.trim() || undefined,
+              contactPhone: contactPhone.trim() || undefined,
+            }),
       },
       {
         onSuccess: (result) => {
@@ -1029,7 +1179,7 @@ function CreateAccountDialog({
       >
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
-            <DialogTitle>创建账户</DialogTitle>
+            <DialogTitle>创建员工</DialogTitle>
             <DialogDescription>
               系统将生成一次性初始密码；对方首次登录将被强制修改密码。
             </DialogDescription>
@@ -1061,14 +1211,95 @@ function CreateAccountDialog({
                 onChange={(event) => setDisplayName(event.target.value)}
               />
             </Field>
+            <Field>
+              <FieldLabel>主体类型</FieldLabel>
+              <Select
+                value={actorKind}
+                onValueChange={(value) => setActorKind(value === "agent" ? "agent" : "human")}
+                items={[
+                  { value: "human", label: "人类" },
+                  { value: "agent", label: "AI 员工" },
+                ]}
+              >
+                <SelectTrigger aria-label="选择主体类型" className="max-md:min-h-11 pointer-coarse:min-h-11 w-full">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectGroup>
+                    <SelectItem value="human">人类</SelectItem>
+                    <SelectItem value="agent">AI 员工</SelectItem>
+                  </SelectGroup>
+                </SelectContent>
+              </Select>
+            </Field>
+            <Field>
+              <FieldLabel>账号归属</FieldLabel>
+              <Select
+                value={effectiveRealm}
+                onValueChange={(value) => setRealm(value === "external" ? "external" : "internal")}
+                items={[
+                  { value: "internal", label: "内部" },
+                  { value: "external", label: "外部" },
+                ]}
+              >
+                <SelectTrigger
+                  aria-label="选择账号归属"
+                  className="max-md:min-h-11 pointer-coarse:min-h-11 w-full"
+                  disabled={isAgent}
+                >
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectGroup>
+                    <SelectItem value="internal">内部</SelectItem>
+                    <SelectItem value="external">外部</SelectItem>
+                  </SelectGroup>
+                </SelectContent>
+              </Select>
+              {isAgent ? (
+                <FieldDescription>AI 员工固定为内部账号。</FieldDescription>
+              ) : null}
+            </Field>
+            {!isAgent ? (
+              <>
+                <Field>
+                  <FieldLabel htmlFor="create-contact-name">联系人姓名（可选）</FieldLabel>
+                  <Input
+                    id="create-contact-name"
+                    value={contactName}
+                    placeholder="例如 张三"
+                    onChange={(event) => setContactName(event.target.value)}
+                  />
+                </Field>
+                <Field>
+                  <FieldLabel htmlFor="create-contact-email">联系邮箱（可选）</FieldLabel>
+                  <Input
+                    id="create-contact-email"
+                    type="email"
+                    value={contactEmail}
+                    placeholder="name@example.com"
+                    onChange={(event) => setContactEmail(event.target.value)}
+                  />
+                </Field>
+                <Field>
+                  <FieldLabel htmlFor="create-contact-phone">联系电话（可选）</FieldLabel>
+                  <Input
+                    id="create-contact-phone"
+                    value={contactPhone}
+                    placeholder="例如 13800000000"
+                    onChange={(event) => setContactPhone(event.target.value)}
+                  />
+                </Field>
+              </>
+            ) : null}
           </FieldGroup>
           <DialogFooter>
-            <Button variant="outline" onClick={() => onOpenChange(false)}>
+            <Button variant="outline" onClick={() => onOpenChange(false)} className="max-md:h-11 pointer-coarse:h-11" >
               取消
             </Button>
-            <Button onClick={submit} disabled={createAccount.isPending}>
+            <Button onClick={submit} disabled={createAccount.isPending} className="max-md:h-11 pointer-coarse:h-11">
               {createAccount.isPending && <Spinner data-icon="inline-start" />}
-              创建账户
+              创建员工
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -1083,7 +1314,7 @@ function CreateAccountDialog({
             onOpenChange(false);
           }
         }}
-        title="账户已创建"
+        title="员工已创建"
         description="以下初始密码只显示一次，请立即复制并通过安全渠道发给对方；对方首次登录须修改密码。"
         fields={
           created

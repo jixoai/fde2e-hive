@@ -1,0 +1,138 @@
+// FDE2E Hive web —— 双入口/回跳纯函数单测（hive-account-domains §1/§3）
+import { describe, expect, it } from "vitest";
+
+import {
+  ACCOUNTS_DEFAULT_ORIGIN,
+  HIVE_DEFAULT_ORIGIN,
+  accountsLoginUrl,
+  accountsTargetForLegacyPath,
+  appendSsoCode,
+  currentAbsoluteUrl,
+  hiveLoginUrlFor,
+  normalizeHost,
+  readSsoCode,
+  resolveEntry,
+  resolveRedirectTo,
+  safeRedirectTo,
+  stripQueryParams,
+} from "@/lib/entry";
+
+describe("Host → 入口分流", () => {
+  it("accounts.fde2e.com 走 accounts 入口；hive.fde2e.com 与 localhost 走 hive 入口", () => {
+    expect(resolveEntry("accounts.fde2e.com")).toBe("accounts");
+    expect(resolveEntry("alpha-accounts.fde2e.com")).toBe("accounts");
+    expect(resolveEntry("hive.fde2e.com")).toBe("hive");
+    expect(resolveEntry("localhost")).toBe("hive");
+    expect(resolveEntry("127.0.0.1")).toBe("hive");
+  });
+
+  it("env 覆盖优先且大小写不敏感；未知值回退 hostname", () => {
+    expect(resolveEntry("hive.fde2e.com", "accounts")).toBe("accounts");
+    expect(resolveEntry("accounts.fde2e.com", "hive")).toBe("hive");
+    expect(resolveEntry("accounts.fde2e.com", "other")).toBe("accounts");
+  });
+
+  it("normalizeHost 去空白/小写/尾点", () => {
+    expect(normalizeHost(" Accounts.FDE2E.com. ")).toBe("accounts.fde2e.com");
+  });
+});
+
+describe("登录 URL 构造", () => {
+  it("accounts 登录页默认 origin 为 https://accounts.fde2e.com；带 redirectTo 时 URL 编码", () => {
+    const url = accountsLoginUrl(`${HIVE_DEFAULT_ORIGIN}/users?search=a b`);
+    expect(url.startsWith(`${ACCOUNTS_DEFAULT_ORIGIN}/login?redirectTo=`)).toBe(true);
+    const redirect = new URL(url).searchParams.get("redirectTo");
+    expect(redirect).toBe("https://hive.fde2e.com/users?search=a b");
+  });
+
+  it("无 redirectTo 时返回纯 /login；可覆盖 accounts origin", () => {
+    expect(accountsLoginUrl(null)).toBe("https://accounts.fde2e.com/login");
+    expect(accountsLoginUrl("https://hive.fde2e.com/", "http://localhost:15434/")).toBe(
+      "http://localhost:15434/login?redirectTo=https%3A%2F%2Fhive.fde2e.com%2F",
+    );
+  });
+
+  it("hive 未登录跳转 URL 携带当前 hive 地址", () => {
+    const url = hiveLoginUrlFor("https://hive.fde2e.com/users");
+    expect(new URL(url).searchParams.get("redirectTo")).toBe("https://hive.fde2e.com/users");
+  });
+});
+
+describe("redirectTo 白名单校验", () => {
+  const hive = "https://hive.fde2e.com";
+
+  it("接受 hive origin 下的绝对地址与同源相对路径", () => {
+    expect(safeRedirectTo("https://hive.fde2e.com/users?x=1", hive)).toBe(
+      "https://hive.fde2e.com/users?x=1",
+    );
+    expect(safeRedirectTo("/users?x=1", hive)).toBe("/users?x=1");
+  });
+
+  it("拒绝外部 host、协议相对 //、javascript:、控制字符与超长值", () => {
+    expect(safeRedirectTo("https://evil.example/x", hive)).toBeNull();
+    expect(safeRedirectTo("//evil.example/x", hive)).toBeNull();
+    expect(safeRedirectTo("javascript:alert(1)", hive)).toBeNull();
+    expect(safeRedirectTo("https://hive.fde2e.com.evil.example/", hive)).toBeNull();
+    expect(safeRedirectTo("/ok\r\nLocation: https://evil", hive)).toBeNull();
+    expect(safeRedirectTo("/" + "a".repeat(3000), hive)).toBeNull();
+    expect(safeRedirectTo(null, hive)).toBeNull();
+    expect(safeRedirectTo("   ", hive)).toBeNull();
+  });
+
+  it("resolveRedirectTo 从 query 读取并校验", () => {
+    const search = `?redirectTo=${encodeURIComponent("https://hive.fde2e.com/customers?tab=leads")}`;
+    expect(resolveRedirectTo(search, hive)).toBe("https://hive.fde2e.com/customers?tab=leads");
+    expect(resolveRedirectTo("?redirectTo=https%3A%2F%2Fevil.example%2F", hive)).toBeNull();
+    expect(resolveRedirectTo("", hive)).toBeNull();
+  });
+});
+
+describe("sso_code 读取/追加/清除", () => {
+  it("appendSsoCode 保留原 query 与 hash，且不重复", () => {
+    expect(appendSsoCode("https://hive.fde2e.com/users?a=1#top", "code123")).toBe(
+      "https://hive.fde2e.com/users?a=1&sso_code=code123#top",
+    );
+    expect(appendSsoCode("/users", "c1")).toBe("/users?sso_code=c1");
+  });
+
+  it("readSsoCode 读取并去空白；缺省 null", () => {
+    expect(readSsoCode("?a=1&sso_code=abc")).toBe("abc");
+    expect(readSsoCode("?sso_code=   ")).toBeNull();
+    expect(readSsoCode("")).toBeNull();
+  });
+
+  it("stripQueryParams 只删除指定参数并保留其它参数与 hash", () => {
+    expect(stripQueryParams("/users?a=1&sso_code=x#h", ["sso_code"])).toBe("/users?a=1#h");
+    expect(stripQueryParams("/users?sso_code=x", ["sso_code"])).toBe("/users");
+  });
+
+  it("currentAbsoluteUrl 拼接当前路径", () => {
+    expect(
+      currentAbsoluteUrl({ pathname: "/users", search: "?a=1", hash: "#x" }, "https://hive.fde2e.com/"),
+    ).toBe("https://hive.fde2e.com/users?a=1#x");
+  });
+});
+
+describe("hive 域旧认证路径折叠到 accounts", () => {
+  const base = "https://accounts.fde2e.com";
+  it("login / register / forgot / oauth consent / cli authorize 折叠", () => {
+    expect(accountsTargetForLegacyPath("/login", "", base)).toBe(
+      "https://accounts.fde2e.com/login?redirectTo=https%3A%2F%2Fhive.fde2e.com%2F",
+    );
+    expect(accountsTargetForLegacyPath("/register", "?invite=x", base)).toBe(
+      `${base}/register?invite=x`,
+    );
+    expect(accountsTargetForLegacyPath("/forgot-password", "", base)).toBe(`${base}/forgot-password`);
+    expect(accountsTargetForLegacyPath("/oauth/authorize/consent", "?request=r1", base)).toBe(
+      `${base}/oauth/authorize/consent?request=r1`,
+    );
+    expect(accountsTargetForLegacyPath("/cli/authorize", "?port=1", base)).toBe(
+      `${base}/cli/authorize?port=1`,
+    );
+  });
+
+  it("非折叠路径返回 null（留在本地路由）", () => {
+    expect(accountsTargetForLegacyPath("/users", "", base)).toBeNull();
+    expect(accountsTargetForLegacyPath("/", "", base)).toBeNull();
+  });
+});

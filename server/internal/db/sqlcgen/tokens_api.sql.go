@@ -152,8 +152,8 @@ SELECT
   END::text AS token_status,
   a.username,
   a.display_name,
-  a.kind,
-  (COALESCE(a.parent_id::text, ''))::text AS parent_account_id,
+  a.realm,
+  a.actor_kind,
   a.role,
   a.status AS account_status,
   a.must_change_password,
@@ -176,8 +176,8 @@ type GetAPITokenByHashRow struct {
 	TokenStatus              string             `json:"token_status"`
 	Username                 string             `json:"username"`
 	DisplayName              string             `json:"display_name"`
-	Kind                     string             `json:"kind"`
-	ParentAccountID          string             `json:"parent_account_id"`
+	Realm                    string             `json:"realm"`
+	ActorKind                string             `json:"actor_kind"`
 	Role                     string             `json:"role"`
 	AccountStatus            string             `json:"account_status"`
 	MustChangePassword       bool               `json:"must_change_password"`
@@ -203,8 +203,8 @@ func (q *Queries) GetAPITokenByHash(ctx context.Context, tokenHash string) (GetA
 		&i.TokenStatus,
 		&i.Username,
 		&i.DisplayName,
-		&i.Kind,
-		&i.ParentAccountID,
+		&i.Realm,
+		&i.ActorKind,
 		&i.Role,
 		&i.AccountStatus,
 		&i.MustChangePassword,

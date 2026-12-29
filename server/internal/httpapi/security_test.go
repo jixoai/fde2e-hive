@@ -1243,6 +1243,75 @@ func TestSecurityCLITokenAdminConsole(t *testing.T) {
 	}
 }
 
+// TestAdminConsoleRejectsSelfServicePATOnAccounts: every /api/admin/* handler
+// that touches accounts/capabilities/emails must refuse an admin self-service
+// PAT (issued_via=self_service) with 403 while a CLI-issued admin token still
+// passes. Regression for A-axis P1-1.
+func TestAdminConsoleRejectsSelfServicePATOnAccounts(t *testing.T) {
+	pool := requireDatabase(t)
+	env := newTestEnv(t, pool, nil)
+	suffix := randomSuffix(t)
+	password := "admin self pat console password 123"
+	adminName := "apca" + suffix
+	targetName := "apct" + suffix
+	adminID := seedAccount(t, pool, accountSeed{Username: adminName, Password: password})
+	seedAccount(t, pool, accountSeed{Username: targetName, Password: "target account password 123", Realm: "external"})
+	if _, err := pool.Exec(context.Background(), `UPDATE accounts SET role = 'admin' WHERE id = $1::text::uuid`, adminID); err != nil {
+		t.Fatalf("promote admin: %v", err)
+	}
+	loginOK(t, env, adminName, password)
+	created := env.do(t, http.MethodPost, "/api/tokens", mustJSON(t, map[string]any{"name": "self-service-" + suffix}), nil)
+	if created.status != http.StatusCreated {
+		t.Fatalf("create self-service token status = %d body %s", created.status, created.body)
+	}
+	selfToken := stringField(t, decode(t, created.body), "token")
+	targetID := otherOrSelfID(t, pool, targetName)
+
+	for _, tc := range []struct{ method, path, body string }{
+		{http.MethodGet, "/api/admin/accounts?page=1&pageSize=1", ""},
+		{http.MethodPost, "/api/admin/accounts/" + targetID + "/reset-initial-password", "{}"},
+		{http.MethodGet, "/api/admin/accounts/" + targetID + "/capabilities", ""},
+		{http.MethodPut, "/api/admin/accounts/" + targetID + "/capabilities", `{"grants":[]}`},
+		{http.MethodGet, "/api/admin/accounts/" + targetID + "/emails", ""},
+	} {
+		res := env.doAnon(t, tc.method, tc.path, tc.body, map[string]string{"Authorization": "Bearer " + selfToken})
+		if res.status != http.StatusForbidden {
+			t.Errorf("self-service PAT %s %s status = %d, want 403 (body %s)", tc.method, tc.path, res.status, res.body)
+		}
+		if !strings.Contains(string(res.body), "管理员操作不支持 API 令牌") {
+			t.Errorf("self-service PAT %s %s body = %s, want console refusal", tc.method, tc.path, res.body)
+		}
+	}
+	// The middleware wrote an admin.access.denied failed audit with a readable
+	// reason (A-axis P1-2).
+	if n := countRows(t, pool, `SELECT count(*) FROM audit_events WHERE account_id = $1::text::uuid AND event_type = 'admin.access.denied' AND result = 'failed' AND meta->>'reason' = 'wrong_token_issuance'`, adminID); n == 0 {
+		t.Error("self-service PAT admin denial wrote no admin.access.denied failed audit (wrong_token_issuance)")
+	}
+
+	// A CLI-issued admin token still executes the same console operations.
+	cliToken, _ := issueCLIToken(t, env, adminName, password, "console-cli-"+suffix)
+	for _, tc := range []struct{ method, path, body string }{
+		{http.MethodGet, "/api/admin/accounts?page=1&pageSize=1", ""},
+		{http.MethodGet, "/api/admin/accounts/" + targetID + "/capabilities", ""},
+		{http.MethodGet, "/api/admin/accounts/" + targetID + "/emails", ""},
+	} {
+		res := env.doAnon(t, tc.method, tc.path, tc.body, map[string]string{"Authorization": "Bearer " + cliToken})
+		if res.status != http.StatusOK {
+			t.Errorf("CLI admin token %s %s status = %d, want 200 (body %s)", tc.method, tc.path, res.status, res.body)
+		}
+	}
+	reset := env.doAnon(t, http.MethodPost, "/api/admin/accounts/"+targetID+"/reset-initial-password", "{}",
+		map[string]string{"Authorization": "Bearer " + cliToken})
+	if reset.status != http.StatusOK {
+		t.Errorf("CLI admin token reset-initial-password status = %d, want 200 (body %s)", reset.status, reset.body)
+	}
+	caps := env.doAnon(t, http.MethodPut, "/api/admin/accounts/"+targetID+"/capabilities", `{"grants":[]}`,
+		map[string]string{"Authorization": "Bearer " + cliToken})
+	if caps.status != http.StatusOK {
+		t.Errorf("CLI admin token capabilities put status = %d, want 200 (body %s)", caps.status, caps.body)
+	}
+}
+
 // TestSecurityWriteAuditFailClosed proves the fail-closed contract for the
 // slice's write endpoints: when the audit insert fails, the business row must
 // roll back (no unaudited token, no unaudited invite).
