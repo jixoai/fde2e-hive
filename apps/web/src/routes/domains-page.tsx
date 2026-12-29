@@ -1273,7 +1273,7 @@ export function DomainsPage() {
             </CardContent>
           </Card>
 
-          {selectedDomain && activeChannelId ? (
+          {selectedDomain && activeChannelId && activeChannelUsable ? (
             <RecordsSection
               channelId={activeChannelId}
               domainName={selectedDomain}

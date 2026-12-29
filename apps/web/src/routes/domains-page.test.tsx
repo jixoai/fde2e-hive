@@ -172,6 +172,51 @@ describe("DomainsPage", () => {
     expect(screen.getByRole("button", { name: "编辑" })).toBeInTheDocument();
   });
 
+  it("原地停用当前选中通道后：记录区不再请求已停用通道", async () => {
+    let updatedStatus: string | null = null;
+    let channels: DomainChannel[] = [CHANNEL];
+    const calls = mountApi((url, init) => {
+      if (url.startsWith("/api/auth/me")) return json(makeMeWithDomains(["domains:write"]));
+      if (url === "/api/domains/channels") return json({ items: channels });
+      if (url === "/api/domains/channels/ch-1" && init.method === "PUT") {
+        const body = JSON.parse(String(init.body ?? "{}"));
+        updatedStatus = body.status;
+        channels = [{ ...CHANNEL, status: body.status === "disabled" ? "disabled" : "active" }];
+        return json({ channel: channels[0] });
+      }
+      if (url.startsWith("/api/domains?") || url === "/api/domains") {
+        return json({ items: [DOMAIN], total: 1, page: 1, pageSize: 20 });
+      }
+      if (url.startsWith("/api/domains/example.com/records")) {
+        return json({ items: [RECORD], total: 1, page: 1, pageSize: 20 });
+      }
+      throw new Error(`unexpected request: ${url} ${init.method ?? "GET"}`);
+    });
+    renderPage(<DomainsPage />);
+    await screen.findByText("example.com");
+    fireEvent.click(screen.getByRole("button", { name: "查看记录" }));
+    await screen.findByText("203.0.113.10");
+    const recordsBefore = calls.calls.filter((url) => url.startsWith("/api/domains/example.com/records")).length;
+    expect(recordsBefore).toBeGreaterThan(0);
+
+    // The channel header edit button comes before the per-record 编辑 buttons in DOM order.
+    fireEvent.click(screen.getAllByRole("button", { name: "编辑" })[0]);
+    const dialog = await screen.findByRole("dialog");
+    // Base UI Select opens on pointerDown + click, selects on pointer events + click.
+    const statusTrigger = within(dialog).getByLabelText("状态");
+    fireEvent.pointerDown(statusTrigger, { button: 0, ctrlKey: false });
+    fireEvent.click(statusTrigger);
+    const option = await screen.findByRole("option", { name: "已停用" });
+    fireEvent.pointerDown(option, { button: 0, ctrlKey: false });
+    fireEvent.pointerUp(option, { button: 0, ctrlKey: false });
+    fireEvent.click(option);
+    fireEvent.click(within(dialog).getByRole("button", { name: "保存修改" }));
+    expect(await screen.findByText("当前域名通道已停用")).toBeInTheDocument();
+    expect(updatedStatus).toBe("disabled");
+    const recordsAfter = calls.calls.filter((url) => url.startsWith("/api/domains/example.com/records")).length;
+    expect(recordsAfter).toBe(recordsBefore);
+  });
+
   it("新建记录：提交体带 rr/type/value/ttl/priority/line 与 channelId", async () => {
     let posted: Record<string, unknown> | null = null;
     mountApi((url, init) => {

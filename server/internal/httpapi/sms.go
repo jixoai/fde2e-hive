@@ -970,7 +970,7 @@ func registerSMS(humaAPI huma.API, a *api) {
 		Method:      http.MethodPut,
 		Path:        "/api/sms/channels/{id}",
 		Summary:     "更新上游通道",
-		Description: "需要分组 manager、sms:admin 或 admin；可改绑 ramAccountId（须存在且 active）、修改 region/endpoint（空串视为未提供、保持原值；生产 endpoint 仅允许 https 阿里云官方域名 dysmsapi.*.aliyuncs.com）；启用通道要求绑定账户 active。",
+		Description: "需要分组 manager、sms:admin 或 admin；可改绑 ramAccountId（须存在且 active）、修改 region/endpoint（空串视为未提供、保持原值；生产 endpoint 仅允许 https 阿里云官方域名 dysmsapi.*.aliyuncs.com；仅提交空串等未提供字段的 PATCH 返回 400 E_VALIDATION）；启用通道要求绑定账户 active。",
 		Tags:        []string{"sms", "channels"},
 		Middlewares: noStore,
 		Errors:      []int{400, 401, 403, 404, 409, 500, 503},

@@ -36721,7 +36721,7 @@
         "x-hive-name": "hive sms channels get"
       },
       "put": {
-        "description": "需要分组 manager、sms:admin 或 admin；可改绑 ramAccountId（须存在且 active）、修改 region/endpoint（空串视为未提供、保持原值；生产 endpoint 仅允许 https 阿里云官方域名 dysmsapi.*.aliyuncs.com）；启用通道要求绑定账户 active。",
+        "description": "需要分组 manager、sms:admin 或 admin；可改绑 ramAccountId（须存在且 active）、修改 region/endpoint（空串视为未提供、保持原值；生产 endpoint 仅允许 https 阿里云官方域名 dysmsapi.*.aliyuncs.com；仅提交空串等未提供字段的 PATCH 返回 400 E_VALIDATION）；启用通道要求绑定账户 active。",
         "operationId": "sms-channels-update",
         "parameters": [
           {

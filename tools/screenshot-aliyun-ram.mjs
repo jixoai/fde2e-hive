@@ -2,7 +2,7 @@
  * 阿里云 RAM 管理页（/aliyun-ram）视觉截图矩阵（确定性 mock）
  *
  * 视口：375×667 / 390×844 / 768×1024 / 1440×900
- * 状态：loading / empty / error / success + 新增对话框（1440）。
+ * 状态：loading / empty / error / forbidden / success + 新增对话框（1440）。
  *
  * 用法：
  *   (cd apps/web && ./node_modules/.bin/vite build)

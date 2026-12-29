@@ -6,6 +6,7 @@ import {
   type DnsDomainQuery,
   type DnsRecordInput,
   type DnsRecordQuery,
+  type DomainChannel,
   type DomainChannelInput,
   type DomainChannelPatch,
 } from "@/lib/domains-api";
@@ -49,11 +50,29 @@ export function useCreateDomainChannel() {
 }
 
 export function useUpdateDomainChannel() {
-  const invalidate = useInvalidateDomains();
+  const queryClient = useQueryClient();
   return useMutation({
     mutationFn: ({ id, input }: { id: string; input: DomainChannelPatch }) =>
       domainsApi.updateChannel(id, input),
-    onSuccess: invalidate,
+    onSuccess: (data) => {
+      // Write the updated channel into the channels cache. The broad ["domains"]
+      // invalidation would refetch the records query synchronously while the
+      // page has not re-rendered yet (still seeing the old enabled status); a
+      // channel edit does not change remote DNS records anyway, so only the
+      // channel list is refreshed.
+      queryClient.setQueryData<{ items: DomainChannel[] }>(
+        domainsQueryKeys.channels,
+        (previous) =>
+          previous
+            ? {
+                items: previous.items.map((channel) =>
+                  channel.id === data.channel.id ? data.channel : channel,
+                ),
+              }
+            : previous,
+      );
+      void queryClient.invalidateQueries({ queryKey: domainsQueryKeys.channels });
+    },
   });
 }
 

@@ -133,16 +133,28 @@ type describeDomainsResponse struct {
 	} `json:"Domains"`
 }
 
-// parseDescribeDomains decodes DescribeDomains and requires the response
-// markers Aliyun always sends (TotalCount + Domains object); a bare `{}` or a
-// truncated body must not be treated as an empty domain list.
+// parseDescribeDomains decodes DescribeDomains and requires the TotalCount
+// marker. Some responses/SDK models omit the Domains wrapper when there are
+// zero results; that is accepted only when TotalCount is 0, so a bare `{}` or
+// truncated body still fails as invalid_response.
 func parseDescribeDomains(env *aliyunrpc.Envelope) (describeDomainsResponse, error) {
 	var parsed describeDomainsResponse
 	if len(env.Raw) == 0 || json.Unmarshal(env.Raw, &parsed) != nil {
 		return parsed, invalidResponseError()
 	}
-	if parsed.TotalCount == nil || parsed.Domains == nil {
+	if parsed.TotalCount == nil {
 		return parsed, invalidResponseError()
+	}
+	if parsed.Domains == nil {
+		if *parsed.TotalCount != 0 {
+			return parsed, invalidResponseError()
+		}
+		parsed.Domains = &struct {
+			Domain []struct {
+				DomainName string `json:"DomainName"`
+				DomainID   string `json:"DomainId"`
+			} `json:"Domain"`
+		}{}
 	}
 	return parsed, nil
 }
@@ -189,14 +201,33 @@ type describeDomainRecordsResponse struct {
 }
 
 // parseDescribeDomainRecords decodes DescribeDomainRecords and requires the
-// response markers Aliyun always sends (TotalCount + DomainRecords object).
+// TotalCount marker. A missing DomainRecords wrapper is accepted only when
+// TotalCount is 0 (zero results on some SDK models), never for a bare `{}`.
 func parseDescribeDomainRecords(env *aliyunrpc.Envelope) (describeDomainRecordsResponse, error) {
 	var parsed describeDomainRecordsResponse
 	if len(env.Raw) == 0 || json.Unmarshal(env.Raw, &parsed) != nil {
 		return parsed, invalidResponseError()
 	}
-	if parsed.TotalCount == nil || parsed.DomainRecords == nil {
+	if parsed.TotalCount == nil {
 		return parsed, invalidResponseError()
+	}
+	if parsed.DomainRecords == nil {
+		if *parsed.TotalCount != 0 {
+			return parsed, invalidResponseError()
+		}
+		parsed.DomainRecords = &struct {
+			Record []struct {
+				RecordID   string `json:"RecordId"`
+				DomainName string `json:"DomainName"`
+				RR         string `json:"RR"`
+				Type       string `json:"Type"`
+				Value      string `json:"Value"`
+				TTL        int    `json:"TTL"`
+				Priority   int    `json:"Priority"`
+				Line       string `json:"Line"`
+				Status     string `json:"Status"`
+			} `json:"Record"`
+		}{}
 	}
 	return parsed, nil
 }

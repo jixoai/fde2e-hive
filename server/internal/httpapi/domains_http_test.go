@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -96,6 +97,25 @@ func newFakeAliyunDNS(t *testing.T) *fakeAliyunDNS {
 			}
 			_ = json.NewEncoder(w).Encode(found)
 		case "UpdateDomainRecord":
+			// Mutate the stored record so omitted-field updates see the latest
+			// values via DescribeDomainRecordInfo, matching real AliDNS.
+			for _, rec := range f.records {
+				if rec["RecordId"] == q.Get("RecordId") {
+					rec["RR"] = q.Get("RR")
+					rec["Type"] = q.Get("Type")
+					rec["Value"] = q.Get("Value")
+					if ttl, err := strconv.Atoi(q.Get("TTL")); err == nil && ttl > 0 {
+						rec["TTL"] = ttl
+					}
+					if pri, err := strconv.Atoi(q.Get("Priority")); err == nil && pri >= 0 {
+						rec["Priority"] = pri
+					}
+					if line := q.Get("Line"); line != "" {
+						rec["Line"] = line
+					}
+					break
+				}
+			}
 			_ = json.NewEncoder(w).Encode(map[string]any{"RecordId": q.Get("RecordId"), "RequestId": "req-upd"})
 		case "DeleteDomainRecord":
 			_ = json.NewEncoder(w).Encode(map[string]any{"RequestId": "req-del"})
@@ -539,7 +559,7 @@ VALUES ($1, 'aliyun', $2::uuid, 'https://attacker.example.com/', 'active', 9999)
 		t.Errorf("record audit meta = %s", createAudit)
 	}
 
-	// update
+	// update: explicit values
 	updRecRes := adminEnv.do(t, http.MethodPut, "/api/domains/records/rec-1", mustJSON(t, map[string]any{
 		"rr": "www", "type": "A", "value": "9.9.9.9", "ttl": 300, "line": "telecom",
 	}), nil)
@@ -563,6 +583,21 @@ VALUES ($1, 'aliyun', $2::uuid, 'https://attacker.example.com/', 'active', 9999)
 	}
 	if strings.Contains(updateAudit, "SECRET-DNS") {
 		t.Errorf("record update audit leaked secret: %s", updateAudit)
+	}
+	// update: omitted ttl/priority/line keep the existing record values (rec-1 is
+	// now TTL 300 / line telecom; body only sends rr/type/value).
+	omitRecRes := adminEnv.do(t, http.MethodPut, "/api/domains/records/rec-1", mustJSON(t, map[string]any{
+		"rr": "www", "type": "A", "value": "10.10.10.10",
+	}), nil)
+	omitRec := objectField(t, assertStatus(t, omitRecRes, http.StatusOK), "record")
+	if omitRec["ttl"] != float64(300) || omitRec["line"] != "telecom" || omitRec["priority"] != float64(0) || omitRec["value"] != "10.10.10.10" {
+		t.Errorf("omitted fields update did not keep existing values: %v", omitRec)
+	}
+	fake.mu.Lock()
+	omitCall := fake.calls[len(fake.calls)-1]
+	fake.mu.Unlock()
+	if omitCall["Action"] != "UpdateDomainRecord" || omitCall["TTL"] != "300" || omitCall["Line"] != "telecom" {
+		t.Errorf("UpdateDomainRecord omitted fields forwarded = %v", omitCall)
 	}
 	badRecUpd := adminEnv.do(t, http.MethodPut, "/api/domains/records/rec-1", mustJSON(t, map[string]any{
 		"rr": "", "type": "A", "value": "9.9.9.9",

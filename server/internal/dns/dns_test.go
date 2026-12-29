@@ -161,6 +161,52 @@ func TestDomainAliDNSEmptyObjectResponseIsNotSuccess(t *testing.T) {
 	assertInvalid("DeleteRecord", p.DeleteRecord(context.Background(), "rec-1", cfg))
 }
 
+func TestDomainAliDNSEmptyResultShapes(t *testing.T) {
+	cases := []struct {
+		name string
+		body string
+	}{
+		{"wrapper present", `{"TotalCount":0,"Domains":{"Domain":[]}}`},
+		{"wrapper omitted at zero", `{"TotalCount":0}`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				_ = r.ParseForm()
+				if r.PostForm.Get("Action") == "DescribeDomainRecords" {
+					_, _ = w.Write([]byte(`{"TotalCount":0,"DomainRecords":{"Record":[]}}`))
+					return
+				}
+				_, _ = w.Write([]byte(tc.body))
+			}))
+			defer srv.Close()
+			p := &AliDNSProvider{}
+			cfg := Config{Endpoint: srv.URL, AccessKeyID: "ak", AccessKeySecret: "sk", HTTPClient: srv.Client()}
+			if err := p.Check(context.Background(), cfg); err != nil {
+				t.Errorf("Check empty result = %v, want nil", err)
+			}
+			domains, total, err := p.ListDomains(context.Background(), ListDomainsQuery{}, cfg)
+			if err != nil || total != 0 || len(domains) != 0 {
+				t.Errorf("ListDomains empty result = (%v,%d,%v), want empty/0/nil", domains, total, err)
+			}
+			records, recTotal, err := p.ListRecords(context.Background(), ListRecordsQuery{DomainName: "a.com"}, cfg)
+			if err != nil || recTotal != 0 || len(records) != 0 {
+				t.Errorf("ListRecords empty result = (%v,%d,%v), want empty/0/nil", records, recTotal, err)
+			}
+		})
+	}
+	// A missing wrapper with non-zero TotalCount must still fail as invalid_response.
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"TotalCount":3}`))
+	}))
+	defer srv.Close()
+	p := &AliDNSProvider{}
+	cfg := Config{Endpoint: srv.URL, AccessKeyID: "ak", AccessKeySecret: "sk", HTTPClient: srv.Client()}
+	if _, _, err := p.ListDomains(context.Background(), ListDomainsQuery{}, cfg); err == nil {
+		t.Error("missing Domains wrapper with TotalCount=3 must fail")
+	}
+}
+
 func TestDomainAliDNSDoesNotFollowRedirect(t *testing.T) {
 	hits := 0
 	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {

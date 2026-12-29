@@ -2,7 +2,7 @@
  * 域名管理页（/domains）视觉截图矩阵（确定性 mock）
  *
  * 视口：375×667 / 390×844 / 768×1024 / 1440×900
- * 状态：loading / empty / error / success + 解析记录视图（1440）+ 新建通道对话框（1440）。
+ * 状态：loading / empty / error / forbidden / success + 解析记录视图（1440）+ 新建通道对话框（1440）。
  *
  * 用法：
  *   (cd apps/web && ./node_modules/.bin/vite build)

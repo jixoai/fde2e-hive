@@ -216,7 +216,7 @@ pnpm dev:tunnel-worker                               # http://127.0.0.1:15470
   DescribeDomainRecords / DescribeDomainRecordInfo / AddDomainRecord / UpdateDomainRecord /
   DeleteDomainRecord，Version `2015-01-09`），不落 Hive 数据库；记录默认 TTL 600、line `default`、
   priority 0，更新省略 ttl/priority/line 保持原值；上游错误映射固定文案，不回显上游原文；
-  成功响应须含服务形状（DescribeDomains/DescribeDomainRecords 的 TotalCount+集合、
+  成功响应须含服务形状（DescribeDomains/DescribeDomainRecords 的 TotalCount，空结果允许省略集合；
   DescribeDomainRecordInfo 的 RecordId+DomainName、更新/删除的 RequestId），`{}` 视为 invalid_response；
   非 JSON/302 不跟随。
 - 权限：能力 `domains:read`/`domains:write`（write 蕴含 read，`domains:release` 蕴含两者；admin 直通）
