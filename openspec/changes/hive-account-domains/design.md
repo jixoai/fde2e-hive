@@ -9,7 +9,7 @@
 - 同一 nginx 边缘按 Host 路由到同一 API 进程；SPA 按 `window.location.host`（或构建期配置）选择入口壳层与路由表，共用同一 UI 代码库。
 - 会话 cookie 使用 host-only（`Path=/`、`Secure`、`HttpOnly`、`SameSite=Lax`），MUST NOT 设 `Domain=.fde2e.com`；accounts 与 hive 各自持有会话，后端按 realm 与能力校验。
 - **hive 登录跳转（Owner 2026-12-29 裁决）**：访问 `hive.fde2e.com` 需要登录时 302 到 `https://accounts.fde2e.com/?redirectTo=<当前 hive URL 编码>`；accounts 完成登录后按白名单校验 `redirectTo`（仅 hive 管理端允许的 origin/path）并 302 回带一次性 code，hive 用 `POST /api/auth/sso/exchange` 换取 hive host-only 会话；凭据只提交到 accounts host，hive 不接受密码直输。
-- **Phase 2 迁移/撤改（交接 2026-12-29）**：Phase 2 已上线的 `loginType=user|enterprise`、`kind='user'` 登录/注册分支、`hive.fde2e.com` 登录/注册/账号/改密/找回/OAuth consent/CLI authorize 页面与相关 API 折叠到 accounts 域；WebAuthn Relying Party 默认改由 accounts issuer 派生（`WEBAUTHN_RP_ID/RP_ORIGINS` 指向 accounts）；`webauthn` spec 中的登录页/账号安全页宿主改为 accounts。**保留** Chat OIDC exchange（`/api/chat/auth/oidc/exchange`，`chat-web` 客户端改挂 accounts issuer、`realm_scope=external`）、chat 运行时配置、Magpie 能力与后台管理页。**替换** `kind='user'` 语义为 `realm=external、actor_kind=human`，删除 `loginType`。
+- **Phase 2 迁移/撤改（交接 2026-12-29）**：Phase 2 已上线的 `loginType=user|enterprise`、`kind='user'` 登录/注册分支、`hive.fde2e.com` 登录/注册/账号/改密/找回/OAuth consent/CLI authorize 页面与相关 API 折叠到 accounts 域；WebAuthn Relying Party 默认改由 accounts issuer 派生（`WEBAUTHN_RP_ID/RP_ORIGINS` 指向 accounts）；`webauthn` spec 中的登录页/账号安全页宿主改为 accounts。**保留** Chat OIDC exchange（`/api/chat/auth/oidc/exchange`，`chat-web` 客户端改挂 accounts issuer、`realm_scope=both`（internal 员工与 external 客户均可用 Chat））、chat 运行时配置、Magpie 能力与后台管理页。**替换** `kind='user'` 语义为 `realm=external、actor_kind=human`，删除 `loginType`。
 
 ## 2. 账号主体模型（realm × actor_kind × role）
 
