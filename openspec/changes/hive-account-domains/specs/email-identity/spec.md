@@ -43,7 +43,7 @@ internal 员工与 external 客户共用同一登录端点，external 客户无�
 host-only 会话，不接受密码直输。
 
 #### Scenario: 邮箱密码登录
-- **WHEN** 内部员工账号提交 `hiveowner@fde2e.com` + 正确 Hive 密码（无需 loginType）
+- **WHEN** 内部员工账号提交 `hiveowner@fde2e.com` + 正确 FDE2E 密码（无需 loginType）
 - **THEN** 返回 200 并创建 accounts 域 session；审计记录标识为邮箱归一化值
 
 #### Scenario: 不存在/封禁统一失败
@@ -78,33 +78,33 @@ start MUST 始终 202 以防枚举。本 change 中 external 客户 SHALL 无 `@
 
 ### Requirement: 邮箱密码跟随 Hive 密码
 
-系统 MUST NOT 让邮箱密码跟随或自动同步 Hive 登录密码，SHALL 移除
+系统 MUST NOT 让邮箱密码跟随或自动同步 FDE2E 登录密码，SHALL 移除
 `mailboxes.password_follows_hive` 行为：邮箱凭据 SHALL 为每邮箱独立的随机 app password，
 创建或重置时一次性展示明文，库内不保存明文，Stalwart 侧保存认证凭据。Hive 登录成功、
 改密成功 MUST NOT 向邮件引擎同步密码，MUST NOT 因邮件引擎失败影响账号侧。自助重置邮箱密码
-SHALL 校验当前 Hive 密码或会话并生成新随机邮箱 app password（一次性展示）；不再提供
+SHALL 校验当前 FDE2E 密码或会话并生成新随机邮箱 app password（一次性展示）；不再提供
 `mode=follow_hive`。（标题保留历史名，语义以本段为准：独立 app password。）
 
 #### Scenario: 首次登录即可用同一密码登录 Webmail
 
 - **WHEN** 历史账号存在 `password_follows_hive=true` 且未重置为独立密码
-- **THEN** 迁移后该字段移除/视为 false；首次 Hive 密码登录不再自动同步 Hive 密码到 Stalwart；
+- **THEN** 迁移后该字段移除/视为 false；首次 FDE2E 密码登录不再自动同步 FDE2E 密码到 Stalwart；
   Webmail/IMAP 需使用单独重置得到的 app password
 
 #### Scenario: 同步失败不阻塞登录
 
-- **WHEN** Hive 密码登录成功但邮件引擎不可用
+- **WHEN** FDE2E 密码登录成功但邮件引擎不可用
 - **THEN** 登录仍返回 200 并建立会话；不再尝试密码同步，不写密码同步审计
 
 #### Scenario: 独立邮箱密码不被覆盖
 
-- **WHEN** 用户以 manual/random 模式设置邮箱密码后修改 Hive 密码
+- **WHEN** 用户以 manual/random 模式设置邮箱密码后修改 FDE2E 密码
 - **THEN** 邮箱密码保持不变；不存在 follow_hive 恢复同步路径
 
 #### Scenario: 重置邮箱密码为独立随机串
 
-- **WHEN** 用户以正确 Hive 密码请求重置邮箱密码
-- **THEN** 生成新的随机邮箱 app password 并只在本次响应展示一次；旧邮箱密码失效；Hive 密码不变
+- **WHEN** 用户以正确 FDE2E 密码请求重置邮箱密码
+- **THEN** 生成新的随机邮箱 app password 并只在本次响应展示一次；旧邮箱密码失效；FDE2E 密码不变
 
 #### Scenario: 旧 follow 行为不再存在
 
