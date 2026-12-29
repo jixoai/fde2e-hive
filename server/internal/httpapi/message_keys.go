@@ -1,7 +1,7 @@
 // Message public key directory (change chat-contacts-e2ee-messaging):
 //
-//	POST /api/chat/message-keys          first registration (201/200 idempotent)
-//	PUT  /api/chat/message-keys          overwrite/rotate own key (200)
+//	POST /api/chat/message-keys          first registration (201; idempotent 200; conflict 409)
+//	PUT  /api/chat/message-keys          overwrite/rotate own key (200; first create 201)
 //	GET  /api/chat/message-keys/{accountId}  lookup a peer's key (404 E_KEY_NOT_REGISTERED)
 //
 // 边界：只存公开的抗量子消息公钥（ML-KEM-768 封装公钥 + ML-DSA-65 签名公钥）与
@@ -25,6 +25,15 @@ import (
 // messageKeyAlgorithm is the fixed algorithm suite identifier for message keys.
 const messageKeyAlgorithm = "MLKEM768-MLDSA65-SHA3-AES256GCM"
 
+// messageKeyCreatedResponse documents the first-registration 201 response
+// (same body schema as the default 200 response).
+var messageKeyCreatedResponse = &huma.Response{
+	Description: "Created（首次注册/首次 PUT 创建）",
+	Content: map[string]*huma.MediaType{
+		"application/json": {Schema: &huma.Schema{Ref: "#/components/schemas/MessageKeyMutationBody"}},
+	},
+}
+
 func init() { registerAPISlice("message-keys", registerMessageKeyOperations) }
 
 func registerMessageKeyOperations(humaAPI huma.API, a *api) {
@@ -37,6 +46,9 @@ func registerMessageKeyOperations(humaAPI huma.API, a *api) {
 		Tags:        []string{"chat", "message-keys"},
 		Middlewares: noStore,
 		Errors:      []int{400, 401, 403, 409, 500, 503},
+		Responses: map[string]*huma.Response{
+			"201": messageKeyCreatedResponse,
+		},
 	}, a.chatMessageKeyRegister)
 
 	huma.Register(humaAPI, huma.Operation{
@@ -48,6 +60,9 @@ func registerMessageKeyOperations(humaAPI huma.API, a *api) {
 		Tags:        []string{"chat", "message-keys"},
 		Middlewares: noStore,
 		Errors:      []int{400, 401, 403, 500, 503},
+		Responses: map[string]*huma.Response{
+			"201": messageKeyCreatedResponse,
+		},
 	}, a.chatMessageKeyRotate)
 
 	huma.Register(humaAPI, huma.Operation{
@@ -74,18 +89,20 @@ type chatMessageKeyInput struct {
 	}
 }
 
+type messageKeyMutationBody struct {
+	AccountID      string    `json:"accountId"`
+	KemPublicKey   string    `json:"kemPublicKey"`
+	SignPublicKey  string    `json:"signPublicKey"`
+	KeyFingerprint string    `json:"keyFingerprint"`
+	Algorithm      string    `json:"algorithm"`
+	Created        bool      `json:"created"`
+	UpdatedAt      time.Time `json:"updatedAt"`
+}
+
 type chatMessageKeyMutationOutput struct {
 	Status       int
 	CacheControl string `header:"Cache-Control"`
-	Body         struct {
-		AccountID      string    `json:"accountId"`
-		KemPublicKey   string    `json:"kemPublicKey"`
-		SignPublicKey  string    `json:"signPublicKey"`
-		KeyFingerprint string    `json:"keyFingerprint"`
-		Algorithm      string    `json:"algorithm"`
-		Created        bool      `json:"created"`
-		UpdatedAt      time.Time `json:"updatedAt"`
-	}
+	Body         messageKeyMutationBody
 }
 
 type chatMessageKeyGetInput struct {
@@ -257,11 +274,14 @@ func (a *api) chatMessageKeyRotate(ctx context.Context, in *chatMessageKeyInput)
 			return nil, internalError(a.logger, "message key rotate update", err)
 		}
 	}
-	if err := a.tradeAudit(ctx, a.queries, buildTradeAudit(ctx, snap, "message_key.rotate", snap.AccountID, "轮换消息公钥", map[string]any{
-		"accountId":           snap.AccountID,
-		"keyFingerprint":      row.KeyFingerprint,
-		"previousFingerprint": existing.KeyFingerprint,
-	})); err != nil {
+	auditMeta := map[string]any{
+		"accountId":      snap.AccountID,
+		"keyFingerprint": row.KeyFingerprint,
+	}
+	if existing.KeyFingerprint != "" {
+		auditMeta["previousFingerprint"] = existing.KeyFingerprint
+	}
+	if err := a.tradeAudit(ctx, a.queries, buildTradeAudit(ctx, snap, "message_key.rotate", snap.AccountID, "轮换消息公钥", auditMeta)); err != nil {
 		return nil, internalError(a.logger, "message key rotate audit", err)
 	}
 	status := http.StatusOK

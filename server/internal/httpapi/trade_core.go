@@ -41,11 +41,9 @@ const (
 	// Post-quantum E2EE contract (change chat-contacts-e2ee-messaging, v2):
 	// ML-KEM-768 (FIPS 203) + ML-DSA-65 (FIPS 204) + SHA3-256 + HKDF + AES-256-GCM.
 	// Envelope: {v:2, alg:"MLKEM768-HKDF-SHA3-AES256GCM", kemCt, iv, ct};
-	// AAD/KDF info = "fde2e-trade-envelope-v2".
-	tradeAlgorithm          = "MLKEM768-MLDSA65-SHA3-AES256GCM"
+	// client-side AAD/KDF info = "fde2e-trade-envelope-v2" (see tradeEnvelope).
 	tradeConfirmPrefix      = "fde2e-trade-confirm-v2"
 	tradeRotatePrefix       = "fde2e-trade-rotate-v2"
-	tradeEnvelopeAAD        = "fde2e-trade-envelope-v2"
 	tradeEnvelopeAlg        = "MLKEM768-HKDF-SHA3-AES256GCM"
 	tradeEnvelopeVersion    = 2
 	tradeKemPublicKeySize   = mlkem.EncapsulationKeySize768
@@ -555,27 +553,60 @@ type tradeEventFrame struct {
 // process-local and must not participate in event_log replay/dedupe).
 func (f tradeEventFrame) isRelay() bool { return f.EventName == dmRelayEventName }
 
+const (
+	// dmRelayQueueSlots is the per-connection dm-relay frame queue depth. It is
+	// separate from the trade-event queue so a full relay queue never evicts
+	// trade-event frames.
+	dmRelayQueueSlots = 8
+	// tradeConnMaxQueuedBytes bounds the buffered trade-event bytes per SSE
+	// connection (event_log frames are <= ~64KB each, 128 slots <= ~8MB).
+	tradeConnMaxQueuedBytes = 16 << 20
+	// dmRelayMaxQueuedBytesPerConn bounds buffered relay payload bytes per SSE
+	// connection: at most two ~6MB frames fit; further frames are DROPPED.
+	dmRelayMaxQueuedBytesPerConn = 16 << 20
+	// dmRelayMaxInFlightBytesPerAccount / dmRelayMaxInFlightBytesTotal bound
+	// relay payload bytes being wrapped/queued concurrently per target account
+	// and process-wide, so concurrent big frames cannot pile up.
+	dmRelayMaxInFlightBytesPerAccount = 12 << 20
+	dmRelayMaxInFlightBytesTotal      = 24 << 20
+)
+
 type tradeEventConn struct {
 	accountID string
-	frames    chan tradeEventFrame
-	closed    chan struct{}
+	// frames carries persisted event_log trade-event frames.
+	frames chan tradeEventFrame
+	// relayFrames carries transient dm-relay frames (separate queue).
+	relayFrames chan tradeEventFrame
+	closed      chan struct{}
+	// queuedBytes / relayQueuedBytes track buffered payload bytes per queue
+	// (producer adds before enqueue under hub.mu; consumer subtracts).
+	queuedBytes      atomic.Int64
+	relayQueuedBytes atomic.Int64
 }
 
 type tradeEventHub struct {
 	mu       sync.Mutex
 	conns    map[string]map[*tradeEventConn]struct{}
 	relaySeq atomic.Int64
+	// inFlightByAccount / inFlightTotal track relay payload bytes currently
+	// being wrapped/queued by handlers (reserved under mu).
+	inFlightByAccount map[string]int64
+	inFlightTotal     int64
 }
 
 func newTradeEventHub() *tradeEventHub {
-	return &tradeEventHub{conns: map[string]map[*tradeEventConn]struct{}{}}
+	return &tradeEventHub{
+		conns:             map[string]map[*tradeEventConn]struct{}{},
+		inFlightByAccount: map[string]int64{},
+	}
 }
 
 func (h *tradeEventHub) register(accountID string) *tradeEventConn {
 	conn := &tradeEventConn{
-		accountID: accountID,
-		frames:    make(chan tradeEventFrame, 128),
-		closed:    make(chan struct{}),
+		accountID:   accountID,
+		frames:      make(chan tradeEventFrame, 128),
+		relayFrames: make(chan tradeEventFrame, dmRelayQueueSlots),
+		closed:      make(chan struct{}),
 	}
 	h.mu.Lock()
 	if h.conns[accountID] == nil {
@@ -614,13 +645,30 @@ func (h *tradeEventHub) online(accountID string) bool {
 func (h *tradeEventHub) deliver(accountID string, frame tradeEventFrame) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	size := int64(len(frame.Data))
 	for conn := range h.conns[accountID] {
+		if conn.queuedBytes.Load()+size > tradeConnMaxQueuedBytes {
+			// Byte budget exhausted: drop rather than pinning memory.
+			continue
+		}
+		conn.queuedBytes.Add(size)
 		select {
 		case conn.frames <- frame:
 		default:
 			// Slow consumer: drop rather than blocking settlement/dispatch.
+			conn.queuedBytes.Add(-size)
 		}
 	}
+}
+
+// releaseQueuedBytes subtracts a dequeued trade-event frame's payload bytes.
+func (h *tradeEventHub) releaseQueuedBytes(conn *tradeEventConn, frame tradeEventFrame) {
+	conn.queuedBytes.Add(-int64(len(frame.Data)))
+}
+
+// releaseRelayQueuedBytes subtracts a dequeued relay frame's payload bytes.
+func (h *tradeEventHub) releaseRelayQueuedBytes(conn *tradeEventConn, frame tradeEventFrame) {
+	conn.relayQueuedBytes.Add(-int64(len(frame.Data)))
 }
 
 // nextRelaySeq returns the next process-local transient frame seq. It starts at
@@ -631,20 +679,65 @@ func (h *tradeEventHub) nextRelaySeq() int64 {
 
 // deliverRelay delivers a transient frame to every live connection of the
 // target account without persisting anything. It reports whether at least one
-// connection accepted the frame; full channels drop the frame (non-blocking).
+// connection accepted the frame; full channels or exhausted per-connection
+// relay byte budgets drop the frame (non-blocking).
 func (h *tradeEventHub) deliverRelay(accountID string, frame tradeEventFrame) bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	size := int64(len(frame.Data))
 	delivered := false
 	for conn := range h.conns[accountID] {
+		if conn.relayQueuedBytes.Load()+size > dmRelayMaxQueuedBytesPerConn {
+			// Relay byte budget exhausted on this connection: drop the relay
+			// frame (trade-event queue is separate and unaffected).
+			continue
+		}
+		conn.relayQueuedBytes.Add(size)
 		select {
-		case conn.frames <- frame:
+		case conn.relayFrames <- frame:
 			delivered = true
 		default:
-			// Slow consumer / full buffer: drop rather than block the sender.
+			// Slow consumer / full relay queue: drop rather than block.
+			conn.relayQueuedBytes.Add(-size)
 		}
 	}
 	return delivered
+}
+
+// reserveRelay reserves in-flight relay payload bytes for a target account
+// before the handler wraps/queues a frame. It returns false when the per-account
+// or process-wide budget would be exceeded.
+func (h *tradeEventHub) reserveRelay(accountID string, size int64) bool {
+	if size <= 0 {
+		return true
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.inFlightTotal+size > dmRelayMaxInFlightBytesTotal ||
+		h.inFlightByAccount[accountID]+size > dmRelayMaxInFlightBytesPerAccount {
+		return false
+	}
+	h.inFlightTotal += size
+	h.inFlightByAccount[accountID] += size
+	return true
+}
+
+// releaseRelay releases in-flight relay bytes reserved by reserveRelay.
+func (h *tradeEventHub) releaseRelay(accountID string, size int64) {
+	if size <= 0 {
+		return
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.inFlightTotal -= size
+	if h.inFlightTotal < 0 {
+		h.inFlightTotal = 0
+	}
+	if remaining := h.inFlightByAccount[accountID] - size; remaining > 0 {
+		h.inFlightByAccount[accountID] = remaining
+	} else {
+		delete(h.inFlightByAccount, accountID)
+	}
 }
 
 // tradeEventEnvelope is the queued event to be broadcast after commit.

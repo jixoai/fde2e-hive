@@ -81,13 +81,13 @@ func registerTradeEventOperations(humaAPI huma.API, a *api) {
 		Method:      http.MethodGet,
 		Path:        "/api/chat/events/stream",
 		Summary:     "SSE 交易事件流",
-		Description: "chat Bearer SSE：连接建立时自动订阅 account:<selfId> 与当前账号全部订阅主题；支持 Last-Event-Id 请求头或 ?since=<seq> 补发（seq 升序），随后实时推送；每 15s `: keep-alive`；鉴权失败 401。",
+		Description: "chat Bearer SSE：连接建立时自动订阅 account:<selfId> 与当前账号全部订阅主题；支持 Last-Event-Id 请求头或 ?since=<seq> 补发（seq 升序；越界游标自动钳制到当前 event_log 最大 seq），随后实时推送 `event: trade-event`（id 为 event_log seq）。临时 DM 中继帧以独立 `event: dm-relay` 推送（不带 `id:`，不参与补发/游标/去重；data 含进程内 seq 与 from=dm:<senderAccountId>）。每 15s `: keep-alive`；鉴权失败 401。",
 		Tags:        []string{"chat", "events"},
 		Middlewares: noStore,
 		Errors:      []int{401, 403, 500, 503},
 		Responses: map[string]*huma.Response{
 			"200": {
-				Description: "SSE 事件流（trade-event，id 为 seq）",
+				Description: "SSE 事件流（event: trade-event，id 为 event_log seq；另含独立事件 event: dm-relay，不带 id）",
 				Content: map[string]*huma.MediaType{
 					"text/event-stream": {Schema: &huma.Schema{Type: huma.TypeString}},
 				},
@@ -367,6 +367,22 @@ func (a *api) chatEventPublish(ctx context.Context, in *chatEventPublishInput) (
 	return out, nil
 }
 
+// marshalFrameJSON marshals a frame without HTML escaping (keeps large HTML
+// payloads byte-exact instead of `\u003c`-expanding them).
+func marshalFrameJSON(frame tradeEventFrame) ([]byte, error) {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(&frame); err != nil {
+		return nil, err
+	}
+	out := buf.Bytes()
+	if n := len(out); n > 0 && out[n-1] == '\n' {
+		out = out[:n-1]
+	}
+	return out, nil
+}
+
 // ---------------------------------------------------------------------------
 // SSE stream
 // ---------------------------------------------------------------------------
@@ -399,6 +415,19 @@ func (a *api) chatEventStream(ctx context.Context, in *chatEventStreamInput) (*h
 	}
 	if since < 0 {
 		since = 0
+	}
+	if hasSince {
+		// Clamp an out-of-range cursor to the current event_log head. A cursor
+		// beyond the newest persisted seq (e.g. one polluted by a stale client
+		// that stored a transient dm-relay seq) would otherwise skip every live
+		// trade-event forever (`frame.Seq <= since` in sent()).
+		maxSeq, maxErr := a.queries.GetMaxEventLogSeq(ctx)
+		if maxErr != nil {
+			return nil, internalError(a.logger, "events stream load max seq", maxErr)
+		}
+		if since > maxSeq {
+			since = maxSeq
+		}
 	}
 
 	// Register the live connection BEFORE snapshotting subscriptions and
@@ -479,7 +508,11 @@ func (a *api) chatEventStream(ctx context.Context, in *chatEventStreamInput) (*h
 			return
 		}
 		writeFrame := func(frame tradeEventFrame) error {
-			payload, err := json.Marshal(frame)
+			// Marshal without HTML escaping: encoding/json otherwise escapes
+			// `<`/`>`/`&` as `\u003c` etc, which can inflate a 6MB miniapp HTML
+			// relay frame ~6x. The payload is raw JSON data already compacted by
+			// the relay handler.
+			payload, err := marshalFrameJSON(frame)
 			if err != nil {
 				return err
 			}
@@ -487,10 +520,15 @@ func (a *api) chatEventStream(ctx context.Context, in *chatEventStreamInput) (*h
 			if eventName == "" {
 				eventName = "trade-event"
 			}
-			// Transient DM relay frames use `event: dm-relay`, carry a
-			// process-local seq in `id:` (never a replayed event_log seq), and
-			// are never persisted. Remote counters ignore them.
-			if _, err := fmt.Fprintf(writer, "event: %s\nid: %d\ndata: %s\n\n", eventName, frame.Seq, payload); err != nil {
+			if frame.isRelay() {
+				// Transient DM relay frames deliberately omit the `id:` line:
+				// browser EventSource records any `id:` as lastEventId and would
+				// resend a process-local relay seq as Last-Event-Id, poisoning
+				// the event_log replay cursor. Their seq lives in data.seq only.
+				if _, err := fmt.Fprintf(writer, "event: %s\ndata: %s\n\n", eventName, payload); err != nil {
+					return err
+				}
+			} else if _, err := fmt.Fprintf(writer, "event: %s\nid: %d\ndata: %s\n\n", eventName, frame.Seq, payload); err != nil {
 				return err
 			}
 			flushWriter(writer)
@@ -541,6 +579,7 @@ func (a *api) chatEventStream(ctx context.Context, in *chatEventStreamInput) (*h
 					if !ok {
 						return io.EOF
 					}
+					a.tradeEvents.releaseQueuedBytes(conn, frame)
 					if sent(frame) {
 						continue
 					}
@@ -549,6 +588,14 @@ func (a *api) chatEventStream(ctx context.Context, in *chatEventStreamInput) (*h
 					}
 					if !frame.isRelay() && frame.Seq > maxSentSeq {
 						maxSentSeq = frame.Seq
+					}
+				case frame, ok := <-conn.relayFrames:
+					if !ok {
+						return io.EOF
+					}
+					a.tradeEvents.releaseRelayQueuedBytes(conn, frame)
+					if err := writeFrame(frame); err != nil {
+						return err
 					}
 				default:
 					return nil
@@ -572,6 +619,7 @@ func (a *api) chatEventStream(ctx context.Context, in *chatEventStreamInput) (*h
 				if !ok {
 					return
 				}
+				a.tradeEvents.releaseQueuedBytes(conn, frame)
 				if sent(frame) {
 					continue
 				}
@@ -588,6 +636,14 @@ func (a *api) chatEventStream(ctx context.Context, in *chatEventStreamInput) (*h
 							delete(seen, key)
 						}
 					}
+				}
+			case frame, ok := <-conn.relayFrames:
+				if !ok {
+					return
+				}
+				a.tradeEvents.releaseRelayQueuedBytes(conn, frame)
+				if err := writeFrame(frame); err != nil {
+					return
 				}
 			case <-heartbeat.C:
 				if _, err := io.WriteString(writer, ": keep-alive\n\n"); err != nil {

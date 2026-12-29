@@ -47,6 +47,11 @@ ALTER TABLE trade_products
 
 -- +goose Down
 
+-- 破坏性回滚：先清空依赖旧 CHECK 的商品/订单行（trade_orders -> trade_products
+-- 为 ON DELETE RESTRICT，且旧 CHECK 80..120 无法容纳 v2 公钥），否则 ADD CONSTRAINT
+-- 会校验既有行并失败，导致 Down 事务回滚、schema 卡在 0040。
+DELETE FROM trade_orders;
+DELETE FROM trade_products;
 ALTER TABLE trade_products DROP CONSTRAINT trade_products_public_key_enc_check;
 ALTER TABLE trade_products
   ADD CONSTRAINT trade_products_public_key_enc_check
