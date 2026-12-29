@@ -381,6 +381,8 @@ func (a *api) me(ctx context.Context, _ *struct{}) (*meOutput, error) {
 		capabilities = appendImpliedSMSCapabilities(capabilities)
 		capabilities = appendImpliedDomainCapabilities(capabilities)
 		capabilities = a.appendSMSGroupCapabilities(ctx, snap.AccountID, capabilities)
+		capabilities = appendImpliedPayCapabilities(capabilities)
+		capabilities = a.appendPayAssignmentCapabilities(ctx, snap.AccountID, capabilities)
 	}
 
 	// External customers have no email identity: never expose one for them,
@@ -670,6 +672,116 @@ func (a *api) appendSMSGroupCapabilities(ctx context.Context, accountID string, 
 				Slug:   item.slug,
 				Group:  "sms",
 				Source: "group",
+			},
+		})
+	}
+	return capabilities
+}
+
+// appendImpliedPayCapabilities publishes the pay:* capabilities that the
+// backend's ordering rules imply (pay:admin ⇒ pay:operate ⇒ pay:read;
+// pay:reconcile requires pay:operate so it does not add the read implication;
+// pay:secrets is explicit and implies nothing). The console's can(x) is
+// exact-match, so a stored global grant would otherwise hide the page/nav gate.
+func appendImpliedPayCapabilities(capabilities []CapabilityDTO) []CapabilityDTO {
+	type meta struct{ name, description string }
+	metas := map[string]meta{
+		capPayRead:    {"查看收款", "进入收款模块并查看应用、渠道、订单、流水与通知"},
+		capPayOperate: {"操作收款", "创建/关闭订单、测试渠道、重试与补发通知"},
+	}
+	held := make(map[string]CapabilityDTO, len(capabilities))
+	for _, cap := range capabilities {
+		held[cap.Slug] = cap
+	}
+	implied := map[string][]string{
+		capPayOperate: {capPayRead},
+		capPayAdmin:   {capPayOperate, capPayRead},
+	}
+	for _, source := range []string{capPayAdmin, capPayOperate} {
+		grant, ok := held[source]
+		if !ok {
+			continue
+		}
+		for _, slug := range implied[source] {
+			if _, exists := held[slug]; exists {
+				continue
+			}
+			m := metas[slug]
+			dto := CapabilityDTO{
+				Capability:  slug,
+				Slug:        slug,
+				Name:        m.name,
+				Description: m.description,
+				Group:       "pay",
+				Source:      grant.Source,
+				SourceLabel: grant.SourceLabel,
+				ExpiresAt:   grant.ExpiresAt,
+				Inherited:   grant.Inherited,
+				Technical: CapabilityTechnical{
+					Slug:      slug,
+					Group:     "pay",
+					Source:    grant.Source,
+					Inherited: grant.Inherited,
+				},
+			}
+			capabilities = append(capabilities, dto)
+			held[slug] = dto
+		}
+	}
+	return capabilities
+}
+
+// payRoleLabel maps an assignment role to its console label.
+func payAssignmentRoleLabel(role string) string {
+	switch role {
+	case "manage":
+		return "管理"
+	case "operate":
+		return "操作"
+	case "read":
+		return "只读"
+	default:
+		return "只读"
+	}
+}
+
+// appendPayAssignmentCapabilities derives per-app capability summaries
+// (pay.app:<appid>:<role>) from pay_app_assignments so navigation and can(x)
+// follow app assignment without writing synthetic capability_grants rows.
+// These summaries are UI/console only and are NOT token scopes.
+func (a *api) appendPayAssignmentCapabilities(ctx context.Context, accountID string, capabilities []CapabilityDTO) []CapabilityDTO {
+	if a.pay == nil {
+		return capabilities
+	}
+	assignments, err := a.pay.ListAccountAssignments(ctx, accountID)
+	if err != nil || len(assignments) == 0 {
+		if err != nil {
+			a.logger.Warn("pay: derive assignment capabilities failed", "error", err)
+		}
+		return capabilities
+	}
+	held := make(map[string]bool, len(capabilities))
+	for _, cap := range capabilities {
+		held[cap.Slug] = true
+	}
+	for _, item := range assignments {
+		slug := "pay.app:" + item.AppIDPublic + ":" + item.Role
+		if held[slug] {
+			continue
+		}
+		name := "收款应用「" + item.Name + "」" + payAssignmentRoleLabel(item.Role)
+		capabilities = append(capabilities, CapabilityDTO{
+			Capability:  slug,
+			Slug:        slug,
+			Name:        name,
+			Description: "被分配的应用级收款能力摘要（console/can(x) 使用，不作为令牌 scope）",
+			Group:       "pay",
+			Source:      "pay_assignment",
+			SourceLabel: humanize.CapabilitySourceLabel("pay_assignment"),
+			Technical: CapabilityTechnical{
+				Slug:   slug,
+				Group:  "pay",
+				Source: "pay_assignment",
 			},
 		})
 	}

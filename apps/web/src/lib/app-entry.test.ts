@@ -36,6 +36,10 @@ describe("resolveAppEntry（accounts 入口）", () => {
       kind: "route",
       to: "/apps/token-api",
     });
+    expect(resolveAppEntry({ key: "pay", state: "public_on" })).toEqual({
+      kind: "route",
+      to: "/pay",
+    });
   });
 
   it("内部管理端页面：internal admin 指向 HIVE 入口，非 admin 返回 unavailable", () => {

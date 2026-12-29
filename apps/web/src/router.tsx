@@ -142,6 +142,10 @@ const SmsPage = lazy(() =>
 const DomainsPage = lazy(() =>
   import("@/routes/domains-page").then((module) => ({ default: module.DomainsPage })),
 );
+/* 收款模块（feat-hive-pay W2）：容器承接 `/pay/*`，入口能力门在容器内（pay:read 或 pay.app:*）。 */
+const PayApp = lazy(() =>
+  import("@/routes/pay/pay-app").then((module) => ({ default: module.PayApp })),
+);
 const AliyunRamPage = lazy(() =>
   import("@/routes/aliyun-ram-page").then((module) => ({ default: module.AliyunRamPage })),
 );
@@ -328,6 +332,9 @@ function hiveRoutes() {
             </AdminOnly>
           ),
         },
+        /* 收款：入口能力门（pay:read 或分配派生的 pay.app:*）与全部子路由由 PayApp 容器承接，
+           页面内动作再按 pay:operate/secrets/reconcile/admin 与分配角色控制。 */
+        { path: "pay/*", element: <SuspensePage><PayApp /></SuspensePage> },
         {
           path: "contact",
           element: (
@@ -481,6 +488,8 @@ function accountsRoutes() {
             </SuspensePage>
           ),
         },
+        /* 收款模块：非 admin 账号按 pay:read 或分配派生的 pay.app:* 从用户端进入 /pay。 */
+        { path: "pay/*", element: <SuspensePage><PayApp /></SuspensePage> },
         { path: "mail", element: <SuspensePage><MailPage /></SuspensePage> },
         { path: "mail/settings", element: <SuspensePage><MailSettingsPage /></SuspensePage> },
         {

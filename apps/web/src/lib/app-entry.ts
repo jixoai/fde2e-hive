@@ -28,6 +28,7 @@ const ACCOUNTS_ROUTES: Record<string, string> = {
   mail: "/mail/settings",
   "mail-settings": "/mail/settings",
   tokenapi: "/apps/token-api",
+  pay: "/pay",
 };
 
 /** 仅内部管理端页面（accounts 入口不提供业务页）。 */

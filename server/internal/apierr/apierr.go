@@ -93,6 +93,27 @@ const (
 	// (AliDNS) failures with fixed user-facing text (never the upstream
 	// Message).
 	CodeAliyunProvider Code = "E_ALIYUN_PROVIDER"
+	// PAY (收款) control-plane codes. They use the pay_* spelling of the
+	// domain layer's pay.Error codes so clients can match the PAY contract
+	// (spec pay-platform) without translation.
+	CodePayNotConfigured            Code = "pay_not_configured"
+	CodePayInvalid                  Code = "pay_invalid"
+	CodePayNotFound                 Code = "pay_not_found"
+	CodePayConflict                 Code = "pay_conflict"
+	CodePayIdempotencyConflict      Code = "pay_idempotency_conflict"
+	CodePayMerchantOrderConflict    Code = "pay_merchant_order_no_conflict"
+	CodePayChannelUnavailable       Code = "pay_channel_unavailable"
+	CodePayChannelKindUnimplemented Code = "pay_channel_kind_unimplemented"
+	CodePaySlotsExhausted           Code = "pay_slots_exhausted"
+	CodePaySitePaused               Code = "pay_site_paused"
+	CodePayWebhookDisabled          Code = "pay_webhook_disabled"
+	CodePayWebhookTargetInvalid     Code = "pay_webhook_target_invalid"
+	CodePayReconcileConflict        Code = "pay_reconcile_conflict"
+	CodePaySecretForbidden          Code = "pay_secret_forbidden"
+	CodePayEventRevoked             Code = "pay_event_revoked"
+	CodePayDeliveryAlreadySucceeded Code = "pay_delivery_already_succeeded"
+	CodePayRateLimited              Code = "pay_rate_limited"
+	CodePayInternal                 Code = "pay_internal"
 	// Organization self-service creation is disabled: external customers must
 	// submit an org_creation_request reviewed by an internal admin
 	// (change hive-account-domains delta; reason org_creation_requires_review).
@@ -151,6 +172,24 @@ var AllCodes = []Code{
 	CodeSubscriptionExists,
 	CodeTopicForbidden,
 	CodeAliyunProvider,
+	CodePayNotConfigured,
+	CodePayInvalid,
+	CodePayNotFound,
+	CodePayConflict,
+	CodePayIdempotencyConflict,
+	CodePayMerchantOrderConflict,
+	CodePayChannelUnavailable,
+	CodePayChannelKindUnimplemented,
+	CodePaySlotsExhausted,
+	CodePaySitePaused,
+	CodePayWebhookDisabled,
+	CodePayWebhookTargetInvalid,
+	CodePayReconcileConflict,
+	CodePaySecretForbidden,
+	CodePayEventRevoked,
+	CodePayDeliveryAlreadySucceeded,
+	CodePayRateLimited,
+	CodePayInternal,
 	CodeOrgCreationRequiresReview,
 }
 

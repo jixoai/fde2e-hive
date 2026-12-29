@@ -127,6 +127,11 @@ test("account conf: SPA 回退、WS/SSE 透传、CORS 由 API 处理、host-only
   assert.ok(sse, "缺少 SSE location");
   assert.match(sse, /proxy_buffering off;/);
 
+  const paySse = locationBlock(conf, "location = /api/pay/events/stream");
+  assert.ok(paySse, "缺少交易 SSE location");
+  assert.match(paySse, /proxy_buffering off;/);
+  assert.match(paySse, /proxy_read_timeout 3600s;/);
+
   // CORS 放行按 API 的 chat origins 逻辑（chatCORSMiddleware/originGuard）：nginx 不覆盖
   // Access-Control-* 头，也不写死 Origin。
   const ac = active(conf);

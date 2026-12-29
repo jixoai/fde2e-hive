@@ -8,6 +8,7 @@
 # 运行目录与环境变量沿用 Node 版（/opt/fde2e/hive/.env，600）。
 # 端口（仅回环 + 必要的公网数据面）：
 #   127.0.0.1:8804  API       127.0.0.1:8805  site 网关
+#   127.0.0.1:8810  pay 网关（`hive serve pay`，协议面 pay.fde2e.com/alpha-pay.fde2e.com）
 #   3479/tcp+udp    公共 TURN  49310-49510/udp relay（Wave 1b 扩到 201 个）
 #   13790           frps 控制口  127.0.0.1:17001 frps dashboard
 #   18080           frps vhost（仅 compose 网络）
@@ -176,6 +177,62 @@ services:
       - NET_RAW
     healthcheck:
       test: ["CMD", "/usr/local/bin/hive", "healthcheck", "--url", "http://127.0.0.1:8804/healthz"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  # 收款网关（change feat-hive-pay，P7）：独立进程 `hive serve pay`，只提供
+  # paygateway 协议面（原生 API v1 / 易支付 / 公开收银台 / 健康探针），不注册控制面
+  # `/api/pay/*`、`/admin`、`/api/admin/*`。只挂 default 网络（pg + 出站回调），无额外卷；
+  # 公网仅经 OpenResty 白名单 vhost 反代到 127.0.0.1:8810。
+  pay:
+    image: fde2e/hive:${HIVE_IMAGE_TAG:-local}
+    entrypoint: ["/usr/local/bin/hive"]
+    command: ["serve", "pay"]
+    container_name: fde2e-hive-pay
+    restart: unless-stopped
+    depends_on:
+      pg:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${HIVE_PAY_PORT:-8810}:8810"
+    environment:
+      HIVE_ENV: production
+      DATABASE_URL: postgres://hive:${POSTGRES_PASSWORD:?}@pg:5432/hive
+      # 与 api/dataplane 同源：AUTH_SECRET（兼容 BETTER_AUTH_SECRET）≥32 字符，
+      # 派生 pay 密钥加密密钥（DerivePayKey）；丢失则 PG 内渠道/应用密钥密文不可解。
+      AUTH_SECRET: ${AUTH_SECRET:-}
+      BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:-}
+      # serve pay 读取 HIVE_PAY_HOST/HIVE_PAY_PORT（不是 HOST/PORT）；容器内监听
+      # 0.0.0.0:8810 以接受 docker publish，宿主发布仍仅 127.0.0.1。
+      HIVE_PAY_HOST: 0.0.0.0
+      HIVE_PAY_PORT: "8810"
+      # 收银台/二维码/回调地址的公开基址；非 development 必须 https 公网 host。
+      # alpha 预交付期间在 .env 用 https://alpha-pay.fde2e.com 覆盖。
+      HIVE_PAY_PUBLIC_URL: ${HIVE_PAY_PUBLIC_URL:-https://pay.fde2e.com}
+      # 仅经 OpenResty 暴露（取 XFF 最后一段为客户端 IP，限流按真实 IP）。
+      TRUST_PROXY: "true"
+      DB_POOL_MAX: "4"
+      # 内存硬门（design §7）：软限触发 GC，超限不 OOM
+      GOMEMLIMIT: 32MiB
+      GOGC: "50"
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+    networks:
+      - default
+    mem_limit: 64m
+    security_opt:
+      - no-new-privileges:true
+    # 纯 HTTP 协议网关，不需要 raw socket。
+    cap_drop:
+      - NET_RAW
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/hive", "healthcheck", "--url", "http://127.0.0.1:8810/healthz"]
       interval: 30s
       timeout: 5s
       retries: 3

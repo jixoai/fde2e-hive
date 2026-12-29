@@ -10,8 +10,8 @@ import {
 } from "@/lib/invite-registration-grants";
 
 describe("邀请注册预置能力适配层", () => {
-  it("36 项目录逐项映射，字段不改写", () => {
-    expect(INVITE_REGISTRATION_GRANT_ITEMS).toHaveLength(36);
+  it("41 项目录逐项映射，字段不改写", () => {
+    expect(INVITE_REGISTRATION_GRANT_ITEMS).toHaveLength(41);
     expect(INVITE_REGISTRATION_GRANT_ITEMS.map((item) => item.slug)).toEqual(
       CAPABILITY_CATALOG.map((item) => item.slug),
     );

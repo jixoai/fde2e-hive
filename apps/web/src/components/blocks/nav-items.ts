@@ -32,6 +32,7 @@ import {
   TicketIcon,
   UserRoundIcon,
   UsersIcon,
+  WalletIcon,
   WaypointsIcon,
   type LucideIcon,
 } from "lucide-react";
@@ -55,6 +56,11 @@ export type NavItem = {
    * 判定函数未提供时**保守隐藏**——导航不承诺页面可达（页面侧另有 `CapabilityGate` 兜底）。
    */
   capability?: string;
+  /**
+   * 任一能力满足即可见（OR）：如收款 `/pay` 可由全局 `pay:read` 或被分配应用的
+   * `pay.app:*` 派生摘要进入。支持 `:*` 前缀通配（由 `can` 实现）。
+   */
+  capabilityAny?: string[];
   /** 用户端：仅组织成员可见（无组织归属时隐藏）。 */
   requiresOrgMembership?: boolean;
 };
@@ -144,6 +150,13 @@ export const HIVE_NAV_GROUPS: NavGroup[] = [
         icon: InboxIcon,
         keywords: "contact leads 联系 线索 表单 订阅",
         capability: "contact:read",
+      },
+      {
+        title: "收款",
+        url: "/pay",
+        icon: WalletIcon,
+        keywords: "pay 收款 支付 订单 对账 通知 渠道 应用",
+        capabilityAny: ["pay:read", "pay.app:*"],
       },
       { title: "错误监控", url: "/apps/bugsink", icon: BugIcon, capability: "bugtracker:read" },
       { title: "技能库", url: "/apps/skills", icon: PackageIcon, capability: "skills:read" },
@@ -250,6 +263,13 @@ export const ACCOUNTS_NAV_GROUPS: NavGroup[] = [
         keywords: "组织 企业",
         requiresOrgMembership: true,
       },
+      {
+        title: "收款",
+        url: "/pay",
+        icon: WalletIcon,
+        keywords: "pay 收款 支付 订单 对账 通知 渠道 应用",
+        capabilityAny: ["pay:read", "pay.app:*"],
+      },
       { title: "隧道", url: "/tunnels", icon: GlobeIcon, capability: "tunnels:read" },
       { title: "WebRTC", url: "/webrtc", icon: RadioTowerIcon, capability: "webrtc:read" },
       { title: "域名管理", url: "/domains", icon: NetworkIcon, capability: "domains:read" },
@@ -290,6 +310,16 @@ export const ROUTE_META: Record<string, { title: string; group: string }> = {
   "/apps/magpie": { title: "Magpie 服务", group: "应用" },
   "/apps/points": { title: "积分管理", group: "应用" },
   "/contact": { title: "联系线索", group: "应用" },
+  "/pay": { title: "收款", group: "应用" },
+  "/pay/apps": { title: "收款应用", group: "应用" },
+  "/pay/apps/:id": { title: "应用详情", group: "应用" },
+  "/pay/channels": { title: "收款渠道", group: "应用" },
+  "/pay/channels/:id": { title: "渠道详情", group: "应用" },
+  "/pay/orders": { title: "收款订单", group: "应用" },
+  "/pay/orders/:id": { title: "订单详情", group: "应用" },
+  "/pay/reconciliation": { title: "对账中心", group: "应用" },
+  "/pay/notifications": { title: "通知投递", group: "应用" },
+  "/pay/system": { title: "收款系统", group: "应用" },
   "/permission-templates": { title: "权限模板", group: "权限模板" },
   "/oauth-clients": { title: "OIDC 应用", group: "系统" },
   "/tokens": { title: "API 令牌", group: "系统" },
@@ -314,6 +344,16 @@ export const ROUTE_META_BY_ENTRY: Partial<Record<Entry, Record<string, { title: 
     "/apps/token-api": { title: "Token API", group: "我的应用" },
     "/apps/:key/stopped": { title: "停止服务", group: "我的应用" },
     "/orgs": { title: "我的组织", group: "我的组织" },
+    "/pay": { title: "收款", group: "我的应用" },
+    "/pay/apps": { title: "收款应用", group: "我的应用" },
+    "/pay/apps/:id": { title: "应用详情", group: "我的应用" },
+    "/pay/channels": { title: "收款渠道", group: "我的应用" },
+    "/pay/channels/:id": { title: "渠道详情", group: "我的应用" },
+    "/pay/orders": { title: "收款订单", group: "我的应用" },
+    "/pay/orders/:id": { title: "订单详情", group: "我的应用" },
+    "/pay/reconciliation": { title: "对账中心", group: "我的应用" },
+    "/pay/notifications": { title: "通知投递", group: "我的应用" },
+    "/pay/system": { title: "收款系统", group: "我的应用" },
     "/tunnels": { title: "隧道", group: "我的应用" },
     "/webrtc": { title: "WebRTC", group: "我的应用" },
     "/domains": { title: "域名管理", group: "我的应用" },
@@ -323,13 +363,44 @@ export const ROUTE_META_BY_ENTRY: Partial<Record<Entry, Record<string, { title: 
   },
 };
 
+/**
+ * 动态详情页（如 `/pay/apps/<uuid>`）按 `:param` 模板匹配：要求前缀吻合、
+ * 剩余段为单个非空路径段（不含 `/`）。返回最长模板匹配。
+ */
+function matchDynamicRouteMeta(
+  table: Record<string, { title: string; group: string }> | undefined,
+  pathname: string,
+): { title: string; group: string } | null {
+  if (!table) return null;
+  let bestTemplate = "";
+  let bestMeta: { title: string; group: string } | null = null;
+  for (const [template, meta] of Object.entries(table)) {
+    const colon = template.indexOf(":");
+    if (colon < 0) continue;
+    const prefix = template.slice(0, colon);
+    if (!pathname.startsWith(prefix)) continue;
+    const rest = pathname.slice(prefix.length);
+    if (rest.length === 0 || rest.includes("/")) continue;
+    if (template.length > bestTemplate.length) {
+      bestTemplate = template;
+      bestMeta = meta;
+    }
+  }
+  return bestMeta;
+}
+
 export function routeMetaFor(
   pathname: string,
   entry: Entry = "hive",
 ): { title: string; group: string } | null {
-  const override = ROUTE_META_BY_ENTRY[entry]?.[pathname];
+  const overrideTable = ROUTE_META_BY_ENTRY[entry];
+  const override = overrideTable?.[pathname];
   if (override) return override;
+  const dynamicOverride = matchDynamicRouteMeta(overrideTable, pathname);
+  if (dynamicOverride) return dynamicOverride;
   if (ROUTE_META[pathname]) return ROUTE_META[pathname];
+  const dynamicMeta = matchDynamicRouteMeta(ROUTE_META, pathname);
+  if (dynamicMeta) return dynamicMeta;
   const item = matchNavItem(pathname, entry);
   if (!item) return null;
   return routeMetaFor(item.url, entry) ?? ROUTE_META[item.url] ?? null;
@@ -359,6 +430,14 @@ export function visibleNavGroups(options: {
         if (item.admin && !(entry === "hive" && options.isAdmin)) return false;
         if (item.requiresOrgMembership && !options.hasOrgMembership) return false;
         if (item.capability && !options.isAdmin && !options.can?.(item.capability)) return false;
+        if (
+          item.capabilityAny &&
+          item.capabilityAny.length > 0 &&
+          !options.isAdmin &&
+          !item.capabilityAny.some((need) => options.can?.(need))
+        ) {
+          return false;
+        }
         return true;
       }),
     }))

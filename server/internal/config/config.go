@@ -18,6 +18,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/url"
 	"os"
 	"regexp"
@@ -82,6 +83,29 @@ type Config struct {
 	// credential validation. Only HIVE_ENV=development may set it (local
 	// stubs); production always uses the public STS endpoint.
 	AliyunSTSEndpoint string
+
+	// Pay configures the independent payment gateway process (`hive serve pay`,
+	// pay.fde2e.com). It is separate from the main API listener and only needs
+	// AUTH_SECRET + DATABASE_URL + a valid Pay section (see ValidateForServePay).
+	Pay Pay
+}
+
+// Pay holds the PAY gateway listener and public URL configuration.
+type Pay struct {
+	// Host is HIVE_PAY_HOST (default 127.0.0.1: the gateway is only reachable
+	// through the trusted OpenResty edge).
+	Host string
+	// Port is HIVE_PAY_PORT (default 8810).
+	Port int
+	// PublicURL is HIVE_PAY_PUBLIC_URL (default https://pay.fde2e.com). Outside
+	// development it must be an https URL with a public host; development allows
+	// http/localhost.
+	PublicURL string
+}
+
+// PayAddress returns the host:port listen address for the pay gateway.
+func (c *Config) PayAddress() string {
+	return fmt.Sprintf("%s:%d", c.Pay.Host, c.Pay.Port)
 }
 
 // Magpie is the Magpie web API configuration for Token API usage queries.
@@ -380,6 +404,11 @@ func LoadFrom(lookup func(key string) (string, bool)) (*Config, error) {
 			WebKey: r.str("MAGPIE_WEB_KEY", ""),
 		},
 		AliyunSTSEndpoint: r.str("ALIYUN_STS_ENDPOINT", ""),
+		Pay: Pay{
+			Host:      r.str("HIVE_PAY_HOST", "127.0.0.1"),
+			Port:      r.intRange("HIVE_PAY_PORT", 8810, 1, 65535),
+			PublicURL: strings.TrimRight(r.str("HIVE_PAY_PUBLIC_URL", "https://pay.fde2e.com"), "/"),
+		},
 	}
 
 	if cfg.DatabaseURL != "" && !isPostgresURL(cfg.DatabaseURL) {
@@ -399,6 +428,72 @@ func LoadFrom(lookup func(key string) (string, bool)) (*Config, error) {
 		return nil, fmt.Errorf("invalid configuration: %w", err)
 	}
 	return cfg, nil
+}
+
+// ValidateForServePay enforces only what the independent PAY gateway process
+// needs: AUTH_SECRET (>=32 chars) for sealing/deriving PAY keys, a valid
+// DATABASE_URL, and a valid Pay listener/public URL section. OIDC, mail and
+// WebAuthn are NOT required (the gateway serves no control-plane console).
+func (c *Config) ValidateForServePay() error {
+	var errs []error
+	if c.Auth.Secret == "" {
+		errs = append(errs, errors.New("AUTH_SECRET (or legacy BETTER_AUTH_SECRET) is required for serve pay"))
+	} else if len(c.Auth.Secret) < MinimumSecretLength {
+		errs = append(errs, fmt.Errorf("AUTH_SECRET must be at least %d characters", MinimumSecretLength))
+	}
+	if c.DatabaseURL == "" {
+		errs = append(errs, errors.New("DATABASE_URL is required for serve pay"))
+	} else if !isPostgresURL(c.DatabaseURL) {
+		errs = append(errs, errors.New("DATABASE_URL must be a postgres:// or postgresql:// URL"))
+	}
+	if c.Pay.Port < 1 || c.Pay.Port > 65535 {
+		errs = append(errs, fmt.Errorf("HIVE_PAY_PORT must be between 1 and 65535, got %d", c.Pay.Port))
+	}
+	errs = append(errs, validatePayPublicURL(c.Pay.PublicURL, c.Env)...)
+	if err := errors.Join(errs...); err != nil {
+		return fmt.Errorf("invalid configuration: %w", err)
+	}
+	return nil
+}
+
+// validatePayPublicURL enforces the www gateway public URL policy: an absolute
+// URL with a host; https with a public host outside development; development
+// also permits http and localhost/loopback hosts.
+func validatePayPublicURL(raw, env string) []error {
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme == "" || u.Host == "" {
+		return []error{fmt.Errorf("HIVE_PAY_PUBLIC_URL must be an absolute URL, got %q", raw)}
+	}
+	if u.RawQuery != "" || u.Fragment != "" || u.User != nil {
+		return []error{errors.New("HIVE_PAY_PUBLIC_URL must not contain userinfo, query or fragment")}
+	}
+	host := strings.ToLower(u.Hostname())
+	isLocal := host == "localhost" || host == "127.0.0.1" || host == "::1"
+	if u.Scheme != "https" {
+		if env != "development" || !isLocal {
+			return []error{fmt.Errorf("HIVE_PAY_PUBLIC_URL must use https outside development (got %q)", raw)}
+		}
+	}
+	if !isLocal {
+		if ip := net.ParseIP(host); ip != nil && !isPublicPayIP(ip) {
+			return []error{fmt.Errorf("HIVE_PAY_PUBLIC_URL must not use a private or loopback address (got %q)", raw)}
+		}
+	}
+	if env != "development" && isLocal {
+		return []error{fmt.Errorf("HIVE_PAY_PUBLIC_URL must use a public host outside development (got %q)", raw)}
+	}
+	return nil
+}
+
+// isPublicPayIP mirrors netguard.IsPublicIP without importing it from config
+// (config is loaded by every command including migrate). It rejects loopback,
+// private, link-local and unspecified ranges.
+func isPublicPayIP(ip net.IP) bool {
+	if ip == nil || ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() ||
+		ip.IsLinkLocalMulticast() || ip.IsMulticast() || ip.IsUnspecified() || ip.IsInterfaceLocalMulticast() {
+		return false
+	}
+	return true
 }
 
 // ValidateForServe enforces the secrets the HTTP server needs.

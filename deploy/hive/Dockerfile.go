@@ -26,7 +26,7 @@ FROM gcr.io/distroless/static-debian12:nonroot
 COPY --from=build /out/hive /usr/local/bin/hive
 COPY --from=build /out/hive-worker /usr/local/bin/hive-worker
 USER nonroot:nonroot
-# 8804 = API；8805 = site 网关；8807 = frps 插件；3479 = TURN
-EXPOSE 8804 8805 8807 3479/tcp 3479/udp
+# 8804 = API；8805 = site 网关；8807 = frps 插件；8810 = pay 网关；3479 = TURN
+EXPOSE 8804 8805 8807 8810 3479/tcp 3479/udp
 ENTRYPOINT ["/usr/local/bin/hive"]
 CMD ["serve"]

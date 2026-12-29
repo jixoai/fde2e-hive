@@ -1,7 +1,7 @@
 // FDE2E Hive web —— 能力目录单源（change hive-console-ux-v2 W2.7；Owner 需求 2026-11-11「一个选择器，三处共用」）
 //
 // 原始需求：/capabilities 的整套分配、/tokens 的作用域、/invite-registrations 的预置能力共用同一个
-// 能力选择器；目录固定为 36 项 / 14 个资源组，风险分 read|write|danger。
+// 能力选择器；目录固定为 41 项 / 15 个资源组，风险分 read|write|danger。
 //
 // 正交意图（≤5）：
 //   1. 后端 `GET /api/capabilities/catalog` 落地前的 UI 单源——切换时只换数据源；
@@ -57,7 +57,7 @@ export const CAPABILITY_STATE_LABEL: Readonly<Record<CapabilityState, string>> =
 };
 
 /**
- * 10 个资源组，顺序即目录展示顺序。
+ * 15 个资源组，顺序即目录展示顺序。
  * 新增能力时先归组；新增组时同时补这里与 `CAPABILITY_GROUP_NAME`。
  */
 export const CAPABILITY_GROUPS: readonly CapabilityGroup[] = [
@@ -78,6 +78,8 @@ export const CAPABILITY_GROUPS: readonly CapabilityGroup[] = [
   { id: "dive", name: "Dive 远程配置" },
   { id: "models", name: "模型管理" },
   { id: "tokenapi", name: "Token API" },
+  // 收款（migration 0047_pay.sql：pay 组，sort_order 17，紧随 chat 组 16）。
+  { id: "pay", name: "收款" },
 ];
 
 /** 组 id → 中文组名（供选择器对远端目录做兜底命名）。 */
@@ -86,7 +88,7 @@ export const CAPABILITY_GROUP_NAME: Readonly<Record<string, string>> = Object.fr
 );
 
 /**
- * 36 项能力目录（设计稿 22 项 + contact-hub 3 项 + 短信 4 项 + 导航能力 7 项）。
+ * 41 项能力目录（设计稿 22 项 + contact-hub 3 项 + 短信 4 项 + 导航能力 7 项 + 收款 5 项）。
  * 修改时保持只读族说明的语义：read 安全、write 敏感、danger 不可逆。
  */
 export const CAPABILITY_CATALOG: readonly CapabilityCatalogItem[] = [
@@ -341,6 +343,41 @@ export const CAPABILITY_CATALOG: readonly CapabilityCatalogItem[] = [
     group: "tokenapi",
     risk: "write",
     description: "查看 Token API 授权码明文（敏感操作）",
+  },
+  {
+    slug: "pay:read",
+    name: "查看收款",
+    group: "pay",
+    risk: "read",
+    description: "进入收款模块并查看应用、渠道、订单、流水与通知",
+  },
+  {
+    slug: "pay:operate",
+    name: "操作收款",
+    group: "pay",
+    risk: "write",
+    description: "创建/关闭订单、测试渠道、重试与补发通知",
+  },
+  {
+    slug: "pay:reconcile",
+    name: "人工对账",
+    group: "pay",
+    risk: "write",
+    description: "人工认款、撤销确认与争议登记（需与 pay:operate 同持或 pay:admin）",
+  },
+  {
+    slug: "pay:secrets",
+    name: "查看收款密钥",
+    group: "pay",
+    risk: "danger",
+    description: "查看与轮换应用 API 密钥、通知签名密钥明文（敏感操作）",
+  },
+  {
+    slug: "pay:admin",
+    name: "管理收款",
+    group: "pay",
+    risk: "danger",
+    description: "全局收款视图、系统任务、渠道停用恢复与管理员级操作",
   },
 ];
 

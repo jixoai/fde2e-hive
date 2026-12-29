@@ -45,10 +45,10 @@ function statefulItems(): PermissionItem[] {
 }
 
 describe("capability-catalog", () => {
-  it("目录为 36 项 / 14 组，slug 唯一且组 id 全部有中文名", () => {
-    expect(CAPABILITY_CATALOG).toHaveLength(36);
-    expect(CAPABILITY_GROUPS).toHaveLength(14);
-    expect(new Set(CAPABILITY_CATALOG.map((item) => item.slug)).size).toBe(36);
+  it("目录为 41 项 / 15 组，slug 唯一且组 id 全部有中文名", () => {
+    expect(CAPABILITY_CATALOG).toHaveLength(41);
+    expect(CAPABILITY_GROUPS).toHaveLength(15);
+    expect(new Set(CAPABILITY_CATALOG.map((item) => item.slug)).size).toBe(41);
 
     for (const item of CAPABILITY_CATALOG) {
       expect(item.name.length).toBeGreaterThan(0);
@@ -59,10 +59,10 @@ describe("capability-catalog", () => {
     }
   });
 
-  it("组顺序与每组项数固定（域名 3 / 隧道 3 / 令牌 2 / 账户 4 / 审计 1 / 音视频 2 / 邀请注册 3 / 能力 2 / 设置 2 / 联系线索 3 / 短信 4 / Dive 2 / 模型 2 / Token API 3）", () => {
+  it("组顺序与每组项数固定（域名 3 / 隧道 3 / 令牌 2 / 账户 4 / 审计 1 / 音视频 2 / 邀请注册 3 / 能力 2 / 设置 2 / 联系线索 3 / 短信 4 / Dive 2 / 模型 2 / Token API 3 / 收款 5）", () => {
     const groups = groupCapabilities(CAPABILITY_CATALOG);
     expect(groups.map((group) => group.id)).toEqual(CAPABILITY_GROUPS.map((group) => group.id));
-    expect(groups.map((group) => group.items.length)).toEqual([3, 3, 2, 4, 1, 2, 3, 2, 2, 3, 4, 2, 2, 3]);
+    expect(groups.map((group) => group.items.length)).toEqual([3, 3, 2, 4, 1, 2, 3, 2, 2, 3, 4, 2, 2, 3, 5]);
     expect(groups.map((group) => group.name)).toEqual([
       "域名",
       "隧道",
@@ -78,14 +78,24 @@ describe("capability-catalog", () => {
       "Dive 远程配置",
       "模型管理",
       "Token API",
+      "收款",
     ]);
+    const pay = CAPABILITY_CATALOG.filter((item) => item.group === "pay");
+    expect(pay.map((item) => item.slug)).toEqual([
+      "pay:read",
+      "pay:operate",
+      "pay:reconcile",
+      "pay:secrets",
+      "pay:admin",
+    ]);
+    expect(pay.map((item) => item.risk)).toEqual(["read", "write", "write", "danger", "danger"]);
   });
 
-  it("风险分布 14 read / 15 write / 7 danger，三个谓词互斥", () => {
+  it("风险分布 15 read / 17 write / 9 danger，三个谓词互斥", () => {
     const read = CAPABILITY_CATALOG.filter(isRead);
     const write = CAPABILITY_CATALOG.filter(isWrite);
     const danger = CAPABILITY_CATALOG.filter(isDanger);
-    expect([read.length, write.length, danger.length]).toEqual([14, 15, 7]);
+    expect([read.length, write.length, danger.length]).toEqual([15, 17, 9]);
     expect(read.length + write.length + danger.length).toBe(CAPABILITY_CATALOG.length);
     for (const item of danger) {
       expect(isRead(item)).toBe(false);
@@ -129,7 +139,7 @@ describe("permission-presets", () => {
 
     const read = permissionPreset("read");
     expect(new Set(read?.slugs)).toEqual(new Set(CAPABILITY_CATALOG.filter(isRead).map((item) => item.slug)));
-    expect(permissionPreset("admin")?.slugs).toHaveLength(36);
+    expect(permissionPreset("admin")?.slugs).toHaveLength(41);
     expect(permissionPreset("ci")?.slugs).toHaveLength(6);
     expect(permissionPreset("ops")?.slugs).toHaveLength(10);
   });
@@ -141,8 +151,8 @@ describe("permission-presets", () => {
     expect(read.grantableSlugs).not.toContain("tokens:read");
     expect(read.grantableSlugs).not.toContain("audit:read");
     expect(read.inheritedSlugs).toEqual(["tokens:read", "audit:read"]);
-    expect(read.grantableSlugs).toHaveLength(12);
-    expect(read.effectiveCount).toBe(14);
+    expect(read.grantableSlugs).toHaveLength(13);
+    expect(read.effectiveCount).toBe(15);
 
     const ci = presetSummary(permissionPreset("ci")!, items);
     expect(ci.grantableSlugs).not.toContain("webrtc:issue");
@@ -159,9 +169,9 @@ describe("permission-presets", () => {
     expect(ops.effectiveCount).toBe(11);
 
     const admin = presetSummary(permissionPreset("admin")!, items);
-    expect(admin.grantableSlugs).toHaveLength(32);
+    expect(admin.grantableSlugs).toHaveLength(37);
     expect(admin.inheritedSlugs).toEqual(["tokens:read", "audit:read"]);
-    expect(admin.effectiveCount).toBe(34);
+    expect(admin.effectiveCount).toBe(39);
   });
 
   it("presetDelta 是替换语义：新增按预设顺序、回收包含未知 slug", () => {
